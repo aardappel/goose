@@ -319,6 +319,7 @@ inline void CodeGen::PushRootMembers(vector<string> &args, TypeExpr *t, string v
 inline void CodeGen::CollectSpecs() {
     for (auto sp : ast.fnspecs)
         if (sp->live && sp->body) livespecs.push_back(sp);
+    for (auto &pl : parloops) livespecs.push_back(pl.spec);
     // Names: suffix whenever the goose name maps to more than one live
     // spec (overloads or multiple specializations).
     map<string_view, int> namecount;
@@ -362,6 +363,16 @@ inline void CodeGen::CollectSpecs() {
         for (auto rt : sp->rets) si.needssp |= NeedsStack(rt);
         function<void(Node *)> walk = [&](Node *n) {
             if (!n) return;
+            // A par for body is a specialization of its own (EmitParBody),
+            // reached by an edge: what it captures, this body passes it.
+            // Its range is this body's.
+            if (auto fl = Is<ForLoop>(n); fl && fl->parspec) {
+                pair<FnSpec *, const Call *> e { fl->parspec, nullptr };
+                if (fl->parspec != sp && sinfo.count(fl->parspec) && seencalls.insert(e).second)
+                    calls.push_back(e);
+                walk(fl->iter);
+                return;
+            }
             NodeNamedArrays(n, namedtypes, [&](VarDef *a, bool length) {
                 if (length) si.globals.insert(a);
             });
@@ -1230,7 +1241,9 @@ inline string CodeGen::VName(const VarDef *vd) {
     auto it = vnames.find(vd);
     if (it != vnames.end()) return it->second;
     auto git = gnames.find(vd);
-    assert(git != gnames.end());
+    if (git == gnames.end())
+        Fail(vd->line, cat("internal: no C name for ", vd->name, " in ",
+                           curspec ? string(curspec->sf->name) : string("the global initializers")));
     return git->second;
 }
 

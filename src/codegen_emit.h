@@ -1257,4 +1257,305 @@ inline void CodeGen::EmitMain() {
            MainCall(), "    gs_rt_stats();\n    return 0;\n}\n");
 }
 
+// ------------------------------------------------------------------
+// par for (§11.3, docs/design/child_threads.md). The body of a `par for`
+// becomes a function of a chunk of the loop's range (EmitParBody): the
+// variables it captures reach it as a nested function's free variables do,
+// so VarLoc spells them as it would there, and the chunk's bounds, the
+// sequence it walks and the range's start come first. The loop itself
+// evaluates its range or sequence once, packs those and the free-variable
+// arguments into an environment struct, and hands the runtime's pool a
+// thunk that unpacks it (GenParFork). The body is stackless: it owns no
+// data stack, and the checker admitted no local that would need one.
+
+inline void CodeGen::FindParLoops(FnSpec *owner, Node *n) {
+    if (!n) return;
+    if (auto fl = Is<ForLoop>(n); fl && (fl->par & PF_PAR) && !fl->parspec) {
+        ParLoop pl;
+        pl.loop = fl;
+        pl.owner = owner;
+        auto sf = make_unique<SFunction>();
+        parnames.push_back(cat(owner->sf->name, "_par"));
+        sf->name = sf->qname = parnames.back();
+        sf->ns = owner->sf->ns;
+        sf->line = fl->line;
+        sf->isnested = true;
+        sf->outer = owner->sf;
+        auto sp = make_unique<FnSpec>();
+        sp->sf = sf.get();
+        sp->lexparent = owner;
+        sp->body = fl->body;
+        sp->live = true;
+        sp->retsknown = true;
+        sp->id = (int)ast.fnspecs.size() + (int)parloops.size();
+        pl.spec = fl->parspec = sp.get();
+        // The iteration's own variables: the binders and what the body
+        // declares (not what it merely names), which CollectSpecs then
+        // tells from the captures.
+        function<void(VarDef *)> own = [&](VarDef *v) {
+            if (!v) return;
+            v->ownerspec = sp.get();
+            for (auto c : v->components) own(c);
+        };
+        own(fl->vdef);
+        own(fl->idxdef);
+        function<void(Node *)> walk = [&](Node *m) {
+            if (!m) return;
+            if (auto vd = Is<VarDecl>(m)) for (auto d : vd->defs) own(d);
+            if (auto il = Is<ForLoop>(m)) { own(il->vdef); own(il->idxdef); }
+            if (auto me = Is<MatchExpr>(m)) for (auto &arm : me->arms) own(arm.binder);
+            if (auto c = Is<Call>(m)) for (auto fp : c->fvparams) own(fp);
+            RunChildren(m, walk);
+        };
+        walk(fl->body);
+        parsfs.push_back(std::move(sf));
+        parspecs.push_back(std::move(sp));
+        parloopof[fl] = parloops.size();
+        parloops.push_back(pl);
+        FindParLoops(pl.spec, fl->iter);
+        FindParLoops(pl.spec, fl->body);
+        return;
+    }
+    RunChildren(n, [&](Node *ch) { FindParLoops(owner, ch); });
+}
+
+// The checker relied on these parameter classes being distinct storage,
+// which held at every call site it had seen (RootArg::exact); one seen
+// since may have handed the same storage to both.
+inline void CodeGen::CheckParExact(ForLoop *x) {
+    auto sp = curspec;
+    if (!sp) return;
+    for (auto cls : x->parexactroots)
+        for (size_t k = 1; k < sp->classroots.size(); k++)
+            if (sp->classroots[k] == cls)
+                for (size_t i = 0; i < sp->roots.size(); i++)
+                    if (sp->roots[i].cls == (int)k && !sp->roots[i].exact)
+                        Fail(x->line, cat("this ", TypeCheck::ParName(x), " reads ",
+                                          sp->params[i]->name, " while writing another "
+                                          "parameter of ", sp->sf->name, ", which a call of it "
+                                          "may hand the same storage as; read it only at the "
+                                          "loop variable's index, or take what you need from "
+                                          "it before the loop (§11.3)"));
+}
+
+// The declarations of a C parameter list, each as (type, name).
+static vector<pair<string, string>> SplitParams(const string &params) {
+    vector<pair<string, string>> out;
+    if (params == "void") return out;
+    for (size_t b = 0; b <= params.size();) {
+        auto e = std::min(params.find(',', b), params.size());
+        auto nb = e;
+        while (nb > b && (isalnum((unsigned char)params[nb - 1]) || params[nb - 1] == '_')) nb--;
+        auto decl = string_view(params).substr(b, e - b);
+        out.push_back({ string(decl.substr(0, nb - b)), string(decl.substr(nb - b)) });
+        b = e + 1;
+        while (b < params.size() && params[b] == ' ') b++;
+    }
+    return out;
+}
+
+inline void CodeGen::GenParFork(ForLoop *x) {
+    auto it = parloopof.find(x);
+    if (it == parloopof.end())
+        Fail(x->line, "a par for outside a function body is not supported");
+    auto &pl = parloops[it->second];
+    auto bs = pl.spec;
+    auto &bi = sinfo[bs];
+    usespar = true;
+    auto range = x->iterkind == IK_RANGE || x->iterkind == IK_COUNT;
+    // The range or the sequence, evaluated once, here (§6.5).
+    string lo = "0", hi, seq, seqct;
+    if (range) {
+        auto r = Is<RangeExpr>(x->iter);
+        if (r) {
+            auto lx = GenX(r->lo);
+            lo = T();
+            L("int64_t ", lo, " = (int64_t)(", lx, ");");
+        }
+        auto hx = GenX(r ? r->hi : x->iter);
+        hi = T();
+        L("int64_t ", hi, " = (int64_t)(", hx, ");");
+    } else {
+        auto lv = GenLoc(x->iter);
+        if (lv.t->kind == TY_REF) DerefLoc(lv);
+        auto v = ArrayView(lv);
+        seqct = IsFix(v.elem) && !IsBytesT(v.elem) ? cat(CT(v.elem), " *") : string("uint8_t *");
+        seq = T();
+        L(seqct, seq, " = (", seqct, ")(", v.elems, ");");
+        hi = T();
+        L("int64_t ", hi, " = ", v.len, ";");
+    }
+    // The environment: the chunk's parameters, then the free variables as
+    // the body declares them (the same list, the names SigParams gives a
+    // prototype).
+    auto frees = SplitParams(SigParams(bs, false));
+    if (!pl.declared) {
+        pl.declared = true;
+        pl.env = Unique(cat("gs_par_env_", bi.cname));
+        pl.thunk = Unique(cat("gs_par_thunk_", bi.cname));
+        string members = "    int64_t gs_base;\n    void *gs_gl;\n", call = "lo, hi, e->gs_base";
+        string params = "int64_t gs_lo, int64_t gs_hi, int64_t gs_base";
+        if (!range) {
+            Append(members, "    ", seqct, "gs_seq;\n");
+            call += ", e->gs_seq";
+            Append(params, ", ", seqct, "gs_seq");
+        }
+        // A reduction's chunk takes its accumulator in place of the
+        // variable: fv<i> is the i-th free variable's parameter (SigParams).
+        for (size_t i = 0; i < frees.size(); i++) {
+            auto &[t, n] = frees[i];
+            Append(members, "    ", t, n, ";\n");
+            Append(params, ", ", t, n);
+            auto k = -1;
+            for (size_t r = 0; r < x->reductions.size(); r++)
+                if (n == cat("fv", FreeVarIndex(bi, x->reductions[r].first))) k = (int)r;
+            if (k >= 0) Append(call, ", &e->gs_red", k, "[chunk]");
+            else Append(call, ", e->", n);
+        }
+        for (size_t r = 0; r < x->reductions.size(); r++)
+            Append(members, "    ", CT(x->reductions[r].first->type), " gs_red", r,
+                   "[GS_PAR_MAXCHUNKS];\n");
+        Append(data, "struct ", pl.env, " {\n", members, "};\n");
+        Append(protos, "static void ", bi.cname, "(", params, ");\n");
+        // The thunk runs on a pool thread: the program instance is the
+        // forker's (§11.2; gs_gl is thread-local where the program has
+        // workers, and main's one instance otherwise).
+        Append(code, "static void ", pl.thunk, "(int64_t lo, int64_t hi, int64_t chunk, void *p) {\n"
+                     "    struct ", pl.env, " *e = (struct ", pl.env, " *)p;\n"
+                     "    (void)chunk;\n    gs_gl = e->gs_gl;\n    ", bi.cname, "(", call, ");\n}\n\n");
+    }
+    auto env = T();
+    L("struct ", pl.env, " ", env, ";");
+    L(env, ".gs_base = ", lo, ";");
+    L(env, ".gs_gl = gs_gl;");
+    if (!range) L(env, ".gs_seq = ", seq, ";");
+    vector<string> args;
+    for (auto fv : bi.freevars) EmitFvArg(fv, args);
+    if (args.size() != frees.size())
+        Fail(x->line, "internal: a par for's environment and its body's parameters disagree");
+    for (size_t i = 0; i < args.size(); i++) L(env, ".", frees[i].second, " = ", args[i], ";");
+    // Reductions (§11.3): every chunk accumulates from the operator's identity
+    // into an element of its own, and the join folds them in chunk order, so
+    // the result is the sequential loop's whatever the chunk count.
+    string chunks;
+    if (!x->reductions.empty()) {
+        chunks = T();
+        L("#if GS_PAR");
+        L("int64_t ", chunks, " = gs_par_chunks(", lo, ", ", hi, ");");
+        L("#else");
+        L("int64_t ", chunks, " = 1;");
+        L("#endif");
+        for (size_t r = 0; r < x->reductions.size(); r++) {
+            auto op = x->reductions[r].second;
+            auto ct = CT(x->reductions[r].first->type);
+            auto ident = op == T_MULEQ ? "1" : op == T_ANDEQ ? cat("(", ct, ")-1") : string("0");
+            auto c = T();
+            L("for (int64_t ", c, " = 0; ", c, " < ", chunks, "; ", c, "++) ", env, ".gs_red", r,
+              "[", c, "] = ", ident, ";");
+        }
+    }
+    L("#if GS_PAR");
+    L("gs_par_for(", pl.thunk, ", &", env, ", ", lo, ", ", hi, ");");
+    L("#else");
+    L(pl.thunk, "(", lo, ", ", hi, ", 0, &", env, ");");
+    L("#endif");
+    for (size_t r = 0; r < x->reductions.size(); r++) {
+        auto [vd, op] = x->reductions[r];
+        // A chunk's `-=` or `--` accumulates the negated sum, so `+` folds it.
+        auto fold = op == T_MULEQ ? "*" : op == T_ANDEQ ? "&" : op == T_OREQ ? "|"
+                    : op == T_XOREQ ? "^" : "+";
+        auto loc = VarLoc(vd).s;
+        auto c = T();
+        L("for (int64_t ", c, " = 0; ", c, " < ", chunks, "; ", c, "++) ", loc, " = (", CT(vd->type),
+          ")(", loc, " ", fold, " ", env, ".gs_red", r, "[", c, "]);");
+    }
+}
+
+// The position of a free variable in the body's list: its C parameter is fv<i>.
+inline int CodeGen::FreeVarIndex(const SpecInfo &si, const VarDef *v) {
+    for (size_t i = 0; i < si.freevars.size(); i++) if (si.freevars[i] == v) return (int)i;
+    return -1;
+}
+
+inline void CodeGen::EmitParBody(ParLoop &pl) {
+    auto x = pl.loop;
+    auto sp = pl.spec;
+    curspec = sp;
+    curinfo = &sinfo[sp];
+    emiter = false;
+    ResetFnState();
+    spexpr = "0";
+    if (curinfo->needssp)
+        Fail(x->line, cat("the body of this ", TypeCheck::ParName(x), " needs a data stack, which "
+                          "an iteration on another thread has none of (§11.3): a variable-size "
+                          "local or temporary, directly or in a function it calls"));
+    FindRefAliases(sp);
+    markers = true;
+    PushSc(SC_FN);
+    auto frees = SigParams(sp, true);
+    auto range = x->iterkind == IK_RANGE || x->iterkind == IK_COUNT;
+    auto elem = range ? nullptr : x->iter->exprtype->kind == TY_REF
+                                      ? x->iter->exprtype->ref->sub : x->iter->exprtype;
+    if (elem && elem->kind == TY_REF) elem = elem->ref->sub;
+    if (elem) elem = elem->kind == TY_ARRAY ? elem->arr->sub : elem->sub;
+    auto typedelems = elem && !IsBytesT(elem) && IsFix(elem);
+    string params = "int64_t gs_lo, int64_t gs_hi, int64_t gs_base";
+    if (!range) Append(params, ", ", typedelems ? cat(CT(elem), " *") : string("uint8_t *"), "gs_seq");
+    if (frees != "void") Append(params, ", ", frees);
+    auto iv = LocalName(x->vdef);
+    auto ix = x->idxdef ? LocalName(x->idxdef) : "";
+    auto et = x->vdef->type;
+    ViewScope vs(*this, x->hoistrefs, x->hoistfields);
+    auto head = cat("for (int64_t gs_i = gs_lo; gs_i < gs_hi; gs_i++) {");
+    if (x->par & PF_SIMD) head = cat("GS_SIMD_LOOP\n", string((size_t)ind * 4, ' '), head);
+    auto bind = [&]() {
+        if (range) {
+            // The counter is the chunk's; the binder has the range's type.
+            L(CT(et), " ", iv, " = (", CT(et), ")gs_i;");
+            if (!ix.empty()) L("int64_t ", ix, " = gs_i - gs_base;");
+            return;
+        }
+        if (!ix.empty()) {
+            if (x->idxdef->type->intstorage != IS_I64)
+                L(CT(x->idxdef->type), " ", ix, " = (", CT(x->idxdef->type), ")gs_i;");
+            else
+                L("int64_t ", ix, " = gs_i;");
+        }
+        auto esz = FixedSize(elem);
+        string el = typedelems ? cat("gs_seq[gs_i]")
+                               : cat("(*(", CT(elem), " *)(gs_seq + gs_i * ", esz, "))");
+        if (elem->kind == TY_REF) {
+            // An element that is a reference binds as the one it holds.
+            Loc loc;
+            loc.t = elem;
+            loc.s = cat("((uint8_t *)&", el, ")");
+            auto val = LoadLoc(loc, et, x->line);
+            L(CT(et), " ", iv, " = ", val, ";");
+        } else if (!x->vdef->copybind) {
+            L(CT(et), " ", iv, " = &", el, ";");
+        } else {
+            FixedLocal(et, iv, el, true);
+            vnames[x->vdef] = iv;
+        }
+    };
+    GenLoopBody(bind, x->body, Dst {}, head, nullptr, 0, { x->vdef, x->idxdef });
+    if (!termjump) Epilogue("");
+    cscopes.clear();
+    if (stkmax > 0)
+        Fail(x->line, cat("internal: the body of this ", TypeCheck::ParName(x), " uses a data stack"));
+    stackown[sp] = 0;
+    auto plan = PlanTopCaches();
+    auto bodyout = ExpandTopMarkers(body, plan);
+    assert(bodyout.find("@@gs") == string::npos);
+    auto decls = HoistAggregateDecls(bodyout);
+    string fnbody = paramcopies + decls;
+    for (auto &p : poolbases)
+        Append(fnbody, "    uint8_t *", p.second, " = ", gnames[p.first], ".base;\n");
+    fnbody += bodyout;
+    Append(code, "static void ", curinfo->cname, "(", params, ") {\n", fnbody, "}\n\n");
+    curspec = nullptr;
+    curinfo = nullptr;
+    markers = false;
+}
+
 }  // namespace goose

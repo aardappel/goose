@@ -104,6 +104,19 @@ typedef double gs_f64 GS_ALIGN1;
 #ifndef GS_NEED_THREADS
 #define GS_NEED_THREADS 0
 #endif
+/* par for (§11.3) forks its iterations onto a pool of native threads
+   (runtime_threads.h): the compiler defines GS_NEED_PAR for a program with
+   one, and the runtime object has the pool as it has the workers. The
+   in-process TinyCC backend cannot place thread-local storage, so there a
+   marked loop runs as the plain loop it also is (GS_PAR 0). */
+#ifndef GS_NEED_PAR
+#define GS_NEED_PAR 0
+#endif
+#if (GS_NEED_THREADS || GS_NEED_PAR) && !defined(__TINYC__)
+#define GS_PAR 1
+#else
+#define GS_PAR 0
+#endif
 #ifndef GS_DEBUG
 #define GS_DEBUG 0          /* 1: overflow, `as` range, and tag checks (§9.3). */
 #endif
@@ -156,7 +169,7 @@ typedef double gs_f64 GS_ALIGN1;
 #define GS_INLINE inline
 #endif
 
-#if GS_NEED_THREADS
+#if GS_NEED_THREADS || GS_PAR
 #ifdef _MSC_VER
 #define GS_TLS __declspec(thread)
 #else
@@ -1026,6 +1039,23 @@ GS_API int64_t gs_thread_start(void (*run)(void (*)(uint8_t *), uint8_t *),
 GS_API uint8_t gs_thread_wait(int64_t id, uint8_t **msg, int64_t *len,
                                const char *file, int line);
 GS_API void gs_free_msg(uint8_t *msg);
+
+/* par for (§11.3): runs body over the chunks of lo..hi, contiguous and of
+   lengths differing by at most one, the calling thread taking chunk 0 and
+   the pool's threads the rest, and returns once every chunk has. The pool
+   is the process's, started at the first fork with one thread fewer than
+   hardware_threads() reports (GOOSE_THREADS=n gives n threads in all, 1
+   running every loop on the caller), parked between forks after a bounded
+   spin (GOOSE_SPIN=n iterations). A fork from inside a chunk, from a
+   contained worker, or while another thread's fork holds the pool runs
+   the whole range on the caller. gs_par_chunks is the chunk count such a
+   fork would use, for what a caller prepares per chunk. */
+typedef void (*gs_par_fn)(int64_t lo, int64_t hi, int64_t chunk, void *env);
+#if GS_PAR
+GS_API void gs_par_for(gs_par_fn body, void *env, int64_t lo, int64_t hi);
+GS_API int64_t gs_par_chunks(int64_t lo, int64_t hi);
+#endif
+#define GS_PAR_MAXCHUNKS 256
 
 /* One queue per flat element type the program uses (the compiler emits a
    gs_queue global per type, which main sets up before anything can use it).

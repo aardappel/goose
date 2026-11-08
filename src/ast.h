@@ -1420,6 +1420,15 @@ NODE(ForLoop)
     // bit is final only once every call site is seen, so codegen checks
     // them again (CodeGen::CheckParExact).
     vector<VarDef *> parexactroots;
+    // Filled by typecheck for a marked loop: the captured integer locals
+    // the body accumulates, each with its one operator (§11.3); the fork
+    // gives every chunk an accumulator of its own and folds them in chunk
+    // order at the join (CodeGen::GenParFork).
+    vector<pair<VarDef *, TType>> reductions;
+    // Filled by codegen for a `par for`: the specialization its body is
+    // outlined as, a function of a chunk of the range over the captured
+    // variables as free variables (CodeGen::EmitParBody).
+    FnSpec *parspec = nullptr;
     ForLoop(Line l, bool _byref, string_view _var, string_view _idxvar, Node *_iter, Block *_body)
         : Node(l, NKind), byref(_byref), var(_var), idxvar(_idxvar), iter(_iter), body(_body) {}
 NODE_END

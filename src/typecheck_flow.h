@@ -3559,7 +3559,7 @@ inline void TypeCheck::ParCaptureLV(VarDef *vd, LVal &lv, Node *at) {
 // the pointee and the elements are the parent's storage still.
 inline void TypeCheck::ReapplyParCapture(LVal &lv) {
     if (!lv.parcapt) return;
-    lv.parwritable = lv.writable;
+    lv.parwritable = lv.parwritable || lv.writable;
     lv.writable = false;
 }
 
@@ -3603,12 +3603,14 @@ inline void TypeCheck::ParCapturedWrite(Node *at, Node *target, LVal &lv, TType 
         auto reduces = op == T_PLUSEQ || op == T_MINUSEQ || op == T_MULEQ || op == T_ANDEQ ||
                        op == T_OREQ || op == T_XOREQ || op == T_INC || op == T_DEC;
         if (reduces && !vd->isglobal && vd->isvar && IsIntT(vd->type) && !vd->type->ix) {
-            auto it = pb->reductions.find(vd);
-            if (it != pb->reductions.end() && it->second != op)
-                Error(at, cat(vd->name, " is accumulated with ", TName(it->second),
-                              " elsewhere in this ", ParName(pb->loop),
-                              " body: a reduction uses one operator throughout (§11.3)"));
-            pb->reductions[vd] = op;
+            if (auto prev = pb->Reduction(vd)) {
+                if (*prev != op)
+                    Error(at, cat(vd->name, " is accumulated with ", TName(*prev),
+                                  " elsewhere in this ", ParName(pb->loop),
+                                  " body: a reduction uses one operator throughout (§11.3)"));
+            } else {
+                pb->reductions.push_back({ vd, op });
+            }
             pb->reductionwrites.insert(target);
             return;
         }
@@ -3756,12 +3758,13 @@ inline void TypeCheck::CheckParBody(ForLoop *x, ParBody &pb) {
         RunChildren(n, walk);
     };
     walk(x->body);
+    x->reductions = pb.reductions;
     for (auto &[v, uses] : pb.freeuses) {
         if (uses.empty()) continue;
-        if (auto it = pb.reductions.find(v); it != pb.reductions.end()) {
+        if (auto op = pb.Reduction(v)) {
             for (auto u : uses)
                 if (!pb.reductionwrites.count(u))
-                    Error(u, cat(v->name, " is accumulated with ", TName(it->second), " in this ",
+                    Error(u, cat(v->name, " is accumulated with ", TName(*op), " in this ",
                                  what, ", so its value is final only after the loop: the body "
                                  "may not read it (§11.3)"));
             continue;

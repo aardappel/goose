@@ -384,8 +384,12 @@ struct TypeCheck {
         // Captured locals accumulated by one compound operator, the
         // reductions: the operator, and the assignments' target nodes, the
         // only mentions of them the body may make.
-        map<VarDef *, TType> reductions;
+        vector<pair<VarDef *, TType>> reductions;
         set<Node *> reductionwrites;
+        TType *Reduction(VarDef *v) {
+            for (auto &r : reductions) if (r.first == v) return &r.second;
+            return nullptr;
+        }
     };
     deque<ParBody> parbodies;
     struct ParScope {

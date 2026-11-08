@@ -178,6 +178,7 @@ struct CodeGen {
     string code;        // Function bodies, size/eq helpers, thunks, main.
     string exportprotos;
     bool usesthreads = false;
+    bool usespar = false;       // A par for forks: the runtime's pool (GS_NEED_PAR).
     bool library = false;
     bool sharedlibrary = false;
     // Measurement only, and unsound: emit the whole `return ... from`
@@ -666,6 +667,33 @@ struct CodeGen {
     string HandedStacks(Node *n);
     string SyncReach(FnSpec *callee, const vector<string> &args, const vector<Node *> &an);
     void CollectSpecs();
+    // The par for loops of the program (§11.3), each with the specialization
+    // its body is outlined as (FindParLoops): a function of a chunk of the
+    // range, the captured variables reaching it as a nested function's free
+    // variables do. The fork site packs the same arguments into an
+    // environment struct that the loop's thunk unpacks (GenParFork,
+    // EmitParBody); the runtime's pool runs the thunk per chunk.
+    struct ParLoop {
+        ForLoop *loop = nullptr;
+        FnSpec *spec = nullptr;     // The body's.
+        FnSpec *owner = nullptr;    // The specialization the loop is written in.
+        string thunk, env;          // C names: the thunk and the environment struct.
+        bool declared = false;      // The struct, thunk and prototype are out.
+    };
+    vector<ParLoop> parloops;
+    unordered_map<const ForLoop *, size_t> parloopof;
+    vector<unique_ptr<SFunction>> parsfs;
+    vector<unique_ptr<FnSpec>> parspecs;
+    deque<string> parnames;
+    bool IsParBody(FnSpec *sp) {
+        for (auto &ps : parspecs) if (ps.get() == sp) return true;
+        return false;
+    }
+    void FindParLoops(FnSpec *owner, Node *n);
+    void GenParFork(ForLoop *x);
+    void EmitParBody(ParLoop &pl);
+    void CheckParExact(ForLoop *x);
+    static int FreeVarIndex(const SpecInfo &si, const VarDef *v);
     string SigParams(FnSpec *sp, bool decls, bool er = false);
     string SigRet(FnSpec *sp);
     // The members a by-value parameter of type t (a pool reference where
@@ -1793,6 +1821,8 @@ struct CodeGen {
         for (auto t : ast.alltypes)
             if (t->kind == TY_REF && t->ref->pool) poolglobals.insert(t->ref->pool);
         ComputeRelRootMax();
+        for (auto sp : ast.fnspecs)
+            if (sp->live && sp->body) FindParLoops(sp, sp->body);
         CollectSpecs();
         for (auto sp : livespecs)
             for (auto fv : sinfo[sp].freevars) capturedvars.insert(fv);
@@ -1804,10 +1834,15 @@ struct CodeGen {
         EmitGlobalDecls();
         // Prototypes for every live specialization, then their bodies.
         for (auto sp : livespecs) {
+            if (IsParBody(sp)) continue;   // Its prototype and body are the loop's (GenParFork).
             auto ret = SigRet(sp), params = SigParams(sp, false);
             Append(protos, "static ", FnAttrs(sp), ret, " ", sinfo[sp].cname, "(", params, ");\n");
         }
-        for (auto sp : livespecs) EmitSpec(sp);
+        for (auto sp : livespecs)
+            if (!IsParBody(sp)) EmitSpec(sp);
+        // The par for bodies the functions above forked (may be inside one
+        // another; each is in parloops already).
+        for (size_t i = 0; i < parloops.size(); i++) EmitParBody(parloops[i]);
         EmitGlobalInit();
         // Element-run twins requested by call sites, the globals'
         // initializers included (may request more).
@@ -1819,6 +1854,7 @@ struct CodeGen {
         if (!library) EmitMain();
         MergeSpecs();
         if (usesthreads) predefs = "#define GS_NEED_THREADS 1\n";
+        if (usespar) predefs += "#define GS_NEED_PAR 1\n";
         // The instance block: with workers each thread reaches its own
         // through gs_gl; without them there is only main's.
         Append(data, "typedef struct {\n", gblock.empty() ? "    uint8_t gs_none;\n" : gblock,
