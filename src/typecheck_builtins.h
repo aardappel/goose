@@ -569,6 +569,30 @@ inline Val TypeCheck::CheckBuiltin(Call *c, const BuiltinDef &d, vector<Node *> 
                 Error(args[2], cat(".", d.name, " takes its abort message as a string literal"));
         }
     }
+    // chunk(k, n) and chunk_at(bounds, k) (§3.3): the k-th of n contiguous
+    // runs covering the receiver, or the run bounds[k]..bounds[k + 1] of it,
+    // as a slice rooted and writable as a slice expression of the receiver
+    // is (SliceExpr::Check). Runs of distinct k are disjoint, which is what
+    // a par for body owns its chunk by (§11.3).
+    if (d.kind == B_CHUNK || d.kind == B_CHUNK_AT) {
+        if (d.kind == B_CHUNK) {
+            CheckIntAny(args[1]);
+        } else {
+            auto bt = ast.SliceOf(ast.inttypes[IS_I64], c->line);
+            bt->cq = true;
+            CheckArg(args[1], bt);
+        }
+        CheckIntAny(args[2]);
+        auto rt = IsPlainRef(rv.type) ? rv.type->ref->sub : rv.type;
+        Val v;
+        v.type = ast.SliceOf(elem, c->line);
+        v.SetProv(rv);
+        v.reusable = false;
+        if (rt->kind == TY_SLICE) v.reached = elem;
+        if (rt->cq) v.writable = false;
+        v.type->cq = !v.writable;
+        return v;
+    }
     // A slice pool's operations (§5.4). A slice handed back must be one of
     // the pool's own, by the same exact root index_of needs, so that the
     // position it starts at is a whole index inside the length; the
