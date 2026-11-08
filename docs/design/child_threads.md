@@ -54,6 +54,21 @@ language. Section 1 is the problem with measurements, section 2 what the
 language already settles, section 3 the prior art, section 4 the design,
 section 6 the alternatives, section 7 the order to build in.
 
+**Status (branch `rfc-par-for`, November 2026).** Steps 1 to 4 of
+[section 7](#7-recommendation-and-order) are implemented as an experiment:
+the chunking builtins, the effect summary (`FnSpec::effects`,
+`FnSpec::outerwrites`), `par for` with structural ownership, integer
+reductions, the pool, `GOOSE_THREADS`, the sequential fallback under
+TinyCC, and `simd for` as the vectorizer's independence assertion
+(spec §11.3, reference §22, implementation.md §6.15). Two rules the
+note did not state were needed for soundness and are in the checker: a
+captured array the iterations write may be read in the body only at
+the loop variable's index, and so may any captured array that may be
+the same storage, where two parameters are known apart by the
+exactness of their classes (`RootArg::exact`) rather than by a
+`distinct` annotation. Child programs, the proven rule and the SPMD
+lowering are not implemented; `print` in a body stays excluded.
+
 ## 0. Summary
 
 * **One claim, two keywords, two levels.** A loop marked `simd for`,
