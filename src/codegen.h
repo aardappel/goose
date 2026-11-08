@@ -689,6 +689,21 @@ struct CodeGen {
         for (auto &ps : parspecs) if (ps.get() == sp) return true;
         return false;
     }
+    // Whether a par for body takes the captured variable by value: it may
+    // not write it (§11.3), so a fixed-size one is copied into the
+    // environment, and the body reads a local where a nested function
+    // would read through a pointer, which a store in the loop could alias.
+    // A reduction's variable is the exception, whose pointer the thunk
+    // points at the chunk's accumulator (GenParFork).
+    bool ParByValue(FnSpec *sp, const VarDef *fv) {
+        if (!IsParBody(sp) || fv->reusable || !fv->type || IsResz(fv->type) ||
+            IsBytesT(fv->type) || IsLargeFixed(fv->type))
+            return false;
+        for (auto &pl : parloops)
+            if (pl.spec == sp)
+                for (auto &[v, op] : pl.loop->reductions) if (v == fv) return false;
+        return true;
+    }
     void FindParLoops(FnSpec *owner, Node *n);
     void GenParFork(ForLoop *x);
     void EmitParBody(ParLoop &pl);

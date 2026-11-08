@@ -1430,7 +1430,10 @@ inline void CodeGen::GenParFork(ForLoop *x) {
     L(env, ".gs_gl = gs_gl;");
     if (!range) L(env, ".gs_seq = ", seq, ";");
     vector<string> args;
-    for (auto fv : bi.freevars) EmitFvArg(fv, args);
+    for (auto fv : bi.freevars) {
+        if (ParByValue(bs, fv)) args.push_back(fvptr.count(fv) ? cat("(*", VName(fv), ")") : VName(fv));
+        else EmitFvArg(fv, args);
+    }
     if (args.size() != frees.size())
         Fail(x->line, "internal: a par for's environment and its body's parameters disagree");
     for (size_t i = 0; i < args.size(); i++) L(env, ".", frees[i].second, " = ", args[i], ";");
