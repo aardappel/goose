@@ -919,6 +919,8 @@ read the same way.
 | `.index_of(r, msg?) -> i64` | arrays of fixed-size elements | the index of the element `r` refers to; with a message, checked when provenance does not prove it |
 | `.range_index(s, msg?) -> i64` | the same | the start of a wholly contained slice; checked when provenance does not prove it |
 | `.check_length(n, msg?) -> i64` | grow-only, grow-shrink, fixed-size elements | validates a count against the data-stack reservation; returns it without changing the array |
+| `.chunk(k, n) -> T[:]` | every array kind and slices, fixed-size elements | the `k`-th of `n` contiguous runs covering the array, as a slice |
+| `.chunk_at(bounds, k) -> T[:]` | the same | the run `bounds[k]..bounds[k + 1]` of a non-decreasing `i64` bounds array, as a slice |
 
 Growth always supplies element values: there is no operation that exposes
 an uninitialized slot. Exceeding a limited array's capacity aborts; so does
@@ -934,6 +936,17 @@ allocates storage nor promises that an append fits the array's remaining space.
 Both checks apply in every build. A string literal as a last argument,
 `a.range_index(s, "msg")`, is the message a failed check aborts with instead
 of the runtime's own; the standard library's pools word theirs this way.
+`a.chunk(k, n)` cuts the array into `n` runs whose lengths differ by at
+most one, the longer ones first, and returns the `k`-th as a slice of the
+array, writable where the array is; `k` outside `0..n` aborts. Runs of
+distinct `k` never overlap and together cover the array, which is what makes
+them the unit of work of a `par for` ([section 22](#22-threads)). `a.chunk_at(bounds, k)`
+takes the partition from an `i64` array instead, as
+`a[bounds[k]..bounds[k + 1]]`; the whole bounds array is checked on every
+call to be non-decreasing and inside the array, so that two runs it hands
+out never overlap even where the fault is between other entries. Both are
+ordinary slicing outside a `par for`: `for k in n { let part = a.chunk(k, n); ... }`
+walks an array in `n` pieces.
 `dst.move_from(src)` requires equal lengths and aborts before writing if they
 differ. It copies the original source values even when the slices overlap;
 the source is not cleared. Both operands are evaluated once, left to right.

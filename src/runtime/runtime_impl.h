@@ -29,6 +29,8 @@ static const char *gs_errmsgs[] = {
     "resume of a coroutine that has finished",
     "resume of a coroutine that is running, or whose frame is corrupt",
     "a coroutine was resumed with an answer its yield does not accept",
+    "chunk index out of range",
+    "chunk_at bounds are not non-decreasing within the array",
 };
 
 /* Ends the process with `code`, its streams flushed: exit() and every
@@ -130,6 +132,26 @@ GS_API GS_NORETURN void gs_exit(int64_t code) {
 
 GS_API GS_NORETURN void gs_idxfail(int64_t i, int64_t n, const char *file, int line) {
     gs_failf(file, line, "index %lld out of bounds (length %lld)", (long long)i, (long long)n);
+}
+
+GS_API void gs_chunk(int64_t len, int64_t k, int64_t n, int64_t *lo, int64_t *hi,
+                     const char *file, int line) {
+    if (n <= 0 || k < 0 || k >= n) gs_abort(GS_E_CHUNK, file, line);
+    /* Run k starts after k runs of base elements and the first min(k, rem)
+       of the longer ones; no product of len and k, which could overflow. */
+    int64_t base = len / n, rem = len % n;
+    *lo = k * base + (k < rem ? k : rem);
+    *hi = *lo + base + (k < rem ? 1 : 0);
+}
+
+GS_API void gs_chunk_at(int64_t len, const int64_t *bounds, int64_t nbounds, int64_t k,
+                        int64_t *lo, int64_t *hi, const char *file, int line) {
+    if (k < 0 || k + 1 >= nbounds) gs_abort(GS_E_CHUNK, file, line);
+    if (bounds[0] < 0 || bounds[nbounds - 1] > len) gs_abort(GS_E_CHUNKBOUNDS, file, line);
+    for (int64_t i = 1; i < nbounds; i++)
+        if (bounds[i] < bounds[i - 1]) gs_abort(GS_E_CHUNKBOUNDS, file, line);
+    *lo = bounds[k];
+    *hi = bounds[k + 1];
 }
 
 GS_API GS_NORETURN void gs_divfail(const char *file, int line) {

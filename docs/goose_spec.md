@@ -461,6 +461,17 @@ check then aborts with that message, as `abort("msg")` would, which lets a
 library say what went wrong in its own terms. These operations do not weaken
 `index_of`'s static provenance requirement.
 
+`a.chunk(k, n) -> T[:]`, on every array kind and on slices of fixed-size
+elements, is the `k`-th of `n` contiguous runs that together cover `a`,
+their lengths differing by at most one, the longer runs first; `k` outside
+`0..n`, or `n` not positive, aborts. `a.chunk_at(bounds, k) -> T[:]` is
+`a[bounds[k]..bounds[k + 1]]` for a `bounds: const i64[:]` that is
+non-decreasing and within `0..a.len`, which is checked whole at every
+call; `k` outside `0..bounds.len - 1` aborts. Either is a slice of `a`,
+rooted and writable as `a[lo..hi]` is (§9.5). Runs of distinct `k` are
+disjoint, a fact the implementation knows of the builtins themselves and
+that §11.3 relies on.
+
 `dst.move_from(src)` copies the values of a slice into a writable slice of the
 same fixed-size element type. Lengths must agree; a mismatch aborts before any
 element is written in every build. The copy behaves as though the source values
@@ -4969,6 +4980,7 @@ And the array members, ordinary functions of their receiver per UFCS
 | `.index_of(r, msg?) -> i64` | fixed, limited, grow-only, grow-shrink | the index of the element `r` refers to; with a message, checked as the program runs (§3.3) |
 | `.range_index(s, msg?) -> i64` | the same, fixed-size elements | checked start of a contained slice; zero for empty (§3.3) |
 | `.check_length(n, msg?) -> i64` | grow-only, grow-shrink, fixed-size elements | validate a count without allocating (§3.3) |
+| `.chunk(k, n) -> T[:]`, `.chunk_at(bounds, k) -> T[:]` | every array kind and slices, fixed-size elements | the `k`-th of `n` even contiguous runs, or the run `bounds[k]..bounds[k + 1]`; runs of distinct `k` are disjoint (§3.3) |
 | `.move_from(src)` | slices, fixed-size elements | checked equal-length copy, safe for overlapping slices (§3.3) |
 | `.alloc_index(v) -> i64`, `.alloc_ref(v) -> T&`, `.free(i)` | deprecated `reusable` pools | slot reuse (§5.4); prefer stdlib `slot_pool<T>` |
 | `.alloc_slice(n) -> T[:]`, `.realloc_slice(s, n) -> T[:]`, `.free_slice(s)` | deprecated `reusable[]` pools | slice reuse (§5.4); prefer stdlib `slice_pool<T>` |

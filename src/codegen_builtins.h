@@ -339,6 +339,35 @@ inline vector<string> CodeGen::EmitBuiltin(Call *c, Dst d0) {
             return { SliceLen(an[1], ArrayView(lv).elem, ln, "GS_E_ARRAYLEN",
                               an.size() > 2 ? an[2] : nullptr) };
         }
+        case B_CHUNK: case B_CHUNK_AT: {
+            // The run's bounds come from the runtime, which checks them;
+            // the slice is then the receiver's elements between them, as
+            // GenSlice makes one.
+            auto lv = RecvLoc(an[0]);
+            auto v = ArrayView(lv);
+            auto elems = T();
+            L(v.typedelems ? CT(v.elem) : string("uint8_t"), " *", elems, " = ", v.elems, ";");
+            auto lenv = T();
+            L("int64_t ", lenv, " = ", v.len, ";");
+            auto lo = T(), hi = T();
+            L("int64_t ", lo, ", ", hi, ";");
+            if (c->builtin == B_CHUNK) {
+                auto k = GenPure(an[1]);
+                auto n = GenPure(an[2]);
+                L("gs_chunk(", lenv, ", ", k, ", ", n, ", &", lo, ", &", hi, ", ", LocArgs(ln),
+                  ");");
+            } else {
+                auto b = GenPure(an[1]);
+                auto k = GenPure(an[2]);
+                L("gs_chunk_at(", lenv, ", (const int64_t *)", b, ".data, ", b, ".len, ", k,
+                  ", &", lo, ", &", hi, ", ", LocArgs(ln), ");");
+            }
+            auto et = ast.SliceOf(v.elem, ln);
+            auto dp = v.typedelems ? elems : cat("(", CT(v.elem), " *)(", elems, ")");
+            auto t = T();
+            L(CT(et), " ", t, " = { ", dp, " + ", lo, ", ", hi, " - ", lo, " };");
+            return { t };
+        }
         case B_RANGE_INDEX: {
             auto lv = RecvLoc(an[0]);
             auto v = ArrayView(lv);
