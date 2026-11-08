@@ -1208,7 +1208,8 @@ inline void ForLoop::CgStmt(CodeGen &cg) {
             return;
         }
         cg.GenLoopBody(bind, body, d,
-            cat("for (", ict, " ", ctr, " = ", lov, "; ", ctr, " < ", hiv, "; ", step, ") {"),
+            cg.SimdHead(this, cat("for (", ict, " ", ctr, " = ", lov, "; ", ctr, " < ", hiv, "; ",
+                                  step, ") {")),
             nullptr, 0, { vdef, idxdef });
         return;
     }
@@ -1398,11 +1399,11 @@ inline void ForLoop::CgStmt(CodeGen &cg) {
         cg.L("if (", v.len, " > 0) {");
         cg.ind++;
         cg.GenLoopBody(bind, body, d,
-            v.typedelems
+            cg.SimdHead(this, v.typedelems
                 ? cat("for (", cg.CT(v.elem), " *", endp, " = ", at, " + ", v.len, "; ", at,
                       " < ", endp, "; ", at, "++) {")
                 : cat("for (uint8_t *", endp, " = ", at, " + ", v.len, " * ", esz, "; ", at,
-                      " < ", endp, "; ", at, " += ", esz, ") {"),
+                      " < ", endp, "; ", at, " += ", esz, ") {")),
             nullptr, 0, { vdef, idxdef });
         cg.ind--;
         cg.L("}");
@@ -1411,7 +1412,7 @@ inline void ForLoop::CgStmt(CodeGen &cg) {
     cg.GenLoopBody([&]() {
         testlen();
         bind();
-    }, body, d, cat("for (int64_t ", gi, " = 0; ", gi, " < ", bound, "; ", gi, "++) {"),
+    }, body, d, cg.SimdHead(this, cat("for (int64_t ", gi, " = 0; ", gi, " < ", bound, "; ", gi, "++) {")),
        nullptr, 0, { vdef, idxdef });
 }
 
