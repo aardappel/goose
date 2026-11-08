@@ -14,7 +14,7 @@
     { "match": "\\b(?:if|else|while|for|in|loop|block|guard|defer|match|return|break|continue|yield)\\b", "name": "keyword.control.goose" },
     { "match": "\\b(?:import|namespace|as)\\b", "name": "keyword.other.goose" },
     { "match": "\\b(?:struct|enum|type|fn|thread_fn|let|var|const)\\b", "name": "storage.type.goose" },
-    { "match": "\\b(?:export|extern|simd|recursive|pad|reusable)\\b", "name": "storage.modifier.goose" },
+    { "match": "\\b(?:export|extern|simd|recursive|pure|pad|reusable)\\b", "name": "storage.modifier.goose" },
     { "match": "\\bcoro(?=\\s+fn\\b)", "name": "storage.modifier.goose" },
     { "include": "#numbers" },
     { "match": "\\b(?:print|str|format|assert|abort|exit|hardware_threads|thread_spawn|thread_spawn_contained|thread_wait|qput|qget|qpoll|qlimit|default|copy|move_from|take|replace|resume|result|to_bytes|bytes_of|from_bytes|embed_shader|embed_file|src_file|src_line|index_of|range_index|check_length|chunk|chunk_at|push|append|pop|pop_n|resize|clear|alloc_index|alloc_ref|free|alloc_slice|realloc_slice|free_slice)\\b(?=\\s*[<(])", "name": "support.function.goose" },

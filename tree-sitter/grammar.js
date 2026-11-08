@@ -268,6 +268,7 @@ module.exports = grammar({
       'recursive',
       'coro',
       seq('deprecated', optional($.string_literal)),
+      'pure',
       seq('export', optional($.string_literal)),
       seq('extern', optional($.string_literal)),
     ),

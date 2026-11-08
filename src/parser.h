@@ -158,7 +158,7 @@ struct Parser {
             case T_DEFER: case T_RETURN: case T_BREAK: case T_CONTINUE:
                 return !declaration;
             default:
-                return AtInline() || AtCheckfree() || AtDeprecated() || AtTrusted() || AtCoro();
+                return AtInline() || AtCheckfree() || AtDeprecated() || AtTrusted() || AtCoro() || AtPure();
         }
     }
 
@@ -308,6 +308,12 @@ struct Parser {
         if (lex.tok != T_IDENT || lex.attr != "inline") return false;
         auto next = lex.PeekTok();
         return next == T_FN || next == T_RECURSIVE || next == T_THREADFN;
+    }
+
+    // `pure` likewise, directly before `fn`: a declaration start, so that
+    // one on a function with a body is reported for what it is.
+    bool AtPure() {
+        return lex.tok == T_IDENT && lex.attr == "pure" && lex.PeekTok() == T_FN;
     }
 
     // `checkfree` likewise, before the rest of a declaration's modifiers
@@ -588,7 +594,7 @@ struct Parser {
             ParseStructDecl(true);
             return;
         }
-        if (AtInline() || AtCheckfree() || AtDeprecated() || AtTrusted() || AtCoro()) goto fndecl;
+        if (AtInline() || AtCheckfree() || AtDeprecated() || AtTrusted() || AtCoro() || AtPure()) goto fndecl;
         switch (lex.tok) {
             case T_STRUCT: ParseStructDecl(); return;
             case T_ENUM:   ParseEnumDecl();   return;
@@ -940,6 +946,15 @@ struct Parser {
             if (sf->trusted) Error("coro fn cannot be trusted");
             if (nested) Error("coro fn must be declared at top level");
             sf->iscoro = true;
+            lex.Next();
+        }
+        // Contextual: `pure` is a name anywhere but directly before an
+        // extern's `fn`.
+        if (lex.tok == T_IDENT && lex.attr == "pure" && lex.PeekTok() == T_FN) {
+            if (!sf->isextern)
+                Error("pure is for extern fn declarations: a Goose function's effects are "
+                      "inferred from its body (§7.10)");
+            sf->ispure = true;
             lex.Next();
         }
         if (lex.tok == T_THREADFN) {
@@ -2447,7 +2462,7 @@ struct Parser {
     // One statement of b, or its tail; returns false once the block has
     // ended (its `}` consumed, by a guard's rest of the block included).
     bool ParseStatement(Block *b) {
-        if (AtInline() || AtCheckfree() || AtDeprecated() || AtTrusted() || AtCoro())
+        if (AtInline() || AtCheckfree() || AtDeprecated() || AtTrusted() || AtCoro() || AtPure())
             goto nestedfndecl;
         switch (lex.tok) {
             case T_LET: case T_VAR: case T_CONST: case T_REUSABLE: {

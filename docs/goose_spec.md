@@ -3538,7 +3538,14 @@ way and draws a warning naming the `= "sqrtf"` form (except in a package
 fetched from a git source, since it is up to that package's authors to
 change it). A declaration giving both strings is an error. An `extern fn`
 is top-level only, fully typed, not generic, and joins overload resolution
-like any function. A call compiles to a direct C call with no
+like any function. `extern pure fn` declares the C function free of
+effects: it reads what it is handed and writes nothing but its result,
+neither a pointee of its parameters nor a global, and performs no input or
+output. The implementation trusts the declaration and uses it where an
+effect would be observable, in the body of a `par for` (§11.3); `pure` is
+an error on a function with a body, whose effects the implementation
+infers. It is a contextual keyword, a name anywhere but directly before
+an extern's `fn`. A call compiles to a direct C call with no
 calling-convention extras, and a prototype is emitted from the declaration
 unless the runtime declares the symbol (the `os` library's `gs_os_*`
 functions, declared in `src/runtime/runtime_ext.h` and defined in

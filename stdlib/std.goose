@@ -17,8 +17,8 @@ fn clamp<T>(x: T, lo: T, hi: T) -> T {
 
 fn abs<T>(x: T) -> T { if x < 0 { return -x; } return x; }
 // libm's, which clear the sign bit: abs(-0.0) is 0.0, as IEEE 754 has it.
-extern fn abs(x: f32) -> f32 = "fabsf";
-extern fn abs(x: f64) -> f64 = "fabs";
+extern pure fn abs(x: f32) -> f32 = "fabsf";
+extern pure fn abs(x: f64) -> f64 = "fabs";
 
 // Truncating remainder pairs with `/`. The product stays between a and
 // zero; divisor -1 has remainder zero even when its quotient cannot fit.
@@ -71,9 +71,9 @@ fn next_pow2(x: i64) -> i64 {
 
 // The bits set, and the leading / trailing zero bits, 64 for zero: the
 // runtime's (src/runtime/runtime_ext.h), one instruction where it can.
-extern fn popcount(x: u64) -> i64 = "gs_popcount";
-extern fn clz(x: u64) -> i64 = "gs_clz";
-extern fn ctz(x: u64) -> i64 = "gs_ctz";
+extern pure fn popcount(x: u64) -> i64 = "gs_popcount";
+extern pure fn clz(x: u64) -> i64 = "gs_clz";
+extern pure fn ctz(x: u64) -> i64 = "gs_ctz";
 
 // a * b in 128 bits: mul_hi is the high half (the runtime's, one
 // instruction where the C compiler has one), and mul_wide both halves from
@@ -109,19 +109,19 @@ fn sub_borrow(a: u64, b: u64, c: u64) -> u64, u64 {
 // negative n turns the other way. Masking n first makes its conversion to
 // i64 exact at every count type. These and byte_swap are the runtime's, so
 // that each is one instruction where the C compiler has one.
-extern fn bits_detail::rotl32(x: u32, n: i64) -> u32 = "gs_rotl32";
-extern fn bits_detail::rotl64(x: u64, n: i64) -> u64 = "gs_rotl64";
-extern fn bits_detail::rotr32(x: u32, n: i64) -> u32 = "gs_rotr32";
-extern fn bits_detail::rotr64(x: u64, n: i64) -> u64 = "gs_rotr64";
+extern pure fn bits_detail::rotl32(x: u32, n: i64) -> u32 = "gs_rotl32";
+extern pure fn bits_detail::rotl64(x: u64, n: i64) -> u64 = "gs_rotl64";
+extern pure fn bits_detail::rotr32(x: u32, n: i64) -> u32 = "gs_rotr32";
+extern pure fn bits_detail::rotr64(x: u64, n: i64) -> u64 = "gs_rotr64";
 fn rotl<N>(x: u32, n: N) -> u32 { bits_detail::rotl32(x, (n & 31) as i64) }
 fn rotl<N>(x: u64, n: N) -> u64 { bits_detail::rotl64(x, (n & 63) as i64) }
 fn rotr<N>(x: u32, n: N) -> u32 { bits_detail::rotr32(x, (n & 31) as i64) }
 fn rotr<N>(x: u64, n: N) -> u64 { bits_detail::rotr64(x, (n & 63) as i64) }
 
 // x with its bytes in the opposite order.
-extern fn bits_detail::byte_swap16(x: u16) -> u16 = "gs_byte_swap16";
-extern fn bits_detail::byte_swap32(x: u32) -> u32 = "gs_byte_swap32";
-extern fn bits_detail::byte_swap64(x: u64) -> u64 = "gs_byte_swap64";
+extern pure fn bits_detail::byte_swap16(x: u16) -> u16 = "gs_byte_swap16";
+extern pure fn bits_detail::byte_swap32(x: u32) -> u32 = "gs_byte_swap32";
+extern pure fn bits_detail::byte_swap64(x: u64) -> u64 = "gs_byte_swap64";
 fn byte_swap(x: u16) -> u16 { bits_detail::byte_swap16(x) }
 fn byte_swap(x: u32) -> u32 { bits_detail::byte_swap32(x) }
 fn byte_swap(x: u64) -> u64 { bits_detail::byte_swap64(x) }
@@ -342,8 +342,8 @@ fn rand_f32(r: rng&) -> f32 { (rand_u64(r) >> 40) * (1.0 / 16777216.0) }
 
 // std imports nothing, so it names the two libm functions rand_gaussian needs
 // itself, in a namespace of their own, apart from math's sqrt and log.
-extern fn rand_detail::sqrt(x: f64) -> f64 = "gs_sqrt";
-extern fn rand_detail::log(x: f64) -> f64 = "gs_log";
+extern pure fn rand_detail::sqrt(x: f64) -> f64 = "gs_sqrt";
+extern pure fn rand_detail::log(x: f64) -> f64 = "gs_log";
 
 // Gaussian: the standard normal distribution (mean 0, variance 1), by
 // Marsaglia's polar method. A point
@@ -614,7 +614,7 @@ fn byte_set(bytes: u8[:]) -> ByteSet {
 }
 
 // The first i with s[i] in the set, -1 if none.
-extern fn find_any(s: const u8[:], set: const ByteSet&) -> i64 = "gs_find_any";
+extern pure fn find_any(s: const u8[:], set: const ByteSet&) -> i64 = "gs_find_any";
 
 // find_pair, but for its check of d.
 extern fn byte_set_pair(s: const u8[:], a: const ByteSet&, d: i64,
@@ -1973,7 +1973,7 @@ fn float_text::eisel_lemire(mant: u64, exp10: i64) -> f64, bool {
 // The C library's split of a double into a fraction in [0.5, 1) and a power
 // of two, and its inverse.
 extern fn float_text::frexp(x: f64, e: i32&) -> f64;
-extern fn float_text::ldexp(x: f64, e: i32) -> f64;
+extern pure fn float_text::ldexp(x: f64, e: i32) -> f64;
 
 // The digits of the shortest form of x, finite and not zero, by magnitude:
 // the runtime's own, what print writes, into out, which holds at least 17.

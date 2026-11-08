@@ -1667,6 +1667,10 @@ struct SFunction {
     // `frame#` and, where the coroutine has a resume type, `resumed#`.
     SFunction *coro = nullptr;
     bool isextern = false;      // A C function behind a Goose signature (§7.10); no body.
+    // An extern declared `pure`: the declarer's word that the C function
+    // has no effect but its result (§7.10), which lets a par for body
+    // call it (§11.3).
+    bool ispure = false;
     bool isexport = false;      // A Goose function exposed through a C ABI wrapper.
     string cname;               // Its C symbol (the Goose name unless spelled out).
     // The shared library an extern block binds it from by that symbol as

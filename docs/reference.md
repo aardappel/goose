@@ -4613,7 +4613,13 @@ What may cross is exactly what has a plain C shape:
 
 Results are one scalar or flat fixed-size value, or nothing. Everything
 else (`varint`s, references inside structs, variable or resizable values
-by value, optionals) is rejected at the declaration. A parameter is as
+by value, optionals) is rejected at the declaration. `extern pure fn`
+declares that the C function has no effect but its result: it writes
+nothing it is handed and nothing global, and does no input or output. The
+compiler takes the declarer's word for it, and that word is what lets the
+iterations of a `par for` call it ([section 22](#22-threads)); `math`'s
+functions are declared this way. `pure` goes directly before `fn` and is a
+name everywhere else. A parameter is as
 writable as its type says, so a read-only argument needs it declared
 `const`. C must not keep a borrowed argument beyond the call. The
 program's own C goes in a sidecar `foo.build` beside `foo.goose`
