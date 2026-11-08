@@ -12,7 +12,10 @@ diagnostic substrings in their source and the compiler's normal error exit.
 `// warning:` substrings declare the warnings a fixture's typecheck prints,
 one warning line each, in any order; a positive fixture without them must
 print none. A first-line `runtime-debug` marker adds a targeted
-GS_DEBUG=1 run, alongside the existing codegen_exec debug coverage.
+GS_DEBUG=1 run, alongside the existing codegen_exec debug coverage. A
+first-line `par-test` marker runs each built program once more with
+GOOSE_THREADS=1, so a `par for` program's output is checked not to depend on
+the pool (§11.3).
 A first-line `dump-runtime` marker also executes the parser's dump, checking
 that stable roundtripping preserved the original program's behavior.
 
@@ -972,6 +975,22 @@ class Runner:
                     if out is None:
                         bad = True
                         continue
+                    # A par for program prints the same bytes whatever runs
+                    # its iterations (§11.3): once more on one thread.
+                    if "par-test" in first_line(f):
+                        with self.gpu(modules):
+                            code1, out1, err1 = tc.run_capture(
+                                argv, env=dict(os.environ, GOOSE_THREADS="1"))
+                        seq = self.check_run(name, f"-O{ol} GOOSE_THREADS=1 {f.name}", code1,
+                                             out1, err1)
+                        if seq is None:
+                            bad = True
+                            continue
+                        if seq != out:
+                            self.fail(f"par-test-differs -O{ol} {f.name}",
+                                      f"pool:\n{out}\nGOOSE_THREADS=1:\n{seq}")
+                            bad = True
+                            continue
                     runs[ol] = out
                 if not bad:
                     self.check_outputs(f, "cgen", runs)
