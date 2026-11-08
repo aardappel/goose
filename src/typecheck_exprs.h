@@ -51,6 +51,8 @@ inline TypeCheck::LVal TypeCheck::CheckLValue(Node *n) {
         lv.letname = vd->name;
         lv.copyof = vd->copybind ? vd : nullptr;
         lv.reusable = vd->reusable;
+        lv.basevar = vd;
+        ParCaptureLV(vd, lv, n);
         n->exprtype = vd->type;
         if (IsRefOrSlice(lv.type)) {
             Val v;
@@ -67,6 +69,7 @@ inline TypeCheck::LVal TypeCheck::CheckLValue(Node *n) {
         auto lv = LValueBase(d->obj);
         auto base = lv.type;
         DerefLValue(lv, d->obj);
+        ReapplyParCapture(lv);
         CheckAccessorOwner(d, d->accessorowner, lv.type);
         ResolveMemberLValue(lv, d);
         if (lv.intemp) NoRelRefTempRead(d->obj, base, lv.type);
@@ -78,6 +81,7 @@ inline TypeCheck::LVal TypeCheck::CheckLValue(Node *n) {
         auto lv = LValueBase(ix->obj);
         DerefLValue(lv, ix->obj);
         SliceProvenance(lv, ix->obj);
+        ReapplyParCapture(lv);
         TypeExpr *elem;
         if (lv.type->kind == TY_SLICE) {
             elem = lv.type->sub;
@@ -94,6 +98,14 @@ inline TypeCheck::LVal TypeCheck::CheckLValue(Node *n) {
         if (lv.intemp) NoRelRefTempRead(ix->obj, lv.type, elem);
         CheckIntAny(ix->idx);
         if (lv.type->cq) lv.writable = false;   // An element of a const value.
+        // Inside a par for body, the element at the loop variable of a
+        // captured array is the iteration's own, writable as the array is
+        // outside the body (§11.3); the path on from it is ordinary.
+        if (lv.parcapt && IsParBinder(ix->idx)) {
+            lv.writable = lv.parwritable && !lv.type->cq;
+            ParOwnedUse(lv.parcapt, ix->obj);
+            lv.parcapt = nullptr;
+        }
         lv.letbound = false;
         lv.type = elem;
         lv.var = nullptr;
@@ -787,6 +799,14 @@ inline Val TypeCheck::DecayRef(const Val &v) {
         }
     }
     r.isvarint = IsVarintT(v.type->ref->sub);
+    r.basevar = v.basevar;
+    // The pointee of a captured reference is the parent's storage (§11.3).
+    if (v.parcapt) {
+        r.parcapt = v.parcapt;
+        r.parwritable = r.writable;
+        r.writable = false;
+        if (r.hasslot) r.slot.writable = false;
+    }
     return r;
 }
 
@@ -1590,6 +1610,8 @@ inline Val TypeCheck::CheckRefOf(Unary *x) {
     if (lv.var && lv.type->kind == TY_SLICE)
         v.writable = v.writable && RefProvOf(lv.var).writable;
     v.type->cq = !v.writable;   // `&x` of a const value is a `const T&` (§9.5).
+    v.basevar = lv.basevar;
+    if (v.writable && x->writes) NoteWrite(v, lv.basevar);
     if (lv.var && v.writable && x->writes) NoteWritableRef(lv.var, x);
     if (auto sv = SliceVarOf(lv.var)) sv->slotref = true;
     return v;

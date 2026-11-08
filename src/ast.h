@@ -821,6 +821,16 @@ struct Val : Prov {
     // any of several, or anywhere a root only bounds (TypeCheck::HolderSource).
     VarDef *holderfrom = nullptr;
     FnValBind fnv;               // When type is TY_FN.
+    // The variable a path to the value started at, if any: what a write
+    // through the value writes, as the body that names it sees it
+    // (TypeCheck::NoteWrite).
+    VarDef *basevar = nullptr;
+    // Inside a par for body (§11.3): the captured variable the value was
+    // read from, whose places the body may only read, and how writable
+    // it would have been outside the body, which the element at the loop
+    // variable and a chunk at it get back (TypeCheck::ParCapture).
+    VarDef *parcapt = nullptr;
+    bool parwritable = false;
 };
 
 // ---------------------------------------------------------------------------
@@ -1352,6 +1362,11 @@ NODE(LoopExpr)
     LoopExpr(Line l, Block *_body) : Node(l, NKind), body(_body) {}
 NODE_END
 
+// The parallel levels a loop asks for (§11.3), by the keywords before its
+// `for`: lanes of the calling thread (`simd`), child threads of the
+// program (`par`), or both.
+enum ParFlags { PF_SIMD = 1, PF_PAR = 2 };
+
 NODE(ForLoop)
     BCE_WALK
     // Set by BCE for array/slice iteration: nothing in the body can change the
@@ -1399,6 +1414,12 @@ NODE(ForLoop)
     // A yield in the body was checked: the loop runs on those variables
     // (ForLoop::CgStmt).
     bool suspends = false;
+    int par = 0;                // ParFlags: `simd for`, `par for`, `par simd for` (§11.3).
+    // Filled by typecheck for a marked loop: the parameter class roots
+    // whose distinctness (RootArg::exact) its race check relied on. That
+    // bit is final only once every call site is seen, so codegen checks
+    // them again (CodeGen::CheckParExact).
+    vector<VarDef *> parexactroots;
     ForLoop(Line l, bool _byref, string_view _var, string_view _idxvar, Node *_iter, Block *_body)
         : Node(l, NKind), byref(_byref), var(_var), idxvar(_idxvar), iter(_iter), body(_body) {}
 NODE_END
@@ -2565,6 +2586,18 @@ struct FnRecord {
 // One monomorphic specialization of a function: the unit of typechecking and
 // of later codegen. The body is an Ast-owned clone with annotations filled;
 // only a recursive round's previous analysis record is owned here.
+// What running a body does beside computing (§11.3): the effects a par for
+// body and everything it calls may not have, since an iteration's only
+// effect on the world is its writes to the places it owns.
+enum Effect {
+    E_IO = 1,        // print
+    E_QUEUE = 2,     // qput, qget, qpoll, qlimit
+    E_THREAD = 4,    // thread_spawn, thread_spawn_contained, thread_wait
+    E_EXIT = 8,      // exit
+    E_EXTERN = 16,   // a call of an extern fn not declared pure
+    E_STACK = 32,    // a variable-size local or temporary, which needs a data stack
+};
+
 struct FnSpec {
     SFunction *sf = nullptr;
     FnSpec *lexparent = nullptr;   // Defining specialization (or body), for nested fns.
@@ -2651,6 +2684,14 @@ struct FnSpec {
     // a linear value into storage (a replace, a trusted fn's assignment): what
     // a caller knew to be empty may not be after a call (TypeCheck::NoteLinearFill).
     bool fillslinear = false;
+    // The Effect bits of the body and of what it calls, and the variables
+    // outside its own activation (free variables, globals) that it or a
+    // callee writes, each as the root of the place written (TypeCheck::
+    // NoteWrite): what a par for body may not reach through a call
+    // (§11.3). Accumulated while the body is checked, so a call into a
+    // recursive cycle in progress sees the member's effects so far.
+    int effects = 0;
+    set<VarDef *> outerwrites;
     // Calls that reused this spec, with the call path each was checked on: a
     // target recorded later applies to those paths too. The call that created
     // the spec needs no entry, since its path starts every path a target

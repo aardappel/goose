@@ -158,7 +158,7 @@ struct Parser {
             case T_DEFER: case T_RETURN: case T_BREAK: case T_CONTINUE:
                 return !declaration;
             default:
-                return AtInline() || AtCheckfree() || AtDeprecated() || AtTrusted() || AtCoro() || AtPure();
+                return AtInline() || AtCheckfree() || AtDeprecated() || AtTrusted() || AtCoro() || AtPure() || AtPar();
         }
     }
 
@@ -314,6 +314,12 @@ struct Parser {
     // one on a function with a body is reported for what it is.
     bool AtPure() {
         return lex.tok == T_IDENT && lex.attr == "pure" && lex.PeekTok() == T_FN;
+    }
+
+    // `par` before `for` or `simd for` (§11.3), a statement start.
+    bool AtPar() {
+        return lex.tok == T_IDENT && lex.attr == "par" &&
+               (lex.PeekTok() == T_FOR || lex.PeekTok() == T_SIMD);
     }
 
     // `checkfree` likewise, before the rest of a declaration's modifiers
@@ -1564,6 +1570,24 @@ struct Parser {
     Node *ParseExpr() {
         auto line = CurLine();
         if (AtYield()) return ParseYield();
+        // `par for`, `simd for`, `par simd for` (§11.3); `par` is a name
+        // anywhere else.
+        auto par = 0;
+        if (lex.tok == T_IDENT && lex.attr == "par" &&
+            (lex.PeekTok() == T_FOR || lex.PeekTok() == T_SIMD)) {
+            lex.Next();
+            par |= PF_PAR;
+        }
+        if (lex.tok == T_SIMD && (par || lex.PeekTok() == T_FOR)) {
+            lex.Next();
+            par |= PF_SIMD;
+            if (lex.tok != T_FOR) Error("simd before a loop starts a `simd for`: for expected");
+        }
+        if (par) {
+            auto e = ParseFor(par);
+            if (stmt_level) stmt_ended = true;
+            return e;
+        }
         switch (lex.tok) {
             case T_IF: {
                 auto e = ParseIf();
@@ -1661,7 +1685,7 @@ struct Parser {
         return Finish(New<IfExpr>(line, cond, thenb, elseb));
     }
 
-    Node *ParseFor() {
+    Node *ParseFor(int par = 0) {
         auto line = CurLine();
         lex.Next();
         if (lex.tok == T_BITAND) Role(R_UNARY);
@@ -1692,6 +1716,7 @@ struct Parser {
         auto f = New<ForLoop>(line, byref, var, idxvar, iter, ParseBlockExpr("for body"));
         f->vartype = vartype;
         f->idxtype = idxtype;
+        f->par = par;
         return Finish(f);
     }
 
@@ -2483,8 +2508,11 @@ struct Parser {
                 b->stmts.push_back(vd);
                 return true;
             }
+            case T_SIMD:
+                if (lex.PeekTok() == T_FOR) break;   // A `simd for` loop (§11.3).
+                [[fallthrough]];
             case T_RECURSIVE: case T_FN: case T_THREADFN: case T_EXTERN: case T_EXPORT:
-            case T_SIMD: nestedfndecl:
+            nestedfndecl:
                 b->stmts.push_back(ParseFnDecl(true));
                 return true;
             case T_GUARD:

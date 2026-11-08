@@ -143,6 +143,8 @@ inline Val Ident::Check(TypeCheck &tc, TypeExpr *) {
                 else v.contents = vd->contents;
             }
         }
+        v.basevar = vd;
+        tc.ParCapture(vd, v, this);
         return v;
     }
     // A type parameter bound to a function value, or a named function: a
@@ -500,6 +502,7 @@ inline Val Dot::Check(TypeCheck &tc, TypeExpr *) {
     if (auto bd = LookupBuiltin(name); bd && (bd->flags & BF_PROPERTY)) {
         if (RecvKindOf(t) & bd->recv) {
             member = bd->kind;
+            tc.ParLengthRead(ov, obj);
             Val v;
             assert(bd->rets[0] == 'i');
             v.type = tc.ast.inttypes[IS_I64];
@@ -530,6 +533,7 @@ inline Val SliceExpr::Check(TypeCheck &tc, TypeExpr *) {
     auto lv = tc.LValueBase(obj, cmpview);
     tc.DerefLValue(lv, obj);
     tc.SliceProvenance(lv, obj);
+    tc.ReapplyParCapture(lv);
     TypeExpr *elem;
     if (lv.type->kind == TY_SLICE) elem = lv.type->sub;
     else if (lv.type->kind == TY_ARRAY) elem = lv.type->arr->sub;

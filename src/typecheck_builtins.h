@@ -47,6 +47,7 @@ inline Val TypeCheck::CheckBuiltin(Call *c, const BuiltinDef &d, vector<Node *> 
         Error(c, cat(d.name, " takes ", (int64_t)d.minargs,
                      d.minargs == d.maxargs ? string() : cat("-", (int64_t)d.maxargs),
                      " argument(s), ", (int64_t)args.size(), " given"));
+    NoteEffect(BuiltinEffects(d.kind));
     // The fully custom builtins first.
     switch (d.kind) {
         case B_PRINT:
@@ -361,6 +362,7 @@ inline Val TypeCheck::CheckBuiltin(Call *c, const BuiltinDef &d, vector<Node *> 
                 rv.ClearReads();
                 rv.reached = LoadType(rt);
             }
+            if (rv.parcapt) rv.writable = false;   // The pointee is the parent's (§11.3).
         }
         if (rt->kind == TY_ARRAY) {
             ak = rt->arr->akind;
@@ -374,6 +376,7 @@ inline Val TypeCheck::CheckBuiltin(Call *c, const BuiltinDef &d, vector<Node *> 
         if ((d.flags & BF_WRITE) && !rv.writable)
             Error(c, cat("cannot .", d.name, " through a non-writable value "
                          "(let, const, or a read-only instantiation, §9.5)"));
+        if (d.flags & BF_WRITE) NoteWrite(rv, rv.basevar);
         // A reference that may point at such a pool, but is not a pool
         // reference, says so.
         auto notpoolref = [&](int ru) -> string {
@@ -591,6 +594,13 @@ inline Val TypeCheck::CheckBuiltin(Call *c, const BuiltinDef &d, vector<Node *> 
         if (rt->kind == TY_SLICE) v.reached = elem;
         if (rt->cq) v.writable = false;
         v.type->cq = !v.writable;
+        // Inside a par for body, the chunk at the loop variable is the
+        // iteration's own, writable as the receiver is outside it (§11.3).
+        if (rv.parcapt && IsParBinder(args[d.kind == B_CHUNK ? 1 : 2])) {
+            v.writable = rv.parwritable && !rt->cq;
+            v.type->cq = !v.writable;
+            ParOwnedUse(rv.parcapt, args[0]);
+        }
         return v;
     }
     // A slice pool's operations (§5.4). A slice handed back must be one of
@@ -1160,6 +1170,7 @@ inline FnSpec *TypeCheck::UserFormatIn(Call *c, TypeExpr *t, string_view ns,
         ApplyCalleeRebinds(sp);
         ApplyCalleeGrows(c, sp, argvals, "format");
         c->fmtspecs.push_back({ t, sp });
+        PropagateEffects(sp);
         return sp;
     }
     return nullptr;

@@ -149,6 +149,9 @@ struct TypeCheck {
         // holder root says (TempContents), not into the temporary.
         bool intemp = false;
         ReadBack contents;
+        VarDef *basevar = nullptr;   // As Val::basevar.
+        VarDef *parcapt = nullptr;   // As Val::parcapt, Val::parwritable (§11.3).
+        bool parwritable = false;
     };
 
     // What a nested function's body can name outside its own scopes (§7.5),
@@ -353,6 +356,88 @@ struct TypeCheck {
 
     vector<Frame> frames;
     vector<Scope> scopes;
+
+    // The body of a par for or simd for being checked (§11.3), innermost
+    // last. Its iterations run in any order on any thread of the program,
+    // so of what the enclosing function and the globals hold the body may
+    // write only what no other iteration touches: every captured variable
+    // is read-only inside it (ParCapture), but for the element a `for &x`
+    // binds, the element at the loop variable of a captured array and a
+    // chunk at it (CheckLValue, CheckBuiltin), and a captured local that
+    // one operator accumulates, a reduction (ParCapturedWrite). What the
+    // body calls may have no effect but writes to what it is handed, and a
+    // captured array the iterations write may not alias one they read
+    // freely (CheckParBody). The rules judge the code of the frame the loop
+    // is in; a function called from the body is judged by its summary
+    // (FnSpec::effects, FnSpec::outerwrites).
+    struct ParBody {
+        ForLoop *loop = nullptr;
+        int frame = 0;          // The real frame the loop is in.
+        int varbase = 0;        // vars.size() at the body's start: variables below are captured.
+        int loopscope = 0;      // The loop's own scope: a break may not reach it or beyond.
+        set<VarDef *> locals;   // Declared inside the body: the iteration's own.
+        set<VarDef *> written;  // Roots of the captured places the body writes (NoteWrite).
+        // Mentions of captured variables other than as `a[i]` with the loop
+        // variable, as the receiver of chunk(i, n), or as `a.len`: where a
+        // may alias a written root, the iterations race.
+        map<VarDef *, vector<Node *>> freeuses;
+        // Captured locals accumulated by one compound operator, the
+        // reductions: the operator, and the assignments' target nodes, the
+        // only mentions of them the body may make.
+        map<VarDef *, TType> reductions;
+        set<Node *> reductionwrites;
+    };
+    deque<ParBody> parbodies;
+    struct ParScope {
+        TypeCheck &tc;
+        ParBody *pb = nullptr;
+        ParScope(TypeCheck &t, ForLoop *x) : tc(t) {
+            if (!x->par) return;
+            tc.parbodies.push_back({});
+            pb = &tc.parbodies.back();
+            pb->loop = x;
+            pb->frame = tc.RealFrameIndex();
+            pb->varbase = (int)tc.vars.size();
+            pb->loopscope = (int)tc.scopes.size() - 1;
+        }
+        ~ParScope() { if (pb) tc.parbodies.pop_back(); }
+    };
+    ParBody *CurParBody();
+    bool ParCaptured(VarDef *vd);
+    void ParCapture(VarDef *vd, Val &v, Node *at);
+    void ParCaptureLV(VarDef *vd, LVal &lv, Node *at);
+    void ReapplyParCapture(LVal &lv);
+    bool IsParBinder(Node *idx);
+    void ParOwnedUse(VarDef *vd, Node *at);
+    void ParLengthRead(const Val &recv, Node *at);
+    void ParCapturedWrite(Node *at, Node *target, LVal &lv, TType op);
+    void NoteWrite(const Roots &r, VarDef *basevar);
+    void NoteEffect(int bits);
+    void PropagateEffects(FnSpec *callee);
+    void CheckParBody(ForLoop *x, ParBody &pb);
+    bool MayAlias(VarDef *a, VarDef *b, ForLoop *x);
+    bool ClassExact(VarDef *cls);
+    static const char *ParName(const ForLoop *x) {
+        return x->par & PF_PAR ? (x->par & PF_SIMD ? "par simd for" : "par for") : "simd for";
+    }
+    static int BuiltinEffects(int kind) {
+        switch (kind) {
+            case B_PRINT: return E_IO | E_STACK;
+            case B_STR: return E_STACK;
+            case B_QPUT: case B_QGET: case B_QPOLL: case B_QLIMIT: return E_QUEUE;
+            case B_THREAD_SPAWN: case B_THREAD_SPAWN_CONTAINED: case B_THREAD_WAIT: return E_THREAD;
+            case B_EXIT: return E_EXIT;
+            default: return 0;
+        }
+    }
+    static const char *EffectName(int bits) {
+        if (bits & E_IO) return "prints";
+        if (bits & E_QUEUE) return "uses a queue";
+        if (bits & E_THREAD) return "starts or waits for a worker";
+        if (bits & E_EXIT) return "exits the program";
+        if (bits & E_EXTERN) return "calls an extern fn not declared pure";
+        return "needs a data stack for a variable-size local or temporary";
+    }
     // The open blocks, outermost first, and the statement each is at: a
     // shrink asks whether a holder is mentioned again after that point
     // (UsedAfter, §5.1).

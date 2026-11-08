@@ -729,6 +729,7 @@ inline VarDef *TypeCheck::NewVar(string_view name, TypeExpr *type, Line l, bool 
     vd->depth = CurDepth();
     vd->ownerspec = frames.back().spec;
     vars.push_back(vd);
+    if (auto pb = CurParBody()) pb->locals.insert(vd);
     return vd;
 }
 
@@ -2110,6 +2111,12 @@ inline void TypeCheck::CheckFor(ForLoop *x) {
                              "loop's binder is for an integer range or count"));
             auto elem = t->kind == TY_ARRAY ? t->arr->sub : t->sub;
             elemtype = elem;
+            if (x->par && ClassOf(elem) != SC_FIXED)
+                Error(x, cat("a ", ParName(x), " walks fixed-size elements only, which its "
+                             "iterations take by index (§11.3): ", TypeStr(t), " is sequential"));
+            if (x->par && HasRelRefT(elem))
+                Error(x, cat("elements holding relative references are not supported in a ",
+                             ParName(x), " yet"));
             if (intemp) NoRelRefTempRead(x->iter, t, elem);
             x->iterkind = t->kind == TY_ARRAY ? IK_ARRAY : IK_SLICE;
             // Non-fixed elements bind by reference either way (§4.1).
@@ -2207,6 +2214,7 @@ inline void TypeCheck::CheckFor(ForLoop *x) {
             Error(x->iter, cat("optional value must be narrowed (if/guard/assert) before use: "
                                "the loop reads ", pathopt->name, " again before every "
                                "iteration, and its body may rebind it (§6.5)"));
+        ParScope ps(*this, x);
         if (readback) {
             auto slotread = SlotReadable(elemtype);
             auto rb = ReadBackRoot(elemtype, seqprov, seqprov.byteview,
@@ -2244,7 +2252,12 @@ inline void TypeCheck::CheckFor(ForLoop *x) {
         if (x->iterkind == IK_RANGE) CoroForVars(x, x->iter->exprtype, x->iter->exprtype);
         else if (x->iterkind == IK_COUNT) CoroForVars(x, x->iter->exprtype, x->iter->exprtype);
         else CoroForVars(x, ast.inttypes[IS_I64], nullptr);
+        // The elements a `for &x` hands out are the iterations' writes.
+        if (ps.pb && byref)
+            for (auto &a : seqprov.alts)
+                if (a.root && !IsTemp(a.root)) ps.pb->written.insert(a.root);
         CheckLoopBody(x->body);
+        if (ps.pb) CheckParBody(x, *ps.pb);
     });
     JoinBreakFlow(sc, true);
     LinearAgree(x, "loop");
@@ -2278,6 +2291,9 @@ inline void TypeCheck::CheckBreak(Break *b) {
     if (si == -2) Error(b, "break cannot cross a const for expansion boundary");
     if (si == -3) JumpLeavesDefer(b, "break");
     if (si < 0) Error(b, "break outside of a loop or block");
+    if (auto pb = CurParBody(); pb && si <= pb->loopscope)
+        Error(b, cat("break cannot leave the body of a ", ParName(pb->loop),
+                     ": every iteration runs, in any order (§11.3)"));
     if (b->val) {
         if (!Is<LoopExpr>(scopes[si].node) && !Is<EarlyBlock>(scopes[si].node))
             Error(b, "break with a value exits loop/block only");
@@ -2387,6 +2403,8 @@ inline void TypeCheck::CheckContinue(Node *n) {
     if (si < 0) Error(n, "continue outside of a loop");
     RequireLinearConsumed(scopes[si].varbase, n, "this continue", nullptr);
     RunLinearClaims(si);
+    if (auto pb = CurParBody(); pb && si < pb->loopscope)
+        Error(n, cat("continue cannot leave the body of a ", ParName(pb->loop), " (§11.3)"));
     auto &sc = scopes[si];
     sc.backedge = sc.backedges ? JoinFlow(sc.backedge, SaveFlow()) : SaveFlow();
     sc.backedges = true;
@@ -2686,6 +2704,7 @@ inline void TypeCheck::CheckVarDecl(VarDecl *vd, bool global) {
         d->depth = CurDepth();
         d->ownerspec = frames.back().spec;
         d->coroparam = vd->coroparam;
+        if (auto pb = CurParBody()) pb->locals.insert(d);
         return d;
     };
     // The calls into a recursive cycle this frame has been inside before the
@@ -2703,6 +2722,7 @@ inline void TypeCheck::CheckVarDecl(VarDecl *vd, bool global) {
         d->type = t;
         TrackLinear(d);
         if (global) CheckVarExtent(d, vd);
+        if (!global && ClassOf(t) != SC_FIXED) NoteEffect(E_STACK);
         if (v && IsRefOrSlice(t)) {
             BindRefProvenance(d, *v);
             if (t->cq) d->ref.writable = false;
@@ -3040,6 +3060,7 @@ inline void TypeCheck::CheckAssign(Assign *a) {
     // The variable assigned as a whole may hold nothing yet (UseLinear).
     Saved<Node *> oa(linearassigning, a->lval);
     auto lv = CheckLValue(a->lval);
+    ParCapturedWrite(a, a->lval, lv, a->op);
     // Generic code stores a whole value of a type parameter's type with `.=`
     // (§3.8): it rebinds where the type is a reference, and assigns as `=`
     // does where it is not, so moving elements never writes through them.
@@ -3049,6 +3070,7 @@ inline void TypeCheck::CheckAssign(Assign *a) {
     auto held = lv;
     auto throughref = a->op != T_DOTASSIGN && IsPlainRef(held.type);
     if (throughref) DerefLValue(held, a->lval);
+    NoteWrite(throughref ? held : lv, lv.basevar);
     // A shrink only frees element storage. A field path from a variable, or
     // from a reference to a resizable value, stays in that value's own
     // storage (a frame object's prefix included). A path through an element,
@@ -3229,6 +3251,7 @@ inline void TypeCheck::CheckRebind(Assign *a, LVal &lv) {
 
 // Provenance for writing the pointee of the reference at lv.
 inline bool TypeCheck::PointeeWritable(LVal &lv, Node *at) {
+    if (lv.parcapt) return false;   // The pointee is the parent's storage (§11.3).
     if (lv.var) {
         RequireAssigned(lv.var, at);
         return lv.var->ref.writable;
@@ -3466,6 +3489,9 @@ inline void TypeCheck::CompoundAssign(Assign *a, TypeExpr *st, bool writable) {
 inline void TypeCheck::CheckIncDec(IncDec *x) {
     auto lv = CheckLValue(x->lval);
     auto st = lv.type;
+    ParCapturedWrite(x, x->lval, lv, x->op);
+    if (IsPlainRef(lv.type) && lv.var) NoteWrite(RefProvOf(lv.var), lv.basevar);
+    else NoteWrite(lv, lv.basevar);
     auto writable = WholeWritable(lv);
     if (IsPlainRef(lv.type)) {
         st = lv.type->ref->sub;
@@ -3488,6 +3514,273 @@ inline void TypeCheck::NoIndexUpdate(Node *at, const char *op, TypeExpr *st) {
     Error(at, cat(op, " cannot update a ", TypeStr(st), ": what it computes is a plain ",
                   IntStorageName(st->intstorage), "; compute it, then convert it back with `as ",
                   TypeStr(st), "` (§3.11)"));
+}
+
+// ------------------------------------------------------------------
+// par for and simd for bodies (§11.3; the state is TypeCheck::ParBody).
+
+inline TypeCheck::ParBody *TypeCheck::CurParBody() {
+    if (parbodies.empty()) return nullptr;
+    auto &pb = parbodies.back();
+    return pb.frame == RealFrameIndex() ? &pb : nullptr;
+}
+
+// Whether vd is the enclosing function's or the program's, as the body
+// sees it: anything in scope that the body did not declare.
+inline bool TypeCheck::ParCaptured(VarDef *vd) {
+    auto pb = CurParBody();
+    if (!pb || !vd) return false;
+    if (vd->isglobal) return true;
+    if (pb->locals.count(vd)) return false;
+    for (auto i = (int)vars.size() - 1; i >= 0; i--)
+        if (vars[i] == vd) return i < pb->varbase;
+    return true;
+}
+
+inline void TypeCheck::ParCapture(VarDef *vd, Val &v, Node *at) {
+    if (!ParCaptured(vd)) return;
+    v.parcapt = vd;
+    v.parwritable = v.writable;
+    v.writable = false;
+    if (v.hasslot) v.slot.writable = false;
+    CurParBody()->freeuses[vd].push_back(at);
+}
+
+inline void TypeCheck::ParCaptureLV(VarDef *vd, LVal &lv, Node *at) {
+    if (!ParCaptured(vd)) return;
+    lv.parcapt = vd;
+    lv.parwritable = lv.writable;
+    lv.writable = false;
+    CurParBody()->freeuses[vd].push_back(at);
+}
+
+// A step through a reference or into a slice takes the path's writability
+// from the binding again (DerefLValue, SliceProvenance); inside a par body
+// the pointee and the elements are the parent's storage still.
+inline void TypeCheck::ReapplyParCapture(LVal &lv) {
+    if (!lv.parcapt) return;
+    lv.parwritable = lv.writable;
+    lv.writable = false;
+}
+
+inline bool TypeCheck::IsParBinder(Node *idx) {
+    auto pb = CurParBody();
+    auto id = Is<Ident>(idx);
+    return pb && id && id->vdef &&
+           (id->vdef == pb->loop->vdef || (pb->loop->idxdef && id->vdef == pb->loop->idxdef));
+}
+
+// A mention of a captured variable that no other iteration's writes can
+// reach: the one its path's base made is not a free use after all.
+inline void TypeCheck::ParOwnedUse(VarDef *vd, Node *at) {
+    auto pb = CurParBody();
+    if (!pb) return;
+    while (auto d = Is<Dot>(at)) at = d->obj;
+    auto it = pb->freeuses.find(vd);
+    if (it == pb->freeuses.end()) return;
+    auto &uses = it->second;
+    for (size_t i = uses.size(); i-- > 0;)
+        if (uses[i] == at) {
+            uses.erase(uses.begin() + i);
+            break;
+        }
+}
+
+// A length or capacity: nothing the body may do changes it.
+inline void TypeCheck::ParLengthRead(const Val &recv, Node *at) {
+    if (recv.parcapt) ParOwnedUse(recv.parcapt, at);
+}
+
+// A write whose path starts at a captured variable: the variable itself,
+// which a local integer may take as a reduction, or a path into it that
+// nothing made the iteration's own.
+inline void TypeCheck::ParCapturedWrite(Node *at, Node *target, LVal &lv, TType op) {
+    auto pb = CurParBody();
+    if (!pb || !lv.parcapt) return;
+    auto vd = lv.parcapt;
+    auto owner = vd->isglobal ? "program" : "function";
+    if (lv.var == vd) {
+        auto reduces = op == T_PLUSEQ || op == T_MINUSEQ || op == T_MULEQ || op == T_ANDEQ ||
+                       op == T_OREQ || op == T_XOREQ || op == T_INC || op == T_DEC;
+        if (reduces && !vd->isglobal && vd->isvar && IsIntT(vd->type) && !vd->type->ix) {
+            auto it = pb->reductions.find(vd);
+            if (it != pb->reductions.end() && it->second != op)
+                Error(at, cat(vd->name, " is accumulated with ", TName(it->second),
+                              " elsewhere in this ", ParName(pb->loop),
+                              " body: a reduction uses one operator throughout (§11.3)"));
+            pb->reductions[vd] = op;
+            pb->reductionwrites.insert(target);
+            return;
+        }
+        Error(at, cat(vd->name, " is a variable of the enclosing ", owner, ": the iterations of a ",
+                      ParName(pb->loop), " may not assign it (§11.3); accumulate an integer var "
+                      "with one of += -= *= &= |= ^= ++ -- as a reduction, or write a "
+                      "per-iteration element instead"));
+    }
+    if (!lv.writable)
+        Error(at, cat("this path writes into ", vd->name, ", which the enclosing ", owner,
+                      " owns: the body of a ", ParName(pb->loop), " writes a captured array "
+                      "only through its `for &x` element, at the loop variable's index, or "
+                      "through a chunk at it (§11.3)"));
+}
+
+// A write of the places rooted at r, by a path starting at basevar where
+// it did: the par body's written roots, and the specialization's writes
+// outside its own activation, through which a par body judges a call.
+inline void TypeCheck::NoteWrite(const Roots &r, VarDef *basevar) {
+    auto sp = CurRealFrame().spec;
+    auto pb = CurParBody();
+    auto outer = [&](VarDef *v) {
+        if (sp && v && !IsTemp(v) && !IsClassRoot(v) && (v->isglobal || v->ownerspec != sp))
+            sp->outerwrites.insert(v);
+    };
+    for (auto &a : r.alts) {
+        auto root = a.root;
+        if (!root || IsTemp(root)) continue;
+        if (pb && !pb->locals.count(root)) pb->written.insert(root);
+        outer(root);
+    }
+    outer(basevar);
+}
+
+inline void TypeCheck::NoteEffect(int bits) {
+    if (!bits) return;
+    if (auto sp = CurRealFrame().spec) sp->effects |= bits;
+}
+
+// A call's effects are the caller's, but for the writes of the caller's
+// own locals a nested callee reaches as free variables.
+inline void TypeCheck::PropagateEffects(FnSpec *callee) {
+    auto sp = CurRealFrame().spec;
+    if (!sp || !callee || callee == sp) return;
+    sp->effects |= callee->effects;
+    for (auto v : callee->outerwrites)
+        if (v->isglobal || v->ownerspec != sp) sp->outerwrites.insert(v);
+}
+
+// Whether the storage rooted at a and at b can be one: two parameter
+// classes are two call-site roots, distinct storage where both are exact
+// (RootArg::exact, which codegen confirms once every call site is seen);
+// a class may stand for a global's storage, never for a local's (§9.2).
+inline bool TypeCheck::MayAlias(VarDef *a, VarDef *b, ForLoop *x) {
+    if (!a || !b) return false;   // Static data is never written.
+    if (a == b) return true;
+    if (IsTemp(a) || IsTemp(b)) return false;
+    auto ca = IsClassRoot(a), cb = IsClassRoot(b);
+    if (ca && cb) {
+        if (!ClassExact(a) || !ClassExact(b)) return true;
+        x->parexactroots.push_back(a);
+        x->parexactroots.push_back(b);
+        return false;
+    }
+    if (ca || cb) {
+        // A class is written here, so it is not read-only storage; a scalar
+        // global is reached only through a reference parameter.
+        auto g = ca ? b : a;
+        if (!g->isglobal || (g->type && g->type->cq)) return false;
+        auto scalar = g->type && (g->type->kind == TY_INT || g->type->kind == TY_FLT ||
+                                  g->type->kind == TY_BOOL);
+        if (!scalar) return true;
+        auto sp = CurRealFrame().spec;
+        auto cls = ca ? a : b;
+        for (size_t k = 1; sp && k < sp->classroots.size(); k++)
+            if (sp->classroots[k] == cls)
+                for (size_t i = 0; i < sp->roots.size(); i++)
+                    if (sp->roots[i].cls == (int)k && sp->argtypes[i]->kind == TY_REF) return true;
+        return false;
+    }
+    return false;
+}
+
+inline bool TypeCheck::ClassExact(VarDef *cls) {
+    auto sp = CurRealFrame().spec;
+    if (!sp) return false;
+    for (size_t k = 1; k < sp->classroots.size(); k++)
+        if (sp->classroots[k] == cls)
+            for (auto &ra : sp->roots)
+                if (ra.cls == (int)k) return ra.exact;
+    return false;
+}
+
+// The body once checked: what it and its callees do beside writing what
+// they own (R3 to R5 of docs/design/child_threads.md §4.3), the reductions'
+// other mentions, and the race a free read of a captured array that may
+// alias a written one would be.
+inline void TypeCheck::CheckParBody(ForLoop *x, ParBody &pb) {
+    auto what = ParName(x);
+    auto owner = [](VarDef *v) { return v->isglobal ? "program" : "function"; };
+    function<void(Node *)> walk = [&](Node *n) {
+        if (!n) return;
+        if (auto vd = Is<VarDecl>(n))
+            for (auto d : vd->defs)
+                if (d && d->type && ClassOf(d->type) != SC_FIXED)
+                    Error(n, cat(d->name, " is a variable-size local: the body of a ", what,
+                                 " keeps fixed-size locals only, which need no data stack "
+                                 "(§11.3); size the output from the input and write into a "
+                                 "chunk of it instead"));
+        if (n->nftemp)
+            Error(n, cat("this expression makes a variable-size temporary, which needs a data "
+                         "stack: the body of a ", what, " is stackless (§11.3)"));
+        if (auto c = Is<Call>(n)) {
+            if (c->builtin >= 0)
+                if (auto e = BuiltinEffects(c->builtin))
+                    Error(n, cat(builtindefs[c->builtin].name, " ", EffectName(e),
+                                 ": the iterations of a ", what,
+                                 " have no effect but their writes (§11.3)"));
+            auto callee = [&](FnSpec *k) {
+                if (!k) return;
+                if (k->sf->isextern) {
+                    if (!k->sf->ispure)
+                        Error(n, cat("extern fn ", k->sf->name, " is not declared pure: the "
+                                     "iterations of a ", what, " call only functions without "
+                                     "effects (§11.3, §7.10)"));
+                    return;
+                }
+                if (k->effects)
+                    Error(n, cat(k->sf->name, " ", EffectName(k->effects), ": the iterations of a ",
+                                 what, " have no effect but their writes (§11.3)"));
+                if (!k->needs.empty())
+                    Error(n, cat(k->sf->name, " returns from a function outside the loop "
+                                 "(return ... from), which no iteration of a ", what,
+                                 " may do (§11.3)"));
+                for (auto v : k->outerwrites)
+                    if (ParCaptured(v))
+                        Error(n, cat(k->sf->name, " writes ", v->name, ", which the enclosing ",
+                                     owner(v), " owns: the iterations of a ", what,
+                                     " write only what they own (§11.3)"));
+            };
+            callee(c->spec);
+            for (auto d : c->dispatch) callee(d);
+            for (auto &fs : c->fmtspecs) callee(fs.second);
+        }
+        RunChildren(n, walk);
+    };
+    walk(x->body);
+    for (auto &[v, uses] : pb.freeuses) {
+        if (uses.empty()) continue;
+        if (auto it = pb.reductions.find(v); it != pb.reductions.end()) {
+            for (auto u : uses)
+                if (!pb.reductionwrites.count(u))
+                    Error(u, cat(v->name, " is accumulated with ", TName(it->second), " in this ",
+                                 what, ", so its value is final only after the loop: the body "
+                                 "may not read it (§11.3)"));
+            continue;
+        }
+        vector<VarDef *> roots;
+        if (IsRefOrSlice(v->type)) {
+            for (auto &a : RefProvOf(v).alts) roots.push_back(a.root);
+        } else {
+            roots.push_back(v);
+        }
+        for (auto w : pb.written)
+            for (auto r : roots)
+                if (MayAlias(r, w, x))
+                    Error(uses[0], cat(v->name, " may alias ",
+                                       IsClassRoot(w) ? string("a parameter") : string(w->name),
+                                       ", which the iterations of this ", what,
+                                       " write (§11.3): read it only at the loop variable's "
+                                       "index, or take what you need from it before the loop"));
+    }
 }
 
 }  // namespace goose

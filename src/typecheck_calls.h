@@ -549,6 +549,7 @@ inline Val TypeCheck::ResolveCall(Call *c, vector<SFunction *> &cands, FnSpec *e
     // A C function's parameters are what they say (§7.10): a read-only
     // reference or slice needs the parameter declared const.
     if (best.sf->isextern) {
+        if (!best.sf->ispure) NoteEffect(E_EXTERN);
         for (size_t i = 0; i < best.paramtypes.size() && i < argvals.size(); i++) {
             auto pt = best.paramtypes[i];
             if (!IsRefOrSlice(pt) || pt->cq || argvals[i].writable)
@@ -561,6 +562,7 @@ inline Val TypeCheck::ResolveCall(Call *c, vector<SFunction *> &cands, FnSpec *e
     // Arguments the re-check rebound by reference replace the originals.
     c->SetArgNodes(argnodes);
     c->spec = spec;
+    PropagateEffects(spec);
     CheckCalleeRelative(c, spec, argvals);
     CalleesReturn({ spec }, argsreach);
     WarnDeprecatedCall(*this, c, name, best.sf);
@@ -1463,6 +1465,7 @@ inline Val TypeCheck::TryDispatch(Call *c, vector<SFunction *> &cands, FnSpec *e
             first = spec;
         }
         c->dispatch.push_back(spec);
+        PropagateEffects(spec);
     }
     // As at an ordinary call, the cases' rebinds are judged where the
     // arguments leave the flow, and CalleesReturn says whether the call
@@ -1669,6 +1672,7 @@ inline FnSpec *TypeCheck::GetOrCreateSpec(MatchInfo &mi, vector<Val> &argvals, N
         ra.unknown = isrs ? ar.None() : ar.Unknown();
         // A `const` parameter is read-only whatever the argument (§9.5).
         ra.writable = argvals[i].writable && !pt->cq;
+        if (ra.writable) NoteWrite(argvals[i], argvals[i].basevar);
         // A pool reference only where the parameter can carry the freelist (§5.4).
         ra.reusable = CarriesPool(pt) ? argvals[i].reusable : 0;
         ra.exact = ar.Exact();
@@ -2365,6 +2369,7 @@ inline void TypeCheck::JoinCycle(FnSpec *spec, Node *callnode) {
 inline void TypeCheck::NoteTemp(Node *n, const Val &v, int cyclecalls) {
     auto nonfixed = v.type && NeedsCycleStack(v.type);
     n->nftemp = nonfixed && !v.lvalue && !v.pointee;
+    if (n->nftemp) NoteEffect(E_STACK);
     auto fi = (int)frames.size() - 1;
     if (frames[fi].cyclecalls == cyclecalls) return;
     if (auto c = Is<Call>(n); c && c->fvbody && nonfixed) {
@@ -3963,6 +3968,10 @@ inline void TypeCheck::ReturnThroughCalls(Val &v, int tf, Return *r) {
 
 inline void TypeCheck::CheckReturn(Return *r) {
     if (frames.back().isdefault) Error(r, "return outside of a function");
+    if (auto pb = CurParBody())
+        Error(r, cat("return cannot leave the body of a ", ParName(pb->loop), ": its iterations "
+                     "are independent of one another (§11.3); write a per-iteration element "
+                     "instead"));
     // Which function does this exit? `from f` names one on the current
     // compile-time path; a plain return inside a function value exits the
     // lexically enclosing named function (§7.6, §7.9).
