@@ -825,6 +825,8 @@ module.exports = grammar({
     loop_expression: $ => seq('loop', field('body', $.block)),
 
     for_expression: $ => seq(
+      optional('par'),
+      optional('simd'),
       'for',
       optional('&'),
       field('name', $.identifier),
