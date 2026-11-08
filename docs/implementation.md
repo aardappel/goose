@@ -6563,6 +6563,95 @@ written is.
   they now have one, and the program's C went from 6,811 lines to 5,212
   (23% less) at `-O2`.
 * **Tests.** `test/codegen/merged_specs.goose` (`docs/testing.md`).
+### 6.16 `par for` and `simd for`
+
+A marked loop (spec §11.3, `ForLoop::par`) is checked by the rules in
+`TypeCheck::ParBody` (typecheck_flow.h) and lowered two ways.
+
+* **Checking.** `CheckFor` opens a `ParBody` for the loop's scope: every
+  variable in scope below its `varbase`, and every global, is captured, and
+  `Ident::Check` and `CheckLValue` mark a value read from one `parcapt` and
+  read-only, remembering how writable it was (`parwritable`). The element
+  at the loop variable (`CheckLValue`'s index case), a chunk at it
+  (`CheckBuiltin`) and the `for &x` binder get that writability back; a
+  whole write to a captured integer `var` with one compound operator
+  registers a reduction (`ParCapturedWrite`); any other write into captured
+  storage is an error naming the variable. Effects are summarized per
+  specialization as the bodies are checked (`FnSpec::effects`, the builtins
+  and externs called, variable-size locals and temporaries; and
+  `FnSpec::outerwrites`, the free variables and globals a body or its
+  callees write, from `NoteWrite` at every write site), and `CheckParBody`
+  walks the body for its own effects and its callees' summaries. The race
+  check keeps every mention of a captured variable that is not at the loop
+  variable's index, a chunk at it, or a length (`freeuses`), and after the
+  body compares their roots with the roots the body wrote (`MayAlias`): two
+  parameter classes are distinct storage where every call site rooted them
+  exactly (`RootArg::exact`), which the loop records (`parexactroots`) and
+  codegen confirms once every call site is seen (`CheckParExact`), since
+  the bit is not part of the specialization key; a class may be a global's
+  storage and never a local's. The rules apply to the code of the frame the
+  loop is in; a nested function called from the body is judged by its
+  summary, so a specialization is never checked twice.
+* **`simd for` in place.** `ForLoop::CgStmt` emits the one plain C loop
+  under `GS_SIMD_LOOP` (`SimdHead`), each compiler's "ignore vector
+  dependencies" pragma, and skips the blocked forms.
+* **`par for` outlined.** `FindParLoops` makes a specialization per loop
+  before `CollectSpecs`, with the loop's body as its body and the binders
+  and the body's declarations re-owned to it, so the free variables
+  `CollectSpecs` finds are exactly the captures; the enclosing body reaches
+  it by an edge in place of the loop, walking only the range. `EmitParBody`
+  writes it as `static void <fn>_par(int64_t gs_lo, int64_t gs_hi, int64_t
+  gs_base, [T *gs_seq,] <captures>)`: the chunk loop over `gs_lo..gs_hi`,
+  binding the loop variable from `gs_i` (an index binder as `gs_i -
+  gs_base` for a range) or the element `gs_seq[gs_i]`, then the body as any
+  function's, through `GenLoopBody`; a `par simd for` puts the pragma on
+  this loop. Fixed-size captures the body may not write come by value
+  (`ParByValue`), so the loop reads locals where a nested function would
+  reload through pointers a store could alias; resizables, pools, bytes,
+  large fixed values and reduction variables come as a nested function's
+  free variables do. The body is stackless: a `needssp` body is refused
+  with a diagnostic, the checker having admitted no variable-size local.
+  `GenParFork`, at the loop's place in the enclosing function, evaluates
+  the range or the sequence view once, fills `struct gs_par_env_<fn>` with
+  it, the program instance (`gs_gl`) and the capture arguments in
+  `SigParams` order, and calls `gs_par_for(thunk, &env, lo, hi)` under `#if
+  GS_PAR`, else the thunk once over the whole range. The thunk sets
+  `gs_gl` and calls the body with the environment's members; for a
+  reduction it passes `&env.gs_red<k>[chunk]`, an accumulator per chunk
+  (`GS_PAR_MAXCHUNKS` of them) that the fork site sets to the operator's
+  identity for `gs_par_chunks(lo, hi)` chunks and folds into the variable
+  in chunk order after the join, `+` for the `-=` and `--` forms, whose
+  chunks accumulate the negated sum.
+* **The pool** (runtime_threads.h, `GS_PAR`, which is on in the runtime
+  object and in a standalone build of a program with a `par for`, and off
+  under TinyCC): `hardware_threads() - 1` threads, or `GOOSE_THREADS - 1`,
+  capped at `GS_PAR_MAXCHUNKS - 1`, started at the first fork and never
+  stopped. One fork at a time under `gs_pool.lock`: the forker writes the
+  job, bumps the generation with release, wakes the pool, runs chunk 0 and
+  waits for `done` to reach `chunks - 1`, spinning `GOOSE_SPIN` (200,000)
+  iterations before parking on a condition variable; a pool thread spins
+  and parks the same way for a new generation, takes the chunk of its
+  index, and counts itself done. Chunks are static and contiguous, their
+  lengths differing by at most one (`gs_par_chunk`), one per thread and no
+  more than there are iterations. A thread-local `gs_inpar` marks a thread
+  inside a fork; a fork there, from a contained worker (`gs_contain`), or
+  while another program thread holds the lock, runs the whole range on the
+  caller, so there is no nested fork and nothing waits on the pool from
+  inside a task. Pool threads take the C runtime's default native stack
+  (the executable's reserve on Windows).
+* **Measured** on the 32-thread development machine (clang-cl): a fork and
+  join of a 4096-element loop costs 3.4 µs; a 1024x1024 Mandelbrot by rows
+  (`par for y in H` with `img.chunk(y, H)`) takes 8.5 ms against 95 ms in
+  place and 27 ms with `GOOSE_THREADS=8`, the rows being uneven; a sum or
+  saxpy over 64M elements gains nothing, being bound by memory bandwidth on
+  one thread already. The outlined body costs nothing against the loop in
+  place once captures are by value (`GOOSE_THREADS=1` runs at the plain
+  loop's time).
+* **Tests.** `test/codegen/par_for_rules.goose` covers every owned form,
+  reductions, `simd` and nested loops; `test/threads/par_for_threads.goose`
+  forks over ranges large enough for every pool thread, and its `par-test`
+  marker has the runner run it again with `GOOSE_THREADS=1`; the
+  `test/errors_tc/par_for_*.goose` fixtures hold one rejected rule each.
 
 ---
 

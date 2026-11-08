@@ -2520,7 +2520,9 @@ one declared after it (§7.5).
 
 ### 6.5 `for`
 
-Built-in iteration only (no iterator protocol):
+Built-in iteration only (no iterator protocol); a `for` marked `simd`, `par`
+or `par simd` is one whose iterations may run on SIMD lanes or on other
+threads of the program (§11.3):
 
 * `for i in a..b` — integer range, half-open `[a..b)`; the bounds unify per
   §6.1 and `i` runs at that type (an `i32` range gives a 32-bit loop variable).
@@ -4939,7 +4941,84 @@ relative of the Linda tuple-space / coordination style.
   the queue holds keeps the messages queued, and puts fail until fewer than
   `n` remain. A limit of zero or less aborts with a runtime diagnostic.
 
-### 11.3 Dynamic stacks (future)
+### 11.3 Parallel loops: `simd for`, `par for`, `par simd for`
+
+```goose
+simd for i in n { ... }        // lanes: the calling thread, iterations on SIMD lanes
+par for i in n { ... }         // threads: contiguous chunks on child threads of the program
+par simd for i in n { ... }    // both: chunks on threads, lanes within each chunk
+```
+
+Every form of `for` (§6.5) takes the words: a range, a count, an array or
+slice by value or by `&x`, with or without an index binder. A marked loop
+computes what the `for` computes. Each word is a permission, never an
+instruction: `simd` lets the implementation spread the iterations over the
+SIMD lanes of the calling thread, `par` lets it run them on any number of
+threads of the same program instance, in any order and interleaving, and
+either may be ignored: the in-process backend runs every marked loop as
+the plain loop. The program's output, its aborts and its exit status do
+not depend on which, which the rules below ensure; a marked loop writes no
+thread count, chunk size or lane width. The body is a block of the
+enclosing function, as a `for` body is: it sees the function's locals and
+parameters and the program's globals, declares its own locals, and calls
+what it likes within the rules.
+
+What the body may touch, with `i` the loop variable (the binder of a range
+or count, the index binder of an array form):
+
+* **Captured places are read-only.** Every variable of the enclosing
+  function and every global is `const` inside the body, as a by-value
+  `for` binding is: no assignment, no growth or shrink, no write through a
+  reference or slice read out of one, and a reference made to one is a
+  `const` reference (§9.5). A call made from the body hands such a value
+  on read-only, and the callee is checked in that instantiation.
+* **An iteration writes what it owns.** The element a `for &x` form binds;
+  the element `a[i]` of a captured array or slice, and any path into it;
+  the run `a.chunk(i, n)` or `a.chunk_at(bounds, i)` of one (§3.3), and any
+  path into it; and the body's own locals, which exist once per iteration.
+  Runs and elements of distinct `i` are disjoint, which is a fact of the
+  builtins, not something the implementation proves; `a[i + 1]` is not
+  owned, and neither is a slice `a[lo..hi]` taken in the body.
+* **Integer reductions.** A captured `var` of an integer type that the
+  body updates with one of `+=`, `-=`, `*=`, `&=`, `|=`, `^=`, `++`, `--`,
+  always the same one, and does not otherwise mention, is a reduction: the
+  loop leaves in it what the sequential loop would, integers being exact in
+  any order of accumulation. A float is never a reduction; a float sum goes
+  through an element per iteration or per chunk (`partial[k] = acc`), which
+  the enclosing function adds up in the order it writes down.
+* **No other effect.** The body, and everything it calls, does not `print`,
+  use a queue or thread builtin (§11.2), `exit`, or call an `extern fn`
+  not declared `pure` (§7.10), and declares no variable-size local or
+  temporary (§3.4), so an iteration needs no data stack and runs on any
+  thread's native stack. An abort in an iteration (§9.3) ends the program as
+  one on main's thread does; where two iterations would abort, which is
+  reported is unspecified. A contained worker (§11.2) runs its marked loops
+  on its own thread, and an abort in one ends that worker as elsewhere in it.
+* **No exit across the boundary.** No `return`, and no `break` of the marked
+  loop or of anything outside it; `continue` ends the iteration, a `defer`
+  in the body runs at the iteration's end, and the loops and blocks written
+  inside the body take their own `break` and `continue`.
+* **No racing reads.** A captured array or slice that the iterations write,
+  through `for &x`, `a[i]` or a chunk, is read in the body only at the loop
+  variable's index or for its length, and so is any captured array or slice
+  that may be the same storage. Two parameters of the function are the same
+  storage only where a call handed them the same storage, which specializes
+  the function apart from the calls that did not (§7.7, §9.2); a parameter
+  and a global of a type a slice can view may be the same storage; a local
+  of the function is never another's.
+
+A `par for` reached while its thread is running an iteration of another,
+written in that body or reached through a call, runs its iterations on
+that thread; a `simd for` in a body is a lane loop on the thread running
+it; a plain `for` around a `par for` forks at every iteration. The threads
+a `par for` runs on are the process's, shared by every program instance in
+it, their count the implementation's (`hardware_threads()` less one on
+this one, settable from the environment); a program that wants fewer asks
+its deployment, not the language. The data-race promise of §11.2 holds as
+before: threads of different programs share nothing, and the iterations of
+a marked loop write only places the compiler showed they alone own.
+
+### 11.4 Dynamic stacks (future)
 
 This future feature is a resizable-of-resizables local in which each
 element owns its own dynamically created stack and is accessed through fat

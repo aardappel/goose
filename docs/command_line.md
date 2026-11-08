@@ -452,6 +452,8 @@ or, for the shell at hand, `source <(goose completion bash)`.
 | `GOOSE_CC` | The C compiler, where `--cc` is not given. |
 | `GOOSE_STDLIB` | The standard library's directory, where `--stdlib` is not given. |
 | `GOOSE_PROGRESS` | `plain` or `live`: how progress shows on stderr. |
+| `GOOSE_THREADS` | Read by a built program at its first `par for`: the threads its loops run on, the calling one included; `1` runs every `par for` in place. The default is `hardware_threads()`. |
+| `GOOSE_SPIN` | Read with it: how many iterations a thread of the pool spins before it parks between forks (200000). |
 | `NO_COLOR` | Set and not empty: no color, unless `--color` says otherwise. |
 | `CLICOLOR_FORCE` | Set to anything but 0: color, even when stderr is not a terminal. |
 | `GOOSE_TCCLIB` | Where TinyCC's headers and support library are, for a compiler moved away from both its installation and its build tree. |

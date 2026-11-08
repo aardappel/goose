@@ -4391,7 +4391,10 @@ the builtin, as a local hides any function. Spec §12,
 
 ## 22. Threads
 
-There is no shared mutable memory. A worker is declared `thread_fn`, and
+Between programs there is no shared mutable memory; within one, a loop
+marked `par for` runs its independent iterations on a pool of threads over
+the program's own memory, under rules the compiler checks
+([Parallel loops](#parallel-loops-par-for-and-simd-for) below). A worker is declared `thread_fn`, and
 the compiler compiles it and everything it calls as a **separate program**
 with its own data stacks and its own copies of the globals it uses. Those
 copies are taken from the spawning program at the moment of the spawn. A
@@ -4498,6 +4501,126 @@ Stack overflow, `exit(code)`, and aborts on main's thread still end the
 program. A worker that a contained worker starts with `thread_spawn` is
 not contained. Files and other resources opened through `extern fn` stay
 open. Spec §11.2.
+
+### Parallel loops: `par for` and `simd for`
+
+A `for` whose iterations do not depend on one another can say so, and the
+compiler checks the claim and runs the iterations where the word says:
+
+| Spelling | Where the iterations run |
+|---|---|
+| `simd for i in n { ... }` | the calling thread, which the C compiler may spread over SIMD lanes without proving the loop's independence itself |
+| `par for i in n { ... }` | the program's thread pool, in contiguous chunks, one per thread; the calling thread takes a chunk too |
+| `par simd for i in n { ... }` | both: chunks on threads, lanes within each chunk |
+
+Every form of `for` takes the words. A marked loop computes what the plain
+loop computes, and the words are permissions: `goose run` and
+`GOOSE_THREADS=1` run every marked loop in place, and the output is the
+same bytes. What a body may do is what keeps that true:
+
+```goose
+import math;
+
+let P = 4;                                  // partitions: one chunk per iteration
+
+fn saxpy(ys: f32[:], xs: const f32[:], a: f32) {
+    assert(xs.len == ys.len);
+    par simd for &y, i in ys { y = a * xs[i] + y; }   // y is ys[i]: this iteration's
+}
+
+// Keep the values above a threshold: each iteration fills its own chunk of
+// the output and reports how many, and the caller compacts.
+fn filter(vals: const i64[:], keep: i64[:], counts: i64[:], threshold: i64) {
+    assert(keep.len == vals.len && counts.len == P);
+    par for k in P {
+        let src = vals.chunk(k, P);         // a read-only view
+        let dst = keep.chunk(k, P);         // this iteration's run of keep
+        var n = 0;
+        for v in src { if v > threshold { dst[n] = v; n++; } }
+        counts[k] = n;                      // one element per iteration
+    }
+}
+
+fn count_and_sum(xs: const f64[:], partial: f64[:]) -> i64 {
+    var nonzero = 0;                        // an integer reduction: exact in any order
+    par for k in P {
+        var acc = 0.0;
+        for x in xs.chunk(k, P) { acc += sqrt(x); if x != 0.0 { nonzero++; } }
+        partial[k] = acc;                   // the float sum comes back per chunk
+    }
+    return nonzero;
+}
+
+fn main() {
+    var xs: f32[>..] = [1.0, 2.0, 3.0, 4.0];
+    var ys: f32[>..] = [1.0, 1.0, 1.0, 1.0];
+    saxpy(ys, xs, 2.0);
+    print(ys);
+
+    var vals: i64[>..] = [];
+    for i in 12 { vals.push((i * 7) % 11); }
+    var keep: i64[>..] = [];
+    keep.resize(vals.len, 0);
+    var counts: i64[>..] = [];
+    counts.resize(P, 0);
+    filter(vals, keep, counts, 5);
+    var kept: i64[>..] = [];
+    for k in P { kept.append(keep.chunk(k, P)[..counts[k]]); }
+    print(vals, " -> ", kept);
+
+    var fs: f64[>..] = [0.0, 1.0, 4.0, 9.0, 16.0, 25.0, 0.0, 36.0];
+    var partial: f64[>..] = [];
+    partial.resize(P, 0.0);
+    let n = count_and_sum(fs, partial);
+    var total = 0.0;
+    for p in partial { total += p; }       // in the order the program chose
+    print(n, " ", total);
+}
+```
+```
+[3.0, 5.0, 7.0, 9.0]
+[0, 7, 3, 10, 6, 2, 9, 5, 1, 8, 4, 0] -> [7, 10, 6, 9, 8]
+6 21.0
+```
+
+Inside the body, with `i` the loop variable:
+
+* Everything the body captures, the enclosing function's variables and the
+  globals, is read-only, as a by-value `for` binding is. A function called
+  from the body is handed such values read-only and is checked that way.
+* An iteration writes what it owns: the element a `for &x` binds, the
+  element `a[i]` of a captured array, a chunk `a.chunk(i, n)` or
+  `a.chunk_at(bounds, i)` of one ([section 5](#5-the-array-family)), paths
+  into those, and its own locals. `a[i + 1]` and a slice `a[lo..hi]` taken
+  in the body are not owned; the compiler says so where you write to them.
+* A captured integer `var` that the body only updates, with one of `+=`
+  `-=` `*=` `&=` `|=` `^=` `++` `--`, is a reduction and comes out as the
+  sequential loop would leave it. A float is not: give each iteration or
+  chunk an element of its own and add them up afterwards, in your order.
+* The body and what it calls do not print, use a queue, start or wait for
+  a worker, exit, or call an `extern fn` that is not declared `pure`
+  ([section 24](#24-calling-c-and-being-called-from-c)), and keep only
+  fixed-size locals: an iteration needs no data stack. `assert` and the
+  checks that abort are allowed; an abort ends the program as it would
+  from `main`.
+* No `return`, and no `break` out of the marked loop; `continue` ends the
+  iteration. Loops written inside the body break and continue as usual.
+* An array the iterations write is read only at the loop variable's index
+  (and for its length), and so is any array that might be the same storage.
+  Two slice parameters are distinct storage when every call passes them
+  distinct arrays, which the compiler knows per instantiation; a program
+  that passes the same array as both is rejected where it would race.
+
+A `par for` inside another's body, or in a function it calls, runs its
+iterations on the thread it is reached on, so a function with a `par for`
+is callable from anywhere. Nothing is copied: the children read the
+caller's arrays where they are and write the parts they own, and a fork
+costs a few microseconds. The pool has `hardware_threads() - 1` threads,
+started at the first fork; `GOOSE_THREADS=n` gives it `n` threads in all,
+and `GOOSE_THREADS=1` runs every `par for` in place, which is the way to
+check that a program's output does not depend on the threads. A loop that
+is bandwidth-bound on one core gains nothing from more; one that computes
+gains the core count. Spec §11.3.
 
 ---
 

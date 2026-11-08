@@ -247,7 +247,7 @@ Rust reached the same place: its 2014 runtime had green threads and
 [RFC 230][rfc230] removed them, for the cost of a stack per task and the
 mismatch with native code; `async`/`await` came five years later as a
 stackless design. The convenient model stays reachable *within* a bounded
-budget, as an opt-in "task with its own stacks" (§11.3's dynamic stacks),
+budget, as an opt-in "task with its own stacks" (§11.4's dynamic stacks),
 which is listed as future work in section 9, not as the feature.
 
 ### 2.4 Function values are inlined, so HOFs cost nothing to suspend through
@@ -1129,7 +1129,7 @@ Each part of section 4 had alternatives. The recommendation is marked.
 
 **6.1 Stackless (recommended) / stackful / dynamic stacks.** Stackless is
 forced (2.3). Stackful is ruled out by the data-stack model. *Dynamic
-stacks* (§11.3, a task owning a block of data stacks, switched by setting
+stacks* (§11.4, a task owning a block of data stacks, switched by setting
 `gs_stks`) would lift R1 for a bounded number of heavyweight tasks and is
 the community sketch's suggestion for later; it costs address space per
 task and a stack switch per resume, and it should be an opt-in on the
@@ -1575,7 +1575,7 @@ Spec and implementation sections referred to above:
 [§9.2 roots](../goose_spec.md#92-roots-and-the-depth-check),
 [§10.3 stack assignment](../goose_spec.md#103-stack-assignment-deterministic-recipe),
 [§11.2 concurrency](../goose_spec.md#112-concurrency),
-[§11.3 dynamic stacks](../goose_spec.md#113-dynamic-stacks-future);
+[§11.4 dynamic stacks](../goose_spec.md#114-dynamic-stacks-future);
 [implementation.md §3.11 recursion](../implementation.md#311-recursion),
 [§6.2 stack assignment](../implementation.md#62-stack-assignment),
 [§6.6 calls and `return from`](../implementation.md#66-calls-dispatch-function-values-return-from),

@@ -191,7 +191,7 @@ only through `trim`, for `u8` pools, a page at a time and without shrinking the
 array. Documents also share fragmentation and are limited to one reservation's
 total storage.
 
-This option extends the dynamic stacks idea in spec 11.3. It proposes a
+This option extends the dynamic stacks idea in spec 11.4. It proposes a
 runtime-sized collection in which each element owns an independently growing
 stack: a resizable array of resizable arrays. Today's placement rules do not
 permit this, so it requires a new owning container. Its descriptor table could

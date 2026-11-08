@@ -408,7 +408,7 @@ it is not the declaration the question started from.
 
 ### 4.5 Options rejected: a stack per container, memmove insertion
 
-* **A data stack per container** (dynamic stacks, §11.3; option A of
+* **A data stack per container** (dynamic stacks, §11.4; option A of
   `owning_dynamic_data.md`) would let every container grow independently.
   A JSON document has thousands of containers; a reservation each is
   absurd, and the fat references and lifetime tracking that option needs are
