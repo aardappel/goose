@@ -1481,6 +1481,12 @@ struct CodeGen {
     bool DupLocal(VarDef *v);
     bool Dupable(Node *n);
     int BlockSize(ForLoop *f);
+    // A loop's C header, under the independence pragma where the loop is a
+    // `simd for` emitted in place (§11.3).
+    string SimdHead(const ForLoop *f, const string &head) {
+        if (!(f->par & PF_SIMD) || (f->par & PF_PAR)) return head;
+        return cat("GS_SIMD_LOOP\n", string((size_t)ind * 4, ' '), head);
+    }
     string AtLeastLeft(TypeExpr *ct, const string &hi, const string &ctr, int k, bool fromzero);
     void GenBodyCopy(Block *bodyb, int si, size_t first = 0);
     void GenBlocked(ForLoop *f, int k, const string &more, const string &step,

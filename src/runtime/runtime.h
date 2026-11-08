@@ -342,6 +342,20 @@ typedef float gs_vf32_16 __attribute__((vector_size(64), aligned(1), may_alias))
 #undef GS_SIMD
 #define GS_SIMD 0
 #endif
+/* simd for (§11.3): the compiler checked that the loop's iterations are
+   independent, so the C compiler may vectorize it without proving that
+   itself: each compiler's "ignore vector dependencies" pragma, directly
+   before the for. Under a compiler without one the loop is as any other. */
+#if defined(__clang__) && !defined(__TINYC__)
+#define GS_SIMD_LOOP _Pragma("clang loop vectorize(assume_safety)")
+#elif defined(__GNUC__) && !defined(__TINYC__)
+#define GS_SIMD_LOOP _Pragma("GCC ivdep")
+#elif defined(_MSC_VER)
+#define GS_SIMD_LOOP __pragma(loop(ivdep))
+#else
+#define GS_SIMD_LOOP
+#endif
+
 #if GS_SIMD >= 1
 #define GS_SIMD_TARGET1 __attribute__((target("avx2,fma,bmi,bmi2,lzcnt,popcnt")))
 #define GS_SIMD_TARGET2 \
