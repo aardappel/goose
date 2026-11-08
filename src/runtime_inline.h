@@ -240,7 +240,7 @@ R"GSRT(enum {
     GS_E_ARRAYSLICE,   /* a nonempty slice is not wholly inside the array */
     GS_E_SPANTREE,     /* a stdlib slice_pool's nodes and tree are no span tree */
     GS_E_CORODONE,     /* resume of a coroutine that has finished */
-    GS_E_COROSTATE,    /* resume of a corrupt coroutine frame */
+    GS_E_COROSTATE,    /* resume of a coroutine that is running, or of a corrupt frame */
     GS_E_COROANSWER,   /* a resume passed an answer the coroutine's yield does not accept */
 };
 
@@ -264,6 +264,15 @@ GS_API GS_NORETURN void gs_exit(int64_t code);
    reported as the fault handler reports an overrun into the guard gap. */
 GS_API GS_NORETURN void gs_stack_overflow(const void *at);
 GS_API GS_NORETURN void gs_idxfail(int64_t i, int64_t n, const char *file, int line);
+/* chunk(k, n) and chunk_at(bounds, k) (§3.3): the k-th run's bounds, lo
+   and one past its end. chunk cuts len into n runs whose lengths differ by
+   at most one, the longer ones first; chunk_at takes the k-th pair of a
+   non-decreasing bounds array that stays inside the length, which it
+   checks whole on every call, so that runs of distinct k never overlap. */
+GS_API void gs_chunk(int64_t len, int64_t k, int64_t n, int64_t *lo, int64_t *hi,
+                     const char *file, int line);
+GS_API void gs_chunk_at(int64_t len, const gs_i64 *bounds, int64_t nbounds, int64_t k,
+                        int64_t *lo, int64_t *hi, const char *file, int line);
 GS_API GS_NORETURN void gs_divfail(const char *file, int line);
 GS_API GS_NORETURN void gs_divovf(const char *file, int line);
 /* The debug build's failing overflow and `as` checks. */
@@ -1482,8 +1491,7 @@ R"GSRT(/* Byte search behind std's find_any and find_pair (runtime_impl.h): the
    (i + d < n); -1 if there is none. A set is std's ByteSet. */
 GS_API int64_t gs_scan_any(const uint8_t *p, int64_t n, const void *set);
 GS_API int64_t gs_scan_pair(const uint8_t *p, int64_t n, const void *a, int64_t d,
-                            const void *b);
-)GSRT"
+                            const void *b);)GSRT"
     ) },
     { "runtime_impl.h", string_view(
 R"GSRT(/* Goose runtime — what runtime.h declares and leaves to the runtime: aborts,
@@ -1516,7 +1524,7 @@ R"GSRT(static const char *gs_errmsgs[] = {
     "slice not within this array",
     "slice pool span tree is corrupt",
     "resume of a coroutine that has finished",
-    "resume of a corrupt coroutine frame",
+    "resume of a coroutine that is running, or whose frame is corrupt",
     "a coroutine was resumed with an answer its yield does not accept",
 };
 
@@ -1631,6 +1639,28 @@ R"GSRT(GS_API GS_NORETURN void gs_exit(int64_t code) {
 )GSRT"
 R"GSRT(GS_API GS_NORETURN void gs_idxfail(int64_t i, int64_t n, const char *file, int line) {
     gs_failf(file, line, "index %lld out of bounds (length %lld)", (long long)i, (long long)n);
+}
+
+)GSRT"
+R"GSRT(GS_API void gs_chunk(int64_t len, int64_t k, int64_t n, int64_t *lo, int64_t *hi,
+                     const char *file, int line) {
+    if (n <= 0 || k < 0 || k >= n) gs_abort(GS_E_CHUNK, file, line);
+    /* Run k starts after k runs of base elements and the first min(k, rem)
+       of the longer ones; no product of len and k, which could overflow. */
+    int64_t base = len / n, rem = len % n;
+    *lo = k * base + (k < rem ? k : rem);
+    *hi = *lo + base + (k < rem ? 1 : 0);
+}
+
+)GSRT"
+R"GSRT(GS_API void gs_chunk_at(int64_t len, const gs_i64 *bounds, int64_t nbounds, int64_t k,
+                        int64_t *lo, int64_t *hi, const char *file, int line) {
+    if (k < 0 || k + 1 >= nbounds) gs_abort(GS_E_CHUNK, file, line);
+    if (bounds[0] < 0 || bounds[nbounds - 1] > len) gs_abort(GS_E_CHUNKBOUNDS, file, line);
+    for (int64_t i = 1; i < nbounds; i++)
+        if (bounds[i] < bounds[i - 1]) gs_abort(GS_E_CHUNKBOUNDS, file, line);
+    *lo = bounds[k];
+    *hi = bounds[k + 1];
 }
 
 )GSRT"
@@ -2214,20 +2244,18 @@ R"GSRT(/* The smallest a region gets before a refusal is fatal. */
 #define GS_REGION_MIN (1u << 20)
 
 )GSRT"
-R"GSRT(static size_t gs_region_limit(size_t cap);  /* runtime_threads.h */
-
-)GSRT"
 R"GSRT(/* A region of the size new ones currently get. Where the platform refuses
    one, every region from then on is half as large, in whole pages, down to
    GS_REGION_MIN: a smaller region is always safe, since the checks the
    compiler leaves out assume no more than GS_STACK_RESERVE bytes in a
    stack, and the guard gap behind a smaller one aborts growth that much
-   sooner. A worker retrying a reservation observes any smaller limit
-   another worker has found in the meantime. */
+   sooner. Workers racing through a refusal may each halve the size once
+   more than needed, or restore a larger one for a moment; it only ever
+   settles downward. */
 GS_API uint8_t *gs_reserve_region(gs_stack *stack) {
     if (gs_nregions >= gs_regions_cap)
         gs_panic("too many data stack regions");
-    size_t usable = gs_region_limit(gs_region_reserve);
+    size_t usable = gs_region_usable;
     uint8_t *p;
     for (;;) {
         p = gs_os_reserve(usable, usable + gs_region_gap);
@@ -2235,7 +2263,7 @@ GS_API uint8_t *gs_reserve_region(gs_stack *stack) {
         if (usable <= GS_REGION_MIN) gs_panic("cannot reserve data stack address space");
         usable /= 2;
         usable -= usable % gs_region_page;
-        usable = gs_region_limit(usable);
+        gs_region_usable = usable;
     }
     long i = gs_nregions;
     gs_regions[i].base = p;
@@ -3508,8 +3536,6 @@ R"GSRT(GS_API void gs_rt_start(int argc, char **argv, uint64_t reserve, uint64_t
         int64_t spare = total > (uint64_t)INT64_MAX ? INT64_MAX : (int64_t)total;
         spare -= mainregions;
         gs_thread_cap = spare > workerregions ? spare / workerregions : 1;
-    } else {
-        gs_thread_cap = INT64_MAX;
     }
     // Unbuffered stdout: output is never lost to an abort or a killed run,
     // and interleaves correctly with stderr diagnostics. Revisit if print
@@ -3919,10 +3945,9 @@ R"GSRT(GS_API void gs_stack_stats(int64_t stacks) {
     char who[40], reserve[40], budget[40];
     if (gs_current_thread_id < 0) snprintf(who, sizeof who, "main");
     else snprintf(who, sizeof who, "worker %lld", (long long)gs_current_thread_id);
-    size_t usable = gs_region_limit(gs_region_reserve);
-    *gs_size(reserve, usable) = 0;
+    *gs_size(reserve, gs_region_usable) = 0;
     *gs_size(budget, gs_stack_budget) = 0;
-    uint64_t per = usable + gs_region_gap;
+    uint64_t per = gs_region_usable + gs_region_gap;
     char cap[64];
     if (gs_workerregions > 0)
         snprintf(cap, sizeof cap, "a worker %lld, thread cap %lld", (long long)gs_workerregions,
@@ -4356,22 +4381,6 @@ GS_API void gs_qfree(gs_queue *q) {
 
 )GSRT"
 R"GSRT(#endif  /* GS_NEED_THREADS */
-
-)GSRT"
-R"GSRT(/* The reservation limit only decreases during a program. No lock is held
-   while asking the OS for the region itself. */
-static size_t gs_region_limit(size_t cap) {
-    #if GS_NEED_THREADS
-        static gs_mutex mutex = GS_MUTEX_INIT;
-        gs_mutex_lock(&mutex);
-    #endif
-    if (cap < gs_region_usable) gs_region_usable = cap;
-    size_t usable = gs_region_usable;
-    #if GS_NEED_THREADS
-        gs_mutex_unlock(&mutex);
-    #endif
-    return usable;
-}
 
 )GSRT"
 R"GSRT(/* The records of the thread programs that aborted go with the program
