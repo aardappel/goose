@@ -4615,8 +4615,11 @@ A `par for` inside another's body, or in a function it calls, runs its
 iterations on the thread it is reached on, so a function with a `par for`
 is callable from anywhere. Nothing is copied: the children read the
 caller's arrays where they are and write the parts they own, and a fork
-costs a few microseconds. The pool has `hardware_threads() - 1` threads,
-started at the first fork; `GOOSE_THREADS=n` gives it `n` threads in all,
+costs a few microseconds. The pool is sized at the first fork to leave a
+logical CPU idle, and one more for every sixteen (29 of 32, say), since a
+machine with every CPU taken preempts the pool's threads and a tiny loop's
+fork then costs a millisecond instead of a few microseconds;
+`GOOSE_THREADS=n` gives it `n` threads in all, the calling one included,
 and `GOOSE_THREADS=1` runs every `par for` in place, which is the way to
 check that a program's output does not depend on the threads. A loop that
 is bandwidth-bound on one core gains nothing from more; one that computes

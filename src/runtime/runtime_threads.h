@@ -483,9 +483,22 @@ GS_API void gs_qfree(gs_queue *q) {
 
 #ifdef _WIN32
 #define gs_atomic_inc(p)      InterlockedIncrement64((volatile LONGLONG *)(p))
-#define gs_atomic_load(p)     InterlockedOr64((volatile LONGLONG *)(p), 0)
 #define gs_atomic_store(p, v) InterlockedExchange64((volatile LONGLONG *)(p), (v))
 #define gs_cpu_relax()        YieldProcessor()
+/* The waits poll with plain loads: a locked read-modify-write in a spin
+   loop writes the line, and thirty threads doing so to one word stall one
+   another and the forker. x86-64 loads are acquire loads; the barrier keeps
+   the compiler from hoisting them out of the loop. Elsewhere on Windows the
+   locked form stands in. */
+#if defined(_M_X64) || defined(_M_IX86)
+static int64_t gs_atomic_load(volatile int64_t *p) {
+    int64_t v = *p;
+    _ReadWriteBarrier();
+    return v;
+}
+#else
+#define gs_atomic_load(p)     InterlockedOr64((volatile LONGLONG *)(p), 0)
+#endif
 #else
 #define gs_atomic_inc(p)      __atomic_add_fetch((p), 1, __ATOMIC_ACQ_REL)
 #define gs_atomic_load(p)     __atomic_load_n((p), __ATOMIC_ACQUIRE)
@@ -560,16 +573,24 @@ static void *gs_pool_main(void *p)
     }
 }
 
-/* The pool's size and spin, from the environment once, and its threads. */
+/* The pool's size and spin, from the environment once, and its threads.
+   The pool and the forker together leave a logical CPU idle, and one more
+   for every sixteen: with every CPU taken, whatever else the machine runs
+   preempts a spinning thread, and a chunk it holds then holds up the join
+   by a scheduler quantum, which measured as a tiny loop's fork costing a
+   millisecond at 32 of 32 and a few microseconds at 30, while a compute-
+   bound loop lost nothing to the idle CPUs. */
 static void gs_pool_start(void) {
-    int64_t threads = gs_hardware_threads() - 1;
+    int64_t cpus = gs_hardware_threads();
+    int64_t threads = cpus - 2 - cpus / 16;
     const char *env = getenv("GOOSE_THREADS");
     if (env && *env) {
         long long n = atoll(env);
         threads = n > 0 ? n - 1 : 0;
     }
+    if (threads < 0) threads = 0;
     if (threads > GS_PAR_MAXCHUNKS - 1) threads = GS_PAR_MAXCHUNKS - 1;
-    gs_pool.spin = 200000;
+    gs_pool.spin = 10000;
     env = getenv("GOOSE_SPIN");
     if (env && *env) gs_pool.spin = atoll(env);
     for (int64_t i = 0; i < threads; i++) {

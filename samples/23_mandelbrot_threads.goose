@@ -1,14 +1,20 @@
-// The Mandelbrot set, rendered by a pool of worker threads. Goose threads
-// share no memory: a worker is a separate program that receives flat
-// values through typed queues and sends flat values back. Here the main
-// program queues one job per row, spawns as many workers as the machine
-// has hardware threads, and collects the finished rows -- a row is a
-// struct holding its index and its pixels as an inline byte array -- in
-// whatever order they arrive, then prints them in order. The single-thread
-// timing is measured too, for the comparison.
+// The Mandelbrot set, rendered three ways: on one thread, by a pool of
+// worker threads fed through queues, and by a `par for` over the rows.
+// Goose threads share no memory: a worker is a separate program that
+// receives flat values through typed queues and sends flat values back.
+// Here the main program queues one job per row, spawns as many workers as
+// the machine has hardware threads, and collects the finished rows -- a
+// row is a struct holding its index and its pixels as an inline byte array
+// -- in whatever order they arrive, then prints them in order. A `par for`
+// (spec 11.3) is the other way to use the cores: its iterations run on a
+// pool of threads inside the same program, over the program's own memory,
+// each writing the row it owns as a chunk of one output array, with
+// nothing copied and nothing to spawn; the compiler checks that the
+// iterations touch only what they own. All three renders are timed, for
+// the comparison.
 //
 // Build and run (from this directory):
-//   goose -o mandelbrot_threads.c 23_mandelbrot_threads.goose && cl mandelbrot_threads.c && mandelbrot_threads
+//   goose build -o mandelbrot_threads 23_mandelbrot_threads.goose && mandelbrot_threads
 
 import std;
 import os;
@@ -34,15 +40,18 @@ fn iterate(cx: f64, cy: f64) -> i64 {
     return i;
 }
 
+let RAMP = " .:-=+*#%@";
+
+fn cell(x: i64, y: i64) -> u8 {
+    let cx = -2.2 + 3.0 * x as f64 / W;
+    let cy = -1.2 + 2.4 * y as f64 / H;
+    let n = iterate(cx, cy);
+    return if n == MAXITER { '@' } else { RAMP[(n * 3) % (RAMP.len - 1)] };
+}
+
 fn render_row(y: i64) -> u8[>..] {
-    let ramp = " .:-=+*#%@";
     var cells: u8[>..] = [];
-    for x in W {
-        let cx = -2.2 + 3.0 * x as f64 / W;
-        let cy = -1.2 + 2.4 * y as f64 / H;
-        let n = iterate(cx, cy);
-        cells.push(if n == MAXITER { '@' } else { ramp[(n * 3) % (ramp.len - 1)] });
-    }
+    for x in W { cells.push(cell(x, y)); }
     return cells;
 }
 
@@ -52,6 +61,16 @@ thread_fn worker() {
         let job = qget<Job>();
         guard job.y >= 0 else { break; }
         qput(Row { y: job.y, cells: render_row(job.y) });   // one flat value, copied once into the queue
+    }
+}
+
+// The rows on the program's thread pool: iteration y owns row y of `out`,
+// its chunk, and reads nothing the other iterations write.
+fn render_par(out: u8[:]) {
+    assert(out.len == W * H);
+    par for y in H {
+        let row = out.chunk(y, H);
+        for &c, x in row { c = cell(x, y); }
     }
 }
 
@@ -82,6 +101,12 @@ fn main() {
     for id in ids { thread_wait(id); }
     let t2 = clock();
 
+    // Then the par for, into one array the rows are written to in place.
+    var par: u8[>..] = [];
+    par.resize(W * H, 0);
+    render_par(par);
+    let t3 = clock();
+
     // Rows arrived in whatever order the workers finished; print them in order.
     var same = true;
     for y in H {
@@ -91,11 +116,14 @@ fn main() {
         if line != serial[y * W..(y + 1) * W] { same = false; }
     }
     print("rows match the serial render: ", same);
+    print("par for rows match the serial render: ", par == serial);
     var note: u8[>..] = [];
     format(note, "serial ");
     format_flt(note, (t1 - t0) * 1000.0, 1);
-    format(note, " ms, ", n, " threads ");
+    format(note, " ms, ", n, " threads through queues ");
     format_flt(note, (t2 - t1) * 1000.0, 1);
+    format(note, " ms, par for ");
+    format_flt(note, (t3 - t2) * 1000.0, 1);
     format(note, " ms\n");
     write_stderr(note);
 }

@@ -68,6 +68,22 @@ the same storage, where two parameters are known apart by the
 exactness of their classes (`RootArg::exact`) rather than by a
 `distinct` annotation. Child programs, the proven rule and the SPMD
 lowering are not implemented; `print` in a body stays excluded.
+Measured on the branch: a warm fork costs 3-5 µs; a pool of every
+logical CPU made a tiny loop's fork cost a millisecond (a preempted
+chunk holds the join), so the default pool leaves CPUs idle; the
+`simd for` assertion alone took the blur of `samples/22` from 10.8 ms to
+0.2 ms, where the threads could add nothing. On the question this note
+left implicit, how `simd for` and `simd fn` go together: they are
+orthogonal. `simd fn` picks the instruction set a function's body is
+compiled for (versions per level, one dispatch per call); `simd for`
+tells the C compiler that one loop's iterations are independent, which
+is what lets it vectorize a loop over several slices of one element
+type at all, at whatever level the function is built for. A `simd for`
+without `simd fn` gets SSE2 lanes on x86-64 and is the common case, as
+`samples/22` is; a `simd fn` without `simd for` gains only where the
+loop vectorizes anyway and wants wider registers; a kernel that wants
+both writes a `simd fn` whose loop is a `simd for`, which is one line
+more than either.
 
 ## 0. Summary
 

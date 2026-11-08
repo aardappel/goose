@@ -1043,9 +1043,9 @@ GS_API void gs_free_msg(uint8_t *msg);
 /* par for (§11.3): runs body over the chunks of lo..hi, contiguous and of
    lengths differing by at most one, the calling thread taking chunk 0 and
    the pool's threads the rest, and returns once every chunk has. The pool
-   is the process's, started at the first fork with one thread fewer than
-   hardware_threads() reports (GOOSE_THREADS=n gives n threads in all, 1
-   running every loop on the caller), parked between forks after a bounded
+   is the process's, started at the first fork, sized to leave a logical CPU
+   idle and one more per sixteen (GOOSE_THREADS=n gives n threads in all,
+   the caller included; 1 runs every loop on the caller), parked between forks after a bounded
    spin (GOOSE_SPIN=n iterations). A fork from inside a chunk, from a
    contained worker, or while another thread's fork holds the pool runs
    the whole range on the caller. gs_par_chunks is the chunk count such a

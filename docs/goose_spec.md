@@ -5012,9 +5012,9 @@ written in that body or reached through a call, runs its iterations on
 that thread; a `simd for` in a body is a lane loop on the thread running
 it; a plain `for` around a `par for` forks at every iteration. The threads
 a `par for` runs on are the process's, shared by every program instance in
-it, their count the implementation's (`hardware_threads()` less one on
-this one, settable from the environment); a program that wants fewer asks
-its deployment, not the language. The data-race promise of §11.2 holds as
+it, their count the implementation's (on this one, `hardware_threads()`
+less one and less one more per sixteen, settable from the environment); a
+program that wants fewer asks its deployment, not the language. The data-race promise of §11.2 holds as
 before: threads of different programs share nothing, and the iterations of
 a marked loop write only places the compiler showed they alone own.
 

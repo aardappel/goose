@@ -6624,11 +6624,12 @@ A marked loop (spec §11.3, `ForLoop::par`) is checked by the rules in
   chunks accumulate the negated sum.
 * **The pool** (runtime_threads.h, `GS_PAR`, which is on in the runtime
   object and in a standalone build of a program with a `par for`, and off
-  under TinyCC): `hardware_threads() - 1` threads, or `GOOSE_THREADS - 1`,
-  capped at `GS_PAR_MAXCHUNKS - 1`, started at the first fork and never
-  stopped. One fork at a time under `gs_pool.lock`: the forker writes the
+  under TinyCC): `hardware_threads() - 2 - hardware_threads() / 16`
+  threads (the forker makes one more; a logical CPU and one per sixteen
+  stay idle, see below), or `GOOSE_THREADS - 1`, capped at
+  `GS_PAR_MAXCHUNKS - 1`, started at the first fork and never stopped. One fork at a time under `gs_pool.lock`: the forker writes the
   job, bumps the generation with release, wakes the pool, runs chunk 0 and
-  waits for `done` to reach `chunks - 1`, spinning `GOOSE_SPIN` (200,000)
+  waits for `done` to reach `chunks - 1`, spinning `GOOSE_SPIN` (10,000)
   iterations before parking on a condition variable; a pool thread spins
   and parks the same way for a new generation, takes the chunk of its
   index, and counts itself done. Chunks are static and contiguous, their
@@ -6639,14 +6640,27 @@ A marked loop (spec §11.3, `ForLoop::par`) is checked by the rules in
   caller, so there is no nested fork and nothing waits on the pool from
   inside a task. Pool threads take the C runtime's default native stack
   (the executable's reserve on Windows).
-* **Measured** on the 32-thread development machine (clang-cl): a fork and
-  join of a 4096-element loop costs 3.4 µs; a 1024x1024 Mandelbrot by rows
-  (`par for y in H` with `img.chunk(y, H)`) takes 8.5 ms against 95 ms in
-  place and 27 ms with `GOOSE_THREADS=8`, the rows being uneven; a sum or
-  saxpy over 64M elements gains nothing, being bound by memory bandwidth on
-  one thread already. The outlined body costs nothing against the loop in
-  place once captures are by value (`GOOSE_THREADS=1` runs at the plain
-  loop's time).
+* **Measured** on the development machine (16 cores, 32 logical CPUs,
+  clang-cl unless said). A fork and join of a 4096-element loop costs 3.4 µs
+  with the pool warm. A 1024x1024 Mandelbrot by rows (`par for y in H` with
+  `img.chunk(y, H)`) takes 8.5 ms against 95 ms in place, 15 ms with 16
+  threads and 27 ms with 8, the rows being uneven; `samples/23`'s 36 rows at
+  20,000 iterations take 2.9 ms against 19.5 ms in place and 3.5 ms through
+  the queue workers. The 16 passes of `bench/goose/blur_par.goose` at 2048
+  take 1.2-3.2 ms against 8.6 ms in place (MSVC: 3.4 against 10.6), the
+  spread being the memory system's: a sum or saxpy over 64M elements gains
+  nothing at all, bound by bandwidth on one thread already. The outlined
+  body costs nothing against the loop in place once captures are by value
+  (`GOOSE_THREADS=1` runs at the plain loop's time). Two pool lessons: an
+  atomic load spelled as a locked read-modify-write (`InterlockedOr64`) in
+  the spin loops made 31 spinners stall one another and the forker, 20x
+  under MSVC, so the waits poll with plain loads; and a pool of every
+  logical CPU made a tiny loop's fork cost a millisecond, since whatever
+  else the machine runs preempts a chunk's thread for a quantum, while 30
+  of 32 threads fork in 5 µs and lose nothing on the Mandelbrot, which is
+  why the default leaves CPUs idle. The `simd for` assertion alone took
+  `samples/22`'s eight blur passes from 10.8 ms to 0.2 ms: four `u8`
+  slices that clang would not otherwise vectorize across.
 * **Tests.** `test/codegen/par_for_rules.goose` covers every owned form,
   reductions, `simd` and nested loops; `test/threads/par_for_threads.goose`
   forks over ranges large enough for every pool thread, and its `par-test`
