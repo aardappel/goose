@@ -579,6 +579,8 @@ inline void LoopExpr::Dump(string &s, int ind) const {
 }
 
 inline void ForLoop::Dump(string &s, int ind) const {
+    if (par & PF_PAR) s += "par ";
+    if (par & PF_SIMD) s += "simd ";
     s += "for ";
     if (byref) s += "&";
     s += var;
