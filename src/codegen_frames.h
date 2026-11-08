@@ -620,6 +620,8 @@ inline string CodeGen::SigParams(FnSpec *sp, bool decls, bool er) {
             }
         } else if (IsBytesT(ft)) {
             add(cat("uint8_t *", fn));
+        } else if (ParByValue(sp, fv)) {
+            add(cat(VarCT(fv), " ", fn));
         } else {
             add(cat(VarCT(fv), " *", fn));
             if (decls) fvptr.insert(fv);
