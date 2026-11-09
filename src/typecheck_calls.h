@@ -117,6 +117,12 @@ inline Val TypeCheck::CheckNamedCall(Call *c, Ident *id, TypeExpr *expected) {
                              bd ? &nomatch : nullptr, expected);
         if (!nomatch) return v;
         RewindFlow(entry);
+        // take and replace are for own values (docs/design/ownership.md):
+        // any other call of a user function of the name is that function's
+        // to judge.
+        if ((bd->kind == B_TAKE || bd->kind == B_REPLACE) &&
+            !(c->args.size() >= 1 && c->args[0]->exprtype && HoldsOwn(c->args[0]->exprtype)))
+            return ResolveCall(c, cands, env, id->name, nullptr, nopre, entry, nullptr, expected);
         // Without a cast, an argument might have matched a function (JudgeCastAt).
         auto fallback = builtinfallback;
         fallback.insert(c->args.begin(), c->args.end());
