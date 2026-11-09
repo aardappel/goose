@@ -402,7 +402,8 @@ inline TypeExpr *Ast::CloneExpansionType(TypeExpr *t) {
                 if (b->enu->varmode) return invalid("type is already variable-mode");
                 b = EnumOf(b->enu->en, b->enu->args, true, t->line);
             }
-            return cq ? ConstOf(b) : b;
+            if (cq) b = ConstOf(b);
+            return t->oq ? OwnOf(b) : b;
         }
     }
     switch (t->kind) {
