@@ -915,7 +915,7 @@ read the same way.
 | `.pop_n(n)` | the same | drops the last `n` elements |
 | `.resize(n, v)`, `.resize(n)` | the same | grows with copies of `v`, or shrinks |
 | `.clear()` | the same | empties the array |
-| `.index_of(r) -> i64` | arrays of fixed-size elements | the index of the element `r` refers to |
+| `.index_of(r, msg?) -> i64` | arrays of fixed-size elements | the index of the element `r` refers to; with a message, checked when provenance does not prove it |
 | `.range_index(s, msg?) -> i64` | the same | the start of a wholly contained slice; checked when provenance does not prove it |
 | `.check_length(n, msg?) -> i64` | grow-only, grow-shrink, fixed-size elements | validates a count against the data-stack reservation; returns it without changing the array |
 

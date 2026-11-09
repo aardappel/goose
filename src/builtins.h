@@ -96,7 +96,7 @@ inline int RecvKindOf(TypeExpr *t) {
     F(B_LINE,             "src_line",         0,  0,   "",   "i", 0,              "",            0) \
     F(B_LEN,              "len",              1,  1,   "",   "i", BR_ANY,         "",            BF_MEMBER | BF_PROPERTY) \
     F(B_CAP,              "cap",              1,  1,   "",   "i", BR_LIMITED,     "",            BF_MEMBER | BF_PROPERTY) \
-    F(B_INDEX_OF,         "index_of",         2,  2,   "",   "i", BR_INDEXABLE,   "",            BF_MEMBER | BF_FIXELEM) \
+    F(B_INDEX_OF,         "index_of",         2,  3,   "",   "i", BR_INDEXABLE,   "",            BF_MEMBER | BF_FIXELEM) \
     F(B_RANGE_INDEX,      "range_index",      2,  3,   "",   "i", BR_INDEXABLE,   "",            BF_MEMBER | BF_FIXELEM) \
     F(B_CHECK_LENGTH,     "check_length",     2,  3,   "i",  "i", BR_GROW | BR_GROWSHRINK, "",     BF_MEMBER | BF_FIXELEM) \
     F(B_PUSH,             "push",             2,  2,   "e",  "r", BR_GROWABLE,    "push into",   BF_MEMBER | BF_WRITE) \
@@ -190,7 +190,7 @@ inline constexpr BuiltinDoc builtindocs[] = {
     { B_LINE, "src_line() -> i64", "Returns the 1-based line number of the call (or of the caller when evaluated as an omitted default)." },
     { B_LEN, "", "The element count of the array or slice." },
     { B_CAP, "", "The capacity of the limited array (`T[..k]` or `T[..]`)." },
-    { B_INDEX_OF, "index_of(a, r: T&) -> i64", "Returns the index of the element `r` refers to in fixed-stride array `a` (proven rooted in `a`)." },
+    { B_INDEX_OF, "index_of(a, r: T&) -> i64\nindex_of(a, r: T&, msg: const u8[:]) -> i64", "Returns the index of the element `r` refers to in fixed-stride array `a`: proven rooted in `a`, or with `msg` checked as the program runs, aborting with `msg` if `r` is no element of `a`." },
     { B_RANGE_INDEX, "range_index(a, s: T[:]) -> i64\nrange_index(a, s: T[:], msg: const u8[:]) -> i64", "Returns the start index in fixed-stride array `a` of contained slice `s` (0 when empty), aborting with `msg` if out of range." },
     { B_CHECK_LENGTH, "check_length(a, n: i64) -> i64\ncheck_length(a, n: i64, msg: const u8[:]) -> i64", "Validates `n` against a data-stack reservation without changing `a`, returning `n` or aborting with `msg`." },
     { B_PUSH, "push(a, v: T) -> T&", "Constructs element `v` in place at the end of growable array `a` and returns a reference to it." },
