@@ -284,7 +284,10 @@ def check_builtin_docs_sync(repo):
         return entries
 
     ref_members = table_entries(section_block(ref_text, r"### Members\n", r"\n### "), member_recv="a")
-    ref_pools = table_entries(section_block(ref_text, r"## 14\. Reusable pools\n", r"\n## "), member_recv="a")
+    pools = section_block(ref_text, r"## 14\. Reusable pools\n", r"\n## ")
+    # The owning operations tabled there are the library's, written in Goose, and no builtins.
+    pools = re.sub(r"\n### Owning handles\n.*?(?=\n### |\Z)", "\n", pools, flags=re.S)
+    ref_pools = table_entries(pools, member_recv="a")
     ref_threads = table_entries(section_block(ref_text, r"## 22\. Threads\n", r"\n---"))
     ref_serial = table_entries(section_block(ref_text, r"## 23\. Serialization\n", r"\n---"))
     sec25 = section_block(ref_text, r"## 25\. Builtins\n", r"\n---")
