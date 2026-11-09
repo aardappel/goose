@@ -180,6 +180,10 @@ struct TypeCheck {
         vector<VarDef *> vars;
         vector<bool> assigned, maybeassigned, maybeonentry;
         bool reached = false;
+        // The variables outside it that carry an obligation, and the join of
+        // what its exits left of each (NoteExit).
+        vector<VarDef *> ownvars;
+        vector<OwnFlow> own;
     };
 
     // One level of the compile-time call path.
@@ -255,6 +259,7 @@ struct TypeCheck {
         bool assigned = false;
         bool maybeassigned = false;
         TypeExpr *narrowed = nullptr;
+        OwnFlow own;                // Of a variable carrying an obligation (VarDef::owned).
         bool operator==(const VarFlow &) const = default;
     };
     struct FlowEntry {
@@ -326,6 +331,8 @@ struct TypeCheck {
         // in (CheckLoopPasses).
         FlowState backedge;
         bool backedges = false;
+        // A `defer` written in it claimed an own variable (CheckDefer).
+        bool ownclaims = false;
     };
 
     vector<Frame> frames;
@@ -1510,15 +1517,17 @@ struct TypeCheck {
 
     FlowState SaveFlow();
     void RestoreFlow(const FlowState &f);
-    // Where the check of a node begins: the flow there. A node checked more
+    // Where the check of a node begins: the flow there, and how many own
+    // values nothing had taken yet (BodyState::ownfresh). A node checked more
     // than once -- a call's arguments, for their types and then against
     // their parameters -- is checked from where it began each time
     // (RewindFlow), so that what its checks do to the flow is done once:
-    // assigning a `let` is not a thing a second check can do again. What a
-    // check learns that is no flow -- types, roots, the growths logged --
-    // stays.
+    // assigning a `let` and consuming an own value are not things a second
+    // check can do again. What a check learns that is no flow -- types,
+    // roots, the growths logged -- stays.
     struct FlowMark {
         FlowState flow;
+        size_t fresh = 0;
     };
     FlowMark MarkFlow();
     void RewindFlow(const FlowMark &m);
@@ -1526,9 +1535,13 @@ struct TypeCheck {
     // as it is now: what the node does to it, its first check did.
     template<typename F> void Recheck(const FlowMark &pre, F check) {
         auto after = SaveFlow();
+        auto &f = cur.ownfresh;
+        vector<Node *> since(f.begin() + (ptrdiff_t)std::min(pre.fresh, f.size()), f.end());
         RewindFlow(pre);
         check();
         RestoreFlow(after);
+        f.resize(std::min(pre.fresh, f.size()));
+        f.insert(f.end(), since.begin(), since.end());
     }
     // Checks n only to learn what it is, ahead of the check that takes its
     // value, which finds the flow as it is here.
@@ -1540,7 +1553,8 @@ struct TypeCheck {
     }
     // Whether checking n may do anything to the flow: an expression of
     // names, literals, fields, elements and operators does nothing to it,
-    // and anything else -- a call, a control construct -- may.
+    // and anything else -- a call, a control construct, a literal that may
+    // take an own value over -- may.
     static bool MayAffectFlow(const Node *n) {
         if (!n) return false;
         switch (n->nkind) {
@@ -1978,6 +1992,7 @@ struct TypeCheck {
             Error(n, "a function value must be a function name or block literal (§7.6); "
                      "evaluate runtime expressions separately");
         NoteTemp(n, v, cyclecalls);
+        if (ownused || (v.type && v.type->oq)) NoteOwnFresh(n, v);
         RecordVal(n, v);
         // A value of a type naming nothing is a consequence of the error
         // reported where the name is written, and says nothing more.
@@ -2130,6 +2145,7 @@ struct TypeCheck {
             Error(n, cat("array length ", count, " exceeds storage range of ", TypeStr(t)));
     }
     bool FitsAt(Val &v, TypeExpr *dt);
+    bool FitsPlain(Val &v, TypeExpr *dt);
     static string ConstStr(const Val &v);
     Val CheckCond(Node *n);
     TypeExpr *UnifyBranch(TypeExpr *a, TypeExpr *b, Node *at, bool wantvalue);
@@ -2559,6 +2575,62 @@ struct TypeCheck {
     unordered_map<Defer *, vector<VarDef *>> defermentions;
     void CheckDefer(Defer *d);
     bool InDeferBody();
+
+    // ------------------------------------------------------------------
+    // Ownership (docs/design/ownership.md; typecheck_own.h): the obligation
+    // an `own` value carries, as flow state of the variable holding it.
+
+    // Set by the first variable or value that carries one: a program
+    // without any pays a test where the rules below would look.
+    bool ownused = false;
+    // An own field of a struct type, by value at any depth: its path of
+    // field names, each after a '.', and its type. A struct's are numbered
+    // in declaration order, which is their bit in OwnFlow::empty.
+    struct OwnLeaf {
+        string path;
+        TypeExpr *type;
+    };
+    static constexpr size_t MAXOWNLEAVES = 32;
+    void OwnLeaves(TypeExpr *t, const string &prefix, vector<OwnLeaf> &out);
+    uint32_t OwnLeafMask(TypeExpr *t);
+    uint32_t LitEmptyLeaves(Node *n, TypeExpr *t);
+    TypeExpr *OwnPointee(TypeExpr *t);
+    bool OwnTracked(TypeExpr *t);
+    void TrackOwn(VarDef *vd);
+    bool InTrusted();
+    string OwnWhere(const Node *at);
+    static OwnFlow JoinOwn(const OwnFlow &a, const OwnFlow &b);
+    void UseOwn(VarDef *vd, const Node *at);
+    void ConsumeVar(VarDef *vd, Node *at);
+    void ConsumeOwn(Node *n, bool pointee = false);
+    bool OwnPlace(Node *n);
+    Val BorrowOwn(Node *n, Val v);
+    void NoteOwnFresh(Node *n, const Val &v);
+    void NoOwnDropped(size_t base);
+    void RequireOwnConsumed(int base, const Node *at, const string &exit, FnSpec *ending);
+    void OwnScopeEnd(const Scope &s, int scopeidx);
+    void RunOwnClaims(int fromscope);
+    void OwnAgree(Node *at, const char *construct);
+    void NoteOwnFill(Node *at);
+    void ClearOwnEmpties();
+    bool OwnPath(Node *n, VarDef *&base, uint32_t &bits, bool &whole);
+    int DeferDepth();
+    void GuardOwnArrays(VarDecl *decl, VarDef *d);
+    // The variable a whole assignment is about to give a value, which may
+    // hold none (CheckAssign, CheckLValue).
+    Node *ownassigning = nullptr;
+    bool OwnAssign(Node *at, const LVal &lv, TypeExpr *target);
+    void CallMayPropagate(Node *at, FnSpec *spec, string_view name);
+    Val CheckTake(Call *c, vector<Node *> &args);
+    Val CheckReplace(Call *c, vector<Node *> &args);
+    // The obligations as they are, to tell what a `defer` body consumed
+    // (CheckDefer) and take them back to.
+    struct OwnSnapshot {
+        vector<pair<VarDef *, OwnFlow>> vars;
+        size_t fresh = 0;
+    };
+    OwnSnapshot SaveOwn();
+    void RestoreOwn(const OwnSnapshot &o);
     void NoteDeferMention(VarDef *v);
     void CheckDefers();
     void CheckVarDecl(VarDecl *vd, bool global);
@@ -2937,6 +3009,10 @@ struct TypeCheck {
         // The parts of holders emptied on every path here (Kill), part of
         // the flow state, which a branch joins and a loop's head takes.
         vector<Kill> kills;
+        // The own values made so far that nothing has taken over yet: a
+        // call's result, a literal (NoteOwnFresh). One left when its
+        // statement ends was dropped (NoOwnDropped).
+        vector<Node *> ownfresh;
     };
     BodyState cur;
     // The states of the bodies being checked around this one, outermost
