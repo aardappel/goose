@@ -10,6 +10,15 @@ coro fn bare() {
     yield;
 }
 
+coro fn answered() -> i64 resume Ev {
+    let e = yield as (Stop, Skip);
+    let g = yield as Go;
+    match e {
+        Stop => { return g.n; },
+        Skip => { return -g.n; },
+    }
+}
+
 coro fn clauses<T>(first: T, var count: i64 = 2) -> T, i64 yield T resume Ev {
     var seen = 0;
     while seen < count {
@@ -36,12 +45,15 @@ coro fn exprs(n: u8) -> i64 yield i64 resume i64 {
 
 fn yield_twice(coro: i64) -> i64 {
     let yield = coro * 2;
-    coro + yield
+    let sum = coro + yield;
+    sum
 }
 
 fn main() {
     var b = bare {};
     print(resume(b), " ", b.resume());
+    var an = answered {};
+    print(resume(an, Ev.Stop), " ", resume(an, Ev.Skip), " ", resume(an, Ev.Go { n: 6 }), " ", result(an));
 
     var c = clauses<i64> { 5 };
     let v0, m0 = resume(c, Ev.Skip);

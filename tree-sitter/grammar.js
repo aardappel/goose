@@ -228,6 +228,9 @@ module.exports = grammar({
       optional(field('type_parameters', $.type_parameters)),
       field('parameters', $.parameters),
       optional(seq('->', field('result', sep1($._type, ',')))),
+      // A coroutine's: what it yields, and what a resume passes it.
+      optional(seq('yield', field('yields', $._type))),
+      optional(seq('resume', field('resumes', $._type))),
       // An extern's C symbol goes where its body would.
       choice(field('body', $.block), seq(optional($._symbol), ';')),
     ),
@@ -263,6 +266,7 @@ module.exports = grammar({
       'simd',
       'inline',
       'recursive',
+      'coro',
       seq('deprecated', optional($.string_literal)),
       seq('export', optional($.string_literal)),
       seq('extern', optional($.string_literal)),
@@ -561,6 +565,7 @@ module.exports = grammar({
       $.return_expression,
       $.break_expression,
       $.continue_expression,
+      $.yield_expression,
     ),
 
     // What an operand may be: no control construct without parentheses.
@@ -611,8 +616,10 @@ module.exports = grammar({
     cast_expression: $ => prec(PREC.POSTFIX, seq(
       field('value', $._postfix_expression),
       'as',
-      optional('!'),
-      field('type', $._type),
+      choice(
+        seq(optional('!'), field('type', $._type)),
+        field('answers', $.yield_answers),
+      ),
     )),
 
     call_expression: $ => prec(PREC.POSTFIX, seq(
@@ -845,6 +852,20 @@ module.exports = grammar({
     )),
 
     break_expression: $ => prec.right(seq('break', optional($._expression))),
+
+    // `yield w as (A, B)` suspends a coroutine. The `as` after its value
+    // names the variants it takes as its answer, which the compiler reads
+    // as the yield's and this grammar as a cast of the value: one name
+    // is a type to it, and a list is `yield_answers`.
+    yield_expression: $ => prec.right(seq(
+      'yield',
+      optional(choice(
+        field('value', $._expression),
+        seq('as', field('answers', choice($.identifier, $.yield_answers))),
+      )),
+    )),
+
+    yield_answers: $ => seq('(', $.identifier, ',', commaSep($.identifier), ')'),
 
     continue_expression: _ => 'continue',
 

@@ -106,6 +106,12 @@
 
 "return" @keyword.control.return
 
+; A coroutine's header clauses, and its suspension.
+[
+  "yield"
+  "resume"
+] @keyword.coroutine
+
 [
   "if"
   "else"
