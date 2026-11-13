@@ -634,6 +634,7 @@ inline void CodeGen::EmitSpecInvoke(FnSpec *sp, const string &callee, vector<str
     auto argstr = JoinArgs(args);
     auto reach = SyncReach(sp, args, an);
     MarkFlush(reach);
+    if (sp->sf->coro) L("GS_CORO_SCRIBBLE();");
     if (ki.cret >= 0) {
         if (declret) {
             retout = T();

@@ -265,6 +265,21 @@ GS_API GS_NORETURN void gs_asfail_f(const char *why, double d, int f32, const ch
 #define GS_UNREACHABLE(f, l) ((void)0)
 #endif
 
+/* A coroutine's resume jumps into the middle of its function, where every C
+   local but the ones its frame keeps is uninitialized. One read there by
+   mistake would hold what the previous resume left at the same depth of the
+   C stack, and so look right; a debug build overwrites that stack before
+   each resume (codegen_calls.h EmitSpecCall), so that it does not. */
+#if GS_DEBUG
+static GS_NOINLINE void gs_coro_scribble(void) {
+    volatile uint8_t pad[8192];
+    for (size_t i = 0; i < sizeof(pad); i++) pad[i] = 0xA5;
+}
+#define GS_CORO_SCRIBBLE() gs_coro_scribble()
+#else
+#define GS_CORO_SCRIBBLE() ((void)0)
+#endif
+
 /* simd functions (§7.12): the compiler writes each one's body once per
    instruction-set level, the baseline under the function's name, and the
    baseline calls the highest version the CPU supports. GS_SIMD is the
