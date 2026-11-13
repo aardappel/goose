@@ -4149,6 +4149,53 @@ before the `defer` and be reused there, so what such a callee names is read
 from its record of the variables outside its activation
 (`FnSpec::envreads`), which every call site fills, reused or not.
 
+### 3.17 Coroutines
+
+A `coro fn` (§7.16, `docs/design/coroutines.md`; `typecheck_coro.h`,
+`codegen_coro.h`) is three declarations the parser makes of one
+(`DeclareFrame`): the frame, a struct of the parameters and one hidden
+field (`Field::hidden`); the resume function, which shares the coroutine's
+body and takes the frame by reference and the resume value; and, where
+there are results, a function that reads them out of the frame. The hidden
+field's type is a state struct made per frame instance (`CoroInst`): the
+tag, the results, and a slot for each local the body keeps across a yield.
+
+* **A resume is a call.** `resume(f, x)` resolves to the resume function
+  like any call (`CheckResume`), so the body is checked per call site as a
+  specialization with the frame's roots, and the recursion rule, the store
+  rule and writability apply as they stand. Its body begins with a
+  declaration per parameter reading it out of the frame (`CoroPrologue`).
+* **The layout check.** The slots are found by checking the body once on
+  its own (`SettleFrame`), when something first asks what the state holds
+  (`GetStructInst`), at the start of a statement once the globals are
+  checked (`SettlePending`), or after every root (`FinishFrames`). It runs
+  as a root with every typed global taken as initialized (`LayoutRoot`),
+  and the specializations it makes are kept apart (`SpecsOf`). A later
+  check of the body gives each kept local the slot the layout check gave
+  the local met at the same point (`CoroSlot`).
+* **A yield** (`CheckYield`, `CheckSuspension`) checks R1, R2, R5 and R8
+  against the scopes and the node path, then builds for each local named
+  after it (`UsedAfter`) an assignment into its slot and a read back
+  (`Yield::kept`) and checks them as statements, which is where a kept
+  reference meets the store rule. A parameter's narrowing ends there, a
+  local's does not. It is an exit of the resume function (`NoteExit`):
+  the caller goes on from the state at the yield.
+* **A call of a coroutine** in a coroutine is replaced by a block that
+  starts the callee's frame in a local, resumes it in a loop and yields
+  what it yields (`CheckCoroCall`, `Call::lowered`), which every later
+  pass walks in place of the call (`RunChildren`).
+* **Code.** The resume function is one C function (`EmitSpec`): the
+  parameters' loads, a switch on the tag written once the yields are known
+  (`CoroEntry`), and at each yield the stores, the tag, the return, a
+  label, and the loads (`GenYield`). Nothing else of the activation may be
+  live at a yield, so a resume function caches no stack top, aliases no
+  reference, keeps no large fixed value on the stack, and a loop that
+  yields hoists nothing and counts in variables of its own (`GenCoroFor`).
+  Bounds-check facts about anything but the kept locals end at a yield
+  (`KillSuspension`). A debug build overwrites the C stack before the call
+  of a resume function (`GS_CORO_SCRIBBLE`), so that a C local read across
+  a yield by mistake is garbage in every run.
+
 ---
 
 ## 4. The optimizer

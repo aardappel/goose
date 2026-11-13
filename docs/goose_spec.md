@@ -3866,6 +3866,92 @@ stop calling. It changes nothing about what the program computes.
 * `deprecated` is a keyword only in that position, so it stays usable as a
   name. It applies to nested functions and to `extern fn` the same way.
 
+### 7.16 `coro fn`: coroutines (experimental)
+
+```goose
+coro fn serve(c: Conn&, var budget: i64 = 8) -> i64 yield Wait resume Event { ... }
+```
+
+A `coro fn` declares a function whose body can suspend at a `yield`, and a
+struct type of the function's name, its **frame**. This section states the
+rules of the first implementation; `docs/design/coroutines.md` has their
+reasons, and the parts of the design it leaves out (its section 10).
+
+* **Declaration.** `coro` comes directly before `fn`, after `deprecated`
+  and `checkfree` where those are present, and not with `recursive`,
+  `extern`, `export`, `inline`, `simd` or `thread_fn`. The declaration is at top level, every parameter
+  has a type, and no other `coro fn` or type of the namespace has its name
+  (a plain function may). After the results come, each optional, `yield Y`
+  and `resume X`. `Y`, `X`, the results and the parameters are fixed-size
+  (§1.1), hold no linear value (§5.5) and no self-relative reference
+  (§3.9). Without `yield Y` the yield type is the first yield's value's,
+  or none where that yield has no value. Type parameters make the frame
+  type generic as a struct's do (§3.2).
+* **The frame.** Its fields are the parameters, in order, with their
+  defaults; a `var` parameter is a writable field, the others are written
+  by the literal alone. What else it holds (where the body stands, the
+  results, the locals kept) has no name. `f { args }` is a struct literal
+  (§4.2) and runs nothing. The frame is fixed-size; it is flat (§1.1)
+  where its parameters and kept locals are; it is copied, compared and
+  stored as a struct is, under the store rule for what it holds (§9.1);
+  `to_bytes` writes it and `from_bytes` does not accept it (§12).
+* **`resume`.** `resume(f)` and `resume(f, x)` take a writable frame in
+  storage and run its body from where it stands to the next `yield` or to
+  its end. The value is `Y, bool`, or `bool` where there is no yield type:
+  whether the body yielded. A resume is a call of the body (§7.8 applies:
+  a coroutine does not resume a frame of its own type, directly or
+  through what it calls), specialized as a function taking the frame by
+  reference is (§7.7). Resuming a finished frame aborts (§9.3). `x` is of
+  type `X`, and required exactly where the coroutine declares one. The
+  first resume of a frame starts the body, and its `x` is not seen.
+* **`result`.** `result(f)` gives the values the body returned, and aborts
+  for a frame that has not finished. A `return` in the body gives the
+  declared results; a body with results does not end without one.
+* **`yield`.** `yield`, `yield e`, each optionally followed by `as V` or
+  `as (V1, V2, …)`, is an expression in the body of a `coro fn`. `e` is of
+  type `Y`, and present exactly where there is one. Its value is the `x`
+  of the resume that continues the body, of type `X`; with `as`, `X` is an
+  enum (§3.5), the names are variants of it, the resume that passes
+  another aborts, a single name gives the expression that variant's type,
+  and a list makes a `match` over the expression, or over the `let` bound
+  to it, exhaustive on the listed variants. A resume whose `x` is written
+  as a variant that no yield of the coroutine (those of the coroutines it
+  calls among them) accepts is an error. `yield` takes the whole expression
+  after it as `e`, and `as` after `e` is the yield's: inside a larger
+  expression a yield is parenthesized, and so is a cast of `e`.
+* **Calls.** In the body of a `coro fn`, a call of a `coro fn` constructs
+  its frame from the arguments, resumes it until it finishes, yielding
+  what it yields and passing it what the caller is resumed with, and has
+  its results as its value. The callee's yield type and resume type are
+  the caller's. A coroutine does not call itself, directly or through
+  another. Nothing else calls a `coro fn`.
+* **At a yield**, and at a call of a coroutine, which is one:
+  1. no variable of a variable or resizable class (§1.1) is in scope, and
+     no temporary of one is live in the statement (as at a call into a
+     recursive cycle, §7.8);
+  2. a local or `match` binder of the body that is named after the point
+     is stored in the frame before the suspension and read back after it;
+     a parameter is read from the frame at every resume, and a `var`
+     parameter stored at every yield and return;
+  3. a reference, slice or value holding one that is so stored is not
+     rooted at a local or by-value parameter of the body, and the store is
+     checked as an assignment into the frame is (§9.1, §5.2);
+  4. no `defer` (§6.6) of an enclosing block is pending, and no variable in
+     scope holds a linear value;
+  5. the point is not inside an argument, a literal, an index or slice,
+     the right operand of an operator other than `&&` and `||`, an
+     assignment to anything but a local variable, or a compound assignment
+     to a parameter; nor inside a nested function or a function value's
+     body (§7.5, §7.6), a default (§7.1) or a `defer` body;
+  6. a `for` loop it is in walks a sequence named by a path from a
+     variable, of fixed-size elements, or a count or range evaluated
+     before the loop.
+  Narrowing (§3.8) of a local holds across a yield; that of a parameter
+  and of a global does not.
+* `yield` is a keyword in the body of a `coro fn`; `coro` before `fn`, and
+  `yield` and `resume` after a `coro fn`'s results, are contextual. `resume`
+  and `result` are builtins (§12).
+
 ## 8. ADTs in use
 
 ### 8.1 `match`
@@ -4854,7 +4940,7 @@ The language's own functions:
 | `copy(x) -> T` | a fresh copy of the stored value `x` names (§4.1) |
 | `default<T>() -> T` | the value a fixed-size `T` has before anything is written to it (§4.2) |
 | `take(place) -> T`, `replace(place, v) -> T` | the linear value a place holds, which is left empty or holding `v` (§5.5) |
-| `resume(frame) -> Y, bool`, `resume(frame, x) -> Y, bool`, `result(frame) -> R` | run a coroutine's frame to its next yield or its end, giving the yielded value and whether it yielded; the results of a finished one (`docs/design/coroutines.md`) |
+| `resume(frame) -> Y, bool`, `resume(frame, x) -> Y, bool`, `result(frame) -> R` | run a coroutine's frame to its next yield or its end, giving the yielded value and whether it yielded; the results of a finished one (§7.16) |
 | `hardware_threads() -> i64`, `thread_spawn(worker, args…) -> i64`, `thread_spawn_contained(worker, args…) -> i64`, `thread_wait(id) -> bool`, `thread_wait(id, msg) -> bool` | workers (§11.2) |
 | `qput(v) -> bool`, `qget<T>() -> T`, `qget<T>(ms) -> T, bool`, `qpoll<T>() -> T, bool` | the typed queues (§11.2) |
 | `qlimit<T>(n)` | a queue's limit of messages (§11.2) |
@@ -5344,8 +5430,9 @@ typealias   := "type" declname "=" type ";"
 generics    := "<" ident (":" type)? ("," ident (":" type)?)* ">"
 
 fndecl      := "deprecated" strlit? "trusted"? "checkfree"? ("export" strlit? | "extern" strlit?)?
-               "checkfree"? "simd"? "inline"? "recursive"? ("fn" | "thread_fn")
+               "checkfree"? "simd"? "inline"? "recursive"? ("coro"? "fn" | "thread_fn")
                declname generics? "(" params? ")" ("->" rettypes)?
+               ("yield" type)? ("resume" type)?  // of a coro fn (§7.16)
                (blockexpr | ("=" strlit)? ";")
                                                  // "=" strlit: extern only, its C symbol
                                                  // "extern" strlit: deprecated, the same
@@ -5405,6 +5492,8 @@ loops       := ("while" expr | "for" forbind "in" iter | "loop") blockexpr
 forbind     := "&"? ident (":" type)? ("," ident (":" type)?)?
 iter        := expr | expr ".." expr
 jumps       := "return" exprlist? ("from" qname)? | "break" expr? | "continue"
+             | "yield" expr? ("as" (ident | "(" ident ("," ident)* ","? ")"))?
+                                                 // in a coro fn's body (§7.16)
 matchexpr   := "match" expr "{" arm ("," arm)* ","? "}"
 arm         := pattern "=>" expr
 pattern     := ident "&"? ident | item ("," item)* | "_"   // a variant and its binder, ...

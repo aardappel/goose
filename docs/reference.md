@@ -3613,6 +3613,7 @@ Spec §7.5.
 | `extern fn`, `extern fn … = "sym"` | a C function | [24](#24-calling-c-and-being-called-from-c) |
 | `export fn`, `export "sym" fn` | a Goose function callable from C | [24](#24-calling-c-and-being-called-from-c) |
 | `thread_fn` | a worker's entry point | [22](#22-threads) |
+| `coro fn` | a coroutine, whose name is also the type of its frame | [below](#coroutines) |
 | `checkfree fn` | no bounds check may remain in it | [15](#checkfree-fn) |
 | `inline fn` | inlined at every call, whatever its size | below |
 | `simd fn` | built once per instruction-set level | below |
@@ -3620,7 +3621,8 @@ Spec §7.5.
 
 The qualifiers come in a fixed order: `deprecated` and its optional
 message first, then `export` or `extern`, then `checkfree`, `simd`,
-`inline`, `recursive`, and `fn` or `thread_fn`.
+`inline`, `recursive`, and `fn` or `thread_fn`; `coro` comes directly
+before `fn`.
 
 `deprecated "use copy_from" fn copy_into(...)` keeps the old function and
 warns at a direct call and where the function is named as a value, except at
@@ -3663,6 +3665,200 @@ fn main() { print(checksum("goose"), " ", clamp01(1.5)); }
 ```
 16806 1.0
 ```
+
+### Coroutines
+
+*Experimental. This follows [design/coroutines.md](design/coroutines.md),
+which has the reasons, the rules in full and what the first version leaves
+out (its section 10).*
+
+A `coro fn` is a function that can stop at a `yield` and be continued from
+there later. It declares two things of one name: the function, and the type
+of its **frame**, a fixed-size value holding its parameters and whatever
+the body needs to continue. The literal `squares { 4 }` makes a frame and
+runs nothing; `resume(frame)` runs the body to its next `yield`. There is
+no scheduler and no hidden allocation: a frame lives where the program puts
+it, and the program decides when to resume it.
+
+```goose
+// The squares below n, one for each resume.
+coro fn squares(n: i64) yield i64 {
+    for i in n { yield i * i; }
+}
+
+// Adds what each resume passes to a running total, until that is zero.
+coro fn total(start: i64) -> i64 yield i64 resume i64 {
+    var sum = start;
+    loop {
+        let step = yield sum;
+        if step == 0 { return sum; }
+        sum += step;
+    }
+}
+
+fn main() {
+    var g = squares { 4 };
+    loop {
+        let v, more = resume(g);
+        guard more else { break; }
+        print(v);
+    }
+    var t = total { 10 };
+    resume(t, 0);                 // The first resume starts the body: its value is not seen.
+    let a, m = resume(t, 5);
+    let b, k = resume(t, 0);
+    print(a, " ", k, " ", result(t), " ", t.start);
+}
+```
+
+```
+0
+1
+4
+9
+15 false 15 10
+```
+
+The header's clauses, each optional, come in this order:
+
+| Clause | Meaning |
+|---|---|
+| `-> R` | the results a `return` gives, read with `result(frame)` once the coroutine has finished |
+| `yield Y` | the type of what a `yield` hands to the resumer; left out, it is the type of the first yield's value, or nothing |
+| `resume X` | the type of what a resume passes in, which is the value of the `yield` expression it continues |
+
+`resume(f)`, or `resume(f, x)` for a coroutine with a resume type, gives
+the yielded value and a `bool`, or the `bool` alone where nothing is
+yielded: `true` if the body stopped at a yield, `false` if it returned.
+Resuming a finished coroutine aborts, and so does `result` of one that has
+not finished. Both are also written as members, `f.resume(x)` and
+`f.result()`.
+
+A frame is a struct in all but its declaration. Its fields are the
+parameters, given by the literal in order or by name, with defaults where
+the parameters have them; a `var` parameter is a field the frame's owner
+may write between resumes. It is stored in a variable, a field, an array
+or a pool, passed by reference, copied (the copy continues on its own from
+where the original stands) and compared with `==`. A frame whose
+parameters are flat is flat, so it can be a queue message or a
+`thread_spawn` argument. `print` shows a frame's parameters.
+
+**A yield's answers.** Where the resume type is an enum, a yield may list
+the variants it takes: `yield w as Ready` has the type of that variant, and
+`yield w as (Ready, Hangup)` is covered by a `match` over those two. A
+resume passing another variant aborts at that yield, and one written with a
+variant no yield of the coroutine takes is a compile error.
+
+**Calling a coroutine.** In the body of a coroutine, a call of another
+`coro fn` runs it to its end: its yields are the caller's, each resume of
+the caller continues it, and the call's value is its result. The callee's
+frame is part of the caller's, so the two must yield and be resumed with
+the same types, and a coroutine cannot call itself. Outside a coroutine a
+`coro fn` is not called, only started with its literal.
+
+```goose
+enum Wait { Readable, Timer { ticks: i64 } }
+enum Event { Ready, Timeout, Hangup }
+
+// A wait these two answers end.
+coro fn readable() -> bool resume Event {
+    match yield Wait.Readable as (Ready, Hangup) {
+        Ready => { return true; },
+        Hangup => { return false; },
+    }
+}
+
+coro fn pause(ticks: i64) resume Event {
+    yield (Wait.Timer { ticks: ticks }) as Timeout;
+}
+
+coro fn session(rounds: i64) -> i64 resume Event {
+    var got = 0;
+    for i in rounds {
+        guard readable() else { break; }
+        got += 1;
+        pause(2);
+    }
+    got
+}
+
+fn main() {
+    var s = session { 2 };
+    let answers = [Event.Ready, Event.Ready, Event.Timeout, Event.Hangup];
+    for a in answers {
+        let w, more = resume(s, a);
+        guard more else { break; }
+        match w {
+            Readable => { print("waits to read"); },
+            Timer t => { print("waits ", t.ticks, " ticks"); },
+        }
+    }
+    print(result(s));
+}
+```
+
+```
+waits to read
+waits 2 ticks
+waits to read
+1
+```
+
+**What a frame keeps.** A local named again after a yield is kept in the
+frame; the others are not. Everything kept is fixed-size, and the frame
+points at nothing of its own:
+
+* No array that grows, and nothing else of a size not fixed, is in scope
+  at a yield, and no such temporary is live in the yield's statement.
+  Declare scratch in a block that ends before the yield, or own the buffer
+  outside the coroutine and pass a reference to it.
+* A reference or slice kept across a yield leads to storage outside the
+  coroutine: what a reference parameter points at, a global, static data.
+  One into the coroutine's own locals or by-value parameters does not
+  cross; keep an index.
+* No `defer` is pending at a yield, and no linear value is held across one.
+
+```goose
+coro fn lines(text: const u8[:]) yield const u8[:] {
+    var start = 0;
+    for ch, i in text {
+        if ch == '\n' {
+            yield text[start..i];      // A slice of the caller's text: it crosses.
+            start = i + 1;
+        }
+    }
+}
+```
+
+```goose
+coro fn scratch(n: i64) yield i64 {
+    var buf: u8[>..] = [];
+    buf.push('a');
+    yield n;                           // error
+    print(buf.len);
+}
+
+fn main() {
+    var s = scratch { 1 };
+    resume(s);
+}
+```
+
+**Where a yield stands.** `yield` takes the whole expression after it as
+its value, so inside a larger expression it is written in parentheses, as
+is a cast of its value: `(yield n) + 1`, `yield (n as i64)`. It stands
+where nothing the statement has already evaluated waits for it: as a
+statement, as the value of a `let`, of an assignment to a local or of a
+`return`, in a condition or a scrutinee, and as the left operand of an
+operator. Elsewhere (an argument, a field of a literal, an index, the right
+operand) take its value with a `let` first. Only the coroutine's own body
+yields: a nested function does not, and in this version neither does a
+block passed to a function.
+
+`yield` is a keyword only in the body of a `coro fn`, and `coro` only
+before `fn`. A `coro fn` is declared at top level, takes typed parameters,
+has no overloads (its name is a type), and is not `recursive`, `extern`,
+`export`, `inline` or `simd`. Spec §7.16.
 
 ---
 
@@ -4561,7 +4757,7 @@ standard library, written in Goose under `stdlib/` and documented in
 | `copy(x) -> T` | a fresh copy of the stored value `x` names | [4](#copies-are-visible) |
 | `default<T>() -> T` | the value a fixed-size `T` has before anything is written to it, declared defaults applied | [8](#field-defaults) |
 | `take(place) -> T`, `replace(place, v) -> T` | the linear value a place holds, leaving it empty or holding `v` | [14](#linear-handles) |
-| `resume(frame) -> Y, bool`, `resume(frame, x) -> Y, bool`, `result(frame) -> R` | run a coroutine to its next yield or its end; what a finished one returned | [coroutines.md](design/coroutines.md) |
+| `resume(frame) -> Y, bool`, `resume(frame, x) -> Y, bool`, `result(frame) -> R` | run a coroutine to its next yield or its end; what a finished one returned | [17](#coroutines) |
 | `hardware_threads()`, `thread_spawn(worker, args…)`, `thread_spawn_contained(worker, args…)`, `thread_wait(id)`, `thread_wait(id, msg)` | workers | [22](#22-threads) |
 | `qput(v)`, `qget<T>()`, `qpoll<T>()`, `qlimit<T>(n)` | the typed queues | [22](#22-threads) |
 | `to_bytes(a)`, `to_bytes(a, out)`, `bytes_of(a)`, `from_bytes<T[>..]>(b)` | serialization | [23](#23-serialization) |
@@ -4591,7 +4787,9 @@ varint i8 i16 i32 i64 u8 u16 u32 u64 f32 f64`.
 followed by a string), `linear` (before a type), `fields`, `variants` and
 `types` (in a `const for` header),
 `has_default`, `same` and `holds_linear` (in a `const if` or `const assert`
-condition), `assert` (after `const`).
+condition), `assert` (after `const`), `coro` (before `fn`), and in a
+`coro fn`: `yield` and `resume` (after the header's results), and `yield`
+(in the body).
 
 **Operators**, tightest first; the precedence is Rust's:
 
