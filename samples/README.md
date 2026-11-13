@@ -106,6 +106,13 @@ run as part of the test suite.
 |---|---|
 | [33_linear_handles](33_linear_handles.goose) | A session table that holds its connections, each of which holds the run with its unread input. The handles are declared `linear`, so the checker holds every path to giving each slot and run back exactly once: `take` and `release` on the stdlib pools, a release block that must empty the element's linear fields, `take()` and `replace()` on fields, a `defer` that claims a scratch run across an early return. Each function's comment names the compile error that leaving out one of its lines would be. Nothing of it reaches the generated code: there are no destructors. |
 
+## Coroutines
+
+| Sample | What it shows |
+|---|---|
+| [34_coro_patrol](34_coro_patrol.goose) | Entity scripts: each guard of a small map runs a `coro fn` written as the straight-line story of what it does (walk the route, look around, chase an intruder, give up), and the game loop resumes every script once a tick. A script yields what it wants to do and is resumed with what its guard senses; `patrol` calls `walk_to`, `look_around` and `chase`, coroutines themselves, whose yields become its own. A frame is a value, so the loop keeps a copy of every script beside a copy of the world and replays from that checkpoint with another intruder. |
+| [35_coro_server](35_coro_server.goose) | The server of `docs/design/coroutines.md`: one frame per connection in a `slot_pool`, each a 4-byte `in conns.items` link, a tag and a few integers, and an event loop that resumes the frames whose waits are over. The handler reads as blocking code and suspends inside `read_line` and `write_all`, whose yields list the answers each wait takes (`as (Ready, Hangup, Timeout)`); the protocol is an ordinary function over the buffers. The standard library has no sockets yet, so the network is a stand-in in the sample: scripted clients whose bytes arrive a few a tick and who take replies a few bytes a tick, one that hangs up and one that goes silent and is timed out. |
+
 ## The GPU
 
 | Sample | What it shows |
