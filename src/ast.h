@@ -19,6 +19,7 @@ struct Ast;
 struct VarDef;
 struct FnSpec;
 struct StructInst;
+struct CoroInst;
 struct EnumInst;
 struct TypeCheck;
 struct Optimizer;
@@ -409,6 +410,10 @@ struct Field {
     bool isconst = false;       // "let" field: const after construction.
     bool ispad = false;         // pad n / bare pad (padsize -1 = align next field).
     int64_t padsize = -1;
+    // A field no program names (its name is none a program can write): a
+    // literal takes no initializer for it and leaves it zero. The state of
+    // a coroutine's frame (SStruct::coro).
+    bool hidden = false;
 };
 
 struct FieldInit {
@@ -857,6 +862,7 @@ enum NodeKind : uint8_t {
     NK_Break,
     NK_Continue,
     NK_Defer,
+    NK_Yield,
     NK_FunVal,
     NK_VarDecl,
     NK_Assign,
@@ -1015,6 +1021,9 @@ NODE(Ident)
     // A struct variable holding linear values, moved from here (TypeCheck::
     // ConsumeVar): the read leaves the variable's linear fields empty.
     bool linearmove = false;
+    // In a node the checker made: the variable it names, whatever a lookup
+    // of the name would find (a local of the same name declared since).
+    VarDef *bound = nullptr;
     Ident(Line l, string_view _name, string_view _ns = {}) : Node(l, NKind), name(_name), ns(_ns) {}
 NODE_END
 
@@ -1156,6 +1165,13 @@ NODE(Call)
     bool nobc = false;
     TypeExpr *qtype = nullptr;  // qlimit<T>: T, which names the queue (§11.2).
     const string *shaderblob = nullptr;  // embed_shader's compiled blob or embed_file's bytes, in Ast::shaders.
+    // A call of a coroutine from a coroutine's body (coroutines.md 4.4), as
+    // the checker restates it (TypeCheck::CheckCoroCall): a block that
+    // starts the callee's frame from the arguments, resumes it until it
+    // finishes, yielding what it yields, and gives its result. Every pass
+    // after the check takes the block for the call; `args` stay as written,
+    // unchecked, for what prints the call.
+    Block *lowered = nullptr;
     Call(Line l, Node *_callee) : Node(l, NKind), callee(_callee) {}
     // What the call passes for the callee's free variable v (fvremap).
     VarDef *FreeVarArg(VarDef *v) const {
@@ -1374,6 +1390,15 @@ NODE(ForLoop)
     VarDef *vdef = nullptr;
     VarDef *idxdef = nullptr;
     int iterkind = 0;           // IterKind, typecheck.h.
+    // In a coroutine's body: variables of the loop's own, which a yield in
+    // its body keeps in the frame with the binders (R3), where codegen would
+    // otherwise keep C temporaries: the counter of a range or count, or the
+    // index into a sequence, and the end of a range or count.
+    VarDef *coroctr = nullptr;
+    VarDef *coroend = nullptr;
+    // A yield in the body was checked: the loop runs on those variables
+    // (ForLoop::CgStmt).
+    bool suspends = false;
     ForLoop(Line l, bool _byref, string_view _var, string_view _idxvar, Node *_iter, Block *_body)
         : Node(l, NKind), byref(_byref), var(_var), idxvar(_idxvar), iter(_iter), body(_body) {}
 NODE_END
@@ -1442,6 +1467,13 @@ NODE(Return)
     string_view ns;             // The namespace `from` resolves in first (Ident::ns).
     SFunction *target = nullptr;  // Filled by typecheck (the fn this exits; `from` or own).
     FnSpec *targetspec = nullptr; // Its concrete return contract and propagation channel.
+    // A return finishing a coroutine (TypeCheck::CheckCoroReturn): its
+    // values are stored into the frame, each an assignment here in place of
+    // the value in `vals`, with the coroutine's `var` parameters after them.
+    bool finishes = false;
+    vector<Node *> stores;
+    // Made by the checker where a coroutine's body ends.
+    bool implicit = false;
     Return(Line l) : Node(l, NKind) {}
 NODE_END
 
@@ -1470,6 +1502,43 @@ NODE(Defer)
     // not end while it holds any.
     VarDef *linearguard = nullptr;
     Defer(Line l, Block *_body) : Node(l, NKind), body(_body) {}
+NODE_END
+
+// `yield e`, `yield e as V` or `yield e as (V1, V2)` in the body of a
+// `coro fn` (docs/design/coroutines.md 4.3): the body is suspended here, its
+// resumer is handed e, and the next resume continues after it. Its value is
+// what that resume passes, where the coroutine declares `resume X`; with an
+// `as` list, the resume aborts where it passes a variant the list lacks, and
+// the value of a list of one variant is of that variant's type.
+NODE(Yield)
+    BCE_WALK
+    Node *val;                      // Null where the yield hands over nothing.
+    bool hasas = false;
+    vector<pair<string_view, Line>> as;   // The variants named, as written.
+    // Filled by typecheck:
+    vector<SVariant *> accepts;     // The variants of `as`, in the resume type's order.
+    VarDef *frame = nullptr;        // The frame the coroutine runs in (its resume function's).
+    VarDef *resumed = nullptr;      // The resume value, where there is one.
+    // The coroutine called here, where the checker made the yield for a
+    // call of one (Call::lowered): it yields what that coroutine yielded.
+    SFunction *forcall = nullptr;
+    CoroInst *forcallinst = nullptr;
+    // The locals that live across this yield (R3), each with the
+    // assignment that stores it into its slot of the frame before the
+    // suspension, and the read of that slot that loads it back as the
+    // resume continues; a `var` parameter has the store alone, its load
+    // being the one every resume begins with (VarDecl::coroparam). The
+    // stores are checked as the assignments they are, so what a suspended
+    // frame holds obeys the store rule (R4). None is a child of the node:
+    // a later yield's store is no use of the variable.
+    struct Kept {
+        VarDef *var = nullptr;
+        Node *store = nullptr;
+        Node *load = nullptr;
+    };
+    vector<Kept> kept;
+    int index = -1;                 // Codegen: which of the function's yields this is.
+    Yield(Line l, Node *_val) : Node(l, NKind), val(_val) {}
 NODE_END
 
 // A function value: trailing block or block with named params. Non-escaping,
@@ -1501,6 +1570,10 @@ NODE(VarDecl)
     TypeExpr *type = nullptr;
     vector<Node *> inits;       // Empty for uninitialized locals.
     vector<VarDef *> defs;      // Filled by typecheck, aligned with names.
+    // Made by the checker at the top of a coroutine's body: the parameter
+    // of that index, read out of the frame as each resume begins
+    // (TypeCheck::CoroPrologue).
+    int coroparam = -1;
     VarDecl(Line l, bool _isvar) : Node(l, NKind), isvar(_isvar) {}
 NODE_END
 
@@ -1572,6 +1645,27 @@ struct SFunction {
     // write over storage holding `linear` values.
     bool trusted = false;
     bool isthread = false;
+    // Declared `coro fn` (docs/design/coroutines.md): its body may `yield`,
+    // and its name is also a struct type, its frame, which a literal starts
+    // and `resume` runs. `yieldtype` and `resumetype` are its `yield Y` and
+    // `resume X` clauses, null for none; `frame` the frame's declaration,
+    // whose fields are the parameters followed by the coroutine's own state
+    // (SStruct::coro); and `resumefn` the function `resume` calls, which
+    // takes the frame by reference and the resume value, and whose body
+    // this function's is.
+    bool iscoro = false;
+    TypeExpr *yieldtype = nullptr;
+    TypeExpr *resumetype = nullptr;
+    SStruct *frame = nullptr;
+    SFunction *resumefn = nullptr;
+    // The function result() calls, where the coroutine declares results:
+    // it takes the frame by reference too, and returns the results a
+    // finished one holds.
+    SFunction *resultfn = nullptr;
+    // The resume function of a coroutine (resumefn above): the coroutine.
+    // Declared by the parser beside it, in no namespace, with the parameters
+    // `frame#` and, where the coroutine has a resume type, `resumed#`.
+    SFunction *coro = nullptr;
     bool isextern = false;      // A C function behind a Goose signature (§7.10); no body.
     bool isexport = false;      // A Goose function exposed through a C ABI wrapper.
     string cname;               // Its C symbol (the Goose name unless spelled out).
@@ -1618,6 +1712,13 @@ struct SStruct {
     Line end;                   // As SFunction::end.
     string_view doc;            // As SFunction::doc.
     bool isroot = false;       // Explicit owning layout (docs/design/root_structs.md).
+    // The frame of a `coro fn` (SFunction::frame): the coroutine. Its last
+    // field, `coro#`, holds the coroutine's own state, of a type each
+    // instance of the frame has for itself (CoroInst::state).
+    SFunction *coro = nullptr;
+    // That state's type, of one frame instance: no program names it. Its
+    // fields are the tag, the results, and the locals living across a yield.
+    CoroInst *stateof = nullptr;
     vector<GenericParam> generics;
     vector<Field> fields;
     vector<StructInst *> insts;  // Instantiations (typecheck), owned by Ast.
@@ -1897,6 +1998,16 @@ struct VarDef {
     // `lin.empty` says which of the fields the code here has seen emptied.
     bool linearborrow = false;
     bool captured = false;         // Accessed from a nested fn / function value.
+    // A local of a coroutine that lives across a yield (R3): the field of
+    // the frame's state it is kept in, which is where codegen has it live;
+    // or one of the coroutine's parameters, which is the frame's field of
+    // that index. -1 for any other variable.
+    int coroslot = -1;
+    int coroparam = -1;
+    // A `let` bound to a yield with a list of answers (`yield w as (A, B)`):
+    // the variants it holds one of, which a match over it need not go
+    // beyond (coroutines.md 4.3); empty for any other variable.
+    vector<SVariant *> oneof;
     // The first comparison relying on the variable being non-negative
     // (§6.1), and the first writable reference bound to it (§4.4), whichever
     // makes the other an error (TypeCheck::RelyOnNonneg, NoteWritableRef).
@@ -1973,6 +2084,50 @@ struct StructInst {
     // a frame object (C.2), whose fixed fields and tail header live in the
     // owning frame and whose tail alone occupies the data stack.
     bool frameobj = false;
+    // A coroutine's frame (SStruct::coro): what the checker knows of this
+    // instance of it, null for any other struct.
+    CoroInst *coro = nullptr;
+    // Holds a coroutine's frame by value, or is one: whether it is flat
+    // waits for the frames' layouts, which their bodies' checks give
+    // (TypeCheck::IsFlat, FinishFrames).
+    bool hasframe = false;
+};
+
+// What a frame's tag holds (CoroInst::state's first field): a frame that has
+// not run, one whose body has returned, one whose body is running (stored
+// by a debug build only, to catch a resume from inside it), and from
+// CORO_TAG_YIELD on, the yield the body is suspended at.
+enum { CORO_TAG_NEW = 0, CORO_TAG_DONE = 1, CORO_TAG_RUNNING = 2, CORO_TAG_YIELD = 3 };
+
+// One instance of a coroutine's frame type (docs/design/coroutines.md 4.11).
+// What a frame holds beside its parameters follows from the body, so it is
+// known once the body has been checked with this instance's types: the
+// *layout check*, a standalone check of the resume function the first time
+// something asks what the frame holds (TypeCheck::SettleFrame). It gives the
+// locals that live across a yield, each a field of the state struct (a
+// *slot*), and the yield type where none is declared. Every check of the
+// body after it finds the same locals in the same order.
+struct CoroInst {
+    SFunction *sf = nullptr;            // The coroutine.
+    StructInst *frame = nullptr;
+    TypeExpr *frametype = nullptr;
+    SStruct *state = nullptr;           // The state struct's declaration, this instance's own.
+    TypeExpr *statetype = nullptr;
+    StructInst *stateinst = nullptr;
+    vector<pair<string_view, TypeExpr *>> bindings;   // The frame's type arguments, by name.
+    TypeExpr *yieldtype = nullptr;      // Declared, else what the layout check's first yield gave.
+    TypeExpr *resumetype = nullptr;
+    vector<TypeExpr *> results;
+    bool sigknown = false;              // The three above are set.
+    int firstslot = 0;                  // The state's fields before it are the tag and the results.
+    enum { PENDING, SETTLING, SETTLED, FAILED } layout = PENDING;
+    // The variants some yield's `as` list names, by index in the resume
+    // type, where every yield has a list: a resume passing a literal of
+    // another variant is an error where it is written (4.3).
+    vector<bool> accepted;
+    bool acceptsall = false;
+    int yields = 0;                     // Suspension points the layout check met.
+    Line needed;                        // Where the layout was first asked for.
 };
 
 // An enum type with concrete generic arguments.
@@ -1981,6 +2136,7 @@ struct EnumInst {
     vector<TypeExpr *> args;
     vector<vector<TypeExpr *>> vftypes;   // Per variant, per field.
     vector<FieldRun> runs;                // Per variant, its fields and vftypes.
+    bool hasframe = false;                // As StructInst::hasframe.
     bool allfixed = true;                 // Every payload is fixed-size.
     // A payload holds self-relative references, which only a binding by
     // reference reads: a copy does not keep them (§3.9), and fixed mode
@@ -2509,6 +2665,14 @@ struct FnSpec {
     // (TypeCheck::CheckNamedResultUses): the body is never inlined, where a
     // destination might not take it in place (Optimizer::Scan).
     bool relnamedresult = false;
+    // A coroutine's resume function (SFunction::coro): the frame instance
+    // it runs, which its first parameter refers to.
+    CoroInst *coro = nullptr;
+    // That instance's layout check (TypeCheck::SettleFrame): the check that
+    // finds which locals live across a yield. No call reuses it, since the
+    // frame it was checked against was not laid out yet.
+    bool layoutcheck = false;
+    int coroslots = 0;             // The slots its body's check has given out so far.
     int id = 0;                    // Unique, for diagnostics/codegen naming.
     // Filled by the optimizer (optimize.h):
     int uses = 0;                  // Call sites in live code (tag-dispatch entries included).
@@ -2725,6 +2889,11 @@ struct Ast {
     // The structs standing for the type names that name nothing
     // (SStruct::unknown), in no namespace and no declaration list.
     vector<SStruct *> unknowntypes;
+    // The state structs of coroutine frames (SStruct::stateof), one per frame
+    // instance, in no namespace and no declaration list, and what the
+    // checker knows of each frame instance.
+    vector<SStruct *> corostates;
+    vector<CoroInst *> coroinsts;
 
     // Typecheck products (owned here so later phases can rely on them).
     vector<VarDef *> vardefs;
@@ -2783,6 +2952,8 @@ struct Ast {
         for (auto f : functions) delete f;
         for (auto s : structs) delete s;
         for (auto s : unknowntypes) delete s;
+        for (auto s : corostates) delete s;
+        for (auto c : coroinsts) delete c;
         for (auto e : enums) delete e;
         for (auto a : aliases) delete a;
         for (auto v : vardefs) delete v;

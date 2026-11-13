@@ -1846,6 +1846,18 @@ struct BCE {
         for (auto v : intvars) BumpVar(v);
     }
 
+    // A coroutine's yield (coroutines.md 4.12): any other code runs before
+    // the body continues, and every variable it goes on with is loaded back
+    // out of a frame that anything may have written meanwhile: its owner, a
+    // resume of it from inside its own body, bytes read into it. No fact
+    // crosses it, a monotone variable's included.
+    void KillSuspension() {
+        NoteStorage({ TG_OPAQUE });
+        NoteInt({ TG_OPAQUE });
+        for (size_t i = 0; i < places.size(); i++) BumpPlace((int)i, 0);
+        for (auto v : intvars) BumpVar(v, false);
+    }
+
     // ------------------------------------------------------------------
     // Effects: where a write lands, as the caller of this body sees it.
 
@@ -3261,6 +3273,9 @@ struct BCE {
     LoopViews PrepLoopViews(Node *body, Node *cond) {
         LoopViews lv;
         if (mode != M_JUDGE) return lv;
+        // A view read ahead of the loop is a C local, which a yield in the
+        // loop does not keep.
+        if (HasYield(body) || HasYield(cond)) return lv;
         vector<VarDef *> vars;
         RefIndexed(body, vars);
         RefIndexed(cond, vars);
@@ -3891,6 +3906,12 @@ inline void ForLoop::BceMark(BCE &b) {
     b.NoteVar(idxdef);
     b.NoteOwn(vdef);
     b.NoteOwn(idxdef);
+    if (suspends) {
+        b.NoteVar(coroctr);
+        b.NoteVar(coroend);
+        b.NoteOwn(coroctr);
+        b.NoteOwn(coroend);
+    }
     Node::BceMark(b);
 }
 
@@ -4680,7 +4701,8 @@ inline bool InlineBlock::BceWalk(BCE &b) {
 }
 
 inline bool Return::BceWalk(BCE &b) {
-    for (auto v : vals) b.Walk(v);
+    if (finishes) for (auto s : stores) b.Walk(s);
+    else for (auto v : vals) b.Walk(v);
     return false;
 }
 
@@ -4690,6 +4712,13 @@ inline bool Break::BceWalk(BCE &b) {
 }
 
 inline bool Continue::BceWalk(BCE &) { return false; }
+
+inline bool Yield::BceWalk(BCE &b) {
+    b.Walk(val);
+    for (auto &k : kept) b.Walk(k.store);
+    b.KillSuspension();
+    return true;
+}
 
 // A deferred body runs at every exit of its block, not where it is written
 // (§6.6). Its checks are judged without the facts that hold here, since a

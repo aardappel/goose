@@ -26,6 +26,9 @@ static const char *gs_errmsgs[] = {
     "invalid array length",
     "slice not within this array",
     "slice pool span tree is corrupt",
+    "resume of a coroutine that has finished",
+    "resume of a coroutine that is running, or whose frame is corrupt",
+    "a coroutine was resumed with an answer its yield does not accept",
 };
 
 /* Ends the process with `code`, its streams flushed: exit() and every

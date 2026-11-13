@@ -1806,7 +1806,7 @@ inline bool CodeGen::HasStmts(Node *n) {
 }
 
 inline bool CodeGen::EmitsStmts(Node *n) {
-    if (Is<Call>(n) || IsCtl(n) || Is<StrLit>(n)) return true;
+    if (Is<Call>(n) || IsCtl(n) || Is<StrLit>(n) || Is<Yield>(n)) return true;
     auto found = false;
     n->Children([&](Node *c) { found = found || EmitsStmts(c); });
     return found;

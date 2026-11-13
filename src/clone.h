@@ -270,6 +270,12 @@ inline Node *Break::Clone1(Ast &ast) const {
 }
 
 inline Node *Continue::Clone1(Ast &ast) const { return ast.New<Continue>(line); }
+inline Node *Yield::Clone1(Ast &ast) const {
+    auto y = ast.New<Yield>(line, CloneOrNull(ast, val));
+    y->hasas = hasas;
+    y->as = as;
+    return y;
+}
 inline Node *Defer::Clone1(Ast &ast) const {
     return ast.New<Defer>(line, (Block *)body->Clone(ast));
 }
@@ -531,6 +537,10 @@ inline void Binary::Children(const function<void(Node *)> &f) const {
 inline void Dot::Children(const function<void(Node *)> &f) const { f(obj); }
 
 inline void Call::Children(const function<void(Node *)> &f) const {
+    if (lowered) {
+        f(lowered);
+        return;
+    }
     f(callee);
     for (auto a : args) f(a);
     CH((Node *)trailing);
@@ -586,11 +596,28 @@ inline void ForLoop::Children(const function<void(Node *)> &f) const {
     f(body);
 }
 
+// A coroutine's return stores its values (TypeCheck::CheckCoroReturn):
+// each is then the right-hand side of one of `stores`.
 inline void Return::Children(const function<void(Node *)> &f) const {
+    if (finishes) {
+        for (auto s : stores) f(s);
+        return;
+    }
     for (auto v : vals) f(v);
 }
 
 inline void Break::Children(const function<void(Node *)> &f) const { CH(val); }
+inline void Yield::Children(const function<void(Node *)> &f) const { CH(val); }
+
+// Whether the code under n has a yield: a suspension point, across which a
+// C local of the resume function keeps nothing.
+inline bool HasYield(const Node *n) {
+    if (!n) return false;
+    if (Is<Yield>(n)) return true;
+    auto found = false;
+    n->Children([&](Node *c) { found = found || HasYield(c); });
+    return found;
+}
 
 inline void FunVal::Children(const function<void(Node *)> &f) const { f(body); }
 
@@ -610,9 +637,15 @@ inline void IncDec::Children(const function<void(Node *)> &f) const { f(lval); }
 // The direct children of a checked node that run. A call's trailing block
 // (Call::trailing) is the unchecked template; what runs is the instance
 // typecheck checked into Call::fvbody. Every walk over checked trees --
-// the optimizer's, BCE's, codegen's -- takes this in place of Children.
+// the optimizer's, BCE's, codegen's -- takes this in place of Children. A
+// call of a coroutine from another's body runs as the block that stands for
+// it (Call::lowered), and as nothing else.
 inline void RunChildren(Node *n, const function<void(Node *)> &f) {
     if (auto c = Is<Call>(n)) {
+        if (c->lowered) {
+            f(c->lowered);
+            return;
+        }
         f(c->callee);
         for (auto a : c->args) f(a);
         if (c->fvbody) f(c->fvbody);

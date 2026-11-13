@@ -806,9 +806,26 @@ struct CodeGen {
     // a native local instead: the recursion's depth is bounded by the
     // native stack already, and a data stack held across a call into the
     // cycle would cost a stack per activation (NoStackAcrossCycleCall).
+    // Nor in a coroutine's resume function, where a yield keeps no stack.
     bool LargeFixedOnStack(TypeExpr *t) {
-        return IsLargeFixed(t) && !(curspec && curspec->incycle);
+        return IsLargeFixed(t) && !(curspec && (curspec->incycle || curspec->sf->coro));
     }
+
+    // ------------------------------------------------------------------
+    // Coroutines (codegen_coro.h): the resume function being emitted has a
+    // label after each of its yields, in the order emitted, which is also
+    // the order of their tag values, and one line standing for the switch
+    // on the frame's tag, replaced once they are all known.
+    static constexpr const char *COROMARK = "@@coroentry@@";
+    string corotag;
+    vector<string> corolabels;
+    string CoroTagLv();
+    void NoStackAcrossYield(Line ln);
+    void MarkCoroEntry();
+    string CoroEntry(FnSpec *sp);
+    string GenYield(Yield *y);
+    void GenCoroFinish(Return *r);
+    void GenCoroFor(ForLoop *fl);
 
     // ------------------------------------------------------------------
     // Data-stack top caching. A bump pointer read and written through

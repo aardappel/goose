@@ -76,6 +76,11 @@ inline Val TypeCheck::CheckCall(Call *c, TypeExpr *expected) {
     Saved<bool> forward(callforwarding, c == multidestnode);
     DestScope ds(*this, Dest {});
     SlotScope ss(*this, false);
+    // A coroutine's call, restated by an earlier check of it (CheckCoroCall).
+    if (c->lowered) {
+        auto lit = Is<StructLit>(Is<VarDecl>(c->lowered->stmts[0])->inits[0]);
+        return CheckLoweredCall(c, lit->type->struc->st->coro, expected);
+    }
     if (auto d = Is<Dot>(c->callee)) return CheckUfcsCall(c, d, expected);
     if (auto id = Is<Ident>(c->callee)) return CheckNamedCall(c, id, expected);
     Error(c, "this expression cannot be called");
@@ -478,6 +483,13 @@ inline Val TypeCheck::ResolveCall(Call *c, vector<SFunction *> &cands, FnSpec *e
         }
         if (converting.size() > 1) ambiguous(converting);
         best = converting[0];
+    }
+    // A coroutine, which a call from another coroutine's body runs to its
+    // end: the call is restated as the frame it starts and resumes
+    // (CheckCoroCall), and checked from where it began.
+    if (best.sf->iscoro) {
+        RewindFlow(entry);
+        return CheckCoroCall(c, best.sf, argnodes, expected);
     }
     // Without a cast, the call resolves as it does where it comes to best
     // again: as the one match that ranks best, or as the one that converts
@@ -1834,6 +1846,8 @@ inline FnSpec *TypeCheck::GetOrCreateSpec(MatchInfo &mi, vector<Val> &argvals, N
         // A reuse would merge an exemplar's call into what the real calls
         // agreed on (CheckExemplars).
         if (spec->id < exemplarbase) continue;
+        // A frame's layout check was made before the frame had its fields.
+        if (spec->layoutcheck) continue;
         if (spec->lexparent != mi.env) continue;
         if (!spec->inprogress && spec->narrowedenv != narrowedenv) continue;
         // A cycle's member due for its next round is checked again below
@@ -3052,6 +3066,12 @@ inline int TypeCheck::EnvReach(const MatchInfo &mi) {
 inline void TypeCheck::CheckSpecBody(FnSpec *spec, vector<Val> *argvals, Line callline,
                                      Call *call) {
     ast.CheckCancel();
+    // A coroutine's body is checked as its resume function's; nothing else
+    // of a call (a case of a dispatch, a function value) reaches it.
+    if (spec->sf->iscoro)
+        Error(callline, cat(spec->sf->name, " is a coro fn, which is called by name from "
+                            "another coro fn's body, or started with the literal ",
+                            spec->sf->name, " { ... } (coroutines.md 4.2)"));
     struct RoundScope {
         TypeCheck &tc;
         RoundScope(TypeCheck &t) : tc(t) { tc.cyclerounds.push_back({ tc.CurDepth(), false }); }
@@ -3475,6 +3495,7 @@ inline void TypeCheck::CheckSpecBodyOnce(FnSpec *spec, vector<Val> *argvals, Lin
                 it->second.bounded = true;
         }
     }
+    if (sf->coro) BeginCoroSpec(spec, callline);
     if (sf->has_rets && !spec->retsknown) {
         for (auto rt : sf->rets) {
             auto ct = Subst(rt);
@@ -3497,7 +3518,10 @@ inline void TypeCheck::CheckSpecBodyOnce(FnSpec *spec, vector<Val> *argvals, Lin
     // an argument yielded) is what the next round reads, and the function
     // values written in it keep their identity, which specialization keys
     // carry (FnValBind).
-    if (!spec->body) spec->body = (Block *)sf->body->Clone(ast);
+    if (!spec->body) {
+        spec->body = (Block *)sf->body->Clone(ast);
+        if (sf->coro) CoroPrologue(spec);
+    }
     // A body the parser lost a statement of, or that holds an incomplete
     // `.` (SFunction::broken), is checked up to there, which ends it as
     // every path returning would (Abandoned, CheckStmts, IncompleteDot):
@@ -3590,6 +3614,8 @@ inline void TypeCheck::CheckSpecBodyOnce(FnSpec *spec, vector<Val> *argvals, Lin
             Error(sf->body, cat("function ", sf->name,
                                 " can fall off the end without returning value(s)"));
     }
+    // A coroutine that never yields a value: a resume says whether it yielded.
+    if (sf->coro && spec->rets.empty()) spec->rets = { ast.booltype };
     spec->retsknown = true;   // Where no return settled them: none, void.
     if (!abandoned) {
         NamedResultCopyWarning(spec);
@@ -3975,6 +4001,10 @@ inline void TypeCheck::CheckReturn(Return *r) {
         for (auto i = frames[tf + 1].scopebase; i < (int)scopes.size(); i++)
             if (scopes[i].kind == SK_DEFER) leavesdefer = true;
     if (deferbodies && leavesdefer) Error(r, "return cannot leave a defer body (§6.6)");
+    if (frames[tf].sf->coro && frames[tf].spec && frames[tf].spec->coro) {
+        CheckCoroReturn(r, tf);
+        return;
+    }
     auto tspec = frames[tf].spec;
     r->target = frames[tf].sf;
     r->targetspec = tspec;

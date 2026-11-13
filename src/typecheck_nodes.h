@@ -83,7 +83,7 @@ inline Val StrLit::Check(TypeCheck &tc, TypeExpr *expected) {
 
 inline Val Ident::Check(TypeCheck &tc, TypeExpr *) {
     if (!expansionerror.empty()) tc.Error(this, string(expansionerror));
-    if (auto vd = tc.LookupVar(name, ns, this)) {
+    if (auto vd = bound ? bound : tc.LookupVar(name, ns, this)) {
         vdef = vd;
         linearmove = false;
         if (tc.deferbodies) tc.NoteDeferMention(vd);
@@ -673,6 +673,8 @@ inline Val Defer::Check(TypeCheck &tc, TypeExpr *) {
     tc.CheckDefer(this);
     return tc.VoidVal();
 }
+
+inline Val Yield::Check(TypeCheck &tc, TypeExpr *) { return tc.CheckYield(this); }
 
 inline Val FunVal::Check(TypeCheck &tc, TypeExpr *) {
     tc.Error(this, "function values can only be passed to calls (§7.6)");

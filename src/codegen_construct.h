@@ -1226,8 +1226,8 @@ inline void CodeGen::StructLitAt(StructLit *sl, const string &base, bool inroot)
             auto init = sl->InitFor((int)i);
             auto ft = ftypes[i];
             auto path = cat(b, ".", Sanitize(fields[i].name));
-            if (!init) {   // Omitted optional: null.
-                assert(ft->kind == TY_REF);
+            if (!init) {   // Omitted optional: null. A frame's state: not started.
+                assert(ft->kind == TY_REF || fields[i].hidden);
                 L("GS_MEMZERO(&", path, ", sizeof(", path, "));");
                 continue;
             }
@@ -1446,7 +1446,7 @@ inline void CodeGen::GenFieldInits(StructLit *sl, const vector<Field> &fields,
         }
         if (!init) {
             // Omitted optional: null (checked by TC that a default exists otherwise).
-            assert(ft->kind == TY_REF && ft->ref->optional);
+            assert((ft->kind == TY_REF && ft->ref->optional) || fields[i].hidden);
             L("GS_MEMZERO(", Top(stk), ", ", FixedSize(ft), ");");
             Bump(stk, cat(FixedSize(ft)));
             continue;

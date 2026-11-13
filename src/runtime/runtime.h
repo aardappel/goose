@@ -207,6 +207,9 @@ enum {
     GS_E_ARRAYLEN,     /* array element count negative or beyond a data stack */
     GS_E_ARRAYSLICE,   /* a nonempty slice is not wholly inside the array */
     GS_E_SPANTREE,     /* a stdlib slice_pool's nodes and tree are no span tree */
+    GS_E_CORODONE,     /* resume of a coroutine that has finished */
+    GS_E_COROSTATE,    /* resume of a coroutine that is running, or of a corrupt frame */
+    GS_E_COROANSWER,   /* a resume passed an answer the coroutine's yield does not accept */
 };
 
 /* A place in the program's source: where a standard library function

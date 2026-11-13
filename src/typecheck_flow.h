@@ -580,9 +580,13 @@ inline VarDef *TypeCheck::ResetLocal(VarDef *previous) {
     auto constuse = previous->constuse;
     auto constwhat = previous->constwhat;
     auto storedinto = previous->storedinto;
+    // The slot of a coroutine's frame it is kept in is the variable's for
+    // every check of its declaration (CoroSlot).
+    auto coroslot = previous->coroslot;
     auto components = std::move(previous->components);
     for (auto c : components) if (c) ResetLocal(c);
     *previous = VarDef {};
+    previous->coroslot = coroslot;
     previous->components = std::move(components);
     previous->captured = captured;
     previous->nonneguse = nonneguse;
@@ -1717,6 +1721,15 @@ inline Val TypeCheck::CheckMatch(MatchExpr *m, TypeExpr *expected, bool wantvalu
             }
             DoArm(arm, binder);
         }
+        // A value a yield's `as` list narrowed is one of the listed variants.
+        const vector<SVariant *> *oneof = nullptr;
+        if (auto y = Is<Yield>(m->scrutinee); y && y->accepts.size() > 1) oneof = &y->accepts;
+        if (auto id = Is<Ident>(m->scrutinee); id && id->vdef && !id->vdef->oneof.empty())
+            oneof = &id->vdef->oneof;
+        if (oneof)
+            for (size_t i = 0; i < en->variants.size(); i++)
+                covered[i] = covered[i] ||
+                             find(oneof->begin(), oneof->end(), &en->variants[i]) == oneof->end();
         if (!haswild)
             for (size_t i = 0; i < en->variants.size(); i++)
                 if (!covered[i])
@@ -2226,6 +2239,11 @@ inline void TypeCheck::CheckFor(ForLoop *x) {
             idx->assigned = idx->maybeassigned = true;
             x->idxdef = idx;
         }
+        // In a coroutine's body, what the loop counts with is variables of
+        // its own, which a yield in the body keeps with the binders.
+        if (x->iterkind == IK_RANGE) CoroForVars(x, x->iter->exprtype, x->iter->exprtype);
+        else if (x->iterkind == IK_COUNT) CoroForVars(x, x->iter->exprtype, x->iter->exprtype);
+        else CoroForVars(x, ast.inttypes[IS_I64], nullptr);
         CheckLoopBody(x->body);
     });
     JoinBreakFlow(sc, true);
@@ -2424,6 +2442,10 @@ inline void TypeCheck::CheckDefer(Defer *d) {
         v->lin.claim = scopes.back().serial;
         v->lin.at = d;
         scopes.back().linearclaims = true;
+    }
+    if (!d->linearguard) {
+        scopes.back().hasdefer = true;
+        scopes.back().deferline = d->line;
     }
     d->exprtype = ast.voidtype;
 }
@@ -2663,6 +2685,7 @@ inline void TypeCheck::CheckVarDecl(VarDecl *vd, bool global) {
         d->resulttemp = vd->results;
         d->depth = CurDepth();
         d->ownerspec = frames.back().spec;
+        d->coroparam = vd->coroparam;
         return d;
     };
     // The calls into a recursive cycle this frame has been inside before the
@@ -2880,6 +2903,8 @@ inline void TypeCheck::CheckVarDecl(VarDecl *vd, bool global) {
         d->constfval = v.fval;
         d->constfrom = d->constlit ? v.constfrom : nullptr;
         Finish(d, ann ? ann : v.type, &v, vd->inits[i]);
+        if (auto y = Is<Yield>(vd->inits[i]); y && !vd->isvar && y->accepts.size() > 1)
+            d->oneof = y->accepts;
         // A struct built here holds nothing in the linear fields its literal
         // left out, and an optional or a slice given a null or a [] nothing.
         if (d->linear && !d->type->lq) d->lin.empty = LitEmptyLeaves(vd->inits[i], d->type);

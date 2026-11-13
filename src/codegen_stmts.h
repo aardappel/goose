@@ -84,7 +84,8 @@ inline CodeGen::OpenedLoop CodeGen::OpenLoop(Block *bodyb, Node *cond,
                                              const vector<const VarDef *> &binders,
                                              const Dst &d) {
     OpenedLoop lp;
-    lp.divisors = HoistDivisors(bodyb, cond, binders);
+    // A divisor's magic number is a C local, which a yield does not keep.
+    if (!HasYield(bodyb) && !HasYield(cond)) lp.divisors = HoistDivisors(bodyb, cond, binders);
     PushSc(SC_LOOP);
     lp.si = (int)cscopes.size() - 1;
     cscopes[lp.si].brklbl = Lbl();
@@ -465,7 +466,8 @@ inline bool CodeGen::DupLocal(VarDef *v) {
 // function value, and the locals DupLocal refuses are not.
 inline bool CodeGen::Dupable(Node *n) {
     if (!n) return true;
-    if (Is<FunVal>(n) || Is<FnDecl>(n)) return false;
+    // A yield has one label, where its resume continues.
+    if (Is<FunVal>(n) || Is<FnDecl>(n) || Is<Yield>(n)) return false;
     auto path = Is<Ident>(n) || Is<Dot>(n) || Is<Index>(n);
     auto t = n->exprtype;
     if (!path && t && t->kind != TY_VOID &&

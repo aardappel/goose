@@ -3202,7 +3202,7 @@ inline TypeCheck::LitDeep TypeCheck::CheckInits(StructLit *sl, vector<Field> &fi
             if (idx < 0) Error(fi.val, cat(what, " has no field ", fi.name));
             if (got[idx]) Error(fi.val, cat("duplicate initializer for field ", fi.name));
         } else {
-            while (pos < (int)fields.size() && fields[pos].ispad) pos++;
+            while (pos < (int)fields.size() && (fields[pos].ispad || fields[pos].hidden)) pos++;
             if (pos >= (int)fields.size() && LacksByError(selft)) throw Abandoned {};
             if (pos >= (int)fields.size())
                 Error(fi.val, cat("too many initializers for ", what));
@@ -3219,6 +3219,8 @@ inline TypeCheck::LitDeep TypeCheck::CheckInits(StructLit *sl, vector<Field> &fi
     sl->fieldindices.clear();
     for (auto i = 0; i < (int)fields.size(); i++) {
         if (fields[i].ispad) continue;
+        // A field no program names starts as zero: a frame not yet run.
+        if (fields[i].hidden) continue;
         auto fi = ordered[i];
         fi.name = fields[i].name;
         if (!fi.val) {
@@ -3553,8 +3555,10 @@ inline bool TypeCheck::UsedAfter(VarDef *v) {
     }
     for (auto i = 0; i < (int)scopes.size() && i < cut; i++) {
         if (scopes[i].kind != SK_LOOP) continue;
-        // A `for` binding is rebound by the loop itself at every iteration.
-        if (auto fl = Is<ForLoop>(scopes[i].node); fl && (fl->vdef == v || fl->idxdef == v))
+        // A `for` binding is rebound by the loop itself at every iteration,
+        // from what it counts with in a coroutine's body.
+        if (auto fl = Is<ForLoop>(scopes[i].node);
+            fl && (fl->vdef == v || fl->idxdef == v || fl->coroctr == v || fl->coroend == v))
             return true;
         if (Depth(v) <= i && scopes[i].node && mentions(scopes[i].node, FrameOfScope(i)))
             return true;
@@ -3585,6 +3589,9 @@ inline bool TypeCheck::UsedAfter(VarDef *v) {
 }
 
 inline void TypeCheck::CheckStmt(Node *n) {
+    // A statement's start is where a body's check can begin: the frames met
+    // since the last are laid out here, before any question about them.
+    if (globalsdone && !pendingframes.empty()) SettlePending();
     DestScope ds(*this, Dest {});
     ast.CheckCancel();
     // A statement inside a returned value's block is no part of that value:

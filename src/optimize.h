@@ -295,6 +295,12 @@ struct Optimizer {
             for (size_t k = 0; k < an.size(); k++)
                 if (auto id = Is<Ident>(an[k]); id && id->vdef && HookedByRef(c, k))
                     facts[id->vdef].addrof++;
+        } else if (auto y = Is<Yield>(n)) {
+            // A yield loads the variables it keeps back out of the frame.
+            for (auto &k : y->kept) {
+                if (k.load) facts[k.var].writes++;
+                Analyze(k.store);
+            }
         }
         RunChildren(n, [&](Node *ch) { Analyze(ch); });
     }
@@ -512,8 +518,9 @@ struct Optimizer {
         info.nest = 0;
         info.nestedcalls = false;
         // A simd body inlined into a caller would lose its versions (§7.12).
+        // A coroutine's resume function is entered at its yields.
         auto noin = sp->sf->isrec || sp->incycle || sp->sf->isthread || sp->sf->isexport ||
-                    sp->sf->issimd || sp->relnamedresult;
+                    sp->sf->issimd || sp->relnamedresult || sp->sf->coro;
         auto multiret = sp->rets.size() > 1;
         function<void(Node *, int)> rec = [&](Node *n, int d) {
             if (!n) return;
@@ -1002,6 +1009,20 @@ inline Node *SelfRef::Cp1(Inliner &inl) const { return inl.ast.New<SelfRef>(line
 inline Node *Continue::Cp1(Inliner &inl) const { return inl.ast.New<Continue>(line); }
 inline Node *Defer::Cp1(Inliner &inl) const { return inl.ast.New<Defer>(line, inl.CpBlock(body)); }
 
+inline Node *Yield::Cp1(Inliner &inl) const {
+    auto y = inl.ast.New<Yield>(line, val ? inl.Cp(val) : nullptr);
+    y->hasas = hasas;
+    y->as = as;
+    y->accepts = accepts;
+    y->frame = inl.Remap(frame);
+    y->resumed = inl.Remap(resumed);
+    y->forcall = forcall;
+    y->forcallinst = forcallinst;
+    for (auto &k : kept)
+        y->kept.push_back({ inl.Remap(k.var), inl.Cp(k.store), k.load ? inl.Cp(k.load) : nullptr });
+    return y;
+}
+
 inline Node *Ident::Cp1(Inliner &inl) const {
     if (vdef) {
         // A parameter bound to a constant argument substitutes right here.
@@ -1057,6 +1078,7 @@ inline Node *Dot::Cp1(Inliner &inl) const {
 }
 
 inline Node *Call::Cp1(Inliner &inl) const {
+    if (lowered) return inl.Cp(lowered);
     auto c = inl.ast.New<Call>(line, inl.Cp(callee));
     c->tyargs = tyargs;
     for (auto a : args) c->args.push_back(inl.Cp(a));
@@ -1161,12 +1183,18 @@ inline Node *ForLoop::Cp1(Inliner &inl) const {
     c->vdef = inl.Remap(vdef);
     c->idxdef = inl.Remap(idxdef);
     c->iterkind = iterkind;
+    c->coroctr = inl.Remap(coroctr);
+    c->coroend = inl.Remap(coroend);
+    c->suspends = suspends;
     return c;
 }
 
 inline Node *Return::Cp1(Inliner &inl) const {
     auto r = inl.ast.New<Return>(line);
-    for (auto v : vals) r->vals.push_back(inl.Cp(v));
+    if (finishes) for (auto s : stores) r->stores.push_back(inl.Cp(s));
+    else for (auto v : vals) r->vals.push_back(inl.Cp(v));
+    r->finishes = finishes;
+    r->implicit = implicit;
     r->from = from;
     r->ns = ns;
     r->target = target;
@@ -1187,6 +1215,7 @@ inline Node *VarDecl::Cp1(Inliner &inl) const {
     c->inline_arg = inline_arg;
     c->names = names;
     c->type = type;
+    c->coroparam = coroparam;
     for (auto i : inits) c->inits.push_back(inl.Cp(i));
     for (auto d : defs) c->defs.push_back(inl.Remap(d));
     return c;
@@ -1386,6 +1415,8 @@ inline Node *Dot::Opt(Optimizer &o) {
 }
 
 inline Node *Call::Opt(Optimizer &o) {
+    // A coroutine's call is the block the checker restated it as.
+    if (lowered) return o.Opt(lowered);
     // Before the arguments: a chain of min or max calls is still calls.
     if (auto r = o.TryReassoc(this)) return r;
     // A member builtin works on its receiver where it stands (bytes_of
@@ -1625,7 +1656,17 @@ inline Node *ForLoop::Opt(Optimizer &o) {
 }
 
 inline Node *Return::Opt(Optimizer &o) {
-    for (auto &v : vals) v = o.Opt(v);
+    if (finishes) for (auto &s : stores) s = o.Opt(s);
+    else for (auto &v : vals) v = o.Opt(v);
+    return this;
+}
+
+inline Node *Yield::Opt(Optimizer &o) {
+    if (val) val = o.Opt(val);
+    for (auto &k : kept) {
+        k.store = o.Opt(k.store);
+        if (k.load) k.load = o.Opt(k.load);
+    }
     return this;
 }
 

@@ -345,6 +345,10 @@ struct TypeCheck {
         bool backedges = false;
         // A `defer` written in it claimed a linear variable (CheckDefer).
         bool linearclaims = false;
+        // A `defer` was written in it, at `deferline`: it is pending at
+        // every point of the scope after that (CheckSuspension).
+        bool hasdefer = false;
+        Line deferline;
     };
 
     vector<Frame> frames;
@@ -704,6 +708,30 @@ struct TypeCheck {
             if (chain > MAXCHAIN && nth > MAXCHAIN / 2 && nth <= chain - MAXCHAIN / 2) {
                 if (nth == MAXCHAIN / 2 + 1)
                     out.push_back({ {}, cat("... ", chain - MAXCHAIN, " more instantiations") });
+                continue;
+            }
+            if (f.sf->coro) {
+                // A coroutine's body, checked as its resume function: for a
+                // resume, or to lay out its frame for whatever first needed
+                // that, which is no caller of it.
+                string s = cat("in coro fn ", f.sf->qname);
+                auto listed = false;
+                for (auto &[n, t] : f.spec ? f.spec->bindings : decltype(f.spec->bindings) {}) {
+                    Append(s, listed ? ", " : "<", n, " = ");
+                    DumpShort(s, t);
+                    listed = true;
+                }
+                if (listed) s += ">";
+                auto layout = f.spec && f.spec->layoutcheck;
+                // A frame its own declaration instantiates has no other
+                // place that needed it.
+                auto self = layout && f.callline.line == f.sf->coro->line.line &&
+                            f.callline.fileidx == f.sf->coro->line.fileidx;
+                if (!self)
+                    Append(s, layout ? ", whose frame is laid out for " : ", resumed at ",
+                           Where(f.callline));
+                out.push_back({ LocOf(f.callline), std::move(s) });
+                if (layout) break;
                 continue;
             }
             string s = f.sf->isthread ? "in thread_fn " : "in fn ";
@@ -2652,6 +2680,42 @@ struct TypeCheck {
     void RestoreLinear(const LinearSnapshot &o);
     void NoteDeferMention(VarDef *v);
     void CheckDefers();
+
+    // ------------------------------------------------------------------
+    // Coroutines (docs/design/coroutines.md; typecheck_coro.h).
+
+    // The frame instances made and not laid out yet (SettlePending), the
+    // yields the layout checks have counted, and whether the globals are
+    // all initialized, before which a body's check depends on their order.
+    vector<CoroInst *> pendingframes;
+    set<Yield *> coroyields;
+    bool globalsdone = false;
+    void BeginFrameInst(StructInst *inst, Line at,
+                        vector<pair<string_view, TypeExpr *>> &bindings);
+    int AddStateField(CoroInst *ci, string_view name, TypeExpr *t);
+    bool HoldsFrame(TypeExpr *t);
+    bool FlatWithFrames(StructInst *si);
+    void CoroSignature(CoroInst *ci);
+    void SettleFrame(CoroInst *ci, Line at);
+    void SettlePending();
+    void FinishFrames();
+    CoroInst *CurCoro();
+    void BeginCoroSpec(FnSpec *spec, Line callline);
+    void CoroPrologue(FnSpec *spec);
+    Node *StateField(Line line, VarDef *frame, string_view field);
+    Node *FrameIdent(Line line, VarDef *frame);
+    string_view SlotName(FnSpec *spec, VarDef *v);
+    TypeExpr *SlotType(TypeExpr *t);
+    int CoroSlot(FnSpec *spec, VarDef *v, Node *at);
+    void CheckSuspension(Yield *y);
+    void CoroForLoop(ForLoop *fl, Yield *y);
+    void CoroForVars(ForLoop *fl, TypeExpr *ctr, TypeExpr *end);
+    Val CheckYield(Yield *y);
+    void CheckCoroReturn(Return *r, int tf);
+    Val CheckResume(Call *c, vector<Node *> &args, Val *precv, TypeExpr *expected);
+    Val CheckResult(Call *c, vector<Node *> &args, Val *precv, TypeExpr *expected);
+    Val CheckCoroCall(Call *c, SFunction *sf, vector<Node *> args, TypeExpr *expected);
+    Val CheckLoweredCall(Call *c, SFunction *sf, TypeExpr *expected);
     void CheckVarDecl(VarDecl *vd, bool global);
     void CheckBindingRoot(VarDef *d, const Val &v, Node *at);
     void CheckCycleInit(VarDef *d, int fi, int calls);
@@ -3314,6 +3378,10 @@ struct TypeCheck {
                 for (auto d : g->defs) failedglobals.insert(d);
             }
         }
+        // The frames the globals' types named are laid out now that a body
+        // may name any global.
+        globalsdone = true;
+        CheckRoot([&] { SettlePending(); });
         ValidateNamedComponents();
         // Concrete ones only; a pointee still spelled with a type parameter
         // gets here again once a specialization substitutes it.
@@ -3327,7 +3395,7 @@ struct TypeCheck {
         if (mainsf && !mainsf->brokensig) {
             CheckRoot([&] {
                 if (!mainsf->params.empty() || mainsf->has_rets || !mainsf->generics.empty() ||
-                    mainsf->isthread)
+                    mainsf->isthread || mainsf->iscoro)
                     Error(mainsf->line, "fn main() takes no parameters and returns nothing");
                 auto mainspec = ast.NewFnSpec();
                 mainspec->sf = mainsf;
@@ -3369,6 +3437,7 @@ struct TypeCheck {
                     if (!sp->failed) CheckRoot([&] { CheckThreadGlobals(sp); });
         if (library && !exportcount)
             throw CompileError { "--header and --shared require at least one export fn" };
+        FinishFrames();
         CheckRoot([&] { CheckGlobalShrinks(); });
         CheckRoot([&] { CheckLinkReuse(); });
         CheckRoot([&] { SettleParamRootExactness(); });
@@ -3433,8 +3502,13 @@ struct TypeCheck {
     }
 
     void CheckUnreached(SFunction *sf) {
-        if (!sf->specs.empty() || sf->isthread || sf->isnested || sf->brokensig) return;
-        if (sf->IsGeneric()) return;
+        // A coroutine is checked as its resume function, declared beside
+        // it, whose layout check alone (SettleFrame) is no check of the body
+        // for a frame some code holds.
+        auto checked = false;
+        for (auto sp : sf->specs) checked = checked || !sp->layoutcheck;
+        if (checked || sf->isthread || sf->isnested || sf->brokensig) return;
+        if (sf->IsGeneric() || sf->iscoro) return;
         set<string_view> names = { sf->name };
         auto foreign = false;
         if (sf->body) ScanForeignFrom(sf->body, names, foreign);
@@ -3461,6 +3535,7 @@ struct TypeCheck {
         for (auto sf : ast.functions) {
             if (!sf->specs.empty() || sf->isthread || sf->isnested || sf->isextern || !sf->body)
                 continue;
+            if (sf->iscoro || sf->coro) continue;
             if (sf->IsGeneric()) todo.push_back(sf);
         }
         if (todo.empty()) return;
@@ -3521,7 +3596,7 @@ struct TypeCheck {
     // building a linked structure there would pass, so the body may store it
     // in the pool's relative links; the parameters given one share its
     // class, as a call's would.
-    void CheckStandalone(FnSpec *spec) {
+    void CheckStandalone(FnSpec *spec, Line at = {}) {
         auto sf = spec->sf;
         vector<Val> args(sf->params.size());
         auto classes = 0;
@@ -3597,7 +3672,7 @@ struct TypeCheck {
             spec->views.push_back(noview);
         }
         sf->specs.push_back(spec);
-        CheckSpecBody(spec, &args, sf->line);
+        CheckSpecBody(spec, &args, at.line ? at : sf->line);
     }
 
     // A `let` global whose references all lead into static data, as a

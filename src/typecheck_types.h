@@ -66,6 +66,8 @@ template<typename Inst> Inst *Reused(Inst *inst) {
 
 inline StructInst *TypeCheck::GetStructInst(TypeExpr *t) {
     auto st = t->struc->st;
+    // What a coroutine's state holds is asked for: its frame is laid out.
+    if (st->stateof) SettleFrame(st->stateof, t->line);
     if (t->struc->inst) return Reused(t->struc->inst);
     for (auto inst : st->insts)
         if (TypeArgsEq(inst->args, t->struc->args)) return Reused(t->struc->inst = inst);
@@ -87,6 +89,7 @@ inline StructInst *TypeCheck::GetStructInst(TypeExpr *t) {
         for (auto &f : st->fields)
             inst->ftypes.push_back(f.ispad ? nullptr : Subst(f.type));
     });
+    if (st->coro) BeginFrameInst(inst, t->line, bindings);
     // Ordinary structs have one packed region and at most one resizable
     // tail. Root fields have independent storage, so neither their order
     // nor their size classes change the owner's SC_ROOT classification.
@@ -97,11 +100,26 @@ inline StructInst *TypeCheck::GetStructInst(TypeExpr *t) {
         if (st->isroot && st->fields[i].ispad)
             Error(st->line, "root structs have no packed byte layout; padding belongs inside a component");
         if (st->fields[i].ispad) continue;
+        // A frame's state is fixed-size, and laid out by its body's check.
+        if (st->fields[i].hidden) continue;
         auto ft = inst->ftypes[i];
         ValidateType(ft, st->line, VT_FIELD);
         if (auto zs = ZeroSizeKind(ft))
             Error(st->line, cat("field ", st->fields[i].name, " of struct ", st->name,
                                 " cannot be ", zs, ": ", TypeStr(ft), " (§3.4)"));
+        if (st->coro) {
+            // A frame is a fixed-size value that may be dropped or copied.
+            if (ClassOf(ft) != SC_FIXED)
+                Error(st->line, cat("parameter ", st->fields[i].name, " of coro fn ", st->name,
+                                    " is a ", TypeStr(ft), ", which is not fixed-size: a "
+                                    "coroutine's frame holds its parameters, so take it by "
+                                    "reference (coroutines.md 4.1)"));
+            if (HoldsLinear(ft))
+                Error(st->line, cat("parameter ", st->fields[i].name, " of coro fn ", st->name,
+                                    " holds a linear value (", TypeStr(ft), "): a frame may be "
+                                    "dropped or copied, so a coroutine borrows what it works on "
+                                    "(docs/design/ownership.md 5.2)"));
+        }
         if (HoldsLinear(ft)) {
             ValidateLinearField(ft, st->fields[i], cat("struct ", st->name), st->line, st->isroot);
             inst->holdslinear = true;
@@ -119,7 +137,9 @@ inline StructInst *TypeCheck::GetStructInst(TypeExpr *t) {
         } else if (c == SC_VARIABLE && inst->sclass == SC_FIXED) {
             inst->sclass = SC_VARIABLE;
         }
-        inst->flat = inst->flat && IsFlat(ft);
+        // Whether a frame is flat its layout says, later (IsFlat).
+        if (HoldsFrame(ft)) inst->hasframe = true;
+        else inst->flat = inst->flat && IsFlat(ft);
     }
     if (inst->sclass == SC_RESIZABLE) {
         auto fo = true;
@@ -233,7 +253,8 @@ inline void TypeCheck::BuildVariant(EnumInst *inst, size_t vi) {
         }
         if (c != SC_FIXED) inst->allfixed = false;
         if (HasRelRefT(ft)) inst->selfrel = true;
-        inst->flat = inst->flat && IsFlat(ft);
+        if (HoldsFrame(ft)) inst->hasframe = true;
+        else inst->flat = inst->flat && IsFlat(ft);
     }
     inst->vbuilt[vi] = 2;
 }
@@ -347,8 +368,10 @@ inline SizeClass TypeCheck::ClassOf(TypeExpr *t) {
         case TY_STRUCT: {
             auto inst = GetStructInst(t);
             // Still being validated = the struct (transitively) contains
-            // itself by value; references to self are fine (fixed class).
-            if (!inst->validated)
+            // itself by value; references to self are fine (fixed class). A
+            // coroutine's state is fixed-size whatever its layout check
+            // finds, and unvalidated until that is done.
+            if (!inst->validated && !inst->st->stateof)
                 Error(t->line, cat("struct ", inst->st->name, " contains itself by value"));
             return inst->sclass;
         }
@@ -381,8 +404,17 @@ inline bool TypeCheck::IsFlat(TypeExpr *t) {
     if (t->lq) return false;
     switch (t->kind) {
         case TY_REF: case TY_SLICE: return false;
-        case TY_STRUCT: return GetStructInst(t)->flat;
-        case TY_ENUM:   return GetEnumInst(t)->flat;
+        case TY_STRUCT: {
+            auto si = GetStructInst(t);
+            return si->hasframe ? FlatWithFrames(si) : si->flat;
+        }
+        case TY_ENUM: {
+            auto ei = GetEnumInst(t);
+            if (!ei->flat || !ei->hasframe) return ei->flat;
+            return !AnyFieldOf(RunsOf(ei), [&](TypeExpr *ft) {
+                return HoldsFrame(ft) && !IsFlat(ft);
+            });
+        }
         case TY_ARRAY:  return IsFlat(t->arr->sub);
         case TY_VARIANT: return !AnyField(t, [&](TypeExpr *ft) { return !IsFlat(ft); });
         default: return true;
@@ -490,6 +522,13 @@ inline bool TypeCheck::VerifiableElem(TypeExpr *t, TypeExpr *elem, string &why) 
             return false;
         }
         case TY_STRUCT: case TY_ENUM: case TY_VARIANT:
+            // What a coroutine's body knows of its locals at a yield no
+            // verifier could establish of the bytes of a frame.
+            if (t->kind == TY_STRUCT && t->struc->st->coro) {
+                why = cat(TypeStr(t), " is a coroutine's frame, whose state only its body "
+                          "writes");
+                return false;
+            }
             return !AnyField(t, [&](TypeExpr *ft) { return !VerifiableElem(ft, elem, why); });
         case TY_ARRAY: return VerifiableElem(t->arr->sub, elem, why);
         default: return ImageSafe(t, why);

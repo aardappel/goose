@@ -222,7 +222,7 @@ inline const Node *Written(const Node *n) {
 inline void DumpOperand(string &s, const Node *n, int ind, bool postfix = false) {
     n = Written(n);
     auto parens = EndsInBlock(n) || Is<StructLit>(n) ||
-                  Is<Return>(n) || Is<Break>(n) || Is<Continue>(n) ||
+                  Is<Return>(n) || Is<Break>(n) || Is<Continue>(n) || Is<Yield>(n) ||
                   (postfix && (Is<Unary>(n) || Is<IntLit>(n) || Is<FltLit>(n)));
     if (parens) s += "(";
     n->Dump(s, ind);
@@ -624,6 +624,36 @@ inline void Break::Dump(string &s, int ind) const {
 
 inline void Continue::Dump(string &s, int) const { s += "continue"; }
 
+// Whether a conversion stands in a yield's value outside every bracket of it,
+// where it would read back as the yield's own `as` (Parser::ParseYield).
+inline bool BareAs(const Node *n) {
+    n = Written(n);
+    if (Is<AsCast>(n)) return true;
+    if (auto b = Is<Binary>(n)) return BareAs(b->left) || BareAs(b->right);
+    if (auto u = Is<Unary>(n)) return BareAs(u->child);
+    if (auto d = Is<Dot>(n)) return BareAs(d->obj);
+    if (auto ix = Is<Index>(n)) return BareAs(ix->obj);
+    if (auto se = Is<SliceExpr>(n)) return BareAs(se->obj);
+    if (auto c = Is<Call>(n)) return BareAs(c->callee);
+    return false;
+}
+
+inline void Yield::Dump(string &s, int ind) const {
+    s += "yield";
+    if (val) {
+        s += " ";
+        auto parens = BareAs(val) || Is<Yield>(val);
+        if (parens) s += "(";
+        val->Dump(s, ind);
+        if (parens) s += ")";
+    }
+    if (!hasas) return;
+    s += " as ";
+    if (as.size() != 1) s += "(";
+    for (size_t i = 0; i < as.size(); i++) Append(s, i ? ", " : "", as[i].first);
+    if (as.size() != 1) s += ")";
+}
+
 // The statement form where the body is one statement (a block of its own
 // stays the block form), the block form otherwise; both parse back to the
 // same body.
@@ -735,6 +765,7 @@ inline void FnDecl::Dump(string &s, int ind) const {
     if (sf->issimd) s += "simd ";
     if (sf->isinline) s += "inline ";
     if (sf->isrec) s += "recursive ";
+    if (sf->iscoro) s += "coro ";
     s += sf->isthread ? "thread_fn " : "fn ";
     s += sf->isnested ? sf->name : sf->qname;   // See VarDecl::Dump.
     DumpGenerics(s, sf->generics);
@@ -756,6 +787,14 @@ inline void FnDecl::Dump(string &s, int ind) const {
             if (i) s += ", ";
             sf->rets[i]->Dump(s);
         }
+    }
+    if (sf->yieldtype) {
+        s += " yield ";
+        sf->yieldtype->Dump(s);
+    }
+    if (sf->resumetype) {
+        s += " resume ";
+        sf->resumetype->Dump(s);
     }
     if (sf->isextern) {
         if (sf->cname != sf->name) { s += " = "; EscapeString(s, sf->cname, '"'); }

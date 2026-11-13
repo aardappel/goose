@@ -56,6 +56,13 @@ GOLDEN = [
     ("closures and match arms",
      "fn f() { xs.each(){x=>print(x)}; let n = match k {1=>2,-1 .. 4=>3,_=>3}; }\n",
      "fn f() { xs.each() { x => print(x) }; let n = match k { 1 => 2, -1..4 => 3, _ => 3 }; }\n"),
+    ("yield, an operator in a coroutine and a name outside one",
+     "coro fn c(n:i64)->i64 yield i64 resume E{let a=yield(n+1)as(A,B);yield[n,2][0];yield -n;"
+     "yield;(yield n)+1}\n"
+     "fn f(){yield (1);}\n",
+     "coro fn c(n: i64) -> i64 yield i64 resume E { let a = yield (n + 1) as (A, B); yield [n, 2][0]; yield -n; "
+     "yield; (yield n) + 1 }\n"
+     "fn f() { yield(1); }\n"),
     ("trailing commas added",
      "struct P {\n    x: i64,\n    y: i64\n}\n"
      "enum E {\n    A,\n    B { v: i64 }\n}\n"

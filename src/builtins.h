@@ -112,7 +112,9 @@ inline int RecvKindOf(TypeExpr *t) {
     F(B_REALLOC_SLICE,    "realloc_slice",    3,  3,   "",   "s", BR_GROW,        "allocate in", BF_MEMBER | BF_WRITE | BF_SLICEPOOL) \
     F(B_FREE_SLICE,       "free_slice",       2,  2,   "",   "",  BR_GROW,        "",            BF_MEMBER | BF_WRITE | BF_SLICEPOOL) \
     F(B_TAKE,             "take",             1,  1,   "",   "",  0,              "",            0) \
-    F(B_REPLACE,          "replace",          2,  2,   "",   "",  0,              "",            0)
+    F(B_REPLACE,          "replace",          2,  2,   "",   "",  0,              "",            0) \
+    F(B_RESUME,           "resume",           1,  2,   "",   "",  0,              "",            0) \
+    F(B_RESULT,           "result",           1,  1,   "",   "",  0,              "",            0)
 
 enum BuiltinKind {
     #define F(k, n, lo, hi, a, r, rv, gr, fl) k,
@@ -207,6 +209,8 @@ inline constexpr BuiltinDoc builtindocs[] = {
     { B_FREE_SLICE, "free_slice(a, s: T[:])", "Marks slice `s` available for reuse in a `reusable[]` pool. Deprecated: prefer `slice_pool<T>`." },
     { B_TAKE, "take(place) -> T", "Returns the linear value storage `place` holds and leaves the place empty: null, or the empty slice." },
     { B_REPLACE, "replace(place, v: T) -> T", "Stores linear value `v` in storage `place` and returns the linear value that was there, to be consumed." },
+    { B_RESUME, "resume(frame) -> Y, bool\nresume(frame, x: X) -> Y, bool", "Runs the coroutine of `frame` to its next `yield` or to its end, passing it `x` where it declares a resume type. Returns the yielded value and whether it yielded." },
+    { B_RESULT, "result(frame) -> R", "Returns what the finished coroutine of `frame` returned, aborting if it has not finished." },
 };
 
 static_assert(sizeof(builtindocs) / sizeof(builtindocs[0]) == B_COUNT,
