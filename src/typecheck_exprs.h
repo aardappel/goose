@@ -205,6 +205,13 @@ inline void TypeCheck::RequireAssigned(VarDef *vd, Node *at, string_view use) {
     // Its initializer's check failed and reported why: a use is no error
     // of its own.
     if (failedglobals.count(vd)) throw Abandoned {};
+    // A frame's layout check runs at no time of the program's (LayoutRoot),
+    // and may come before a global's initializer has given it a type.
+    if (layoutdepth && vd->isglobal)
+        Error(at, cat("the frame of a coro fn is laid out where its type is first needed, "
+                      "which is before the declaration of ", vd->name, " (", Where(vd->line),
+                      ") has given it a type: write the type in that declaration, or move it "
+                      "ahead of what needs the frame (coroutines.md 4.11)"));
     auto order = vd->isglobal
                      ? cat(": globals initialize in declaration order, imported files first "
                            "(§11.1), so ", vd->name, " has no value until its initializer at ",

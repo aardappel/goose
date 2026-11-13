@@ -144,6 +144,57 @@ inline void TypeCheck::CoroSignature(CoroInst *ci) {
 // the resume function with this instance's types, made where something first
 // asks (`at`). A body the check finds an error in leaves the frame failed,
 // and every later use of it a consequence of that error.
+// The state a frame's layout check runs in, and leaves as it found it: that
+// of a root (Checkpoint lists what one is), with each global that has a
+// type initialized, since the check is of what the body may do in any
+// resume, whenever the program runs one. A global whose initializer is not
+// checked yet has the type its declaration gives it, where it gives one.
+struct TypeCheck::LayoutRoot {
+    TypeCheck &tc;
+    struct GlobalFlow { VarDef *v; TypeExpr *type; bool assigned, maybeassigned; TypeExpr *narrowed; };
+    vector<GlobalFlow> globals;
+    Saved<vector<Frame>> frames;
+    Saved<vector<Scope>> scopes;
+    Saved<vector<VarDef *>> vars;
+    Saved<vector<pair<int, SFunction *>>> localfns;
+    Saved<vector<BlockPos>> blockpos;
+    Saved<vector<BodyState *>> outerbodies;
+    Saved<vector<CycleRound>> cyclerounds;
+    Saved<BodyState> cur;
+    Saved<int> deferbodies;
+    Saved<bool> reachable;
+    Saved<Node *> fitnode;
+    Saved<vector<Val>> lastcallrets;
+    LayoutRoot(TypeCheck &t)
+        : tc(t), frames(t.frames, { Frame {} }), scopes(t.scopes, {}), vars(t.vars, {}),
+          localfns(t.localfns, {}), blockpos(t.blockpos, {}), outerbodies(t.outerbodies, {}),
+          cyclerounds(t.cyclerounds, {}), cur(t.cur, {}), deferbodies(t.deferbodies, 0),
+          reachable(t.reachable, true), fitnode(t.fitnode, nullptr),
+          lastcallrets(t.lastcallrets, {}) {
+        tc.layoutdepth++;
+        for (auto g : tc.ast.globals)
+            for (auto v : g->defs) {
+                globals.push_back({ v, v->type, v->assigned, v->maybeassigned, v->narrowed });
+                v->narrowed = nullptr;
+                if (v->assigned || tc.failedglobals.count(v)) continue;
+                if (!v->type && g->type && g->defs.size() == 1) {
+                    v->type = tc.DeclType(g->type, tc.Subst(g->type));
+                    if (g->isconst) v->type = tc.ast.ConstOf(v->type);
+                }
+                if (v->type) v->assigned = v->maybeassigned = true;
+            }
+    }
+    ~LayoutRoot() {
+        for (auto &g : globals) {
+            g.v->type = g.type;
+            g.v->assigned = g.assigned;
+            g.v->maybeassigned = g.maybeassigned;
+            g.v->narrowed = g.narrowed;
+        }
+        tc.layoutdepth--;
+    }
+};
+
 inline void TypeCheck::SettleFrame(CoroInst *ci, Line at) {
     if (ci->layout == CoroInst::SETTLED || ci->layout == CoroInst::SETTLING) return;
     if (ci->layout == CoroInst::FAILED) throw Abandoned {};
@@ -163,6 +214,7 @@ inline void TypeCheck::SettleFrame(CoroInst *ci, Line at) {
         Saved<vector<pair<string_view, TypeExpr *>> *> eb(extrabindings, nullptr);
         Saved<bool> bo(bindonly, false);
         Saved<const vector<GenericParam> *> oe(ownexclude, nullptr);
+        LayoutRoot root(*this);
         CoroSignature(ci);
         for (size_t i = 0; i < ci->results.size(); i++)
             AddStateField(ci, ast.Intern(cat("result#", i)), ci->results[i]);

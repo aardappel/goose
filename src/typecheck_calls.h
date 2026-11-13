@@ -1842,7 +1842,7 @@ inline FnSpec *TypeCheck::GetOrCreateSpec(MatchInfo &mi, vector<Val> &argvals, N
                                 (!owner || (!external && r->ownerspec && within(r->ownerspec, owner)));
         }
     }
-    for (auto spec : sf->specs) {
+    for (auto spec : SpecsOf(sf)) {
         // A reuse would merge an exemplar's call into what the real calls
         // agreed on (CheckExemplars).
         if (spec->id < exemplarbase) continue;
@@ -1957,7 +1957,7 @@ inline FnSpec *TypeCheck::GetOrCreateSpec(MatchInfo &mi, vector<Val> &argvals, N
     // The specializations in progress are the ones this call path is
     // checking, each nested in the one before.
     auto nested = 0;
-    for (auto s : sf->specs) nested += s->inprogress;
+    for (auto s : SpecsOf(sf)) nested += s->inprogress;
     if (nested >= MAXNESTEDSPECS) {
         string inst;
         DumpInstance(inst, sf, mi.paramtypes, mi.litparams, mi.bindings, mi.fnvals);
@@ -1978,7 +1978,7 @@ inline FnSpec *TypeCheck::GetOrCreateSpec(MatchInfo &mi, vector<Val> &argvals, N
     // An error in what the call's literal arguments rely on is the call
     // site's: it leaves no specialization behind for a later call to reuse.
     NoteLitArgs(spec, argvals, callnode);
-    sf->specs.push_back(spec);
+    SpecsOf(sf).push_back(spec);
     CheckSpecBody(spec, &argvals, callnode->line, Is<Call>(callnode));
     NoteCalleeEnvReads(spec);
     return spec;
@@ -4109,11 +4109,11 @@ inline FnSpec *TypeCheck::EnsureThreadSpec(SFunction *sf, Line l) {
     if (sf->brokensig) throw Abandoned {};
     // One an earlier spawn made, the checks below passed: a call makes none
     // (GetOrCreateSpec).
-    if (!sf->specs.empty()) {
+    if (auto &made = SpecsOf(sf); !made.empty()) {
         // Its one check failed (FnSpec::failed): what that reported stands
         // for this spawn too.
-        if (sf->specs[0]->failed) throw Abandoned {};
-        return sf->specs[0];
+        if (made[0]->failed) throw Abandoned {};
+        return made[0];
     }
     if (!sf->generics.empty()) Error(l, cat("thread_fn ", sf->name, " cannot be generic"));
     if (sf->has_rets) Error(l, cat("thread_fn ", sf->name, " cannot return values"));
@@ -4132,7 +4132,7 @@ inline FnSpec *TypeCheck::EnsureThreadSpec(SFunction *sf, Line l) {
     RootArg noview;
     noview.cls = -1;
     spec->views.resize(spec->argtypes.size(), noview);
-    sf->specs.push_back(spec);
+    SpecsOf(sf).push_back(spec);
     CheckSpecBody(spec, nullptr, l);
     return spec;
 }

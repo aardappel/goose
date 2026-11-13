@@ -2690,6 +2690,17 @@ struct TypeCheck {
     vector<CoroInst *> pendingframes;
     set<Yield *> coroyields;
     bool globalsdone = false;
+    // A frame's layout check types its coroutine's body where the frame's
+    // type is first needed, which is no point of the program's run. It is
+    // checked as a root of its own, with no caller's state around it and
+    // every global taken as initialized (LayoutRoot), and the
+    // specializations its calls make are kept apart from the program's
+    // (SpecsOf), so that no call outside a layout check reuses one checked
+    // with those assumptions.
+    int layoutdepth = 0;
+    unordered_map<SFunction *, vector<FnSpec *>> layoutspecs;
+    vector<FnSpec *> &SpecsOf(SFunction *sf) { return layoutdepth ? layoutspecs[sf] : sf->specs; }
+    struct LayoutRoot;
     void BeginFrameInst(StructInst *inst, Line at,
                         vector<pair<string_view, TypeExpr *>> &bindings);
     int AddStateField(CoroInst *ci, string_view name, TypeExpr *t);
