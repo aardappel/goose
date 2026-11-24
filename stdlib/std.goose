@@ -105,6 +105,87 @@ fn sub_borrow(a: u64, b: u64, c: u64) -> u64, u64 {
     return d, k;
 }
 
+// The CPU's crypto instructions. A 128-bit block is a u64[2] holding its
+// bytes 0-7 (little-endian) and 8-15, as two 8-byte loads find them.
+// aes_enc, aes_enc_last, aes_dec and aes_dec_last are one AES round with
+// round key k, as x86's AESENC, AESENCLAST, AESDEC and AESDECLAST define
+// it: (Inv)ShiftRows, (Inv)SubBytes, (Inv)MixColumns except in the last
+// round, then XOR k. Decryption takes the equivalent inverse cipher's keys,
+// aes_inv_mix_columns of the encryption keys of the middle rounds.
+// clmul(a, b) is the carry-less product of a and b as high, low.
+// sha1_blocks, sha256_blocks and sha512_blocks run the compression
+// function over each whole block of `blocks` (64, 64 and 128 bytes).
+//
+// hardware_aes() and the others say whether these are the instructions.
+// Where they are not (another CPU, TinyCC), they are portable code
+// computing the same, the AES rounds and clmul in constant time but
+// slowly: hardware_aes() is the test that picks between them and a
+// bitsliced AES, say. xor_block, load_block and store_block move blocks
+// without splitting them into u64s, which keeps them in vector registers
+// for the rounds.
+extern fn bits_detail::cpu_crypto() -> u32 = "gs_cpu_crypto";
+fn hardware_aes() -> bool { (bits_detail::cpu_crypto() & 1) != 0 }
+fn hardware_clmul() -> bool { (bits_detail::cpu_crypto() & 2) != 0 }
+fn hardware_sha1() -> bool { (bits_detail::cpu_crypto() & 4) != 0 }
+fn hardware_sha256() -> bool { (bits_detail::cpu_crypto() & 8) != 0 }
+fn hardware_sha512() -> bool { (bits_detail::cpu_crypto() & 16) != 0 }
+// Whether the CPU's AES instruction XORs the round key in before SubBytes
+// (arm64's AESE) rather than after (x86's AESENC): there, an XOR of a
+// block with a key just before a round costs nothing, and one just after
+// costs an instruction, and the other way round elsewhere. A chain of
+// blocks (CBC encryption) can be arranged for the one it runs on.
+fn hardware_aes_key_first() -> bool { (bits_detail::cpu_crypto() & 32) != 0 }
+extern fn bits_detail::aes_enc(s: u64&, k: const u64&) = "gs_aes_enc";
+extern fn bits_detail::aes_enc_last(s: u64&, k: const u64&) = "gs_aes_enc_last";
+extern fn bits_detail::aes_dec(s: u64&, k: const u64&) = "gs_aes_dec";
+extern fn bits_detail::aes_dec_last(s: u64&, k: const u64&) = "gs_aes_dec_last";
+extern fn bits_detail::aes_imc(s: u64&) = "gs_aes_imc";
+extern fn bits_detail::xor_block(a: u64&, b: const u64&) = "gs_xor_block";
+extern fn bits_detail::load_block(p: const u8&, x: u64&) = "gs_load_block";
+extern fn bits_detail::store_block(p: u8&, x: const u64&) = "gs_store_block";
+extern fn bits_detail::clmul(a: u64, b: u64, hi: u64&) -> u64 = "gs_clmul";
+extern fn bits_detail::sha1_blocks(state: u32&, blocks: const u8[:]) = "gs_sha1_blocks";
+extern fn bits_detail::sha256_blocks(state: u32&, blocks: const u8[:]) = "gs_sha256_blocks";
+extern fn bits_detail::sha512_blocks(state: u64&, blocks: const u8[:]) = "gs_sha512_blocks";
+inline fn aes_enc(s: u64[2], k: u64[2]) -> u64[2] { var r = s; bits_detail::aes_enc(r[0], k[0]); return r; }
+inline fn aes_enc_last(s: u64[2], k: u64[2]) -> u64[2] { var r = s; bits_detail::aes_enc_last(r[0], k[0]); return r; }
+inline fn aes_dec(s: u64[2], k: u64[2]) -> u64[2] { var r = s; bits_detail::aes_dec(r[0], k[0]); return r; }
+inline fn aes_dec_last(s: u64[2], k: u64[2]) -> u64[2] { var r = s; bits_detail::aes_dec_last(r[0], k[0]); return r; }
+inline fn aes_inv_mix_columns(s: u64[2]) -> u64[2] { var r = s; bits_detail::aes_imc(r[0]); return r; }
+
+// a ^ b, and the 16 bytes of p from i as a block and back: one vector
+// instruction each, which leaves a block where the rounds want it (a
+// vector register) rather than in two general ones, as two u64 XORs or
+// 8-byte loads would.
+inline fn xor_block(a: u64[2], b: u64[2]) -> u64[2] { var r = a; bits_detail::xor_block(r[0], b[0]); return r; }
+inline fn load_block(p: const u8[:], i: i64) -> u64[2] {
+    let c = p[i..i + 16];
+    var r: u64[2] = [0, 0];
+    bits_detail::load_block(c[0], r[0]);
+    return r;
+}
+inline fn store_block(p: u8[:], i: i64, x: u64[2]) {
+    let c = p[i..i + 16];
+    bits_detail::store_block(c[0], x[0]);
+}
+inline fn clmul(a: u64, b: u64) -> u64, u64 {
+    var hi: u64 = 0;
+    let lo = bits_detail::clmul(a, b, hi);
+    return hi, lo;
+}
+fn sha1_blocks(state: u32[5]&, blocks: const u8[:]) {
+    assert(blocks.len % 64 == 0);
+    bits_detail::sha1_blocks(state[0], blocks);
+}
+fn sha256_blocks(state: u32[8]&, blocks: const u8[:]) {
+    assert(blocks.len % 64 == 0);
+    bits_detail::sha256_blocks(state[0], blocks);
+}
+fn sha512_blocks(state: u64[8]&, blocks: const u8[:]) {
+    assert(blocks.len % 128 == 0);
+    bits_detail::sha512_blocks(state[0], blocks);
+}
+
 // x's bits rotated by n, an integer of any type taken modulo the width: a
 // negative n turns the other way. Masking n first makes its conversion to
 // i64 exact at every count type. These and byte_swap are the runtime's, so
