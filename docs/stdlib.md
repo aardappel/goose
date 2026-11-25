@@ -1745,30 +1745,43 @@ The supported syntax is:
 * escapes `\n \t \r \f \v \xHH` and any punctuation (`\.`, `\\`);
 * groups `(...)`, `(?:...)` and named groups `(?P<name>...)` or
   `(?<name>...)`, whose names are accepted but not used;
-* flags `i` (letters match either case) and `s`, written `(?i)` to apply to
-  the end of the group or `(?i:...)` to apply within, and `(?-i)` to turn
-  one off;
+* flags `i` (letters match either case), `s` and `m` (below), written `(?i)`
+  to apply to the end of the group or `(?i:...)` to apply within, and
+  `(?-i)` to turn one off;
+* the assertions `\A` and `\z`, at the start and the end of the text, `^`
+  and `$`, which are the same but under `m`, where `^` also holds after a
+  newline and `$` before one, and `\b` and `\B`, a word boundary and its
+  absence;
 * alternation `|`;
 * `* + ? {n} {n,} {n,m}`, each made lazy by a `?` after it.
 
 The classes and the case folding are ASCII, as the crate's are with Unicode
-off. Anchors and word boundaries (`^ $ \A \z \b \B`), class set operations
-(`&& -- ~~`), nested classes, Unicode classes and the other flags are not
-supported, and `compile` reports them as errors:
-`regex: anchors are not supported at offset 0 in ^a`. The module's header
-describes two known differences from the crate: an alternation whose
-branches share a repeating prefix is matched as written, as in Perl and
-RE2, and groups at the end of a pattern under a `{0}` are kept.
+off. So are the word boundaries: `\b` holds between a word byte
+(`[0-9A-Za-z_]`) and a byte that is not one or an end of the text, which is
+what the crate's Unicode `\b` comes to on ASCII text. As in the crate, `$`
+without `m` does not hold before a final newline: `a$` does not match
+`"a\n"`. The assertions look at the text beyond where a search starts, so
+the iterating functions find `^` only at 0, and `\b` on `ab cd` at 0, 2, 3
+and 5. Class set operations (`&& -- ~~`), nested classes, Unicode classes,
+the other flags (`x`, `U`, `R` and the rest) and the other word boundaries
+(`\b{start}`, `\<` and the like) are not supported, and `compile` reports
+them as errors: `regex: unsupported flag at offset 2 in (?R)`. The
+module's header describes two known differences from the crate: an
+alternation whose branches share a repeating prefix is matched as written,
+as in Perl and RE2, and groups at the end of a pattern under a `{0}` are
+kept.
 
 `compile` builds complete DFAs up front: one that finds where a match ends,
 and one over the reversed pattern that finds where it starts. A search
-therefore takes one table lookup per byte of text it looks at. When every
-match has rare leading bytes, or a rare byte after a part that cannot
-contain that byte, the search skips through the text with `find_pair` or
-`find_any` (above) and only looks where a match can be. Where the pattern
-gives a group a fixed place in the match, the group is taken from that
-place; otherwise it comes from a backtracker that runs over the match
-alone. `find`, `matches` and `count` use neither.
+therefore takes one table lookup per byte of text it looks at, assertions or
+not: a pattern with assertions has DFA states that also record the kind of
+the byte before. When every match has rare leading bytes, or a rare byte
+after a part that cannot contain that byte, or starts at a line start, the
+search skips through the text with `find_pair` or `find_any` (above) and only
+looks where a match can be; a search for a pattern anchored with `\A` ends
+at its first byte past the start. Where the pattern gives a group a fixed
+place in the match, the group is taken from that place; otherwise it comes
+from a backtracker that runs over the match alone. `find`, `matches` and `count` use neither.
 A DFA can need exponentially many states, and a pattern whose program or
 DFAs would grow too large (`[ab]*a[ab]{20}`, or counted repetitions in the
 thousands) is reported as an error rather than compiled. Make the `Regex`
