@@ -323,11 +323,28 @@ inline void TypeCheck::ExpandConstFor(ConstFor *cf, const function<void(Expansio
             // A variant type's payload is a struct-like run of fields (§3.5),
             // reached as a struct's are, on a value of that variant type.
             auto t = ast.PlainOf(types[0]);
-            auto &fields = t->kind == TY_VARIANT ? t->var->variant->fields : GetStructInst(t)->st->fields;
-            for (auto &f : fields) {
+            const vector<Field> *fields;
+            const vector<TypeExpr *> *ftypes;
+            if (t->kind == TY_VARIANT) {
+                auto inst = GetEnumInst(t->var->adt);
+                auto vi = inst->en->VariantIndex(t->var->variant);
+                fields = &t->var->variant->fields;
+                ftypes = &inst->vftypes[vi];
+            } else {
+                auto inst = GetStructInst(t);
+                fields = &inst->st->fields;
+                ftypes = &inst->ftypes;
+            }
+            for (size_t i = 0; i < fields->size(); i++) {
+                auto &f = (*fields)[i];
                 if (f.ispad) continue;
                 entries.push_back({ { cf->bindings[0], ast.New<StrLit>(cf->line, string(f.name)) },
                                     { cf->bindings[1], nullptr, nullptr, t, f.name } });
+                if (cf->names.size() == 3) {
+                    // The read type: what `value.A` has as an expression, so a
+                    // varint field is i64 and a relative reference is plain.
+                    entries.back().push_back({ cf->bindings[2], nullptr, LoadType((*ftypes)[i]) });
+                }
                 descriptions.push_back(cat("field ", TypeStr(t), ".", f.name));
             }
         } else if (cf->source == ES_VARIANTS) {

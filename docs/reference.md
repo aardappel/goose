@@ -2906,6 +2906,13 @@ fn show_fields<T>(v: T&) {
     const for <N, A> in fields<T> { print(N, " = ", v.A); }
 }
 
+fn field_types<T>(v: T&) {
+    const for <N, A, U> in fields<T> {
+        const if same<U, i64> { print(N, " is i64"); }
+        else { print(N, " is another type"); }
+    }
+}
+
 fn scaled<T, F>(v: T&) -> T {
     T { const for <N, A> in fields<T> { A: F(N, v.A), } }
 }
@@ -2913,6 +2920,7 @@ fn scaled<T, F>(v: T&) -> T {
 fn main() {
     var p = Point { x: 2, y: 3, label: "pt" };
     show_fields(p);
+    field_types(p);
     const for <U> in types<i8, u16, f32> { print(default<U>()); }
     const for <C> in [1, 2, 4] { let a: u8[C] = [0; C]; print(a.len); }
     let q = scaled(p) { n, x => x };
@@ -2924,6 +2932,9 @@ fn main() {
 x = 2
 y = 3
 label = pt
+x is i64
+y is i64
+label is another type
 0
 0
 0.0
@@ -2935,11 +2946,14 @@ Point { 2, 3, "pt" }
 
 `fields<T>` binds each field's name (a string constant) and an
 *accessor*, usable as `v.A` or as the label `A:` in a literal of that
-struct type. `types<…>` binds a type, and `[…]` binds a constant
-(literals, named constants, and the integer expressions an array size
-allows). A statement fragment is a scope of its own for each entry, and a
-constructor fragment contributes initializers. `break` and `continue`
-cannot cross an expansion.
+struct type. A third binding, as in `const for <N, A, U>`, is the field's
+read type: the type `v.A` has as an expression, so `U` is `i64` for a
+`varint` field and the declared type for a slice, array, or struct. It is a
+type binding, usable wherever a `types<…>` binding is. `types<…>` binds a
+type, and `[…]` binds a constant (literals, named constants, and the integer
+expressions an array size allows). A statement fragment is a scope of its
+own for each entry, and a constructor fragment contributes initializers.
+`break` and `continue` cannot cross an expansion.
 
 `variants<E>` binds each variant's name and the variant `V`, which is
 written wherever a variant's name would be: `V` as a type (and `fields<V>`

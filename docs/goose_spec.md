@@ -2444,15 +2444,21 @@ refs[i]; for x in r`), leaves the array free.
 
 **Specialization-time expansion.** `const for` specializes a fragment once
 per entry of a compiler-known sequence. Its v1 sources are `fields<T>` with
-two bindings (field name string and field accessor), `variants<E>` with two
-bindings (variant name string and variant), `types<T1, T2, ...>` with one
-type binding, and `[c1, c2, ...]` with one constant binding. `fields`,
-`variants` and `types` are contextual identifiers in this header, not
-keywords or ordinary function calls. Bindings use required angle brackets:
+two bindings (field name string and field accessor) or three (also the
+field's read type), `variants<E>` with two bindings (variant name string and
+variant), `types<T1, T2, ...>` with one type binding, and `[c1, c2, ...]`
+with one constant binding. `fields`, `variants` and `types` are contextual
+identifiers in this header, not keywords or ordinary function calls. Bindings
+use required angle brackets:
 
 ```goose
 fn visit_fields<T, F>(value: T&) {
     const for <N, A> in fields<T> { F(N, &value.A); }
+}
+fn print_i64_fields<T>(value: T&) {
+    const for <N, A, U> in fields<T> {
+        const if same<U, i64> { print(N); }
+    }
 }
 fn transform_fields<T, F>(value: T&) -> T {
     T { const for <N, A> in fields<T> { A: F(N, value.A), } }
@@ -2467,7 +2473,11 @@ variant type (a variant's payload) in declaration order. Its accessor
 identifies the field of that particular struct instantiation: another struct
 with the same field name does not match. A variant's accessor reaches a
 value of that variant type only, not the ADT before it is matched. It can
-appear in a member access or initializer label. `variants<E>` visits every
+appear in a member access or initializer label. The optional third binding
+`U` is the field's read type, the type `value.A` has as an expression: `i64`
+for a `varint` field, the plain reference for a relative reference, a plain
+copy for a `const` scalar, and the declared type otherwise. It is a type
+binding, usable wherever a `types<...>` binding is. `variants<E>` visits every
 variant of a concrete ADT in declaration order, with or without payload; its
 variant binding is written where a variant's name is: a type, a constructor,
 a `match` pattern with or without a binder, and, for a variant without

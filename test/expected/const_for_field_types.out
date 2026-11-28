@@ -1,0 +1,15 @@
+n: 
+i64
+count: 
+i64
+label: 
+const u8[:]
+items: 
+i64[:]
+value: 
+same type
+Circle.r: 
+i64
+Circle.tag: 
+u8[..4]
+9

@@ -22,7 +22,7 @@ V1 has exactly four expansion sources:
 
 | Source | Bindings | Meaning |
 |---|---|---|
-| `fields<T>` | `<N, A>` | Each direct field's name and accessor, in declaration order |
+| `fields<T>` | `<N, A[, U]>` | Each direct field's name, accessor, and optional read type, in declaration order |
 | `variants<E>` | `<N, V>` | Each variant's name and the variant, in declaration order |
 | `types<T1, T2, ...>` | `<U>` | An explicit sequence of types |
 | `[c1, c2, ...]` | `<C>` | An explicit sequence of constants |
@@ -50,6 +50,10 @@ copying, and runtime-check costs of the generated operations still apply.
 ```goose
 const for <N, A> in fields<T> {
     F(N, &value.A);
+}
+
+const for <N, A, U> in fields<T> {
+    read_into<U>(N, &value.A);
 }
 
 const for <U> in types<i8, i16, i32, i64> {
@@ -96,12 +100,11 @@ validated against section 3.3 during specialization. The enclosing list
 determines the grammar of `fragments`; the compiler does not guess the
 fragment category from the body after parsing it.
 
-The binding count is exact: two for `fields` and `variants`, one for either
-explicit list.
-V1 has no third field-type binding, index binding, binding annotations, or
-optional outputs. A binding may go unused. The source is resolved
-before its own binders enter scope; enclosing expansion bindings remain
-available to it.
+The binding count is exact: two or three for `fields` (the third is the
+field's read type), two for `variants`, one for either explicit list. There is
+no index binding, binding annotation, or optional output. A binding may go
+unused. The source is resolved before its own binders enter scope; enclosing
+expansion bindings remain available to it.
 
 ## 3. Expansion sources
 
@@ -125,6 +128,14 @@ For each entry:
   literal is a valid expression.
 * `A` identifies the field declaration in its concrete owning struct
   instantiation. It is neither a string nor a runtime value.
+* `U`, when the header has a third binding, is the field's **read type**: the
+  type an expression `value.A` has. For a `varint` field it is `i64`, not the
+  storage type `varint`; a relative reference reads as its plain reference
+  form; a `const` scalar reads as a plain copy. A field whose declared type is
+  a slice, reference, array, or struct keeps that declared type. `U` is a type
+  binding, usable wherever a `types<...>` binding is, including as the source
+  of a nested expansion. It is not a value and does not expose the field's
+  storage type, default expression, attributes, or layout metadata.
 
 The accessor has two substitution positions in v1:
 
@@ -149,9 +160,10 @@ restrictions, and representation adaptations are unchanged. In particular,
 illegal. Iteration never skips a field because the generated operation fails.
 
 `A` cannot be used as a standalone value, passed as an ordinary function
-argument, stored, used as a type, or turned into an offset. V1 does not expose
-its declared type, default expression, attributes, or layout metadata. `N`
-does not become an accessor simply because it contains a field's name.
+argument, stored, used as a type, or turned into an offset. The optional `U`
+binding exposes the read type only; the accessor's storage type, default
+expression, attributes, and layout metadata remain unavailable. `N` does not
+become an accessor simply because it contains a field's name.
 
 ### 3.2 Type lists
 
@@ -556,6 +568,12 @@ includes:
 * Normal reference forwarding, rejected writes and references, and preserved
   lifetime roots. Coverage should include variable-size fields, `varint`,
   relative references, and resizable tails.
+* The optional field read-type binding `U`, over structs and variant payloads:
+  a `varint` field reading as `i64`, a relative reference reading as a plain
+  reference, a const scalar reading as a plain copy, and declared slice,
+  array, and generic field types. `U` used as a parameter type, as an inner
+  expansion source, and with `same<U, ...>`; a field type binding used as a
+  value is rejected.
 * Type lists with qualified and compound types, repeated entries, and empty
   lists. Separate instantiation and no runtime type representation.
 * Constant lists with heterogeneous entries, typed named constants, supported
@@ -579,10 +597,10 @@ includes:
 
 ## 10. Future work, explicitly outside v1
 
-* **Declared field types.** A possible third binding is `<N, A, U>`. V1
-  accepts only `<N, A>`. A later design must distinguish storage type from
-  read-value type: a `varint` field is declared `varint` but reads as `i64`,
-  and not every storage type is legal as an ordinary function result.
+* **Field storage types.** The optional third `fields` binding `U` is the
+  field's read type. A separate query for its storage type would expose
+  `varint` and relative-reference storage, which not every ordinary type
+  position accepts; it needs a use case and its own rules.
 * **Constant integer ranges.** Reuse half-open `lo..hi` syntax with constant
   bounds if adopted. V1 supports explicit constant lists only.
 * **`const if` or filtering.** Designed in section 11: a set of compile-time
@@ -944,17 +962,14 @@ Regression fixtures follow section 9's layout as `test/typing/const_if_*.goose`,
 
 * **The field's type.** A predicate `has_type<A, T>` would answer whether
   the field's declared type is `T`. It was dropped to avoid deciding, in a
-  throwaway form, the storage-versus-read-type question section 10 raises
-  for a third binding `<N, A, U>`: a `varint` field is declared `varint`
-  and reads as `i64`. Once `U` exists, `same<U, i64>` covers fields, and a
-  v1 `has_type` that had picked one answer could disagree with it. Until
-  then, per-type behavior of a field's value is written as overloads, as
-  Honk writes it today.
+  throwaway form, the storage-versus-read-type question that the third
+  binding `<N, A, U>` now answers: `U` is the read type, so a `varint` field
+  is `i64` there. `same<U, T>` covers fields, and a `has_type` that picked
+  the storage type would disagree with it.
 * **Type kind predicates.** `is_struct<T>`, `is_adt<T>`, `is_array<T>`,
   `is_integer<T>` and the like. Overloading already dispatches on kind at
-  runtime, and without a field-type binding a kind predicate cannot drive
-  `fields<U>` recursion, which is where it would earn its place. A concrete
-  need should fix the set.
+  runtime, and `same<U, ...>` covers the field-type cases that would drive
+  `fields<U>` recursion. A concrete need should fix the set.
 * **A value form.** `let x = const if C { a } else { b };` is cheap, since
   the chosen block is already an expression and no branch joining is needed,
   but it needs an expression-position parse, the tail rule above and a
