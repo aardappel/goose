@@ -16,8 +16,8 @@ specification. The other documents cover the library, tools, and compiler.
 
 ## Library and tools
 
-* [Standard library](stdlib.md): the sixteen modules, `std`, `dictionary`,
-  `vec`, `math`, `os`, `ffi`, `binary`, `base64`, `csv`, `json`, `regex`,
+* [Standard library](stdlib.md): the seventeen modules, `std`, `dictionary`,
+  `vec`, `math`, `os`, `ffi`, `binary`, `base64`, `hex`, `csv`, `json`, `regex`,
   `exception`, and `gfx`, `audio`, `physics` and `ui` for graphics, sound,
   rigid bodies and widgets. All are written in readable Goose under
   `stdlib/`.
