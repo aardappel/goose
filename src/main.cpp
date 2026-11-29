@@ -166,8 +166,12 @@ struct DeclaredPackage {
 };
 
 // An error at an import in the file named `file`: over the whole `import ...;`.
-static Diagnostic ImportDiagnostic(const string &file, const Import &imp, const string &msg) {
+static Diagnostic ImportDiagnostic(const string &file, const Import &imp, const string &msg,
+                                   DiagOrigin origin = DiagOrigin::source,
+                                   DiagStage stage = DiagStage::resolve) {
     Diagnostic d;
+    d.stage = stage;
+    d.origin = origin;
     d.where = LocOf(imp.line);
     if (imp.end.line > 0) {
         d.where.endline = imp.end.line;
@@ -178,9 +182,17 @@ static Diagnostic ImportDiagnostic(const string &file, const Import &imp, const 
     return d;
 }
 
-[[noreturn]] static void ImportError(const string &file, const Import &imp, const string &msg) {
-    auto d = ImportDiagnostic(file, imp, msg);
+[[noreturn]] static void ImportError(const string &file, const Import &imp, const string &msg,
+                                    DiagOrigin origin = DiagOrigin::source,
+                                    DiagStage stage = DiagStage::resolve) {
+    auto d = ImportDiagnostic(file, imp, msg, origin, stage);
     throw CompileError { d.text, { d } };
+}
+
+[[noreturn]] static void WrapImportError(const string &file, const Import &imp,
+                                        const CompileError &error) {
+    if (!error.diags.empty()) throw error;
+    ImportError(file, imp, error.msg, error.origin, error.stage);
 }
 
 // Parses a root file and, transitively, everything it imports (each file once).
@@ -222,7 +234,8 @@ void ParseProgram(Ast &ast, const string &rootpath, const vector<string> &stdlib
             if (!ast.packages[i].stdlib && ast.packages[i].root == root)
                 throw CompileError { cat("the packages ", ast.packages[i].name, " and ", name,
                                          " have the same root, ", root,
-                                         ": each package needs a directory of its own") };
+                                         ": each package needs a directory of its own"), {},
+                                     DiagStage::resolve, DiagOrigin::source };
     };
     // Loads a blessed package (§4.5) once, under its package name among the
     // declared ones: from where the compiler's build put it, or a release
@@ -252,7 +265,8 @@ void ParseProgram(Ast &ast, const string &rootpath, const vector<string> &stdlib
             }
             if (src.dir.empty())
                 throw CompileError { cat("cannot find the blessed package ", be.package,
-                                         " at ", be.source, " of the source tree") };
+                                         " at ", be.source, " of the source tree"), {},
+                                     DiagStage::resolve, DiagOrigin::dependency };
             root = PackageRoot(src, be.package);
         } else {
             src = ParsePackageSource(cat(be.source, "@", be.ref), "");
@@ -285,9 +299,11 @@ void ParseProgram(Ast &ast, const string &rootpath, const vector<string> &stdlib
             StripBom(*contents);
         } else if (!LoadSource(path, *contents)) {
             auto it = importedat.find(path);
-            if (it == importedat.end()) throw CompileError { cat("cannot open file: ", path) };
+            if (it == importedat.end())
+                throw CompileError { cat("cannot open file: ", path), {},
+                                     DiagStage::parse, DiagOrigin::input_io };
             ast.Report(ImportDiagnostic(it->second.first, it->second.second,
-                                        cat("cannot open file: ", path)));
+                                        cat("cannot open file: ", path), DiagOrigin::input_io));
             continue;
         }
         auto fileidx = (int)ast.sources.size();
@@ -311,7 +327,7 @@ void ParseProgram(Ast &ast, const string &rootpath, const vector<string> &stdlib
                     try {
                         src = ParsePackageSource(imp.source, DirOf(path));
                     } catch (CompileError &e) {
-                        ImportError(filename, imp, e.msg);
+                        WrapImportError(filename, imp, e);
                     }
                     auto it = declared.find(imp.path);
                     if (fileidx == 0) {
@@ -324,7 +340,7 @@ void ParseProgram(Ast &ast, const string &rootpath, const vector<string> &stdlib
                             root = PackageRoot(src, imp.path);
                             checkroot(imp.path, root);
                         } catch (CompileError &e) {
-                            ImportError(filename, imp, e.msg);
+                            WrapImportError(filename, imp, e);
                         }
                         ast.packages.push_back(Package { imp.path, root, false });
                         if (!src.ispath) ast.packages.back().cachekey = GitCacheKey(src);
@@ -356,10 +372,11 @@ void ParseProgram(Ast &ast, const string &rootpath, const vector<string> &stdlib
                                         it->second.line, " declared from a different source, ",
                                         it->second.source.text));
                     } else if (fileidx != 0 && it->second.source.ref != src.ref) {
-                        ast.Warn(LocOf(imp.line),
+                        auto warning = ImportDiagnostic(filename, imp,
                                  cat(ast.packages[pkg].name, " needs the package ", imp.path,
                                      " at ", src.ref, ", which ", rootpath, ":", it->second.line,
                                      " declares at ", it->second.source.ref));
+                        ast.Warn(std::move(warning));
                     }
                     imppkg = it->second.pkg;
                     // What a package requires links after it (§5.5).
@@ -398,7 +415,7 @@ void ParseProgram(Ast &ast, const string &rootpath, const vector<string> &stdlib
                         try {
                             imppkg = loadblessed(*blessed);
                         } catch (CompileError &e) {
-                            ImportError(filename, imp, e.msg);
+                            WrapImportError(filename, imp, e);
                         }
                         imppath = cat(ast.packages[imppkg].root, rest, ".goose");
                     } else {
@@ -433,7 +450,8 @@ void ParseProgram(Ast &ast, const string &rootpath, const vector<string> &stdlib
                                         Append(msg, "\n    ", ForwardSlashes(AbsolutePath(dir)));
                                     Append(msg, "\nset --stdlib or GOOSE_STDLIB to its directory");
                                 }
-                                ImportError(filename, imp, msg);
+                                ImportError(filename, imp, msg,
+                                            havestd ? DiagOrigin::source : DiagOrigin::dependency);
                             }
                         }
                     }
@@ -445,7 +463,8 @@ void ParseProgram(Ast &ast, const string &rootpath, const vector<string> &stdlib
                     importedat.emplace(imppath, make_pair(filename, imp));
                 }
             } catch (CompileError &e) {
-                if (e.diags.empty()) ast.Report(ImportDiagnostic(filename, imp, e.msg));
+                if (e.diags.empty())
+                    ast.Report(ImportDiagnostic(filename, imp, e.msg, e.origin, e.stage));
                 for (auto &d : e.diags) ast.Report(d);
                 if (!pkgname.empty() && !declared.count(pkgname)) failedpkgs.insert(pkgname);
             }
@@ -461,6 +480,8 @@ void ParseProgram(Ast &ast, const string &rootpath, const vector<string> &stdlib
         for (auto &a : ast.nsaliases) {
             if (ast.FindNS(a.target)) continue;
             Diagnostic d;
+            d.stage = DiagStage::resolve;
+            d.origin = DiagOrigin::source;
             d.where = LocOf(a.targetline);
             d.where.endline = a.targetline.line;
             d.where.endcol = a.targetline.col + (int)a.target.size();
@@ -735,6 +756,7 @@ Commands:
              file.goose does too.
   build      Build an executable or shared library with a C compiler.
   check      Parse and typecheck a program, and run nothing.
+  test       Discover, build and run host tests in supervised processes.
   fetch      Fetch the packages a program declares.
   format     Rewrite Goose files in the standard layout.
   toolchain  Report the C compiler, cmake and git found, and GOOSE_HOME.
@@ -808,6 +830,55 @@ R"(  --cc name|path        The C compiler: msvc, clang-cl, clang, gcc, cc or a
   -v                    Print each command the build runs and what it prints.
   --dry-run             Print the commands the build would run, and run none.
 )");
+    if (topic == "test") return
+R"(usage: goose test [options] [--] [path ...]
+
+Discover *_test.goose files under the given paths (default: .). Tests run
+on the host with your filesystem, environment, and network access. Process
+supervision and timeouts are not a sandbox. Only Goose package fetching is
+offline by default.
+
+Options:
+  --list                List syntactic case IDs without resolving imports.
+  --filter substring    Include matching IDs (repeatable).
+  --exclude substring   Exclude matching IDs (repeatable).
+  --backend jit|native  Choose the backend (default jit; threads need native).
+  --jobs n              Concurrent workers (default 1).
+  --timeout seconds     Attempt deadline, including JIT setup (default 60).
+  --build-timeout sec   Compile worker deadline (default 300).
+  --repeat n            Attempts per selected case (default 1).
+  --shuffle             Shuffle attempts with --seed.
+  --seed n              Set the shuffle and case seed (default 0).
+  --replay n            Replay a property seed (use with --filter).
+  --corpus directory    Replay local inputs on fuzz_* entries via stdin.
+  --mutations n         Additionally try n deterministic corpus mutations.
+  --reduce file         Reduce the first reproducible corpus failure to a new file.
+  --bench               Include bench_* entries (native backend only).
+  --warmup n            Benchmark warmup invocations (default 2).
+  --samples n           Benchmark sample invocations (default 5).
+  --fail-fast           Stop scheduling after a failure.
+  --format text|jsonl|junit  Stdout report format (default text).
+  --json file            Also write a JSON report to file.
+  --color auto|always|never  Color for text reports (default auto; honors NO_COLOR).
+  --stdin file          Read stdin from this file (default EOF).
+  --update-snapshots    Replace configured output fixtures after successful runs.
+  --coverage file       Write reachable source line/function coverage.
+  --coverage-format lcov|json  Coverage format (default lcov).
+  --coverage-min pct    Fail on incomplete coverage or coverage below pct.
+  --cwd directory       Set the case working directory, not the build directory.
+  --env key=value       Set a case environment variable (repeatable).
+  --unset-env key       Unset a case environment variable (repeatable).
+  --include file        Include a C header (requires --allow-native-build).
+  --allow-fetch         Allow Goose package fetching.
+  --cache               Reuse generated C for eligible JIT test roots.
+  --allow-native-build  Allow C sources, headers, and sidecar builds.
+  --debug               Enable runtime checks and native debug information.
+  -O0, -O1, -O2         Goose optimization level, independent of the C compiler.
+  --stdlib path         Override the standard library search path.
+  --cc name|path        Select the native C toolchain.
+  -v, --verbose         Show each case and its captured output in text reports.
+  -h, --help            Show command help.
+)";
     if (topic == "check") return cat(
 R"(usage: goose check file.goose [options]
 
@@ -978,6 +1049,8 @@ string DiagnosticsJson(const vector<Diagnostic> &diags, const Ast *ast) {
         Append(s, i ? ",\n  {" : "\n  {", "\"severity\": \"", d.warning ? "warning" : "error",
                "\", \"message\": ");
         JsonQuote(s, d.message);
+        Append(s, ", \"stage\": \"", DiagStageName(d.stage), "\", \"origin\": \"",
+               DiagOriginName(d.origin), '"');
         where(d.where);
         if (!d.related.empty()) {
             s += ", \"related\": [";
@@ -1082,7 +1155,7 @@ CodeGen::StackConfig StackConfigOf(const vector<string> &cdefines) {
 }
 
 // The commands, in the order the help lists them.
-static const char *const VERBS[] = { "run", "build", "check", "fetch", "format", "toolchain",
+static const char *const VERBS[] = { "run", "build", "check", "test", "fetch", "format", "toolchain",
                                      "version", "lsp", "completion", "help" };
 
 // The edit distance between two words, for the command a mistyped one meant.
@@ -1325,6 +1398,12 @@ static string ManPage() {
     return s;
 }
 
+}  // namespace goose
+
+#include "test_command.h"
+
+namespace goose {
+
 int Main(int argc, char **argv) {
     auto exe = ExePath(argv[0]);
     // The verb forms, `goose run|build|check|fetch|format|toolchain|version|help ...`.
@@ -1396,6 +1475,10 @@ int Main(int argc, char **argv) {
         return 0;
     }
     if (verb == "lsp") return RunLsp(exe, vector<string>(argv + firstarg, argv + argc));
+    if (verb == "test") return TestCommand(exe, vector<string>(argv + firstarg, argv + argc));
+    if (argc == 3 && string_view(argv[1]) == "--test-build-worker") return TestBuildWorker(exe, argv[2]);
+    if (argc >= 4 && string_view(argv[1]) == "--test-jit-worker")
+        return TestJitWorker(exe, argv[2], vector<string>(argv + 3, argv + argc));
     if (verb == "format") return RunFormat(vector<string>(argv + firstarg, argv + argc));
     string outname, headername, stdlibdir, shaderfile, shadersource, dumpfile;
     auto dump = false, dumpdocs = false, tokens = false, parseonly = false, specs = false;
@@ -1751,9 +1834,13 @@ int Main(int argc, char **argv) {
         // not a file from here is one the C compiler is meant to find on its
         // own include path, and is left alone. A JIT run has no file to be
         // relative to and resolves them from the working directory.
+        string jit_includes;
         if (!outfile.empty())
-            for (auto &inc : includes)
+            for (auto &inc : includes) {
+                if (jit) Append(jit_includes, "#include \"",
+                                ForwardSlashes(FileExists(inc) ? AbsolutePath(inc) : inc), "\"\n");
                 if (FileExists(inc)) inc = RelativeTo(inc, DirOf(outfile));
+            }
         // The extern-support runtime is written against the generated types,
         // so it goes in after them rather than up front.
         string_view runtime_ext_text;
@@ -1796,9 +1883,16 @@ int Main(int argc, char **argv) {
             if (embedded)
                 Append(out, "#define GS_EMBEDDED_JIT 1\n",
                        RuntimeSections({ "jit_c.h" }));
+            string_view result = cg.result;
+            string jit_result;
+            if (embedded && !jit_includes.empty()) {
+                jit_result = cg.result;
+                jit_result.replace(cg.include_begin, cg.include_size, jit_includes);
+                result = jit_result;
+            }
             if (separate)
                 Append(out, RuntimeSections({ "runtime.h" }), cg.head,
-                       RuntimeSections({ "runtime_ext.h" }), cg.result);
+                       RuntimeSections({ "runtime_ext.h" }), result);
             else
                 Append(out, RuntimeSections({ "runtime.h", "runtime_impl.h", "runtime_threads.h" }),
                        cg.head, RuntimeSections({ "runtime_ext.h", "runtime_os.h" }), cg.result);
@@ -1826,6 +1920,8 @@ int Main(int argc, char **argv) {
                 throw CompileError { "JIT mode does not support threads yet (TinyCC cannot "
                                      "place thread-local storage in an in-memory run); "
                                      "compile with -o and a C compiler instead" };
+            // The C file and the in-memory translation unit do not share an
+            // include directory when both outputs were requested.
             program = assemble(true, true);
         }
         return 0;
@@ -1950,6 +2046,8 @@ int Main(int argc, char **argv) {
             if (e.diags.empty()) {
                 Diagnostic d;
                 d.message = d.text = e.msg;
+                d.stage = e.stage;
+                d.origin = e.origin;
                 found.push_back(std::move(d));
             } else {
                 found.insert(found.end(), e.diags.begin(), e.diags.end());

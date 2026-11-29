@@ -50,6 +50,7 @@ struct NativeBuild {
 // and under GOOSE_HOME/build/pkg for a package, by its checkout or its path.
 inline string NativeBuildDir(const Ast &ast, int pkg, const string &rootfile, const Builder &b) {
     auto &p = ast.packages[pkg];
+    if (!b.opts.scratch.empty()) return cat(b.opts.scratch, "/native/", pkg);
     if (pkg == 0)
         return cat(ProgramBuildDir(rootfile), "/native/", b.tc.id, b.opts.debug ? "-debug" : "");
     if (!p.cachekey.empty()) return cat(GooseHome(), "/build/pkg/", p.cachekey, "/", b.tc.id);

@@ -18,7 +18,7 @@ typedef struct {
     char *dir;              /* the shader's directory, with its separator */
     char **loaded;          /* include contents, freed after the compile */
     char **names;           /* and the paths errors show for them */
-    int count, cap;
+    int count, cap, input_error;
 } shaderc_includes;
 
 static char *shaderc_strdup(const char *s) {
@@ -51,7 +51,9 @@ static char *shaderc_read(const char *path) {
         if (!got) break;
         n += got;
     }
+    int failed = ferror(f);
     fclose(f);
+    if (failed) { free(buf); return NULL; }
     buf[n] = 0;
     return buf;
 }
@@ -72,6 +74,7 @@ static const char *shaderc_include(const char *path, void *user) {
     char *full = shaderc_printf("%s%s", inc->dir, path);
     char *content = shaderc_read(full);
     if (!content) {
+        inc->input_error = 1;
         free(full);
         return NULL;
     }
@@ -307,6 +310,7 @@ gs_shaderc_result gs_shaderc_compile(const char *source, const char *path, int s
         if (!res.error) res.blob = write_blob(stage, &r, &res.size);
     }
     cspv_free(&r);
+    res.input_error = inc.input_error;
     for (int i = 0; i < inc.count; i++) {
         free(inc.loaded[i]);
         free(inc.names[i]);

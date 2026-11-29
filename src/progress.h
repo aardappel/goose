@@ -42,6 +42,10 @@ bool ProgressLive();
 // false where it cannot be.
 bool StderrColor(bool force);
 
+// Whether a stdout report may be colored: --color always, else a terminal
+// with NO_COLOR unset. Unlike compiler diagnostics, ignore CLICOLOR_FORCE.
+bool StdoutColor(bool force);
+
 // No live line from here on: for -v and --dry-run, which print the commands
 // and what they print as they go.
 void ProgressPlain();

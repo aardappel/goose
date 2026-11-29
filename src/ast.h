@@ -2590,9 +2590,13 @@ struct Ast {
     void Report(Diagnostic d) {
         d.warning = false;
         if (d.text.empty()) d.text = DiagnosticText(d);
-        errors.push_back(d);
+        if (!compact_errors || errors.empty()) errors.push_back(d);
         Emit(d);
     }
+
+    // A test build's sink keeps its own bounded diagnostics. The compiler
+    // only needs to know that there was an error at all in that mode.
+    bool compact_errors = false;
 
     void Emit(const Diagnostic &d) {
         if (sink) sink(d);
@@ -2600,10 +2604,13 @@ struct Ast {
     }
 
     // A warning about a place, as the checker and the driver give them.
-    void Warn(DiagLoc where, string message) {
+    void Warn(DiagLoc where, string message, DiagStage stage = DiagStage::backend,
+              DiagOrigin origin = DiagOrigin::internal) {
         Diagnostic d;
         d.where = where;
         d.message = std::move(message);
+        d.stage = stage;
+        d.origin = origin;
         Warn(std::move(d));
     }
     vector<Package> packages;
@@ -2986,6 +2993,14 @@ struct Ast {
         auto it = n->functionmap.find("main");
         return it != n->functionmap.end() && it->second.size() == 1 ? it->second[0] : nullptr;
     }
+
+    // When engaged, these are the checked dispatch roots of `goose test`.
+    // The list is independent of the parent's attempt selection.
+    optional<vector<SFunction *>> test_entries;
+    set<SFunction *> test_benchmarks;
+    map<pair<int, int>, int> coverage_lines;
+    map<const SFunction *, int> coverage_functions;
+    bool measure_coverage = false;
 
     // Whether the root file declares a main() in any namespace. Only the
     // root's are registered, and a main anywhere but the global namespace is

@@ -43,9 +43,12 @@ inline bool IsPathSource(const string &text) {
 // GitHub, or any URL git takes with `@ref` behind it. Throws for a shape
 // that is neither.
 inline PackageSource ParsePackageSource(const string &text, const string &fromdir) {
+    auto invalid = [](string msg) -> CompileError {
+        return { std::move(msg), {}, DiagStage::resolve, DiagOrigin::source };
+    };
     PackageSource s;
     s.text = text;
-    if (text.empty()) throw CompileError { "a package source is a path or a git repository" };
+    if (text.empty()) throw invalid("a package source is a path or a git repository");
     if (IsPathSource(text)) {
         s.ispath = true;
         s.dir = PackageDir(IsAbsoluteSource(text) ? text : cat(fromdir, text));
@@ -54,8 +57,8 @@ inline PackageSource ParsePackageSource(const string &text, const string &fromdi
     auto at = text.rfind('@');
     // A `user@host:` prefix is part of the URL, not the ref.
     if (at == string::npos || at == 0 || text.find(':', at) != string::npos)
-        throw CompileError { cat("the git source ", text, " needs a ref: host/owner/repo@tag, "
-                                 "@branch or @commit") };
+        throw invalid(cat("the git source ", text, " needs a ref: host/owner/repo@tag, "
+                          "@branch or @commit"));
     s.ref = text.substr(at + 1);
     auto repo = text.substr(0, at);
     if (repo.find("://") != string::npos || repo.find('@') != string::npos) {
@@ -64,18 +67,18 @@ inline PackageSource ParsePackageSource(const string &text, const string &fromdi
         auto slashes = (int)std::count(repo.begin(), repo.end(), '/');
         if (slashes == 1) s.url = cat("https://github.com/", repo);
         else if (slashes >= 2) s.url = cat("https://", repo);
-        else throw CompileError { cat("the git source ", text, " is not owner/repo@ref, "
-                                      "host/owner/repo@ref or a URL") };
+        else throw invalid(cat("the git source ", text, " is not owner/repo@ref, "
+                               "host/owner/repo@ref or a URL"));
     }
     if (s.ref.empty() || s.url.empty())
-        throw CompileError { cat("the git source ", text, " needs a repository and a ref") };
+        throw invalid(cat("the git source ", text, " needs a repository and a ref"));
     if (s.url[0] == '-' || s.ref[0] == '-')
-        throw CompileError { cat("the git source ", text, " has a repository or ref starting "
-                                 "with '-', which git would take for an option") };
+        throw invalid(cat("the git source ", text, " has a repository or ref starting "
+                          "with '-', which git would take for an option"));
     // No git ref starts with '.', and the ref names a directory in the cache.
     if (s.ref[0] == '.')
-        throw CompileError { cat("the git source ", text, " has a ref starting with '.', "
-                                 "which no tag, branch or commit does") };
+        throw invalid(cat("the git source ", text, " has a ref starting with '.', "
+                          "which no tag, branch or commit does"));
     return s;
 }
 
@@ -93,6 +96,8 @@ inline bool package_update = false;
 // `--offline`: nothing is fetched; a package whose checkout is not in the
 // cache is an error at its import, which `goose fetch` resolves.
 inline bool package_nofetch = false;
+// Test fetch staging belongs to the coordinator, not to the shared cache.
+inline string package_fetch_scratch;
 
 inline bool IsCommitHash(const string &ref) {
     if (ref.size() < 7 || ref.size() > 40) return false;
@@ -241,7 +246,8 @@ inline void RunGit(const string &git, const vector<string> &args) {
     for (auto &a : args) argv.push_back(a);
     auto r = RunProcess(argv);
     if (r.started && r.code == 0) return;
-    throw CompileError { cat(CommandLineText(argv), "\n", AsShown(r.output)) };
+    throw CompileError { cat(CommandLineText(argv), "\n", AsShown(r.output)), {},
+                         DiagStage::resolve, r.started ? DiagOrigin::dependency : DiagOrigin::toolchain };
 }
 
 // The checkout of the git source `s` for the package `name`, fetched into
@@ -256,12 +262,14 @@ inline string FetchPackage(const PackageSource &s, const string &name) {
     auto have = filesystem::is_directory(filesystem::path(dir), ec);
     if (!have && package_nofetch)
         throw CompileError { cat("the package ", name, " from ", s.text, " is not fetched, and "
-                                 "--offline fetches nothing: `goose fetch` fetches it") };
+                                 "--offline fetches nothing: `goose fetch` fetches it"), {},
+                             DiagStage::resolve, DiagOrigin::dependency };
     auto update = have && package_update && !IsCommitHash(s.ref) && !package_nofetch;
     if (!have || update) {
         auto parent = filesystem::path(dir).parent_path();
         filesystem::create_directories(parent, ec);
-        if (ec) throw CompileError { cat("cannot create ", parent.string(), ": ", ec.message()) };
+        if (ec) throw CompileError { cat("cannot create ", parent.string(), ": ", ec.message()), {},
+                                     DiagStage::resolve, DiagOrigin::input_io };
         // The lock stays outside both the temporary and final checkout, so
         // cleanup and publication never remove a lock another process holds.
         FileLock lock(dir + ".lock", cat("waiting for another goose fetching the package ", name));
@@ -273,7 +281,8 @@ inline string FetchPackage(const PackageSource &s, const string &name) {
             throw CompileError { cat("cannot find `git` on PATH, needed to fetch the package ", name,
                                      " from ", s.text, ". Install git, or clone that repository "
                                      "yourself and declare it as\n    import ", name,
-                                     " from \"<the directory>\";") };
+                                     " from \"<the directory>\";"), {},
+                                 DiagStage::resolve, DiagOrigin::toolchain };
         ProgressStep step(cat(update ? "updating" : "fetching", " the package ", name, " from ", s.text),
                           true);
         // Quiet, but for the progress a live line can show.
@@ -286,7 +295,8 @@ inline string FetchPackage(const PackageSource &s, const string &name) {
                 RunGit(git, { "-C", dir, "submodule", "update", "-q", "--init", "--recursive",
                               "--depth", "1" });
             } else {
-                auto tmp = dir + ".tmp";
+                auto tmp = package_fetch_scratch.empty() ? dir + ".tmp" :
+                           cat(package_fetch_scratch, "/fetch-", Hex8(dir));
                 RemoveTree(tmp);
                 try {
                     if (IsCommitHash(s.ref)) {
@@ -306,12 +316,24 @@ inline string FetchPackage(const PackageSource &s, const string &name) {
                     throw;
                 }
                 ec = RenamePath(tmp, dir);
+                if (ec == std::errc::cross_device_link && !package_fetch_scratch.empty()) {
+                    // Keep publication atomic even if TMPDIR and GOOSE_HOME
+                    // are on different filesystems. The cache lock protects
+                    // this fallback staging name from another fetch.
+                    auto sibling = dir + ".tmp";
+                    RemoveTree(sibling);
+                    filesystem::copy(tmp, sibling, filesystem::copy_options::recursive |
+                                     filesystem::copy_options::copy_symlinks, ec);
+                    if (!ec) ec = RenamePath(sibling, dir);
+                    if (ec) RemoveTree(sibling);
+                }
                 if (ec)
-                    throw CompileError { cat("cannot move ", tmp, " to ", dir, ": ", ec.message()) };
+                    throw CompileError { cat("cannot move ", tmp, " to ", dir, ": ", ec.message()), {},
+                                         DiagStage::resolve, DiagOrigin::input_io };
             }
         } catch (CompileError &e) {
             throw CompileError { cat("cannot fetch the package ", name, " from ", s.text, ":\n",
-                                     e.msg) };
+                                     e.msg), std::move(e.diags), e.stage, e.origin };
         }
     }
     return dir + "/";
@@ -326,13 +348,15 @@ inline string PackageRoot(const PackageSource &source, const string &name) {
         std::error_code ec;
         if (!filesystem::is_directory(filesystem::path(source.dir), ec))
             throw CompileError { cat("the package ", name, "'s source ", source.text,
-                                     " is not a directory (", source.dir, ")") };
+                                     " is not a directory (", source.dir, ")"), {},
+                                 DiagStage::resolve, DiagOrigin::input_io };
         dir = source.dir;
     } else {
         dir = FetchPackage(source, name);
     }
     if (!PathExists(cat(dir, name, ".goose")))
-        throw CompileError { cat("the package ", name, " at ", dir, " has no ", name, ".goose") };
+        throw CompileError { cat("the package ", name, " at ", dir, " has no ", name, ".goose"), {},
+                             DiagStage::resolve, DiagOrigin::dependency };
     return dir;
 }
 

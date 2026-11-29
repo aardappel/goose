@@ -2558,6 +2558,8 @@ inline void TypeCheck::CastVerdict(const CastAlt &a, const string &reason,
     w.cast = a.cast->Origin();
     w.redundant = !reason.empty();
     if (w.redundant) {
+        w.diag.stage = DiagStage::typecheck;
+        w.diag.origin = DiagOrigin::source;
         w.diag.where = LocOf(a.cast);
         w.diag.message = cat("redundant `as", a.cast->unchecked ? "! " : " ",
                              TypeStr(a.cast->totype), "`: ", reason);

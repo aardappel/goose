@@ -19,6 +19,8 @@ struct BuildOptions {
     bool standalone = false;  // --standalone: no runtime object
     bool shared = false;      // --shared: build a self-contained shared library
     string exe;               // -o: the executable/library; "" puts it beside the root source
+    string scratch;           // Private test build, including its sidecars.
+    bool sanitize = false;    // Test-only Clang instrumentation of the whole native image.
 };
 
 inline string AbsolutePath(const string &path) {
@@ -47,6 +49,9 @@ struct Builder {
     // The compile flags of both styles: optimization, or debug information
     // and none of it. Defines go into the C itself (main.cpp), never here.
     vector<string> CFlags() const {
+        if (opts.sanitize)
+            return { "-O1", "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
+                     "-fno-omit-frame-pointer", "-g" };
         if (tc.style == "msvc") {
             vector<string> f = { "/nologo" };
             if (opts.debug) f.push_back("/Od"), f.push_back("/Zi");
@@ -86,12 +91,13 @@ struct Builder {
             ProgressStep step(what);
             r = RunProcess(argv, "", opts.verbose);
         }
-        if (!logfile.empty()) WriteFileMakingDirs(logfile, r.output);
+        if (r.omitted) fprintf(stderr, "[%llu build tool bytes omitted]\n", (unsigned long long)r.omitted);
+        if (!logfile.empty() && !ToolOutputBounded()) WriteFileMakingDirs(logfile, r.output);
         if (r.started && r.code == 0) return true;
         auto msg = cat(what, " failed", r.started ? cat(" (exit ", r.code, ")") : string(), ":\n    ",
                        CommandLineText(argv), "\n");
         if (!opts.verbose) msg += r.output;
-        if (!logfile.empty())
+        if (!logfile.empty() && !ToolOutputBounded())
             Append(msg, msg.back() == '\n' ? "" : "\n", "(the output is in ", logfile, ")");
         ProgressPrint(msg);
         return false;

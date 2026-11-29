@@ -5,6 +5,7 @@
 
 - [std](#std)
 - [exception](#exception)
+- [testing](#testing)
 - [dictionary](#dictionary)
 - [slot_pool](#slot_pool)
 - [slice_pool](#slice_pool)
@@ -26,9 +27,9 @@
 
 </details>
 
-The standard library has twenty modules under `stdlib/`: `std`,
+The standard library has twenty-one modules under `stdlib/`: `std`,
 `dictionary`, `slot_pool`, `slice_pool`, `vec`, `mat`, `quat`, `math`, `os`, `ffi`, `binary`,
-`base64`, `csv`, `json`, `regex`, `audio`, `gfx`, `physics`, `ui`, and `exception`.
+`base64`, `csv`, `json`, `regex`, `audio`, `gfx`, `physics`, `ui`, `exception`, and `testing`.
 Import each module by name,
 for example `import std;`. The compiler locates the library in its source
 tree; use `--stdlib <dir>` or `GOOSE_STDLIB` to select another location.
@@ -590,6 +591,34 @@ a caught throw, and when a throw or a lexical `return` aimed at another
 function leaves through the call. It is `defer finally();` ahead of the try
 (reference, "defer"), so `finally` follows the rules of a defer body: it
 cannot leave, and it may not throw, catch, or call anything that does.
+
+## testing
+
+`import testing;` provides assertions and a typed lifecycle independent of
+the CLI. `equal` uses Goose equality. `near` requires finite, nonnegative
+absolute and relative tolerances; NaN never matches, infinities match only
+the same infinity, and signed zeroes compare equal.
+
+`require`, `fail`, `assert_eq`, `assert_ne`, `assert_near`, `assert_bytes_eq`,
+`assert_contains`, and `assert_throws<E, Body>` are standalone assertions.
+They abort on failure with a bounded diagnostic and the caller's file and
+line. A hard abort does not promise teardown. `assert_throws` catches only
+a recoverable Goose throw of the nominated type, not a runtime abort.
+
+`context` constructs a `TestContext`; `case_label`, `deadline`, `seed`,
+`scratch_dir`, and `fixture_dir` read its metadata. `log` records a bounded
+message, while `check` and `check_eq` accumulate failures. `require_case`
+and `skip` cooperatively stop the current phase inside `run_case`. Once
+setup starts, `run_case` attempts teardown exactly once whenever control
+returns to its wrapper. A teardown failure overrides a skip and preserves
+the initial reason in the `CaseResult`. Hooks are static function values,
+not runtime closures.
+
+See [`samples/custom_harness.goose`](../samples/custom_harness.goose) for a
+typed harness that runs through `goose run` or `goose build`. Under
+[`goose test`](testing.md#writing-and-running-tests), name optional hooks
+`setup_test` and `teardown_test` in the case's namespace. Each takes a
+`testing::TestContext&`. The CLI constructs the context for each attempt.
 
 ## dictionary
 

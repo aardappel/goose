@@ -612,6 +612,7 @@ inline void CodeGen::EmitSpec(FnSpec *sp, bool er) {
     emiter = er;
     ResetFnState();
     spexpr = curinfo->needssp ? "gs_sp" : "0";
+    CoverFunction(sp->sf);
     FindRefAliases(sp);
     PlanTopClasses(sp);
     markers = true;
@@ -668,6 +669,7 @@ inline void CodeGen::EmitSpec(FnSpec *sp, bool er) {
         auto asvalue = !sp->rets.empty();
         if (auto fi = Is<IfExpr>(tail); fi && !fi->elseb) asvalue = false;
         if (asvalue && !IsVoidT(tail->exprtype)) {
+            CoverLine(tail);
             vector<Node *> vals = { tail };
             GenNormalReturn(vals);
         } else {
@@ -933,6 +935,7 @@ inline void CodeGen::EmitGlobalInit() {
         PushSc(SC_STMT);
         for (size_t i = 0; i < g->defs.size(); i++) {
             auto d = g->defs[i];
+            if (g->inits[i]) CoverLine(g->inits[i]);
             if (gstatic.count(d)) continue;   // Initialized at its declaration.
             InitGlobalValue(d, g->inits[i]);
         }
@@ -1020,6 +1023,7 @@ inline void CodeGen::EmitProgramInit() {
     if (!dllibs.empty())
         Append(code, "    gs_dl_bind(gs_dllibs, ", dllibs.size(), ", gs_dlbinds, ", dlbinds,
                ");\n");
+    if (ast.test_entries) Append(code, "    gs_test_phase(GS_TEST_INIT);\n");
     // The queues, before anything that could use one runs.
     vector<string> qnames;
     for (auto &[m, q] : queues) qnames.push_back(q);
@@ -1170,6 +1174,34 @@ inline void CodeGen::EmitMain() {
     // The raise is the runtime's, before gs_program_init records the stack
     // bounds. On Linux the generated main is what a built executable runs;
     // a JIT run of this same main does it again, after goose's own main.
+    if (ast.test_entries) {
+        Append(code, "int main(int argc, char **argv) {\n"
+                     "    int test_case = gs_test_begin(argc, argv);\n"
+                     "    if (test_case < 0) return 2;\n"
+                     "    argv[3] = argv[0];\n"
+                     "    gs_raise_main_stack();\n"
+                     "    gs_program_init(argc - 3, argv + 3);\n"
+                     "    gs_test_phase(GS_TEST_BODY);\n"
+                     "    int64_t gs_test_start;\n"
+                     "    (void)gs_test_start;\n"
+                     "    switch (test_case) {\n");
+        for (size_t i = 0; i < ast.test_entries->size(); i++) {
+            auto f = (*ast.test_entries)[i];
+            auto &si = sinfo[f->specs[0]];
+            auto bench = ast.test_benchmarks.count(f) != 0;
+            Append(code, "    case ", i, ": ");
+            if (bench) code += "gs_test_start = gs_os_clock_ns(); ";
+            Append(code, si.cname, "(", si.needssp ? "0" : "", "); ");
+            if (bench) code += "gs_test_duration(gs_os_clock_ns() - gs_test_start); ";
+            code += "break;\n";
+        }
+        Append(code, "    default: return 2;\n    }\n"
+                     "    gs_test_phase(GS_TEST_FINALIZATION);\n"
+                     "    gs_rt_stats();\n"
+                     "#ifndef GS_EMBEDDED_JIT\n    gs_test_complete();\n#endif\n"
+                     "    return 0;\n}\n");
+        return;
+    }
     Append(code, "int main(int argc, char **argv) {\n    gs_raise_main_stack();\n"
                  "    gs_program_init(argc, argv);\n",
            MainCall(), "    gs_rt_stats();\n    return 0;\n}\n");

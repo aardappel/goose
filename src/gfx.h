@@ -52,8 +52,9 @@ inline string CompileShader(const string &source, const string &path, int stage)
     auto r = gs_shaderc_compile(source.c_str(), path.c_str(), stage);
     if (!r.blob) {
         auto msg = string(r.error ? r.error : "shader compilation failed");
+        auto origin = r.input_error ? DiagOrigin::input_io : r.error ? DiagOrigin::source : DiagOrigin::internal;
         gs_shaderc_free(&r);
-        throw CompileError { msg };
+        throw CompileError { msg, {}, DiagStage::typecheck, origin };
     }
     string blob((const char *)r.blob, r.size);
     gs_shaderc_free(&r);
@@ -65,9 +66,11 @@ inline string CompileShaderFile(const string &path) {
     auto stage = ShaderStageOf(path);
     if (stage < 0)
         throw CompileError { cat("cannot tell the shader stage of ", path,
-                                 ": the extension must be .vert, .frag or .comp") };
+                                 ": the extension must be .vert, .frag or .comp"), {},
+                             DiagStage::typecheck, DiagOrigin::source };
     string src;
-    if (!LoadFile(path, src)) throw CompileError { cat("cannot open shader file: ", path) };
+    if (!LoadFile(path, src)) throw CompileError { cat("cannot open shader file: ", path), {},
+                                                  DiagStage::typecheck, DiagOrigin::input_io };
     return CompileShader(src, path, stage);
 }
 

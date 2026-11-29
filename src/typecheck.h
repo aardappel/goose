@@ -600,10 +600,12 @@ struct TypeCheck {
     // The text echoes the offending source line, with a caret under the
     // node, and then the chain.
     [[noreturn]] void ErrorIn(DiagLoc where, const string &msg,
-                              vector<Diagnostic::Related> chain) {
+                              vector<Diagnostic::Related> chain, DiagOrigin origin = DiagOrigin::source) {
         for (auto &w : cur.pendingwarnings) if (!w.cast) PrintWarning(w);
         cur.pendingwarnings.clear();
         Diagnostic d;
+        d.stage = DiagStage::typecheck;
+        d.origin = origin;
         d.where = where;
         d.message = msg;
         d.related = std::move(chain);
@@ -746,9 +748,9 @@ struct TypeCheck {
         }
     }
 
-    [[noreturn]] void Error(const Node *n, const string &msg) {
+    [[noreturn]] void Error(const Node *n, const string &msg, DiagOrigin origin = DiagOrigin::source) {
         ErrorIn(LocOf(n), msg,
-                Chain(n->expansiontrace.empty() ? ActiveExpansionTrace() : n->expansiontrace));
+                Chain(n->expansiontrace.empty() ? ActiveExpansionTrace() : n->expansiontrace), origin);
     }
 
     // A warning, about node `at` as the source has it; or, where `cast` is
@@ -768,6 +770,8 @@ struct TypeCheck {
     void Warn(const Node *n, const string &msg) {
         if (quiet) return;
         Warning w;
+        w.diag.stage = DiagStage::typecheck;
+        w.diag.origin = DiagOrigin::source;
         w.diag.where = LocOf(n);
         w.diag.message = msg;
         if (StdlibLocation(w.diag.where)) {
@@ -3045,6 +3049,8 @@ struct TypeCheck {
         if (e.diags.empty()) {
             Diagnostic d;
             d.message = d.text = e.msg;
+            d.stage = e.stage;
+            d.origin = e.origin;
             ast.Report(d);
         }
         for (auto &d : e.diags) ast.Report(d);
@@ -3131,8 +3137,9 @@ struct TypeCheck {
             if (IsIndexT(t)) ValidateIndexType(t);
         }
         auto mainsf = ast.MainFunction();
-        if (!mainsf && !library && !(nomain && !ast.DeclaresMain()))
-            throw CompileError { "program needs exactly one global fn main()" };
+        if (!mainsf && !ast.test_entries && !library && !(nomain && !ast.DeclaresMain()))
+            throw CompileError { "program needs exactly one global fn main()", {},
+                                 DiagStage::typecheck, DiagOrigin::source };
         if (mainsf && !mainsf->brokensig) {
             CheckRoot([&] {
                 if (!mainsf->params.empty() || mainsf->has_rets || !mainsf->generics.empty() ||
@@ -3142,6 +3149,16 @@ struct TypeCheck {
                 mainspec->sf = mainsf;
                 mainsf->specs.push_back(mainspec);
                 CheckSpecBody(mainspec, nullptr, mainsf->line);
+            });
+        }
+        if (ast.test_entries) for (auto sf : *ast.test_entries) {
+            if (sf == mainsf) continue;
+            CheckRoot([&] {
+                auto spec = ast.NewFnSpec();
+                spec->sf = sf;
+                sf->specs.push_back(spec);
+                CheckSpecBody(spec, nullptr, sf->line);
+                if (!spec->rets.empty()) Error(sf->line, "a test entry must return nothing");
             });
         }
         // Thread entry points compile as separate programs (§11.2); check any

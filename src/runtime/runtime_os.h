@@ -507,6 +507,11 @@ GS_API int64_t gs_os_arg_count(void) { return gs_argc; }
    characters): its length, or 0 where it is not known. JIT supplies its
    entry source directory; AOT discovers the running executable. */
 static int gs_os_resource_native(gs_os_char *buf) {
+    if (gs_test_resource) {
+        sl_u8 dir = { (uint8_t *)gs_test_resource, (int64_t)strlen(gs_test_resource) };
+        int n = gs_os_native(dir, buf);
+        return n < 0 ? 0 : n;
+    }
 #ifdef GS_JIT_RESOURCE_DIR
     sl_u8 dir = { (uint8_t *)GS_JIT_RESOURCE_DIR, (int64_t)strlen(GS_JIT_RESOURCE_DIR) };
     int n = gs_os_native(dir, buf);
@@ -566,6 +571,25 @@ GS_API uint8_t gs_os_resource_dir(gs_rref out) {
     gs_bld_append(out, path, (int64_t)n);
     return 1;
 #endif
+}
+
+GS_API void gs_test_outcome(int32_t status, sl_u8 reason, sl_u8 teardown, sl_u8 diagnostics) {
+    if (!gs_test_control) return;
+    gs_test_result = status;
+    sl_u8 parts[] = { reason, teardown, diagnostics };
+    for (int i = 0; i < 3; i++) {
+        if (!parts[i].len || gs_test_detail_len >= sizeof gs_test_detail - 16) continue;
+        if (gs_test_detail_len) gs_test_detail[gs_test_detail_len++] = '\n';
+        if (i == 1) {
+            memcpy(gs_test_detail + gs_test_detail_len, "teardown: ", 10);
+            gs_test_detail_len += 10;
+        }
+        size_t max = sizeof gs_test_detail - gs_test_detail_len;
+        if (i == 0) max = 2048;
+        size_t n = (uint64_t)parts[i].len < max ? (size_t)parts[i].len : max;
+        memcpy(gs_test_detail + gs_test_detail_len, parts[i].data, n);
+        gs_test_detail_len += n;
+    }
 }
 
 /* The shortest digits of a finite double (runtime_ext.h). */

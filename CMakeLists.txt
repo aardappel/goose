@@ -71,6 +71,8 @@ add_executable(goose
     src/codegen_merge.h
     src/codegen_nodes.h
     src/runtime_inline.h
+    src/test_command.h
+    src/test_cache.h
     src/jit.h
     src/runtime/runtime.h
     src/runtime/runtime_impl.h

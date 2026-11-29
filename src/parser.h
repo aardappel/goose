@@ -119,6 +119,8 @@ struct Parser {
         if (e.diags.empty()) {
             Diagnostic d;
             d.message = d.text = e.msg;
+            d.stage = e.stage;
+            d.origin = e.origin;
             ast.Report(d);
         }
         for (auto &d : e.diags) ast.Report(d);
@@ -951,7 +953,7 @@ struct Parser {
                     ast.Warn(LocOf(oldline),
                              cat("extern \"", sf->cname, "\" fn is deprecated: write the symbol after "
                                  "the signature, extern fn ", sf->name, "(...) = \"", sf->cname,
-                                 "\"; (§7.10)"));
+                                 "\"; (§7.10)"), DiagStage::parse, DiagOrigin::source);
                 }
                 if (sf->cname.empty()) sf->cname = string(sf->name);
                 // The runtime entry points that read every stack top through

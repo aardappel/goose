@@ -174,6 +174,8 @@ struct Lexer {
     Diagnostic Diagnose(const string &msg, int errline, const char *errlinestart,
                         const char *caret = nullptr) {
         Diagnostic d;
+        d.stage = DiagStage::parse;
+        d.origin = DiagOrigin::source;
         d.where = { fileidx, errline, 0, 0, 0 };
         d.message = msg;
         if (errlinestart) {

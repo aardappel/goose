@@ -16,6 +16,7 @@ typedef struct {
     unsigned char *blob;   /* malloc'd; set on success */
     size_t size;
     char *error;           /* malloc'd; set on failure, "path:line: error: ..." */
+    int input_error;       /* an include could not be read */
 } gs_shaderc_result;
 
 /* Compiles `source` for `stage` (GS_GFX_STAGE_*). `path` names the file in
