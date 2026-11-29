@@ -87,7 +87,7 @@ def check_native_rebuild(exe, base, *, jit):
 
         # A header the C includes, and a C file it #includes, edited after a
         # build: the C is compiled again; a header gone fails the build.
-        hdr = root / "hdr"
+        hdr = root / "hdr_src"
         hdr.mkdir()
         tc.write_text(hdr / "hdr.build", 'c_sources = ["hdr_impl.c"];\n')
         tc.write_text(hdr / "hdr.goose", "import std;\nextern fn hdr_val() -> i64;\n"
