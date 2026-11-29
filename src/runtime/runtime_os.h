@@ -784,10 +784,30 @@ GS_API void gs_os_sleep_ms(int64_t ms) {
         ms -= part;
     }
 #else
-    struct timespec ts;
+    /* A signal whose handler runs ends nanosleep early (EINTR), SA_RESTART
+       or not: a profiler's SIGPROF, a SIGCHLD handler. The sleep goes on to
+       a deadline on the monotonic clock rather than for what nanosleep says
+       is left, which loses the time each handler takes. */
+    struct timespec end, now, ts;
     ts.tv_sec = (time_t)(ms / 1000);
     ts.tv_nsec = (long)((ms % 1000) * 1000000);
-    nanosleep(&ts, NULL);
+    clock_gettime(CLOCK_MONOTONIC, &end);
+    end.tv_sec += ts.tv_sec;
+    end.tv_nsec += ts.tv_nsec;
+    if (end.tv_nsec >= 1000000000) {
+        end.tv_sec++;
+        end.tv_nsec -= 1000000000;
+    }
+    while (nanosleep(&ts, NULL) != 0 && errno == EINTR) {
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        ts.tv_sec = end.tv_sec - now.tv_sec;
+        ts.tv_nsec = end.tv_nsec - now.tv_nsec;
+        if (ts.tv_nsec < 0) {
+            ts.tv_sec--;
+            ts.tv_nsec += 1000000000;
+        }
+        if (ts.tv_sec < 0) break;
+    }
 #endif
 }
 

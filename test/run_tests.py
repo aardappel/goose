@@ -2885,6 +2885,16 @@ def main():
     if cc:
         r.show_task(runtime_io)
 
+    def sleep_signals():
+        from sleep_signals import check_sleep_signals
+        try:
+            check_sleep_signals(exe, cc, gendir, jit=jit)
+            r.ok("sleep signals: sleep_ms lasts as asked while a handler takes signals")
+        except (RuntimeError, OSError, subprocess.TimeoutExpired) as e:
+            r.fail("sleep signals", str(e))
+    if cc and not tc.IS_WINDOWS:
+        r.show_task(sleep_signals)
+
     def exit_race():
         from exit_race import check_exit_race
         try:
