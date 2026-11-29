@@ -102,13 +102,34 @@ struct Builder {
         return tc.style == "msvc" ? cat(lib, ".lib") : cat("-l", lib);
     }
 
+    // Whether CompileObject's `depfile` is MSVC's JSON (/sourceDependencies),
+    // not make's rule: cl's, where clang-cl writes make's through /clang:.
+    bool DepFileIsJson() const { return tc.style == "msvc" && tc.name != "clang-cl"; }
+
     // Compiles the C file `src` to the object `obj`, with `extra` flags
-    // (a package's includes and defines) after the usual ones.
+    // (a package's includes and defines) after the usual ones. With a
+    // `depfile`, the compiler writes there the files it read besides `src`
+    // (its headers, and any file it #includes): make's rule, or MSVC's JSON
+    // as DepFileIsJson says.
     bool CompileObject(const string &src, const string &obj, const string &what,
-                       const string &logfile, const vector<string> &extra = {}) const {
+                       const string &logfile, const vector<string> &extra = {},
+                       const string &depfile = "") const {
         vector<string> argv = { tc.cc };
         for (auto &f : CFlags()) argv.push_back(f);
         for (auto &f : extra) argv.push_back(f);
+        if (!depfile.empty()) {
+            if (DepFileIsJson()) {
+                argv.push_back("/sourceDependencies");
+                argv.push_back(depfile);
+            } else if (tc.style == "msvc") {
+                argv.push_back("/clang:-MMD");
+                argv.push_back(cat("/clang:-MF", depfile));
+            } else {
+                argv.push_back("-MMD");
+                argv.push_back("-MF");
+                argv.push_back(depfile);
+            }
+        }
         if (tc.style == "msvc") {
             argv.push_back("/c");
             argv.push_back(src);
