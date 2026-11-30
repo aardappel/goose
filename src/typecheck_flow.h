@@ -2112,8 +2112,27 @@ inline void TypeCheck::CheckFor(ForLoop *x) {
     auto readback = IsRefOrSlice(bindtype) && elemtype && (!byref || elemtype->kind == TY_REF);
     if (readback) iterprov.writable = SlotLoadWritable(elemtype, iterprov.writable);
     auto seqprov = iterprov;
+    // The references on the path to a sequence walked in place are loaded
+    // again before every iteration (§6.5), so an optional variable there
+    // must still be narrowed where the body leads back to the head.
+    VarDef *pathopt = nullptr;
+    if (x->iterkind == IK_ARRAY || x->iterkind == IK_SLICE) {
+        auto p = x->iter;
+        for (;;) {
+            if (auto d = Is<Dot>(p)) p = d->obj;
+            else if (auto ix = Is<Index>(p)) p = ix->obj;
+            else break;
+        }
+        if (auto id = Is<Ident>(p); id && id->vdef && id->vdef->narrowed &&
+                                    IsOptional(id->vdef->type))
+            pathopt = id->vdef;
+    }
     auto head = SaveFlow();
     auto sc = CheckLoopPasses(x, head, [&] {
+        if (pathopt && !pathopt->narrowed)
+            Error(x->iter, cat("optional value must be narrowed (if/guard/assert) before use: "
+                               "the loop reads ", pathopt->name, " again before every "
+                               "iteration, and its body may rebind it (§6.5)"));
         if (readback) {
             auto slotread = SlotReadable(elemtype);
             auto rb = ReadBackRoot(elemtype, seqprov, seqprov.byteview,
