@@ -662,9 +662,9 @@ inline int BuildWorker(const string &exe, const string &request) {
             }
             if (negative) { status = "compiled"; return 0; }
             auto level = (int)opt.Get("opt")->num;
-            ast.measure_coverage = flag("coverage");
+            if (flag("coverage")) ast.coverage_file = 0;  // ParseProgram registers the root first.
             Optimizer optimizer(ast, level);
-            if (ast.measure_coverage) {
+            if (ast.coverage_file) {
                 auto count = ast.coverage_lines.size() + ast.coverage_functions.size();
                 if (count > 65536) throw CompileError { "coverage manifest exceeds 65536 items" };
                 string manifest = "[";
@@ -1532,7 +1532,14 @@ inline int Command(const string &exe, const vector<string> &args) {
     auto o = ParseOptions(args);
     auto cwd = filesystem::canonical(filesystem::current_path());
     auto roots = Discover(o.paths, cwd, o.update);
-    struct Plan { size_t root, entry; string id; int repeat; string corpus; int mutation = 0; bool warmup = false; };
+    struct Plan {
+        size_t root, entry;
+        string id;
+        int repeat;
+        string corpus;
+        int mutation = 0;
+        bool benchmark = false;
+    };
     vector<Plan> plan;
     vector<size_t> selected;
     vector<string> corpus;
@@ -1566,7 +1573,7 @@ inline int Command(const string &exe, const vector<string> &args) {
                 else puts(id.c_str());
             }
             if (!o.list && bench) {
-                for (int k = 1 - o.warmup; k <= o.samples; k++) plan.push_back({ i, j, id, k, {}, 0, k <= 0 });
+                for (int k = 1 - o.warmup; k <= o.samples; k++) plan.push_back({ i, j, id, k, {}, 0, true });
             } else if (!o.list && fuzz) {
                 int k = 0;
                 for (auto &input : corpus) plan.push_back({ i, j, id, ++k, input });
@@ -1620,9 +1627,11 @@ inline int Command(const string &exe, const vector<string> &args) {
         for (size_t i = 0; i < outputs.size(); i++) validate(i);
     };
     validate_all();
-    if (o.shuffle && !o.bench) {
+    if (o.shuffle) {
         auto state = o.seed;
-        for (size_t i = plan.size(); i > 1; i--) swap(plan[i - 1], plan[Random(state) % i]);
+        vector<size_t> slots;
+        for (size_t i = 0; i < plan.size(); i++) if (!plan[i].benchmark) slots.push_back(i);
+        for (size_t i = slots.size(); i > 1; i--) swap(plan[slots[i - 1]], plan[slots[Random(state) % i]]);
     }
     Scratch scratch;
     InstallWorkerInterruptHandler();
@@ -1723,7 +1732,7 @@ inline int Command(const string &exe, const vector<string> &args) {
         r.native_link_us = builds[p.root].native_link_us;
         r.cache_hit = builds[p.root].cache_hit;
         guard(r, [&] { Attempt(exe, roots[p.root], p.entry, o, build_cwd, r, budget, i, p.corpus, p.mutation); });
-        if (p.warmup && r.Pass()) r.status = "warmup";
+        if (p.benchmark && p.repeat <= 0 && r.Pass()) r.status = "warmup";
     };
     auto show_attempt = [&](size_t i) {
         if (i < shown) return;

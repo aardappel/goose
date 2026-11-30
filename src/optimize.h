@@ -610,10 +610,9 @@ struct Optimizer {
         }
         // Reachability and use counts from the roots.
         ReachRoots();
-        if (ast.measure_coverage) {
+        if (ast.coverage_file) {
             auto source = [&](Line l) {
-                return l.fileidx >= 0 && l.fileidx < (int)ast.sources.size() && l.line > 0 &&
-                       !ast.StdlibFile(l.fileidx) && !ast.sources[l.fileidx].first.ends_with(":dispatch");
+                return l.fileidx == *ast.coverage_file && l.line > 0;
             };
             auto line = [&](Node *node) {
                 auto l = node->Origin()->line;
@@ -886,7 +885,7 @@ inline Node *Optimizer::TryInline(Call *c) {
     OptBlock(body);
     // Keep the inline boundary in an instrumented tree so even a trivial
     // callee can record its original function entry and source lines.
-    if (ast.measure_coverage && ast.coverage_functions.count(K->sf)) return ib;
+    if (ast.coverage_functions.count(K->sf)) return ib;
     // Trivial results unwrap to plain expressions — but only when the value's
     // type survives as-is or the call site's implicit numeric conversion can
     // be restored in a node of its own. The InlineBlock's exprtype records

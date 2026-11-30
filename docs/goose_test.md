@@ -231,7 +231,7 @@ capped at 256 KiB per stream and 16 MiB for the run. JSON results include
 
 | Task | Options and behavior |
 | --- | --- |
-| Repeat or shuffle | `--repeat N` reruns selected cases. `--shuffle --seed N` shuffles the case plan reproducibly. |
+| Repeat or shuffle | `--repeat N` reruns selected cases. `--shuffle --seed N` shuffles the case plan reproducibly. With `--bench`, benchmark attempts keep their plan positions and run warmups before samples. |
 | Run a property | Name the function `prop_…` and read the attempt's seed with `testing::seed(ctx)`. The seed increments for each repeat. Use `--filter ID --replay SEED` to rerun a specific seed. |
 | Replay a local corpus | Name the function `fuzz_…` and read stdin. `--corpus DIR` supplies one input per regular file and `--mutations N` adds deterministic byte mutations. Use `testdata/fuzz/<function>/` for corpus files and pass the directory to `--corpus`. `--reduce NEW_FILE` can save a smaller input for a reproducible assertion failure, abort, crash, or output mismatch. |
 | Benchmark a case | Name the function `bench_…` and use `--backend native --bench`. `--warmup` and `--samples` default to two and five. `body_ns` measures the dispatch time inside the executable. Pass a `u64` to `testing::black_box` to keep its computation observable. |
@@ -242,8 +242,10 @@ To collect coverage for the first example, run the following command.
 goose test math_test.goose --coverage build/coverage.out --coverage-min 80
 ```
 
-Coverage counts line and function entries in reachable typed code from the
-selected files before Goose optimization. The threshold uses the combined count.
+Coverage counts line and function entries in reachable typed code from each
+selected test root before Goose optimization. Imported code contributes entries
+when its file is run as a selected test root. Unexecuted entries in a selected
+root count toward the threshold, which combines lines and functions.
 An incomplete measurement fails the gate. The default format is LCOV.
 Use `--coverage-format json` for JSON. Run the same command again to
 replace the report at its chosen path. Goose stages JSON and coverage

@@ -3137,9 +3137,14 @@ struct TypeCheck {
             if (IsIndexT(t)) ValidateIndexType(t);
         }
         auto mainsf = ast.MainFunction();
-        if (!mainsf && !ast.test_entries && !library && !(nomain && !ast.DeclaresMain()))
-            throw CompileError { "program needs exactly one global fn main()", {},
-                                 DiagStage::typecheck, DiagOrigin::source };
+        if (!mainsf && !ast.test_entries && !library) {
+            auto declaration = ast.FirstMainDeclaration();
+            if (!nomain || declaration) {
+                const char *message = "program needs exactly one global fn main()";
+                if (declaration && !declaration->ns.empty()) ErrorIn(LocOf(declaration->line), message, {});
+                throw CompileError { message, {}, DiagStage::typecheck, DiagOrigin::source };
+            }
+        }
         if (mainsf && !mainsf->brokensig) {
             CheckRoot([&] {
                 if (!mainsf->params.empty() || mainsf->has_rets || !mainsf->generics.empty() ||

@@ -3000,15 +3000,21 @@ struct Ast {
     set<SFunction *> test_benchmarks;
     map<pair<int, int>, int> coverage_lines;
     map<const SFunction *, int> coverage_functions;
-    bool measure_coverage = false;
+    optional<int> coverage_file;
 
-    // Whether the root file declares a main() in any namespace. Only the
-    // root's are registered, and a main anywhere but the global namespace is
-    // never the entry point, so a file declaring one is meant to be a program.
-    bool DeclaresMain() {
-        for (auto &[name, n] : namespaces)
-            if (n.functionmap.count("main")) return true;
-        return false;
+    // Only the root's main declarations are registered. A main outside the
+    // global namespace indicates a program but cannot be its entry point.
+    SFunction *FirstMainDeclaration() {
+        SFunction *first = nullptr;
+        for (auto &[name, n] : namespaces) {
+            auto mains = n.functionmap.find("main");
+            if (mains == n.functionmap.end()) continue;
+            for (auto *f : mains->second) {
+                if (!first || tie(f->line.line, f->line.col) < tie(first->line.line, first->line.col))
+                    first = f;
+            }
+        }
+        return first;
     }
 
     void Dump(string &s) const;  // In dump.h.

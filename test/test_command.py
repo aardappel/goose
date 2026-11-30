@@ -281,6 +281,17 @@ def compile_failures(s):
         assert s.test(name)[0]['status'] == 'passed'
         s.expect(name, errors=[exp | {'stage': 'resolve' if stage != 'resolve' else 'parse'}])
         assert s.test(name, code=1)[0]['status'] == 'diagnostic_mismatch'
+    name = 'entry_compile_fail_test.goose'
+    s.file(name, 'namespace example;\nfn main() {}\nfn main(value: i64) {}\n')
+    missing_main = 'program needs exactly one global fn main()'
+    exp = dict(stage='typecheck', file=name, line=2, col=1, message=missing_main)
+    s.expect(name, errors=[exp])
+    assert s.test(name)[0]['status'] == 'passed'
+    for change in ({'line': 3}, {'stage': 'resolve'}):
+        s.expect(name, errors=[exp | change])
+        [row] = s.test(name, code=1)
+        assert row['status'] == 'diagnostic_mismatch', row
+        assert f'{name}:2: error: {missing_main}' in row['stderr'], row
     name = 'dependency_compile_fail_test.goose'
     s.file(name, 'import missing from "goose-test/no-such-package@v99";\n')
     exp = dict(stage='resolve', file=name, line=1, message='is not fetched')
@@ -653,10 +664,87 @@ def coverage(s):
                 (1, 'helper', True), (2, '', True), (4, 'test_a', True),
                 (5, '', True), (7, 'test_b', False), (8, '', False)}, r
     s.test(name, '--filter', 'test_a', '--coverage', 'cover.info', '--coverage-min', '100', code=1)
+    root = 'coverage_import_test.goose'
+    helper = 'coverage_helper_test.goose'
+    s.file(root, 'import .coverage_helper_test;\nfn test_root() { assert(value(true) == 1); }\n')
+    s.file(helper, """fn value(flag: bool) -> i64 {
+    if flag {
+        return 1;
+    }
+    return 2;
+}
+fn test_helper() { assert(value(false) == 2); }
+""")
+    for backend in ('jit', 'native'):
+        for level in ('-O0', '-O2'):
+            args = (root, '--backend', backend, level, '--coverage-min', 100)
+            s.test(*args, '--coverage', 'root.json', '--coverage-format', 'json')
+            report = json.loads((s.dir / 'root.json').read_text())
+            assert report['complete'] and report['items'], report
+            assert all(Path(item['file']).name == root and item['hit'] for item in report['items']), report
+            s.test(*args, '--coverage', 'root.info')
+            paths = [Path(line[3:]).name for line in (s.dir / 'root.info').read_text().splitlines()
+                     if line.startswith('SF:')]
+            assert paths == [root], paths
+    s.test(root, helper, '--coverage', 'roots.json', '--coverage-format', 'json')
+    report = json.loads((s.dir / 'roots.json').read_text())
+    by_location = {(Path(i['file']).name, i['line'], i['function']): i['hit'] for i in report['items']}
+    assert report['complete'] and by_location[(root, 2, 'test_root')], report
+    assert not by_location[(helper, 3, '')] and by_location[(helper, 5, '')], report
     name = 'partial_test.goose'
     s.file(name, 'fn test_first() { abort("stop"); }\nfn test_second() {}\n')
     records = s.test(name, '--fail-fast', '--coverage', 'partial.json', '--coverage-format', 'json', code=1)
     assert records[-1]['status'] == 'coverage_failure' and not json.loads((s.dir / 'partial.json').read_text())['complete']
+
+
+def benchmark_shuffle(s):
+    name = 'shuffle_bench_test.goose'
+    s.file(name, """import os;
+fn record(tag: const u8[:]) { assert(append_file("shuffle-order.txt", tag)); }
+fn record_timing_attempt(tag: const u8[:]) {
+    record(tag);
+    var order: u8[>..] = [];
+    assert(read_file("shuffle-order.txt", order));
+    var count = 0;
+    for ch in order { if ch == tag[0] { count++; } }
+    print(count);
+}
+fn test_a() { record("a"); }
+fn bench_one() { record_timing_attempt("A"); }
+fn test_b() { record("b"); }
+fn test_c() { record("c"); }
+fn bench_two() { record_timing_attempt("B"); }
+fn test_d() { record("d"); }
+""")
+    flags = (name, '--backend', 'native', '--bench', '--warmup', 2, '--samples', 2)
+    trace = s.dir / 'shuffle-order.txt'
+    tags = {'bench_one': 'A', 'bench_two': 'B', 'test_a': 'a', 'test_b': 'b',
+            'test_c': 'c', 'test_d': 'd'}
+
+    def run(*opts):
+        trace.unlink(missing_ok=True)
+        rows = s.test(*flags, *opts)
+        attempts = [(r['id'], r['attempt'], r['stdout'].strip()) for r in rows]
+        assert len(attempts) == 8 and all(r['status'] == 'passed' for r in rows), rows
+        actual = trace.read_text()
+        expected = ''.join(tags[case.split('::')[-1]] for case, _, _ in attempts)
+        assert actual == expected.replace('AA', 'AAAA').replace('BB', 'BBBB'), actual
+        assert [(attempt, stdout) for case, attempt, stdout in attempts if '::bench_' in case] == [
+            (1, '3'), (2, '4'), (1, '3'), (2, '4')], attempts
+        return attempts, actual
+
+    baseline, baseline_trace = run()
+    shuffled, shuffled_trace = run('--shuffle', '--seed', 1, '--json', 'shuffle-report.json')
+    assert (shuffled, shuffled_trace) == run('--shuffle', '--seed', 1)
+    assert shuffled != baseline and shuffled_trace != baseline_trace, shuffled
+    assert [i for i, char in enumerate(shuffled_trace) if char.isupper()] == [
+        i for i, char in enumerate(baseline_trace) if char.isupper()], shuffled_trace
+    assert [(r['id'], r['attempt'], r['stdout'].strip()) for r in
+            json.loads((s.dir / 'shuffle-report.json').read_text())['results']] == shuffled
+    trace.unlink()
+    xml = ET.fromstring(s.run('test', *flags, '--shuffle', '--seed', 1, '--format', 'junit'))
+    assert [node.attrib['name'] for node in xml.findall('testcase')] == [row[0] for row in shuffled]
+    assert trace.read_text() == shuffled_trace
 
 
 def artifact_cache(s):
@@ -898,7 +986,7 @@ def main():
             else:
                 for check in (smoke, text_report, json_report, live_text_report, compile_failures, lifecycle, whole_program,
                               terminal, custom_harness, outputs_and_timeout, context, build_supervision, coverage,
-                              advanced, artifact_cache, reviewed_runner):
+                              advanced, benchmark_shuffle, artifact_cache, reviewed_runner):
                     check(s)
             print(f'{args.profile}: {s.count} public command checks passed')
     finally:

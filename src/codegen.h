@@ -98,7 +98,7 @@ struct CodeGen {
     Ast &ast;
 
     void CoverLine(const Node *n) {
-        if (!ast.measure_coverage || Is<FnDecl>(n)) return;
+        if (!ast.coverage_file || Is<FnDecl>(n)) return;
         auto l = n->Origin()->line;
         if (auto i = ast.coverage_lines.find({ l.fileidx, l.line }); i != ast.coverage_lines.end())
             L("gs_test_hit(", i->second, ");");
