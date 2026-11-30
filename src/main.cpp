@@ -722,8 +722,8 @@ constexpr const char *DEBUGOPTION =
 R"(  --debug               Overflow, range and tag checks that name the source
                         line they fail on.
   -g, --debug-info      --debug, and the C built for a debugger: #line
-                        directives, a debug map, and -O0 unless an -O is
-                        given.
+                        directives, a debug map, -O0 unless an -O is given,
+                        and under goose run the Goose frames of a failure.
 )";
 
 // The help on a command or topic, `goose help` or `goose --help`'s for ""
@@ -1964,7 +1964,7 @@ int Main(int argc, char **argv) {
             // thread has only `ulimit -s`.
             TCCState *jit = nullptr;
             RunOnCompilerStack([&]() -> int {
-                jit = CompileJit(program, JitLibPath(DirOf(exe)), symbols);
+                jit = CompileJit(program, JitLibPath(DirOf(exe)), symbols, debuginfo);
                 return 0;
             });
             // The program shares this process, so its exit code becomes ours

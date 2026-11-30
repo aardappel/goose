@@ -12,6 +12,7 @@ static jmp_buf gs_jit_jump;
 static int gs_jit_status;
 static const char *gs_jit_resource_dir;
 static void gs_jit_exit(int code);
+static void gs_jit_trace(void);
 
 #define GS_SEPARATE_RUNTIME 1
 #define GS_RUNTIME_OBJECT 1
@@ -27,6 +28,36 @@ static void gs_jit_exit(int code);
 static void gs_jit_exit(int code) {
     gs_jit_status = code;
     longjmp(gs_jit_jump, 1);
+}
+
+/* goose run -g: TinyCC's frame walker (tccrun.c's _tcc_backtrace),
+   which hands each frame from a given one outwards to the callback the
+   compiler installed (src/jit.h); NULL otherwise. The frame is lib/bt-log.c's
+   rt_frame. The frames of this file have no line information and are
+   passed over, so the walk only needs them to keep frame pointers, which
+   CMakeLists.txt asks for where the C compiler would leave them out. */
+typedef struct { void *ip, *fp, *sp; } gs_jit_frame;
+static int (*gs_jit_walk)(gs_jit_frame *, const char *, va_list);
+
+/* The walk starts in this frame. An empty message: gs_fail printed it.
+   Not on Windows, where TinyCC is built without backtraces
+   (cmake/libtcc.cmake), so the walker is never there to call, and MSVC has
+   no __builtin_frame_address. */
+#ifndef _WIN32
+static void gs_jit_walk_here(const char *fmt, ...) {
+    gs_jit_frame f = { (void *)gs_jit_walk_here, __builtin_frame_address(0), NULL };
+    va_list ap;
+    va_start(ap, fmt);
+    gs_jit_walk(&f, fmt, ap);
+    va_end(ap);
+}
+#endif
+
+/* After an abort's message (gs_fail), the Goose frames that led to it. */
+static void gs_jit_trace(void) {
+#ifndef _WIN32
+    if (gs_jit_walk) gs_jit_walk_here("");
+#endif
 }
 
 #define GS_JIT_SYMBOL(f) { #f, (const void *)f },
@@ -116,8 +147,9 @@ static const GooseJitSymbol gs_jit_symbols[] = {
 const GooseJitSymbol *goose_jit_symbols(void) { return gs_jit_symbols; }
 
 int goose_jit_run(int (*entry)(int, char **), void (*cleanup)(void),
-                  int argc, char **argv, const char *resource_dir) {
+                  int argc, char **argv, const char *resource_dir, void *walk) {
     gs_jit_resource_dir = resource_dir;
+    gs_jit_walk = (int (*)(gs_jit_frame *, const char *, va_list))walk;
     gs_thread_cap = INT64_MAX;
     gs_jit_status = 0;
     if (!setjmp(gs_jit_jump)) gs_jit_status = entry(argc, argv);
@@ -128,5 +160,6 @@ int goose_jit_run(int (*entry)(int, char **), void (*cleanup)(void),
     gs_rt_release();
     cleanup();
     gs_jit_resource_dir = NULL;
+    gs_jit_walk = NULL;
     return gs_jit_status;
 }

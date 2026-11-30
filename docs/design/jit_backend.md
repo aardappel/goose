@@ -156,11 +156,34 @@ coverage.
 
 ### Backtraces and bounds checking
 
-`config.h` turns off TinyCC's own backtraces and bounds checking, because the
-support objects behind them need the full Windows SDK headers, which TinyCC
-does not ship. A crash inside generated code therefore takes the compiler
-process down with no symbolic stack. Both could be enabled on the ELF and
-Mach-O targets only, where those objects build without `windows.h`.
+`config.h` turns off TinyCC's bounds checking, because the support objects
+behind it need the full Windows SDK headers, which TinyCC does not ship. A
+crash inside generated code therefore takes the compiler process down with
+no symbolic stack, except under `goose run -g` on the ELF and Mach-O
+targets. There `config.h` turns TinyCC's backtraces on, and `src/jit.h` asks
+for a line table (`-bt64 -g1dwarf`), which the C's `#line` directives make a
+table of Goose lines. A crash reaches TinyCC's signal handler (behind the
+runtime's own, which passes on the faults that are not its data stacks'),
+which walks the frame pointers and hands each frame to `JitFrame`; an abort
+walks the same way from the runtime (`gs_jit_trace`). Both print the
+frames with a `.goose` line, innermost first:
+
+```
+goose runtime error: index 3 out of bounds (length 3) (deep.goose:5)
+  at leaf (deep.goose:5)
+  at middle (deep.goose:9)
+  at outer (deep.goose:16)
+  at main (deep.goose:23)
+```
+
+A crash exits 255 (TinyCC's `rt_exit`) where it would have died by the
+signal, and TinyCC's handlers stay installed in the compiler after the run.
+A native stack overflow is still the runtime's: its message, status 1 and
+no frames. The walk stops after 64 frames (`-bt64`), so a deep recursion
+shows its innermost 64. A fault inside a leaf C function of the host's,
+such as `memcpy`, loses the innermost Goose frame: its return address is in
+a register, not in a frame record. Windows is left out because TinyCC's PE
+linker adds `bt-log.o` to any run that asks for backtraces (`tccpe.c`).
 
 ### macOS
 

@@ -2853,6 +2853,20 @@ def main():
             r.fail("line directives", str(e))
     r.show_task(line_directives)
 
+    def run_backtraces():
+        from run_backtraces import check_run_backtraces
+        try:
+            n = check_run_backtraces(exe, gendir)
+            if n:
+                r.ok(f"run backtraces: goose run -g prints the Goose frames of {n} aborts and "
+                     "crashes, and nothing changes without -g")
+            else:
+                r.ok("run backtraces: skipped (TinyCC has no backtraces on Windows)")
+        except (RuntimeError, OSError, subprocess.TimeoutExpired) as e:
+            r.fail("run backtraces", str(e))
+    if jit:
+        r.show_task(run_backtraces)
+
     def diagnostics_json():
         from diagnostics_json import check_diagnostics_json
         try:
