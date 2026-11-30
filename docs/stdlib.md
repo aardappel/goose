@@ -616,7 +616,7 @@ not runtime closures.
 
 See [`samples/custom_harness.goose`](../samples/custom_harness.goose) for a
 typed harness that runs through `goose run` or `goose build`. Under
-[`goose test`](testing.md#writing-and-running-tests), name optional hooks
+[`goose test`](goose_test.md), name optional hooks
 `setup_test` and `teardown_test` in the case's namespace. Each takes a
 `testing::TestContext&`. The CLI constructs the context for each attempt.
 
