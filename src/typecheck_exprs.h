@@ -34,6 +34,7 @@ inline TypeCheck::LVal TypeCheck::CheckLValue(Node *n) {
         // constructed only by its own initializer (§11.1): before that has
         // run, no path may start at it, whether it reads or writes.
         if (vd->isglobal) RequireAssigned(vd, n);
+        if (deferbodies) NoteDeferMention(vd);
         id->vdef = vd;
         LVal lv;
         lv.type = vd->narrowed ? vd->narrowed : vd->type;
