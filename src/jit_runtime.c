@@ -35,15 +35,46 @@ static void gs_jit_exit(int code) {
    compiler installed (src/jit.h); NULL otherwise. The frame is lib/bt-log.c's
    rt_frame. The frames of this file have no line information and are
    passed over, so the walk only needs them to keep frame pointers, which
-   CMakeLists.txt asks for where the C compiler would leave them out. */
+   CMakeLists.txt asks for where the C compiler would leave them out; on
+   Windows they are unwound before the walk starts (gs_jit_walk_here). */
 typedef struct { void *ip, *fp, *sp; } gs_jit_frame;
 static int (*gs_jit_walk)(gs_jit_frame *, const char *, va_list);
 
 /* The walk starts in this frame. An empty message: gs_fail printed it.
-   Not on Windows, where TinyCC is built without backtraces
-   (cmake/libtcc.cmake), so the walker is never there to call, and MSVC has
-   no __builtin_frame_address. */
-#ifndef _WIN32
+   MSVC keeps no frame pointers on x64, so on Windows the walk starts in
+   the innermost frame outside every loaded image, which is the program's:
+   the frames above it are unwound by their unwind data (RtlVirtualUnwind),
+   and the program's own keep frame pointers, as all TinyCC's code does.
+   With no such frame there is nothing to print. */
+#ifdef _WIN32
+#ifdef _M_ARM64
+#define GS_JIT_PC Pc
+#define GS_JIT_FP Fp
+#define GS_JIT_SP Sp
+#else
+#define GS_JIT_PC Rip
+#define GS_JIT_FP Rbp
+#define GS_JIT_SP Rsp
+#endif
+static void gs_jit_walk_here(const char *fmt, ...) {
+    CONTEXT c;
+    PVOID image;
+    va_list ap;
+    RtlCaptureContext(&c);
+    while (RtlPcToFileHeader((PVOID)c.GS_JIT_PC, &image)) {
+        DWORD64 base, frame;
+        PVOID data;
+        PRUNTIME_FUNCTION fn = RtlLookupFunctionEntry(c.GS_JIT_PC, &base, NULL);
+        if (!fn) return;
+        RtlVirtualUnwind(UNW_FLAG_NHANDLER, base, c.GS_JIT_PC, fn, &c, &data, &frame, NULL);
+    }
+    if (!c.GS_JIT_PC) return;
+    gs_jit_frame f = { (void *)c.GS_JIT_PC, (void *)c.GS_JIT_FP, (void *)c.GS_JIT_SP };
+    va_start(ap, fmt);
+    gs_jit_walk(&f, fmt, ap);
+    va_end(ap);
+}
+#else
 static void gs_jit_walk_here(const char *fmt, ...) {
     gs_jit_frame f = { (void *)gs_jit_walk_here, __builtin_frame_address(0), NULL };
     va_list ap;
@@ -55,9 +86,7 @@ static void gs_jit_walk_here(const char *fmt, ...) {
 
 /* After an abort's message (gs_fail), the Goose frames that led to it. */
 static void gs_jit_trace(void) {
-#ifndef _WIN32
     if (gs_jit_walk) gs_jit_walk_here("");
-#endif
 }
 
 #define GS_JIT_SYMBOL(f) { #f, (const void *)f },

@@ -1420,6 +1420,12 @@ static long __stdcall cpu_exception_handler(EXCEPTION_POINTERS *ex_info)
         rt_error(&f, "breakpoint/single-step exception:");
         return EXCEPTION_CONTINUE_SEARCH;
     default:
+        /* Goose: a vectored handler sees every exception before the
+           handlers it is meant for, so of the others only the system's
+           error statuses (0xC...) are fatal; a C++ throw (0xE06D7363), an
+           RPC status or OutputDebugString's is left to whoever raised it. */
+        if ((code & 0xE0000000) != 0xC0000000)
+            return EXCEPTION_CONTINUE_SEARCH;
         rt_error(&f, "caught exception %08x", code);
         break;
     }

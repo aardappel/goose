@@ -34,9 +34,9 @@ checks and C debug information, and in addition:
 
 The map is written with the C and changes none of it. Without `-g`
 nothing above happens: the C, `--debug`'s included, is what it was.
-`goose run -g` gives the same C to the JIT, which has no debugger; there,
-except on Windows, a failed check, an `abort` or a crash prints the Goose
-functions that led to it, innermost first, each with its line
+`goose run -g` gives the same C to the JIT, which has no debugger; there a
+failed check, an `abort` or a crash prints the Goose functions that led to
+it, innermost first, each with its line
 ([JIT backend](design/jit_backend.md#backtraces-and-bounds-checking)).
 
 ## 2. On the command line

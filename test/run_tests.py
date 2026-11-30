@@ -2857,11 +2857,8 @@ def main():
         from run_backtraces import check_run_backtraces
         try:
             n = check_run_backtraces(exe, gendir)
-            if n:
-                r.ok(f"run backtraces: goose run -g prints the Goose frames of {n} aborts and "
-                     "crashes, and nothing changes without -g")
-            else:
-                r.ok("run backtraces: skipped (TinyCC has no backtraces on Windows)")
+            r.ok(f"run backtraces: goose run -g prints the Goose frames of {n} aborts and "
+                 "crashes, and nothing changes without -g")
         except (RuntimeError, OSError, subprocess.TimeoutExpired) as e:
             r.fail("run backtraces", str(e))
     if jit:

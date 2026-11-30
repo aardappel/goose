@@ -51,5 +51,14 @@ Local changes:
   not to the file a `DW_LNS_set_file` names for the row after it, which a
   return address at a function's end used to be charged to.
 
+- `tccpe.c`, `tccrun.c`: the same backtraces on Windows. `pe_add_runtime`
+  does not link `bt-log.o` into an in-memory `-nostdlib` run either, but
+  refers to `_tcc_backtrace` as it would, which makes that a symbol of the
+  program for `tcc_get_symbol`; a host symbol (`tcc_add_symbol`) is
+  otherwise only an import on PE. The vectored exception handler, which
+  sees every exception before the handlers it is meant for, takes only the
+  system's error statuses (`0xC...`) as fatal: a C++ throw or
+  `OutputDebugString`'s goes on to its handler.
+
 To update, copy the same files from a newer TinyCC commit and record that
 commit here. Preserve the local changes until they are included upstream.

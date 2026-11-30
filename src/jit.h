@@ -110,8 +110,7 @@ inline int JitFrame(void *, void *, const char *file, int line, const char *func
 // name (native.h, builtin.h): from the tables compiled in with builtin
 // packages, or loaded from the libraries built for the others. `debug` adds
 // line tables for the C's #line directives and the backtrace JitFrame prints
-// on a crash or an abort; TinyCC has backtraces outside Windows only
-// (cmake/libtcc.cmake).
+// on a crash or an abort.
 inline TCCState *CompileJit(const string &csrc, const string &libpath,
                             const vector<pair<string, const void *>> &symbols, bool debug) {
     string diags;
@@ -122,17 +121,13 @@ inline TCCState *CompileJit(const string &csrc, const string &libpath,
     // this, so it has to be set before the output type that reads them.
     tcc_set_lib_path(s, libpath.c_str());
     tcc_set_options(s, "-nostdinc -nostdlib -Wl,-nostdlib");
-    #ifndef _WIN32
-        // -bt: the line table kept in memory and TinyCC's crash handler, which
-        // walks up to 64 frames; -g1dwarf: line information only, as DWARF,
-        // whose lines are not limited to 16 bits as stabs' are.
-        if (debug) {
-            tcc_set_options(s, "-bt64 -g1dwarf");
-            tcc_set_backtrace_func(s, nullptr, JitFrame);
-        }
-    #else
-        (void)debug;
-    #endif
+    // -bt: the line table kept in memory and TinyCC's crash handler, which
+    // walks up to 64 frames; -g1dwarf: line information only, as DWARF, whose
+    // lines are not limited to 16 bits as stabs' are.
+    if (debug) {
+        tcc_set_options(s, "-bt64 -g1dwarf");
+        tcc_set_backtrace_func(s, nullptr, JitFrame);
+    }
     tcc_add_sysinclude_path(s, cat(libpath, "/goose/include").c_str());
     tcc_add_sysinclude_path(s, cat(libpath, "/include").c_str());
     auto fail = [&](const char *what) {

@@ -359,19 +359,14 @@ JIT gets is a Goose stack trace when a program fails. TinyCC has a
 backtracer of its own (`tccrun.c`, and `tcc_set_backtrace_func` in
 `libtcc.h`) that maps the faulting address and its callers to file and
 line through the in-memory line information, which with `#line` names
-`.goose` lines. `goose run -g` uses it on the ELF and Mach-O targets, for
-crashes and for the runtime's aborts
-([jit_backend.md](jit_backend.md#backtraces-and-bounds-checking)).
-`cmake/libtcc.cmake` keeps it off on Windows, with bounds checking, whose
-support objects need the full Windows SDK headers. Reading TinyCC's
-sources, that applies to `bt-exe.c` (an executable's backtracer, which
-includes `tccrun.c` and so `windows.h`) and `bcheck.c`. An in-memory
-program adds only `bt-log.c`, which includes `stdarg.h`, `stdio.h` and
-`string.h`, and the backtracer itself is in `tccrun.c`, which the host
-compiler builds with the SDK at hand. Backtraces may therefore be possible
-on Windows too. That is unverified, and the runtime's own fault handling
-(it commits stack pages on a fault on Windows) has to keep running in
-front of TinyCC's.
+`.goose` lines. `goose run -g` uses it for crashes and for the runtime's
+aborts ([jit_backend.md](jit_backend.md#backtraces-and-bounds-checking)).
+`cmake/libtcc.cmake` keeps bounds checking off, because its support
+objects need the full Windows SDK headers. Backtraces link none of
+TinyCC's support objects into an in-memory program: the backtracer is in
+`tccrun.c`, which the host compiler builds with the SDK at hand. On Windows
+the runtime's own fault handling (it commits stack pages on a fault) runs
+in front of TinyCC's.
 
 ## 5. Option B: `goose dap`, a debugger in the compiler
 

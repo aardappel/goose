@@ -3,13 +3,11 @@ it after its usual message, innermost first, as `  at name (file.goose:LINE)`,
 with C names shown as Goose names (a namespace's `ns::f`, an overload's
 plain name); a crash in code TinyCC compiled prints a message and the same
 frames, and exits 255. Without -g every program behaves as before: the same
-first line and exit status, and no frames. TinyCC has no backtraces on
-Windows, where the check is skipped; run_tests.py runs it only where it
-runs the JIT.
+first line and exit status, and no frames. run_tests.py runs it only
+where it runs the JIT.
 
 The programs are written here rather than kept under test/, whose fixtures
 are run by themselves."""
-import os
 import subprocess
 import tempfile
 from pathlib import Path
@@ -138,9 +136,10 @@ void crash_store(gs_i64 v) { *(volatile long long *)0 = v; }
 """,
 }
 
-# (program, status without -g (None: killed by a signal), status with -g,
-# what -g prints on stderr, goose options). The overflow check exists only
-# under -g: the plain run of rec wraps and succeeds. The innermost frame of
+# (program, status without -g (None: killed by a signal, or on Windows ended
+# with the fault's status, which is past 127), status with -g, what -g
+# prints on stderr, goose options). The overflow check exists only under
+# -g: the plain run of rec wraps and succeeds. The innermost frame of
 # the crash is the user's C, which has a line but no .goose file. A native
 # stack overflow stays the runtime's, which handles that fault itself.
 CASES = [
@@ -177,10 +176,8 @@ goose runtime error: invalid memory access
 
 
 def check_run_backtraces(exe, base):
-    """Runs each case with and without -g; returns how many ran, or 0 where
-    there are no backtraces (Windows). Raises RuntimeError on a mismatch."""
-    if os.name == "nt":
-        return 0
+    """Runs each case with and without -g; returns how many ran. Raises
+    RuntimeError on a mismatch."""
     exe = Path(exe).resolve()
     base = Path(base).resolve()
     base.mkdir(parents=True, exist_ok=True)

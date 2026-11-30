@@ -159,14 +159,17 @@ coverage.
 `config.h` turns off TinyCC's bounds checking, because the support objects
 behind it need the full Windows SDK headers, which TinyCC does not ship. A
 crash inside generated code therefore takes the compiler process down with
-no symbolic stack, except under `goose run -g` on the ELF and Mach-O
-targets. There `config.h` turns TinyCC's backtraces on, and `src/jit.h` asks
-for a line table (`-bt64 -g1dwarf`), which the C's `#line` directives make a
-table of Goose lines. A crash reaches TinyCC's signal handler (behind the
-runtime's own, which passes on the faults that are not its data stacks'),
-which walks the frame pointers and hands each frame to `JitFrame`; an abort
-walks the same way from the runtime (`gs_jit_trace`). Both print the
-frames with a `.goose` line, innermost first:
+no symbolic stack, except under `goose run -g`. There `config.h` turns
+TinyCC's backtraces on, and `src/jit.h` asks for a line table (`-bt64
+-g1dwarf`), which the C's `#line` directives make a table of Goose lines. A
+crash reaches TinyCC's signal handler, or on Windows its vectored exception
+handler (behind the runtime's own, which passes on the faults that are not
+its data stacks'), which walks the frame pointers and hands each frame to
+`JitFrame`; an abort walks the same way from the runtime (`gs_jit_trace`).
+On Windows, where MSVC keeps no frame pointers, the abort's walk starts in
+the program's innermost frame instead, to which the runtime's frames are
+unwound by their unwind data (`RtlVirtualUnwind`). Both print the frames
+with a `.goose` line, innermost first:
 
 ```
 goose runtime error: index 3 out of bounds (length 3) (deep.goose:5)
@@ -177,13 +180,16 @@ goose runtime error: index 3 out of bounds (length 3) (deep.goose:5)
 ```
 
 A crash exits 255 (TinyCC's `rt_exit`) where it would have died by the
-signal, and TinyCC's handlers stay installed in the compiler after the run.
-A native stack overflow is still the runtime's: its message, status 1 and
-no frames. The walk stops after 64 frames (`-bt64`), so a deep recursion
-shows its innermost 64. A fault inside a leaf C function of the host's,
-such as `memcpy`, loses the innermost Goose frame: its return address is in
-a register, not in a frame record. Windows is left out because TinyCC's PE
-linker adds `bt-log.o` to any run that asks for backtraces (`tccpe.c`).
+signal, or on Windows with the exception's status, and TinyCC's handlers
+stay installed in the compiler after the run. On Windows only the system's
+error statuses are taken for a crash: an exception raised to be handled,
+such as a C++ throw in a package's library, goes on to its handler. A
+native stack overflow is still the runtime's: its message, status 1 and no
+frames. The walk stops after 64 frames (`-bt64`), so a deep recursion shows
+its innermost 64. A fault inside a leaf C function of the host's, such as
+`memcpy`, loses the innermost Goose frame: its return address is in a
+register, not in a frame record. On Windows, where the host's C keeps no
+frame pointers, a fault in any of it can lose the frames after it.
 
 ### macOS
 
