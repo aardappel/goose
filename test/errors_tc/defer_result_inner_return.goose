@@ -1,4 +1,3 @@
-// xfail: accepts-invalid
 // error: which build returns by name
 // The inner block's defer runs at return out and writes through first (§§6.6, 7.3).
 fn build(early: bool) -> i64[] {

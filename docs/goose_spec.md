@@ -2599,10 +2599,10 @@ Restrictions, all checked statically:
   would disturb the first's state.
 * The body does not name a local the function returns by name: that local
   is built at its result destination (§7.3), and is complete when the body
-  runs. Where the body may run as the function returns, including through a
-  `return … from` (§7.9), it does not reach that local through a reference,
-  slice or value holding one either, directly or in a function it calls.
-  What counts is what those may point at when the body runs.
+  runs. Nor does it reach that local through a reference, slice or value
+  holding one, directly or in a function it calls. What counts is anything
+  those may point at anywhere in the function, so that, like a name, such a
+  use is an error in any defer of the function, whichever exit runs it.
 * The body is checked where it is written: it names what is declared
   before it, and a `var` optional narrowed before it is not narrowed in it,
   since an assignment before an exit may have undone that. What the body

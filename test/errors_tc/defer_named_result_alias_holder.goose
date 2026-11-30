@@ -1,4 +1,3 @@
-// xfail: accepts-invalid
 // error: which build returns by name
 // At the exit, replace points h.p at out[0], and its own defer writes through it (§§6.6, 7.3).
 struct Holder { p: i64& }

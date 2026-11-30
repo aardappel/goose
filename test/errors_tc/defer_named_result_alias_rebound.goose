@@ -1,4 +1,3 @@
-// xfail: accepts-invalid
 // error: which build returns by name
 // alias names out by the time the defer runs, so increment writes the finished result (§§6.6, 7.3).
 fn increment(xs: i64[]&) { xs[0]++; }

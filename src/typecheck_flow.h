@@ -2400,10 +2400,13 @@ inline void TypeCheck::NoteDeferMention(VarDef *v) {
 // A local the function returns by name is built at its result destination
 // (§7.3, NamedResultOf): after `return x` its bytes are the caller's value
 // and its count is recorded, so a body that then grows it would hand the
-// caller a value its count does not describe. The body may not name such a
-// local at all, reads included, which keeps the rule one the reader can
-// apply without the placement analysis. What the body names itself, the
-// function values written in it included, was recorded as it was checked
+// caller a value its count does not describe, and a read after another
+// return moved its value over the local sees the local's old count. The
+// body may not name such a local at all, reads included, which keeps the
+// rule one the reader can apply without the placement analysis, nor any
+// reference, slice or holder that may lead to it anywhere in the function.
+// What the body names itself, the function values written in it included,
+// was recorded as it was checked
 // (NoteDeferMention); what a nested function it calls names, or a named
 // function it passes as a value, is in that callee's record of the
 // variables outside its activation (FnSpec::envreads), which is complete
@@ -2480,14 +2483,39 @@ inline void TypeCheck::CheckDefers() {
                                    "builds at its destination (§7.3): a defer runs after the value "
                                    "is complete (§6.6)");
                     };
+                    // Such a local that v may lead to: where a reference or
+                    // slice variable's binding, or a holder's contents, may
+                    // point, and on through the holders those lie in. A
+                    // binding only grows as the body is checked, so this is
+                    // every place v may point when the defer runs.
+                    auto reached = [&](const VarDef *v) -> const VarDef * {
+                        vector<const VarDef *> work { v };
+                        set<const VarDef *> seen { v };
+                        while (!work.empty()) {
+                            auto x = work.back();
+                            work.pop_back();
+                            auto &r = x->type && IsRefOrSlice(x->type) ? (const Roots &)x->ref
+                                                                       : x->contents;
+                            for (auto &a : r.alts) {
+                                if (!a.root) continue;
+                                auto owner = a.root->componentowner ? a.root->componentowner
+                                                                    : a.root;
+                                if (isnamed(owner)) return owner;
+                                if (seen.insert(a.root).second) work.push_back(a.root);
+                            }
+                        }
+                        return nullptr;
+                    };
+                    auto check = [&](const VarDef *v, const string &how) {
+                        if (isnamed(v)) Error(d, cat(how, why(v)));
+                        if (auto n = reached(v))
+                            Error(d, cat(how, v->name, ", which may lead to ", why(n)));
+                    };
                     if (auto it = defermentions.find(d); it != defermentions.end())
-                        for (auto v : it->second)
-                            if (isnamed(v)) Error(d, cat("defer body names ", why(v)));
+                        for (auto v : it->second) check(v, "defer body names ");
                     for (auto k : ks)
                         for (auto &r : k->envreads)
-                            if (isnamed(r.var))
-                                Error(d, cat("defer body calls ", k->sf->qname, ", which names ",
-                                             why(r.var)));
+                            check(r.var, cat("defer body calls ", k->sf->qname, ", which names "));
                 });
             }
             RunChildren(n, walk);

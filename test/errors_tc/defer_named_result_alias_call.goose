@@ -1,4 +1,3 @@
-// xfail: accepts-invalid
 // error: which build returns by name
 // The deferred forward(alias) pushes onto out after build returned it (§§6.6, 7.3).
 fn grow(xs: i64[>..]&) { xs.push(42); }

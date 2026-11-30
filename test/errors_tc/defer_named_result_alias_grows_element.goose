@@ -1,4 +1,3 @@
-// xfail: accepts-invalid
 // error: which build returns by name
 // The defer pushes through alias after build returned out, so the extra element is read as the next row's header (§§6.6, 7.3).
 fn build() -> i64[] {
