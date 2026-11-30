@@ -803,6 +803,7 @@ void __ubsan_on_report(void) { gs_mark_sanitizer(); }
     for (auto &[key, blob] : ast.shaders)
         if (key.starts_with("file\n")) build_inputs.push_back(key.substr(5));
         else if (key.find('\n') == string::npos) build_inputs.push_back(key);
+    build_inputs.insert(build_inputs.end(), ast.shader_includes.begin(), ast.shader_includes.end());
     Write(dir + "inputs.json", ListJson(build_inputs));
     auto display = DiagnosticsJson(found, &ast);
     while (display.size() > 2 * TEST_STREAM_LIMIT) {

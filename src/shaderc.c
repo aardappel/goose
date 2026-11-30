@@ -311,12 +311,10 @@ gs_shaderc_result gs_shaderc_compile(const char *source, const char *path, int s
     }
     cspv_free(&r);
     res.input_error = inc.input_error;
-    for (int i = 0; i < inc.count; i++) {
-        free(inc.loaded[i]);
-        free(inc.names[i]);
-    }
+    res.includes = inc.names;
+    res.include_count = inc.count;
+    for (int i = 0; i < inc.count; i++) free(inc.loaded[i]);
     free(inc.loaded);
-    free(inc.names);
     free(inc.dir);
     return res;
 }
@@ -324,6 +322,10 @@ gs_shaderc_result gs_shaderc_compile(const char *source, const char *path, int s
 void gs_shaderc_free(gs_shaderc_result *r) {
     free(r->blob);
     free(r->error);
+    for (int i = 0; i < r->include_count; i++) free(r->includes[i]);
+    free(r->includes);
     r->blob = NULL;
     r->error = NULL;
+    r->includes = NULL;
+    r->include_count = 0;
 }

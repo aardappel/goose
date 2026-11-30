@@ -834,7 +834,76 @@ fn test_access() { print(checked_access(2)); abort("expected abort"); }
 
 
 
+def shader_include_outputs(s):
+    import errno
+
+    project = 'shader_include_outputs'
+    root = f'{project}/file_test.goose'
+    inline = f'{project}/inline_test.goose'
+    shader_path = f'{project}/shader.frag'
+    shader = ('#include "common.glsl"\nlayout(location = 0) out vec4 result;\n'
+              'void main() { result = shader_color(); }\n')
+    common_bytes = b'#include "nested.glsl"\nvec4 shader_color() { return nested_color(); }\n'
+    nested_bytes = b'vec4 nested_color() { return vec4(1.0); }\n'
+    common = s.file(f'{project}/common.glsl', common_bytes)
+    nested = s.file(f'{project}/nested.glsl', nested_bytes)
+    s.file(shader_path, shader)
+    marker = s.dir / 'shader-test-executed'
+    for test_root, expression in ((root, 'embed_shader("shader.frag")'),
+                                  (inline, f'embed_shader("frag", {json.dumps(shader)})')):
+        s.file(test_root, f'''import os;
+fn test_shader() {{
+    assert({expression}.len > 0);
+    assert(write_file("{marker.name}", "yes"));
+}}
+''')
+    saved_json = b'original JSON report\r\n'
+    saved_coverage = b'original coverage report\r\n'
+    report = s.file(f'{project}/results.json', saved_json)
+    coverage = s.file(f'{project}/coverage.info', saved_coverage)
+    alias = s.dir / project / 'nested-alias.info'
+    try:
+        os.link(nested, alias)
+    except OSError as error:
+        if error.errno not in (errno.ENOSYS, errno.ENOTSUP, errno.EPERM):
+            raise
+        alias = nested
+
+    def reject(test_root, expected_input, *outputs):
+        result = subprocess.run([str(s.exe), 'test', test_root, *map(str, outputs)],
+                                cwd=s.dir, env=s.env, capture_output=True, timeout=90)
+        s.count += 1
+        assert result.returncode == 2, (result.returncode, result.stdout, result.stderr)
+        _, separator, path = result.stderr.partition(b'conflicts with input ')
+        assert separator and expected_input.name.encode() in path, result.stderr
+        assert not marker.exists()
+        assert common.read_bytes() == common_bytes
+        assert nested.read_bytes() == alias.read_bytes() == nested_bytes
+        assert nested.samefile(alias)
+        assert report.read_bytes() == saved_json
+        assert coverage.read_bytes() == saved_coverage
+
+    reject(root, common, '--json', common, '--coverage', coverage)
+    reject(root, nested, '--coverage', alias, '--json', report)
+    reject(inline, common, '--json', common, '--coverage', coverage)
+
+    s.file(shader_path, shader + '#include "missing.glsl"\n')
+    [failed] = s.test(root, code=1)
+    assert failed['status'] == 'compile_error' and 'typecheck/input_io' in failed['stderr'], failed
+    reject(root, nested, '--coverage', alias, '--json', report)
+
+    s.file(shader_path, shader)
+    [passed] = s.test(root, '--json', report, '--coverage', coverage)
+    assert passed['status'] == 'passed' and marker.read_bytes() == b'yes', passed
+    assert json.loads(report.read_bytes())['results'] == [passed]
+    assert b'SF:' in coverage.read_bytes()
+    for _ in range(2):
+        [cached] = s.test(root, '--cache')
+        assert cached['status'] == 'passed' and not cached['cache_hit'], cached
+
+
 def reviewed_runner(s):
+    shader_include_outputs(s)
     project = 'runner_review'
     root = f'{project}/a_test.goose'
     source = '''import .dependency;

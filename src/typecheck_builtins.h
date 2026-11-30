@@ -1153,6 +1153,9 @@ inline const string *TypeCheck::EmbedShader(Call *c, vector<Node *> &args) {
         a->exprtype = cu8slice;
         lits.push_back(lit);
     }
+    auto record_include = [&](string_view path) {
+        ast.shader_includes.emplace(path);
+    };
     if (lits.size() == 1) {
         if (lits[0]->multiline || lits[0]->val.find('\n') != string::npos)
             Error(c, "embed_shader(\"x.frag\") takes a shader file's path; shader source "
@@ -1161,7 +1164,7 @@ inline const string *TypeCheck::EmbedShader(Call *c, vector<Node *> &args) {
         auto it = ast.shaders.find(path);
         if (it == ast.shaders.end()) {
             try {
-                it = ast.shaders.emplace(path, CompileShaderFile(path)).first;
+                it = ast.shaders.emplace(path, CompileShaderFile(path, record_include)).first;
             } catch (CompileError &e) {
                 Error(c, cat("embed_shader: ", e.msg), e.origin);
             }
@@ -1184,7 +1187,7 @@ inline const string *TypeCheck::EmbedShader(Call *c, vector<Node *> &args) {
     auto it = ast.shaders.find(key);
     if (it != ast.shaders.end()) return &it->second;
     try {
-        it = ast.shaders.emplace(key, CompileShader(source, callfile, stage)).first;
+        it = ast.shaders.emplace(key, CompileShader(source, callfile, stage, record_include)).first;
     } catch (CompileError &e) {
         if (e.origin != DiagOrigin::source) Error(c, cat("embed_shader: ", e.msg), e.origin);
         int line;

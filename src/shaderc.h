@@ -17,6 +17,8 @@ typedef struct {
     size_t size;
     char *error;           /* malloc'd; set on failure, "path:line: error: ..." */
     int input_error;       /* an include could not be read */
+    char **includes;       /* owned paths of includes read, even on failure */
+    int include_count;
 } gs_shaderc_result;
 
 /* Compiles `source` for `stage` (GS_GFX_STAGE_*). `path` names the file in
