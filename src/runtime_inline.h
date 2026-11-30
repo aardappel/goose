@@ -2178,6 +2178,18 @@ static GS_NORETURN void gs_park(void) {
 R"GSRT(#endif
 
 )GSRT"
+R"GSRT(static FILE *gs_test_open(const char *path, int append) {
+#ifdef _WIN32
+    wchar_t native[4096];
+    if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, native, 4096))
+        return NULL;
+    return _wfopen(native, append ? L"ab" : L"wb");
+#else
+    return fopen(path, append ? "ab" : "wb");
+#endif
+}
+
+)GSRT"
 R"GSRT(GS_API void gs_test_complete(void) {
     if (!gs_test_control) return;
     if (!gs_end_first()) gs_park();
@@ -4680,14 +4692,6 @@ static int gs_os_native(sl_u8 s, gs_os_char *buf) {
 #endif
     buf[n] = 0;
     return n;
-}
-
-)GSRT"
-R"GSRT(static FILE *gs_test_open(const char *path, int append) {
-    gs_os_char native[GS_OS_PATH_MAX];
-    sl_u8 bytes = { (uint8_t *)path, (int64_t)strlen(path) };
-    if (gs_os_native(bytes, native) <= 0) return NULL;
-    return append ? gs_os_fopen(native, "ab") : gs_os_fopen(native, "wb");
 }
 
 )GSRT"

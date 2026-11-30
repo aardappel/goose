@@ -59,13 +59,6 @@ static int gs_os_native(sl_u8 s, gs_os_char *buf) {
     return n;
 }
 
-static FILE *gs_test_open(const char *path, int append) {
-    gs_os_char native[GS_OS_PATH_MAX];
-    sl_u8 bytes = { (uint8_t *)path, (int64_t)strlen(path) };
-    if (gs_os_native(bytes, native) <= 0) return NULL;
-    return append ? gs_os_fopen(native, "ab") : gs_os_fopen(native, "wb");
-}
-
 #if defined(_WIN32) && defined(GS_NATIVE_TEST_WORKER)
 #include <shellapi.h>
 
