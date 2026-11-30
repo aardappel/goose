@@ -1639,7 +1639,7 @@ struct CodeGen {
     // ------------------------------------------------------------------
     // Function bodies.
 
-    void DetectNrvo(FnSpec *sp);
+    void DetectNrvo(FnSpec *sp, bool er);
     // What a specialization's C declaration says besides its signature.
     static const char *FnAttrs(FnSpec *sp) {
         return sp->outofline ? "GS_NOINLINE " : sp->cinline ? "GS_INLINE " : "";

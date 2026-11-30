@@ -945,8 +945,14 @@ array/pool* as the location storing it.
   ending in a resizable needs the fields before its resizable tail to be
   free of self-relative references, and of anything that a self-relative
   reference in the tail points at, since those fields reach the caller as
-  a copy (C.3). Nor is a default value (a literal's `..`, `default<T>()`) a
-  copy: its links are nulls, or `self` where a field's default says so.
+  a copy (C.3). A named variable array (`T[]`) received as another
+  representation, a resizable array or a prefix of another width, keeps its
+  elements and loses the length prefix in front of them, which moves them
+  together (§4.3): their links to one another hold, but its element type may
+  not hold a self-relative reference to a value that can be the array as a
+  whole, which would be left behind. Nor is a default value (a literal's
+  `..`, `default<T>()`) a copy: its links are nulls, or `self` where a
+  field's default says so.
   (TODO 16: track the region a relative reference ranges over, so provably
   whole-region copies can be allowed.)
 * Because they are position-independent, structures linked by self-relative

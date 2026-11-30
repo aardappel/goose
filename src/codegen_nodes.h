@@ -742,6 +742,20 @@ inline void InlineBlock::CgAny(CodeGen &cg, const Dst &d) {
         else cg.EmitValStore(d.s, want, x);
         return;
     }
+    // A named variable array holding self-relative references, which an
+    // element run cannot take as a copy, is built in place in the value
+    // form, and its length prefix slid out after (EnsureEr for a call).
+    if (d.k == DK_STACK && !d.lenlv.empty() && rt && rt->kind == TY_ARRAY &&
+        rt->arr->akind == A_VAR) {
+        auto vd = cg.NamedResult(body, sf, 1, 0);
+        if (vd && vd->type && !cg.IsResz(vd->type) && cg.HasSelfRelRef(vd->type)) {
+            auto base = cg.T();
+            cg.L("uint8_t *", base, " = ", cg.Top(d.s), ";");
+            EmitBody(cg, Dst { DK_STACK, d.s, rt });
+            cg.EmitSlidePrefix(base, cg.LenStore(rt->arr), d.s, d.lenlv);
+            return;
+        }
+    }
     // A return builds its value at d before the body's defer bodies run
     // (§6.6), and they may read what d names. Unless d is fresh, it gets the
     // value once the body is done, as from a call that is not inlined (§7.3).

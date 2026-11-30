@@ -5370,10 +5370,13 @@ hidden argument, and a call in `v.append(f())`, or in `v.push(f())` for a
 variable-size element, builds directly at `v`'s top (`EmitPush`,
 `EmitAppend`). Element-run results (§7.3) exist for variable *array*
 results: `EnsureEr` compiles a second, `_er` twin of the callee that emits
-raw elements plus a count, so that `v.append(f())` is contiguous. A callee
-without a twin (a builtin, a dispatch, a `return from` target) delivers the
-value form, and the receiver slides the length prefix out with one
-`memmove` (`EmitSlidePrefix`). A `T[]` result that ends up in a slot of
+raw elements plus a count, so that `v.append(f())` is contiguous. The twin
+builds a resizable named result in the run itself (`DetectNrvo`), and copies
+a variable-array one into it on return. A callee without a twin (a builtin,
+a dispatch, a `return from` target, or one whose named variable array holds
+self-relative references, which a copy cannot take) delivers the value form,
+and the receiver slides the length prefix out with one `memmove`
+(`EmitSlidePrefix`); an inlined body does the same for such a named result. A `T[]` result that ends up in a slot of
 another length storage is re-prefixed afterwards (`EmitReprefix`). A
 runtime-capacity limited result (`T[..]`) has no run form: `EmitAppend`
 builds its image on the destination stack, then compacts its live elements
@@ -7045,7 +7048,9 @@ an array of them, syncs every cached stack.
   A multi-name receive (`let a, b = f(); return a;`) copies.
 * `v.append(f())` for a `T[]`-returning `f` compiles a second copy of `f` in
   element-run form; a builtin or dispatch result there costs one `memmove`
-  of the elements over the prefix. A `T[..]` result is built on a temporary
+  of the elements over the prefix. So does a named `T[]` result whose
+  elements hold self-relative references; one of another `T[]` costs a copy
+  of its elements at the return, and a resizable named result costs nothing. A `T[..]` result is built on a temporary
   and costs one copy of its elements.
 * A fixed-size element pushed into an array is evaluated first and stored
   after, so `v.push(f(v))` may grow `v` inside `f`. A variable-size element,

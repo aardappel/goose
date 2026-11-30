@@ -4223,6 +4223,24 @@ inline bool TypeCheck::RelativeDestination(const Roots &source, Dest dest, Node 
 
 inline void TypeCheck::CheckCalleeRelative(Call *call, FnSpec *spec, vector<Val> &args) {
     if (!reachable) return;
+    // A named variable array is built in place with its length prefix in
+    // front of it (§7.3). A receiver of another representation takes its
+    // elements without that prefix, moved together, which keeps their links
+    // to one another, but not one to the array as a whole (§3.9).
+    auto rt = spec->rets.empty() ? nullptr : spec->rets[0];
+    if (rt && rt->kind == TY_ARRAY && rt->arr->akind == A_VAR &&
+        !ResultLayoutFits(rt, callresulttype) && NamedResultOf(spec)) {
+        vector<TypeExpr *> pointees;
+        SelfRelPointees(rt->arr->sub, pointees);
+        for (auto p : pointees)
+            if (TypeEq(p, rt) || CanContain(p, rt))
+                Error(call, cat("the result of ", spec->sf->name, ", a named ", TypeStr(rt),
+                                ", is received as ", TypeStr(callresulttype), ", which keeps "
+                                "its elements without the ", TypeStr(rt), " around them; a "
+                                "self-relative reference in them may point at that ",
+                                TypeStr(rt), " as a whole (§3.9): receive it as ",
+                                TypeStr(rt), ", or return the receiver's type"));
+    }
     auto rec = RecordOf(spec);
     if (!rec) return;
     // A recursive call may append to this very record through its caller.
