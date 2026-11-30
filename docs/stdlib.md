@@ -648,7 +648,7 @@ A stop during setup skips the body. Teardown failures make the case fail
 and preserve any original stop reason. A runtime abort ends execution
 and can prevent teardown.
 
-See the [custom harness example](../samples/custom_harness.goose) to
+See the [custom harness example](../samples/33_custom_harness.goose) to
 call `run_case` directly. The [project testing guide](goose_test.md)
 shows how `goose test` constructs the context and discovers optional
 `setup_test` and `teardown_test` hooks.

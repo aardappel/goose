@@ -16,6 +16,8 @@ import xml.etree.ElementTree as ET
 
 
 REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO / "scripts"))
+import toolchain as tc
 
 
 class Suite:
@@ -963,11 +965,11 @@ fn fuzz_echo() {
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument('--exe', type=Path, required=True)
+    ap.add_argument('--exe', type=Path, help='the Goose compiler to test')
     ap.add_argument('--profile', choices=('baseline', 'sanitizer', 'release-smoke'), default='baseline')
     ap.add_argument('--hide-source-stdlib', action='store_true', help='release workflow only; restore in finally')
     args = ap.parse_args()
-    exe = args.exe.resolve(strict=True)
+    exe = tc.find_goose(args.exe)
     original = REPO / 'stdlib'
     hidden = REPO / 'stdlib-release-smoke-hidden'
     if args.hide_source_stdlib:

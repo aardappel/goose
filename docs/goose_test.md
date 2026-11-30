@@ -99,7 +99,7 @@ fn teardown_test(ctx: testing::TestContext&) {
 
 A cooperative stop in setup skips the body and still attempts teardown.
 For a custom harness written as an ordinary Goose program, see the
-[runnable harness example](../samples/custom_harness.goose).
+[runnable harness example](../samples/33_custom_harness.goose).
 
 ## Check output and runtime aborts
 
@@ -226,6 +226,17 @@ capped at 256 KiB per stream and 16 MiB for the run. JSON results include
 | `1` | A test, build, timeout, or coverage check failed. |
 | `2` | Invalid usage, no matching cases, or a runner infrastructure error. |
 | `130` | Interrupted. |
+
+To validate changes to the command itself, run the host-command suite from a
+compiler checkout. The baseline uses the normal compiler build. The sanitizer
+profile needs a compiler built with ASan and UBSan, as in the Linux CI job.
+
+```sh
+python test/test_command.py --exe build/goose --profile baseline
+python test/test_command.py --exe build-sanitize/goose --profile sanitizer
+```
+
+The [compiler test suite](testing.md) covers the broader compiler and runtime.
 
 ## Repeat cases and measure coverage
 

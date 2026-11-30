@@ -1,4 +1,4 @@
-// Run with `goose run samples/custom_harness.goose` or build it as usual.
+// Run setup, an assertion body, and teardown with a standalone testing context.
 import testing;
 
 fn setup(ctx: testing::TestContext&) {
