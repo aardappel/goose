@@ -1042,6 +1042,13 @@ void _aligned_free(void*);
 #else
 void* aligned_alloc(size_t, size_t);
 #endif
+#elif defined(__ANDROID__) && (!defined(__ANDROID_API__) || __ANDROID_API__ < 28)
+/* Bionic declares aligned_alloc from API 28 on, and systems older than
+   that lack the symbol too; the JIT table hands the name a posix_memalign
+   wrapper there (jit_runtime.c). Without a declaration here the calls
+   below take it for one returning int, and the pointer it hands back is
+   cut to 32 bits. */
+void* aligned_alloc(size_t, size_t);
 #endif
 
 static void *gs_aligned_calloc(size_t n) {

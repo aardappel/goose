@@ -840,12 +840,18 @@ static int gs_os_entropy(uint8_t *p, size_t n) {
 #else
 static int gs_os_entropy(uint8_t *p, size_t n) {
     size_t done = 0;
+    /* Bionic declares getentropy from API 28 on, and Android targets
+       before that see nothing to declare: their kernels from 3.17 have
+       the getrandom syscall the call is built on, but the /dev/urandom
+       read below answers every question it does. */
+#if !defined(__ANDROID__) || !defined(__ANDROID_API__) || __ANDROID_API__ >= 28
     while (done < n) {
         size_t part = n - done > 256 ? 256 : n - done;
         if (getentropy(p + done, part) != 0) break;
         done += part;
     }
     if (done == n) return 1;
+#endif
     /* No getentropy (ENOSYS: a kernel before Linux 3.17): the device. */
     FILE *f = fopen("/dev/urandom", "rb");
     if (!f) return 0;
