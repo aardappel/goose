@@ -612,6 +612,20 @@ static string RuntimeSections(std::initializer_list<const char *> names) {
     return s;
 }
 
+enum class ProgramRuntime { standalone, separate, jit };
+
+static void AppendProgramRuntime(string &out, ProgramRuntime runtime, string_view types, string_view program) {
+    if (runtime == ProgramRuntime::jit)
+        Append(out, "#define GS_EMBEDDED_JIT 1\n", RuntimeSections({ "jit_c.h" }));
+    if (runtime == ProgramRuntime::standalone)
+        Append(out, RuntimeSections({ "runtime.h", "runtime_impl.h", "runtime_threads.h" }),
+               types, RuntimeSections({ "runtime_ext.h", "runtime_os.h" }), program);
+    else
+        Append(out, RuntimeSections({ "runtime.h" }), types, RuntimeSections({ "runtime_ext.h" }), program);
+    if (runtime == ProgramRuntime::jit)
+        out += "\nvoid gs_jit_cleanup(void) { gs_aligned_free(gs_stks); gs_stks = NULL; gs_nstks = 0; }\n";
+}
+
 // What a separately built program and its runtime object must agree on: a
 // hash of the runtime's text, which names the runtime's entry point.
 string RuntimeVersion() {
@@ -1880,9 +1894,6 @@ int Main(int argc, char **argv) {
                 Append(out, "#define ", eq == string::npos ? d : d.substr(0, eq), " ",
                        eq == string::npos ? string("1") : d.substr(eq + 1), "\n");
             }
-            if (embedded)
-                Append(out, "#define GS_EMBEDDED_JIT 1\n",
-                       RuntimeSections({ "jit_c.h" }));
             string_view result = cg.result;
             string jit_result;
             if (embedded && !jit_includes.empty()) {
@@ -1890,15 +1901,8 @@ int Main(int argc, char **argv) {
                 jit_result.replace(cg.include_begin, cg.include_size, jit_includes);
                 result = jit_result;
             }
-            if (separate)
-                Append(out, RuntimeSections({ "runtime.h" }), cg.head,
-                       RuntimeSections({ "runtime_ext.h" }), result);
-            else
-                Append(out, RuntimeSections({ "runtime.h", "runtime_impl.h", "runtime_threads.h" }),
-                       cg.head, RuntimeSections({ "runtime_ext.h", "runtime_os.h" }), cg.result);
-            if (embedded)
-                Append(out, "\nvoid gs_jit_cleanup(void) { gs_aligned_free(gs_stks); gs_stks = NULL; "
-                            "gs_nstks = 0; }\n");
+            auto runtime = embedded ? ProgramRuntime::jit : separate ? ProgramRuntime::separate : ProgramRuntime::standalone;
+            AppendProgramRuntime(out, runtime, cg.head, result);
             return out;
         };
         if (!outfile.empty() && !nocgen) {
@@ -2044,11 +2048,7 @@ int Main(int argc, char **argv) {
             // A driver's error has no place in the program: its text is all
             // there is to report.
             if (e.diags.empty()) {
-                Diagnostic d;
-                d.message = d.text = e.msg;
-                d.stage = e.stage;
-                d.origin = e.origin;
-                found.push_back(std::move(d));
+                found.push_back(UnlocatedDiagnostic(e));
             } else {
                 found.insert(found.end(), e.diags.begin(), e.diags.end());
             }

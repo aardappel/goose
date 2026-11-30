@@ -152,10 +152,19 @@ inline vector<SFunction *> AddLifecycle(Ast &ast, const vector<Entry> &entries, 
     return dispatch;
 }
 
+enum class TestPhase { backend_setup, init, setup, body, teardown, finalization, none };
+inline constexpr const char *PHASE_NAMES[] = { "backend_setup", "init", "setup", "body", "teardown", "finalization" };
+static_assert(size(PHASE_NAMES) == static_cast<size_t>(TestPhase::none));
+
+inline const char *PhaseName(TestPhase phase) {
+    return phase == TestPhase::none ? "" : PHASE_NAMES[static_cast<size_t>(phase)];
+}
+
 struct ExpectedDiagnostic { string stage, file, message; int line, col; };
 struct Expectation {
     vector<ExpectedDiagnostic> errors, warnings;
-    string abort, phase = "body", input, cwd, streams[2];
+    string abort, input, cwd, streams[2];
+    TestPhase phase = TestPhase::body;
     WorkerEnv env;
     bool abort_expected = false;
     map<string, Expectation> cases;
@@ -202,7 +211,6 @@ inline string EncodeEnv(const WorkerEnv &env) {
     for (auto &[k, v] : env) Append(out, out.size() == 1 ? "" : ",", Quote(k), ':', v ? Quote(*v) : "null");
     return out + '}';
 }
-inline constexpr const char *PHASES[] = { "backend_setup", "init", "setup", "body", "teardown", "finalization" };
 
 inline void CaseExpectation(Expectation &e, const Json &obj, const string &root, bool update, bool top) {
     if (top) Keys(obj, { "abort", "stdin", "cwd", "env", "stdout", "stderr", "cases" });
@@ -212,8 +220,10 @@ inline void CaseExpectation(Expectation &e, const Json &obj, const string &root,
         if (e.abort_expected) {
             Keys(*a, { "message", "phase" });
             e.abort = Field(*a, "message", true);
-            e.phase = a->Get("phase") ? Field(*a, "phase", true) : "body";
-            if (find(begin(PHASES), end(PHASES), e.phase) == end(PHASES)) throw CompileError { "invalid abort phase" };
+            auto phase = a->Get("phase") ? Field(*a, "phase", true) : "body";
+            auto found = find(begin(PHASE_NAMES), end(PHASE_NAMES), phase);
+            if (found == end(PHASE_NAMES)) throw CompileError { "invalid abort phase" };
+            e.phase = static_cast<TestPhase>(found - begin(PHASE_NAMES));
         }
     }
     if (obj.Get("stdin")) e.input = Fixture(root, Field(obj, "stdin"));
@@ -556,6 +566,31 @@ inline bool DiagnosticsMatch(const vector<ExpectedDiagnostic> &expected, const v
     return true;
 }
 
+enum class ResultStatus {
+    not_run, ready, build_ready, compiled, compile_error, diagnostic_mismatch, native_build_disabled,
+    backend_unsupported, build_error, interrupted, build_timeout, timeout, infra_error, sanitizer_error,
+    crash, backend_error, missing_completion, invalid_completion, abort_mismatch, abort, early_exit,
+    runtime_error, failed, output_mismatch, skipped, passed, warmup, coverage_failure, count
+};
+inline constexpr const char *RESULT_STATUS_NAMES[] = {
+    "not_run", "ready", "build_ready", "compiled", "compile_error", "diagnostic_mismatch", "native_build_disabled",
+    "backend_unsupported", "build_error", "interrupted", "build_timeout", "timeout", "infra_error", "sanitizer_error",
+    "crash", "backend_error", "missing_completion", "invalid_completion", "abort_mismatch", "abort", "early_exit",
+    "runtime_error", "failed", "output_mismatch", "skipped", "passed", "warmup", "coverage_failure"
+};
+static_assert(size(RESULT_STATUS_NAMES) == static_cast<size_t>(ResultStatus::count));
+
+inline const char *StatusName(ResultStatus status) { return RESULT_STATUS_NAMES[static_cast<size_t>(status)]; }
+
+// Build workers only send these states. Other statuses are assigned by the coordinator.
+inline ResultStatus ReadBuildStatus(const string &name) {
+    for (auto status : { ResultStatus::ready, ResultStatus::compile_error, ResultStatus::build_error,
+                         ResultStatus::diagnostic_mismatch, ResultStatus::native_build_disabled,
+                         ResultStatus::backend_unsupported, ResultStatus::infra_error, ResultStatus::passed })
+        if (name == StatusName(status)) return status;
+    throw CompileError { cat("invalid build worker status: ", name) };
+}
+
 inline int BuildWorker(const string &exe, const string &request) {
     ProgressPlain();
     auto dir = DirOf(request);
@@ -601,7 +636,8 @@ inline int BuildWorker(const string &exe, const string &request) {
     };
     vector<int> nativepkgs;
     vector<string> builtins, libraries;
-    string status = "compile_error", detail, program, cache_key;
+    auto status = ResultStatus::compile_error;
+    string detail, program, cache_key;
     auto cache_dir = get("cache_dir");
     vector<string> build_inputs;
     bool cache_hit = false;
@@ -612,7 +648,7 @@ inline int BuildWorker(const string &exe, const string &request) {
             string source;
             if (!LoadSource(filename, source)) throw CompileError { cat("cannot open file: ", filename), {}, DiagStage::parse, DiagOrigin::input_io };
             if (Fingerprint(source) != get("fingerprint")) {
-                status = "infra_error"; detail = "root changed since discovery"; return 1;
+                status = ResultStatus::infra_error; detail = "root changed since discovery"; return 1;
             }
             ParseProgram(ast, filename, StdlibDirs(get("stdlib"), exe), DirOf(exe),
                          [&](const string &p) -> const string * { return p == filename ? &source : nullptr; });
@@ -621,7 +657,7 @@ inline int BuildWorker(const string &exe, const string &request) {
             for (auto &v : opt.Arr("includes")) includes.push_back(FileExists(v.str) ? ForwardSlashes(AbsolutePath(v.str)) : v.str);
             for (auto &p : ast.packages) {
                 if (p.builtin < 0 && !flag("native") && (!p.cheaders.empty() || !p.csources.empty() || !p.cmake_target.empty())) {
-                    status = "native_build_disabled";
+                    status = ResultStatus::native_build_disabled;
                     detail = "C sources, headers, and package builds require --allow-native-build";
                     return 1;
                 }
@@ -645,7 +681,7 @@ inline int BuildWorker(const string &exe, const string &request) {
                     program = ReadCachedC(cache_dir, cache_key);
                     if (!program.empty()) {
                         cache_hit = true;
-                        status = "ready";
+                        status = ResultStatus::ready;
                         return 0;
                     }
                 }
@@ -660,7 +696,7 @@ inline int BuildWorker(const string &exe, const string &request) {
                 ast.Report(std::move(d));
                 return 1;
             }
-            if (negative) { status = "compiled"; return 0; }
+            if (negative) { status = ResultStatus::compiled; return 0; }
             auto level = (int)opt.Get("opt")->num;
             if (flag("coverage")) ast.coverage_file = 0;  // ParseProgram registers the root first.
             Optimizer optimizer(ast, level);
@@ -683,7 +719,7 @@ inline int BuildWorker(const string &exe, const string &request) {
             auto ext = RuntimeSections({ "runtime_ext.h" });
             CodeGen cg(ast, ext, includes, false, false, false, StackConfigOf({}).maxstacks, false);
             if (jit && cg.usesthreads) {
-                status = "backend_unsupported";
+                status = ResultStatus::backend_unsupported;
                 detail = "JIT cannot place thread-local storage; use --backend native";
                 return 1;
             }
@@ -693,14 +729,9 @@ inline int BuildWorker(const string &exe, const string &request) {
             if (!ast.shaders.empty() || !nativepkgs.empty() || !found.empty() || lost) cache_key.clear();
             program = cg.predefs;
             if (flag("debug")) program += "#define GS_DEBUG 1\n";
-            if (jit) Append(program, "#define GS_SEPARATE_RUNTIME 1\n#define GS_EMBEDDED_JIT 1\n",
-                            RuntimeSections({ "jit_c.h", "runtime.h" }), cg.head, ext, cg.result,
-                            "\nvoid gs_jit_cleanup(void) { gs_aligned_free(gs_stks); gs_stks = NULL; gs_nstks = 0; }\n");
-            else {
-                program += "#define GS_NATIVE_TEST_WORKER 1\n";
-                Append(program, RuntimeSections({ "runtime.h", "runtime_impl.h", "runtime_threads.h" }),
-                       cg.head, ext, RuntimeSections({ "runtime_os.h" }), cg.result);
-                if (flag("sanitize")) program += R"C(
+            program += jit ? "#define GS_SEPARATE_RUNTIME 1\n" : "#define GS_NATIVE_TEST_WORKER 1\n";
+            AppendProgramRuntime(program, jit ? ProgramRuntime::jit : ProgramRuntime::standalone, cg.head, cg.result);
+            if (!jit && flag("sanitize")) program += R"C(
 /* Clang calls these on an actual report, even if its text is redirected. */
 static __attribute__((no_sanitize("address", "undefined"))) void gs_mark_sanitizer(void) {
 #ifdef _WIN32
@@ -718,12 +749,11 @@ static __attribute__((no_sanitize("address", "undefined"))) void gs_mark_sanitiz
 void __asan_on_error(void) { gs_mark_sanitizer(); }
 void __ubsan_on_report(void) { gs_mark_sanitizer(); }
 )C";
-            }
-            status = "ready";
+            status = ResultStatus::ready;
             return 0;
         });
         goose_ms = chrono::duration_cast<chrono::milliseconds>(chrono::steady_clock::now() - started).count();
-        if (status == "ready") {
+        if (status == ResultStatus::ready) {
             BuildOptions bo;
             bo.debug = flag("debug"); bo.verbose = flag("verbose"); bo.standalone = true;
             bo.sanitize = flag("sanitize"); bo.scratch = dir; bo.exe = NativeExe(dir);
@@ -732,7 +762,7 @@ void __ubsan_on_report(void) { gs_mark_sanitizer(); }
             auto needs_tool = !jit || any_of(nativepkgs.begin(), nativepkgs.end(), [&](int p) { return ast.packages[p].builtin < 0; });
             Toolchain tc;
             string why;
-            status = "build_error";
+            status = ResultStatus::build_error;
             if (needs_tool && !FindToolchain(cc, tc, why)) detail = why;
             else {
                 Builder b { tc, bo, stderr };
@@ -762,7 +792,7 @@ void __ubsan_on_report(void) { gs_mark_sanitizer(); }
                         native_link_us = chrono::duration_cast<chrono::microseconds>(chrono::steady_clock::now() - link_started).count();
                     }
                 }
-                if (ok) status = "ready";
+                if (ok) status = ResultStatus::ready;
                 if (ok && !cache_hit && !cache_key.empty()) {
                     try { StageCachedC(dir + "program.cache", cache_key, program); }
                     catch (const CompileError &) { cache_key.clear(); }
@@ -770,26 +800,23 @@ void __ubsan_on_report(void) { gs_mark_sanitizer(); }
             }
         }
     } catch (const CompileError &e) {
-        if (e.diags.empty()) {
-            Diagnostic d;
-            d.message = d.text = e.msg; d.stage = e.stage; d.origin = e.origin;
-            ast.sink(d);
-        } else for (auto &d : e.diags) ast.sink(d);
+        if (e.diags.empty()) ast.sink(UnlocatedDiagnostic(e));
+        else for (auto &d : e.diags) ast.sink(d);
     }
     auto ms = chrono::duration_cast<chrono::milliseconds>(chrono::steady_clock::now() - started).count();
     if (negative) {
         auto expected = DecodeExpectation(filename, true, false, ReadJson(dir + "expected.json"));
         if (match_limit || expected.errors.size() + expected.warnings.size() > diagnostic_count_limit) {
-            status = "infra_error";
+            status = ResultStatus::infra_error;
             detail = "compile-failure diagnostic matching limit exceeded";
-        } else if (status == "compile_error" && DiagnosticsMatch(expected.errors, matching, ast, false) &&
+        } else if (status == ResultStatus::compile_error && DiagnosticsMatch(expected.errors, matching, ast, false) &&
                    DiagnosticsMatch(expected.warnings, matching, ast, true)) {
-            status = "passed";
+            status = ResultStatus::passed;
             found.clear();
         } else {
             if (!detail.empty()) detail += '\n';
             detail += "compile-failure expectation did not match";
-            if (status == "compiled" || status == "compile_error") status = "diagnostic_mismatch";
+            if (status == ResultStatus::compiled || status == ResultStatus::compile_error) status = ResultStatus::diagnostic_mismatch;
         }
     }
     for (auto &[file, source] : ast.sources)
@@ -811,7 +838,7 @@ void __ubsan_on_report(void) { gs_mark_sanitizer(); }
         display = DiagnosticsJson(found, &ast);
         lost = true;
     }
-    Write(dir + "build.json", cat("{\"status\":", Quote(status), ",\"detail\":", Quote(detail),
+    Write(dir + "build.json", cat("{\"status\":", Quote(StatusName(status)), ",\"detail\":", Quote(detail),
           ",\"truncated\":", lost, ",\"goose_ms\":", goose_ms, ",\"backend_ms\":", max(int64_t(0), ms - goose_ms),
           ",\"native_link_us\":", native_link_us,
           ",\"cache_hit\":", cache_hit, ",\"cache_key\":", Quote(cache_key),
@@ -910,8 +937,17 @@ struct Capture {
     }
 };
 
+enum class TerminalKind { none, complete, abort, exit, panic };
+inline const char *TerminalKindName(TerminalKind kind) {
+    static constexpr const char *names[] = { "", "complete", "abort", "exit", "panic" };
+    return names[static_cast<size_t>(kind)];
+}
+
 struct Result {
-    string id, status = "not_run", detail, phase, terminal_kind;
+    string id, detail;
+    ResultStatus status = ResultStatus::not_run;
+    TestPhase phase = TestPhase::none;
+    TerminalKind terminal_kind = TerminalKind::none;
     int attempt = 0;
     int64_t ms = 0;
     int64_t goose_ms = 0, backend_ms = 0;
@@ -925,7 +961,7 @@ struct Result {
     string snapshot_path[2], snapshot_target[2];
     WorkerResult worker;
     Capture output[2];
-    bool Pass() const { return status == "passed" || status == "skipped"; }
+    bool Pass() const { return status == ResultStatus::passed || status == ResultStatus::skipped; }
 };
 
 inline WorkerResult CaptureWorker(const vector<string> &args, const WorkerOptions &opts,
@@ -938,11 +974,11 @@ inline WorkerResult CaptureWorker(const vector<string> &args, const WorkerOption
 }
 
 inline bool WorkerFailure(Result &r, bool build, bool sanitize) {
-    if (r.worker.state == WorkerResult::interrupted) r.status = "interrupted";
-    else if (r.worker.state == WorkerResult::timed_out) r.status = build ? "build_timeout" : "timeout";
-    else if (r.worker.state == WorkerResult::failed_to_start) { r.status = "infra_error"; r.detail = r.worker.error; }
-    else if (sanitize && r.worker.status && r.output[1].sanitizer) r.status = "sanitizer_error";
-    else if (r.worker.state == WorkerResult::crashed) r.status = build ? "infra_error" : "crash";
+    if (r.worker.state == WorkerResult::interrupted) r.status = ResultStatus::interrupted;
+    else if (r.worker.state == WorkerResult::timed_out) r.status = build ? ResultStatus::build_timeout : ResultStatus::timeout;
+    else if (r.worker.state == WorkerResult::failed_to_start) { r.status = ResultStatus::infra_error; r.detail = r.worker.error; }
+    else if (sanitize && r.worker.status && r.output[1].sanitizer) r.status = ResultStatus::sanitizer_error;
+    else if (r.worker.state == WorkerResult::crashed) r.status = build ? ResultStatus::infra_error : ResultStatus::crash;
     else return false;
     return true;
 }
@@ -958,12 +994,12 @@ inline void Build(const string &exe, Root &root, const Options &o, const string 
     r.worker = CaptureWorker({ exe, "--test-build-worker", request }, wo, r, budget, o.sanitize);
     reservation.Release();
     if (WorkerFailure(r, true, o.sanitize)) return;
-    if (r.worker.status) { r.status = "infra_error"; r.detail = "build worker did not finish"; return; }
+    if (r.worker.status) { r.status = ResultStatus::infra_error; r.detail = "build worker did not finish"; return; }
     auto inputs = ReadJson(root.scratch + "/inputs.json", 16 * TEST_STREAM_LIMIT);
     for (auto &path : inputs.arr) root.build_inputs.push_back(std::move(path.str));
     root.build_inputs_complete = true;
     auto outcome = ReadJson(root.scratch + "/build.json", 4 * TEST_STREAM_LIMIT);
-    r.status = Field(outcome, "status", true);
+    r.status = ReadBuildStatus(Field(outcome, "status", true));
     r.goose_ms = (int64_t)outcome.Get("goose_ms")->num;
     r.backend_ms = (int64_t)outcome.Get("backend_ms")->num;
     r.native_link_us = (uint64_t)outcome.Get("native_link_us")->num;
@@ -975,8 +1011,8 @@ inline void Build(const string &exe, Root &root, const Options &o, const string 
         for (size_t i = 0; i < msg.size(); i += 16384)
             r.output[1].Consume(string_view(msg).substr(i, 16384), budget, false);
     }
-    if (r.status == "ready") {
-        r.status = "build_ready";
+    if (r.status == ResultStatus::ready) {
+        r.status = ResultStatus::build_ready;
         auto key = Field(outcome, "cache_key");
         auto staging = root.scratch + "/program.cache";
         if (!r.cache_hit && key.size() == 64 && key.find_first_not_of("0123456789abcdef") == string::npos &&
@@ -996,7 +1032,12 @@ inline void Build(const string &exe, Root &root, const Options &o, const string 
     }
 }
 
-struct Terminal { int kind, phase, code, line; string file, message; };
+struct Terminal {
+    TerminalKind kind;
+    TestPhase phase;
+    int code, line;
+    string file, message;
+};
 inline optional<Terminal> ReadTerminal(const string &path) {
     try {
         auto s = Read(path, 8400);
@@ -1010,10 +1051,12 @@ inline optional<Terminal> ReadTerminal(const string &path) {
             if (n.ec != errc() || (i == 5 ? n.ptr != e : n.ptr == e || *n.ptr != ' ')) return nullopt;
             p = n.ptr + 1;
         }
-        if (nums[0] < 1 || nums[0] > 4 || nums[1] < 0 || nums[1] >= (int)size(PHASES) ||
+        if (nums[0] <= static_cast<int>(TerminalKind::none) || nums[0] > static_cast<int>(TerminalKind::panic) ||
+            nums[1] < 0 || nums[1] >= static_cast<int>(TestPhase::none) ||
             nums[4] < 0 || nums[4] > 4096 || nums[5] < 0 || nums[5] > 4096 ||
             s.size() != nl + 1 + nums[4] + nums[5]) return nullopt;
-        return Terminal { nums[0], nums[1], nums[2], nums[3], s.substr(nl + 1, nums[4]),
+        return Terminal { static_cast<TerminalKind>(nums[0]), static_cast<TestPhase>(nums[1]),
+                          nums[2], nums[3], s.substr(nl + 1, nums[4]),
                           s.substr(nl + 1 + nums[4], nums[5]) };
     } catch (const CompileError &) { return nullopt; }
 }
@@ -1049,7 +1092,7 @@ inline void Attempt(const string &exe, const Root &root, size_t index, const Opt
     auto name = string_view(root.entries[index].name);
     name.remove_prefix(name.rfind("::") == string_view::npos ? 0 : name.rfind("::") + 2);
     if (name.starts_with("bench_") && o.backend != "native") {
-        r.status = "backend_unsupported"; r.detail = "benchmarks require --backend native"; return;
+        r.status = ResultStatus::backend_unsupported; r.detail = "benchmarks require --backend native"; return;
     }
     r.seed = o.seed + (name.starts_with("prop_") ? (uint64_t)r.attempt - 1 : 0);
     if (!corpus.empty()) {
@@ -1092,10 +1135,10 @@ inline void Attempt(const string &exe, const Root &root, size_t index, const Opt
         s.expected.reset();
         if (s.snapshot && fclose(s.snapshot.release())) s.compare_error = true;
     }
-    if (o.sanitize && FileExists(control + ".sanitizer")) { r.status = "sanitizer_error"; return; }
+    if (o.sanitize && FileExists(control + ".sanitizer")) { r.status = ResultStatus::sanitizer_error; return; }
     if (WorkerFailure(r, false, o.sanitize)) return;
     if (o.backend == "jit" && r.worker.status == 2 && FileExists(control + ".setup-error")) {
-        r.status = "infra_error";
+        r.status = ResultStatus::infra_error;
         r.detail = Read(control + ".setup-error", 4096);
         return;
     }
@@ -1103,45 +1146,45 @@ inline void Attempt(const string &exe, const Root &root, size_t index, const Opt
         r.tinycc_us = Number(Read(control + ".jit", 32), INT64_MAX, "TinyCC duration");
     auto t = ReadTerminal(control);
     if (!t) {
-        r.status = r.worker.status == 2 ? "backend_error" : "missing_completion";
-        if (r.worker.status == 2) r.phase = "backend_setup";
+        r.status = r.worker.status == 2 ? ResultStatus::backend_error : ResultStatus::missing_completion;
+        if (r.worker.status == 2) r.phase = TestPhase::backend_setup;
         return;
     }
-    r.phase = PHASES[t->phase];
-    static constexpr const char *kinds[] = { "", "complete", "abort", "exit", "panic" };
-    r.terminal_kind = kinds[t->kind];
+    r.phase = t->phase;
+    r.terminal_kind = t->kind;
     auto status = (uint32_t)t->code;
     #ifndef _WIN32
         status &= 255;
     #endif
-    if (r.worker.status != status) { r.status = "invalid_completion"; return; }
+    if (r.worker.status != status) { r.status = ResultStatus::invalid_completion; return; }
     if (expected.abort_expected) {
-        if (t->kind != 2 || r.worker.status != 1 || r.phase != expected.phase ||
+        if (t->kind != TerminalKind::abort || r.worker.status != 1 || r.phase != expected.phase ||
             t->message.find(expected.abort) == string::npos) {
-            r.status = "abort_mismatch";
-            r.detail = "expected runtime abort in " + expected.phase;
+            r.status = ResultStatus::abort_mismatch;
+            r.detail = cat("expected runtime abort in ", PhaseName(expected.phase));
             return;
         }
-    } else if (t->kind != 1 || t->code != 0 || r.phase != "finalization") {
-        r.status = t->kind == 2 ? "abort" : t->kind == 3 ? "early_exit" : "runtime_error";
+    } else if (t->kind != TerminalKind::complete || t->code != 0 || r.phase != TestPhase::finalization) {
+        r.status = t->kind == TerminalKind::abort ? ResultStatus::abort :
+                   t->kind == TerminalKind::exit ? ResultStatus::early_exit : ResultStatus::runtime_error;
         r.detail = std::move(t->message);
         return;
     }
     if (!expected.abort_expected && t->line == 1) {
-        r.status = "failed"; r.detail = std::move(t->message); return;
+        r.status = ResultStatus::failed; r.detail = std::move(t->message); return;
     }
     for (int i = 0; i < 2; i++) {
-        if (r.output[i].compare_error) { r.status = "infra_error"; r.detail = "cannot read output fixture"; return; }
+        if (r.output[i].compare_error) { r.status = ResultStatus::infra_error; r.detail = "cannot read output fixture"; return; }
         if (auto m = r.output[i].mismatch) {
-            r.status = "output_mismatch";
+            r.status = ResultStatus::output_mismatch;
             r.detail = cat(i ? "stderr" : "stdout", " differs at byte ", *m);
             return;
         }
     }
-    r.status = !expected.abort_expected && t->line == 2 ? "skipped" : "passed";
+    r.status = !expected.abort_expected && t->line == 2 ? ResultStatus::skipped : ResultStatus::passed;
     if (!expected.abort_expected) r.detail = std::move(t->message);
-    if (!o.coverage.empty() && t->kind == 1) r.hits_path = control + ".coverage";
-    if (name.starts_with("bench_") && r.status == "passed")
+    if (!o.coverage.empty() && t->kind == TerminalKind::complete) r.hits_path = control + ".coverage";
+    if (name.starts_with("bench_") && r.status == ResultStatus::passed)
         r.body_ns = (int64_t)Number(Read(control + ".duration", 32), INT64_MAX, "benchmark duration");
 }
 
@@ -1153,7 +1196,7 @@ inline bool Coverage(const Options &o, const vector<Root> &roots, const vector<s
     bool complete = !WorkerInterrupted();
     for (auto i : selected) {
         if (roots[i].compile_fail) continue;
-        if (builds[i].status != "build_ready") { complete = false; continue; }
+        if (builds[i].status != ResultStatus::build_ready) { complete = false; continue; }
         auto manifest = ReadJson(roots[i].scratch + "/coverage.json", 16 * TEST_RETAIN_LIMIT);
         string merged(65536, '\0');
         bool measured = false;
@@ -1214,13 +1257,13 @@ inline string Xml(string_view bytes) {
     }
     return out;
 }
-inline bool Reportable(const Result &r) { return r.status != "not_run" && r.status != "build_ready"; }
+inline bool Reportable(const Result &r) { return r.status != ResultStatus::not_run && r.status != ResultStatus::build_ready; }
 
 struct ReportCounts {
     size_t n = 0, failed = 0, skipped = 0;
     explicit ReportCounts(const vector<Result *> &results) {
         for (auto r : results) if (Reportable(*r)) {
-            n++; failed += !r->Pass(); skipped += r->status == "skipped";
+            n++; failed += !r->Pass(); skipped += r->status == ResultStatus::skipped;
         }
     }
     string JsonSummary() const {
@@ -1229,13 +1272,13 @@ struct ReportCounts {
 };
 
 inline string JsonResult(const Result &r) {
-    auto s = cat("{\"version\":1,\"type\":\"result\",\"id\":", Quote(r.id), ",\"status\":", Quote(r.status),
+    auto s = cat("{\"version\":1,\"type\":\"result\",\"id\":", Quote(r.id), ",\"status\":", Quote(StatusName(r.status)),
                  ",\"attempt\":", r.attempt, ",\"duration_ms\":", r.ms, ",\"detail\":", Quote(r.detail),
                  ",\"goose_ms\":", r.goose_ms, ",\"backend_build_ms\":", r.backend_ms,
                  ",\"tinycc_us\":", r.tinycc_us, ",\"native_link_us\":", r.native_link_us,
                  ",\"cache_hit\":", r.cache_hit,
                  ",\"seed\":", r.seed, ",\"corpus\":", Quote(r.corpus), ",\"body_ns\":", r.body_ns,
-                 ",\"phase\":", Quote(r.phase), ",\"terminal\":", Quote(r.terminal_kind),
+                 ",\"phase\":", Quote(PhaseName(r.phase)), ",\"terminal\":", Quote(TerminalKindName(r.terminal_kind)),
                  ",\"raw_status\":", r.worker.status);
     for (int i = 0; i < 2; i++) {
         auto k = i ? "stderr" : "stdout";
@@ -1256,8 +1299,8 @@ inline void ReportStructured(const vector<Result *> &results, const Options &o) 
         if (o.format == "jsonl") puts(JsonResult(*r).c_str());
         else if (o.format == "junit") {
             printf("  <testcase name=\"%s\" time=\"%.3f\">\n", Xml(r->id).c_str(), (double)r->ms / 1000);
-            if (!r->Pass()) printf("    <failure type=\"%s\">%s</failure>\n", r->status.c_str(), Xml(r->detail).c_str());
-            if (r->status == "skipped") printf("    <skipped message=\"%s\"/>\n", Xml(r->detail).c_str());
+            if (!r->Pass()) printf("    <failure type=\"%s\">%s</failure>\n", StatusName(r->status), Xml(r->detail).c_str());
+            if (r->status == ResultStatus::skipped) printf("    <skipped message=\"%s\"/>\n", Xml(r->detail).c_str());
             for (int i = 0; i < 2; i++) {
                 auto k = i ? "system-err" : "system-out";
                 printf("    <%s>%s</%s>\n", k, Xml(r->output[i].retained).c_str(), k);
@@ -1392,7 +1435,7 @@ class TextReport {
 
     void Detail(const Result &r, bool problem) const {
         if (!r.detail.empty()) puts(r.detail.c_str());
-        else if (problem) puts(r.status.c_str());
+        else if (problem) puts(StatusName(r.status));
         if (verbose && r.body_ns) printf("  %lld ns\n", (long long)r.body_ns);
         for (int i = 0; i < 2; i++) {
             auto &c = r.output[i];
@@ -1425,14 +1468,14 @@ public:
     // A regular build is a prerequisite, not an attempt. A compile-fail test,
     // on the other hand, gets its test outcome from the build worker itself.
     void Show(string_view root, const Result &r, bool is_attempt, bool last_in_row = false) {
-        if (r.status == "not_run" || r.status == "build_ready") return;
-        auto warmup = r.status == "warmup";
-        auto error = !r.Pass() && !warmup && (!is_attempt || r.status == "compile_error" ||
-            r.status == "build_error" || r.status == "build_timeout" || r.status == "native_build_disabled" ||
-            r.status == "backend_error" || r.status == "backend_unsupported" || r.status == "infra_error" ||
-            r.status == "interrupted" || r.status == "missing_completion" || r.status == "invalid_completion" ||
-            r.phase == "backend_setup");
-        auto skip = r.status == "skipped";
+        if (r.status == ResultStatus::not_run || r.status == ResultStatus::build_ready) return;
+        auto warmup = r.status == ResultStatus::warmup;
+        auto error = !r.Pass() && !warmup && (!is_attempt || r.status == ResultStatus::compile_error ||
+            r.status == ResultStatus::build_error || r.status == ResultStatus::build_timeout || r.status == ResultStatus::native_build_disabled ||
+            r.status == ResultStatus::backend_error || r.status == ResultStatus::backend_unsupported || r.status == ResultStatus::infra_error ||
+            r.status == ResultStatus::interrupted || r.status == ResultStatus::missing_completion || r.status == ResultStatus::invalid_completion ||
+            r.phase == TestPhase::backend_setup);
+        auto skip = r.status == ResultStatus::skipped;
         auto ok = r.Pass() || warmup;
         const char *name = warmup ? "WARMUP" : skip ? "SKIPPED" : ok ? "PASSED" : error ? "ERROR" : "FAILED";
         const char *style = skip ? "\033[33m" : ok ? "\033[32m" : "\033[31m";
@@ -1627,6 +1670,13 @@ inline int Command(const string &exe, const vector<string> &args) {
     auto validate_all = [&] {
         for (size_t i = 0; i < outputs.size(); i++) validate(i);
     };
+    auto publish = [&](size_t index, bool replace, auto &&write_file) {
+        validate(index);
+        StagedOutput output_file(outputs[index]);
+        write_file(output_file.file);
+        validate(index);
+        output_file.Publish(replace);
+    };
     validate_all();
     if (o.shuffle) {
         auto state = o.seed;
@@ -1685,10 +1735,10 @@ inline int Command(const string &exe, const vector<string> &args) {
     };
     auto guard = [&](Result &r, auto &&run) {
         try { run(); }
-        catch (const CompileError &e) { r.status = "infra_error"; r.detail = e.msg; }
-        catch (const std::exception &e) { r.status = "infra_error"; r.detail = e.what(); }
+        catch (const CompileError &e) { r.status = ResultStatus::infra_error; r.detail = e.msg; }
+        catch (const std::exception &e) { r.status = ResultStatus::infra_error; r.detail = e.what(); }
         r.detail.resize(min(r.detail.size(), size_t(4096)));
-        if (o.failfast && !r.Pass() && r.status != "build_ready") stopped.store(true);
+        if (o.failfast && !r.Pass() && r.status != ResultStatus::build_ready) stopped.store(true);
     };
     auto build_cwd = Path(cwd);
     size_t shown = 0;
@@ -1696,7 +1746,7 @@ inline int Command(const string &exe, const vector<string> &args) {
     auto show_outcome = [&](size_t i) {
         auto root = plan[i].root;
         auto last_in_row = i + 1 == plan.size() || plan[i + 1].root != root;
-        if (builds[root].status == "build_ready") text->Show(roots[root].id, attempts[i], true, last_in_row);
+        if (builds[root].status == ResultStatus::build_ready) text->Show(roots[root].id, attempts[i], true, last_in_row);
         else if (!build_shown[root]) {
             build_shown[root] = true;
             text->Show(roots[root].id, builds[root], roots[root].compile_fail, true);
@@ -1712,7 +1762,7 @@ inline int Command(const string &exe, const vector<string> &args) {
         // Some attempts (compile-fail cases) get their outcome during build.
         // Emit only the prefix that doesn't need a runtime attempt yet.
         while (shown < plan.size() && build_available[plan[shown].root] &&
-               builds[plan[shown].root].status != "build_ready") show_outcome(shown++);
+               builds[plan[shown].root].status != ResultStatus::build_ready) show_outcome(shown++);
     });
     if (!outputs.empty()) {
         for (auto &root : roots) {
@@ -1726,14 +1776,14 @@ inline int Command(const string &exe, const vector<string> &args) {
     }
     auto attempt = [&](size_t i) {
         auto &p = plan[i]; auto &r = attempts[i];
-        if (builds[p.root].status != "build_ready") return;
+        if (builds[p.root].status != ResultStatus::build_ready) return;
         r.id = p.id; r.attempt = p.repeat;
         r.goose_ms = builds[p.root].goose_ms;
         r.backend_ms = builds[p.root].backend_ms;
         r.native_link_us = builds[p.root].native_link_us;
         r.cache_hit = builds[p.root].cache_hit;
         guard(r, [&] { Attempt(exe, roots[p.root], p.entry, o, build_cwd, r, budget, i, p.corpus, p.mutation); });
-        if (p.benchmark && p.repeat <= 0 && r.Pass()) r.status = "warmup";
+        if (p.benchmark && p.repeat <= 0 && r.Pass()) r.status = ResultStatus::warmup;
     };
     auto show_attempt = [&](size_t i) {
         if (i < shown) return;
@@ -1753,8 +1803,8 @@ inline int Command(const string &exe, const vector<string> &args) {
         size_t tries = 0;
         for (size_t i = 0; i < attempts.size() && tries < 24; i++) {
             auto &r = attempts[i];
-            if (r.input_path.empty() || (r.status != "failed" && r.status != "abort" &&
-                                         r.status != "crash" && r.status != "output_mismatch")) continue;
+            if (r.input_path.empty() || (r.status != ResultStatus::failed && r.status != ResultStatus::abort &&
+                                         r.status != ResultStatus::crash && r.status != ResultStatus::output_mismatch)) continue;
             auto &p = plan[i];
             auto matches = [&](const string &input) {
                 auto opts = o;
@@ -1782,14 +1832,12 @@ inline int Command(const string &exe, const vector<string> &args) {
                 else offset += chunk;
             }
             if (!WorkerInterrupted()) {
-                validate(reduce_output);
-                StagedOutput file(outputs[reduce_output]);
-                ofstream out(file.file, ios::binary);
-                out.write(reduced.data(), reduced.size());
-                out.close();
-                if (!out) throw CompileError { "cannot write reduced input" };
-                validate(reduce_output);
-                file.Publish(false);
+                publish(reduce_output, false, [&](const filesystem::path &path) {
+                    ofstream out(path, ios::binary);
+                    out.write(reduced.data(), reduced.size());
+                    out.close();
+                    if (!out) throw CompileError { "cannot write reduced input" };
+                });
             }
             break;
         }
@@ -1798,42 +1846,34 @@ inline int Command(const string &exe, const vector<string> &args) {
     vector<bool> reported_build(roots.size());
     for (size_t i = 0; i < plan.size(); i++) {
         auto root = plan[i].root;
-        if (builds[root].status != "build_ready") {
+        if (builds[root].status != ResultStatus::build_ready) {
             if (!reported_build[root]) results.push_back(&builds[root]);
             reported_build[root] = true;
-        } else if (attempts[i].status != "warmup") results.push_back(&attempts[i]);
+        } else if (attempts[i].status != ResultStatus::warmup) results.push_back(&attempts[i]);
     }
     Result coverage;
     if (!o.coverage.empty()) for (size_t i = 0; i < plan.size(); i++)
         if (!roots[plan[i].root].compile_fail && attempts[i].id.empty()) attempts[i].id = plan[i].id;
     string coverage_report;
     if (!Coverage(o, roots, selected, builds, attempts, coverage_report)) {
-        coverage.id = "<coverage>"; coverage.status = "coverage_failure";
+        coverage.id = "<coverage>"; coverage.status = ResultStatus::coverage_failure;
         coverage.detail = "coverage is incomplete or below the threshold";
         results.push_back(&coverage);
     }
-    if (!o.coverage.empty()) {
-        validate(coverage_output);
-        StagedOutput file(outputs[coverage_output]);
-        ofstream out(file.file, ios::binary);
+    if (!o.coverage.empty()) publish(coverage_output, true, [&](const filesystem::path &path) {
+        ofstream out(path, ios::binary);
         out.write(coverage_report.data(), coverage_report.size());
         out.close();
         if (!out) throw CompileError { cat("cannot write coverage report: ", o.coverage) };
-        validate(coverage_output);
-        file.Publish(true);
-    }
-    if (!o.json_report.empty()) {
-        validate(json_output);
-        StagedOutput report(outputs[json_output]);
-        ReportJsonFile(results, report.file);
-        validate(json_output);
-        report.Publish(true);
-    }
+    });
+    if (!o.json_report.empty()) publish(json_output, true, [&](const filesystem::path &path) {
+        ReportJsonFile(results, path);
+    });
     if (o.update && !WorkerInterrupted() && all_of(results.begin(), results.end(), [](auto r) {
-            return r->status == "build_ready" || r->status == "passed" || r->status == "skipped";
+            return r->status == ResultStatus::build_ready || r->status == ResultStatus::passed || r->status == ResultStatus::skipped;
         })) {
         vector<pair<size_t, unique_ptr<StagedOutput>>> staged;
-        for (auto &r : attempts) if (r.status == "passed") for (int i = 0; i < 2; i++) {
+        for (auto &r : attempts) if (r.status == ResultStatus::passed) for (int i = 0; i < 2; i++) {
             auto &target = r.snapshot_target[i];
             if (target.empty()) continue;
             auto slot = find(outputs.begin() + snapshot_start, outputs.end(), filesystem::path(target)) - outputs.begin();
@@ -1864,8 +1904,8 @@ inline int Command(const string &exe, const vector<string> &args) {
     } else ReportStructured(results, o);
     if (WorkerInterrupted()) return 130;
     int status = 0;
-    for (auto r : results) if (r->status != "not_run" && r->status != "build_ready" && !r->Pass())
-        status = max(status, r->status == "infra_error" ? 2 : 1);
+    for (auto r : results) if (r->status != ResultStatus::not_run && r->status != ResultStatus::build_ready && !r->Pass())
+        status = max(status, r->status == ResultStatus::infra_error ? 2 : 1);
     return status;
 }
 

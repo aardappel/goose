@@ -225,6 +225,14 @@ struct CompileError {
     DiagOrigin origin = DiagOrigin::internal;
 };
 
+inline Diagnostic UnlocatedDiagnostic(const CompileError &error) {
+    Diagnostic diagnostic;
+    diagnostic.message = diagnostic.text = error.msg;
+    diagnostic.stage = error.stage;
+    diagnostic.origin = error.origin;
+    return diagnostic;
+}
+
 // The native stack. The typechecker recurses once per function on the
 // compile-time call path, which is as long as the program makes it, so the
 // driver runs the passes on a thread with a stack of known size

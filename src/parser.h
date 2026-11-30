@@ -116,13 +116,7 @@ struct Parser {
     // driver and the server read them. A parser's error carries its
     // diagnostic; one without is reported as its text.
     void Report(const CompileError &e) {
-        if (e.diags.empty()) {
-            Diagnostic d;
-            d.message = d.text = e.msg;
-            d.stage = e.stage;
-            d.origin = e.origin;
-            ast.Report(d);
-        }
+        if (e.diags.empty()) ast.Report(UnlocatedDiagnostic(e));
         for (auto &d : e.diags) ast.Report(d);
     }
 
