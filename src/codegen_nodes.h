@@ -802,7 +802,23 @@ inline void InlineBlock::EmitBody(CodeGen &cg, const Dst &d) {
     cg.termjump = false;
 }
 
+// Whether a call of user code never resumes its caller (FnRecord::mayreturn):
+// its callee, or every case of a dispatch, aborts, loops forever or returns
+// from a function around the caller.
+inline bool CodeGen::NeverReturns(Call *c) {
+    if (c->builtin >= 0 || c->fvbody) return false;
+    auto never = [](const FnSpec *s) { return s && !s->record.mayreturn; };
+    if (!c->dispatch.empty()) return all_of(c->dispatch.begin(), c->dispatch.end(), never);
+    return never(c->spec);
+}
+
 inline void Call::CgAny(CodeGen &cg, const Dst &d) {
+    // A call that does not return fits any destination, whatever result type
+    // it declares (§7.3): its value never exists, so nothing is stored.
+    if (d.k != DK_DISCARD && cg.NeverReturns(this)) {
+        cg.EmitCall(this, Dst {});
+        return;
+    }
     // A result bound for a stack slot (a branch's value, say) is constructed
     // there as anywhere else, which is what copies in a resizable result
     // built behind a header of its own, or a returned reference's pointee.
