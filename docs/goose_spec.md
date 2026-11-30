@@ -1915,6 +1915,13 @@ never corrupt memory. Indexing through the array checks against current
 length; access through retained references does not (they were validly
 created).
 
+A live element may therefore hold a self-relative link to a slot past the
+length. A result received as a value that keeps only the live elements, such
+as a `T[]` or a `T[>..]`, drops those slots, while §4.3 requires a
+relocation to keep reference targets the same. So receiving a limited array
+that way is an error where a live element may hold a self-relative link to a
+slot past its length.
+
 ### 5.4 `reusable` arrays (safe allocation escape hatch)
 
 **Deprecated:** use the standard library's [`slot_pool<T>`](stdlib.md#slot_pool)
