@@ -1468,6 +1468,35 @@ payload is a C-like enum, one byte. A variant literal is
 Those of a generic enum, such as `enum Opt<T> { None, Some { v: T } }`, give
 its type arguments: `Opt<i64>.Some { v: 1 }`, `Opt<i64>.None`.
 
+### Explicit discriminants
+
+Any variant — with or without a payload — may specify an explicit integer
+tag with `= <const-expr>`. Discriminants must be distinct constant integer
+expressions in the `i32` range (`−2^31` through `2^31 − 1`). A variant
+without one takes `0` if it is first, or the previous variant's
+discriminant plus `1`. The enum's tag uses the smallest integer storage
+type (`u8`, `u16`, `u32`, `i8`, `i16`, or `i32`) that fits all of its
+discriminants. Spec §3.5.
+
+```goose
+enum Packet {
+    Ping = 1,
+    Pong,                     // 2
+    Data { len: u16 } = 16,
+    Error = -1,
+}
+
+fn main() {
+    let p: Packet[1] = [Packet.Pong];
+    let q: Packet[1] = [Packet.Data { len: 4 }];
+    print(bytes_of(p)[0], " ", bytes_of(q)[0]);
+}
+```
+
+```
+2 16
+```
+
 ### Two modes
 
 Every enum type can be stored two ways, chosen at the point of use by the

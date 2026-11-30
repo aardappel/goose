@@ -845,29 +845,26 @@ struct TypeCheck {
     bool ConstExtent(Ident *id, bool cap, int64_t &extent, set<VarDecl *> &visiting,
                      ConstUse *use);
 
-    bool ConstInt(Node *n, int64_t &v, ConstUse *use = nullptr) {
-        Val value;
+    bool ConstInt(Node *n, Val &value, ConstUse *use = nullptr) {
         bool literal;
         set<VarDecl *> visiting;
         if (!ConstIntValue(n, value, literal, visiting, use)) return false;
-        v = value.ival;   // Keep all 64 bits: u64 match patterns also use this path.
         return true;
     }
 
-    int64_t ConstIntOrError(Node *n, const char *context) {
-        int64_t v;
+    void ConstIntOrError(Node *n, Val &v, const char *context) {
         ConstUse use { n, context };
         if (!ConstInt(n, v, &use))
             Error(n, cat("constant integer expression expected for ", context));
-        return v;
     }
 
     // Evaluated A_FIXED size / A_LIMITED capacity, cached in the shared detail.
     int64_t ArraySize(TypeArray *a) {
         if (a->size < 0 && a->sizeexpr) {
-            auto v = ConstIntOrError(a->sizeexpr, "array size");
-            if (v < 0) Error(a->sizeexpr, "array size cannot be negative");
-            a->size = v;
+            Val v;
+            ConstIntOrError(a->sizeexpr, v, "array size");
+            if (v.ival < 0) Error(a->sizeexpr, "array size cannot be negative");
+            a->size = v.ival;
         }
         return a->size;
     }
@@ -1703,6 +1700,7 @@ struct TypeCheck {
     // at the declaration, so nothing has to be discovered per call site: the
     // base is that global's, everywhere.
 
+    void ResolveEnumDiscriminants();
     void ResolvePools();
     void ResolveIndexTypes();
     VarDef *NamedArrayComponent(VarDef *global, string_view name, Line line);
@@ -3089,6 +3087,7 @@ struct TypeCheck {
         }
         ResolvePools();
         ResolveIndexTypes();
+        ResolveEnumDiscriminants();
         // Validate all non-generic type declarations up front: clearer errors
         // than at first use, and unused decls get checked too.
         for (auto st : ast.structs)

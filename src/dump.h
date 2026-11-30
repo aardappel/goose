@@ -767,6 +767,10 @@ inline void EnumDecl::Dump(string &s, int ind) const {
             NL(s, ind + 1);
             s += "}";
         }
+        if (v.discriminant_expr) {
+            s += " = ";
+            v.discriminant_expr->Dump(s, ind + 1);
+        }
         s += ",";
     }
     NL(s, ind);

@@ -127,6 +127,21 @@ inline bool FitsIntStorage(int64_t v, bool uns, IntStorage s) {
     return v >= lo && v <= hi;
 }
 
+// Smallest integer storage type that holds every value in [lo, hi]
+// (unsigned when lo >= 0, signed otherwise).
+inline IntStorage MinIntStorage(int64_t lo, int64_t hi) {
+    if (lo >= 0) {
+        if (hi <= 255) return IS_U8;
+        if (hi <= 65535) return IS_U16;
+        if (hi <= (int64_t)UINT32_MAX) return IS_U32;
+        return IS_I64;
+    }
+    if (lo >= -128 && hi <= 127) return IS_I8;
+    if (lo >= -32768 && hi <= 32767) return IS_I16;
+    if (lo >= INT32_MIN && hi <= INT32_MAX) return IS_I32;
+    return IS_I64;
+}
+
 // A value as the storage holds it: the low bits, signed types sign-extended
 // back to 64. This is what §6.2's release-build wrap computes.
 inline int64_t WrapStorage(int64_t v, IntStorage s) {
@@ -1602,6 +1617,8 @@ struct SVariant {
     string_view doc;            // As SFunction::doc.
     vector<Field> fields;
     bool has_payload = false;   // Distinguishes "Point" from "Point {}".
+    Node *discriminant_expr = nullptr;
+    int64_t discriminant = 0;
 };
 
 struct SEnum {
@@ -1613,6 +1630,8 @@ struct SEnum {
     string_view doc;            // As SFunction::doc.
     vector<GenericParam> generics;
     vector<SVariant> variants;  // Stable once parsing completes; pointed at by TY_VARIANT.
+    unordered_map<int64_t, SVariant *> discriminants;
+    IntStorage tag_storage = IS_U8;
     vector<EnumInst *> insts;   // Instantiations (typecheck), owned by Ast.
     // As SStruct::broken, of its variants: those parsed before the error,
     // each whole.
@@ -1622,7 +1641,8 @@ struct SEnum {
         for (auto &v : variants) if (v.name == vname) return &v;
         return nullptr;
     }
-    // A variant's position, which is also its tag value.
+
+    // A variant's declaration position (distinct from its runtime discriminant).
     int VariantIndex(const SVariant *v) const {
         assert(v >= variants.data() && v < variants.data() + variants.size());
         return (int)(v - variants.data());

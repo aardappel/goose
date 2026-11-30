@@ -740,6 +740,11 @@ struct Parser {
                     ParseFieldList(v.fields, "variant body");
                     Expect(T_RCURLY, "enum variant");
                 }
+
+                if (IsNext(T_ASSIGN)) {
+                    v.discriminant_expr = ParseExpr();
+                }
+
                 en->variants.push_back(v);
                 KeepMember(&kept);
                 if (!IsNext(T_COMMA)) break;

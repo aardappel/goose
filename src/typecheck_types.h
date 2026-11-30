@@ -1070,6 +1070,38 @@ inline void TypeCheck::ValidateNamedComponents() {
     }
 }
 
+// Evaluates explicit and implicit enum discriminants (§3.5), enforces i32
+// range and uniqueness, and records the enum's smallest tag storage type.
+inline void TypeCheck::ResolveEnumDiscriminants() {
+    for (auto en : ast.enums) {
+        int64_t min = 0;
+        int64_t max = 0;
+        for (auto &v : en->variants) {
+            Val value;
+            if (v.discriminant_expr) {
+                ConstIntOrError(v.discriminant_expr, value, "discriminant");
+            } else if (&v > en->variants.data()) {
+                value.ival = (&v - 1)->discriminant + 1;
+            }
+
+            if (!FitsIntStorage(value.ival, value.uns, IS_I32))
+                Error(v.line, ConstsNoFit(value, ast.inttypes[IS_I32]));
+
+            min = std::min(min, value.ival);
+            max = std::max(max, value.ival);
+            v.discriminant = value.ival;
+
+            auto [it, inserted] = en->discriminants.emplace(v.discriminant, &v);
+            if (!inserted) {
+                Error(v.line, cat("duplicate discriminant ", v.discriminant, " for variant ",
+                                  en->name, ".", v.name, " (already used by ",
+                                  it->second->name, ") (§3.5)"));
+            }
+        }
+        en->tag_storage = MinIntStorage(min, max);
+    }
+}
+
 inline void TypeCheck::ResolvePools() {
     for (auto t : ast.alltypes) {
         if (t->kind != TY_REF || t->ref->poolname.empty()) continue;

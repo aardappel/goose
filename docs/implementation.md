@@ -5104,7 +5104,7 @@ classification recognizes members crossing an eight-byte boundary, including
 on Clang 18; packing still gives every field its byte-exact offset.
 
 Layout details needed for byte/C compatibility (`FixedSize`, `LayoutFields`,
-`LenStore`, `TagStore`):
+`LenStore`):
 
 * A default variable-array length is `u32`; `T[uN]` uses that unsigned
   width, and `T[varint]` uses unsigned LEB128. Static limited-array length

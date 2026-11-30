@@ -902,7 +902,7 @@ inline vector<string> CodeGen::EmitDispatch(Call *c, Dst d0, vector<Dst> *alldst
             } else {
                 p = GenPtr(sn);
             }
-            tag = cat("*(", IntCT(TagStore(ei->en)), " *)", p);
+            tag = cat("*(", IntCT(ei->en->tag_storage), " *)", p);
             // A reference input can also decay to a by-value case parameter.
             // Copy its value now; reference cases retain the original pointer.
             // Only a variable-size variant needs the whole value on a data

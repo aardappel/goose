@@ -560,8 +560,17 @@ enum Shape {
 
 ADTs are the only dynamic-polymorphism mechanism in the language: there is
 no inheritance, and there are no traits or vtables. An ADT is represented
-as an integer tag (the smallest storage type that fits the variant count,
-default `u8`) followed by the payload.
+as an integer tag followed by the payload.
+
+Variants may optionally specify an explicit integer discriminant with
+`= <const-expr>` (payload-less or payload-bearing). Discriminants are
+evaluated as constant integer expressions that must fit in `i32`
+(`−2^31` through `2^31 − 1`). A variant without an explicit discriminant
+takes `0` if it is first, or the previous variant's discriminant plus `1`
+(which must also fit in `i32`). All discriminants within an enum must be
+distinct. The tag uses the smallest integer storage type (`u8`, `u16`, `u32`,
+`i8`, `i16`, or `i32`) that fits all discriminant values (default `u8`
+when all discriminants are `0..255`).
 
 Every ADT *type* can be used in two modes, chosen at the use site by the
 containing declaration:

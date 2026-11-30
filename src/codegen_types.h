@@ -623,7 +623,7 @@ inline string CodeGen::CT(TypeExpr *t, bool unaligned) {
             assert(!t->enu->varmode);
             auto ei = EIOf(t);
             EnsureTagEnum(ei);
-            Append(d, "struct ", name, " {\n    ", IntCT(TagStore(ei->en), false), " tag;\n");
+            Append(d, "struct ", name, " {\n    ", IntCT(ei->en->tag_storage, false), " tag;\n");
             string members;
             for (size_t vi = 0; vi < ei->en->variants.size(); vi++) {
                 if (EmptyLayout(ei->en->variants[vi].fields)) continue;
@@ -707,7 +707,7 @@ inline void CodeGen::EnsureTagEnum(EnumInst *ei) {
     tagprefix[ei] = base;
     string d = "enum {\n";
     for (size_t vi = 0; vi < ei->en->variants.size(); vi++)
-        Append(d, "    ", base, "_", Sanitize(ei->en->variants[vi].name), "_k = ", vi,
+        Append(d, "    ", base, "_", Sanitize(ei->en->variants[vi].name), "_k = ", IntStr(ei->en->variants[vi].discriminant),
                ",\n");
     d += "};\n\n";
     tdecls += d;
@@ -811,9 +811,10 @@ inline void CodeGen::EmitSizeWalk(string &b, TypeExpr *t, const string &q) {
         case TY_ENUM: {
             auto ei = EIOf(t);
             auto ts = TagSize(ei->en);
-            Append(b, "    switch (*(", IntCT(TagStore(ei->en)), " *)", q, ") {\n");
+            Append(b, "    switch (*(", IntCT(ei->en->tag_storage), " *)", q, ") {\n");
             for (size_t vi = 0; vi < ei->en->variants.size(); vi++) {
-                Append(b, "    case ", vi, ": { ", q, " += ", ts, ";\n");
+                auto tagk = TagConst(ei, (int)vi);
+                Append(b, "    case ", tagk, ": { ", q, " += ", ts, ";\n");
                 string inner;
                 EmitSizeWalk(inner, VariantType(t, (int)vi), q);
                 b += inner;
@@ -966,7 +967,7 @@ inline void CodeGen::EmitVerifyLink(string &b, TypeExpr *rt, TypeExpr *elem, con
     if (variant) {
         auto ei = EIVar(pt);
         vi = ei->en->VariantIndex(pt->var->variant);
-        ts = TagStore(ei->en);
+        ts = ei->en->tag_storage;
         skip = IntSize(ts);
     }
     if (rt->ref->optional) Append(b, "    if (", off, " != 0) {\n");
@@ -983,9 +984,11 @@ inline void CodeGen::EmitVerifyLink(string &b, TypeExpr *rt, TypeExpr *elem, con
     else
         Append(b, "        if (!GS_BM_GET(bm, ", v,
                ")) return -1;\n");
-    if (variant)
+    if (variant) {
+        auto ei = EIVar(pt);
         Append(b, "        if (n - ", v, " < ", skip, " || *(const ", IntCT(ts), " *)(p + ",
-               v, ") != ", vi, ") return -1;\n");
+               v, ") != ", TagConst(ei, (int)vi), ") return -1;\n");
+    }
     Append(b, "    }\n");
 }
 
@@ -1191,7 +1194,7 @@ inline void CodeGen::EmitVerifyWalk(string &b, TypeExpr *t, TypeExpr *elem, cons
             // a C switch with no default, so an out-of-range one would be a
             // jump into nothing.
             auto ei = EIOf(t);
-            auto ts = TagStore(ei->en);
+            auto ts = ei->en->tag_storage;
             auto nv = (int64_t)ei->en->variants.size();
             auto fix = !t->enu->varmode;
             auto v = VTmp();
@@ -1201,12 +1204,11 @@ inline void CodeGen::EmitVerifyWalk(string &b, TypeExpr *t, TypeExpr *elem, cons
             Append(b, "        if (n - ", q, " < ", fix ? FixedSize(t) : IntSize(ts),
                    ") return -1;\n");
             Append(b, "        ", v, "t = (int64_t)*(const ", IntCT(ts), " *)(p + ", q, ");\n");
-            Append(b, "        if ((uint64_t)", v, "t >= ", nv, "u) return -1;\n");
             Append(b, "        ", q, " += ", IntSize(ts), ";\n");
             Append(b, "        switch (", v, "t) {\n");
             for (int64_t i = 0; i < nv; i++) {
                 auto vt = VariantType(t, (int)i);
-                Append(b, "        case ", i, ": {\n");
+                Append(b, "        case ", TagConst(ei, (int)i), ": {\n");
                 if (!fix || NeedsVerifyWalk(vt)) EmitVerifyWalk(b, vt, elem, q, links);
                 Append(b, "        } break;\n");
             }
@@ -1232,6 +1234,7 @@ inline bool CodeGen::HasFieldDefaults(TypeExpr *t) {
     switch (t->kind) {
         case TY_STRUCT: case TY_ENUM: case TY_VARIANT: {
             if (t->kind == TY_ENUM && t->enu->varmode) return false;
+            if (t->kind == TY_ENUM && !t->enu->en->variants.empty() && t->enu->en->variants[0].discriminant) return true;
             auto runs = FieldRuns(t);
             if (t->kind == TY_ENUM) runs = runs.first(1);   // Variant 0 is the default variant.
             for (auto &run : runs)
@@ -1630,12 +1633,13 @@ inline void CodeGen::EmitEqWalk(string &bo, TypeExpr *t, const string &pa, const
         case TY_ENUM: {
             auto ei = EIOf(t);
             auto ts = TagSize(ei->en);
-            auto tt = IntCT(TagStore(ei->en));
+            auto tt = IntCT(ei->en->tag_storage);
             Append(bo, I, "if (*(", tt, " *)", pa, " != *(", tt, " *)", pb,
                    ") return 0;\n");
             Append(bo, I, "switch (*(", tt, " *)", pa, ") {\n");
             for (size_t vi = 0; vi < ei->en->variants.size(); vi++) {
-                Append(bo, I, "case ", vi, ": {\n");
+                auto tagk = TagConst(ei, (int)vi);
+                Append(bo, I, "case ", tagk, ": {\n");
                 Append(bo, I, pa, " += ", ts, "; ", pb, " += ", ts, ";\n");
                 EmitEqWalk(bo, VariantType(t, (int)vi), pa, pb, depth + 1);
                 Append(bo, I, "} break;\n");

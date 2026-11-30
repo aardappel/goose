@@ -1090,7 +1090,7 @@ inline string CodeGen::AdaptToFixed(Loc lv, TypeExpr *et, Line ln) {
         auto ts = TagSize(ei->en);
         auto tv = T();
         FixedLocal(et, tv);
-        L(tv, ".tag = *(", IntCT(TagStore(ei->en)), " *)(", lv.s, ")", ";");
+        L(tv, ".tag = *(", IntCT(ei->en->tag_storage), " *)(", lv.s, ")", ";");
         L("switch (", tv, ".tag) {");
         for (size_t vi = 0; vi < ei->en->variants.size(); vi++) {
             auto psz = VariantLayout(ei, (int)vi).size;

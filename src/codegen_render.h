@@ -218,7 +218,7 @@ inline void CodeGen::RenderLoc(Loc &out, Loc lv, TypeExpr *t, bool nested, Call 
             auto ts = TagSize(ei->en);
             string tag;
             if (lv.val) tag = cat(lv.s, ".tag");
-            else if (varmode) tag = cat("*(", IntCT(TagStore(ei->en)), " *)(", lv.s, ")");
+            else if (varmode) tag = cat("*(", IntCT(ei->en->tag_storage), " *)(", lv.s, ")");
             else tag = cat("((", CT(t), " *)(", lv.s, "))->tag");
             L("switch (", tag, ") {");
             for (size_t vi = 0; vi < ei->en->variants.size(); vi++) {

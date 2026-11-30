@@ -2683,8 +2683,10 @@ inline void TypeCheck::TypeParamSizes(TypeExpr *t, const vector<GenericParam> &g
 }
 
 inline int64_t TypeCheck::FillCount(Node *n) {
+    Val v;
     ConstNames(n, "array fill count");
-    return ConstIntOrError(n, "array fill count");
+    ConstIntOrError(n, v, "array fill count");
+    return v.ival;
 }
 
 // Array extents and fill counts obey the same integer types as expressions

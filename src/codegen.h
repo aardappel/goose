@@ -456,8 +456,7 @@ struct CodeGen {
     static const char *RelCT(IntStorage s, bool uns = false);
     static const char *RelCT(TypeExpr *rt);
 
-    IntStorage TagStore(SEnum *en) { return en->variants.size() <= 256 ? IS_U8 : IS_U16; }
-    int64_t TagSize(SEnum *en) { return IntSize(TagStore(en)); }
+    int64_t TagSize(SEnum *en) { return IntSize(en->tag_storage); }
 
     // Packed layout of a run of fields: byte offsets aligned with the fields
     // vector (pads get their own offset), plus the total size. Fixed types

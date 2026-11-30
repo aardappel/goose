@@ -615,7 +615,7 @@ inline void MatchExpr::CgAny(CodeGen &cg, const Dst &d) {
         } else {
             p = cg.GenPtr(scrutinee);
         }
-        tag = varmode ? cat("*(", cg.IntCT(cg.TagStore(ei->en)), " *)", p)
+        tag = varmode ? cat("*(", cg.IntCT(ei->en->tag_storage), " *)", p)
                       : cat("((", cg.CT(enumtype), " *)", p, ")->tag");
     } else {
         // The value is read twice, for its tag and for an arm's binder, which

@@ -451,9 +451,12 @@ struct Analysis {
         }
         for (auto st : a.structs)
             for (auto &f : st->fields) if (f.defaultval) visit(f.defaultval, false);
-        for (auto en : a.enums)
-            for (auto &v : en->variants)
+        for (auto en : a.enums) {
+            for (auto &v : en->variants) {
+                if (v.discriminant_expr) visit(v.discriminant_expr, false);
                 for (auto &f : v.fields) if (f.defaultval) visit(f.defaultval, false);
+            }
+        }
         for (auto g : a.globals) {
             for (auto init : g->inits) visit(init, false);
         }

@@ -530,7 +530,7 @@ inline void CodeGen::GenConstruct(Node *n, const string &stk, TypeExpr *want, co
         // A payload-less variant constant in variable mode: just the tag.
         assert(et->kind == TY_ENUM && et->enu->varmode);
         auto ei = EIOf(et);
-        EmitValStoreTag(stk, TagStore(ei->en),
+        EmitValStoreTag(stk, ei->en->tag_storage,
                         TagConst(ei, ei->en->VariantIndex(d->variantconst)));
         if (!lenlv.empty()) L(lenlv, " = 0;");
         return;
@@ -754,7 +754,7 @@ inline void CodeGen::GenAdtAdapted(TypeExpr *from, TypeExpr *to, const Dst &d, L
 inline Dst CodeGen::VariantBehindTag(TypeExpr *from, TypeExpr *to, const Dst &d) {
     assert(d.k == DK_STACK);
     auto ei = EIOf(to);
-    EmitValStoreTag(d.s, TagStore(ei->en), TagConst(ei, ei->en->VariantIndex(from->var->variant)));
+    EmitValStoreTag(d.s, ei->en->tag_storage, TagConst(ei, ei->en->VariantIndex(from->var->variant)));
     auto rz = IsResz(from);
     if (!d.lenlv.empty() && !rz) L(d.lenlv, " = 0;");
     return Dst { DK_STACK, d.s, from, rz ? d.lenlv : "" };
@@ -917,7 +917,7 @@ inline bool CodeGen::RzShape(TypeExpr *t, int64_t &prefix, TypeExpr *&elem) {
 
 inline void CodeGen::GenVarEnumFromLoc(Loc lv, TypeExpr *et, const string &stk) {
     auto ei = EIOf(et);
-    auto ts = TagStore(ei->en);
+    auto ts = ei->en->tag_storage;
     if (lv.t->kind == TY_VARIANT) {
         auto vi = ei->en->VariantIndex(lv.t->var->variant);
         EmitValStoreTag(stk, ts, TagConst(ei, vi));
@@ -1089,7 +1089,7 @@ inline void CodeGen::FixedLitAtStk(Node *n, const string &stk) {
     assert(et->kind == TY_ENUM && !et->enu->varmode && sl->variant);
     auto ei = EIOf(et);
     auto vi = ei->en->VariantIndex(sl->variant);
-    EmitValStoreTag(stk, TagStore(ei->en), TagConst(ei, vi));
+    EmitValStoreTag(stk, ei->en->tag_storage, TagConst(ei, vi));
     auto &lo = VariantLayout(ei, vi);
     emitfields(ei->en->variants[vi].fields, ei->vftypes[vi], lo, lo.size, TagSize(ei->en));
     Gap(FixedSize(et) - TagSize(ei->en) - lo.size);
@@ -1300,7 +1300,7 @@ inline void CodeGen::GenStructLit(StructLit *sl, const string &stk, const string
         assert(et->enu->varmode && sl->variant);
         auto ei = EIOf(et);
         auto vi = ei->en->VariantIndex(sl->variant);
-        EmitValStoreTag(stk, TagStore(ei->en), TagConst(ei, vi));
+        EmitValStoreTag(stk, ei->en->tag_storage, TagConst(ei, vi));
         // A resizable-class ADT: variants without a resizable tail leave
         // the receiving header length zero.
         if (!lenlv.empty() && IsFix(VariantType(et, vi))) L(lenlv, " = 0;");

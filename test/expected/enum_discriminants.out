@@ -1,0 +1,10 @@
+u8 1 6
+i8 1 128
+u16 2 1 1
+i16 2 127 255
+i32 4 1 3 true false
+shape 7 12 -1 true false
+verify true true false
+var 3 -1 true false true true
+rellink true 42
+default true 5 true true
