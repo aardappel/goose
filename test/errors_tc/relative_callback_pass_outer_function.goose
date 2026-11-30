@@ -1,4 +1,3 @@
-// xfail: accepts-invalid
 // error: while saved is still used
 // The callback passes the outer function, which still reads saved after the clear (§5.1).
 fn run<F>() { F(); }

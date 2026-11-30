@@ -1,4 +1,3 @@
-// xfail: accepts-invalid
 // error: while saved is still used
 // The initializer resolves value to the function. Its new binding begins after the initializer.
 fn invoke<F>() -> i64 { F() }

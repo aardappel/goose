@@ -2452,8 +2452,9 @@ where its name occurs:
   condition, a `match` scrutinee, and a `for` sequence; an else-if has its own
   path for this purpose.
 
-A `for` binding is always live. `MentionsName` follows calls of nested
-functions by name into their bodies. The body of a function value being
+A `for` binding is always live. `MentionsName` follows nested functions by
+name into their bodies, where they are called and where they are passed as a
+static function argument. The body of a function value being
 checked (an `isfunval` frame's own block) counts as a whole for a variable
 declared outside it, since the function running it may call it again. Only
 what is checked in the variable's own frame, or in a frame lexically nested

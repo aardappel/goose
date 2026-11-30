@@ -1,4 +1,3 @@
-// xfail: accepts-invalid
 // error: cannot clear nodes while saved is still used
 // The function passed to invoke reads saved after the clear (§§5.1, 7.6).
 fn invoke<F>() -> i64 { F() }

@@ -1663,8 +1663,9 @@ body counts wherever the body names it, as in a loop. Only code that can
 name the variable counts (the code of its own function, and of the nested
 functions and function values written in it), so the same name in another
 function is a different variable. "Named" is syntactic: any mention counts,
-including a call of a nested function that mentions the variable, so the
-test never depends on what the optimizer proved.
+including a nested function that mentions the variable, called or passed as
+a function argument (§7.6), so the test never depends on what the optimizer
+proved.
 
 A reference whose last use is before the shrink is dead, even if its block
 has not ended: `let w = line[..5]; print(w); line.clear();` is fine. A
