@@ -142,6 +142,34 @@ enum Shape { Dot, Circle { r: f64 }, }
           (primitive_type))))))
 
 ========================================
+Enum with explicit discriminants
+========================================
+
+enum Packet { Ping = 1, Pong, Data { len: u16 } = 16, Error = -1 }
+
+---
+
+(source_file
+  (enum_declaration
+    (identifier)
+    (enum_variant
+      (identifier)
+      (int_literal))
+    (enum_variant
+      (identifier))
+    (enum_variant
+      (identifier)
+      (field_declaration_list
+        (field_declaration
+          (identifier)
+          (primitive_type)))
+      (int_literal))
+    (enum_variant
+      (identifier)
+      (unary_expression
+        (int_literal)))))
+
+========================================
 Type alias of a function type
 ========================================
 

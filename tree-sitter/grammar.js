@@ -201,6 +201,7 @@ module.exports = grammar({
     enum_variant: $ => seq(
       field('name', $.identifier),
       optional(field('body', $.field_declaration_list)),
+      optional(seq('=', field('discriminant', $._expression))),
     ),
 
     type_alias_declaration: $ => seq(
