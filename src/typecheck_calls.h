@@ -1227,8 +1227,11 @@ inline Val TypeCheck::TryDispatch(Call *c, vector<SFunction *> &cands, FnSpec *e
     // converting back to the ADT, and a case of it would be handed the
     // payload where it takes the ADT. It gets the call where dispatch does
     // not, as the integer-to-float last resort among them (ResolveCall).
+    // Like a match, which needs an arm (CheckMatch), a dispatch needs a
+    // case, so an enum without variants dispatches nowhere.
     auto dispatches = [&](vector<Val> &vals, size_t pos, TypeExpr *et, bool isref,
                           bool defaults, vector<MatchInfo> &vm) {
+        if (et->enu->en->variants.empty()) return false;
         for (auto &var : et->enu->en->variants) {
             auto vt = ast.VariantTypeOf(et, &var, c->line);
             auto saved = vals[pos];
