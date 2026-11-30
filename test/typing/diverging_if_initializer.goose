@@ -1,4 +1,3 @@
-// xfail: typecheck initializer has no value
 // Each branch calls a function declared to return i64, so the if has type i64 (§7.3).
 fn stop() -> i64 { abort("stop"); }
 fn pick(f: bool) -> i64 {

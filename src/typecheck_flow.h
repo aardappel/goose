@@ -1189,6 +1189,11 @@ inline Val TypeCheck::MergeVals(const Val &a, bool areach, const Val &b, bool br
 // array a whole-array slice of itself, and they point where that says.
 inline Val TypeCheck::JoinBranches(const Val &a, bool areach, const Val &b, bool breach,
                                    Node *at, bool wantvalue, bool onjoin) {
+    if (!areach && !breach) {
+        auto v = b;
+        v.nominal = a.nominal && b.nominal && TypeEq(a.nominal, b.nominal) ? b.nominal : nullptr;
+        return v;
+    }
     if (!areach) return b;
     if (!breach) return a;
     auto elem = [](const Val &x) -> TypeExpr * {
@@ -1499,7 +1504,7 @@ inline Val TypeCheck::CheckBlockVal(Block *b, TypeExpr *expected, bool wantvalue
     } else if (wantvalue && reachable && expected && expected->kind != TY_VOID) {
         Error(b, "block used as a value must end in an expression");
     }
-    if (!reachable) v.type = nullptr;  // Bottom: the block never produces.
+    if (!reachable) Bottom(v);  // The block never produces.
     PopScope();
     CheckBranchRoot(v, CurDepth(), b->tail, "block");
     b->exprtype = v.type ? v.type : ast.voidtype;
@@ -1560,7 +1565,7 @@ inline Val TypeCheck::CheckMatch(MatchExpr *m, TypeExpr *expected, bool wantvalu
             CheckStmtExpr(arm.body);
         }
         auto aflow = SaveFlow();
-        if (!reachable) av.type = nullptr;
+        if (!reachable) Bottom(av);
         PopScope();
         CheckBranchRoot(av, CurDepth(), arm.body, "match arm");
         if (first) {

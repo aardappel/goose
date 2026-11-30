@@ -692,6 +692,12 @@ struct Prov : Roots {
 enum ConstKind { CK_NONE, CK_INT, CK_FLT };
 struct Val : Prov {
     TypeExpr *type = nullptr;
+    // A construct none of whose branches produces (type null, the bottom a
+    // join passes over): the type their values have where they all agree,
+    // which a not returning call's has (§7.3). It is the construct's type
+    // where nothing joins it with a value that is produced
+    // (TypeCheck::VoidIfBottom).
+    TypeExpr *nominal = nullptr;
     ConstKind ck = CK_NONE;
     int64_t ival = 0;
     bool uns = false;            // CK_INT: ival's bits are a u64 above i64.max.

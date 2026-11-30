@@ -2768,7 +2768,10 @@ assigned or is returned to, and any branch's or body's value, whatever
 type it declares: `let n: i64 = stopped();` for a `stopped() -> Pair` that
 aborts. Its value never exists, and a specialization can make a call stop
 returning (a `const if`, §6.5) where another of the same function returns.
-Overload resolution still matches its declared type.
+Overload resolution still matches its declared type. A construct none of
+whose branches falls through has the type its branches' values declare,
+where they all declare the same one, as a lone such call has its own:
+`let p = if c { stopped() } else { stopped() };` makes `p` a `Pair`.
 
 After a proven exit, the remaining statements and trailing expression in
 that block are neither typechecked nor emitted. They still must parse.

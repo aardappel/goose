@@ -2122,8 +2122,13 @@ struct TypeCheck {
     // consumes an expression's value it is a value-less expression, like a
     // call to abort, and reads as void.
     Val VoidIfBottom(Val v) {
-        if (!v.type) v.type = ast.voidtype;
+        if (!v.type) v.type = v.nominal ? v.nominal : ast.voidtype;
         return v;
+    }
+    // A branch's value where the branch does not fall through.
+    static void Bottom(Val &v) {
+        if (v.type && v.type->kind != TY_VOID) v.nominal = v.type;
+        v.type = nullptr;
     }
     Val CheckRefOf(Unary *x);
     void FoldInt(TType op, Val &l, Val &r, Val &out, Node *at);
