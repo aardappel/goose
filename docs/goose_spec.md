@@ -1573,10 +1573,11 @@ reference into the array was stored into it.
 
 A value is never a holder if its type cannot hold a reference to anything
 the array's elements contain by value, through any number of references. Nor
-is a value linked by relative references alone (a node pool), since relative
-references point within their own root. A reference to a whole array or
-table is not a reference into its elements, and a shrink leaves it pointing
-at the array or table:
+is a value linked by relative references alone (a node pool) a holder of
+references into another array, since relative references point within their
+own root. Links within the array's own root are checked separately, below. A
+reference to a whole array or table is not a reference into its elements,
+and a shrink leaves it pointing at the array or table:
 `struct Walk { start: Cell&, text: u8[>..]&, path: Pos[>..] }` holds nothing
 a shrink of `path` frees, and `w.path.clear()` through `w: Walk&` may be
 followed by any use of `w`. A view of the elements taken through such a
@@ -1626,6 +1627,16 @@ shrink, or only in a copy of it, does not pass.
 `struct S { pool: i64[>..]&, refs: (i64&)[>..] }` also passes: the path to
 the pool is no reference into it, and a view taken through it is stored, if
 at all, in `refs`.
+
+**Self-relative links into the array.** A self-relative link may point into
+the array from storage of the same root: another of its elements, a field of
+the value whose tail it is, or a fixed or limited array in that value. A
+shrink must not leave such a link naming an element it removes. Links stored
+in the removed elements go with them. A limited array's slots past its length
+(§5.3) keep what they hold, so links in them count while a reference or slice
+into those slots may be live. A shrink is an error where storage that
+survives it may hold a link that the compiler cannot show names an element
+the shrink keeps.
 
 A shrink must also preserve the storage that an enclosing `for` loop walks
 (§6.5). This includes every reference or slice on the path to the sequence,
