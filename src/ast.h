@@ -680,10 +680,13 @@ struct OwnViewMark {
     void clear() { n = 0; saturated = false; }
     // The handles both paths' bindings may name: the union of this path's
     // and the other's, saturating past four (the consume of any handle a
-    // saturated view may name is then judged as if it answered to it).
+    // saturated view may name is then judged as if it answered to it). The
+    // union keeps samples from both sides, so a saturated mark always names
+    // at least one answerable handle: a path may have emptied its binding
+    // (a rebind), and a diagnostic still names the handle it may name.
     void union_with(const OwnViewMark &o) {
-        if (o.saturated) { saturated = true; return; }
         for (auto k = 0; k < o.n; k++) add(o.v[k]);
+        if (o.saturated) saturated = true;
     }
     bool operator==(const OwnViewMark &) const = default;
 };

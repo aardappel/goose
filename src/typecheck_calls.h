@@ -3988,10 +3988,29 @@ inline void TypeCheck::CheckReturn(Return *r) {
     }
     // A defer's claim consumes what it releases at every exit of its scope,
     // this return included (§4.3): a view of a claimed handle returned here
-    // would read stale bytes in the caller (§5.5).
-    if (ownused && reachable && tf == (int)frames.size() - 1)
+    // would read stale bytes in the caller (§5.5). A mark saturated past
+    // four names every handle, not just the samples it kept, so the
+    // identity loop cannot read it: it is judged against any handle whose
+    // claim this return's defers run, the first one standing for the rest.
+    if (ownused && reachable && tf == (int)frames.size() - 1) {
+        VarDef *anyclaim = nullptr;
+        for (auto i = frames[tf].scopebase; i < (int)scopes.size() && !anyclaim; i++)
+            if (scopes[i].ownclaims)
+                for (auto ov : vars)
+                    if (ov->owned && ov->own.state == OS_CLAIMED &&
+                        ov->own.claim == scopes[i].serial) {
+                        anyclaim = ov;
+                        break;
+                    }
         for (auto &v : vals) {
-            if (v.isnull || v.emptyarr || v.ownviews.saturated) continue;
+            if (v.isnull || v.emptyarr) continue;
+            if (v.ownviews.saturated) {
+                if (anyclaim)
+                    Error(r, cat("what this return hands on is a view of ", anyclaim->name,
+                                 ", which the defer", OwnWhere(anyclaim->own.at),
+                                 " releases as it exits"));
+                continue;
+            }
             for (auto k = 0; k < v.ownviews.n; k++) {
                 auto ov = v.ownviews.v[k];
                 if (ov->own.state == OS_CLAIMED)
@@ -4000,6 +4019,7 @@ inline void TypeCheck::CheckReturn(Return *r) {
                                  " releases as it exits"));
             }
         }
+    }
     // The return leaves every scope of its function, and of the calls
     // between here and it: nothing they declared may still hold an own
     // value, but for a trusted fn's own parameters at its own return.
