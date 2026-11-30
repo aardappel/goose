@@ -1665,7 +1665,9 @@ functions and function values written in it), so the same name in another
 function is a different variable. "Named" is syntactic: any mention counts,
 including a nested function that mentions the variable, called or passed as
 a function argument (§7.6), so the test never depends on what the optimizer
-proved.
+proved. It goes by name: a mention counts even where a declaration in
+between makes the name another variable's, as an inner `let` of the same
+name, or a nested function's free variable of that name, does.
 
 A reference whose last use is before the shrink is dead, even if its block
 has not ended: `let w = line[..5]; print(w); line.clear();` is fine. A
