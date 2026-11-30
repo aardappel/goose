@@ -1554,6 +1554,22 @@ inline void TypeCheck::GrowOnlyShrinkAt(Node *c, const string &op, VarDef *vd,
                          ": an index type names ", ia->name, ", so its length never goes "
                          "down (§3.11)"));
     }
+    // A sequential array's elements vary in size, so after a clear or a
+    // whole assignment others overlay the removed ones at other offsets: a
+    // self-relative link to a removed one from the root's storage beside the
+    // array would name the middle of another (§5.1). Which elements a link
+    // names is not tracked, so that storage may hold no link into them. A
+    // parameter class's storage is its call sites' to judge, where a
+    // callee's shrink names the value holding the array; a whole assignment
+    // of that value replaces what it holds beside the array too.
+    auto tail = !arr ? nullptr
+                : arr->kind == TY_ARRAY ? arr
+                : rebuilding ? nullptr : ResizableArrayIn(arr);
+    if (tail && !bound && vd->type && ClassOf(tail->arr->sub) != SC_FIXED &&
+        LinksInto(LoadType(vd->type), tail->arr->sub, tail))
+        Error(c, cat("cannot ", op, " ", what, ": ", vd->name, " may hold a self-relative link "
+                     "beside the array to a removed element of ", TypeStr(tail), ", whose "
+                     "elements vary in size, so another would overlay it (§5.1)"));
     // The elements freed: of the array itself, or for a bound, of an array
     // of its type. A parameter class's storage is not known here.
     auto arrtype = ShrunkType(vd, bound);

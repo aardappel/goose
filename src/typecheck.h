@@ -1795,7 +1795,7 @@ struct TypeCheck {
     bool CanContain(TypeExpr *t, TypeExpr *of);
     bool CanContainWalk(TypeExpr *t, TypeExpr *of);
     bool MayHoldValueOf(TypeExpr *t, TypeExpr *of);
-    bool LinksInto(TypeExpr *t, TypeExpr *in);
+    bool LinksInto(TypeExpr *t, TypeExpr *in, TypeExpr *skip = nullptr);
     void NoLimitedLinkDrop(Node *n, TypeExpr *from, TypeExpr *to);
     bool MaySameType(TypeExpr *a, TypeExpr *b);
     void ReachedThroughRefs(TypeExpr *t, vector<TypeExpr *> &out);

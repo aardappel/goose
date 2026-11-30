@@ -1,4 +1,3 @@
-// xfail: accepts-invalid
 // error: removed element
 // list.head links into list.nodes, which the clear empties. The next push reuses those bytes (§5.1).
 struct Node { name: u8[], next: Node&<u32>? }

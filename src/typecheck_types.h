@@ -1228,13 +1228,15 @@ inline bool TypeCheck::MayHoldValueOf(TypeExpr *t, TypeExpr *of) {
 
 // Whether a value of type t holds a self-relative link by value, at any
 // depth, whose pointee may lie in a value of type `in`: one of them, a part
-// of one, or a byte of one, which a bytes_of view links to (§3.9).
-inline bool TypeCheck::LinksInto(TypeExpr *t, TypeExpr *in) {
+// of one, or a byte of one, which a bytes_of view links to (§3.9). Parts of
+// type `skip` are left out.
+inline bool TypeCheck::LinksInto(TypeExpr *t, TypeExpr *in, TypeExpr *skip) {
+    if (skip && TopConstEq(t, skip)) return false;
     switch (t->kind) {
         case TY_REF:
             return IsSelfRelRef(t) && (IsU8(t->ref->sub) || MayHoldValueOf(in, t->ref->sub));
-        case TY_ARRAY: return LinksInto(t->arr->sub, in);
-        default: return AnyField(t, [&](TypeExpr *ft) { return LinksInto(ft, in); });
+        case TY_ARRAY: return LinksInto(t->arr->sub, in, skip);
+        default: return AnyField(t, [&](TypeExpr *ft) { return LinksInto(ft, in, skip); });
     }
 }
 
