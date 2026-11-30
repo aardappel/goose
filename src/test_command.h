@@ -156,7 +156,7 @@ struct ExpectedDiagnostic { string stage, file, message; int line, col; };
 struct Expectation {
     vector<ExpectedDiagnostic> errors, warnings;
     string abort, phase = "body", input, cwd, streams[2];
-    map<string, optional<string>> env;
+    WorkerEnv env;
     bool abort_expected = false;
     map<string, Expectation> cases;
 };
@@ -183,21 +183,21 @@ inline string Fixture(const string &root, const string &value, bool directory = 
     return Path(path);
 }
 
-inline void EnvEntry(map<string, optional<string>> &env, const string &k, optional<string> v) {
+inline void EnvEntry(WorkerEnv &env, const string &k, optional<string> v) {
     if (k.empty() || k.find_first_of("=\r\n") != string::npos || k.find('\0') != string::npos ||
         (v && v->find('\0') != string::npos)) throw CompileError { "invalid environment overlay" };
-    env[k] = std::move(v);
+    env.insert_or_assign(k, std::move(v));
 }
-inline void DecodeEnv(const Json &obj, map<string, optional<string>> &env) {
+inline void DecodeEnv(const Json &obj, WorkerEnv &env) {
     if (obj.kind != Json::OBJECT) throw CompileError { "env must be an object" };
-    set<string> seen;
+    set<string, WorkerEnvKeyLess> seen;
     for (auto &[k, v] : obj.obj) {
         if (!seen.insert(k).second || (v.kind != Json::STRING && v.kind != Json::NUL))
             throw CompileError { "env values must be strings or null, with unique keys" };
         EnvEntry(env, k, v.kind == Json::STRING ? optional<string>(v.str) : nullopt);
     }
 }
-inline string EncodeEnv(const map<string, optional<string>> &env) {
+inline string EncodeEnv(const WorkerEnv &env) {
     string out = "{";
     for (auto &[k, v] : env) Append(out, out.size() == 1 ? "" : ",", Quote(k), ':', v ? Quote(*v) : "null");
     return out + '}';
@@ -353,7 +353,7 @@ struct Options {
     string backend = "jit", format = "text", input, cwd, stdlib, cc, coverage, coverage_format = "lcov";
     string color = "auto";
     filesystem::path json_report;
-    map<string, optional<string>> env;
+    WorkerEnv env;
     bool list = false, shuffle = false, failfast = false, fetch = false, native = false, bench = false;
     bool debug = false, verbose = false, sanitize = false, update = false;
     int jobs = 1, repeat = 1, opt = DEFAULTOPTLEVEL, warmup = 2, samples = 5, mutations = 0;
@@ -840,7 +840,7 @@ inline int JitWorker(const string &exe, const string &artifact, vector<string> a
     RunOnCompilerStack([&] { jit = CompileJit(src, JitLibPath(DirOf(exe)), symbols); return 0; });
     auto us = chrono::duration_cast<chrono::microseconds>(chrono::steady_clock::now() - started).count();
     Write(args.at(1) + ".jit", to_string(us));
-    map<string, optional<string>> env;
+    WorkerEnv env;
     if (auto e = casefile.Get("env")) DecodeEnv(*e, env);
     auto cwd = Field(casefile, "cwd");
     std::error_code ec;
@@ -1032,7 +1032,7 @@ inline void Attempt(const string &exe, const Root &root, size_t index, const Opt
     wo.cwd = o.cwd.empty() ? (expected.cwd.empty() ? build_cwd : expected.cwd) : o.cwd;
     wo.input = o.input.empty() ? expected.input : o.input;
     wo.env = expected.env;
-    for (auto &[k, v] : o.env) wo.env[k] = v;
+    for (auto &[k, v] : o.env) wo.env.insert_or_assign(k, v);
     wo.timeout = o.timeout;
     if (o.sanitize) wo.env["GOOSE_TEST_SANITIZER_FILE"] = control + ".sanitizer";
     vector<string> args;

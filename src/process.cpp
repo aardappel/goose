@@ -20,6 +20,7 @@
     #define WIN32_LEAN_AND_MEAN
     #define NOMINMAX
     #include <windows.h>
+    #include <climits>
     #include <io.h>
 #else
     #include <unistd.h>
@@ -254,13 +255,48 @@ void SetEnvVar(const string &name, const string &value) {
     #endif
 }
 
-bool ApplyWorkerEnvironment(const map<string, optional<string>> &env) {
+#ifdef _WIN32
+namespace {
+wstring WorkerWide(const string &s) {
+    if (s.empty()) return {};
+    if (s.size() > INT_MAX) { SetLastError(ERROR_INVALID_PARAMETER); return {}; }
+    auto n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s.data(), (int)s.size(), nullptr, 0);
+    if (!n) return {};
+    wstring out(n, 0);
+    if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s.data(), (int)s.size(), out.data(), n)) return {};
+    return out;
+}
+
+bool WorkerEnvOrdinalLess(const wstring &a, const wstring &b) {
+    return CompareStringOrdinal(a.data(), (int)a.size(), b.data(), (int)b.size(), TRUE) == CSTR_LESS_THAN;
+}
+} // namespace
+#endif
+
+bool WorkerEnvKeyLess::operator()(const string &a, const string &b) const {
+#ifdef _WIN32
+    auto wide_a = WorkerWide(a), wide_b = WorkerWide(b);
+    // Keep undecodable names distinct until worker setup can report the error.
+    if (wide_a.empty() || wide_b.empty()) {
+        if (wide_a.empty() != wide_b.empty()) return wide_a.empty();
+        return a < b;
+    }
+    return WorkerEnvOrdinalLess(wide_a, wide_b);
+#else
+    return a < b;
+#endif
+}
+
+bool ApplyWorkerEnvironment(const WorkerEnv &env) {
     for (auto &[key, value] : env) {
         #ifdef _WIN32
-            if (_putenv_s(key.c_str(), value ? value->c_str() : "") ||
-                !SetEnvironmentVariableA(key.c_str(), value ? value->c_str() : nullptr)) {
-                if (value || GetLastError() != ERROR_ENVVAR_NOT_FOUND) return false;
-            }
+            auto wide_key = WorkerWide(key), wide_value = value ? WorkerWide(*value) : wstring();
+            if (wide_key.empty() || (value && !value->empty() && wide_value.empty())) return false;
+            // Keep the CRT view in sync. Setting the OS value separately also
+            // preserves empty values, which the CRT treats as unsets.
+            if (_wputenv_s(wide_key.c_str(), wide_value.c_str())) return false;
+            if (!SetEnvironmentVariableW(wide_key.c_str(), value ? wide_value.c_str() : nullptr) &&
+                (value || GetLastError() != ERROR_ENVVAR_NOT_FOUND)) return false;
         #else
             if (value ? setenv(key.c_str(), value->c_str(), 1) : unsetenv(key.c_str())) return false;
         #endif
@@ -281,13 +317,29 @@ struct WorkerHandle {
     void close() { if (value && value != INVALID_HANDLE_VALUE) CloseHandle(value); value = nullptr; }
 };
 
-wstring WorkerWide(const string &s) {
-    if (s.empty()) return {};
-    auto n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s.data(), (int)s.size(), nullptr, 0);
-    if (!n) return {};
-    wstring out(n, 0);
-    MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s.data(), (int)s.size(), out.data(), n);
-    return out;
+bool BuildWorkerEnvironmentBlock(const WorkerEnv &overlays, wstring &envblock) {
+    map<wstring, wstring, decltype(&WorkerEnvOrdinalLess)> env(WorkerEnvOrdinalLess);
+    auto block = GetEnvironmentStringsW();
+    if (!block) return false;
+    for (auto at = block; *at; at += wcslen(at) + 1) {
+        wstring s(at);
+        auto eq = s.find(L'=', 1);
+        if (eq != wstring::npos) env[s.substr(0, eq)] = s.substr(eq + 1);
+    }
+    FreeEnvironmentStringsW(block);
+    for (auto &[k, v] : overlays) {
+        auto key = WorkerWide(k);
+        if (key.empty()) return false;
+        if (v) {
+            auto value = WorkerWide(*v);
+            if (!v->empty() && value.empty()) return false;
+            env[key] = std::move(value);
+        } else env.erase(key);
+    }
+    for (auto &[k, v] : env) { envblock += k + L'=' + v; envblock += L'\0'; }
+    if (envblock.empty()) envblock += L'\0';
+    envblock += L'\0';
+    return true;
 }
 
 wstring WorkerQuote(const wstring &s) {
@@ -311,6 +363,8 @@ WorkerResult RunWorker(const vector<string> &argv, const WorkerOptions &opts,
         return { WorkerResult::failed_to_start, 0, cat(what, " (Windows error ", GetLastError(), ")") };
     };
     if (WorkerInterrupted()) return { WorkerResult::interrupted };
+    wstring envblock;
+    if (!BuildWorkerEnvironmentBlock(opts.env, envblock)) return fail("cannot apply worker environment");
     SECURITY_ATTRIBUTES sa { sizeof sa, nullptr, TRUE };
     WorkerHandle job { CreateJobObjectW(nullptr, nullptr) }, read[2], write[2], input, process, thread;
     if (!job.value) return fail("cannot create worker job");
@@ -345,25 +399,6 @@ WorkerResult RunWorker(const vector<string> &argv, const WorkerOptions &opts,
     wstring cmd;
     for (auto &a : argv) { if (!cmd.empty()) cmd += L' '; cmd += WorkerQuote(WorkerWide(a)); }
     auto cwd = WorkerWide(opts.cwd);
-    auto less = [](const wstring &a, const wstring &b) { return _wcsicmp(a.c_str(), b.c_str()) < 0; };
-    map<wstring, wstring, decltype(less)> env(less);
-    auto block = GetEnvironmentStringsW();
-    if (block) {
-        for (auto at = block; *at; at += wcslen(at) + 1) {
-            wstring s(at);
-            auto eq = s.find(L'=', 1);
-            if (eq != wstring::npos) env[s.substr(0, eq)] = s.substr(eq + 1);
-        }
-        FreeEnvironmentStringsW(block);
-    }
-    for (auto &[k, v] : opts.env) {
-        auto key = WorkerWide(k);
-        if (v) env[key] = WorkerWide(*v);
-        else env.erase(key);
-    }
-    wstring envblock;
-    for (auto &[k, v] : env) { envblock += k + L'=' + v; envblock += L'\0'; }
-    envblock += L'\0';
     PROCESS_INFORMATION pi {};
     auto created = CreateProcessW(WorkerWide(argv[0]).c_str(), cmd.data(), nullptr, nullptr, TRUE,
                                   CREATE_SUSPENDED | CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT |

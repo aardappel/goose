@@ -556,7 +556,64 @@ void flood(void) {
                 p.communicate()
 
 
+def environment_overlays(s):
+    name = 'environment_overlays_test.goose'
+    s.file(name, '''import os;
+fn show(key: const u8[:]) {
+    var value: u8[>..] = [];
+    if env(key, value) { print(str("set:", value)); }
+    else { print("unset"); }
+}
+fn show_env() {
+    show("TEST_MODE");
+    show("test_mode");
+    show("TEST_ÉTAT");
+    show("test_état");
+}
+fn test_case_set() { show_env(); }
+fn test_case_unset() { show_env(); }
+fn test_file() { show_env(); }
+''')
+    windows = os.name == 'nt'
+    inherited = {'TEST_MODE': 'parent', 'test_état': 'ตั้งต้นเล็ก'}
+    if not windows:
+        inherited.update(test_mode='parent lower', TEST_ÉTAT='ตั้งต้น')
+    s.expect(name, env={'TEST_MODE': 'file', 'TEST_ÉTAT': 'ไฟล์'}, cases={
+        'test_case_set': {'env': {'test_mode': 'case', 'test_état': 'กรณี'}},
+        'test_case_unset': {'env': {'test_mode': None, 'test_état': None}},
+    })
+
+    def output(*values):
+        return ''.join('unset\n' if value is None else f'set:{value}\n' for value in values)
+
+    for backend in ('jit', 'native'):
+        def check(expected, *options):
+            rows = s.test(name, '--backend', backend, *options, env=inherited)
+            assert [(r['status'], r['stdout']) for r in rows] == [
+                ('passed', text) for text in expected], rows
+
+        file_values = ('file', 'file', 'ไฟล์', 'ไฟล์') if windows else (
+            'file', 'parent lower', 'ไฟล์', 'ตั้งต้นเล็ก')
+        case_values = ('case', 'case', 'กรณี', 'กรณี') if windows else ('file', 'case', 'ไฟล์', 'กรณี')
+        unset_values = (None, None, None, None) if windows else ('file', None, 'ไฟล์', None)
+        check([output(*values) for values in (case_values, unset_values, file_values)])
+
+        set_cli = ('--env', 'test_mode=cli', '--env', 'test_état=คำสั่ง')
+        lower_unset = ('--unset-env', 'test_mode', '--unset-env', 'test_état')
+        unset_cli = ('--unset-env', 'TEST_MODE', '--unset-env', 'TEST_ÉTAT') if windows else lower_unset
+        cli_values = ('cli', 'cli', 'คำสั่ง', 'คำสั่ง') if windows else ('file', 'cli', 'ไฟล์', 'คำสั่ง')
+        check([output(*cli_values)] * 3, *set_cli)
+        check([output(*unset_values)] * 3, *lower_unset)
+        check([output(*unset_values)] * 3, *set_cli, *unset_cli)
+        check([output(*cli_values)] * 3, *unset_cli, *set_cli)
+
+    for upper, lower in (('TEST_MODE', 'test_mode'), ('TEST_ÉTAT', 'test_état')):
+        s.expect(name, env={upper: 'upper', lower: 'lower'})
+        s.run('test', name, '--list', code=2 if windows else 0)
+
+
 def context(s):
+    environment_overlays(s)
     s.file('header.h', 'static int32_t from_header(void) { return 17; }\n')
     name = 'src/paths_test.goose'
     s.file(name, '''import os;
@@ -986,20 +1043,37 @@ fn test_b() { print("second"); }
         directory = f'{project}/ทดสอบ café'
         name = f'{directory}/unicode_test.goose'
         s.file(name, '''import os;
+import testing;
 fn test_resource() {
     var text: u8[>..] = [];
     assert(read_file(str(resource_dir(), "testdata/data.txt"), text));
     print(text);
+}
+fn test_context_paths(ctx: testing::TestContext&) {
+    let fixtures = testing::fixture_dir(ctx);
+    testing::assert_contains(fixtures, "ทดสอบ ");
+    var fixture: u8[>..] = [];
+    assert(read_file(str(fixtures, "testdata/data.txt"), fixture));
+    assert(fixture == "unicode");
+    let scratch = str(testing::scratch_dir(ctx), "scratch data.txt");
+    testing::assert_contains(scratch, "พื้นที่ ชั่วคราว");
+    assert(write_file(scratch, fixture));
+    var saved: u8[>..] = [];
+    assert(read_file(scratch, saved));
+    assert(saved == fixture);
+    print(saved);
 }
 fn bench_resource() { test_resource(); }
 ''')
         s.file(f'{directory}/testdata/data.txt', 'unicode')
         s.file(f'{directory}/testdata/stdout.txt', 'unicode\n')
         s.expect(name, stdout='testdata/stdout.txt')
-        temp = s.dir / directory / 'temp'
+        temp = s.dir / directory / 'พื้นที่ ชั่วคราว'
         temp.mkdir()
         env = {'TEMP': str(temp), 'TMP': str(temp)}
-        s.test(name, '--backend', 'native', '--coverage', f'{directory}/coverage.out', env=env)
+        rows = s.test(name, '--backend', 'native', '--coverage', f'{directory}/coverage.out', env=env)
+        assert [(r['id'].rsplit('::', 1)[1], r['status']) for r in rows] == [
+            ('test_context_paths', 'passed'), ('test_resource', 'passed')], rows
         [r] = s.test(name, '--backend', 'native', '--bench', '--filter', 'bench_resource', '--samples', 1, env=env)
         assert r['body_ns'] > 0, r
 

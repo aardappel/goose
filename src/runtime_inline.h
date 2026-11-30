@@ -5430,10 +5430,9 @@ R"GSRT(GS_API void gs_dl_bind(const gs_dllib *libs, int64_t nlibs, const gs_dlbi
 R"GSRT(GS_API void gs_os_arg(int64_t i, gs_rref out) {
     if (i < 0 || i >= gs_argc) return;
     const char *a = gs_argv[i];
-#ifdef _WIN32
-    /* main's argv is in the ANSI code page. The program gets it in UTF-8,
-       the encoding of its paths, by way of UTF-16, which holds every
-       character of the code page. */
+#if defined(_WIN32) && !defined(GS_NATIVE_TEST_WORKER)
+    /* gs_test_windows_main supplies UTF-8. Ordinary main's argv is in the
+       ANSI code page and reaches the program in UTF-8 by way of UTF-16. */
     int n = MultiByteToWideChar(CP_ACP, 0, a, -1, NULL, 0);
     wchar_t *w = n > 0 ? (wchar_t *)malloc((size_t)n * sizeof *w) : NULL;
     int ok = w && MultiByteToWideChar(CP_ACP, 0, a, -1, w, n) == n &&

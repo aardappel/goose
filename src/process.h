@@ -35,9 +35,14 @@ void BoundToolOutput(size_t limit);
 bool ToolOutputBounded();
 size_t ToolOutputLimit();
 
+struct WorkerEnvKeyLess {
+    bool operator()(const string &a, const string &b) const;
+};
+using WorkerEnv = map<string, optional<string>, WorkerEnvKeyLess>;
+
 struct WorkerOptions {
     string cwd, input;
-    map<string, optional<string>> env;
+    WorkerEnv env;
     chrono::milliseconds timeout { 60000 };
     int64_t deadline_ns = 0;
 };
@@ -55,7 +60,7 @@ WorkerResult RunWorker(const vector<string> &argv, const WorkerOptions &opts,
                        const function<void(int, string_view)> &output);
 void InstallWorkerInterruptHandler();
 bool WorkerInterrupted();
-bool ApplyWorkerEnvironment(const map<string, optional<string>> &env);
+bool ApplyWorkerEnvironment(const WorkerEnv &env);
 
 // The full path of the program `name` on PATH, or on `path` (a list in PATH's
 // form) where that is given, or "" when there is none. On Windows a name
