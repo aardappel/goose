@@ -594,31 +594,64 @@ cannot leave, and it may not throw, catch, or call anything that does.
 
 ## testing
 
-`import testing;` provides assertions and a typed lifecycle independent of
-the CLI. `equal` uses Goose equality. `near` requires finite, nonnegative
-absolute and relative tolerances; NaN never matches, infinities match only
-the same infinity, and signed zeroes compare equal.
+`import testing;` provides assertions and a synchronous test lifecycle.
+Standalone assertions work in any Goose program. Context-based checks
+work inside `run_case`, which also drives named tests under `goose test`.
 
-`require`, `fail`, `assert_eq`, `assert_ne`, `assert_near`, `assert_bytes_eq`,
-`assert_contains`, and `assert_throws<E, Body>` are standalone assertions.
-They abort on failure with a bounded diagnostic and the caller's file and
-line. A hard abort does not promise teardown. `assert_throws` catches only
-a recoverable Goose throw of the nominated type, not a runtime abort.
+```goose
+import testing;
 
-`context` constructs a `TestContext`; `case_label`, `deadline`, `seed`,
-`scratch_dir`, and `fixture_dir` read its metadata. `log` records a bounded
-message, while `check` and `check_eq` accumulate failures. `require_case`
-and `skip` cooperatively stop the current phase inside `run_case`. Once
-setup starts, `run_case` attempts teardown exactly once whenever control
-returns to its wrapper. A teardown failure overrides a skip and preserves
-the initial reason in the `CaseResult`. Hooks are static function values,
-not runtime closures.
+fn main() {
+    testing::assert_near(0.1 + 0.2, 0.3);
+    testing::assert_contains("name=goose", "goose");
+}
+```
 
-See [`samples/custom_harness.goose`](../samples/custom_harness.goose) for a
-typed harness that runs through `goose run` or `goose build`. Under
-[`goose test`](goose_test.md), name optional hooks
-`setup_test` and `teardown_test` in the case's namespace. Each takes a
-`testing::TestContext&`. The CLI constructs the context for each attempt.
+### Standalone assertions
+
+| Function | Behavior |
+| --- | --- |
+| `equal(a, b) -> bool` | Compare with Goose's `==`. |
+| `near(a: f64, b: f64, abs_tol = 1e-9, rel_tol = 1e-9) -> bool` | Accept a difference within the absolute tolerance or within the relative tolerance scaled to the larger magnitude. |
+| `require(ok, message = "requirement failed")` | Abort if `ok` is false. |
+| `fail(message)` | Abort with the given message. |
+| `assert_eq(a, b)`, `assert_ne(a, b)` | Require equality or inequality, respectively. |
+| `assert_near(a, b, abs_tol = 1e-9, rel_tol = 1e-9)` | Require `near(a, b, abs_tol, rel_tol)`. |
+| `assert_bytes_eq(a, b)` | Require two byte slices to be identical. |
+| `assert_contains(haystack, needle)` | Require a contiguous byte substring. An empty needle matches. |
+| `assert_throws<E, Body>()` | Require the static function `Body` to raise a recoverable Goose throw of type `E`. Runtime aborts end the program. |
+
+`near` requires finite, nonnegative tolerances. NaN never matches.
+Infinities match only the same infinity, and signed zeros compare equal.
+Assertions that abort accept optional `file` and `line` arguments that
+default to the caller's source location.
+
+### Context and lifecycle
+
+| Function | Behavior |
+| --- | --- |
+| `context(label = "", seed = 0, deadline_ns = 0, scratch = "", fixtures = "") -> TestContext` | Create a context with metadata, no diagnostics, and a zero failure count. |
+| `case_label(ctx)`, `seed(ctx)`, `deadline(ctx)` | Read the case label, seed, and deadline in nanoseconds. |
+| `scratch_dir(ctx)`, `fixture_dir(ctx)` | Read the scratch and fixture directory paths supplied by the harness. |
+| `log(ctx, message)` | Append a line to the case diagnostics. The context retains up to 8 KiB. |
+| `check(ctx, ok, message = "check failed")` | Record a failure when `ok` is false and continue. |
+| `check_eq(ctx, a, b)` | Record a failure if the values compare unequal and continue. |
+| `require_case(ctx, ok, message = "requirement failed")` | Record a failure and stop the current phase if `ok` is false. |
+| `skip(ctx, reason)` | Stop the current phase with a skip reason. |
+| `run_case(ctx, setup, body, teardown) -> CaseResult` | Run setup and body, then attempt teardown once after normal completion or a cooperative stop. Each callback is a static function taking `TestContext&`. |
+| `no_hook(ctx)` | Supply an empty setup or teardown callback to a custom harness. |
+| `black_box(value: u64)` | Consume a value so a benchmark can keep its computation observable. |
+
+`CaseResult` contains `status` (`Passed`, `Failed`, or `Skipped`),
+`reason`, `teardown_reason`, `diagnostics`, and the `failures` count.
+A stop during setup skips the body. Teardown failures make the case fail
+and preserve any original stop reason. A runtime abort ends execution
+and can prevent teardown.
+
+See the [custom harness example](../samples/custom_harness.goose) to
+call `run_case` directly. The [project testing guide](goose_test.md)
+shows how `goose test` constructs the context and discovers optional
+`setup_test` and `teardown_test` hooks.
 
 ## dictionary
 

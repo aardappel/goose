@@ -1,171 +1,252 @@
-# Writing and running tests with `goose test`
+# Project testing with `goose test`
 
-`goose test [options] [--] [path ...]` discovers regular `*_test.goose` files.
-With no paths it starts in the working directory. The directory walk skips
-hidden files and directories, links, `build`, `build-*` and `dist`. Test IDs
-look like `math_test.goose::test_group__addition` or
-`math_test.goose::arithmetic::test_addition` in a namespace.
+`goose test` finds tests in `*_test.goose` files, runs them, and reports
+which cases passed, failed, or were skipped. Use the
+[`testing` module reference](stdlib.md#testing) to look up assertion and
+lifecycle APIs.
+
+## Write and run a test
+
+Save this as `math_test.goose` in your project.
 
 ```goose
 import testing;
 
-fn test_addition(ctx: testing::TestContext&) {
-    testing::check_eq(ctx, 2 + 2, 4);
+fn add(a: i64, b: i64) -> i64 { a + b }
+
+fn test_add(ctx: testing::TestContext&) {
+    testing::check_eq(ctx, add(2, 3), 5);
+    testing::check_eq(ctx, add(-2, 2), 0);
 }
 ```
 
-Use `--list` to discover syntactic entries without resolving imports,
-`--filter` and `--exclude` to select IDs by substring. Filtering does not
-remove code from a selected root's compilation. If a root needs threads,
-use `--backend native`; the default JIT backend does not fall back silently.
-A global `fn main()` is a legacy single case and cannot be mixed with named
-entries. Each root is built once; each attempt runs in a fresh process.
-
-**Run only code you trust.** Tests execute on the host with your filesystem,
-environment and network access. A process group or Windows Job Object and
-deadlines supervise the work, not its privileges. Descendants that escape
-OS supervision are not covered. Offline mode restricts Goose package
-fetches only. `--allow-fetch` enables those fetches. `--allow-native-build`
-permits C sources, headers, and sidecar builds; it is not a restriction on
-loading prebuilt libraries. Test build intermediates are temporary by
-default. `--cache` can reuse generated C for offline JIT roots without
-sidecars, external packages, native build permission, embedded files or
-shaders, coverage, warnings, or verbose builds. Goose re-resolves imports
-and keys the artifact on the compiler executable, source paths and contents,
-and code generation options. TinyCC and test processes still run every time.
-The cache is local to `GOOSE_HOME/build/test-c-v1`; only opt in with a trusted
-`GOOSE_HOME`. Native builds and test results are not cached.
-
-Use `--jobs`, `--repeat`, `--shuffle --seed N`, or `--fail-fast` to control
-attempts. The default build deadline is 300 seconds. An attempt gets 60
-seconds including JIT compilation and relocation. See `goose test --help`
-for the full option list. Exit codes are `0` for success, list or help,
-`1` for failed tests, compilation, timeouts or coverage, `2` for usage,
-no matches or infrastructure failure, and `130` on interrupt.
-
-## Terminal reports
-
-The default text report prints the number of selected attempts before building,
-then streams progress in plan order, even with `--jobs`. A dot (`.`) means
-passed, `F` means failed, `s` means skipped, and `E` means a build or runner
-error. For example:
-
-```text
-========================== goose test session ==========================
-backend: jit | jobs: 2
-collected 3 cases
-
-math_test.goose .Fs                                               [100%]
-
-=============================== FAILURES ===============================
-_____________________ math_test.goose::test_divide _____________________
-assertion failed: divisor must not be zero
-
-========================== short test summary ==========================
-FAILED math_test.goose::test_divide
-================= 1 failed, 1 passed, 1 skipped in 0.12s ================
-```
-
-Failures and errors have separate sections with relevant diagnostics and
-captured stdout and stderr. Use `-v` (`--verbose`) to see each case's name,
-status and captured output as its result is reported. Benchmark sample times
-are kept in the report. Repeats, corpus inputs and benchmark warmups count as
-attempts for progress. An ordinary root build error is reported once; the
-cases it blocked do not advance the percentage. `--fail-fast` and interrupts
-leave unrun attempts in the final `not run` count rather than treating them
-as completed.
-
-`--color auto` (the default) colors the text report only when stdout supports
-color and `NO_COLOR` is unset. Redirecting stdout produces plain text unless
-you use `--color always`; `--color never` disables report colors explicitly.
-These options do not change `--list`, `--format jsonl`, or `--format junit`.
-
-No report file is created by default. To keep the console report and also
-save a JSON file, run:
+Run it from the directory containing the file.
 
 ```sh
-goose test math_test.goose --json reports/tests.json
+goose test math_test.goose
+goose test --list math_test.goose
 ```
 
-The file contains one versioned JSON object with a `results` array and a
-`summary` object, using the same records as JSONL. It is written at the end
-of the run, even when tests fail, and replaces an existing report at that
-path. `--json` does not change stdout and cannot be used with `--list`.
+The first command reports one passed case. The second prints its ID,
+`math_test.goose::test_add`. To see a failure, change the expected `5`
+to `6` and run the first command again. The report identifies the case and
+the line of the failed check.
 
-## Fixtures, reports, and expected failures
+## Discover and select cases
 
-Use an optional `name_test.expect.json` beside `name_test.goose`. For example:
+```text
+goose test [options] [--] [path ...]
+```
+
+Pass files or directories. With no paths, Goose searches the current
+directory. The directory walk skips hidden entries, symbolic links,
+`build`, `build-*`, and `dist`.
+
+A test is a top-level `fn test_name()` or
+`fn test_name(ctx: testing::TestContext&)` with no return value. Put the
+test function in the discovered file. Imported functions can serve as
+helpers. A name in a namespace appears qualified in the ID, for example
+`math_test.goose::arithmetic::test_add`. A legacy file can have a single
+global `fn main()` as its test entry instead of named cases.
+
+| Command or option | What it does |
+| --- | --- |
+| `goose test --list` | Print case IDs without resolving imports or running tests. |
+| `--filter test_add` | Select IDs containing `test_add`. Repeat the option to include any of several substrings. |
+| `--exclude test_slow` | Drop IDs containing `test_slow` from the selection. |
+| `--backend native` | Build an executable using a native C toolchain. Required for tests that start threads. The default backend is JIT. |
+| `--jobs 4` | Allow up to four concurrent workers. The default is one. |
+| `--fail-fast` | Stop scheduling work after a failure. Already running work can finish. |
+| `--timeout 10` | Allow ten seconds per attempt, including JIT startup. The default is 60 seconds. |
+| `--build-timeout 120` | Allow 120 seconds per file build. The default is 300 seconds. |
+
+Goose builds each selected file once and runs each attempt in a fresh
+process. Filters select cases to run. The build still checks all code in
+each selected file. Use `goose test --help` for the complete option list.
+
+## Set up and clean up a case
+
+When a test file imports `testing`, it can define `setup_test` and
+`teardown_test` in the same namespace as its tests. Each hook takes a
+`testing::TestContext&`. Save this as `lifecycle_test.goose` to try the
+three phases.
+
+```goose
+import testing;
+
+fn setup_test(ctx: testing::TestContext&) {
+    testing::log(ctx, "setting up");
+}
+
+fn test_label(ctx: testing::TestContext&) {
+    testing::check(ctx, testing::case_label(ctx).len > 0, "missing case ID");
+}
+
+fn teardown_test(ctx: testing::TestContext&) {
+    testing::log(ctx, "cleaning up");
+}
+```
+
+| API | Use it when |
+| --- | --- |
+| `testing::check`, `testing::check_eq` | Record a failed check and continue the case. |
+| `testing::require_case` | Stop the current phase on failure and let the runner attempt teardown. |
+| `testing::skip` | Stop the current phase and record a skip reason. A teardown failure changes the result to failed. |
+| `testing::require`, `testing::assert_eq`, and other standalone assertions | Abort immediately on failure. A runtime abort can prevent teardown. |
+
+A cooperative stop in setup skips the body and still attempts teardown.
+For a custom harness written as an ordinary Goose program, see the
+[runnable harness example](../samples/custom_harness.goose).
+
+## Check output and runtime aborts
+
+A file called `echo_test.expect.json` supplies expectations for
+`echo_test.goose`. This example feeds a file to stdin, compares stdout
+byte for byte, and checks a separate case that should abort.
+
+```goose
+import os;
+
+fn test_echo() {
+    var text: u8[>..] = [];
+    read_stdin(text);
+    write_stdout(text);
+}
+
+fn test_bad_input() {
+    abort("bad input");
+}
+```
+
+Save this as `echo_test.expect.json`.
 
 ```json
 {
-  "cwd": "fixtures",
-  "env": { "MODE": "test", "OPTIONAL_SETTING": null },
   "cases": {
-    "test_echo": { "stdin": "fixtures/input", "stdout": "fixtures/output" },
-    "test_abort": { "abort": { "message": "bad argument", "phase": "body" } }
+    "test_echo": { "stdin": "input.txt", "stdout": "expected.txt" },
+    "test_bad_input": { "abort": { "message": "bad input", "phase": "body" } }
   }
 }
 ```
 
-Paths in the sidecar are relative to the source; they may not traverse
-links or `..`. These checks apply to fixture selection, not to the test
-program's own file access. `--cwd`, `--stdin`, `--env` and `--unset-env`
-override case settings. Without a fixture, stdin is EOF. Ordinary relative
-file access uses the case cwd, `resource_dir()` points at the test source
-directory, and toolchain and package build paths use the invocation cwd.
+Create `input.txt` and `expected.txt` beside the source, each containing
+`hello` followed by a newline. Run `goose test echo_test.goose`. Both cases
+pass. Change one byte of `expected.txt` and the report gives the first
+differing byte offset.
 
-`stdout` and `stderr` fixtures compare exact bytes and report the first
-differing offset even beyond retained logs. `--update-snapshots` is explicit,
-checks for collisions, and replaces each file only after a successful run.
-Compiler output is not part of case snapshots. `--format jsonl` emits
-versioned result and summary records; `--format junit` emits a test suite.
-Captured output is capped at 256 KiB per stream and 16 MiB across the
-coordinator. Results are ordered by the attempt plan; if concurrent cases
-exhaust the shared output budget, retained prefixes may vary. The runner
-does not include environment overlay values in its
-reports, but programs can print anything they can read.
+| Expectation | Meaning |
+| --- | --- |
+| `stdin` | Read input from this file. The default is EOF. |
+| `stdout`, `stderr` | Compare the respective output stream to this file. Compiler output is separate. |
+| `cwd` | Set the case working directory. The default is the invocation directory. |
+| `env` | Overlay environment variables for the case. A string sets a value and `null` removes it. |
+| `abort` | Require a recorded runtime abort whose message contains the given text. The phase defaults to `body`. A case can use `null` to clear a file-wide abort expectation. |
+| `cases` | Override file-wide settings by case name. Use the qualified function name for namespaced cases. |
 
-For `*_compile_fail_test.goose`, the sidecar is required even under
-`--list`. Give an `errors` array and, optionally, a `warnings` array:
+Paths in the expectation file are relative to the test source and may
+not traverse links or `..`. The options `--cwd`, `--stdin`, `--env`,
+and `--unset-env` override case settings. `resource_dir()` identifies the
+test source directory even when the case uses a different working directory.
+
+Use `goose test --update-snapshots echo_test.goose` to replace the expected
+output files with actual output after a successful run. Review those file
+changes just as you would a change to an assertion. An expected abort
+checks the process exit status as well as the runtime record. Printing the
+expected text or exiting early does not satisfy it.
+
+## Check compiler diagnostics
+
+Save the following as `missing_compile_fail_test.goose`.
+
+```goose
+fn main() { unavailable(); }
+```
+
+Save the expectation as `missing_compile_fail_test.expect.json`.
 
 ```json
 {
   "errors": [
-    { "stage": "typecheck", "file": "types_compile_fail_test.goose", "line": 3, "message": "unknown function" }
+    {
+      "stage": "typecheck",
+      "file": "missing_compile_fail_test.goose",
+      "line": 1,
+      "message": "unknown function: unavailable"
+    }
   ]
 }
 ```
 
-Stages are `parse`, `resolve`, and `typecheck`. `col` is optional; `message`
-is a substring. Every error and warning must match a distinct expectation.
-I/O, dependency, toolchain, and internal failures never satisfy a source
-expectation. An expected abort matches a runtime terminal record and the
-OS exit status, not printed stderr. The default phase is `body`. An early
-`exit(0)`, timeout, crash, or missing completion does not pass.
+Run `goose test missing_compile_fail_test.goose`. It passes when the
+compiler produces that diagnostic. Use `parse`, `resolve`, or
+`typecheck` for the stage. `message` matches a substring, and `col` is
+optional. Add a `warnings` array of the same shape when needed. Every
+reported diagnostic must match a distinct expectation. A dependency, I/O,
+toolchain, or internal failure cannot satisfy a source diagnostic.
 
-## Properties, corpus inputs, benchmarks and coverage
+## Read reports and use them in CI
 
-`prop_*` entries can use `testing::seed(ctx)`. `--repeat N` increments the
-property seed per attempt; `--replay SEED --filter ID` runs a chosen seed.
-`fuzz_*` entries run with `--corpus DIR`, one regular file per attempt on
-stdin. `--mutations N` adds deterministic byte mutations. This is local
-corpus regression, not a continuous fuzzing service.
-`--reduce NEW_FILE` tries up to 24 deletions within a 10-second budget for
-the first failing corpus input. It only accepts a smaller input when the
-failure classification, phase, OS status and reason still match. It does
-not overwrite the corpus or turn the failing run into a success.
+The text report shows `.` for a pass, `F` for a failure, `s` for a skip,
+and `E` for a build or runner error. Use `-v` to show each case name and
+its captured output. `--color auto` colors terminal output when supported
+and respects `NO_COLOR`. Use `--color never` for plain text.
 
-`--backend native --bench` includes `bench_*` entries. `--warmup` and
-`--samples` control the number of invocations; samples measure dispatch in
-nanoseconds, not toolchain or process startup. `testing::black_box` consumes
-a `u64` value without exposing it to constant folding at the call site.
+```sh
+goose test math_test.goose --json reports/tests.json
+goose test math_test.goose --format jsonl
+goose test math_test.goose --format junit > tests.xml
+```
 
-`--coverage FILE` writes LCOV by default, or JSON with `--coverage-format
-json`. Use a dedicated report path. Goose replaces an existing file at that
-path when it writes coverage, including for an incomplete run.
-`--coverage-min PCT` gates on combined line and function coverage.
-The denominator is the reachable typed statement positions and function
-entries from the selected roots before the Goose optimizer, not branches
-or the entire project. Unhit manifest items stay uncovered. Use `-O0`,
-`-O1`, or `-O2` to change Goose optimization independently of the C compiler.
-An interrupted or partial measurement does not satisfy a coverage gate.
+| Output | Contents |
+| --- | --- |
+| `--json FILE` | Keep the selected stdout format and write one versioned object with `results` and `summary`. It replaces an existing report at that path, including after test failures. |
+| `--format jsonl` | Write one JSON record per reported result, then a summary record. Results include the case ID, status, attempt number, duration, details, seed, and captured streams. |
+| `--format junit` | Write a JUnit XML suite with testcase, failure, skip, and output elements. |
+
+Structured reports omit attempts that never ran. Build failures are
+reported separately from completed cases. Retained stdout and stderr are
+capped at 256 KiB per stream and 16 MiB for the run. JSON results include
+`stdout_omitted` and `stderr_omitted` when interpreting truncated output.
+
+| Exit code | Meaning |
+| --- | --- |
+| `0` | Passed, or a successful list or help request. |
+| `1` | A test, build, timeout, or coverage check failed. |
+| `2` | Invalid usage, no matching cases, or a runner infrastructure error. |
+| `130` | Interrupted. |
+
+## Repeat cases and measure coverage
+
+| Task | Options and behavior |
+| --- | --- |
+| Repeat or shuffle | `--repeat N` reruns selected cases. `--shuffle --seed N` shuffles the case plan reproducibly. |
+| Run a property | Name the function `prop_…` and read the attempt's seed with `testing::seed(ctx)`. The seed increments for each repeat. Use `--filter ID --replay SEED` to rerun a specific seed. |
+| Replay a local corpus | Name the function `fuzz_…` and read stdin. `--corpus DIR` supplies one input per regular file and `--mutations N` adds deterministic byte mutations. `--reduce NEW_FILE` can save a smaller input for a reproducible assertion failure, abort, or crash. |
+| Benchmark a case | Name the function `bench_…` and use `--backend native --bench`. `--warmup` and `--samples` default to two and five. `body_ns` measures the dispatch time inside the executable. Pass a `u64` to `testing::black_box` to keep its computation observable. |
+
+To collect coverage for the first example, run the following command.
+
+```sh
+goose test math_test.goose --coverage coverage.info --coverage-min 80
+```
+
+Coverage counts line and function entries in reachable typed code from the
+selected files before Goose optimization. The threshold uses the combined count.
+An incomplete measurement fails the gate. The default format is LCOV.
+Use `--coverage-format json` for JSON. Choose a dedicated report path
+because writing coverage can replace an existing file even after a failure.
+
+## Host execution and build inputs
+
+Run tests you trust. Tests execute on the host with your filesystem,
+environment, and network access. A process group or Windows Job Object
+supervises workers and enforces deadlines. Goose package fetches are
+disabled by default. Use `--allow-fetch` to enable them and
+`--allow-native-build` to permit C sources, headers, and sidecar builds.
+
+Use `--debug` to enable runtime checks, `-O0`, `-O1`, or `-O2` to
+choose the Goose optimization level, and `--cc` to select a native C
+toolchain. `--cache` reuses generated C for eligible offline JIT builds
+under `GOOSE_HOME/build/test-c-v1`. The runner still compiles the generated
+C with TinyCC and executes each attempt. Coverage, embedded data, native
+build inputs, and external packages can make a build ineligible for caching.
