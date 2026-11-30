@@ -1363,20 +1363,31 @@ inline Val TypeCheck::TryDispatch(Call *c, vector<SFunction *> &cands, FnSpec *e
     }, entry);
     auto argsreach = reachable;
     // Specialize every arm; return types and the other parameters must
-    // agree across the set.
+    // agree across the set. One case runs, so the cases are alternatives,
+    // like a match's arms (CheckMatch): each is specialized from the flow
+    // the arguments leave, what it finds of the variables outside it
+    // included (§7.5), and the call leaves the join of the flows of the
+    // cases that may return.
     c->dispatcharg = found;
     LoadSliceArgs(argvals, matches[0].paramtypes);
     RefSliceArgs(argvals, matches[0].paramtypes, c->line);
     vector<Val> armvals = argvals;
     FnSpec *first = nullptr;
+    auto argsflow = SaveFlow();
+    FlowState joined;
     for (size_t vi = 0; vi < en->variants.size(); vi++) {
         auto &mi = matches[vi];
         auto vt = ast.VariantTypeOf(enumtype, &en->variants[vi], c->line);
         armvals[found] = argvals[found];
         armvals[found].type = byref ? ast.RefTo(vt, c->line) : vt;
+        RestoreFlow(argsflow);
         auto spec = GetOrCreateSpec(mi, armvals, c);
         ApplyCalleeShrinks(c, spec, armvals, name, argnodes);
         ApplyCalleeGrows(c, spec, armvals, name);
+        auto flow = SaveFlow();
+        auto rec = RecordOf(spec);
+        flow.reachable = flow.reachable && (!rec || rec->mayreturn);
+        joined = vi ? JoinFlow(joined, flow) : flow;
         if (first) {
             if (spec->rets.size() != first->rets.size())
                 Error(c, cat("case functions of ", name, " disagree on return counts"));
@@ -1394,6 +1405,11 @@ inline Val TypeCheck::TryDispatch(Call *c, vector<SFunction *> &cands, FnSpec *e
         }
         c->dispatch.push_back(spec);
     }
+    // As at an ordinary call, the cases' rebinds are judged where the
+    // arguments leave the flow, and CalleesReturn says whether the call
+    // returns.
+    RestoreFlow(joined);
+    reachable = argsreach;
     // A case taking a non-fixed-size variant by value gets a copy of the
     // argument, taken before the tag is read and held to the end of the call
     // on a data stack (EmitDispatch), so also across the other cases. Where

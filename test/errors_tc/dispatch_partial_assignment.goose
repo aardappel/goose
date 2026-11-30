@@ -1,4 +1,3 @@
-// xfail: accepts-invalid
 // error: variable x may be used before it is assigned
 // The B case reaches the read without assigning x (§§4.4, 8.2).
 enum Action { A, B }
