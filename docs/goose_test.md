@@ -171,7 +171,7 @@ expected text or exiting early does not satisfy it.
 Save the following as `missing_compile_fail_test.goose`.
 
 ```goose
-fn main() { unavailable(); }
+fn main() { unavailable(); } // error
 ```
 
 Save the expectation as `missing_compile_fail_test.expect.json`.
