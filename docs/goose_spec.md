@@ -4701,7 +4701,11 @@ relative of the Linda tuple-space / coordination style.
   global views the same read-only bytes, and no program can tell this
   apart from a copy of its own. `const` globals with compile-time
   initializers are static data (§1.2), read-only and therefore shared as
-  they are.
+  they are. Any `const` global counts as static data here, whatever its
+  initializer, where its own references lead only to static data: no
+  instance writes it once the globals are initialized, before any worker
+  exists, so `const V: const i64[:] = A;` for a `const A = [1, 2];` may be
+  read by a worker.
 * Args and queue elements must be **flat** types (§1.1); values are copied
   in and out, which is cheap because Goose values are contiguous. A
   `thread_fn`'s parameters have no defaults (§7.1): `thread_spawn` passes

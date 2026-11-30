@@ -3478,13 +3478,22 @@ struct TypeCheck {
 
     // A `let` global whose references all lead into static data, as a
     // string literal's do: a worker's copy of it views the same read-only
-    // bytes, which no program can tell from a copy of its own (§11.2).
-    bool StaticViewsOnly(VarDef *g) {
+    // bytes, which no program can tell from a copy of its own (§11.2). A
+    // `const` global is such data too, where it holds no references or
+    // only such ones: no instance writes it once the globals are
+    // initialized, before any worker exists (§1.2).
+    bool StaticViewsOnly(VarDef *g, int depth = 0) {
         if (g->isvar) return false;
         if (Reaches(g->type, [](TypeExpr *t) { return IsRelRef(t); }))
             return false;
-        auto statics = [](const Roots &r) {
-            return !r.unknown && r.All([](const RootAlt &a) { return !a.root && a.exact; });
+        auto statics = [&](const Roots &r) {
+            return !r.unknown && r.All([&](const RootAlt &a) {
+                if (!a.exact) return false;
+                auto c = a.root;
+                return !c || (c->isglobal && !c->isvar && c->type && c->type->cq &&
+                              c != g && depth < 8 &&
+                              (IsFlat(c->type) || StaticViewsOnly(c, depth + 1)));
+            });
         };
         auto k = g->type->kind;
         return k == TY_REF || k == TY_SLICE ? statics(g->ref) : statics(g->contents);
