@@ -1,4 +1,3 @@
-// xfail: accepts-invalid
 // error: past its length
 // trim_at_exit's defer pops the slot that nodes[0] links to (§§5.3, 6.6).
 struct Node { next: Node&<u32>? }

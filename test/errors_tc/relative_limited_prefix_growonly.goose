@@ -1,4 +1,3 @@
-// xfail: accepts-invalid
 // error: past its length
 // The same link, received as Node[>..], names whatever the push writes (§§5.3, 4.3).
 struct Node { next: Node&<u32>? }

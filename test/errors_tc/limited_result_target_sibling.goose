@@ -1,4 +1,3 @@
-// xfail: accepts-invalid
 // error: past its length
 // make's result, built in nodes[0], links to slot 2, which the pop_n left past the length (§§5.3, 7.3).
 struct Node { next: Node&<u32>? }

@@ -1,4 +1,3 @@
-// xfail: accepts-invalid
 // error: past its length
 // last names slot 1, which the shorter assignment leaves past the length, and nodes[0] links to it (§§5.3, 4.3).
 struct Node { next: Node&<u32>? }

@@ -1944,10 +1944,11 @@ created).
 
 A live element may therefore hold a self-relative link to a slot past the
 length. A result received as a value that keeps only the live elements, such
-as a `T[]` or a `T[>..]`, drops those slots, while §4.3 requires a
-relocation to keep reference targets the same. So receiving a limited array
-that way is an error where a live element may hold a self-relative link to a
-slot past its length.
+as a `T[]`, a `T[>..]` or a limited array of another capacity, drops those
+slots, while §4.3 requires a relocation to keep reference targets the same.
+So receiving a limited array as anything but its own type is an error where
+its element type can hold a self-relative link into the array: which slots
+such a link names is not tracked.
 
 ### 5.4 `reusable` arrays (safe allocation escape hatch)
 

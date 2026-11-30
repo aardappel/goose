@@ -1,4 +1,3 @@
-// xfail: accepts-invalid
 // error: past its length
 // view keeps its length across the pop_n, so view[..][1] is slot 2, past the length (§§5.3, 4.3).
 struct Node { next: Node&<u32>? }

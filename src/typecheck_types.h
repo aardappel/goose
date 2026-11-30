@@ -1226,6 +1226,35 @@ inline bool TypeCheck::MayHoldValueOf(TypeExpr *t, TypeExpr *of) {
     return AnyField(t, [&](TypeExpr *ft) { return MayHoldValueOf(ft, of); });
 }
 
+// Whether a value of type t holds a self-relative link by value, at any
+// depth, whose pointee may lie in a value of type `in`: one of them, a part
+// of one, or a byte of one, which a bytes_of view links to (§3.9).
+inline bool TypeCheck::LinksInto(TypeExpr *t, TypeExpr *in) {
+    switch (t->kind) {
+        case TY_REF:
+            return IsSelfRelRef(t) && (IsU8(t->ref->sub) || MayHoldValueOf(in, t->ref->sub));
+        case TY_ARRAY: return LinksInto(t->arr->sub, in);
+        default: return AnyField(t, [&](TypeExpr *ft) { return LinksInto(ft, in); });
+    }
+}
+
+// A limited array's live elements may link to its slots past the length
+// (§5.3), which a value keeping only the live elements drops: such a link
+// would then name whatever lies past the received value. Received as
+// anything but its own type -- a `T[]`, a `T[>..]`, a limited array of
+// another capacity -- its elements may hold no link into the array at all,
+// since which slots a link names is not tracked.
+inline void TypeCheck::NoLimitedLinkDrop(Node *n, TypeExpr *from, TypeExpr *to) {
+    if (!reachable || !from || !to || !IsArrayKind(from, A_LIMITED) || to->kind != TY_ARRAY ||
+        TopConstEq(from, to))
+        return;
+    auto elem = from->arr->sub;
+    if (!LinksInto(elem, elem)) return;
+    Error(n, cat("receiving a value of type ", TypeStr(from), " as ", TypeStr(to),
+                 " keeps only its live elements, while an element may hold a self-relative "
+                 "link to a slot past its length (§5.3); receive it as a limited array"));
+}
+
 // Whether a and b may be one type up to qualifiers and storage forms: of
 // one kind, the same struct or enum, integers of one width (a varint loads
 // as any), floats of one width, arrays of one kind of such elements.

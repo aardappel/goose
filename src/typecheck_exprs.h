@@ -1010,6 +1010,7 @@ inline Val TypeCheck::CheckValue(Node *&n, TypeExpr *expected, bool callsite, bo
         auto litfloat = v.litfloat;
         MustFit(v, n, expected);
         NoRelRefCopy(n, expected);
+        NoLimitedLinkDrop(n, from, expected);
         if (reachable && expected->kind == TY_FLT) {
             if (IsIntT(from)) ToFloat(n, from, expected);
             else if (litfloat && !TypeEq(from, expected)) RetypeFlex(n, expected);
