@@ -1,4 +1,3 @@
-// xfail: accepts-invalid
 // error: function make can fall off the end without returning value(s)
 // The existing element is retained. Its default cannot supply a return value for make (§5.4).
 fn finish() -> i64 { return 42 from make; }

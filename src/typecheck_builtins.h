@@ -569,7 +569,11 @@ inline Val TypeCheck::CheckBuiltin(Call *c, const BuiltinDef &d, vector<Node *> 
                              "and ", TypeStr(elem), " has none: ", why, " (§5.4)"));
             if (!c->defaultinit) c->defaultinit = DefaultCall(elem, c->line);
             auto logbase = cur.growlog.size();
+            // The default runs once for each element added, which may be
+            // none: one that does not return leaves the call returning still.
+            auto entryreach = reachable;
             ElemArg(c->defaultinit, elem, rv);
+            reachable = entryreach;
             CheckGrowsSince(logbase, rv, "the default elements allocated in a slice pool",
                             recvarr);
         }
