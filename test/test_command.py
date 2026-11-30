@@ -1044,6 +1044,7 @@ fn test_b() { print("second"); }
         name = f'{directory}/unicode_test.goose'
         s.file(name, '''import os;
 import testing;
+extern "kernel32.dll" { fn active_code_page() -> u32 = "GetACP"; }
 fn test_resource() {
     var text: u8[>..] = [];
     assert(read_file(str(resource_dir(), "testdata/data.txt"), text));
@@ -1062,18 +1063,25 @@ fn test_context_paths(ctx: testing::TestContext&) {
     assert(read_file(scratch, saved));
     assert(saved == fixture);
     print(saved);
+    print(active_code_page());
 }
 fn bench_resource() { test_resource(); }
 ''')
         s.file(f'{directory}/testdata/data.txt', 'unicode')
         s.file(f'{directory}/testdata/stdout.txt', 'unicode\n')
-        s.expect(name, stdout='testdata/stdout.txt')
+        s.expect(name, cases={'test_resource': {'stdout': 'testdata/stdout.txt'},
+                              'bench_resource': {'stdout': 'testdata/stdout.txt'}})
         temp = s.dir / directory / 'พื้นที่ ชั่วคราว'
         temp.mkdir()
         env = {'TEMP': str(temp), 'TMP': str(temp)}
         rows = s.test(name, '--backend', 'native', '--coverage', f'{directory}/coverage.out', env=env)
         assert [(r['id'].rsplit('::', 1)[1], r['status']) for r in rows] == [
             ('test_context_paths', 'passed'), ('test_resource', 'passed')], rows
+        fixture, code_page = rows[0]['stdout'].splitlines()
+        assert fixture == 'unicode' and int(code_page) > 0, rows[0]
+        print(f'Windows native test worker GetACP(): {code_page}')
+        if os.environ.get('GITHUB_ACTIONS') == 'true':
+            assert int(code_page) != 65001, 'Windows CI must exercise a non-UTF-8 worker code page'
         [r] = s.test(name, '--backend', 'native', '--bench', '--filter', 'bench_resource', '--samples', 1, env=env)
         assert r['body_ns'] > 0, r
 

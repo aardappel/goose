@@ -127,6 +127,15 @@ jobs:
           npm ci --no-audit --no-fund
           npm test
 
+      - name: Smoke-test the packaged test command
+        if: runner.os == 'Linux'
+        run: |
+          cmake -B build-release -DCMAKE_BUILD_TYPE=Release -DGOOSE_BUILTIN_LIBS=all
+          cmake --build build-release --config Release --parallel 2
+          python scripts/package_release.py --build build-release --config Release --out dist/goose-ci
+          mv build-release build-release-moved
+          python test/test_command.py --profile release-smoke --hide-source-stdlib --exe dist/goose-ci/goose
+
   sanitize:
     name: Linux / ASan + UBSan
     runs-on: ubuntu-latest
