@@ -369,6 +369,9 @@ GS_API void gs_release_regions(void) {
 #include <windows.h>
 #include <io.h>
 #include <fcntl.h>
+#ifdef _MSC_VER
+#include <intrin.h>
+#endif
 
 static size_t gs_page_size = 0;
 /* The vectored handler gs_regions_init registered, for gs_fault_uninstall. */
@@ -684,8 +687,8 @@ GS_API void gs_test_complete(void) {
     if (*gs_test_coverage_path) {
         uint8_t hits[sizeof gs_test_hits];
         for (size_t i = 0; i < sizeof hits; i++) {
-#ifdef _WIN32
-            hits[i] = (uint8_t)InterlockedCompareExchange8((volatile char *)&gs_test_hits[i], 0, 0);
+#ifdef _MSC_VER
+            hits[i] = (uint8_t)_InterlockedCompareExchange8((volatile char *)&gs_test_hits[i], 0, 0);
 #else
             hits[i] = __atomic_load_n(&gs_test_hits[i], __ATOMIC_RELAXED);
 #endif
@@ -702,8 +705,8 @@ GS_API void gs_test_complete(void) {
 
 GS_API void gs_test_hit(int id) {
     if ((unsigned)id >= sizeof gs_test_hits) return;
-#ifdef _WIN32
-    InterlockedExchange8((volatile char *)&gs_test_hits[id], 1);
+#ifdef _MSC_VER
+    _InterlockedExchange8((volatile char *)&gs_test_hits[id], 1);
 #else
     __atomic_store_n(&gs_test_hits[id], 1, __ATOMIC_RELAXED);
 #endif
