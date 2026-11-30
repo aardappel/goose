@@ -821,10 +821,12 @@ inline bool TypeCheck::HasRelRefT(TypeExpr *t, bool inpool) {
 
 // Whether n constructs its result with valid self-relative links for this use.
 // A temporary read uses the result's own storage. A copy destination can
-// require another representation. `result` selects a multi-value call's result.
-inline bool TypeCheck::BuiltWhereReceived(Node *n, size_t result, RelRefUse use) {
+// require another representation. `result` selects a multi-value call's result,
+// and `dest` is the type of the destination a copy goes to, where known.
+inline bool TypeCheck::BuiltWhereReceived(Node *n, size_t result, RelRefUse use,
+                                          TypeExpr *dest) {
     if (!n || (n->exprtype && n->exprtype->kind == TY_VOID)) return true;
-    auto built = [&](Node *branch) { return BuiltWhereReceived(branch, result, use); };
+    auto built = [&](Node *branch) { return BuiltWhereReceived(branch, result, use, dest); };
     if (auto b = Is<Block>(n)) return built(b->tail);
     if (auto x = Is<IfExpr>(n)) return built(x->thenb) && built(x->elseb);
     if (auto m = Is<MatchExpr>(n))
@@ -846,8 +848,12 @@ inline bool TypeCheck::BuiltWhereReceived(Node *n, size_t result, RelRefUse use)
     // mean the same wherever the value sits.
     if (c->builtin == B_DEFAULT) return true;
     // from_bytes verifies links within its first result's own element region (§12).
-    // A read uses that region directly. A copy destination can change its kind or layout.
-    if (c->builtin == B_FROM_BYTES) return use == RRU_TEMP_READ && result == 0;
+    // A read uses that region directly, and so does a destination of the
+    // result's own type, which the region is built in. Another kind or layout
+    // of destination receives a copy.
+    if (c->builtin == B_FROM_BYTES)
+        return result == 0 && (use == RRU_TEMP_READ ||
+                               (dest && !c->rettypes.empty() && TypeEq(dest, c->rettypes[0])));
     // The inline body's tail is checked as a value before the call can
     // expose it as fresh; returning existing relative storage is a copy.
     if (c->fvbody && result == 0) return built(c->fvbody->tail);
@@ -874,7 +880,7 @@ inline void TypeCheck::NoRelRefCopy(Node *n, TypeExpr *t, size_t result, const V
                                     const Val *src) {
     if (!reachable || !t) return;
     if (IsRefOrSlice(t) || !HasRelRefT(t)) return;
-    if (BuiltWhereReceived(n, result, RRU_COPY)) return;
+    if (BuiltWhereReceived(n, result, RRU_COPY, t)) return;
     if (auto id = Is<Ident>(n); id && n == retvalnode && AllowNamedResult(id, t)) return;
     auto msg = cat("copying a value of type ", TypeStr(t), ", which contains self-relative "
                    "references, is not supported; construct it in place");

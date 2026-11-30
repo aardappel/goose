@@ -1720,7 +1720,7 @@ struct TypeCheck {
     Val CheckIntAny(Node *n);
     bool HasRelRefT(TypeExpr *t, bool inpool = false);
     enum RelRefUse { RRU_COPY, RRU_TEMP_READ };
-    bool BuiltWhereReceived(Node *n, size_t result, RelRefUse use);
+    bool BuiltWhereReceived(Node *n, size_t result, RelRefUse use, TypeExpr *dest = nullptr);
     void NoRelRefCopy(Node *n, TypeExpr *t, size_t result = 0, const VarDecl *bind = nullptr,
                       const Val *src = nullptr);
     void NoRelRefTempRead(Node *base, TypeExpr *t, TypeExpr *member);
