@@ -711,6 +711,137 @@ fn test_overflow() {
                  env={'UBSAN_OPTIONS': f'halt_on_error=1:log_path={reports}'})
     assert r['status'] == 'sanitizer_error' and r['raw_status'] != 0 and 'signed integer overflow' not in r['stderr'], r
     assert any(b'signed integer overflow' in log.read_bytes() for log in s.dir.glob('ubsan-log.*'))
+    s.file('overflow_test.build', 'cmake_target = "overflow_helper";\n')
+    s.file('CMakeLists.txt', '''cmake_minimum_required(VERSION 3.20)
+project(overflow_helper C)
+add_library(overflow_helper STATIC helper.c)
+''')
+    [r] = s.test(name, *flags, '--allow-native-build', code=1)
+    assert r['status'] == 'sanitizer_error' and 'signed integer overflow' in r['stderr'], r
+
+
+
+def reviewed_runner(s):
+    project = 'runner_review'
+    root = f'{project}/a_test.goose'
+    source = '''import .dependency;
+fn test_a() { print(value()); }
+fn test_b() { print("second"); }
+'''
+    s.file(root, source)
+    s.file(f'{project}/dependency.goose', 'fn value() -> i64 { 17 }\n')
+    fixture = s.file(f'{project}/testdata/expected.txt', '17\n')
+    hidden = s.file(f'{project}/testdata/nested/fixture_test.goose', 'fn test_fixture() {}\n')
+    s.expect(root, cases={'test_a': {'stdout': 'testdata/expected.txt'}})
+    assert s.run('test', '--list', project).splitlines() == [
+        f'{root}::test_a', f'{root}::test_b']
+    assert s.run('test', '--list', hidden).strip().endswith('::test_fixture')
+    assert s.run('test', '--list', f'{project}/testdata').strip().endswith('::test_fixture')
+    for target in (s.dir / root, s.dir / project / 'dependency.goose', fixture):
+        content = target.read_bytes()
+        for flag in ('--coverage', '--json'):
+            s.run('test', root, flag, target, code=2)
+            assert target.read_bytes() == content, target
+
+    alias = s.dir / project / 'alias.info'
+    os.link(fixture, alias)
+    s.run('test', root, '--coverage', alias, code=2)
+    assert alias.read_bytes() == fixture.read_bytes() == b'17\n'
+    if os.name != 'nt':
+        link = s.dir / project / 'link.json'
+        link.symlink_to(fixture)
+        s.run('test', root, '--json', link, code=2)
+        assert link.is_symlink() and fixture.read_bytes() == b'17\n'
+
+    report = s.dir / project / 'racing.json'
+    p1, p2 = [subprocess.Popen([str(s.exe), 'test', root, '--filter', name, '--json', str(report)],
+                               cwd=s.dir, env=s.env, stdout=subprocess.DEVNULL)
+              for name in ('::test_a', '::test_b')]
+    try:
+        assert [p1.wait(timeout=90), p2.wait(timeout=90)] == [0, 0]
+    finally:
+        for proc in (p1, p2):
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+    s.count += 2
+    result = json.loads(report.read_text(encoding='utf-8'))
+    assert result['summary']['results'] == 1 and result['results'][0]['stdout'] in ('17\n', 'second\n'), result
+
+    invalid = f'{project}/invalid_test.goose'
+    s.file(invalid, 'import os;\nfn test_a() { assert(make_dir("invalid.json")); }\n')
+    s.run('test', invalid, '--json', 'invalid.json', code=2)
+    assert (s.dir / 'invalid.json').is_dir() and not list(s.dir.glob('.goose-test-output-*'))
+
+    negative = f'{project}/z_compile_fail_test.goose'
+    s.file(negative, 'fn main() { unavailable(); }\n')
+    s.expect(negative, errors=[dict(stage='typecheck', file=Path(negative).name, line=1, message='unknown function')])
+    expected = [f'{root}::test_a', f'{root}::test_b', f'{negative}::compile_fail']
+    rows = s.test(root, negative, '--jobs', 2, '--json', report)
+    assert [r['id'] for r in rows] == expected
+    assert json.loads(report.read_text(encoding='utf-8'))['results'] == rows
+    xml = ET.fromstring(s.run('test', root, negative, '--jobs', 2, '--format', 'junit'))
+    assert [node.attrib['name'] for node in xml.findall('testcase')] == expected
+
+    name = f'{project}/namespace_test.goose'
+    s.file(name, 'namespace example;\nfn main() {}\nfn test_example() { main(); }\n')
+    assert s.run('test', name, '--list').strip().endswith('::example::test_example')
+    s.test(name)
+    legacy = f'{project}/legacy_test.goose'
+    s.file(legacy, 'import os;\nfn main() { assert(args().len == 1); }\n')
+    for backend in ('jit', 'native'):
+        s.test(legacy, '--backend', backend)
+        s.test(legacy, '--backend', backend, '--coverage', f'{project}/coverage.out')
+        [r] = s.test(legacy, '--backend', backend, '--cwd', f'{project}/missing', code=2)
+        assert r['status'] == 'infra_error', r
+
+    if os.name == 'nt':
+        directory = f'{project}/ทดสอบ café'
+        name = f'{directory}/unicode_test.goose'
+        s.file(name, '''import os;
+fn test_resource() {
+    var text: u8[>..] = [];
+    assert(read_file(str(resource_dir(), "testdata/data.txt"), text));
+    print(text);
+}
+fn bench_resource() { test_resource(); }
+''')
+        s.file(f'{directory}/testdata/data.txt', 'unicode')
+        s.file(f'{directory}/testdata/stdout.txt', 'unicode\n')
+        s.expect(name, stdout='testdata/stdout.txt')
+        temp = s.dir / directory / 'temp'
+        temp.mkdir()
+        env = {'TEMP': str(temp), 'TMP': str(temp)}
+        s.test(name, '--backend', 'native', '--coverage', f'{directory}/coverage.out', env=env)
+        [r] = s.test(name, '--backend', 'native', '--bench', '--filter', 'bench_resource', '--samples', 1, env=env)
+        assert r['body_ns'] > 0, r
+
+    many = f'{project}/many_compile_fail_test.goose'
+    count = 175
+    warnings = [f'extern "library" fn declaration_{i}();' for i in range(count)]
+    s.file(many, '\n'.join(warnings) + '\nfn main() { unavailable(); }\n')
+    s.expect(many, errors=[dict(stage='typecheck', file=Path(many).name, line=count + 1, message='unknown function')],
+             warnings=[dict(stage='parse', file=Path(many).name, line=i + 1, message='is deprecated') for i in range(count)])
+    s.test(many)
+
+    fuzz = f'{project}/fuzz_test.goose'
+    s.file(fuzz, '''import os;
+fn fuzz_echo() {
+    var text: u8[>..] = [];
+    read_stdin(text);
+    for b in text { if b == '!' { print("wrong"); return; } }
+    print("right");
+}
+''')
+    corpus = f'{project}/testdata/fuzz/fuzz_echo'
+    s.file(f'{corpus}/seed', 'some!bytes')
+    s.file(f'{project}/testdata/fuzz-output.txt', 'right\n')
+    s.expect(fuzz, stdout='testdata/fuzz-output.txt')
+    reduced = f'{project}/reduced'
+    s.test(fuzz, '--corpus', corpus, '--reduce', reduced, code=1)
+    assert (s.dir / reduced).read_bytes() == b'!'
+    s.run('test', fuzz, '--corpus', corpus, '--reduce', reduced, code=2)
+    assert (s.dir / reduced).read_bytes() == b'!'
 
 
 def main():
@@ -738,7 +869,7 @@ def main():
             else:
                 for check in (smoke, text_report, json_report, live_text_report, compile_failures, lifecycle, whole_program,
                               terminal, custom_harness, outputs_and_timeout, context, build_supervision, coverage,
-                              advanced, artifact_cache):
+                              advanced, artifact_cache, reviewed_runner):
                     check(s)
             print(f'{args.profile}: {s.count} public command checks passed')
     finally:

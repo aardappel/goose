@@ -833,10 +833,10 @@ R"(  --cc name|path        The C compiler: msvc, clang-cl, clang, gcc, cc or a
     if (topic == "test") return
 R"(usage: goose test [options] [--] [path ...]
 
-Discover *_test.goose files under the given paths (default: .). Tests run
-on the host with your filesystem, environment, and network access. Process
-supervision and timeouts are not a sandbox. Only Goose package fetching is
-offline by default.
+Discover *_test.goose files under the given paths (default: .). Recursive
+discovery skips testdata directories. Tests run on the host with your
+filesystem, environment, and network access. Process supervision and
+timeouts are not a sandbox. Only Goose package fetching is offline by default.
 
 Options:
   --list                List syntactic case IDs without resolving imports.
@@ -858,11 +858,11 @@ Options:
   --samples n           Benchmark sample invocations (default 5).
   --fail-fast           Stop scheduling after a failure.
   --format text|jsonl|junit  Stdout report format (default text).
-  --json file            Also write a JSON report to file.
+  --json file            Also write a JSON report, replacing the output file.
   --color auto|always|never  Color for text reports (default auto; honors NO_COLOR).
   --stdin file          Read stdin from this file (default EOF).
   --update-snapshots    Replace configured output fixtures after successful runs.
-  --coverage file       Write reachable source line/function coverage.
+  --coverage file       Write source coverage, replacing the output file.
   --coverage-format lcov|json  Coverage format (default lcov).
   --coverage-min pct    Fail on incomplete coverage or coverage below pct.
   --cwd directory       Set the case working directory, not the build directory.

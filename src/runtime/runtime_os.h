@@ -59,6 +59,47 @@ static int gs_os_native(sl_u8 s, gs_os_char *buf) {
     return n;
 }
 
+static FILE *gs_test_open(const char *path, int append) {
+    gs_os_char native[GS_OS_PATH_MAX];
+    sl_u8 bytes = { (uint8_t *)path, (int64_t)strlen(path) };
+    if (gs_os_native(bytes, native) <= 0) return NULL;
+    return append ? gs_os_fopen(native, "ab") : gs_os_fopen(native, "wb");
+}
+
+#if defined(_WIN32) && defined(GS_NATIVE_TEST_WORKER)
+#include <shellapi.h>
+
+/* Keep the native test protocol's arguments UTF-8 regardless of the CRT's
+   process code page. Ordinary compiled programs keep their usual entry. */
+static int gs_test_windows_main(int (*entry)(int, char **)) {
+    int count;
+    wchar_t **wide = CommandLineToArgvW(GetCommandLineW(), &count);
+    if (!wide) return 2;
+    char **args = (char **)calloc((size_t)count + 1, sizeof *args);
+    int result = 2;
+    if (args) {
+        int i = 0;
+        for (; i < count; i++) {
+            int bytes = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide[i], -1, NULL, 0, NULL, NULL);
+            if (!bytes) break;
+            args[i] = (char *)malloc((size_t)bytes);
+            if (!args[i] || !WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide[i], -1, args[i], bytes, NULL, NULL))
+                break;
+        }
+        if (i == count) {
+            LocalFree(wide);
+            /* Match CRT argv's lifetime, including for threads left running
+               until process exit. */
+            return entry(count, args);
+        }
+        for (int j = 0; j < count; j++) free(args[j]);
+        free(args);
+    }
+    LocalFree(wide);
+    return result;
+}
+#endif
+
 #ifdef _WIN32
 /* Appends n UTF-16 units as UTF-8; where they are not valid UTF-16, appends
    nothing and returns 0. */

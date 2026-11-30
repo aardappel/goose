@@ -51,6 +51,7 @@ static const char *gs_test_control_path;
 static char gs_test_coverage_path[4096];
 static uint8_t gs_test_hits[65536];
 enum { GS_TEST_COMPLETE = 1, GS_TEST_ABORT, GS_TEST_EXIT, GS_TEST_PANIC };
+static FILE *gs_test_open(const char *path, int append);
 
 GS_API int gs_test_begin(int argc, char **argv) {
     if (argc < 4 || !*argv[1]) return -1;
@@ -59,7 +60,7 @@ GS_API int gs_test_begin(int argc, char **argv) {
         if (*p < '0' || *p > '9' || index > (INT32_MAX - 9) / 10) return -1;
         index = index * 10 + (*p - '0');
     }
-    gs_test_control = fopen(argv[2], "ab");
+    gs_test_control = gs_test_open(argv[2], 1);
     if (!gs_test_control) return -1;
     gs_test_resource = argv[3];
     gs_test_control_path = argv[2];
@@ -693,7 +694,7 @@ GS_API void gs_test_complete(void) {
             hits[i] = __atomic_load_n(&gs_test_hits[i], __ATOMIC_RELAXED);
 #endif
         }
-        FILE *f = fopen(gs_test_coverage_path, "wb");
+        FILE *f = gs_test_open(gs_test_coverage_path, 0);
         if (f) {
             fwrite(hits, 1, sizeof hits, f);
             fclose(f);
@@ -716,7 +717,7 @@ GS_API void gs_test_duration(int64_t ns) {
     char path[4096];
     int n = snprintf(path, sizeof path, "%s.duration", gs_test_control_path);
     if (n < 0 || (size_t)n >= sizeof path) return;
-    FILE *f = fopen(path, "wb");
+    FILE *f = gs_test_open(path, 0);
     if (f) { fprintf(f, "%lld", (long long)ns); fclose(f); }
 }
 

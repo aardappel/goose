@@ -20,7 +20,8 @@ struct BuildOptions {
     bool shared = false;      // --shared: build a self-contained shared library
     string exe;               // -o: the executable/library; "" puts it beside the root source
     string scratch;           // Private test build, including its sidecars.
-    bool sanitize = false;    // Test-only Clang instrumentation of the whole native image.
+    bool sanitize = false;    // Test-only Clang instrumentation of compiled source.
+    bool test_worker = false; // Test entry point uses wide command-line APIs on Windows.
 };
 
 inline string AbsolutePath(const string &path) {
@@ -186,6 +187,9 @@ struct Builder {
             for (auto &r : rsps) argv.push_back(cat("@", r));
             for (auto &l : SystemLibs()) argv.push_back(l);
         }
+        #ifdef _WIN32
+            if (opts.test_worker) argv.push_back(LibFlag("shell32"));
+        #endif
         return Run(argv, cat("building ", exe), logfile);
     }
 };

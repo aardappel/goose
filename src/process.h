@@ -6,7 +6,12 @@
 // compiler's own.
 #pragma once
 
+#include <filesystem>
+
 namespace goose {
+
+bool IsReparsePoint(const filesystem::path &path);
+std::error_code PublishNewFile(const filesystem::path &from, const filesystem::path &to);
 
 struct ProcessResult {
     bool started = false;   // False: the program could not be run, and `output` says why.

@@ -94,7 +94,7 @@ inline vector<Entry> Entries(Ast &ast, bool resolved = false) {
         out.push_back({ string(f->qname), f->line.line, f });
     }
     sort(out.begin(), out.end(), [](auto &a, auto &b) { return a.name < b.name; });
-    if (ast.DeclaresMain()) {
+    if (!ast.LookupFunctions("::main", "").empty()) {
         if (!out.empty()) throw CompileError { "cannot mix main and named test entries" };
         if (!main) throw CompileError { "expected exactly one global fn main()" };
         out.push_back({ "main", main->line.line, main });
@@ -223,16 +223,7 @@ inline void CaseExpectation(Expectation &e, const Json &obj, const string &root,
     if (auto env = obj.Get("env")) DecodeEnv(*env, e.env);
 }
 
-inline Expectation LoadExpectation(const string &root, bool compile_fail, bool update) {
-    auto path = root.substr(0, root.size() - 6) + ".expect.json";
-    std::error_code ec;
-    auto st = filesystem::symlink_status(path, ec);
-    if (st.type() == filesystem::file_type::not_found) {
-        if (compile_fail) throw CompileError { cat("missing expectation: ", path) };
-        return {};
-    }
-    if (ec || !filesystem::is_regular_file(st)) throw CompileError { cat("invalid expectation file: ", path) };
-    auto obj = ReadJson(path);
+inline Expectation DecodeExpectation(const string &root, bool compile_fail, bool update, const Json &obj) {
     Expectation e;
     if (compile_fail) {
         Keys(obj, { "errors", "warnings" });
@@ -273,8 +264,25 @@ inline Expectation LoadExpectation(const string &root, bool compile_fail, bool u
     return e;
 }
 
+inline Expectation LoadExpectation(const string &root, bool compile_fail, bool update, string &snapshot) {
+    auto path = root.substr(0, root.size() - 6) + ".expect.json";
+    std::error_code ec;
+    auto st = filesystem::symlink_status(path, ec);
+    if (st.type() == filesystem::file_type::not_found) {
+        if (compile_fail) throw CompileError { cat("missing expectation: ", path) };
+        return {};
+    }
+    if (ec || !filesystem::is_regular_file(st)) throw CompileError { cat("invalid expectation file: ", path) };
+    auto text = Read(path, TEST_STREAM_LIMIT);
+    if (text.find('\0') != string::npos) throw CompileError { cat("NUL in ", path) };
+    auto result = DecodeExpectation(root, compile_fail, update, ParseJson(text));
+    if (compile_fail) snapshot = std::move(text);
+    return result;
+}
+
 struct Root {
-    string path, id, fingerprint, syntax_error, scratch;
+    string path, id, fingerprint, syntax_error, scratch, expectation_snapshot;
+    vector<string> build_inputs;
     vector<Entry> entries;
     Expectation expect;
     bool compile_fail = false;
@@ -299,7 +307,8 @@ inline vector<Root> Discover(const vector<string> &paths, const filesystem::path
             auto leaf = Path(it->path().filename());
             auto info = it->symlink_status();
             if (filesystem::is_symlink(info) || leaf.starts_with('.') || leaf == "build" ||
-                leaf.starts_with("build-") || leaf == "dist") { it.disable_recursion_pending(); continue; }
+                leaf.starts_with("build-") || leaf == "dist" ||
+                (leaf == "testdata" && filesystem::is_directory(info))) { it.disable_recursion_pending(); continue; }
             if (filesystem::is_regular_file(info)) add(it->path());
         }
     }
@@ -310,7 +319,7 @@ inline vector<Root> Discover(const vector<string> &paths, const filesystem::path
         auto relative = RelativeTo(p, Path(cwd));
         r.id = relative.starts_with("../") ? p : relative;
         r.compile_fail = p.ends_with("_compile_fail_test.goose");
-        r.expect = LoadExpectation(p, r.compile_fail, update);
+        r.expect = LoadExpectation(p, r.compile_fail, update, r.expectation_snapshot);
         auto src = make_unique<string>();
         if (!LoadSource(p, *src)) throw CompileError { cat("cannot open file: ", p) };
         r.fingerprint = Fingerprint(*src);
@@ -510,6 +519,42 @@ inline string NativeExe(const string &dir) {
     #endif
 }
 
+inline bool DiagnosticsMatch(const vector<ExpectedDiagnostic> &expected, const vector<Diagnostic> &found,
+                             const Ast &ast, bool warning) {
+    vector<size_t> actual;
+    for (size_t i = 0; i < found.size(); i++) if (found[i].warning == warning) actual.push_back(i);
+    if (actual.size() != expected.size()) return false;
+
+    // Each diagnostic can satisfy only one expectation, even when patterns overlap.
+    vector<vector<size_t>> candidates(expected.size());
+    for (size_t j = 0; j < actual.size(); j++) {
+        auto &d = found[actual[j]];
+        auto &loc = d.where;
+        if (d.origin != DiagOrigin::source || loc.fileidx < 0 || loc.fileidx >= (int)ast.sources.size()) return false;
+        auto file = Path(filesystem::path(ast.sources[loc.fileidx].first).lexically_normal());
+        for (size_t i = 0; i < expected.size(); i++) {
+            auto &e = expected[i];
+            if (e.stage == DiagStageName(d.stage) && e.file == file && e.line == loc.line &&
+                (!e.col || e.col == loc.col) && d.message.find(e.message) != string::npos)
+                candidates[i].push_back(j);
+        }
+    }
+    vector<int> owner(actual.size(), -1);
+    function<bool(size_t, vector<bool> &)> assign = [&](size_t i, vector<bool> &seen) {
+        for (auto j : candidates[i]) {
+            if (seen[j]) continue;
+            seen[j] = true;
+            if (owner[j] < 0 || assign((size_t)owner[j], seen)) { owner[j] = (int)i; return true; }
+        }
+        return false;
+    };
+    for (size_t i = 0; i < expected.size(); i++) {
+        vector<bool> seen(actual.size());
+        if (!assign(i, seen)) return false;
+    }
+    return true;
+}
+
 inline int BuildWorker(const string &exe, const string &request) {
     ProgressPlain();
     auto dir = DirOf(request);
@@ -528,7 +573,26 @@ inline int BuildWorker(const string &exe, const string &request) {
     vector<Diagnostic> found;
     size_t retained = 0;
     bool lost = false;
+    constexpr size_t diagnostic_count_limit = 1024;
+    constexpr size_t diagnostic_bytes_limit = 4 * 1024 * 1024;
+    vector<Diagnostic> matching;
+    size_t matching_bytes = 0;
+    bool match_limit = false;
     ast.sink = [&](const Diagnostic &d) {
+        if (negative && !match_limit) {
+            auto bytes = sizeof(Diagnostic) + d.message.size();
+            match_limit = matching.size() == diagnostic_count_limit || bytes > diagnostic_bytes_limit - matching_bytes;
+            if (!match_limit) {
+                matching_bytes += bytes;
+                Diagnostic compact;
+                compact.warning = d.warning;
+                compact.where = d.where;
+                compact.message = d.message;
+                compact.stage = d.stage;
+                compact.origin = d.origin;
+                matching.push_back(std::move(compact));
+            }
+        }
         auto bytes = d.message.size() + d.text.size() + 1024;
         for (auto &r : d.related) bytes += r.message.size() + 512;
         if (bytes > capture / 2 - retained) lost = true;
@@ -538,6 +602,7 @@ inline int BuildWorker(const string &exe, const string &request) {
     vector<string> builtins, libraries;
     string status = "compile_error", detail, program, cache_key;
     auto cache_dir = get("cache_dir");
+    vector<string> build_inputs;
     bool cache_hit = false;
     auto started = chrono::steady_clock::now();
     int64_t goose_ms = 0, native_link_us = 0;
@@ -631,6 +696,7 @@ inline int BuildWorker(const string &exe, const string &request) {
                             RuntimeSections({ "jit_c.h", "runtime.h" }), cg.head, ext, cg.result,
                             "\nvoid gs_jit_cleanup(void) { gs_aligned_free(gs_stks); gs_stks = NULL; gs_nstks = 0; }\n");
             else {
+                program += "#define GS_NATIVE_TEST_WORKER 1\n";
                 Append(program, RuntimeSections({ "runtime.h", "runtime_impl.h", "runtime_threads.h" }),
                        cg.head, ext, RuntimeSections({ "runtime_os.h" }), cg.result);
                 if (flag("sanitize")) program += R"C(
@@ -653,6 +719,7 @@ void __ubsan_on_report(void) { gs_mark_sanitizer(); }
             BuildOptions bo;
             bo.debug = flag("debug"); bo.verbose = flag("verbose"); bo.standalone = true;
             bo.sanitize = flag("sanitize"); bo.scratch = dir; bo.exe = NativeExe(dir);
+            bo.test_worker = true;
             auto cc = bo.sanitize ? "clang" : get("cc");
             auto needs_tool = !jit || any_of(nativepkgs.begin(), nativepkgs.end(), [&](int p) { return ast.packages[p].builtin < 0; });
             Toolchain tc;
@@ -702,6 +769,33 @@ void __ubsan_on_report(void) { gs_mark_sanitizer(); }
         } else for (auto &d : e.diags) ast.sink(d);
     }
     auto ms = chrono::duration_cast<chrono::milliseconds>(chrono::steady_clock::now() - started).count();
+    if (negative) {
+        auto expected = DecodeExpectation(filename, true, false, ReadJson(dir + "expected.json"));
+        if (match_limit || expected.errors.size() + expected.warnings.size() > diagnostic_count_limit) {
+            status = "infra_error";
+            detail = "compile-failure diagnostic matching limit exceeded";
+        } else if (status == "compile_error" && DiagnosticsMatch(expected.errors, matching, ast, false) &&
+                   DiagnosticsMatch(expected.warnings, matching, ast, true)) {
+            status = "passed";
+            found.clear();
+        } else {
+            if (!detail.empty()) detail += '\n';
+            detail += "compile-failure expectation did not match";
+            if (status == "compiled" || status == "compile_error") status = "diagnostic_mismatch";
+        }
+    }
+    for (auto &[file, source] : ast.sources)
+        if (file != cat(filename, ":dispatch")) build_inputs.push_back(file);
+    for (auto &p : ast.packages) {
+        if (!p.sidecar.empty()) build_inputs.push_back(p.sidecar);
+        build_inputs.insert(build_inputs.end(), p.csources.begin(), p.csources.end());
+        build_inputs.insert(build_inputs.end(), p.cheaders.begin(), p.cheaders.end());
+        if (!p.cmake_target.empty()) build_inputs.push_back(cat(p.root, "/CMakeLists.txt"));
+    }
+    for (auto &[key, blob] : ast.shaders)
+        if (key.starts_with("file\n")) build_inputs.push_back(key.substr(5));
+        else if (key.find('\n') == string::npos) build_inputs.push_back(key);
+    Write(dir + "inputs.json", ListJson(build_inputs));
     Write(dir + "build.json", cat("{\"status\":", Quote(status), ",\"detail\":", Quote(detail),
           ",\"truncated\":", lost, ",\"goose_ms\":", goose_ms, ",\"backend_ms\":", max(int64_t(0), ms - goose_ms),
           ",\"native_link_us\":", native_link_us,
@@ -736,7 +830,11 @@ inline int JitWorker(const string &exe, const string &artifact, vector<string> a
     auto cwd = Field(casefile, "cwd");
     std::error_code ec;
     if (!cwd.empty()) filesystem::current_path(filesystem::path(cwd), ec);
-    if (ec || !ApplyWorkerEnvironment(env)) { tcc_delete(jit); throw CompileError { "cannot apply case cwd or environment" }; }
+    if (ec || !ApplyWorkerEnvironment(env)) {
+        tcc_delete(jit);
+        Write(args.at(1) + ".setup-error", "cannot apply case cwd or environment");
+        return 2;
+    }
     return RunJit(jit, Field(a, "root", true), args);
 }
 
@@ -834,39 +932,10 @@ inline bool WorkerFailure(Result &r, bool build, bool sanitize) {
     return true;
 }
 
-inline bool DiagnosticsMatch(const vector<ExpectedDiagnostic> &expected, const vector<Json> &found,
-                             const string &severity) {
-    vector<const Json *> actual;
-    for (auto &d : found) if (d.Str("severity") == severity) actual.push_back(&d);
-    if (actual.size() != expected.size()) return false;
-    // More constrained expectations first; use matching rather than counting
-    // substrings, so one diagnostic cannot satisfy two expectations.
-    vector<int> owner(actual.size(), -1);
-    function<bool(size_t, vector<bool> &)> assign = [&](size_t i, vector<bool> &seen) {
-        auto &e = expected[i];
-        for (size_t j = 0; j < actual.size(); j++) {
-            if (seen[j]) continue;
-            auto &d = *actual[j];
-            auto line = d.Get("line"), col = d.Get("col");
-            if (d.Str("origin") != "source" || d.Str("stage") != e.stage ||
-                d.Str("file").empty() || Path(filesystem::path(d.Str("file")).lexically_normal()) != e.file ||
-                !line || line->num != e.line || (e.col && (!col || col->num != e.col)) ||
-                d.Str("message").find(e.message) == string::npos) continue;
-            seen[j] = true;
-            if (owner[j] < 0 || assign((size_t)owner[j], seen)) { owner[j] = (int)i; return true; }
-        }
-        return false;
-    };
-    for (size_t i = 0; i < expected.size(); i++) {
-        vector<bool> seen(actual.size());
-        if (!assign(i, seen)) return false;
-    }
-    return true;
-}
-
-inline void Build(const string &exe, const Root &root, const Options &o, const string &cwd,
+inline void Build(const string &exe, Root &root, const Options &o, const string &cwd,
                   Result &r, atomic<size_t> &budget) {
     auto request = root.scratch + "/request.json";
+    if (root.compile_fail) Write(root.scratch + "/expected.json", root.expectation_snapshot);
     CaptureReservation reservation(budget, 2 * TEST_STREAM_LIMIT);
     Write(request, BuildRequest(root, o, reservation.bytes));
     WorkerOptions wo;
@@ -875,6 +944,8 @@ inline void Build(const string &exe, const Root &root, const Options &o, const s
     reservation.Release();
     if (WorkerFailure(r, true, o.sanitize)) return;
     if (r.worker.status) { r.status = "infra_error"; r.detail = "build worker did not finish"; return; }
+    auto inputs = ReadJson(root.scratch + "/inputs.json", 16 * TEST_STREAM_LIMIT);
+    for (auto &path : inputs.arr) root.build_inputs.push_back(std::move(path.str));
     auto outcome = ReadJson(root.scratch + "/build.json", 4 * TEST_STREAM_LIMIT);
     r.status = Field(outcome, "status", true);
     r.goose_ms = (int64_t)outcome.Get("goose_ms")->num;
@@ -883,16 +954,6 @@ inline void Build(const string &exe, const Root &root, const Options &o, const s
     r.cache_hit = outcome.Get("cache_hit")->b;
     r.detail = Field(outcome, "detail");
     auto &diags = outcome.Arr("diagnostics");
-    if (root.compile_fail) {
-        if (r.status == "compile_error" && !outcome.Get("truncated")->b &&
-            DiagnosticsMatch(root.expect.errors, diags, "error") && DiagnosticsMatch(root.expect.warnings, diags, "warning")) {
-            r.status = "passed";
-            return;
-        }
-        if (!r.detail.empty()) r.detail += '\n';
-        r.detail += "compile-failure expectation did not match";
-        if (r.status == "compiled" || r.status == "compile_error") r.status = "diagnostic_mismatch";
-    }
     for (auto &d : diags) {
         auto msg = cat(d.Str("stage"), '/', d.Str("origin"), ": ", d.Str("text"), '\n');
         for (size_t i = 0; i < msg.size(); i += 16384)
@@ -1017,6 +1078,11 @@ inline void Attempt(const string &exe, const Root &root, size_t index, const Opt
     }
     if (o.sanitize && FileExists(control + ".sanitizer")) { r.status = "sanitizer_error"; return; }
     if (WorkerFailure(r, false, o.sanitize)) return;
+    if (o.backend == "jit" && r.worker.status == 2 && FileExists(control + ".setup-error")) {
+        r.status = "infra_error";
+        r.detail = Read(control + ".setup-error", 4096);
+        return;
+    }
     if (o.backend == "jit" && FileExists(control + ".jit"))
         r.tinycc_us = Number(Read(control + ".jit", 32), INT64_MAX, "TinyCC duration");
     auto t = ReadTerminal(control);
@@ -1064,7 +1130,7 @@ inline void Attempt(const string &exe, const Root &root, size_t index, const Opt
 }
 
 inline bool Coverage(const Options &o, const vector<Root> &roots, const vector<size_t> &selected,
-                     const vector<Result> &builds, const vector<Result> &attempts) {
+                     const vector<Result> &builds, const vector<Result> &attempts, string &s) {
     if (o.coverage.empty()) return true;
     using Key = tuple<string, int, string>;
     map<Key, bool> items;
@@ -1092,7 +1158,7 @@ inline bool Coverage(const Options &o, const vector<Root> &roots, const vector<s
     }
     for (auto &r : attempts) if (!r.id.empty() && r.hits_path.empty()) complete = false;
     size_t hits = 0;
-    string s, prev;
+    string prev;
     if (o.coverage_format == "json") Append(s, "{\"version\":1,\"complete\":", complete, ",\"items\":[");
     for (auto &[key, hit] : items) {
         auto &[file, line, name] = key;
@@ -1111,7 +1177,6 @@ inline bool Coverage(const Options &o, const vector<Root> &roots, const vector<s
     }
     if (o.coverage_format == "json") s += "]}\n";
     else if (!prev.empty()) s += "end_of_record\n";
-    Write(o.coverage, s);
     return complete && !items.empty() && 100.0 * hits / items.size() >= o.coverage_min;
 }
 
@@ -1188,15 +1253,58 @@ inline void ReportStructured(const vector<Result *> &results, const Options &o) 
     else puts(counts.JsonSummary().c_str());
 }
 
-inline void CheckJsonReportPath(const filesystem::path &path) {
+// Preserve the previous file until a complete replacement can be published.
+struct StagedOutput {
+    filesystem::path target, parent, directory, file;
+    explicit StagedOutput(const filesystem::path &path) : target(path) {
+        filesystem::create_directories(target.parent_path());
+        parent = filesystem::canonical(target.parent_path());
+        auto tag = chrono::steady_clock::now().time_since_epoch().count();
+        for (int i = 0; i < 100; i++) {
+            auto candidate = parent / cat(".goose-test-output-", tag, '-', i);
+            if (filesystem::create_directory(candidate)) {
+                directory = std::move(candidate);
+                file = directory / "output";
+                return;
+            }
+        }
+        throw CompileError { cat("cannot stage output: ", Path(target)) };
+    }
+    StagedOutput(const StagedOutput &) = delete;
+    StagedOutput &operator=(const StagedOutput &) = delete;
+    ~StagedOutput() {
+        std::error_code ec;
+        filesystem::remove_all(directory, ec);
+    }
+
+    void Publish(bool replace) const {
+        if (filesystem::canonical(target.parent_path()) != parent)
+            throw CompileError { cat("output directory changed: ", Path(target)) };
+        auto destination = parent / target.filename();
+        auto ec = replace ? RenamePath(Path(file), Path(destination)) : PublishNewFile(file, destination);
+        if (ec) throw CompileError { cat("cannot publish ", Path(target), ": ", ec.message()) };
+    }
+};
+
+inline bool SameOutputPath(const filesystem::path &a, const filesystem::path &b) {
+    if (filesystem::weakly_canonical(a) == filesystem::weakly_canonical(b)) return true;
+    std::error_code ec;
+    return filesystem::equivalent(a, b, ec);
+}
+
+inline void CheckOutput(const filesystem::path &path, const vector<string> &inputs,
+                        const vector<filesystem::path> &outputs, bool replace) {
     auto st = filesystem::symlink_status(path);
-    if (filesystem::exists(st) && !filesystem::is_regular_file(st))
-        throw CompileError { cat("not a regular JSON report file: ", Path(path)) };
+    if (st.type() != filesystem::file_type::not_found &&
+        (!replace || !filesystem::is_regular_file(st) || IsReparsePoint(path)))
+        throw CompileError { cat("invalid output destination: ", Path(path)) };
+    for (auto &input : inputs) if (!input.empty() && SameOutputPath(path, input))
+        throw CompileError { cat("output ", Path(path), " conflicts with input ", input) };
+    for (auto &output : outputs) if (&path != &output && SameOutputPath(path, output))
+        throw CompileError { cat("output destination conflicts with ", Path(output)) };
 }
 
 inline void ReportJsonFile(const vector<Result *> &results, const filesystem::path &path) {
-    CheckJsonReportPath(path);
-    filesystem::create_directories(path.parent_path());
     ofstream out(path, ios::binary | ios::trunc);
     if (!out) throw CompileError { cat("cannot open JSON report file: ", Path(path)) };
     out << "{\n  \"version\": 1,\n  \"results\": [";
@@ -1428,49 +1536,45 @@ inline int Command(const string &exe, const vector<string> &args) {
     }
     if (plan.empty()) throw CompileError { "no matching test cases" };
     if (o.list) return 0;
-    if (!o.reduce.empty() && filesystem::symlink_status(o.reduce).type() != filesystem::file_type::not_found)
-        throw CompileError { "--reduce output must be a new file" };
-    if (!o.json_report.empty()) {
-        CheckJsonReportPath(o.json_report);
-        auto report = filesystem::weakly_canonical(o.json_report);
-        auto check = [&](const string &other) {
-            if (other.empty()) return;
-            std::error_code ec;
-            if (report == filesystem::weakly_canonical(other) || filesystem::equivalent(report, other, ec))
-                throw CompileError { cat("JSON report path conflicts with ", other) };
-        };
-        check(exe);
-        check(o.input);
-        check(o.coverage);
-        check(o.reduce);
-        for (auto &input : corpus) check(input);
-        for (auto &root : roots) {
-            check(root.path);
-            check(root.path.substr(0, root.path.size() - 6) + ".expect.json");
-            auto fixtures = [&](const Expectation &e) {
-                check(e.input);
-                for (auto &stream : e.streams) check(stream);
-            };
-            fixtures(root.expect);
-            for (auto &[name, e] : root.expect.cases) fixtures(e);
-        }
+    vector<string> inputs { exe, o.input };
+    inputs.insert(inputs.end(), corpus.begin(), corpus.end());
+    for (auto &include : o.includes)
+        if (FileExists(include)) inputs.push_back(AbsolutePath(include));
+    vector<string> fixtures;
+    auto protect = [&](const Expectation &e) {
+        if (!e.input.empty()) inputs.push_back(e.input);
+        for (auto &stream : e.streams) if (!stream.empty()) fixtures.push_back(stream);
+    };
+    for (auto &root : roots) {
+        inputs.push_back(root.path);
+        auto stem = root.path.substr(0, root.path.size() - 6);
+        inputs.push_back(stem + ".expect.json");
+        inputs.push_back(stem + ".build");
+        protect(root.expect);
+        for (auto &[name, e] : root.expect.cases) protect(e);
     }
-    if (o.update) {
-        set<string> targets, protected_paths;
-        for (auto &root : roots) {
-            protected_paths.insert(root.path);
-            protected_paths.insert(root.path.substr(0, root.path.size() - 6) + ".expect.json");
-        }
-        if (!o.coverage.empty()) protected_paths.insert(o.coverage);
-        if (!o.input.empty()) protected_paths.insert(o.input);
-        protected_paths.insert(corpus.begin(), corpus.end());
-        for (auto &p : plan) if (!roots[p.root].Expected(p.entry).input.empty()) protected_paths.insert(roots[p.root].Expected(p.entry).input);
-        for (auto &p : plan) for (auto &target : roots[p.root].Expected(p.entry).streams) {
-            if (target.empty()) continue;
-            if (protected_paths.count(target) || !targets.insert(target).second)
-                throw CompileError { cat("snapshot target collision: ", target) };
-        }
-    }
+    vector<filesystem::path> outputs;
+    auto output = [&](const filesystem::path &path) {
+        auto index = outputs.size();
+        if (!path.empty()) outputs.push_back(path);
+        return index;
+    };
+    auto json_output = output(o.json_report);
+    auto coverage_output = output(o.coverage);
+    auto reduce_output = output(o.reduce);
+    auto snapshot_start = outputs.size();
+    if (o.update) for (auto &p : plan) for (auto &stream : roots[p.root].Expected(p.entry).streams)
+        if (!stream.empty()) output(stream);
+    auto validate = [&](size_t index) {
+        CheckOutput(outputs[index], inputs, outputs, o.reduce.empty() || index != reduce_output);
+        if (index < snapshot_start) for (auto &fixture : fixtures)
+            if (SameOutputPath(outputs[index], fixture))
+                throw CompileError { cat("output conflicts with fixture ", fixture) };
+    };
+    auto validate_all = [&] {
+        for (size_t i = 0; i < outputs.size(); i++) validate(i);
+    };
+    validate_all();
     if (o.shuffle && !o.bench) {
         auto state = o.seed;
         for (size_t i = plan.size(); i > 1; i--) swap(plan[i - 1], plan[Random(state) % i]);
@@ -1555,6 +1659,10 @@ inline int Command(const string &exe, const vector<string> &args) {
         while (shown < plan.size() && build_available[plan[shown].root] &&
                builds[plan[shown].root].status != "build_ready") show_outcome(shown++);
     });
+    if (!outputs.empty()) {
+        for (auto &root : roots) inputs.insert(inputs.end(), root.build_inputs.begin(), root.build_inputs.end());
+        validate_all();
+    }
     auto attempt = [&](size_t i) {
         auto &p = plan[i]; auto &r = attempts[i];
         if (builds[p.root].status != "build_ready") return;
@@ -1580,44 +1688,65 @@ inline int Command(const string &exe, const vector<string> &args) {
     } else work(plan.size(), attempt, show_attempt);
     if (text) text->EndRow();
     if (!o.reduce.empty() && !WorkerInterrupted()) {
-        for (size_t i = 0; i < attempts.size(); i++) {
+        auto until = chrono::steady_clock::now() + chrono::seconds(10);
+        size_t tries = 0;
+        for (size_t i = 0; i < attempts.size() && tries < 24; i++) {
             auto &r = attempts[i];
-            if (r.input_path.empty() || (r.status != "failed" && r.status != "abort" && r.status != "crash")) continue;
+            if (r.input_path.empty() || (r.status != "failed" && r.status != "abort" &&
+                                         r.status != "crash" && r.status != "output_mismatch")) continue;
             auto &p = plan[i];
+            auto matches = [&](const string &input) {
+                auto opts = o;
+                opts.timeout = min(o.timeout, chrono::duration_cast<chrono::milliseconds>(until - chrono::steady_clock::now()));
+                if (opts.timeout.count() <= 0 || WorkerInterrupted()) return false;
+                Result probe;
+                probe.id = r.id;
+                probe.attempt = r.attempt;
+                Attempt(exe, roots[p.root], p.entry, opts, build_cwd, probe, budget, plan.size() + tries++, input);
+                return probe.status == r.status && probe.phase == r.phase && probe.terminal_kind == r.terminal_kind &&
+                       probe.worker.status == r.worker.status && probe.detail == r.detail &&
+                       probe.output[0].mismatch == r.output[0].mismatch && probe.output[1].mismatch == r.output[1].mismatch;
+            };
+            if (WorkerInterrupted() || chrono::steady_clock::now() >= until) break;
+            if (!matches(r.input_path)) continue;
             auto reduced = Read(r.input_path, 1024 * 1024);
             auto candidate = scratch.path + "/reduce-input";
-            auto until = chrono::steady_clock::now() + chrono::seconds(10);
             size_t chunk = (reduced.size() + 1) / 2, offset = 0;
-            for (size_t tries = 0; chunk && tries < 24 && chrono::steady_clock::now() < until && !WorkerInterrupted();) {
+            while (chunk && tries < 24 && chrono::steady_clock::now() < until && !WorkerInterrupted()) {
                 if (offset >= reduced.size()) { chunk /= 2; offset = 0; continue; }
                 auto bytes = reduced;
                 bytes.erase(offset, chunk);
                 Write(candidate, bytes);
-                Result probe;
-                probe.id = r.id; probe.attempt = r.attempt;
-                auto options = o;
-                options.timeout = min(o.timeout, chrono::duration_cast<chrono::milliseconds>(until - chrono::steady_clock::now()));
-                if (options.timeout.count() <= 0) break;
-                Attempt(exe, roots[p.root], p.entry, options, build_cwd, probe, budget, plan.size() + tries++, candidate);
-                if (probe.status == r.status && probe.phase == r.phase && probe.terminal_kind == r.terminal_kind &&
-                    probe.worker.status == r.worker.status && probe.detail == r.detail) reduced = std::move(bytes);
+                if (matches(candidate)) reduced = std::move(bytes);
                 else offset += chunk;
             }
             if (!WorkerInterrupted()) {
-                Write(candidate, reduced);
-                std::error_code ec;
-                if (!filesystem::copy_file(candidate, o.reduce, ec)) throw CompileError { "cannot write reduced input" };
+                validate(reduce_output);
+                StagedOutput file(outputs[reduce_output]);
+                ofstream out(file.file, ios::binary);
+                out.write(reduced.data(), reduced.size());
+                out.close();
+                if (!out) throw CompileError { "cannot write reduced input" };
+                validate(reduce_output);
+                file.Publish(false);
             }
             break;
         }
     }
     vector<Result *> results;
-    for (auto i : selected) results.push_back(&builds[i]);
-    for (auto &r : attempts) if (r.status != "warmup") results.push_back(&r);
+    vector<bool> reported_build(roots.size());
+    for (size_t i = 0; i < plan.size(); i++) {
+        auto root = plan[i].root;
+        if (builds[root].status != "build_ready") {
+            if (!reported_build[root]) results.push_back(&builds[root]);
+            reported_build[root] = true;
+        } else if (attempts[i].status != "warmup") results.push_back(&attempts[i]);
+    }
     Result coverage;
     if (!o.coverage.empty()) for (size_t i = 0; i < plan.size(); i++)
         if (!roots[plan[i].root].compile_fail && attempts[i].id.empty()) attempts[i].id = plan[i].id;
-    if (!Coverage(o, roots, selected, builds, attempts)) {
+    string coverage_report;
+    if (!Coverage(o, roots, selected, builds, attempts, coverage_report)) {
         coverage.id = "<coverage>"; coverage.status = "coverage_failure";
         coverage.detail = "coverage is incomplete or below the threshold";
         results.push_back(&coverage);
@@ -1625,25 +1754,53 @@ inline int Command(const string &exe, const vector<string> &args) {
     if (o.update && !WorkerInterrupted() && all_of(results.begin(), results.end(), [](auto r) {
             return r->status == "build_ready" || r->status == "passed" || r->status == "skipped";
         })) {
-        size_t serial = 0;
+        vector<pair<size_t, unique_ptr<StagedOutput>>> staged;
         for (auto &r : attempts) if (r.status == "passed") for (int i = 0; i < 2; i++) {
             auto &target = r.snapshot_target[i];
             if (target.empty()) continue;
-            auto parent = filesystem::path(target).parent_path();
-            if (Path(filesystem::canonical(parent)) != Path(parent) || filesystem::is_symlink(filesystem::symlink_status(target)))
-                throw CompileError { cat("snapshot destination changed: ", target) };
-            auto staged = Path(parent / cat('.', filesystem::path(scratch.path).filename().string(), '-', serial++));
-            std::error_code ec;
-            if (!filesystem::copy_file(r.snapshot_path[i], staged, ec)) throw CompileError { cat("cannot stage snapshot: ", ec.message()) };
-            ec = RenamePath(staged, target);
-            if (ec) { filesystem::remove(staged); throw CompileError { cat("cannot publish snapshot: ", ec.message()) }; }
+            auto slot = find(outputs.begin() + snapshot_start, outputs.end(), filesystem::path(target)) - outputs.begin();
+            validate(slot);
+            auto file = make_unique<StagedOutput>(outputs[slot]);
+            filesystem::copy_file(r.snapshot_path[i], file->file);
+            staged.emplace_back(slot, std::move(file));
         }
+        vector<string> published;
+        for (auto &[slot, file] : staged) {
+            if (WorkerInterrupted()) break;
+            try {
+                validate(slot);
+                file->Publish(true);
+            } catch (...) {
+                if (!published.empty()) {
+                    fputs("Snapshots already updated:\n", stderr);
+                    for (auto &path : published) fprintf(stderr, "  %s\n", path.c_str());
+                }
+                throw;
+            }
+            published.push_back(Path(outputs[slot]));
+        }
+    }
+    if (!o.coverage.empty()) {
+        validate(coverage_output);
+        StagedOutput file(outputs[coverage_output]);
+        ofstream out(file.file, ios::binary);
+        out.write(coverage_report.data(), coverage_report.size());
+        out.close();
+        if (!out) throw CompileError { cat("cannot write coverage report: ", o.coverage) };
+        validate(coverage_output);
+        file.Publish(true);
     }
     if (text) {
         text->Show(coverage.id, coverage, false);
         text->Finish(chrono::duration<double>(chrono::steady_clock::now() - start).count(), WorkerInterrupted(), stopped.load());
     } else ReportStructured(results, o);
-    if (!o.json_report.empty()) ReportJsonFile(results, o.json_report);
+    if (!o.json_report.empty()) {
+        validate(json_output);
+        StagedOutput report(outputs[json_output]);
+        ReportJsonFile(results, report.file);
+        validate(json_output);
+        report.Publish(true);
+    }
     if (WorkerInterrupted()) return 130;
     int status = 0;
     for (auto r : results) if (r->status != "not_run" && r->status != "build_ready" && !r->Pass())

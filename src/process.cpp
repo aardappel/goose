@@ -39,6 +39,27 @@
 
 namespace goose {
 
+bool IsReparsePoint(const filesystem::path &path) {
+#ifdef _WIN32
+    auto attributes = GetFileAttributesW(path.c_str());
+    return attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_REPARSE_POINT);
+#else
+    (void)path;
+    return false;
+#endif
+}
+
+std::error_code PublishNewFile(const filesystem::path &from, const filesystem::path &to) {
+#ifdef _WIN32
+    if (!MoveFileExW(from.c_str(), to.c_str(), 0)) return { (int)GetLastError(), std::system_category() };
+    return {};
+#else
+    std::error_code ec;
+    filesystem::create_hard_link(from, to, ec);
+    return ec;
+#endif
+}
+
 int64_t WorkerClockNs() {
     #ifdef _WIN32
         LARGE_INTEGER f, c;

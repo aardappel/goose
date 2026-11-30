@@ -1488,6 +1488,7 @@ static const char *gs_test_control_path;
 static char gs_test_coverage_path[4096];
 static uint8_t gs_test_hits[65536];
 enum { GS_TEST_COMPLETE = 1, GS_TEST_ABORT, GS_TEST_EXIT, GS_TEST_PANIC };
+static FILE *gs_test_open(const char *path, int append);
 
 )GSRT"
 R"GSRT(GS_API int gs_test_begin(int argc, char **argv) {
@@ -1497,7 +1498,7 @@ R"GSRT(GS_API int gs_test_begin(int argc, char **argv) {
         if (*p < '0' || *p > '9' || index > (INT32_MAX - 9) / 10) return -1;
         index = index * 10 + (*p - '0');
     }
-    gs_test_control = fopen(argv[2], "ab");
+    gs_test_control = gs_test_open(argv[2], 1);
     if (!gs_test_control) return -1;
     gs_test_resource = argv[3];
     gs_test_control_path = argv[2];
@@ -2189,7 +2190,7 @@ R"GSRT(GS_API void gs_test_complete(void) {
             hits[i] = __atomic_load_n(&gs_test_hits[i], __ATOMIC_RELAXED);
 #endif
         }
-        FILE *f = fopen(gs_test_coverage_path, "wb");
+        FILE *f = gs_test_open(gs_test_coverage_path, 0);
         if (f) {
             fwrite(hits, 1, sizeof hits, f);
             fclose(f);
@@ -2214,7 +2215,7 @@ R"GSRT(GS_API void gs_test_duration(int64_t ns) {
     char path[4096];
     int n = snprintf(path, sizeof path, "%s.duration", gs_test_control_path);
     if (n < 0 || (size_t)n >= sizeof path) return;
-    FILE *f = fopen(path, "wb");
+    FILE *f = gs_test_open(path, 0);
     if (f) { fprintf(f, "%lld", (long long)ns); fclose(f); }
 }
 
@@ -4680,6 +4681,50 @@ static int gs_os_native(sl_u8 s, gs_os_char *buf) {
     buf[n] = 0;
     return n;
 }
+
+)GSRT"
+R"GSRT(static FILE *gs_test_open(const char *path, int append) {
+    gs_os_char native[GS_OS_PATH_MAX];
+    sl_u8 bytes = { (uint8_t *)path, (int64_t)strlen(path) };
+    if (gs_os_native(bytes, native) <= 0) return NULL;
+    return append ? gs_os_fopen(native, "ab") : gs_os_fopen(native, "wb");
+}
+
+)GSRT"
+R"GSRT(#if defined(_WIN32) && defined(GS_NATIVE_TEST_WORKER)
+#include <shellapi.h>
+
+)GSRT"
+R"GSRT(/* Keep the native test protocol's arguments UTF-8 regardless of the CRT's
+   process code page. Ordinary compiled programs keep their usual entry. */
+static int gs_test_windows_main(int (*entry)(int, char **)) {
+    int count;
+    wchar_t **wide = CommandLineToArgvW(GetCommandLineW(), &count);
+    if (!wide) return 2;
+    char **args = (char **)calloc((size_t)count + 1, sizeof *args);
+    int result = 2;
+    if (args) {
+        int i = 0;
+        for (; i < count; i++) {
+            int bytes = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide[i], -1, NULL, 0, NULL, NULL);
+            if (!bytes) break;
+            args[i] = (char *)malloc((size_t)bytes);
+            if (!args[i] || !WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide[i], -1, args[i], bytes, NULL, NULL))
+                break;
+        }
+        if (i == count) {
+            LocalFree(wide);
+            /* Match CRT argv's lifetime, including for threads left running
+               until process exit. */
+            return entry(count, args);
+        }
+        for (int j = 0; j < count; j++) free(args[j]);
+        free(args);
+    }
+    LocalFree(wide);
+    return result;
+}
+#endif
 
 )GSRT"
 R"GSRT(#ifdef _WIN32

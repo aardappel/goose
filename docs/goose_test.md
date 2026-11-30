@@ -40,7 +40,10 @@ goose test [options] [--] [path ...]
 
 Pass files or directories. With no paths, Goose searches the current
 directory. The directory walk skips hidden entries, symbolic links,
-`build`, `build-*`, and `dist`.
+`testdata`, `build`, `build-*`, and `dist`. Use `testdata/` for fixtures
+beside the tests, following Go's convention. You can still list or run
+a test under `testdata/` by passing its file or directory explicitly.
+[Go test discovery](https://pkg.go.dev/cmd/go#hdr-Test_packages)
 
 A test is a top-level `fn test_name()` or
 `fn test_name(ctx: testing::TestContext&)` with no return value. Put the
@@ -123,16 +126,25 @@ Save this as `echo_test.expect.json`.
 ```json
 {
   "cases": {
-    "test_echo": { "stdin": "input.txt", "stdout": "expected.txt" },
+    "test_echo": { "stdin": "testdata/echo.in", "stdout": "testdata/echo.out" },
     "test_bad_input": { "abort": { "message": "bad input", "phase": "body" } }
   }
 }
 ```
 
-Create `input.txt` and `expected.txt` beside the source, each containing
-`hello` followed by a newline. Run `goose test echo_test.goose`. Both cases
-pass. Change one byte of `expected.txt` and the report gives the first
-differing byte offset.
+Create the fixture files as shown below. Put `hello` followed by a newline
+in both `echo.in` and `echo.out`.
+
+```text
+echo_test.goose
+echo_test.expect.json
+testdata/
+  echo.in
+  echo.out
+```
+
+Run `goose test echo_test.goose`. Both cases pass. Change one byte of
+`echo.out` and the report gives the first differing byte offset.
 
 | Expectation | Meaning |
 | --- | --- |
@@ -192,19 +204,19 @@ its captured output. `--color auto` colors terminal output when supported
 and respects `NO_COLOR`. Use `--color never` for plain text.
 
 ```sh
-goose test math_test.goose --json reports/tests.json
+goose test math_test.goose --json build/tests.json
 goose test math_test.goose --format jsonl
 goose test math_test.goose --format junit > tests.xml
 ```
 
 | Output | Contents |
 | --- | --- |
-| `--json FILE` | Keep the selected stdout format and write one versioned object with `results` and `summary`. It replaces an existing report at that path, including after test failures. |
+| `--json FILE` | Keep the selected stdout format and write one versioned object with `results` and `summary`. It replaces a regular file at the chosen output path after writing the complete report, including after test failures. |
 | `--format jsonl` | Write one JSON record per reported result, then a summary record. Results include the case ID, status, attempt number, duration, details, seed, and captured streams. |
 | `--format junit` | Write a JUnit XML suite with testcase, failure, skip, and output elements. |
 
-Structured reports omit attempts that never ran. Build failures are
-reported separately from completed cases. Retained stdout and stderr are
+Structured reports omit attempts that never ran. Results follow the attempt plan. A build failure appears once at the
+first affected case. Retained stdout and stderr are
 capped at 256 KiB per stream and 16 MiB for the run. JSON results include
 `stdout_omitted` and `stderr_omitted` when interpreting truncated output.
 
@@ -221,20 +233,29 @@ capped at 256 KiB per stream and 16 MiB for the run. JSON results include
 | --- | --- |
 | Repeat or shuffle | `--repeat N` reruns selected cases. `--shuffle --seed N` shuffles the case plan reproducibly. |
 | Run a property | Name the function `prop_…` and read the attempt's seed with `testing::seed(ctx)`. The seed increments for each repeat. Use `--filter ID --replay SEED` to rerun a specific seed. |
-| Replay a local corpus | Name the function `fuzz_…` and read stdin. `--corpus DIR` supplies one input per regular file and `--mutations N` adds deterministic byte mutations. `--reduce NEW_FILE` can save a smaller input for a reproducible assertion failure, abort, or crash. |
+| Replay a local corpus | Name the function `fuzz_…` and read stdin. `--corpus DIR` supplies one input per regular file and `--mutations N` adds deterministic byte mutations. Use `testdata/fuzz/<function>/` for corpus files and pass the directory to `--corpus`. `--reduce NEW_FILE` can save a smaller input for a reproducible assertion failure, abort, crash, or output mismatch. |
 | Benchmark a case | Name the function `bench_…` and use `--backend native --bench`. `--warmup` and `--samples` default to two and five. `body_ns` measures the dispatch time inside the executable. Pass a `u64` to `testing::black_box` to keep its computation observable. |
 
 To collect coverage for the first example, run the following command.
 
 ```sh
-goose test math_test.goose --coverage coverage.info --coverage-min 80
+goose test math_test.goose --coverage build/coverage.out --coverage-min 80
 ```
 
 Coverage counts line and function entries in reachable typed code from the
 selected files before Goose optimization. The threshold uses the combined count.
 An incomplete measurement fails the gate. The default format is LCOV.
-Use `--coverage-format json` for JSON. Choose a dedicated report path
-because writing coverage can replace an existing file even after a failure.
+Use `--coverage-format json` for JSON. Run the same command again to
+replace the report at its chosen path. Goose stages JSON and coverage
+reports before publishing them as complete files. Report targets that
+alias source files, fixtures, or other inputs discovered by the runner
+are rejected. Use dedicated output paths such as `build/coverage.out`.
+
+Corpus directories can follow Go's `testdata/fuzz/<function>/` layout.
+With a function named `fuzz_echo` and input files in its corpus directory,
+run `goose test --filter fuzz_echo --corpus testdata/fuzz/fuzz_echo`.
+Goose reads the bytes in each file directly.
+[Go fuzz corpus layout](https://pkg.go.dev/testing#hdr-Fuzzing)
 
 ## Host execution and build inputs
 

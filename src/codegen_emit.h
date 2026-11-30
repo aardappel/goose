@@ -1175,12 +1175,17 @@ inline void CodeGen::EmitMain() {
     // bounds. On Linux the generated main is what a built executable runs;
     // a JIT run of this same main does it again, after goose's own main.
     if (ast.test_entries) {
-        Append(code, "int main(int argc, char **argv) {\n"
+        auto legacy = ast.test_entries->size() == 1 && ast.test_entries->front() == ast.MainFunction();
+        Append(code, "#if defined(_WIN32) && !defined(GS_EMBEDDED_JIT)\n"
+                     "static int gs_test_main(int argc, char **argv);\n"
+                     "int main(void) { return gs_test_windows_main(gs_test_main); }\n"
+                     "static int gs_test_main(int argc, char **argv) {\n"
+                     "#else\nint main(int argc, char **argv) {\n#endif\n"
                      "    int test_case = gs_test_begin(argc, argv);\n"
                      "    if (test_case < 0) return 2;\n"
                      "    argv[3] = argv[0];\n"
                      "    gs_raise_main_stack();\n"
-                     "    gs_program_init(argc - 3, argv + 3);\n"
+                     "    gs_program_init(", legacy ? "1" : "argc - 3", ", argv + 3);\n",
                      "    gs_test_phase(GS_TEST_BODY);\n"
                      "    int64_t gs_test_start;\n"
                      "    (void)gs_test_start;\n"
