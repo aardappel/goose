@@ -1027,18 +1027,28 @@ inline void Assign::CgStmt(CodeGen &cg) {
     }
     if (cg.IsResz(t)) {
         // Whole-resizable assignment: clear (top back to the value start),
-        // then construct the new contents in place (§4.4).
+        // then construct the new contents in place (§4.4). An exit taken
+        // while they are built leaves the array empty (Abandoning).
         if (cg.IsFrameObj(t) && lv.val) {
             assert(!lv.stk.empty());
-            cg.L(cg.TopW(lv.stk), " = ", cg.FoTailHdr(t, lv.s), ".base;");
+            auto th = cg.FoTailHdr(t, lv.s);
+            cg.L(cg.TopW(lv.stk), " = ", th, ".base;");
+            CodeGen::Abandoning ab(cg, { lv.stk, cat(th, ".base"), cat(th, ".len") });
             cg.GenConstruct(rhs, lv.stk, lv.t, lv.s);
             return;
         }
         assert(!lv.val && !lv.stk.empty() && !lv.lenlv.empty());
         cg.L(cg.TopW(lv.stk), " = ", lv.s, ";");
-        // A frame object's type here is the tail of a value that is not one.
-        if (cg.IsFrameObj(t)) cg.GenFoAsBytes(rhs, lv.stk, t, lv.lenlv);
-        else cg.GenConstruct(rhs, lv.stk, lv.t, lv.lenlv);
+        // A frame object's type here is the tail of a value that is not one,
+        // whose fixed fields lie in front of the tail's elements.
+        if (cg.IsFrameObj(t)) {
+            CodeGen::Abandoning ab(cg, { lv.stk, cat("(", lv.s, ") + ", cg.FoBytesPrefix(t)),
+                                         lv.lenlv });
+            cg.GenFoAsBytes(rhs, lv.stk, t, lv.lenlv);
+        } else {
+            CodeGen::Abandoning ab(cg, { lv.stk, lv.s, lv.lenlv });
+            cg.GenConstruct(rhs, lv.stk, lv.t, lv.lenlv);
+        }
         return;
     }
     if (!lv.val) {

@@ -675,6 +675,7 @@ inline void CodeGen::GenExitValue(Node *val, int si) {
     GenAny(val, d);
     if (!start.empty())
         LandValue(d.s, ScopeTop0(si), start, d.t ? d.t : val->exprtype, d.lenlv);
+    if (d.k == DK_STACK) exitvalstk = d.s;
 }
 
 // ------------------------------------------------------------------
@@ -1101,7 +1102,9 @@ inline void CodeGen::Epilogue(const string &retv) {
 // target to propagate to, or is empty when gs_rf already holds it (an
 // intermediate frame passing on a propagation it did not start).
 inline void CodeGen::PropagateReturn(const string &rfval) {
+    propagating = true;
     EmitExitRestores(0);
+    propagating = false;
     MarkFlush();
     for (auto &s : fdstsaves) L(s);
     if (!rfval.empty()) L("gs_rf = ", rfval, ";");

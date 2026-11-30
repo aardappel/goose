@@ -1,4 +1,3 @@
-// xfail: stdout-O0,O2 2 [1, 20]
 // The return abandons the struct's new tail, so bag.xs is empty; tag may hold either value (§§4.4, 7.3).
 struct Bag { tag: i64, xs: i64[>..] }
 fn replace(bag: Bag&, stop: bool) {

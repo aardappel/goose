@@ -5561,6 +5561,26 @@ follow the value. That entry top is declared where the scope begins, once
 an exit needs it (`ScopeTop0`, `DstTop0`). An exit at statement level emits
 nothing more.
 
+**Abandoned whole assignments** (`Abandoning`, `EmitAbandons`). A whole
+assignment of a resizable puts its stack's top back at the array's base and
+builds the new contents there (§4.4). An exit taken while they are built
+leaves the array empty. While the right-hand side is emitted, the assignment
+registers the array's stack, base and count with the innermost scope
+(`CScope::abandons`), and an exit leaving that scope (`EmitExitRestores`:
+a `return`, `break`, `continue`, a return leaving an inlined body, and a
+propagating `return from`) puts the top back at the base and the count at 0,
+before any defer runs. The normal path emits nothing. The top cannot go back
+where a value was built after the array's partial contents on its stack: the
+exit's own value, or a `return from` value in flight. The array then lies in
+a destination the exit hands that value, a named result say, which the value
+leaves behind (§7.3), so it is left as it is. The stacks such a value may be
+on are the one the exit's value was landed on and, where the exit leaves the
+function, its destinations and the channels of the `return from` targets a
+propagation may be headed for (`gs_fdst_*`). The array's stack is compared
+with each, at run time where it is a reference's; two of the function's own
+stacks are told apart by their index, and none is a destination or a
+channel.
+
 ### 6.6 Calls, dispatch, function values, `return from`
 
 `EmitSpecCall` builds the argument list by the convention above, and flushes

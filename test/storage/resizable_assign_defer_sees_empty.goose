@@ -1,4 +1,3 @@
-// xfail: stdout-O0,O2 2 [1, 20]
 // The defer runs after the return abandoned the new contents, so it sees xs empty (§§4.4, 6.6).
 fn show(xs: i64[>..]&) { print(xs.len, " ", xs); }
 fn make(stop: bool) {

@@ -1106,7 +1106,62 @@ inline void CodeGen::PopSc() {
 
 // Restores for exiting down to (and including) scope index `to`.
 inline void CodeGen::EmitExitRestores(int to) {
-    for (auto i = (int)cscopes.size() - 1; i >= to; i--) EmitRestores(cscopes[i]);
+    // A defer body run below may take exits of its own.
+    auto valstk = std::move(exitvalstk);
+    exitvalstk.clear();
+    auto prop = propagating;
+    for (auto i = (int)cscopes.size() - 1; i >= to; i--) {
+        EmitAbandons(cscopes[i], to, valstk, prop);
+        EmitRestores(cscopes[i]);
+    }
+}
+
+// An exit taken inside a whole assignment's right-hand side leaves the array
+// empty (§4.4): its top back at its base, its count 0. The top cannot go
+// back where the exit's own value, or a long-distance return's in flight,
+// was built after the array's partial contents on its stack: the array then
+// lies in a destination the exit hands that value, which leaves it behind
+// (§7.3), so it is left as it is. The stacks such a value may be on are the
+// one the exit's value was landed on, and where the exit leaves the
+// function, its destinations and those of the `return from` targets a
+// propagation may be headed for. A reference's stack may be any of those,
+// and is told apart at run time; two of the function's own stacks are
+// distinct, and none is a destination.
+inline void CodeGen::EmitAbandons(const CScope &s, int to, const string &valstk, bool prop) {
+    if (s.abandons.empty()) return;
+    vector<string> held;
+    if (!valstk.empty()) held.push_back(valstk);
+    if (to == 0 && curspec) {
+        auto &rets = curspec->rets;
+        for (size_t i = 0; i < rets.size(); i++)
+            if (IsResz(rets[i]) || IsBytesT(rets[i]) || (emiter && i == 0))
+                held.push_back(cat("gs_dst", i));
+        if (prop) {
+            for (auto t : curspec->needs) {
+                EnsureFromChannels(t);
+                for (size_t i = 0; i < t->rets.size(); i++)
+                    if (!IsFix(t->rets[i])) held.push_back(cat("gs_fdst_", fromids[t], "_", i));
+            }
+        }
+    }
+    auto own = [](const string &stk) { return stk.compare(0, 3, "GS(") == 0; };
+    for (auto i = (int)s.abandons.size() - 1; i >= 0; i--) {
+        auto &a = s.abandons[i];
+        if (find(held.begin(), held.end(), a.stk) != held.end()) continue;
+        string cond;
+        for (auto &h : held)
+            if (!own(h) || !own(a.stk)) Append(cond, cond.empty() ? "" : " && ", a.stk, " != ", h);
+        if (!cond.empty()) {
+            L("if (", cond, ") {");
+            ind++;
+        }
+        L(Top(a.stk), " = ", a.base, ";");
+        L(a.lenlv, " = 0;");
+        if (!cond.empty()) {
+            ind--;
+            L("}");
+        }
+    }
 }
 
 // Allocates a data stack index; `forlocal` skips the statement scopes
