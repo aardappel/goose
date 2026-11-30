@@ -2640,6 +2640,13 @@ fn main() {
 Such a view lives in a variable, is passed down or returned, and is never
 stored into a field, an element, a global, or any other storage.
 
+Owning a run is owning each element of it, and is also owning every subslice.
+`s.release(r)` gives every element back at once, and `s.resize(r, n)` gives
+back the tail which is freed by a shrink and returns the front. An empty run
+claims no elements, so it claims nothing and does not require release.
+A pool's freelist records ranges of elements rather than runs, so a part
+given back leaves the part kept untouched.
+
 **Fields.** A field may own. Its type is `own T?` or `own T[:]`, the two own
 types with an empty value (null, and the empty run), or a struct of such
 fields; a struct holding own fields is fixed-size and is itself not copied.

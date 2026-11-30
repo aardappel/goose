@@ -284,6 +284,38 @@ specialization and invisible to codegen. Unlike `const`, it cannot be
 inferred, because an obligation is a promise the program makes, not a fact
 it exhibits; it must be written.
 
+**A run's claim is distributive.** Owning a slice is owning each of its
+elements and nothing more, which is also owning any set of subslices that
+partitions it, each part a smaller `own T[:]` that the consuming operation
+which made it hands on, and owning nothing when the run is empty. The
+"empty slice owns nothing" of 4.6 is then a consequence rather than a
+special case, and the slice pool is the archetypal model: the spec's §5.4
+freelist records element ranges instead of runs, `free_slice` of a
+re-slice gives back only its own elements, and the unused half of a taken
+run is released to the pool without clobbering the retained half — the
+shrink case `realloc_slice` already realizes for plain runs and `resize`
+for owning ones.
+
+The same distributivity fixes where a bare owning slice belongs, and where
+it does not. A resource identified by its name, a bare `const u8[:]`, does
+not own as a run: under a distributive reading, releasing the sub-slice
+`"home"` of `"homelocks"` is a *meaningful* operation — those bytes go
+back to their pool and are handed out to the next allocation — and is
+precisely what ownership of the name must never do. Identity is not
+element ownership, so a named handle is a nominal value the obligation
+rides whole, with the name bytes a plain field it borrows from wherever
+they are owned:
+
+```goose
+struct NamedHandle { name: const u8[:] }   // the claim is the handle's; the bytes are borrowed
+```
+
+The pool hands out `own NamedHandle&`, and `release` consumes the handle,
+so release of `"home"` or `"locks"` cannot even be written: those were
+never claims. The counterexample is the boundary of distributivity, not a
+refutation of it: a bare `T[:]` owns distributively exactly when its
+elements are what is owned.
+
 ### 4.2 Not copyable
 
 The sites of section 3, with `own` as the second reason. By-value `for` and

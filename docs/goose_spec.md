@@ -2046,6 +2046,14 @@ scope exit, apart from the one length check below.
   a global, or any other storage (`storing a view read from own handle s`),
   which is the rule §5.2 keeps for views into a grow-shrink array. A return
   that hands a view of a claimed value to the caller is an error as well.
+* **Slices.** An `own T[:]` claims the run's elements: owning the run is
+  owning every element of it. Equivalently, owning the run is equivalent to
+  owning every subslice of it. The empty-value rule above is not an
+  exception; an empty run has no elements and therefore owns nothing. Slice
+  pool is the model for how slice ownership should be managed: A
+  slice pool's `release` discharges the claim whole while `resize`
+  discharges it in part. Releasing part of a run never disturbs the part
+  kept, since a pool's freelist records element ranges, not runs (§5.4).
 * **Storage.** `take(place)` yields the own value a place holds and leaves
   its empty value; `replace(place, v)` stores `v` and yields what was there.
   An assignment to storage holding an own value is an error, except to a
