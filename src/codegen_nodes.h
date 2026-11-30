@@ -742,6 +742,26 @@ inline void InlineBlock::CgAny(CodeGen &cg, const Dst &d) {
         else cg.EmitValStore(d.s, want, x);
         return;
     }
+    // A return builds its value at d before the body's defer bodies run
+    // (§6.6), and they may read what d names. Unless d is fresh, it gets the
+    // value once the body is done, as from a call that is not inlined (§7.3).
+    if (d.k == DK_LVALUE && !d.fresh && !d.pool) {
+        auto defers = false;
+        function<void(Node *)> walk = [&](Node *n) {
+            if (!n || defers || Is<FnDecl>(n)) return;
+            defers = Is<Defer>(n) != nullptr;
+            RunChildren(n, walk);
+        };
+        walk(body);
+        if (defers) {
+            auto t = d.t ? d.t : exprtype;
+            auto tmp = cg.T();
+            cg.FixedLocal(t, tmp);
+            EmitBody(cg, cg.FreshLv(tmp, t));
+            cg.L(d.s, " = ", tmp, ";");
+            return;
+        }
+    }
     EmitBody(cg, d);
 }
 
