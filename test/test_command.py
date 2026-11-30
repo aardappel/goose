@@ -634,6 +634,11 @@ sys.exit(23)
         fcntl.flock(f, fcntl.LOCK_EX)
         [r, *_] = s.test('locked_test.goose', '--allow-fetch', '--build-timeout', '1', code=1)
         assert r['status'] == 'build_timeout', r
+        previous = s.file('locked-report.json', 'previous report')
+        s.run('test', 'locked_test.goose', '--allow-fetch', '--build-timeout', '1',
+              '--json', previous, code=2)
+        assert previous.read_bytes() == b'previous report'
+
 
 
 def coverage(s):
@@ -718,6 +723,24 @@ add_library(overflow_helper STATIC helper.c)
 ''')
     [r] = s.test(name, *flags, '--allow-native-build', code=1)
     assert r['status'] == 'sanitizer_error' and 'signed integer overflow' in r['stderr'], r
+    s.file('helper.c', '''#include <stdint.h>
+#include <stdlib.h>
+int32_t checked_access(int32_t index) {
+    int32_t *values = malloc(sizeof *values);
+    if (!values) abort();
+    values[0] = 0;
+    int32_t result = ((volatile int32_t *)values)[index];
+    free(values);
+    return result;
+}
+''')
+    s.file(name, '''extern fn checked_access(index: i32) -> i32;
+fn test_access() { print(checked_access(2)); abort("expected abort"); }
+''')
+    s.expect(name, abort={'message': 'expected abort'})
+    [r] = s.test(name, *flags, '--allow-native-build', code=1)
+    assert r['status'] == 'sanitizer_error' and 'AddressSanitizer: heap-buffer-overflow' in r['stderr'], r
+
 
 
 
@@ -767,6 +790,11 @@ fn test_b() { print("second"); }
     s.count += 2
     result = json.loads(report.read_text(encoding='utf-8'))
     assert result['summary']['results'] == 1 and result['results'][0]['stdout'] in ('17\n', 'second\n'), result
+    if os.name != 'nt':
+        assert report.stat().st_mode & 0o777 == 0o600
+    s.run('test', root, '--json', f'{project}/conflict', '--coverage', f'{project}/conflict/coverage.out', code=2)
+    assert not (s.dir / project / 'conflict').exists()
+
 
     invalid = f'{project}/invalid_test.goose'
     s.file(invalid, 'import os;\nfn test_a() { assert(make_dir("invalid.json")); }\n')
@@ -817,12 +845,13 @@ fn bench_resource() { test_resource(); }
         assert r['body_ns'] > 0, r
 
     many = f'{project}/many_compile_fail_test.goose'
-    count = 175
-    warnings = [f'extern "library" fn declaration_{i}();' for i in range(count)]
-    s.file(many, '\n'.join(warnings) + '\nfn main() { unavailable(); }\n')
-    s.expect(many, errors=[dict(stage='typecheck', file=Path(many).name, line=count + 1, message='unknown function')],
-             warnings=[dict(stage='parse', file=Path(many).name, line=i + 1, message='is deprecated') for i in range(count)])
-    s.test(many)
+    for count, code in ((300, 0), (1024, 2)):
+        warnings = [f'extern "library" fn declaration_{i}();' for i in range(count)]
+        s.file(many, '\n'.join(warnings) + '\nfn main() { unavailable(); }\n')
+        s.expect(many, errors=[dict(stage='typecheck', file=Path(many).name, line=count + 1, message='unknown function')],
+                 warnings=[dict(stage='parse', file=Path(many).name, line=i + 1, message='is deprecated') for i in range(count)])
+        [r] = s.test(many, code=code)
+        assert r['status'] == ('passed' if code == 0 else 'infra_error'), r
 
     fuzz = f'{project}/fuzz_test.goose'
     s.file(fuzz, '''import os;

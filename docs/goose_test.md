@@ -247,9 +247,12 @@ selected files before Goose optimization. The threshold uses the combined count.
 An incomplete measurement fails the gate. The default format is LCOV.
 Use `--coverage-format json` for JSON. Run the same command again to
 replace the report at its chosen path. Goose stages JSON and coverage
-reports before publishing them as complete files. Report targets that
+reports before publishing them as complete files. On POSIX, the published
+files are readable and writable by their owner only. Report targets that
 alias source files, fixtures, or other inputs discovered by the runner
-are rejected. Use dedicated output paths such as `build/coverage.out`.
+are rejected. If a build ends before the runner can determine its inputs,
+the runner preserves existing output files and reports an infrastructure
+error. Use dedicated output paths such as `build/coverage.out`.
 
 Corpus directories can follow Go's `testdata/fuzz/<function>/` layout.
 With a function named `fuzz_echo` and input files in its corpus directory,

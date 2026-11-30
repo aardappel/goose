@@ -370,7 +370,7 @@ inline bool BuildCMakePart(const Ast &ast, int pkg, const Builder &b, bool wantj
         #ifdef _WIN32
             // The Visual Studio generator, with its own cl, or clang-cl
             // as a toolset.
-            if (b.tc.name == "clang-cl") {
+            if (b.tc.name == "clang-cl" || b.opts.sanitize) {
                 argv.push_back("-T");
                 argv.push_back("ClangCL");
             }

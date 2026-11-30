@@ -23,6 +23,9 @@
     #include <io.h>
 #else
     #include <unistd.h>
+    #ifdef __linux__
+        #include <sys/syscall.h>
+    #endif
     #include <dlfcn.h>
     #include <fcntl.h>
     #include <sys/file.h>
@@ -54,6 +57,14 @@ std::error_code PublishNewFile(const filesystem::path &from, const filesystem::p
     if (!MoveFileExW(from.c_str(), to.c_str(), 0)) return { (int)GetLastError(), std::system_category() };
     return {};
 #else
+    #if defined(__APPLE__)
+        if (renamex_np(from.c_str(), to.c_str(), RENAME_EXCL) == 0) return {};
+        if (errno != ENOTSUP && errno != EINVAL) return { errno, std::generic_category() };
+    #elif defined(__linux__) && defined(SYS_renameat2)
+        constexpr unsigned no_replace = 1; // Linux RENAME_NOREPLACE.
+        if (syscall(SYS_renameat2, AT_FDCWD, from.c_str(), AT_FDCWD, to.c_str(), no_replace) == 0) return {};
+        if (errno != ENOSYS && errno != EINVAL && errno != EOPNOTSUPP) return { errno, std::generic_category() };
+    #endif
     std::error_code ec;
     filesystem::create_hard_link(from, to, ec);
     return ec;

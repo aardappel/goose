@@ -286,6 +286,7 @@ struct Root {
     vector<Entry> entries;
     Expectation expect;
     bool compile_fail = false;
+    bool build_inputs_complete = false;
     const Expectation &Expected(size_t index) const {
         auto e = expect.cases.find(entries[index].name);
         return e == expect.cases.end() ? expect : e->second;
@@ -702,9 +703,16 @@ inline int BuildWorker(const string &exe, const string &request) {
                 if (flag("sanitize")) program += R"C(
 /* Clang calls these on an actual report, even if its text is redirected. */
 static __attribute__((no_sanitize("address", "undefined"))) void gs_mark_sanitizer(void) {
+#ifdef _WIN32
+    wchar_t path[4096];
+    DWORD n = GetEnvironmentVariableW(L"GOOSE_TEST_SANITIZER_FILE", path, 4096);
+    if (!n || n >= 4096) return;
+    FILE *f = _wfopen(path, L"wb");
+#else
     const char *path = getenv("GOOSE_TEST_SANITIZER_FILE");
     if (!path) return;
     FILE *f = fopen(path, "wb");
+#endif
     if (f) fclose(f);
 }
 void __asan_on_error(void) { gs_mark_sanitizer(); }
@@ -796,11 +804,17 @@ void __ubsan_on_report(void) { gs_mark_sanitizer(); }
         if (key.starts_with("file\n")) build_inputs.push_back(key.substr(5));
         else if (key.find('\n') == string::npos) build_inputs.push_back(key);
     Write(dir + "inputs.json", ListJson(build_inputs));
+    auto display = DiagnosticsJson(found, &ast);
+    while (display.size() > 2 * TEST_STREAM_LIMIT) {
+        found.resize(found.size() / 2);
+        display = DiagnosticsJson(found, &ast);
+        lost = true;
+    }
     Write(dir + "build.json", cat("{\"status\":", Quote(status), ",\"detail\":", Quote(detail),
           ",\"truncated\":", lost, ",\"goose_ms\":", goose_ms, ",\"backend_ms\":", max(int64_t(0), ms - goose_ms),
           ",\"native_link_us\":", native_link_us,
           ",\"cache_hit\":", cache_hit, ",\"cache_key\":", Quote(cache_key),
-          ",\"diagnostics\":", DiagnosticsJson(found, &ast), "}"));
+          ",\"diagnostics\":", display, "}"));
     return 0;
 }
 
@@ -946,6 +960,7 @@ inline void Build(const string &exe, Root &root, const Options &o, const string 
     if (r.worker.status) { r.status = "infra_error"; r.detail = "build worker did not finish"; return; }
     auto inputs = ReadJson(root.scratch + "/inputs.json", 16 * TEST_STREAM_LIMIT);
     for (auto &path : inputs.arr) root.build_inputs.push_back(std::move(path.str));
+    root.build_inputs_complete = true;
     auto outcome = ReadJson(root.scratch + "/build.json", 4 * TEST_STREAM_LIMIT);
     r.status = Field(outcome, "status", true);
     r.goose_ms = (int64_t)outcome.Get("goose_ms")->num;
@@ -1264,6 +1279,14 @@ struct StagedOutput {
             auto candidate = parent / cat(".goose-test-output-", tag, '-', i);
             if (filesystem::create_directory(candidate)) {
                 directory = std::move(candidate);
+#ifndef _WIN32
+                std::error_code ec;
+                filesystem::permissions(directory, filesystem::perms::owner_all, ec);
+                if (ec) {
+                    filesystem::remove(directory);
+                    throw CompileError { cat("cannot secure output staging: ", ec.message()) };
+                }
+#endif
                 file = directory / "output";
                 return;
             }
@@ -1277,10 +1300,23 @@ struct StagedOutput {
         filesystem::remove_all(directory, ec);
     }
 
-    void Publish(bool replace) const {
+    void Publish(bool replace, bool private_file = true) const {
         if (filesystem::canonical(target.parent_path()) != parent)
             throw CompileError { cat("output directory changed: ", Path(target)) };
         auto destination = parent / target.filename();
+#ifndef _WIN32
+        // Reports may contain captured output. Preserve the mode of an
+        // existing fixture when replacing it in snapshot update mode.
+        if (private_file) {
+            filesystem::permissions(file, filesystem::perms::owner_read | filesystem::perms::owner_write);
+        } else if (auto existing = filesystem::status(destination); filesystem::is_regular_file(existing)) {
+            auto mode = existing.permissions() & (filesystem::perms::owner_all | filesystem::perms::group_all |
+                                                  filesystem::perms::others_all);
+            filesystem::permissions(file, mode);
+        }
+#else
+        (void)private_file;
+#endif
         auto ec = replace ? RenamePath(Path(file), Path(destination)) : PublishNewFile(file, destination);
         if (ec) throw CompileError { cat("cannot publish ", Path(target), ": ", ec.message()) };
     }
@@ -1300,8 +1336,12 @@ inline void CheckOutput(const filesystem::path &path, const vector<string> &inpu
         throw CompileError { cat("invalid output destination: ", Path(path)) };
     for (auto &input : inputs) if (!input.empty() && SameOutputPath(path, input))
         throw CompileError { cat("output ", Path(path), " conflicts with input ", input) };
-    for (auto &output : outputs) if (&path != &output && SameOutputPath(path, output))
-        throw CompileError { cat("output destination conflicts with ", Path(output)) };
+    auto name = Path(filesystem::weakly_canonical(path));
+    for (auto &output : outputs) if (&path != &output) {
+        auto other = Path(filesystem::weakly_canonical(output));
+        if (name.starts_with(other + '/') || other.starts_with(name + '/') || SameOutputPath(path, output))
+            throw CompileError { cat("output destination conflicts with ", Path(output)) };
+    }
 }
 
 inline void ReportJsonFile(const vector<Result *> &results, const filesystem::path &path) {
@@ -1567,9 +1607,14 @@ inline int Command(const string &exe, const vector<string> &args) {
         if (!stream.empty()) output(stream);
     auto validate = [&](size_t index) {
         CheckOutput(outputs[index], inputs, outputs, o.reduce.empty() || index != reduce_output);
-        if (index < snapshot_start) for (auto &fixture : fixtures)
-            if (SameOutputPath(outputs[index], fixture))
+        if (index < snapshot_start) {
+            for (auto &fixture : fixtures) if (SameOutputPath(outputs[index], fixture))
                 throw CompileError { cat("output conflicts with fixture ", fixture) };
+        } else {
+            auto parent = outputs[index].parent_path();
+            if (filesystem::canonical(parent) != parent)
+                throw CompileError { cat("snapshot destination directory changed: ", Path(parent)) };
+        }
     };
     auto validate_all = [&] {
         for (size_t i = 0; i < outputs.size(); i++) validate(i);
@@ -1660,7 +1705,13 @@ inline int Command(const string &exe, const vector<string> &args) {
                builds[plan[shown].root].status != "build_ready") show_outcome(shown++);
     });
     if (!outputs.empty()) {
-        for (auto &root : roots) inputs.insert(inputs.end(), root.build_inputs.begin(), root.build_inputs.end());
+        for (auto &root : roots) {
+            if (!root.scratch.empty() && !root.build_inputs_complete) {
+                if (WorkerInterrupted()) return 130;
+                throw CompileError { cat("cannot publish test outputs: build dependencies unavailable for ", root.id) };
+            }
+            inputs.insert(inputs.end(), root.build_inputs.begin(), root.build_inputs.end());
+        }
         validate_all();
     }
     auto attempt = [&](size_t i) {
@@ -1751,6 +1802,23 @@ inline int Command(const string &exe, const vector<string> &args) {
         coverage.detail = "coverage is incomplete or below the threshold";
         results.push_back(&coverage);
     }
+    if (!o.coverage.empty()) {
+        validate(coverage_output);
+        StagedOutput file(outputs[coverage_output]);
+        ofstream out(file.file, ios::binary);
+        out.write(coverage_report.data(), coverage_report.size());
+        out.close();
+        if (!out) throw CompileError { cat("cannot write coverage report: ", o.coverage) };
+        validate(coverage_output);
+        file.Publish(true);
+    }
+    if (!o.json_report.empty()) {
+        validate(json_output);
+        StagedOutput report(outputs[json_output]);
+        ReportJsonFile(results, report.file);
+        validate(json_output);
+        report.Publish(true);
+    }
     if (o.update && !WorkerInterrupted() && all_of(results.begin(), results.end(), [](auto r) {
             return r->status == "build_ready" || r->status == "passed" || r->status == "skipped";
         })) {
@@ -1769,7 +1837,7 @@ inline int Command(const string &exe, const vector<string> &args) {
             if (WorkerInterrupted()) break;
             try {
                 validate(slot);
-                file->Publish(true);
+                file->Publish(true, false);
             } catch (...) {
                 if (!published.empty()) {
                     fputs("Snapshots already updated:\n", stderr);
@@ -1780,27 +1848,10 @@ inline int Command(const string &exe, const vector<string> &args) {
             published.push_back(Path(outputs[slot]));
         }
     }
-    if (!o.coverage.empty()) {
-        validate(coverage_output);
-        StagedOutput file(outputs[coverage_output]);
-        ofstream out(file.file, ios::binary);
-        out.write(coverage_report.data(), coverage_report.size());
-        out.close();
-        if (!out) throw CompileError { cat("cannot write coverage report: ", o.coverage) };
-        validate(coverage_output);
-        file.Publish(true);
-    }
     if (text) {
         text->Show(coverage.id, coverage, false);
         text->Finish(chrono::duration<double>(chrono::steady_clock::now() - start).count(), WorkerInterrupted(), stopped.load());
     } else ReportStructured(results, o);
-    if (!o.json_report.empty()) {
-        validate(json_output);
-        StagedOutput report(outputs[json_output]);
-        ReportJsonFile(results, report.file);
-        validate(json_output);
-        report.Publish(true);
-    }
     if (WorkerInterrupted()) return 130;
     int status = 0;
     for (auto r : results) if (r->status != "not_run" && r->status != "build_ready" && !r->Pass())
