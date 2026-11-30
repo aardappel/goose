@@ -1449,6 +1449,13 @@ reference parameter that a caller may bind to the global being assigned, and
 a use through a call into a recursive cycle still being checked, which
 counts as using every global and every variable in scope.
 
+An exit taken inside the right-hand side (a `return`, `break` or
+`continue`, or a `return … from` passing through it) abandons the new
+contents, as an exit abandons a partly built destination (§7.3). The old
+contents are already gone, so the array is left empty. Where a value holding
+the array as its tail is assigned whole, each of its other fields holds
+either its old or its new value.
+
 Where the assignment names the array as a field (`t.chars = …`), the
 right-hand side may still name those other fields of the holding value that
 cannot lead back to the array. These are flat fields (§1.1), and fields
