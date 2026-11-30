@@ -3700,6 +3700,13 @@ inline Val TypeCheck::RetAltVal(FnSpec *spec, const RootAlt &alt, vector<Val> &a
         x.freshview = (view ? a.held.freshview : IsRefOrSlice(spec->argtypes[p]) && a.freshview) &&
                       !alt.slotread;
         x.writable = view ? a.held.writable : a.writable;
+        // A view read out of the parameter's storage names the own handles
+        // the argument was read out of (§5.5): the consume of one releases
+        // what the result names, and the caller judges the result's uses
+        // against the mark, as it judges a direct view's. What a return read
+        // out of a slot is no such view: the store rule keeps own views out
+        // of storage, so a slot read is a slice something stored.
+        if (!alt.slotread) x.ownviews = a.ownviews;
         v = first ? x : MergeVals(v, true, x, true, at, true);
         first = false;
         if (!spec->inprogress) break;

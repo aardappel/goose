@@ -985,7 +985,10 @@ both pools, owned relative links, and a sample
 built are in [reference §14](../reference.md#owning-handles) and
 [spec §5.5](../goose_spec.md#55-owning-handles-experimental). Also built on
 this branch: release as a shrink (4.8), its views living in variables of
-their own, never stored. Not built: the affine form (4.5), `clear_all`,
+their own, never stored, and the release judged against the views that come
+back through a borrowing call or a branch's merged value, as judged the ones
+bound directly, and against the claims checked at return. Not built: the
+affine form (4.5), `clear_all`,
 `handle_of`, and all of section 5. What the build leaves open, and in which order to take it
 up, is [10.1](#101-what-is-left-open).
 

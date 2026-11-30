@@ -1237,6 +1237,12 @@ inline Val TypeCheck::MergeVals(const Val &a, bool areach, const Val &b, bool br
     v.reusable = a.reusable & b.reusable;
     v.byteview = a.byteview || b.byteview;
     v.freshview = a.freshview || b.freshview;
+    // The handles either branch's value may name (§5.5): the merged value
+    // may be either's view, and a consume after the merge judges every
+    // path's answer, as it does for a branch's binding of a reference
+    // variable.
+    v.ownviews = a.ownviews;
+    v.ownviews.union_with(b.ownviews);
     return v;
 }
 
@@ -1292,6 +1298,12 @@ inline Val TypeCheck::JoinBranches(const Val &a, bool areach, const Val &b, bool
         v.joina = a.type;
         v.joinb = b.type;
     }
+    // The handles both branches' values may name (§5.5): the joined value
+    // may be either's view, and a consume after the join judges every
+    // path's answer, as it does for a branch's bindings of a reference
+    // variable.
+    v.ownviews = a.ownviews;
+    v.ownviews.union_with(b.ownviews);
     return v;
 }
 
