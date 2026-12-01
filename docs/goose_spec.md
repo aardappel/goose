@@ -3740,6 +3740,69 @@ block written inside a `checkfree` function is checked as part of it.
   error with `extern`. A nested function inherits it. Under `--no-bce`
   nothing is verified, and the compiler warns about this.
 
+### 7.15 `defer fn` and `fulfill fn`: a signature the program provides
+
+```goose
+// foobar.goose
+namespace foo;
+// Filled in by the program that imports this file: the library calls
+// bar() from its own code and does not provide the body.
+defer fn bar();
+// Calls bar() three times.
+fn baz() { bar(); bar(); bar(); }
+
+// main.goose
+import foobar;
+fulfill fn foo::bar() { print("mine"); }
+fn main() { foo::baz(); }
+```
+
+A `defer fn` is a declaration without a body that a library ships to its
+importers, and each importing program provides the body for with a
+`fulfill fn` naming it. A defer fn is used like any other function of its
+namespace: the library's own code calls it, and its spec carries the
+declaration's signature alone. The fulfill must exactly match the
+declaration: the same name, the same type parameters — by name and by
+their written bound — the same parameters, by name, `var` and type, and
+the same result types. Types compare after aliases are resolved away, so
+an alias use and its target accept each other; a difference in `const`
+anywhere in a type is a difference. A parameter default belongs to the
+declaration alone; the fulfiller repeats the parameters without them, and
+a call that leaves a defaulted parameter out is filled by the declaration
+(§7.1).
+
+The fulfill is provided exactly once: a second one is an error, as is a
+fulfill naming no `defer fn` or naming one the fulfill's signature does
+not match. Where the fulfill resolves, its body and its body-level
+modifiers (`inline`, `simd`, `checkfree`, `trusted`, `recursive`) belong
+by those names to the declaration: from there on, the fulfilled function
+is an ordinary function of the program, passed, specialized and inlined
+as any other. The keywords that write a body into the declaration itself
+are errors with `defer fn`, as are `export` — the body is the program's,
+and the generated C for a C host sees whole fulfilled functions — and
+`thread_fn`; `main` is not a deferred function, and no defer fn may claim
+its name.
+
+The `fulfill` keyword is an alias of no declaration other than this: a
+fulfill is registered nowhere, so it is not callable and joins no
+overload set. It may be written only at the top level, into the
+namespace its name spells (`fulfill fn foo::bar()` in a file of the
+global namespace resolves by `foo::bar` as written).
+
+The "exactly once" requirement is about the fully compiled program:
+what the implementation only runs for code a call reaches. A library
+checked on its own, or a program whose reachable code never calls the
+declaration, compiles and runs without any fulfiller: a call to an
+unfulfilled defer fn typechecks against the declaration as an `extern`
+fn's call does, and such a call may stay in code the program never
+compiles. Where the generated program would hold a call to an
+unfulfilled defer fn, the compile is rejected at the call, naming the
+fulfill the program must provide.
+
+`fulfill` is a contextual keyword, only before `fn` at the top level, and
+`defer` is a contextual keyword only at the top level: among a block's
+statements `defer` is the defer statement (§6.6).
+
 ## 8. ADTs in use
 
 ### 8.1 `match`
@@ -5172,7 +5235,8 @@ growth into a safe abort.
 ```
 program     := namespace? topdecl*             // imports may precede namespace
 namespace   := "namespace" ident ";"
-topdecl     := import | struct | enum | typealias | fndecl | externblock | globaldecl
+topdecl     := import | struct | enum | typealias | fndecl | deferfndecl | externblock
+              | fulfillment | globaldecl
 import      := "import" "."? ident ("." ident)* ";" | "import" ident "from" strlit ";"
 declname    := ident | ident "::" ident | "::" ident   // the namespace, else the file's
 qname       := ident | ident "::" ident | "::" ident   // a declaration reference
@@ -5193,6 +5257,10 @@ fndecl      := "trusted"? "checkfree"? ("export" strlit? | "extern" strlit?)? "c
                                                  // checkfree at most once (§7.14)
                                                  // trusted: not with extern (§5.5)
                                                  // nested: ident only
+deferfndecl := "defer" fndecl-with-no-block       // §7.15: ends at ";"; body is
+               // the program's fulfill, which must exactly match
+fulfillment := "fulfill" fndecl-with-block        // "fulfill" before a fn decl alone,
+               // top level; its parameters take no defaults
 externblock := "extern" strlit "{" externmember* "}"   // §7.10: the library, then its functions
 externmember := "fn" declname "(" params? ")" ("->" rettypes)? ("=" strlit)? ";"
 params      := param ("," param)* ","?

@@ -1558,6 +1558,14 @@ struct SFunction {
     bool isthread = false;
     bool isextern = false;      // A C function behind a Goose signature (§7.10); no body.
     bool isexport = false;      // A Goose function exposed through a C ABI wrapper.
+    // Declared with `defer fn`: the signature alone; the program that imports
+    // the file provides the body with `fulfill fn` (ResolveFulfills), whose
+    // body and body-level flags this function then carries.
+    bool isdefer = false;
+    // Declared with `fulfill fn`: the body is the matching `defer fn`'s;
+    // this declaration is otherwise inert (never registered, called or
+    // checked of its own).
+    bool isfulfill = false;
     string cname;               // Its C symbol (the Goose name unless spelled out).
     // The shared library an extern block binds it from by that symbol as
     // the program starts (§7.10); empty for an extern the link resolves.

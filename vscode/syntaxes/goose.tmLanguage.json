@@ -6,6 +6,7 @@
     { "include": "#comments" },
     { "include": "#strings" },
     { "match": "\\broot\\b(?=\\s+struct\\b)", "name": "storage.modifier.goose" },
+    { "match": "\\b(?:defer|fulfill)\\b(?=\\s+fn\\b)", "name": "storage.modifier.goose" },
     { "include": "#declarations" },
     { "match": "\\b(?:bool|varint|[iu](?:8|16|32|64)|f(?:32|64))\\b", "name": "storage.type.goose" },
     { "match": "\\b(?:true|false|null)\\b", "name": "constant.language.goose" },
@@ -41,6 +42,7 @@
       { "match": "\\\\.", "name": "invalid.illegal.escape.goose" }
     ] },
     "declarations": { "patterns": [
+      { "match": "\\b(defer|fulfill)\\s+(fn)\\s+((?:::)?(?:[A-Za-z_][A-Za-z0-9_]*::)*[A-Za-z_][A-Za-z0-9_]*)", "captures": { "1": { "name": "storage.modifier.goose" }, "2": { "name": "storage.type.function.goose" }, "3": { "name": "entity.name.function.goose" } } },
       { "match": "\\b(fn|thread_fn)\\s+((?:::)?(?:[A-Za-z_][A-Za-z0-9_]*::)*[A-Za-z_][A-Za-z0-9_]*)", "captures": { "1": { "name": "storage.type.function.goose" }, "2": { "name": "entity.name.function.goose" } } },
       { "match": "\\b(struct|enum|type)\\s+((?:::)?(?:[A-Za-z_][A-Za-z0-9_]*::)*[A-Za-z_][A-Za-z0-9_]*)", "captures": { "1": { "name": "storage.type.goose" }, "2": { "name": "entity.name.type.goose" } } },
       { "match": "\\b(namespace)\\s+([A-Za-z_][A-Za-z0-9_]*)", "captures": { "1": { "name": "keyword.other.goose" }, "2": { "name": "entity.name.namespace.goose" } } }

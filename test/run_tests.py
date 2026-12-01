@@ -2694,6 +2694,18 @@ def main():
     if cc:
         r.show_task(extern_dylib)
 
+    def defer_fulfill():
+        from defer_fulfill import check_defer_fulfill
+        try:
+            check_defer_fulfill(exe, cc, gendir, jit=jit, runtime=r.runtime, extra=extra)
+            r.ok("defer/fulfill: an imported file's `defer fn` fulfilled and run by the "
+                 "importing program, over C and the JIT; a library checks with no "
+                 "fulfiller anywhere, and a live call to an unfulfilled one is rejected")
+        except (RuntimeError, OSError, subprocess.TimeoutExpired) as e:
+            r.fail("defer/fulfill", str(e))
+    if cc or jit:
+        r.show_task(defer_fulfill)
+
     def resource_paths():
         from resource_paths import check_resource_paths
         try:

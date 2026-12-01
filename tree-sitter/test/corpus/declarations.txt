@@ -272,3 +272,66 @@ thread_fn worker(n: const u8[:]?) { }
             (slice_type
               (primitive_type))))))
     (block)))
+
+========================================
+Defer and fulfill
+========================================
+
+namespace foo;
+defer fn bar();
+defer recursive fn twice<T>(x: T) -> T;
+fulfill fn foo::bar() { print("mine"); }
+fulfill fn foo::twice<T>(x: T) -> T { return x; }
+
+---
+
+(source_file
+  (namespace_declaration
+    (identifier))
+  (defer_function_declaration
+    (identifier)
+    (parameters))
+  (defer_function_declaration
+    (function_modifier)
+    (identifier)
+    (type_parameters
+      (type_parameter
+        (identifier)))
+    (parameters
+      (parameter
+        (identifier)
+        (named_type
+          (identifier))))
+    (named_type
+      (identifier)))
+  (fulfill_function_declaration
+    (scoped_identifier
+      (identifier)
+      (identifier))
+    (parameters)
+    (block
+      (expression_statement
+        (call_expression
+          (identifier)
+          (argument_list
+            (string_literal
+              (string_content)))))))
+  (fulfill_function_declaration
+    (scoped_identifier
+      (identifier)
+      (identifier))
+    (type_parameters
+      (type_parameter
+        (identifier)))
+    (parameters
+      (parameter
+        (identifier)
+        (named_type
+          (identifier))))
+    (named_type
+      (identifier))
+    (block
+      (expression_statement
+        (return_expression
+          (identifier))))))
+

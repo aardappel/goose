@@ -186,6 +186,19 @@ struct CodeGen {
         throw CompileError { s };
     }
 
+    // A defer fn the program provides no fulfill for, at a call the
+    // generated program holds (§7.15): what "exactly once" asks of a
+    // fully compiled program. A proper diagnostic, so a rejection fixture
+    // names it like a checker's error.
+    [[noreturn]] void FailUnfulfilled(Line l, SFunction *sf) {
+        Diagnostic d;
+        d.where = LocOf(l);
+        d.message = cat("defer fn ", sf->qname,
+                        " is not fulfilled: the program must provide \"fulfill fn ",
+                        sf->qname, "(...)\", exactly once (§7.15)");
+        throw CompileError { ast.DiagnosticText(d), { d } };
+    }
+
     // A C string literal (quotes included) for arbitrary bytes; non-printables
     // as 3-digit octal so following characters can never extend an escape.
     // MSVC takes at most 16380 bytes in one literal, so a long string becomes

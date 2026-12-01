@@ -483,6 +483,26 @@ struct Parser {
             ParseStructDecl(true);
             return;
         }
+        // So is `fulfill`, only before `fn` at the top level (§7.15). What
+        // may follow is what a function declaration's modifiers leave open:
+        // `fn`, or a first modifier — to report the modifier error at the
+        // checker, as the defer's are reported — rather than the parse.
+        auto fulfillfn = [&] {
+            switch (lex.PeekTok()) {
+                case T_FN: case T_EXPORT: case T_EXTERN: case T_SIMD:
+                case T_RECURSIVE: case T_THREADFN:
+                    return true;
+                default:
+                    return false;
+            }
+        };
+        if (lex.tok == T_IDENT && lex.attr == "fulfill" && fulfillfn()) {
+            FnPrefix fnp;
+            fnp.isfulfill = true;
+            lex.Next();
+            ast.topdecls.push_back(ParseFnDecl(false, nullptr, &fnp));
+            return;
+        }
         if (AtInline() || AtCheckfree() || AtTrusted()) goto fndecl;
         switch (lex.tok) {
             case T_STRUCT: ParseStructDecl(); return;
@@ -529,6 +549,18 @@ struct Parser {
             case T_SIMD: fndecl: {
                 auto fd = ParseFnDecl(false);
                 ast.topdecls.push_back(fd);
+                return;
+            }
+            case T_DEFER: {
+                // `defer fn name(...);` (§7.15): the signature alone; the
+                // body comes from the program's `fulfill fn`. A `defer`
+                // statement is a block's construct (ParseDefer) and never
+                // reaches here, so at the top level `defer` can only mean
+                // this.
+                FnPrefix fnp;
+                fnp.isdefer = true;
+                lex.Next();
+                ast.topdecls.push_back(ParseFnDecl(false, nullptr, &fnp));
                 return;
             }
             case T_REUSABLE: case T_LET: case T_VAR: case T_CONST: {
@@ -713,6 +745,13 @@ struct Parser {
         string dylib;       // The block's library; empty outside a block.
     };
 
+    // The `defer` or `fulfill` a caller consumed before ParseFnDecl: which of
+    // the two the declaration is (both before `fn`, top level only).
+    struct FnPrefix {
+        bool isdefer = false;
+        bool isfulfill = false;
+    };
+
     // `extern "lib" { ... }` (§7.10): declarations bound from the shared
     // library `lib` as the program starts. Each member is an extern fn with
     // the block's library and goes into topdecls as the declaration it is;
@@ -739,7 +778,8 @@ struct Parser {
         if (lex.DepthBefore() > depth) Expect(T_RCURLY, "extern block");
     }
 
-    FnDecl *ParseFnDecl(bool nested, const ExternPrefix *pre = nullptr) {
+    FnDecl *ParseFnDecl(bool nested, const ExternPrefix *pre = nullptr,
+                        const FnPrefix *fnp = nullptr) {
         auto firsttype = ast.alltypes.size();
         auto line = pre ? pre->line : CurLine();
         auto startp = lex.attr.data();
@@ -749,6 +789,10 @@ struct Parser {
         sf->doc = pre ? pre->doc : lex.doc;
         sf->isnested = nested;
         sf->outer = curfn;
+        if (fnp) {
+            sf->isdefer = fnp->isdefer;
+            sf->isfulfill = fnp->isfulfill;
+        }
         auto inblock = pre && !pre->dylib.empty();
         if (pre) {
             sf->isextern = true;
@@ -866,6 +910,9 @@ struct Parser {
                     if (sf->isthread)
                         Error(cat("thread_fn parameter ", p.name, " cannot have a default: "
                                   "thread_spawn passes every argument (§11.2)"));
+                    if (sf->isfulfill)
+                        Error("a fulfill fn's parameters take no defaults: the defer"
+                              " declaration's defaults are the call sites' (§7.15)");
                     p.defaultval = ParseExpr();
                 } else if (!sf->params.empty() && sf->params.back().defaultval) {
                     Error(cat("parameter ", p.name, " needs a default: only trailing parameters "
@@ -911,6 +958,12 @@ struct Parser {
                                sf->cname == "gs_slice_pool_regrow" ||
                                sf->cname == "gs_slice_pool_trim";
                 Expect(T_SEMI, "extern declaration");
+            } else if (sf->isdefer) {
+                // The signature is the whole declaration: its fulfill, which
+                // the program provides later, is the body (§7.15).
+                if (lex.tok == T_ASSIGN)
+                    Error("only an extern fn takes a symbol after its signature: = \"symbol\" (§7.10)");
+                Expect(T_SEMI, "defer declaration");
             } else if (lex.tok == T_ASSIGN) {
                 Error("only an extern fn takes a symbol after its signature: = \"symbol\" (§7.10)");
             } else if (kept && lex.tok != T_LCURLY) {
@@ -921,7 +974,7 @@ struct Parser {
         // A block's member leaves its errors to the block (ParseExternBlock).
         if (nested || inblock) header(nullptr);
         else ParseMembers(sf->brokensig, -1, startp, [&](Ast::DeclMark &kept) { header(&kept); });
-        if (!sf->isextern && !sf->brokensig) {
+        if (!sf->isextern && !sf->isdefer && !sf->brokensig) {
             if (sf->isexport && sf->cname.empty()) sf->cname = string(sf->name);
             // The enclosing function returns when the body ends, on the
             // throw of an error the declaration is lost to included.
@@ -937,8 +990,11 @@ struct Parser {
         BindGenericNames(firsttype, sf->generics);
         // Only the root file's `fn main` is the program entry; an imported
         // file's main is ignored entirely (§11.1), letting a runnable file
-        // double as an importable library.
-        if (!nested && !(sf->name == "main" && fileidx != 0))
+        // double as an importable library. A fulfill is registered nowhere:
+        // the typechecker resolves it against the defer it names, and a
+        // registration would offer its signature as an overload of the same
+        // name (§7.15).
+        if (!nested && !(sf->name == "main" && fileidx != 0) && !sf->isfulfill)
             ast.NS(sf->ns).functionmap[sf->name].push_back(sf);
         return Finish(New<FnDecl>(line, sf));
     }
