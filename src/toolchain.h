@@ -36,7 +36,8 @@ struct Toolchain {
     string cxx;       // The C++ driver's path, "" where there is none.
     string version;
     string desc;      // For people: "MSVC 19.44.35207 (toolset 14.44.35207)".
-    string id;        // For the cache: name-version-hash of the path and style.
+    vector<string> cflags;  // What every compile adds, to avoid a known miscompile of this version.
+    string id;        // For the cache: name-version-hash of the path, style and cflags.
     string how;       // Where it was found: on PATH, in Visual Studio, --cc, ...
 };
 
@@ -308,11 +309,20 @@ inline Toolchain DescribeToolchain(const string &name, const string &style, cons
         t.version = ToolVersion(cc, {});
         auto toolset = getenv("VCToolsVersion");
         t.desc = cat("MSVC ", t.version, toolset ? cat(" (toolset ", toolset, ")") : string());
+        // 19.51 (toolset 14.51) compiles a copy out of memory that a loop just
+        // filled with one value, 4 KB or more of it, as a memset of that
+        // value's low byte, at /O1 as at /O2: an i64 fill of 1 copies as
+        // 0x0101010101010101. This internal switch turns off the SSA
+        // intrinsic rewrites, new in 19.51, that do it; 19.44 and 19.52 copy
+        // correctly. scripts/toolchain.py passes the same to the suite's cl.
+        if (t.version.rfind("19.51.", 0) == 0) t.cflags.push_back("/d2ssa-patterns-intrinsic-");
     } else {
         t.version = ToolVersion(cc, { "--version" });
         t.desc = cat(name, " ", t.version);
     }
-    t.id = cat(name, "-", t.version, "-", Hex8(cat(cc, "|", style)));
+    auto key = cat(cc, "|", style);
+    for (auto &f : t.cflags) Append(key, "|", f);
+    t.id = cat(name, "-", t.version, "-", Hex8(key));
     return t;
 }
 

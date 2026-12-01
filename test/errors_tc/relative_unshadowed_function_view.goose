@@ -1,4 +1,3 @@
-// xfail: accepts-invalid
 // error: while saved is still used
 // After the inner scope ends, value again names the function that captures saved (§5.1).
 fn invoke<F>() -> i64 { F() }

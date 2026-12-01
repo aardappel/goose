@@ -2452,8 +2452,9 @@ where its name occurs:
   condition, a `match` scrutinee, and a `for` sequence; an else-if has its own
   path for this purpose.
 
-A `for` binding is always live. `MentionsName` follows calls of nested
-functions by name into their bodies. The body of a function value being
+A `for` binding is always live. `MentionsName` follows nested functions by
+name into their bodies, where they are called and where they are passed as a
+static function argument. The body of a function value being
 checked (an `isfunval` frame's own block) counts as a whole for a variable
 declared outside it, since the function running it may call it again. Only
 what is checked in the variable's own frame, or in a frame lexically nested
@@ -5369,10 +5370,13 @@ hidden argument, and a call in `v.append(f())`, or in `v.push(f())` for a
 variable-size element, builds directly at `v`'s top (`EmitPush`,
 `EmitAppend`). Element-run results (§7.3) exist for variable *array*
 results: `EnsureEr` compiles a second, `_er` twin of the callee that emits
-raw elements plus a count, so that `v.append(f())` is contiguous. A callee
-without a twin (a builtin, a dispatch, a `return from` target) delivers the
-value form, and the receiver slides the length prefix out with one
-`memmove` (`EmitSlidePrefix`). A `T[]` result that ends up in a slot of
+raw elements plus a count, so that `v.append(f())` is contiguous. The twin
+builds a resizable named result in the run itself (`DetectNrvo`), and copies
+a variable-array one into it on return. A callee without a twin (a builtin,
+a dispatch, a `return from` target, or one whose named variable array holds
+self-relative references, which a copy cannot take) delivers the value form,
+and the receiver slides the length prefix out with one `memmove`
+(`EmitSlidePrefix`); an inlined body does the same for such a named result. A `T[]` result that ends up in a slot of
 another length storage is re-prefixed afterwards (`EmitReprefix`). A
 runtime-capacity limited result (`T[..]`) has no run form: `EmitAppend`
 builds its image on the destination stack, then compacts its live elements
@@ -5556,6 +5560,26 @@ scope's top on entry, and the stack's top and a frame object's tail base
 follow the value. That entry top is declared where the scope begins, once
 an exit needs it (`ScopeTop0`, `DstTop0`). An exit at statement level emits
 nothing more.
+
+**Abandoned whole assignments** (`Abandoning`, `EmitAbandons`). A whole
+assignment of a resizable puts its stack's top back at the array's base and
+builds the new contents there (§4.4). An exit taken while they are built
+leaves the array empty. While the right-hand side is emitted, the assignment
+registers the array's stack, base and count with the innermost scope
+(`CScope::abandons`), and an exit leaving that scope (`EmitExitRestores`:
+a `return`, `break`, `continue`, a return leaving an inlined body, and a
+propagating `return from`) puts the top back at the base and the count at 0,
+before any defer runs. The normal path emits nothing. The top cannot go back
+where a value was built after the array's partial contents on its stack: the
+exit's own value, or a `return from` value in flight. The array then lies in
+a destination the exit hands that value, a named result say, which the value
+leaves behind (§7.3), so it is left as it is. The stacks such a value may be
+on are the one the exit's value was landed on and, where the exit leaves the
+function, its destinations and the channels of the `return from` targets a
+propagation may be headed for (`gs_fdst_*`). The array's stack is compared
+with each, at run time where it is a reference's; two of the function's own
+stacks are told apart by their index, and none is a destination or a
+channel.
 
 ### 6.6 Calls, dispatch, function values, `return from`
 
@@ -7044,7 +7068,9 @@ an array of them, syncs every cached stack.
   A multi-name receive (`let a, b = f(); return a;`) copies.
 * `v.append(f())` for a `T[]`-returning `f` compiles a second copy of `f` in
   element-run form; a builtin or dispatch result there costs one `memmove`
-  of the elements over the prefix. A `T[..]` result is built on a temporary
+  of the elements over the prefix. So does a named `T[]` result whose
+  elements hold self-relative references; one of another `T[]` costs a copy
+  of its elements at the return, and a resizable named result costs nothing. A `T[..]` result is built on a temporary
   and costs one copy of its elements.
 * A fixed-size element pushed into an array is evaluated first and stored
   after, so `v.push(f(v))` may grow `v` inside `f`. A variable-size element,

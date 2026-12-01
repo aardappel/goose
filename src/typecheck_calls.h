@@ -109,17 +109,18 @@ inline Val TypeCheck::CheckNamedCall(Call *c, Ident *id, TypeExpr *expected) {
     if (!cands.empty()) {
         Node *nopre = nullptr;
         // A user function set sharing a builtin's name (a `format`
-        // overload, §3.7) takes the calls it matches; the builtin the rest.
-        auto entryreach = reachable;
+        // overload, §3.7) takes the calls it matches; the builtin the rest,
+        // which checks the arguments from where the call began.
+        auto entry = MarkFlow();
         auto nomatch = false;
-        auto v = ResolveCall(c, cands, env, id->name, nullptr, nopre,
-                             entryreach, bd ? &nomatch : nullptr, expected);
+        auto v = ResolveCall(c, cands, env, id->name, nullptr, nopre, entry,
+                             bd ? &nomatch : nullptr, expected);
         if (!nomatch) return v;
+        RewindFlow(entry);
         // Without a cast, an argument might have matched a function (JudgeCastAt).
         auto fallback = builtinfallback;
         fallback.insert(c->args.begin(), c->args.end());
         Saved<unordered_set<Node *>> fs(builtinfallback, std::move(fallback));
-        reachable = entryreach;
         return CheckBuiltin(c, *bd, c->args, nullptr);
     }
     if (!bd) {
@@ -201,7 +202,7 @@ inline FnValBind TypeCheck::LocalFnValue(const vector<SFunction *> &fns, FnSpec 
 
 inline Val TypeCheck::CheckUfcsCall(Call *c, Dot *d, TypeExpr *expected) {
     if (d->accessorowner) Error(d, "const for field accessor is not callable");
-    auto entryreach = reachable;
+    auto entry = MarkFlow();
     Val ov;
     {
         PathScope ps(*this, d->obj);
@@ -219,7 +220,7 @@ inline Val TypeCheck::CheckUfcsCall(Call *c, Dot *d, TypeExpr *expected) {
     auto bd = LookupBuiltin(d->name);
     if (bd && (bd->flags & BF_MEMBER) && !(bd->flags & BF_PROPERTY) &&
         rt->kind == TY_ARRAY) {
-        CheckWaitingArg(c, d->obj, entryreach);
+        CheckWaitingArg(c, d->obj, &entry);
         if (optional) Error(c, "optional value must be narrowed (if/guard/assert) before use");
         // A member works on the receiver's value, which for a control
         // construct is a copy of the branch taken.
@@ -254,9 +255,11 @@ inline Val TypeCheck::CheckUfcsCall(Call *c, Dot *d, TypeExpr *expected) {
         cands = ast.LookupMethods(d->name, d->ns, rt);
     }
     if (!cands.empty())
-        return ResolveCall(c, cands, env, d->name, &ov, d->obj, entryreach, nullptr, expected);
-    CheckWaitingArg(c, d->obj, entryreach);
-    // A member builtin taking any receiver (bytes_of) takes it as checked.
+        return ResolveCall(c, cands, env, d->name, &ov, d->obj, entry, nullptr, expected);
+    // A member builtin taking any receiver (bytes_of) takes it as checked;
+    // any other checks it as its first argument, from where the call began.
+    if (bd && !(bd->flags & BF_MEMBER)) RewindFlow(entry);
+    else CheckWaitingArg(c, d->obj, &entry);
     NoArrayJoin(ov);
     if (bd && !(bd->flags & BF_PROPERTY)) {
         RefCopyWarnings(ov);
@@ -343,6 +346,9 @@ inline void TypeCheck::AddParamDefaults(Call *c, MatchInfo &best, vector<Node *>
         argnodes.insert(argnodes.begin() + (int)i, d);
         Val v;
         InParamDefault(c, best, env, i, [&]() {
+            FlowMark pre;
+            auto construct = IsBranchConstruct(d);
+            if (construct) pre = MarkFlow();
             {
                 PathScope ps(*this, d);
                 v = CheckV(argnodes[i], nullptr);
@@ -358,23 +364,31 @@ inline void TypeCheck::AddParamDefaults(Call *c, MatchInfo &best, vector<Node *>
                 Error(d, cat("the default of parameter ", p.name, " cannot be passed as ",
                              TypeStr(pt), ": ",
                              fitfail.empty() ? cat("it is ", TypeStr(v.type)) : fitfail));
-            BindBranchByRef(argnodes[i], v, pt, p.type);
+            BindBranchByRef(argnodes[i], v, pt, p.type, construct ? &pre : nullptr);
         });
         c->args[i - shift] = argnodes[i];
         argvals.insert(argvals.begin() + (int)i, v);
     }
 }
 
-// Phase 1 checks arguments bottom-up for resolution; phase 2 re-checks
-// each against its concrete parameter type (adapting literals etc.).
+// Phase 1 checks the arguments bottom-up for resolution, from `entry`, where
+// the call began (ahead of a receiver, which its caller checked). Phase 2
+// checks each again against its concrete parameter type (adapting literals
+// etc.), from `entry` once more and in the order they are evaluated, and the
+// body is checked after them, as it runs: the flow the call leaves is that
+// of phase 2 and the body, and what phase 1 did to it is gone (FlowMark). A
+// call whose phase 2 waits (Phase2Waits) has only phase 1 to go on.
 inline Val TypeCheck::ResolveCall(Call *c, vector<SFunction *> &cands, FnSpec *env,
-                                  string_view name, Val *preval, Node *&prenode, bool entryreach,
-                                  bool *nomatch, TypeExpr *expected) {
+                                  string_view name, Val *preval, Node *&prenode,
+                                  const FlowMark &entry, bool *nomatch, TypeExpr *expected) {
+    auto entryreach = entry.flow.reachable;
     vector<Node *> argnodes;
     vector<Val> argvals;
+    ArgMarks premarks;
     argnodes.reserve(c->args.size() + 1);
     argvals.reserve(c->args.size() + 1);
     if (prenode) {
+        if (IsBranchConstruct(prenode)) premarks.push_back({ 0, entry });
         auto v = *preval;
         RefArg(prenode, v);
         argnodes.push_back(prenode);
@@ -383,6 +397,7 @@ inline Val TypeCheck::ResolveCall(Call *c, vector<SFunction *> &cands, FnSpec *e
     {
         Discovering discovering(*this, c);
         for (auto &a : c->args) {
+            if (IsBranchConstruct(a)) premarks.push_back({ argnodes.size(), MarkFlow() });
             Val v;
             {
                 PathScope ps(*this, a);
@@ -427,7 +442,7 @@ inline Val TypeCheck::ResolveCall(Call *c, vector<SFunction *> &cands, FnSpec *e
     if (tied.size() > 1) ambiguous(tied);
     if (tied.empty()) {
         // Tag dispatch (§8.2): the match-as-overload-set form.
-        auto v = TryDispatch(c, cands, env, argnodes, argvals, name, entryreach);
+        auto v = TryDispatch(c, cands, env, argnodes, argvals, name, entry, premarks);
         if (v.type) return v;
         if (nomatch) {   // The caller has a builtin of this name to fall back on.
             *nomatch = true;
@@ -441,7 +456,7 @@ inline Val TypeCheck::ResolveCall(Call *c, vector<SFunction *> &cands, FnSpec *e
             // (CheckExemplars), which only a real binding could resolve.
             for (auto &av : argvals)
                 if (HasOpaque(av.type)) {
-                    for (auto a : argnodes) CheckWaitingArg(c, a, entryreach);
+                    TakeArgsAsChecked(c, argnodes, entry);
                     Val v;
                     v.type = OpaqueMember();
                     return v;
@@ -482,16 +497,14 @@ inline Val TypeCheck::ResolveCall(Call *c, vector<SFunction *> &cands, FnSpec *e
     RefSliceArgs(argvals, best.paramtypes, c->line);
     {
         FlagScope rs(reachable, entryreach);
-        BindBranchesByRef(argnodes, argvals, best.paramtypes, best.sf, -1, best.nwritten);
+        BindBranchesByRef(argnodes, argvals, best.paramtypes, best.sf, premarks, -1,
+                          best.nwritten);
     }
+    RecheckArgs(c, cands, best, denv, argnodes, -1, {}, entry);
+    auto argsreach = reachable;
     auto spec = GetOrCreateSpec(best, argvals, c);
     ApplyCalleeShrinks(c, spec, argvals, name, argnodes);
     ApplyCalleeGrows(c, spec, argvals, name);
-    // Phase 2 starts at the call's entry again: a later argument may have
-    // diverged during discovery, but earlier arguments still execute before
-    // it.
-    auto argsreach = reachable;
-    RecheckArgs(c, cands, best, denv, argnodes, -1, {}, entryreach);
     // A C function's parameters are what they say (§7.10): a read-only
     // reference or slice needs the parameter declared const.
     if (best.sf->isextern) {
@@ -518,14 +531,15 @@ inline Val TypeCheck::ResolveCall(Call *c, vector<SFunction *> &cands, FnSpec *e
 // constructing into a fresh parameter slot rather than curdst; a parameter
 // from mi.nwritten on takes its default (AddParamDefaults), checked in the
 // default's frame. `skip` is a dispatch position, whose value the cases
-// take as it is, where `atskip` runs instead. Phase 2 starts where the call
-// does, at `entryreach`, unless it waits (Phase2Waits), checking no argument.
+// take as it is, where `atskip` checks it instead. Phase 2 starts where the
+// call does, at `entry`, unless it waits (Phase2Waits), checking no argument
+// and leaving the flow as phase 1 did.
 inline void TypeCheck::RecheckArgs(Call *c, vector<SFunction *> &cands, MatchInfo &mi,
                                    FnSpec *denv, vector<Node *> &argnodes, int skip,
-                                   const function<void()> &atskip, bool entryreach) {
+                                   const function<void()> &atskip, const FlowMark &entry) {
     auto waits = Phase2Waits(c);
     if (waits) phase2waits.insert(c);
-    else reachable = entryreach;
+    else RewindFlow(entry);
     DestScope ds(*this, Dest {});
     for (size_t i = 0; i < mi.paramtypes.size(); i++) {
         if ((int)i == skip) {
@@ -559,17 +573,37 @@ inline void TypeCheck::RecheckArgs(Call *c, vector<SFunction *> &cands, MatchInf
 }
 
 // An argument of c checked while c resolved its overload, which c then takes
-// as checked rather than checking it again in its phase 2: at a dispatch
-// position, as a builtin's receiver, beside an exemplar's opaque value. A
-// call there whose phase 2 waited (Phase2Waits) is checked again in full, as
-// it was first.
-inline void TypeCheck::CheckWaitingArg(Call *c, Node *a, bool entryreach) {
-    if (!phase2waits.count(a)) return;
+// as checked rather than checking it against a parameter in its phase 2: at
+// a dispatch position, as a builtin's receiver, beside an exemplar's opaque
+// value. A call there whose phase 2 waited (Phase2Waits) is checked again in
+// full, as it was first, from where that check began: `pre`, or, for a
+// caller that has rewound the flow to there itself (`rewound`), here, where
+// any other argument is checked again too, for what it does to the flow.
+inline void TypeCheck::CheckWaitingArg(Call *c, Node *a, const FlowMark *pre, bool rewound) {
+    if (!rewound) {
+        if (!phase2waits.count(a)) return;
+        RewindFlow(*pre);
+    }
     Discovering discovering(*this, c);
     Saved<Node *> full(nowait, a);
-    FlagScope rs(reachable, entryreach);
     PathScope ps(*this, a);
     CheckV(a, nullptr);
+}
+
+// The arguments of c are all taken as phase 1 checked them: where one of
+// them is a call that waited, they are checked again in order from `entry`,
+// that call in full, unless c waits itself, whose next check does it.
+inline void TypeCheck::TakeArgsAsChecked(Call *c, vector<Node *> &argnodes,
+                                         const FlowMark &entry) {
+    if (Phase2Waits(c)) {
+        phase2waits.insert(c);
+        return;
+    }
+    if (none_of(argnodes.begin(), argnodes.end(),
+                [&](Node *a) { return phase2waits.count(a) != 0; }))
+        return;
+    RewindFlow(entry);
+    for (auto a : argnodes) CheckWaitingArg(c, a, nullptr, true);
 }
 
 // What a call's callees do once its arguments are checked again: one, or a
@@ -596,28 +630,37 @@ inline void TypeCheck::CalleesReturn(const vector<FnSpec *> &specs, bool argsrea
 // keyed on it; phase 2 checks it so again, in order with the other
 // arguments. `skip` is a dispatch position, whose value the cases take as it
 // is; the arguments from `end` on are defaults, which AddParamDefaults binds
-// as it checks them.
+// as it checks them. `premarks`: where the check of each construct among
+// the arguments began.
 inline void TypeCheck::BindBranchesByRef(vector<Node *> &argnodes, vector<Val> &argvals,
                                          const vector<TypeExpr *> &paramtypes, SFunction *sf,
-                                         int skip, size_t end) {
+                                         const ArgMarks &premarks, int skip, size_t end) {
     for (size_t i = 0; i < paramtypes.size() && i < argvals.size() && i < end; i++)
         if ((int)i != skip)
-            BindBranchByRef(argnodes[i], argvals[i], paramtypes[i], sf->params[i].type);
+            BindBranchByRef(argnodes[i], argvals[i], paramtypes[i], sf->params[i].type,
+                            MarkOf(premarks, i));
 }
 
 // One argument of those, for a parameter of type pt, `declared` as written
 // (null where it is untyped): arrays of different types join as a slice only
 // at a parameter declared a slice. One that does not bind the branches takes
-// the construct's copy, which makes their `&` redundant.
-inline void TypeCheck::BindBranchByRef(Node *&n, Val &v, TypeExpr *pt, TypeExpr *declared) {
+// the construct's copy, which makes their `&` redundant. A construct is
+// checked from `pre`, where its first check began, and leaves the flow alone
+// (Recheck); a [] has none to give.
+inline void TypeCheck::BindBranchByRef(Node *&n, Val &v, TypeExpr *pt, TypeExpr *declared,
+                                       const FlowMark *pre) {
     if (!declared || declared->kind != TY_SLICE) NoArrayJoin(v);
     auto byref = v.storagebranches && pt->kind == TY_REF && pt->ref->lenstorage < 0;
     if (!byref) RefCopyWarnings(v);
     if (!byref && !ViewedWhole(n, v, pt)) return;
-    DestScope ds(*this, Dest {});
-    SlotScope ss(*this, false);
-    FlagScope q(quiet, true);
-    v = CheckValue(n, pt, true);
+    auto check = [&]() {
+        DestScope ds(*this, Dest {});
+        SlotScope ss(*this, false);
+        FlagScope q(quiet, true);
+        v = CheckValue(n, pt, true);
+    };
+    if (pre) Recheck(*pre, check);
+    else check();
 }
 
 // Tries each candidate on the arguments as ResolveCall ranks them: the best
@@ -1146,7 +1189,9 @@ inline TypeExpr *TypeCheck::SubstOwn(TypeExpr *pt, vector<pair<string_view, Type
 // Returns a Val with null type when no dispatch position exists.
 inline Val TypeCheck::TryDispatch(Call *c, vector<SFunction *> &cands, FnSpec *env,
                                   vector<Node *> &argnodes, vector<Val> &argvals,
-                                  string_view name, bool entryreach) {
+                                  string_view name, const FlowMark &entry,
+                                  const ArgMarks &premarks) {
+    auto entryreach = entry.flow.reachable;
     auto found = -1;
     vector<MatchInfo> matches;  // Per variant, for the found position.
     TypeExpr *enumtype = nullptr;
@@ -1182,8 +1227,11 @@ inline Val TypeCheck::TryDispatch(Call *c, vector<SFunction *> &cands, FnSpec *e
     // converting back to the ADT, and a case of it would be handed the
     // payload where it takes the ADT. It gets the call where dispatch does
     // not, as the integer-to-float last resort among them (ResolveCall).
+    // Like a match, which needs an arm (CheckMatch), a dispatch needs a
+    // case, so an enum without variants dispatches nowhere.
     auto dispatches = [&](vector<Val> &vals, size_t pos, TypeExpr *et, bool isref,
                           bool defaults, vector<MatchInfo> &vm) {
+        if (et->enu->en->variants.empty()) return false;
         for (auto &var : et->enu->en->variants) {
             auto vt = ast.VariantTypeOf(et, &var, c->line);
             auto saved = vals[pos];
@@ -1241,7 +1289,6 @@ inline Val TypeCheck::TryDispatch(Call *c, vector<SFunction *> &cands, FnSpec *e
                          "written: a dispatched call passes no case's defaults (§8.2)"));
         return Val {};
     }
-    CheckWaitingArg(c, argnodes[found], entryreach);
     // Without a cast, the call resolves as it does where no overload takes
     // it (ResolveCall) and it dispatches at the same position, each variant
     // to the same case.
@@ -1283,36 +1330,67 @@ inline Val TypeCheck::TryDispatch(Call *c, vector<SFunction *> &cands, FnSpec *e
                          "&"));
         }
     }
-    // Phase 2 does not check the dispatch argument again: a construct
+    // Phase 2 checks the dispatch argument against no parameter: a construct
     // dispatched by reference binds its branches so here, and the copy a
     // construct dispatched by value would take of a branch is reported here.
-    if (byref && !IsPlainRef(argvals[found].type)) {
-        FlagScope rs(reachable, entryreach);
+    auto bindsbranches = byref && !IsPlainRef(argvals[found].type);
+    auto bind = [&]() {
         DestScope ds(*this, Dest {});
         SlotScope ss(*this, false);
         argvals[found] = CheckValue(argnodes[found], ast.RefTo(enumtype, c->line), true);
+    };
+    if (bindsbranches) {
+        if (auto pre = MarkOf(premarks, (size_t)found)) Recheck(*pre, bind);
+        else bind();
     }
     if (argvals[found].implicitcopy) ImplicitCopyError(argvals[found].implicitcopy);
     RefCopyWarnings(argvals[found]);
     {
         FlagScope rs(reachable, entryreach);
-        BindBranchesByRef(argnodes, argvals, matches[0].paramtypes, matches[0].sf, found);
+        BindBranchesByRef(argnodes, argvals, matches[0].paramtypes, matches[0].sf, premarks,
+                          found);
     }
+    // Phase 2 for the arguments, in order: the dispatch argument as it was
+    // checked first, a call whose phase 2 waited there in full, and the
+    // others against their parameters, the same for every case.
+    RecheckArgs(c, cands, matches[0], nullptr, argnodes, found, [&]() {
+        if (!phase2waits.count(c)) {
+            if (bindsbranches) bind();
+            else CheckWaitingArg(c, argnodes[found], nullptr, true);
+        }
+        // Value cases receive an enum snapshot before later arguments. A
+        // reference case retains the original storage instead.
+        auto byreference = false;
+        for (auto &mi : matches) byreference |= mi.paramtypes[found]->kind == TY_REF;
+        RecordVal(argnodes[found], byreference ? argvals[found] : DecayRef(argvals[found]));
+    }, entry);
+    auto argsreach = reachable;
     // Specialize every arm; return types and the other parameters must
-    // agree across the set.
+    // agree across the set. One case runs, so the cases are alternatives,
+    // like a match's arms (CheckMatch): each is specialized from the flow
+    // the arguments leave, what it finds of the variables outside it
+    // included (§7.5), and the call leaves the join of the flows of the
+    // cases that may return.
     c->dispatcharg = found;
     LoadSliceArgs(argvals, matches[0].paramtypes);
     RefSliceArgs(argvals, matches[0].paramtypes, c->line);
     vector<Val> armvals = argvals;
     FnSpec *first = nullptr;
+    auto argsflow = SaveFlow();
+    FlowState joined;
     for (size_t vi = 0; vi < en->variants.size(); vi++) {
         auto &mi = matches[vi];
         auto vt = ast.VariantTypeOf(enumtype, &en->variants[vi], c->line);
         armvals[found] = argvals[found];
         armvals[found].type = byref ? ast.RefTo(vt, c->line) : vt;
+        RestoreFlow(argsflow);
         auto spec = GetOrCreateSpec(mi, armvals, c);
         ApplyCalleeShrinks(c, spec, armvals, name, argnodes);
         ApplyCalleeGrows(c, spec, armvals, name);
+        auto flow = SaveFlow();
+        auto rec = RecordOf(spec);
+        flow.reachable = flow.reachable && (!rec || rec->mayreturn);
+        joined = vi ? JoinFlow(joined, flow) : flow;
         if (first) {
             if (spec->rets.size() != first->rets.size())
                 Error(c, cat("case functions of ", name, " disagree on return counts"));
@@ -1330,6 +1408,11 @@ inline Val TypeCheck::TryDispatch(Call *c, vector<SFunction *> &cands, FnSpec *e
         }
         c->dispatch.push_back(spec);
     }
+    // As at an ordinary call, the cases' rebinds are judged where the
+    // arguments leave the flow, and CalleesReturn says whether the call
+    // returns.
+    RestoreFlow(joined);
+    reachable = argsreach;
     // A case taking a non-fixed-size variant by value gets a copy of the
     // argument, taken before the tag is read and held to the end of the call
     // on a data stack (EmitDispatch), so also across the other cases. Where
@@ -1349,16 +1432,6 @@ inline Val TypeCheck::TryDispatch(Call *c, vector<SFunction *> &cands, FnSpec *e
                          TypeStr(vt), "&"));
         }
     }
-    // Phase 2 for the non-dispatch args (before CallResult, so nested
-    // calls cannot clobber lastcallrets); the dispatch arg keeps its type.
-    auto argsreach = reachable;
-    RecheckArgs(c, cands, matches[0], nullptr, argnodes, found, [&]() {
-        // Value cases receive an enum snapshot before later arguments.
-        // A reference case retains the original storage instead.
-        auto byreference = false;
-        for (auto sp : c->dispatch) byreference |= sp->argtypes[found]->kind == TY_REF;
-        RecordVal(argnodes[found], byreference ? argvals[found] : DecayRef(argvals[found]));
-    }, entryreach);
     // Like an ordinary call's, the cases' rebinds follow the argument checks.
     for (auto spec : c->dispatch) CheckCalleeRelative(c, spec, argvals);
     CalleesReturn(c->dispatch, argsreach);
@@ -3933,17 +4006,19 @@ inline Val TypeCheck::CheckFunValCall(Call *c, const FnValBind &fb, TypeExpr *ex
     if (fb.named) {
         vector<SFunction *> cands = fb.set ? *fb.set : vector<SFunction *> { fb.named };
         Node *nopre = nullptr;
-        return ResolveCall(c, cands, fb.env, fb.named->name, nullptr, nopre, reachable,
+        return ResolveCall(c, cands, fb.env, fb.named->name, nullptr, nopre, MarkFlow(),
                            nullptr, expected);
     }
     auto fv = fb.fv;
-    auto entryreach = reachable;
     // The body runs in this body's state, as part of the calling statement:
     // kills hold neither into it nor out of it (Kill), as across any call.
     cur.kills.clear();
     if (!c->tyargs.empty()) Error(c, "a block takes no type arguments");
     vector<Val> argvals;
     argvals.reserve(c->args.size());
+    // Checked again against the parameters below, from here, as a call's
+    // are (ResolveCall).
+    auto entry = MarkFlow();
     for (auto a : c->args) {
         PathScope ps(*this, a);
         auto v = CheckV(a, nullptr);
@@ -3985,8 +4060,7 @@ inline Val TypeCheck::CheckFunValCall(Call *c, const FnValBind &fb, TypeExpr *ex
         if (!params[i].type || params[i].type->kind != TY_SLICE) NoArrayJoin(argvals[i]);
     }
     RefSliceArgs(argvals, ptypes, c->line);
-    auto argsreach = reachable;
-    reachable = entryreach;
+    RewindFlow(entry);
     {
         DestScope ds(*this, Dest {});
         for (size_t i = 0; i < ptypes.size(); i++) {
@@ -4003,7 +4077,6 @@ inline Val TypeCheck::CheckFunValCall(Call *c, const FnValBind &fb, TypeExpr *ex
     // Check the body inline, with lookups chaining to the definer. The body
     // checked here is an environment of its own (FnSpec::isfunval), so what
     // it declares and specializes captures this clone's variables.
-    reachable = reachable && argsreach;
     auto named = NamedSpec(fb.env);
     auto env = ast.NewFunValEnv();
     env->sf = named ? named->sf : nullptr;
@@ -4150,6 +4223,24 @@ inline bool TypeCheck::RelativeDestination(const Roots &source, Dest dest, Node 
 
 inline void TypeCheck::CheckCalleeRelative(Call *call, FnSpec *spec, vector<Val> &args) {
     if (!reachable) return;
+    // A named variable array is built in place with its length prefix in
+    // front of it (§7.3). A receiver of another representation takes its
+    // elements without that prefix, moved together, which keeps their links
+    // to one another, but not one to the array as a whole (§3.9).
+    auto rt = spec->rets.empty() ? nullptr : spec->rets[0];
+    if (rt && rt->kind == TY_ARRAY && rt->arr->akind == A_VAR &&
+        !ResultLayoutFits(rt, callresulttype) && NamedResultOf(spec)) {
+        vector<TypeExpr *> pointees;
+        SelfRelPointees(rt->arr->sub, pointees);
+        for (auto p : pointees)
+            if (TypeEq(p, rt) || CanContain(p, rt))
+                Error(call, cat("the result of ", spec->sf->name, ", a named ", TypeStr(rt),
+                                ", is received as ", TypeStr(callresulttype), ", which keeps "
+                                "its elements without the ", TypeStr(rt), " around them; a "
+                                "self-relative reference in them may point at that ",
+                                TypeStr(rt), " as a whole (§3.9): receive it as ",
+                                TypeStr(rt), ", or return the receiver's type"));
+    }
     auto rec = RecordOf(spec);
     if (!rec) return;
     // A recursive call may append to this very record through its caller.

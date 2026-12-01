@@ -397,12 +397,12 @@ inline Val TypeCheck::CheckBuiltin(Call *c, const BuiltinDef &d, vector<Node *> 
         auto rt = rv.type;
         if (IsPlainRef(rt)) rt = rt->ref->sub;
         if (d.args[0] == 'e') {
-            auto av = DecayRef(CheckV(args[1], nullptr));
+            auto av = DecayRef(Probe(args[1]));
             // The element's own type is what completes the array (JudgeCastAt).
             JudgeCastAt(args[1], nullptr, av);
             CompletePending(rt, PendingElemFrom(av, args[1]), c->line);
         } else if (d.args[0] == 'a') {
-            auto av = DecayRef(CheckV(args[1], nullptr));
+            auto av = DecayRef(Probe(args[1]));
             CompletePending(rt, PendingElemFromSeq(av, c), c->line);
         } else if (d.kind == B_FORMAT) {
             CompletePending(rt, ast.inttypes[IS_U8], c->line);
@@ -569,7 +569,11 @@ inline Val TypeCheck::CheckBuiltin(Call *c, const BuiltinDef &d, vector<Node *> 
                              "and ", TypeStr(elem), " has none: ", why, " (§5.4)"));
             if (!c->defaultinit) c->defaultinit = DefaultCall(elem, c->line);
             auto logbase = cur.growlog.size();
+            // The default runs once for each element added, which may be
+            // none: one that does not return leaves the call returning still.
+            auto entryreach = reachable;
             ElemArg(c->defaultinit, elem, rv);
+            reachable = entryreach;
             CheckGrowsSince(logbase, rv, "the default elements allocated in a slice pool",
                             recvarr);
         }
@@ -1554,6 +1558,22 @@ inline void TypeCheck::GrowOnlyShrinkAt(Node *c, const string &op, VarDef *vd,
                          ": an index type names ", ia->name, ", so its length never goes "
                          "down (§3.11)"));
     }
+    // A sequential array's elements vary in size, so after a clear or a
+    // whole assignment others overlay the removed ones at other offsets: a
+    // self-relative link to a removed one from the root's storage beside the
+    // array would name the middle of another (§5.1). Which elements a link
+    // names is not tracked, so that storage may hold no link into them. A
+    // parameter class's storage is its call sites' to judge, where a
+    // callee's shrink names the value holding the array; a whole assignment
+    // of that value replaces what it holds beside the array too.
+    auto tail = !arr ? nullptr
+                : arr->kind == TY_ARRAY ? arr
+                : rebuilding ? nullptr : ResizableArrayIn(arr);
+    if (tail && !bound && vd->type && ClassOf(tail->arr->sub) != SC_FIXED &&
+        LinksInto(LoadType(vd->type), tail->arr->sub, tail))
+        Error(c, cat("cannot ", op, " ", what, ": ", vd->name, " may hold a self-relative link "
+                     "beside the array to a removed element of ", TypeStr(tail), ", whose "
+                     "elements vary in size, so another would overlay it (§5.1)"));
     // The elements freed: of the array itself, or for a bound, of an array
     // of its type. A parameter class's storage is not known here.
     auto arrtype = ShrunkType(vd, bound);
@@ -2424,6 +2444,67 @@ inline void TypeCheck::CheckGlobalShrinks() {
             }
         }
     });
+}
+
+// A slot a shrink removes stays readable through a self-relative or `in`
+// pool link that still names it, which reads a value of the element type
+// until the array grows over the slot again (§5.1). Two things break that,
+// judged once every type is known. A pool of variable-size elements lays
+// new ones at other offsets, so a removed one's bytes may lie in the middle
+// of another: its clear or whole assignment is an error where an `in` pool
+// link names it (the root's own links GrowOnlyShrinkAt judged). And
+// trim_memory hands back the pages past the stacks' tops zeroed (§1.2):
+// a call of it is an error where zero bytes are no value of what some link
+// points at.
+inline void TypeCheck::CheckLinkReuse() {
+    vector<TypeExpr *> pointees;
+    set<VarDef *> pools;
+    for (auto t : ast.alltypes) {
+        if (!IsRelRef(t) || HasGenerics(t->ref->sub)) continue;
+        pointees.push_back(t->ref->sub);
+        if (t->ref->pool) pools.insert(t->ref->pool);
+    }
+    for (auto &gs : globalshrinks) CheckItem([&] {
+        if (gs.bound || !pools.count(gs.arr) || !gs.arr->type) return;
+        auto arr = ResizableArrayIn(LoadType(gs.arr->type));
+        if (arr && ClassOf(arr->arr->sub) != SC_FIXED)
+            ErrorIn(LocOf(gs.at), cat(gs.prefix, ": an `in ", gs.arr->name, "` link may name a "
+                                      "removed element of ", TypeStr(arr), ", whose elements "
+                                      "vary in size, so another would overlay it (§5.1)"),
+                    gs.chain);
+    });
+    TypeExpr *invalid = nullptr;
+    for (auto p : pointees)
+        if (!ZeroIsValue(p)) {
+            invalid = p;
+            break;
+        }
+    if (!invalid) return;
+    function<void(Node *)> walk = [&](Node *n) {
+        if (!n) return;
+        if (auto c = Is<Call>(n); c && c->spec && c->spec->sf->readsalltops)
+            CheckItem([&] {
+                Error(c, cat(c->spec->sf->qname, " hands back the pages past every stack's top "
+                             "zeroed, where a link may still name a slot a shrink removed "
+                             "(§§1.2, 5.1), and zero bytes are no value of type ",
+                             TypeStr(invalid), ", which a link points at"));
+            });
+        RunChildren(n, walk);
+    };
+    for (auto sp : ast.fnspecs)
+        if (sp->body && !sp->failed) walk(sp->body);
+}
+
+// Whether bytes all zero are a value of type t: no part of it is a
+// non-optional reference, or an index (§3.11), which zero may not be.
+inline bool TypeCheck::ZeroIsValue(TypeExpr *t) {
+    switch (t->kind) {
+        case TY_REF: return t->ref->optional;
+        case TY_INT: return !IsIndexT(t);
+        case TY_FLT: case TY_BOOL: case TY_SLICE: return true;
+        case TY_ARRAY: return t->arr->akind != A_FIXED || ZeroIsValue(t->arr->sub);
+        default: return !AnyField(t, [&](TypeExpr *ft) { return !ZeroIsValue(ft); });
+    }
 }
 
 // Whether a reference to a pointee of this type, or a byte view, can point

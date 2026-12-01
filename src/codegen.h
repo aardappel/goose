@@ -737,6 +737,11 @@ struct CodeGen {
     };
     vector<string> dsttop0;              // gs_dst<i>'s top on entry, once needed.
 
+    // A whole assignment of a resizable under way (§4.4): the array's stack,
+    // the top that empties it, and its count.
+    struct Abandon {
+        string stk, base, lenlv;
+    };
     enum { SC_PLAIN, SC_FN, SC_LOOP, SC_BLOCK, SC_IB, SC_STMT };
     struct CScope {
         int kind;
@@ -747,6 +752,10 @@ struct CodeGen {
         // latest first, each before the release of the storage declared
         // before it (EmitRestores).
         vector<pair<size_t, Defer *>> defers;
+        // The whole assignments whose right-hand sides are being emitted
+        // in this scope: an exit leaving it abandons their new contents and
+        // empties those arrays (EmitAbandons) before any defer runs.
+        vector<Abandon> abandons;
         SFunction *ibsf = nullptr;            // SC_IB: which returns exit here.
         string brklbl, cntlbl;
         bool usedbrk = false, usedcnt = false;
@@ -936,6 +945,23 @@ struct CodeGen {
     void EmitRestores(const CScope &s);
     void PopSc();
     void EmitExitRestores(int to);
+    void EmitAbandons(const CScope &s, int to, const string &valstk, bool prop);
+    // The stack the value of the exit being emitted was landed on, which
+    // GenExitValue sets and EmitExitRestores takes (EmitAbandons).
+    string exitvalstk;
+    // An exit passing on a long-distance return in flight (PropagateReturn).
+    bool propagating = false;
+    struct Abandoning {
+        CodeGen &cg;
+        size_t si;
+        Abandoning(CodeGen &cg, Abandon a) : cg(cg), si(cg.cscopes.size() - 1) {
+            cg.cscopes[si].abandons.push_back(std::move(a));
+        }
+        ~Abandoning() {
+            assert(si < cg.cscopes.size());
+            cg.cscopes[si].abandons.pop_back();
+        }
+    };
     void RegisterDefer(Defer *d);
     void EmitDeferBody(Defer *d);
     string AllocStk(bool forlocal);
@@ -1310,6 +1336,7 @@ struct CodeGen {
     void ConstructCall(Call *c, TypeExpr *et, const string &stk, TypeExpr *want,
                        const string &lenlv);
     TypeExpr *AdtFrom(Node *n);
+    bool NeverReturns(Call *c);
     void GenAdtAdapted(TypeExpr *from, TypeExpr *to, const Dst &d, Line ln,
                        const function<void(const Dst &)> &gen);
     Dst VariantBehindTag(TypeExpr *from, TypeExpr *to, const Dst &d);
@@ -1649,7 +1676,7 @@ struct CodeGen {
     // ------------------------------------------------------------------
     // Function bodies.
 
-    void DetectNrvo(FnSpec *sp);
+    void DetectNrvo(FnSpec *sp, bool er);
     // What a specialization's C declaration says besides its signature.
     static const char *FnAttrs(FnSpec *sp) {
         return sp->outofline ? "GS_NOINLINE " : sp->cinline ? "GS_INLINE " : "";

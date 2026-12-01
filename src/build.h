@@ -47,20 +47,24 @@ struct Builder {
     const BuildOptions &opts;
     FILE *msgs;
 
-    // The compile flags of both styles: optimization, or debug information
-    // and none of it. Defines go into the C itself (main.cpp), never here.
+    // Flags for the selected build mode, followed by the toolchain's own cflags.
+    // Defines go into the C itself (main.cpp), never here.
     vector<string> CFlags() const {
-        if (opts.sanitize)
-            return { "-O1", "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
-                     "-fno-omit-frame-pointer", "-g" };
-        if (tc.style == "msvc") {
-            vector<string> f = { "/nologo" };
+        vector<string> f;
+        if (opts.sanitize) {
+            f = { "-O1", "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
+                  "-fno-omit-frame-pointer", "-g" };
+        } else if (tc.style == "msvc") {
+            f = { "/nologo" };
             if (opts.debug) f.push_back("/Od"), f.push_back("/Zi");
             else f.push_back("/O2");
-            return f;
+        } else if (opts.debug) {
+            f = { "-O0", "-g" };
+        } else {
+            f = { "-O2" };
         }
-        if (opts.debug) return { "-O0", "-g" };
-        return { "-O2" };
+        for (auto &c : tc.cflags) f.push_back(c);
+        return f;
     }
 
     // The system libraries a program links beyond the C library, in the cc

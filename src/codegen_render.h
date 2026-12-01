@@ -595,7 +595,7 @@ inline const VarDef *CodeGen::NamedResult(Block *fnbody, SFunction *target,
 // nonfixed return position is allocated at that destination; a return of any
 // other value builds it behind the local and moves it down (BindLocal marks
 // the local open there).
-inline void CodeGen::DetectNrvo(FnSpec *sp) {
+inline void CodeGen::DetectNrvo(FnSpec *sp, bool er) {
     nrvo.clear();
     // A long-distance return into this function lands its value over the
     // named result at the catch (EmitRfCheck).
@@ -605,6 +605,24 @@ inline void CodeGen::DetectNrvo(FnSpec *sp) {
         auto cand = NamedResult(sp->body, sp->sf, sp->rets.size(), j);
         // One local can be built at one destination only.
         auto ok = cand != nullptr && !nrvo.count(cand);
+        if (er && j == 0) {
+            // The element-run twin hands back raw elements and their count.
+            // A resizable local's elements are such a run already, its
+            // header apart, so it lives at the destination. A variable array
+            // carries its length prefix in front of its elements, and is
+            // copied into the run on return (§7.3), unless it holds
+            // self-relative references, which only the value form, with the
+            // prefix slid out after, keeps in place (EnsureEr).
+            auto ct = ok ? cand->type : nullptr;
+            if (ct && IsResz(ct) && ct->kind == TY_ARRAY &&
+                TEq(ct->arr->sub, sp->rets[0]->arr->sub)) {
+                NrvoDest nd;
+                nd.stk = "gs_dst0";
+                nd.lenlv = "(*gs_rl0)";
+                nrvo[cand] = nd;
+            }
+            continue;
+        }
         // The local's layout must be the return type's, or a resizable
         // whose elements become the returned variable array's (that
         // array's prefix is reserved ahead of them); anything else is
