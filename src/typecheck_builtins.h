@@ -2442,6 +2442,67 @@ inline void TypeCheck::CheckGlobalShrinks() {
     });
 }
 
+// A slot a shrink removes stays readable through a self-relative or `in`
+// pool link that still names it, which reads a value of the element type
+// until the array grows over the slot again (§5.1). Two things break that,
+// judged once every type is known. A pool of variable-size elements lays
+// new ones at other offsets, so a removed one's bytes may lie in the middle
+// of another: its clear or whole assignment is an error where an `in` pool
+// link names it (the root's own links GrowOnlyShrinkAt judged). And
+// trim_memory hands back the pages past the stacks' tops zeroed (§1.2):
+// a call of it is an error where zero bytes are no value of what some link
+// points at.
+inline void TypeCheck::CheckLinkReuse() {
+    vector<TypeExpr *> pointees;
+    set<VarDef *> pools;
+    for (auto t : ast.alltypes) {
+        if (!IsRelRef(t) || HasGenerics(t->ref->sub)) continue;
+        pointees.push_back(t->ref->sub);
+        if (t->ref->pool) pools.insert(t->ref->pool);
+    }
+    for (auto &gs : globalshrinks) CheckItem([&] {
+        if (gs.bound || !pools.count(gs.arr) || !gs.arr->type) return;
+        auto arr = ResizableArrayIn(LoadType(gs.arr->type));
+        if (arr && ClassOf(arr->arr->sub) != SC_FIXED)
+            ErrorIn(LocOf(gs.at), cat(gs.prefix, ": an `in ", gs.arr->name, "` link may name a "
+                                      "removed element of ", TypeStr(arr), ", whose elements "
+                                      "vary in size, so another would overlay it (§5.1)"),
+                    gs.chain);
+    });
+    TypeExpr *invalid = nullptr;
+    for (auto p : pointees)
+        if (!ZeroIsValue(p)) {
+            invalid = p;
+            break;
+        }
+    if (!invalid) return;
+    function<void(Node *)> walk = [&](Node *n) {
+        if (!n) return;
+        if (auto c = Is<Call>(n); c && c->spec && c->spec->sf->readsalltops)
+            CheckItem([&] {
+                Error(c, cat(c->spec->sf->qname, " hands back the pages past every stack's top "
+                             "zeroed, where a link may still name a slot a shrink removed "
+                             "(§§1.2, 5.1), and zero bytes are no value of type ",
+                             TypeStr(invalid), ", which a link points at"));
+            });
+        RunChildren(n, walk);
+    };
+    for (auto sp : ast.fnspecs)
+        if (sp->body && !sp->failed) walk(sp->body);
+}
+
+// Whether bytes all zero are a value of type t: no part of it is a
+// non-optional reference, or an index (§3.11), which zero may not be.
+inline bool TypeCheck::ZeroIsValue(TypeExpr *t) {
+    switch (t->kind) {
+        case TY_REF: return t->ref->optional;
+        case TY_INT: return !IsIndexT(t);
+        case TY_FLT: case TY_BOOL: case TY_SLICE: return true;
+        case TY_ARRAY: return t->arr->akind != A_FIXED || ZeroIsValue(t->arr->sub);
+        default: return !AnyField(t, [&](TypeExpr *ft) { return !ZeroIsValue(ft); });
+    }
+}
+
 // Whether a reference to a pointee of this type, or a byte view, can point
 // into the array.
 inline bool TypeCheck::GlobalReach::Fits(TypeExpr *pointee, bool byteview) {

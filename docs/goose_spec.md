@@ -1588,7 +1588,7 @@ A value is never a holder if its type cannot hold a reference to anything
 the array's elements contain by value, through any number of references. Nor
 is a value linked by relative references alone (a node pool) a holder of
 references into another array, since relative references point within their
-own root. Links within the array's own root are checked separately, below. A
+own root. Links within the array's own root are covered below. A
 reference to a whole array or table is not a reference into its elements,
 and a shrink leaves it pointing at the array or table:
 `struct Walk { start: Cell&, text: u8[>..]&, path: Pos[>..] }` holds nothing
@@ -1644,12 +1644,24 @@ at all, in `refs`.
 **Self-relative links into the array.** A self-relative link may point into
 the array from storage of the same root: another of its elements, a field of
 the value whose tail it is, or a fixed or limited array in that value. A
-shrink must not leave such a link naming an element it removes. Links stored
-in the removed elements go with them. A limited array's slots past its length
-(§5.3) keep what they hold, so links in them count while a reference or slice
-into those slots may be live. A shrink is an error where storage that
-survives it may hold a link that the compiler cannot show names an element
-the shrink keeps.
+shrink may leave such a link naming an element it removes, and so may one of
+a pool that an `in` pool link (§3.9) names. As in a limited array (§5.3), the
+removed slot keeps a value of the element type until the array grows over it
+and puts another there, which the link then reads: type-safe reuse (§9.4).
+The array stays topmost on its stack while it lives (§1.3), so nothing else
+is put there. This needs fixed-size elements. A sequential array's elements
+(§3.3) lie at offsets their sizes decide, so a removed one's bytes may come
+to lie in the middle of another: a clear or whole assignment of such an
+array is an error where storage of its root beside it may hold a link into
+it, or where it is a pool an `in` pool link names. Which elements a link
+names is not tracked. A whole assignment of the value the array is the tail
+of rebuilds that storage too, and passes.
+
+`trim_memory` (§1.2) hands back the pages past the stacks' tops zeroed, so a
+removed slot a link still names may read as zeros. A call of it is an error
+where some self-relative or `in` pool link points at a type that zero bytes
+are no value of: one holding a non-optional reference or an index type
+(§3.11) by value.
 
 A shrink must also preserve the storage that an enclosing `for` loop walks
 (§6.5). This includes every reference or slice on the path to the sequence,
@@ -4094,8 +4106,9 @@ gives no value (§6.4).
 
 ### 9.4 Type-safe reuse and stale references
 
-With `reusable` arrays and limited arrays, a stale reference can read a
-*different value of the correct type* (type-safe reuse). This can cause a logic
+With `reusable` arrays and limited arrays, and through a link to a removed
+element of a grow-only array of fixed-size elements (§5.1), a stale reference
+can read a *different value of the correct type* (type-safe reuse). This can cause a logic
 error, but not memory corruption, type confusion, or out-of-bounds access. Slot
 reuse allows these errors while avoiding a general-purpose allocator.
 
@@ -5214,7 +5227,9 @@ not take back its neighbors. macOS and Linux map the usable region read/write an
 kernel supply physical pages on touch. Fresh pages, including pages
 discarded by `trim_memory`, arrive zeroed from the OS. Reused stack memory
 is not zeroed. This is harmless, since uninitialized slots are unreachable
-(§5.3). A final gap after each region, never committed, turns runaway
+(§5.3). A removed slot a link may still name (§5.1) reads as zeros once its
+page is discarded, which the checker allows only where zeros are a value of
+what the link points at. A final gap after each region, never committed, turns runaway
 growth into a safe abort.
 
 ---

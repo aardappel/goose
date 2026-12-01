@@ -2732,6 +2732,8 @@ struct TypeCheck {
     void NoteGlobalShrink(Node *at, const string &prefix, VarDef *vd, TypeExpr *bound);
     [[noreturn]] void ThreadIndexError(Node *at, TypeExpr *t);
     void CheckGlobalShrinks();
+    void CheckLinkReuse();
+    bool ZeroIsValue(TypeExpr *t);
     // Whether what a store record leads to may point into the array `arr`
     // of type `arrtype`: its stores followed through the containers they
     // copied and the calls that passed the parameter classes they name.
@@ -3249,6 +3251,7 @@ struct TypeCheck {
         if (library && !exportcount)
             throw CompileError { "--header and --shared require at least one export fn" };
         CheckRoot([&] { CheckGlobalShrinks(); });
+        CheckRoot([&] { CheckLinkReuse(); });
         CheckRoot([&] { SettleParamRootExactness(); });
         CheckRoot([&] { ResolveGrowConflicts(); });
         CheckRoot([&] { VerifyLiterals(); });
