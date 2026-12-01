@@ -1766,7 +1766,10 @@ enum SizeClass { SC_FIXED, SC_VARIABLE, SC_RESIZABLE, SC_ROOT };
 // (docs/design/ownership.md): flow state, saved and joined with definite
 // assignment (TypeCheck::FlowState). It holds its value, a `defer` written
 // before here releases it at the exits of the scope `claim` (a
-// Scope::serial), it was consumed, or the paths here disagree; or it is an
+// Scope::serial; `claimblock` is the block whose statements hold that
+// `defer`, captured when it claimed, since the function body a claim's own
+// scope pairs with is off blockpos by the time the claim discharges), it was
+// consumed, or the paths here disagree; or it is an
 // optional reference or a slice known to be null or empty, which reads as
 // that and owes nothing. `empty` has a bit per own field of a struct it is
 // or points at (TypeCheck::OwnLeaves) that is known to hold nothing; `at`
@@ -1777,6 +1780,7 @@ struct OwnFlow {
     uint32_t empty = 0;
     int claim = 0;
     const Node *at = nullptr;
+    struct Block *claimblock = nullptr;
     bool operator==(const OwnFlow &o) const {
         return state == o.state && empty == o.empty && claim == o.claim;
     }

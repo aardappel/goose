@@ -2441,6 +2441,10 @@ inline void TypeCheck::CheckDefer(Defer *d) {
     // An own variable the body consumes it claims (docs/design/ownership.md
     // 4.3): every exit of the block the defer is written in then releases
     // it, and until one does the code after the defer may still use it.
+    // The claim keeps the block the defer is written in, which the
+    // function-body scope a claim lands on discharges after that block's
+    // blockpos entry is gone.
+    auto claimblock = blockpos.empty() ? nullptr : blockpos.back().block;
     vector<VarDef *> claimed;
     for (auto &[v, before] : ownbefore.vars)
         if (v->own.state == OS_CONSUMED && before.state == OS_HELD) claimed.push_back(v);
@@ -2449,6 +2453,7 @@ inline void TypeCheck::CheckDefer(Defer *d) {
     for (auto v : claimed) {
         v->own.state = OS_CLAIMED;
         v->own.claim = scopes.back().serial;
+        v->own.claimblock = claimblock;
         v->own.at = d;
         scopes.back().ownclaims = true;
     }

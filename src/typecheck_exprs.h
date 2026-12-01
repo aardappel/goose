@@ -36,6 +36,7 @@ inline TypeCheck::LVal TypeCheck::CheckLValue(Node *n) {
         if (vd->isglobal) RequireAssigned(vd, n);
         id->vdef = vd;
         id->ownmove = false;
+        if (deferbodies) NoteDeferMention(vd);
         if (vd->owned && vd->assigned && ownassigning != n) UseOwn(vd, n);
         LVal lv;
         lv.type = vd->narrowed ? vd->narrowed : vd->type;

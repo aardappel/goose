@@ -2602,7 +2602,15 @@ struct TypeCheck {
     string_view VerbOf(Call *c);
     // The release of a handle is a shrink (docs/design/ownership.md §4.8):
     // every plain view rooted at it that is still used dies with it.
-    void OwnShrunkAt(const Node *at, VarDef *vd, string_view op);
+    // `claimidx >= 0` is the scope whose end or jump discharges a claim, the
+    // release a defer body wrote, with the block it is written in; -1 is a
+    // consume the code performs itself.
+    void OwnShrunkAt(const Node *at, VarDef *vd, string_view op, int claimidx = -1,
+                     Block *claimblock = nullptr);
+    // The first defer whose body runs after the consume and names the view
+    // `view`, or the handle itself where `view` is null.
+    Defer *OwnLaterBodyUses(VarDef *vd, VarDef *view, const Node *at, int claimidx,
+                            Block *claimblock);
     VarDef *OwnVarNamed(Node *n);
     bool OwnPlace(Node *n);
     Val BorrowOwn(Node *n, Val v);
