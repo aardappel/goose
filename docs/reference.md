@@ -2637,13 +2637,6 @@ fn main() {
 }
 ```
 
-A slice or reference a plain field or element holds points where it was
-bound, which the consume of the handle does not free, so a read of it
-answers to no handle; a field an own value holds is the exception, since the
-consume takes its run. Such a view lives in a variable, is passed down or
-returned, and is never stored into a field, an element, a global, or any
-other storage.
-
 Owning a run is owning each element of it, and is also owning every subslice.
 `s.release(r)` gives every element back at once, and `s.resize(r, n)` gives
 back the tail which is freed by a shrink and returns the front. An empty run

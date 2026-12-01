@@ -274,13 +274,10 @@ The important sentence: **what is owned is a claim, not memory.** An
 `own Node&` into a `slot_pool<Node>` is eight bytes (four as a relative
 link) pointing at a slot whose bytes are as plain as any other slot's. The
 pool owns the memory and frees it at its own scope exit as today; `release`
-pushes an index onto a freelist as today; a plain `Node&` to the same slot
-names the same, now free, slot after the release as it names it before it,
-which type-safe staleness (§9.4) never stops being. 4.8's
-release-as-a-shrink is a checker rule on top of that, not a stronger rule
-the program opts into: as built (§10) every `own` value's consume asks it,
-refusing the consume where such a reference is still used, and it adds no
-codegen either. The handle carries
+pushes an index onto a freelist as today. A plain `Node&` to a slot cannot
+outlive release (§4.8). As built (§10) every `own` value's consume is
+checked and refused where such a reference is still used, and the check
+adds no codegen. The handle carries
 an obligation the checker discharges; the slot carries nothing. This is
 the answer to the alarm bells: no byte of memory becomes special, and no
 operation on memory changes. Like `const`, `own` is checked per
