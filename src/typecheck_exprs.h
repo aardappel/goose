@@ -1234,9 +1234,25 @@ inline bool TypeCheck::FitsPlain(Val &v, TypeExpr *dt) {
         // Rebinding one of this activation's own variables is not a store
         // that could outlive it: what the variable is bound to came from
         // an activation that outlives this one, as the first binding did.
+        // The same holds for a local of an outer frame a body's check runs
+        // inside of -- a function value's or a nested function's binding of
+        // a local of the function it is written in: the store is the
+        // binding the body binds with, and the variable is storage whose
+        // activation owns the handle, so the consume scan there is what
+        // every later use of the view is judged by (§5.5). A global stays
+        // refused, as does any store into a field or element: storage of
+        // its own that the variable's consume scan does not walk.
         auto spec = CurRealFrame().spec;
-        auto ownvar = curdst.varbind && curdst.roots.Exact() &&
-                      curdst.roots.Root()->ownerspec == spec;
+        auto root = curdst.varbind && curdst.roots.Exact() &&
+                            !curdst.roots.Root()->isglobal
+                        ? curdst.roots.Root()
+                        : nullptr;
+        auto ownvar = root && root->ownerspec == spec;
+        auto captured = !ownvar && root && spec;
+        if (captured)
+            EachNamedVar((int)frames.size() - 1, spec, [&](int i) {
+                if (vars[i] == root) captured = true;
+            });
         // A view read out of an own handle (§5.5, §4.8 of the design note)
         // is never stored, as its handle's consume frees or hands on what it
         // names: it lives in a variable of this activation (ownvar), is
@@ -1244,7 +1260,7 @@ inline bool TypeCheck::FitsPlain(Val &v, TypeExpr *dt) {
         // consume and read what the slot next holds. An own destination
         // cleared the mark at FitsAt: the whole handle moving in is the
         // consume, and the views it spawned were its to judge.
-        if (v.ownviews.any() && !v.pointee && !ownvar) {
+        if (v.ownviews.any() && !v.pointee && !ownvar && !captured) {
             fitfail = OwnViewStoredError(v);
             return false;
         }
