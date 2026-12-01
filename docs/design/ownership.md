@@ -942,8 +942,29 @@ The order below is for the first case.
    and the rule changes of 5.4, on top of direction 1 and the coroutine v1,
    never instead of either. The server benchmark of coroutines.md §8 step 2
    is where that want would first show.
-5. **Affine release (direction 3) and release-is-a-shrink (4.8)**: wait for
-   demand, as `errdefer` waits; for handles the two demands are one (4.9).
+5. **Affine release (direction 3)**: wait for demand, as `errdefer` waits,
+   the demand it and the release-as-a-shrink meet on one shared point (4.9).
+   **Release-as-a-shrink (4.8)** waits for nothing, for its demand is
+   immediate, and it is not only the double-frees of pools: the immediate
+   applications are the consumes of a slice of bytes, each unsafe unless
+   the bytes are uniquely owned at the consume. Transmuting a slice of
+   bytes into a slice of `i32` — a `transmute` or `reinterpret_cast`, one
+   day a builtin, meanwhile a trusted fn over a pool — is perfectly safe
+   so long as the bytes are inaccessible after the transmute: one view of
+   them must remain, the transmuted one, or a lingering view reads, and
+   worse writes, the reinterpreted elements as bytes again. Owning the
+   bytes and consuming them is the claim that says so — the consume
+   presupposes a uniquely owned run with no view left over, and the shrink
+   check at the consume is what refuses the dangling reader. Surrendering
+   a slice to another process (interprocess communication) consumes it for
+   the same reason: past the surrender, every reference that still names
+   the bytes views undefined ones, so the consume must run first and
+   nothing may name them after. The library code of today asks for the
+   rule too: a view of a slice_pool run kept past its release — stored as
+   well as held in a variable — reads, and worse writes, bytes the
+   freelist has since handed to another run, which nothing but the
+   stale-view rule refuses. The rule is an item of this order and a built
+   one (§10) — affine is what remains to wait.
 
 ## 9. Open questions
 
