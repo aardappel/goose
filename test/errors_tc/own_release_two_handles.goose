@@ -1,4 +1,4 @@
-// error: cannot consume b while pb is still used
+// error: cannot release b while pb is still used
 // The consume of one handle frees the views read from it, and leaves the
 // other handle's views alone.
 import slot_pool;

@@ -1,4 +1,4 @@
-// error: cannot consume h while e is still used
+// error: cannot release h while e is still used
 // A reference to an element of the field's run is one of its views too.
 import slice_pool;
 import slot_pool;

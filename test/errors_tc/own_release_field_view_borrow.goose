@@ -1,4 +1,4 @@
-// error: cannot consume h while r is still used
+// error: cannot release h while r is still used
 // The same view derived through a borrow bound from the handle; the
 // consume of the handle finds it as well.
 import slice_pool;

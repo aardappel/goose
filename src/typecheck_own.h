@@ -188,7 +188,7 @@ inline void TypeCheck::UseOwn(VarDef *vd, const Node *at) {
 }
 
 // vd's value passes to what `at` hands it to.
-inline void TypeCheck::ConsumeVar(VarDef *vd, Node *at) {
+inline void TypeCheck::ConsumeVar(VarDef *vd, Node *at, string_view op) {
     if (!reachable) return;
     // A struct's own fields lie in storage a reference may still name: the
     // move leaves them empty, so that nothing reads its claims out of them
@@ -215,7 +215,15 @@ inline void TypeCheck::ConsumeVar(VarDef *vd, Node *at) {
     o.claim = 0;
     o.at = at;
     moved();
-    OwnShrunkAt(at, vd, "consume");
+    OwnShrunkAt(at, vd, op);
+}
+
+// The verb the consume message names for an argument's consume: what this
+// node was recorded as when its consuming call was resolved, or the spec's
+// umbrella consume (§5.5) where nothing was.
+inline string_view TypeCheck::VerbFor(Node *n) {
+    auto it = consumeverbs.find(n);
+    return it == consumeverbs.end() ? string_view("consume") : it->second;
 }
 
 // Whether n names storage that is no tracked variable of its own: a field,
@@ -255,7 +263,7 @@ inline void TypeCheck::ConsumeOwn(Node *n, bool pointee) {
         inner = u->child;
     }
     if (auto id = Is<Ident>(inner); id && id->vdef && id->vdef->owned && !pointee) {
-        ConsumeVar(id->vdef, inner);
+        ConsumeVar(id->vdef, inner, VerbFor(inner));
         return;
     }
     if (pointee) {

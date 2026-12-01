@@ -2632,7 +2632,7 @@ var bytes = slice_pool<u8> {};
 fn main() {
     let s: own u8[:] = bytes.take_copy("hello");
     let r: u8[:] = s;
-    bytes.release(s);    // error: cannot consume s while r is still used
+    bytes.release(s);    // error: cannot release s while r is still used
     print(r[..]);
 }
 ```

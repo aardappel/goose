@@ -2399,6 +2399,10 @@ struct TypeCheck {
     // checks per level. `phase2waits` holds the calls whose last check
     // waited, `nowait` the one CheckWaitingArg checks again in full.
     unordered_set<Node *> phase2waits;
+    // The verb the own-consume messages name per argument (§5.5): what the
+    // call is called -- `bytes.release(s)` asks to release -- so the message
+    // names the source's operation; anything else consumes.
+    unordered_map<Node *, string_view> consumeverbs;
     Node *nowait = nullptr;
     bool Phase2Waits(Call *c) {
         auto &p = cur.nodepath;
@@ -2592,8 +2596,10 @@ struct TypeCheck {
     string OwnWhere(const Node *at);
     static OwnFlow JoinOwn(const OwnFlow &a, const OwnFlow &b);
     void UseOwn(VarDef *vd, const Node *at);
-    void ConsumeVar(VarDef *vd, Node *at);
+    void ConsumeVar(VarDef *vd, Node *at, string_view op = "consume");
     void ConsumeOwn(Node *n, bool pointee = false);
+    string_view VerbFor(Node *n);
+    string_view VerbOf(Call *c);
     // The release of a handle is a shrink (docs/design/ownership.md §4.8):
     // every plain view rooted at it that is still used dies with it.
     void OwnShrunkAt(const Node *at, VarDef *vd, string_view op);

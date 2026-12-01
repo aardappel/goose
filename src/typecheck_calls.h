@@ -475,6 +475,20 @@ inline Val TypeCheck::ResolveCall(Call *c, vector<SFunction *> &cands, FnSpec *e
         BindBranchesByRef(argnodes, argvals, best.paramtypes, best.sf, premarks, -1,
                           best.nwritten);
     }
+    // The verb the consume of each own-taking argument names (§5.5): what
+    // the call is called. A member's own name is its operation (
+    // `bytes.release(s)` asks to release), a bare call's name the function
+    // it names; the map outlives phase 2's checks of the same node.
+    auto verb = VerbOf(c);
+    for (size_t i = 0; i < best.nwritten && i < argnodes.size(); i++) {
+        if (!HoldsOwn(best.paramtypes[i])) continue;
+        auto an = argnodes[i];
+        while (auto u = Is<Unary>(an)) {
+            if (!u->synth) break;
+            an = u->child;
+        }
+        if (Is<Ident>(an)) consumeverbs.insert_or_assign(an, verb);
+    }
     RecheckArgs(c, cands, best, denv, argnodes, -1, {}, entry);
     // Where phase 2 waits, no argument has met its parameter: an own
     // variable passed to one that takes it over is the callee's all the
@@ -491,7 +505,7 @@ inline Val TypeCheck::ResolveCall(Call *c, vector<SFunction *> &cands, FnSpec *e
                 an = u->child;
             }
             if (auto id = Is<Ident>(an); id && id->vdef && id->vdef->owned)
-                ConsumeVar(id->vdef, an);
+                ConsumeVar(id->vdef, an, VerbFor(an));
         }
     }
     auto argsreach = reachable;
@@ -601,6 +615,14 @@ inline void TypeCheck::TakeArgsAsChecked(Call *c, vector<Node *> &argnodes,
         return;
     RewindFlow(entry);
     for (auto a : argnodes) CheckWaitingArg(c, a, nullptr, true);
+}
+
+// The word the call's consume is asked in (§5.5): what is written, the
+// member of a member call or a bare call's function name.
+inline string_view TypeCheck::VerbOf(Call *c) {
+    if (auto d = Is<Dot>(c->callee)) return d->name;
+    if (auto i = Is<Ident>(c->callee)) return i->name;
+    return string_view();
 }
 
 // What a call's callees do once its arguments are checked again: one, or a

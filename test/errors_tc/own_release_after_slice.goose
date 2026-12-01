@@ -1,4 +1,4 @@
-// error: cannot consume h while part is still used
+// error: cannot release h while part is still used
 // A slice of a slice: the view read through the first one answers to the
 // same handle, so the consume finds it as well (§5.5).
 import slice_pool;

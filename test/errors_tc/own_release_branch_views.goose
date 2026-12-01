@@ -1,4 +1,4 @@
-// error: cannot consume s1 while r is still used
+// error: cannot release s1 while r is still used
 // Views bound in both branches: whichever ran, r may name the released
 // handle's run, and the consume of either handle is refused while the view
 // is used (§5.5).

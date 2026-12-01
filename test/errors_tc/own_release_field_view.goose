@@ -1,4 +1,4 @@
-// error: cannot consume h while r is still used
+// error: cannot release h while r is still used
 // A slice read out of a field of a held handle answers to the handle: the
 // release frees the run for its reuse, so the view dies with the release
 // (§4.8 of docs/design/ownership.md).

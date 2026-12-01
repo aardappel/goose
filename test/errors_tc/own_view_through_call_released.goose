@@ -1,4 +1,4 @@
-// error: cannot consume s while t is still used
+// error: cannot release s while t is still used
 // The view of a handle's run returns through a borrowing call: whatever
 // reads it in tail's body does not end the track, and the release while t
 // is used is a consume of a view still read (§5.5).

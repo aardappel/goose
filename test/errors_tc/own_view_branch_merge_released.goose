@@ -1,4 +1,4 @@
-// error: cannot consume s1 while r is still used
+// error: cannot release s1 while r is still used
 // Views bound from branches as one value: the join's value may be either's
 // view, so the release judges r as it judges a view bound in one branch
 // (§5.5).

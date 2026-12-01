@@ -1,4 +1,4 @@
-// error: cannot consume s while r is still used
+// error: cannot release s while r is still used
 // The release in one branch; the view outlives the join.
 import slice_pool;
 var bytes = slice_pool<u8> {};
