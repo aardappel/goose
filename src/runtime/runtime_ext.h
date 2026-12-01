@@ -348,6 +348,7 @@ GS_API uint8_t gs_os_read_stdin_max(gs_rref out, int64_t max);
 GS_API int64_t gs_os_arg_count(void);
 GS_API void gs_os_arg(int64_t i, gs_rref out);
 GS_API uint8_t gs_os_getenv(sl_u8 name, gs_rref out);
+GS_API void gs_test_outcome(int32_t status, sl_u8 reason, sl_u8 teardown, sl_u8 diagnostics);
 GS_API uint8_t gs_os_resource_dir(gs_rref out);
 GS_API int64_t gs_os_time_ns(void);
 GS_API int64_t gs_os_clock_ns(void);

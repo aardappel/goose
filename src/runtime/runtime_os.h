@@ -59,6 +59,40 @@ static int gs_os_native(sl_u8 s, gs_os_char *buf) {
     return n;
 }
 
+#if defined(_WIN32) && defined(GS_NATIVE_TEST_WORKER)
+#include <shellapi.h>
+
+/* Keep the native test protocol's arguments UTF-8 regardless of the CRT's
+   process code page. Ordinary compiled programs keep their usual entry. */
+static int gs_test_windows_main(int (*entry)(int, char **)) {
+    int count;
+    wchar_t **wide = CommandLineToArgvW(GetCommandLineW(), &count);
+    if (!wide) return 2;
+    char **args = (char **)calloc((size_t)count + 1, sizeof *args);
+    int result = 2;
+    if (args) {
+        int i = 0;
+        for (; i < count; i++) {
+            int bytes = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide[i], -1, NULL, 0, NULL, NULL);
+            if (!bytes) break;
+            args[i] = (char *)malloc((size_t)bytes);
+            if (!args[i] || !WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide[i], -1, args[i], bytes, NULL, NULL))
+                break;
+        }
+        if (i == count) {
+            LocalFree(wide);
+            /* Match CRT argv's lifetime, including for threads left running
+               until process exit. */
+            return entry(count, args);
+        }
+        for (int j = 0; j < count; j++) free(args[j]);
+        free(args);
+    }
+    LocalFree(wide);
+    return result;
+}
+#endif
+
 #ifdef _WIN32
 /* Appends n UTF-16 units as UTF-8; where they are not valid UTF-16, appends
    nothing and returns 0. */
@@ -507,6 +541,11 @@ GS_API int64_t gs_os_arg_count(void) { return gs_argc; }
    characters): its length, or 0 where it is not known. JIT supplies its
    entry source directory; AOT discovers the running executable. */
 static int gs_os_resource_native(gs_os_char *buf) {
+    if (gs_test_resource) {
+        sl_u8 dir = { (uint8_t *)gs_test_resource, (int64_t)strlen(gs_test_resource) };
+        int n = gs_os_native(dir, buf);
+        return n < 0 ? 0 : n;
+    }
 #ifdef GS_JIT_RESOURCE_DIR
     sl_u8 dir = { (uint8_t *)GS_JIT_RESOURCE_DIR, (int64_t)strlen(GS_JIT_RESOURCE_DIR) };
     int n = gs_os_native(dir, buf);
@@ -566,6 +605,25 @@ GS_API uint8_t gs_os_resource_dir(gs_rref out) {
     gs_bld_append(out, path, (int64_t)n);
     return 1;
 #endif
+}
+
+GS_API void gs_test_outcome(int32_t status, sl_u8 reason, sl_u8 teardown, sl_u8 diagnostics) {
+    if (!gs_test_control) return;
+    gs_test_result = status;
+    sl_u8 parts[] = { reason, teardown, diagnostics };
+    for (int i = 0; i < 3; i++) {
+        if (!parts[i].len || gs_test_detail_len >= sizeof gs_test_detail - 16) continue;
+        if (gs_test_detail_len) gs_test_detail[gs_test_detail_len++] = '\n';
+        if (i == 1) {
+            memcpy(gs_test_detail + gs_test_detail_len, "teardown: ", 10);
+            gs_test_detail_len += 10;
+        }
+        size_t max = sizeof gs_test_detail - gs_test_detail_len;
+        if (i == 0) max = 2048;
+        size_t n = (uint64_t)parts[i].len < max ? (size_t)parts[i].len : max;
+        memcpy(gs_test_detail + gs_test_detail_len, parts[i].data, n);
+        gs_test_detail_len += n;
+    }
 }
 
 /* The shortest digits of a finite double (runtime_ext.h). */
@@ -696,10 +754,9 @@ GS_API void gs_dl_bind(const gs_dllib *libs, int64_t nlibs, const gs_dlbind *bin
 GS_API void gs_os_arg(int64_t i, gs_rref out) {
     if (i < 0 || i >= gs_argc) return;
     const char *a = gs_argv[i];
-#ifdef _WIN32
-    /* main's argv is in the ANSI code page. The program gets it in UTF-8,
-       the encoding of its paths, by way of UTF-16, which holds every
-       character of the code page. */
+#if defined(_WIN32) && !defined(GS_NATIVE_TEST_WORKER)
+    /* gs_test_windows_main supplies UTF-8. Ordinary main's argv is in the
+       ANSI code page and reaches the program in UTF-8 by way of UTF-16. */
     int n = MultiByteToWideChar(CP_ACP, 0, a, -1, NULL, 0);
     wchar_t *w = n > 0 ? (wchar_t *)malloc((size_t)n * sizeof *w) : NULL;
     int ok = w && MultiByteToWideChar(CP_ACP, 0, a, -1, w, n) == n &&

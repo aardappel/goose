@@ -36,7 +36,13 @@ inline string JitLibPath(const string &exedir) {
 // TinyCC reports through a callback rather than a return value, so its
 // diagnostics are collected and raised as one CompileError.
 inline void JitDiag(void *opaque, const char *msg) {
-    Append(*(string *)opaque, msg, "\n");
+    auto &s = *(string *)opaque;
+    if (!ToolOutputBounded()) { Append(s, msg, "\n"); return; }
+    auto limit = ToolOutputLimit();
+    auto left = limit - s.size();
+    if (!left) return;
+    s.append(msg, min(strlen(msg), left));
+    if (s.size() < limit) s += '\n';
 }
 
 // Compiles `csrc` into this process's memory, ready for RunJit. `symbols`

@@ -6,12 +6,18 @@
 // compiler's own.
 #pragma once
 
+#include <filesystem>
+
 namespace goose {
+
+bool IsReparsePoint(const filesystem::path &path);
+std::error_code PublishNewFile(const filesystem::path &from, const filesystem::path &to);
 
 struct ProcessResult {
     bool started = false;   // False: the program could not be run, and `output` says why.
     int code = -1;          // Its exit code, once started.
     string output;          // What it wrote to stdout and stderr, interleaved as it came.
+    uint64_t omitted = 0;   // Bytes drained but not retained in a test build.
 };
 
 // Runs argv (argv[0] the program: a path, or a name looked up on PATH) in
@@ -21,6 +27,40 @@ struct ProcessResult {
 // output is also written to stderr as it arrives, for -v; either way the
 // live line (progress.h) sees it.
 ProcessResult RunProcess(const vector<string> &argv, const string &cwd = "", bool echo = false);
+
+// Compile workers only. A shared budget also bounds build log spills.
+inline constexpr size_t TEST_STREAM_LIMIT = 256 * 1024;
+inline constexpr size_t TEST_RETAIN_LIMIT = 16 * 1024 * 1024;
+void BoundToolOutput(size_t limit);
+bool ToolOutputBounded();
+size_t ToolOutputLimit();
+
+struct WorkerEnvKeyLess {
+    bool operator()(const string &a, const string &b) const;
+};
+using WorkerEnv = map<string, optional<string>, WorkerEnvKeyLess>;
+
+struct WorkerOptions {
+    string cwd, input;
+    WorkerEnv env;
+    chrono::milliseconds timeout { 60000 };
+    int64_t deadline_ns = 0;
+};
+int64_t WorkerClockNs();
+
+struct WorkerResult {
+    enum State { failed_to_start, exited, crashed, timed_out, interrupted } state = failed_to_start;
+    uint32_t status = 0; // OS exit status or signal, not a shell's normalization
+    string error;
+};
+
+// Separate byte streams, drained even after the collector stops retaining.
+// Once the leader exits, kill its remaining group before draining the pipes.
+WorkerResult RunWorker(const vector<string> &argv, const WorkerOptions &opts,
+                       const function<void(int, string_view)> &output);
+void InstallWorkerInterruptHandler();
+bool WorkerInterrupted();
+bool ApplyWorkerEnvironment(const WorkerEnv &env);
 
 // The full path of the program `name` on PATH, or on `path` (a list in PATH's
 // form) where that is given, or "" when there is none. On Windows a name

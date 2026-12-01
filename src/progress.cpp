@@ -49,14 +49,14 @@ static ProgressState &State() {
     return *s;
 }
 
-static bool StderrIsTerminal() {
+static bool IsTerminal(bool out) {
     #ifdef _WIN32
         // _isatty also holds for NUL. A console is what a live line needs.
         DWORD mode;
-        return GetConsoleMode(GetStdHandle(STD_ERROR_HANDLE), &mode) != 0;
+        return GetConsoleMode(GetStdHandle(out ? STD_OUTPUT_HANDLE : STD_ERROR_HANDLE), &mode) != 0;
     #else
         auto term = getenv("TERM");
-        return isatty(STDERR_FILENO) && !(term && !strcmp(term, "dumb"));
+        return isatty(out ? STDOUT_FILENO : STDERR_FILENO) && !(term && !strcmp(term, "dumb"));
     #endif
 }
 
@@ -79,7 +79,7 @@ static void Decide(ProgressState &s) {
     if (s.mode >= 0) return;
     auto env = getenv("GOOSE_PROGRESS");
     string want = env ? env : "";
-    s.mode = want == "plain" ? 0 : want == "live" ? 1 : StderrIsTerminal();
+    s.mode = want == "plain" ? 0 : want == "live" ? 1 : IsTerminal(false);
 }
 
 static void Write(const string &text) {
@@ -218,6 +218,20 @@ void ProgressOutput(const char *data, size_t size) {
     }
 }
 
+static bool EnableColor(bool out) {
+    #ifdef _WIN32
+        // A console takes the sequences once asked; files and pipes take them as bytes.
+        auto h = GetStdHandle(out ? STD_OUTPUT_HANDLE : STD_ERROR_HANDLE);
+        DWORD mode;
+        if (GetConsoleMode(h, &mode) &&
+            !SetConsoleMode(h, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING))
+            return false;
+    #else
+        (void)out;
+    #endif
+    return true;
+}
+
 bool StderrColor(bool force) {
     auto env = [](const char *name) {
         auto v = getenv(name);
@@ -228,17 +242,11 @@ bool StderrColor(bool force) {
         auto forced = env("CLICOLOR_FORCE");
         force = !forced.empty() && forced != "0";
     }
-    if (!force && !StderrIsTerminal()) return false;
-    #ifdef _WIN32
-        // A console takes the sequences once asked; where stderr is no
-        // console (a file, a pipe), they are bytes like any.
-        auto h = GetStdHandle(STD_ERROR_HANDLE);
-        DWORD mode;
-        if (GetConsoleMode(h, &mode) &&
-            !SetConsoleMode(h, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING))
-            return false;
-    #endif
-    return true;
+    return (force || IsTerminal(false)) && EnableColor(false);
+}
+
+bool StdoutColor(bool force) {
+    return (force || (!getenv("NO_COLOR") && IsTerminal(true))) && EnableColor(true);
 }
 
 bool ProgressLive() {

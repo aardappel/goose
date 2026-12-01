@@ -35,7 +35,60 @@ static const char *gs_errmsgs[] = {
    program needs; any later caller waits for that. Under TinyCC the program
    runs inside the compiler, where exit() on the main thread returns to it
    instead. */
-static GS_NORETURN void gs_end(int code);
+static GS_NORETURN void gs_end(int code, int kind, const void *msg, int64_t len,
+                               const char *file, int line);
+
+/* Private test control stream, not stdout/stderr. The parent only accepts a
+   complete single frame and also checks the raw process status. A test is
+   trusted host code, not isolated from this stream or the filesystem. */
+static FILE *gs_test_control;
+static const char *gs_test_resource;
+static int gs_test_current_phase;
+static int gs_test_result;
+static char gs_test_detail[4096];
+static size_t gs_test_detail_len;
+static const char *gs_test_control_path;
+static char gs_test_coverage_path[4096];
+static uint8_t gs_test_hits[65536];
+enum { GS_TEST_COMPLETE = 1, GS_TEST_ABORT, GS_TEST_EXIT, GS_TEST_PANIC };
+static FILE *gs_test_open(const char *path, int append);
+
+GS_API int gs_test_begin(int argc, char **argv) {
+    if (argc < 4 || !*argv[1]) return -1;
+    int index = 0;
+    for (const char *p = argv[1]; *p; p++) {
+        if (*p < '0' || *p > '9' || index > (INT32_MAX - 9) / 10) return -1;
+        index = index * 10 + (*p - '0');
+    }
+    gs_test_control = gs_test_open(argv[2], 1);
+    if (!gs_test_control) return -1;
+    gs_test_resource = argv[3];
+    gs_test_control_path = argv[2];
+    gs_test_current_phase = GS_TEST_BACKEND_SETUP;
+    gs_test_result = 0;
+    gs_test_detail_len = 0;
+    gs_test_coverage_path[0] = 0;
+    if (argc >= 10 && !strcmp(argv[9], "coverage")) {
+        int n = snprintf(gs_test_coverage_path, sizeof gs_test_coverage_path, "%s.coverage", argv[2]);
+        if (n < 0 || (size_t)n >= sizeof gs_test_coverage_path) return -1;
+    }
+    return index;
+}
+
+static int gs_test_read_phase(void);
+
+static void gs_test_terminal(int kind, int code, const void *msg, int64_t len,
+                             const char *file, int line) {
+    if (!gs_test_control) return;
+    size_t ms = len < 0 ? 0 : len > 4096 ? 4096 : (size_t)len;
+    size_t fs = file ? strlen(file) : 0;
+    if (fs > 4096) fs = 4096;
+    fprintf(gs_test_control, "GST1 %d %d %d %d %zu %zu\n", kind, gs_test_read_phase(),
+            code, line, fs, ms);
+    if (fs) fwrite(file, 1, fs, gs_test_control);
+    if (ms) fwrite(msg, 1, ms, gs_test_control);
+    fflush(gs_test_control);
+}
 
 #include <setjmp.h>
 #include <stdarg.h>
@@ -51,7 +104,7 @@ static GS_NORETURN void gs_end(int code);
 
 GS_API GS_NORETURN void gs_panic(const char *msg) {
     fprintf(stderr, "goose runtime error: %s\n", msg);
-    gs_end(1);
+    gs_end(1, GS_TEST_PANIC, msg, (int64_t)strlen(msg), NULL, 0);
 }
 
 /* Where an abort in a contained worker returns to (gs_run_contained), and
@@ -71,6 +124,13 @@ static GS_TLS gs_contained *gs_contain;
    no Goose location to print. */
 static GS_NORETURN void gs_fail(const void *msg, int64_t len, const char *file, int line) {
     static const char lead[] = "goose runtime error: ";
+    if (!gs_contain) {
+        fputs(lead, stderr);
+        fwrite(msg, 1, (size_t)len, stderr);
+        if (file) fprintf(stderr, " (%s:%d)\n", file, line);
+        else fputc('\n', stderr);
+        gs_end(1, GS_TEST_ABORT, msg, len, file, line);
+    }
     int64_t pre = sizeof lead - 1;
     int64_t loc = file ? snprintf(NULL, 0, " (%s:%d)\n", file, line) : 1;
     uint8_t *text = (uint8_t *)malloc((size_t)(pre + len + loc + 1));
@@ -80,21 +140,16 @@ static GS_NORETURN void gs_fail(const void *msg, int64_t len, const char *file, 
         fwrite(msg, 1, (size_t)len, stderr);
         if (file) fprintf(stderr, " (%s:%d)\n", file, line);
         else fputc('\n', stderr);
-        gs_end(1);
+        gs_end(1, GS_TEST_ABORT, msg, len, file, line);
     }
     memcpy(text, lead, (size_t)pre);
     if (len) memcpy(text + pre, msg, (size_t)len);
     if (file) snprintf((char *)text + pre + len, (size_t)loc + 1, " (%s:%d)\n", file, line);
     else memcpy(text + pre + len, "\n", 2);
-    if (gs_contain) {
-        memmove(text, text + pre, (size_t)(len + loc - 1));
-        gs_contain->msg = text;
-        gs_contain->len = len + loc - 1;
-        gs_longjmp(gs_contain->jump, 1);
-    }
-    fwrite(text, 1, (size_t)(pre + len + loc), stderr);
-    free(text);
-    gs_end(1);
+    memmove(text, text + pre, (size_t)(len + loc - 1));
+    gs_contain->msg = text;
+    gs_contain->len = len + loc - 1;
+    gs_longjmp(gs_contain->jump, 1);
 }
 
 /* gs_fail with the message printf formats. */
@@ -117,7 +172,7 @@ GS_API GS_NORETURN void gs_abort_msg(const uint8_t *msg, int64_t len, const char
 }
 
 GS_API GS_NORETURN void gs_exit(int64_t code) {
-    gs_end((int)code);
+    gs_end((int)code, GS_TEST_EXIT, NULL, 0, NULL, 0);
 }
 
 GS_API GS_NORETURN void gs_idxfail(int64_t i, int64_t n, const char *file, int line) {
@@ -277,7 +332,7 @@ GS_API GS_NORETURN void gs_stack_overflow(const void *at) {
         if ((uintptr_t)at - (uintptr_t)r->base < r->size) {
             char msg[GS_OVERFLOW_TEXT];
             fwrite(msg, 1, gs_overflow_text(msg, r), stderr);
-            gs_end(1);
+            gs_end(1, GS_TEST_PANIC, NULL, 0, NULL, 0);
         }
     }
     gs_panic("data stack overflow");
@@ -315,6 +370,9 @@ GS_API void gs_release_regions(void) {
 #include <windows.h>
 #include <io.h>
 #include <fcntl.h>
+#ifdef _MSC_VER
+#include <intrin.h>
+#endif
 
 static size_t gs_page_size = 0;
 /* The vectored handler gs_regions_init registered, for gs_fault_uninstall. */
@@ -624,11 +682,86 @@ static GS_NORETURN void gs_park(void) {
 
 #endif
 
-static GS_NORETURN void gs_end(int code) {
+static FILE *gs_test_open(const char *path, int append) {
+#ifdef _WIN32
+    wchar_t native[4096];
+    if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, native, 4096))
+        return NULL;
+    return _wfopen(native, append ? L"ab" : L"wb");
+#else
+    return fopen(path, append ? "ab" : "wb");
+#endif
+}
+
+GS_API void gs_test_complete(void) {
+    if (!gs_test_control) return;
+    if (!gs_end_first()) gs_park();
+    if (*gs_test_coverage_path) {
+        uint8_t hits[sizeof gs_test_hits];
+        for (size_t i = 0; i < sizeof hits; i++) {
+#ifdef _MSC_VER
+            hits[i] = (uint8_t)_InterlockedCompareExchange8((volatile char *)&gs_test_hits[i], 0, 0);
+#else
+            hits[i] = __atomic_load_n(&gs_test_hits[i], __ATOMIC_RELAXED);
+#endif
+        }
+        FILE *f = gs_test_open(gs_test_coverage_path, 0);
+        if (f) {
+            fwrite(hits, 1, sizeof hits, f);
+            fclose(f);
+        }
+    }
+    gs_test_terminal(GS_TEST_COMPLETE, 0, gs_test_detail, (int64_t)gs_test_detail_len,
+                     NULL, gs_test_result);
+}
+
+GS_API void gs_test_hit(int id) {
+    if ((unsigned)id >= sizeof gs_test_hits) return;
+#ifdef _MSC_VER
+    _InterlockedExchange8((volatile char *)&gs_test_hits[id], 1);
+#else
+    __atomic_store_n(&gs_test_hits[id], 1, __ATOMIC_RELAXED);
+#endif
+}
+
+GS_API void gs_test_duration(int64_t ns) {
+    char path[4096];
+    int n = snprintf(path, sizeof path, "%s.duration", gs_test_control_path);
+    if (n < 0 || (size_t)n >= sizeof path) return;
+    FILE *f = gs_test_open(path, 0);
+    if (f) { fprintf(f, "%lld", (long long)ns); fclose(f); }
+}
+
+GS_API GS_NOINLINE void gs_test_black_box_u64(uint64_t value) {
+    volatile uint64_t sink = value;
+    (void)sink;
+}
+
+GS_API void gs_test_phase(int phase) {
+    if (!gs_test_control) return;
+#ifdef _WIN32
+    InterlockedExchange((volatile LONG *)&gs_test_current_phase, phase);
+#else
+    __atomic_store_n(&gs_test_current_phase, phase, __ATOMIC_SEQ_CST);
+#endif
+}
+
+static int gs_test_read_phase(void) {
+#ifdef _WIN32
+    return (int)InterlockedCompareExchange((volatile LONG *)&gs_test_current_phase, 0, 0);
+#else
+    return __atomic_load_n(&gs_test_current_phase, __ATOMIC_SEQ_CST);
+#endif
+}
+
+static GS_NORETURN void gs_end(int code, int kind, const void *msg, int64_t len,
+                               const char *file, int line) {
 #ifdef GS_HOSTED_JIT
+    gs_test_terminal(kind, code, msg, len, file, line);
     gs_jit_exit(code);
 #else
     if (!gs_end_first()) gs_park();
+    gs_test_terminal(kind, code, msg, len, file, line);
     fflush(NULL);
     #ifdef __TINYC__
         if (gs_current_thread_id < 0) exit(code);

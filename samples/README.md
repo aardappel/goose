@@ -181,3 +181,9 @@ pathfinding, directional monster art and the larger weapon set. Unimplemented
 weapon/ammo pickups provide bullets; a chainsaw pickup does the same. The
 WAD's own sprites, font and sounds keep the sample self-contained beyond
 that one asset file.
+
+## A standalone test harness
+
+| Sample | What it shows |
+|---|---|
+| [33_custom_harness](33_custom_harness.goose) | A standalone harness calls `testing::run_case` to run setup, assertions, and teardown and checks the resulting status. |

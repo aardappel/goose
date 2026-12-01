@@ -28,6 +28,8 @@ on:
 jobs:
   build:
     name: ${{ matrix.platform }}
+    permissions:
+      contents: read
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     strategy:
@@ -57,6 +59,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-python@v5
         with:
@@ -98,6 +102,9 @@ jobs:
       - name: Move the build tree away
         shell: bash
         run: mv build build-moved
+
+      - name: Smoke-test the packaged test command
+        run: python test/test_command.py --profile release-smoke --hide-source-stdlib --exe dist/${{ env.RELEASE_NAME }}/goose${{ runner.os == 'Windows' && '.exe' || '' }}
 
       # A compiler that cannot find a package it has compiled in fetches and
       # builds it into GOOSE_HOME instead (build/goose-home for the samples

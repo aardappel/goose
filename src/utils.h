@@ -81,6 +81,30 @@ struct DiagLoc {
     int endline = 0, endcol = 0;
 };
 
+enum class DiagStage { parse, resolve, typecheck, backend };
+enum class DiagOrigin { source, input_io, dependency, toolchain, internal };
+
+inline const char *DiagStageName(DiagStage s) {
+    switch (s) {
+        case DiagStage::parse: return "parse";
+        case DiagStage::resolve: return "resolve";
+        case DiagStage::typecheck: return "typecheck";
+        case DiagStage::backend: return "backend";
+    }
+    return "backend";
+}
+
+inline const char *DiagOriginName(DiagOrigin o) {
+    switch (o) {
+        case DiagOrigin::source: return "source";
+        case DiagOrigin::input_io: return "input_io";
+        case DiagOrigin::dependency: return "dependency";
+        case DiagOrigin::toolchain: return "toolchain";
+        case DiagOrigin::internal: return "internal";
+    }
+    return "internal";
+}
+
 // A compile error or warning as data: what the text the compiler prints is
 // made of (RenderDiagnostic), and what `--diagnostics json` prints instead.
 struct Diagnostic {
@@ -93,6 +117,8 @@ struct Diagnostic {
     struct Related { DiagLoc where; string message; };
     vector<Related> related;
     string text;                // As the terminal shows it.
+    DiagStage stage = DiagStage::backend;
+    DiagOrigin origin = DiagOrigin::internal;
 };
 
 // The text the terminal shows for d: `file:line: error: message` (the message
@@ -195,7 +221,17 @@ struct Abandoned {};
 struct CompileError {
     string msg;
     vector<Diagnostic> diags;
+    DiagStage stage = DiagStage::backend;
+    DiagOrigin origin = DiagOrigin::internal;
 };
+
+inline Diagnostic UnlocatedDiagnostic(const CompileError &error) {
+    Diagnostic diagnostic;
+    diagnostic.message = diagnostic.text = error.msg;
+    diagnostic.stage = error.stage;
+    diagnostic.origin = error.origin;
+    return diagnostic;
+}
 
 // The native stack. The typechecker recurses once per function on the
 // compile-time call path, which is as long as the program makes it, so the

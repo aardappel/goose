@@ -97,6 +97,17 @@ struct RelFacts {
 struct CodeGen {
     Ast &ast;
 
+    void CoverLine(const Node *n) {
+        if (!ast.coverage_file || Is<FnDecl>(n)) return;
+        auto l = n->Origin()->line;
+        if (auto i = ast.coverage_lines.find({ l.fileidx, l.line }); i != ast.coverage_lines.end())
+            L("gs_test_hit(", i->second, ");");
+    }
+    void CoverFunction(const SFunction *f) {
+        if (auto i = ast.coverage_functions.find(f); i != ast.coverage_functions.end())
+            L("gs_test_hit(", i->second + ast.coverage_lines.size(), ");");
+    }
+
     // Output sections, concatenated by Run() in this order (after the
     // driver-prepended runtime): predefs go before the runtime paste.
     string predefs;
@@ -1739,6 +1750,7 @@ struct CodeGen {
     // the types in the first.
     string head;     // Types and data.
     string result;   // Includes, prototypes and code.
+    size_t include_begin = 0, include_size = 0;
     string ExportHeader();
 
     // Extern-support C and user headers are inputs to this emission, not
@@ -1844,7 +1856,10 @@ struct CodeGen {
         }
         Append(head, "\n/* ---- types ---- */\n#pragma pack(push, 1)\n", tdecls, pdata,
                "#pragma pack(pop)\n\n/* ---- data ---- */\n", data);
-        Append(result, "\n/* ---- includes ---- */\n", includes,
+        result += "\n/* ---- includes ---- */\n";
+        include_begin = result.size();
+        include_size = includes.size();
+        Append(result, includes,
                "\n/* ---- extern prototypes ---- */\n", externs,
                "\n/* ---- prototypes ---- */\n", protos, "\n/* ---- code ---- */\n", code);
     }

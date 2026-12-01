@@ -251,6 +251,8 @@ struct Optimizer {
     void ReachRoots() {
         auto mainsf = ast.MainFunction();
         if (mainsf && !mainsf->specs.empty()) Reach(mainsf->specs[0]);
+        if (ast.test_entries) for (auto sf : *ast.test_entries)
+            if (!sf->specs.empty()) Reach(sf->specs[0]);
         for (auto sf : ast.functions)
             if ((sf->isthread || sf->isexport) && !sf->specs.empty()) Reach(sf->specs[0]);
         ast.ForEachRootTree([&](Node *n) { ReachTree(n); });
@@ -608,6 +610,33 @@ struct Optimizer {
         }
         // Reachability and use counts from the roots.
         ReachRoots();
+        if (ast.coverage_file) {
+            auto source = [&](Line l) {
+                return l.fileidx == *ast.coverage_file && l.line > 0;
+            };
+            auto line = [&](Node *node) {
+                auto l = node->Origin()->line;
+                if (source(l) && !Is<FnDecl>(node)) {
+                    auto id = (int)ast.coverage_lines.size();
+                    ast.coverage_lines.try_emplace({ l.fileidx, l.line }, id);
+                }
+            };
+            function<void(Node *)> collect = [&](Node *n) {
+                if (auto b = Is<Block>(n)) {
+                    for (auto st : b->stmts) line(st);
+                    if (b->tail) line(b->tail);
+                }
+                RunChildren(n, collect);
+            };
+            for (auto sp : postorder) {
+                if (source(sp->sf->line)) {
+                    auto id = (int)ast.coverage_functions.size();
+                    ast.coverage_functions.try_emplace(sp->sf, id);
+                }
+                collect(sp->body);
+            }
+            for (auto g : ast.globals) for (auto n : g->inits) if (n) { line(n); collect(n); }
+        }
         // Write/address facts across every live body, before any rewriting.
         for (auto sp : postorder) if (sp->body) Analyze(sp->body);
         ast.ForEachRootTree([&](Node *n) { Analyze(n); });
@@ -854,6 +883,9 @@ inline Node *Optimizer::TryInline(Call *c) {
     // Re-fold the copy so substituted constants cascade — the one re-visit
     // the single-pass design allows, and only over fresh nodes.
     OptBlock(body);
+    // Keep the inline boundary in an instrumented tree so even a trivial
+    // callee can record its original function entry and source lines.
+    if (ast.coverage_functions.count(K->sf)) return ib;
     // Trivial results unwrap to plain expressions — but only when the value's
     // type survives as-is or the call site's implicit numeric conversion can
     // be restored in a node of its own. The InlineBlock's exprtype records

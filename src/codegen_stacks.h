@@ -83,6 +83,8 @@ inline int64_t CodeGen::ProgramStacks(const vector<FnSpec *> &roots) {
 inline vector<FnSpec *> CodeGen::MainRoots() {
     vector<FnSpec *> roots;
     auto mainsf = ast.MainFunction();
+    if (ast.test_entries) for (auto sf : *ast.test_entries)
+        if (sf != mainsf && !sf->specs.empty()) roots.push_back(sf->specs[0]);
     if (mainsf && !mainsf->specs.empty() && sinfo.count(mainsf->specs[0]))
         roots.push_back(mainsf->specs[0]);
     for (auto sf : ast.functions)

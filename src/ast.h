@@ -2596,9 +2596,13 @@ struct Ast {
     void Report(Diagnostic d) {
         d.warning = false;
         if (d.text.empty()) d.text = DiagnosticText(d);
-        errors.push_back(d);
+        if (!compact_errors || errors.empty()) errors.push_back(d);
         Emit(d);
     }
+
+    // A test build's sink keeps its own bounded diagnostics. The compiler
+    // only needs to know that there was an error at all in that mode.
+    bool compact_errors = false;
 
     void Emit(const Diagnostic &d) {
         if (sink) sink(d);
@@ -2606,10 +2610,13 @@ struct Ast {
     }
 
     // A warning about a place, as the checker and the driver give them.
-    void Warn(DiagLoc where, string message) {
+    void Warn(DiagLoc where, string message, DiagStage stage = DiagStage::backend,
+              DiagOrigin origin = DiagOrigin::internal) {
         Diagnostic d;
         d.where = where;
         d.message = std::move(message);
+        d.stage = stage;
+        d.origin = origin;
         Warn(std::move(d));
     }
     vector<Package> packages;
@@ -2661,6 +2668,7 @@ struct Ast {
     // calling it, a shader given as source by that file, stage and source.
     // And embed_file's bytes, by "file\n" and the path, read the same way.
     map<string, string> shaders;
+    set<string> shader_includes;
 
     // Every checked tree that runs outside a function body: the global
     // initializers. `f` gets the slot, so a pass that rewrites trees can
@@ -2993,13 +3001,27 @@ struct Ast {
         return it != n->functionmap.end() && it->second.size() == 1 ? it->second[0] : nullptr;
     }
 
-    // Whether the root file declares a main() in any namespace. Only the
-    // root's are registered, and a main anywhere but the global namespace is
-    // never the entry point, so a file declaring one is meant to be a program.
-    bool DeclaresMain() {
-        for (auto &[name, n] : namespaces)
-            if (n.functionmap.count("main")) return true;
-        return false;
+    // When engaged, these are the checked dispatch roots of `goose test`.
+    // The list is independent of the parent's attempt selection.
+    optional<vector<SFunction *>> test_entries;
+    set<SFunction *> test_benchmarks;
+    map<pair<int, int>, int> coverage_lines;
+    map<const SFunction *, int> coverage_functions;
+    optional<int> coverage_file;
+
+    // Only the root's main declarations are registered. A main outside the
+    // global namespace indicates a program but cannot be its entry point.
+    SFunction *FirstMainDeclaration() {
+        SFunction *first = nullptr;
+        for (auto &[name, n] : namespaces) {
+            auto mains = n.functionmap.find("main");
+            if (mains == n.functionmap.end()) continue;
+            for (auto *f : mains->second) {
+                if (!first || tie(f->line.line, f->line.col) < tie(first->line.line, first->line.col))
+                    first = f;
+            }
+        }
+        return first;
     }
 
     void Dump(string &s) const;  // In dump.h.

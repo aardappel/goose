@@ -9,6 +9,9 @@
 # clang on Ubuntu, Apple clang on macOS.
 name: CI
 
+permissions:
+  contents: read
+
 on:
   push:
   pull_request:
@@ -25,6 +28,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.x'
@@ -51,6 +56,8 @@ jobs:
       # The gfx and physics packages are fetched from their own repositories
       # by the configure below (GOOSE_BUILTIN_LIBS), submodules and all.
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-python@v5
         with:
@@ -102,6 +109,9 @@ jobs:
       - name: Test
         run: python test/run_tests.py --exe build/${{ runner.os == 'Windows' && 'Debug/goose.exe' || 'goose' }} --profile baseline --cc native --require-clang
 
+      - name: Test the host test command
+        run: python test/test_command.py --exe build/${{ runner.os == 'Windows' && 'Debug/goose.exe' || 'goose' }} --profile baseline
+
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -117,6 +127,15 @@ jobs:
           npm ci --no-audit --no-fund
           npm test
 
+      - name: Smoke-test the packaged test command
+        if: runner.os == 'Linux'
+        run: |
+          cmake -B build-release -DCMAKE_BUILD_TYPE=Release -DGOOSE_BUILTIN_LIBS=all
+          cmake --build build-release --config Release --parallel 2
+          python scripts/package_release.py --build build-release --config Release --out dist/goose-ci
+          mv build-release build-release-moved
+          python test/test_command.py --profile release-smoke --hide-source-stdlib --exe dist/goose-ci/goose
+
   sanitize:
     name: Linux / ASan + UBSan
     runs-on: ubuntu-latest
@@ -129,6 +148,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-python@v5
         with:
@@ -152,3 +173,6 @@ jobs:
 
       - name: Test compiler, generated C, runtime lifecycle and samples
         run: python test/run_tests.py --exe build-sanitize/goose --profile sanitize --cc clang
+
+      - name: Gate instrumented native test executables
+        run: python test/test_command.py --exe build-sanitize/goose --profile sanitizer

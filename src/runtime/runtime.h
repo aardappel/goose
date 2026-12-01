@@ -223,6 +223,14 @@ GS_API GS_NORETURN void gs_abort(int err, const char *file, int line);
 GS_API GS_NORETURN void gs_abort_msg(const uint8_t *msg, int64_t len, const char *file,
                                      int line);
 GS_API GS_NORETURN void gs_exit(int64_t code);
+enum { GS_TEST_BACKEND_SETUP, GS_TEST_INIT, GS_TEST_SETUP, GS_TEST_BODY,
+       GS_TEST_TEARDOWN, GS_TEST_FINALIZATION };
+GS_API int gs_test_begin(int argc, char **argv);
+GS_API void gs_test_phase(int phase);
+GS_API void gs_test_complete(void);
+GS_API void gs_test_duration(int64_t ns);
+GS_API void gs_test_hit(int id);
+GS_API void gs_test_black_box_u64(uint64_t value);
 /* Growth from the data stack whose top is `at` that no region could hold,
    reported as the fault handler reports an overrun into the guard gap. */
 GS_API GS_NORETURN void gs_stack_overflow(const void *at);

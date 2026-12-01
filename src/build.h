@@ -19,6 +19,9 @@ struct BuildOptions {
     bool standalone = false;  // --standalone: no runtime object
     bool shared = false;      // --shared: build a self-contained shared library
     string exe;               // -o: the executable/library; "" puts it beside the root source
+    string scratch;           // Private test build, including its sidecars.
+    bool sanitize = false;    // Test-only Clang instrumentation of compiled source.
+    bool test_worker = false; // Test entry point uses wide command-line APIs on Windows.
 };
 
 inline string AbsolutePath(const string &path) {
@@ -44,12 +47,14 @@ struct Builder {
     const BuildOptions &opts;
     FILE *msgs;
 
-    // The compile flags of both styles: optimization, or debug information
-    // and none of it, then the toolchain's own cflags. Defines go into the C
-    // itself (main.cpp), never here.
+    // Flags for the selected build mode, followed by the toolchain's own cflags.
+    // Defines go into the C itself (main.cpp), never here.
     vector<string> CFlags() const {
         vector<string> f;
-        if (tc.style == "msvc") {
+        if (opts.sanitize) {
+            f = { "-O1", "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
+                  "-fno-omit-frame-pointer", "-g" };
+        } else if (tc.style == "msvc") {
             f = { "/nologo" };
             if (opts.debug) f.push_back("/Od"), f.push_back("/Zi");
             else f.push_back("/O2");
@@ -91,12 +96,13 @@ struct Builder {
             ProgressStep step(what);
             r = RunProcess(argv, "", opts.verbose);
         }
-        if (!logfile.empty()) WriteFileMakingDirs(logfile, r.output);
+        if (r.omitted) fprintf(stderr, "[%llu build tool bytes omitted]\n", (unsigned long long)r.omitted);
+        if (!logfile.empty() && !ToolOutputBounded()) WriteFileMakingDirs(logfile, r.output);
         if (r.started && r.code == 0) return true;
         auto msg = cat(what, " failed", r.started ? cat(" (exit ", r.code, ")") : string(), ":\n    ",
                        CommandLineText(argv), "\n");
         if (!opts.verbose) msg += r.output;
-        if (!logfile.empty())
+        if (!logfile.empty() && !ToolOutputBounded())
             Append(msg, msg.back() == '\n' ? "" : "\n", "(the output is in ", logfile, ")");
         ProgressPrint(msg);
         return false;
@@ -185,6 +191,9 @@ struct Builder {
             for (auto &r : rsps) argv.push_back(cat("@", r));
             for (auto &l : SystemLibs()) argv.push_back(l);
         }
+        #ifdef _WIN32
+            if (opts.test_worker) argv.push_back(LibFlag("shell32"));
+        #endif
         return Run(argv, cat("building ", exe), logfile);
     }
 };

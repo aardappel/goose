@@ -12,6 +12,7 @@ inline void CodeGen::GenBlockInner(Block *b, Dst d, size_t first, int exitscope)
     auto region = MarkBlockBegin();
     if (linedirs) blockends.push_back(b->end.line);
     for (auto i = first; i < b->stmts.size(); ++i) GenStmt(b->stmts[i]);
+    if (b->tail) CoverLine(b->tail);
     if (b->tail && !IsVoidT(b->tail->exprtype) && d.k != DK_DISCARD) {
         // An inlined body's tail is a return too: another named result may
         // already occupy its destination, just as at an explicit return.
@@ -43,6 +44,7 @@ inline size_t CodeGen::GenInlineArgs(Block *b) {
 }
 
 inline void CodeGen::GenStmt(Node *n) {
+    CoverLine(n);
     PushSc(SC_STMT);
     termjump = false;
     // The statement's own restores (PopSc) are its line; what the enclosing

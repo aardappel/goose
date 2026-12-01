@@ -30,6 +30,8 @@ inline void ResolveTypeNames(Ast &ast) {
                        string_view written = {}) {
         if (!reported.insert(detail).second) return;
         Diagnostic d;
+        d.stage = DiagStage::resolve;
+        d.origin = DiagOrigin::source;
         d.where = LocOf(t->line);
         if (!written.empty() && t->line.col > 0) {
             d.where.endline = t->line.line;

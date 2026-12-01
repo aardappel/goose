@@ -24,6 +24,7 @@ specification. The other documents cover the library, tools, and compiler.
 * [The command line](command_line.md): every command and option of
   `goose`: running, building and checking programs, what the compiler
   prints, writing the C yourself, the formatter and the language server.
+* [Writing and running project tests](goose_test.md) with `goose test`.
 * [Building programs and using packages](packages.md): libraries from git
   repositories or directories, a program's own C, and how to make a
   package.

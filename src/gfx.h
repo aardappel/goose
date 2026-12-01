@@ -42,33 +42,46 @@ inline string EmbeddedShaderPath(const string &from, string_view lit) {
 // compiler's message: "path:line: error: ..." for one at a line of
 // `source`, "path: ..." for one about the shader as a whole, and the
 // included file's name for one inside an include.
-inline string CompileShader(const string &source, const string &path, int stage) {
+inline string CompileShader(const string &source, const string &path, int stage,
+                            const function<void(string_view)> &record_include = {}) {
     // Compiled once per process for a stage, path and source: a language
     // server checks a program again at every change, and the shader
     // compiler is the slow part of a check.
-    static map<tuple<int, string, string>, string> compiled;
+    struct CompiledShader {
+        string blob;
+        vector<string> includes;
+    };
+    static map<tuple<int, string, string>, CompiledShader> compiled;
     auto key = make_tuple(stage, path, source);
-    if (auto it = compiled.find(key); it != compiled.end()) return it->second;
+    if (auto it = compiled.find(key); it != compiled.end()) {
+        if (record_include) for (auto &include : it->second.includes) record_include(include);
+        return it->second.blob;
+    }
     auto r = gs_shaderc_compile(source.c_str(), path.c_str(), stage);
+    unique_ptr<gs_shaderc_result, decltype(&gs_shaderc_free)> cleanup(&r, gs_shaderc_free);
+    if (record_include) for (int i = 0; i < r.include_count; i++) record_include(r.includes[i]);
     if (!r.blob) {
         auto msg = string(r.error ? r.error : "shader compilation failed");
-        gs_shaderc_free(&r);
-        throw CompileError { msg };
+        auto origin = r.input_error ? DiagOrigin::input_io : r.error ? DiagOrigin::source : DiagOrigin::internal;
+        throw CompileError { msg, {}, DiagStage::typecheck, origin };
     }
-    string blob((const char *)r.blob, r.size);
-    gs_shaderc_free(&r);
-    return compiled.emplace(std::move(key), std::move(blob)).first->second;
+    CompiledShader result { string((const char *)r.blob, r.size), {} };
+    for (int i = 0; i < r.include_count; i++) result.includes.emplace_back(r.includes[i]);
+    return compiled.emplace(std::move(key), std::move(result)).first->second.blob;
 }
 
 // The blob for the shader file at `path`.
-inline string CompileShaderFile(const string &path) {
+inline string CompileShaderFile(const string &path,
+                                const function<void(string_view)> &record_include = {}) {
     auto stage = ShaderStageOf(path);
     if (stage < 0)
         throw CompileError { cat("cannot tell the shader stage of ", path,
-                                 ": the extension must be .vert, .frag or .comp") };
+                                 ": the extension must be .vert, .frag or .comp"), {},
+                             DiagStage::typecheck, DiagOrigin::source };
     string src;
-    if (!LoadFile(path, src)) throw CompileError { cat("cannot open shader file: ", path) };
-    return CompileShader(src, path, stage);
+    if (!LoadFile(path, src)) throw CompileError { cat("cannot open shader file: ", path), {},
+                                                  DiagStage::typecheck, DiagOrigin::input_io };
+    return CompileShader(src, path, stage, record_include);
 }
 
 // Takes apart a CompileShader message about `path`'s own source: the line

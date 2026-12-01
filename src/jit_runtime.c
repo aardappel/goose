@@ -11,7 +11,7 @@
 static jmp_buf gs_jit_jump;
 static int gs_jit_status;
 static const char *gs_jit_resource_dir;
-static void gs_jit_exit(int code);
+static _Noreturn void gs_jit_exit(int code);
 
 #define GS_SEPARATE_RUNTIME 1
 #define GS_RUNTIME_OBJECT 1
@@ -24,7 +24,7 @@ static void gs_jit_exit(int code);
 #include "runtime/runtime_ext.h"
 #include "runtime/runtime_os.h"
 
-static void gs_jit_exit(int code) {
+static _Noreturn void gs_jit_exit(int code) {
     gs_jit_status = code;
     longjmp(gs_jit_jump, 1);
 }
@@ -120,13 +120,21 @@ int goose_jit_run(int (*entry)(int, char **), void (*cleanup)(void),
     gs_jit_resource_dir = resource_dir;
     gs_thread_cap = INT64_MAX;
     gs_jit_status = 0;
-    if (!setjmp(gs_jit_jump)) gs_jit_status = entry(argc, argv);
+    int returned = 0;
+    if (!setjmp(gs_jit_jump)) {
+        gs_jit_status = entry(argc, argv);
+        returned = 1;
+    }
     fflush(NULL);
     /* Main's regions and fault handling, then the program's stack block.
        Workers the program left running are the process's to end, as a
        built program's are (spec 11.2). */
     gs_rt_release();
     cleanup();
+    if (returned && gs_jit_status == 0) gs_test_complete();
+    if (gs_test_control) fclose(gs_test_control);
+    gs_test_control = NULL;
+    gs_test_resource = NULL;
     gs_jit_resource_dir = NULL;
     return gs_jit_status;
 }
