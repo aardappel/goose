@@ -203,7 +203,7 @@ inline void TypeCheck::ConsumeVar(VarDef *vd, Node *at) {
         case OS_HELD: case OS_EMPTY: break;
         case OS_CONSUMED:
             Error(at, cat(vd->name, " was consumed", OwnWhere(o.at), " already: an own value is "
-                          "consumed once"));
+                          "consumed exactly once"));
         case OS_CLAIMED:
             Error(at, cat(vd->name, " is consumed here and again by the defer", OwnWhere(o.at),
                           ", which releases it when its block ends: keep one of the two"));

@@ -4019,7 +4019,7 @@ inline void TypeCheck::CheckReturn(Return *r) {
                 if (anyclaim)
                     Error(r, cat("what this return hands on is a view of ", anyclaim->name,
                                  ", which the defer", OwnWhere(anyclaim->own.at),
-                                 " releases as it exits"));
+                                 " releases as it exits (§5.5)"));
                 continue;
             }
             for (auto k = 0; k < v.ownviews.n; k++) {
@@ -4027,7 +4027,7 @@ inline void TypeCheck::CheckReturn(Return *r) {
                 if (ov->own.state == OS_CLAIMED)
                     Error(r, cat("what this return hands on is a view of ", ov->name,
                                  ", which the defer", OwnWhere(ov->own.at),
-                                 " releases as it exits"));
+                                 " releases as it exits (§5.5)"));
             }
         }
     }
