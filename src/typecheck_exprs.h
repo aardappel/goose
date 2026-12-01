@@ -238,6 +238,14 @@ inline void TypeCheck::ReadBackLVal(LVal &lv) {
                            slotread, true);
     lv.TakeAlts(rb);
     for (auto &a : lv.alts) a.slotread = slotread;
+    // The read-back names what the stored view points at, and a view of it
+    // dies where THAT dies, not where the container lies: the store rule
+    // keeps views of own handles out of storage (§5.5), so the value a
+    // plain field or element holds points elsewhere, and a plain read of
+    // it answers to no handle, its base borrow's mark included. A field
+    // holding an own value is the exception: its consume empties it, and a
+    // plain read of it borrows the run that dies there.
+    if (!lv.type->oq) lv.ownviews.clear();
     lv.freshview = false;
     lv.reached = nullptr;
     lv.intemp = false;

@@ -2041,7 +2041,12 @@ scope exit, apart from the one length check below.
   Consuming the value may free or otherwise invalidate the viewed storage.
   Use of a view after the value is consumed is an error at the consume,
   naming the view (`cannot release s while r is still used`), where used
-  is read as elsewhere (§5.1, §7.6). The view lives in a variable, is
+  is read as elsewhere (§5.1, §7.6). A slice or reference that a plain
+  field or element of an own value holds was stored there, and names what
+  it was bound to: the consume of the value frees its slot, not what the
+  field's value views, so a read of it answers to no handle. A field an
+  own value holds is the exception, since the consume takes its run. The
+  view lives in a variable, is
   passed down or returned, and is never stored into a field, an element,
   a global, or any other storage (`storing a view read from own handle s`),
   which is the rule §5.2 keeps for views into a grow-shrink array. A return
