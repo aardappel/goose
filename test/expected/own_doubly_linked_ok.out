@@ -1,0 +1,34 @@
+forward:
+ 5
+ 4
+ 3
+ 2
+ 1
+
+
+back:
+ 1
+ 2
+ 3
+ 4
+ 5
+
+
+after the splice:
+ 5
+ 4
+ 2
+ 1
+
+
+back:
+ 1
+ 2
+ 4
+ 5
+
+
+live 4 of 5
+
+live 0 of 5
+
