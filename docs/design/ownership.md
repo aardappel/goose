@@ -274,15 +274,48 @@ The important sentence: **what is owned is a claim, not memory.** An
 `own Node&` into a `slot_pool<Node>` is eight bytes (four as a relative
 link) pointing at a slot whose bytes are as plain as any other slot's. The
 pool owns the memory and frees it at its own scope exit as today; `release`
-pushes an index onto a freelist as today; a plain `Node&` to the same slot
-is as valid after the release as it is now (type-safe staleness, §9.4),
-unless the program opts into the stronger rule of 4.8. The handle carries
+pushes an index onto a freelist as today. A plain `Node&` to a slot cannot
+outlive release (§4.8). As built (§10) every `own` value's consume is
+checked and refused where such a reference is still used, and the check
+adds no codegen. The handle carries
 an obligation the checker discharges; the slot carries nothing. This is
 the answer to the alarm bells: no byte of memory becomes special, and no
 operation on memory changes. Like `const`, `own` is checked per
 specialization and invisible to codegen. Unlike `const`, it cannot be
 inferred, because an obligation is a promise the program makes, not a fact
 it exhibits; it must be written.
+
+**A run's claim is distributive.** Owning a slice is owning each of its
+elements and nothing more, which is also owning any set of subslices that
+partitions it, each part a smaller `own T[:]` that the consuming operation
+which made it hands on, and owning nothing when the run is empty. The
+"empty slice owns nothing" of 4.6 is then a consequence rather than a
+special case, and the slice pool is the archetypal model: the spec's §5.4
+freelist records element ranges instead of runs, `free_slice` of a
+re-slice gives back only its own elements, and the unused half of a taken
+run is released to the pool without clobbering the retained half — the
+shrink case `realloc_slice` already realizes for plain runs and `resize`
+for owning ones.
+
+The same distributivity fixes where a bare owning slice belongs, and where
+it does not. A resource identified by its name, a bare `const u8[:]`, does
+not own as a run: under a distributive reading, releasing the sub-slice
+`"home"` of `"homelocks"` is a *meaningful* operation — those bytes go
+back to their pool and are handed out to the next allocation — and is
+precisely what ownership of the name must never do. Identity is not
+element ownership, so a named handle is a nominal value the obligation
+rides whole, with the name bytes a plain field it borrows from wherever
+they are owned:
+
+```goose
+struct NamedHandle { name: const u8[:] }   // the claim is the handle's; the bytes are borrowed
+```
+
+The pool hands out `own NamedHandle&`, and `release` consumes the handle,
+so release of `"home"` or `"locks"` cannot even be written: those were
+never claims. The counterexample is the boundary of distributivity, not a
+refutation of it: a bare `T[:]` owns distributively exactly when its
+elements are what is owned.
 
 ### 4.2 Not copyable
 
@@ -906,8 +939,29 @@ The order below is for the first case.
    and the rule changes of 5.4, on top of direction 1 and the coroutine v1,
    never instead of either. The server benchmark of coroutines.md §8 step 2
    is where that want would first show.
-5. **Affine release (direction 3) and release-is-a-shrink (4.8)**: wait for
-   demand, as `errdefer` waits; for handles the two demands are one (4.9).
+5. **Affine release (direction 3)**: wait for demand, as `errdefer` waits,
+   the demand it and the release-as-a-shrink meet on one shared point (4.9).
+   **Release-as-a-shrink (4.8)** waits for nothing, for its demand is
+   immediate, and it is not only the double-frees of pools: the immediate
+   applications are the consumes of a slice of bytes, each unsafe unless
+   the bytes are uniquely owned at the consume. Transmuting a slice of
+   bytes into a slice of `i32` — a `transmute` or `reinterpret_cast`, one
+   day a builtin, meanwhile a trusted fn over a pool — is perfectly safe
+   so long as the bytes are inaccessible after the transmute: one view of
+   them must remain, the transmuted one, or a lingering view reads, and
+   worse writes, the reinterpreted elements as bytes again. Owning the
+   bytes and consuming them is the claim that says so — the consume
+   presupposes a uniquely owned run with no view left over, and the shrink
+   check at the consume is what refuses the dangling reader. Surrendering
+   a slice to another process (interprocess communication) consumes it for
+   the same reason: past the surrender, every reference that still names
+   the bytes views undefined ones, so the consume must run first and
+   nothing may name them after. The library code of today asks for the
+   rule too: a view of a slice_pool run kept past its release — stored as
+   well as held in a variable — reads, and worse writes, bytes the
+   freelist has since handed to another run, which nothing but the
+   stale-view rule refuses. The rule is an item of this order and a built
+   one (§10) — affine is what remains to wait.
 
 ## 9. Open questions
 
@@ -951,9 +1005,15 @@ of `own`-holding elements with the scope-exit compare, owning operations on
 both pools, owned relative links, and a sample
 ([33_owned_handles](../../samples/33_owned_handles.goose)). The rules as
 built are in [reference §14](../reference.md#owning-handles) and
-[spec §5.5](../goose_spec.md#55-owning-handles-experimental). Not built: the
-affine form (4.5), release as a shrink (4.8), `clear_all`, `handle_of`, and
-all of section 5. What the build leaves open, and in which order to take it
+[spec §5.5](../goose_spec.md#55-owning-handles-experimental). Also built on
+this branch: release as a shrink (4.8), its views living in variables of
+their own, never stored, and the release judged against the views that come
+back through a borrowing call or a branch's merged value, as judged the ones
+bound directly, and against the claims checked at a return, long-distance
+ones included: the unwind between a `return … from` and its target runs
+those frames' defers, so a view of a value claimed there is refused as at
+any other exit. Not built: the affine form (4.5), `clear_all`,
+`handle_of`, and all of section 5. What the build leaves open, and in which order to take it
 up, is [10.1](#101-what-is-left-open).
 
 Where the implementation departs from sections 4 and 6:

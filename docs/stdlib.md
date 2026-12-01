@@ -841,7 +841,9 @@ trusted fn resize<T>(pool: slice_pool<T>&, s: own T[:], n: i64) -> own T[:]
 The owning forms are `alloc_slice`, `alloc_copy`, `free_slice` and
 `realloc_slice` with the run typed `own T[:]`: its holder must pass it to
 `release`, or to `resize`, which returns the run that replaces it, exactly
-once. An empty run owns nothing and is released harmlessly. Elements with
+once. An empty run owns nothing and is released harmlessly: a run's claim is
+the claims of its elements, which is why `resize` releases only the tail
+a shrink gives up. Elements with
 own fields of their own are not supported in a run.
 
 ```goose

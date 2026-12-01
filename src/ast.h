@@ -658,11 +658,50 @@ struct Roots {
     }
 };
 
+// The handles a view answers to (§5.5), at most four without saturation: a
+// branch's join unions the paths' answers, and past four the mark saturates
+// -- it then names every handle, so consumes are judged as if the view
+// still answered to them (the store rule reads only that it is not empty).
+struct OwnViewMark {
+    VarDef *v[4] = {};
+    int n = 0;
+    bool saturated = false;
+    bool has(VarDef *vd) const {
+        if (saturated) return true;
+        for (auto k = 0; k < n; k++) if (v[k] == vd) return true;
+        return false;
+    }
+    bool any() const { return n > 0 || saturated; }
+    void add(VarDef *vd) {
+        if (saturated || has(vd)) return;
+        if (n >= 4) { saturated = true; return; }
+        v[n++] = vd;
+    }
+    void clear() { n = 0; saturated = false; }
+    // The handles both paths' bindings may name: the union of this path's
+    // and the other's, saturating past four (the consume of any handle a
+    // saturated view may name is then judged as if it answered to it). The
+    // union keeps samples from both sides, so a saturated mark always names
+    // at least one answerable handle: a path may have emptied its binding
+    // (a rebind), and a diagnostic still names the handle it may name.
+    void union_with(const OwnViewMark &o) {
+        for (auto k = 0; k < o.n; k++) add(o.v[k]);
+        if (o.saturated) saturated = true;
+    }
+    bool operator==(const OwnViewMark &) const = default;
+};
+
 // Where a reference or slice points, as the lifetime system tracks it (§9):
 // its roots, and the provenance bits. The checked value of an expression
 // (Val), a location (TypeCheck::LVal) and the binding a reference variable
 // holds (VarDef::ref) all carry one.
 struct Prov : Roots {
+    // The own handles this value was read out of (§5.5), none on anything
+    // the checker judges as a place: the consume of a handle looks for the
+    // views still bound from it (OwnShrunkAt). Carried per path: a rebind
+    // replaces it, a branch's join unions the paths' (JoinFlow), so the
+    // consume of a handle after the join sees every path's answer.
+    OwnViewMark ownviews;
     bool writable = false;       // Writable provenance (§9.5).
     // A `bytes_of` view (docs/design/serialization.md): a u8 slice over the
     // element region of an array of some other type. The shrink scans of §5.1
@@ -1727,7 +1766,10 @@ enum SizeClass { SC_FIXED, SC_VARIABLE, SC_RESIZABLE, SC_ROOT };
 // (docs/design/ownership.md): flow state, saved and joined with definite
 // assignment (TypeCheck::FlowState). It holds its value, a `defer` written
 // before here releases it at the exits of the scope `claim` (a
-// Scope::serial), it was consumed, or the paths here disagree; or it is an
+// Scope::serial; `claimblock` is the block whose statements hold that
+// `defer`, captured when it claimed, since the function body a claim's own
+// scope pairs with is off blockpos by the time the claim discharges), it was
+// consumed, or the paths here disagree; or it is an
 // optional reference or a slice known to be null or empty, which reads as
 // that and owes nothing. `empty` has a bit per own field of a struct it is
 // or points at (TypeCheck::OwnLeaves) that is known to hold nothing; `at`
@@ -1738,6 +1780,7 @@ struct OwnFlow {
     uint32_t empty = 0;
     int claim = 0;
     const Node *at = nullptr;
+    struct Block *claimblock = nullptr;
     bool operator==(const OwnFlow &o) const {
         return state == o.state && empty == o.empty && claim == o.claim;
     }

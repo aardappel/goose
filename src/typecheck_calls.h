@@ -475,6 +475,20 @@ inline Val TypeCheck::ResolveCall(Call *c, vector<SFunction *> &cands, FnSpec *e
         BindBranchesByRef(argnodes, argvals, best.paramtypes, best.sf, premarks, -1,
                           best.nwritten);
     }
+    // The verb the consume of each own-taking argument names (§5.5): what
+    // the call is called. A member's own name is its operation (
+    // `bytes.release(s)` asks to release), a bare call's name the function
+    // it names; the map outlives phase 2's checks of the same node.
+    auto verb = VerbOf(c);
+    for (size_t i = 0; i < best.nwritten && i < argnodes.size(); i++) {
+        if (!HoldsOwn(best.paramtypes[i])) continue;
+        auto an = argnodes[i];
+        while (auto u = Is<Unary>(an)) {
+            if (!u->synth) break;
+            an = u->child;
+        }
+        if (Is<Ident>(an)) consumeverbs.insert_or_assign(an, verb);
+    }
     RecheckArgs(c, cands, best, denv, argnodes, -1, {}, entry);
     // Where phase 2 waits, no argument has met its parameter: an own
     // variable passed to one that takes it over is the callee's all the
@@ -491,7 +505,7 @@ inline Val TypeCheck::ResolveCall(Call *c, vector<SFunction *> &cands, FnSpec *e
                 an = u->child;
             }
             if (auto id = Is<Ident>(an); id && id->vdef && id->vdef->owned)
-                ConsumeVar(id->vdef, an);
+                ConsumeVar(id->vdef, an, VerbFor(an));
         }
     }
     auto argsreach = reachable;
@@ -601,6 +615,14 @@ inline void TypeCheck::TakeArgsAsChecked(Call *c, vector<Node *> &argnodes,
         return;
     RewindFlow(entry);
     for (auto a : argnodes) CheckWaitingArg(c, a, nullptr, true);
+}
+
+// The word the call's consume is asked in (§5.5): what is written, the
+// member of a member call or a bare call's function name.
+inline string_view TypeCheck::VerbOf(Call *c) {
+    if (auto d = Is<Dot>(c->callee)) return d->name;
+    if (auto i = Is<Ident>(c->callee)) return i->name;
+    return string_view();
 }
 
 // What a call's callees do once its arguments are checked again: one, or a
@@ -3700,6 +3722,13 @@ inline Val TypeCheck::RetAltVal(FnSpec *spec, const RootAlt &alt, vector<Val> &a
         x.freshview = (view ? a.held.freshview : IsRefOrSlice(spec->argtypes[p]) && a.freshview) &&
                       !alt.slotread;
         x.writable = view ? a.held.writable : a.writable;
+        // A view read out of the parameter's storage names the own handles
+        // the argument was read out of (§5.5): the consume of one releases
+        // what the result names, and the caller judges the result's uses
+        // against the mark, as it judges a direct view's. What a return read
+        // out of a slot is no such view: the store rule keeps own views out
+        // of storage, so a slot read is a slice something stored.
+        if (!alt.slotread) x.ownviews = a.ownviews;
         v = first ? x : MergeVals(v, true, x, true, at, true);
         first = false;
         if (!spec->inprogress) break;
@@ -3985,6 +4014,44 @@ inline void TypeCheck::CheckReturn(Return *r) {
             }
         }
         RecordReturn(tspec, vals, r);
+    }
+    // A defer's claim consumes what it releases at every exit of its scope,
+    // this return included (§4.3): a view of a claimed handle returned here
+    // would read stale bytes in the caller (§5.5). This is a long-distance
+    // return where it is written below the target's frame: the unwind runs
+    // the epilogues between here and the target as well, so what is judged
+    // is every claim from the target's scopes down, which the scan below
+    // reads off the target's frame. A mark saturated past four names every
+    // handle, not just the samples it kept, so the identity loop cannot read
+    // it: it is judged against any handle whose claim this return's defers
+    // run, the first one standing for the rest.
+    if (ownused && reachable) {
+        VarDef *anyclaim = nullptr;
+        for (auto i = frames[tf].scopebase; i < (int)scopes.size() && !anyclaim; i++)
+            if (scopes[i].ownclaims)
+                for (auto ov : vars)
+                    if (ov->owned && ov->own.state == OS_CLAIMED &&
+                        ov->own.claim == scopes[i].serial) {
+                        anyclaim = ov;
+                        break;
+                    }
+        for (auto &v : vals) {
+            if (v.isnull || v.emptyarr) continue;
+            if (v.ownviews.saturated) {
+                if (anyclaim)
+                    Error(r, cat("what this return hands on is a view of ", anyclaim->name,
+                                 ", which the defer", OwnWhere(anyclaim->own.at),
+                                 " releases as it exits (§5.5)"));
+                continue;
+            }
+            for (auto k = 0; k < v.ownviews.n; k++) {
+                auto ov = v.ownviews.v[k];
+                if (ov->own.state == OS_CLAIMED)
+                    Error(r, cat("what this return hands on is a view of ", ov->name,
+                                 ", which the defer", OwnWhere(ov->own.at),
+                                 " releases as it exits (§5.5)"));
+            }
+        }
     }
     // The return leaves every scope of its function, and of the calls
     // between here and it: nothing they declared may still hold an own

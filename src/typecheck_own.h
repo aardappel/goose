@@ -188,7 +188,7 @@ inline void TypeCheck::UseOwn(VarDef *vd, const Node *at) {
 }
 
 // vd's value passes to what `at` hands it to.
-inline void TypeCheck::ConsumeVar(VarDef *vd, Node *at) {
+inline void TypeCheck::ConsumeVar(VarDef *vd, Node *at, string_view op) {
     if (!reachable) return;
     // A struct's own fields lie in storage a reference may still name: the
     // move leaves them empty, so that nothing reads its claims out of them
@@ -203,7 +203,7 @@ inline void TypeCheck::ConsumeVar(VarDef *vd, Node *at) {
         case OS_HELD: case OS_EMPTY: break;
         case OS_CONSUMED:
             Error(at, cat(vd->name, " was consumed", OwnWhere(o.at), " already: an own value is "
-                          "consumed once"));
+                          "consumed exactly once"));
         case OS_CLAIMED:
             Error(at, cat(vd->name, " is consumed here and again by the defer", OwnWhere(o.at),
                           ", which releases it when its block ends: keep one of the two"));
@@ -215,6 +215,15 @@ inline void TypeCheck::ConsumeVar(VarDef *vd, Node *at) {
     o.claim = 0;
     o.at = at;
     moved();
+    OwnShrunkAt(at, vd, op);
+}
+
+// The verb the consume message names for an argument's consume: what this
+// node was recorded as when its consuming call was resolved, or the spec's
+// umbrella consume (§5.5) where nothing was.
+inline string_view TypeCheck::VerbFor(Node *n) {
+    auto it = consumeverbs.find(n);
+    return it == consumeverbs.end() ? string_view("consume") : it->second;
 }
 
 // Whether n names storage that is no tracked variable of its own: a field,
@@ -254,7 +263,7 @@ inline void TypeCheck::ConsumeOwn(Node *n, bool pointee) {
         inner = u->child;
     }
     if (auto id = Is<Ident>(inner); id && id->vdef && id->vdef->owned && !pointee) {
-        ConsumeVar(id->vdef, inner);
+        ConsumeVar(id->vdef, inner, VerbFor(inner));
         return;
     }
     if (pointee) {
@@ -271,6 +280,109 @@ inline void TypeCheck::ConsumeOwn(Node *n, bool pointee) {
     auto &f = cur.ownfresh;
     f.erase(remove(f.begin(), f.end(), n), f.end());
     if (inner != n) f.erase(remove(f.begin(), f.end(), inner), f.end());
+}
+
+// The consume of the handle is a shrink (docs/design/ownership.md §4.8, and
+// §5.5 of the spec): every plain view rooted at the handle -- bound from it
+// (RefProvOf), or through a borrow of what it points at, which carries the
+// same root -- must have met its last use before the consume, as for a
+// shrink of a grown array (§5.2's UsedAfter). The release frees the slot for
+// its reuse, and a take or replace hands the value on: what the view names
+// reads stale bytes or belongs to the taker then. The scan is the one the
+// shrink rules run (ShrinkScanVars), over the variables in scope; views in
+// holders cannot exist, the store rule keeps them out (FitsPlain). A use a
+// defer body makes of the handle is liveness at the exits too (§5.5, §6.6):
+// the discharge of a claim -- the release a defer body wrote -- has the
+// bodies of its block's defers written before it and of every enclosing
+// block running after it, and so has a consume the program performs itself
+// with the bodies its block's earlier defers have (OwnLaterBodyUses).
+inline void TypeCheck::OwnShrunkAt(const Node *at, VarDef *vd, string_view op, int claimidx,
+                                   Block *claimblock) {
+    // A struct value that owns fields is no handle: its borrows answer for
+    // its fields (OwnPath), not for the value's views.
+    if (!ownused || deferbodies || !reachable || !vd->type || !vd->type->oq) return;
+    ShrinkScanVars([&](VarDef *v) {
+        if (v == vd || v->owned || v->componentowner) return;
+        if (!v->type || !IsRefOrSlice(v->type)) return;
+        if (!v->refrootknown || !v->ref.ownviews.has(vd)) return;
+        if (auto d = OwnLaterBodyUses(vd, v, at, claimidx, claimblock)) {
+            Error(at, cat("cannot ", op, " ", vd->name, " while ", v->name,
+                          " is still used: the body of the defer", OwnWhere(d),
+                          ", which runs after this ", op, ", uses ", v->name, ", which may "
+                          "hold a view of what it frees or hands on (§5.5, §6.6)"));
+            return;
+        }
+        if (!UsedAfter(v)) return;
+        Error(at, cat("cannot ", op, " ", vd->name, " while ", v->name,
+                      " is still used: it may hold a view of what the consume of ",
+                      vd->name, " frees or hands on (§5.5)"));
+    });
+    // A later body that names the handle itself reads it as its plain type,
+    // and takes what views of it it wants there: at every exit it runs after
+    // the consume frees or hands the storage on.
+    if (auto d = OwnLaterBodyUses(vd, nullptr, at, claimidx, claimblock))
+        Error(at, cat("cannot ", op, " ", vd->name, " while the body of the defer", OwnWhere(d),
+                      ", which runs after this ", op, ", still uses it: a read of ", vd->name,
+                      " then is of what the ", op, " frees or hands on (§5.5, §6.6)"));
+}
+
+// The first defer whose body runs after the consume of the handle `vd` -- at
+// the exit or exits the checker stands at -- and names the view `view`, or
+// the handle itself where `view` is null: it keeps the view used, as liveness
+// is read at the exits (§5.5, as §5.1 reads liveness; §7.6). The order of the
+// bodies at an exit is §6.6's: innermost block first and latest first within
+// a block, so an enclosing block's exits come after an inner block's, and a
+// body of one block all runs at every exit of any block that encloses it
+// after every body of that inner block. A claim -- a release a defer body
+// wrote, discharged where the enclosing block's text ends or a jump leaves it
+// (`claimidx`) -- therefore has after it the bodies of the defers written
+// before its own in its block, and every body of every enclosing block; a
+// consume the code performs itself (claimidx -1) has after it the bodies of
+// the defers written before it in its block, and every body of the blocks
+// that enclose it. A body the checker has not reached yet names nothing
+// (NoteDeferMention), and what a consume's own statement and the claims
+// checked there it does is theirs to catch.
+inline Defer *TypeCheck::OwnLaterBodyUses(VarDef *vd, VarDef *view, const Node *at,
+                                          int claimidx, Block *claimblock) {
+    auto names = [&](Defer *d) {
+        auto it = defermentions.find(d);
+        if (it == defermentions.end()) return false;
+        auto &m = it->second;
+        auto has = view ? find(m.begin(), m.end(), view) != m.end()
+                    : find(m.begin(), m.end(), vd) != m.end();
+        return has;
+    };
+    // The body of the claim's own defer consumes the handle there: what
+    // earlier code of its body does is inside its body, not after the
+    // discharge. Any other body that names the handle borrows it.
+    auto claim = claimidx < 0 ? nullptr : Is<Defer>(at);
+    Defer *found = nullptr;
+    auto scan = [&](Block *b, size_t upto) {
+        for (size_t i = 0; i < upto && !found; i++) {
+            auto n = b->stmts[i];
+            if (auto d = n ? Is<Defer>(n) : nullptr; d && d != claim && names(d)) found = d;
+        }
+    };
+    // The defers written before the consume or the claim's defer in the
+    // block it is written in. For a claim, the block is the one the claim
+    // kept (CheckDefer); the function body a claim's scope pairs with is off
+    // blockpos by the time it discharges.
+    if (claimidx < 0 && !blockpos.empty()) {
+        scan(blockpos.back().block, blockpos.back().idx);
+    } else if (claimblock) {
+        for (size_t i = 0; i < claimblock->stmts.size() && !found; i++)
+            if (claimblock->stmts[i] == at) {
+                scan(claimblock, i);
+                break;
+            }
+    }
+    // Every block that encloses it, whose exits come later.
+    for (auto bi = (int)blockpos.size() - 1; bi >= 0 && !found; bi--) {
+        auto &bp = blockpos[bi];
+        if (claimidx < 0 ? bi == (int)blockpos.size() - 1 : bp.scopeidx >= claimidx) continue;
+        scan(bp.block, bp.block->stmts.size());
+    }
+    return found;
 }
 
 // A local array whose elements hold own values, or a root struct with a
@@ -421,6 +533,9 @@ inline void TypeCheck::OwnScopeEnd(const Scope &s, int scopeidx) {
             if (v->owned && v->own.state == OS_CLAIMED && v->own.claim == s.serial) {
                 v->own.state = OS_CONSUMED;
                 v->own.claim = 0;
+                auto claimblock = v->own.claimblock;
+                v->own.claimblock = nullptr;
+                OwnShrunkAt(v->own.at, v, "release", scopeidx, claimblock);
             }
 }
 
@@ -434,6 +549,9 @@ inline void TypeCheck::RunOwnClaims(int fromscope) {
             if (v->owned && v->own.state == OS_CLAIMED && v->own.claim == scopes[i].serial) {
                 v->own.state = OS_CONSUMED;
                 v->own.claim = 0;
+                auto claimblock = v->own.claimblock;
+                v->own.claimblock = nullptr;
+                OwnShrunkAt(v->own.at, v, "release", i, claimblock);
             }
     }
 }
@@ -622,6 +740,7 @@ inline Val TypeCheck::CheckTake(Call *c, vector<Node *> &args) {
         base->own.state = OS_EMPTY;
         base->own.at = args[0];
         base->own.empty = OwnLeafMask(base->type);
+        OwnShrunkAt(args[0], base, "take");
     } else if (tracked) {
         if (deferbodies && Depth(base) <= DeferDepth())
             Error(c, cat("a defer claims a whole own variable, not a field of one: take ",
@@ -682,6 +801,7 @@ inline Val TypeCheck::CheckReplace(Call *c, vector<Node *> &args) {
             Error(c, cat(base->name, " is released by the defer", OwnWhere(base->own.at),
                          ": the value replace returns would be released as well"));
         base->own = OwnFlow {};
+        OwnShrunkAt(args[0], base, "replace");
     } else if (!lv.writable && !(lv.var && lv.var->owned)) {
         Error(c, cat("cannot replace ", ExprStr(args[0]), " through a non-writable value "
                      "(const, or a read-only instantiation, §9.5)"));

@@ -260,6 +260,11 @@ struct TypeCheck {
         bool maybeassigned = false;
         TypeExpr *narrowed = nullptr;
         OwnFlow own;                // Of a variable carrying an obligation (VarDef::owned).
+        // The own handles a reference or slice variable's binding answers for
+        // on this path (§5.5): a rebind replaces it, a branch's join unions
+        // the paths', so the consume of one handle after the join judges the
+        // views of every path that reaches it (JoinFlow).
+        OwnViewMark ownviews;
         bool operator==(const VarFlow &) const = default;
     };
     struct FlowEntry {
@@ -1384,6 +1389,10 @@ struct TypeCheck {
     VarDef *StoredIntoGrowShrink(const Val &v, const Roots &roots, TypeExpr *t, bool holder,
                                  bool *reach);
     string NeverStoredError(VarDef *root, bool may, bool reach);
+    // The tail the never-stored rules share (§5.2's grow-shrink arrays,
+    // §5.5's own handles), and the own-view store rule's message.
+    string NeverStoredTail(string_view rule);
+    string OwnViewStoredError(const Val &v);
     string ReachedThroughStr(VarDef *root);
     bool CycleStorable(VarDef *r);
     bool CycleStorable(const Roots &r);
@@ -2390,6 +2399,10 @@ struct TypeCheck {
     // checks per level. `phase2waits` holds the calls whose last check
     // waited, `nowait` the one CheckWaitingArg checks again in full.
     unordered_set<Node *> phase2waits;
+    // The verb the own-consume messages name per argument (§5.5): what the
+    // call is called -- `bytes.release(s)` asks to release -- so the message
+    // names the source's operation; anything else consumes.
+    unordered_map<Node *, string_view> consumeverbs;
     Node *nowait = nullptr;
     bool Phase2Waits(Call *c) {
         auto &p = cur.nodepath;
@@ -2583,8 +2596,21 @@ struct TypeCheck {
     string OwnWhere(const Node *at);
     static OwnFlow JoinOwn(const OwnFlow &a, const OwnFlow &b);
     void UseOwn(VarDef *vd, const Node *at);
-    void ConsumeVar(VarDef *vd, Node *at);
+    void ConsumeVar(VarDef *vd, Node *at, string_view op = "consume");
     void ConsumeOwn(Node *n, bool pointee = false);
+    string_view VerbFor(Node *n);
+    string_view VerbOf(Call *c);
+    // The release of a handle is a shrink (docs/design/ownership.md §4.8):
+    // every plain view rooted at it that is still used dies with it.
+    // `claimidx >= 0` is the scope whose end or jump discharges a claim, the
+    // release a defer body wrote, with the block it is written in; -1 is a
+    // consume the code performs itself.
+    void OwnShrunkAt(const Node *at, VarDef *vd, string_view op, int claimidx = -1,
+                     Block *claimblock = nullptr);
+    // The first defer whose body runs after the consume and names the view
+    // `view`, or the handle itself where `view` is null.
+    Defer *OwnLaterBodyUses(VarDef *vd, VarDef *view, const Node *at, int claimidx,
+                            Block *claimblock);
     VarDef *OwnVarNamed(Node *n);
     bool OwnPlace(Node *n);
     Val BorrowOwn(Node *n, Val v);

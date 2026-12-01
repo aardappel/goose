@@ -36,6 +36,7 @@ inline TypeCheck::LVal TypeCheck::CheckLValue(Node *n) {
         if (vd->isglobal) RequireAssigned(vd, n);
         id->vdef = vd;
         id->ownmove = false;
+        if (deferbodies) NoteDeferMention(vd);
         if (vd->owned && vd->assigned && ownassigning != n) UseOwn(vd, n);
         LVal lv;
         lv.type = vd->narrowed ? vd->narrowed : vd->type;
@@ -238,6 +239,14 @@ inline void TypeCheck::ReadBackLVal(LVal &lv) {
                            slotread, true);
     lv.TakeAlts(rb);
     for (auto &a : lv.alts) a.slotread = slotread;
+    // The read-back names what the stored view points at, and a view of it
+    // dies where THAT dies, not where the container lies: the store rule
+    // keeps views of own handles out of storage (§5.5), so the value a
+    // plain field or element holds points elsewhere, and a plain read of
+    // it answers to no handle, its base borrow's mark included. A field
+    // holding an own value is the exception: its consume empties it, and a
+    // plain read of it borrows the run that dies there.
+    if (!lv.type->oq) lv.ownviews.clear();
     lv.freshview = false;
     lv.reached = nullptr;
     lv.intemp = false;
@@ -1133,6 +1142,10 @@ inline bool TypeCheck::FitsAt(Val &v, TypeExpr *dt) {
                       "own value, or a trusted fn, makes one");
         return false;
     }
+    // The handle moves whole into a destination that owes it: no view is
+    // read out of it here, and the mark for the views it spawned (§5.5)
+    // rides no further, its consume having been judged where it began.
+    v.ownviews.clear();
     if (v.type->oq) v.type = ast.UnownedOf(v.type);
     if (!FitsPlain(v, ast.UnownedOf(dt))) return false;
     v.type = dt;
@@ -1222,9 +1235,36 @@ inline bool TypeCheck::FitsPlain(Val &v, TypeExpr *dt) {
         // Rebinding one of this activation's own variables is not a store
         // that could outlive it: what the variable is bound to came from
         // an activation that outlives this one, as the first binding did.
+        // The same holds for a local of an outer frame a body's check runs
+        // inside of -- a function value's or a nested function's binding of
+        // a local of the function it is written in: the store is the
+        // binding the body binds with, and the variable is storage whose
+        // activation owns the handle, so the consume scan there is what
+        // every later use of the view is judged by (§5.5). A global stays
+        // refused, as does any store into a field or element: storage of
+        // its own that the variable's consume scan does not walk.
         auto spec = CurRealFrame().spec;
-        auto ownvar = curdst.varbind && curdst.roots.Exact() &&
-                      curdst.roots.Root()->ownerspec == spec;
+        auto root = curdst.varbind && curdst.roots.Exact() &&
+                            !curdst.roots.Root()->isglobal
+                        ? curdst.roots.Root()
+                        : nullptr;
+        auto ownvar = root && root->ownerspec == spec;
+        auto captured = !ownvar && root && spec;
+        if (captured)
+            EachNamedVar((int)frames.size() - 1, spec, [&](int i) {
+                if (vars[i] == root) captured = true;
+            });
+        // A view read out of an own handle (§5.5, §4.8 of the design note)
+        // is never stored, as its handle's consume frees or hands on what it
+        // names: it lives in a variable of this activation (ownvar), is
+        // passed down or returned, and a slot holding it would outlive the
+        // consume and read what the slot next holds. An own destination
+        // cleared the mark at FitsAt: the whole handle moving in is the
+        // consume, and the views it spawned were its to judge.
+        if (v.ownviews.any() && !v.pointee && !ownvar && !captured) {
+            fitfail = OwnViewStoredError(v);
+            return false;
+        }
         if (!CycleStorable(roots) && spec && !ownvar && (spec->incycle || spec->sf->isrec)) {
             // A threaded parameter class may be stored while it stays
             // threaded, and only where every activation's store lands in
