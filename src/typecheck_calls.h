@@ -3995,11 +3995,15 @@ inline void TypeCheck::CheckReturn(Return *r) {
     }
     // A defer's claim consumes what it releases at every exit of its scope,
     // this return included (§4.3): a view of a claimed handle returned here
-    // would read stale bytes in the caller (§5.5). A mark saturated past
-    // four names every handle, not just the samples it kept, so the
-    // identity loop cannot read it: it is judged against any handle whose
-    // claim this return's defers run, the first one standing for the rest.
-    if (ownused && reachable && tf == (int)frames.size() - 1) {
+    // would read stale bytes in the caller (§5.5). This is a long-distance
+    // return where it is written below the target's frame: the unwind runs
+    // the epilogues between here and the target as well, so what is judged
+    // is every claim from the target's scopes down, which the scan below
+    // reads off the target's frame. A mark saturated past four names every
+    // handle, not just the samples it kept, so the identity loop cannot read
+    // it: it is judged against any handle whose claim this return's defers
+    // run, the first one standing for the rest.
+    if (ownused && reachable) {
         VarDef *anyclaim = nullptr;
         for (auto i = frames[tf].scopebase; i < (int)scopes.size() && !anyclaim; i++)
             if (scopes[i].ownclaims)
