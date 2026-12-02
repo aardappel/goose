@@ -964,6 +964,11 @@ inline string CodeGen::ExpandTopMarkers1(const string &b, TopCachePlan &plan,
             }
             continue;
         }
+        if (LineIs(rest, EXITFLUSHMARK)) {
+            for (size_t k = 0; k < toporder.size(); k++)
+                if (!active[k].empty()) store(out, ind0, (int)k);
+            continue;
+        }
         auto isflush = LineIs(rest, FLUSHMARK);
         if (isflush || LineIs(rest, RELOADMARK)) {
             auto reach = rest.substr(strlen(isflush ? FLUSHMARK : RELOADMARK));
@@ -1012,7 +1017,7 @@ inline string CodeGen::ExpandTopMarkers1(const string &b, TopCachePlan &plan,
             for (size_t p = 0; p < line.size();) {
                 if (!occurs(line, p, sl.root)) { nl += line[p++]; continue; }
                 auto after = p + sl.root.size();
-                if (occurs(line, p, sl.lenlv)) {
+                if (!synced[sl.stk] && !(p > 0 && line[p - 1] == '&') && occurs(line, p, sl.lenlv)) {
                     nl += lenlocal[j];
                     p += sl.lenlv.size();
                     continue;

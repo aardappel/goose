@@ -888,6 +888,7 @@ struct CodeGen {
     set<string> capstkexprs;            // The captured resizables' `<fv>_stk` spellings.
 
     static constexpr const char *FLUSHMARK = "@@gsflush@@";
+    static constexpr const char *EXITFLUSHMARK = "@@gsexitflush@@";
     static constexpr const char *RELOADMARK = "@@gsreload@@";
     static constexpr const char *LOOPMARK = "@@gsloop@@";
     static constexpr const char *TOPMARK = "@@gstop";
@@ -905,6 +906,7 @@ struct CodeGen {
     // carries what the call can reach, so expansion can sync just those --
     // "*" means everything, which is what a function exit needs.
     void MarkFlush(const string &reach = "*")  { if (markers) L(FLUSHMARK, reach); }
+    void MarkExitFlush()                       { if (markers) L(EXITFLUSHMARK); }
     void MarkReload(const string &reach = "*") { if (markers) L(RELOADMARK, reach); }
 
     bool markers = false;                // A specialization's body: markers are expanded.
