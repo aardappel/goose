@@ -1631,9 +1631,9 @@ inline string TypeCheck::ReadBackWhy(const Roots &r) {
 
 // Whether a value of type t holds an `of` by value, at any depth.
 inline bool TypeCheck::HoldsByValue(TypeExpr *t, TypeExpr *of, vector<TypeExpr *> &open) {
-    if (TypeEq(t, of)) return true;
+    if (TopConstEq(t, of) || LoadedTypeEq(t, of)) return true;
     for (auto o : open)
-        if (TypeEq(o, t)) return false;
+        if (TopConstEq(o, t)) return false;
     open.push_back(t);
     auto holds = t->kind == TY_ARRAY ? HoldsByValue(t->arr->sub, of, open)
                                      : AnyField(t, [&](TypeExpr *ft) {
@@ -1649,9 +1649,10 @@ inline bool TypeCheck::HoldsByValue(TypeExpr *t, TypeExpr *of, vector<TypeExpr *
 // something else, makes more.
 inline int TypeCheck::ElemArrayPlaces(TypeExpr *t, TypeExpr *of) {
     vector<TypeExpr *> open;
-    if (TypeEq(t, of)) return 2;
+    if (TopConstEq(t, of) || LoadedTypeEq(t, of)) return 2;
     if (t->kind == TY_ARRAY) {
-        if (!TypeEq(t->arr->sub, of)) return HoldsByValue(t->arr->sub, of, open) ? 2 : 0;
+        if (!TopConstEq(t->arr->sub, of) && !LoadedTypeEq(t->arr->sub, of))
+            return HoldsByValue(t->arr->sub, of, open) ? 2 : 0;
         return AnyField(of, [&](TypeExpr *ft) { return HoldsByValue(ft, of, open); }) ? 2 : 1;
     }
     auto n = 0;
@@ -1667,7 +1668,7 @@ inline bool TypeCheck::OneArrayOf(VarDef *r, TypeExpr *elem) {
     if (!r) return false;
     if (r->type) return ElemArrayPlaces(r->type, elem) == 1;
     for (auto e : r->onearray)
-        if (TypeEq(e, elem)) return true;
+        if (TopConstEq(e, elem) || LoadedTypeEq(e, elem)) return true;
     return false;
 }
 
@@ -1678,16 +1679,17 @@ inline bool TypeCheck::OneArrayOf(VarDef *r, TypeExpr *elem) {
 inline void TypeCheck::ArrayElemsReached(TypeExpr *t, vector<TypeExpr *> &out,
                                          vector<TypeExpr *> &open) {
     for (auto o : open)
-        if (TypeEq(o, t)) return;
+        if (TopConstEq(o, t)) return;
     open.push_back(t);
     if (t->kind == TY_REF) {
         ArrayElemsReached(LoadType(t->ref->sub), out, open);
     } else if (t->kind == TY_SLICE) {
         ArrayElemsReached(t->sub, out, open);
     } else if (t->kind == TY_ARRAY) {
+        auto sub = ast.PlainOf(t->arr->sub);
         auto seen = false;
-        for (auto e : out) seen = seen || TypeEq(e, t->arr->sub);
-        if (!seen) out.push_back(t->arr->sub);
+        for (auto e : out) seen = seen || TopConstEq(e, sub);
+        if (!seen) out.push_back(sub);
         ArrayElemsReached(t->arr->sub, out, open);
     } else {
         EachField(t, [&](TypeExpr *ft) { ArrayElemsReached(ft, out, open); });
