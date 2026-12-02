@@ -489,8 +489,8 @@ inline void CodeGen::EmitFormatInto(Loc lv, Node *a, Line ln, Call *c) {
     auto v = ArrayView(lv);
     auto limited = lv.t->arr->akind == A_LIMITED;
     auto t = a->exprtype;
-    if (!SimpleText(c, t) && !limited) {
-        // An aggregate renders straight into the resizable.
+    if (!SimpleText(c, t) && lv.t->arr->akind == A_GROW) {
+        // An aggregate renders straight into the grow-only array.
         Loc out = lv;
         out.lenlv = v.lenlv;
         if (out.hdr.empty()) Fail(ln, "internal: format destination without a header");

@@ -418,13 +418,13 @@ inline void CodeGen::CollectSpecs() {
                 // A result is built as the call's own type (str() passed as
                 // a slice or returned as a u8[..16], say) before it is fitted.
                 for (auto rt : c->rettypes) si.needssp |= NeedsStack(rt);
-                // A limited receiver takes anything rendered structurally
-                // from a builder of its own (EmitFormatInto).
+                // A receiver that is not grow-only takes anything rendered
+                // structurally from a builder of its own (EmitFormatInto).
                 if (c->builtin == B_FORMAT) {
                     auto an = c->ArgNodes();
                     auto recv = an[0]->exprtype;
                     if (recv->kind == TY_REF) recv = recv->ref->sub;
-                    if (recv->kind == TY_ARRAY && recv->arr->akind == A_LIMITED)
+                    if (recv->kind == TY_ARRAY && recv->arr->akind != A_GROW)
                         for (size_t i = 1; i < an.size(); i++)
                             si.needssp |= !SimpleText(FmtContext(c, an[i]), an[i]->exprtype);
                 }

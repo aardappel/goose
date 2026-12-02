@@ -863,10 +863,11 @@ inline void TypeCheck::CheckPrintable(Call *c, const char *what, vector<Node *> 
     Val builder;
     builder.Set(buffer, true);
     builder.writable = true;
-    if (out && ClassOf(DecayedType(*out)) == SC_RESIZABLE) builder = *out;
+    if (out && IsArrayKind(DecayedType(*out), A_GROW)) builder = *out;
     auto context = ast.New<Call>(c->line, c->callee);
     RenderSeen seen;
-    CheckRenderable(context, what, av.type, a, seen, av, builder);
+    auto hasheader = !av.lvalue || Referenceable(a, av);
+    CheckRenderable(context, what, av.type, a, seen, av, builder, hasheader);
     // A type that reaches itself through references is rendered below its
     // first level by a function of its own, which runs no format overload
     // (RenderFn): an overload for a part of it needs one for the type.
@@ -887,6 +888,7 @@ inline void TypeCheck::CheckPrintable(Call *c, const char *what, vector<Node *> 
 // overload a value of the variant type has (RenderLoc). `seen` holds the
 // types walked.
 inline TypeExpr *TypeCheck::OverloadedPart(Call *c, TypeExpr *t, vector<TypeExpr *> &seen) {
+    if (!IsRefOrSlice(t) && t->cq) t = ast.PlainOf(t);
     for (auto s : seen) if (TypeEq(s, t)) return nullptr;
     seen.push_back(t);
     for (auto &fs : c->fmtspecs) if (TypeEq(fs.first, t)) return t;
@@ -904,7 +906,10 @@ inline TypeExpr *TypeCheck::OverloadedPart(Call *c, TypeExpr *t, vector<TypeExpr
 }
 
 inline void TypeCheck::CheckRenderable(Call *c, const char *what, TypeExpr *t, Node *at,
-                                       RenderSeen &seen, Val value, const Val &out) {
+                                       RenderSeen &seen, Val value, const Val &out,
+                                       bool hasheader) {
+    value.writable &= !t->cq;
+    if (!IsRefOrSlice(t) && t->cq) t = ast.PlainOf(t);
     // A type met again on the path reaches itself through references. The
     // levels below render as this one does, from the struct, variant or ADT
     // a reference or slice leads to on by a function that runs no format
@@ -913,6 +918,7 @@ inline void TypeCheck::CheckRenderable(Call *c, const char *what, TypeExpr *t, N
         if (!TypeEq(s, t)) continue;
         while (t->kind == TY_REF || t->kind == TY_SLICE || t->kind == TY_ARRAY)
             t = t->kind == TY_REF ? t->ref->sub : t->kind == TY_SLICE ? t->sub : t->arr->sub;
+        if (!IsRefOrSlice(t) && t->cq) t = ast.PlainOf(t);
         for (auto r : seen.recurring) if (TypeEq(r, t)) return;
         seen.recurring.push_back(t);
         return;
@@ -920,8 +926,7 @@ inline void TypeCheck::CheckRenderable(Call *c, const char *what, TypeExpr *t, N
     seen.path.push_back(t);
     struct PopSeen { vector<TypeExpr *> &types; ~PopSeen() { types.pop_back(); } } pop { seen.path };
     value.type = t;
-    value.writable &= !t->cq;
-    if (UserFormat(c, t, value, out, seen.path.size() == 1 ? at : nullptr)) return;
+    if (UserFormat(c, t, value, out, seen.path.size() == 1 ? at : nullptr, hasheader)) return;
     // The argument itself, unless an overload takes it whole, is read where
     // it lies, around the overloads its parts run, so that storage stays in
     // use meanwhile (HeldOperands, the argument being rendered).
@@ -942,7 +947,7 @@ inline void TypeCheck::CheckRenderable(Call *c, const char *what, TypeExpr *t, N
     } popwalk { *this, walk };
     // A part lies in the value's storage, or where the value points: a slice
     // part's slot is the value, as writable as that is (UserFormatIn).
-    auto child = [&](TypeExpr *ft, bool throughref, int component = -1) {
+    auto child = [&](TypeExpr *ft, bool throughref, int component, bool childhdr) {
         auto v = value;
         if (component >= 0) v.TakeAlts(ProjectRoots(value, t, component));
         v.hasslot = ft->kind == TY_SLICE;
@@ -953,18 +958,18 @@ inline void TypeCheck::CheckRenderable(Call *c, const char *what, TypeExpr *t, N
             v.TakeAlts(ReadBackRoot(ft, v, value.byteview, hascontents ? &contents : nullptr));
             v.writable = SlotLoadWritable(ft, value.writable);
         }
-        CheckRenderable(c, what, ft, at, seen, v, out);
+        CheckRenderable(c, what, ft, at, seen, v, out, childhdr);
     };
     switch (t->kind) {
         case TY_INT: case TY_FLT: case TY_BOOL: return;
-        case TY_ARRAY: child(t->arr->sub, IsRefOrSlice(t->arr->sub)); return;
-        case TY_SLICE: child(t->sub, IsRefOrSlice(t->sub)); return;
-        case TY_REF: child(t->ref->sub, false); return;
+        case TY_ARRAY: child(t->arr->sub, IsRefOrSlice(t->arr->sub), -1, false); return;
+        case TY_SLICE: child(t->sub, IsRefOrSlice(t->sub), -1, false); return;
+        case TY_REF: child(t->ref->sub, false, -1, true); return;
         case TY_STRUCT: case TY_ENUM: case TY_VARIANT:
             if (ClassOf(t) == SC_ROOT) {
                 auto si = GetStructInst(t);
                 for (size_t i = 0; i < si->ftypes.size(); i++)
-                    if (auto ft = si->ftypes[i]) child(ft, IsRefOrSlice(ft), (int)i);
+                    if (auto ft = si->ftypes[i]) child(ft, IsRefOrSlice(ft), (int)i, true);
                 return;
             }
             // An overload rendering one part of a fixed-mode value may
@@ -973,7 +978,10 @@ inline void TypeCheck::CheckRenderable(Call *c, const char *what, TypeExpr *t, N
             // takes once the tag is read (RenderLoc), a read-only temporary,
             // as a construct's value is.
             if (t->kind == TY_ENUM && !t->enu->varmode) value = TempCopy(value);
-            EachField(t, [&](TypeExpr *ft) { child(ft, IsRefOrSlice(ft)); });
+            {
+                auto childhdr = t->kind == TY_STRUCT && hasheader && GetStructInst(t)->frameobj;
+                EachField(t, [&](TypeExpr *ft) { child(ft, IsRefOrSlice(ft), -1, childhdr); });
+            }
             return;
         default:
             Error(at, cat(what, " cannot render a value of type ", TypeStr(t)));
@@ -988,14 +996,15 @@ inline void TypeCheck::CheckRenderable(Call *c, const char *what, TypeExpr *t, N
 // (docs/design/namespaces.md). `arg` is the argument where the value is all
 // of it, else null.
 inline FnSpec *TypeCheck::UserFormat(Call *c, TypeExpr *t, const Val &value, const Val &out,
-                                     Node *arg) {
+                                     Node *arg, bool hasheader) {
     auto tns = NominalNs(t);
-    if (auto sp = UserFormatIn(c, t, tns, value, out, arg)) return sp;
-    return tns.empty() ? nullptr : UserFormatIn(c, t, {}, value, out, arg);
+    if (auto sp = UserFormatIn(c, t, tns, value, out, arg, hasheader)) return sp;
+    return tns.empty() ? nullptr : UserFormatIn(c, t, {}, value, out, arg, hasheader);
 }
 
 inline FnSpec *TypeCheck::UserFormatIn(Call *c, TypeExpr *t, string_view ns,
-                                      const Val &value, const Val &out, Node *arg) {
+                                      const Val &value, const Val &out, Node *arg,
+                                      bool hasheader) {
     auto n = ast.FindNS(ns);
     if (!n) return nullptr;
     auto fit = n->functionmap.find("format");
@@ -1071,6 +1080,10 @@ inline FnSpec *TypeCheck::UserFormatIn(Call *c, TypeExpr *t, string_view ns,
             Error(c, cat("copying a value of type ", TypeStr(t), ", which contains "
                          "self-relative references, into the format overload taking it by "
                          "value is not supported; take it by reference"));
+        if (IsPlainRef(pt1) && ClassOf(pt1->ref->sub) == SC_RESIZABLE && !hasheader)
+            Error(c, cat("cannot pass ", TypeStr(t), " by reference to its format overload: "
+                         "it is nested in a variable-size prefix or an ADT payload and has no "
+                         "header of its own"));
         auto sp = GetOrCreateSpec(mi, argvals, c);
         // A kill in the value empties the argument's part, where it is all
         // of the value; the builder has no node here, and holds no references.
