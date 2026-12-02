@@ -1543,6 +1543,8 @@ struct CodeGen {
     // write (StableArg): such an argument is passed as a pointer to the
     // variable itself, with no copy.
     map<FnSpec *, vector<bool>> unwrittenparams;
+    map<FnSpec *, set<const VarDef *>> writablealiased;
+    const set<const VarDef *> &WritableAliased(FnSpec *sp);
     bool ParamUnwritten(FnSpec *sp, size_t i);
     bool StableArg(Node *n, TypeExpr *pt);
     // A spec's read-only by-pointer parameters that it hands, at their only
