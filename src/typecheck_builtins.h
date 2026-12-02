@@ -9,6 +9,16 @@ namespace goose {
 // ------------------------------------------------------------------
 // Builtins (§3.7, §9.3, §11.2) and array members (§3.3, §5.4).
 
+inline Val TypeCheck::CheckElemSliceArg(Call *c, const char *op, Node *arg, TypeExpr *elem,
+                                        TypeExpr *what) {
+    auto sv = CheckV(arg, nullptr);
+    if (IsPlainRef(sv.type) && sv.type->ref->sub->kind == TY_SLICE) sv = DecayRef(sv);
+    arg->exprtype = sv.type;
+    if (sv.type->kind != TY_SLICE || !TypeEq(sv.type->sub, elem))
+        Error(c, cat(".", op, " takes a slice of ", TypeStr(what), ", got ", TypeStr(sv.type)));
+    return sv;
+}
+
 // One entry for every builtin (builtins.h), for both spellings — f(a, b)
 // and a.f(b) arrive with a uniform argument list (receiver first). The
 // table drives arity, receiver kind/provenance, simple signatures and the
@@ -373,18 +383,6 @@ inline Val TypeCheck::CheckBuiltin(Call *c, const BuiltinDef &d, vector<Node *> 
                          rv.reusable ? ", not on the slot pools of reusable" : "",
                          notpoolref(RU_SLICES), " (§5.4)"));
     }
-    if (d.kind == B_MOVE_FROM) {
-        if (ClassOf(elem) != SC_FIXED)
-            Error(c, ".move_from requires fixed-size elements");
-        auto sv = CheckV(args[1], nullptr);
-        args[1]->exprtype = sv.type;
-        if (sv.type->kind != TY_SLICE || !TypeEq(sv.type->sub, elem))
-            Error(c, cat(".move_from takes a slice of ", TypeStr(elem), ", got ", TypeStr(sv.type)));
-        if (HasRelRefT(elem))
-            Error(c, ".move_from cannot copy elements containing self-relative references");
-        AppendedCopies(args[1], sv, elem, rv);
-        return VoidVal();
-    }
     // A pending `var x = []` receiver learns its element type from what
     // is first pushed or appended into it (§4.2).
     if (elem && elem->kind == TY_VOID) {
@@ -457,12 +455,7 @@ inline Val TypeCheck::CheckBuiltin(Call *c, const BuiltinDef &d, vector<Node *> 
     // it (§5.1); pop, pop_n and resize also need an element the shrink can
     // find, which a sequential array has not got.
     auto shrink = (d.flags & BF_SHRINKS) != 0;
-    if (ak == A_GROW && shrink) {
-        CheckGrowShrink(c, d.name, args[0], rv);
-        if (d.kind != B_CLEAR && ClassOf(elem) != SC_FIXED)
-            Error(c, cat(".", d.name, " needs fixed-size elements: ", TypeStr(rv.type),
-                         " is sequential (§3.3)"));
-    }
+    if (ak == A_GROW && shrink) CheckGrowShrink(c, d.name, args[0], rv);
     // A grow-shrink array shrinks from anywhere, provided nothing in scope
     // refers into it (§5.2).
     if (ak == A_GROWSHRINK && shrink)
@@ -470,6 +463,16 @@ inline Val TypeCheck::CheckBuiltin(Call *c, const BuiltinDef &d, vector<Node *> 
                       IsPlainRef(rv.type) ? rv.type->ref->sub : rv.type,
                       d.kind == B_RESIZE && ResizesToMark(args[0], args[1]) ? SB_BALANCED
                                                                             : SB_UNBALANCED);
+    if ((d.flags & BF_FIXELEM) && ClassOf(elem) != SC_FIXED)
+        Error(c, cat(".", d.name, " needs fixed-size elements: ", TypeStr(rv.type),
+                     " is sequential (§3.3)"));
+    if (d.kind == B_MOVE_FROM) {
+        auto sv = CheckElemSliceArg(c, d.name, args[1], elem, elem);
+        if (HasRelRefT(elem))
+            Error(c, ".move_from cannot copy elements containing self-relative references");
+        AppendedCopies(args[1], sv, elem, rv);
+        return VoidVal();
+    }
     // resize has two forms (§3.3); a target below zero is caught at runtime.
     if (d.kind == B_RESIZE) {
         CheckIntAny(args[1]);
@@ -491,9 +494,6 @@ inline Val TypeCheck::CheckBuiltin(Call *c, const BuiltinDef &d, vector<Node *> 
     // whole number of elements and inside the length, so the division is
     // exact and nothing has to be bounds-checked.
     if (d.kind == B_INDEX_OF) {
-        if (ClassOf(elem) != SC_FIXED)
-            Error(c, cat(".index_of needs fixed-size elements: ", TypeStr(rv.type),
-                         " is sequential (§3.3)"));
         auto av = CheckV(args[1], nullptr);
         if (av.lvalue && av.type->kind != TY_REF && TypeEq(StorageType(av), elem))
             args[1] = AutoRef(args[1], av, false);
@@ -507,15 +507,8 @@ inline Val TypeCheck::CheckBuiltin(Call *c, const BuiltinDef &d, vector<Node *> 
         CheckRootedAtReceiver(c, d.name, rv, av, elem, "a reference", "§3.3");
     }
     if (d.kind == B_RANGE_INDEX || d.kind == B_CHECK_LENGTH) {
-        if (ClassOf(elem) != SC_FIXED)
-            Error(c, cat(".", d.name, " needs fixed-size elements: ", TypeStr(rv.type),
-                         " is sequential (§3.3)"));
         if (d.kind == B_RANGE_INDEX) {
-            auto sv = CheckV(args[1], nullptr);
-            args[1]->exprtype = sv.type;
-            if (sv.type->kind != TY_SLICE || !TypeEq(sv.type->sub, elem))
-                Error(c, cat(".range_index takes a slice of ", TypeStr(rv.type),
-                             ", got ", TypeStr(sv.type)));
+            auto sv = CheckElemSliceArg(c, d.name, args[1], elem, rv.type);
             // Empty slices from any storage (including default/null) yield
             // zero. Other origins are checked at runtime unless proven here.
             c->poolcheck = !RootedAtReceiver(rv, sv, elem);
@@ -534,11 +527,7 @@ inline Val TypeCheck::CheckBuiltin(Call *c, const BuiltinDef &d, vector<Node *> 
     // elements an operation adds are default values.
     if (d.kind == B_ALLOC_SLICE || d.kind == B_REALLOC_SLICE || d.kind == B_FREE_SLICE) {
         if (d.kind != B_ALLOC_SLICE) {
-            auto sv = CheckV(args[1], nullptr);
-            args[1]->exprtype = sv.type;
-            if (sv.type->kind != TY_SLICE || !TypeEq(sv.type->sub, elem))
-                Error(c, cat(".", d.name, " takes a slice of ", TypeStr(rv.type), ", got ",
-                             TypeStr(sv.type)));
+            auto sv = CheckElemSliceArg(c, d.name, args[1], elem, rv.type);
             if (!RootedAtReceiver(rv, sv, elem)) {
                 // Globals and this function's own variables are separate storage,
                 // so a slice exactly rooted at one is not the pool's when every
