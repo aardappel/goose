@@ -195,9 +195,92 @@ inline string SpecsText(const SFunction *sf, size_t most) {
 // The keyword of a `let`, `var` or `const` declaration.
 inline const char *VarKeyword(const VarDecl *vd) { return vd->isconst ? "const " : vd->isvar ? "var " : "let "; }
 
-inline string VarDefHeader(const VarDef *vd) {
-    auto s = vd->isparam ? cat("parameter ", vd->isvar ? "var " : "") : string(vd->isvar ? "var " : "let ");
-    Append(s, vd->name, ": ", TypeText(vd->type));
+// Hover headers show at most this many bytes of a const string initializer.
+inline constexpr size_t kMaxConstStrHoverBytes = 64;
+
+// Quote and escape a const string initializer for hover, truncating at a UTF-8
+// code-point boundary within max source bytes and escaping non-UTF-8 bytes as
+// \xNN so the JSON-RPC stream stays valid UTF-8.
+inline void AppendConstStrHover(string &out, string_view v, size_t max = kMaxConstStrHoverBytes) {
+    out += '"';
+    size_t i = 0;
+    auto truncated = false;
+    while (i < v.size()) {
+        auto seq = Utf8CharAt(v.data() + i, v.data() + v.size());
+        size_t step = seq.size() ? seq.size() : 1;
+        if (i + step > max) {
+            truncated = true;
+            break;
+        }
+        if (seq.size() > 1) {
+            out += seq;
+        } else {
+            char c = v[i];
+            switch (c) {
+                case '\n': out += "\\n"; break;
+                case '\t': out += "\\t"; break;
+                case '\r': out += "\\r"; break;
+                case 0:    out += "\\0"; break;
+                case '\\': out += "\\\\"; break;
+                case '"':  out += "\\\""; break;
+                default:
+                    if (seq.empty() || (uint8_t)c < 0x20 || (uint8_t)c == 0x7F) {
+                        char buf[8];
+                        snprintf(buf, sizeof(buf), "\\x%02x", (uint8_t)c);
+                        out += buf;
+                    } else {
+                        out += c;
+                    }
+            }
+        }
+        i += step;
+    }
+    if (truncated) out += "...";
+    out += '"';
+}
+
+inline string FormatConstIntSuffix(int64_t val, bool uns, string_view text) {
+    auto dec = uns ? cat((uint64_t)val) : cat(val);
+    auto nondec = !text.empty() &&
+                  (text[0] == '\'' || text.rfind("0x", 0) == 0 || text.rfind("0X", 0) == 0);
+    if (nondec) return cat(" = ", text, " // ", dec);
+    return cat(" = ", !text.empty() ? string(text) : dec);
+}
+
+inline string FormatConstHover(const ConstHover &h) {
+    switch (h.kind) {
+        case ConstHover::NONE:
+            return {};
+        case ConstHover::INT:
+            return FormatConstIntSuffix(h.ival, h.uns, h.text);
+        case ConstHover::FLT: {
+            string s = " = ";
+            if (h.isf32) CatFloat(s, (float)h.fval);
+            else CatFloat(s, h.fval);
+            return s;
+        }
+        case ConstHover::BOOL:
+            return h.bval ? " = true" : " = false";
+        case ConstHover::STR: {
+            string s = " = ";
+            AppendConstStrHover(s, h.text);
+            return s;
+        }
+    }
+    return {};
+}
+
+inline string ConstValueSuffix(const Analysis &an, const VarDef *def) {
+    if (!def) return {};
+    auto it = an.consthovers.find(def);
+    return it == an.consthovers.end() ? string {} : FormatConstHover(it->second);
+}
+
+inline string VarDefHeader(const Analysis &an, const VarDef *vd, const VarDecl *decl = nullptr) {
+    auto s = decl ? string(VarKeyword(decl))
+                  : vd->isparam ? cat("parameter ", vd->isvar ? "var " : "")
+                                : string(vd->isvar ? "var " : "let ");
+    Append(s, vd->name, ": ", TypeText(vd->type), ConstValueSuffix(an, vd));
     return s;
 }
 
@@ -644,8 +727,9 @@ inline HoverText HoverIdent(const Located &loc, const Occurrence &occ) {
     }
     if (auto ci = ResolvedIdent(an, occ)) {
         if (ci->vdef) {
-            h.header = VarDefHeader(ci->vdef);
-            if (auto vd = an.VarDeclOf(ci->vdef)) h.doc = DocText(vd->doc);
+            auto vd = an.VarDeclOf(ci->vdef);
+            h.header = VarDefHeader(an, ci->vdef, vd);
+            if (vd) h.doc = DocText(vd->doc);
             auto types = an.TypesOf(occ.node, 4);
             if (types.size() > 1) {
                 h.extra = "// in other instantiations:";
@@ -802,8 +886,9 @@ inline HoverText HoverOf(const Located &loc, const Occurrence &occ) {
                 return x && x->defs.size() > i && x->defs[i] && x->defs[i]->type;
             });
             auto def = c ? Is<VarDecl>(c)->defs[i] : nullptr;
-            h.header = cat(VarKeyword(vd), vd->names[i], ": ",
-                           def ? TypeText(def->type) : vd->type ? TypeText(vd->type) : string("?"));
+            h.header = def ? VarDefHeader(an, def, vd)
+                           : cat(VarKeyword(vd), vd->names[i], ": ",
+                                 vd->type ? TypeText(vd->type) : string("?"));
             h.doc = DocText(vd->doc);
             if (c) NoteExemplar(h, an, c);
             else if (!vd->isglobal) Append(h.doc, h.doc.empty() ? "" : "\n\n", NotChecked(an, occ.node));

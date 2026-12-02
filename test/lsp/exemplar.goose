@@ -78,3 +78,25 @@ fn main() {
 // lsp: complete 49:19 has takes_any
 // lsp: complete 49:19 lacks len
 // lsp: complete 49:19 lacks x
+
+fn exemplar_consts<T>(x: T, n: i64) -> i64 {
+    const EX_K = 10;
+    const EX_ALIAS = EX_K;
+    const EX_RT = n + 1;
+    const EX_OPQ = x;
+    print(EX_ALIAS);
+    print(EX_RT);
+    print(EX_OPQ);
+    let stop: i64 = x;
+    const UNCHK_LIT = 42;
+    stop + UNCHK_LIT
+}
+
+// lsp: hover 83:11 "const EX_K: const i64 = 10\n```"
+// lsp: hover 84:11 "const EX_ALIAS: const i64 = 10\n```"
+// lsp: hover 85:11 "const EX_RT: const i64\n```"
+// lsp: hover 86:11 "const EX_OPQ: const T\n```"
+// lsp: hover 87:11 "const EX_ALIAS: const i64 = 10\n```"
+// lsp: hover 88:11 "const EX_RT: const i64\n```"
+// lsp: hover 89:11 "const EX_OPQ: const T\n```"
+// lsp: hover 91:11 "const UNCHK_LIT: ?\n```"

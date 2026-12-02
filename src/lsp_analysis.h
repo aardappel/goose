@@ -99,6 +99,19 @@ struct FileIndex {
     }
 };
 
+// Folded scalar or string constant value for LSP `const` hover, computed in
+// Analysis::Build() after TypeCheckProgram and before Optimizer mutations.
+struct ConstHover {
+    enum Kind : uint8_t { NONE, INT, FLT, BOOL, STR };
+    Kind kind = NONE;
+    bool uns = false;      // INT: bits are a u64 above i64.max.
+    bool bval = false;     // BOOL: value.
+    bool isf32 = false;    // FLT: f32 storage width.
+    int64_t ival = 0;
+    double fval = 0;
+    string_view text;      // STR: string bytes; INT: literal spelling when preserved.
+};
+
 struct Analysis {
     unique_ptr<Ast> ast;
     bool parsed = false;            // Past resolution: the indexes stand on a whole program.
@@ -119,6 +132,7 @@ struct Analysis {
     // place is synthesized, such as a block's implicit `it`.
     unordered_map<const VarDef *, const VarDecl *> vardecls;
     unordered_map<const VarDef *, Place> defplaces;
+    unordered_map<const VarDef *, ConstHover> consthovers;
     // The variant a match pattern's name (its source Ident) resolved to.
     unordered_map<const Node *, const SVariant *> patternvariants;
     struct FvBinder { int idx; const Node *call; VarDef *vd; };
@@ -500,6 +514,7 @@ struct Analysis {
         // its own: those a const for generated, one set per entry, have no
         // counterpart among the source's.
         auto bind = [&](const VarDef *vd, Place p) { if (vd && p.Known()) defplaces[vd] = p; };
+        unordered_map<const VarDef *, pair<const VarDecl *, size_t>> declof;
         auto exemplar = false;
         function<void(Node *)> mark = [&](Node *n) {
             if (!n) return;
@@ -512,6 +527,7 @@ struct Analysis {
                 for (size_t i = 0; i < v->defs.size() && i < v->names.size(); i++) {
                     if (!v->defs[i]) continue;
                     vardecls[v->defs[i]] = Is<VarDecl>(n->Origin());
+                    declof[v->defs[i]] = { v, i };
                     bind(v->defs[i], PlaceOfView(fileidx, v->names[i]));
                 }
             } else if (auto fl = Is<ForLoop>(n)) {
@@ -548,6 +564,7 @@ struct Analysis {
             for (size_t i = 0; i < g->defs.size() && i < g->names.size(); i++) {
                 if (!g->defs[i]) continue;
                 vardecls[g->defs[i]] = g;
+                declof[g->defs[i]] = { g, i };
                 bind(g->defs[i], PlaceOfView(g->line.fileidx, g->names[i]));
             }
         }
@@ -560,6 +577,165 @@ struct Analysis {
             auto own = false;
             for (auto sf = sp->sf; sf && !own; sf = sf->outer) own = sf == sp->exemplar;
             if (own && sp->body) mark(sp->body);
+        }
+        // Evaluate checked `const` initializers here: TypeCheckProgram has
+        // finished (so VarDef::refwrite is final across all roots) and
+        // Optimizer has not yet mutated bodies or globals in place.
+        unordered_map<const VarDef *, ConstHover> cache;
+        unordered_set<const VarDef *> visiting;
+        auto isByteSeq = [](const TypeExpr *t) {
+            return t && ((t->kind == TY_SLICE && t->sub && IsU8(t->sub)) ||
+                         (t->kind == TY_ARRAY && t->arr && t->arr->sub && IsU8(t->arr->sub)));
+        };
+        auto toFlt = [](ConstHover v, bool f32) -> ConstHover {
+            if (v.kind == ConstHover::INT) {
+                v.fval = f32 ? (v.uns ? (double)(float)(uint64_t)v.ival : (double)(float)v.ival)
+                             : (v.uns ? (double)(uint64_t)v.ival : (double)v.ival);
+                v.kind = ConstHover::FLT;
+                v.uns = false;
+                v.text = {};
+            } else if (v.kind == ConstHover::FLT && f32) {
+                v.fval = (double)(float)v.fval;
+            }
+            v.isf32 = f32;
+            return v;
+        };
+        function<ConstHover(const Node *)> eval;
+        auto evalDef = [&](const VarDef *d) -> ConstHover {
+            if (!d || !d->type || d->isvar || d->unsized || d->refwrite) return {};
+            if (auto it = cache.find(d); it != cache.end()) return it->second;
+            if (!visiting.insert(d).second) return {};
+            ConstHover out;
+            if (auto it = declof.find(d); it != declof.end()) {
+                auto [vd, idx] = it->second;
+                if (!vd->byref && !vd->results && vd->inits.size() == vd->names.size() &&
+                    idx < vd->inits.size()) {
+                    auto v = eval(vd->inits[idx]);
+                    auto dt = d->type;
+                    if (IsIntT(dt) && !dt->ix && v.kind == ConstHover::INT) out = v;
+                    else if (dt->kind == TY_FLT && (v.kind == ConstHover::FLT || v.kind == ConstHover::INT))
+                        out = toFlt(v, IsF32(dt));
+                    else if (dt->kind == TY_BOOL && v.kind == ConstHover::BOOL) out = v;
+                    else if (isByteSeq(dt) && v.kind == ConstHover::STR) out = v;
+                }
+            }
+            visiting.erase(d);
+            return cache[d] = out;
+        };
+        eval = [&](const Node *n) -> ConstHover {
+            if (!n) return {};
+            if (auto il = Is<IntLit>(n)) {
+                ConstHover h;
+                h.kind = ConstHover::INT;
+                h.ival = il->val;
+                h.uns = il->uns;
+                h.text = il->text;
+                return h;
+            }
+            if (auto fl = Is<FltLit>(n)) {
+                bool f32 = fl->exprtype ? IsF32(fl->exprtype) : (fl->fixedtype && IsF32(fl->fixedtype));
+                ConstHover h;
+                h.kind = ConstHover::FLT;
+                h.isf32 = f32;
+                h.fval = f32 ? (double)(float)fl->val : fl->val;
+                return h;
+            }
+            if (auto bl = Is<BoolLit>(n)) {
+                ConstHover h;
+                h.kind = ConstHover::BOOL;
+                h.bval = bl->val;
+                return h;
+            }
+            if (auto sl = Is<StrLit>(n)) {
+                ConstHover h;
+                h.kind = ConstHover::STR;
+                h.text = sl->val;
+                return h;
+            }
+            if (auto id = Is<Ident>(n)) {
+                auto h = evalDef(id->vdef);
+                if (h.kind == ConstHover::INT) h.text = {};
+                return h;
+            }
+            if (auto a = Is<AsCast>(n); a && a->implicit) {
+                auto tt = a->totype ? a->totype : a->exprtype;
+                if (!tt || tt->kind != TY_FLT) return {};
+                auto v = eval(a->child);
+                if (v.kind != ConstHover::INT && v.kind != ConstHover::FLT) return {};
+                return toFlt(v, IsF32(tt));
+            }
+            if (auto u = Is<Unary>(n)) {
+                auto v = eval(u->child);
+                if (u->op == T_NOT && v.kind == ConstHover::BOOL) {
+                    v.bval = !v.bval;
+                    return v;
+                }
+                if (u->op == T_MINUS && v.kind == ConstHover::INT) {
+                    if (v.uns ? v.ival != INT64_MIN : v.ival == INT64_MIN) return {};
+                    v.ival = v.uns ? INT64_MIN : -v.ival;
+                    v.uns = false;
+                    v.text = {};
+                    return v;
+                }
+                if (u->op == T_MINUS && v.kind == ConstHover::FLT) {
+                    v.fval = -v.fval;
+                    if (u->exprtype && IsF32(u->exprtype)) {
+                        v.isf32 = true;
+                        v.fval = (double)(float)v.fval;
+                    }
+                    return v;
+                }
+                if (u->op == T_BITNOT && v.kind == ConstHover::INT) {
+                    auto s = (u->exprtype && IsIntT(u->exprtype)) ? u->exprtype->intstorage : IS_I64;
+                    auto w = WrapStorage(~v.ival, s);
+                    v.ival = w;
+                    v.uns = s == IS_U64 && w < 0;
+                    v.text = {};
+                    return v;
+                }
+                return {};
+            }
+            if (auto b = Is<Binary>(n); b && b->exprtype) {
+                auto l = eval(b->left), r = eval(b->right);
+                if (IsIntT(b->exprtype) && l.kind == ConstHover::INT && r.kind == ConstHover::INT) {
+                    auto s = b->exprtype->intstorage;
+                    int64_t res;
+                    if (!FoldIntOp(b->op, l.ival, r.ival, s, res)) return {};
+                    ConstHover h;
+                    h.kind = ConstHover::INT;
+                    h.ival = res;
+                    h.uns = s == IS_U64 && res < 0;
+                    return h;
+                }
+                if (b->exprtype->kind == TY_FLT && l.kind == ConstHover::FLT && r.kind == ConstHover::FLT) {
+                    bool f32 = IsF32(b->exprtype);
+                    double x = f32 ? (double)(float)l.fval : l.fval;
+                    double y = f32 ? (double)(float)r.fval : r.fval;
+                    double res;
+                    switch (b->op) {
+                        case T_PLUS:  res = x + y; break;
+                        case T_MINUS: res = x - y; break;
+                        case T_MUL:   res = x * y; break;
+                        case T_DIV:
+                            res = y != 0 ? x / y
+                                : (x == 0 || std::isnan(x)) ? (double)NAN
+                                : (std::signbit(x) != std::signbit(y) ? -1.0 : 1.0) * (double)INFINITY;
+                            break;
+                        default: return {};
+                    }
+                    ConstHover h;
+                    h.kind = ConstHover::FLT;
+                    h.isf32 = f32;
+                    h.fval = f32 ? (double)(float)res : res;
+                    return h;
+                }
+            }
+            return {};
+        };
+        for (auto &[d, di] : declof) {
+            if (!di.first->isconst) continue;
+            auto h = evalDef(d);
+            if (h.kind != ConstHover::NONE) consthovers[d] = h;
         }
     }
 };
