@@ -2603,7 +2603,7 @@ inline void TypeCheck::CheckVarDecl(VarDecl *vd, bool global) {
             // An annotated one's binding FitsAt has noted.
             if (global && !ann && !v->isnull)
                 NoteGlobalBinding(d, v->AsRoots(), v->byteview, PointeeOf(t), init->line);
-        } else if (v && HoldsPlainRef(t)) {
+        } else if (v && HoldsPlainRef(t) && !(ClassOf(t) == SC_ROOT && Is<StructLit>(init))) {
             NoteHolderBinding(d, *v, init);
         }
         if (vd->reusable) {

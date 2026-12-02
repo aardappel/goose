@@ -212,16 +212,10 @@ inline Val TypeCheck::CheckBuiltin(Call *c, const BuiltinDef &d, vector<Node *> 
                 Error(c, "copying a resizable ADT or variant is not supported by the "
                          "C backend yet; construct a fresh value or pass the owning "
                          "value by reference");
+            v = TempCopy(v);
             v.lvalue = false;
-            // Keep the copy node and its own storage root through every
-            // argument check. Its contents still borrow from the source.
-            if (!v.holderset && HoldsPlainRef(v.type)) {
-                v.contents = Bounds(v);
-                v.holderfrom = HolderSource(v);
-                v.holderset = true;
-            }
-            v.Set(TempRoot(), true);
-            v.writable = false;
+            v.pointee = false;
+            if (v.type->kind != TY_REF) v.alts[0].exact = true;
             c->rettypes.push_back(v.type);
             return v;
         }
@@ -2404,40 +2398,48 @@ inline void TypeCheck::CheckGlobalShrinks() {
         vector<VarDef *> arrays;
         if (!gs.bound) arrays.push_back(gs.arr);
         else {
-            auto consider = [&](VarDef *gd) {
-                if (gd && gd->type && !IsRefOrSlice(gd->type) &&
-                    CanContain(LoadType(gd->type), gs.bound))
+            auto consider = [&](auto &&self, VarDef *gd) -> void {
+                if (!gd || !gd->type) return;
+                if (ClassOf(gd->type) == SC_ROOT) {
+                    for (auto c : gd->components) self(self, c);
+                    return;
+                }
+                if (!IsRefOrSlice(gd->type) && CanContain(LoadType(gd->type), gs.bound))
                     arrays.push_back(gd);
             };
             for (auto g : ast.globals)
-                for (auto gd : g->defs) {
-                    consider(gd);
-                    for (auto c : gd->components) consider(c);
-                }
+                for (auto gd : g->defs) consider(consider, gd);
         }
         for (auto arr : arrays) {
             auto arrtype = gs.bound ? gs.bound : LoadType(arr->type);
-            for (auto g : ast.globals) {
-                for (auto gd : g->defs) {
-                    if (gd == arr || !gd->type || !HoldsPlainRef(gd->type)) continue;
-                    // A reference to nothing the array's storage can hold,
-                    // nor a u8 that may be a byte view of it, is no concern.
-                    vector<TypeExpr *> ps;
-                    RefPointees(gd->type, ps);
-                    auto fits = false;
-                    for (auto pt : ps)
-                        fits = fits || (IsU8(pt) && Viewable(arrtype)) || CanContain(arrtype, pt);
-                    if (!fits) continue;
-                    auto into = cat(gs.prefix, ": global ", gd->name,
-                                    " may hold a reference into ",
-                                    gs.bound ? string(arr->name) : string("it"));
-                    GlobalReach reach { *this, arr, arrtype, bycontainer, {}, {} };
-                    Line where;
-                    if (!reach.Holds(gd, &where)) continue;
-                    ErrorIn(LocOf(gs.at), cat(into, ", stored at ", Where(where), " (§5.1)"),
-                            gs.chain);
+            auto checkholder = [&](auto &&self, VarDef *gd) -> void {
+                if (!gd || !gd->type) return;
+                if (ClassOf(gd->type) == SC_ROOT) {
+                    for (auto c : gd->components) self(self, c);
+                    return;
                 }
-            }
+                if (gd == arr || !HoldsPlainRef(gd->type)) return;
+                // A reference to nothing the array's storage can hold,
+                // nor a u8 that may be a byte view of it, is no concern.
+                vector<TypeExpr *> ps;
+                RefPointees(gd->type, ps);
+                auto fits = false;
+                for (auto pt : ps)
+                    fits = fits || (IsU8(pt) && Viewable(arrtype)) || CanContain(arrtype, pt);
+                if (!fits) return;
+                auto owner = gd;
+                while (owner->componentowner) owner = owner->componentowner;
+                auto into = cat(gs.prefix, ": global ", owner->name,
+                                " may hold a reference into ",
+                                gs.bound ? string(arr->name) : string("it"));
+                GlobalReach reach { *this, arr, arrtype, bycontainer, {}, {} };
+                Line where;
+                if (!reach.Holds(gd, &where)) return;
+                ErrorIn(LocOf(gs.at), cat(into, ", stored at ", Where(where), " (§5.1)"),
+                        gs.chain);
+            };
+            for (auto g : ast.globals)
+                for (auto gd : g->defs) checkholder(checkholder, gd);
         }
     });
 }
@@ -2529,7 +2531,7 @@ inline bool TypeCheck::GlobalReach::Root(VarDef *r, bool exact, VarDef *from, Ty
 // does. A class no call reached stands for nothing.
 inline bool TypeCheck::GlobalReach::Class(VarDef *cr, bool exact, TypeExpr *pointee,
                                           bool byteview) {
-    if (!rooted.insert({ cr, exact }).second) return false;
+    if (!rooted.insert({ cr, exact, Fits(pointee, false), byteview }).second) return false;
     auto it = tc.classuses.find(cr);
     if (it == tc.classuses.end()) return false;
     for (auto &u : it->second) {
@@ -2560,12 +2562,14 @@ inline bool TypeCheck::GlobalReach::Holds(VarDef *x, Line *where) {
                 if (!a.exact || (a.root && Holds(a.root))) return true;
         return false;
     }
-    if (auto it = bycontainer.find(x); it != bycontainer.end()) {
-        for (auto i : it->second) {
-            auto &e = tc.madestores[i];
-            if (!Event(e)) continue;
-            if (where) *where = e.at;
-            return true;
+    for (auto c = x; c; c = c->componentowner) {
+        if (auto it = bycontainer.find(c); it != bycontainer.end()) {
+            for (auto i : it->second) {
+                auto &e = tc.madestores[i];
+                if (!Event(e)) continue;
+                if (where) *where = e.at;
+                return true;
+            }
         }
     }
     if (x->type && IsRefOrSlice(x->type) && x->refrootknown) {

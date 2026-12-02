@@ -2743,7 +2743,7 @@ struct TypeCheck {
         TypeExpr *arrtype;
         const map<VarDef *, vector<size_t>> &bycontainer;
         set<VarDef *> held;
-        set<pair<VarDef *, bool>> rooted;
+        set<tuple<VarDef *, bool, bool, bool>> rooted;
         bool Fits(TypeExpr *pointee, bool byteview);
         bool Root(VarDef *r, bool exact, VarDef *from, TypeExpr *pointee, bool byteview);
         bool Class(VarDef *cr, bool exact, TypeExpr *pointee, bool byteview);
@@ -3225,11 +3225,6 @@ struct TypeCheck {
             auto sf = ast.functions[i];
             if (sf->isthread) CheckRoot([&] { EnsureThreadSpec(sf, sf->line); });
         }
-        // Thread programs may not touch globals: that would be shared mutable
-        // memory between programs (§11.2).
-        for (auto sf : ast.functions)
-            if (sf->isthread && !sf->specs.empty() && !sf->specs[0]->failed)
-                CheckRoot([&] { CheckThreadGlobals(sf->specs[0]); });
         // NOTE: in this compilation model, code no call reaches would never be
         // typechecked at all. That is right for generic functions (they need a
         // caller's types), but silently skipping plain dead code makes for a
@@ -3249,6 +3244,13 @@ struct TypeCheck {
             exportcount++;
             CheckRoot([&] { CheckExport(sf); });
         }
+        // Thread programs may not touch globals: that would be shared mutable
+        // memory between programs (§11.2). Check every specialization,
+        // including generic workers spawned from unreached or exported code.
+        for (auto sf : ast.functions)
+            if (sf->isthread)
+                for (auto sp : sf->specs)
+                    if (!sp->failed) CheckRoot([&] { CheckThreadGlobals(sp); });
         if (library && !exportcount)
             throw CompileError { "--header and --shared require at least one export fn" };
         CheckRoot([&] { CheckGlobalShrinks(); });
