@@ -896,6 +896,64 @@ inline Node *Optimizer::TryInline(Call *c) {
     // Re-fold the copy so substituted constants cascade — the one re-visit
     // the single-pass design allows, and only over fresh nodes.
     OptBlock(body);
+    // Fold trailing scalar guard returns (`if c { return x; } return y;`, as
+    // in min, max, clamp, abs, sign) into an IfExpr tail, eliminating early
+    // jumps and exposing the branch result to BCE and expression unwrapping.
+    if (K->rets.size() == 1 && ScalarType(K->rets[0])) {
+        auto rt = K->rets[0];
+        auto defers = false;
+        for (auto st : body->stmts) defers = defers || Is<Defer>(st);
+        if (!defers) {
+            Node *tail = nullptr;
+            auto popret = false;
+            if (body->tail && !ReturnsTo(body->tail, K->sf) && SameType(body->tail->exprtype, rt)) {
+                tail = body->tail;
+            } else if (!body->tail && !body->stmts.empty()) {
+                if (auto r = Is<Return>(body->stmts.back());
+                    r && r->target == K->sf && r->vals.size() == 1 &&
+                    !ReturnsTo(r->vals[0], K->sf) && SameType(r->vals[0]->exprtype, rt)) {
+                    tail = r->vals[0];
+                    popret = true;
+                }
+            }
+            if (tail) {
+                auto end = body->stmts.size() - (popret ? 1 : 0);
+                while (end > 0) {
+                    auto fi = Is<IfExpr>(body->stmts[end - 1]);
+                    if (!fi || fi->elseb || fi->flat || fi->thenb->stmts.size() != 1 ||
+                        fi->thenb->tail)
+                        break;
+                    auto r1 = Is<Return>(fi->thenb->stmts[0]);
+                    if (!r1 || r1->target != K->sf || r1->vals.size() != 1) break;
+                    auto x = r1->vals[0];
+                    if (ReturnsTo(fi->cond, K->sf) || ReturnsTo(x, K->sf) ||
+                        !SameType(x->exprtype, rt))
+                        break;
+                    auto tb = ast.New<Block>(x->line);
+                    tb->tail = x;
+                    tb->exprtype = rt;
+                    Node *eb = tail;
+                    if (!Is<IfExpr>(eb) && !Is<Block>(eb)) {
+                        auto b = ast.New<Block>(tail->line);
+                        b->tail = tail;
+                        b->exprtype = rt;
+                        eb = b;
+                    }
+                    auto nfi = ast.New<IfExpr>(fi->line, fi->cond, tb, eb);
+                    nfi->exprtype = rt;
+                    tail = nfi;
+                    end--;
+                }
+                auto early = false;
+                for (size_t i = 0; i < end; i++) early = early || ReturnsTo(body->stmts[i], K->sf);
+                if (!early && (tail != body->tail || popret)) {
+                    body->stmts.resize(end);
+                    body->tail = tail;
+                    body->exprtype = rt;
+                }
+            }
+        }
+    }
     // Trivial results unwrap to plain expressions — but only when the value's
     // type survives as-is or the call site's implicit numeric conversion can
     // be restored in a node of its own. The InlineBlock's exprtype records
@@ -1305,6 +1363,8 @@ inline Node *Binary::Opt(Optimizer &o) {
 
 inline Node *Dot::Opt(Optimizer &o) {
     obj = IsField() && o.Viewed(this) ? o.OptViewed(obj) : o.Opt(obj);
+    if (member == B_LEN)
+        if (auto s = Is<StrLit>(obj)) return o.NewInt(this, (int64_t)s->val.size());
     if ((member == B_LEN || member == B_CAP) && Is<Ident>(obj)) {
         // .len of a fixed array / .cap of a static-capacity limited array are
         // compile-time constants; a plain variable receiver guarantees no
@@ -1404,6 +1464,10 @@ inline Node *AsCast::Opt(Optimizer &o) {
             return o.NewFlt(this, IsF32(tt) ? (double)(float)d : d);
         }
         return this;
+    }
+    if (!tt->ix && Optimizer::SameType(child->exprtype, tt) && Optimizer::SameType(exprtype, tt)) {
+        o.folded++;
+        return child;
     }
     return this;
 }
