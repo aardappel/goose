@@ -376,9 +376,7 @@ inline void CodeGen::EmitUserFormat(Loc &out, Loc lv, FnSpec *sp, Line ln) {
     else PushArg(args, pt, pool, arg);
     if (ki.needssp) args.push_back(SpTop());
     if (ki.located) args.push_back(CallerLoc(ln));
-    string argstr;
-    for (auto &a : args) Append(argstr, argstr.empty() ? "" : ", ", a);
-    L(ki.cname, "(", argstr, ");");
+    L(ki.cname, "(", JoinArgs(args), ");");
     MarkReload();   // The callee grew the builder's stack.
     if (ki.hasrf) EmitRfCheck(sp);
     PopSc();

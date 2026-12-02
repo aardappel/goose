@@ -1566,6 +1566,9 @@ struct CodeGen {
         return d;
     }
     void EmitFvArg(const VarDef *fv, vector<string> &args);
+    static string JoinArgs(const vector<string> &args);
+    void EmitSpecInvoke(FnSpec *sp, const string &callee, vector<string> &args,
+                        const vector<Node *> &an, Line ln, string &retout, bool declret);
     vector<string> EmitSpecCall(Call *c, FnSpec *sp, Dst d0, vector<Dst> *alldst);
     bool NeedsReprefix(const Dst &d, TypeExpr *rt);
     void EmitReprefix(FnSpec *sp, const Dst &dd, const string &base, const string &cnt);

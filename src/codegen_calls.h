@@ -612,6 +612,45 @@ inline string CodeGen::BytesResultBase(const Dst &dd, string &stk) {
     return base;
 }
 
+inline string CodeGen::JoinArgs(const vector<string> &args) {
+    string s;
+    for (size_t i = 0; i < args.size(); i++) Append(s, i ? ", " : "", args[i]);
+    return s;
+}
+
+// Appends the trailing calling-convention arguments (stack pointer and source
+// location), syncs the stacks the callee can reach, emits the C call, and
+// checks for a long-distance return.
+inline void CodeGen::EmitSpecInvoke(FnSpec *sp, const string &callee, vector<string> &args,
+                                    const vector<Node *> &an, Line ln, string &retout,
+                                    bool declret) {
+    auto &ki = sinfo[sp];
+    if (ki.needssp) {
+        NoStackAcrossCycleCall(sp, ln);
+        NoteStackCall(sp, ln);
+        args.push_back(SpTop());
+    }
+    if (ki.located) args.push_back(CallerLoc(ln));
+    auto argstr = JoinArgs(args);
+    auto reach = SyncReach(sp, args, an);
+    MarkFlush(reach);
+    if (ki.cret >= 0) {
+        if (declret) {
+            retout = T();
+            L(CT(sp->rets[ki.cret]), " ", retout, " = ", callee, "(", argstr, ");");
+        } else {
+            L(retout, " = ", callee, "(", argstr, ");");
+        }
+    } else {
+        L(callee, "(", argstr, ");");
+    }
+    MarkReload(reach);
+    // Checked before the result is fixed up: a call that unwound left none,
+    // and a value in flight to a target may sit behind its reserved prefix,
+    // where a fixup would move it from where the target's catch finds it.
+    if (ki.hasrf) EmitRfCheck(sp);
+}
+
 inline vector<string> CodeGen::EmitSpecCall(Call *c, FnSpec *sp, Dst d0, vector<Dst> *alldst) {
     assert(sinfo.count(sp));
     auto &ki = sinfo[sp];
@@ -722,30 +761,9 @@ inline vector<string> CodeGen::EmitSpecCall(Call *c, FnSpec *sp, Dst d0, vector<
             }
         }
     }
-    if (ki.needssp) {
-        NoStackAcrossCycleCall(sp, c->line);
-        NoteStackCall(sp, c->line);
-        args.push_back(SpTop());
-    }
-    if (ki.located) args.push_back(CallerLoc(c->line));
-    string argstr;
-    for (size_t i = 0; i < args.size(); i++) Append(argstr, i ? ", " : "", args[i]);
-    auto callee = ername.empty() ? ki.cname : ername;
-    // The callee reads and bumps the stacks it was handed, and no others.
-    auto reach = SyncReach(sp, args, an);
-    MarkFlush(reach);
-    if (ki.cret >= 0) {
-        auto r0 = T();
-        L(CT(sp->rets[ki.cret]), " ", r0, " = ", callee, "(", argstr, ");");
-        retex[ki.cret] = r0;
-    } else {
-        L(callee, "(", argstr, ");");
-    }
-    MarkReload(reach);
-    // Checked before the result is fixed up: a call that unwound left none,
-    // and a value in flight to a target may sit behind its reserved prefix,
-    // where a fixup would move it from where the target's catch finds it.
-    if (ki.hasrf) EmitRfCheck(sp);
+    string cretout;
+    EmitSpecInvoke(sp, ername.empty() ? ki.cname : ername, args, an, c->line,
+                   ki.cret >= 0 ? retex[ki.cret] : cretout, true);
     if (!reprefixbase.empty()) EmitReprefix(sp, reprefix, reprefixbase, reprefixcnt);
     if (!slidebase.empty()) {
         // Value form arrived as [len][elems]; slide the prefix out and
@@ -1110,20 +1128,9 @@ inline vector<string> CodeGen::EmitDispatch(Call *c, Dst d0, vector<Dst> *alldst
             } else if (IsBytesT(sp->rets[i])) args.push_back(dststk[i]);
             else if ((int)i != ki.cret) args.push_back(cat("&", retex[i]));
         }
-        if (ki.needssp) {
-            NoStackAcrossCycleCall(sp, c->line);
-            NoteStackCall(sp, c->line);
-            args.push_back(SpTop());
-        }
-        if (ki.located) args.push_back(CallerLoc(c->line));
-        string argstr;
-        for (size_t i = 0; i < args.size(); i++) Append(argstr, i ? ", " : "", args[i]);
-        auto reach = SyncReach(sp, args, an);
-        MarkFlush(reach);
-        if (ki.cret >= 0) L(retex[ki.cret], " = ", ki.cname, "(", argstr, ");");
-        else L(ki.cname, "(", argstr, ");");
-        MarkReload(reach);
-        if (ki.hasrf) EmitRfCheck(sp);
+        string cretout;
+        EmitSpecInvoke(sp, ki.cname, args, an, c->line,
+                       ki.cret >= 0 ? retex[ki.cret] : cretout, false);
         PopSc();
         ind--;
         L("} break;");
