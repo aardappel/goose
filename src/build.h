@@ -138,7 +138,7 @@ struct Builder {
             argv.push_back("/nologo");
             argv.push_back("/LD");
             argv.push_back(cat("/Fe:", out));
-            argv.push_back(cat("/Fo:", builddir, "\\"));
+            argv.push_back(cat("/Fo:", builddir, "/"));
             for (auto &o : objects) argv.push_back(o);
             for (auto &l : libs) argv.push_back(l);
         } else {
@@ -163,9 +163,10 @@ struct Builder {
         for (auto &f : CFlags()) argv.push_back(f);
         if (tc.style == "msvc") {
             if (opts.shared) argv.push_back("/LD");
+            else argv.push_back("/F67108864");
             argv.push_back(cat("/Fe:", exe));
-            argv.push_back(cat("/Fo:", builddir, "\\"));
-            if (opts.debug) argv.push_back(cat("/Fd:", builddir, "\\", PathStem(exe), ".pdb"));
+            argv.push_back(cat("/Fo:", builddir, "/"));
+            if (opts.debug) argv.push_back(cat("/Fd:", builddir, "/", PathStem(exe), ".pdb"));
             argv.push_back(src);
             for (auto &o : objects) argv.push_back(o);
             for (auto &r : rsps) argv.push_back(cat("@", r));
@@ -177,6 +178,15 @@ struct Builder {
                     argv.push_back("-fPIC");
                 #endif
                 argv.push_back("-shared");
+            } else {
+                #ifdef _WIN32
+                    auto r = opts.dryrun ? ProcessResult {} : RunProcess({ tc.cc, "-dumpmachine" });
+                    argv.push_back(r.output.find("msvc") != string::npos
+                                       ? "-Wl,/STACK:67108864"
+                                       : "-Wl,--stack,67108864");
+                #elif defined(__APPLE__)
+                    argv.push_back("-Wl,-stack_size,0x4000000");
+                #endif
             }
             argv.push_back(src);
             for (auto &o : objects) argv.push_back(o);
