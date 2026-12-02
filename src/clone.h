@@ -396,12 +396,20 @@ inline TypeExpr *Ast::CloneExpansionType(TypeExpr *t) {
             if (!a->type) return invalid(cat("const for binding ", t->named->name, " is not a type"));
             if (!t->named->args.empty()) return invalid("const for type binding takes no type arguments");
             auto b = a->type;
+            auto cq = t->cq || b->cq;
             if (t->named->varmode) {
                 if (b->kind != TY_ENUM) return invalid("variable mode requires an ADT type");
+                if (b->enu->varmode) return invalid("type is already variable-mode");
                 b = EnumOf(b->enu->en, b->enu->args, true, t->line);
             }
-            return t->cq ? ConstOf(b) : b;
+            return cq ? ConstOf(b) : b;
         }
+    }
+    switch (t->kind) {
+        case TY_GENERIC: case TY_UNRESOLVED: case TY_STRUCT: case TY_ENUM:
+        case TY_ARRAY: case TY_SLICE: case TY_REF: case TY_VARIANT: case TY_FN:
+            break;
+        default: return t;
     }
     // Copy compound templates: sizes and nested type arguments can depend
     // on this entry even when their outer kind does not.
@@ -430,11 +438,14 @@ inline TypeExpr *Ast::CloneExpansionType(TypeExpr *t) {
             n->ref->sub = CloneExpansionType(t->ref->sub); break;
         case TY_VARIANT:
             n->var = NewDetail<TypeVariant>(); *n->var = *t->var;
-            n->var->adt = CloneExpansionType(t->var->adt); break;
+            n->var->adt = CloneExpansionType(t->var->adt);
+            if (!n->var->variant && n->var->adt->kind == TY_ENUM)
+                n->var->variant = n->var->adt->enu->en->FindVariant(n->var->name);
+            break;
         case TY_FN:
             n->fn = NewDetail<TypeFn>(); *n->fn = *t->fn;
             args(n->fn->args); args(n->fn->rets); break;
-        default: return t;
+        default: break;
     }
     return n;
 }

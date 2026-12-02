@@ -635,7 +635,7 @@ struct TypeCheck {
     vector<Diagnostic::Related> Chain(string_view trace) {
         vector<Diagnostic::Related> chain;
         AppendTrace(chain, trace);
-        InstantiationChain(chain);
+        InstantiationChain(chain, trace);
         return chain;
     }
 
@@ -653,10 +653,9 @@ struct TypeCheck {
 
     // The compile-time call path, innermost first: one entry per
     // instantiation, at the call that made it.
-    void InstantiationChain(vector<Diagnostic::Related> &out) {
+    void InstantiationChain(vector<Diagnostic::Related> &out, string_view lasttrace = {}) {
         // A long chain shows its innermost and outermost instantiations.
         auto chain = 0, nth = 0;
-        string_view lasttrace;
         for (auto &f : frames) chain += f.sf && !f.isfunval;
         for (auto i = (int)frames.size() - 1; i > 0; i--) {
             auto &f = frames[i];
@@ -1102,7 +1101,7 @@ struct TypeCheck {
             }
             case TY_REF: {
                 auto sub = Subst(t->ref->sub);
-                if (sub == t->ref->sub) return t;
+                if (sub == t->ref->sub && sub->kind != TY_REF) return t;
                 // There are no references to references (§3.8): `T?` of a
                 // reference makes that reference nullable, as `X&?` does,
                 // and `T&` is the reference itself, as `&` of a location
@@ -1126,7 +1125,7 @@ struct TypeCheck {
             }
             case TY_VARIANT: {
                 auto adt = Subst(t->var->adt);
-                if (adt == t->var->adt) return t;
+                if (adt == t->var->adt && t->var->variant) return t;
                 if (adt->kind != TY_ENUM)
                     Error(t->line, cat("variant type of non-ADT type ", TypeStr(adt)));
                 auto name = t->var->name;
