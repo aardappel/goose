@@ -36,7 +36,7 @@ inline Call *CodeGen::FmtContext(Call *c, Node *arg) {
 
 inline FnSpec *CodeGen::FmtSpecFor(Call *c, TypeExpr *t) {
     if (!c) return nullptr;
-    for (auto &fs : c->fmtspecs) if (TEq(fs.first, t)) return fs.second;
+    for (auto &fs : c->fmtspecs) if (SameMangle(fs.first, t)) return fs.second;
     return nullptr;
 }
 
@@ -77,7 +77,7 @@ inline void CodeGen::RenderLoc(Loc &out, Loc lv, TypeExpr *t, bool nested, Call 
     auto nominal = t->kind == TY_STRUCT || t->kind == TY_VARIANT || t->kind == TY_ENUM;
     if (nominal && (!IsResz(t) || (!lv.hdr.empty() && !lv.stk.empty()))) {
         for (auto r : rendering) {
-            if (!TEq(r, t)) continue;
+            if (!SameMangle(r, t)) continue;
             EmitRenderCall(out, lv, t, ln);
             return;
         }
