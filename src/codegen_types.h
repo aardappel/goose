@@ -132,16 +132,10 @@ inline string CodeGen::FoPrefixSize(TypeExpr *t) {
 // Where the innermost tail's elements start in that bytes layout (FoBytes),
 // in which a bare pad inserts nothing, as in any variable-class layout.
 inline int64_t CodeGen::FoBytesPrefix(TypeExpr *t) {
-    auto si = SI(t);
     int64_t n = 0;
-    for (size_t i = 0; i < si->st->fields.size(); i++) {
-        auto &f = si->st->fields[i];
-        if (f.ispad) { n += f.padsize > 0 ? f.padsize : 0; continue; }
-        auto ft = si->ftypes[i];
-        if (IsResz(ft)) return n + (IsFrameObj(ft) ? FoBytesPrefix(ft) : 0);
-        n += FixedSize(ft);
-    }
-    assert(false);   // A frame object ends in its tail.
+    TypeExpr *elem = nullptr;
+    [[maybe_unused]] auto ok = RzShape(t, n, elem);
+    assert(ok);
     return n;
 }
 

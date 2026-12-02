@@ -552,23 +552,7 @@ inline void CodeGen::EmitFormatInto(Loc lv, Node *a, Line ln, Call *c) {
 // elements when the destination is a value slot (a u8[] element or field),
 // exactly as a named result lands there (§7.3).
 inline vector<string> CodeGen::EmitStr(Call *c, vector<Node *> &an, Dst d0, Line ln) {
-    EmitCoreTypes();
-    string stk = d0.s, lenlv = d0.lenlv, pref, hdr;
-    IntStorage ls = IS_U32;
-    if (d0.k != DK_STACK) {
-        // No destination of its own: a temporary on a statement stack.
-        hdr = RzTemp(GrowU8(), stk);
-        lenlv = cat(hdr, ".len");
-    } else if (lenlv.empty()) {
-        if (!d0.t || d0.t->kind != TY_ARRAY || d0.t->arr->akind != A_VAR)
-            Fail(ln, "str() needs a resizable or variable-array destination");
-        ls = LenStore(d0.t->arr);
-        pref = T();
-        L("uint8_t *", pref, " = ", Top(stk), ";");
-        Bump(stk, cat(PrefixBytes(ls)));
-    }
-    auto elems = T();
-    L("uint8_t *", elems, " = ", Top(stk), ";");
+    auto rd = OpenRzDest(GrowU8(), d0, ln, "str");
     auto cnt = T();
     L("int64_t ", cnt, " = 0;");
     for (auto a : an) {
@@ -578,21 +562,20 @@ inline vector<string> CodeGen::EmitStr(Call *c, vector<Node *> &an, Dst d0, Line
         if (!SimpleText(context, t)) {
             auto b = RenderToTemp(a, context);
             L("int64_t ", n, " = ", b.hdr, ".len;");
-            L("GS_MEMCPY(", Top(stk), ", ", b.hdr, ".base, (size_t)", n, ");");
+            L("GS_MEMCPY(", Top(rd.stk), ", ", b.hdr, ".base, (size_t)", n, ");");
         } else if (t->kind == TY_ARRAY || t->kind == TY_SLICE) {
             auto se = GenSrcElems(a);
             L("int64_t ", n, " = ", se.n, ";");
-            L(CopyFn(), "(", Top(stk), ", (const uint8_t *)(", se.elems, "), (size_t)",
+            L(CopyFn(), "(", Top(rd.stk), ", (const uint8_t *)(", se.elems, "), (size_t)",
               n, ");");
         } else {
-            L("int64_t ", n, " = ", FmtCall(a, Top(stk)), ";");
+            L("int64_t ", n, " = ", FmtCall(a, Top(rd.stk)), ";");
         }
-        Bump(stk, n);
+        Bump(rd.stk, n);
         L(cnt, " += ", n, ";");
     }
-    if (!pref.empty()) EmitPrefixPatch(pref, ls, stk, cnt, elems);
-    else L(lenlv, " = ", cnt, ";");
-    if (!hdr.empty()) return { hdr };
+    CloseRzDest(rd, cnt);
+    if (!rd.hdr.empty()) return { rd.hdr };
     return {};
 }
 
