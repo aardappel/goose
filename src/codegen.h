@@ -1829,13 +1829,15 @@ struct CodeGen {
             size_t n = 0;
             for (auto sp : usedexterns) {
                 if (sp->sf->dylib.empty()) continue;
-                assert(++n <= dlbinds && "an extern bound after gs_program_init was emitted");
+                ++n;
+                assert(n <= dlbinds && "an extern bound after gs_program_init was emitted");
                 auto d = DlSpelling(sp);
                 auto lib = std::find_if(dllibs.begin(), dllibs.end(),
                                         [&](auto &l) { return SameDylib(l, d); }) - dllibs.begin();
                 Append(externs, "    { ", lib, ", ", CStr(sp->sf->cname), ", (void **)&",
                        DlSlot(sp), " },\n");
             }
+            (void)n;
             externs += "};\n";
         }
         string includes;
