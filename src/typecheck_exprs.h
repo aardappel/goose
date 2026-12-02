@@ -2759,8 +2759,10 @@ inline bool TypeCheck::ConstIntValue(Node *n, Val &v, bool &literal,
                 Error(n, cat("constant ", ConstStr(v), " does not fit ", TypeStr(t)));
             v.type = ast.PlainOf(t);
             v.uns = t->intstorage == IS_U64 && v.ival < 0;
+            literal = false;
+        } else if (g->defs[0]->assigned && !g->defs[0]->constlit) {
+            literal = false;
         }
-        literal = false;
         return true;
     }
     if (auto u = Is<Unary>(n)) {
@@ -2820,6 +2822,16 @@ inline bool TypeCheck::ConstIntValue(Node *n, Val &v, bool &literal,
             if (!llit) lf.ck = CK_NONE;
             if (!rlit) rf.ck = CK_NONE;
             v.type = UnifyNumeric(n, b->op, lf, rf, l.type, r.type);
+            auto wrapnot = [&](Val &op) {
+                if (!op.notconst) return;
+                if (!FitsIntStorage(op.litlo, false, v.type->intstorage))
+                    Error(n, ConstsNoFit(op, v.type));
+                op.ival = WrapStorage(op.ival, v.type->intstorage);
+                op.uns = v.type->intstorage == IS_U64 && op.ival < 0;
+                op.notconst = false;
+            };
+            wrapnot(l);
+            wrapnot(r);
         }
         if (b->op == T_DIV && !IsUnsigned(v.type->intstorage) &&
             l.ival == INT64_MIN && r.ival == -1)

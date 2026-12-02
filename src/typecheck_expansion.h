@@ -39,6 +39,7 @@ inline bool TypeCheck::IsValuelessTail(const Node *n) {
         // Normal expansion diagnoses an oversized reachable source. The
         // shape walk must stay bounded even for a tail never reached.
         if (++visited > ExpansionClone::MAXNODES) return false;
+        if (Is<While>(x) || Is<ForLoop>(x)) return true;
         if (auto fi = Is<IfExpr>(x))
             return !fi->elseb || walk(fi->thenb) || walk(fi->elseb);
         if (auto m = Is<MatchExpr>(x)) return arms(m->arms);
@@ -118,7 +119,11 @@ inline Node *TypeCheck::ExpansionConstant(Node *n, set<VarDecl *> &visiting, con
     }
     if (Is<StrLit>(n) || Is<BoolLit>(n) || Is<FltLit>(n)) return n->Clone(ast);
     if (auto u = Is<Unary>(n); u && u->op == T_MINUS) {
-        if (auto f = Is<FltLit>(u->child)) return ast.New<FltLit>(n->line, -f->val);
+        if (auto f = Is<FltLit>(u->child)) {
+            auto neg = ast.New<FltLit>(n->line, -f->val);
+            neg->fixedtype = f->fixedtype;
+            return neg;
+        }
     }
     if (auto id = Is<Ident>(n)) {
         auto g = ast.LookupGlobal(id->name, id->ns);
@@ -186,6 +191,14 @@ inline bool TypeCheck::ConstComparison(Binary *b) {
         if (!llit) lf.ck = CK_NONE;
         if (!rlit) rf.ck = CK_NONE;
         auto t = UnifyNumeric(b, b->op, lf, rf, l.type, r.type, true);
+        auto wrapnot = [&](Val &op) {
+            if (!op.notconst) return;
+            if (!FitsIntStorage(op.litlo, false, t->intstorage)) Error(b, ConstsNoFit(op, t));
+            op.ival = WrapStorage(op.ival, t->intstorage);
+            op.uns = t->intstorage == IS_U64 && op.ival < 0;
+        };
+        wrapnot(l);
+        wrapnot(r);
         auto cmp = IsUnsigned(t->intstorage)
             ? ((uint64_t)l.ival > (uint64_t)r.ival) - ((uint64_t)l.ival < (uint64_t)r.ival)
             : (l.ival > r.ival) - (l.ival < r.ival);
@@ -203,7 +216,14 @@ inline bool TypeCheck::ConstComparison(Binary *b) {
             if (isint) return v.uns ? (double)(uint64_t)v.ival : (double)v.ival;
             Error(b, cat(what, " compares a float with ", AConstantKind(c)));
         };
+        auto lf = Is<FltLit>(lc), rf = Is<FltLit>(rc);
+        auto isf32 = [](FltLit *f) { return f && f->fixedtype && f->fixedtype->fltstorage == FS_F32; };
+        auto adapts = [](FltLit *f, bool isint) { return isint || (f && !f->fixedtype); };
         auto lv = value(lc, lint, l), rv = value(rc, rint, r);
+        if ((isf32(lf) && adapts(rf, rint)) || (isf32(rf) && adapts(lf, lint))) {
+            lv = (float)lv;
+            rv = (float)rv;
+        }
         return CompareResult(b->op, (lv > rv) - (lv < rv));
     }
     auto lk = ConstantKind(lc), rk = ConstantKind(rc);
