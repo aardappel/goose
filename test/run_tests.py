@@ -2472,6 +2472,8 @@ def main():
                         clang_simd_versions)
             r.show_task(clang_simd, "stdlib_base64", HERE / "stdlib" / "stdlib_base64.goose",
                         clang_simd_named("base64_encode", "base64_decode"))
+            r.show_task(clang_simd, "stdlib_hex", HERE / "stdlib" / "stdlib_hex.goose",
+                        clang_simd_named("hex_encode_long", "hex_decode_long"))
             r.show_task(clang_mul_add)
             r.show_task(clang_vec)
 
