@@ -23,6 +23,12 @@
 - [7. Alternatives considered](#7-alternatives-considered)
 - [8. Implementation](#8-implementation)
 - [9. Open questions](#9-open-questions)
+- [10. Alternative: cut the run from the scan's own cursor](#10-alternative-cut-the-run-from-the-scans-own-cursor)
+  - [10.1 A suffix is a reference that knows what follows it](#101-a-suffix-is-a-reference-that-knows-what-follows-it)
+  - [10.2 Two relaxations of slicing](#102-two-relaxations-of-slicing)
+  - [10.3 Why not an `extend(e)` that checks adjacency](#103-why-not-an-extende-that-checks-adjacency)
+  - [10.4 The two designs side by side](#104-the-two-designs-side-by-side)
+  - [10.5 Recommendation](#105-recommendation)
 
 </details>
 
@@ -32,6 +38,13 @@ master `a4b796d3`; the ones that decide something are quoted.
 
 ## 0. Summary
 
+* **Review update.** §10 proposes a smaller design, which this note now
+  recommends. The scan captures a slice rather than a reference: the loop's
+  own cursor, at the element where the run starts. The run is then a prefix
+  of that slice, cut by a count. Nothing needs proving and nothing is hidden.
+  The surface is two relaxations of slicing on sequential arrays, with no new
+  operations. Sections 1 to 9 describe the reference-based design that §10 is
+  weighed against.
 * A sequential array (one with variable-size elements, spec §3.3) can be
   iterated and sliced whole, nothing else. A scan can keep references to the
   elements where a run starts and ends, but nothing turns them into a slice
@@ -582,3 +595,147 @@ v1 consists of all three operations, with both proofs and the hidden index.
   recorder shape proves common.
 * **`index_of` on slices of fixed-size elements**, which `within` would make
   provable in the same way.
+
+## 10. Alternative: cut the run from the scan's own cursor
+
+This section was written after reviewing sections 1 to 9. The hidden index
+of §4.2 is the compiler keeping a position that the program could have kept
+itself. That works, but it is machinery built for a single feature: a
+data-flow fact over reference variables, plus synthesized variables. This
+section turns the problem around. The scan captures a slice instead of a
+reference, and then nothing has to be proven.
+
+### 10.1 A suffix is a reference that knows what follows it
+
+With a slice stored as `(data, count)`, one cut is cheap and the other is
+expensive:
+
+* A prefix `s[..n]` is `(data, n)`. It costs O(1), and it is safe whenever
+  `n <= count`, which is an ordinary bounds check.
+* A suffix `s[i..]` needs the address of element `i`, which takes a walk.
+
+A reference into a sequential array is a suffix whose count is missing. That
+missing count is why §4 needed an index.
+
+A `for` loop over a sequential sequence holds exactly the missing piece. Its
+cursor is the address of the current element and the number of elements
+left: the suffix that starts at the current element, at no cost. In the C of
+§1, these are `t13` and `s_g.len - t12`.
+
+A pointer-pair representation would swap the two costs. A suffix from any
+proven reference would be O(1), and a prefix by count would be a walk. The
+count representation is the one that makes "cut a run by count" free, so this
+design works with it instead of against it, and the representation stays as
+it is.
+
+### 10.2 Two relaxations of slicing
+
+This design adds no new operations. The rule "arrays of variable-size
+elements can only be sliced whole" becomes two rules. A sequential array or
+slice may be sliced:
+
+* **With any upper bound**, as in `s[..n]` and `s[..^k]`. This costs O(1)
+  and is bounds-checked like any other slice.
+* **With a lower bound only when that bound is the index binder of an
+  enclosing `for` over the same sequence**, as in `log[i..]`. This costs O(1),
+  because it reads the loop's cursor.
+
+Combining the two, `log[i..j]` has the count `j - i`. Any other lower bound is
+still an error, because it would be a walk.
+
+With these rules, the scan from §1 becomes:
+
+```goose
+var from: Event[:] = log;
+var n = 0;
+for e, i in log {
+    if e.t >= 100 && e.t <= 200 {
+        if n == 0 { from = log[i..]; }   // the run's start, and everything after it
+        n += 1;                          // the run is contiguous: each match extends it by one
+    }
+}
+summarize(from[..n]);                    // a prefix: O(1), bounds-checked
+```
+
+This is "start with one element and extend by adjacent elements". A run is a
+prefix of the suffix it started from, so extending it by one is `n += 1`, and
+the element it gains is always the adjacent one, because a prefix cannot have
+a gap.
+
+The other shapes are written as follows:
+
+* A run from the first match through the last, gaps included:
+  `if n == 0 { from = log[i..]; fi = i; } n = i - fi + 1;`.
+* §2's `span_before(x)` is `log[..i]`.
+* §2's `span_from(x)` is `log[i..]`.
+
+The rules:
+
+* `i` must be the index binder of a `for` whose sequence is the receiver,
+  through the same stable path (§3.3). The slice must sit in that loop's body
+  itself, not in a nested function or block that could run later.
+* Binders are `let`s, as the existing error `cannot assign to let i` shows. So
+  checking that `i` is current needs no flow analysis: it is a check on the
+  syntax.
+* The result is an ordinary `SliceExpr` of the receiver. Every analysis treats
+  it as it treats `a[x..y]` on fixed-size elements today. Nothing new reaches
+  roots, shrinks, stores, writability, specialization keys or BCE, and
+  nothing has to be proven.
+
+### 10.3 Why not an `extend(e)` that checks adjacency
+
+The literal reading of "extend" is a run value that grows by being passed
+the next element. To check that `e` is adjacent, the run needs its end
+address, which `(data, count)` does not have. That means a builder type with
+three or four fields: data, count, end, and the number of elements left. The
+last one keeps the run from growing past its sequence into whatever happens
+to follow it in memory. Every iteration that extends the run would then pay
+an address compare and carry an abort path. The builder still needs the
+loop's cursor to start. Since a prefix of a suffix cannot be non-adjacent,
+the check buys nothing that the count does not already give for free.
+
+### 10.4 The two designs side by side
+
+| | References (§2 to §4) | Cursor slices (10.2) |
+|---|---|---|
+| New surface | three `span_` members | none: two relaxations of slicing |
+| Proof | roots for fixed-size elements; `within` data flow over reference variables for sequential elements and slices | none: the receiver is sliced directly |
+| Compiler machinery | `within` on binders, variables and merges, with a scope rule; synthesized index variables and binders | one syntactic check: the bound is the current binder of a loop over the receiver; codegen reads the loop's cursor |
+| The gaps of §3.1 (struct fields, records holding lists, slices) | covered only through `within` | do not arise |
+| Cost | O(1), plus one hidden move per binding | O(1), with every counter the program's own |
+| After storage or a call | nothing survives: a stored reference has lost its position | the captured suffix is a slice that can be stored, returned and passed |
+| Who guarantees the run ends at the right element | the compiler: the run ends at `y` | the program's count. A wrong count is a wrong run, or an abort if it is too long, never memory outside the suffix |
+| Order | either order | the start is captured first, which a forward scan does anyway |
+| Reads like | `log.span_covering(first, last)` | a capture inside the loop, then `from[..n]` |
+| Useful elsewhere | no | prefixes of any sequential data (`records[..10]`); the loop's suffix for parsers |
+| Pushes into a grow-only array during the scan | the span reads the length when it is made | the suffix was cut before the pushes and does not include them (spec §3.10), so `from[..n]` past it aborts |
+
+Neither design handles the trace recorder of §5, where a run starts at an
+element found by `push` rather than by a loop.
+
+### 10.5 Recommendation
+
+Cursor slices are the better design.
+
+* The machinery that the reference design needs exists only to recover a
+  position the loop already has. Capturing the slice instead keeps that
+  position in a value the program holds. This is §5's answer, "store the
+  slice, not the references", applied inside the loop.
+* The trade is the compiler-guaranteed end of the run. In return, the program
+  keeps an integer, as it does for every other slice bound, and a mistake
+  there ends in a bounds abort, never in unsoundness.
+* Nothing in cursor slices conflicts with the reference form. If the
+  reference form's ergonomics are still wanted later, it can be added on top,
+  using §3.3's machinery.
+
+The implementation is small:
+
+* **`SliceExpr::Check`.** Allow an upper bound on sequential receivers.
+  Accept a lower bound that is the index binder of an enclosing `ForLoop`
+  over the same path (`SamePath`), and record that loop on the node.
+* **Codegen.** For a sequential receiver, the data comes from the recorded
+  loop's cursor, or from the receiver's start, and the count from the bounds.
+* **Tests.** Prefixes at and past the length; `[i..]` in nested loops over
+  the same and over different sequences; the rejected forms (a lower bound
+  that is not a current binder, or one used inside a nested function);
+  and a grow-only array pushed to during the scan.
