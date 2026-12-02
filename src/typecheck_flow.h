@@ -2345,9 +2345,10 @@ inline void TypeCheck::CheckDefer(Defer *d) {
         for (auto v : g->defs)
             if (v->isvar) v->narrowed = nullptr;
     PushScope(SK_DEFER, d);
-    deferbodies++;
-    CheckBlockVal(d->body, nullptr, false);
-    deferbodies--;
+    {
+        Saved<int> db(deferbodies, deferbodies + 1);
+        CheckBlockVal(d->body, nullptr, false);
+    }
     PopScope();
     RestoreFlow(saved);
     d->exprtype = ast.voidtype;
@@ -2499,6 +2500,8 @@ inline void TypeCheck::CheckDefers() {
                         while (!work.empty()) {
                             auto x = work.back();
                             work.pop_back();
+                            for (auto c : x->components)
+                                if (c && seen.insert(c).second) work.push_back(c);
                             auto &r = x->type && IsRefOrSlice(x->type) ? (const Roots &)x->ref
                                                                        : x->contents;
                             for (auto &a : r.alts) {

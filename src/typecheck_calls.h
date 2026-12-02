@@ -3795,8 +3795,10 @@ inline void TypeCheck::ReturnThroughCalls(Val &v, int tf, Return *r) {
         if (frames[k].isfunval || !s || s == frames[tf].spec) continue;
         s->storesout = true;
         auto classof = [&](const RootAlt &a) {
-            return a.root && find(s->classroots.begin(), s->classroots.end(), a.root) !=
-                                 s->classroots.end();
+            auto r = a.root;
+            while (r && r->componentowner) r = r->componentowner;
+            return r && find(s->classroots.begin(), s->classroots.end(), r) !=
+                            s->classroots.end();
         };
         for (auto &a : mapped.alts)
             if (a.root && a.root->ownerspec == s)
@@ -3871,9 +3873,13 @@ inline void TypeCheck::CheckReturn(Return *r) {
         tf = (int)frames.size() - 1;
         if (!frames[tf].sf) Error(r, "return outside of a function");
     }
-    // A return written in a defer body, or in a function value written in
-    // one, would leave the body (§6.6), whichever function it exits.
-    if (deferbodies && InDeferBody()) Error(r, "return cannot leave a defer body (§6.6)");
+    // A return written in a defer body, or in a function value written in or
+    // called from one, would leave the body (§6.6), whichever function it exits.
+    auto leavesdefer = InDeferBody();
+    if (!leavesdefer && frames.back().isfunval && tf + 1 < (int)frames.size())
+        for (auto i = frames[tf + 1].scopebase; i < (int)scopes.size(); i++)
+            if (scopes[i].kind == SK_DEFER) leavesdefer = true;
+    if (deferbodies && leavesdefer) Error(r, "return cannot leave a defer body (§6.6)");
     auto tspec = frames[tf].spec;
     r->target = frames[tf].sf;
     r->targetspec = tspec;

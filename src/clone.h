@@ -653,13 +653,15 @@ inline bool MayReachLocal(Node *n, const VarDef *v) {
         if (!m || found) return;
         if (auto id = Is<Ident>(m); id && id->vdef) {
             auto d = id->vdef;
-            if (d == v) found = true;
-            else if (!d->isglobal && !d->isparam && d->type) {
-                auto refs = d->type->kind == TY_REF || d->type->kind == TY_SLICE;
-                if ((refs && (!d->refrootknown || d->ref.alts.empty() || reaches(d->ref))) ||
-                    reaches(d->contents))
-                    found = true;
-            }
+            auto checkdef = [&](const VarDef *x) {
+                if (x == v) return true;
+                if (x->isglobal || x->isparam || !x->type) return false;
+                auto refs = x->type->kind == TY_REF || x->type->kind == TY_SLICE;
+                return (refs && (!x->refrootknown || x->ref.alts.empty() || reaches(x->ref))) ||
+                       reaches(x->contents);
+            };
+            if (checkdef(d)) found = true;
+            for (auto c : d->components) if (c && checkdef(c)) found = true;
         }
         RunChildren(m, walk);
     };
