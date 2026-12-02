@@ -73,19 +73,19 @@ struct Message {
     string method;
     string id;              // The id's JSON text; "" for a notification.
     bool exit = false;
+    bool cancelled = false;
     const Json *Params() const { return json.Get("params"); }
 };
 
 // The messages as they arrive, read on a thread of their own so that a
 // change can interrupt the analysis the worker is running: a change to a
 // document sets `cancel`, which the parser and the checker poll
-// (Ast::cancel). A $/cancelRequest is noted, never queued.
+// (Ast::cancel). A $/cancelRequest marks a queued request in place.
 struct Transport {
     mutex m;
     condition_variable cv;
     deque<Message> queue;
     atomic<bool> cancel { false };
-    set<string> cancelled;
 
     // Content-Length framing: the headers, then the body of that length.
     static bool ReadMessage(FILE *in, string &body) {
@@ -127,7 +127,11 @@ struct Transport {
             if (auto id = msg.json.Get("id")) msg.id = JsonText(*id);
             lock_guard<mutex> lock(m);
             if (msg.method == "$/cancelRequest") {
-                if (auto p = msg.Params()) if (auto id = p->Get("id")) cancelled.insert(JsonText(*id));
+                if (auto p = msg.Params())
+                    if (auto id = p->Get("id")) {
+                        auto cid = JsonText(*id);
+                        for (auto &qm : queue) if (qm.id == cid) qm.cancelled = true;
+                    }
                 cv.notify_all();
                 continue;
             }
@@ -147,22 +151,21 @@ struct Transport {
     }
 
     // The next message, waiting until `until` for one where given, else
-    // for as long as it takes; false at the deadline.
+    // for as long as it takes; false at the deadline (with `cancel`
+    // cleared atomically while `m` is held and `queue` is empty).
     bool Pop(Message &out, const optional<chrono::steady_clock::time_point> &until) {
         unique_lock<mutex> lock(m);
         if (until) {
-            if (!cv.wait_until(lock, *until, [&] { return !queue.empty(); })) return false;
+            if (!cv.wait_until(lock, *until, [&] { return !queue.empty(); })) {
+                cancel.store(false, memory_order_relaxed);
+                return false;
+            }
         } else {
             cv.wait(lock, [&] { return !queue.empty(); });
         }
         out = std::move(queue.front());
         queue.pop_front();
         return true;
-    }
-
-    bool IsCancelled(const string &id) {
-        lock_guard<mutex> lock(m);
-        return cancelled.erase(id) > 0;
     }
 
     // A message to the client, on stdout, which the worker alone writes.
