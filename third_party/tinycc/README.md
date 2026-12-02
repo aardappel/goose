@@ -42,5 +42,14 @@ Local changes:
   could be an ulp off.
   `test/runtime/float_conversions_unchecked.goose` checks values past 2^63.
 
+- `tccelf.c`, `tccrun.c`: backtraces for an embedder's in-memory
+  `-nostdlib` run, which `goose run -g` is (`src/jit.h`).
+  `tcc_add_runtime` adds the `__rt_info` block a backtrace reads under
+  `-nostdlib` too, without `bt-log.o`; `bt_info` holds a file name of up to
+  1023 bytes rather than 99, since `#line` names absolute paths; and the
+  DWARF line lookup charges an address to the file of the row it falls in,
+  not to the file a `DW_LNS_set_file` names for the row after it, which a
+  return address at a function's end used to be charged to.
+
 To update, copy the same files from a newer TinyCC commit and record that
 commit here. Preserve the local changes until they are included upstream.

@@ -692,7 +692,7 @@ static char *rt_elfsym(rt_context *rc, addr_t wanted_pc, addr_t *func_addr)
 
 typedef struct bt_info
 {
-    char file[100];
+    char file[1024]; /* Goose: #line names absolute paths */
     int line;
     char func[100];
     addr_t func_pc;
@@ -858,9 +858,10 @@ static addr_t rt_printline_dwarf (rt_context *rc, addr_t wanted_pc, bt_info *bi)
     addr_t func_addr;
     int line;
     char *filename;
+    char *next_filename; /* Goose: DW_LNS_set_file's, from the next row on */
     char *function;
 
-    filename = NULL;
+    filename = next_filename = NULL;
     function = NULL;
     func_addr = 0;
     line = 0;
@@ -873,7 +874,7 @@ static addr_t rt_printline_dwarf (rt_context *rc, addr_t wanted_pc, bt_info *bi)
         pc = 0;
         func_addr = 0;
         line = 1;
-        filename = NULL;
+        filename = next_filename = NULL;
         function = NULL;
 	length = 4;
 	size = dwarf_read_4(ln, rc->dwarf_line_end);
@@ -982,7 +983,7 @@ static addr_t rt_printline_dwarf (rt_context *rc, addr_t wanted_pc, bt_info *bi)
 	    }
 	}
 	if (filename_size >= 1)
-	    filename = filename_table[0].name;
+	    filename = next_filename = filename_table[0].name;
 	while (ln < end) {
 	    last_pc = pc;
 	    i = dwarf_read_1(ln, end);
@@ -1000,6 +1001,7 @@ check_pc:
 		if (pc >= wanted_pc && wanted_pc >= last_pc)
 		    goto found;
 		line += i;
+		filename = next_filename;
 	    }
 	    else {
 	        switch (i) {
@@ -1064,7 +1066,7 @@ check_pc:
 		    i = dwarf_read_uleb128(&ln, end);
 		    i -= i > 0 && version < 5;
 		    if (i < FILE_TABLE_SIZE && i < filename_size)
-		        filename = filename_table[i].name;
+		        next_filename = filename_table[i].name;
 		    break;
 	        case DW_LNS_const_add_pc:
 		    if (max_ops_per_insn ==  1)
