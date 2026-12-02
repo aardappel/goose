@@ -272,6 +272,28 @@ inline void BoolLit::Dump(string &s, int) const { s += val ? "true" : "false"; }
 inline void StrLit::Dump(string &s, int) const { EscapeString(s, val, '"'); }
 inline void Ident::Dump(string &s, int) const { s += name; }
 
+// Dumps an expression immediately followed by `,` (a match arm, or a non-final
+// list element): `return` would read the comma as another return value, and a
+// valueless `break` or `return` gets a block.
+inline void DumpBeforeComma(const Node *n, string &s, int ind) {
+    auto brk = Is<Break>(n);
+    auto ret = Is<Return>(n);
+    if ((brk && !brk->val) || (ret && ret->vals.empty() && ret->from.empty())) {
+        s += "{";
+        NL(s, ind + 1);
+        n->Dump(s, ind + 1);
+        s += ";";
+        NL(s, ind);
+        s += "}";
+    } else if (ret) {
+        s += "(";
+        n->Dump(s, ind);
+        s += ")";
+    } else {
+        n->Dump(s, ind);
+    }
+}
+
 inline void ArrayLit::Dump(string &s, int ind) const {
     s += "[";
     if (capexpr) {
@@ -287,7 +309,8 @@ inline void ArrayLit::Dump(string &s, int ind) const {
     } else {
         for (size_t i = 0; i < elems.size(); i++) {
             if (i) s += ", ";
-            elems[i]->Dump(s, ind);
+            if (i + 1 < elems.size()) DumpBeforeComma(elems[i], s, ind);
+            else elems[i]->Dump(s, ind);
         }
     }
     s += "]";
@@ -299,7 +322,8 @@ inline void StructLit::Dump(string &s, int ind) const {
     for (size_t i = 0; i < inits.size(); i++) {
         if (i) s += ", ";
         if (!inits[i].name.empty()) Append(s, inits[i].name, ": ");
-        inits[i].val->Dump(s, ind);
+        if (i + 1 < inits.size() || defaultall) DumpBeforeComma(inits[i].val, s, ind);
+        else inits[i].val->Dump(s, ind);
     }
     if (defaultall) s += inits.empty() ? ".." : ", ..";
     s += inits.empty() && !defaultall ? "}" : " }";
@@ -349,7 +373,7 @@ inline void DumpFragments(string &s, int ind, const Block *body, bool armfragmen
         for (auto &fi : inits) {
             NL(s, ind + 1);
             if (!fi.name.empty()) Append(s, fi.name, ": ");
-            fi.val->Dump(s, ind + 1);
+            DumpBeforeComma(fi.val, s, ind + 1);
             s += ",";
         }
         NL(s, ind);
@@ -417,12 +441,15 @@ inline void Call::Dump(string &s, int ind) const {
         s += ">";
     }
     s += "(";
-    auto first = true;
+    vector<Node *> shown;
     for (size_t i = 0; i < args.size(); i++) {
         if (dumpwritten && IsDefaultArg(i)) continue;
-        if (!first) s += ", ";
-        first = false;
-        args[i]->Dump(s, ind);
+        shown.push_back(args[i]);
+    }
+    for (size_t i = 0; i < shown.size(); i++) {
+        if (i) s += ", ";
+        if (i + 1 < shown.size()) DumpBeforeComma(shown[i], s, ind);
+        else shown[i]->Dump(s, ind);
     }
     s += ")";
     if (trailing) {
@@ -508,25 +535,7 @@ inline void DumpArms(string &s, const vector<MatchArm> &arms, int ind) {
         }
         if (!arm.pat.binder.empty()) Append(s, arm.pat.byref ? " &" : " ", arm.pat.binder);
         s += " => ";
-        // The arm's comma would read as a return value or as a break's value.
-        // A valueless one has no parenthesized form, so it gets the block a
-        // reparse then dumps the same way.
-        auto brk = Is<Break>(arm.body);
-        auto ret = Is<Return>(arm.body);
-        if ((brk && !brk->val) || (ret && ret->vals.empty() && ret->from.empty())) {
-            s += "{";
-            NL(s, ind + 2);
-            arm.body->Dump(s, ind + 2);
-            s += ";";
-            NL(s, ind + 1);
-            s += "}";
-        } else if (ret) {
-            s += "(";
-            arm.body->Dump(s, ind + 1);
-            s += ")";
-        } else {
-            arm.body->Dump(s, ind + 1);
-        }
+        DumpBeforeComma(arm.body, s, ind + 1);
         s += ",";
     }
     NL(s, ind);
