@@ -1709,6 +1709,7 @@ inline void TypeCheck::HolderFromLit(Val &v, const LitDeep &deep) {
 inline void TypeCheck::AddStoreEvent(const StoreEvent &e) {
     e.container->storedinto = true;
     storeevents.push_back(e);
+    containerstores[e.container].push_back(storeevents.size() - 1);
     madestores.push_back(e);
     NoteSlotStore(e);
     if (e.container->type || e.container->isglobal) return;
@@ -2044,7 +2045,10 @@ inline void TypeCheck::ApplyCalleeStores(FnSpec *spec, vector<Val> &argvals, Nod
             e.exact = a.exact;
             e.src = src;
             if (k == 0) storeevents[i] = e;
-            else storeevents.push_back(e);
+            else {
+                storeevents.push_back(e);
+                if (e.container) containerstores[e.container].push_back(storeevents.size() - 1);
+            }
         }
     }
     // What a store into a slot put there, as seen from here. A slice loaded
@@ -2661,9 +2665,13 @@ inline bool TypeCheck::HolderMayPointInto(VarDef *holder, VarDef *arr, TypeExpr 
         if (incoming && e.incoming && !through) *incoming = holder;
         return true;
     };
-    for (auto i = from; i < storeevents.size(); i++) {
+    auto *idxs = containerstores.find(holder);
+    if (!idxs) return false;
+    auto startpos = (size_t)(std::lower_bound(idxs->begin(), idxs->end(), from) - idxs->begin());
+    for (auto k = startpos; k < idxs->size(); k++) {
+        auto i = (*idxs)[k];
         auto &e = storeevents[i];
-        if (e.container != holder || StoredLater(i)) continue;
+        if (StoredLater(i)) continue;
         auto hit = false;
         if (e.src && e.src->isglobal) {
             // A global's stores may come from functions not checked yet, so
@@ -2705,10 +2713,10 @@ inline bool TypeCheck::HolderMayPointInto(VarDef *holder, VarDef *arr, TypeExpr 
     // one to the storage itself would: its own stores, followed above, and
     // for a slice's slot, which may be a slice variable, anything the class
     // outlives.
-    for (auto i = from; i < storeevents.size(); i++) {
+    for (auto k = startpos; k < idxs->size(); k++) {
+        auto i = (*idxs)[k];
         auto &e = storeevents[i];
-        if (e.container != holder || (e.src && (e.src->type || e.src->isglobal)) ||
-            StoredLater(i))
+        if ((e.src && (e.src->type || e.src->isglobal)) || StoredLater(i))
             continue;
         auto through = e.src ? StoredSlotMayPointInto(holder, e.pointee, e.sliceref, e.src,
                                                       e.classread, arr, arrtype, where, seen)
@@ -3447,9 +3455,13 @@ template<typename F> void TypeCheck::EachHolderRoot(VarDef *holder, size_t from,
         if (!seen.insert(h).second) return;
         if (h->type && ClassOf(h->type) == SC_ROOT)
             for (auto c : h->components) if (c) walk(c, start);
-        for (auto i = start; i < storeevents.size(); i++) {
+        auto *idxs = containerstores.find(h);
+        if (!idxs) return;
+        auto pos = (size_t)(std::lower_bound(idxs->begin(), idxs->end(), start) - idxs->begin());
+        for (auto k = pos; k < idxs->size(); k++) {
+            auto i = (*idxs)[k];
             auto e = storeevents[i];
-            if (e.container != h || StoredLater(i)) continue;
+            if (StoredLater(i)) continue;
             if (e.src && !e.src->isglobal && e.src->type) {
                 walk(e.src, 0);
                 continue;

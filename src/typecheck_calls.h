@@ -3143,7 +3143,9 @@ inline void TypeCheck::CheckSpecBodyOnce(FnSpec *spec, vector<Val> *argvals, Lin
     });
     exits.assigned.resize(exits.vars.size());
     exits.maybeassigned.resize(exits.vars.size());
-    for (auto g : ast.globals) for (auto v : g->defs) outernarrowed.push_back({ v, v->narrowed });
+    vector<pair<VarDef *, TypeExpr *>> outerglobals;
+    for (auto v : narrowedglobals)
+        if (v->narrowed) outerglobals.push_back({ v, v->narrowed });
     Frame f;
     f.sf = sf;
     f.spec = spec;
@@ -3514,6 +3516,8 @@ inline void TypeCheck::CheckSpecBodyOnce(FnSpec *spec, vector<Val> *argvals, Lin
     PopScope();
     frames.pop_back();
     for (auto [v, n] : outernarrowed) v->narrowed = n;
+    for (auto v : narrowedglobals) v->narrowed = nullptr;
+    for (auto [v, n] : outerglobals) v->narrowed = n;
     // Where the body's text ends no path may reach, as after an if whose
     // branches both return, a variable holds every fact and may be assigned
     // on no path; one the body found assigned is still as it was.

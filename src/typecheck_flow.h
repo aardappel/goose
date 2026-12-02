@@ -2349,9 +2349,8 @@ inline void TypeCheck::CheckDefer(Defer *d) {
     auto saved = SaveFlow();
     for (auto &e : saved.locals)
         if (e.var->isvar) e.var->narrowed = nullptr;
-    for (auto g : ast.globals)
-        for (auto v : g->defs)
-            if (v->isvar) v->narrowed = nullptr;
+    for (auto v : narrowedglobals)
+        if (v->isvar) v->narrowed = nullptr;
     PushScope(SK_DEFER, d);
     {
         Saved<int> db(deferbodies, deferbodies + 1);

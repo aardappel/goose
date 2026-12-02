@@ -1471,11 +1471,14 @@ struct TypeCheck {
             }
             auto p = fr.lexframe;
             if (p < 0) return false;
-            for (auto i = (int)localfns.size() - 1; i >= 0; i--) {
-                auto [si, sf] = localfns[i];
-                if (si >= frames[p].scopebase && si < frames[p + 1].scopebase &&
-                    f(OuterFn { sf, frames[p].lexspec, scopes[si].serial, i }))
-                    return true;
+            auto sb0 = frames[p].scopebase, sb1 = frames[p + 1].scopebase;
+            if (sb0 < sb1) {
+                auto lo = scopes[sb0].fnbase;
+                auto hi = sb1 < (int)scopes.size() ? scopes[sb1].fnbase : (int)localfns.size();
+                for (auto i = hi - 1; i >= lo; i--) {
+                    auto [si, sf] = localfns[i];
+                    if (f(OuterFn { sf, frames[p].lexspec, scopes[si].serial, i })) return true;
+                }
             }
             fi = p;
         }
@@ -2661,6 +2664,7 @@ struct TypeCheck {
     // (ast.h StoreEvent), program-wide: a function value's body stores into
     // its lexical function's containers while being checked in another frame.
     vector<StoreEvent> storeevents;
+    flat_map<VarDef *, vector<size_t>> containerstores;
     Node *fitnode = nullptr;         // The node MustFit is fitting, for RecordStore.
     // The deepest root among the references a literal under construction
     // holds: its holder root (§9.2). Each literal owns its accumulator, so
