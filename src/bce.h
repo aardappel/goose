@@ -462,11 +462,15 @@ struct BCE {
     // reference to a slice is rooted at (§9.2): the chain stops at a slice
     // variable rather than following it on to the array it views.
     pair<int, VarDef *> UltOf(VarDef *v, bool slot = false) {
+        auto top = [](VarDef *x) {
+            while (x && x->componentowner) x = x->componentowner;
+            return x;
+        };
         for (auto guard = 0; guard < 16; guard++) {
             if (!v) return { UK_STATIC, nullptr };
             auto t = v->type;
-            if (!t) return { UK_OPAQUE, v };
-            if (!IsRefOrSlice(t) || (slot && t->kind == TY_SLICE)) return { UK_OWNED, v };
+            if (!t) return { UK_OPAQUE, top(v) };
+            if (!IsRefOrSlice(t) || (slot && t->kind == TY_SLICE)) return { UK_OWNED, top(v) };
             if (!v->refrootknown || !v->ref.Exact()) return { UK_OPAQUE, nullptr };
             v = v->ref.Root();
         }
@@ -1394,9 +1398,11 @@ struct BCE {
         auto t = OpType(b);
         if (!t || t->kind != TY_INT || t->intstorage == IS_VARINT) return {};
         auto rt = TermOf(b->right);
-        if (!rt.ok) return {};
-        auto m = TmpBase();
+        if (!rt.ok || !CmpAdmissible(rt)) return {};
+        if (t->intstorage == IS_U64 && !(NoWrap(rt, IS_U64) && Query(Zero(), rt.b, rt.off)))
+            return {};
         if (b->op == T_MOD) {
+            auto m = TmpBase();
             AddFactB(Zero(), m, 0);   // Euclidean remainder is nonnegative.
             // A zero divisor aborts (§6.2), so a completed modulo has b != 0.
             // The upper bound is |b|, which is a term only when the divisor
@@ -1404,15 +1410,19 @@ struct BCE {
             if (Query(Zero(), rt.b, rt.off)) AddFactB(m, rt.b, SatSub(rt.off, 1));
             else if (rt.b.kind == BK_ZERO && rt.off < 0)
                 AddFactB(m, Zero(), SatSub(SatSub(0, rt.off), 1));
-        } else if (CmpAdmissible(rt) && Query(Zero(), rt.b, rt.off)) {
+            return Term { true, m, 0 };
+        }
+        if (Query(Zero(), rt.b, rt.off)) {
             // A nonnegative mask clears the sign bit. A negative signed
             // mask can preserve it, so it proves neither this lower bound
             // nor the usual upper bound by itself; nor does a mask whose
             // term may have wrapped to a negative value.
+            auto m = TmpBase();
             AddFactB(Zero(), m, 0);
             AddFactB(m, rt.b, rt.off);
+            return Term { true, m, 0 };
         }
-        return Term { true, m, 0 };
+        return {};
     }
 
     // `x / k` for a constant k >= 1 and `x >> k` for a constant count, which
@@ -1521,7 +1531,7 @@ struct BCE {
         if (!tt || tt->kind != TY_INT || tt->intstorage == IS_VARINT) return {};
         if (!st || st->kind != TY_INT || st->intstorage == IS_VARINT) return {};
         auto ct = TermOf(ac->child);
-        if (!ct.ok) return {};
+        if (!ct.ok || !NoWrap(ct, st->intstorage)) return {};
         // Every u64 term the analysis produces is a proven-in-range value,
         // so IntRange's [0, i64.max] is the window that matters for one.
         auto [slo, shi] = IntRange(st->intstorage);
@@ -3648,9 +3658,9 @@ struct BCE {
                 // Every write that can drop a candidate notes the global in
                 // the body's effect summary, so a body whose summary names
                 // none of the live candidates has nothing to check.
-                auto &writes = effects[sp].intvars;
-                auto here = false;
-                for (auto &[v, ok] : gge0) here = here || (ok && writes.count(v));
+                auto &eff = effects[sp];
+                auto here = eff.intopaque;
+                for (auto &[v, ok] : gge0) here = here || (ok && eff.intvars.count(v));
                 if (!here) continue;
                 SetupSpec(sp);
                 dropped = check(sp->body) || dropped;
@@ -3742,6 +3752,19 @@ inline void Dot::BceMark(BCE &b) {
 
 inline void Call::BceMark(BCE &b) {
     for (auto p : fvparams) b.NoteOwn(p);
+    if (!fmtspecs.empty()) {
+        auto writesref = false;
+        for (auto &fs : fmtspecs) {
+            auto sp = fs.second;
+            writesref = writesref ||
+                        (sp && sp->argtypes.size() > 1 && sp->argtypes[1]->kind == TY_REF &&
+                         !sp->argtypes[1]->cq && sp->roots.size() > 1 && sp->roots[1].writable);
+        }
+        if (writesref) {
+            auto an = ArgNodes();
+            for (size_t i = builtin == B_FORMAT ? 1 : 0; i < an.size(); i++) b.MarkAddr(an[i]);
+        }
+    }
     RunChildren(this, [&](Node *ch) { b.Mark(ch); });
 }
 
@@ -4096,16 +4119,20 @@ inline bool Call::BceWalk(BCE &b) {
 inline bool Block::BceWalk(BCE &b) {
     auto fell = true;
     auto defers = false;
-    for (auto st : stmts) {
+    size_t entered = 0;
+    for (size_t i = 0; i < stmts.size(); i++) {
+        auto st = stmts[i];
+        defers = defers || Is<Defer>(st);
+        entered = i + 1;
         fell = b.Walk(st);
         if (!fell) break;
-        defers = defers || Is<Defer>(st);
     }
     if (fell) b.Walk(tail);
-    // The deferred bodies run as the block ends (Defer::BceWalk).
-    if (fell && defers)
-        for (auto st : stmts)
-            if (auto d = Is<Defer>(st)) b.StripKills(d->body);
+    // Entered deferred bodies run as the block exits, including via a
+    // trailing return inside an inlined call (Defer::BceWalk).
+    if (defers)
+        for (size_t i = 0; i < entered; i++)
+            if (auto d = Is<Defer>(stmts[i])) b.StripKills(d->body);
     return fell;
 }
 
