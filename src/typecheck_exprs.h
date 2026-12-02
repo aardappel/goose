@@ -3307,11 +3307,15 @@ inline void TypeCheck::CheckStmts(Block *b) {
 inline bool TypeCheck::MentionsName(Node *n, string_view name, set<SFunction *> &seen) {
     if (!n) return false;
     auto localfn = [&](string_view fname) {
-        for (auto &[si, sf] : localfns)
-            if (sf->name == fname && sf->body && seen.insert(sf).second &&
-                MentionsName(sf->body, name, seen))
-                return true;
-        return false;
+        auto check = [&](SFunction *sf) {
+            return sf->name == fname && sf->body && seen.insert(sf).second &&
+                   MentionsName(sf->body, name, seen);
+        };
+        for (auto &[si, sf] : localfns) if (check(sf)) return true;
+        for (auto &bp : blockpos)
+            for (auto st : bp.block->stmts)
+                if (auto fd = Is<FnDecl>(st); fd && check(fd->sf)) return true;
+        return ForOuterFns((int)frames.size() - 1, [&](const OuterFn &o) { return check(o.sf); });
     };
     if (auto id = Is<Ident>(n)) {
         if (id->name == name || localfn(id->name)) return true;
@@ -3329,9 +3333,9 @@ inline bool TypeCheck::MentionsName(Node *n, string_view name, set<SFunction *> 
     return hit;
 }
 
-// Whether the code under n has a `continue` that leaves it: one that is not
-// inside a loop's body there, nor in a nested function or a function value,
-// whose loops are their own.
+// Whether the code under n has a `continue` (or, when `wantbreak` is set, a
+// `break`) that leaves it: one not inside an enclosing loop's (or `block`'s)
+// body under n, nor in a nested function or a function value.
 inline bool TypeCheck::EscapingContinue(Node *n) {
     if (!n || Is<FnDecl>(n) || Is<FunVal>(n)) return false;
     if (Is<Continue>(n)) return true;
@@ -3341,6 +3345,19 @@ inline bool TypeCheck::EscapingContinue(Node *n) {
     else if (auto fl = Is<ForLoop>(n)) body = fl->body;
     auto hit = false;
     n->Children([&](Node *ch) { hit = hit || (ch != body && EscapingContinue(ch)); });
+    return hit;
+}
+
+static bool EscapingBreak(Node *n) {
+    if (!n || Is<FnDecl>(n) || Is<FunVal>(n)) return false;
+    if (Is<Break>(n)) return true;
+    Node *body = nullptr;
+    if (auto w = Is<While>(n)) body = w->body;
+    else if (auto l = Is<LoopExpr>(n)) body = l->body;
+    else if (auto fl = Is<ForLoop>(n)) body = fl->body;
+    else if (auto eb = Is<EarlyBlock>(n)) body = eb->body;
+    auto hit = false;
+    n->Children([&](Node *ch) { hit = hit || (ch != body && EscapingBreak(ch)); });
     return hit;
 }
 
@@ -3416,7 +3433,28 @@ inline bool TypeCheck::UsedAfter(VarDef *v) {
     set<SFunction *> seen;
     auto vframe = FrameOfScope(Depth(v) - 1);
     auto mentions = [&](Node *n, int fi) {
-        return NamesFrame(fi, vframe) && MentionsName(n, v->name, seen);
+        if (NamesFrame(fi, vframe) && MentionsName(n, v->name, seen)) return true;
+        auto checkenv = [&](FnSpec *env) {
+            for (; env; env = env->lexparent) {
+                for (auto &[fname, fb] : env->fnvals) {
+                    if (!NamesFrame(LexFrame(fb), vframe)) continue;
+                    set<SFunction *> fseen;
+                    if (!MentionsName(n, fname, fseen)) continue;
+                    if (fb.fv && MentionsName(fb.fv->body, v->name, seen)) return true;
+                    if (fb.named && fb.named->body && seen.insert(fb.named).second &&
+                        MentionsName(fb.named->body, v->name, seen))
+                        return true;
+                    if (fb.set)
+                        for (auto sf : *fb.set)
+                            if (sf->body && seen.insert(sf).second &&
+                                MentionsName(sf->body, v->name, seen))
+                                return true;
+                }
+            }
+            return false;
+        };
+        return checkenv(frames[fi].lexspec) ||
+               (frames[fi].spec != frames[fi].lexspec && checkenv(frames[fi].spec));
     };
     auto later = false;
     LaterOperands([&](Node *n, int fi) { later = later || mentions(n, fi); });
@@ -3431,14 +3469,21 @@ inline bool TypeCheck::UsedAfter(VarDef *v) {
         auto frameidx = (int)frames.size() - 1;
         if (bp.scopeidx == (int)scopes.size() - 1 && FrameOfScope(bp.scopeidx) == frameidx &&
             bp.idx < stmts.size() && !EscapingContinue(stmts[bp.idx])) {
-            for (auto i = bp.idx + 1; i <= stmts.size(); i++) {
+            auto mincut = EscapingBreak(stmts[bp.idx]) ? FindBreakScope(false) : 0;
+            for (auto i = bp.idx + 1; mincut >= 0 && i <= stmts.size(); i++) {
                 auto s = i < stmts.size() ? stmts[i] : bp.block->tail;
                 if (!s || EscapingContinue(s)) break;
                 auto to = Is<Return>(s) ? frames[frameidx].scopebase
                           : Is<Break>(s) ? FindBreakScope(false)
                                          : -1;
-                if (to < 0) continue;
-                cut = to;
+                if (to < 0) {
+                    if (EscapingBreak(s)) {
+                        auto bto = FindBreakScope(false);
+                        mincut = bto < 0 ? -1 : max(mincut, bto);
+                    }
+                    continue;
+                }
+                cut = max(to, mincut);
                 exitat = i;
                 break;
             }
@@ -3456,11 +3501,15 @@ inline bool TypeCheck::UsedAfter(VarDef *v) {
         if (bp.scopeidx < Depth(v) - 1) continue;
         auto fi = FrameOfScope(bp.scopeidx);
         auto &fr = frames[fi];
+        auto &stmts = bp.block->stmts;
+        // Deferred bodies registered earlier in an open block run when that
+        // block exits, after the shrink (§6.6).
+        for (size_t j = 0; j < bp.idx && j < stmts.size(); j++)
+            if (auto d = Is<Defer>(stmts[j]); d && mentions(d->body, fi)) return true;
         // A function value's body, whole.
         if (fr.isfunval && !fr.isdefault && bp.scopeidx == fr.scopebase &&
             Depth(v) - 1 < bp.scopeidx && mentions(bp.block, fi))
             return true;
-        auto &stmts = bp.block->stmts;
         auto exits = &bp == &blockpos.back() && exitat != SIZE_MAX;
         if (bp.scopeidx >= cut && !exits) continue;
         auto end = exits ? min(exitat + 1, stmts.size()) : stmts.size();

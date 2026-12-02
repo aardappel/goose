@@ -2122,10 +2122,18 @@ inline void TypeCheck::CheckFor(ForLoop *x) {
     // must still be narrowed where the body leads back to the head.
     VarDef *pathopt = nullptr;
     if (x->iterkind == IK_ARRAY || x->iterkind == IK_SLICE) {
-        auto p = x->iter;
+        auto unwrap = [](Node *n) {
+            auto u = Is<Unary>(n);
+            if (u && u->op == T_BITAND &&
+                (Is<Ident>(u->child) || Is<Dot>(u->child) || Is<Index>(u->child)) &&
+                u->child->exprtype && u->child->exprtype->kind != TY_REF)
+                return u->child;
+            return n;
+        };
+        auto p = unwrap(x->iter);
         for (;;) {
-            if (auto d = Is<Dot>(p)) p = d->obj;
-            else if (auto ix = Is<Index>(p)) p = ix->obj;
+            if (auto d = Is<Dot>(p)) p = unwrap(d->obj);
+            else if (auto ix = Is<Index>(p)) p = unwrap(ix->obj);
             else break;
         }
         if (auto id = Is<Ident>(p); id && id->vdef && id->vdef->narrowed &&

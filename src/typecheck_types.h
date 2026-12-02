@@ -1321,6 +1321,8 @@ inline void TypeCheck::ShrinkScanVars(const function<void(VarDef *)> &f) {
     vector<bool> seen(frames.size(), false);
     for (auto fi = (int)frames.size() - 1; fi >= 0; fi--) {
         LexicalVars(fi, &seen, f);
+        auto nf = NamedFrames(fi, frames[fi].spec);
+        for (auto i = (int)nf.size() - 1; i >= 0; i--) LexicalVars(nf[i], &seen, f);
         if (!frames[fi].isfunval) break;
     }
 }
