@@ -1260,6 +1260,7 @@ struct TypeCheck {
     // Is this a type an uninitialized `var x: T;` may have: fixed-size, so a
     // later whole-value assignment fully constructs it.
     bool UninitOK(TypeExpr *t) { return ClassOf(t) == SC_FIXED; }
+    bool SafeUninitAccess(TypeExpr *t);
 
     // ------------------------------------------------------------------
     // `var out = [];` (§4.2): a grow-only array whose element type is still

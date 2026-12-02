@@ -110,9 +110,28 @@ inline TypeCheck::LVal TypeCheck::CheckLValue(Node *n) {
 // root means static data; a temporary has a root of its own (TempRoot).
 // `cmpview`: the path is the slice `==` compares an operand as (§4.5),
 // which ends with the comparison, so it may view a temporary array literal.
+// Whether an uninitialized fixed `var` local of type t has a valid value in
+// every byte (plain numbers and fixed structs/arrays of them), so field or
+// element access cannot read an uninitialized reference, slice, enum tag,
+// boolean, index bound or limited-array length.
+inline bool TypeCheck::SafeUninitAccess(TypeExpr *t) {
+    switch (t->kind) {
+        case TY_INT: return !t->ix && t->intstorage != IS_VARINT;
+        case TY_FLT: return true;
+        case TY_ARRAY: return t->arr->akind == A_FIXED && SafeUninitAccess(t->arr->sub);
+        case TY_STRUCT: return !AnyField(t, [&](TypeExpr *ft) { return !SafeUninitAccess(ft); });
+        default: return false;
+    }
+}
+
 inline TypeCheck::LVal TypeCheck::LValueBase(Node *n, bool cmpview) {
     DestScope ds(*this, Dest {});
-    if (Is<Ident>(n) || Is<Dot>(n) || Is<Index>(n)) return CheckLValue(n);
+    if (Is<Ident>(n) || Is<Dot>(n) || Is<Index>(n)) {
+        auto lv = CheckLValue(n);
+        if (lv.var && (!lv.var->isvar || !SafeUninitAccess(lv.var->type)))
+            RequireAssigned(lv.var, n);
+        return lv;
+    }
     auto v = CheckV(n, nullptr);
     NoUntypedEmptyArray(v, n, "an index, slice or field of it");
     if (!cmpview) NoTemporaryLiteral(n, v.type);
