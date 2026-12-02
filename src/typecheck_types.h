@@ -945,32 +945,7 @@ inline bool TypeCheck::AllowNamedResult(Ident *id, TypeExpr *t) {
 // the body that every return of the function gives, the tail included. A
 // return not checked as one of this function's counts as one.
 inline VarDef *TypeCheck::NamedResultOf(FnSpec *spec) {
-    auto body = spec->body;
-    set<VarDef *> top;
-    for (auto st : body->stmts)
-        if (auto d = Is<VarDecl>(st); d && d->defs.size() == 1) top.insert(d->defs[0]);
-    VarDef *cand = nullptr;
-    auto ok = true;
-    auto consider = [&](Node *v) {
-        auto id = Is<Ident>(v);
-        if (!id || !id->vdef || !top.count(id->vdef) || (cand && cand != id->vdef)) {
-            ok = false;
-            return;
-        }
-        cand = id->vdef;
-    };
-    function<void(Node *)> walk = [&](Node *n) {
-        if (!n || !ok) return;
-        if (auto r = Is<Return>(n); r && (r->target == spec->sf || !r->target)) {
-            if (r->vals.size() != 1) ok = false;
-            else consider(r->vals[0]);
-        }
-        RunChildren(n, walk);
-    };
-    walk(body);
-    if (body->tail && body->tail->exprtype && body->tail->exprtype->kind != TY_VOID)
-        consider(body->tail);
-    return ok ? cand : nullptr;
+    return const_cast<VarDef *>(goose::NamedResultOf(spec->body, spec->sf, 1, 0, nullptr, true));
 }
 
 // The returns that relied on being the body's named result (AllowNamedResult)

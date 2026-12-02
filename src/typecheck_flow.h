@@ -1486,24 +1486,31 @@ inline Val TypeCheck::CheckIf(IfExpr *x, TypeExpr *expected, bool wantvalue) {
     return onjoin ? v : TempCopy(v);
 }
 
+inline Val TypeCheck::CheckBranchBody(Node *&body, TypeExpr *expected, bool wantvalue, bool onpath,
+                                      bool onjoin) {
+    if (!wantvalue) {
+        CheckStmtExpr(body);
+        return VoidVal();
+    }
+    PathScope ps(*this, onpath ? body : nullptr);
+    JoinPathScope js(*this, onjoin ? body : nullptr);
+    return CheckValue(body, expected, false, CopiesBranch(expected));
+}
+
+inline Val TypeCheck::CheckBlockBody(Block *b, TypeExpr *expected, bool wantvalue, bool onpath,
+                                     bool onjoin) {
+    BlockScope bs(*this, b);
+    CheckStmts(b);
+    return b->tail ? CheckBranchBody(b->tail, expected, wantvalue, onpath, onjoin) : VoidVal();
+}
+
 inline Val TypeCheck::CheckBlockVal(Block *b, TypeExpr *expected, bool wantvalue) {
     auto onpath = argpath == b;
     auto onjoin = joinpath == b;
     PushScope(b->expansionboundary ? SK_EXPANSION : SK_PLAIN);
-    BlockScope bs(*this, b);
-    CheckStmts(b);
-    Val v = VoidVal();
-    if (b->tail) {
-        if (wantvalue) {
-            PathScope ps(*this, onpath ? b->tail : nullptr);
-            JoinPathScope js(*this, onjoin ? b->tail : nullptr);
-            v = CheckValue(b->tail, expected, false, CopiesBranch(expected));
-        } else {
-            CheckStmtExpr(b->tail);
-        }
-    } else if (wantvalue && reachable && expected && expected->kind != TY_VOID) {
+    auto v = CheckBlockBody(b, expected, wantvalue, onpath, onjoin);
+    if (!b->tail && wantvalue && reachable && expected && expected->kind != TY_VOID)
         Error(b, "block used as a value must end in an expression");
-    }
     if (!reachable) Bottom(v);  // The block never produces.
     PopScope();
     CheckBranchRoot(v, CurDepth(), b->tail, "block");
@@ -1556,14 +1563,7 @@ inline Val TypeCheck::CheckMatch(MatchExpr *m, TypeExpr *expected, bool wantvalu
         RestoreFlow(entry);
         PushScope(SK_PLAIN);
         if (binder) vars.push_back(binder);
-        Val av;
-        if (wantvalue) {
-            PathScope ps(*this, onpath ? arm.body : nullptr);
-            JoinPathScope js(*this, onjoin ? arm.body : nullptr);
-            av = CheckValue(arm.body, expected, false, CopiesBranch(expected));
-        } else {
-            CheckStmtExpr(arm.body);
-        }
+        auto av = CheckBranchBody(arm.body, expected, wantvalue, onpath, onjoin);
         auto aflow = SaveFlow();
         if (!reachable) Bottom(av);
         PopScope();
@@ -1829,18 +1829,7 @@ inline Val TypeCheck::CheckEarlyBlock(EarlyBlock *x, TypeExpr *expected, bool wa
         scopes.back().onjoinpath = onjoin;
         scopes.back().inreturn = inreturn;
     }
-    BlockScope bs(*this, x->body);
-    CheckStmts(x->body);
-    Val v = VoidVal();
-    if (x->body->tail) {
-        if (wantvalue) {
-            PathScope ps(*this, onpath ? x->body->tail : nullptr);
-            JoinPathScope js(*this, onjoin ? x->body->tail : nullptr);
-            v = CheckValue(x->body->tail, expected, false, CopiesBranch(expected));
-        } else {
-            CheckStmtExpr(x->body->tail);
-        }
-    }
+    auto v = CheckBlockBody(x->body, expected, wantvalue, onpath, onjoin);
     if (!reachable) v.type = nullptr;
     auto sc = scopes.back();
     PopScope();
@@ -1859,9 +1848,7 @@ inline Val TypeCheck::CheckEarlyBlock(EarlyBlock *x, TypeExpr *expected, bool wa
 // A loop body: its statements, then a tail that is a statement like any
 // other (only a `break` gives a loop a value, §6.5).
 inline void TypeCheck::CheckLoopBody(Block *body) {
-    BlockScope bs(*this, body);
-    CheckStmts(body);
-    if (body->tail) CheckStmtExpr(body->tail);
+    CheckBlockBody(body, nullptr, false, false, false);
 }
 
 // A loop, whatever its header, checked to a fixpoint of what its body

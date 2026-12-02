@@ -683,7 +683,8 @@ struct NamedResultStop {
     Node *at = nullptr;           // The value or return that stood in the way.
 };
 inline const VarDef *NamedResultOf(Block *fnbody, SFunction *target, size_t nrets,
-                                   size_t resultidx, NamedResultStop *ns = nullptr) {
+                                   size_t resultidx, NamedResultStop *ns = nullptr,
+                                   bool all_returns = false) {
     // Only bindings BindLocal places: a multi-name receive wires a call's
     // channels into locals of its own, which are not at a return destination.
     set<const VarDef *> toplocals;
@@ -702,7 +703,8 @@ inline const VarDef *NamedResultOf(Block *fnbody, SFunction *target, size_t nret
     auto consider = [&](Node *val) {
         auto id = Is<Ident>(val);
         if (!id || !id->vdef || !toplocals.count(id->vdef)) {
-            others.push_back(val);
+            if (all_returns) stopped("not every return gives it", val);
+            else others.push_back(val);
             return;
         }
         if (cand && cand != id->vdef)
@@ -711,7 +713,7 @@ inline const VarDef *NamedResultOf(Block *fnbody, SFunction *target, size_t nret
     };
     function<void(Node *)> walk = [&](Node *n) {
         if (!n) return;
-        if (auto r = Is<Return>(n); r && r->target == target) {
+        if (auto r = Is<Return>(n); r && (r->target == target || (all_returns && !r->target))) {
             if (r->vals.size() != nrets) stopped("a return forwards several results of a call", r);
             else consider(r->vals[resultidx]);
         }
