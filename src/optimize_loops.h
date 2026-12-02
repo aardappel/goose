@@ -137,7 +137,7 @@ struct LoopShaper {
 
     void ShapeStrip(ForLoop *f) {
         auto ctr = ZeroBasedCounter(f);
-        if (!ctr || ctr->captured) return;
+        if (!PrivateScalar(ctr)) return;
         int64_t k = 0;
         vector<Binary *> mods;
         function<void(Node *)> find = [&](Node *n) {

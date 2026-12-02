@@ -175,7 +175,9 @@ struct Optimizer {
         if (a == b) return true;
         if (!a || !b || a->kind != b->kind) return false;
         switch (a->kind) {
-            case TY_INT:  return a->intstorage == b->intstorage;
+            case TY_INT:
+                return a->intstorage == b->intstorage && !a->ix == !b->ix &&
+                       (!a->ix || (a->ix->arr == b->ix->arr && a->ix->upto == b->ix->upto));
             case TY_FLT:  return a->fltstorage == b->fltstorage;
             case TY_BOOL: case TY_VOID: return true;
             default: return false;
@@ -300,6 +302,7 @@ struct Optimizer {
     // ------------------------------------------------------------------
     // Inlining support.
 
+    Node *RestoreType(Node *v, TypeExpr *to);
     Node *TryInline(Call *c);   // Defined after Inliner below.
 
     // C nesting. Codegen opens a C block for every Block -- a function or
@@ -708,6 +711,14 @@ struct Inliner {
         *nv = *v;
         nv->ownerspec = dst;
         nv->isparam = false;
+        // Self-inlining binds a recursive call's argument, which may name this
+        // activation's own locals or alias another parameter, unlike the entry
+        // parameter's class root.
+        if (src == dst && v->isparam) {
+            nv->refrootknown = false;
+            nv->ref.Clear();
+            nv->contents.Clear();
+        }
         // Otherwise every use of the copy lives in the copied tree.
         nv->captured = keepcaptured && v->captured;
         vmap[v] = nv;
@@ -801,6 +812,37 @@ struct Inliner {
     }
 };
 
+// Restores a construct's or inlined call's outer value type `to` on `v` when
+// `v` is unwrapped into its enclosing expression: either the types already
+// match, or an implicit numeric widening (§6.3) can be represented explicitly.
+inline Node *Optimizer::RestoreType(Node *v, TypeExpr *to) {
+    if (SameType(v->exprtype, to)) return v;
+    auto from = v->exprtype;
+    if (!from || !to) return nullptr;
+    auto ok = from->kind == TY_INT && to->kind == TY_INT && !to->ix &&
+              TypeCheck::ImplicitInt(from->intstorage, to->intstorage);
+    if (!ok && from->kind == TY_FLT && to->kind == TY_FLT && IsF32(from) && !IsF32(to))
+        ok = true;
+    if (!ok) return nullptr;
+    // A literal retypes in place, so a constant result still folds at the
+    // enclosing operator.
+    if (auto i = Is<IntLit>(v); i && !i->fixedtype && to->kind == TY_INT) {
+        auto n = ast.New<IntLit>(i->line, i->val, i->text, i->uns);
+        n->exprtype = to;
+        return n;
+    }
+    if (auto f = Is<FltLit>(v); f && !f->fixedtype && to->kind == TY_FLT) {
+        // The source was rounded at f32 before any widening to f64.
+        auto n = ast.New<FltLit>(f->line, IsF32(from) ? (double)(float)f->val : f->val);
+        n->exprtype = to;
+        return n;
+    }
+    auto a = ast.New<AsCast>(v->line, v, to, false);
+    a->totype = to;
+    a->exprtype = to;
+    return a;
+}
+
 inline Node *Optimizer::TryInline(Call *c) {
     if (!caninline || !c->spec || c->builtin >= 0 || !c->dispatch.empty()) return nullptr;
     auto K = c->spec;
@@ -863,46 +905,14 @@ inline Node *Optimizer::TryInline(Call *c) {
     // its other mode. Unwrapping a numeric tail without that conversion would
     // lose it: codegen takes an operator's type from the operand's exprtype,
     // so `narrow_u8() + wide` would compute at u8 after inlining.
-    auto restored = [&](Node *v) -> Node * {
-        if (SameType(v->exprtype, c->exprtype)) return v;
-        auto from = v->exprtype, to = c->exprtype;
-        if (!from || !to) return nullptr;
-        // Only conversions the checker performs implicitly (§6.3): integer
-        // widening to a signed type of any width or an unsigned one of the
-        // same signedness, and f32 to f64. Never any two types of one kind.
-        auto ok = from->kind == TY_INT && to->kind == TY_INT && !to->ix &&
-                  TypeCheck::ImplicitInt(from->intstorage, to->intstorage);
-        if (!ok && from->kind == TY_FLT && to->kind == TY_FLT && IsF32(from) && !IsF32(to))
-            ok = true;
-        if (!ok) return nullptr;
-        // A literal retypes in place, so a constant result still folds at the
-        // call site (TryInline returns it to an enclosing Binary::Opt).
-        if (auto i = Is<IntLit>(v); i && !i->fixedtype && to->kind == TY_INT) {
-            auto n = ast.New<IntLit>(i->line, i->val, i->text, i->uns);
-            n->exprtype = to;
-            return n;
-        }
-        if (auto f = Is<FltLit>(v); f && !f->fixedtype && to->kind == TY_FLT) {
-            // The source was rounded at f32 before any widening to f64.
-            auto n = ast.New<FltLit>(f->line, IsF32(from) ? (double)(float)f->val : f->val);
-            n->exprtype = to;
-            return n;
-        }
-        // The conversion wraps the value as computed at its own type, so an
-        // f32 tail rounds at f32 before widening to f64.
-        auto a = ast.New<AsCast>(v->line, v, to, false);
-        a->totype = to;
-        a->exprtype = to;
-        return a;
-    };
     if (body->stmts.empty() && body->tail && !ReturnsTo(body->tail, K->sf))
-        if (auto v = restored(body->tail)) return v;
+        if (auto v = RestoreType(body->tail, c->exprtype)) return v;
     if (body->stmts.empty() && !body->tail) return EmptyBlock(c);
     if (body->stmts.size() == 1 && !body->tail) {
         if (auto r = Is<Return>(body->stmts[0]); r && r->target == K->sf) {
             if (r->vals.empty()) return EmptyBlock(c);
             if (r->vals.size() == 1 && !ReturnsTo(r->vals[0], K->sf))
-                if (auto v = restored(r->vals[0])) return v;
+                if (auto v = RestoreType(r->vals[0], c->exprtype)) return v;
         }
     }
     return ib;
@@ -1200,7 +1210,8 @@ inline Node *Unary::Opt(Optimizer &o) {
                     break;
                 return o.NewInt(this, -i->val);
             }
-            if (auto fl = Is<FltLit>(child)) return o.NewFlt(this, -fl->val);
+            if (auto fl = Is<FltLit>(child))
+                return o.NewFlt(this, IsF32(fl->exprtype) ? (double)-(float)fl->val : -fl->val);
             break;
         case T_BITNOT:
             if (auto i = Is<IntLit>(child)) {
@@ -1421,7 +1432,8 @@ inline Node *Block::Opt(Optimizer &o) {
     // A statement-less block is just its tail expression. Branch and body
     // slots are typed Block* and optimized in place elsewhere, so this
     // replacement only lands in general expression positions.
-    if (stmts.empty() && tail) return tail;
+    if (stmts.empty() && tail)
+        if (auto v = o.RestoreType(tail, exprtype)) return v;
     return this;
 }
 
@@ -1430,12 +1442,25 @@ inline Node *IfExpr::Opt(Optimizer &o) {
     if (auto b = Is<BoolLit>(cond)) {
         Node *taken = b->val ? (Node *)thenb : elseb;
         if (!taken) { o.folded++; return o.EmptyBlock(this); }
-        // The branch replaces the if only when its value type agrees (a
-        // merged flt/f32 branch keeps the if).
         if (exprtype->kind == TY_VOID || Optimizer::SameType(taken->exprtype, exprtype)) {
             o.folded++;
             return o.Opt(taken);
         }
+        if (!b->val) {
+            elseb = o.Opt(elseb);
+            if (auto v = o.RestoreType(elseb, exprtype)) {
+                o.folded++;
+                return v;
+            }
+            return this;
+        }
+        o.OptBlock(thenb);
+        if (thenb->stmts.empty() && thenb->tail)
+            if (auto v = o.RestoreType(thenb->tail, exprtype)) {
+                o.folded++;
+                return v;
+            }
+        return this;
     }
     // A branch that leaves where the other goes on is cold: the else of a
     // guard, or the body of an early return.
@@ -1475,10 +1500,18 @@ inline Node *MatchExpr::Opt(Optimizer &o) {
         for (auto &arm : arms) {
             if (arm.pat.kind == P_WILDCARD || inrange(arm)) { sel = &arm; break; }
         }
-        if (sel && (exprtype->kind == TY_VOID ||
-                    Optimizer::SameType(sel->body->exprtype, exprtype))) {
-            o.folded++;
-            return o.Opt(sel->body);
+        if (sel) {
+            if (exprtype->kind == TY_VOID) {
+                o.folded++;
+                return o.Opt(sel->body);
+            }
+            auto opt = o.Opt(sel->body);
+            if (auto v = o.RestoreType(opt, exprtype)) {
+                o.folded++;
+                return v;
+            }
+            sel->body = opt;
+            return this;
         }
     }
     o.branchdepth++;

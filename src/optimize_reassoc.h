@@ -94,8 +94,8 @@ struct Reassociator {
     }
 
     // The parameter an Ident or a `return` of one names.
-    static VarDef *Returned(Node *n) {
-        if (auto r = Is<Return>(n); r && r->vals.size() == 1) n = r->vals[0];
+    static VarDef *Returned(Node *n, SFunction *sf) {
+        if (auto r = Is<Return>(n); r && r->target == sf && r->vals.size() == 1) n = r->vals[0];
         auto id = Is<Ident>(n);
         return id ? id->vdef : nullptr;
     }
@@ -117,10 +117,11 @@ struct Reassociator {
         if (!Is<Return>(ife->thenb->stmts[0])) return false;
         auto cmp = Is<Binary>(ife->cond);
         if (!cmp || cmp->op != T_LT) return false;
-        auto x = Returned(cmp->left), y = Returned(cmp->right);
+        auto sf = K->sf;
+        auto x = Returned(cmp->left, sf), y = Returned(cmp->right, sf);
         auto p = K->params[0], q = K->params[1];
         if (!((x == p && y == q) || (x == q && y == p))) return false;
-        auto taken = Returned(ife->thenb->stmts[0]), other = Returned(last);
+        auto taken = Returned(ife->thenb->stmts[0], sf), other = Returned(last, sf);
         return (taken == x && other == y) || (taken == y && other == x);
     }
 
@@ -192,6 +193,7 @@ struct Reassociator {
         for (size_t k = 1; k < order.size(); k++) {
             auto cc = calls[k - 1];
             cc->args = { acc, refs[order[k]] };
+            cc->exprtype = k + 1 == order.size() ? c->exprtype : K->rets[0];
             acc = cc;
         }
         blk->tail = acc;
