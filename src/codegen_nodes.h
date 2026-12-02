@@ -449,9 +449,9 @@ inline string InlineBlock::CgX(CodeGen &cg) { return cg.CtlValX(this); }
 // Statements and compile-time-only nodes have no value expression.
 inline string While::CgX(CodeGen &cg) { cg.Fail(line, "internal: While as value"); }
 inline string ForLoop::CgX(CodeGen &cg) { cg.Fail(line, "internal: ForLoop as value"); }
-inline string Return::CgX(CodeGen &cg) { cg.Fail(line, "internal: Return as value"); }
-inline string Break::CgX(CodeGen &cg) { cg.Fail(line, "internal: Break as value"); }
-inline string Continue::CgX(CodeGen &cg) { cg.Fail(line, "internal: Continue as value"); }
+inline string Return::CgX(CodeGen &cg) { return cg.DivergeX(this); }
+inline string Break::CgX(CodeGen &cg) { return cg.DivergeX(this); }
+inline string Continue::CgX(CodeGen &cg) { return cg.DivergeX(this); }
 inline string Defer::CgX(CodeGen &cg) { cg.Fail(line, "internal: Defer as value"); }
 inline string RangeExpr::CgX(CodeGen &cg) { cg.Fail(line, "internal: RangeExpr as value"); }
 inline string FunVal::CgX(CodeGen &cg) { cg.Fail(line, "internal: FunVal as value"); }

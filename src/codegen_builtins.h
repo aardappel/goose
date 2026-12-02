@@ -971,7 +971,7 @@ inline string CodeGen::SliceLen(Node *n, TypeExpr *elem, Line ln, const char *er
 // string literal a range_index or check_length was given in its place.
 inline string CodeGen::FailCall(const char *error, Node *msg, Line ln) {
     if (auto s = msg ? Is<StrLit>(msg) : nullptr)
-        return cat("gs_abort_msg((const uint8_t *)", CStr(s->val), ", ", s->val.size(), ", ",
+        return cat("gs_abort_msg(", StrRaw(s->val), ", ", s->val.size(), ", ",
                    LocArgs(ln), ")");
     return cat("gs_abort(", error, ", ", LocArgs(ln), ")");
 }

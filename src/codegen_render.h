@@ -331,6 +331,23 @@ inline string CodeGen::PrefArg(const Loc &lv, Line ln) {
 inline void CodeGen::EmitUserFormat(Loc &out, Loc lv, FnSpec *sp, Line ln) {
     assert(!out.hdr.empty() && !out.stk.empty());
     PushSc(SC_PLAIN);
+    if (sp->sf->isextern) {
+        if (std::find(usedexterns.begin(), usedexterns.end(), sp) == usedexterns.end())
+            usedexterns.push_back(sp);
+        auto r = T();
+        L("gs_rref ", r, " = { (gs_rhdr *)&", out.hdr, ", ", out.stk, " };");
+        auto pt = sp->argtypes[1];
+        auto arg = pt->kind == TY_REF ? RefArg(lv, pt->ref->sub, ln) : LoadLoc(lv, pt, ln);
+        arg = Snapshot(pt, arg);
+        auto callee = sp->sf->dylib.empty() ? sp->sf->cname : DlCall(sp);
+        string argstr = cat(r, ", ", arg);
+        if (sp->sf->takesloc) Append(argstr, ", ", CallerLoc(ln));
+        MarkFlush();
+        L(callee, "(", argstr, ");");
+        MarkReload();
+        PopSc();
+        return;
+    }
     auto outpool = IsPoolParam(sp, 0), pool = IsPoolParam(sp, 1);
     string r;
     if (outpool) {
@@ -363,6 +380,7 @@ inline void CodeGen::EmitUserFormat(Loc &out, Loc lv, FnSpec *sp, Line ln) {
     for (auto &a : args) Append(argstr, argstr.empty() ? "" : ", ", a);
     L(ki.cname, "(", argstr, ");");
     MarkReload();   // The callee grew the builder's stack.
+    if (ki.hasrf) EmitRfCheck(sp);
     PopSc();
 }
 

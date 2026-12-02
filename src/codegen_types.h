@@ -1011,7 +1011,10 @@ inline void CodeGen::EmitVerifyFields(string &b, const vector<Field> &fields,
     for (size_t i = 0; i < fields.size(); i++) {
         auto &f = fields[i];
         if (f.ispad) {
-            if (!lo && f.padsize > 0) Append(b, "    ", q, " += ", f.padsize, ";\n");
+            if (!lo && f.padsize > 0) {
+                VNeed(b, q, cat(f.padsize));
+                Append(b, "    ", q, " += ", f.padsize, ";\n");
+            }
             continue;
         }
         if (lo && !NeedsVerifyWalk(ftypes[i])) continue;
@@ -1297,11 +1300,15 @@ inline bool CodeGen::ZeroDefaultValue(Node *n, TypeExpr *t) {
 inline bool CodeGen::BitwiseEq(TypeExpr *t) {
     if (!IsFix(t)) return false;
     switch (t->kind) {
-        case TY_STRUCT: case TY_VARIANT:
+        case TY_STRUCT: case TY_VARIANT: {
+            auto any = false;
             for (auto &run : FieldRuns(t))
-                for (size_t i = 0; i < run.fields->size(); i++)
+                for (size_t i = 0; i < run.fields->size(); i++) {
                     if ((*run.fields)[i].ispad || !BitwiseEq((*run.ftypes)[i])) return false;
-            return true;
+                    any = true;
+                }
+            return any;
+        }
         case TY_ENUM: return false;      // Uninitialized trailing payload area.
         case TY_ARRAY:
             if (t->arr->akind == A_LIMITED) return false;   // Uninitialized slots.

@@ -1173,6 +1173,8 @@ struct CodeGen {
     // already encodes operand unification and reference decay.
 
     static bool IsCtl(Node *n);
+    static bool IsDivergeStmt(Node *n);
+    string DivergeX(Node *n);
     string LoadLoc(Loc lv, TypeExpr *et, Line ln);
     string AdaptToFixed(Loc lv, TypeExpr *et, Line ln);
     void CopyIntoLimited(Loc lv, TypeExpr *et, Line ln, const string &dst, bool overlap);

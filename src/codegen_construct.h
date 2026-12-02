@@ -436,6 +436,7 @@ inline void CodeGen::GenConstruct(Node *n, const string &stk, TypeExpr *want, co
         else EmitValStore(stk, want, GenXD(n, want));
         return;
     }
+    if (IsDivergeStmt(n)) { GenStmt2(n); return; }
     if (IsCtl(n)) { GenAny(n, Dst { DK_STACK, stk, want, lenlv }); return; }
     // What this places at stk while its parts are built sits in front of
     // any exit taken inside one of them (ExitStart).
