@@ -123,11 +123,12 @@ and the reference describe what was built; these say why.
   a thread level and a lane level, what a body may touch, structural and
   proven disjointness, a pool measured against today's spawn, and what
   ISPC, Halide, OpenMP, rayon and the rest built; a research note.
-* [Slices between two element references](design/element_spans.md):
-  `a.span(x, y)` and its checked form, for handing on a run that a scan of
-  a sequential array found; when roots prove both references are elements
-  of the receiver, why the run-time check is an address range, containment
-  for slice receivers, and what the analyses see; a proposal.
+* [Slices between element references](design/element_spans.md):
+  `span_covering`, `span_from` and `span_before`, for handing on a run that
+  a scan of a sequential array found; proven at compile time and
+  constant-time or an error, with references drawn from the receiver
+  carrying a hidden index; why no run-time checked form is needed; a
+  proposal.
 
 ## Getting the compiler
 

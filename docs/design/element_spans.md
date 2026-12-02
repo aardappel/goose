@@ -1,4 +1,4 @@
-# Slices between two element references
+# Slices between element references
 
 <details>
 <summary>Table of contents</summary>
@@ -6,88 +6,78 @@
 - [0. Summary](#0-summary)
 - [1. The gap](#1-the-gap)
 - [2. The operations](#2-the-operations)
-  - [2.1 `a.span(x, y)`](#21-aspanx-y)
-  - [2.2 `a.span_checked(x, y)`](#22-aspan_checkedx-y)
-  - [2.3 Receivers](#23-receivers)
-  - [2.4 One-sided forms](#24-one-sided-forms)
-- [3. Same array: what the checker proves today](#3-same-array-what-the-checker-proves-today)
-- [4. The run-time check](#4-the-run-time-check)
-  - [4.1 Why an address range is enough](#41-why-an-address-range-is-enough)
-  - [4.2 Cost by receiver](#42-cost-by-receiver)
-  - [4.3 Counting, and the slice representation](#43-counting-and-the-slice-representation)
-- [5. Slice receivers: containment, not only the same array](#5-slice-receivers-containment-not-only-the-same-array)
-  - [5.1 Widening](#51-widening)
-  - [5.2 `within`: where a reference was drawn from](#52-within-where-a-reference-was-drawn-from)
-- [6. Analyses: no worse than holding the two references](#6-analyses-no-worse-than-holding-the-two-references)
+  - [2.1 Names](#21-names)
+  - [2.2 What each one returns](#22-what-each-one-returns)
+  - [2.3 Proven, and constant-time, or an error](#23-proven-and-constant-time-or-an-error)
+  - [2.4 Receivers](#24-receivers)
+- [3. The proof](#3-the-proof)
+  - [3.1 What roots prove today](#31-what-roots-prove-today)
+  - [3.2 Slice receivers need containment](#32-slice-receivers-need-containment)
+  - [3.3 `within`: where a reference was drawn from](#33-within-where-a-reference-was-drawn-from)
+  - [3.4 Which proof each receiver takes](#34-which-proof-each-receiver-takes)
+- [4. The cost: positions instead of walks](#4-the-cost-positions-instead-of-walks)
+  - [4.1 Why a sequential span would walk](#41-why-a-sequential-span-would-walk)
+  - [4.2 The hidden index](#42-the-hidden-index)
+- [5. Is a run-time check ever required?](#5-is-a-run-time-check-ever-required)
+- [6. Analyses: no worse than holding the references](#6-analyses-no-worse-than-holding-the-references)
 - [7. Alternatives considered](#7-alternatives-considered)
-- [8. Implementation and order](#8-implementation-and-order)
+- [8. Implementation](#8-implementation)
 - [9. Open questions](#9-open-questions)
 
 </details>
 
-Design note, December 2026. Nothing here is implemented, and the names are
-placeholders. Every statement about what the checker proves today was
-checked with small programs against master `a4b796d3`; the ones that decide
-something are quoted.
+Design note, December 2026. Nothing here is implemented. Every statement
+about what the checker proves today was checked with small programs against
+master `a4b796d3`; the ones that decide something are quoted.
 
 ## 0. Summary
 
 * A sequential array (one with variable-size elements, spec §3.3) can be
-  iterated and sliced whole, nothing else. A scan that finds where a run
-  starts and ends can keep references to those two elements, but nothing
-  turns them into a slice that another function could process. Sequential
-  slices have the same gap: `s[x..y]` on one is an error too.
-* Proposal: **`a.span(x, y)`**, the elements of `a` from `x` through `y`
-  inclusive, in either order, as a `T[:]`; and **`a.span_checked(x, y)`**,
-  the same with a run-time check wherever the compiler cannot prove that `x`
-  and `y` are elements of `a`. Both apply to every array kind and to slices,
-  and to fixed-size elements as well.
-* **Order is never a static question.** Once both references are known to
-  be in one array, element order is address order, so normalizing it is a
-  single compare.
-* **Same array is the static question.** The proof that `index_of` already
-  uses answers it for the common scans: an exact root at the receiver, in
-  storage that holds the element type only as that array's elements. That
-  covers a named array, an array passed by reference (functions are
-  specialized per root), and references loaded from `in pool` links. It does
-  not cover:
-  * references read out of a holder that may hold elements of several
-    arrays;
-  * a result that may come from several arrays;
-  * an array that sits beside another value of its element type in a
-    struct, which includes every array of records that each hold a list;
-  * any slice receiver, since a root names an array and not the part of it
-    that a slice views.
-* **The run-time check is an address range test.** A `T&` points only at a
-  `T`, and a `T` never contains a `T`, so the only `T`s in the element
-  region of an array of `T` are its elements. The test is O(1) for
-  fixed-size elements and for a grow-only sequential array, whose end is its
-  data stack's top. For a finished `T[]` or a sequential slice, whose byte
-  extent is not stored, the check is a walk from the start to the later of
-  the two references.
-* **Counting is the inherent cost.** A sequential slice is a data pointer
-  and an element count, so `span` walks from `x` to `y` to count. That is
-  one pass over the result, which its consumer iterates anyway. Storing a
-  pointer pair instead would move the walk into `.len` and into every
-  whole-slice of a `T[]`, which is worse.
-* **For a slice receiver, the question is containment.** Widening a slice
-  that a function was handed, by means of a reference into a neighbouring
-  part of the same array, is memory-safe. It does mean a slice no longer
-  bounds what a callee can reach. A path-based "drawn from" fact on
-  reference variables (`within`, §5.2) proves containment for the common
-  shape, where the scan and the span are in one body. The same fact also
-  rescues the struct-field and records-holding-lists cases. Only `span`
-  reads `within`, so losing it is never unsound. Keeping it wrongly is
-  unsound, so it is restricted to paths that cannot be re-pointed.
-* **Analyses.** The result is given exactly the provenance that `a[..]`
-  would have. Every lifetime, store, shrink, writability and thread rule
-  therefore sees a whole slice of the receiver, which is a construct that
-  exists and is checked today. Compared with holding `x` and `y`, the result
-  is never worse. In the proven case the roots are the same. In the checked
-  case they are narrower: the receiver's alone. No specialization-key bit,
-  no recursion machinery, and no BCE fact is required.
-* **Order of work:** first `span` and `span_checked` with today's proof, as
-  `index_of` uses it; then `within`; then the one-sided forms.
+  iterated and sliced whole, nothing else. A scan can keep references to the
+  elements where a run starts and ends, but nothing turns them into a slice
+  for another function to process. Sequential slices have the same gap.
+* The proposal is three members, all named `span_…`:
+  * **`a.span_covering(x, y)`**: `x` through `y`, inclusive, in either order.
+  * **`a.span_from(x)`**: `x` through the last element.
+  * **`a.span_before(x)`**: the first element up to, but not including, `x`.
+
+  The last two split `a` at `x`. All three work on every array kind and on
+  slices, and on fixed-size elements too.
+* **They are proven and constant-time, or they are an error.** There is no
+  run-time checked form, and no form that walks. Proving a run that a scan has
+  just found by walking it again would double the scan's work for nothing.
+  §5 looks for a case that really needs a run-time check, and finds none
+  that storing the slice, or indices, would not serve better.
+* **Order needs no proof.** Once two references are known to be in one
+  array, element order is index order or address order, so normalizing it is
+  a single compare.
+* **Same array, and containment for a slice, are the proof.**
+  * For fixed-size elements, the existing proof behind `index_of` covers array
+    receivers: an exact root at the receiver, in storage that holds the
+    element type only as that array's elements.
+  * That proof misses four shapes: an array beside another value of its
+    element type, so every array of records that each hold a list; holders
+    of several arrays' elements; results that may come from several arrays;
+    and every slice receiver. A root names an array, not the part of it that
+    a slice views.
+  * A new fact, **`within`**, covers the shape that matters: references
+    drawn by a `for` over a stable path P, kept in local reference variables,
+    and spanned in the same body. Only these operations read it, so losing it
+    can never be unsound; it only produces an error.
+* **No walk for variable-size elements either.** A sequential slice is a
+  data pointer and an element count, so a span would have to walk to count
+  its elements. A reference variable that `within` covers instead carries a
+  hidden index: the `for` loop's own counter, copied at each binding. That
+  is the one integer move a program makes today when it keeps an index beside
+  a reference, as in `fi = i`, which compiles to `fi_g = i_g;`. Every span
+  then costs O(1). A sequential reference proven only by roots has no index,
+  so spanning it would need a walk, and is an error.
+* **Analyses.** The result has exactly the provenance that `a[..]` would
+  have. Every lifetime, store, shrink, writability and thread rule therefore
+  sees a whole slice of the receiver, which exists and is checked today. Its
+  roots are the references' own, so it is never worse than holding them. The
+  hidden index is an ordinary integer variable. No specialization-key bit,
+  recursion machinery or BCE fact is needed.
 
 ## 1. The gap
 
@@ -109,8 +99,8 @@ would hide a walk:
 error: arrays of variable-size elements can only be sliced whole ([..])
 ```
 
-The shape that is missing looks like this. Everything except the marked line
-compiles and runs today:
+This is the missing shape. Everything except the marked line compiles and
+runs today:
 
 ```goose
 struct Event { t: i64, text: u8[varint] }
@@ -130,119 +120,118 @@ fn main() {
         if e.t >= 100 && e.t <= 200 { if !first { first .= e; } last .= e; }
     }
     if first { if last {
-        summarize(log.span(first, last));   // proposed
+        summarize(log.span_covering(first, last));   // proposed
     } }
 }
 ```
 
-The workarounds available today are all poor:
+Today's workarounds are all poor:
 
-* Copy the run into a new array. This costs its bytes and an allocation, and
-  the result is no longer a view of the original.
+* Copy the run into a new array. That costs the run's bytes and an
+  allocation, and the copy is no longer a view.
 * Pass the whole array and both references to the consumer. Every consumer
   then reimplements "skip to `x`, stop after `y`", and sees the whole array.
-* Keep a parallel index of links (reference §11). This allows random access
-  to single elements, but still produces no view of a run.
+* Keep a parallel index of links (reference §11). That gives random access
+  to single elements, but still no view of a run.
 
 ## 2. The operations
 
-### 2.1 `a.span(x, y)`
+### 2.1 Names
 
-* `x` and `y` are `T&` for `a`'s element type `T`. They bind without `&`, as
-  `index_of`'s argument does, and an optional must be narrowed first.
-* The result is a `T[:]` holding the elements from `x` through `y`,
-  inclusive. If `y` precedes `x`, the result runs from `y` through `x`. It is
-  never empty.
-* The result's writability and root are the receiver's (§6).
-* `span` needs a proof that `x` and `y` are elements of `a` (§3). Without
-  one, it is a compile error that says why, worded as `index_of`'s errors are,
-  and that suggests `span_checked`.
+The operations are niche, and they are builtin members, so they share one
+prefix: `span_`. That keeps them together in completion and in the
+reference's members table. They also keep out of the way of names that a
+program or the standard library may want for something else.
 
-Both ends are inclusive and the order does not matter, for these reasons:
+* **`span_from(x)`** and **`span_before(x)`** read as the split that
+  `a[i..]` and `a[..i]` are.
+* **`span_covering(x, y)`** is the two-reference form. "Covering" says both
+  of its properties: the two ends are included, and the order of the
+  arguments does not matter, since the result is the smallest run that
+  covers both. The alternatives each lose one of these properties:
+  * `span_between` reads well, but suggests that the ends are excluded.
+  * `span_refs` and `span_range` describe the arguments, not the result.
+  * `span_through` and `span_to` imply an order.
 
-* References name elements, not the boundaries between them, and no
-  reference points past the last element. An inclusive pair can name every
-  non-empty run, including one that ends at the last element. A half-open
-  pair needs a second form to reach the end of the array.
-* A scan naturally knows the last element that matched (`last .= e`). With
-  a half-open end it would have to find the first element that does not
-  match, and there may not be one.
-* Because the order does not matter, a wrong order is not a failure mode.
-  The result is the smallest run that holds both.
-* An empty run comes from a scan that found nothing. Such a scan has no
-  references to pass, and its caller handles that case in a branch.
+### 2.2 What each one returns
 
-### 2.2 `a.span_checked(x, y)`
+`x` and `y` are `T&`, where `T` is the receiver's element type. They bind
+without `&`, as `index_of`'s argument does, and an optional must be narrowed
+first. The result is a `T[:]` of the receiver, with the receiver's
+writability and roots (§6).
 
-`a.span_checked(x, y)` returns the same result. At run time it checks that
-`x` and `y` are elements of `a`, and aborts otherwise. As with `range_index`,
-a string literal as an optional third argument is the abort message. Where the
-proof of §3 succeeds, the check is omitted, as `range_index` omits its own
-(`Call::poolcheck`). One case is still a compile error, as it is for a slice
-pool's `free_slice`: a reference rooted exactly at a different variable of the
-same function, where the check could only fail.
+| Member | Result | Empty? |
+|---|---|---|
+| `a.span_covering(x, y)` | `x` through `y`, or `y` through `x` if `y` comes first | never |
+| `a.span_from(x)` | `x` through the last element of `a` as it is now | never |
+| `a.span_before(x)` | the first element of `a` up to, not including, `x` | when `x` is the first |
 
-`range_index` has a single form that checks implicitly. `span` has two names
-because the cost of the check depends on the receiver (§4.2). For a finished
-`T[]` or a sequential slice, the check is a walk over a prefix. Goose keeps
-sequential arrays unindexable precisely so that a walk never hides behind
-syntax that looks constant-time. An implicit check would be exactly that kind
-of hidden walk, and it would appear whenever a refactor lost the proof. With
-two names, the costly form is written out. When `span` stops compiling, that
-signals that the proof was lost.
+`span_covering` includes both ends because references name elements, not
+the boundaries between them, and no reference points past the last element.
+A scan also naturally knows the last element that matched (`last .= e`).
+With an excluded end, it would have to find the first element that does not
+match, which may not exist. `span_from` and `span_before` cover the two cases
+that an inclusive pair cannot express without a reference to the array's
+last element. A sequential array can only find its last element by walking
+all of it.
 
-### 2.3 Receivers
+For fixed-size elements these are spellings of slicing that already exists.
+`a.span_covering(x, y)` is `a[i..j + 1]`, where `i` and `j` are the ordered
+`index_of`s. `a.span_from(x)` is `a[i..]`, and `a.span_before(x)` is
+`a[..i]`.
 
-`span` applies to every array kind and to every slice.
+### 2.3 Proven, and constant-time, or an error
 
-* **Fixed-size elements.** `a.span(x, y)` is
-  `a[a.index_of(x) .. a.index_of(y) + 1]` with the order normalized, at O(1)
-  cost. Fixed-size arrays thus get the same vocabulary. Slices of fixed-size
-  elements gain a capability they lack today, since they have no `index_of`:
-  `.index_of is not available on i64[:]`.
+Each operation needs a compile-time proof that its references are elements
+of the receiver, and that they lie inside it when the receiver is a slice
+(§3). It also needs a way to know their positions without walking (§4). When
+the compiler has neither, the call is an error. The error is worded as
+`index_of`'s errors are: it names the reference, where it was bound, and
+what was missing.
+
+A function that pays for a walk should be able to see it in its own text. So
+there is no run-time checked form, and no form that walks. A run-time check
+would be a walk anyway for most sequential receivers (§5). Where the proof is
+missing, the error is the signal. The usual fix is to make the span where the
+scan ran. The explicit fix is to scan again, so that the references gain a
+position, which states the walk's cost in the program.
+
+### 2.4 Receivers
+
+The operations apply to every array kind and to every slice.
+
+* **Fixed-size elements.** Positions are offsets divided by the stride, so
+  every proven span is O(1). Slices of fixed-size elements gain something
+  they lack today: they have no `index_of` (`.index_of is not available on
+  i64[:]`).
 * **Limited arrays.** References into a limited array survive pops. In one
-  probe, `a.index_of(r)` returned 2 after a pop had brought `a.len` down to 2.
-  A span on a limited array therefore checks at creation that `y` is below the
-  length, even where the roots are proven, as `a[x..y]` checks its bound. The
-  check is O(1), since the elements are fixed-size.
+  probe, `a.index_of(r)` returned 2 after a pop had brought `a.len` down to
+  2. A span on a limited array therefore checks the position against the
+  length, as `a[x..y]` checks its bound. That is an ordinary bounds check,
+  which BCE removes or `checkfree` reports, and not a check of provenance.
 
-### 2.4 One-sided forms
+## 3. The proof
 
-`a.span_from(x)` runs from `x` through the last element. `a.span_before(x)`
-runs from the first element up to, but not including, `x`, and may be empty.
-Together they split `a` at `x`, as `a[..i]` and `a[i..]` do. An inclusive span
-can express neither without a reference to the last element, and a sequential
-array finds its last element only by walking all of it. The costs differ:
+### 3.1 What roots prove today
 
-* `span_before(x)` walks its own result.
-* `span_from(x)` on a `T[>..]` walks from `x` to the known end, which is also
-  its own result.
-* `span_from(x)` on a `T[]` or a slice must find `x`'s index to subtract it
-  from the count, so it walks the prefix rather than the result.
-
-The first version does not need these forms (§8).
-
-## 3. Same array: what the checker proves today
-
-The proof is `RootedAtReceiver` (`typecheck_types.h`). It requires two
-things:
+`index_of`'s proof is `RootedAtReceiver` (`typecheck_types.h`). It requires
+two things:
 
 * The reference is rooted exactly where the receiver is.
 * `OneArrayOf` holds: the root's storage holds the element type only as that
   one array's elements (`ElemArrayPlaces == 1`).
 
 A link `in pool` is rooted exactly at the pool. Functions are specialized per
-root, so a callee that is given both the array and the references inherits
-the proof from each caller.
+root, so a callee given both the array and the references inherits the proof
+from each caller.
 
-The table below uses `index_of` with fixed-size elements as a stand-in for
-`span`, because the two use the same proof. Roots are derived the same way
-for variable-size elements. As a check, a scan's references into a
-`u8[][>..]`, kept in optionals, still carry the array's root: a later
-`words.clear()` is refused with `cannot clear words while first is still
-used`.
+The table below uses `index_of` on fixed-size elements, because the two use
+the same proof. Roots are derived the same way for variable-size elements.
+For example, a scan's references into a `u8[][>..]`, kept in optionals,
+carry the array's root: a later `words.clear()` is refused with `cannot
+clear words while first is still used`.
 
-| Shape | Proven | What the probe printed |
+| Shape | Proven by roots | What the probe printed |
 |---|---|---|
 | A scan of a local array into optionals `lo`, `hi` | yes | `1..4` |
 | A callee given the array by reference and the two references | yes, per caller | `3`. Given references into another array, it is an error at that instantiation: `this one is rooted at a` |
@@ -257,126 +246,63 @@ used`.
 The last three misses matter most. An array of records that each hold a list,
 such as `struct Para { words: u8[][] }` in a `Para[>..]`, is where sequential
 arrays most often live. A function that takes `T[:]` is the usual consumer.
-Section 5 addresses both.
 
-Order is not in the table because it never needs a proof.
+### 3.2 Slice receivers need containment
 
-## 4. The run-time check
+For a slice receiver, a root can show that the references are in `s`'s
+array, but not that they are in `s`. Treating the receiver as merely naming
+the array would be memory-safe: every element of the run is a live `T` with
+the same lifetime. It would break slices as boundaries, though. A function
+handed `s`, plus a reference to some other element of the same array, could
+reach everything in between.
 
-### 4.1 Why an address range is enough
+Slice pools are where this bites. A pool is one array holding many
+allocations, and links from one allocation into another are the usual reason
+to use a pool. `mine.span_covering(e, link_into_neighbour)` would hand out a
+view across a neighbour's allocation and the free cells around it. So a
+span's result lies inside its receiver, and for a slice receiver the proof
+has to show that.
 
-A `T&` that lies within the element region of an array of `T` is one of its
-elements, and points at that element's start. The argument has three parts:
+### 3.3 `within`: where a reference was drawn from
 
-* References never dangle and never observe their target at a wrong type
-  (spec §9.1), so a `T&` points at a live `T`. References cannot point into a
-  fixed-mode enum's payload (§3.8) for exactly this reason: no storage may be
-  a `T` under one view and something else under another.
-* No type contains itself by value (§3.4). So no `T` lies inside an element,
-  and no `T` contains one. Zero-size types are never elements, so no two
-  elements share an address.
-* An array's element region consists of its elements, packed back to back.
+Most references that reach a span were drawn from the receiver in the same
+body: by a `for` binder over it, then kept through `.=` in a reference
+variable or an optional. The checker records that fact:
 
-So for a sequential array, the check is `begin <= x, y < end`, plus the
-compare that orders `x` and `y`. Element alignment never needs a check. For
-fixed-size elements, the stride test costs a remainder. `range_index` and the
-slice pools already make that test (`EmitSlicePool`'s `indexof`), and it
-should stay for uniformity.
-
-### 4.2 Cost by receiver
-
-In the table, k is the number of elements in the result.
-
-| Receiver | Extent known in O(1) | `span` (proven) | `span_checked` (unproven) |
-|---|---|---|---|
-| Fixed-size elements, any kind | data, `len * stride` | O(1) | O(1): range, stride, order |
-| Sequential `T[>..]` | data, and the end (its data stack's top) | O(k) walk from `x` to `y` | O(1) range test, then O(k) |
-| Sequential `T[]`, sequential slice | data and count only | O(k) | a walk from the start to the later of `x` and `y`, at most `count` steps |
-
-The O(1) test for a `T[>..]` reads its stack's top. Codegen may keep a growing
-array's top in a C local (top caching), and would have to have it flushed
-first, as it does before a call. A simpler first version walks from the start
-for every sequential receiver, and adds the range test later as an
-optimization.
-
-### 4.3 Counting, and the slice representation
-
-Every sequential slice today is a data pointer and an element count. Walking
-from `x` to `y` produces the count. The alternatives fare worse:
-
-* **A pointer pair (data, end).** This makes `span` O(1), but `.len` becomes a
-  walk. Whole-slicing a `T[]` would also have to walk the array to find its
-  end, and that coercion happens at every call that takes a `T[:]`. Both move
-  a walk into places where nobody would expect one.
-* **A triple (data, count, end).** This takes 24 bytes for sequential slices
-  only, and `span` still needs the count.
-* **Letting the scan pass the count it already has** (`a.span_n(x, n)`). This
-  needs a check that `n` elements follow `x`, which is a walk unless proven.
-  The proof would be a new fact about loop counters.
-
-The walk makes one pass over the result. A sequential slice can only be
-iterated, so its consumer makes that pass anyway, and `span` at most doubles
-the consumer's work. Only a consumer that reads nothing but `.len`, or just
-the first few elements, pays mostly for the walk.
-
-## 5. Slice receivers: containment, not only the same array
-
-### 5.1 Widening
-
-For a slice receiver, a root can show that `x` and `y` are in `s`'s array,
-but not that they are in `s`. That leaves two possible meanings:
-
-* **Array-level.** `s.span(x, y)` is the run in `s`'s array, and the
-  receiver only names that array. This is memory-safe: every element of the
-  run is a live `T` with the same lifetime.
-* **Containment.** The run must lie inside `s`.
-
-The array-level meaning breaks slices as boundaries. A function handed `s`,
-plus a reference to some other element of the same array, could reach
-everything in between. Slice pools are where this bites. A pool is one array
-holding many allocations, and references from one allocation into another are
-the usual reason to use a pool. `mine.span(e, link_into_neighbour)` would
-hand out a view that spans a neighbour's allocation and the free cells around
-it. Containment is the right meaning. Under it, the checked form tests
-against `s`'s own extent, which for a sequential slice is a walk of `s` from
-its start (§4.2).
-
-### 5.2 `within`: where a reference was drawn from
-
-Most references that reach `s.span` were drawn from `s` in the same body: a
-`for` binder over `s`, kept through `.=` in a reference variable or an
-optional. The checker can record that fact:
-
-* **Binders.** A `for` binder over a path P has `within = P` when P is
-  stable, meaning it cannot be re-pointed while the binder lives. A stable
-  path is a `let`, a parameter (parameters are `let`s: `s = s[1..]` gives
-  `cannot assign to let s`), or a loop binder of an enclosing loop, followed
-  by fields and no indexing. The result of `P.push(...)` also has
-  `within = P`.
+* **Stable paths.** A stable path P is something that cannot be re-pointed
+  while what was drawn from it lives: a `let`, a parameter (parameters are
+  `let`s: `s = s[1..]` gives `cannot assign to let s`), or the binder of an
+  enclosing loop, followed by fields and no indexing.
+* **Sources.** These have `within = P`:
+  * a `for` binder over P;
+  * the result of `P.push(...)`;
+  * for fixed-size elements, `P[i]`.
 * **Reference variables.** A reference variable has `within = P` when every
   binding of it has `within = P`, null bindings aside. `VarDef::ref` already
   merges all the bindings. In addition, the variable must be declared inside
-  the scope of every variable that P names. This second condition is what
-  makes a loop binder in P sound. A reference variable declared outside
-  `for p in doc` that kept an element of `p.words` would otherwise outlive
-  that iteration's `p`.
-* **Use.** `span` on P is proven when both `x` and `y` have `within = P`.
+  the scope of every variable that P names. That second condition makes a
+  loop binder in P sound: a variable declared outside `for p in doc` that
+  kept an element of `p.words` would outlive that iteration's `p`.
+* **What does not carry it.** A binding inside a nested function or a
+  trailing block, a store into a holder, and a call boundary all drop
+  `within`.
+* **Use.** A span on P is proven when its references have `within = P`.
   Paths are compared with `SamePath`, as a `let`'s `markof` already is for
   balanced resizes.
 
-This covers the scan and span in one body, for slice parameters:
+This covers a scan and a span in one body, for a slice parameter:
 
 ```goose
 fn summarize_window(evs: Event[:], lo: i64, hi: i64) {
     var first: Event? = null;
     var last: Event? = null;
     for e in evs { if e.t >= lo && e.t <= hi { if !first { first .= e; } last .= e; } }
-    if first { if last { summarize(evs.span(first, last)); } }   // proven by within
+    if first { if last { summarize(evs.span_covering(first, last)); } }
 }
 ```
 
-It also covers records that hold lists (§3's `p.xs`), and arrays that sit
-beside other `T` fields (`d.xs`):
+It also covers records that hold lists, and arrays that sit beside other `T`
+fields:
 
 ```goose
 struct Para { words: u8[][] }
@@ -389,168 +315,270 @@ fn main() {
         var first: u8[]? = null;
         var last: u8[]? = null;
         for w in p.words { if w.len >= 4 { if !first { first .= w; } last .= w; } }
-        if first { if last { print(p.words.span(first, last)); } }   // within p.words
+        if first { if last { print(p.words.span_covering(first, last)); } }
     }
 }
 ```
 
-This prints `["quick", "brown"]` and `["jumps", "over"]`. Without the `span`,
+This prints `["quick", "brown"]` and `["jumps", "over"]`. Without the span,
 the program runs today and prints the two ends.
 
-`span_checked` is still needed for references that crossed a call or came out
-of a holder. Mapping `within` through a call would take a per-result fact,
-mapped at each call as return roots are. The usual way to split the code
-avoids that: the helper that scans returns the span itself, which is rooted
-at its parameter's root like any slice of it.
+A scan split into a helper does not need `within` to cross the call. The
+helper that scans returns the span itself, which is rooted at its parameter's
+root like any slice of it.
 
-**Soundness.** Only `span` reads `within`. If some transformation drops it, a
-valid `span` becomes a compile error that suggests `span_checked`; it never
-becomes wrong code. Keeping `within` wrongly would be unsound, which is why
-paths are restricted to stable ones. A `var` slice can be rebound with `.=` to
-another root at the same depth (§9.2's rebinding rule). A walk starting from
-an element of the old array would then never reach the new one. The
-[analysis inventory](analysis_inventory.md#41-root-provenance-2) warns
-against patch bits on `Prov`. That warning applies here in a milder form,
-since this bit is not read by any lifetime rule. Under the alternative-set
+**Soundness.** Only the span operations read `within`. A transformation that
+drops it turns a valid span into an error, never into wrong code. Keeping it
+wrongly would be unsound, which is why paths must be stable. A `var` slice
+can be rebound with `.=` to another root at the same depth (§9.2's rebinding
+rule), and a position drawn from the old view means nothing in the new one.
+The [analysis inventory](analysis_inventory.md#41-root-provenance-2) warns
+against patch bits on `Prov`. That warning applies here in its mild form,
+since no lifetime rule reads this bit. Under the alternative-set
 representation that the inventory recommends, `within` becomes one more
-attribute of each alternative, and the set has it when every alternative
-does.
+attribute of each alternative, true of the set when it is true of every
+alternative.
 
-## 6. Analyses: no worse than holding the two references
+### 3.4 Which proof each receiver takes
+
+| Receiver | Proven by | Position from |
+|---|---|---|
+| Array, fixed-size elements | roots (3.1) or `within` | offset ÷ stride |
+| Slice, fixed-size elements | `within` | offset ÷ stride, from the slice's start |
+| Array or slice, variable-size elements | `within` | the hidden index (4.2) |
+
+A sequential reference proven by roots alone, such as one loaded from an
+`in pool` link or passed into a callee, is in the right array but has no
+position. Spanning it would need a walk, so it is an error (§2.3).
+
+## 4. The cost: positions instead of walks
+
+### 4.1 Why a sequential span would walk
+
+A sequential slice is `(data, count)`. A span knows its first element's
+address, which is a reference, but its count is the difference of two
+positions, and a reference into a sequential array does not know its
+position. Finding the position means walking from the start, or from one
+end to the other. Storing a pointer pair `(data, end)` instead would make
+spans O(1), but it moves the walk elsewhere: `.len` becomes a walk, and
+whole-slicing a `T[]` has to walk to find the array's end. That coercion
+happens at every call that takes a `T[:]`, so the representation stays as it
+is.
+
+### 4.2 The hidden index
+
+Every source of `within` knows a position when it binds:
+
+* a `for` binder's position is the loop's counter;
+* `P.push(...)`'s result is at `P.len` before the push;
+* a fixed-size `P[i]` is at `i`.
+
+When a span uses a reference variable whose `within` is P, the compiler keeps
+an integer beside it. At every binding it copies that position, either from
+the source or from the other reference variable bound to it. This is what a
+program does by hand today, and it costs one move per binding:
+
+```goose
+for w, i in ws { if w.len >= 4 && !first { first .= w; fi = i; } }
+```
+
+```c
+fi_g = i_g;
+```
+
+The checker can make it exactly that: an index binder added to the `for` (the
+existing `for x, i in xs` form), and an integer variable assigned after each
+`.=`. The optimizer and codegen then see ordinary code, and drop the integer
+wherever no span reads it. With the index known, every operation is O(1):
+
+| Operation | Data | Count |
+|---|---|---|
+| `span_covering(x, y)` | the earlier of `x`, `y` | `abs(iy - ix) + 1` |
+| `span_from(x)` | `x` | `P.len - ix` |
+| `span_before(x)` | `P`'s data | `ix` |
+
+`P.len` is read when the span is made, so `span_from` on a grow-only array
+includes elements pushed after the scan. Reaching `P`'s data is the cost of
+the path itself. For a field after a variable-size field, reaching it is a
+walk that `for w in d.tags` already paid; that is the existing cost of field
+access, not something the span adds.
+
+## 5. Is a run-time check ever required?
+
+Neither proof applies only when the references reach the span through a
+holder or across a call, rather than through local reference variables. They
+are not passed as the slice itself in that case, because the range was not
+yet complete when they were stored, or because its ends are edited one at a
+time. Going through the shapes in turn:
+
+* **Scan, then span, in one body.** `within` proves it, at O(1). No check is
+  ever needed.
+* **Scan in a helper, span in the caller.** The helper returns the span.
+* **Ends stored in a holder, where only one array of that element type is in
+  scope.** Roots prove them (`D2` in §3.1: the read-back root is exact). For
+  fixed-size elements this is fine. For sequential elements the stored
+  reference has lost its position, so the span would have to walk. That is a
+  walk to count, not to prove, but it is still a walk, and the rule rejects
+  it.
+* **Ends stored in a holder that may hold several arrays' elements.** This
+  is the only case where the array itself is known only at run time.
+
+For **variable-size elements**, a run-time check cannot avoid walking, whatever
+the example:
+
+* A `T[]` or a sequential slice does not store where its bytes end, so a check
+  walks from the start to the later reference.
+* A `T[>..]` could test the address range in O(1), since its end is its data
+  stack's top. The count still has to be walked.
+
+So under the no-walk rule there is no checked form for sequential receivers
+to have.
+
+For **fixed-size elements** the check would be O(1): an address range, a
+stride, and order. The address range is enough because a `T&` points only at
+a `T`, and no `T` contains a `T` (spec §3.4). The only `T`s in an
+array of `T`'s element region are therefore its elements. In the case where
+it must be used, though, the ends come from storage that may hold several
+arrays. Such a program also has to know which array each pair belongs to, so
+it stores an array identity and two integers. Those integers slice with
+`a[i..j]`, which is already bounds-checked. Indices are the better design
+there, not stored references.
+
+The case that comes closest is a trace recorder whose regions open in one
+call and close in a later one, with begin and end events pushed into a single
+`Event[>..]` log. The begin reference has to be stored between the calls,
+since there is no complete run to store as a slice yet. Roots prove it is in
+the log. But it has lost its position, so a sequential span would walk the
+region. v1 rejects that. The program can store the begin index as an integer,
+and at the end re-find the element with `for x, i in log`, which gives it a
+position. That writes the walk into the program, where it can be seen.
+
+If this pattern turns out to be common, the fix is to let the position
+survive storage, rather than to check at run time. One option is a link type
+that stores an offset and an index together (§9).
+
+**Conclusion:** v1 has no run-time checked form. A fixed-size-only one can
+be added later, at O(1), if stored references into several arrays turn out
+to be common. A checked `index_of` would be the more general form of it,
+since it composes with ordinary slicing.
+
+## 6. Analyses: no worse than holding the references
 
 The result's `Val` is built the way `SliceExpr::Check` builds the value of
 `a[..]`: `LValueBase`, `DerefLValue` and `SliceProvenance` on the receiver,
-then `SetProv`. Every analysis that reads provenance therefore sees
-`a.span(x, y)` as `a[..]`. `x` and `y` are ordinary reference arguments, which
-`CheckArg` holds for the statement as it does any call's.
+then `SetProv`. Every analysis that reads provenance therefore sees a span as
+`a[..]`. The references are ordinary arguments, held for the statement by
+`CheckArg` as any call's references are.
 
 * **Roots and the lifetime rules** (store, return, branches, temporaries,
-  holders, spec §9.2). The result is rooted at the receiver.
-  * In the proven case, the receiver's root is `x`'s root (that is the
-    proof), so the result carries exactly the constraints that `x` and `y`
-    carried.
-  * In the checked case, `x` and `y` may have inexact roots, and the result
-    has only the receiver's. This narrowing is sound because the check
-    established it. It is the same step as `x as (u32 in nodes)` turning an
-    integer into an index.
-  * For a temporary receiver, `make().span(x, y)` cannot be proven, the
-    checked form aborts, and the result cannot outlive the statement in any
-    case.
+  holders, spec §9.2). The result is rooted at the receiver, and the proof
+  says the references are rooted there too. The result therefore carries
+  exactly the constraints the references carried. A temporary receiver
+  (`make().span_from(x)`) cannot be proven, since nothing drawn from it
+  outlives its statement.
 * **Grow-only shrinks** (§5.1). A live result blocks a shrink of the
-  receiver, as a live `x` or `y` does. A result stored in a holder is
-  recorded against the receiver, as a pushed `a[..]` is. No new kind of
-  holder appears.
+  receiver, as a live reference does. A result stored in a holder is recorded
+  against the receiver, as a pushed `a[..]` is. No new kind of holder
+  appears.
 * **Grow-shrink arrays** (§5.2). These have fixed-size elements only. The
   result is a slice of a `T[>..<]`, so it may be held only in variables and
-  must be dead by the next shrink, as references into the array must. The
-  taint check sees the receiver's root, as it does for `a[..]`.
+  must be dead by the next shrink, as references into the array must be. The
+  taint check sees the receiver's root.
 * **Limited arrays.** References survive pops, and so do slices: a probe
   printed `[1, 2]` from a slice after a pop had reduced the length to 1. A
-  span checks `y` against the length when it is made (§2.3), as `a[x..y]` does.
-* **Writability.** The result is as writable as the receiver, not as `x` or
-  `y`. A `const` reference combined with a writable receiver gives a writable
-  slice. That is no loophole: iterating the writable receiver already reaches
-  those elements writably. A writable reference combined with a `const`
-  receiver gives a `const` slice.
-* **Relative references.** `span` copies nothing. Self-relative links inside
-  elements are unaffected, and `append` refuses to copy them from a span as
-  from any slice.
-* **Specialization keys and recursion.** The first version adds no key bit.
-  The proof is `index_of`'s, and the exactness of class roots it relies on
-  (`RootArg::onearray`, `SettleParamRootExactness`) is already keyed, and
-  settled when a cycle closes. `within` applies within one body and adds no
-  key bit either.
-* **Construction and evaluation order.** `log.push(make(log.span(x, y)))`
+  span bounds-checks its position against the length when it is made (§2.4).
+* **Writability.** The result is as writable as the receiver. A `const`
+  reference combined with a writable receiver gives a writable slice. That is
+  no loophole, since iterating the receiver already reaches those elements
+  writably.
+* **Relative references.** A span copies nothing. `append` refuses to copy
+  self-relative links from a span, as it does from any slice.
+* **The hidden index.** It is an ordinary integer variable. It is assigned
+  where the reference variable is bound, and read where the span is made. No
+  analysis needs to know where it came from.
+* **Specialization keys and recursion.** No key bit is added. The roots proof
+  is `index_of`'s, and the exactness of class roots it relies on
+  (`RootArg::onearray`, `SettleParamRootExactness`) is already keyed and
+  settled when a cycle closes. `within` and the hidden index belong to a
+  single body.
+* **Construction and evaluation order.** `log.push(make(log.span_from(x)))`
   reads `log` while a new element is being built in it. That is allowed, as
   reading `log[..]` there is: §1.3(4) forbids growth during construction, not
-  reads. Indexing samples the receiver's extent before evaluating its bounds
-  (implementation notes, evaluation order). For `span`, sampling after `x`
-  and `y` is better, so that `a.span(x, a.push(v))` judges the new element
-  against the grown array. A grow-only array moves nothing, so the result
-  is valid either way.
-* **BCE.** Nothing is required. A span with fixed-size elements is never
-  empty, which is a fact BCE could use (`s[0]` then needs no check).
-  Sequential slices are never indexed.
-* **Codegen.** The O(1) range test for a `T[>..]` reads the stack's top
-  (§4.2). Nothing else is new.
+  reads. `span_from` reads `P.len` after evaluating `x`.
+* **BCE.** Nothing is required. A non-empty span of fixed-size elements is a
+  fact BCE could use (`s[0]` then needs no check). The limited-array bound
+  check is an ordinary bounds check.
 * **Threads.** The result is a slice like any other, so the `par for`,
   `chunk` and worker rules apply to it unchanged.
-* **`checkfree`.** The abort in `span_checked` is not a bounds check, so it
-  may remain in a `checkfree` function, as `range_index` and `assert` may.
-
-Where `span` can be worse than holding the references is cost (§4.3), not any
-analysis.
 
 ## 7. Alternatives considered
 
 * **References as slice bounds, `a[x..y]`.** References are transparent, so
   for integer elements `xs[r1..r2]` already means indices read through `r1`
-  and `r2`. Element bounds need a spelling of their own, such as a member like
-  `index_of`.
-* **One implicit form, as `range_index` has.** Rejected in §2.2.
-* **Array-level meaning on slices.** Rejected in §5.1.
-* **Pointer-pair sequential slices.** Rejected in §4.3.
+  and `r2`. Element bounds need a spelling of their own.
+* **One name, with a check chosen by the compiler**, as `range_index` does.
+  Rejected: the cost would depend on whether a proof happened to survive a
+  refactor.
+* **A run-time checked twin**, `span_checked`. Rejected for v1 in §5.
+* **A walking form for references proven by roots alone.** Rejected in §2.3.
+* **A receiver that only names the array** (array-level spans on slices).
+  Rejected in §3.2.
+* **Pointer-pair sequential slices.** Rejected in §4.1.
 * **Suffix cursors.** Let a sequential slice drop its first element in O(1)
-  (`s.rest`). A scan then holds the suffix where the run starts and the
-  suffix after the run ends, and the run is the first `from.len - to.len`
-  elements of `from`. That is always memory-safe, since it is a prefix of
-  `from` whatever `to` is. It is O(1) and needs no proof. But it is silently
-  wrong when `to` is not a suffix of `from`, and checking that takes the same
-  walk. It also does not serve the shape asked about, references kept by a
-  scan. `s.first` and `s.rest` are still worth having for parsers, separately.
-* **A checked cast, `a.element(r)`.** This would re-root `r` exactly at `a`,
-  aborting otherwise, so that `a.span(a.element(x), a.element(y))` and
-  `a.index_of(a.element(r))` compose. `index_of` would gain its missing
-  checked form. On a slice, though, a root cannot express containment, and
-  `span_checked` finds both references in one walk where two casts take two.
-  It may still be worth adding for `index_of`.
+  (`s.rest`). The run is then the first `from.len - to.len` elements of
+  `from`, where `from` and `to` are suffixes the scan kept. This is always
+  memory-safe and O(1), but silently wrong when `to` is not a suffix of
+  `from`. It also does not serve references kept by a scan. `s.first` and
+  `s.rest` may still be worth having for parsers, separately.
 
-## 8. Implementation and order
+## 8. Implementation
 
-**v1: `span` and `span_checked`, with today's proof.**
+v1 consists of all three operations, with both proofs and the hidden index.
 
-* `builtins.h`: add `B_SPAN` and `B_SPAN_CHECKED` as members on every array
-  kind and on slices. Each takes two references, and `span_checked` takes an
-  optional literal message.
-* `typecheck_builtins.h`:
+* **`builtins.h`.** Add `B_SPAN_COVERING`, `B_SPAN_FROM` and `B_SPAN_BEFORE`,
+  members on every array kind and on slices.
+* **The checker.**
   * Bind the arguments as `index_of` does (`AutoRef`), and require `T&` of
     the element type.
-  * On arrays, `span` calls `CheckRootedAtReceiver`, and `span_checked` sets
-    `poolcheck = !RootedAtReceiver(...)`. On slices, `span` is an error that
-    suggests `span_checked`.
+  * For fixed-size elements on an array, try `RootedAtReceiver`.
+  * Otherwise, require `within` to be the receiver's path.
+  * On failure, report what was missing, as `CheckRootedAtReceiver` does.
   * Build the result's `Val` as `SliceExpr::Check` does.
-* `codegen_builtins.h`:
-  * Fixed-size elements: offsets as in `EmitSlicePool`'s `indexof`, then
-    order and count.
-  * Sequential elements: a compare and swap, then a counting walk with
-    `gs_size_*`.
-  * Checked sequential: a walk from the start, bounded by the count, that
-    finds both references; it aborts with a new `GS_E_*` code or the message.
-* Documentation: the members table in reference §5, reference §7, and spec
-  §3.3 and §3.10.
-* Tests:
-  * an `errors_tc` fixture for each unproven shape in §3's table;
-  * run-time aborts for references into another array and outside a slice;
-  * sequential and fixed-size elements, both orders, `x == y`;
-  * a limited array after a pop;
-  * a span kept alive across a `clear`, which must be refused.
+  * Track `within` on binders, on `push` results and on reference
+    variables, with the scope rule of §3.3.
+* **The hidden index.** After the body is checked, for each reference
+  variable that a span used with a sequential receiver:
+  * add an index binder to the `for` loops it was bound from, unless one
+    exists already;
+  * add an integer variable, assigned after each of its bindings.
 
-**v2: `within`.** Binders, reference variables and `SamePath`, as in §5.2,
-with fixtures for the loop-binder scope rule and for re-pointing a `var`
-slice.
-
-**v3: `span_from` and `span_before`**, if use shows a need for them.
+  This is a rewrite in the tree, so the optimizer, BCE and codegen need
+  nothing new.
+* **Codegen.** Fixed-size elements: offsets, as `EmitSlicePool`'s `indexof`
+  computes them. Sequential elements: the table in §4.2. A limited array also
+  gets its bounds check.
+* **Documentation.** The members table in reference §5, reference §7, and
+  spec §3.3 and §3.10.
+* **Tests.**
+  * Each shape in §3.1's table, for fixed-size and sequential elements.
+  * `within` through optionals, `.=` copies, loop binders in the path, and a
+    variable declared outside the loop that would outlive `p`.
+  * Errors for a re-pointable path, for a holder, for a call boundary, and
+    for a sequential reference proven only by roots.
+  * Both orders, `x == y`, `span_before` of the first element (empty), and
+    `span_from` after further pushes.
+  * A limited array after a pop.
+  * A span kept alive across a `clear`, which must be refused.
 
 ## 9. Open questions
 
-* Names: `span` and `span_checked`, or `between`. `span` is short, and
-  is not taken in the standard library.
-* Should `span` on fixed-size elements fall back silently to its O(1) check,
-  since there the cost is never a walk? Uniformity argues against it: one
-  rule for every receiver.
-* Should `within` be mapped through results, so that a scanning helper can
-  return references rather than the span?
-* Should a span on a limited array be allowed past the length, since slices
-  already outlive pops? This note says no, to match `a[x..y]`.
-* `index_of` on slices of fixed-size elements, which `within` would make
+* **Names.** `span_covering` against `span_between`.
+* **Should `within` be mapped through results**, so that a helper could
+  return references rather than the span? That would need a fact per result,
+  mapped at each call as return roots are.
+* **A link type that keeps a position**, such as `T&<u32 in log, at>`. It
+  would store an offset and an index, so that stored sequential references
+  could be spanned without a walk. This is only worth doing if §5's trace
+  recorder shape proves common.
+* **`index_of` on slices of fixed-size elements**, which `within` would make
   provable in the same way.
