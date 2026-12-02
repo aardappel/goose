@@ -4276,7 +4276,11 @@ template<typename F, typename G> void TypeCheck::EachUse(Node *n, F named, G cal
             return;
         }
         auto base = n;
-        for (auto d = Is<Dot>(base); d && d->fieldidx >= 0; d = Is<Dot>(base)) base = d->obj;
+        for (auto d = Is<Dot>(base);
+             d && d->fieldidx >= 0 &&
+             (!Is<Dot>(d->obj) || !d->obj->exprtype || d->obj->exprtype->kind != TY_REF);
+             d = Is<Dot>(base))
+            base = d->obj;
         if (auto id = Is<Ident>(base); id && id->vdef) {
             named(id, n);
             if (base != n) return;

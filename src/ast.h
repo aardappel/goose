@@ -1049,6 +1049,7 @@ NODE(Unary)
     bool synth = false;         // A `&` the checker inserted (§4.1), not written by the user.
     bool litfloat = false;      // Filled by typecheck: its value is a Val::litfloat.
     bool flexint = false;       // Filled by typecheck: its value is a Val::flexint.
+    bool writes = true;         // False for a read-only synthesized AutoRef.
     Unary(Line l, TType _op, Node *_child) : Node(l, NKind), op(_op), child(_child) {}
 NODE_END
 

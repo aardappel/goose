@@ -801,6 +801,7 @@ inline Node *TypeCheck::AutoRef(Node *n, Val &v, bool writes) {
         NoteWritableRef(id->vdef, n);
     auto u = ast.New<Unary>(n->line, T_BITAND, n);
     u->synth = true;
+    u->writes = writes;
     SlotRoots(v);
     v.type = ast.RefTo(ast.PlainOf(StorageType(v)), n->line);
     v.type->cq = !v.writable;   // The reference carries a const value's qualifier.
@@ -1512,7 +1513,8 @@ inline Val TypeCheck::CheckRefOf(Unary *x) {
     // A field or an element of a const type is as read-only through a
     // reference as a variable of one (§9.5); a slice's qualifier is about
     // its elements, not the slot the reference names.
-    v.writable = lv.writable && !lv.isvarint && (lv.type->kind == TY_SLICE || !lv.type->cq);
+    v.writable = x->writes && lv.writable && !lv.isvarint &&
+                 (lv.type->kind == TY_SLICE || !lv.type->cq);
     // Where the variable is out of sight -- behind a parameter's class, or
     // read back -- a load through the reference has only its writability to
     // go by (SlotView): a slice variable's is no more than its binding's, as
@@ -1520,7 +1522,7 @@ inline Val TypeCheck::CheckRefOf(Unary *x) {
     if (lv.var && lv.type->kind == TY_SLICE)
         v.writable = v.writable && RefProvOf(lv.var).writable;
     v.type->cq = !v.writable;   // `&x` of a const value is a `const T&` (§9.5).
-    if (lv.var && v.writable) NoteWritableRef(lv.var, x);
+    if (lv.var && v.writable && x->writes) NoteWritableRef(lv.var, x);
     if (auto sv = SliceVarOf(lv.var)) sv->slotref = true;
     return v;
 }
@@ -3346,8 +3348,8 @@ inline bool TypeCheck::ExposedLater(VarDef *v) {
         auto id = Is<Ident>(n);
         if (!id || id->name != v->name || names.empty() || !v->type) return nullptr;
         auto t = v->type;
+        if (t->kind == TY_REF) t = t->ref->sub;
         for (auto i = names.size(); i-- > 0;) {
-            if (t->kind == TY_REF) t = t->ref->sub;
             if (t->kind != TY_STRUCT) return nullptr;
             auto inst = GetStructInst(t);
             TypeExpr *ft = nullptr;
