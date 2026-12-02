@@ -3032,6 +3032,36 @@ inline bool TypeCheck::SamePath(Node *a, Node *b) {
     return v->type && !(v->isvar && IsRefOrSlice(v->type));
 }
 
+// A lower bound on a sequential array or slice (§3.10): a literal 0, or the
+// index binder of a `for` over that same sequence, in that loop's body in
+// this function, where the loop's cursor is the element's address and no
+// walk is needed. The binder is a `let`, so it is the current index
+// throughout the body; a nested function or trailing block is a frame of
+// its own, which the search stops at. SamePath keeps out a sequence the
+// body could re-point, whose cursor would then walk another one.
+inline void TypeCheck::CheckCursorBound(SliceExpr *se, TypeExpr *seqtype) {
+    auto what = seqtype->kind == TY_SLICE ? "a slice" : "an array";
+    if (auto z = Is<IntLit>(se->lo); z && z->val == 0 && !se->lo_from_end) return;
+    auto id = Is<Ident>(se->lo);
+    if (id && id->vdef && !se->lo_from_end) {
+        for (auto i = (int)scopes.size() - 1; i >= frames.back().scopebase; i--) {
+            auto fl = scopes[i].kind == SK_LOOP ? Is<ForLoop>(scopes[i].node) : nullptr;
+            if (!fl || fl->idxdef != id->vdef) continue;
+            if (fl->iterkind != IK_ARRAY && fl->iterkind != IK_SLICE) break;
+            if (SamePath(fl->iter, se->obj)) return;
+            Error(se, cat(id->name, " is the index of a loop over another sequence, or over ",
+                          "one named through a `var` slice or reference, a slice or reference ",
+                          "field or an element, which the loop's body could re-point: ", what,
+                          " of variable-size elements is sliced from an index only by its own ",
+                          "loop, through a path of variables and fields that stay put (§3.10)"));
+        }
+    }
+    Error(se, cat(what, " of variable-size elements is sliced from an index other than 0 only ",
+                  "at the index of a `for` over it, in that loop's own body, where the loop's ",
+                  "cursor is the element; any other lower bound walks every element before it ",
+                  "(§3.10)"));
+}
+
 // The arrays a shrink of an `arr` rooted at root may free. An exact root
 // owns the array. An inexact one only bounds its lifetime (§9.2): the array
 // may be any `arr` owned at the root's depth or outside it, which the

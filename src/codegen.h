@@ -695,6 +695,10 @@ struct CodeGen {
     unordered_map<const VarDef *, string> vnames;
     unordered_map<const VarDef *, string> vstk;    // Stack expr per nonfixed local.
     unordered_map<const VarDef *, pair<string, string>> vpool;  // fl base name, fl stack expr.
+    // The cursor of a `for` over a sequential array or slice, by its index
+    // binder: the current element's address, which a slice from that index
+    // starts at (GenSlice).
+    unordered_map<const VarDef *, string> cursors;
     set<const VarDef *> fvptr;           // Captured fixed vars arriving as pointers.
 
     // A named result built at its destination (§7.3): the local's elements are

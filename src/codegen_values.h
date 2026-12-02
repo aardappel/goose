@@ -2078,9 +2078,19 @@ inline string CodeGen::GenSlice(SliceExpr *se, const string &into) {
         data = cat(dp, " + ", lov);
         len = cat(hiv, " - ", lov);
     } else {
-        // Whole-array slices only (TC): elements are sequential bytes.
+        // Sequential bytes: a lower bound is 0 or the index binder of a
+        // `for` over this sequence (TypeCheck::CheckCursorBound), whose
+        // cursor is that element's address.
         data = v.elems;
-        len = lenv;
+        auto zero = Is<IntLit>(se->lo);
+        if (se->lo && !(zero && zero->val == 0)) {
+            auto id = Is<Ident>(se->lo);
+            auto c = id ? cursors.find(id->vdef) : cursors.end();
+            if (c == cursors.end())
+                Fail(se->line, "internal: a slice's lower bound is not a loop's cursor");
+            data = c->second;
+        }
+        len = cat(hiv, " - ", lov);
     }
     if (!into.empty()) {
         L(into, ".data = ", data, "; ", into, ".len = ", len, ";");

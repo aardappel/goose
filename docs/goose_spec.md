@@ -394,7 +394,8 @@ Element restrictions:
 * An array with variable-size elements is *sequential*: it cannot be indexed
   randomly, only iterated / advanced element-by-element (offsets are data-
   dependent). It also has no `pop`-like operations (the start of the last
-  element is not findable). Random access needs an index that the program
+  element is not findable), and is sliced only where no walk is needed
+  (§3.10). Random access needs an index that the program
   keeps itself: a second array of references to the elements, stored as
   they are pushed (`T&<u32 in pool>`, 4 bytes each, where the array is a
   global pool, §3.9).
@@ -1094,6 +1095,18 @@ are legal when its provenance is writable (§9.5).
   is always safe.
 * Slices of variable-element arrays iterate only (no indexing); the count is
   an element count.
+* A sequential array or slice (§3.3) is sliced only where no walk is
+  needed. Its upper bound may be any (`s[..n]`, `s[..^k]`). Its lower
+  bound, where it has one, is the literal `0` or the index binder of a
+  `for` over the same sequence, written in that loop's body outside any
+  nested function or function value; any other lower bound, `^k` included,
+  is an error. The same sequence means the same path: the same variable,
+  which is not a `var` reference or slice, then the same fields, none of
+  them a reference or slice, with no indexing, so the body cannot re-point
+  it. The slice starts at the loop's current element, whose address the
+  loop's walk holds, and `s[i..j]` checks `i <= j <= s.len` as any slice
+  does. The length is read when the slice is made: elements pushed later
+  are not in it, as for any slice of a grow-only array.
 * Slices obey the same restrictions as interior references (§3.8): a slice
   of a grow-shrink array is held only by variables and must no longer be
   live when the array next shrinks (§5.2).

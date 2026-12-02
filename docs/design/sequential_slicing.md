@@ -25,12 +25,12 @@
 
 </details>
 
-Design note, December 2026. Nothing here is implemented. Every statement
-about what the compiler does today was checked with small programs against
+Design note, December 2026, implemented as §8 describes. The statements
+about what the compiler did before were checked with small programs against
 master `a4b796d3`, and the ones that decide something are quoted. The note
 started as a design for spans between two element references (§7.1). Review
 found that a smaller design does the same job without any proof, and that
-design is the proposal now.
+design is the one built.
 
 ## 0. Summary
 
@@ -46,7 +46,7 @@ design is the proposal now.
   sequential array or slice:
   * any upper bound is allowed: `s[..n]` and `s[..^k]`;
   * a lower bound is allowed when it is the index binder of an enclosing
-    `for` over that same sequence: `log[i..]`.
+    `for` over that same sequence: `log[i..]`, or the literal `0`.
 
   Both cost O(1). Every other lower bound stays an error, because it would
   be a walk.
@@ -159,7 +159,8 @@ bound:
 
 Both cost O(1), and both are bounds-checked as any slice bound is: `0 <= n
 <= s.len`. They are useful well beyond runs, for example `records[..10]`, or
-"everything but the trailer".
+"everything but the trailer". A lower bound of the literal `0` is the same
+as none, so `s[0..n]` is allowed too.
 
 ### 3.2 A lower bound from a loop's cursor
 
@@ -257,16 +258,23 @@ another function, under the usual lifetime rules.
 A lower bound on a sequential array or slice is an error unless it is the
 current index binder of a loop over the receiver:
 
-* `log[3..]`, or `log[k..]` for a computed `k`: either would be a walk.
+* `log[3..]`, or `log[k..]` for a computed `k`: either would be a walk
+  (only the literal `0` is free).
 * `log[^2..]`: a sequential array cannot find its last elements without
   walking (spec §3.3).
 * `log[i..]` where `i` comes from a loop over another sequence, or from a
   `for i in 0..n` range, or where `i` has been copied into another variable.
 * `log[i..]` inside a nested function or block in the loop's body.
 
-The error message says why and shows the fix: "a sequential array is sliced
-from an index only at the current index of a `for` over it (§3.3), since
-reaching any other index walks every element before it".
+The error message says why and shows the fix: "an array of variable-size
+elements is sliced from an index other than 0 only at the index of a `for`
+over it, in that loop's own body, where the loop's cursor is the element;
+any other lower bound walks every element before it (§3.10)". An index of a
+loop over another sequence, or over one named through a path the body could
+re-point, gets a message saying so.
+
+A `defer` in the loop's body may slice at the cursor: it runs when the
+body's scope exits, while the index is still current.
 
 ## 4. Semantics in detail
 
@@ -455,33 +463,36 @@ built on exactly those.
 
 ## 8. Implementation
 
-* **`SliceExpr::Check`** (`typecheck_nodes.h`). For a sequential receiver:
-  * allow an upper bound;
-  * allow a lower bound that is an identifier bound as the index binder of
-    an enclosing `ForLoop` whose sequence is `SamePath` with the receiver,
-    with no function or block boundary in between;
-  * record that loop on the node;
-  * otherwise, report the error of §3.4.
-* **BCE** (`SliceExpr::BceWalk`). For a cursor bound, take the loop's
-  `i < len` fact.
-* **Codegen.**
-  * For a cursor bound, the data comes from the recorded loop's cursor, and
-    the count is `len - i`, or `j - i` after checking `j`.
-  * For a prefix, the data is the receiver's data and the count is `n` after
-    its check.
-  * The fixed-size path is unchanged.
-* **Documentation.**
-  * Reference §5, element restrictions, and §7.
-  * Spec §3.3 and §3.10.
-  * The error text.
-* **Tests.**
-  * Prefixes at, below and past the length, and `[..^k]`.
-  * `[i..]` and `[i..j]` on arrays, on slices and on fields of loop binders.
-  * Nested loops over the same sequence and over different ones.
-  * Every rejected form of §3.4.
-  * Pushes during the scan.
-  * A captured slice live across a `clear`, which must be refused.
-  * `checkfree`, with and without an `assert`.
+* **The checker** (`SliceExpr::Check`, `TypeCheck::CheckCursorBound`). A
+  sequential receiver takes any upper bound. A lower bound must be the
+  literal `0`, or an identifier whose variable is the index binder of a
+  `ForLoop` over an array or slice in the current frame's scopes, whose
+  sequence is `SamePath` with the receiver. A nested function or function
+  value is a frame of its own, so the search does not reach a loop outside
+  it. Nothing is recorded on the node.
+* **BCE** needed nothing. The loop's own facts already give `0 <= i <
+  log.len`, so `log[i..]` loses its check, and `from[..n]` keeps its own
+  unless an `assert` relates `n` to `from.len`.
+* **Codegen.** `ForLoop::CgStmt` records each sequential loop's cursor by
+  its index binder (`CodeGen::cursors`). `GenSlice` takes a sequential
+  slice's data from the receiver, or from the cursor of the index binder
+  that is its lower bound, and its count is `hi - lo` after the ordinary
+  check. Inlining copies the loop and the slice together, and the index in
+  the copy is the copied loop's binder, so the lookup finds the copy's
+  cursor. A lower bound that is not a recorded binder is an internal error.
+* **Documentation.** Reference §5 (element restrictions), §7 (a new
+  "Slicing a sequential array") and the glossary; spec §3.3 and §3.10; the
+  implementation notes on `for`.
+* **Tests.** `codegen/sequential_cursor_slices.goose` covers the idioms,
+  prefixes, `[..^k]`, `[0..n]`, `[i..]` and `[i..j]` on arrays, slices,
+  references, globals and fields of loop binders, nested loops over the
+  same and different sequences, a `defer`, pushes during a scan and a
+  `checkfree` function with an `assert`, with BCE annotations.
+  `runtime/sequential_slice_past_capture.goose` aborts on a count past the
+  captured suffix. The `errors_tc/seq_slice_*` fixtures reject each form of
+  §3.4 and a `clear` while a captured suffix is live, and
+  `errors_tc/checkfree_cursor_slice_count.goose` a `checkfree` function
+  without the `assert`.
 
 ## 9. Open questions
 

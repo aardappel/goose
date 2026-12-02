@@ -516,22 +516,13 @@ inline Val SliceExpr::Check(TypeCheck &tc, TypeExpr *) {
     tc.DerefLValue(lv, obj);
     tc.SliceProvenance(lv, obj);
     TypeExpr *elem;
-    if (lv.type->kind == TY_SLICE) {
-        elem = lv.type->sub;
-        if (tc.ClassOf(elem) != SC_FIXED && (lo || hi))
-            tc.Error(this, "slices of variable-size elements can only be re-sliced "
-                           "whole ([..])");
-    } else if (lv.type->kind == TY_ARRAY) {
-        elem = lv.type->arr->sub;
-        if (tc.ClassOf(elem) != SC_FIXED && (lo || hi))
-            tc.Error(this, "arrays of variable-size elements can only be sliced "
-                           "whole ([..])");
-    } else {
-        tc.Error(this, cat("cannot slice a value of type ", tc.TypeStr(lv.type)));
-    }
+    if (lv.type->kind == TY_SLICE) elem = lv.type->sub;
+    else if (lv.type->kind == TY_ARRAY) elem = lv.type->arr->sub;
+    else tc.Error(this, cat("cannot slice a value of type ", tc.TypeStr(lv.type)));
     if (lv.intemp) tc.NoRelRefTempRead(obj, lv.type, elem);
     if (lo) tc.CheckIntAny(lo);
     if (hi) tc.CheckIntAny(hi);
+    if (lo && tc.ClassOf(elem) != SC_FIXED) tc.CheckCursorBound(this, lv.type);
     Val v;
     v.type = tc.ast.SliceOf(elem, line);
     v.SetProv(lv);

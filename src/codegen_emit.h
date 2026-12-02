@@ -399,6 +399,7 @@ inline void CodeGen::ResetFnState() {
     fieldviews.clear();
     vstk.clear();
     vpool.clear();
+    cursors.clear();
     poolbases.clear();
     fvptr.clear();
     fnused.clear();

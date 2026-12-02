@@ -1232,6 +1232,7 @@ inline void ForLoop::CgStmt(CodeGen &cg) {
         // increment clause so `continue` behaves.
         auto p = cg.T();
         cg.L("uint8_t *", p, " = (uint8_t *)(", v.elems, ");");
+        if (idxdef) cg.cursors[idxdef] = p;
         // Where the elements moved, the cursor walks from their start again.
         string at;
         if (moves) {

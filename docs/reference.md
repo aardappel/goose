@@ -811,8 +811,10 @@ either. Spec §3.3.
   string's own length and bytes, back to back.
 * An array with variable-size elements is **sequential**: where an element
   starts depends on every element before it, so the array can be iterated
-  but not indexed, and has no `pop`. To reach its elements in any order,
-  keep an index of references beside it
+  but not indexed, and has no `pop`. It is sliced only where that costs
+  nothing: by count from its start, and from the element a `for` over it is
+  at ([section 7](#slicing-a-sequential-array)). To reach its elements in
+  any order, keep an index of references beside it
   ([section 11](#an-index-for-a-sequential-array)).
 
 ```goose
@@ -1098,7 +1100,8 @@ elements.
   element, a `return`, and a branch of an `if` whose other branch is a
   slice.
 * Slices of fixed-size elements index and iterate, bounds-checked against
-  the slice's own length. Slices of variable-size elements iterate only.
+  the slice's own length. Slices of variable-size elements iterate, and are
+  sliced as their arrays are ([below](#slicing-a-sequential-array)).
 * A slice of a grow-only array taken before a `push` stays valid, but does
   not include the new elements.
 
@@ -1176,6 +1179,66 @@ fn main() {
 ```
 8 distinct words; 'the' x3
 ```
+
+### Slicing a sequential array
+
+A slice is a data pointer and an element count, so a prefix of a
+sequential array or slice costs nothing, while reaching the start of a
+suffix walks every element before it. The one place a suffix is free is a
+`for` over the sequence, whose cursor is at the current element. So a
+sequential array or slice takes:
+
+* any upper bound: `s[..n]` is its first `n` elements and `s[..^k]` all
+  but the last `k`, checked against the length as any bound is;
+* a lower bound of `0`, or the index of a `for` over that same sequence, in
+  that loop's own body: `log[i..]` and `log[i..j]` start at the element the
+  loop is at.
+
+Any other lower bound is an error. The loop's sequence and the receiver
+must be named the same way, through variables, parameters, loop binders
+and fields that the body cannot re-point: not through a `var` slice or
+reference, a slice or reference field, or an element. A copy of the index
+is an ordinary integer, and a nested function or a trailing block in the
+body may run when the loop is elsewhere, so neither slices at the cursor.
+
+A scan that finds a run captures the suffix at the run's first element and
+counts the run, which is a prefix of that suffix:
+
+```goose
+struct Event { t: i64, text: u8[varint] }
+
+fn in_range(log: const Event[:], lo: i64, hi: i64) -> const Event[:] {
+    var from = log[..0];
+    var n = 0;
+    for e, i in log {
+        if e.t >= lo && e.t <= hi {
+            if n == 0 { from = log[i..]; }   // the run's first element onward
+            n += 1;
+        }
+    }
+    return from[..n];
+}
+
+fn main() {
+    var log: Event[>..] = [];
+    for i in 10 { log.push(Event { t: i * 30, text: str("event ", i) }); }
+    for e in in_range(log, 100, 200) { print(e.t, " ", e.text); }
+    for e, i in log { if e.t == 240 { print(log[..i].len, " before, ", log[i..].len, " from"); } }
+}
+```
+
+```
+120 event 4
+150 event 5
+180 event 6
+8 before, 2 from
+```
+
+The suffix holds the elements present when it was made, as any slice of a
+grow-only array does, so a count that takes in elements pushed during the
+scan aborts at `from[..n]`. The count is the program's own integer, so
+`from[..n]` keeps its bounds check; in a `checkfree` function,
+`assert(n <= from.len)` before it states the fact. Spec §3.10.
 
 ---
 
@@ -4339,7 +4402,8 @@ Spec §6.1, Appendix D.
 * **Root**: the variable that bounds the lifetime of a reference's target;
   inferred, never written. §12.
 * **Sequential array**: one whose elements vary in size, which can be
-  iterated but not indexed. §5.
+  iterated but not indexed, and sliced only from its start or a loop's
+  cursor. §5, §7.
 * **Slot**: a location with a declared type (a field, an element, a
   global, an annotated variable), which says whether what it holds may be
   read-only. §12.

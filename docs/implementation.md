@@ -4079,7 +4079,12 @@ presence of aliases (`Snapshot`, `IndexLoc`, `GenSlice`, `Assign::CgStmt`,
   to the elements the path now leads to, at the next index, as the re-read
   length does (`ForLoop::CgStmt`). A sequential cursor walks there from
   the start of those elements, and the start of elements behind a varint
-  length prefix is computed again.
+  length prefix is computed again. A slice of the sequence from the loop's
+  index binder starts at the cursor: `CodeGen::cursors` maps the binder to
+  the cursor's C name for `GenSlice`. The checker allows such a lower bound
+  only in the loop's own body and only over the same path, which the body
+  cannot re-point (`TypeCheck::CheckCursorBound`, spec §3.10), so the
+  cursor is at that element whenever the slice is made.
 * print, str and format render a value where it lies, around its format
   overloads (§3.7). An array's count and elements are read once, when its
   rendering begins. A struct, variant or enum reached through a reference

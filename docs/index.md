@@ -128,7 +128,7 @@ and the reference describe what was built; these say why.
   constant-time, and a suffix is constant-time at a loop's cursor, so the
   scan captures `log[i..]` and hands on `from[..n]`, with nothing to prove.
   It also covers why spans between two references, run-time checks and
-  pointer-pair slices were rejected; a proposal.
+  pointer-pair slices were rejected; implemented.
 
 ## Getting the compiler
 
