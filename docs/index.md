@@ -123,12 +123,12 @@ and the reference describe what was built; these say why.
   a thread level and a lane level, what a body may touch, structural and
   proven disjointness, a pool measured against today's spawn, and what
   ISPC, Halide, OpenMP, rayon and the rest built; a research note.
-* [Slices between element references](design/element_spans.md):
-  `span_covering`, `span_from` and `span_before`, for handing on a run that
-  a scan of a sequential array found; proven at compile time and
-  constant-time or an error, with references drawn from the receiver
-  carrying a hidden index; why no run-time checked form is needed; a
-  proposal.
+* [Slicing sequential arrays](design/sequential_slicing.md): handing on a
+  run that a scan of a sequential array found. A prefix by count is always
+  constant-time, and a suffix is constant-time at a loop's cursor, so the
+  scan captures `log[i..]` and hands on `from[..n]`, with nothing to prove.
+  It also covers why spans between two references, run-time checks and
+  pointer-pair slices were rejected; a proposal.
 
 ## Getting the compiler
 
