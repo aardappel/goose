@@ -9,10 +9,12 @@ namespace goose {
 // The block is a region a stack it grows outside every loop can be cached
 // over (TopW), rather than the whole body.
 inline void CodeGen::GenBlockInner(Block *b, Dst d, size_t first, int exitscope) {
+    termjump = false;
     auto region = MarkBlockBegin();
     if (linedirs) blockends.push_back(b->end.line);
     for (auto i = first; i < b->stmts.size(); ++i) GenStmt(b->stmts[i]);
     if (b->tail && !IsVoidT(b->tail->exprtype) && d.k != DK_DISCARD) {
+        termjump = false;
         // An inlined body's tail is a return too: another named result may
         // already occupy its destination, just as at an explicit return.
         auto outer = srcline;
@@ -21,7 +23,14 @@ inline void CodeGen::GenBlockInner(Block *b, Dst d, size_t first, int exitscope)
         else GenAny(b->tail, d);
         srcline = outer;
     }
-    else if (b->tail) GenAt(b->tail, Dst {});
+    else if (b->tail) {
+        termjump = false;
+        GenAt(b->tail, Dst {});
+    }
+    if (termjump) {
+        cscopes.back().saves.clear();
+        cscopes.back().defers.clear();
+    }
     if (linedirs) blockends.pop_back();
     MarkLoopEnd(region);
 }
@@ -57,7 +66,6 @@ inline void CodeGen::GenStmt(Node *n) {
     }
     PopSc();
     srcline = outer;
-    termjump = false;
 }
 
 // ------------------------------------------------------------------
@@ -496,9 +504,10 @@ inline string CodeGen::AtLeastLeft(TypeExpr *ct, const string &hi, const string 
 // One copy of a loop's body, from its statement `first` on, in the C loop the
 // caller opened, ending where a continue in it lands.
 inline void CodeGen::GenBodyCopy(Block *bodyb, int si, size_t first) {
+    termjump = false;
     for (auto i = first; i < bodyb->stmts.size(); i++) GenStmt(bodyb->stmts[i]);
     if (bodyb->tail) GenStmt(bodyb->tail);
-    EmitRestores(cscopes[si]);
+    if (!termjump) EmitRestores(cscopes[si]);
     if (cscopes[si].usedcnt) L(cscopes[si].cntlbl, ":;");
 }
 

@@ -513,7 +513,6 @@ inline void IfExpr::CgAny(CodeGen &cg, const Dst &d) {
         cg.PushSc(CodeGen::SC_PLAIN);
         cg.GenBlockInner(thenb, d);
         cg.PopSc();
-        cg.termjump = false;
         return;
     }
     if (hoist) {
@@ -527,6 +526,7 @@ inline void IfExpr::CgAny(CodeGen &cg, const Dst &d) {
     cg.ind++;
     cg.PushSc(CodeGen::SC_PLAIN);
     cg.GenBlockInner(thenb, d);
+    auto thenj = cg.termjump;
     cg.PopSc();
     cg.ind--;
     if (elseb) {
@@ -542,17 +542,20 @@ inline void IfExpr::CgAny(CodeGen &cg, const Dst &d) {
         }
         cg.ind++;
         cg.PushSc(CodeGen::SC_PLAIN);
+        cg.termjump = false;
         if (auto b = Is<Block>(elseb)) cg.GenBlockInner(b, d);
         else cg.GenAny(elseb, d);
+        auto elsej = cg.termjump;
         cg.PopSc();
         cg.ind--;
         cg.L("}");
         if (!endlbl.empty()) cg.L(endlbl, ":;");
+        cg.termjump = endlbl.empty() && thenj && elsej;
     } else {
         cg.L("}");
         if (!lbl.empty()) cg.L(lbl, ":;");
+        cg.termjump = false;
     }
-    cg.termjump = false;
     // A body can be emitted more than once (element-run twins).
     if (hoist) ta->nobc = ea->nobc = false;
 }
