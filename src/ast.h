@@ -313,7 +313,7 @@ struct TypeExpr {
     // A use of a type alias (resolve.h): a copy of the alias's type, whose
     // sizes name what they name where the alias is declared, at top level,
     // whatever scope the use is in (TypeCheck::ConstNamesIn).
-    bool aliasuse = false;
+    SAlias *aliasuse = nullptr;
     // On a TY_INT: an index or bound type (TypeIndex). Outside the union,
     // since intstorage is the member a TY_INT uses.
     TypeIndex *ix = nullptr;

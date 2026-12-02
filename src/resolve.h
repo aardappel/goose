@@ -179,6 +179,7 @@ inline void ResolveTypeNames(Ast &ast) {
         // The use names the alias, whatever else it says wrongly.
         if (!use->args.empty())
             ErrorAt(t, use, cat("type alias ", use->name, " takes no type arguments"));
+        auto firstalias = ast.LookupAlias(use->name, use->ns);
         auto cq = t->cq;
         auto varmode = use->varmode;
         auto target = t;
@@ -216,7 +217,7 @@ inline void ResolveTypeNames(Ast &ast) {
             t->line = line;
             t->cq = cq;   // `const` on the use or any alias in the chain stays.
         }
-        t->aliasuse = true;
+        t->aliasuse = firstalias;
     }
 
     // Variant lookup runs last, when every ADT name is resolved.
