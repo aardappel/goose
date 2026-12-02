@@ -221,7 +221,7 @@ GS_API uint8_t gs_os_rename_file(sl_u8 from, sl_u8 to) {
     gs_os_char f[GS_OS_PATH_MAX], t[GS_OS_PATH_MAX];
     if (gs_os_native(from, f) < 0 || gs_os_native(to, t) < 0) return 0;
 #ifdef _WIN32
-    return gs_os_replace(f, t);
+    return (uint8_t)gs_os_replace(f, t);
 #else
     if (rename(f, t) != 0) return 0;
     gs_os_sync_dir(t);
@@ -561,7 +561,7 @@ GS_API uint8_t gs_os_resource_dir(gs_rref out) {
     int n = gs_os_resource_native(path);
     if (!n) return 0;
 #ifdef _WIN32
-    return gs_os_append_wide(out, path, n);
+    return (uint8_t)gs_os_append_wide(out, path, n);
 #else
     gs_bld_append(out, path, (int64_t)n);
     return 1;

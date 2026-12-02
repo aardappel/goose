@@ -457,7 +457,7 @@ inline Val TypeCheck::ResolveCall(Call *c, vector<SFunction *> &cands, FnSpec *e
             for (auto &av : argvals)
                 if (HasOpaque(av.type)) {
                     TakeArgsAsChecked(c, argnodes, entry);
-                    Val v;
+                    v = Val {};
                     v.type = OpaqueMember();
                     return v;
                 }
@@ -1418,10 +1418,10 @@ inline Val TypeCheck::TryDispatch(Call *c, vector<SFunction *> &cands, FnSpec *e
     // on a data stack (EmitDispatch), so also across the other cases. Where
     // one of them is a call into the caller's cycle, that copy is a non-fixed
     // temporary argument of the call (§7.8 (a)).
-    if (auto cur = frames.back().spec; cur && cur->incycle) {
+    if (auto curspec = frames.back().spec; curspec && curspec->incycle) {
         FnSpec *into = nullptr;
         for (auto spec : c->dispatch)
-            if (spec->incycle && CycleHead(spec) == CycleHead(cur)) into = spec;
+            if (spec->incycle && CycleHead(spec) == CycleHead(curspec)) into = spec;
         for (size_t vi = 0; into && vi < en->variants.size(); vi++) {
             auto vt = ast.VariantTypeOf(enumtype, &en->variants[vi], c->line);
             if (matches[vi].paramtypes[found]->kind == TY_REF || !NeedsCycleStack(vt)) continue;

@@ -2919,7 +2919,7 @@ R"GSRT(/* The same by the tables: pshufb looks up lo[x & 15] where x < 128 and
    the bit for x's bits 4 to 6, which the entry has or not. */
 static GS_SSSE3 GS_INLINE __m128i gs_bsm_tables(const gs_bsm *m, __m128i x) {
     __m128i lo = _mm_shuffle_epi8(m->a, x);
-    __m128i hi = _mm_shuffle_epi8(m->b, _mm_xor_si128(x, _mm_set1_epi8((char)0x80)));
+    __m128i hi = _mm_shuffle_epi8(m->b, _mm_xor_si128(x, _mm_set1_epi8(-128)));
     __m128i bit = _mm_shuffle_epi8(m->c, _mm_and_si128(_mm_srli_epi16(x, 4), _mm_set1_epi8(7)));
     return _mm_cmpeq_epi8(_mm_and_si128(_mm_or_si128(lo, hi), bit), bit);
 }
@@ -4717,7 +4717,7 @@ GS_API uint8_t gs_os_rename_file(sl_u8 from, sl_u8 to) {
     gs_os_char f[GS_OS_PATH_MAX], t[GS_OS_PATH_MAX];
     if (gs_os_native(from, f) < 0 || gs_os_native(to, t) < 0) return 0;
 #ifdef _WIN32
-    return gs_os_replace(f, t);
+    return (uint8_t)gs_os_replace(f, t);
 #else
     if (rename(f, t) != 0) return 0;
     gs_os_sync_dir(t);
@@ -5076,7 +5076,7 @@ GS_API uint8_t gs_os_resource_dir(gs_rref out) {
     int n = gs_os_resource_native(path);
     if (!n) return 0;
 #ifdef _WIN32
-    return gs_os_append_wide(out, path, n);
+    return (uint8_t)gs_os_append_wide(out, path, n);
 #else
     gs_bld_append(out, path, (int64_t)n);
     return 1;

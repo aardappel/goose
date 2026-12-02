@@ -510,15 +510,15 @@ void ParseProgram(Ast &ast, const string &rootpath, const vector<string> &stdlib
     for (size_t p = 0; p < ast.packages.size(); p++) {
         auto &pkg = ast.packages[p];
         for (auto &d : pkg.dylibs) {
-            auto declared = false;
+            auto found = false;
             for (auto sf : ast.functions)
                 if (sf->dylib == d.name && (p == 0 || ast.filepkg[sf->line.fileidx] == (int)p))
-                    declared = true;
-            for (size_t q = 1; q < ast.packages.size() && !declared; q++)
+                    found = true;
+            for (size_t q = 1; q < ast.packages.size() && !found; q++)
                 if ((p == 0 || q == p) && !ast.packages[q].stdlib && ast.packages[q].builtin < 0 &&
                     !ast.packages[q].root.empty() && scannedlibs(q).count(d.name))
-                    declared = true;
-            if (!declared)
+                    found = true;
+            if (!found)
                 throw CompileError { cat(pkg.sidecar, ": dylibs maps ", d.name, ", which no "
                                          "extern block ", p == 0 ? "in the program" : "of the package",
                                          " names") };

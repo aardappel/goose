@@ -177,10 +177,10 @@ struct Lexer {
         d.where = { fileidx, errline, 0, 0, 0 };
         d.message = msg;
         if (errlinestart) {
-            auto end = errlinestart;
-            while (*end && *end != '\n' && *end != '\r') end++;
+            auto lineend = errlinestart;
+            while (*lineend && *lineend != '\n' && *lineend != '\r') lineend++;
             auto caretpos = caret ? caret : errlinestart == toklinestart ? attr.data() : nullptr;
-            if (caretpos && caretpos >= errlinestart && caretpos <= end) {
+            if (caretpos && caretpos >= errlinestart && caretpos <= lineend) {
                 d.where.col = (int)(caretpos - errlinestart) + 1;
                 auto len = caretpos == attr.data() && attr.find('\n') == string_view::npos
                                ? attr.size() : (size_t)0;

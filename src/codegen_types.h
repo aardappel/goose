@@ -1254,6 +1254,7 @@ inline bool CodeGen::HasFieldDefaults(TypeExpr *t) {
 // checker builds its default as a literal (TypeCheck::CheckBuiltin).
 inline void CodeGen::EmitDefaultInto(const string &lv, TypeExpr *t) {
     assert(!HasFieldDefaults(t));
+    (void)t;
     L("GS_MEMZERO(&", lv, ", sizeof(", lv, "));");
 }
 
