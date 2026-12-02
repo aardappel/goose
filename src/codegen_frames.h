@@ -1012,6 +1012,7 @@ inline string CodeGen::ExpandTopMarkers1(const string &b, TopCachePlan &plan,
         for (size_t j = 0; j < lenslots.size(); j++) {
             if (lenlocal[j].empty()) continue;
             auto &sl = lenslots[j];
+            if (line.find(sl.root) == string::npos) continue;
             auto member = sl.lenlv.substr(sl.root.size(), sl.lenlv.size() - sl.root.size() - 3);
             string nl;
             for (size_t p = 0; p < line.size();) {

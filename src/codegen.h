@@ -495,6 +495,7 @@ struct CodeGen {
     map<VarDef *, int> ixmangles;   // Index types' arrays, numbered for Mangle.
     // Per raw spelling, the types it was handed out for (one of each set of
     // parts, SameMangle) with the mangle each got; and every mangle handed out.
+    unordered_map<TypeExpr *, string> manglecache;
     unordered_map<string, vector<pair<TypeExpr *, string>>> mangleowners;
     unordered_set<string> mangles;
 
@@ -632,7 +633,7 @@ struct CodeGen {
         stackcalls[curspec].push_back({ callee, stknext, ln });
     }
     void BoundStacks();
-    int64_t ProgramStacks(const vector<FnSpec *> &roots);
+    int64_t ProgramStacks(const vector<FnSpec *> &roots, bool include_init = false);
     vector<FnSpec *> MainRoots();
     vector<pair<string, FnSpec *>> WorkerEntries();
     void CheckStackLimit(const string &what, int64_t stacks, Line ln);

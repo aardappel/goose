@@ -392,15 +392,16 @@ inline string CodeGen::Unique(string base) {
 // suffix, `_m1` and up, past every mangle already handed out. Parts are
 // mangled here too, so a type built of told-apart ones is told apart too.
 inline string CodeGen::Mangle(TypeExpr *t) {
+    if (auto it = manglecache.find(t); it != manglecache.end()) return it->second;
     auto raw = RawMangle(t);
     auto &owners = mangleowners[raw];
     for (auto &[o, m] : owners)
-        if (SameMangle(o, t)) return m;
+        if (SameMangle(o, t)) return manglecache[t] = m;
     auto m = raw;
     for (auto n = 1; mangles.count(m); n++) m = cat(raw, "_m", n);
     mangles.insert(m);
     owners.push_back({ t, m });
-    return m;
+    return manglecache[t] = m;
 }
 
 // Whether two types are made of the parts RawMangle spells: TEq, but for
