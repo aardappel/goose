@@ -697,6 +697,8 @@ inline void DumpFields(string &s, const vector<Field> &fields, int ind) {
 }
 
 inline void FnDecl::Dump(string &s, int ind) const {
+    if (sf->isdefer) s += "defer ";
+    if (sf->isfulfill) s += "fulfill ";
     if (sf->isexport) {
         s += "export ";
         if (sf->cname != sf->name) { EscapeString(s, sf->cname, '"'); s += " "; }
@@ -737,6 +739,11 @@ inline void FnDecl::Dump(string &s, int ind) const {
     }
     if (sf->isextern) {
         if (sf->cname != sf->name) { s += " = "; EscapeString(s, sf->cname, '"'); }
+        s += ";";
+        return;
+    }
+    if (sf->isdefer) {
+        // A defer fn declares its signature alone (§7.15).
         s += ";";
         return;
     }

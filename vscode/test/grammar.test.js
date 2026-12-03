@@ -75,6 +75,18 @@ test('export modifier and exported function declaration highlight', async () => 
     assert.ok(has(line, 'CUSTOM_FUNCTION_0', 'entity.name.function.goose'));
 });
 
+test('defer and fulfill declarations highlight, and plain defer stays a control keyword', async () => {
+    const [deferred, fulfilled, statement] = await tokenize(
+        'defer fn foo::bar();\nfulfill fn foo::bar() { print(1); }\nfn main() { defer n++; }');
+    assert.ok(has(deferred, 'defer', 'storage.modifier.goose'), 'defer');
+    assert.ok(has(deferred, 'fn', 'storage.type.function.goose'), 'fn');
+    assert.ok(has(deferred, 'foo::bar', 'entity.name.function.goose'), 'foo::bar');
+    assert.ok(has(fulfilled, 'fulfill', 'storage.modifier.goose'), 'fulfill');
+    assert.ok(has(fulfilled, 'foo::bar', 'entity.name.function.goose'), 'bar');
+    assert.ok(has(statement, 'defer', 'keyword.control.goose'), 'statement defer');
+    assert.ok(!has(statement, 'defer', 'storage.modifier.goose'), 'not a modifier there');
+});
+
 test('""" strings are raw, span lines, and code resumes after them', async () => {
     const lines = await tokenize('let s = """\n    fn fake() { \\n "quoted"\n    """; fn next() {}\n"""one "line" \\t"""; fn after() {}');
     assert.ok(lines[1].every(token => token.scopes.includes('string.quoted.triple.goose')));

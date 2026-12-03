@@ -132,6 +132,8 @@ module.exports = grammar({
       $.enum_declaration,
       $.type_alias_declaration,
       $.function_declaration,
+      $.defer_function_declaration,
+      $.fulfill_function_declaration,
       $.extern_block,
       $.variable_declaration,
     ),
@@ -261,6 +263,34 @@ module.exports = grammar({
     ),
 
     parameters: $ => seq('(', commaSep($.parameter), ')'),
+
+    // `defer fn name(...);` (§7.15): a declaration without a body that the
+    // program which imports the file provides with `fulfill fn`. Top level
+    // only, where `defer` cannot be a statement; the declaration's form is
+    // an extern-style member of none.
+    defer_function_declaration: $ => seq(
+      'defer',
+      repeat($.function_modifier),
+      choice('fn', 'thread_fn'),
+      field('name', $._qualified_name),
+      optional(field('type_parameters', $.type_parameters)),
+      field('parameters', $.parameters),
+      optional(seq('->', field('result', sep1($._type, ',')))),
+      ';',
+    ),
+
+    // `fulfill fn name(...) { … }`: the body of the `defer fn` it names,
+    // provided by the program that imports the file which declared it.
+    fulfill_function_declaration: $ => seq(
+      'fulfill',
+      repeat($.function_modifier),
+      'fn',
+      field('name', $._qualified_name),
+      optional(field('type_parameters', $.type_parameters)),
+      field('parameters', $.parameters),
+      optional(seq('->', field('result', sep1($._type, ',')))),
+      field('body', $.block),
+    ),
 
     parameter: $ => seq(
       optional('var'),

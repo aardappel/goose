@@ -3540,6 +3540,7 @@ Spec §7.5.
 | `export fn`, `export "sym" fn` | a Goose function callable from C | [24](#24-calling-c-and-being-called-from-c) |
 | `thread_fn` | a worker's entry point | [22](#22-threads) |
 | `checkfree fn` | no bounds check may remain in it | [15](#checkfree-fn) |
+| `defer fn` | a signature the importing program defines | [17](#deferred-functions-defer-fn-and-fulfill-fn) |
 | `inline fn` | inlined at every call, whatever its size | below |
 | `simd fn` | built once per instruction-set level | below |
 
@@ -3579,6 +3580,43 @@ fn main() { print(checksum("goose"), " ", clamp01(1.5)); }
 ```
 16806 1.0
 ```
+
+### Deferred functions: `defer fn` and `fulfill fn`
+
+A library can declare a function, call it from its own code, and leave
+the body to whichever program imports it:
+
+```goose
+defer fn bar(x: i64) -> i64;              // declared, not defined
+
+fn baz(n: i64) { print(bar(n), " ", bar(n)); }
+
+fulfill fn bar(x: i64) -> i64 { x * x }   // the program provides the body
+
+fn main() { baz(3); }
+```
+
+```
+9 9
+```
+
+In a real program the two sides are files: the library writes `defer fn
+bar();` (and any qualifiers it needs), the importer writes `fulfill fn
+bar() { … }`, and the fulfiller's parameters name no defaults, since the
+declaration's are the call sites'. The fulfill must exactly match the
+declaration — same name, same parameters by name, `var` and type, same
+result types, same type parameters — and is provided exactly once; two
+fulfills for one declaration, or a fulfill matching none, are errors.
+Where the fulfill belongs, the function is an ordinary function of the
+program for everything after.
+
+A defer fn called by code the program compiles in must have exactly one
+fulfiller; a checked library, and a program whose reachable code never
+calls the declaration, run without one. A program that calls an
+unfulfilled defer fn is rejected when it is built or run, with the call
+named. The body-level keywords (`recursive`, `inline`, `simd`,
+`checkfree`) go on the fulfill, which has the body, and neither side
+binds an `export`. Spec §7.15.
 
 ---
 

@@ -2879,6 +2879,39 @@ inline void TypeCheck::CheckExternSpec(FnSpec *spec) {
     spec->inprogress = false;
 }
 
+// A defer fn whose program has provided no fulfill yet (§7.15): its call
+// is checked against the declaration alone, with every parameter's type
+// inferred from the call as for a specialization, so that a library's own
+// callers check without a fulfiller anywhere. Codegen rejects such a call
+// where the code that calls it is compiled in; an unfulfilled spec has no
+// body, so it is never inlined or emitted.
+inline void TypeCheck::CheckDeferSpec(FnSpec *spec) {
+    auto sf = spec->sf;
+    for (size_t i = 0; i < sf->params.size(); i++) {
+        auto pt = spec->argtypes[i];
+        ValidateType(pt, sf->line, VT_PARAM);
+        auto vd = ast.NewVarDef();
+        vd->name = sf->params[i].name;
+        vd->type = pt;
+        vd->line = sf->params[i].line.line ? sf->params[i].line : sf->line;
+        vd->isparam = true;
+        vd->ownerspec = spec;
+        spec->params.push_back(vd);
+    }
+    spec->rets.clear();
+    // The declaration's result types name its own type variables; the call
+    // bound them (GetOrCreateSpec's bindings).
+    WithBindings(spec->bindings, [&] {
+        for (auto rt : sf->rets) {
+            auto t = Subst(rt);
+            ValidateType(t, sf->line, VT_LOCAL);
+            spec->rets.push_back(t);
+        }
+    });
+    spec->retsknown = true;
+    spec->inprogress = false;
+}
+
 inline void TypeCheck::CheckExport(SFunction *sf) {
     if (sf->brokensig) throw Abandoned {};
     auto fail = [&](const string &why) {
@@ -3125,6 +3158,10 @@ inline void TypeCheck::CheckSpecBodyOnce(FnSpec *spec, vector<Val> *argvals, Lin
     }
     auto sf = spec->sf;
     if (sf->isextern) { CheckExternSpec(spec); return; }
+    // An unfulfilled defer fn (§7.15) is checked the extern way: against
+    // the signature alone, with no body. A fulfill, found by the
+    // constructor's pre-pass, gave the function a body before any call.
+    if (sf->isdefer && !sf->body) { CheckDeferSpec(spec); return; }
     spec->record.eventstart = storeevents.size();
     spec->envreads.clear();
     // A cycle's rounds keep the parameters' identity, as they keep the

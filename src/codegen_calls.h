@@ -260,6 +260,12 @@ inline string CodeGen::BytesResultBase(const Dst &dd, string &stk) {
 }
 
 inline vector<string> CodeGen::EmitSpecCall(Call *c, FnSpec *sp, Dst d0, vector<Dst> *alldst) {
+    // A defer fn whose program provided no fulfill (§7.15): the code that
+    // calls it is being compiled in, so the requirement binds here. The
+    // spec has no body, which CollectSpecs left out of livespecs, hence the
+    // assert after this.
+    if (sp->sf->isdefer && !sp->sf->body)
+        FailUnfulfilled(c->line, sp->sf);
     assert(sinfo.count(sp));
     auto &ki = sinfo[sp];
     auto an = CallArgNodes(c, sp->params.size());
@@ -571,6 +577,10 @@ inline vector<string> CodeGen::EmitFvCall(Call *c, Dst d0) {
 // specialization with the payload, sharing all other argument slots and
 // return channels across the arms.
 inline vector<string> CodeGen::EmitDispatch(Call *c, Dst d0, vector<Dst> *alldst) {
+    // A dispatch calls each candidate through a case of its own; an
+    // unfulfilled defer among them is named with this call (§7.15).
+    for (auto sp : c->dispatch)
+        if (sp->sf->isdefer && !sp->sf->body) FailUnfulfilled(c->line, sp->sf);
     auto sp0 = c->dispatch[0];
     auto an = CallArgNodes(c, sp0->params.size());
     auto pos = c->dispatcharg;

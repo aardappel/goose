@@ -474,11 +474,23 @@ roots. The `TypeCheck` constructor:
   order);
 * resolves the pools named by relative reference types;
 * validates every non-generic struct and enum declaration;
+* attaches each `fulfill fn`'s body to its `defer fn` (`ResolveFulfills`,
+  §7.15 of the specification), the signatures' match checked there, so
+  that from the roots on a fulfilled defer fn is an ordinary function;
 * checks the global initializers in order (a `var` global declared with
   only a type gets its type's default value there, `DefaultValue`, which
   the rest of the compiler sees as if it were written in the source);
 * then checks `main`, then every `thread_fn`, and finally the eligible
   functions that nothing reached (`CheckUnreached`).
+
+A `defer fn` no fulfill names has no body: its specializations are checked
+against the declaration alone (`CheckDeferSpec`, in `typecheck_calls.h`,
+the `extern` fn's path without the C-shape rules), so the code that calls
+it checks as the library shipped it. The emit of such a call is the
+rejection (`FailUnfulfilled`, `codegen.h`): the requirement binds to the
+fully compiled program, which `goose check` is not. An inert fulfill
+(`SFunction::isfulfill`) is registered nowhere, and no pass reaches it:
+`CheckUnreached` and the language server's exemplars skip it.
 
 That last check covers only top-level functions with fully annotated
 parameters, no generics, and no syntactically detected `return from` to an

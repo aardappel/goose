@@ -2513,6 +2513,7 @@ struct TypeCheck {
     bool ExternParamOk(TypeExpr *t, string &why);
     bool DylibValueOk(SFunction *sf, TypeExpr *t, string &why);
     void CheckExternSpec(FnSpec *spec);
+    void CheckDeferSpec(FnSpec *spec);
     void CheckExport(SFunction *sf);
     int ClassDepth(VarDef *r);
     vector<VarDef *> NarrowedOptionals(const MatchInfo &mi);
@@ -3204,6 +3205,128 @@ struct TypeCheck {
     // (RequireAssigned).
     set<VarDef *> failedglobals;
 
+    // Deferred functions (§7.15). A `defer fn` is declared, called and
+    // given to importers by a library, and the program that imports it
+    // provides the body with `fulfill fn`. This pre-pass validates every
+    // declaration, resolves each fulfill to its target, checks the two
+    // signatures are the same, and attaches the fulfill's body (with its
+    // body-level flags) to the target: from here on a fulfilled defer fn
+    // is an ordinary function through every pass. The errors are items
+    // (CheckItem), so one bad fulfill does not cost the program the
+    // diagnostics its rest earns. A target whose check failed or that no
+    // fulfill names stays bodyless: its specs check against the signature
+    // alone (CheckDeferSpec), and codegen rejects a call where the code
+    // that reaches it is compiled in. A library checked on its own is
+    // that latter case without the rejection: nothing of it compiles
+    // unless a call is reachable.
+    void ResolveFulfills() {
+        for (auto sf : ast.functions) {
+            if (!sf->isdefer || sf->brokensig) continue;
+            CheckItem([&] { CheckDeferDecl(sf); });
+        }
+        for (auto sf : ast.functions) {
+            if (!sf->isfulfill || sf->brokensig) continue;
+            CheckItem([&] { ResolveOneFulfill(sf); });
+        }
+    }
+
+    void CheckDeferDecl(SFunction *sf) {
+        auto fail = [&](const string &why) {
+            Error(sf->line, cat("defer fn ", sf->qname, ": ", why));
+        };
+        // The body belongs to the fulfill: what is forbidden here is what a
+        // body or an entry point is about.
+        if (sf->isexport)
+            fail("export fn cannot be defer: a defer fn has no C wrapper of its own (§7.15)");
+        else if (sf->isthread)
+            fail("defer fn cannot be thread_fn: a thread entry is the program's own (§7.15)");
+        else if (auto flag = sf->isinline ? "inline" : sf->issimd ? "simd"
+                          : sf->checkfree ? "checkfree" : sf->trusted ? "trusted"
+                          : sf->isrec ? "recursive" : nullptr)
+            fail(cat(flag, " describes that body: it goes on the fulfill fn, not on the "
+                          "defer declaration (§7.15)"));
+        else if (sf->name == "main")
+            fail("defer fn cannot be main: the entry point is the program's own (§7.15)");
+    }
+
+    // Whether the two signatures are the same, exactly (§7.15): the same
+    // type parameters, by each one's name and written bound, and the same
+    // parameters, by name, `var` and type, and the same named results.
+    // Types compare as text after resolution, so a difference anywhere in
+    // one is there; an alias use is gone by now, so the spellings name the
+    // same type or they do not.
+    static bool DeferTypeSame(TypeExpr *a, TypeExpr *b) {
+        if (!a || !b) return a == b;
+        string sa, sb;
+        a->Dump(sa);
+        b->Dump(sb);
+        return sa == sb;
+    }
+
+    static bool DeferSigSame(SFunction *d, SFunction *f) {
+        if (d->generics.size() != f->generics.size()) return false;
+        for (size_t i = 0; i < d->generics.size(); i++)
+            if (d->generics[i].name != f->generics[i].name ||
+                !DeferTypeSame(d->generics[i].bound, f->generics[i].bound)) return false;
+        if (d->params.size() != f->params.size()) return false;
+        if (d->has_rets != f->has_rets ||
+            (d->has_rets && d->rets.size() != f->rets.size())) return false;
+        for (size_t i = 0; i < d->params.size(); i++) {
+            if (d->params[i].name != f->params[i].name ||
+                d->params[i].isvar != f->params[i].isvar ||
+                !DeferTypeSame(d->params[i].type, f->params[i].type)) return false;
+        }
+        for (size_t i = 0; d->has_rets && i < d->rets.size(); i++)
+            if (!DeferTypeSame(d->rets[i], f->rets[i])) return false;
+        return true;
+    }
+
+    void ResolveOneFulfill(SFunction *ff) {
+        auto fail = [&](const string &why) {
+            Error(ff->line, cat("fulfill fn ", ff->qname, ": ", why));
+        };
+        if (ff->isexport)
+            fail("a fulfill fn cannot be export (§7.15)");
+        if (ff->isthread)
+            fail("a fulfill fn cannot be thread_fn (§7.15)");
+        auto ns = ast.FindNS(ff->ns);
+        // A namespace the program never declared, as a fulfill naming a
+        // module no import loaded, is reported the same as a name in one.
+        vector<SFunction *> defers, matches;
+        if (ns) {
+            auto sit = ns->functionmap.find(string(ff->name));
+            if (sit != ns->functionmap.end())
+                for (auto cand : sit->second) {
+                    if (!cand->isdefer) continue;
+                    defers.push_back(cand);
+                    if (DeferSigSame(cand, ff)) matches.push_back(cand);
+                }
+        }
+        if (matches.size() == 1) {
+            auto target = matches[0];
+            if (target->brokensig) return;   // The declaration's own error was reported.
+            if (target->body)
+                fail(cat("the defer fn ", target->qname,
+                         " already has a fulfill: it is provided exactly once (§7.15)"));
+            else {
+                // The fulfill is the body: from here the target is the
+                // function the program compiled with (§7.15).
+                target->body = ff->body;
+                target->isinline = ff->isinline;
+                target->issimd = ff->issimd;
+                target->checkfree = ff->checkfree;
+                target->trusted = ff->trusted;
+                target->isrec = ff->isrec;
+            }
+        } else if (matches.empty())
+            fail(cat("there is no defer fn ", ff->qname, " with this signature to fulfill",
+                     defers.empty() ? "" : ": the declaration must exactly match the fulfill, "
+                                           "parameter for parameter and result for result"));
+        else if (matches.size() > 1)
+            fail(cat(defers.size(), " defer fns ", ff->qname,
+                     " take the same parameters: a fulfill names one of them (§7.15)"));
+    }
+
     TypeCheck(Ast &_ast, bool _library = false, bool _nomain = false) : ast(_ast), library(_library), nomain(_nomain) {
         // A checked program records values for about two thirds as many
         // nodes as it parsed to, clones included, so this is the size the
@@ -3254,6 +3377,7 @@ struct TypeCheck {
             for (auto &v : en->variants)
                 for (auto &fld : v.fields)
                     if (fld.type) TypeParamSizes(fld.type, en->generics);
+        ResolveFulfills();
         CheckRoots();
     }
 
@@ -3387,7 +3511,12 @@ struct TypeCheck {
     }
 
     void CheckUnreached(SFunction *sf) {
-        if (!sf->specs.empty() || sf->isthread || sf->isnested || sf->brokensig) return;
+        // A declarative fulfill is not a function of the program's own: its
+        // body belongs to its target, checked wherever a caller reached
+        // that (§7.15).
+        if (!sf->specs.empty() || sf->isthread || sf->isnested || sf->isfulfill ||
+            sf->brokensig)
+            return;
         if (sf->IsGeneric()) return;
         set<string_view> names = { sf->name };
         auto foreign = false;
@@ -3413,7 +3542,8 @@ struct TypeCheck {
     void CheckExemplars() {
         vector<SFunction *> todo;
         for (auto sf : ast.functions) {
-            if (!sf->specs.empty() || sf->isthread || sf->isnested || sf->isextern || !sf->body)
+            if (!sf->specs.empty() || sf->isthread || sf->isnested || sf->isextern ||
+                sf->isfulfill || !sf->body)
                 continue;
             if (sf->IsGeneric()) todo.push_back(sf);
         }
