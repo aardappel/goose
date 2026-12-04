@@ -1177,6 +1177,9 @@ open, seek, or read error or for a negative offset or count, leaving the
 builder unchanged. Reuse a builder between calls to bound memory use
 when processing a large file.
 
+On POSIX, the input functions retry reads interrupted by a handled signal.
+An interruption does not end a line or discard bytes already read.
+
 `trim_memory` asks the OS to discard complete pages beyond every current
 data-stack top in the calling thread program, including its globals and
 scratch from scopes that have ended. It preserves live values, borrowed
