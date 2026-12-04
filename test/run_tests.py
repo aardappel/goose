@@ -2992,6 +2992,16 @@ def main():
     if cc:
         r.show_task(runtime_io)
 
+    def input_signals():
+        from input_signals import check_input_signals
+        try:
+            check_input_signals(exe, gendir, jit=jit)
+            r.ok("input signals: interrupted reads keep all bytes; EOF and errors end reads")
+        except (RuntimeError, OSError, subprocess.TimeoutExpired) as e:
+            r.fail("input signals", str(e))
+    if cc and not tc.IS_WINDOWS:
+        r.show_task(input_signals)
+
     def exit_race():
         from exit_race import check_exit_race
         try:

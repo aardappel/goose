@@ -137,6 +137,21 @@ static FILE *gs_os_open_read(sl_u8 path) {
     return gs_os_fopen(p, "rb");
 }
 
+/* A handled POSIX signal is not end of input. fread may return some bytes
+   and set the error indicator, so clear EINTR even on a partial read. */
+static size_t gs_os_read_bytes(FILE *f, uint8_t *buf, size_t want) {
+    for (;;) {
+        size_t n = fread(buf, 1, want, f);
+#ifndef _WIN32
+        if (ferror(f) && errno == EINTR) {
+            clearerr(f);
+            if (n == 0) continue;
+        }
+#endif
+        return n;
+    }
+}
+
 /* Appends up to max bytes. On a read error, roll back the builder. */
 static int64_t gs_os_read_stream(FILE *f, int64_t max, gs_rref out) {
     int64_t len = out.hdr->len;
@@ -146,7 +161,7 @@ static int64_t gs_os_read_stream(FILE *f, int64_t max, gs_rref out) {
     while (got < max) {
         int64_t left = max - got;
         size_t want = left < (int64_t)sizeof buf ? (size_t)left : sizeof buf;
-        size_t n = fread(buf, 1, want, f);
+        size_t n = gs_os_read_bytes(f, buf, want);
         if (n == 0) break;
         gs_bld_append(out, buf, (int64_t)n);
         got += (int64_t)n;
@@ -453,7 +468,13 @@ GS_API void gs_os_flush_stdout(void) { fflush(stdout); }
 #else
 #define gs_os_lock_stdin() flockfile(stdin)
 #define gs_os_unlock_stdin() funlockfile(stdin)
-#define gs_os_getc_stdin() getc_unlocked(stdin)
+static int gs_os_getc_stdin(void) {
+    for (;;) {
+        int c = getc_unlocked(stdin);
+        if (c != EOF || !ferror(stdin) || errno != EINTR) return c;
+        clearerr(stdin);
+    }
+}
 #endif
 
 /* One line of stdin, without its newline or a carriage return before it;
@@ -480,7 +501,7 @@ GS_API uint8_t gs_os_read_line(gs_rref out) {
 GS_API void gs_os_read_stdin(gs_rref out) {
     uint8_t buf[65536];
     for (;;) {
-        size_t n = fread(buf, 1, sizeof buf, stdin);
+        size_t n = gs_os_read_bytes(stdin, buf, sizeof buf);
         if (n == 0) break;
         gs_bld_append(out, buf, (int64_t)n);
     }
@@ -492,7 +513,7 @@ GS_API uint8_t gs_os_read_stdin_max(gs_rref out, int64_t max) {
     int64_t got = 0;
     while (got < max) {
         size_t want = max - got < (int64_t)sizeof buf ? (size_t)(max - got) : sizeof buf;
-        size_t n = fread(buf, 1, want, stdin);
+        size_t n = gs_os_read_bytes(stdin, buf, want);
         if (n == 0) break;
         gs_bld_append(out, buf, (int64_t)n);
         got += (int64_t)n;
