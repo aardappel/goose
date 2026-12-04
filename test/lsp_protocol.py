@@ -430,6 +430,11 @@ def check_lsp_protocol(exe, base):
                 got = client.request("textDocument/hover", {**doc, "position": position(pos)})
                 if not got or json.loads(want) not in got["contents"]["value"]:
                     fail(f"hover {pos} lacks {want}", got)
+            elif kind == "nohover":
+                # `nohover L:C`: nothing to say there (an index, an operator).
+                got = client.request("textDocument/hover", {**doc, "position": position(rest.strip())})
+                if got:
+                    fail(f"hover {rest.strip()} is not none", got)
             elif kind == "definition":
                 # `-> none`: a name that resolves to no declaration.
                 pos, _, target = rest.split(" ", 2)
@@ -1020,6 +1025,9 @@ def check_editor_features(client, fixtures, open_fixture, queries, fail):
     uri = uri_of(editor)
     doc = {"textDocument": {"uri": uri}}
     queries(editor, etext, open_fixture(editor, etext))
+    hb = fixtures / "hover_builtin.goose"
+    hbtext = hb.read_text(encoding="utf-8")
+    queries(hb, hbtext, open_fixture(hb, hbtext))
     for n in ("", "2", "3", "4", "5"):
         f = fixtures / f"editor_unknown{n}.goose"
         ftext = f.read_text(encoding="utf-8")

@@ -13,7 +13,7 @@ the standard library the way `goose check` does (`GOOSE_STDLIB`, or the
 its source checkout, add `--stdlib` and the directory to the command:
 `goose lsp --stdlib /path/to/goose/stdlib`.
 
-Besides diagnostics, the server answers hover, go to definition and type
+Besides diagnostics, the server answers hover (also on an `import`, a builtin type such as `i64`, and a type's suffix such as `[>..]` or `&`), go to definition and type
 definition, references, document highlights, rename (with prepare rename),
 document and workspace symbols, completion, signature help, call hierarchy,
 semantic tokens (full, by range, and as a delta), inlay hints, code lenses,
