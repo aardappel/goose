@@ -802,8 +802,17 @@ inline CodeGen::Loc CodeGen::GenLoc(Node *n) {
     // note on data-stack top caching).
     if (auto u = Is<Unary>(n); u && u->op == T_BITAND &&
         (Is<Ident>(u->child) || Is<Dot>(u->child) || Is<Index>(u->child)) &&
-        u->child->exprtype && u->child->exprtype->kind != TY_REF)
-        return GenLoc(u->child);
+        u->child->exprtype) {
+        if (u->child->exprtype->kind != TY_REF) return GenLoc(u->child);
+        // `&r` of a reference to a resizable is the referent, reached as a
+        // field or element through r is. A temporary would construct the
+        // value from this same node's location, without end.
+        if (IsResz(n->exprtype)) {
+            auto lv = GenLoc(u->child);
+            DerefLoc(lv);
+            return lv;
+        }
+    }
     // Any other expression: an addressed temporary (TC's LValueBase).
     Loc l;
     l.t = n->exprtype;
