@@ -178,6 +178,13 @@ struct Builder {
                     argv.push_back("-fPIC");
                 #endif
                 argv.push_back("-shared");
+                // ld64 otherwise takes the library's install name from -o
+                // as written, often a relative path, which a host linked
+                // against it records and dyld then reads against the
+                // current folder. @rpath lets the host say where to look.
+                #ifdef __APPLE__
+                    argv.push_back(cat("-Wl,-install_name,@rpath/", BaseName(exe)));
+                #endif
             } else {
                 #ifdef _WIN32
                     auto r = opts.dryrun ? ProcessResult {} : RunProcess({ tc.cc, "-dumpmachine" });
