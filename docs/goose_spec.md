@@ -4747,8 +4747,10 @@ relative of the Linda tuple-space / coordination style.
   (runtime-internal allocation is permitted here). `qput` uses the queue of
   its argument's type: a variant literal has its variant type (§3.5) and an
   integer literal is an `i64`, so `qput(Shape.Circle { r: 1.0 })` does not
-  feed `qget<Shape>()`. A `qget` or `qpoll` of a type that no `qput` in the
-  program sends is a warning, since it can receive nothing.
+  feed `qget<Shape>()`. Const qualification does not distinguish queues,
+  including inside arrays and generic arguments. A `qget` or `qpoll` of a
+  type that no `qput` in the program sends is a warning, since it can receive
+  nothing.
 * **Bounded queues**: `qput` never blocks. It returns `true` once the value
   is queued, and returns `false` immediately, queueing nothing, when the
   queue holds its limit of messages. A call statement drops the result
