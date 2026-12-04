@@ -6,7 +6,10 @@ waits for the diagnostics, then asks hover, definition, completion and
 signature help at every identifier start and at every position right after a
 `.` (found lexically, outside comments and strings), and the incoming and
 outgoing calls of a function named there, asks semantic tokens,
-document symbols, folding ranges, inlay hints and code lenses once, sends a
+document symbols, folding ranges, inlay hints and code lenses once, the
+document highlights and type definitions at every position, semantic tokens
+by range and as a delta, the code actions for every diagnostic and the
+fix-all action, and range formatting of the whole file, sends a
 burst of ten random one-character edits and waits for their diagnostics, puts
 the text back and waits for the diagnostics to be the first ones again, and
 closes the file. It fails on a server exit, a reply that is an error, a
@@ -53,7 +56,8 @@ QUICK = [
 ]
 
 PER_POSITION = ("textDocument/hover", "textDocument/definition", "textDocument/completion",
-                "textDocument/signatureHelp")
+                "textDocument/signatureHelp", "textDocument/documentHighlight",
+                "textDocument/typeDefinition")
 CALL_HIERARCHY = ("callHierarchy/incomingCalls", "callHierarchy/outgoingCalls")
 PER_FILE = ("textDocument/semanticTokens/full", "textDocument/documentSymbol",
             "textDocument/foldingRange", "textDocument/inlayHint", "textDocument/codeLens")
@@ -407,6 +411,19 @@ def sweep_file(item):
         whole = {"start": {"line": 0, "character": 0}, "end": {"line": len(doc.starts), "character": 0}}
         for method in PER_FILE:
             timed(method, {**td, "range": whole} if method == "textDocument/inlayHint" else td)
+        # The tokens of the whole file by range, and as a delta from the full
+        # tokens just asked; the quick fixes for every diagnostic, and the
+        # fix-all action; and the whole file formatted as a range.
+        timed("textDocument/semanticTokens/range", {**td, "range": whole})
+        full = timed("textDocument/semanticTokens/full", td).get("result") or {}
+        if full.get("resultId"):
+            timed("textDocument/semanticTokens/full/delta", {**td, "previousResultId": full["resultId"]})
+        for d in first:
+            timed("textDocument/codeAction", {**td, "range": d["range"], "context": {"diagnostics": [d]}})
+        timed("textDocument/codeAction", {**td, "range": whole,
+                                          "context": {"diagnostics": [], "only": ["source.fixAll"]}})
+        timed("textDocument/rangeFormatting", {**td, "range": whole,
+                                               "options": {"tabSize": 4, "insertSpaces": True}})
         if not opts["edits"]:
             s.send("textDocument/didClose", td, request=False)
             return rec

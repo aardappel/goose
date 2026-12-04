@@ -615,6 +615,70 @@ def check_lsp_protocol(exe, base):
                              for inner, outer in zip(chain, chain[1:]))
                 if {"start": position(s), "end": position(e)} not in chain or not nested:
                     fail(f"selection {pos} lacks {want}", got)
+            elif kind == "highlight":
+                # `highlight L:C N`: N highlights of the name at the position,
+                # each spelling that name, the declaration's a write.
+                pos, want = rest.split()
+                p = position(pos)
+                got = client.request("textDocument/documentHighlight", {**doc, "position": p})
+                # The name around the position, or just before it.
+                ltext, ch = lines[p["line"]], p["character"]
+                while ch > 0 and (ch >= len(ltext) or not re.match(r"\w", ltext[ch])) and re.match(r"\w", ltext[ch - 1]):
+                    ch -= 1
+                while ch > 0 and re.match(r"\w", ltext[ch - 1]):
+                    ch -= 1
+                leaf = re.match(r"\w+", ltext[ch:]).group()
+                if (len(got or []) != int(want) or any(text_at(h["range"]) != leaf for h in got) or
+                        sum(h["kind"] == 3 for h in got) > 1):
+                    fail(f"highlight {pos} is not {want} of {leaf}", got)
+            elif kind == "typedef":
+                # `typedef L:C -> L:C` (in this file) or `-> none`.
+                pos, _, target = rest.split()
+                got = client.request("textDocument/typeDefinition", {**doc, "position": position(pos)})
+                if target == "none":
+                    if got:
+                        fail(f"type definition {pos} is not none", got)
+                elif not got or got["uri"].lower() != uri.lower() or got["range"]["start"] != position(target):
+                    fail(f"type definition {pos} is not at {target}", got)
+            elif kind == "prepare":
+                # `prepare L:C NAME`: the range of NAME, with it as the
+                # placeholder; `prepare L:C error`: refused.
+                pos, want = rest.split()
+                m = client.request("textDocument/prepareRename", {**doc, "position": position(pos)}, raw=True)
+                if want == "error":
+                    if "error" not in m:
+                        fail(f"prepare rename {pos} was not refused", m)
+                    continue
+                r = m.get("result")
+                if not r or r["placeholder"] != want or text_at(r["range"]) != want:
+                    fail(f"prepare rename {pos} is not {want}", m)
+            elif kind == "action":
+                # `action L "TITLE" -> "LINE"`: the published diagnostic on line L
+                # has a quick fix titled TITLE, which makes line L read LINE;
+                # `action L none`: it has none.
+                m2 = re.match(r'(\d+) (?:none|"([^"]*)" -> "(.*)")$', rest)
+                at, title, after = int(m2.group(1)), m2.group(2), m2.group(3)
+                ds = [d for d in diags if d["range"]["start"]["line"] == at - 1]
+                if len(ds) != 1:
+                    fail(f"action {at}: not one diagnostic on the line", diags)
+                got = client.request("textDocument/codeAction", {**doc, "range": ds[0]["range"],
+                                                                "context": {"diagnostics": ds, "only": ["quickfix"]}})
+                if title is None:
+                    if got:
+                        fail(f"action {at} is not none", got)
+                    continue
+                act = next((a for a in got or [] if a["title"] == title and a["kind"] == "quickfix"), None)
+                if not act or act["diagnostics"] != ds:
+                    fail(f"action {at} lacks {title}", got)
+                edits = act["edit"]["changes"].get(uri, act["edit"]["changes"].get(uri.lower(), []))
+                line_text = lines[at - 1]
+                for e in sorted(edits, key=lambda e: -e["range"]["start"]["character"]):
+                    if e["range"]["start"]["line"] != at - 1 or e["range"]["end"]["line"] != at - 1:
+                        fail(f"action {at} edits another line", act)
+                    s_, e_ = e["range"]["start"]["character"], e["range"]["end"]["character"]
+                    line_text = line_text[:s_] + e["newText"] + line_text[e_:]
+                if line_text != after:
+                    fail(f"action {at} {title} makes {line_text!r}, not {after!r}", act)
             else:
                 raise RuntimeError(f"lsp: unknown query {kind} in {path.name}")
         got = sorted(d["range"]["start"]["line"] + 1 for d in diags if d["severity"] == 1)
@@ -744,6 +808,7 @@ def check_lsp_protocol(exe, base):
     builtins = fixtures / "builtins.goose"
     buitext = builtins.read_text(encoding="utf-8")
     queries(builtins, buitext, open_fixture(builtins, buitext))
+    check_editor_features(client, fixtures, open_fixture, queries, fail)
 
     # Roots as files open and close (docs/design/language_server.md §4),
     # judged by the diagnostics an editor has once a request has had the
@@ -942,6 +1007,96 @@ def check_lsp_protocol(exe, base):
         raise RuntimeError(f"goose lsp exited with {code}:\n{tc.decode(two.p.stderr.read())}")
     check_buffer_imports(exe, base / "buffer_imports")
     check_position_encodings(exe, fixtures, fail)
+
+
+def check_editor_features(client, fixtures, open_fixture, queries, fail):
+    """Document highlights, type definitions, prepare rename and quick fixes
+    (the queries of editor.goose and the editor_unknown fixtures); the fix-all
+    action; semantic tokens by range and as a delta from the tokens sent
+    before, which applied to them give the full tokens; and formatting of a
+    range and on a keystroke, which change only the lines asked about."""
+    editor = fixtures / "editor.goose"
+    etext = editor.read_text(encoding="utf-8")
+    uri = uri_of(editor)
+    doc = {"textDocument": {"uri": uri}}
+    queries(editor, etext, open_fixture(editor, etext))
+    for n in ("", "2", "3", "4", "5"):
+        f = fixtures / f"editor_unknown{n}.goose"
+        ftext = f.read_text(encoding="utf-8")
+        queries(f, ftext, open_fixture(f, ftext))
+
+    nowhere = {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}}
+    got = client.request("textDocument/codeAction", {**doc, "range": nowhere,
+                                                    "context": {"diagnostics": [], "only": ["source.fixAll"]}})
+    fixall = [a for a in got or [] if a["kind"] == "source.fixAll.goose"]
+    if len(fixall) != 1 or len(fixall[0]["edit"]["changes"][uri]) != 2:
+        fail("fix-all of the redundant &s", got)
+    got = client.request("textDocument/codeAction", {**doc, "range": nowhere,
+                                                    "context": {"diagnostics": [], "only": ["refactor"]}})
+    if got:
+        fail("code actions of a kind not offered", got)
+
+    def decode(data):
+        toks, line, char = [], 0, 0
+        for i in range(0, len(data), 5):
+            line += data[i]
+            char = char + data[i + 1] if data[i] == 0 else data[i + 1]
+            toks.append((line, char) + tuple(data[i + 2:i + 5]))
+        return toks
+
+    full = client.request("textDocument/semanticTokens/full", doc)
+    if not full.get("resultId"):
+        fail("semantic tokens without a result id", full)
+    same = client.request("textDocument/semanticTokens/full/delta", {**doc, "previousResultId": full["resultId"]})
+    if same.get("edits") != [] or same["resultId"] == full["resultId"]:
+        fail("semantic tokens delta of an unchanged document", same)
+    # A range: exactly the full tokens on its lines.
+    rng = client.request("textDocument/semanticTokens/range", {**doc, "range": {
+        "start": {"line": 20, "character": 0}, "end": {"line": 24, "character": 0}}})
+    want = [t for t in decode(full["data"]) if 20 <= t[0] < 24]
+    if not want or decode(rng["data"]) != want:
+        fail("semantic tokens of a range", {"got": decode(rng["data"]), "want": want})
+    # A line with tokens put in, and the delta from the last result applied.
+    changed = etext.replace("    let q = make(3);\n", "    let q = make(3);\n    let extra = q.y;\n")
+    client.send("textDocument/didChange", {"textDocument": {"uri": uri, "version": 2},
+                                           "contentChanges": [{"text": changed}]}, request=False)
+    client.diagnostics_for(uri)
+    delta = client.request("textDocument/semanticTokens/full/delta", {**doc, "previousResultId": same["resultId"]})
+    data = list(full["data"])
+    for e in delta.get("edits", []):
+        data[e["start"]:e["start"] + e["deleteCount"]] = e.get("data", [])
+    now = client.request("textDocument/semanticTokens/full", doc)
+    if "edits" not in delta or data != now["data"] or len(delta["edits"]) != 1:
+        fail("semantic tokens delta after an edit", delta)
+    stale = client.request("textDocument/semanticTokens/full/delta", {**doc, "previousResultId": "stale"})
+    if stale.get("data") != now["data"]:
+        fail("semantic tokens delta from a result not kept", stale)
+    client.send("textDocument/didChange", {"textDocument": {"uri": uri, "version": 3},
+                                           "contentChanges": [{"text": etext}]}, request=False)
+    client.diagnostics_for(uri)
+
+    # Two functions unformatted: a range over the second changes only its
+    # lines, a keystroke on a line only that line.
+    unformatted = "fn a()  ->  i64 {\n  return   1;\n}\n\nfn b()  ->  i64 {\n  return   2;\n}\n"
+    path = fixtures / "editor_unformatted.goose"
+    furi = uri_of(path)
+    client.send("textDocument/didOpen", {"textDocument": {"uri": furi, "languageId": "goose", "version": 1,
+                                                          "text": unformatted}}, request=False)
+    client.diagnostics_for(furi)
+    fdoc = {"textDocument": {"uri": furi}, "options": {"tabSize": 4, "insertSpaces": True}}
+    lines_of = lambda edits: sorted({l for e in edits for l in range(e["range"]["start"]["line"], e["range"]["end"]["line"])})
+    got = client.request("textDocument/rangeFormatting", {**fdoc, "range": {
+        "start": {"line": 4, "character": 0}, "end": {"line": 7, "character": 0}}})
+    if lines_of(got or []) != [4, 5] or "fn b() -> i64 {" not in got[0]["newText"]:
+        fail("range formatting", got)
+    got = client.request("textDocument/onTypeFormatting", {**fdoc, "position": {"line": 1, "character": 13}, "ch": ";"})
+    if lines_of(got or []) != [1] or got[0]["newText"] != "    return 1;\n":
+        fail("on-type formatting", got)
+    got = client.request("textDocument/rangeFormatting", {**fdoc, "range": {
+        "start": {"line": 2, "character": 0}, "end": {"line": 4, "character": 0}}})
+    if got != []:
+        fail("range formatting of formatted lines", got)
+    client.send("textDocument/didClose", {"textDocument": {"uri": furi}}, request=False)
 
 
 def check_buffer_imports(exe, base):
