@@ -2714,6 +2714,16 @@ def main():
                     detail += str(e)
             checks.append(("build --shared", good, detail))
 
+            # On macOS a host records the library's install name and dyld
+            # reads it at launch: it must not be the -o path as written,
+            # which is relative to wherever the build ran.
+            if tc.IS_MACOS and shared_out.exists():
+                code, out, err = tc.run_capture(["otool", "-D", str(shared_out)])
+                want = "@rpath/" + shared_out.name
+                checks.append(("build --shared install name",
+                               code == 0 and out.strip().splitlines()[-1:] == [want],
+                               out + err))
+
             # A shared build can also emit the C host header. Exercise the
             # documented host surface and make sure the declarations are there.
             shared_header = gendir / "verbs_shared.h"
