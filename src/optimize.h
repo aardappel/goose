@@ -1516,6 +1516,10 @@ inline Node *IfExpr::Opt(Optimizer &o) {
                 o.folded++;
                 return v;
             }
+            // A divergent arm cannot be converted to the if's value type.
+            // The retained if must not name dead bindings in its other arm:
+            // propagation may already have removed their declarations.
+            thenb = (Block *)o.EmptyBlock(thenb);
             return this;
         }
         o.OptBlock(thenb);
@@ -1524,6 +1528,7 @@ inline Node *IfExpr::Opt(Optimizer &o) {
                 o.folded++;
                 return v;
             }
+        if (elseb) elseb = o.EmptyBlock(elseb);
         return this;
     }
     // A branch that leaves where the other goes on is cold: the else of a
