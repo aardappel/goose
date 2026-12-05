@@ -59,7 +59,7 @@ For **text rendering, fonts and game HUDs**, start with
 [`ui`](#text-rendering-and-game-huds), which renders over `gfx`. For external
 binary file formats, use [`binary`](#binary); `from_bytes` reads Goose's own
 serialization format. Text formats have modules of their own:
-[`json`](#json), [`csv`](#csv) and [`base64`](#base64), and
+[`json`](#json), [`csv`](#csv), [`base64`](#base64) and [`hex`](#hex), and
 [`regex`](#regex) searches text with regular expressions.
 
 The library uses these conventions:
@@ -1457,46 +1457,33 @@ supports it, several times faster than with the baseline SSE2.
 
 ## hex
 
-Hexadecimal text as RFC 4648 §8 defines it (base16): two digits for each
-byte, high nibble first, as Go's `encoding/hex`, and a dump in `hexdump
--C`'s layout. `import hex;` puts it in namespace `hex`.
+Hexadecimal text: two digits for each byte, high nibble first, written in
+lowercase, as Go's `encoding/hex` writes them, and read in either case. That
+is RFC 4648 §8's base16, whose own digits are uppercase. `import hex;` puts
+it in namespace `hex`.
 
 ```goose
 fn encode(out: u8[>..]&, src: const u8[:])            // appends 2 lowercase digits per byte
-fn encode_upper(out: u8[>..]&, src: const u8[:])      // the same in uppercase
-fn encode_ct(out: u8[>..]&, src: const u8[:])         // encode in constant time: for secrets
-fn to_str(src: const u8[:]) -> u8[>..]                // the lowercase hex, returned
 fn decode(out: u8[>..]&, src: const u8[:]) -> bool    // appends the bytes; false if src is invalid
-fn dump(out: u8[>..]&, src: const u8[:])              // appends hexdump -C's lines
-fn value(c: u8) -> u8                                 // a digit's value; hex::INVALID (255) otherwise
 ```
 
 `decode` accepts an even number of digits, in either case or mixed, and
 nothing else: no white space, separators such as `:`, or `0x`. On invalid
-input it returns `false` and leaves `out` as it was. `dump` writes lines
-of 16 bytes: the offset in eight digits, the bytes in two groups of eight
-and the printable ones between bars, as `hexdump -C` does less its last
-line (the offset of the end), and as Go's `hex.Dump` does. `value` is
-`ascii::hex_value` as a `u8`, which vectorizes.
+input it returns `false` and leaves `out` as it was.
 
 ```goose
 var text: u8[>..] = [];
 hex::encode(text, "Goose");                  // "476f6f7365"
 var bytes: u8[>..] = [];
 if !hex::decode(bytes, "DEADbeef") { abort("not hex"); }
-print(hex::to_str(bytes));                   // deadbeef
 ```
 
-`encode_ct` and `decode` compute the digits rather than look them up, and
-`decode` accumulates validity instead of stopping at the first bad
-character, so neither has a branch or a memory access chosen by the
-bytes: the time the hex of a key takes does not depend on the key.
-`encode` and `encode_upper` do the same from 16 bytes on; below that
-they look each digit up in a 16-byte table, which is faster for a few
-bytes, so short secrets go through `encode_ct`. The long loops are
-`simd fn`s (spec §7.12), as base64's are: the C compiler vectorizes them,
-and when clang builds for x86-64 they run as AVX2 or AVX-512 code on a CPU
-that supports it.
+Both take whole blocks first, of 64 bytes and then of 16 (`decode` then of 8
+as well), and the bytes that do not fill a block one at a time. A block's
+digits are computed rather than looked up, in a loop of a fixed length,
+which the C compiler can vectorize. The functions that hold those loops are
+`simd fn`s (spec §7.12): when clang builds for x86-64, they run as AVX2 or
+AVX-512 code on a CPU that supports it.
 
 ## csv
 

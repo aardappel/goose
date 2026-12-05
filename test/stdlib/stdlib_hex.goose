@@ -1,12 +1,11 @@
 // runtime-debug: stdlib/hex.goose against RFC 4648's base16 vectors and a
-// plain codec written here: every byte value in both cases, round trips at
-// every length to 200 and some long ones (both sides of the short loops'
-// cutoffs, and the vector loops' bodies), every byte at every position of
-// valid texts, random texts of digits and other bytes, value against
-// ascii::hex_value, appending after what the builder holds, invalid input
-// leaving the builder as it was, and dump in hexdump -C's layout. The
-// runner also builds this file with clang at each instruction-set level of
-// the simd functions.
+// plain codec written here: every byte value, round trips at every length
+// to 200 and some long ones (every mix of the steps of 64, 16 and 8 bytes
+// and of bytes left over) back from either case and mixed case, every byte
+// at every position of valid texts, random texts of digits and other bytes,
+// appending after what the builder holds, and invalid input leaving the
+// builder as it was. The runner also builds this file with clang at each
+// instruction-set level of the simd functions.
 import std;
 import hex;
 
@@ -71,13 +70,6 @@ fn check_bytes(bytes: const u8[:]) {
     text.append("pre");
     hex::encode(text, bytes);
     if text[3..] != lower || text[..3] != "pre" { abort(str("encode of ", bytes.len, " bytes")); }
-    text.resize(3);
-    hex::encode_upper(text, bytes);
-    if text[3..] != upper || text[..3] != "pre" { abort(str("encode_upper of ", bytes.len, " bytes")); }
-    text.resize(3);
-    hex::encode_ct(text, bytes);
-    if text[3..] != lower || text[..3] != "pre" { abort(str("encode_ct of ", bytes.len, " bytes")); }
-    if hex::to_str(bytes) != lower { abort(str("to_str of ", bytes.len, " bytes")); }
     // Back from either case, and from both mixed.
     var mixed: u8[>..] = [];
     for c, i in lower { mixed.push(if i % 3 == 0 { upper[i] } else { c }); }
@@ -88,27 +80,25 @@ fn check_bytes(bytes: const u8[:]) {
 }
 
 fn main() {
-    // RFC 4648 §10, in its uppercase.
+    // RFC 4648 §10: its uppercase decoded, and encoded in lowercase.
     let vectors = ["", "f", "fo", "foo", "foob", "fooba", "foobar"];
+    let rfc = ["", "66", "666F", "666F6F", "666F6F62", "666F6F6261", "666F6F626172"];
     var line: u8[>..] = [];
     for v, i in vectors {
-        var text: u8[>..] = [];
-        hex::encode_upper(text, v);
         var back: u8[>..] = [];
-        let ok = hex::decode(back, text);
+        let ok = hex::decode(back, rfc[i]);
+        var text: u8[>..] = [];
+        hex::encode(text, v);
         format(line, if i > 0 { " " } else { "" }, "\"", text, "\"", if ok && back == v { "" } else { "!" });
         check_bytes(v);
     }
     print(line);
 
-    // Every byte value, in both cases.
+    // Every byte value.
     var all: u8[>..] = [];
     for b in 256 { all.push(b as u8); }
     var text: u8[>..] = [];
     hex::encode(text, all);
-    print(text[..24], "...", text[text.len - 8..], " ", text.len);
-    text.clear();
-    hex::encode_upper(text, all);
     print(text[..24], "...", text[text.len - 8..], " ", text.len);
     check_bytes(all);
 
@@ -127,10 +117,11 @@ fn main() {
         check_bytes(bytes);
     }
 
-    // Every byte at every position of the texts of 0 to 6 bytes, and of 15
-    // and 16, either side of decode's cutoff, and of 32.
+    // Every byte at every position of the texts of 0 to 6 bytes; of 8, 15,
+    // 16, 17, 24 and 32, around the steps of 8 and 16; and of 64 and 89, a
+    // 64-byte step alone and with one of 16, one of 8 and a byte after it.
     var mutated: u8[>..] = [];
-    for n in [0, 1, 2, 3, 4, 5, 6, 15, 16, 32] {
+    for n in [0, 1, 2, 3, 4, 5, 6, 8, 15, 16, 17, 24, 32, 64, 89] {
         bytes.clear();
         for i in n { bytes.push(r.rand_int(256) as u8); }
         text.clear();
@@ -146,13 +137,14 @@ fn main() {
         }
     }
     // Digits of both cases, now and then another byte, at every length to
-    // 40, odd ones too; and short runs of any bytes.
-    for round in 20000 {
-        let n = r.rand_int(41);
+    // 40, odd ones too, and some to 400; and short runs of any bytes.
+    for round in 22000 {
+        let n = r.rand_int(if round < 20000 { 41 } else { 401 });
+        let other = if round < 20000 { 50 } else { 400 };
         mutated.clear();
         for i in n {
-            let k = r.rand_int(50);
-            mutated.push(if k == 0 { r.rand_int(256) as u8 } else if k < 25 { LOWER[r.rand_int(16)] } else { UPPER[r.rand_int(16)] });
+            let k = r.rand_int(other);
+            mutated.push(if k == 0 { r.rand_int(256) as u8 } else if k % 2 == 1 { LOWER[r.rand_int(16)] } else { UPPER[r.rand_int(16)] });
         }
         check_text(mutated, "");
     }
@@ -162,20 +154,15 @@ fn main() {
         for i in n { mutated.push(r.rand_int(256) as u8); }
         check_text(mutated, "");
     }
-    // value is ascii::hex_value as a u8.
-    for c in 256 {
-        let v = hex::value(c as u8);
-        let want = ascii::hex_value(c as u8);
-        if (want < 0 && v != hex::INVALID) || (want >= 0 && v != want) { abort(str("value of ", c)); }
-        checks++;
-    }
     print(checks, " checks against the plain codec");
 
     // By hand: true when valid, and what was appended. "Goose", and "Goose
-    // byte by byte", which is long enough for decode's vector loop.
-    let cases = ["476f6f7365", "476F6F7365", "476f6F7365", "", "4", "476", "476g", "g476", "47 6f",
-                 "47:6f", "0x476f", "476f\n", "476f6f736520627974652062792062797465",
-                 "476f6f73652062797465206279206279746G"];
+    // byte by byte", which is long enough for a 16-byte step. The texts with
+    // something between the digits are of even length, so that it is what is
+    // between them that is refused.
+    let cases = ["476f6f7365", "476F6F7365", "476f6F7365", "", "4", "476", "476g", "g476",
+                 "47 6f 73", "47:6f:73", "0x476f", "47\n6f\n",
+                 "476f6f736520627974652062792062797465", "476f6f73652062797465206279206279746G"];
     for c in cases {
         var out: u8[>..] = [];
         out.append("<");
@@ -194,15 +181,10 @@ fn main() {
     let late = hex::decode(kept, long);
     print("a bad last character of 2000: ", late, " ", kept.len);
     long[1999] = '5';
+    long[0] = 'G';
+    let early = hex::decode(kept, long);
+    print("a bad first one: ", early, " ", kept.len);
+    long[0] = 'a';
     let fixed = hex::decode(kept, long);
-    print("then a good one: ", fixed, " ", kept.len);
-
-    // hexdump -C's lines, less its last (the offset of the end).
-    var d: u8[>..] = [];
-    hex::dump(d, "");
-    if d.len != 0 { abort("dump of nothing"); }
-    hex::dump(d, all);
-    hex::dump(d, "Goose, Byte by Byte\n\x00\x01\x7f\x80\xff tab\there");
-    hex::dump(d, "hexdump -C\n");
-    print(d[..d.len - 1]);
+    print("then all good: ", fixed, " ", kept.len);
 }

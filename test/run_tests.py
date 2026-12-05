@@ -2226,10 +2226,13 @@ def main():
 
         def clang_simd_named(*names):
             # A C name may carry a specialization's number after the module's.
+            # A (name, n) pair is a generic function with n specializations,
+            # each of which has to have its versions.
             def missing(ctext):
-                return [f for f in names
-                        if not re.search(rf"\b{f}_g\d+(_\d+)?_simd1\(", ctext)
-                        or not re.search(rf"\b{f}_g\d+(_\d+)?_simd2\(", ctext)]
+                def versions(f, level):
+                    return len(set(re.findall(rf"\b({f}_g\d+(?:_\d+)?)_simd{level}\(", ctext)))
+                wanted = [f if isinstance(f, tuple) else (f, 1) for f in names]
+                return [f for f, n in wanted if versions(f, 1) < n or versions(f, 2) < n]
             return missing
 
         def clang_simd(name, path, versions):
@@ -2376,7 +2379,7 @@ def main():
             r.show_task(clang_simd, "stdlib_base64", HERE / "stdlib" / "stdlib_base64.goose",
                         clang_simd_named("base64_encode", "base64_decode"))
             r.show_task(clang_simd, "stdlib_hex", HERE / "stdlib" / "stdlib_hex.goose",
-                        clang_simd_named("hex_encode_long", "hex_decode_long"))
+                        clang_simd_named(("hex_encode_blocks", 2), ("hex_decode_blocks", 3)))
             r.show_task(clang_mul_add)
             r.show_task(clang_vec)
 
