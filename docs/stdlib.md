@@ -459,7 +459,8 @@ fn ascii::hex_value(c: u8) -> i64                          // 0-15 for 0-9, a-f,
 The builtins `format`/`str`/`print` do the plain rendering of scalars and
 strings; the functions here add control over the output, and parsing. In
 base 10, `format_int` and `format_uint` write the same text as `format`
-(after any padding) and run as fast. `format_int` and `format_uint` abort
+(after any padding) and run as fast. A nonpositive `width` adds no padding.
+`format_int` and `format_uint` abort
 when `base` is outside 2..36; `parse_int` and `parse_uint` return `false`
 for such a base. `parse_flt` gives the double nearest to the decimal, as C's
 `strtod` does, so a float's text from `print` or `format` reads back as the
