@@ -548,13 +548,13 @@ inline void TypeCheck::RecheckArgs(Call *c, vector<SFunction *> &cands, MatchInf
         }
         UnrefForValueParam(argnodes[i], mi.paramtypes[i]);
         // A `&` at a parameter declared as a reference is redundant
-        // (§4.1) -- unless it picked this overload. RefArg has warned
-        // of one to a value that is not fixed-size; a varint's is the
-        // i64 it decodes to (§3.6).
+        // (§4.1) -- unless it picked this overload or another generic
+        // instantiation may need it. RefArg has warned of one to a value
+        // that is not fixed-size; a varint's is the i64 it decodes to (§3.6).
         auto &p = mi.sf->params[i];
         if (i < mi.nwritten && UserRefOf(argnodes[i]) && cands.size() == 1 && p.type &&
             !HasGenerics(p.type) && p.type->kind == TY_REF &&
-            ClassOf(LoadType(p.type->ref->sub)) == SC_FIXED)
+            ClassOf(LoadType(p.type->ref->sub)) == SC_FIXED && !InGenericCode())
             Warn(argnodes[i], cat("redundant &: ", ExprStr(Is<Unary>(argnodes[i])->child),
                                   " is passed by reference without it (§4.1)"));
         if (!waits) {
