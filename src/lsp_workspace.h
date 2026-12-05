@@ -59,6 +59,13 @@ struct Workspace {
     // and the id of the last request the server sent.
     vector<string> refreshes;
     int64_t requests = 0;
+    // The semantic tokens last sent for each document (by URI as the client
+    // spells it), with the result id they went under, which a
+    // `textDocument/semanticTokens/full/delta` request names to have only
+    // the change from them sent.
+    struct SentTokens { string resultid; vector<int64_t> data; };
+    map<string, SentTokens> senttokens;
+    int64_t tokenresults = 0;
     // How long after the last change to a root's files it is analyzed again.
     static constexpr int DEBOUNCE_MS = 150;
     // The analyses let go of, and the thread that frees them (Reap).
@@ -239,6 +246,7 @@ struct Workspace {
     void Close(const string &uri) {
         auto key = PathKey(PathOfUri(uri));
         open.erase(key);
+        senttokens.erase(uri);
         if (auto r = FindRoot(key); r && !r->configured) {
             RemoveRoot(r);
             RootOpenFiles();

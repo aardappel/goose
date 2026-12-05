@@ -16,6 +16,9 @@ struct Server {
     Transport rpc;
     Workspace ws;
     bool shutdown = false;
+    // Whether the client takes `textDocument/prepareRename`, which the
+    // rename capability may then offer.
+    bool prepare_rename = false;
 
     Server(const string &exe, const string &stdlib) : ws(rpc, exe, stdlib) {}
 
@@ -57,7 +60,16 @@ struct Server {
         j.Member("hoverProvider", true);
         j.Member("definitionProvider", true);
         j.Member("referencesProvider", true);
-        j.Member("renameProvider", true);
+        if (prepare_rename) {
+            j.Key("renameProvider");
+            j.BeginObject();
+            j.Member("prepareProvider", true);
+            j.EndObject();
+        } else {
+            j.Member("renameProvider", true);
+        }
+        j.Member("documentHighlightProvider", true);
+        j.Member("typeDefinitionProvider", true);
         j.Member("documentSymbolProvider", true);
         j.Member("workspaceSymbolProvider", true);
         j.Member("callHierarchyProvider", true);
@@ -65,6 +77,24 @@ struct Server {
         j.Member("foldingRangeProvider", true);
         j.Member("selectionRangeProvider", true);
         j.Member("documentFormattingProvider", true);
+        j.Member("documentRangeFormattingProvider", true);
+        j.Key("documentOnTypeFormattingProvider");
+        j.BeginObject();
+        j.Member("firstTriggerCharacter", "}");
+        j.Key("moreTriggerCharacter");
+        j.BeginArray();
+        j.Str(";");
+        j.EndArray();
+        j.EndObject();
+        j.Key("codeActionProvider");
+        j.BeginObject();
+        j.Key("codeActionKinds");
+        j.BeginArray();
+        j.Str("quickfix");
+        j.Str("source.fixAll.goose");
+        j.EndArray();
+        j.Member("resolveProvider", false);
+        j.EndObject();
         j.Key("codeLensProvider");
         j.BeginObject();
         j.Member("resolveProvider", false);
@@ -99,7 +129,11 @@ struct Server {
         for (auto m : SEMANTIC_MODIFIERS) j.Str(m);
         j.EndArray();
         j.EndObject();
-        j.Member("full", true);
+        j.Key("full");
+        j.BeginObject();
+        j.Member("delta", true);
+        j.EndObject();
+        j.Member("range", true);
         j.EndObject();
         j.EndObject();
         j.Key("serverInfo");
@@ -118,7 +152,8 @@ struct Server {
         if (method.rfind("textDocument/", 0) != 0 && method.rfind("callHierarchy/", 0) != 0 &&
             method != "workspace/symbol") return false;
         // Formatting reads the editor's text, not an analysis.
-        if (method == "textDocument/formatting") return false;
+        if (method == "textDocument/formatting" || method == "textDocument/rangeFormatting" ||
+            method == "textDocument/onTypeFormatting") return false;
         for (auto feature : { "codeLens", "semanticTokens", "inlayHint" })
             if (method.rfind(cat("textDocument/", feature), 0) == 0)
                 return find(ws.refreshes.begin(), ws.refreshes.end(), cat("workspace/", feature, "/refresh")) ==
@@ -154,6 +189,9 @@ struct Server {
             if (encodings && encodings->kind == Json::ARRAY)
                 for (auto &e : encodings->arr)
                     if (e.kind == Json::STRING && e.str == "utf-8") utf8_positions = true;
+            auto tcaps = caps ? caps->Get("textDocument") : nullptr;
+            auto rcaps = tcaps ? tcaps->Get("rename") : nullptr;
+            prepare_rename = JsonBool(rcaps ? rcaps->Get("prepareSupport") : nullptr);
             auto wcaps = caps ? caps->Get("workspace") : nullptr;
             for (auto feature : { "codeLens", "semanticTokens", "inlayHint" }) {
                 auto fcaps = wcaps ? wcaps->Get(feature) : nullptr;
@@ -194,6 +232,21 @@ struct Server {
             Respond(m, [&](JsonOut &j) { return WorkspaceSymbols(ws, p, j); });
         } else if (method == "textDocument/semanticTokens/full") {
             Respond(m, [&](JsonOut &j) { return SemanticTokens(ws, p, j); });
+        } else if (method == "textDocument/semanticTokens/full/delta") {
+            Respond(m, [&](JsonOut &j) { return SemanticTokensDelta(ws, p, j); });
+        } else if (method == "textDocument/semanticTokens/range") {
+            Respond(m, [&](JsonOut &j) { return SemanticTokensRange(ws, p, j); });
+        } else if (method == "textDocument/documentHighlight") {
+            Respond(m, [&](JsonOut &j) { return DocumentHighlights(ws, p, j); });
+        } else if (method == "textDocument/typeDefinition") {
+            Respond(m, [&](JsonOut &j) { return TypeDefinition(ws, p, j); });
+        } else if (method == "textDocument/codeAction") {
+            Respond(m, [&](JsonOut &j) { return CodeActions(ws, p, j); });
+        } else if (method == "textDocument/prepareRename") {
+            JsonOut range;
+            string error;
+            if (PrepareRename(ws, p, range, error)) Respond(m, [&](JsonOut &j) { j.Raw(range.s); return true; });
+            else RespondError(m, -32803, error);
         } else if (method == "textDocument/signatureHelp") {
             Respond(m, [&](JsonOut &j) { return SignatureHelp(ws, p, j); });
         } else if (method == "textDocument/completion") {
@@ -221,10 +274,11 @@ struct Server {
             Respond(m, [&](JsonOut &j) { return SelectionRanges(ws, p, j); });
         } else if (method == "textDocument/codeLens") {
             Respond(m, [&](JsonOut &j) { return CodeLenses(ws, p, j); });
-        } else if (method == "textDocument/formatting") {
+        } else if (method == "textDocument/formatting" || method == "textDocument/rangeFormatting" ||
+                   method == "textDocument/onTypeFormatting") {
             JsonOut edits;
             string error;
-            auto r = FormatDocument(ws, p, edits, error);
+            auto r = FormatDocument(ws, p, edits, error, method != "textDocument/formatting");
             if (r == 2) RespondError(m, -32603, error);
             else Respond(m, [&](JsonOut &j) { if (r) j.Raw(edits.s); return r == 1; });
         } else if (!m.id.empty()) {

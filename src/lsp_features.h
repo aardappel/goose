@@ -1,8 +1,10 @@
 // Goose compiler — the language server's features (docs/design/
 // language_server.md §6), each a request answered from a root's analysis:
-// hover, go to definition, references and rename, document and workspace
-// symbols, call hierarchy, semantic tokens, signature help, inlay hints,
-// folding ranges, selection ranges, completion and code lens. Every one
+// hover, go to definition and type definition, references, document
+// highlights, rename and prepare rename, document and workspace symbols,
+// call hierarchy, semantic tokens (full, range and delta), signature help,
+// inlay hints, folding ranges, selection ranges, completion, code lens,
+// code actions, and formatting of a document, a range or a line. Every one
 // takes the request's params and writes its result, or writes nothing and
 // returns false for a null result.
 #pragma once
@@ -905,12 +907,359 @@ inline HoverText HoverOf(const Located &loc, const Occurrence &occ) {
     return h;
 }
 
+// --- hover on what declares nothing: builtin types, type syntax, imports ---------
+
+// The builtin scalar types (spec §3.1): what hover and completion say of
+// each.
+struct ScalarTypeDoc { const char *name, *summary; };
+inline const ScalarTypeDoc *ScalarTypeDocOf(string_view name) {
+    static const ScalarTypeDoc docs[] = {
+        { "i8",  "8-bit signed integer, two's complement: `-128` to `127`." },
+        { "i16", "16-bit signed integer, two's complement: `-32768` to `32767`." },
+        { "i32", "32-bit signed integer, two's complement: `-2147483648` to `2147483647`." },
+        { "i64", "64-bit signed integer, two's complement: `-9223372036854775808` to `9223372036854775807`.\n\n"
+                 "The default integer: what integer literals, `.len` and the builtins produce, and the "
+                 "conventional type of indices, sizes and counts." },
+        { "u8",  "8-bit unsigned integer: `0` to `255`. A string is `u8` bytes (spec §3.7)." },
+        { "u16", "16-bit unsigned integer: `0` to `65535`." },
+        { "u32", "32-bit unsigned integer: `0` to `4294967295`." },
+        { "u64", "64-bit unsigned integer: `0` to `18446744073709551615`. An integer literal above "
+                 "`i64.max` is a `u64`." },
+        { "f32", "IEEE 754 single-precision float, 4 bytes. Arithmetic stays 32-bit; an `f32` widens "
+                 "to `f64` implicitly, never the reverse. Float literals adapt to it where an `f32` is "
+                 "expected." },
+        { "f64", "IEEE 754 double-precision float, 8 bytes: the type of a float expression where "
+                 "nothing asks for another." },
+        { "bool", "`true` or `false`, stored in 1 byte. Produced by comparisons; `if` and `while` "
+                  "conditions require it, with no integer-to-bool coercion." },
+        { "varint", "Variable-length integer storage type (spec §3.6), allowed only in fields and "
+                    "array elements. Reads decode to `i64`; it is writable only at construction." },
+    };
+    for (auto &d : docs)
+        if (name == d.name) return &d;
+    return nullptr;
+}
+
+inline string ScalarTypeDocText(const ScalarTypeDoc &d) {
+    auto text = string(d.summary);
+    if (string_view(d.name) != "bool" && string_view(d.name) != "varint")
+        Append(text, "\n\nEvery operation computes at its operands' exact type; conversions are implicit "
+                     "only when value-preserving (an integer also becomes a float implicitly), and `as` "
+                     "converts otherwise.");
+    Append(text, "\n\nSpec §3.1, scalars.");
+    return text;
+}
+
+// A type's suffix (`[>..]`, `[:]`, `&`, `?` and the rest), from the text:
+// none of them is an occurrence. `[` to `]`, or the one character, at
+// [start, end); the base type's name starts at `base`.
+struct TypeSuffix { size_t base = 0, start = 0, end = 0; };
+
+// The bracketed part of a type the position is on, or the `&` or `?` after
+// a type, where what precedes it is a type: a builtin scalar, a declared
+// struct, enum or alias, or a name in capitals (a type parameter), with any
+// suffixes between. Not an index expression (`a[3]`): `a` names no type.
+inline bool TypeSuffixAt(const Located &loc, TypeSuffix &s) {
+    string_view text = loc.fi->text.text;
+    auto at = loc.offset;
+    if (at >= text.size()) return false;
+    auto isname = [](char c) { return IsIdentCont(c); };
+    // The suffix the position is in.
+    if (text[at] == '&' || text[at] == '?') {
+        s.start = at;
+        s.end = at + 1;
+        // A relative reference: `&<u8>`, `&<u8 in pool>`.
+        if (text[at] == '&' && at + 1 < text.size() && text[at + 1] == '<') {
+            auto close = text.find('>', at);
+            if (close == string_view::npos || text.substr(at, close - at).find('\n') != string_view::npos)
+                return false;
+            s.end = close + 1;
+        }
+    } else {
+        auto open = text[at] == ']' && at > 0 ? at - 1 : at;
+        while (open > 0 && text[open] != '[' && text[open] != ']' && text[open] != '\n' && at - open < 40) open--;
+        if (text[open] != '[') return false;
+        auto close = text.find(']', open);
+        if (close == string_view::npos || close < at || text.substr(open, close - open).find('\n') != string_view::npos)
+            return false;
+        s.start = open;
+        s.end = close + 1;
+    }
+    // Back over earlier suffixes to the base name.
+    auto p = s.start;
+    while (p > 0) {
+        auto c = text[p - 1];
+        if (c == '?' || c == '&') { p--; continue; }
+        if (c == ']') {
+            auto open = text.rfind('[', p - 1);
+            if (open == string_view::npos) return false;
+            p = open;
+            continue;
+        }
+        if (c == '>') {   // A relative reference's `&<...>`.
+            auto amp = text.rfind("&<", p - 1);
+            if (amp == string_view::npos || p - amp > 40) return false;
+            p = amp;
+            continue;
+        }
+        break;
+    }
+    auto e = p;
+    while (p > 0 && (isname(text[p - 1]) || text[p - 1] == ':')) p--;
+    while (p < e && text[p] == ':') p++;
+    if (p == e || !IsIdentStart(text[p])) return false;
+    auto name = LeafOf(text.substr(p, e - p));
+    auto &ast = *loc.an->ast;
+    auto istype = ScalarTypeDocOf(name) != nullptr || (isupper((unsigned char)name[0]) && name.size() == 1);
+    if (!istype)
+        for (auto st : ast.structs) if (!st->unknown && st->name == name) { istype = true; break; }
+    if (!istype)
+        for (auto en : ast.enums) if (en->name == name) { istype = true; break; }
+    if (!istype)
+        for (auto al : ast.aliases) if (al->name == name) { istype = true; break; }
+    if (!istype && GenericAt(*loc.an, loc.fi->fileidx, p, string(name))) istype = true;
+    if (!istype) return false;
+    s.base = p;
+    return true;
+}
+
+// What a type suffix makes of the type before it (spec §3.3, §3.8, §3.10).
+inline string TypeSuffixDoc(string_view suffix) {
+    auto inner = suffix.size() >= 2 && suffix[0] == '[' ? suffix.substr(1, suffix.size() - 2) : string_view();
+    string trimmed;
+    for (auto c : inner) if (c != ' ' && c != '\t') trimmed += c;
+    if (suffix == "&")
+        return "A reference: one machine address, with no pointer arithmetic and no casts, that never "
+               "dangles. References are transparent: in a value context it behaves as its pointee, and "
+               "`&lvalue` makes one. The compiler checks that it does not outlive its root (spec §9).\n\n"
+               "Spec §3.8, references.";
+    if (suffix == "?")
+        return "An optional: a nullable reference to the type (null is address 0, so it takes no extra "
+               "space), with all of a reference's rules; `null` is its empty value. It is not transparent: "
+               "narrow it with `if r { ... }`, `guard` or `assert(r)` before use.\n\nSpec §3.8, optionals.";
+    if (suffix.substr(0, 2) == "&<")
+        return "A relative reference: a reference stored as a narrow offset of the width given instead "
+               "of an address, measured from its own field (self-relative) or, with `in pool`, from a "
+               "named pool's base. Loading one gives an ordinary reference.\n\nSpec §3.9, relative "
+               "references.";
+    if (trimmed.empty())
+        return "A variable-size array: the length is chosen at construction and stored before the "
+               "elements, as a `u32` by default.\n\nSpec §3.3, the array family.";
+    if (trimmed == ">..")
+        return "A grow-only resizable array: the elements top a data stack, so growing is a bump of "
+               "the stack pointer and references into it stay valid as it grows. It stores its length.\n\n"
+               "Spec §3.3; the grow rules are §5.1.";
+    if (trimmed == ">..<")
+        return "A grow-shrink resizable array: as `T[>..]`, the elements top a data stack, and it may "
+               "also shrink. It stores its length.\n\nSpec §3.3; the rules are §5.2.";
+    if (trimmed == "..")
+        return "A capacity array: the capacity is chosen at construction, and it grows and shrinks in "
+               "place up to it. It stores its capacity and its length (`u32` by default).\n\n"
+               "Spec §3.3; limited arrays are §5.3.";
+    if (trimmed.substr(0, 2) == "..")
+        return cat("A limited array: capacity `", trimmed.substr(2), "`, fixed at compile time, and it "
+                   "grows and shrinks in place up to it, storing only its length in the smallest integer "
+                   "type that holds the capacity.\n\nSpec §3.3; limited arrays are §5.3.");
+    if (trimmed == ":")
+        return "A slice: a reference plus an element count, for a contiguous run of elements inside "
+               "some root; the universal parameter type for a range of any array. Made by slicing, "
+               "`a[x..y]`. Like a reference, the compiler checks that it does not outlive its root.\n\n"
+               "Spec §3.10, slices.";
+    if (trimmed == "u8" || trimmed == "u16" || trimmed == "u32" || trimmed == "u64" || trimmed == "varint")
+        return cat("A variable-size array whose length is stored as a `", trimmed, "`: the length is "
+                   "chosen at construction.\n\nSpec §3.3, the array family.");
+    return cat("A fixed-size array of `", trimmed, "` elements: the length is a compile-time constant, "
+               "and nothing about it is stored.\n\nSpec §3.3, the array family.");
+}
+
+// The text of a documentation file, read once.
+inline const string &DocFileText(const string &path) {
+    static map<string, string> cache;
+    auto it = cache.find(path);
+    if (it != cache.end()) return it->second;
+    string text;
+    if (FILE *f = fopen(path.c_str(), "rb")) {
+        char buf[65536];
+        size_t n;
+        while ((n = fread(buf, 1, sizeof buf, f)) > 0) text.append(buf, n);
+        fclose(f);
+    }
+    return cache[path] = std::move(text);
+}
+
+// The introduction of a module's section in docs/stdlib.md: the text after
+// its `## name` heading, up to its first subsection, the next section or
+// the first code block, at most two paragraphs. The docs are found
+// beside the standard library or a builtin package: in a `docs` directory
+// in one of the module file's ancestors. Empty for none.
+inline string ModuleDocIntro(string_view modfile, string_view name) {
+    auto dir = string(modfile);
+    for (int up = 0; up < 5; up++) {
+        auto slash = dir.find_last_of("/\\");
+        if (slash == string::npos) break;
+        dir.resize(slash);
+        auto &text = DocFileText(dir + "/docs/stdlib.md");
+        if (text.empty()) continue;
+        auto heading = cat("\n## ", name, "\n");
+        auto at = text.find(heading);
+        if (at == string::npos) return {};
+        at += heading.size();
+        auto end = text.size();
+        for (auto stop : { "\n## ", "\n### ", "\n```" }) end = min(end, text.find(stop, at));
+        auto intro = text.substr(at, end - at);
+        // At most three paragraphs.
+        size_t paras = 0, cut = 0;
+        while (paras < 2) {
+            auto next = intro.find("\n\n", cut + 1);
+            paras++;
+            if (next == string::npos) { cut = intro.size(); break; }
+            cut = next;
+        }
+        intro.resize(min(cut, intro.size()));
+        while (!intro.empty() && (intro.back() == '\n' || intro.back() == ' ')) intro.pop_back();
+        while (!intro.empty() && intro[0] == '\n') intro.erase(0, 1);
+        return intro;
+    }
+    return {};
+}
+
+// The comment a file starts with, as text: its `//` lines up to the first
+// line that is not one.
+inline string LeadingComment(string_view text) {
+    if (text.substr(0, 3) == "\xEF\xBB\xBF") text.remove_prefix(3);
+    string out;
+    size_t at = 0;
+    while (at < text.size()) {
+        auto end = text.find('\n', at);
+        if (end == string_view::npos) end = text.size();
+        auto line = text.substr(at, end - at);
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.remove_suffix(1);
+        auto lead = line.find_first_not_of(" \t");
+        if (lead == string_view::npos || line.substr(lead, 2) != "//") break;
+        line.remove_prefix(lead + 2);
+        if (!line.empty() && line[0] == ' ') line.remove_prefix(1);
+        Append(out, out.empty() ? "" : (line.empty() ? "\n\n" : " "), line);
+        at = end + 1;
+    }
+    return out;
+}
+
+// What a module file declares at its top: its functions (each name once),
+// structs, enums and aliases, a line of each kind, the first dozen names
+// of it.
+inline string ModuleDeclarations(const Analysis &an, int fileidx) {
+    auto &ast = *an.ast;
+    auto line = [](const char *what, vector<string> names) {
+        if (names.empty()) return string();
+        sort(names.begin(), names.end());
+        names.erase(unique(names.begin(), names.end()), names.end());
+        string s = cat("**", what, "** (", names.size(), "): ");
+        for (size_t i = 0; i < names.size() && i < 12; i++) Append(s, i ? ", " : "", "`", names[i], "`");
+        if (names.size() > 12) Append(s, ", and ", names.size() - 12, " more");
+        return s;
+    };
+    vector<string> fns, structs, enums, aliases;
+    for (auto sf : ast.functions)
+        if (sf->line.fileidx == fileidx && !sf->name.empty() && IsIdentStart(sf->name[0]) && sf->name[0] != '_' &&
+            sf->qname.find("detail::") == string_view::npos)   // Helpers, as `bits_detail::`.
+            fns.push_back(string(sf->qname));
+    for (auto st : ast.structs)
+        if (!st->unknown && st->line.fileidx == fileidx) structs.push_back(string(st->qname));
+    for (auto en : ast.enums)
+        if (en->line.fileidx == fileidx) enums.push_back(string(en->qname));
+    for (auto al : ast.aliases)
+        if (al->line.fileidx == fileidx) aliases.push_back(string(al->qname));
+    string out;
+    for (auto &l : { line("Functions", fns), line("Structs", structs), line("Enums", enums),
+                     line("Types", aliases) })
+        if (!l.empty()) Append(out, out.empty() ? "" : "\n\n", l);
+    return out;
+}
+
+// Hover on an `import` line: the import as written, the file it resolved
+// to, the module's documentation (its docs/stdlib.md introduction, or the
+// comment its file starts with) and what it declares. The range is the
+// import's name.
+inline bool ImportHover(const Located &loc, HoverText &h, size_t &start, size_t &end) {
+    auto &an = *loc.an;
+    for (auto &imp : an.ast->imports) {
+        auto [s, e] = ExtentIn(*loc.fi, imp.line, imp.end);
+        if (s < 0 || (int64_t)loc.offset < s || (int64_t)loc.offset > e) continue;
+        string_view text = loc.fi->text.text;
+        auto written = text.substr((size_t)s, (size_t)(e - s));
+        while (!written.empty() && (written.back() == ' ' || written.back() == '\r' || written.back() == '\n'))
+            written.remove_suffix(1);
+        h.header = string(written);
+        // The name: the dotted path after `import`.
+        auto ns = (size_t)s + 6;
+        while (ns < (size_t)e && (text[ns] == ' ' || text[ns] == '\t' || text[ns] == '.')) ns++;
+        auto ne = ns;
+        while (ne < (size_t)e && (IsIdentCont(text[ne]) || text[ne] == '.')) ne++;
+        start = ns;
+        end = ne > ns ? ne : (size_t)e;
+        auto f = an.FileOf(PathKey(imp.path));
+        auto path = f >= 0 ? PathOfUri(an.files[(size_t)f].uri) : imp.path;
+        auto slash = imp.path.find_last_of("/\\");
+        auto stem = slash == string::npos ? imp.path : imp.path.substr(slash + 1);
+        if (stem.size() > 6 && stem.substr(stem.size() - 6) == ".goose") stem.resize(stem.size() - 6);
+        auto doc = ModuleDocIntro(path, stem);
+        if (doc.empty() && f >= 0) doc = LeadingComment(an.files[(size_t)f].text.text);
+        h.doc = doc;
+        if (f >= 0)
+            if (auto decls = ModuleDeclarations(an, f); !decls.empty())
+                Append(h.doc, h.doc.empty() ? "" : "\n\n", decls);
+        Append(h.doc, h.doc.empty() ? "" : "\n\n", "`", path, "`");
+        if (f < 0) Append(h.doc, " (not analyzed yet)");
+        return true;
+    }
+    return false;
+}
+
+// Hover where no occurrence is: an import, a builtin scalar type's name, or
+// a type's suffix.
+inline bool HoverWithoutOccurrence(const Located &loc, HoverText &h, size_t &start, size_t &end) {
+    if (ImportHover(loc, h, start, end)) return true;
+    auto &t = loc.fi->text.text;
+    auto ws = loc.offset;
+    while (ws > 0 && IsIdentCont(t[ws - 1])) ws--;
+    auto we = loc.offset;
+    while (we < t.size() && IsIdentCont(t[we])) we++;
+    if (auto d = ScalarTypeDocOf(string_view(t).substr(ws, we - ws))) {
+        // Not a member named like one (`x.i64`) or a namespaced name.
+        if (!(ws > 0 && (t[ws - 1] == '.' || t[ws - 1] == ':'))) {
+            h.header = cat("type ", d->name);
+            h.doc = ScalarTypeDocText(*d);
+            start = ws;
+            end = we;
+            return true;
+        }
+    }
+    TypeSuffix s;
+    if (TypeSuffixAt(loc, s)) {
+        auto full = string_view(t).substr(s.base, s.end - s.base);
+        auto suffix = string_view(t).substr(s.start, s.end - s.start);
+        h.header = cat("type ", full);
+        h.doc = TypeSuffixDoc(suffix);
+        start = s.start;
+        end = s.end;
+        return true;
+    }
+    return false;
+}
+
 inline bool Hover(Workspace &ws, const Json &params, JsonOut &j) {
     Located loc;
     if (!Locate(ws, params, loc)) return false;
     auto occ = loc.fi->At(loc.offset);
-    if (!occ) return false;
-    auto h = HoverOf(loc, *occ);
+    HoverText h;
+    size_t rstart = 0, rend = 0;
+    if (occ) {
+        h = HoverOf(loc, *occ);
+        rstart = occ->start;
+        rend = occ->start + occ->len;
+    } else if (!HoverWithoutOccurrence(loc, h, rstart, rend)) {
+        return false;
+    }
     if (h.header.empty()) return false;
     auto value = cat("```goose\n", h.header, "\n```");
     if (!h.extra.empty()) Append(value, "\n```goose\n", h.extra, "\n```");
@@ -922,7 +1271,7 @@ inline bool Hover(Workspace &ws, const Json &params, JsonOut &j) {
     j.Member("value", value);
     j.EndObject();
     j.Key("range");
-    WriteRange(j, loc.fi->text, occ->start, occ->start + occ->len);
+    WriteRange(j, loc.fi->text, rstart, rend);
     j.EndObject();
     return true;
 }
@@ -1254,15 +1603,16 @@ inline int SemanticTokenOf(const Located &loc, const Occurrence &occ, int &modif
     return -1;
 }
 
-inline bool SemanticTokens(Workspace &ws, const Json &params, JsonOut &j) {
-    Located loc;
-    if (!Locate(ws, params, loc, false)) return false;
+// The tokens of the occurrences starting in [from, to) of the file's text,
+// encoded as the protocol has them: five integers a token, its line and
+// start relative to the token before it.
+inline vector<int64_t> SemanticTokenData(const Located &loc, size_t from = 0, size_t to = SIZE_MAX) {
     auto &f = *loc.fi;
-    j.BeginObject();
-    j.Key("data");
-    j.BeginArray();
+    vector<int64_t> data;
     int64_t lastline = 0, lastchar = 0;
     for (auto &occ : f.occs) {
+        if (occ.start < from) continue;
+        if (occ.start >= to) break;
         int modifiers;
         auto type = SemanticTokenOf(loc, occ, modifiers);
         if (type < 0) continue;
@@ -1271,16 +1621,106 @@ inline bool SemanticTokens(Workspace &ws, const Json &params, JsonOut &j) {
         auto startbyte = occ.start - f.text.linestarts[(size_t)line];
         auto length = ProtocolCol(ltext, startbyte + occ.len) - character;
         if (length <= 0) continue;
-        j.Int(line - lastline);
-        j.Int(line == lastline ? character - lastchar : character);
-        j.Int(length);
-        j.Int(type);
-        j.Int(modifiers);
+        data.insert(data.end(), { line - lastline, line == lastline ? character - lastchar : character,
+                                  length, (int64_t)type, (int64_t)modifiers });
         lastline = line;
         lastchar = character;
     }
+    return data;
+}
+
+inline void WriteInts(JsonOut &j, const int64_t *begin, const int64_t *end) {
+    j.BeginArray();
+    for (auto p = begin; p < end; p++) j.Int(*p);
+    j.EndArray();
+}
+
+// A full result, kept with a new result id under the document's URI for a
+// delta to be taken from later.
+inline void WriteFullTokens(Workspace &ws, const string &uri, vector<int64_t> data, JsonOut &j) {
+    auto &sent = ws.senttokens[uri];
+    sent.resultid = to_string(++ws.tokenresults);
+    sent.data = std::move(data);
+    j.BeginObject();
+    j.Member("resultId", sent.resultid);
+    j.Key("data");
+    WriteInts(j, sent.data.data(), sent.data.data() + sent.data.size());
+    j.EndObject();
+}
+
+inline string RequestUri(const Json &params) {
+    auto td = params.Get("textDocument");
+    return JsonStr(td ? td->Get("uri") : nullptr);
+}
+
+// `textDocument/semanticTokens/full`.
+inline bool SemanticTokens(Workspace &ws, const Json &params, JsonOut &j) {
+    Located loc;
+    if (!Locate(ws, params, loc, false)) return false;
+    WriteFullTokens(ws, RequestUri(params), SemanticTokenData(loc), j);
+    return true;
+}
+
+// `textDocument/semanticTokens/range`: the tokens starting in the range,
+// for the part of a large file the editor shows; not kept for deltas.
+inline bool SemanticTokensRange(Workspace &ws, const Json &params, JsonOut &j) {
+    Located loc;
+    if (!Locate(ws, params, loc, false)) return false;
+    auto range = params.Get("range");
+    auto s = range ? range->Get("start") : nullptr;
+    auto e = range ? range->Get("end") : nullptr;
+    if (!s || !e) return false;
+    auto &t = loc.fi->text;
+    auto from = t.OffsetOfPosition(JsonInt(s->Get("line")), JsonInt(s->Get("character")));
+    auto to = t.OffsetOfPosition(JsonInt(e->Get("line")), JsonInt(e->Get("character")));
+    auto data = SemanticTokenData(loc, from, to);
+    j.BeginObject();
+    j.Key("data");
+    WriteInts(j, data.data(), data.data() + data.size());
+    j.EndObject();
+    return true;
+}
+
+// `textDocument/semanticTokens/full/delta`: the change from the tokens sent
+// under `previousResultId`, as one edit replacing the integers between the
+// prefix and the suffix the two have in common (none when they agree), or
+// the full tokens where that result is not the one kept.
+inline bool SemanticTokensDelta(Workspace &ws, const Json &params, JsonOut &j) {
+    Located loc;
+    if (!Locate(ws, params, loc, false)) return false;
+    auto uri = RequestUri(params);
+    auto data = SemanticTokenData(loc);
+    auto it = ws.senttokens.find(uri);
+    if (it == ws.senttokens.end() || it->second.resultid != JsonStr(params.Get("previousResultId"))) {
+        WriteFullTokens(ws, uri, std::move(data), j);
+        return true;
+    }
+    auto &old = it->second.data;
+    // Compared by whole tokens, so an edit never splits one.
+    size_t prefix = 0;
+    while (prefix + 5 <= old.size() && prefix + 5 <= data.size() &&
+           equal(old.begin() + (ptrdiff_t)prefix, old.begin() + (ptrdiff_t)prefix + 5, data.begin() + (ptrdiff_t)prefix))
+        prefix += 5;
+    size_t suffix = 0;
+    while (suffix + 5 <= old.size() - prefix && suffix + 5 <= data.size() - prefix &&
+           equal(old.end() - (ptrdiff_t)suffix - 5, old.end() - (ptrdiff_t)suffix, data.end() - (ptrdiff_t)suffix - 5))
+        suffix += 5;
+    it->second.resultid = to_string(++ws.tokenresults);
+    j.BeginObject();
+    j.Member("resultId", it->second.resultid);
+    j.Key("edits");
+    j.BeginArray();
+    if (old.size() != data.size() || prefix != old.size()) {
+        j.BeginObject();
+        j.Member("start", (int64_t)prefix);
+        j.Member("deleteCount", (int64_t)(old.size() - prefix - suffix));
+        j.Key("data");
+        WriteInts(j, data.data() + prefix, data.data() + data.size() - suffix);
+        j.EndObject();
+    }
     j.EndArray();
     j.EndObject();
+    old = std::move(data);
     return true;
 }
 
@@ -1568,25 +2008,26 @@ inline string_view WordAt(const TextIndex &t, size_t offset) {
 // of each spelling (`ns::name` keeps its qualifier) and the declaration's
 // name. False with the reason where the name cannot be renamed: a keyword,
 // a builtin, a name the compiler synthesized, or one with no declaration.
-inline bool Rename(Workspace &ws, const Json &params, JsonOut &j, string &error) {
-    Located loc;
-    if (!Locate(ws, params, loc)) {
-        error = "the file has not been analyzed yet";
-        return false;
-    }
-    auto newname = JsonStr(params.Get("newName"));
-    if (!IsIdentifier(newname) || IsKeyword(newname)) {
-        error = cat("'", newname, "' is not a name a declaration can have");
-        return false;
-    }
-    auto occ = loc.fi->At(loc.offset);
+// The occurrence at a position, or the one ending there: an editor puts
+// the cursor after a name as often as in it.
+inline const Occurrence *OccurrenceAt(const Located &loc) {
+    if (auto occ = loc.fi->At(loc.offset)) return occ;
+    return loc.offset ? loc.fi->At(loc.offset - 1) : nullptr;
+}
+
+// What a rename at the located position would rename: the occurrence there
+// and its declaration's place. False with the reason where it cannot be
+// renamed, the checks of Rename that need no new name, which
+// `textDocument/prepareRename` makes before the editor asks for one.
+inline bool RenameTarget(const Located &loc, const Occurrence *&occ, Place &target, string &error) {
+    occ = loc.fi->At(loc.offset);
     if (!occ) {
         auto word = WordAt(loc.fi->text, loc.offset);
         error = IsKeyword(word) ? cat("'", word, "' is a keyword") : "there is no name to rename here";
         return false;
     }
     auto leaf = LeafOf(occ->name);
-    auto target = DefinitionOf(loc, *occ);
+    target = DefinitionOf(loc, *occ);
     if (!target.Known()) {
         error = IsBuiltinUse(loc, *occ) ? cat("'", leaf, "' is a builtin")
                                         : cat("'", leaf, "' has no declaration to rename");
@@ -1599,6 +2040,198 @@ inline bool Rename(Workspace &ws, const Json &params, JsonOut &j, string &error)
         error = cat("'", leaf, "' is a name the compiler gives, not one declared");
         return false;
     }
+    return true;
+}
+
+// `textDocument/prepareRename`: the range of the name's leaf at the
+// position (`ns::name` renames `name`), with the leaf as the placeholder,
+// or false with the reason it cannot be renamed.
+inline bool PrepareRename(Workspace &ws, const Json &params, JsonOut &j, string &error) {
+    Located loc;
+    if (!Locate(ws, params, loc)) {
+        error = "the file has not been analyzed yet";
+        return false;
+    }
+    const Occurrence *occ;
+    Place target;
+    if (!RenameTarget(loc, occ, target, error)) return false;
+    auto leaf = LeafOf(occ->name);
+    auto start = occ->start + (occ->name.size() - leaf.size());
+    j.BeginObject();
+    j.Key("range");
+    WriteRange(j, loc.fi->text, start, occ->start + occ->len);
+    j.Member("placeholder", leaf);
+    j.EndObject();
+    return true;
+}
+
+// `textDocument/documentHighlight`: every occurrence in the document of
+// what the name at the position declares or uses, as references finds them
+// but in this file of this analysis only; the declaration as a write, the
+// uses as reads. Empty where the name resolves to nothing.
+inline bool DocumentHighlights(Workspace &ws, const Json &params, JsonOut &j) {
+    Located loc;
+    if (!Locate(ws, params, loc)) return false;
+    auto occ = OccurrenceAt(loc);
+    j.BeginArray();
+    if (occ) {
+        auto target = DefinitionOf(loc, *occ);
+        if (target.Known()) {
+            auto leaf = LeafOf(occ->name);
+            for (auto &o : loc.fi->occs) {
+                if (LeafOf(o.name) != leaf) continue;
+                auto p = DefinitionOf(loc, o);
+                if (!p.Known() || p.fileidx != target.fileidx || p.start != target.start) continue;
+                j.BeginObject();
+                j.Key("range");
+                WriteRange(j, loc.fi->text, o.start, o.start + o.len);
+                j.Member("kind", (int64_t)(o.IsDeclaration() ? 3 : 2));   // Write, Read.
+                j.EndObject();
+            }
+        }
+    }
+    j.EndArray();
+    return true;
+}
+
+// --- go to type definition ----------------------------------------------------------
+
+// The type of the value an occurrence names or declares, as the first
+// specialization that checked it gave it; null for none.
+inline TypeExpr *ValueTypeOf(const Located &loc, const Occurrence &occ) {
+    auto &an = *loc.an;
+    switch (occ.kind) {
+        case Occurrence::TYPE:  return occ.type;
+        case Occurrence::FIELD: return occ.field->type;
+        case Occurrence::INIT: {
+            auto f = FieldOfInit(an, occ);
+            return f ? f->type : nullptr;
+        }
+        case Occurrence::FN:    return occ.sf->rets.empty() ? nullptr : occ.sf->rets[0];
+        case Occurrence::PARAM: {
+            if (occ.param->type) return occ.param->type;
+            auto idx = (size_t)(occ.param - occ.sf->params.data());
+            for (auto sp : occ.sf->specs)
+                if (!sp->isfunval && idx < sp->argtypes.size()) return sp->argtypes[idx];
+            return nullptr;
+        }
+        case Occurrence::GLOBAL: case Occurrence::LOCAL: {
+            auto i = (size_t)occ.index;
+            auto c = an.Find(occ.node, [i](const Node *n) {
+                auto x = Is<VarDecl>(n);
+                return x && x->defs.size() > i && x->defs[i] && x->defs[i]->type;
+            });
+            if (c) return Is<VarDecl>(c)->defs[i]->type;
+            return Is<VarDecl>(occ.node)->type;
+        }
+        case Occurrence::BINDER: {
+            if (Is<ForLoop>(occ.node)) {
+                auto c = an.Find(occ.node, [&](const Node *n) {
+                    auto x = Is<ForLoop>(n);
+                    return x && (occ.index ? x->idxdef : x->vdef);
+                });
+                if (c) return occ.index ? Is<ForLoop>(c)->idxdef->type : Is<ForLoop>(c)->vdef->type;
+            } else if (Is<MatchExpr>(occ.node)) {
+                auto c = an.Find(occ.node, [&](const Node *n) {
+                    auto x = Is<MatchExpr>(n);
+                    return x && (size_t)occ.index < x->arms.size() && x->arms[(size_t)occ.index].binder;
+                });
+                if (c) return Is<MatchExpr>(c)->arms[(size_t)occ.index].binder->type;
+            } else if (auto fv = Is<FunVal>(occ.node)) {
+                if (auto it = an.fvbinders.find(fv); it != an.fvbinders.end())
+                    for (auto &fb : it->second)
+                        if (fb.idx == occ.index && fb.vd->type) return fb.vd->type;
+            }
+            for (auto &[vd, p] : an.defplaces)
+                if (p.fileidx == loc.fi->fileidx && p.start == occ.start && vd->type) return vd->type;
+            return nullptr;
+        }
+        case Occurrence::IDENT: case Occurrence::DOT:
+            // A callee: the type of the call's value, what the function returns.
+            if (occ.callee && occ.call)
+                if (auto t = an.TypeOf(occ.call)) return t;
+            if (occ.kind == Occurrence::IDENT)
+                if (auto ci = ResolvedIdent(an, occ); ci && ci->vdef) return ci->vdef->type;
+            return an.TypeOf(occ.node);
+        default:
+            return nullptr;
+    }
+}
+
+// The declaration of the type a value has, looking through references,
+// optionals, slices and arrays to what they hold: a struct, an enum, a
+// variant, an alias as written, or a type parameter in scope at `offset`.
+inline Place PlaceOfType(const Located &loc, TypeExpr *t, size_t offset) {
+    auto &an = *loc.an;
+    for (int depth = 0; t && depth < 32; depth++) {
+        if (t->aliasuse) return PlaceOfName(an, t->aliasuse->line.fileidx, t->aliasuse->name, t->aliasuse->line);
+        switch (t->kind) {
+            case TY_REF:    t = t->ref->sub; continue;
+            case TY_SLICE:  t = t->sub; continue;
+            case TY_ARRAY:  t = t->arr->sub; continue;
+            case TY_STRUCT:
+                if (t->struc->st->unknown) return {};
+                return PlaceOfName(an, t->struc->st->line.fileidx, t->struc->st->name, t->struc->st->line);
+            case TY_ENUM:   return PlaceOfName(an, t->enu->en->line.fileidx, t->enu->en->name, t->enu->en->line);
+            case TY_VARIANT:
+                return t->var->variant ? PlaceOfLine(an, t->var->variant->line, t->var->variant->name.size()) : Place {};
+            case TY_GENERIC:
+                if (auto g = GenericAt(an, loc.fi->fileidx, offset, t->named->name))
+                    return PlaceOfLine(an, g->line, g->name.size());
+                return {};
+            default:        return {};
+        }
+    }
+    return {};
+}
+
+// `textDocument/typeDefinition`: from a value (a variable, parameter,
+// field, member, call or function) to the declaration of its type; from a
+// type's own name or declaration, that declaration.
+inline bool TypeDefinition(Workspace &ws, const Json &params, JsonOut &j) {
+    Located loc;
+    if (!Locate(ws, params, loc)) return false;
+    auto occ = OccurrenceAt(loc);
+    if (!occ) return false;
+    Place p;
+    switch (occ->kind) {
+        case Occurrence::STRUCT: case Occurrence::ENUM: case Occurrence::ALIAS:
+        case Occurrence::VARIANT: case Occurrence::GENERIC:
+            p = DefinitionOf(loc, *occ);
+            break;
+        default:
+            // A name of a type used as a value (`Shape.Square`'s `Shape`).
+            if (occ->kind == Occurrence::IDENT && !occ->callee && !ResolvedIdent(*loc.an, *occ)) {
+                auto id = Is<Ident>(occ->node);
+                if (loc.an->ast->LookupEnum(id->name, id->ns) || loc.an->ast->LookupStruct(id->name, id->ns)) {
+                    p = DefinitionOf(loc, *occ);
+                    break;
+                }
+            }
+            p = PlaceOfType(loc, ValueTypeOf(loc, *occ), occ->start);
+            break;
+    }
+    if (!p.Known()) return false;
+    WritePlace(j, *loc.an, p);
+    return true;
+}
+
+inline bool Rename(Workspace &ws, const Json &params, JsonOut &j, string &error) {
+    Located loc;
+    if (!Locate(ws, params, loc)) {
+        error = "the file has not been analyzed yet";
+        return false;
+    }
+    auto newname = JsonStr(params.Get("newName"));
+    if (!IsIdentifier(newname) || IsKeyword(newname)) {
+        error = cat("'", newname, "' is not a name a declaration can have");
+        return false;
+    }
+    const Occurrence *occ;
+    Place target;
+    if (!RenameTarget(loc, occ, target, error)) return false;
+    auto leaf = LeafOf(occ->name);
+    auto &tf = loc.an->files[(size_t)target.fileidx];
     // By URI: the file as an analysis reaching it has it, and the places.
     map<string, pair<const FileIndex *, set<pair<size_t, size_t>>>> edits;
     ReferencesTo(ws, loc, target, [&](const Analysis &, const FileIndex &f, const Occurrence &o) {
@@ -2194,7 +2827,11 @@ inline void ScopeCompletions(const Located &loc, size_t offset, Completions &out
     for (auto &b : builtindefs)
         if (!(b.flags & BF_PROPERTY))
             out.Add(b.name, CK_FUNCTION, 2, BuiltinCompletionDetail(b), BuiltinDocByKind(b.kind).doc);
-    for (int t = T_IMPORT; t <= T_TF64; t++) out.Add(TName((TType)t), CK_KEYWORD, 3);
+    for (int t = T_IMPORT; t <= T_TF64; t++) {
+        auto name = string_view(TName((TType)t));
+        if (auto d = ScalarTypeDocOf(name)) out.Add(name, CK_KEYWORD, 3, "builtin type", ScalarTypeDocText(*d));
+        else out.Add(name, CK_KEYWORD, 3);
+    }
 }
 
 // Whether a parameter type takes a value of a type, as a call binding the
@@ -2428,7 +3065,13 @@ inline bool CodeLenses(Workspace &ws, const Json &params, JsonOut &j) {
 // analysis is waited for. 0 for null: a document not open, or one that does
 // not parse, whose errors the diagnostics show already; 1 for the edits in
 // `j`; 2 for a result that failed the formatter's check, `error` saying why.
-inline int FormatDocument(Workspace &ws, const Json &params, JsonOut &j, string &error) {
+//
+// `textDocument/rangeFormatting` and `textDocument/onTypeFormatting` are the
+// same, less the changes to lines outside the range (`params.range`, or for
+// a keystroke the line of `params.position`): the whole document is
+// formatted, since the formatter needs its tokens from the start, and only
+// the changed lines the range touches are given.
+inline int FormatDocument(Workspace &ws, const Json &params, JsonOut &j, string &error, bool ranged = false) {
     auto td = params.Get("textDocument");
     auto uri = JsonStr(td ? td->Get("uri") : nullptr);
     auto it = ws.open.find(PathKey(PathOfUri(uri)));
@@ -2445,6 +3088,48 @@ inline int FormatDocument(Workspace &ws, const Json &params, JsonOut &j, string 
     // A byte-order mark the editor kept in the text is no line's.
     auto bom = text.compare(0, 3, "\xEF\xBB\xBF") == 0 ? (size_t)3 : 0;
     auto changes = LineChanges(string_view(text).substr(bom), res.text);
+    if (ranged) {
+        // The lines [first, last] the range touches; a range ending at the
+        // start of a line does not touch that line.
+        int first, last;
+        if (auto range = params.Get("range")) {
+            auto s = range->Get("start"), e = range->Get("end");
+            if (!s || !e) return 0;
+            first = (int)JsonInt(s->Get("line"));
+            last = (int)JsonInt(e->Get("line"));
+            if (last > first && JsonInt(e->Get("character")) == 0) last--;
+        } else if (auto pos = params.Get("position")) {
+            first = last = (int)JsonInt(pos->Get("line"));
+        } else {
+            return 0;
+        }
+        // A change to a run of lines that keeps their number is split into
+        // one change a line, so that a range takes only its own lines.
+        vector<TextChange> split;
+        for (auto &c : changes) {
+            auto from = string_view(text).substr(c.start + bom, c.end - c.start);
+            if (count(from.begin(), from.end(), '\n') != count(c.text.begin(), c.text.end(), '\n') ||
+                (!from.empty() && from.back() != '\n') || (!c.text.empty() && c.text.back() != '\n')) {
+                split.push_back(c);
+                continue;
+            }
+            size_t a = 0, b = 0;
+            while (a < from.size()) {
+                auto ae = from.find('\n', a) + 1, be = c.text.find('\n', b) + 1;
+                if (from.substr(a, ae - a) != string_view(c.text).substr(b, be - b))
+                    split.push_back({ c.start + a, c.start + ae, c.text.substr(b, be - b) });
+                a = ae;
+                b = be;
+            }
+        }
+        changes = std::move(split);
+        auto lo = t.linestarts[(size_t)clamp(first, 0, t.Lines() - 1)];
+        auto hi = last + 1 < t.Lines() ? t.linestarts[(size_t)last + 1] : text.size() + 1;
+        changes.erase(remove_if(changes.begin(), changes.end(), [&](const TextChange &c) {
+            auto s = c.start ? c.start + bom : 0, e = c.end + bom;
+            return !(s < hi && (e > lo || (s == e && s >= lo)));
+        }), changes.end());
+    }
     j.BeginArray();
     auto place = [&](const char *key, size_t offset) {
         auto [line, character] = t.PositionOf(offset);
@@ -2466,6 +3151,293 @@ inline int FormatDocument(Workspace &ws, const Json &params, JsonOut &j, string 
     }
     j.EndArray();
     return 1;
+}
+
+// --- code actions ----------------------------------------------------------------------
+
+// The edit distance between two names (insertions, deletions, substitutions
+// and swaps of neighbours), or `most + 1` once it is sure to exceed `most`.
+inline size_t NameDistance(string_view a, string_view b, size_t most) {
+    if ((a.size() > b.size() ? a.size() - b.size() : b.size() - a.size()) > most) return most + 1;
+    vector<size_t> prev2(b.size() + 1), prev(b.size() + 1), cur(b.size() + 1);
+    for (size_t j = 0; j <= b.size(); j++) prev[j] = j;
+    for (size_t i = 1; i <= a.size(); i++) {
+        cur[0] = i;
+        auto best = cur[0];
+        for (size_t j = 1; j <= b.size(); j++) {
+            auto ca = (char)tolower((unsigned char)a[i - 1]), cb = (char)tolower((unsigned char)b[j - 1]);
+            cur[j] = min({ prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (ca == cb ? 0 : 1) });
+            if (i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1])
+                cur[j] = min(cur[j], prev2[j - 2] + 1);
+            best = min(best, cur[j]);
+        }
+        if (best > most) return most + 1;
+        swap(prev2, prev);
+        swap(prev, cur);
+    }
+    return prev[b.size()];
+}
+
+// The names among `candidates` close enough to `name` to be what was meant,
+// nearest first, at most three.
+inline vector<string> NearNames(string_view name, const set<string> &candidates) {
+    auto most = name.size() <= 3 ? (size_t)1 : name.size() <= 6 ? (size_t)2 : (size_t)3;
+    vector<pair<size_t, string>> found;
+    for (auto &c : candidates) {
+        if (c == name || c.empty()) continue;
+        auto d = NameDistance(name, c, most);
+        if (d <= most) found.push_back({ d, c });
+    }
+    sort(found.begin(), found.end());
+    vector<string> out;
+    for (auto &[d, c] : found) {
+        if (out.size() == 3) break;
+        out.push_back(c);
+    }
+    return out;
+}
+
+// What a diagnostic's message says is unknown, and what kind of name it
+// is: a value or function ("unknown identifier: x", "unknown function: f",
+// "unknown variable: x"), a member ("unknown function or member: m"), a type
+// ("unknown type: T") or a field ("struct S has no field f").
+struct UnknownName {
+    enum Kind { NONE, VALUE, FUNCTION, MEMBER, TYPE, FIELD } kind = NONE;
+    string name;
+    string owner;   // FIELD: the struct.
+};
+
+inline UnknownName UnknownNameIn(string_view message) {
+    UnknownName u;
+    auto take = [&](string_view prefix, UnknownName::Kind kind) {
+        if (message.substr(0, prefix.size()) != prefix) return false;
+        auto rest = message.substr(prefix.size());
+        size_t n = 0;
+        while (n < rest.size() && (IsIdentCont(rest[n]) || rest[n] == ':')) n++;
+        if (!n) return false;
+        u.kind = kind;
+        u.name = string(rest.substr(0, n));
+        return true;
+    };
+    if (take("unknown identifier: ", UnknownName::VALUE) || take("unknown variable: ", UnknownName::VALUE) ||
+        take("unknown function or member: ", UnknownName::MEMBER) ||
+        take("unknown function: ", UnknownName::FUNCTION) || take("unknown type: ", UnknownName::TYPE))
+        return u;
+    if (message.substr(0, 7) == "struct ") {
+        auto at = message.find(" has no field ");
+        if (at != string_view::npos) {
+            u.owner = string(message.substr(7, at - 7));
+            auto gs = u.owner.find('<');   // A generic struct's arguments.
+            if (gs != string::npos) u.owner.resize(gs);
+            if (take(message.substr(0, at + 14), UnknownName::FIELD)) return u;
+        }
+    }
+    return {};
+}
+
+// The names that could stand where an unknown one is: those of its kind the
+// program declares, the builtins and the primitive types.
+inline set<string> NamesLike(const Located &loc, const UnknownName &u, size_t offset) {
+    auto &an = *loc.an;
+    auto &ast = *an.ast;
+    set<string> names;
+    auto add = [&](string_view n) { if (IsIdentifier(LeafOf(n))) names.insert(string(n)); };
+    switch (u.kind) {
+        case UnknownName::FIELD:
+            for (auto st : ast.structs)
+                if (st->qname == u.owner || st->name == u.owner)
+                    for (auto &f : st->fields) if (!f.ispad) add(f.name);
+            break;
+        case UnknownName::TYPE:
+            for (auto st : ast.structs) if (!st->unknown) add(st->qname);
+            for (auto en : ast.enums) add(en->qname);
+            for (auto al : ast.aliases) add(al->qname);
+            for (auto p : { "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "f32", "f64", "bool" }) add(p);
+            break;
+        default:
+            for (auto sf : ast.functions) add(sf->qname);
+            for (auto &b : builtindefs)
+                if (u.kind == UnknownName::MEMBER || !(b.flags & BF_PROPERTY)) add(b.name);
+            if (u.kind == UnknownName::VALUE) {
+                for (auto st : ast.structs) if (!st->unknown) add(st->qname);
+                for (auto en : ast.enums) add(en->qname);
+                // The variables declared before it in this file: in scope or
+                // not, a suggestion the compiler then checks.
+                for (auto &o : loc.fi->occs) {
+                    if (o.start >= offset) break;
+                    if (o.kind == Occurrence::LOCAL || o.kind == Occurrence::PARAM ||
+                        o.kind == Occurrence::BINDER || o.kind == Occurrence::GLOBAL) add(o.name);
+                }
+                for (auto &f : an.files)
+                    for (auto &o : f.occs) if (o.kind == Occurrence::GLOBAL) add(o.name);
+            }
+            break;
+    }
+    return names;
+}
+
+// Where in the text a diagnostic at [start, end) spells `name`: the first
+// whole word that is it from the diagnostic's start to the end of its last
+// line, after a `.` for a member or field; npos for nowhere.
+inline size_t SpellingOf(string_view text, size_t start, size_t end, string_view name, bool member) {
+    auto stop = text.find('\n', max(start, end));
+    if (stop == string_view::npos) stop = text.size();
+    for (auto at = text.find(name, start); at != string_view::npos && at + name.size() <= stop;
+         at = text.find(name, at + 1)) {
+        if (at > 0 && (IsIdentCont(text[at - 1]) || (text[at - 1] == ':' && name.find(':') == string_view::npos)))
+            continue;
+        if (at + name.size() < text.size() && IsIdentCont(text[at + name.size()])) continue;
+        if (member) {
+            auto b = at;
+            while (b > 0 && (text[b - 1] == ' ' || text[b - 1] == '\t')) b--;
+            if (b == 0 || text[b - 1] != '.') continue;
+        }
+        return at;
+    }
+    return string_view::npos;
+}
+
+// The `&` a "redundant &" warning at `start` is about: the first one from
+// there on its line; npos for none.
+inline size_t RedundantAmpersandAt(string_view text, size_t start) {
+    for (auto at = start; at < text.size() && text[at] != '\n'; at++)
+        if (text[at] == '&') return at;
+    return string_view::npos;
+}
+
+inline bool IsRedundantRef(string_view message) { return message.substr(0, 12) == "redundant &:"; }
+
+// One text edit, as the protocol has it.
+inline void WriteTextEdit(JsonOut &j, const TextIndex &t, size_t start, size_t end, string_view text) {
+    j.BeginObject();
+    j.Key("range");
+    WriteRange(j, t, start, end);
+    j.Member("newText", text);
+    j.EndObject();
+}
+
+// A value the client sent, written back as it came: a diagnostic a code
+// action names.
+inline void WriteJson(JsonOut &j, const Json &v) {
+    switch (v.kind) {
+        case Json::NUL:    j.Null(); break;
+        case Json::BOOL:   j.Bool(v.b); break;
+        case Json::NUMBER:
+            if (v.num == (double)(int64_t)v.num) j.Int((int64_t)v.num);
+            else { char buf[32]; snprintf(buf, sizeof buf, "%.17g", v.num); j.Raw(buf); }
+            break;
+        case Json::STRING: j.Str(v.str); break;
+        case Json::ARRAY:
+            j.BeginArray();
+            for (auto &e : v.arr) WriteJson(j, e);
+            j.EndArray();
+            break;
+        case Json::OBJECT:
+            j.BeginObject();
+            for (auto &[k, e] : v.obj) { j.Key(k); WriteJson(j, e); }
+            j.EndObject();
+            break;
+    }
+}
+
+// `textDocument/codeAction`: the quick fixes for the diagnostics the client
+// sends in the request's context, on the analyzed text of the document:
+//   - "redundant &: ..." warnings: remove the `&`;
+//   - an unknown name, function, member, type or field: each declared or
+//     builtin name of its kind within a few edits of it, nearest first;
+// and with `only` asking for `source` or `source.fixAll` (or not asking),
+// one action removing every redundant `&` the analysis warns of in the
+// document.
+inline bool CodeActions(Workspace &ws, const Json &params, JsonOut &j) {
+    Located loc;
+    if (!Locate(ws, params, loc, false)) return false;
+    auto &an = *loc.an;
+    auto &t = loc.fi->text;
+    auto text = t.text;
+    auto uri = loc.fi->uri;
+    auto context = params.Get("context");
+    auto diags = context ? context->Get("diagnostics") : nullptr;
+    auto only = context ? context->Get("only") : nullptr;
+    auto wants = [&](string_view kind) {
+        if (!only || only->kind != Json::ARRAY) return true;
+        for (auto &k : only->arr)
+            if (k.kind == Json::STRING && (kind == k.str || kind.substr(0, k.str.size() + 1) == k.str + "."))
+                return true;
+        return false;
+    };
+    auto offsetOf = [&](const Json *pos) {
+        return pos ? t.OffsetOfPosition(JsonInt(pos->Get("line")), JsonInt(pos->Get("character"))) : (size_t)0;
+    };
+    // An action with one edit in this document, for the diagnostic `d`.
+    auto action = [&](const string &title, const char *kind, const Json *d, bool preferred,
+                      const vector<tuple<size_t, size_t, string>> &edits) {
+        j.BeginObject();
+        j.Member("title", title);
+        j.Member("kind", kind);
+        if (d) {
+            j.Key("diagnostics");
+            j.BeginArray();
+            WriteJson(j, *d);
+            j.EndArray();
+        }
+        if (preferred) j.Member("isPreferred", true);
+        j.Key("edit");
+        j.BeginObject();
+        j.Key("changes");
+        j.BeginObject();
+        j.Key(uri);
+        j.BeginArray();
+        for (auto &[s, e, nt] : edits) WriteTextEdit(j, t, s, e, nt);
+        j.EndArray();
+        j.EndObject();
+        j.EndObject();
+        j.EndObject();
+    };
+    j.BeginArray();
+    // Whether a diagnostic asked about is a redundant `&`: the action fixing
+    // all of them is offered next to its own fix, not next to others'.
+    auto redundant = false;
+    if (wants("quickfix") && diags && diags->kind == Json::ARRAY) {
+        for (auto &d : diags->arr) {
+            auto message = JsonStr(d.Get("message"));
+            auto range = d.Get("range");
+            if (!range) continue;
+            auto start = offsetOf(range->Get("start")), end = offsetOf(range->Get("end"));
+            if (IsRedundantRef(message)) {
+                auto amp = RedundantAmpersandAt(text, start);
+                if (amp != string_view::npos) {
+                    action("Remove the redundant `&`", "quickfix", &d, true, { { amp, amp + 1, "" } });
+                    redundant = true;
+                }
+                continue;
+            }
+            auto u = UnknownNameIn(message);
+            if (u.kind == UnknownName::NONE) continue;
+            auto member = u.kind == UnknownName::MEMBER || u.kind == UnknownName::FIELD;
+            auto at = SpellingOf(text, start, end, u.name, member);
+            if (at == string_view::npos) continue;
+            auto first = true;
+            for (auto &n : NearNames(u.name, NamesLike(loc, u, at))) {
+                action(cat("Change to `", n, "`"), "quickfix", &d, first, { { at, at + u.name.size(), n } });
+                first = false;
+            }
+        }
+    }
+    auto asked = only && only->kind == Json::ARRAY;
+    if (wants("source.fixAll.goose") && (asked || redundant)) {
+        vector<tuple<size_t, size_t, string>> edits;
+        set<size_t> seen;
+        for (auto &d : an.diags) {
+            if (!d.warning || d.where.fileidx != loc.fi->fileidx || !IsRedundantRef(d.message)) continue;
+            auto off = t.OffsetOf(d.where.line, max(d.where.col, 1));
+            if (off < 0) continue;
+            auto amp = RedundantAmpersandAt(text, (size_t)off);
+            if (amp != string_view::npos && seen.insert(amp).second) edits.push_back({ amp, amp + 1, "" });
+        }
+        if (edits.size() > (asked ? 0u : 1u)) action("Remove every redundant `&`", "source.fixAll.goose", nullptr, false, edits);
+    }
+    j.EndArray();
+    return true;
 }
 
 }  // namespace goose
