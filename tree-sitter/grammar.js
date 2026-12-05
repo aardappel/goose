@@ -98,8 +98,11 @@ module.exports = grammar({
 
   extras: $ => [/\s/, /﻿/, $.line_comment, $.block_comment],
 
-  // Block comments nest, which a regular token cannot match.
-  externals: $ => [$.block_comment],
+  // Block comments nest, which a regular token cannot match. Right after
+  // `return`, `from` is the keyword only where a name follows it, as the
+  // compiler decides, which a regular token cannot look ahead for: there the
+  // scanner reads it as one of these two.
+  externals: $ => [$.block_comment, $._return_from, $._from_name],
 
   supertypes: $ => [$._expression, $._type],
 
@@ -559,6 +562,8 @@ module.exports = grammar({
 
     _primary_expression: $ => choice(
       $._expression_name,
+      // A variable named `from` right after `return` (externals).
+      alias($._from_name, $.identifier),
       $.int_literal,
       $.float_literal,
       $.char_literal,
@@ -810,8 +815,13 @@ module.exports = grammar({
     // `return a, b from f` returns from the enclosing function f.
     return_expression: $ => prec.right(seq(
       'return',
-      optional(sep1($._expression, ',')),
-      optional(seq('from', field('target', $._qualified_name))),
+      optional(choice(
+        seq(alias($._return_from, 'from'), field('target', $._qualified_name)),
+        seq(
+          sep1($._expression, ','),
+          optional(seq('from', field('target', $._qualified_name))),
+        ),
+      )),
     )),
 
     break_expression: $ => prec.right(seq('break', optional($._expression))),
