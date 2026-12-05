@@ -1125,7 +1125,9 @@ struct TypeCheck {
             }
             case TY_VARIANT: {
                 auto adt = Subst(t->var->adt);
-                if (adt == t->var->adt && t->var->variant) return t;
+                // A type parameter nothing binds yet is judged at an
+                // instantiation, which binds it (§7.1).
+                if (adt == t->var->adt && (t->var->variant || adt->kind != TY_ENUM)) return t;
                 if (adt->kind != TY_ENUM)
                     Error(t->line, cat("variant type of non-ADT type ", TypeStr(adt)));
                 auto name = t->var->name;
