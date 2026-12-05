@@ -35,5 +35,5 @@ fn main() {
     var msgs: Msg[>..] = [];
     msgs.push(Msg { text: str("[", step(a, 10), "]") });
     msgs.push(Msg { text: str("[", step(b, 10), "]") });
-    for &m in msgs { print(m.text); }
+    for m in msgs { print(m.text); }
 }
