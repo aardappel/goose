@@ -762,13 +762,13 @@ arguments, array sizes by their value, `const` qualification counts, and a
 reference type differs from its pointee. A variants binding `V` is a type, so
 `same<V, Shape.Dot>` selects a variant, as `N == "Dot"` does by name.
 
-**`holds_own<T>`** takes one type, resolved as `same`'s are and required to
+**`holds_linear<T>`** takes one type, resolved as `same`'s are and required to
 be concrete. It is `true` when a value of the type carries an obligation or
 has a part that does, in the sense of
-[ownership.md](ownership.md#10-implementation-status): an `own` type, a
-struct with an own field, an array of either. It is what a library needs to
+[ownership.md](ownership.md#10-implementation-status): a `linear` type, a
+struct with a linear field, an array of either. It is what a library needs to
 keep an operation that copies an element, or reuses its storage, away from
-elements that own something, and was added for the pools' plain operations.
+elements that hold linear values, and was added for the pools' plain operations.
 
 Queries are boolean constants, so they compose with the connectives and may
 even be compared with `==`, though there is no reason to.
@@ -982,7 +982,7 @@ Regression fixtures follow section 9's layout as `test/typing/const_if_*.goose`,
 
 ```goose
 fn free<T>(pool: slot_pool<T>&, i: i64) {
-    const assert !holds_own<T>, "slot_pool.free: an element that holds own values is given up with release";
+    const assert !holds_linear<T>, "slot_pool.free: an element that holds linear values is given up with release";
     ...
 }
 ```

@@ -270,7 +270,7 @@ Const assert
 ========================================
 
 fn f() {
-    const assert !holds_own<T> && same<T, i64>, "f takes a plain i64";
+    const assert !holds_linear<T> && same<T, i64>, "f takes a plain i64";
     const assert = 1;
     assert(true);
 }

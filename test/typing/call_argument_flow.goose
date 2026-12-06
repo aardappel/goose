@@ -89,7 +89,7 @@ fn adapted() {
     print(out.len, " ", more.len, " ", all.len, " ", x, " ", y, " ", z, " ", w);
 }
 
-fn owned() {
+fn handles() {
     let h = pool.take(Node { v: 7 });
     print(id(once() { pool.release(h); }));
     let g = pool.take(Node { v: 8 });
@@ -104,5 +104,5 @@ fn main() {
     dispatched();
     constructs();
     adapted();
-    owned();
+    handles();
 }

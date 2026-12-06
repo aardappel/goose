@@ -84,7 +84,7 @@
   "let"
   "var"
   "const"
-  "own"
+  "linear"
   "pad"
   "reusable"
   "namespace"

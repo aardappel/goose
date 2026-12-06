@@ -66,7 +66,7 @@ inline string StrLit::CgX(CodeGen &cg) {
 inline string Ident::CgX(CodeGen &cg) {
     assert(vdef);   // Named-function values never reach runtime.
     auto x = cg.LoadLoc(cg.VarLoc(vdef), exprtype, line);
-    // A struct moved out of its variable leaves the own values there empty
+    // A struct moved out of its variable leaves the linear values there empty
     // (TypeCheck::ConsumeVar): a reference to the variable finds none.
     if (ownmove && vdef->type && !vdef->type->oq) {
         auto v = cg.Snapshot(exprtype, x);

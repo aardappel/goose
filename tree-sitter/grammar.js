@@ -298,14 +298,14 @@ module.exports = grammar({
     _type_no_index: $ => choice(
       $._postfix_type,
       $.const_type,
-      $.own_type,
+      $.linear_type,
     ),
 
     // `const` qualifies the first reference or slice built on the base type.
     const_type: $ => seq('const', $._postfix_type),
 
-    // `own` qualifies the same one, and comes before `const`.
-    own_type: $ => seq('own', choice($._postfix_type, $.const_type)),
+    // `linear` qualifies the same one, and comes before `const`.
+    linear_type: $ => seq('linear', choice($._postfix_type, $.const_type)),
 
     _postfix_type: $ => choice(
       $.primitive_type,
@@ -509,7 +509,7 @@ module.exports = grammar({
     ),
 
     // A condition is the expression grammar with the queries as primaries.
-    // A query is parsed here only, so `has_default`, `same` and `holds_own`
+    // A query is parsed here only, so `has_default`, `same` and `holds_linear`
     // are identifiers elsewhere. A parenthesized condition without a query
     // parses as an ordinary parenthesized expression too; the dynamic
     // precedence keeps the condition's reading.
@@ -531,9 +531,9 @@ module.exports = grammar({
     _const_parenthesized_expression: $ => seq('(', $._const_condition, ')'),
 
     // `has_default<A>` of a fields<T> accessor binding, `same<T1, T2>` of two
-    // types, `holds_own<T>` of one.
+    // types, `holds_linear<T>` of one.
     const_query: $ => seq(
-      field('name', alias(choice('has_default', 'same', 'holds_own'), $.identifier)),
+      field('name', alias(choice('has_default', 'same', 'holds_linear'), $.identifier)),
       '<',
       commaSep1($._type),
       '>',

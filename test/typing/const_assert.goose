@@ -1,20 +1,20 @@
 // `const assert c, "message";` holds a function to a condition of its
-// specialization (§6.5), and `holds_own<T>` is the query that says whether a
+// specialization (§6.5), and `holds_linear<T>` is the query that says whether a
 // type carries an obligation or has a part that does (§5.5): the two are how
 // a library keeps an operation that copies or reuses storage away from
-// elements that own something.
+// elements that hold linear values.
 struct Plain { n: i64 }
 struct Buf { n: i64 }
-struct Conn { id: i64, input: own Buf? }
+struct Conn { id: i64, input: linear Buf? }
 struct Pair<T> { a: T, b: T }
 const LIMIT = 4;
 
 fn kind<T>(v: T&) -> u8[:] {
-    const if holds_own<T> { return "owns"; } else { return "plain"; }
+    const if holds_linear<T> { return "linear"; } else { return "plain"; }
 }
 
 fn fill<T>(dst: T[:], v: T) {
-    const assert !holds_own<T>, "fill copies v into every element, which a T that holds own values does not allow";
+    const assert !holds_linear<T>, "fill copies v into every element, which a T that holds linear values does not allow";
     for i in dst.len { dst[i] = v; }
 }
 

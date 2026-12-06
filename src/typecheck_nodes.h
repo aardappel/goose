@@ -261,7 +261,7 @@ inline Val ArrayLit::Check(TypeCheck &tc, TypeExpr *expected) {
         return v;
     }
     if (elems.empty() && !fillval && expected && expected->kind == TY_SLICE && expected->oq) {
-        // [] at an own slice is the empty run, which owns nothing and
+        // [] at a linear slice is the empty run, which holds nothing and
         // views nothing (docs/design/ownership.md 4.6): what a take()
         // leaves behind. It points nowhere, so a variable it initializes
         // takes its first binding from the run it is given later, at
@@ -612,7 +612,7 @@ inline Val ConstAssert::Check(TypeCheck &tc, TypeExpr *) {
 }
 
 inline Val ConstQuery::Check(TypeCheck &tc, TypeExpr *) {
-    tc.Error(this, cat(query == Q_SAME ? "same" : query == Q_HOLDS_OWN ? "holds_own"
+    tc.Error(this, cat(query == Q_SAME ? "same" : query == Q_HOLDS_OWN ? "holds_linear"
                                                                        : "has_default",
                        " is only valid in a const if or const assert condition"));
 }

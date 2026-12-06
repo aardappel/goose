@@ -4041,7 +4041,7 @@ inline bool SliceExpr::BceWalk(BCE &b) {
 
 // A value the analysis does not follow is written to the place lval: what
 // an assignment of it kills (Assign::BceWalk), for the builtins that
-// exchange an own value where it lies (take, replace).
+// exchange a linear value where it lies (take, replace).
 inline void BceUnknownWrite(BCE &b, Node *lval) {
     auto lt = lval->exprtype;
     if (lt && lt->kind == TY_REF) {
@@ -4088,7 +4088,7 @@ inline void BceUnknownWrite(BCE &b, Node *lval) {
     }
 }
 
-// A struct moved out of its variable leaves the own slices there empty
+// A struct moved out of its variable leaves the linear slices there empty
 // (TypeCheck::ConsumeVar): a write of the variable's storage.
 inline bool Ident::BceWalk(BCE &b) {
     if (ownmove && vdef) b.StorageWriteKill(BCE::UK_OWNED, vdef, vdef);

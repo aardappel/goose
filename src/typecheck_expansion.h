@@ -249,7 +249,7 @@ inline bool TypeCheck::ConstQueryValue(ConstQuery *q) {
         for (auto &f : fields) if (f.name == q->field) return f.defaultval != nullptr;
         Error(q, cat("internal: has_default of unknown field ", q->field));
     }
-    auto what = q->query == Q_SAME ? "same" : "holds_own";
+    auto what = q->query == Q_SAME ? "same" : "holds_linear";
     TypeExpr *ts[2];
     for (size_t i = 0; i < q->types.size(); i++) {
         auto raw = q->types[i];

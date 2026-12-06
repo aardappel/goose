@@ -1,9 +1,9 @@
-// Goose compiler — the typechecker's ownership rules (definitions of
-// TypeCheck members, typecheck.h): docs/design/ownership.md. An `own` value
+// Goose compiler — the typechecker's rules for linear values (definitions of
+// TypeCheck members, typecheck.h): docs/design/ownership.md. A `linear` value
 // carries an obligation: it is not copied, and exactly one consumer takes it
 // before it dies. Nothing here reaches codegen but the two builtins that
 // write storage (take, replace) and a move out of a struct variable, which
-// leaves its own fields empty (Ident::ownmove).
+// leaves its linear fields empty (Ident::ownmove).
 //
 // The obligation is flow state of the variable holding the value
 // (VarDef::own), saved, restored and joined with definite assignment
@@ -12,16 +12,16 @@
 // variable holds yet (a call's result, a literal) is on a list its statement
 // must leave empty (BodyState::ownfresh). A destination whose type holds an
 // obligation takes it (CheckValue): a parameter, a result, a field of a
-// literal, a declaration. Any other use of an own value borrows it as its
+// literal, a declaration. Any other use of a linear value borrows it as its
 // plain type (FitsAt).
 //
 // Storage that is no variable of its own -- a field reached through a
 // reference, an element, a global -- holds a live obligation or an empty
 // value at all times, and gives one up only through take() and replace(),
 // which leave it empty or refilled. What the checker knows of it is which
-// own fields of a struct are empty (OwnFlow::empty), for the two places that
+// linear fields of a struct are empty (OwnFlow::empty), for the two places that
 // ask: the end of a struct variable's scope, and the end of a `trusted fn`,
-// where an own handle's claim ends and what it points at must hold nothing.
+// where a linear handle's claim ends and what it points at must hold nothing.
 #pragma once
 
 namespace goose {
@@ -32,8 +32,8 @@ inline bool TypeCheck::OwnTracked(TypeExpr *t) {
     return t->kind == TY_STRUCT && !t->struc->st->isroot && HoldsOwn(t);
 }
 
-// The struct whose own fields a variable of type t answers for: the one it
-// is, or the one an own reference, or a borrow of one, points at. Null where
+// The struct whose linear fields a variable of type t answers for: the one it
+// is, or the one a linear reference, or a borrow of one, points at. Null where
 // there is none.
 inline TypeExpr *TypeCheck::OwnPointee(TypeExpr *t) {
     if (t->kind == TY_REF && t->ref->lenstorage < 0) t = t->ref->sub;
@@ -53,7 +53,7 @@ inline void TypeCheck::OwnLeaves(TypeExpr *t, const string &prefix, vector<OwnLe
     }
 }
 
-// The bits of every own field of the struct a variable of type t answers
+// The bits of every linear field of the struct a variable of type t answers
 // for: all of them set is that struct holding nothing.
 inline uint32_t TypeCheck::OwnLeafMask(TypeExpr *t) {
     auto st = OwnPointee(t);
@@ -62,12 +62,12 @@ inline uint32_t TypeCheck::OwnLeafMask(TypeExpr *t) {
     OwnLeaves(st, {}, leaves);
     if (leaves.size() > MAXOWNLEAVES)
         Error(t->line, cat("struct ", TypeStr(st), " has more than ", (int64_t)MAXOWNLEAVES,
-                           " own fields, which the checker does not track; group some in a "
+                           " linear fields, which the checker does not track; group some in a "
                            "struct stored in a pool of its own"));
     return leaves.size() == MAXOWNLEAVES ? ~0u : (1u << leaves.size()) - 1;
 }
 
-// The own fields of the struct of type t that the literal n builds leaves
+// The linear fields of the struct of type t that the literal n builds leaves
 // empty, as bits (OwnLeaves): one it gives no value, a null or a []. Zero
 // for any other expression, of which nothing is known.
 inline uint32_t TypeCheck::LitEmptyLeaves(Node *n, TypeExpr *t) {
@@ -111,7 +111,7 @@ inline uint32_t TypeCheck::LitEmptyLeaves(Node *n, TypeExpr *t) {
     return mask;
 }
 
-// Whether n is written as a value that owns nothing: a null, a [], a
+// Whether n is written as a value that holds nothing: a null, a [], a
 // default.
 inline bool TypeCheck::OwnNothing(Node *n) {
     if (!n) return false;
@@ -174,25 +174,25 @@ inline OwnFlow TypeCheck::JoinOwn(const OwnFlow &a, const OwnFlow &b) {
     return r;
 }
 
-// A use of an own variable, which must hold its value: every mention but
+// A use of a linear variable, which must hold its value: every mention but
 // the assignment that gives it a new one.
 inline void TypeCheck::UseOwn(VarDef *vd, const Node *at) {
     if (!vd->owned || !reachable) return;
     auto &o = vd->own;
     if (o.state == OS_CONSUMED && o.at != at)
-        Error(at, cat(vd->name, " was consumed", OwnWhere(o.at), " and holds nothing here: an "
-                      "own value belongs to whatever took it"));
+        Error(at, cat(vd->name, " was consumed", OwnWhere(o.at), " and holds nothing here: a "
+                      "linear value belongs to whatever took it"));
     if (o.state == OS_MIXED)
         Error(at, cat(vd->name, " may have been consumed", OwnWhere(o.at),
                       o.claim < 0 ? ", in an earlier iteration of the loop around it"
                                   : ", on another path to here",
-                      ": every path must leave an own value held, or consumed"));
+                      ": every path must leave a linear value held, or consumed"));
 }
 
 // vd's value passes to what `at` hands it to.
 inline void TypeCheck::ConsumeVar(VarDef *vd, Node *at) {
     if (!reachable) return;
-    // A struct's own fields lie in storage a reference may still name: the
+    // A struct's linear fields lie in storage a reference may still name: the
     // move leaves them empty, so that nothing reads its claims out of them
     // again. A return's local dies with the move.
     auto moved = [&] {
@@ -204,7 +204,7 @@ inline void TypeCheck::ConsumeVar(VarDef *vd, Node *at) {
     switch (o.state) {
         case OS_HELD: case OS_EMPTY: break;
         case OS_CONSUMED:
-            Error(at, cat(vd->name, " was consumed", OwnWhere(o.at), " already: an own value is "
+            Error(at, cat(vd->name, " was consumed", OwnWhere(o.at), " already: a linear value is "
                           "consumed once"));
         case OS_CLAIMED:
             Error(at, cat(vd->name, " is consumed here and again by the defer", OwnWhere(o.at),
@@ -230,7 +230,7 @@ inline bool TypeCheck::OwnPlace(Node *n) {
     return Is<Dot>(n) || Is<Index>(n);
 }
 
-// The own variable n names, if it is one: what a destination with no type
+// The linear variable n names, if it is one: what a destination with no type
 // written does not take over (CheckVarDecl, CheckInferredResult). Nothing at
 // `let m = h` would say whether h moves, is borrowed or is copied, so each of
 // the three is spelled; a value no variable holds yet can only move.
@@ -261,13 +261,13 @@ inline void TypeCheck::ConsumeOwn(Node *n, bool pointee) {
     }
     if (pointee) {
         auto what = ExprStr(inner);
-        Error(n, cat("what ", what, " refers to holds own values and stays in its storage: a "
+        Error(n, cat("what ", what, " refers to holds linear values and stays in its storage: a "
                      "read through a reference only borrows it; move it out with take(r), "
                      "where r is a plain reference to it, which leaves it empty"));
     }
     if (OwnPlace(inner)) {
         auto what = ExprStr(inner);
-        Error(n, cat(what, " holds an own value in storage, which a plain read only borrows: "
+        Error(n, cat(what, " holds a linear value in storage, which a plain read only borrows: "
                            "move it out with take(", what, "), which leaves it empty"));
     }
     auto &f = cur.ownfresh;
@@ -275,10 +275,10 @@ inline void TypeCheck::ConsumeOwn(Node *n, bool pointee) {
     if (inner != n) f.erase(remove(f.begin(), f.end(), inner), f.end());
 }
 
-// A local array whose elements hold own values, or a root struct with a
+// A local array whose elements hold linear values, or a root struct with a
 // field that is one, must hold none where its scope ends (4.6 of the design
-// note): there is no text per element there to consume what they own. The
-// one check ownership adds at run time, written as the defer the program
+// note): there is no text per element there to consume what they hold. The
+// one check `linear` adds at run time, written as the defer the program
 // would write: `defer if xs.len != 0 { abort(...) }`, after the declaration.
 inline void TypeCheck::GuardOwnArrays(VarDecl *decl, VarDef *d) {
     auto t = d->type;
@@ -293,11 +293,11 @@ inline void TypeCheck::GuardOwnArrays(VarDecl *decl, VarDef *d) {
     }
     if (!whole && fields.empty()) return;
     ownused = true;
-    if (blockpos.empty()) Error(decl, "internal: an own array declared outside a block");
+    if (blockpos.empty()) Error(decl, "internal: a linear array declared outside a block");
     auto b = blockpos.back().block;
     auto idx = blockpos.back().idx;
     if (idx >= b->stmts.size() || b->stmts[idx] != decl)
-        Error(decl, cat("an array of own-holding elements (", d->name, ") is declared as a "
+        Error(decl, cat("an array of linear-holding elements (", d->name, ") is declared as a "
                         "statement of its own, with one name"));
     // A later pass of a loop, or round of a cycle, checks the same body.
     if (idx + 1 < b->stmts.size())
@@ -311,7 +311,7 @@ inline void TypeCheck::GuardOwnArrays(VarDecl *decl, VarDef *d) {
         auto cond = ast.New<Binary>(line, T_NEQ, len, ast.New<IntLit>(line, 0));
         auto fail = ast.New<Call>(line, ast.New<Ident>(line, "::abort"));
         fail->args.push_back(ast.New<StrLit>(
-            line, cat(d->name, field.empty() ? "" : ".", field, " still holds own values where "
+            line, cat(d->name, field.empty() ? "" : ".", field, " still holds linear values where "
                       "its scope ends: pop each element, or release them all, before it does")));
         fail->implicit = true;
         auto then = ast.New<Block>(line);
@@ -325,10 +325,10 @@ inline void TypeCheck::GuardOwnArrays(VarDecl *decl, VarDef *d) {
     b->stmts.insert(b->stmts.begin() + (ptrdiff_t)idx + 1, df);
 }
 
-// An own value a call or a literal made, which nothing holds yet.
+// A linear value a call or a literal made, which nothing holds yet.
 inline void TypeCheck::NoteOwnFresh(Node *n, const Val &v) {
     // A call's results after the first reach only a declaration binding
-    // them all: any other use drops them, and what they own.
+    // them all: any other use drops them, and what they hold.
     if (auto c = Is<Call>(n); c && reachable && c->rettypes.size() > 1 && n != multidestnode)
         for (size_t i = 1; i < c->rettypes.size(); i++)
             if (HoldsOwn(c->rettypes[i]))
@@ -351,15 +351,15 @@ inline void TypeCheck::NoOwnDropped(size_t base) {
     auto n = f[base];
     f.resize(base);
     if (!reachable) return;
-    Error(n, cat("this ", TypeStr(n->exprtype ? n->exprtype : ast.voidtype), " is dropped: an "
-                 "own value must be bound with let, passed to an own parameter, stored in an "
-                 "own field or returned, and whatever takes it consumes it"));
+    Error(n, cat("this ", TypeStr(n->exprtype ? n->exprtype : ast.voidtype), " is dropped: a "
+                 "linear value must be bound with let, passed to a linear parameter, stored in a "
+                 "linear field or returned, and whatever takes it consumes it"));
 }
 
 // An exit leaves the variables from vars[base] on: each that carries an
 // obligation must hold nothing there, or be claimed by a defer the exit
 // runs. `ending`: the trusted fn whose own exit this is, where the claim of
-// an own parameter of its ends, provided what it points at holds nothing.
+// a linear parameter of its ends, provided what it points at holds nothing.
 inline void TypeCheck::RequireOwnConsumed(int base, const Node *at, const string &exit,
                                           FnSpec *ending) {
     if (!ownused || !reachable) return;
@@ -374,14 +374,14 @@ inline void TypeCheck::RequireOwnConsumed(int base, const Node *at, const string
             fail(cat(v->name, " is consumed on some paths to ", exit, " and still held on "
                      "others", OwnWhere(o.at), ": every path must consume it"));
         auto mask = OwnLeafMask(v->type);
-        // A struct whose own fields were all taken holds nothing.
+        // A struct whose linear fields were all taken holds nothing.
         if (!v->type->oq && mask && o.empty == mask) continue;
         if (ending && v->isparam && v->type->oq && v->ownerspec == ending) {
             // A run's elements have no text each: nothing here could say
             // that each was emptied.
             if (v->type->kind == TY_SLICE && HoldsOwn(v->type->sub))
                 fail(cat("trusted fn ", ending->sf->name, " ends the claim of ", v->name,
-                         " on a run of ", TypeStr(v->type->sub), ", whose elements hold own "
+                         " on a run of ", TypeStr(v->type->sub), ", whose elements hold linear "
                          "values: a run of such elements is not supported; keep them in a "
                          "slot_pool, one handle each"));
             if (!mask || o.empty == mask) continue;
@@ -395,13 +395,13 @@ inline void TypeCheck::RequireOwnConsumed(int base, const Node *at, const string
                     nmissing++;
                 }
             fail(cat("trusted fn ", ending->sf->name, " ends the claim of ", v->name, " on a ",
-                     TypeStr(OwnPointee(v->type)), " whose own field", nmissing > 1 ? "s " : " ",
+                     TypeStr(OwnPointee(v->type)), " whose linear field", nmissing > 1 ? "s " : " ",
                      missing, " may still hold a value: take() each one before ", exit,
                      ", in the block the caller passes"));
         }
         string how;
         if (!v->type->oq && mask) {
-            how = cat("take() each own field of it, or pass ", v->name, " on whole");
+            how = cat("take() each linear field of it, or pass ", v->name, " on whole");
         } else {
             how = cat("release it, return it, store it, or claim it with a defer that does");
         }
@@ -440,7 +440,7 @@ inline void TypeCheck::RunOwnClaims(int fromscope) {
     }
 }
 
-// The paths joining after `construct` at `at` must agree on every own
+// The paths joining after `construct` at `at` must agree on every linear
 // variable (Austral's rule): one consumed on some and held on others would
 // have no state the code after it could rely on.
 inline void TypeCheck::OwnAgree(Node *at, const char *construct) {
@@ -457,7 +457,7 @@ inline void TypeCheck::ClearOwnEmpties() {
     for (auto v : vars) if (v->owned || v->ownborrow) v->own.empty = 0;
 }
 
-// Code here, or a callee, may store an own value into storage: nothing the
+// Code here, or a callee, may store a linear value into storage: nothing the
 // checker took for empty is known to be any more, and the body's callers
 // learn the same (FnSpec::fillsown).
 inline void TypeCheck::NoteOwnFill(Node *) {
@@ -479,8 +479,8 @@ inline void TypeCheck::RestoreOwn(const OwnSnapshot &o) {
     if (cur.ownfresh.size() > o.fresh) cur.ownfresh.resize(o.fresh);
 }
 
-// The own fields a path names, as bits of the variable that answers for
-// them: `c.buf` of a struct variable c, `h.buf` of an own handle h, the
+// The linear fields a path names, as bits of the variable that answers for
+// them: `c.buf` of a struct variable c, `h.buf` of a linear handle h, the
 // same through a borrow bound to what h points at (VarDef::ownalias), or
 // through any other plain reference, which answers for what the code has
 // seen emptied through it (VarDef::ownborrow). The path crosses no other
@@ -523,7 +523,7 @@ inline bool TypeCheck::OwnPath(Node *n, VarDef *&base, uint32_t &bits, bool &who
     return bits != 0;
 }
 
-// An assignment writes over storage holding an own value, which would drop
+// An assignment writes over storage holding a linear value, which would drop
 // what is there: a variable that holds nothing takes a new value, a trusted
 // fn vouches for the slot it reuses, and anything else is a replace().
 inline bool TypeCheck::OwnAssign(Node *at, const LVal &lv, TypeExpr *target) {
@@ -569,7 +569,7 @@ inline bool TypeCheck::OwnAssign(Node *at, const LVal &lv, TypeExpr *target) {
 
 // A call whose callee may leave by a `return ... from` or a block's return
 // (FnSpec::needs) exits every function on the way to its target: none may
-// hold an unclaimed own value across it.
+// hold an unclaimed linear value across it.
 inline void TypeCheck::CallMayPropagate(Node *at, FnSpec *spec, string_view name) {
     if (!ownused || !reachable || !spec || spec->needs.empty()) return;
     auto base = (int)vars.size();
@@ -587,9 +587,9 @@ inline void TypeCheck::CallMayPropagate(Node *at, FnSpec *spec, string_view name
                        nullptr);
 }
 
-// take(place): the own value a place holds, leaving the place empty (§4.6
+// take(place): the linear value a place holds, leaving the place empty (§4.6
 // of the design note): an optional reference's null, a slice's empty run,
-// each own field of a struct.
+// each linear field of a struct.
 inline Val TypeCheck::CheckTake(Call *c, vector<Node *> &args) {
     ownused = true;
     auto lv = CheckLValue(args[0]);
@@ -600,15 +600,15 @@ inline Val TypeCheck::CheckTake(Call *c, vector<Node *> &args) {
         t = lv.type;
     }
     if (!HoldsOwn(t))
-        Error(c, cat("take moves an own value out of the place holding it, and ",
+        Error(c, cat("take moves a linear value out of the place holding it, and ",
                      ExprStr(args[0]), " is a ", TypeStr(t), ", which holds none"));
     if (!OwnTracked(t))
-        Error(c, cat("take moves one own value, and ", ExprStr(args[0]), " is a ", TypeStr(t),
+        Error(c, cat("take moves one linear value, and ", ExprStr(args[0]), " is a ", TypeStr(t),
                      ": its elements leave one at a time, by pop"));
     if (!OwnEmptyable(t))
         Error(c, cat("take leaves its place empty, and a ", TypeStr(t), " has no empty value: "
-                     "only an optional reference (own T?), a slice (own T[:]) and a struct of "
-                     "those do",
+                     "only an optional reference (linear T?), a slice (linear T[:]) and a "
+                     "struct of those do",
                      lv.var && lv.var->owned ? cat("; ", lv.var->name, " is a variable, which "
                                                    "moves by being passed on") : string()));
     VarDef *base = nullptr;
@@ -616,7 +616,7 @@ inline Val TypeCheck::CheckTake(Call *c, vector<Node *> &args) {
     auto whole = false;
     auto tracked = OwnPath(args[0], base, bits, whole);
     if (tracked && whole && base == lv.var && base->owned) {
-        // The variable's own value: it is left empty, which it then reads as.
+        // The variable's linear value: left empty, which it then reads as.
         UseOwn(base, args[0]);
         if (base->own.state == OS_CLAIMED)
             Error(c, cat(base->name, " is released by the defer", OwnWhere(base->own.at),
@@ -626,7 +626,7 @@ inline Val TypeCheck::CheckTake(Call *c, vector<Node *> &args) {
         base->own.empty = OwnLeafMask(base->type);
     } else if (tracked) {
         if (deferbodies && Depth(base) <= DeferDepth())
-            Error(c, cat("a defer claims a whole own variable, not a field of one: take ",
+            Error(c, cat("a defer claims a whole linear variable, not a field of one: take ",
                          ExprStr(args[0]), " into a variable of its own, and release that"));
         if (!base->owned && !lv.writable)
             Error(c, cat("cannot take ", ExprStr(args[0]), " through a non-writable value (const, "
@@ -658,7 +658,7 @@ inline Val TypeCheck::CheckTake(Call *c, vector<Node *> &args) {
     return v;
 }
 
-// replace(place, v): stores v in a place holding an own value and gives
+// replace(place, v): stores v in a place holding a linear value and gives
 // back what was there, for the caller to consume.
 inline Val TypeCheck::CheckReplace(Call *c, vector<Node *> &args) {
     ownused = true;
@@ -669,10 +669,10 @@ inline Val TypeCheck::CheckReplace(Call *c, vector<Node *> &args) {
         t = lv.type;
     }
     if (!HoldsOwn(t))
-        Error(c, cat("replace exchanges the own value a place holds, and ", ExprStr(args[0]),
+        Error(c, cat("replace exchanges the linear value a place holds, and ", ExprStr(args[0]),
                      " is a ", TypeStr(t), ", which holds none: assign it"));
     if (!OwnTracked(t))
-        Error(c, cat("replace exchanges one own value, and ", ExprStr(args[0]), " is a ",
+        Error(c, cat("replace exchanges one linear value, and ", ExprStr(args[0]), " is a ",
                      TypeStr(t), ": its elements enter and leave one at a time, by push and pop"));
     VarDef *base = nullptr;
     uint32_t bits = 0;

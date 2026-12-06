@@ -820,33 +820,33 @@ the allocated slot.
 A root owner cannot be copied to a worker; worker-local pools are allowed.
 See [the migration plan](design/root_structs.md#separate-follow-up-reusable-pools-in-the-stdlib).
 
-**Owning handles** (experimental, [reference §14](reference.md#owning-handles)):
+**Linear handles** (experimental, [reference §14](reference.md#linear-handles)):
 
 ```goose
-trusted fn take<T>(pool: slot_pool<T>&, value: T) -> own T&
-trusted fn take_with<T, F>(pool: slot_pool<T>&) -> own T&
-trusted fn release<T>(pool: slot_pool<T>&, h: own T&)
-trusted fn release<T, F>(pool: slot_pool<T>&, h: own T&)
+trusted fn take<T>(pool: slot_pool<T>&, value: T) -> linear T&
+trusted fn take_with<T, F>(pool: slot_pool<T>&) -> linear T&
+trusted fn release<T>(pool: slot_pool<T>&, h: linear T&)
+trusted fn release<T, F>(pool: slot_pool<T>&, h: linear T&)
 fn release_all<T, F>(pool: slot_pool<T>&)
 ```
 
 `take` and `take_with` choose a slot as `alloc_ref` and `alloc_with` do and
-return it as an `own T&`, which the checker holds its holder to passing to
-`release` exactly once. `release` frees the slot. For a `T` with own fields
+return it as a `linear T&`, which the checker holds its holder to passing to
+`release` exactly once. `release` frees the slot. For a `T` with linear fields
 it takes a block, which is given the element as `it` and must `take` every
-own field of it; the checker rejects a release that leaves one. A handle
+linear field of it; the checker rejects a release that leaves one. A handle
 kept in a field and taken out again no longer names its pool to the
 checker, so `release` checks that the handle is a slot of this pool when it
 runs and aborts otherwise. `release_all` pops every element, live or free,
-and moves it to its block to be emptied, a released one owning nothing; it
-leaves the pool empty, which a local pool of own-holding elements must be
-where its scope ends. A pool whose elements own slots of the same pool
+and moves it to its block to be emptied, a released one holding nothing; it
+leaves the pool empty, which a local pool of linear-holding elements must be
+where its scope ends. A pool whose elements hold slots of the same pool
 cannot be emptied that way (its links would dangle as it shrinks), so it is
 a global. For such elements the plain operations are compile errors
-(`const assert !holds_own<T>`): a slot freed by index would be reused with
-whatever its element still owned. For elements that own nothing they stay
-beside the owning ones, unchecked. The fields `items` and `free_slots` are
-bookkeeping no code outside the pool should write.
+(`const assert !holds_linear<T>`): a slot freed by index would be reused with
+whatever its element still held. For elements that hold no linear values
+they stay beside the linear ones, unchecked. The fields `items` and
+`free_slots` are bookkeeping no code outside the pool should write.
 
 ## slice_pool
 
@@ -864,18 +864,18 @@ fn realloc_slice<T>(pool: slice_pool<T>&, s: T[:], n: i64) -> T[:]
 fn recycle_all<T>(pool: slice_pool<T>&)
 fn trim(pool: slice_pool<u8>&) -> bool
 
-// Owning runs (experimental, reference §14):
-trusted fn take_slice<T>(pool: slice_pool<T>&, n: i64) -> own T[:]
-trusted fn take_copy<T>(pool: slice_pool<T>&, src: T[:]) -> own T[:]
-trusted fn release<T>(pool: slice_pool<T>&, s: own T[:])
-trusted fn resize<T>(pool: slice_pool<T>&, s: own T[:], n: i64) -> own T[:]
+// Linear runs (experimental, reference §14):
+trusted fn take_slice<T>(pool: slice_pool<T>&, n: i64) -> linear T[:]
+trusted fn take_copy<T>(pool: slice_pool<T>&, src: T[:]) -> linear T[:]
+trusted fn release<T>(pool: slice_pool<T>&, s: linear T[:])
+trusted fn resize<T>(pool: slice_pool<T>&, s: linear T[:], n: i64) -> linear T[:]
 ```
 
-The owning forms are `alloc_slice`, `alloc_copy`, `free_slice` and
-`realloc_slice` with the run typed `own T[:]`: its holder must pass it to
+The linear forms are `alloc_slice`, `alloc_copy`, `free_slice` and
+`realloc_slice` with the run typed `linear T[:]`: its holder must pass it to
 `release`, or to `resize`, which returns the run that replaces it, exactly
-once. An empty run owns nothing and is released harmlessly. Elements with
-own fields of their own are not supported in a run.
+once. An empty run holds nothing and is released harmlessly. Elements with
+linear fields of their own are not supported in a run.
 
 ```goose
 import slice_pool;

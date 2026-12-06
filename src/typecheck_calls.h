@@ -117,7 +117,7 @@ inline Val TypeCheck::CheckNamedCall(Call *c, Ident *id, TypeExpr *expected) {
                              bd ? &nomatch : nullptr, expected);
         if (!nomatch) return v;
         RewindFlow(entry);
-        // take and replace are for own values (docs/design/ownership.md):
+        // take and replace are for linear values (docs/design/ownership.md):
         // any other call of a user function of the name is that function's
         // to judge.
         if ((bd->kind == B_TAKE || bd->kind == B_REPLACE) &&
@@ -507,7 +507,7 @@ inline Val TypeCheck::ResolveCall(Call *c, vector<SFunction *> &cands, FnSpec *e
                           best.nwritten);
     }
     RecheckArgs(c, cands, best, denv, argnodes, -1, {}, entry);
-    // Where phase 2 waits, no argument has met its parameter: an own
+    // Where phase 2 waits, no argument has met its parameter: a linear
     // variable passed to one that takes it over is the callee's all the
     // same before the body runs, a block of this function written at the
     // call included.
@@ -527,7 +527,7 @@ inline Val TypeCheck::ResolveCall(Call *c, vector<SFunction *> &cands, FnSpec *e
     }
     auto argsreach = reachable;
     auto spec = GetOrCreateSpec(best, argvals, c);
-    // What the body did to the own variables around it, on every path it
+    // What the body did to the linear variables around it, on every path it
     // returns by, and to what the checker took for empty.
     OwnAgree(c, "call");
     if (ownused && (spec->fillsown || spec->inprogress)) NoteOwnFill(c);
@@ -931,7 +931,7 @@ inline bool TypeCheck::TryMatch(SFunction *sf, Call *c, vector<Val> &argvals, Ma
                     why = cat("cannot infer a type for argument ", (int64_t)i + 1);
                     return false;
                 }
-                // Only a parameter declared own takes an own value over.
+                // Only a parameter declared linear takes a linear value over.
                 if (nt->oq) nt = ast.UnownedOf(nt);
                 mi.paramtypes[i] = nt;
                 mi.tier = std::max(mi.tier, 1);
@@ -945,7 +945,7 @@ inline bool TypeCheck::TryMatch(SFunction *sf, Call *c, vector<Val> &argvals, Ma
                           TypeStr(p.type));
                 if (st && st->oq && !at->oq)
                     Append(why, ": a plain value carries no obligation, which only a function "
-                                "declared to return an own value, or a trusted fn, begins");
+                                "declared to return a linear value, or a trusted fn, begins");
                 string litwhy;
                 auto tofloat = false;
                 if (av.litelems && st && !LitElemsAt(av, st, tofloat, &litwhy) &&
@@ -1068,14 +1068,14 @@ inline TypeExpr *TypeCheck::UnifyArgRaw(TypeExpr *pt, Val &av,
         av.type->kind != TY_REF) {
         Val rv = av;
         auto st = StorageType(av);
-        // A reference to an own value's storage borrows it (BindsRef).
+        // A reference to a linear value's storage borrows it (BindsRef).
         if (st->oq && st->kind != TY_SLICE) st = ast.UnownedOf(st);
         rv.type = ast.RefTo(st, pt->line);
         rv.lvalue = false;
         return UnifyArgRaw(pt, rv, b, tier);
     }
     auto at = NaturalType(av);
-    // A parameter not declared own borrows an own argument, as its plain
+    // A parameter not declared linear borrows a linear argument, as its plain
     // type, which is what binds a type variable too.
     if (at && at->oq && !pt->oq) at = ast.UnownedOf(at);
     auto hadgen = HasGenerics(pt);
@@ -1183,7 +1183,7 @@ inline bool TypeCheck::BindTypes(TypeExpr *pt, TypeExpr *at,
                 if (at->enu->varmode)
                     bindto = ast.EnumOf(at->enu->en, at->enu->args, false, at->line);
             }
-            // `own T` binds T to what is owned.
+            // `linear T` binds T to the plain type.
             if (pt->oq && bindto->oq) bindto = ast.UnownedOf(bindto);
             for (auto &[n, t] : b)
                 if (n == name) return TypeEq(t, bindto);
@@ -2074,7 +2074,7 @@ inline void TypeCheck::ReplayEnvExits(FnSpec *spec) {
         // whether it may be assigned (EnvIs), and stays so where it was.
         v->assigned = x.assigned;
         v->maybeassigned = v->maybeassigned || x.maybeassigned;
-        // What it holds of an own value is flow as well.
+        // What it holds of a linear value is flow as well.
         if (v->owned) v->own = x.own;
         if (EnvIs(v, x)) continue;
         v->refrootknown = x.refrootknown;
@@ -2106,7 +2106,7 @@ inline void TypeCheck::NoteExit(int tf, const OuterExit *added) {
         e->assigned[i] = (!e->reached || e->assigned[i]) && isassigned(e->vars[i]);
         e->maybeassigned[i] = (e->reached && e->maybeassigned[i]) || maybe(e->vars[i]);
     }
-    // What the exit leaves of the own variables outside the body: as they
+    // What the exit leaves of the linear variables outside the body: as they
     // are here, or as the reused callee's check found them when it took it.
     auto ownat = [&](VarDef *v) {
         if (added)
@@ -2899,7 +2899,7 @@ inline void TypeCheck::CheckExternSpec(FnSpec *spec) {
         auto pt = spec->argtypes[i];
         ValidateType(pt, sf->line, VT_PARAM);
         string why;
-        // An own value crosses as its bits: the obligation is C's from there.
+        // A linear value crosses as its bits: the obligation is C's from there.
         auto shape = ast.UnownedOf(pt);
         if (!ExternParamOk(shape, why) || !DylibValueOk(sf, shape, why))
             Error(sf->line, cat("extern fn ", sf->name, ": parameter ", p.name, " of type ",
@@ -4055,8 +4055,8 @@ inline void TypeCheck::CheckReturn(Return *r) {
         RecordReturn(tspec, vals, r);
     }
     // The return leaves every scope of its function, and of the calls
-    // between here and it: nothing they declared may still hold an own
-    // value, but for a trusted fn's own parameters at its own return.
+    // between here and it: nothing they declared may still hold a linear
+    // value, but for a trusted fn's linear parameters at its own return.
     auto local = tf == (int)frames.size() - 1;
     RequireOwnConsumed(frames[tf].varbase, r,
                        local ? string("this return")
@@ -4164,7 +4164,8 @@ inline Val TypeCheck::CheckFunValCall(Call *c, const FnValBind &fb, TypeExpr *ex
             auto nt = NaturalType(argvals[i]);
             if (!nt || nt->kind == TY_VOID || nt == fntype)
                 Error(c->args[i], "cannot infer a type for this argument");
-            // An untyped parameter borrows an own value, as a function's does.
+            // An untyped parameter borrows a linear value, as a function's
+            // does.
             if (nt->oq) nt = ast.UnownedOf(nt);
             ptypes.push_back(nt);
         }
@@ -4214,7 +4215,7 @@ inline Val TypeCheck::CheckFunValCall(Call *c, const FnValBind &fb, TypeExpr *ex
         auto vd = NewVar(params[i].name, ptypes[i], c->line, params[i].isvar);
         vd->assigned = vd->maybeassigned = true;
         TrackOwn(vd);
-        // A borrow of what an own variable holds or points at: a take()
+        // A borrow of what a linear variable holds or points at: a take()
         // through it is one through that variable (OwnPath).
         if (ownused && !params[i].isvar && IsPlainRef(ptypes[i]) && !ptypes[i]->oq) {
             auto an = c->args[i];
@@ -4256,7 +4257,7 @@ inline Val TypeCheck::CheckFunValCall(Call *c, const FnValBind &fb, TypeExpr *ex
             DestScope rd(*this, dest);
             v = CheckValue(c->fvbody->tail, nullptr);
             NoRelRefCopy(c->fvbody->tail, v.type);
-            // The block's value is the call's: an own one moves into it.
+            // The block's value is the call's: a linear one moves into it.
             if (v.type && !v.isnull && !v.emptyarr && (ownused || v.type->oq) && HoldsOwn(v.type))
                 ConsumeOwn(c->fvbody->tail, v.pointee);
         }

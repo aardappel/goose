@@ -1033,7 +1033,7 @@ inline void TypeCheck::MergeFlow(const FlowState &a, const FlowState &b) {
 
 // Optional narrowing (§3.8): a bare optional variable as a condition, and
 // the obvious compositions. `sense` = the region where cond is true.
-// `ownonly` leaves the types alone and settles just what an own optional
+// `ownonly` leaves the types alone and settles just what a linear optional
 // found null owes, where a `while` exits on its condition.
 inline void TypeCheck::NarrowCond(Node *cond, bool sense, bool ownonly) {
     if (auto id = Is<Ident>(cond)) {
@@ -1041,7 +1041,7 @@ inline void TypeCheck::NarrowCond(Node *cond, bool sense, bool ownonly) {
         auto t = id->vdef->type;
         if (t && t->kind == TY_REF && t->ref->optional && sense && !id->vdef->narrowed && !ownonly)
             SetNarrowed(id->vdef, NarrowedRef(t, cond->line));
-        // An own optional found null holds nothing: there is no obligation
+        // A linear optional found null holds nothing: there is no obligation
         // left on this path.
         if (t && IsOptional(t) && !sense && id->vdef->owned && id->vdef->own.state == OS_HELD) {
             id->vdef->own.state = OS_EMPTY;
@@ -1911,7 +1911,7 @@ inline TypeCheck::Scope TypeCheck::CheckLoopPasses(Node *x, FlowState &head,
         auto lp = cur.looppasses.back();
         cur.looppasses.pop_back();
         auto next = sc.backedges ? JoinFlow(entry, sc.backedge) : entry;
-        // An own variable held on entry that an iteration consumed: the
+        // A linear variable held on entry that an iteration consumed: the
         // next pass meets it at the consume, which says so (UseOwn).
         if (ownused) {
             size_t p = 0;
@@ -2106,16 +2106,16 @@ inline void TypeCheck::CheckFor(ForLoop *x) {
                              "&x binding form (copies are not supported)");
                 bindtype = LoadType(elem);
             }
-            // An element holding an own value is not copied out of the array
+            // An element holding a linear value is not copied out of the array
             // (docs/design/ownership.md 4.2): a struct of them binds by
             // reference, and a handle as the borrow of it, its plain type.
             if (HoldsOwn(elem)) {
                 if (!elem->oq) {
                     if (!byref)
-                        Error(x, cat("elements holding own values (", TypeStr(elem), ") are not "
+                        Error(x, cat("elements holding linear values (", TypeStr(elem), ") are not "
                                      "copied: bind them by reference, as for &", x->var, " in ..."));
                 } else if (byref && elem->kind != TY_REF) {
-                    Error(x, cat("an own value's slot is not bound by reference: `for ", x->var,
+                    Error(x, cat("a linear value's slot is not bound by reference: `for ", x->var,
                                  " in ...` borrows each ", TypeStr(elem),
                                  ", and take() or pop() moves one out"));
                 } else {
@@ -2398,7 +2398,7 @@ inline void TypeCheck::CheckDefer(Defer *d) {
         CheckBlockVal(d->body, nullptr, false);
     }
     PopScope();
-    // An own variable the body consumes it claims (docs/design/ownership.md
+    // A linear variable the body consumes it claims (docs/design/ownership.md
     // 4.3): every exit of the block the defer is written in then releases
     // it, and until one does the code after the defer may still use it.
     vector<VarDef *> claimed;
@@ -2625,7 +2625,7 @@ inline void TypeCheck::CheckStmtExpr(Node *n) {
     if (auto x = Is<MatchExpr>(n)) { CheckMatch(x, nullptr, false); n->exprtype = ast.voidtype; return; }
     if (auto x = Is<EarlyBlock>(n)) { CheckEarlyBlock(x, nullptr, false); n->exprtype = ast.voidtype; return; }
     if (auto x = Is<LoopExpr>(n)) { CheckLoop(x, nullptr, false); n->exprtype = ast.voidtype; return; }
-    // An own value the statement made and nothing took is dropped with it.
+    // A linear value the statement made and nothing took is dropped with it.
     auto fresh = cur.ownfresh.size();
     NoUntypedEmptyArray(CheckValue(n, nullptr), n, "a statement");
     NoOwnDropped(fresh);
@@ -2741,7 +2741,7 @@ inline void TypeCheck::CheckVarDecl(VarDecl *vd, bool global) {
             // A reference result decays to a copy of a fixed-size pointee,
             // as a single binding's does, unless the declaration binds by
             // reference (`.=`); one to a non-fixed value binds it (§4.1).
-            // An own result is the handle it is, which the name now holds.
+            // A linear result is the handle it is, which the name now holds.
             auto ownref = rets[i].type->oq && IsPlainRef(rets[i].type);
             auto rv = vd->byref || ownref || IsNonFixedRef(rets[i]) ? rets[i]
                                                                       : DecayRef(rets[i]);
@@ -2781,7 +2781,7 @@ inline void TypeCheck::CheckVarDecl(VarDecl *vd, bool global) {
                 // reference, a reference or slice value as it is (§3.8).
                 v = CheckV(vd->inits[i], nullptr);
                 if (v.isnull) Error(vd->inits[i], "null needs an annotated optional type");
-                // A reference to an own value borrows it.
+                // A reference to a linear value borrows it.
                 if (v.type->oq && IsRefOrSlice(v.type)) v.type = ast.UnownedOf(v.type);
                 if (v.lvalue && !IsRefOrSlice(v.type)) {
                     vd->inits[i] = AutoRef(vd->inits[i], v);
@@ -2806,7 +2806,7 @@ inline void TypeCheck::CheckVarDecl(VarDecl *vd, bool global) {
                 // one of a reference to such a value is that reference,
                 // which CheckValue keeps.
                 if (!ann && IsNonFixedLValue(v)) vd->inits[i] = AutoRef(vd->inits[i], v);
-                // A declaration without a type takes over an own value
+                // A declaration without a type takes over a linear value
                 // that nothing holds yet (docs/design/ownership.md 4.3),
                 // and none that a variable holds (OwnVarNamed).
                 if (!ann && v.type && !v.isnull && !v.emptyarr && (ownused || v.type->oq) &&
@@ -2816,8 +2816,8 @@ inline void TypeCheck::CheckVarDecl(VarDecl *vd, bool global) {
                         auto isref = IsPlainRef(v.type);
                         auto copies = isref && !HoldsOwn(v.type->ref->sub);
                         Error(vd->inits[i],
-                              cat(decl, " = ", src->name, " does not say what becomes of the own "
-                                  "value ", src->name, " holds: write ", decl, ": ",
+                              cat(decl, " = ", src->name, " does not say what becomes of the "
+                                  "linear value ", src->name, " holds: write ", decl, ": ",
                                   TypeStr(v.type), " = ", src->name, " to move it",
                                   copies ? ", " : " or ", decl, " .= ", src->name,
                                   " to borrow it",
@@ -2867,12 +2867,12 @@ inline void TypeCheck::CheckVarDecl(VarDecl *vd, bool global) {
         d->constfval = v.fval;
         d->constfrom = d->constlit ? v.constfrom : nullptr;
         Finish(d, ann ? ann : v.type, &v, vd->inits[i]);
-        // A struct built here holds nothing in the own fields its literal
+        // A struct built here holds nothing in the linear fields its literal
         // left out, and an optional or a slice given a null or a [] nothing.
         if (d->owned && !d->type->oq) d->own.empty = LitEmptyLeaves(vd->inits[i], d->type);
         if (d->owned && d->type->oq && OwnEmptyable(d->type) && OwnNothing(vd->inits[i]))
             d->own.state = OS_EMPTY;
-        // A `let` reference bound to what an own variable holds or points
+        // A `let` reference bound to what a linear variable holds or points
         // at: a take() through it is one through that variable (OwnPath).
         if (ownused && !vd->isvar && !global && IsPlainRef(d->type) && !d->type->oq) {
             auto in = vd->inits[i];
@@ -3093,7 +3093,7 @@ inline void TypeCheck::CheckAssign(Assign *a) {
     auto v = CheckAssignedValue(a, target, arr, built,
                                 Dest(lv, lv.var && IsRefOrSlice(target), lv.reached));
     // The store writes over what the location holds once the value has
-    // been computed, which may have taken an own value out of it.
+    // been computed, which may have taken a linear value out of it.
     auto ownstore = OwnAssign(a, lv, target);
     NoteKill(a->lval, lv, target, v, killat);
     if (lv.var) {

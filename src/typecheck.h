@@ -331,7 +331,7 @@ struct TypeCheck {
         // in (CheckLoopPasses).
         FlowState backedge;
         bool backedges = false;
-        // A `defer` written in it claimed an own variable (CheckDefer).
+        // A `defer` written in it claimed a linear variable (CheckDefer).
         bool ownclaims = false;
     };
 
@@ -1055,7 +1055,7 @@ struct TypeCheck {
 
     // Substitutes generic parameter names in t using the current lexical
     // bindings; returns t itself when nothing changed. A `const T` keeps its
-    // qualifier whatever T is bound to, and so does an `own T`.
+    // qualifier whatever T is bound to, and so does a `linear T`.
     TypeExpr *Subst(TypeExpr *t) {
         auto n = SubstRaw(t);
         if (t->cq && !n->cq) n = ast.ConstOf(n);
@@ -1266,10 +1266,10 @@ struct TypeCheck {
     bool HoldsPlainRef(TypeExpr *t);
     bool HasDefault(TypeExpr *t, string &why);
 
-    // Ownership (docs/design/ownership.md). A type holds an obligation where
-    // it is `own` or holds an `own` value by value; a slot of such a type can
-    // be emptied where every `own` value in it is an optional reference or a
-    // slice, whose null or empty value holds nothing.
+    // Linear values (docs/design/ownership.md). A type holds an obligation
+    // where it is `linear` or holds a `linear` value by value; a slot of such a
+    // type can be emptied where every `linear` value in it is an optional
+    // reference or a slice, whose null or empty value holds nothing.
     bool HoldsOwn(TypeExpr *t);
     bool OwnEmptyable(TypeExpr *t);
     void ValidateOwn(TypeExpr *t, Line l, int pos);
@@ -1522,12 +1522,12 @@ struct TypeCheck {
 
     FlowState SaveFlow();
     void RestoreFlow(const FlowState &f);
-    // Where the check of a node begins: the flow there, and how many own
+    // Where the check of a node begins: the flow there, and how many linear
     // values nothing had taken yet (BodyState::ownfresh). A node checked more
     // than once -- a call's arguments, for their types and then against
     // their parameters -- is checked from where it began each time
     // (RewindFlow), so that what its checks do to the flow is done once:
-    // assigning a `let` and consuming an own value are not things a second
+    // assigning a `let` and consuming a linear value are not things a second
     // check can do again. What a check learns that is no flow -- types,
     // roots, the growths logged -- stays.
     struct FlowMark {
@@ -1559,7 +1559,7 @@ struct TypeCheck {
     // Whether checking n may do anything to the flow: an expression of
     // names, literals, fields, elements and operators does nothing to it,
     // and anything else -- a call, a control construct, a literal that may
-    // take an own value over -- may.
+    // take a linear value over -- may.
     static bool MayAffectFlow(const Node *n) {
         if (!n) return false;
         switch (n->nkind) {
@@ -2582,13 +2582,13 @@ struct TypeCheck {
     bool InDeferBody();
 
     // ------------------------------------------------------------------
-    // Ownership (docs/design/ownership.md; typecheck_own.h): the obligation
-    // an `own` value carries, as flow state of the variable holding it.
+    // Linear values (docs/design/ownership.md; typecheck_own.h): the obligation
+    // a `linear` value carries, as flow state of the variable holding it.
 
     // Set by the first variable or value that carries one: a program
     // without any pays a test where the rules below would look.
     bool ownused = false;
-    // An own field of a struct type, by value at any depth: its path of
+    // A linear field of a struct type, by value at any depth: its path of
     // field names, each after a '.', and its type. A struct's are numbered
     // in declaration order, which is their bit in OwnFlow::empty.
     struct OwnLeaf {
@@ -3016,7 +3016,7 @@ struct TypeCheck {
         // The parts of holders emptied on every path here (Kill), part of
         // the flow state, which a branch joins and a loop's head takes.
         vector<Kill> kills;
-        // The own values made so far that nothing has taken over yet: a
+        // The linear values made so far that nothing has taken over yet: a
         // call's result, a literal (NoteOwnFresh). One left when its
         // statement ends was dropped (NoOwnDropped).
         vector<Node *> ownfresh;

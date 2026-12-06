@@ -218,7 +218,7 @@ inline void ResolveTypeNames(Ast &ast) {
             *t = *target;
             t->line = line;
             t->cq = cq;   // `const` on the use or any alias in the chain stays.
-            t->oq = oq;   // And so does `own`.
+            t->oq = oq;   // And so does `linear`.
         }
         t->aliasuse = firstalias;
     }

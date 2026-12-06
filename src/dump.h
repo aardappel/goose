@@ -65,8 +65,8 @@ inline void TypeExpr::Dump(string &s, size_t limit) const {
             if (IsRefOrSlice(p)) return true;
         return false;
     };
-    // `own` binds as `const` does, and is written before it.
-    if (oq) s += "own ";
+    // `linear` binds as `const` does, and is written before it.
+    if (oq) s += "linear ";
     if (cq) s += "const ";
     auto SubDump = [&](const TypeExpr *inner) {
         // An index type takes no postfix of its own: `(u32 in a)[>..]`.
@@ -397,7 +397,7 @@ inline void ConstQuery::Dump(string &s, int) const {
         s += ", ";
         types[1]->Dump(s);
     } else if (query == Q_HOLDS_OWN) {
-        s += "holds_own<";
+        s += "holds_linear<";
         types[0]->Dump(s);
     } else {
         Append(s, "has_default<", name);

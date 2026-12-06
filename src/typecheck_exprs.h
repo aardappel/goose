@@ -840,7 +840,7 @@ inline TypeExpr *TypeCheck::StorageType(const Val &v) {
 
 inline bool TypeCheck::BindsRef(const Val &v, TypeExpr *dt) {
     if (dt->kind != TY_REF || !v.lvalue || v.type->kind == TY_REF || v.isnull) return false;
-    // A reference to an own value's storage borrows it, as its plain type.
+    // A reference to a linear value's storage borrows it, as its plain type.
     auto st = StorageType(v);
     return TypeEq(st->oq && st->kind != TY_SLICE ? ast.UnownedOf(st) : st, dt->ref->sub);
 }
@@ -967,12 +967,12 @@ inline Val TypeCheck::CheckInferredResult(Node *&n, FnSpec *tspec) {
         Error(n, "cannot infer the element type of []: an omitted result type is taken from "
                  "the value returned (§7.1); declare the function's result type");
     if (IsNonFixedLValue(v) && !IsOwnLocal(n)) n = AutoRef(n, v);
-    // An own value returned is the caller's from here on: one nothing holds
+    // A linear value returned is the caller's from here on: one nothing holds
     // yet, where the result type is inferred (OwnVarNamed).
     if (v.type && !v.isnull && !v.emptyarr && (ownused || v.type->oq) && HoldsOwn(v.type)) {
         if (auto src = OwnVarNamed(n); src && !v.pointee)
             Error(n, cat("the result type of ", tspec->sf->name, " is inferred, which does not "
-                         "say that the own value ", src->name, " holds moves out: declare it "
+                         "say that the linear value ", src->name, " holds moves out: declare it "
                          "(-> ", TypeStr(v.type), ")"));
         ConsumeOwn(n, v.pointee);
     }
@@ -1020,7 +1020,7 @@ inline Val TypeCheck::CheckValue(Node *&n, TypeExpr *expected, bool callsite, bo
     if (auto c = Is<Call>(n); c && c->builtin == B_DEFAULT &&
         v.type->kind != TY_ARRAY && Is<StructLit>(c->defaultinit))
         n = c->defaultinit;
-    // An own value (docs/design/ownership.md) meets no destination type
+    // A linear value (docs/design/ownership.md) meets no destination type
     // here as what it is where a variable or a fresh value gives it, which
     // whatever takes it consumes: a handle stays the reference it is. Read
     // out of other storage it is a borrow, of its plain type.
@@ -1086,7 +1086,7 @@ inline Val TypeCheck::CheckValueAt(Node *&n, TypeExpr *expected, Dest d, bool ca
 inline Val TypeCheck::Operand(Node *n) {
     DestScope ds(*this, Dest {});
     auto v = DecayRef(CheckV(n, nullptr));
-    // An operator reads an own value, which borrows it.
+    // An operator reads a linear value, which borrows it.
     if (v.type && v.type->oq) v.type = ast.UnownedOf(v.type);
     n->exprtype = v.type;
     // An operator computes with the number an index type holds (§3.11), so
@@ -1146,19 +1146,19 @@ inline void TypeCheck::MustFit(Val &v, Node *n, TypeExpr *dt) {
 // roots).
 inline bool TypeCheck::FitsAt(Val &v, TypeExpr *dt) {
     if (!dt->oq && !(v.type && v.type->oq)) return FitsPlain(v, dt);
-    // Ownership (docs/design/ownership.md): a destination that is not own
-    // borrows an own value, as its plain type. An own destination takes an
-    // own value, a null or a [], which hold nothing, and in a trusted fn a
-    // plain value, whose obligation begins there.
+    // Linear values (docs/design/ownership.md): a destination that is not
+    // linear borrows a linear value, as its plain type. A linear destination
+    // takes a linear value, a null or a [], which hold nothing, and in a
+    // trusted fn a plain value, whose obligation begins there.
     if (!dt->oq) {
         if (!BindsRef(v, dt)) v.type = ast.UnownedOf(v.type);
         return FitsPlain(v, dt);
     }
     if (!v.type->oq && !v.isnull && !v.emptyarr && !InTrusted()) {
-        fitfail = cat("expected an own value of type ", TypeStr(dt), ", got a ",
+        fitfail = cat("expected a linear value of type ", TypeStr(dt), ", got a ",
                       TypeStr(BindsRef(v, ast.UnownedOf(dt)) ? ast.UnownedOf(dt) : v.type),
-                      ", which carries no obligation: only a function declared to return an "
-                      "own value, or a trusted fn, makes one");
+                      ", which carries no obligation: only a function declared to return a "
+                      "linear value, or a trusted fn, makes one");
         return false;
     }
     if (v.type->oq) v.type = ast.UnownedOf(v.type);
@@ -1512,7 +1512,7 @@ inline TypeExpr *TypeCheck::UnifyBranch(TypeExpr *a, TypeExpr *b, Node *at, bool
     if (!b) return a;
     if (TypeEq(a, b)) return a;
     if (a->oq != b->oq && wantvalue)
-        Error(at, cat("branches disagree: one gives an own value (", TypeStr(a->oq ? a : b),
+        Error(at, cat("branches disagree: one gives a linear value (", TypeStr(a->oq ? a : b),
                       "), which moves, and the other a ", TypeStr(a->oq ? b : a),
                       ", which it only borrows"));
     if (TopConstEq(a, b)) return a->cq ? a : b;   // Read-only in one branch: in both.

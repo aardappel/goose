@@ -205,8 +205,8 @@ inline constexpr BuiltinDoc builtindocs[] = {
     { B_ALLOC_SLICE, "alloc_slice(a, n: i64) -> T[:]", "Allocates or reuses a default-initialized run of `n` elements in a `reusable[]` pool. Deprecated: prefer `slice_pool<T>`." },
     { B_REALLOC_SLICE, "realloc_slice(a, s: T[:], n: i64) -> T[:]", "Resizes pool slice `s` to `n` elements in a `reusable[]` pool. Deprecated: prefer `slice_pool<T>`." },
     { B_FREE_SLICE, "free_slice(a, s: T[:])", "Marks slice `s` available for reuse in a `reusable[]` pool. Deprecated: prefer `slice_pool<T>`." },
-    { B_TAKE, "take(place) -> T", "Returns the own value storage `place` holds and leaves the place empty: null, or the empty slice." },
-    { B_REPLACE, "replace(place, v: T) -> T", "Stores own value `v` in storage `place` and returns the own value that was there, to be consumed." },
+    { B_TAKE, "take(place) -> T", "Returns the linear value storage `place` holds and leaves the place empty: null, or the empty slice." },
+    { B_REPLACE, "replace(place, v: T) -> T", "Stores linear value `v` in storage `place` and returns the linear value that was there, to be consumed." },
 };
 
 static_assert(sizeof(builtindocs) / sizeof(builtindocs[0]) == B_COUNT,

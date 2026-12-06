@@ -79,7 +79,7 @@ only in one position and names everywhere else: `from` after a `return`
 value, `upto` after an unsigned type in a type, `inline` and `checkfree`
 before `fn`, `deprecated` before the other function qualifiers, `fields`,
 `variants` and `types` in a `const for` header, `has_default`, `same` and
-`holds_own` in a `const if` or `const assert` condition, and `assert` after
+`holds_linear` in a `const if` or `const assert` condition, and `assert` after
 `const`. `in` is a keyword throughout.
 
 **Integer literals** are decimal (`42`) or hexadecimal (`0xFF`). The whole
@@ -2575,70 +2575,71 @@ Pass an owner as `slice_pool<T>&`, and use its `items` array for indexing and
 slicing. The [library contract](stdlib.md#slice_pool) covers defaults,
 subranges, empty slices, high-water storage and relocation.
 
-### Owning handles
+### Linear handles
 
 A slot or a run that is taken and never given back is a leak, and one given
-back twice puts two owners on the same storage. Declaring the handle `own`
-makes giving it back exactly once a rule the checker follows. This is the
-linear form of [design/ownership.md](design/ownership.md), implemented to
-gain experience with it: the rules here may still change.
+back twice is handed out twice, to two users of the same storage. Declaring
+the handle `linear` makes giving it back exactly once a rule the checker
+follows. This is the linear form of
+[design/ownership.md](design/ownership.md), implemented to gain experience
+with it: the rules here may still change.
 
-`own` is a type qualifier, written before the type: `own Conn&`,
-`own Conn?`, `own u8[:]`, `own Window` for a struct, `own u64` for an integer
-handle from C. A value of such a type carries an obligation. It is not
-copied, and on every path through the function holding it exactly one thing
-*consumes* it:
+`linear` is a type qualifier, written before the type: `linear Conn&`,
+`linear Conn?`, `linear u8[:]`, `linear Window` for a struct, `linear u64`
+for an integer handle from C. A value of such a type carries an obligation.
+It is not copied, and on every path through the function holding it exactly
+one thing *consumes* it:
 
-* passing it to a parameter declared `own`;
-* returning it from a function whose result is declared `own`;
-* storing it where the type says `own`: a field of a struct literal, an
+* passing it to a parameter declared `linear`;
+* returning it from a function whose result is declared `linear`;
+* storing it where the type says `linear`: a field of a struct literal, an
   element pushed onto an array, a `replace`;
 * binding it to a variable whose declaration writes the type:
-  `let b: own Conn& = a;` moves, and `a` holds nothing afterwards;
+  `let b: linear Conn& = a;` moves, and `a` holds nothing afterwards;
 * a `defer` that does one of these, which claims it for every exit of the
   block the `defer` is in.
 
 Every other use *borrows* it as its plain type: reading and writing through
 it, passing it to a parameter declared `Conn&` or left untyped, comparing
-it. A borrow discharges nothing. `own` is checked and then erased: there are
-no destructors, and no code runs at a scope exit.
+it. A borrow discharges nothing. `linear` is checked and then erased: there
+are no destructors, and no code runs at a scope exit.
 
 A declaration without a type takes over a value that nothing holds yet, such
 as the result of `open(1)` below. One that a variable holds it does not
 take: `let b = a;` is an error, because nothing in it would say which of
-three things is meant, and each has a spelling. `let b: own Conn& = a;`
+three things is meant, and each has a spelling. `let b: linear Conn& = a;`
 moves, `let b .= a;` borrows, and `let c = copy(a);` copies what `a` refers
-to, where that holds no own value itself. A function whose result type is
+to, where that holds no linear value itself. A function whose result type is
 inferred is held to the same: it returns a handle it was given only by
-declaring `-> own Conn&`.
+declaring `-> linear Conn&`.
 
 The pools give and take such handles beside their plain operations:
 
 | Operation | Meaning |
 |---|---|
-| `p.take(v) -> own T&` | a slot holding `v`, chosen as `alloc_ref` chooses it |
-| `p.take_with() { … } -> own T&` | the same, built in the slot, as `alloc_with` |
+| `p.take(v) -> linear T&` | a slot holding `v`, chosen as `alloc_ref` chooses it |
+| `p.take_with() { … } -> linear T&` | the same, built in the slot, as `alloc_with` |
 | `p.release(h)` | ends the claim and frees the slot |
-| `p.release(h) { … }` | the same for an element with own fields: the block is given the element as `it` and must `take` every one of them |
-| `p.release_all() { … }` | empties the pool, moving every element to the block; how a local pool of own-holding elements ends |
-| `s.take_slice(n) -> own T[:]`, `s.take_copy(src) -> own T[:]` | a run, as `alloc_slice` and `alloc_copy` give it |
+| `p.release(h) { … }` | the same for an element with linear fields: the block is given the element as `it` and must `take` every one of them |
+| `p.release_all() { … }` | empties the pool, moving every element to the block; how a local pool of linear-holding elements ends |
+| `s.take_slice(n) -> linear T[:]`, `s.take_copy(src) -> linear T[:]` | a run, as `alloc_slice` and `alloc_copy` give it |
 | `s.release(r)` | ends the claim and frees the run |
-| `s.resize(r, n) -> own T[:]` | consumes the run and returns the one that replaces it |
+| `s.resize(r, n) -> linear T[:]` | consumes the run and returns the one that replaces it |
 
 ```goose
 import slice_pool;
 import slot_pool;
 
-struct Conn { id: i64, input: own u8[:] }
+struct Conn { id: i64, input: linear u8[:] }
 
 var bytes = slice_pool<u8> {};
 var conns = slot_pool<Conn> {};
 
-fn open(id: i64) -> own Conn& {
+fn open(id: i64) -> linear Conn& {
     conns.take(Conn { id: id, input: bytes.take_slice(4) })
 }
 
-fn close(c: own Conn&) {
+fn close(c: linear Conn&) {
     conns.release(c) { bytes.release(take(it.input)); };
 }
 
@@ -2692,39 +2693,40 @@ loop may not consume a handle its next iteration would find gone, and a call
 that may leave by a `return … from` ([section 20](#return--from)) may not be
 made while an unclaimed handle is held: claim it with a `defer` first.
 
-**Fields.** A field may own. Its type is `own T?` or `own T[:]`, the two own
-types with an empty value (null, and the empty run), or a struct of such
-fields; a struct holding own fields is fixed-size and is itself not copied.
-A [relative link](#11-relative-references) may own as well,
-`own Node&<u32 in nodes.items>?`: four bytes in place of a pointer, read
-and taken as the `own Node?` it stands for.
+**Fields.** A field may be linear. Its type is `linear T?` or
+`linear T[:]`, the two linear types with an empty value (null, and the empty
+run), or a struct of such fields; a struct holding linear fields is
+fixed-size and is itself not copied.
+A [relative link](#11-relative-references) may be linear as well,
+`linear Node&<u32 in nodes.items>?`: four bytes in place of a pointer, read
+and taken as the `linear Node?` it stands for.
 Storage holds a live value or an empty one at all times, and gives it up
 only through two builtins:
 
 * `take(place)` returns the value a place holds and leaves the place empty;
 * `replace(place, v)` stores `v` and returns what was there, to be consumed.
 
-Assigning over an own field would drop what it holds, so it is an error
+Assigning over a linear field would drop what it holds, so it is an error
 unless the code has just emptied the field, as `grow` above does. What the
 checker has seen emptied through a variable it forgets at any other store of
-an own value, and at a call that may make one: a block that empties an
+a linear value, and at a call that may make one: a block that empties an
 element takes its fields into variables first, and stores them afterwards.
-A variable of type `own T?` or `own T[:]` that is known empty owes nothing:
-one written as `null` or `[]`, one a `take` emptied, and one a condition
-found null.
+A variable of type `linear T?` or `linear T[:]` that is known empty owes
+nothing: one written as `null` or `[]`, one a `take` emptied, and one a
+condition found null.
 
 ```goose
 import slot_pool;
-struct Node { key: i64, next: own Node? }
+struct Node { key: i64, next: linear Node? }
 var nodes = slot_pool<Node> {};
 
 fn main() {
-    var head: own Node? = null;
+    var head: linear Node? = null;
     for k in 3 { head .= nodes.take(Node { key: k, next: take(head) }); }
     var sum = 0;
     while head {
         sum += head.key;
-        var rest: own Node? = null;
+        var rest: linear Node? = null;
         nodes.release(head) { rest .= take(it.next); };
         head .= rest;
     }
@@ -2742,33 +2744,34 @@ another pool, as [`index_of`](#members) does when given a message. A relative
 link keeps the pool in its type: a handle taken out of one is known to be
 that pool's, and storing another pool's handle in it is a compile error.
 
-A pool whose elements hold own values has the owning operations only. Its
+A pool whose elements hold linear values has the linear operations only. Its
 `alloc_ref`, `free`, `recycle_all` and their kin are compile errors, since a
-slot freed by index would be reused with whatever its element still owned;
-the library says so with `const assert !holds_own<T>`. What remains outside
-the checker is the pool's own bookkeeping: `items` and `free_slots` are
-ordinary fields, and code that writes them directly can still lose a slot.
+slot freed by index would be reused with whatever its element still held;
+the library says so with `const assert !holds_linear<T>`. What remains
+outside the checker is the pool's own bookkeeping: `items` and `free_slots`
+are ordinary fields, and code that writes them directly can still lose a
+slot.
 
-**Arrays.** A growable array may hold elements with own fields. `push` moves
-an element in and `pop` moves one out; `clear`, `pop_n`, `resize`, `copy`
-and assignment of the whole array are rejected, and a `for` over it binds
-by reference. A local array of such elements must be empty where its scope
-ends, which is the one check ownership adds to a running program: it aborts
-otherwise, naming the declaration. A global one has no scope exit.
+**Arrays.** A growable array may hold elements with linear fields. `push`
+moves an element in and `pop` moves one out; `clear`, `pop_n`, `resize`,
+`copy` and assignment of the whole array are rejected, and a `for` over it
+binds by reference. A local array of such elements must be empty where its
+scope ends, which is the one check `linear` adds to a running program: it
+aborts otherwise, naming the declaration. A global one has no scope exit.
 
 **`trusted fn`.** An obligation begins and ends in a function declared
-`trusted`: only there may a plain value be returned as `own`, an `own`
-parameter end without a consumer, and a slot holding own fields be
+`trusted`: only there may a plain value be returned as `linear`, a `linear`
+parameter end without a consumer, and a slot holding linear fields be
 overwritten. The checker still holds a trusted fn to one thing: where it
-ends a handle's claim, the own fields of the element the handle points at
+ends a handle's claim, the linear fields of the element the handle points at
 must all be known empty, which is why `release` needs its block for a `Conn`.
-The pools' owning operations are trusted fns written in Goose. Wrapping a
+The pools' linear operations are trusted fns written in Goose. Wrapping a
 resource from C is the other use:
 
 ```goose
 var open_windows = 0;
-trusted fn window_open() -> own u64 { open_windows += 1; return 7; }
-trusted fn window_close(w: own u64) { open_windows -= 1; }
+trusted fn window_open() -> linear u64 { open_windows += 1; return 7; }
+trusted fn window_close(w: linear u64) { open_windows -= 1; }
 
 fn main() {
     let w = window_open();
@@ -2781,14 +2784,14 @@ fn main() {
 window 7, open 1
 ```
 
-**Limits.** An own value does not cross a thread boundary, a queue or a
+**Limits.** A linear value does not cross a thread boundary, a queue or a
 serialized image. It may not be an enum's payload, an element of a fixed or
 frozen array, a field of a root struct, or a global that is not an optional,
-a slice or an array. A slice of elements with own fields
+a slice or an array. A slice of elements with linear fields
 cannot be released as a run: keep such elements in a `slot_pool`. The plain
 pool operations (`alloc_ref`, `free`, `free_slice`) remain and are not
-checked: a pool's slots are owned as far as they are taken and released
-through the operations above.
+checked: the rule covers a pool's slots as far as they are taken and
+released through the operations above.
 
 ### Deprecated builtin pools
 
@@ -3326,9 +3329,9 @@ declares a written `= …`, a default equal to the type's zero included;
 nothing is evaluated. `same<T1, T2>` is `true` when the two types are
 identical after substitution, `const` qualification included, so
 `same<V, Shape.Dot>` picks a variant and `same<T, i64>` a generic
-instantiation. `holds_own<T>` is `true` when a value of the type carries an
-obligation or has a part that does ([section 14](#owning-handles)): an
-`own` type, a struct with an own field, an array of either.
+instantiation. `holds_linear<T>` is `true` when a value of the type carries an
+obligation or has a part that does ([section 14](#linear-handles)): a
+`linear` type, a struct with a linear field, an array of either.
 
 The branch not chosen is parsed but never checked, which is the point: a
 `const if` over a field can write to it in one branch and leave it alone in
@@ -3347,7 +3350,7 @@ instantiated with:
 
 ```goose
 fn fill<T>(dst: T[:], v: T) {
-    const assert !holds_own<T>, "fill copies v, which a T that holds own values does not allow";
+    const assert !holds_linear<T>, "fill copies v, which a T that holds linear values does not allow";
     for i in dst.len { dst[i] = v; }
 }
 
@@ -4557,7 +4560,7 @@ standard library, written in Goose under `stdlib/` and documented in
 | `abort(msg)`, `exit(code)` | end the program; neither returns | [20](#stopping-the-program) |
 | `copy(x) -> T` | a fresh copy of the stored value `x` names | [4](#copies-are-visible) |
 | `default<T>() -> T` | the value a fixed-size `T` has before anything is written to it, declared defaults applied | [8](#field-defaults) |
-| `take(place) -> T`, `replace(place, v) -> T` | the own value a place holds, leaving it empty or holding `v` | [14](#owning-handles) |
+| `take(place) -> T`, `replace(place, v) -> T` | the linear value a place holds, leaving it empty or holding `v` | [14](#linear-handles) |
 | `hardware_threads()`, `thread_spawn(worker, args…)`, `thread_spawn_contained(worker, args…)`, `thread_wait(id)`, `thread_wait(id, msg)` | workers | [22](#22-threads) |
 | `qput(v)`, `qget<T>()`, `qpoll<T>()`, `qlimit<T>(n)` | the typed queues | [22](#22-threads) |
 | `to_bytes(a)`, `to_bytes(a, out)`, `bytes_of(a)`, `from_bytes<T[>..]>(b)` | serialization | [23](#23-serialization) |
@@ -4584,9 +4587,9 @@ varint i8 i16 i32 i64 u8 u16 u32 u64 f32 f64`.
 (after a `return` value), `upto` (after an unsigned type in a type),
 `inline`, `checkfree` and `trusted` (before `fn`, `recursive`, `simd` or
 `thread_fn`), `deprecated` (before the other function qualifiers, optionally
-followed by a string), `own` (before a type), `fields`, `variants` and
+followed by a string), `linear` (before a type), `fields`, `variants` and
 `types` (in a `const for` header),
-`has_default`, `same` and `holds_own` (in a `const if` or `const assert`
+`has_default`, `same` and `holds_linear` (in a `const if` or `const assert`
 condition), `assert` (after `const`).
 
 **Operators**, tightest first; the precedence is Rust's:

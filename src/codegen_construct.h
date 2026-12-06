@@ -318,7 +318,7 @@ inline bool CodeGen::HasSelfRelRef(TypeExpr *t) {
 // its destination only as the named result built there (§3.9, §7.3): the
 // checker allows nothing else (TypeCheck::AllowNamedResult), and a copy
 // would keep offsets measured from the local.
-// Leaves the own values the C lvalue lv of type t holds empty
+// Leaves the linear values the C lvalue lv of type t holds empty
 // (docs/design/ownership.md): a null reference, an empty slice, each of them
 // all zero bits, as their default is (EmitDefaultInto).
 inline void CodeGen::EmitOwnEmpty(const string &lv, TypeExpr *t) {
@@ -341,7 +341,7 @@ inline string CodeGen::OwnPlace(Node *n, TypeExpr *t) {
     auto lv = GenLocNow(n);
     if (lv.t->kind == TY_REF && t->kind != TY_REF) DerefLoc(lv);
     if (!lv.val || lv.ispref)
-        Fail(n->line, "internal: an own value in storage with no C layout of its own");
+        Fail(n->line, "internal: a linear value in storage with no C layout of its own");
     auto p = T();
     L(CT(lv.t), " *", p, " = &(", lv.s, ");");
     return cat("(*", p, ")");
