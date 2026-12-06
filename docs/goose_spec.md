@@ -2726,12 +2726,23 @@ fn scaled(a: i32, b: i32 = 0, c: f32 = 1.0) -> f32 { ... }   // scaled(2) is sca
   last resort, after tag dispatch and after a builtin of the same name:
   `f(2)` calls `f(i32)` beside `f(f64)`, and `abs(n)` calls std's
   `abs<T>`, not `abs(f64)`. An integer converts to either float type
-  equally well, so two such candidates are ambiguous: with an integer `n`,
-  `sqrt(n)` has to be written `sqrt(n as f64)`, while `sqrt(n * 0.5)` calls
-  `sqrt(f64)`, as `sqrt(0.5)` does.
-  The expected result type never selects an overload. An `f32` destination
-  may refine an otherwise unconstrained floating generic computation (§7.7),
-  provided resolution still selects that same overload.
+  equally well, so two such candidates are ambiguous on their own: with an
+  integer `n`, `sqrt(n)` is written `sqrt(n as f64)`, or given an `f64`
+  destination as below, while `sqrt(n * 0.5)` calls `sqrt(f64)`, as
+  `sqrt(0.5)` does.
+  The expected result type can break a tie between candidates that their
+  arguments rank alike: the one whose declared result is that type, or
+  adapts to it as a value does (§3.10, §4.1, §6.3), is chosen; more than one
+  such candidate stays ambiguous. The expected type never selects a candidate
+  whose arguments rank worse, and never infers a type variable. A call whose
+  result is discarded, or has no expected type, is resolved by the arguments
+  alone. A result type that still names a type variable, or that is omitted
+  and so inferred later, takes no part in this choice. Among candidates that
+  convert an integer argument to a float (§6.3), the expected type likewise
+  chooses a width: `let x: f64 = sqrt(n)` calls the f64 one, while
+  `sqrt(n)` alone is ambiguous. An `f32` destination may refine an otherwise
+  unconstrained floating generic computation (§7.7), provided resolution
+  still selects that same overload.
 * Multiple return values are declared as `fn f() -> A, B`. They are
   received as `let a, b = f();`, or assigned to existing places as
   `x, xs[i] = f();`. In such an assignment the call runs first, then each
