@@ -200,9 +200,124 @@ inline string SpecsText(const SFunction *sf, size_t most) {
 // The keyword of a `let`, `var` or `const` declaration.
 inline const char *VarKeyword(const VarDecl *vd) { return vd->isconst ? "const " : vd->isvar ? "var " : "let "; }
 
-inline string VarDefHeader(const VarDef *vd) {
-    auto s = vd->isparam ? cat("parameter ", vd->isvar ? "var " : "") : string(vd->isvar ? "var " : "let ");
+// Hover headers show at most this many bytes of a constant string initializer.
+inline constexpr size_t MAXCONSTSTR = 64;
+
+// Quote and escape a constant string initializer for hover, truncating at a
+// UTF-8 code-point boundary within max source bytes and escaping non-UTF-8
+// bytes as \xNN so the JSON-RPC stream stays valid UTF-8.
+inline void AppendConstStrHover(string &out, string_view v, size_t max = MAXCONSTSTR) {
+    out += '"';
+    size_t i = 0;
+    auto truncated = false;
+    while (i < v.size()) {
+        auto seq = Utf8CharAt(v.data() + i, v.data() + v.size());
+        size_t step = seq.size() ? seq.size() : 1;
+        if (i + step > max) {
+            truncated = true;
+            break;
+        }
+        if (seq.size() > 1) {
+            out += seq;
+        } else {
+            char c = v[i];
+            switch (c) {
+                case '\n': out += "\\n"; break;
+                case '\t': out += "\\t"; break;
+                case '\r': out += "\\r"; break;
+                case 0:    out += "\\0"; break;
+                case '\\': out += "\\\\"; break;
+                case '"':  out += "\\\""; break;
+                default:
+                    if (seq.empty() || (uint8_t)c < 0x20 || (uint8_t)c == 0x7F) {
+                        char buf[8];
+                        snprintf(buf, sizeof(buf), "\\x%02x", (uint8_t)c);
+                        out += buf;
+                    } else {
+                        out += c;
+                    }
+            }
+        }
+        i += step;
+    }
+    if (truncated) out += "...";
+    out += '"';
+}
+
+// ` = value` for a `let` or `const` whose initializer the checker folded to
+// a constant (VarDef::constknown), or whose literal bool/string was recorded
+// in Analysis::constextra.
+inline string ConstValueText(const Analysis &an, const VarDef *d) {
+    auto t = d ? d->type : nullptr;
+    if (!t || d->isvar || d->refwrite) return {};
+    if (d->constknown) {
+        for (auto f = d->constsrc; f; f = f->constfrom)
+            if (f->refwrite) return {};
+        if (t->kind == TY_FLT) {
+            string s = " = ";
+            // An integer converts to f32 with one rounding, as the program's does.
+            auto u = (uint64_t)d->constval;
+            if (IsF32(t)) CatFloat(s, d->constflt ? (float)d->constfval : d->constuns ? (float)u : (float)d->constval);
+            else CatFloat(s, d->constflt ? d->constfval : d->constuns ? (double)u : (double)d->constval);
+            return s;
+        }
+        if (IsIntT(t)) {
+            auto v = WrapStorage(d->constval, t->intstorage);
+            auto dec = t->intstorage == IS_U64 ? cat((uint64_t)v) : cat(v);
+            if (auto it = an.constextra.find(d); it != an.constextra.end() && it->second.kind == ConstExtra::INTTEXT) {
+                auto text = it->second.text;
+                auto nondec = text[0] == '\'' || text.rfind("0x", 0) == 0 || text.rfind("0X", 0) == 0;
+                return nondec ? cat(" = ", text, " // ", dec) : cat(" = ", text);
+            }
+            return cat(" = ", dec);
+        }
+    }
+    if (auto it = an.constextra.find(d); it != an.constextra.end()) {
+        if (it->second.kind == ConstExtra::BOOL) return it->second.bval ? " = true" : " = false";
+        if (it->second.kind == ConstExtra::STR) {
+            string s = " = ";
+            AppendConstStrHover(s, it->second.text);
+            return s;
+        }
+    }
+    return {};
+}
+
+// A constant value for slot `i` of a declaration only when every checked
+// clone of that declaration agrees on it (e.g. not across distinct `const for`
+// iterations or generic instantiations with different values).
+inline string DeclConstValue(const Analysis &an, const VarDecl *src, size_t i) {
+    if (!src) return {};
+    auto agree = [&](bool exemplar) -> pair<bool, string> {
+        auto any = false;
+        string val;
+        auto check = [&](const Node *n) {
+            if (an.FromExemplar(n) != exemplar) return true;
+            auto x = Is<VarDecl>(n);
+            auto d = (x && x->defs.size() > i) ? x->defs[i] : nullptr;
+            if (!d || !d->type) return true;
+            auto s = ConstValueText(an, d);
+            if (s.empty()) { any = true; val.clear(); return false; }
+            if (!any) { any = true; val = std::move(s); }
+            else if (val != s) { val.clear(); return false; }
+            return true;
+        };
+        if (!check(src)) return { true, {} };
+        if (auto it = an.clones.find(src); it != an.clones.end())
+            for (auto c : it->second) if (!check(c)) return { true, {} };
+        return { any, val };
+    };
+    auto [realany, realval] = agree(false);
+    if (realany) return realval;
+    return agree(true).second;
+}
+
+inline string VarDefHeader(const Analysis &an, const VarDef *vd, const VarDecl *decl = nullptr, size_t idx = 0) {
+    auto s = decl ? string(VarKeyword(decl))
+                  : vd->isparam ? cat("parameter ", vd->isvar ? "var " : "")
+                                : string(vd->isvar ? "var " : "let ");
     Append(s, vd->name, ": ", TypeText(vd->type));
+    if (decl) Append(s, DeclConstValue(an, decl, idx));
     return s;
 }
 
@@ -649,8 +764,15 @@ inline HoverText HoverIdent(const Located &loc, const Occurrence &occ) {
     }
     if (auto ci = ResolvedIdent(an, occ)) {
         if (ci->vdef) {
-            h.header = VarDefHeader(ci->vdef);
-            if (auto vd = an.VarDeclOf(ci->vdef)) h.doc = DocText(vd->doc);
+            auto vd = an.VarDeclOf(ci->vdef);
+            size_t idx = 0;
+            if (vd) {
+                auto leaf = GlobalLeaf(ci->vdef->name);
+                for (size_t k = 0; k < vd->names.size(); k++)
+                    if (vd->names[k] == leaf) { idx = k; break; }
+            }
+            h.header = VarDefHeader(an, ci->vdef, vd, idx);
+            if (vd) h.doc = DocText(vd->doc);
             auto types = an.TypesOf(occ.node, 4);
             if (types.size() > 1) {
                 h.extra = "// in other instantiations:";
@@ -807,8 +929,9 @@ inline HoverText HoverOf(const Located &loc, const Occurrence &occ) {
                 return x && x->defs.size() > i && x->defs[i] && x->defs[i]->type;
             });
             auto def = c ? Is<VarDecl>(c)->defs[i] : nullptr;
-            h.header = cat(VarKeyword(vd), vd->names[i], ": ",
-                           def ? TypeText(def->type) : vd->type ? TypeText(vd->type) : string("?"));
+            h.header = def ? VarDefHeader(an, def, vd, i)
+                           : cat(VarKeyword(vd), vd->names[i], ": ",
+                                 vd->type ? TypeText(vd->type) : string("?"));
             h.doc = DocText(vd->doc);
             if (c) NoteExemplar(h, an, c);
             else if (!vd->isglobal) Append(h.doc, h.doc.empty() ? "" : "\n\n", NotChecked(an, occ.node));
