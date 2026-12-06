@@ -1,0 +1,20 @@
+"" "66" "666f" "666f6f" "666f6f62" "666f6f6261" "666f6f626172"
+000102030405060708090a0b...fcfdfeff 512
+173859 checks against the plain codec
+476f6f7365 true <Goose>
+476F6F7365 true <Goose>
+476f6F7365 true <Goose>
+ true <>
+4 false <>
+476 false <>
+476g false <>
+g476 false <>
+47 6f 73 false <>
+47:6f:73 false <>
+0x476f false <>
+47\n6f\n false <>
+476f6f736520627974652062792062797465 true <Goose byte by byte>
+476f6f73652062797465206279206279746G false <>
+a bad last character of 2000: false 1
+a bad first one: false 1
+then all good: true 1001

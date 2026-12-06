@@ -16,6 +16,7 @@
 - [ffi](#ffi)
 - [binary](#binary)
 - [base64](#base64)
+- [hex](#hex)
 - [csv](#csv)
 - [json](#json)
 - [regex](#regex)
@@ -26,9 +27,9 @@
 
 </details>
 
-The standard library has twenty modules under `stdlib/`: `std`,
+The standard library has twenty-one modules under `stdlib/`: `std`,
 `dictionary`, `slot_pool`, `slice_pool`, `vec`, `mat`, `quat`, `math`, `os`, `ffi`, `binary`,
-`base64`, `csv`, `json`, `regex`, `audio`, `gfx`, `physics`, `ui`, and `exception`.
+`base64`, `hex`, `csv`, `json`, `regex`, `audio`, `gfx`, `physics`, `ui`, and `exception`.
 Import each module by name,
 for example `import std;`. The compiler locates the library in its source
 tree; use `--stdlib <dir>` or `GOOSE_STDLIB` to select another location.
@@ -58,7 +59,7 @@ For **text rendering, fonts and game HUDs**, start with
 [`ui`](#text-rendering-and-game-huds), which renders over `gfx`. For external
 binary file formats, use [`binary`](#binary); `from_bytes` reads Goose's own
 serialization format. Text formats have modules of their own:
-[`json`](#json), [`csv`](#csv) and [`base64`](#base64), and
+[`json`](#json), [`csv`](#csv), [`base64`](#base64) and [`hex`](#hex), and
 [`regex`](#regex) searches text with regular expressions.
 
 The library uses these conventions:
@@ -108,7 +109,7 @@ The library uses these conventions:
   but its temporary array cannot hold copies of self-relative links (spec
   §3.9).
 * The `std`, `dictionary`, `slot_pool`, `slice_pool`, `vec`, `mat`, `quat`, `math`, and `os` names are global;
-  `ffi`, `binary`, `base64`, `csv`, `json`, `regex`, `audio`, `gfx`,
+  `ffi`, `binary`, `base64`, `hex`, `csv`, `json`, `regex`, `audio`, `gfx`,
   `physics`, `ui` and `exception` use their own namespaces, and so do the
   helpers `std` and `json` read and write float text with, in `float_text`,
   and `std`'s ASCII character classes, in `ascii`.
@@ -1468,6 +1469,36 @@ The codec computes the alphabet rather than looking it up, so the C
 compiler vectorizes both loops. Both are also `simd fn`s (spec §7.12): when
 clang builds for x86-64, they run as AVX2 or AVX-512 code on a CPU that
 supports it, several times faster than with the baseline SSE2.
+
+## hex
+
+Hexadecimal text: two digits for each byte, high nibble first, written in
+lowercase, as Go's `encoding/hex` writes them, and read in either case. That
+is RFC 4648 §8's base16, whose own digits are uppercase. `import hex;` puts
+it in namespace `hex`.
+
+```goose
+fn encode(out: u8[>..]&, src: const u8[:])            // appends 2 lowercase digits per byte
+fn decode(out: u8[>..]&, src: const u8[:]) -> bool    // appends the bytes; false if src is invalid
+```
+
+`decode` accepts an even number of digits, in either case or mixed, and
+nothing else: no white space, separators such as `:`, or `0x`. On invalid
+input it returns `false` and leaves `out` as it was.
+
+```goose
+var text: u8[>..] = [];
+hex::encode(text, "Goose");                  // "476f6f7365"
+var bytes: u8[>..] = [];
+if !hex::decode(bytes, "DEADbeef") { abort("not hex"); }
+```
+
+Both take whole blocks first, of 64 bytes and then of 16 (`decode` then of 8
+as well), and the bytes that do not fill a block one at a time. A block's
+digits are computed rather than looked up, in a loop of a fixed length,
+which the C compiler can vectorize. The functions that hold those loops are
+`simd fn`s (spec §7.12): when clang builds for x86-64, they run as AVX2 or
+AVX-512 code on a CPU that supports it.
 
 ## csv
 
