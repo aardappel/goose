@@ -1,0 +1,5 @@
+picked 143, ran 3 groups, doubled sum 142142
+drawn from a compute shader's records: 64 red, 64 green
+from the third record on: 64 red, 0 green
+indexed, the first two records: 0 red, 64 green
+indexed, all three: 64 red, 64 green

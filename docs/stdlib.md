@@ -2146,7 +2146,22 @@ fn draw(vertices: i64)                          fn draw_instanced(vertices: i64,
 fn draw_indexed(indices: i64)                   fn draw_indexed_instanced(indices: i64, instances: i64)
 fn draw(vertices, instances, first_vertex, first_instance)
 fn draw_indexed(indices, instances, first_index, vertex_offset, first_instance)
+
+struct DrawCommand { vertices: u32, instances: u32, first_vertex: u32, first_instance: u32 }
+struct IndexedDrawCommand { indices: u32, instances: u32, first_index: u32, vertex_offset: i32,
+                            first_instance: u32 }
+fn draw_indirect(b: Buffer, offset: i64, draws: i64)          // draws DrawCommands from b
+fn draw_indexed_indirect(b: Buffer, offset: i64, draws: i64)  // draws IndexedDrawCommands
 ```
+
+The indirect draws take their arguments from a `BUFFER_INDIRECT` buffer:
+`draws` records, one after another from `offset`, a multiple of 4. The
+program writes them (`bytes_of` an array of the structs), or a compute
+shader does in an earlier pass, as a `uint[4]` or a `uint[5]` per record
+whose fourth is an `int`, when the buffer is also `BUFFER_COMPUTE_WRITE`. A
+record of 0 vertices, indices or instances draws nothing, so a list of a
+fixed length can leave records unused: the count of records itself comes
+from the program.
 
 A pass with a `resolve` target resolves its multisampled `color` target into
 it and drops the samples of its multisampled color and depth targets: a later
@@ -2185,9 +2200,19 @@ fn compute_pipeline(cs: const u8[:]) -> ComputePipeline
 fn begin_compute(rw_buffers: const Buffer[:]) -> bool     // and (rw_buffers, rw_textures)
 fn bind(p: ComputePipeline)
 fn dispatch(x: i64, y: i64, z: i64)                        // workgroups of the shader's local size
+struct DispatchCommand { x: u32, y: u32, z: u32 }
+fn dispatch_indirect(b: Buffer, offset: i64)               // the group counts read from b
 fn end_compute()
 fn release(p: ComputePipeline)
 ```
+
+`dispatch_indirect` reads its group counts, a `DispatchCommand`, from a
+`BUFFER_INDIRECT` buffer at `offset`, a multiple of 4, so a compute shader
+can size the next pass with no read back: it writes the counts as a
+`uint[3]`, each at most 65535, into a buffer that is also
+`BUFFER_COMPUTE_WRITE`. It must do so in an earlier compute pass. A pass's
+dispatches are not ordered after its own writes, so reading the counts from
+a buffer the same pass writes is a misuse.
 
 ### Matrices
 
