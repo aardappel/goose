@@ -1033,12 +1033,27 @@ inline HoverText HoverOf(const Located &loc, const Occurrence &occ) {
     return h;
 }
 
+// In lsp_hover_builtin.h: hover where no occurrence is (an import, a
+// builtin scalar type, a type's suffix), and the builtin scalar types'
+// documentation, which completion gives their keywords too.
+struct ScalarTypeDoc;
+inline const ScalarTypeDoc *ScalarTypeDocOf(string_view name);
+inline string ScalarTypeDocText(const ScalarTypeDoc &d);
+inline bool HoverWithoutOccurrence(const Located &loc, HoverText &h, size_t &start, size_t &end);
+
 inline bool Hover(Workspace &ws, const Json &params, JsonOut &j) {
     Located loc;
     if (!Locate(ws, params, loc)) return false;
     auto occ = loc.fi->At(loc.offset);
-    if (!occ) return false;
-    auto h = HoverOf(loc, *occ);
+    HoverText h;
+    size_t rstart = 0, rend = 0;
+    if (occ) {
+        h = HoverOf(loc, *occ);
+        rstart = occ->start;
+        rend = occ->start + occ->len;
+    } else if (!HoverWithoutOccurrence(loc, h, rstart, rend)) {
+        return false;
+    }
     if (h.header.empty()) return false;
     auto value = cat("```goose\n", h.header, "\n```");
     if (!h.extra.empty()) Append(value, "\n```goose\n", h.extra, "\n```");
@@ -1050,10 +1065,11 @@ inline bool Hover(Workspace &ws, const Json &params, JsonOut &j) {
     j.Member("value", value);
     j.EndObject();
     j.Key("range");
-    WriteRange(j, loc.fi->text, occ->start, occ->start + occ->len);
+    WriteRange(j, loc.fi->text, rstart, rend);
     j.EndObject();
     return true;
 }
+
 // --- go to definition ------------------------------------------------------------
 
 inline Place DefinitionOf(const Located &loc, const Occurrence &occ) {
@@ -2349,7 +2365,11 @@ inline void ScopeCompletions(const Located &loc, size_t offset, Completions &out
     for (auto &b : builtindefs)
         if (!(b.flags & BF_PROPERTY))
             out.Add(b.name, CK_FUNCTION, 2, BuiltinCompletionDetail(b), BuiltinDocByKind(b.kind).doc);
-    for (int t = T_IMPORT; t <= T_TF64; t++) out.Add(TName((TType)t), CK_KEYWORD, 3);
+    for (int t = T_IMPORT; t <= T_TF64; t++) {
+        auto name = string_view(TName((TType)t));
+        if (auto d = ScalarTypeDocOf(name)) out.Add(name, CK_KEYWORD, 3, "builtin type", ScalarTypeDocText(*d));
+        else out.Add(name, CK_KEYWORD, 3);
+    }
 }
 
 // Whether a parameter type takes a value of a type, as a call binding the

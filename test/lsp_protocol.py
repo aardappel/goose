@@ -21,7 +21,9 @@ those, else UTF-16 units. Each server is seen out. The row of
 docs/testing.md on this file has the details."""
 import json
 import re
+import shutil
 import subprocess
+import tempfile
 import time
 import urllib.parse
 from pathlib import Path
@@ -44,8 +46,8 @@ def uri_of(path):
 
 
 class Client:
-    def __init__(self, exe, cwd):
-        self.p = subprocess.Popen([exe, "lsp"], cwd=cwd, stdin=subprocess.PIPE,
+    def __init__(self, exe, cwd, args=()):
+        self.p = subprocess.Popen([exe, "lsp", *args], cwd=cwd, stdin=subprocess.PIPE,
                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         self.seq = 0
         self.pending = []    # Notifications read while waiting for a reply.
@@ -434,6 +436,18 @@ def check_lsp_protocol(exe, base):
                 got = client.request("textDocument/hover", {**doc, "position": position(pos)})
                 if not got or json.loads(want) not in got["contents"]["value"]:
                     fail(f"hover {pos} lacks {want}", got)
+            elif kind == "hoverrange":
+                # `hoverrange L:C L2:C2-L3:C3`: the range the hover answers for.
+                pos, span = rest.split()
+                a_, b_ = span.split("-")
+                got = client.request("textDocument/hover", {**doc, "position": position(pos)})
+                if not got or got.get("range") != {"start": position(a_), "end": position(b_)}:
+                    fail(f"hover {pos} is not for {span}", got)
+            elif kind == "nohover":
+                # `nohover L:C`: nothing to say there (an index, an operator).
+                got = client.request("textDocument/hover", {**doc, "position": position(rest.strip())})
+                if got:
+                    fail(f"hover {rest.strip()} is not none", got)
             elif kind == "definition":
                 # `-> none`: a name that resolves to no declaration.
                 pos, _, target = rest.split(" ", 2)
@@ -1021,6 +1035,142 @@ def check_lsp_protocol(exe, base):
     check_position_encodings(exe, fixtures, fail)
 
 
+def check_import_hovers(client, fixtures, fail):
+    """Import hovers: a user module named like a standard library one
+    (`json`) shows its own leading comment, not docs/stdlib.md's section;
+    an import split across lines answers for the name alone; and a standard
+    library module's docs/stdlib.md introduction is read again when the file
+    changes, with a server whose standard library is a scratch one."""
+    main = fixtures / "hover_module" / "main.goose"
+    text = main.read_text(encoding="utf-8")
+    uri = uri_of(main)
+    client.send("textDocument/didOpen", {"textDocument": {"uri": uri, "languageId": "goose", "version": 1,
+                                                          "text": text}}, request=False)
+    client.diagnostics_for(uri)
+    doc = {"textDocument": {"uri": uri}}
+    lines = text.split("\n")
+    jl = next(i for i, l in enumerate(lines) if l.startswith("import .json"))
+    got = client.request("textDocument/hover", {**doc, "position": {"line": jl, "character": 9}})
+    value = got["contents"]["value"] if got else ""
+    stdjson = (fixtures.parent.parent / "docs" / "stdlib.md").read_text(encoding="utf-8")
+    stdintro = stdjson.split("\n## json\n", 1)[1].strip().split("\n")[0]
+    if "My own json module" not in value or stdintro in value or "parse_it" not in value:
+        fail("hover of a user module named json", got)
+    sl = next(i for i, l in enumerate(lines) if l.strip() == "std;")
+    got = client.request("textDocument/hover", {**doc, "position": {"line": sl, "character": 5}})
+    want = {"start": {"line": sl, "character": 4}, "end": {"line": sl, "character": 7}}
+    if not got or got.get("range") != want:
+        fail("hover range of an import split across lines", got)
+    client.send("textDocument/didClose", {"textDocument": {"uri": uri}}, request=False)
+
+    scratch = Path(tempfile.mkdtemp(prefix="goose-lsp-docs-"))
+    try:
+        (scratch / "stdlib").mkdir()
+        (scratch / "docs").mkdir()
+        (scratch / "proj").mkdir()
+        (scratch / "stdlib" / "mymod.goose").write_text("// Comment of mymod.\n\nfn mine() -> i64 { 1 }\n")
+        docs = scratch / "docs" / "stdlib.md"
+        docs.write_text("# Std\n\n## mymod\n\nVersion one of mymod.\n")
+        prog = scratch / "proj" / "main.goose"
+        ptext = "import mymod;\n\nfn main() { print(mine()); }\n"
+        prog.write_text(ptext)
+        other = Client(client.p.args[0], scratch, ["--stdlib", str(scratch / "stdlib")])
+        try:
+            other.request("initialize", {"processId": None, "rootUri": uri_of(scratch), "capabilities": {}})
+            other.send("initialized", {}, request=False)
+            puri = uri_of(prog)
+            other.send("textDocument/didOpen", {"textDocument": {"uri": puri, "languageId": "goose", "version": 1,
+                                                                 "text": ptext}}, request=False)
+            other.diagnostics_for(puri)
+            pdoc = {"textDocument": {"uri": puri}, "position": {"line": 0, "character": 8}}
+            got = other.request("textDocument/hover", pdoc)
+            if not got or "Version one of mymod." not in got["contents"]["value"]:
+                fail("hover of a standard library module: its docs/stdlib.md introduction", got)
+            docs.write_text("# Std\n\n## mymod\n\nVersion two of mymod, edited.\n")
+            got = other.request("textDocument/hover", pdoc)
+            if not got or "Version two of mymod, edited." not in got["contents"]["value"]:
+                fail("hover of a standard library module after docs/stdlib.md changed", got)
+            other.request("shutdown", None)
+            other.send("exit", request=False)
+        finally:
+            try:
+                other.p.wait(timeout=10)
+            except Exception:
+                other.p.kill()
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+
+
+def check_builtin_type_hovers(client, fixtures, fail):
+    """The hover texts of the builtin types and type suffixes, written in the
+    server rather than read from the spec, checked against it: each integer
+    type's range is the one its width gives, and every section a text cites
+    (`§3.1`) is a heading of docs/goose_spec.md."""
+    spec = (fixtures.parent.parent / "docs" / "goose_spec.md").read_text(encoding="utf-8")
+    sections = set(re.findall(r"^#{2,4} (\d+(?:\.\d+)*)\b", spec, re.MULTILINE))
+    lines = ["fn f<T>(a: T[:], b: T?, c: T&) -> i64 { 0 }"]
+    probes = []
+    for t in ("i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "f32", "f64", "bool", "varint"):
+        probes.append((len(lines), 4, t))
+        lines.append(f"let {t[0]}_{t}: {t} = 0;" if t not in ("bool", "varint") else f"// {t}")
+    suffixes = ["[]", "[4]", "[..4]", "[..]", "[>..]", "[>..<]", "[u16]", "[:]", "&", "?"]
+    for sfx in suffixes:
+        probes.append((len(lines), len("struct P { x: i64 } fn g(p: P"), sfx))
+        lines.append(f"struct P{len(lines)} {{ x: i64 }} fn g{len(lines)}(p: P{len(lines)}{sfx}) {{ }}")
+    # The same suffixes after a builtin scalar, whose name ends right
+    # before them.
+    scalarprobes = []
+    for sfx in suffixes:
+        scalarprobes.append((len(lines), sfx))
+        lines.append(f"fn h{len(lines)}(p: u8{sfx}) {{ }}")
+    # The scalar names alone: as types in a signature.
+    text = "\n".join(lines) + "\n"
+    path = fixtures / "hover_builtin_spec.goose"
+    uri = uri_of(path)
+    client.send("textDocument/didOpen", {"textDocument": {"uri": uri, "languageId": "goose", "version": 1,
+                                                          "text": text}}, request=False)
+    client.diagnostics_for(uri)
+    doc = {"textDocument": {"uri": uri}}
+
+    def hover_at(line, ch):
+        got = client.request("textDocument/hover", {**doc, "position": {"line": line, "character": ch}})
+        return got["contents"]["value"] if got else ""
+    texts = []
+    for line, _, t in probes:
+        ltext = lines[line]
+        if t in ("bool", "varint") or t.startswith(("[", "&", "?")):
+            continue
+        got = hover_at(line, ltext.index(": " + t) + 2)
+        texts.append(got)
+        bits = int(t[1:])
+        lo, hi = (-(1 << (bits - 1)), (1 << (bits - 1)) - 1) if t[0] == "i" else (0, (1 << bits) - 1)
+        if t[0] in "iu" and (f"`{lo}`" not in got or f"`{hi}`" not in got):
+            fail(f"hover of {t} gives its range {lo} to {hi}", got)
+        if t[0] == "f" and f"type {t}" not in got:
+            fail(f"hover of {t}", got)
+    for line, ch, sfx in probes:
+        if not sfx.startswith(("[", "&", "?")):
+            continue
+        ltext = lines[line]
+        got = hover_at(line, ltext.index("(p: ") + 4 + len(f"P{line}"))
+        if f"type P{line}{sfx}" not in got:
+            fail(f"hover of the suffix {sfx}", got)
+        texts.append(got)
+    for line, sfx in scalarprobes:
+        ltext = lines[line]
+        for k in range(len(sfx)):
+            if sfx[k].isalnum():
+                continue   # A name in it (`[u16]`'s `u16`) is that name's hover.
+            got = hover_at(line, ltext.index("(p: u8") + 6 + k)
+            if f"type u8{sfx}" not in got:
+                fail(f"hover of the suffix {sfx} of u8, at its character {k}", got)
+    for got in texts:
+        for cited in re.findall(r"§(\d+(?:\.\d+)*)", got):
+            if cited not in sections:
+                fail(f"hover cites §{cited}, which docs/goose_spec.md has no heading for", got)
+    client.send("textDocument/didClose", {"textDocument": {"uri": uri}}, request=False)
+
+
 def check_editor_features(client, fixtures, open_fixture, queries, fail):
     """Document highlights, type definitions, prepare rename and quick fixes
     (the queries of editor.goose and the editor_unknown fixtures); the fix-all
@@ -1031,13 +1181,21 @@ def check_editor_features(client, fixtures, open_fixture, queries, fail):
     uri = uri_of(editor)
     doc = {"textDocument": {"uri": uri}}
     queries(editor, etext, open_fixture(editor, etext))
-    for name in ("editor_highlight_writes.goose",):
+    for name in ("editor_highlight_writes.goose", "hover_builtin_scalar.goose"):
         f = fixtures / name
         ftext = f.read_text(encoding="utf-8")
         queries(f, ftext, open_fixture(f, ftext))
+    check_import_hovers(client, fixtures, fail)
     ed = fixtures / "editor_edges.goose"
     edtext = ed.read_text(encoding="utf-8")
     queries(ed, edtext, open_fixture(ed, edtext))
+    hbt = fixtures / "hover_builtin_text.goose"
+    hbttext = hbt.read_text(encoding="utf-8")
+    queries(hbt, hbttext, open_fixture(hbt, hbttext))
+    check_builtin_type_hovers(client, fixtures, fail)
+    hb = fixtures / "hover_builtin.goose"
+    hbtext = hb.read_text(encoding="utf-8")
+    queries(hb, hbtext, open_fixture(hb, hbtext))
     for n in ("", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13"):
         f = fixtures / f"editor_unknown{n}.goose"
         ftext = f.read_text(encoding="utf-8")
