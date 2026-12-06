@@ -2142,7 +2142,14 @@ static void pe_add_runtime(TCCState *s1, struct pe_info *pe)
             tcc_add_support(s1, "bt-exe.o");
         if (s1->output_type == TCC_OUTPUT_DLL)
             tcc_add_support(s1, "bt-dll.o");
-        if (s1->output_type != TCC_OUTPUT_DLL)
+        /* Goose: an embedder's -nostdlib in-memory run (Goose's JIT) keeps
+           the line table and its __rt_info for tcc_set_backtrace_func, and
+           supplies its own frames: no bt-log.o, only its reference to
+           _tcc_backtrace, which makes that a symbol of the program for
+           tcc_get_symbol (a host symbol is otherwise only an import). */
+        if (s1->output_type == TCC_OUTPUT_MEMORY && s1->nostdlib)
+            set_global_sym(s1, "_tcc_backtrace", NULL, 0);
+        else if (s1->output_type != TCC_OUTPUT_DLL)
             tcc_add_support(s1, "bt-log.o");
         tcc_add_btstub(s1);
     }
