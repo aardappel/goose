@@ -11,8 +11,14 @@ HLSL (Shader Model 5.1) and MSL, following SDL_GPU's binding conventions. The
 compiler uses it to implement `embed_shader`. Both headers are compiled in
 `src/shaderc.c`.
 
-Local changes to `cute_spirv.h`, to re-apply (or send upstream) when
-updating:
+Local changes to `cute_spirv.h`, to re-apply when updating. They are offered
+upstream as three stacked pull requests,
+[#659](https://github.com/RandyGaul/cute_framework/pull/659),
+[#660](https://github.com/RandyGaul/cute_framework/pull/660) and
+[#661](https://github.com/RandyGaul/cute_framework/pull/661), whose final
+`cute_spirv.h` (v1.14) differs from this copy only in its version and
+history lines; once they are merged, a fresh copy replaces this one with
+nothing to re-apply.
 
 * `image3D` storage images, like `image2D` with `ivec3` coordinates and
   sizes: SPIR-V `Dim 3D`, HLSL `RWTexture3D`/`Texture3D`, MSL `texture3d`,
