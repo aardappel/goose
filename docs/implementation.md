@@ -7795,9 +7795,12 @@ implicit `it`.
 
 **Features** (`lsp_features.h`). Each request locates its file's analysis
 and the occurrence at its position (`Locate`, `FileIndex::At`). Hover
-renders a declaration header (`FnHeader`, `VariantHeader`), the type a clone
-gave the node, the specializations a function has (`SpecsText`) and the
-documentation comment (`DocText`, with the `//` stripped); for builtins
+renders a declaration header (`FnHeader`, `VariantHeader`, `VarDefHeader`), the
+type a clone gave the node, `= value` on a `let` or `const` header when every
+checked clone agrees on a checker-folded numeric constant (`VarDef::constknown`)
+or literal bool/string (`Analysis::constextra`, `DeclConstValue`), the
+specializations a function has (`SpecsText`) and the documentation comment
+(`DocText`, with the `//` stripped); for builtins
 (`builtins.h`, `builtindocs` compact form strings, compile-time checked via
 `CheckBuiltinDocs()`), it renders the arity-matched form, concrete call
 types and documentation (or all forms without concrete types when uncalled or
