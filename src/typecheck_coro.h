@@ -544,6 +544,15 @@ inline void TypeCheck::CheckSuspension(Yield *y) {
             continue;
         if (ZeroSizeKind(v->type)) continue;
         auto t = v->type;
+        // A frame keeps no linear value, and so no slot that could hold
+        // one: with one, every frame of the coroutine would hold an
+        // obligation.
+        if (HoldsLinear(t))
+            Error(y, cat(v->name, " (declared at ", Where(v->line), ") is named again after "
+                         "this yield, and a variable of type ", TypeStr(t), " is not kept across "
+                         "one, whether or not it holds a value now: a suspended coroutine may be "
+                         "dropped or copied (coroutines.md R1); declare it in a block that ends "
+                         "before the yield, or anew after it"));
         if (IsRelRef(t) || HasRelRefT(t))
             Error(y, cat(v->name, " (declared at ", Where(v->line), ") lives across this yield "
                          "and ", IsRelRef(t) ? "is" : "holds", " a self-relative reference, "
@@ -592,6 +601,9 @@ inline void TypeCheck::CheckSuspension(Yield *y) {
         if (vars[vi]->coroparam >= 0) vars[vi]->narrowed = nullptr;
     for (auto g : narrowedglobals) g->narrowed = nullptr;
     cur.kills.clear();
+    // Nor is a linear field in storage that the body emptied known to be
+    // empty still: whoever runs meanwhile may have filled it.
+    ClearLinearEmpties();
 }
 
 inline Node *TypeCheck::FrameIdent(Line line, VarDef *frame) {

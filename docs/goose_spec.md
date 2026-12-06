@@ -3936,8 +3936,10 @@ reasons, and the parts of the design it leaves out (its section 10).
   3. a reference, slice or value holding one that is so stored is not
      rooted at a local or by-value parameter of the body, and the store is
      checked as an assignment into the frame is (§9.1, §5.2);
-  4. no `defer` (§6.6) of an enclosing block is pending, and no variable in
-     scope holds a linear value;
+  4. no `defer` (§6.6) of an enclosing block is pending, no variable in
+     scope holds a linear value, and none whose type holds one is named
+     after the point; a linear field in storage that the body emptied is no
+     longer known to be empty after it (§5.5);
   5. the point is not inside an argument, a literal, an index or slice,
      the right operand of an operator other than `&&` and `||`, an
      assignment to anything but a local variable, or a compound assignment
