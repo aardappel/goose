@@ -11,14 +11,14 @@ HLSL (Shader Model 5.1) and MSL, following SDL_GPU's binding conventions. The
 compiler uses it to implement `embed_shader`. Both headers are compiled in
 `src/shaderc.c`.
 
-Local changes to `cute_spirv.h`, to re-apply when updating. They are offered
-upstream as three stacked pull requests,
+Local changes to `cute_spirv.h`, to re-apply when updating. All but the
+last are offered upstream as three stacked pull requests,
 [#659](https://github.com/RandyGaul/cute_framework/pull/659),
 [#660](https://github.com/RandyGaul/cute_framework/pull/660) and
 [#661](https://github.com/RandyGaul/cute_framework/pull/661), whose final
 `cute_spirv.h` (v1.14) differs from this copy only in its version and
-history lines; once they are merged, a fresh copy replaces this one with
-nothing to re-apply.
+history lines and in that last change; once they are merged, a fresh copy
+replaces this one with only that to re-apply.
 
 * `image3D` storage images, like `image2D` with `ivec3` coordinates and
   sizes: SPIR-V `Dim 3D`, HLSL `RWTexture3D`/`Texture3D`, MSL `texture3d`,
@@ -46,6 +46,14 @@ nothing to re-apply.
   own type rather than its operand's.
 * HLSL output's `<buffer>_len()` helpers name their locals so that they
   cannot clash with a buffer named `c` or `s`.
+* Images are declared as SDL_GPU binds them. In SPIR-V a `readonly` image
+  is a sampled image (Sampled 1, format Unknown, read by `OpImageFetch` and
+  sized by `OpImageQuerySizeLod`), as SDL's Vulkan backend binds a
+  read-only storage texture as `VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE`. MSL
+  output declares an image that no `imageLoad` reads `access::write`, not
+  `read_write`, `writeonly` or not: Metal's validation refuses a texture
+  made without shader reads for a `read_write` argument. `imageLoad` of a
+  `writeonly` image and `imageStore` to a `readonly` one are errors.
 
 Licenses:
 
