@@ -1442,6 +1442,16 @@ above, what it cost, and what that says about the design.
   point. **R3** is the existing syntactic liveness (`UsedAfter`).
 * **Narrowing with `as`** (4.3) is small: a list on the yield node, a tag
   test after the resume label, and one more input to `match`'s coverage.
+* **Design A of [ownership.md](ownership.md) 5.2** is what is built, and it
+  holds: a frame keeps no linear value, a task holds the handles of its
+  connection and of its frame's slot, and what a coroutine keeps across a
+  wait is parked in a linear field of the connection
+  (`test/coroutines/coro_task_table.goose`). Forgetting either release,
+  dropping or copying a task, and releasing a connection without emptying
+  the parked field are compile errors. What a handle does not say is in
+  `coro_frame_borrows.goose`: a frame copied out of its slot runs on beside
+  the original, and a frame resumed after its connection's slot was
+  released and taken again runs on the slot's new element.
 * **The C** is the switch and labels of 4.12, and the C compiler sees
   through it: a generator's loop folds as the hand-written one does, and
   three coroutines calling each other cost what one does (10.4).

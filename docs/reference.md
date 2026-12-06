@@ -3817,6 +3817,9 @@ points at nothing of its own:
   One into the coroutine's own locals or by-value parameters does not
   cross; keep an index.
 * No `defer` is pending at a yield, and no linear value is held across one.
+  What a coroutine keeps across a wait it parks in a linear field of what
+  it works on, with `replace`, and takes out again after the yield
+  ([section 14](#linear-handles)).
 
 ```goose
 coro fn lines(text: const u8[:]) yield const u8[:] {
