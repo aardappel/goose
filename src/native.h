@@ -543,27 +543,32 @@ inline bool BuildNativePart(const Ast &ast, int pkg, const string &rootfile,
     // and the files they #include, as the compiler listed them in that build
     // (`deps`, one per line): an edited header builds the C again.
     auto depsfile = cat(dir, "/deps");
-    string aotstamp, jitstamp;
-    auto stamps = [&](const vector<string> &deps) {
-        auto made = cat(b.tc.id, "\n", FilesHash(inputs), "\n", FilesHash(deps), "\n",
+    // The files are hashed before anything compiles, so that one edited
+    // while it compiles builds again.
+    auto inputshash = FilesHash(inputs);
+    vector<string> listed;
+    string listedhash, aotstamp, jitstamp;
+    auto stamps = [&](const string &depshash) {
+        auto made = cat(b.tc.id, "\n", inputshash, "\n", depshash, "\n",
                         Hex8(sidecartext), "\n", Hex8(externtext), "\n", Hex8(GooseHeader()), "\n");
         aotstamp = cat(made, "aot\n");
         jitstamp = cat(made, "jit\n");
     };
     auto lastdeps = [&]() {
-        vector<string> deps;
+        listed.clear();
         string text;
         LoadFile(depsfile, text);
         size_t start = 0;
         while (start < text.size()) {
             auto end = text.find('\n', start);
             if (end == string::npos) end = text.size();
-            if (end > start) deps.push_back(text.substr(start, end - start));
+            if (end > start) listed.push_back(text.substr(start, end - start));
             start = end + 1;
         }
-        return deps;
+        listedhash = FilesHash(listed);
+        stamps(listedhash);
     };
-    stamps(lastdeps());
+    lastdeps();
     auto stampfile = cat(dir, "/stamp");
     // Whether the build there serves this one. A CMake package from a path
     // is handed to CMake every time, whose own build is incremental and
@@ -584,7 +589,7 @@ inline bool BuildNativePart(const Ast &ast, int pkg, const string &rootfile,
         lock.emplace(cat(dir, "/build.lock"),
                      cat("waiting for another goose building the package ", p.name, "'s C"));
         // The build that held the lock may have listed other files.
-        stamps(lastdeps());
+        lastdeps();
         have = ReadStamp(stampfile);
         if (serves(have)) return true;
     }
@@ -638,7 +643,9 @@ inline bool BuildNativePart(const Ast &ast, int pkg, const string &rootfile,
         string text;
         for (auto &d : deps) Append(text, d, "\n");
         if (!WriteFileIfChanged(depsfile, text)) throw CompileError { cat("cannot write ", depsfile) };
-        stamps(vector<string>(deps.begin(), deps.end()));
+        // The same list as the last build's was hashed before the compiles.
+        vector<string> now(deps.begin(), deps.end());
+        stamps(now == listed ? listedhash : FilesHash(now));
     }
     vector<string> libs;
     for (auto &l : p.clibs) libs.push_back(b.LibFlag(l));

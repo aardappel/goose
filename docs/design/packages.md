@@ -364,7 +364,8 @@ The first `run` or `build` that reaches the package builds the first form,
 and the first `run` builds the library, from the same objects; `check`
 never builds.
 
-Inputs are stamped. A path package is rebuilt when any of its C sources (by
+Inputs are stamped. A path package is rebuilt when any of its C sources or
+the files they include, as the compiler listed them in the last build (by
 path, modification time and size), its sidecar or the set of its extern fns
 changes. Every package, including a git checkout, is rebuilt when `goose.h`
 changes. `goose.h` is the header the compiler gives native C for the values
