@@ -944,7 +944,8 @@ inline TypeCheck::FlowState TypeCheck::SaveFlow() {
     FlowState f;
     EachNamedVar((int)frames.size() - 1, CurRealFrame().spec, [&](int i) {
         auto v = vars[i];
-        f.locals.push_back({ i, v, { v->assigned, v->maybeassigned, v->narrowed, v->lin } });
+        f.locals.push_back({ i, v, { v->assigned, v->maybeassigned, v->narrowed } });
+        if (v->linear || v->linearborrow) f.lin.push_back({ i, v, v->lin });
     });
     // Globals' narrowing participates too (assignment in branches).
     for (auto v : narrowedglobals)
@@ -960,8 +961,9 @@ inline void TypeCheck::RestoreFlow(const FlowState &f) {
         e.var->assigned = e.state.assigned;
         e.var->maybeassigned = e.state.maybeassigned;
         e.var->narrowed = e.state.narrowed;
-        e.var->lin = e.state.lin;
     }
+    for (auto &l : f.lin)
+        if (InScope(l.var, l.index)) l.var->lin = l.flow;
     for (auto v : narrowedglobals) v->narrowed = nullptr;
     for (auto [v, narrowed] : f.globals) v->narrowed = narrowed;
     reachable = f.reachable;
@@ -990,14 +992,24 @@ inline TypeCheck::FlowState TypeCheck::JoinFlow(const FlowState &a, const FlowSt
             return f.locals[p].state;
         return {};
     };
+    auto linat = [](const FlowState &f, size_t &p, const LinearEntry &l) -> LinearFlow {
+        while (p < f.lin.size() && f.lin[p].index < l.index) p++;
+        if (p < f.lin.size() && f.lin[p].index == l.index && f.lin[p].var == l.var)
+            return f.lin[p].flow;
+        return {};
+    };
     auto joined = SaveFlow();
     size_t p = 0, q = 0;
     for (auto &e : joined.locals) {
         auto aa = at(a, p, e), bb = at(b, q, e);
         e.state = { (!a.reachable || aa.assigned) && (!b.reachable || bb.assigned),
                     (a.reachable && aa.maybeassigned) || (b.reachable && bb.maybeassigned),
-                    narrow(aa.narrowed, bb.narrowed),
-                    !a.reachable ? bb.lin : !b.reachable ? aa.lin : JoinLinear(aa.lin, bb.lin) };
+                    narrow(aa.narrowed, bb.narrowed) };
+    }
+    p = q = 0;
+    for (auto &l : joined.lin) {
+        auto aa = linat(a, p, l), bb = linat(b, q, l);
+        l.flow = !a.reachable ? bb : !b.reachable ? aa : JoinLinear(aa, bb);
     }
     // A global stays narrowed where every reachable side narrowed it.
     if (!a.reachable) joined.globals = b.globals;
@@ -1916,12 +1928,12 @@ inline TypeCheck::Scope TypeCheck::CheckLoopPasses(Node *x, FlowState &head,
         // next pass meets it at the consume, which says so (UseLinear).
         if (linearused) {
             size_t p = 0;
-            for (auto &e : next.locals) {
-                if (e.state.lin.state != LS_MIXED) continue;
-                while (p < entry.locals.size() && entry.locals[p].index < e.index) p++;
-                if (p < entry.locals.size() && entry.locals[p].var == e.var &&
-                    entry.locals[p].state.lin.state != LS_MIXED)
-                    e.state.lin.claim = -1;
+            for (auto &l : next.lin) {
+                if (l.flow.state != LS_MIXED) continue;
+                while (p < entry.lin.size() && entry.lin[p].index < l.index) p++;
+                if (p < entry.lin.size() && entry.lin[p].var == l.var &&
+                    entry.lin[p].flow.state != LS_MIXED)
+                    l.flow.claim = -1;
             }
         }
         auto changed = lp.changed || !SameFlow(next, head);

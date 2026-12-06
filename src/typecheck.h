@@ -259,7 +259,6 @@ struct TypeCheck {
         bool assigned = false;
         bool maybeassigned = false;
         TypeExpr *narrowed = nullptr;
-        LinearFlow lin;             // Of a variable carrying an obligation (VarDef::linear).
         bool operator==(const VarFlow &) const = default;
     };
     struct FlowEntry {
@@ -268,8 +267,21 @@ struct TypeCheck {
         VarFlow state;
         bool operator==(const FlowEntry &) const = default;
     };
+    // What a variable that carries an obligation owes (VarDef::lin). It is
+    // kept beside the entries, not in them: a snapshot holds its first
+    // entries in place, on the native stack of checks that nest as deep as
+    // the program's calls, and few variables carry an obligation.
+    struct LinearEntry {
+        int index;                            // As FlowEntry's.
+        VarDef *var;
+        LinearFlow flow;
+        bool operator==(const LinearEntry &) const = default;
+    };
     struct FlowState {
         small_vector<FlowEntry, 16> locals;
+        // Those of `locals` that carry an obligation (VarDef::linear,
+        // VarDef::linearborrow), in the same order.
+        vector<LinearEntry> lin;
         // The narrowed globals only, in ast.globals order: the others are
         // not narrowed.
         vector<pair<VarDef *, TypeExpr *>> globals;
