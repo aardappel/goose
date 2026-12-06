@@ -2064,6 +2064,34 @@ Usage flags: `BUFFER_VERTEX`, `BUFFER_INDEX`, `BUFFER_INDIRECT`,
 `BUFFER_COMPUTE_WRITE`. Updates and read backs happen between passes, in
 order with the draws around them; a read back waits for the GPU.
 
+```goose
+struct Readback { id: u32 }
+fn read_buffer_later(b: Buffer, offset: i64, size: i64) -> Readback
+fn read_texture_later(t: Texture, region: Region) -> Readback
+fn readback_ready(r: Readback) -> bool          // done by the GPU: collect won't wait
+fn readback_size(r: Readback) -> i64
+fn collect<T>(r: Readback, out: T[>..]&) -> bool   // appends as T, and releases r
+fn collect_into(r: Readback, out: u8[:]) -> bool   // exactly readback_size bytes
+fn release(r: Readback)                         // without collecting
+```
+
+A read back made with `read_buffer_later` or `read_texture_later` waits for
+nothing: its copy happens between passes like any other, and the program
+collects the result once the GPU has done it, so reading results back each
+frame doesn't hold the CPU until the GPU catches up. Work goes to the GPU at
+`frame()`, `flush()` and the read backs that wait, so a read back made in a
+frame is ready after the next `frame()` at the earliest. `readback_ready`
+never waits; it is also true once a copy has failed, which `collect` then
+returns false for. `collect` of one not ready waits for it.
+
+```goose
+pending.push(gfx::read_buffer_later(counters, 0, 256));   // this frame's
+while next < pending.len && gfx::readback_ready(pending[next]) {
+    gfx::collect(pending[next], totals);                    // earlier frames'
+    next++;
+}
+```
+
 ### Textures and samplers
 
 ```goose
