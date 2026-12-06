@@ -182,8 +182,8 @@ struct TypeCheck {
         bool reached = false;
         // The variables outside it that carry an obligation, and the join of
         // what its exits left of each (NoteExit).
-        vector<VarDef *> ownvars;
-        vector<OwnFlow> own;
+        vector<VarDef *> linearvars;
+        vector<LinearFlow> lin;
     };
 
     // One level of the compile-time call path.
@@ -259,7 +259,7 @@ struct TypeCheck {
         bool assigned = false;
         bool maybeassigned = false;
         TypeExpr *narrowed = nullptr;
-        OwnFlow own;                // Of a variable carrying an obligation (VarDef::owned).
+        LinearFlow lin;             // Of a variable carrying an obligation (VarDef::linear).
         bool operator==(const VarFlow &) const = default;
     };
     struct FlowEntry {
@@ -332,7 +332,7 @@ struct TypeCheck {
         FlowState backedge;
         bool backedges = false;
         // A `defer` written in it claimed a linear variable (CheckDefer).
-        bool ownclaims = false;
+        bool linearclaims = false;
     };
 
     vector<Frame> frames;
@@ -948,7 +948,7 @@ struct TypeCheck {
 
     bool TypeEq(TypeExpr *a, TypeExpr *b) {
         if (a == b) return true;
-        if (a->kind != b->kind || a->cq != b->cq || a->oq != b->oq) return false;
+        if (a->kind != b->kind || a->cq != b->cq || a->lq != b->lq) return false;
         switch (a->kind) {
             case TY_INT:  return a->intstorage == b->intstorage && SameIndex(a, b);
             case TY_FLT:  return a->fltstorage == b->fltstorage;
@@ -1059,7 +1059,7 @@ struct TypeCheck {
     TypeExpr *Subst(TypeExpr *t) {
         auto n = SubstRaw(t);
         if (t->cq && !n->cq) n = ast.ConstOf(n);
-        return t->oq && !n->oq ? ast.OwnOf(n) : n;
+        return t->lq && !n->lq ? ast.LinearOf(n) : n;
     }
 
     TypeExpr *SubstRaw(TypeExpr *t) {
@@ -1108,7 +1108,7 @@ struct TypeCheck {
                 if (sub == t->sub) return t;
                 auto n = ast.SliceOf(sub, t->line);
                 n->cq = t->cq;
-                n->oq = t->oq;
+                n->lq = t->lq;
                 return n;
             }
             case TY_REF: {
@@ -1126,7 +1126,7 @@ struct TypeCheck {
                     *n->ref = *sub->ref;
                     n->ref->optional = true;
                     n->cq = sub->cq;
-                    n->oq = sub->oq;
+                    n->lq = sub->lq;
                     return n;
                 }
                 auto n = ast.NewType(TY_REF, t->line);
@@ -1134,7 +1134,7 @@ struct TypeCheck {
                 *n->ref = *t->ref;
                 n->ref->sub = sub;
                 n->cq = t->cq;
-                n->oq = t->oq;
+                n->lq = t->lq;
                 return n;
             }
             case TY_VARIANT: {
@@ -1270,10 +1270,10 @@ struct TypeCheck {
     // where it is `linear` or holds a `linear` value by value; a slot of such a
     // type can be emptied where every `linear` value in it is an optional
     // reference or a slice, whose null or empty value holds nothing.
-    bool HoldsOwn(TypeExpr *t);
-    bool OwnEmptyable(TypeExpr *t);
-    void ValidateOwn(TypeExpr *t, Line l, int pos);
-    void ValidateOwnField(TypeExpr *ft, const Field &f, string_view owner, Line l, bool root);
+    bool HoldsLinear(TypeExpr *t);
+    bool LinearEmptyable(TypeExpr *t);
+    void ValidateLinear(TypeExpr *t, Line l, int pos);
+    void ValidateLinearField(TypeExpr *ft, const Field &f, string_view owner, Line l, bool root);
 
     // Serialization (docs/design/serialization.md): what to_bytes will write
     // out, and the stricter question of what from_bytes can verify its way
@@ -1523,7 +1523,7 @@ struct TypeCheck {
     FlowState SaveFlow();
     void RestoreFlow(const FlowState &f);
     // Where the check of a node begins: the flow there, and how many linear
-    // values nothing had taken yet (BodyState::ownfresh). A node checked more
+    // values nothing had taken yet (BodyState::linearfresh). A node checked more
     // than once -- a call's arguments, for their types and then against
     // their parameters -- is checked from where it began each time
     // (RewindFlow), so that what its checks do to the flow is done once:
@@ -1540,7 +1540,7 @@ struct TypeCheck {
     // as it is now: what the node does to it, its first check did.
     template<typename F> void Recheck(const FlowMark &pre, F check) {
         auto after = SaveFlow();
-        auto &f = cur.ownfresh;
+        auto &f = cur.linearfresh;
         vector<Node *> since(f.begin() + (ptrdiff_t)std::min(pre.fresh, f.size()), f.end());
         RewindFlow(pre);
         check();
@@ -1595,7 +1595,7 @@ struct TypeCheck {
         }
     }
     void MergeFlow(const FlowState &a, const FlowState &b);
-    void NarrowCond(Node *cond, bool sense, bool ownonly = false);
+    void NarrowCond(Node *cond, bool sense, bool linearonly = false);
 
     void KillNarrow(VarDef *vd) { vd->narrowed = nullptr; }
     // vd, about to be narrowed, joins narrowedglobals if it is a global.
@@ -1997,7 +1997,7 @@ struct TypeCheck {
             Error(n, "a function value must be a function name or block literal (§7.6); "
                      "evaluate runtime expressions separately");
         NoteTemp(n, v, cyclecalls);
-        if (ownused || (v.type && v.type->oq)) NoteOwnFresh(n, v);
+        if (linearused || (v.type && v.type->lq)) NoteLinearFresh(n, v);
         RecordVal(n, v);
         // A value of a type naming nothing is a consequence of the error
         // reported where the name is written, and says nothing more.
@@ -2582,62 +2582,62 @@ struct TypeCheck {
     bool InDeferBody();
 
     // ------------------------------------------------------------------
-    // Linear values (docs/design/ownership.md; typecheck_own.h): the obligation
+    // Linear values (docs/design/ownership.md; typecheck_linear.h): the obligation
     // a `linear` value carries, as flow state of the variable holding it.
 
     // Set by the first variable or value that carries one: a program
     // without any pays a test where the rules below would look.
-    bool ownused = false;
+    bool linearused = false;
     // A linear field of a struct type, by value at any depth: its path of
     // field names, each after a '.', and its type. A struct's are numbered
-    // in declaration order, which is their bit in OwnFlow::empty.
-    struct OwnLeaf {
+    // in declaration order, which is their bit in LinearFlow::empty.
+    struct LinearLeaf {
         string path;
         TypeExpr *type;
     };
-    static constexpr size_t MAXOWNLEAVES = 32;
-    void OwnLeaves(TypeExpr *t, const string &prefix, vector<OwnLeaf> &out);
-    uint32_t OwnLeafMask(TypeExpr *t);
+    static constexpr size_t MAXLINEARLEAVES = 32;
+    void LinearLeaves(TypeExpr *t, const string &prefix, vector<LinearLeaf> &out);
+    uint32_t LinearLeafMask(TypeExpr *t);
     uint32_t LitEmptyLeaves(Node *n, TypeExpr *t);
-    static bool OwnNothing(Node *n);
-    TypeExpr *OwnPointee(TypeExpr *t);
-    bool OwnTracked(TypeExpr *t);
-    void TrackOwn(VarDef *vd);
+    static bool HoldsNothing(Node *n);
+    TypeExpr *LinearPointee(TypeExpr *t);
+    bool LinearTracked(TypeExpr *t);
+    void TrackLinear(VarDef *vd);
     bool InTrusted();
-    string OwnWhere(const Node *at);
-    static OwnFlow JoinOwn(const OwnFlow &a, const OwnFlow &b);
-    void UseOwn(VarDef *vd, const Node *at);
+    string LinearWhere(const Node *at);
+    static LinearFlow JoinLinear(const LinearFlow &a, const LinearFlow &b);
+    void UseLinear(VarDef *vd, const Node *at);
     void ConsumeVar(VarDef *vd, Node *at);
-    void ConsumeOwn(Node *n, bool pointee = false);
-    VarDef *OwnVarNamed(Node *n);
-    bool OwnPlace(Node *n);
-    Val BorrowOwn(Node *n, Val v);
-    void NoteOwnFresh(Node *n, const Val &v);
-    void NoOwnDropped(size_t base);
-    void RequireOwnConsumed(int base, const Node *at, const string &exit, FnSpec *ending);
-    void OwnScopeEnd(const Scope &s, int scopeidx);
-    void RunOwnClaims(int fromscope);
-    void OwnAgree(Node *at, const char *construct);
-    void NoteOwnFill(Node *at);
-    void ClearOwnEmpties();
-    bool OwnPath(Node *n, VarDef *&base, uint32_t &bits, bool &whole);
+    void ConsumeLinear(Node *n, bool pointee = false);
+    VarDef *LinearVarNamed(Node *n);
+    bool LinearPlace(Node *n);
+    Val BorrowLinear(Node *n, Val v);
+    void NoteLinearFresh(Node *n, const Val &v);
+    void NoLinearDropped(size_t base);
+    void RequireLinearConsumed(int base, const Node *at, const string &exit, FnSpec *ending);
+    void LinearScopeEnd(const Scope &s, int scopeidx);
+    void RunLinearClaims(int fromscope);
+    void LinearAgree(Node *at, const char *construct);
+    void NoteLinearFill(Node *at);
+    void ClearLinearEmpties();
+    bool LinearPath(Node *n, VarDef *&base, uint32_t &bits, bool &whole);
     int DeferDepth();
-    void GuardOwnArrays(VarDecl *decl, VarDef *d);
+    void GuardLinearArrays(VarDecl *decl, VarDef *d);
     // The variable a whole assignment is about to give a value, which may
     // hold none (CheckAssign, CheckLValue).
-    Node *ownassigning = nullptr;
-    bool OwnAssign(Node *at, const LVal &lv, TypeExpr *target);
+    Node *linearassigning = nullptr;
+    bool LinearAssign(Node *at, const LVal &lv, TypeExpr *target);
     void CallMayPropagate(Node *at, FnSpec *spec, string_view name);
     Val CheckTake(Call *c, vector<Node *> &args);
     Val CheckReplace(Call *c, vector<Node *> &args);
     // The obligations as they are, to tell what a `defer` body consumed
     // (CheckDefer) and take them back to.
-    struct OwnSnapshot {
-        vector<pair<VarDef *, OwnFlow>> vars;
+    struct LinearSnapshot {
+        vector<pair<VarDef *, LinearFlow>> vars;
         size_t fresh = 0;
     };
-    OwnSnapshot SaveOwn();
-    void RestoreOwn(const OwnSnapshot &o);
+    LinearSnapshot SaveLinear();
+    void RestoreLinear(const LinearSnapshot &o);
     void NoteDeferMention(VarDef *v);
     void CheckDefers();
     void CheckVarDecl(VarDecl *vd, bool global);
@@ -3017,9 +3017,9 @@ struct TypeCheck {
         // the flow state, which a branch joins and a loop's head takes.
         vector<Kill> kills;
         // The linear values made so far that nothing has taken over yet: a
-        // call's result, a literal (NoteOwnFresh). One left when its
-        // statement ends was dropped (NoOwnDropped).
-        vector<Node *> ownfresh;
+        // call's result, a literal (NoteLinearFresh). One left when its
+        // statement ends was dropped (NoLinearDropped).
+        vector<Node *> linearfresh;
     };
     BodyState cur;
     // The states of the bodies being checked around this one, outermost

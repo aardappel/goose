@@ -315,7 +315,7 @@ struct TypeExpr {
     // slice the obligation is a claim on what it points at, on any other
     // value on the value itself. Part of the type's identity (TypeEq); a C
     // type does not carry it.
-    bool oq = false;
+    bool lq = false;
     // A use of a type alias (resolve.h): a copy of the alias's type, whose
     // sizes name what they name where the alias is declared, at top level,
     // whatever scope the use is in (TypeCheck::ConstNamesIn).
@@ -1014,7 +1014,7 @@ NODE(Ident)
     SFunction *fnref = nullptr;     // A named function used as a function value.
     // A struct variable holding linear values, moved from here (TypeCheck::
     // ConsumeVar): the read leaves the variable's linear fields empty.
-    bool ownmove = false;
+    bool linearmove = false;
     Ident(Line l, string_view _name, string_view _ns = {}) : Node(l, NKind), name(_name), ns(_ns) {}
 NODE_END
 
@@ -1396,7 +1396,7 @@ NODE_END
 // A compile-time query, valid in the condition of a `const if` or a
 // `const assert` only (const_for.md §11.3): `has_default<A>` of a fields<T>
 // accessor binding, `same<T1, T2>` of two types, or `holds_linear<T>` of one.
-enum QueryKind { Q_HAS_DEFAULT, Q_SAME, Q_HOLDS_OWN };
+enum QueryKind { Q_HAS_DEFAULT, Q_SAME, Q_HOLDS_LINEAR };
 
 NODE(ConstQuery)
     QueryKind query;
@@ -1466,9 +1466,9 @@ NODE(Defer)
     BCE_WALK
     Block *body;
     // Made by the checker after the declaration of a local array whose
-    // elements hold linear values (TypeCheck::GuardOwnArrays): its scope may
+    // elements hold linear values (TypeCheck::GuardLinearArrays): its scope may
     // not end while it holds any.
-    VarDef *ownguard = nullptr;
+    VarDef *linearguard = nullptr;
     Defer(Line l, Block *_body) : Node(l, NKind), body(_body) {}
 NODE_END
 
@@ -1746,15 +1746,15 @@ enum SizeClass { SC_FIXED, SC_VARIABLE, SC_RESIZABLE, SC_ROOT };
 // Scope::serial), it was consumed, or the paths here disagree; or it is an
 // optional reference or a slice known to be null or empty, which reads as
 // that and owes nothing. `empty` has a bit per linear field of a struct it is
-// or points at (TypeCheck::OwnLeaves) that is known to hold nothing; `at`
+// or points at (TypeCheck::LinearLeaves) that is known to hold nothing; `at`
 // is what consumed or claimed it, for diagnostics, and no part of the state.
-enum OwnState : uint8_t { OS_HELD, OS_CLAIMED, OS_CONSUMED, OS_MIXED, OS_EMPTY };
-struct OwnFlow {
-    OwnState state = OS_HELD;
+enum LinearState : uint8_t { LS_HELD, LS_CLAIMED, LS_CONSUMED, LS_MIXED, LS_EMPTY };
+struct LinearFlow {
+    LinearState state = LS_HELD;
     uint32_t empty = 0;
     int claim = 0;
     const Node *at = nullptr;
-    bool operator==(const OwnFlow &o) const {
+    bool operator==(const LinearFlow &o) const {
         return state == o.state && empty == o.empty && claim == o.claim;
     }
 };
@@ -1887,15 +1887,15 @@ struct VarDef {
     bool maybeassigned = false;
     TypeExpr *narrowed = nullptr;  // T? narrowed to T& in the current region.
     // A local or parameter whose value carries an obligation
-    // (TypeCheck::TrackOwn), and its flow state.
-    bool owned = false;
-    OwnFlow own;
+    // (TypeCheck::TrackLinear), and its flow state.
+    bool linear = false;
+    LinearFlow lin;
     // A `let` reference or a block's parameter bound to what a linear handle
     // variable points at: a take() through it is one through the handle.
-    VarDef *ownalias = nullptr;
+    VarDef *linearalias = nullptr;
     // A plain reference to a struct with linear fields, which owes nothing:
-    // `own.empty` says which of the fields the code here has seen emptied.
-    bool ownborrow = false;
+    // `lin.empty` says which of the fields the code here has seen emptied.
+    bool linearborrow = false;
     bool captured = false;         // Accessed from a nested fn / function value.
     // The first comparison relying on the variable being non-negative
     // (§6.1), and the first writable reference bound to it (§4.4), whichever
@@ -1962,7 +1962,7 @@ struct StructInst {
     FieldRun run;                  // st->fields with ftypes (RunsOf).
     SizeClass sclass = SC_FIXED;
     bool flat = true;
-    bool holdsown = false;         // A field holds a `linear` value (HoldsOwnOf).
+    bool holdslinear = false;      // A field holds a `linear` value (HoldsLinearOf).
     bool validated = false;        // Guards against recursive by-value nesting.
     // Its build was cut short by the error that ended the root it was in
     // (TypeCheck::CheckRoot): never used again, and a use of it ends its own
@@ -2019,13 +2019,13 @@ template<typename F> void EachFieldOf(span<const FieldRun> runs, F f) {
 // it is `linear` itself, or holds a `linear` value by value at any depth,
 // which a plain reference or slice to one does not. `runs` is the pass's
 // FieldRuns, as for AnyFieldOf.
-template<typename R> bool HoldsOwnOf(TypeExpr *t, R runs) {
-    if (t->oq) return true;
+template<typename R> bool HoldsLinearOf(TypeExpr *t, R runs) {
+    if (t->lq) return true;
     switch (t->kind) {
         case TY_REF: case TY_SLICE: return false;
-        case TY_ARRAY: return HoldsOwnOf(t->arr->sub, runs);
+        case TY_ARRAY: return HoldsLinearOf(t->arr->sub, runs);
         default:
-            return AnyFieldOf(runs(t), [&](TypeExpr *ft) { return HoldsOwnOf(ft, runs); });
+            return AnyFieldOf(runs(t), [&](TypeExpr *ft) { return HoldsLinearOf(ft, runs); });
     }
 }
 
@@ -2309,7 +2309,7 @@ struct EnvRead {
     VarDef *var = nullptr;
     bool assigned = false;
     bool maybeassigned = false;
-    OwnFlow own;
+    LinearFlow lin;
     bool refrootknown = false;
     Prov ref;
     Roots contents;
@@ -2323,7 +2323,7 @@ struct OuterExit {
     FnSpec *target = nullptr;
     set<VarDef *> assigned, maybeassigned;
     // What the exits left of the linear variables outside the target, joined.
-    vector<pair<VarDef *, OwnFlow>> own;
+    vector<pair<VarDef *, LinearFlow>> lin;
 };
 
 // The analysis a checked body exposes to its callers. A recursive round
@@ -2489,8 +2489,8 @@ struct FnSpec {
     bool hasdefer = false;         // The body, a function value's run in it included, has a `defer`.
     // The body, a function value's run in it or a callee included, may store
     // a linear value into storage (a replace, a trusted fn's assignment): what
-    // a caller knew to be empty may not be after a call (TypeCheck::NoteOwnFill).
-    bool fillsown = false;
+    // a caller knew to be empty may not be after a call (TypeCheck::NoteLinearFill).
+    bool fillslinear = false;
     // Calls that reused this spec, with the call path each was checked on: a
     // target recorded later applies to those paths too. The call that created
     // the spec needs no entry, since its path starts every path a target
@@ -2853,27 +2853,27 @@ struct Ast {
     // value borrows it, as its plain type. A reference or slice keeps its
     // qualifiers, which are about its own pointee.
     TypeExpr *PlainOf(TypeExpr *t) {
-        if ((!t->cq && !t->oq) || t->kind == TY_REF || t->kind == TY_SLICE) return t;
+        if ((!t->cq && !t->lq) || t->kind == TY_REF || t->kind == TY_SLICE) return t;
         auto n = NewType(t->kind, t->line);
         *n = *t;
-        n->cq = n->oq = false;
+        n->cq = n->lq = false;
         return n;
     }
 
     // The same type carrying an obligation (`linear T`), and the same type
     // without one: what a borrow of a `linear` value reads it as.
-    TypeExpr *OwnOf(TypeExpr *t) {
-        if (t->oq) return t;
+    TypeExpr *LinearOf(TypeExpr *t) {
+        if (t->lq) return t;
         auto n = NewType(t->kind, t->line);
         *n = *t;
-        n->oq = true;
+        n->lq = true;
         return n;
     }
-    TypeExpr *UnownedOf(TypeExpr *t) {
-        if (!t->oq) return t;
+    TypeExpr *BorrowedOf(TypeExpr *t) {
+        if (!t->lq) return t;
         auto n = NewType(t->kind, t->line);
         *n = *t;
-        n->oq = false;
+        n->lq = false;
         return n;
     }
 

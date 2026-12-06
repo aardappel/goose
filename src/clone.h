@@ -407,7 +407,7 @@ inline TypeExpr *Ast::CloneExpansionType(TypeExpr *t) {
                 b = EnumOf(b->enu->en, b->enu->args, true, t->line);
             }
             if (cq) b = ConstOf(b);
-            return t->oq ? OwnOf(b) : b;
+            return t->lq ? LinearOf(b) : b;
         }
     }
     switch (t->kind) {

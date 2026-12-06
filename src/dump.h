@@ -66,12 +66,12 @@ inline void TypeExpr::Dump(string &s, size_t limit) const {
         return false;
     };
     // `linear` binds as `const` does, and is written before it.
-    if (oq) s += "linear ";
+    if (lq) s += "linear ";
     if (cq) s += "const ";
     auto SubDump = [&](const TypeExpr *inner) {
         // An index type takes no postfix of its own: `(u32 in a)[>..]`.
-        auto parens = inner->kind == TY_FN || inner->cq || inner->oq || inner->ix ||
-                      ((cq || oq) && chainhasrs(inner));
+        auto parens = inner->kind == TY_FN || inner->cq || inner->lq || inner->ix ||
+                      ((cq || lq) && chainhasrs(inner));
         if (parens) s += "(";
         inner->Dump(s, limit);
         if (parens) s += ")";
@@ -396,7 +396,7 @@ inline void ConstQuery::Dump(string &s, int) const {
         types[0]->Dump(s);
         s += ", ";
         types[1]->Dump(s);
-    } else if (query == Q_HOLDS_OWN) {
+    } else if (query == Q_HOLDS_LINEAR) {
         s += "holds_linear<";
         types[0]->Dump(s);
     } else {

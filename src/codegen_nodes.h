@@ -68,9 +68,9 @@ inline string Ident::CgX(CodeGen &cg) {
     auto x = cg.LoadLoc(cg.VarLoc(vdef), exprtype, line);
     // A struct moved out of its variable leaves the linear values there empty
     // (TypeCheck::ConsumeVar): a reference to the variable finds none.
-    if (ownmove && vdef->type && !vdef->type->oq) {
+    if (linearmove && vdef->type && !vdef->type->lq) {
         auto v = cg.Snapshot(exprtype, x);
-        cg.EmitOwnEmpty(cg.VarLoc(vdef).s, vdef->type);
+        cg.EmitLinearEmpty(cg.VarLoc(vdef).s, vdef->type);
         return v;
     }
     // A literal parameter (§7.7) is passed at its nominal type and read at

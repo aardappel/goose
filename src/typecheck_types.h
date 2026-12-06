@@ -102,9 +102,9 @@ inline StructInst *TypeCheck::GetStructInst(TypeExpr *t) {
         if (auto zs = ZeroSizeKind(ft))
             Error(st->line, cat("field ", st->fields[i].name, " of struct ", st->name,
                                 " cannot be ", zs, ": ", TypeStr(ft), " (§3.4)"));
-        if (HoldsOwn(ft)) {
-            ValidateOwnField(ft, st->fields[i], cat("struct ", st->name), st->line, st->isroot);
-            inst->holdsown = true;
+        if (HoldsLinear(ft)) {
+            ValidateLinearField(ft, st->fields[i], cat("struct ", st->name), st->line, st->isroot);
+            inst->holdslinear = true;
         }
         auto c = ClassOf(ft);
         if (c == SC_RESIZABLE && !st->isroot) {
@@ -136,7 +136,7 @@ inline StructInst *TypeCheck::GetStructInst(TypeExpr *t) {
     }
     // take() and replace() exchange a linear field where it lies, as a C
     // member: the struct around it has a C layout of its own.
-    if (inst->holdsown && !st->isroot && inst->sclass != SC_FIXED)
+    if (inst->holdslinear && !st->isroot && inst->sclass != SC_FIXED)
         Error(st->line, cat("struct ", st->name, " holds linear values, so it must be fixed-size: "
                             "keep its variable-size fields in a struct of their own"));
     inst->validated = true;
@@ -219,7 +219,7 @@ inline void TypeCheck::BuildVariant(EnumInst *inst, size_t vi) {
                                 " cannot be ", zs, ": ", TypeStr(ft), " (§3.4)"));
         // A match binds a fixed-mode payload by value, and a whole assignment
         // replaces a variant: both would copy or drop what the payload holds.
-        if (HoldsOwn(ft))
+        if (HoldsLinear(ft))
             Error(en->line, cat("field ", v.fields[i].name, " of variant ", en->name, ".", v.name,
                                 " holds a linear value (", TypeStr(ft), "): an enum's payloads "
                                 "cannot hold linear values; keep it in a struct field"));
@@ -378,7 +378,7 @@ inline SizeClass TypeCheck::ClassOf(TypeExpr *t) {
 // Flat (§1.1): no references, slices, or relative references at any depth,
 // and no obligation, which the receiving program could not discharge.
 inline bool TypeCheck::IsFlat(TypeExpr *t) {
-    if (t->oq) return false;
+    if (t->lq) return false;
     switch (t->kind) {
         case TY_REF: case TY_SLICE: return false;
         case TY_STRUCT: return GetStructInst(t)->flat;
@@ -445,7 +445,7 @@ inline bool TypeCheck::ImageSafe(TypeExpr *t, string &why) {
         why = "a root owner has no contiguous byte image; serialize its fields separately";
         return false;
     }
-    if (t->oq) {
+    if (t->lq) {
         why = cat(TypeStr(t), " is a linear value, whose obligation an image would copy");
         return false;
     }
@@ -517,7 +517,7 @@ inline bool TypeCheck::HoldsRelRef(TypeExpr *t) {
 inline bool TypeCheck::HasDefault(TypeExpr *t, string &why) {
     // A linear value's default is the one that holds nothing: a null, an
     // empty slice.
-    if (t->oq && !OwnEmptyable(t)) {
+    if (t->lq && !LinearEmptyable(t)) {
         why = cat(TypeStr(t), " is a linear value with no empty state: only what produces "
                   "one makes one");
         return false;
@@ -638,36 +638,36 @@ inline void TypeCheck::RequireComplete(TypeExpr *t, Line l) {
                  "declaration");
 }
 
-inline bool TypeCheck::HoldsOwn(TypeExpr *t) {
-    if (t->oq) return true;
+inline bool TypeCheck::HoldsLinear(TypeExpr *t) {
+    if (t->lq) return true;
     switch (t->kind) {
-        case TY_STRUCT: return GetStructInst(t)->holdsown;
-        case TY_ARRAY: return HoldsOwn(t->arr->sub);
+        case TY_STRUCT: return GetStructInst(t)->holdslinear;
+        case TY_ARRAY: return HoldsLinear(t->arr->sub);
         default: return false;   // An enum's payloads hold none (BuildVariant).
     }
 }
 
-inline bool TypeCheck::OwnEmptyable(TypeExpr *t) {
-    if (t->oq) return t->kind == TY_SLICE || IsOptional(t);
-    // A struct's linear fields all are (ValidateOwnField); an array's elements
+inline bool TypeCheck::LinearEmptyable(TypeExpr *t) {
+    if (t->lq) return t->kind == TY_SLICE || IsOptional(t);
+    // A struct's linear fields all are (ValidateLinearField); an array's elements
     // leave it one at a time.
-    return t->kind == TY_STRUCT && !t->struc->st->isroot && GetStructInst(t)->holdsown;
+    return t->kind == TY_STRUCT && !t->struc->st->isroot && GetStructInst(t)->holdslinear;
 }
 
 // What `linear` may qualify, and where such a type may stand.
-inline void TypeCheck::ValidateOwn(TypeExpr *t, Line l, int pos) {
+inline void TypeCheck::ValidateLinear(TypeExpr *t, Line l, int pos) {
     auto ok = t->kind == TY_SLICE || t->kind == TY_STRUCT ||
               (t->kind == TY_REF && t->ref->lenstorage != IS_VARINT) ||
               (t->kind == TY_INT && t->intstorage != IS_VARINT && !t->ix);
     if (t->kind == TY_STRUCT && t->struc->st->isroot) ok = false;
     if (!ok)
         Error(l, cat("linear qualifies a reference, a slice, a struct or an integer handle, not ",
-                     TypeStr(ast.UnownedOf(t)),
+                     TypeStr(ast.BorrowedOf(t)),
                      IsRelRef(t) ? ": a linear relative link has a fixed width" : ""));
     if (pos == VT_POINTEE)
         Error(l, cat("a reference to a linear value borrows it, as its plain type: write ",
-                     TypeStr(ast.UnownedOf(t)), "&, not (", TypeStr(t), ")&"));
-    if (pos == VT_GLOBAL && !OwnEmptyable(t))
+                     TypeStr(ast.BorrowedOf(t)), "&, not (", TypeStr(t), ")&"));
+    if (pos == VT_GLOBAL && !LinearEmptyable(t))
         Error(l, cat("a global of type ", TypeStr(t), " would hold its obligation for good: a "
                      "global has no scope exit, and nothing could consume it; keep it in a "
                      "local, or declare a linear T? or linear T[:], which take() can empty"));
@@ -675,9 +675,9 @@ inline void TypeCheck::ValidateOwn(TypeExpr *t, Line l, int pos) {
 
 // A field holding a linear value: one a take() can leave empty, or, in a root
 // struct, the array of a container.
-inline void TypeCheck::ValidateOwnField(TypeExpr *ft, const Field &f, string_view owner, Line l,
-                                        bool root) {
-    if (OwnEmptyable(ft)) return;
+inline void TypeCheck::ValidateLinearField(TypeExpr *ft, const Field &f, string_view owner, Line l,
+                                           bool root) {
+    if (LinearEmptyable(ft)) return;
     if (ft->kind == TY_ARRAY) {
         if (root) return;
         Error(l, cat("field ", f.name, " of ", owner, " is an array of linear-holding elements (",
@@ -690,7 +690,7 @@ inline void TypeCheck::ValidateOwnField(TypeExpr *ft, const Field &f, string_vie
 }
 
 inline void TypeCheck::ValidateType(TypeExpr *t, Line l, int pos) {
-    if (t->oq) ValidateOwn(t, l, pos);
+    if (t->lq) ValidateLinear(t, l, pos);
     switch (t->kind) {
         case TY_GENERIC:
             if (t->named->opaque) return;
@@ -759,13 +759,13 @@ inline void TypeCheck::ValidateType(TypeExpr *t, Line l, int pos) {
             ValidateType(t->arr->sub, l, VT_ELEM);
             // An element holding a linear value enters and leaves one at a
             // time, by push and pop, which a fixed-length array has none of.
-            if ((t->arr->akind == A_FIXED || t->arr->akind == A_VAR) && HoldsOwn(t->arr->sub))
+            if ((t->arr->akind == A_FIXED || t->arr->akind == A_VAR) && HoldsLinear(t->arr->sub))
                 Error(l, cat("an array of fixed length cannot hold linear values (",
                              TypeStr(t->arr->sub), "): they enter and leave one at a time, by "
                              "push and pop, so use a growable array"));
             // One is the variable declaring it for its whole life, which
             // answers for its elements where its scope ends.
-            if ((pos == VT_RET || pos == VT_PARAM) && HoldsOwn(t->arr->sub))
+            if ((pos == VT_RET || pos == VT_PARAM) && HoldsLinear(t->arr->sub))
                 Error(l, cat("an array of linear-holding elements (", TypeStr(t), ") is not ",
                              pos == VT_RET ? "returned" : "passed", " by value: declare it "
                              "where it lives, and pass a reference to it"));
@@ -839,7 +839,7 @@ inline TypeExpr *TypeCheck::LoadType(TypeExpr *t) {
     if (IsRelRef(t)) {
         auto r = ast.RefTo(t->ref->sub, t->line, t->ref->optional);
         r->cq = t->cq;
-        r->oq = t->oq;
+        r->lq = t->lq;
         return r;
     }
     return t;

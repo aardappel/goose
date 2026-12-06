@@ -356,7 +356,7 @@ struct Parser {
 
     // `linear` is a keyword only where a type begins and another type follows
     // it, which no type name is followed by: it stays a name everywhere else.
-    bool AtOwn() {
+    bool AtLinear() {
         if (lex.tok != T_IDENT || lex.attr != "linear") return false;
         auto next = lex.PeekTok();
         return next == T_IDENT || next == T_CONST || next == T_COLONCOLON || IsPrimTypeToken(next);
@@ -1089,14 +1089,14 @@ struct Parser {
         // `linear` qualifies the same one (docs/design/ownership.md):
         // `linear Node&` is a handle, `linear u8[:]` a run, `linear Window` a
         // value that is itself the claim. It comes before `const`.
-        auto ownq = AtOwn();
-        if (ownq) lex.Next();
+        auto linearq = AtLinear();
+        if (linearq) lex.Next();
         auto constq = IsNext(T_CONST);
         auto t = ParseTypePrimary();
         auto qualify = [&](TypeExpr *n) {
             n->cq = constq;
-            n->oq = ownq;
-            constq = ownq = false;
+            n->lq = linearq;
+            constq = linearq = false;
         };
         // Postfix type operators, applied left to right.
         for (;;) {
@@ -1187,7 +1187,7 @@ struct Parser {
                 }
                 default:
                     if (constq) t = ast.ConstOf(t);
-                    if (ownq) t = ast.OwnOf(t);
+                    if (linearq) t = ast.LinearOf(t);
                     return t;
             }
         }
@@ -1984,14 +1984,14 @@ struct Parser {
     // specialization.
     Node *ParseConstQuery(Line line) {
         auto kind = lex.attr == "same" ? Q_SAME
-                  : lex.attr == "holds_linear" ? Q_HOLDS_OWN : Q_HAS_DEFAULT;
+                  : lex.attr == "holds_linear" ? Q_HOLDS_LINEAR : Q_HAS_DEFAULT;
         lex.Next();
         auto q = New<ConstQuery>(line, kind, string_view {});
         Role(R_ANGLE_OPEN);
         Expect(T_LT, "const if query");
         if (kind == Q_HAS_DEFAULT) {
             q->name = ExpectIdent("has_default");
-        } else if (kind == Q_HOLDS_OWN) {
+        } else if (kind == Q_HOLDS_LINEAR) {
             q->types.push_back(ParseType());
             if (lex.tok == T_COMMA) Error("holds_linear takes exactly one type");
         } else {

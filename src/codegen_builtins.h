@@ -545,9 +545,9 @@ inline vector<string> CodeGen::EmitBuiltin(Call *c, Dst d0) {
                 L("*(", RelCT(st), " *)(", slot.s, ") = 0;");
                 return { v };
             }
-            auto place = OwnPlace(an[0], t);
+            auto place = LinearPlace(an[0], t);
             auto v = Snapshot(t, place);
-            EmitOwnEmpty(place, t);
+            EmitLinearEmpty(place, t);
             return { v };
         }
         case B_REPLACE: {
@@ -561,7 +561,7 @@ inline vector<string> CodeGen::EmitBuiltin(Call *c, Dst d0) {
                 EmitRelStoreAt(slot.s, st, nv, ln, false, RelFacts {});
                 return { old };
             }
-            auto place = OwnPlace(an[0], t);
+            auto place = LinearPlace(an[0], t);
             auto nv = Snapshot(t, GenXD(an[1], t));
             auto old = Snapshot(t, place);
             L(place, " = ", nv, ";");

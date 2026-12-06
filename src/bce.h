@@ -4091,7 +4091,7 @@ inline void BceUnknownWrite(BCE &b, Node *lval) {
 // A struct moved out of its variable leaves the linear slices there empty
 // (TypeCheck::ConsumeVar): a write of the variable's storage.
 inline bool Ident::BceWalk(BCE &b) {
-    if (ownmove && vdef) b.StorageWriteKill(BCE::UK_OWNED, vdef, vdef);
+    if (linearmove && vdef) b.StorageWriteKill(BCE::UK_OWNED, vdef, vdef);
     return true;
 }
 

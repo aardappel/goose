@@ -1032,7 +1032,7 @@ Where the implementation departs from sections 4 and 6:
   arguments, so whatever linear state coroutines add needs no care of its
   own there.
 * **Size.** About 1,850 lines of C++ (720 of them the new
-  `typecheck_own.h`), 90 lines of Goose in the two pools, and 90 error
+  `typecheck_linear.h`), 90 lines of Goose in the two pools, and 90 error
   fixtures, against section 6's "the largest new piece: `defer`'s flow work
   was 196 lines".
 

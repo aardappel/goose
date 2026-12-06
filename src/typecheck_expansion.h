@@ -263,7 +263,7 @@ inline bool TypeCheck::ConstQueryValue(ConstQuery *q) {
     // Whether a value of the type carries an obligation, or has a part that
     // does (docs/design/ownership.md 4.1): what a copy of it, or storage
     // reused under it, would lose track of.
-    if (q->query == Q_HOLDS_OWN) return ts[0]->kind != TY_FN && HoldsOwn(ts[0]);
+    if (q->query == Q_HOLDS_LINEAR) return ts[0]->kind != TY_FN && HoldsLinear(ts[0]);
     return TypeEq(ts[0], ts[1]);
 }
 
