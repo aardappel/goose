@@ -178,6 +178,14 @@ struct Builder {
                     argv.push_back("-fPIC");
                 #endif
                 argv.push_back("-shared");
+                #ifdef __linux__
+                    // A host linked by path must record the library's name,
+                    // not its build directory. -Xlinker keeps commas in it.
+                    argv.push_back("-Xlinker");
+                    argv.push_back("-soname");
+                    argv.push_back("-Xlinker");
+                    argv.push_back(filesystem::path(exe).filename().string());
+                #endif
             } else {
                 #ifdef _WIN32
                     auto r = opts.dryrun ? ProcessResult {} : RunProcess({ tc.cc, "-dumpmachine" });
