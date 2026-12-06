@@ -2198,6 +2198,8 @@ keep `first_instance` at 0 if the shader reads `gl_InstanceIndex`.
 struct ComputePipeline { id: u32 }
 fn compute_pipeline(cs: const u8[:]) -> ComputePipeline
 fn begin_compute(rw_buffers: const Buffer[:]) -> bool     // and (rw_buffers, rw_textures)
+struct TextureView { texture: Texture, mip: i32 = 0, layer: i32 = 0 }
+fn begin_compute(rw_buffers: const Buffer[:], rw_textures: const TextureView[:]) -> bool
 fn bind(p: ComputePipeline)
 fn dispatch(x: i64, y: i64, z: i64)                        // workgroups of the shader's local size
 struct DispatchCommand { x: u32, y: u32, z: u32 }
@@ -2213,6 +2215,12 @@ can size the next pass with no read back: it writes the counts as a
 `BUFFER_COMPUTE_WRITE`. It must do so in an earlier compute pass. A pass's
 dispatches are not ordered after its own writes, so reading the counts from
 a buffer the same pass writes is a misuse.
+
+A compute pass writes its read-write textures at mip 0 of layer 0, or at the
+mip and layer a `TextureView` names: an array layer, or a cube face (+x, -x,
++y, -y, +z, -z), which the shader sees as an `image2D`. A 3D texture is
+written whole at a mip, with layer 0. A texture the pass writes is read in
+the same pass only if it was created `COMPUTE_READ_WRITE`.
 
 ### Matrices
 
