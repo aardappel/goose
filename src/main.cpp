@@ -57,6 +57,7 @@
 #include "lsp_analysis.h"
 #include "lsp_workspace.h"
 #include "lsp_features.h"
+#include "lsp_editing.h"
 #include "lsp.h"
 
 namespace goose {
