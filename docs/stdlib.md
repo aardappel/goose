@@ -1804,7 +1804,13 @@ instance names, and each storage buffer block holds one runtime array
 with one of the formats `rgba32f`, `rgba16f`, `rg32f`, `rg16f`, `r32f`,
 `r16f`, `rgba8`, `rg8`, `r8`, `rgba8ui` and `r32ui`
 (`layout(set = 1, binding = 0, r8) uniform writeonly image3D vol;`); the
-last two are read and written as `uvec4`.
+last two are read and written as `uvec4`, and a 2D image of either may be
+declared `uimage2D`. An atomic's result can be used, as in
+`items[atomicAdd(count[0], 1u)] = v;`: the HLSL and MSL output compute it
+ahead of its statement, so it cannot be where it might go unevaluated (an
+operand of `&&`, `||` or `?:`, or a do-while condition), nor follow an
+assignment, an increment, a function call, or a read of the variable it
+changes, in the same statement.
 
 Resources go where SDL_GPU expects them, which the compiler checks:
 

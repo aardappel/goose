@@ -22,6 +22,24 @@ updating:
 * In HLSL output, `imageLoad` of an image with fewer than four components
   fills in the rest as GLSL does, with 0 and an alpha of 1, and
   `imageStore` stores just the components the image has.
+* `bitCount`, `findLSB`, `findMSB`, `bitfieldExtract`, `bitfieldInsert` and
+  `bitfieldReverse` on every output but GLSL ES 3.00, which rejects them.
+* Conversions between bool and the numeric types in constructors
+  (`uint(b)`, `vec3(bv)`, `bool(x)`).
+* Function prototypes; a prototype must be defined, and a call cycle through
+  one is an error.
+* Integer constant expressions in layout qualifiers (`binding = BASE + 1`).
+  Constant folding rejects division by zero and folds uint operands, and
+  shifts by their left operand's type, as unsigned.
+* `uimage2D` for an image of an unsigned integer format; `iimage2D` is an
+  error, as there are no signed integer formats.
+* Atomics whose results are used, in HLSL and MSL output: computed ahead of
+  their statements into temporaries, where that cannot change what the
+  statement does (otherwise an error). MSL output implements
+  `atomicCompSwap` (it had none) and casts an atomic's destination by its
+  own type rather than its operand's.
+* HLSL output's `<buffer>_len()` helpers name their locals so that they
+  cannot clash with a buffer named `c` or `s`.
 
 Licenses:
 
