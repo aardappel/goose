@@ -13,6 +13,15 @@ the standard library the way `goose check` does (`GOOSE_STDLIB`, or the
 its source checkout, add `--stdlib` and the directory to the command:
 `goose lsp --stdlib /path/to/goose/stdlib`.
 
+Besides diagnostics, the server answers hover (also on an `import`, a builtin type such as `i64`, and a type's suffix such as `[>..]` or `&`), go to definition and type
+definition, references, document highlights, rename (with prepare rename),
+document and workspace symbols, completion, signature help, call hierarchy,
+semantic tokens, inlay hints, code lenses,
+folding and selection ranges, quick fixes, and formatting of a document, a
+range or a line as `}` or `;` is typed. The quick fixes remove a redundant
+`&`, all of a file's at once as a `source.fixAll` action, and offer the names
+near an unknown identifier, function, member, type or field.
+
 Each open file is analyzed as a program of its own, with the files it
 imports. To have a module checked as part of the program that imports it
 (and the errors of that program shown in it), name the program's entry
@@ -164,6 +173,14 @@ https://github.com/ZHENGSY/goose-zed, which brings the grammar,
 highlighting, snippets and `goose lsp`. Gram, a fork of Zed, does not
 install from that registry; it takes an extension from a repository URL or
 a folder, and the same repository works there.
+
+To use a compiler other than the one on PATH, such as one you built, set
+its path in `settings.json` as `lsp.goose.binary.path`. In Zed, document
+highlights appear as the cursor rests on a name, go to type definition is
+`editor: go to type definition`, quick fixes are under `editor: toggle code
+actions` (`ctrl-.` or `cmd-.`), `editor: format selections` formats a range,
+and on-type formatting runs while `use_on_type_format` is on, as it is by
+default. Semantic tokens need `"semantic_tokens": "combined"`.
 
 Entry files go in the server initialization options in `settings.json`:
 

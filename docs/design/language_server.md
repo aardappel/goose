@@ -239,7 +239,9 @@ settings through the protocol). There are four files:
 | `lsp_rpc.h` | The transport: `Content-Length` framing on stdin/stdout (both in binary mode), a JSON writer beside `json.h`'s reader, request ids, `$/cancelRequest`, the reader thread and the message queue |
 | `lsp_workspace.h` | `Overlay` (open documents: path, text, version), `Root` (an entry file, its latest `Analysis`, its import set), root selection from the configuration and the open documents, `workspace/didChangeWatchedFiles`, scheduling: the debounce, the cancel flag, running an analysis on the compiler stack |
 | `lsp_analysis.h` | `Analysis`: the `Ast`, the diagnostics per file, and the indexes built once after the check: nodes per file sorted by offset, source node to clones, declarations with their positions; the queries `NodeAt`, `DeclOf`, `TypeOf`, `ReferencesTo`, `ScopeAt` |
-| `lsp_features.h` | One handler per request, mapping queries to protocol structures: hover, definition, references, rename, call hierarchy, document and workspace symbols, completion, signature help, semantic tokens, inlay hints, folding and selection ranges, code lens |
+| `lsp_features.h` | One handler per request, mapping queries to protocol structures: hover, definition, references, rename, call hierarchy, document and workspace symbols, completion, signature help, semantic tokens, inlay hints, folding and selection ranges, code lens, and formatting of a document, a range or a line |
+| `lsp_editing.h` | Prepare rename, document highlights, go to type definition, and code actions (the quick fixes and the fix-all action) |
+| `lsp_hover_builtin.h` | Hover where no occurrence is: on an `import`, a builtin scalar type's name, a type's suffix |
 
 **Threads.** One reader thread parses messages into a queue. One worker
 thread owns everything else: it applies notifications to the overlay,
@@ -415,7 +417,7 @@ tree, and its `Format` in `format.h` is pure, which the server calls).
 | Feature | Answered from | Needs |
 |---|---|---|
 | Diagnostics on change | the analysis of each root the file belongs to | B, C, E, F; D1 and D2 for more than the first error |
-| Hover | the clone at the position: `exprtype`, a `VarDef`'s type, `DumpInstance` of a `Call::spec`, a declaration's signature and doc; for builtins, `builtindocs`' signature, concrete call types, and doc (or `builtin .name: i64` for properties) | A, H |
+| Hover | the clone at the position: `exprtype`, a `VarDef`'s type, `DumpInstance` of a `Call::spec`, a declaration's signature and doc; for builtins, `builtindocs`' signature, concrete call types, and doc (or `builtin .name: i64` for properties). Where no occurrence is, outside comments and literals: on an `import`, for a module of the standard library or a package compiled in, its introduction in `docs/stdlib.md` (beside the standard library's directory, read again when it changes; the module's leading comment for any other module or where that has none), the functions, structs, enums and types it declares, and its path; on a builtin scalar type's name (`i64`, `f32`, `bool`, `varint`...), its size, range and rules (spec §3.1); on a type's suffix (`[>..]`, `[..k]`, `[:]`, `&`, `&<u8>`, `?`...) after a builtin scalar or a name the analysis has as a type (a `TYPE` occurrence; generic arguments and `::` allowed), what that kind of type is (spec §3.3, §3.8 to §3.10), not on an index (`a[3]`, `M[1]`) | A, H |
 | Go to definition | `Ident::vdef` (local or global `VarDef`), `fnref` or `Call::spec->sf`, `Dot::fieldidx` into the `SStruct`, `variantconst`, a `TypeExpr`'s `SStruct`/`SEnum`/`SAlias`, an `Import`'s file | A |
 | References, rename | every clone's `Ident`, `Dot`, `Call`, `TypeName` resolving to the declaration, reduced to source nodes by `Origin()`; rename edits the leaf name of each reference and of the declaration | A; across the roots that reach the file |
 | Call hierarchy | the function named at the position, found as for go to definition; its incoming calls are the references that are the callee of a call, grouped by the function declared around each; its outgoing calls are the callees in its body (those in its nested functions are left to them), grouped by the function each resolves to | A (ends, to find the function around a call) |
@@ -425,10 +427,15 @@ tree, and its `Format` in `format.h` is pure, which the server calls).
 | Completion after `.` | the incomplete `Dot`'s object type from its clone: the instance's fields, the enum's variants, the functions whose first parameter accepts the type (UFCS), the builtins table's members by receiver kind (`BR_` masks); without a clone, every field and function name | D1 (the incomplete `Dot`) |
 | Signature help | the overloads of the callee's name (`LocalFnsAt`, `Namespace::functionmap`, or `ResolveUfcs` following `CheckUfcsCall`'s order with fallback when the receiver type is unknown) and `builtindocs`' parsed forms, parameters and doc; the active parameter by commas (clamped for variadic builtins) | A |
 | Semantic tokens | the parse tree, the symbol tables, and resolved call/member annotations: function, type, type parameter, variant, field, namespace, parameter, variable (`let` read-only), and `defaultLibrary` on builtins | A |
+| Document highlight | the occurrences in the file whose definition is the one at the position, as references finds them; the declaration, a struct literal's field initializer and an assignment (`=`, `+=`..., `++`, from the text after the name) as writes, the rest as reads; the position may be just after the name | A |
+| Go to type definition | the value's type, as hover finds it (the clone's `exprtype`, a `VarDef`'s or field's type, a call's result, a function's first return type), through references, optionals, slices and arrays, to its `SStruct`, `SEnum`, variant, the alias it was written as, or the type parameter in scope; on a type's own name, its declaration | A |
+| Prepare rename | rename's checks that need no new name (a keyword, a builtin, a synthesized name refused with the reason), and the leaf of the name as range and placeholder; offered where the client has `prepareSupport` | A |
+| Code actions | the diagnostics in the request's context: "redundant &" warnings remove the `&`; an unknown value or function offers the names in scope where it is (`ScopeCompletions`; for a call, only functions), an unknown member any function or builtin, an unknown type the declared types, the primitive types and the type parameters in scope (`GenericAt`), an unknown field the struct's (or the variant's) fields, an unknown variant the enum's variants, each within a few edits of it (`NameDistance`), nearest first; the name is found on the diagnostic's line, before it where the compiler points after it; `source.fixAll.goose` removes every redundant `&` the analysis warns of in the file, offered when asked for by kind or next to such a warning | A |
 | Inlay hints | a `let` without a type: its `VarDef::type` in the clone (the first specialization's, where they differ); parameter names at calls from `Call::spec->sf`, and on multi-argument builtin calls (`>= 2` post-receiver written args on `BF_MEMBER`, or `>= 2` args otherwise) for non-variadic parameters from `builtindocs` (or worker params for `thread_spawn*`) | A |
 | Folding, selection ranges | node ends | A (ends) |
 | Code lens | the specializations of a generic function (`sf->specs`), "run" above `main` through the existing task | |
 | Formatting | the open document's text, not an analysis, so none is waited for: `Format` (`format.h`), and `LineChanges` for the edits, the runs of lines a diff of the text and the result finds changed; null for a document that does not parse | |
+| Range and on-type formatting | the document formatted whole, as the formatter needs its tokens from the start; its runs of changed lines are paired with the formatted ones by a line diff of their text without whitespace (`RangeChanges`), and only the edits within the lines the range touches (for a keystroke, `}` or `;`, its line), clamped to the document, are given: lines dropped or put in next to the range (blank lines collapsed) are edits of their own, left out; formatting keeps a document's `\r\n` line endings | |
 
 Inside a generic function nothing instantiates, the features answer from
 an exemplar instantiation (§11): the function checked with each type
@@ -511,8 +518,8 @@ document and workspace symbols, semantic tokens and signature help, all of
 which the annotations of a first-error analysis already support. The
 extension's client and fallback. A `test/lsp_protocol.py` from the start.
 This is in. The server is described in `docs/implementation.md` §12
-(`lsp_rpc.h`, `lsp_workspace.h`, `lsp_analysis.h`, `lsp_features.h` and
-`lsp.h`, with `Ast::CheckCancel` and the shader cache in `CompileShader`);
+(`lsp_rpc.h`, `lsp_workspace.h`, `lsp_analysis.h`, `lsp_features.h`,
+`lsp_editing.h`, `lsp_hover_builtin.h` and `lsp.h`, with `Ast::CheckCancel` and the shader cache in `CompileShader`);
 its index holds one occurrence per name per file rather than a
 node-per-position table. The extension's client is `vscode/src/client.js`:
 a probe with `goose lsp --probe`, a `vscode-languageclient` client bundled
