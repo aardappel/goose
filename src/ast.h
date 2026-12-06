@@ -1757,6 +1757,12 @@ struct VarDef {
     bool constnot = false;      // A constlit whose constval is `~c`, c >= 0 (Val::notconst).
     bool constflt = false;      // A float constant, of value constfval.
     double constfval = 0;
+    // A `let` or `const` whose initializer the checker folded to a constant:
+    // constval (an integer) or constfval (constflt), whether or not it is
+    // constlit; constsrc is the named constant it was read from (Val::constfrom),
+    // whose value a writable reference may yet change.
+    bool constknown = false;
+    VarDef *constsrc = nullptr;
     VarDef *constfrom = nullptr;    // The initializer's Val::constfrom.
     // A `let` initialized to exactly `X.len` (§5.2): the path X, as checked
     // there. Resizing the same X back to it is a balanced shrink.

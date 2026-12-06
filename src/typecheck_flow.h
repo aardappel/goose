@@ -2752,6 +2752,8 @@ inline void TypeCheck::CheckVarDecl(VarDecl *vd, bool global) {
         d->constuns = v.uns;
         d->constflt = v.ck == CK_FLT;
         d->constfval = v.fval;
+        d->constknown = !vd->isvar && !vd->byref && (v.ck != CK_NONE || v.notconst);
+        d->constsrc = v.constfrom;
         d->constfrom = d->constlit ? v.constfrom : nullptr;
         Finish(d, ann ? ann : v.type, &v, vd->inits[i]);
         auto len = Is<Dot>(vd->inits[i]);

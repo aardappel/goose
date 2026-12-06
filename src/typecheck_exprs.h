@@ -2149,7 +2149,7 @@ inline Val TypeCheck::NumericBinary(Binary *b, Val lv, Val rv, TypeExpr *&ct, bo
                     case T_PLUS:  v.fval = x + y; break;
                     case T_MINUS: v.fval = x - y; break;
                     case T_MUL:   v.fval = x * y; break;
-                    default:      v.fval = y != 0 ? x / y : 0; break;
+                    default:      v.fval = x / y; break;
                 }
                 if (IsF32(ct)) v.fval = (double)(float)v.fval;
             }
