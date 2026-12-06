@@ -2055,6 +2055,7 @@ fn index_buffer(data: const u8[:]) -> Buffer
 fn update_buffer(b: Buffer, data: const u8[:]) -> bool           // and (b, offset, data)
 fn read_buffer<T>(b: Buffer, out: T[>..]&, count: i64) -> bool   // appends count elements of T
 fn read_buffer(b: Buffer, offset: i64, out: u8[:]) -> bool
+fn copy_buffer(src: Buffer, src_offset: i64, dst: Buffer, dst_offset: i64, size: i64) -> bool
 fn buffer_size(b: Buffer) -> i64
 fn release(b: Buffer)
 ```
@@ -2062,7 +2063,10 @@ fn release(b: Buffer)
 Usage flags: `BUFFER_VERTEX`, `BUFFER_INDEX`, `BUFFER_INDIRECT`,
 `BUFFER_STORAGE` (read by vertex and fragment shaders), `BUFFER_COMPUTE_READ`,
 `BUFFER_COMPUTE_WRITE`. Updates and read backs happen between passes, in
-order with the draws around them; a read back waits for the GPU.
+order with the draws around them; a read back waits for the GPU. So do
+copies from one buffer to another on the GPU, `copy_buffer`, whose sizes and
+offsets are multiples of 4 (Metal's rule on macOS); a copy within one buffer
+is a misuse, as Direct3D 12 can't make a buffer both source and destination.
 
 ```goose
 struct Readback { id: u32 }
@@ -2111,6 +2115,8 @@ fn update_texture(t: Texture, data: const u8[:]) -> bool     // and (t, region, 
 fn read_texture<T>(t: Texture, out: T[>..]&) -> bool         // appends mip 0 as T: u8, float4, ...
 fn read_texture(t: Texture, region: Region, out: u8[:]) -> bool
 fn read_pixels(t: Texture) -> u8[>..]                        // mip 0's bytes, top row first
+fn copy_texture(src: Texture, from: Region, dst: Texture, to: Region) -> bool   // on the GPU
+fn copy_texture(src: Texture, dst: Texture) -> bool          // the whole of mip 0 of layer 0
 fn save_png(t: Texture, path: const u8[:]) -> bool           // RGBA8 or BGRA8
 fn screenshot(path: const u8[:]) -> bool                     // the screen, as shown
 fn generate_mips(t: Texture)
@@ -2141,6 +2147,13 @@ or given `generate_mips`. `format_supported` says whether the device makes a
 texture of a format and usage; ask it before using a compressed format.
 Filters `NEAREST`, `LINEAR`; wraps `REPEAT`, `MIRROR`, `CLAMP`; compares
 `COMPARE_LESS` and the like.
+
+`copy_texture` copies the part of `src` that `from` names (`w` 0: the whole
+mip) into `dst` at the mip, layer and corner `to` names, whose size is 0 or
+`from`'s, on the GPU, between passes, in order with the work around it. The
+two textures have one format and neither is multisampled; a depth or
+compressed texture is copied a whole mip at a time. Within one texture it
+copies between different mips or layers only.
 
 ### Pipelines and drawing
 
