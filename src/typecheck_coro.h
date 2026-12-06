@@ -1008,6 +1008,9 @@ inline Val TypeCheck::CheckCoroCall(Call *c, SFunction *sf, vector<Node *> args,
         auto b = ast.New<Block>(line);
         b->end = c->end;
         auto lit = ast.New<StructLit>(line, ast.StructOf(sf->frame, c->tyargs, line));
+        // What is said of the literal is said of the call, once for the
+        // call's every check.
+        lit->origin = c->Origin();
         for (auto a : args) {
             FieldInit fi;
             fi.val = a->Clone(ast);

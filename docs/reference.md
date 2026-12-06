@@ -3861,7 +3861,8 @@ block passed to a function.
 `yield` is a keyword only in the body of a `coro fn`, and `coro` only
 before `fn`. A `coro fn` is declared at top level, takes typed parameters,
 has no overloads (its name is a type), and is not `recursive`, `extern`,
-`export`, `inline` or `simd`. Spec §7.16.
+`export`, `inline` or `simd`. A `deprecated` one warns where it is started,
+by a literal or by another coroutine's call. Spec §7.16.
 
 ---
 

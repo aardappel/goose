@@ -335,7 +335,7 @@ struct Parser {
             copy.tok == T_SIMD || copy.tok == T_EXTERN || copy.tok == T_EXPORT)
             return true;
         return copy.tok == T_IDENT && (copy.attr == "inline" || copy.attr == "checkfree" ||
-                                       copy.attr == "trusted");
+                                       copy.attr == "trusted" || copy.attr == "coro");
     }
 
     // `deprecated` likewise, first among a declaration's modifiers, with an

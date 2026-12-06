@@ -3879,14 +3879,16 @@ reasons, and the parts of the design it leaves out (its section 10).
 
 * **Declaration.** `coro` comes directly before `fn`, after `deprecated`
   and `checkfree` where those are present, and not with `recursive`,
-  `extern`, `export`, `inline`, `simd` or `thread_fn`. The declaration is at top level, every parameter
-  has a type, and no other `coro fn` or type of the namespace has its name
-  (a plain function may). After the results come, each optional, `yield Y`
-  and `resume X`. `Y`, `X`, the results and the parameters are fixed-size
-  (§1.1), hold no linear value (§5.5) and no self-relative reference
-  (§3.9). Without `yield Y` the yield type is the first yield's value's,
-  or none where that yield has no value. Type parameters make the frame
-  type generic as a struct's do (§3.2).
+  `extern`, `export`, `inline`, `simd` or `thread_fn`. A `deprecated`
+  coroutine (§7.15) warns where it is started: at a literal of its frame,
+  and at a call of it from another coroutine. The declaration is at top
+  level, every parameter has a type, and no other `coro fn` or type of the
+  namespace has its name (a plain function may). After the results come,
+  each optional, `yield Y` and `resume X`. `Y`, `X`, the results and the
+  parameters are fixed-size (§1.1), hold no linear value (§5.5) and no
+  self-relative reference (§3.9). Without `yield Y` the yield type is the
+  first yield's value's, or none where that yield has no value. Type
+  parameters make the frame type generic as a struct's do (§3.2).
 * **The frame.** Its fields are the parameters, in order, with their
   defaults; a `var` parameter is a writable field, the others are written
   by the literal alone. What else it holds (where the body stands, the

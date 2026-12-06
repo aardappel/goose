@@ -410,6 +410,8 @@ inline Val StructLit::Check(TypeCheck &tc, TypeExpr *expected) {
             for (size_t i = 0; i < inst->ftypes.size(); i++)
                 if (inst->ftypes[i]) tc.RootComponent(tc.rootowner, t, (int)i);
         }
+        // Starting a coroutine is the use of it that a call is of a function.
+        if (st->coro) WarnDeprecatedFn(tc, this, st->coro);
         auto deep = tc.CheckInits(this, st->fields, inst->ftypes, st->name, t);
         Val v;
         v.type = t;
