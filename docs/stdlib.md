@@ -1829,7 +1829,7 @@ fn quit()                   // frame() returns false next
 fn flush()                  // submit everything and wait for the GPU
 fn error() -> u8[>..]       // why the last failing call failed
 fn check()                  // abort if the program has misused gfx
-fn driver() -> u8[>..]      // "direct3d12", "vulkan" or "metal"
+fn driver() -> u8[>..]      // "direct3d12", "vulkan" or "metal": the backend in use
 fn set_title(title: const u8[:])
 fn set_fullscreen(on: bool) -> bool   fn fullscreen() -> bool   fn maximize()
 fn screen() -> Texture      fn screen_depth() -> Texture      fn screen_size() -> int2
@@ -1841,7 +1841,14 @@ fn presented(shown: bool)   fn needs_present() -> bool        // WINDOW_ONLY
 
 Flags for `open`: `WINDOW_RESIZABLE`, `WINDOW_HIDDEN`, `WINDOW_FULLSCREEN`,
 `NO_VSYNC`, `DEBUG` (validation layers where installed; on in a debug build of
-the layer), `WAIT_WHEN_IDLE` and `WINDOW_ONLY` (below). With
+the layer), `WAIT_WHEN_IDLE`, `WINDOW_ONLY` (below), and at most one of
+`VULKAN`, `D3D12` and `METAL`, the backend to make the device on. Without
+one, SDL picks: Direct3D 12 on Windows, Metal on Apple's systems, Vulkan
+elsewhere. With one, `open` makes the device there or fails, and `error()`
+names the backend it asked for; it never falls back to another. A program
+that would rather fall back opens again without the flag.
+`SDL_GPU_DRIVER=vulkan` (or `direct3d12`, `metal`) in the environment
+overrides both. With
 `GOOSE_GFX_HEADLESS=1` in the environment, `open` opens no window; the test
 runners use this. The screen is an RGBA8 texture the size of the window in
 pixels. Its depth texture is made on the first `screen_depth()`, which

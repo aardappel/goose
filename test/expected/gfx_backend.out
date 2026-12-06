@@ -1,0 +1,2 @@
+SDL's own choice opens when named: true
+each backend named opens on itself or fails saying so: true
