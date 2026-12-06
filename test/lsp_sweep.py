@@ -135,6 +135,40 @@ def positions_in(text):
     return sorted(p for p in found if p <= n)
 
 
+def symbol_positions_in(text):
+    """The offsets of the characters of type suffixes and their look-alikes
+    (`[`, `]`, `&`, `?`, `<`, `>`, `:`) outside comments and literals."""
+    code = set()
+    i, n = 0, len(text)
+    while i < n:
+        c = text[i]
+        if text.startswith("//", i):
+            j = text.find("\n", i)
+            i = n if j < 0 else j
+        elif text.startswith("/*", i):
+            depth, i = 1, i + 2
+            while i < n and depth:
+                if text.startswith("/*", i):
+                    depth, i = depth + 1, i + 2
+                elif text.startswith("*/", i):
+                    depth, i = depth - 1, i + 2
+                else:
+                    i += 1
+        elif text.startswith('"""', i):
+            j = text.find('"""', i + 3)
+            i = n if j < 0 else j + 3
+        elif c == '"' or c == "'":
+            i += 1
+            while i < n and text[i] != c and text[i] != "\n":
+                i += 2 if text[i] == "\\" else 1
+            i += 1
+        else:
+            if c in "[]&?<>:":
+                code.add(i)
+            i += 1
+    return sorted(code)
+
+
 class Text:
     """A document's text with the protocol's positions of its offsets."""
 
@@ -407,6 +441,14 @@ def sweep_file(item):
                 timed(method, p)
             # Prepare rename may refuse (a keyword, a builtin), as an error.
             timed("textDocument/prepareRename", p, refusal=-32803)
+        # Hover on the punctuation of types and expressions (a type's
+        # suffix, an index, an address-of, a comparison), where hover reads
+        # the text rather than an occurrence.
+        punct = symbol_positions_in(text)
+        if cap and len(punct) > cap:
+            punct = [punct[i * len(punct) // cap] for i in range(cap)]
+        for off in punct:
+            timed("textDocument/hover", {**td, "position": doc.position(off)})
         # Positions a client may send that are no place in the document:
         # negative, past the end, the largest uinteger.
         for line, ch in ((-1, 0), (0, -5), (len(doc.starts) + 3, 0), (2147483647, 2147483647)):

@@ -49,4 +49,6 @@ fn main() {
 // lsp: prepare 19:10 p
 // lsp: prepare 5:16 x
 // lsp: prepare 31:5 error
+// lsp: hover 25:25 "type Box<i64>[>..]"
+// lsp: hover 25:28 "type Box<i64>[>..]"
 // lsp: action 31 "Remove the redundant `&`" -> "    for m in msgs { print(m.text); }"
