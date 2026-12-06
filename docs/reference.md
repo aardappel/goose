@@ -3304,8 +3304,13 @@ errors. A default does not count as an argument, so `f(a, b = 0)` beside
 ([section 9](#case-functions)) is tried only when no ordinary candidate
 matches. A candidate that converts an integer argument to a float comes
 last of all: `f(2)` calls `f(i32)` beside `f(f64)`, and `sqrt(n)` with an
-integer `n` is ambiguous between the two widths (write `sqrt(n as f64)`).
-The expected result type never selects an overload.
+integer `n` is ambiguous between the two widths (write `sqrt(n as f64)`, or
+give the call an `f64` destination). The expected result type can break a tie
+between candidates the arguments rank alike: the one whose declared result is
+that type, or adapts to it as a value does, is chosen, and more than one such
+candidate is still ambiguous. It never lets a worse-ranked candidate win, and
+a call whose result is discarded or has no expected type is resolved by its
+arguments alone.
 
 ```goose
 fn describe(x: i64) -> u8[>..]     { str("int ", x) }
@@ -3320,6 +3325,24 @@ fn main() {
 
 ```
 int 7; float 2.5; 3 ints, first 4; 2 ints, first 8
+```
+
+A destination type chooses between overloads the arguments cannot tell
+apart:
+
+```goose
+fn value() -> i64 { 1 }
+fn value() -> const u8[:] { "one" }
+
+fn main() {
+    let n: i64 = value();
+    let s: const u8[:] = value();
+    print(n, " ", s);
+}
+```
+
+```
+1 one
 ```
 
 Spec §7.1.

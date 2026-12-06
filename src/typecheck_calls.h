@@ -401,7 +401,19 @@ inline Val TypeCheck::ResolveCall(Call *c, vector<SFunction *> &cands, FnSpec *e
             Val v;
             {
                 PathScope ps(*this, a);
-                v = CheckV(a, nullptr);
+                // Where the call has one candidate, the parameter this
+                // argument binds is known already. A nested call there can
+                // take it as the destination that chooses its overload, as
+                // it does when phase 2 checks the argument (§7.1).
+                TypeExpr *argexpected = nullptr;
+                if (cands.size() == 1 && Is<Call>(a)) {
+                    auto pos = argnodes.size();
+                    if (pos < cands[0]->params.size() && cands[0]->params[pos].type) {
+                        argexpected = Subst(cands[0]->params[pos].type);
+                        if (HasGenerics(argexpected)) argexpected = nullptr;
+                    }
+                }
+                v = CheckV(a, argexpected);
             }
             // A pending array (`var out = []`) is completed by the builtin
             // sharing this name (push, append, alloc_index, alloc_ref,
@@ -424,7 +436,7 @@ inline Val TypeCheck::ResolveCall(Call *c, vector<SFunction *> &cands, FnSpec *e
     MatchInfo best;
     vector<MatchInfo> tied, converting;
     string failures;
-    MatchCandidates(c, cands, env, argvals, tied, converting, &failures, name);
+    MatchCandidates(c, cands, env, argvals, tied, converting, &failures, name, expected);
     if (!tied.empty()) best = tied[0];
     auto ambiguous = [&](const vector<MatchInfo> &set) {
         // A default is no argument, and ranks as none (§7.1): `f(a, b = 0)`
@@ -479,7 +491,7 @@ inline Val TypeCheck::ResolveCall(Call *c, vector<SFunction *> &cands, FnSpec *e
     // nor a builtin of the name comes first.
     JudgeCallCasts(cands, best, argnodes, argvals, [&](vector<Val> &trial) {
         vector<MatchInfo> ties, conv;
-        MatchCandidates(c, cands, env, trial, ties, conv, nullptr, name);
+        MatchCandidates(c, cands, env, trial, ties, conv, nullptr, name, expected);
         if (ties.size() == 1) return SameMatch(ties[0], best);
         auto adt = any_of(trial.begin(), trial.end(), [](const Val &av) {
             auto t = IsPlainRef(av.type) ? av.type->ref->sub : av.type;
@@ -663,14 +675,86 @@ inline void TypeCheck::BindBranchByRef(Node *&n, Val &v, TypeExpr *pt, TypeExpr 
     else check();
 }
 
+// The declared result of the candidate a call resolved to, with the type
+// bindings this call and the declaration site give it. Null where it has no
+// declared result (an inferred one is not known yet) or one still names an
+// unbound type variable: neither can choose a destination (§7.1).
+inline TypeExpr *TypeCheck::MatchResultType(MatchInfo &mi) {
+    auto sf = mi.sf;
+    if (!sf->has_rets || sf->rets.empty()) return nullptr;
+    // The callee's own bindings for this call, then those of the functions
+    // around its declaration (a nested function's return may name them).
+    auto bindings = mi.bindings;
+    for (auto sp = mi.env; sp; sp = sp->lexparent)
+        for (auto &[name, type] : sp->bindings) {
+            auto bound = false;
+            for (auto &[n, t] : bindings) bound = bound || n == name;
+            if (!bound) bindings.push_back({ name, type });
+        }
+    TypeExpr *ret = nullptr;
+    WithBindings(bindings, [&]() { ret = Subst(sf->rets[0]); });
+    if (!ret || ret->kind == TY_VOID) return nullptr;
+    ret = ValueType(ret);
+    return HasGenerics(ret) ? nullptr : ret;
+}
+
+// The place a result type has in choosing an overload from the destination
+// type (§7.1): exact where the declared result is the destination's type,
+// then where it adapts to it as a value does (an array to a slice, a
+// reference to its pointee, an implicit numeric widening). A result that
+// does not meet the destination at all says nothing: the call stays
+// ambiguous, rather than becoming a failed call (ResolveCall).
+inline int TypeCheck::ResultMatchTier(MatchInfo &mi, TypeExpr *expected) {
+    auto ret = MatchResultType(mi);
+    if (!ret) return -1;
+    auto exact = IsRefOrSlice(ret) || IsRefOrSlice(expected) ? TypeEq(ret, expected)
+                                                            : TopConstEq(ret, expected);
+    if (exact) return 0;
+    Val v;
+    v.type = ret;
+    v.writable = true;
+    // A value destination takes a reference result as its pointee, as
+    // CheckValue does before fitting it. A slice of an array stays whole.
+    if (IsPlainRef(ret) && expected->kind != TY_REF &&
+        !(expected->kind == TY_SLICE && ret->ref->sub->kind == TY_ARRAY))
+        v.type = LoadType(ret);
+    DestScope ds(*this, Dest {});
+    SlotScope ss(*this, false);
+    auto savedfail = fitfail;
+    auto fits = FitsAt(v, expected);
+    fitfail = std::move(savedfail);
+    return fits ? 1 : -1;
+}
+
+// Where several candidates tied on their arguments, a known destination type
+// chooses among them: the best tier remains, or all of them where none fits.
+// A unique one then resolves the call; more than one is still ambiguous.
+inline void TypeCheck::MatchByResult(vector<MatchInfo> &matches, TypeExpr *expected) {
+    if (!expected || expected->kind == TY_VOID || matches.size() < 2) return;
+    auto best = 2;  // above either result tier
+    vector<MatchInfo> kept;
+    for (auto &mi : matches) {
+        auto tier = ResultMatchTier(mi, expected);
+        if (tier < 0) continue;
+        if (tier < best) {
+            best = tier;
+            kept = { mi };
+        } else if (tier == best) {
+            kept.push_back(mi);
+        }
+    }
+    if (!kept.empty()) matches = std::move(kept);
+}
+
 // Tries each candidate on the arguments as ResolveCall ranks them: the best
 // of those that convert no integer argument to a float, in `tied` (more than
 // one where they rank alike), and those that do, in `converting`; why each
-// other one fails is appended to `failures`, where given.
+// other one fails is appended to `failures`, where given. A known
+// destination type narrows either set by result type (MatchByResult).
 inline void TypeCheck::MatchCandidates(Call *c, vector<SFunction *> &cands, FnSpec *env,
                                        vector<Val> &argvals, vector<MatchInfo> &tied,
                                        vector<MatchInfo> &converting, string *failures,
-                                       string_view name) {
+                                       string_view name, TypeExpr *expected) {
     for (auto sf : cands) {
         MatchInfo mi;
         mi.sf = sf;
@@ -689,6 +773,8 @@ inline void TypeCheck::MatchCandidates(Call *c, vector<SFunction *> &cands, FnSp
             tied.push_back(mi);
         }
     }
+    MatchByResult(tied, expected);
+    MatchByResult(converting, expected);
 }
 
 // An f32 destination can choose the computation width of an otherwise

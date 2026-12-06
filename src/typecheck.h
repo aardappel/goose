@@ -2357,6 +2357,14 @@ struct TypeCheck {
     void ContextualFloatCall(Call *c, vector<SFunction *> &cands, FnSpec *env,
                              vector<Node *> &argnodes, vector<Val> &argvals,
                              MatchInfo &best, TypeExpr *expected, string_view name);
+    // A candidate's declared result, as this call's bindings make it; null
+    // where it has none or an unbound type variable remains (§7.1).
+    TypeExpr *MatchResultType(MatchInfo &mi);
+    // How well a candidate's result meets a known destination type: 0 exact,
+    // 1 by an implicit adaptation, -1 not at all. Result context chooses
+    // only among candidates the arguments already tied (MatchCandidates).
+    int ResultMatchTier(MatchInfo &mi, TypeExpr *expected);
+    void MatchByResult(vector<MatchInfo> &matches, TypeExpr *expected);
     Val CheckCall(Call *c, TypeExpr *expected);
     Val CheckNamedCall(Call *c, Ident *id, TypeExpr *expected);
     vector<SFunction *> LookupLocalFns(string_view name, FnSpec *&env);
@@ -2367,7 +2375,7 @@ struct TypeCheck {
                     TypeExpr *expected = nullptr);
     void MatchCandidates(Call *c, vector<SFunction *> &cands, FnSpec *env, vector<Val> &argvals,
                          vector<MatchInfo> &tied, vector<MatchInfo> &converting, string *failures,
-                         string_view name);
+                         string_view name, TypeExpr *expected = nullptr);
     bool SameMatch(MatchInfo &a, MatchInfo &b);
     void JudgeCallCasts(vector<SFunction *> &cands, MatchInfo &best, vector<Node *> &argnodes,
                         vector<Val> &argvals, const function<bool(vector<Val> &)> &resolves);

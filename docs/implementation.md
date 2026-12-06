@@ -3291,7 +3291,12 @@ builtin's receiver, an argument beside an exemplar's opaque value), it
 checks the argument again in full first (`CheckWaitingArg`). An error that
 only the waiting phase 2 finds is reported when the outer call checks the
 argument again. So another error in that call, in a later argument, its
-resolution or its callee's body, can be reported first.
+resolution or its callee's body, can be reported first. Where the outer call
+has one candidate, phase 1 checks an argument that is itself a call against
+that candidate's parameter type, since there is no overload left for the
+natural type to decide; a nested overloaded call can therefore choose by that
+destination, as it does in phase 2. Other arguments keep the natural typing
+that overload resolution needs.
 
 The tier is the worst match of any argument, not a sum of conversion
 costs. Concrete exact matches beat generic exact matches, which beat any
@@ -3299,8 +3304,17 @@ candidate requiring adaptation; two candidates at the same best tier are
 ambiguous, without a declaration-order or "more specific" tiebreaker.
 Reference transparency and implicit lvalue binding participate in matching;
 writing `&` can therefore select a different overload. The expected result
-type does not select an overload or infer its generics. Explicit type
-arguments bind the initial generic parameters in declaration order. A
+type resolves a tie among candidates the arguments rank alike
+(`MatchByResult`): each tied candidate's declared first result is substituted
+with the call's bindings and the enclosing generics (`MatchResultType`), and
+ranked against the destination before `FitsAt` (`ResultMatchTier`: exact,
+then an ordinary value adaptation). The best result tier remains; if none
+fits, or a candidate's result is omitted or still names a type variable, the
+set is left as it was. The same narrowing applies to the last-resort
+candidates that convert an integer argument to a float, so a destination can
+choose that width too. This chooses only among candidates that already
+matched; it never rescues a failed call or infers a type variable. Explicit
+type arguments bind the initial generic parameters in declaration order. A
 selected body's error is an error at that call, not a reason to retry a
 worse overload. Dispatch is attempted only when no ordinary candidate
 matches, so an overload for the entire ADT takes precedence over its cases.
