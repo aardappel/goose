@@ -336,20 +336,22 @@ typedef struct {
 } gs_os_names;
 
 /* A name with a newline in it cannot be a line of the listing, and is left
-   out. */
-static int gs_os_names_add(gs_os_names *ns, const char *name, size_t n) {
+   out. A kind other than 0 is kept as a byte before the name (list_dir_kinds). */
+static int gs_os_names_add_kind(gs_os_names *ns, char kind, const char *name, size_t n) {
     if (memchr(name, '\n', n)) return 1;
-    if (ns->len + n + 1 > ns->cap) {
+    size_t k = kind ? 1 : 0;
+    if (ns->len + k + n + 1 > ns->cap) {
         size_t cap = ns->cap ? ns->cap * 2 : 4096;
-        while (cap < ns->len + n + 1) cap *= 2;
+        while (cap < ns->len + k + n + 1) cap *= 2;
         char *text = (char *)realloc(ns->text, cap);
         if (!text) return 0;
         ns->text = text;
         ns->cap = cap;
     }
-    memcpy(ns->text + ns->len, name, n);
-    ns->text[ns->len + n] = 0;
-    ns->len += n + 1;
+    if (k) ns->text[ns->len] = kind;
+    memcpy(ns->text + ns->len + k, name, n);
+    ns->text[ns->len + k + n] = 0;
+    ns->len += k + n + 1;
     ns->count++;
     return 1;
 }
@@ -358,14 +360,19 @@ static int gs_os_name_order(const void *a, const void *b) {
     return strcmp(*(const char *const *)a, *(const char *const *)b);
 }
 
+/* The same, for entries that start with a kind byte. */
+static int gs_os_kind_name_order(const void *a, const void *b) {
+    return strcmp(*(const char *const *)a + 1, *(const char *const *)b + 1);
+}
+
 /* Appends the names in bytewise order, each followed by a newline. */
-static int gs_os_names_put(gs_os_names *ns, gs_rref out) {
+static int gs_os_names_put(gs_os_names *ns, gs_rref out, int kinds) {
     if (!ns->count) return 1;
     const char **v = (const char **)malloc(ns->count * sizeof *v);
     if (!v) return 0;
     size_t i = 0;
     for (size_t at = 0; at < ns->len; at += strlen(ns->text + at) + 1) v[i++] = ns->text + at;
-    qsort(v, ns->count, sizeof *v, gs_os_name_order);
+    qsort(v, ns->count, sizeof *v, kinds ? gs_os_kind_name_order : gs_os_name_order);
     for (i = 0; i < ns->count; i++) {
         gs_bld_append(out, v[i], (int64_t)strlen(v[i]));
         gs_bld_append(out, "\n", 1);
@@ -377,7 +384,7 @@ static int gs_os_names_put(gs_os_names *ns, gs_rref out) {
 /* Appends the name of every entry of a directory but "." and "..", sorted
    so that a listing does not depend on the file system; on a failure
    appends nothing. */
-GS_API uint8_t gs_os_list_dir(sl_u8 path, gs_rref out) {
+static uint8_t gs_os_list(sl_u8 path, gs_rref out, int kinds) {
     gs_os_char p[GS_OS_PATH_MAX + 2];
     int n = gs_os_native(path, p);
     if (n <= 0) return 0;
@@ -406,7 +413,9 @@ GS_API uint8_t gs_os_list_dir(sl_u8 path, gs_rref out) {
         char name[1024];
         int k = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, w, -1, name, sizeof name,
                                     NULL, NULL);
-        if (k > 1 && !gs_os_names_add(&ns, name, (size_t)k - 1)) ok = 0;
+        if (k > 1 && !gs_os_names_add_kind(&ns, kinds ? ((e.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ? 'd' : 'f') : 0,
+                                           name, (size_t)k - 1))
+            ok = 0;
     } while (ok && FindNextFileW(h, &e));
     if (ok && GetLastError() != ERROR_NO_MORE_FILES) ok = 0;
     FindClose(h);
@@ -422,17 +431,44 @@ GS_API uint8_t gs_os_list_dir(sl_u8 path, gs_rref out) {
         }
         const char *w = e->d_name;
         if (w[0] == '.' && (!w[1] || (w[1] == '.' && !w[2]))) continue;
-        if (!gs_os_names_add(&ns, w, strlen(w))) {
+        char kind = 0;
+        if (kinds) {
+            /* d_type answers without a stat; a link or a file system that does
+               not say is followed, as is_dir would. */
+            int dir = 0;
+#ifdef DT_DIR
+            if (e->d_type == DT_DIR) dir = 1;
+            else if (e->d_type != DT_REG)
+#endif
+            {
+                char q[GS_OS_PATH_MAX + 2];
+                size_t pn = strlen(p), wn = strlen(w);
+                if (pn + wn + 2 <= sizeof q) {
+                    memcpy(q, p, pn);
+                    q[pn] = '/';
+                    memcpy(q + pn + 1, w, wn + 1);
+                    dir = gs_os_kind(q) == 2;
+                }
+            }
+            kind = dir ? 'd' : 'f';
+        }
+        if (!gs_os_names_add_kind(&ns, kind, w, strlen(w))) {
             ok = 0;
             break;
         }
     }
     closedir(d);
 #endif
-    ok = ok && gs_os_names_put(&ns, out);
+    ok = ok && gs_os_names_put(&ns, out, kinds);
     free(ns.text);
     return ok ? 1 : 0;
 }
+
+GS_API uint8_t gs_os_list_dir(sl_u8 path, gs_rref out) { return gs_os_list(path, out, 0); }
+
+/* list_dir with one more byte at the start of each line: 'd' for a directory
+   (a link to one included), 'f' for anything else. */
+GS_API uint8_t gs_os_list_dir_kinds(sl_u8 path, gs_rref out) { return gs_os_list(path, out, 1); }
 
 GS_API void gs_os_write_stdout(sl_u8 s) {
     if (s.len > 0) fwrite(s.data, 1, (size_t)s.len, stdout);

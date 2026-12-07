@@ -1207,6 +1207,7 @@ fn make_dir(path: const u8[:]) -> bool                     // true if one is the
 fn is_dir(path: const u8[:]) -> bool
 fn delete_dir(path: const u8[:]) -> bool                   // an empty one
 fn list_dir(path: const u8[:], out: u8[>..]&) -> bool      // appends each name and '\n', sorted
+fn list_dir_kinds(path: const u8[:], out: u8[>..]&) -> bool // the same, each line starts with 'd' (directory) or 'f'
 fn read_line(out: u8[>..]&) -> bool                  // stdin, newline stripped; false at end
 fn read_stdin(out: u8[>..]&)                         // everything until end of input
 fn read_stdin(out: u8[>..]&, max: i64) -> bool       // up to max bytes; false at end
@@ -1296,6 +1297,11 @@ listing does not depend on the file system. A name that cannot be written
 as one line of UTF-8 (a POSIX name containing a newline, or a Windows name
 that is not valid UTF-16) is left out too. On a failure nothing is
 appended.
+
+`list_dir_kinds` lists the same names in the same order with one byte
+before each: `d` for a directory (a link to one included), `f` for anything
+else. It reads the directory once where `list_dir` followed by `is_dir` on
+every name asks the file system again for each entry.
 
 ```goose
 var names: u8[>..] = [];
