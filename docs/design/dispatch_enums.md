@@ -1,6 +1,6 @@
 # Dispatch enums: functions declared in an enum
 
-Status: phase 1 implemented; phases 2 to 5 proposed.
+Status: phases 1 and 2 implemented; phases 3 to 5 proposed.
 
 A dispatch enum keeps the behavior of each constant with the constant. Callers
 ask the value what to do, `op.apply(x, y)`, and never branch on which
@@ -126,10 +126,24 @@ The free case function stays the way to add a case from outside the enum
 
 ## 3. Phase 2: a missing case names the variant
 
-Today a dispatched call with no case for some variant fails as an ordinary
-call: `no matching overload for call to apply`, and a candidate list saying
-`cannot pass Op as Op.Plus`. Where the overload set has cases of the enum,
-the error should say which variants have no case, or more than one.
+Before phase 2, a dispatched call with no case for some variant failed as an
+ordinary call: `no matching overload for call to apply`, and a candidate
+list saying `cannot pass Op as Op.Plus`. Where some variant of the enum
+has a case, the error says which variants have none, or more than one:
+
+```
+error: call to apply dispatches on Op, but variant Op.Minus has no case of
+apply, and Op declares no default for it (§8.2)
+```
+
+* `TryDispatch` counts each variant's cases once, for both the dispatch and
+  the message. Where no argument dispatches, it reports the first argument
+  with an enum for which some variant has a case. The message lists the
+  variants with no case and those with several. It adds that the enum
+  declares no default case of the name when the overload set holds none.
+* `ResolveCall` reports this message where it would otherwise report no
+  matching overload. A builtin of the name, or an ordinary overload that
+  converts an integer to a float, still takes the call first.
 
 ## 4. Phase 3: per-variant constants (sketch)
 
@@ -186,5 +200,14 @@ Phase 1:
       glossary; tutorial §9
 - [x] Full test run: `python3 test/run_tests.py`, all tests passed
 
-Later phases: 2 (diagnostic), 3 (per-variant constants), 4 (ordinals), 5
-(tree-sitter).
+Phase 2:
+
+- [x] `typecheck_calls.h`: one count of a variant's cases (TryDispatch);
+      the message where no argument dispatches; `ResolveCall` reports it
+- [x] Tests: update `test/errors_tc/enum_function_missing_case.goose`; add
+      `test/errors_tc/dispatch_missing_cases.goose` (several variants, cases
+      declared outside any enum) and `test/errors_tc/dispatch_duplicate_case.goose`
+- [x] Full test run, existing `no matching overload` fixtures included: all
+      tests passed
+
+Later phases: 3 (per-variant constants), 4 (ordinals), 5 (tree-sitter).

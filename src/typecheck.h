@@ -2461,7 +2461,7 @@ struct TypeCheck {
     TypeExpr *SubstOwn(TypeExpr *pt, vector<pair<string_view, TypeExpr *>> &b);
     Val TryDispatch(Call *c, vector<SFunction *> &cands, FnSpec *env, vector<Node *> &argnodes,
                     vector<Val> &argvals, string_view name, const FlowMark &entry,
-                    const ArgMarks &premarks);
+                    const ArgMarks &premarks, string &gaps);
 
     // ------------------------------------------------------------------
     // Specialization: find or create the FnSpec for a resolved call and

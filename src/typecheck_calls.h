@@ -448,7 +448,8 @@ inline Val TypeCheck::ResolveCall(Call *c, vector<SFunction *> &cands, FnSpec *e
     if (tied.size() > 1) ambiguous(tied);
     if (tied.empty()) {
         // Tag dispatch (§8.2): the match-as-overload-set form.
-        auto v = TryDispatch(c, cands, env, argnodes, argvals, name, entry, premarks);
+        string gaps;   // The variants that keep it from dispatching, if any.
+        auto v = TryDispatch(c, cands, env, argnodes, argvals, name, entry, premarks, gaps);
         if (v.type) return v;
         if (nomatch) {   // The caller has a builtin of this name to fall back on.
             *nomatch = true;
@@ -474,7 +475,8 @@ inline Val TypeCheck::ResolveCall(Call *c, vector<SFunction *> &cands, FnSpec *e
                 for (auto sf : cands)
                     for (auto &p : sf->params)
                         if (p.type && MentionsUnknown(p.type)) throw Abandoned {};
-            Error(c, cat("no matching overload for call to ", name, failures));
+            Error(c, gaps.empty() ? cat("no matching overload for call to ", name, failures)
+                                  : gaps);
         }
         if (converting.size() > 1) ambiguous(converting);
         best = converting[0];
@@ -1239,11 +1241,14 @@ inline TypeExpr *TypeCheck::SubstOwn(TypeExpr *pt, vector<pair<string_view, Type
 
 // Case-function tag dispatch (§8.2): calling an overload set of variant
 // types with the ADT (or a reference to it) dispatches on the tag.
-// Returns a Val with null type when no dispatch position exists.
+// Returns a Val with null type when no dispatch position exists, and then
+// `gaps` says why, where an argument is an ADT some of whose variants have
+// a case: the variants with none or with several, which is the call's
+// error if nothing else takes it (ResolveCall).
 inline Val TypeCheck::TryDispatch(Call *c, vector<SFunction *> &cands, FnSpec *env,
                                   vector<Node *> &argnodes, vector<Val> &argvals,
                                   string_view name, const FlowMark &entry,
-                                  const ArgMarks &premarks) {
+                                  const ArgMarks &premarks, string &gaps) {
     auto entryreach = entry.flow.reachable;
     auto found = -1;
     vector<MatchInfo> matches;  // Per variant, for the found position.
@@ -1269,61 +1274,66 @@ inline Val TypeCheck::TryDispatch(Call *c, vector<SFunction *> &cands, FnSpec *e
         isref = isref && et && et->enu->varmode;
         return et;
     };
-    // Whether each variant of et, passed at pos among vals, matches exactly
-    // one case, which vm collects. A dispatched call evaluates its arguments
-    // once, before the tag picks the case, so the cases get every argument
-    // written, and none of their defaults (§8.2): only `defaults` tries
-    // with them, to say so. A case converting an integer argument to a
-    // float counts only where no other matches (ResolveCall). A case takes
-    // the variant, or a reference to it: an overload taking the whole ADT
-    // at pos is an ordinary candidate, which the variant reaches only by
-    // converting back to the ADT, and a case of it would be handed the
-    // payload where it takes the ADT. It gets the call where dispatch does
-    // not, as the integer-to-float last resort among them (ResolveCall).
-    // A default case of the enum (SFunction::isdefault) serves a variant
-    // only where the variant has no case of its own, converting or not.
-    // Like a match, which needs an arm (CheckMatch), a dispatch needs a
+    // How many cases the variant `var` of et, passed at pos among vals,
+    // matches, the one in `onlymatch` where it is one; `dispatches`: whether
+    // each variant matches exactly one, which vm collects. A dispatched call
+    // evaluates its arguments once, before the tag picks the case, so the
+    // cases get every argument written, and none of their defaults (§8.2):
+    // only `defaults` tries with them, to say so. A case converting an
+    // integer argument to a float counts only where no other matches
+    // (ResolveCall). A case takes the variant, or a reference to it: an
+    // overload taking the whole ADT at pos is an ordinary candidate, which
+    // the variant reaches only by converting back to the ADT, and a case of
+    // it would be handed the payload where it takes the ADT. It gets the call
+    // where dispatch does not, as the integer-to-float last resort among them
+    // (ResolveCall). A default case of the enum (SFunction::isdefault) serves
+    // a variant only where the variant has no case of its own, converting or
+    // not. Like a match, which needs an arm (CheckMatch), a dispatch needs a
     // case, so an enum without variants dispatches nowhere.
+    auto cases = [&](vector<Val> &vals, size_t pos, TypeExpr *et, SVariant &var, bool isref,
+                     bool defaults, MatchInfo &onlymatch) {
+        auto vt = ast.VariantTypeOf(et, &var, c->line);
+        auto saved = vals[pos];
+        vals[pos].type = isref ? ast.RefTo(vt, c->line) : vt;
+        // The cases that match, and those that only match converting
+        // an integer to a float: the variant's own, and the defaults.
+        struct Found {
+            MatchInfo match, converting;
+            int count = 0, nconverting = 0;
+            // The one case this tier holds, its count 0 for none.
+            int Take(MatchInfo &mi) {
+                mi = count ? match : converting;
+                return count ? count : nconverting;
+            }
+        } own, fallback;
+        for (auto sf : cands) {
+            MatchInfo mi;
+            mi.sf = sf;
+            mi.env = env;
+            string why;
+            if (!TryMatch(sf, c, vals, mi, why, defaults)) continue;
+            auto pt = mi.paramtypes[pos];
+            if ((pt->kind == TY_REF ? pt->ref->sub : pt)->kind != TY_VARIANT) continue;
+            auto &f = sf->isdefault && pos == 0 ? fallback : own;
+            if (mi.tier == MatchInfo::INTTOFLOAT) {
+                f.converting = mi;
+                f.nconverting++;
+            } else {
+                f.match = mi;
+                f.count++;
+            }
+        }
+        vals[pos] = saved;
+        auto count = own.Take(onlymatch);
+        if (!count) count = fallback.Take(onlymatch);
+        return count;
+    };
     auto dispatches = [&](vector<Val> &vals, size_t pos, TypeExpr *et, bool isref,
                           bool defaults, vector<MatchInfo> &vm) {
         if (et->enu->en->variants.empty()) return false;
         for (auto &var : et->enu->en->variants) {
-            auto vt = ast.VariantTypeOf(et, &var, c->line);
-            auto saved = vals[pos];
-            vals[pos].type = isref ? ast.RefTo(vt, c->line) : vt;
-            // The cases that match, and those that only match converting
-            // an integer to a float: the variant's own, and the defaults.
-            struct Found {
-                MatchInfo match, converting;
-                int count = 0, nconverting = 0;
-                // The one case this tier holds, its count 0 for none.
-                int Take(MatchInfo &mi) {
-                    mi = count ? match : converting;
-                    return count ? count : nconverting;
-                }
-            } own, fallback;
-            for (auto sf : cands) {
-                MatchInfo mi;
-                mi.sf = sf;
-                mi.env = env;
-                string why;
-                if (!TryMatch(sf, c, vals, mi, why, defaults)) continue;
-                auto pt = mi.paramtypes[pos];
-                if ((pt->kind == TY_REF ? pt->ref->sub : pt)->kind != TY_VARIANT) continue;
-                auto &f = sf->isdefault && pos == 0 ? fallback : own;
-                if (mi.tier == MatchInfo::INTTOFLOAT) {
-                    f.converting = mi;
-                    f.nconverting++;
-                } else {
-                    f.match = mi;
-                    f.count++;
-                }
-            }
-            vals[pos] = saved;
             MatchInfo onlymatch;
-            auto count = own.Take(onlymatch);
-            if (!count) count = fallback.Take(onlymatch);
-            if (count != 1) return false;
+            if (cases(vals, pos, et, var, isref, defaults, onlymatch) != 1) return false;
             vm.push_back(onlymatch);
         }
         return true;
@@ -1351,6 +1361,45 @@ inline Val TypeCheck::TryDispatch(Call *c, vector<SFunction *> &cands, FnSpec *e
         if (withdefaults)
             Error(c, cat("call to ", name, " dispatches on a variant only with every argument "
                          "written: a dispatched call passes no case's defaults (§8.2)"));
+        // The first ADT argument some variant of which has a case: the
+        // variants that have none, or several, keep the call from
+        // dispatching on it.
+        for (size_t pos = 0; pos < argvals.size() && gaps.empty(); pos++) {
+            auto isref = false;
+            auto et = adtat(argvals, pos, isref);
+            if (!et) continue;
+            auto en = et->enu->en;
+            vector<string_view> none, several;
+            for (auto &var : en->variants) {
+                MatchInfo unused;
+                auto n = cases(argvals, pos, et, var, isref, false, unused);
+                if (!n) none.push_back(var.name);
+                if (n > 1) several.push_back(var.name);
+            }
+            if (none.size() == en->variants.size()) continue;
+            auto names = [&](const vector<string_view> &vs) {
+                string s = vs.size() == 1 ? " variant " : " variants ";
+                for (size_t i = 0; i < vs.size(); i++)
+                    Append(s, i ? (i + 1 < vs.size() ? ", " : " and ") : "", en->name, ".",
+                           vs[i]);
+                Append(s, vs.size() == 1 ? " has " : " have ");
+                return s;
+            };
+            gaps = cat("call to ", name, " dispatches on ", en->name, ", but");
+            if (!none.empty()) {
+                Append(gaps, names(none), "no case of ", name);
+                auto hasdefault = any_of(cands.begin(), cands.end(), [&](SFunction *sf) {
+                    return sf->isdefault && sf->memberof == en;
+                });
+                if (!hasdefault)
+                    Append(gaps, ", and ", en->name, " declares no default for ",
+                           none.size() == 1 ? "it" : "them");
+            }
+            if (!several.empty())
+                Append(gaps, none.empty() ? "" : ";", names(several), "more than one case of ",
+                       name);
+            Append(gaps, " (§8.2)");
+        }
         return Val {};
     }
     // Without a cast, the call resolves as it does where no overload takes
