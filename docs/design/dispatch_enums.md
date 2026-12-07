@@ -1,6 +1,6 @@
 # Dispatch enums: functions declared in an enum
 
-Status: phases 1 to 3 implemented; phases 4 and 5 proposed.
+Status: phases 1 to 3 implemented; phase 4 planned; phase 5 proposed.
 
 A dispatch enum keeps the behavior of each constant with the constant. Callers
 ask the value what to do, `op.apply(x, y)`, and never branch on which
@@ -29,9 +29,11 @@ the whole enum, so the call never dispatches.
 | `@Operation.override('PLUS')` after the class | A free case function `fn apply(op: Operation.Plus, …)` (today) |
 | `raise NotImplementedError` as an abstract stub | No default: a call is a compile error until every variant has a case (today) |
 | `op.apply(x, y)` | `op.apply(x, y)`, UFCS (today) |
-| `for p in Planet`, `p.name` | `const for <N, V> in variants<Planet>` (today, at compile time) |
+| `for p in Planet` | `const for <N, V> in variants<Planet>` (today, at compile time) |
+| `p.name`, `Planet.value_of(name)` | `name_of(p)`, `from_name<Planet>(s)` (phase 4) |
 | Constructor arguments, `MERCURY = (3.303e+23, 2.4397e6)` | Per-variant constants (phase 3) |
-| `body(ordinal=200)`, `from_ordinal`, `<` | Ordinals (phase 4) |
+| `body(ordinal=200)`, `from_ordinal` | Ordinals, `from_ordinal<E>(n)` (phase 4); `<` later |
+| Pickled by name | A fingerprint of the stored layout, ordinals included (phase 4) |
 | Immutable singletons | Values are values; a payload-less variant is one byte |
 | Final once constants exist | Closed world: no inheritance |
 
@@ -311,29 +313,200 @@ A corrected constant (a new `mass` for Earth) is seen by old values, which
 is right, but a reordered enum gives an old value another variant's
 constants and cases.
 
-To track, in phase 4 or later:
+Phase 4 addresses this with names, ordinals and a fingerprint of the
+stored layout that covers the ordinals too.
 
-* An explicit ordinal (phase 4) as the external key, which reordering and
-  inserting variants do not change, with `E.from_ordinal(n) -> E?`.
-* A mapping by name, as JEnum and Python's `Enum` pickle by name:
-  `E.from_name(s) -> E?`. Today a variant's name string is not a
-  persistence identifier (spec §8, `variants<E>`).
-* For raw images, a layout fingerprint of an enum (its variant names, order
-  and payload types) that a program can store with an image and compare
-  when it loads one.
+## 5. Phase 4: names, ordinals and a fingerprint
 
-## 5. Phase 4: ordinals (sketch)
+Values written out by one build of a program and read by another must be
+read as the variants they were, or the difference must be detected (the
+open issue of section 4). Phase 4 gives a program three tools:
 
-An ordinal is a per-variant integer constant (phase 3) with an implicit
-default: its declaration index, or one past the previous ordinal, as JEnum
-assigns them. It gives `p.ordinal`, ordering with `<`, and
-`E.from_ordinal(n)`, which returns `E?`. The tag stays the declaration
-index, so layouts, serialization and jump tables do not change.
+* **Names**: `name_of(x)` is a variant's name, and `from_name<E>(s)` finds
+  the variant with that name, as JEnum's `p.name` and `value_of` do and as
+  Python pickles an `Enum`.
+* **Ordinals**: an enum may declare a per-variant `ordinal`, an external
+  number that reordering or inserting variants does not change, with
+  `from_ordinal<E>(n)`.
+* **A fingerprint**: `fingerprint<T>()` is a compile-time `u64` over
+  everything that data of type `T` depends on: its layout, its field and
+  variant names, the order of its variants and their ordinals. Ordinals
+  are not stored in an image, but data written by ordinal depends on them,
+  so renumbering one changes the fingerprint.
+
+```goose
+enum Status(ordinal: u16) {
+    Ok(200),
+    Created(201),
+    NotFound(404),
+    Gone,                // 405: one past the previous ordinal
+
+    fn is_error(s) -> bool { s.ordinal >= 400 }
+}
+
+let STATUS_FP = fingerprint<Status>();   // a constant
+
+fn main() {
+    let s, ok = from_name<Status>("NotFound");
+    print(ok, " ", name_of(s), " ", s.ordinal, " ", s.is_error());   // true NotFound 404 true
+    let t, found = from_ordinal<Status>(405);
+    print(found, " ", t);                                             // true Status.Gone
+    let u, known = from_name<Status>("Teapot");
+    print(known);                                                     // false
+}
+```
+
+### How a program uses them
+
+A program writes the fingerprint of what it stores with the data, and
+compares it when it reads the data back:
+
+* **The same fingerprint**: the data was written with the same layout,
+  names, order and ordinals. A raw image (`to_bytes`) can be read as it is.
+* **A different fingerprint**: another build wrote the data. A raw image
+  cannot be trusted to mean the same, and the program rejects it or
+  migrates it. Data the program wrote by name or ordinal can still be read:
+  `from_name` and `from_ordinal` find each variant that still exists and
+  return `false` for one that is gone.
+
+The fingerprint detects a change; it does not protect against tampering.
+`from_bytes` still verifies an untrusted image (`design/serialization.md`).
+
+### Names
+
+* `name_of(x) -> const u8[:]`: the variant's name as declared, without the
+  enum's, so `"NotFound"` where `print` writes `Status.NotFound`. `x` is an
+  enum value in either mode, a variant type, or a reference to either. The
+  string is static data.
+* `from_name<E>(s: u8[:]) -> E, bool`: the variant whose name is exactly the
+  bytes of `s`, and `true`; the first variant and `false` if no variant has
+  that name. It follows `from_bytes`, which also returns a value and whether
+  it is good.
+* A user function named `name_of` keeps the calls it matches, as a
+  `format` overload does (the builtin takes the rest), so existing code
+  with such a function still compiles.
+
+### Ordinals
+
+* An enum declares ordinals as a per-variant constant (phase 3) named
+  `ordinal`, of an integer type, anywhere in its constants list:
+  `enum Status(ordinal: u16)`. `x.ordinal` reads it as phase 3 reads any
+  constant. An enum that declares no `ordinal` has no ordinals, so
+  `x.ordinal` is an error, as for any constant it lacks.
+* A variant may leave its ordinal off, as it leaves off any value: from the
+  end of its list. It then gets JEnum's default: one past the previous
+  variant's ordinal (0 for the first), skipping every ordinal that a
+  variant gives explicitly. `ordinal` has no `= default` of its own.
+* Ordinals are non-negative and unique, and each fits the declared type.
+  A duplicate is an error that names both variants.
+* `from_ordinal<E>(n) -> E, bool`: the variant with ordinal `n`, any integer,
+  and `true`; the first variant and `false` if no variant has it. `E` must
+  declare ordinals.
+* The tag stays the declaration index, so layouts, jump tables and the
+  phase 3 tables do not change. Ordering with `<` by ordinal, which JEnum
+  has, is left for later.
+
+### The fingerprint
+
+* `fingerprint<T>() -> u64`, for any concrete type `T`: a struct, an enum
+  in either mode (`Status` or `Shape..`), an array of either, and so on.
+  It is a compile-time constant, so it can initialize a `let` global and
+  appear in a constant expression.
+* It covers what the meaning of stored data depends on:
+  * scalars, with their storage (`u16`, `f32`, `bool`, a varint);
+  * arrays, with their kind, size or capacity and length storage;
+  * structs: each field's name and type, and each pad, in order;
+  * enums: the mode, then each variant in declaration order (its tag) with
+    its name, its ordinal where the enum declares ordinals, and its payload
+    fields' names and types;
+  * relative references: their width and kind, and the type they refer to.
+* It leaves out what stored data does not depend on: the names of types and
+  namespaces, functions, per-variant constants other than `ordinal`, field
+  defaults, `let` and `const`, and comments. Renaming a type, or correcting
+  a constant such as a planet's mass, keeps the fingerprint.
+* A type that contains itself through a reference is hashed once: the inner
+  occurrence is a back-reference to the enclosing struct or enum.
+* The fingerprint is the 64-bit FNV-1a hash of a canonical text of the type,
+  which the spec defines (an appendix) and the tests pin. It is the same on
+  every platform and in every build. A change to the canonical text changes
+  every fingerprint, so it is a language change.
+
+### Restrictions (v1)
+
+* `from_name` and `from_ordinal` take an enum whose variants have no payload
+  (they may have functions and constants). A name or an ordinal alone cannot
+  rebuild a payload. A program stores a payload in its own format after the
+  name or ordinal, and rebuilds the variant itself.
+* No `const for` source lists ordinals, and a variant type has no ordinal or
+  name without a value. A later step could fold `Status.Gone.ordinal` and
+  `name_of` of a variant binding to constants, for generic readers.
+* `<` on ordinals is left for later.
+
+### Implementation
+
+* `builtins.h`: `B_NAME_OF`, `B_FROM_NAME` and `B_FROM_ORDINAL`, and
+  `B_FINGERPRINT` with no arguments and a type argument, with their
+  documentation entries, which the LSP's hover reads.
+* `ast.h`: `SEnum::ordinalk`, the index of the constant named `ordinal`
+  (-1 for none), set by the parser.
+* `parser.h`: `ParseConstantValues` lets a variant leave `ordinal` off
+  without a default. `ordinal` with `= default` is an error.
+* Typecheck:
+  * `GetEnumInst`: `ordinal` must have an integer type other than a varint.
+  * `CheckEnumConstants` assigns the omitted ordinals by JEnum's rule and
+    checks that every ordinal is non-negative, unique and fits its type. It
+    runs on demand as well as after the globals, guarded by
+    `SEnum::constantschecked`, because a fingerprint or a lookup can appear
+    in a global's initializer before the pass after the globals reaches the
+    enum.
+  * `CheckBuiltin`: `name_of` takes an enum, a variant type or a reference
+    to either and returns a static `const u8[:]`. `from_name` and
+    `from_ordinal` check their type argument (a concrete enum without
+    payloads, with ordinals for `from_ordinal`) and return `E, bool`.
+    `fingerprint` returns a `u64` constant (`Val::ck`, with `uns` for a
+    value above `i64.max`), so a `let` initialized with it is a named
+    constant.
+  * `Fingerprint(TypeExpr *)`: builds the canonical text from the resolved
+    instances (`GetStructInst`, `GetEnumInst`) and hashes it.
+* Codegen:
+  * The emitter of phase 3's `ConstTable` takes its entries from a function,
+    so the variant names are one more table, `gs_Status_g_names`, which
+    `name_of` indexes with `GenTag`.
+  * `from_name`: a function per enum that compares the length and bytes of
+    `s` with each name. `from_ordinal`: a `switch` on `n` that sets the tag.
+    Both build the payload-less result in fixed mode.
+  * `fingerprint`: the folded constant, as `src_line` emits its value.
+* The VS Code grammar highlights the four builtins, as it does `take` and
+  `replace`.
+* Docs: a spec section §8.5 and the canonical text in an appendix, the
+  builtin tables in the spec and the reference, a reference section in §9,
+  and a pointer from `design/serialization.md` to the fingerprint.
+
+### Questions to settle before coding
+
+1. **Ordinal syntax**: a constant named `ordinal` in the constants list, as
+   above, which needs no new syntax; or C's `Ok = 200` after the variant's
+   name, which reads better but needs a third place for a variant's data.
+   Recommended: the constant.
+2. **Lookups for enums with payloads**: excluded in v1, as above; or build
+   the variant with its default payload, which hides missing data as a
+   default. Recommended: excluded.
+3. **Declaration order in the fingerprint**: included, because a raw image
+   stores tags, so reordering variants changes the fingerprint even when
+   the ordinals stay. Data kept by name or ordinal is still read correctly,
+   since the lookups work across the change. The alternative is a second
+   fingerprint without order for such data. Recommended: one fingerprint.
+4. **Type names**: left out, so the fingerprint is structural, as above;
+   or included, so renaming a type counts as a change. Recommended: left
+   out.
+5. **The canonical text itself**: also expose it, `layout_of<T>()`, to show
+   what changed when two fingerprints differ? Recommended: not in v1.
 
 ## 6. Phase 5: editors
 
 The tree-sitter grammar (`tree-sitter/grammar.js`) parses functions in enum
-bodies and variant blocks, and its generated parser is rebuilt. The VS Code
+bodies and variant blocks, an enum's constants and a variant's values, and
+its generated parser is rebuilt. The VS Code
 grammar highlights `fn` wherever it appears and needs nothing. The language
 server lists an enum's functions as top-level symbols after the enum; its
 outline could nest them under the enum and its variants.
@@ -393,4 +566,33 @@ Phase 3:
 - [x] LSP: hover and semantic tokens for a constant
 - [x] Full test run
 
-Later phases: 4 (ordinals), 5 (tree-sitter).
+Phase 4:
+
+- [ ] Settle the questions in section 5
+- [ ] `builtins.h`: `name_of`, `from_name`, `from_ordinal`, `fingerprint`,
+      with documentation entries
+- [ ] `ast.h` and `parser.h`: `SEnum::ordinalk`; `ordinal` may be left off
+      without a default, and may not have one
+- [ ] `typecheck`: `ordinal`'s type; JEnum's assignment of omitted ordinals,
+      with the non-negative, unique and fit checks; `CheckEnumConstants` on
+      demand
+- [ ] `typecheck`: the four builtins in `CheckBuiltin`; `Fingerprint` and its
+      canonical text
+- [ ] `codegen`: `ConstTable` with entries from a function; the name table;
+      the `from_name` function and `from_ordinal` switch per enum; the
+      fingerprint constant
+- [ ] VS Code grammar: the four builtins
+- [ ] Tests: a run fixture (names in both modes and through references;
+      ordinals with gaps, explicit and assigned; lookups that succeed and
+      fail; fingerprints that differ for a change of order, name, ordinal or
+      payload and agree for a renamed type, changed constants or functions;
+      pinned fingerprint values); errors (duplicate, negative and
+      out-of-range ordinals, a default on `ordinal`, an `ordinal` that is not
+      an integer, `from_name` of an enum with payloads, `from_ordinal` of an
+      enum without ordinals, `name_of` of a value that is not an enum); a
+      dump round trip
+- [ ] Docs: spec §8.5, the canonical text appendix and the builtin tables;
+      reference §9 and its builtin table; `design/serialization.md`
+- [ ] Full test run
+
+Later phases: 5 (tree-sitter).
