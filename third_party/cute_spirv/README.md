@@ -12,13 +12,13 @@ compiler uses it to implement `embed_shader`. Both headers are compiled in
 `src/shaderc.c`.
 
 Local changes to `cute_spirv.h`, to re-apply when updating. All but the
-last are offered upstream as three stacked pull requests,
+last two are offered upstream as three stacked pull requests,
 [#659](https://github.com/RandyGaul/cute_framework/pull/659),
 [#660](https://github.com/RandyGaul/cute_framework/pull/660) and
 [#661](https://github.com/RandyGaul/cute_framework/pull/661), whose final
 `cute_spirv.h` (v1.14) differs from this copy only in its version and
-history lines and in that last change; once they are merged, a fresh copy
-replaces this one with only that to re-apply.
+history lines and in those last two; once they are merged, a fresh copy
+replaces this one with only those to re-apply.
 
 * `image3D` storage images, like `image2D` with `ivec3` coordinates and
   sizes: SPIR-V `Dim 3D`, HLSL `RWTexture3D`/`Texture3D`, MSL `texture3d`,
@@ -54,6 +54,10 @@ replaces this one with only that to re-apply.
   `read_write`, `writeonly` or not: Metal's validation refuses a texture
   made without shader reads for a `read_write` argument. `imageLoad` of a
   `writeonly` image and `imageStore` to a `readonly` one are errors.
+* MSL output's `bitfieldExtract` and `bitfieldInsert` go through `cf_bfe`
+  and `cf_bfi`, which give 0 and the base unchanged for a field of 0 bits,
+  as GLSL does: Apple GPUs' `extract_bits` returns other bits for a width
+  of 0.
 
 Licenses:
 

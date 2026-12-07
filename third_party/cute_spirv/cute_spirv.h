@@ -10286,7 +10286,7 @@ static void cspv_msl_call(cspv_tp* g, cspv_expr* e)
 		}
 		bool extract = !strcmp(name, "bitfieldExtract");
 		if ((extract && argc == 3) || (!strcmp(name, "bitfieldInsert") && argc == 4)) {
-			sappend(*out, extract ? "extract_bits(" : "insert_bits(");
+			sappend(*out, extract ? "cf_bfe(" : "cf_bfi(");
 			for (int i = 0; i < argc; i++) {
 				bool count = i >= argc - 2; // The offset and the field width are uint in MSL.
 				if (i) sappend(*out, ", ");
@@ -10453,6 +10453,10 @@ static void cspv_emit_msl(cspv_ctx* ctx)
 		// looks for its highest 0 bit, the highest 1 of its complement.
 		"template <typename T> T cf_lsb(T x) { return select(T(ctz(x)), ~T(0), x == T(0)); }\n"
 		"template <typename T> T cf_msb(T x) { return T(31) - T(clz(select(x, ~x, x < T(0)))); }\n"
+		// bitfieldExtract of a field of 0 bits is 0, and bitfieldInsert of one leaves the
+		// base as it was; Apple GPUs' extract_bits returns other bits for a width of 0.
+		"template <typename T> T cf_bfe(T v, uint o, uint b) { return b == 0u ? T(0) : extract_bits(v, o, b); }\n"
+		"template <typename T> T cf_bfi(T v, T n, uint o, uint b) { return b == 0u ? v : insert_bits(v, n, o, b); }\n"
 		// atomicCompSwap returns the original value: a weak compare-exchange retries while it
 		// fails spuriously, that is while the value it saw is still the compared one.
 		"uint cf_cas(device atomic_uint* p, uint c, uint v) { uint e = c; while (!atomic_compare_exchange_weak_explicit(p, &e, v, memory_order_relaxed, memory_order_relaxed) && e == c) {} return e; }\n"
