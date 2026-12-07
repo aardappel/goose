@@ -1,6 +1,6 @@
 # Dispatch enums: functions declared in an enum
 
-Status: phases 1 to 5 implemented.
+Status: phases 1 to 6 implemented.
 
 A dispatch enum keeps the behavior of each constant with the constant. Callers
 ask the value what to do, `op.apply(x, y)`, and never branch on which
@@ -29,10 +29,11 @@ the whole enum, so the call never dispatches.
 | `@Operation.override('PLUS')` after the class | A free case function `fn apply(op: Operation.Plus, …)` (today) |
 | `raise NotImplementedError` as an abstract stub | No default: a call is a compile error until every variant has a case (today) |
 | `op.apply(x, y)` | `op.apply(x, y)`, UFCS (today) |
-| `for p in Planet` | `const for <N, V> in variants<Planet>` (today, at compile time) |
+| `for p in Planet`, `Planet.values()` | `for p in values<Planet>()` (phase 6); `const for <N, V> in variants<Planet>` lists the types at compile time (today) |
 | `p.name`, `Planet.value_of(name)` | `name_of(p)`, `from_name<Planet>(s)` (phase 4) |
 | Constructor arguments, `MERCURY = (3.303e+23, 2.4397e6)` | Per-variant constants (phase 3) |
-| `body(ordinal=200)`, `from_ordinal` | Ordinals, `from_ordinal<E>(n)` (phase 4); `<` later |
+| `body(ordinal=200)`, `from_ordinal` | Ordinals, `from_ordinal<E>(n)` (phase 4) |
+| `a < b` by ordinal | `a < b` by ordinal, or declaration order without ordinals (phase 6) |
 | Pickled by name | A fingerprint of the stored layout, ordinals included (phase 4) |
 | Immutable singletons | Values are values; a payload-less variant is one byte |
 | Final once constants exist | Closed world: no inheritance |
@@ -404,7 +405,7 @@ The fingerprint detects a change; it does not protect against tampering.
   declare ordinals.
 * The tag stays the declaration index, so layouts, jump tables and the
   phase 3 tables do not change. Ordering with `<` by ordinal, which JEnum
-  has, is left for later.
+  has, is phase 6.
 
 ### The fingerprint
 
@@ -440,7 +441,7 @@ The fingerprint detects a change; it does not protect against tampering.
 * No `const for` source lists ordinals, and a variant type has no ordinal or
   name without a value. A later step could fold `Status.Gone.ordinal` and
   `name_of` of a variant binding to constants, for generic readers.
-* `<` on ordinals is left for later.
+* `<` on ordinals is phase 6.
 
 ### Implementation
 
@@ -531,6 +532,123 @@ The language server's outline used to list an enum's functions as top-level
 symbols after the enum. It now nests them: the enum lists its constants, its
 variants with each variant's cases, and its defaults. A variant's range runs
 through the cases it holds, so each child lies inside its parent.
+
+## 7. Phase 6: order and every value
+
+JEnum orders its constants by ordinal: `a < b` compares ordinals, and the
+class iterates its constants in ordinal order (`for p in Planet`,
+`Planet.values()`). Java does the same, its ordinals being the declaration
+order. Goose has only equality: `a < b` on an enum is an error ("ordering
+comparison requires numeric operands"). Its variants are listed only at
+compile time, and as types, by `const for <N, V> in variants<E>`, which
+gives no loop over values and no slice to index or search.
+
+```goose
+import std;
+
+enum Level(ordinal: u8) {
+    Debug(10),
+    Info(20),
+    Warn(30),
+    Error(40),
+}
+
+fn main() {
+    let threshold = Level.Warn;
+    for l in values<Level>() {
+        if l >= threshold { print(name_of(l), " ", l.ordinal) }   // Warn 30, then Error 40
+    }
+    print(max(Level.Info, Level.Debug), " ", values<Level>().len);   // Level.Info 4
+}
+```
+
+### An enum's order
+
+* An enum whose variants have no payload is ordered: by its ordinals where
+  it declares them (phase 4), by declaration order otherwise. That is
+  JEnum's order, since its ordinals are the declaration indices where none
+  is written, and Java's.
+* `<`, `<=`, `>` and `>=` compare two values of the same enum in that
+  order: in either mode, through references, and against the enum's own
+  variant types, as `==` does. Values of two different enums do not
+  compare, where JEnum compares them by ordinal.
+* `==` is unchanged, and agrees with the order: two values are equal
+  exactly when they are the same variant, and each variant's ordinal is
+  its own.
+* The stdlib's generic functions that use `<` then take such an enum:
+  `min`, `max`, `clamp`, `sort` and `binary_search`.
+* Reordering the variants of an enum without ordinals changes its order,
+  as it does in Java. An enum whose order matters to stored data, or that
+  should not change when its variants move, declares ordinals, which pin
+  the order and which the fingerprint covers.
+
+### Every value
+
+* `values<E>() -> const E[:]`: every variant of `E`, in `E`'s order, as a
+  slice of static data, as a string literal is. It works wherever a slice
+  does: `for l in values<Level>()`, `.len`, indexing, and the stdlib's
+  slice functions. `binary_search` works on it, since it is sorted.
+* `E` is an enum in fixed mode whose variants have no payload, as for
+  `from_name` (phase 4).
+* Where the ordinals do not rise with the declaration, `values<E>()[i]` is
+  the i-th variant by ordinal, not the variant with tag i.
+  `const for <N, V> in variants<E>` stays in declaration order: it lists
+  types, at compile time.
+
+### Restrictions (v1)
+
+* Enums with payloads are neither ordered nor listed. An order would have
+  to compare payloads to agree with `==`, which compares them, and a list
+  would need a value for each payload. `const for` over `variants<E>`
+  lists their types.
+* No `for l in Level`: an enum's name is a type, not a value, and a loop
+  over a type would be a new kind of `for`. It could come later, as sugar
+  for `for l in values<Level>()`.
+* A comparison is not a constant: `const if Level.Warn < Level.Error` is
+  still an error.
+
+### Implementation
+
+As built:
+
+* Typecheck: `CheckBinaryResult` takes an ordering comparison where either
+  operand is an enum or a variant type, before the numeric rules. The
+  operands, references already decayed (`Operand`), must name one enum
+  (`SameAdt`), and two enum values must have one type and mode
+  (`TopConstEq`), as for `==`; the enum's variants must have no payload.
+  `DecidedComparison`, the bounds-check analysis (`bce.h`), `RangeTest`,
+  `Speculatable`, the optimizer's constant folds and `MinMaxShaped` all
+  require numeric operands, so none sees an enum's comparison and none
+  needed a change. A `const if` condition that compares enums is the
+  existing error for a condition that is no constant.
+* `builtins.h`: `B_VALUES`, with its documentation entry. `CheckBuiltin`
+  checks `values<E>()` in the case of `from_name` and `from_ordinal`, whose
+  type-argument checks it shares, and returns a `const E[:]` of static data,
+  as `name_of`'s result is.
+* Codegen:
+  * `EnumOrder` gives the variants' indices in the enum's order, and
+    `OrderKey` what a value sorts by from its tag: the tag where that order
+    is the declaration's, else an entry of the ordinals' table that
+    `x.ordinal` reads.
+  * `Binary::CgX` reads each operand's tag with `ValueTag`, the left one
+    into a temporary where the right operand has statements, so that it is
+    read first, and compares the two keys.
+  * `ConstTable` takes `KT_VALUES` for a table of the variants' values in
+    the enum's order, `gs_Level_g_values_g`, and `KT_NAMES` names phase 4's
+    -1 for the names. `values<E>()` is a slice of the values table.
+* VS Code grammar: `values`.
+* Docs: spec §4.5, §6.1, §8.6 and the §12 builtin table; reference §9
+  ("Order and every value"), §25 and the glossary's Ordinal; `stdlib.md`'s
+  `min`, `max` and `clamp`.
+
+### Decisions
+
+1. `<` orders every enum whose variants have no payload: by its ordinals
+   where it declares them, by declaration order otherwise.
+2. Iteration is the builtin `values<E>()`, a slice; `for l in Level` may
+   come later as sugar.
+3. The builtin is named `values`.
+4. `values<E>()` is in the `<` order, so it is sorted.
 
 ## Plan
 
@@ -630,4 +748,28 @@ Phase 5:
       and dotted paths and `none` in the `symbol` check
 - [x] Docs: `implementation.md` (document symbols), `testing.md` (the
       `symbol` check)
+- [x] Full test run
+
+Phase 6:
+
+- [x] Settle the questions in section 7 (Decisions)
+- [x] `typecheck`: ordering comparisons of an ordered enum in
+      `CheckBinaryResult`; the errors for payloads and for two enums; check
+      that `DecidedComparison`, `bce.h` and `optimize*.h` leave them alone
+- [x] `builtins.h` and `CheckBuiltin`: `values<E>()`
+- [x] `codegen`: the comparison by tag or by the ordinals' table; the
+      values table and its slice
+- [x] VS Code grammar: `values`
+- [x] Tests: `test/typing/enum_order.goose` (`<`, `<=`, `>`, `>=` with and
+      without ordinals, with ordinals that do not rise with the declaration
+      and a u64 one past i64.max, in both modes, through references and
+      against variant types in cases and defaults; `min`, `max`, `clamp`,
+      `sort` and `binary_search` on an enum; `values<E>()` in a loop, by
+      index, by `.len` and in a global, in order; the left operand read
+      first); `test/errors_tc/enum_order.goose` (an enum with payloads, two
+      enums, an enum and an integer either way round, two modes, and
+      `values` of an enum with payloads, in variable mode, of a non-enum
+      and without its type argument)
+- [x] Docs: spec §4.5, §6.1, §8.6 and §12; reference §9, §25 and the
+      glossary; `stdlib.md`
 - [x] Full test run

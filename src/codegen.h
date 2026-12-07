@@ -526,12 +526,19 @@ struct CodeGen {
     // per-variant constant's read takes it: a variant's is its own index.
     string ValueTag(Node *x);
     vector<string> EmitFromNameOrOrdinal(Call *c, const vector<Node *> &an);
-    // The static table of per-variant constant ki of an enum instance, or of
-    // its variants' names where ki is -1 (docs/design/dispatch_enums.md),
+    // The static table of per-variant constant ki of an enum instance,
     // indexed by the tag, whose entries are of type t: its C name, emitted
-    // where first read.
+    // where first read (docs/design/dispatch_enums.md). ki may also be
+    // KT_NAMES, the variants' names by tag, or KT_VALUES, the variants'
+    // values in the enum's order (EnumOrder).
+    static constexpr int KT_NAMES = -1, KT_VALUES = -2;
     map<pair<EnumInst *, int>, string> consttables;
     string ConstTable(EnumInst *ei, int ki, TypeExpr *t);
+    // The variants' indices in their enum's order (§7 of the design): by
+    // ordinal where the enum declares ordinals, by declaration otherwise.
+    vector<int> EnumOrder(SEnum *en);
+    // What a value of an enum instance sorts by, given its tag.
+    string OrderKey(EnumInst *ei, const string &tag);
 
     // The TY_VARIANT type for (enum type, variant index); cached per pair.
     map<pair<EnumInst *, int>, TypeExpr *> varianttypes;

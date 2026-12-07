@@ -303,7 +303,7 @@ def check_builtin_docs_sync(repo):
         canonical.update(tbl)
     for name in ("print", "str", "format", "assert", "abort", "exit", "copy", "default",
                  "take", "replace", "embed_file", "embed_shader", "src_file", "src_line",
-                 "name_of", "from_name", "from_ordinal", "fingerprint"):
+                 "name_of", "from_name", "from_ordinal", "fingerprint", "values"):
         if name not in ref_sec25:
             raise RuntimeError(f"reference.md §25 missing {name}")
         canonical[name] = ref_sec25[name]

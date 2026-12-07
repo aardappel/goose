@@ -1850,6 +1850,47 @@ true
 
 Spec §8.5 and Appendix F, `docs/design/dispatch_enums.md`.
 
+### Order and every value
+
+An enum whose variants have no payload is ordered, by its ordinals where it
+declares them and by declaration otherwise, and `values<E>()` lists its
+variants in that order.
+
+```goose
+import std;
+
+enum Level(ordinal: u8) { Debug(10), Info(20), Warn(30), Error(40) }
+enum Suit { Clubs, Diamonds, Hearts, Spades }
+
+fn main() {
+    for l in values<Level>() {
+        if l >= Level.Warn { print(name_of(l), " ", l.ordinal) }
+    }
+    print(max(Level.Info, Level.Debug), " ", Suit.Hearts < Suit.Spades);
+    var hand = [Suit.Spades, Suit.Clubs, Suit.Hearts];
+    sort(hand[..]);
+    print(hand[0], " ", values<Suit>().len);
+}
+```
+
+```
+Warn 30
+Error 40
+Level.Info true
+Suit.Clubs 4
+```
+
+* `<`, `<=`, `>` and `>=` compare two values of one such enum, or a value
+  and one of its variant types. Two different enums do not compare, nor do
+  enums with payloads.
+* So `min`, `max`, `clamp`, `sort` and `binary_search` take them.
+* `values<E>()` is a `const E[:]` of static data, in order: loop over it,
+  index it or take its `.len`. `E` is in fixed mode, without payloads.
+* Without ordinals, moving a variant changes the order: declare ordinals
+  where stored data depends on it.
+
+Spec §8.6, `docs/design/dispatch_enums.md`.
+
 ### Enums with references
 
 An enum may refer to its own type through a reference, which is what makes
@@ -4718,6 +4759,7 @@ standard library, written in Goose under `stdlib/` and documented in
 | `embed_file(path)`, `embed_shader(…)` | a file's bytes, or a compiled shader, read at compile time | [21](#embed_file) |
 | `src_file()`, `src_line()` | the call's file name and line; a default reports the call that omitted it | [21](#src_file-and-src_line) |
 | `name_of(x) -> const u8[:]`, `from_name<E>(s) -> E, bool`, `from_ordinal<E>(n) -> E, bool`, `fingerprint<T>() -> u64` | a variant's name; the variant with a name or an ordinal; a hash of what a type's stored data depends on | [9](#names-ordinals-and-fingerprints) |
+| `values<E>() -> const E[:]` | every variant of an enum without payloads, in its order | [9](#order-and-every-value) |
 
 The array members, `.len`, `.cap`, `.push`, `.append`, `.pop`, `.pop_n`,
 `.resize`, `.clear`, `.index_of`, `.range_index`, `.check_length`, `.move_from` are in
@@ -4803,7 +4845,8 @@ Spec §6.1, Appendix D.
 * **Narrowing**: the region after an `if`, `while`, `guard` or `assert`
   in which an optional is a plain reference. §10.
 * **Ordinal**: a variant's own number, the per-variant constant `ordinal`,
-  which inserting or reordering variants does not change. §9.
+  which inserting or reordering variants does not change, and which orders
+  the enum's values. §9.
 * **Per-variant constant**: a value an enum declares and each variant
   gives, read as `x.name` from a table by the tag. §9.
 * **Pool**: storage for linked or independently reused data. The stdlib's

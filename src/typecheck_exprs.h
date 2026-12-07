@@ -2040,6 +2040,27 @@ inline Val TypeCheck::CheckBinaryResult(Binary *b, Val &lv, Val &rv, const FlowM
             return v;
         }
     }
+    // An enum whose variants have no payload is ordered: by its ordinals
+    // where it declares them, by declaration otherwise. Its values compare,
+    // and against its variant types, as == compares them
+    // (docs/design/dispatch_enums.md §7).
+    if ((b->op == T_LT || b->op == T_GT || b->op == T_LTEQ || b->op == T_GTEQ) &&
+        (AdtOf(lt) || AdtOf(rt))) {
+        auto la = AdtOf(lt), ra = AdtOf(rt);
+        if (!la || !ra || !SameAdt(la, ra) ||
+            (lt->kind == TY_ENUM && rt->kind == TY_ENUM && !TopConstEq(lt, rt)))
+            Error(b, cat(TName(b->op), " compares two values of one enum, or two numbers, not ",
+                         TypeStr(lt), " and ", TypeStr(rt)));
+        auto en = la->enu->en;
+        for (auto &v : en->variants)
+            if (v.has_payload)
+                Error(b, cat(TName(b->op), " orders an enum whose variants have no payload, "
+                             "and variant ", en->name, ".", v.name, " has one "
+                             "(docs/design/dispatch_enums.md)"));
+        Val v;
+        v.type = ast.booltype;
+        return v;
+    }
     if ((b->op == T_PLUS || b->op == T_MINUS || b->op == T_MUL || b->op == T_DIV || b->op == T_MOD) &&
         (!numeric(lt) || !numeric(rt))) {
         // Elementwise math on identical struct / fixed array types whose

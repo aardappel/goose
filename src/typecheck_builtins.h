@@ -209,14 +209,16 @@ inline Val TypeCheck::CheckBuiltin(Call *c, const BuiltinDef &d, vector<Node *> 
             v.writable = false;
             return v;
         }
-        case B_FROM_NAME: case B_FROM_ORDINAL: {
+        case B_FROM_NAME: case B_FROM_ORDINAL: case B_VALUES: {
             // from_name<E>(s) and from_ordinal<E>(n): the variant of E with
             // that name or ordinal, and whether there is one; else E's first
             // variant and false (docs/design/dispatch_enums.md §5). A name or
-            // an ordinal alone cannot rebuild a payload.
-            auto byname = d.kind == B_FROM_NAME;
+            // an ordinal alone cannot rebuild a payload. values<E>(): every
+            // variant of E in E's order (§7), static data, as a string
+            // literal is.
+            auto byname = d.kind == B_FROM_NAME, all = d.kind == B_VALUES;
             if (c->tyargs.size() != 1)
-                Error(c, cat(d.name, byname ? "<E>(s)" : "<E>(n)",
+                Error(c, cat(d.name, all ? "<E>()" : byname ? "<E>(s)" : "<E>(n)",
                              " needs exactly one explicit type argument"));
             auto t = Subst(c->tyargs[0]);
             ValidateType(t, c->line, VT_LOCAL);
@@ -229,13 +231,25 @@ inline Val TypeCheck::CheckBuiltin(Call *c, const BuiltinDef &d, vector<Node *> 
             for (auto &v : en->variants)
                 if (v.has_payload)
                     Error(c, cat(d.name, "<", TypeStr(t), ">: variant ", en->name, ".", v.name,
-                                 " has a payload, which ", byname ? "a name" : "an ordinal",
-                                 " alone cannot rebuild (docs/design/dispatch_enums.md)"));
-            if (!byname && en->ordinalk < 0)
+                                 all ? " has a payload, so it has no one value to list"
+                                     : byname ? " has a payload, which a name alone cannot rebuild"
+                                              : " has a payload, which an ordinal alone cannot rebuild",
+                                 " (docs/design/dispatch_enums.md)"));
+            if (d.kind == B_FROM_ORDINAL && en->ordinalk < 0)
                 Error(c, cat("from_ordinal<", TypeStr(t), ">: enum ", en->name,
                              " declares no ordinals: enum ", en->name, "(ordinal: u32) "
                              "(docs/design/dispatch_enums.md)"));
             GetEnumInst(t);
+            if (all) {
+                auto st = ast.SliceOf(t, c->line);
+                st->cq = true;
+                c->rettypes.push_back(st);
+                Val v;
+                v.type = st;
+                v.Set(nullptr, true);   // Static data owns what it holds.
+                v.writable = false;
+                return v;
+            }
             if (byname) CheckArg(args[0], cu8slice);
             else CheckIntAny(args[0]);
             c->rettypes.push_back(t);

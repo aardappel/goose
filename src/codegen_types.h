@@ -765,11 +765,18 @@ inline string CodeGen::ConstTable(EnumInst *ei, int ki, TypeExpr *t) {
     auto en = ei->en;
     auto ct = CT(t);
     auto name = Unique(cat("gs_", Sanitize(en->ns, en->name), "_",
-                           Sanitize(ki < 0 ? "names" : en->constants[ki].name)));
+                           Sanitize(ki == KT_NAMES    ? "names"
+                                    : ki == KT_VALUES ? "values"
+                                                      : en->constants[ki].name)));
     string d = cat("static const ", ct, " ", name, "[", en->variants.size(), "] = { ");
+    auto order = ki == KT_VALUES ? EnumOrder(en) : vector<int> {};
     for (size_t vi = 0; vi < en->variants.size(); vi++) {
         if (vi) d += ", ";
-        if (ki < 0) {
+        if (ki == KT_VALUES) {
+            Append(d, "{ ", TagConst(ei, order[vi]), " }");
+            continue;
+        }
+        if (ki == KT_NAMES) {
             auto vn = string(en->variants[vi].name);
             Append(d, "{ ", StrRaw(vn), ", ", vn.size(), " }");
             continue;
@@ -786,6 +793,26 @@ inline string CodeGen::ConstTable(EnumInst *ei, int ki, TypeExpr *t) {
     Append(data, d, " };\n");
     consttables[key] = name;
     return name;
+}
+
+inline vector<int> CodeGen::EnumOrder(SEnum *en) {
+    vector<int> order;
+    for (int vi = 0; vi < (int)en->variants.size(); vi++) order.push_back(vi);
+    if (auto ki = en->ordinalk; ki >= 0) {
+        // Each ordinal's bits, as ConstValue::ival holds a u64 above i64.max.
+        auto ordinal = [&](int vi) { return (uint64_t)en->variants[vi].constvalues[ki].ival; };
+        sort(order.begin(), order.end(), [&](int a, int b) { return ordinal(a) < ordinal(b); });
+    }
+    return order;
+}
+
+// The tag itself where the enum's order is its declaration's, else the
+// ordinal, from the table that `x.ordinal` reads.
+inline string CodeGen::OrderKey(EnumInst *ei, const string &tag) {
+    auto order = EnumOrder(ei->en);
+    if (is_sorted(order.begin(), order.end())) return tag;
+    auto ki = ei->en->ordinalk;
+    return cat(ConstTable(ei, ki, ei->ctypes[ki]), "[", tag, "]");
 }
 
 inline TypeExpr *CodeGen::VariantType(TypeExpr *enumtype, int vi) {

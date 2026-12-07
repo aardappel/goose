@@ -1541,6 +1541,10 @@ type. They compare:
   either operand order. The variant is compared with the tag it would have
   in that enum.
 
+The ordering comparisons `<`, `<=`, `>` and `>=` take numbers (§6.1) and
+the values of an enum whose variants have no payload, in the enum's order
+(§8.6).
+
 References and slices follow a *top-level rule*. As the direct operands of
 `==` they have value-like semantics: a reference compares its pointee
 (transparency, §3.8), and a slice compares length, then elements. As
@@ -2149,7 +2153,9 @@ The operators follow C and Rust:
 * Arithmetic: `+ - * / %`. Integer `%` is Euclidean (§6.2); float `%` is C
   `fmod`.
 
-* Comparisons. The logical operators `! && ||` accept `bool` only; `&&` and `||`
+* Comparisons. `==` and `!=` are structural (§4.5). `<`, `<=`, `>` and `>=`
+  take numbers, and the values of an enum without payloads in its order
+  (§8.6). The logical operators `! && ||` accept `bool` only; `&&` and `||`
   short-circuit.
 
 * Bitwise `~ & | ^ << >>` on integers.
@@ -4125,6 +4131,47 @@ fn main() {
   change and is no protection against tampering: `from_bytes` still
   verifies an untrusted image.
 
+### 8.6 Order and every value
+
+An enum whose variants have no payload is ordered: by its ordinals where it
+declares them (§8.5), by declaration otherwise, as Java orders an enum.
+`values<E>()` lists its variants in that order:
+
+```goose
+import std;
+
+enum Level(ordinal: u8) { Debug(10), Info(20), Warn(30), Error(40) }
+
+fn main() {
+    for l in values<Level>() {
+        if l >= Level.Warn { print(name_of(l), " ", l.ordinal) }   // Warn 30, then Error 40
+    }
+    print(max(Level.Info, Level.Debug), " ", values<Level>().len);   // Level.Info 4
+}
+```
+
+* **Order.** `<`, `<=`, `>` and `>=` compare two values of one such enum, in
+  either mode and through references, and a value with the enum's variant
+  types, as `==` does (§4.5): by ordinal where the enum declares ordinals,
+  by declaration index otherwise. Values of two enums, or of one enum in
+  two modes, do not compare. The order agrees with `==`, each variant's
+  ordinal being its own, and the standard library's functions that use `<`
+  take such an enum: `min`, `max`, `clamp`, `sort` and `binary_search`.
+* Reordering the variants of an enum without ordinals changes its order. An
+  enum whose order matters to stored data declares ordinals, which pin the
+  order and which its fingerprint covers.
+* An enum with a payload is not ordered: `==` compares payloads, which an
+  order of variants would ignore.
+* **Every value.** `values<E>() -> const E[:]` is every variant of `E` in
+  `E`'s order, a view of static data, as a string literal is: `for`, `.len`,
+  indexing and the slice functions take it, and `binary_search` finds a
+  variant in it. `E` is an enum in fixed mode whose variants have no
+  payload, as for `from_name`. Where the ordinals do not rise with the
+  declaration, `values<E>()[i]` is not the variant with tag `i`;
+  `const for <N, V> in variants<E>` keeps declaration order.
+* An ordering comparison is no constant: `const if Level.Warn < Level.Error`
+  is an error.
+
 ---
 
 ## 9. References, lifetimes, and safety
@@ -5021,6 +5068,7 @@ The language's own functions:
 | `name_of(x) -> const u8[:]` | the name of enum value `x`'s variant, as static data (§8.5) |
 | `from_name<E>(s) -> E, bool`, `from_ordinal<E>(n) -> E, bool` | the variant of `E` with that name or ordinal; `E`'s first variant and `false` if there is none (§8.5) |
 | `fingerprint<T>() -> u64` | a constant hash of what data of type `T` depends on (§8.5, Appendix F) |
+| `values<E>() -> const E[:]` | every variant of enum `E` in its order, as static data (§8.6) |
 
 And the array members, ordinary functions of their receiver per UFCS
 (`a.push(v)` is `push(a, v)`):

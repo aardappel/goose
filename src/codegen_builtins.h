@@ -64,7 +64,7 @@ inline vector<string> CodeGen::EmitFromNameOrOrdinal(Call *c, const vector<Node 
     string match;
     if (byname) {
         auto st = ast.SliceOf(ast.inttypes[IS_U8], c->line);
-        auto names = ConstTable(ei, -1, st);
+        auto names = ConstTable(ei, KT_NAMES, st);
         auto x = GenPure(an[0]);
         L(CT(st), " ", key, " = ", x, ";");
         match = cat(names, "[", i, "].len == ", key, ".len && memcmp(", names, "[", i, "].data, ",
@@ -196,7 +196,19 @@ inline vector<string> CodeGen::EmitBuiltin(Call *c, Dst d0) {
             auto t = an[0]->exprtype->kind == TY_REF ? an[0]->exprtype->ref->sub : an[0]->exprtype;
             auto ei = EIOf(t->kind == TY_VARIANT ? t->var->adt : t);
             auto tag = ValueTag(an[0]);
-            return { cat(ConstTable(ei, -1, c->rettypes[0]), "[", tag, "]") };
+            return { cat(ConstTable(ei, KT_NAMES, c->rettypes[0]), "[", tag, "]") };
+        }
+        case B_VALUES: {
+            // A view of the values table (docs/design/dispatch_enums.md §7),
+            // as a string literal is a view of its bytes.
+            auto st = c->rettypes[0];
+            auto ei = EIOf(st->sub);
+            auto values = ConstTable(ei, KT_VALUES, st->sub);
+            auto et = CT(st->sub);
+            auto sct = CT(st);
+            auto t = T();
+            L(sct, " ", t, " = { (", et, " *)", values, ", ", ei->en->variants.size(), " };");
+            return { t };
         }
         case B_FROM_NAME: case B_FROM_ORDINAL: return EmitFromNameOrOrdinal(c, an);
         case B_FINGERPRINT: return { cat(c->fingerprint, "ULL") };

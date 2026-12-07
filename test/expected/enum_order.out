@@ -1,0 +1,19 @@
+true true true true false
+true false
+true false true false
+Warn 30
+Error 40
+true true true true true
+C 1
+A 5
+B 18446744073709551615
+3 Mixed.C Level.Error
+false false true
+Level.Info Mixed.A Plain.Y
+C
+A
+A
+B
+1 true
+false C
+true C

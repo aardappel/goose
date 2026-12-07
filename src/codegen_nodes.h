@@ -214,6 +214,22 @@ inline string Binary::CgX(CodeGen &cg) {
         }
     }
     auto rt = cg.OperandT(right->exprtype);
+    // An enum's order (docs/design/dispatch_enums.md §7): its tags', or its
+    // ordinals' where they do not rise with the declaration.
+    if ((op == T_LT || op == T_GT || op == T_LTEQ || op == T_GTEQ) && AdtOf(lt)) {
+        auto ei = cg.EIOf(AdtOf(lt));
+        auto l = cg.ValueTag(left);
+        // The left tag is read before the right operand's statements (§2).
+        if (cg.HasStmts(right)) {
+            auto t = cg.T();
+            cg.L("int64_t ", t, " = ", l, ";");
+            l = t;
+        }
+        auto r = cg.ValueTag(right);
+        auto lk = cg.OrderKey(ei, l);
+        auto rk = cg.OrderKey(ei, r);
+        return cat("(uint8_t)(", lk, " ", TName(op), " ", rk, ")");
+    }
     if ((op == T_EQ || op == T_NEQ) &&
         ((lt->kind == TY_ENUM && rt->kind == TY_VARIANT) ||
          (lt->kind == TY_VARIANT && rt->kind == TY_ENUM))) {

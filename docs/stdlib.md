@@ -152,6 +152,10 @@ fn swap<T>(a: T&, b: T&)            // swap(x, y)
 None of these keeps a bounds check, so a `checkfree` function (spec §7.14)
 can call them.
 
+`min`, `max` and `clamp` take any type that `<` orders: numbers, and enums
+whose variants have no payload (spec §8.6), as `sort` and `binary_search`
+do.
+
 `popcount`, `clz` and `ctz` are implemented in the runtime. Each is a single
 instruction where the C compiler has one (MSVC's `popcount` needs
 `/arch:AVX` or higher for that), and a loop under TinyCC. So is `mul_hi`,
