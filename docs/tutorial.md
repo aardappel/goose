@@ -877,6 +877,24 @@ checked as it is for a `match`: if you add a variant, this code stops
 compiling until the new variant gets its own case. Variant types
 (`Shape.Circle`) are ordinary types you can name and pass around.
 
+The cases can also live in the enum itself, each variant's in its block,
+with a **default** at the enum's level for the variants that have no case of
+their own. The first parameter is the value the function is called on, and
+is written without a type:
+
+```goose
+enum Shape {
+    Circle { r: f64, fn area(s) -> f64 { 3.14159 * s.r * s.r } },
+    Rect { w: f64, h: f64, fn area(s) -> f64 { s.w * s.h } },
+    Dot,
+    fn area(s) -> f64 { 0.0 }    // the default, here Dot's
+}
+```
+
+A call with a `Shape` still dispatches through a jump table, `s.area()` as
+before. The rest of the program asks the value what to do and never branches
+on which variant it holds.
+
 ---
 
 ## 10. Linking things without pointers

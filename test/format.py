@@ -83,6 +83,15 @@ GOLDEN = [
      "    let v = a\n        + b;\n"
      "}\n",
      None),
+    ("functions in an enum take no trailing comma",
+     "enum Op {\n    Plus { fn apply(op) -> i64 { 1 } },\n    Minus {\n        v: i64,\n"
+     "        inline fn apply(op) -> i64 { 2 }\n    },\n    Dot\n    ,\n"
+     "    fn apply(op) -> i64 { 0 }\n}\n"
+     "fn f() {\n    let s = S {\n        inline: 1,\n        trusted: 2\n    };\n}\n",
+     "enum Op {\n    Plus { fn apply(op) -> i64 { 1 } },\n    Minus {\n        v: i64,\n"
+     "        inline fn apply(op) -> i64 { 2 }\n    },\n    Dot\n    ,\n"
+     "    fn apply(op) -> i64 { 0 }\n}\n"
+     "fn f() {\n    let s = S {\n        inline:  1,\n        trusted: 2,\n    };\n}\n"),
     ("indentation from tabs and stray columns",
      "fn f() {\n\tlet x = 1;\n  \tif x {\n  print(x);\n      }\n}\n",
      "fn f() {\n    let x = 1;\n    if x {\n        print(x);\n    }\n}\n"),

@@ -1,0 +1,15 @@
+Operation.Plus 9.0 true
+Operation.Minus 5.0 true
+Operation.Modulo 1.0 false
+circle 3.141592653589793 6.283185307179586
+rect 6.0 12.0
+square 4.0 8.0
+shape 0.0 0.0
+circle 25.132741228718345 int
+Dir.North true
+Dir.East false
+Dir.South true
+Dir.West false
+5
+1
+1

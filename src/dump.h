@@ -743,7 +743,10 @@ inline void FnDecl::Dump(string &s, int ind) const {
         if (i) s += ", ";
         if (sf->params[i].isvar) s += "var ";
         s += sf->params[i].name;
-        if (sf->params[i].type) { s += ": "; sf->params[i].type->Dump(s); }
+        // An enum's function takes its first parameter untyped, which the
+        // parser types for a variant's (Parser::ParseMemberFn).
+        auto implied = i == 0 && sf->memberof;
+        if (sf->params[i].type && !implied) { s += ": "; sf->params[i].type->Dump(s); }
         if (sf->params[i].defaultval) {
             s += " = ";
             sf->params[i].defaultval->Dump(s, ind);
@@ -780,17 +783,27 @@ inline void EnumDecl::Dump(string &s, int ind) const {
     Append(s, "enum ", en->qname);
     DumpGenerics(s, en->generics);
     s += " {";
+    // Its functions, in a variant's block after the fields and at the
+    // enum's level after the variants (docs/design/dispatch_enums.md).
+    auto fns = [&](const vector<FnDecl *> &fds, int at) {
+        for (auto fd : fds) {
+            NL(s, at);
+            fd->Dump(s, at);
+        }
+    };
     for (auto &v : en->variants) {
         NL(s, ind + 1);
         s += v.name;
-        if (v.has_payload) {
+        if (v.has_payload || !v.fns.empty()) {
             s += " {";
             DumpFields(s, v.fields, ind + 1);
+            fns(v.fns, ind + 2);
             NL(s, ind + 1);
             s += "}";
         }
         s += ",";
     }
+    fns(en->fns, ind + 1);
     NL(s, ind);
     s += "}";
 }
@@ -808,6 +821,7 @@ inline void Ast::Dump(string &s) const {
     string openlib;
     for (auto d : topdecls) {
         auto fd = Is<FnDecl>(d);
+        if (fd && fd->sf->memberof) continue;   // Inside its enum (EnumDecl::Dump).
         auto lib = fd && !fd->sf->dylib.empty() ? fd->sf->dylib : string();
         if (!openlib.empty() && lib != openlib) {
             s += "}\n";

@@ -1699,6 +1699,60 @@ parameter position; the other arguments are passed through, and every
 argument is evaluated once before the tag selects the case. Tag dispatch is
 tried only when no ordinary overload matches the call. Spec §8.2.
 
+### Functions in an enum
+
+An enum can declare its case functions itself, so that the behavior of each
+variant is written with the variant. A function in a variant's block is that
+variant's case. A function at the enum's level is a **default case**, used
+by every variant that has no case of that name of its own, whether declared
+in its block or outside the enum. Callers then ask the value, `s.area()`, and
+never branch on the variant.
+
+```goose
+enum Shape {
+    Circle { r: f64, fn area(s) -> f64 { 3.14159 * s.r * s.r } },
+    Rect { w: f64, h: f64, fn area(s) -> f64 { s.w * s.h } },
+    Dot,
+
+    fn area(s) -> f64 { 0.0 }                // Dot's
+    fn label(s) -> u8[:] { "shape" }         // every variant's but Rect's
+    fn big(s) -> bool { s.area() > 2.0 }     // each with its variant's own area
+}
+
+fn label(s: Shape.Rect) -> u8[:] { "rect" }  // a case declared outside
+
+fn main() {
+    var shapes: Shape[>..] = [];
+    shapes.push(Shape.Circle { r: 1.0 });
+    shapes.push(Shape.Rect { w: 1.0, h: 1.5 });
+    shapes.push(Shape.Dot);
+    for s in shapes { print(s.label(), " ", s.area(), " ", s.big()); }
+}
+```
+
+```
+shape 3.14159 true
+rect 1.5 false
+shape 0.0 false
+```
+
+* The first parameter is the value the function is called on, written
+  without a type. In a variant's block it is that variant: `s.r` reads the
+  payload. In a default it is each variant that takes the default, so `big`
+  above calls `Circle`'s own `area` for a circle and the default for `Dot`.
+* A function takes no comma after it. A block of functions alone, such as
+  `Plus { fn … }`, is a variant with no payload.
+* Every variant still needs exactly one case, its own or a default, and
+  adding a variant without one is a compile error at the call.
+* A default is a candidate only for a variant of its enum: a call with any
+  other type, the enum itself included, never reaches it directly.
+* The functions are free functions in the enum's namespace, and cannot be
+  `extern`, `export`, `thread_fn` or `simd`. A generic enum cannot declare
+  them yet, and a case taking the payload by reference (`Shape.Rect&`) is
+  declared outside the enum.
+
+Spec §8.3, `docs/design/dispatch_enums.md`.
+
 ### Enums with references
 
 An enum may refer to its own type through a reference, which is what makes
@@ -4623,6 +4677,8 @@ Spec §6.1, Appendix D.
   candidates. §12.
 * **Case function**: one overload per variant type, called with the enum;
   `match` as an overload set. §9.
+* **Default case**: a function declared at an enum's level, the case of
+  every variant without its own. §9.
 * **Data stack**: a large address-space reservation with a bump pointer;
   where every non-fixed value lives. §4.
 * **Exact root**: a root whose own storage holds the reference's target,

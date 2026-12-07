@@ -7,6 +7,7 @@ namespace goose {
 
 struct Node;
 struct Block;
+struct FnDecl;
 struct Break;
 struct FunVal;
 struct TypeExpr;
@@ -1588,6 +1589,13 @@ struct SFunction {
     bool takesloc = false;
     bool isnested = false;
     SFunction *outer = nullptr;     // The function a nested one is declared in.
+    // Declared in the body of this enum (docs/design/dispatch_enums.md): in
+    // a variant's block, whose type the parser gave the first parameter, or
+    // at the enum's level, a default (isdefault). The dump prints it there.
+    SEnum *memberof = nullptr;
+    // A default case (§8.2): its untyped first parameter takes each variant
+    // of memberof that has no case of its own, and nothing else.
+    bool isdefault = false;
     Block *body = nullptr;
     // The body lost a statement to a parse error, or holds an incomplete
     // `.` (Block::brokenat, Dot::incomplete): the signature is whole, and a
@@ -1639,6 +1647,7 @@ struct SVariant {
     string_view doc;            // As SFunction::doc.
     vector<Field> fields;
     bool has_payload = false;   // Distinguishes "Point" from "Point {}".
+    vector<FnDecl *> fns;       // Declared in its block, its cases (SFunction::memberof).
 };
 
 struct SEnum {
@@ -1650,6 +1659,7 @@ struct SEnum {
     string_view doc;            // As SFunction::doc.
     vector<GenericParam> generics;
     vector<SVariant> variants;  // Stable once parsing completes; pointed at by TY_VARIANT.
+    vector<FnDecl *> fns;       // Declared at its level, the defaults (SFunction::isdefault).
     vector<EnumInst *> insts;   // Instantiations (typecheck), owned by Ast.
     // As SStruct::broken, of its variants: those parsed before the error,
     // each whole.

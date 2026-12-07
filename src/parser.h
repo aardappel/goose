@@ -354,6 +354,23 @@ struct Parser {
                next == T_EXTERN || next == T_EXPORT;
     }
 
+    // A function declaration begins here, in an enum's body or a variant's
+    // block (docs/design/dispatch_enums.md), where a variant or a field would
+    // otherwise. The kinds of function an enum cannot declare parse too, for
+    // ParseMemberFn to say so.
+    bool AtMemberFn() {
+        switch (lex.tok) {
+            case T_FN: {
+                auto next = lex.PeekTok();
+                return next == T_IDENT || next == T_COLONCOLON;
+            }
+            case T_RECURSIVE: case T_THREADFN: case T_EXTERN: case T_EXPORT: case T_SIMD:
+                return true;
+            default:
+                return AtInline() || AtCheckfree() || AtDeprecated() || AtTrusted();
+        }
+    }
+
     // `linear` is a keyword only where a type begins and another type follows
     // it, which no type name is followed by: it stays a name everywhere else.
     bool AtLinear() {
@@ -694,9 +711,16 @@ struct Parser {
     }
 
     // `kept`, where given, is moved past each whole field (ParseMembers).
+    // `member`, where given, parses a function declared among the fields, as
+    // a variant's block may hold (ParseMemberFn).
     void ParseFieldList(vector<Field> &fields, const char *context,
-                        Ast::DeclMark *kept = nullptr) {
+                        Ast::DeclMark *kept = nullptr,
+                        const std::function<void()> *member = nullptr) {
         while (lex.tok != T_RCURLY) {
+            if (member && AtMemberFn()) {
+                (*member)();
+                continue;
+            }
             Field f;
             f.line = CurLine();
             f.doc = lex.doc;
@@ -741,11 +765,16 @@ struct Parser {
         en->line = line;
         en->doc = doc;
         CheckFreshTypeName(en->ns, en->name);
+        vector<FnDecl *> members;   // Its functions, in source order.
         ParseMembers(en->broken, depth, startp, [&](Ast::DeclMark &kept) {
             ParseGenerics(en->generics, &kept);
             if (lex.tok == T_LCURLY) Role(R_LIST);
             Expect(T_LCURLY, "enum declaration");
             while (lex.tok != T_RCURLY) {
+                if (AtMemberFn()) {
+                    en->fns.push_back(ParseMemberFn(en, nullptr, kept, members));
+                    continue;
+                }
                 SVariant v;
                 v.line = CurLine();
                 v.doc = lex.doc;
@@ -755,8 +784,13 @@ struct Parser {
                 if (lex.tok == T_LCURLY) {
                     Role(R_LIST);
                     lex.Next();
-                    v.has_payload = true;
-                    ParseFieldList(v.fields, "variant body");
+                    std::function<void()> member = [&]() {
+                        v.fns.push_back(ParseMemberFn(en, &v, kept, members));
+                    };
+                    ParseFieldList(v.fields, "variant body", nullptr, &member);
+                    // A block of functions alone is no payload: `Plus { fn … }`
+                    // is `Plus`, where `Point {}` is an empty payload.
+                    v.has_payload = !v.fields.empty() || v.fns.empty();
                     Expect(T_RCURLY, "enum variant");
                 }
                 en->variants.push_back(v);
@@ -769,6 +803,56 @@ struct Parser {
         BindGenericNames(firsttype, en->generics);
         ast.NS(en->ns).enummap[en->name] = en;
         ast.topdecls.push_back(Finish(New<EnumDecl>(line, en)));
+        // Its functions follow it, for the passes that walk the declarations;
+        // the dump prints them inside it (EnumDecl::Dump).
+        for (auto fd : members) ast.topdecls.push_back(fd);
+    }
+
+    // A function declared in enum `en`'s body (docs/design/dispatch_enums.md):
+    // in the block of variant `v`, a case of that variant (§8.2), or at the
+    // enum's level where `v` is null, a default case. Its first parameter is
+    // the value it is called on, written untyped: a case's takes the
+    // variant's type, and a default's stays generic, which only the enum's
+    // variants match (TypeCheck::TryMatch). The namespace registers it as it
+    // ends (ParseFnDecl), so `kept` moves past it before any error of its
+    // own, and `members` collects it for the enum's declarations.
+    FnDecl *ParseMemberFn(SEnum *en, SVariant *v, Ast::DeclMark &kept,
+                          vector<FnDecl *> &members) {
+        if (!en->generics.empty())
+            Error(cat("generic enum ", en->name, " cannot declare functions yet "
+                      "(docs/design/dispatch_enums.md)"));
+        auto errline = lex.tokline;
+        auto errlinestart = lex.toklinestart;
+        auto caret = lex.attr.data();
+        auto fd = ParseFnDecl(false);
+        KeepMember(&kept);
+        members.push_back(fd);
+        auto sf = fd->sf;
+        sf->memberof = en;
+        sf->isdefault = !v;
+        auto ns = sf->ns;
+        curns = en->ns;
+        // A header lost to an error has no parameters to judge: its error
+        // stands for it (ParseFnDecl).
+        if (sf->brokensig) return fd;
+        auto what = v ? cat("fn ", sf->name, " in variant ", en->name, ".", v->name)
+                      : cat("fn ", sf->name, " in enum ", en->name);
+        auto error = [&](const string &msg) {
+            lex.ErrorAt(cat(what, " ", msg), errline, errlinestart, caret);
+        };
+        if (ns != en->ns) error("is declared in the enum's namespace: write its name alone");
+        if (sf->isextern || sf->isexport || sf->isthread || sf->issimd)
+            error("cannot be extern, export, thread_fn or simd");
+        if (sf->params.empty())
+            error(cat("takes the value it is called on as its first parameter: fn ", sf->name,
+                      "(", v ? "v" : "e", ", ...)"));
+        auto &recv = sf->params[0];
+        if (recv.type)
+            error(cat("takes its first parameter, ", recv.name, ", untyped: it is ",
+                      v ? "the variant" : "each variant without a case of its own"));
+        if (v) recv.type = ast.VariantOf(ast.EnumOf(en, {}, false, recv.line), v->name, nullptr,
+                                         recv.line);
+        return fd;
     }
 
     bool InFetchedPackage() const {

@@ -595,7 +595,8 @@ Languages").
 
 Payload-less ADTs are ordinary C-like enums and are fixed, 1 byte by default.
 Variant types (`Shape.Circle`) are themselves nominal struct-like types
-(§8.2).
+(§8.2). An enum may also declare functions among its variants and in its
+variants' blocks (§8.3).
 
 ### 3.6 varint fields
 
@@ -2733,7 +2734,8 @@ fn scaled(a: i32, b: i32 = 0, c: f32 = 1.0) -> f32 { ... }   // scaled(2) is sca
 * There are only free functions: no methods and no impl blocks. UFCS:
   `x.f(a)` passes `x` as `f(x, a)` does, and `x.f<T>(a)` as `f<T>(x, a)`
   does. Resolution tries fields and built-in members first, then functions,
-  which it looks for in the namespace of `x`'s type first (§11.1).
+  which it looks for in the namespace of `x`'s type first (§11.1). A
+  function declared in an enum (§8.3) is a free function too.
 * Parameters are `let` bindings by default: they are not reassigned, and
   their contents are as writable as their type says (§4.4). `var` makes the
   (by-value) parameter a reassignable local.
@@ -3970,6 +3972,54 @@ let a = area(s);     // s: Shape — dispatches on the tag, like a match
 
 This is the language's "virtual function" idiom, without vtables or
 inheritance, and it keeps the closed-world exhaustiveness guarantee.
+
+### 8.3 Functions in an enum (dispatch enums)
+
+An enum may declare its case functions itself: a variant's in the variant's
+block, and a **default case** at the enum's level, which serves every
+variant without a case of its own.
+
+```goose
+enum Operation {
+    Plus   { fn apply(op, x: f64, y: f64) -> f64 { x + y } },
+    Minus  { fn apply(op, x: f64, y: f64) -> f64 { x - y } },
+    Modulo {
+        fn apply(op, x: f64, y: f64) -> f64 { x % y }
+        fn invertible(op) -> bool { false }
+    },
+    fn invertible(op) -> bool { true }    // Plus and Minus
+}
+
+fn safe(op: Operation) -> bool { op.invertible() }   // dispatches on the tag (§8.2)
+```
+
+* A function declaration may stand among an enum's variants and among a
+  variant's fields. A variant is followed by a comma unless it is last, and
+  a field likewise within its block; a function takes no comma. A block
+  that holds functions and no field is no payload: `Plus { fn … }` is the
+  variant `Plus`, where `Point {}` has an empty payload.
+* Its first parameter is the value it is called on (UFCS, §7.1), and is
+  written untyped. In a variant's block it takes that variant's type, so
+  the function is a case function of the variant exactly as if declared
+  outside with that type (§8.2). At the enum's level it stays untyped, so
+  a default is generic (§7.7): a variant that takes it gets a specialization
+  in which the parameter has that variant's type.
+* A default case is a candidate only where its first argument is a variant
+  of its enum, or a reference to one. It is no ordinary candidate for the
+  enum itself, nor for any other type, so a call with the enum dispatches.
+* In a dispatched call (§8.2), a variant takes its own cases, those declared
+  in its block and those declared outside the enum alike, before the
+  enum's defaults: a default serves only a variant that no other case
+  matches. Every variant still needs exactly one case, its own or a
+  default, and the cases agree on result and other parameter types.
+* Such a function is declared in the enum's namespace (§11.1), with `fn`
+  and any of `recursive`, `inline`, `deprecated`, `checkfree` and
+  `trusted`; it cannot be `extern`, `export`, `thread_fn` or `simd`. A
+  generic enum declares no functions (v1). A case taking the payload by
+  reference (`Shape.Rect&`) is declared outside the enum.
+
+Design notes and later phases (per-variant constants, ordinals) are in
+[the dispatch enum design](design/dispatch_enums.md).
 
 ---
 
@@ -5335,8 +5385,10 @@ import      := "import" "."? ident ("." ident)* ";" | "import" ident "from" strl
 declname    := ident | ident "::" ident | "::" ident   // the namespace, else the file's
 qname       := ident | ident "::" ident | "::" ident   // a declaration reference
 struct      := "root"? "struct" declname generics? "{" fieldlist "}"
-enum        := "enum" declname generics? "{" variant ("," variant)* ","? "}"
-variant     := ident ( "{" fieldlist "}" )?
+enum        := "enum" declname generics? "{" (variant "," | fndecl)* (variant ","?)? "}"
+variant     := ident ( "{" (field "," | fndecl)* (field ","?)? "}" )?
+                                                 // fndecl in an enum: its first
+                                                 // parameter untyped (§8.3)
 fieldlist   := field ("," field)* ","?
 field       := ("let" | "const")? ident ":" type ("=" expr)? | "pad" intlit?
 typealias   := "type" declname "=" type ";"

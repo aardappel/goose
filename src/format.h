@@ -268,13 +268,33 @@ inline vector<Item> Collect(const string &src, const vector<pair<const char *, u
         // would read it as its value.
         if (IsTok(items[t], T_BREAK)) continue;
         auto takescomma = true;
+        auto before = o;   // What the last element follows: the opener or a comma.
         for (auto k = t; k > o;) {
             if (items[k].kind == Item::TOKEN) {
                 if (Closes(items[k]) && items[k].match >= o) { k = items[k].match - 1; continue; }
-                if (items[k].tok == T_COMMA) break;
+                if (items[k].tok == T_COMMA) { before = k; break; }
                 if (items[k].tok == T_RETURN) { takescomma = false; break; }
             }
             k--;
+        }
+        // A function declared in an enum's body or a variant's block takes
+        // no comma after it (docs/design/dispatch_enums.md): in a `{` list,
+        // an element that begins with `fn`, `recursive`, or a contextual
+        // modifier before more of a declaration, is one.
+        if (IsTok(items[o], T_LCURLY)) {
+            auto next = [&](int k) {
+                for (k++; k < t && items[k].kind != Item::TOKEN; k++) {}
+                return k;
+            };
+            auto f = next(before);
+            auto &first = items[f];
+            auto &second = items[next(f)];
+            auto modifier = IsTok(first, T_IDENT) &&
+                            (first.text == "inline" || first.text == "deprecated" ||
+                             first.text == "checkfree" || first.text == "trusted") &&
+                            (IsTok(second, T_FN) || IsTok(second, T_RECURSIVE) ||
+                             IsTok(second, T_IDENT) || IsTok(second, T_STRLIT));
+            if (IsTok(first, T_FN) || IsTok(first, T_RECURSIVE) || modifier) takescomma = false;
         }
         if (!takescomma) continue;
         items[t].comma = true;

@@ -931,6 +931,17 @@ inline bool TypeCheck::TryMatch(SFunction *sf, Call *c, vector<Val> &argvals, Ma
                     why = cat("cannot infer a type for argument ", (int64_t)i + 1);
                     return false;
                 }
+                // A default case takes its enum's variants and nothing else:
+                // the enum itself goes to dispatch (TryDispatch).
+                if (i == 0 && sf->isdefault) {
+                    auto vt = nt->kind == TY_REF ? nt->ref->sub : nt;
+                    if (vt->kind != TY_VARIANT || vt->var->adt->kind != TY_ENUM ||
+                        vt->var->adt->enu->en != sf->memberof) {
+                        why = cat("argument 1: ", TypeStr(av.type), " is not a variant of ",
+                                  sf->memberof->name, ", whose default case this is");
+                        return false;
+                    }
+                }
                 // Only a parameter declared linear takes a linear value over.
                 if (nt->lq) nt = ast.BorrowedOf(nt);
                 mi.paramtypes[i] = nt;
@@ -1269,6 +1280,8 @@ inline Val TypeCheck::TryDispatch(Call *c, vector<SFunction *> &cands, FnSpec *e
     // converting back to the ADT, and a case of it would be handed the
     // payload where it takes the ADT. It gets the call where dispatch does
     // not, as the integer-to-float last resort among them (ResolveCall).
+    // A default case of the enum (SFunction::isdefault) serves a variant
+    // only where the variant has no case of its own, converting or not.
     // Like a match, which needs an arm (CheckMatch), a dispatch needs a
     // case, so an enum without variants dispatches nowhere.
     auto dispatches = [&](vector<Val> &vals, size_t pos, TypeExpr *et, bool isref,
@@ -1278,8 +1291,17 @@ inline Val TypeCheck::TryDispatch(Call *c, vector<SFunction *> &cands, FnSpec *e
             auto vt = ast.VariantTypeOf(et, &var, c->line);
             auto saved = vals[pos];
             vals[pos].type = isref ? ast.RefTo(vt, c->line) : vt;
-            MatchInfo onlymatch, onlyconverting;
-            auto count = 0, converting = 0;
+            // The cases that match, and those that only match converting
+            // an integer to a float: the variant's own, and the defaults.
+            struct Found {
+                MatchInfo match, converting;
+                int count = 0, nconverting = 0;
+                // The one case this tier holds, its count 0 for none.
+                int Take(MatchInfo &mi) {
+                    mi = count ? match : converting;
+                    return count ? count : nconverting;
+                }
+            } own, fallback;
             for (auto sf : cands) {
                 MatchInfo mi;
                 mi.sf = sf;
@@ -1288,19 +1310,19 @@ inline Val TypeCheck::TryDispatch(Call *c, vector<SFunction *> &cands, FnSpec *e
                 if (!TryMatch(sf, c, vals, mi, why, defaults)) continue;
                 auto pt = mi.paramtypes[pos];
                 if ((pt->kind == TY_REF ? pt->ref->sub : pt)->kind != TY_VARIANT) continue;
+                auto &f = sf->isdefault && pos == 0 ? fallback : own;
                 if (mi.tier == MatchInfo::INTTOFLOAT) {
-                    onlyconverting = mi;
-                    converting++;
+                    f.converting = mi;
+                    f.nconverting++;
                 } else {
-                    onlymatch = mi;
-                    count++;
+                    f.match = mi;
+                    f.count++;
                 }
             }
             vals[pos] = saved;
-            if (!count) {
-                count = converting;
-                onlymatch = onlyconverting;
-            }
+            MatchInfo onlymatch;
+            auto count = own.Take(onlymatch);
+            if (!count) count = fallback.Take(onlymatch);
             if (count != 1) return false;
             vm.push_back(onlymatch);
         }
