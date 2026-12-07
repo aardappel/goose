@@ -886,6 +886,13 @@ struct TypeCheck {
         return -1;
     }
     void CheckEnumConstants(SEnum *en);
+    void AssignOrdinals(SEnum *en, EnumInst *inst);
+    // fingerprint<T>() (docs/design/dispatch_enums.md §5): the 64-bit FNV-1a
+    // hash of T's canonical text, which FingerprintText writes. `open` holds
+    // the structs and enums being written, which a reference back to one
+    // names by its depth.
+    uint64_t Fingerprint(TypeExpr *t, Line line);
+    void FingerprintText(TypeExpr *t, string &s, vector<const void *> &open, Line line);
 
     int64_t ConstIntOrError(Node *n, const char *context) {
         int64_t v;
@@ -3328,7 +3335,7 @@ struct TypeCheck {
         }
         // Per-variant constants, whose values may name the constant globals.
         for (auto en : ast.enums)
-            if (en->hasconstants && en->generics.empty())
+            if (en->hasconstants && en->generics.empty() && en->constantscheck == SEnum::CS_NOT)
                 CheckRoot([&] { CheckEnumConstants(en); });
         ValidateNamedComponents();
         // Concrete ones only; a pointee still spelled with a type parameter

@@ -142,6 +142,115 @@ enum Shape { Dot, Circle { r: f64 }, }
           (primitive_type))))))
 
 ========================================
+Functions in an enum
+========================================
+
+enum Op {
+    Plus { fn apply(op, x: f64) -> f64 { x } },
+    Mod {
+        r: i32,
+        fn apply(op, x: f64) -> f64 { x }
+        fn exact(op) -> bool { false }
+    },
+    fn exact(op) -> bool { true }
+    Last
+}
+
+---
+
+(source_file
+  (enum_declaration
+    (identifier)
+    (enum_variant
+      (identifier)
+      (field_declaration_list
+        (function_declaration
+          (identifier)
+          (parameters
+            (parameter
+              (identifier))
+            (parameter
+              (identifier)
+              (primitive_type)))
+          (primitive_type)
+          (block
+            (identifier)))))
+    (enum_variant
+      (identifier)
+      (field_declaration_list
+        (field_declaration
+          (identifier)
+          (primitive_type))
+        (function_declaration
+          (identifier)
+          (parameters
+            (parameter
+              (identifier))
+            (parameter
+              (identifier)
+              (primitive_type)))
+          (primitive_type)
+          (block
+            (identifier)))
+        (function_declaration
+          (identifier)
+          (parameters
+            (parameter
+              (identifier)))
+          (primitive_type)
+          (block
+            (boolean_literal)))))
+    (function_declaration
+      (identifier)
+      (parameters
+        (parameter
+          (identifier)))
+      (primitive_type)
+      (block
+        (boolean_literal)))
+    (enum_variant
+      (identifier))))
+
+========================================
+Per-variant constants
+========================================
+
+enum Coin(cents: i32, metal: u8[:] = "copper") {
+    Penny(1),
+    Dime(10, "silver") { year: i32 },
+}
+
+---
+
+(source_file
+  (enum_declaration
+    (identifier)
+    (enum_constants
+      (field_declaration
+        (identifier)
+        (primitive_type))
+      (field_declaration
+        (identifier)
+        (slice_type
+          (primitive_type))
+        (string_literal
+          (string_content))))
+    (enum_variant
+      (identifier)
+      (argument_list
+        (int_literal)))
+    (enum_variant
+      (identifier)
+      (argument_list
+        (int_literal)
+        (string_literal
+          (string_content)))
+      (field_declaration_list
+        (field_declaration
+          (identifier)
+          (primitive_type))))))
+
+========================================
 Type alias of a function type
 ========================================
 

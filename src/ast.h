@@ -1160,6 +1160,7 @@ NODE(Call)
     bool nobc = false;
     TypeExpr *qtype = nullptr;  // qlimit<T>: T, which names the queue (§11.2).
     const string *shaderblob = nullptr;  // embed_shader's compiled blob or embed_file's bytes, in Ast::shaders.
+    uint64_t fingerprint = 0;   // fingerprint<T>()'s value (TypeCheck::Fingerprint).
     Call(Line l, Node *_callee) : Node(l, NKind), callee(_callee) {}
     // What the call passes for the callee's free variable v (fvremap).
     VarDef *FreeVarArg(VarDef *v) const {
@@ -1680,7 +1681,11 @@ struct SEnum {
     // where the list is written, even empty.
     vector<Field> constants;
     bool hasconstants = false;
-    bool constantschecked = false;   // TypeCheck::CheckEnumConstants ran.
+    // The constant named `ordinal`, the variants' external numbers, or -1.
+    int ordinalk = -1;
+    // TypeCheck::CheckEnumConstants: running, where a fingerprint its values
+    // ask for meets it again, or done, its errors reported.
+    enum { CS_NOT, CS_RUNNING, CS_DONE } constantscheck = CS_NOT;
     vector<EnumInst *> insts;   // Instantiations (typecheck), owned by Ast.
     // As SStruct::broken, of its variants: those parsed before the error,
     // each whole.

@@ -1,0 +1,16 @@
+true NotFound 404 true
+Circle Circle Rect Dot Rect
+Circle 2.0
+A=1
+B=0
+C=2
+D=10
+E=11
+low 0 false
+high 7 true
+max 8 false
+true Status.Gone false Status.Ok false Status.Ok
+true Jumpy.D true Big.Top true Jumpy.E false Jumpy.A
+true false false false
+false false false
+8338470697840260806 14094089530993787864 16012398428521335687 13387876702259991467

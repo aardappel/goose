@@ -190,6 +190,82 @@ inline Val TypeCheck::CheckBuiltin(Call *c, const BuiltinDef &d, vector<Node *> 
             v.writable = false;
             return v;
         }
+        case B_NAME_OF: {
+            // name_of(x): the name of x's variant (docs/design/dispatch_enums.md
+            // §5), a table entry indexed by the tag, as a per-variant
+            // constant's is (Dot::Check). Static data, as a string literal is.
+            auto av = CheckV(args[0], nullptr);
+            args[0]->exprtype = av.type;
+            auto t = av.type;
+            if (t->kind == TY_REF && !t->ref->optional) t = t->ref->sub;
+            if (t->kind != TY_ENUM && t->kind != TY_VARIANT)
+                Error(args[0], cat("name_of takes an enum value, a variant or a reference to "
+                                   "either, not ", TypeStr(av.type)));
+            GetEnumInst(t->kind == TY_VARIANT ? t->var->adt : t);
+            c->rettypes.push_back(cu8slice);
+            Val v;
+            v.type = cu8slice;
+            v.Set(nullptr, true);
+            v.writable = false;
+            return v;
+        }
+        case B_FROM_NAME: case B_FROM_ORDINAL: {
+            // from_name<E>(s) and from_ordinal<E>(n): the variant of E with
+            // that name or ordinal, and whether there is one; else E's first
+            // variant and false (docs/design/dispatch_enums.md §5). A name or
+            // an ordinal alone cannot rebuild a payload.
+            auto byname = d.kind == B_FROM_NAME;
+            if (c->tyargs.size() != 1)
+                Error(c, cat(d.name, byname ? "<E>(s)" : "<E>(n)",
+                             " needs exactly one explicit type argument"));
+            auto t = Subst(c->tyargs[0]);
+            ValidateType(t, c->line, VT_LOCAL);
+            if (t->kind != TY_ENUM)
+                Error(c, cat(d.name, "<E> takes an enum, not ", TypeStr(t)));
+            auto en = t->enu->en;
+            if (t->enu->varmode)
+                Error(c, cat(d.name, "<", TypeStr(t), ">: write the enum without .., as ",
+                             en->name, " in fixed mode"));
+            for (auto &v : en->variants)
+                if (v.has_payload)
+                    Error(c, cat(d.name, "<", TypeStr(t), ">: variant ", en->name, ".", v.name,
+                                 " has a payload, which ", byname ? "a name" : "an ordinal",
+                                 " alone cannot rebuild (docs/design/dispatch_enums.md)"));
+            if (!byname && en->ordinalk < 0)
+                Error(c, cat("from_ordinal<", TypeStr(t), ">: enum ", en->name,
+                             " declares no ordinals: enum ", en->name, "(ordinal: u32) "
+                             "(docs/design/dispatch_enums.md)"));
+            GetEnumInst(t);
+            if (byname) CheckArg(args[0], cu8slice);
+            else CheckIntAny(args[0]);
+            c->rettypes.push_back(t);
+            c->rettypes.push_back(ast.booltype);
+            Val first;
+            first.type = t;
+            Val ok;
+            ok.type = ast.booltype;
+            lastcallrets.clear();
+            lastcallrets.push_back(first);
+            lastcallrets.push_back(ok);
+            return first;
+        }
+        case B_FINGERPRINT: {
+            // fingerprint<T>(): a u64 constant (docs/design/dispatch_enums.md
+            // §5), so a `let` it initializes is a named constant.
+            if (c->tyargs.size() != 1)
+                Error(c, "fingerprint<T>() needs exactly one explicit type argument");
+            auto t = Subst(c->tyargs[0]);
+            ValidateType(t, c->line, VT_LOCAL);
+            c->fingerprint = Fingerprint(t, c->line);
+            c->rettypes.push_back(ast.inttypes[IS_U64]);
+            Val v;
+            v.type = ast.inttypes[IS_U64];
+            v.ck = CK_INT;
+            v.ival = (int64_t)c->fingerprint;
+            v.uns = v.ival < 0;
+            v.nonneg = true;
+            return v;
+        }
         case B_EMBED_SHADER:
         case B_EMBED_FILE: {
             // The shader compiled, or the file read, now, and the result a

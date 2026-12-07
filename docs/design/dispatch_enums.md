@@ -1,6 +1,6 @@
 # Dispatch enums: functions declared in an enum
 
-Status: phases 1 to 3 implemented; phase 4 planned; phase 5 proposed.
+Status: phases 1 to 5 implemented.
 
 A dispatch enum keeps the behavior of each constant with the constant. Callers
 ask the value what to do, `op.apply(x, y)`, and never branch on which
@@ -444,72 +444,93 @@ The fingerprint detects a change; it does not protect against tampering.
 
 ### Implementation
 
-* `builtins.h`: `B_NAME_OF`, `B_FROM_NAME` and `B_FROM_ORDINAL`, and
-  `B_FINGERPRINT` with no arguments and a type argument, with their
-  documentation entries, which the LSP's hover reads.
+As built; the plan's guesses that changed are noted.
+
+* `builtins.h`: `B_NAME_OF`, `B_FROM_NAME`, `B_FROM_ORDINAL` and
+  `B_FINGERPRINT`, with their documentation entries, which the LSP's hover
+  reads.
 * `ast.h`: `SEnum::ordinalk`, the index of the constant named `ordinal`
-  (-1 for none), set by the parser.
-* `parser.h`: `ParseConstantValues` lets a variant leave `ordinal` off
-  without a default. `ordinal` with `= default` is an error.
+  (-1 for none), set by the parser; `SEnum::constantscheck`, which replaced
+  phase 3's unused `constantschecked` with three states (not run, running,
+  done); `Call::fingerprint`, the value codegen emits, which `Call::Cp1`
+  copies.
+* `parser.h`: `ParseEnumConstants` sets `ordinalk` and rejects
+  `ordinal = default`; `ParseConstantValues` lets a variant leave `ordinal`
+  off without a default.
 * Typecheck:
-  * `GetEnumInst`: `ordinal` must have an integer type other than a varint.
-  * `CheckEnumConstants` assigns the omitted ordinals by JEnum's rule and
-    checks that every ordinal is non-negative, unique and fits its type. It
-    runs on demand as well as after the globals, guarded by
-    `SEnum::constantschecked`, because a fingerprint or a lookup can appear
-    in a global's initializer before the pass after the globals reaches the
-    enum.
+  * `GetEnumInst`: `ordinal` must have an integer type, and the phase 3
+    check already rules out a varint.
+  * `CheckEnumConstants` skips an `ordinal` left off, then
+    `AssignOrdinals` numbers those by JEnum's rule and checks that every
+    ordinal is non-negative, unique and fits its type. It runs after the
+    globals, or earlier where a fingerprint needs the ordinals, and in a
+    frame of its own either way (`DefaultScope`), so that a value names
+    globals alone, whatever code asked. The pass after the globals skips an
+    enum already checked. A fingerprint that a constant of the same enum
+    asks for, while the enum's ordinals are being assigned, is an error.
   * `CheckBuiltin`: `name_of` takes an enum, a variant type or a reference
     to either and returns a static `const u8[:]`. `from_name` and
-    `from_ordinal` check their type argument (a concrete enum without
-    payloads, with ordinals for `from_ordinal`) and return `E, bool`.
-    `fingerprint` returns a `u64` constant (`Val::ck`, with `uns` for a
-    value above `i64.max`), so a `let` initialized with it is a named
-    constant.
-  * `Fingerprint(TypeExpr *)`: builds the canonical text from the resolved
-    instances (`GetStructInst`, `GetEnumInst`) and hashes it.
+    `from_ordinal` check their type argument (a fixed-mode enum without
+    payloads, with ordinals for `from_ordinal`) and return `E, bool`, as
+    `qpoll` does. `fingerprint` returns a `u64` constant (`Val::ck`, with
+    `uns` for a value above `i64.max`), so a `let` initialized with it is a
+    named constant.
+  * `ConstIntValue` takes `fingerprint<T>()`, checked or not, so it works in
+    a `const assert` or `const if` condition and in an array size, directly
+    or through a named constant.
+  * `Fingerprint` hashes the text `FingerprintText` writes from the
+    resolved instances (`GetStructInst`, `GetEnumInst`).
 * Codegen:
-  * The emitter of phase 3's `ConstTable` takes its entries from a function,
-    so the variant names are one more table, `gs_Status_g_names`, which
-    `name_of` indexes with `GenTag`.
-  * `from_name`: a function per enum that compares the length and bytes of
-    `s` with each name. `from_ordinal`: a `switch` on `n` that sets the tag.
-    Both build the payload-less result in fixed mode.
-  * `fingerprint`: the folded constant, as `src_line` emits its value.
-* The VS Code grammar highlights the four builtins, as it does `take` and
-  `replace`.
-* Docs: a spec section §8.5 and the canonical text in an appendix, the
-  builtin tables in the spec and the reference, a reference section in §9,
-  and a pointer from `design/serialization.md` to the fingerprint.
+  * `ConstTable` takes -1 for the variants' names, one more table,
+    `gs_Status_g_names_g`; `name_of` indexes it with the tag. `ValueTag`,
+    taken out of `Dot::CgX`, reads the tag for both, and a variant type's
+    own index.
+  * `from_name` and `from_ordinal` (`EmitFromNameOrOrdinal`) search the
+    names table, or the ordinals' table that `x.ordinal` reads, with a loop
+    at the call; the plan's per-enum function and `switch` were more code
+    for no gain at these sizes. The result starts as the first variant.
+  * `fingerprint`: the value, as a `u64` literal.
+* The VS Code grammar highlights the four builtins.
+* Docs: spec §8.5, the §12 builtin table and Appendix F (the canonical
+  text); reference §9, §25 and the glossary; a pointer from
+  `design/serialization.md`.
 
-### Questions to settle before coding
+### Decisions
 
-1. **Ordinal syntax**: a constant named `ordinal` in the constants list, as
-   above, which needs no new syntax; or C's `Ok = 200` after the variant's
-   name, which reads better but needs a third place for a variant's data.
-   Recommended: the constant.
-2. **Lookups for enums with payloads**: excluded in v1, as above; or build
-   the variant with its default payload, which hides missing data as a
-   default. Recommended: excluded.
-3. **Declaration order in the fingerprint**: included, because a raw image
-   stores tags, so reordering variants changes the fingerprint even when
-   the ordinals stay. Data kept by name or ordinal is still read correctly,
-   since the lookups work across the change. The alternative is a second
-   fingerprint without order for such data. Recommended: one fingerprint.
-4. **Type names**: left out, so the fingerprint is structural, as above;
-   or included, so renaming a type counts as a change. Recommended: left
-   out.
-5. **The canonical text itself**: also expose it, `layout_of<T>()`, to show
-   what changed when two fingerprints differ? Recommended: not in v1.
+1. Ordinals are a per-variant constant named `ordinal`, which needs no new
+   syntax; not C's `Ok = 200`.
+2. `from_name` and `from_ordinal` take only enums without payloads in v1.
+3. One fingerprint, which covers the variants' declaration order.
+4. Type names are left out: the fingerprint is structural.
+5. The canonical text is not exposed (`layout_of<T>()`) in v1.
 
 ## 6. Phase 5: editors
 
-The tree-sitter grammar (`tree-sitter/grammar.js`) parses functions in enum
-bodies and variant blocks, an enum's constants and a variant's values, and
-its generated parser is rebuilt. The VS Code
-grammar highlights `fn` wherever it appears and needs nothing. The language
-server lists an enum's functions as top-level symbols after the enum; its
-outline could nest them under the enum and its variants.
+The tree-sitter grammar (`tree-sitter/grammar.js`) parses what phases 1 and
+3 added, and its generated parser is rebuilt:
+
+* A function in an enum's body or a variant's block is a
+  `function_declaration` there. Neither takes a comma after it, as in the
+  compiler.
+* An enum's constants are an `enum_constants` node of `field_declaration`s,
+  which the highlight and tags queries already treat as properties and
+  fields.
+* A variant's values are an `argument_list`, as a call's are, so the Helix
+  indent, rainbow and argument text-object queries apply unchanged.
+* A variant's block stays a `field_declaration_list` in the tree, an alias
+  of a rule that also takes functions, so a struct's body takes none and the
+  queries that name the list still match.
+
+Phase 4 adds no syntax, and its builtins' highlighting is its own item.
+
+The VS Code grammar highlights `fn` wherever it appears and needs nothing.
+Its outline without the language server skips everything inside an enum's
+braces and parentheses.
+
+The language server's outline used to list an enum's functions as top-level
+symbols after the enum. It now nests them: the enum lists its constants, its
+variants with each variant's cases, and its defaults. A variant's range runs
+through the cases it holds, so each child lies inside its parent.
 
 ## Plan
 
@@ -568,31 +589,45 @@ Phase 3:
 
 Phase 4:
 
-- [ ] Settle the questions in section 5
-- [ ] `builtins.h`: `name_of`, `from_name`, `from_ordinal`, `fingerprint`,
+- [x] Settle the questions in section 5 (Decisions)
+- [x] `builtins.h`: `name_of`, `from_name`, `from_ordinal`, `fingerprint`,
       with documentation entries
-- [ ] `ast.h` and `parser.h`: `SEnum::ordinalk`; `ordinal` may be left off
+- [x] `ast.h` and `parser.h`: `SEnum::ordinalk`; `ordinal` may be left off
       without a default, and may not have one
-- [ ] `typecheck`: `ordinal`'s type; JEnum's assignment of omitted ordinals,
+- [x] `typecheck`: `ordinal`'s type; JEnum's assignment of omitted ordinals,
       with the non-negative, unique and fit checks; `CheckEnumConstants` on
       demand
-- [ ] `typecheck`: the four builtins in `CheckBuiltin`; `Fingerprint` and its
-      canonical text
-- [ ] `codegen`: `ConstTable` with entries from a function; the name table;
-      the `from_name` function and `from_ordinal` switch per enum; the
+- [x] `typecheck`: the four builtins in `CheckBuiltin`; `Fingerprint` and its
+      canonical text; `fingerprint` in `ConstIntValue`
+- [x] `codegen`: `ConstTable` with the names table; the lookups; the
       fingerprint constant
-- [ ] VS Code grammar: the four builtins
-- [ ] Tests: a run fixture (names in both modes and through references;
-      ordinals with gaps, explicit and assigned; lookups that succeed and
-      fail; fingerprints that differ for a change of order, name, ordinal or
-      payload and agree for a renamed type, changed constants or functions;
-      pinned fingerprint values); errors (duplicate, negative and
-      out-of-range ordinals, a default on `ordinal`, an `ordinal` that is not
-      an integer, `from_name` of an enum with payloads, `from_ordinal` of an
-      enum without ordinals, `name_of` of a value that is not an enum); a
-      dump round trip
-- [ ] Docs: spec §8.5, the canonical text appendix and the builtin tables;
-      reference §9 and its builtin table; `design/serialization.md`
-- [ ] Full test run
+- [x] VS Code grammar: the four builtins
+- [x] Tests: `test/typing/enum_names.goose` (names in both modes, of a
+      variant type and through references; ordinals assigned and written,
+      anywhere in the list; lookups that succeed and fail; fingerprints that
+      differ for a change of mode, order, name, ordinal or payload and agree
+      for other constants and functions; pinned values, one in a
+      `const assert`); `test/errors/enum_ordinal_default.goose`;
+      `test/errors_tc/enum_ordinals.goose` (duplicate, negative, assigned
+      out of range), `enum_ordinal_type.goose`, `enum_lookups.goose`,
+      `fingerprint_cycle.goose`; an ordinal left off in
+      `test/syntax/enum_constants_dump.goose`
+- [x] Docs: spec §8.5, Appendix F and the builtin table; reference §9, §25
+      and the glossary; `design/serialization.md`
+- [x] Full test run
 
-Later phases: 5 (tree-sitter).
+Phase 5:
+
+- [x] `tree-sitter/grammar.js`: functions in an enum's body and a variant's
+      block; `enum_constants`; a variant's values; the parser rebuilt
+- [x] Helix queries: `enum_constants` indents and is a rainbow scope
+- [x] Corpus: `Functions in an enum`, `Per-variant constants`
+      (`test/corpus/declarations.txt`)
+- [x] `build.py --check`: every `.goose` file parses, the 12 enum fixtures
+      of phases 1 to 3 included
+- [x] Language server: the outline nests an enum's constants, variants,
+      cases and defaults (`DocumentSymbols`); `test/lsp/enum_outline.goose`,
+      and dotted paths and `none` in the `symbol` check
+- [x] Docs: `implementation.md` (document symbols), `testing.md` (the
+      `symbol` check)
+- [x] Full test run

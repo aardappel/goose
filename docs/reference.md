@@ -1795,6 +1795,61 @@ dollar 300 false
 
 Spec §8.4, `docs/design/dispatch_enums.md`.
 
+### Names, ordinals and fingerprints
+
+An enum value is its variant's position in the declaration, so data written
+out by one build of a program and read back by another goes wrong once
+variants are inserted or reordered. `name_of` and `from_name` keep a value
+by its name, an `ordinal` constant gives each variant a number of its own,
+and `fingerprint` tells whether stored data still means what it did.
+
+```goose
+enum Status(ordinal: u16) {
+    Ok(200),
+    Created(201),
+    NotFound(404),
+    Gone,
+
+    fn is_error(s) -> bool { s.ordinal >= 400 }
+}
+
+let STATUS_FP = fingerprint<Status>();
+
+fn main() {
+    let s, ok = from_name<Status>("NotFound");
+    print(ok, " ", name_of(s), " ", s.ordinal, " ", s.is_error());
+    let t, found = from_ordinal<Status>(405);
+    print(found, " ", t);
+    let u, known = from_name<Status>("Teapot");
+    print(known, " ", u);
+    print(STATUS_FP == fingerprint<Status>());
+}
+```
+
+```
+true NotFound 404 true
+true Status.Gone
+false Status.Ok
+true
+```
+
+* `name_of(x)` is the variant's name without the enum's, as a `const u8[:]`
+  of static data. `x` may also be a variant type or a reference.
+* `ordinal` is an integer constant with no default. A variant that leaves it
+  off takes the next number no variant gives explicitly, counting from one
+  past the previous variant's: `Gone` is 405. Ordinals are 0 or more, and
+  unique.
+* `from_name<E>(s)` and `from_ordinal<E>(n)` return the variant and `true`,
+  or `E`'s first variant and `false`. `E`'s variants have no payload.
+* `fingerprint<T>()` is a `u64` constant. It changes when the layout of `T`,
+  the names of its fields or variants, their order or the ordinals change;
+  it stays when a type is renamed or a function or another constant changes.
+  Store it with the data and compare it when reading back, or pin it,
+  `const assert fingerprint<T>() == …, "message";`, to catch a change when
+  the program is built.
+
+Spec §8.5 and Appendix F, `docs/design/dispatch_enums.md`.
+
 ### Enums with references
 
 An enum may refer to its own type through a reference, which is what makes
@@ -4662,6 +4717,7 @@ standard library, written in Goose under `stdlib/` and documented in
 | `to_bytes(a)`, `to_bytes(a, out)`, `bytes_of(a)`, `from_bytes<T[>..]>(b)` | serialization | [23](#23-serialization) |
 | `embed_file(path)`, `embed_shader(…)` | a file's bytes, or a compiled shader, read at compile time | [21](#embed_file) |
 | `src_file()`, `src_line()` | the call's file name and line; a default reports the call that omitted it | [21](#src_file-and-src_line) |
+| `name_of(x) -> const u8[:]`, `from_name<E>(s) -> E, bool`, `from_ordinal<E>(n) -> E, bool`, `fingerprint<T>() -> u64` | a variant's name; the variant with a name or an ordinal; a hash of what a type's stored data depends on | [9](#names-ordinals-and-fingerprints) |
 
 The array members, `.len`, `.cap`, `.push`, `.append`, `.pop`, `.pop_n`,
 `.resize`, `.clear`, `.index_of`, `.range_index`, `.check_length`, `.move_from` are in
@@ -4727,6 +4783,8 @@ Spec §6.1, Appendix D.
   as opposed to one that only bounds its lifetime. §12.
 * **Fixed, variable, resizable**: the size classes: constant size, size
   chosen at construction, size that can change. §4.
+* **Fingerprint**: `fingerprint<T>()`, a `u64` constant that changes when
+  what stored data of type `T` depends on changes. §9.
 * **Flat**: holding no reference, slice or relative reference at any
   depth; what may cross between threads. §4, §22.
 * **Function value**: a named function or a block passed as a generic
@@ -4744,6 +4802,8 @@ Spec §6.1, Appendix D.
   initializer, used as a literal is. §2.
 * **Narrowing**: the region after an `if`, `while`, `guard` or `assert`
   in which an optional is a plain reference. §10.
+* **Ordinal**: a variant's own number, the per-variant constant `ordinal`,
+  which inserting or reordering variants does not change. §9.
 * **Per-variant constant**: a value an enum declares and each variant
   gives, read as `x.name` from a table by the tag. §9.
 * **Pool**: storage for linked or independently reused data. The stdlib's

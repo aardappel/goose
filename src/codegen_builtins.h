@@ -48,6 +48,51 @@ inline string CodeGen::LenCast(const Loc &lv) {
     return "int64_t";
 }
 
+// from_name<E>(s) and from_ordinal<E>(n) (docs/design/dispatch_enums.md §5):
+// a search of E's names table, or of its ordinals', for the key; the
+// variant found and true, or E's first variant and false. E's variants have
+// no payload, so its value is its tag.
+inline vector<string> CodeGen::EmitFromNameOrOrdinal(Call *c, const vector<Node *> &an) {
+    auto t = c->rettypes[0];
+    auto ei = EIOf(t);
+    auto en = ei->en;
+    auto byname = c->builtin == B_FROM_NAME;
+    auto r = T(), ok = T(), key = T(), i = T();
+    FixedLocal(t, r, HasUninitSlots(t) ? "{0}" : "");
+    L(r, ".tag = ", TagConst(ei, 0), ";");
+    L("uint8_t ", ok, " = 0;");
+    string match;
+    if (byname) {
+        auto st = ast.SliceOf(ast.inttypes[IS_U8], c->line);
+        auto names = ConstTable(ei, -1, st);
+        auto x = GenPure(an[0]);
+        L(CT(st), " ", key, " = ", x, ";");
+        match = cat(names, "[", i, "].len == ", key, ".len && memcmp(", names, "[", i, "].data, ",
+                    key, ".data, (size_t)", key, ".len) == 0");
+    } else {
+        // Ordinals are 0 or more, and fit their type: compared as u64.
+        auto k = en->ordinalk;
+        auto ords = ConstTable(ei, k, ei->ctypes[k]);
+        auto kt = an[0]->exprtype;
+        auto uns = IsUnsigned(kt->intstorage);
+        L(uns ? "uint64_t " : "int64_t ", key, " = ", GenX(an[0]), ";");
+        match = cat(uns ? "" : cat(key, " >= 0 && "), "(uint64_t)", key, " == (uint64_t)", ords,
+                    "[", i, "]");
+    }
+    L("for (int64_t ", i, " = 0; ", i, " < ", en->variants.size(), "; ", i, "++) {");
+    ind++;
+    L("if (", match, ") {");
+    ind++;
+    L(r, ".tag = (", IntCT(TagStore(en), false), ")", i, ";");
+    L(ok, " = 1;");
+    L("break;");
+    ind--;
+    L("}");
+    ind--;
+    L("}");
+    return { r, ok };
+}
+
 inline vector<string> CodeGen::EmitBuiltin(Call *c, Dst d0) {
     auto an = c->ArgNodes();
     auto ln = c->line;
@@ -145,6 +190,16 @@ inline vector<string> CodeGen::EmitBuiltin(Call *c, Dst d0) {
             return { t };
         }
         case B_LINE: return { cat((int64_t)c->line.line) };
+        case B_NAME_OF: {
+            // The names table indexed by the tag, as a per-variant constant's
+            // read indexes its table (docs/design/dispatch_enums.md §5).
+            auto t = an[0]->exprtype->kind == TY_REF ? an[0]->exprtype->ref->sub : an[0]->exprtype;
+            auto ei = EIOf(t->kind == TY_VARIANT ? t->var->adt : t);
+            auto tag = ValueTag(an[0]);
+            return { cat(ConstTable(ei, -1, c->rettypes[0]), "[", tag, "]") };
+        }
+        case B_FROM_NAME: case B_FROM_ORDINAL: return EmitFromNameOrOrdinal(c, an);
+        case B_FINGERPRINT: return { cat(c->fingerprint, "ULL") };
         case B_EMBED_SHADER:
         case B_EMBED_FILE: {
             auto &blob = *c->shaderblob;

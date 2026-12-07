@@ -302,7 +302,8 @@ def check_builtin_docs_sync(repo):
     for tbl in (ref_members, ref_pools, ref_threads, ref_serial):
         canonical.update(tbl)
     for name in ("print", "str", "format", "assert", "abort", "exit", "copy", "default",
-                 "take", "replace", "embed_file", "embed_shader", "src_file", "src_line"):
+                 "take", "replace", "embed_file", "embed_shader", "src_file", "src_line",
+                 "name_of", "from_name", "from_ordinal", "fingerprint"):
         if name not in ref_sec25:
             raise RuntimeError(f"reference.md §25 missing {name}")
         canonical[name] = ref_sec25[name]
@@ -451,10 +452,18 @@ def check_lsp_protocol(exe, base):
                     if got["uri"].lower() != uri.lower() or got["range"]["start"] != want:
                         fail(f"definition {pos} is not at {target}", got)
             elif kind == "symbol":
+                # `Outer.inner`: a symbol among another's children; `none`: no such symbol.
                 name, symkind = rest.split()
-                kinds = {"function": 12, "struct": 23, "enum": 10, "constant": 14, "variable": 13}
+                kinds = {"function": 12, "struct": 23, "enum": 10, "enumMember": 22, "constant": 14,
+                         "variable": 13}
                 got = client.request("textDocument/documentSymbol", doc)
-                if not any(s["name"] == name and s["kind"] == kinds[symkind] for s in got or []):
+                *outer, last = name.split(".")
+                syms = got or []
+                for part in outer:
+                    syms = next((s.get("children", []) for s in syms if s["name"] == part), [])
+                found = any(s["name"] == last and (symkind == "none" or s["kind"] == kinds[symkind])
+                            for s in syms)
+                if found != (symkind != "none"):
                     fail(f"symbol {name} ({symkind})", got)
             elif kind == "signature":
                 if rest.endswith(" none"):
@@ -738,6 +747,10 @@ def check_lsp_protocol(exe, base):
     constants = fixtures / "enum_constants.goose"
     ktext = constants.read_text(encoding="utf-8")
     queries(constants, ktext, open_fixture(constants, ktext))
+    # An enum's outline: its constants, variants, cases and defaults nested.
+    outline = fixtures / "enum_outline.goose"
+    otext = outline.read_text(encoding="utf-8")
+    queries(outline, otext, open_fixture(outline, otext))
     # Generic functions nothing calls, which the server checks as exemplars:
     # the queries answer from them, and one whose body no binding could make
     # right reports nothing, as `goose check` does not (its errors_tc

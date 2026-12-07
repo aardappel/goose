@@ -1093,7 +1093,8 @@ inline bool DocumentSymbols(Workspace &ws, const Json &params, JsonOut &j) {
     for (auto d : an.ast->topdecls) {
         if (d->line.fileidx != f.fileidx) continue;
         if (auto fd = Is<FnDecl>(d)) {
-            WriteFnSymbol(j, an, f, fd);
+            // A function declared in an enum is listed under it.
+            if (!fd->sf->memberof) WriteFnSymbol(j, an, f, fd);
         } else if (auto sd = Is<StructDecl>(d)) {
             auto st = sd->st;
             WriteDocumentSymbol(j, f, st->name, SK_STRUCT, ExtentOf(f, d),
@@ -1106,12 +1107,25 @@ inline bool DocumentSymbols(Workspace &ws, const Json &params, JsonOut &j) {
             });
         } else if (auto ed = Is<EnumDecl>(d)) {
             auto en = ed->en;
+            // Its constants, its variants with their cases, and its defaults
+            // (docs/design/dispatch_enums.md).
             WriteDocumentSymbol(j, f, en->name, SK_ENUM, ExtentOf(f, d),
                                 PlaceOfName(an, en->line.fileidx, en->name, en->line), [&] {
-                for (auto &v : en->variants) {
-                    auto p = PlaceOfLine(an, v.line, v.name.size());
-                    WriteDocumentSymbol(j, f, v.name, SK_ENUMMEMBER, { p.start, p.start + p.len }, p);
+                for (auto &k : en->constants) {
+                    auto p = PlaceOfLine(an, k.line, k.name.size());
+                    WriteDocumentSymbol(j, f, k.name, SK_CONSTANT, { p.start, p.start + p.len }, p);
                 }
+                for (auto &v : en->variants) {
+                    // A variant's range runs through the cases it holds.
+                    auto p = PlaceOfLine(an, v.line, v.name.size());
+                    auto end = p.start + p.len;
+                    for (auto fd : v.fns) end = max(end, ExtentOf(f, fd).second);
+                    function<void()> cases;
+                    if (!v.fns.empty())
+                        cases = [&] { for (auto fd : v.fns) WriteFnSymbol(j, an, f, fd); };
+                    WriteDocumentSymbol(j, f, v.name, SK_ENUMMEMBER, { p.start, end }, p, cases);
+                }
+                for (auto fd : en->fns) WriteFnSymbol(j, an, f, fd);
             });
         } else if (auto ad = Is<AliasDecl>(d)) {
             auto al = ad->al;

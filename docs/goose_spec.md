@@ -20,6 +20,7 @@
 - [Appendix C. Representation and calling convention (normative for the C backend)](#appendix-c-representation-and-calling-convention-normative-for-the-c-backend)
 - [Appendix D. Grammar sketch (informative)](#appendix-d-grammar-sketch-informative)
 - [Appendix E. Implementation notes (informative)](#appendix-e-implementation-notes-informative)
+- [Appendix F. Fingerprint canonical text (normative)](#appendix-f-fingerprint-canonical-text-normative)
 
 </details>
 
@@ -4057,8 +4058,72 @@ fn heavy(p: Planet) -> bool { p.mass > 1.0e24 && !p.rings }
 * Equality, `match`, printing, case dispatch and layout are as without
   constants. A generic enum declares no constants (v1).
 
-Design notes and later phases (ordinals) are in
-[the dispatch enum design](design/dispatch_enums.md).
+Design notes are in [the dispatch enum design](design/dispatch_enums.md).
+
+### 8.5 Names, ordinals and fingerprints
+
+A value written out by one build of a program and read back by another must
+be read as the variant it was, or the change must be detected. An enum value
+is its tag, the variant's declaration index (§3.5), which inserting or
+reordering variants changes. Names, ordinals and fingerprints give a program
+what it needs to store data that outlives the build:
+
+```goose
+enum Status(ordinal: u16) {
+    Ok(200),
+    Created(201),
+    NotFound(404),
+    Gone,                // 405, one past the previous ordinal
+
+    fn is_error(s) -> bool { s.ordinal >= 400 }
+}
+
+let STATUS_FP = fingerprint<Status>();
+
+fn main() {
+    let s, ok = from_name<Status>("NotFound");
+    print(ok, " ", name_of(s), " ", s.ordinal, " ", s.is_error());   // true NotFound 404 true
+    let t, found = from_ordinal<Status>(405);
+    print(found, " ", t);                                             // true Status.Gone
+}
+```
+
+* **Names.** `name_of(x) -> const u8[:]` is the name of `x`'s variant as
+  declared, without the enum's: `"NotFound"` where `print` writes
+  `Status.NotFound`. `x` is an enum value in either mode, a variant type,
+  or a reference to either, and the result is static data.
+  `from_name<E>(s) -> E, bool` returns the variant of `E` whose name is
+  exactly the bytes of `s`, and `true`; or `E`'s first variant and `false`.
+* **Ordinals.** An enum declares ordinals as a per-variant constant (§8.4)
+  named `ordinal`, of an integer type other than a varint, which has no
+  default. A variant that leaves its ordinal off takes the first number
+  that no variant gives explicitly, counting from one past the previous
+  variant's ordinal (from 0 for the first). Ordinals are non-negative and
+  unique, and each fits the constant's type. `from_ordinal<E>(n) -> E, bool`
+  returns the variant whose ordinal is the integer `n`, and `true`; or
+  `E`'s first variant and `false`. An ordinal is a constant: the value is
+  still the tag.
+* `from_name` and `from_ordinal` take an enum in fixed mode whose variants
+  have no payload, which a name or an ordinal alone cannot rebuild; they may
+  have functions and constants. `from_ordinal`'s declares ordinals.
+* **Fingerprints.** `fingerprint<T>() -> u64` is a constant for any concrete
+  type `T`: the 64-bit FNV-1a hash of `T`'s canonical text (Appendix F),
+  the same on every platform and in every build. It covers what stored data
+  of type `T` depends on: its layout, the names of its fields and variants,
+  the order of its variants, and their ordinals. It leaves out the names of
+  types and namespaces, functions, per-variant constants other than
+  `ordinal`, defaults, and `let` and `const`: renaming a type or correcting
+  a constant keeps it. A `let` it initializes is a named constant, and it
+  may appear in a `const assert` or `const if` condition, so a program can
+  pin a layout:
+  `const assert fingerprint<Save>() == 0x…, "Save changed: migrate old saves";`.
+* A program stores the fingerprint of its data with the data, and compares
+  it when it reads the data back. The same fingerprint means a raw image
+  (`to_bytes`, §3.9) means the same. A different one means another build
+  wrote it: data kept by name or ordinal is still read with the lookups,
+  which return `false` for a variant that is gone. A fingerprint detects a
+  change and is no protection against tampering: `from_bytes` still
+  verifies an untrusted image.
 
 ---
 
@@ -4953,6 +5018,9 @@ The language's own functions:
 | `embed_file(path) -> const u8[:]` | the bytes of a file, read when the program is compiled, as a view of static data; `path` is a string literal (or a `let`/`const` global holding one), relative to the file with the call; each distinct file is read once |
 | `src_file() -> const u8[:]` | the base name of the file that contains the call, a view of static data. In a default, the call that left the argument out (`docs/design/call_location.md`) |
 | `src_line() -> i64` | the 1-based line of that same call |
+| `name_of(x) -> const u8[:]` | the name of enum value `x`'s variant, as static data (§8.5) |
+| `from_name<E>(s) -> E, bool`, `from_ordinal<E>(n) -> E, bool` | the variant of `E` with that name or ordinal; `E`'s first variant and `false` if there is none (§8.5) |
+| `fingerprint<T>() -> u64` | a constant hash of what data of type `T` depends on (§8.5, Appendix F) |
 
 And the array members, ordinary functions of their receiver per UFCS
 (`a.push(v)` is `push(a, v)`):
@@ -5643,3 +5711,43 @@ compiler's own description, pass by pass and analysis by analysis, is
   those records. The parameter is passed at its nominal type (`int64_t`,
   `double`), and each use casts it to the type it adapted to; the
   verification proved that cast exact.
+
+## Appendix F. Fingerprint canonical text (normative)
+
+`fingerprint<T>()` (§8.5) is the 64-bit FNV-1a hash (offset basis
+`0xcbf29ce484222325`, prime `0x100000001b3`) of the bytes of `T`'s
+canonical text, defined below. The text is ASCII, with no spaces. A change
+to it changes every fingerprint, so it is a language change.
+
+| Type | Canonical text |
+|---|---|
+| an integer type, an index type `u32 in a` included | its storage: `i8` to `u64`, or `varint` |
+| a float type | `f32` or `f64` |
+| `bool`, `void` | `bool`, `void` |
+| a struct | `struct{`, its fields separated by `,`, then `}` |
+| a field | its name, `:`, its type's text |
+| a pad | `pad`, then its byte count where one is written: `pad2` |
+| an enum in fixed or variable mode | `enum{` or `enum..{`, its variants in declaration order separated by `,`, then `}` |
+| a variant | its name; then `#` and its ordinal where the enum declares ordinals; then `{`, its payload's fields, `}` where it has a payload |
+| a variant type `E.V` | `E`'s text, `.`, `V` |
+| `T[n]`, `T[..n]`, `T[..]` | `T`'s text, then `[n]`, `[..n]` or `[..]` |
+| `T[]`, `T[s]` | `T`'s text, then `[s]`, `s` the length's storage: `u32` where none is written |
+| `T[>..]`, `T[>..<]`, `T[:]` | `T`'s text, then the same suffix |
+| `T&`, `T?` | `T`'s text, then `&` or `?` |
+| `T&<s>`, `T&<s in pool>` | `T`'s text, then `&<s>` or `&<s in>`, then `?` where it is optional |
+| a function type | `fn`; then `(`, its argument types' texts separated by `,`, `)` where it has a signature; then `->(`, its result types' texts, `)` where it has results |
+
+Numbers are in decimal. A struct or an enum met again inside itself,
+through a reference or an array, is `^k` instead, where `k` counts the
+structs and enums written between the two: `^0` names the innermost one
+being written. An enum in variable mode adds `..` to it. Type names and
+generic arguments are not written: a generic instance is written through
+the field types its arguments give. Nor are `const` and `linear`.
+
+| Type | Canonical text |
+|---|---|
+| `enum Status(ordinal: u16) { Ok(200), Created(201), NotFound(404), Gone }` | `enum{Ok#200,Created#201,NotFound#404,Gone#405}` |
+| `enum Shape { Dot, Circle { r: f64 } }`, as `Shape..` | `enum..{Dot,Circle{r:f64}}` |
+| `struct Node { val: i32, next: Node&<u16>? }` | `struct{val:i32,next:^0&<u16>?}` |
+
+`fingerprint<Status>()` is `8338470697840260806`.

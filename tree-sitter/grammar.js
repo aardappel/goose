@@ -178,7 +178,7 @@ module.exports = grammar({
 
     field_declaration_list: $ => seq(
       '{',
-      commaSep(choice($.field_declaration, $.pad_declaration)),
+      commaSep($._field_item),
       '}',
     ),
 
@@ -192,19 +192,38 @@ module.exports = grammar({
 
     pad_declaration: $ => seq('pad', optional(field('size', $.int_literal))),
 
+    // A function in the body is a default case, and one in a variant's block
+    // that variant's case (§8.3); neither takes a comma after it.
     enum_declaration: $ => seq(
       'enum',
       field('name', $._qualified_name),
       optional(field('type_parameters', $.type_parameters)),
+      optional(field('constants', $.enum_constants)),
       '{',
-      commaSep($.enum_variant),
+      repeat(choice(seq($.enum_variant, ','), $.function_declaration)),
+      optional($.enum_variant),
       '}',
     ),
 
+    // `enum Planet(mass: f64, rings: bool = false)`: per-variant constants
+    // (§8.4), whose values each variant gives, `Earth(5.976e+24, ...)`.
+    enum_constants: $ => seq('(', commaSep($.field_declaration), ')'),
+
     enum_variant: $ => seq(
       field('name', $.identifier),
-      optional(field('body', $.field_declaration_list)),
+      optional(field('values', $.argument_list)),
+      optional(field('body', alias($._variant_body, $.field_declaration_list))),
     ),
+
+    // A variant's payload fields, and its functions.
+    _variant_body: $ => seq(
+      '{',
+      repeat(choice(seq($._field_item, ','), $.function_declaration)),
+      optional($._field_item),
+      '}',
+    ),
+
+    _field_item: $ => choice($.field_declaration, $.pad_declaration),
 
     type_alias_declaration: $ => seq(
       'type',

@@ -2790,6 +2790,27 @@ inline int64_t TypeCheck::FillCount(Node *n) {
 // the name is an error (ConstName).
 inline bool TypeCheck::ConstIntValue(Node *n, Val &v, bool &literal,
                                      set<VarDecl *> &visiting, ConstUse *use) {
+    // fingerprint<T>(), checked or not, where it is the builtin's call: a u64
+    // constant (docs/design/dispatch_enums.md §5).
+    if (auto c = Is<Call>(n); c && c->tyargs.size() == 1 && c->args.empty() && !c->trailing) {
+        if (c->builtin != B_FINGERPRINT) {
+            auto id = Is<Ident>(c->callee);
+            auto bd = id ? LookupBuiltin(GlobalLeaf(id->name)) : nullptr;
+            if (!bd || bd->kind != B_FINGERPRINT || LookupVar(id->name, id->ns) ||
+                ScopeNameKind(id->name) || !ast.LookupFunctions(id->name, id->ns).empty())
+                return false;
+            ConstNamesIn(c->tyargs[0]);
+            auto t = Subst(c->tyargs[0]);
+            ValidateType(t, c->line, VT_LOCAL);
+            c->fingerprint = Fingerprint(t, c->line);
+        }
+        v.type = ast.inttypes[IS_U64];
+        v.ck = CK_INT;
+        v.ival = (int64_t)c->fingerprint;
+        v.uns = v.ival < 0;
+        literal = false;
+        return true;
+    }
     if (auto i = Is<IntLit>(n)) {
         v.type = i->fixedtype ? i->fixedtype : ast.inttypes[i->uns ? IS_U64 : IS_I64];
         v.ck = CK_INT;

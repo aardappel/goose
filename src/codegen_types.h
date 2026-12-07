@@ -747,18 +747,35 @@ inline string CodeGen::GenTag(Node *x, string &p, string &sv) {
     return cat(sv, ".tag");
 }
 
+inline string CodeGen::ValueTag(Node *x) {
+    auto t = x->exprtype->kind == TY_REF ? x->exprtype->ref->sub : x->exprtype;
+    if (t->kind == TY_VARIANT) {
+        // Its own value: the object is evaluated for its effects alone.
+        auto v = GenX(x);
+        if (!IsCName(v)) L("(void)(", v, ");");
+        return IntStr(t->var->adt->enu->en->VariantIndex(t->var->variant));
+    }
+    string p, sv;
+    return GenTag(x, p, sv);
+}
+
 inline string CodeGen::ConstTable(EnumInst *ei, int ki, TypeExpr *t) {
     auto key = pair<EnumInst *, int>(ei, ki);
     if (auto it = consttables.find(key); it != consttables.end()) return it->second;
     auto en = ei->en;
-    auto kt = ei->ctypes[ki];
     auto ct = CT(t);
     auto name = Unique(cat("gs_", Sanitize(en->ns, en->name), "_",
-                           Sanitize(en->constants[ki].name)));
+                           Sanitize(ki < 0 ? "names" : en->constants[ki].name)));
     string d = cat("static const ", ct, " ", name, "[", en->variants.size(), "] = { ");
     for (size_t vi = 0; vi < en->variants.size(); vi++) {
-        auto &cv = en->variants[vi].constvalues[ki];
         if (vi) d += ", ";
+        if (ki < 0) {
+            auto vn = string(en->variants[vi].name);
+            Append(d, "{ ", StrRaw(vn), ", ", vn.size(), " }");
+            continue;
+        }
+        auto &cv = en->variants[vi].constvalues[ki];
+        auto kt = ei->ctypes[ki];
         switch (kt->kind) {
             case TY_SLICE: Append(d, "{ ", StrRaw(cv.str), ", ", cv.str.size(), " }"); break;
             case TY_FLT:   d += FltStr(cv.fval, kt->fltstorage == FS_F32); break;

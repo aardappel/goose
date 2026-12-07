@@ -245,3 +245,7 @@ turns an O(1) test into an O(log n) one.
 * **A container format** (magic, version, type identity, checksum) is
   deliberately outside this design. The length prefix is the only piece of
   metadata that is simple and useful enough to be part of the language.
+  A container that wants a type identity can store `fingerprint<T>()`
+  (spec §8.5, Appendix F), a `u64` constant that changes when what an image
+  of `T` depends on changes: its layout, field and variant names, variant
+  order and ordinals.

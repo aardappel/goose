@@ -3,6 +3,7 @@
   (block)
   (field_declaration_list)
   (enum_declaration)
+  (enum_constants)
   (extern_block)
   (match_expression)
   (const_for_arms)

@@ -833,11 +833,22 @@ struct Parser {
                 Error(cat(k.ispad ? string("a pad") : cat("constant ", k.name),
                           " of enum ", en->name, ": write a constant as name: type, "
                           "with no let, const or pad"));
+        // `ordinal` numbers the variants: one a variant leaves off is the
+        // next free one (TypeCheck::CheckEnumConstants), never a default.
+        for (size_t ki = 0; ki < en->constants.size(); ki++) {
+            if (en->constants[ki].name != "ordinal") continue;
+            en->ordinalk = (int)ki;
+            if (en->constants[ki].defaultval)
+                Error(cat("constant ordinal of enum ", en->name, " has a default: a variant "
+                          "that leaves its ordinal off takes the next free one "
+                          "(docs/design/dispatch_enums.md)"));
+        }
         Expect(T_RPAREN, "enum constants");
     }
 
     // The values variant `v` gives its enum's constants, `Earth(a, b)`: a
-    // prefix of them, the rest taking their defaults, which they must have.
+    // prefix of them, the rest taking their defaults, which they must have,
+    // but for `ordinal`, which the checker assigns.
     void ParseConstantValues(SEnum *en, SVariant &v) {
         if (lex.tok == T_LPAREN) {
             if (!en->hasconstants)
@@ -856,7 +867,7 @@ struct Parser {
             Error(cat("variant ", en->name, ".", v.name, " gives ", v.constvals.size(),
                       " values to the ", ks.size(), " constants of ", en->name));
         for (auto i = v.constvals.size(); i < ks.size(); i++)
-            if (!ks[i].defaultval)
+            if (!ks[i].defaultval && (int)i != en->ordinalk)
                 Error(cat("variant ", en->name, ".", v.name, " gives no value to constant ",
                           ks[i].name, ", which has no default"));
     }

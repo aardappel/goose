@@ -7814,7 +7814,9 @@ definition or semantic token, and rename refuses it. Go to definition
 follows the resolution to the declaration's name (`DefinitionOf`), and on an
 `import` line opens the file (`Ast::imports`). Document symbols are the
 file's top-level declarations with their fields, variants and nested
-functions; workspace symbols are those of every root. Semantic tokens
+functions; an enum also lists its constants, and the functions declared in
+it under the variant whose case each is, or under the enum for a default.
+Workspace symbols are those of every root. Semantic tokens
 classify the occurrences by their resolution (`SemanticTokenOf`, the legend
 in `SEMANTIC_TYPES`, setting `SM_DEFAULTLIBRARY` for resolved builtins and
 builtin members/properties). Signature help finds the innermost call whose

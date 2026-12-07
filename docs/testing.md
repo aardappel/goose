@@ -420,8 +420,9 @@ the server with `test/lsp/basics.goose` as its entry file and the VS Code
 extension's commands. It opens the file, waits for diagnostics (there should be
 none), and sends the queries specified by its `// lsp:` lines. These check:
 
-* Hover text; definitions at a position, in a file, or absent; document symbols;
-  and signature help with the active parameter.
+* Hover text; definitions at a position, in a file, or absent; document symbols,
+  nested ones by a dotted path (`Op.Plus.apply`), or absent; and signature help
+  with the active parameter.
 * Semantic token types at a position, including positions with no token; reference
   counts; and renames that either make the expected number of edits or are refused.
   Each rename edit must change only the name's leaf.

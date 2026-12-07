@@ -177,6 +177,11 @@ inline EnumInst *TypeCheck::GetEnumInst(TypeExpr *t) {
                       TypeStr(kt), ": a constant is an integer, a float, a bool or a u8[:] "
                       "string (docs/design/dispatch_enums.md)"));
     }
+    if (en->ordinalk >= 0 && inst->ctypes[en->ordinalk]->kind != TY_INT)
+        Error(en->constants[en->ordinalk].line,
+              cat("constant ordinal of enum ", en->name, " has type ",
+                  TypeStr(inst->ctypes[en->ordinalk]), ": ordinals are integers "
+                  "(docs/design/dispatch_enums.md)"));
     for (size_t vi = 0; vi < en->variants.size(); vi++)
         inst->runs.push_back({ &en->variants[vi].fields, &inst->vftypes[vi] });
     inst->vbuilt.assign(en->variants.size(), 0);
@@ -216,14 +221,27 @@ inline EnumInst *TypeCheck::GetEnumInst(TypeExpr *t) {
 // each variant's, as written or the constant's default, checked at the
 // constant's type and folded for codegen's table. A value is a constant:
 // an integer or float constant expression, `true` or `false`, or a string
-// literal.
+// literal. It runs once, after the globals, or earlier where a fingerprint
+// needs the ordinals; in a frame of its own either way, so that a value
+// names globals alone, whatever code asked.
 inline void TypeCheck::CheckEnumConstants(SEnum *en) {
+    en->constantscheck = SEnum::CS_RUNNING;
+    struct Done {
+        SEnum *en;
+        ~Done() { en->constantscheck = SEnum::CS_DONE; }
+    } done { en };
+    DefaultScope ds(*this, nullptr, en->line);
     auto inst = GetEnumInst(ast.EnumOf(en, {}, true, en->line));
     for (auto &v : en->variants) {
         v.constvalues.clear();
         for (size_t ki = 0; ki < en->constants.size(); ki++) {
             auto &k = en->constants[ki];
             auto kt = inst->ctypes[ki];
+            // An ordinal left off is assigned below.
+            if ((int)ki == en->ordinalk && ki >= v.constvals.size()) {
+                v.constvalues.emplace_back();
+                continue;
+            }
             // A default is checked again for each variant that takes it.
             auto dflt = ki < v.constvals.size() ? nullptr : k.defaultval->Clone(ast);
             auto &n = dflt ? dflt : v.constvals[ki];
@@ -255,7 +273,194 @@ inline void TypeCheck::CheckEnumConstants(SEnum *en) {
             v.constvalues.push_back(cv);
         }
     }
-    en->constantschecked = true;
+    if (en->ordinalk >= 0) AssignOrdinals(en, inst);
+}
+
+// The ordinals of enum en, its constant `ordinal` (docs/design/dispatch_enums.md
+// §5), as JEnum numbers its constants: those written are reserved first, and
+// each variant that leaves its ordinal off takes the first free number from
+// one past the ordinal of the variant before it (from 0 for the first). Each
+// is non-negative, unique, and fits the constant's type.
+inline void TypeCheck::AssignOrdinals(SEnum *en, EnumInst *inst) {
+    auto ki = (size_t)en->ordinalk;
+    auto s = inst->ctypes[ki]->intstorage;
+    // Its value: the bits of a u64 above i64.max as ConstValue::ival holds them.
+    auto ordinal = [&](SVariant &v) { return (uint64_t)v.constvalues[ki].ival; };
+    auto set = [&](SVariant &v, uint64_t o) { v.constvalues[ki].ival = (int64_t)o; };
+    map<uint64_t, SVariant *> used;
+    for (auto &v : en->variants) {
+        if (ki >= v.constvals.size()) continue;
+        auto bits = WrapStorage(v.constvalues[ki].ival, s);
+        if (!IsUnsigned(s) && bits < 0)
+            Error(v.constvals[ki], cat("ordinal ", bits, " of ", en->name, ".", v.name,
+                                       " is negative: ordinals are 0 or more"));
+        set(v, (uint64_t)bits);
+        auto [it, fresh] = used.insert({ ordinal(v), &v });
+        if (!fresh)
+            Error(v.constvals[ki], cat("variants ", en->name, ".", it->second->name, " and ",
+                                       en->name, ".", v.name, " have the same ordinal, ",
+                                       ordinal(v)));
+    }
+    uint64_t next = 0;
+    auto past = false;   // The variant before had the largest u64, so none is next.
+    for (auto &v : en->variants) {
+        if (ki >= v.constvals.size()) {
+            while (!past && used.count(next)) past = ++next == 0;
+            if (past || !FitsIntStorage((int64_t)next, (int64_t)next < 0, s))
+                Error(v.line, cat("variant ", en->name, ".", v.name, " leaves its ordinal off, "
+                                  "and the next free one does not fit ",
+                                  TypeStr(inst->ctypes[ki])));
+            set(v, next);
+            used.insert({ next, &v });
+        }
+        next = ordinal(v) + 1;
+        past = next == 0;
+    }
+}
+
+// fingerprint<T>()'s value (docs/design/dispatch_enums.md §5): the 64-bit
+// FNV-1a hash of T's canonical text (FingerprintText), the same on every
+// platform and in every build.
+inline uint64_t TypeCheck::Fingerprint(TypeExpr *t, Line line) {
+    string s;
+    vector<const void *> open;
+    FingerprintText(t, s, open, line);
+    uint64_t h = 0xcbf29ce484222325ULL;
+    for (auto c : s) {
+        h ^= (uint8_t)c;
+        h *= 0x100000001b3ULL;
+    }
+    return h;
+}
+
+// The canonical text of type t (the spec's Appendix E): what data of the type
+// depends on, its layout, field and variant names, variant order and
+// ordinals, and nothing else. A struct or an enum is spelled by its contents,
+// not its name; one met again inside itself, through a reference or an
+// array, is `^k`, k the number of structs and enums between.
+inline void TypeCheck::FingerprintText(TypeExpr *t, string &s, vector<const void *> &open,
+                                       Line line) {
+    auto backref = [&](const void *p) {
+        for (size_t i = open.size(); i-- > 0;)
+            if (open[i] == p) {
+                Append(s, "^", open.size() - 1 - i);
+                return true;
+            }
+        return false;
+    };
+    auto fields = [&](const vector<Field> &fs, const vector<TypeExpr *> &ts) {
+        for (size_t i = 0; i < fs.size(); i++) {
+            if (i) s += ",";
+            if (fs[i].ispad) {
+                s += "pad";
+                if (fs[i].padsize >= 0) Append(s, fs[i].padsize);
+                continue;
+            }
+            Append(s, fs[i].name, ":");
+            FingerprintText(ts[i], s, open, line);
+        }
+    };
+    switch (t->kind) {
+        case TY_INT:  s += IntStorageName(t->intstorage); break;   // An index type's too.
+        case TY_FLT:  s += FltStorageName(t->fltstorage); break;
+        case TY_BOOL: s += "bool"; break;
+        case TY_VOID: s += "void"; break;
+        case TY_STRUCT: {
+            auto si = GetStructInst(t);
+            if (backref(si)) break;
+            open.push_back(si);
+            s += "struct{";
+            fields(si->st->fields, si->ftypes);
+            s += "}";
+            open.pop_back();
+            break;
+        }
+        case TY_ENUM: {
+            auto ei = GetEnumInst(t);
+            auto en = ei->en;
+            auto mode = t->enu->varmode ? ".." : "";
+            if (backref(ei)) {
+                s += mode;
+                break;
+            }
+            if (en->ordinalk >= 0 && en->constantscheck == SEnum::CS_RUNNING)
+                Error(line, cat("a constant of enum ", en->name, " cannot take a fingerprint "
+                                "covering ", en->name, "'s ordinals, which are assigned with "
+                                "its constants"));
+            if (en->ordinalk >= 0 && en->constantscheck == SEnum::CS_NOT) CheckEnumConstants(en);
+            open.push_back(ei);
+            Append(s, "enum", mode, "{");
+            for (size_t vi = 0; vi < en->variants.size(); vi++) {
+                auto &v = en->variants[vi];
+                if (vi) s += ",";
+                s += v.name;
+                if (en->ordinalk >= 0 && (size_t)en->ordinalk < v.constvalues.size())
+                    Append(s, "#", (uint64_t)v.constvalues[en->ordinalk].ival);
+                if (!v.has_payload) continue;
+                s += "{";
+                fields(v.fields, ei->vftypes[vi]);
+                s += "}";
+            }
+            s += "}";
+            open.pop_back();
+            break;
+        }
+        case TY_VARIANT:
+            FingerprintText(t->var->adt, s, open, line);
+            Append(s, ".", t->var->name);
+            break;
+        case TY_ARRAY: {
+            auto a = t->arr;
+            FingerprintText(a->sub, s, open, line);
+            switch (a->akind) {
+                case A_FIXED: Append(s, "[", ArraySize(a), "]"); break;
+                case A_VAR:
+                    Append(s, "[", IntStorageName(a->lenstorage >= 0 ? a->lenstorage : IS_U32), "]");
+                    break;
+                case A_LIMITED:
+                    s += "[..";
+                    if (a->sizeexpr) Append(s, ArraySize(a));
+                    s += "]";
+                    break;
+                case A_GROW:       s += "[>..]"; break;
+                case A_GROWSHRINK: s += "[>..<]"; break;
+            }
+            break;
+        }
+        case TY_SLICE:
+            FingerprintText(t->sub, s, open, line);
+            s += "[:]";
+            break;
+        case TY_REF:
+            FingerprintText(t->ref->sub, s, open, line);
+            if (t->ref->lenstorage >= 0) {
+                Append(s, "&<", IntStorageName(t->ref->lenstorage),
+                       t->ref->poolname.empty() ? "" : " in", ">");
+                if (t->ref->optional) s += "?";
+            } else {
+                s += t->ref->optional ? "?" : "&";
+            }
+            break;
+        case TY_FN: {
+            s += "fn";
+            if (!t->fn->has_sig) break;
+            auto list = [&](const vector<TypeExpr *> &ts) {
+                s += "(";
+                for (size_t i = 0; i < ts.size(); i++) {
+                    if (i) s += ",";
+                    FingerprintText(ts[i], s, open, line);
+                }
+                s += ")";
+            };
+            list(t->fn->args);
+            if (t->fn->rets.empty()) break;
+            s += "->";
+            list(t->fn->rets);
+            break;
+        }
+        default:
+            Error(line, cat("fingerprint<T> needs a concrete type, not ", TypeStr(t)));
+    }
 }
 
 // A variant's payload is validated where the enum's build reaches the

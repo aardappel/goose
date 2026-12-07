@@ -349,16 +349,7 @@ inline string Dot::CgX(CodeGen &cg) {
         cg.Fail(line, "variant constant in a non-fixed context reached GenX");
     }
     if (constant >= 0) {   // A per-variant constant (docs/design/dispatch_enums.md).
-        auto t = obj->exprtype->kind == TY_REF ? obj->exprtype->ref->sub : obj->exprtype;
-        string tag, p, sv;
-        if (t->kind == TY_VARIANT) {
-            // Its own value: the object is evaluated for its effects alone.
-            auto x = cg.GenX(obj);
-            if (!cg.IsCName(x)) cg.L("(void)(", x, ");");
-            tag = CodeGen::IntStr(einst->en->VariantIndex(t->var->variant));
-        } else {
-            tag = cg.GenTag(obj, p, sv);
-        }
+        auto tag = cg.ValueTag(obj);
         return cat(cg.ConstTable(einst, constant, exprtype), "[", tag, "]");
     }
     if (member >= 0) {   // .len / .cap property.
