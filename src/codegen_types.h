@@ -719,6 +719,58 @@ inline string CodeGen::TagConst(EnumInst *ei, int vi) {
     return cat(tagprefix[ei], "_", Sanitize(ei->en->variants[vi].name), "_k");
 }
 
+inline string CodeGen::GenTag(Node *x, string &p, string &sv) {
+    auto st = x->exprtype;
+    auto isref = st->kind == TY_REF;
+    auto enumtype = isref ? st->ref->sub : st;
+    assert(enumtype->kind == TY_ENUM);
+    auto varmode = enumtype->enu->varmode;
+    auto ei = EIOf(enumtype);
+    if (varmode || isref) {
+        if (IsResz(enumtype)) {
+            auto lv = GenLoc(x);
+            if (lv.t->kind == TY_REF) DerefLoc(lv);
+            p = lv.s;   // Tag inspection needs only the owner's byte base.
+        } else if (isref) {
+            auto v = GenPure(x);
+            p = varmode ? v : cat("((uint8_t *)", v, ")");
+        } else {
+            p = GenPtr(x);
+        }
+        return varmode ? cat("*(", IntCT(TagStore(ei->en)), " *)", p)
+                       : cat("((", CT(enumtype), " *)", p, ")->tag");
+    }
+    // The value is read twice, for its tag and for a match arm's binder,
+    // which the arm copies first thing: a variable needs no copy of its own.
+    sv = GenX(x);
+    if (!IsCName(sv)) sv = Snapshot(x->exprtype, sv);
+    return cat(sv, ".tag");
+}
+
+inline string CodeGen::ConstTable(EnumInst *ei, int ki, TypeExpr *t) {
+    auto key = pair<EnumInst *, int>(ei, ki);
+    if (auto it = consttables.find(key); it != consttables.end()) return it->second;
+    auto en = ei->en;
+    auto kt = ei->ctypes[ki];
+    auto ct = CT(t);
+    auto name = Unique(cat("gs_", Sanitize(en->ns, en->name), "_",
+                           Sanitize(en->constants[ki].name)));
+    string d = cat("static const ", ct, " ", name, "[", en->variants.size(), "] = { ");
+    for (size_t vi = 0; vi < en->variants.size(); vi++) {
+        auto &cv = en->variants[vi].constvalues[ki];
+        if (vi) d += ", ";
+        switch (kt->kind) {
+            case TY_SLICE: Append(d, "{ ", StrRaw(cv.str), ", ", cv.str.size(), " }"); break;
+            case TY_FLT:   d += FltStr(cv.fval, kt->fltstorage == FS_F32); break;
+            case TY_BOOL:  d += cv.ival ? "1" : "0"; break;
+            default:       Append(d, "(", ct, ")(", IntStr(cv.ival), ")"); break;
+        }
+    }
+    Append(data, d, " };\n");
+    consttables[key] = name;
+    return name;
+}
+
 inline TypeExpr *CodeGen::VariantType(TypeExpr *enumtype, int vi) {
     auto ei = EIOf(enumtype);
     auto key = pair<EnumInst *, int>(ei, vi);

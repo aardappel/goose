@@ -566,7 +566,7 @@ template<typename F> void TypeCheck::HoldForSequence(ForLoop *fl, const Val &v, 
     }
     for (auto n = path;;) {
         Node *obj;
-        if (auto d = Is<Dot>(n); d && !d->variantconst) obj = d->obj;
+        if (auto d = Is<Dot>(n); d && !d->variantconst && d->constant < 0) obj = d->obj;
         else if (auto ix = Is<Index>(n)) obj = ix->obj;
         else break;
         // The slot lies in what obj is, or leads to.
@@ -683,6 +683,11 @@ inline void TypeCheck::CheckAccessorOwner(Node *at, TypeExpr *owner, TypeExpr *t
 // caller has checked (CheckAccessorOwner).
 inline void TypeCheck::ResolveMemberLValue(LVal &lv, Dot *d) {
     auto t = lv.type;
+    if (EnumConstant(t, d->name) >= 0)
+        Error(d, cat("constant ", d->name, " of enum ",
+                     (t->kind == TY_VARIANT ? t->var->adt : t)->enu->en->name,
+                     " is a value its variant gives, not storage: it cannot be assigned or "
+                     "referenced (docs/design/dispatch_enums.md)"));
     // Steps the path into the named field of a field run; a frame
     // object's resizable tail has a header of its own to address (C.2).
     auto step = [&](const vector<Field> &fields, const vector<TypeExpr *> &ftypes,

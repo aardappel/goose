@@ -875,6 +875,18 @@ struct TypeCheck {
         return true;
     }
 
+    // The per-variant constant `name` of the enum that t is, or is a variant
+    // of (docs/design/dispatch_enums.md): its index in SEnum::constants, or -1.
+    static int EnumConstant(const TypeExpr *t, string_view name) {
+        auto et = t->kind == TY_VARIANT ? t->var->adt : t;
+        if (et->kind != TY_ENUM) return -1;
+        auto &ks = et->enu->en->constants;
+        for (size_t i = 0; i < ks.size(); i++)
+            if (ks[i].name == name) return (int)i;
+        return -1;
+    }
+    void CheckEnumConstants(SEnum *en);
+
     int64_t ConstIntOrError(Node *n, const char *context) {
         int64_t v;
         ConstUse use { n, context };
@@ -3314,6 +3326,10 @@ struct TypeCheck {
                 for (auto d : g->defs) failedglobals.insert(d);
             }
         }
+        // Per-variant constants, whose values may name the constant globals.
+        for (auto en : ast.enums)
+            if (en->hasconstants && en->generics.empty())
+                CheckRoot([&] { CheckEnumConstants(en); });
         ValidateNamedComponents();
         // Concrete ones only; a pointee still spelled with a type parameter
         // gets here again once a specialization substitutes it.

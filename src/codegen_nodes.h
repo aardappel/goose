@@ -348,6 +348,19 @@ inline string Dot::CgX(CodeGen &cg) {
         }
         cg.Fail(line, "variant constant in a non-fixed context reached GenX");
     }
+    if (constant >= 0) {   // A per-variant constant (docs/design/dispatch_enums.md).
+        auto t = obj->exprtype->kind == TY_REF ? obj->exprtype->ref->sub : obj->exprtype;
+        string tag, p, sv;
+        if (t->kind == TY_VARIANT) {
+            // Its own value: the object is evaluated for its effects alone.
+            auto x = cg.GenX(obj);
+            if (!cg.IsCName(x)) cg.L("(void)(", x, ");");
+            tag = CodeGen::IntStr(einst->en->VariantIndex(t->var->variant));
+        } else {
+            tag = cg.GenTag(obj, p, sv);
+        }
+        return cat(cg.ConstTable(einst, constant, exprtype), "[", tag, "]");
+    }
     if (member >= 0) {   // .len / .cap property.
         auto lv = cg.GenLoc(obj);
         if (lv.t->kind == TY_REF) cg.DerefLoc(lv);
@@ -616,27 +629,8 @@ inline void MatchExpr::CgAny(CodeGen &cg, const Dst &d) {
     auto varmode = enumtype->enu->varmode;
     auto ei = cg.EIOf(enumtype);
     auto ts = cg.TagSize(ei->en);
-    string p, sv, tag;
-    if (varmode || isref) {
-        if (cg.IsResz(enumtype)) {
-            auto lv = cg.GenLoc(scrutinee);
-            if (lv.t->kind == TY_REF) cg.DerefLoc(lv);
-            p = lv.s;   // Tag inspection needs only the owner's byte base.
-        } else if (isref) {
-            auto x = cg.GenPure(scrutinee);
-            p = varmode ? x : cat("((uint8_t *)", x, ")");
-        } else {
-            p = cg.GenPtr(scrutinee);
-        }
-        tag = varmode ? cat("*(", cg.IntCT(cg.TagStore(ei->en)), " *)", p)
-                      : cat("((", cg.CT(enumtype), " *)", p, ")->tag");
-    } else {
-        // The value is read twice, for its tag and for an arm's binder, which
-        // the arm copies first thing: a variable needs no copy of its own.
-        sv = cg.GenX(scrutinee);
-        if (!cg.IsCName(sv)) sv = cg.Snapshot(scrutinee->exprtype, sv);
-        tag = cat(sv, ".tag");
-    }
+    string p, sv;
+    auto tag = cg.GenTag(scrutinee, p, sv);
     cg.L("switch (", tag, ") {");
     auto haswild = false;
     for (auto &arm : arms) {

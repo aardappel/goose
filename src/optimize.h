@@ -1052,6 +1052,7 @@ inline Node *Dot::Cp1(Inliner &inl) const {
     c->fieldidx = fieldidx;
     c->member = member;
     c->variantconst = variantconst;
+    c->constant = constant;
     c->einst = einst;
     return c;
 }

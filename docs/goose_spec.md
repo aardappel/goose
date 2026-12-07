@@ -4018,7 +4018,46 @@ fn safe(op: Operation) -> bool { op.invertible() }   // dispatches on the tag (�
   generic enum declares no functions (v1). A case taking the payload by
   reference (`Shape.Rect&`) is declared outside the enum.
 
-Design notes and later phases (per-variant constants, ordinals) are in
+### 8.4 Per-variant constants
+
+An enum may declare **constants** in parentheses after its name, and each
+variant gives their values in parentheses after its own. A value is still
+its tag alone (§3.5): `x.name` reads the constant of x's variant from a
+table the program holds once.
+
+```goose
+let G = 6.67300e-11;
+
+enum Planet(mass: f64, radius: f64, rings: bool = false) {
+    Mercury(3.303e+23, 2.4397e6),
+    Earth(5.976e+24, 6.37814e6),
+    Saturn(5.688e+26, 6.0268e7, true),
+
+    fn surface_gravity(p) -> f64 { G * p.mass / (p.radius * p.radius) }
+}
+
+fn heavy(p: Planet) -> bool { p.mass > 1.0e24 && !p.rings }
+```
+
+* A constant is declared `name: type`, with an optional default `= value`,
+  and no `let`, `const` or `pad`. Its type is an integer type other than a
+  varint, a float type, `bool`, or `u8[:]`, a string.
+* A variant gives the values positionally, in the order the enum declares
+  the constants, before any block. It may leave off a suffix of them whose
+  constants have defaults; a variant with no parentheses takes every
+  default. Each value, and each default, is a constant: an integer or float
+  constant expression, which may name global constants (§3.1), `true` or
+  `false`, or a string literal. It is checked at the constant's type, as an
+  initializer is.
+* `x.name` reads a constant where `x` is the enum, in either mode, one of
+  its variant types, or a reference to either. It is a value, not storage:
+  it cannot be assigned or bound by reference (§9). A string reads as a
+  `const u8[:]` of static data. A payload field cannot have the name of a
+  constant, so `x.name` means the same on every variant.
+* Equality, `match`, printing, case dispatch and layout are as without
+  constants. A generic enum declares no constants (v1).
+
+Design notes and later phases (ordinals) are in
 [the dispatch enum design](design/dispatch_enums.md).
 
 ---
@@ -5385,8 +5424,10 @@ import      := "import" "."? ident ("." ident)* ";" | "import" ident "from" strl
 declname    := ident | ident "::" ident | "::" ident   // the namespace, else the file's
 qname       := ident | ident "::" ident | "::" ident   // a declaration reference
 struct      := "root"? "struct" declname generics? "{" fieldlist "}"
-enum        := "enum" declname generics? "{" (variant "," | fndecl)* (variant ","?)? "}"
-variant     := ident ( "{" (field "," | fndecl)* (field ","?)? "}" )?
+enum        := "enum" declname generics? constants? "{" (variant "," | fndecl)* (variant ","?)? "}"
+constants   := "(" (ident ":" type ("=" expr)? ("," ident ":" type ("=" expr)?)* ","?)? ")"
+                                                 // per-variant constants (§8.4)
+variant     := ident ("(" (expr ("," expr)* ","?)? ")")? ( "{" (field "," | fndecl)* (field ","?)? "}" )?
                                                  // fndecl in an enum: its first
                                                  // parameter untyped (§8.3)
 fieldlist   := field ("," field)* ","?

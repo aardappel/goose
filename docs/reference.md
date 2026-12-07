@@ -1753,6 +1753,48 @@ shape 0.0 false
 
 Spec §8.3, `docs/design/dispatch_enums.md`.
 
+### Per-variant constants
+
+An enum can give each variant fixed data: it declares **constants** in
+parentheses after its name, and each variant gives their values in
+parentheses after its own. A value stays one tag; `c.cents` reads the
+constant of `c`'s variant from a table the program holds once.
+
+```goose
+enum Coin(label: u8[:], cents: i64, round: bool = true) {
+    Penny("penny", 1),
+    Nickel("nickel", 5),
+    Dime("dime", 10),
+    Bill("dollar", 100, false),
+
+    fn worth(c, n: i64) -> i64 { c.cents * n }
+}
+
+fn main() {
+    for c in [Coin.Penny, Coin.Dime, Coin.Bill] {
+        print(c.label, " ", c.worth(3), " ", c.round);
+    }
+}
+```
+
+```
+penny 3 true
+dime 30 true
+dollar 300 false
+```
+
+* A constant's type is an integer, a float, `bool` or `u8[:]`, and a
+  constant may have a default, `= true` above, which a variant that leaves
+  its value off takes.
+* Each value is a literal or a constant expression, which may name `let`
+  constants: the values are fixed when the program is built.
+* `x.label` works on the enum, a variant type and a reference to either. It
+  is read-only: it cannot be assigned or passed by reference.
+* A payload field cannot have a constant's name, and a generic enum cannot
+  declare constants yet.
+
+Spec §8.4, `docs/design/dispatch_enums.md`.
+
 ### Enums with references
 
 An enum may refer to its own type through a reference, which is what makes
@@ -4702,6 +4744,8 @@ Spec §6.1, Appendix D.
   initializer, used as a literal is. §2.
 * **Narrowing**: the region after an `if`, `while`, `guard` or `assert`
   in which an optional is a plain reference. §10.
+* **Per-variant constant**: a value an enum declares and each variant
+  gives, read as `x.name` from a table by the tag. §9.
 * **Pool**: storage for linked or independently reused data. The stdlib's
   `slot_pool` and `slice_pool` bundle a grow-only array with reuse metadata;
   the language's `reusable` modifiers are deprecated. §11, §14.

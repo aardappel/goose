@@ -1172,7 +1172,7 @@ inline bool CodeGen::GenIntoLimited(Node *n, TypeExpr *want, const string &dst, 
         lv.val = true;
         lv.s = GenSlice(se);
         lv.t = ast.SliceOf(want->arr->sub, n->line);
-    } else if (Is<Ident>(n) || Is<Index>(n) || (dot && !dot->variantconst && dot->member < 0)) {
+    } else if (Is<Ident>(n) || Is<Index>(n) || (dot && dot->IsField())) {
         // What their GenX reads: the location, loaded at `want`.
         lv = GenLoc(n);
         while (lv.t->kind == TY_REF) DerefLoc(lv);

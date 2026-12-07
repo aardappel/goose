@@ -1,6 +1,6 @@
 # Dispatch enums: functions declared in an enum
 
-Status: phases 1 and 2 implemented; phases 3 to 5 proposed.
+Status: phases 1 to 3 implemented; phases 4 and 5 proposed.
 
 A dispatch enum keeps the behavior of each constant with the constant. Callers
 ask the value what to do, `op.apply(x, y)`, and never branch on which
@@ -145,23 +145,182 @@ apply, and Op declares no default for it (§8.2)
   matching overload. A builtin of the name, or an ordinary overload that
   converts an integer to a float, still takes the call first.
 
-## 4. Phase 3: per-variant constants (sketch)
+## 4. Phase 3: per-variant constants
 
-JEnum's constructor arguments give each constant fixed data. The value stays
-one tag, and `p.mass` reads a constant table indexed by the tag:
+JEnum's constructor arguments give each constant fixed data:
+`MERCURY = (3.303e+23, 2.4397e6)` with `__init__(self, mass, radius)`. Java
+does the same with `MERCURY(3.303e+23, 2.4397e6)` and a constructor. In
+Goose, the enum declares its **constants** once, after its name, and each
+variant gives their values:
 
 ```goose
-enum Planet(mass: f64, radius: f64) {
+let G = 6.67300e-11;
+
+enum Planet(mass: f64, radius: f64, rings: bool = false) {
     Mercury(3.303e+23, 2.4397e6),
-    Earth(5.976e+24, 6.37814e6),
+    Venus(4.869e+24, 6.0518e6),
+    Earth(5.976e+24, 6.37814e6) { fn life(p) -> bool { true } },
+    Saturn(5.688e+26, 6.0268e7, true),
 
     fn surface_gravity(p) -> f64 { G * p.mass / (p.radius * p.radius) }
+    fn life(p) -> bool { false }
+}
+
+enum Coin(label: u8[:], cents: i64) {
+    Penny("penny", 1),
+    Nickel("nickel", 5),
+    Dime("dime", 10),
+    Quarter("quarter", 25),
+}
+
+fn main() {
+    for p in [Planet.Mercury, Planet.Venus, Planet.Earth, Planet.Saturn] {
+        print(p, " ", p.surface_gravity(), " ", p.rings, " ", p.life());
+    }
+    let c = Coin.Dime;
+    print(c.label, " ", 75 / c.cents);
 }
 ```
 
-Today the same data is written as a function per field, a `match` or a case
-per variant. Open questions: whether constant fields mix with payload fields,
-and how a generic function names them (`fields<E>`?).
+A value stays its tag: a `Planet` is one byte, as it is without constants.
+`p.mass` reads a constant table that the program holds once, indexed by the
+tag. Today the same data needs a function or a `match` per field, or a case
+per variant and field.
+
+### Syntax
+
+* `enum Name(constants) { … }`: the constants are a field list in
+  parentheses, `name: T`, each with an optional default `= value`. The list
+  may be empty, `()`, which declares nothing.
+* A variant gives the values in parentheses after its name, `Earth(a, b)`,
+  positionally, in the order the enum declares them. Values may be left off
+  only from the end, and only where the constants left off have defaults. A
+  variant with no parentheses takes every default.
+* The values come before a payload or functions block:
+  `Earth(5.976e+24, 6.37814e6) { fn life(p) -> bool { true } }` or
+  `Label("label") { text: u8[varint] }`.
+
+### Types and values
+
+* A constant's type is an integer type, a float type, `bool`, or `u8[:]`, a
+  string. Other types are an error at the declaration in v1.
+* A value, and a default, is a constant: an integer or float constant
+  expression (literals, named constants, and arithmetic of them, as
+  `Val::ck` marks them), `true` or `false`, or a string literal. It is
+  checked against the constant's type as an initializer is, with
+  conversions of constants (§3.1, §6.3). Anything that runs at runtime, such
+  as a call or a `var` global, is an error.
+* The values are checked once per enum, after the globals' initializers,
+  so that they may name constant globals, and whether or not anything reads
+  them: an unused enum's errors are reported too.
+
+### Reads
+
+* `x.name` reads constant `name` when `x` is the enum, in either mode, a
+  variant type such as `Planet.Earth`, or a reference to either. A variant
+  type reads its own value. The enum reads its tag and indexes the table.
+* The read is a value, not storage: it cannot be assigned, referenced with
+  `&` or `.=`, or bound by reference. `p.mass = 1.0` is an error naming the
+  constant.
+* A constant's name differs from every payload field's name in every
+  variant, so `x.name` means one thing whatever the variant.
+* Equality, `match`, `print`, case dispatch and layout are as before: the
+  value is its tag. `print(Planet.Earth)` still prints `Planet.Earth`.
+
+### Restrictions (v1)
+
+* A generic enum declares no constants, as it declares no functions.
+* No `const for` source lists the constants yet. A later `constants<E>` could
+  list them, as `fields<T>` lists fields.
+* Values are positional only, with no `name: value`.
+
+### Implementation
+
+As built; the plan's guesses that changed are noted.
+
+* `ast.h`: `SEnum::constants` (a `vector<Field>`, with `hasconstants` for
+  an empty list), `SVariant::constvals` (the values as written) and
+  `SVariant::constvalues` (every constant's, folded: a `ConstValue`),
+  `EnumInst::ctypes` (the constants' resolved types), and a `Dot::constant`
+  index (-1 for none), which `Dot::IsField()` excludes, so every pass that
+  asks whether a `Dot` is storage treats a constant as a computed value, as
+  it does `.len`. `Dot::Cp1` (optimize.h) copies it.
+* `parser.h`: `ParseEnumConstants` parses the parenthesized list with
+  `ParseFieldList`, which now takes its closing token, after the generics;
+  `ParseConstantValues` parses a variant's values before its block and
+  checks their count against the defaults. Both parentheses get the
+  `R_LIST` role, so the formatter aligns and commas them as any list. A
+  payload field with a constant's name is an error where the variant's
+  block ends.
+* Typecheck:
+  * `GetEnumInst` resolves the constants' types with the field types and
+    rejects any but the four kinds. It runs up front for every non-generic
+    enum, so a bad type is an error at the declaration.
+  * `CheckEnumConstants`, from `CheckRoots` after the globals: each
+    variant's values, a default cloned for each variant that takes it,
+    checked with `CheckValue` at the constant's type (a string at
+    `const u8[:]`) and required to be constant: `Val::ck` for numbers (an
+    integer converts to a float constant), a `BoolLit`, a `StrLit`.
+  * `Dot::Check`: after the built-in properties, `EnumConstant` finds the
+    name among the constants of a `TY_ENUM` or `TY_VARIANT` object (a
+    reference is already followed), sets `Dot::constant` and `einst`, and
+    returns a `Val` with no storage. A string is static data, as a string
+    literal is (`StrLit::Check`).
+  * `ResolveMemberLValue`: a constant's name is an error, so assignment,
+    `&` and binding by reference all report it. A call passing the read to
+    an `i64&` parameter finds no overload, as for `.len`.
+* Codegen:
+  * `ConstTable`: one `static const` C array per constant read, emitted to
+    the data section where it is first read and named for the enum and
+    constant, `gs_Planet_g_mass_g[4] = { 3.303e+23, … }`. A string's
+    entries are slices of the literal bytes `StrRaw` emits; an integer's
+    are cast to the constant's C type.
+  * `Dot::CgX`: the object's tag indexes the table. `GenTag`, extracted
+    from `MatchExpr::CgAny`, reads it as a `match` does: `.tag` of a
+    fixed-mode value, the leading bytes of a variable-mode or resizable
+    one, through a reference too. A variant type indexes with its own
+    index, a C constant, after the object is evaluated for its effects.
+* Dump: `enum Planet(mass: f64, …) {` and `Earth(5.976e+24, 6.37814e6)`.
+  The `const for` binder and the LSP walk the new expressions; the LSP
+  shows a constant's type and documentation on hover and highlights it as
+  a read-only property.
+* Docs: spec §8.4 and Appendix D; reference §9 (a section and a glossary
+  entry); tutorial §9.
+
+### Decisions
+
+1. The syntax: constants in parentheses after the enum's name, and values in
+   parentheses after each variant's name, as Java and JEnum write them.
+2. Defaults are in v1.
+3. Constants whose type is an enum, such as `opposite: Dir`, are left out of
+   v1.
+
+### Open issue: externalized values
+
+An enum value is its tag, the variant's index in the declaration. A value
+written out (a raw image from `to_bytes`, a file, a message) and read back
+by a program whose enum has changed is mapped by index, not by name.
+Inserting, removing or reordering variants then reads an old value as a
+different variant, silently. `from_bytes` range-checks the tag, and nothing
+else: the image carries no type identity (`design/serialization.md`). A
+variant with a payload is worse off, since the payload stored with it is
+read with the layout of whichever variant the tag now names.
+
+Per-variant constants add no stored data: they follow the tag that is read.
+A corrected constant (a new `mass` for Earth) is seen by old values, which
+is right, but a reordered enum gives an old value another variant's
+constants and cases.
+
+To track, in phase 4 or later:
+
+* An explicit ordinal (phase 4) as the external key, which reordering and
+  inserting variants do not change, with `E.from_ordinal(n) -> E?`.
+* A mapping by name, as JEnum and Python's `Enum` pickle by name:
+  `E.from_name(s) -> E?`. Today a variant's name string is not a
+  persistence identifier (spec §8, `variants<E>`).
+* For raw images, a layout fingerprint of an enum (its variant names, order
+  and payload types) that a program can store with an image and compare
+  when it loads one.
 
 ## 5. Phase 4: ordinals (sketch)
 
@@ -210,4 +369,28 @@ Phase 2:
 - [x] Full test run, existing `no matching overload` fixtures included: all
       tests passed
 
-Later phases: 3 (per-variant constants), 4 (ordinals), 5 (tree-sitter).
+Phase 3:
+
+- [x] Settle the questions in section 4 (Decisions)
+- [x] `ast.h`: `SEnum::constants`, `SVariant::constvals`, `Dot::constant`;
+      `Dot::Cp1` copies it
+- [x] `parser.h`: the constants list after the enum's name; a variant's
+      values before its block; errors for a generic enum
+- [x] Checks at declaration: constant types, names that clash with payload
+      fields
+- [x] `typecheck`: `CheckEnumConstants` (count, defaults, types, constness);
+      the read in `Dot::Check`; the write error in `ResolveMemberLValue`
+- [x] `codegen`: the static tables; the read in `Dot::CgX` for a fixed,
+      variable-mode or variant-typed object, and through a reference
+- [x] `dump.h`: constants and values round trip
+- [x] Tests: a run fixture (Planet, Coin, a variable-mode enum with
+      constants and payloads, reads through references, in a default and in
+      a variant's case); parse and typecheck errors (count, missing value
+      without a default, a non-constant value, an unsupported type, a name
+      clash, a write, a generic enum); a dump round trip; a format golden
+      case
+- [x] Docs: spec §8.4 and Appendix D; reference §9; tutorial §9
+- [x] LSP: hover and semantic tokens for a constant
+- [x] Full test run
+
+Later phases: 4 (ordinals), 5 (tree-sitter).

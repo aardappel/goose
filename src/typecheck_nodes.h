@@ -507,6 +507,20 @@ inline Val Dot::Check(TypeCheck &tc, TypeExpr *) {
         if (t->kind == TY_ARRAY || t->kind == TY_SLICE)
             tc.Error(this, cat(".", name, " is not available on ", tc.TypeStr(t)));
     }
+    // A per-variant constant (docs/design/dispatch_enums.md): a value the
+    // enum's table holds for the object's variant, not storage.
+    if (auto k = TypeCheck::EnumConstant(t, name); k >= 0) {
+        constant = k;
+        einst = tc.GetEnumInst(t->kind == TY_VARIANT ? t->var->adt : t);
+        Val v;
+        v.type = einst->ctypes[k];
+        if (v.type->kind == TY_SLICE) {
+            v.type = tc.cu8slice;
+            v.Set(nullptr, true);   // Static data, as a string literal's (StrLit::Check).
+            v.writable = false;
+        }
+        return v;
+    }
     TypeCheck::LVal lv;
     lv.type = t;
     lv.SetProv(ov);

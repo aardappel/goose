@@ -164,7 +164,19 @@ inline EnumInst *TypeCheck::GetEnumInst(TypeExpr *t) {
             for (auto &f : v.fields)
                 inst->vftypes.back().push_back(f.ispad ? nullptr : Subst(f.type));
         }
+        for (auto &k : en->constants) inst->ctypes.push_back(Subst(k.type));
     });
+    // Its per-variant constants are values a table holds (CheckEnumConstants).
+    for (size_t ki = 0; ki < en->constants.size(); ki++) {
+        auto kt = inst->ctypes[ki];
+        auto ok = (kt->kind == TY_INT && kt->intstorage != IS_VARINT) || kt->kind == TY_FLT ||
+                  kt->kind == TY_BOOL || (kt->kind == TY_SLICE && IsU8(kt->sub));
+        if (!ok)
+            Error(en->constants[ki].line,
+                  cat("constant ", en->constants[ki].name, " of enum ", en->name, " has type ",
+                      TypeStr(kt), ": a constant is an integer, a float, a bool or a u8[:] "
+                      "string (docs/design/dispatch_enums.md)"));
+    }
     for (size_t vi = 0; vi < en->variants.size(); vi++)
         inst->runs.push_back({ &en->variants[vi].fields, &inst->vftypes[vi] });
     inst->vbuilt.assign(en->variants.size(), 0);
@@ -198,6 +210,52 @@ inline EnumInst *TypeCheck::GetEnumInst(TypeExpr *t) {
                                     "keep (§3.9): make them plain or `in pool` references"));
     }
     return inst;
+}
+
+// The values of enum en's per-variant constants (docs/design/dispatch_enums.md):
+// each variant's, as written or the constant's default, checked at the
+// constant's type and folded for codegen's table. A value is a constant:
+// an integer or float constant expression, `true` or `false`, or a string
+// literal.
+inline void TypeCheck::CheckEnumConstants(SEnum *en) {
+    auto inst = GetEnumInst(ast.EnumOf(en, {}, true, en->line));
+    for (auto &v : en->variants) {
+        v.constvalues.clear();
+        for (size_t ki = 0; ki < en->constants.size(); ki++) {
+            auto &k = en->constants[ki];
+            auto kt = inst->ctypes[ki];
+            // A default is checked again for each variant that takes it.
+            auto dflt = ki < v.constvals.size() ? nullptr : k.defaultval->Clone(ast);
+            auto &n = dflt ? dflt : v.constvals[ki];
+            auto x = CheckValue(n, kt->kind == TY_SLICE ? cu8slice : kt);
+            ConstValue cv;
+            auto ok = true;
+            if (kt->kind == TY_SLICE) {
+                auto sl = Is<StrLit>(n);
+                if ((ok = sl)) cv.str = sl->val;
+            } else if (kt->kind == TY_BOOL) {
+                auto b = Is<BoolLit>(n);
+                if ((ok = b)) cv.ival = b->val;
+            } else if (kt->kind == TY_FLT) {
+                if (x.ck == CK_FLT) cv.fval = x.fval;
+                else if (x.ck == CK_INT) cv.fval = (double)x.ival;
+                else ok = false;
+            } else {
+                if (x.ck == CK_INT) cv.ival = x.ival;
+                else if (x.notconst) cv.ival = ~x.litlo;
+                else ok = false;
+            }
+            if (!ok)
+                Error(n, cat("constant ", k.name, " of ", en->name, ".", v.name,
+                             " is not a constant value: write ",
+                             kt->kind == TY_SLICE ? "a string literal"
+                             : kt->kind == TY_BOOL ? "true or false"
+                                                   : "a literal or a constant expression",
+                             " (docs/design/dispatch_enums.md)"));
+            v.constvalues.push_back(cv);
+        }
+    }
+    en->constantschecked = true;
 }
 
 // A variant's payload is validated where the enum's build reaches the

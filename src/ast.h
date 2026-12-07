@@ -1101,6 +1101,9 @@ NODE(Dot)
     int fieldidx = -1;
     int member = -1;                // BuiltinKind, builtins.h.
     SVariant *variantconst = nullptr;
+    // A per-variant constant of the object's enum, by index in
+    // SEnum::constants (docs/design/dispatch_enums.md); einst is the enum's.
+    int constant = -1;
     EnumInst *einst = nullptr;
     // A `.` with no name after it, which the parser reported and kept, with
     // an empty name: a completion asks for its object's type, which the
@@ -1109,9 +1112,9 @@ NODE(Dot)
     Dot(Line l, Node *_obj, string_view _name, string_view _ns = {})
         : Node(l, NKind), obj(_obj), name(_name), ns(_ns) {}
     // A field, which lies in its object's storage: a path, as codegen
-    // addresses it (CodeGen::GenLoc). A property or a variant constant is a
-    // value computed on the spot (Dot::CgX).
-    bool IsField() const { return !variantconst && member < 0; }
+    // addresses it (CodeGen::GenLoc). A property, a variant constant or a
+    // per-variant constant is a value computed on the spot (Dot::CgX).
+    bool IsField() const { return !variantconst && member < 0 && constant < 0; }
 NODE_END
 
 NODE(Call)
@@ -1641,6 +1644,14 @@ struct SStruct {
     bool unknown = false;
 };
 
+// The value of a per-variant constant (SEnum::constants), as the checker
+// folded it (TypeCheck::CheckEnumConstants): what codegen's table holds.
+struct ConstValue {
+    int64_t ival = 0;           // An integer's, or a bool's 0 or 1.
+    double fval = 0;            // A float's.
+    string str;                 // A string's bytes.
+};
+
 struct SVariant {
     string_view name;
     Line line;                  // Of the name.
@@ -1648,6 +1659,10 @@ struct SVariant {
     vector<Field> fields;
     bool has_payload = false;   // Distinguishes "Point" from "Point {}".
     vector<FnDecl *> fns;       // Declared in its block, its cases (SFunction::memberof).
+    // The values of its enum's constants as written, `Earth(a, b)`: a prefix
+    // of them, the rest taking their defaults.
+    vector<Node *> constvals;
+    vector<ConstValue> constvalues;   // Every constant's, checked and folded.
 };
 
 struct SEnum {
@@ -1660,6 +1675,12 @@ struct SEnum {
     vector<GenericParam> generics;
     vector<SVariant> variants;  // Stable once parsing completes; pointed at by TY_VARIANT.
     vector<FnDecl *> fns;       // Declared at its level, the defaults (SFunction::isdefault).
+    // Its per-variant constants, `enum Planet(mass: f64, …)`, whose values
+    // each variant gives (docs/design/dispatch_enums.md); `hasconstants`
+    // where the list is written, even empty.
+    vector<Field> constants;
+    bool hasconstants = false;
+    bool constantschecked = false;   // TypeCheck::CheckEnumConstants ran.
     vector<EnumInst *> insts;   // Instantiations (typecheck), owned by Ast.
     // As SStruct::broken, of its variants: those parsed before the error,
     // each whole.
@@ -1991,6 +2012,7 @@ struct EnumInst {
     vector<TypeExpr *> args;
     vector<vector<TypeExpr *>> vftypes;   // Per variant, per field.
     vector<FieldRun> runs;                // Per variant, its fields and vftypes.
+    vector<TypeExpr *> ctypes;            // Per constant of SEnum::constants.
     bool allfixed = true;                 // Every payload is fixed-size.
     // A payload holds self-relative references, which only a binding by
     // reference reads: a copy does not keep them (§3.9), and fixed mode

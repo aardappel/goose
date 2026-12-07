@@ -734,6 +734,10 @@ def check_lsp_protocol(exe, base):
     pools = fixtures / "pools.goose"
     ptext = pools.read_text(encoding="utf-8")
     queries(pools, ptext, open_fixture(pools, ptext))
+    # Per-variant constants: hover and tokens as for read-only properties.
+    constants = fixtures / "enum_constants.goose"
+    ktext = constants.read_text(encoding="utf-8")
+    queries(constants, ktext, open_fixture(constants, ktext))
     # Generic functions nothing calls, which the server checks as exemplars:
     # the queries answer from them, and one whose body no binding could make
     # right reports nothing, as `goose check` does not (its errors_tc

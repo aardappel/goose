@@ -1,0 +1,15 @@
+Planet.Mercury 3.7030267229659395 false false
+Planet.Venus 8.871391908774457 false false
+Planet.Earth 9.802652743337129 false true
+Planet.Saturn 10.44978014597121 true false
+dime 7 quarter
+5.976e+24 true true
+: 0 -1 18446744073709551615 0.5 -1 -1
++ 2 14 18446744073709551615 0.5 14 14
+1 + 14
+name 0 3 5 1.25 3 3
+hello name
+- 1 9 18446744073709551615 0.5 9 -9
+made
++
+- 1 0

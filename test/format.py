@@ -92,6 +92,13 @@ GOLDEN = [
      "        inline fn apply(op) -> i64 { 2 }\n    },\n    Dot\n    ,\n"
      "    fn apply(op) -> i64 { 0 }\n}\n"
      "fn f() {\n    let s = S {\n        inline:  1,\n        trusted: 2,\n    };\n}\n"),
+    ("an enum's constants and a variant's values are lists",
+     "enum Planet(\n    mass: f64,\n    radius: f64\n) {\n    Mercury(\n        3.303e+23,\n"
+     "        2.4397e6\n    ),\n    Earth(5.976e+24, 6.37814e6) { fn life(p) -> bool { true } },\n"
+     "    fn life(p) -> bool { false }\n}\n",
+     "enum Planet(\n    mass:   f64,\n    radius: f64,\n) {\n    Mercury(\n        3.303e+23,\n"
+     "        2.4397e6,\n    ),\n    Earth(5.976e+24, 6.37814e6) { fn life(p) -> bool { true } },\n"
+     "    fn life(p) -> bool { false }\n}\n"),
     ("indentation from tabs and stray columns",
      "fn f() {\n\tlet x = 1;\n  \tif x {\n  print(x);\n      }\n}\n",
      "fn f() {\n    let x = 1;\n    if x {\n        print(x);\n    }\n}\n"),

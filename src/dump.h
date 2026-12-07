@@ -782,6 +782,24 @@ inline void StructDecl::Dump(string &s, int ind) const {
 inline void EnumDecl::Dump(string &s, int ind) const {
     Append(s, "enum ", en->qname);
     DumpGenerics(s, en->generics);
+    // Its per-variant constants, on one line, and each variant's values.
+    auto list = [&](auto &items, auto each) {
+        s += "(";
+        for (size_t i = 0; i < items.size(); i++) {
+            if (i) s += ", ";
+            each(items[i]);
+        }
+        s += ")";
+    };
+    if (en->hasconstants)
+        list(en->constants, [&](const Field &k) {
+            Append(s, k.name, ": ");
+            k.type->Dump(s);
+            if (k.defaultval) {
+                s += " = ";
+                k.defaultval->Dump(s, ind + 1);
+            }
+        });
     s += " {";
     // Its functions, in a variant's block after the fields and at the
     // enum's level after the variants (docs/design/dispatch_enums.md).
@@ -794,6 +812,7 @@ inline void EnumDecl::Dump(string &s, int ind) const {
     for (auto &v : en->variants) {
         NL(s, ind + 1);
         s += v.name;
+        if (!v.constvals.empty()) list(v.constvals, [&](Node *x) { x->Dump(s, ind + 1); });
         if (v.has_payload || !v.fns.empty()) {
             s += " {";
             DumpFields(s, v.fields, ind + 1);

@@ -712,11 +712,12 @@ struct Parser {
 
     // `kept`, where given, is moved past each whole field (ParseMembers).
     // `member`, where given, parses a function declared among the fields, as
-    // a variant's block may hold (ParseMemberFn).
+    // a variant's block may hold (ParseMemberFn). The list ends at `close`.
     void ParseFieldList(vector<Field> &fields, const char *context,
                         Ast::DeclMark *kept = nullptr,
-                        const std::function<void()> *member = nullptr) {
-        while (lex.tok != T_RCURLY) {
+                        const std::function<void()> *member = nullptr,
+                        TType close = T_RCURLY) {
+        while (lex.tok != close) {
             if (member && AtMemberFn()) {
                 (*member)();
                 continue;
@@ -768,6 +769,7 @@ struct Parser {
         vector<FnDecl *> members;   // Its functions, in source order.
         ParseMembers(en->broken, depth, startp, [&](Ast::DeclMark &kept) {
             ParseGenerics(en->generics, &kept);
+            if (lex.tok == T_LPAREN) ParseEnumConstants(en, kept);
             if (lex.tok == T_LCURLY) Role(R_LIST);
             Expect(T_LCURLY, "enum declaration");
             while (lex.tok != T_RCURLY) {
@@ -781,6 +783,7 @@ struct Parser {
                 v.name = ExpectIdent("enum variant");
                 for (auto &prev : en->variants)
                     if (prev.name == v.name) Error(cat("duplicate variant name: ", v.name));
+                if (lex.tok == T_LPAREN || en->hasconstants) ParseConstantValues(en, v);
                 if (lex.tok == T_LCURLY) {
                     Role(R_LIST);
                     lex.Next();
@@ -792,6 +795,12 @@ struct Parser {
                     // is `Plus`, where `Point {}` is an empty payload.
                     v.has_payload = !v.fields.empty() || v.fns.empty();
                     Expect(T_RCURLY, "enum variant");
+                    // `x.name` means one thing whatever the variant x is.
+                    for (auto &f : v.fields)
+                        for (auto &k : en->constants)
+                            if (!f.ispad && f.name == k.name)
+                                Error(cat("field ", f.name, " of variant ", en->name, ".", v.name,
+                                          " has the name of a constant of ", en->name));
                 }
                 en->variants.push_back(v);
                 KeepMember(&kept);
@@ -806,6 +815,50 @@ struct Parser {
         // Its functions follow it, for the passes that walk the declarations;
         // the dump prints them inside it (EnumDecl::Dump).
         for (auto fd : members) ast.topdecls.push_back(fd);
+    }
+
+    // An enum's per-variant constants (docs/design/dispatch_enums.md), a
+    // field list in parentheses after its name and type parameters:
+    // `enum Planet(mass: f64, rings: bool = false)`.
+    void ParseEnumConstants(SEnum *en, Ast::DeclMark &kept) {
+        if (!en->generics.empty())
+            Error(cat("generic enum ", en->name, " cannot declare constants yet "
+                      "(docs/design/dispatch_enums.md)"));
+        Role(R_LIST);
+        lex.Next();
+        en->hasconstants = true;
+        ParseFieldList(en->constants, "enum constants", &kept, nullptr, T_RPAREN);
+        for (auto &k : en->constants)
+            if (k.ispad || k.isconst)
+                Error(cat(k.ispad ? string("a pad") : cat("constant ", k.name),
+                          " of enum ", en->name, ": write a constant as name: type, "
+                          "with no let, const or pad"));
+        Expect(T_RPAREN, "enum constants");
+    }
+
+    // The values variant `v` gives its enum's constants, `Earth(a, b)`: a
+    // prefix of them, the rest taking their defaults, which they must have.
+    void ParseConstantValues(SEnum *en, SVariant &v) {
+        if (lex.tok == T_LPAREN) {
+            if (!en->hasconstants)
+                Error(cat("variant ", en->name, ".", v.name, " gives values, but ", en->name,
+                          " declares no constants: enum ", en->name, "(name: type, ...)"));
+            Role(R_LIST);
+            lex.Next();
+            while (lex.tok != T_RPAREN) {
+                v.constvals.push_back(ParseExpr());
+                if (!IsNext(T_COMMA)) break;
+            }
+            Expect(T_RPAREN, "variant constants");
+        }
+        auto &ks = en->constants;
+        if (v.constvals.size() > ks.size())
+            Error(cat("variant ", en->name, ".", v.name, " gives ", v.constvals.size(),
+                      " values to the ", ks.size(), " constants of ", en->name));
+        for (auto i = v.constvals.size(); i < ks.size(); i++)
+            if (!ks[i].defaultval)
+                Error(cat("variant ", en->name, ".", v.name, " gives no value to constant ",
+                          ks[i].name, ", which has no default"));
     }
 
     // A function declared in enum `en`'s body (docs/design/dispatch_enums.md):

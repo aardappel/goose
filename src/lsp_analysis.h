@@ -457,9 +457,13 @@ struct Analysis {
         }
         for (auto st : a.structs)
             for (auto &f : st->fields) if (f.defaultval) visit(f.defaultval, nullptr);
-        for (auto en : a.enums)
-            for (auto &v : en->variants)
+        for (auto en : a.enums) {
+            for (auto &k : en->constants) if (k.defaultval) visit(k.defaultval, nullptr);
+            for (auto &v : en->variants) {
+                for (auto x : v.constvals) visit(x, nullptr);
                 for (auto &f : v.fields) if (f.defaultval) visit(f.defaultval, nullptr);
+            }
+        }
         for (auto g : a.globals) {
             for (auto init : g->inits) visit(init, nullptr);
         }

@@ -182,8 +182,11 @@ struct ExpansionBinder {
             for (auto &f : sd->st->fields) { Type(f.type); Walk(f.defaultval); }
         }
         if (auto ed = Is<EnumDecl>(n)) {
-            for (auto &v : ed->en->variants)
+            for (auto &k : ed->en->constants) { Type(k.type); Walk(k.defaultval); }
+            for (auto &v : ed->en->variants) {
+                for (auto x : v.constvals) Walk(x);
                 for (auto &f : v.fields) { Type(f.type); Walk(f.defaultval); }
+            }
         }
         if (auto ad = Is<AliasDecl>(n)) Type(ad->al->type);
         n->Children([&](Node *ch) { Walk(ch); });

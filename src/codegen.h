@@ -518,6 +518,15 @@ struct CodeGen {
 
     void EnsureTagEnum(EnumInst *ei);
     string TagConst(EnumInst *ei, int vi);
+    // The tag of x, an enum value or a reference to one, as a switch over
+    // its variants reads it: p is the value's byte base where it is read
+    // through one, sv a copy of a fixed-mode value otherwise.
+    string GenTag(Node *x, string &p, string &sv);
+    // The static table of per-variant constant ki of an enum instance
+    // (docs/design/dispatch_enums.md), indexed by the tag, whose entries
+    // are of type t: its C name, emitted where first read.
+    map<pair<EnumInst *, int>, string> consttables;
+    string ConstTable(EnumInst *ei, int ki, TypeExpr *t);
 
     // The TY_VARIANT type for (enum type, variant index); cached per pair.
     map<pair<EnumInst *, int>, TypeExpr *> varianttypes;

@@ -895,6 +895,21 @@ A call with a `Shape` still dispatches through a jump table, `s.area()` as
 before. The rest of the program asks the value what to do and never branches
 on which variant it holds.
 
+Data that is fixed for each variant goes in **constants**, which the enum
+declares in parentheses after its name and each variant fills in:
+
+```goose
+enum Planet(mass: f64, radius: f64) {
+    Mercury(3.303e+23, 2.4397e6),
+    Earth(5.976e+24, 6.37814e6),
+    fn gravity(p) -> f64 { 6.673e-11 * p.mass / (p.radius * p.radius) }
+}
+```
+
+A `Planet` is still just its tag, one byte. `p.mass` looks the value up in
+a table, and inside a variant's own case it is a constant the C compiler
+folds.
+
 ---
 
 ## 10. Linking things without pointers

@@ -286,11 +286,11 @@ inline const Ident *ResolvedIdent(const Analysis &an, const Occurrence &occ) {
 }
 
 // The first clone of a member the check resolved to a field, a builtin
-// member or a variant.
+// member, a variant or a per-variant constant.
 inline const Dot *ResolvedDot(const Analysis &an, const Occurrence &occ) {
     auto c = an.Find(occ.node, [](const Node *n) {
         auto x = Is<Dot>(n);
-        return x && (x->fieldidx >= 0 || x->member >= 0 || x->variantconst);
+        return x && (x->fieldidx >= 0 || x->member >= 0 || x->variantconst || x->constant >= 0);
     });
     return c ? Is<Dot>(c) : nullptr;
 }
@@ -705,6 +705,12 @@ inline HoverText HoverDot(const Located &loc, const Occurrence &occ) {
             h.header = cat("builtin .", b.name, ": ",
                            cd->exprtype && cd->exprtype->kind != TY_VOID ? TypeText(cd->exprtype) : string("i64"));
             h.doc = BuiltinDocByKind(b.kind).doc;
+            NoteExemplar(h, an, cd);
+            return h;
+        } else if (cd->constant >= 0) {   // A per-variant constant.
+            auto &k = cd->einst->en->constants[(size_t)cd->constant];
+            h.header = cat("constant ", cd->name, ": ", TypeText(cd->exprtype));
+            h.doc = DocText(k.doc);
             NoteExemplar(h, an, cd);
             return h;
         } else if (cd->fieldidx >= 0) {
@@ -1237,6 +1243,10 @@ inline int SemanticTokenOf(const Located &loc, const Occurrence &occ, int &modif
                 if (cd->variantconst) return ST_ENUMMEMBER;
                 if (cd->member >= 0 && (builtindefs[cd->member].flags & BF_PROPERTY)) {
                     modifiers = SM_DEFAULTLIBRARY | SM_READONLY;
+                    return ST_PROPERTY;
+                }
+                if (cd->constant >= 0) {
+                    modifiers = SM_READONLY;
                     return ST_PROPERTY;
                 }
                 if (cd->fieldidx >= 0) return ST_PROPERTY;
