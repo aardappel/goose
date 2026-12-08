@@ -158,7 +158,7 @@ struct Parser {
             case T_DEFER: case T_RETURN: case T_BREAK: case T_CONTINUE:
                 return !declaration;
             default:
-                return AtFnModifier() || AtPar();
+                return AtFnModifier() || AtPar() || AtReduce();
         }
     }
 
@@ -410,6 +410,14 @@ struct Parser {
                next == T_LPAREN || IsPrimTypeToken(next);
     }
 
+    // `reduce` is a keyword only directly before `var` (or before `let` or
+    // `const`, which ParseVarDecl then rejects): a name everywhere else.
+    bool AtReduce() {
+        if (lex.tok != T_IDENT || lex.attr != "reduce") return false;
+        auto next = lex.PeekTok();
+        return next == T_VAR || next == T_LET || next == T_CONST;
+    }
+
     void Expect(TType t, const char *context) {
         if (lex.tok != t)
             Error(cat("expected \'", TName(t), "\' in ", context, ", found \'", TokStr(), "\'"));
@@ -614,6 +622,7 @@ struct Parser {
             return;
         }
         if (AtFnModifier()) goto fndecl;
+        if (AtReduce()) ParseVarDecl(true);   // Rejected there: a global is never a reduction.
         switch (lex.tok) {
             case T_STRUCT: ParseStructDecl(); return;
             case T_ENUM:   ParseEnumDecl();   return;
@@ -1269,13 +1278,21 @@ struct Parser {
                 reusable = RU_SLICES;
             }
         }
+        auto isreduce = AtReduce();
+        if (isreduce) lex.Next();
         bool isvar, isconst = false;
         if (IsNext(T_VAR)) isvar = true;
         else if (IsNext(T_LET)) isvar = false;
         else if (IsNext(T_CONST)) { isvar = false; isconst = true; }
         else { Error("let, var or const expected"); }
+        if (isreduce && !isvar)
+            Error("reduce marks a var, which the iterations of a par for or simd for accumulate "
+                  "(§11.3): a let or const is never written");
+        if (isreduce && isglobal)
+            Error("reduce marks a function's local var (§11.3): a global is never a reduction");
         auto vd = New<VarDecl>(line, isvar);
         vd->isconst = isconst;
+        vd->isreduce = isreduce;
         vd->reusable = reusable;
         vd->isglobal = isglobal;
         vd->doc = doc;
@@ -2542,6 +2559,12 @@ struct Parser {
     bool ParseStatement(Block *b) {
         if (AtFnModifier())
             goto nestedfndecl;
+        if (AtReduce()) {
+            auto vd = ParseVarDecl(false);
+            Expect(T_SEMI, "variable declaration");
+            b->stmts.push_back(vd);
+            return true;
+        }
         switch (lex.tok) {
             case T_LET: case T_VAR: case T_CONST: case T_REUSABLE: {
                 if (lex.tok == T_CONST && lex.PeekTok() == T_FOR) {

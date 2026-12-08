@@ -199,7 +199,9 @@ inline string SpecsText(const SFunction *sf, size_t most) {
 }
 
 // The keyword of a `let`, `var` or `const` declaration.
-inline const char *VarKeyword(const VarDecl *vd) { return vd->isconst ? "const " : vd->isvar ? "var " : "let "; }
+inline const char *VarKeyword(const VarDecl *vd) {
+    return vd->isreduce ? "reduce var " : vd->isconst ? "const " : vd->isvar ? "var " : "let ";
+}
 
 // Hover headers show at most this many bytes of a constant string initializer.
 inline constexpr size_t MAXCONSTSTR = 64;
@@ -316,7 +318,7 @@ inline string DeclConstValue(const Analysis &an, const VarDecl *src, size_t i) {
 inline string VarDefHeader(const Analysis &an, const VarDef *vd, const VarDecl *decl = nullptr, size_t idx = 0) {
     auto s = decl ? string(VarKeyword(decl))
                   : vd->isparam ? cat("parameter ", vd->isvar ? "var " : "")
-                                : string(vd->isvar ? "var " : "let ");
+                                : string(vd->isreduce ? "reduce var " : vd->isvar ? "var " : "let ");
     Append(s, vd->name, ": ", TypeText(vd->type));
     if (decl) Append(s, DeclConstValue(an, decl, idx));
     return s;

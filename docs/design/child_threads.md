@@ -70,7 +70,10 @@ roots was tried first and dropped, since it failed late, in codegen, at the
 loop rather than at the call that passed one array twice). A `simd for` body
 is inlined whole, every call in it whatever its size, and a callee no
 inliner removes is rejected there, so the C compiler always sees one loop.
-Child programs, the proven rule and the SPMD lowering are not implemented;
+A float `reduce var` is a reduction in a fixed shape of blocks and lanes
+(spec §11.3), the same bits under every chunk count and from every loop
+kind. Child programs, the proven rule and the SPMD lowering are not
+implemented;
 `print` in a body stays excluded. Measured on the branch: a warm fork costs
 3-5 µs; a pool of every logical CPU made a tiny loop's fork cost a
 millisecond (a preempted chunk holds the join), so the default pool leaves
@@ -489,7 +492,15 @@ Cilk's reducers, which keep "the left-to-right order" of the serial program
 while leaving "the grouping (associativity) of the operations"
 unspecified ([opencilk-spec], [opencilk-reducers]). Integer reductions are
 exact in any order; that is the line Goose draws
-([4.6](#46-results-reductions-determinism)).
+([4.6](#46-results-reductions-determinism)). A float is a reduction only
+where the program says so, with `reduce var`, and then in a fixed shape:
+at most 256 blocks of equal share, 16 lanes per block, lanes and blocks
+folded in order (spec §11.3). That is a deterministic reduction in the
+sense of `KMP_DETERMINISTIC_REDUCTION`, but with the shape fixed by the
+range alone rather than by the thread count, so the bits are the same on
+every machine and from `simd for` and `par for` alike; the price is that
+the sum is not the sequential loop's past 256 iterations, which the mark
+makes the program's stated choice.
 
 ### 3.5 What to take
 
@@ -508,7 +519,9 @@ exact in any order; that is the line Goose draws
   loop nests it was not told about.
 * Lazy pool, cores less one, caller runs chunk 0, spin then park, no
   stealing in v1.
-* Integer reductions only; floats go through per-iteration elements.
+* Integer reductions in any order; a float only as a `reduce var`, in a
+  fixed shape of blocks and lanes; other float sums go through
+  per-iteration elements.
 
 ## 4. The design
 
@@ -806,9 +819,14 @@ How a value gets out of an iteration, in order of preference:
    accumulated by one associative operation and not otherwise read in the
    body. The compiler keeps one accumulator per chunk and combines them in
    chunk order at the join. Integers are exact in any order, so the result
-   is the sequential result. Floats are **not** admitted as reductions:
-   they go through (1), where the order is the program's. This is the
-   exactness rule of `simd` ([spec §7.12](../goose_spec.md#712-simd-fn-versions-per-instruction-set))
+   is the sequential result. A float is admitted only as a `reduce var`,
+   whose declaration accepts a fixed shape of accumulation that is not the
+   sequential one: at most 256 blocks of equal share, 16 lanes per block,
+   the lanes and then the blocks folded in order (spec §11.3), so the bits
+   are the same under every thread count and from `simd for` and `par for`
+   alike, and the schedule stays unobservable. A float sum that must be
+   the sequential one goes through (1), where the order is the program's.
+   This is the exactness rule of `simd` ([spec §7.12](../goose_spec.md#712-simd-fn-versions-per-instruction-set))
    applied to threads, and it is stricter than every system in
    [3.4](#34-reductions) because Goose's claim is that the schedule is
    unobservable, not merely that the answer is close.
@@ -823,8 +841,8 @@ How a value gets out of an iteration, in order of preference:
    listed in [8](#8-open-questions), not proposed.
 
 Determinism follows from the rules: iterations have no effects but writes
-to places only they own (R1 to R3), reductions are exact, and the chunk
-count never changes a result. A program may therefore be run with
+to places only they own (R1 to R3), reductions are exact or in a shape the
+range alone fixes, and the chunk count never changes a result. A program may therefore be run with
 `GOOSE_THREADS=1`, under TinyCC, or on a machine with another core count,
 and print the same bytes.
 
