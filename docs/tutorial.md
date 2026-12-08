@@ -1458,6 +1458,16 @@ A worker that increments a global increments *its own copy*, and `main`'s
 copy is unchanged. Goose managed data structures never share memory between
 threads. This model needs no locks, atomics or memory ordering in Goose code.
 
+Inside one program there is also `par for`, which runs the iterations of one
+loop on a pool of threads over the program's own memory, each iteration
+writing only what it owns (an element, a chunk of an array) with the
+compiler checking the claim, and `simd for`, which runs them on the SIMD
+lanes of one thread. `par` is for a loop with a massive amount of work: a
+fork costs microseconds, so a loop that takes less than a millisecond on
+one thread comes out slower under `par for`, while `simd for` costs nothing
+and is the usual gain for a small hot loop. The rules and an example are in
+[reference §22](reference.md#22-threads).
+
 The standard library is thread-safe where it accesses stateful OS
 functionality.
 

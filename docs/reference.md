@@ -4507,11 +4507,13 @@ open. Spec §11.2.
 A `for` whose iterations do not depend on one another can say so, and the
 compiler checks the claim and runs the iterations where the word says:
 
-| Spelling | Where the iterations run |
-|---|---|
-| `simd for i in n { ... }` | the calling thread, which the C compiler may spread over SIMD lanes without proving the loop's independence itself |
-| `par for i in n { ... }` | the program's thread pool, in contiguous chunks, one per thread; the calling thread takes a chunk too |
-| `par simd for i in n { ... }` | both: chunks on threads, lanes within each chunk |
+* `simd for i in n { ... }` runs the iterations on the calling thread, which
+  the C compiler may spread over SIMD lanes without proving the loop's
+  independence itself.
+* `par for i in n { ... }` runs them on the program's thread pool, in
+  contiguous chunks, one per thread; the calling thread takes a chunk too.
+* `par simd for i in n { ... }` does both: chunks on threads, lanes within
+  each chunk.
 
 Every form of `for` takes the words. A marked loop computes what the plain
 loop computes, and the words are permissions: `goose run` and
@@ -4623,7 +4625,15 @@ fork then costs a millisecond instead of a few microseconds;
 and `GOOSE_THREADS=1` runs every `par for` in place, which is the way to
 check that a program's output does not depend on the threads. A loop that
 is bandwidth-bound on one core gains nothing from more; one that computes
-gains the core count. Spec §11.3.
+gains the core count.
+
+Reach for `par` only where there is a great deal of work. A fork costs
+microseconds when the pool is warm and a millisecond when another process
+holds one of its threads, so a loop that runs in less than about a
+millisecond on one thread comes out slower under `par for` than in place.
+The frame's worth of pixels, the scan of a million rows and the step of a
+simulation are `par` loops; the inner pixel loop and the loop of a few
+thousand additions are `simd` or plain, and lose nothing by it. Spec §11.3.
 
 ---
 

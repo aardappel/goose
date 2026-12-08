@@ -6660,7 +6660,9 @@ A marked loop (spec §11.3, `ForLoop::par`) is checked by the rules in
   of 32 threads fork in 5 µs and lose nothing on the Mandelbrot, which is
   why the default leaves CPUs idle. The `simd for` assertion alone took
   `samples/22`'s eight blur passes from 10.8 ms to 0.2 ms: four `u8`
-  slices that clang would not otherwise vectorize across.
+  slices that clang would not otherwise vectorize across. The two numbers
+  set the rule the documentation gives: `par` for a loop with milliseconds
+  of work behind each fork, `simd` for a small hot loop.
 * **Tests.** `test/codegen/par_for_rules.goose` covers every owned form,
   reductions, `simd` and nested loops; `test/threads/par_for_threads.goose`
   forks over ranges large enough for every pool thread, and its `par-test`

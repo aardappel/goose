@@ -5018,6 +5018,16 @@ program that wants fewer asks its deployment, not the language. The data-race pr
 before: threads of different programs share nothing, and the iterations of
 a marked loop write only places the compiler showed they alone own.
 
+The thread level is for a loop with a great deal of work. A fork has a
+fixed cost, and the pool's threads are shared with whatever else the
+machine runs, so a `par for` whose whole run takes one thread less than
+about a millisecond comes out slower than the plain loop, not faster (on
+this implementation a warm fork costs a few microseconds, and one whose
+thread another process holds a millisecond). `par` belongs on the loop
+over the whole image, the scan of a million rows or the step of a
+simulation; a small hot loop takes `simd`, which costs nothing, or no word
+at all.
+
 ### 11.4 Dynamic stacks (future)
 
 This future feature is a resizable-of-resizables local in which each
