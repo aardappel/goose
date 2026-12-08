@@ -72,7 +72,10 @@ Measured on the branch: a warm fork costs 3-5 µs; a pool of every
 logical CPU made a tiny loop's fork cost a millisecond (a preempted
 chunk holds the join), so the default pool leaves CPUs idle; the
 `simd for` assertion alone took the blur of `samples/22` from 10.8 ms to
-0.2 ms, where the threads could add nothing. On the question this note
+0.2 ms, where the threads could add nothing. The rule for users that
+follows, stated in spec §11.3, reference §22 and the tutorial: `par` is
+for a loop with milliseconds of work behind each fork and never for a
+small one, which `simd` serves at no cost. On the question this note
 left implicit, how `simd for` and `simd fn` go together: they are
 orthogonal. `simd fn` picks the instruction set a function's body is
 compiled for (versions per level, one dispatch per call); `simd for`
