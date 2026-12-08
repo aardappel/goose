@@ -10,8 +10,10 @@
 // pool of threads inside the same program, over the program's own memory,
 // each writing the row it owns as a chunk of one output array, with
 // nothing copied and nothing to spawn; the compiler checks that the
-// iterations touch only what they own. All three renders are timed, for
-// the comparison.
+// iterations touch only what they own. The rows pay for a fork because each
+// is hundreds of microseconds of arithmetic at this iteration count;
+// 22_image_filters.goose has a row loop too small to fork. All three renders
+// are timed, for the comparison.
 //
 // Build and run (from this directory):
 //   goose build -o mandelbrot_threads 23_mandelbrot_threads.goose && mandelbrot_threads

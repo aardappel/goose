@@ -11,8 +11,9 @@
 // see from four byte slices. That alone makes the passes 50x faster here.
 // The row loops could be `par for` to put the rows on the machine's cores,
 // as 23_mandelbrot_threads.goose does with its rows; at this image size a
-// pass takes 25 microseconds, less than a fork of the pool costs, so the
-// rows stay on one thread.
+// pass takes 25 microseconds, which the fork, the join and the rows moving
+// between the cores' caches would eat, so the rows stay on one thread: `par`
+// is for a loop with milliseconds of work behind it.
 //
 // Build and run (from this directory):
 //   goose build -o image_filters 22_image_filters.goose && image_filters
