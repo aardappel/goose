@@ -1150,7 +1150,7 @@ inline void While::CgStmt(CodeGen &cg) {
 }
 
 inline void ForLoop::CgStmt(CodeGen &cg) {
-    if (par & PF_PAR) {
+    if ((par & PF_PAR) || CodeGen::BlockedLoop(this)) {
         cg.GenParFork(this);
         return;
     }
