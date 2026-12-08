@@ -6,6 +6,8 @@
 // A range of no more iterations than blocks comes out as the sequential
 // loop's.
 
+import std;
+
 let N = (1 << 20) + 7;                   // a multiple of neither the lanes nor the blocks
 
 fn sum_par(xs: const f64[:]) -> f64 {
@@ -64,6 +66,46 @@ fn sum_f32(xs: const f32[:]) -> f32 {
     return acc;
 }
 
+// min and max: `x = min(x, e)` with std's two-argument min, the variable
+// first. The result is one of the values compared, so it is the sequential
+// loop's from every loop kind, whatever the range; a NaN element is skipped
+// and a NaN start stays, as std's compare has it.
+fn lowest_par(xs: const f64[:]) -> f64 {
+    reduce var lo = xs[0];
+    par for x in xs { lo = min(lo, x); }
+    return lo;
+}
+
+fn lowest_simd(xs: const f64[:]) -> f64 {
+    reduce var lo = xs[0];
+    simd for x in xs { lo = min(lo, x); }
+    return lo;
+}
+
+fn highest_par_simd(xs: const f64[:]) -> f64 {
+    reduce var hi = xs[0];
+    par simd for x in xs { hi = max(hi, x); }
+    return hi;
+}
+
+fn highest_f32(xs: const f32[:]) -> f32 {
+    reduce var hi: f32 = 0.0;
+    par simd for x in xs { hi = max(hi, x); }
+    return hi;
+}
+
+fn lowest_seq(xs: const f64[:]) -> f64 {
+    var lo = xs[0];
+    for x in xs { lo = min(lo, x); }
+    return lo;
+}
+
+fn highest_seq(xs: const f64[:]) -> f64 {
+    var hi = xs[0];
+    for x in xs { hi = max(hi, x); }
+    return hi;
+}
+
 fn close(a: f64, b: f64) -> bool { let d = a - b; return d < 0.000001 && d > -0.000001; }
 
 fn main() {
@@ -91,4 +133,13 @@ fn main() {
     print(p, " ", d, " ", n);
     print(close(p, p2), " ", close(d, d2), " ", n == n2);
     print(sum_f32(xs32));
+    var ws: f64[>..] = [];
+    for i in N { let w = (i * 7919) % 10007 - 5000; ws.push(w / 3.0); }
+    print(lowest_par(ws), " ", highest_par_simd(ws), " ", highest_f32(xs32));
+    print(lowest_par(ws) == lowest_seq(ws), " ", lowest_simd(ws) == lowest_seq(ws), " ",
+          highest_par_simd(ws) == highest_seq(ws));
+    let nan = 0.0 / 0.0;
+    var ns: f64[>..] = [3.0, nan, 1.0, 2.0];
+    var nn: f64[>..] = [nan, 1.0, 2.0];
+    print(lowest_par(ns), " ", lowest_seq(ns), " ", lowest_simd(nn), " ", lowest_seq(nn));
 }
