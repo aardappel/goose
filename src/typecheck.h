@@ -418,6 +418,7 @@ struct TypeCheck {
     void NoteWrite(const Roots &r, VarDef *basevar);
     void NoteEffect(int bits);
     void PropagateEffects(FnSpec *callee);
+    void NoteOpaque();
     void CheckParBody(ForLoop *x, ParBody &pb);
     bool MayAlias(VarDef *a, VarDef *b);
     int ClassParam(VarDef *cls);

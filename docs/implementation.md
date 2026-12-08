@@ -6594,7 +6594,13 @@ A marked loop (spec §11.3, `ForLoop::par`) is checked by the rules in
   summary, so a specialization is never checked twice.
 * **`simd for` in place.** `ForLoop::CgStmt` emits the one plain C loop
   under `GS_SIMD_LOOP` (`SimdHead`), each compiler's "ignore vector
-  dependencies" pragma, and skips the blocked forms.
+  dependencies" pragma, and skips the blocked forms. The optimizer inlines
+  every call in a `simd for` body whatever the size rules say
+  (`Optimizer::simddepth`, `TryInline`), and marks one Goose cannot inline
+  `cinline`, which the C gets as `GS_INLINE`; the checker rejects a callee
+  no inliner removes, a recursive fn, a `simd fn` or a dispatched call,
+  or one reaching those (`FnSpec::opaque`, set by `NoteOpaque` and joined
+  by `PropagateEffects`).
 * **`par for` outlined.** `FindParLoops` makes a specialization per loop
   before `CollectSpecs`, with the loop's body as its body and the binders
   and the body's declarations re-owned to it, so the free variables

@@ -3650,12 +3650,17 @@ inline void TypeCheck::NoteEffect(int bits) {
     if (auto sp = CurRealFrame().spec) sp->effects |= bits;
 }
 
+inline void TypeCheck::NoteOpaque() {
+    if (auto sp = CurRealFrame().spec) sp->opaque = true;
+}
+
 // A call's effects are the caller's, but for the writes of the caller's
 // own locals a nested callee reaches as free variables.
 inline void TypeCheck::PropagateEffects(FnSpec *callee) {
     auto sp = CurRealFrame().spec;
     if (!sp || !callee || callee == sp) return;
     sp->effects |= callee->effects;
+    sp->opaque = sp->opaque || callee->opaque;
     for (auto v : callee->outerwrites)
         if (v->isglobal || v->ownerspec != sp) sp->outerwrites.insert(v);
 }
@@ -3743,6 +3748,14 @@ inline void TypeCheck::CheckParBody(ForLoop *x, ParBody &pb) {
                     Error(n, cat(builtindefs[c->builtin].name, " ", EffectName(e),
                                  ": the iterations of a ", what,
                                  " have no effect but their writes (§11.3)"));
+            // The body of a simd for is inlined whole, so that the C compiler
+            // sees one loop (§11.3): no call in it may be one no inliner
+            // removes.
+            auto simd = (x->par & PF_SIMD) != 0;
+            if (simd && !c->dispatch.empty())
+                Error(n, cat("this call is dispatched over an enum's variants at run time, "
+                             "which cannot be inlined: the body of a ", what,
+                             " is inlined whole (§11.3)"));
             auto callee = [&](FnSpec *k) {
                 if (!k) return;
                 if (k->sf->isextern) {
@@ -3751,6 +3764,21 @@ inline void TypeCheck::CheckParBody(ForLoop *x, ParBody &pb) {
                                      "iterations of a ", what, " call only functions without "
                                      "effects (§11.3, §7.10)"));
                     return;
+                }
+                if (simd) {
+                    if (k->sf->isrec)
+                        Error(n, cat(k->sf->name, " is recursive, which no inliner removes: the "
+                                     "body of a ", what, " is inlined whole (§11.3), so call it "
+                                     "outside the loop, or write the loop inside it"));
+                    if (k->sf->issimd)
+                        Error(n, cat(k->sf->name, " is a simd fn, whose call picks a version at "
+                                     "run time and cannot be inlined: the body of a ", what,
+                                     " is inlined whole (§11.3), so make the loop's own function "
+                                     "the simd fn, or call it outside the loop"));
+                    if (k->opaque)
+                        Error(n, cat(k->sf->name, " reaches a call no inliner removes, of a "
+                                     "recursive fn, a simd fn or one dispatched over variants: "
+                                     "the body of a ", what, " is inlined whole (§11.3)"));
                 }
                 if (k->effects)
                     Error(n, cat(k->sf->name, " ", EffectName(k->effects), ": the iterations of a ",

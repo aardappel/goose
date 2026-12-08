@@ -2701,6 +2701,11 @@ struct FnSpec {
     // recursive cycle in progress sees the member's effects so far.
     int effects = 0;
     set<VarDef *> outerwrites;
+    // The body, or a callee's, holds a call no inliner removes: to a
+    // recursive fn, to a simd fn's dispatch, or one dispatched over an
+    // enum's variants (TypeCheck::NoteOpaque). The body of a simd for is
+    // inlined whole, so it may not reach one (§11.3).
+    bool opaque = false;
     // Calls that reused this spec, with the call path each was checked on: a
     // target recorded later applies to those paths too. The call that created
     // the spec needs no entry, since its path starts every path a target

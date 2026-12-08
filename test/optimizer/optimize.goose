@@ -900,6 +900,21 @@ inline fn il_apply<F>(x: i64) -> i64 {
     return F(x) + 1;
 }
 fn il_sq(x: i64) -> i64 { x * x }
+// il_plain's twin called only from a simd for body, which inlines every call
+// in it whatever the size rules say (§11.3).
+fn il_simd(x: i64) -> i64 {
+    var t = x;
+    for i in 1..20 {
+        if i % 3 == 0 { t += x * i; } else if i % 5 == 0 { t -= x / i; } else { t ^= i; }
+        if t > 1000 { t = t % 997 + x; }
+        if t < -1000 { t = -(t % 991) - x; }
+    }
+    for i in 1..9 {
+        if (t + i) % 4 == 1 { t += x; } else if i % 3 == 2 { t = t / 2 - i; } else { t -= i * 3; }
+        if t > 2000 { t = t % 1999 + i; }
+    }
+    return t;
+}
 
 fn inline_op() {
     let inline = 7;                                  // still a name
@@ -915,6 +930,9 @@ fn inline_op() {
     inline fn twice_plus(v: i64) -> i64 { v * 2 + inline }
     print(twice_plus(4));                            // 15
     print(il_apply(inline, il_sq) + il_apply(-3) { it * 2 });    // 56
+    var lanes: i64[>..] = [0, 0, 0];
+    simd for &v, i in lanes { v = il_simd(i * 7 - 3); }
+    print(lanes);
 }
 
 fn main_optimize() {

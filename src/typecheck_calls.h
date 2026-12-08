@@ -562,6 +562,7 @@ inline Val TypeCheck::ResolveCall(Call *c, vector<SFunction *> &cands, FnSpec *e
     // Arguments the re-check rebound by reference replace the originals.
     c->SetArgNodes(argnodes);
     c->spec = spec;
+    if (spec->sf->isrec || spec->sf->issimd) NoteOpaque();
     PropagateEffects(spec);
     CheckCalleeRelative(c, spec, argvals);
     CalleesReturn({ spec }, argsreach);
@@ -1465,6 +1466,7 @@ inline Val TypeCheck::TryDispatch(Call *c, vector<SFunction *> &cands, FnSpec *e
             first = spec;
         }
         c->dispatch.push_back(spec);
+        NoteOpaque();
         PropagateEffects(spec);
     }
     // As at an ordinary call, the cases' rebinds are judged where the

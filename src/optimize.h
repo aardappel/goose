@@ -109,6 +109,11 @@ struct Optimizer {
     // inside a hot loop.
     int loopdepth = 0;
     static constexpr int LOOPNCU = 4;
+    // The simd for bodies around it (§11.3): every call there is inlined
+    // whatever the size rules say, and one Goose cannot inline is left to
+    // the C compiler as GS_INLINE (TryInline), so the loop the C compiler
+    // vectorizes is one body.
+    int simddepth = 0;
     // The largest callee the used-once rule inlines. A used-once callee adds
     // no code where it is inlined, but every walk of its caller pays for the
     // size again. Without a limit, a program's single-use helpers fold into
@@ -856,16 +861,24 @@ inline Node *Optimizer::TryInline(Call *c) {
     auto &info = inlineinfo[K];
     if (!K->live || !K->body) return nullptr;
     auto ncuhere = loopdepth > 0 && !colddepth ? ncu * LOOPNCU : ncu;
-    // An `inline fn` passes the size rules wherever inlining is on.
-    auto small = (K->sf->isinline && nc > 0) || info.nodecount < nc || info.nodecount * K->uses < ncuhere;
+    // An `inline fn` passes the size rules wherever inlining is on, and so
+    // does every call in a simd for body (§11.3); such a call Goose cannot
+    // inline itself is the C compiler's to inline.
+    auto forced = simddepth > 0;
+    auto small = forced || (K->sf->isinline && nc > 0) || info.nodecount < nc ||
+                 info.nodecount * K->uses < ncuhere;
+    auto leave = [&]() {
+        if (forced) K->cinline = true;
+        return nullptr;
+    };
     if (info.noinline) {
         // Goose would inline it here but cannot: let the C compiler do it.
         if (info.c_inlinable && small && !K->outofline) K->cinline = true;
-        return nullptr;
+        return leave();
     }
     // Never into a recursive cycle: the inlined body's locals would become
     // the cycle function's own, upsetting the §7.8 stack-assignment rule.
-    if (curspec && (curspec->incycle || curspec->sf->isrec)) return nullptr;
+    if (curspec && (curspec->incycle || curspec->sf->isrec)) return leave();
     if (!small && K->uses == 1 && colddepth > 0) {
         K->outofline = true;
         return nullptr;
@@ -874,12 +887,12 @@ inline Node *Optimizer::TryInline(Call *c) {
     // The body's blocks would open `depth` deep. Past the limit the call
     // stays, and a chain of single-use functions folds into one body per
     // MAXNEST levels rather than one as deep as the chain.
-    if (depth + info.nest > MAXNEST) return nullptr;
+    if (depth + info.nest > MAXNEST) return leave();
     // A global initializer's locals belong to no specialization, so its
     // copies could not be told from the variables they replace.
-    if (info.nestedcalls && !curspec) return nullptr;
+    if (info.nestedcalls && !curspec) return leave();
     auto argnodes = c->ValueArgNodes();
-    if (argnodes.size() != K->params.size()) return nullptr;
+    if (argnodes.size() != K->params.size()) return leave();
     if (!small && deferonce && branchdepth > 0 && loopdepth == 0) {
         deferred.push_back(K);
         return nullptr;
@@ -1650,9 +1663,11 @@ inline Node *LoopExpr::Opt(Optimizer &o) {
 inline Node *ForLoop::Opt(Optimizer &o) {
     iter = o.OptViewed(iter);
     o.loopdepth++;
+    if (par & PF_SIMD) o.simddepth++;
     o.loopnodes.push_back(this);
     o.OptBlock(body);
     o.loopnodes.pop_back();
+    if (par & PF_SIMD) o.simddepth--;
     o.loopdepth--;
     return this;
 }

@@ -4613,6 +4613,11 @@ Inside the body, with `i` the loop variable:
   from `main`.
 * No `return`, and no `break` out of the marked loop; `continue` ends the
   iteration. Loops written inside the body break and continue as usual.
+* In a `simd for` body every call to a Goose function is inlined, whatever
+  its size, so the C compiler sees one loop to vectorize; a function it
+  cannot inline is rejected there: a `recursive` one, a `simd fn`, a call
+  dispatched over an enum's variants, or a function calling one of those.
+  An `extern fn` stays a call, and usually leaves the loop scalar.
 * An array the iterations write is read only at the loop variable's index
   (and for its length), and so is any array that might be the same storage.
   Two parameters may be the same storage unless one of them is declared

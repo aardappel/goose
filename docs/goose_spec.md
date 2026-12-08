@@ -5008,6 +5008,14 @@ or count, the index binder of an array form):
   loop or of anything outside it; `continue` ends the iteration, a `defer`
   in the body runs at the iteration's end, and the loops and blocks written
   inside the body take their own `break` and `continue`.
+* **A `simd for` body is inlined whole.** Every call in it to a Goose
+  function is inlined where inlining is on, whatever the function's size,
+  as `inline` asks (§7.13), and one Goose cannot inline itself is the C
+  compiler's to inline, so the loop the C compiler vectorizes is one body.
+  A call no inliner removes is rejected there: of a `recursive` function,
+  of a `simd fn`, whose call picks a version at run time, of a function
+  dispatched over an enum's variants, or of a function that reaches one of
+  those. An `extern fn` stays a call, which usually leaves the loop scalar.
 * **No racing reads.** A captured array or slice that the iterations write,
   through `for &x`, `a[i]` or a chunk, is read in the body only at the loop
   variable's index or for its length, and so is any captured array or slice
