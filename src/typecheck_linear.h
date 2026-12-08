@@ -665,7 +665,8 @@ inline Val TypeCheck::CheckReplace(Call *c, vector<Node *> &args) {
     linearused = true;
     auto lv = CheckLValue(args[0]);
     auto t = lv.var ? lv.var->type : lv.type;
-    if (IsPlainRef(t) && !t->lq) {
+    auto throughref = IsPlainRef(t) && !t->lq;
+    if (throughref) {
         DerefLValue(lv, args[0]);
         t = lv.type;
     }
@@ -679,17 +680,18 @@ inline Val TypeCheck::CheckReplace(Call *c, vector<Node *> &args) {
     uint32_t bits = 0;
     auto whole = false;
     auto tracked = LinearPath(args[0], base, bits, whole);
-    if (tracked && whole && base == lv.var && base->linear) {
+    auto wholevar = tracked && whole && base == lv.var && base->linear;
+    if (wholevar) {
         UseLinear(base, args[0]);
         if (base->lin.state == LS_CLAIMED)
             Error(c, cat(base->name, " is released by the defer", LinearWhere(base->lin.at),
                          ": the value replace returns would be released as well"));
-        base->lin = LinearFlow {};
     } else if (!lv.writable && !(lv.var && lv.var->linear)) {
         Error(c, cat("cannot replace ", ExprStr(args[0]), " through a non-writable value "
                      "(const, or a read-only instantiation, §9.5)"));
     }
     args[0]->exprtype = t;
+    RecordLocation(args[0], lv, throughref, c->line);
     auto vt = IsRelRef(t) ? LoadType(t) : t;
     Val old;
     old.type = vt;
@@ -714,9 +716,32 @@ inline Val TypeCheck::CheckReplace(Call *c, vector<Node *> &args) {
     }
     // A variable now points where either value did.
     if (lv.var && IsRefOrSlice(t) && !lv.var->isglobal) AddBinding(lv.var, nv);
-    auto keep = tracked ? base->lin.empty & ~bits : 0;
-    NoteLinearFill(c);
-    if (tracked) base->lin.empty = keep;
+    if (wholevar) {
+        if (reachable) {
+            if (base->lin.state == LS_CONSUMED || base->lin.state == LS_MIXED)
+                Error(c, cat("cannot consume ", base->name, " while computing its replacement in "
+                             "replace(): replace() also returns its previous value"));
+            if (base->lin.state == LS_CLAIMED)
+                Error(c, cat(base->name, " is released by the defer", LinearWhere(base->lin.at),
+                             ": the value replace returns would be released as well"));
+            base->lin = LinearFlow {};
+        }
+        NoteLinearFill(c);
+        if (reachable && LinearEmptyable(base->type) && HoldsNothing(args[1])) {
+            base->lin.state = LS_EMPTY;
+            base->lin.at = c;
+            base->lin.empty = LinearLeafMask(base->type);
+        }
+    } else {
+        if (reachable && tracked && base->linear &&
+            (base->lin.state == LS_CONSUMED || base->lin.state == LS_EMPTY ||
+             base->lin.state == LS_MIXED))
+            Error(c, cat("cannot consume ", base->name, " while replacing ", ExprStr(args[0]),
+                         ": the new value would be written into a consumed variable"));
+        auto keep = tracked ? base->lin.empty & ~bits : 0;
+        NoteLinearFill(c);
+        if (tracked) base->lin.empty = keep;
+    }
     c->rettypes.push_back(vt);
     return old;
 }

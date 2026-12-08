@@ -344,11 +344,15 @@ template<typename F> void TypeCheck::ForOperands(Node *n, F f) {
     if (auto c = Is<Call>(n)) {
         auto builtin = c->builtin >= 0;
         auto member = builtin && (BuiltinByKind(c->builtin).flags & BF_MEMBER);
+        auto repl = builtin && c->builtin == B_REPLACE;
         auto render = builtin && (c->builtin == B_PRINT || c->builtin == B_STR ||
                                   c->builtin == B_FORMAT);
         auto first = true;
         auto kind = [&]() {
-            auto k = member && first ? HK_RECEIVER : render ? HK_NONE : HK_VALUE;
+            auto k = first && member ? HK_RECEIVER
+                     : first && repl ? HK_LOCATION
+                     : render        ? HK_NONE
+                                     : HK_VALUE;
             first = false;
             return k;
         };
