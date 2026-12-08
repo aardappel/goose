@@ -387,11 +387,11 @@ fn swap_at<T>(xs: T[:], i: i64, j: i64) {
 }
 
 // F(x), last to first.
-fn each_rev<T, F>(xs: T[:]) {
+fn each_rev<T, F>(xs: const T[:]) {
     var i = xs.len;
     while i > 0 {
         i -= 1;
-        F(xs[i]);
+        F(&xs[i]);
     }
 }
 
@@ -414,79 +414,79 @@ fn find<T, F>(xs: T[:]) -> T? {
     return null;
 }
 
-fn find_index<T, F>(xs: T[:]) -> i64 {
-    for x, i in xs { if F(x) { return i; } }
+fn find_index<T, F>(xs: const T[:]) -> i64 {
+    for &x, i in xs { if F(x) { return i; } }
     return -1;
 }
 
 // The first i with xs[i] == v, -1 if none. (`index_of` is the builtin that
 // turns an element reference into its index.)
-fn position<T>(xs: T[:], v: T) -> i64 {
-    for x, i in xs { if x == v { return i; } }
+fn position<T>(xs: const T[:], v: T) -> i64 {
+    for &x, i in xs { if x == v { return i; } }
     return -1;
 }
 
 // any rather than position(xs, v) >= 0, which would pass v on by value: a
 // non-fixed v, such as a string, is never copied implicitly (§4.1).
-fn contains<T>(xs: T[:], v: T) -> bool { any(xs) { it == v } }
+fn contains<T>(xs: const T[:], v: T) -> bool { any(xs) { it == v } }
 
-fn any<T, F>(xs: T[:]) -> bool {
-    for x in xs { if F(x) { return true; } }
+fn any<T, F>(xs: const T[:]) -> bool {
+    for &x in xs { if F(x) { return true; } }
     return false;
 }
 
-fn all<T, F>(xs: T[:]) -> bool {
-    for x in xs { if !F(x) { return false; } }
+fn all<T, F>(xs: const T[:]) -> bool {
+    for &x in xs { if !F(x) { return false; } }
     return true;
 }
 
-fn count<T, F>(xs: T[:]) -> i64 {
+fn count<T, F>(xs: const T[:]) -> i64 {
     var n = 0;
-    for x in xs { if F(x) { n += 1; } }
+    for &x in xs { if F(x) { n += 1; } }
     return n;
 }
 
-fn min<T>(xs: T[:]) -> T {
+fn min<T>(xs: const T[:]) -> T {
     assert(xs.len > 0);
-    var m = xs[0];
-    for x in xs { if x < m { m = x; } }
-    return m;
+    var best .= xs[0];
+    for &x in xs { if x < best { best .= x; } }
+    return best;
 }
-fn min<T, F>(xs: T[:]) -> T {
+fn min<T, F>(xs: const T[:]) -> T {
     assert(xs.len > 0);
-    var m = xs[0];
-    for x in xs { if F(x, m) { m = x; } }
-    return m;
+    var best .= xs[0];
+    for &x in xs { if F(x, best) { best .= x; } }
+    return best;
 }
-fn max<T>(xs: T[:]) -> T {
+fn max<T>(xs: const T[:]) -> T {
     assert(xs.len > 0);
-    var m = xs[0];
-    for x in xs { if m < x { m = x; } }
-    return m;
+    var best .= xs[0];
+    for &x in xs { if best < x { best .= x; } }
+    return best;
 }
-fn max<T, F>(xs: T[:]) -> T {
+fn max<T, F>(xs: const T[:]) -> T {
     assert(xs.len > 0);
-    var m = xs[0];
-    for x in xs { if F(m, x) { m = x; } }
-    return m;
+    var best .= xs[0];
+    for &x in xs { if F(best, x) { best .= x; } }
+    return best;
 }
 
 // The index of the element with the smallest / largest key F(x); -1 if empty.
-fn min_by<T, F>(xs: T[:]) -> i64 {
+fn min_by<T, F>(xs: const T[:]) -> i64 {
     if xs.len == 0 { return -1; }
     var best = 0;
-    var bk = F(xs[0]);
-    for x, i in xs {
+    var bk = F(&xs[0]);
+    for &x, i in xs {
         let k = F(x);
         if k < bk { bk = k; best = i; }
     }
     return best;
 }
-fn max_by<T, F>(xs: T[:]) -> i64 {
+fn max_by<T, F>(xs: const T[:]) -> i64 {
     if xs.len == 0 { return -1; }
     var best = 0;
-    var bk = F(xs[0]);
-    for x, i in xs {
+    var bk = F(&xs[0]);
+    for &x, i in xs {
         let k = F(x);
         if bk < k { bk = k; best = i; }
     }
@@ -499,12 +499,12 @@ fn last<T>(xs: T[:]) -> T& {
 }
 
 // The first i with !F(xs[i]), where F holds on a prefix of xs.
-fn lower_bound<T, F>(xs: T[:]) -> i64 {
+fn lower_bound<T, F>(xs: const T[:]) -> i64 {
     var lo = 0;
     var hi = xs.len;
     while lo < hi {
         let mid = lo + (hi - lo) / 2;
-        if F(xs[mid]) { lo = mid + 1; } else { hi = mid; }
+        if F(&xs[mid]) { lo = mid + 1; } else { hi = mid; }
     }
     return lo;
 }
@@ -629,28 +629,28 @@ fn find_pair(s: u8[:], a: const ByteSet&, d: i64, b: const ByteSet&) -> i64 {
 
 // ---- arrays: transforming ------------------------------------------------------
 
-fn map<T, F>(xs: T[:]) {
+fn map<T, F>(xs: const T[:]) {
     var out = [];
-    for x in xs { out.push(F(x)); }
+    for &x in xs { out.push(F(x)); }
     return out;
 }
 
-fn filter<T, F>(xs: T[:]) -> T[>..] {
+fn filter<T, F>(xs: const T[:]) -> T[>..] {
     var out: T[>..] = [];
-    for x in xs { if F(x) { out.push(copy(x)); } }
+    for &x in xs { if F(x) { out.push(copy(x)); } }
     return out;
 }
 
 // acc = F(acc, x) for each x, from the seed.
-fn fold<T, A, F>(xs: T[:], acc: A) -> A {
+fn fold<T, A, F>(xs: const T[:], acc: A) -> A {
     var a = acc;
-    for x in xs { a = F(a, x); }
+    for &x in xs { a = F(a, x); }
     return a;
 }
 
-fn sum<T>(xs: T[:]) -> T {
+fn sum<T>(xs: const T[:]) -> T {
     var s = default<T>();
-    for x in xs { s += x; }
+    for &x in xs { s += x; }
     return s;
 }
 

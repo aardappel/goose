@@ -2113,7 +2113,7 @@ inline void TypeCheck::CheckFor(ForLoop *x) {
             if (intemp) NoRelRefTempRead(x->iter, t, elem);
             x->iterkind = t->kind == TY_ARRAY ? IK_ARRAY : IK_SLICE;
             // Non-fixed elements bind by reference either way (§4.1).
-            if (x->byref && ClassOf(elem) != SC_FIXED) {
+            if (x->byref && ClassOf(elem) != SC_FIXED && !InGenericCode()) {
                 Warn(x, "redundant &: elements of this type bind by reference without it "
                         "(§4.1)");
             }
