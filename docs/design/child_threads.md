@@ -54,41 +54,41 @@ language. Section 1 is the problem with measurements, section 2 what the
 language already settles, section 3 the prior art, section 4 the design,
 section 6 the alternatives, section 7 the order to build in.
 
-**Status (branch `rfc-par-for`, November 2026).** Steps 1 to 4 of
-[section 7](#7-recommendation-and-order) are implemented as an experiment:
-the chunking builtins, the effect summary (`FnSpec::effects`,
+**Status (branch `rfc-par-for`, November 2026).** Steps 1 to 4 of [section
+7](#7-recommendation-and-order) are implemented as an experiment: the
+chunking builtins, the effect summary (`FnSpec::effects`,
 `FnSpec::outerwrites`), `par for` with structural ownership, integer
-reductions, the pool, `GOOSE_THREADS`, the sequential fallback under
-TinyCC, and `simd for` as the vectorizer's independence assertion
-(spec §11.3, reference §22, implementation.md §6.16). Two rules the
-note did not state were needed for soundness and are in the checker: a
-captured array the iterations write may be read in the body only at
-the loop variable's index, and so may any captured array that may be
-the same storage, where two parameters are known apart only by a
-`distinct` qualifier on one of them, checked at every call (spec §7.1;
-an inference from the exactness of their roots was tried first and
-dropped, since it failed late, in codegen, at the loop rather than at
-the call that passed one array twice). Child programs, the proven rule and the SPMD
-lowering are not implemented; `print` in a body stays excluded.
-Measured on the branch: a warm fork costs 3-5 µs; a pool of every
-logical CPU made a tiny loop's fork cost a millisecond (a preempted
-chunk holds the join), so the default pool leaves CPUs idle; the
-`simd for` assertion alone took the blur of `samples/22` from 10.8 ms to
-0.2 ms, where the threads could add nothing. The rule for users that
-follows, stated in spec §11.3, reference §22 and the tutorial: `par` is
-for a loop with milliseconds of work behind each fork and never for a
-small one, which `simd` serves at no cost. On the question this note
-left implicit, how `simd for` and `simd fn` go together: they are
-orthogonal. `simd fn` picks the instruction set a function's body is
-compiled for (versions per level, one dispatch per call); `simd for`
-tells the C compiler that one loop's iterations are independent, which
-is what lets it vectorize a loop over several slices of one element
-type at all, at whatever level the function is built for. A `simd for`
-without `simd fn` gets SSE2 lanes on x86-64 and is the common case, as
-`samples/22` is; a `simd fn` without `simd for` gains only where the
-loop vectorizes anyway and wants wider registers; a kernel that wants
-both writes a `simd fn` whose loop is a `simd for`, which is one line
-more than either.
+reductions, the pool, `GOOSE_THREADS`, the sequential fallback under TinyCC,
+and `simd for` as the vectorizer's independence assertion (spec §11.3,
+reference §22, implementation.md §6.16). Two rules the note did not state
+were needed for soundness and are in the checker: a captured array the
+iterations write may be read in the body only at the loop variable's index,
+and so may any captured array that may be the same storage, where two
+parameters are known apart only by a `distinct` qualifier on one of them,
+checked at every call (spec §7.1; an inference from the exactness of their
+roots was tried first and dropped, since it failed late, in codegen, at the
+loop rather than at the call that passed one array twice). A `simd for` body
+is inlined whole, every call in it whatever its size, and a callee no
+inliner removes is rejected there, so the C compiler always sees one loop.
+Child programs, the proven rule and the SPMD lowering are not implemented;
+`print` in a body stays excluded. Measured on the branch: a warm fork costs
+3-5 µs; a pool of every logical CPU made a tiny loop's fork cost a
+millisecond (a preempted chunk holds the join), so the default pool leaves
+CPUs idle; the `simd for` assertion alone took the blur of `samples/22` from
+10.8 ms to 0.2 ms, where the threads could add nothing. The rule for users
+that follows, stated in spec §11.3, reference §22 and the tutorial: `par` is
+for a loop with milliseconds of work behind each fork and never for a small
+one, which `simd` serves at no cost. On the question this note left
+implicit, how `simd for` and `simd fn` go together: they are orthogonal.
+`simd fn` picks the instruction set a function's body is compiled for
+(versions per level, one dispatch per call); `simd for` tells the C compiler
+that one loop's iterations are independent, which is what lets it vectorize
+a loop over several slices of one element type at all, at whatever level the
+function is built for. A `simd for` without `simd fn` gets SSE2 lanes on
+x86-64 and is the common case, as `samples/22` is; a `simd fn` without `simd
+for` gains only where the loop vectorizes anyway and wants wider registers;
+a kernel that wants both writes a `simd fn` whose loop is a `simd for`,
+which is one line more than either.
 
 ## 0. Summary
 
