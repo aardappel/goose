@@ -243,7 +243,7 @@ fn shuffle<T>(xs: T[:], r: rng&)         // Fisher-Yates
 ```
 
 ```goose
-var r = rng { os.random_seed() };   // or any fixed seed
+var r = rng { random_seed() };     // or any fixed seed
 let d = r.rand_range(6);            // 0 to 5
 let roll = r.rand_range(1, 6);      // a die: 1 to 6
 let height = 170.0 + 7.5 * r.rand_gaussian();
