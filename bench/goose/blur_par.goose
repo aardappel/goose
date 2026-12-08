@@ -13,7 +13,7 @@ import rng;
 let W = 2048;                            // BENCH_N
 let PASSES = 16;
 
-checkfree fn blur(src: u8[>..]&, dst: u8[>..]&) {
+checkfree fn blur(src: u8[>..]&, dst: distinct u8[>..]&) {
     par for y in 1..W - 1 {
         let lo = (y - 1) * W;
         let a = src[lo..lo + W];
