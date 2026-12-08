@@ -675,6 +675,12 @@ inline Val TypeCheck::CheckYield(Yield *y) {
                      fr.spec && fr.spec->sf ? cat(", ", fr.spec->sf->name, ",") : string(),
                      " would be suspended with it, and its variables are not the frame's "
                      "(coroutines.md 4.6); write the loop in the coro fn itself"));
+    // An iteration of a marked loop runs where and when the pool runs it,
+    // on a thread with no frame to suspend (§11.3).
+    if (auto pb = CurParBody())
+        Error(y, cat("yield cannot leave the body of a ", ParName(pb->loop),
+                     ": its iterations are independent of one another and of the coroutine's "
+                     "resumes (§11.3)"));
     auto ci = CurCoro();
     if (!ci)
         Error(y, cat("yield outside the body of a coro fn: fn ",

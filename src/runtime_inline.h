@@ -252,6 +252,8 @@ R"GSRT(enum {
     GS_E_CORODONE,     /* resume of a coroutine that has finished */
     GS_E_COROSTATE,    /* resume of a coroutine that is running, or of a corrupt frame */
     GS_E_COROANSWER,   /* a resume passed an answer the coroutine's yield does not accept */
+    GS_E_CHUNK,        /* chunk(k, n) with k outside 0..n, or n not positive */
+    GS_E_CHUNKBOUNDS,  /* chunk_at's bounds are not non-decreasing inside the array */
 };
 
 )GSRT"
@@ -1530,6 +1532,8 @@ R"GSRT(static const char *gs_errmsgs[] = {
     "resume of a coroutine that has finished",
     "resume of a coroutine that is running, or whose frame is corrupt",
     "a coroutine was resumed with an answer its yield does not accept",
+    "chunk index out of range",
+    "chunk_at bounds are not non-decreasing within the array",
 };
 
 )GSRT"
@@ -4322,7 +4326,13 @@ static void gs_pool_start(void) {
 )GSRT"
 R"GSRT(GS_API int64_t gs_par_chunks(int64_t lo, int64_t hi) {
     if (gs_inpar || gs_contain || hi - lo <= 1) return 1;
-    if (gs_pool.threads < 0) gs_pool_start();
+    if (gs_pool.threads < 0) {
+        /* Two program threads forking for the first time at once would each
+           start a pool, with two threads to an index. */
+        gs_mutex_lock(&gs_pool.mutex);
+        if (gs_pool.threads < 0) gs_pool_start();
+        gs_mutex_unlock(&gs_pool.mutex);
+    }
     int64_t chunks = gs_pool.threads + 1;
     if (chunks > hi - lo) chunks = hi - lo;
     return chunks;

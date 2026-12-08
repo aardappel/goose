@@ -619,7 +619,13 @@ static void gs_pool_start(void) {
 
 GS_API int64_t gs_par_chunks(int64_t lo, int64_t hi) {
     if (gs_inpar || gs_contain || hi - lo <= 1) return 1;
-    if (gs_pool.threads < 0) gs_pool_start();
+    if (gs_pool.threads < 0) {
+        /* Two program threads forking for the first time at once would each
+           start a pool, with two threads to an index. */
+        gs_mutex_lock(&gs_pool.mutex);
+        if (gs_pool.threads < 0) gs_pool_start();
+        gs_mutex_unlock(&gs_pool.mutex);
+    }
     int64_t chunks = gs_pool.threads + 1;
     if (chunks > hi - lo) chunks = hi - lo;
     return chunks;

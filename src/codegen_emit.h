@@ -1555,7 +1555,11 @@ inline void CodeGen::EmitParBody(ParLoop &pl) {
     for (auto &p : poolbases)
         Append(fnbody, "    uint8_t *", p.second, " = ", gnames[p.first], ".base;\n");
     fnbody += bodyout;
+    LineDir(code, x->line);
     Append(code, "static void ", curinfo->cname, "(", params, ") {\n", fnbody, "}\n\n");
+    // As after any function: the body's statements were written under their
+    // Goose lines, and what follows (a thunk, gs_init_globals) is not.
+    if (linedirs) Append(code, LINE_RESET, "\n");
     curspec = nullptr;
     curinfo = nullptr;
     markers = false;

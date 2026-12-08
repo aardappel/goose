@@ -60,7 +60,7 @@ the chunking builtins, the effect summary (`FnSpec::effects`,
 `FnSpec::outerwrites`), `par for` with structural ownership, integer
 reductions, the pool, `GOOSE_THREADS`, the sequential fallback under
 TinyCC, and `simd for` as the vectorizer's independence assertion
-(spec §11.3, reference §22, implementation.md §6.15). Two rules the
+(spec §11.3, reference §22, implementation.md §6.16). Two rules the
 note did not state were needed for soundness and are in the checker: a
 captured array the iterations write may be read in the body only at
 the loop variable's index, and so may any captured array that may be
