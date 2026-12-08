@@ -399,6 +399,11 @@ struct Param {
     TypeExpr *type = nullptr;   // Null = untyped, i.e. generic.
     Node *defaultval = nullptr; // What a call leaving the argument out passes (§7.1).
     bool isvar = false;
+    // `distinct`: the storage the parameter views is handed out by no other
+    // parameter of the same call, which every call site is checked for
+    // (TypeCheck::GetOrCreateSpec); a par for body reads it freely while
+    // writing another (§11.3).
+    bool isdistinct = false;
 };
 
 struct Field {
@@ -1415,11 +1420,6 @@ NODE(ForLoop)
     // (ForLoop::CgStmt).
     bool suspends = false;
     int par = 0;                // ParFlags: `simd for`, `par for`, `par simd for` (§11.3).
-    // Filled by typecheck for a marked loop: the parameter class roots
-    // whose distinctness (RootArg::exact) its race check relied on. That
-    // bit is final only once every call site is seen, so codegen checks
-    // them again (CodeGen::CheckParExact).
-    vector<VarDef *> parexactroots;
     // Filled by typecheck for a marked loop: the captured integer locals
     // the body accumulates, each with its one operator (§11.3); the fork
     // gives every chunk an accumulator of its own and folds them in chunk

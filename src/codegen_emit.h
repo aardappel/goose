@@ -1322,22 +1322,6 @@ inline void CodeGen::FindParLoops(FnSpec *owner, Node *n) {
 // The checker relied on these parameter classes being distinct storage,
 // which held at every call site it had seen (RootArg::exact); one seen
 // since may have handed the same storage to both.
-inline void CodeGen::CheckParExact(ForLoop *x) {
-    auto sp = curspec;
-    if (!sp) return;
-    for (auto cls : x->parexactroots)
-        for (size_t k = 1; k < sp->classroots.size(); k++)
-            if (sp->classroots[k] == cls)
-                for (size_t i = 0; i < sp->roots.size(); i++)
-                    if (sp->roots[i].cls == (int)k && !sp->roots[i].exact)
-                        Fail(x->line, cat("this ", TypeCheck::ParName(x), " reads ",
-                                          sp->params[i]->name, " while writing another "
-                                          "parameter of ", sp->sf->name, ", which a call of it "
-                                          "may hand the same storage as; read it only at the "
-                                          "loop variable's index, or take what you need from "
-                                          "it before the loop (§11.3)"));
-}
-
 // The declarations of a C parameter list, each as (type, name).
 static vector<pair<string, string>> SplitParams(const string &params) {
     vector<pair<string, string>> out;

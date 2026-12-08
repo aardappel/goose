@@ -2750,6 +2750,16 @@ fn scaled(a: i32, b: i32 = 0, c: f32 = 1.0) -> f32 { ... }   // scaled(2) is sca
 * Parameters are `let` bindings by default: they are not reassigned, and
   their contents are as writable as their type says (§4.4). `var` makes the
   (by-value) parameter a reassignable local.
+* `distinct` before a parameter's type, `out: distinct i64[:]`, states that
+  the storage the parameter views is handed out by no other parameter of
+  the same call. Every call is checked: an argument that may be the same
+  storage as another argument is an error at the call, and where two
+  arguments are parameters of the calling function, one of them must be
+  `distinct` too, so the obligation moves to the caller's calls. Inside the
+  function a `distinct` parameter aliases no other parameter, which is what
+  lets the body of a marked loop read one array beside the loop variable's
+  index while writing another (§11.3). The type must hold a reference or
+  slice: a value has no storage to tell apart.
 * A parameter with no type annotation is generic (Lobster-style). Explicit
   `<T>` parameters express same-type constraints and let signatures name
   types. Return types may be omitted where they can be inferred (they are
@@ -5001,11 +5011,11 @@ or count, the index binder of an array form):
 * **No racing reads.** A captured array or slice that the iterations write,
   through `for &x`, `a[i]` or a chunk, is read in the body only at the loop
   variable's index or for its length, and so is any captured array or slice
-  that may be the same storage. Two parameters of the function are the same
-  storage only where a call handed them the same storage, which specializes
-  the function apart from the calls that did not (§7.7, §9.2); a parameter
-  and a global of a type a slice can view may be the same storage; a local
-  of the function is never another's.
+  that may be the same storage. Two parameters of the function may be the
+  same storage unless one of them is `distinct` (§7.1), which every call of
+  the function is checked for; a parameter and a global of a type a slice
+  can view may be the same storage; a local of the function is never
+  another's.
 
 A `par for` reached while its thread is running an iteration of another,
 written in that body or reached through a call, runs its iterations on

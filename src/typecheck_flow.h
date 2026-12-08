@@ -3661,20 +3661,16 @@ inline void TypeCheck::PropagateEffects(FnSpec *callee) {
 }
 
 // Whether the storage rooted at a and at b can be one: two parameter
-// classes are two call-site roots, distinct storage where both are exact
-// (RootArg::exact, which codegen confirms once every call site is seen);
-// a class may stand for a global's storage, never for a local's (§9.2).
-inline bool TypeCheck::MayAlias(VarDef *a, VarDef *b, ForLoop *x) {
+// classes are two call-site roots, which some call may hand one storage
+// unless either parameter is `distinct`, a claim every call site is checked
+// for (GetOrCreateSpec); a class may stand for a global's storage, never
+// for a local's (§9.2).
+inline bool TypeCheck::MayAlias(VarDef *a, VarDef *b) {
     if (!a || !b) return false;   // Static data is never written.
     if (a == b) return true;
     if (IsTemp(a) || IsTemp(b)) return false;
     auto ca = IsClassRoot(a), cb = IsClassRoot(b);
-    if (ca && cb) {
-        if (!ClassExact(a) || !ClassExact(b)) return true;
-        x->parexactroots.push_back(a);
-        x->parexactroots.push_back(b);
-        return false;
-    }
+    if (ca && cb) return !ClassDistinct(a) && !ClassDistinct(b);
     if (ca || cb) {
         // A class is written here, so it is not read-only storage; a scalar
         // global is reached only through a reference parameter.
@@ -3694,14 +3690,32 @@ inline bool TypeCheck::MayAlias(VarDef *a, VarDef *b, ForLoop *x) {
     return false;
 }
 
-inline bool TypeCheck::ClassExact(VarDef *cls) {
+// The parameter of the current specialization whose class root is cls, or
+// -1 (the first of them, where a call handed one storage to several).
+inline int TypeCheck::ClassParam(VarDef *cls) {
     auto sp = CurRealFrame().spec;
-    if (!sp) return false;
+    if (!sp) return -1;
     for (size_t k = 1; k < sp->classroots.size(); k++)
         if (sp->classroots[k] == cls)
-            for (auto &ra : sp->roots)
-                if (ra.cls == (int)k) return ra.exact;
-    return false;
+            for (size_t i = 0; i < sp->roots.size(); i++)
+                if (sp->roots[i].cls == (int)k) return (int)i;
+    return -1;
+}
+
+inline bool TypeCheck::ClassDistinct(VarDef *cls) {
+    auto i = ClassParam(cls);
+    auto sf = CurRealFrame().spec->sf;
+    return i >= 0 && (size_t)i < sf->params.size() && sf->params[(size_t)i].isdistinct;
+}
+
+// A written root as a diagnostic names it: the parameter it is the class of,
+// or the variable.
+inline string TypeCheck::ClassParamName(VarDef *w) {
+    if (!IsClassRoot(w)) return string(w->name);
+    auto i = ClassParam(w);
+    auto sp = CurRealFrame().spec;
+    if (i < 0 || (size_t)i >= sp->params.size()) return "a parameter";
+    return cat("parameter ", sp->params[(size_t)i]->name);
 }
 
 // The body once checked: what it and its callees do beside writing what
@@ -3776,13 +3790,19 @@ inline void TypeCheck::CheckParBody(ForLoop *x, ParBody &pb) {
             roots.push_back(v);
         }
         for (auto w : pb.written)
-            for (auto r : roots)
-                if (MayAlias(r, w, x))
-                    Error(uses[0], cat(v->name, " may alias ",
-                                       IsClassRoot(w) ? string("a parameter") : string(w->name),
-                                       ", which the iterations of this ", what,
+            for (auto r : roots) {
+                if (!MayAlias(r, w)) continue;
+                if (r == w)
+                    Error(uses[0], cat(v->name, " is storage the iterations of this ", what,
                                        " write (§11.3): read it only at the loop variable's "
                                        "index, or take what you need from it before the loop"));
+                auto both = IsClassRoot(r) && IsClassRoot(w);
+                Error(uses[0], cat(v->name, " may alias ", ClassParamName(w),
+                                   ", which the iterations of this ", what, " write (§11.3): ",
+                                   both ? "declare one of the two parameters distinct (§7.1), " : "",
+                                   "read it only at the loop variable's index, or take what you "
+                                   "need from it before the loop"));
+            }
     }
 }
 

@@ -1719,6 +1719,31 @@ inline FnSpec *TypeCheck::GetOrCreateSpec(MatchInfo &mi, vector<Val> &argvals, N
         if (ra.exact) ra.pool = PoolOf(r);
         classify(ra, r);
     }
+    // A `distinct` parameter's storage is handed out by no other parameter
+    // of the call (§7.1). Two roots that are classes of the calling function
+    // may be one storage, unless one of them is a distinct parameter of the
+    // caller's, whose own calls are checked the same way.
+    for (size_t i = 0; i < mi.paramtypes.size() && i < sf->params.size(); i++) {
+        if (!sf->params[i].isdistinct) continue;
+        auto &pn = sf->params[i].name;
+        if (!IsRefOrSlice(mi.paramtypes[i]) && !HoldsPlainRef(mi.paramtypes[i]))
+            Error(callnode, cat("parameter ", pn, " of ", sf->name, " is distinct, but its type "
+                                "holds no reference or slice: there is no storage to tell "
+                                "apart (§7.1)"));
+        auto r = argroots[i];
+        if (!r) continue;
+        for (size_t j = 0; j < mi.paramtypes.size(); j++) {
+            if (j == i || !argroots[j]) continue;
+            auto al = MayAliasRoots(r, roots[i].exact, argroots[j], roots[j].exact);
+            if (al == AL_DEFER && (ClassDistinct(r) || ClassDistinct(argroots[j]))) al = AL_NO;
+            if (al != AL_NO)
+                Error(callnode, cat("parameter ", pn, " of ", sf->name, " is distinct, but this "
+                                    "call may hand it the storage of ", sf->params[j].name,
+                                    " too", al == AL_DEFER ? ": both arguments are parameters "
+                                    "of the calling function, and neither is distinct" : "",
+                                    " (§7.1)"));
+        }
+    }
     // Preserve an owner's relationship to a separately supplied component.
     // This is a storage path, not a uniqueness assumption about the owner type.
     for (size_t i = 0; i < roots.size(); i++) {

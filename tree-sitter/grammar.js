@@ -278,7 +278,9 @@ module.exports = grammar({
     parameter: $ => seq(
       optional('var'),
       field('name', $.identifier),
-      optional(seq(':', field('type', $._type))),
+      // `distinct` before the type: no other parameter of a call views
+      // the same storage.
+      optional(seq(':', optional('distinct'), field('type', $._type))),
       optional(seq('=', field('default', $._expression))),
     ),
 

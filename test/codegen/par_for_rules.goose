@@ -41,7 +41,7 @@ fn filter(vals: const i64[:], keep: i64[:], counts: i64[:], threshold: i64) {
     }
 }
 
-fn hypots(ps: const Particle[:], out: f64[:]) {
+fn hypots(ps: const Particle[:], out: distinct f64[:]) {
     par for k in bounds_of(ps.len).len - 1 {
         let b = bounds_of(ps.len);
         let mine = out.chunk_at(b, k);
@@ -76,6 +76,24 @@ fn nested(grid: i64[:], w: i64) {
         let row = grid.chunk(y, grid.len / w);
         par for &c, x in row { c = y * 10 + x; }
     }
+}
+
+// A stencil reads its source beside the loop variable's index, so the two
+// slices must be known apart: distinct, which every call is checked for (§7.1).
+fn smooth(out: distinct f32[:], src: const f32[:]) {
+    assert(out.len == src.len);
+    par simd for &o, i in out {
+        let l = if i > 0 { i - 1 } else { i };
+        let r = if i + 1 < src.len { i + 1 } else { i };
+        o = (src[l] + src[i] + src[r]) / 3.0;
+    }
+}
+
+// Distinct parameters handed on: the caller's own distinct parameters stand
+// for what its calls were checked for.
+fn smooth_twice(out: distinct f32[:], tmp: distinct f32[:], src: const f32[:]) {
+    smooth(tmp, src);
+    smooth(out, tmp);
 }
 
 fn main() {
@@ -115,4 +133,9 @@ fn main() {
     grid.resize(12, 0);
     nested(grid, 4);
     print(grid);
+
+    var sm: f32[>..] = [0.0, 0.0, 0.0, 0.0];
+    var tmp: f32[>..] = [0.0, 0.0, 0.0, 0.0];
+    smooth_twice(sm, tmp, fs);
+    print(tmp, " ", sm);
 }

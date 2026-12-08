@@ -147,7 +147,7 @@ inline string FnHeader(const SFunction *sf) {
         if (i) s += ", ";
         if (p.isvar) s += "var ";
         s += p.name;
-        if (p.type) Append(s, ": ", TypeText(p.type));
+        if (p.type) Append(s, p.isdistinct ? ": distinct " : ": ", TypeText(p.type));
         if (p.defaultval) s += " = ...";
     }
     s += ")";
@@ -825,7 +825,7 @@ inline HoverText HoverOf(const Located &loc, const Occurrence &occ) {
             auto &p = *occ.param;
             h.header = cat("parameter ", p.isvar ? "var " : "", p.name);
             if (p.type) {
-                Append(h.header, ": ", TypeText(p.type));
+                Append(h.header, p.isdistinct ? ": distinct " : ": ", TypeText(p.type));
             } else {
                 // Untyped: what the specializations gave it.
                 auto idx = (size_t)(occ.param - occ.sf->params.data());

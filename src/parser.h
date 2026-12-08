@@ -316,6 +316,14 @@ struct Parser {
         return lex.tok == T_IDENT && lex.attr == "pure" && lex.PeekTok() == T_FN;
     }
 
+    // `distinct` before a parameter's type (§7.1): a keyword only where a
+    // type follows it, as `linear` is.
+    bool AtDistinct() {
+        if (lex.tok != T_IDENT || lex.attr != "distinct") return false;
+        auto next = lex.PeekTok();
+        return next == T_IDENT || next == T_CONST || next == T_COLONCOLON || IsPrimTypeToken(next);
+    }
+
     // `par` before `for` or `simd for` (§11.3), a statement start.
     bool AtPar() {
         return lex.tok == T_IDENT && lex.attr == "par" &&
@@ -1005,7 +1013,11 @@ struct Parser {
                 p.name = ExpectIdent("parameter list");
                 for (auto &prev : sf->params)
                     if (prev.name == p.name) Error(cat("duplicate parameter name: ", p.name));
-                if (IsNext(T_COLON)) p.type = ParseType();
+                if (IsNext(T_COLON)) {
+                    p.isdistinct = AtDistinct();
+                    if (p.isdistinct) lex.Next();
+                    p.type = ParseType();
+                }
                 if (sf->iscoro && !p.type)
                     Error(cat("coro fn parameter ", p.name, " needs a type: the parameters are "
                               "the fields of the coroutine's frame"));

@@ -419,8 +419,10 @@ struct TypeCheck {
     void NoteEffect(int bits);
     void PropagateEffects(FnSpec *callee);
     void CheckParBody(ForLoop *x, ParBody &pb);
-    bool MayAlias(VarDef *a, VarDef *b, ForLoop *x);
-    bool ClassExact(VarDef *cls);
+    bool MayAlias(VarDef *a, VarDef *b);
+    int ClassParam(VarDef *cls);
+    string ClassParamName(VarDef *w);
+    bool ClassDistinct(VarDef *cls);
     static const char *ParName(const ForLoop *x) {
         return x->par & PF_PAR ? (x->par & PF_SIMD ? "par simd for" : "par for") : "simd for";
     }

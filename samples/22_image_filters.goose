@@ -44,7 +44,7 @@ fn generate(img: u8[>..]&) {
 
 // A 3x3 box blur of the interior; the border is copied. The rows are
 // sliced once per output row, and the inner loop indexes those.
-fn blur(src: u8[:], dst: u8[:]) {
+fn blur(src: u8[:], dst: distinct u8[:]) {
     assert(src.len == W * H && dst.len == W * H);
     copy_from(dst[..W], src[..W]);
     copy_from(dst[(H - 1) * W..], src[(H - 1) * W..]);
@@ -66,7 +66,7 @@ fn blur(src: u8[:], dst: u8[:]) {
 }
 
 // Sobel edge magnitude, same shape: two 3x3 kernels, one per axis.
-fn sobel(src: u8[:], dst: u8[:]) {
+fn sobel(src: u8[:], dst: distinct u8[:]) {
     assert(src.len == W * H && dst.len == W * H);
     fill(dst[..W], 0);
     fill(dst[(H - 1) * W..], 0);

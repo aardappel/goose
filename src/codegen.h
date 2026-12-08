@@ -707,7 +707,6 @@ struct CodeGen {
     void FindParLoops(FnSpec *owner, Node *n);
     void GenParFork(ForLoop *x);
     void EmitParBody(ParLoop &pl);
-    void CheckParExact(ForLoop *x);
     static int FreeVarIndex(const SpecInfo &si, const VarDef *v);
     string SigParams(FnSpec *sp, bool decls, bool er = false);
     string SigRet(FnSpec *sp);

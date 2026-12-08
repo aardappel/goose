@@ -64,9 +64,11 @@ TinyCC, and `simd for` as the vectorizer's independence assertion
 note did not state were needed for soundness and are in the checker: a
 captured array the iterations write may be read in the body only at
 the loop variable's index, and so may any captured array that may be
-the same storage, where two parameters are known apart by the
-exactness of their classes (`RootArg::exact`) rather than by a
-`distinct` annotation. Child programs, the proven rule and the SPMD
+the same storage, where two parameters are known apart only by a
+`distinct` qualifier on one of them, checked at every call (spec §7.1;
+an inference from the exactness of their roots was tried first and
+dropped, since it failed late, in codegen, at the loop rather than at
+the call that passed one array twice). Child programs, the proven rule and the SPMD
 lowering are not implemented; `print` in a body stays excluded.
 Measured on the branch: a warm fork costs 3-5 µs; a pool of every
 logical CPU made a tiny loop's fork cost a millisecond (a preempted

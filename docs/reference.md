@@ -3467,6 +3467,12 @@ order-independent. Spec §7.1.
   contents are as writable as its type says. `var b: f64` makes a by-value
   parameter a reassignable local.
 * A parameter with no type is generic ([section 18](#18-generics-and-function-values)).
+* **`distinct`.** `out: distinct i64[:]` promises that no other argument of a
+  call views the same storage. The compiler checks each call, and where two
+  arguments are the caller's own parameters, the caller must declare one of
+  them `distinct` as well. A `par for` or `simd for` body may then read
+  `src` beside the loop variable's index while writing `out`
+  ([section 22](#22-threads)). The type must hold a reference or slice.
 * A reference parameter, `n: i64&`, binds an lvalue of the pointee type
   without `&`. A slice parameter takes every array kind. A by-value
   non-fixed parameter, `xs: u8[>..]`, is constructed in the argument slot
@@ -4609,9 +4615,10 @@ Inside the body, with `i` the loop variable:
   iteration. Loops written inside the body break and continue as usual.
 * An array the iterations write is read only at the loop variable's index
   (and for its length), and so is any array that might be the same storage.
-  Two slice parameters are distinct storage when every call passes them
-  distinct arrays, which the compiler knows per instantiation; a program
-  that passes the same array as both is rejected where it would race.
+  Two parameters may be the same storage unless one of them is declared
+  `distinct` ([Parameters](#parameters)), which every call is then checked
+  for: a call that hands the same array to both is rejected at the call, and
+  the body reads the other one freely.
 
 A `par for` inside another's body, or in a function it calls, runs its
 iterations on the thread it is reached on, so a function with a `par for`
@@ -4943,7 +4950,8 @@ varint i8 i16 i32 i64 u8 u16 u32 u64 f32 f64`.
 (after a `return` value), `upto` (after an unsigned type in a type),
 `inline`, `checkfree` and `trusted` (before `fn`, `recursive`, `simd` or
 `thread_fn`), `deprecated` (before the other function qualifiers, optionally
-followed by a string), `linear` (before a type), `fields`, `variants` and
+followed by a string), `linear` (before a type), `distinct` (before a
+parameter's type), `fields`, `variants` and
 `types` (in a `const for` header),
 `has_default`, `same` and `holds_linear` (in a `const if` or `const assert`
 condition), `assert` (after `const`), `coro` (before `fn`), and in a

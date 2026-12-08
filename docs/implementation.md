@@ -6585,11 +6585,11 @@ A marked loop (spec §11.3, `ForLoop::par`) is checked by the rules in
   check keeps every mention of a captured variable that is not at the loop
   variable's index, a chunk at it, or a length (`freeuses`), and after the
   body compares their roots with the roots the body wrote (`MayAlias`): two
-  parameter classes are distinct storage where every call site rooted them
-  exactly (`RootArg::exact`), which the loop records (`parexactroots`) and
-  codegen confirms once every call site is seen (`CheckParExact`), since
-  the bit is not part of the specialization key; a class may be a global's
-  storage and never a local's. The rules apply to the code of the frame the
+  parameter classes may be one storage unless either parameter is
+  `distinct` (`ClassDistinct`), a claim `GetOrCreateSpec` checks at every
+  call against the arguments' roots (`MayAliasRoots`), handing it up to the
+  caller's own calls where both arguments are the caller's parameters; a
+  class may be a global's storage and never a local's. The rules apply to the code of the frame the
   loop is in; a nested function called from the body is judged by its
   summary, so a specialization is never checked twice.
 * **`simd for` in place.** `ForLoop::CgStmt` emits the one plain C loop

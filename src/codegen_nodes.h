@@ -1139,7 +1139,6 @@ inline void While::CgStmt(CodeGen &cg) {
 }
 
 inline void ForLoop::CgStmt(CodeGen &cg) {
-    if (par) cg.CheckParExact(this);
     if (par & PF_PAR) {
         cg.GenParFork(this);
         return;
