@@ -1838,7 +1838,11 @@ whole cycle has been checked.
   so no struct, variant or array literal holds such a reference, even where
   the literal itself is passed down or returned. `f(S { a[..] })` is an
   error, as `let s = S { a[..] };` is. So is binding a global reference or
-  slice variable to one, since a global is storage as well.
+  slice variable to one, since a global is storage as well. For the same
+  reason, a grow-shrink array cannot receive a function result into which
+  self-relative links were stored: shrinking the receiver would free
+  elements those stored links still name (a result whose links are all null
+  or only `self` is still accepted).
   What counts is where a reference *may* point, whatever its root says. A
   value that may be any of several (§9.2) is stored only where each of them
   could be. A parameter given a value that may point into the array is not

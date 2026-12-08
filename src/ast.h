@@ -793,6 +793,8 @@ struct Val : Prov {
     // two types say where they first did not agree.
     bool joinslice = false;
     bool joinhasslice = false;
+    // Value may hold self-relative links stored into its own storage (§5.2).
+    bool hasselfrellinks = false;
     Node *joinat = nullptr;
     TypeExpr *joina = nullptr;
     TypeExpr *joinb = nullptr;
@@ -1975,6 +1977,7 @@ struct VarDef {
     // that class's storage holds (RootAlt::classread).
     Roots contents;
     bool contentbyteview = false; // A stored reference may view raw typed storage.
+    bool hasselfrellinks = false; // A self-relative link was stored into this storage (§5.2).
     // A store other than a parameter's binding has been made into it, in
     // any round of a cycle's check (TypeCheck::HeldParam).
     bool storedinto = false;
@@ -2496,6 +2499,11 @@ struct FnRecord {
         int result = -1;
     };
     vector<RelativeStore> relativestores;
+    // Results that may hold a self-relative link between elements (rejected at
+    // a grow-shrink receiver, §5.2), and parameter classes or outer roots into
+    // which the body stored such a link.
+    set<int> selfrelresults;
+    set<VarDef *> selfrelroots;
     // Whether this specialization can resume its immediate Goose caller.
     // A return-from to an outer body does not, although its C function returns
     // normally to propagate that exit. Unknown recursive calls may return.

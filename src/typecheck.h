@@ -527,6 +527,7 @@ struct TypeCheck {
     }
     bool RelativeDestination(const Roots &source, Dest dest, Node *at, bool record,
                              bool forwarding = false);
+    void NoteSelfRelStore(const Dest &dest);
     void CheckCalleeRelative(Call *call, FnSpec *spec, vector<Val> &args);
     bool ResultLayoutFits(TypeExpr *from, TypeExpr *to);
     // Root owners construct only as a declaration's immediate initializer.

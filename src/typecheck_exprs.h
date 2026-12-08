@@ -1311,6 +1311,11 @@ inline bool TypeCheck::FitsPlain(Val &v, TypeExpr *dt) {
                               fitnode ? fitnode->line : Line {});
         }
     }
+    if (dt->kind == TY_ARRAY && dt->arr->akind == A_GROWSHRINK && v.hasselfrellinks) {
+        fitfail = cat("cannot receive a value holding self-relative references into ",
+                      TypeStr(dt), ": a shrink would free elements those links still name (§5.2)");
+        return false;
+    }
     // A value other than a reference or slice is stored whole, so whether
     // its contents are read-only is for the slot's type to say (§9.5):
     // `const` is added implicitly, and a copy of a const value is a fresh
@@ -1470,6 +1475,7 @@ inline bool TypeCheck::FitsPlain(Val &v, TypeExpr *dt) {
                                   : cat("this reference is rooted at ", vroot));
                     return false;
                 }
+                if (!dt->ref->pool && recordingrelative) NoteSelfRelStore(curdst);
                 v.type = dt;
                 return true;
             }
