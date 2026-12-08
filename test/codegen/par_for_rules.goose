@@ -5,6 +5,7 @@
 // program's output is the sequential loops' whatever runs them.
 
 import math;
+import std;
 
 struct Particle { x: f64, v: f64 }
 
@@ -26,6 +27,22 @@ fn sum_of_squares(xs: const i64[:]) -> i64 {
     var total = 0;
     par for &x in xs { total += x * x; }
     return total;
+}
+
+// min and max reductions: `x = min(x, e)`, the variable first, with std's
+// two-argument min and max; the receiver spelling is the same call.
+fn extremes(xs: const i64[:]) -> i64, i64 {
+    var lo = xs[0];
+    var hi = xs[0];
+    par for x in xs { lo = min(lo, x); hi = hi.max(x); }
+    return lo, hi;
+}
+
+fn widest(xs: const u8[:]) -> u8, u8 {
+    var lo: u8 = 255;
+    var hi: u8 = 0;
+    par simd for x in xs { lo = min(lo, x); hi = max(hi, x); }
+    return lo, hi;
 }
 
 let P = 3;
@@ -112,6 +129,11 @@ fn main() {
     print(sq);
     print(sum_of_squares(xs));
     print(count_odd(xs));
+    let lo, hi = extremes(xs);
+    var bs: u8[>..] = [];
+    for i in 1000 { bs.push(((i * 37) % 251 + 2) as u8); }
+    let blo, bhi = widest(bs);
+    print(lo, " ", hi, " ", blo, " ", bhi);
 
     var keep: i64[>..] = [];
     keep.resize(xs.len, 0);
@@ -134,7 +156,7 @@ fn main() {
     nested(grid, 4);
     print(grid);
 
-    var sm: f32[>..] = [0.0, 0.0, 0.0, 0.0];
+    var sm:  f32[>..] = [0.0, 0.0, 0.0, 0.0];
     var tmp: f32[>..] = [0.0, 0.0, 0.0, 0.0];
     smooth_twice(sm, tmp, fs);
     print(tmp, " ", sm);

@@ -72,7 +72,10 @@ is inlined whole, every call in it whatever its size, and a callee no
 inliner removes is rejected there, so the C compiler always sees one loop.
 A float `reduce var` is a reduction in a fixed shape of blocks and lanes
 (spec §11.3), the same bits under every chunk count and from every loop
-kind. Child programs, the proven rule and the SPMD lowering are not
+kind; `min` and `max` reductions are the shape `x = min(x, e)` with `std`'s
+two-argument `min` and `max`, the variable first, an integer unmarked and a
+float as a `reduce var`. Child programs, the proven rule, the SPMD lowering
+and an argmin are not
 implemented;
 `print` in a body stays excluded. Measured on the branch: a warm fork costs
 3-5 µs; a pool of every logical CPU made a tiny loop's fork cost a
@@ -502,6 +505,22 @@ every machine and from `simd for` and `par for` alike; the price is that
 the sum is not the sequential loop's past 256 iterations, which the mark
 makes the program's stated choice.
 
+Every system names `min` and `max` among its reductions: OpenMP's
+`reduction(min: x)` clause, Fortran 2023's `DO CONCURRENT ... REDUCE(MIN:
+x)`, Chapel's `with (min reduce m)`; Numba recognizes `x = min(x, v)` in a
+`prange` body instead, with the program seeding the identity, and Kokkos's
+`MinLoc` and `MinFirstLoc` carry the index along, the first index on a tie,
+so that an argmin is deterministic. Goose takes the recognized shape and
+no clause: `x = min(x, e)` or `x = max(x, e)` with `std`'s two-argument
+`min` and `max`, the variable first, so that every compare keeps the
+variable on a tie and skips a `NaN` element as the sequential loop's does;
+the variable second is refused, its ties and `NaN`s resolving the other
+way. The result is a value the loop compared, so even a float comes out as
+the sequential loop's up to the sign of a zero; a float is admitted as a
+`reduce var` all the same, the lanes being what vectorizes a `simd for`
+min and the shape being what the mark means. An argmin is a per-chunk
+element in v1.
+
 ### 3.5 What to take
 
 * The parent blocks in the construct; the construct is a loop. Rust's
@@ -520,7 +539,8 @@ makes the program's stated choice.
 * Lazy pool, cores less one, caller runs chunk 0, spin then park, no
   stealing in v1.
 * Integer reductions in any order; a float only as a `reduce var`, in a
-  fixed shape of blocks and lanes; other float sums go through
+  fixed shape of blocks and lanes; `min` and `max` as the recognized shape
+  `x = min(x, e)`, the variable first; other float sums go through
   per-iteration elements.
 
 ## 4. The design
@@ -815,9 +835,9 @@ How a value gets out of an iteration, in order of preference:
    `chunk_at`. Memory is the input's size, the output is written in place,
    and nothing is copied. This is the GPU and ISPC idiom for compaction.
 3. **An integer reduction.** `total += f(i)`, `count++`, `bits |= m`,
-   `best = max(best, v)`: a local integer of the enclosing function
-   accumulated by one associative operation and not otherwise read in the
-   body. The compiler keeps one accumulator per chunk and combines them in
+   `best = max(best, v)` (`std`'s two-argument `max`, the variable
+   first): a local integer of the enclosing function accumulated by one
+   associative operation and not otherwise read in the body. The compiler keeps one accumulator per chunk and combines them in
    chunk order at the join. Integers are exact in any order, so the result
    is the sequential result. A float is admitted only as a `reduce var`,
    whose declaration accepts a fixed shape of accumulation that is not the

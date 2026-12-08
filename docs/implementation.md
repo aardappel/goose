@@ -6575,10 +6575,14 @@ A marked loop (spec §11.3, `ForLoop::par`) is checked by the rules in
   at the loop variable (`CheckLValue`'s index case), a chunk at it
   (`CheckBuiltin`) and the `for &x` binder get that writability back; a
   whole write to a captured `var` with one compound operator registers a
-  reduction (`ParCapturedWrite`): an integer under any of them, a float
-  declared `reduce var` (`VarDecl::isreduce`, carried to the `VarDef` and
-  through `Clone1` and `Cp1`) under `+=`, `-=` or `*=`; any other write
-  into captured storage is an error naming the variable. Effects are summarized per
+  reduction (`ParCapturedWrite`, a `ReduceOp`): an integer under any of
+  them, a float declared `reduce var` (`VarDecl::isreduce`, carried to the
+  `VarDef` and through `Clone1` and `Cp1`) under `+=`, `-=` or `*=`; `x =
+  min(x, e)` and `x = max(x, e)` with `std`'s two-argument `min` or `max`
+  are judged once the call is resolved (`ParCapturedAssign`), the
+  variable's mention as the first argument joining the reduction's own
+  (`reductionwrites`); any other write into captured storage is an error
+  naming the variable. Effects are summarized per
   specialization as the bodies are checked (`FnSpec::effects`, the builtins
   and externs called, variable-size locals and temporaries; and
   `FnSpec::outerwrites`, the free variables and globals a body or its
@@ -6626,10 +6630,13 @@ A marked loop (spec §11.3, `ForLoop::par`) is checked by the rules in
   GS_PAR`, else the thunk once over the whole range. The thunk sets
   `gs_gl` and calls the body with the environment's members; for a
   reduction it passes `&env.gs_red<k>[chunk]`, an accumulator per chunk
-  (`GS_PAR_MAXCHUNKS` of them) that the fork site sets to the operator's
-  identity for `gs_par_chunks(lo, hi)` chunks and folds into the variable
-  in chunk order after the join, `+` for the `-=` and `--` forms, whose
-  chunks accumulate the negated sum. A loop with a float reduction
+  (`GS_PAR_MAXCHUNKS` of them) that the fork site sets to the operation's
+  identity for `gs_par_chunks(lo, hi)` chunks (`ReduceIdentity`: the
+  type's greatest or least value for `min` and `max`, an infinity for a
+  float's) and folds into the variable in chunk order after the join
+  (`ReduceFold`: `+` for the `-=` and `--` forms, whose chunks accumulate
+  the negated sum, and for `min` and `max` the compare `std`'s functions
+  make, the accumulated value first). A loop with a float reduction
   (`CodeGen::BlockedLoop`) is outlined whether `par` or not: the fork cuts
   the range into `min(n, GS_RED_BLOCKS)` blocks, the thunk's range is the
   block indices, the environment carries the range's length and block

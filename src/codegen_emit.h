@@ -1489,12 +1489,10 @@ inline void CodeGen::GenParFork(ForLoop *x) {
     }
     for (size_t r = 0; r < x->reductions.size(); r++) {
         auto [vd, op] = x->reductions[r];
-        auto ct = CT(vd->type);
         auto flt = vd->type->kind == TY_FLT;
-        auto ident = op == T_MULEQ ? "1" : op == T_ANDEQ ? cat("(", ct, ")-1") : string("0");
         auto c = T();
         L("for (int64_t ", c, " = 0; ", c, " < ", flt ? blocks : chunks, "; ", c, "++) ", env,
-          flt ? ".gs_blk" : ".gs_red", r, "[", c, "] = ", ident, ";");
+          flt ? ".gs_blk" : ".gs_red", r, "[", c, "] = ", ReduceIdentity(op, vd->type), ";");
     }
     if (parloop) {
         L("#if GS_PAR");
@@ -1509,15 +1507,11 @@ inline void CodeGen::GenParFork(ForLoop *x) {
     for (size_t r = 0; r < x->reductions.size(); r++) {
         auto [vd, op] = x->reductions[r];
         auto flt = vd->type->kind == TY_FLT;
-        // A chunk's or block's `-=` or `--` accumulates the negated sum, so
-        // `+` folds it.
-        auto fold = op == T_MULEQ ? "*" : op == T_ANDEQ ? "&" : op == T_OREQ ? "|"
-                    : op == T_XOREQ ? "^" : "+";
         auto loc = VarLoc(vd).s;
         auto c = T();
         L("for (int64_t ", c, " = 0; ", c, " < ", flt ? blocks : chunks, "; ", c, "++) ", loc, " = (",
-          CT(vd->type), ")(", loc, " ", fold, " ", env, flt ? ".gs_blk" : ".gs_red", r, "[", c,
-          "]);");
+          CT(vd->type), ")(",
+          ReduceFold(op, loc, cat(env, flt ? ".gs_blk" : ".gs_red", r, "[", c, "]")), ");");
     }
 }
 
@@ -1592,7 +1586,7 @@ inline void CodeGen::EmitParBody(ParLoop &pl) {
             if (vd->type->kind != TY_FLT) continue;
             L(CT(vd->type), " gs_lane", r, "[GS_RED_LANES];");
             L("for (int gs_j = 0; gs_j < GS_RED_LANES; gs_j++) gs_lane", r, "[gs_j] = ",
-              op == T_MULEQ ? "1" : "0", ";");
+              ReduceIdentity(op, vd->type), ";");
         }
         L("for (int64_t gs_i0 = gs_s; gs_i0 < gs_e; gs_i0 += GS_RED_LANES) {");
         ind++;
@@ -1645,11 +1639,10 @@ inline void CodeGen::EmitParBody(ParLoop &pl) {
         for (size_t r = 0; r < x->reductions.size(); r++) {
             auto [vd, op] = x->reductions[r];
             if (vd->type->kind != TY_FLT) continue;
-            // The lanes fold in lane order; `+` folds the `-=` lanes, which
-            // hold negated sums.
+            // The lanes fold in lane order.
             L("for (int gs_j = 0; gs_j < GS_RED_LANES; gs_j++) gs_blk", r, "[gs_b] = (",
-              CT(vd->type), ")(gs_blk", r, "[gs_b] ", op == T_MULEQ ? "*" : "+", " gs_lane", r,
-              "[gs_j]);");
+              CT(vd->type), ")(",
+              ReduceFold(op, cat("gs_blk", r, "[gs_b]"), cat("gs_lane", r, "[gs_j]")), ");");
         }
         ind--;
         L("}");

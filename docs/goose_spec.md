@@ -4991,12 +4991,15 @@ or count, the index binder of an array form):
   owned, and neither is a slice `a[lo..hi]` taken in the body.
 * **Reductions.** A captured `var` that the body updates with one compound
   operator, always the same one, and does not otherwise mention, is a
-  reduction. An integer `var` is one under any of `+=`, `-=`, `*=`, `&=`,
-  `|=`, `^=`, `++`, `--`: the loop leaves in it what the sequential loop
-  would, integers being exact in any order of accumulation. A float `var`
-  is one only if it is declared `reduce var`, under `+=`, `-=` or `*=`: the
-  declaration states that the program accepts a fixed order of
-  accumulation that is not the sequential loop's. The range is cut into at
+  reduction; so is one the body updates only as `x = min(x, e)` or `x =
+  max(x, e)`, with `std`'s two-argument `min` or `max` and the variable as
+  the first argument. An integer `var` is one under any of `+=`, `-=`,
+  `*=`, `&=`, `|=`, `^=`, `++`, `--`, `min` and `max`: the loop leaves in
+  it what the sequential loop would, integers being exact in any order of
+  accumulation. A float `var` is one only if it is declared `reduce var`,
+  under `+=`, `-=`, `*=`, `min` or `max`: the declaration states that the
+  program accepts a fixed order of accumulation that is not the sequential
+  loop's. The range is cut into at
   most 256 blocks of equal share, the first blocks one iteration longer
   where it does not divide; a block's iterations are accumulated in 16
   lanes by their position in the block, lane `k` taking its iterations
@@ -5006,7 +5009,13 @@ or count, the index binder of an array form):
   thread count and chunking, on every machine, and the same from `simd
   for`, `par for` and `par simd for`; a range of 256 iterations or fewer
   has one iteration per block and comes out as the sequential loop's, up
-  to the sign of a zero. Elsewhere a `reduce var` is an ordinary variable;
+  to the sign of a zero. A `min` or `max` compares as `std`'s does, the
+  accumulated value first: a tie keeps it, a `NaN` element is skipped and
+  an accumulated `NaN` stays, as in the sequential loop; and since the
+  result is a value the loop compared, a float `min` or `max` is the
+  sequential loop's from a range of any length, up to the sign of a zero.
+  `x = min(e, x)`, the variable second, is not a reduction: its ties and
+  `NaN`s resolve the other way. Elsewhere a `reduce var` is an ordinary variable;
   `reduce` is a contextual keyword, a name anywhere but directly before
   `var`. A float `var` without the mark is not a reduction, and a float
   sum that must be the sequential loop's goes through an element per

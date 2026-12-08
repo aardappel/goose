@@ -381,12 +381,12 @@ struct TypeCheck {
         // variable, as the receiver of chunk(i, n), or as `a.len`: where a
         // may alias a written root, the iterations race.
         map<VarDef *, vector<Node *>> freeuses;
-        // Captured locals accumulated by one compound operator, the
-        // reductions: the operator, and the assignments' target nodes, the
-        // only mentions of them the body may make.
-        vector<pair<VarDef *, TType>> reductions;
+        // Captured locals accumulated by one operation, the reductions, and
+        // the only mentions of them the body may make: the writes' targets,
+        // and the variable as a min's or max's first argument.
+        vector<pair<VarDef *, ReduceOp>> reductions;
         set<Node *> reductionwrites;
-        TType *Reduction(VarDef *v) {
+        ReduceOp *Reduction(VarDef *v) {
             for (auto &r : reductions) if (r.first == v) return &r.second;
             return nullptr;
         }
@@ -414,7 +414,11 @@ struct TypeCheck {
     bool IsParBinder(Node *idx);
     void ParOwnedUse(VarDef *vd, Node *at);
     void ParLengthRead(const Val &recv, Node *at);
-    void ParCapturedWrite(Node *at, Node *target, LVal &lv, TType op);
+    void ParCapturedWrite(Node *at, Node *target, LVal &lv, TType op, Node *rhs);
+    void ParCapturedAssign(Assign *a, LVal &lv);
+    void NoteReduction(ParBody *pb, VarDef *vd, ReduceOp op, Node *at, Node *target);
+    [[noreturn]] void ParAssignRefused(Node *at, VarDef *vd, bool floatshape);
+    static bool ReducibleVar(const VarDef *vd);
     void NoteWrite(const Roots &r, VarDef *basevar);
     void NoteEffect(int bits);
     void PropagateEffects(FnSpec *callee);

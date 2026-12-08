@@ -4528,6 +4528,7 @@ same bytes. What a body may do is what keeps that true:
 
 ```goose
 import math;
+import std;
 
 let P = 4;                                  // partitions: one chunk per iteration
 
@@ -4567,6 +4568,14 @@ fn mean(xs: const f64[:]) -> f64 {
     return total / xs.len;
 }
 
+// A min or max reduction: `x = min(x, e)`, the variable first, with std's
+// two-argument min and max.
+fn lowest(xs: const f64[:]) -> f64 {
+    reduce var lo = xs[0];
+    par simd for x in xs { lo = min(lo, x); }
+    return lo;
+}
+
 fn main() {
     var xs: f32[>..] = [1.0, 2.0, 3.0, 4.0];
     var ys: f32[>..] = [1.0, 1.0, 1.0, 1.0];
@@ -4591,14 +4600,14 @@ fn main() {
     var total = 0.0;
     for p in partial { total += p; }       // in the order the program chose
     print(n, " ", total);
-    print(mean(fs));
+    print(mean(fs), " ", lowest(fs));
 }
 ```
 ```
 [3.0, 5.0, 7.0, 9.0]
 [0, 7, 3, 10, 6, 2, 9, 5, 1, 8, 4, 0] -> [7, 10, 6, 9, 8]
 6 21.0
-11.375
+11.375 0.0
 ```
 
 Inside the body, with `i` the loop variable:
@@ -4612,17 +4621,23 @@ Inside the body, with `i` the loop variable:
   into those, and its own locals. `a[i + 1]` and a slice `a[lo..hi]` taken
   in the body are not owned; the compiler says so where you write to them.
 * A captured integer `var` that the body only updates, with one of `+=`
-  `-=` `*=` `&=` `|=` `^=` `++` `--`, is a reduction and comes out as the
-  sequential loop would leave it. A float `var` is one only if you declare
-  it `reduce var` and update it with `+=`, `-=` or `*=`: the mark says you
-  accept a fixed order of accumulation that is not the loop's. The range
-  is cut into at most 256 blocks, each block is accumulated in 16 lanes,
-  and the lanes and then the blocks are folded in order, so the result is
-  the same on every machine and thread count, and the same from `simd
-  for`, `par for` and `par simd for`; with 256 iterations or fewer it is
-  the sequential result. A float sum that must be the sequential one goes
-  through an element per iteration or chunk, added up afterwards in your
-  order.
+  `-=` `*=` `&=` `|=` `^=` `++` `--`, or only as `x = min(x, e)` or `x =
+  max(x, e)` with `std`'s `min` and `max` and the variable first, is a
+  reduction and comes out as the sequential loop would leave it. A float
+  `var` is one only if you declare it `reduce var` and update it with
+  `+=`, `-=`, `*=`, or the `min`/`max` form: the mark says you accept a
+  fixed order of accumulation that is not the loop's. The range is cut
+  into at most 256 blocks, each block is accumulated in 16 lanes, and the
+  lanes and then the blocks are folded in order, so the result is the same
+  on every machine and thread count, and the same from `simd for`, `par
+  for` and `par simd for`; with 256 iterations or fewer it is the
+  sequential result, and a `min` or `max` is the sequential result from
+  any range, up to the sign of a zero: `std`'s `min` and `max` keep their
+  first argument on a tie and skip a `NaN` second one, so with the
+  variable first every compare goes as the sequential loop's (`min(e, x)`,
+  the variable second, is refused). A float sum that must be the
+  sequential one goes through an element per iteration or chunk, added up
+  afterwards in your order.
 * The body and what it calls do not print, use a queue, start or wait for
   a worker, exit, or call an `extern fn` that is not declared `pure`
   ([section 24](#24-calling-c-and-being-called-from-c)), and keep only

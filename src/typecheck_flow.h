@@ -3066,7 +3066,7 @@ inline void TypeCheck::CheckAssign(Assign *a) {
     // The variable assigned as a whole may hold nothing yet (UseLinear).
     Saved<Node *> oa(linearassigning, a->lval);
     auto lv = CheckLValue(a->lval);
-    ParCapturedWrite(a, a->lval, lv, a->op);
+    ParCapturedWrite(a, a->lval, lv, a->op, a->rhs);
     // Generic code stores a whole value of a type parameter's type with `.=`
     // (§3.8): it rebinds where the type is a reference, and assigns as `=`
     // does where it is not, so moving elements never writes through them.
@@ -3159,6 +3159,7 @@ inline void TypeCheck::CheckAssign(Assign *a) {
     auto killat = storeevents.size();
     auto v = CheckAssignedValue(a, target, arr, built,
                                 Dest(lv, lv.var && IsRefOrSlice(target), lv.reached));
+    ParCapturedAssign(a, lv);
     // The store writes over what the location holds once the value has
     // been computed, which may have taken a linear value out of it.
     auto linearstore = LinearAssign(a, lv, target);
@@ -3495,7 +3496,7 @@ inline void TypeCheck::CompoundAssign(Assign *a, TypeExpr *st, bool writable) {
 inline void TypeCheck::CheckIncDec(IncDec *x) {
     auto lv = CheckLValue(x->lval);
     auto st = lv.type;
-    ParCapturedWrite(x, x->lval, lv, x->op);
+    ParCapturedWrite(x, x->lval, lv, x->op, nullptr);
     if (IsPlainRef(lv.type) && lv.var) NoteWrite(RefProvOf(lv.var), lv.basevar);
     else NoteWrite(lv, lv.basevar);
     auto writable = WholeWritable(lv);
@@ -3597,15 +3598,24 @@ inline void TypeCheck::ParLengthRead(const Val &recv, Node *at) {
     if (recv.parcapt) ParOwnedUse(recv.parcapt, at);
 }
 
+// A captured variable of a type a reduction may have: a local var of the
+// enclosing function that is an integer (an index is not) or a float.
+inline bool TypeCheck::ReducibleVar(const VarDef *vd) {
+    return !vd->isglobal && vd->isvar &&
+           ((IsIntT(vd->type) && !vd->type->ix) || vd->type->kind == TY_FLT);
+}
+
 // A write whose path starts at a captured variable: the variable itself,
-// which a local integer may take as a reduction, or a path into it that
-// nothing made the iteration's own.
-inline void TypeCheck::ParCapturedWrite(Node *at, Node *target, LVal &lv, TType op) {
+// which a reducible var may take as a reduction, or a path into it that
+// nothing made the iteration's own. A `=` from a call is judged once the
+// call is resolved (ParCapturedAssign): it may be `x = min(x, e)`.
+inline void TypeCheck::ParCapturedWrite(Node *at, Node *target, LVal &lv, TType op, Node *rhs) {
     auto pb = CurParBody();
     if (!pb || !lv.parcapt) return;
     auto vd = lv.parcapt;
-    auto owner = vd->isglobal ? "program" : "function";
     if (lv.var == vd) {
+        auto reducible = ReducibleVar(vd);
+        if (op == T_ASSIGN && reducible && Is<Call>(rhs)) return;
         // An integer var is a reduction under any of the operators, exact in
         // any order; a float var only as a `reduce var`, under the three its
         // blocks and lanes fold (§11.3).
@@ -3613,37 +3623,83 @@ inline void TypeCheck::ParCapturedWrite(Node *at, Node *target, LVal &lv, TType 
         auto intop = arith || op == T_ANDEQ || op == T_OREQ || op == T_XOREQ || op == T_INC ||
                      op == T_DEC;
         auto isflt = vd->type->kind == TY_FLT;
-        auto local = !vd->isglobal && vd->isvar;
-        auto reduces = local && (IsIntT(vd->type) && !vd->type->ix ? intop
-                                                                    : isflt && vd->isreduce && arith);
-        if (reduces) {
-            if (auto prev = pb->Reduction(vd)) {
-                if (*prev != op)
-                    Error(at, cat(vd->name, " is accumulated with ", TName(*prev),
-                                  " elsewhere in this ", ParName(pb->loop),
-                                  " body: a reduction uses one operator throughout (§11.3)"));
-            } else {
-                pb->reductions.push_back({ vd, op });
-            }
-            pb->reductionwrites.insert(target);
+        if (reducible && (isflt ? vd->isreduce && arith : intop)) {
+            NoteReduction(pb, vd, ReduceOpOf(op), at, target);
             return;
         }
-        if (local && isflt && !vd->isreduce && arith)
-            Error(at, cat(vd->name, " is a float variable of the enclosing function, which the "
-                          "iterations of a ", ParName(pb->loop), " may accumulate only if it is "
-                          "declared `reduce var` (§11.3), its terms then being combined in a fixed "
-                          "order of blocks and lanes rather than the loop's; or write a "
-                          "per-iteration element instead"));
-        Error(at, cat(vd->name, " is a variable of the enclosing ", owner, ": the iterations of a ",
-                      ParName(pb->loop), " may not assign it (§11.3); accumulate an integer var "
-                      "with one of += -= *= &= |= ^= ++ --, or a `reduce var` float with one of "
-                      "+= -= *=, as a reduction, or write a per-iteration element instead"));
+        ParAssignRefused(at, vd, reducible && isflt && arith);
     }
+    auto owner = vd->isglobal ? "program" : "function";
     if (!lv.writable)
         Error(at, cat("this path writes into ", vd->name, ", which the enclosing ", owner,
                       " owns: the body of a ", ParName(pb->loop), " writes a captured array "
                       "only through its `for &x` element, at the loop variable's index, or "
                       "through a chunk at it (§11.3)"));
+}
+
+// A `=` to a captured var from a call, once the call is resolved: `x =
+// min(x, e)` or `x = max(x, e)` with std's two-argument min or max, the
+// variable first, is a reduction (§11.3), each compare then keeping x on a
+// tie and skipping a NaN e as the sequential loop's does. Any other call is
+// refused as ParCapturedWrite refuses an assignment.
+inline void TypeCheck::ParCapturedAssign(Assign *a, LVal &lv) {
+    auto pb = CurParBody();
+    if (!pb || !lv.parcapt || lv.var != lv.parcapt || a->op != T_ASSIGN) return;
+    auto vd = lv.parcapt;
+    if (!ReducibleVar(vd)) return;
+    auto c = Is<Call>(a->rhs);
+    auto sf = c && c->spec ? c->spec->sf : nullptr;
+    auto minmax = sf && (sf->name == "min" || sf->name == "max") && sf->params.size() == 2 &&
+                  ast.StdlibFile(sf->line.fileidx);
+    auto args = c ? c->ValueArgNodes() : vector<Node *> {};
+    auto isvar = [&](size_t i) {
+        auto id = args.size() == 2 ? Is<Ident>(args[i]) : nullptr;
+        return id && id->vdef == vd;
+    };
+    if (minmax && isvar(0)) {
+        if (vd->type->kind == TY_FLT && !vd->isreduce) ParAssignRefused(a, vd, true);
+        NoteReduction(pb, vd, sf->name == "min" ? RO_MIN : RO_MAX, a, a->lval);
+        pb->reductionwrites.insert(args[0]);
+        return;
+    }
+    if (minmax && isvar(1))
+        Error(a, cat("write ", vd->name, " = ", sf->name, "(", vd->name, ", ...), the variable "
+                     "first, for the iterations of a ", ParName(pb->loop), " to accumulate ",
+                     vd->name, " as a reduction (§11.3): a tie and a NaN then resolve as in the "
+                     "sequential loop"));
+    ParAssignRefused(a, vd, false);
+}
+
+// A captured var the body accumulates (§11.3): its operation, one throughout
+// the body, and the mention of it that the write is.
+inline void TypeCheck::NoteReduction(ParBody *pb, VarDef *vd, ReduceOp op, Node *at, Node *target) {
+    if (auto prev = pb->Reduction(vd)) {
+        if (*prev != op)
+            Error(at, cat(vd->name, " is accumulated with ", ReduceOpName(*prev),
+                          " elsewhere in this ", ParName(pb->loop),
+                          " body: a reduction uses one operator throughout (§11.3)"));
+    } else {
+        pb->reductions.push_back({ vd, op });
+    }
+    pb->reductionwrites.insert(target);
+}
+
+// A whole write to a captured var that is not a reduction. One that would be
+// a reduction of a float declared `reduce var` (floatshape) is told so.
+inline void TypeCheck::ParAssignRefused(Node *at, VarDef *vd, bool floatshape) {
+    auto pb = CurParBody();
+    if (floatshape && !vd->isreduce)
+        Error(at, cat(vd->name, " is a float variable of the enclosing function, which the "
+                      "iterations of a ", ParName(pb->loop), " may accumulate only if it is "
+                      "declared `reduce var` (§11.3), its terms then being combined in a fixed "
+                      "order of blocks and lanes rather than the loop's; or write a "
+                      "per-iteration element instead"));
+    auto owner = vd->isglobal ? "program" : "function";
+    Error(at, cat(vd->name, " is a variable of the enclosing ", owner, ": the iterations of a ",
+                  ParName(pb->loop), " may not assign it (§11.3); a reduction accumulates an "
+                  "integer var with one of += -= *= &= |= ^= ++ --, a `reduce var` float with "
+                  "one of += -= *=, and either as ", vd->name, " = min(", vd->name, ", e) or ",
+                  vd->name, " = max(", vd->name, ", e); or write a per-iteration element instead"));
 }
 
 // A write of the places rooted at r, by a path starting at basevar where
@@ -3826,7 +3882,7 @@ inline void TypeCheck::CheckParBody(ForLoop *x, ParBody &pb) {
         if (auto op = pb.Reduction(v)) {
             for (auto u : uses)
                 if (!pb.reductionwrites.count(u))
-                    Error(u, cat(v->name, " is accumulated with ", TName(*op), " in this ",
+                    Error(u, cat(v->name, " is accumulated with ", ReduceOpName(*op), " in this ",
                                  what, ", so its value is final only after the loop: the body "
                                  "may not read it (§11.3)"));
             continue;

@@ -1,4 +1,4 @@
-// error: or a `reduce var` float with one of += -= *=, as a reduction
+// error: a `reduce var` float with one of += -= *=, and either as acc = min(acc, e) or acc = max(acc, e)
 // A float reduction folds with +, - or * only (§11.3).
 fn main() {
     reduce var acc = 1.0;

@@ -702,6 +702,38 @@ struct CodeGen {
             if (r->type->kind == TY_FLT) return true;
         return false;
     }
+    // A reduction's identity, and its fold of an accumulated value a with a
+    // value b (§11.3). `-=` and `--` accumulate a negated sum, which `+`
+    // folds. min and max compare as std's two-argument min and max do, the
+    // accumulated value first: a tie keeps it, and a NaN b is skipped, as the
+    // sequential loop's compares have it.
+    string ReduceIdentity(ReduceOp op, TypeExpr *t) {
+        auto ct = CT(t);
+        switch (op) {
+            case RO_MUL: return "1";
+            case RO_AND: return cat("(", ct, ")-1");
+            case RO_MIN:
+                return t->kind == TY_FLT          ? string("INFINITY")
+                       : IsUnsigned(t->intstorage) ? cat("(", ct, ")-1")
+                                                   : cat("INT", IntBits(t->intstorage), "_MAX");
+            case RO_MAX:
+                return t->kind == TY_FLT          ? string("-INFINITY")
+                       : IsUnsigned(t->intstorage) ? string("0")
+                                                   : cat("INT", IntBits(t->intstorage), "_MIN");
+            default: return "0";
+        }
+    }
+    static string ReduceFold(ReduceOp op, const string &a, const string &b) {
+        switch (op) {
+            case RO_MUL: return cat(a, " * ", b);
+            case RO_AND: return cat(a, " & ", b);
+            case RO_OR:  return cat(a, " | ", b);
+            case RO_XOR: return cat(a, " ^ ", b);
+            case RO_MIN: return cat(b, " < ", a, " ? ", b, " : ", a);
+            case RO_MAX: return cat(a, " < ", b, " ? ", b, " : ", a);
+            default:     return cat(a, " + ", b);
+        }
+    }
     // Whether a par for body takes the captured variable by value: it may
     // not write it (§11.3), so a fixed-size one is copied into the
     // environment, and the body reads a local where a nested function

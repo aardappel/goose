@@ -1372,6 +1372,29 @@ NODE_END
 // program (`par`), or both.
 enum ParFlags { PF_SIMD = 1, PF_PAR = 2 };
 
+// How the iterations of a marked loop accumulate a captured var, a reduction
+// (§11.3): with one compound operator, or as `x = min(x, e)` or `x = max(x,
+// e)` with std's two-argument min and max, the variable first.
+enum ReduceOp { RO_ADD, RO_SUB, RO_MUL, RO_AND, RO_OR, RO_XOR, RO_INC, RO_DEC, RO_MIN, RO_MAX };
+
+inline const char *ReduceOpName(ReduceOp op) {
+    static const char *names[] = { "+=", "-=", "*=", "&=", "|=", "^=", "++", "--", "min", "max" };
+    return names[op];
+}
+
+inline ReduceOp ReduceOpOf(TType op) {
+    switch (op) {
+        case T_MINUSEQ: return RO_SUB;
+        case T_MULEQ:   return RO_MUL;
+        case T_ANDEQ:   return RO_AND;
+        case T_OREQ:    return RO_OR;
+        case T_XOREQ:   return RO_XOR;
+        case T_INC:     return RO_INC;
+        case T_DEC:     return RO_DEC;
+        default:        return RO_ADD;
+    }
+}
+
 NODE(ForLoop)
     BCE_WALK
     // Set by BCE for array/slice iteration: nothing in the body can change the
@@ -1421,11 +1444,11 @@ NODE(ForLoop)
     bool suspends = false;
     int par = 0;                // ParFlags: `simd for`, `par for`, `par simd for` (§11.3).
     // Filled by typecheck for a marked loop: the captured locals the body
-    // accumulates, each with its one operator (§11.3). An integer's fork
+    // accumulates, each with its one operation (§11.3). An integer's fork
     // gives every chunk an accumulator of its own and folds them in chunk
     // order at the join; a float's (a `reduce var`) is accumulated in a
     // fixed shape of blocks and lanes (CodeGen::GenParFork, EmitParBody).
-    vector<pair<VarDef *, TType>> reductions;
+    vector<pair<VarDef *, ReduceOp>> reductions;
     // Filled by codegen for a `par for`: the specialization its body is
     // outlined as, a function of a chunk of the range over the captured
     // variables as free variables (CodeGen::EmitParBody).
