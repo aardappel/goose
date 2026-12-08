@@ -1168,6 +1168,7 @@ class Runner:
             # it takes; its twin without the keyword stays; one returning
             # two values stays a call in Goose.
             "il_big": not optimized,
+            "il_simd": not optimized,
             "il_plain": True,
             "il_pair": True,
             "il_apply": not optimized,
