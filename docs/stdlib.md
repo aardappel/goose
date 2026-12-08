@@ -933,7 +933,7 @@ metadata nodes. It retains initialized values, backing storage and existing
 views; the next allocation starts at index zero.
 
 `trim` returns the physical memory of a `u8` pool's free runs to the OS (and
-on Windows their commit charge), as `os::trim_memory` does above stack tops:
+on Windows their commit charge), as `trim_memory` does above stack tops:
 it discards the complete pages inside every free span, and they read back as
 zeros, the value `alloc_slice` gives them anyway. Free spans have merged with
 their neighbors, so only a page that also holds a live element is kept. Live
