@@ -721,5 +721,6 @@ sets with gather instructions.
 * **The two missing diagnostics** of §6.5.
 * **Index-typed shapes in `bench/bce_fuzz.py`**: loads, joins, generic
   pass-through and growth between sizing and use.
-* **Fixed arrays as `a`** (`u8 in table` for a `T[256]`) are sound trivially
-  and mostly cover what the type's range already gives.
+* **Fixed arrays as `a`** (`u32 in table` for a `T[N]`): now supported,
+  checking constant conversions at compile time and allowing static `const`
+  index tables without runtime initialization.

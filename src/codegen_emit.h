@@ -824,6 +824,12 @@ inline bool CodeGen::StaticInitX(Node *n, TypeExpr *t, string &out) {
     }
     switch (t->kind) {
         case TY_INT: {
+            if (auto c = Is<AsCast>(n); c && c->totype && c->totype->ix) {
+                auto at = c->totype->ix->arr ? c->totype->ix->arr->type : nullptr;
+                if (at && IsArrayKind(at, A_FIXED))
+                    return StaticInitX(c->child, ast.NoIndex(c->totype), out);
+                return false;
+            }
             auto i = Is<IntLit>(n);
             if (!i || t->intstorage == IS_VARINT) return false;
             out = i->val < 0 && t->intstorage == IS_U64 ? cat((uint64_t)i->val, "ULL")
@@ -1042,8 +1048,12 @@ inline string CodeGen::IndexTypeCheck(const string &x, TypeExpr *t, Line ln) {
 }
 
 // A resizable global's receiving lvalue: its header's count, or the
-// whole frame object.
-inline string CodeGen::GlobalLenLv(VarDef *d) { return RzLenLv(d->type, gnames[d]); }
+// whole frame object. For a fixed-size global array (index types), its
+// compile-time length constant.
+inline string CodeGen::GlobalLenLv(VarDef *d) {
+    if (d->type && IsArrayKind(d->type, A_FIXED)) return IntStr(ArrSize(d->type->arr));
+    return RzLenLv(d->type, gnames[d]);
+}
 
 inline void CodeGen::InitGlobalStack(VarDef *d) {
     auto stk = gstks[d];
