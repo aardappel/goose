@@ -6574,9 +6574,11 @@ A marked loop (spec §11.3, `ForLoop::par`) is checked by the rules in
   read-only, remembering how writable it was (`parwritable`). The element
   at the loop variable (`CheckLValue`'s index case), a chunk at it
   (`CheckBuiltin`) and the `for &x` binder get that writability back; a
-  whole write to a captured integer `var` with one compound operator
-  registers a reduction (`ParCapturedWrite`); any other write into captured
-  storage is an error naming the variable. Effects are summarized per
+  whole write to a captured `var` with one compound operator registers a
+  reduction (`ParCapturedWrite`): an integer under any of them, a float
+  declared `reduce var` (`VarDecl::isreduce`, carried to the `VarDef` and
+  through `Clone1` and `Cp1`) under `+=`, `-=` or `*=`; any other write
+  into captured storage is an error naming the variable. Effects are summarized per
   specialization as the bodies are checked (`FnSpec::effects`, the builtins
   and externs called, variable-size locals and temporaries; and
   `FnSpec::outerwrites`, the free variables and globals a body or its
@@ -6627,7 +6629,17 @@ A marked loop (spec §11.3, `ForLoop::par`) is checked by the rules in
   (`GS_PAR_MAXCHUNKS` of them) that the fork site sets to the operator's
   identity for `gs_par_chunks(lo, hi)` chunks and folds into the variable
   in chunk order after the join, `+` for the `-=` and `--` forms, whose
-  chunks accumulate the negated sum.
+  chunks accumulate the negated sum. A loop with a float reduction
+  (`CodeGen::BlockedLoop`) is outlined whether `par` or not: the fork cuts
+  the range into `min(n, GS_RED_BLOCKS)` blocks, the thunk's range is the
+  block indices, the environment carries the range's length and block
+  count and a `gs_blk<k>[GS_RED_BLOCKS]` array per float reduction set to
+  the identity, and the body walks each of its blocks' equal share in
+  `GS_RED_LANES` lanes, the variable's parameter replaced by a pointer at
+  the iteration's lane (`gs_lane<k>[gs_k]`), folding the lanes into the
+  block's value after the block, as the fork folds the blocks into the
+  variable after the join, in order. A `simd for` so outlined calls the
+  thunk on its own thread and needs no pool.
 * **The pool** (runtime_threads.h, `GS_PAR`, which is on in the runtime
   object and in a standalone build of a program with a `par for`, and off
   under TinyCC): `hardware_threads() - 2 - hardware_threads() / 16`
@@ -6672,7 +6684,9 @@ A marked loop (spec §11.3, `ForLoop::par`) is checked by the rules in
 * **Tests.** `test/codegen/par_for_rules.goose` covers every owned form,
   reductions, `simd` and nested loops; `test/threads/par_for_threads.goose`
   forks over ranges large enough for every pool thread, and its `par-test`
-  marker has the runner run it again with `GOOSE_THREADS=1`; the
+  marker has the runner run it again with `GOOSE_THREADS=1`;
+  `test/threads/par_for_reduce.goose` checks that a float reduction's bits
+  are the same from every loop kind and chunk count; the
   `test/errors_tc/par_for_*.goose` fixtures hold one rejected rule each.
 
 ---

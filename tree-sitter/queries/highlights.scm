@@ -84,6 +84,7 @@
   "var"
   "const"
   "linear"
+  "reduce"
   "pad"
   "reusable"
   "namespace"

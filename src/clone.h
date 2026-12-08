@@ -299,6 +299,7 @@ inline Node *FunVal::Clone1(Ast &ast) const {
 inline Node *VarDecl::Clone1(Ast &ast) const {
     auto vd = ast.New<VarDecl>(line, isvar);
     vd->isconst = isconst;
+    vd->isreduce = isreduce;
     vd->reusable = reusable;
     vd->isglobal = isglobal;
     vd->byref = byref;

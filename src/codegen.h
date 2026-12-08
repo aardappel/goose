@@ -689,12 +689,26 @@ struct CodeGen {
         for (auto &ps : parspecs) if (ps.get() == sp) return true;
         return false;
     }
+    // The float reductions of a marked loop (§11.3), accumulated in a fixed
+    // shape of blocks and lanes: such a loop is outlined whether `par` or
+    // not, and its thunk runs over the blocks (GenParFork, EmitParBody).
+    static bool FloatReduction(const ForLoop *x, const VarDef *v) {
+        for (auto &[r, op] : x->reductions)
+            if (r == v) return r->type->kind == TY_FLT;
+        return false;
+    }
+    static bool BlockedLoop(const ForLoop *x) {
+        for (auto &[r, op] : x->reductions)
+            if (r->type->kind == TY_FLT) return true;
+        return false;
+    }
     // Whether a par for body takes the captured variable by value: it may
     // not write it (§11.3), so a fixed-size one is copied into the
     // environment, and the body reads a local where a nested function
     // would read through a pointer, which a store in the loop could alias.
     // A reduction's variable is the exception, whose pointer the thunk
-    // points at the chunk's accumulator (GenParFork).
+    // points at the chunk's accumulator (GenParFork), or the body at its
+    // lane (EmitParBody).
     bool ParByValue(FnSpec *sp, const VarDef *fv) {
         if (!IsParBody(sp) || fv->reusable || !fv->type || IsResz(fv->type) ||
             IsBytesT(fv->type) || IsLargeFixed(fv->type))

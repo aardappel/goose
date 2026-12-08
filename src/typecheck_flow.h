@@ -2699,6 +2699,7 @@ inline void TypeCheck::CheckVarDecl(VarDecl *vd, bool global) {
         d->name = vd->names[i];
         d->line = vd->line;
         d->isvar = vd->isvar;
+        d->isreduce = vd->isreduce;
         d->reusable = vd->reusable;
         d->resulttemp = vd->results;
         d->depth = CurDepth();
@@ -2720,6 +2721,11 @@ inline void TypeCheck::CheckVarDecl(VarDecl *vd, bool global) {
         if (t->kind == TY_FN)
             Error(vd, "function values are compile-time only and cannot be stored (§7.6)");
         d->type = t;
+        if (d->isreduce && t->kind != TY_FLT)
+            Error(vd, cat(d->name, " is declared reduce, which marks a float var that the iterations "
+                          "of a par for or simd for may accumulate (§11.3); ",
+                          IsIntT(t) ? "an integer var is a reduction as it is"
+                                    : "a value of this type is never one"));
         TrackLinear(d);
         if (global) CheckVarExtent(d, vd);
         if (!global && ClassOf(t) != SC_FIXED) NoteEffect(E_STACK);
@@ -3600,9 +3606,17 @@ inline void TypeCheck::ParCapturedWrite(Node *at, Node *target, LVal &lv, TType 
     auto vd = lv.parcapt;
     auto owner = vd->isglobal ? "program" : "function";
     if (lv.var == vd) {
-        auto reduces = op == T_PLUSEQ || op == T_MINUSEQ || op == T_MULEQ || op == T_ANDEQ ||
-                       op == T_OREQ || op == T_XOREQ || op == T_INC || op == T_DEC;
-        if (reduces && !vd->isglobal && vd->isvar && IsIntT(vd->type) && !vd->type->ix) {
+        // An integer var is a reduction under any of the operators, exact in
+        // any order; a float var only as a `reduce var`, under the three its
+        // blocks and lanes fold (§11.3).
+        auto arith = op == T_PLUSEQ || op == T_MINUSEQ || op == T_MULEQ;
+        auto intop = arith || op == T_ANDEQ || op == T_OREQ || op == T_XOREQ || op == T_INC ||
+                     op == T_DEC;
+        auto isflt = vd->type->kind == TY_FLT;
+        auto local = !vd->isglobal && vd->isvar;
+        auto reduces = local && (IsIntT(vd->type) && !vd->type->ix ? intop
+                                                                    : isflt && vd->isreduce && arith);
+        if (reduces) {
             if (auto prev = pb->Reduction(vd)) {
                 if (*prev != op)
                     Error(at, cat(vd->name, " is accumulated with ", TName(*prev),
@@ -3614,10 +3628,16 @@ inline void TypeCheck::ParCapturedWrite(Node *at, Node *target, LVal &lv, TType 
             pb->reductionwrites.insert(target);
             return;
         }
+        if (local && isflt && !vd->isreduce && arith)
+            Error(at, cat(vd->name, " is a float variable of the enclosing function, which the "
+                          "iterations of a ", ParName(pb->loop), " may accumulate only if it is "
+                          "declared `reduce var` (§11.3), its terms then being combined in a fixed "
+                          "order of blocks and lanes rather than the loop's; or write a "
+                          "per-iteration element instead"));
         Error(at, cat(vd->name, " is a variable of the enclosing ", owner, ": the iterations of a ",
                       ParName(pb->loop), " may not assign it (§11.3); accumulate an integer var "
-                      "with one of += -= *= &= |= ^= ++ -- as a reduction, or write a "
-                      "per-iteration element instead"));
+                      "with one of += -= *= &= |= ^= ++ --, or a `reduce var` float with one of "
+                      "+= -= *=, as a reduction, or write a per-iteration element instead"));
     }
     if (!lv.writable)
         Error(at, cat("this path writes into ", vd->name, ", which the enclosing ", owner,

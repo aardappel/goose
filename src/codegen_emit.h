@@ -1267,10 +1267,20 @@ inline void CodeGen::EmitMain() {
 // arguments into an environment struct, and hands the runtime's pool a
 // thunk that unpacks it (GenParFork). The body is stackless: it owns no
 // data stack, and the checker admitted no local that would need one.
+//
+// A loop with a float reduction (a `reduce var`, §11.3) is outlined the
+// same way whether `par` or not: its range is cut into at most GS_RED_BLOCKS
+// blocks of equal share, the thunk's range is the block indices, and the
+// body accumulates a block's iterations in GS_RED_LANES lanes by their
+// position in it, folding the lanes in order into the block's value; the
+// fork folds the blocks' values in order into the variable. The shape
+// depends on the range alone, so the result is the same whatever the chunk
+// count, the same for `simd for` as for `par for`, and the sequential loop's
+// up to the sign of zero where the range has no more iterations than blocks.
 
 inline void CodeGen::FindParLoops(FnSpec *owner, Node *n) {
     if (!n) return;
-    if (auto fl = Is<ForLoop>(n); fl && (fl->par & PF_PAR) && !fl->parspec) {
+    if (auto fl = Is<ForLoop>(n); fl && ((fl->par & PF_PAR) || BlockedLoop(fl)) && !fl->parspec) {
         ParLoop pl;
         pl.loop = fl;
         pl.owner = owner;
@@ -1341,11 +1351,13 @@ static vector<pair<string, string>> SplitParams(const string &params) {
 inline void CodeGen::GenParFork(ForLoop *x) {
     auto it = parloopof.find(x);
     if (it == parloopof.end())
-        Fail(x->line, "a par for outside a function body is not supported");
+        Fail(x->line, cat("a ", TypeCheck::ParName(x), " outside a function body is not supported"));
     auto &pl = parloops[it->second];
     auto bs = pl.spec;
     auto &bi = sinfo[bs];
-    usespar = true;
+    auto parloop = (x->par & PF_PAR) != 0;
+    auto blocked = BlockedLoop(x);
+    if (parloop) usespar = true;
     auto range = x->iterkind == IK_RANGE || x->iterkind == IK_COUNT;
     // The range or the sequence, evaluated once, here (§6.5).
     string lo = "0", hi, seq, seqct;
@@ -1369,16 +1381,36 @@ inline void CodeGen::GenParFork(ForLoop *x) {
         hi = T();
         L("int64_t ", hi, " = ", v.len, ";");
     }
+    // A float reduction's loop runs over blocks: the range's length and the
+    // block count cut it in the body (EmitParBody).
+    string len, blocks;
+    if (blocked) {
+        len = T();
+        L("int64_t ", len, " = ", hi, " > ", lo, " ? ", hi, " - ", lo, " : 0;");
+        blocks = T();
+        L("int64_t ", blocks, " = ", len, " < GS_RED_BLOCKS ? ", len, " : GS_RED_BLOCKS;");
+    }
     // The environment: the chunk's parameters, then the free variables as
     // the body declares them (the same list, the names SigParams gives a
-    // prototype).
-    auto frees = SplitParams(SigParams(bs, false));
+    // prototype), but for a float reduction's variable, which the body
+    // accumulates as its lane and whose block values come as an array.
+    vector<pair<string, string>> frees;
+    for (auto &p : SplitParams(SigParams(bs, false))) {
+        auto i = p.second.compare(0, 2, "fv") == 0 ? atoi(p.second.c_str() + 2) : -1;
+        if (i >= 0 && i < (int)bi.freevars.size() && FloatReduction(x, bi.freevars[i])) continue;
+        frees.push_back(p);
+    }
     if (!pl.declared) {
         pl.declared = true;
         pl.env = Unique(cat("gs_par_env_", bi.cname));
         pl.thunk = Unique(cat("gs_par_thunk_", bi.cname));
         string members = "    int64_t gs_base;\n    void *gs_gl;\n", call = "lo, hi, e->gs_base";
         string params = "int64_t gs_lo, int64_t gs_hi, int64_t gs_base";
+        if (blocked) {
+            Append(members, "    int64_t gs_n;\n    int64_t gs_nb;\n");
+            call += ", e->gs_n, e->gs_nb";
+            params += ", int64_t gs_n, int64_t gs_nb";
+        }
         if (!range) {
             Append(members, "    ", seqct, "gs_seq;\n");
             call += ", e->gs_seq";
@@ -1396,9 +1428,16 @@ inline void CodeGen::GenParFork(ForLoop *x) {
             if (k >= 0) Append(call, ", &e->gs_red", k, "[chunk]");
             else Append(call, ", e->", n);
         }
-        for (size_t r = 0; r < x->reductions.size(); r++)
-            Append(members, "    ", CT(x->reductions[r].first->type), " gs_red", r,
-                   "[GS_PAR_MAXCHUNKS];\n");
+        for (size_t r = 0; r < x->reductions.size(); r++) {
+            auto ct = CT(x->reductions[r].first->type);
+            if (FloatReduction(x, x->reductions[r].first)) {
+                Append(members, "    ", ct, " gs_blk", r, "[GS_RED_BLOCKS];\n");
+                Append(params, ", ", ct, " *gs_blk", r);
+                Append(call, ", e->gs_blk", r);
+            } else {
+                Append(members, "    ", ct, " gs_red", r, "[GS_PAR_MAXCHUNKS];\n");
+            }
+        }
         Append(data, "struct ", pl.env, " {\n", members, "};\n");
         Append(protos, "static void ", bi.cname, "(", params, ");\n");
         // The thunk runs on a pool thread: the program instance is the
@@ -1413,48 +1452,72 @@ inline void CodeGen::GenParFork(ForLoop *x) {
     L(env, ".gs_base = ", lo, ";");
     L(env, ".gs_gl = gs_gl;");
     if (!range) L(env, ".gs_seq = ", seq, ";");
+    if (blocked) {
+        L(env, ".gs_n = ", len, ";");
+        L(env, ".gs_nb = ", blocks, ";");
+    }
     vector<string> args;
     for (auto fv : bi.freevars) {
+        if (FloatReduction(x, fv)) continue;
         if (ParByValue(bs, fv)) args.push_back(fvptr.count(fv) ? cat("(*", VName(fv), ")") : VName(fv));
         else EmitFvArg(fv, args);
     }
     if (args.size() != frees.size())
         Fail(x->line, "internal: a par for's environment and its body's parameters disagree");
     for (size_t i = 0; i < args.size(); i++) L(env, ".", frees[i].second, " = ", args[i], ";");
-    // Reductions (§11.3): every chunk accumulates from the operator's identity
-    // into an element of its own, and the join folds them in chunk order, so
-    // the result is the sequential loop's whatever the chunk count.
+    // The thunk's range: the iterations, or a float reduction's blocks.
+    auto flo = blocked ? string("0") : lo, fhi = blocked ? blocks : hi;
+    // Reductions (§11.3). An integer's: every chunk accumulates from the
+    // operator's identity into an element of its own, and the join folds
+    // them in chunk order, so the result is the sequential loop's whatever
+    // the chunk count. A float's: every block does, and the join folds the
+    // blocks in order, a shape the chunk count does not enter.
     string chunks;
-    if (!x->reductions.empty()) {
+    auto ints = false;
+    for (auto &[vd, op] : x->reductions) ints = ints || vd->type->kind != TY_FLT;
+    if (ints) {
         chunks = T();
-        L("#if GS_PAR");
-        L("int64_t ", chunks, " = gs_par_chunks(", lo, ", ", hi, ");");
-        L("#else");
-        L("int64_t ", chunks, " = 1;");
-        L("#endif");
-        for (size_t r = 0; r < x->reductions.size(); r++) {
-            auto op = x->reductions[r].second;
-            auto ct = CT(x->reductions[r].first->type);
-            auto ident = op == T_MULEQ ? "1" : op == T_ANDEQ ? cat("(", ct, ")-1") : string("0");
-            auto c = T();
-            L("for (int64_t ", c, " = 0; ", c, " < ", chunks, "; ", c, "++) ", env, ".gs_red", r,
-              "[", c, "] = ", ident, ";");
+        if (parloop) {
+            L("#if GS_PAR");
+            L("int64_t ", chunks, " = gs_par_chunks(", flo, ", ", fhi, ");");
+            L("#else");
+            L("int64_t ", chunks, " = 1;");
+            L("#endif");
+        } else {
+            L("int64_t ", chunks, " = 1;");
         }
     }
-    L("#if GS_PAR");
-    L("gs_par_for(", pl.thunk, ", &", env, ", ", lo, ", ", hi, ");");
-    L("#else");
-    L(pl.thunk, "(", lo, ", ", hi, ", 0, &", env, ");");
-    L("#endif");
     for (size_t r = 0; r < x->reductions.size(); r++) {
         auto [vd, op] = x->reductions[r];
-        // A chunk's `-=` or `--` accumulates the negated sum, so `+` folds it.
+        auto ct = CT(vd->type);
+        auto flt = vd->type->kind == TY_FLT;
+        auto ident = op == T_MULEQ ? "1" : op == T_ANDEQ ? cat("(", ct, ")-1") : string("0");
+        auto c = T();
+        L("for (int64_t ", c, " = 0; ", c, " < ", flt ? blocks : chunks, "; ", c, "++) ", env,
+          flt ? ".gs_blk" : ".gs_red", r, "[", c, "] = ", ident, ";");
+    }
+    if (parloop) {
+        L("#if GS_PAR");
+        L("gs_par_for(", pl.thunk, ", &", env, ", ", flo, ", ", fhi, ");");
+        L("#else");
+        L(pl.thunk, "(", flo, ", ", fhi, ", 0, &", env, ");");
+        L("#endif");
+    } else {
+        // A `simd for` with a float reduction: the same shape, on this thread.
+        L(pl.thunk, "(", flo, ", ", fhi, ", 0, &", env, ");");
+    }
+    for (size_t r = 0; r < x->reductions.size(); r++) {
+        auto [vd, op] = x->reductions[r];
+        auto flt = vd->type->kind == TY_FLT;
+        // A chunk's or block's `-=` or `--` accumulates the negated sum, so
+        // `+` folds it.
         auto fold = op == T_MULEQ ? "*" : op == T_ANDEQ ? "&" : op == T_OREQ ? "|"
                     : op == T_XOREQ ? "^" : "+";
         auto loc = VarLoc(vd).s;
         auto c = T();
-        L("for (int64_t ", c, " = 0; ", c, " < ", chunks, "; ", c, "++) ", loc, " = (", CT(vd->type),
-          ")(", loc, " ", fold, " ", env, ".gs_red", r, "[", c, "]);");
+        L("for (int64_t ", c, " = 0; ", c, " < ", flt ? blocks : chunks, "; ", c, "++) ", loc, " = (",
+          CT(vd->type), ")(", loc, " ", fold, " ", env, flt ? ".gs_blk" : ".gs_red", r, "[", c,
+          "]);");
     }
 }
 
@@ -1479,7 +1542,20 @@ inline void CodeGen::EmitParBody(ParLoop &pl) {
     FindRefAliases(sp);
     markers = true;
     PushSc(SC_FN);
+    auto blocked = BlockedLoop(x);
     auto frees = SigParams(sp, true);
+    if (blocked) {
+        // A float reduction's variable is the lane the body accumulates, not
+        // a parameter (GenParFork drops it from the environment the same way).
+        string kept;
+        for (auto &p : SplitParams(frees)) {
+            auto lane = false;
+            for (auto &[vd, op] : x->reductions)
+                lane = lane || (vd->type->kind == TY_FLT && p.second == LocalName(vd));
+            if (!lane) Append(kept, kept.empty() ? "" : ", ", p.first, p.second);
+        }
+        frees = kept.empty() ? "void" : kept;
+    }
     auto range = x->iterkind == IK_RANGE || x->iterkind == IK_COUNT;
     auto elem = range ? nullptr : x->iter->exprtype->kind == TY_REF
                                       ? x->iter->exprtype->ref->sub : x->iter->exprtype;
@@ -1487,15 +1563,52 @@ inline void CodeGen::EmitParBody(ParLoop &pl) {
     if (elem) elem = elem->kind == TY_ARRAY ? elem->arr->sub : elem->sub;
     auto typedelems = elem && !IsBytesT(elem) && IsFix(elem);
     string params = "int64_t gs_lo, int64_t gs_hi, int64_t gs_base";
+    if (blocked) Append(params, ", int64_t gs_n, int64_t gs_nb");
     if (!range) Append(params, ", ", typedelems ? cat(CT(elem), " *") : string("uint8_t *"), "gs_seq");
     if (frees != "void") Append(params, ", ", frees);
+    if (blocked)
+        for (size_t r = 0; r < x->reductions.size(); r++)
+            if (x->reductions[r].first->type->kind == TY_FLT)
+                Append(params, ", ", CT(x->reductions[r].first->type), " *gs_blk", r);
     auto iv = LocalName(x->vdef);
     auto ix = x->idxdef ? LocalName(x->idxdef) : "";
     auto et = x->vdef->type;
     ViewScope vs(*this, x->hoistrefs, x->hoistfields);
     auto head = cat("for (int64_t gs_i = gs_lo; gs_i < gs_hi; gs_i++) {");
+    if (blocked) {
+        // Over the blocks [gs_lo, gs_hi): block b is its equal share
+        // [gs_s, gs_e) of the range, the first gs_n % gs_nb blocks one
+        // iteration longer, accumulated in GS_RED_LANES lanes by position,
+        // lane k taking the iterations gs_s + k, gs_s + k + GS_RED_LANES, ...
+        // The division is inside the loop, which runs only where there is a
+        // block, so gs_nb is not zero.
+        L("for (int64_t gs_b = gs_lo; gs_b < gs_hi; gs_b++) {");
+        ind++;
+        L("int64_t gs_q = gs_n / gs_nb, gs_r = gs_n % gs_nb;");
+        L("int64_t gs_s = gs_base + gs_b * gs_q + (gs_b < gs_r ? gs_b : gs_r);");
+        L("int64_t gs_e = gs_s + gs_q + (gs_b < gs_r ? 1 : 0);");
+        for (size_t r = 0; r < x->reductions.size(); r++) {
+            auto [vd, op] = x->reductions[r];
+            if (vd->type->kind != TY_FLT) continue;
+            L(CT(vd->type), " gs_lane", r, "[GS_RED_LANES];");
+            L("for (int gs_j = 0; gs_j < GS_RED_LANES; gs_j++) gs_lane", r, "[gs_j] = ",
+              op == T_MULEQ ? "1" : "0", ";");
+        }
+        L("for (int64_t gs_i0 = gs_s; gs_i0 < gs_e; gs_i0 += GS_RED_LANES) {");
+        ind++;
+        L("int64_t gs_cnt = gs_e - gs_i0 < GS_RED_LANES ? gs_e - gs_i0 : GS_RED_LANES;");
+        head = "for (int64_t gs_k = 0; gs_k < gs_cnt; gs_k++) {";
+    }
     if (x->par & PF_SIMD) head = cat("GS_SIMD_LOOP\n", string((size_t)ind * 4, ' '), head);
     auto bind = [&]() {
+        if (blocked) {
+            L("int64_t gs_i = gs_i0 + gs_k;");
+            for (size_t r = 0; r < x->reductions.size(); r++) {
+                auto vd = x->reductions[r].first;
+                if (vd->type->kind == TY_FLT)
+                    L(CT(vd->type), " *", LocalName(vd), " = &gs_lane", r, "[gs_k];");
+            }
+        }
         if (range) {
             // The counter is the chunk's; the binder has the range's type.
             L(CT(et), " ", iv, " = (", CT(et), ")gs_i;");
@@ -1526,6 +1639,21 @@ inline void CodeGen::EmitParBody(ParLoop &pl) {
         }
     };
     GenLoopBody(bind, x->body, Dst {}, head, nullptr, 0, { x->vdef, x->idxdef });
+    if (blocked) {
+        ind--;
+        L("}");
+        for (size_t r = 0; r < x->reductions.size(); r++) {
+            auto [vd, op] = x->reductions[r];
+            if (vd->type->kind != TY_FLT) continue;
+            // The lanes fold in lane order; `+` folds the `-=` lanes, which
+            // hold negated sums.
+            L("for (int gs_j = 0; gs_j < GS_RED_LANES; gs_j++) gs_blk", r, "[gs_b] = (",
+              CT(vd->type), ")(gs_blk", r, "[gs_b] ", op == T_MULEQ ? "*" : "+", " gs_lane", r,
+              "[gs_j]);");
+        }
+        ind--;
+        L("}");
+    }
     if (!termjump) Epilogue("");
     cscopes.clear();
     if (stkmax > 0)

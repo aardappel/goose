@@ -1420,10 +1420,11 @@ NODE(ForLoop)
     // (ForLoop::CgStmt).
     bool suspends = false;
     int par = 0;                // ParFlags: `simd for`, `par for`, `par simd for` (§11.3).
-    // Filled by typecheck for a marked loop: the captured integer locals
-    // the body accumulates, each with its one operator (§11.3); the fork
+    // Filled by typecheck for a marked loop: the captured locals the body
+    // accumulates, each with its one operator (§11.3). An integer's fork
     // gives every chunk an accumulator of its own and folds them in chunk
-    // order at the join (CodeGen::GenParFork).
+    // order at the join; a float's (a `reduce var`) is accumulated in a
+    // fixed shape of blocks and lanes (CodeGen::GenParFork, EmitParBody).
     vector<pair<VarDef *, TType>> reductions;
     // Filled by codegen for a `par for`: the specialization its body is
     // outlined as, a function of a chunk of the range over the captured
@@ -1587,6 +1588,9 @@ NODE(VarDecl)
     BCE_MARK
     bool isvar;                 // var vs let.
     bool isconst = false;       // `const x`: a let whose type is `const` (§4.4).
+    // `reduce var`: a float var that the iterations of a par for or simd for
+    // may accumulate, in a fixed order of their own (§11.3).
+    bool isreduce = false;
     int reusable = 0;           // `reusable` or `reusable[]`: RU_SLOTS or RU_SLICES (§5.4).
     bool isglobal = false;
     bool byref = false;         // `x .= e`: bound by reference, no decay (§3.8).
@@ -1903,6 +1907,7 @@ struct VarDef {
     TypeExpr *type = nullptr;   // Concrete (post-substitution) declared type.
     Line line;
     bool isvar = false;         // Reassignable (§4.4).
+    bool isreduce = false;      // `reduce var` (§11.3).
     // A by-value `for` or `match` binding: a copy of the element, which a
     // write would silently update instead of the element, so none is
     // allowed (§6.5, §8.1).

@@ -1146,6 +1146,13 @@ GS_API void gs_par_for(gs_par_fn body, void *env, int64_t lo, int64_t hi);
 GS_API int64_t gs_par_chunks(int64_t lo, int64_t hi);
 #endif
 #define GS_PAR_MAXCHUNKS 256
+/* A float reduction's fixed shape (§11.3): the range cut into at most
+   GS_RED_BLOCKS blocks of equal share, a block's iterations accumulated in
+   GS_RED_LANES lanes by their position in it, the lanes folded in order into
+   the block's value and the blocks' values in order into the variable, so the
+   result depends on the range alone, never on the chunking. */
+#define GS_RED_BLOCKS 256
+#define GS_RED_LANES 16
 
 )GSRT"
 R"GSRT(/* One queue per flat element type the program uses (the compiler emits a

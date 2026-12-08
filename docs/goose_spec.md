@@ -4989,13 +4989,29 @@ or count, the index binder of an array form):
   Runs and elements of distinct `i` are disjoint, which is a fact of the
   builtins, not something the implementation proves; `a[i + 1]` is not
   owned, and neither is a slice `a[lo..hi]` taken in the body.
-* **Integer reductions.** A captured `var` of an integer type that the
-  body updates with one of `+=`, `-=`, `*=`, `&=`, `|=`, `^=`, `++`, `--`,
-  always the same one, and does not otherwise mention, is a reduction: the
-  loop leaves in it what the sequential loop would, integers being exact in
-  any order of accumulation. A float is never a reduction; a float sum goes
-  through an element per iteration or per chunk (`partial[k] = acc`), which
-  the enclosing function adds up in the order it writes down.
+* **Reductions.** A captured `var` that the body updates with one compound
+  operator, always the same one, and does not otherwise mention, is a
+  reduction. An integer `var` is one under any of `+=`, `-=`, `*=`, `&=`,
+  `|=`, `^=`, `++`, `--`: the loop leaves in it what the sequential loop
+  would, integers being exact in any order of accumulation. A float `var`
+  is one only if it is declared `reduce var`, under `+=`, `-=` or `*=`: the
+  declaration states that the program accepts a fixed order of
+  accumulation that is not the sequential loop's. The range is cut into at
+  most 256 blocks of equal share, the first blocks one iteration longer
+  where it does not divide; a block's iterations are accumulated in 16
+  lanes by their position in the block, lane `k` taking its iterations
+  `k`, `k + 16`, `k + 32`, ...; the lanes are folded in order into the
+  block's value, and the blocks' values in order into the variable. The
+  shape depends on the range alone, so the result is the same under every
+  thread count and chunking, on every machine, and the same from `simd
+  for`, `par for` and `par simd for`; a range of 256 iterations or fewer
+  has one iteration per block and comes out as the sequential loop's, up
+  to the sign of a zero. Elsewhere a `reduce var` is an ordinary variable;
+  `reduce` is a contextual keyword, a name anywhere but directly before
+  `var`. A float `var` without the mark is not a reduction, and a float
+  sum that must be the sequential loop's goes through an element per
+  iteration or per chunk (`partial[k] = acc`), which the enclosing
+  function adds up in the order it writes down.
 * **No other effect.** The body, and everything it calls, does not `print`,
   use a queue or thread builtin (§11.2), `exit`, or call an `extern fn`
   not declared `pure` (§7.10), and declares no variable-size local or
