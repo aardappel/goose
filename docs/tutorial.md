@@ -350,11 +350,13 @@ walked, so "freeing" that buffer takes a single store.
 ```goose
 struct Item { id: i32, weight: f32 }
 
-var items: Item[>..] = [];
-let first .= items.push(Item { 1, 0.5 });          // a reference to element 0
-for i in 2..1000001 { items.push(Item { i as i32, 0.0 }); }
-first.weight = 99.5;                               // still valid, a million pushes later
-print(items.len, " items, first is ", items[0]);
+fn main() {
+    var items: Item[>..] = [];
+    let first .= items.push(Item { 1, 0.5 });          // a reference to element 0
+    for i in 2..1000001 { items.push(Item { i as i32, 0.0 }); }
+    first.weight = 99.5;                               // still valid, a million pushes later
+    print(items.len, " items, first is ", items[0]);
+}
 ```
 
 ```
@@ -570,13 +572,15 @@ struct Person { name: u8[..16], age: i32 }
 // A `format` overload makes print/str/format render a Person your way.
 fn format(out: u8[>..]&, p: Person) { format(out, p.name, " (", p.age, ")"); }
 
-var people: Person[>..] = [];
-people.push(Person { name: "ada", age: 36 });
-people.push(Person { name: "grace", age: 45 });
-var p = Person { name: "", age: 20 };
-format(p.name, "linus");        // a limited array is a builder too, up to capacity
-people.push(p);
-print(people);
+fn main() {
+    var people: Person[>..] = [];
+    people.push(Person { name: "ada", age: 36 });
+    people.push(Person { name: "grace", age: 45 });
+    var p = Person { name: "", age: 20 };
+    format(p.name, "linus");        // a limited array is a builder too, up to capacity
+    people.push(p);
+    print(people);
+}
 ```
 
 ```
@@ -659,10 +663,14 @@ dictionary keyed by `u8[:]` stores no strings, only addresses and lengths
 into text you already have:
 
 ```goose
-let text = "the quick brown fox jumps over the lazy dog the fox";
-var counts = dictionary<const u8[:], i32> {};
-each_split(text, ' ') { counts.update(it, 0) { it += 1; }; };
-print(counts.count, " distinct words");
+import dictionary;
+
+fn main() {
+    let text = "the quick brown fox jumps over the lazy dog the fox";
+    var counts = dictionary<const u8[:], i32> {};
+    each_split(text, ' ') { counts.update(it, 0) { it += 1; }; };
+    print(counts.count, " distinct words");
+}
 ```
 
 That is all of word-frequency counting, with nothing copied. The file is
@@ -1090,10 +1098,12 @@ struct Item { id: i32, weight: f32 }
 
 var pool = slot_pool<Item> {};
 
-let s0 = pool.alloc_index(Item { 10, 1.0 });
-let s1 = pool.alloc_index(Item { 11, 1.0 });
-pool.free(s0);
-let s2 = pool.alloc_index(Item { 12, 2.0 });   // takes slot s0 back
+fn main() {
+    let s0 = pool.alloc_index(Item { 10, 1.0 });
+    let s1 = pool.alloc_index(Item { 11, 1.0 });
+    pool.free(s0);
+    let s2 = pool.alloc_index(Item { 12, 2.0 });   // takes slot s0 back
+}
 ```
 
 `alloc_index` / `alloc_ref` take a free slot if there is one, and push a new
@@ -1440,6 +1450,13 @@ no references and no slices, at any depth. Copying them is cheap, because a
 flat Goose value is contiguous, so copying it into the queue is a memcpy.
 
 ```goose
+fn count_digits(n: i32) -> i32 {
+    var d: i32 = 0;
+    var v = n;
+    loop { d += 1; v = v / 10; if v == 0 { break; } }
+    return d;
+}
+
 struct Job    { n: i32 }
 struct Result { n: i32, digits: i32 }
 
