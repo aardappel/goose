@@ -1880,6 +1880,13 @@ ST_FUNC void tcc_add_runtime(TCCState *s1)
             tccelf_add_crtend(s1);
 #endif
     }
+#ifdef CONFIG_TCC_BACKTRACE
+    /* An embedder's -nostdlib in-memory run (Goose's JIT) keeps the line
+       table and its __rt_info for tcc_set_backtrace_func; bt-log.o is not
+       linked, the embedder supplies its own frames. */
+    else if (s1->do_backtrace && s1->output_type == TCC_OUTPUT_MEMORY)
+        tcc_add_btstub(s1);
+#endif
 }
 #endif /* ndef TCC_TARGET_PE */
 

@@ -300,3 +300,68 @@ thread_fn worker(n: const u8[:]?) { }
             (slice_type
               (primitive_type))))))
     (block)))
+
+========================================
+Coroutine
+========================================
+
+coro fn serve<T>(c: T&, var n: i64 = 2) -> i64 yield Wait resume Event {
+    let e = yield c.wait as (Ready, Hangup);
+    let d = yield as Data;
+    n += (yield) + 1;
+    yield;
+    return d.n;
+}
+
+---
+
+(source_file
+  (function_declaration
+    (function_modifier)
+    (identifier)
+    (type_parameters
+      (type_parameter
+        (identifier)))
+    (parameters
+      (parameter
+        (identifier)
+        (reference_type
+          (named_type
+            (identifier))))
+      (parameter
+        (identifier)
+        (primitive_type)
+        (int_literal)))
+    (primitive_type)
+    (named_type
+      (identifier))
+    (named_type
+      (identifier))
+    (block
+      (variable_declaration
+        (identifier)
+        (yield_expression
+          (cast_expression
+            (field_expression
+              (identifier)
+              (identifier))
+            (yield_answers
+              (identifier)
+              (identifier)))))
+      (variable_declaration
+        (identifier)
+        (yield_expression
+          (identifier)))
+      (assignment_statement
+        (identifier)
+        (binary_expression
+          (parenthesized_expression
+            (yield_expression))
+          (int_literal)))
+      (expression_statement
+        (yield_expression))
+      (expression_statement
+        (return_expression
+          (field_expression
+            (identifier)
+            (identifier)))))))

@@ -28,6 +28,7 @@ struct Occurrence {
     string_view name;
     const Node *node = nullptr;     // IDENT, DOT: the source node. INIT: the StructLit. GLOBAL,
                                     // LOCAL: the VarDecl. BINDER: the ForLoop, MatchExpr or FunVal.
+    const Call *call = nullptr;     // IDENT, DOT: the source Call whose callee this is.
     TypeExpr *type = nullptr;       // TYPE
     SFunction *sf = nullptr;        // FN, PARAM
     SStruct *st = nullptr;          // STRUCT
@@ -120,6 +121,8 @@ struct Analysis {
     unordered_map<const VarDef *, Place> defplaces;
     // The variant a match pattern's name (its source Ident) resolved to.
     unordered_map<const Node *, const SVariant *> patternvariants;
+    struct FvBinder { int idx; const Node *call; VarDef *vd; };
+    unordered_map<const FunVal *, vector<FvBinder>> fvbinders;
 
     int FileOf(const string &key) const {
         auto it = fileof.find(key);
@@ -298,7 +301,8 @@ struct Analysis {
         for (auto t : a.alltypes) {
             if (t->line.line <= 0 || !infile(t->line.fileidx)) continue;
             string_view leaf;
-            switch (t->kind) {
+            if (t->aliasuse) leaf = t->aliasuse->name;
+            else switch (t->kind) {
                 case TY_STRUCT:  leaf = t->struc->st->name; break;
                 case TY_ENUM:    leaf = t->enu->en->name; break;
                 case TY_GENERIC: leaf = t->named->name; break;
@@ -326,14 +330,15 @@ struct Analysis {
         // and the extent of every node, from the earliest token in it to
         // its end: a visit gives where its node's tokens start, -1 for
         // none known.
-        function<int64_t(Node *, bool)> visit = [&](Node *n, bool callee) -> int64_t {
+        function<int64_t(Node *, const Call *)> visit = [&](Node *n, const Call *call) -> int64_t {
             if (!n) return -1;
             auto fileidx = n->line.fileidx;
             if (auto id = Is<Ident>(n)) {
                 Occurrence o;
                 o.kind = Occurrence::IDENT;
                 o.node = n;
-                o.callee = callee;
+                o.call = call;
+                o.callee = call != nullptr;
                 // A qualified name as written, which a namespace alias makes
                 // differ from Ident::name (`g::x` read as `image::x`). One
                 // whose text there does not end in its leaf (`g :: x`, with
@@ -358,7 +363,8 @@ struct Analysis {
                 Occurrence o;
                 o.kind = Occurrence::DOT;
                 o.node = n;
-                o.callee = callee;
+                o.call = call;
+                o.callee = call != nullptr;
                 o.name = d->name;
                 o.len = d->name.size();
                 if (n->end.line > 0 && n->end.fileidx == fileidx && infile(fileidx)) {
@@ -422,8 +428,8 @@ struct Analysis {
             }
             int64_t start = infile(fileidx) && n->line.line > 0
                 ? files[(size_t)fileidx].text.OffsetOf(n->line.line, n->line.col) : -1;
-            auto child = [&](Node *ch, bool iscallee) {
-                auto s = visit(ch, iscallee);
+            auto child = [&](Node *ch, const Call *cc) {
+                auto s = visit(ch, cc);
                 if (s >= 0 && ch->line.fileidx == fileidx && (start < 0 || s < start)) start = s;
             };
             if (auto c = Is<Call>(n)) {
@@ -432,11 +438,11 @@ struct Analysis {
                     auto end = f.text.OffsetOf(n->end.line, n->end.col);
                     if (end >= start) f.calls.push_back({ (size_t)start, (size_t)end, c });
                 }
-                child(c->callee, true);
-                for (auto arg : c->args) child(arg, false);
-                if (c->trailing) child(c->trailing, false);
+                child(c->callee, c);
+                for (auto arg : c->args) child(arg, nullptr);
+                if (c->trailing) child(c->trailing, nullptr);
             } else {
-                n->Children([&](Node *ch) { child(ch, false); });
+                n->Children([&](Node *ch) { child(ch, nullptr); });
             }
             if (start >= 0 && n->end.line > 0 && n->end.fileidx == fileidx) {
                 auto &f = files[(size_t)fileidx];
@@ -446,16 +452,16 @@ struct Analysis {
             return start;
         };
         for (auto sf : a.functions) {
-            if (sf->body) visit(sf->body, false);
-            for (auto &p : sf->params) if (p.defaultval) visit(p.defaultval, false);
+            if (sf->body) visit(sf->body, nullptr);
+            for (auto &p : sf->params) if (p.defaultval) visit(p.defaultval, nullptr);
         }
         for (auto st : a.structs)
-            for (auto &f : st->fields) if (f.defaultval) visit(f.defaultval, false);
+            for (auto &f : st->fields) if (f.defaultval) visit(f.defaultval, nullptr);
         for (auto en : a.enums)
             for (auto &v : en->variants)
-                for (auto &f : v.fields) if (f.defaultval) visit(f.defaultval, false);
+                for (auto &f : v.fields) if (f.defaultval) visit(f.defaultval, nullptr);
         for (auto g : a.globals) {
-            for (auto init : g->inits) visit(init, false);
+            for (auto init : g->inits) visit(init, nullptr);
         }
         // The declarations' extents, outermost of all.
         for (auto d : a.topdecls) {
@@ -524,6 +530,7 @@ struct Analysis {
                     // The block's parameters, where the block spells them.
                     if (auto it = funvals.find(c->fvbody->Origin()); it != funvals.end())
                         for (size_t i = 0; i < c->fvparams.size() && i < it->second->params.size(); i++) {
+                            if (c->fvparams[i]) fvbinders[it->second].push_back({ (int)i, c, c->fvparams[i] });
                             auto &p = it->second->params[i];
                             if (p.line.line <= 0 || !infile(p.line.fileidx)) continue;
                             auto off = files[(size_t)p.line.fileidx].text.OffsetOf(p.line.line, p.line.col);

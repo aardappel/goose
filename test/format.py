@@ -56,6 +56,13 @@ GOLDEN = [
     ("closures and match arms",
      "fn f() { xs.each(){x=>print(x)}; let n = match k {1=>2,-1 .. 4=>3,_=>3}; }\n",
      "fn f() { xs.each() { x => print(x) }; let n = match k { 1 => 2, -1..4 => 3, _ => 3 }; }\n"),
+    ("yield, an operator in a coroutine and a name outside one",
+     "coro fn c(n:i64)->i64 yield i64 resume E{let a=yield(n+1)as(A,B);yield[n,2][0];yield -n;"
+     "yield;(yield n)+1}\n"
+     "fn f(){yield (1);}\n",
+     "coro fn c(n: i64) -> i64 yield i64 resume E { let a = yield (n + 1) as (A, B); yield [n, 2][0]; yield -n; "
+     "yield; (yield n) + 1 }\n"
+     "fn f() { yield(1); }\n"),
     ("trailing commas added",
      "struct P {\n    x: i64,\n    y: i64\n}\n"
      "enum E {\n    A,\n    B { v: i64 }\n}\n"
@@ -232,8 +239,9 @@ def check_cli(exe, root):
            good.read_text() == tidy, f"exit {code}: {out}{err}")
 
     # A NUL byte is text the parse rejects, not the file's end that would
-    # leave the rest out of the rewrite.
-    nul = write("nul.goose", "fn f(){a;}\0\nfn g() {}\n")
+    # leave the rest out of the rewrite. Not nul.goose: NUL is a device name on
+    # Windows, whatever the extension.
+    nul = write("nul_byte.goose", "fn f(){a;}\0\nfn g() {}\n")
     code, out, err = run(exe, [nul])
     expect("a file with a NUL byte", code == 2 and "NUL character" in err and
            nul.read_bytes() == b"fn f(){a;}\0\nfn g() {}\n", f"exit {code}: {out}{err}")

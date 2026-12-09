@@ -41,13 +41,15 @@ template<typename K, typename V> class flat_map {
         for (auto i = Home(k);; i = (i + 1) & mask)
             if (slots[i].key == k || slots[i].key == K {}) return i;
     }
-    void Grow() {
-        vector<Slot> old(std::max<size_t>(16, slots.size() * 2));
+    void GrowTo(size_t cap) {
+        vector<Slot> old(cap);
         old.swap(slots);
         shift = 64 - std::countr_zero(slots.size());
+        if (!count) return;
         for (auto &s : old)
             if (s.key != K {}) slots[Probe(s.key)] = s;
     }
+    void Grow() { GrowTo(std::max<size_t>(16, slots.size() * 2)); }
 
   public:
     flat_map() = default;
@@ -58,7 +60,7 @@ template<typename K, typename V> class flat_map {
 
     // Room for n keys without growing.
     void reserve(size_t n) {
-        while (slots.size() < n * 2) Grow();
+        if (slots.size() < n * 2) GrowTo(std::bit_ceil(std::max<size_t>(16, n * 2)));
     }
     size_t size() const { return count; }
     bool empty() const { return !count; }

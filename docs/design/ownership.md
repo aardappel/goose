@@ -28,12 +28,20 @@
 - [7. Directions, side by side](#7-directions-side-by-side)
 - [8. Recommendation and order](#8-recommendation-and-order)
 - [9. Open questions](#9-open-questions)
+- [10. Implementation status](#10-implementation-status)
+  - [10.1 What is left open](#101-what-is-left-open)
+  - [10.2 The name](#102-the-name)
 - [References](#references)
 
 </details>
 
-Research note, November 2026. Nothing here is implemented, and every piece
-of syntax is a placeholder. The question was whether Goose can have a notion
+Research note, November 2026. The linear form of section 4 has since been
+built on a branch; [section 10](#10-implementation-status) says what was
+built and where it departs from this note. The qualifier is spelled `linear`
+there ([10.2](#102-the-name)). Sections 1 to 9 keep `own`, the working name
+the design was weighed under, which stands for the linear form and the affine
+one alike. The rest is not implemented, and
+its syntax is a placeholder. The question was whether Goose can have a notion
 of ownership strong enough to settle what [coroutines.md](coroutines.md)
 leaves open at R5 (a suspended coroutine can be dropped or copied, so no
 cleanup written inside it is reliable) and what
@@ -937,6 +945,158 @@ The order below is for the first case.
   implicit free into an error") disappear under this design, since every
   pool is linear; the question becomes whether any pool wants the affine
   release of direction 3.
+
+## 10. Implementation status
+
+The linear form of section 4 is implemented on the `rfc-ownership` branch
+(November 2026), to gain experience with it: `linear` and `trusted fn`, the
+flow rules of 4.4, `take` and `replace`, the finalizer check of 4.6, arrays
+of `linear`-holding elements with the scope-exit compare, linear operations on
+both pools, linear relative links, and a sample
+([33_linear_handles](../../samples/33_linear_handles.goose)). The rules as
+built are in [reference §14](../reference.md#linear-handles) and
+[spec §5.5](../goose_spec.md#55-linear-handles-experimental). Not built: the
+affine form (4.5), release as a shrink (4.8), `clear_all`, `handle_of`, and
+all of section 5. What the build leaves open, and in which order to take it
+up, is [10.1](#101-what-is-left-open).
+
+Where the implementation departs from sections 4 and 6:
+
+* **Borrowing is by type.** 4.2 lists the uses that borrow. As built, any
+  use of a `linear` value at a destination whose type holds no `linear` value
+  reads it as its plain type, and a destination whose type does hold one
+  consumes it. An untyped parameter therefore borrows. This is what makes a
+  `linear u64` handle from C usable at all.
+* **A move is written.** A destination with no type written takes over only
+  a value that nothing holds yet: `let h = pool.take(v)`. Where a variable
+  holds the value, `let m = h;` and a function with an inferred result
+  returning `h` are errors that name the spellings: `let m: linear T& = h`
+  moves, `let m .= h` borrows, `copy(h)` copies the pointee. Having the
+  untyped `let` move where the untyped parameter borrows left two readings
+  of one shape, with nothing at either to tell them apart.
+* **`trusted fn` covers three things, not one.** 4.6 and section 6 speak of
+  the trusted *end* of an obligation. A pool needs its *beginning* as well
+  (a plain `T&` returned as `linear T&`) and the *overwrite* of a slot that
+  held `linear` fields when it is reused. All three are what `trusted fn`
+  permits.
+* **Emptiness is a flow fact of its own.** 4.6 has the kill facts of §9.2
+  carry "this field was taken" from the release block to the trusted end.
+  They cannot: a call of a function value clears them in both directions.
+  Each tracked variable has a bit per `linear` field instead, set by `take`,
+  joined with the flow state, and cleared by any other store of a `linear`
+  value and by a call that may make one. A plain reference carries such
+  bits too, which is what lets `c.buf = pool.resize(take(c.buf), n)` be an
+  assignment.
+* **A known-empty state.** A `linear T?` or `linear T[:]` variable written as
+  `null` or `[]`, emptied by `take`, or found null by a condition, owes
+  nothing. Without it a list could not be walked and freed, and no
+  finalizer block could hand a field to a variable outside it.
+* **Codegen is not untouched.** Section 6's last row has no codegen change
+  beyond the length compare. A struct variable that is moved has its `linear`
+  fields emptied in the generated code, because a reference bound to it
+  earlier would otherwise still read the moved value as live; `take` and
+  `replace` are stores; and the bounds-check eliminator sees all three as
+  writes.
+* **A stored handle forgets its pool.** A `linear T?` field is a pointer; the
+  handle taken out of it is rooted nowhere the checker knows, and the static
+  check behind `free_ref` fails. `release` therefore checks the handle as
+  it runs (`index_of` with a message). `handle_of`, which would make a
+  `linear` handle from any reference or index, was not provided: it is the
+  forge that makes the exactly-once claim false.
+* **The plain operations are closed to elements that hold linear values.**
+  4.6 leaves `free` beside `release`. With both open, `free` of a slot whose
+  element still held a run compiled, and the next `take` overwrote the run's
+  only handle. The pools' plain operations now begin with
+  `const assert !holds_linear<T>`: a query and a statement
+  ([const_for.md 11.3 and 11.7](const_for.md#117-const-assert)) added for
+  this, since a library had no way to refuse an instantiation with a message
+  of its own. A `slice_pool` of such elements is refused outright, where
+  before every operation on one failed somewhere in its body.
+* **Linear relative links are in.** 4.6 and section 9 defer them. They took
+  forty lines, since a link loads as the reference it stands for, and they
+  are how Goose's pool structures link: four bytes, and the type names the
+  pool.
+* **A local pool ends by `release_all`.** 4.6 gives a local pool the compare
+  `free_slots.len == items.len`. The compiler knows arrays, not the
+  library's pool, so the rule is the array's: `items` must be empty, which
+  `release_all` brings about by popping. A pool whose elements hold slots of
+  the same pool cannot shrink (§5.1), so it cannot be a local.
+* **Runs of `linear`-holding elements are rejected**, where a trusted fn would
+  end one: nothing in the text could say each element was emptied.
+* **Arguments are checked from where the call began.** Consuming was the
+  first effect on the flow that a second check of an argument could not
+  repeat unnoticed, and call resolution checks arguments twice. A `let`
+  assigned in a block was the other, and had been rejecting valid programs:
+  `print(id(once() { x = 1; }))`. Every check that is made again now starts
+  from the flow its first began in, and a call's body is checked after its
+  arguments, so whatever linear state coroutines add needs no care of its
+  own there.
+* **Size.** About 1,850 lines of C++ (720 of them the new
+  `typecheck_linear.h`), 90 lines of Goose in the two pools, and 90 error
+  fixtures, against section 6's "the largest new piece: `defer`'s flow work
+  was 196 lines".
+
+### 10.1 What is left open
+
+In the order they should be taken up:
+
+* **The pool's bookkeeping is open to every function.** The linear
+  operations, and the `const assert` on the plain ones, leave one way to
+  free a slot that nobody released: `items` and `free_slots` are ordinary
+  fields, and `pool.free_slots.push(0)` compiles anywhere. As built, the
+  guarantee is "exactly once, unless code outside the pool writes its
+  fields", which is not a sentence a checker should need. It is the price of
+  pools having moved from the compiler (`reusable`) into a library, and
+  closing it takes something the language has done without so far: a way to
+  say that a struct's fields are written only by the functions declared
+  with it, or only by `trusted` ones. Reads can stay open, which is all that
+  `in pool.items` types, `index_of` and the samples' `items.len` need. A
+  coroutine frame will ask for the same thing, so this is the first piece
+  of a second version rather than a refinement of this one.
+* **A handle stored as a pointer is checked as the program runs.** A
+  `linear T?` field has no pool in its type, so `release` of a handle read out
+  of one compares it against the pool (a subtraction, a remainder and a
+  compare, in the specializations that need it and no others) and aborts on
+  a handle of another pool. A relative link has neither the check nor the
+  abort, since its type names the pool. The check stays, as the cost of
+  something that did not exist before. Should it show in a benchmark, or the
+  abort surprise, the thing to design is a pointer with the link's static
+  identity: `T& in pool.items`, eight bytes and no base to add, which the
+  checker ties to an array as it ties a relative link.
+* **Locals.** A global pool does three things a local one cannot. A type
+  cannot name a local pool, so its stored handles are pointers, checked as
+  the program runs. Its scope exit knows the array and not the pool, so it
+  ends by `release_all` even where every slot was released. And a pool
+  whose elements hold slots of the same pool cannot shrink (§5.1), so it
+  cannot be a local at all. The first is the root of the three and has
+  nothing to do with `linear`. Global pools are enough for the experience
+  this branch is for; what locals need is to be worked out before the
+  feature leaves it.
+
+### 10.2 The name
+
+Sections 1 to 9 call the qualifier `own`, and it was first built under that
+name. It is spelled `linear` since December 2026, for three reasons:
+
+* **"Own" promises more than the rule.** The word brings an ownership system
+  with it: a release the compiler writes, and references that are checked
+  against the release. The build has neither. A handle is given back exactly
+  once, and a reference kept past the release reads whatever the slot holds
+  next (§9.4), as it did before. A change proposed against the branch read
+  `own` as the second promise and set out to add it.
+* **Goose has an owner already, and it is not the handle.** The reference
+  calls the root struct or the pool that holds the storage its owner. 4.1
+  says the same from the other side: what a handle carries is a claim, not
+  memory.
+* **The feature is the exception.** Most code keeps its data in growing
+  arrays, some of it needs a pool, and some pools gain from handles that are
+  counted. A term that has to be looked up suits that better than a word
+  that reads as the language's memory model.
+
+`linear` names the rule and nothing more: consumed exactly once, with no copy
+and no drop. It fixes the form as well. The affine form of 4.5, where the
+compiler releases what a path leaves held, is no later stage of a qualifier
+called `linear`; built, it would come under a name of its own.
 
 ## References
 

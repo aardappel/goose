@@ -351,17 +351,73 @@ inline bool CodeGen::MovableArg(FnSpec *sp, Node *n, TypeExpr *pt) {
 // optimizer rewrite could make to a parameter that is not `var` (#341).
 // Without ConsumedParam, a consumed parameter is lent and MovableArg copies
 // it where it is handed on: a copy, not a value, and no test notices.
+// Variables of `sp` to whose storage (or part of it) a writable reference or
+// writable slice is formed anywhere in `sp->body`, even on a field or element
+// where VarDef::refwrite is not set.
+inline const set<const VarDef *> &CodeGen::WritableAliased(FnSpec *sp) {
+    auto it = writablealiased.find(sp);
+    if (it != writablealiased.end()) return it->second;
+    auto &out = writablealiased[sp];
+    auto mark = [&](Node *lv) {
+        if (auto v = Reassociator::RootVar(lv)) out.insert(v);
+    };
+    function<void(Node *)> walk = [&](Node *n) {
+        if (!n) return;
+        if (auto u = Is<Unary>(n); u && u->op == T_BITAND && (!u->exprtype || !u->exprtype->cq))
+            mark(u->child);
+        else if (auto se = Is<SliceExpr>(n); se && (!se->exprtype || !se->exprtype->cq))
+            mark(se->obj);
+        else if (auto fl = Is<ForLoop>(n);
+                 fl && fl->vdef && !fl->vdef->copybind && (!fl->vdef->type || !fl->vdef->type->cq))
+            mark(fl->iter);
+        else if (auto m = Is<MatchExpr>(n)) {
+            for (auto &arm : m->arms)
+                if (arm.pat.byref && arm.binder && (!arm.binder->type || !arm.binder->type->cq))
+                    mark(m->scrutinee);
+        } else if (auto vd = Is<VarDecl>(n); vd && vd->byref) {
+            for (size_t k = 0; k < vd->defs.size() && k < vd->inits.size(); k++)
+                if (vd->defs[k] && (!vd->defs[k]->type || !vd->defs[k]->type->cq))
+                    mark(vd->inits[k]);
+        } else if (auto a = Is<Assign>(n);
+                   a && a->op == T_DOTASSIGN && (!a->lval->exprtype || !a->lval->exprtype->cq)) {
+            mark(a->rhs);
+        } else if (auto c = Is<Call>(n); c && !c->fmtspecs.empty()) {
+            auto writes = false;
+            for (auto &fs : c->fmtspecs) {
+                auto fsp = fs.second;
+                writes = writes ||
+                         (fsp && fsp->argtypes.size() > 1 && fsp->argtypes[1]->kind == TY_REF &&
+                          !fsp->argtypes[1]->cq && fsp->roots.size() > 1 &&
+                          fsp->roots[1].writable);
+            }
+            if (writes) {
+                auto an = c->ArgNodes();
+                for (size_t k = c->builtin == B_FORMAT ? 1 : 0; k < an.size(); k++) mark(an[k]);
+            }
+        }
+        // Whole-array-to-writable-slice coercion (no SliceExpr node).
+        if (n->exprtype && n->exprtype->kind == TY_SLICE && !n->exprtype->cq)
+            if (auto v = Reassociator::RootVar(n);
+                v && v->type && v->type->kind != TY_SLICE && v->type->kind != TY_REF)
+                out.insert(v);
+        RunChildren(n, walk);
+    };
+    if (sp && sp->body) walk(sp->body);
+    return out;
+}
+
 inline bool CodeGen::ParamUnwritten(FnSpec *sp, size_t i) {
     auto it = unwrittenparams.find(sp);
     if (it == unwrittenparams.end()) {
+        auto &aliased = WritableAliased(sp);
         vector<bool> ok(sp->params.size(), false);
         for (size_t p = 0; p < sp->params.size(); p++) {
             auto v = sp->params[p];
             // One handed on to a `var` parameter takes a copy of its own,
             // so that it can be handed on with no other (ConsumedParam).
             ok[p] = sp->body && !sp->sf->isextern && v && !v->isvar && !v->captured &&
-                    !v->refwrite && !v->reusable && PtrAbi(sp->argtypes[p]) &&
-                    !IsPoolParam(sp, p) && !ConsumedParam(sp, v);
+                    !v->refwrite && !v->reusable && !aliased.count(v) &&
+                    PtrAbi(sp->argtypes[p]) && !IsPoolParam(sp, p) && !ConsumedParam(sp, v);
         }
         auto written = [&](Node *lv) {
             auto v = Reassociator::RootVar(lv);
@@ -373,6 +429,12 @@ inline bool CodeGen::ParamUnwritten(FnSpec *sp, size_t i) {
             if (auto a = Is<Assign>(n)) written(a->lval);
             else if (auto x = Is<IncDec>(n)) written(x->lval);
             else if (auto u = Is<Unary>(n); u && u->op == T_BITAND) written(u->child);
+            else if (auto c = Is<Call>(n); c && c->builtin >= 0) {
+                auto an = c->ArgNodes();
+                if (!an.empty() && (builtindefs[c->builtin].flags & BF_WRITE)) written(an[0]);
+                if ((c->builtin == B_TO_BYTES || c->builtin == B_THREAD_WAIT) && an.size() > 1)
+                    written(an[1]);
+            }
             RunChildren(n, walk);
         };
         if (sp->body) walk(sp->body);
@@ -397,7 +459,8 @@ inline bool CodeGen::StableArg(Node *n, TypeExpr *pt) {
     if (noelide || !id || !id->vdef || !curspec) return false;
     auto v = id->vdef;
     if (v->isglobal || v->ownerspec != curspec || v->captured || v->refwrite || v->reusable ||
-        v->istemp || v->resulttemp || !v->type || !TEq(v->type, pt))
+        v->istemp || v->resulttemp || !v->type || !TEq(v->type, pt) ||
+        WritableAliased(curspec).count(v))
         return false;
     // A parameter arrives as a pointer to its storage; any other variable
     // is one in this frame or on a data stack.
@@ -549,6 +612,46 @@ inline string CodeGen::BytesResultBase(const Dst &dd, string &stk) {
     return base;
 }
 
+inline string CodeGen::JoinArgs(const vector<string> &args) {
+    string s;
+    for (size_t i = 0; i < args.size(); i++) Append(s, i ? ", " : "", args[i]);
+    return s;
+}
+
+// Appends the trailing calling-convention arguments (stack pointer and source
+// location), syncs the stacks the callee can reach, emits the C call, and
+// checks for a long-distance return.
+inline void CodeGen::EmitSpecInvoke(FnSpec *sp, const string &callee, vector<string> &args,
+                                    const vector<Node *> &an, Line ln, string &retout,
+                                    bool declret) {
+    auto &ki = sinfo[sp];
+    if (ki.needssp) {
+        NoStackAcrossCycleCall(sp, ln);
+        NoteStackCall(sp, ln);
+        args.push_back(SpTop());
+    }
+    if (ki.located) args.push_back(CallerLoc(ln));
+    auto argstr = JoinArgs(args);
+    auto reach = SyncReach(sp, args, an);
+    MarkFlush(reach);
+    if (sp->sf->coro) L("GS_CORO_SCRIBBLE();");
+    if (ki.cret >= 0) {
+        if (declret) {
+            retout = T();
+            L(CT(sp->rets[ki.cret]), " ", retout, " = ", callee, "(", argstr, ");");
+        } else {
+            L(retout, " = ", callee, "(", argstr, ");");
+        }
+    } else {
+        L(callee, "(", argstr, ");");
+    }
+    MarkReload(reach);
+    // Checked before the result is fixed up: a call that unwound left none,
+    // and a value in flight to a target may sit behind its reserved prefix,
+    // where a fixup would move it from where the target's catch finds it.
+    if (ki.hasrf) EmitRfCheck(sp);
+}
+
 inline vector<string> CodeGen::EmitSpecCall(Call *c, FnSpec *sp, Dst d0, vector<Dst> *alldst) {
     assert(sinfo.count(sp));
     auto &ki = sinfo[sp];
@@ -659,30 +762,9 @@ inline vector<string> CodeGen::EmitSpecCall(Call *c, FnSpec *sp, Dst d0, vector<
             }
         }
     }
-    if (ki.needssp) {
-        NoStackAcrossCycleCall(sp, c->line);
-        NoteStackCall(sp, c->line);
-        args.push_back(SpTop());
-    }
-    if (ki.located) args.push_back(CallerLoc(c->line));
-    string argstr;
-    for (size_t i = 0; i < args.size(); i++) Append(argstr, i ? ", " : "", args[i]);
-    auto callee = ername.empty() ? ki.cname : ername;
-    // The callee reads and bumps the stacks it was handed, and no others.
-    auto reach = SyncReach(sp, args, an);
-    MarkFlush(reach);
-    if (ki.cret >= 0) {
-        auto r0 = T();
-        L(CT(sp->rets[ki.cret]), " ", r0, " = ", callee, "(", argstr, ");");
-        retex[ki.cret] = r0;
-    } else {
-        L(callee, "(", argstr, ");");
-    }
-    MarkReload(reach);
-    // Checked before the result is fixed up: a call that unwound left none,
-    // and a value in flight to a target may sit behind its reserved prefix,
-    // where a fixup would move it from where the target's catch finds it.
-    if (ki.hasrf) EmitRfCheck(sp);
+    string cretout;
+    EmitSpecInvoke(sp, ername.empty() ? ki.cname : ername, args, an, c->line,
+                   ki.cret >= 0 ? retex[ki.cret] : cretout, true);
     if (!reprefixbase.empty()) EmitReprefix(sp, reprefix, reprefixbase, reprefixcnt);
     if (!slidebase.empty()) {
         // Value form arrived as [len][elems]; slide the prefix out and
@@ -1047,20 +1129,9 @@ inline vector<string> CodeGen::EmitDispatch(Call *c, Dst d0, vector<Dst> *alldst
             } else if (IsBytesT(sp->rets[i])) args.push_back(dststk[i]);
             else if ((int)i != ki.cret) args.push_back(cat("&", retex[i]));
         }
-        if (ki.needssp) {
-            NoStackAcrossCycleCall(sp, c->line);
-            NoteStackCall(sp, c->line);
-            args.push_back(SpTop());
-        }
-        if (ki.located) args.push_back(CallerLoc(c->line));
-        string argstr;
-        for (size_t i = 0; i < args.size(); i++) Append(argstr, i ? ", " : "", args[i]);
-        auto reach = SyncReach(sp, args, an);
-        MarkFlush(reach);
-        if (ki.cret >= 0) L(retex[ki.cret], " = ", ki.cname, "(", argstr, ");");
-        else L(ki.cname, "(", argstr, ");");
-        MarkReload(reach);
-        if (ki.hasrf) EmitRfCheck(sp);
+        string cretout;
+        EmitSpecInvoke(sp, ki.cname, args, an, c->line,
+                       ki.cret >= 0 ? retex[ki.cret] : cretout, false);
         PopSc();
         ind--;
         L("} break;");

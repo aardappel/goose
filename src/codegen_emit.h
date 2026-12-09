@@ -391,6 +391,7 @@ inline void CodeGen::ResetFnState() {
     reftops = false;
     topown = topglob = topcap = topdst = false;
     vnames.clear();
+    scopeends.clear();
     refalias.clear();
     aliaspath.clear();
     aliasbound.clear();
@@ -398,6 +399,7 @@ inline void CodeGen::ResetFnState() {
     fieldviews.clear();
     vstk.clear();
     vpool.clear();
+    cursors.clear();
     poolbases.clear();
     fvptr.clear();
     fnused.clear();
@@ -424,6 +426,14 @@ inline string CodeGen::EnsureEr(FnSpec *sp) {
     auto rt = sp->rets.size() == 1 ? sp->rets[0] : nullptr;
     auto ok = rt && rt->kind == TY_ARRAY && rt->arr->akind == A_VAR && sp->body &&
               !fromids.count(sp);
+    // A named variable array holding self-relative references cannot be
+    // copied into the run (DetectNrvo): the caller takes the value form,
+    // built in place, and slides its prefix out, which moves every link
+    // together with what it points at.
+    if (ok)
+        if (auto vd = NamedResult(sp->body, sp->sf, 1, 0);
+            vd && vd->type && !IsResz(vd->type) && HasSelfRelRef(vd->type))
+            ok = false;
     if (!ok) return ernames[sp] = "";
     auto name = Unique(cat(sinfo[sp].cname, "_er"));
     ernames[sp] = name;
@@ -492,6 +502,10 @@ inline string CodeGen::HoistAggregateDecls(string &b) {
         "volatile", "register", "unsigned", "signed", "long", "short", "struct", "union",
         "enum", "typedef", "if", "for", "while", "switch",
     };
+    static const unordered_set<string> scalars = {
+        "int8_t", "int16_t", "int32_t", "int64_t", "uint8_t", "uint16_t", "uint32_t",
+        "uint64_t", "float", "double", "int", "char", "size_t", "void",
+    };
     auto isid = [](char c) { return isalnum((unsigned char)c) || c == '_'; };
     string decls, out;
     out.reserve(b.size());
@@ -504,14 +518,43 @@ inline string CodeGen::HoistAggregateDecls(string &b) {
         size_t i = 0;
         while (i < line.size() && line[i] == ' ') i++;
         auto indent = i;
+        // So is a loop counter declared in a for: the loop's body would be
+        // a block of its own.
+        if (linedirs && line.substr(i, 5) == "for (") {
+            auto ts = i + 5, j = ts;
+            while (j < line.size() && isid(line[j])) j++;
+            string type(line.substr(ts, j - ts));
+            if (!type.empty() && (!keep.count(type) || scalars.count(type)) && j < line.size() &&
+                line[j] == ' ') {
+                auto ns = ++j;
+                while (j < line.size() && isid(line[j])) j++;
+                string name(line.substr(ns, j - ns));
+                if (!name.empty() && !isdigit((unsigned char)name[0]) &&
+                    line.substr(j, 3) == " = ") {
+                    Append(decls, "    ", type, " ", name, ";\n");
+                    out.append(line.substr(0, ts));
+                    out.append(line.substr(ns));
+                    out += '\n';
+                    continue;
+                }
+            }
+        }
         auto ts = i;
         while (i < line.size() && isid(line[i])) i++;
         string type(line.substr(ts, i - ts));
         bool hoist = false;
         string name, init;
-        if (!type.empty() && !isdigit((unsigned char)type[0]) && !keep.count(type) &&
+        // Under -g scalars and pointers move too: a C block that
+        // declares a variable is a lexical block in the debug information,
+        // and a debugger puts a breakpoint location in each block a line's
+        // code passes through, so one Goose line would stop several times.
+        string stars;
+        auto scalar = linedirs && scalars.count(type);
+        if (!type.empty() && !isdigit((unsigned char)type[0]) && (!keep.count(type) || scalar) &&
             i < line.size() && line[i] == ' ') {
             i++;
+            if (linedirs)
+                while (i < line.size() && line[i] == '*') stars += '*', i++;
             auto ns = i;
             while (i < line.size() && isid(line[i])) i++;
             name = string(line.substr(ns, i - ns));
@@ -529,7 +572,7 @@ inline string CodeGen::HoistAggregateDecls(string &b) {
             out += '\n';
             continue;
         }
-        Append(decls, "    ", type, " ", name, ";\n");
+        Append(decls, "    ", type, " ", stars, name, ";\n");
         if (!init.empty()) {
             out.append(indent, ' ');
             if (init[0] != '{') {
@@ -612,9 +655,18 @@ inline void CodeGen::EmitSpec(FnSpec *sp, bool er) {
     emiter = er;
     ResetFnState();
     spexpr = curinfo->needssp ? "gs_sp" : "0";
-    FindRefAliases(sp);
-    PlanTopClasses(sp);
+    // A resume function aliases no reference and caches no stack top: a
+    // yield would leave either in a C local it does not keep.
+    if (!sp->sf->coro) {
+        FindRefAliases(sp);
+        PlanTopClasses(sp);
+    }
+    corolabels.clear();
     markers = true;
+    // The prologue is the declaration's line, where a breakpoint on the
+    // function stops.
+    srcline = sp->sf->line;
+    if (linedirs) blockends.assign(1, sp->sf->end.line);
     PushSc(SC_FN);
     auto params = SigParams(sp, true, er);
     // The spellings are only known once SigParams has named the parameters.
@@ -639,10 +691,7 @@ inline void CodeGen::EmitSpec(FnSpec *sp, bool er) {
     if (topcap)
         for (auto fv : curinfo->freevars)
             if (fv->type && IsResz(fv->type) && !fv->reusable) capstkexprs.insert(vstk[fv]);
-    // In the element-run form named results are not built at the
-    // destination: the callee-side copy at return is the specified cost
-    // of operating on the whole value first (§7.3).
-    if (!er) DetectNrvo(sp);
+    DetectNrvo(sp, er);
     if (fromids.count(sp)) {
         // This is a long-distance return target with nonfixed returns:
         // record our destinations for in-flight values (§7.9).
@@ -663,13 +712,26 @@ inline void CodeGen::EmitSpec(FnSpec *sp, bool er) {
             fdstsaves.push_back(cat("gs_fdst_", tid, "_", i, " = ", sav, ";"));
         }
     }
-    for (auto st : sp->body->stmts) GenStmt(st);
+    // A coroutine's parameters are read out of the frame before the switch
+    // that continues the body, by every resume.
+    auto entered = !sp->sf->coro;
+    for (auto st : sp->body->stmts) {
+        if (auto vd = Is<VarDecl>(st); !entered && !(vd && vd->coroparam >= 0)) {
+            MarkCoroEntry();
+            entered = true;
+        }
+        GenStmt(st);
+    }
+    if (!entered) MarkCoroEntry();
     if (auto tail = sp->body->tail) {
         auto asvalue = !sp->rets.empty();
         if (auto fi = Is<IfExpr>(tail); fi && !fi->elseb) asvalue = false;
         if (asvalue && !IsVoidT(tail->exprtype)) {
             vector<Node *> vals = { tail };
+            auto outer = srcline;   // The tail's own line, as GenAt gives it.
+            if (linedirs && tail->line.line > 0) srcline = tail->line;
             GenNormalReturn(vals);
+            srcline = outer;
         } else {
             GenStmt(tail);
         }
@@ -681,6 +743,8 @@ inline void CodeGen::EmitSpec(FnSpec *sp, bool er) {
             L(CT(sp->rets[curinfo->cret]), " ", d, " = {0};");
             L("return ", d, ";");
         } else {
+            // Falling off the end returns at the closing `}`.
+            if (linedirs && sp->sf->end.line > 0) srcline = sp->sf->end;
             Epilogue("");
         }
     }
@@ -696,6 +760,14 @@ inline void CodeGen::EmitSpec(FnSpec *sp, bool er) {
     auto bodyout = ExpandTopMarkers(body, plan);
     assert(bodyout.find("@@gs") == string::npos);
     auto decls = HoistAggregateDecls(bodyout);
+    if (sp->sf->coro) {
+        auto at = bodyout.find(COROMARK);
+        assert(at != string::npos);
+        auto from = bodyout.rfind('\n', at);
+        from = from == string::npos ? 0 : from + 1;
+        auto to = bodyout.find('\n', at);
+        bodyout.replace(from, to + 1 - from, CoroEntry(sp));
+    }
     string fnbody = paramcopies + decls;
     // A whole-body cache loads at entry; a per-loop one declares and loads
     // itself at its loop's edge.
@@ -711,13 +783,19 @@ inline void CodeGen::EmitSpec(FnSpec *sp, bool er) {
     auto name = er ? ernames[sp] : curinfo->cname;
     // Where the function lies in the C, for MergeSpecs, taken once its
     // result type is: nothing emitted for that belongs to the function.
+    // Under -g its #line directives lie within it, so a merged-away copy
+    // takes its own along.
     auto ret = SigRet(sp);
+    if (linedirs) MapFunction(sp, name);
     SpecText st { sp, er, code.size(), 0, { name } };
+    LineDir(code, sp->sf->line);
     if (sp->sf->issimd) EmitSimdVersions(sp, name, params, fnbody, st.names);
     else Append(code, "static ", FnAttrs(sp), ret, " ", name, "(", params, ") {\n", fnbody,
                 "}\n\n");
+    if (linedirs) Append(code, LINE_RESET, "\n");
     st.end = code.size();
     spectexts.push_back(std::move(st));
+    srcline = Line {};
     curspec = nullptr;
     curinfo = nullptr;
     emiter = false;
@@ -948,6 +1026,10 @@ inline void CodeGen::EmitGlobalInit() {
     code += decls;
     code += body;
     code += "}\n\n";
+    // As after a function: the initializers' statements were written under
+    // their Goose lines, and what follows (gs_program_init, main) is not.
+    if (linedirs) Append(code, LINE_RESET, "\n");
+    srcline = Line {};
 }
 
 // x, a pure expression, as a value of index or bound type t: checked below
@@ -996,7 +1078,7 @@ inline void CodeGen::EmitProgramInit() {
     // program's stacks, and the most regions it and any one worker hold.
     // The worker thunks follow, each opening its program's block.
     BoundStacks();
-    auto mainstacks = ProgramStacks(MainRoots());
+    auto mainstacks = ProgramStacks(MainRoots(), true);
     auto mainsf = ast.MainFunction();
     CheckStackLimit("the main program", mainstacks, mainsf ? mainsf->line : Line {});
     int64_t workerregions = 0;

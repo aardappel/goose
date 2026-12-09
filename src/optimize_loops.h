@@ -108,6 +108,8 @@ struct LoopShaper {
         for (size_t i = 1; i < st.size(); i++)
             if (Writes(st[i], v)) return;
         if (Writes(w->body->tail, v)) return;
+        // The restated loop counts in C locals, which a yield does not keep.
+        if (HasYield(w->body)) return;
         w->countdown = true;
     }
 
@@ -137,7 +139,7 @@ struct LoopShaper {
 
     void ShapeStrip(ForLoop *f) {
         auto ctr = ZeroBasedCounter(f);
-        if (!ctr || ctr->captured) return;
+        if (!PrivateScalar(ctr)) return;
         int64_t k = 0;
         vector<Binary *> mods;
         function<void(Node *)> find = [&](Node *n) {

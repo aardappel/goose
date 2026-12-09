@@ -32,7 +32,7 @@ inline bool CodeGen::TEq(TypeExpr *a, TypeExpr *b) {
         case TY_SLICE: return TEq(a->sub, b->sub);
         case TY_REF:
             return TEq(a->ref->sub, b->ref->sub) && a->ref->optional == b->ref->optional &&
-                   a->ref->lenstorage == b->ref->lenstorage;
+                   a->ref->lenstorage == b->ref->lenstorage && a->ref->pool == b->ref->pool;
         case TY_VARIANT:
             return a->var->variant == b->var->variant && TEq(a->var->adt, b->var->adt);
         default: assert(false); return false;
@@ -48,7 +48,7 @@ inline StructInst *CodeGen::SI(TypeExpr *t) {
         if (inst->args.size() != t->struc->args.size()) continue;
         auto ok = true;
         for (size_t i = 0; i < inst->args.size(); i++)
-            ok &= TEq(inst->args[i], t->struc->args[i]);
+            ok &= SameMangle(inst->args[i], t->struc->args[i]);
         if (ok) return t->struc->inst = inst;
     }
     assert(false);
@@ -62,7 +62,7 @@ inline EnumInst *CodeGen::EIOf(TypeExpr *t) {
         if (inst->args.size() != t->enu->args.size()) continue;
         auto ok = true;
         for (size_t i = 0; i < inst->args.size(); i++)
-            ok &= TEq(inst->args[i], t->enu->args[i]);
+            ok &= SameMangle(inst->args[i], t->enu->args[i]);
         if (ok) return t->enu->inst = inst;
     }
     assert(false);
@@ -132,16 +132,10 @@ inline string CodeGen::FoPrefixSize(TypeExpr *t) {
 // Where the innermost tail's elements start in that bytes layout (FoBytes),
 // in which a bare pad inserts nothing, as in any variable-class layout.
 inline int64_t CodeGen::FoBytesPrefix(TypeExpr *t) {
-    auto si = SI(t);
     int64_t n = 0;
-    for (size_t i = 0; i < si->st->fields.size(); i++) {
-        auto &f = si->st->fields[i];
-        if (f.ispad) { n += f.padsize > 0 ? f.padsize : 0; continue; }
-        auto ft = si->ftypes[i];
-        if (IsResz(ft)) return n + (IsFrameObj(ft) ? FoBytesPrefix(ft) : 0);
-        n += FixedSize(ft);
-    }
-    assert(false);   // A frame object ends in its tail.
+    TypeExpr *elem = nullptr;
+    [[maybe_unused]] auto ok = RzShape(t, n, elem);
+    assert(ok);
     return n;
 }
 
@@ -392,15 +386,16 @@ inline string CodeGen::Unique(string base) {
 // suffix, `_m1` and up, past every mangle already handed out. Parts are
 // mangled here too, so a type built of told-apart ones is told apart too.
 inline string CodeGen::Mangle(TypeExpr *t) {
+    if (auto it = manglecache.find(t); it != manglecache.end()) return it->second;
     auto raw = RawMangle(t);
     auto &owners = mangleowners[raw];
     for (auto &[o, m] : owners)
-        if (SameMangle(o, t)) return m;
+        if (SameMangle(o, t)) return manglecache[t] = m;
     auto m = raw;
     for (auto n = 1; mangles.count(m); n++) m = cat(raw, "_m", n);
     mangles.insert(m);
     owners.push_back({ t, m });
-    return m;
+    return manglecache[t] = m;
 }
 
 // Whether two types are made of the parts RawMangle spells: TEq, but for
@@ -440,6 +435,7 @@ inline bool CodeGen::SameMangle(TypeExpr *a, TypeExpr *b) {
         case TY_REF:
             return a->ref->optional == b->ref->optional &&
                    a->ref->lenstorage == b->ref->lenstorage &&
+                   a->ref->pool == b->ref->pool &&
                    SameMangle(a->ref->sub, b->ref->sub);
         default: return TEq(a, b);
     }
@@ -492,6 +488,11 @@ inline string CodeGen::RawMangle(TypeExpr *t) {
             auto &r = *t->ref;
             string s = r.optional ? "o" : "r";
             if (r.lenstorage >= 0) Append(s, "l", IntStorageName(r.lenstorage));
+            if (r.pool) {
+                auto [it, fresh] = ixmangles.try_emplace(r.pool, (int)ixmangles.size());
+                (void)fresh;
+                Append(s, "p", it->second);
+            }
             Append(s, "_", Mangle(r.sub));
             return s;
         }
@@ -661,6 +662,11 @@ inline string CodeGen::NameCT(TypeExpr *t) {
     auto name = Unique(m);
     ctypes[m] = name;
     if (StructLike(t)) Append(tdecls, "typedef struct ", name, " ", name, ";\n");
+    if (linedirs && (t->kind == TY_STRUCT || t->kind == TY_ENUM)) {
+        string g;
+        t->Dump(g);
+        mapcnames.emplace(g, name);
+    }
     return name;
 }
 
@@ -1000,7 +1006,10 @@ inline void CodeGen::EmitVerifyFields(string &b, const vector<Field> &fields,
     for (size_t i = 0; i < fields.size(); i++) {
         auto &f = fields[i];
         if (f.ispad) {
-            if (!lo && f.padsize > 0) Append(b, "    ", q, " += ", f.padsize, ";\n");
+            if (!lo && f.padsize > 0) {
+                VNeed(b, q, cat(f.padsize));
+                Append(b, "    ", q, " += ", f.padsize, ";\n");
+            }
             continue;
         }
         if (lo && !NeedsVerifyWalk(ftypes[i])) continue;
@@ -1249,6 +1258,7 @@ inline bool CodeGen::HasFieldDefaults(TypeExpr *t) {
 // checker builds its default as a literal (TypeCheck::CheckBuiltin).
 inline void CodeGen::EmitDefaultInto(const string &lv, TypeExpr *t) {
     assert(!HasFieldDefaults(t));
+    (void)t;
     L("GS_MEMZERO(&", lv, ", sizeof(", lv, "));");
 }
 
@@ -1285,11 +1295,15 @@ inline bool CodeGen::ZeroDefaultValue(Node *n, TypeExpr *t) {
 inline bool CodeGen::BitwiseEq(TypeExpr *t) {
     if (!IsFix(t)) return false;
     switch (t->kind) {
-        case TY_STRUCT: case TY_VARIANT:
+        case TY_STRUCT: case TY_VARIANT: {
+            auto any = false;
             for (auto &run : FieldRuns(t))
-                for (size_t i = 0; i < run.fields->size(); i++)
+                for (size_t i = 0; i < run.fields->size(); i++) {
                     if ((*run.fields)[i].ispad || !BitwiseEq((*run.ftypes)[i])) return false;
-            return true;
+                    any = true;
+                }
+            return any;
+        }
         case TY_ENUM: return false;      // Uninitialized trailing payload area.
         case TY_ARRAY:
             if (t->arr->akind == A_LIMITED) return false;   // Uninitialized slots.
@@ -1350,28 +1364,6 @@ inline string CodeGen::EqX(TypeExpr *t, const string &a, const string &b) {
 
 inline string CodeGen::EqFn(TypeExpr *t) {
     auto m = Mangle(t);
-    // C type mangles omit reference origins, including those in array
-    // elements and generic arguments. Equality must keep those origins:
-    // pool offsets share a base; self-relative offsets use each field.
-    // Nominal types already identify their declared fields, so inspect
-    // their arguments rather than walking possibly recursive fields.
-    auto origins = [&](auto &&visit, TypeExpr *x) -> void {
-        switch (x->kind) {
-            case TY_REF:
-                if (IsRelRef(x)) m += x->ref->pool ? "_pool" : "_self";
-                break;
-            case TY_ARRAY: visit(visit, x->arr->sub); break;
-            case TY_STRUCT:
-                for (auto arg : x->struc->args) visit(visit, arg);
-                break;
-            case TY_ENUM:
-                for (auto arg : x->enu->args) visit(visit, arg);
-                break;
-            case TY_VARIANT: visit(visit, x->var->adt); break;
-            default: break;
-        }
-    };
-    origins(origins, t);
     auto name = cat("gs_eq_", m);
     if (eqfns.count(m)) return name;
     eqfns.insert(m);
@@ -1397,7 +1389,7 @@ inline string CodeGen::EqFn(TypeExpr *t) {
             Append(bo, "    return oa == ob;\n");
         } else {
             auto target = [&](const string &field, const string &off) {
-                auto p = cat("(", field, " + ", off, ")");
+                auto p = cat("(", RelTarget(t, field, off), ")");
                 return t->ref->optional ? cat("(", off, " ? ", p, " : NULL)") : p;
             };
             Append(bo, "    return ", target(fa, "oa"), " == ", target(fb, "ob"), ";\n");

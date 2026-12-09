@@ -71,6 +71,8 @@
 
 ; The queries of a const if condition, keywords there only.
 (const_query name: (identifier) @keyword)
+; `assert` after `const`: elsewhere it is the builtin's name.
+(const_assert_statement "assert" @keyword)
 
 [
   "fn"
@@ -81,6 +83,7 @@
   "let"
   "var"
   "const"
+  "linear"
   "pad"
   "reusable"
   "namespace"
@@ -101,6 +104,12 @@
 ] @keyword.import
 
 "return" @keyword.return
+
+; A coroutine's header clauses, and its suspension.
+[
+  "yield"
+  "resume"
+] @keyword.coroutine
 
 [
   "if"

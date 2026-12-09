@@ -1,0 +1,6 @@
+buffer copy, then a shader on it: [1104, 1105, 1106, 1107, 1108, 1109, 1110, 1111], past the copy [0, 0, 0, 0, 0, 0, 0, 0]
+2D region: 24 of 24 bytes copied, 232 of 232 untouched
+array layer 1 onto layer 2, texel 5 of each layer: [5.0, 105.0, 105.0]
+3D box: [21, 22, 25, 26, 37, 38, 41, 42]
+whole texture: same true
+depth copied, sampled as red 64 of 255

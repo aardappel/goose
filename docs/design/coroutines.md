@@ -45,6 +45,12 @@
 - [7. The community `suspend_fn` sketch](#7-the-community-suspend_fn-sketch)
 - [8. Steps](#8-steps)
 - [9. Open questions](#9-open-questions)
+- [10. The first build, and what it found](#10-the-first-build-and-what-it-found)
+  - [10.1 How it is built](#101-how-it-is-built)
+  - [10.2 What matched the design](#102-what-matched-the-design)
+  - [10.3 Where the build differs](#103-where-the-build-differs)
+  - [10.4 What a resume costs](#104-what-a-resume-costs)
+  - [10.5 What to settle before this leaves the branch](#105-what-to-settle-before-this-leaves-the-branch)
 - [References](#references)
 
 </details>
@@ -1382,9 +1388,10 @@ the relaxation of 6.4, by §3.9's values with self-relative references.
 * `defer` across a yield (R5): it could be kept in the frame as a flag and
   run at the block's exit in whichever resume reaches it, at one byte and
   one branch per `defer`. Wait for a use. [ownership.md §5](ownership.md#5-coroutines)
-  works out what an `own` qualifier would add here, a frame that can be
-  neither dropped nor copied and a `cancel` that runs the pending defers;
-  that is a separate decision, and this design stands without it.
+  works out what the `linear` qualifier (`own` in that note, its working
+  name) would add here, a frame that can be neither dropped nor copied and
+  a `cancel` that runs the pending defers; that is a separate decision, and
+  this design stands without it.
 * Large hoisted locals: copy-in/copy-out of a `u8[1024]` local per resume
   is 2 KB of traffic. The 6.4 relaxation (in-place slots) or a size
   threshold would address it; the workaround today is to own the buffer
@@ -1395,6 +1402,162 @@ the relaxation of 6.4, by §3.9's values with self-relative references.
   program may have, given the address-space budget.
 * A `for x in gen` form and a `yield`-based iterator protocol for std's
   containers, once generators are in use.
+
+## 10. The first build, and what it found
+
+Branch `rfc-coroutines` (November 2026) builds sections 4.1 to 4.5 and 4.7
+to 4.12 far enough to write programs with: `samples/34_coro_patrol.goose`,
+`samples/35_coro_server.goose`, the fixtures of `test/coroutines/`, a
+rejection per rule in `test/errors_tc/coro_*.goose`. The rules as built are
+spec §7.16. This section records where the build differs from the sections
+above, what it cost, and what that says about the design.
+
+### 10.1 How it is built
+
+* **The frame is a struct** the parser declares beside the function: the
+  parameters as fields, and one hidden field whose type is a per-instance
+  state struct (the tag, the results, a slot per hoisted local).
+* **The body is the frame type's resume function**: an ordinary function
+  `(frame: f&, x: X) -> Y, bool` sharing the coroutine's body, checked as
+  a specialization per call site like any other. `resume(f, x)` is a call
+  of it, `result(f)` a call of a small function reading the result slots.
+* **A yield stores and loads.** Each yield carries, per hoisted local, an
+  assignment into its slot and a read back, which the checker builds and
+  then checks as it checks any assignment. In C the locals are C locals
+  between two yields (copy-in/copy-out, 4.12).
+* **A call of a coroutine** is rewritten by the checker into the block
+  `{ var sub = g { args }; loop { let y, more = resume(sub, x); if !more
+  { break; } yield y; } result(sub) }`: the nested form of 4.4, with `sub`
+  a hoisted local like any other.
+
+### 10.2 What matched the design
+
+* **"A frame is a struct, a resume is a call" carried almost everything.**
+  The store rule checks the slot assignments, which is R4 and 4.8 with no
+  new rule; root classes, writability, `in pool` links and read-back work
+  on frames as on structs; a frame in a `slot_pool`, a field, a queue
+  message needed no code. The recursion rule (2.2) rejects a coroutine
+  resuming its own type because the resume functions form a cycle.
+* **R1, R2 and R5** are the existing scans with a yield as the marked
+  point. **R3** is the existing syntactic liveness (`UsedAfter`).
+* **Narrowing with `as`** (4.3) is small: a list on the yield node, a tag
+  test after the resume label, and one more input to `match`'s coverage.
+* **Design A of [ownership.md](ownership.md) 5.2** is what is built, and it
+  holds: a frame keeps no linear value, a task holds the handles of its
+  connection and of its frame's slot, and what a coroutine keeps across a
+  wait is parked in a linear field of the connection
+  (`test/coroutines/coro_task_table.goose`). Forgetting either release,
+  dropping or copying a task, and releasing a connection without emptying
+  the parked field are compile errors. What a handle does not say is in
+  `coro_frame_borrows.goose`: a frame copied out of its slot runs on beside
+  the original, and a frame resumed after its connection's slot was
+  released and taken again runs on the slot's new element.
+* **The C** is the switch and labels of 4.12, and the C compiler sees
+  through it: a generator's loop folds as the hand-written one does, and
+  three coroutines calling each other cost what one does (10.4).
+
+### 10.3 Where the build differs
+
+1. **The layout check (4.11) is the part that fits least.** 4.11 fixes the
+   layout "when the type is first used, by checking the body once
+   standalone". The checker needs facts about a frame type wherever the
+   type is used (is it flat, does it hold references, index types, its
+   class), those facts depend on the hoisted locals, and so the body is
+   checked at the first use: inside a global's declaration, a struct's
+   validation, or the middle of another body. That check then saw the
+   state of the place it ran in. A body naming a global declared later was
+   refused as reading it before its initializer; the body's effects would
+   have been held against the caller's live references. The build now runs
+   the layout check as a root of its own with every typed global taken as
+   initialized, and keeps the specializations it makes apart from the
+   program's. What is left: a body naming a later global *without a type
+   annotation* is an error, and every coroutine's body is checked at least
+   twice. See 10.5 for the change that would remove the problem.
+2. **R8 is narrower.** As written, operands evaluated before a yield are
+   "kept, since they are fixed by R2". Keeping them means spilling
+   compiler temporaries into the frame, which the build does not do: a
+   yield stands only where nothing evaluated waits for it (spec §7.16,
+   item 5). In practice this costs a `let` now and then (`f(a, yield b)`).
+3. **Copy-in/copy-out is required, not a choice** (6.5 presents it as
+   one). Bounds-check elimination and narrowing hold facts about locals;
+   a slot in the frame is storage its owner can overwrite while the body
+   runs (through a call that reaches the frame's holder), so a local read
+   in place could not carry those facts. The price is measured in 10.4.
+4. **What codegen caches across statements had to be found and turned
+   off** in resume functions: cached stack tops, reference aliases, large
+   fixed values kept on the stack, divisor and view hoists out of loops
+   that yield, duplicated loop bodies. A `for` that yields counts in
+   hidden variables of its own, and walks only a sequence named by a path.
+   Each was found by a wrong program, not by a rule, which is the build's
+   main correctness risk; a debug build now overwrites the C stack before
+   each resume so that a C local read across a yield is garbage in every
+   test run rather than whatever the last resume left there.
+5. **Calls of coroutines are the nested form only**, not spliced. The
+   sub-frame is a hoisted local, so it is copied out and in at each of the
+   outer coroutine's yields; after C inlining this measured free (10.4),
+   so splicing has no case yet.
+6. **Yielding blocks (4.6) are not built.** The block is inlined into the
+   function it is passed to, whose own locals would have to join the
+   frame, and whose statement the yield interrupts (item 2 again). This is
+   the largest missing piece: `each_rev(xs) { yield w; }` is the natural
+   way to write a generator over a container.
+7. **`from_bytes` of frames is rejected**, against 4.9. A range check of
+   the tag does not establish what the body's code assumes of its slots at
+   that tag (an index proven in range, a narrowed optional). `to_bytes`
+   works.
+8. **Not built**: `return ... from` out of a coroutine, a `return` inside
+   a block finishing one, overloads of a `coro fn`, a nested `coro fn`,
+   linear values across a yield (design A of ownership.md 5.2 is the one
+   in force), frame slots overlapped by liveness, a `--frames` listing.
+
+### 10.4 What a resume costs
+
+`bench/coro/resume_cost.goose`, 1024 frames resumed in turn, 40000 rounds,
+clang 22 `-O2` on x86-64 Windows: a coroutine with five hoisted locals
+takes 2.5 ns a resume, the same script as a hand-written state machine
+(the locals as struct fields, updated in place) 1.4 ns, and the script
+split over three coroutines that call each other 2.6 ns.
+
+So nesting is free once the C compiler has inlined the resume functions,
+and the cost over hand-written code is the copy-out and copy-in of every
+hoisted local at every yield: six stores, six loads, three parameter loads
+and the tag, about five cycles. Two cheap refinements would recover most
+of it: store only the locals assigned since they were loaded, and load
+only those read before the next yield.
+
+### 10.5 What to settle before this leaves the branch
+
+* **Make the checker never need the layout.** If every fact the checker
+  asks of a frame type follows from the header (the parameters, `Y`, `X`
+  and the results), the hoisted locals matter to code generation alone,
+  the layout can be whatever the first real check of the body finds, and
+  item 1 disappears with its machinery. That needs one stronger rule: a
+  reference kept across a yield leads from a *parameter* (today it may
+  also lead to a global the frame's type does not mention, which is why
+  flatness needs the layout), and an answer for index-typed locals. This
+  is a rule change, so it is cheaper now than after programs exist.
+* **The first resume's value is dropped.** `resume(f, x)` on a new frame
+  starts the body and `x` is never seen, though the checker still demands
+  it and checks it against the yields' `as` lists. Every loop over frames
+  has to pass something. Either the first resume takes no value (a
+  separate `start`), or the body can read it.
+* **`as` after a yield's value is the yield's**, so `yield x as i64` is an
+  error and the cast needs parentheses. The alternatives of 6.10 avoid the
+  collision; with this syntax the error message is the mitigation.
+* **A frame cannot be asked whether it has finished.** Resuming a finished
+  one aborts, so a loop over a pool of frames keeps a flag beside each. A
+  `done(f)` builtin, or a resume that keeps returning `false`, would do.
+* **Aborts name the coroutine's line**, not the resume's, for a finished
+  frame; the resume site is the one the programmer needs.
+* **Parameters are fields**, so they follow field rules: a slice parameter
+  that should accept read-only data is declared `const`, where a
+  function's would be instantiated either way, and a `var` parameter is
+  shared with the frame's owner, read back at every resume.
+* **Re-entry (4.10) cannot happen**: a body that could resume its own
+  frame is a recursion, which is rejected. The debug build's "running" tag
+  is unreachable.
+* **Step 2 of section 8** is still owed: the measurement against other
+  languages' servers, which needs the networking track.
 
 ## References
 

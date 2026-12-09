@@ -230,17 +230,19 @@ class CC:
     cxx: str
     style: str       # "msvc" or "gcc"
     desc: str
+    quirks: tuple = ()   # flags every compile adds, to avoid a known miscompile of this version
 
     def _flags(self, opt, defines, cpp, warn, strict_decls):
         if self.style == "msvc":
             argv = ["/nologo"]
             if opt is not None:
                 argv.append({0: "/Od", 1: "/O1", 2: "/O2"}[opt])
+            argv += self.quirks
             argv.append("/W3" if warn == "default" else "/w")
             if cpp:
                 argv += ["/EHsc", "/std:c++20"]
             return argv + [f"/D{d}" for d in defines]
-        argv = []
+        argv = list(self.quirks)
         if opt is not None:
             argv.append(f"-O{opt}")
         if warn != "default":
@@ -470,8 +472,11 @@ def find_ccs():
         cl = str(clpath) if clpath.exists() else shutil.which("cl")
         if cl:
             ver = _version_of(_first_line([cl], stderr_too=True))
+            # 19.51 copies a large one-value fill as a memset of the value's
+            # low byte: DescribeToolchain in src/toolchain.h has the details.
+            quirks = ("/d2ssa-patterns-intrinsic-",) if ver.startswith("19.51.") else ()
             found[name] = CC(name, cl, cl, "msvc",
-                             f"MSVC {ver} (toolset {toolset})")
+                             f"MSVC {ver} (toolset {toolset})", quirks)
         clangcl = root / "VC" / "Tools" / "Llvm" / "x64" / "bin" / "clang-cl.exe"
         if clangcl.exists():
             ver = _version_of(_first_line([str(clangcl), "--version"]))

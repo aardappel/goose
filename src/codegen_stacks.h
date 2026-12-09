@@ -71,10 +71,10 @@ inline void CodeGen::BoundStacks() {
     if (!index.count(nullptr)) visit(nullptr);
 }
 
-// A program's count: over its entry points, and what runs with gs_sp at 0
-// (the nullptr function: the global initializers and render functions).
-inline int64_t CodeGen::ProgramStacks(const vector<FnSpec *> &roots) {
-    auto n = stackneed[nullptr];
+// A program's count: over its entry points, and on the main thread what
+// gs_init_globals runs with gs_sp at 0 (the nullptr function).
+inline int64_t CodeGen::ProgramStacks(const vector<FnSpec *> &roots, bool include_init) {
+    int64_t n = include_init ? stackneed[nullptr] : 0;
     for (auto r : roots) n = std::max(n, stackneed[r]);
     return n;
 }
@@ -132,7 +132,7 @@ inline void CodeGen::StackReport(FILE *out, const StackConfig &cfg) {
                 (long long)stacks, regions, extra, (long long)(stacks + regions));
         return stacks + regions;
     };
-    auto mainregions = describe("main program", ProgramStacks(MainRoots()), globalregions,
+    auto mainregions = describe("main program", ProgramStacks(MainRoots(), true), globalregions,
                                 "global stacks");
     auto workers = WorkerEntries();
     int64_t workerregions = 0;

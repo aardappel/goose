@@ -34,6 +34,8 @@ specification. The other documents cover the library, tools, and compiler.
   and one-key runs.
 * [Other editors](editors.md): the language server in Neovim, Helix,
   Emacs and Zed, and `goose format`, the formatter, on save.
+* [Debugging](debugger.md): `goose build -g`, and stepping the Goose source
+  in LLDB, gdb, Visual Studio, IntelliJ and VS Code.
 
 ## Benchmarks
 
@@ -111,16 +113,22 @@ and the reference describe what was built; these say why.
   `goose dap` adapter in front of `lldb-dap`, compared with visualizers in
   the native debuggers and with a debugger built into the compiler; a
   proposal.
-* [Ownership without destructors](design/ownership.md): an `own`
-  qualifier that is an obligation the checker discharges, never a release
-  the compiler writes; what that costs against the existing non-copyable
-  class, how pools and coroutine frames would use it, and what it leaves
-  untouched; a research note.
+* [Ownership without destructors](design/ownership.md): a qualifier
+  (`own` in the note, built as `linear`) that is an obligation the checker
+  discharges, never a release the compiler writes; what that costs against
+  the existing non-copyable class, how pools and coroutine frames would use
+  it, and what it leaves untouched; a research note.
 * [Child threads](design/child_threads.md): fork-join over shared memory
   inside one program, with the parent dormant: `par for` as one claim with
   a thread level and a lane level, what a body may touch, structural and
   proven disjointness, a pool measured against today's spawn, and what
   ISPC, Halide, OpenMP, rayon and the rest built; a research note.
+* [Slicing sequential arrays](design/sequential_slicing.md): handing on a
+  run that a scan of a sequential array found. A prefix by count is always
+  constant-time, and a suffix is constant-time at a loop's cursor, so the
+  scan captures `log[i..]` and hands on `from[..n]`, with nothing to prove.
+  It also covers why spans between two references, run-time checks and
+  pointer-pair slices were rejected; implemented.
 
 ## Getting the compiler
 

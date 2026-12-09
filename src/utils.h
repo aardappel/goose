@@ -58,6 +58,7 @@ template<typename... Ts> string cat(const Ts &...args) {
 // make one: shortest form, no surrogate, nothing past U+10FFFF. Empty for a
 // byte that begins none.
 inline string_view Utf8CharAt(const char *p, const char *e) {
+    if (p >= e || !*p) return {};
     auto c = (uint8_t)*p;
     if (c < 0x80) return string_view(p, 1);
     size_t len = c >= 0xC2 && c < 0xE0 ? 2 : c >= 0xE0 && c < 0xF0 ? 3 : c >= 0xF0 && c < 0xF5 ? 4 : 0;
@@ -108,18 +109,21 @@ inline string RenderDiagnostic(const Diagnostic &d, string_view filename, string
     Append(s, d.warning ? "warning: " : "error: ", d.message);
     if (!filename.empty() && w.line > 0 && source.data()) {
         auto p = source.data(), e = p + source.size();
-        for (auto ln = 1; p < e && ln < w.line; p++) if (*p == '\n') ln++;
-        auto end = p;
-        while (end < e && *end != '\n' && *end != '\r') end++;
-        Append(s, "\n", string_view(p, (size_t)(end - p)));
-        if (w.col > 0 && w.col - 1 <= end - p) {
-            s += '\n';
-            for (auto q = p; q < p + w.col - 1; q++) s += *q == '\t' ? '\t' : ' ';
-            s += '^';
-            if (w.endline == w.line && w.endcol > w.col + 1) {
-                auto rend = p + std::min<ptrdiff_t>(w.endcol - 1, end - p);
-                for (auto q = p + w.col; q < rend; q++)
-                    if ((*q & 0xC0) != 0x80) s += '~';
+        auto ln = 1;
+        for (; p < e && ln < w.line; p++) if (*p == '\n') ln++;
+        if (ln == w.line) {
+            auto end = p;
+            while (end < e && *end != '\n' && *end != '\r') end++;
+            Append(s, "\n", string_view(p, (size_t)(end - p)));
+            if (w.col > 0 && w.col - 1 <= end - p) {
+                s += '\n';
+                for (auto q = p; q < p + w.col - 1; q++) s += *q == '\t' ? '\t' : ' ';
+                s += '^';
+                if (w.endline == w.line && w.endcol > w.col + 1) {
+                    auto rend = p + std::min<ptrdiff_t>(w.endcol - 1, end - p);
+                    for (auto q = p + w.col; q < rend; q++)
+                        if ((*q & 0xC0) != 0x80) s += '~';
+                }
             }
         }
     }
@@ -146,7 +150,8 @@ inline string ColorDiagnostics(string_view text) {
         for (auto k : { string_view("error: "), string_view("warning: ") }) {
             auto p = line.find(k);
             // At the start, or after the place's `: `.
-            if (p != string_view::npos && (p == 0 || line.substr(p - 2, 2) == ": ") && p < at) {
+            if (p != string_view::npos && (p == 0 || (p >= 2 && line.substr(p - 2, 2) == ": ")) &&
+                p < at) {
                 at = p;
                 kind = k;
             }

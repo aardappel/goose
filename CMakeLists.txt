@@ -27,6 +27,7 @@ add_executable(goose
     src/lsp_analysis.h
     src/lsp_workspace.h
     src/lsp_features.h
+    src/lsp_editing.h
     src/lsp.h
     src/format.h
     src/builtin.h
@@ -48,6 +49,7 @@ add_executable(goose
     src/typecheck_types.h
     src/typecheck_exprs.h
     src/typecheck_flow.h
+    src/typecheck_linear.h
     src/typecheck_calls.h
     src/typecheck_builtins.h
     src/typecheck_nodes.h
@@ -70,6 +72,7 @@ add_executable(goose
     src/codegen_stacks.h
     src/codegen_merge.h
     src/codegen_nodes.h
+    src/codegen_debugmap.h
     src/runtime_inline.h
     src/jit.h
     src/runtime/runtime.h
@@ -195,6 +198,13 @@ foreach(header runtime.h runtime_ext.h)
 endforeach()
 file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/jit_symbols.inc" CONTENT "${jit_symbols}" @ONLY)
 target_sources(goose PRIVATE src/jit_runtime.c src/jit_runtime.h)
+# goose run -g walks an abort's stack from inside this file's runtime
+# out to the program's frames by frame pointer (gs_jit_trace). MSVC's
+# frames are unwound with their unwind data instead.
+if(NOT MSVC)
+    set_source_files_properties(src/jit_runtime.c PROPERTIES
+        COMPILE_OPTIONS -fno-omit-frame-pointer)
+endif()
 target_include_directories(goose PRIVATE "${CMAKE_BINARY_DIR}")
 set_property(TARGET goose PROPERTY C_STANDARD 11)
 
