@@ -1,0 +1,6 @@
+data first: true
+zeros after it, through the word boundary: true
+zeros across the copies: true true
+zeros to the last byte: true
+a buffer of zeros alone: true true
+before and after: true true 0 0

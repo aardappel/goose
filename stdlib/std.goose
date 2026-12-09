@@ -75,6 +75,36 @@ extern fn popcount(x: u64) -> i64 = "gs_popcount";
 extern fn clz(x: u64) -> i64 = "gs_clz";
 extern fn ctz(x: u64) -> i64 = "gs_ctz";
 
+// a * b in 128 bits: mul_hi is the high half (the runtime's, one
+// instruction where the C compiler has one), and mul_wide both halves from
+// one multiplication. Multi-precision arithmetic multiplies 64-bit limbs
+// with it.
+extern fn mul_hi(a: u64, b: u64) -> u64 = "gs_mul_hi";
+extern fn bits_detail::mul_wide(a: u64, b: u64, lo: u64&) -> u64 = "gs_mul_wide";
+fn mul_wide(a: u64, b: u64) -> u64, u64 {
+    var lo: u64 = 0;
+    let hi = bits_detail::mul_wide(a, b, lo);
+    return hi, lo;
+}
+
+// a + b + c with its carry out, and a - b - c with its borrow out, where
+// any nonzero carry or borrow c in counts as 1: the chains of
+// multi-precision addition and subtraction. Sum and carry are one call to
+// the runtime, so that the C compiler sees one addition with carry (adc,
+// adcs; no branch).
+extern fn bits_detail::add_carry(a: u64, b: u64, c: u64, k: u64&) -> u64 = "gs_add_carry";
+extern fn bits_detail::sub_borrow(a: u64, b: u64, c: u64, k: u64&) -> u64 = "gs_sub_borrow";
+fn add_carry(a: u64, b: u64, c: u64) -> u64, u64 {
+    var k: u64 = 0;
+    let s = bits_detail::add_carry(a, b, c, k);
+    return s, k;
+}
+fn sub_borrow(a: u64, b: u64, c: u64) -> u64, u64 {
+    var k: u64 = 0;
+    let d = bits_detail::sub_borrow(a, b, c, k);
+    return d, k;
+}
+
 // x's bits rotated by n, an integer of any type taken modulo the width: a
 // negative n turns the other way. Masking n first makes its conversion to
 // i64 exact at every count type. These and byte_swap are the runtime's, so
@@ -357,11 +387,11 @@ fn swap_at<T>(xs: T[:], i: i64, j: i64) {
 }
 
 // F(x), last to first.
-fn each_rev<T, F>(xs: T[:]) {
+fn each_rev<T, F>(xs: const T[:]) {
     var i = xs.len;
     while i > 0 {
         i -= 1;
-        F(xs[i]);
+        F(&xs[i]);
     }
 }
 
@@ -384,79 +414,79 @@ fn find<T, F>(xs: T[:]) -> T? {
     return null;
 }
 
-fn find_index<T, F>(xs: T[:]) -> i64 {
-    for x, i in xs { if F(x) { return i; } }
+fn find_index<T, F>(xs: const T[:]) -> i64 {
+    for &x, i in xs { if F(x) { return i; } }
     return -1;
 }
 
 // The first i with xs[i] == v, -1 if none. (`index_of` is the builtin that
 // turns an element reference into its index.)
-fn position<T>(xs: T[:], v: T) -> i64 {
-    for x, i in xs { if x == v { return i; } }
+fn position<T>(xs: const T[:], v: T) -> i64 {
+    for &x, i in xs { if x == v { return i; } }
     return -1;
 }
 
 // any rather than position(xs, v) >= 0, which would pass v on by value: a
 // non-fixed v, such as a string, is never copied implicitly (§4.1).
-fn contains<T>(xs: T[:], v: T) -> bool { any(xs) { it == v } }
+fn contains<T>(xs: const T[:], v: T) -> bool { any(xs) { it == v } }
 
-fn any<T, F>(xs: T[:]) -> bool {
-    for x in xs { if F(x) { return true; } }
+fn any<T, F>(xs: const T[:]) -> bool {
+    for &x in xs { if F(x) { return true; } }
     return false;
 }
 
-fn all<T, F>(xs: T[:]) -> bool {
-    for x in xs { if !F(x) { return false; } }
+fn all<T, F>(xs: const T[:]) -> bool {
+    for &x in xs { if !F(x) { return false; } }
     return true;
 }
 
-fn count<T, F>(xs: T[:]) -> i64 {
+fn count<T, F>(xs: const T[:]) -> i64 {
     var n = 0;
-    for x in xs { if F(x) { n += 1; } }
+    for &x in xs { if F(x) { n += 1; } }
     return n;
 }
 
-fn min<T>(xs: T[:]) -> T {
+fn min<T>(xs: const T[:]) -> T {
     assert(xs.len > 0);
-    var m = xs[0];
-    for x in xs { if x < m { m = x; } }
-    return m;
+    var best .= xs[0];
+    for &x in xs { if x < best { best .= x; } }
+    return best;
 }
-fn min<T, F>(xs: T[:]) -> T {
+fn min<T, F>(xs: const T[:]) -> T {
     assert(xs.len > 0);
-    var m = xs[0];
-    for x in xs { if F(x, m) { m = x; } }
-    return m;
+    var best .= xs[0];
+    for &x in xs { if F(x, best) { best .= x; } }
+    return best;
 }
-fn max<T>(xs: T[:]) -> T {
+fn max<T>(xs: const T[:]) -> T {
     assert(xs.len > 0);
-    var m = xs[0];
-    for x in xs { if m < x { m = x; } }
-    return m;
+    var best .= xs[0];
+    for &x in xs { if best < x { best .= x; } }
+    return best;
 }
-fn max<T, F>(xs: T[:]) -> T {
+fn max<T, F>(xs: const T[:]) -> T {
     assert(xs.len > 0);
-    var m = xs[0];
-    for x in xs { if F(m, x) { m = x; } }
-    return m;
+    var best .= xs[0];
+    for &x in xs { if F(best, x) { best .= x; } }
+    return best;
 }
 
 // The index of the element with the smallest / largest key F(x); -1 if empty.
-fn min_by<T, F>(xs: T[:]) -> i64 {
+fn min_by<T, F>(xs: const T[:]) -> i64 {
     if xs.len == 0 { return -1; }
     var best = 0;
-    var bk = F(xs[0]);
-    for x, i in xs {
+    var bk = F(&xs[0]);
+    for &x, i in xs {
         let k = F(x);
         if k < bk { bk = k; best = i; }
     }
     return best;
 }
-fn max_by<T, F>(xs: T[:]) -> i64 {
+fn max_by<T, F>(xs: const T[:]) -> i64 {
     if xs.len == 0 { return -1; }
     var best = 0;
-    var bk = F(xs[0]);
-    for x, i in xs {
+    var bk = F(&xs[0]);
+    for &x, i in xs {
         let k = F(x);
         if bk < k { bk = k; best = i; }
     }
@@ -469,12 +499,12 @@ fn last<T>(xs: T[:]) -> T& {
 }
 
 // The first i with !F(xs[i]), where F holds on a prefix of xs.
-fn lower_bound<T, F>(xs: T[:]) -> i64 {
+fn lower_bound<T, F>(xs: const T[:]) -> i64 {
     var lo = 0;
     var hi = xs.len;
     while lo < hi {
         let mid = lo + (hi - lo) / 2;
-        if F(xs[mid]) { lo = mid + 1; } else { hi = mid; }
+        if F(&xs[mid]) { lo = mid + 1; } else { hi = mid; }
     }
     return lo;
 }
@@ -599,28 +629,28 @@ fn find_pair(s: u8[:], a: const ByteSet&, d: i64, b: const ByteSet&) -> i64 {
 
 // ---- arrays: transforming ------------------------------------------------------
 
-fn map<T, F>(xs: T[:]) {
+fn map<T, F>(xs: const T[:]) {
     var out = [];
-    for x in xs { out.push(F(x)); }
+    for &x in xs { out.push(F(x)); }
     return out;
 }
 
-fn filter<T, F>(xs: T[:]) -> T[>..] {
+fn filter<T, F>(xs: const T[:]) -> T[>..] {
     var out: T[>..] = [];
-    for x in xs { if F(x) { out.push(copy(x)); } }
+    for &x in xs { if F(x) { out.push(copy(x)); } }
     return out;
 }
 
 // acc = F(acc, x) for each x, from the seed.
-fn fold<T, A, F>(xs: T[:], acc: A) -> A {
+fn fold<T, A, F>(xs: const T[:], acc: A) -> A {
     var a = acc;
-    for x in xs { a = F(a, x); }
+    for &x in xs { a = F(a, x); }
     return a;
 }
 
-fn sum<T>(xs: T[:]) -> T {
+fn sum<T>(xs: const T[:]) -> T {
     var s = default<T>();
-    for x in xs { s += x; }
+    for &x in xs { s += x; }
     return s;
 }
 
@@ -1158,7 +1188,7 @@ fn format_uint<B>(out: B&, v: u64, base: i64 = 10, width: i64 = 0, padc: u8 = ' 
         digits.push(c);
         x = x / b;
     }
-    var padn = width - digits.len;
+    var padn = if width > digits.len { width - digits.len } else { 0 };
     while padn > 0 {
         out.push(padc);
         padn -= 1;
@@ -1173,7 +1203,7 @@ fn format_int<B>(out: B&, v: i64, base: i64 = 10, width: i64 = 0, padc: u8 = ' '
     if base < 2 || base > 36 { abort("format_int: base out of range"); }
     if v < 0 {
         out.push('-');
-        format_uint(out, 0 - v as! u64, base, width - 1, padc);
+        format_uint(out, 0 - v as! u64, base, if width > 0 { width - 1 } else { 0 }, padc);
     } else {
         format_uint(out, v as u64, base, width, padc);
     }

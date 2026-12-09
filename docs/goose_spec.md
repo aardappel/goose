@@ -437,6 +437,10 @@ Built-in members, which exist as the rules above allow:
   nowhere else: not in another field or element, nor inside an element. A
   parameter's storage is checked at each call (§10.2). A reference rooted
   elsewhere is a compile error.
+* `.index_of(r, msg) -> i64`: the same, for an `r` that is not rooted at the
+  array exactly. The call then checks as it runs that `r` is aligned to an
+  element inside the current length, and aborts with the string literal
+  `msg` otherwise.
 
 Growth always supplies element values, so no operation can expose
 uninitialized slots (§5.3). Per UFCS these are ordinary functions:
@@ -884,12 +888,13 @@ array/pool* as the location storing it.
   the offset would span. A reference read out of a container qualifies
   exactly when the read-back rule of §9.5 names a single candidate.
   Otherwise, the error names the candidates the rule could not choose
-  between. The offset is range-checked at the store (aborting on overflow
-  of the width). Both ends lie in one root array, so the offset cannot
-  exceed that array's span. The check therefore exists only where a root
-  can be wider than the width's signed range. A root on a data stack spans
-  at most the reservation (§10.4), so a reservation of 2 GB or less needs no
-  check for `u32`, and one of 32 KB or less needs none for `u16`.
+  between. A store aborts if the signed byte distance from the slot to the
+  target falls outside the range of the declared width. The check is needed
+  only where a root can span more than the width's signed range. A root
+  stored wholly on a data stack spans at most the reservation (§10.4), so
+  2 GB or less needs no check for `u32`, and 32 KB or less needs none for
+  `u16`. A frame object (C.2) can hold the slot in its tail and the target
+  in its separately allocated header. Their distance can exceed the reservation.
   Varint-width relative references are written only at construction, like
   varint fields (re-encoding could change the byte length); fixed widths may
   be re-stored with `.=`/`=`.
@@ -2068,6 +2073,69 @@ Only a plain reference variable or parameter is a pool reference: an
 optional one, a field, an element and a function's result are not, even
 where they point at a pool.
 
+### 5.5 Linear handles (experimental)
+
+`linear` and `trusted fn` implement the linear form of
+[design/ownership.md](design/ownership.md), to gain experience with it; the
+rules may change. The [reference](reference.md#linear-handles) shows them in
+use. They are checked and erased: no destructor exists and no code runs at a
+scope exit, apart from the one length check below.
+
+* **Types.** `linear` qualifies a reference (plain, optional, or a fixed-width
+  relative link), a slice, a non-root struct or an integer that is no index
+  type. It is written first in the type, before `const`. A struct with a
+  `linear` field *holds* linear values: it is fixed-size, neither flat nor
+  image-safe, and each such field is *emptyable*: a `linear T?`, a
+  `linear T[:]`, or a struct of those. A linear value is no enum payload, no
+  element of a fixed or frozen array and no field of a root struct, and a
+  global holding one is emptyable or a growable array. `(linear T)&` is not a
+  type: a reference to a linear value has its plain type.
+* **The obligation.** A local or parameter whose type holds a linear value is
+  *held* once bound, and is *consumed* exactly once on every path to the end
+  of its scope, to a `return`, to a `break` or `continue` that leaves its
+  scope, and to a call that may return past it (§7.11). A use at a
+  destination whose type holds a linear value consumes it: an argument for a
+  `linear` parameter, the value returned for a `linear` result, the initializer
+  of a linear field or of a pushed element, the initializer of a declaration
+  whose annotation holds a linear value, the new value of `replace`. A `defer`
+  whose body consumes a variable declared outside it claims the variable for
+  every exit of the block the `defer` is in. Any other use reads the value
+  as its plain type and consumes nothing. Where paths join, a variable's
+  states agree; a loop body does not consume a variable declared outside it
+  without giving it a value again.
+* **No type written.** A declaration without an annotation, and a result
+  type that is inferred (§7.1), take over a linear value that no variable
+  holds: a call's result, a literal, a `take`. Given a variable that holds
+  one, each is an error: the move is written with the type
+  (`let b: linear T& = a`, `-> linear T&`), the borrow as `let b .= a`. A
+  block's value moves as it is, since a block has no result type to write.
+* **Empty values.** A variable of type `linear T?` or `linear T[:]` known to
+  hold null or the empty run owes nothing: after a `null` or `[]`, after
+  `take`, and where a condition found it null.
+* **Storage.** `take(place)` yields the linear value a place holds and leaves
+  its empty value; `replace(place, v)` stores `v` and yields what was there.
+  An assignment to storage holding a linear value is an error, except to a
+  variable that holds nothing, to a field the function has seen emptied
+  through the same variable since the last store of a linear value or call
+  that may make one, and in a `trusted fn`.
+* **Arrays.** For a growable array whose elements hold linear values, `push`
+  consumes its argument and `pop` yields the element as a linear value;
+  `clear`, `pop_n`, `resize`, `append`, `copy`, assignment of the whole
+  array and iteration by value are errors. A local such array aborts where
+  its scope ends unless its length is zero.
+* **`trusted fn`.** In a function declared `trusted` (which an `extern` one
+  is not), a plain value may be returned or stored as a linear one, a `linear`
+  parameter need not be consumed, and storage holding linear values may be
+  assigned. Where a trusted fn ends without consuming a linear reference
+  parameter whose pointee holds linear values, every linear field of the pointee
+  is known empty, or it is an error; a linear slice parameter whose elements
+  hold linear values is an error.
+* **Not carried.** An untyped parameter never becomes `linear`: it borrows. A
+  linear value does not cross `thread_spawn`, a queue or `to_bytes`. The code
+  generated differs only by the stores of `take` and `replace`, the emptying
+  of the linear fields of a struct variable that was moved, and the length
+  check above.
+
 ---
 
 ## 6. Expressions and arithmetic
@@ -2567,11 +2635,18 @@ unify as constant arithmetic unifies them and compare at that type; an
 integer beside a float converts (§6.3); booleans and strings take `==` and
 `!=` only. A value computed at runtime, a local, a literal parameter (§7.7)
 or a field read is an error, never a runtime branch. The queries, valid in
-a `const if` condition only, are `has_default<A>`, `true` exactly when the
+such a condition only, are `has_default<A>`, `true` exactly when the
 field an accessor `A` from `fields<T>` stands for declares a written
-`= ...`, and `same<T1, T2>`, `true` when two types are identical after
-substitution, qualifiers included. The names `has_default` and `same` are
-contextual there and identifiers elsewhere.
+`= ...`; `same<T1, T2>`, `true` when two types are identical after
+substitution, qualifiers included; and `holds_linear<T>`, `true` when the type
+holds a linear value (§5.5). The names `has_default`, `same` and `holds_linear`
+are contextual there and identifiers elsewhere.
+
+**Specialization-time assertion.** `const assert c, "message";` is a
+statement whose condition is one a `const if` takes. Where it is false in a
+specialization, the program is rejected with the message; where it is true
+the statement is nothing. `assert` is contextual after `const`, unless `=`
+or `:` follows it, which declares a constant of that name.
 
 ```goose
 fn missing<T>(seen: bool[:]) {
@@ -3791,6 +3866,96 @@ stop calling. It changes nothing about what the program computes.
 * `deprecated` is a keyword only in that position, so it stays usable as a
   name. It applies to nested functions and to `extern fn` the same way.
 
+### 7.16 `coro fn`: coroutines (experimental)
+
+```goose
+coro fn serve(c: Conn&, var budget: i64 = 8) -> i64 yield Wait resume Event { ... }
+```
+
+A `coro fn` declares a function whose body can suspend at a `yield`, and a
+struct type of the function's name, its **frame**. This section states the
+rules of the first implementation; `docs/design/coroutines.md` has their
+reasons, and the parts of the design it leaves out (its section 10).
+
+* **Declaration.** `coro` comes directly before `fn`, after `deprecated`
+  and `checkfree` where those are present, and not with `recursive`,
+  `extern`, `export`, `inline`, `simd` or `thread_fn`. A `deprecated`
+  coroutine (§7.15) warns where it is started: at a literal of its frame,
+  and at a call of it from another coroutine. The declaration is at top
+  level, every parameter has a type, and no other `coro fn` or type of the
+  namespace has its name (a plain function may). After the results come,
+  each optional, `yield Y` and `resume X`. `Y`, `X`, the results and the
+  parameters are fixed-size (§1.1), hold no linear value (§5.5) and no
+  self-relative reference (§3.9). Without `yield Y` the yield type is the
+  first yield's value's, or none where that yield has no value. Type
+  parameters make the frame type generic as a struct's do (§3.2).
+* **The frame.** Its fields are the parameters, in order, with their
+  defaults; a `var` parameter is a writable field, the others are written
+  by the literal alone. What else it holds (where the body stands, the
+  results, the locals kept) has no name. `f { args }` is a struct literal
+  (§4.2) and runs nothing. The frame is fixed-size; it is flat (§1.1)
+  where its parameters and kept locals are; it is copied, compared and
+  stored as a struct is, under the store rule for what it holds (§9.1);
+  `to_bytes` writes it and `from_bytes` does not accept it (§12).
+* **`resume`.** `resume(f)` and `resume(f, x)` take a writable frame in
+  storage and run its body from where it stands to the next `yield` or to
+  its end. The value is `Y, bool`, or `bool` where there is no yield type:
+  whether the body yielded. A resume is a call of the body (§7.8 applies:
+  a coroutine does not resume a frame of its own type, directly or
+  through what it calls), specialized as a function taking the frame by
+  reference is (§7.7). Resuming a finished frame aborts (§9.3). `x` is of
+  type `X`, and required exactly where the coroutine declares one. The
+  first resume of a frame starts the body, and its `x` is not seen.
+* **`result`.** `result(f)` gives the values the body returned, and aborts
+  for a frame that has not finished. A `return` in the body gives the
+  declared results; a body with results does not end without one.
+* **`yield`.** `yield`, `yield e`, each optionally followed by `as V` or
+  `as (V1, V2, …)`, is an expression in the body of a `coro fn`. `e` is of
+  type `Y`, and present exactly where there is one. Its value is the `x`
+  of the resume that continues the body, of type `X`; with `as`, `X` is an
+  enum (§3.5), the names are variants of it, the resume that passes
+  another aborts, a single name gives the expression that variant's type,
+  and a list makes a `match` over the expression, or over the `let` bound
+  to it, exhaustive on the listed variants. A resume whose `x` is written
+  as a variant that no yield of the coroutine (those of the coroutines it
+  calls among them) accepts is an error. `yield` takes the whole expression
+  after it as `e`, and `as` after `e` is the yield's: inside a larger
+  expression a yield is parenthesized, and so is a cast of `e`.
+* **Calls.** In the body of a `coro fn`, a call of a `coro fn` constructs
+  its frame from the arguments, resumes it until it finishes, yielding
+  what it yields and passing it what the caller is resumed with, and has
+  its results as its value. The callee's yield type and resume type are
+  the caller's. A coroutine does not call itself, directly or through
+  another. Nothing else calls a `coro fn`.
+* **At a yield**, and at a call of a coroutine, which is one:
+  1. no variable of a variable or resizable class (§1.1) is in scope, and
+     no temporary of one is live in the statement (as at a call into a
+     recursive cycle, §7.8);
+  2. a local or `match` binder of the body that is named after the point
+     is stored in the frame before the suspension and read back after it;
+     a parameter is read from the frame at every resume, and a `var`
+     parameter stored at every yield and return;
+  3. a reference, slice or value holding one that is so stored is not
+     rooted at a local or by-value parameter of the body, and the store is
+     checked as an assignment into the frame is (§9.1, §5.2);
+  4. no `defer` (§6.6) of an enclosing block is pending, no variable in
+     scope holds a linear value, and none whose type holds one is named
+     after the point; a linear field in storage that the body emptied is no
+     longer known to be empty after it (§5.5);
+  5. the point is not inside an argument, a literal, an index or slice,
+     the right operand of an operator other than `&&` and `||`, an
+     assignment to anything but a local variable, or a compound assignment
+     to a parameter; nor inside a nested function or a function value's
+     body (§7.5, §7.6), a default (§7.1) or a `defer` body;
+  6. a `for` loop it is in walks a sequence named by a path from a
+     variable, of fixed-size elements, or a count or range evaluated
+     before the loop.
+  Narrowing (§3.8) of a local holds across a yield; that of a parameter
+  and of a global does not.
+* `yield` is a keyword in the body of a `coro fn`; `coro` before `fn`, and
+  `yield` and `resume` after a `coro fn`'s results, are contextual. `resume`
+  and `result` are builtins (§12).
+
 ## 8. ADTs in use
 
 ### 8.1 `match`
@@ -4093,8 +4258,7 @@ the last two ends only that worker:
 * shrinking below empty (`pop` on an empty array, `pop_n` of a negative
   count or of more elements than the array holds, `resize` to a negative
   length);
-* relative-reference offset overflow at store (only where a root array, or
-  a named pool, can span more than the width holds, §3.9);
+* relative-reference offset overflow at store (§3.9);
 * debug only: integer overflow (per operation as it executes, §6.2), `as`
   conversions that change the value (§6.3; conversions to a float
   excepted);
@@ -4747,8 +4911,10 @@ relative of the Linda tuple-space / coordination style.
   (runtime-internal allocation is permitted here). `qput` uses the queue of
   its argument's type: a variant literal has its variant type (§3.5) and an
   integer literal is an `i64`, so `qput(Shape.Circle { r: 1.0 })` does not
-  feed `qget<Shape>()`. A `qget` or `qpoll` of a type that no `qput` in the
-  program sends is a warning, since it can receive nothing.
+  feed `qget<Shape>()`. Const qualification does not distinguish queues,
+  including inside arrays and generic arguments. A `qget` or `qpoll` of a
+  type that no `qput` in the program sends is a warning, since it can receive
+  nothing.
 * **Bounded queues**: `qput` never blocks. It returns `true` once the value
   is queued, and returns `false` immediately, queueing nothing, when the
   queue holds its limit of messages. A call statement drops the result
@@ -4779,6 +4945,8 @@ The language's own functions:
 | `abort(msg: u8[:])`, `exit(code: i64)` | end the program; both diverge (§9.3) |
 | `copy(x) -> T` | a fresh copy of the stored value `x` names (§4.1) |
 | `default<T>() -> T` | the value a fixed-size `T` has before anything is written to it (§4.2) |
+| `take(place) -> T`, `replace(place, v) -> T` | the linear value a place holds, which is left empty or holding `v` (§5.5) |
+| `resume(frame) -> Y, bool`, `resume(frame, x) -> Y, bool`, `result(frame) -> R` | run a coroutine's frame to its next yield or its end, giving the yielded value and whether it yielded; the results of a finished one (§7.16) |
 | `hardware_threads() -> i64`, `thread_spawn(worker, args…) -> i64`, `thread_spawn_contained(worker, args…) -> i64`, `thread_wait(id) -> bool`, `thread_wait(id, msg) -> bool` | workers (§11.2) |
 | `qput(v) -> bool`, `qget<T>() -> T`, `qget<T>(ms) -> T, bool`, `qpoll<T>() -> T, bool` | the typed queues (§11.2) |
 | `qlimit<T>(n)` | a queue's limit of messages (§11.2) |
@@ -4800,7 +4968,7 @@ And the array members, ordinary functions of their receiver per UFCS
 | `.push(v) -> T&` | limited, grow-only, grow-shrink | one element, constructed in place (§3.3) |
 | `.append(src)` | limited, grow-only, grow-shrink | an array or slice of elements (§3.3) |
 | `.pop() -> T`, `.pop_n(n)`, `.resize(n, v?)`, `.clear()` | limited, grow-shrink; grow-only where §5.1 allows a shrink | shrinking, and growing with a fill value (§3.3, §5) |
-| `.index_of(r) -> i64` | fixed, limited, grow-only, grow-shrink | the index of the element `r` refers to (§3.3) |
+| `.index_of(r, msg?) -> i64` | fixed, limited, grow-only, grow-shrink | the index of the element `r` refers to; with a message, checked as the program runs (§3.3) |
 | `.range_index(s, msg?) -> i64` | the same, fixed-size elements | checked start of a contained slice; zero for empty (§3.3) |
 | `.check_length(n, msg?) -> i64` | grow-only, grow-shrink, fixed-size elements | validate a count without allocating (§3.3) |
 | `.move_from(src)` | slices, fixed-size elements | checked equal-length copy, safe for overlapping slices (§3.3) |
@@ -5175,7 +5343,9 @@ reference like any standalone resizable; `s.f` through either is a plain
 member access. Copying, passing by value and returning such a value move
 the frame object where an array moves its header (C.3) and the elements
 where an array moves its elements. Nesting composes: a struct whose tail is
-a frame object embeds it.
+a frame object embeds it. A self-relative link from a tail element to a
+fixed field can exceed even the signed range of a `u32` offset. Use a
+`<u64>` link or a plain reference to reach the field regardless of placement.
 
 The two shapes that are not frame objects keep the bytes-on-stack form
 behind a base pointer: a struct with a *variable-size* prefix (a `u8[]`
@@ -5265,14 +5435,16 @@ field       := ("let" | "const")? ident ":" type ("=" expr)? | "pad" intlit?
 typealias   := "type" declname "=" type ";"
 generics    := "<" ident (":" type)? ("," ident (":" type)?)* ">"
 
-fndecl      := "deprecated" strlit? "checkfree"? ("export" strlit? | "extern" strlit?)?
-               "checkfree"? "simd"? "inline"? "recursive"? ("fn" | "thread_fn")
+fndecl      := "deprecated" strlit? "trusted"? "checkfree"? ("export" strlit? | "extern" strlit?)?
+               "checkfree"? "simd"? "inline"? "recursive"? ("coro"? "fn" | "thread_fn")
                declname generics? "(" params? ")" ("->" rettypes)?
+               ("yield" type)? ("resume" type)?  // of a coro fn (§7.16)
                (blockexpr | ("=" strlit)? ";")
                                                  // "=" strlit: extern only, its C symbol
                                                  // "extern" strlit: deprecated, the same
                                                  // "deprecated" strlit: a call or value warns (§7.15)
                                                  // checkfree at most once (§7.14)
+                                                 // trusted: not with extern (§5.5)
                                                  // nested: ident only
 externblock := "extern" strlit "{" externmember* "}"   // §7.10: the library, then its functions
 externmember := "fn" declname "(" params? ")" ("->" rettypes)? ("=" strlit)? ";"
@@ -5284,7 +5456,7 @@ rettypes    := type ("," type)*                  // no parens in declarations
 globaldecl  := ("reusable" ("[" "]")?)? ("let" | "var" | "const") declname (":" type)? ("=" expr)? ";"
                                                  // no initializer: var with a type only
 
-type        := "const"? (prim | qname tyargs? | "(" type ")") postfix*
+type        := "linear"? "const"? (prim | qname tyargs? | "(" type ")") postfix*   // linear: §5.5
              | "const"? indextype                // no postfix (§3.11)
                                                  // const: the first & or [:] (§9.5)
 indextype   := ("u8"|"u16"|"u32"|"u64") ("in" | "upto") qname
@@ -5315,7 +5487,9 @@ constfor    := "const" "for" "<" identlist ">" "in" source blockexpr   // §6.5;
 source      := ("fields" | "variants" | "types") tyargs                // initializer or arm
              | "[" exprlist? "]"                                       // list in those lists
 constif     := "const" "if" expr blockexpr ("else" (constif | blockexpr))?  // §6.5; likewise
-                                                 // expr: constants, has_default<A>, same<T, U>
+                                                 // expr: constants, has_default<A>, same<T, U>,
+                                                 // holds_linear<T>
+constassert := "const" "assert" expr "," STRING ";"   // §6.5; expr as a constif's
 
 expr        := control | binary
 control     := ifexpr | matchexpr | blockexpr | loops | jumps
@@ -5324,6 +5498,8 @@ loops       := ("while" expr | "for" forbind "in" iter | "loop") blockexpr
 forbind     := "&"? ident (":" type)? ("," ident (":" type)?)?
 iter        := expr | expr ".." expr
 jumps       := "return" exprlist? ("from" qname)? | "break" expr? | "continue"
+             | "yield" expr? ("as" (ident | "(" ident ("," ident)* ","? ")"))?
+                                                 // in a coro fn's body (§7.16)
 matchexpr   := "match" expr "{" arm ("," arm)* ","? "}"
 arm         := pattern "=>" expr
 pattern     := ident "&"? ident | item ("," item)* | "_"   // a variant and its binder, ...

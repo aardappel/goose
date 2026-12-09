@@ -806,9 +806,26 @@ struct CodeGen {
     // a native local instead: the recursion's depth is bounded by the
     // native stack already, and a data stack held across a call into the
     // cycle would cost a stack per activation (NoStackAcrossCycleCall).
+    // Nor in a coroutine's resume function, where a yield keeps no stack.
     bool LargeFixedOnStack(TypeExpr *t) {
-        return IsLargeFixed(t) && !(curspec && curspec->incycle);
+        return IsLargeFixed(t) && !(curspec && (curspec->incycle || curspec->sf->coro));
     }
+
+    // ------------------------------------------------------------------
+    // Coroutines (codegen_coro.h): the resume function being emitted has a
+    // label after each of its yields, in the order emitted, which is also
+    // the order of their tag values, and one line standing for the switch
+    // on the frame's tag, replaced once they are all known.
+    static constexpr const char *COROMARK = "@@coroentry@@";
+    string corotag;
+    vector<string> corolabels;
+    string CoroTagLv();
+    void NoStackAcrossYield(Line ln);
+    void MarkCoroEntry();
+    string CoroEntry(FnSpec *sp);
+    string GenYield(Yield *y);
+    void GenCoroFinish(Return *r);
+    void GenCoroFor(ForLoop *fl);
 
     // ------------------------------------------------------------------
     // Data-stack top caching. A bump pointer read and written through
@@ -1056,6 +1073,7 @@ struct CodeGen {
     Loc BytesLoc(const string &ptr, TypeExpr *t, const Loc &from);
     void RelParts(const Loc &lv, string &faddr, string &off);
     string RelOrigin(TypeExpr *rt, const string &faddr);
+    string RelTarget(TypeExpr *rt, const string &faddr, const string &off);
     string PointeeLv(const string &p, TypeExpr *t);
     void DerefLoc(Loc &lv);
     void PinLoc(Loc &lv);
@@ -1157,6 +1175,7 @@ struct CodeGen {
     // temporary that later statements cannot change (IndexLoc).
     bool locnow = false;
     Loc GenLocNow(Node *n);
+    Loc RelSlotNow(Node *n);
     bool QuietValue(Node *n);
     bool StableDest(Node *n);
     string BytesTemp(string &stk);
@@ -1307,13 +1326,15 @@ struct CodeGen {
     bool NeedsResultLocation(TypeExpr *t) { return IsFix(t) && t->kind != TY_REF && HasRelRef(t); }
     bool HasSelfRelRef(TypeExpr *t);
     void NoSelfRelCopy(Node *val);
+    void EmitLinearEmpty(const string &lv, TypeExpr *t);
+    string LinearPlace(Node *n, TypeExpr *t);
     bool HasUninitSlots(TypeExpr *t);
 
-    // Byte span of the largest fixed value that can be a relative
-    // reference's root array (§3.9). Roots are variables, so this is the
-    // widest offset a store into a root that is *not* on a data stack can
-    // produce; stack roots are bounded by GS_STACK_RESERVE instead. Both
-    // bounds decide whether EmitRelStoreAt emits its range check.
+    // A frame object's tail can hold a link to its separately allocated
+    // header (§C.2). Such programs need integer address arithmetic and
+    // have no size bound for self-relative stores (relrootmax = INT64_MAX).
+    bool splitrelroot = false;
+    // Otherwise the largest fixed root and GS_STACK_RESERVE bound the span.
     int64_t relrootmax = 0;
 
     void ComputeRelRootMax();

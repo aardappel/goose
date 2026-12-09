@@ -83,10 +83,12 @@ inline Val StrLit::Check(TypeCheck &tc, TypeExpr *expected) {
 
 inline Val Ident::Check(TypeCheck &tc, TypeExpr *) {
     if (!expansionerror.empty()) tc.Error(this, string(expansionerror));
-    if (auto vd = tc.LookupVar(name, ns, this)) {
+    if (auto vd = bound ? bound : tc.LookupVar(name, ns, this)) {
         vdef = vd;
+        linearmove = false;
         if (tc.deferbodies) tc.NoteDeferMention(vd);
         tc.RequireAssigned(vd, this);
+        if (vd->linear) tc.UseLinear(vd, this);
         Val v;
         auto t = vd->narrowed ? vd->narrowed : vd->type;
         v.type = tc.LoadType(t);
@@ -258,6 +260,17 @@ inline Val ArrayLit::Check(TypeCheck &tc, TypeExpr *expected) {
         setlitelems();
         return v;
     }
+    if (elems.empty() && !fillval && expected && expected->kind == TY_SLICE && expected->lq) {
+        // [] at a linear slice is the empty run, which holds nothing and
+        // views nothing (docs/design/ownership.md 4.6): what a take()
+        // leaves behind. It points nowhere, so a variable it initializes
+        // takes its first binding from the run it is given later, at
+        // whatever depth that one's pool is.
+        v.type = expected;
+        v.SetUnknown();
+        v.writable = true;
+        return v;
+    }
     if (elems.empty() && !elem) {
         // [] adapts to any array type; callers re-check with an expected type
         // or report the missing context.
@@ -397,6 +410,8 @@ inline Val StructLit::Check(TypeCheck &tc, TypeExpr *expected) {
             for (size_t i = 0; i < inst->ftypes.size(); i++)
                 if (inst->ftypes[i]) tc.RootComponent(tc.rootowner, t, (int)i);
         }
+        // Starting a coroutine is the use of it that a call is of a function.
+        if (st->coro) WarnDeprecatedFn(tc, this, st->coro);
         auto deep = tc.CheckInits(this, st->fields, inst->ftypes, st->name, t);
         Val v;
         v.type = t;
@@ -594,9 +609,14 @@ inline Val ConstIf::Check(TypeCheck &tc, TypeExpr *) {
     tc.Error(this, "const if is only valid in statement, constructor initializer or match arm lists");
 }
 
+inline Val ConstAssert::Check(TypeCheck &tc, TypeExpr *) {
+    tc.Error(this, "const assert is only valid as a statement");
+}
+
 inline Val ConstQuery::Check(TypeCheck &tc, TypeExpr *) {
-    tc.Error(this, cat(query == Q_SAME ? "same" : "has_default",
-                       " is only valid in a const if condition"));
+    tc.Error(this, cat(query == Q_SAME ? "same" : query == Q_HOLDS_LINEAR ? "holds_linear"
+                                                                       : "has_default",
+                       " is only valid in a const if or const assert condition"));
 }
 
 inline Val Block::Check(TypeCheck &tc, TypeExpr *expected) {
@@ -655,6 +675,8 @@ inline Val Defer::Check(TypeCheck &tc, TypeExpr *) {
     tc.CheckDefer(this);
     return tc.VoidVal();
 }
+
+inline Val Yield::Check(TypeCheck &tc, TypeExpr *) { return tc.CheckYield(this); }
 
 inline Val FunVal::Check(TypeCheck &tc, TypeExpr *) {
     tc.Error(this, "function values can only be passed to calls (§7.6)");

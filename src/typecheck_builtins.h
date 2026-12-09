@@ -204,12 +204,22 @@ inline Val TypeCheck::CheckBuiltin(Call *c, const BuiltinDef &d, vector<Node *> 
             v.writable = false;
             return v;
         }
+        case B_TAKE: return CheckTake(c, args);
+        case B_REPLACE: return CheckReplace(c, args);
+        case B_RESUME: return CheckResume(c, args, precv, callresulttype);
+        case B_RESULT: return CheckResult(c, args, precv, callresulttype);
         case B_COPY: {
             // copy(x): a fresh value from stored one (§4.1), for the
             // destinations that never copy implicitly.
             auto av = CheckV(args[0], nullptr);
             args[0]->exprtype = av.type;
             auto v = DecayRef(av);
+            // A linear value is not copied (docs/design/ownership.md 4.2): its
+            // bits are read by borrowing it, and its obligation moves.
+            if (v.type && HoldsLinear(v.type))
+                Error(c, cat("copy of a ", TypeStr(v.type), ", which holds a linear value: a "
+                             "linear value is never copied; pass it on, or read what it holds "
+                             "through a reference"));
             if (ClassOf(v.type) == SC_ROOT)
                 Error(c, "root owners cannot be copied; bind a reference instead");
             if (v.type->kind == TY_SLICE)
@@ -403,6 +413,27 @@ inline Val TypeCheck::CheckBuiltin(Call *c, const BuiltinDef &d, vector<Node *> 
         }
         elem = rt->arr->sub;
     }
+    // An element holding a linear value enters by push and leaves by pop
+    // (docs/design/ownership.md 4.6): a member that copies elements would
+    // copy what they hold, and one that drops several would drop it, with no
+    // text per element to say what becomes of each. A trusted fn vouches
+    // for the elements it drops.
+    if (elem && HoldsLinear(elem)) {
+        linearused = true;
+        auto copies = d.kind == B_APPEND || (d.kind == B_RESIZE && args.size() == 3) ||
+                      d.kind == B_ALLOC_INDEX || d.kind == B_ALLOC_REF ||
+                      d.kind == B_ALLOC_SLICE || d.kind == B_REALLOC_SLICE ||
+                      d.kind == B_FREE || d.kind == B_FREE_SLICE;
+        auto drops = d.kind == B_POP_N || d.kind == B_CLEAR || d.kind == B_RESIZE;
+        if (copies)
+            Error(c, cat(".", d.name, " is not available on ", TypeStr(rv.type), ": its "
+                         "elements hold linear values (", TypeStr(elem), "), which enter one at a "
+                         "time, by push, and are never copied"));
+        if (drops && !InTrusted())
+            Error(c, cat(".", d.name, " would drop the linear values the elements of ",
+                         TypeStr(rv.type), " hold: pop them one at a time and consume each, as "
+                         "in `while xs.len > 0 { let x = xs.pop(); ... }`"));
+    }
     // The receiver grows (§1.3(4)): logged ahead of the arguments, so that
     // a value built in place among them is checked against the growths
     // within it alone.
@@ -470,6 +501,9 @@ inline Val TypeCheck::CheckBuiltin(Call *c, const BuiltinDef &d, vector<Node *> 
         auto sv = CheckElemSliceArg(c, d.name, args[1], elem, elem);
         if (HasRelRefT(elem))
             Error(c, ".move_from cannot copy elements containing self-relative references");
+        if (HoldsLinear(elem))
+            Error(c, cat(".move_from copies elements, and a ", TypeStr(elem), " holds a linear "
+                         "value, which is never copied"));
         AppendedCopies(args[1], sv, elem, rv);
         return VoidVal();
     }
@@ -501,10 +535,24 @@ inline Val TypeCheck::CheckBuiltin(Call *c, const BuiltinDef &d, vector<Node *> 
             Warn(args[1], cat("redundant &: ", ExprStr(Is<Unary>(args[1])->child),
                               " is passed by reference without it (§4.1)"));
         args[1]->exprtype = av.type;
-        if (!IsPlainRef(av.type) || !TypeEq(av.type->ref->sub, elem))
+        // A linear handle is borrowed here, as the reference it is.
+        auto at = av.type->lq ? ast.BorrowedOf(av.type) : av.type;
+        if (!IsPlainRef(at) || !TypeEq(at->ref->sub, elem))
             Error(c, cat(".index_of takes a reference to an element of ", TypeStr(rv.type),
                          ", got ", TypeStr(StorageType(av))));
-        CheckRootedAtReceiver(c, d.name, rv, av, elem, "a reference", "§3.3");
+        if (args.size() == 3) {
+            // With a message to abort with, a reference the checker cannot
+            // place in this array is checked when the call runs, as
+            // range_index checks a slice: aligned to an element, and
+            // inside the length.
+            c->poolcheck = !RootedAtReceiver(rv, av, elem);
+            CheckArg(args[2], u8slice);
+            if (!Is<StrLit>(args[2]))
+                Error(args[2], ".index_of takes its abort message as a string literal");
+        } else {
+            c->poolcheck = false;
+            CheckRootedAtReceiver(c, d.name, rv, av, elem, "a reference", "§3.3");
+        }
     }
     if (d.kind == B_RANGE_INDEX || d.kind == B_CHECK_LENGTH) {
         if (d.kind == B_RANGE_INDEX) {
@@ -644,6 +692,8 @@ inline Val TypeCheck::CheckBuiltin(Call *c, const BuiltinDef &d, vector<Node *> 
             // holds is not rooted at the temporary (§9.2).
             if (IsRefOrSlice(elem)) {
                 heldread();
+                // One holding a linear value has left the array for good.
+                if (elem->lq) v.lvalue = false;
                 break;
             }
             v.type = LoadType(elem);
@@ -666,12 +716,18 @@ inline Val TypeCheck::CheckBuiltin(Call *c, const BuiltinDef &d, vector<Node *> 
             // to references (§3.8).
             if (elem->kind == TY_REF) {
                 heldread();
+                // The element is linear: this read borrows it.
+                if (elem->lq) {
+                    v.type = ast.BorrowedOf(v.type);
+                    c->rettypes.back() = v.type;
+                }
                 break;
             }
-            v.type = ast.RefTo(elem, c->line);
+            v.type = ast.RefTo(elem->lq ? ast.BorrowedOf(elem) : elem, c->line);
             v.TakeAlts(rv);
             v.ClearReads();
-            v.writable = rv.writable;
+            // A linear value's slot is exchanged by replace(), never written.
+            v.writable = rv.writable && !elem->lq;
             // What a receiver that decays the reference loads through.
             c->rettypes.push_back(v.type);
             break;
@@ -706,6 +762,23 @@ inline bool TypeCheck::SameQueue(TypeExpr *a, TypeExpr *b) {
                    args(a->enu->args, b->enu->args);
         case TY_VARIANT:
             return a->var->variant == b->var->variant && SameQueue(a->var->adt, b->var->adt);
+        case TY_ARRAY: {
+            auto &x = *a->arr, &y = *b->arr;
+            if (x.akind != y.akind || !SameQueue(x.sub, y.sub)) return false;
+            switch (x.akind) {
+                case A_FIXED: return ArraySize(a->arr) == ArraySize(b->arr);
+                case A_LIMITED: {
+                    auto xs = x.sizeexpr ? ArraySize(a->arr) : -1;
+                    auto ys = y.sizeexpr ? ArraySize(b->arr) : -1;
+                    return xs == ys;
+                }
+                case A_VAR: {
+                    auto ls = [](int s) { return s < 0 ? IS_U32 : (IntStorage)s; };
+                    return ls(x.lenstorage) == ls(y.lenstorage);
+                }
+                default: return true;
+            }
+        }
         default: return TopConstEq(a, b);
     }
 }

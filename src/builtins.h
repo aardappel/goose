@@ -96,7 +96,7 @@ inline int RecvKindOf(TypeExpr *t) {
     F(B_LINE,             "src_line",         0,  0,   "",   "i", 0,              "",            0) \
     F(B_LEN,              "len",              1,  1,   "",   "i", BR_ANY,         "",            BF_MEMBER | BF_PROPERTY) \
     F(B_CAP,              "cap",              1,  1,   "",   "i", BR_LIMITED,     "",            BF_MEMBER | BF_PROPERTY) \
-    F(B_INDEX_OF,         "index_of",         2,  2,   "",   "i", BR_INDEXABLE,   "",            BF_MEMBER | BF_FIXELEM) \
+    F(B_INDEX_OF,         "index_of",         2,  3,   "",   "i", BR_INDEXABLE,   "",            BF_MEMBER | BF_FIXELEM) \
     F(B_RANGE_INDEX,      "range_index",      2,  3,   "",   "i", BR_INDEXABLE,   "",            BF_MEMBER | BF_FIXELEM) \
     F(B_CHECK_LENGTH,     "check_length",     2,  3,   "i",  "i", BR_GROW | BR_GROWSHRINK, "",     BF_MEMBER | BF_FIXELEM) \
     F(B_PUSH,             "push",             2,  2,   "e",  "r", BR_GROWABLE,    "push into",   BF_MEMBER | BF_WRITE) \
@@ -110,7 +110,11 @@ inline int RecvKindOf(TypeExpr *t) {
     F(B_FREE,             "free",             2,  2,   "i",  "",  BR_GROW,        "",            BF_MEMBER | BF_WRITE | BF_REUSABLE) \
     F(B_ALLOC_SLICE,      "alloc_slice",      2,  2,   "",   "s", BR_GROW,        "allocate in", BF_MEMBER | BF_WRITE | BF_SLICEPOOL) \
     F(B_REALLOC_SLICE,    "realloc_slice",    3,  3,   "",   "s", BR_GROW,        "allocate in", BF_MEMBER | BF_WRITE | BF_SLICEPOOL) \
-    F(B_FREE_SLICE,       "free_slice",       2,  2,   "",   "",  BR_GROW,        "",            BF_MEMBER | BF_WRITE | BF_SLICEPOOL)
+    F(B_FREE_SLICE,       "free_slice",       2,  2,   "",   "",  BR_GROW,        "",            BF_MEMBER | BF_WRITE | BF_SLICEPOOL) \
+    F(B_TAKE,             "take",             1,  1,   "",   "",  0,              "",            0) \
+    F(B_REPLACE,          "replace",          2,  2,   "",   "",  0,              "",            0) \
+    F(B_RESUME,           "resume",           1,  2,   "",   "",  0,              "",            0) \
+    F(B_RESULT,           "result",           1,  1,   "",   "",  0,              "",            0)
 
 enum BuiltinKind {
     #define F(k, n, lo, hi, a, r, rv, gr, fl) k,
@@ -188,7 +192,7 @@ inline constexpr BuiltinDoc builtindocs[] = {
     { B_LINE, "src_line() -> i64", "Returns the 1-based line number of the call (or of the caller when evaluated as an omitted default)." },
     { B_LEN, "", "The element count of the array or slice." },
     { B_CAP, "", "The capacity of the limited array (`T[..k]` or `T[..]`)." },
-    { B_INDEX_OF, "index_of(a, r: T&) -> i64", "Returns the index of the element `r` refers to in fixed-stride array `a` (proven rooted in `a`)." },
+    { B_INDEX_OF, "index_of(a, r: T&) -> i64\nindex_of(a, r: T&, msg: const u8[:]) -> i64", "Returns the index of the element `r` refers to in fixed-stride array `a`: proven rooted in `a`, or with `msg` checked as the program runs, aborting with `msg` if `r` is no element of `a`." },
     { B_RANGE_INDEX, "range_index(a, s: T[:]) -> i64\nrange_index(a, s: T[:], msg: const u8[:]) -> i64", "Returns the start index in fixed-stride array `a` of contained slice `s` (0 when empty), aborting with `msg` if out of range." },
     { B_CHECK_LENGTH, "check_length(a, n: i64) -> i64\ncheck_length(a, n: i64, msg: const u8[:]) -> i64", "Validates `n` against a data-stack reservation without changing `a`, returning `n` or aborting with `msg`." },
     { B_PUSH, "push(a, v: T) -> T&", "Constructs element `v` in place at the end of growable array `a` and returns a reference to it." },
@@ -203,6 +207,10 @@ inline constexpr BuiltinDoc builtindocs[] = {
     { B_ALLOC_SLICE, "alloc_slice(a, n: i64) -> T[:]", "Allocates or reuses a default-initialized run of `n` elements in a `reusable[]` pool. Deprecated: prefer `slice_pool<T>`." },
     { B_REALLOC_SLICE, "realloc_slice(a, s: T[:], n: i64) -> T[:]", "Resizes pool slice `s` to `n` elements in a `reusable[]` pool. Deprecated: prefer `slice_pool<T>`." },
     { B_FREE_SLICE, "free_slice(a, s: T[:])", "Marks slice `s` available for reuse in a `reusable[]` pool. Deprecated: prefer `slice_pool<T>`." },
+    { B_TAKE, "take(place) -> T", "Returns the linear value storage `place` holds and leaves the place empty: null, or the empty slice." },
+    { B_REPLACE, "replace(place, v: T) -> T", "Stores linear value `v` in storage `place` and returns the linear value that was there, to be consumed." },
+    { B_RESUME, "resume(frame) -> Y, bool\nresume(frame, x: X) -> Y, bool", "Runs the coroutine of `frame` to its next `yield` or to its end, passing it `x` where it declares a resume type. Returns the yielded value and whether it yielded." },
+    { B_RESULT, "result(frame) -> R", "Returns what the finished coroutine of `frame` returned, aborting if it has not finished." },
 };
 
 static_assert(sizeof(builtindocs) / sizeof(builtindocs[0]) == B_COUNT,

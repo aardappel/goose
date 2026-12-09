@@ -4149,6 +4149,53 @@ before the `defer` and be reused there, so what such a callee names is read
 from its record of the variables outside its activation
 (`FnSpec::envreads`), which every call site fills, reused or not.
 
+### 3.17 Coroutines
+
+A `coro fn` (§7.16, `docs/design/coroutines.md`; `typecheck_coro.h`,
+`codegen_coro.h`) is three declarations the parser makes of one
+(`DeclareFrame`): the frame, a struct of the parameters and one hidden
+field (`Field::hidden`); the resume function, which shares the coroutine's
+body and takes the frame by reference and the resume value; and, where
+there are results, a function that reads them out of the frame. The hidden
+field's type is a state struct made per frame instance (`CoroInst`): the
+tag, the results, and a slot for each local the body keeps across a yield.
+
+* **A resume is a call.** `resume(f, x)` resolves to the resume function
+  like any call (`CheckResume`), so the body is checked per call site as a
+  specialization with the frame's roots, and the recursion rule, the store
+  rule and writability apply as they stand. Its body begins with a
+  declaration per parameter reading it out of the frame (`CoroPrologue`).
+* **The layout check.** The slots are found by checking the body once on
+  its own (`SettleFrame`), when something first asks what the state holds
+  (`GetStructInst`), at the start of a statement once the globals are
+  checked (`SettlePending`), or after every root (`FinishFrames`). It runs
+  as a root with every typed global taken as initialized (`LayoutRoot`),
+  and the specializations it makes are kept apart (`SpecsOf`). A later
+  check of the body gives each kept local the slot the layout check gave
+  the local met at the same point (`CoroSlot`).
+* **A yield** (`CheckYield`, `CheckSuspension`) checks R1, R2, R5 and R8
+  against the scopes and the node path, then builds for each local named
+  after it (`UsedAfter`) an assignment into its slot and a read back
+  (`Yield::kept`) and checks them as statements, which is where a kept
+  reference meets the store rule. A parameter's narrowing ends there, a
+  local's does not. It is an exit of the resume function (`NoteExit`):
+  the caller goes on from the state at the yield.
+* **A call of a coroutine** in a coroutine is replaced by a block that
+  starts the callee's frame in a local, resumes it in a loop and yields
+  what it yields (`CheckCoroCall`, `Call::lowered`), which every later
+  pass walks in place of the call (`RunChildren`).
+* **Code.** The resume function is one C function (`EmitSpec`): the
+  parameters' loads, a switch on the tag written once the yields are known
+  (`CoroEntry`), and at each yield the stores, the tag, the return, a
+  label, and the loads (`GenYield`). Nothing else of the activation may be
+  live at a yield, so a resume function caches no stack top, aliases no
+  reference, keeps no large fixed value on the stack, and a loop that
+  yields hoists nothing and counts in variables of its own (`GenCoroFor`).
+  Bounds-check facts about anything but the kept locals end at a yield
+  (`KillSuspension`). A debug build overwrites the C stack before the call
+  of a resume function (`GS_CORO_SCRIBBLE`), so that a C local read across
+  a yield by mistake is garbage in every run.
+
 ---
 
 ## 4. The optimizer
@@ -5674,8 +5721,12 @@ behind the prefix the fixup moves.
 
 A relative load is the field's own address (or, `in pool`, the pool's base
 minus one) plus the stored offset, with a null test only for the optional
-form (`LoadLoc`, `RelOrigin`). A store subtracts the same origin
-(`EmitRelStoreAt`). Into an optional slot, the store tests the value for
+form (`LoadLoc`, `RelTarget`). A store subtracts the same origin
+(`EmitRelStoreAt`). If any frame object's tail holds a self-relative
+reference, `ComputeRelRootMax` selects integer address arithmetic for
+relative stores and loads throughout the program. The slot and target can
+then belong to different C allocations. Other programs use byte-pointer
+arithmetic. Into an optional slot, the store tests the value for
 null unless the value is a plain `T&`: a node of that type, a call declared
 to return one, or a block or `if` all of whose values are one
 (`RelValue`). Into a self-relative optional slot, the store aborts on a
@@ -5701,11 +5752,13 @@ initializer starts as `null` (`DefaultValue`). An identity comparison
 does. A call's value is plain too, since `default<T>()` of a relative
 reference is the null pointer. So where `default<Rel[N]>()` fills its
 temporary's elements with that null pointer, the lvalue store encodes it
-(`Call::CgAny`). The store's range check is emitted only where a root can
-exceed the width: for `in pool` under `#if GS_STACK_RESERVE >= 2^bits`, and
-for self-relative under `#if GS_STACK_RESERVE > 2^(bits-1)` when no
-fixed-size root in the program is wider than the width (`relrootmax`). So a
-`u32` link on the default 2 GB reservation is stored unchecked. A pool's
+(`Call::CgAny`). For an 8-, 16- or 32-bit self-relative store into its
+final slot, the check is guarded by `#if GS_STACK_RESERVE > 2^(bits-1)`
+when the largest fixed root (`relrootmax`) fits that span. A frame object
+with self-relative links sets `relrootmax` to `INT64_MAX`, so these stores
+always check the signed distance before narrowing. A named pool's elements
+share one reservation, so its unsigned offset needs a check only under
+`#if GS_STACK_RESERVE >= 2^bits`. A pool's
 base is loaded once per function into a local (`PoolBase`), and element
 access through a pool global reads that local too. `self` is stored as
 minus the field's own offset (self-relative), or as the value's own pool
@@ -6603,7 +6656,7 @@ state. The registry is sized to the program's region count; the runtime
 allocates it as the thread program starts and frees it together with the
 thread program's regions.
 
-**Trimming.** `os.trim_memory` (`gs_trim_memory`) walks the calling thread
+**Trimming.** `trim_memory` (`gs_trim_memory`) walks the calling thread
 program's registry and gives back each region's complete pages above its
 stack's top. Windows decommits them, stopping at the highest page the fault
 handler has committed (`gs_region::committed`). Linux drops them with
@@ -7141,9 +7194,10 @@ an array of them, syncs every cached stack.
 * An optional link needs a null test on every load; a sentinel-terminated
   structure with non-optional links initialized through `self` loads with a
   plain add (`lru_nonopt`: 1.10x under MSVC).
-* The store-time range check is omitted for `u32` links at the default
-  reservation and for any width the reservation cannot exceed; `u16` links
-  keep it.
+* At the default reservation, a `u32` link into a named pool needs no
+  store-time range check. The same holds for a self-relative store into
+  its root when all fixed roots fit in 2 GB and no frame object holds
+  self-relative links.
 * A structure whose links stay within one root array has no rebasing cost
   when moved or serialized; `bytes_of` is a zero-copy view of it.
 * A plain reference parameter outside a recursive cycle has its own root
@@ -7782,15 +7836,20 @@ walk of the clones records what the source alone does not say:
   the call). It is read from the clone's own names (an arm a `const for`
   generated has no counterpart among the arms of the source's match).
 * `patternvariants`: the variant each match pattern's name resolved to.
+* `constextra`: integer literal spellings and literal `bool`/string constant
+  values captured before the optimizer mutates initializers.
 
 A binding with no place is one the compiler synthesized, such as a block's
 implicit `it`.
 
 **Features** (`lsp_features.h`). Each request locates its file's analysis
 and the occurrence at its position (`Locate`, `FileIndex::At`). Hover
-renders a declaration header (`FnHeader`, `VariantHeader`), the type a clone
-gave the node, the specializations a function has (`SpecsText`) and the
-documentation comment (`DocText`, with the `//` stripped); for builtins
+renders a declaration header (`FnHeader`, `VariantHeader`, `VarDefHeader`), the
+type a clone gave the node, `= value` on a `let` or `const` header when every
+checked clone agrees on a checker-folded numeric constant (`VarDef::constknown`)
+or literal bool/string (`Analysis::constextra`, `DeclConstValue`), the
+specializations a function has (`SpecsText`) and the documentation comment
+(`DocText`, with the `//` stripped); for builtins
 (`builtins.h`, `builtindocs` compact form strings, compile-time checked via
 `CheckBuiltinDocs()`), it renders the arity-matched form, concrete call
 types and documentation (or all forms without concrete types when uncalled or

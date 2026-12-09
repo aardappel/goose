@@ -14,6 +14,9 @@ inline void ConstFor::CgStmt(CodeGen &cg) { cg.Fail(line, "internal: unexpanded 
 inline string ConstIf::CgX(CodeGen &cg) { cg.Fail(line, "internal: unexpanded const if"); }
 inline void ConstIf::CgAny(CodeGen &cg, const Dst &) { cg.Fail(line, "internal: unexpanded const if"); }
 inline void ConstIf::CgStmt(CodeGen &cg) { cg.Fail(line, "internal: unexpanded const if"); }
+inline string ConstAssert::CgX(CodeGen &cg) { cg.Fail(line, "internal: unexpanded const assert"); }
+inline void ConstAssert::CgAny(CodeGen &cg, const Dst &) { cg.Fail(line, "internal: unexpanded const assert"); }
+inline void ConstAssert::CgStmt(CodeGen &cg) { cg.Fail(line, "internal: unexpanded const assert"); }
 inline string ConstQuery::CgX(CodeGen &cg) { cg.Fail(line, "internal: unexpanded const if query"); }
 inline void ConstQuery::CgAny(CodeGen &cg, const Dst &) { cg.Fail(line, "internal: unexpanded const if query"); }
 inline void ConstQuery::CgStmt(CodeGen &cg) { cg.Fail(line, "internal: unexpanded const if query"); }
@@ -63,6 +66,13 @@ inline string StrLit::CgX(CodeGen &cg) {
 inline string Ident::CgX(CodeGen &cg) {
     assert(vdef);   // Named-function values never reach runtime.
     auto x = cg.LoadLoc(cg.VarLoc(vdef), exprtype, line);
+    // A struct moved out of its variable leaves the linear values there empty
+    // (TypeCheck::ConsumeVar): a reference to the variable finds none.
+    if (linearmove && vdef->type && !vdef->type->lq) {
+        auto v = cg.Snapshot(exprtype, x);
+        cg.EmitLinearEmpty(cg.VarLoc(vdef).s, vdef->type);
+        return v;
+    }
     // A literal parameter (§7.7) is passed at its nominal type and read at
     // the type each use adapted it to; the call-site check made the
     // conversion exact. A named constant is read likewise at the type its
@@ -419,6 +429,7 @@ inline string AsCast::CgX(CodeGen &cg) {
 }
 
 inline string Call::CgX(CodeGen &cg) {
+    if (lowered) return cg.GenX(lowered);
     // A result adapted to an ADT converts into a temporary (CgAny).
     if (cg.AdtFrom(this)) return cg.CtlValX(this);
     auto rets = cg.EmitCall(this, Dst {});
@@ -453,6 +464,7 @@ inline string Return::CgX(CodeGen &cg) { return cg.DivergeX(this); }
 inline string Break::CgX(CodeGen &cg) { return cg.DivergeX(this); }
 inline string Continue::CgX(CodeGen &cg) { return cg.DivergeX(this); }
 inline string Defer::CgX(CodeGen &cg) { cg.Fail(line, "internal: Defer as value"); }
+inline string Yield::CgX(CodeGen &cg) { return cg.GenYield(this); }
 inline string RangeExpr::CgX(CodeGen &cg) { cg.Fail(line, "internal: RangeExpr as value"); }
 inline string FunVal::CgX(CodeGen &cg) { cg.Fail(line, "internal: FunVal as value"); }
 inline string SelfRef::CgX(CodeGen &cg) { cg.Fail(line, "internal: self as value"); }
@@ -830,6 +842,7 @@ inline bool CodeGen::NeverReturns(Call *c) {
 }
 
 inline void Call::CgAny(CodeGen &cg, const Dst &d) {
+    if (lowered) return cg.GenAny(lowered, d);
     // A call that does not return fits any destination, whatever result type
     // it declares (§7.3): its value never exists, so nothing is stored.
     if (d.k != DK_DISCARD && cg.NeverReturns(this)) {
@@ -927,6 +940,10 @@ inline void Return::CgAny(CodeGen &cg, const Dst &) { cg.GenStmt2(this); }
 inline void Break::CgAny(CodeGen &cg, const Dst &) { cg.GenStmt2(this); }
 inline void Continue::CgAny(CodeGen &cg, const Dst &) { cg.GenStmt2(this); }
 inline void Defer::CgAny(CodeGen &cg, const Dst &) { cg.GenStmt2(this); }
+inline void Yield::CgAny(CodeGen &cg, const Dst &d) {
+    if (cg.IsVoidT(exprtype) || d.k == DK_DISCARD) cg.GenYield(this);
+    else cg.LeafAny(this, d);
+}
 inline void FunVal::CgAny(CodeGen &cg, const Dst &) { cg.Fail(line, "internal: FunVal emitted"); }
 inline void SelfRef::CgAny(CodeGen &cg, const Dst &) { cg.Fail(line, "internal: self emitted"); }
 inline void VarDecl::CgAny(CodeGen &cg, const Dst &) { cg.GenStmt2(this); }
@@ -1001,9 +1018,12 @@ inline void Assign::CgStmt(CodeGen &cg) {
     // where the RHS runs statements that could change it. Aggregates use
     // the ordinary elementwise lowering, with both operands evaluated
     // before writing any member of the destination.
+    // A yield in the RHS leaves no C local behind it, and its target is a
+    // local of the coroutine (TypeCheck::CheckSuspension), which nothing
+    // changes while it is suspended and the resume loads again.
     if (op != T_ASSIGN) {
         assert(lv.val);
-        auto old = cg.HasStmts(rhs) ? cg.Snapshot(lv.t, lv.s) : lv.s;
+        auto old = cg.HasStmts(rhs) && !HasYield(rhs) ? cg.Snapshot(lv.t, lv.s) : lv.s;
         if (lv.t->kind == TY_STRUCT || lv.t->kind == TY_ARRAY) {
             auto r = cg.GenPureVal(rhs);
             cg.GenElemwiseInto(lv.t, op, line, old, r, lv.s, false,
@@ -1119,6 +1139,7 @@ inline void While::CgStmt(CodeGen &cg) {
 }
 
 inline void ForLoop::CgStmt(CodeGen &cg) {
+    if (suspends) return cg.GenCoroFor(this);
     if (cg.BulkDefaultLoop(this)) return;
     auto d = Dst {};
     CodeGen::ViewScope vs(cg, hoistrefs, hoistfields);
@@ -1326,7 +1347,7 @@ inline void ForLoop::CgStmt(CodeGen &cg) {
             cg.L("uint8_t *", fa, " = (uint8_t *)&", elem, ";");
             auto off = cg.T();
             cg.L("int64_t ", off, " = (int64_t)*(", cg.RelCT(v.elem), " *)(", fa, ");");
-            auto target = cat("(", cg.CT(et), ")(", cg.RelOrigin(v.elem, fa), " + ", off, ")");
+            auto target = cat("(", cg.CT(et), ")(", cg.RelTarget(v.elem, fa, off), ")");
             if (v.elem->ref->optional)
                 cg.L(cg.CT(et), " ", iv, " = ", off, " ? ", target, " : NULL;");
             else
@@ -1387,6 +1408,7 @@ inline void ForLoop::CgStmt(CodeGen &cg) {
 }
 
 inline void Return::CgStmt(CodeGen &cg) {
+    if (finishes) return cg.GenCoroFinish(this);
     // Exiting an inlined body?
     for (auto i = (int)cg.cscopes.size() - 1; i >= 0; i--) {
         if (cg.cscopes[i].kind == CodeGen::SC_IB && cg.cscopes[i].ibsf == target) {
@@ -1410,6 +1432,7 @@ inline void Return::CgStmt(CodeGen &cg) {
 
 inline void Break::CgStmt(CodeGen &cg) { cg.GenBreakPath(val); }
 inline void Defer::CgStmt(CodeGen &cg) { cg.RegisterDefer(this); }
+inline void Yield::CgStmt(CodeGen &cg) { cg.GenYield(this); }
 inline void Continue::CgStmt(CodeGen &cg) {
     auto si = -1;
     for (auto i = (int)cg.cscopes.size() - 1; i >= 0; i--) {

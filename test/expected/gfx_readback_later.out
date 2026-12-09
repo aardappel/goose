@@ -1,0 +1,6 @@
+ready when made: false, size 4
+ready after flush: true
+collected [0]
+20 frames read back, all in order: true
+texture region later: 32 bytes, same as at once true
+released uncollected

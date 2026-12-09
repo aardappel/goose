@@ -76,9 +76,14 @@ inline int Closes(const Item &it) {
 // A `{` that opens a block, not a list.
 inline bool IsBlockCurly(const Item &it) { return IsTok(it, T_LCURLY) && !(it.roles & R_LIST); }
 
+// A prefix operator spelled as a word: the `yield` of a coroutine, which is
+// a name to the lexer. A space follows it, as one follows `return`.
+inline bool PrefixWord(const Item &t) { return IsTok(t, T_IDENT) && (t.roles & R_UNARY); }
+
 // What may end an operand: a name, a literal, a closing bracket, a type's
 // suffix. A `(`, `[` or `<` after one belongs to it.
 inline bool OperandEnd(const Item &t) {
+    if (PrefixWord(t)) return false;
     switch (t.tok) {
         case T_IDENT: case T_INTLIT: case T_FLTLIT: case T_STRLIT:
         case T_TRUE: case T_FALSE: case T_NULLLIT: case T_SELF:
@@ -102,7 +107,7 @@ inline int Space(const Item &a, const Item &b) {
         default: break;
     }
     if (b.roles & (R_TYPE_POSTFIX | R_ANGLE_CLOSE | R_GLUE_LEFT | R_GLUE)) return 0;
-    if (a.roles & (R_GLUE | R_ANGLE_OPEN | R_UNARY)) return 0;
+    if ((a.roles & (R_GLUE | R_ANGLE_OPEN | R_UNARY)) && !PrefixWord(a)) return 0;
     switch (a.tok) {
         case T_LPAREN: case T_LBRACKET: case T_DOT: case T_COLONCOLON: return 0;
         default: break;

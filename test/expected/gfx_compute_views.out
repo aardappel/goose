@@ -1,0 +1,3 @@
+mip 2: 16 of 16 texels red; mip 0 untouched true
+cube faces: [0.0, 0.0, 0.0, 3.0, 0.0, 5.0]
+array: mip 1 of layer 2 written true, of layer 1 untouched true, mip 0 of layer 2 untouched true

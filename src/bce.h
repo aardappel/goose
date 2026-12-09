@@ -1846,6 +1846,18 @@ struct BCE {
         for (auto v : intvars) BumpVar(v);
     }
 
+    // A coroutine's yield (coroutines.md 4.12): any other code runs before
+    // the body continues, and every variable it goes on with is loaded back
+    // out of a frame that anything may have written meanwhile: its owner, a
+    // resume of it from inside its own body, bytes read into it. No fact
+    // crosses it, a monotone variable's included.
+    void KillSuspension() {
+        NoteStorage({ TG_OPAQUE });
+        NoteInt({ TG_OPAQUE });
+        for (size_t i = 0; i < places.size(); i++) BumpPlace((int)i, 0);
+        for (auto v : intvars) BumpVar(v, false);
+    }
+
     // ------------------------------------------------------------------
     // Effects: where a write lands, as the caller of this body sees it.
 
@@ -3261,6 +3273,9 @@ struct BCE {
     LoopViews PrepLoopViews(Node *body, Node *cond) {
         LoopViews lv;
         if (mode != M_JUDGE) return lv;
+        // A view read ahead of the loop is a C local, which a yield in the
+        // loop does not keep.
+        if (HasYield(body) || HasYield(cond)) return lv;
         vector<VarDef *> vars;
         RefIndexed(body, vars);
         RefIndexed(cond, vars);
@@ -3891,6 +3906,12 @@ inline void ForLoop::BceMark(BCE &b) {
     b.NoteVar(idxdef);
     b.NoteOwn(vdef);
     b.NoteOwn(idxdef);
+    if (suspends) {
+        b.NoteVar(coroctr);
+        b.NoteVar(coroend);
+        b.NoteOwn(coroctr);
+        b.NoteOwn(coroend);
+    }
     Node::BceMark(b);
 }
 
@@ -4039,6 +4060,62 @@ inline bool SliceExpr::BceWalk(BCE &b) {
     return true;
 }
 
+// A value the analysis does not follow is written to the place lval: what
+// an assignment of it kills (Assign::BceWalk), for the builtins that
+// exchange a linear value where it lies (take, replace).
+inline void BceUnknownWrite(BCE &b, Node *lval) {
+    auto lt = lval->exprtype;
+    if (lt && lt->kind == TY_REF) {
+        auto ch = b.ChainOf(lval);
+        if (Is<Ident>(lval) && ch.kind == BCE::CH_OK) {
+            b.RebindKill(ch.root);
+            return;
+        }
+        auto [k, u] = b.ChainUlt(lval, true);
+        b.RefSlotWriteKill(k, u, ch.root);
+        return;
+    }
+    if (auto id = Is<Ident>(lval)) {
+        auto v = id->vdef;
+        if (!v) return;
+        auto t = v->type;
+        if (t && t->kind == TY_SLICE) b.SlotWriteKill(BCE::UK_OWNED, v);
+        else if (t && t->kind != TY_FLT && t->kind != TY_BOOL && t->kind != TY_INT)
+            b.StorageWriteKill(BCE::UK_OWNED, v, v);
+        return;
+    }
+    auto elemwrite = [&] {
+        if (BCE::HoldsLen(lt)) b.ElementLvalKill(lval);
+        if (BCE::HoldsRef(lt)) {
+            auto [k, u] = b.ChainUlt(lval, true);
+            b.RefSlotWriteKill(k, u, nullptr);
+        }
+    };
+    if (Is<Index>(lval)) return elemwrite();
+    auto ch = b.ChainOf(lval);
+    if (ch.kind == BCE::CH_INDEX) return elemwrite();
+    if (ch.kind == BCE::CH_FAIL || !ch.root) {
+        b.StorageWriteKill(BCE::UK_OPAQUE, nullptr, nullptr);
+        return;
+    }
+    if (!ch.anycross) {
+        b.StorageWriteKill(BCE::UK_OWNED, ch.root, ch.root);
+    } else if (ch.rootonlycross) {
+        auto [k, u] = b.UltOf(ch.root);
+        if (k != BCE::UK_STATIC) b.StorageWriteKill(k, u, ch.root);
+        else b.RebindKill(ch.root);
+    } else {
+        b.StorageWriteKill(BCE::UK_OPAQUE, nullptr, ch.root);
+    }
+}
+
+// A struct moved out of its variable leaves the linear slices there empty
+// (TypeCheck::ConsumeVar): a write of the variable's storage.
+inline bool Ident::BceWalk(BCE &b) {
+    if (linearmove && vdef) b.StorageWriteKill(BCE::UK_OWNED, vdef, vdef);
+    return true;
+}
+
 inline bool Call::BceWalk(BCE &b) {
     Node *recv = nullptr;
     // A call into user code is a site (RecordSite): each integer argument's
@@ -4116,6 +4193,11 @@ inline bool Call::BceWalk(BCE &b) {
         auto arg0 = recv ? (args.empty() ? nullptr : args[0])
                          : (args.size() > 1 ? args[1] : nullptr);
         switch (builtin) {
+            case B_TAKE: case B_REPLACE:
+                // Each stores another value in its place: an empty one, or
+                // its argument.
+                if (rn) BceUnknownWrite(b, rn);
+                break;
             case B_MOVE_FROM:
                 // The copy writes the slice captured before the source ran.
                 // A source-side rebind can give the receiver another target.
@@ -4619,7 +4701,8 @@ inline bool InlineBlock::BceWalk(BCE &b) {
 }
 
 inline bool Return::BceWalk(BCE &b) {
-    for (auto v : vals) b.Walk(v);
+    if (finishes) for (auto s : stores) b.Walk(s);
+    else for (auto v : vals) b.Walk(v);
     return false;
 }
 
@@ -4629,6 +4712,13 @@ inline bool Break::BceWalk(BCE &b) {
 }
 
 inline bool Continue::BceWalk(BCE &) { return false; }
+
+inline bool Yield::BceWalk(BCE &b) {
+    b.Walk(val);
+    for (auto &k : kept) b.Walk(k.store);
+    b.KillSuspension();
+    return true;
+}
 
 // A deferred body runs at every exit of its block, not where it is written
 // (§6.6). Its checks are judged without the facts that hold here, since a

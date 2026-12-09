@@ -4,8 +4,11 @@
 // assigns, wherever the call taking the block stands among the arguments of
 // another call. The body runs after the arguments, so a block of the call
 // reads what an argument assigned.
+import slot_pool;
 
+struct Node { v: i64 }
 enum Shape { Circle { r: i64 }, Square { s: i64 } }
+var pool = slot_pool<Node> {};
 
 fn id<T>(v: T) -> T { v }
 fn add(a: i64, b: i64) -> i64 { a + b }
@@ -86,6 +89,14 @@ fn adapted() {
     print(out.len, " ", more.len, " ", all.len, " ", x, " ", y, " ", z, " ", w);
 }
 
+fn handles() {
+    let h = pool.take(Node { v: 7 });
+    print(id(once() { pool.release(h); }));
+    let g = pool.take(Node { v: 8 });
+    pool.release(g) { print(it.v); };
+    print(pool.free_slots.len);
+}
+
 fn main() {
     nested();
     receivers();
@@ -93,4 +104,5 @@ fn main() {
     dispatched();
     constructs();
     adapted();
+    handles();
 }

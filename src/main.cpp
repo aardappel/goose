@@ -18,6 +18,8 @@
 #include "typecheck_exprs.h"
 #include "typecheck_expansion.h"
 #include "typecheck_flow.h"
+#include "typecheck_linear.h"
+#include "typecheck_coro.h"
 #include "typecheck_calls.h"
 #include "typecheck_builtins.h"
 #include "typecheck_nodes.h"
@@ -39,6 +41,7 @@
 #include "codegen_emit.h"
 #include "codegen_stacks.h"
 #include "codegen_merge.h"
+#include "codegen_coro.h"
 #include "codegen_nodes.h"
 #include "runtime_inline.h"
 #include "process.h"
@@ -57,6 +60,7 @@
 #include "lsp_analysis.h"
 #include "lsp_workspace.h"
 #include "lsp_features.h"
+#include "lsp_editing.h"
 #include "lsp.h"
 
 namespace goose {
@@ -722,8 +726,8 @@ constexpr const char *DEBUGOPTION =
 R"(  --debug               Overflow, range and tag checks that name the source
                         line they fail on.
   -g, --debug-info      --debug, and the C built for a debugger: #line
-                        directives, a debug map, and -O0 unless an -O is
-                        given.
+                        directives, a debug map, -O0 unless an -O is given,
+                        and under goose run the Goose frames of a failure.
 )";
 
 // The help on a command or topic, `goose help` or `goose --help`'s for ""
@@ -1964,7 +1968,7 @@ int Main(int argc, char **argv) {
             // thread has only `ulimit -s`.
             TCCState *jit = nullptr;
             RunOnCompilerStack([&]() -> int {
-                jit = CompileJit(program, JitLibPath(DirOf(exe)), symbols);
+                jit = CompileJit(program, JitLibPath(DirOf(exe)), symbols, debuginfo);
                 return 0;
             });
             // The program shares this process, so its exit code becomes ours
