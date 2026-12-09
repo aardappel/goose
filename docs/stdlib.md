@@ -123,6 +123,7 @@ The library uses these conventions:
 
 ### Scalars and bits
 
+<!-- fragment -->
 ```goose
 fn min<T>(a: T, b: T) -> T          fn max<T>(a: T, b: T) -> T
 fn clamp<T>(x: T, lo: T, hi: T) -> T
@@ -205,6 +206,7 @@ finite.
 
 ### Hashing
 
+<!-- fragment -->
 ```goose
 fn hash(x: i8) -> u64               // ... one overload per integer type
 fn hash(x: bool) -> u64             fn hash(x: f32) -> u64      fn hash(x: f64) -> u64
@@ -230,6 +232,7 @@ fn hash(k: key) -> u64 { hash_combine(hash(k.a), hash(k.b)) }
 
 ### Random numbers
 
+<!-- fragment -->
 ```goose
 struct rng { s: u64 }                    // splitmix64; the seed is the state
 fn rand_u64(r: rng&) -> u64
@@ -265,6 +268,7 @@ results.
 
 ### Arrays: reading and searching
 
+<!-- fragment -->
 ```goose
 fn each_rev<T, F>(xs: T[:])                    // F(x), last to first
 fn each_chunk<T, F>(xs: T[:], n: i64)          // F(chunk: T[:], i); asserts n > 0; last chunk may be short
@@ -295,6 +299,7 @@ compare a whole subsequence only where its first element matches.
 `checkfree` function (spec §7.14) can call them, the comparator forms with
 a comparator that keeps none either.
 
+<!-- fragment -->
 ```goose
 let big = xs.find() { it > 100 };
 if big { print(big); }
@@ -304,6 +309,7 @@ each_chunk(pixels, width) { line, y => row += line.len; };
 
 ### Byte sets
 
+<!-- fragment -->
 ```goose
 struct ByteSet { members: bool[256], ... }      // a set of bytes, prepared for searching
 fn byte_set(members: bool[256]) -> ByteSet
@@ -330,6 +336,7 @@ are used by the search. `find_pair` is the test for a prefilter that knows
 two bytes of a match that are `d` apart; [`regex`](#regex) uses it this way
 with the two rarest of a pattern's leading bytes.
 
+<!-- fragment -->
 ```goose
 let special = byte_set(",\"\n");
 var pos = 0;
@@ -344,6 +351,7 @@ loop {
 
 ### Arrays: transforming
 
+<!-- fragment -->
 ```goose
 fn map<T, F>(xs: T[:])                          // -> U[>..], U the block's result type
 fn filter<T, F>(xs: T[:]) -> T[>..]
@@ -352,6 +360,7 @@ fn sum<T>(xs: T[:]) -> T                        // from default<T>()
 fn concat<T>(a: T[:], b: T[:]) -> T[>..]
 ```
 
+<!-- fragment -->
 ```goose
 let squares = xs.map() { it * it };
 let evens = xs.filter() { it % 2 == 0 };
@@ -360,6 +369,7 @@ let total = fold(xs, 0.0) { a, x => a + x };
 
 ### Arrays: in place
 
+<!-- fragment -->
 ```goose
 fn fill<T>(xs: T[:], v: T)
 fn copy_from<T>(dst: T[:], src: T[:])           // equal lengths; first to last
@@ -403,6 +413,7 @@ writes. A `const` array or read-only slice cannot be sorted (spec §9.5).
 
 ### Arrays: changing the length
 
+<!-- fragment -->
 ```goose
 fn push_n<A, T>(xs: A&, v: T, n: i64)           // n pushes
 fn insert_at<A, T>(xs: A&, i: i64, v: T)        // shifts [i..) up; needs push
@@ -439,6 +450,7 @@ let smallest = q.heap_pop();
 
 ### Strings
 
+<!-- fragment -->
 ```goose
 fn format_int<B>(out: B&, v: i64, base: i64 = 10, width: i64 = 0, padc: u8 = ' ')   // base 2..36, right-aligned; aborts outside it
 fn format_uint<B>(out: B&, v: u64, base: i64 = 10, width: i64 = 0, padc: u8 = ' ')   // B: u8[>..] or u8[..k]
@@ -509,6 +521,7 @@ starts the next one: `[0xC3, 'A']` gives 0xFFFD and then `A`. `push_utf8`
 writes a surrogate as the three bytes of its own code, which is how `json`
 keeps a lone `\u` escape.
 
+<!-- fragment -->
 ```goose
 var line: u8[>..] = [];
 format(line, "x=");
@@ -525,6 +538,7 @@ serialized images (`design/serialization.md`). Writing the prefix separately
 lets a program save a `bytes_of` view without first copying it into an image.
 Reading the prefix tells a stream reader how many payload bytes to expect.
 
+<!-- fragment -->
 ```goose
 let payload = pool.bytes_of();            // a view, nothing copied
 var head: u8[>..] = [];
@@ -547,6 +561,7 @@ Typed exceptions implemented in Goose with `return ... from` (spec §7.9),
 inspired by [Lobster's exception module](https://github.com/aardappel/lobster/blob/master/modules/exception.lobster).
 Import `exception`; its functions are in namespace `exception`.
 
+<!-- fragment -->
 ```goose
 fn try<E, Body, Catch>()            // Body(); on an error, Catch(error)
 fn try<E, Body>()                   // Body(); discard an error
@@ -608,6 +623,7 @@ cannot leave, and it may not throw, catch, or call anything that does.
 
 ## dictionary
 
+<!-- fragment -->
 ```goose
 struct dictionary<K, V> { count: i64, slots: dictionary_slot<K, V>[>..<] }
 fn get<K, V>(d: dictionary<K, V>&, key: K) -> V?               // reference to the value, or null
@@ -640,6 +656,7 @@ reports an error at the mutation, naming the reference and where it was
 bound (spec §5.2). Finish with the reference first, or use `update`, which
 does the lookup and the change in one call:
 
+<!-- fragment -->
 ```goose
 var counts = dictionary<const u8[:], i32> {};
 each_split(text, ' ') { counts.update(it, 0) { it += 1; } };
@@ -668,6 +685,7 @@ null value and for an absent key; `contains` tells them apart. Such a
 reference points at its pointee rather than into the slot array, so it may
 stay live across the next mutation:
 
+<!-- fragment -->
 ```goose
 var owner = dictionary<i64, Cell?> {};
 owner.insert(7, cells[3]);
@@ -723,6 +741,7 @@ The owning root itself remains local/global-only; nested owning roots are deferr
 `import slot_pool;` provides stable, reusable slots through ordinary root-struct
 fields and functions. Use it instead of the deprecated `reusable` language feature.
 
+<!-- fragment -->
 ```goose
 root struct slot_pool<T> {
     items: T[>..] = [],
@@ -822,6 +841,7 @@ See [the migration plan](design/root_structs.md#separate-follow-up-reusable-pool
 
 **Linear handles** (experimental, [reference §14](reference.md#linear-handles)):
 
+<!-- fragment -->
 ```goose
 trusted fn take<T>(pool: slot_pool<T>&, value: T) -> linear T&
 trusted fn take_with<T, F>(pool: slot_pool<T>&) -> linear T&
@@ -856,6 +876,7 @@ copyable values. An owner is declared as `var pool = slice_pool<T> {};`.
 Use it instead of the deprecated `reusable[]` language feature. Both builtins
 remain available for existing code; their removal is a separate future step.
 
+<!-- fragment -->
 ```goose
 fn alloc_slice<T>(pool: slice_pool<T>&, n: i64) -> T[:]
 fn alloc_copy<T>(pool: slice_pool<T>&, src: T[:]) -> T[:]
@@ -964,6 +985,7 @@ against `reusable[]`, including preserved function-call boundaries.
 
 ## vec
 
+<!-- fragment -->
 ```goose
 struct vec2<T> { x: T, y: T }       struct vec3<T> { x: T, y: T, z: T }
 struct vec4<T> { x: T, y: T, z: T, w: T }
@@ -996,6 +1018,7 @@ scalar converts to the component type, so an `f64` variable scaling a
 Square matrices for 2D and 3D transforms, over `vec`'s vectors. The names
 are GLSL's, and glm's where GLSL has none.
 
+<!-- fragment -->
 ```goose
 type float2x2 = float2[2]   float3x3 = float3[3]   float4x4 = float4[4]   // and double2x2/3x3/4x4
 let float4x4_identity                              // all six aliases
@@ -1063,6 +1086,7 @@ every argument is a literal.
 Quaternions for 3D rotations, with glm's names, and their conversions to
 and from `mat`'s matrices, which `quat` imports.
 
+<!-- fragment -->
 ```goose
 struct quat<T> { x: T, y: T, z: T, w: T }          // w the scalar part
 type floatq = quat<f32>     doubleq = quat<f64>
@@ -1154,6 +1178,7 @@ direct call.
 
 The module also has:
 
+<!-- fragment -->
 ```goose
 let PI = 3.141592653589793;   let TAU = 6.283185307179586;
 let E = 2.718281828459045;    let INF = 1.0 / 0.0;   let NAN = 0.0 / 0.0;
@@ -1194,6 +1219,7 @@ check, so a `checkfree` function (spec §7.14) can call any of math.
 
 A small interface to `src/runtime/runtime_os.h`:
 
+<!-- fragment -->
 ```goose
 fn read_file(path: const u8[:], out: u8[>..]&) -> bool     // appends the whole file
 fn read_file(path: const u8[:], offset: i64, max: i64, out: u8[>..]&) -> i64
@@ -1297,6 +1323,7 @@ as one line of UTF-8 (a POSIX name containing a newline, or a Windows name
 that is not valid UTF-16) is left out too. On a failure nothing is
 appended.
 
+<!-- fragment -->
 ```goose
 var names: u8[>..] = [];
 if list_dir("saves", names) {
@@ -1342,6 +1369,7 @@ diverge. Subprocesses and networking are not in v1; they arrive as
 
 ## ffi
 
+<!-- fragment -->
 ```goose
 fn cstr(p: u64, out: u8[>..]&) -> bool       // the C string at p, its NUL left out; false for null
 fn cstr(p: u64) -> u8[>..]                   // the same, fresh; empty for null
@@ -1379,6 +1407,7 @@ This API does not interpret Goose serialization images (`from_bytes`).
 
 ### Reads at offsets
 
+<!-- fragment -->
 ```goose
 fn range_ok(data: const u8[:], at: i64, size: i64) -> bool
 fn read_u8(data: const u8[:], at: i64) -> u8, bool
@@ -1408,6 +1437,7 @@ validate padding or interpret the bytes as a particular text encoding.
 
 ### Cursor and bounded subreaders
 
+<!-- fragment -->
 ```goose
 struct Reader { data: const u8[:], pos: i64 }
 fn reader(data: const u8[:]) -> Reader
@@ -1432,6 +1462,7 @@ leaving the parent in place. Keep the parent in scope while using its
 child or returned slices; the current reference-result analysis can tie
 their lifetime to the parent.
 
+<!-- fragment -->
 ```goose
 // data owns the file bytes. The first four bytes give a payload length.
 var r = binary::reader(data);
@@ -1452,6 +1483,7 @@ limits after checking the read. The WAD loader in
 
 ### Writes
 
+<!-- fragment -->
 ```goose
 fn write_u8(out: u8[>..]&, v: u8)
 fn write_i8(out: u8[>..]&, v: i8)
@@ -1485,6 +1517,7 @@ Base64 as RFC 4648 §4 defines it: the standard alphabet (`A`-`Z`, `a`-`z`,
 `0`-`9`, `+`, `/`) and `=` padding. `import base64;` puts it in namespace
 `base64`.
 
+<!-- fragment -->
 ```goose
 fn encode(out: u8[>..]&, src: const u8[:])            // appends 4 characters per 3 bytes, padded
 fn decode(out: u8[>..]&, src: const u8[:]) -> bool    // appends the bytes; false if src is invalid
@@ -1514,6 +1547,7 @@ supports it, several times faster than with the baseline SSE2.
 Comma-separated values as RFC 4180 defines them. `import csv;` puts the
 reader and the writer's quoting in namespace `csv`.
 
+<!-- fragment -->
 ```goose
 fn each_record<F>(text: const u8[:], sep: u8 = ',') -> bool    // F(fields: const u8[:][:]) per record
 fn format_field(out: u8[>..]&, s: u8[:], sep: u8 = ',')         // s, quoted where it needs to be
@@ -1540,6 +1574,7 @@ quoted, a quoted field with no closing quote, or anything other than a
 separator or a line break after a closing quote. A block's `return` leaves
 the function that called `each_record`, as with every block.
 
+<!-- fragment -->
 ```goose
 var total = 0.0;
 let ok = csv::each_record(text) { fields =>
@@ -1553,6 +1588,7 @@ if !ok { abort("malformed CSV"); }
 quote or a line break, quoted with its quotes doubled. The caller writes the
 separators between fields and the line break after a record.
 
+<!-- fragment -->
 ```goose
 for row in rows {
     csv::format_field(out, row.name);
@@ -1570,6 +1606,7 @@ text directly onto the caller's own types, as a serde derive does.
 
 ### Writing
 
+<!-- fragment -->
 ```goose
 fn format_string(out: u8[>..]&, s: u8[:])    // quoted, with " \ and control characters escaped
 fn format_key(out: u8[>..]&, key: u8[:])     // a quoted key and its colon: "key":
@@ -1585,6 +1622,7 @@ exactly, in the same layout as serde_json (`1.0`, `0.1`, `1e-7`,
 `1.5e300`, `0.30000000000000004`). It writes `null` for NaN and the
 infinities, which JSON has no numbers for.
 
+<!-- fragment -->
 ```goose
 out.push('{');
 json::format_key(out, "name");
@@ -1600,6 +1638,7 @@ out.append("]}");
 
 ### The document tree
 
+<!-- fragment -->
 ```goose
 struct Node { next: Node&<u32>?, first: Node&<u32>?, key: const u8[:], val: Value }
 enum Value { Null, Bool { v: bool }, Int { v: i64 }, Num { v: f64 }, Str { s: const u8[:] },
@@ -1637,6 +1676,7 @@ depth can be parsed. `member` and the accessors accept a null node, so
 lookups can be chained. Duplicate keys stay in the tree, and `member` finds
 the first.
 
+<!-- fragment -->
 ```goose
 var doc: json::Node[>..] = [];
 var decoded: u8[>..] = [];
@@ -1654,6 +1694,7 @@ if items {
 
 ### Reading into your own types
 
+<!-- fragment -->
 ```goose
 struct Reader { text: const u8[:], pos: i64, error: const u8[:], error_at: i64 }
 fn reader(text: const u8[:]) -> Reader
@@ -1706,6 +1747,7 @@ fn read_items(text: u8[:]) -> Item[>..] {
 Regular expressions with the syntax and the matching rules of Rust's
 `regex` crate, on bytes. `import regex;` puts them in namespace `regex`.
 
+<!-- fragment -->
 ```goose
 fn compile(pattern: u8[:]) -> Regex                  // aborts on a malformed pattern
 fn compile(pattern: u8[:], err: u8[>..]&) -> Regex   // appends the error to err instead
@@ -1773,6 +1815,7 @@ DFAs would grow too large (`[ab]*a[ab]{20}`, or counted repetitions in the
 thousands) is reported as an error rather than compiled. Make the `Regex`
 once, outside the loop that searches with it.
 
+<!-- fragment -->
 ```goose
 let re = regex::compile("(\\w+)=(\\d+)");
 regex::each_captures(re, line) { c =>
@@ -1812,6 +1855,7 @@ specialized artwork or rendering requirements need a separate text renderer.
 
 ### Shaders
 
+<!-- fragment -->
 ```goose
 // Code shaders share, in a global each names as a part.
 let scene = """
@@ -1870,6 +1914,7 @@ read-write resources are instead passed to `begin_compute` in binding order.
 
 ### Device, window and frames
 
+<!-- fragment -->
 ```goose
 fn open(title: const u8[:], width: i64, height: i64) -> bool        // and (..., flags)
 fn open_headless(width: i64, height: i64) -> bool                   // no window; and (..., flags)
@@ -1946,6 +1991,7 @@ resolution, or a window again. It returns false if the window can't change,
 and when headless. SDL changes it asynchronously, so `fullscreen()` can lag a
 frame or two behind. `maximize` fills the desktop as a window.
 
+<!-- fragment -->
 ```goose
 guard gfx::open("demo", 1280, 720) else { abort(str("gfx: ", gfx::error())); }
 while gfx::frame() {
@@ -1970,6 +2016,7 @@ aren't recognized yet.
 
 ### Input
 
+<!-- fragment -->
 ```goose
 fn key_down(name: const u8[:]) -> bool        // SDL's key names: "A", "Space", "Left", "Escape"
 fn key_pressed(name: const u8[:]) -> bool     // went down since the last frame()
@@ -2068,6 +2115,7 @@ operating-system focus. Closing and reopening resets all these states.
 
 ### Gamepads
 
+<!-- fragment -->
 ```goose
 fn gamepad_connected(slot: i64) -> bool
 fn gamepad_changes() -> i64                     // counts connects and disconnects
@@ -2097,6 +2145,7 @@ is not an error.
 
 ### Buffers
 
+<!-- fragment -->
 ```goose
 struct Buffer { id: u32 }
 fn buffer(usage: i64, data: const u8[:]) -> Buffer             // and (usage, size, data): zeros after
@@ -2118,6 +2167,7 @@ copies from one buffer to another on the GPU, `copy_buffer`, whose sizes and
 offsets are multiples of 4 (Metal's rule on macOS); a copy within one buffer
 is a misuse, as Direct3D 12 can't make a buffer both source and destination.
 
+<!-- fragment -->
 ```goose
 struct Readback { id: u32 }
 fn read_buffer_later(b: Buffer, offset: i64, size: i64) -> Readback
@@ -2138,6 +2188,7 @@ frame is ready after the next `frame()` at the earliest. `readback_ready`
 never waits; it is also true once a copy has failed, which `collect` then
 returns false for. `collect` of one not ready waits for it.
 
+<!-- fragment -->
 ```goose
 pending.push(gfx::read_buffer_later(counters, 0, 256));   // this frame's
 while next < pending.len && gfx::readback_ready(pending[next]) {
@@ -2148,6 +2199,7 @@ while next < pending.len && gfx::readback_ready(pending[next]) {
 
 ### Textures and samplers
 
+<!-- fragment -->
 ```goose
 struct Texture { id: u32 }
 struct TextureDesc { kind: i32 = 0, format: i32 = 1, usage: i32 = 1, width: i32, height: i32,
@@ -2207,6 +2259,7 @@ copies between different mips or layers only.
 
 ### Pipelines and drawing
 
+<!-- fragment -->
 ```goose
 struct Pipeline { id: u32 }
 struct PipelineDesc { primitive: i32 = 0, cull: i32 = 0, clockwise: bool = false,
@@ -2285,6 +2338,7 @@ keep `first_instance` at 0 if the shader reads `gl_InstanceIndex`.
 
 ### Compute
 
+<!-- fragment -->
 ```goose
 struct ComputePipeline { id: u32 }
 fn compute_pipeline(cs: const u8[:]) -> ComputePipeline
@@ -2315,6 +2369,7 @@ the same pass only if it was created `COMPUTE_READ_WRITE`.
 
 ### Matrices
 
+<!-- fragment -->
 ```goose
 struct mat4 { c0: float4, c1: float4, c2: float4, c3: float4 }   // column-major, as GLSL's mat4
 let mat4_identity
@@ -2444,6 +2499,7 @@ revolute function on a prismatic joint, and a height field on a dynamic
 body. Every handle carries a generation, so using a destroyed object is
 reported as an error instead of crashing.
 
+<!-- fragment -->
 ```goose
 fn error() -> u8[>..]           fn check()             fn misuse_count() -> i64
 fn available() -> bool          fn version() -> Version          // Box3D's
@@ -2455,6 +2511,7 @@ fn world_count() -> i64         fn max_world_count() -> i64
 
 ### Values
 
+<!-- fragment -->
 ```goose
 struct Quat { x: f32, y: f32, z: f32, w: f32 }       // a rotation; w the scalar part
 struct Transform { p: float3, q: Quat }              // rotate by q, then move by p
@@ -2476,6 +2533,7 @@ fn mul(a: Transform, b: Transform) -> Transform            fn inv_mul(a, b) -> T
 
 ### Worlds
 
+<!-- fragment -->
 ```goose
 struct World { id: u32 }
 struct WorldDef { gravity: float3 = { 0, -10, 0 }, restitution_threshold: f32 = 1.0,
@@ -2506,6 +2564,7 @@ geometric mean of the frictions, the larger restitution), `MIX_GEOMETRIC`,
 
 ### Bodies
 
+<!-- fragment -->
 ```goose
 struct Body { id: u64 }
 struct BodyDef { body_type: i32 = 0, position: float3, rotation: Quat = quat_identity,
@@ -2561,6 +2620,7 @@ filter, transform1, transform2) -> ToiHit`.
 
 ### Shapes
 
+<!-- fragment -->
 ```goose
 struct Shape { id: u64 }
 struct ShapeDef { material: SurfaceMaterial, density: f32 = 1000.0, filter: Filter,
@@ -2615,6 +2675,7 @@ height field or compound that shapes use releases the handle, and the data
 is freed when the last shape using it is destroyed. A hull is copied into
 each world that uses it.
 
+<!-- fragment -->
 ```goose
 struct Hull { id: u32 }      struct Mesh { id: u32 }
 struct HeightField { id: u32 }      struct Compound { id: u32 }
@@ -2649,6 +2710,7 @@ point clouds with radii, there are `shape_distance`, `shape_cast` and
 
 ### Joints
 
+<!-- fragment -->
 ```goose
 struct Joint { id: u64 }
 struct JointDef { body_a: Body, body_b: Body, frame_a: Transform, frame_b: Transform,
@@ -2666,6 +2728,7 @@ Each joint kind has its own handle type, such as `struct RevoluteJoint {
 joint: Joint }`. Kind-specific functions take that handle. Functions common
 to all joints take its `joint` field:
 
+<!-- fragment -->
 ```goose
 fn destroy(j: Joint)    // and (j, wake_bodies: bool)
 fn is_valid(j) -> bool       fn joint_type(j) -> i32     fn body_a(j) -> Body    fn body_b(j) -> Body
@@ -2698,6 +2761,7 @@ kind's function on a joint of another kind is a misuse.
 Events are read after the step they happened in. Each function returns an
 array of what the last step produced:
 
+<!-- fragment -->
 ```goose
 fn contact_begin_events(w) -> ContactEvent[>..]      // shape_a, shape_b, contact
 fn contact_end_events(w) -> ContactEvent[>..]
@@ -2718,6 +2782,7 @@ to four `ManifoldPoint`s with their anchors, separation and impulses.
 
 ### Queries
 
+<!-- fragment -->
 ```goose
 struct QueryFilter { category_bits: u64 = ALL_BITS, mask_bits: u64 = ALL_BITS }
 fn overlap_aabb(w, box: AABB, filter: QueryFilter) -> Shape[>..]
@@ -2733,6 +2798,7 @@ corners of a box.
 
 ### A character mover
 
+<!-- fragment -->
 ```goose
 fn cast_mover(w, origin: float3, mover: Capsule, translation: float3, filter) -> f32
 fn collide_mover(w, origin, mover, filter) -> PlaneHit[>..]
@@ -2747,6 +2813,7 @@ components that point into those planes.
 
 ### Recording and replay
 
+<!-- fragment -->
 ```goose
 struct Recording { id: u32 }      struct Player { id: u32 }
 fn create_recording() -> Recording        fn load_recording(path: const u8[:]) -> Recording
@@ -2843,12 +2910,14 @@ destroyed handle. Contexts, font atlases, fonts and text editors are
 handles with a generation, so using a destroyed one is reported as an
 error instead of crashing.
 
+<!-- fragment -->
 ```goose
 fn error() -> u8[>..]     fn check()     fn misuse_count() -> i64     fn available() -> bool
 ```
 
 ### Contexts and input
 
+<!-- fragment -->
 ```goose
 struct Context { id: u32 }
 fn create(font_height: f32) -> Context        // Nuklear's own font; 13 is its native size
@@ -2891,6 +2960,7 @@ Nuklear looks at a frame's keys afterwards, in the order of their `KEY_*`
 values. A button's press or release also zeroes the frame's mouse motion.
 The input that widgets see can also be queried directly:
 
+<!-- fragment -->
 ```goose
 fn input_mouse(c) -> Mouse           // pos, prev, delta, scroll_delta, grab state
 fn input_is_mouse_down(c, button) -> bool      // and _pressed, _released
@@ -2910,6 +2980,7 @@ queries count hovering time in a timer the program keeps between frames
 A program that shares its input with the ui, such as a game with keys of
 its own, can ask which of the two the input belongs to:
 
+<!-- fragment -->
 ```goose
 fn wants_keyboard(c) -> bool     // a text field or a property being typed into has the keys
 fn wants_mouse(c) -> bool        // over a window or popup taking input, or dragging from one
@@ -2945,6 +3016,7 @@ use `WINDOW_NO_INPUT | WINDOW_NO_SCROLLBAR` with no title or border. The
 window supplies a canvas and clipping; it does not need interactive widgets.
 The following fits inside a gfx program (after opening gfx):
 
+<!-- fragment -->
 ```goose
 let hud = ui::create(13.0);
 if hud.id == 0 { abort(ui::error()); }
@@ -2975,6 +3047,7 @@ sprite renderer; ordinary HUD text can use this existing font path.
 
 ### Fonts
 
+<!-- fragment -->
 ```goose
 struct FontAtlas { id: u32 }         struct Font { id: u32 }
 fn create_font_atlas() -> FontAtlas              fn destroy(a: FontAtlas)
@@ -3008,6 +3081,7 @@ by `style_set_font`; destroying an atlas a context still uses is an error.
 
 ### Windows and layout
 
+<!-- fragment -->
 ```goose
 fn begin(c, title: const u8[:], bounds: Rect, flags: i64) -> bool   // WINDOW_* flags
 fn begin_titled(c, name, title, bounds, flags) -> bool
@@ -3035,6 +3109,7 @@ share a name.
 
 ### Groups, trees and list views
 
+<!-- fragment -->
 ```goose
 fn group_begin(c, title, flags) -> bool          fn group_end(c)
 fn group_scrolled_begin(c, offset: Scroll, title, flags) -> bool
@@ -3055,6 +3130,7 @@ between a push that returned true and its pop.
 
 ### Widgets
 
+<!-- fragment -->
 ```goose
 fn label(c, text: const u8[:], align: i64)       // TEXT_LEFT, TEXT_CENTERED, TEXT_RIGHT
 fn label_colored(c, text, align, color: Color)   fn label_wrap(c, text)
@@ -3091,6 +3167,7 @@ knobs need a non-empty range.
 
 ### Text editing
 
+<!-- fragment -->
 ```goose
 fn edit_string(c, flags: i64, text: T&, filter: i64) -> i64     // u8[..k], u8[..]
 fn edit_string(c, flags, buffer: u8[:], len: i64&, filter) -> i64
@@ -3119,6 +3196,7 @@ Editing keys are `KEY_*`; `KEY_COPY` and `KEY_CUT` hand the selection to
 
 ### Popups, combo boxes, menus and tooltips
 
+<!-- fragment -->
 ```goose
 fn popup_begin(c, type: i64, title, flags, rect: Rect) -> bool     // POPUP_STATIC, _DYNAMIC
 fn popup_close(c)     fn popup_end(c)     // and popup_get_scroll, popup_set_scroll
@@ -3145,6 +3223,7 @@ another. A tooltip is requested before the widget it is about, when
 
 ### Charts
 
+<!-- fragment -->
 ```goose
 fn chart_begin(c, type: i64, count: i64, min: f32, max: f32) -> bool   // CHART_LINES, _COLUMN
 fn chart_begin_colored(c, type, color: Color, active: Color, count, min, max) -> bool
@@ -3157,6 +3236,7 @@ fn plot(c, type, values: const f32[:])           // a whole chart, scaled to the
 
 ### Style and colors
 
+<!-- fragment -->
 ```goose
 fn style(c) -> Style              fn set_style(c, s: const Style&)
 fn push_style(c, s) -> bool       fn pop_style(c) -> bool
@@ -3181,6 +3261,7 @@ cursors are images Nuklear draws at the mouse.
 
 ### Images and rectangles
 
+<!-- fragment -->
 ```goose
 struct Rect { x: f32, y: f32, w: f32, h: f32 }
 struct Image { texture: u32, w: u16, h: u16, region: u16[4] }    // a renderer's texture
@@ -3192,6 +3273,7 @@ fn nine_slice_id(texture, l, t, r, b: u16) -> NineSlice    // and sub9slice_id, 
 
 ### Drawing and what was drawn
 
+<!-- fragment -->
 ```goose
 fn stroke_line(c, x0, y0, x1, y1: f32, thickness: f32, color: Color)
     // and stroke_curve, _rect, _circle, _arc, _triangle, _polyline, _polygon
@@ -3221,6 +3303,7 @@ Both stay available until the next frame's input.
 
 ### Through gfx
 
+<!-- fragment -->
 ```goose
 fn render(c: Context)                            // over the screen
 fn render(c, target: gfx::Texture)               // over a COLOR_TARGET texture
