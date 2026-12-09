@@ -3616,8 +3616,11 @@ inline bool TypeCheck::UsedAfter(VarDef *v) {
 
 inline void TypeCheck::CheckStmt(Node *n) {
     // A statement's start is where a body's check can begin: the frames met
-    // since the last are laid out here, before any question about them.
-    if (globalsdone && !pendingframes.empty()) SettlePending();
+    // since the last are laid out here, before any question about them. Not
+    // inside a layout check, which lays out only the frames its own body
+    // asks about: another coroutine's, begun there, would find the frame
+    // being laid out unfinished, and a call of it would read as a cycle.
+    if (globalsdone && !layoutdepth && !pendingframes.empty()) SettlePending();
     DestScope ds(*this, Dest {});
     ast.CheckCancel();
     // A statement inside a returned value's block is no part of that value:

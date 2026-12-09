@@ -4170,9 +4170,14 @@ tag, the results, and a slot for each local the body keeps across a yield.
   (`GetStructInst`), at the start of a statement once the globals are
   checked (`SettlePending`), or after every root (`FinishFrames`). It runs
   as a root with every typed global taken as initialized (`LayoutRoot`),
-  and the specializations it makes are kept apart (`SpecsOf`). A later
-  check of the body gives each kept local the slot the layout check gave
-  the local met at the same point (`CoroSlot`).
+  and the specializations it makes are kept apart (`SpecsOf`). A statement
+  inside a layout check begins no other: only the frames its own body asks
+  about are laid out inside it, since another coroutine's check, begun
+  there, would find the frame being laid out unfinished and take a call of
+  it for a cycle. So a coroutine may be declared, and its frame first
+  used, before or after the coroutines it calls. A later check of the body
+  gives each kept local the slot the layout check gave the local met at
+  the same point (`CoroSlot`).
 * **A yield** (`CheckYield`, `CheckSuspension`) checks R1, R2, R5 and R8
   against the scopes and the node path, then builds for each local named
   after it (`UsedAfter`) an assignment into its slot and a read back
