@@ -17,6 +17,12 @@ fn check_format(t: i64, want: u8[:]) {
 fn check_parse(s: u8[:], want: i64) {
     let t, ok = time::parse_time(s);
     if !ok || t != want { abort(str("parse: ", s, " -> ", t, ", ", ok)); }
+    // Every successful parse, including offsets and leap seconds, can be
+    // written back as canonical UTC text and parsed to the same instant.
+    var out: u8[>..] = [];
+    time::format_time(out, t);
+    let back, back_ok = time::parse_time(out);
+    if !back_ok || back != t { abort(str("round trip: ", s)); }
 }
 
 fn bad(s: u8[:]) {
@@ -50,10 +56,25 @@ fn main() {
     check_date(1, 1, 1, -719162);
     check_date(0, 2, 29, -719469);
     check_date(-1, 3, 1, -719834);
-    for z in [-9223372036854775807 - 1, -9223372036854775807, -146097,
-              -719469, -719468, 0, 146097, 9223372036854775806, 9223372036854775807] {
+    for z in [-9000000000000000000, -146097, -719469, -719468,
+              0, 146097, 9000000000000000000] {
         let y, m, d = time::civil_from_days(z);
         if time::days_from_civil(y, m, d) != z { abort("day round trip"); }
+    }
+
+    // The public date validation helpers handle leap years and invalid months.
+    for m, i in [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31] {
+        if time::days_in_month(2000, i + 1) != m ||
+           !time::date_ok(2000, i + 1, m) || time::date_ok(2000, i + 1, m + 1) {
+            abort("month length");
+        }
+    }
+    if time::days_in_month(1900, 2) != 28 || time::days_in_month(0, 2) != 29 ||
+       time::days_in_month(-400, 2) != 29 || time::days_in_month(-100, 2) != 28 ||
+       time::days_in_month(2024, 0) != 0 || time::days_in_month(2024, 13) != 0 ||
+       time::date_ok(2024, 0, 1) || time::date_ok(2024, 13, 1) ||
+       time::date_ok(2024, 1, 0) || time::date_ok(1900, 2, 29) {
+        abort("date validation");
     }
 
     check_parse("1970-01-01T01:30:00+01:30", 0);
@@ -66,9 +87,13 @@ fn main() {
     check_parse("1970-01-01T00:00:00-00:00", 0);
     check_parse("0001-01-01T01:00:00+01:00", -62135596800);
     check_parse("9999-12-31T22:59:59-01:00", 253402300799);
-    // The local date is representable in four digits; the UTC date need not be.
-    check_parse("0000-01-01T00:00:00+00:01", -62167219260);
-    check_parse("9999-12-31T23:59:59-00:01", 253402300859);
+    // Offsets that land exactly on the limits work; ones crossing them fail.
+    check_parse("0000-01-01T00:01:00+00:01", -62167219200);
+    check_parse("9999-12-31T23:58:59-00:01", 253402300799);
+    check_parse("9999-12-31T22:59:60-01:00", 253402300799);
+    bad("0000-01-01T00:00:00+00:01");
+    bad("9999-12-31T23:59:59-00:01");
+    bad("0000-01-01T00:59:60+01:00");
     check_parse("0001-01-01T00:00:00+00:01", -62135596860);
     check_parse("2016-12-31T23:59:60Z", 1483228799);
     check_parse("2017-01-01T00:59:60.1+01:00", 1483228799);

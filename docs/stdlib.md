@@ -1349,6 +1349,8 @@ functions in namespace `time`. Import `os` separately for the current
 time (`time()` or `time_ns()`).
 
 ```goose
+fn days_in_month(y: i64, m: i64) -> i64
+fn date_ok(y: i64, m: i64, d: i64) -> bool
 fn days_from_civil(y: i64, m: i64, d: i64) -> i64
 fn civil_from_days(z: i64) -> i64, i64, i64
 fn format_time(out: u8[>..]&, t: i64)
@@ -1357,8 +1359,11 @@ fn parse_time(s: const u8[:]) -> i64, bool
 
 The day conversions use the proleptic Gregorian calendar, where day 0 is
 1970-01-01. Months and days are one-based, and civil years include year 0
-and negative years. Every `i64` day number can be converted to a civil date.
-`days_from_civil` aborts for an invalid date or a day number outside `i64`.
+and negative years. `days_in_month` returns the length of a month, or 0
+for a month outside 1 through 12; `date_ok` checks whether the three
+fields form a valid date. `days_from_civil` aborts for an invalid date,
+so call `date_ok` first for untrusted fields. Both day conversions use
+ordinary `i64` arithmetic, which can overflow for extreme inputs.
 
 `format_time` appends `YYYY-MM-DDTHH:MM:SSZ` to the caller's builder.
 Its input is whole Unix seconds, in UTC years 0000 through 9999
@@ -1369,10 +1374,10 @@ numeric offset `+HH:MM` / `-HH:MM`, accepting `T`, `t` or a single space
 between date and time and discarding any fractional part. It returns
 whole Unix seconds in UTC and a trailing success flag. The written year
 must have four digits (0000 through 9999); invalid dates or malformed
-text return `0, false`. Applying an offset at either end of that range can
-produce a UTC timestamp outside `format_time`'s range. A possible leap
-second at 23:59:60 UTC on
-June 30 or December 31 maps to the preceding second, :59. The parser does
+text return `0, false`, as do offsets that put the UTC timestamp outside
+the range of `format_time`. Thus every successful parse can be formatted.
+A possible leap second at 23:59:60 UTC on June 30 or December 31 maps to
+the preceding second, :59. The parser does
 not keep a historical leap-second table. There is no local time or named
 time zone conversion.
 
