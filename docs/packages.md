@@ -63,6 +63,7 @@ built in.
 Any other package, or another version of a blessed one, is declared in the
 program's *root file* (the one named on the command line), with its source:
 
+<!-- fragment -->
 ```goose
 import mylib from "joe/mylib@v2";                  // GitHub, at tag v2
 import mylib from "github.com/joe/mylib@3f2c1a9";  // any host, at a commit
@@ -100,6 +101,7 @@ none of them.
 C that belongs to the program goes in a sidecar beside the root file,
 `foo.build` beside `foo.goose`:
 
+<!-- fragment -->
 ```goose
 // foo.build
 c_sources = ["impl.c", "vendor/stb_impl.c"];   // compiled with the program's build
@@ -175,6 +177,7 @@ packages that compile their own C.
 A package can include headers in the program's generated C, so the C compiler
 can inline small adapters into Goose functions:
 
+<!-- fragment -->
 ```goose
 // mylib.build
 c_headers = ["include/adapters.h"];
@@ -198,6 +201,7 @@ The sidecar names the C in one of two ways. The first is plain sources,
 which the compiler compiles with the given includes, defines, flags and
 libraries:
 
+<!-- fragment -->
 ```goose
 // mylib.build
 c_sources = ["src/mylib.c"];
@@ -208,6 +212,7 @@ c_libs_linux = ["m"];
 The second is a CMake project at the package root, named by its static
 library target:
 
+<!-- fragment -->
 ```goose
 // mylib.build
 cmake_target = "mylib";
@@ -228,6 +233,7 @@ root belongs to the package, except files in a directory below the root
 that has a sidecar of its own (such as an example program with its own C),
 and files in the directories that the sidecar excludes:
 
+<!-- fragment -->
 ```goose
 // mylib.build
 exclude = ["tools", "third_party/demo"];
@@ -273,6 +279,7 @@ struct Pair { lo: u32, hi: u32 }
 extern fn swap(p: Pair) -> Pair = "mylib_swap";
 ```
 
+<!-- fragment -->
 ```goose
 // mylib/mylib.build
 c_headers = ["include/adapters.h"];
@@ -293,6 +300,7 @@ static inline mylib_Pair_g5 mylib_swap(mylib_Pair_g5 p) {
 #endif
 ```
 
+<!-- fragment -->
 ```goose
 // app.goose, beside the mylib directory
 import mylib from "./mylib";
@@ -349,6 +357,7 @@ Files read at run time belong to the program (`resource_dir()`,
 
 Push the repository, tag a version, and tell users the line to write:
 
+<!-- fragment -->
 ```goose
 import mylib from "github.com/you/mylib@v1";
 ```
