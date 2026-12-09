@@ -301,6 +301,7 @@ is inferred from the body, §7.1) and the documentation writes `-> T` with
 
 ### 4.1 Scalars and bits
 
+<!-- fragment -->
 ```goose
 fn min<T>(a: T, b: T) -> T
 fn max<T>(a: T, b: T) -> T
@@ -355,6 +356,7 @@ for overflow at unsigned types too.
 
 ### 4.2 Hashing
 
+<!-- fragment -->
 ```goose
 fn hash(x: i8) -> u64        // … one overload per integer type, i8 … u64
 fn hash(x: bool) -> u64
@@ -390,6 +392,7 @@ slice overload, which is what makes them usable as `dictionary` keys.
 
 ### 4.3 Random numbers
 
+<!-- fragment -->
 ```goose
 struct rng { s: u64 }                    // splitmix64 state; the seed is the state
 fn rand_u64(r: rng&) -> u64
@@ -405,6 +408,7 @@ own xorshift. To seed from the OS, use `os`'s `random_seed()`.
 
 ### 4.4 Arrays: reading and searching
 
+<!-- fragment -->
 ```goose
 fn each_rev<T, F>(xs: T[:])                    // F(x), last to first
 fn each_chunk<T, F>(xs: T[:], n: i64)          // F(chunk: T[:], i); asserts n > 0; last chunk may be short
@@ -438,6 +442,7 @@ slice argument never match the same overload.
 
 ### 4.5 Arrays: transforming
 
+<!-- fragment -->
 ```goose
 fn map<T, F>(xs: T[:]) -> U[>..]                 // U = F's result type (§8.5)
 fn filter<T, F>(xs: T[:]) -> T[>..]
@@ -452,6 +457,7 @@ which uses the empty-array declaration of §8.5. `sum` needs `default<T>()`;
 
 ### 4.6 Arrays: in place
 
+<!-- fragment -->
 ```goose
 fn fill<T>(xs: T[:], v: T)
 fn copy_from<T>(dst: T[:], src: T[:])            // asserts equal lengths; memmove semantics
@@ -524,6 +530,7 @@ unspecified order.
 
 ### 4.7 Arrays: changing the length
 
+<!-- fragment -->
 ```goose
 fn push_n<A, T>(xs: A&, v: T, n: i64)            // n pushes; grow-only arrays' answer to resize
 fn insert_at<A, T>(xs: A&, i: i64, v: T)         // shifts [i..) up; needs push
@@ -543,6 +550,7 @@ queue container; a limited `[..k]` inside a struct works too.
 
 ### 4.8 Strings
 
+<!-- fragment -->
 ```goose
 fn format_int<B>(out: B&, v: i64, base: i64 = 10, width: i64 = 0, padc: u8 = ' ')   // base 2..36, right-aligned
 fn format_uint<B>(out: B&, v: u64, base: i64 = 10, width: i64 = 0, padc: u8 = ' ')
@@ -633,6 +641,7 @@ struct dictionary<K, V> { count: i64 = 0, slots: dictionary_slot<K, V>[>..<] = [
 
 ### 5.2 API
 
+<!-- fragment -->
 ```goose
 fn get<K, V>(d: dictionary<K, V>&, key: K) -> V?              // reference to the value, or null
 fn contains<K, V>(d: dictionary<K, V>&, key: K) -> bool
@@ -647,6 +656,7 @@ fn each<K, V, F>(d: dictionary<K, V>&)                         // F(key, val&); 
 
 Word counting, the canonical use (prototyped end to end):
 
+<!-- fragment -->
 ```goose
 var counts = dictionary<u8[:], i32> {};
 each_split(text, ' ') { counts.update(it, 0) { it += 1; } };
@@ -683,6 +693,7 @@ different, well-typed slot. Bind such references in their own block, or use
 
 ## 6. `vec`
 
+<!-- fragment -->
 ```goose
 struct vec2<T> { x: T, y: T }
 struct vec3<T> { x: T, y: T, z: T }
@@ -721,6 +732,7 @@ a function named like a type.
 
 `math` is libm, declared once per function and float width:
 
+<!-- fragment -->
 ```goose
 extern fn sqrt(x: f64) -> f64;        extern fn sqrt(x: f32) -> f32 = "sqrtf";
 // sin cos tan asin acos atan atan2 exp log log2 log10 pow floor ceil round trunc, likewise
@@ -737,6 +749,7 @@ Float `%` is already `fmod` (§6.1).
 `os` wraps a limited set of C functions in `src/runtime/runtime_os.h`, enough to
 write tools and benchmarks:
 
+<!-- fragment -->
 ```goose
 fn read_file(path: u8[:], out: u8[>..]&) -> bool     // appends the whole file
 fn write_file(path: u8[:], data: u8[:]) -> bool
@@ -774,6 +787,7 @@ library depends on them.
 Three builtins share one rendering engine. Each takes any number of
 arguments of any type and renders them in sequence with no separator:
 
+<!-- fragment -->
 ```goose
 print(a, b, …)                 // stdout, newline at the end
 str(a, b, …) -> u8[>..]        // a fresh string, constructed at the destination
@@ -829,6 +843,7 @@ that are not plain `assert`s (an unknown base in `format_int` or
 
 ### 8.4 `extern fn` (spec §7.10)
 
+<!-- fragment -->
 ```goose
 extern fn sqrt(x: f64) -> f64;
 extern fn sqrt(x: f32) -> f32 = "sqrtf";
