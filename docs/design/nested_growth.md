@@ -3,6 +3,7 @@
 Research note, October 2026. Nothing described here is implemented. The
 question is what it would take to write
 
+<!-- fragment -->
 ```goose
 struct Member { key: u8[varint], val: Json.. }
 enum Json {
@@ -249,6 +250,7 @@ forms, one mechanism.
 
 **Results, for recursion.** The natural recursive-descent parser:
 
+<!-- fragment -->
 ```goose
 recursive fn value(r: json::Reader&) -> Json.. {
     match json::peek(r) {
@@ -294,6 +296,7 @@ payload, avoids the scratch entirely, by the same in-place rules.
 **Builder blocks, for straight-line code.** A push whose element is to be
 grown further takes a trailing block, the element open inside it:
 
+<!-- fragment -->
 ```goose
 var doc: Json.. = Json.Obj { members: [] };
 doc.members.push(Member { key: "name", val: Json.Str { s: "goose" } });
@@ -335,6 +338,7 @@ decided by data is built by a recursive function anyway.
 Instead of a block, an operation that returns an open handle and a point
 where it closes:
 
+<!-- fragment -->
 ```goose
 let tags .= doc.members.open(Member { key: "tags", val: Json.Arr { children: [] } });
 tags.val.children.push(…);
@@ -388,6 +392,7 @@ parsing of the tape turns out to matter.
 
 ### 4.4 Option D: a pool of linked nodes (today's json::Node)
 
+<!-- fragment -->
 ```goose
 struct Node { next: Node&<u32>?, first: Node&<u32>?, key: const u8[:], val: Value }
 ```
@@ -426,6 +431,7 @@ it is not the declaration the question started from.
 The idea: a handle on a nested container, holding the array and the end of
 its storage, obtained whenever the program likes,
 
+<!-- fragment -->
 ```goose
 var doc: Json.. = Json.Obj { members: [] };
 let ra = doc.members.appender();

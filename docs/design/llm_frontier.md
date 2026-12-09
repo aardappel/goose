@@ -379,6 +379,7 @@ two forms the domain needs a small extension for: a boolean guard
 carries its proposition in its type; `requires` is for relations between
 things.
 
+<!-- fragment -->
 ```goose
 var nodes: Node[>..] = [];
 type NodeId = u32 in nodes;
@@ -433,6 +434,7 @@ call to `fill(dst, n)` kills every fact about `dst.len` because the
 summary says `fill` resizes `dst`; with `ensures dst.len == n`, the
 caller's `for i in n { dst[i] }` is check-free again.
 
+<!-- fragment -->
 ```goose
 // The result is an index of xs, so xs[clamp(i, xs)] needs no check anywhere.
 fn clamp(i: i64, xs: i64[:]) -> i64
@@ -548,6 +550,7 @@ guarantee: *while an `abortfree` function executes, the only way the
 program can end is `exit`, a stack guard, or a contained worker's parent
 being killed.*
 
+<!-- fragment -->
 ```goose
 let W = 2048;
 
@@ -1319,6 +1322,7 @@ accepts the loop only when:
    sum. The honest v1 is integers only, with floats reduced by the program
    into a per-iteration output element.
 
+<!-- fragment -->
 ```goose
 let W = 2048;
 
@@ -1731,6 +1735,7 @@ bug, as in every pool design short of reference counting.
    (rule above); `index_of` on a handle gives a plain index with no
    obligation.
 
+<!-- fragment -->
 ```goose
 // The file-tree sample under owning handles: a directory owns its run,
 // and releasing a node consumes both. The compiler rejects a release

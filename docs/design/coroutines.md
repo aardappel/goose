@@ -575,6 +575,7 @@ Syntax is a placeholder throughout; section 6.9 lists the alternatives.
 
 ### 4.1 Declaration: a function that is also a type
 
+<!-- fragment -->
 ```goose
 coro fn serve(c: Conn&<u32 in conns>) -> bool resume Event {
     …                         // a body that may yield
@@ -617,6 +618,7 @@ means nothing, since what gets inlined is the resume.
 
 ### 4.2 Starting: a literal, and nothing runs
 
+<!-- fragment -->
 ```goose
 var task = serve { c };                   // a frame, suspended before its first statement
 tasks.push(serve { c: conns.alloc_ref(Conn { fd: fd, .. }) });
@@ -633,6 +635,7 @@ are (§3.2).
 
 ### 4.3 `yield` and `resume`
 
+<!-- fragment -->
 ```goose
 let w, suspended = resume(task, Event.Ready);   // runs to the next yield or to the end
 ```
@@ -680,6 +683,7 @@ declaration; by UFCS, `task.resume(ev)` works too (§7.1).
 
 ### 4.4 Calling a coroutine from a coroutine
 
+<!-- fragment -->
 ```goose
 coro fn read_line(c: Conn&, out: u8[..4096]&) -> bool resume Event { … }
 
@@ -1019,6 +1023,7 @@ A sketch of the layering, with a hypothetical `net` module of `extern fn`
 sockets (there is none yet; section 8 lists it as a prerequisite track).
 Names are placeholders.
 
+<!-- fragment -->
 ```goose
 import std;
 import net;        // hypothetical: nonblocking sockets and a readiness poll as externs

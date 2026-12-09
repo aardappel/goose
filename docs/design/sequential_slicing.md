@@ -193,6 +193,7 @@ for them.
 **A contiguous run**, such as the events in a time range of a sorted log.
 Every match extends the run by one:
 
+<!-- fragment -->
 ```goose
 var from: Event[:] = log;
 var n = 0;
@@ -208,6 +209,7 @@ summarize(from[..n]);
 **From the first match through the last, with gaps included.** Here the run
 is the events at 120 through 180, which includes the event at 150:
 
+<!-- fragment -->
 ```goose
 var from: Event[:] = log;
 var fi = -1;
