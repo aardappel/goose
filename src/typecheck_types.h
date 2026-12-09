@@ -449,8 +449,13 @@ inline bool TypeCheck::Reaches(TypeExpr *t, const function<bool(TypeExpr *)> &pr
 // Whether a value of type t holds an index or bound type at any depth,
 // through references and slices too: what may not reach code that neither
 // keeps the array's length nor is checked against it (§3.11).
-inline bool TypeCheck::HoldsIndexT(TypeExpr *t) {
-    return Reaches(t, [](TypeExpr *t) { return t->kind == TY_INT && t->ix; });
+inline bool TypeCheck::HoldsIndexT(TypeExpr *t, bool growonly) {
+    return Reaches(t, [&](TypeExpr *x) {
+        if (x->kind != TY_INT || !x->ix) return false;
+        if (!growonly) return true;
+        auto at = x->ix->arr ? x->ix->arr->type : nullptr;
+        return !at || !IsArrayKind(at, A_FIXED);
+    });
 }
 
 // Whether a value of type t can hold a plain reference or a slice at any
@@ -1217,14 +1222,18 @@ inline void TypeCheck::ResolveIndexTypes() {
     }
 }
 
-// The array must never shrink, which only a grow-only one can promise
-// (§5.1), and must be indexable: fixed-size elements.
+// The array must never shrink, which a grow-only global var or a fixed-size
+// global array promises (§3.11, §5.1), and must be indexable: fixed-size
+// elements.
 inline void TypeCheck::ValidateIndexType(TypeExpr *t) {
     auto a = t->ix->arr;
     auto at = a->type;
-    if (!at || !IsArrayKind(at, A_GROW) || !a->isvar)
+    auto fixed = at && IsArrayKind(at, A_FIXED);
+    auto grow = at && IsArrayKind(at, A_GROW) && a->isvar;
+    if (!fixed && !grow)
         Error(t->line, cat("in ", a->name, ": the array of an index type must be a grow-only "
-                           "resizable global var (", a->name, ": T[>..]), not ",
+                           "resizable global var (", a->name, ": T[>..]) or a fixed-size global "
+                           "array (", a->name, ": T[N]), not ",
                            at ? TypeStr(at) : string("an unresolved type"),
                            ", since the type relies on its length never going down (§3.11)"));
     if (ClassOf(at->arr->sub) != SC_FIXED)

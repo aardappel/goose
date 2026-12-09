@@ -1304,7 +1304,7 @@ struct TypeCheck {
     SizeClass ClassOf(TypeExpr *t);
     bool IsFlat(TypeExpr *t);
     bool Reaches(TypeExpr *t, const function<bool(TypeExpr *)> &pred);
-    bool HoldsIndexT(TypeExpr *t);
+    bool HoldsIndexT(TypeExpr *t, bool growonly = false);
     bool HoldsPlainRef(TypeExpr *t);
     bool HasDefault(TypeExpr *t, string &why);
 

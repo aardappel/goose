@@ -598,6 +598,21 @@ inline Val AsCast::Check(TypeCheck &tc, TypeExpr *) {
             tc.Error(this, cat("only an integer converts to ", tc.TypeStr(tt), ", not ",
                                tc.TypeStr(st), " (§3.11)"));
         tc.RequireIndexArray(tt, this, cat("converting to ", tc.TypeStr(tt)));
+        auto at = tt->ix->arr->type;
+        if (at && IsArrayKind(at, A_FIXED) && cv.ck == CK_INT) {
+            auto len = tc.ArraySize(at->arr);
+            auto ok = (cv.uns || cv.ival >= 0) &&
+                      (tt->ix->upto ? (uint64_t)cv.ival <= (uint64_t)len
+                                    : (uint64_t)cv.ival < (uint64_t)len);
+            if (!ok)
+                tc.Error(this, cat("constant ", cv.uns ? cat((uint64_t)cv.ival) : cat(cv.ival),
+                                   " is out of range for ", tc.TypeStr(tt), " (",
+                                   tt->ix->arr->name, " has length ", len, ", §3.11)"));
+            if (!FitsIntStorage(cv.ival, cv.uns, tt->intstorage))
+                tc.Error(this, cat("constant ", cv.uns ? cat((uint64_t)cv.ival) : cat(cv.ival),
+                                   " does not fit in ", IntStorageName(tt->intstorage),
+                                   " for ", tc.TypeStr(tt), " (§3.11)"));
+        }
         return v;
     }
     tc.NoteCast(this, raw, cv, v);

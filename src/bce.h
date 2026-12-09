@@ -864,11 +864,19 @@ struct BCE {
     // base, non-negative, below the array's length.
     Term IndexTypeTerm(TypeExpr *t) {
         if (mode == M_KILLS || !IsIndexT(t)) return {};
+        auto at = t->ix->arr ? t->ix->arr->type : nullptr;
+        auto hi = t->intstorage == IS_U64 ? LENMAX
+                                          : std::min(IntRange(t->intstorage).second, LENMAX);
+        if (at && IsArrayKind(at, A_FIXED) && at->arr->size >= 0) {
+            auto upper = at->arr->size + (t->ix->upto ? 0 : -1);
+            if (upper < 0) return {};
+            auto m = TmpBase();
+            tmpival[m.id] = { 0, std::min(hi, std::min(upper, LENMAX)) };
+            return Term { true, m, 0 };
+        }
         auto it = ixpid.find(t->ix->arr);
         if (it == ixpid.end() || it->second < 0) return {};
         auto m = TmpBase();
-        auto hi = t->intstorage == IS_U64 ? LENMAX
-                                          : std::min(IntRange(t->intstorage).second, LENMAX);
         tmpival[m.id] = { 0, hi };
         tmplen[m.id] = { it->second, t->ix->upto ? 0 : -1 };
         return Term { true, m, 0 };
@@ -945,7 +953,14 @@ struct BCE {
                     edges.push_back({ (int)i, 0, hi });
                 }
                 if (Ge0(v)) edges.push_back({ 0, (int)i, 0 });
-                if (IsIndexT(t)) edges.push_back({ 0, (int)i, 0 });   // Unsigned, u64 too.
+                if (IsIndexT(t)) {
+                    edges.push_back({ 0, (int)i, 0 });   // Unsigned, u64 too.
+                    auto at = t->ix->arr ? t->ix->arr->type : nullptr;
+                    if (at && IsArrayKind(at, A_FIXED) && at->arr->size >= 0) {
+                        auto upper = at->arr->size + (t->ix->upto ? 0 : -1);
+                        if (upper >= 0) edges.push_back({ (int)i, 0, std::min(upper, LENMAX) });
+                    }
+                }
                 auto it = lelen.find(v);
                 if (it != lelen.end())
                     for (auto [pid, c] : it->second) {
@@ -2767,9 +2782,15 @@ struct BCE {
     void JudgeIndexCast(AsCast *ac) {
         if (mode == M_KILLS) return;
         auto t = ac->totype;
-        auto pit = ixpid.find(t->ix->arr);
-        auto lent = pit != ixpid.end() && pit->second >= 0
-                        ? Term { true, LenBase(pit->second), 0 } : Term {};
+        auto at = t->ix->arr ? t->ix->arr->type : nullptr;
+        Term lent;
+        if (at && IsArrayKind(at, A_FIXED) && at->arr->size >= 0) {
+            lent = Term { true, Zero(), at->arr->size };
+        } else {
+            auto pit = ixpid.find(t->ix->arr);
+            if (pit != ixpid.end() && pit->second >= 0)
+                lent = Term { true, LenBase(pit->second), 0 };
+        }
         auto slack = t->ix->upto ? 0 : -1;
         auto xt = TermOf(ac->child);
         auto proven = [&] {

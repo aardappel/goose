@@ -1137,10 +1137,11 @@ var edges: NodeId[>..] = [];
 ```
 
 * `uN` is `u8`, `u16`, `u32` or `u64`. `a` names a global `var` (or
-  `reusable var`) of a grow-only type `T[>..]` with fixed-size elements,
-  resolved where the type is written, as a pool's name is (§3.9). Anything
-  else is a compile error: a local or parameter has no name where a type
-  is declared, any other array kind can shrink, and a sequential array
+  `reusable var`) of a grow-only type `T[>..]` with fixed-size elements, or a
+  fixed-size global array `T[N]` (`const`, `let` or `var`) with fixed-size
+  elements, resolved where the type is written, as a pool's name is (§3.9).
+  Anything else is a compile error: a local or parameter has no name where a
+  type is declared, any other array kind can shrink, and a sequential array
   cannot be indexed.
   A mutable direct array field of a global `var` root is also allowed, as in
   `u32 in graph.nodes` or `u32 upto graph.edges`, using the same component-name
@@ -1162,8 +1163,11 @@ var edges: NodeId[>..] = [];
   index or bound type. Converting to a wider width of the same array's type
   is implicit (`u16 in a` to `u32 in a`), and so is converting an index
   type to the bound type of its array; the other directions take an `as`,
-  which checks. A constant is never of an index type and never adapts to
-  one, since nothing about `a.len` is known at compile time.
+  which checks. For a fixed-size array `a`, converting an out-of-range
+  compile-time integer constant (or one that does not fit `uN`) is a compile
+  error, and valid constant conversions can initialize `const` globals
+  statically. A constant is never of an index type and never adapts to one
+  implicitly.
 * **Loops.** `for i in lo..hi` whose bounds are both of index or bound types
   of one array `a` gives `i` the index type of `a` at their joined width,
   since `lo <= i < hi <= a.len`. A count loop `for i in n` with n of an
@@ -1186,18 +1190,20 @@ var edges: NodeId[>..] = [];
   literal's `..`, a field default and a global without an initializer all
   need one, and an empty array has no index at all.
 * **Never shrunk.** An array an index or bound type names is never shrunk:
-  `pop`, `pop_n`, `resize`, `clear` and a whole assignment of it are errors
-  anywhere, directly or through a reference parameter, as is a shrink
-  through a reference that may only bound such an array's storage (§9.5).
-  Its length only grows, so a value once in range stays in range.
+  `pop`, `pop_n`, `resize`, `clear` and a whole assignment of a resizable
+  one are errors anywhere, directly or through a reference parameter, as is
+  a shrink through a reference that may only bound such an array's storage
+  (§9.5). Its length only grows, and a fixed-size array's never changes, so
+  a value once in range stays in range.
 * **What stays out.** `format` and `to_bytes(a, out)` do not write into an
   array of `u8 in x`, which is not a byte array. When `from_bytes` verifies
   an image, it checks each index in the image against its array's length,
   and rejects the image if any index is out of range. The arguments of
   `qput`, `qget`, `qpoll`, `qlimit` and `thread_spawn` take no type holding
-  an index type: each thread program's copy of the array grows on its own
-  (§11.2). An `extern fn` or `export fn` signature holds none either, since
-  C code is not checked against the array.
+  an index type of a grow-only array: each thread program's copy of a
+  grow-only array grows on its own (§11.2), whereas a fixed-size array has
+  the same length in every thread. An `extern fn` or `export fn` signature
+  holds none either, since C code is not checked against the array.
 
 ---
 
