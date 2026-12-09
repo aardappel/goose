@@ -2947,6 +2947,16 @@ def main():
 
     r.section("native builds, packages and runtime I/O")
 
+    def shared_library_paths():
+        from shared_library_paths import check_shared_library_paths
+        try:
+            check_shared_library_paths(exe, cc, gendir)
+            r.ok("shared library paths: C host lookup from another directory and after relocation")
+        except (RuntimeError, OSError, subprocess.TimeoutExpired) as e:
+            r.fail("shared library paths", str(e))
+    if cc and sys.platform.startswith("linux"):
+        r.show_task(shared_library_paths)
+
     def extern_types():
         from extern_types import check_extern_types
         try:

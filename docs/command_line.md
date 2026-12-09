@@ -137,6 +137,12 @@ the program uses. The executable goes beside the root file, named after it
 `output = "name";` names it. The build prints `built <executable>` when it
 is done.
 
+On Linux, a shared library's soname is its output file's basename. A C host
+linked to the library by path records that name. Set the host's rpath (for
+example, `-Wl,-rpath,'$ORIGIN'` for a library beside the host) or arrange the
+loader's search path, so the host can find it after a change of working
+directory or after moving both files together.
+
 The C compiler is the first of these that names one:
 
 1. `--cc name|path`

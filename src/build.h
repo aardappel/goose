@@ -199,6 +199,14 @@ struct Builder {
                     argv.push_back("-fPIC");
                 #endif
                 argv.push_back("-shared");
+                #ifdef __linux__
+                    // A host linked by path must record the library's name,
+                    // not its build directory. -Xlinker keeps commas in it.
+                    argv.push_back("-Xlinker");
+                    argv.push_back("-soname");
+                    argv.push_back("-Xlinker");
+                    argv.push_back(filesystem::path(exe).filename().string());
+                #endif
                 // ld64 otherwise takes the library's install name from -o
                 // as written, often a relative path, which a host linked
                 // against it records and dyld then reads against the
