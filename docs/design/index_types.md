@@ -112,15 +112,23 @@ A value of `uN in a` is an integer `v` with `0 <= v < a.len`, at every point
 of the program where it can be observed. A value of `uN upto a` has `0 <= v
 <= a.len`: the end of a range, such as a CSR offset.
 
-`a` names a global `var` or `reusable var` of a grow-only type `T[>..]` whose
-elements are fixed-size, so that it can be indexed. Anything else is a
-compile error: a local or parameter cannot be named in a field's type (as
-for `in pool`), a grow-shrink or limited array can shrink, and a sequential
-array cannot be indexed. Unlike `in pool`, the element type is unrestricted.
+`a` names one of two kinds of global array whose elements are fixed-size,
+so that it can be indexed:
 
-A mutable grow-only array field of a global `var` root satisfies the same
-contract. Its storage identity is the particular owner and field, and only
-that component is pinned against shrinking.
+* a `var` or `reusable var` of a grow-only type `T[>..]`, whose length only
+  grows (§2.7);
+* a fixed-size array `T[N]`, declared `const`, `let` or `var`, whose length
+  never changes. Its length is known at compile time, which a constant
+  conversion uses (§2.3).
+
+Anything else is a compile error: a local or parameter cannot be named in a
+field's type (as for `in pool`), a grow-shrink or limited array can shrink,
+and a sequential array cannot be indexed. Unlike `in pool`, the element type
+is unrestricted.
+
+A mutable grow-only or fixed-size array field of a global `var` root
+satisfies the same contract. Its storage identity is the particular owner
+and field, and only that component is pinned against shrinking.
 
 The array is part of the type's identity: `u32 in nodes` is neither `u32`
 nor `u32 in edges`, and two widths of one array are different types. The
@@ -140,6 +148,11 @@ the type does not appear in the generated C.
   * The bounds-check pass treats it as it treats `a[x]`, and elides it
     wherever the check of `a[x]` would be elided.
   * There is no unchecked form: `x as! (uN in a)` is an error.
+  * For a fixed-size `a`, a compile-time integer constant `c` is checked at
+    compile time instead: `c as (uN in a)` is an error unless `0 <= c <
+    N` (`<= N` for `upto`) and `c` fits in `uN`. One that passes is known
+    in range, so a `const` table of index values is initialized statically,
+    with no code at startup.
 * **A read.** Reading storage of the type (an element, a field, a variable)
   gives a value of the type, as does a call whose result has the type.
 * **A loop.** `for i in lo..hi`, where both bounds are index or bound types
@@ -152,7 +165,8 @@ the type does not appear in the generated C.
   directions, a narrower width and `upto` to `in`, take an `as` and are
   checked as above.
 * **Nothing else.** A constant never has an index type and never adapts to
-  one, since its value says nothing about `a.len`.
+  one implicitly, since for a grow-only `a` its value says nothing about
+  `a.len`. Even for a fixed-size `a`, it takes the `as` above.
 
 ### 2.4 Using one
 
@@ -214,9 +228,11 @@ the type does not appear in the generated C.
   meaningful. Load time is where data from outside the program should be
   checked.
 * **Threads.** Each thread program has its own copy of every global it uses
-  (§11.2), and after the spawn the copies of `a` can grow to different
-  lengths. `qput`, `qget`, `qpoll`, `qlimit` and `thread_spawn` arguments
-  reject types that hold index types.
+  (§11.2), and after the spawn the copies of a grow-only `a` can grow to
+  different lengths. `qput`, `qget`, `qpoll`, `qlimit` and `thread_spawn`
+  arguments reject types that hold index types of a grow-only array. Index
+  types of a fixed-size array may cross, since every copy has the same
+  length.
 * **C.** An `extern fn` or `export fn` signature holds no index type at any
   depth, since C code is not checked against the array (`ExternValueOk`).
   By-value parameters to C would be harmless; v1 does not tell them apart.
@@ -224,8 +240,11 @@ the type does not appear in the generated C.
 ### 2.7 The array never shrinks
 
 An array that an index or bound type names is never shrunk. `pop`, `pop_n`,
-`resize`, `clear` and a whole assignment of it are errors, anywhere in the
-program, directly or through a reference parameter. The per-specialization
+`resize`, `clear` and a whole assignment of a grow-only one are errors,
+anywhere in the program, directly or through a reference parameter. A
+fixed-size array has none of the first four, and may be assigned whole
+(`TABLE = [4, 5, 6]` while a `u16 in TABLE` is live), since the new value
+has the same length. The per-specialization
 shrink summaries that §5.1 already keeps for globals find every such shrink.
 The error names the index type that pins the array. A shrink through a
 reference whose root only bounds the storage (§9.5) is rejected if any
@@ -721,6 +740,3 @@ sets with gather instructions.
 * **The two missing diagnostics** of §6.5.
 * **Index-typed shapes in `bench/bce_fuzz.py`**: loads, joins, generic
   pass-through and growth between sizing and use.
-* **Fixed arrays as `a`** (`u32 in table` for a `T[N]`): now supported,
-  checking constant conversions at compile time and allowing static `const`
-  index tables without runtime initialization.

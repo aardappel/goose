@@ -1190,10 +1190,11 @@ var edges: NodeId[>..] = [];
   literal's `..`, a field default and a global without an initializer all
   need one, and an empty array has no index at all.
 * **Never shrunk.** An array an index or bound type names is never shrunk:
-  `pop`, `pop_n`, `resize`, `clear` and a whole assignment of it are errors
-  anywhere, directly or through a reference parameter, as is a shrink
-  through a reference that may only bound such an array's storage (§9.5).
-  Its length only grows, so a value once in range stays in range.
+  `pop`, `pop_n`, `resize`, `clear` and a whole assignment of a resizable
+  one are errors anywhere, directly or through a reference parameter, as is
+  a shrink through a reference that may only bound such an array's storage
+  (§9.5). Its length only grows, and a fixed-size array's never changes, so
+  a value once in range stays in range.
 * **What stays out.** `format` and `to_bytes(a, out)` do not write into an
   array of `u8 in x`, which is not a byte array. When `from_bytes` verifies
   an image, it checks each index in the image against its array's length,
