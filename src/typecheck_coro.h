@@ -702,6 +702,7 @@ inline Val TypeCheck::CheckYield(Yield *y) {
             SlotScope ss(*this, false);
             if (!ci->yieldtype) {
                 // The layout check's first yield: its type is the coroutine's.
+                auto entry = MarkFlow();
                 v = CheckValue(y->val, nullptr);
                 NoUntypedEmptyArray(v, y->val, "a yield");
                 if (v.isnull) Error(y->val, "null needs a declared yield type");
@@ -716,6 +717,7 @@ inline Val TypeCheck::CheckYield(Yield *y) {
                 ci->yieldtype = ast.PlainOf(t);
                 spec->rets = { ci->yieldtype, ast.booltype };
                 spec->retsknown = true;
+                RewindFlow(entry);
             }
             v = CheckValue(y->val, ci->yieldtype);
         }
