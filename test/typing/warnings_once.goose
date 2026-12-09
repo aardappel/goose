@@ -1,9 +1,9 @@
 // warning: redundant &: ga is passed by reference without it
-// warning: redundant &: a is passed by reference without it
+// warning: old_identity is deprecated
 // warning: redundant &: a is passed by reference without it
 // warning: redundant &: a is passed by reference without it
 // warning: redundant &: the construct's value is a copy of a either way
-// warning: redundant &: a is passed by reference without it
+// warning: old_identity is deprecated
 // warning: redundant &: a is passed by reference without it
 // warning: redundant &: a is passed by reference without it
 // warning: redundant &: t binds by reference without it
@@ -17,8 +17,9 @@
 // of that name failed to take; a default and a function value's body are
 // cloned anew at each check of their call, and a function's body per
 // specialization; and a cycle's body is checked in every round. Each
-// warning above prints once for the `&` as written, however deep the calls
-// nest, and the two `&`s of the last line warn once each.
+// warning above prints once at its source, however deep the calls nest,
+// and the two `&`s of the last line warn once each. Only the deprecated
+// calls warn inside the generic function and the function value (§4.1).
 var ga = 1;
 
 struct Txt { body: u8[] }
@@ -27,12 +28,13 @@ enum Shape { Circle { r: i64 }, Point { k: i64 } }
 
 fn g(v: i64&) -> i64 { v }
 fn inc(x: i64) -> i64 { x + 1 }
+deprecated fn old_identity(x: i64) -> i64 { x }
 fn dflt(x: i64 = g(&ga)) -> i64 { x }
 fn apply<F>() -> i64 { inc(inc(F())) }
 fn gen(x) -> i64 {
     var a = 2;
     print(x);
-    g(&a)
+    old_identity(g(&a))
 }
 recursive fn down(n: i64) -> i64 {
     var a = 1;
@@ -51,7 +53,7 @@ fn main() {
     print(down(3));
     print(inc(inc(inc(if c { g(&a) } else { b }))));
     print((if c { &a } else { b }).str());
-    print(apply() { g(&a) });
+    print(apply() { old_identity(g(&a)) });
     var s: Shape.. = Shape.Circle { r: 3 };
     var p: Shape.. = Shape.Point { k: 4 };
     print(area(if g(&a) > 0 { s } else { p }, 2));

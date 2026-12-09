@@ -1,0 +1,4 @@
+r8 volume: 64 of 64 voxels right, imageSize [8, 4, 2]
+r8 volume sampled: [0, 2, 58, 122, 113, 124], each within 0.05 of a byte of the pattern true
+r32f volume: 64 of 64 texels updated in place, 64 loaded through a readonly image3D as (v, 0, 0, 1), last 668.0
+r8 and rg8 images: 64 of 64 texels read back as written, 64 loaded as (r, 0, 0, 1) and (r, g, 0, 1)

@@ -134,10 +134,12 @@ inline string FnHeader(const SFunction *sf) {
     }
     if (sf->isexport) s += "export ";
     if (sf->isextern) s += "extern ";
+    if (sf->trusted) s += "trusted ";
     if (sf->checkfree && !sf->isnested) s += "checkfree ";
     if (sf->isinline) s += "inline ";
     if (sf->issimd) s += "simd ";
     if (sf->isrec) s += "recursive ";
+    if (sf->iscoro) s += "coro ";
     s += sf->isthread ? "thread_fn " : "fn ";
     Append(s, sf->qname, GenericsText(sf->generics), "(");
     for (size_t i = 0; i < sf->params.size(); i++) {
@@ -156,6 +158,8 @@ inline string FnHeader(const SFunction *sf) {
             s += TypeText(sf->rets[i]);
         }
     }
+    if (sf->yieldtype) Append(s, " yield ", TypeText(sf->yieldtype));
+    if (sf->resumetype) Append(s, " resume ", TypeText(sf->resumetype));
     return s;
 }
 
@@ -260,9 +264,8 @@ inline const Field *FieldOfDot(const Dot *d) {
 // The checked call whose callee the occurrence is: the innermost call
 // starting there, in the first specialization that resolved it.
 inline const Call *ResolvedCall(const Located &loc, const Occurrence &occ) {
-    auto span = loc.fi->CallAt(occ.start);
-    if (!span || span->call->callee != occ.node) return nullptr;
-    auto c = loc.an->Find(span->call, [](const Node *n) {
+    if (!occ.call) return nullptr;
+    auto c = loc.an->Find(occ.call, [](const Node *n) {
         auto x = Is<Call>(n);
         return x && (x->spec || x->builtin >= 0 || !x->dispatch.empty() || x->fvbody);
     });
@@ -605,10 +608,10 @@ inline HoverText BuiltinCallHover(const Located &loc, const Occurrence &occ, con
     ParseBuiltinForms(doc.forms, forms, nforms);
     HoverText h;
     h.doc = doc.doc;
-    auto span = loc.fi->CallAt(occ.start);
-    const ParsedBuiltinForm *matched = span ? MatchBuiltinForm(forms, nforms, span->call->ArgNodes().size()) : nullptr;
+    auto srccall = occ.call;
+    const ParsedBuiltinForm *matched = srccall ? MatchBuiltinForm(forms, nforms, srccall->ArgNodes().size()) : nullptr;
     h.header = matched ? BuiltinFormHeader(*matched) : BuiltinHeader(b);
-    if (!span || !matched) return h;
+    if (!srccall || !matched) return h;
     vector<string> lines;
     const Node *firstclone = nullptr;
     auto add = [&](const Node *n) {
@@ -619,8 +622,8 @@ inline HoverText BuiltinCallHover(const Located &loc, const Occurrence &occ, con
         if (!firstclone) firstclone = c;
         if (find(lines.begin(), lines.end(), line) == lines.end()) lines.push_back(std::move(line));
     };
-    add(span->call);
-    if (auto it = an.clones.find(span->call); it != an.clones.end())
+    add(srccall);
+    if (auto it = an.clones.find(srccall); it != an.clones.end())
         for (auto cl : it->second) add(cl);
     for (size_t i = 0; i < lines.size(); i++) {
         if (i == 4) {
@@ -735,6 +738,11 @@ inline HoverText HoverDot(const Located &loc, const Occurrence &occ) {
 inline HoverText HoverType(const Located &loc, const Occurrence &occ) {
     HoverText h;
     auto t = occ.type;
+    if (t->aliasuse) {
+        h.header = DeclDetail(t->aliasuse);
+        h.doc = DocText(t->aliasuse->doc);
+        return h;
+    }
     auto written = TypeText(t);
     switch (t->kind) {
         case TY_STRUCT:
@@ -859,6 +867,21 @@ inline HoverText HoverOf(const Located &loc, const Occurrence &occ) {
                 });
                 if (c) type = Is<MatchExpr>(c)->arms[(size_t)occ.index].binder->type;
                 found = c;
+            } else if (auto fv = Is<FunVal>(occ.node)) {
+                if (auto it = an.fvbinders.find(fv); it != an.fvbinders.end()) {
+                    vector<string> types;
+                    for (auto &fb : it->second) {
+                        if (fb.idx != occ.index || !fb.vd->type) continue;
+                        if (!type) { type = fb.vd->type; found = fb.call; }
+                        auto s = TypeText(fb.vd->type);
+                        if (types.size() < 4 && find(types.begin(), types.end(), s) == types.end())
+                            types.push_back(std::move(s));
+                    }
+                    if (types.size() > 1) {
+                        h.extra = "// in other instantiations:";
+                        for (auto &s : types) Append(h.extra, "\n", occ.name, ": ", s);
+                    }
+                }
             } else if (Is<ConstFor>(occ.node) || Is<ConstIf>(occ.node)) {
                 // An arm the const for generates for each entry, or a const
                 // if chooses: the types the clones' arms bind here.
@@ -970,6 +993,8 @@ inline Place DefinitionOf(const Located &loc, const Occurrence &occ) {
         }
         case Occurrence::TYPE: {
             auto t = occ.type;
+            if (t->aliasuse)
+                return PlaceOfName(an, t->aliasuse->line.fileidx, t->aliasuse->name, t->aliasuse->line);
             switch (t->kind) {
                 case TY_STRUCT:
                     if (t->struc->st->unknown) return {};
@@ -1178,6 +1203,7 @@ inline int SemanticTokenOf(const Located &loc, const Occurrence &occ, int &modif
             modifiers = SM_DECLARATION | readonly(occ.isvar);
             return ST_VARIABLE;
         case Occurrence::TYPE:
+            if (occ.type->aliasuse) return ST_TYPE;
             switch (occ.type->kind) {
                 case TY_STRUCT:  return occ.type->struc->st->unknown ? -1 : ST_STRUCT;
                 case TY_ENUM:    return ST_ENUM;
@@ -1451,6 +1477,8 @@ inline void ReferencesTo(Workspace &ws, const Located &loc, const Place &target,
                          const function<void(const Analysis &, const FileIndex &, const Occurrence &)> &f) {
     auto key = PathKey(loc.an->ast->sources[(size_t)target.fileidx].first);
     auto text = loc.an->files[(size_t)target.fileidx].text.text;
+    auto targetleaf = target.start + target.len <= text.size()
+                          ? LeafOf(text.substr(target.start, target.len)) : string_view {};
     map<string, string_view> texts;     // By URI: the first analysis's text of the file.
     for (auto configured : { true, false })
         for (auto &r : ws.roots) {
@@ -1463,6 +1491,7 @@ inline void ReferencesTo(Workspace &ws, const Located &loc, const Place &target,
                 if (!first && it->second != fi.text.text) continue;
                 Located at { &an, &fi, 0 };
                 for (auto &occ : fi.occs) {
+                    if (!targetleaf.empty() && LeafOf(occ.name) != targetleaf) continue;
                     auto p = DefinitionOf(at, occ);
                     if (p.Known() && p.fileidx == fileidx && p.start == target.start) f(an, fi, occ);
                 }
@@ -2186,6 +2215,25 @@ inline bool TypeTakes(const TypeExpr *pt, const TypeExpr *ot, bool constref = fa
             if (!ps[i] || !os[i] || !TypeTakes(ps[i], os[i])) return false;
         return true;
     };
+    if (pt->kind == TY_SLICE && (ot->kind == TY_SLICE || ot->kind == TY_ARRAY)) {
+        auto osub = ot->kind == TY_SLICE ? ot->sub : ot->arr->sub;
+        if (!pt->sub || !osub) return false;
+        auto oconst = ot->cq || osub->cq;
+        auto pconst = pt->cq || pt->sub->cq || pt->sub->kind == TY_GENERIC;
+        return (!oconst || pconst) && TypeTakes(pt->sub, osub, true);
+    }
+    if (pt->kind == TY_ARRAY && ot->kind == TY_ARRAY) {
+        if (pt->arr->akind != ot->arr->akind || !pt->arr->sub || !ot->arr->sub) return false;
+        if (pt->arr->sizeexpr && pt->arr->size >= 0 && ot->arr->size >= 0 &&
+            pt->arr->size != ot->arr->size)
+            return false;
+        return TypeTakes(pt->arr->sub, ot->arr->sub, pt->cq);
+    }
+    if (pt->kind == TY_REF && ot->kind == TY_REF) {
+        if (!pt->ref->sub || !ot->ref->sub || (ot->ref->optional && !pt->ref->optional))
+            return false;
+        return TypeTakes(pt->ref->sub, ot->ref->sub, pt->cq);
+    }
     if (pt->kind == TY_STRUCT && ot->kind == TY_STRUCT && !pt->struc->args.empty())
         return pt->struc->st == ot->struc->st && args(pt->struc->args, ot->struc->args);
     if (pt->kind == TY_ENUM && ot->kind == TY_ENUM && !pt->enu->args.empty())
@@ -2212,7 +2260,9 @@ inline void MemberCompletions(const Located &loc, size_t dotpos, Completions &ou
     auto &ast = *an.ast;
     auto &f = *loc.fi;
     auto objend = dotpos;
-    while (objend > 0 && (f.text.text[objend - 1] == ' ' || f.text.text[objend - 1] == '\t')) objend--;
+    while (objend > 0 && (f.text.text[objend - 1] == ' ' || f.text.text[objend - 1] == '\t' ||
+                          f.text.text[objend - 1] == '\n' || f.text.text[objend - 1] == '\r'))
+        objend--;
     const NodeSpan *object = nullptr;
     for (auto &s : f.spans) {
         if (s.start >= objend) break;

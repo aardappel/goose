@@ -32,6 +32,10 @@ namespace goose {
 
 ProcessResult RunProcess(const vector<string> &argv, const string &cwd, bool echo) {
     ProcessResult r;
+    if (argv.empty()) {
+        r.output = "cannot start (nothing)";
+        return r;
+    }
     vector<const char *> args;
     for (auto &a : argv) args.push_back(a.c_str());
     args.push_back(nullptr);
@@ -62,8 +66,16 @@ ProcessResult RunProcess(const vector<string> &argv, const string &cwd, bool ech
     p.stdin_file = nullptr;
     char buf[4096];
     for (;;) {
+        #ifndef _WIN32
+            errno = 0;
+        #endif
         auto n = subprocess_read_stdout(&p, buf, sizeof buf);
-        if (!n) break;
+        if (!n) {
+            #ifndef _WIN32
+                if (errno == EINTR) continue;
+            #endif
+            break;
+        }
         r.output.append(buf, n);
         if (echo) fwrite(buf, 1, n, stderr);
         ProgressOutput(buf, n);
@@ -245,13 +257,21 @@ string CommandLineText(const vector<string> &argv) {
             s += a;
             continue;
         }
-        // Backslashes stand, as Windows paths are full of them and only a
-        // quote needs the escape on either platform's reading.
+        // Backslashes stand unless they precede a quote (including the closing
+        // one), where both Windows and POSIX command-line rules escape them.
         s += '"';
+        size_t bs = 0;
         for (auto c : a) {
-            if (c == '"') s += '\\';
+            if (c == '\\') {
+                bs++;
+                continue;
+            }
+            if (c == '"') s.append(bs * 2 + 1, '\\');
+            else s.append(bs, '\\');
+            bs = 0;
             s += c;
         }
+        s.append(bs * 2, '\\');
         s += '"';
     }
     return s;

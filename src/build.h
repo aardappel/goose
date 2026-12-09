@@ -45,16 +45,21 @@ struct Builder {
     FILE *msgs;
 
     // The compile flags of both styles: optimization, or debug information
-    // and none of it. Defines go into the C itself (main.cpp), never here.
+    // and none of it, then the toolchain's own cflags. Defines go into the C
+    // itself (main.cpp), never here.
     vector<string> CFlags() const {
+        vector<string> f;
         if (tc.style == "msvc") {
-            vector<string> f = { "/nologo" };
+            f = { "/nologo" };
             if (opts.debug) f.push_back("/Od"), f.push_back("/Zi");
             else f.push_back("/O2");
-            return f;
+        } else if (opts.debug) {
+            f = { "-O0", "-g" };
+        } else {
+            f = { "-O2" };
         }
-        if (opts.debug) return { "-O0", "-g" };
-        return { "-O2" };
+        for (auto &c : tc.cflags) f.push_back(c);
+        return f;
     }
 
     // The system libraries a program links beyond the C library, in the cc
@@ -133,7 +138,7 @@ struct Builder {
             argv.push_back("/nologo");
             argv.push_back("/LD");
             argv.push_back(cat("/Fe:", out));
-            argv.push_back(cat("/Fo:", builddir, "\\"));
+            argv.push_back(cat("/Fo:", builddir, "/"));
             for (auto &o : objects) argv.push_back(o);
             for (auto &l : libs) argv.push_back(l);
         } else {
@@ -158,9 +163,10 @@ struct Builder {
         for (auto &f : CFlags()) argv.push_back(f);
         if (tc.style == "msvc") {
             if (opts.shared) argv.push_back("/LD");
+            else argv.push_back("/F67108864");
             argv.push_back(cat("/Fe:", exe));
-            argv.push_back(cat("/Fo:", builddir, "\\"));
-            if (opts.debug) argv.push_back(cat("/Fd:", builddir, "\\", PathStem(exe), ".pdb"));
+            argv.push_back(cat("/Fo:", builddir, "/"));
+            if (opts.debug) argv.push_back(cat("/Fd:", builddir, "/", PathStem(exe), ".pdb"));
             argv.push_back(src);
             for (auto &o : objects) argv.push_back(o);
             for (auto &r : rsps) argv.push_back(cat("@", r));
@@ -172,6 +178,22 @@ struct Builder {
                     argv.push_back("-fPIC");
                 #endif
                 argv.push_back("-shared");
+                // ld64 otherwise takes the library's install name from -o
+                // as written, often a relative path, which a host linked
+                // against it records and dyld then reads against the
+                // current folder. @rpath lets the host say where to look.
+                #ifdef __APPLE__
+                    argv.push_back(cat("-Wl,-install_name,@rpath/", BaseName(exe)));
+                #endif
+            } else {
+                #ifdef _WIN32
+                    auto r = opts.dryrun ? ProcessResult {} : RunProcess({ tc.cc, "-dumpmachine" });
+                    argv.push_back(r.output.find("msvc") != string::npos
+                                       ? "-Wl,/STACK:67108864"
+                                       : "-Wl,--stack,67108864");
+                #elif defined(__APPLE__)
+                    argv.push_back("-Wl,-stack_size,0x4000000");
+                #endif
             }
             argv.push_back(src);
             for (auto &o : objects) argv.push_back(o);

@@ -134,7 +134,7 @@ struct Server {
         auto &method = m.method;
         // A reply to a request of the server's needs nothing.
         if (method.empty()) return true;
-        if (!m.id.empty() && rpc.IsCancelled(m.id)) {
+        if (!m.id.empty() && m.cancelled) {
             RespondError(m, -32800, "the request was cancelled");
             return true;
         }
@@ -246,7 +246,6 @@ struct Server {
                 if (m.exit || !Handle(m)) return shutdown ? 0 : 1;
                 continue;
             }
-            rpc.cancel.store(false, memory_order_relaxed);
             ws.AnalyzeDue();
         }
     }

@@ -21,7 +21,7 @@ conventions, and the builtins and language rules it required (§8). It
 preserves the reasoning at the time. Later changes include `const` types,
 namespaces, generic aliases, serialization, graphics, physics, user
 interfaces, directories and atomic replacement in `os`, and the `base64`,
-`csv`, `json` and `regex` modules; some rules and limitations below have
+`csv`, `json`, `regex` and `time` modules; some rules and limitations below have
 therefore been superseded. See `../stdlib.md` for the current API and
 `../goose_spec.md` for current language rules. References of the form §N
 refer to that specification.
@@ -314,6 +314,10 @@ fn next_pow2(x: i64) -> i64     // smallest power of two >= max(x, 1); asserts x
 fn popcount(x: u64) -> i64
 fn clz(x: u64) -> i64           // 64 for x == 0
 fn ctz(x: u64) -> i64           // 64 for x == 0
+fn mul_hi(a: u64, b: u64) -> u64            // the high 64 bits of a * b
+fn mul_wide(a: u64, b: u64) -> u64, u64     // a * b as high, low
+fn add_carry(a: u64, b: u64, c: u64) -> u64, u64   // a + b + c, carry; c != 0 is 1
+fn sub_borrow(a: u64, b: u64, c: u64) -> u64, u64  // a - b - c, borrow; c != 0 is 1
 fn rotl<N>(x: u32, n: N) -> u32 // and u64, and rotr; n modulo the width
 fn byte_swap(x: u32) -> u32     // and u16, u64
 fn is_pow2<T>(x: T) -> bool
@@ -540,9 +544,9 @@ queue container; a limited `[..k]` inside a struct works too.
 ### 4.8 Strings
 
 ```goose
-fn format_int(out: u8[>..]&, v: i64, base: i64, width: i64, pad: u8)   // base 2..36, right-aligned
-fn format_uint(out: u8[>..]&, v: u64, base: i64, width: i64, pad: u8)
-fn format_flt(out: u8[>..]&, v: f64, decimals: i64)   // fixed decimals
+fn format_int<B>(out: B&, v: i64, base: i64 = 10, width: i64 = 0, padc: u8 = ' ')   // base 2..36, right-aligned
+fn format_uint<B>(out: B&, v: u64, base: i64 = 10, width: i64 = 0, padc: u8 = ' ')
+fn format_flt<B>(out: B&, v: f64, decimals: i64)   // fixed decimals
 fn parse_int(s: u8[:]) -> i64, bool              // optional sign, base 10, whole string
 fn parse_int(s: u8[:], base: i64) -> i64, bool
 fn parse_flt(s: u8[:]) -> f64, bool              // sign, fraction, exponent, or inf/-inf/nan; correctly rounded
@@ -1110,8 +1114,9 @@ These operations can be expressed using existing functions and short loops:
   (`bench/design.md`); `read_file` into a `u8[>..]` and spec TODO 16's
   whole-region copy are the way to do it, and typed `read_u32_le`-style
   accessors can wait for a format that needs them.
-* Date/time formatting, directories, subprocesses, networking: `os` grows
-  when a program needs them, one extern at a time.
+* Local time and named time zones, directories, subprocesses, networking:
+  `os` grows when a program needs them, one extern at a time. UTC calendar
+  arithmetic and RFC 3339 text are in the separate `time` module.
 * Thread helpers: `thread_fn`s take no function values and no generics
   (§11.2), so a `parallel_for` cannot be written in the library. A
   `wait_all(ids: i64[:])` loop is one line. Revisit with spec TODO 9.

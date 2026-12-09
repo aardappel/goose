@@ -18,6 +18,8 @@
 #include "typecheck_exprs.h"
 #include "typecheck_expansion.h"
 #include "typecheck_flow.h"
+#include "typecheck_linear.h"
+#include "typecheck_coro.h"
 #include "typecheck_calls.h"
 #include "typecheck_builtins.h"
 #include "typecheck_nodes.h"
@@ -39,6 +41,7 @@
 #include "codegen_emit.h"
 #include "codegen_stacks.h"
 #include "codegen_merge.h"
+#include "codegen_coro.h"
 #include "codegen_nodes.h"
 #include "runtime_inline.h"
 #include "process.h"
@@ -46,6 +49,7 @@
 #include "progress.h"
 #include "buildfile.h"
 #include "json.h"
+#include "codegen_debugmap.h"
 #include "toolchain.h"
 #include "builtin.h"
 #include "build.h"
@@ -296,7 +300,7 @@ void ParseProgram(Ast &ast, const string &rootpath, const vector<string> &stdlib
         fileof[path] = fileidx;
         importsof.emplace_back();
         auto &[filename, source] = ast.sources.back();
-        Parser parser(ast, filename, source->c_str(), fileidx);
+        Parser parser(ast, filename, *source, fileidx);
         parser.ParseTop();
         for (auto &imp : parser.imports) {
             // The package this import declares or loads, where it does.
@@ -509,15 +513,15 @@ void ParseProgram(Ast &ast, const string &rootpath, const vector<string> &stdlib
     for (size_t p = 0; p < ast.packages.size(); p++) {
         auto &pkg = ast.packages[p];
         for (auto &d : pkg.dylibs) {
-            auto declared = false;
+            auto found = false;
             for (auto sf : ast.functions)
                 if (sf->dylib == d.name && (p == 0 || ast.filepkg[sf->line.fileidx] == (int)p))
-                    declared = true;
-            for (size_t q = 1; q < ast.packages.size() && !declared; q++)
+                    found = true;
+            for (size_t q = 1; q < ast.packages.size() && !found; q++)
                 if ((p == 0 || q == p) && !ast.packages[q].stdlib && ast.packages[q].builtin < 0 &&
                     !ast.packages[q].root.empty() && scannedlibs(q).count(d.name))
-                    declared = true;
-            if (!declared)
+                    found = true;
+            if (!found)
                 throw CompileError { cat(pkg.sidecar, ": dylibs maps ", d.name, ", which no "
                                          "extern block ", p == 0 ? "in the program" : "of the package",
                                          " names") };
@@ -720,6 +724,9 @@ R"(  --stats               Print what the compile did: the declarations parsed,
 constexpr const char *DEBUGOPTION =
 R"(  --debug               Overflow, range and tag checks that name the source
                         line they fail on.
+  -g, --debug-info      --debug, and the C built for a debugger: #line
+                        directives, a debug map, -O0 unless an -O is given,
+                        and under goose run the Goose frames of a failure.
 )";
 
 // The help on a command or topic, `goose help` or `goose --help`'s for ""
@@ -744,9 +751,11 @@ Commands:
   help       Print this (or --help, -h); with a command, that command's help.
 
 Common options:
-  -O0, -O1, -O2   Inlining level (default -O2).
+  -O0, -O1, -O2   Inlining level (default -O2; -O0 with -g).
   --debug         Overflow, range and tag checks that name the source line
                   they fail on.
+  -g, --debug-info
+                  --debug, and the program built for a debugger.
   --stats         Print what the compile did (declarations, bounds checks
                   removed, files written).
   --color when    Color errors and warnings: auto (on a terminal, unless
@@ -774,7 +783,7 @@ its exit code. What follows -- is the program's arguments. A program that
 starts threads needs goose build.
 
 Options:
-  -O0, -O1, -O2         Inlining level (default -O2).
+  -O0, -O1, -O2         Inlining level (default -O2; -O0 with -g).
 )", DEBUGOPTION, COMPILEOPTIONS,
 R"(  --cc name|path        The C compiler for packages' native parts: msvc,
                         clang-cl, clang, gcc, cc or a path (or GOOSE_CC).
@@ -791,10 +800,13 @@ go under GOOSE_HOME.
 
 Options:
   -o exe                Where the executable goes.
-  -O0, -O1, -O2         Inlining level (default -O2). The C compiler
-                        optimizes at every level, unless --debug.
+  -O0, -O1, -O2         Inlining level (default -O2; -O0 with -g). The C
+                        compiler optimizes at every level, unless --debug.
   --debug               Overflow, range and tag checks that name the source
-                        line they fail on, and the C built for a debugger.
+                        line they fail on, and C debug information.
+  -g, --debug-info      --debug, and the C built for stepping the Goose source
+                        in a debugger: #line directives, no inlining unless an
+                        -O is given, and a debug map beside the C.
 )", COMPILEOPTIONS,
 R"(  --cc name|path        The C compiler: msvc, clang-cl, clang, gcc, cc or a
                         path (or GOOSE_CC; by default the first one found).
@@ -922,7 +934,7 @@ Options:
   --<package>-link msvc|cc
                         Print the response file that links the native part of
                         a package compiled into goose (--gfx-link cc).
-  -O0, -O1, -O2         Inlining level (default -O2).
+  -O0, -O1, -O2         Inlining level (default -O2; -O0 with -g).
 )", DEBUGOPTION, COMPILEOPTIONS);
     if (topic == "internals") return cat(
 R"(usage: goose [options] file.goose
@@ -1407,11 +1419,15 @@ int Main(int argc, char **argv) {
     auto stats = false;
     auto forcejit = false, standalone = false, shared = false;
     auto json = false, refresh = false, debug = false, verbose = false, dryrun = false;
+    auto debuginfo = false;   // -g: --debug, and the C built for stepping the Goose source.
     auto jsondiag = false;
     string ccrequest;
-    // The inlining at its highest. The C compiler optimizes whatever the
+    // The inlining at its highest: what a run or build defaults to
+    // (DEFAULTOPTLEVEL, optimize.h). The C compiler optimizes whatever the
     // level, unless --debug (Builder::CFlags).
-    auto optlevel = 2;
+    // -g keeps every function as a frame of its own: no inlining,
+    // unless an -O asks for it.
+    auto optlevel = -1;
     vector<string> cdefines, progargs, includenames, files;
     for (int i = firstarg; i < argc; i++) {
         string arg = argv[i];
@@ -1508,9 +1524,10 @@ int Main(int argc, char **argv) {
         else if (arg == "--cc" && i + 1 < argc) ccrequest = argv[++i];
         else if (arg == "--json") json = true;
         else if (arg == "--refresh") refresh = true;
-        else if (arg == "--debug") {
+        else if (arg == "--debug" || arg == "-g" || arg == "--debug-info") {
+            if (arg != "--debug") debuginfo = true;
+            if (!debug) cdefines.push_back("GS_DEBUG=1");
             debug = true;
-            cdefines.push_back("GS_DEBUG=1");
         }
         else if (arg == "-v") verbose = true;
         else if (arg == "--stats") stats = true;
@@ -1694,6 +1711,7 @@ int Main(int argc, char **argv) {
         TypeCheckProgram(ast, library, nocgen);
         // The checker reported the errors it went on past, root by root.
         if (!ast.errors.empty()) return 1;
+        if (optlevel < 0) optlevel = debuginfo ? 0 : DEFAULTOPTLEVEL;
         Optimizer opt(ast, optlevel);
         if (specs) {
             string s;
@@ -1760,7 +1778,7 @@ int Main(int argc, char **argv) {
             if (string_view(rf.name) == "runtime_ext.h") runtime_ext_text = rf.text;
         auto stackcfg = StackConfigOf(cdefines);
         CodeGen cg(ast, runtime_ext_text, includes, norfcheck, library, shared,
-                   stackcfg.maxstacks, noelide);
+                   stackcfg.maxstacks, noelide, debuginfo);
         if (stacks) cg.StackReport(msgs, stackcfg);
         // The packages whose native parts the program needs, which a JIT
         // run takes functions from and a build links: its own, when it has
@@ -1802,14 +1820,32 @@ int Main(int argc, char **argv) {
                 Append(out, RuntimeSections({ "runtime.h", "runtime_impl.h", "runtime_threads.h" }),
                        cg.head, RuntimeSections({ "runtime_ext.h", "runtime_os.h" }), cg.result);
             if (embedded)
-                Append(out, "\nvoid gs_jit_cleanup(void) { free(gs_stks); gs_stks = NULL; "
+                Append(out, "\nvoid gs_jit_cleanup(void) { gs_aligned_free(gs_stks); gs_stks = NULL; "
                             "gs_nstks = 0; }\n");
+            // -g's #line directives hand the C back to the C file
+            // after each function, by the name it is compiled under.
+            if (debuginfo) {
+                std::error_code ec;
+                auto cfile = outfile.empty() ? cat(PathStem(filename), ".c")
+                    : filesystem::absolute(filesystem::path(outfile), ec).lexically_normal()
+                          .generic_string();
+                out = CodeGen::ResetLines(out, cfile);
+            }
             return out;
         };
         if (!outfile.empty() && !nocgen) {
             auto out = assemble(!standalone);
             if (!WriteFileMakingDirs(outfile, out))
                 throw CompileError { cat("cannot write output file: ", outfile) };
+            // -g's map, beside the C a debugger finds through its
+            // debug information (codegen_debugmap.h).
+            if (debuginfo) {
+                auto mapfile = outfile.size() > 2 && outfile.compare(outfile.size() - 2, 2, ".c") == 0
+                                   ? outfile.substr(0, outfile.size() - 2) : outfile;
+                mapfile += ".debug.json";
+                if (!WriteFileMakingDirs(mapfile, cg.DebugMap()))
+                    throw CompileError { cat("cannot write output file: ", mapfile) };
+            }
             if (stats) fprintf(msgs, "wrote %s (%d bytes)\n", outfile.c_str(), (int)out.size());
         }
         if (!headername.empty()) {
@@ -1931,7 +1967,7 @@ int Main(int argc, char **argv) {
             // thread has only `ulimit -s`.
             TCCState *jit = nullptr;
             RunOnCompilerStack([&]() -> int {
-                jit = CompileJit(program, JitLibPath(DirOf(exe)), symbols);
+                jit = CompileJit(program, JitLibPath(DirOf(exe)), symbols, debuginfo);
                 return 0;
             });
             // The program shares this process, so its exit code becomes ours
@@ -2095,7 +2131,14 @@ int RunOnCompilerStack(const function<int()> &fn) {
 
 }  // namespace goose
 
+// Defined by the runtime (runtime_impl.h). Linux raises the soft stack
+// limit; everywhere else it does nothing.
+extern "C" void gs_raise_main_stack(void);
+
 int main(int argc, char **argv) {
+    // Before anything that runs on this thread, including a JIT program,
+    // whose runtime records the stack bounds from the limit in force then.
+    gs_raise_main_stack();
     #ifdef _MSC_VER
         // Asserts and aborts go to stderr and exit, never a dialog, so failing
         // debug runs terminate cleanly under test automation.
