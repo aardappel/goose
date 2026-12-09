@@ -432,6 +432,64 @@ inline string FilesHash(const vector<string> &paths) {
     return Hex8(s);
 }
 
+// The files a compile read besides its source, from the dependency file the
+// compiler wrote: make's rule (`obj: src dep \` and so on, a space in a name
+// escaped by a backslash), or MSVC's JSON (`Data.Includes`). None when the
+// compiler wrote no file there.
+inline vector<string> ReadDepFile(const string &path, bool json) {
+    vector<string> deps;
+    string text;
+    if (!LoadFile(path, text)) return deps;
+    if (json) {
+        Json doc;
+        try {
+            doc = ParseJson(text);
+        } catch (CompileError &) {
+            return deps;
+        }
+        if (auto data = doc.Get("Data"))
+            for (auto &i : data->Arr("Includes"))
+                if (i.kind == Json::STRING) deps.push_back(i.str);
+        return deps;
+    }
+    // The prerequisites start after the target's colon: the first one that
+    // ends a word, which a drive letter's (C:/...) does not.
+    size_t i = 0;
+    while (i < text.size() &&
+           !(text[i] == ':' && (i + 1 == text.size() || isspace((unsigned char)text[i + 1]))))
+        i++;
+    string word;
+    auto flush = [&]() {
+        if (!word.empty()) deps.push_back(word);
+        word.clear();
+    };
+    for (i++; i < text.size(); i++) {
+        auto c = text[i];
+        if (c == '\\' && i + 1 < text.size()) {
+            auto n = text[i + 1];
+            if (n == '\n' || n == '\r') {  // a line continued
+                flush();
+                continue;
+            }
+            if (n == ' ' || n == '#') {    // an escaped character in a name
+                word += n;
+                i++;
+                continue;
+            }
+        }
+        if (c == '$' && i + 1 < text.size() && text[i + 1] == '$') {
+            word += '$';
+            i++;
+        } else if (isspace((unsigned char)c)) {
+            flush();
+        } else {
+            word += c;
+        }
+    }
+    flush();
+    return deps;
+}
+
 inline string ReadStamp(const string &path) {
     string s;
     LoadFile(path, s);
@@ -480,10 +538,37 @@ inline bool BuildNativePart(const Ast &ast, int pkg, const string &rootfile,
     string externtext;
     for (auto &n : externs) Append(externtext, n, "\n");
     // The stamp: what the build was made from, then whether it holds the
-    // JIT library besides everything an AOT build has.
-    auto made = cat(b.tc.id, "\n", FilesHash(inputs), "\n", Hex8(sidecartext), "\n",
-                    Hex8(externtext), "\n", Hex8(GooseHeader()), "\n");
-    auto aotstamp = cat(made, "aot\n"), jitstamp = cat(made, "jit\n");
+    // JIT library besides everything an AOT build has. What it was made from
+    // includes the files its compiles read besides the sources, the headers
+    // and the files they #include, as the compiler listed them in that build
+    // (`deps`, one per line): an edited header builds the C again.
+    auto depsfile = cat(dir, "/deps");
+    // The files are hashed before anything compiles, so that one edited
+    // while it compiles builds again.
+    auto inputshash = FilesHash(inputs);
+    vector<string> listed;
+    string listedhash, aotstamp, jitstamp;
+    auto stamps = [&](const string &depshash) {
+        auto made = cat(b.tc.id, "\n", inputshash, "\n", depshash, "\n",
+                        Hex8(sidecartext), "\n", Hex8(externtext), "\n", Hex8(GooseHeader()), "\n");
+        aotstamp = cat(made, "aot\n");
+        jitstamp = cat(made, "jit\n");
+    };
+    auto lastdeps = [&]() {
+        listed.clear();
+        string text;
+        LoadFile(depsfile, text);
+        size_t start = 0;
+        while (start < text.size()) {
+            auto end = text.find('\n', start);
+            if (end == string::npos) end = text.size();
+            if (end > start) listed.push_back(text.substr(start, end - start));
+            start = end + 1;
+        }
+        listedhash = FilesHash(listed);
+        stamps(listedhash);
+    };
+    lastdeps();
     auto stampfile = cat(dir, "/stamp");
     // Whether the build there serves this one. A CMake package from a path
     // is handed to CMake every time, whose own build is incremental and
@@ -503,6 +588,8 @@ inline bool BuildNativePart(const Ast &ast, int pkg, const string &rootfile,
     if (!b.opts.dryrun) {
         lock.emplace(cat(dir, "/build.lock"),
                      cat("waiting for another goose building the package ", p.name, "'s C"));
+        // The build that held the lock may have listed other files.
+        lastdeps();
         have = ReadStamp(stampfile);
         if (serves(have)) return true;
     }
@@ -531,16 +618,34 @@ inline bool BuildNativePart(const Ast &ast, int pkg, const string &rootfile,
         if (!msvc) flags.push_back("-fPIC");
     #endif
     vector<string> objects;
+    // The files the compiles read besides the sources, for the stamp: each
+    // once, as an absolute path, in order.
+    std::set<string> deps;
     for (auto &src : p.csources) {
         // Named for the source's path too: two files in different
         // directories may share a name.
         auto name = cat(PathStem(src), "-", Hex8(src));
         auto obj = cat(dir, "/", name, msvc ? ".obj" : ".o");
-        if (!objectsbuilt &&
-            !b.CompileObject(src, obj, cat("compiling ", src, " for the package ", p.name),
-                             cat(dir, "/", name, ".cc.log"), flags))
-            return false;
+        auto depfile = cat(dir, "/", name, b.DepFileIsJson() ? ".json" : ".d");
+        if (!objectsbuilt) {
+            if (!b.CompileObject(src, obj, cat("compiling ", src, " for the package ", p.name),
+                                 cat(dir, "/", name, ".cc.log"), flags, depfile))
+                return false;
+            auto self = ForwardSlashes(AbsolutePath(src));
+            for (auto &d : ReadDepFile(depfile, b.DepFileIsJson())) {
+                auto abs = ForwardSlashes(AbsolutePath(d));
+                if (abs != self) deps.insert(abs);
+            }
+        }
         objects.push_back(obj);
+    }
+    if (!objectsbuilt && !b.opts.dryrun) {
+        string text;
+        for (auto &d : deps) Append(text, d, "\n");
+        if (!WriteFileIfChanged(depsfile, text)) throw CompileError { cat("cannot write ", depsfile) };
+        // The same list as the last build's was hashed before the compiles.
+        vector<string> now(deps.begin(), deps.end());
+        stamps(now == listed ? listedhash : FilesHash(now));
     }
     vector<string> libs;
     for (auto &l : p.clibs) libs.push_back(b.LibFlag(l));
