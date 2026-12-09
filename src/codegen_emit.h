@@ -399,6 +399,7 @@ inline void CodeGen::ResetFnState() {
     fieldviews.clear();
     vstk.clear();
     vpool.clear();
+    cursors.clear();
     poolbases.clear();
     fvptr.clear();
     fnused.clear();
@@ -425,6 +426,14 @@ inline string CodeGen::EnsureEr(FnSpec *sp) {
     auto rt = sp->rets.size() == 1 ? sp->rets[0] : nullptr;
     auto ok = rt && rt->kind == TY_ARRAY && rt->arr->akind == A_VAR && sp->body &&
               !fromids.count(sp);
+    // A named variable array holding self-relative references cannot be
+    // copied into the run (DetectNrvo): the caller takes the value form,
+    // built in place, and slides its prefix out, which moves every link
+    // together with what it points at.
+    if (ok)
+        if (auto vd = NamedResult(sp->body, sp->sf, 1, 0);
+            vd && vd->type && !IsResz(vd->type) && HasSelfRelRef(vd->type))
+            ok = false;
     if (!ok) return ernames[sp] = "";
     auto name = Unique(cat(sinfo[sp].cname, "_er"));
     ernames[sp] = name;
@@ -646,8 +655,13 @@ inline void CodeGen::EmitSpec(FnSpec *sp, bool er) {
     emiter = er;
     ResetFnState();
     spexpr = curinfo->needssp ? "gs_sp" : "0";
-    FindRefAliases(sp);
-    PlanTopClasses(sp);
+    // A resume function aliases no reference and caches no stack top: a
+    // yield would leave either in a C local it does not keep.
+    if (!sp->sf->coro) {
+        FindRefAliases(sp);
+        PlanTopClasses(sp);
+    }
+    corolabels.clear();
     markers = true;
     // The prologue is the declaration's line, where a breakpoint on the
     // function stops.
@@ -677,10 +691,7 @@ inline void CodeGen::EmitSpec(FnSpec *sp, bool er) {
     if (topcap)
         for (auto fv : curinfo->freevars)
             if (fv->type && IsResz(fv->type) && !fv->reusable) capstkexprs.insert(vstk[fv]);
-    // In the element-run form named results are not built at the
-    // destination: the callee-side copy at return is the specified cost
-    // of operating on the whole value first (§7.3).
-    if (!er) DetectNrvo(sp);
+    DetectNrvo(sp, er);
     if (fromids.count(sp)) {
         // This is a long-distance return target with nonfixed returns:
         // record our destinations for in-flight values (§7.9).
@@ -701,7 +712,17 @@ inline void CodeGen::EmitSpec(FnSpec *sp, bool er) {
             fdstsaves.push_back(cat("gs_fdst_", tid, "_", i, " = ", sav, ";"));
         }
     }
-    for (auto st : sp->body->stmts) GenStmt(st);
+    // A coroutine's parameters are read out of the frame before the switch
+    // that continues the body, by every resume.
+    auto entered = !sp->sf->coro;
+    for (auto st : sp->body->stmts) {
+        if (auto vd = Is<VarDecl>(st); !entered && !(vd && vd->coroparam >= 0)) {
+            MarkCoroEntry();
+            entered = true;
+        }
+        GenStmt(st);
+    }
+    if (!entered) MarkCoroEntry();
     if (auto tail = sp->body->tail) {
         auto asvalue = !sp->rets.empty();
         if (auto fi = Is<IfExpr>(tail); fi && !fi->elseb) asvalue = false;
@@ -739,6 +760,14 @@ inline void CodeGen::EmitSpec(FnSpec *sp, bool er) {
     auto bodyout = ExpandTopMarkers(body, plan);
     assert(bodyout.find("@@gs") == string::npos);
     auto decls = HoistAggregateDecls(bodyout);
+    if (sp->sf->coro) {
+        auto at = bodyout.find(COROMARK);
+        assert(at != string::npos);
+        auto from = bodyout.rfind('\n', at);
+        from = from == string::npos ? 0 : from + 1;
+        auto to = bodyout.find('\n', at);
+        bodyout.replace(from, to + 1 - from, CoroEntry(sp));
+    }
     string fnbody = paramcopies + decls;
     // A whole-body cache loads at entry; a per-loop one declares and loads
     // itself at its loop's edge.
@@ -795,6 +824,12 @@ inline bool CodeGen::StaticInitX(Node *n, TypeExpr *t, string &out) {
     }
     switch (t->kind) {
         case TY_INT: {
+            if (auto c = Is<AsCast>(n); c && c->totype && c->totype->ix) {
+                auto at = c->totype->ix->arr ? c->totype->ix->arr->type : nullptr;
+                if (at && IsArrayKind(at, A_FIXED))
+                    return StaticInitX(c->child, ast.NoIndex(c->totype), out);
+                return false;
+            }
             auto i = Is<IntLit>(n);
             if (!i || t->intstorage == IS_VARINT) return false;
             out = i->val < 0 && t->intstorage == IS_U64 ? cat((uint64_t)i->val, "ULL")
@@ -1013,8 +1048,12 @@ inline string CodeGen::IndexTypeCheck(const string &x, TypeExpr *t, Line ln) {
 }
 
 // A resizable global's receiving lvalue: its header's count, or the
-// whole frame object.
-inline string CodeGen::GlobalLenLv(VarDef *d) { return RzLenLv(d->type, gnames[d]); }
+// whole frame object. For a fixed-size global array (index types), its
+// compile-time length constant.
+inline string CodeGen::GlobalLenLv(VarDef *d) {
+    if (d->type && IsArrayKind(d->type, A_FIXED)) return IntStr(ArrSize(d->type->arr));
+    return RzLenLv(d->type, gnames[d]);
+}
 
 inline void CodeGen::InitGlobalStack(VarDef *d) {
     auto stk = gstks[d];
@@ -1049,7 +1088,7 @@ inline void CodeGen::EmitProgramInit() {
     // program's stacks, and the most regions it and any one worker hold.
     // The worker thunks follow, each opening its program's block.
     BoundStacks();
-    auto mainstacks = ProgramStacks(MainRoots());
+    auto mainstacks = ProgramStacks(MainRoots(), true);
     auto mainsf = ast.MainFunction();
     CheckStackLimit("the main program", mainstacks, mainsf ? mainsf->line : Line {});
     int64_t workerregions = 0;

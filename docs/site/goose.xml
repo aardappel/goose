@@ -9,11 +9,11 @@
     <list name="keywords">
       <item>import</item> <item>namespace</item> <item>struct</item> <item>enum</item>
       <item>type</item> <item>fn</item> <item>thread_fn</item> <item>export</item>
-      <item>simd</item> <item>recursive</item> <item>inline</item> <item>checkfree</item>
+      <item>simd</item> <item>recursive</item> <item>inline</item> <item>checkfree</item> <item>coro</item>
       <item>let</item> <item>var</item> <item>extern</item> <item>const</item>
       <item>pad</item> <item>reusable</item> <item>if</item> <item>else</item>
       <item>while</item> <item>for</item> <item>in</item> <item>upto</item> <item>loop</item>
-      <item>block</item> <item>guard</item> <item>match</item> <item>return</item>
+      <item>block</item> <item>guard</item> <item>match</item> <item>return</item> <item>yield</item>
       <item>break</item> <item>continue</item> <item>as</item> <item>from</item>
       <item>fields</item> <item>variants</item> <item>types</item>
     </list>

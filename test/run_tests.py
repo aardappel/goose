@@ -1904,6 +1904,26 @@ def main():
         else:
             r.ok(f"member parameters {f.name}")
     r.show_task(member_params)
+    # Both functions store a u32 link. Only set_narrow can cross from a
+    # frame object's tail to its header. Check the emitted paths independently
+    # of the addresses chosen when the programs run.
+    def relative_store_c(f, fn, split):
+        label = f"relative store in {f.stem}.{fn}"
+        cfile = gendir / f"{f.stem}-store-check.c"
+        code, out, err = r.goose("-O0", "-o", cfile, f)
+        if code != 0:
+            r.fail(label, out + err)
+            return
+        body = re.search(r"^static [^\n;]*\b" + fn + r"_g\w*\([^\n]*\) \{\n(.*?)^\}\n",
+                         cfile.read_text(), re.MULTILINE | re.DOTALL)
+        if not body or "gs_abort(GS_E_RELOFF" not in body[1]:
+            r.fail(label, body[1] if body else f"missing {fn}")
+        elif ("#if GS_STACK_RESERVE" in body[1]) == split or ("(uintptr_t)" in body[1]) != split:
+            r.fail(label, body[1])
+        else:
+            r.ok(label)
+    r.show_task(relative_store_c, HERE / "codegen" / "frame_relative_offsets.goose", "set_narrow", True)
+    r.show_task(relative_store_c, HERE / "storage" / "relative_destination_results.goose", "make", False)
     # A large fixed variable at its only use is the callee's argument itself
     # (CodeGen::SingleUses, MovableArg); one read again, or read through a
     # reference or a deferred body, or used in a loop it is declared outside
@@ -2714,6 +2734,16 @@ def main():
                     detail += str(e)
             checks.append(("build --shared", good, detail))
 
+            # On macOS a host records the library's install name and dyld
+            # reads it at launch: it must not be the -o path as written,
+            # which is relative to wherever the build ran.
+            if tc.IS_MACOS and shared_out.exists():
+                code, out, err = tc.run_capture(["otool", "-D", str(shared_out)])
+                want = "@rpath/" + shared_out.name
+                checks.append(("build --shared install name",
+                               code == 0 and out.strip().splitlines()[-1:] == [want],
+                               out + err))
+
             # A shared build can also emit the C host header. Exercise the
             # documented host surface and make sure the declarations are there.
             shared_header = gendir / "verbs_shared.h"
@@ -2789,7 +2819,7 @@ def main():
     def cli_paths():
         from cli_paths import check_cli_paths
         try:
-            check_cli_paths(exe, cc, gendir)
+            check_cli_paths(exe, cc, gendir, jit=jit)
             r.ok("command line paths: new -o directories, \".\" and \"..\" sources, rooted "
                  "--include, unresolved imports, a directory as a source or an embed_file, "
                  "the configured standard library, no runtime sources")
@@ -2853,6 +2883,17 @@ def main():
             r.fail("line directives", str(e))
     r.show_task(line_directives)
 
+    def run_backtraces():
+        from run_backtraces import check_run_backtraces
+        try:
+            n = check_run_backtraces(exe, gendir)
+            r.ok(f"run backtraces: goose run -g prints the Goose frames of {n} aborts and "
+                 "crashes, and nothing changes without -g")
+        except (RuntimeError, OSError, subprocess.TimeoutExpired) as e:
+            r.fail("run backtraces", str(e))
+    if jit:
+        r.show_task(run_backtraces)
+
     def diagnostics_json():
         from diagnostics_json import check_diagnostics_json
         try:
@@ -2905,6 +2946,16 @@ def main():
     r.show_task(lsp_protocol)
 
     r.section("native builds, packages and runtime I/O")
+
+    def shared_library_paths():
+        from shared_library_paths import check_shared_library_paths
+        try:
+            check_shared_library_paths(exe, cc, gendir)
+            r.ok("shared library paths: C host lookup from another directory and after relocation")
+        except (RuntimeError, OSError, subprocess.TimeoutExpired) as e:
+            r.fail("shared library paths", str(e))
+    if cc and sys.platform.startswith("linux"):
+        r.show_task(shared_library_paths)
 
     def extern_types():
         from extern_types import check_extern_types
@@ -2992,6 +3043,16 @@ def main():
     if cc:
         r.show_task(runtime_io)
 
+    def sleep_signals():
+        from sleep_signals import check_sleep_signals
+        try:
+            check_sleep_signals(exe, cc, gendir, jit=jit)
+            r.ok("sleep signals: sleep_ms lasts as asked while a handler takes signals")
+        except (RuntimeError, OSError, subprocess.TimeoutExpired) as e:
+            r.fail("sleep signals", str(e))
+    if cc and not tc.IS_WINDOWS:
+        r.show_task(sleep_signals)
+
     def exit_race():
         from exit_race import check_exit_race
         try:
@@ -3040,6 +3101,19 @@ def main():
             r.fail("commit limit", str(e))
     if cc:
         r.show_task(commit_limit)
+
+    def cmake_install():
+        from cmake_install import check_cmake_install
+        try:
+            skipped = check_cmake_install(exe, gendir, jit=jit)
+            if skipped:
+                r.say(f"skip CMake install ({skipped})")
+            else:
+                r.ok("CMake install: relocated compiler, stdlib, TinyCC and archive version")
+        except (RuntimeError, OSError, subprocess.TimeoutExpired) as e:
+            r.fail("CMake install", str(e))
+    if cc:
+        r.show_task(cmake_install)
 
     def native_toolchain():
         from native_toolchain import check_native_toolchain

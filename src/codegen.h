@@ -495,6 +495,7 @@ struct CodeGen {
     map<VarDef *, int> ixmangles;   // Index types' arrays, numbered for Mangle.
     // Per raw spelling, the types it was handed out for (one of each set of
     // parts, SameMangle) with the mangle each got; and every mangle handed out.
+    unordered_map<TypeExpr *, string> manglecache;
     unordered_map<string, vector<pair<TypeExpr *, string>>> mangleowners;
     unordered_set<string> mangles;
 
@@ -632,7 +633,7 @@ struct CodeGen {
         stackcalls[curspec].push_back({ callee, stknext, ln });
     }
     void BoundStacks();
-    int64_t ProgramStacks(const vector<FnSpec *> &roots);
+    int64_t ProgramStacks(const vector<FnSpec *> &roots, bool include_init = false);
     vector<FnSpec *> MainRoots();
     vector<pair<string, FnSpec *>> WorkerEntries();
     void CheckStackLimit(const string &what, int64_t stacks, Line ln);
@@ -695,6 +696,10 @@ struct CodeGen {
     unordered_map<const VarDef *, string> vnames;
     unordered_map<const VarDef *, string> vstk;    // Stack expr per nonfixed local.
     unordered_map<const VarDef *, pair<string, string>> vpool;  // fl base name, fl stack expr.
+    // The cursor of a `for` over a sequential array or slice, by its index
+    // binder: the current element's address, which a slice from that index
+    // starts at (GenSlice).
+    unordered_map<const VarDef *, string> cursors;
     set<const VarDef *> fvptr;           // Captured fixed vars arriving as pointers.
 
     // A named result built at its destination (§7.3): the local's elements are
@@ -726,6 +731,11 @@ struct CodeGen {
     };
     vector<string> dsttop0;              // gs_dst<i>'s top on entry, once needed.
 
+    // A whole assignment of a resizable under way (§4.4): the array's stack,
+    // the top that empties it, and its count.
+    struct Abandon {
+        string stk, base, lenlv;
+    };
     enum { SC_PLAIN, SC_FN, SC_LOOP, SC_BLOCK, SC_IB, SC_STMT };
     struct CScope {
         int kind;
@@ -736,6 +746,10 @@ struct CodeGen {
         // latest first, each before the release of the storage declared
         // before it (EmitRestores).
         vector<pair<size_t, Defer *>> defers;
+        // The whole assignments whose right-hand sides are being emitted
+        // in this scope: an exit leaving it abandons their new contents and
+        // empties those arrays (EmitAbandons) before any defer runs.
+        vector<Abandon> abandons;
         SFunction *ibsf = nullptr;            // SC_IB: which returns exit here.
         string brklbl, cntlbl;
         bool usedbrk = false, usedcnt = false;
@@ -792,9 +806,26 @@ struct CodeGen {
     // a native local instead: the recursion's depth is bounded by the
     // native stack already, and a data stack held across a call into the
     // cycle would cost a stack per activation (NoStackAcrossCycleCall).
+    // Nor in a coroutine's resume function, where a yield keeps no stack.
     bool LargeFixedOnStack(TypeExpr *t) {
-        return IsLargeFixed(t) && !(curspec && curspec->incycle);
+        return IsLargeFixed(t) && !(curspec && (curspec->incycle || curspec->sf->coro));
     }
+
+    // ------------------------------------------------------------------
+    // Coroutines (codegen_coro.h): the resume function being emitted has a
+    // label after each of its yields, in the order emitted, which is also
+    // the order of their tag values, and one line standing for the switch
+    // on the frame's tag, replaced once they are all known.
+    static constexpr const char *COROMARK = "@@coroentry@@";
+    string corotag;
+    vector<string> corolabels;
+    string CoroTagLv();
+    void NoStackAcrossYield(Line ln);
+    void MarkCoroEntry();
+    string CoroEntry(FnSpec *sp);
+    string GenYield(Yield *y);
+    void GenCoroFinish(Return *r);
+    void GenCoroFor(ForLoop *fl);
 
     // ------------------------------------------------------------------
     // Data-stack top caching. A bump pointer read and written through
@@ -875,6 +906,7 @@ struct CodeGen {
     set<string> capstkexprs;            // The captured resizables' `<fv>_stk` spellings.
 
     static constexpr const char *FLUSHMARK = "@@gsflush@@";
+    static constexpr const char *EXITFLUSHMARK = "@@gsexitflush@@";
     static constexpr const char *RELOADMARK = "@@gsreload@@";
     static constexpr const char *LOOPMARK = "@@gsloop@@";
     static constexpr const char *TOPMARK = "@@gstop";
@@ -892,6 +924,7 @@ struct CodeGen {
     // carries what the call can reach, so expansion can sync just those --
     // "*" means everything, which is what a function exit needs.
     void MarkFlush(const string &reach = "*")  { if (markers) L(FLUSHMARK, reach); }
+    void MarkExitFlush()                       { if (markers) L(EXITFLUSHMARK); }
     void MarkReload(const string &reach = "*") { if (markers) L(RELOADMARK, reach); }
 
     bool markers = false;                // A specialization's body: markers are expanded.
@@ -925,6 +958,23 @@ struct CodeGen {
     void EmitRestores(const CScope &s);
     void PopSc();
     void EmitExitRestores(int to);
+    void EmitAbandons(const CScope &s, int to, const string &valstk, bool prop);
+    // The stack the value of the exit being emitted was landed on, which
+    // GenExitValue sets and EmitExitRestores takes (EmitAbandons).
+    string exitvalstk;
+    // An exit passing on a long-distance return in flight (PropagateReturn).
+    bool propagating = false;
+    struct Abandoning {
+        CodeGen &cg;
+        size_t si;
+        Abandoning(CodeGen &cg, Abandon a) : cg(cg), si(cg.cscopes.size() - 1) {
+            cg.cscopes[si].abandons.push_back(std::move(a));
+        }
+        ~Abandoning() {
+            assert(si < cg.cscopes.size());
+            cg.cscopes[si].abandons.pop_back();
+        }
+    };
     void RegisterDefer(Defer *d);
     void EmitDeferBody(Defer *d);
     string AllocStk(bool forlocal);
@@ -1023,6 +1073,7 @@ struct CodeGen {
     Loc BytesLoc(const string &ptr, TypeExpr *t, const Loc &from);
     void RelParts(const Loc &lv, string &faddr, string &off);
     string RelOrigin(TypeExpr *rt, const string &faddr);
+    string RelTarget(TypeExpr *rt, const string &faddr, const string &off);
     string PointeeLv(const string &p, TypeExpr *t);
     void DerefLoc(Loc &lv);
     void PinLoc(Loc &lv);
@@ -1124,6 +1175,7 @@ struct CodeGen {
     // temporary that later statements cannot change (IndexLoc).
     bool locnow = false;
     Loc GenLocNow(Node *n);
+    Loc RelSlotNow(Node *n);
     bool QuietValue(Node *n);
     bool StableDest(Node *n);
     string BytesTemp(string &stk);
@@ -1141,6 +1193,8 @@ struct CodeGen {
     // already encodes operand unification and reference decay.
 
     static bool IsCtl(Node *n);
+    static bool IsDivergeStmt(Node *n);
+    string DivergeX(Node *n);
     string LoadLoc(Loc lv, TypeExpr *et, Line ln);
     string AdaptToFixed(Loc lv, TypeExpr *et, Line ln);
     void CopyIntoLimited(Loc lv, TypeExpr *et, Line ln, const string &dst, bool overlap);
@@ -1272,13 +1326,15 @@ struct CodeGen {
     bool NeedsResultLocation(TypeExpr *t) { return IsFix(t) && t->kind != TY_REF && HasRelRef(t); }
     bool HasSelfRelRef(TypeExpr *t);
     void NoSelfRelCopy(Node *val);
+    void EmitLinearEmpty(const string &lv, TypeExpr *t);
+    string LinearPlace(Node *n, TypeExpr *t);
     bool HasUninitSlots(TypeExpr *t);
 
-    // Byte span of the largest fixed value that can be a relative
-    // reference's root array (§3.9). Roots are variables, so this is the
-    // widest offset a store into a root that is *not* on a data stack can
-    // produce; stack roots are bounded by GS_STACK_RESERVE instead. Both
-    // bounds decide whether EmitRelStoreAt emits its range check.
+    // A frame object's tail can hold a link to its separately allocated
+    // header (§C.2). Such programs need integer address arithmetic and
+    // have no size bound for self-relative stores (relrootmax = INT64_MAX).
+    bool splitrelroot = false;
+    // Otherwise the largest fixed root and GS_STACK_RESERVE bound the span.
     int64_t relrootmax = 0;
 
     void ComputeRelRootMax();
@@ -1299,6 +1355,7 @@ struct CodeGen {
     void ConstructCall(Call *c, TypeExpr *et, const string &stk, TypeExpr *want,
                        const string &lenlv);
     TypeExpr *AdtFrom(Node *n);
+    bool NeverReturns(Call *c);
     void GenAdtAdapted(TypeExpr *from, TypeExpr *to, const Dst &d, Line ln,
                        const function<void(const Dst &)> &gen);
     Dst VariantBehindTag(TypeExpr *from, TypeExpr *to, const Dst &d);
@@ -1510,6 +1567,8 @@ struct CodeGen {
     // write (StableArg): such an argument is passed as a pointer to the
     // variable itself, with no copy.
     map<FnSpec *, vector<bool>> unwrittenparams;
+    map<FnSpec *, set<const VarDef *>> writablealiased;
+    const set<const VarDef *> &WritableAliased(FnSpec *sp);
     bool ParamUnwritten(FnSpec *sp, size_t i);
     bool StableArg(Node *n, TypeExpr *pt);
     // A spec's read-only by-pointer parameters that it hands, at their only
@@ -1528,6 +1587,9 @@ struct CodeGen {
         return d;
     }
     void EmitFvArg(const VarDef *fv, vector<string> &args);
+    static string JoinArgs(const vector<string> &args);
+    void EmitSpecInvoke(FnSpec *sp, const string &callee, vector<string> &args,
+                        const vector<Node *> &an, Line ln, string &retout, bool declret);
     vector<string> EmitSpecCall(Call *c, FnSpec *sp, Dst d0, vector<Dst> *alldst);
     bool NeedsReprefix(const Dst &d, TypeExpr *rt);
     void EmitReprefix(FnSpec *sp, const Dst &dd, const string &base, const string &cnt);
@@ -1638,7 +1700,7 @@ struct CodeGen {
     // ------------------------------------------------------------------
     // Function bodies.
 
-    void DetectNrvo(FnSpec *sp);
+    void DetectNrvo(FnSpec *sp, bool er);
     // What a specialization's C declaration says besides its signature.
     static const char *FnAttrs(FnSpec *sp) {
         return sp->outofline ? "GS_NOINLINE " : sp->cinline ? "GS_INLINE " : "";
@@ -1711,13 +1773,29 @@ struct CodeGen {
     // runtime's extern support (runtime_ext.h), which is written against
     // the types in the first.
     string head;     // Types and data.
-    string result;   // Includes, prototypes and code.
+    string result;   // Extern prototypes, prototypes and code.
     string ExportHeader();
 
-    // Extern-support C and user headers are inputs to this emission, not
-    // process state that the driver must install before constructing us.
-    // A function the extern support declares gets no prototype here.
-    CodeGen(Ast &_ast, string_view runtime_ext_text, const vector<string> &headers,
+    // Formats the #include directives emitted between runtime_ext.h and
+    // extern prototypes. Kept outside the constructor so a run with both -o
+    // and --jit can write paths relative to the .c file while feeding the
+    // unrewritten paths to TinyCC's in-memory compile.
+    static string IncludeSection(const vector<string> &headers) {
+        string out = "\n/* ---- includes ---- */\n";
+        for (auto inc : headers) {
+            // Forward slashes even for a Windows path: a backslash inside a
+            // header name is undefined, and every C compiler on Windows takes
+            // the slash form.
+            for (auto &c : inc) if (c == '\\') c = '/';
+            Append(out, "#include \"", inc, "\"\n");
+        }
+        return out;
+    }
+
+    // Extern-support C is an input to this emission, not process state that
+    // the driver must install before constructing us. A function the extern
+    // support declares gets no prototype here.
+    CodeGen(Ast &_ast, string_view runtime_ext_text,
             bool _norfcheck = false, bool _library = false, bool _sharedlibrary = false,
             int64_t _maxstacks = 0, bool _noelide = false, bool _linedirs = false)
         : ast(_ast), library(_library), sharedlibrary(_sharedlibrary),
@@ -1798,27 +1876,20 @@ struct CodeGen {
             size_t n = 0;
             for (auto sp : usedexterns) {
                 if (sp->sf->dylib.empty()) continue;
-                assert(++n <= dlbinds && "an extern bound after gs_program_init was emitted");
+                ++n;
+                assert(n <= dlbinds && "an extern bound after gs_program_init was emitted");
                 auto d = DlSpelling(sp);
                 auto lib = std::find_if(dllibs.begin(), dllibs.end(),
                                         [&](auto &l) { return SameDylib(l, d); }) - dllibs.begin();
                 Append(externs, "    { ", lib, ", ", CStr(sp->sf->cname), ", (void **)&",
                        DlSlot(sp), " },\n");
             }
+            (void)n;
             externs += "};\n";
-        }
-        string includes;
-        for (auto inc : headers) {
-            // Forward slashes even for a Windows path: a backslash inside a
-            // header name is undefined, and every C compiler on Windows takes
-            // the slash form.
-            for (auto &c : inc) if (c == '\\') c = '/';
-            Append(includes, "#include \"", inc, "\"\n");
         }
         Append(head, "\n/* ---- types ---- */\n#pragma pack(push, 1)\n", tdecls, pdata,
                "#pragma pack(pop)\n\n/* ---- data ---- */\n", data);
-        Append(result, "\n/* ---- includes ---- */\n", includes,
-               "\n/* ---- extern prototypes ---- */\n", externs,
+        Append(result, "\n/* ---- extern prototypes ---- */\n", externs,
                "\n/* ---- prototypes ---- */\n", protos, "\n/* ---- code ---- */\n", code);
     }
 };

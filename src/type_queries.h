@@ -13,16 +13,16 @@ struct StableTypeGraph {
     bool Ready(TypeExpr *t) {
         if (!t) return false;
         if (known.count(t)) return true;
-        vector<TypeExpr *> seen;
+        small_vector<TypeExpr *, 16> seen;
         if (!Visit(t, seen)) return false;
-        // Cache only the root after the WHOLE graph succeeded. A descendant
-        // in a cycle may have depended on an ancestor that later fails.
-        known.insert(t);
+        // Once the whole reachable subgraph succeeded, every type visited on
+        // the way is ready too.
+        for (auto s : seen) known.insert(s);
         return true;
     }
 
 private:
-    bool Visit(TypeExpr *t, vector<TypeExpr *> &seen) {
+    bool Visit(TypeExpr *t, small_vector<TypeExpr *, 16> &seen) {
         if (!t) return false;
         if (known.count(t) || find(seen.begin(), seen.end(), t) != seen.end()) return true;
         seen.push_back(t);

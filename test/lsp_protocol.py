@@ -284,7 +284,10 @@ def check_builtin_docs_sync(repo):
         return entries
 
     ref_members = table_entries(section_block(ref_text, r"### Members\n", r"\n### "), member_recv="a")
-    ref_pools = table_entries(section_block(ref_text, r"## 14\. Reusable pools\n", r"\n## "), member_recv="a")
+    pools = section_block(ref_text, r"## 14\. Reusable pools\n", r"\n## ")
+    # The linear operations tabled there are the library's, written in Goose, and no builtins.
+    pools = re.sub(r"\n### Linear handles\n.*?(?=\n### |\Z)", "\n", pools, flags=re.S)
+    ref_pools = table_entries(pools, member_recv="a")
     ref_threads = table_entries(section_block(ref_text, r"## 22\. Threads\n", r"\n---"))
     ref_serial = table_entries(section_block(ref_text, r"## 23\. Serialization\n", r"\n---"))
     sec25 = section_block(ref_text, r"## 25\. Builtins\n", r"\n---")
@@ -299,7 +302,8 @@ def check_builtin_docs_sync(repo):
     for tbl in (ref_members, ref_pools, ref_threads, ref_serial):
         canonical.update(tbl)
     for name in ("print", "str", "format", "assert", "abort", "exit", "copy", "default",
-                 "embed_file", "embed_shader", "src_file", "src_line"):
+                 "take", "replace", "resume", "result", "embed_file", "embed_shader", "src_file",
+                 "src_line"):
         if name not in ref_sec25:
             raise RuntimeError(f"reference.md §25 missing {name}")
         canonical[name] = ref_sec25[name]
@@ -615,6 +619,73 @@ def check_lsp_protocol(exe, base):
                              for inner, outer in zip(chain, chain[1:]))
                 if {"start": position(s), "end": position(e)} not in chain or not nested:
                     fail(f"selection {pos} lacks {want}", got)
+            elif kind == "highlight":
+                # `highlight L:C N`: N highlights of the name at the position,
+                # each spelling that name, the declaration's a write.
+                # `highlight L:C N W`: and W of them writes (the declaration
+                # and assignments); without W, at most the declaration.
+                pos, want, *writes = rest.split()
+                p = position(pos)
+                got = client.request("textDocument/documentHighlight", {**doc, "position": p})
+                # The name around the position, or just before it.
+                ltext, ch = lines[p["line"]], p["character"]
+                while ch > 0 and (ch >= len(ltext) or not re.match(r"\w", ltext[ch])) and re.match(r"\w", ltext[ch - 1]):
+                    ch -= 1
+                while ch > 0 and re.match(r"\w", ltext[ch - 1]):
+                    ch -= 1
+                leaf = re.match(r"\w+", ltext[ch:]).group()
+                nwrites = sum(h["kind"] == 3 for h in got or [])
+                if (len(got or []) != int(want) or any(text_at(h["range"]) != leaf for h in got) or
+                        (nwrites != int(writes[0]) if writes else nwrites > 1)):
+                    fail(f"highlight {pos} is not {want} of {leaf}", got)
+            elif kind == "typedef":
+                # `typedef L:C -> L:C` (in this file) or `-> none`.
+                pos, _, target = rest.split()
+                got = client.request("textDocument/typeDefinition", {**doc, "position": position(pos)})
+                if target == "none":
+                    if got:
+                        fail(f"type definition {pos} is not none", got)
+                elif not got or got["uri"].lower() != uri.lower() or got["range"]["start"] != position(target):
+                    fail(f"type definition {pos} is not at {target}", got)
+            elif kind == "prepare":
+                # `prepare L:C NAME`: the range of NAME, with it as the
+                # placeholder; `prepare L:C error`: refused.
+                pos, want = rest.split()
+                m = client.request("textDocument/prepareRename", {**doc, "position": position(pos)}, raw=True)
+                if want == "error":
+                    if "error" not in m:
+                        fail(f"prepare rename {pos} was not refused", m)
+                    continue
+                r = m.get("result")
+                if not r or r["placeholder"] != want or text_at(r["range"]) != want:
+                    fail(f"prepare rename {pos} is not {want}", m)
+            elif kind == "action":
+                # `action L "TITLE" -> "LINE"`: the published diagnostic on line L
+                # has a quick fix titled TITLE, which makes line L read LINE;
+                # `action L none`: it has none.
+                m2 = re.match(r'(\d+) (?:none|"([^"]*)" -> "(.*)")$', rest)
+                at, title, after = int(m2.group(1)), m2.group(2), m2.group(3)
+                ds = [d for d in diags if d["range"]["start"]["line"] == at - 1]
+                if len(ds) != 1:
+                    fail(f"action {at}: not one diagnostic on the line", diags)
+                got = client.request("textDocument/codeAction", {**doc, "range": ds[0]["range"],
+                                                                "context": {"diagnostics": ds, "only": ["quickfix"]}})
+                if title is None:
+                    if got:
+                        fail(f"action {at} is not none", got)
+                    continue
+                act = next((a for a in got or [] if a["title"] == title and a["kind"] == "quickfix"), None)
+                if not act or act["diagnostics"] != ds:
+                    fail(f"action {at} lacks {title}", got)
+                edits = act["edit"]["changes"].get(uri, act["edit"]["changes"].get(uri.lower(), []))
+                line_text = lines[at - 1]
+                for e in sorted(edits, key=lambda e: -e["range"]["start"]["character"]):
+                    if e["range"]["start"]["line"] != at - 1 or e["range"]["end"]["line"] != at - 1:
+                        fail(f"action {at} edits another line", act)
+                    s_, e_ = e["range"]["start"]["character"], e["range"]["end"]["character"]
+                    line_text = line_text[:s_] + e["newText"] + line_text[e_:]
+                if line_text != after:
+                    fail(f"action {at} {title} makes {line_text!r}, not {after!r}", act)
             else:
                 raise RuntimeError(f"lsp: unknown query {kind} in {path.name}")
         got = sorted(d["range"]["start"]["line"] + 1 for d in diags if d["severity"] == 1)
@@ -744,6 +815,12 @@ def check_lsp_protocol(exe, base):
     builtins = fixtures / "builtins.goose"
     buitext = builtins.read_text(encoding="utf-8")
     queries(builtins, buitext, open_fixture(builtins, buitext))
+    check_editor_features(client, fixtures, open_fixture, queries, fail)
+    # Constant initializer hover values: checker-folded numbers, bool/string
+    # literals, let/const keywords, refwrite suppression, and clone agreement.
+    const_hover = fixtures / "const_hover.goose"
+    chtext = const_hover.read_text(encoding="utf-8")
+    queries(const_hover, chtext, open_fixture(const_hover, chtext))
 
     # Roots as files open and close (docs/design/language_server.md §4),
     # judged by the diagnostics an editor has once a request has had the
@@ -942,6 +1019,135 @@ def check_lsp_protocol(exe, base):
         raise RuntimeError(f"goose lsp exited with {code}:\n{tc.decode(two.p.stderr.read())}")
     check_buffer_imports(exe, base / "buffer_imports")
     check_position_encodings(exe, fixtures, fail)
+
+
+def check_editor_features(client, fixtures, open_fixture, queries, fail):
+    """Document highlights, type definitions, prepare rename and quick fixes
+    (the queries of editor.goose and the editor_unknown fixtures); the fix-all
+    action; and formatting of a range and on a keystroke, which change only
+    the lines asked about."""
+    editor = fixtures / "editor.goose"
+    etext = editor.read_text(encoding="utf-8")
+    uri = uri_of(editor)
+    doc = {"textDocument": {"uri": uri}}
+    queries(editor, etext, open_fixture(editor, etext))
+    for name in ("editor_highlight_writes.goose",):
+        f = fixtures / name
+        ftext = f.read_text(encoding="utf-8")
+        queries(f, ftext, open_fixture(f, ftext))
+    ed = fixtures / "editor_edges.goose"
+    edtext = ed.read_text(encoding="utf-8")
+    queries(ed, edtext, open_fixture(ed, edtext))
+    for n in ("", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13"):
+        f = fixtures / f"editor_unknown{n}.goose"
+        ftext = f.read_text(encoding="utf-8")
+        queries(f, ftext, open_fixture(f, ftext))
+
+    nowhere = {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}}
+    got = client.request("textDocument/codeAction", {**doc, "range": nowhere,
+                                                    "context": {"diagnostics": [], "only": ["source.fixAll"]}})
+    fixall = [a for a in got or [] if a["kind"] == "source.fixAll.goose"]
+    if len(fixall) != 1 or len(fixall[0]["edit"]["changes"][uri]) != 2:
+        fail("fix-all of the redundant &s", got)
+    got = client.request("textDocument/codeAction", {**doc, "range": nowhere,
+                                                    "context": {"diagnostics": [], "only": ["refactor"]}})
+    if got:
+        fail("code actions of a kind not offered", got)
+
+    # Two functions unformatted: a range over the second changes only its
+    # lines, a keystroke on a line only that line.
+    unformatted = "fn a()  ->  i64 {\n  return   1;\n}\n\nfn b()  ->  i64 {\n  return   2;\n}\n"
+    path = fixtures / "editor_unformatted.goose"
+    furi = uri_of(path)
+    client.send("textDocument/didOpen", {"textDocument": {"uri": furi, "languageId": "goose", "version": 1,
+                                                          "text": unformatted}}, request=False)
+    client.diagnostics_for(furi)
+    fdoc = {"textDocument": {"uri": furi}, "options": {"tabSize": 4, "insertSpaces": True}}
+    lines_of = lambda edits: sorted({l for e in edits for l in range(e["range"]["start"]["line"], e["range"]["end"]["line"])})
+    got = client.request("textDocument/rangeFormatting", {**fdoc, "range": {
+        "start": {"line": 4, "character": 0}, "end": {"line": 7, "character": 0}}})
+    if lines_of(got or []) != [4, 5] or "fn b() -> i64 {" not in got[0]["newText"]:
+        fail("range formatting", got)
+    got = client.request("textDocument/onTypeFormatting", {**fdoc, "position": {"line": 1, "character": 13}, "ch": ";"})
+    if lines_of(got or []) != [1] or got[0]["newText"] != "    return 1;\n":
+        fail("on-type formatting", got)
+    got = client.request("textDocument/rangeFormatting", {**fdoc, "range": {
+        "start": {"line": 2, "character": 0}, "end": {"line": 4, "character": 0}}})
+    if got != []:
+        fail("range formatting of formatted lines", got)
+    client.send("textDocument/didClose", {"textDocument": {"uri": furi}}, request=False)
+
+    # The same document with \r\n line endings: every formatting edit keeps
+    # them, for the whole document, a range and a keystroke alike, so the
+    # result never mixes line endings.
+    crlf = unformatted.replace("\n", "\r\n")
+    path = fixtures / "editor_unformatted_crlf.goose"
+    curi = uri_of(path)
+    client.send("textDocument/didOpen", {"textDocument": {"uri": curi, "languageId": "goose", "version": 1,
+                                                          "text": crlf}}, request=False)
+    client.diagnostics_for(curi)
+    cdoc = {"textDocument": {"uri": curi}, "options": {"tabSize": 4, "insertSpaces": True}}
+
+    def apply(text, edits):
+        starts = [0] + [i + 1 for i, ch in enumerate(text) if ch == "\n"]
+        off = lambda p: starts[p["line"]] + p["character"]
+        for e in sorted(edits, key=lambda e: (e["range"]["start"]["line"], e["range"]["start"]["character"]),
+                        reverse=True):
+            text = text[:off(e["range"]["start"])] + e["newText"] + text[off(e["range"]["end"]):]
+        return text
+    for what, method, extra in (
+            ("whole", "textDocument/formatting", {}),
+            ("range", "textDocument/rangeFormatting",
+             {"range": {"start": {"line": 4, "character": 0}, "end": {"line": 7, "character": 0}}}),
+            ("keystroke", "textDocument/onTypeFormatting", {"position": {"line": 1, "character": 13}, "ch": ";"})):
+        got = client.request(method, {**cdoc, **extra}) or []
+        after = apply(crlf, got)
+        if not got or "\n" in after.replace("\r\n", ""):
+            fail(f"{what} formatting of a \\r\\n document", {"edits": got, "after": after})
+    after = apply(crlf, client.request("textDocument/rangeFormatting", {**cdoc, "range": {
+        "start": {"line": 4, "character": 0}, "end": {"line": 7, "character": 0}}}))
+    if "fn b() -> i64 {\r\n    return 2;\r\n}" not in after or "fn a()  ->  i64 {\r\n  return   1;" not in after:
+        fail("range formatting of a \\r\\n document changes only its range", after)
+    client.send("textDocument/didClose", {"textDocument": {"uri": curi}}, request=False)
+
+    # A range next to lines the formatter would join or drop (the blank
+    # lines it collapses): only the range's own line changes. A document
+    # with no final newline: a range on the line before the last leaves the
+    # last alone. Positions past the end, or negative, are no crash: past
+    # the end is the end; a range wholly before the start has no edits.
+    for text, rng, want in (
+            ("fn main() {\n  let a = 1;\n\n\n\n      let b = 2;\n        let c = 3;\n    print(a, b, c);\n}\n",
+             ((5, 0), (6, 0)), {5: "    let b = 2;\n"}),
+            ("fn main() {\n  let a = 1;\n  print(a);\n}", ((1, 0), (2, 0)), {1: "    let a = 1;\n"}),
+            ("fn main() {\n  let a = 1;\n    print(a);\n}\n", ((0, 0), (2147483647, 5)), {1: "    let a = 1;\n"}),
+            ("fn main() {\n  let a = 1;\n    print(a);\n}\n", ((-5, 0), (-1, 0)), {})):
+        path = fixtures / "editor_unformatted_edge.goose"
+        euri = uri_of(path)
+        client.send("textDocument/didOpen", {"textDocument": {"uri": euri, "languageId": "goose", "version": 1,
+                                                              "text": text}}, request=False)
+        client.diagnostics_for(euri)
+        edoc = {"textDocument": {"uri": euri}, "options": {"tabSize": 4, "insertSpaces": True}}
+        got = client.request("textDocument/rangeFormatting", {**edoc, "range": {
+            "start": {"line": rng[0][0], "character": rng[0][1]}, "end": {"line": rng[1][0], "character": rng[1][1]}}},
+            raw=True)
+        edits = got.get("result") or []
+        have = {e["range"]["start"]["line"]: e["newText"] for e in edits}
+        if "error" in got or have != want or any(e["range"]["end"]["line"] != e["range"]["start"]["line"] + 1
+                                                 for e in edits):
+            fail(f"range formatting of {rng} in {text!r}", got)
+        if rng[0][0] >= 0:
+            got = client.request("textDocument/onTypeFormatting", {**edoc, "position": {
+                "line": rng[0][0], "character": rng[0][1]}, "ch": ";"}, raw=True)
+            have = {e["range"]["start"]["line"]: e["newText"] for e in got.get("result") or []}
+            if "error" in got or any(l != rng[0][0] for l in have):
+                fail(f"on-type formatting on line {rng[0][0]} of {text!r}", got)
+        got = client.request("textDocument/onTypeFormatting", {**edoc, "position": {"line": -3, "character": 0},
+                                                               "ch": ";"}, raw=True)
+        if "error" in got or got.get("result"):
+            fail("on-type formatting at a negative line", got)
+        client.send("textDocument/didClose", {"textDocument": {"uri": euri}}, request=False)
+        client.diagnostics_for(euri)
+
 
 
 def check_buffer_imports(exe, base):

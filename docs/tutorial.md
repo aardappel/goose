@@ -1035,7 +1035,7 @@ fn main() {
 ```
 
 ```
-3: rect 2 by 3
+3: rect 2.0 by 3.0
 0: label "hello, goose"
 4: label "x"
 1: circle 1.5
@@ -1424,6 +1424,7 @@ selected by the type. The values that may cross must be **flat**: they hold
 no references and no slices, at any depth. Copying them is cheap, because a
 flat Goose value is contiguous, so copying it into the queue is a memcpy.
 
+<!-- check-only -->
 ```goose
 struct Job    { n: i32 }
 struct Result { n: i32, digits: i32 }

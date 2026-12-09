@@ -1,4 +1,3 @@
-// xfail: typecheck cannot assign to let x (§4.4)
 // The argument runs once and gives x its only value before the call (§§2, 4.4).
 fn one(a: i64) -> i64 { a }
 fn main() {

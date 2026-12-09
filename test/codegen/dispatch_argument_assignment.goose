@@ -1,4 +1,3 @@
-// xfail: typecheck cannot assign to let y (§4.4)
 // Exactly one case runs and initializes y; the argument that initializes x runs once (§8.2).
 enum Choice { A, B }
 fn test_assignment(c: Choice, want: i64) {

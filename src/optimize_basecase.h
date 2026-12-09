@@ -264,7 +264,7 @@ struct BaseCaseInliner {
     Node *Try(Call *c) {
         // The template is only good inside the body it was set up for: the
         // global initializers the driver optimizes after its loop are not it.
-        if (!basespec || basespec != o.curspec) return nullptr;
+        if (!basespec || basespec != o.curspec || o.depth + 2 > Optimizer::MAXNEST) return nullptr;
         if (c->spec != basespec || c->builtin >= 0 || !c->dispatch.empty()) return nullptr;
         if (!Is<Ident>(c->callee) && !Is<Dot>(c->callee)) return nullptr;
         auto K = basespec;

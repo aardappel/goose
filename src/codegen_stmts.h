@@ -9,10 +9,12 @@ namespace goose {
 // The block is a region a stack it grows outside every loop can be cached
 // over (TopW), rather than the whole body.
 inline void CodeGen::GenBlockInner(Block *b, Dst d, size_t first, int exitscope) {
+    termjump = false;
     auto region = MarkBlockBegin();
     if (linedirs) blockends.push_back(b->end.line);
     for (auto i = first; i < b->stmts.size(); ++i) GenStmt(b->stmts[i]);
     if (b->tail && !IsVoidT(b->tail->exprtype) && d.k != DK_DISCARD) {
+        termjump = false;
         // An inlined body's tail is a return too: another named result may
         // already occupy its destination, just as at an explicit return.
         auto outer = srcline;
@@ -21,7 +23,14 @@ inline void CodeGen::GenBlockInner(Block *b, Dst d, size_t first, int exitscope)
         else GenAny(b->tail, d);
         srcline = outer;
     }
-    else if (b->tail) GenAt(b->tail, Dst {});
+    else if (b->tail) {
+        termjump = false;
+        GenAt(b->tail, Dst {});
+    }
+    if (termjump) {
+        cscopes.back().saves.clear();
+        cscopes.back().defers.clear();
+    }
     if (linedirs) blockends.pop_back();
     MarkLoopEnd(region);
 }
@@ -57,7 +66,6 @@ inline void CodeGen::GenStmt(Node *n) {
     }
     PopSc();
     srcline = outer;
-    termjump = false;
 }
 
 // ------------------------------------------------------------------
@@ -76,7 +84,8 @@ inline CodeGen::OpenedLoop CodeGen::OpenLoop(Block *bodyb, Node *cond,
                                              const vector<const VarDef *> &binders,
                                              const Dst &d) {
     OpenedLoop lp;
-    lp.divisors = HoistDivisors(bodyb, cond, binders);
+    // A divisor's magic number is a C local, which a yield does not keep.
+    if (!HasYield(bodyb) && !HasYield(cond)) lp.divisors = HoistDivisors(bodyb, cond, binders);
     PushSc(SC_LOOP);
     lp.si = (int)cscopes.size() - 1;
     cscopes[lp.si].brklbl = Lbl();
@@ -457,7 +466,8 @@ inline bool CodeGen::DupLocal(VarDef *v) {
 // function value, and the locals DupLocal refuses are not.
 inline bool CodeGen::Dupable(Node *n) {
     if (!n) return true;
-    if (Is<FunVal>(n) || Is<FnDecl>(n)) return false;
+    // A yield has one label, where its resume continues.
+    if (Is<FunVal>(n) || Is<FnDecl>(n) || Is<Yield>(n)) return false;
     auto path = Is<Ident>(n) || Is<Dot>(n) || Is<Index>(n);
     auto t = n->exprtype;
     if (!path && t && t->kind != TY_VOID &&
@@ -496,9 +506,10 @@ inline string CodeGen::AtLeastLeft(TypeExpr *ct, const string &hi, const string 
 // One copy of a loop's body, from its statement `first` on, in the C loop the
 // caller opened, ending where a continue in it lands.
 inline void CodeGen::GenBodyCopy(Block *bodyb, int si, size_t first) {
+    termjump = false;
     for (auto i = first; i < bodyb->stmts.size(); i++) GenStmt(bodyb->stmts[i]);
     if (bodyb->tail) GenStmt(bodyb->tail);
-    EmitRestores(cscopes[si]);
+    if (!termjump) EmitRestores(cscopes[si]);
     if (cscopes[si].usedcnt) L(cscopes[si].cntlbl, ":;");
 }
 
@@ -675,6 +686,7 @@ inline void CodeGen::GenExitValue(Node *val, int si) {
     GenAny(val, d);
     if (!start.empty())
         LandValue(d.s, ScopeTop0(si), start, d.t ? d.t : val->exprtype, d.lenlv);
+    if (d.k == DK_STACK) exitvalstk = d.s;
 }
 
 // ------------------------------------------------------------------
@@ -1091,7 +1103,7 @@ inline void CodeGen::EmitNrvoFinish(const NrvoDest &nd) {
 
 inline void CodeGen::Epilogue(const string &retv) {
     EmitExitRestores(0);
-    MarkFlush();   // The caller and every later callee read stack tops from memory.
+    MarkExitFlush();   // The caller and every later callee read stack tops from memory.
     for (auto &s : fdstsaves) L(s);
     L(retv.empty() ? "return;" : cat("return ", retv, ";"));
     termjump = true;
@@ -1101,8 +1113,10 @@ inline void CodeGen::Epilogue(const string &retv) {
 // target to propagate to, or is empty when gs_rf already holds it (an
 // intermediate frame passing on a propagation it did not start).
 inline void CodeGen::PropagateReturn(const string &rfval) {
+    propagating = true;
     EmitExitRestores(0);
-    MarkFlush();
+    propagating = false;
+    MarkExitFlush();
     for (auto &s : fdstsaves) L(s);
     if (!rfval.empty()) L("gs_rf = ", rfval, ";");
     if (curinfo->cret >= 0) {

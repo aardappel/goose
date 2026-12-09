@@ -22,6 +22,7 @@ inline void TypeCheck::PushScope(int kind, Node *node) {
 
 inline void TypeCheck::PopScope() {
     auto &s = scopes.back();
+    LinearScopeEnd(s, (int)scopes.size() - 1);
     // A `var x = []` that nothing ever pushed into has no type to give
     // codegen; the scope ending is the last chance to say so.
     for (auto i = s.varbase; i < (int)vars.size(); i++)
@@ -579,9 +580,13 @@ inline VarDef *TypeCheck::ResetLocal(VarDef *previous) {
     auto constuse = previous->constuse;
     auto constwhat = previous->constwhat;
     auto storedinto = previous->storedinto;
+    // The slot of a coroutine's frame it is kept in is the variable's for
+    // every check of its declaration (CoroSlot).
+    auto coroslot = previous->coroslot;
     auto components = std::move(previous->components);
     for (auto c : components) if (c) ResetLocal(c);
     *previous = VarDef {};
+    previous->coroslot = coroslot;
     previous->components = std::move(components);
     previous->captured = captured;
     previous->nonneguse = nonneguse;
@@ -944,6 +949,7 @@ inline TypeCheck::FlowState TypeCheck::SaveFlow() {
     EachNamedVar((int)frames.size() - 1, CurRealFrame().spec, [&](int i) {
         auto v = vars[i];
         f.locals.push_back({ i, v, { v->assigned, v->maybeassigned, v->narrowed } });
+        if (v->linear || v->linearborrow) f.lin.push_back({ i, v, v->lin });
     });
     // Globals' narrowing participates too (assignment in branches).
     for (auto v : narrowedglobals)
@@ -960,10 +966,21 @@ inline void TypeCheck::RestoreFlow(const FlowState &f) {
         e.var->maybeassigned = e.state.maybeassigned;
         e.var->narrowed = e.state.narrowed;
     }
+    for (auto &l : f.lin)
+        if (InScope(l.var, l.index)) l.var->lin = l.flow;
     for (auto v : narrowedglobals) v->narrowed = nullptr;
     for (auto [v, narrowed] : f.globals) v->narrowed = narrowed;
     reachable = f.reachable;
     cur.kills = f.kills;
+}
+
+inline TypeCheck::FlowMark TypeCheck::MarkFlow() {
+    return { SaveFlow(), cur.linearfresh.size() };
+}
+
+inline void TypeCheck::RewindFlow(const FlowMark &m) {
+    RestoreFlow(m.flow);
+    if (cur.linearfresh.size() > m.fresh) cur.linearfresh.resize(m.fresh);
 }
 
 inline TypeCheck::FlowState TypeCheck::JoinFlow(const FlowState &a, const FlowState &b) {
@@ -979,6 +996,12 @@ inline TypeCheck::FlowState TypeCheck::JoinFlow(const FlowState &a, const FlowSt
             return f.locals[p].state;
         return {};
     };
+    auto linat = [](const FlowState &f, size_t &p, const LinearEntry &l) -> LinearFlow {
+        while (p < f.lin.size() && f.lin[p].index < l.index) p++;
+        if (p < f.lin.size() && f.lin[p].index == l.index && f.lin[p].var == l.var)
+            return f.lin[p].flow;
+        return {};
+    };
     auto joined = SaveFlow();
     size_t p = 0, q = 0;
     for (auto &e : joined.locals) {
@@ -986,6 +1009,11 @@ inline TypeCheck::FlowState TypeCheck::JoinFlow(const FlowState &a, const FlowSt
         e.state = { (!a.reachable || aa.assigned) && (!b.reachable || bb.assigned),
                     (a.reachable && aa.maybeassigned) || (b.reachable && bb.maybeassigned),
                     narrow(aa.narrowed, bb.narrowed) };
+    }
+    p = q = 0;
+    for (auto &l : joined.lin) {
+        auto aa = linat(a, p, l), bb = linat(b, q, l);
+        l.flow = !a.reachable ? bb : !b.reachable ? aa : JoinLinear(aa, bb);
     }
     // A global stays narrowed where every reachable side narrowed it.
     if (!a.reachable) joined.globals = b.globals;
@@ -1021,30 +1049,40 @@ inline void TypeCheck::MergeFlow(const FlowState &a, const FlowState &b) {
 
 // Optional narrowing (§3.8): a bare optional variable as a condition, and
 // the obvious compositions. `sense` = the region where cond is true.
-inline void TypeCheck::NarrowCond(Node *cond, bool sense) {
+// `linearonly` leaves the types alone and settles just what a linear optional
+// found null owes, where a `while` exits on its condition.
+inline void TypeCheck::NarrowCond(Node *cond, bool sense, bool linearonly) {
     if (auto id = Is<Ident>(cond)) {
         if (!id->vdef) return;
         auto t = id->vdef->type;
-        if (t && t->kind == TY_REF && t->ref->optional && sense && !id->vdef->narrowed)
+        if (t && t->kind == TY_REF && t->ref->optional && sense && !id->vdef->narrowed &&
+            !linearonly)
             SetNarrowed(id->vdef, NarrowedRef(t, cond->line));
+        // A linear optional found null holds nothing: there is no obligation
+        // left on this path.
+        if (t && IsOptional(t) && !sense && id->vdef->linear && id->vdef->lin.state == LS_HELD) {
+            id->vdef->lin.state = LS_EMPTY;
+            id->vdef->lin.at = cond;
+        }
         return;
     }
     if (auto u = Is<Unary>(cond)) {
-        if (u->op == T_NOT) NarrowCond(u->child, !sense);
+        if (u->op == T_NOT) NarrowCond(u->child, !sense, linearonly);
         return;
     }
     if (auto b = Is<Binary>(cond)) {
         if ((b->op == T_ANDAND && sense) || (b->op == T_OROR && !sense)) {
-            NarrowCond(b->left, sense);
-            for (auto v : b->rightkills) v->narrowed = nullptr;
-            NarrowCond(b->right, sense);
+            NarrowCond(b->left, sense, linearonly);
+            if (!linearonly)
+                for (auto v : b->rightkills) v->narrowed = nullptr;
+            NarrowCond(b->right, sense, linearonly);
             return;
         }
         // o != null narrows where true; o == null narrows where false.
         if (b->op == T_EQ || b->op == T_NEQ) {
             auto other = Is<NullLit>(b->left) ? b->right
                                               : Is<NullLit>(b->right) ? b->left : nullptr;
-            if (other) NarrowCond(other, b->op == T_NEQ ? sense : !sense);
+            if (other) NarrowCond(other, b->op == T_NEQ ? sense : !sense, linearonly);
         }
         return;
     }
@@ -1068,6 +1106,7 @@ inline void TypeCheck::NoteHolderBinding(VarDef *d, const Val &v, Node *at) {
 inline TypeExpr *TypeCheck::NarrowedRef(TypeExpr *t, Line l) {
     auto r = ast.RefTo(t->ref->sub, l);
     r->cq = t->cq;
+    r->lq = t->lq;
     return r;
 }
 
@@ -1181,6 +1220,11 @@ inline Val TypeCheck::MergeVals(const Val &a, bool areach, const Val &b, bool br
 // array a whole-array slice of itself, and they point where that says.
 inline Val TypeCheck::JoinBranches(const Val &a, bool areach, const Val &b, bool breach,
                                    Node *at, bool wantvalue, bool onjoin) {
+    if (!areach && !breach) {
+        auto v = b;
+        v.nominal = a.nominal && b.nominal && TypeEq(a.nominal, b.nominal) ? b.nominal : nullptr;
+        return v;
+    }
     if (!areach) return b;
     if (!breach) return a;
     auto elem = [](const Val &x) -> TypeExpr * {
@@ -1467,31 +1511,44 @@ inline Val TypeCheck::CheckIf(IfExpr *x, TypeExpr *expected, bool wantvalue) {
     x->flat = last == x && x->elseb && entry.reachable && !bflow.reachable;
     RestoreFlow(entry);
     MergeFlow(aflow, bflow);
+    LinearAgree(x, "if");
     if (!wantvalue) return VoidVal();
     auto v = JoinBranches(tv, aflow.reachable, ev, bflow.reachable, x, wantvalue, onjoin);
     // On joinpath the construct that started it makes the copy (CheckJoin).
     return onjoin ? v : TempCopy(v);
 }
 
+inline Val TypeCheck::CheckBranchBody(Node *&body, TypeExpr *expected, bool wantvalue, bool onpath,
+                                      bool onjoin) {
+    if (!wantvalue) {
+        CheckStmtExpr(body);
+        return VoidVal();
+    }
+    PathScope ps(*this, onpath ? body : nullptr);
+    JoinPathScope js(*this, onjoin ? body : nullptr);
+    return CheckValue(body, expected, false, CopiesBranch(expected));
+}
+
+inline Val TypeCheck::CheckBlockBody(Block *b, TypeExpr *expected, bool wantvalue, bool onpath,
+                                     bool onjoin) {
+    BlockScope bs(*this, b);
+    CheckStmts(b);
+    if (!b->tail) return VoidVal();
+    auto v = CheckBranchBody(b->tail, expected, wantvalue, onpath, onjoin);
+    if (wantvalue)
+        DeferShrinksAtExit(b->tail, v, expected ? expected : v.type, blockpos.back().scopeidx,
+                           "end a block with");
+    return v;
+}
+
 inline Val TypeCheck::CheckBlockVal(Block *b, TypeExpr *expected, bool wantvalue) {
     auto onpath = argpath == b;
     auto onjoin = joinpath == b;
     PushScope(b->expansionboundary ? SK_EXPANSION : SK_PLAIN);
-    BlockScope bs(*this, b);
-    CheckStmts(b);
-    Val v = VoidVal();
-    if (b->tail) {
-        if (wantvalue) {
-            PathScope ps(*this, onpath ? b->tail : nullptr);
-            JoinPathScope js(*this, onjoin ? b->tail : nullptr);
-            v = CheckValue(b->tail, expected, false, CopiesBranch(expected));
-        } else {
-            CheckStmtExpr(b->tail);
-        }
-    } else if (wantvalue && reachable && expected && expected->kind != TY_VOID) {
+    auto v = CheckBlockBody(b, expected, wantvalue, onpath, onjoin);
+    if (!b->tail && wantvalue && reachable && expected && expected->kind != TY_VOID)
         Error(b, "block used as a value must end in an expression");
-    }
-    if (!reachable) v.type = nullptr;  // Bottom: the block never produces.
+    if (!reachable) Bottom(v);  // The block never produces.
     PopScope();
     CheckBranchRoot(v, CurDepth(), b->tail, "block");
     b->exprtype = v.type ? v.type : ast.voidtype;
@@ -1543,16 +1600,9 @@ inline Val TypeCheck::CheckMatch(MatchExpr *m, TypeExpr *expected, bool wantvalu
         RestoreFlow(entry);
         PushScope(SK_PLAIN);
         if (binder) vars.push_back(binder);
-        Val av;
-        if (wantvalue) {
-            PathScope ps(*this, onpath ? arm.body : nullptr);
-            JoinPathScope js(*this, onjoin ? arm.body : nullptr);
-            av = CheckValue(arm.body, expected, false, CopiesBranch(expected));
-        } else {
-            CheckStmtExpr(arm.body);
-        }
+        auto av = CheckBranchBody(arm.body, expected, wantvalue, onpath, onjoin);
         auto aflow = SaveFlow();
-        if (!reachable) av.type = nullptr;
+        if (!reachable) Bottom(av);
         PopScope();
         CheckBranchRoot(av, CurDepth(), arm.body, "match arm");
         if (first) {
@@ -1676,6 +1726,15 @@ inline Val TypeCheck::CheckMatch(MatchExpr *m, TypeExpr *expected, bool wantvalu
             }
             DoArm(arm, binder);
         }
+        // A value a yield's `as` list narrowed is one of the listed variants.
+        const vector<SVariant *> *oneof = nullptr;
+        if (auto y = Is<Yield>(m->scrutinee); y && y->accepts.size() > 1) oneof = &y->accepts;
+        if (auto id = Is<Ident>(m->scrutinee); id && id->vdef && !id->vdef->oneof.empty())
+            oneof = &id->vdef->oneof;
+        if (oneof)
+            for (size_t i = 0; i < en->variants.size(); i++)
+                covered[i] = covered[i] ||
+                             find(oneof->begin(), oneof->end(), &en->variants[i]) == oneof->end();
         if (!haswild)
             for (size_t i = 0; i < en->variants.size(); i++)
                 if (!covered[i])
@@ -1800,6 +1859,7 @@ inline Val TypeCheck::CheckMatch(MatchExpr *m, TypeExpr *expected, bool wantvalu
     }
     if (!first) RestoreFlow(acc);
     reachable = resultreach;
+    LinearAgree(m, "match");
     if (!wantvalue) return VoidVal();
     return onjoin ? result : TempCopy(result);
 }
@@ -1816,24 +1876,14 @@ inline Val TypeCheck::CheckEarlyBlock(EarlyBlock *x, TypeExpr *expected, bool wa
         scopes.back().onjoinpath = onjoin;
         scopes.back().inreturn = inreturn;
     }
-    BlockScope bs(*this, x->body);
-    CheckStmts(x->body);
-    Val v = VoidVal();
-    if (x->body->tail) {
-        if (wantvalue) {
-            PathScope ps(*this, onpath ? x->body->tail : nullptr);
-            JoinPathScope js(*this, onjoin ? x->body->tail : nullptr);
-            v = CheckValue(x->body->tail, expected, false, CopiesBranch(expected));
-        } else {
-            CheckStmtExpr(x->body->tail);
-        }
-    }
+    auto v = CheckBlockBody(x->body, expected, wantvalue, onpath, onjoin);
     if (!reachable) v.type = nullptr;
     auto sc = scopes.back();
     PopScope();
     x->body->exprtype = v.type ? v.type : ast.voidtype;
     JoinBreakFlow(sc, true);
     reachable = reachable || sc.hasbreak;  // Exits via the tail or any break.
+    LinearAgree(x, "block");
     if (!wantvalue) return VoidVal();
     CheckBranchRoot(v, CurDepth(), x->body->tail, "block");
     if (sc.breaktype) CheckBranchRoot(sc.breakvalue, CurDepth(), x, "block");
@@ -1846,9 +1896,7 @@ inline Val TypeCheck::CheckEarlyBlock(EarlyBlock *x, TypeExpr *expected, bool wa
 // A loop body: its statements, then a tail that is a statement like any
 // other (only a `break` gives a loop a value, §6.5).
 inline void TypeCheck::CheckLoopBody(Block *body) {
-    BlockScope bs(*this, body);
-    CheckStmts(body);
-    if (body->tail) CheckStmtExpr(body->tail);
+    CheckBlockBody(body, nullptr, false, false, false);
 }
 
 // A loop, whatever its header, checked to a fixpoint of what its body
@@ -1894,6 +1942,18 @@ inline TypeCheck::Scope TypeCheck::CheckLoopPasses(Node *x, FlowState &head,
         auto lp = cur.looppasses.back();
         cur.looppasses.pop_back();
         auto next = sc.backedges ? JoinFlow(entry, sc.backedge) : entry;
+        // A linear variable held on entry that an iteration consumed: the
+        // next pass meets it at the consume, which says so (UseLinear).
+        if (linearused) {
+            size_t p = 0;
+            for (auto &l : next.lin) {
+                if (l.flow.state != LS_MIXED) continue;
+                while (p < entry.lin.size() && entry.lin[p].index < l.index) p++;
+                if (p < entry.lin.size() && entry.lin[p].var == l.var &&
+                    entry.lin[p].flow.state != LS_MIXED)
+                    l.flow.claim = -1;
+            }
+        }
         auto changed = lp.changed || !SameFlow(next, head);
         head = next;
         if (changed) continue;
@@ -1922,6 +1982,7 @@ inline Val TypeCheck::CheckLoop(LoopExpr *x, TypeExpr *expected, bool wantvalue)
     });
     JoinBreakFlow(sc, false);
     reachable = sc.hasbreak;  // A loop only exits via break.
+    LinearAgree(x, "loop");
     if (!wantvalue || !sc.breaktype) return VoidVal();
     CheckBranchRoot(sc.breakvalue, CurDepth(), x, "loop");
     return onjoin ? sc.breakvalue : TempCopy(sc.breakvalue);
@@ -1941,7 +2002,9 @@ inline void TypeCheck::CheckWhile(While *x) {
         CheckLoopBody(x->body);
     });
     RestoreFlow(exit);
+    if (linearused) NarrowCond(x->cond, false, true);
     JoinBreakFlow(sc, true);
+    LinearAgree(x, "loop");
 }
 
 inline void TypeCheck::CheckFor(ForLoop *x) {
@@ -2055,7 +2118,7 @@ inline void TypeCheck::CheckFor(ForLoop *x) {
             if (intemp) NoRelRefTempRead(x->iter, t, elem);
             x->iterkind = t->kind == TY_ARRAY ? IK_ARRAY : IK_SLICE;
             // Non-fixed elements bind by reference either way (§4.1).
-            if (x->byref && ClassOf(elem) != SC_FIXED) {
+            if (x->byref && ClassOf(elem) != SC_FIXED && !InGenericCode()) {
                 Warn(x, "redundant &: elements of this type bind by reference without it "
                         "(§4.1)");
             }
@@ -2073,6 +2136,22 @@ inline void TypeCheck::CheckFor(ForLoop *x) {
                     Error(x, "elements containing relative references require the "
                              "&x binding form (copies are not supported)");
                 bindtype = LoadType(elem);
+            }
+            // An element holding a linear value is not copied out of the array
+            // (docs/design/ownership.md 4.2): a struct of them binds by
+            // reference, and a handle as the borrow of it, its plain type.
+            if (HoldsLinear(elem)) {
+                if (!elem->lq) {
+                    if (!byref)
+                        Error(x, cat("elements holding linear values (", TypeStr(elem), ") are not "
+                                     "copied: bind them by reference, as for &", x->var, " in ..."));
+                } else if (byref && elem->kind != TY_REF) {
+                    Error(x, cat("a linear value's slot is not bound by reference: `for ", x->var,
+                                 " in ...` borrows each ", TypeStr(elem),
+                                 ", and take() or pop() moves one out"));
+                } else {
+                    bindtype = ast.BorrowedOf(bindtype);
+                }
             }
         } else {
             Error(x, cat("cannot iterate a value of type ", TypeStr(t)));
@@ -2104,8 +2183,35 @@ inline void TypeCheck::CheckFor(ForLoop *x) {
     auto readback = IsRefOrSlice(bindtype) && elemtype && (!byref || elemtype->kind == TY_REF);
     if (readback) iterprov.writable = SlotLoadWritable(elemtype, iterprov.writable);
     auto seqprov = iterprov;
+    // The references on the path to a sequence walked in place are loaded
+    // again before every iteration (§6.5), so an optional variable there
+    // must still be narrowed where the body leads back to the head.
+    VarDef *pathopt = nullptr;
+    if (x->iterkind == IK_ARRAY || x->iterkind == IK_SLICE) {
+        auto unwrap = [](Node *n) {
+            auto u = Is<Unary>(n);
+            if (u && u->op == T_BITAND &&
+                (Is<Ident>(u->child) || Is<Dot>(u->child) || Is<Index>(u->child)) &&
+                u->child->exprtype && u->child->exprtype->kind != TY_REF)
+                return u->child;
+            return n;
+        };
+        auto p = unwrap(x->iter);
+        for (;;) {
+            if (auto d = Is<Dot>(p)) p = unwrap(d->obj);
+            else if (auto ix = Is<Index>(p)) p = unwrap(ix->obj);
+            else break;
+        }
+        if (auto id = Is<Ident>(p); id && id->vdef && id->vdef->narrowed &&
+                                    IsOptional(id->vdef->type))
+            pathopt = id->vdef;
+    }
     auto head = SaveFlow();
     auto sc = CheckLoopPasses(x, head, [&] {
+        if (pathopt && !pathopt->narrowed)
+            Error(x->iter, cat("optional value must be narrowed (if/guard/assert) before use: "
+                               "the loop reads ", pathopt->name, " again before every "
+                               "iteration, and its body may rebind it (§6.5)"));
         if (readback) {
             auto slotread = SlotReadable(elemtype);
             auto rb = ReadBackRoot(elemtype, seqprov, seqprov.byteview,
@@ -2138,9 +2244,15 @@ inline void TypeCheck::CheckFor(ForLoop *x) {
             idx->assigned = idx->maybeassigned = true;
             x->idxdef = idx;
         }
+        // In a coroutine's body, what the loop counts with is variables of
+        // its own, which a yield in the body keeps with the binders.
+        if (x->iterkind == IK_RANGE) CoroForVars(x, x->iter->exprtype, x->iter->exprtype);
+        else if (x->iterkind == IK_COUNT) CoroForVars(x, x->iter->exprtype, x->iter->exprtype);
+        else CoroForVars(x, ast.inttypes[IS_I64], nullptr);
         CheckLoopBody(x->body);
     });
     JoinBreakFlow(sc, true);
+    LinearAgree(x, "loop");
 }
 
 inline int TypeCheck::RealFrameIndex() {
@@ -2198,6 +2310,7 @@ inline void TypeCheck::CheckBreak(Break *b) {
             DestScope ds(*this, unstored ? Dest {} : scopes[si].breakdest);
             v = CheckValue(b->val, expected, false, CopiesBranch(be));
         }
+        DeferShrinksAtExit(b->val, v, expected ? expected : v.type, si, "break with");
         // The construct's value is a new one: the break's type and what its
         // references point at, never the operand's storage or literal form,
         // but for a number's: an integer constant, or a float of literals,
@@ -2244,6 +2357,8 @@ inline void TypeCheck::CheckBreak(Break *b) {
             Error(b, "this construct mixes valueless and valued breaks");
         sc.valuelessbreak = true;
     }
+    RequireLinearConsumed(scopes[si].varbase, b, "this break", nullptr);
+    RunLinearClaims(si);
     NoteBreak(si);
     reachable = false;
 }
@@ -2276,6 +2391,8 @@ inline void TypeCheck::CheckContinue(Node *n) {
     if (si == -2) Error(n, "continue cannot cross a const for expansion boundary");
     if (si == -3) JumpLeavesDefer(n, "continue");
     if (si < 0) Error(n, "continue outside of a loop");
+    RequireLinearConsumed(scopes[si].varbase, n, "this continue", nullptr);
+    RunLinearClaims(si);
     auto &sc = scopes[si];
     sc.backedge = sc.backedges ? JoinFlow(sc.backedge, SaveFlow()) : SaveFlow();
     sc.backedges = true;
@@ -2306,19 +2423,53 @@ inline void TypeCheck::CheckDefer(Defer *d) {
     if (frames.back().isdefault || !real.sf || !real.spec)
         Error(d, "defer outside of a function: a global initializer has no scope exit (§6.6)");
     real.spec->hasdefer = true;
+    // What another specialization's check of this body recorded names that
+    // check's variables.
+    defershrinks.erase(d);
     auto saved = SaveFlow();
     for (auto &e : saved.locals)
         if (e.var->isvar) e.var->narrowed = nullptr;
-    for (auto g : ast.globals)
-        for (auto v : g->defs)
-            if (v->isvar) v->narrowed = nullptr;
+    for (auto v : narrowedglobals)
+        if (v->isvar) v->narrowed = nullptr;
+    auto linearbefore = SaveLinear();
     PushScope(SK_DEFER, d);
-    deferbodies++;
-    CheckBlockVal(d->body, nullptr, false);
-    deferbodies--;
+    {
+        Saved<int> db(deferbodies, deferbodies + 1);
+        CheckBlockVal(d->body, nullptr, false);
+    }
     PopScope();
+    // A linear variable the body consumes it claims (docs/design/ownership.md
+    // 4.3): every exit of the block the defer is written in then releases
+    // it, and until one does the code after the defer may still use it.
+    vector<VarDef *> claimed;
+    for (auto &[v, before] : linearbefore.vars)
+        if (v->lin.state == LS_CONSUMED && before.state == LS_HELD) claimed.push_back(v);
     RestoreFlow(saved);
+    RestoreLinear(linearbefore);
+    for (auto v : claimed) {
+        v->lin.state = LS_CLAIMED;
+        v->lin.claim = scopes.back().serial;
+        v->lin.at = d;
+        scopes.back().linearclaims = true;
+    }
+    if (!d->linearguard) {
+        scopes.back().hasdefer = true;
+        scopes.back().deferline = d->line;
+    }
     d->exprtype = ast.voidtype;
+}
+
+// The scope of the innermost defer body the code being checked is written
+// in, as InDeferBody finds one; -1 for none.
+inline int TypeCheck::DeferDepth() {
+    for (auto fi = (int)frames.size() - 1; fi >= 0;) {
+        auto hi = fi + 1 < (int)frames.size() ? frames[fi + 1].scopebase : (int)scopes.size();
+        for (auto i = hi - 1; i >= frames[fi].scopebase; i--)
+            if (scopes[i].kind == SK_DEFER) return i;
+        if (!frames[fi].isfunval) break;
+        fi = frames[fi].lexframe;
+    }
+    return -1;
 }
 
 // Whether the code being checked is written in a defer body: one of the
@@ -2354,6 +2505,61 @@ inline void TypeCheck::NoteDeferMention(VarDef *v) {
     }
 }
 
+// A shrink in the code being checked, for each defer body it is lexically
+// in, as NoteDeferMention finds them: the body runs at an exit of its
+// block, after the value that exit carries out is complete.
+inline void TypeCheck::NoteDeferShrink(VarDef *root, TypeExpr *bound, bool growonly) {
+    if (!root) return;
+    for (auto fi = (int)frames.size() - 1; fi >= 0; fi = frames[fi].lexframe) {
+        auto hi = fi + 1 < (int)frames.size() ? frames[fi + 1].scopebase : (int)scopes.size();
+        for (auto i = hi - 1; i >= frames[fi].scopebase; i--) {
+            if (scopes[i].kind != SK_DEFER) continue;
+            auto &v = defershrinks[(Defer *)scopes[i].node];
+            DeferShrink s { root, bound, growonly };
+            if (find(v.begin(), v.end(), s) == v.end()) v.push_back(s);
+        }
+    }
+}
+
+// A value an exit carries out of the scopes from `from` on, a return's, a
+// block's tail or a break's, is complete before the defer bodies registered
+// in the blocks it leaves run (§6.6). Of type t, a reference or slice in it
+// may not point into an array one of those bodies shrinks (§5.1, §5.2), as
+// a variable used after the shrink may not.
+inline void TypeCheck::DeferShrinksAtExit(Node *at, const Val &v, TypeExpr *t, int from,
+                                          const char *exit) {
+    if (defershrinks.empty() || !t) return;
+    auto isrs = IsRefOrSlice(t);
+    if (!isrs && !HoldsPlainRef(t)) return;
+    auto roots = isrs ? v.AsRoots() : ContentsOf(v);
+    auto pointee = isrs ? PointeeOf(t) : nullptr;
+    for (auto &bp : blockpos) {
+        if (bp.scopeidx < from) continue;
+        auto &stmts = bp.block->stmts;
+        for (size_t j = 0; j < bp.idx && j < stmts.size(); j++) {
+            auto d = Is<Defer>(stmts[j]);
+            if (!d) continue;
+            auto it = defershrinks.find(d);
+            if (it == defershrinks.end()) continue;
+            for (auto &s : it->second) {
+                if (!ShrinkMayFree(s.root, s.bound, s.growonly, pointee, v.byteview)) continue;
+                auto into = roots.Any([&](const RootAlt &a) {
+                    // An exact null root is static data, an inexact one
+                    // the globals' depth.
+                    if (!a.root) return !a.exact && Depth(s.root) <= 0;
+                    if (DifferentComponents(a.root, a.exact || a.projected, s.root, !s.bound))
+                        return false;
+                    return a.root == s.root || (!a.exact && Depth(a.root) >= Depth(s.root));
+                });
+                if (into)
+                    Error(at, cat("cannot ", exit, " a value that may point into ", s.root->name,
+                                  ": the defer at ", Where(d->line), " shrinks it once the value "
+                                  "is complete (§5.1, §6.6)"));
+            }
+        }
+    }
+}
+
 // Checked once every specialization is: what a defer body calls, and what
 // it names of its function's result.
 //
@@ -2373,10 +2579,13 @@ inline void TypeCheck::NoteDeferMention(VarDef *v) {
 // A local the function returns by name is built at its result destination
 // (§7.3, NamedResultOf): after `return x` its bytes are the caller's value
 // and its count is recorded, so a body that then grows it would hand the
-// caller a value its count does not describe. The body may not name such a
-// local at all, reads included, which keeps the rule one the reader can
-// apply without the placement analysis. What the body names itself, the
-// function values written in it included, was recorded as it was checked
+// caller a value its count does not describe, and a read after another
+// return moved its value over the local sees the local's old count. The
+// body may not name such a local at all, reads included, which keeps the
+// rule one the reader can apply without the placement analysis, nor any
+// reference, slice or holder that may lead to it anywhere in the function.
+// What the body names itself, the function values written in it included,
+// was recorded as it was checked
 // (NoteDeferMention); what a nested function it calls names, or a named
 // function it passes as a value, is in that callee's record of the
 // variables outside its activation (FnSpec::envreads), which is complete
@@ -2453,14 +2662,41 @@ inline void TypeCheck::CheckDefers() {
                                    "builds at its destination (§7.3): a defer runs after the value "
                                    "is complete (§6.6)");
                     };
+                    // Such a local that v may lead to: where a reference or
+                    // slice variable's binding, or a holder's contents, may
+                    // point, and on through the holders those lie in. A
+                    // binding only grows as the body is checked, so this is
+                    // every place v may point when the defer runs.
+                    auto reached = [&](const VarDef *v) -> const VarDef * {
+                        vector<const VarDef *> work { v };
+                        set<const VarDef *> seen { v };
+                        while (!work.empty()) {
+                            auto x = work.back();
+                            work.pop_back();
+                            for (auto c : x->components)
+                                if (c && seen.insert(c).second) work.push_back(c);
+                            auto &r = x->type && IsRefOrSlice(x->type) ? (const Roots &)x->ref
+                                                                       : x->contents;
+                            for (auto &a : r.alts) {
+                                if (!a.root) continue;
+                                auto owner = a.root->componentowner ? a.root->componentowner
+                                                                    : a.root;
+                                if (isnamed(owner)) return owner;
+                                if (seen.insert(a.root).second) work.push_back(a.root);
+                            }
+                        }
+                        return nullptr;
+                    };
+                    auto check = [&](const VarDef *v, const string &how) {
+                        if (isnamed(v)) Error(d, cat(how, why(v)));
+                        if (auto n = reached(v))
+                            Error(d, cat(how, v->name, ", which may lead to ", why(n)));
+                    };
                     if (auto it = defermentions.find(d); it != defermentions.end())
-                        for (auto v : it->second)
-                            if (isnamed(v)) Error(d, cat("defer body names ", why(v)));
+                        for (auto v : it->second) check(v, "defer body names ");
                     for (auto k : ks)
                         for (auto &r : k->envreads)
-                            if (isnamed(r.var))
-                                Error(d, cat("defer body calls ", k->sf->qname, ", which names ",
-                                             why(r.var)));
+                            check(r.var, cat("defer body calls ", k->sf->qname, ", which names "));
                 });
             }
             RunChildren(n, walk);
@@ -2488,7 +2724,10 @@ inline void TypeCheck::CheckStmtExpr(Node *n) {
     if (auto x = Is<MatchExpr>(n)) { CheckMatch(x, nullptr, false); n->exprtype = ast.voidtype; return; }
     if (auto x = Is<EarlyBlock>(n)) { CheckEarlyBlock(x, nullptr, false); n->exprtype = ast.voidtype; return; }
     if (auto x = Is<LoopExpr>(n)) { CheckLoop(x, nullptr, false); n->exprtype = ast.voidtype; return; }
+    // A linear value the statement made and nothing took is dropped with it.
+    auto fresh = cur.linearfresh.size();
     NoUntypedEmptyArray(CheckValue(n, nullptr), n, "a statement");
+    NoLinearDropped(fresh);
 }
 
 inline void TypeCheck::CheckVarDecl(VarDecl *vd, bool global) {
@@ -2510,6 +2749,7 @@ inline void TypeCheck::CheckVarDecl(VarDecl *vd, bool global) {
         d->resulttemp = vd->results;
         d->depth = CurDepth();
         d->ownerspec = frames.back().spec;
+        d->coroparam = vd->coroparam;
         return d;
     };
     // The calls into a recursive cycle this frame has been inside before the
@@ -2525,6 +2765,7 @@ inline void TypeCheck::CheckVarDecl(VarDecl *vd, bool global) {
         if (t->kind == TY_FN)
             Error(vd, "function values are compile-time only and cannot be stored (§7.6)");
         d->type = t;
+        TrackLinear(d);
         if (global) CheckVarExtent(d, vd);
         if (v && IsRefOrSlice(t)) {
             BindRefProvenance(d, *v);
@@ -2532,7 +2773,7 @@ inline void TypeCheck::CheckVarDecl(VarDecl *vd, bool global) {
             // An annotated one's binding FitsAt has noted.
             if (global && !ann && !v->isnull)
                 NoteGlobalBinding(d, v->AsRoots(), v->byteview, PointeeOf(t), init->line);
-        } else if (v && HoldsPlainRef(t)) {
+        } else if (v && HoldsPlainRef(t) && !(ClassOf(t) == SC_ROOT && Is<StructLit>(init))) {
             NoteHolderBinding(d, *v, init);
         }
         if (vd->reusable) {
@@ -2549,6 +2790,7 @@ inline void TypeCheck::CheckVarDecl(VarDecl *vd, bool global) {
             CheckCycleInit(d, fi, calls);
             vars.push_back(d);
             for (auto c : d->components) if (c) vars.push_back(c);
+            GuardLinearArrays(vd, d);
         }
     };
     // A var global declared without an initializer starts as its type's
@@ -2599,7 +2841,10 @@ inline void TypeCheck::CheckVarDecl(VarDecl *vd, bool global) {
             // A reference result decays to a copy of a fixed-size pointee,
             // as a single binding's does, unless the declaration binds by
             // reference (`.=`); one to a non-fixed value binds it (§4.1).
-            auto rv = vd->byref || IsNonFixedRef(rets[i]) ? rets[i] : DecayRef(rets[i]);
+            // A linear result is the handle it is, which the name now holds.
+            auto linearref = rets[i].type->lq && IsPlainRef(rets[i].type);
+            auto rv = vd->byref || linearref || IsNonFixedRef(rets[i]) ? rets[i]
+                                                                      : DecayRef(rets[i]);
             // A decayed reference result is a copy of its pointee, while a
             // value result is built where it is received, from_bytes' array
             // included (NoRelRefCopy).
@@ -2608,6 +2853,8 @@ inline void TypeCheck::CheckVarDecl(VarDecl *vd, bool global) {
             CheckBindingRoot(d, rv, vd->inits[0]);
             Finish(d, rv.type, &rv, vd->inits[0]);
         }
+        cur.linearfresh.erase(remove(cur.linearfresh.begin(), cur.linearfresh.end(), vd->inits[0]),
+                              cur.linearfresh.end());
         return;
     }
     if (vd->inits.size() != vd->names.size())
@@ -2634,6 +2881,8 @@ inline void TypeCheck::CheckVarDecl(VarDecl *vd, bool global) {
                 // reference, a reference or slice value as it is (§3.8).
                 v = CheckV(vd->inits[i], nullptr);
                 if (v.isnull) Error(vd->inits[i], "null needs an annotated optional type");
+                // A reference to a linear value borrows it.
+                if (v.type->lq && IsRefOrSlice(v.type)) v.type = ast.BorrowedOf(v.type);
                 if (v.lvalue && !IsRefOrSlice(v.type)) {
                     vd->inits[i] = AutoRef(vd->inits[i], v);
                 } else if (!IsRefOrSlice(v.type)) {
@@ -2657,6 +2906,27 @@ inline void TypeCheck::CheckVarDecl(VarDecl *vd, bool global) {
                 // one of a reference to such a value is that reference,
                 // which CheckValue keeps.
                 if (!ann && IsNonFixedLValue(v)) vd->inits[i] = AutoRef(vd->inits[i], v);
+                // A declaration without a type takes over a linear value
+                // that nothing holds yet (docs/design/ownership.md 4.3),
+                // and none that a variable holds (LinearVarNamed).
+                if (!ann && v.type && !v.isnull && !v.emptyarr && (linearused || v.type->lq) &&
+                    HoldsLinear(v.type)) {
+                    if (auto src = LinearVarNamed(vd->inits[i]); src && !v.pointee) {
+                        auto decl = cat(vd->isvar ? "var " : "let ", vd->names[i]);
+                        auto isref = IsPlainRef(v.type);
+                        auto copies = isref && !HoldsLinear(v.type->ref->sub);
+                        Error(vd->inits[i],
+                              cat(decl, " = ", src->name, " does not say what becomes of the "
+                                  "linear value ", src->name, " holds: write ", decl, ": ",
+                                  TypeStr(v.type), " = ", src->name, " to move it",
+                                  copies ? ", " : " or ", decl, " .= ", src->name,
+                                  " to borrow it",
+                                  copies ? cat(", or copy(", src->name, ") for a copy of what "
+                                               "it refers to")
+                                         : string()));
+                    }
+                    ConsumeLinear(vd->inits[i], v.pointee);
+                }
             }
         }
         if (IsUntypedEmptyArray(v.type) && !ann) {
@@ -2695,8 +2965,31 @@ inline void TypeCheck::CheckVarDecl(VarDecl *vd, bool global) {
         d->constuns = v.uns;
         d->constflt = v.ck == CK_FLT;
         d->constfval = v.fval;
+        d->constknown = !vd->isvar && !vd->byref && (v.ck != CK_NONE || v.notconst);
+        d->constsrc = v.constfrom;
         d->constfrom = d->constlit ? v.constfrom : nullptr;
         Finish(d, ann ? ann : v.type, &v, vd->inits[i]);
+        if (auto y = Is<Yield>(vd->inits[i]); y && !vd->isvar && y->accepts.size() > 1)
+            d->oneof = y->accepts;
+        // A struct built here holds nothing in the linear fields its literal
+        // left out, and an optional or a slice given a null or a [] nothing.
+        if (d->linear && !d->type->lq) d->lin.empty = LitEmptyLeaves(vd->inits[i], d->type);
+        if (d->linear && d->type->lq && LinearEmptyable(d->type) && HoldsNothing(vd->inits[i]))
+            d->lin.state = LS_EMPTY;
+        // A `let` reference bound to what a linear variable holds or points
+        // at: a take() through it is one through that variable (LinearPath).
+        if (linearused && !vd->isvar && !global && IsPlainRef(d->type) && !d->type->lq) {
+            auto in = vd->inits[i];
+            while (auto u = Is<Unary>(in)) in = u->child;
+            if (auto id = Is<Ident>(in); id && id->vdef) {
+                auto src = id->vdef;
+                auto ht = src->narrowed ? src->narrowed : src->type;
+                if (src->linearalias) d->linearalias = src->linearalias;
+                else if (src->linear && ht &&
+                         (IsPlainRef(ht) ? ht->lq : LinearPointee(ht) != nullptr))
+                    d->linearalias = src;
+            }
+        }
         auto len = Is<Dot>(vd->inits[i]);
         if (!vd->isvar && !global && len && len->member == B_LEN &&
             d->type->kind == TY_INT && d->type->intstorage == IS_I64)
@@ -2791,35 +3084,7 @@ inline Val TypeCheck::CheckAssignedValue(Assign *a, TypeExpr *target, TypeExpr *
     return v;
 }
 
-inline void TypeCheck::CheckAssign(Assign *a) {
-    // A result of `a, b = f();` stands for the call's value, which a target
-    // takes as `a = f()` would take it: a non-fixed one is constructed there,
-    // which from the result's variable is a copy of it (§7.1, §4.1).
-    if (auto id = Is<Ident>(a->rhs)) {
-        auto r = LookupVar(id->name, id->ns);
-        if (r && r->resulttemp && r->type) {
-            auto t = r->type;
-            if (IsPlainRef(t) && ClassOf(t->ref->sub) != SC_FIXED)
-                Error(a, cat("result ", id->name.substr(id->name.find('#') + 1), " of the call is a "
-                             "reference to a value that is not fixed-size, which is not copied "
-                             "implicitly (§4.1): bind it with `let`, and assign a copy(...) of it"));
-            if (!IsRefOrSlice(t) && ClassOf(t) != SC_FIXED) {
-                auto cp = ast.New<Call>(a->rhs->line, ast.New<Ident>(a->rhs->line, "copy"));
-                cp->args.push_back(a->rhs);
-                a->rhs = cp;
-            }
-        }
-    }
-    auto lv = CheckLValue(a->lval);
-    // Generic code stores a whole value of a type parameter's type with `.=`
-    // (§3.8): it rebinds where the type is a reference, and assigns as `=`
-    // does where it is not, so moving elements never writes through them.
-    if (a->op == T_DOTASSIGN && (lv.var ? lv.var->type : lv.type)->kind != TY_REF &&
-        InGenericBody())
-        a->op = T_ASSIGN;
-    auto held = lv;
-    auto throughref = a->op != T_DOTASSIGN && IsPlainRef(held.type);
-    if (throughref) DerefLValue(held, a->lval);
+inline void TypeCheck::RecordLocation(Node *lval, const LVal &held, bool throughref, Line at) {
     // A shrink only frees element storage. A field path from a variable, or
     // from a reference to a resizable value, stays in that value's own
     // storage (a frame object's prefix included). A path through an element,
@@ -2839,14 +3104,48 @@ inline void TypeCheck::CheckAssign(Assign *a) {
     };
     // The location, evaluated before the right-hand side (HeldOperands): a
     // reference to the slot itself, not a read-back of what it holds.
-    if (throughref || !infields(a->lval)) {
+    if (throughref || !infields(lval)) {
         Val loc;
-        loc.type = ast.RefTo(held.type, a->line);
+        loc.type = ast.RefTo(held.type, at);
         loc.SetProv(held);
-        nodevals[a->lval] = loc;
+        nodevals[lval] = loc;
     } else {
-        nodevals.erase(a->lval);
+        nodevals.erase(lval);
     }
+}
+
+inline void TypeCheck::CheckAssign(Assign *a) {
+    // A result of `a, b = f();` stands for the call's value, which a target
+    // takes as `a = f()` would take it: a non-fixed one is constructed there,
+    // which from the result's variable is a copy of it (§7.1, §4.1).
+    if (auto id = Is<Ident>(a->rhs)) {
+        auto r = LookupVar(id->name, id->ns);
+        if (r && r->resulttemp && r->type) {
+            auto t = r->type;
+            if (IsPlainRef(t) && ClassOf(t->ref->sub) != SC_FIXED)
+                Error(a, cat("result ", id->name.substr(id->name.find('#') + 1), " of the call is a "
+                             "reference to a value that is not fixed-size, which is not copied "
+                             "implicitly (§4.1): bind it with `let`, and assign a copy(...) of it"));
+            if (!IsRefOrSlice(t) && ClassOf(t) != SC_FIXED) {
+                auto cp = ast.New<Call>(a->rhs->line, ast.New<Ident>(a->rhs->line, "copy"));
+                cp->args.push_back(a->rhs);
+                a->rhs = cp;
+            }
+        }
+    }
+    // The variable assigned as a whole may hold nothing yet (UseLinear).
+    Saved<Node *> oa(linearassigning, a->lval);
+    auto lv = CheckLValue(a->lval);
+    // Generic code stores a whole value of a type parameter's type with `.=`
+    // (§3.8): it rebinds where the type is a reference, and assigns as `=`
+    // does where it is not, so moving elements never writes through them.
+    if (a->op == T_DOTASSIGN && (lv.var ? lv.var->type : lv.type)->kind != TY_REF &&
+        InGenericBody())
+        a->op = T_ASSIGN;
+    auto held = lv;
+    auto throughref = a->op != T_DOTASSIGN && IsPlainRef(held.type);
+    if (throughref) DerefLValue(held, a->lval);
+    RecordLocation(a->lval, held, throughref, a->line);
     if (a->op == T_DOTASSIGN) { CheckRebind(a, lv); return; }
     if (lv.isvarint)
         Error(a, "varint fields are written only at construction (§3.6)");
@@ -2885,7 +3184,7 @@ inline void TypeCheck::CheckAssign(Assign *a) {
     }
     if (IsPendingArray(target)) {
         // `var x = []; x = other;` completes x from the assigned array.
-        auto av = DecayRef(CheckV(a->rhs, nullptr));
+        auto av = DecayRef(Probe(a->rhs));
         CompletePending(target, PendingElemFromSeq(av, a), a->line);
     }
     // An uninitialized local's first assignment constructs it; every other
@@ -2902,6 +3201,9 @@ inline void TypeCheck::CheckAssign(Assign *a) {
     auto killat = storeevents.size();
     auto v = CheckAssignedValue(a, target, arr, built,
                                 Dest(lv, lv.var && IsRefOrSlice(target), lv.reached));
+    // The store writes over what the location holds once the value has
+    // been computed, which may have taken a linear value out of it.
+    auto linearstore = LinearAssign(a, lv, target);
     NoteKill(a->lval, lv, target, v, killat);
     if (lv.var) {
         NoLetReassign(a, lv.var, "assign to", "assigned");
@@ -2912,6 +3214,11 @@ inline void TypeCheck::CheckAssign(Assign *a) {
         }
         lv.var->assigned = lv.var->maybeassigned = true;
         KillNarrow(lv.var);
+        if (linearstore && lv.var->linear) {
+            lv.var->lin = LinearFlow {};
+            if (lv.var->type->lq && LinearEmptyable(lv.var->type) && HoldsNothing(a->rhs))
+                lv.var->lin.state = LS_EMPTY;
+        }
     }
 }
 
@@ -2953,14 +3260,24 @@ inline void TypeCheck::CheckRebind(Assign *a, LVal &lv) {
         v = CheckV(a->rhs, target);
         if (BindsRef(v, target)) a->rhs = AutoRef(a->rhs, v, !target->cq);
         wasplain = IsPlainRef(v.type);
+        auto moved = v.type && !v.isnull && (linearused || v.type->lq) && HoldsLinear(v.type);
         MustFit(v, a->rhs, target);
+        if (moved && HoldsLinear(target)) ConsumeLinear(a->rhs);
     }
+    // As an assignment's: after the value, which may have emptied the slot.
+    auto linearstore = LinearAssign(a, lv, target);
     a->rhs->exprtype = v.type;
     if (lv.var) {
         NoLetReassign(a, lv.var, "rebind", "bound");
         if (!lv.var->refrootknown || lv.var->ref.Unknown()) BindRefProvenance(lv.var, v);
         else if (!v.isnull) CheckRefRebindRoot(a, lv.var, v);
         lv.var->assigned = lv.var->maybeassigned = true;
+        if (linearstore && lv.var->linear) {
+            lv.var->lin = LinearFlow {};
+            if (LinearEmptyable(lv.var->type) && HoldsNothing(a->rhs)) lv.var->lin.state = LS_EMPTY;
+        }
+        // What it saw emptied was of the struct it pointed at before.
+        if (lv.var->linearborrow) lv.var->lin.empty = 0;
         // Rebinding an optional settles its nullness — narrowed only when
         // the new value is provably non-null (a plain reference).
         if (target->ref->optional) {
@@ -3009,6 +3326,7 @@ inline void TypeCheck::PointeeAssign(Assign *a, LVal &lv, const LVal &at) {
     dest.slot = pt->kind == TY_SLICE;
     auto killat = storeevents.size();
     auto v = CheckAssignedValue(a, pt, arr, built, dest);
+    LinearAssign(a, at, pt);
     // Through a reference variable the part written is its whole pointee; a
     // reference loaded out of a field names no part KillPath can.
     if (Is<Ident>(a->lval)) NoteKill(a->lval, at, pt, v, killat);

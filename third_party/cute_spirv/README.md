@@ -1,9 +1,9 @@
 # cute_spirv
 
-`cute_spirv.h` (v1.11) and its dependency `ckit.h`, copied unmodified from
+`cute_spirv.h` (v1.15) and its dependency `ckit.h`, copied unmodified from
 [RandyGaul/cute_framework](https://github.com/RandyGaul/cute_framework),
-`libraries/cute/`, at commit `a5c53e4a7ce9ccda35ae28a1e773880b2d70ca0d`
-(2026-10-07).
+`libraries/cute/`, at commit `c266a30d610c311b67a1a5b372160ddb1b4b2b4d`
+(2026-12-08).
 
 `cute_spirv.h` compiles a subset of GLSL 450 to SPIR-V and transpiles it to
 HLSL (Shader Model 5.1) and MSL, following SDL_GPU's binding conventions. The
@@ -17,4 +17,5 @@ Licenses:
 * `ckit.h`: public domain.
 
 To update, copy both files from a newer cute_framework commit and record that
-commit here.
+commit here. Changes to the compiler go upstream first, so that a copy never
+needs merging.

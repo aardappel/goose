@@ -198,6 +198,17 @@ static void FlatMap() {
     assert(cells.size() <= most);
     assert(cm.find(key(5000)) == kept && *kept == vector<int> { -1 });
     assert(*cm.find(key(1000)) == vector<int> { 1000 });
+
+    flat_map<long long *, int> rm;
+    rm.reserve(0);
+    rm.reserve(1);
+    auto rkept = &rm[key(0)];
+    *rkept = 42;
+    rm.reserve(600);
+    assert(rm.find(key(0)) == rkept && *rkept == 42);
+    for (int i = 1; i < 600; i++) rm[key(i)] = i * 3;
+    for (int i = 1; i < 600; i++) assert(*rm.find(key(i)) == i * 3);
+    assert(rm.find(key(0)) == rkept && *rkept == 42);
 }
 
 int main() {

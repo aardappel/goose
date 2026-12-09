@@ -236,6 +236,9 @@ R"GSRT(enum {
     GS_E_ARRAYLEN,     /* array element count negative or beyond a data stack */
     GS_E_ARRAYSLICE,   /* a nonempty slice is not wholly inside the array */
     GS_E_SPANTREE,     /* a stdlib slice_pool's nodes and tree are no span tree */
+    GS_E_CORODONE,     /* resume of a coroutine that has finished */
+    GS_E_COROSTATE,    /* resume of a coroutine that is running, or of a corrupt frame */
+    GS_E_COROANSWER,   /* a resume passed an answer the coroutine's yield does not accept */
 };
 
 )GSRT"
@@ -293,6 +296,22 @@ R"GSRT(/* Statically unreachable spots (e.g. an ADT tag no variant matches): che
 #define GS_UNREACHABLE(f, l) __builtin_unreachable()
 #else
 #define GS_UNREACHABLE(f, l) ((void)0)
+#endif
+
+)GSRT"
+R"GSRT(/* A coroutine's resume jumps into the middle of its function, where every C
+   local but the ones its frame keeps is uninitialized. One read there by
+   mistake would hold what the previous resume left at the same depth of the
+   C stack, and so look right; a debug build overwrites that stack before
+   each resume (codegen_calls.h EmitSpecCall), so that it does not. */
+#if GS_DEBUG
+static GS_NOINLINE void gs_coro_scribble(void) {
+    volatile uint8_t pad[8192];
+    for (size_t i = 0; i < sizeof(pad); i++) pad[i] = 0xA5;
+}
+#define GS_CORO_SCRIBBLE() gs_coro_scribble()
+#else
+#define GS_CORO_SCRIBBLE() ((void)0)
 #endif
 
 )GSRT"
@@ -747,22 +766,22 @@ R"GSRT(#define gs_add_i32(a, b, f, l) ((int32_t)((int64_t)(a) + (int64_t)(b)))
 #define gs_shr_i32(a, n) ((int32_t)((int64_t)(a) >> ((n) & 31)))
 
 )GSRT"
-R"GSRT(#define gs_add_u8(a, b)  ((uint8_t)((a) + (b)))
-#define gs_sub_u8(a, b)  ((uint8_t)((a) - (b)))
+R"GSRT(#define gs_add_u8(a, b)  ((uint8_t)((uint32_t)(a) + (uint32_t)(b)))
+#define gs_sub_u8(a, b)  ((uint8_t)((uint32_t)(a) - (uint32_t)(b)))
 #define gs_mul_u8(a, b)  ((uint8_t)((uint64_t)(a) * (uint64_t)(b)))
 #define gs_shl_u8(a, n)  ((uint8_t)((uint64_t)(a) << ((n) & 7)))
 #define gs_shr_u8(a, n)  ((uint8_t)((uint64_t)(a) >> ((n) & 7)))
 
 )GSRT"
-R"GSRT(#define gs_add_u16(a, b) ((uint16_t)((a) + (b)))
-#define gs_sub_u16(a, b) ((uint16_t)((a) - (b)))
+R"GSRT(#define gs_add_u16(a, b) ((uint16_t)((uint32_t)(a) + (uint32_t)(b)))
+#define gs_sub_u16(a, b) ((uint16_t)((uint32_t)(a) - (uint32_t)(b)))
 #define gs_mul_u16(a, b) ((uint16_t)((uint64_t)(a) * (uint64_t)(b)))
 #define gs_shl_u16(a, n) ((uint16_t)((uint64_t)(a) << ((n) & 15)))
 #define gs_shr_u16(a, n) ((uint16_t)((uint64_t)(a) >> ((n) & 15)))
 
 )GSRT"
-R"GSRT(#define gs_add_u32(a, b) ((uint32_t)((a) + (b)))
-#define gs_sub_u32(a, b) ((uint32_t)((a) - (b)))
+R"GSRT(#define gs_add_u32(a, b) ((uint32_t)((uint32_t)(a) + (uint32_t)(b)))
+#define gs_sub_u32(a, b) ((uint32_t)((uint32_t)(a) - (uint32_t)(b)))
 #define gs_mul_u32(a, b) ((uint32_t)((uint64_t)(a) * (uint64_t)(b)))
 #define gs_shl_u32(a, n) ((uint32_t)((uint64_t)(a) << ((n) & 31)))
 #define gs_shr_u32(a, n) ((uint32_t)((uint64_t)(a) >> ((n) & 31)))
@@ -773,14 +792,14 @@ R"GSRT(#define gs_add_i64(a, b, f, l) ((int64_t)((uint64_t)(a) + (uint64_t)(b)))
 #define gs_mul_i64(a, b, f, l) ((int64_t)((uint64_t)(a) * (uint64_t)(b)))
 #define gs_neg_i64(a, f, l)    ((int64_t)(0u - (uint64_t)(a)))
 #define gs_shl_i64(a, n) ((int64_t)((uint64_t)(a) << ((n) & 63)))
-#define gs_shr_i64(a, n) ((int64_t)((a) >> ((n) & 63)))
+#define gs_shr_i64(a, n) ((int64_t)((int64_t)(a) >> ((n) & 63)))
 
 )GSRT"
-R"GSRT(#define gs_add_u64(a, b) ((uint64_t)((a) + (b)))
-#define gs_sub_u64(a, b) ((uint64_t)((a) - (b)))
-#define gs_mul_u64(a, b) ((uint64_t)((a) * (b)))
-#define gs_shl_u64(a, n) ((uint64_t)((a) << ((n) & 63)))
-#define gs_shr_u64(a, n) ((uint64_t)((a) >> ((n) & 63)))
+R"GSRT(#define gs_add_u64(a, b) ((uint64_t)((uint64_t)(a) + (uint64_t)(b)))
+#define gs_sub_u64(a, b) ((uint64_t)((uint64_t)(a) - (uint64_t)(b)))
+#define gs_mul_u64(a, b) ((uint64_t)((uint64_t)(a) * (uint64_t)(b)))
+#define gs_shl_u64(a, n) ((uint64_t)((uint64_t)(a) << ((n) & 63)))
+#define gs_shr_u64(a, n) ((uint64_t)((uint64_t)(a) >> ((n) & 63)))
 
 )GSRT"
 R"GSRT(#endif  /* GS_DEBUG */
@@ -912,7 +931,7 @@ R"GSRT(/* `as!` float-to-int: truncate toward zero, wrap modulo 2^64 (§6.3). De
    a libm call on baseline x86-64), so only NaN and the values beyond the
    range take the wrap, out of line. */
 static GS_NOINLINE int64_t gs_f2iwrap_slow(double d) {
-    if (d != d) return 0;
+    if (!(d > -INFINITY && d < INFINITY)) return 0;
     d = fmod(trunc(d), 18446744073709551616.0);
     if (d < 0) d += 18446744073709551616.0;
     return (int64_t)(uint64_t)d;
@@ -1137,12 +1156,14 @@ void _aligned_free(void*);
 void* aligned_alloc(size_t, size_t);
 #endif
 #elif defined(__ANDROID__) && (!defined(__ANDROID_API__) || __ANDROID_API__ < 28)
-/* Bionic declares aligned_alloc from API 28 on, and systems older than
-   that lack the symbol too; the JIT table hands the name a posix_memalign
-   wrapper there (jit_runtime.c). Without a declaration here the calls
-   below take it for one returning int, and the pointer it hands back is
-   cut to 32 bits. */
-void* aligned_alloc(size_t, size_t);
+/* Bionic has aligned_alloc from API 28 on only, in its headers and its
+   libc: posix_memalign, whose pointer free takes back too, stands in, as
+   it does for the JIT (jit_runtime.c). */
+static void *gs_bionic_aligned_alloc(size_t align, size_t size) {
+    void *p = NULL;
+    return posix_memalign(&p, align, size) ? NULL : p;
+}
+#define aligned_alloc gs_bionic_aligned_alloc
 #endif
 
 )GSRT"
@@ -1427,8 +1448,7 @@ R"GSRT(/* Byte search behind std's find_any and find_pair (runtime_impl.h): the
    (i + d < n); -1 if there is none. A set is std's ByteSet. */
 GS_API int64_t gs_scan_any(const uint8_t *p, int64_t n, const void *set);
 GS_API int64_t gs_scan_pair(const uint8_t *p, int64_t n, const void *a, int64_t d,
-                            const void *b);
-)GSRT"
+                            const void *b);)GSRT"
     ) },
     { "runtime_impl.h", string_view(
 R"GSRT(/* Goose runtime — what runtime.h declares and leaves to the runtime: aborts,
@@ -1460,6 +1480,9 @@ R"GSRT(static const char *gs_errmsgs[] = {
     "invalid array length",
     "slice not within this array",
     "slice pool span tree is corrupt",
+    "resume of a coroutine that has finished",
+    "resume of a coroutine that is running, or whose frame is corrupt",
+    "a coroutine was resumed with an answer its yield does not accept",
 };
 
 )GSRT"
@@ -1506,8 +1529,10 @@ R"GSRT(/* The end of a failed check or abort(msg) (§9.3), whose message is `len
    bytes at `msg` and the location after it. A contained worker's keeps the
    message, without the "goose runtime error: " every printed one starts
    with, and ends that worker; anything else's prints it and ends the
-   process. A NULL file is a check the runtime makes on its own, which has
-   no Goose location to print. */
+   process, under goose run -g with the Goose frames that led to it
+   after the message (gs_jit_trace, src/jit_runtime.c). A NULL file is a
+   check the runtime makes on its own, which has no Goose location to
+   print. */
 static GS_NORETURN void gs_fail(const void *msg, int64_t len, const char *file, int line) {
     static const char lead[] = "goose runtime error: ";
     int64_t pre = sizeof lead - 1;
@@ -1533,6 +1558,9 @@ static GS_NORETURN void gs_fail(const void *msg, int64_t len, const char *file, 
     }
     fwrite(text, 1, (size_t)(pre + len + loc), stderr);
     free(text);
+#ifdef GS_HOSTED_JIT
+    gs_jit_trace();
+#endif
     gs_end(1);
 }
 
@@ -2926,7 +2954,7 @@ R"GSRT(/* The same by the tables: pshufb looks up lo[x & 15] where x < 128 and
    the bit for x's bits 4 to 6, which the entry has or not. */
 static GS_SSSE3 GS_INLINE __m128i gs_bsm_tables(const gs_bsm *m, __m128i x) {
     __m128i lo = _mm_shuffle_epi8(m->a, x);
-    __m128i hi = _mm_shuffle_epi8(m->b, _mm_xor_si128(x, _mm_set1_epi8((char)0x80)));
+    __m128i hi = _mm_shuffle_epi8(m->b, _mm_xor_si128(x, _mm_set1_epi8(-128)));
     __m128i bit = _mm_shuffle_epi8(m->c, _mm_and_si128(_mm_srli_epi16(x, 4), _mm_set1_epi8(7)));
     return _mm_cmpeq_epi8(_mm_and_si128(_mm_or_si128(lo, hi), bit), bit);
 }
@@ -3771,7 +3799,7 @@ static void *gs_thread_main(void *p)
     gs_native_stack_init();
     gs_current_thread_id = t->id;
     int aborted = 0;
-    gs_contained contain;
+    gs_contained contain = { 0 };
     if (t->contained) aborted = gs_run_contained(t, &contain);
     else t->run(t->entry, t->args);
     t->release();
@@ -4357,6 +4385,105 @@ static int64_t gs_ctz(uint64_t x) {
     return n;
 #endif
 }
+/* std's mul_hi: the high 64 bits of a * b, one instruction (umulh on
+   arm64, mul on x86-64) through the divisions' gs_mulhi_u64 where the C
+   compiler has 128-bit products, and four 32-bit products elsewhere
+   (TinyCC). */
+static uint64_t gs_mul_hi(uint64_t a, uint64_t b) {
+#if GS_HAVE_U128
+    return gs_mulhi_u64(a, b);
+#else
+    uint64_t a0 = a & 0xFFFFFFFF, a1 = a >> 32, b0 = b & 0xFFFFFFFF, b1 = b >> 32;
+    uint64_t p00 = a0 * b0, p01 = a0 * b1, p10 = a1 * b0;
+    uint64_t mid = (p00 >> 32) + (p01 & 0xFFFFFFFF) + (p10 & 0xFFFFFFFF);
+    return a1 * b1 + (p01 >> 32) + (p10 >> 32) + (mid >> 32);
+#endif
+}
+
+)GSRT"
+R"GSRT(/* std's mul_wide: the 128-bit product of a and b, its low half through lo.
+   Under clang and GCC 14 on one unsigned __int128 product (mul on x86-64,
+   mul and umulh on arm64), which keeps the halves together in the carry
+   chains that follow: with GCC 16 on an i7-8700 RSA ran 8-22% and the NIST
+   curves 5-9% faster than with the halves apart. GCC 9 made slower code of
+   it than of the high half from gs_mul_hi and the low one from a * b, which
+   older GCCs keep. */
+static uint64_t gs_mul_wide(uint64_t a, uint64_t b, uint64_t *lo) {
+#if (defined(__clang__) || (defined(__GNUC__) && __GNUC__ >= 14)) && defined(__SIZEOF_INT128__)
+    unsigned __int128 p = (unsigned __int128)a * b;
+    *lo = (uint64_t)p;
+    return (uint64_t)(p >> 64);
+#elif defined(_MSC_VER) && _MSC_VER >= 1920 && defined(_M_X64)
+    uint64_t hi;
+    *lo = _umul128(a, b, &hi);
+    return hi;
+#else
+    *lo = a * b;
+    return gs_mul_hi(a, b);
+#endif
+}
+
+)GSRT"
+R"GSRT(/* std's add_carry and sub_borrow: a + b + c with its carry out through k,
+   and a - b - c with its borrow out, where any nonzero c counts as 1. c is
+   normalized on every path because MSVC's intrinsics read only a byte of
+   it, as zero or nonzero, while the builtins and the comparisons would add
+   all of it. In a chain c is the last call's 0 or 1, and the C compiler
+   drops the test. Sum and carry come from
+   one call, so that the C compiler sees one addition with carry in and out:
+   clang's (and GCC 14's) __builtin_addcll and __builtin_subcll, which LLVM
+   chains through the flags (adc and sbb on x86-64, adcs and sbcs on arm64),
+   MSVC's _addcarry_u64 and _subborrow_u64, and elsewhere unsigned
+   comparisons. With the sum and the carry apart, as comparisons on a sum
+   computed again, clang left a setb or cset and an add at every limb: P-256
+   ECDH ran 10.8k op/s against 13.7k on an i7-8700 (clang 17), and 10.5k
+   against 16.2k on an Apple M1. */
+#if defined(__has_builtin) && !defined(__TINYC__)
+#if __has_builtin(__builtin_addcll) && __has_builtin(__builtin_subcll)
+#define GS_ADDC_BUILTIN 1
+#endif
+#endif
+#if !defined(GS_ADDC_BUILTIN) && defined(_MSC_VER) && !defined(__clang__) && defined(_M_X64)
+#include <intrin.h>
+#define GS_ADDC_MSVC 1
+#endif
+static uint64_t gs_add_carry(uint64_t a, uint64_t b, uint64_t c, uint64_t *k) {
+    c = c != 0;
+#if defined(GS_ADDC_BUILTIN)
+    unsigned long long co;
+    uint64_t s = __builtin_addcll(a, b, c, &co);
+    *k = co;
+    return s;
+#elif defined(GS_ADDC_MSVC)
+    unsigned long long s;
+    *k = _addcarry_u64((unsigned char)c, a, b, &s);
+    return s;
+#else
+    uint64_t s = a + b;
+    uint64_t t = s + c;
+    *k = (uint64_t)(s < a) | (uint64_t)(t < s);
+    return t;
+#endif
+}
+
+)GSRT"
+R"GSRT(static uint64_t gs_sub_borrow(uint64_t a, uint64_t b, uint64_t c, uint64_t *k) {
+    c = c != 0;
+#if defined(GS_ADDC_BUILTIN)
+    unsigned long long bo;
+    uint64_t d = __builtin_subcll(a, b, c, &bo);
+    *k = bo;
+    return d;
+#elif defined(GS_ADDC_MSVC)
+    unsigned long long d;
+    *k = _subborrow_u64((unsigned char)c, a, b, &d);
+    return d;
+#else
+    uint64_t d = a - b;
+    *k = (uint64_t)(a < b) | (uint64_t)(d < c);
+    return d - c;
+#endif
+}
 
 )GSRT"
 R"GSRT(/* std's rotl, rotr and byte_swap, so each is one instruction rather than an
@@ -4724,7 +4851,7 @@ GS_API uint8_t gs_os_rename_file(sl_u8 from, sl_u8 to) {
     gs_os_char f[GS_OS_PATH_MAX], t[GS_OS_PATH_MAX];
     if (gs_os_native(from, f) < 0 || gs_os_native(to, t) < 0) return 0;
 #ifdef _WIN32
-    return gs_os_replace(f, t);
+    return (uint8_t)gs_os_replace(f, t);
 #else
     if (rename(f, t) != 0) return 0;
     gs_os_sync_dir(t);
@@ -5083,7 +5210,7 @@ GS_API uint8_t gs_os_resource_dir(gs_rref out) {
     int n = gs_os_resource_native(path);
     if (!n) return 0;
 #ifdef _WIN32
-    return gs_os_append_wide(out, path, n);
+    return (uint8_t)gs_os_append_wide(out, path, n);
 #else
     gs_bld_append(out, path, (int64_t)n);
     return 1;
@@ -5315,10 +5442,30 @@ R"GSRT(GS_API void gs_os_sleep_ms(int64_t ms) {
         ms -= part;
     }
 #else
-    struct timespec ts;
+    /* A signal whose handler runs ends nanosleep early (EINTR), SA_RESTART
+       or not: a profiler's SIGPROF, a SIGCHLD handler. The sleep goes on to
+       a deadline on the monotonic clock rather than for what nanosleep says
+       is left, which loses the time each handler takes. */
+    struct timespec end, now, ts;
     ts.tv_sec = (time_t)(ms / 1000);
     ts.tv_nsec = (long)((ms % 1000) * 1000000);
-    nanosleep(&ts, NULL);
+    clock_gettime(CLOCK_MONOTONIC, &end);
+    end.tv_sec += ts.tv_sec;
+    end.tv_nsec += ts.tv_nsec;
+    if (end.tv_nsec >= 1000000000) {
+        end.tv_sec++;
+        end.tv_nsec -= 1000000000;
+    }
+    while (nanosleep(&ts, NULL) != 0 && errno == EINTR) {
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        ts.tv_sec = end.tv_sec - now.tv_sec;
+        ts.tv_nsec = end.tv_nsec - now.tv_nsec;
+        if (ts.tv_nsec < 0) {
+            ts.tv_sec--;
+            ts.tv_nsec += 1000000000;
+        }
+        if (ts.tv_sec < 0) break;
+    }
 #endif
 }
 

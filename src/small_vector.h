@@ -45,7 +45,7 @@ template<typename T, int N> class small_vector {
     // moves where a copy of len elements is a call to memcpy. o has room for
     // N elements wherever they are, and those past its len are only bytes.
     void CopyInPlace(const small_vector &o) {
-        memcpy(inl, (const void *)o.data(), sizeof(inl));
+        if (o.len) memcpy(inl, (const void *)o.data(), o.len * sizeof(T));
         len = o.len;
     }
     void CopyFrom(const T *from, uint32_t n) {
@@ -167,7 +167,7 @@ template<typename T, int N> class small_vector {
         auto copy = e;
         push_back(copy);
         auto d = data();
-        memmove((void *)(d + at + 1), d + at, (len - 1 - at) * sizeof(T));
+        if (at + 1 < len) memmove((void *)(d + at + 1), d + at, (len - 1 - at) * sizeof(T));
         d[at] = copy;
         return d + at;
     }

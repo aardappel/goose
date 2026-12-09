@@ -207,6 +207,9 @@ enum {
     GS_E_ARRAYLEN,     /* array element count negative or beyond a data stack */
     GS_E_ARRAYSLICE,   /* a nonempty slice is not wholly inside the array */
     GS_E_SPANTREE,     /* a stdlib slice_pool's nodes and tree are no span tree */
+    GS_E_CORODONE,     /* resume of a coroutine that has finished */
+    GS_E_COROSTATE,    /* resume of a coroutine that is running, or of a corrupt frame */
+    GS_E_COROANSWER,   /* a resume passed an answer the coroutine's yield does not accept */
 };
 
 /* A place in the program's source: where a standard library function
@@ -260,6 +263,21 @@ GS_API GS_NORETURN void gs_asfail_f(const char *why, double d, int f32, const ch
 #define GS_UNREACHABLE(f, l) __builtin_unreachable()
 #else
 #define GS_UNREACHABLE(f, l) ((void)0)
+#endif
+
+/* A coroutine's resume jumps into the middle of its function, where every C
+   local but the ones its frame keeps is uninitialized. One read there by
+   mistake would hold what the previous resume left at the same depth of the
+   C stack, and so look right; a debug build overwrites that stack before
+   each resume (codegen_calls.h EmitSpecCall), so that it does not. */
+#if GS_DEBUG
+static GS_NOINLINE void gs_coro_scribble(void) {
+    volatile uint8_t pad[8192];
+    for (size_t i = 0; i < sizeof(pad); i++) pad[i] = 0xA5;
+}
+#define GS_CORO_SCRIBBLE() gs_coro_scribble()
+#else
+#define GS_CORO_SCRIBBLE() ((void)0)
 #endif
 
 /* simd functions (§7.12): the compiler writes each one's body once per
@@ -684,20 +702,20 @@ static uint64_t gs_shr_u64(uint64_t a, int64_t n) { return a >> (n & 63); }
 #define gs_shl_i32(a, n) ((int32_t)((uint64_t)(a) << ((n) & 31)))
 #define gs_shr_i32(a, n) ((int32_t)((int64_t)(a) >> ((n) & 31)))
 
-#define gs_add_u8(a, b)  ((uint8_t)((a) + (b)))
-#define gs_sub_u8(a, b)  ((uint8_t)((a) - (b)))
+#define gs_add_u8(a, b)  ((uint8_t)((uint32_t)(a) + (uint32_t)(b)))
+#define gs_sub_u8(a, b)  ((uint8_t)((uint32_t)(a) - (uint32_t)(b)))
 #define gs_mul_u8(a, b)  ((uint8_t)((uint64_t)(a) * (uint64_t)(b)))
 #define gs_shl_u8(a, n)  ((uint8_t)((uint64_t)(a) << ((n) & 7)))
 #define gs_shr_u8(a, n)  ((uint8_t)((uint64_t)(a) >> ((n) & 7)))
 
-#define gs_add_u16(a, b) ((uint16_t)((a) + (b)))
-#define gs_sub_u16(a, b) ((uint16_t)((a) - (b)))
+#define gs_add_u16(a, b) ((uint16_t)((uint32_t)(a) + (uint32_t)(b)))
+#define gs_sub_u16(a, b) ((uint16_t)((uint32_t)(a) - (uint32_t)(b)))
 #define gs_mul_u16(a, b) ((uint16_t)((uint64_t)(a) * (uint64_t)(b)))
 #define gs_shl_u16(a, n) ((uint16_t)((uint64_t)(a) << ((n) & 15)))
 #define gs_shr_u16(a, n) ((uint16_t)((uint64_t)(a) >> ((n) & 15)))
 
-#define gs_add_u32(a, b) ((uint32_t)((a) + (b)))
-#define gs_sub_u32(a, b) ((uint32_t)((a) - (b)))
+#define gs_add_u32(a, b) ((uint32_t)((uint32_t)(a) + (uint32_t)(b)))
+#define gs_sub_u32(a, b) ((uint32_t)((uint32_t)(a) - (uint32_t)(b)))
 #define gs_mul_u32(a, b) ((uint32_t)((uint64_t)(a) * (uint64_t)(b)))
 #define gs_shl_u32(a, n) ((uint32_t)((uint64_t)(a) << ((n) & 31)))
 #define gs_shr_u32(a, n) ((uint32_t)((uint64_t)(a) >> ((n) & 31)))
@@ -707,13 +725,13 @@ static uint64_t gs_shr_u64(uint64_t a, int64_t n) { return a >> (n & 63); }
 #define gs_mul_i64(a, b, f, l) ((int64_t)((uint64_t)(a) * (uint64_t)(b)))
 #define gs_neg_i64(a, f, l)    ((int64_t)(0u - (uint64_t)(a)))
 #define gs_shl_i64(a, n) ((int64_t)((uint64_t)(a) << ((n) & 63)))
-#define gs_shr_i64(a, n) ((int64_t)((a) >> ((n) & 63)))
+#define gs_shr_i64(a, n) ((int64_t)((int64_t)(a) >> ((n) & 63)))
 
-#define gs_add_u64(a, b) ((uint64_t)((a) + (b)))
-#define gs_sub_u64(a, b) ((uint64_t)((a) - (b)))
-#define gs_mul_u64(a, b) ((uint64_t)((a) * (b)))
-#define gs_shl_u64(a, n) ((uint64_t)((a) << ((n) & 63)))
-#define gs_shr_u64(a, n) ((uint64_t)((a) >> ((n) & 63)))
+#define gs_add_u64(a, b) ((uint64_t)((uint64_t)(a) + (uint64_t)(b)))
+#define gs_sub_u64(a, b) ((uint64_t)((uint64_t)(a) - (uint64_t)(b)))
+#define gs_mul_u64(a, b) ((uint64_t)((uint64_t)(a) * (uint64_t)(b)))
+#define gs_shl_u64(a, n) ((uint64_t)((uint64_t)(a) << ((n) & 63)))
+#define gs_shr_u64(a, n) ((uint64_t)((uint64_t)(a) >> ((n) & 63)))
 
 #endif  /* GS_DEBUG */
 
@@ -838,7 +856,7 @@ static uint32_t gs_divu32_q(uint32_t x, uint32_t magic, uint8_t more) {
    a libm call on baseline x86-64), so only NaN and the values beyond the
    range take the wrap, out of line. */
 static GS_NOINLINE int64_t gs_f2iwrap_slow(double d) {
-    if (d != d) return 0;
+    if (!(d > -INFINITY && d < INFINITY)) return 0;
     d = fmod(trunc(d), 18446744073709551616.0);
     if (d < 0) d += 18446744073709551616.0;
     return (int64_t)(uint64_t)d;
@@ -1043,12 +1061,14 @@ void _aligned_free(void*);
 void* aligned_alloc(size_t, size_t);
 #endif
 #elif defined(__ANDROID__) && (!defined(__ANDROID_API__) || __ANDROID_API__ < 28)
-/* Bionic declares aligned_alloc from API 28 on, and systems older than
-   that lack the symbol too; the JIT table hands the name a posix_memalign
-   wrapper there (jit_runtime.c). Without a declaration here the calls
-   below take it for one returning int, and the pointer it hands back is
-   cut to 32 bits. */
-void* aligned_alloc(size_t, size_t);
+/* Bionic has aligned_alloc from API 28 on only, in its headers and its
+   libc: posix_memalign, whose pointer free takes back too, stands in, as
+   it does for the JIT (jit_runtime.c). */
+static void *gs_bionic_aligned_alloc(size_t align, size_t size) {
+    void *p = NULL;
+    return posix_memalign(&p, align, size) ? NULL : p;
+}
+#define aligned_alloc gs_bionic_aligned_alloc
 #endif
 
 static void *gs_aligned_calloc(size_t n) {

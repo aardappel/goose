@@ -39,6 +39,7 @@ inline bool TypeCheck::IsValuelessTail(const Node *n) {
         // Normal expansion diagnoses an oversized reachable source. The
         // shape walk must stay bounded even for a tail never reached.
         if (++visited > ExpansionClone::MAXNODES) return false;
+        if (Is<While>(x) || Is<ForLoop>(x)) return true;
         if (auto fi = Is<IfExpr>(x))
             return !fi->elseb || walk(fi->thenb) || walk(fi->elseb);
         if (auto m = Is<MatchExpr>(x)) return arms(m->arms);
@@ -118,7 +119,11 @@ inline Node *TypeCheck::ExpansionConstant(Node *n, set<VarDecl *> &visiting, con
     }
     if (Is<StrLit>(n) || Is<BoolLit>(n) || Is<FltLit>(n)) return n->Clone(ast);
     if (auto u = Is<Unary>(n); u && u->op == T_MINUS) {
-        if (auto f = Is<FltLit>(u->child)) return ast.New<FltLit>(n->line, -f->val);
+        if (auto f = Is<FltLit>(u->child)) {
+            auto neg = ast.New<FltLit>(n->line, -f->val);
+            neg->fixedtype = f->fixedtype;
+            return neg;
+        }
     }
     if (auto id = Is<Ident>(n)) {
         auto g = ast.LookupGlobal(id->name, id->ns);
@@ -172,7 +177,7 @@ static bool CompareResult(TType op, int cmp) {
 // (ConstIntValue's binary case); an integer beside a float converts (§6.3);
 // booleans and strings take `==` and `!=` only.
 inline bool TypeCheck::ConstComparison(Binary *b) {
-    auto what = "const if condition";
+    auto what = constcondition;
     ConstNames(b->left, what);
     ConstNames(b->right, what);
     Val l, r;
@@ -186,6 +191,14 @@ inline bool TypeCheck::ConstComparison(Binary *b) {
         if (!llit) lf.ck = CK_NONE;
         if (!rlit) rf.ck = CK_NONE;
         auto t = UnifyNumeric(b, b->op, lf, rf, l.type, r.type, true);
+        auto wrapnot = [&](Val &op) {
+            if (!op.notconst) return;
+            if (!FitsIntStorage(op.litlo, false, t->intstorage)) Error(b, ConstsNoFit(op, t));
+            op.ival = WrapStorage(op.ival, t->intstorage);
+            op.uns = t->intstorage == IS_U64 && op.ival < 0;
+        };
+        wrapnot(l);
+        wrapnot(r);
         auto cmp = IsUnsigned(t->intstorage)
             ? ((uint64_t)l.ival > (uint64_t)r.ival) - ((uint64_t)l.ival < (uint64_t)r.ival)
             : (l.ival > r.ival) - (l.ival < r.ival);
@@ -203,7 +216,14 @@ inline bool TypeCheck::ConstComparison(Binary *b) {
             if (isint) return v.uns ? (double)(uint64_t)v.ival : (double)v.ival;
             Error(b, cat(what, " compares a float with ", AConstantKind(c)));
         };
+        auto lf = Is<FltLit>(lc), rf = Is<FltLit>(rc);
+        auto isf32 = [](FltLit *f) { return f && f->fixedtype && f->fixedtype->fltstorage == FS_F32; };
+        auto adapts = [](FltLit *f, bool isint) { return isint || (f && !f->fixedtype); };
         auto lv = value(lc, lint, l), rv = value(rc, rint, r);
+        if ((isf32(lf) && adapts(rf, rint)) || (isf32(rf) && adapts(lf, lint))) {
+            lv = (float)lv;
+            rv = (float)rv;
+        }
         return CompareResult(b->op, (lv > rv) - (lv < rv));
     }
     auto lk = ConstantKind(lc), rk = ConstantKind(rc);
@@ -229,16 +249,21 @@ inline bool TypeCheck::ConstQueryValue(ConstQuery *q) {
         for (auto &f : fields) if (f.name == q->field) return f.defaultval != nullptr;
         Error(q, cat("internal: has_default of unknown field ", q->field));
     }
+    auto what = q->query == Q_SAME ? "same" : "holds_linear";
     TypeExpr *ts[2];
-    for (size_t i = 0; i < 2; i++) {
+    for (size_t i = 0; i < q->types.size(); i++) {
         auto raw = q->types[i];
         ConstNamesIn(raw);
         auto t = Subst(raw);
         // Validation reports an unknown name before it could pass as a generic.
         if (t->kind != TY_FN) ValidateType(t, q->line, VT_POINTEE);
-        if (HasGenerics(t)) Error(q, cat("same requires concrete types, got ", TypeStr(t)));
+        if (HasGenerics(t)) Error(q, cat(what, " requires concrete types, got ", TypeStr(t)));
         ts[i] = t;
     }
+    // Whether a value of the type carries an obligation, or has a part that
+    // does (docs/design/ownership.md 4.1): what a copy of it, or storage
+    // reused under it, would lose track of.
+    if (q->query == Q_HOLDS_LINEAR) return ts[0]->kind != TY_FN && HoldsLinear(ts[0]);
     return TypeEq(ts[0], ts[1]);
 }
 
@@ -262,7 +287,7 @@ inline bool TypeCheck::ConstCondition(Node *n) {
             default: break;
         }
     }
-    auto what = "const if condition";
+    auto what = constcondition;
     if (Is<Ident>(n) || Is<IntLit>(n) || Is<FltLit>(n) || Is<StrLit>(n) || Is<Unary>(n) ||
         Is<Binary>(n)) {
         ConstNames(n, what);
@@ -290,6 +315,18 @@ inline Block *TypeCheck::ExpandSelection(ConstIf *ci) {
     out->origin = ci->Origin();
     out->expansiontrace = ci->expansiontrace;
     if (auto br = SelectBranch(ci)) out->stmts.push_back(br->body);
+    return out;
+}
+
+// A `const assert` in this specialization (const_for.md §11.7): nothing,
+// where its condition holds, and the error its message words where it does
+// not, which the instantiation trace takes to the call that made it so.
+inline Block *TypeCheck::ExpandAssertion(ConstAssert *ca) {
+    Saved<const char *> what(constcondition, "const assert condition");
+    if (!ConstCondition(ca->cond)) Error(ca, ca->msg->val);
+    auto out = ast.New<Block>(ca->line);
+    out->origin = ca->Origin();
+    out->expansiontrace = ca->expansiontrace;
     return out;
 }
 

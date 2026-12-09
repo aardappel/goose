@@ -1,6 +1,7 @@
 """When a native part is built again: a program's own C edited after a build
 is compiled again for both `goose build` and `goose run`, but not when the
-program is named by another path, and an extern fn added to the program
+program is named by another path, and so is C whose header or #included C
+file was edited, or whose header is gone (the build then fails); an extern fn added to the program
 without touching its C rebuilds the JIT library, whose symbol table names
 every extern fn. Two C files of one name in different directories each have
 an object of their own. --debug builds the program's own C for a debugger,
@@ -83,6 +84,44 @@ def check_native_rebuild(exe, base, *, jit):
         impl(11)
         expect([exe, "build", "-o", app, source], None, "goose build after editing the C")
         expect([app], ["11"], "the program built after editing the C")
+
+        # A header the C includes, and a C file it #includes, edited after a
+        # build: the C is compiled again; a header gone fails the build.
+        hdr = root / "hdr_src"
+        hdr.mkdir()
+        tc.write_text(hdr / "hdr.build", 'c_sources = ["hdr_impl.c"];\n')
+        tc.write_text(hdr / "hdr.goose", "import std;\nextern fn hdr_val() -> i64;\n"
+                      "fn main() { print(hdr_val()); }\n")
+        tc.write_text(hdr / "hdr_impl.c", '#include <stdint.h>\n#include "hdr_val.h"\n'
+                      '#include "hdr_part.c"\n'
+                      "int64_t hdr_val(void) { return HDR_VAL + hdr_part(); }\n")
+
+        def header(value):
+            tc.write_text(hdr / "hdr_val.h", f"#define HDR_VAL {value}\n")
+
+        def part(value):
+            tc.write_text(hdr / "hdr_part.c", f"static int64_t hdr_part(void) {{ return {value}; }}\n")
+
+        hdrapp = root / ("hdr" + tc.EXE_SUFFIX)
+        header(1)
+        part(10)
+        expect([exe, "build", "-o", hdrapp, hdr / "hdr.goose"], None, "goose build of C with a header")
+        expect([hdrapp], ["11"], "the program built from C with a header")
+        # Each edit changes the size too, as the rebuilds above: a file's time
+        # may not tell two writes a moment apart.
+        header(20)
+        expect([exe, "build", "-o", hdrapp, hdr / "hdr.goose"], None, "goose build after editing the header")
+        expect([hdrapp], ["30"], "the program built after editing the header")
+        part(300)
+        expect([exe, "build", "-o", hdrapp, hdr / "hdr.goose"], None,
+               "goose build after editing a C file the C includes")
+        expect([hdrapp], ["320"], "the program built after editing a C file the C includes")
+        (hdr / "hdr_val.h").unlink()
+        expect_failure([exe, "build", "-o", hdrapp, hdr / "hdr.goose"], "hdr_val.h",
+                       "goose build after removing the header")
+        header(4000)
+        if jit:
+            expect([exe, "run", hdr / "hdr.goose"], ["4300"], "goose run of C with a header")
 
         # Two C files of one name, in different directories.
         twin = root / "twin"

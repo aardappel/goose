@@ -18,6 +18,8 @@
 #include "typecheck_exprs.h"
 #include "typecheck_expansion.h"
 #include "typecheck_flow.h"
+#include "typecheck_linear.h"
+#include "typecheck_coro.h"
 #include "typecheck_calls.h"
 #include "typecheck_builtins.h"
 #include "typecheck_nodes.h"
@@ -39,6 +41,7 @@
 #include "codegen_emit.h"
 #include "codegen_stacks.h"
 #include "codegen_merge.h"
+#include "codegen_coro.h"
 #include "codegen_nodes.h"
 #include "runtime_inline.h"
 #include "process.h"
@@ -57,6 +60,7 @@
 #include "lsp_analysis.h"
 #include "lsp_workspace.h"
 #include "lsp_features.h"
+#include "lsp_editing.h"
 #include "lsp.h"
 
 namespace goose {
@@ -142,6 +146,9 @@ vector<string> StdlibDirs(const string &stdlibdir, const string &exe) {
     cands.push_back(cat(exedir, "../stdlib/"));
     cands.push_back(cat(exedir, "../../stdlib/"));
     cands.push_back(cat(exedir, "../../../stdlib/"));
+    #ifdef GOOSE_INSTALL_STDLIB_PATH
+        cands.push_back(cat((filesystem::path(exedir) / GOOSE_INSTALL_STDLIB_PATH).generic_string(), "/"));
+    #endif
     #ifdef GOOSE_STDLIB_PATH
         if (*GOOSE_STDLIB_PATH) cands.push_back(cat(GOOSE_STDLIB_PATH, "/"));
     #endif
@@ -510,15 +517,15 @@ void ParseProgram(Ast &ast, const string &rootpath, const vector<string> &stdlib
     for (size_t p = 0; p < ast.packages.size(); p++) {
         auto &pkg = ast.packages[p];
         for (auto &d : pkg.dylibs) {
-            auto declared = false;
+            auto found = false;
             for (auto sf : ast.functions)
                 if (sf->dylib == d.name && (p == 0 || ast.filepkg[sf->line.fileidx] == (int)p))
-                    declared = true;
-            for (size_t q = 1; q < ast.packages.size() && !declared; q++)
+                    found = true;
+            for (size_t q = 1; q < ast.packages.size() && !found; q++)
                 if ((p == 0 || q == p) && !ast.packages[q].stdlib && ast.packages[q].builtin < 0 &&
                     !ast.packages[q].root.empty() && scannedlibs(q).count(d.name))
-                    declared = true;
-            if (!declared)
+                    found = true;
+            if (!found)
                 throw CompileError { cat(pkg.sidecar, ": dylibs maps ", d.name, ", which no "
                                          "extern block ", p == 0 ? "in the program" : "of the package",
                                          " names") };
@@ -722,8 +729,8 @@ constexpr const char *DEBUGOPTION =
 R"(  --debug               Overflow, range and tag checks that name the source
                         line they fail on.
   -g, --debug-info      --debug, and the C built for a debugger: #line
-                        directives, a debug map, and -O0 unless an -O is
-                        given.
+                        directives, a debug map, -O0 unless an -O is given,
+                        and under goose run the Goose frames of a failure.
 )";
 
 // The help on a command or topic, `goose help` or `goose --help`'s for ""
@@ -1764,9 +1771,11 @@ int Main(int argc, char **argv) {
         // instead of carrying this machine's absolute paths. A name that is
         // not a file from here is one the C compiler is meant to find on its
         // own include path, and is left alone. A JIT run has no file to be
-        // relative to and resolves them from the working directory.
+        // relative to and resolves them from the working directory, so keep
+        // the unrewritten list for it even when -o is also given.
+        auto file_includes = includes;
         if (!outfile.empty())
-            for (auto &inc : includes)
+            for (auto &inc : file_includes)
                 if (FileExists(inc)) inc = RelativeTo(inc, DirOf(outfile));
         // The extern-support runtime is written against the generated types,
         // so it goes in after them rather than up front.
@@ -1774,7 +1783,7 @@ int Main(int argc, char **argv) {
         for (auto &rf : runtime_files)
             if (string_view(rf.name) == "runtime_ext.h") runtime_ext_text = rf.text;
         auto stackcfg = StackConfigOf(cdefines);
-        CodeGen cg(ast, runtime_ext_text, includes, norfcheck, library, shared,
+        CodeGen cg(ast, runtime_ext_text, norfcheck, library, shared,
                    stackcfg.maxstacks, noelide, debuginfo);
         if (stacks) cg.StackReport(msgs, stackcfg);
         // The packages whose native parts the program needs, which a JIT
@@ -1810,12 +1819,14 @@ int Main(int argc, char **argv) {
             if (embedded)
                 Append(out, "#define GS_EMBEDDED_JIT 1\n",
                        RuntimeSections({ "jit_c.h" }));
+            auto incsec = CodeGen::IncludeSection(embedded ? includes : file_includes);
             if (separate)
                 Append(out, RuntimeSections({ "runtime.h" }), cg.head,
-                       RuntimeSections({ "runtime_ext.h" }), cg.result);
+                       RuntimeSections({ "runtime_ext.h" }), incsec, cg.result);
             else
                 Append(out, RuntimeSections({ "runtime.h", "runtime_impl.h", "runtime_threads.h" }),
-                       cg.head, RuntimeSections({ "runtime_ext.h", "runtime_os.h" }), cg.result);
+                       cg.head, RuntimeSections({ "runtime_ext.h", "runtime_os.h" }), incsec,
+                       cg.result);
             if (embedded)
                 Append(out, "\nvoid gs_jit_cleanup(void) { gs_aligned_free(gs_stks); gs_stks = NULL; "
                             "gs_nstks = 0; }\n");
@@ -1964,7 +1975,7 @@ int Main(int argc, char **argv) {
             // thread has only `ulimit -s`.
             TCCState *jit = nullptr;
             RunOnCompilerStack([&]() -> int {
-                jit = CompileJit(program, JitLibPath(DirOf(exe)), symbols);
+                jit = CompileJit(program, JitLibPath(DirOf(exe)), symbols, debuginfo);
                 return 0;
             });
             // The program shares this process, so its exit code becomes ours

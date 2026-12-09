@@ -1,4 +1,3 @@
-// xfail: typecheck cannot assign to let x (§4.4)
 // The first argument initializes x before the second argument chooses which value to borrow (§4.4).
 fn read_after_init(expected: i64, value: i64&) { assert(value == expected); }
 fn test_branch_argument(flag: bool, expected: i64) {

@@ -1,0 +1,19 @@
+each 3 4 5
+104 105 true false
+indexed 0 3
+indexed 1 4
+indexed 2 5
+103 104 105
+grid 1,0
+grid 2,0
+grid 0,1
+grid 2,1
+grid 0,2
+grid 1,2
+grid -1,12
+walker 0 1 2 4 4 true
+walker 4 true false turns 1 pos 4
+chain 7 8 false
+window 1 2 3 fork 3 4 same false
+scopes 5 10 100 101 4 7 8 4
+state 5 2000 3 6 70 1001 6 8 80 2003 12

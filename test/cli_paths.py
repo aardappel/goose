@@ -17,7 +17,7 @@ from pathlib import Path
 import toolchain as tc
 
 
-def check_cli_paths(exe, cc, base):
+def check_cli_paths(exe, cc, base, *, jit=False):
     """Raises RuntimeError on a failure."""
     base = Path(base).resolve()
     base.mkdir(parents=True, exist_ok=True)
@@ -68,6 +68,39 @@ def check_cli_paths(exe, cc, base):
         require(f'#include "{rooted}"' in written,
                 f"--include {rooted} with -o rooted.c",
                 text + "".join(line for line in written.splitlines(True) if "#include" in line))
+
+        if jit:
+            # Combining -o into a nested directory with --jit must keep
+            # relative #includes in the written C file while still resolving
+            # sidecar c_headers and CWD-relative --include headers in TinyCC.
+            (root / "jitinc").mkdir()
+            tc.write_text(root / "jitinc" / "helper.h",
+                          "#include <stdint.h>\n"
+                          "static inline int64_t helper_add(int64_t x) { return x + 10; }\n")
+            tc.write_text(root / "jitinc" / "app.build", 'c_headers = ["helper.h"];\n')
+            tc.write_text(root / "cwd_inc.h",
+                          "#include <stdint.h>\n"
+                          "static inline int64_t cwd_mul(int64_t x) { return x * 2; }\n")
+            tc.write_text(root / "jitinc" / "app.goose",
+                          "extern fn helper_add(x: i64) -> i64;\n"
+                          "extern fn cwd_mul(x: i64) -> i64;\n"
+                          "fn main() { print(cwd_mul(helper_add(16))); }\n")
+            deep_abs = root / "deep" / "a" / "b" / "c" / "d" / "out.c"
+            code, text = run([exe, "-o", deep_abs, "--jit", "--include", "cwd_inc.h",
+                              root / "jitinc" / "app.goose"])
+            written = deep_abs.read_text(encoding="utf-8") if deep_abs.is_file() else ""
+            require(code == 0 and text.strip() == "52" and
+                    '#include "../../../../../jitinc/helper.h"' in written,
+                    "-o <nested-abs> --jit with c_headers and --include",
+                    text + "".join(line for line in written.splitlines(True) if "#include" in line))
+            deep_rel = Path("deep/a/b/c/d/rel.c")
+            code, text = run([exe, "-o", deep_rel, "--jit", "--include", "cwd_inc.h",
+                              root / "jitinc" / "app.goose"])
+            written = (root / deep_rel).read_text(encoding="utf-8") if (root / deep_rel).is_file() else ""
+            require(code == 0 and text.strip() == "52" and
+                    '#include "../../../../../cwd_inc.h"' in written,
+                    "-o <nested-rel> --jit with c_headers and --include",
+                    text + "".join(line for line in written.splitlines(True) if "#include" in line))
 
         tc.write_text(root / "missing.goose", "import std;\nimport no_such_module;\n"
                                               "fn main() {}\n")

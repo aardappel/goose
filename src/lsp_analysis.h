@@ -28,6 +28,7 @@ struct Occurrence {
     string_view name;
     const Node *node = nullptr;     // IDENT, DOT: the source node. INIT: the StructLit. GLOBAL,
                                     // LOCAL: the VarDecl. BINDER: the ForLoop, MatchExpr or FunVal.
+    const Call *call = nullptr;     // IDENT, DOT: the source Call whose callee this is.
     TypeExpr *type = nullptr;       // TYPE
     SFunction *sf = nullptr;        // FN, PARAM
     SStruct *st = nullptr;          // STRUCT
@@ -98,6 +99,15 @@ struct FileIndex {
     }
 };
 
+// Non-numeric literal constant values (bool, string) and integer literal
+// spellings captured in Analysis::Build() before Optimizer mutations.
+struct ConstExtra {
+    enum Kind : uint8_t { NONE, INTTEXT, BOOL, STR };
+    Kind kind = NONE;
+    bool bval = false;
+    string_view text;
+};
+
 struct Analysis {
     unique_ptr<Ast> ast;
     bool parsed = false;            // Past resolution: the indexes stand on a whole program.
@@ -118,8 +128,11 @@ struct Analysis {
     // place is synthesized, such as a block's implicit `it`.
     unordered_map<const VarDef *, const VarDecl *> vardecls;
     unordered_map<const VarDef *, Place> defplaces;
+    unordered_map<const VarDef *, ConstExtra> constextra;
     // The variant a match pattern's name (its source Ident) resolved to.
     unordered_map<const Node *, const SVariant *> patternvariants;
+    struct FvBinder { int idx; const Node *call; VarDef *vd; };
+    unordered_map<const FunVal *, vector<FvBinder>> fvbinders;
 
     int FileOf(const string &key) const {
         auto it = fileof.find(key);
@@ -298,7 +311,8 @@ struct Analysis {
         for (auto t : a.alltypes) {
             if (t->line.line <= 0 || !infile(t->line.fileidx)) continue;
             string_view leaf;
-            switch (t->kind) {
+            if (t->aliasuse) leaf = t->aliasuse->name;
+            else switch (t->kind) {
                 case TY_STRUCT:  leaf = t->struc->st->name; break;
                 case TY_ENUM:    leaf = t->enu->en->name; break;
                 case TY_GENERIC: leaf = t->named->name; break;
@@ -326,14 +340,15 @@ struct Analysis {
         // and the extent of every node, from the earliest token in it to
         // its end: a visit gives where its node's tokens start, -1 for
         // none known.
-        function<int64_t(Node *, bool)> visit = [&](Node *n, bool callee) -> int64_t {
+        function<int64_t(Node *, const Call *)> visit = [&](Node *n, const Call *call) -> int64_t {
             if (!n) return -1;
             auto fileidx = n->line.fileidx;
             if (auto id = Is<Ident>(n)) {
                 Occurrence o;
                 o.kind = Occurrence::IDENT;
                 o.node = n;
-                o.callee = callee;
+                o.call = call;
+                o.callee = call != nullptr;
                 // A qualified name as written, which a namespace alias makes
                 // differ from Ident::name (`g::x` read as `image::x`). One
                 // whose text there does not end in its leaf (`g :: x`, with
@@ -358,7 +373,8 @@ struct Analysis {
                 Occurrence o;
                 o.kind = Occurrence::DOT;
                 o.node = n;
-                o.callee = callee;
+                o.call = call;
+                o.callee = call != nullptr;
                 o.name = d->name;
                 o.len = d->name.size();
                 if (n->end.line > 0 && n->end.fileidx == fileidx && infile(fileidx)) {
@@ -422,8 +438,8 @@ struct Analysis {
             }
             int64_t start = infile(fileidx) && n->line.line > 0
                 ? files[(size_t)fileidx].text.OffsetOf(n->line.line, n->line.col) : -1;
-            auto child = [&](Node *ch, bool iscallee) {
-                auto s = visit(ch, iscallee);
+            auto child = [&](Node *ch, const Call *cc) {
+                auto s = visit(ch, cc);
                 if (s >= 0 && ch->line.fileidx == fileidx && (start < 0 || s < start)) start = s;
             };
             if (auto c = Is<Call>(n)) {
@@ -432,11 +448,11 @@ struct Analysis {
                     auto end = f.text.OffsetOf(n->end.line, n->end.col);
                     if (end >= start) f.calls.push_back({ (size_t)start, (size_t)end, c });
                 }
-                child(c->callee, true);
-                for (auto arg : c->args) child(arg, false);
-                if (c->trailing) child(c->trailing, false);
+                child(c->callee, c);
+                for (auto arg : c->args) child(arg, nullptr);
+                if (c->trailing) child(c->trailing, nullptr);
             } else {
-                n->Children([&](Node *ch) { child(ch, false); });
+                n->Children([&](Node *ch) { child(ch, nullptr); });
             }
             if (start >= 0 && n->end.line > 0 && n->end.fileidx == fileidx) {
                 auto &f = files[(size_t)fileidx];
@@ -446,16 +462,16 @@ struct Analysis {
             return start;
         };
         for (auto sf : a.functions) {
-            if (sf->body) visit(sf->body, false);
-            for (auto &p : sf->params) if (p.defaultval) visit(p.defaultval, false);
+            if (sf->body) visit(sf->body, nullptr);
+            for (auto &p : sf->params) if (p.defaultval) visit(p.defaultval, nullptr);
         }
         for (auto st : a.structs)
-            for (auto &f : st->fields) if (f.defaultval) visit(f.defaultval, false);
+            for (auto &f : st->fields) if (f.defaultval) visit(f.defaultval, nullptr);
         for (auto en : a.enums)
             for (auto &v : en->variants)
-                for (auto &f : v.fields) if (f.defaultval) visit(f.defaultval, false);
+                for (auto &f : v.fields) if (f.defaultval) visit(f.defaultval, nullptr);
         for (auto g : a.globals) {
-            for (auto init : g->inits) visit(init, false);
+            for (auto init : g->inits) visit(init, nullptr);
         }
         // The declarations' extents, outermost of all.
         for (auto d : a.topdecls) {
@@ -494,6 +510,7 @@ struct Analysis {
         // its own: those a const for generated, one set per entry, have no
         // counterpart among the source's.
         auto bind = [&](const VarDef *vd, Place p) { if (vd && p.Known()) defplaces[vd] = p; };
+        unordered_map<const VarDef *, pair<const VarDecl *, size_t>> declof;
         auto exemplar = false;
         function<void(Node *)> mark = [&](Node *n) {
             if (!n) return;
@@ -506,6 +523,7 @@ struct Analysis {
                 for (size_t i = 0; i < v->defs.size() && i < v->names.size(); i++) {
                     if (!v->defs[i]) continue;
                     vardecls[v->defs[i]] = Is<VarDecl>(n->Origin());
+                    declof[v->defs[i]] = { v, i };
                     bind(v->defs[i], PlaceOfView(fileidx, v->names[i]));
                 }
             } else if (auto fl = Is<ForLoop>(n)) {
@@ -524,6 +542,7 @@ struct Analysis {
                     // The block's parameters, where the block spells them.
                     if (auto it = funvals.find(c->fvbody->Origin()); it != funvals.end())
                         for (size_t i = 0; i < c->fvparams.size() && i < it->second->params.size(); i++) {
+                            if (c->fvparams[i]) fvbinders[it->second].push_back({ (int)i, c, c->fvparams[i] });
                             auto &p = it->second->params[i];
                             if (p.line.line <= 0 || !infile(p.line.fileidx)) continue;
                             auto off = files[(size_t)p.line.fileidx].text.OffsetOf(p.line.line, p.line.col);
@@ -541,6 +560,7 @@ struct Analysis {
             for (size_t i = 0; i < g->defs.size() && i < g->names.size(); i++) {
                 if (!g->defs[i]) continue;
                 vardecls[g->defs[i]] = g;
+                declof[g->defs[i]] = { g, i };
                 bind(g->defs[i], PlaceOfView(g->line.fileidx, g->names[i]));
             }
         }
@@ -553,6 +573,72 @@ struct Analysis {
             auto own = false;
             for (auto sf = sp->sf; sf && !own; sf = sf->outer) own = sf == sp->exemplar;
             if (own && sp->body) mark(sp->body);
+        }
+        // Capture integer literal spellings and bool/string literal constants
+        // here: TypeCheckProgram has finished (VarDef::refwrite is final) and
+        // Optimizer has not yet rewritten initializers in place.
+        auto isbyteseq = [](const TypeExpr *t) {
+            return t && t->cq &&
+                   ((t->kind == TY_SLICE && t->sub && IsU8(t->sub)) ||
+                    (t->kind == TY_ARRAY && t->arr && t->arr->sub && IsU8(t->arr->sub)));
+        };
+        unordered_set<const VarDef *> visiting;
+        function<bool(const Node *, bool &)> evalbool;
+        function<bool(const Node *, string_view &)> evalstr;
+        auto initof = [](const VarDef *d, const VarDecl *vd, size_t idx) -> const Node * {
+            if (!d || !d->type || d->isvar || d->refwrite) return nullptr;
+            if (vd->byref || vd->results || vd->inits.size() != vd->names.size() || idx >= vd->inits.size())
+                return nullptr;
+            return vd->inits[idx];
+        };
+        auto initofdef = [&](const VarDef *d) -> const Node * {
+            auto it = declof.find(d);
+            return it == declof.end() ? nullptr : initof(d, it->second.first, it->second.second);
+        };
+        evalbool = [&](const Node *n, bool &out) -> bool {
+            if (!n) return false;
+            if (auto bl = Is<BoolLit>(n)) { out = bl->val; return true; }
+            if (auto u = Is<Unary>(n); u && u->op == T_NOT) {
+                if (!evalbool(u->child, out)) return false;
+                out = !out;
+                return true;
+            }
+            if (auto id = Is<Ident>(n); id && id->vdef && visiting.insert(id->vdef).second) {
+                auto ok = evalbool(initofdef(id->vdef), out);
+                visiting.erase(id->vdef);
+                return ok;
+            }
+            return false;
+        };
+        evalstr = [&](const Node *n, string_view &out) -> bool {
+            if (!n) return false;
+            if (auto sl = Is<StrLit>(n)) { out = sl->val; return true; }
+            if (auto id = Is<Ident>(n); id && id->vdef && isbyteseq(id->vdef->type) &&
+                visiting.insert(id->vdef).second) {
+                auto ok = evalstr(initofdef(id->vdef), out);
+                visiting.erase(id->vdef);
+                return ok;
+            }
+            return false;
+        };
+        for (auto &[d, di] : declof) {
+            auto init = initof(d, di.first, di.second);
+            if (!init) continue;
+            if (d->constknown && IsIntT(d->type)) {
+                if (auto il = Is<IntLit>(init); il && !il->text.empty() &&
+                    il->val == WrapStorage(d->constval, d->type->intstorage))
+                    constextra[d] = { ConstExtra::INTTEXT, false, il->text };
+            } else if (d->type->kind == TY_BOOL) {
+                auto b = false;
+                visiting.insert(d);
+                if (evalbool(init, b)) constextra[d] = { ConstExtra::BOOL, b, {} };
+                visiting.erase(d);
+            } else if (isbyteseq(d->type)) {
+                string_view sv;
+                visiting.insert(d);
+                if (evalstr(init, sv)) constextra[d] = { ConstExtra::STR, false, sv };
+                visiting.erase(d);
+            }
         }
     }
 };

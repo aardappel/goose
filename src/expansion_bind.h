@@ -5,13 +5,23 @@
 namespace goose {
 
 struct ExpansionBinder {
-    struct Binding { string_view name; int id; bool accessor; bool type; };
+    struct Binding {
+        string_view name;
+        int id;
+        bool accessor;
+        bool type;
+        bool forwardfn = false;
+        int fndepth = 0;
+    };
     vector<Binding> bindings;
     int next = 0;
+    int fndepth = 0;
 
     Binding Find(string_view name, bool type = false) {
-        for (auto i = bindings.rbegin(); i != bindings.rend(); ++i)
+        for (auto i = bindings.rbegin(); i != bindings.rend(); ++i) {
+            if (i->forwardfn && i->fndepth >= fndepth) continue;
             if (i->name == name && (!type || i->type)) return *i;
+        }
         return { name, 0, false, false };
     }
     // Runtime variables/functions hide expression and accessor uses, but
@@ -71,9 +81,11 @@ struct ExpansionBinder {
         for (auto &g : sf->generics) Type(g.bound);
         // Parameters hide enclosing expansion bindings throughout the signature.
         for (auto &p : sf->params) Hide(p.name);
+        fndepth++;
         for (auto &p : sf->params) { Type(p.type); Walk(p.defaultval); }
         for (auto t : sf->rets) Type(t);
         Walk(sf->body);
+        fndepth--;
     }
     void Walk(Node *n) {
         if (!n) return;
@@ -114,7 +126,21 @@ struct ExpansionBinder {
         }
         if (auto b = Is<Block>(n)) {
             Scope scope(*this);
+            // Nested function bodies see every sibling function declared in
+            // enclosing blocks, even ones written after them (§7.5).
+            for (auto st : b->stmts)
+                if (auto fd = Is<FnDecl>(st))
+                    bindings.push_back({ fd->sf->name, 0, false, false, true, fndepth });
             for (auto st : b->stmts) {
+                if (auto vd = Is<VarDecl>(st); vd && vd->inits.size() == vd->names.size() &&
+                    vd->names.size() > 1) {
+                    Type(vd->type);
+                    for (size_t i = 0; i < vd->names.size(); i++) {
+                        Walk(vd->inits[i]);
+                        Hide(vd->names[i]);
+                    }
+                    continue;
+                }
                 Walk(st);
                 if (auto vd = Is<VarDecl>(st)) for (auto name : vd->names) Hide(name);
                 if (auto fd = Is<FnDecl>(st)) Hide(fd->sf->name);
@@ -144,9 +170,9 @@ struct ExpansionBinder {
         }
         if (auto id = Is<Ident>(n)) n->expansionbinding = Find(id->name).id;
         if (auto d = Is<Dot>(n)) {
+            if (d->enumtype) { Type(d->enumtype); return; }
             auto b = Find(d->name);
             if (b.accessor) n->expansionbinding = b.id;
-            Type(d->enumtype);
         }
         if (auto sl = Is<StructLit>(n)) { Type(sl->type); Inits(sl->inits); return; }
         if (auto vd = Is<VarDecl>(n)) Type(vd->type);
