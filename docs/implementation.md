@@ -6656,7 +6656,7 @@ state. The registry is sized to the program's region count; the runtime
 allocates it as the thread program starts and frees it together with the
 thread program's regions.
 
-**Trimming.** `os.trim_memory` (`gs_trim_memory`) walks the calling thread
+**Trimming.** `trim_memory` (`gs_trim_memory`) walks the calling thread
 program's registry and gives back each region's complete pages above its
 stack's top. Windows decommits them, stopping at the highest page the fault
 handler has committed (`gs_region::committed`). Linux drops them with
