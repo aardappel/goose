@@ -1035,7 +1035,7 @@ fn main() {
 ```
 
 ```
-3: rect 2 by 3
+3: rect 2.0 by 3.0
 0: label "hello, goose"
 4: label "x"
 1: circle 1.5
