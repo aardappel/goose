@@ -816,6 +816,11 @@ def check_lsp_protocol(exe, base):
     buitext = builtins.read_text(encoding="utf-8")
     queries(builtins, buitext, open_fixture(builtins, buitext))
     check_editor_features(client, fixtures, open_fixture, queries, fail)
+    # Constant initializer hover values: checker-folded numbers, bool/string
+    # literals, let/const keywords, refwrite suppression, and clone agreement.
+    const_hover = fixtures / "const_hover.goose"
+    chtext = const_hover.read_text(encoding="utf-8")
+    queries(const_hover, chtext, open_fixture(const_hover, chtext))
 
     # Roots as files open and close (docs/design/language_server.md §4),
     # judged by the diagnostics an editor has once a request has had the

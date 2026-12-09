@@ -99,6 +99,15 @@ struct FileIndex {
     }
 };
 
+// Non-numeric literal constant values (bool, string) and integer literal
+// spellings captured in Analysis::Build() before Optimizer mutations.
+struct ConstExtra {
+    enum Kind : uint8_t { NONE, INTTEXT, BOOL, STR };
+    Kind kind = NONE;
+    bool bval = false;
+    string_view text;
+};
+
 struct Analysis {
     unique_ptr<Ast> ast;
     bool parsed = false;            // Past resolution: the indexes stand on a whole program.
@@ -119,6 +128,7 @@ struct Analysis {
     // place is synthesized, such as a block's implicit `it`.
     unordered_map<const VarDef *, const VarDecl *> vardecls;
     unordered_map<const VarDef *, Place> defplaces;
+    unordered_map<const VarDef *, ConstExtra> constextra;
     // The variant a match pattern's name (its source Ident) resolved to.
     unordered_map<const Node *, const SVariant *> patternvariants;
     struct FvBinder { int idx; const Node *call; VarDef *vd; };
@@ -500,6 +510,7 @@ struct Analysis {
         // its own: those a const for generated, one set per entry, have no
         // counterpart among the source's.
         auto bind = [&](const VarDef *vd, Place p) { if (vd && p.Known()) defplaces[vd] = p; };
+        unordered_map<const VarDef *, pair<const VarDecl *, size_t>> declof;
         auto exemplar = false;
         function<void(Node *)> mark = [&](Node *n) {
             if (!n) return;
@@ -512,6 +523,7 @@ struct Analysis {
                 for (size_t i = 0; i < v->defs.size() && i < v->names.size(); i++) {
                     if (!v->defs[i]) continue;
                     vardecls[v->defs[i]] = Is<VarDecl>(n->Origin());
+                    declof[v->defs[i]] = { v, i };
                     bind(v->defs[i], PlaceOfView(fileidx, v->names[i]));
                 }
             } else if (auto fl = Is<ForLoop>(n)) {
@@ -548,6 +560,7 @@ struct Analysis {
             for (size_t i = 0; i < g->defs.size() && i < g->names.size(); i++) {
                 if (!g->defs[i]) continue;
                 vardecls[g->defs[i]] = g;
+                declof[g->defs[i]] = { g, i };
                 bind(g->defs[i], PlaceOfView(g->line.fileidx, g->names[i]));
             }
         }
@@ -560,6 +573,72 @@ struct Analysis {
             auto own = false;
             for (auto sf = sp->sf; sf && !own; sf = sf->outer) own = sf == sp->exemplar;
             if (own && sp->body) mark(sp->body);
+        }
+        // Capture integer literal spellings and bool/string literal constants
+        // here: TypeCheckProgram has finished (VarDef::refwrite is final) and
+        // Optimizer has not yet rewritten initializers in place.
+        auto isbyteseq = [](const TypeExpr *t) {
+            return t && t->cq &&
+                   ((t->kind == TY_SLICE && t->sub && IsU8(t->sub)) ||
+                    (t->kind == TY_ARRAY && t->arr && t->arr->sub && IsU8(t->arr->sub)));
+        };
+        unordered_set<const VarDef *> visiting;
+        function<bool(const Node *, bool &)> evalbool;
+        function<bool(const Node *, string_view &)> evalstr;
+        auto initof = [](const VarDef *d, const VarDecl *vd, size_t idx) -> const Node * {
+            if (!d || !d->type || d->isvar || d->refwrite) return nullptr;
+            if (vd->byref || vd->results || vd->inits.size() != vd->names.size() || idx >= vd->inits.size())
+                return nullptr;
+            return vd->inits[idx];
+        };
+        auto initofdef = [&](const VarDef *d) -> const Node * {
+            auto it = declof.find(d);
+            return it == declof.end() ? nullptr : initof(d, it->second.first, it->second.second);
+        };
+        evalbool = [&](const Node *n, bool &out) -> bool {
+            if (!n) return false;
+            if (auto bl = Is<BoolLit>(n)) { out = bl->val; return true; }
+            if (auto u = Is<Unary>(n); u && u->op == T_NOT) {
+                if (!evalbool(u->child, out)) return false;
+                out = !out;
+                return true;
+            }
+            if (auto id = Is<Ident>(n); id && id->vdef && visiting.insert(id->vdef).second) {
+                auto ok = evalbool(initofdef(id->vdef), out);
+                visiting.erase(id->vdef);
+                return ok;
+            }
+            return false;
+        };
+        evalstr = [&](const Node *n, string_view &out) -> bool {
+            if (!n) return false;
+            if (auto sl = Is<StrLit>(n)) { out = sl->val; return true; }
+            if (auto id = Is<Ident>(n); id && id->vdef && isbyteseq(id->vdef->type) &&
+                visiting.insert(id->vdef).second) {
+                auto ok = evalstr(initofdef(id->vdef), out);
+                visiting.erase(id->vdef);
+                return ok;
+            }
+            return false;
+        };
+        for (auto &[d, di] : declof) {
+            auto init = initof(d, di.first, di.second);
+            if (!init) continue;
+            if (d->constknown && IsIntT(d->type)) {
+                if (auto il = Is<IntLit>(init); il && !il->text.empty() &&
+                    il->val == WrapStorage(d->constval, d->type->intstorage))
+                    constextra[d] = { ConstExtra::INTTEXT, false, il->text };
+            } else if (d->type->kind == TY_BOOL) {
+                auto b = false;
+                visiting.insert(d);
+                if (evalbool(init, b)) constextra[d] = { ConstExtra::BOOL, b, {} };
+                visiting.erase(d);
+            } else if (isbyteseq(d->type)) {
+                string_view sv;
+                visiting.insert(d);
+                if (evalstr(init, sv)) constextra[d] = { ConstExtra::STR, false, sv };
+                visiting.erase(d);
+            }
         }
     }
 };
