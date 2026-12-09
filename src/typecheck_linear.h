@@ -594,6 +594,8 @@ inline void TypeCheck::CallMayPropagate(Node *at, FnSpec *spec, string_view name
 inline Val TypeCheck::CheckTake(Call *c, vector<Node *> &args) {
     linearused = true;
     auto lv = CheckLValue(args[0]);
+    // Emptied or refilled where a defer body runs (RunDeferKills).
+    if (lv.var && IsOptional(lv.var->type)) NoteDeferUnnarrow(lv.var);
     auto t = lv.var ? lv.var->type : lv.type;
     // A plain reference names the place it points at.
     if (IsPlainRef(t) && !t->lq) {
@@ -664,6 +666,8 @@ inline Val TypeCheck::CheckTake(Call *c, vector<Node *> &args) {
 inline Val TypeCheck::CheckReplace(Call *c, vector<Node *> &args) {
     linearused = true;
     auto lv = CheckLValue(args[0]);
+    // Emptied or refilled where a defer body runs (RunDeferKills).
+    if (lv.var && IsOptional(lv.var->type)) NoteDeferUnnarrow(lv.var);
     auto t = lv.var ? lv.var->type : lv.type;
     if (IsPlainRef(t) && !t->lq) {
         DerefLValue(lv, args[0]);
