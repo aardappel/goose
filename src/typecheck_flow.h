@@ -1207,7 +1207,6 @@ inline Val TypeCheck::MergeVals(const Val &a, bool areach, const Val &b, bool br
     v.reusable = a.reusable & b.reusable;
     v.byteview = a.byteview || b.byteview;
     v.freshview = a.freshview || b.freshview;
-    v.hasselfrellinks = a.hasselfrellinks || b.hasselfrellinks;
     return v;
 }
 
@@ -2702,7 +2701,6 @@ inline void TypeCheck::CheckVarDecl(VarDecl *vd, bool global) {
         if (t->kind == TY_FN)
             Error(vd, "function values are compile-time only and cannot be stored (§7.6)");
         d->type = t;
-        if (v && v->hasselfrellinks) d->hasselfrellinks = true;
         TrackLinear(d);
         if (global) CheckVarExtent(d, vd);
         if (v && IsRefOrSlice(t)) {
@@ -3011,7 +3009,6 @@ inline Val TypeCheck::CheckAssignedValue(Assign *a, TypeExpr *target, TypeExpr *
     SlotScope ss(*this, true);
     auto base = cur.growlog.size();
     auto v = CheckValueAt(a->rhs, target, dest);
-    if (v.hasselfrellinks) NoteSelfRelStore(dest);
     if (arr && !built.None()) {
         CheckGrowsSince(base, built, cat("the value assigned to ", ExprStr(a->lval)), target);
         CheckBuiltUses(a->rhs, a->lval, target, built, arr);

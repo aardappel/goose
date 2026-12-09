@@ -1311,9 +1311,16 @@ inline bool TypeCheck::FitsPlain(Val &v, TypeExpr *dt) {
                               fitnode ? fitnode->line : Line {});
         }
     }
-    if (dt->kind == TY_ARRAY && dt->arr->akind == A_GROWSHRINK && v.hasselfrellinks) {
-        fitfail = cat("cannot receive a value holding self-relative references into ",
-                      TypeStr(dt), ": a shrink would free elements those links still name (§5.2)");
+    // A nonfixed result of another array kind may hold links its callee
+    // stored between its elements, which a shrink of a grow-shrink array
+    // would leave naming freed elements (§5.2). A grow-shrink result never
+    // does, since the store rule kept them out of it.
+    if (dt->kind == TY_ARRAY && dt->arr->akind == A_GROWSHRINK && t->kind == TY_ARRAY &&
+        t->arr->akind != A_GROWSHRINK && t->arr->akind != A_FIXED &&
+        HasRelRefT(dt->arr->sub)) {
+        fitfail = cat(TypeStr(t), " cannot be received as ", TypeStr(dt),
+                      ": a link stored between its elements would name one a shrink frees "
+                      "(§5.2); build it as ", TypeStr(dt), ", or receive another kind of array");
         return false;
     }
     // A value other than a reference or slice is stored whole, so whether
@@ -1475,7 +1482,6 @@ inline bool TypeCheck::FitsPlain(Val &v, TypeExpr *dt) {
                                   : cat("this reference is rooted at ", vroot));
                     return false;
                 }
-                if (!dt->ref->pool && recordingrelative) NoteSelfRelStore(curdst);
                 v.type = dt;
                 return true;
             }

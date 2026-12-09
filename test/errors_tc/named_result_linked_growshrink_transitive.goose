@@ -1,4 +1,4 @@
-// error: cannot receive a value holding self-relative references into Node[>..<]
+// error: Node[>..] cannot be received as Node[>..<]
 // Self-relative links stored through a helper function and forwarded through a
 // wrapper still prevent receiving the result into a grow-shrink array (§5.2).
 struct Node { v: i64, next: Node&<u32>? }

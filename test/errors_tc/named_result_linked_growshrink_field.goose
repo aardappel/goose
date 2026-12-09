@@ -1,4 +1,4 @@
-// error: cannot receive a value holding self-relative references into Node[>..<]
+// error: Node[] cannot be received as Node[>..<]
 // Receiving a linked result into a grow-shrink struct field or through a branch
 // is rejected the same way as a direct declaration (§5.2).
 struct Node { v: i64, next: Node&<u32>? }

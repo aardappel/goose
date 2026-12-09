@@ -1,4 +1,4 @@
-// error: cannot receive a value holding self-relative references into Node[>..<]
+// error: Node[] cannot be received as Node[>..<]
 // A named result into which the callee stored self-relative links cannot be
 // received into a grow-shrink array: a subsequent pop would free the target
 // element while the stored link still names it (§5.2).

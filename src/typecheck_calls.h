@@ -3133,8 +3133,6 @@ inline bool TypeCheck::SameRecord(const FnRecord &a, const FnRecord &b, const Fn
                        sameroots(p.destination, q.destination);
             }))
             return why("relative destinations");
-    if (a.selfrelresults != b.selfrelresults) return why("self-relative results");
-    if (a.selfrelroots != b.selfrelroots) return why("self-relative roots");
     if (a.mayreturn != b.mayreturn) return why("normal completion");
     if (a.retroots.size() != b.retroots.size()) return why("returns");
     for (size_t i = 0; i < a.retroots.size(); i++) {
@@ -3710,7 +3708,6 @@ inline void TypeCheck::RecordReturn(FnSpec *tspec, vector<Val> &vals, Node *at) 
     if (tspec->record.retroots.size() < tspec->rets.size())
         tspec->record.retroots.resize(tspec->rets.size());
     for (size_t i = 0; i < vals.size(); i++) {
-        if (vals[i].hasselfrellinks) tspec->record.selfrelresults.insert((int)i);
         auto rt = tspec->rets[i];
         auto isrs = IsRefOrSlice(rt);
         auto holder = !isrs && HoldsPlainRef(rt);
@@ -3823,7 +3820,6 @@ inline Val TypeCheck::CallResult(Call *c, FnSpec *spec, vector<Val> &argvals) {
     for (size_t i = 0; i < spec->rets.size(); i++) {
         Val v;
         v.type = spec->rets[i];
-        if (rec && rec->selfrelresults.count((int)i)) v.hasselfrellinks = true;
         auto holder = !IsRefOrSlice(v.type) && HoldsPlainRef(v.type);
         if (IsRefOrSlice(v.type) || holder) {
             RetRoot none;
@@ -4392,22 +4388,6 @@ inline bool TypeCheck::RelativeDestination(const Roots &source, Dest dest, Node 
     return true;
 }
 
-inline void TypeCheck::NoteSelfRelStore(const Dest &dest) {
-    if (dest.result) {
-        dest.result->record.selfrelresults.insert(dest.resultindex);
-        return;
-    }
-    if (dest.varbind) return;
-    auto sp = CurRealFrame().spec;
-    for (auto &a : dest.roots.alts) {
-        if (!a.root) continue;
-        a.root->hasselfrellinks = true;
-        if (a.root->componentowner) a.root->componentowner->hasselfrellinks = true;
-        if (sp && (IsClassRoot(a.root) || a.root->ownerspec != sp))
-            sp->record.selfrelroots.insert(a.root);
-    }
-}
-
 inline void TypeCheck::CheckCalleeRelative(Call *call, FnSpec *spec, vector<Val> &args) {
     if (!reachable) return;
     // A named variable array is built in place with its length prefix in
@@ -4438,19 +4418,6 @@ inline void TypeCheck::CheckCalleeRelative(Call *call, FnSpec *spec, vector<Val>
             out.Add(RetAltVal(spec, a, args, ast.voidtype, call).AsRoots());
         return out;
     };
-    auto selfrelroots = rec->selfrelroots;
-    auto cspec = CurRealFrame().spec;
-    for (auto r : selfrelroots) {
-        Roots rset;
-        rset.Set(r, true);
-        for (auto &a : mapped(rset).alts) {
-            if (!a.root) continue;
-            a.root->hasselfrellinks = true;
-            if (a.root->componentowner) a.root->componentowner->hasselfrellinks = true;
-            if (cspec && (IsClassRoot(a.root) || a.root->ownerspec != cspec))
-                cspec->record.selfrelroots.insert(a.root);
-        }
-    }
     for (auto &s : stores) {
         auto source = mapped(s.source);
         Dest dest;
