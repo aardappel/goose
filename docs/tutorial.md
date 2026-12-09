@@ -174,6 +174,7 @@ fn total(xs: i64[:]) -> i64 {
 trailing expression. So there is no ternary operator, and no need to declare
 a variable and then assign it in every branch:
 
+<!-- fragment -->
 ```goose
 let kind  = if hp > 50 { "healthy" } else { "hurt" };
 let level = match hp { 0 => "dead", 1..50 => "low", _ => "fine" };
@@ -186,6 +187,7 @@ current block, put a `return`, `break` or `continue` in that `else` block.
 `block` gives `break` a target without a loop, so a chain of checks can bail
 out with a value:
 
+<!-- fragment -->
 ```goose
 let verdict = block {
     guard p.alive else { break "gone"; }
@@ -199,6 +201,7 @@ way it ends: the end of the block, `break`, `continue`, `return`, or a
 `return … from` passing through. The cleanup stays next to what it cleans
 up, and runs on the ways out that the code after it does not mention:
 
+<!-- fragment -->
 ```goose
 guard gfx::open("demo", 640, 480, 0) else { return; }
 defer gfx::close();                 // every way out of this block from here on
@@ -211,6 +214,7 @@ flight.
 
 Loops are `for x in range_or_array`, `while`, and `loop`:
 
+<!-- fragment -->
 ```goose
 for i in 3 { }              // 0, 1, 2
 for i in 10..13 { }         // 10, 11, 12
@@ -514,6 +518,7 @@ usage: wc [-l] file
 
 `str(...)` formats into a fresh string built *directly at its destination*:
 
+<!-- fragment -->
 ```goose
 words.push(str("word", i));         // written straight into the new element
 ```
@@ -583,6 +588,7 @@ turns out to be. When one branch is a slice, as a string literal is, a
 branch that gives an inline string field gives a slice of that whole field,
 with nothing copied, and the `if` is a `const u8[:]`:
 
+<!-- fragment -->
 ```goose
 let who = if people.len > 3 { "a crowd" } else { people[1].name };
 print(who);                             // grace
@@ -596,6 +602,7 @@ print(who);                             // grace
 Rust's `&[T]`. It lets a function process a range of any array kind without
 copying its elements.
 
+<!-- fragment -->
 ```goose
 fn total(xs: i64[:]) -> i64 { var t = 0; for x in xs { t += x; } return t; }
 
@@ -610,6 +617,7 @@ parameter: a variable, a field, an element or a return value. The slice
 views the array itself, as `fixed[..]` would, and is `const` when the array
 is:
 
+<!-- fragment -->
 ```goose
 let view: const i64[:] = fixed;   // fixed itself, not a copy
 fixed[0] = 99;
@@ -690,6 +698,7 @@ with each `Item` owning another `String`. In Goose an order is its header
 followed by its items, laid end to end, and the whole order book is one array
 of such orders.
 
+<!-- fragment -->
 ```goose
 // "SKU:qty:cents;..." -> items, built straight into the field that gets them
 fn parse_items(field: u8[:]) -> Item[>..] {
@@ -781,6 +790,7 @@ plus room for the largest payload, here 1 + 16 = 17 bytes for every value,
 including `Dot`. In return, an array of fixed-mode values can be indexed, and
 you may overwrite an element with a different variant.
 
+<!-- fragment -->
 ```goose
 var shapes: Shape[>..] = [];
 shapes.push(Shape.Circle { r: 1.0 });
@@ -796,6 +806,7 @@ so the array is sequential (unless you keep an index beside it, see
 [section 10](#an-index-for-variable-size-elements)), and a value can never
 change variant. In return, you may take references *into* a payload:
 
+<!-- fragment -->
 ```goose
 var packed: Shape..[>..] = [];
 packed.push(Shape.Circle { r: 1.0 });
@@ -864,6 +875,7 @@ fn terrain(t: i64) -> u8[:] {
 The other form is **case functions**: one overload per variant, called with
 the enum. This is the virtual-call idiom, without the vtable:
 
+<!-- fragment -->
 ```goose
 fn area(s: Shape.Circle) -> f64 { 3.14159 * s.r * s.r }
 fn area(s: Shape.Rect) -> f64   { s.w * s.h }
@@ -1251,6 +1263,7 @@ produced them.
 Overloads resolve on argument types, and a slice parameter takes any array
 kind:
 
+<!-- fragment -->
 ```goose
 fn describe(x: i64) -> u8[>..]     { str("int ", x) }
 fn describe(x: f64) -> u8[>..]     { str("float ", x) }
@@ -1265,6 +1278,7 @@ storing one, returning one or putting one in data is a compile error. There
 are no closure objects and no runtime function pointers. A higher-order
 function can therefore compile to a direct loop:
 
+<!-- fragment -->
 ```goose
 fn each_pair<T, F>(xs: T[:]) {
     for i in 0..xs.len - 1 { F(xs[i], xs[i + 1]); }
@@ -1279,6 +1293,7 @@ parameter, or `a, b =>` for named parameters. The standard library is written
 this way throughout, and `filter`/`map` build their results directly in the
 variable that receives them, with no intermediate array and no allocation:
 
+<!-- fragment -->
 ```goose
 let evens   = xs.filter() { it % 2 == 0 };
 let squares = xs.map()    { it * it };
@@ -1482,6 +1497,7 @@ same thing wherever it is in memory. So saving it is a write of its bytes,
 and loading it is a read. There is no serializer, no schema, no pointer
 fixup and no allocation per node.
 
+<!-- fragment -->
 ```goose
 struct Node { word: u8[..24], count: i32, left: Node&<u32>?, right: Node&<u32>? }
 
@@ -1503,6 +1519,7 @@ become a value**. It checks the framing, every tag, every length, and that
 every link points to the start of an element in that same image. A corrupt or
 hostile file gives `false` and an empty array, never a wild reference.
 
+<!-- fragment -->
 ```goose
 image[image.len - 3] = 200;                  // tamper with a link
 var bad, bok = from_bytes<Node[>..]>(image);
@@ -1527,6 +1544,7 @@ ordinary references, and the lifetime system needs no new rule for it.
 An `extern fn` binds a Goose signature to a C symbol. The `math` and `os`
 modules use this foreign-function interface.
 
+<!-- fragment -->
 ```goose
 extern fn cube_root(x: f64) -> f64 = "cbrt";
 extern fn hypot(x: f64, y: f64) -> f64;
