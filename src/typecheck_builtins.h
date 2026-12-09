@@ -762,6 +762,23 @@ inline bool TypeCheck::SameQueue(TypeExpr *a, TypeExpr *b) {
                    args(a->enu->args, b->enu->args);
         case TY_VARIANT:
             return a->var->variant == b->var->variant && SameQueue(a->var->adt, b->var->adt);
+        case TY_ARRAY: {
+            auto &x = *a->arr, &y = *b->arr;
+            if (x.akind != y.akind || !SameQueue(x.sub, y.sub)) return false;
+            switch (x.akind) {
+                case A_FIXED: return ArraySize(a->arr) == ArraySize(b->arr);
+                case A_LIMITED: {
+                    auto xs = x.sizeexpr ? ArraySize(a->arr) : -1;
+                    auto ys = y.sizeexpr ? ArraySize(b->arr) : -1;
+                    return xs == ys;
+                }
+                case A_VAR: {
+                    auto ls = [](int s) { return s < 0 ? IS_U32 : (IntStorage)s; };
+                    return ls(x.lenstorage) == ls(y.lenstorage);
+                }
+                default: return true;
+            }
+        }
         default: return TopConstEq(a, b);
     }
 }
