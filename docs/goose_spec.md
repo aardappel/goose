@@ -2413,6 +2413,7 @@ check of it agrees.
 
 ### 6.4 Control expressions
 
+<!-- fragment -->
 ```goose
 if c { e } else { e }        // expression; both arms required when used as value
 while c { s }
@@ -2670,6 +2671,7 @@ design is section 11 of [the `const for` design](design/const_for.md).
 
 ### 6.6 `defer`
 
+<!-- fragment -->
 ```goose
 defer stmt;                  // an assignment, an increment, or an expression statement
 defer { … }                  // a block
@@ -2723,6 +2725,7 @@ reclaims what the body would have released.
 
 ### 7.1 Declarations and generics
 
+<!-- fragment -->
 ```goose
 fn name(a: i64, var b: f64, xs: i32[:]) -> i64 { ... }
 fn generic<T>(a: T, b: T) -> T { ... }
@@ -3138,6 +3141,7 @@ must succeed first: result context never rescues a failed or ambiguous call.
 With integer `width` and `height`, the destination below therefore chooses
 `f32` for both calls and their argument arithmetic:
 
+<!-- fragment -->
 ```goose
 let scale: f32 = max(0.5, min(width / 960.0, height / 600.0));
 ```
@@ -3463,6 +3467,7 @@ recursive fn nest(n: i64) -> Fragment {
 
 ### 7.9 `return … from` (long-distance return)
 
+<!-- fragment -->
 ```goose
 return E from f     // f = a named function on every compile-time call path
                     //     from f to this statement
@@ -3512,6 +3517,7 @@ local propagation and `return from` to return across several calls.
 
 ### 7.10 `extern fn`
 
+<!-- fragment -->
 ```goose
 extern fn sqrt(x: f64) -> f64;
 extern fn sqrt(x: f32) -> f32 = "sqrtf";
@@ -3720,6 +3726,7 @@ implementation details out of the function's public C signature.
 
 ### 7.12 `simd fn`: versions per instruction set
 
+<!-- fragment -->
 ```goose
 simd fn encode(out: u8[>..]&, src: u8[:]) { ... }
 ```
@@ -3767,6 +3774,7 @@ specialization has its own versions), and `extern simd fn` is an error.
 
 ### 7.13 `inline fn`: inlined whatever its size
 
+<!-- fragment -->
 ```goose
 inline fn project(cam: Camera, p: double3) -> f64, f64, bool { ... }
 ```
@@ -3790,6 +3798,7 @@ caller would run the baseline only), `recursive` and `thread_fn`.
 
 ### 7.14 `checkfree fn`: no bounds check left
 
+<!-- fragment -->
 ```goose
 checkfree fn bfs(dist: i32[>..]&, q: NodeId[>..<]&, src: NodeId) -> i64 { ... }
 ```
@@ -3868,6 +3877,7 @@ stop calling. It changes nothing about what the program computes.
 
 ### 7.16 `coro fn`: coroutines (experimental)
 
+<!-- fragment -->
 ```goose
 coro fn serve(c: Conn&, var budget: i64 = 8) -> i64 yield Wait resume Event { ... }
 ```
@@ -3960,6 +3970,7 @@ reasons, and the parts of the design it leaves out (its section 10).
 
 ### 8.1 `match`
 
+<!-- fragment -->
 ```goose
 match shape {
     Circle c => c.r * c.r * 3.14159,   // payload by value (a copy)
@@ -4029,6 +4040,7 @@ match dir { North, South => "vertical", East, West => "horizontal" }
 The cases of a `match` may instead be written as separate functions, each
 taking one *variant type* in the same parameter position:
 
+<!-- fragment -->
 ```goose
 fn area(c: Shape.Circle) -> f64 { c.r * c.r * 3.14159 }
 fn area(r: Shape.Rect) -> f64   { r.w * r.h }
@@ -5035,6 +5047,7 @@ be serialized by memcpy.
 
 ### A.3 A growable hash table (open addressing), in-model
 
+<!-- fragment -->
 ```goose
 struct Map { slots: Slot[>..] }           // Slot fixed-size; grow-only
 ```
@@ -5055,6 +5068,7 @@ recursive fn eval(n: Node.Add&) -> f64 { eval(n.l) + eval(n.r) }
 
 ### A.5 Long-distance errors
 
+<!-- fragment -->
 ```goose
 fn parse_expr(l: Lexer&) -> Expr.. {
     guard l.tokens_remain() else { return Expr.Nothing {}, "eof" from parse; }
@@ -5066,6 +5080,7 @@ fn parse(src: u8[:]) -> Expr.., u8[] { ...; return parse_expr(&l), ""; }
 
 ### A.6 A context of borrowed tables
 
+<!-- fragment -->
 ```goose
 struct Ctx {                          // a slice and three references: fixed-size
     source: const u8[:],
