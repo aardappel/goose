@@ -476,9 +476,12 @@ void TypeCheck::HoldAs(Node *n, const Val &v, HoldKind kind, Node *parent, const
         f(Held { n, std::move(hv), location, render, elems });
     };
     switch (kind) {
-        case HK_LOCATION:
-            hold(v, true);
+        case HK_LOCATION: {
+            Held h { n, v, true, render };
+            h.replaced = Is<Call>(parent) != nullptr;
+            f(h);
             return;
+        }
         case HK_ELEMS: {
             auto d = IsPlainRef(t) ? DecayRef(v) : v;
             TypeExpr *elem = d.type->kind == TY_ARRAY ? d.type->arr->sub

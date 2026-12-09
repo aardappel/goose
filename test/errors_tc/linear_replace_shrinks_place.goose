@@ -1,4 +1,4 @@
-// error: cannot call shrink_and_new, which shrinks xs: xs[1], which the assignment writes after it, may be in xs (§5.2)
+// error: cannot call shrink_and_new, which shrinks xs: xs[1], which replace writes after it, may be in xs (§5.2)
 // replace() captures the target slot before evaluating arg2, so arg2 cannot
 // shrink the container holding that slot.
 struct Buf { n: i64 }

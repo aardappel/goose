@@ -469,6 +469,8 @@ struct TypeCheck {
         // (BodyState::renderwalks): not the path to a resizable, which a
         // shrink leaves in place, but its parts as the walk read them.
         bool inplace = false;
+        // `node` is the place a `replace` writes, not an assignment's.
+        bool replaced = false;
     };
     template<typename F> void HoldAs(Node *n, const Val &v, HoldKind kind, Node *parent,
                                      const char *render, F f);

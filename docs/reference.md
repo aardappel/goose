@@ -2706,6 +2706,12 @@ only through two builtins:
 * `take(place)` returns the value a place holds and leaves the place empty;
 * `replace(place, v)` stores `v` and returns what was there, to be consumed.
 
+`replace` finds its place before it computes `v`, as an assignment does, so
+`v` may not shrink the array that place lies in: the swap-remove
+`replace(xs[i], xs.pop())` is an error, like `xs[i] = xs.pop()`
+([section 13](#13-growing-shrinking-and-assigning-whole-arrays)). Pop into a
+variable first, and replace with that.
+
 Assigning over a linear field would drop what it holds, so it is an error
 unless the code has just emptied the field, as `grow` above does. What the
 checker has seen emptied through a variable it forgets at any other store of

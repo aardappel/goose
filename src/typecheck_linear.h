@@ -734,13 +734,17 @@ inline Val TypeCheck::CheckReplace(Call *c, vector<Node *> &args) {
         }
     } else {
         if (reachable && tracked && base->linear &&
-            (base->lin.state == LS_CONSUMED || base->lin.state == LS_EMPTY ||
-             base->lin.state == LS_MIXED))
+            (base->lin.state == LS_CONSUMED || base->lin.state == LS_MIXED))
             Error(c, cat("cannot consume ", base->name, " while replacing ", ExprStr(args[0]),
                          ": the new value would be written into a consumed variable"));
         auto keep = tracked ? base->lin.empty & ~bits : 0;
         NoteLinearFill(c);
         if (tracked) base->lin.empty = keep;
+        // A variable emptied whole holds what the field now does.
+        if (reachable && tracked && base->linear && base->lin.state == LS_EMPTY) {
+            base->lin.state = LS_HELD;
+            base->lin.at = c;
+        }
     }
     c->rettypes.push_back(vt);
     return old;
