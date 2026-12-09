@@ -47,6 +47,7 @@ copying, and runtime-check costs of the generated operations still apply.
 
 ## 2. Syntax
 
+<!-- fragment -->
 ```goose
 const for <N, A> in fields<T> {
     F(N, &value.A);
@@ -128,6 +129,7 @@ For each entry:
 
 The accessor has two substitution positions in v1:
 
+<!-- fragment -->
 ```goose
 value.A             // member access
 T { A: expression } // named initializer label
@@ -164,6 +166,7 @@ type and position.
 
 The sole binder behaves as a type parameter within each fragment instance:
 
+<!-- fragment -->
 ```goose
 const for <U> in types<i32, Pair<u8>, const u8[:]> {
     check_type<U>();
@@ -209,6 +212,7 @@ obey the normal read-only string-literal rules. The binding itself is not an
 addressable loop variable; initializing an ordinary local from it follows
 ordinary value semantics.
 
+<!-- fragment -->
 ```goose
 const for <Label> in ["small", "medium", "large"] {
     register_label(Label); // Three ordinary runtime calls.
@@ -234,6 +238,7 @@ For each entry:
 * `V` identifies the variant of that concrete ADT. It can be used in the
   positions where the variant's own name is written today:
 
+<!-- fragment -->
 ```goose
 V                   // a type: the variant type, also fields<V>
 V { ... }           // a constructor; V {} for a variant without payload
@@ -330,6 +335,7 @@ fn transform_fields<T, F>(value: T&) -> T {
 For `struct Point { x: i64, y: i64 }`, the resulting constructor is equivalent
 to:
 
+<!-- fragment -->
 ```goose
 Point {
     x: F("x", value.x),
@@ -635,6 +641,7 @@ apart from runtime code.
 
 ### 11.1 Syntax
 
+<!-- fragment -->
 ```goose
 const for <N, A> in fields<T> {
     const if !has_default<A> {
@@ -980,6 +987,7 @@ Regression fixtures follow section 9's layout as `test/typing/const_if_*.goose`,
 
 ### 11.7 `const assert`
 
+<!-- fragment -->
 ```goose
 fn free<T>(pool: slot_pool<T>&, i: i64) {
     const assert !holds_linear<T>, "slot_pool.free: an element that holds linear values is given up with release";
