@@ -17,19 +17,38 @@ fn date_ok(y: i64, m: i64, d: i64) -> bool {
     return m >= 1 && m <= 12 && d >= 1 && d <= days_in_month(y, m);
 }
 
+// Split into a quotient and nonnegative remainder for a positive period.
+// One division is enough: the truncating product always fits i64,
+// even when the floor quotient times the period would underflow.
+fn split_era(value: i64, period: i64) -> i64, i64 {
+    let q = value / period;
+    let r = value - q * period;
+    if r < 0 { return q - 1, r + period; }
+    return q, r;
+}
+
+// The March-based era and the day within that era for a valid civil date.
+fn civil_era(y: i64, m: i64, d: i64) -> i64, i64 {
+    let year_era, year_in_era = split_era(y, 400);
+    let march_year = year_in_era - (if m <= 2 { 1 } else { 0 });
+    let era = if march_year < 0 { year_era - 1 } else { year_era };
+    let year_of_era = if march_year < 0 { 399 } else { march_year };
+    let month = if m > 2 { m - 3 } else { m + 9 };
+    let day_of_year = (153 * month + 2) / 5 + d - 1;
+    return era, 365 * year_of_era + year_of_era / 4 - year_of_era / 100 + day_of_year;
+}
+
 // Day 0 is 1970-01-01. Civil years include zero and negative years.
 // Split into 400-year eras before shifting the epoch so even dates near
 // the limits of i64 days do not overflow an intermediate.
 fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     if !date_ok(y, m, d) { abort("time: invalid civil date"); }
-    let march_year = y % 400 - (if m <= 2 { 1 } else { 0 });
-    let era = div_euclid(y, 400) + div_euclid(march_year, 400);
-    let year_of_era = march_year % 400;
-    let month = if m > 2 { m - 3 } else { m + 9 };
-    let day_of_year = (153 * month + 2) / 5 + d - 1;
-    let shifted = 365 * year_of_era + year_of_era / 4 - year_of_era / 100 + day_of_year - 719468;
-    let unix_era = era + div_euclid(shifted, 146097);
-    let day = shifted % 146097;
+    let era, day_of_era = civil_era(y, m, d);
+    // Shift the epoch by whole eras and the remaining days, normalizing
+    // the remainder without dividing again.
+    var unix_era = era - 719468 / 146097;
+    var day = day_of_era - 719468 % 146097;
+    if day < 0 { unix_era--; day += 146097; }
     let lo = -9223372036854775807 - 1;
     let hi = 9223372036854775807;
     let first = div_euclid(lo, 146097);
@@ -44,9 +63,10 @@ fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
 }
 
 fn civil_from_days(z: i64) -> i64, i64, i64 {
-    let shifted = z % 146097 + 719468;
-    let era = div_euclid(z, 146097) + shifted / 146097;
-    let day_of_era = shifted % 146097;
+    let unix_era, unix_day = split_era(z, 146097);
+    var era = unix_era + 719468 / 146097;
+    var day_of_era = unix_day + 719468 % 146097;
+    if day_of_era >= 146097 { era++; day_of_era -= 146097; }
     let year_of_era = (day_of_era - day_of_era / 1460 + day_of_era / 36524 - day_of_era / 146096) / 365;
     let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
     let march_month = (5 * day_of_year + 2) / 153;
@@ -56,33 +76,41 @@ fn civil_from_days(z: i64) -> i64, i64, i64 {
     return year, month, day;
 }
 
-// Append YYYY-MM-DDTHH:MM:SSZ for whole Unix seconds in years 0001-9999.
+// Values handed to digit by format_time are all in 0..9.
+fn digit(n: i64) -> u8 { return '0' + n as u8; }
+
+// Append YYYY-MM-DDTHH:MM:SSZ for whole Unix seconds in years 0000-9999.
 fn format_time(out: u8[>..]&, t: i64) {
-    if t < -62135596800 || t > 253402300799 { abort("time: timestamp out of range"); }
-    let y, m, d = civil_from_days(div_euclid(t, 86400));
-    let second = t % 86400;
-    format_int(out, y, 10, 4, '0');
-    out.push('-');
-    format_int(out, m, 10, 2, '0');
-    out.push('-');
-    format_int(out, d, 10, 2, '0');
-    out.push('T');
-    format_int(out, second / 3600, 10, 2, '0');
-    out.push(':');
-    format_int(out, second / 60 % 60, 10, 2, '0');
-    out.push(':');
-    format_int(out, second % 60, 10, 2, '0');
-    out.push('Z');
+    if t < -62167219200 || t > 253402300799 { abort("time: timestamp out of range"); }
+    let day, second = split_era(t, 86400);
+    let y, m, d = civil_from_days(day);
+    let h = second / 3600;
+    let minute = second / 60 % 60;
+    let sec = second % 60;
+    // This is always twenty bytes; grow the builder once.
+    let text: u8[20] = [
+        digit(y / 1000), digit(y / 100 % 10), digit(y / 10 % 10), digit(y % 10), '-',
+        digit(m / 10), digit(m % 10), '-', digit(d / 10), digit(d % 10), 'T',
+        digit(h / 10), digit(h % 10), ':', digit(minute / 10), digit(minute % 10), ':',
+        digit(sec / 10), digit(sec % 10), 'Z',
+    ];
+    out.append(text);
 }
 
-// Fixed-width decimal fields: no sign, whitespace or other characters.
-fn read_digits(s: const u8[:]) -> i64 {
-    var n = 0;
-    for c in s {
-        if !ascii::is_digit(c) { return -1; }
-        n = n * 10 + (c - '0');
-    }
-    return n;
+// The caller checks the field's width. Subtracting '0' in u8 also
+// rejects bytes below '0' because unsigned subtraction wraps.
+fn read_two(s: const u8[:]) -> i64 {
+    let a = s[0] - '0';
+    let b = s[1] - '0';
+    if a > 9 || b > 9 { return -1; }
+    return a * 10 + b;
+}
+
+fn read_four(s: const u8[:]) -> i64 {
+    let hi = read_two(s[..2]);
+    let lo = read_two(s[2..]);
+    if hi < 0 || lo < 0 { return -1; }
+    return hi * 100 + lo;
 }
 
 // Parse RFC 3339 to whole Unix seconds, accepting offsets and dropping
@@ -90,16 +118,16 @@ fn read_digits(s: const u8[:]) -> i64 {
 // UTC) maps to the preceding :59; no table of historical leaps is needed.
 fn parse_time(s: const u8[:]) -> i64, bool {
     if s.len < 20 || s[4] != '-' || s[7] != '-' ||
-       (s[10] != 'T' && s[10] != 't') || s[13] != ':' || s[16] != ':' {
+       (s[10] != 'T' && s[10] != 't' && s[10] != ' ') || s[13] != ':' || s[16] != ':' {
         return 0, false;
     }
-    let y = read_digits(s[..4]);
-    let m = read_digits(s[5..7]);
-    let d = read_digits(s[8..10]);
-    let h = read_digits(s[11..13]);
-    let minute = read_digits(s[14..16]);
-    let sec = read_digits(s[17..19]);
-    if y < 1 || !date_ok(y, m, d) || h < 0 || h > 23 ||
+    let y = read_four(s[..4]);
+    let m = read_two(s[5..7]);
+    let d = read_two(s[8..10]);
+    let h = read_two(s[11..13]);
+    let minute = read_two(s[14..16]);
+    let sec = read_two(s[17..19]);
+    if y < 0 || !date_ok(y, m, d) || h < 0 || h > 23 ||
        minute < 0 || minute > 59 || sec < 0 || sec > 60 { return 0, false; }
     var pos = 19;
     if s[pos] == '.' {
@@ -117,17 +145,20 @@ fn parse_time(s: const u8[:]) -> i64, bool {
         if (zone != '+' && zone != '-') || s.len - pos != 6 || s[pos + 3] != ':' {
             return 0, false;
         }
-        let hours = read_digits(s[pos + 1..pos + 3]);
-        let minutes = read_digits(s[pos + 4..]);
+        let hours = read_two(s[pos + 1..pos + 3]);
+        let minutes = read_two(s[pos + 4..]);
         if hours < 0 || hours > 23 || minutes < 0 || minutes > 59 { return 0, false; }
         offset = hours * 3600 + minutes * 60;
         if zone == '-' { offset = -offset; }
     }
-    let t = days_from_civil(y, m, d) * 86400 + h * 3600 + minute * 60 + min(sec, 59) - offset;
-    if t < -62135596800 || t > 253402300799 { return 0, false; }
+    // The parsed year is in 0..9999 and the date was checked above.
+    let era, day = civil_era(y, m, d);
+    let t = (era * 146097 + day - 719468) * 86400 + h * 3600 + minute * 60 + min(sec, 59) - offset;
     if sec == 60 {
-        let _, month, day = civil_from_days(div_euclid(t, 86400));
-        if t % 86400 != 86399 || !((month == 6 && day == 30) || (month == 12 && day == 31)) {
+        let z, second = split_era(t, 86400);
+        if second != 86399 { return 0, false; }
+        let _, month, day = civil_from_days(z);
+        if !((month == 6 && day == 30) || (month == 12 && day == 31)) {
             return 0, false;
         }
     }

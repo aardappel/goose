@@ -1361,15 +1361,17 @@ and negative years. Every `i64` day number can be converted to a civil date.
 `days_from_civil` aborts for an invalid date or a day number outside `i64`.
 
 `format_time` appends `YYYY-MM-DDTHH:MM:SSZ` to the caller's builder.
-Its input is whole Unix seconds, in UTC years 0001 through 9999
+Its input is whole Unix seconds, in UTC years 0000 through 9999
 (inclusive); a timestamp outside this range aborts.
 
 `parse_time` reads a whole RFC 3339 timestamp with `Z` (or `z`) or a
-numeric offset `+HH:MM` / `-HH:MM`, accepting both `T` and `t` and
-discarding any fractional part. It returns whole Unix seconds in UTC and
-a trailing success flag. Invalid dates, malformed text, and timestamps
-outside years 0001 through 9999 (either as written or after applying the
-offset) return `0, false`. A possible leap second at 23:59:60 UTC on
+numeric offset `+HH:MM` / `-HH:MM`, accepting `T`, `t` or a single space
+between date and time and discarding any fractional part. It returns
+whole Unix seconds in UTC and a trailing success flag. The written year
+must have four digits (0000 through 9999); invalid dates or malformed
+text return `0, false`. Applying an offset at either end of that range can
+produce a UTC timestamp outside `format_time`'s range. A possible leap
+second at 23:59:60 UTC on
 June 30 or December 31 maps to the preceding second, :59. The parser does
 not keep a historical leap-second table. There is no local time or named
 time zone conversion.
