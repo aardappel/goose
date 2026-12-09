@@ -2719,6 +2719,9 @@ inline bool TypeCheck::HolderMayPointInto(VarDef *holder, VarDef *arr, TypeExpr 
         if (StoredLater(i)) continue;
         auto hit = false;
         if (e.src && e.src->isglobal) {
+            // A global's contents outlive it, so they cannot point into a
+            // concrete local array. A parameter class may still name a global.
+            if (arr->type && !WithinDepth(arr, e.src)) continue;
             // A global's stores may come from functions not checked yet, so
             // its type decides: any reference it can hold to something the
             // array can contain.
@@ -2726,6 +2729,7 @@ inline bool TypeCheck::HolderMayPointInto(VarDef *holder, VarDef *arr, TypeExpr 
             if (e.src->type) RefPointees(e.src->type, ps);
             for (auto pt : ps)
                 hit |= (IsU8(pt) && (!arrtype || Viewable(arrtype))) || contains(pt);
+            if (hit) *where = e.at;  // The copy's location, not a store in the global.
         } else if (e.src && !e.src->type && e.classread) {
             // Out of the storage of a parameter's class alone: what the
             // activation stored there, from its first event on, the stores
