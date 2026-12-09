@@ -94,6 +94,7 @@ of `edges`. An index type takes no postfix directly: an array of them is
 `(u32 in nodes)[>..]`, a cast to one is `x as (u32 in nodes)`. An alias reads
 better at every use and is the expected style:
 
+<!-- fragment -->
 ```goose
 type NodeId = u32 in nodes;
 var edges: NodeId[>..] = [];
