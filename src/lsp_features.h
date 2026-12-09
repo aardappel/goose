@@ -1,10 +1,11 @@
 // Goose compiler — the language server's features (docs/design/
 // language_server.md §6), each a request answered from a root's analysis:
 // hover, go to definition, references and rename, document and workspace
-// symbols, call hierarchy, semantic tokens, signature help, inlay hints,
-// folding ranges, selection ranges, completion and code lens. Every one
-// takes the request's params and writes its result, or writes nothing and
-// returns false for a null result.
+// symbols, call hierarchy, semantic tokens,
+// signature help, inlay hints, folding ranges, selection ranges, completion,
+// code lens, and formatting of a document, a range or a line (the editing
+// features are lsp_editing.h's). Every one takes the request's params and
+// writes its result, or writes nothing and returns false for a null result.
 #pragma once
 
 namespace goose {
@@ -930,7 +931,6 @@ inline bool Hover(Workspace &ws, const Json &params, JsonOut &j) {
     j.EndObject();
     return true;
 }
-
 // --- go to definition ------------------------------------------------------------
 
 inline Place DefinitionOf(const Located &loc, const Occurrence &occ) {
@@ -1572,25 +1572,26 @@ inline string_view WordAt(const TextIndex &t, size_t offset) {
 // of each spelling (`ns::name` keeps its qualifier) and the declaration's
 // name. False with the reason where the name cannot be renamed: a keyword,
 // a builtin, a name the compiler synthesized, or one with no declaration.
-inline bool Rename(Workspace &ws, const Json &params, JsonOut &j, string &error) {
-    Located loc;
-    if (!Locate(ws, params, loc)) {
-        error = "the file has not been analyzed yet";
-        return false;
-    }
-    auto newname = JsonStr(params.Get("newName"));
-    if (!IsIdentifier(newname) || IsKeyword(newname)) {
-        error = cat("'", newname, "' is not a name a declaration can have");
-        return false;
-    }
-    auto occ = loc.fi->At(loc.offset);
+// The occurrence at a position, or the one ending there: an editor puts
+// the cursor after a name as often as in it.
+inline const Occurrence *OccurrenceAt(const Located &loc) {
+    if (auto occ = loc.fi->At(loc.offset)) return occ;
+    return loc.offset ? loc.fi->At(loc.offset - 1) : nullptr;
+}
+
+// What a rename at the located position would rename: the occurrence there
+// and its declaration's place. False with the reason where it cannot be
+// renamed, the checks of Rename that need no new name, which
+// `textDocument/prepareRename` makes before the editor asks for one.
+inline bool RenameTarget(const Located &loc, const Occurrence *&occ, Place &target, string &error) {
+    occ = OccurrenceAt(loc);   // In the name, or just after it.
     if (!occ) {
         auto word = WordAt(loc.fi->text, loc.offset);
         error = IsKeyword(word) ? cat("'", word, "' is a keyword") : "there is no name to rename here";
         return false;
     }
     auto leaf = LeafOf(occ->name);
-    auto target = DefinitionOf(loc, *occ);
+    target = DefinitionOf(loc, *occ);
     if (!target.Known()) {
         error = IsBuiltinUse(loc, *occ) ? cat("'", leaf, "' is a builtin")
                                         : cat("'", leaf, "' has no declaration to rename");
@@ -1603,6 +1604,25 @@ inline bool Rename(Workspace &ws, const Json &params, JsonOut &j, string &error)
         error = cat("'", leaf, "' is a name the compiler gives, not one declared");
         return false;
     }
+    return true;
+}
+
+inline bool Rename(Workspace &ws, const Json &params, JsonOut &j, string &error) {
+    Located loc;
+    if (!Locate(ws, params, loc)) {
+        error = "the file has not been analyzed yet";
+        return false;
+    }
+    auto newname = JsonStr(params.Get("newName"));
+    if (!IsIdentifier(newname) || IsKeyword(newname)) {
+        error = cat("'", newname, "' is not a name a declaration can have");
+        return false;
+    }
+    const Occurrence *occ;
+    Place target;
+    if (!RenameTarget(loc, occ, target, error)) return false;
+    auto leaf = LeafOf(occ->name);
+    auto &tf = loc.an->files[(size_t)target.fileidx];
     // By URI: the file as an analysis reaching it has it, and the places.
     map<string, pair<const FileIndex *, set<pair<size_t, size_t>>>> edits;
     ReferencesTo(ws, loc, target, [&](const Analysis &, const FileIndex &f, const Occurrence &o) {
@@ -2174,9 +2194,17 @@ inline void ScopeCompletions(const Located &loc, size_t offset, Completions &out
                     out.Add(fl->idxvar, CK_VARIABLE, 0, cat("for ", fl->var, ", ", fl->idxvar));
             }
         } else if (auto m = Is<MatchExpr>(n)) {
-            for (auto &arm : m->arms)
-                if (arm.body && contains(arm.body) && !arm.pat.binder.empty())
+            // An arm's binding is in scope from the end of the arm before it
+            // to the end of its own body: a body's node is anchored at its
+            // operator (`circle.radius` at its `.`), not where it starts.
+            auto from = NodeExtent(f, m).first;
+            for (auto &arm : m->arms) {
+                auto [bs, be] = NodeExtent(f, arm.body);
+                if (arm.body && bs >= 0 && from >= 0 && (size_t)from <= offset && offset <= (size_t)be &&
+                    !arm.pat.binder.empty())
                     out.Add(arm.pat.binder, CK_VARIABLE, 0, cat("match binding ", arm.pat.binder));
+                if (be >= 0) from = be;
+            }
         } else if (auto fv = Is<FunVal>(n)) {
             if (contains(fv->body)) {
                 if (fv->params.empty()) out.Add("it", CK_VARIABLE, 0, "the block's parameter");
@@ -2426,13 +2454,118 @@ inline bool CodeLenses(Workspace &ws, const Json &params, JsonOut &j) {
 
 // --- formatting --------------------------------------------------------------
 
+// The lines of a text, each with its line break (the last may have none).
+inline vector<string_view> LinesOf(string_view text) {
+    vector<string_view> lines;
+    for (size_t at = 0; at < text.size();) {
+        auto nl = text.find('\n', at);
+        auto end = nl == string_view::npos ? text.size() : nl + 1;
+        lines.push_back(text.substr(at, end - at));
+        at = end;
+    }
+    return lines;
+}
+
+// A line less its line break, `\r\n` or `\n`: lines that differ only there
+// are the same line.
+inline string_view LineBody(string_view l) {
+    if (!l.empty() && l.back() == '\n') l.remove_suffix(1);
+    if (!l.empty() && l.back() == '\r') l.remove_suffix(1);
+    return l;
+}
+
+// A line's text without its whitespace: what lines must share to be the
+// same line reformatted (spaced or indented otherwise).
+inline string Squeezed(string_view l) {
+    string out;
+    for (auto c : l) if (c != ' ' && c != '\t' && c != '\r' && c != '\n') out += c;
+    return out;
+}
+
+// The changes formatting makes to the lines [lo, hi) of `text` (byte
+// offsets at line starts; `hi` past the end for the last line), from the
+// runs of changed lines LineChanges finds: each run's lines are paired with
+// the formatted ones by a line diff of their text without whitespace, so a
+// reindented line is the same line changed, and lines the formatter drops
+// or puts in (blank lines it collapses) are edits of their own. Only the
+// edits within the range are kept, so lines outside it never change. An
+// edit spanning lines both in and out of the range (lines joined into one)
+// is left out; formatting the whole statement does it.
+inline vector<TextChange> RangeChanges(string_view text, const vector<TextChange> &changes, size_t lo, size_t hi) {
+    vector<TextChange> out;
+    auto keep = [&](size_t s, size_t e, string nt) {
+        if (s >= lo && (s == e ? s < hi : e <= hi)) out.push_back({ s, e, std::move(nt) });
+    };
+    for (auto &c : changes) {
+        auto from = LinesOf(text.substr(c.start, c.end - c.start));
+        auto to = LinesOf(c.text);
+        auto n = from.size(), m = to.size();
+        // Which lines of the run stay: one for one where the count is the
+        // same, else the longest common subsequence (for a run of a sane
+        // size; a huge one is kept whole if the range holds it).
+        vector<pair<size_t, size_t>> same;   // (from index, to index), in order.
+        if (n == m) {
+            for (size_t i = 0; i < n; i++) same.push_back({ i, i });
+        } else if (n * m <= 4000000) {
+            vector<string> fk, tk;
+            for (auto l : from) fk.push_back(Squeezed(l));
+            for (auto l : to) tk.push_back(Squeezed(l));
+            vector<vector<uint32_t>> lcs(n + 1, vector<uint32_t>(m + 1, 0));
+            for (size_t i = n; i-- > 0;)
+                for (size_t k = m; k-- > 0;)
+                    lcs[i][k] = fk[i] == tk[k] ? lcs[i + 1][k + 1] + 1 : max(lcs[i + 1][k], lcs[i][k + 1]);
+            for (size_t i = 0, k = 0; i < n && k < m;) {
+                if (fk[i] == tk[k]) { same.push_back({ i, k }); i++; k++; }
+                else if (lcs[i + 1][k] >= lcs[i][k + 1]) i++;
+                else k++;
+            }
+        } else {
+            keep(c.start, c.end, c.text);
+            continue;
+        }
+        same.push_back({ n, m });   // The end, as one more line that stays.
+        // Between two paired lines: the lines replaced, one edit a line
+        // where as many go as come, else one edit for the stretch.
+        size_t i = 0, k = 0, off = c.start;
+        for (auto [si, sk] : same) {
+            auto start = off;
+            for (auto x = i; x < si; x++) off += from[x].size();
+            if (si - i == sk - k) {
+                auto lineoff = start;
+                for (size_t d = 0; d < si - i; d++) {
+                    keep(lineoff, lineoff + from[i + d].size(), string(to[k + d]));
+                    lineoff += from[i + d].size();
+                }
+            } else if (si > i || sk > k) {
+                string nt;
+                for (auto x = k; x < sk; x++) nt += to[x];
+                keep(start, off, std::move(nt));
+            }
+            if (si < n) {
+                // A paired line: the same line, changed or not.
+                if (LineBody(from[si]) != LineBody(to[sk])) keep(off, off + from[si].size(), string(to[sk]));
+                off += from[si].size();
+            }
+            i = si + 1;
+            k = sk + 1;
+        }
+    }
+    return out;
+}
+
 // `textDocument/formatting`: the open document's text as `goose format`
 // writes it, as the changes to its lines (LineChanges), none where it is
 // formatted. The editor's text is formatted, not the analysis's, so no
 // analysis is waited for. 0 for null: a document not open, or one that does
 // not parse, whose errors the diagnostics show already; 1 for the edits in
 // `j`; 2 for a result that failed the formatter's check, `error` saying why.
-inline int FormatDocument(Workspace &ws, const Json &params, JsonOut &j, string &error) {
+//
+// `textDocument/rangeFormatting` and `textDocument/onTypeFormatting` are the
+// same, less the changes to lines outside the range (`params.range`, or for
+// a keystroke the line of `params.position`): the whole document is
+// formatted, since the formatter needs its tokens from the start, and only
+// the edits within the range are given (RangeChanges).
+inline int FormatDocument(Workspace &ws, const Json &params, JsonOut &j, string &error, bool ranged = false) {
     auto td = params.Get("textDocument");
     auto uri = JsonStr(td ? td->Get("uri") : nullptr);
     auto it = ws.open.find(PathKey(PathOfUri(uri)));
@@ -2449,6 +2582,34 @@ inline int FormatDocument(Workspace &ws, const Json &params, JsonOut &j, string 
     // A byte-order mark the editor kept in the text is no line's.
     auto bom = text.compare(0, 3, "\xEF\xBB\xBF") == 0 ? (size_t)3 : 0;
     auto changes = LineChanges(string_view(text).substr(bom), res.text);
+    if (ranged) {
+        // The lines [first, last] the range touches, clamped to the
+        // document (positions are uintegers a client may send at their
+        // largest); a range ending at the start of a line does not touch
+        // that line, and one wholly before or after the text touches none.
+        int64_t first, last;
+        if (auto range = params.Get("range")) {
+            auto s = range->Get("start"), e = range->Get("end");
+            if (!s || !e) return 0;
+            first = JsonInt(s->Get("line"));
+            last = JsonInt(e->Get("line"));
+            if (last > first && JsonInt(e->Get("character")) == 0) last--;
+        } else if (auto pos = params.Get("position")) {
+            first = last = JsonInt(pos->Get("line"));
+        } else {
+            return 0;
+        }
+        auto nlines = (int64_t)t.Lines();
+        if (last < 0 || first >= nlines || first > last) {
+            changes.clear();
+        } else {
+            first = max<int64_t>(first, 0);
+            last = min<int64_t>(last, nlines - 1);
+            auto lo = t.linestarts[(size_t)first];
+            auto hi = last + 1 < nlines ? t.linestarts[(size_t)last + 1] : text.size() + 1;
+            changes = RangeChanges(string_view(text).substr(bom), changes, lo - min(lo, bom), hi - min(hi, bom));
+        }
+    }
     j.BeginArray();
     auto place = [&](const char *key, size_t offset) {
         auto [line, character] = t.PositionOf(offset);
@@ -2458,6 +2619,11 @@ inline int FormatDocument(Workspace &ws, const Json &params, JsonOut &j, string 
         j.Member("character", (int64_t)character);
         j.EndObject();
     };
+    // The formatter's line breaks are `\n`; a document whose lines end in
+    // `\r\n` keeps them, rather than having the lines that changed end in
+    // `\n` and the others in `\r\n`.
+    auto firstnl = text.find('\n');
+    auto crlf = firstnl != string::npos && firstnl > 0 && text[firstnl - 1] == '\r';
     for (auto &c : changes) {
         j.BeginObject();
         j.Key("range");
@@ -2465,7 +2631,16 @@ inline int FormatDocument(Workspace &ws, const Json &params, JsonOut &j, string 
         place("start", c.start ? c.start + bom : 0);
         place("end", c.end + bom);
         j.EndObject();
-        j.Member("newText", c.text);
+        if (crlf) {
+            string nt;
+            for (auto ch : c.text) {
+                if (ch == '\n') nt += '\r';
+                nt += ch;
+            }
+            j.Member("newText", nt);
+        } else {
+            j.Member("newText", c.text);
+        }
         j.EndObject();
     }
     j.EndArray();
