@@ -503,6 +503,23 @@ Linux, SDL needs the X11 or Wayland development packages
 ([`third_party/SDL/docs/README-linux.md`](https://github.com/libsdl-org/SDL/blob/main/docs/README-linux.md));
 without them the build leaves the `gfx` module out and says what to install.
 
+To install the standalone compiler (configure without `GOOSE_BUILTIN_LIBS`):
+```bash
+cmake --install build --prefix /path/to/prefix --config Release
+```
+The core install uses CMake's `GNUInstallDirs`: `bin/goose`,
+`lib/goose/tcclib` and `share/goose/stdlib` by default. These paths are
+resolved relative to the installed executable. Packagers may set
+`CMAKE_INSTALL_BINDIR`, `CMAKE_INSTALL_LIBDIR` and `CMAKE_INSTALL_DATADIR`.
+The existing `GOOSE_TCC_LIB_PATH` and `GOOSE_STDLIB_PATH` cache variables
+still control the configured fallbacks for builds and custom layouts.
+For a release with builtin packages use `scripts/package_release.py`,
+which also bundles their sources and link libraries.
+
+A tagged `git archive` carries its version with it. For source trees
+without Git metadata or a substituted archive version, configure with
+`-DGOOSE_VERSION=v2026.6` (using the version being packaged).
+
 The runner scripts prefer `build/Release`, then `build/RelWithDebInfo`, then
 `build`, then `build/Debug`. Pass `--exe` to select a specific compiler; use an
 explicit Debug executable when testing with compiler assertions enabled.

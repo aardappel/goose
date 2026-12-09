@@ -3092,6 +3092,19 @@ def main():
     if cc:
         r.show_task(commit_limit)
 
+    def cmake_install():
+        from cmake_install import check_cmake_install
+        try:
+            skipped = check_cmake_install(exe, gendir, jit=jit)
+            if skipped:
+                r.say(f"skip CMake install ({skipped})")
+            else:
+                r.ok("CMake install: relocated compiler, stdlib, TinyCC and archive version")
+        except (RuntimeError, OSError, subprocess.TimeoutExpired) as e:
+            r.fail("CMake install", str(e))
+    if cc:
+        r.show_task(cmake_install)
+
     def native_toolchain():
         from native_toolchain import check_native_toolchain
         try:
