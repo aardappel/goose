@@ -38,6 +38,7 @@ goose file.goose [options] [-- program args...]
 | `goose run file.goose` | Compile the program and run it in this process ([§2](#2-running-a-program)). `goose file.goose` is the same. |
 | `goose build file.goose` | Build an executable, or with `--shared` a shared library, using a C compiler on this machine ([§3](#3-building-an-executable)). |
 | `goose check file.goose` | Parse and typecheck the program, and write and run nothing ([§4](#4-checking-a-program)). |
+| `goose claims file.goose` | Check the program, and report per function the bounds checks removed, the facts that proved them, and the checks kept and why ([§4](#4-checking-a-program)). |
 | `goose fetch file.goose` | Fetch the packages the program declares ([§7](#7-packages)). |
 | `goose format file.goose\|dir...` | Rewrite files in the standard layout ([§9](#9-formatting)). |
 | `goose toolchain` | Report the C compiler, cmake and git found, and `GOOSE_HOME` ([§11](#11-toolchain-version-help-and-completion)). |
@@ -195,6 +196,46 @@ and exit code 1 when it is not. It takes the options in
 [§5](#5-options-for-run-build-and-check). `--diagnostics json` gives an
 editor or another tool the errors as data ([§6](#6-what-goose-prints)), and
 with `--stacks` a check also reports the program's data stacks.
+
+```bash
+goose claims blur.goose
+```
+
+`goose claims` checks the program as `goose check` does, then prints on
+stdout what the compiler proved about each function's bounds checks: how
+many of its checks were removed, the statements whose facts the proofs went
+through, each with how many checks it served, and every check that was kept,
+with why. It is the certificate of
+[design/llm_frontier.md](design/llm_frontier.md) §3.6, read in place of
+re-deriving the bounds by hand:
+
+```
+blur (bench/goose/blur.goose:18): checkfree
+  10 of 10 bounds checks removed
+  by:
+    the for loop at line 20 (10)
+    the declaration of i at line 21 (10)
+    the declaration of a at line 31 in main (10)
+    the declaration of b at line 32 in main (10)
+    the for loop at line 34 in main (10)
+    the call at line 40 in main passing a as src (9)
+    ...
+guess (claims.goose:12)
+  0 of 1 bounds check removed
+  kept at line 13: a[k]: nothing shows k >= 0
+```
+
+A reason is a statement that stated a fact (a `for` loop's bounds, an `if`,
+`while` or `assert` condition, a declaration or assignment, a completed
+check), what every call site of a specialization passes it, or an invariant
+of a variable or its type (`k <= a.len at every write`, an index type). A
+reason outside the function names the function it is in. A check counts as
+removed only where every specialization and inlined copy of it was removed,
+and its reasons are those of every such proof, so at the default `-O2` a
+function inlined into its callers is proven by their facts; `-O0` shows each
+function proven on its own. The standard library's functions are left out.
+A `checkfree` function that keeps a check is still the error it is under
+`goose check`, printed after the report.
 
 ## 5. Options for run, build and check
 
