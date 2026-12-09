@@ -184,8 +184,20 @@ function(goose_builtin_package pkgname source ref)
     set(gen "${CMAKE_BINARY_DIR}/generated")
     goose_symbol_table("${srcdir}" "${pkgname}" "${gen}/goose_symbols_${pkgname}.c")
     target_sources(goose PRIVATE "${gen}/goose_symbols_${pkgname}.c")
-    set_source_files_properties("${gen}/goose_symbols_${pkgname}.c" PROPERTIES
-                                COMPILE_OPTIONS "$<IF:$<BOOL:${MSVC}>,/w,-w>")
+    # Warnings off (every extern fn is declared `void f(void)` just to take its
+    # address) and LTO off for this table alone so GCC's -Wlto-type-mismatch does
+    # not reject those stub declarations against the real C definitions when the
+    # compiler is built with LTO.
+    if(MSVC)
+        set_source_files_properties("${gen}/goose_symbols_${pkgname}.c" PROPERTIES
+                                    COMPILE_OPTIONS "/w")
+    elseif(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+        set_source_files_properties("${gen}/goose_symbols_${pkgname}.c" PROPERTIES
+                                    COMPILE_OPTIONS "-w;-fno-lto")
+    else()
+        set_source_files_properties("${gen}/goose_symbols_${pkgname}.c" PROPERTIES
+                                    COMPILE_OPTIONS "-w")
+    endif()
     # A probe whose link line is the package's whole link closure, which
     # linkclosure.cmake reads from the file API reply once goose is built,
     # into the response file goose build links programs with.
