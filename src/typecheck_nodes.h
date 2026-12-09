@@ -323,6 +323,13 @@ inline Val StructLit::Check(TypeCheck &tc, TypeExpr *expected) {
     variant = nullptr;
     if (!implicit) tc.ConstNamesIn(type);
     auto t = tc.Subst(type);
+    // A name that names nothing is no type to build here: say unknown type,
+    // as a declaration's does. Subst leaves an unbound generic as it is for
+    // ValidateType to report, and a literal's type is none ValidateType sees;
+    // an opaque name stands for an exemplar's type variable, which keeps the
+    // construction error below.
+    if (t->kind == TY_GENERIC && !t->named->opaque)
+        tc.Error(this, cat("unknown type: ", t->named->name));
     if (t->kind == TY_VARIANT) {
         if (t->var->adt->kind != TY_ENUM)
             tc.Error(this, cat("variant literal of non-ADT type ", tc.TypeStr(t->var->adt)));
