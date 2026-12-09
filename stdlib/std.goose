@@ -1188,7 +1188,7 @@ fn format_uint<B>(out: B&, v: u64, base: i64 = 10, width: i64 = 0, padc: u8 = ' 
         digits.push(c);
         x = x / b;
     }
-    var padn = width - digits.len;
+    var padn = if width > digits.len { width - digits.len } else { 0 };
     while padn > 0 {
         out.push(padc);
         padn -= 1;
@@ -1203,7 +1203,7 @@ fn format_int<B>(out: B&, v: i64, base: i64 = 10, width: i64 = 0, padc: u8 = ' '
     if base < 2 || base > 36 { abort("format_int: base out of range"); }
     if v < 0 {
         out.push('-');
-        format_uint(out, 0 - v as! u64, base, width - 1, padc);
+        format_uint(out, 0 - v as! u64, base, if width > 0 { width - 1 } else { 0 }, padc);
     } else {
         format_uint(out, v as u64, base, width, padc);
     }
