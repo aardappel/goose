@@ -246,7 +246,8 @@ fn shuffle<T>(xs: T[:], r: rng&)         // Fisher-Yates
 ```
 
 ```goose
-var r = rng { os.random_seed() };   // or any fixed seed
+import os;
+var r = rng { random_seed() };     // or any fixed seed
 let d = r.rand_range(6);            // 0 to 5
 let roll = r.rand_range(1, 6);      // a die: 1 to 6
 let height = 170.0 + 7.5 * r.rand_gaussian();
@@ -577,7 +578,9 @@ fn load() {
     exception::throw(str("cannot load item ", 42));
 }
 
-exception::try<u8[]>(load) { error => print(error); };
+fn main() {
+    exception::try<u8[]>(load) { error => print(error); };
+}
 ```
 
 `E` is the error type, supplied explicitly at `try`: `u8[]` for owned text,
@@ -1340,9 +1343,13 @@ For data distributed with the application, `resource_dir()` returns an
 absolute UTF-8 directory with a trailing separator, ready to concatenate:
 
 ```goose
-var wad: u8[>..] = [];
-if !read_file(str(resource_dir(), "data/map.wad"), wad) {
-    abort("cannot read map.wad");
+import os;
+
+fn main() {
+    var wad: u8[>..] = [];
+    if !read_file(str(resource_dir(), "data/map.wad"), wad) {
+        abort("cannot read map.wad");
+    }
 }
 ```
 
@@ -1393,7 +1400,9 @@ extern "SDL2" {
     fn SDL_Init(flags: u32) -> i32;
     fn SDL_GetError() -> u64;
 }
-if SDL_Init(0x20) < 0 { abort(str("SDL: ", ffi::cstr(SDL_GetError()))); }
+fn main() {
+    if SDL_Init(0x20) < 0 { abort(str("SDL: ", ffi::cstr(SDL_GetError()))); }
+}
 ```
 
 ## binary
@@ -1503,12 +1512,16 @@ A float write keeps the value's bits exactly, NaN payloads included. The
 writes cannot fail; `out` grows as an append does.
 
 ```goose
-var out: u8[>..] = [];
-binary::write_u32be(out, 0x89504E47);    // a signature, most significant byte first
-binary::write_u16le(out, 3);
-binary::write_f32le(out, 1.5);
-let version, version_ok = binary::read_u16le(out, 4);
-assert(version_ok && version == 3);
+import binary;
+
+fn main() {
+    var out: u8[>..] = [];
+    binary::write_u32be(out, 0x89504E47);    // a signature, most significant byte first
+    binary::write_u16le(out, 3);
+    binary::write_f32le(out, 1.5);
+    let version, version_ok = binary::read_u16le(out, 4);
+    assert(version_ok && version == 3);
+}
 ```
 
 ## base64
@@ -1531,10 +1544,14 @@ It does not require the bits left over before the padding to be zero, so
 input it returns `false` and leaves `out` as it was.
 
 ```goose
-var text: u8[>..] = [];
-base64::encode(text, "foobar");              // "Zm9vYmFy"
-var bytes: u8[>..] = [];
-if !base64::decode(bytes, text) { abort("not base64"); }
+import base64;
+
+fn main() {
+    var text: u8[>..] = [];
+    base64::encode(text, "foobar");              // "Zm9vYmFy"
+    var bytes: u8[>..] = [];
+    if !base64::decode(bytes, text) { abort("not base64"); }
+}
 ```
 
 The codec computes the alphabet rather than looking it up, so the C
@@ -1723,6 +1740,8 @@ rejects anything but white space after the value. To handle a `null` where
 a value is optional, check `peek(r) == 'n'` and call `skip`.
 
 ```goose
+import json;
+
 struct Item { id: i64, price: f64 }
 
 fn read_items(text: u8[:]) -> Item[>..] {
@@ -2835,15 +2854,19 @@ step, and checks that the result is the same. The recorded bodies exist
 once the replay has made them; `body(p, k)` is the k-th body made.
 
 ```goose
-let world = physics::create_world();
-let ground = physics::create_body(world, physics::BodyDef { position: float3 { 0.0, -1.0, 0.0 } });
-physics::create_box_shape(ground, physics::ShapeDef {}, float3 { 20.0, 1.0, 20.0 });
-let crate = physics::create_body(world, physics::BodyDef { body_type: physics::DYNAMIC,
-                                                           position: float3 { 0.0, 4.0, 0.0 } });
-physics::create_box_shape(crate, physics::ShapeDef {}, float3 { 0.5, 0.5, 0.5 });
-for i in 90 { physics::step(world, 1.0 / 60.0, 4); }
-print(physics::position(crate).y);        // resting on the ground: about 0.5
-physics::destroy(world);
+import physics;
+
+fn main() {
+    let world = physics::create_world();
+    let ground = physics::create_body(world, physics::BodyDef { position: float3 { 0.0, -1.0, 0.0 } });
+    physics::create_box_shape(ground, physics::ShapeDef {}, float3 { 20.0, 1.0, 20.0 });
+    let crate = physics::create_body(world, physics::BodyDef { body_type: physics::DYNAMIC,
+                                                                position: float3 { 0.0, 4.0, 0.0 } });
+    physics::create_box_shape(crate, physics::ShapeDef {}, float3 { 0.5, 0.5, 0.5 });
+    for i in 90 { physics::step(world, 1.0 / 60.0, 4); }
+    print(physics::position(crate).y);        // resting on the ground: about 0.5
+    physics::destroy(world);
+}
 ```
 
 ## ui
@@ -2871,24 +2894,29 @@ user did: `button_label` returns true on the frame the button is clicked,
 are and what is open, active or scrolled.
 
 ```goose
-guard gfx::open("sound", 400, 300) else { abort(str("gfx: ", gfx::error())); }
-let ctx = ui::create(13.0);
-var volume: f32 = 0.5;
-var muted = false;
-while gfx::frame() {
-    ui::input_from_gfx(ctx);
-    if ui::begin(ctx, "Sound", ui::rect(20, 20, 220, 130), ui::WINDOW_TITLE | ui::WINDOW_MOVABLE) {
-        ui::layout_row_dynamic(ctx, 24.0, 1);
-        ui::slider_float(ctx, 0.0, volume, 1.0, 0.05);
-        ui::checkbox_label(ctx, "Muted", muted);
-        if ui::button_label(ctx, "Reset") { volume = 0.5; }
+import gfx;
+import ui;
+
+fn main() {
+    guard gfx::open("sound", 400, 300) else { abort(str("gfx: ", gfx::error())); }
+    let ctx = ui::create(13.0);
+    var volume: f32 = 0.5;
+    var muted = false;
+    while gfx::frame() {
+        ui::input_from_gfx(ctx);
+        if ui::begin(ctx, "Sound", ui::rect(20, 20, 220, 130), ui::WINDOW_TITLE | ui::WINDOW_MOVABLE) {
+            ui::layout_row_dynamic(ctx, 24.0, 1);
+            ui::slider_float(ctx, 0.0, volume, 1.0, 0.05);
+            ui::checkbox_label(ctx, "Muted", muted);
+            if ui::button_label(ctx, "Reset") { volume = 0.5; }
+        }
+        ui::end(ctx);
+        gfx::begin_screen(float4 { 0.1, 0.1, 0.1, 1.0 });
+        gfx::end_pass();
+        ui::render(ctx);
     }
-    ui::end(ctx);
-    gfx::begin_screen(float4 { 0.1, 0.1, 0.1, 1.0 });
-    gfx::end_pass();
-    ui::render(ctx);
+    ui::destroy(ctx);
 }
-ui::destroy(ctx);
 ```
 
 A frame consists of input (here from gfx), then the windows, each `begin`
