@@ -2904,6 +2904,16 @@ def main():
             r.fail("diagnostics as JSON", str(e))
     r.show_task(diagnostics_json)
 
+    def claims_report():
+        from claims_report import check_claims_report
+        try:
+            check_claims_report(exe, gendir)
+            r.ok("goose claims: each function's removed checks with the facts that proved "
+                 "them, and its kept ones with why")
+        except (RuntimeError, OSError, subprocess.TimeoutExpired) as e:
+            r.fail("goose claims", str(e))
+    r.show_task(claims_report)
+
     def doc_comments():
         from doc_comments import check_doc_comments
         try:
