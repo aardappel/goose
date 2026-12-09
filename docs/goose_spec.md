@@ -2722,8 +2722,10 @@ Restrictions, all checked statically:
   or in a function it calls (§5.1, §5.2). A variable read in a body is
   likewise still used at any shrink written after the `defer`.
 * The body is checked where it is written: it names what is declared
-  before it, and a `var` optional narrowed before it is not narrowed in it,
-  since an assignment before an exit may have undone that. What the body
+  before it, and a `var` optional, or a linear `let` or parameter of
+  optional type, narrowed before it is not narrowed in it, since an
+  assignment, `take` or `replace` before an exit may have undone that: such a
+  body tests the value again (`defer { if b { release(b); } }`). What the body
   assigns is not assigned after the statement, since the body runs at the
   exits.
 * A `defer` is a statement of a function's body, or of a block in one; a
