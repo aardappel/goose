@@ -2819,7 +2819,7 @@ def main():
     def cli_paths():
         from cli_paths import check_cli_paths
         try:
-            check_cli_paths(exe, cc, gendir)
+            check_cli_paths(exe, cc, gendir, jit=jit)
             r.ok("command line paths: new -o directories, \".\" and \"..\" sources, rooted "
                  "--include, unresolved imports, a directory as a source or an embed_file, "
                  "the configured standard library, no runtime sources")
