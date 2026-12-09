@@ -2618,6 +2618,19 @@ struct TypeCheck {
     // outside it (NoteDeferMention), for CheckDefers.
     int deferbodies = 0;
     unordered_map<Defer *, vector<VarDef *>> defermentions;
+    // The arrays each body shrinks (NoteDeferShrink), for the exits that run
+    // it after their value is complete (DeferShrinksAtExit).
+    struct DeferShrink {
+        VarDef *root;
+        TypeExpr *bound;
+        bool growonly;
+        bool operator==(const DeferShrink &o) const {
+            return root == o.root && bound == o.bound && growonly == o.growonly;
+        }
+    };
+    unordered_map<Defer *, vector<DeferShrink>> defershrinks;
+    void NoteDeferShrink(VarDef *root, TypeExpr *bound, bool growonly);
+    void DeferShrinksAtExit(Node *at, const Val &v, TypeExpr *t, int from, const char *exit);
     void CheckDefer(Defer *d);
     bool InDeferBody();
 

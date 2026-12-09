@@ -4095,6 +4095,9 @@ inline void TypeCheck::CheckReturn(Return *r) {
                              "globals or static data");
             }
         }
+        for (size_t i = 0; i < vals.size(); i++)
+            DeferShrinksAtExit(r, vals[i], expectone(i) ? expectone(i) : vals[i].type,
+                               frames[tf].scopebase, "return");
         RecordReturn(tspec, vals, r);
     }
     // The return leaves every scope of its function, and of the calls

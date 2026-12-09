@@ -3104,7 +3104,7 @@ block done
 
 The body is checked where it is written, so it names only what is declared
 before it, and a `var` optional narrowed before it is not narrowed inside
-it, since an assignment before an exit may undo that. Three things it may
+it, since an assignment before an exit may undo that. Four things it may
 not do, each a compile error:
 
 * **Leave.** No `return`, `break` or `continue` in it may target anything
@@ -3116,6 +3116,9 @@ not do, each a compile error:
 * **Name the function's named result.** A local that the function returns
   by name is built where the caller receives it ([section 17](#results)),
   and is complete when the body runs.
+* **Shrink what an exit carries out.** A `return`'s, a `break`'s or a
+  block's value is complete before the bodies its exit runs, so a reference
+  or slice in it may not point into an array one of them shrinks.
 
 A `defer` belongs in a function: a global initializer has no scope exit.
 Nothing runs a defer where no exit happens: `abort`, a failed `assert` or

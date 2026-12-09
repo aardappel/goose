@@ -2704,6 +2704,11 @@ Restrictions, all checked statically:
   holding one, directly or in a function it calls. What counts is anything
   those may point at anywhere in the function, so that, like a name, such a
   use is an error in any defer of the function, whichever exit runs it.
+* The value an exit carries out (a `return`'s, a `break`'s, a block's tail
+  value) is complete before the bodies the exit runs, so no reference or
+  slice in it may point into an array one of those bodies shrinks, directly
+  or in a function it calls (§5.1, §5.2). A variable read in a body is
+  likewise still used at any shrink written after the `defer`.
 * The body is checked where it is written: it names what is declared
   before it, and a `var` optional narrowed before it is not narrowed in it,
   since an assignment before an exit may have undone that. What the body

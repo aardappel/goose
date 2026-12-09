@@ -1611,6 +1611,7 @@ inline void TypeCheck::GrowOnlyShrinkAt(Node *c, const string &op, VarDef *vd,
     }
     if (!frames.back().spec)
         Error(c, cat("cannot ", op, " ", what, " in a global initializer (§5.1)"));
+    if (deferbodies) NoteDeferShrink(vd, bound, true);
     if (vd->reusable)
         Error(c, cat("cannot ", op, " reusable pool ", what,
                      ": its slots stay live for the freelist (§5.4)"));
@@ -3076,6 +3077,7 @@ inline void TypeCheck::ShrinkGrowShrink(Node *at, const string &op, VarDef *root
                                         const string &what, TypeExpr *bound,
                                         ShrinkBalance balance) {
     if (!root) return;
+    if (deferbodies) NoteDeferShrink(root, bound, false);
     CheckShrinkHolders(at, op, root, what, bound);
     NoteLiveViews(at, cat("cannot ", op), root, what, false, bound);
     NoteShrink(root, bound, balance);
