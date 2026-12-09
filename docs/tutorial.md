@@ -1424,6 +1424,7 @@ selected by the type. The values that may cross must be **flat**: they hold
 no references and no slices, at any depth. Copying them is cheap, because a
 flat Goose value is contiguous, so copying it into the queue is a memcpy.
 
+<!-- check-only -->
 ```goose
 struct Job    { n: i32 }
 struct Result { n: i32, digits: i32 }
