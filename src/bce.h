@@ -1069,7 +1069,10 @@ struct BCE {
             }
             if (!changed) break;
         }
-        if (why && !to.empty()) {
+        // Every edge above is pushed with its reason; a new one without
+        // would shift the rest, so then nothing is named.
+        assert(!why || srcs.size() == edges.size());
+        if (why && !to.empty() && srcs.size() == edges.size()) {
             // Back from the target along the edges that set each distance;
             // the steps are bounded in case saturation left a cycle.
             auto at = idx(to[0]);
