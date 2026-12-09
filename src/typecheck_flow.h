@@ -3084,6 +3084,36 @@ inline Val TypeCheck::CheckAssignedValue(Assign *a, TypeExpr *target, TypeExpr *
     return v;
 }
 
+inline void TypeCheck::RecordLocation(Node *lval, const LVal &held, bool throughref, Line at) {
+    // A shrink only frees element storage. A field path from a variable, or
+    // from a reference to a resizable value, stays in that value's own
+    // storage (a frame object's prefix included). A path through an element,
+    // a slice or another reference stays live, and so does the pointee that
+    // `=` writes through a path ending in a reference.
+    auto owns = [&](TypeExpr *t) {
+        return t && t->kind != TY_SLICE &&
+               (t->kind != TY_REF || ClassOf(t->ref->sub) == SC_RESIZABLE);
+    };
+    auto infields = [&](Node *n) {
+        while (auto d = Is<Dot>(n)) {
+            n = d->obj;
+            if (!Is<Ident>(n) && !owns(n->exprtype)) return false;
+        }
+        auto id = Is<Ident>(n);
+        return id && id->vdef && owns(id->vdef->type);
+    };
+    // The location, evaluated before the right-hand side (HeldOperands): a
+    // reference to the slot itself, not a read-back of what it holds.
+    if (throughref || !infields(lval)) {
+        Val loc;
+        loc.type = ast.RefTo(held.type, at);
+        loc.SetProv(held);
+        nodevals[lval] = loc;
+    } else {
+        nodevals.erase(lval);
+    }
+}
+
 inline void TypeCheck::CheckAssign(Assign *a) {
     // A result of `a, b = f();` stands for the call's value, which a target
     // takes as `a = f()` would take it: a non-fixed one is constructed there,
@@ -3115,33 +3145,7 @@ inline void TypeCheck::CheckAssign(Assign *a) {
     auto held = lv;
     auto throughref = a->op != T_DOTASSIGN && IsPlainRef(held.type);
     if (throughref) DerefLValue(held, a->lval);
-    // A shrink only frees element storage. A field path from a variable, or
-    // from a reference to a resizable value, stays in that value's own
-    // storage (a frame object's prefix included). A path through an element,
-    // a slice or another reference stays live, and so does the pointee that
-    // `=` writes through a path ending in a reference.
-    auto owns = [&](TypeExpr *t) {
-        return t && t->kind != TY_SLICE &&
-               (t->kind != TY_REF || ClassOf(t->ref->sub) == SC_RESIZABLE);
-    };
-    auto infields = [&](Node *n) {
-        while (auto d = Is<Dot>(n)) {
-            n = d->obj;
-            if (!Is<Ident>(n) && !owns(n->exprtype)) return false;
-        }
-        auto id = Is<Ident>(n);
-        return id && id->vdef && owns(id->vdef->type);
-    };
-    // The location, evaluated before the right-hand side (HeldOperands): a
-    // reference to the slot itself, not a read-back of what it holds.
-    if (throughref || !infields(a->lval)) {
-        Val loc;
-        loc.type = ast.RefTo(held.type, a->line);
-        loc.SetProv(held);
-        nodevals[a->lval] = loc;
-    } else {
-        nodevals.erase(a->lval);
-    }
+    RecordLocation(a->lval, held, throughref, a->line);
     if (a->op == T_DOTASSIGN) { CheckRebind(a, lv); return; }
     if (lv.isvarint)
         Error(a, "varint fields are written only at construction (§3.6)");

@@ -1,0 +1,10 @@
+alloc:1
+alloc:2
+free:1
+free:2
+alloc:3
+free:3
+alloc:4
+free:4
+alloc:5
+free:5

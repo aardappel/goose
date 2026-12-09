@@ -1347,7 +1347,7 @@ inline bool TypeCheck::ShrinkMayMove(VarDef *root, TypeExpr *bound, TypeExpr *t)
 inline void TypeCheck::CheckHeldShrinks(Node *at, const string &op, VarDef *root,
                                         const string &what, bool growonly, TypeExpr *bound) {
     HeldOperands([&](const Held &h) {
-        auto &[node, v, location, render, elems, loop, reread, inplace] = h;
+        auto &[node, v, location, render, elems, loop, reread, inplace, replaced] = h;
         // A variable of the loop's body is made after its sequence and gone
         // before it, so neither the sequence nor what it holds can lie in
         // or refer into that variable's storage (§9.2).
@@ -1415,7 +1415,8 @@ inline void TypeCheck::CheckHeldShrinks(Node *at, const string &op, VarDef *root
         if (node->line.line != at->line.line || node->line.fileidx != at->line.fileidx)
             expr = cat(expr, " (at ", Where(node->line), ")");
         if (location)
-            Error(at, cat(shrink, expr, ", which the assignment writes after it, may be in ",
+            Error(at, cat(shrink, expr, replaced ? ", which replace writes after it, may be in "
+                                                 : ", which the assignment writes after it, may be in ",
                           what, sec));
         if (elems)
             Error(at, cat(shrink, "the elements of ", expr, ", which the statement reads after it, ",

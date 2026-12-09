@@ -344,11 +344,15 @@ template<typename F> void TypeCheck::ForOperands(Node *n, F f) {
     if (auto c = Is<Call>(n)) {
         auto builtin = c->builtin >= 0;
         auto member = builtin && (BuiltinByKind(c->builtin).flags & BF_MEMBER);
+        auto repl = builtin && c->builtin == B_REPLACE;
         auto render = builtin && (c->builtin == B_PRINT || c->builtin == B_STR ||
                                   c->builtin == B_FORMAT);
         auto first = true;
         auto kind = [&]() {
-            auto k = member && first ? HK_RECEIVER : render ? HK_NONE : HK_VALUE;
+            auto k = first && member ? HK_RECEIVER
+                     : first && repl ? HK_LOCATION
+                     : render        ? HK_NONE
+                                     : HK_VALUE;
             first = false;
             return k;
         };
@@ -472,9 +476,12 @@ void TypeCheck::HoldAs(Node *n, const Val &v, HoldKind kind, Node *parent, const
         f(Held { n, std::move(hv), location, render, elems });
     };
     switch (kind) {
-        case HK_LOCATION:
-            hold(v, true);
+        case HK_LOCATION: {
+            Held h { n, v, true, render };
+            h.replaced = Is<Call>(parent) != nullptr;
+            f(h);
             return;
+        }
         case HK_ELEMS: {
             auto d = IsPlainRef(t) ? DecayRef(v) : v;
             TypeExpr *elem = d.type->kind == TY_ARRAY ? d.type->arr->sub
