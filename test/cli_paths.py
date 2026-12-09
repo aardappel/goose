@@ -17,16 +17,51 @@ from pathlib import Path
 import toolchain as tc
 
 
+def _configured_stdlib(exe):
+    """Returns the GOOSE_STDLIB_PATH baked into `exe` by CMake if its build
+    directory's generated/build_paths.h is beside it, else None."""
+    p = Path(exe).resolve().parent
+    for cand in (p / "generated" / "build_paths.h", p.parent / "generated" / "build_paths.h"):
+        if cand.is_file():
+            m = re.search(r'^#define\s+GOOSE_STDLIB_PATH\s+"((?:\\.|[^"\\])*)"',
+                          cand.read_text(encoding="utf-8"), re.M)
+            if m:
+                return re.sub(r'\\(["\\])', r'\1', m.group(1))
+    return None
+
+
+def _has_nearby_stdlib(exe):
+    p = Path(exe).resolve().parent
+    for _ in range(4):
+        if (p / "stdlib" / "std.goose").is_file():
+            return True
+        if p.parent == p:
+            break
+        p = p.parent
+    return False
+
+
 def check_cli_paths(exe, cc, base, *, jit=False):
     """Raises RuntimeError on a failure."""
     base = Path(base).resolve()
     base.mkdir(parents=True, exist_ok=True)
+    configured = _configured_stdlib(exe)
+    configured_exists = bool(configured and Path(configured).is_dir())
     with tempfile.TemporaryDirectory(prefix="cli-paths-", dir=base) as tmp:
         root = Path(tmp)
-        env = {k: v for k, v in os.environ.items() if k not in ("GOOSE_STDLIB", "GOOSE_RUNTIME")}
+        clean_env = {k: v for k, v in os.environ.items() if k not in ("GOOSE_STDLIB", "GOOSE_RUNTIME")}
+        env = dict(clean_env)
+        # When a packager configures GOOSE_STDLIB_PATH to a not-yet-installed
+        # prefix (or "") and builds out of tree, provide the tree's stdlib for
+        # the non-discovery checks; the lone-compiler check below still runs
+        # with clean_env to verify GOOSE_STDLIB_PATH itself.
+        if configured is not None and not configured_exists and not _has_nearby_stdlib(exe):
+            env["GOOSE_STDLIB"] = os.environ.get("GOOSE_STDLIB",
+                                                 str(Path(__file__).resolve().parent.parent / "stdlib"))
 
-        def run(argv, cwd=root):
-            code, out, err = tc.run_capture(argv, cwd=cwd, env=env, timeout=300)
+        def run(argv, cwd=root, run_env=None):
+            code, out, err = tc.run_capture(argv, cwd=cwd, env=env if run_env is None else run_env,
+                                            timeout=300)
             return code, out + err
 
         def require(good, what, text):
@@ -140,18 +175,25 @@ def check_cli_paths(exe, cc, base, *, jit=False):
 
         # A compiler with no standard library around it, as from a build
         # directory outside the source tree, finds the one it was configured
-        # with.
+        # with. When a packager configured a destination prefix not installed
+        # yet (or empty), verify the compiler searches that exact path (or none).
         lone = root / "lone" / "a" / "b" / "c"
         lone.mkdir(parents=True)
         lonexe = shutil.copy2(exe, lone / Path(exe).name)
-        code, text = run([lonexe, "check", probe], cwd=lone)
-        require(code == 0, "the configured standard library", text)
-        code, text = run([lonexe, "check", root / "missing.goose"], cwd=lone)
-        require(code == 1 and "cannot find the module no_such_module" in text and
-                "found no standard library" not in text and
-                re.search(r"/stdlib/no_such_module\.goose", text),
-                "an import resolving nowhere, from the configured standard library", text)
+        code, text = run([lonexe, "check", probe], cwd=lone, run_env=clean_env)
+        if configured is not None and not configured_exists:
+            want_dir = Path(configured).as_posix().rstrip("/") + "/" if configured else ""
+            require(code == 1 and "found no standard library" in text and
+                    (not want_dir or want_dir in text.replace("\\", "/")),
+                    "the configured standard library (not installed yet)", text)
+        else:
+            require(code == 0, "the configured standard library", text)
+            code, text = run([lonexe, "check", root / "missing.goose"], cwd=lone, run_env=clean_env)
+            require(code == 1 and "cannot find the module no_such_module" in text and
+                    "found no standard library" not in text and
+                    re.search(r"/stdlib/no_such_module\.goose", text),
+                    "an import resolving nowhere, from the configured standard library", text)
         # Nor the runtime's sources, which --gen-runtime-header says.
-        code, text = run([lonexe, "--gen-runtime-header"], cwd=lone)
+        code, text = run([lonexe, "--gen-runtime-header"], cwd=lone, run_env=clean_env)
         require(code == 1 and "cannot locate the runtime sources" in text,
                 "--gen-runtime-header outside a source tree", text)
