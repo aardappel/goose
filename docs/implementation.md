@@ -4170,7 +4170,11 @@ tag, the results, and a slot for each local the body keeps across a yield.
   (`GetStructInst`), at the start of a statement once the globals are
   checked (`SettlePending`), or after every root (`FinishFrames`). It runs
   as a root with every typed global taken as initialized (`LayoutRoot`),
-  and the specializations it makes are kept apart (`SpecsOf`). A statement
+  and the specializations it makes are kept apart (`SpecsOf`). A global
+  with no type yet is no such, so `CheckRoots` types the untyped constants
+  of literals, which wait for nothing, before the other globals, and an
+  import order no longer decides whether a frame may name one. Each is
+  still assigned at its own place in the order (§11.1). A statement
   inside a layout check begins no other: only the frames its own body asks
   about are laid out inside it, since another coroutine's check, begun
   there, would find the frame being laid out unfinished and take a call of
