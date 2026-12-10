@@ -105,11 +105,14 @@ struct TypeCheck {
     Ast &ast;
     StableTypeGraph stabletypes;
     unordered_map<const void *, vector<TypeExpr *>> arrayelements;
-    // CanContain's and ReachesThroughRefs' answers for complete type graphs:
-    // RootCandidates asks them of every variable in scope and every global,
-    // at each store and shrink it judges.
+    // Cached type-graph answers for complete type graphs (StableTypeGraph):
+    // CanContain, ReachesThroughRefs, CanHoldViewInto, HoldsPlainRef,
+    // RefPointees, and ReachedThroughRefs. RootCandidates and shrink scans
+    // ask them of variables and types at each store and shrink judged.
     using TypePairCache = flat_map<pair<TypeExpr *, TypeExpr *>, bool>;
-    TypePairCache cancontain, reachesthrough;
+    TypePairCache cancontain, reachesthrough, canholdviewinto;
+    flat_map<TypeExpr *, bool> holdsplainref;
+    flat_map<TypeExpr *, vector<TypeExpr *>> refpointees, reachedthrough;
     bool library = false;   // Built for a C host (--header): fn main() is optional.
     bool nomain = false;    // Checking only: a file without fn main() is checked on its own.
 
@@ -388,8 +391,36 @@ struct TypeCheck {
     void ExpandInitializers(vector<FieldInit> &inits);
     void ExpandArms(vector<MatchArm> &arms);
     bool IsValuelessTail(const Node *n);
+    // Per-call-site cache scoped to ApplyCalleeShrinks's hit loop, where
+    // frames, scopes, blockpos, and HeldOperands remain invariant.
+    struct ShrinkCallCache {
+        small_vector<SFunction *, 8> scopedfns;
+        vector<VarDef *> scanvars;
+        flat_map<VarDef *, bool> usedafter;
+        int cut = 0;
+        size_t exitat = SIZE_MAX;
+        bool hascut = false;
+        bool hasscanvars = false;
+        bool hasheld = false;
+        bool heldchecked = false;
+        ShrinkCallCache() = default;
+        ShrinkCallCache(const ShrinkCallCache &) = delete;
+        ShrinkCallCache &operator=(const ShrinkCallCache &) = delete;
+    };
+    ShrinkCallCache *shrinkcache = nullptr;
+    struct ShrinkCallCacheScope {
+        TypeCheck &tc;
+        ShrinkCallCache *saved;
+        ShrinkCallCacheScope(TypeCheck &t, ShrinkCallCache &c) : tc(t), saved(t.shrinkcache) {
+            t.shrinkcache = &c;
+        }
+        ~ShrinkCallCacheScope() { tc.shrinkcache = saved; }
+    };
+    void CollectScopedFns(small_vector<SFunction *, 8> &out);
     bool MentionsName(Node *n, string_view name, set<SFunction *> &seen);
     bool EscapingContinue(Node *n);
+    void ComputeUsedAfterCut(int &cut, size_t &exitat);
+    bool UsedAfterUncached(VarDef *v);
     bool UsedAfter(VarDef *v);
 
     // The node being checked and every node it is nested in, innermost last,
@@ -1869,19 +1900,24 @@ struct TypeCheck {
 
     template<typename F> bool StableTypeQuery(TypePairCache &cache, TypeExpr *t, TypeExpr *of,
                                               F walk);
+    template<typename F> bool StableUnaryTypeQuery(flat_map<TypeExpr *, bool> &cache, TypeExpr *t,
+                                                   F walk);
+    template<typename F> void StableTypeListQuery(flat_map<TypeExpr *, vector<TypeExpr *>> &cache,
+                                                  TypeExpr *t, vector<TypeExpr *> &out, F walk);
     bool CanContain(TypeExpr *t, TypeExpr *of);
     bool CanContainWalk(TypeExpr *t, TypeExpr *of);
     bool MayHoldValueOf(TypeExpr *t, TypeExpr *of);
     bool LinksInto(TypeExpr *t, TypeExpr *in, TypeExpr *skip = nullptr);
     void NoLimitedLinkDrop(Node *n, TypeExpr *from, TypeExpr *to);
     bool MaySameType(TypeExpr *a, TypeExpr *b);
+    void ReachedThroughRefsWalk(TypeExpr *t, vector<TypeExpr *> &out);
     void ReachedThroughRefs(TypeExpr *t, vector<TypeExpr *> &out);
     bool ReachesThroughRefs(TypeExpr *t, TypeExpr *of);
     void BoundReach(VarDef *r, vector<TypeExpr *> &out);
     TypeExpr *PointeeOf(TypeExpr *t);
     void LexicalVars(int fi, vector<bool> *seen, const function<void(VarDef *)> &f);
     void VisibleVars(const function<void(VarDef *)> &f);
-    void ShrinkScanVars(const function<void(VarDef *)> &f);
+    template<typename F> void ShrinkScanVars(F f);
     bool StaticCanContain(TypeExpr *of);
     // `slots`: the pointee is the slot a reference names, which may be a
     // slice variable's own.
@@ -2932,6 +2968,9 @@ struct TypeCheck {
         vector<Diagnostic::Related> chain;
     };
     vector<GlobalShrink> globalshrinks;
+    bool globalshrinknull = false;
+    flat_map<VarDef *, bool> globalshrinkunbounded;
+    unordered_map<VarDef *, vector<TypeExpr *>> globalshrinkbounded;
     void NoteGlobalShrink(Node *at, const string &prefix, VarDef *vd, TypeExpr *bound);
     [[noreturn]] void ThreadIndexError(Node *at, TypeExpr *t);
     void CheckGlobalShrinks();
@@ -2957,6 +2996,7 @@ struct TypeCheck {
     bool GrowOnlyTail(TypeExpr *t);
     bool RefsBesideTail(TypeExpr *t);
     bool IsGrowOnlyRootVar(VarDef *r);
+    void RefPointeesWalk(TypeExpr *t, vector<TypeExpr *> &out);
     void RefPointees(TypeExpr *t, vector<TypeExpr *> &out);
     void RefSlots(TypeExpr *t, vector<pair<TypeExpr *, bool>> &out);
     VarDef *HolderRootOf(const Val &v);
@@ -3059,6 +3099,9 @@ struct TypeCheck {
                    const TempHolds *temps = nullptr, VarDef *base = nullptr,
                    TypeExpr *arrtype = nullptr);
     template<typename F> void EachHolderRoot(VarDef *holder, size_t from, F f);
+    bool LiveShrinkMayFree(VarDef *s, bool sexact, TypeExpr *bound, VarDef *l, bool lexact,
+                           bool lprojected, TypeExpr *pointee, bool byteview, bool growonly,
+                           bool inplace, FnSpec *current);
     bool NoteLiveShrink(LiveShrink ls, FnSpec *current);
     void ApplyCalleeLiveShrinks(Node *at, FnSpec *spec, vector<Val> &argvals, string_view name);
     // A growth of the array rooted at root -- a push, an append, a pool

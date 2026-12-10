@@ -3390,36 +3390,66 @@ inline void TypeCheck::CheckStmts(Block *b) {
     blockpos.back().idx = b->stmts.size();
 }
 
+// Collects deduplicated nested functions in scope that have bodies, for MentionsName.
+inline void TypeCheck::CollectScopedFns(small_vector<SFunction *, 8> &out) {
+    auto add = [&](SFunction *sf) {
+        if (!sf || !sf->body) return;
+        for (auto x : out) if (x == sf) return;
+        out.push_back(sf);
+    };
+    for (auto &[si, sf] : localfns) add(sf);
+    for (auto &bp : blockpos)
+        for (auto st : bp.block->stmts)
+            if (auto fd = Is<FnDecl>(st)) add(fd->sf);
+    ForOuterFns((int)frames.size() - 1, [&](const OuterFn &o) {
+        add(o.sf);
+        return false;
+    });
+}
+
 // Whether the code under n names `name`: a variable use, or a nested
 // function whose body does, called or passed as a static function argument
 // (§7.6). Syntactic, so a shadowing declaration counts too, which only errs
 // on the safe side.
 inline bool TypeCheck::MentionsName(Node *n, string_view name, set<SFunction *> &seen) {
     if (!n) return false;
-    auto localfn = [&](string_view fname) {
-        auto check = [&](SFunction *sf) {
-            return sf->name == fname && sf->body && seen.insert(sf).second &&
-                   MentionsName(sf->body, name, seen);
-        };
-        for (auto &[si, sf] : localfns) if (check(sf)) return true;
-        for (auto &bp : blockpos)
-            for (auto st : bp.block->stmts)
-                if (auto fd = Is<FnDecl>(st); fd && check(fd->sf)) return true;
-        return ForOuterFns((int)frames.size() - 1, [&](const OuterFn &o) { return check(o.sf); });
-    };
-    if (auto id = Is<Ident>(n)) {
-        if (id->name == name || localfn(id->name)) return true;
-    }
-    if (auto fd = Is<FnDecl>(n)) {
-        if (fd->sf->body && seen.insert(fd->sf).second &&
-            MentionsName(fd->sf->body, name, seen))
-            return true;
-    }
-    if (auto c = Is<Call>(n)) {
-        if (auto d = Is<Dot>(c->callee); d && localfn(d->name)) return true;
-    }
+    small_vector<SFunction *, 8> localbuf;
+    if (!shrinkcache) CollectScopedFns(localbuf);
+    const auto &fns = shrinkcache ? shrinkcache->scopedfns : localbuf;
     auto hit = false;
-    n->Children([&](Node *ch) { hit = hit || MentionsName(ch, name, seen); });
+    function<void(Node *)> walk;
+    auto checklocalfn = [&](string_view fname) {
+        for (auto sf : fns) {
+            if (sf->name == fname && seen.insert(sf).second) {
+                walk(sf->body);
+                if (hit) return true;
+            }
+        }
+        return false;
+    };
+    walk = [&](Node *cur) {
+        if (!cur || hit) return;
+        if (auto id = Is<Ident>(cur)) {
+            if (id->name == name || checklocalfn(id->name)) {
+                hit = true;
+                return;
+            }
+        }
+        if (auto fd = Is<FnDecl>(cur)) {
+            if (fd->sf->body && seen.insert(fd->sf).second) {
+                walk(fd->sf->body);
+                if (hit) return;
+            }
+        }
+        if (auto c = Is<Call>(cur)) {
+            if (auto d = Is<Dot>(c->callee); d && checklocalfn(d->name)) {
+                hit = true;
+                return;
+            }
+        }
+        cur->Children(walk);
+    };
+    walk(n);
     return hit;
 }
 
@@ -3501,25 +3531,40 @@ inline bool TypeCheck::ExposedLater(VarDef *v) {
     return exposed;
 }
 
-// Whether variable v can be read again after the shrink being checked
-// (§5.1): in the rest of its statement, later in an open block at or
-// inside v's scope, or anywhere in a loop that contains this point and
-// that v was declared outside of, whose next iteration runs the earlier
-// part of the body again; so too anywhere in the body of a function value
-// being run that v was declared outside of, which the function running it
-// may call again. Only code of v's own frame, or of one nested in it, can
-// name v: the same name in another frame -- the function running a function
-// value's body, a callee checked inside its caller's check -- is another
-// variable. Where a statement of the shrink's own block after the shrink's
-// statement is a `return` or a `break`, and nothing up to it is a `continue`
-// that could lead back into a loop, what that exit leaves is not run again
-// from the shrink: the rest of that block and its tail, and for a `return`
-// everything else of this frame's body, for a `break` everything inside the
-// loop or `block` it ends, that loop's next iteration included.
-inline bool TypeCheck::UsedAfter(VarDef *v) {
-    // Components have no source identifier of their own. A later use of
-    // their owner conservatively keeps the component's stored views live.
-    if (v->componentowner && v->type) v = v->componentowner;
+// Computes `cut` (the outermost scope not exited) and `exitat` (the index
+// of an unconditional return/break in the innermost block) for UsedAfter.
+inline void TypeCheck::ComputeUsedAfterCut(int &cut, size_t &exitat) {
+    cut = (int)scopes.size();
+    exitat = SIZE_MAX;
+    if (!blockpos.empty()) {
+        auto &bp = blockpos.back();
+        auto &stmts = bp.block->stmts;
+        auto frameidx = (int)frames.size() - 1;
+        if (bp.scopeidx == (int)scopes.size() - 1 && FrameOfScope(bp.scopeidx) == frameidx &&
+            bp.idx < stmts.size() && !EscapingContinue(stmts[bp.idx])) {
+            auto mincut = EscapingBreak(stmts[bp.idx]) ? FindBreakScope(false) : 0;
+            for (auto i = bp.idx + 1; mincut >= 0 && i <= stmts.size(); i++) {
+                auto s = i < stmts.size() ? stmts[i] : bp.block->tail;
+                if (!s || EscapingContinue(s)) break;
+                auto to = Is<Return>(s) ? frames[frameidx].scopebase
+                          : Is<Break>(s) ? FindBreakScope(false)
+                                         : -1;
+                if (to < 0) {
+                    if (EscapingBreak(s)) {
+                        auto bto = FindBreakScope(false);
+                        mincut = bto < 0 ? -1 : max(mincut, bto);
+                    }
+                    continue;
+                }
+                cut = max(to, mincut);
+                exitat = i;
+                break;
+            }
+        }
+    }
+}
+
+inline bool TypeCheck::UsedAfterUncached(VarDef *v) {
     set<SFunction *> seen;
     auto vframe = FrameOfScope(Depth(v) - 1);
     auto mentions = [&](Node *n, int fi) {
@@ -3551,33 +3596,17 @@ inline bool TypeCheck::UsedAfter(VarDef *v) {
     if (later) return true;
     // The scopes the exit leaves, from `cut` on, and the statement it is in
     // the innermost block (its stmts.size() for the tail).
-    auto cut = (int)scopes.size();
+    auto cut = 0;
     auto exitat = SIZE_MAX;
-    if (!blockpos.empty()) {
-        auto &bp = blockpos.back();
-        auto &stmts = bp.block->stmts;
-        auto frameidx = (int)frames.size() - 1;
-        if (bp.scopeidx == (int)scopes.size() - 1 && FrameOfScope(bp.scopeidx) == frameidx &&
-            bp.idx < stmts.size() && !EscapingContinue(stmts[bp.idx])) {
-            auto mincut = EscapingBreak(stmts[bp.idx]) ? FindBreakScope(false) : 0;
-            for (auto i = bp.idx + 1; mincut >= 0 && i <= stmts.size(); i++) {
-                auto s = i < stmts.size() ? stmts[i] : bp.block->tail;
-                if (!s || EscapingContinue(s)) break;
-                auto to = Is<Return>(s) ? frames[frameidx].scopebase
-                          : Is<Break>(s) ? FindBreakScope(false)
-                                         : -1;
-                if (to < 0) {
-                    if (EscapingBreak(s)) {
-                        auto bto = FindBreakScope(false);
-                        mincut = bto < 0 ? -1 : max(mincut, bto);
-                    }
-                    continue;
-                }
-                cut = max(to, mincut);
-                exitat = i;
-                break;
-            }
+    if (shrinkcache) {
+        if (!shrinkcache->hascut) {
+            ComputeUsedAfterCut(shrinkcache->cut, shrinkcache->exitat);
+            shrinkcache->hascut = true;
         }
+        cut = shrinkcache->cut;
+        exitat = shrinkcache->exitat;
+    } else {
+        ComputeUsedAfterCut(cut, exitat);
     }
     for (auto i = 0; i < (int)scopes.size() && i < cut; i++) {
         if (scopes[i].kind != SK_LOOP) continue;
@@ -3612,6 +3641,37 @@ inline bool TypeCheck::UsedAfter(VarDef *v) {
             return true;
     }
     return false;
+}
+
+// Whether variable v can be read again after the shrink being checked
+// (§5.1): in the rest of its statement, later in an open block at or
+// inside v's scope, or anywhere in a loop that contains this point and
+// that v was declared outside of, whose next iteration runs the earlier
+// part of the body again; so too anywhere in the body of a function value
+// being run that v was declared outside of, which the function running it
+// may call again. Only code of v's own frame, or of one nested in it, can
+// name v: the same name in another frame -- the function running a function
+// value's body, a callee checked inside its caller's check -- is another
+// variable. Where a statement of the shrink's own block after the shrink's
+// statement is a `return` or a `break`, and nothing up to it is a `continue`
+// that could lead back into a loop, what that exit leaves is not run again
+// from the shrink: the rest of that block and its tail, and for a `return`
+// everything else of this frame's body, for a `break` everything inside the
+// loop or `block` it ends, that loop's next iteration included.
+inline bool TypeCheck::UsedAfter(VarDef *v) {
+    // Components have no source identifier of their own. A later use of
+    // their owner conservatively keeps the component's stored views live.
+    if (v->componentowner && v->type) v = v->componentowner;
+    if (shrinkcache && v) {
+        if (auto known = shrinkcache->usedafter.find(v)) {
+            assert(*known == UsedAfterUncached(v));
+            return *known;
+        }
+        auto r = UsedAfterUncached(v);
+        shrinkcache->usedafter[v] = r;
+        return r;
+    }
+    return UsedAfterUncached(v);
 }
 
 inline void TypeCheck::CheckStmt(Node *n) {

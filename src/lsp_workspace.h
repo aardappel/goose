@@ -38,6 +38,7 @@ struct Root {
     // URI, an empty list for one it found none in.
     map<string, vector<PublishedDiagnostic>> published;
     bool dirty = true;
+    bool analysiscurrent = false;
     chrono::steady_clock::time_point due;
 
     // Whether the root is the file or its latest attempt reached it.
@@ -186,6 +187,15 @@ struct Workspace {
         r.due = chrono::steady_clock::now() + chrono::milliseconds(delayms);
     }
 
+    static bool AnalyzedTextMatches(const Root &r, const string &key, const string &text) {
+        if (!r.analysiscurrent || !r.analysis || !r.analysis->ast) return false;
+        auto f = r.analysis->FileOf(key);
+        if (f < 0 || (size_t)f >= r.analysis->ast->sources.size()) return false;
+        string_view sv(text);
+        if (sv.size() >= 3 && sv.compare(0, 3, "\xEF\xBB\xBF") == 0) sv.remove_prefix(3);
+        return sv == *r.analysis->ast->sources[(size_t)f].second;
+    }
+
     // A file changed: every root reaching it is analyzed again; an open
     // file no root reaches becomes a root of its own.
     void Touch(const string &key) {
@@ -193,11 +203,34 @@ struct Workspace {
         RootOpenFiles();
     }
 
+    // A closed or watched file's disk text changed (or could not be read):
+    // dirty only roots whose last analysis differs from disk.
+    void TouchFromDisk(const string &path, const string &key) {
+        if (any_of(roots.begin(), roots.end(),
+                   [&](const unique_ptr<Root> &r) { return r->Reaches(key); })) {
+            string disk;
+            auto hasdisk = LoadSource(CanonicalPath(path), disk);
+            for (auto &r : roots)
+                if (r->Reaches(key) && (!r->dirty || r->analysis) &&
+                    (!hasdisk || !AnalyzedTextMatches(*r, key, disk)))
+                    Dirty(*r, DEBOUNCE_MS);
+        }
+        RootOpenFiles();
+    }
+
     void Open(const string &uri, const string &text) {
         auto path = PathOfUri(uri);
+        auto canon = CanonicalPath(path);
         auto key = PathKey(path);
-        open[key] = Document { CanonicalPath(path), text };
-        Touch(key);
+        open[key] = Document { canon, text };
+        for (auto &r : roots)
+            if (r->Reaches(key) && (!r->dirty || r->analysis) && !AnalyzedTextMatches(*r, key, text))
+                Dirty(*r, DEBOUNCE_MS);
+        RootOpenFiles();
+        auto anydirty = false;
+        for (auto &r : roots)
+            if (r->Reaches(key) && r->dirty) { anydirty = true; break; }
+        if (!anydirty) PublishDiagnostics(UriOfPath(canon));
     }
 
     // An incremental edit: the range (protocol positions) in `text` that
@@ -226,42 +259,56 @@ struct Workspace {
         auto key = PathKey(PathOfUri(uri));
         auto it = open.find(key);
         if (it == open.end()) return;
+        auto changed = false;
         for (auto &c : changes.arr) {
             if (c.kind != Json::OBJECT) continue;
+            string next;
             if (auto r = c.Get("range"); r && r->kind == Json::OBJECT)
-                it->second.text = Splice(it->second.text, *r, JsonStr(c.Get("text")));
+                next = Splice(it->second.text, *r, JsonStr(c.Get("text")));
             else
-                it->second.text = JsonStr(c.Get("text"));
+                next = JsonStr(c.Get("text"));
+            if (next != it->second.text) {
+                it->second.text = std::move(next);
+                changed = true;
+            }
         }
-        Touch(key);
+        if (changed) Touch(key);
     }
 
     void Close(const string &uri) {
-        auto key = PathKey(PathOfUri(uri));
+        auto path = PathOfUri(uri);
+        auto key = PathKey(path);
         open.erase(key);
         if (auto r = FindRoot(key); r && !r->configured) {
             RemoveRoot(r);
             RootOpenFiles();
         } else {
-            Touch(key);   // Its text is the disk's again.
+            TouchFromDisk(path, key);   // Its text is the disk's again.
         }
     }
 
     // The next moment an analysis is due, if any root is dirty.
     optional<chrono::steady_clock::time_point> NextDue() const {
-        optional<chrono::steady_clock::time_point> due;
-        for (auto &r : roots)
-            if (r->dirty && (!due || r->due < *due)) due = r->due;
-        return due;
+        if (auto r = FirstDue()) return r->due;
+        return nullopt;
     }
 
-    // The dirty root due first, if any.
-    Root *FirstDue() {
-        Root *next = nullptr;
+    // The dirty root due first, if any. Prefer configured roots that have
+    // never been analyzed yet so they can prune open-file roots before those
+    // run standalone.
+    const Root *FirstDue() const {
+        const Root *next = nullptr;
+        auto better = [](const Root &cand, const Root &cur) {
+            auto cpri = cand.configured && !cand.analysis;
+            auto rpri = cur.configured && !cur.analysis;
+            if (cpri != rpri) return cpri;
+            return cand.due < cur.due;
+        };
         for (auto &r : roots)
-            if (r->dirty && (!next || r->due < next->due)) next = r.get();
+            if (r->dirty && (!next || better(*r, *next))) next = r.get();
         return next;
     }
+    Root *FirstDue() { return const_cast<Root *>(static_cast<const Workspace *>(this)->FirstDue()); }
 
     // Analyzes the dirty root due first, if its time has come.
     bool AnalyzeDue() {
@@ -317,12 +364,16 @@ struct Workspace {
                 TypeCheckProgram(ast, false, true);
                 an->Build();
                 if (!ast.errors.empty()) return 0;
-                // At the level a run or build defaults to (DEFAULTOPTLEVEL),
-                // so that the checkfree verdicts here are theirs.
-                Optimizer opt(ast, DEFAULTOPTLEVEL);
-                BCE bce(ast);
-                bce.RunAll();
-                if (!bce.checkfreefails.empty()) throw bce.CheckfreeError();
+                auto hascheckfree = any_of(ast.fnspecs.begin(), ast.fnspecs.end(),
+                                           [](const FnSpec *sp) { return sp->body && sp->sf && sp->sf->checkfree; });
+                if (hascheckfree) {
+                    // At the level a run or build defaults to (DEFAULTOPTLEVEL),
+                    // so that the checkfree verdicts here are theirs.
+                    Optimizer opt(ast, DEFAULTOPTLEVEL);
+                    BCE bce(ast);
+                    bce.RunAll();
+                    if (!bce.checkfreefails.empty()) throw bce.CheckfreeError();
+                }
                 return 0;
             });
         } catch (CompileError &e) {
@@ -337,6 +388,7 @@ struct Workspace {
             return;
         }
         r.dirty = false;
+        r.analysiscurrent = an->parsed;
         r.files.clear();
         for (auto &[path, text] : ast.sources) r.files.insert(PathKey(path));
         if (!an->indexed) an->IndexFiles();
