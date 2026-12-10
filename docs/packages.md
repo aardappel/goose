@@ -217,7 +217,10 @@ cmake_options = ["MYLIB_SIMD=ON"];
 The compiler then configures and builds a small wrapper project around the
 package's own CMakeLists and uses the target's complete link line, so a
 package can be a thin Goose layer over an existing C library without any
-CMake code written specifically for Goose. Submodules the package needs are
+CMake code written specifically for Goose. A project that runs the compiler
+itself, to generate a source, finds it in the CMake variable
+`GOOSE_EXECUTABLE`: the compiler running the build, not whichever `goose`
+the `PATH` names. Submodules the package needs are
 cloned with it. Either way, the native part is built once per C compiler
 under `~/.goose/build`, and a program links it statically.
 

@@ -370,6 +370,10 @@ inline bool BuildCMakePart(const Ast &ast, int pkg, const Builder &b, bool wantj
             argv.push_back(cat("-DCMAKE_CXX_COMPILER=", b.tc.cxx.empty() ? b.tc.cc : b.tc.cxx));
         #endif
     }
+    // The compiler running this build, for a package whose project runs
+    // `goose` itself (a generated source, say), so that it is not whichever
+    // one PATH finds first.
+    argv.push_back(cat("-DGOOSE_EXECUTABLE=", ForwardSlashes(ExePath("goose"))));
     for (auto &o : p.cmake_options) argv.push_back(cat("-D", o));
     // The configure command that last succeeded. Another one starts from a
     // fresh cache, as `cmake --fresh` would, so that an option taken out of
