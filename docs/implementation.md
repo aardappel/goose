@@ -151,7 +151,9 @@ through a generated wrapper project (`BuildCMakePart`). The wrapper has the
 JIT library as a shared target linked to the package's own target, and a
 probe executable whose link line, read from CMake's file API reply
 (`json.h`, `CMakeLinkClosure`), is the package's link closure; that link
-line is written as the package's response file. Processes that build the
+line is written as the package's response file. The configure command
+also defines `GOOSE_EXECUTABLE`, the running compiler's path, for a project
+that runs `goose`. Processes that build the
 same native part at the same time take turns on a lock in its directory,
 and the response file and the stamp are each replaced as a whole
 (`BuildNativePart`).
