@@ -4188,7 +4188,11 @@ tag, the results, and a slot for each local the body keeps across a yield.
 * **A call of a coroutine** in a coroutine is replaced by a block that
   starts the callee's frame in a local, resumes it in a loop and yields
   what it yields (`CheckCoroCall`, `Call::lowered`), which every later
-  pass walks in place of the call (`RunChildren`).
+  pass walks in place of the call (`RunChildren`). The first check walks
+  the call's arguments as operands to pick the overload, and a later one
+  does not, so `CheckLoweredCall` puts the call's place on the node path
+  past them all: the block's clones have evaluated them, and a local named
+  in one is not named after the suspension.
 * **Code.** The resume function is one C function (`EmitSpec`): the
   parameters' loads, a switch on the tag written once the yields are known
   (`CoroEntry`), and at each yield the stores, the tag, the return, a

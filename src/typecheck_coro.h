@@ -1034,6 +1034,16 @@ inline Val TypeCheck::CheckLoweredCall(Call *c, SFunction *sf, TypeExpr *expecte
     c->builtin = -1;
     c->rettypes.clear();
     auto ci = CurCoro();
+    // The arguments are evaluated, by the block's clones of them, before the
+    // call suspends. The first check of the call walked its own as operands
+    // (ResolveCall), which a check of the restated call does not: its path
+    // entry is left at the first one, and the others would read as still to
+    // come, keeping the locals they name across the call (UsedAfter).
+    if (!cur.nodepath.empty() && cur.nodepath.back().node == c) {
+        auto operands = 0;
+        ForOperands(c, [&](Node *, HoldKind) { operands++; });
+        cur.nodepath.back().pos = operands;
+    }
     PushScope(SK_PLAIN);
     Val v = VoidVal();
     {
