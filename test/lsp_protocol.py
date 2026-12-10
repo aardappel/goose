@@ -1019,6 +1019,133 @@ def check_lsp_protocol(exe, base):
         raise RuntimeError(f"goose lsp exited with {code}:\n{tc.decode(two.p.stderr.read())}")
     check_buffer_imports(exe, base / "buffer_imports")
     check_position_encodings(exe, fixtures, fail)
+    check_unchanged_and_checkfree(exe, base / "unchanged_and_checkfree", fail)
+
+
+def check_unchanged_and_checkfree(exe, base, fail):
+    """Opening or closing an unchanged file reached by a configured root
+    publishes its cached diagnostics without re-analyzing; closing a modified
+    unsaved file reverts diagnostics to disk; and a program with a checkfree
+    function still runs Optimizer+BCE in lsp."""
+    base.mkdir(parents=True, exist_ok=True)
+    mod = base / "mod.goose"
+    main = base / "main.goose"
+    mod_src = "fn helper(x: i64) -> i64 { return x + 1; }\n"
+    main_src = ("import mod;\n"
+                "checkfree fn hot(xs: i64[:]) -> i64 { return xs[xs[0]]; }\n"
+                "fn main() { var xs = [1, 2]; print(hot(xs[..]) + helper(0)); }\n")
+    mod.write_text(mod_src, encoding="utf-8", newline="\n")
+    main.write_text(main_src, encoding="utf-8", newline="\n")
+    client = Client(exe, base)
+    client.request("initialize", {"processId": None, "rootUri": uri_of(base),
+                                  "capabilities": {"workspace": {"codeLens": {"refreshSupport": True}}},
+                                  "initializationOptions": {"entryFiles": [str(main)]}})
+    client.send("initialized", {}, request=False)
+    main_d = client.diagnostics_for(uri_of(main), lambda d: len(d) > 0)
+    if not any("checkfree" in d["message"] for d in main_d):
+        fail("checkfree diagnostic missing in lsp", main_d)
+    # Drain initial mod.goose diagnostics and the refresh request from the main.goose analysis.
+    client.diagnostics_for(uri_of(mod), lambda d: len(d) == 0)
+    client.request("textDocument/hover", {
+        "textDocument": {"uri": uri_of(main)}, "position": {"line": 2, "character": 15}})
+    refreshes_before = len(client.requests)
+    # Unchanged didOpen: re-publishes cached diagnostics immediately without re-analyzing.
+    client.send("textDocument/didOpen", {"textDocument": {
+        "uri": uri_of(mod), "languageId": "goose", "version": 1, "text": mod_src}}, request=False)
+    client.diagnostics_for(uri_of(mod), lambda d: len(d) == 0)
+    got = client.request("textDocument/hover", {
+        "textDocument": {"uri": uri_of(mod)}, "position": {"line": 0, "character": 4}})
+    if not got or "helper" not in got["contents"]["value"]:
+        fail("hover after unchanged didOpen", got)
+    if len(client.requests) != refreshes_before:
+        fail("unchanged didOpen triggered re-analysis", client.requests[refreshes_before:])
+    # No-op didChange: does not dirty or re-analyze.
+    client.send("textDocument/didChange", {"textDocument": {"uri": uri_of(mod), "version": 2},
+                                          "contentChanges": [{"text": mod_src}]}, request=False)
+    got = client.request("textDocument/hover", {
+        "textDocument": {"uri": uri_of(mod)}, "position": {"line": 0, "character": 4}})
+    if not got or "helper" not in got["contents"]["value"]:
+        fail("hover after no-op didChange", got)
+    if len(client.requests) != refreshes_before:
+        fail("no-op didChange triggered re-analysis", client.requests[refreshes_before:])
+    # Incremental no-op didChange (with range): does not dirty or re-analyze.
+    client.send("textDocument/didChange", {"textDocument": {"uri": uri_of(mod), "version": 3},
+                                          "contentChanges": [{
+                                              "range": {"start": {"line": 0, "character": 3},
+                                                        "end": {"line": 0, "character": 9}},
+                                              "text": "helper"}]}, request=False)
+    got = client.request("textDocument/hover", {
+        "textDocument": {"uri": uri_of(mod)}, "position": {"line": 0, "character": 4}})
+    if not got or "helper" not in got["contents"]["value"]:
+        fail("hover after incremental no-op didChange", got)
+    if len(client.requests) != refreshes_before:
+        fail("incremental no-op didChange triggered re-analysis", client.requests[refreshes_before:])
+    # Unchanged didClose: does not dirty or re-analyze.
+    client.send("textDocument/didClose", {"textDocument": {"uri": uri_of(mod)}}, request=False)
+    client.request("textDocument/hover", {
+        "textDocument": {"uri": uri_of(main)}, "position": {"line": 1, "character": 15}})
+    if len(client.requests) != refreshes_before:
+        fail("unchanged didClose triggered re-analysis", client.requests[refreshes_before:])
+    # Re-open with modified text containing a typecheck error, then close to revert to disk.
+    client.send("textDocument/didOpen", {"textDocument": {
+        "uri": uri_of(mod), "languageId": "goose", "version": 4,
+        "text": "fn helper(x: i64) -> i64 { return missing_sym; }\n"}}, request=False)
+    err_d = client.diagnostics_for(uri_of(mod), lambda d: len(d) > 0)
+    if not err_d:
+        fail("modified didOpen did not produce error", err_d)
+    client.send("textDocument/didClose", {"textDocument": {"uri": uri_of(mod)}}, request=False)
+    clean_d = client.diagnostics_for(uri_of(mod), lambda d: len(d) == 0)
+    if clean_d:
+        fail("didClose of modified file did not revert diagnostics to disk", clean_d)
+    # Re-open with a lex error (before ParseProgram succeeds), then close to revert to disk.
+    client.send("textDocument/didOpen", {"textDocument": {
+        "uri": uri_of(mod), "languageId": "goose", "version": 5,
+        "text": "fn helper(x: i64) -> i64 { let s = \"unterminated\n"}}, request=False)
+    lex_d = client.diagnostics_for(uri_of(mod), lambda d: len(d) > 0)
+    if not lex_d:
+        fail("lex-error didOpen did not produce error", lex_d)
+    client.send("textDocument/didClose", {"textDocument": {"uri": uri_of(mod)}}, request=False)
+    clean_d2 = client.diagnostics_for(uri_of(mod), lambda d: len(d) == 0)
+    if clean_d2:
+        fail("didClose after lex error did not revert diagnostics to disk", clean_d2)
+    # Drain hover/refresh before testing workspace/didChangeWatchedFiles on the closed file.
+    client.request("textDocument/hover", {
+        "textDocument": {"uri": uri_of(main)}, "position": {"line": 1, "character": 15}})
+    refreshes_watch = len(client.requests)
+    # Unchanged watched file: does not dirty or re-analyze.
+    client.send("workspace/didChangeWatchedFiles", {
+        "changes": [{"uri": uri_of(mod), "type": 2}]}, request=False)
+    client.request("textDocument/hover", {
+        "textDocument": {"uri": uri_of(main)}, "position": {"line": 1, "character": 15}})
+    if len(client.requests) != refreshes_watch:
+        fail("unchanged didChangeWatchedFiles triggered re-analysis", client.requests[refreshes_watch:])
+    # Modified watched file on disk: triggers re-analysis and reports error.
+    mod.write_text("fn helper(x: i64) -> i64 { return bad_watch_sym; }\n", encoding="utf-8", newline="\n")
+    client.send("workspace/didChangeWatchedFiles", {
+        "changes": [{"uri": uri_of(mod), "type": 2}]}, request=False)
+    watch_err = client.diagnostics_for(uri_of(mod), lambda d: len(d) > 0)
+    if not any("bad_watch_sym" in d["message"] for d in watch_err):
+        fail("modified didChangeWatchedFiles did not report error", watch_err)
+    # Restored watched file on disk: triggers re-analysis and clears diagnostics.
+    mod.write_text(mod_src, encoding="utf-8", newline="\n")
+    client.send("workspace/didChangeWatchedFiles", {
+        "changes": [{"uri": uri_of(mod), "type": 2}]}, request=False)
+    clean_watch = client.diagnostics_for(uri_of(mod), lambda d: len(d) == 0)
+    if clean_watch:
+        fail("restored didChangeWatchedFiles did not clear diagnostics", clean_watch)
+    # Deleted watched file on disk: triggers re-analysis and reports import error on main.
+    mod.unlink()
+    client.send("workspace/didChangeWatchedFiles", {
+        "changes": [{"uri": uri_of(mod), "type": 3}]}, request=False)
+    del_err = client.diagnostics_for(uri_of(main), lambda d: any("mod" in x["message"] for x in d))
+    if not del_err:
+        fail("deleted didChangeWatchedFiles did not report import error", del_err)
+    mod.write_text(mod_src, encoding="utf-8", newline="\n")
+    client.request("shutdown", None)
+    client.send("exit", request=False)
+    code = client.p.wait(timeout=30)
+    if code != 0:
+        raise RuntimeError(f"goose lsp exited with {code}:\n{tc.decode(client.p.stderr.read())}")
 
 
 def check_editor_features(client, fixtures, open_fixture, queries, fail):

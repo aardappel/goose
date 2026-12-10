@@ -624,10 +624,14 @@ struct Optimizer {
         // Globals first (fold only), so constant let globals propagate into
         // every body below.
         caninline = false;
-        for (auto g : ast.globals) OptGlobal(g);
+        for (auto g : ast.globals) {
+            ast.CheckCancel();
+            OptGlobal(g);
+        }
         // Every reachable specialization, callees before callers.
         caninline = nc > 0;
         for (auto sp : postorder) {
+            ast.CheckCancel();
             curspec = sp;
             SetupBaseCase(sp);
             OptBody(sp);
