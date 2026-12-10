@@ -1603,6 +1603,42 @@ GS_API int64_t gs_scan_pair(const uint8_t *p, int64_t n, const void *a, int64_t 
     return gs_scan_pair_bytes(p, np, sa, d, sb);
 }
 
+static void gs_byteset_one(gs_byteset *s, uint8_t c) {
+    memset(s, 0, sizeof *s);
+    s->members[c] = 1;
+    s->kind = 1;
+    s->bytes[0] = s->bytes[1] = s->bytes[2] = c;
+    if (c < 128) s->lo[c & 15] |= (uint8_t)(1 << (c >> 4));
+    else s->hi[c & 15] |= (uint8_t)(1 << ((c >> 4) & 7));
+}
+
+/* The positions where s's first and last bytes both are, which gs_scan_pair
+   finds 16 at a time, are compared in full. */
+GS_API int64_t gs_scan_sub(const uint8_t *p, int64_t n, const uint8_t *s, int64_t m) {
+    if (m <= 0) return 0;
+    if (m > n) return -1;
+    if (m == 1) {
+        const uint8_t *q = (const uint8_t *)memchr(p, s[0], (size_t)n);
+        return q ? (int64_t)(q - p) : -1;
+    }
+    /* A short text is not worth the sets. */
+    if (n - m < 64) {
+        for (int64_t i = 0; i <= n - m; i++)
+            if (p[i] == s[0] && p[i + m - 1] == s[m - 1] && !memcmp(p + i + 1, s + 1, (size_t)(m - 2)))
+                return i;
+        return -1;
+    }
+    gs_byteset a, b;
+    gs_byteset_one(&a, s[0]);
+    gs_byteset_one(&b, s[m - 1]);
+    for (int64_t i = 0;;) {
+        int64_t j = gs_scan_pair(p + i, n - i, &a, m - 1, &b);
+        if (j < 0) return -1;
+        if (memcmp(p + i + j + 1, s + 1, (size_t)(m - 2)) == 0) return i + j;
+        i += j + 1;
+    }
+}
+
 /* The 64 MB of CMakeLists.txt's goose_main_stack. Linux does not reserve the
    main thread's stack at link time: it grows until the soft RLIMIT_STACK,
    often 8 MB where the process was started. This raises it for an executable

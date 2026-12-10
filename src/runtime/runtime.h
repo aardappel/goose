@@ -1311,3 +1311,6 @@ GS_API void gs_out_bytes(const uint8_t *p, int64_t len);
 GS_API int64_t gs_scan_any(const uint8_t *p, int64_t n, const void *set);
 GS_API int64_t gs_scan_pair(const uint8_t *p, int64_t n, const void *a, int64_t d,
                             const void *b);
+/* std's find over bytes: the first i with p[i .. i + m] equal to s, 0 for an
+   empty s, -1 if there is none. */
+GS_API int64_t gs_scan_sub(const uint8_t *p, int64_t n, const uint8_t *s, int64_t m);

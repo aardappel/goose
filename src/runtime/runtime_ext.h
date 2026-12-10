@@ -202,6 +202,9 @@ GS_LIBM float gs_sinhf(float x) GS_LIBM1(sinhf)
 GS_LIBM float gs_coshf(float x) GS_LIBM1(coshf)
 GS_LIBM float gs_tanhf(float x) GS_LIBM1(tanhf)
 
+/* std's find over bytes (gs_scan_sub). */
+static int64_t gs_find_bytes(sl_u8 s, sl_u8 sub) { return gs_scan_sub(s.data, s.len, sub.data, sub.len); }
+
 /* std's find_any and find_pair over a slice (gs_scan_any, gs_scan_pair); a
    set is a pointer to std's ByteSet. */
 static int64_t gs_find_any(sl_u8 s, const void *set) { return gs_scan_any(s.data, s.len, set); }
