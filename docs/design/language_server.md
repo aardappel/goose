@@ -241,6 +241,7 @@ settings through the protocol). There are four files:
 | `lsp_analysis.h` | `Analysis`: the `Ast`, the diagnostics per file, and the indexes built once after the check: nodes per file sorted by offset, source node to clones, declarations with their positions; the queries `NodeAt`, `DeclOf`, `TypeOf`, `ReferencesTo`, `ScopeAt` |
 | `lsp_features.h` | One handler per request, mapping queries to protocol structures: hover, definition, references, rename, call hierarchy, document and workspace symbols, completion, signature help, semantic tokens, inlay hints, folding and selection ranges, code lens, and formatting of a document, a range or a line |
 | `lsp_editing.h` | Prepare rename, document highlights, go to type definition, and code actions (the quick fixes and the fix-all action) |
+| `lsp_hover_builtin.h` | Hover where no occurrence is: on an `import`, a builtin scalar type's name, a type's suffix |
 
 **Threads.** One reader thread parses messages into a queue. One worker
 thread owns everything else: it applies notifications to the overlay,
@@ -416,7 +417,7 @@ tree, and its `Format` in `format.h` is pure, which the server calls).
 | Feature | Answered from | Needs |
 |---|---|---|
 | Diagnostics on change | the analysis of each root the file belongs to | B, C, E, F; D1 and D2 for more than the first error |
-| Hover | the clone at the position: `exprtype`, a `VarDef`'s type, `DumpInstance` of a `Call::spec`, a declaration's signature and doc, plus `= value` on a `let`/`const` header when every checked clone agrees on a constant scalar/string initializer; for builtins, `builtindocs`' signature, concrete call types, and doc (or `builtin .name: i64` for properties) | A, H |
+| Hover | the clone at the position: `exprtype`, a `VarDef`'s type, `DumpInstance` of a `Call::spec`, a declaration's signature and doc, plus `= value` on a `let`/`const` header when every checked clone agrees on a constant scalar/string initializer; for builtins, `builtindocs`' signature, concrete call types, and doc (or `builtin .name: i64` for properties). Where no occurrence is, outside comments and literals: on an `import`, the first paragraph of the module's leading comment, the functions, structs, enums and types it declares, and its path; on a builtin scalar type's name (`i64`, `f32`, `bool`, `varint`...), its size and range and its spec section (§3.1, §3.6); on a type's suffix (`[>..]`, `[..k]`, `[:]`, `&`, `&<u8>`, `?`...) after a builtin scalar or a name the analysis has as a type (a `TYPE` occurrence; generic arguments and `::` allowed), a line naming that kind of type and its spec section (§3.3, §3.8 to §3.10), not on an index (`a[3]`, `M[1]`) | A, H |
 | Go to definition | `Ident::vdef` (local or global `VarDef`), `fnref` or `Call::spec->sf`, `Dot::fieldidx` into the `SStruct`, `variantconst`, a `TypeExpr`'s `SStruct`/`SEnum`/`SAlias`, an `Import`'s file | A |
 | References, rename | every clone's `Ident`, `Dot`, `Call`, `TypeName` resolving to the declaration, reduced to source nodes by `Origin()`; rename edits the leaf name of each reference and of the declaration | A; across the roots that reach the file |
 | Call hierarchy | the function named at the position, found as for go to definition; its incoming calls are the references that are the callee of a call, grouped by the function declared around each; its outgoing calls are the callees in its body (those in its nested functions are left to them), grouped by the function each resolves to | A (ends, to find the function around a call) |
@@ -518,7 +519,7 @@ which the annotations of a first-error analysis already support. The
 extension's client and fallback. A `test/lsp_protocol.py` from the start.
 This is in. The server is described in `docs/implementation.md` §12
 (`lsp_rpc.h`, `lsp_workspace.h`, `lsp_analysis.h`, `lsp_features.h`,
-`lsp_editing.h` and `lsp.h`, with `Ast::CheckCancel` and the shader cache in `CompileShader`);
+`lsp_editing.h`, `lsp_hover_builtin.h` and `lsp.h`, with `Ast::CheckCancel` and the shader cache in `CompileShader`);
 its index holds one occurrence per name per file rather than a
 node-per-position table. The extension's client is `vscode/src/client.js`:
 a probe with `goose lsp --probe`, a `vscode-languageclient` client bundled

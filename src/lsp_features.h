@@ -1033,12 +1033,27 @@ inline HoverText HoverOf(const Located &loc, const Occurrence &occ) {
     return h;
 }
 
+// In lsp_hover_builtin.h: hover where no occurrence is (an import, a
+// builtin scalar type, a type's suffix), and the builtin scalar types'
+// documentation, which completion gives their keywords too.
+struct ScalarTypeDoc;
+inline const ScalarTypeDoc *ScalarTypeDocOf(string_view name);
+inline string ScalarTypeDocText(const ScalarTypeDoc &d);
+inline bool HoverWithoutOccurrence(const Located &loc, HoverText &h, size_t &start, size_t &end);
+
 inline bool Hover(Workspace &ws, const Json &params, JsonOut &j) {
     Located loc;
     if (!Locate(ws, params, loc)) return false;
     auto occ = loc.fi->At(loc.offset);
-    if (!occ) return false;
-    auto h = HoverOf(loc, *occ);
+    HoverText h;
+    size_t rstart = 0, rend = 0;
+    if (occ) {
+        h = HoverOf(loc, *occ);
+        rstart = occ->start;
+        rend = occ->start + occ->len;
+    } else if (!HoverWithoutOccurrence(loc, h, rstart, rend)) {
+        return false;
+    }
     if (h.header.empty()) return false;
     auto value = cat("```goose\n", h.header, "\n```");
     if (!h.extra.empty()) Append(value, "\n```goose\n", h.extra, "\n```");
@@ -1050,10 +1065,11 @@ inline bool Hover(Workspace &ws, const Json &params, JsonOut &j) {
     j.Member("value", value);
     j.EndObject();
     j.Key("range");
-    WriteRange(j, loc.fi->text, occ->start, occ->start + occ->len);
+    WriteRange(j, loc.fi->text, rstart, rend);
     j.EndObject();
     return true;
 }
+
 // --- go to definition ------------------------------------------------------------
 
 inline Place DefinitionOf(const Located &loc, const Occurrence &occ) {
@@ -1413,6 +1429,43 @@ inline bool SemanticTokens(Workspace &ws, const Json &params, JsonOut &j) {
 
 // --- signature help --------------------------------------------------------------------
 
+// The end of the comment or literal that starts at text[i], or i where none
+// does, as the lexer reads them: a line comment up to its newline, a block
+// comment with the ones nested in it, a triple-quoted string, and a string
+// or character literal with `\` escapes, which ends at its line. One left
+// open runs to the end of the text. Signature help and hover
+// (InCommentOrLiteral) both skip comments and literals with it.
+inline size_t SkipCommentOrLiteral(string_view text, size_t i) {
+    if (text.substr(i, 2) == "//") {
+        auto e = text.find('\n', i);
+        return e == string_view::npos ? text.size() : e;
+    }
+    if (text.substr(i, 2) == "/*") {
+        auto nesting = 0;
+        for (auto j = i; j + 1 < text.size(); j++) {
+            if (text.substr(j, 2) == "/*") {
+                nesting++;
+                j++;
+            } else if (text.substr(j, 2) == "*/") {
+                j++;
+                if (!--nesting) return j + 1;
+            }
+        }
+        return text.size();
+    }
+    if (text.substr(i, 3) == "\"\"\"") {
+        auto e = text.find("\"\"\"", i + 3);
+        return e == string_view::npos ? text.size() : e + 3;
+    }
+    if (i < text.size() && (text[i] == '"' || text[i] == '\'')) {
+        auto j = i + 1;
+        for (; j < text.size() && text[j] != text[i] && text[j] != '\n'; j++)
+            if (text[j] == '\\') j++;
+        return j < text.size() && text[j] == text[i] ? j + 1 : min(j, text.size());
+    }
+    return i;
+}
+
 inline void WriteSignature(JsonOut &j, const SFunction *sf) {
     j.BeginObject();
     j.Member("label", FnHeader(sf));
@@ -1482,25 +1535,11 @@ inline bool SignatureHelp(Workspace &ws, const Json &params, JsonOut &j) {
     auto active = 0;
     auto depth = 0;
     auto end = min(loc.offset, text.size());
+    auto before = string_view(text).substr(0, end);
     for (auto i = paren + 1; i < end; i++) {
         auto c = text[i];
-        if (text.substr(i, 3) == "\"\"\"") {
-            i = min(text.find("\"\"\"", i + 3), end) + 2;
-        } else if (c == '"' || c == '\'') {
-            for (i++; i < end && text[i] != c; i++) if (text[i] == '\\') i++;
-        } else if (text.substr(i, 2) == "//") {
-            while (i < end && text[i] != '\n') i++;
-        } else if (text.substr(i, 2) == "/*") {
-            // Block comments nest.
-            for (auto nesting = 0; i < end; i++) {
-                if (text.substr(i, 2) == "/*") {
-                    nesting++;
-                    i++;
-                } else if (text.substr(i, 2) == "*/") {
-                    i++;
-                    if (!--nesting) break;
-                }
-            }
+        if (auto e = SkipCommentOrLiteral(before, i); e != i) {
+            i = e - 1;
         } else if (c == '(' || c == '[' || c == '{') {
             depth++;
         } else if (c == ')' || c == ']' || c == '}') {
@@ -2349,7 +2388,11 @@ inline void ScopeCompletions(const Located &loc, size_t offset, Completions &out
     for (auto &b : builtindefs)
         if (!(b.flags & BF_PROPERTY))
             out.Add(b.name, CK_FUNCTION, 2, BuiltinCompletionDetail(b), BuiltinDocByKind(b.kind).doc);
-    for (int t = T_IMPORT; t <= T_TF64; t++) out.Add(TName((TType)t), CK_KEYWORD, 3);
+    for (int t = T_IMPORT; t <= T_TF64; t++) {
+        auto name = string_view(TName((TType)t));
+        if (auto d = ScalarTypeDocOf(name)) out.Add(name, CK_KEYWORD, 3, "builtin type", ScalarTypeDocText(*d));
+        else out.Add(name, CK_KEYWORD, 3);
+    }
 }
 
 // Whether a parameter type takes a value of a type, as a call binding the

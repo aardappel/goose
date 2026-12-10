@@ -61,6 +61,7 @@
 #include "lsp_workspace.h"
 #include "lsp_features.h"
 #include "lsp_editing.h"
+#include "lsp_hover_builtin.h"
 #include "lsp.h"
 
 namespace goose {
