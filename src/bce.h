@@ -3715,6 +3715,7 @@ struct BCE {
         for (auto changed = true; changed;) {
             changed = false;
             for (auto sp : calleesfirst) {
+                ast.CheckCancel();
                 if (!sp->body) continue;
                 auto e = SummarizeSpec(sp);
                 auto &cur = effects[sp];
@@ -3785,6 +3786,7 @@ struct BCE {
             SetupRootTrees();
             ast.ForEachRootTree([&](Node *n) { dropped = check(n) || dropped; });
             for (auto sp : ast.fnspecs) {
+                ast.CheckCancel();
                 if (!sp->live || !sp->body) continue;
                 // Every write that can drop a candidate notes the global in
                 // the body's effect summary, so a body whose summary names
@@ -3811,8 +3813,10 @@ struct BCE {
         ValidateGlobalInvariants();
         // Callers first: a specialization's entry facts come from its call
         // sites, which have to have been judged.
-        for (auto it = calleesfirst.rbegin(); it != calleesfirst.rend(); ++it)
+        for (auto it = calleesfirst.rbegin(); it != calleesfirst.rend(); ++it) {
+            ast.CheckCancel();
             if ((*it)->live && (*it)->body) RunSpec(*it);
+        }
         // Global initializers: judged with no surrounding context.
         judging = nullptr;
         SetupRootTrees();
