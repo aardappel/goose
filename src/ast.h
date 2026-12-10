@@ -2552,6 +2552,8 @@ struct FnRecord {
         vector<pair<int, string>> kills;
     };
     vector<ShrinkOrder> shrinkorders;
+    unordered_map<VarDef *, size_t> externalorderidx;
+    unordered_map<int, size_t> paramorderidx;
     size_t eventstart = 0;         // storeevents.size() when the body's check began.
     size_t eventend = 0;           // And when it ended.
     // Where those events pointed as the check left them, at the body's

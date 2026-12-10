@@ -464,11 +464,18 @@ inline bool TypeCheck::HoldsIndexT(TypeExpr *t, bool growonly) {
 // `in pool` one into its named global pool, so a structure linked only by
 // those (a node pool) can never hold a reference into some other local.
 inline bool TypeCheck::HoldsPlainRef(TypeExpr *t) {
+    if (!t) return false;
     switch (t->kind) {
         case TY_REF: return t->ref->lenstorage < 0;
         case TY_SLICE: return true;
-        case TY_ARRAY: return HoldsPlainRef(t->arr->sub);
-        default: return AnyField(t, [&](TypeExpr *ft) { return HoldsPlainRef(ft); });
+        case TY_INT: case TY_FLT: case TY_BOOL: case TY_VOID: return false;
+        case TY_ARRAY:
+            return StableUnaryTypeQuery(holdsplainref, t,
+                                        [&]() { return HoldsPlainRef(t->arr->sub); });
+        default:
+            return StableUnaryTypeQuery(holdsplainref, t, [&]() {
+                return AnyField(t, [&](TypeExpr *ft) { return HoldsPlainRef(ft); });
+            });
     }
 }
 
@@ -1306,6 +1313,46 @@ template<typename F> bool TypeCheck::StableTypeQuery(TypePairCache &cache, TypeE
     return r;
 }
 
+template<typename F> bool TypeCheck::StableUnaryTypeQuery(flat_map<TypeExpr *, bool> &cache,
+                                                          TypeExpr *t, F walk) {
+    if (!t) return walk();
+    if (auto known = cache.find(t)) {
+        assert(*known == walk());
+        return *known;
+    }
+    if (typesbuilding || !stabletypes.Ready(t)) return walk();
+    auto r = walk();
+    cache[t] = r;
+    return r;
+}
+
+template<typename F> void TypeCheck::StableTypeListQuery(
+    flat_map<TypeExpr *, vector<TypeExpr *>> &cache, TypeExpr *t, vector<TypeExpr *> &out,
+    F walk) {
+    if (!t) return;
+    if (auto known = cache.find(t)) {
+#ifndef NDEBUG
+        auto saved = *known;
+        vector<TypeExpr *> check;
+        walk(check);
+        assert(check.size() == saved.size());
+        for (size_t i = 0; i < check.size(); i++) assert(TypeEq(check[i], saved[i]));
+        out.insert(out.end(), saved.begin(), saved.end());
+#else
+        out.insert(out.end(), known->begin(), known->end());
+#endif
+        return;
+    }
+    if (typesbuilding || !stabletypes.Ready(t)) {
+        walk(out);
+        return;
+    }
+    vector<TypeExpr *> res;
+    walk(res);
+    out.insert(out.end(), res.begin(), res.end());
+    cache[t] = std::move(res);
+}
+
 // Can a value of type `t` contain an `of` by value anywhere inside it? A
 // reference or slice field ends the search: what is behind one belongs to
 // its own root. A slice's pointee is its element type as stored, which for a
@@ -1433,7 +1480,22 @@ inline void TypeCheck::VisibleVars(const function<void(VarDef *)> &f) {
 // freed storage: those VisibleVars gives, and inside a function value's body
 // those of the function running it, which the body cannot name but runs in
 // the middle of (§7.6), with that function's lexical parents in turn.
-inline void TypeCheck::ShrinkScanVars(const function<void(VarDef *)> &f) {
+template<typename F> inline void TypeCheck::ShrinkScanVars(F f) {
+    if (shrinkcache) {
+        if (!shrinkcache->hasscanvars) {
+            vector<bool> seen(frames.size(), false);
+            for (auto fi = (int)frames.size() - 1; fi >= 0; fi--) {
+                LexicalVars(fi, &seen, [&](VarDef *v) { shrinkcache->scanvars.push_back(v); });
+                auto nf = NamedFrames(fi, frames[fi].spec);
+                for (auto i = (int)nf.size() - 1; i >= 0; i--)
+                    LexicalVars(nf[i], &seen, [&](VarDef *v) { shrinkcache->scanvars.push_back(v); });
+                if (!frames[fi].isfunval) break;
+            }
+            shrinkcache->hasscanvars = true;
+        }
+        for (auto v : shrinkcache->scanvars) f(v);
+        return;
+    }
     vector<bool> seen(frames.size(), false);
     for (auto fi = (int)frames.size() - 1; fi >= 0; fi--) {
         LexicalVars(fi, &seen, f);
@@ -1451,7 +1513,7 @@ inline bool TypeCheck::StaticCanContain(TypeExpr *of) {
 
 // The types of the storage a value of type t leads to through the plain
 // references and slices it holds, at any remove, each once.
-inline void TypeCheck::ReachedThroughRefs(TypeExpr *t, vector<TypeExpr *> &out) {
+inline void TypeCheck::ReachedThroughRefsWalk(TypeExpr *t, vector<TypeExpr *> &out) {
     vector<TypeExpr *> work;
     RefPointees(t, work);
     while (!work.empty()) {
@@ -1462,6 +1524,22 @@ inline void TypeCheck::ReachedThroughRefs(TypeExpr *t, vector<TypeExpr *> &out) 
         if (again) continue;
         out.push_back(p);
         RefPointees(p, work);
+    }
+}
+
+inline void TypeCheck::ReachedThroughRefs(TypeExpr *t, vector<TypeExpr *> &out) {
+    if (out.empty()) {
+        StableTypeListQuery(reachedthrough, t, out,
+                            [&](vector<TypeExpr *> &dst) { ReachedThroughRefsWalk(t, dst); });
+        return;
+    }
+    vector<TypeExpr *> res;
+    StableTypeListQuery(reachedthrough, t, res,
+                        [&](vector<TypeExpr *> &dst) { ReachedThroughRefsWalk(t, dst); });
+    for (auto p : res) {
+        auto again = false;
+        for (auto s : out) again = again || TypeEq(s, p);
+        if (!again) out.push_back(p);
     }
 }
 

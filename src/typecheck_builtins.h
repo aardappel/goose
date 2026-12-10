@@ -1346,7 +1346,10 @@ inline bool TypeCheck::ShrinkMayMove(VarDef *root, TypeExpr *bound, TypeExpr *t)
 // shrink and uses after it (HeldOperands).
 inline void TypeCheck::CheckHeldShrinks(Node *at, const string &op, VarDef *root,
                                         const string &what, bool growonly, TypeExpr *bound) {
+    if (shrinkcache && shrinkcache->heldchecked && !shrinkcache->hasheld) return;
+    auto anyheld = false;
     HeldOperands([&](const Held &h) {
+        anyheld = true;
         auto &[node, v, location, render, elems, loop, reread, inplace, replaced] = h;
         // A variable of the loop's body is made after its sequence and gone
         // before it, so neither the sequence nor what it holds can lie in
@@ -1424,6 +1427,10 @@ inline void TypeCheck::CheckHeldShrinks(Node *at, const string &op, VarDef *root
         Error(at, cat(shrink, expr, ", evaluated earlier in the statement, may still refer into ",
                       what, sec));
     });
+    if (shrinkcache && !shrinkcache->heldchecked) {
+        shrinkcache->hasheld = anyheld;
+        shrinkcache->heldchecked = true;
+    }
 }
 
 // The part of a holder checked location path n names (Kill): a variable,
@@ -2459,8 +2466,20 @@ inline void TypeCheck::ThreadIndexError(Node *at, TypeExpr *t) {
 // same array, which differ in nothing that judgement asks.
 inline void TypeCheck::NoteGlobalShrink(Node *at, const string &prefix, VarDef *vd,
                                         TypeExpr *bound) {
-    for (auto &gs : globalshrinks)
-        if (gs.arr == vd && !gs.bound == !bound && (!bound || TypeEq(gs.bound, bound))) return;
+    if (!bound) {
+        if (!vd) {
+            if (globalshrinknull) return;
+            globalshrinknull = true;
+        } else {
+            if (globalshrinkunbounded.find(vd)) return;
+            globalshrinkunbounded[vd] = true;
+        }
+    } else {
+        auto &bs = globalshrinkbounded[vd];
+        for (auto b : bs)
+            if (TypeEq(b, bound)) return;
+        bs.push_back(bound);
+    }
     globalshrinks.push_back({ vd, bound, at->line, prefix, Chain({}) });
 }
 
@@ -2856,7 +2875,7 @@ inline TypeExpr *TypeCheck::StoredSlotMayPointInto(VarDef *holder, TypeExpr *poi
 // The pointee types of the plain references and slices a value of type t
 // can hold: what a reference into some other array would be a reference
 // to. Relative references point into their own root or a named pool.
-inline void TypeCheck::RefPointees(TypeExpr *t, vector<TypeExpr *> &out) {
+inline void TypeCheck::RefPointeesWalk(TypeExpr *t, vector<TypeExpr *> &out) {
     switch (t->kind) {
         case TY_REF:
             if (t->ref->lenstorage < 0) out.push_back(LoadType(t->ref->sub));
@@ -2864,6 +2883,21 @@ inline void TypeCheck::RefPointees(TypeExpr *t, vector<TypeExpr *> &out) {
         case TY_SLICE: out.push_back(t->sub); return;
         case TY_ARRAY: RefPointees(t->arr->sub, out); return;
         default: EachField(t, [&](TypeExpr *ft) { RefPointees(ft, out); }); return;
+    }
+}
+
+inline void TypeCheck::RefPointees(TypeExpr *t, vector<TypeExpr *> &out) {
+    if (!t) return;
+    switch (t->kind) {
+        case TY_REF:
+            if (t->ref->lenstorage < 0) out.push_back(LoadType(t->ref->sub));
+            return;
+        case TY_SLICE: out.push_back(t->sub); return;
+        case TY_INT: case TY_FLT: case TY_BOOL: case TY_VOID: return;
+        default:
+            StableTypeListQuery(refpointees, t, out,
+                                [&](vector<TypeExpr *> &dst) { RefPointeesWalk(t, dst); });
+            return;
     }
 }
 
@@ -2902,13 +2936,25 @@ inline bool TypeCheck::RefsBesideTail(TypeExpr *t) {
 // without one never refers into the array (§5.1). A reference to a whole
 // resizable value is the path to it, which no array's elements hold (§3.3).
 inline bool TypeCheck::CanHoldViewInto(TypeExpr *t, TypeExpr *arr) {
-    vector<TypeExpr *> ps;
-    ReachedThroughRefs(t, ps);
-    for (auto pt : ps) {
-        if (ClassOf(pt) == SC_RESIZABLE) continue;
-        if (!arr || CanContain(arr, pt) || (IsU8(pt) && Viewable(arr))) return true;
+    if (!t) return false;
+    auto walk = [&]() {
+        vector<TypeExpr *> ps;
+        ReachedThroughRefs(t, ps);
+        for (auto pt : ps) {
+            if (ClassOf(pt) == SC_RESIZABLE) continue;
+            if (!arr || CanContain(arr, pt) || (IsU8(pt) && Viewable(arr))) return true;
+        }
+        return false;
+    };
+    pair key { t, arr };
+    if (auto known = canholdviewinto.find(key)) {
+        assert(*known == walk());
+        return *known;
     }
-    return false;
+    if (typesbuilding || !stabletypes.Ready(t) || (arr && !stabletypes.Ready(arr))) return walk();
+    auto r = walk();
+    canholdviewinto[key] = r;
+    return r;
 }
 
 // Whether what a shrink of storage of type t frees is a grow-only array's:
@@ -3062,17 +3108,38 @@ inline void TypeCheck::NoteShrinkOrder(VarDef *root, TypeExpr *bound) {
                 if (k.base == s->params[p] && k.container == RefRootOf(s->params[p]))
                     o.kills.push_back({ (int)p, k.path });
         }
-        for (auto &e : s->record.shrinkorders) {
-            if (e.param != param || e.external != external || !e.bound != !bound ||
-                (bound && !TypeEq(e.bound, bound)))
-                continue;
+        auto merge = [&](FnRecord::ShrinkOrder &e) {
             e.before = std::max(e.before, o.before);
             erase_if(e.kills, [&](const pair<int, string> &k) {
                 return find(o.kills.begin(), o.kills.end(), k) == o.kills.end();
             });
+        };
+        if (!bound) {
+            if (external) {
+                if (auto it = s->record.externalorderidx.find(external);
+                    it != s->record.externalorderidx.end()) {
+                    merge(s->record.shrinkorders[it->second]);
+                    return;
+                }
+                s->record.externalorderidx[external] = s->record.shrinkorders.size();
+            } else {
+                if (auto it = s->record.paramorderidx.find(param);
+                    it != s->record.paramorderidx.end()) {
+                    merge(s->record.shrinkorders[it->second]);
+                    return;
+                }
+                s->record.paramorderidx[param] = s->record.shrinkorders.size();
+            }
+            s->record.shrinkorders.push_back(std::move(o));
             return;
         }
-        s->record.shrinkorders.push_back(o);
+        for (auto &e : s->record.shrinkorders) {
+            if (e.param != param || e.external != external || !e.bound || !TypeEq(e.bound, bound))
+                continue;
+            merge(e);
+            return;
+        }
+        s->record.shrinkorders.push_back(std::move(o));
     };
     NoteRootEvent(root, [&](FnSpec *s, int i) { note(s, i, nullptr); },
                   [&](FnSpec *s, VarDef *r) { note(s, -1, r); });
@@ -3325,11 +3392,18 @@ inline void TypeCheck::NoteLiveViews(Node *at, const string &prefix, VarDef *roo
     // What a class's storage holds never refers into the array where its
     // type has no slot for a view into the array's elements (CanHoldViewInto).
     auto judges = [&](const LiveView &w, const RootAlt &a) {
+        if (!root || !a.root || IsTemp(root) || IsTemp(a.root)) return false;
         if (growonly && !pathslive && w.contents && !w.inplace && w.pointee && arrtype &&
             !CanHoldViewInto(w.pointee, arrtype))
             return false;
-        return (w.contents || CallersJudge(a.root, root)) &&
-               (growonly || w.reached || w.inplace || !a.slotread);
+        if (!(w.contents || CallersJudge(a.root, root)) ||
+            !(growonly || w.reached || w.inplace || !a.slotread))
+            return false;
+        if (!w.contents &&
+            !LiveShrinkMayFree(root, !bound, bound, a.root, a.exact, a.projected, w.pointee,
+                               w.p.byteview, growonly, w.inplace, current))
+            return false;
+        return true;
     };
     // Every place a view may point that the callers judge, as a pair each.
     auto note = [&](const LiveView &w, const string &name) {
@@ -3354,14 +3428,22 @@ inline void TypeCheck::NoteLiveViews(Node *at, const string &prefix, VarDef *roo
                  vs.end());
         return !vs.empty();
     };
-    HeldOperands([&](const Held &h) {
-        auto vs = views(h.v, h.v.type, h.location || h.reread, false, h.inplace, nullptr);
-        if (!judged(vs)) return;
-        auto name = ExprStr(h.node);
-        if (name.find('\n') != string::npos)
-            name = h.loop ? "a for loop's sequence" : "an earlier expression value";
-        for (auto &w : vs) note(w, name);
-    });
+    if (!shrinkcache || !shrinkcache->heldchecked || shrinkcache->hasheld) {
+        auto anyheld = false;
+        HeldOperands([&](const Held &h) {
+            anyheld = true;
+            auto vs = views(h.v, h.v.type, h.location || h.reread, false, h.inplace, nullptr);
+            if (!judged(vs)) return;
+            auto name = ExprStr(h.node);
+            if (name.find('\n') != string::npos)
+                name = h.loop ? "a for loop's sequence" : "an earlier expression value";
+            for (auto &w : vs) note(w, name);
+        });
+        if (shrinkcache && !shrinkcache->heldchecked) {
+            shrinkcache->hasheld = anyheld;
+            shrinkcache->heldchecked = true;
+        }
+    }
     ShrinkScanVars([&](VarDef *v) {
         if (v == root || !v->type) return;
         PathsScope ps(*this, rebuilding && ExposedLater(v));
@@ -3554,6 +3636,43 @@ template<typename F> void TypeCheck::EachHolderRoot(VarDef *holder, size_t from,
     walk(holder, from);
 }
 
+// Whether shrinking `s` may free or move what `l` views and the two roots may
+// alias under `current` (used to pre-filter NoteLiveViews and by
+// NoteLiveShrink).
+inline bool TypeCheck::LiveShrinkMayFree(VarDef *s, bool sexact, TypeExpr *bound,
+                                         VarDef *l, bool lexact, bool lprojected,
+                                         TypeExpr *pointee, bool byteview, bool growonly,
+                                         bool inplace, FnSpec *current) {
+    if (DifferentComponents(l, lexact || lprojected, s, sexact)) return false;
+    // What a rendering walks in place goes with the storage it lies in,
+    // a shrink of either kind relaying it out; its fixed-size parts, and
+    // what they refer to, are judged as any view is.
+    auto moves = inplace && (!pointee || ClassOf(pointee) != SC_FIXED);
+    auto mayfree = moves ? ShrinkMayMove(s, bound, pointee)
+                         : ShrinkMayFree(s, bound, growonly, pointee, byteview);
+    // A callee's shrink of a class, mapped onto an argument whose root
+    // only bounds it: the array may be any of the shrink's kind in what
+    // that root leads to (BoundReach).
+    if (!mayfree && !sexact && !bound) {
+        vector<TypeExpr *> reach;
+        BoundReach(s, reach);
+        for (auto t : reach) {
+            auto arr = ResizableArrayIn(t);
+            if (!arr) continue;
+            mayfree = mayfree ||
+                      (moves ? ShrinkMayMove(s, t, pointee)
+                             : GrowOnlyTail(arr) == growonly &&
+                                   ShrinkMayFree(s, arr, growonly, pointee, byteview));
+        }
+    }
+    if (!mayfree) return false;
+    // A view into storage that cannot hold an array of the bound's type
+    // is not in the array freed.
+    if (bound && l->type && lexact && !CanContain(LoadType(l->type), bound)) return false;
+    if (MayAliasRoots(l, lexact, s, sexact, current) == AL_NO) return false;
+    return true;
+}
+
 // A shrink of ls.shrunk while what ls.live roots is still used, both as the
 // activation of `current` names them. Where they may be one array as only
 // its callers can tell -- one is a parameter's class, and neither is storage
@@ -3575,34 +3694,9 @@ inline bool TypeCheck::NoteLiveShrink(LiveShrink ls, FnSpec *current) {
         if (!current) return false;
         if (!outside(s)) return true;
     } else {
-        if (DifferentComponents(l, ls.liveexact || ls.liveprojected, s, ls.shrunkexact)) return true;
-        // What a rendering walks in place goes with the storage it lies in,
-        // a shrink of either kind relaying it out; its fixed-size parts, and
-        // what they refer to, are judged as any view is.
-        auto moves = ls.inplace && (!ls.pointee || ClassOf(ls.pointee) != SC_FIXED);
-        auto mayfree = moves ? ShrinkMayMove(s, ls.bound, ls.pointee)
-                             : ShrinkMayFree(s, ls.bound, ls.growonly, ls.pointee, ls.byteview);
-        // A callee's shrink of a class, mapped onto an argument whose root
-        // only bounds it: the array may be any of the shrink's kind in what
-        // that root leads to (BoundReach).
-        if (!mayfree && !ls.shrunkexact && !ls.bound) {
-            vector<TypeExpr *> reach;
-            BoundReach(s, reach);
-            for (auto t : reach) {
-                auto arr = ResizableArrayIn(t);
-                if (!arr) continue;
-                mayfree = mayfree ||
-                          (moves ? ShrinkMayMove(s, t, ls.pointee)
-                                 : GrowOnlyTail(arr) == ls.growonly &&
-                                       ShrinkMayFree(s, arr, ls.growonly, ls.pointee, ls.byteview));
-            }
-        }
-        if (!mayfree) return true;
-        // A view into storage that cannot hold an array of the bound's type
-        // is not in the array freed.
-        if (ls.bound && l->type && ls.liveexact && !CanContain(LoadType(l->type), ls.bound))
+        if (!LiveShrinkMayFree(s, ls.shrunkexact, ls.bound, l, ls.liveexact, ls.liveprojected,
+                               ls.pointee, ls.byteview, ls.growonly, ls.inplace, current))
             return true;
-        if (MayAliasRoots(l, ls.liveexact, s, ls.shrunkexact, current) == AL_NO) return true;
         if (!current || s == l || (!IsClassRoot(s) && !IsClassRoot(l)) || !outside(s) ||
             !outside(l))
             return false;
@@ -3802,6 +3896,7 @@ inline void TypeCheck::ApplyCalleeLiveShrinks(Node *at, FnSpec *spec, vector<Val
 // in the cycle's first round.
 inline void TypeCheck::ApplyCalleeShrinks(Node *at, FnSpec *spec, vector<Val> &argvals,
                                           string_view name, const vector<Node *> &argnodes) {
+    ast.CheckCancel();
     // The callee may store into what the caller emptied in ways no event
     // shows (a store of its own unrecorded, one of a nested function's
     // re-applied in place), so a kill of the caller's outlasts a call only
@@ -3914,9 +4009,17 @@ inline void TypeCheck::ApplyCalleeShrinks(Node *at, FnSpec *spec, vector<Val> &a
     auto orderof = [&](int param, VarDef *external,
                        TypeExpr *bound) -> const FnRecord::ShrinkOrder * {
         if (!ordered) return nullptr;
+        if (!bound) {
+            if (external) {
+                auto it = rec->externalorderidx.find(external);
+                return it == rec->externalorderidx.end() ? nullptr
+                                                         : &rec->shrinkorders[it->second];
+            }
+            auto it = rec->paramorderidx.find(param);
+            return it == rec->paramorderidx.end() ? nullptr : &rec->shrinkorders[it->second];
+        }
         for (auto &o : rec->shrinkorders)
-            if (o.param == param && o.external == external && !o.bound == !bound &&
-                (!bound || TypeEq(o.bound, bound)))
+            if (o.param == param && o.external == external && o.bound && TypeEq(o.bound, bound))
                 return &o;
         return nullptr;
     };
@@ -4046,7 +4149,15 @@ inline void TypeCheck::ApplyCalleeShrinks(Node *at, FnSpec *spec, vector<Val> &a
         }
         return judged;
     };
-    for (auto &h : hits) apply(h, judge(h));
+    if (!hits.empty()) {
+        ShrinkCallCache cache;
+        CollectScopedFns(cache.scopedfns);
+        ShrinkCallCacheScope scope(*this, cache);
+        for (auto &h : hits) {
+            ast.CheckCancel();
+            apply(h, judge(h));
+        }
+    }
     ApplyCalleeLiveShrinks(at, spec, argvals, name);
 }
 
