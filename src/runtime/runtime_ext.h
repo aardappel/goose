@@ -202,36 +202,8 @@ GS_LIBM float gs_sinhf(float x) GS_LIBM1(sinhf)
 GS_LIBM float gs_coshf(float x) GS_LIBM1(coshf)
 GS_LIBM float gs_tanhf(float x) GS_LIBM1(tanhf)
 
-/* std's find over bytes. A single byte is memchr. Otherwise eight positions at
-   a time: a word compare of the needle's first and last byte (a zero byte in
-   the XOR of each), and only a position where both match is checked in full.
-   Code and prose repeat their common letters, which a memchr on the first byte
-   alone stops at again and again. */
-#define GS_FIND_ZERO(x) ((((x) - 0x0101010101010101ull) & ~(x)) & 0x8080808080808080ull)
-static int64_t gs_find_bytes(sl_u8 s, sl_u8 sub) {
-    int64_t m = sub.len;
-    if (m <= 0) return 0;
-    if (m > s.len) return -1;
-    const uint8_t *h = s.data, *n = sub.data;
-    if (m == 1) {
-        const uint8_t *p = (const uint8_t *)memchr(h, n[0], (size_t)s.len);
-        return p ? (int64_t)(p - h) : -1;
-    }
-    int64_t last = s.len - m, i = 0;
-    uint64_t f = 0x0101010101010101ull * n[0], l = 0x0101010101010101ull * n[m - 1];
-    for (; i + 7 <= last; i += 8) {
-        uint64_t a, b;
-        memcpy(&a, h + i, 8);
-        memcpy(&b, h + i + m - 1, 8);
-        if (GS_FIND_ZERO(a ^ f) & GS_FIND_ZERO(b ^ l)) {
-            for (int64_t j = i; j < i + 8; j++)
-                if (h[j] == n[0] && h[j + m - 1] == n[m - 1] && memcmp(h + j + 1, n + 1, (size_t)(m - 2)) == 0) return j;
-        }
-    }
-    for (; i <= last; i++)
-        if (h[i] == n[0] && h[i + m - 1] == n[m - 1] && memcmp(h + i + 1, n + 1, (size_t)(m - 2)) == 0) return i;
-    return -1;
-}
+/* std's find over bytes (gs_scan_sub). */
+static int64_t gs_find_bytes(sl_u8 s, sl_u8 sub) { return gs_scan_sub(s.data, s.len, sub.data, sub.len); }
 
 /* std's find_any and find_pair over a slice (gs_scan_any, gs_scan_pair); a
    set is a pointer to std's ByteSet. */

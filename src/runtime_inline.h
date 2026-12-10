@@ -1421,6 +1421,9 @@ R"GSRT(/* Byte search behind std's find_any and find_pair (runtime_impl.h): the
 GS_API int64_t gs_scan_any(const uint8_t *p, int64_t n, const void *set);
 GS_API int64_t gs_scan_pair(const uint8_t *p, int64_t n, const void *a, int64_t d,
                             const void *b);
+/* std's find over bytes: the first i with p[i .. i + m] equal to s, 0 for an
+   empty s, -1 if there is none. */
+GS_API int64_t gs_scan_sub(const uint8_t *p, int64_t n, const uint8_t *s, int64_t m);
 )GSRT"
     ) },
     { "runtime_impl.h", string_view(
@@ -3156,6 +3159,44 @@ R"GSRT(GS_API int64_t gs_scan_pair(const uint8_t *p, int64_t n, const void *a, i
 }
 
 )GSRT"
+R"GSRT(static void gs_byteset_one(gs_byteset *s, uint8_t c) {
+    memset(s, 0, sizeof *s);
+    s->members[c] = 1;
+    s->kind = 1;
+    s->bytes[0] = s->bytes[1] = s->bytes[2] = c;
+    if (c < 128) s->lo[c & 15] |= (uint8_t)(1 << (c >> 4));
+    else s->hi[c & 15] |= (uint8_t)(1 << ((c >> 4) & 7));
+}
+
+)GSRT"
+R"GSRT(/* The positions where s's first and last bytes both are, which gs_scan_pair
+   finds 16 at a time, are compared in full. */
+GS_API int64_t gs_scan_sub(const uint8_t *p, int64_t n, const uint8_t *s, int64_t m) {
+    if (m <= 0) return 0;
+    if (m > n) return -1;
+    if (m == 1) {
+        const uint8_t *q = (const uint8_t *)memchr(p, s[0], (size_t)n);
+        return q ? (int64_t)(q - p) : -1;
+    }
+    /* A short text is not worth the sets. */
+    if (n - m < 64) {
+        for (int64_t i = 0; i <= n - m; i++)
+            if (p[i] == s[0] && p[i + m - 1] == s[m - 1] && !memcmp(p + i + 1, s + 1, (size_t)(m - 2)))
+                return i;
+        return -1;
+    }
+    gs_byteset a, b;
+    gs_byteset_one(&a, s[0]);
+    gs_byteset_one(&b, s[m - 1]);
+    for (int64_t i = 0;;) {
+        int64_t j = gs_scan_pair(p + i, n - i, &a, m - 1, &b);
+        if (j < 0) return -1;
+        if (memcmp(p + i + j + 1, s + 1, (size_t)(m - 2)) == 0) return i + j;
+        i += j + 1;
+    }
+}
+
+)GSRT"
 R"GSRT(/* The 64 MB of CMakeLists.txt's goose_main_stack. Linux does not reserve the
    main thread's stack at link time: it grows until the soft RLIMIT_STACK,
    often 8 MB where the process was started. This raises it for an executable
@@ -4295,36 +4336,8 @@ GS_LIBM float gs_coshf(float x) GS_LIBM1(coshf)
 GS_LIBM float gs_tanhf(float x) GS_LIBM1(tanhf)
 
 )GSRT"
-R"GSRT(/* std's find over bytes. A single byte is memchr. Otherwise eight positions at
-   a time: a word compare of the needle's first and last byte (a zero byte in
-   the XOR of each), and only a position where both match is checked in full.
-   Code and prose repeat their common letters, which a memchr on the first byte
-   alone stops at again and again. */
-#define GS_FIND_ZERO(x) ((((x) - 0x0101010101010101ull) & ~(x)) & 0x8080808080808080ull)
-static int64_t gs_find_bytes(sl_u8 s, sl_u8 sub) {
-    int64_t m = sub.len;
-    if (m <= 0) return 0;
-    if (m > s.len) return -1;
-    const uint8_t *h = s.data, *n = sub.data;
-    if (m == 1) {
-        const uint8_t *p = (const uint8_t *)memchr(h, n[0], (size_t)s.len);
-        return p ? (int64_t)(p - h) : -1;
-    }
-    int64_t last = s.len - m, i = 0;
-    uint64_t f = 0x0101010101010101ull * n[0], l = 0x0101010101010101ull * n[m - 1];
-    for (; i + 7 <= last; i += 8) {
-        uint64_t a, b;
-        memcpy(&a, h + i, 8);
-        memcpy(&b, h + i + m - 1, 8);
-        if (GS_FIND_ZERO(a ^ f) & GS_FIND_ZERO(b ^ l)) {
-            for (int64_t j = i; j < i + 8; j++)
-                if (h[j] == n[0] && h[j + m - 1] == n[m - 1] && memcmp(h + j + 1, n + 1, (size_t)(m - 2)) == 0) return j;
-        }
-    }
-    for (; i <= last; i++)
-        if (h[i] == n[0] && h[i + m - 1] == n[m - 1] && memcmp(h + i + 1, n + 1, (size_t)(m - 2)) == 0) return i;
-    return -1;
-}
+R"GSRT(/* std's find over bytes (gs_scan_sub). */
+static int64_t gs_find_bytes(sl_u8 s, sl_u8 sub) { return gs_scan_sub(s.data, s.len, sub.data, sub.len); }
 
 )GSRT"
 R"GSRT(/* std's find_any and find_pair over a slice (gs_scan_any, gs_scan_pair); a

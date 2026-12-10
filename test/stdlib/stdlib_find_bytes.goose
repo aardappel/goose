@@ -18,13 +18,14 @@ fn main() {
     print(find(n[..], two_three[..]), " ", find(n[..], three_three[..]));           // 1 -1
 
     // Against the plain loop, over every needle length and hay length that
-    // crosses the eight-byte steps, in a hay of few distinct bytes.
+    // crosses the 16-byte steps and the switch to the scanner past 64 bytes,
+    // in a hay of few distinct bytes.
     var seed: u64 = 12345;
     var bad = 0;
     var checks = 0;
     var hay: u8[>..] = [];
     var hl = 0;
-    while hl <= 40 {
+    while hl <= 300 {
         hay.clear();
         var i = 0;
         while i < hl { seed = seed * 6364136223846793005 + 1442695040888963407; let c = ((seed >> 60) % 3) as i64; hay.append("abc"[c..c + 1]); i++; }
@@ -42,7 +43,7 @@ fn main() {
             }
             nl++;
         }
-        hl++;
+        hl += if hl < 40 { 1 } else { 7 };
     }
     print(bad, " mismatches in ", checks > 1000);                           // 0 mismatches in true
 }
