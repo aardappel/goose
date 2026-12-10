@@ -61,7 +61,7 @@ inline bool TypeCheck::IsValuelessTail(const Node *n) {
                 auto fields = t->kind == TY_STRUCT ? &t->struc->st->fields
                             : t->kind == TY_VARIANT ? &t->var->variant->fields : nullptr;
                 return fields && any_of(fields->begin(), fields->end(),
-                                        [](const Field &f) { return !f.ispad; }) && entry();
+                                        [](const Field &f) { return !f.ispad && !f.hidden; }) && entry();
             }
             if (t->kind == TY_ENUM) {
                 for (auto &v : t->enu->en->variants)
@@ -362,7 +362,7 @@ inline void TypeCheck::ExpandConstFor(ConstFor *cf, const function<void(Expansio
             auto t = ast.PlainOf(types[0]);
             auto &fields = t->kind == TY_VARIANT ? t->var->variant->fields : GetStructInst(t)->st->fields;
             for (auto &f : fields) {
-                if (f.ispad) continue;
+                if (f.ispad || f.hidden) continue;
                 entries.push_back({ { cf->bindings[0], ast.New<StrLit>(cf->line, string(f.name)) },
                                     { cf->bindings[1], nullptr, nullptr, t, f.name } });
                 descriptions.push_back(cat("field ", TypeStr(t), ".", f.name));

@@ -114,7 +114,8 @@ does not change the field sequence. References, arrays, slices, and ADTs are
 not implicitly unwrapped or traversed: `fields` of an ADT is an error, and its
 variants are reached through `variants<E>` (section 3.4).
 
-Fields are visited once each, in declaration order. Padding is omitted. An
+Fields are visited once each, in declaration order. Padding is omitted, and so
+is the state a coroutine's frame keeps for itself, which no program names. An
 empty struct produces zero entries. Nested structs, arrays, and references
 remain single fields; there is no automatic recursive traversal.
 
