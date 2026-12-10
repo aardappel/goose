@@ -107,6 +107,8 @@ module.exports = grammar({
   supertypes: $ => [$._expression, $._type],
 
   conflicts: $ => [
+    // A cast's type against the types built on it, `x as i64[4]`.
+    [$._cast_postfix_type, $._postfix_type],
     // `{ a, b => … }` against `{ a, b = f(); }`, and `{ a => … }` against a
     // block whose value is `a`.
     [$._expression_name, $.function_value_parameter],
@@ -304,6 +306,35 @@ module.exports = grammar({
       $.const_type,
       $.linear_type,
     ),
+
+    // A cast's type is never an ADT's variable mode (§6.3), qualified or
+    // not: a `..` after it is the range or slice operator, as in
+    // `a as i64..b` and `a as const i64..b`.
+    _cast_type: $ => choice(
+      $._cast_postfix_type,
+      alias($._cast_const_type, $.const_type),
+      alias($._cast_linear_type, $.linear_type),
+      $.index_type,
+    ),
+
+    _cast_postfix_type: $ => choice(
+      $.primitive_type,
+      $.named_type,
+      $.function_type,
+      $.parenthesized_type,
+      $.array_type,
+      $.slice_type,
+      $.reference_type,
+      $.optional_type,
+      $.variant_type,
+    ),
+
+    _cast_const_type: $ => seq('const', $._cast_postfix_type),
+
+    _cast_linear_type: $ => seq('linear', choice(
+      $._cast_postfix_type,
+      alias($._cast_const_type, $.const_type),
+    )),
 
     // `const` qualifies the first reference or slice built on the base type.
     const_type: $ => seq('const', $._postfix_type),
@@ -617,7 +648,7 @@ module.exports = grammar({
       field('value', $._postfix_expression),
       'as',
       choice(
-        seq(optional('!'), field('type', $._type)),
+        seq(optional('!'), field('type', $._cast_type)),
         field('answers', $.yield_answers),
       ),
     )),

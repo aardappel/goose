@@ -1249,7 +1249,11 @@ struct Parser {
     // ------------------------------------------------------------------
     // Types.
 
-    TypeExpr *ParseType() {
+    // A cast converts to a number, an index type or a bound type (§6.3),
+    // never to an ADT's variable mode: the `..` after the type of an `as`
+    // (cast) is the range or slice operator, as in `a as i64..b`. The types
+    // nested in that type are read as anywhere else.
+    TypeExpr *ParseType(bool cast = false) {
         // `const` qualifies the first reference or slice built on the base
         // type (§9.5): `const u8[:]` is a slice of read-only bytes, `const
         // Foo&` a reference to a read-only Foo, `const (u8[:])&` a reference
@@ -1261,7 +1265,7 @@ struct Parser {
         auto linearq = AtLinear();
         if (linearq) lex.Next();
         auto constq = IsNext(T_CONST);
-        auto t = ParseTypePrimary();
+        auto t = ParseTypePrimary(cast);
         auto qualify = [&](TypeExpr *n) {
             n->cq = constq;
             n->lq = linearq;
@@ -1339,6 +1343,11 @@ struct Parser {
                     continue;
                 }
                 case T_DOTDOT: {
+                    if (cast) {
+                        if (constq) t = ast.ConstOf(t);
+                        if (linearq) t = ast.LinearOf(t);
+                        return t;
+                    }
                     Role(R_TYPE_POSTFIX);
                     lex.Next();
                     // Only ADTs have a variable mode; at parse time those are names.
@@ -1386,7 +1395,7 @@ struct Parser {
         return ParseExpr();
     }
 
-    TypeExpr *ParseTypePrimary() {
+    TypeExpr *ParseTypePrimary(bool cast = false) {
         auto line = CurLine();
         if (IsPrimTypeToken(lex.tok)) {
             auto t = ast.PrimTypeForToken(lex.tok);
@@ -1405,9 +1414,10 @@ struct Parser {
                 it->ix->name = ParseStorageName(upto ? "bound type" : "index type");
                 it->ix->ns = curns;
                 // It takes no postfix: `u32 in nodes[>..]` would read as an
-                // index into `nodes[>..]`.
+                // index into `nodes[>..]`. After a cast's, a `..` is the
+                // range's, as in `n as u32 in nodes..m`.
                 if (lex.tok == T_LBRACKET || lex.tok == T_BITAND || lex.tok == T_QUESTION ||
-                    lex.tok == T_DOTDOT || lex.tok == T_DOT)
+                    (lex.tok == T_DOTDOT && !cast) || lex.tok == T_DOT)
                     Error(cat("an index type takes no postfix: parenthesize it, as in (",
                               IntStorageName(it->intstorage), upto ? " upto " : " in ",
                               it->ix->name, ")", TokStr()));
@@ -1927,7 +1937,7 @@ struct Parser {
                     lex.Next();
                     if (lex.tok == T_NOT) Role(R_GLUE_LEFT);
                     auto unchecked = IsNext(T_NOT);
-                    e = Finish(New<AsCast>(line, e, ParseType(), unchecked));
+                    e = Finish(New<AsCast>(line, e, ParseType(true), unchecked));
                     continue;
                 }
                 default:
