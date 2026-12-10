@@ -1329,6 +1329,11 @@ inline bool TypeCheck::CanContainWalk(TypeExpr *t, TypeExpr *of) {
     // A root's component variables enumerate their own regions; the owner
     // itself names only the control record, never all their storage at once.
     if (t->kind == TY_STRUCT && t->struc->st->isroot) return false;
+    // A frame is fixed-size (coroutines.md 4.1), so no array that grows and
+    // no root is part of it. Its fields are asked only for what they could
+    // hold: asking lays the frame out, and that may be from inside the check
+    // of a coroutine its own body calls.
+    if (t->kind == TY_STRUCT && t->struc->st->coro && ClassOf(of) != SC_FIXED) return false;
     if (t->kind == TY_ARRAY) return CanContain(t->arr->sub, of);
     return AnyField(t, [&](TypeExpr *ft) { return CanContain(ft, of); });
 }
