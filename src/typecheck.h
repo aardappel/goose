@@ -3390,6 +3390,14 @@ struct TypeCheck {
         CheckRoots();
     }
 
+    // A literal, or arithmetic on literals alone.
+    static bool LiteralValue(Node *n) {
+        if (Is<IntLit>(n) || Is<FltLit>(n) || Is<BoolLit>(n) || Is<StrLit>(n)) return true;
+        if (auto u = Is<Unary>(n)) return LiteralValue(u->child);
+        if (auto b = Is<Binary>(n)) return LiteralValue(b->left) && LiteralValue(b->right);
+        return false;
+    }
+
     // The roots, each checked past the others' errors (CheckRoot): the
     // globals' initializers in order, main, the thread entry points, the
     // functions nothing reached, the exports, then the whole-program
@@ -3398,12 +3406,32 @@ struct TypeCheck {
     // the code that root reached after it; the rest is checked as if the
     // root had completed.
     void CheckRoots() {
-        for (auto g : ast.globals) {
+        auto checkglobal = [&](VarDecl *g) {
             if (CheckRoot([&] { CheckVarDecl(g, true); })) {
                 for (auto d : g->defs) d->assigned = d->maybeassigned = true;
             } else {
                 for (auto d : g->defs) failedglobals.insert(d);
             }
+        };
+        // A frame's layout check can run in the middle of these initializers
+        // and takes the globals with a type as initialized (LayoutRoot), so
+        // which constants it may name would follow from the order of the
+        // declarations, and of the imports. An untyped constant computed
+        // from literals depends on nothing, and is typed first; it is still
+        // assigned only at its turn, when its initializer runs (§11.1).
+        auto literalconst = [&](VarDecl *g) {
+            return g->isconst && !g->type && g->names.size() == 1 && g->inits.size() == 1 &&
+                   LiteralValue(g->inits[0]);
+        };
+        for (auto g : ast.globals) {
+            if (!literalconst(g)) continue;
+            checkglobal(g);
+            for (auto d : g->defs) d->assigned = d->maybeassigned = false;
+        }
+        for (auto g : ast.globals) {
+            if (!literalconst(g)) checkglobal(g);
+            else if (!failedglobals.count(g->defs[0]))
+                for (auto d : g->defs) d->assigned = d->maybeassigned = true;
         }
         // The frames the globals' types named are laid out now that a body
         // may name any global.
