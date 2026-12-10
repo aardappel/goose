@@ -23,6 +23,7 @@ inline void TypeCheck::PushScope(int kind, Node *node) {
 inline void TypeCheck::PopScope() {
     auto &s = scopes.back();
     LinearScopeEnd(s, (int)scopes.size() - 1);
+    RunDeferKills((int)scopes.size() - 1);
     // A `var x = []` that nothing ever pushed into has no type to give
     // codegen; the scope ending is the last chance to say so.
     for (auto i = s.varbase; i < (int)vars.size(); i++)
@@ -1934,6 +1935,8 @@ inline TypeCheck::Scope TypeCheck::CheckLoopPasses(Node *x, FlowState &head,
         pass();
         auto &s = scopes.back();
         if (reachable) {
+            // The body's defers run before the next iteration.
+            RunDeferKills((int)scopes.size() - 1);
             s.backedge = s.backedges ? JoinFlow(s.backedge, SaveFlow()) : SaveFlow();
             s.backedges = true;
         }
@@ -2359,6 +2362,7 @@ inline void TypeCheck::CheckBreak(Break *b) {
     }
     RequireLinearConsumed(scopes[si].varbase, b, "this break", nullptr);
     RunLinearClaims(si);
+    RunDeferKills(si);
     NoteBreak(si);
     reachable = false;
 }
@@ -2393,6 +2397,7 @@ inline void TypeCheck::CheckContinue(Node *n) {
     if (si < 0) Error(n, "continue outside of a loop");
     RequireLinearConsumed(scopes[si].varbase, n, "this continue", nullptr);
     RunLinearClaims(si);
+    RunDeferKills(si);
     auto &sc = scopes[si];
     sc.backedge = sc.backedges ? JoinFlow(sc.backedge, SaveFlow()) : SaveFlow();
     sc.backedges = true;
@@ -2432,12 +2437,17 @@ inline void TypeCheck::CheckDefer(Defer *d) {
     for (auto v : narrowedglobals)
         if (v->isvar) v->narrowed = nullptr;
     auto linearbefore = SaveLinear();
+    set<VarDef *> unnarrows;
     PushScope(SK_DEFER, d);
     {
         Saved<int> db(deferbodies, deferbodies + 1);
+        Saved<set<VarDef *> *> du(deferunnarrows, &unnarrows);
         CheckBlockVal(d->body, nullptr, false);
     }
     PopScope();
+    // A defer in this one's body runs within it, so what it un-narrows this
+    // body does as well.
+    if (deferunnarrows) deferunnarrows->insert(unnarrows.begin(), unnarrows.end());
     // A linear variable the body consumes it claims (docs/design/ownership.md
     // 4.3): every exit of the block the defer is written in then releases
     // it, and until one does the code after the defer may still use it.
@@ -2456,7 +2466,17 @@ inline void TypeCheck::CheckDefer(Defer *d) {
         scopes.back().hasdefer = true;
         scopes.back().deferline = d->line;
     }
+    for (auto v : unnarrows) scopes.back().deferkills.push_back(v);
     d->exprtype = ast.voidtype;
+}
+
+// Leaving the scopes from `fromscope` in runs their defers, so a variable
+// one may un-narrow is not narrowed in the code that runs next: after the
+// block, after the loop a break leaves, or at the next iteration. Only the
+// rest of the defer's own block runs before its body (CheckDefer).
+inline void TypeCheck::RunDeferKills(int fromscope) {
+    for (auto i = fromscope; i < (int)scopes.size(); i++)
+        for (auto v : scopes[i].deferkills) v->narrowed = nullptr;
 }
 
 // The scope of the innermost defer body the code being checked is written
@@ -3287,7 +3307,7 @@ inline void TypeCheck::CheckRebind(Assign *a, LVal &lv) {
             if (!v.isnull && wasplain) {
                 SetNarrowed(lv.var, NarrowedRef(target, a->line));
             } else {
-                lv.var->narrowed = nullptr;
+                KillNarrow(lv.var);
             }
         }
     } else {

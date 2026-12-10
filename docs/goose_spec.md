@@ -2725,7 +2725,9 @@ Restrictions, all checked statically:
   before it, and a `var` optional narrowed before it is not narrowed in it,
   since an assignment before an exit may have undone that. What the body
   assigns is not assigned after the statement, since the body runs at the
-  exits.
+  exits. The code that runs after an exit does follow the body: after the
+  block, after the loop a `break` leaves, and in the next iteration, an
+  optional the body may assign, rebind, `take` or `replace` is not narrowed.
 * A `defer` is a statement of a function's body, or of a block in one; a
   global initializer has no scope exit.
 

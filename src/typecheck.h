@@ -349,6 +349,9 @@ struct TypeCheck {
         // every point of the scope after that (CheckSuspension).
         bool hasdefer = false;
         Line deferline;
+        // Variables whose narrowing a `defer` written in it may undo: its
+        // body runs as the scope is left, before the code after it.
+        vector<VarDef *> deferkills;
     };
 
     vector<Frame> frames;
@@ -1643,7 +1646,18 @@ struct TypeCheck {
     void MergeFlow(const FlowState &a, const FlowState &b);
     void NarrowCond(Node *cond, bool sense, bool linearonly = false);
 
-    void KillNarrow(VarDef *vd) { vd->narrowed = nullptr; }
+    void KillNarrow(VarDef *vd) {
+        vd->narrowed = nullptr;
+        NoteDeferUnnarrow(vd);
+    }
+    // While a defer body is checked, the variables it may un-narrow
+    // (CheckDefer): an assignment, a rebind, a take, a replace, or a callee
+    // that rebinds a global.
+    set<VarDef *> *deferunnarrows = nullptr;
+    void NoteDeferUnnarrow(VarDef *vd) {
+        if (deferunnarrows) deferunnarrows->insert(vd);
+    }
+    void RunDeferKills(int fromscope);
     // vd, about to be narrowed, joins narrowedglobals if it is a global.
     void NoteNarrowed(VarDef *vd) {
         if (!vd->isglobal) return;

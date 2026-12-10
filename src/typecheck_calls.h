@@ -2218,7 +2218,7 @@ inline void TypeCheck::ApplyCalleeRebinds(FnSpec *spec) {
     if (!rec) return;
     auto caller = CurRealFrame().spec;
     for (auto v : rec->reboundoptionals) {
-        v->narrowed = nullptr;
+        KillNarrow(v);
         if (caller && v->ownerspec != caller) caller->record.reboundoptionals.insert(v);
     }
 }
