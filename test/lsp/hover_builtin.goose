@@ -29,7 +29,7 @@ fn main() {
 // lsp: hover 3:8 "import std;"
 // lsp: hover 3:8 "The Goose standard library: `std`"
 // lsp: hover 3:8 "**Functions**"
-// lsp: hover 4:8 "`math` provides libm"
+// lsp: hover 4:8 "libm, declared once per function"
 // lsp: hover 7:8 "type i64"
 // lsp: hover 7:8 "64-bit signed integer"
 // lsp: hover 8:9 "single-precision"
@@ -41,7 +41,7 @@ fn main() {
 // lsp: hover 21:21 "capacity `8`"
 // lsp: hover 11:23 "type i64[:]"
 // lsp: hover 13:27 "type T?"
-// lsp: hover 13:27 "narrow it"
+// lsp: hover 13:27 "nullable reference"
 // lsp: hover 15:17 "type Point&"
 // lsp: nohover 23:25
 // lsp: nohover 24:13

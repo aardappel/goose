@@ -1037,10 +1037,10 @@ def check_lsp_protocol(exe, base):
 
 def check_import_hovers(client, fixtures, fail):
     """Import hovers: a user module named like a standard library one
-    (`json`) shows its own leading comment, not docs/stdlib.md's section;
-    an import split across lines answers for the name alone; and a standard
-    library module's docs/stdlib.md introduction is read again when the file
-    changes, with a server whose standard library is a scratch one."""
+    (`json`) shows its own leading comment; an import split across lines
+    answers for the name alone; and a module's hover has the first paragraph
+    of its leading comment, not the rest, with a server whose standard
+    library is a scratch one."""
     main = fixtures / "hover_module" / "main.goose"
     text = main.read_text(encoding="utf-8")
     uri = uri_of(main)
@@ -1052,9 +1052,7 @@ def check_import_hovers(client, fixtures, fail):
     jl = next(i for i, l in enumerate(lines) if l.startswith("import .json"))
     got = client.request("textDocument/hover", {**doc, "position": {"line": jl, "character": 9}})
     value = got["contents"]["value"] if got else ""
-    stdjson = (fixtures.parent.parent / "docs" / "stdlib.md").read_text(encoding="utf-8")
-    stdintro = stdjson.split("\n## json\n", 1)[1].strip().split("\n")[0]
-    if "My own json module" not in value or stdintro in value or "parse_it" not in value:
+    if "My own json module" not in value or "RFC 8259" in value or "parse_it" not in value:
         fail("hover of a user module named json", got)
     sl = next(i for i, l in enumerate(lines) if l.strip() == "std;")
     got = client.request("textDocument/hover", {**doc, "position": {"line": sl, "character": 5}})
@@ -1063,14 +1061,12 @@ def check_import_hovers(client, fixtures, fail):
         fail("hover range of an import split across lines", got)
     client.send("textDocument/didClose", {"textDocument": {"uri": uri}}, request=False)
 
-    scratch = Path(tempfile.mkdtemp(prefix="goose-lsp-docs-"))
+    scratch = Path(tempfile.mkdtemp(prefix="goose-lsp-import-"))
     try:
         (scratch / "stdlib").mkdir()
-        (scratch / "docs").mkdir()
         (scratch / "proj").mkdir()
-        (scratch / "stdlib" / "mymod.goose").write_text("// Comment of mymod.\n\nfn mine() -> i64 { 1 }\n")
-        docs = scratch / "docs" / "stdlib.md"
-        docs.write_text("# Std\n\n## mymod\n\nVersion one of mymod.\n")
+        (scratch / "stdlib" / "mymod.goose").write_text(
+            "// Comment of mymod,\n// on two lines.\n//\n// Its details.\n\nfn mine() -> i64 { 1 }\n")
         prog = scratch / "proj" / "main.goose"
         ptext = "import mymod;\n\nfn main() { print(mine()); }\n"
         prog.write_text(ptext)
@@ -1084,12 +1080,9 @@ def check_import_hovers(client, fixtures, fail):
             other.diagnostics_for(puri)
             pdoc = {"textDocument": {"uri": puri}, "position": {"line": 0, "character": 8}}
             got = other.request("textDocument/hover", pdoc)
-            if not got or "Version one of mymod." not in got["contents"]["value"]:
-                fail("hover of a standard library module: its docs/stdlib.md introduction", got)
-            docs.write_text("# Std\n\n## mymod\n\nVersion two of mymod, edited.\n")
-            got = other.request("textDocument/hover", pdoc)
-            if not got or "Version two of mymod, edited." not in got["contents"]["value"]:
-                fail("hover of a standard library module after docs/stdlib.md changed", got)
+            value = got["contents"]["value"] if got else ""
+            if "Comment of mymod, on two lines." not in value or "Its details" in value or "`mine`" not in value:
+                fail("hover of a module: its leading comment's first paragraph", got)
             other.request("shutdown", None)
             other.send("exit", request=False)
         finally:

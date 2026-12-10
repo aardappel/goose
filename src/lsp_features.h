@@ -1429,6 +1429,43 @@ inline bool SemanticTokens(Workspace &ws, const Json &params, JsonOut &j) {
 
 // --- signature help --------------------------------------------------------------------
 
+// The end of the comment or literal that starts at text[i], or i where none
+// does, as the lexer reads them: a line comment up to its newline, a block
+// comment with the ones nested in it, a triple-quoted string, and a string
+// or character literal with `\` escapes, which ends at its line. One left
+// open runs to the end of the text. Signature help and hover
+// (InCommentOrLiteral) both skip comments and literals with it.
+inline size_t SkipCommentOrLiteral(string_view text, size_t i) {
+    if (text.substr(i, 2) == "//") {
+        auto e = text.find('\n', i);
+        return e == string_view::npos ? text.size() : e;
+    }
+    if (text.substr(i, 2) == "/*") {
+        auto nesting = 0;
+        for (auto j = i; j + 1 < text.size(); j++) {
+            if (text.substr(j, 2) == "/*") {
+                nesting++;
+                j++;
+            } else if (text.substr(j, 2) == "*/") {
+                j++;
+                if (!--nesting) return j + 1;
+            }
+        }
+        return text.size();
+    }
+    if (text.substr(i, 3) == "\"\"\"") {
+        auto e = text.find("\"\"\"", i + 3);
+        return e == string_view::npos ? text.size() : e + 3;
+    }
+    if (i < text.size() && (text[i] == '"' || text[i] == '\'')) {
+        auto j = i + 1;
+        for (; j < text.size() && text[j] != text[i] && text[j] != '\n'; j++)
+            if (text[j] == '\\') j++;
+        return j < text.size() && text[j] == text[i] ? j + 1 : min(j, text.size());
+    }
+    return i;
+}
+
 inline void WriteSignature(JsonOut &j, const SFunction *sf) {
     j.BeginObject();
     j.Member("label", FnHeader(sf));
@@ -1498,25 +1535,11 @@ inline bool SignatureHelp(Workspace &ws, const Json &params, JsonOut &j) {
     auto active = 0;
     auto depth = 0;
     auto end = min(loc.offset, text.size());
+    auto before = string_view(text).substr(0, end);
     for (auto i = paren + 1; i < end; i++) {
         auto c = text[i];
-        if (text.substr(i, 3) == "\"\"\"") {
-            i = min(text.find("\"\"\"", i + 3), end) + 2;
-        } else if (c == '"' || c == '\'') {
-            for (i++; i < end && text[i] != c; i++) if (text[i] == '\\') i++;
-        } else if (text.substr(i, 2) == "//") {
-            while (i < end && text[i] != '\n') i++;
-        } else if (text.substr(i, 2) == "/*") {
-            // Block comments nest.
-            for (auto nesting = 0; i < end; i++) {
-                if (text.substr(i, 2) == "/*") {
-                    nesting++;
-                    i++;
-                } else if (text.substr(i, 2) == "*/") {
-                    i++;
-                    if (!--nesting) break;
-                }
-            }
+        if (auto e = SkipCommentOrLiteral(before, i); e != i) {
+            i = e - 1;
         } else if (c == '(' || c == '[' || c == '{') {
             depth++;
         } else if (c == ')' || c == ']' || c == '}') {
