@@ -231,7 +231,7 @@ inline bool TypeCheck::Viewable(TypeExpr *t) {
 inline bool TypeCheck::RefMayPointInto(VarDef *v, VarDef *root, bool growonly, TypeExpr *bound) {
     if (v->refrootknown) {
         for (auto &a : v->ref.alts) {
-            if (DifferentComponents(a.root, a.exact || a.projected, root, !bound)) continue;
+            if (ApartFrom(a, root, !bound)) continue;
             if (growonly && a.classread && !v->isvar) {
                 if (ClassReadMayPointInto(a.root, root, bound)) return true;
                 continue;
@@ -376,7 +376,8 @@ inline bool TypeCheck::HeldRefsMayPointInto(VarDef *v, const Prov &p, TypeExpr *
         // included, so that says where it points, and, where its elements
         // hold references, where those may.
         if (r && !r->type && a.exact && slot) {
-            if (RefMayPointInto(slot, root) || (v && v->isvar && Depth(r) >= Depth(root)))
+            if (RefMayPointInto(slot, root, false, bound) ||
+                (v && v->isvar && Depth(r) >= Depth(root)))
                 return true;
             if (growonly && HoldsPlainRef(sub->sub) &&
                 HeldRefsMayPointInto(slot, slot->ref, slot->type, root, bound, growonly))
@@ -388,7 +389,8 @@ inline bool TypeCheck::HeldRefsMayPointInto(VarDef *v, const Prov &p, TypeExpr *
             continue;
         }
         if (slot) {
-            if (RefMayPointInto(slot, root) || (v && v->isvar && Depth(slot) >= Depth(root)))
+            if (RefMayPointInto(slot, root, false, bound) ||
+                (v && v->isvar && Depth(slot) >= Depth(root)))
                 return true;
             continue;
         }
@@ -2533,6 +2535,9 @@ inline void TypeCheck::DeferShrinksAtExit(Node *at, const Val &v, TypeExpr *t, i
     if (!isrs && !HoldsPlainRef(t)) return;
     auto roots = isrs ? v.AsRoots() : ContentsOf(v);
     auto pointee = isrs ? PointeeOf(t) : nullptr;
+    // Where the value lies says where it points only for a view of storage
+    // that holds no reference; a holder's references may point anywhere.
+    auto direct = isrs && !HoldsPlainRef(pointee) && !HoldsRelRef(pointee);
     for (auto &bp : blockpos) {
         if (bp.scopeidx < from) continue;
         auto &stmts = bp.block->stmts;
@@ -2547,8 +2552,7 @@ inline void TypeCheck::DeferShrinksAtExit(Node *at, const Val &v, TypeExpr *t, i
                     // An exact null root is static data, an inexact one
                     // the globals' depth.
                     if (!a.root) return !a.exact && Depth(s.root) <= 0;
-                    if (DifferentComponents(a.root, a.exact || a.projected, s.root, !s.bound))
-                        return false;
+                    if (direct && ApartFrom(a, s.root, !s.bound)) return false;
                     return a.root == s.root || (!a.exact && Depth(a.root) >= Depth(s.root));
                 });
                 if (into)

@@ -2410,6 +2410,8 @@ struct StoreEvent {
 struct LiveShrink {
     VarDef *shrunk = nullptr;
     bool shrunkexact = true;
+    // Within the shrunk root component's own storage (RootAlt::projected).
+    bool shrunkprojected = false;
     // The type of the array shrunk where `shrunk` only bounds it, leading to
     // it through the references its storage holds; null where it holds it.
     TypeExpr *bound = nullptr;

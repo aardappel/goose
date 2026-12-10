@@ -2949,7 +2949,7 @@ inline void TypeCheck::CheckShrinkHolders(Node *at, const string &op, VarDef *ro
         // can.
         auto into = ShrinkMayFree(root, bound, false, PointeeOf(v->type), v->ref.byteview) &&
                     (v->ref.Any([&](const RootAlt &a) {
-                         return !DifferentComponents(a.root, a.exact || a.projected, root, !bound) &&
+                         return !ApartFrom(a, root, !bound) &&
                                 !a.slotread && (a.root == root ||
                                                 (!a.exact && Depth(a.root) >= Depth(root)));
                      }) ||
@@ -3564,6 +3564,9 @@ template<typename F> void TypeCheck::EachHolderRoot(VarDef *holder, size_t from,
 inline bool TypeCheck::NoteLiveShrink(LiveShrink ls, FnSpec *current) {
     auto s = ls.shrunk, l = ls.live;
     if (!s || !l || IsTemp(s) || IsTemp(l)) return true;
+    // An exact root at a root component lies within it.
+    ls.shrunkprojected = ls.shrunkprojected || (ls.shrunkexact && s->componentbase);
+    ls.liveprojected = ls.liveprojected || (ls.liveexact && l->componentbase);
     auto outside = [&](VarDef *v) {
         return IsClassRoot(v) || (v->type && (v->isglobal || v->ownerspec != current));
     };
@@ -3575,7 +3578,13 @@ inline bool TypeCheck::NoteLiveShrink(LiveShrink ls, FnSpec *current) {
         if (!current) return false;
         if (!outside(s)) return true;
     } else {
-        if (DifferentComponents(l, ls.liveexact || ls.liveprojected, s, ls.shrunkexact)) return true;
+        // Where the shrink is of s's own storage, which holds no reference
+        // (OwnArrays): two fields, of one root type or of two, or a field and
+        // a variable that lies in no component.
+        if (OwnArrays(s) && (DisjointFields(l, ls.liveprojected, s, ls.shrunkprojected) ||
+                             (ls.liveprojected && OutsideComponents(s, ls.shrunkexact)) ||
+                             (ls.shrunkprojected && OutsideComponents(l, ls.liveexact))))
+            return true;
         // What a rendering walks in place goes with the storage it lies in,
         // a shrink of either kind relaying it out; its fixed-size parts, and
         // what they refer to, are judged as any view is.
@@ -3614,6 +3623,7 @@ inline bool TypeCheck::NoteLiveShrink(LiveShrink ls, FnSpec *current) {
         if (e.bound && !TypeEq(e.bound, ls.bound)) continue;
         if (e.contents && !TypeEq(e.pointee, ls.pointee)) continue;
         e.shrunkexact = e.shrunkexact && ls.shrunkexact;
+        e.shrunkprojected = e.shrunkprojected && ls.shrunkprojected;
         e.liveexact = e.liveexact && ls.liveexact;
         e.liveprojected = e.liveprojected && ls.liveprojected;
         if (e.pointee && (!ls.pointee || !TypeEq(e.pointee, ls.pointee))) e.pointee = nullptr;
@@ -3652,13 +3662,37 @@ inline void TypeCheck::ApplyCalleeLiveShrinks(Node *at, FnSpec *spec, vector<Val
     }
     // A class root of the callee, as seen from here: every place the
     // argument may point, or for a view every place its slot's slice may.
-    auto mapped = [&](VarDef *r, bool exact, bool projected = false) -> Roots {
-        bool view = false;
-        auto p = ClassParam(spec, r, view);
-        if (p >= 0 && p < (int)args.size()) {
-            auto base = view ? ViewClassOf(spec, p) : spec->params[p]->ref.Root();
-            auto m = ProjectClass(r, base, view ? views[p] : args[p]);
-            if (!exact && !projected) m.Weaken();
+    auto mapped = [&](VarDef *r, bool exact, bool projected) -> Roots {
+        // Every parameter of the class r is or projects from: a back edge
+        // reuses the body whatever it passes (§7.8), so the parameters of
+        // one class may each be passed other storage (RetAltVal).
+        Roots m;
+        auto found = false;
+        for (auto c = r; c; c = c->componentowner) {
+            auto add = [&](const Roots &from) {
+                found = true;
+                auto pr = ProjectClass(r, c, from);
+                // An exact root at a root component lies within it.
+                for (auto &a : pr.alts) a.projected = Within(a);
+                m.Add(pr);
+            };
+            for (size_t p = 0; p < spec->params.size() && p < args.size(); p++) {
+                if (spec->params[p]->ref.Root() == c) add(args[p]);
+                if (ViewClassOf(spec, p) == c) add(views[p]);
+            }
+        }
+        if (found) {
+            // A root the class only bounds: the argument only bounds the
+            // owner too, whichever owners a projection names (ProjectRoots'
+            // candidates), and a root only within a component stays within
+            // the field it projects.
+            if (!exact) {
+                for (auto &a : m.alts) {
+                    a.exact = false;
+                    a.classread = false;
+                    a.projected = a.projected && projected;
+                }
+            }
             return m;
         }
         Roots one;
@@ -3672,19 +3706,25 @@ inline void TypeCheck::ApplyCalleeLiveShrinks(Node *at, FnSpec *spec, vector<Val
     auto storage = [&](VarDef *r) -> TypeExpr * {
         if (r && r->componentbase)
             return LoadType(GetStructInst(r->componentbase)->ftypes[r->componentfield]);
+        // None where the class's references to resizable values disagree on
+        // it: a back edge may pass any of them other storage (mapped).
+        TypeExpr *st = nullptr;
         for (size_t p = 0; r && p < spec->params.size() && p < spec->argtypes.size(); p++) {
             auto pt = spec->argtypes[p];
-            if (spec->params[p]->ref.Root() == r && pt->kind == TY_REF &&
-                ClassOf(pt->ref->sub) == SC_RESIZABLE)
-                return LoadType(pt->ref->sub);
+            if (spec->params[p]->ref.Root() != r || pt->kind != TY_REF ||
+                ClassOf(pt->ref->sub) != SC_RESIZABLE)
+                continue;
+            auto t = LoadType(pt->ref->sub);
+            if (st && !TypeEq(st, t)) return nullptr;
+            st = t;
         }
-        return nullptr;
+        return st;
     };
     // The caller may be the callee, whose record then grows underneath.
     for (size_t k = 0; k < record->liveshrinks.size(); k++) {
         auto orig = record->liveshrinks[k];
         auto livename = orig.name;
-        auto shrunk = mapped(orig.shrunk, orig.shrunkexact);
+        auto shrunk = mapped(orig.shrunk, orig.shrunkexact, orig.shrunkprojected);
         auto live = mapped(orig.live, orig.liveexact, orig.liveprojected);
         auto shrunkat = orig.shrunkexact && !orig.bound ? storage(orig.shrunk) : nullptr;
         // What is still used is the argument passed for a parameter, itself:
@@ -3700,6 +3740,7 @@ inline void TypeCheck::ApplyCalleeLiveShrinks(Node *at, FnSpec *spec, vector<Val
                 auto ls = orig;
                 ls.shrunk = sa.root;
                 ls.shrunkexact = sa.exact;
+                ls.shrunkprojected = sa.projected;
                 if (!sa.exact && shrunkat) ls.bound = shrunkat;
                 ls.live = la.root;
                 ls.liveexact = la.exact;

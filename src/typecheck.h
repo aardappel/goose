@@ -1489,9 +1489,49 @@ struct TypeCheck {
                    : ClassOf(t) != SC_FIXED;
     }
     Roots ProjectRoots(const Roots &parents, TypeExpr *t, int field);
+    // Whether alternative a lies within its root component's own storage:
+    // exactly there, or projected (RootAlt::projected).
+    static bool Within(const RootAlt &a) {
+        return (a.exact || a.projected) && a.root && a.root->componentbase;
+    }
+    // Whether v's own storage, named exactly, is a variable's that lies in
+    // no root component: neither a component nor a root owner, a class or
+    // a temporary. No owner is held inside another value (ValidateType),
+    // so none of a component's storage is such a variable's.
+    bool OutsideComponents(VarDef *v, bool exact) {
+        return exact && v && v->type && !v->componentbase && !v->componentowner &&
+               !IsTemp(v) && ClassOf(LoadType(v->type)) != SC_ROOT;
+    }
+    // Whether v's storage holds no reference of either kind: a shrink there,
+    // named as v's own, is of v's own arrays, not of one its references lead
+    // to, which a root a bound's candidates name stands for as well
+    // (ShrinkTargets).
+    bool OwnArrays(VarDef *v) {
+        if (!v) return false;
+        auto t = v->type ? LoadType(v->type)
+                 : v->componentbase
+                     ? LoadType(GetStructInst(v->componentbase)->ftypes[v->componentfield])
+                     : nullptr;
+        return t && !HoldsPlainRef(t) && !HoldsRelRef(t);
+    }
+    // Whether a view at alternative a lies apart from what a shrink of root
+    // frees, where root names that array's storage (`within`), which holds
+    // no reference (OwnArrays): another field of the same root type.
+    bool ApartFrom(const RootAlt &a, VarDef *root, bool within) {
+        return within && OwnArrays(root) &&
+               DifferentComponents(a.root, a.exact || a.projected, root, within);
+    }
+    // Two fields of one root type, each within its own storage, which no
+    // owner holds in another's (ValidateType).
     bool DifferentComponents(VarDef *a, bool within_a, VarDef *b, bool within_b) {
         return within_a && within_b && a && b && a->componentbase && b->componentbase &&
                a->componentfield != b->componentfield && TypeEq(a->componentbase, b->componentbase);
+    }
+    // As DifferentComponents, or fields of two root types.
+    bool DisjointFields(VarDef *a, bool within_a, VarDef *b, bool within_b) {
+        return DifferentComponents(a, within_a, b, within_b) ||
+               (within_a && within_b && a && b && a->componentbase && b->componentbase &&
+                !TypeEq(a->componentbase, b->componentbase));
     }
     bool ProjectedFrom(VarDef *root, VarDef *base) {
         for (auto r = root; r; r = r->componentowner) if (r == base) return true;
@@ -2529,6 +2569,7 @@ struct TypeCheck {
     // on. One whose check ends outside any cycle drops its own.
     string_view FrameFnName(int fi);
     static VarDef *UltimateRoot(VarDef *v);
+    VarDef *UltimateStorage(VarDef *v);
     void ValidatePoolArgs(FnSpec *spec, vector<Val> &argvals, Node *callnode);
     // A reference or slice parameter class its creating call rooted exactly,
     // which every call back into the recursive cycle passes on as that call

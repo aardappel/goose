@@ -1,0 +1,18 @@
+// f clears spare while viewing the text of the S that a links to: a root
+// struct's field is never a variable's own storage (§5.1).
+root struct S { next: S&?, text: u8[>..] }
+fn clear_len(dst: u8[>..]&, s: const u8[:]) -> i64 {
+    dst.clear();
+    return s.len;
+}
+fn f(a: S&, dst: u8[>..]&) -> i64 {
+    let b = a.next;
+    if b { return clear_len(dst, b.text[..]); }
+    return 0;
+}
+fn main() {
+    var b = S { null, [2] };
+    var a = S { b, [1] };
+    var spare: u8[>..] = [3];
+    print(f(a, spare));
+}

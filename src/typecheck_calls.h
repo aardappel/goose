@@ -1728,7 +1728,10 @@ inline FnSpec *TypeCheck::GetOrCreateSpec(MatchInfo &mi, vector<Val> &argvals, N
     }
     // Preserve an owner's relationship to a separately supplied component.
     // This is a storage path, not a uniqueness assumption about the owner type.
-    for (size_t i = 0; i < roots.size(); i++) {
+    // Not for a recursive fn, whose back edges reuse its body whatever their
+    // arguments are (HasView, RootArg::heldexact): the component would be
+    // the entry call's alone, which the owner's type and field then misname.
+    for (size_t i = 0; i < roots.size() && !sf->isrec; i++) {
         auto r = argroots[i];
         if (!r || !r->componentowner || !roots[i].exact) continue;
         for (size_t j = 0; j < roots.size(); j++) {
@@ -2614,6 +2617,20 @@ inline VarDef *TypeCheck::UltimateRoot(VarDef *v) {
     return v;
 }
 
+// As UltimateRoot, where a component of a class stands for that field of
+// the variable the class does: the storage a call passes for a parameter
+// rooted at an argument's field, which a recursive fn's own parameter class
+// names (GetOrCreateSpec does not root it at the owner's class there).
+inline VarDef *TypeCheck::UltimateStorage(VarDef *v) {
+    if (v && v->componentowner && IsClassRoot(v->componentowner)) {
+        auto o = UltimateStorage(v->componentowner);
+        if (o && o->type && !IsRefOrSlice(o->type) && ClassOf(LoadType(o->type)) == SC_ROOT)
+            return RootComponent(o, v->componentbase, v->componentfield);
+        return v;
+    }
+    return UltimateRoot(v);
+}
+
 // References in a pool class (VarDef::poolclass) may be stored inside a
 // recursive cycle, which is sound only while every activation's pool
 // parameters name the pools the entry call passed: the reused spec's
@@ -2631,7 +2648,8 @@ inline void TypeCheck::ValidatePoolArgs(FnSpec *spec, vector<Val> &argvals, Node
                                 " rooted outside ", pr->classpool->name,
                                 ", which the cycle's entry call rooted there (§3.9)"));
         if (!pr->poolclass) continue;
-        if (!argvals[i].Exact() || UltimateRoot(pr) != UltimateRoot(argvals[i].Root()))
+        if (!argvals[i].Exact() ||
+            UltimateStorage(pr) != UltimateStorage(argvals[i].Root()))
             Error(callnode, cat("recursive call passes ", spec->params[i]->name,
                                 " rooted differently from the cycle's entry call; this "
                                 "parameter must keep the same storage throughout the cycle (§7.8)"));
@@ -3180,7 +3198,8 @@ inline bool TypeCheck::SameRecord(const FnRecord &a, const FnRecord &b, const Fn
     if (a.liveshrinks.size() != b.liveshrinks.size()) return why("live shrinks");
     for (size_t i = 0; i < a.liveshrinks.size(); i++) {
         auto &p = a.liveshrinks[i], &q = b.liveshrinks[i];
-        if (p.shrunk != q.shrunk || p.shrunkexact != q.shrunkexact || p.live != q.live ||
+        if (p.shrunk != q.shrunk || p.shrunkexact != q.shrunkexact ||
+            p.shrunkprojected != q.shrunkprojected || p.live != q.live ||
             p.liveexact != q.liveexact || p.liveprojected != q.liveprojected ||
             p.byteview != q.byteview || p.growonly != q.growonly ||
             p.contents != q.contents || p.inplace != q.inplace || !sametype(p.bound, q.bound) ||
@@ -3294,6 +3313,8 @@ inline void TypeCheck::CheckSpecBodyOnce(FnSpec *spec, vector<Val> *argvals, Lin
     classroots.resize(nclasses + 1, nullptr);
     // Classes whose members are all references or slices rooted exactly.
     vector<bool> exactrefs(classroots.size(), true);
+    // The by-value holder parameters whose contents are a class's.
+    vector<size_t> holders;
     for (size_t i = 0; i < sf->params.size(); i++) {
         auto &p = sf->params[i];
         auto pt = spec->argtypes[i];
@@ -3386,16 +3407,8 @@ inline void TypeCheck::CheckSpecBodyOnce(FnSpec *spec, vector<Val> *argvals, Lin
             // were copied into, is bounded by it (RootCandidates).
             vd->ref.Set(cr, ra.heldexact);
             vd->refrootknown = true;
-            // Its contents are whatever the call site's value pointed at:
-            // bounded by the class root, as an event of its own.
-            Roots held;
-            held.Set(cr, ra.heldexact, nullptr, ra.slotread);
-            auto stored = vd->storedinto;
-            auto first = storeevents.size();
-            RecordStore(vd, held, ra.byteview, nullptr);
-            vd->storedinto = stored;
-            if (!ra.heldexact)
-                for (auto k = first; k < storeevents.size(); k++) storeevents[k].incoming = true;
+            // Its contents are recorded once the classes are final, below.
+            holders.push_back(i);
         }
         spec->params.push_back(vd);
     }
@@ -3409,6 +3422,21 @@ inline void TypeCheck::CheckSpecBodyOnce(FnSpec *spec, vector<Val> *argvals, Lin
         classroots[ra.cls] = component;
         for (auto p : spec->params)
             for (auto &a : p->ref.alts) if (a.root == old) a.root = component;
+    }
+    // A holder's contents are whatever the call site's value pointed at:
+    // bounded by the class root, as an event of its own, at the class the
+    // loop above may have made a field's component.
+    for (auto i : holders) {
+        auto vd = spec->params[i];
+        auto &ra = spec->roots[i];
+        Roots held;
+        held.Set(ra.cls != 0 ? classroots[ra.cls] : nullptr, ra.heldexact, nullptr, ra.slotread);
+        auto stored = vd->storedinto;
+        auto first = storeevents.size();
+        RecordStore(vd, held, ra.byteview, nullptr);
+        vd->storedinto = stored;
+        if (!ra.heldexact)
+            for (auto k = first; k < storeevents.size(); k++) storeevents[k].incoming = true;
     }
     // A view's contents are a variable of the body, outside its loops.
     // Loads and stores through any alias see this binding or holder record;

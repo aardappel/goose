@@ -1,5 +1,6 @@
-// xfail: typecheck cannot call replace_next: it may shrink source while xs is still used
-// replace_next shrinks the values of the S that a links to. a's record leads only to b, so the call cannot shrink source while xs views it (§5.1).
+// replace_next shrinks the values of the S that a links to, which is a root
+// struct's field, while xs views source, a variable that lies in no root struct:
+// the two are never one array (§5.1).
 root struct S { next: S&?, values: i64[>..] }
 
 fn replace(s: S&, xs: const i64[:]) {
