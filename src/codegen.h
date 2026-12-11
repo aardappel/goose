@@ -192,6 +192,17 @@ struct CodeGen {
     // it. The same program built both ways must print the same thing, which
     // test/copy_elision.py checks on programs it generates.
     bool noelide = false;
+    // Only opt-in split optimized native builds use external C linkage.
+    bool splitbuild = false;
+    const char *FnLinkage() const { return splitbuild ? "" : "static "; }
+    const char *DataLinkage() const { return splitbuild ? "GS_PROGRAM_SHARED " : "static "; }
+    void StaticData(string &section, const string &decl, const string &init) {
+        if (splitbuild)
+            Append(section, "#ifdef GS_SPLIT_OWNER\n", decl, " = ", init,
+                   ";\n#else\nextern ", decl, ";\n#endif\n");
+        else
+            Append(section, "static ", decl, " = ", init, ";\n");
+    }
 
     // -g: every line of a function's C is preceded by a #line naming
     // the Goose statement it came from, so a debugger shows and steps the
@@ -328,7 +339,7 @@ struct CodeGen {
                          ? ast.sources[l.fileidx].first : string("?");
             for (auto &c : f) if (c == '\\') c = '/';
             auto name = Unique(cat("gs_file", filerefs.size()));
-            Append(data, "static const char ", name, "[] = ", CStr(f), ";\n");
+            StaticData(data, cat("const char ", name, "[]"), CStr(f));
             it = filerefs.emplace(l.fileidx, name).first;
         }
         return it->second;
@@ -345,7 +356,7 @@ struct CodeGen {
         if (it == locrefs.end()) {
             auto file = FileRef(l);
             auto name = Unique(cat("gs_loc", locrefs.size()));
-            Append(data, "static const gs_loc ", name, " = { ", file, ", ", l.line, " };\n");
+            StaticData(data, cat("const gs_loc ", name), cat("{ ", file, ", ", l.line, " }"));
             it = locrefs.emplace(key, name).first;
         }
         return cat("&", it->second);
@@ -1702,8 +1713,8 @@ struct CodeGen {
 
     void DetectNrvo(FnSpec *sp, bool er);
     // What a specialization's C declaration says besides its signature.
-    static const char *FnAttrs(FnSpec *sp) {
-        return sp->outofline ? "GS_NOINLINE " : sp->cinline ? "GS_INLINE " : "";
+    const char *FnAttrs(FnSpec *sp) const {
+        return sp->outofline ? "GS_NOINLINE " : sp->cinline && !splitbuild ? "GS_INLINE " : "";
     }
     const VarDef *NamedResult(Block *fnbody, SFunction *target, size_t nrets, size_t resultidx);
     const VarDef *OpenIbNrvo(InlineBlock *ib, const Dst &d);
@@ -1764,6 +1775,9 @@ struct CodeGen {
         vector<string> names;
     };
     vector<SpecText> spectexts;
+    // Final specialization ranges after merging; gaps contain helper functions
+    // and program entry points, kept together in the owner unit.
+    vector<pair<size_t, size_t>> splitranges;
     void MergeSpecs();
 
     // ------------------------------------------------------------------
@@ -1797,9 +1811,11 @@ struct CodeGen {
     // support declares gets no prototype here.
     CodeGen(Ast &_ast, string_view runtime_ext_text,
             bool _norfcheck = false, bool _library = false, bool _sharedlibrary = false,
-            int64_t _maxstacks = 0, bool _noelide = false, bool _linedirs = false)
+            int64_t _maxstacks = 0, bool _noelide = false, bool _linedirs = false,
+            bool _splitbuild = false)
         : ast(_ast), library(_library), sharedlibrary(_sharedlibrary),
-          norfcheck(_norfcheck), noelide(_noelide), linedirs(_linedirs), maxstacks(_maxstacks) {
+          norfcheck(_norfcheck), noelide(_noelide), splitbuild(_splitbuild),
+          linedirs(_linedirs), maxstacks(_maxstacks) {
         for (auto t : ast.alltypes)
             if (t->kind == TY_REF && t->ref->pool) poolglobals.insert(t->ref->pool);
         ComputeRelRootMax();
@@ -1810,12 +1826,12 @@ struct CodeGen {
         FindSplitRootParams();
         // Zero means "no long-distance return in flight", which is also the
         // state every propagating function's ordinary exit leaves behind.
-        if (!fromids.empty()) data += "static GS_TLS int32_t gs_rf;\n";
+        if (!fromids.empty()) Append(data, DataLinkage(), "GS_TLS int32_t gs_rf;\n");
         EmitGlobalDecls();
         // Prototypes for every live specialization, then their bodies.
         for (auto sp : livespecs) {
             auto ret = SigRet(sp), params = SigParams(sp, false);
-            Append(protos, "static ", FnAttrs(sp), ret, " ", sinfo[sp].cname, "(", params, ");\n");
+            Append(protos, FnLinkage(), FnAttrs(sp), ret, " ", sinfo[sp].cname, "(", params, ");\n");
         }
         for (auto sp : livespecs) EmitSpec(sp);
         EmitGlobalInit();
@@ -1828,11 +1844,13 @@ struct CodeGen {
         EmitExports();
         if (!library) EmitMain();
         MergeSpecs();
+        if (splitbuild && splitranges.empty())
+            for (auto &st : spectexts) splitranges.emplace_back(st.begin, st.end);
         if (usesthreads) predefs = "#define GS_NEED_THREADS 1\n";
         // The instance block: with workers each thread reaches its own
         // through gs_gl; without them there is only main's.
         Append(data, "typedef struct {\n", gblock.empty() ? "    uint8_t gs_none;\n" : gblock,
-               "} gs_globals_t;\nstatic gs_globals_t gs_globals_main;\n",
+               "} gs_globals_t;\n", DataLinkage(), "gs_globals_t gs_globals_main;\n",
                usesthreads ? "#define GS_GL ((gs_globals_t *)gs_gl)\n"
                            : "#define GS_GL (&gs_globals_main)\n");
         // Extern fns: the runtime's own C follows the types it is written
