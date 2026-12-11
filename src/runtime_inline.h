@@ -4625,9 +4625,9 @@ R"GSRT(#include <time.h>
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
 #endif
-#if defined(__APPLE__) || defined(__linux__)
+#if defined(__linux__)
 #include <sys/random.h>
-#else
+#elif !defined(__APPLE__)
 #include <unistd.h>
 #endif
 #endif
@@ -5475,7 +5475,8 @@ R"GSRT(/* Cryptographically secure random bytes from the OS into p[0..n): 1, or 
    and later, what Go and Rust use), else RtlGenRandom (advapi32.dll's
    SystemFunction036), each looked up when first needed, so that a program
    links no library beyond the runtime's (TinyCC's .def files list neither).
-   Elsewhere getentropy(3), 256 bytes a call, else /dev/urandom. */
+   Apple: arc4random_buf(3), which never fails; the iOS SDK declares no
+   getentropy. Elsewhere getentropy(3), 256 bytes a call, else /dev/urandom. */
 #ifdef _WIN32
 typedef BOOL (WINAPI *gs_os_process_prng)(PBYTE, SIZE_T);
 typedef BOOLEAN (WINAPI *gs_os_rtl_gen_random)(PVOID, ULONG);
@@ -5516,6 +5517,11 @@ R"GSRT(static int gs_os_entropy(uint8_t *p, size_t n) {
         p += part;
         n -= part;
     }
+    return 1;
+}
+#elif defined(__APPLE__)
+static int gs_os_entropy(uint8_t *p, size_t n) {
+    arc4random_buf(p, n);
     return 1;
 }
 #else
