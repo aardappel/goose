@@ -111,6 +111,29 @@ jobs:
             echo "the release fetched packages it has compiled in:"; ls -R build/goose-home/pkg | head -20; exit 1
           fi
 
+      # Prototype for issue #351: an installable Linux wheel on manual
+      # runs only. No release-tag behavior or PyPI publishing is changed.
+      - name: Build Linux wheel prototype
+        if: runner.os == 'Linux' && github.event_name == 'workflow_dispatch'
+        shell: bash
+        run: |
+          python -m pip install wheel packaging
+          python scripts/package_wheel.py --release "dist/$RELEASE_NAME" --version "$GOOSE_VERSION" --out dist/wheels
+
+      - name: Test installed wheel
+        if: runner.os == 'Linux' && github.event_name == 'workflow_dispatch'
+        shell: bash
+        run: |
+          python scripts/test_package_wheel.py --wheel dist/wheels/*.whl
+
+      - name: Upload wheel prototype
+        if: runner.os == 'Linux' && github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: goose-wheel-linux-x64
+          path: dist/wheels/*.whl
+          if-no-files-found: error
+
       - name: Archive
         shell: bash
         working-directory: dist
