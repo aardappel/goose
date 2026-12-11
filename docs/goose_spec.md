@@ -5532,7 +5532,7 @@ blockexpr   := "{" stmt* expr? "}"
 binary      := (precedence climbing; tightest → loosest)
    postfixe := primary ( "(" args ")" trailingblock?
              | "[" sliceargs "]" | "." ident (tyargs "(" args ")" trailingblock?)?
-             | "as" "!"? type )*
+             | "as" "!"? type )*                 // the type takes no ".." (§6.3)
    unary    := ("-" | "!" | "~" | "&") unary
    levels   := * / %  →  + -  →  << >>  →  &  →  ^  →  |
              →  < <= > >=  →  == != .== .!=  →  &&  →  ||
