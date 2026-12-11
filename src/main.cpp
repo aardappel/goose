@@ -1575,6 +1575,10 @@ int Main(int argc, char **argv) {
         }
         else files.push_back(arg);
     }
+    if (splitoption && verb != "build") {
+        fprintf(stderr, "--split is an option of goose build\n");
+        return 1;
+    }
     if (verbose || dryrun) ProgressPlain();
     if (verb == "toolchain") {
         try {
@@ -1622,14 +1626,19 @@ int Main(int argc, char **argv) {
         buildopts = BuildOptions { debug, verbose, dryrun, standalone, shared, outname };
         outname.clear();
     }
-    if (splitoption && verb != "build") {
-        fprintf(stderr, "--split is an option of goose build\n");
-        return 1;
-    }
     if (splitn > 1 && (debug || standalone || shared || forcejit ||
                        nocgen || multitest || parseonly || tokens || dump || dumpdocs)) {
         fprintf(stderr, "--split needs an optimized goose build with a separate runtime\n");
         return 1;
+    }
+    if (splitn > 1) {
+        for (auto &d : cdefines) {
+            auto name = d.substr(0, d.find('='));
+            if (name == "GS_SPLIT_OWNER" || name == "GS_PROGRAM_SHARED") {
+                fprintf(stderr, "--split reserves the C define %s\n", name.c_str());
+                return 1;
+            }
+        }
     }
     #ifdef _WIN32
         if (splitn > 1) {
@@ -1930,7 +1939,9 @@ int Main(int argc, char **argv) {
                         sort(units[u].begin(), units[u].end());
                         for (auto [begin, end] : units[u])
                             unit.append(cg.code, begin, end - begin);
-                        auto path = u == 0 ? outfile : cat(builddir, "/goose_split_", u, ".c");
+                        // Derive siblings from the full owner name: a root named
+                        // goose_split_1.goose must not collide with unit 1.
+                        auto path = u == 0 ? outfile : cat(outfile, ".part.", u, ".c");
                         write(path, unit);
                         cfiles.push_back(path);
                     }
@@ -2004,6 +2015,8 @@ int Main(int argc, char **argv) {
                 if (FileExists(inc)) inc = AbsolutePath(inc);
         }
         cfiles.clear();
+        auto measure = splitoption && stats && !nocgen && !dryrun;
+        if (measure && !findtc()) return 1;
         if (splitn > 1) {
             if (!findtc()) return 1;
             if (tc.name != "clang" || tc.style != "cc") {
@@ -2022,10 +2035,13 @@ int Main(int argc, char **argv) {
             // on macOS has to be made on, and whose stack the link reserves
             // as large as the compile thread's where the platform lets it
             // (CMakeLists.txt).
+            using BuildClock = chrono::steady_clock;
+            auto start = measure ? BuildClock::now() : BuildClock::time_point {};
             auto code = RunOnCompilerStack(compile);
             if (code) return code;
             if (verb == "build") {
                 if (nocgen) return 0;
+                auto nativebegin = measure ? BuildClock::now() : BuildClock::time_point {};
                 // The native parts first, so that the link can take their
                 // response files: a builtin package's from the compiler's
                 // build, the others' built now.
@@ -2043,8 +2059,15 @@ int Main(int argc, char **argv) {
                     if (!BuildNativePart(*astp, pkg, filename, b, false, nb)) return 1;
                     rsps.push_back(nb.rsp);
                 }
-                return BuildExecutable(filename, outfile, cfiles, builddir, tc, buildopts, msgs, rsps,
-                                       astp->packages[0].output);
+                auto result = BuildExecutable(filename, outfile, cfiles, builddir, tc, buildopts,
+                                              msgs, rsps, astp->packages[0].output);
+                if (measure && !result) {
+                    auto end = BuildClock::now();
+                    fprintf(msgs, "build phases: goose=%.6f native=%.6f\n",
+                            chrono::duration<double>(nativebegin - start).count(),
+                            chrono::duration<double>(end - nativebegin).count());
+                }
+                return result;
             }
             if (program.empty()) return code;
             // The native parts the program reaches hand the run their

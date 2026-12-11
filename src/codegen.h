@@ -1886,6 +1886,8 @@ struct CodeGen {
         auto dllibs = DlLibs();
         if (!dllibs.empty()) {
             auto spelling = [&](const string &s) { return s.empty() ? string("0") : CStr(s); };
+            // Only gs_program_init in the owner uses these tables.
+            if (splitbuild) externs += "#ifdef GS_SPLIT_OWNER\n";
             externs += "static const gs_dllib gs_dllibs[] = {\n";
             for (auto &lib : dllibs)
                 Append(externs, "    { ", CStr(lib.name), ", ", spelling(lib.onwindows), ", ",
@@ -1904,6 +1906,7 @@ struct CodeGen {
             }
             (void)n;
             externs += "};\n";
+            if (splitbuild) externs += "#endif\n";
         }
         Append(head, "\n/* ---- types ---- */\n#pragma pack(push, 1)\n", tdecls, pdata,
                "#pragma pack(pop)\n\n/* ---- data ---- */\n", data);
