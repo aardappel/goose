@@ -396,11 +396,11 @@ inline const SFunction *CalleeOf(const Call *c) {
     return nullptr;
 }
 
-// The first clone of a name the check resolved to a variable or a function.
+// The first clone of a name the check resolved to a variable, function or integer generic.
 inline const Ident *ResolvedIdent(const Analysis &an, const Occurrence &occ) {
     auto c = an.Find(occ.node, [](const Node *n) {
         auto x = Is<Ident>(n);
-        return x && (x->vdef || x->fnref);
+        return x && (x->vdef || x->fnref || x->genericint);
     });
     return c ? Is<Ident>(c) : nullptr;
 }
@@ -764,7 +764,10 @@ inline HoverText HoverIdent(const Located &loc, const Occurrence &occ) {
         return h;
     }
     if (auto ci = ResolvedIdent(an, occ)) {
-        if (ci->vdef) {
+        if (ci->genericint) {
+            // The value can differ across specializations, but its declared type cannot.
+            h.header = cat("integer generic parameter i64 ", id->name);
+        } else if (ci->vdef) {
             auto vd = an.VarDeclOf(ci->vdef);
             size_t idx = 0;
             if (vd) {
@@ -1093,8 +1096,14 @@ inline Place DefinitionOf(const Located &loc, const Occurrence &occ) {
         case Occurrence::IDENT: {
             auto id = Is<Ident>(occ.node);
             if (auto v = PatternVariantOf(an, occ)) return PlaceOfLine(an, v->line, v->name.size());
-            if (auto ci = ResolvedIdent(an, occ))
+            if (auto ci = ResolvedIdent(an, occ)) {
+                if (ci->genericint) {
+                    if (auto g = GenericAt(an, loc.fi->fileidx, occ.start, id->name); g && g->integer)
+                        return PlaceOfLine(an, g->line, g->name.size());
+                    return {};
+                }
                 return ci->vdef ? PlaceOfVarDef(an, ci->vdef) : PlaceOfFn(an, ci->fnref);
+            }
             if (occ.callee)
                 if (auto call = ResolvedCall(loc, occ)) {
                     auto sf = CalleeOf(call);
@@ -1336,7 +1345,9 @@ inline int SemanticTokenOf(const Located &loc, const Occurrence &occ, int &modif
         case Occurrence::ENUM:    modifiers = SM_DECLARATION; return ST_ENUM;
         case Occurrence::ALIAS:   modifiers = SM_DECLARATION; return ST_TYPE;
         case Occurrence::VARIANT: modifiers = SM_DECLARATION; return ST_ENUMMEMBER;
-        case Occurrence::GENERIC: modifiers = SM_DECLARATION; return ST_TYPEPARAMETER;
+        case Occurrence::GENERIC:
+            modifiers = SM_DECLARATION | (occ.generic->integer ? SM_READONLY : 0);
+            return occ.generic->integer ? ST_PARAMETER : ST_TYPEPARAMETER;
         case Occurrence::FIELD:   modifiers = SM_DECLARATION | readonly(occ.isvar); return ST_PROPERTY;
         case Occurrence::PARAM:   modifiers = SM_DECLARATION | readonly(occ.isvar); return ST_PARAMETER;
         case Occurrence::GLOBAL: case Occurrence::LOCAL: case Occurrence::BINDER:
@@ -1356,6 +1367,7 @@ inline int SemanticTokenOf(const Located &loc, const Occurrence &occ, int &modif
             auto id = Is<Ident>(occ.node);
             if (PatternVariantOf(an, occ)) return ST_ENUMMEMBER;
             if (auto ci = ResolvedIdent(an, occ)) {
+                if (ci->genericint) { modifiers = SM_READONLY; return ST_PARAMETER; }
                 if (ci->fnref) return ST_FUNCTION;
                 modifiers = readonly(ci->vdef->isvar);
                 return ci->vdef->isparam ? ST_PARAMETER : ST_VARIABLE;
