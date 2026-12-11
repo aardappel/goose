@@ -817,6 +817,8 @@ R"(  --cc name|path        The C compiler: msvc, clang-cl, clang, gcc, cc or a
                         path (or GOOSE_CC; by default the first one found).
   --standalone          Compile the runtime into the program rather than link
                         the runtime object built once per C compiler.
+  --split N             Experimental optimized Clang build in up to N C units
+                        (1 to 32, Linux/macOS only; no user C headers).
   --shared              Build a self-contained shared library (.dll, .dylib or
                         .so). Its export fns and goose_init/goose_exit are the
                         host entry points; implies --standalone.
@@ -1423,6 +1425,8 @@ int Main(int argc, char **argv) {
     auto stacks = false;
     auto stats = false;
     auto forcejit = false, standalone = false, shared = false;
+    size_t splitn = 1;    // Opt-in optimized Clang build, at most this many C units.
+    bool splitoption = false;
     auto json = false, refresh = false, debug = false, verbose = false, dryrun = false;
     auto debuginfo = false;   // -g: --debug, and the C built for stepping the Goose source.
     auto jsondiag = false;
@@ -1479,6 +1483,19 @@ int Main(int argc, char **argv) {
         else if (arg == "--jit") forcejit = true;
         else if (arg == "--standalone") standalone = true;
         else if (arg == "--shared") shared = true;
+        else if (arg == "--split") {
+            splitoption = true;
+            if (i + 1 >= argc) {
+                fprintf(stderr, "--split takes a number of C units from 1 to 32\n");
+                return 1;
+            }
+            string_view n = argv[++i];
+            auto [end, ec] = std::from_chars(n.data(), n.data() + n.size(), splitn);
+            if (ec != std::errc() || end != n.data() + n.size() || splitn < 1 || splitn > 32) {
+                fprintf(stderr, "--split takes a number of C units from 1 to 32\n");
+                return 1;
+            }
+        }
         else if (arg == "--multi-test") multitest = true;
         else if (arg == "--gen-runtime-header") {
             try {
@@ -1605,6 +1622,21 @@ int Main(int argc, char **argv) {
         buildopts = BuildOptions { debug, verbose, dryrun, standalone, shared, outname };
         outname.clear();
     }
+    if (splitoption && verb != "build") {
+        fprintf(stderr, "--split is an option of goose build\n");
+        return 1;
+    }
+    if (splitn > 1 && (debug || standalone || shared || forcejit ||
+                       nocgen || multitest || parseonly || tokens || dump || dumpdocs)) {
+        fprintf(stderr, "--split needs an optimized goose build with a separate runtime\n");
+        return 1;
+    }
+    #ifdef _WIN32
+        if (splitn > 1) {
+            fprintf(stderr, "--split is initially supported with Clang on Linux and macOS only\n");
+            return 1;
+        }
+    #endif
     if (files.size() > 1 && !multitest) {
         fprintf(stderr, "multiple input files given\n");
         return 1;
@@ -1651,6 +1683,7 @@ int Main(int argc, char **argv) {
     // --include headers as that C file names them.
     string filename, outfile;
     vector<string> includes;
+    vector<string> cfiles;  // The C units of this build, including the owner first.
     // What a JIT run compiles and starts, once the compile produced it.
     string program;
     // The program's Ast outlives the compile: a build and a JIT run read
@@ -1774,6 +1807,10 @@ int Main(int argc, char **argv) {
         // own include path, and is left alone. A JIT run has no file to be
         // relative to and resolves them from the working directory, so keep
         // the unrewritten list for it even when -o is also given.
+        // Headers may define private C state, which must not be replicated
+        // across units. Keep the first opt-in path limited to ordinary externs.
+        if (splitn > 1 && !includes.empty())
+            throw CompileError { "--split does not yet support --include or c_headers" };
         auto file_includes = includes;
         if (!outfile.empty())
             for (auto &inc : file_includes)
@@ -1785,7 +1822,7 @@ int Main(int argc, char **argv) {
             if (string_view(rf.name) == "runtime_ext.h") runtime_ext_text = rf.text;
         auto stackcfg = StackConfigOf(cdefines);
         CodeGen cg(ast, runtime_ext_text, norfcheck, library, shared,
-                   stackcfg.maxstacks, noelide, debuginfo);
+                   stackcfg.maxstacks, noelide, debuginfo, splitn > 1);
         if (stacks) cg.StackReport(msgs, stackcfg);
         // The packages whose native parts the program needs, which a JIT
         // run takes functions from and a build links: its own, when it has
@@ -1817,6 +1854,9 @@ int Main(int argc, char **argv) {
                 Append(out, "#define ", eq == string::npos ? d : d.substr(0, eq), " ",
                        eq == string::npos ? string("1") : d.substr(eq + 1), "\n");
             }
+            if (cg.splitbuild)
+                Append(out, "#ifdef GS_SPLIT_OWNER\n#define GS_PROGRAM_SHARED\n"
+                            "#else\n#define GS_PROGRAM_SHARED extern\n#endif\n");
             if (embedded)
                 Append(out, "#define GS_EMBEDDED_JIT 1\n",
                        RuntimeSections({ "jit_c.h" }));
@@ -1844,8 +1884,59 @@ int Main(int argc, char **argv) {
         };
         if (!outfile.empty() && !nocgen) {
             auto out = assemble(!standalone);
-            if (!WriteFileMakingDirs(outfile, out))
-                throw CompileError { cat("cannot write output file: ", outfile) };
+            auto write = [&](const string &path, const string &text) {
+                if (!WriteFileMakingDirs(path, text))
+                    throw CompileError { cat("cannot write output file: ", path) };
+            };
+            if (!cg.splitbuild) {
+                write(outfile, out);
+                cfiles.push_back(outfile);
+            } else {
+                // MergeSpecs has recorded the final ranges of complete
+                // specializations, including each SIMD group. All other
+                // code (helper definitions and entry points) stays together
+                // in the owner file. The common part declares shared data.
+                auto n = min(splitn, max((size_t)1, cg.splitranges.size()));
+                if (n == 1) {
+                    write(outfile, cat("#define GS_SPLIT_OWNER 1\n", out));
+                    cfiles.push_back(outfile);
+                } else {
+                    auto codeat = out.size() - cg.code.size();
+                    using Range = pair<size_t, size_t>;
+                    vector<vector<Range>> units(n);
+                    vector<size_t> sizes(n);
+                    size_t from = 0;
+                    for (auto [begin, end] : cg.splitranges) {
+                        assert(from <= begin && begin < end && end <= cg.code.size());
+                        if (from < begin) units[0].emplace_back(from, begin), sizes[0] += begin - from;
+                        from = end;
+                    }
+                    if (from < cg.code.size())
+                        units[0].emplace_back(from, cg.code.size()), sizes[0] += cg.code.size() - from;
+                    auto ranges = cg.splitranges;
+                    stable_sort(ranges.begin(), ranges.end(), [](Range a, Range b) {
+                        return a.second - a.first > b.second - b.first;
+                    });
+                    for (auto range : ranges) {
+                        auto u = std::min_element(sizes.begin(), sizes.end()) - sizes.begin();
+                        units[u].push_back(range);
+                        sizes[u] += range.second - range.first;
+                    }
+                    const string headerfile = "goose_split_decls.h";
+                    write(cat(builddir, "/", headerfile), out.substr(0, codeat));
+                    for (size_t u = 0; u < n; u++) {
+                        string unit = cat(u == 0 ? "#define GS_SPLIT_OWNER 1\n" : "",
+                                          "#include \"", headerfile, "\"\n");
+                        sort(units[u].begin(), units[u].end());
+                        for (auto [begin, end] : units[u])
+                            unit.append(cg.code, begin, end - begin);
+                        auto path = u == 0 ? outfile : cat(builddir, "/goose_split_", u, ".c");
+                        write(path, unit);
+                        cfiles.push_back(path);
+                    }
+                    if (stats) fprintf(msgs, "split generated C into %zu units\n", n);
+                }
+            }
             // -g's map, beside the C a debugger finds through its
             // debug information (codegen_debugmap.h).
             if (debuginfo) {
@@ -1912,6 +2003,15 @@ int Main(int argc, char **argv) {
             for (auto &inc : includes)
                 if (FileExists(inc)) inc = AbsolutePath(inc);
         }
+        cfiles.clear();
+        if (splitn > 1) {
+            if (!findtc()) return 1;
+            if (tc.name != "clang" || tc.style != "cc") {
+                fprintf(stderr, "--split requires Clang (--cc clang)\n");
+                return 1;
+            }
+            splitn = min(splitn, (size_t)max(1u, thread::hardware_concurrency()));
+        }
         program.clear();
         astp.reset();
         nativepkgs.clear();
@@ -1943,7 +2043,7 @@ int Main(int argc, char **argv) {
                     if (!BuildNativePart(*astp, pkg, filename, b, false, nb)) return 1;
                     rsps.push_back(nb.rsp);
                 }
-                return BuildExecutable(filename, outfile, builddir, tc, buildopts, msgs, rsps,
+                return BuildExecutable(filename, outfile, cfiles, builddir, tc, buildopts, msgs, rsps,
                                        astp->packages[0].output);
             }
             if (program.empty()) return code;

@@ -3170,6 +3170,19 @@ def main():
     if cc:
         r.show_task(native_builder)
 
+    def split_build():
+        from split_build import check_split_build
+        try:
+            skipped = check_split_build(exe, gendir)
+            if skipped:
+                r.say(f"skip split build ({skipped})")
+            else:
+                r.ok("split build: optimized Clang, merged specializations, shared data, queues, and runtime stacks")
+        except (RuntimeError, OSError, subprocess.TimeoutExpired) as e:
+            r.fail("split build", str(e))
+    if cc and args.profile == "baseline":
+        r.show_task(split_build)
+
     show_goose_in_goose()
 
     # --- JIT: the same programs, compiled and run inside the compiler --------

@@ -1125,8 +1125,13 @@ R"GSRT(#ifndef GS_RUNTIME_OBJECT
 R"GSRT(/* The current thread program's stack block: every stack the compiler
    counted for it, reserved as the program starts (gs_stack_block).
    gs_sp-relative indices resolve through it. */
-static GS_TLS gs_stack *gs_stks;
-static GS_TLS int64_t gs_nstks;
+// A split native build defines the program state in its owner C file.
+// Other units declare the very same thread-local variables.
+#ifndef GS_PROGRAM_SHARED
+#define GS_PROGRAM_SHARED static
+#endif
+GS_PROGRAM_SHARED GS_TLS gs_stack *gs_stks;
+GS_PROGRAM_SHARED GS_TLS int64_t gs_nstks;
 
 )GSRT"
 R"GSRT(/* The current program instance's globals (goose_spec.md 11.1), a struct the
@@ -1134,7 +1139,7 @@ R"GSRT(/* The current program instance's globals (goose_spec.md 11.1), a struct 
    copy of the globals its program uses, taken from the spawning instance
    at spawn like the arguments (11.2). No global is shared between program
    instances; the only C statics a program shares are read-only ones. */
-static GS_TLS void *gs_gl;
+GS_PROGRAM_SHARED GS_TLS void *gs_gl;
 
 )GSRT"
 R"GSRT(/* The aligned allocators the chunks come from. Windows: the CRT's
