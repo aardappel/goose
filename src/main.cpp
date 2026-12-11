@@ -1463,11 +1463,11 @@ int Main(int argc, char **argv) {
         else if (arg == "--check") nocgen = true;
         else if (arg == "--diagnostics" && i + 1 < argc) {
             string how = argv[++i];
-            if (how == "json") jsondiag = true;
-            else if (how != "text") {
+            if (how != "json" && how != "text") {
                 fprintf(stderr, "--diagnostics takes json or text, not %s\n", how.c_str());
                 return 1;
             }
+            jsondiag = how == "json";
         }
         else if (arg == "--no-bce") nobce = true;
         else if (arg == "--bce-test") bcetest = true;

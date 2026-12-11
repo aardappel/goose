@@ -268,6 +268,7 @@ command), or `TERM` is `dumb`, there is no live line, only the one-line
 notes. `GOOSE_PROGRESS=plain` or `GOOSE_PROGRESS=live` overrides that
 choice, and `-v` and `--dry-run` always use plain output.
 
+If `--diagnostics` is given more than once, the last value wins.
 `--diagnostics json` prints the errors and warnings on stdout as a JSON
 array, after anything a run's program printed. What `goose` itself would
 have printed on stdout, the `--stats` lines and a build's `built` line,
