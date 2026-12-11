@@ -2411,8 +2411,9 @@ inline void TypeCheck::CheckContinue(Node *n) {
 // scope that marks it (SK_DEFER). It names what is declared before it,
 // which is what every exit of the block has run past. Of the flow facts
 // here, definite assignment holds at every exit too, and so does the
-// narrowing of a `let`; a `var`'s narrowing may have been undone by an
-// assignment between here and an exit, so the body is checked without it.
+// narrowing of a plain `let`; a `var`'s or linear `let`'s narrowing may have
+// been undone by an assignment, take(), or replace() between here and an exit,
+// so the body is checked without it.
 // The body itself assigns nothing as far as the code after it can tell:
 // it runs at the exits, after the last read in the block, so the flow
 // after the statement is the flow before it, a body that cannot complete
@@ -2433,9 +2434,9 @@ inline void TypeCheck::CheckDefer(Defer *d) {
     defershrinks.erase(d);
     auto saved = SaveFlow();
     for (auto &e : saved.locals)
-        if (e.var->isvar) e.var->narrowed = nullptr;
+        if (e.var->isvar || e.var->linear) e.var->narrowed = nullptr;
     for (auto v : narrowedglobals)
-        if (v->isvar) v->narrowed = nullptr;
+        if (v->isvar || v->linear) v->narrowed = nullptr;
     auto linearbefore = SaveLinear();
     set<VarDef *> unnarrows;
     PushScope(SK_DEFER, d);
