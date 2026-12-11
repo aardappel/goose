@@ -998,7 +998,7 @@ fn build_dfa(prog: Inst[:], sets: (bool[256])[:], classes: u8[256], start_pc: i3
     var stack: i32[>..<] = [];
     // The settling of a state's list, at its own position, keeps apart
     // from the next state's: one instruction can wait at both.
-    var here:       i32[>..] = [];
+    var here: i32[>..] = [];
     here.resize(prog.len, -1);
     var here_round: i32       = 0;
     var pending:    i32[>..<] = [];
