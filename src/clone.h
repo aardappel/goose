@@ -712,9 +712,9 @@ inline bool MayReachLocal(Node *n, const VarDef *v) {
 // The local a function or inlined body builds at its result destination
 // (§7.3): the top-level local that a `return` to `target` hands back in
 // position `resultidx`, when no other return there hands back another one,
-// and every other value returned there is built without reaching it. That
-// value is constructed behind the local's elements and moved down over them,
-// as every exit's value is that finds part of a value at its destination.
+// and an alternate value there neither reaches it nor is followed by a value
+// that does. An alternate is built behind the local's elements and moved
+// down over them, like any exit's value built at a partly used destination.
 // Null when there is no such local; then `stop`, if given, names the local a
 // return hands back and says what stood in the way where there is one.
 struct NamedResultStop {
@@ -745,17 +745,23 @@ inline const VarDef *NamedResultOf(Block *fnbody, SFunction *target, size_t nret
         if (!id || !id->vdef || !toplocals.count(id->vdef)) {
             if (all_returns) stopped("not every return gives it", val);
             else others.push_back(val);
-            return;
+            return false;
         }
         if (cand && cand != id->vdef)
             stopped(cat("another return hands back `", id->vdef->name, "`"), val);
         if (!cand) cand = id->vdef;
+        return true;
     };
     function<void(Node *)> walk = [&](Node *n) {
         if (!n) return;
         if (auto r = Is<Return>(n); r && (r->target == target || (all_returns && !r->target))) {
             if (r->vals.size() != nrets) stopped("a return forwards several results of a call", r);
-            else consider(r->vals[resultidx]);
+            else if (!consider(r->vals[resultidx]) && !all_returns) {
+                // Results are emitted in order. An alternate can overwrite
+                // the local's storage before the remaining values see it.
+                for (size_t j = resultidx + 1; j < nrets; ++j)
+                    others.push_back(r->vals[j]);
+            }
         }
         RunChildren(n, walk);
     };
