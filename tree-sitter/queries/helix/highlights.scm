@@ -40,6 +40,7 @@
 (type_alias_declaration name: (identifier) @type)
 (type_alias_declaration name: (scoped_identifier name: (identifier) @type))
 (type_parameter name: (identifier) @type)
+(integer_parameter name: (identifier) @constant)
 (named_type name: (identifier) @type)
 (named_type name: (scoped_identifier name: (identifier) @type))
 (struct_literal name: (identifier) @type)
