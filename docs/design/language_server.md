@@ -236,7 +236,7 @@ settings through the protocol). There are four files:
 
 | File | Holds |
 |---|---|
-| `lsp_rpc.h` | The transport: `Content-Length` framing on stdin/stdout (both in binary mode), a JSON writer beside `json.h`'s reader, request ids, `$/cancelRequest`, the reader thread and the message queue |
+| `lsp_rpc.h` | The transport: `Content-Length` framing with ASCII case-insensitive header names on stdin/stdout (both in binary mode), a JSON writer beside `json.h`'s reader, request ids, `$/cancelRequest`, the reader thread and the message queue |
 | `lsp_workspace.h` | `Overlay` (open documents: path, text, version), `Root` (an entry file, its latest `Analysis`, its import set), root selection from the configuration and the open documents, `workspace/didChangeWatchedFiles`, scheduling: the debounce, the cancel flag, running an analysis on the compiler stack |
 | `lsp_analysis.h` | `Analysis`: the `Ast`, the diagnostics per file, and the indexes built once after the check: nodes per file sorted by offset, source node to clones, declarations with their positions; the queries `NodeAt`, `DeclOf`, `TypeOf`, `ReferencesTo`, `ScopeAt` |
 | `lsp_features.h` | One handler per request, mapping queries to protocol structures: hover, definition, references, rename, call hierarchy, document and workspace symbols, completion, signature help, semantic tokens, inlay hints, folding and selection ranges, code lens, and formatting of a document, a range or a line |
