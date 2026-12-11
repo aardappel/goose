@@ -1722,14 +1722,10 @@ fn format_replaced(out: u8[>..]&, s: u8[:], old: u8[:], with: u8[:]) {
     out.append(s[start..]);
 }
 
-// The first UTF-8 code point and its byte count; 0, 0 on empty input.
-// Malformed bytes yield 0xFFFD, one for each maximal subpart, as Unicode
-// (§3.9) and the WHATWG decoder count them: a lead byte and the continuation
-// bytes that fit it, up to the first that does not.
-inline fn decode_utf8(s: u8[:]) -> i64, i64 {
-    if s.len == 0 { return 0, 0; }
-    let b = s[0] as i64;
-    if b < 0x80 { return b, 1; }
+// The non-ASCII part of the decoder, shared by both entry points. Work
+// at a byte offset in the original slice, so iteration needs no new
+// slice or empty-input test for every code point.
+inline fn utf8_detail::decode_nonascii(s: u8[:], i: i64, b: i64) -> i64, i64 {
     // The length the lead byte announces, its payload bits, and the range
     // of its second byte, which rules out overlong forms, surrogates and
     // code points past 0x10FFFF (Unicode Table 3-7). A byte that cannot lead
@@ -1751,8 +1747,8 @@ inline fn decode_utf8(s: u8[:]) -> i64, i64 {
         if b == 0xF0 { lo = 0x90; } else if b == 0xF4 { hi = 0x8F; }
     }
     var k = 1;
-    while k < n && k < s.len {
-        let c = s[k] as i64;
+    while k < n && i + k < s.len {
+        let c = s[i + k] as i64;
         if c < lo || c > hi { break; }
         cp = (cp << 6) | (c & 0x3F);
         lo = 0x80;
@@ -1763,11 +1759,30 @@ inline fn decode_utf8(s: u8[:]) -> i64, i64 {
     return 0xFFFD, k;
 }
 
-// F(codepoint) for each UTF-8 sequence, using decode_utf8.
+// The first UTF-8 code point and its byte count; 0, 0 on empty input.
+// Malformed bytes yield 0xFFFD, one for each maximal subpart, as Unicode
+// (§3.9) and the WHATWG decoder count them: a lead byte and the continuation
+// bytes that fit it, up to the first that does not.
+inline fn decode_utf8(s: u8[:]) -> i64, i64 {
+    if s.len == 0 { return 0, 0; }
+    let b = s[0] as i64;
+    if b < 0x80 { return b, 1; }
+    let cp, n = utf8_detail::decode_nonascii(s, 0, b);
+    return cp, n;
+}
+
+// F(codepoint) for each UTF-8 sequence. Keep the ASCII fast path in the
+// loop and use the same non-ASCII decoder as decode_utf8.
 fn each_utf8<F>(s: u8[:]) {
     var i = 0;
     while i < s.len {
-        let cp, n = decode_utf8(s[i..]);
+        let b = s[i] as i64;
+        if b < 0x80 {
+            F(b);
+            i += 1;
+            continue;
+        }
+        let cp, n = utf8_detail::decode_nonascii(s, i, b);
         F(cp);
         i += n;
     }
