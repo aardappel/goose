@@ -107,7 +107,13 @@ inline void ResolveTypeNames(Ast &ast) {
                     if (nm->expansionbinding) break;
                     if (generics)
                         for (auto &g : *generics)
-                            if (g.name == nm->name) return;
+                            if (g.name == nm->name) {
+                                if (!g.integer) return;
+                                ErrorAt(t, nm, cat("integer generic parameter ", nm->name,
+                                                   " is a value, not a type"), nm->name);
+                                MakeUnknown(t, nm, nm->name);
+                                return;
+                            }
                     ErrorAt(t, nm, cat("unknown type: ", nm->name), nm->written.empty() ? nm->name : nm->written);
                     MakeUnknown(t, nm, nm->name);
                     break;

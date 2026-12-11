@@ -765,7 +765,9 @@ inline VarDef *TypeCheck::LookupVar(string_view name, string_view ns, Node *use)
 // neither: the name resolves in the namespace, then globally.
 inline const char *TypeCheck::ScopeNameKind(string_view name) {
     const FnValBind *fn;
-    if (LookupTypeParam(name, fn) || fn) return "type parameter";
+    if (auto t = LookupTypeParam(name, fn))
+        return t->kind == TY_CONSTARG ? "integer generic parameter" : "type parameter";
+    if (fn) return "type parameter";
     if (LookupLocalFn(name)) return "nested function";
     return nullptr;
 }

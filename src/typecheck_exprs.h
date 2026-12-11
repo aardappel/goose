@@ -2748,6 +2748,11 @@ inline void TypeCheck::ConstName(Ident *id, const char *what) {
     if (!id->expansionerror.empty()) Error(id, string(id->expansionerror));
     if (auto vd = LookupVar(id->name, id->ns); vd && !vd->isglobal)
         Error(id, cat(what, " ", id->name, " names a local variable, not a constant"));
+    const FnValBind *fn;
+    if (auto t = LookupTypeParam(id->name, fn); t && t->kind == TY_CONSTARG) {
+        id->genericint = t->constarg;
+        return;
+    }
     if (auto kind = ScopeNameKind(id->name))
         Error(id, cat(what, " ", id->name, " names a ", kind, ", not a constant"));
     DefaultScopeName(id->name, id, false);
@@ -2763,7 +2768,19 @@ inline void TypeCheck::ConstNames(Node *n, const char *what) {
 // field's, one a type parameter is bound to, an alias's -- was checked where
 // it is written.
 inline void TypeCheck::ConstNamesIn(TypeExpr *t) {
-    SizeNames(t, [&](Ident *id, const char *w) { ConstName(id, w); });
+    SizeNames(t, [&](Ident *id, const char *w) {
+        // Array types are shared between specializations; Subst replaces a
+        // direct extent with a new literal. Never attach a binding to it here.
+        if (id->generic_extent) {
+            if (auto vd = LookupVar(id->name, id->ns); vd && !vd->isglobal)
+                Error(id, cat(w, " ", id->name, " names a local variable, not a constant"));
+            return;
+        }
+        const FnValBind *fn;
+        if (auto b = LookupTypeParam(id->name, fn); b && b->kind == TY_CONSTARG)
+            Error(id, "an integer generic array extent must be a direct parameter name");
+        ConstName(id, w);
+    });
 }
 
 // A size in the parameter or result types of a function or a block names
@@ -2791,8 +2808,11 @@ inline void TypeCheck::SignatureNames(const vector<Param> &params,
 inline void TypeCheck::TypeParamSizes(TypeExpr *t, const vector<GenericParam> &generics) {
     SizeNames(t, [&](Ident *id, const char *what) {
         for (auto &g : generics)
-            if (g.name == id->name)
+            if (g.name == id->name) {
+                if (g.integer && id->generic_extent) continue;
+                if (g.integer) Error(id, "an integer generic array extent must be a direct parameter name");
                 Error(id, cat(what, " ", id->name, " names a type parameter, not a constant"));
+            }
     });
 }
 
@@ -2820,6 +2840,13 @@ inline bool TypeCheck::ConstIntValue(Node *n, Val &v, bool &literal,
         return true;
     }
     if (auto id = Is<Ident>(n)) {
+        if (id->genericint) {
+            v.type = ast.inttypes[IS_I64];
+            v.ck = CK_INT;
+            v.ival = *id->genericint;
+            literal = false;
+            return true;
+        }
         auto g = ast.LookupGlobal(id->name, id->ns);
         if (!g || g->isvar || g->inits.size() != 1) return false;
         if (!visiting.insert(g).second)
@@ -2858,7 +2885,7 @@ inline bool TypeCheck::ConstIntValue(Node *n, Val &v, bool &literal,
         // A constant a check gives no type of its own: a literal, or a named
         // constant, which only its annotation would give one.
         auto adapts = literal;
-        if (auto id = Is<Ident>(u->child)) {
+        if (auto id = Is<Ident>(u->child); id && !id->genericint) {
             auto g = ast.LookupGlobal(id->name, id->ns);
             adapts = g && !g->type;
         }
