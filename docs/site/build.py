@@ -155,7 +155,8 @@ def check(out_dir, search_file):
             if f.endswith(".html"):
                 path = os.path.join(dirpath, f)
                 s = LinkScanner()
-                s.feed(open(path, encoding="utf-8").read())
+                with open(path, encoding="utf-8") as f:
+                    s.feed(f.read())
                 pages[os.path.normpath(path)] = s
     bad = 0
     for path, s in pages.items():
