@@ -1450,8 +1450,32 @@ inline bool TypeCheck::StaticCanContain(TypeExpr *of) {
 }
 
 // The types of the storage a value of type t leads to through the plain
-// references and slices it holds, at any remove, each once.
+// references and slices it holds, at any remove, each once. Into an empty
+// `out`, a complete graph's answer is the one it gave before, as
+// StableTypeQuery's are (a complete graph stays complete); into a non-empty
+// one the walk stops at the types already there, so it is taken each time.
 inline void TypeCheck::ReachedThroughRefs(TypeExpr *t, vector<TypeExpr *> &out) {
+    if (out.empty()) {
+        if (auto it = reachedthrough.find(t); it != reachedthrough.end()) {
+            out = it->second;
+#ifndef NDEBUG
+            // Assertion builds compare each cached answer with the walk.
+            vector<TypeExpr *> walked;
+            ReachedThroughRefsWalk(t, walked);
+            assert(walked == out);
+#endif
+            return;
+        }
+        if (!typesbuilding && stabletypes.Ready(t)) {
+            ReachedThroughRefsWalk(t, out);
+            reachedthrough[t] = out;
+            return;
+        }
+    }
+    ReachedThroughRefsWalk(t, out);
+}
+
+inline void TypeCheck::ReachedThroughRefsWalk(TypeExpr *t, vector<TypeExpr *> &out) {
     vector<TypeExpr *> work;
     RefPointees(t, work);
     while (!work.empty()) {
