@@ -1,90 +1,103 @@
 #!/usr/bin/env python3
+"""Build the section search index from the same Pandoc headings as the site."""
+import hashlib
+import html
 import json
 import os
 import re
-import glob
-import hashlib
+import subprocess
+from urllib.parse import quote
 
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SITE = os.path.dirname(os.path.abspath(__file__))
-
-# Copy logic from build.py
-pages = []
-pages.append(("README.md", "index.html"))
-pages.append(("docs/index.md", "docs/index.html"))
-for src in sorted(glob.glob(os.path.join(ROOT, "docs", "*.md"))):
-    name = os.path.basename(src)
-    if name != "index.md":
-        pages.append(("docs/" + name, "docs/" + name[:-3] + ".html"))
-for src in sorted(glob.glob(os.path.join(ROOT, "docs", "design", "*.md"))):
-    name = os.path.basename(src)
-    pages.append(("docs/design/" + name, "docs/design/" + name[:-3] + ".html"))
-pages.append(("docs/site/README.md", "docs/site/index.html"))
-pages.append(("samples/README.md", "samples/index.html"))
-for src in sorted(glob.glob(os.path.join(ROOT, "bench", "*.md"))):
-    name = os.path.basename(src)
-    pages.append(("bench/" + name, "bench/" + name[:-3] + ".html"))
-pages.append(("vscode/README.md", "vscode/index.html"))
-pages.append(("test/goose_in_goose/README.md", "test/goose_in_goose/index.html"))
-
-def slug(h):
-    # Matches pandoc's gfm auto identifiers
-    h = re.sub(r'<[^>]+>', '', h).lower()
-    h = re.sub(r'[^\w\- ]', '', h)
-    return h.strip().replace(' ', '-')
+ROOT = os.path.dirname(os.path.dirname(SITE))
 
 
-def plain(text):
-    text = re.sub(r'!\[([^\]]*)\]\([^)]*\)', r'\1', text)
-    text = re.sub(r'\[([^\]]+)\]\([^)]*\)', r'\1', text)
-    text = re.sub(r'<[^>]+>', ' ', text)
-    text = re.sub(r'[`*~|]', ' ', text)
-    return re.sub(r'\s+', ' ', text).strip()
+def read_document(path, pandoc_exe):
+    # Use the same reader and filter as build.py. In particular the reader,
+    # not a second slug algorithm, assigns heading IDs, including duplicate
+    # suffixes and IDs containing punctuation or non-ASCII characters.
+    p = subprocess.run([pandoc_exe, "--from", "gfm", "--to", "json",
+                        "--lua-filter", os.path.join(SITE, "links.lua"), path],
+                       capture_output=True, text=True, encoding="utf-8")
+    if p.returncode != 0:
+        raise SystemExit(f"pandoc failed on {path}:\n{p.stderr}")
+    return json.loads(p.stdout)
 
 
-def build_index(out_dir):
+def text_of(node):
+    """Text in Pandoc inlines/blocks, including code and link labels."""
+    if isinstance(node, list):
+        return "".join(text_of(n) for n in node)
+    if not isinstance(node, dict):
+        return ""
+    t, c = node.get("t"), node.get("c")
+    if t == "Str":
+        return c
+    if t in ("Space", "SoftBreak", "LineBreak"):
+        return " "
+    if t in ("Code", "Math"):
+        return c[1]
+    if t == "CodeBlock":
+        return c[1] + " "
+    if t in ("Link", "Image", "Span", "Quoted"):
+        return text_of(c[1])
+    if t == "Header":
+        return text_of(c[2]) + " "
+    if t in ("RawInline", "RawBlock"):
+        return html.unescape(re.sub(r"<[^>]+>", " ", c[1])) + " " if c[0] == "html" else ""
+    if t == "LineBlock":
+        return " ".join(text_of(line) for line in c) + " "
+    # Other nodes contain inlines or blocks; attribute strings and link
+    # targets aren't text. Separate blocks rather than joining their words.
+    text = text_of(c)
+    if t in ("Plain", "Para", "BlockQuote", "Div", "Table",
+             "OrderedList", "BulletList", "DefinitionList", "HorizontalRule"):
+        text += " "
+    return text
+
+
+def plain(nodes):
+    return re.sub(r"\s+", " ", text_of(nodes)).strip()
+
+
+def index_document(doc, out_url, fallback):
+    blocks = doc["blocks"]
+    page_title = next((plain(b["c"][2]) for b in blocks
+                       if b["t"] == "Header" and b["c"][0] == 1), fallback)
+    # Keep the existing one-entry-per-section policy, including preamble
+    # and code blocks. A fenced example is a CodeBlock, not a heading.
+    sections = [(page_title, "", [])]
+    for b in blocks:
+        if b["t"] == "Header" and b["c"][0] <= 4:
+            _, (anchor, _, _), inlines = b["c"]
+            sections.append((plain(inlines), anchor, []))
+        else:
+            sections[-1][2].append(b)
+    for heading, anchor, body in sections:
+        text = plain(body)
+        if not text and not anchor:
+            continue
+        yield {
+            "title": page_title,
+            "heading": heading if anchor else "",
+            "url": out_url + ("#" + quote(anchor, safe="") if anchor else ""),
+            "content": text,
+        }
+
+
+def build_index(out_dir, pages, pandoc_exe):
     search_index = []
     for src_rel, out_url in pages:
         src_path = os.path.join(ROOT, src_rel)
         if not os.path.exists(src_path):
             continue
-        with open(src_path, encoding='utf-8') as f:
-            lines = f.read().split('\n')
+        doc = read_document(src_path, pandoc_exe)
+        search_index.extend(index_document(doc, out_url, os.path.basename(src_rel)[:-3]))
 
-        page_title = os.path.basename(src_rel).replace('.md', '')
-        for line in lines:
-            m = re.match(r'^#\s+(.*)', line)
-            if m:
-                page_title = plain(m.group(1))
-                break
-
-        # One entry per section, code blocks included
-        sections = [(page_title, "", [])]
-        in_code = False
-        for line in lines:
-            if line.startswith("```"):
-                in_code = not in_code
-            m = None if in_code else re.match(r'^(#{1,4})\s+(.*)', line)
-            if m:
-                sections.append((plain(m.group(2)), slug(m.group(2)), []))
-            else:
-                sections[-1][2].append(line)
-
-        for heading, anchor, body in sections[1:] if len(sections) > 1 and sections[0][2] == [] else sections:
-            text = plain("\n".join(body))
-            if not text and not anchor:
-                continue
-            search_index.append({
-                'title': page_title,
-                'heading': heading if anchor else "",
-                'url': out_url + ('#' + anchor if anchor else ''),
-                'content': text,
-            })
-
-    data = json.dumps(search_index, separators=(',', ':')).encode('utf-8')
-    # Content hash in the name lets the browser cache the file forever
-    name = 'search.%s.json' % hashlib.sha256(data).hexdigest()[:10]
-    with open(os.path.join(out_dir, name), 'wb') as f:
+    data = json.dumps(search_index, separators=(",", ":")).encode("utf-8")
+    # Content hash in the name lets the browser cache the file forever.
+    name = "search.%s.json" % hashlib.sha256(data).hexdigest()[:10]
+    with open(os.path.join(out_dir, name), "wb") as f:
         f.write(data)
-    print(f'Generated {name} with {len(search_index)} entries')
+    print(f"Generated {name} with {len(search_index)} entries")
     return name

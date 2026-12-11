@@ -11,13 +11,15 @@ docs/html are copied as they are.
     python docs/site/build.py --out build/site --check
 
 needs pandoc 2.11 or later on PATH (`--pandoc` names one elsewhere).
-`--check` verifies every internal link and fragment of the built site and
-fails the build on a broken one, which is how the Pages workflow runs it.
+`--check` verifies every internal link, fragment and search result of the
+built site and fails the build on a broken one, which is how the Pages
+workflow runs it.
 """
 import argparse
 import glob
 import hashlib
 import html
+import json
 import os
 import re
 import shutil
@@ -146,14 +148,15 @@ class LinkScanner(HTMLParser):
             self.hrefs.append(d.get("src") or d.get("href"))
 
 
-def check(out_dir):
+def check(out_dir, search_file):
     pages = {}
     for dirpath, _, files in os.walk(out_dir):
         for f in files:
             if f.endswith(".html"):
                 path = os.path.join(dirpath, f)
                 s = LinkScanner()
-                s.feed(open(path, encoding="utf-8").read())
+                with open(path, encoding="utf-8") as f:
+                    s.feed(f.read())
                 pages[os.path.normpath(path)] = s
     bad = 0
     for path, s in pages.items():
@@ -176,7 +179,22 @@ def check(out_dir):
             if frag and tpath in pages and frag not in pages[tpath].ids:
                 print("%s: missing fragment %s" % (os.path.relpath(path, out_dir), href))
                 bad += 1
-    print("%d pages, %d broken links" % (len(pages), bad))
+    # Search links are resolved from the site root by search.js, not from
+    # whichever page contains the search box. Check the exact generated
+    # JSON file, which HTML link scanning alone cannot see.
+    with open(os.path.join(out_dir, search_file), encoding="utf-8") as f:
+        entries = json.load(f)
+    for entry in entries:
+        href = entry["url"]
+        target, _, frag = href.partition("#")
+        tpath = os.path.normpath(os.path.join(out_dir, unquote(target)))
+        if tpath not in pages:
+            print("%s: missing search target %s" % (search_file, href))
+            bad += 1
+        elif frag and unquote(frag) not in pages[tpath].ids:
+            print("%s: missing search fragment %s" % (search_file, href))
+            bad += 1
+    print("%d pages, %d search entries, %d broken links" % (len(pages), len(entries), bad))
     return bad == 0
 
 
@@ -184,7 +202,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--out", default=os.path.join(ROOT, "build", "site"), help="output directory (default build/site)")
     ap.add_argument("--pandoc", default="pandoc", help="the pandoc executable")
-    ap.add_argument("--check", action="store_true", help="verify every internal link of the built site")
+    ap.add_argument("--check", action="store_true", help="verify internal links and search results of the built site")
     a = ap.parse_args()
     out_dir = os.path.abspath(a.out)
     if os.path.isdir(out_dir):
@@ -193,7 +211,8 @@ def main():
     shutil.copy(os.path.join(SITE, "style.css"), os.path.join(out_dir, "style.css"))
     sys.path.insert(0, SITE)
     from generate_search import build_index
-    SEARCH_ARGS.extend(["--metadata", "searchfile=" + build_index(out_dir)])
+    search_file = build_index(out_dir, PAGES, a.pandoc)
+    SEARCH_ARGS.extend(["--metadata", "searchfile=" + search_file])
     with open(os.path.join(SITE, "search.js"), "rb") as f:
         SEARCH_ARGS.extend(["--metadata", "searchver=" + hashlib.sha256(f.read()).hexdigest()[:10]])
     shutil.copy(os.path.join(SITE, "search.js"), os.path.join(out_dir, "search.js"))
@@ -209,7 +228,7 @@ def main():
     # GitHub Pages runs Jekyll over the artifact unless told not to.
     open(os.path.join(out_dir, ".nojekyll"), "w").close()
     print("built %d pages and %d source pages into %s" % (len(PAGES), len(SOURCES), out_dir))
-    if a.check and not check(out_dir):
+    if a.check and not check(out_dir, search_file):
         raise SystemExit(1)
 
 
