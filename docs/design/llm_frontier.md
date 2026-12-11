@@ -41,7 +41,8 @@
 
 </details>
 
-Research note, October 2026. Nothing here is implemented, and every piece
+Research note, October 2026. Nothing here is implemented but the first cut of
+the certificate (§3.6, `goose claims`), and every piece
 of syntax is a placeholder. The question was where the next frontier lies
 for a language that is written mostly by language models and reviewed by
 people, along three axes: speed, safety and correctness. The answer
@@ -802,6 +803,16 @@ it is a report, not a proof artifact that can go stale.
 **Cost.** Small: a symmetric record in the pass, a printer, a code-lens
 provider over data the server already has from checking. It is the first
 thing to build because every later claim shows up in it.
+
+**Status.** The first cut is `goose claims` ([command_line.md](../command_line.md)
+§4): every fact the pass states keeps the node whose walk stated it, and a
+removed check's reasons are the edges of the shortest proof the query found,
+named by statement and line (or as what every call site passes, an index
+type, a variable's invariant). Per function it prints the checks removed,
+each reason with how many checks it served, and the kept checks with
+`KeptWhy`. An interval the pass computed for a product or a sum is named by
+the expression that made it, not by its operands' bounds. Still open: the
+claims lines (abortfree, effects, distinct), and the code lens.
 
 ### 3.7 What stays out
 

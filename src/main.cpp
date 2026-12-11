@@ -747,6 +747,8 @@ Commands:
              file.goose does too.
   build      Build an executable or shared library with a C compiler.
   check      Parse and typecheck a program, and run nothing.
+  claims     Report, per function, the bounds checks the compiler removed
+             and the facts that proved them, and the ones it kept and why.
   fetch      Fetch the packages a program declares.
   format     Rewrite Goose files in the standard layout.
   toolchain  Report the C compiler, cmake and git found, and GOOSE_HOME.
@@ -830,6 +832,19 @@ R"(usage: goose check file.goose [options]
 
 Parses and typechecks the program and what it imports, and writes and runs
 nothing.
+
+Options:
+)", COMPILEOPTIONS);
+    if (topic == "claims") return cat(
+R"(usage: goose claims file.goose [options]
+
+Checks the program as goose check does, then prints what the compiler proved
+about each function's bounds checks: how many were removed, the facts each
+proof went through (a loop's bounds, a condition, an assert, a declaration,
+an index type, what every call site passes, ...) with how many checks each
+served, and every check kept with why. A check counts as removed only where
+every specialization and inlined copy of it was. The standard library's
+functions are left out.
 
 Options:
 )", COMPILEOPTIONS);
@@ -1099,7 +1114,7 @@ CodeGen::StackConfig StackConfigOf(const vector<string> &cdefines) {
 }
 
 // The commands, in the order the help lists them.
-static const char *const VERBS[] = { "run", "build", "check", "fetch", "format", "toolchain",
+static const char *const VERBS[] = { "run", "build", "check", "claims", "fetch", "format", "toolchain",
                                      "version", "lsp", "completion", "help" };
 
 // The edit distance between two words, for the command a mistyped one meant.
@@ -1344,7 +1359,7 @@ static string ManPage() {
 
 int Main(int argc, char **argv) {
     auto exe = ExePath(argv[0]);
-    // The verb forms, `goose run|build|check|fetch|format|toolchain|version|help ...`.
+    // The verb forms, `goose run|build|check|claims|fetch|format|toolchain|version|help ...`.
     // A first argument that is none of them is read as an option or a file,
     // as it always was, so `goose foo.goose` is `goose run foo.goose`.
     string verb;
@@ -1589,7 +1604,12 @@ int Main(int argc, char **argv) {
             return 1;
         }
         forcejit = true;
-    } else if (verb == "check") {
+    } else if (verb == "check" || verb == "claims") {
+        if (verb == "claims" && nobce) {
+            fprintf(stderr, "goose claims reports what the bounds-check pass proved, which "
+                            "--no-bce turns off\n");
+            return 1;
+        }
         nocgen = true;
     } else if (verb == "fetch") {
         // Parsing is what fetches: every package the root declares is
@@ -1731,7 +1751,9 @@ int Main(int argc, char **argv) {
                 opt.folded, opt.propagated, opt.tailloops, opt.reassociated);
         BCE bce(ast);
         if (!nobce) {
+            bce.claims = verb == "claims";
             bce.RunAll();
+            if (bce.claims) fputs(bce.ClaimsReport().c_str(), stdout);
             if (stats) fprintf(msgs, "bce: elided %d/%d index and %d/%d slice checks\n",
                     bce.idxelided, bce.idxtotal, bce.slelided, bce.sltotal);
             if (!bce.checkfreefails.empty()) throw bce.CheckfreeError();

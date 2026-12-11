@@ -115,6 +115,15 @@
 // on entry, which bounds a partition's or compaction's second index by the
 // first (StepCounters).
 //
+// Reasons (goose claims): every fact keeps the node whose walk stated it
+// (Fact::why, from curnode), and each one-shot base the node that made it. A
+// proven query asked again with Explain follows the shortest path back and
+// names its edges: those statements, what every call site passes (a fact
+// with no node, from SeedEntryFacts), or the axiom behind an edge (a
+// variable's type, index type or invariant, a limited array's capacity).
+// Nothing is recorded or explained unless the report was asked for, beyond
+// the node pointer each fact carries.
+//
 // Speculation: in the body of a loop that can be straight-line code, codegen
 // evaluates the right operand of && or || whatever the left gives where that
 // cannot fail or have an effect (CodeGen::Speculatable), which lets the C
@@ -168,6 +177,26 @@ struct BCE {
     vector<Span> fnspans;            // Every function's lines, for naming a check's writer.
     struct KeptCheck { Line line; string why, msg; };
     vector<KeptCheck> checkfreefails;
+
+    // goose claims (docs/design/llm_frontier.md §3.6): every check the
+    // judging walk saw, by where its text is, removed only if every
+    // judgement of it (each specialization, each inlined copy) removed it,
+    // with the reasons the proofs went through, or why it was kept.
+    bool claims = false;
+    struct Claim {
+        Line line;
+        string what;
+        bool kept = false;
+        string keptwhy;
+        map<string, Line> by;   // Each reason, with where it is for ordering.
+    };
+    map<tuple<int, int, int>, Claim> claimout;   // (file, line, column).
+    Node *curnode = nullptr;   // The node the walk is in, which states its facts.
+    vector<Node *> tmpwhy;     // By one-shot base: the node that made it.
+
+    // Where a shortest-path edge came from: a fact, or one of the axioms.
+    enum { ES_NONE, ES_FACT, ES_TMP, ES_CAP, ES_INTTYPE, ES_GE0, ES_INDEXTYPE, ES_LELEN };
+    struct EdgeSrc { uint8_t kind; Node *n; VarDef *v; int pid; };
 
     static Span SpanOf(SFunction *sf) {
         auto hi = sf->line.line;
@@ -300,7 +329,10 @@ struct BCE {
         }
     };
 
-    struct Fact { Base l, r; int64_t c; };   // l <= r + c.
+    // l <= r + c. `why` is the node whose walk stated it, null for what a
+    // specialization's call sites grant it at entry (SeedEntryFacts): what
+    // `goose claims` names as the reason a removed check could not fire.
+    struct Fact { Base l, r; int64_t c; Node *why = nullptr; };
     struct Term { bool ok = false; Base b; int64_t off = 0; };
 
     // A one-shot base that is an exact multiple of a term, tmp == x * m, or
@@ -404,7 +436,10 @@ struct BCE {
     // evaluation, so a later evaluation of the same node never inherits the
     // earlier one's facts.
     int nexttmp = 0;
-    Base TmpBase() { return Base { BK_TMP, nexttmp++, 0 }; }
+    Base TmpBase() {
+        if (claims) tmpwhy.push_back(curnode);
+        return Base { BK_TMP, nexttmp++, 0 };
+    }
     // Constant bounds a one-shot base carries by construction, kept as
     // axioms of that base rather than as facts: they hold wherever the base
     // can be named, and they never compete for the fact cap.
@@ -421,11 +456,14 @@ struct BCE {
         if (c < -CCAP) c = -CCAP;
         for (auto &f : flow.facts)
             if (f.l == l && f.r == r) {
-                if (c < f.c) f.c = c;       // Keep the strongest.
+                if (c < f.c) {              // Keep the strongest.
+                    f.c = c;
+                    f.why = curnode;
+                }
                 return;
             }
         if (flow.facts.size() >= MAXFACTS) flow.facts.erase(flow.facts.begin());
-        flow.facts.push_back({ l, r, c });
+        flow.facts.push_back({ l, r, c, curnode });
     }
 
     // ------------------------------------------------------------------
@@ -900,7 +938,9 @@ struct BCE {
     // target, which is what relating a call's arguments pairwise needs. The
     // graph is the facts and the bases they name, few enough to sit in place.
     // With `rev`, the paths run the other way: from each base in `to` to `l`.
-    small_vector<int64_t, 4> DistsFrom(Base l, span<const Base> to, bool rev = false) {
+    // With `why`, the reasons for the path to to[0] are added to it (Explain).
+    small_vector<int64_t, 4> DistsFrom(Base l, span<const Base> to, bool rev = false,
+                                       map<string, Line> *why = nullptr) {
         small_vector<Base, 16> nodes = { Zero(), l };
         auto add = [&](const Base &b) {
             for (auto &x : nodes) if (x == b) return;
@@ -930,19 +970,33 @@ struct BCE {
         };
         struct Edge { int a, b; int64_t w; };
         small_vector<Edge, 32> edges;
-        for (auto &f : flow.facts) edges.push_back({ idx(f.l), idx(f.r), f.c });
+        // Each edge's reason, kept only when one is asked for, as `srcs`.
+        small_vector<EdgeSrc, 32> srcs;
+        auto src = [&](uint8_t kind, Node *n = nullptr, VarDef *v = nullptr, int pid = -1) {
+            if (why) srcs.push_back({ kind, n, v, pid });
+        };
+        for (auto &f : flow.facts) {
+            edges.push_back({ idx(f.l), idx(f.r), f.c });
+            src(ES_FACT, f.why);
+        }
         for (size_t i = 0; i < nodes.size(); i++) {
             auto &b = nodes[i];
             if (b.kind == BK_LEN) {
                 edges.push_back({ 0, (int)i, 0 });         // 0 <= len.
+                src(ES_NONE);
                 // len <= 2^48 (§10.4), or a limited array's capacity.
                 auto cap = places[b.id].cap;
-                edges.push_back({ (int)i, 0, cap >= 0 && cap < LENMAX ? cap : LENMAX });
+                auto limited = cap >= 0 && cap < LENMAX;
+                edges.push_back({ (int)i, 0, limited ? cap : LENMAX });
+                src(limited ? ES_CAP : ES_NONE, nullptr, nullptr, b.id);
             } else if (b.kind == BK_TMP) {
                 auto it = tmpival.find(b.id);
                 if (it != tmpival.end()) {
+                    auto n = b.id < (int)tmpwhy.size() ? tmpwhy[b.id] : nullptr;
                     edges.push_back({ 0, (int)i, SatSub(0, it->second.first) });
+                    src(ES_TMP, n);
                     edges.push_back({ (int)i, 0, it->second.second });
+                    src(ES_TMP, n);
                 }
             } else if (b.kind == BK_VAR) {
                 auto v = varof[b.id];
@@ -950,15 +1004,24 @@ struct BCE {
                 if (t && t->kind == TY_INT && IntBits(t->intstorage) < 64) {
                     auto [lo, hi] = IntRange(t->intstorage);
                     edges.push_back({ 0, (int)i, -lo });
+                    src(ES_INTTYPE, nullptr, v);
                     edges.push_back({ (int)i, 0, hi });
+                    src(ES_INTTYPE, nullptr, v);
                 }
-                if (Ge0(v)) edges.push_back({ 0, (int)i, 0 });
+                if (Ge0(v)) {
+                    edges.push_back({ 0, (int)i, 0 });
+                    src(ES_GE0, nullptr, v);
+                }
                 if (IsIndexT(t)) {
                     edges.push_back({ 0, (int)i, 0 });   // Unsigned, u64 too.
+                    src(ES_INDEXTYPE, nullptr, v);
                     auto at = t->ix->arr ? t->ix->arr->type : nullptr;
                     if (at && IsArrayKind(at, A_FIXED) && at->arr->size >= 0) {
                         auto upper = at->arr->size + (t->ix->upto ? 0 : -1);
-                        if (upper >= 0) edges.push_back({ (int)i, 0, std::min(upper, LENMAX) });
+                        if (upper >= 0) {
+                            edges.push_back({ (int)i, 0, std::min(upper, LENMAX) });
+                            src(ES_INDEXTYPE, nullptr, v);
+                        }
                     }
                 }
                 auto it = lelen.find(v);
@@ -966,7 +1029,10 @@ struct BCE {
                     for (auto [pid, c] : it->second) {
                         if (!LeLenHolds(b, v, pid)) continue;
                         auto li = idx(LenBase(pid));
-                        if (li >= 0) edges.push_back({ (int)i, li, c });
+                        if (li >= 0) {
+                            edges.push_back({ (int)i, li, c });
+                            src(ES_LELEN, nullptr, v, pid);
+                        }
                     }
             }
         }
@@ -976,20 +1042,46 @@ struct BCE {
                 auto [pid, slack] = IndexBoundOf(nodes[i]);
                 if (pid < 0) continue;
                 auto li = idx(LenBase(pid));
-                if (li >= 0) edges.push_back({ (int)i, li, slack });
+                if (li >= 0) {
+                    edges.push_back({ (int)i, li, slack });
+                    src(ES_INDEXTYPE, nullptr,
+                        nodes[i].kind == BK_VAR ? varof[nodes[i].id] : nullptr, pid);
+                }
             }
         small_vector<int64_t, 16> dist;
         dist.resize(nodes.size(), INF);
         dist[idx(l)] = 0;
+        // The edge each base's distance last came over, for `why`.
+        small_vector<int, 16> pred;
+        if (why) pred.resize(nodes.size(), -1);
         for (size_t round = 0; round < nodes.size(); round++) {
             auto changed = false;
-            for (auto &e : edges) {
+            for (size_t k = 0; k < edges.size(); k++) {
+                auto &e = edges[k];
                 auto a = rev ? e.b : e.a, b = rev ? e.a : e.b;
                 if (dist[a] == INF) continue;
                 auto nd = SatAdd(dist[a], e.w);
-                if (nd < dist[b]) { dist[b] = nd; changed = true; }
+                if (nd < dist[b]) {
+                    dist[b] = nd;
+                    changed = true;
+                    if (why) pred[b] = (int)k;
+                }
             }
             if (!changed) break;
+        }
+        // Every edge above is pushed with its reason; a new one without
+        // would shift the rest, so then nothing is named.
+        assert(!why || srcs.size() == edges.size());
+        if (why && !to.empty() && srcs.size() == edges.size()) {
+            // Back from the target along the edges that set each distance;
+            // the steps are bounded in case saturation left a cycle.
+            auto at = idx(to[0]);
+            for (size_t steps = 0; at >= 0 && pred[at] >= 0 && steps < nodes.size(); steps++) {
+                auto &e = edges[pred[at]];
+                auto [l, d] = Describe(srcs[pred[at]]);
+                if (!d.empty()) why->emplace(d, l);
+                at = rev ? e.b : e.a;
+            }
         }
         small_vector<int64_t, 4> r;
         for (auto &b : to) r.push_back(dist[idx(b)]);
@@ -2747,6 +2839,114 @@ struct BCE {
     }
 
     // ------------------------------------------------------------------
+    // goose claims: the reasons a removed check could not fire, in source
+    // terms. An edge of the proof is a fact, named by the statement that
+    // stated it, or an axiom, named by the type or invariant behind it.
+
+    // A line as a claim names it: in another file with its path, and
+    // outside the function the claim is about with whose text it is in.
+    string At(Line l) {
+        auto s = claimfile >= 0 && l.fileidx != claimfile
+                     ? cat(ast.sources[l.fileidx].first, ":", l.line)
+                     : cat("line ", l.line);
+        if (claimspan && !(l.fileidx == claimspan->file && l.line >= claimspan->lo &&
+                           l.line <= claimspan->hi)) {
+            auto in = InnermostSpan(fnspans, l);
+            s += in ? cat(" in ", in->sf->qname) : string(" in a global initializer");
+        }
+        return s;
+    }
+
+    string PlaceText(int pid) {
+        auto &p = places[pid];
+        return p.rootv ? cat(p.rootv->name, p.path.empty() ? "" : "...", ".len") : "a length";
+    }
+
+    string NodeText(Node *n) {
+        auto at = At(n->line);
+        if (Is<ForLoop>(n)) return cat("the for loop at ", at);
+        if (Is<While>(n)) return cat("the while condition at ", at);
+        if (Is<IfExpr>(n)) return cat("the if condition at ", at);
+        if (Is<MatchExpr>(n)) return cat("the match at ", at);
+        if (Is<LoopExpr>(n)) return cat("the loop at ", at);
+        if (Is<Index>(n)) return cat("the check of ", ExprText(n), " at ", at);
+        if (Is<SliceExpr>(n)) return cat("the slice ", ExprText(n), " at ", at);
+        if (auto d = Is<VarDecl>(n); d && d->defs.size() == 1 && d->defs[0]) {
+            // An inlined call binds its parameters as declarations at the
+            // call, of variables whose text is in the callee.
+            auto def = d->defs[0];
+            if (d->inits.size() == 1 && d->inits[0] &&
+                InnermostSpan(fnspans, def->line) != InnermostSpan(fnspans, d->line))
+                return cat("the call at ", at, " passing ", ExprText(d->inits[0]), " as ",
+                           def->name);
+            return cat("the declaration of ", d->defs[0]->name, " at ", at);
+        }
+        if (Is<Assign>(n) || Is<IncDec>(n)) return cat("the assignment at ", at);
+        if (auto c = Is<Call>(n); c && c->builtin == B_ASSERT) return cat("the assert at ", at);
+        if (Is<Binary>(n) || Is<Unary>(n) || Is<AsCast>(n)) return cat(ExprText(n), " at ", at);
+        return cat(at);
+    }
+
+    // An edge's reason, and where it is (for ordering); empty for an axiom
+    // every length or value has, which explains nothing.
+    pair<Line, string> Describe(const EdgeSrc &e) {
+        auto vl = e.v ? e.v->line : Line {};
+        switch (e.kind) {
+            case ES_FACT:
+                if (!e.n) return { Line {}, "what every call site passes" };
+                return { e.n->line, NodeText(e.n) };
+            case ES_TMP:
+                if (!e.n) return {};
+                return { e.n->line, NodeText(e.n) };
+            case ES_CAP:
+                return { Line {}, cat("the capacity of ", PlaceText(e.pid)) };
+            case ES_INTTYPE:
+                return { vl, cat("the range of ", e.v->name, "'s type") };
+            case ES_GE0:
+                return { vl, cat(e.v->name, " >= 0 at every write") };
+            case ES_INDEXTYPE:
+                if (!e.v) return { Line {}, "an index type" };
+                return { vl, cat("the index type of ", e.v->name) };
+            case ES_LELEN:
+                return { vl, cat(e.v->name, " <= ", PlaceText(e.pid), " at every write") };
+            default:
+                return {};
+        }
+    }
+
+    // Adds to `why` the reasons on the shortest proof of l <= r + c.
+    void Explain(Base l, Base r, map<string, Line> &why) {
+        if (l == r) return;
+        DistsFrom(l, span(&r, 1), false, &why);
+    }
+
+    int claimfile = -1;             // The file of the function a claim is reported in,
+    const Span *claimspan = nullptr;   // and its lines.
+
+    // Records one judgement of the check at n.
+    void RecordClaim(Node *n, bool removed, const string &keptwhy,
+                     std::initializer_list<pair<Base, Base>> proof) {
+        if (!claims) return;
+        auto &c = claimout[{ n->line.fileidx, n->line.line, n->line.col }];
+        if (c.what.empty()) {
+            c.line = n->line;
+            c.what = ExprText(n);
+        }
+        if (!removed) {
+            if (!c.kept) c.keptwhy = keptwhy;
+            c.kept = true;
+            return;
+        }
+        if (fnspans.empty())
+            for (auto sf : ast.functions) if (sf->body) fnspans.push_back(SpanOf(sf));
+        claimfile = n->line.fileidx;
+        claimspan = InnermostSpan(fnspans, n->line);
+        for (auto &[l, r] : proof) Explain(l, r, c.by);
+        claimfile = -1;
+        claimspan = nullptr;
+    }
+
+    // ------------------------------------------------------------------
     // Judging.
 
     void RecordLine(Line l, bool elided) {
@@ -2773,6 +2973,9 @@ struct BCE {
             if (ok) { ix->nobc = true; idxelided++; }
             RecordLine(ix->line, ok);
             if (!ok) KeptInCheckfree(ix->line, KeptWhy(ix->idx, ix->obj, it, lent, -1));
+            if (claims)
+                RecordClaim(ix, ok, ok ? string() : KeptWhy(ix->idx, ix->obj, it, lent, -1),
+                            { { Zero(), it.b }, { it.b, lent.b } });
         }
         CheckedFacts(it, lent, -1);
     }
@@ -2807,6 +3010,10 @@ struct BCE {
             if (ok) { ac->nobc = true; idxelided++; }
             RecordLine(ac->line, ok);
             if (!ok) KeptInCheckfree(ac->line, KeptWhy(ac->child, nullptr, xt, lent, slack, t));
+            if (claims)
+                RecordClaim(ac, ok,
+                            ok ? string() : KeptWhy(ac->child, nullptr, xt, lent, slack, t),
+                            { { Zero(), xt.b }, { xt.b, lent.b } });
         }
         CheckedFacts(xt, lent, slack);
     }
@@ -2888,6 +3095,78 @@ struct BCE {
     // The errors, each where the check is, with its source line.
     // The checks kept in checkfree functions, as one error reporting them
     // all: each at its line, which the text echoes.
+    // The claims report: per function whose text holds checks, in source
+    // order, how many it has and how many were removed, the reasons the
+    // removed ones' proofs went through (with how many checks each served),
+    // and each kept check with why. The standard library's are left out.
+    string ClaimsReport() {
+        if (fnspans.empty())
+            for (auto sf : ast.functions) if (sf->body) fnspans.push_back(SpanOf(sf));
+        struct Fn {
+            const Span *span;
+            int total = 0, removed = 0;
+            map<string, pair<Line, int>> by;
+            vector<const Claim *> kept;
+        };
+        map<tuple<int, int, int>, Fn> fns;   // (file, first line, -last line): outer first.
+        for (auto &[k, c] : claimout) {
+            if (ast.StdlibFile(c.line.fileidx)) continue;
+            auto span = InnermostSpan(fnspans, c.line);
+            auto key = span ? make_tuple(span->file, span->lo, -span->hi)
+                            : make_tuple(c.line.fileidx, 0, 0);
+            auto &f = fns[key];
+            f.span = span;
+            f.total++;
+            if (c.kept) {
+                f.kept.push_back(&c);
+            } else {
+                f.removed++;
+                for (auto &[b, l] : c.by) {
+                    auto &e = f.by[b];
+                    e.first = l;
+                    e.second++;
+                }
+            }
+        }
+        string out;
+        int total = 0, removed = 0;
+        for (auto &[k, f] : fns) {
+            total += f.total;
+            removed += f.removed;
+            claimfile = get<0>(k);
+            auto file = ast.sources[get<0>(k)].first;
+            if (f.span) {
+                auto sf = f.span->sf;
+                out += cat(sf->qname, " (", file, ":", sf->line.line, ")");
+                if (sf->checkfree) out += ": checkfree";
+            } else {
+                out += cat("global initializers (", file, ")");
+            }
+            out += cat("\n  ", f.removed, " of ", f.total, " bounds check",
+                       f.total == 1 ? "" : "s", " removed\n");
+            if (!f.by.empty()) {
+                // The reasons that served the most checks first, then in
+                // source order.
+                vector<pair<string, pair<Line, int>>> by(f.by.begin(), f.by.end());
+                auto pos = [](const Line &l) { return make_tuple(l.fileidx, l.line, l.col); };
+                std::stable_sort(by.begin(), by.end(), [&](auto &a, auto &b) {
+                    if (a.second.second != b.second.second)
+                        return a.second.second > b.second.second;
+                    return pos(a.second.first) < pos(b.second.first);
+                });
+                out += "  by:";
+                for (auto &[why, ln] : by)
+                    out += cat("\n    ", why, ln.second > 1 ? cat(" (", ln.second, ")") : "");
+                out += "\n";
+            }
+            for (auto c : f.kept)
+                out += cat("  kept at ", At(c->line), ": ", c->what, ": ", c->keptwhy, "\n");
+        }
+        claimfile = -1;
+        out += cat(removed, " of ", total, " bounds checks removed\n");
+        return out;
+    }
+
     CompileError CheckfreeError() {
         CompileError e;
         for (auto &f : checkfreefails) {
@@ -2998,6 +3277,9 @@ struct BCE {
             else
                 why = cat("nothing shows the upper bound <= ", ExprText(se->obj), ".len");
             KeptInCheckfree(se->line, cat("slice ", ExprText(se), ": ", why));
+            RecordClaim(se, false, why, {});
+        } else {
+            RecordClaim(se, true, "", { { Zero(), lot.b }, { lot.b, hit.b }, { hit.b, lent.b } });
         }
     }
 
@@ -3156,7 +3438,14 @@ struct BCE {
     // Analyzes `n` in its program position; false when control provably does
     // not continue past it. Value positions discard that (an expression only
     // fails to complete by diverging, which the enclosing statement sees).
-    bool Walk(Node *n) { return n ? n->BceWalk(*this) : true; }
+    bool Walk(Node *n) {
+        if (!n) return true;
+        auto outer = curnode;
+        curnode = n;
+        auto r = n->BceWalk(*this);
+        curnode = outer;
+        return r;
+    }
 
     void Mark(Node *n) { if (n) n->BceMark(*this); }
 
@@ -3400,7 +3689,8 @@ struct BCE {
         for (auto &f : a.facts)
             for (auto &g : b.facts)
                 if (f.l == g.l && f.r == g.r) {
-                    r.facts.push_back({ f.l, f.r, std::max(f.c, g.c) });
+                    // The bound kept is the weaker one, so it is that one's reason.
+                    r.facts.push_back({ f.l, f.r, std::max(f.c, g.c), f.c >= g.c ? f.why : g.why });
                     break;
                 }
         for (auto &l : a.lins)
@@ -3459,8 +3749,8 @@ struct BCE {
             for (auto &ph : phis) {
                 auto &t = first ? ph.ta : ph.tb;
                 if (t.b == ph.p && !t.off) continue;
-                flow.facts.push_back({ ph.p, t.b, t.off });
-                flow.facts.push_back({ t.b, ph.p, SatSub(0, t.off) });
+                flow.facts.push_back({ ph.p, t.b, t.off, curnode });
+                flow.facts.push_back({ t.b, ph.p, SatSub(0, t.off), curnode });
             }
             vector<int64_t> out;
             out.reserve(phis.size() * to.size() * 2);
@@ -3494,7 +3784,7 @@ struct BCE {
                             known = true;
                             break;
                         }
-                    if (!known) extra.push_back({ l, rb, c });
+                    if (!known) extra.push_back({ l, rb, c, curnode });
                 }
         auto room = MAXFACTS > r.facts.size() ? MAXFACTS - r.facts.size() : 0;
         if (extra.size() > room) extra.resize(room);
