@@ -345,8 +345,8 @@ data...]`, inline, packed (exact layouts in Appendix C).
 
 A size or capacity `k` is fixed at compile time, as is the count `n` of a
 fill literal `[v; n]` (§4.2). A name in a size or count is a named constant
-(a `let` or `const` global, §11.1), and resolves as any name does,
-lexically first. Such an expression may also use `X.len` of a global `X`
+(a `let` or `const` global, §11.1, or an inferred integer generic
+parameter), and resolves as any name does, lexically first. Such an expression may also use `X.len` of a global `X`
 whose declaration fixes its length, and `X.cap` of a global whose
 declaration fixes its capacity (`const names = ["a", "bc"]; var counts:
 i64[names.len];`). A written type `T[k]` fixes the length, and `T[..k]`
@@ -370,9 +370,16 @@ it. A size is also
 an error where it names one of a function's or a block's parameters or
 type parameters in that function's or block's parameter and result types,
 or one of a generic struct's or enum's type parameters in its field
-types. A type parameter stands for a type, and there are no size
-parameters (`fn f<N>(a: i64[N])` is an error). The names in a type
-alias's sizes resolve where the alias is declared.
+types. A type parameter stands for a type (`fn f<N>(a: i64[N])` is an
+error). An ordinary function can instead declare an integer generic
+parameter, `fn f<i64 N>(a: i64[N])` or `fn f<i64 N>(a: u8[..N]&)`.
+`N` is inferred from a fixed length or static capacity in an argument's
+type, not its current runtime length. A name inferred in several arguments
+must have the same value in each. It can be used as a typed `i64` constant
+in the body and directly as an array extent. This form does not accept
+explicit integer arguments or expressions in dependent array extents, and
+is not supported on generic structs, enums or coroutines. The names in a
+type alias's sizes resolve where the alias is declared.
 
 Indexing is bounds-checked: against `k` for fixed arrays (with checks
 statically elided where provable), and against the current length for all
@@ -4766,7 +4773,8 @@ it leaves the caller's own facts about `src` intact.
   makes `count(xs)` an error. A type parameter bound to a type is not a
   value (in `fn f<N>(x: N)`, `N` as an expression is an error, and `::N`
   names a global `N`). No type parameter or nested function is a constant
-  that a size or a match pattern may name (§3.3, §8.1). A function name's
+  that a size or a match pattern may name (§3.3, §8.1); an inferred integer
+  generic parameter is an `i64` constant (§3.3). A function name's
   overload set is the set of the first namespace in this order that
   declares the name at all; sets never merge across namespaces (a
   namespaced `hash` overload reaches the global integer overloads as

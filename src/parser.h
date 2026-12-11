@@ -653,17 +653,25 @@ struct Parser {
     }
 
     // `kept`, where given, is moved past each whole parameter (ParseMembers).
-    void ParseGenerics(vector<GenericParam> &generics, Ast::DeclMark *kept = nullptr) {
+    void ParseGenerics(vector<GenericParam> &generics, Ast::DeclMark *kept = nullptr,
+                       bool allow_integer = false) {
         if (lex.tok != T_LT) return;
         Role(R_ANGLE_OPEN);
         lex.Next();
         for (;;) {
             GenericParam g;
+            if (IsNext(T_TI64)) {
+                if (!allow_integer) Error("integer generic parameters are supported only on ordinary functions");
+                g.integer = true;
+            }
             g.line = CurLine();
             g.name = ExpectIdent("generic parameter list");
             for (auto &prev : generics)
                 if (prev.name == g.name) Error(cat("duplicate type parameter name: ", g.name));
-            if (IsNext(T_COLON)) g.bound = ParseType();
+            if (IsNext(T_COLON)) {
+                if (g.integer) Error("an integer generic parameter takes no type bound");
+                g.bound = ParseType();
+            }
             generics.push_back(g);
             KeepMember(kept);
             if (!IsNext(T_COMMA)) break;
@@ -680,9 +688,23 @@ struct Parser {
     void BindGenericNames(size_t firsttype, const vector<GenericParam> &generics) {
         for (auto i = firsttype; i < ast.alltypes.size(); i++) {
             auto t = ast.alltypes[i];
+            if (t->kind == TY_ARRAY && t->arr->sizeexpr) {
+                if (auto id = Is<Ident>(t->arr->sizeexpr); id && !id->extentmatched) {
+                    for (auto &g : generics) if (id->name == g.name) {
+                        id->extentmatched = true;
+                        id->generic_extent = g.integer;
+                        if (g.integer) t->arr->sizeparam = g.name;
+                        break;
+                    }
+                }
+            }
             if (t->kind != TY_UNRESOLVED) continue;
             for (auto &g : generics)
-                if (t->named->name == g.name) { t->kind = TY_GENERIC; break; }
+                if (t->named->name == g.name) {
+                    t->kind = TY_GENERIC;
+                    t->named->integerparam = g.integer;
+                    break;
+                }
         }
     }
 
@@ -974,7 +996,8 @@ struct Parser {
         // function stands, with no body (SFunction::brokensig). A nested one
         // is lost with the statement it is, as the block recovers.
         auto header = [&](Ast::DeclMark *kept) {
-            ParseGenerics(sf->generics, kept);
+            ParseGenerics(sf->generics, kept,
+                          !sf->iscoro && !sf->isextern && !sf->isexport && !sf->isthread);
             if (lex.tok == T_LPAREN) Role(R_LIST);
             Expect(T_LPAREN, "function declaration");
             while (lex.tok != T_RPAREN) {
@@ -982,6 +1005,9 @@ struct Parser {
                 p.isvar = IsNext(T_VAR);
                 p.line = CurLine();
                 p.name = ExpectIdent("parameter list");
+                for (auto &g : sf->generics)
+                    if (g.integer && g.name == p.name)
+                        Error(cat("parameter ", p.name, " shadows an integer generic parameter"));
                 for (auto &prev : sf->params)
                     if (prev.name == p.name) Error(cat("duplicate parameter name: ", p.name));
                 if (IsNext(T_COLON)) p.type = ParseType();

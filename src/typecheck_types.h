@@ -736,6 +736,8 @@ inline void TypeCheck::ValidateLinearField(TypeExpr *ft, const Field &f, string_
 inline void TypeCheck::ValidateType(TypeExpr *t, Line l, int pos) {
     if (t->lq) ValidateLinear(t, l, pos);
     switch (t->kind) {
+        case TY_CONSTARG:
+            Error(l, "an integer generic argument is a value, not a type");
         case TY_GENERIC:
             if (t->named->opaque) return;
             Error(l, cat("unknown type: ", t->named->name));

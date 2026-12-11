@@ -765,7 +765,9 @@ inline VarDef *TypeCheck::LookupVar(string_view name, string_view ns, Node *use)
 // neither: the name resolves in the namespace, then globally.
 inline const char *TypeCheck::ScopeNameKind(string_view name) {
     const FnValBind *fn;
-    if (LookupTypeParam(name, fn) || fn) return "type parameter";
+    if (auto t = LookupTypeParam(name, fn))
+        return t->kind == TY_CONSTARG ? "integer generic parameter" : "type parameter";
+    if (fn) return "type parameter";
     if (LookupLocalFn(name)) return "nested function";
     return nullptr;
 }
@@ -826,8 +828,8 @@ inline void TypeCheck::DefaultScopeName(string_view name, Node *at, bool fnonly)
 // wins, then the first after it (LookupLocalFns).
 inline void TypeCheck::DeclareLocalFn(FnDecl *fd) {
     for (auto &p : fd->sf->params)
-        if (p.type) ConstNamesIn(p.type);
-    for (auto t : fd->sf->rets) ConstNamesIn(t);
+        if (p.type) ConstNamesIn(p.type, &fd->sf->generics);
+    for (auto t : fd->sf->rets) ConstNamesIn(t, &fd->sf->generics);
     auto top = (int)frames.size() - 1;
     auto &fr = frames[top];
     auto &site = declsites.emplace_back();

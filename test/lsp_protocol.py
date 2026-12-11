@@ -835,6 +835,10 @@ def check_lsp_protocol(exe, base):
     const_hover = fixtures / "const_hover.goose"
     chtext = const_hover.read_text(encoding="utf-8")
     queries(const_hover, chtext, open_fixture(const_hover, chtext))
+    # Integer generic names denote typed constants rather than types.
+    integer_generics = fixtures / "integer_generics.goose"
+    igtext = integer_generics.read_text(encoding="utf-8")
+    queries(integer_generics, igtext, open_fixture(integer_generics, igtext))
 
     # Roots as files open and close (docs/design/language_server.md §4),
     # judged by the diagnostics an editor has once a request has had the

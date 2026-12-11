@@ -60,6 +60,12 @@ inline void ResolveTypeNames(Ast &ast) {
     // may be shared with a `const` copy of its node (Ast::ConstOf), which is
     // classified on its own, so the arguments are copied out of it.
     for (auto t : ast.alltypes) {
+        if (t->kind == TY_GENERIC && t->named->integerparam && !t->named->expansionbinding) {
+            auto nm = t->named;
+            ErrorAt(t, nm, cat("integer generic parameter ", nm->name, " is a value, not a type"), nm->name);
+            MakeUnknown(t, nm, nm->name);
+            continue;
+        }
         if (t->kind != TY_UNRESOLVED) continue;
         auto nm = t->named;
         if (auto s = ast.LookupStruct(nm->name, nm->ns)) {

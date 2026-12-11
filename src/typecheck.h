@@ -598,7 +598,7 @@ struct TypeCheck {
             case TY_ENUM:
                 for (auto a : t->enu->args) if (NamesGeneric(a, name)) return true;
                 return false;
-            case TY_ARRAY:   return NamesGeneric(t->arr->sub, name);
+            case TY_ARRAY:   return t->arr->sizeparam == name || NamesGeneric(t->arr->sub, name);
             case TY_SLICE:   return NamesGeneric(t->sub, name);
             case TY_REF:     return NamesGeneric(t->ref->sub, name);
             case TY_VARIANT: return NamesGeneric(t->var->adt, name);
@@ -922,6 +922,7 @@ struct TypeCheck {
 
     // Evaluated A_FIXED size / A_LIMITED capacity, cached in the shared detail.
     int64_t ArraySize(TypeArray *a) {
+        if (!a->sizeparam.empty()) Error(a->sizeexpr, cat("unbound integer generic parameter ", a->sizeparam));
         if (a->size < 0 && a->sizeexpr) {
             auto v = ConstIntOrError(a->sizeexpr, "array size");
             if (v < 0) Error(a->sizeexpr, "array size cannot be negative");
@@ -951,7 +952,7 @@ struct TypeCheck {
     // ConstIntValue takes as globals, checked where they are written.
     void ConstName(Ident *id, const char *what);
     void ConstNames(Node *n, const char *what);
-    void ConstNamesIn(TypeExpr *t);
+    void ConstNamesIn(TypeExpr *t, const vector<GenericParam> *own = nullptr);
     void SignatureNames(const vector<Param> &params, const vector<TypeExpr *> &rets,
                         const vector<GenericParam> &generics);
     void TypeParamSizes(TypeExpr *t, const vector<GenericParam> &generics);
@@ -1001,6 +1002,7 @@ struct TypeCheck {
         switch (a->kind) {
             case TY_INT:  return a->intstorage == b->intstorage && SameIndex(a, b);
             case TY_FLT:  return a->fltstorage == b->fltstorage;
+            case TY_CONSTARG: return a->constarg == b->constarg;
             case TY_BOOL: case TY_VOID: case TY_FN: return true;
             case TY_STRUCT: {
                 if (a->struc->st != b->struc->st) return false;
@@ -1013,6 +1015,7 @@ struct TypeCheck {
             case TY_ARRAY: {
                 auto &x = *a->arr, &y = *b->arr;
                 if (x.akind != y.akind || !TypeEq(x.sub, y.sub)) return false;
+                if (!x.sizeparam.empty() || !y.sizeparam.empty()) return x.sizeparam == y.sizeparam;
                 switch (x.akind) {
                     case A_FIXED:   return ArraySize(a->arr) == ArraySize(b->arr);
                     case A_VAR: {
@@ -1121,6 +1124,8 @@ struct TypeCheck {
                 if (!t->named->expansionerror.empty()) Error(t->line, string(t->named->expansionerror));
                 auto b = LookupBindingOuter(t->named->name);
                 if (!b) return t;  // Unknown name; ValidateType reports it.
+                if (b->kind == TY_CONSTARG)
+                    Error(t->line, cat("integer generic parameter ", t->named->name, " is a value, not a type"));
                 if (!t->named->args.empty())
                     Error(t->line, cat("generic parameter ", t->named->name,
                                        " takes no type arguments"));
@@ -1145,11 +1150,22 @@ struct TypeCheck {
             }
             case TY_ARRAY: {
                 auto sub = Subst(t->arr->sub);
-                if (sub == t->arr->sub) return t;
+                auto arg = t->arr->sizeparam.empty() ? nullptr : LookupBindingOuter(t->arr->sizeparam);
+                if (!arg && sub == t->arr->sub) return t;
                 auto n = ast.NewType(TY_ARRAY, t->line);
                 n->arr = ast.NewDetail<TypeArray>();
                 *n->arr = *t->arr;
                 n->arr->sub = sub;
+                if (arg) {
+                    if (arg->kind != TY_CONSTARG)
+                        Error(t->arr->sizeexpr, cat(t->arr->sizeparam, " is not an integer generic argument"));
+                    // Never cache an instantiation's size in the shared declaration.
+                    auto size = ast.New<IntLit>(t->arr->sizeexpr->line, arg->constarg);
+                    size->fixedtype = ast.inttypes[IS_I64];
+                    n->arr->sizeexpr = size;
+                    n->arr->size = arg->constarg;
+                    n->arr->sizeparam = {};
+                }
                 return n;
             }
             case TY_SLICE: {
@@ -2511,7 +2527,8 @@ struct TypeCheck {
     TypeExpr *LitElemsAt(const Val &av, TypeExpr *dt, bool &tofloat, string *why = nullptr);
     bool HasGenerics(TypeExpr *t);
     bool HasOpaque(TypeExpr *t);
-    bool BindTypes(TypeExpr *pt, TypeExpr *at, vector<pair<string_view, TypeExpr *>> &b);
+    bool BindTypes(TypeExpr *pt, TypeExpr *at, vector<pair<string_view, TypeExpr *>> &b,
+                   bool *extent_mismatch = nullptr);
     TypeExpr *SubstOwn(TypeExpr *pt, vector<pair<string_view, TypeExpr *>> &b);
     Val TryDispatch(Call *c, vector<SFunction *> &cands, FnSpec *env, vector<Node *> &argnodes,
                     vector<Val> &argvals, string_view name, const FlowMark &entry,
@@ -3625,6 +3642,9 @@ struct TypeCheck {
     }
 
     void CheckExemplar(SFunction *sf) {
+        // A size is not an opaque type; an arbitrary size would give the
+        // editor false diagnostics. Analyze actual instantiations instead.
+        for (auto &g : sf->generics) if (g.integer) return;
         auto spec = ast.NewFnSpec();
         spec->sf = sf;
         for (auto &g : sf->generics) spec->bindings.push_back({ g.name, OpaqueType(g.name) });
