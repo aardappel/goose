@@ -2596,8 +2596,10 @@ one thing *consumes* it:
   element pushed onto an array, a `replace`;
 * binding it to a variable whose declaration writes the type:
   `let b: linear Conn& = a;` moves, and `a` holds nothing afterwards;
-* a `defer` that does one of these, which claims it for every exit of the
-  block the `defer` is in.
+* a `defer` that does one of these, or takes or replaces it, which claims it
+  for every exit of the block the `defer` is in. The body runs after the
+  code at those exits, so it must leave the variable empty or consumed: a
+  value it stored there would be held past every exit.
 
 Every other use *borrows* it as its plain type: reading and writing through
 it, passing it to a parameter declared `Conn&` or left untyped, comparing

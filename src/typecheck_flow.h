@@ -2440,23 +2440,35 @@ inline void TypeCheck::CheckDefer(Defer *d) {
     for (auto v : narrowedglobals)
         if (v->isvar || v->linear) v->narrowed = nullptr;
     auto linearbefore = SaveLinear();
-    set<VarDef *> unnarrows;
+    set<VarDef *> unnarrows, linearops;
     PushScope(SK_DEFER, d);
     {
         Saved<int> db(deferbodies, deferbodies + 1);
         Saved<set<VarDef *> *> du(deferunnarrows, &unnarrows);
+        Saved<set<VarDef *> *> dl(deferlinear, &linearops);
         CheckBlockVal(d->body, nullptr, false);
     }
     PopScope();
-    // A defer in this one's body runs within it, so what it un-narrows this
-    // body does as well.
+    // A defer in this one's body runs within it, so what it un-narrows and
+    // what it does to a linear variable this body does as well.
     if (deferunnarrows) deferunnarrows->insert(unnarrows.begin(), unnarrows.end());
-    // A linear variable the body consumes it claims (docs/design/ownership.md
-    // 4.3): every exit of the block the defer is written in then releases
-    // it, and until one does the code after the defer may still use it.
+    if (deferlinear) deferlinear->insert(linearops.begin(), linearops.end());
+    // A linear variable the body consumes, takes or replaces it claims
+    // (docs/design/ownership.md 4.3), whether it holds a value here or is
+    // empty: every exit of the block the defer is written in then releases
+    // it, and until one does the code after the defer may borrow it but not
+    // move it on, which would leave the handle's bits for the body to release
+    // again. The body runs after that code, so it must leave the variable
+    // holding nothing.
     vector<VarDef *> claimed;
-    for (auto &[v, before] : linearbefore.vars)
-        if (v->lin.state == LS_CONSUMED && before.state == LS_HELD) claimed.push_back(v);
+    for (auto &[v, before] : linearbefore.vars) {
+        if (!v->linear || (!linearops.count(v) && v->lin.state == before.state)) continue;
+        if (reachable && (v->lin.state == LS_HELD || v->lin.state == LS_MIXED))
+            Error(d, cat(v->name, " may hold a value when the defer body ends, and nothing at the "
+                         "exits runs after it to release that: a defer that takes, replaces or "
+                         "assigns a linear variable must leave it empty or consumed"));
+        if (before.state == LS_HELD || before.state == LS_EMPTY) claimed.push_back(v);
+    }
     RestoreFlow(saved);
     RestoreLinear(linearbefore);
     for (auto v : claimed) {

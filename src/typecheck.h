@@ -1673,6 +1673,12 @@ struct TypeCheck {
     void NoteDeferUnnarrow(VarDef *vd) {
         if (deferunnarrows) deferunnarrows->insert(vd);
     }
+    // While a defer body is checked, the linear variables it consumes,
+    // takes, replaces or assigns whole (CheckDefer).
+    set<VarDef *> *deferlinear = nullptr;
+    void NoteDeferLinear(VarDef *vd) {
+        if (deferlinear) deferlinear->insert(vd);
+    }
     void RunDeferKills(int fromscope);
     // vd, about to be narrowed, joins narrowedglobals if it is a global.
     void NoteNarrowed(VarDef *vd) {
