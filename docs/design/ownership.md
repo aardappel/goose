@@ -647,6 +647,7 @@ suspended frame cannot own a data stack. Add: no `own` local may be in scope
 at one, because a suspended frame cannot discharge an obligation. The fix
 the error names is the fix §7.8 names for growable data: own it outside.
 
+<!-- fragment -->
 ```goose
 struct Conn { fd: i64, inbuf: u8[..4096], scratch: own u8[:] }   // the run is the connection's
 
@@ -732,6 +733,7 @@ scope at a yield makes the frame `own`". What it buys is that cleanup can be
 written inside the coroutine, next to the acquisition, and is guaranteed to
 run exactly once, on the normal exit or on cancellation, whichever comes:
 
+<!-- fragment -->
 ```goose
 coro fn serve(c: Conn&) resume Event {
     loop {

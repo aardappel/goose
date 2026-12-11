@@ -482,6 +482,7 @@ The construct is a `for` loop whose iterations the programmer declares
 independent, with one or two words in front that say where those
 iterations may run:
 
+<!-- fragment -->
 ```goose
 simd for i in n { ... }             // lanes: this thread, iterations on SIMD lanes
 par for i in n { ... }              // threads: contiguous chunks on the pool, a plain loop in each
@@ -490,6 +491,7 @@ par simd for i in n { ... }         // both: chunks on threads, lanes within eac
 
 Each takes every range form `for` has:
 
+<!-- fragment -->
 ```goose
 par for i in a..b { ... }           // a range
 par for x in arr { ... }            // element copies: the body reads arr
@@ -536,6 +538,7 @@ costs what a `for` costs to enter. This is the form for an inner loop
 over pixels, for any loop that already runs inside a child, and for a
 loop the programmer wants vectorized without threads:
 
+<!-- fragment -->
 ```goose
 fn scale(xs: f32[:], s: f32) {
     simd for &x in xs { x = x * s; }        // one thread; lanes; iteration i owns xs[i]
@@ -550,6 +553,7 @@ written. This is the form for an outer loop over rows or over `chunk`
 indices, and the only form whose body may hold growable locals
 ([4.5](#45-stackless-and-stackful-bodies)):
 
+<!-- fragment -->
 ```goose
 fn count_distinct(rows: const i64[:], bits: i64, distinct: i64[:]) {
     par for k in P {                        // threads; one chunk of rows each
@@ -566,6 +570,7 @@ thread's chunk loop is a `simd for`. This is OpenMP's `parallel for simd`
 [3.1](#31-thread-level-and-lane-level-side-by-side) emits for a 1-D
 kernel; it is the form for a flat loop over a large array:
 
+<!-- fragment -->
 ```goose
 fn saxpy(ys: f32[:], xs: const f32[:], a: f32) {
     assert(xs.len == ys.len);
@@ -935,6 +940,7 @@ and run on today's compiler).
 of the column, writes survivors into the same chunk of the output, and
 reports how many:
 
+<!-- fragment -->
 ```goose
 let P = 8;
 
@@ -958,6 +964,7 @@ removes it.
 **Probe**, stackless, structural, with a shared table. The table is read
 by every iteration at once and written by none:
 
+<!-- fragment -->
 ```goose
 struct Slot { key: i64, val: i64 }
 
@@ -981,6 +988,7 @@ fn probe(keys: const i64[:], table: const Slot[:], out: i64[:], found: i64[:]) {
 partitions of one table are disjoint runs given by an offsets array; each
 iteration fills its own:
 
+<!-- fragment -->
 ```goose
 fn build(rows: const i64[:], table: Slot[:], bounds: const i64[:]) {
     par for k in bounds.len - 1 {
@@ -1001,6 +1009,7 @@ group-by whose per-partition size is not known in advance. The body
 declares a growable, so it runs on threads with a stack block each, and
 reports a fixed-size summary per iteration:
 
+<!-- fragment -->
 ```goose
 fn count_distinct(rows: const i64[:], bits: i64, distinct: i64[:]) {
     par for k in P {
@@ -1023,6 +1032,7 @@ fn count_distinct(rows: const i64[:], bits: i64, distinct: i64[:]) {
 reduction; the float sum goes through partials so that its order is the
 program's:
 
+<!-- fragment -->
 ```goose
 fn totals(a: const f64[:], b: const f64[:], partial: f64[:]) -> i64 {
     assert(a.len == b.len && partial.len == P);
@@ -1043,6 +1053,7 @@ threads, pixels on lanes. The row slice of `dst` is owned by the proven
 rule (rows are disjoint for distinct `y`), the inner `simd for` is the
 lane loop, and nothing else is written:
 
+<!-- fragment -->
 ```goose
 fn blur(src: const u8[:], dst: u8[:]) {
     assert(src.len == W * H && dst.len == W * H);

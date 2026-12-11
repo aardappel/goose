@@ -24,6 +24,7 @@ do not put several growing arrays into one contiguous byte image, relocate
 fields on growth, or introduce a heap allocator. Every simultaneously live
 resizable component is still on top of its own data stack.
 
+<!-- fragment -->
 ```goose
 root struct ParserState {
     tokens: Token[>..] = [],
@@ -99,6 +100,7 @@ stored component with its existing internal layout. A root struct itself is
 never such a by-value component in v1. Variable-size ordinary fields likewise
 retain their construction rules; the enclosing root has no contiguous image.
 
+<!-- fragment -->
 ```goose
 struct Context { parser: ParserState& }   // Borrowing is allowed.
 struct Object { parser: ParserState }     // Owning containment is an error.
@@ -335,6 +337,7 @@ array operator overloading merely to disguise a container's `items` field.
 
 `import slot_pool;` provides a fixed-size slot allocator:
 
+<!-- fragment -->
 ```goose
 root struct slot_pool<T> {
     items: T[>..] = [],

@@ -118,6 +118,7 @@ empty freelist and all slots live, consistent with §5.4.
 
 ## 5. The builtins
 
+<!-- fragment -->
 ```goose
 fn to_bytes(a) -> u8[>..]                            // the image, as a fresh value
 fn to_bytes(a, out: u8[>..]&)                        // the image, appended to a builder

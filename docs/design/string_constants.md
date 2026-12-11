@@ -45,6 +45,7 @@ and the numbers are in §5.
 
 The original reproducer:
 
+<!-- fragment -->
 ```goose
 struct Box { s: u8[:] }
 thread_fn worker() {
@@ -119,6 +120,7 @@ every existing lifetime rule.
 **Language impact.** The lifetime rules restrict existing uses. A slice of a local
 cannot be returned or stored outside its scope, so these no longer compile:
 
+<!-- fragment -->
 ```goose
 fn name(s: Shape) -> u8[:] { match s { Circle c => "circle", … } }   // 05_shapes, 19_vm
 let verdict = block { guard p.alive else { break "gone"; } … };      // 01_tour

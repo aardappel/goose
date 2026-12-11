@@ -12,6 +12,7 @@
 Files can declare a namespace and refer to declarations by qualified names.
 This extends the existing import loader and whole-program compiler.
 
+<!-- fragment -->
 ```goose
 // image/filters.goose
 namespace image;

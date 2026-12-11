@@ -183,6 +183,7 @@ declare, which nothing enforces.
 
 ### 4.2 Declaring a dependency
 
+<!-- fragment -->
 ```goose
 import gfx from "aardappel/goose_gfx@v1";                 // GitHub, tag v1
 import mylib from "github.com/joe/mylib@3f2c1a9";         // a host, a commit

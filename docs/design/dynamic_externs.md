@@ -164,6 +164,7 @@ platform.
 spelling this platform should open. Like every list in a sidecar, it can
 take the `_windows`, `_linux` and `_macos` suffixes (`packages.h`):
 
+<!-- fragment -->
 ```goose
 // myprog.build
 dylibs_linux = ["SDL2=libSDL2-2.0.so.0"];     // the soname every distro installs

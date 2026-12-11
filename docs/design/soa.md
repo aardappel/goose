@@ -27,6 +27,7 @@ field paths. Sorting, slicing, serialization, and passing an element by
 reference would require copying the data into ordinary storage. The feature
 is not implemented.
 
+<!-- fragment -->
 ```goose
 import std;
 import vec;

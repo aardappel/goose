@@ -209,6 +209,7 @@ repository are the nested ones, where freeing a slot must also free what
 that slot's element owns in another pool. The pool declares what to do
 with an element as its slot or run is given back:
 
+<!-- fragment -->
 ```goose
 reusable var nodes: Node[>..] = [] { runs.free_slice(it.entries); };
 ```
@@ -256,6 +257,7 @@ For the case "allocated in this scope, released at its end", there could be
 a form where the compiler writes the `defer` and the checker forbids
 escape:
 
+<!-- fragment -->
 ```goose
 scoped let s = pool.alloc_slice(n);     // freed when this block ends; cannot escape
 ```
@@ -576,6 +578,7 @@ then, if the ui context cannot be created, writes the error and returns
 without `gfx::close()`. The leak is harmless because the process ends, but
 every handle API produces code of this shape. With `defer`:
 
+<!-- fragment -->
 ```goose
 guard gfx::open("Goose: a ui to-do list", 760, 520, gfx::WINDOW_RESIZABLE) else { … }
 defer gfx::close();
@@ -605,6 +608,7 @@ recursive fn release(n: Node&) {
 
 A finalizer on `nodes` makes the run's release part of the slot's:
 
+<!-- fragment -->
 ```goose
 reusable var nodes: Node[>..] = [] { runs.free_slice(it.entries); };
 
@@ -671,6 +675,7 @@ fn count_lines(path: u8[:]) -> i64 {
 
 **A resource per frame or per pass**, released whatever the frame does:
 
+<!-- fragment -->
 ```goose
 while gfx::frame() {
     let shadow = gfx::depth_target(2048, 2048);
@@ -694,6 +699,7 @@ fn emit_block(out: u8[>..]&, body: Node&) {
 
 **Entities that own native objects**, with the pool doing the release:
 
+<!-- fragment -->
 ```goose
 reusable var entities: Entity[>..] = [] { physics::destroy(it.body); gfx::release(it.mesh); };
 ```
@@ -701,6 +707,7 @@ reusable var entities: Entity[>..] = [] { physics::destroy(it.body); gfx::releas
 **Undo on failure** inside a builder that reports through `return … from`
 (section 3.6), the only place where `errdefer` would be worth having:
 
+<!-- fragment -->
 ```goose
 fn parse_node(p: Parser&) -> NodeId {
     let id = nodes.alloc_index(Node { .. });
