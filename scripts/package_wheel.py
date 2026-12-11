@@ -1,0 +1,98 @@
+#!/usr/bin/env python3
+"""Prototype Linux wheel for an already packaged Goose release.
+
+Requires the Python wheel and packaging packages. The entire relocatable
+release directory stays together inside site-packages; the generated goose
+console script execs its binary so it can find its resources beside itself.
+No publication is performed. The linux_x86_64 tag is for local installation,
+not a manylinux compatibility claim.
+
+  python scripts/package_wheel.py --release dist/goose --version v2026.6 --out dist/wheels
+"""
+import argparse
+import platform
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+from packaging.version import InvalidVersion, Version
+
+# A provisional distribution name; PyPI's "goose" belongs to another project.
+NAME = "goose-lang"
+PACKAGE = "goose_lang"
+TAG = "py3-none-linux_x86_64"
+
+LAUNCHER = '''"""Launch the bundled Goose compiler without changing its resource paths."""
+import os
+import sys
+from pathlib import Path
+
+
+def main():
+    exe = Path(__file__).resolve().parent / "_release" / "goose"
+    os.execv(str(exe), [str(exe), *sys.argv[1:]])
+'''
+
+
+def wheel_version(version):
+    # Manual Release runs have a Git snapshot rather than a version tag.
+    m = re.fullmatch(r"snapshot-([0-9a-f]+)", version)
+    if m:
+        return "0.0.0.dev0+g" + m.group(1)
+    try:
+        return str(Version(version))
+    except InvalidVersion as e:
+        raise SystemExit(f"package_wheel: invalid version {version!r}: {e}") from e
+
+
+def package(release, version, out):
+    if sys.platform != "linux" or platform.machine() != "x86_64":
+        raise SystemExit("package_wheel: this prototype is Linux x86-64 only")
+    release, out = release.resolve(), out.resolve()
+    for rel in ("goose", "stdlib/std.goose", "tcclib/include/tccdefs.h", "LICENSE"):
+        if not (release / rel).is_file():
+            raise SystemExit(f"package_wheel: incomplete release: missing {rel}")
+    version = wheel_version(version)
+    out.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="goose-wheel-") as tmp:
+        root = Path(tmp)
+        package_dir = root / PACKAGE
+        shutil.copytree(release, package_dir / "_release")
+        (package_dir / "__init__.py").write_text(LAUNCHER, encoding="utf-8")
+        info = root / f"{PACKAGE}-{version}.dist-info"
+        info.mkdir()
+        (info / "METADATA").write_text(
+            "Metadata-Version: 2.1\n"
+            f"Name: {NAME}\nVersion: {version}\n"
+            "Summary: The Goose programming language compiler (release prototype)\n"
+            "Requires-Python: >=3.8\n"
+            "License: Apache-2.0 (bundled components retain their licenses)\n"
+            "Project-URL: Source, https://github.com/aardappel/goose\n"
+            "\n"
+            "A relocatable Goose release with its standard library and native resources.\n"
+            "The Linux executable requires the same C library and toolchain as the release archive.\n",
+            encoding="utf-8")
+        (info / "WHEEL").write_text(
+            "Wheel-Version: 1.0\nGenerator: goose package_wheel.py\n"
+            f"Root-Is-Purelib: false\nTag: {TAG}\n", encoding="utf-8")
+        (info / "entry_points.txt").write_text(
+            f"[console_scripts]\ngoose = {PACKAGE}:main\n", encoding="utf-8")
+        # wheel pack writes RECORD and preserves the executable's mode.
+        subprocess.run([sys.executable, "-m", "wheel", "pack", str(root),
+                        "--dest-dir", str(out)], check=True)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--release", required=True, type=Path)
+    p.add_argument("--version", required=True)
+    p.add_argument("--out", required=True, type=Path)
+    args = p.parse_args()
+    package(args.release, args.version, args.out)
+
+
+if __name__ == "__main__":
+    main()
