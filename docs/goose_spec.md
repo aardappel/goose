@@ -345,8 +345,8 @@ data...]`, inline, packed (exact layouts in Appendix C).
 
 A size or capacity `k` is fixed at compile time, as is the count `n` of a
 fill literal `[v; n]` (§4.2). A name in a size or count is a named constant
-(a `let` or `const` global, §11.1), and resolves as any name does,
-lexically first. Such an expression may also use `X.len` of a global `X`
+(a `let` or `const` global, §11.1, or an inferred integer generic
+parameter), and resolves as any name does, lexically first. Such an expression may also use `X.len` of a global `X`
 whose declaration fixes its length, and `X.cap` of a global whose
 declaration fixes its capacity (`const names = ["a", "bc"]; var counts:
 i64[names.len];`). A written type `T[k]` fixes the length, and `T[..k]`

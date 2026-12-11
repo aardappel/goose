@@ -95,9 +95,11 @@ inline Val TypeCheck::CheckNamedCall(Call *c, Ident *id, TypeExpr *expected) {
     if (auto vd = LookupVar(id->name, id->ns); vd && !vd->isglobal)
         Error(c, cat(id->name, " is a variable, not a function"));
     const FnValBind *fb;
-    if (auto t = LookupTypeParam(id->name, fb))
+    if (auto t = LookupTypeParam(id->name, fb)) {
+        if (t->kind == TY_CONSTARG) Error(c, cat(id->name, " is an integer generic parameter, not a function"));
         Error(c, cat("type parameter ", id->name, " is bound to the type ", TypeStr(t),
                      ", not a function"));
+    }
     if (fb) {
         id->vdef = nullptr;
         return CheckFunValCall(c, *fb, expected);
@@ -253,9 +255,11 @@ inline Val TypeCheck::CheckUfcsCall(Call *c, Dot *d, TypeExpr *expected) {
     // call's own (§11.1). A type parameter of the name hides the functions
     // of the name.
     const FnValBind *fb;
-    if (auto t = LookupTypeParam(d->name, fb))
+    if (auto t = LookupTypeParam(d->name, fb)) {
+        if (t->kind == TY_CONSTARG) Error(c, cat(d->name, " is an integer generic parameter, not a function"));
         Error(c, cat("type parameter ", d->name, " is bound to the type ", TypeStr(t),
                      ", not a function"));
+    }
     if (fb)
         Error(c, cat("type parameter ", d->name, " is bound to a function value, which is "
                      "called as ", d->name, "(...), not as a member"));
@@ -978,7 +982,14 @@ inline bool TypeCheck::TryMatch(SFunction *sf, Call *c, vector<Val> &argvals, Ma
     vector<string_view> unbound;
     for (auto &g : sf->generics) {
         auto found = false;
-        for (auto &[n, t] : mi.bindings) found |= n == g.name;
+        for (auto &[n, t] : mi.bindings) {
+            if (n != g.name) continue;
+            if (g.integer != (t->kind == TY_CONSTARG)) {
+                why = cat("wrong kind of argument for generic parameter ", g.name);
+                return false;
+            }
+            found = true;
+        }
         if (!found && g.integer) {
             why = cat("cannot infer integer generic parameter ", g.name, " from a statically-sized array argument");
             return false;

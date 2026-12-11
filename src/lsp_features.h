@@ -971,7 +971,7 @@ inline HoverText HoverOf(const Located &loc, const Occurrence &occ) {
             break;
         }
         case Occurrence::GENERIC:
-            h.header = cat("type parameter ", occ.generic->name);
+            h.header = cat(occ.generic->integer ? "integer generic parameter i64 " : "type parameter ", occ.generic->name);
             if (occ.generic->bound) Append(h.header, ": ", TypeText(occ.generic->bound));
             break;
         case Occurrence::BINDER: {
@@ -2380,7 +2380,9 @@ inline void ScopeCompletions(const Located &loc, size_t offset, Completions &out
         for (auto &p : sf->params)
             out.Add(p.name, CK_VARIABLE, 0, cat("parameter ", p.isvar ? "var " : "", p.name,
                                                  p.type ? cat(": ", TypeText(p.type)) : string()));
-        for (auto &g : sf->generics) out.Add(g.name, CK_TYPEPARAMETER, 0, cat("type parameter ", g.name));
+        for (auto &g : sf->generics)
+            out.Add(g.name, g.integer ? CK_CONSTANT : CK_TYPEPARAMETER, 0,
+                    cat(g.integer ? "integer generic parameter i64 " : "type parameter ", g.name));
         if (sf->body) walk(sf->body);
     }
     auto filens = enclosing.empty() ? NamespaceOfFile(ast, f.fileidx) : enclosing[0]->ns;

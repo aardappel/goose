@@ -952,7 +952,7 @@ struct TypeCheck {
     // ConstIntValue takes as globals, checked where they are written.
     void ConstName(Ident *id, const char *what);
     void ConstNames(Node *n, const char *what);
-    void ConstNamesIn(TypeExpr *t);
+    void ConstNamesIn(TypeExpr *t, const vector<GenericParam> *own = nullptr);
     void SignatureNames(const vector<Param> &params, const vector<TypeExpr *> &rets,
                         const vector<GenericParam> &generics);
     void TypeParamSizes(TypeExpr *t, const vector<GenericParam> &generics);

@@ -2767,11 +2767,13 @@ inline void TypeCheck::ConstNames(Node *n, const char *what) {
 // a trailing block's signature. A type that comes from elsewhere -- a
 // field's, one a type parameter is bound to, an alias's -- was checked where
 // it is written.
-inline void TypeCheck::ConstNamesIn(TypeExpr *t) {
+inline void TypeCheck::ConstNamesIn(TypeExpr *t, const vector<GenericParam> *own) {
     SizeNames(t, [&](Ident *id, const char *w) {
         // Array types are shared between specializations; Subst replaces a
         // direct extent with a new literal. Never attach a binding to it here.
         if (id->generic_extent) {
+            if (own)
+                for (auto &g : *own) if (g.integer && g.name == id->name) return;
             if (auto vd = LookupVar(id->name, id->ns); vd && !vd->isglobal)
                 Error(id, cat(w, " ", id->name, " names a local variable, not a constant"));
             return;
@@ -2983,6 +2985,7 @@ inline bool TypeCheck::ConstIntValue(Node *n, Val &v, bool &literal,
 // type that gives the global decides (RelyOnExtent).
 inline bool TypeCheck::ConstExtent(Ident *id, bool cap, int64_t &extent,
                                    set<VarDecl *> &visiting, ConstUse *use) {
+    if (id->genericint) return false;   // An integer has neither .len nor .cap.
     auto g = ast.LookupGlobal(id->name, id->ns);
     if (!g || g->byref || g->reusable || g->names.size() != 1 || g->inits.size() > 1)
         return false;

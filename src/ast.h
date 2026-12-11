@@ -254,6 +254,7 @@ struct TypeName : TypeDetail {       // TY_UNRESOLVED and TY_GENERIC
                                      // (docs/design/namespaces.md).
     vector<TypeExpr *> args;         // Args on a TY_GENERIC are an error (typecheck).
     bool varmode = false;            // T.. as written; resolution moves it to TypeEnum.
+    bool integerparam = false;       // This lexical generic names a value, not a type.
     // A TY_GENERIC an exemplar binds a type parameter to (TypeCheck::
     // CheckExemplar): a concrete type equal only to itself, by this detail,
     // which its `const` copies share.
