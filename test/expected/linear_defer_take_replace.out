@@ -1,0 +1,14 @@
+alloc:1
+free:1
+alloc:1
+taken
+free:1
+alloc:2
+swapped
+alloc:3
+free:2
+free:3
+alloc:4
+nested
+outer defer
+free:4

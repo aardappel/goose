@@ -2110,8 +2110,9 @@ scope exit, apart from the one length check below.
   `linear` parameter, the value returned for a `linear` result, the initializer
   of a linear field or of a pushed element, the initializer of a declaration
   whose annotation holds a linear value, the new value of `replace`. A `defer`
-  whose body consumes a variable declared outside it claims the variable for
-  every exit of the block the `defer` is in. Any other use reads the value
+  whose body consumes, takes or replaces a variable declared outside it claims
+  the variable for every exit of the block the `defer` is in, and leaves it
+  holding nothing at the body's end. Any other use reads the value
   as its plain type and consumes nothing. Where paths join, a variable's
   states agree; a loop body does not consume a variable declared outside it
   without giving it a value again.
