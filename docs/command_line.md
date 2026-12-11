@@ -41,7 +41,7 @@ goose file.goose [options] [-- program args...]
 | `goose fetch file.goose` | Fetch the packages the program declares ([§7](#7-packages)). |
 | `goose format file.goose\|dir...` | Rewrite files in the standard layout ([§9](#9-formatting)). |
 | `goose toolchain` | Report the C compiler, cmake and git found, and `GOOSE_HOME` ([§11](#11-toolchain-version-help-and-completion)). |
-| `goose version` | Print the compiler's version and its runtime's. |
+| `goose version` | Print the compiler's version and its runtime's, optionally as JSON ([§11](#11-toolchain-version-help-and-completion)). |
 | `goose lsp` | Serve an editor over the Language Server Protocol ([§10](#10-the-language-server)). |
 | `goose completion <shell>` | Print a completion script for bash, zsh, fish or PowerShell. |
 | `goose help [command]` | Print the help, on everything or on one command. |
@@ -429,7 +429,8 @@ last time.
 
 `goose version`, or `goose --version`, prints the compiler's version and
 its runtime's: a hash of the runtime's text, which the runtime that
-`--emit-runtime` writes must match.
+`--emit-runtime` writes must match. Add `--json` to either spelling for
+an object on stdout with two string fields: `version` and `runtime_hash`.
 
 `goose help` lists the commands and the common options; `goose help
 <command>` (or `goose <command> --help`) the options of one. `goose help c`
