@@ -84,12 +84,20 @@ struct Builder {
 
     // Runs `argv`, `what` being what it does ("compiling the runtime"), with
     // its output kept in `logfile`. False when it failed, after saying so.
-    bool Run(const vector<string> &argv, const string &what, const string &logfile) const {
+    bool Run(const vector<string> &argv, const string &what, const string &logfile,
+             bool parallel = false) const {
         if (opts.dryrun || opts.verbose) fprintf(msgs, "%s\n", CommandLineText(argv).c_str());
         if (opts.dryrun) return true;
         fflush(msgs);
         ProcessResult r;
-        {
+        if (parallel) {
+            // ProgressStep is a stack, not a collection of independent jobs.
+            // Keep one parent step and print each worker's verbose output
+            // together rather than mixing pieces of different diagnostics.
+            r = RunProcess(argv, "", false, false);
+            if (opts.verbose && !r.output.empty())
+                ProgressPrint(cat(what, ":\n", r.output));
+        } else {
             ProgressStep step(what);
             r = RunProcess(argv, "", opts.verbose);
         }
@@ -120,7 +128,7 @@ struct Builder {
     // as DepFileIsJson says.
     bool CompileObject(const string &src, const string &obj, const string &what,
                        const string &logfile, const vector<string> &extra = {},
-                       const string &depfile = "") const {
+                       const string &depfile = "", bool parallel = false) const {
         vector<string> argv = { tc.cc };
         for (auto &f : CFlags()) argv.push_back(f);
         for (auto &f : extra) argv.push_back(f);
@@ -148,7 +156,7 @@ struct Builder {
             argv.push_back("-o");
             argv.push_back(obj);
         }
-        return Run(argv, what, logfile);
+        return Run(argv, what, logfile, parallel);
     }
 
     // Links `objects` and the system libraries `libs` (LibFlag spellings)
@@ -326,7 +334,8 @@ inline int BuildExecutable(const string &rootfile, const string &cfile,
         auto compile = [&](size_t i) {
             try {
                 ok[i] = b.CompileObject(cfiles[i], unitobjects[i],
-                                        cat("compiling ", cfiles[i]), cat(unitobjects[i], ".log"));
+                                        cat("compiling ", cfiles[i]), cat(unitobjects[i], ".log"),
+                                        {}, "", true);
             } catch (...) {
                 errors[i] = current_exception();
             }
@@ -334,6 +343,7 @@ inline int BuildExecutable(const string &rootfile, const string &cfile,
         if (opts.dryrun) {
             for (size_t i = 0; i < cfiles.size(); i++) compile(i);
         } else {
+            ProgressStep step(cat("compiling ", cfiles.size(), " C units"));
             atomic<size_t> next { 0 };
             auto workers = min(cfiles.size(), (size_t)max(1u, thread::hardware_concurrency()));
             vector<jthread> jobs;
