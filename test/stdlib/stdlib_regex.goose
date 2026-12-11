@@ -5,9 +5,12 @@
 // groups of every kind, flags, alternation, every repetition greedy and
 // lazy; leftmost-first preference; captures that take no part, nest,
 // repeat, or need the backtracker; empty matches and the rule for iterating
-// over them; case folding. Then the skip loops over long texts against
-// plain counts, the errors and the regex a malformed pattern gives,
-// patterns too large to compile, and the rest of the API.
+// over them; case folding; the assertions `^ $ \A \z \b \B` with and
+// without (?m), at the ends of the text, beside empty matches and in
+// captures, and a sample of the patterns the differential test against the
+// crate generated (regex::bytes, Unicode off). Then the skip loops over
+// long texts against plain counts, the errors and the regex a malformed
+// pattern gives, patterns too large to compile, and the rest of the API.
 import std;
 import regex;
 
@@ -110,6 +113,69 @@ fn main() {
     show("(a|bc)+(d)", "abcad");
     show("([a-c]*)c([a-c]*)", "abcbca");
 
+    // Assertions.
+    show("^abc", "abcabc");
+    show("abc$", "abcabc");
+    show("\\Aa*", "");
+    show("\\z", "");
+    show("^", "ab");
+    show("$", "ab");
+    show("\\Aab|b\\z", "abab");
+    show("$", "abc\n");
+    show("a$", "a\n");
+    show("^$", "");
+    show("^$", "\n");
+    show("a*$", "baa");
+    show("^a*", "aab");
+    show("(?:^|a)+", "aab");
+    show("(?m)$", "abc\n");
+    show("(?m)^", "a\nb");
+    show("(?m)^", "\na\n");
+    show("(?m)^$", "\n\n");
+    show("(?m)^\\w+$", "ab\ncd e\n\nfg");
+    show("(?m:^a)|^b", "b\na\nb");
+    show("(?m)^a(?-m:$)", "a\na");
+    show("(?m)\\A\\w|\\w\\z", "ab\ncd");
+    show("(?im)^A", "a\nA");
+    show("(?m)$\\n^", "a\n\nb");
+    show("\\b", "");
+    show("\\b", " a ");
+    show("\\b", "ab cd");
+    show("\\B", "");
+    show("\\B", "ab cd");
+    show("\\B", " ");
+    show("\\bfoo\\b", "foo foobar barfoo foo");
+    show("\\b\\w", "a_b c-d\ne");
+    show("\\w\\b", "a_b c-d\ne");
+    show("\\B\\w+\\B", "abcd ef g");
+    show("x*\\b", "ab c");
+    show("\\b{2}a", "a a");
+    show("(?:\\b|b)+", "b");
+    show("(?:\\A|b)+", "b");
+    show("(a|\\b)+b", "ab b");
+    show("\\b(\\w+)\\s+(\\w+)?", "one two three");
+    show("(\\b\\w)(\\w*)", "ab cd");
+    show("(^a|b)(c$)?", "ac bc");
+    show("(?m)^(\\w+):(\\d*)$", "a:1\nb:\nc:3x");
+    show("(\\b)(a*)(\\B)", "aa a");
+    // generated
+    show("\\z?((?:)\\A?\\b{2})*\\b", " x. A A..");
+    show("\\b+?", "b \nxx");
+    show("^?", "bb.");
+    show("^??$.|\\z| {1,}", "aAa_\nb\nA_a");
+    show("\\W\\B\\A|(?m:[a ]\\b)", "ba ");
+    show("\\A{1,}?(?:$\\A{1,2})_|\\B.", "bb xa.\naax");
+    show("(?m)\\s\\A?.*", " \n\na_.  Aa");
+    show("\\z+?(()(?i:){1,}|)", "xaxxbbA.a_A");
+    show("\\B|\\B{1,}(?i:\\w?(?:)+)", ". A_ ");
+    show("(?m)[a ].*?\\w?|\\A?|\\A", " \nb");
+    show("(?m)\\nx|^|^$", "..bb\n_ab");
+    show("\\B^", ". x_\n\nb");
+    show(" *\\z()+?|\\b ^+", "aA.axx x\n\n.x");
+    show("(?-m:\\z^a)?\\A?", " A\nxb \n\nbA");
+    show("(?:)(|([ab])*)${1,}", "A..xx\n.");
+    show("(?m)$|()(?s:.)b|(?s:.)", "A.b");
+
     // The skip loops: sparse matches in long texts, counted against a plain
     // count of the words written there.
     var text: u8[>..] = [];
@@ -130,9 +196,32 @@ fn main() {
           regex::count(rare, text), " ", prefix.skip == regex::Skip.Prefix, " ",
           mail.skip == regex::Skip.Inner);
 
+    // The skip loops with assertions, over lines: the prefix test, the
+    // line skip, and patterns anchored at the ends of the text.
+    var lines: u8[>..] = [];
+    var keys = 0;
+    var tokens = 0;
+    for i in 3000 {
+        let k = r.rand_int(50);
+        if k == 0 { lines.append("key: v\n"); keys++; }
+        else if k == 1 { lines.append("  xyz12 b\n"); tokens++; }
+        else if k == 2 { lines.append("  axyz12 xyz3b\n"); }
+        else { lines.append(if k % 2 == 0 { "  plain words\n" } else { "  words\n" }); }
+    }
+    let token = regex::compile("\\bxyz\\d+\\b");
+    let key = regex::compile("(?m)^\\w+:");
+    let first = regex::compile("\\A  ");
+    let start = regex::compile("^key");
+    let last = regex::compile("\\w\\n\\z");
+    let ends = regex::compile("(?m)\\w$");
+    print(regex::count(token, lines) == tokens, " ", regex::count(key, lines) == keys, " ",
+          token.skip == regex::Skip.Prefix, " ", key.skip == regex::Skip.Line, " ",
+          regex::count(first, lines), " ", regex::count(start, lines), " ", regex::count(last, lines), " ",
+          regex::count(ends, lines) == 3000);
+
     // Errors, and the regex a malformed pattern gives.
     let bad = ["[", "[a", "(", "(a", "a)", "*a", "+", "a{", "a{1", "a{x}", "a{2,1}", "a{1001}",
-               "\\", "\\q", "\\xg1", "[z-a]", "(?x)", "(?P<n", "[[a]]", "[a--b]", "[\\w&&x]", "^a", "a$",
+               "\\", "\\q", "\\xg1", "[z-a]", "(?x)", "(?P<n", "[[a]]", "[a--b]", "[\\w&&x]", "\\b{start}", "(?R)",
                "(?:a{1000}){20}", "[ab]*a[ab]{20}"];
     for p in bad {
         var err: u8[>..] = [];

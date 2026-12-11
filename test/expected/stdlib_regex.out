@@ -55,7 +55,68 @@ a*? on aa => 0,0 1,1 2,2
 (\w+)\s+(\w+)? on one two three => 0,7|0,3|4,7
 (a|bc)+(d) on abcad => 0,5|3,4|4,5
 ([a-c]*)c([a-c]*) on abcbca => 0,6|0,4|5,6
+^abc on abcabc => 0,3
+abc$ on abcabc => 3,6
+\Aa* on  => 0,0
+\z on  => 0,0
+^ on ab => 0,0
+$ on ab => 2,2
+\Aab|b\z on abab => 0,2 3,4
+$ on abc\n => 4,4
+a$ on a\n => none
+^$ on  => 0,0
+^$ on \n => none
+a*$ on baa => 1,3
+^a* on aab => 0,2
+(?:^|a)+ on aab => 0,0 1,2
+(?m)$ on abc\n => 3,3 4,4
+(?m)^ on a\nb => 0,0 2,2
+(?m)^ on \na\n => 0,0 1,1 3,3
+(?m)^$ on \n\n => 0,0 1,1 2,2
+(?m)^\w+$ on ab\ncd e\n\nfg => 0,2 9,11
+(?m:^a)|^b on b\na\nb => 0,1 2,3
+(?m)^a(?-m:$) on a\na => 2,3
+(?m)\A\w|\w\z on ab\ncd => 0,1 4,5
+(?im)^A on a\nA => 0,1 2,3
+(?m)$\n^ on a\n\nb => 1,2 2,3
+\b on  => none
+\b on  a  => 1,1 2,2
+\b on ab cd => 0,0 2,2 3,3 5,5
+\B on  => 0,0
+\B on ab cd => 1,1 4,4
+\B on   => 0,0 1,1
+\bfoo\b on foo foobar barfoo foo => 0,3 18,21
+\b\w on a_b c-d\ne => 0,1 4,5 6,7 8,9
+\w\b on a_b c-d\ne => 2,3 4,5 6,7 8,9
+\B\w+\B on abcd ef g => 1,3
+x*\b on ab c => 0,0 2,2 3,3 4,4
+\b{2}a on a a => 0,1 2,3
+(?:\b|b)+ on b => 0,0 1,1
+(?:\A|b)+ on b => 0,0
+(a|\b)+b on ab b => 0,2|0,1 3,4|3,3
+\b(\w+)\s+(\w+)? on one two three => 0,7|0,3|4,7
+(\b\w)(\w*) on ab cd => 0,2|0,1|1,2 3,5|3,4|4,5
+(^a|b)(c$)? on ac bc => 0,1|0,1|-1,-1 3,5|3,4|4,5
+(?m)^(\w+):(\d*)$ on a:1\nb:\nc:3x => 0,3|0,1|2,3 4,6|4,5|6,6
+(\b)(a*)(\B) on aa a => 0,1|0,0|0,1|1,1
+\z?((?:)\A?\b{2})*\b on  x. A A.. => 1,1|1,1 2,2|2,2 4,4|4,4 5,5|5,5 6,6|6,6 7,7|7,7
+\b+? on b \nxx => 0,0 1,1 3,3 5,5
+^? on bb. => 0,0 1,1 2,2 3,3
+^??$.|\z| {1,} on aAa_\nb\nA_a => 10,10
+\W\B\A|(?m:[a ]\b) on ba  => 1,2
+\A{1,}?(?:$\A{1,2})_|\B. on bb xa.\naax => 1,2 4,5 8,9 9,10
+(?m)\s\A?.* on  \n\na_.  Aa => 0,1 1,2 2,10
+\z+?(()(?i:){1,}|) on xaxxbbA.a_A => 11,11|11,11|11,11
+\B|\B{1,}(?i:\w?(?:)+) on . A_  => 0,0 1,1 3,3 5,5
+(?m)[a ].*?\w?|\A?|\A on  \nb => 0,1 2,2 3,3
+(?m)\nx|^|^$ on ..bb\n_ab => 0,0 5,5
+\B^ on . x_\n\nb => 0,0
+ *\z()+?|\b ^+ on aA.axx x\n\n.x => 12,12|12,12
+(?-m:\z^a)?\A? on  A\nxb \n\nbA => 0,0 1,1 2,2 3,3 4,4 5,5 6,6 7,7 8,8 9,9 10,10
+(?:)(|([ab])*)${1,} on A..xx\n. => 7,7|7,7|-1,-1
+(?m)$|()(?s:.)b|(?s:.) on A.b => 0,1|-1,-1 1,3|1,1
 true true 0 true true
+true true true true 1 0 1 true
 regex: unclosed class at offset 1 in [ / false 0 -1 -1
 regex: unclosed class at offset 2 in [a / false 0 -1 -1
 regex: unclosed group at offset 1 in ( / false 0 -1 -1
@@ -77,8 +138,8 @@ regex: unclosed group name at offset 5 in (?P<n / false 0 -1 -1
 regex: nested classes are not supported at offset 1 in [[a]] / false 0 -1 -1
 regex: class set operations are not supported at offset 3 in [a--b] / false 0 -1 -1
 regex: class set operations are not supported at offset 3 in [\w&&x] / false 0 -1 -1
-regex: anchors are not supported at offset 0 in ^a / false 0 -1 -1
-regex: anchors are not supported at offset 1 in a$ / false 0 -1 -1
+regex: unsupported word boundary at offset 0 in \b{start} / false 0 -1 -1
+regex: unsupported flag at offset 2 in (?R) / false 0 -1 -1
 regex: the pattern is too large: (?:a{1000}){20} / false 0 -1 -1
 regex: the pattern's DFA would be too large: [ab]*a[ab]{20} / false 0 -1 -1
 > Hi you, <x><y> {{ z
