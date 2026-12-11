@@ -265,6 +265,26 @@ def check_cli(exe, root):
     code, out, err = run(exe, [], b"fn f( {\n")
     expect("standard input that does not parse", code == 2 and not out and "error" in err,
            f"exit {code}: {out}{err}")
+    # A read failure is not an empty source file.
+    if os.name == "posix":
+        with open(os.devnull, "wb") as unreadable:
+            r = subprocess.run([str(exe), "format", "-"], stdin=unreadable,
+                               capture_output=True, timeout=60)
+        expect("standard input read error",
+               r.returncode == 2 and not r.stdout and b"cannot read standard input" in r.stderr,
+               f"exit {r.returncode}: {r.stdout}{r.stderr}")
+
+    # Small writes may only fail when the stdio buffer is flushed. Check
+    # both formatted text and the paths printed by --check.
+    if Path("/dev/full").exists():
+        for args in (["-"], ["--check", "-"], ["--check", g]):
+            with open("/dev/full", "wb") as full:
+                r = subprocess.run([str(exe), "format", *args], input=messy.encode(),
+                                   stdout=full, stderr=subprocess.PIPE, timeout=60)
+            expect(f"standard output write error with {args}",
+                   r.returncode == 2 and b"cannot write standard output" in r.stderr,
+                   f"exit {r.returncode}: {r.stderr}")
+
     code, out, err = run(exe, ["-", f])
     expect("- with a file", code == 2, f"exit {code}: {out}{err}")
     code, out, err = run(exe, ["--nosuch"])
