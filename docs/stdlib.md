@@ -13,6 +13,7 @@
 - [quat](#quat)
 - [math](#math)
 - [os](#os)
+- [time](#time)
 - [ffi](#ffi)
 - [binary](#binary)
 - [base64](#base64)
@@ -26,8 +27,8 @@
 
 </details>
 
-The standard library has twenty modules under `stdlib/`: `std`,
-`dictionary`, `slot_pool`, `slice_pool`, `vec`, `mat`, `quat`, `math`, `os`, `ffi`, `binary`,
+The standard library has twenty-one modules under `stdlib/`: `std`,
+`dictionary`, `slot_pool`, `slice_pool`, `vec`, `mat`, `quat`, `math`, `os`, `time`, `ffi`, `binary`,
 `base64`, `csv`, `json`, `regex`, `audio`, `gfx`, `physics`, `ui`, and `exception`.
 Import each module by name,
 for example `import std;`. The compiler locates the library in its source
@@ -60,6 +61,7 @@ binary file formats, use [`binary`](#binary); `from_bytes` reads Goose's own
 serialization format. Text formats have modules of their own:
 [`json`](#json), [`csv`](#csv) and [`base64`](#base64), and
 [`regex`](#regex) searches text with regular expressions.
+[`time`](#time) converts UTC dates and timestamps.
 
 The library uses these conventions:
 
@@ -108,7 +110,7 @@ The library uses these conventions:
   but its temporary array cannot hold copies of self-relative links (spec
   §3.9).
 * The `std`, `dictionary`, `slot_pool`, `slice_pool`, `vec`, `mat`, `quat`, `math`, and `os` names are global;
-  `ffi`, `binary`, `base64`, `csv`, `json`, `regex`, `audio`, `gfx`,
+  `time`, `ffi`, `binary`, `base64`, `csv`, `json`, `regex`, `audio`, `gfx`,
   `physics`, `ui` and `exception` use their own namespaces, and so do the
   helpers `std` and `json` read and write float text with, in `float_text`,
   and `std`'s ASCII character classes, in `ascii`.
@@ -1340,6 +1342,58 @@ can continue to use ordinary file operations and their chosen locations.
 `exit(code)` and `abort(msg)` are builtins, so that the checker knows they
 diverge. Subprocesses and networking are not in v1; they arrive as
 `extern fn`s when a program needs them.
+
+## time
+
+UTC calendar arithmetic and RFC 3339 timestamps. `import time;` puts the
+functions in namespace `time`. Import `os` separately for the current
+time (`time()` or `time_ns()`).
+
+```goose
+fn days_in_month(y: i64, m: i64) -> i64
+fn date_ok(y: i64, m: i64, d: i64) -> bool
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64
+fn civil_from_days(z: i64) -> i64, i64, i64
+fn format_time(out: u8[>..]&, t: i64)
+fn parse_time(s: const u8[:]) -> i64, bool
+```
+
+The day conversions use the proleptic Gregorian calendar, where day 0 is
+1970-01-01. Months and days are one-based, and civil years include year 0
+and negative years. `days_in_month` returns the length of a month, or 0
+for a month outside 1 through 12; `date_ok` checks whether the three
+fields form a valid date. `days_from_civil` aborts for an invalid date,
+so call `date_ok` first for untrusted fields. Both day conversions use
+ordinary `i64` arithmetic, which can overflow for extreme inputs.
+
+`format_time` appends `YYYY-MM-DDTHH:MM:SSZ` to the caller's builder.
+Its input is whole Unix seconds, in UTC years 0000 through 9999
+(inclusive); a timestamp outside this range aborts.
+
+`parse_time` reads a whole RFC 3339 timestamp with `Z` (or `z`) or a
+numeric offset `+HH:MM` / `-HH:MM`, accepting `T`, `t` or a single space
+between date and time and discarding any fractional part. It returns
+whole Unix seconds in UTC and a trailing success flag. The written year
+must have four digits (0000 through 9999); invalid dates or malformed
+text return `0, false`, as do offsets that put the UTC timestamp outside
+the range of `format_time`. Thus every successful parse can be formatted.
+A possible leap second at 23:59:60 UTC on June 30 or December 31 maps to
+the preceding second, :59. The parser does
+not keep a historical leap-second table. There is no local time or named
+time zone conversion.
+
+```goose
+import std;
+import time;
+
+fn main() {
+    let t, ok = time::parse_time("2026-10-24T14:30:00+02:30");
+    if !ok { abort("invalid timestamp"); }
+    var text: u8[>..] = [];
+    time::format_time(text, t);
+    print(text);                           // 2026-10-24T12:00:00Z
+}
+```
 
 ## ffi
 
