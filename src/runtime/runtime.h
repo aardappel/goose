@@ -1060,6 +1060,15 @@ void _aligned_free(void*);
 #else
 void* aligned_alloc(size_t, size_t);
 #endif
+#elif defined(__ANDROID__) && (!defined(__ANDROID_API__) || __ANDROID_API__ < 28)
+/* Bionic has aligned_alloc from API 28 on only, in its headers and its
+   libc: posix_memalign, whose pointer free takes back too, stands in, as
+   it does for the JIT (jit_runtime.c). */
+static void *gs_bionic_aligned_alloc(size_t align, size_t size) {
+    void *p = NULL;
+    return posix_memalign(&p, align, size) ? NULL : p;
+}
+#define aligned_alloc gs_bionic_aligned_alloc
 #endif
 
 static void *gs_aligned_calloc(size_t n) {

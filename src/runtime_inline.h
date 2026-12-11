@@ -1155,6 +1155,15 @@ void _aligned_free(void*);
 #else
 void* aligned_alloc(size_t, size_t);
 #endif
+#elif defined(__ANDROID__) && (!defined(__ANDROID_API__) || __ANDROID_API__ < 28)
+/* Bionic has aligned_alloc from API 28 on only, in its headers and its
+   libc: posix_memalign, whose pointer free takes back too, stands in, as
+   it does for the JIT (jit_runtime.c). */
+static void *gs_bionic_aligned_alloc(size_t align, size_t size) {
+    void *p = NULL;
+    return posix_memalign(&p, align, size) ? NULL : p;
+}
+#define aligned_alloc gs_bionic_aligned_alloc
 #endif
 
 )GSRT"
@@ -1439,8 +1448,7 @@ R"GSRT(/* Byte search behind std's find_any and find_pair (runtime_impl.h): the
    (i + d < n); -1 if there is none. A set is std's ByteSet. */
 GS_API int64_t gs_scan_any(const uint8_t *p, int64_t n, const void *set);
 GS_API int64_t gs_scan_pair(const uint8_t *p, int64_t n, const void *a, int64_t d,
-                            const void *b);
-)GSRT"
+                            const void *b);)GSRT"
     ) },
     { "runtime_impl.h", string_view(
 R"GSRT(/* Goose runtime — what runtime.h declares and leaves to the runtime: aborts,
@@ -5513,12 +5521,18 @@ R"GSRT(static int gs_os_entropy(uint8_t *p, size_t n) {
 #else
 static int gs_os_entropy(uint8_t *p, size_t n) {
     size_t done = 0;
+    /* Bionic declares getentropy from API 28 on, and Android targets
+       before that see nothing to declare: their kernels from 3.17 have
+       the getrandom syscall the call is built on, but the /dev/urandom
+       read below answers every question it does. */
+#if !defined(__ANDROID__) || !defined(__ANDROID_API__) || __ANDROID_API__ >= 28
     while (done < n) {
         size_t part = n - done > 256 ? 256 : n - done;
         if (getentropy(p + done, part) != 0) break;
         done += part;
     }
     if (done == n) return 1;
+#endif
     /* No getentropy (ENOSYS: a kernel before Linux 3.17): the device. */
     FILE *f = fopen("/dev/urandom", "rb");
     if (!f) return 0;

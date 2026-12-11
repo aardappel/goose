@@ -11,7 +11,6 @@
 static jmp_buf gs_jit_jump;
 static int gs_jit_status;
 static const char *gs_jit_resource_dir;
-static void gs_jit_exit(int code);
 static void gs_jit_trace(void);
 
 #define GS_SEPARATE_RUNTIME 1
@@ -20,6 +19,11 @@ static void gs_jit_trace(void);
 #define GS_HOSTED_JIT 1
 #define GS_JIT_RESOURCE_DIR gs_jit_resource_dir
 #include "runtime/runtime.h"
+/* gs_end (runtime_impl.h) ends every thread of a hosted program through
+   this, and its GS_NORETURN holds only if the compiler can see that the
+   longjmp never lets the call come back: without the attribute clang
+   warns that the noreturn gs_end should not return. */
+static GS_NORETURN void gs_jit_exit(int code);
 #include "runtime/runtime_impl.h"
 #include "runtime/runtime_threads.h"
 #include "runtime/runtime_ext.h"
@@ -29,6 +33,22 @@ static void gs_jit_exit(int code) {
     gs_jit_status = code;
     longjmp(gs_jit_jump, 1);
 }
+
+#if defined(__ANDROID__)
+/* Bionic declares aligned_alloc from API 28 on, and systems older than
+   that lack the symbol too. posix_memalign is there from API 17, free
+   takes its pointer back, and the alignment gs_aligned_calloc asks for
+   is a power of two, so generated code sees this wrapper under the same
+   name. The declaration comes from the file: stdlib.h may not have it. */
+int posix_memalign(void **, size_t, size_t);
+static void *gs_jit_aligned_alloc(size_t align, size_t size) {
+    void *p = NULL;
+    return posix_memalign(&p, align, size) ? NULL : p;
+}
+#define GS_JIT_ALIGNED_ALLOCS { "aligned_alloc", (const void *)gs_jit_aligned_alloc },
+#else
+#define GS_JIT_ALIGNED_ALLOCS GS_JIT_SYMBOL(aligned_alloc)
+#endif
 
 /* goose run -g: TinyCC's frame walker (tccrun.c's _tcc_backtrace),
    which hands each frame from a given one outwards to the callback the
@@ -88,7 +108,6 @@ static void gs_jit_walk_here(const char *fmt, ...) {
 static void gs_jit_trace(void) {
     if (gs_jit_walk) gs_jit_walk_here("");
 }
-
 #define GS_JIT_SYMBOL(f) { #f, (const void *)f },
 static const GooseJitSymbol gs_jit_symbols[] = {
 #include "jit_symbols.inc"
@@ -107,7 +126,7 @@ static const GooseJitSymbol gs_jit_symbols[] = {
     GS_JIT_SYMBOL(_aligned_malloc)
     GS_JIT_SYMBOL(_aligned_free)
 #else
-    GS_JIT_SYMBOL(aligned_alloc)
+    GS_JIT_ALIGNED_ALLOCS
 #endif
     GS_JIT_SYMBOL(abs)
 #define GS_JIT_MATH(fn) GS_JIT_SYMBOL(fn) GS_JIT_SYMBOL(fn##f)
