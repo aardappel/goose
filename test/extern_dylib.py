@@ -267,17 +267,44 @@ def check_extern_dylib(exe, cc, base, *, jit, runtime, extra=()):
             raise RuntimeError(f"{name}.goose: expected the error {message!r}, got exit {code}:"
                                f"\n{out}{err}")
     # A package's mapping may be for a module of it the program does not
-    # import: the package's blocks are those of all its files.
+    # import: the package's blocks are those of all its files. Checking
+    # its entry directly must also accept that mapping (#527).
     optional = base / "pkgs" / "optional"
-    optional.mkdir(parents=True, exist_ok=True)
+    (optional / "sys").mkdir(parents=True, exist_ok=True)
     tc.write_text(optional / "optional.goose", 'namespace optional;\nfn pure() -> i32 { 42 }\n')
-    tc.write_text(optional / "extra.goose",
+    tc.write_text(optional / "sys" / "extra.goose",
                   'namespace optional;\nextern "extra" { fn foreign() -> i32; }\n')
-    tc.write_text(optional / "optional.build", 'dylibs = ["extra=lib/dltest"];\n')
+    sidecar = optional / "optional.build"
+    valid = 'dylibs = ["extra=lib/dltest"];\nexclude = ["excluded"];\n'
+    tc.write_text(sidecar, valid)
     unimported = base / "pkgunimported.goose"
     tc.write_text(unimported, 'import optional from "./pkgs/optional";\n'
                               'fn main() { print(optional::pure()); }\n')
     expect_output(unimported, lines=["42"])
+    entries = [(optional / "optional.goose", base),
+               (Path("pkgs") / "optional" / "optional.goose", base),
+               (Path("optional.goose"), optional)]
+    for source, cwd in entries:
+        code, out, err = run([exe, "check", source], cwd=cwd)
+        if code:
+            raise RuntimeError(f"checking package entry {source}:\n{out}{err}")
+    # An excluded directory and a separate package's directory do not
+    # belong to this package. Neither can make a bad mapping valid.
+    for dirname in ("excluded", "example"):
+        folder = optional / dirname
+        folder.mkdir(exist_ok=True)
+        tc.write_text(folder / "module.goose",
+                      f'extern "{dirname}_only" {{ fn foreign() -> i32; }}\n')
+    tc.write_text(optional / "example" / "example.build", "")
+    for name in ("missing", "excluded_only", "example_only"):
+        tc.write_text(sidecar, f'dylibs = ["extra=lib/dltest", "{name}=lib/dltest"];\n'
+                               'exclude = ["excluded"];\n')
+        for source, cwd in entries:
+            code, out, err = run([exe, "check", source], cwd=cwd)
+            message = f"optional.build: dylibs maps {name}, which no extern block in the program names"
+            if code == 0 or message not in err:
+                raise RuntimeError(f"{source}: expected {message!r}, got exit {code}:\n{out}{err}")
+    tc.write_text(sidecar, valid)
     # A package with a native part may declare both kinds: a program calling
     # its static extern builds and loads the part, one calling only its
     # dynamic extern does not need it, with no toolchain at all.
