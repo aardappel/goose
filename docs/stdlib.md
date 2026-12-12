@@ -1077,6 +1077,7 @@ fn slerp<T>(a: quat<T>, b: quat<T>, t: T) -> quat<T>    // and nlerp
 fn from_euler<T>(e: vec3<T>) -> quat<T>                 fn euler_angles<T>(q: quat<T>) -> vec3<T>
 fn mat3_cast<T>(q: quat<T>) -> vec3<T>[3]               // and mat4_cast
 fn compose<T>(t: vec3<T>, q: quat<T>, s: vec3<T>) -> vec4<T>[4]   // scale, rotate, move
+fn decompose<T>(m: vec4<T>[4]) -> vec3<T>, quat<T>, vec3<T>, bool
 fn quat_cast<T>(m: vec3<T>[3]) -> quat<T>               // or a 4x4
 fn conjugate<T>(q: quat<T>) -> quat<T>                  fn inverse<T>(q: quat<T>) -> quat<T>
 fn dot, length, length_sq, normalize                    // as vec's
@@ -1099,6 +1100,32 @@ gives a quaternion that is not unit length. `compose(t, q, s)` is
 usual model matrix of an object's position, orientation and scale.
 `quat_look_at`, like `look_at`, is NaN where `up` is parallel to
 `direction`.
+
+`decompose(m)` splits a model matrix into translation, unit quaternion,
+scale and a success flag. Scale signs are not unique: flipping two of
+them and adding a half turn gives the same transform. The result puts
+a reflection on the x scale; the y and z scales are always positive.
+
+```goose
+import quat;
+
+fn main() {
+    // Move a mirrored object without discarding its rotation or scale.
+    let model = mul(rotate_z(PI * 0.5), scale(double3 { 2.0, -3.0, 4.0 }));
+    let t, q, s, ok = decompose(model);
+    assert(ok && s.x < 0.0 && s.y > 0.0);
+    let moved = compose(t + double3 { 5.0, 0.0, 0.0 }, q, s);
+    assert(moved[3].x == 5.0);
+}
+```
+
+The last row must be exactly `0, 0, 0, 1`. The entries and axis lengths
+must be finite and the lengths nonzero. After dividing each axis by its
+length, its squared length must differ from one by at most `1e-5` for
+`f32` or `1e-12` for `f64`. Pairwise dot products must be within the same
+tolerance of zero. Thus a shear beyond rounding tolerance fails rather
+than silently changing the transform. On failure the result is zero
+translation, identity rotation, zero scale and `false`.
 
 ## math
 
