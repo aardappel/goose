@@ -272,6 +272,36 @@ def check_cli(exe, root):
     code, out, err = run(exe, [root / "nosuch.goose"])
     expect("a missing file", code == 2 and "cannot open" in err, f"exit {code}: {out}{err}")
 
+    # A NUL-delimited list names paths, not options or standard input.
+    files0 = ["--files0-from", "-"]
+    names = ["with spaces.goose", "--check", "-"]
+    if os.name != "nt":
+        names.append("line\nbreak.goose")
+    sources = [write(name, messy) for name in names]
+    paths = b"".join(name.encode() + b"\0" for name in names)
+    tool = Path(exe).resolve()
+    code, out, err = run(tool, ["--check", *files0], paths, cwd=root)
+    expect("check paths from stdin without writing",
+           code == 1 and out == paths.replace(b"\0", b"\n") and
+           all(p.read_text() == messy for p in sources), f"exit {code}: {out}{err}")
+    for args in (files0, [*files0, "--check"]):
+        code, out, err = run(tool, args, b"", cwd=root)
+        expect("empty path list", code == 0 and not out and not err, f"exit {code}: {out}{err}")
+    for invalid in (paths + b"\0", paths + b"unfinished"):
+        code, out, err = run(tool, files0, invalid, cwd=root)
+        expect("reject the whole malformed list before writing",
+               code == 2 and err and all(p.read_text() == messy for p in sources),
+               f"exit {code}: {out}{err}")
+    for args in (["--files0-from"], ["--files0-from", "list"], files0 * 2, [*files0, "-"],
+                 [*files0, names[0]], [names[0], *files0]):
+        code, out, err = run(tool, args, paths, cwd=root)
+        expect(f"invalid path list options {args}", code == 2 and err, f"exit {code}: {out}{err}")
+    code, out, err = run(tool, files0, paths, cwd=root)
+    expect("rewrite literal listed paths", code == 0 and not out and
+           all(p.read_text() == tidy for p in sources), f"exit {code}: {out}{err}")
+    code, out, err = run(tool, [*files0, "--check"], paths, cwd=root)
+    expect("check formatted path list", code == 0 and not out, f"exit {code}: {out}{err}")
+
     # --verify checks and never writes.
     v = write("verify.goose", messy)
     code, out, err = run(exe, ["--verify", v])
