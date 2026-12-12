@@ -747,6 +747,7 @@ Commands:
              file.goose does too.
   build      Build an executable or shared library with a C compiler.
   check      Parse and typecheck a program, and run nothing.
+  doc        List a file's signatures or look up a declaration by name.
   fetch      Fetch the packages a program declares.
   format     Rewrite Goose files in the standard layout.
   toolchain  Report the C compiler, cmake and git found, and GOOSE_HOME.
@@ -833,6 +834,20 @@ nothing.
 
 Options:
 )", COMPILEOPTIONS);
+    if (topic == "doc") return
+R"(usage: goose doc file.goose [qualified-name] [options]
+
+Lists the declarations in the file, in source order. With a name, prints
+each matching declaration in the file and its imports, with its source
+location, documentation and members. Give the full name as declared, e.g.
+binary::read_bytes. Parses only: needs no main, fetches nothing and runs
+nothing.
+
+Options:
+  --stdlib dir          The standard library's directory (or GOOSE_STDLIB).
+  --offline             Already the default for doc.
+  --color when          Color diagnostics: auto, always or never.
+)";
     if (topic == "fetch") return
 R"(usage: goose fetch [--update] file.goose
 
@@ -1099,7 +1114,7 @@ CodeGen::StackConfig StackConfigOf(const vector<string> &cdefines) {
 }
 
 // The commands, in the order the help lists them.
-static const char *const VERBS[] = { "run", "build", "check", "fetch", "format", "toolchain",
+static const char *const VERBS[] = { "run", "build", "check", "doc", "fetch", "format", "toolchain",
                                      "version", "lsp", "completion", "help" };
 
 // The edit distance between two words, for the command a mistyped one meant.
@@ -1342,9 +1357,81 @@ static string ManPage() {
     return s;
 }
 
+// The index is just the requested file (source zero). A lookup also sees
+// imports: the file that uses a package need not know where it is installed.
+// Use the same parsed signatures and comments as editor hovers, before any
+// name resolution, specialization or type inference.
+static string DescribeApi(Ast &ast, string_view name) {
+    string s;
+    auto comment = [&](string_view doc, int indent) {
+        auto text = DocText(doc);
+        for (size_t pos = 0; pos < text.size();) {
+            auto end = text.find('\n', pos);
+            if (end == string::npos) end = text.size();
+            Append(s, string(indent, ' '), string_view(text).substr(pos, end - pos), "\n");
+            pos = end + 1;
+        }
+    };
+    auto fields = [&](const vector<Field> &fs, int indent) {
+        for (auto &f : fs) {
+            if (f.ispad || f.hidden) continue;
+            Append(s, string(indent, ' '), f.isconst ? "let " : "", f.name, ": ",
+                   TypeText(f.type), f.defaultval ? " = ..." : "", "\n");
+            comment(f.doc, indent + 4);
+        }
+    };
+    for (auto d : ast.topdecls) {
+        auto line = d->line;
+        if (name.empty() && line.fileidx != 0) continue;
+        auto matches = [&](string_view qname) { return name.empty() || qname == name; };
+        auto show = [&](const string &header, string_view doc) {
+            if (!name.empty()) {
+                if (!s.empty()) s += "\n";
+                Append(s, ast.sources[line.fileidx].first, ":", line.line, "\n");
+            }
+            Append(s, header, "\n");
+            if (!name.empty()) comment(doc, 4);
+        };
+        if (auto fd = Is<FnDecl>(d)) {
+            auto sf = fd->sf;
+            if (matches(sf->qname)) show(FnHeader(sf), sf->doc);
+        } else if (auto sd = Is<StructDecl>(d)) {
+            auto st = sd->st;
+            if (!matches(st->qname)) continue;
+            show(DeclDetail(st), st->doc);
+            if (!name.empty()) fields(st->fields, 4);
+        } else if (auto ed = Is<EnumDecl>(d)) {
+            auto en = ed->en;
+            if (!matches(en->qname)) continue;
+            show(DeclDetail(en), en->doc);
+            if (name.empty()) continue;
+            for (auto &v : en->variants) {
+                Append(s, "    ", v.name, v.has_payload ? " {" : "", "\n");
+                comment(v.doc, 8);
+                fields(v.fields, 8);
+                if (v.has_payload) s += "    }\n";
+            }
+        } else if (auto ad = Is<AliasDecl>(d)) {
+            auto al = ad->al;
+            if (matches(al->qname)) show(DeclDetail(al), al->doc);
+        } else if (auto vd = Is<VarDecl>(d)) {
+            for (auto leaf : vd->names) {
+                auto qname = ast.QualifiedName(vd->ns, leaf);
+                if (!matches(qname)) continue;
+                string header;
+                if (vd->reusable) header = vd->reusable == RU_SLICES ? "reusable[] " : "reusable ";
+                Append(header, VarKeyword(vd), qname);
+                if (vd->type) Append(header, ": ", TypeText(vd->type));
+                show(header, vd->doc);
+            }
+        }
+    }
+    return s;
+}
+
 int Main(int argc, char **argv) {
     auto exe = ExePath(argv[0]);
-    // The verb forms, `goose run|build|check|fetch|format|toolchain|version|help ...`.
+    // The verb forms, `goose run|build|check|doc|fetch|format|toolchain|version|help ...`.
     // A first argument that is none of them is read as an option or a file,
     // as it always was, so `goose foo.goose` is `goose run foo.goose`.
     string verb;
@@ -1426,7 +1513,7 @@ int Main(int argc, char **argv) {
     auto json = false, refresh = false, debug = false, verbose = false, dryrun = false;
     auto debuginfo = false;   // -g: --debug, and the C built for stepping the Goose source.
     auto jsondiag = false;
-    string ccrequest;
+    string ccrequest, docname;
     // The inlining at its highest: what a run or build defaults to
     // (DEFAULTOPTLEVEL, optimize.h). The C compiler optimizes whatever the
     // level, unless --debug (Builder::CFlags).
@@ -1436,6 +1523,11 @@ int Main(int argc, char **argv) {
     vector<string> cdefines, progargs, includenames, files;
     for (int i = firstarg; i < argc; i++) {
         string arg = argv[i];
+        if (verb == "doc" && !arg.empty() && arg[0] == '-' &&
+            arg != "--stdlib" && arg != "--offline" && arg != "--color") {
+            fprintf(stderr, "unknown option for goose doc: %s (goose help doc lists them)\n", arg.c_str());
+            return 1;
+        }
         // Everything past `--` belongs to the program being run, not here.
         if (arg == "--") {
             for (int j = i + 1; j < argc; j++) progargs.push_back(argv[j]);
@@ -1591,6 +1683,16 @@ int Main(int argc, char **argv) {
         forcejit = true;
     } else if (verb == "check") {
         nocgen = true;
+    } else if (verb == "doc") {
+        package_nofetch = true;
+        if (files.size() > 2 || (files.size() == 2 && files.back().empty())) {
+            fprintf(stderr, "goose doc takes a file and optionally one qualified name\n");
+            return 1;
+        }
+        if (files.size() == 2) {
+            docname = files.back();
+            files.pop_back();
+        }
     } else if (verb == "fetch") {
         // Parsing is what fetches: every package the root declares is
         // fetched as its entry is reached.
@@ -1673,6 +1775,14 @@ int Main(int argc, char **argv) {
         // The parser reported what it recovered from as it went; nothing
         // further is asked of a program with a syntax error.
         if (!ast.errors.empty()) return 1;
+        if (verb == "doc") {
+            auto s = DescribeApi(ast, docname);
+            if (!docname.empty() && s.empty())
+                throw CompileError { cat("no declaration named ", docname, " in ", filename,
+                                         " or its imports") };
+            fputs(s.c_str(), stdout);
+            return 0;
+        }
         if (dumpdocs) {
             string s;
             DumpDocs(ast, s);

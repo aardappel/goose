@@ -102,3 +102,68 @@ def check_doc_comments(exe, base):
         code, out, err = tc.run_capture([exe, "check", "--roundtrip", "docs.goose"], cwd=root)
         if code != 0:
             raise RuntimeError(f"documentation comments: the program does not check:\n{out}{err}")
+
+        # A library with no main and a type error in a body. doc is a
+        # parser client, not a check or a run. An import is searchable but
+        # doesn't add declarations to the library's own index.
+        tc.write_text(root / "helper.goose", "namespace other;\n// Separate.\nfn id() {}\n")
+        tc.write_text(root / "library.goose", """namespace calc;
+import .helper;
+// Identity.
+//   Keeps its input.
+fn id<T>(value: T) -> T { value }
+fn id(value: i64, offset: i64 = 1) -> i64 { value + offset }
+struct Box<T> {
+    // Number of values.
+    let size: i64 = 1,
+    pad 4,
+    value: T,
+}
+enum Outcome {
+    Done,
+    // Failed.
+    Failed {
+        // Why.
+        reason: i64,
+    },
+}
+type Tick = i64;
+const count: i64 = 1;
+coro fn counter(n: i64) yield i64 { yield n; }
+fn unchecked() { not_declared(); }
+""")
+
+        def doc(*args, expect="", error=""):
+            code, out, err = tc.run_capture([exe, "doc", *args], cwd=root)
+            ok = code == 1 and error in err if error else code == 0 and not err
+            if not ok or out != expect:
+                raise RuntimeError(f"goose doc {args} (exit {code}) printed:\n{out}{err}"
+                                   f"\nexpected output {expect!r}, error {error!r}")
+
+        index = ("fn calc::id<T>(value: T) -> T\n"
+                 "fn calc::id(value: i64, offset: i64 = ...) -> i64\n"
+                 "struct calc::Box<T>\nenum calc::Outcome\ntype calc::Tick = i64\n"
+                 "const calc::count: i64\ncoro fn calc::counter(n: i64) yield i64\n"
+                 "fn calc::unchecked()\n")
+        doc("library.goose", expect=index)
+        doc("--offline", "library.goose", expect=index)
+        doc("library.goose", "calc::id", expect=(
+            "library.goose:5\nfn calc::id<T>(value: T) -> T\n    Identity.\n      Keeps its input.\n\n"
+            "library.goose:6\nfn calc::id(value: i64, offset: i64 = ...) -> i64\n"))
+        doc("library.goose", "other::id", expect="helper.goose:3\nfn other::id()\n    Separate.\n")
+        doc("library.goose", "calc::Box", expect=(
+            "library.goose:7\nstruct calc::Box<T>\n    let size: i64 = ...\n"
+            "        Number of values.\n    value: T\n"))
+        doc("library.goose", "calc::Outcome", expect=(
+            "library.goose:13\nenum calc::Outcome\n    Done\n    Failed {\n"
+            "        Failed.\n        reason: i64\n            Why.\n    }\n"))
+        doc("docs.goose", "main", expect=f"docs.goose:{len(SOURCE.splitlines())}\nfn main()\n    Main.\n")
+        doc("library.goose", "id", error="no declaration named id")
+        doc("library.goose", "calc::missing", error="no declaration named calc::missing")
+        doc("library.goose", "calc::id", "extra", error="one qualified name")
+        doc("library.goose", "-o", "out.c", error="unknown option")
+        doc(error="usage: goose doc")
+        tc.write_text(root / "broken.goose", "fn good() {}\nfn bad(\n")
+        doc("broken.goose", "good", error="broken.goose:")
+        tc.write_text(root / "offline.goose", 'import absent from "file:///no-such-local-package@v1";\n')
+        doc("offline.goose", error="--offline fetches nothing")
