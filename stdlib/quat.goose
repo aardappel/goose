@@ -174,6 +174,48 @@ fn compose<T>(t: vec3<T>, q: quat<T>, s: vec3<T>) -> vec4<T>[4] {
      vec4<T> { t.x, t.y, t.z, 1.0 }]
 }
 
+// Inverse of compose for affine transforms with orthogonal, nonzero axes.
+// Reflections go on x: flipping any two scale signs and rotating half a
+// turn about the third axis gives the same matrix.
+fn decompose<T>(m: vec4<T>[4]) -> vec3<T>, quat<T>, vec3<T>, bool {
+    let zero = vec3<T> { 0.0, 0.0, 0.0 };
+    let identity = quat<T> { 0.0, 0.0, 0.0, 1.0 };
+    let t = xyz(m[3]);
+    if m[0].w != 0.0 || m[1].w != 0.0 || m[2].w != 0.0 || m[3].w != 1.0 ||
+       !is_finite(t.x) || !is_finite(t.y) || !is_finite(t.z) {
+        return zero, identity, zero, false;
+    }
+
+    // Unlike sqrt(dot(v, v)), hypot works even where squaring a component
+    // would overflow or underflow. Only the length itself has to fit.
+    var sx = hypot(hypot(m[0].x, m[0].y), m[0].z);
+    let sy = hypot(hypot(m[1].x, m[1].y), m[1].z);
+    let sz = hypot(hypot(m[2].x, m[2].y), m[2].z);
+    if sx == 0.0 || sy == 0.0 || sz == 0.0 || !is_finite(sx) || !is_finite(sy) || !is_finite(sz) {
+        return zero, identity, zero, false;
+    }
+    var x = xyz(m[0]) / sx;
+    let y = xyz(m[1]) / sy;
+    let z = xyz(m[2]) / sz;
+
+    // Test shear after removing scale. At subnormal magnitudes even a
+    // nonzero scale may have rounded too much to give a unit column.
+    var eps: T = 1e-12;
+    const if same<T, f32> { eps = 1e-5; }
+    if !quat_detail::near_zero(dot(x, y), eps) || !quat_detail::near_zero(dot(x, z), eps) ||
+       !quat_detail::near_zero(dot(y, z), eps) || !quat_detail::near_zero(dot(x, x) - 1.0, eps) ||
+       !quat_detail::near_zero(dot(y, y) - 1.0, eps) || !quat_detail::near_zero(dot(z, z) - 1.0, eps) {
+        return zero, identity, zero, false;
+    }
+    if dot(cross(x, y), z) < 0.0 {
+        sx = -sx;
+        x = -x;
+    }
+    return t, normalize(quat_cast([x, y, z])), vec3<T> { sx, sy, sz }, true;
+}
+
+fn quat_detail::near_zero<T>(x: T, eps: T) -> bool { x >= -eps && x <= eps }
+
 // glm's quat_cast: the unit quaternion of the rotation matrix m (its upper
 // left for a 4x4), q or -q, both the same rotation. m must be a rotation
 // alone: a model matrix's scale gives a quaternion that is not unit length.
