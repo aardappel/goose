@@ -9,6 +9,7 @@
 //   goose -o huffman.c 12_huffman.goose && cl huffman.c && huffman
 
 import std;
+import binary;
 
 // A leaf has a symbol; an inner node has two children. The links point
 // within the `nodes` array the node is stored in, never anywhere else.
@@ -76,28 +77,23 @@ fn main() {
         print(line);
     }
 
-    // 5. Encode: append each code's bits, most significant first, into a
-    //    byte array; `nbits` is the real length. `&` binds tighter than
-    //    `==`, so the bit test needs no extra parentheses.
+    // 5. Encode each code most significant bit first. The last byte
+    //    may have padding, so keep the exact number of bits.
     var packed: u8[>..] = [];
     var nbits = 0;
     for c in TEXT {
         let code = codes[c];
-        var k = code.len as i64;
-        while k > 0 {
-            k--;
-            if nbits % 8 == 0 { packed.push(0); }
-            if (code.bits >> k) & 1 == 1 { packed[nbits / 8] |= (0x80 >> (nbits % 8)) as! u8; }
-            nbits++;
-        }
+        assert(binary::write_bits(packed, nbits, code.bits, code.len));
     }
     print(nbits, " bits = ", packed.len, " bytes; ", (packed.len * 100) / TEXT.len, "% of the original");
 
     // 6. Decode: walk from the root, one bit per step, emitting at leaves.
     var out: u8[>..] = [];
     var cur .= root;
-    for i in nbits {
-        let bit = (packed[i / 8] >> (7 - i % 8)) & 1;
+    var bits = binary::bit_reader(packed, nbits);
+    while bits.pos < nbits {
+        let bit, ok = binary::read_bits(bits, 1);
+        assert(ok);
         let next = if bit == 0 { cur.left } else { cur.right };
         assert(next);
         cur .= next;
