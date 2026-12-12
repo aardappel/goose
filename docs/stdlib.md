@@ -1606,6 +1606,7 @@ enum Value { Null, Bool { v: bool }, Int { v: i64 }, Num { v: f64 }, Str { s: co
 fn parse(text: u8[:], doc: Node[>..]&, decoded: u8[>..]&) -> Node?, u8[>..]
                                              // the root, or null and the error
 fn member(n: Node?, key: u8[:]) -> Node?     // the first member named key; null if none
+fn pointer(n: Node?, path: const u8[:]) -> Node?  // follow a JSON Pointer from n
 fn each<F>(n: Node&)                         // F(child) for each element or member, in order
 fn as_f64(n: Node?) -> f64, bool             // an Int or a Num
 fn as_i64(n: Node?) -> i64, bool             // an Int
@@ -1649,6 +1650,50 @@ if items {
     };
 }
 ```
+
+### Looking up a JSON Pointer
+
+`pointer` follows a [JSON Pointer](https://www.rfc-editor.org/rfc/rfc6901#section-4)
+from any node. For example, `/items/0/name` names the first item's `name`.
+A JSON `null` at that path is a node with value `Null`. A missing value,
+a malformed path, or a null starting node returns no node.
+
+```goose
+import json;
+
+fn main() {
+    var doc: json::Node[>..] = [];
+    var decoded: u8[>..] = [];
+    let text = """{"items":[{"name":"pear","price/kg":3}]}""";
+    let root, err = json::parse(text, doc, decoded);
+    guard root else { abort(err); }
+    let item = json::pointer(root, "/items/0");
+    let name, named = json::as_string(json::pointer(item, "/name"));
+    let price, priced = json::as_i64(json::pointer(item, "/price~1kg"));
+    if named && priced { print(name, ": ", price); }
+}
+```
+
+```
+pear: 3
+```
+
+* `""` names the starting node. Each `/` starts a step, so `"/"` looks up
+  the empty key. In a name, write `~0` for `~` and `~1` for `/`.
+* In an object the name must occur exactly once, unlike `member`, which
+  takes the first match. Decoded names are compared byte for byte, with
+  no Unicode normalization or UTF-8 validation, just as in `member`.
+* In an array use a zero-based decimal index with no sign or leading
+  zeros. Neither `-` nor an index past the last element names a value.
+  In an object, `-` and `01` are ordinary keys.
+
+Pass the string itself, not a URI fragment such as `#/items/0`. Percent
+escapes are not decoded. If the path came from a JSON string, use the
+decoded text returned by `as_string`.
+
+Lookup uses constant extra space, even for escaped names. It walks each
+object's members to check uniqueness and follows array links up to the
+requested index.
 
 ### Reading into your own types
 
