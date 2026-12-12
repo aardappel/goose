@@ -2510,6 +2510,18 @@ def main():
             checks.append(("run", code == 0 and out.strip() == "verbs", out + err))
         code, out, err = tc.run_capture([exe, "check", probe])
         checks.append(("check", code == 0 and not out and not err, out + err))
+        # A large write can fail immediately; a short dump may fail only on close.
+        for flag, tail, marker in [("--emit-runtime", [], "GS_RUNTIME_OBJECT"),
+                                   ("--dump-file", [probe], 'print("verbs")')]:
+            dest = gendir / (flag[2:] + ".txt")
+            command = [exe, "check", flag] if tail else [exe, flag]
+            code, out, err = tc.run_capture([*command, dest, *tail])
+            checks.append((flag, code == 0 and dest.is_file() and
+                           marker in dest.read_text(encoding="utf-8"), out + err))
+            if Path("/dev/full").is_char_device():
+                code, out, err = tc.run_capture([*command, "/dev/full", *tail])
+                checks.append((f"{flag} write failure", code == 1 and "cannot write" in err
+                               and "/dev/full" in err and "wrote " not in out, out + err))
         code, out, err = tc.run_capture([exe, "check", "--stats", probe])
         checks.append(("check --stats", code == 0 and "typechecked ok" in out + err and
                        "verbs" not in out, out + err))
