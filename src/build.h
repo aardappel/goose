@@ -84,12 +84,20 @@ struct Builder {
 
     // Runs `argv`, `what` being what it does ("compiling the runtime"), with
     // its output kept in `logfile`. False when it failed, after saying so.
-    bool Run(const vector<string> &argv, const string &what, const string &logfile) const {
+    bool Run(const vector<string> &argv, const string &what, const string &logfile,
+             bool parallel = false) const {
         if (opts.dryrun || opts.verbose) fprintf(msgs, "%s\n", CommandLineText(argv).c_str());
         if (opts.dryrun) return true;
         fflush(msgs);
         ProcessResult r;
-        {
+        if (parallel) {
+            // ProgressStep is a stack, not a collection of independent jobs.
+            // Keep one parent step and print each worker's verbose output
+            // together rather than mixing pieces of different diagnostics.
+            r = RunProcess(argv, "", false, false);
+            if (opts.verbose && !r.output.empty())
+                ProgressPrint(cat(what, ":\n", r.output));
+        } else {
             ProgressStep step(what);
             r = RunProcess(argv, "", opts.verbose);
         }
@@ -120,7 +128,7 @@ struct Builder {
     // as DepFileIsJson says.
     bool CompileObject(const string &src, const string &obj, const string &what,
                        const string &logfile, const vector<string> &extra = {},
-                       const string &depfile = "") const {
+                       const string &depfile = "", bool parallel = false) const {
         vector<string> argv = { tc.cc };
         for (auto &f : CFlags()) argv.push_back(f);
         for (auto &f : extra) argv.push_back(f);
@@ -148,7 +156,7 @@ struct Builder {
             argv.push_back("-o");
             argv.push_back(obj);
         }
-        return Run(argv, what, logfile);
+        return Run(argv, what, logfile, parallel);
     }
 
     // Links `objects` and the system libraries `libs` (LibFlag spellings)
@@ -190,7 +198,7 @@ struct Builder {
             argv.push_back(cat("/Fe:", exe));
             argv.push_back(cat("/Fo:", builddir, "/"));
             if (opts.debug) argv.push_back(cat("/Fd:", builddir, "/", PathStem(exe), ".pdb"));
-            argv.push_back(src);
+            if (!src.empty()) argv.push_back(src);
             for (auto &o : objects) argv.push_back(o);
             for (auto &r : rsps) argv.push_back(cat("@", r));
         } else {
@@ -226,7 +234,7 @@ struct Builder {
                     argv.push_back("-Wl,-stack_size,0x4000000");
                 #endif
             }
-            argv.push_back(src);
+            if (!src.empty()) argv.push_back(src);
             for (auto &o : objects) argv.push_back(o);
             argv.push_back("-o");
             argv.push_back(exe);
@@ -274,14 +282,15 @@ inline string RuntimeObject(const Builder &b) {
 }
 
 // What `goose build` does once the compiler has written the program's C to
-// `cfile` in `builddir`: finds the runtime object for the toolchain `tc`,
+// `cfiles` in `builddir`: finds the runtime object for the toolchain `tc`,
 // which built the native parts whose response files are `nativersps`
 // (native.h and builtin.h, found by the caller) in link order, a package's
 // before the packages it requires and the program's own C first of all, and
 // links the executable, or with --shared the shared library (lib<stem>.so,
 // lib<stem>.dylib or <stem>.dll), named by -o, the program's sidecar
 // (`output`) or the root file. The exit code.
-inline int BuildExecutable(const string &rootfile, const string &cfile, const string &builddir,
+inline int BuildExecutable(const string &rootfile, const string &cfile,
+                           const vector<string> &cfiles, const string &builddir,
                            const Toolchain &tc, const BuildOptions &opts, FILE *msgs,
                            const vector<string> &nativersps, const string &output) {
     Builder b { tc, opts, msgs };
@@ -314,7 +323,45 @@ inline int BuildExecutable(const string &rootfile, const string &cfile, const st
         auto exedirpath = filesystem::path(exe).parent_path();
         if (!exedirpath.empty()) filesystem::create_directories(exedirpath, ec);
     }
-    if (!b.Link(cfile, objects, nativersps, exe, builddir, cat(builddir, "/cc.log"))) return 1;
+    string src = cfile;
+    if (cfiles.size() > 1) {
+        // Each generated C unit gets its own object and log. Bound the
+        // concurrent compiler invocations, and only link after all succeed.
+        vector<string> unitobjects;
+        for (auto &c : cfiles) unitobjects.push_back(cat(c, ".o"));
+        vector<char> ok(cfiles.size(), false);
+        vector<exception_ptr> errors(cfiles.size());
+        auto compile = [&](size_t i) {
+            try {
+                ok[i] = b.CompileObject(cfiles[i], unitobjects[i],
+                                        cat("compiling ", cfiles[i]), cat(unitobjects[i], ".log"),
+                                        {}, "", true);
+            } catch (...) {
+                errors[i] = current_exception();
+            }
+        };
+        if (opts.dryrun) {
+            for (size_t i = 0; i < cfiles.size(); i++) compile(i);
+        } else {
+            ProgressStep step(cat("compiling ", cfiles.size(), " C units"));
+            atomic<size_t> next { 0 };
+            auto workers = min(cfiles.size(), (size_t)max(1u, thread::hardware_concurrency()));
+            vector<jthread> jobs;
+            for (size_t i = 0; i < workers; i++) jobs.emplace_back([&] {
+                for (;;) {
+                    auto j = next.fetch_add(1);
+                    if (j >= cfiles.size()) break;
+                    compile(j);
+                }
+            });
+            for (auto &job : jobs) job.join();
+        }
+        for (auto &error : errors) if (error) rethrow_exception(error);
+        if (std::find(ok.begin(), ok.end(), false) != ok.end()) return 1;
+        objects.insert(objects.begin(), unitobjects.begin(), unitobjects.end());
+        src.clear();
+    }
+    if (!b.Link(src, objects, nativersps, exe, builddir, cat(builddir, "/cc.log"))) return 1;
     if (!opts.dryrun) fprintf(msgs, "built %s\n", exe.c_str());
     return 0;
 }

@@ -233,7 +233,11 @@ inline void CodeGen::MergeSpecs() {
     size_t p = 0;
     for (int u = 0; u < n; u++) {
         rewrite(string_view(code).substr(p, spectexts[u].begin - p), merged);
-        if (keep(u)) rewrite(text(u), merged);
+        if (keep(u)) {
+            auto begin = merged.size();
+            rewrite(text(u), merged);
+            if (splitbuild) splitranges.emplace_back(begin, merged.size());
+        }
         p = spectexts[u].end;
     }
     rewrite(string_view(code).substr(p), merged);

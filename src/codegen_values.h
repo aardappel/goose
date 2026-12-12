@@ -1715,8 +1715,7 @@ inline string CodeGen::StrRaw(const string &v) {
     // The checker admits no write to a literal (§9.5), so the data is C
     // const and a hole in the analysis faults rather than corrupting; the
     // cast keeps the slice and copy sites at their plain pointer type.
-    Append(pdata, "static const uint8_t ", name, "[", v.size() ? v.size() : 1, "] = ", CStr(v),
-           ";\n");
+    StaticData(pdata, cat("const uint8_t ", name, "[", v.size() ? v.size() : 1, "]"), CStr(v));
     auto expr = cat("((uint8_t *)", name, ")");
     strdata[v] = expr;
     return expr;
@@ -1729,12 +1728,15 @@ inline string CodeGen::BlobRaw(const string &v) {
     auto it = blobdata.find(v);
     if (it != blobdata.end()) return it->second;
     auto name = Unique(cat("gs_blob", blobdata.size()));
-    Append(pdata, "static const uint8_t ", name, "[", v.size() ? v.size() : 1, "] = {");
+    auto decl = cat("const uint8_t ", name, "[", v.size() ? v.size() : 1, "]");
+    if (splitbuild) Append(pdata, "#ifdef GS_SPLIT_OWNER\n", decl, " = {");
+    else Append(pdata, "static ", decl, " = {");
     for (size_t i = 0; i < v.size(); i++) {
         if (i % 24 == 0) pdata += "\n   ";
         Append(pdata, " ", (int)(uint8_t)v[i], ",");
     }
     pdata += "\n};\n";
+    if (splitbuild) Append(pdata, "#else\nextern ", decl, ";\n#endif\n");
     auto expr = cat("((uint8_t *)", name, ")");
     blobdata[v] = expr;
     return expr;
@@ -1761,12 +1763,11 @@ inline string CodeGen::GenStrBytes(StrLit *s) {
         } while (v);
         enc.assign((char *)lenbuf, nn);
         enc += s->val;
-        Append(pdata, "static const uint8_t ", name, "[", enc.size(), "] = ", CStr(enc),
-               ";\n");
+        StaticData(pdata, cat("const uint8_t ", name, "[", enc.size(), "]"), CStr(enc));
     } else {
-        Append(pdata, "static const struct { ", IntCT(ls), " len; uint8_t s[",
-               s->val.size() ? s->val.size() : 1, "]; } ", name, " = { ",
-               s->val.size(), ", ", CStr(s->val), " };\n");
+        StaticData(pdata, cat("const struct { ", IntCT(ls), " len; uint8_t s[",
+                              s->val.size() ? s->val.size() : 1, "]; } ", name),
+                   cat("{ ", s->val.size(), ", ", CStr(s->val), " }"));
     }
     auto expr = cat("((uint8_t *)&", name, ")");
     strval[key] = expr;
