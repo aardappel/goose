@@ -1478,6 +1478,42 @@ let version, version_ok = binary::read_u16le(out, 4);
 assert(version_ok && version == 3);
 ```
 
+### Fields packed into bits
+
+Use `write_bits` and `read_bits` for unsigned fields 1 to 64 bits wide.
+The first bit occupies the high bit of byte zero. Each field starts with
+its most significant bit, even when it spans a byte boundary.
+
+```goose
+import binary;
+
+fn main() {
+    var packet: u8[>..] = [];
+    var n = 0;
+    assert(binary::write_bits(packet, n, 5, 3));
+    assert(binary::write_bits(packet, n, 449, 9));
+    // 101 | 111000001 = 0xbc, 0x10 with four zero bits of padding.
+    var bits = binary::bit_reader(packet, n);
+    let kind, ok = binary::read_bits(bits, 3);
+    let id, found = binary::read_bits(bits, 9);
+    assert(ok && found && kind == 5 && id == 449 && bits.pos == 12);
+}
+```
+
+`write_bits(out, nbits, value, width)` appends a `u64` field to a
+`u8[>..]` builder and advances the caller's `i64` bit count. The final
+byte's unused low bits are set to zero. The builder must contain exactly
+`ceil(nbits / 8)` bytes. A bad count, width or value too large for the
+field returns `false` without changing the count or the bytes.
+
+`bit_reader(data, nbits)` borrows a byte slice and sets `pos` to zero.
+`read_bits` returns the `u64` value and `true`, advancing `pos` in bits.
+It never reads past `nbits`, even if the slice contains more bytes. A
+negative count, a count larger than the input, an invalid position or
+width, or a truncated field gives `0, false` without moving the cursor.
+The [Huffman sample](../samples/12_huffman.goose) writes whole codes
+and reads them back one bit at a time.
+
 ## base64
 
 Base64 as RFC 4648 §4 defines it: the standard alphabet (`A`-`Z`, `a`-`z`,

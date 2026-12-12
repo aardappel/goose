@@ -256,3 +256,55 @@ fn write_u64be(out: u8[>..]&, v: u64) {
 fn write_i64be(out: u8[>..]&, v: i64) { write_u64be(out, v as! u64); }
 fn write_f32be(out: u8[>..]&, v: f32) { write_u32be(out, bits_of_f32(v)); }
 fn write_f64be(out: u8[>..]&, v: f64) { write_u64be(out, bits_of_f64(v)); }
+
+// Bit positions count from the high bit of the first byte. The caller
+// supplies the number of valid bits; the last byte may contain padding.
+struct BitReader { data: const u8[:], nbits: i64, pos: i64 }
+fn bit_reader(data: const u8[:], nbits: i64) -> BitReader { BitReader { data, nbits, 0 } }
+
+// Compare byte counts without overflowing nbits + 7 or data.len * 8.
+fn bit_bytes(nbits: i64) -> i64 { nbits / 8 + (if nbits % 8 == 0 { 0 } else { 1 }) }
+
+fn read_bits(r: BitReader&, width: i64) -> u64, bool {
+    if width < 1 || width > 64 || r.pos < 0 || r.pos > r.nbits ||
+       width > r.nbits - r.pos || bit_bytes(r.nbits) > r.data.len {
+        return 0, false;
+    }
+    var value: u64 = 0;
+    var left = width;
+    while left > 0 {
+        let used = r.pos % 8;
+        let take = min(left, 8 - used);
+        // Drop bits already consumed, then move the next group to the right.
+        let part = r.data[r.pos / 8] << used >> (8 - take);
+        value = value << take | part;
+        left -= take;
+        r.pos += take;
+    }
+    return value, true;
+}
+
+// Append the low width bits of v, most significant first. Check everything
+// before modifying either the length or the caller's last partial byte.
+fn write_bits(out: u8[>..]&, nbits: i64&, v: u64, width: i64) -> bool {
+    if width < 1 || width > 64 || (width < 64 && v >> width != 0) ||
+       nbits < 0 || nbits > 9223372036854775807 - width || bit_bytes(nbits) != out.len {
+        return false;
+    }
+    var left = width;
+    while left > 0 {
+        let used = nbits % 8;
+        let take = min(left, 8 - used);
+        left -= take;
+        let part = (v >> left << (8 - used - take)) as! u8;
+        if used == 0 {
+            out.push(part);
+        } else {
+            let last = out.len - 1;
+            let keep = out[last] >> (8 - used) << (8 - used);
+            out[last] = keep | part;
+        }
+        nbits += take;
+    }
+    return true;
+}
