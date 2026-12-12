@@ -1515,6 +1515,7 @@ reader and the writer's quoting in namespace `csv`.
 
 ```goose
 fn each_record<F>(text: const u8[:], sep: u8 = ',') -> bool    // F(fields: const u8[:][:]) per record
+fn each_record_or_error<F>(text: const u8[:], sep: u8 = ',') -> i64
 fn format_field(out: u8[>..]&, s: u8[:], sep: u8 = ',')         // s, quoted where it needs to be
 ```
 
@@ -1546,6 +1547,18 @@ let ok = csv::each_record(text) { fields =>
     if valid { total += price; }
 };
 if !ok { abort("malformed CSV"); }
+```
+
+For a diagnostic, `each_record_or_error` runs the same block over the same
+records and returns `-1` on success. On failure it returns the zero-based
+byte offset in `text` of the unexpected quote or the first invalid byte
+after a closing quote. An unclosed quoted field gives `text.len`, one byte
+past the input, so check the offset before indexing the text.
+
+```goose
+var rows = 0;
+let at = csv::each_record_or_error("a,b\r\n\"c\"d,e") { fields => rows++; };
+assert(rows == 1 && at == 8);  // The d after the closing quote.
 ```
 
 `format_field` appends `s` as it is or, if `s` contains the separator, a
