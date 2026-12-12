@@ -94,6 +94,34 @@ fn main() {
     let goodname, goodnameok = binary::read_name(names, 4);
     assert(goodnameok && goodname == "A" && names.pos == 4);
 
+    // Adjacent strings have no padding. Even the empty one consumes its NUL.
+    var table: u8[7] = [65, 0, 0, 255, 66, 0, 67];
+    var strings = binary::reader(table);
+    let first, first_ok = binary::read_cstring(strings);
+    assert(first_ok && first == "A" && strings.pos == 2);
+    let blank, blank_ok = binary::read_cstring(strings);
+    assert(blank_ok && blank.len == 0 && strings.pos == 3);
+    let raw, raw_ok = binary::read_cstring(strings);
+    assert(raw_ok && raw == table[3..5] && strings.pos == 6);
+    table[0] = 90;
+    assert(first == "Z"); // The result borrows the input.
+    let missing, missing_ok = binary::read_cstring(strings);
+    assert(!missing_ok && missing.len == 0 && strings.pos == 6);
+    let last, last_ok = binary::read_name(strings, 1);
+    assert(last_ok && last == "C" && strings.pos == 7);
+    for at in [-1, 7, 8, 9223372036854775807, -9223372036854775807 - 1] {
+        strings.pos = at;
+        let bytes, ok = binary::read_cstring(strings);
+        assert(!ok && bytes.len == 0 && strings.pos == at);
+    }
+    // The terminator is in the parent, not the subreader.
+    var outer = binary::reader(table);
+    var window, window_ok = binary::subreader(outer, 1);
+    let partial, partial_ok = binary::read_cstring(window);
+    assert(window_ok && !partial_ok && partial.len == 0 && window.pos == 0);
+    let whole, whole_ok = binary::read_cstring(table[..2], 0);
+    assert(whole_ok && whole == "Z" && outer.pos == 1);
+
     // Every width, both byte orders. wide holds 0x0102030405060708, then
     // 1.5f32 and 1.5f64 little-endian, then the same two big-endian.
     let wide: u8[32] = [1, 2, 3, 4, 5, 6, 7, 8,
