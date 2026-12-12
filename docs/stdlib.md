@@ -1392,6 +1392,7 @@ fn read_f32le(data: const u8[:], at: i64) -> f32, bool    // and read_f32be
 fn read_f64le(data: const u8[:], at: i64) -> f64, bool    // and read_f64be
 fn read_bytes(data: const u8[:], at: i64, size: i64) -> const u8[:], bool
 fn read_name(data: const u8[:], at: i64, width: i64) -> const u8[:], bool
+fn read_cstring(data: const u8[:], at: i64) -> const u8[:], bool
 ```
 
 Offsets and sizes are bytes. Negative values, truncated fields and offsets
@@ -1405,6 +1406,20 @@ included.
 before its first NUL, or all `width` bytes if there is no NUL. It does not
 validate padding or interpret the bytes as a particular text encoding.
 
+Use `read_cstring` for adjacent NUL-terminated strings. It borrows the bytes
+before the first NUL, without checking their encoding. A NUL at the start
+gives an empty slice and `true`. If the input ends first, even at the end
+of a subreader, the read returns an empty slice and `false`. Unlike
+`read_name`, the cursor form consumes just the bytes and their terminator.
+
+```goose
+var names = binary::reader("one\0two\0");
+let first, ok = binary::read_cstring(names);
+assert(ok && first == "one" && names.pos == 4);
+let second, found = binary::read_cstring(names);
+assert(found && second == "two" && names.pos == 8);
+```
+
 ### Cursor and bounded subreaders
 
 ```goose
@@ -1414,6 +1429,7 @@ fn read_u8(r: Reader&) -> u8, bool
 fn read_u16le(r: Reader&) -> u16, bool    // every offset read has a cursor form
 fn read_bytes(r: Reader&, size: i64) -> const u8[:], bool
 fn read_name(r: Reader&, width: i64) -> const u8[:], bool
+fn read_cstring(r: Reader&) -> const u8[:], bool
 fn skip(r: Reader&, size: i64) -> bool
 fn subreader(r: Reader&, size: i64) -> Reader, bool
 ```
