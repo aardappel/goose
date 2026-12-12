@@ -1930,6 +1930,10 @@ struct VarDef {
     // so references in a pool class are rooted outside the cycle and exempt
     // from the cycle store rule.
     VarDef *classfrom = nullptr;
+    // The pointee of the parameter whose name this class uses, if a
+    // reference. Only for spelling component names in diagnostics: the
+    // class can also bound storage of a different type reached through it.
+    TypeExpr *classpointee = nullptr;
     bool poolclass = false;
     // The global pool, or owner of named pool components, every call site's
     // argument for this class is rooted in (§3.9); usually null.

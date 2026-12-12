@@ -633,7 +633,14 @@ inline VarDef *TypeCheck::RootComponent(VarDef *owner, TypeExpr *t, int field) {
         for (auto e : elems)
             if (ElemArrayPlaces(ft, e) == 1) c->onearray.push_back(e);
     } else c->type = ft;
-    c->name = ast.Intern(cat(owner->name, ".", si->st->fields[field].name));
+    // A projection through a holder can be a component of a root the
+    // parameter leads to, not a field of the parameter itself (#464).
+    auto name = si->st->fields[field].name;
+    if (IsClassRoot(owner) &&
+        (!owner->classpointee || !TypeEq(ast.PlainOf(owner->classpointee), t)))
+        c->name = ast.Intern(cat(si->st->name, ".", name, " reached through ", owner->name));
+    else
+        c->name = ast.Intern(cat(owner->name, ".", name));
     c->line = owner->line;
     c->depth = owner->depth;
     c->ownerspec = owner->ownerspec;
