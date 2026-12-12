@@ -8,18 +8,18 @@ It is drawn from the official [tutorial](https://aardappel.github.io/goose/docs/
 
 ## The one shift: memory is a few stacks
 
-Goose has no `malloc`, no `free`, no GC, no reference counting and no destructors. Memory is the native stack plus a handful of **data stacks** the compiler sizes for your program. Four rules follow, and almost every pattern below is a consequence of them:
+Goose has no `malloc`, no `free`, no GC, no reference counting and no destructors. Memory is the native stack plus a handful of **data stacks** the compiler sizes for your program. Almost every pattern below follows from these properties:
 
 1. **Every dynamic value is owned by a variable.** A local, a global, a by-value parameter, or a field or element of one. Nothing floats free on a heap.
 2. **Scope exit is the free.** When the owning scope ends, the stack pointer moves back. One store, no walk, no destructors.
-3. **Nothing moves.** A growable array is always the top of its own stack, so `push` never reallocates. A reference into it stays valid after a million pushes, which a `Vec` or `std::vector` cannot promise.
+3. **Nothing moves.** A growable array is always at the top of its own stack, so `push` never reallocates. A reference into it stays valid after a million pushes, which `Vec` and `std::vector` cannot guarantee.
 4. **Values nest inline.** A string inside a struct inside an array is bytes inside bytes inside bytes, with no pointers between them.
 
-The compiler proves all of it statically. There are no lifetime annotations; references carry an inferred *root* (the variable that owns their target) and may not outlive it.
+The compiler proves this statically. There are no lifetime annotations; references carry an inferred *root* (the variable that owns their target) and may not outlive it.
 
-On top of that, the type system is closed-world: no inheritance, no traits, no vtables, no function pointers, no escaping closures. Dynamic polymorphism is algebraic data types and nothing else.
+On top of that, the type system is closed-world: no inheritance, no traits, no vtables, no function pointers, no escaping closures. Algebraic data types are the only form of dynamic polymorphism.
 
-**How to read this guide.** Each section names the C++/Rust habit, shows it, then shows the Goose version. The quick reference table right below is the index.
+**How to read this guide.** Each section shows a C++/Rust pattern alongside its Goose equivalent. Use the quick reference table below as an index.
 
 ## Quick reference
 
@@ -103,7 +103,7 @@ The question becomes *which scope should own it*. Usually the answer is a caller
 
 ## Containers and strings: pick the array by what its size does
 
-There is no single `vector`. The array family differs only in what happens to the size, and every member stores `[metadata][elements]` inline with no pointer to a separate block.
+Goose has a family of array types that differ only in how their size can change, stored inline as `[metadata][elements]` with no pointer to a separate block.
 
 | You want | C++ / Rust | Goose |
 | --- | --- | --- |
@@ -114,7 +114,7 @@ There is no single `vector`. The array family differs only in what happens to th
 | Compile-time size | `std::array<T, N>`, `[T; N]` | `T[k]` |
 | A view of someone else's elements | `span<T>`, `&[T]` | `T[:]` |
 
-Two rules shape how you use them. At most one *resizable* value (`T[>..]` or `T[>..<]`) may sit in a struct, and only as its last field. And an array's elements may not themselves be resizable.
+Keep in mind that a struct can contain at most one *resizable* field (`T[>..]` or `T[>..<]`), and only as its last field, and an array's elements cannot be resizable.
 
 ### `vector<string>` and `Vec<String>`
 
@@ -135,7 +135,7 @@ Or keep the compact array and an index of references beside it (Linked structure
 
 ### String building (`ostringstream`, `format!`, `String::push_str`)
 
-There is no string type: a string is a `u8` array. `print`, `format` and `str` take any number of arguments of any type.
+Strings are `u8` arrays. `print`, `format` and `str` take any number of arguments of any type.
 
 ```
 var s: u8[>..] = [];
@@ -208,7 +208,7 @@ shapes.push(Shape.Rect { w: 2.0, h: 3.0 });
 for s in shapes { print(s, " area ", area(s)); }
 ```
 
-Calling `area(s)` with a whole `Shape` dispatches through a jump table on the tag. Exhaustiveness is checked: add a `Triangle` variant and every case-function set and every `match` without `_` stops compiling until it handles it. That is the same guarantee a pure virtual gives you, enforced at the call sites instead of the class.
+Calling `area(s)` with a whole `Shape` dispatches through a jump table on the tag. Exhaustiveness is checked: add a `Triangle` variant and every case-function set and every `match` without `_` stops compiling until you handle it. This gives the same compile-time coverage check as a pure virtual method, enforced at dispatch sites rather than on the class.
 
 The trade-off is the usual one for sum types. Adding an *operation* is easy (write new case functions anywhere). Adding a *kind* means touching every operation. If you need an open set that third-party code extends at runtime (plugins), Goose cannot express it; see the last section.
 
@@ -334,7 +334,7 @@ There are none, but `x.f(a)` is exactly `f(x, a)` for every function, so method-
 
 ### Constructors
 
-Struct literals do the job. Fields can declare defaults (evaluated per construction, may call functions), and ending a literal with `..` fills every unspecified field with its type's default. For invariants, write a plain `make_thing(...)` function that returns the struct; it is built in place at the caller.
+Struct literals do the job. Fields can declare defaults (evaluated per construction, may call functions), and ending a literal with `..` fills every unspecified field with its type's default. For invariants, write a `make_thing(...)` function that returns the struct; it is built in place at the caller.
 
 ## Callbacks and closures: passed down, never stored
 
@@ -445,13 +445,13 @@ fn insert(pool: Node[>..]&, key: i32) {
 }
 ```
 
-Three reference features do the work:
+How the references work here:
 
-- **References are transparent.** `cur.key` reads through `cur`; there is no `*` or `->`. To mean the reference itself, use `.=` to bind or rebind and `.==` to compare addresses.
-- **`T?` is a nullable reference** with no space cost. You must narrow it with `if`, `while`, `guard` or `assert` before use; inside the narrowed region it simply is a `T&`.
-- **`Node&<u32>` is a relative reference**: a 4-byte offset instead of an 8-byte pointer. Loading it gives an ordinary `Node&`. This node is 16 bytes, versus 24 plus an allocation header for a `Box`/`unique_ptr` tree.
+- **References are transparent.** `cur.key` reads through `cur`; there is no `*` or `->`. Use `.=` to bind or rebind the reference itself, and `.==` to compare addresses.
+- **`T?` is a nullable reference** with no space cost. You must narrow it with `if`, `while`, `guard` or `assert` before use; inside the narrowed region it is a `T&`.
+- **`Node&<u32>` is a relative reference**: a 4-byte offset instead of an 8-byte pointer. Loading it gives a `Node&`. This node is 16 bytes, versus 24 plus an allocation header for a `Box`/`unique_ptr` tree.
 
-Relative widths are `u8`, `u16`, `u32`, `u64` or `varint`. Use plain `T&` (8 bytes) when you don't care about size.
+Relative widths are `u8`, `u16`, `u32`, `u64` or `varint`. Use regular `T&` (8 bytes) when you don't care about size.
 
 ### Self-relative vs pool-relative links
 
@@ -552,7 +552,7 @@ pool.free_ref(r);                              // a reference back to its slot
 
 Read and iterate the elements through `pool.items`: `pool.items[s2]`, `for item in pool.items`. The language's older `reusable` and `reusable[]` pools are deprecated in favour of `slot_pool` and `slice_pool`.
 
-**`free` releases nothing.** It puts an index on a freelist. Every slot stays a live, correctly typed value, so a stale reference to a reused slot reads a *different* `Item`, never garbage. That is a logic bug of the same class as a stale index into a `Vec`, not a use-after-free. Memory and type safety hold.
+**`free` releases nothing.** It puts an index on a freelist. Every slot stays a live, correctly typed value, so reading through a stale reference to a reused slot returns a *different* `Item` rather than garbage. Like a stale index into a `Vec`, that is a logic bug instead of a use-after-free, so memory and type safety still hold.
 
 The practical rules that follow:
 
@@ -714,7 +714,7 @@ guard big else { return 0; }         // or: narrowed for the rest of the block
 
 ### `return … from`: the long-distance return
 
-`return E from f` returns `E` as the result of the innermost active call to `f`, skipping every frame in between. The functions in the middle say nothing about it: no `Result` in their signatures, no `?` on their calls.
+`return E from f` returns `E` as the result of the innermost active call to `f`, skipping every frame in between. Intermediate functions keep their normal signatures, with no `Result` wrappers and no `?` at call sites.
 
 ```
 fn load(text: u8[:]) -> User[>..], u8[] {          // users, error message
@@ -807,7 +807,7 @@ fn main() {
 
 What changes in practice:
 
-- **Only flat values cross**: no references or slices at any depth. Because a flat value can include variable-size parts, a job can carry real data, `struct Row { y: i32, cells: u8[] }`, and the crossing is a single memcpy.
+- **Only flat values cross**: no references or slices at any depth. Because a flat value can include variable-size parts, a job can include bulk data like `struct Row { y: i32, cells: u8[] }`, and the crossing is a single memcpy.
 - **Results come back as messages**, not writes into a shared vector. Collect them in `main` and reassemble by an id field.
 - **A global incremented in a worker changes the worker's copy only.** Shared counters become messages.
 - **Parallel-for over a big array** means splitting it into chunks, sending each chunk (or its index range plus the data it needs) as a job, and merging results.
@@ -829,7 +829,7 @@ write_file("index.bin", image);
 var loaded, ok = from_bytes<Node[>..]>(image);      // verified load
 ```
 
-`from_bytes` verifies the framing, every tag, every length and every link before handing back an ordinary array, so a corrupt or hostile file returns `false`, never a wild reference. It checks safety, not integrity: add a checksum if you need to know the file is the one you wrote.
+`from_bytes` verifies the framing, every tag, every length and every link before returning a regular array, so corrupt or hostile input returns `false` instead of producing a bad reference. It checks memory safety, not data integrity: add a checksum if you need tamper detection.
 
 `bytes_of(a)` is a read-only view of the element bytes with no copy, ready for `write_file` or a GPU upload (`gfx::vertex_buffer(bytes_of(vertices))`).
 
@@ -879,7 +879,7 @@ Goose's speed and safety come from a closed world and static ownership. A few de
 | An array of objects that each own several growable members | A root struct must be a local or global variable | One root struct holding a field per member, with slot indices or a `slice_pool` for the per-object parts |
 | Subprocesses, networking | Not in the v1 library | `extern fn` to C |
 
-As a rule of thumb, when something won't compile, read the whole error. It names both ends, such as the reference and where it was bound, or the holder and the line that stored into it, which usually tells you which scope or binding to move.
+When something won't compile, read the full error message. It reports both sides of the mismatch—such as a reference and where it was bound, or a holder and where the reference was stored—so you can see which scope or binding to change.
 
 ## Sources
 

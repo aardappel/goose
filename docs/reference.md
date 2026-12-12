@@ -33,19 +33,16 @@
 
 </details>
 
-This is the reference for the Goose language: every feature, topic by topic,
-with examples. It sits between the two other descriptions of the language.
-The [tutorial](tutorial.md) teaches by example and spends its time on what
-is different about Goose; the [specification](goose_spec.md) states the
-exact rules in the language an implementor needs. This document is for the
-programmer who has read the tutorial and wants a description of the whole
-language. It is as complete as the specification, but easier to read, and
-it has an example program for every rule.
+This is the reference for the Goose language, organized by topic with examples.
+The [tutorial](tutorial.md) introduces Goose by example, and the
+[specification](goose_spec.md) gives the formal rules for compiler
+implementors. Read this document after the tutorial when you want complete
+coverage of the language with a compiling example for every rule.
 
-Each section has a pointer of the form "spec §3.3", at its end or within
-it, to the specification section that has the final say on the topic.
-Features unique to Goose get the most space. Features that work as they do
-in C or Rust, such as `if` and `while`, get a paragraph.
+Each section links to the corresponding specification section (for example,
+"spec §3.3") for the formal rules. Features unique to Goose get the most
+detail; standard C/Rust constructs like `if` and `while` are summarized
+briefly.
 
 Every example in this document compiles with the current compiler, and
 `scripts/check_doc_examples.py` checks that they still do. A complete
@@ -87,9 +84,9 @@ unsigned 64-bit range is accepted: a value above `i64.max` is a `u64`
 constant. A character literal `'a'` is an integer constant holding the
 byte's value, and it accepts the same escapes as a string literal.
 Underscores (`_`) may appear as digit separators for readability. A separator
-must sit between two digits of the same digit run (`1_000_000`, `0xFF_AA`);
+must appear between two digits of the same digit run (`1_000_000`, `0xFF_AA`);
 `1__0`, `1_`, and `0x_1` are errors. The separators are not part of the
-value, and `goose format` keeps them as written.
+value, and `goose format` preserves them as written.
 
 **Float literals** have a `.`, an exponent, or both: `1.5`, `2.5e-3`, `1e9`.
 A `.` begins a fraction only when a digit follows it, so `1..2` is a range
@@ -105,9 +102,8 @@ the fraction, and the exponent, including a hex float's binary exponent
 
 **Raw strings** are `"""…"""`. They have no escapes, and the next `"""`
 ends the text. On one line, the text is everything between the delimiters,
-including backslashes and quotes. A multi-line raw string starts with its
-opening `"""` at the end of a line and ends with the closing `"""` on a
-line of its own. The closing delimiter's indentation is removed from every
+including backslashes and quotes. A multi-line raw string starts with its opening `"""` at the end of a line and
+ends with the closing `"""` on its own line. The closing delimiter's indentation is removed from every
 line, so the text can be indented to match the surrounding code. The line
 breaks just after the opening and just before the closing delimiter are not
 part of the text; an empty line before the closing delimiter adds a final
@@ -235,9 +231,9 @@ given its value.
 ### Named constants
 
 A `let` or `const` global with no written type and a constant initializer
-is a **named constant**. An integer named constant can be used exactly as
-its literal could: it adapts to any integer type its value fits, serves as
-an array size or a fill count, and names a value in a `match` arm.
+is a **named constant**. An integer named constant works anywhere an integer
+literal does: it adapts to any integer type that can represent its value,
+works as an array size or fill count, and can be used in a `match` arm.
 
 ```goose
 let SIZE = 16;
@@ -256,7 +252,7 @@ fn main() {
 ```
 
 A global *with* a written type (`let SIZE: i64 = 16;`), a local `let`, and
-any `var` are ordinary values of their type and do not adapt to other
+any `var` are regular values of their type and do not adapt to other
 types. Spec §3.1, §11.1.
 
 ### Type aliases
@@ -321,11 +317,11 @@ particular width.
 
 **Arithmetic happens at the operands' own width.** `u8 + u8` is an 8-bit
 add, `i32 * i32` a 32-bit multiply. There is no promotion to `int`: the
-declared types decide the operation.
+declared types determine the operation.
 
-**A literal has no type of its own.** It adapts to any integer type whose
-range holds it, and is an `i64` where nothing constrains it. `let x: u8 =
-255;` is fine and `let x: u8 = 256;` is a compile error.
+**A literal has no fixed type.** It adapts to any integer type whose range can
+hold it, and defaults to `i64` when unconstrained. `let x: u8 = 255;` is fine
+and `let x: u8 = 256;` is a compile error.
 
 ```goose
 let byte: u8 = 255;
@@ -345,9 +341,9 @@ type, which is also the result's type. The rules, in order:
    type, the wider type is used: `u8 + i64` is an `i64` add.
 4. An integer meeting a float converts to the float's type: `i32 * f32` is
    an `f32` multiply.
-5. Anything else is a compile error asking for a cast: same-width signed
-   and unsigned (`u32 + i32`), or `u64` with anything signed. Nothing is
-   silently promoted to 64 bits.
+5. Anything else is a compile error and requires an explicit cast: same-width
+   signed and unsigned (`u32 + i32`), or `u64` with anything signed. Nothing
+   is silently promoted to 64 bits.
 
 ```goose
 let a: u32 = 7;
@@ -505,12 +501,12 @@ let u = neg as! u32;          // 4294967295
 print(n, " ", i, " ", back, " ", u);
 ```
 
-A cast that changes nothing is a **warning**, so the compiler points out
-casts that the rules above make unnecessary: `b as i64` of a `u8` stored in
-an `i64` says ``redundant `as i64`: a u8 converts to i64 implicitly here``.
-A cast that decides something gives no warning, whether it decides a type
-that nothing else gives (`let k = 5 as u32;`), the width of an operation
-(`(a as i64) * b` with `i32` operands), or how a float is rounded.
+A cast that changes nothing produces a **warning**, flagging casts that the
+rules above make unnecessary: `b as i64` of a `u8` stored in an `i64` warns
+``redundant `as i64`: a u8 converts to i64 implicitly here``. A cast that
+actually determines an unconstrained type (`let k = 5 as u32;`), the width of
+an operation (`(a as i64) * b` with `i32` operands), or float rounding gives
+no warning.
 
 **Comparing `u64` with signed values.** `u64` is the only unsigned type
 with no signed type to widen into. A comparison between a `u64` and a signed
@@ -588,7 +584,7 @@ complete precedence table is in
 
 ## 4. Where values live
 
-This section is short, but everything after it rests on it.
+The rest of the language builds on the size classes and data-stack model below.
 
 ### Size classes
 
@@ -607,7 +603,7 @@ Every type is in one of four **size classes**:
   It has no contiguous value layout and is owned only by a local or global
   declaration. See [Root structs](#root-structs).
 
-An ordinary compound type's class is the largest of its parts' classes. A root
+A regular compound type's class is the largest of its parts' classes. A root
 struct always retains its class, even with only fixed fields. A type is
 **flat** when it holds no reference, slice or relative reference at any
 depth and is not a root struct; only flat values may cross between threads
@@ -625,19 +621,18 @@ reference counting or destructor.
 Fixed-size values live on the native stack or in registers. Every variable
 or resizable value lives on a data stack and is owned by the variable that
 declares it (a local, a global, a by-value parameter, or a field or
-element of one of those). Two rules make this work:
+element of one of those):
 
 1. Values are pushed in lifetime order and freed all at once when the
-   owning scope ends. Freeing them is a single store: the stack's top is
-   set back to where it was.
-2. At most one resizable value is live per stack, and it is the topmost
-   thing on that stack for its whole life. So growth is a pointer bump
-   with no capacity check, and nothing ever moves.
+   owning scope ends. Freeing them is a single store that resets the stack
+   top.
+2. At most one resizable value is live per stack, and it stays on top of
+   that stack for its whole life. Growth is a pointer bump with no capacity
+   check, and nothing ever moves.
 
 Three growable arrays alive at once get three stacks; a stack is reused
-as soon as a scope frees it. The compiler proves all of this statically,
-and there is no syntax for a stack anywhere in the language. Spec §1.2,
-§1.3, §10.3.
+as soon as a scope frees it. The compiler proves this statically, and there
+is no syntax for a stack anywhere in the language. Spec §1.2, §1.3, §10.3.
 
 ```goose
 fn main() {
@@ -675,9 +670,9 @@ fn main() {
 1000000 items, first is Item { 1, 99.5 }
 ```
 
-A `std::vector` or a `Vec` reallocates and cannot promise this. This is
-why Goose code holds typed references where other languages hold integer
-indices into an arena.
+`std::vector` and `Vec` reallocate and cannot guarantee this, so Goose code
+can use typed references where other languages use integer indices into an
+arena.
 
 ### Copies are visible
 
@@ -729,10 +724,9 @@ element. Spec §4.3, §7.3.
 
 ## 5. The array family
 
-There is no single array type. Instead there is a family of array types
-that differ only in what can happen to their size. All of them are
-represented as `[metadata][elements…]`, inline and packed, never as a
-pointer to a separate block.
+Goose has a family of array types that differ only in how their size can
+change. Each is stored packed as `[metadata][elements…]`, inline rather than
+behind a pointer to a separate block.
 
 | Type | Class | What it is | Stored metadata |
 |---|---|---|---|
@@ -772,18 +766,16 @@ fn main() {
 ### Which one to use
 
 * **`T[>..]`** is the default: arenas, pools, string builders, tree
-  storage, scratch that is refilled between phases. "Grow-only" names the
-  guarantee that references into it stay valid, not the operations it
-  supports; it can still `pop` and `clear` at points where the compiler
-  can tell that nothing points into it
+  storage, scratch that is refilled between phases. "Grow-only" refers to the
+  guarantee that references stay valid; you can still call `pop` and `clear`
+  where the compiler can prove nothing points into the array
   ([section 13](#13-growing-shrinking-and-assigning-whole-arrays)).
 * **`T[>..<]`** for a stack, a queue or a heap. References into it may live
   in variables only, never in storage, so the compiler can check them at
   each shrink.
-* **`T[..k]`** and **`T[..]`** when the array must sit inline inside
-  something else: a 16-byte name inside a struct, a small list inside an
-  array element. `T[..k]` is fixed-size, so a struct holding one is still
-  fixed-size.
+* **`T[..k]`** and **`T[..]`** when the array must live inline inside another
+  value: a 16-byte name inside a struct, a small list inside an array element.
+  `T[..k]` is fixed-size, so a struct containing one is still fixed-size.
 * **`T[]`** and **`T[varint]`** for finished data: a string in a record, a
   node in a pool, anything built once and then read.
 * **`T[k]`** for a fixed shape: a 4x4 matrix, a 256-entry table.
@@ -849,15 +841,15 @@ time. Spec §3.3.
   computing its offset, which is fine while iterating and costly for
   random access.
 * **Resizable** values go in locals and globals, by-value parameters,
-  results, and the **last field** of an ordinary struct, which makes the struct
+  results, and the **last field** of a regular struct, which makes the struct
   resizable too. A root struct can own several, in any field position. Never
   an array element.
 * **Root** owners go only in local/global declarations. A root cannot be
   owned inside another struct, an array or slice (even a fixed-size array),
   or an enum payload, or passed or returned by value. References to roots
-  follow the ordinary reference rules.
+  follow the standard reference rules.
 * **Zero-size** values (`T[0]`, `T[..0]`, a variant with no fields) exist
-  only as values of their own, never as a field or an element.
+  only as standalone values, never as a field or an element.
 
 No type contains itself by value, directly or through other types. It may
 refer to itself through a reference or a slice, which are fixed-size
@@ -872,8 +864,8 @@ is fine. Spec §3.4.
   evaluated once.
 * `[..cap]`: an empty `T[..]` with the given run-time capacity.
 * A literal with no destination type is a `T[k]` (or a `T[]` when its
-  elements are not fixed-size), and its elements decide `T`: `[1, 2, 3]`
-  on its own is an `i64[3]`. A literal of constants adapts to a parameter
+  elements are not fixed-size), and its elements determine `T`: a bare
+  `[1, 2, 3]` has type `i64[3]`. A literal of constants adapts to a parameter
   of the shape it fits: `take([0, 0, 0, 7])` passes a `u8[4]` to
   `fn take(c: u8[4])`.
 * `var out = [];` with nothing else makes `out` a grow-only `T[>..]` whose
@@ -975,12 +967,12 @@ their slices would have the same type: a `u8[>..]` against a string literal, a
 
 ## 6. Strings and text
 
-There is no string type. A string is any array-family type with `u8`
-elements, and which one you pick says what you want:
+Strings are `u8` arrays, and the array kind determines how the string is
+stored:
 
 * `u8[>..]`: a **builder**. Appending is a pointer bump.
-* `u8[]` and `u8[varint]`: a **finished string**, stored inline in whatever
-  holds it.
+* `u8[]` and `u8[varint]`: a **finished string**, stored inline inside its
+  parent.
 * `u8[..16]`: a **small string** inside a struct, with no indirection.
 * `u8[:]`: a **view** of bytes that live elsewhere. A string literal is one
   of these, specifically a `const u8[:]`, since literals are read-only
@@ -1006,14 +998,14 @@ hello, world! 42 [16 bytes] fixed hello
 ```
 
 A string literal is stored only in a slot declared `const`, since it is
-read-only; copying it into any `u8` array (`let t: u8[] = "fixed";`) gives
-a writable value of its own. `u8[..16]` and the other limited arrays are
+read-only; copying it into any `u8` array (`let t: u8[] = "fixed";`) creates
+a writable copy. `u8[..16]` and the other limited arrays are
 builders too, up to their capacity: `format(p.name, "linus")`.
 
 ### Rendering text
 
-Three builtins turn values into text, and each takes any number of
-arguments of any type, inserting nothing between them:
+These builtins turn values into text, each taking any number of arguments of
+any type without inserting separators:
 
 * `print(a, b, …)` writes the text and a newline to standard output, as a
   single write, so lines from different threads never interleave.
@@ -1037,9 +1029,8 @@ an argument of any of the three builtins, so a type defines its text form
 in one place. A generic type renders through a generic overload such as
 `fn format<T>(out: u8[>..]&, b: Box<T>)`, unless a non-generic one for
 its instance exists; an overload on a bare type variable is not used for
-rendering. The overload is looked up in the namespace `T` is declared
-in, then globally, so the type decides how it is printed, not the code
-that prints it. A `T` that is not fixed-size is never copied implicitly,
+rendering. The overload is looked up in the namespace `T` is declared in, then globally,
+so the type's definition controls how it prints rather than the call site. A `T` that is not fixed-size is never copied implicitly,
 so its overload takes it by reference.
 
 ```goose
@@ -1161,9 +1152,8 @@ is checked against the argument it is given. A function that only reads
 through a slice parameter documents that by declaring the parameter
 `const T[:]`. Spec §3.10, §9.5.
 
-Because a slice never copies, it is the natural key for a table. The
-library's dictionary keyed by `const u8[:]` stores views into text the
-program already holds:
+Because slices do not copy data, they work well as table keys. A dictionary
+keyed by `const u8[:]` stores views into existing text:
 
 ```goose
 import dictionary;
@@ -1351,7 +1341,7 @@ Spec §3.2, §4.4.
 
 ### Variable-size fields and `varint`
 
-A struct may hold variable-size parts, and they sit inline, in declaration
+A struct may contain variable-size fields, stored inline in declaration
 order. `varint` is a LEB128 integer field that takes as many bytes as its
 value needs (one byte up to 63, two up to 8191, and so on; small negatives
 are as short as small positives). A struct with a `varint` or a `u8[]`
@@ -1381,9 +1371,9 @@ fn main() {
 alice owes 4498 cents over 2 items, 29 bytes in all
 ```
 
-That order is 29 bytes with no pointer in it. The downside is that `book`
-is sequential: iterate it, or keep an index beside it. A variable-class field
-or element is frozen once built: to change one, rebuild its container.
+That order is 29 bytes with no pointers. Because elements have variable size,
+`book` is sequential: iterate it, or keep an index beside it. A variable-class
+field or element is frozen once built: to change one, rebuild its container.
 Spec §3.4, §3.6.
 
 ### A resizable tail
@@ -1524,32 +1514,31 @@ enum Shape { Circle { r: f64 }, Rect { w: f64, h: f64 }, Dot }
 
 An enum is a tag followed by the payload of one of its variants. It is the
 only form of dynamic polymorphism in the language; there is no
-inheritance, no traits and no vtables. A variant's payload is declared like
-a struct's fields, with the same defaults and `..` rules, and a variant
-with no payload is a plain constant. An enum whose variants all have no
-payload is a C-like enum, one byte. A variant literal is
+inheritance, no traits and no vtables. A variant's payload is declared like a struct's fields, with the same defaults
+and `..` rules, and a variant with no payload is a bare constant. An enum whose
+variants all have no payload is a C-like enum, one byte. A variant literal is
 `Shape.Circle { r: 1.0 }`, or `Shape.Dot` for a variant with no payload.
 Those of a generic enum, such as `enum Opt<T> { None, Some { v: T } }`, give
 its type arguments: `Opt<i64>.Some { v: 1 }`, `Opt<i64>.None`.
 
 ### Two modes
 
-Every enum type can be stored two ways, chosen at the point of use by the
-type written there:
+Every enum can be stored in fixed mode or variable mode, chosen at the point of
+use:
 
 **Fixed mode** (`Shape`) is the layout of a Rust `enum` or a C++ `variant`:
 a tag plus room for the largest payload, so every `Shape` is 17 bytes,
 including `Dot`. It is fixed-size, so an array of them is indexable, and a
-value may be overwritten in place with a different variant. In exchange,
-nothing may point *into* its payload: `match` binds the payload by value
-only. It is usable only when every payload is fixed-size.
+value may be overwritten in place with a different variant. However, nothing
+may point *into* its payload: `match` binds the payload by value only. Fixed
+mode requires every payload to be fixed-size.
 
 **Variable mode** (`Shape..`, with the trailing dots) gives each value
-exactly its variant's size: 1 byte for a `Dot`, 9 for a `Circle`, 17 for a
+the exact size of its variant: 1 byte for a `Dot`, 9 for a `Circle`, 17 for a
 `Rect`. An array of them is sequential, and a value can never change
-variant, since its neighbours are packed right behind it. In exchange you
-may take references into a payload and edit it in place. A variant with a
-variable-size payload (a string, say) can only ever be used in this mode.
+variant, since its neighbours are packed right behind it. You can, however,
+take references into a payload and edit it in place. A variant with a
+variable-size payload (a string, say) can only be used in this mode.
 
 ```goose
 enum Shape { Circle { r: f64 }, Rect { w: f64, h: f64 }, Dot }
@@ -1691,13 +1680,13 @@ fn main() {
 9.14159 12.56636
 ```
 
-Variant types (`Shape.Circle`) are ordinary types: they can be the type of
+Variant types (`Shape.Circle`) are regular types: they can be the type of
 a value, a parameter, a field, or a reference `Shape.Circle&`. An overload
 taking `Shape.Rect&` binds the payload by reference and needs a
 variable-mode scrutinee, as a `&`-binder does. Dispatch is on one
 parameter position; the other arguments are passed through, and every
 argument is evaluated once before the tag selects the case. Tag dispatch is
-tried only when no ordinary overload matches the call. Spec §8.2.
+tried only when no regular overload matches the call. Spec §8.2.
 
 ### Enums with references
 
@@ -1747,8 +1736,8 @@ targets), passing to a by-value parameter, `print(r)`. There is no
 dereference operator and no `->`. A write through a reference, `r = v` or
 `r += v`, writes the target.
 
-Since the reference itself is invisible in ordinary expressions, there is
-a separate syntax for "the reference, not the target":
+Since references are invisible in normal expressions, there is a separate
+syntax for referring to the reference itself rather than its target:
 
 * `let r .= e;` and `var r .= e;` declare `r` as a reference to `e`,
   whatever `e` is: a variable, a field, an element, or a call that returns
@@ -1835,9 +1824,8 @@ a non-fixed lvalue or an explicit `&x`, and a copy where it returns a
 reference to a fixed-size value. To bind a reference-returning call to a
 fixed-size element, use `.=` or annotate: `let e .= pool.push(v);`.
 
-A `let` reference variable cannot be rebound, but that says nothing about
-the target, which is as writable as it was: `let r .= xs[i]; r = 5;` writes
-the element.
+A `let` reference variable cannot be rebound, but the target remains as
+writable as before: `let r .= xs[i]; r = 5;` writes the element.
 
 ### Optionals
 
@@ -1909,12 +1897,12 @@ slot currently holds.
 
 ## 11. Relative references
 
-A `T&` is eight bytes, and an address means nothing outside the process
-that made it. A **relative reference** is the same link stored as a narrow
-offset: `T&<u8>`, `T&<u16>`, `T&<u32>`, `T&<u64>` or `T&<varint>`. Loading
-one yields an ordinary `T&` and storing one re-encodes it; otherwise it is
-used like any other reference. There are two forms, differing in what the
-offset is measured from:
+A `T&` is eight bytes, and an address is only valid in the process that
+created it. A **relative reference** stores the same link as a narrow offset:
+`T&<u8>`, `T&<u16>`, `T&<u32>`, `T&<u64>` or `T&<varint>`. Loading one yields
+a `T&` and storing one re-encodes it; otherwise it is used like any other
+reference. Relative references measure their offset either from the field
+itself or from a named global pool:
 
 * **Self-relative**, the default, `T&<u32>`: the offset from the field
   itself to the target, which must live in the same enclosing array. The
@@ -1982,9 +1970,8 @@ variable, as a by-value argument or match binder, as an element copy, or
 by `copy(x)`. Such values are constructed in place (a literal pushed into
 the array), bound by reference (`let n .= f();` rather than `let n =
 f();`, as the error suggests), matched with `&`-binders, and taken by
-reference in case functions and `format` overloads. A value whose links
-are all `in pool` copies like any other, since its offsets do not depend
-on where it sits. The only copy that is always allowed is of a default
+reference in case functions and `format` overloads. A value whose links are all `in pool` copies like any other, since its offsets
+do not depend on its location. The only copy that is always allowed is of a default
 value: a literal's `..` sets a relative field to null. Spec §3.9.
 
 A function or trailing block can return a fresh value with relative links.
@@ -2022,8 +2009,8 @@ the pool is part of the type's
 identity. The stored value is the offset from the pool's base plus one,
 so 0 is null in the optional form and a `u32` link spans a pool of 4 GB.
 A load is rooted at `pool`, exactly, wherever the link was read from. This
-lets a container of links stay usable where a container of plain
-references would be ambiguous.
+lets a container of links stay usable where a container of regular references
+would be ambiguous.
 
 A non-optional relative reference has no null, so a value whose links
 should point at itself could not be built: there is nothing yet to point
@@ -2137,15 +2124,15 @@ fn main() {
 
 `push` returns a reference to the element it built. When that reference
 is stored into `mark_at`, it becomes the mark's offset from the base of
-`marks`. The array an `in` offset is measured from must be a global; a
-local array can be indexed the same way with an array of plain references,
-`(Mark..&)[>..]`, at eight bytes per entry.
+`marks`. The array an `in` offset is measured from must be a global; a local array can
+be indexed the same way with an array of regular references, `(Mark..&)[>..]`,
+at eight bytes per entry.
 
 ---
 
 ## 12. Lifetimes: roots, stores and writability
 
-This is the whole of Goose's "borrow checker":
+Goose's lifetime checking comes down to one rule:
 
 > A reference or slice must not outlive the variable that owns its target,
 > and must never observe its target at a wrong type.
@@ -2197,8 +2184,7 @@ without any syntax for them. Spec §9.2.
   it. The checker records every such store, so it also catches a shrink or
   a scope exit that would strand a reference inside a holder.
 
-A lifetime error names both ends: the reference's root and its
-destination.
+A lifetime error reports both the reference's root and its destination.
 
 ```goose
 fn longest(a: u8[:], b: u8[:]) -> u8[:] { if a.len >= b.len { a } else { b } }
@@ -2233,18 +2219,18 @@ fn main() {
 
 ### Writability
 
-Everything is writable unless its type says otherwise. `const T` is a
-value whose contents cannot be written: a `const i64[3]` cannot have an
-element assigned, and `const T&` and `const T[:]` are a reference and a
-slice through which the target cannot be written, grown or shrunk.
-Writability is *inferred* per instantiation, like roots:
+Everything is writable unless marked `const`. `const T` is a value whose
+contents cannot be written: a `const i64[3]` cannot have an element assigned,
+and `const T&` and `const T[:]` are a reference and a slice through which the
+target cannot be written, grown or shrunk. Writability is *inferred* per
+instantiation, like roots:
 
 * **Read-only**: a string literal; `&x` or `x[..]` of a `const` value, of
   a field of one, or of a by-value `for` or `match` binding; a view into a
   temporary; a `bytes_of` view; whatever is read out of a slot declared
   `const`.
 * **Writable**: everything else, including `&x` and `x[..]` of a `var` or
-  a plain `let`.
+  a regular `let`.
 * **Parameters and results are generic over constness.** A parameter
   declared `u8[:]` takes a writable or a read-only argument, and the body
   is checked with what it is given: a write through a parameter given a
@@ -2252,14 +2238,14 @@ Writability is *inferred* per instantiation, like roots:
   parameter declared `const u8[:]` is read-only whatever it is given, which
   is how a function documents that it only reads. Adding `const` is
   implicit everywhere; dropping it never is.
-* **Slots say what they hold.** A field, element, global or annotated
+* **Slots declare their writability.** A field, element, global or annotated
   variable holds a read-only reference only if its type is `const`:
   `struct Named { name: const u8[:] }` can hold a literal, `struct Buf {
   bytes: u8[:] }` cannot. An un-annotated variable takes its initializer's
   constness, so `var t = trim(line);` for a read-only `line` is a
   `const u8[:]` cursor.
 * `const` is **shallow**: a reference read out of a field of a `const
-  Box&` is as writable as the field's own type says.
+  Box&` is as writable as the field's own type allows.
 
 ```goose
 fn upper_first(s: u8[:]) { if s.len > 0 && s[0] >= 'a' { s[0] -= 32; } }
@@ -2292,20 +2278,19 @@ pointee's type is a **candidate**. With one candidate, the reference is rooted
 there exactly. With several, it is rooted at all of them inexactly.
 
 Some operations need an array's exact identity: storing a relative link, calling
-`index_of`, or determining which array a shrink through the reference frees. If
-the checker cannot choose, it reports the candidates: "`n` was read out of
-`slots` and may point into `pool` or `spare`". Two rules narrow the candidates.
-A relative link `in pool` points exactly into `pool`. A local holder whose
-stores are all known to the checker is rooted at the values stored into it. Spec
-§9.5.
+`index_of`, or determining which array a shrink through the reference frees. If the checker cannot choose, it reports the candidates: "`n` was read out of
+`slots` and may point into `pool` or `spare`". Relative links and known local
+holders narrow the candidates: a relative link `in pool` points strictly into
+`pool`, and a local holder whose stores are all known to the checker is rooted
+at the values stored into it. Spec §9.5.
 
 ### Reading the errors
 
-When the checker rejects something, read the whole message. It names the
-reference *and* where it was bound, the holder *and* the line that stored
-into it, the instantiation *and* the call chain that produced it. Use
-those two locations to decide which end to change: use the view for the
-last time before the shrink, move the shrink, or move the declaration.
+When the typechecker rejects a program, read the full message. It reports both
+sides of the mismatch—such as a reference and where it was bound, a holder and
+where the reference was stored, or an instantiation and its call chain—so you
+know whether to finish using a view earlier, move a shrink, or move a
+declaration.
 
 ---
 
@@ -2317,13 +2302,12 @@ because a shrink frees elements that something may still point at.
 
 ### Grow-only arrays shrink where nothing points in
 
-"Grow-only" names a guarantee, not an operation set: **a `T[>..]` never
-shrinks while a reference or slice into it can be live.** Memory below the
-top never moves and is never reused while the owner lives, so every
-reference into the array stays valid for as long as it can be named. A
-shrink (`pop`, `pop_n`, `resize` downward, `clear`, or assigning the
-whole array) is legal exactly where the compiler can see that nothing
-rooted in the array is still in use:
+"Grow-only" guarantees that **a `T[>..]` never shrinks while a reference or
+slice into it can be live.** Memory below the top never moves and is never
+reused while the owner lives, so every reference into the array stays valid
+for as long as it can be named. A shrink (`pop`, `pop_n`, `resize` downward,
+`clear`, or assigning the whole array) is legal wherever the compiler can
+prove that nothing rooted in the array is still in use:
 
 * no reference or slice *variable* rooted at the array is used after the
   shrink (in its own block, an enclosing block, or a later iteration of a
@@ -2335,10 +2319,9 @@ rooted in the array is still in use:
   a.pop()` is not, because it reads its left operand first).
 
 The test is liveness, not scope: a slice whose last use is before the
-shrink is dead, and the shrink is fine. So a scratch buffer refilled per
-iteration can hand out slices of itself freely. The error, when there is
-one, names the holder and the line where a reference into the array was
-stored into it.
+shrink is dead, and the shrink is fine. A scratch buffer refilled per
+iteration can therefore hand out slices freely. When a shrink is rejected,
+the error reports the holder and the line where the reference was stored.
 
 ```goose
 fn reset(buf: u8[>..]&) { buf.clear(); }
@@ -2376,15 +2359,15 @@ find its last element. Spec §5.1.
 ### Grow-shrink arrays keep their references in variables
 
 A `T[>..<]` holds fixed-size elements and shrinks from anywhere: on a
-local, through a reference, on a global, as a struct's tail. The
-trade-off is that **references and slices into it live in variables
-only.** They may be bound to a local, passed down and returned, but never
-stored into a field, an element, a global or a literal. After a pop, the
-freed memory at the top of the stack may be reused by a different type, so
-no reference into it may outlive the next shrink. Because such references
-are kept out of storage, the check only needs to scan the variables in
-scope. A shrink is an error while any such variable is still used
-afterwards; the error names the variable and where it was bound.
+local, through a reference, on a global, as a struct's tail. However,
+**references and slices into it may live in variables only.** They may be
+bound to a local, passed down and returned, but never stored into a field, an
+element, a global or a literal. After a pop, the freed memory at the top of
+the stack may be reused by a different type, so no reference into it may
+outlive the next shrink. Because such references are kept out of storage, the
+check only needs to scan the variables in scope. A shrink is an error while
+any such variable is still used afterwards; the error reports the variable and
+where it was bound.
 
 ```goose
 fn main() {
@@ -2416,15 +2399,15 @@ shares one scratch stack ([section 19](#19-recursion)). Spec §5.2.
 `T[..k]` and `T[..]` grow and shrink freely within their capacity, and
 references into them are allowed and survive pops: the capacity and the
 element type are fixed, so a slot once written stays a valid value of the
-element type forever. A stale reference reads whatever value the slot
-holds now, never corrupt memory. Exceeding the capacity aborts. Spec §5.3.
+element type forever. Reading through a stale reference returns whatever value is currently in that
+slot, without corrupting memory. Exceeding the capacity aborts. Spec §5.3.
 
 ### Assigning a whole array
 
 An lvalue may be assigned after construction when its size cannot change,
 or when it can absorb the change:
 
-* fixed-size `var` lvalues: a plain overwrite;
+* fixed-size `var` lvalues: a direct overwrite;
 * a whole resizable array, or a value whose tail is one: assignment means
   *clear, then construct*. The right-hand side is built where the old
   elements were, so it may not use the array at all, not even its length
@@ -2493,12 +2476,11 @@ Import `slot_pool` to use these operations:
 | `a.free(i)` | records slot `i` for reuse; aborts if `i` is out of range |
 
 `free` releases no memory and ends no lifetime. **Every element remains a
-valid, live value of its type at all times**, so a reference to a freed
-and reused slot reads a *different value of the correct type*: a logic
-bug of the same kind as a stale index, never memory corruption, type
-confusion or an out-of-bounds access. Such logic bugs are the full extent
-of the unsafety, and this design is what lets tree-mutating workloads run
-without an allocator.
+valid, live value of its type at all times**, so reading through a reference
+to a freed and reused slot returns a *different value of the same type*. Like
+a stale index, that is a logic bug rather than memory corruption, type
+confusion, or an out-of-bounds access, which lets tree-mutating workloads run
+without a heap allocator.
 
 ```goose
 import slot_pool;
@@ -2521,8 +2503,7 @@ slots 0 1 0, pool length 3
 ```
 
 A pool may be a local or a global. Its `items` array never shrinks through
-the pool API; `items.len` includes free slots. Use `items` for ordinary array
-access, and pass the owner as `slot_pool<T>&`. Elements must be fixed-size.
+the pool API; `items.len` includes free slots. Use `items` for normal array access, and pass the owner as `slot_pool<T>&`. Elements must be fixed-size.
 `alloc_index` and `alloc_ref` take normally copyable values. For fresh values
 with self-relative links or pool-relative `self`, use
 `pool.alloc_with() { Node { value: 1, me: self } }`: the builder runs once,
@@ -2543,7 +2524,7 @@ tree of free spans that merges neighbours:
 | `a.realloc_slice(s, n) -> T[:]` | `s` resized to `n` elements, in place where it can be, else freed and copied to where `alloc_slice(n)` puts it |
 
 This suits the child lists of an n-ary tree: each node's entries are one
-contiguous run that can be walked as a plain slice.
+contiguous run that can be walked as a regular slice.
 
 ```goose
 import slice_pool;
@@ -2592,7 +2573,7 @@ one thing *consumes* it:
 
 * passing it to a parameter declared `linear`;
 * returning it from a function whose result is declared `linear`;
-* storing it where the type says `linear`: a field of a struct literal, an
+* storing it where the type is `linear`: a field of a struct literal, an
   element pushed onto an array, a `replace`;
 * binding it to a variable whose declaration writes the type:
   `let b: linear Conn& = a;` moves, and `a` holds nothing afterwards;
@@ -2601,21 +2582,21 @@ one thing *consumes* it:
   code at those exits, so it must leave the variable empty or consumed: a
   value it stored there would be held past every exit.
 
-Every other use *borrows* it as its plain type: reading and writing through
-it, passing it to a parameter declared `Conn&` or left untyped, comparing
-it. A borrow discharges nothing. `linear` is checked and then erased: there
-are no destructors, and no code runs at a scope exit.
+Every other use *borrows* it as its underlying type: reading and writing
+through it, passing it to a parameter declared `Conn&` or left untyped,
+comparing it. A borrow discharges nothing. `linear` is checked and then
+erased: there are no destructors, and no code runs at a scope exit.
 
 A declaration without a type takes over a value that nothing holds yet, such
 as the result of `open(1)` below. One that a variable holds it does not
-take: `let b = a;` is an error, because nothing in it would say which of
-three things is meant, and each has a spelling. `let b: linear Conn& = a;`
-moves, `let b .= a;` borrows, and `let c = copy(a);` copies what `a` refers
-to, where that holds no linear value itself. A function whose result type is
-inferred is held to the same: it returns a handle it was given only by
-declaring `-> linear Conn&`.
+take: `let b = a;` is an error, because it is ambiguous between moving,
+borrowing, and copying, each of which has explicit syntax.
+`let b: linear Conn& = a;` moves, `let b .= a;` borrows, and
+`let c = copy(a);` copies what `a` refers to, where that holds no linear
+value itself. A function whose result type is inferred is held to the same:
+it returns a handle it was given only by declaring `-> linear Conn&`.
 
-The pools give and take such handles beside their plain operations:
+The pools provide linear operations alongside their non-linear ones:
 
 | Operation | Meaning |
 |---|---|
@@ -2755,9 +2736,9 @@ that pool's, and storing another pool's handle in it is a compile error.
 A pool whose elements hold linear values has the linear operations only. Its
 `alloc_ref`, `free`, `recycle_all` and their kin are compile errors, since a
 slot freed by index would be reused with whatever its element still held;
-the library says so with `const assert !holds_linear<T>`. What remains
+the library enforces this with `const assert !holds_linear<T>`. What remains
 outside the checker is the pool's own bookkeeping: `items` and `free_slots`
-are ordinary fields, and code that writes them directly can still lose a
+are regular fields, and code that writes them directly can still lose a
 slot.
 
 **Arrays.** A growable array may hold elements with linear fields. `push`
@@ -2765,10 +2746,10 @@ moves an element in and `pop` moves one out; `clear`, `pop_n`, `resize`,
 `copy` and assignment of the whole array are rejected, and a `for` over it
 binds by reference. A local array of such elements must be empty where its
 scope ends, which is the one check `linear` adds to a running program: it
-aborts otherwise, naming the declaration. A global one has no scope exit.
+aborts otherwise, reporting the declaration. A global one has no scope exit.
 
 **`trusted fn`.** An obligation begins and ends in a function declared
-`trusted`: only there may a plain value be returned as `linear`, a `linear`
+`trusted`: only there may a non-linear value be returned as `linear`, a `linear`
 parameter end without a consumer, and a slot holding linear fields be
 overwritten. The checker still holds a trusted fn to one thing: where it
 ends a handle's claim, the linear fields of the element the handle points at
@@ -2796,9 +2777,8 @@ window 7, open 1
 serialized image. It may not be an enum's payload, an element of a fixed or
 frozen array, a field of a root struct, or a global that is not an optional,
 a slice or an array. A slice of elements with linear fields
-cannot be released as a run: keep such elements in a `slot_pool`. The plain
-pool operations (`alloc_ref`, `free`, `free_slice`) remain and are not
-checked: the rule covers a pool's slots as far as they are taken and
+cannot be released as a run: keep such elements in a `slot_pool`. The non-linear pool operations (`alloc_ref`, `free`, `free_slice`) remain and
+are not checked: the rule covers a pool's slots as far as they are taken and
 released through the operations above.
 
 ### Deprecated builtin pools
@@ -2837,8 +2817,8 @@ type** `uN upto a` is an unsigned integer that is at most `a.len`, used
 for the end of a range. `a` names a global `var` array (including deprecated `reusable var`)
 or a mutable array field of a global `var` root, such as `u32 in graph.nodes`.
 It must be grow-only with fixed-size elements, and the array is part of the
-type's identity: `u32 in nodes` is neither `u32` nor `u32 in edges`. The
-value is the plain integer.
+type's identity: `u32 in nodes` is neither `u32` nor `u32 in edges`. At runtime
+it is just the underlying integer.
 
 ```goose
 struct Node { lo: u32 upto edges, hi: u32 upto edges, weight: i32 }
@@ -2852,8 +2832,8 @@ var edges: NodeId[>..] = [];
   moved to this point, and the bounds-check pass elides it where it would
   elide `a[x]`. `as!` cannot make one, and a literal never adapts to one.
 * **Using one.** Indexing `a` with an index of `a` needs no check. A
-  value converts implicitly to its plain integer type, so arithmetic on it
-  gives plain integers; compound assignment on a place of an index type is
+  value converts implicitly to its underlying integer type, so arithmetic
+  produces regular integers; compound assignment on a place of an index type is
   an error, and so is memberwise arithmetic on a struct or fixed array
   holding one.
 * **Loops.** `for i in lo..hi` whose bounds are index or bound types of
@@ -2955,7 +2935,7 @@ checks unnecessary:
 * `a[i]` after a condition established `0 <= i < a.len`;
 * a repeat of a check already passed.
 
-The error names the check that remained and why. `checkfree` goes after
+The error reports which check remained and why. `checkfree` goes after
 `export` and before `inline`, `simd`, `recursive` or `fn`, and a nested
 function inherits it. Spec §7.14.
 
@@ -3071,11 +3051,11 @@ Spec §6.4.
 written in ends, however it ends: falling off the end, `break`,
 `continue`, `return`, a block's `return` through a higher-order function,
 or a `return … from` passing through the function. A `defer` in a loop
-body runs at the end of every iteration. An exit runs the defers written
-before it, latest first, so a cleanup sits next to what it cleans up and
-is skipped where that never happened. The body is ordinary code run later:
-it sees variables as they are at the exit, and on a `return` it runs after
-the returned value is built and before the block's storage is released.
+body runs at the end of every iteration. An exit runs the defers written before it, latest first, keeping cleanup next
+to setup and skipping it if setup was never reached. The body runs as normal
+code at exit: it sees variables as they are at the exit, and on a `return` it
+runs after the returned value is built and before the block's storage is
+released.
 
 ```goose
 var depth = 0;
@@ -3110,17 +3090,17 @@ in the block
 block done
 ```
 
-The body is checked where it is written, so it names only what is declared
-before it, and a `var` optional narrowed before it is not narrowed inside
-it, since an assignment before an exit may undo that. Four things it may
-not do, each a compile error:
+The body is checked where it is written, so it can refer only to what is
+declared before it, and a `var` optional narrowed before it is not narrowed
+inside it, since an assignment before an exit may undo that. A `defer` body
+cannot:
 
 * **Leave.** No `return`, `break` or `continue` in it may target anything
   outside it, including a `return` in a block passed to a call in the body.
 * **Use long-distance returns.** It may not call a function that does
   `return … from`, propagates one, or catches one, since the body may run
   while such a return is in flight ([section 20](#20-long-distance-return-and-errors));
-  the error names the chain of calls that brings the machinery in.
+  the error reports the call chain that brings the machinery in.
 * **Name the function's named result.** A local that the function returns
   by name is built where the caller receives it ([section 17](#results)),
   and is complete when the body runs.
@@ -3189,8 +3169,8 @@ fn main() {
 `const for` specializes a fragment once per entry of a compile-time
 sequence: the fields of a struct, the variants of an enum, a list of
 types, or a list of constants.
-It is the language's reflection, with no runtime iterator and no
-metadata: each copy of the body is ordinary code.
+It is the language's reflection, with no runtime iterator and no metadata:
+each generated copy of the body is normal code.
 
 ```goose
 struct Point { x: i64, y: i64, label: u8[..8] }
@@ -3230,8 +3210,8 @@ Point { 2, 3, "pt" }
 *accessor*, usable as `v.A` or as the label `A:` in a literal of that
 struct type. `types<…>` binds a type, and `[…]` binds a constant
 (literals, named constants, and the integer expressions an array size
-allows). A statement fragment is a scope of its own for each entry, and a
-constructor fragment contributes initializers. `break` and `continue`
+allows). A statement fragment gets its own scope for each entry, and a constructor
+fragment contributes initializers. `break` and `continue`
 cannot cross an expansion.
 
 `variants<E>` binds each variant's name and the variant `V`, which is
@@ -3279,8 +3259,8 @@ Spec §6.5, `docs/design/const_for.md`.
 specialized, and generates nothing of the others. It stands where a
 `const for` stands: in a statement list, a constructor's initializer list,
 or a `match`'s arm list, with fragments of that list's kind in each branch.
-A chain continues with `else const if`; a plain `else if` after a
-`const if` is an error.
+A chain continues with `else const if`; a regular `else if` after a `const if`
+is an error.
 
 ```goose
 struct Item { name: u8[..8], price: i64, tax: i64 = 20, discount: i64 = 0 }
@@ -3353,11 +3333,10 @@ what they mean in an `if`. In a constructor the chosen entries join the
 initializer list, and in a `match` the chosen arms join the arm list, so a
 `const for` over `variants<E>` can leave some variants to written arms.
 
-`const assert c, "message";` is the statement that requires such a condition
-instead of choosing by it. Where the condition is false in a specialization
-the compile fails with the message, reported at the call that made the
-specialization. It is how a generic function says what it cannot be
-instantiated with:
+`const assert c, "message";` requires a compile-time condition instead of
+branching on it. When the condition is false in a specialization, compilation
+fails with the message at the call site that triggered the specialization. Use
+it to reject invalid type arguments in a generic function:
 
 ```goose
 fn fill<T>(dst: T[:], v: T) {
@@ -3380,10 +3359,10 @@ Spec §6.5, `docs/design/const_for.md` section 11.
 
 ### Functions that never return
 
-`abort(msg)` and `exit(code)` never return, and the checker takes this
-into account: a branch that ends in one gives no value, statements after
-one are not checked, and this propagates through calls, so a function may
-end in a call to one without a dummy result.
+`abort(msg)` and `exit(code)` never return, and the checker takes this into
+account: a branch ending in one does not need to produce a value, statements
+after one are not checked, and this propagates through calls, so a function
+may end in a call to one without a dummy result.
 
 ```goose
 fn fail(what: u8[:]) { abort(str("cannot ", what)); }
@@ -3436,9 +3415,9 @@ fn blur_row(above: u8[:], here: u8[:], below: u8[:], out: u8[:]) {
 aborts that remain in every build are division by zero, a limited
 array's capacity overflow, shrinking below empty, a relative-reference
 offset that does not fit its width, a failed `assert`, and data-stack
-exhaustion. All of them are clean aborts with a message and the line of
-the check that failed; a check inside a standard library function names the
-line of the program's code that called the library. Spec §9.3, §10.5.
+exhaustion. Each aborts with an error message and the failing source line (for a check
+inside the standard library, the line in your code that called it). Spec §9.3,
+§10.5.
 
 ---
 
@@ -3462,7 +3441,7 @@ order-independent. Spec §7.1.
 ### Parameters
 
 * A parameter is a `let` binding: it cannot be reassigned, while its
-  contents are as writable as its type says. `var b: f64` makes a by-value
+  contents are as writable as its type allows. `var b: f64` makes a by-value
   parameter a reassignable local.
 * A parameter with no type is generic ([section 18](#18-generics-and-function-values)).
 * A reference parameter, `n: i64&`, binds an lvalue of the pointee type
@@ -3504,10 +3483,10 @@ fn main() {
 
 A function declares its results after `->`, several of them separated by
 commas. Several results are a calling convention, not a tuple type: a
-call in an ordinary value context yields the first, `let a, b = f();`
+call in a single-value context yields the first, `let a, b = f();`
 binds them all, `x, xs[i] = f();` assigns them to places that exist, and
-`return f()` forwards all of them. By convention a trailing `bool` or
-error value says whether the rest means anything.
+`return f()` forwards all of them. By convention, a trailing `bool` or error
+value indicates whether the other results are valid.
 
 ```goose
 fn divide(a: i64, b: i64) -> i64, bool {
@@ -3529,7 +3508,7 @@ fn main() {
 ```
 
 Only `return` and a call carry several values: a branch cannot end in
-`a, b`, so each branch returns on its own.
+`a, b`, so each branch returns directly.
 
 A result type may be left out where it can be inferred. It is then taken
 from the first `return` (or the body's final expression), the way an
@@ -3555,9 +3534,8 @@ exact match is chosen first, then a generic exact match, then a match that
 needs a coercion (array to slice, a literal fitting a type, implicit
 widening). A candidate's rank is its worst argument's rank, and ties are
 errors. A default does not count as an argument, so `f(a, b = 0)` beside
-`f(a)` makes every one-argument call ambiguous. Tag dispatch
-([section 9](#case-functions)) is tried only when no ordinary candidate
-matches. A candidate that converts an integer argument to a float comes
+`f(a)` makes every one-argument call ambiguous. Tag dispatch ([section 9](#case-functions)) is tried only when no regular
+overload matches. A candidate that converts an integer argument to a float comes
 last of all: `f(2)` calls `f(i32)` beside `f(f64)`, and `sqrt(n)` with an
 integer `n` is ambiguous between the two widths (write `sqrt(n as f64)`).
 The expected result type never selects an overload.
@@ -3652,9 +3630,8 @@ combined with `extern`, `export`, `simd`, `recursive` or `thread_fn`.
 instruction set and once more for each wider one it supports (AVX2 and
 AVX-512 on x86-64). At each call, the widest version the CPU has is
 chosen. It suits a function holding a hot loop the C compiler can
-vectorize: byte transforms, codecs, kernels over arrays. Every version
-computes exactly what the baseline does, so nothing about a program's
-output depends on it. A backend may ignore it, as the C backend does under
+vectorize: byte transforms, codecs, kernels over arrays. Every version computes the exact same result as the baseline without changing
+the program's output. A backend may ignore it, as the C backend does under
 compilers other than clang and under the in-process TinyCC backend.
 The exception is `math`'s `mul_add(x, y, z)`: `x * y + z` rounded once
 where the code is built for FMA and twice where it is not. The AVX2 and
@@ -3684,9 +3661,9 @@ which has the reasons, the rules in full and what the first version leaves
 out (its section 10).*
 
 A `coro fn` is a function that can stop at a `yield` and be continued from
-there later. It declares two things of one name: the function, and the type
-of its **frame**, a fixed-size value holding its parameters and whatever
-the body needs to continue. The literal `squares { 4 }` makes a frame and
+there later. It declares both the function and the type of its **frame** under
+the same name, where the frame is a fixed-size value holding its parameters
+and whatever the body needs to continue. The literal `squares { 4 }` makes a frame and
 runs nothing; `resume(frame)` runs the body to its next `yield`. There is
 no scheduler and no hidden allocation: a frame lives where the program puts
 it, and the program decides when to resume it.
@@ -3881,11 +3858,11 @@ by a literal or by another coroutine's call. Spec §7.16.
 
 ### Type parameters
 
-An untyped parameter is generic. An explicit `<T>` says that two
-parameters must agree, or names a type no parameter carries. Everything is
-monomorphized: a generic body is typechecked only at an instantiation
-where every type is concrete, and errors are reported at the offending
-instantiation with the compile-time call chain that produced it. Type
+An untyped parameter is generic. Use an explicit `<T>` when two parameters
+must share the same type, or when a type parameter does not appear in the
+arguments. Everything is monomorphized: a generic body is typechecked only at
+an instantiation where every type is concrete, and errors are reported at the
+offending instantiation with the compile-time call chain that produced it. Type
 variables are never checked abstractly, so a generic body may do anything
 the concrete types allow, with no trait bounds.
 
@@ -3915,9 +3892,8 @@ comparison.
 
 Inside generic code, `.=` on a location that is not a reference assigns
 as `=` does. That lets generic code move whole values of a type parameter's
-type with `.=`. Where `T` is a reference type, `.=` moves the reference
-itself (where `=` would write through it); where `T` is a value, it is a
-plain assignment. The library's `swap_at` is written that way, so it swaps
+type with `.=`. Where `T` is a reference type, `.=` moves the reference itself (where `=`
+would write through it); where `T` is a value, it is a regular assignment. The library's `swap_at` is written that way, so it swaps
 the elements of an array of references, including relative ones, as it
 swaps those of any other array.
 
@@ -3943,9 +3919,8 @@ not runtime data. A function argument is a function name, a bound generic
 function parameter, or a block literal; the `: fn(…)` bound on the
 parameter is optional documentation. Every call of a function value is
 direct and inlinable, and a function value cannot escape: storing one,
-returning one, or putting one in data is a compile error. There are no
-closure objects and no function pointers, so a higher-order function
-compiles to exactly the loop it looks like.
+returning one, or putting one in data is a compile error. There are no closure objects and no function pointers, so a higher-order
+function compiles down to a normal loop.
 
 <!-- fragment -->
 ```goose
@@ -4034,7 +4009,7 @@ explicit signature, and the key restriction is:
 
 A growable or variable-size local holds a data stack from its declaration
 to the end of its block, and if one were in scope at a recursive call,
-every activation would need a stack of its own. So a recursive function
+every activation would need its own stack. A recursive function therefore
 owns no growable data across a recursive call, and what must outlive the
 call is owned outside the cycle and passed in: a reference, a slice, a
 pool, or a struct of references to several tables. Scratch declared in a
@@ -4042,7 +4017,7 @@ block that ends *before* the call is not affected by this rule. The same
 rule applies to the temporaries of the calling statement: at a call into
 the cycle, no non-fixed temporary may be live, which rules out a `str(…)`
 as an argument of the call, or the call inside a `print`. Recursion depth
-then uses only native stack, and exhausting it is a clean abort.
+then uses only native stack, and exhausting it aborts with an error message.
 
 ```goose
 struct Node { key: i32, left: Node&<u32>?, right: Node&<u32>? }
@@ -4148,16 +4123,15 @@ Spec §7.8.
 There is no exception mechanism and no `Result` type, and no required
 error convention. For a call with two outcomes, a trailing `bool` is
 enough; for "found or not", a `T?`, which copies nothing because it is a
-reference into the input. Both are ordinary return values
-([section 17](#results)). The third idiom is for a failure deep inside
-nested calls that should be handled in one place.
+reference into the input. Both are regular return values ([section 17](#results)). The third idiom is
+for a failure deep inside nested calls that should be handled in one place.
 
 ### `return … from`
 
 `return E from f` returns `E` as the result of the innermost active call
-of `f`, unwinding every frame in between. The functions in between keep
-their plain signatures: they take no error parameter and need no `?` on
-each call or any other code to propagate the error.
+of `f`, unwinding every frame in between. Intermediate functions keep their
+normal signatures: they take no error parameter and need no `?` on each call
+or any other code to propagate the error.
 
 ```goose
 struct User { name: u8[..16], age: i32 }
@@ -4203,14 +4177,15 @@ error: line 1: bad age
   `return … from load` must lie within a call of `load`, which the
   whole-program compiler verifies in call-graph order, so no such return
   goes uncaught at run time.
-* **It is a hidden discriminant, not an unwinder.** Each frame on the
-  path checks a flag after the call and returns at once in the propagate
-  case; normal epilogues run, so every data stack restores itself. There
-  are no tables and no destructors; the only code that runs on the way is
-  the `defer` bodies of the blocks being left ([section 16](#defer)).
-* **The value lands where `load`'s caller wanted it.** `str(…)` builds the
-  message directly at `load`'s return destination, bypassing the frames
-  being unwound.
+* **Each frame checks a hidden discriminant** instead of unwinding the stack.
+  After a call, each frame on the path checks a flag and returns immediately
+  when propagating; normal epilogues run, so every data stack restores itself.
+  There are no unwind tables and no destructors; the only code that runs on
+  the way out is the `defer` bodies of the exited blocks
+  ([section 16](#defer)).
+* **The value is built directly in `load`'s return slot.** `str(…)` writes
+  the message straight into `load`'s destination, bypassing the unwound
+  frames.
 * `f` is resolved where the returning function is written: as a nested
   function in scope, otherwise as the name's overload set, and
   `from ns::parse` names the namespace explicitly. An unrelated function
@@ -4261,8 +4236,8 @@ or a git repository at a tag or commit (`"owner/repo@v1"` on GitHub,
 once. Only the root file declares packages. The same line in any other
 file, including a library's own files, is a *requirement* that the root
 must satisfy, so a program's dependencies are flat, pinned and in one
-place. [packages.md](packages.md) has the full details, including a
-program's own C and how to make a package.
+place. [packages.md](packages.md) has the full details, including adding custom C code
+and creating packages.
 
 ### Namespaces
 
@@ -4300,9 +4275,9 @@ that of the first namespace in this order that declares the name at all.
 Sets never merge across namespaces, so a namespaced `hash` overload reaches
 the global ones as `::hash(x)`. A UFCS call looks in the namespace of its
 receiver's struct or enum type first, past the lexical scopes, where that
-namespace declares the name. So `p.norm1()` finds `geo::norm1` for a
-`geo::Pt` from any namespace, even one with a `norm1` of its own, and so
-does a generic body's `x.norm1()`; a plain call `norm1(p)` does not. The
+namespace declares the name. So `p.norm1()` finds `geo::norm1` for a `geo::Pt` from any namespace, even one
+that defines its own `norm1`, and so does a generic body's `x.norm1()`; a
+regular call `norm1(p)` does not. The
 `format` hook follows the type too: `print(p)` finds `geo::format` for a
 `geo::Pt` from anywhere. A global
 variable and functions may share a name, since a call resolves past
@@ -4412,9 +4387,8 @@ locks, atomics or memory orderings.
 
 Values cross between programs through **typed queues**, one per type.
 Whatever crosses, including a worker's arguments, must be **flat**: it
-holds no references or slices at any depth. This is cheap because a flat
-Goose value is contiguous, so a job or a result carries real data,
-including its variable-size parts, as a single copy. A `thread_fn`'s
+holds no references or slices at any depth. This is cheap because a flat Goose value is contiguous, so a job or result can
+include bulk data, including its variable-size parts, as a single copy. A `thread_fn`'s
 parameters have no defaults.
 
 The queue is the one for the type the value has: a variant literal such as
@@ -4501,9 +4475,9 @@ open. Spec §11.2.
 
 ## 23. Serialization
 
-A structure whose links are self-relative offsets means the same wherever
-it sits in memory, so saving it is a write of its bytes and loading it is
-a read. Three builtins do this for any array:
+When a structure's links are self-relative offsets, its bytes are valid at any
+memory address, so saving is a single write and loading is a single read.
+These builtins handle serialization for any array:
 
 | Builtin | Meaning |
 |---|---|
@@ -4511,14 +4485,14 @@ a read. Three builtins do this for any array:
 | `bytes_of(a) -> const u8[:]` | the element region alone, as a read-only view: nothing copied |
 | `from_bytes<T[>..]>(b: u8[:]) -> T[>..], bool` | a **verified** array from an untrusted image; `false` and an empty array if it is not one |
 
-Bytes arriving from outside the program are the only place a reference
-could enter without the compiler having proved it, so `from_bytes`
-verifies them before they become a value. It checks the framing, every
-tag, every length, that varints are canonical, and that every link lands
-on an element start of that same image. A corrupt or hostile file gives
-`false`, never a wild reference. What it verifies is *safety*, not
-integrity: edited data bytes still describe a well-formed structure, and
-adding a checksum is up to the program.
+Bytes arriving from outside the program are the only place a reference could
+enter without the compiler having proved it, so `from_bytes` verifies them
+before constructing a value. It checks the framing, every tag, every length,
+canonical varint encoding, and that every link points to the start of an
+element within that same image. On corrupt or hostile input, it returns
+`false` instead of producing a bad reference. This verifies *safety*, not data
+integrity: edited payload bytes still describe a well-formed structure, so use
+a checksum if you need tamper detection.
 
 ```goose
 struct Node { word: u8[..8], count: i32, left: Node&<u32>?, right: Node&<u32>? }
@@ -4567,8 +4541,8 @@ true 6 nodes, 'the' x3, 126 bytes
 false 0
 ```
 
-What comes back is an ordinary array: it can be indexed and grown, and
-references into it are ordinary references. `from_bytes` also builds
+The returned value is a regular array: you can index it, grow it, and take
+normal references into it. `from_bytes` also builds
 `T[>..<]` and the `T[]` family, except a `T[>..<]` whose elements hold
 relative references: a shrink of the result would free what its own links
 still name. It checks an array of index types against its array. Links into a *field* of an element, and `in pool` links, are
@@ -4599,7 +4573,7 @@ extern fn stats_of(xs: i32[:], out: Stats&);    // a struct filled through a poi
 extern fn c_version(out: u8[>..]&);             // a builder C appends to
 ```
 
-What may cross is exactly what has a plain C shape:
+Only types with a direct C representation may cross the boundary:
 
 * the integer and float scalars and `bool`;
 * any flat fixed-size value (structs, fixed and static-capacity arrays,
@@ -4611,9 +4585,8 @@ What may cross is exactly what has a plain C shape:
 
 Results are one scalar or flat fixed-size value, or nothing. Everything
 else (`varint`s, references inside structs, variable or resizable values
-by value, optionals) is rejected at the declaration. A parameter is as
-writable as its type says, so a read-only argument needs it declared
-`const`. C must not keep a borrowed argument beyond the call. The
+by value, optionals) is rejected at the declaration. A parameter is as writable as its type allows, so a read-only argument needs
+it declared `const`. C must not keep a borrowed argument beyond the call. The
 program's own C goes in a sidecar `foo.build` beside `foo.goose`
 (`c_sources = ["impl.c"];`). A program run in-process (`goose run`) links
 only against the compiler itself, which supplies the C99 `<math.h>`
@@ -4627,9 +4600,8 @@ or by `--include header.h` can use Goose's generated types directly; see
 ### `extern "lib" { … }`: a shared library, bound by name
 
 An `extern` block names a shared library and declares functions bound
-from it when the program starts, with no C to compile or link. The
-program opens the library and looks the symbols up; a missing library or
-symbol is a runtime error that says which name was tried. A member is an
+from it when the program starts, with no C to compile or link. The program opens the library and looks the symbols up; a missing library or
+symbol triggers a runtime error reporting the name that failed. A member is an
 `extern fn` written without the `extern` keyword; its string after `=`,
 if any, is its C symbol.
 
@@ -4687,7 +4659,7 @@ prototype in terms of Goose's shapes:
   ```
 
 * **Structs** cross in Goose's packed layout, which matches C's only when
-  the fields already sit where C would place them. `SDL_Rect { int x, y, w,
+  the fields already align with C's layout. `SDL_Rect { int x, y, w,
   h }` matches `struct Rect { x: i32, y: i32, w: i32, h: i32 }`. A `u8`
   before an `i32` needs `pad 3` written where C pads, and a struct whose
   size C rounds up, such as `{ a: i32, b: u8 }`, needs `pad 3` at the end
@@ -4736,7 +4708,7 @@ Hello, world! 42
 ```
 
 `goose --standalone --header hello.h -o hello.c hello.goose` builds the C
-for a C host. The C has no `main` of its own, and comes with a header
+for a C host. The generated C has no `main` function, and comes with a header
 declaring `goose_init(argc, argv)`, which the host calls once before
 anything else. That function sets up the runtime and the globals and runs
 the Goose `main`, if there is one, so `main` is where a library keeps its
@@ -4795,7 +4767,7 @@ recursive let var extern const pad reusable if else while for in loop
 block guard defer match return break continue as true false null self bool
 varint i8 i16 i32 i64 u8 u16 u32 u64 f32 f64`.
 
-**Contextual keywords**, which are ordinary names everywhere else: `from`
+**Contextual keywords**, which are regular identifiers everywhere else: `from`
 (after a `return` value), `upto` (after an unsigned type in a type),
 `inline`, `checkfree` and `trusted` (before `fn`, `recursive`, `simd` or
 `thread_fn`), `deprecated` (before the other function qualifiers, optionally
@@ -4859,7 +4831,7 @@ Spec §6.1, Appendix D.
 * **Named constant**: an untyped `let` or `const` global with a constant
   initializer, used as a literal is. §2.
 * **Narrowing**: the region after an `if`, `while`, `guard` or `assert`
-  in which an optional is a plain reference. §10.
+  in which an optional is a non-null reference. §10.
 * **Pool**: storage for linked or independently reused data. The stdlib's
   `slot_pool` and `slice_pool` bundle a grow-only array with reuse metadata;
   the language's `reusable` modifiers are deprecated. §11, §14.
@@ -4871,8 +4843,8 @@ Spec §6.1, Appendix D.
   iterated but not indexed, and sliced only from its start or a loop's
   cursor. §5, §7.
 * **Slot**: a location with a declared type (a field, an element, a
-  global, an annotated variable), which says whether what it holds may be
-  read-only. §12.
+  global, an annotated variable), whose type determines whether its contents
+  may be read-only. §12.
 * **Temporary**: a value that lasts for the rest of its statement: a
   literal, a call's result, a `copy`, a control construct's value. §12.
 * **Transparent**: the property of a reference that it behaves as its

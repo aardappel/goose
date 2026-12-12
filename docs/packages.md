@@ -37,16 +37,15 @@ package is compiled into the compiler. Everything the compiler produces
 along the way goes under `~/.goose` (`GOOSE_HOME` moves it,
 [§5](#5-the-cache)).
 
-[The command line](command_line.md) describes the rest: every option of
-run, build and check, what the compiler prints, and how to write the C
-for a build system of your own.
+See [The command line](command_line.md) for all `run`, `build`, and `check`
+options, compiler output formats, and emitting C for your own build system.
 
 ## 2. Using a package
 
-A *package* is a library in a directory of its own: a module named after it,
-`name.goose`, further modules beside it, and possibly C. The packages the
-compiler knows by name are the *blessed* ones (`src/blessed.txt`). A program
-imports them like any other module:
+A *package* is a library in its own directory: a module named after it
+(`name.goose`), any extra modules beside it, and optional C code. The packages
+the compiler knows by name are the *blessed* ones (`src/blessed.txt`). Import
+them like any other module:
 
 ```goose
 import gfx;
@@ -80,20 +79,19 @@ the library and run the program.
 
 **Only the root file declares packages.** Every other file, including the
 library's own files, imports by name alone. A library that needs another package
-writes the same `import other from "…";` line in its own files, and the
-compiler reads it as a *requirement*: if the root does not declare `other`,
-the error says exactly what line to add to the root. If the root declares
+writes the same `import other from "…";` line in its own files, which the
+compiler treats as a *requirement*: if the root does not declare `other`,
+the error prints the exact line to add to the root. If the root declares
 the same package from a different ref, the compiler warns; if it declares
-it from a different source, that is an error. So a program's dependencies
-are flat, pinned and in one place, and a program contains only one version
-of each package.
+it from a different source, that is an error. This keeps a program's
+dependencies flat, pinned, and in one place, with only one version of each
+package.
 
-`goose fetch program.goose` fetches everything the root declares, for a
-later offline session, and `--offline` makes any command fetch nothing.
-When a tool that is needed is missing, the error
-names it: `git` to fetch, `cmake` for a package built with CMake, and a C
-compiler for any C code. A program with no C and no such packages needs
-none of them.
+`goose fetch program.goose` fetches everything the root declares for offline
+use, and `--offline` disables network fetches. When a required tool is
+missing, the error reports which one (`git` to fetch, `cmake` for CMake
+packages, or a C compiler for native code). A pure Goose program needs none of
+them.
 
 ## 3. A program with C of its own
 
@@ -157,8 +155,8 @@ declares the package, and the examples run on their own.
 
 ### The native part
 
-A package can call a library installed on the machine or shipped beside the
-program without compiling C of its own. An `extern "name" { ... }` block
+A package can call a shared library installed on the machine or shipped beside
+the program without compiling C code itself. An `extern "name" { ... }` block
 declares functions to load from that shared library by name at program startup
 (spec §7.10).
 
@@ -194,9 +192,9 @@ sidecar, then packages in load order. Headers include their own dependencies;
 `c_include`, `c_defines` and `c_flags_*` still apply only to separately compiled
 native sources, not the program's generated C.
 
-The sidecar names the C in one of two ways. The first is plain sources,
-which the compiler compiles with the given includes, defines, flags and
-libraries:
+The sidecar specifies C code either as direct source files or as a CMake
+project. For direct sources, list the files along with their includes,
+defines, flags, and libraries:
 
 ```goose
 // mylib.build
@@ -236,10 +234,10 @@ and files in the directories that the sidecar excludes:
 exclude = ["tools", "third_party/demo"];
 ```
 
-Since a package is its directory, two packages cannot share a root: a
-program that declares two packages from one directory, or from one
-repository at the same ref, is an error. Each needs a directory or
-repository of its own.
+Since a package is identified by its directory, two packages cannot share a
+root: declaring two packages from the same directory, or from the same
+repository at the same ref, is an error. Each needs its own directory or
+repository.
 
 Most values an `extern fn` passes have layouts that C can declare for
 itself, such as a slice as `{ data, len }` (spec §7.10). A builder
@@ -258,10 +256,9 @@ void mylib_name(gs_rref out, int64_t id) {   /* extern fn mylib_name(out: u8[>..
 ```
 
 A package's C is self-contained: two packages that must share C share a
-repository, as `gfx`, `audio` and `ui` do. A package whose functions keep
-one state for the process, or that may only be called from the main thread,
-says so in its sidecar with `main_thread_only = true;`, and calling it from
-a `thread_fn` is then a compile error.
+repository, as `gfx`, `audio` and `ui` do. A package that uses process-global state or can only be called from the main
+thread marks itself in its sidecar with `main_thread_only = true;`, making
+calls from a `thread_fn` a compile error.
 
 ### Using Goose types in a C header
 
