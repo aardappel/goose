@@ -267,6 +267,7 @@ results.
 ```goose
 fn each_rev<T, F>(xs: const T[:])              // F(x), last to first
 fn each_chunk<T, F>(xs: T[:], n: i64)          // F(chunk: T[:], i); asserts n > 0; last chunk may be short
+fn each_window<T, F>(xs: T[:], n: i64)         // F(window: T[:], start); asserts n > 0; full windows only
 fn find<T, F>(xs: T[:]) -> T?                  // first x with F(x), as a reference
 fn find_index<T, F>(xs: const T[:]) -> i64
 fn position<T>(xs: const T[:], v: T) -> i64    // first i with xs[i] == v
@@ -299,6 +300,18 @@ let big = xs.find() { it > 100 };
 if big { print(big); }
 var row = 0;
 each_chunk(pixels, width) { line, y => row += line.len; };
+```
+
+`each_window` advances by one element, not by `n` as `each_chunk` does.
+It passes a slice of the original array and its starting index. A write
+through the slice is visible in later windows that overlap it. If the
+array has fewer than `n` elements, the block never runs.
+
+```goose
+let readings = [4, 7, 6, 8];
+each_window(readings, 2) { pair, i =>
+    print(i, ": ", pair[1] - pair[0]);      // 0: 3, then 1: -1, then 2: 2
+};
 ```
 
 ### Byte sets

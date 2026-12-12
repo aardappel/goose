@@ -225,6 +225,30 @@ fn searching() {
     var empty_chunks = 0; // empty slice, run 0 times
     each_chunk(xs[..0], 2) { c, i => empty_chunks += 1; };
     assert(empty_chunks == 0);
+
+    let sums = [17, 13, 17];
+    var windows = 0;
+    each_window(xs, 3) { w, i =>
+        assert(i == windows && w.len == 3 && sum(w) == sums[i]);
+        windows++;
+    };
+    assert(windows == 3);
+    windows = 0;
+    each_window(xs, 1) { w, i => assert(w.len == 1 && w[0] == xs[i]); windows++; };
+    assert(windows == xs.len);
+    windows = 0;
+    each_window(xs, xs.len) { w, i => assert(i == 0 && w == xs); windows++; };
+    assert(windows == 1);
+    windows = 0;
+    each_window(xs, 9223372036854775807) { w, i => windows++; };
+    each_window(xs[..0], 1) { w, i => windows++; };
+    assert(windows == 0);
+    var shared = [1, 2, 3];
+    each_window(shared, 2) { w, i =>
+        if i == 0 { w[1] = 8; } else { assert(w[0] == 8); }
+    };
+    assert(shared[1] == 8);
+
     let f = find(xs) { it > 6 };
     if f { print(f); }                                                         // 9
     print(find_index(xs) { it == 1 }, " ", find_index(xs) { it == 2 });        // 3 -1
