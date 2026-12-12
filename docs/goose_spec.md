@@ -5142,15 +5142,12 @@ its resolution is described.
     This problem only affects `u64`: `u8`/`u16`/`u32` all widen implicitly
     into `i64` (§6.3), so the same code on a `u32` hash already needs no
     casts.
-    What remains is a problem for the *analysis*, not the language: the
-    bounds-check pass (§10.5) follows a `u64` value's range through
-    `%`, `&` and casts, but drops it as soon as the value is bound to a
-    `u64` local, because in general a `u64` need not fit `i64`. A `let` has
-    one value, so it could carry its initializer's range as §6.1's
-    non-negativity already does. That would be the narrow, checkable
-    version of "track that this `u64` fits `i64`". Until then, the
-    open-addressed map in `bench/goose/words.goose` keeps the four checks
-    around `slots[idx]`.
+    The bounds-check pass (§10.5) can track a local `u64` when it proves
+    that the initializer and every subsequent write fit in `i64`. In the
+    probe loop in `bench/goose/words.goose`, both the initial hash and
+    each increment are masked by the table size minus one, so the pass
+    can remove the checks on `slots[idx]`. This proof does not change
+    which signed and unsigned operands may be mixed.
 0f. **Bounds-check analysis, known gaps** (§10.5) — a loop's exit condition
     is a disjunction (`!(i < n && p)`), which a difference-constraint domain
     cannot represent, so post-loop bounds rely on the inferred invariants
