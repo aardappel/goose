@@ -408,6 +408,16 @@ fn each_chunk<T, F>(xs: T[:], n: i64) {
     }
 }
 
+// F(window, i) for each full slice of n elements starting at i.
+fn each_window<T, F>(xs: T[:], n: i64) {
+    assert(n > 0);
+    var i = 0;
+    while i <= xs.len - n {
+        F(xs[i..i + n], i);
+        i += 1;
+    }
+}
+
 // The first x with F(x), as a reference into xs; null if none.
 fn find<T, F>(xs: T[:]) -> T? {
     for &x in xs { if F(x) { return x; } }
