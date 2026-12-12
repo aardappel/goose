@@ -6900,6 +6900,21 @@ x86-64 the search tests 16 bytes at a time:
 * with SSSE3 `pshufb` nibble tables for any other set, when the CPUID check
   that `gs_rt_start` makes finds SSSE3.
 
+A search over 32 positions or more tests 32 bytes at a time instead, when
+the same check finds AVX2 and the operating system saving the YMM
+registers (CPUID leaf 1's OSXSAVE and AVX, XCR0's bits 1 and 2, leaf 7's
+AVX2): a CPU can have AVX2 where the system or a hypervisor has it off.
+The 32-byte loops are the 16-byte ones (`GS_ANY_LOOP_W` and
+`GS_PAIR_LOOP_W` take the block's width, load and mask), on the same
+registers broadcast to both halves: the compares need nothing more, and
+`vpshufb`, which looks up each 16-byte half in its own half of the table
+register, finds the same table in both. clang and gcc build them for AVX2
+by `target("avx2")` on those functions alone, and MSVC builds AVX2
+intrinsics in any function, so the rest of the program is built for the
+target as before and runs on any x86-64 CPU. clang and gcc put a
+`vzeroupper` at those functions' returns; under MSVC the search calls
+`_mm256_zeroupper()` once they return.
+
 On AArch64 (little-endian, clang or gcc) the same loops run on NEON, which
 every such CPU has, so there is no check. The compares are NEON's, and the
 tables are looked up with `TBL` (`vqtbl1q_u8`), which gives 0 for any index
