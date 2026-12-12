@@ -202,6 +202,70 @@ is representable, but evaluating their intermediate products can overflow.
 When `b - a` overflows although `a` and `b` are finite, the result is not
 finite.
 
+### CPU crypto instructions
+
+```goose
+fn hardware_aes() -> bool           // and hardware_clmul, _sha1, _sha256, _sha512
+fn hardware_aes_key_first() -> bool // the instruction XORs the key in first (arm64)
+fn aes_enc(s: u64[2], k: u64[2]) -> u64[2]        // and aes_enc_last, aes_dec, aes_dec_last
+fn aes_inv_mix_columns(s: u64[2]) -> u64[2]
+fn clmul(a: u64, b: u64) -> u64, u64              // carry-less a * b as high, low
+fn xor_block(a: u64[2], b: u64[2]) -> u64[2]
+fn load_block(p: const u8[:], i: i64) -> u64[2]   // p[i..i + 16]
+fn store_block(p: u8[:], i: i64, x: u64[2])
+fn sha1_blocks(state: u32[5]&, blocks: const u8[:])     // blocks.len a multiple of 64
+fn sha256_blocks(state: u32[8]&, blocks: const u8[:])   // a multiple of 64
+fn sha512_blocks(state: u64[8]&, blocks: const u8[:])   // a multiple of 128
+```
+
+The instructions CPUs have for AES, GCM's GHASH and the SHA hashes. A
+128-bit block is a `u64[2]` holding its bytes 0-7 and 8-15, each
+little-endian, as two 8-byte loads find them. `aes_enc`, `aes_enc_last`,
+`aes_dec` and `aes_dec_last` are one AES round as x86's AESENC,
+AESENCLAST, AESDEC and AESDECLAST define it: (Inv)ShiftRows,
+(Inv)SubBytes, (Inv)MixColumns except in the last round, then the XOR of
+round key `k`. A whole encryption is the XOR of round key 0, `aes_enc`
+with keys 1 to R - 1 and `aes_enc_last` with key R. Decryption is the
+equivalent inverse cipher of FIPS 197 5.3.5: the keys in reverse order,
+those of the middle rounds through `aes_inv_mix_columns`. `clmul` is the
+product of two 64-bit polynomials over GF(2). The `sha*_blocks` functions
+run the hash's compression function over each block in turn; padding and
+the final length are the caller's.
+
+On x86-64 the rounds are AESENC and its kin, under GCC and clang through
+inline assembly, so they inline into code built for the baseline CPU,
+and `clmul` is PCLMULQDQ, used when CPUID reports both; the test is made
+once and hoisted out of loops. On arm64 they are AESE, AESMC, AESD and
+AESIMC, and clang folds the XOR of a round into the AESE of the next, so
+that a chain of `aes_enc` calls compiles to those instructions alone;
+`clmul` is PMULL and the SHA functions use the SHA-1, SHA-256 and SHA-512
+instructions. arm64 uses them where the C compiler targets them (Apple's
+default target has them all; elsewhere `-march=armv8.2-a+crypto+sha3` or
+the like). Everywhere else, and under TinyCC, each function is portable
+C that computes the same: the AES rounds and `clmul` without branches or
+indexes that depend on the data, so in constant time but many times
+slower than the instructions. The `hardware_*` functions say which a
+program gets, so that code with a fast software form of its own (a
+bitsliced AES, say) can choose it.
+
+The rounds keep a block in a vector register when it is only ever handed
+from one of these functions to another: `xor_block`, `load_block` and
+`store_block` are one vector instruction each, where XORing or loading
+the two `u64`s would leave the block in two general registers and cost
+moves at every round. A loop over the rounds does the same (the C
+compiler carries the block between iterations as two `u64`s), so the
+rounds of a block are best written out. `hardware_aes_key_first()` is
+true where the instruction XORs the round key in before SubBytes (arm64's
+AESE) rather than after it (x86's AESENC): there, a XOR into a block just
+before a round is free and one just after costs an instruction, and the
+other way round elsewhere, which matters to a chain of blocks such as CBC
+encryption, whose speed is its latency.
+
+Written so, eight AES-128 blocks to a pass in counter mode run at 12 GB/s
+on an Apple M1 and 6 GB/s on a Core i7-8700 (clang or gcc). MSVC keeps a
+test of the CPU in each round, and the same loop runs at about a quarter
+of clang-cl's speed.
+
 ### Hashing
 
 ```goose
