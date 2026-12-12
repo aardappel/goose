@@ -4616,12 +4616,12 @@ R"GSRT(/* Goose runtime: the OS primitives behind stdlib/os.goose (spec §7.10),
 
 )GSRT"
 R"GSRT(#include <time.h>
+#include <sys/stat.h>
 #ifndef _WIN32
 #include <errno.h>
 #include <fcntl.h>
 #include <dirent.h>
 #include <dlfcn.h>
-#include <sys/stat.h>
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
 #endif
@@ -4759,8 +4759,66 @@ R"GSRT(static FILE *gs_os_open_read(sl_u8 path) {
 }
 
 )GSRT"
-R"GSRT(/* Appends up to max bytes. On a read error, roll back the builder. */
-static int64_t gs_os_read_stream(FILE *f, int64_t max, gs_rref out) {
+R"GSRT(/* A size hint from the open file, not its path. A zero-size regular file
+   can still yield bytes (procfs), and a file can shrink or grow while read,
+   so this is never used as an end-of-file test. */
+static int64_t gs_os_regular_size(FILE *f) {
+#ifdef _WIN32
+    struct _stat64 st;
+    if (_fstat64(_fileno(f), &st) != 0 || (st.st_mode & _S_IFMT) != _S_IFREG) return 0;
+#else
+    struct stat st;
+    if (fstat(fileno(f), &st) != 0 || !S_ISREG(st.st_mode)) return 0;
+#endif
+    return st.st_size > 0 ? (int64_t)st.st_size : 0;
+}
+
+)GSRT"
+R"GSRT(/* Read a known-size part straight into the builder's unused data stack.
+   A kernel read cannot rely on Goose's userspace fault handler: stay
+   entirely inside the usable region (not its guard gap), and on Windows
+   commit each destination chunk explicitly. If the hint won't fit, or
+   committing it fails, leave the rest to the ordinary buffered path,
+   which reports a stack overflow only if bytes really overrun the stack. */
+static int64_t gs_os_read_direct(FILE *f, int64_t max, gs_rref out) {
+    gs_region *region = NULL;
+    for (long i = 0; i < gs_nregions; i++) {
+        if (gs_regions[i].stack == out.stk) {
+            region = &gs_regions[i];
+            break;
+        }
+    }
+    if (!region) return 0;
+    uintptr_t used = (uintptr_t)out.stk->top - (uintptr_t)region->base;
+    if (used > region->usable || (uint64_t)max > region->usable - used) return 0;
+    int64_t got = 0;
+    while (got < max) {
+        int64_t left = max - got;
+        size_t want = left < (1 << 20) ? (size_t)left : (1u << 20);
+#ifdef _WIN32
+        uintptr_t at = (uintptr_t)out.stk->top, page = gs_page_size;
+        uintptr_t start = at / page * page;
+        size_t span = (size_t)((at - start + want + page - 1) / page * page);
+        /* There may be decommitted pages below the commit mark after a
+           trim, so commit this range even when it is below the mark. */
+        if (!VirtualAlloc((void *)start, span, MEM_COMMIT, PAGE_READWRITE)) break;
+        if (start + span > (uintptr_t)region->committed)
+            region->committed = (uint8_t *)(start + span);
+#endif
+        size_t n = fread(out.stk->top, 1, want, f);
+        out.stk->top += n;
+        out.hdr->len += (int64_t)n;
+        got += (int64_t)n;
+        if (n < want) break;
+    }
+    return got;
+}
+
+)GSRT"
+R"GSRT(/* Appends up to max bytes from offset. On a read error, roll back the
+   builder. Read the first chunk the old way: small reads pay no extra
+   stat or region lookup, and streams with no useful size keep working. */
+static int64_t gs_os_read_stream(FILE *f, int64_t offset, int64_t max, gs_rref out) {
     int64_t len = out.hdr->len;
     uint8_t *top = out.stk->top;
     uint8_t buf[65536];
@@ -4772,6 +4830,14 @@ static int64_t gs_os_read_stream(FILE *f, int64_t max, gs_rref out) {
         if (n == 0) break;
         gs_bld_append(out, buf, (int64_t)n);
         got += (int64_t)n;
+        if (got == (int64_t)sizeof buf && n == sizeof buf && got < max) {
+            int64_t size = gs_os_regular_size(f);
+            if (size > offset && size - offset > got) {
+                int64_t rest = size - offset - got;
+                if (rest > max - got) rest = max - got;
+                got += gs_os_read_direct(f, rest, out);
+            }
+        }
     }
     if (ferror(f)) {
         out.hdr->len = len;
@@ -4786,7 +4852,7 @@ R"GSRT(/* Appends the whole file; on a failure, nothing. */
 GS_API uint8_t gs_os_read_file(sl_u8 path, gs_rref out) {
     FILE *f = gs_os_open_read(path);
     if (!f) return 0;
-    int64_t got = gs_os_read_stream(f, INT64_MAX, out);
+    int64_t got = gs_os_read_stream(f, 0, INT64_MAX, out);
     fclose(f);
     return got >= 0;
 }
@@ -4802,7 +4868,7 @@ R"GSRT(GS_API int64_t gs_os_read_file_range(sl_u8 path, int64_t offset, int64_t 
     off_t pos = (off_t)offset;
     int seek_ok = (int64_t)pos == offset && fseeko(f, pos, SEEK_SET) == 0;
 #endif
-    int64_t got = seek_ok ? gs_os_read_stream(f, max, out) : -1;
+    int64_t got = seek_ok ? gs_os_read_stream(f, offset, max, out) : -1;
     fclose(f);
     return got;
 }
