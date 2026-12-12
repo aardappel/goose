@@ -2919,6 +2919,9 @@ struct Ast {
     // calling it, a shader given as source by that file, stage and source.
     // And embed_file's bytes, by "file\n" and the path, read the same way.
     map<string, string> shaders;
+    // With --depfile, collect file reads outside the import graph, including
+    // the shader compiler's own #includes, as they happen.
+    unique_ptr<set<string>> embeddedinputs;
 
     // Every checked tree that runs outside a function body: the global
     // initializers. `f` gets the slot, so a pass that rewrites trees can
