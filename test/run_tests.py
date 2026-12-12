@@ -2515,11 +2515,22 @@ def main():
                        "verbs" not in out, out + err))
         code, out, err = tc.run_capture([exe, "run", "-o", str(gendir / "verbs.c"), probe])
         checks.append(("run -o (refused)", code != 0 and "takes no -o" in err, out + err))
-        version = re.compile(r"goose \S+ \(runtime [0-9a-f]{12}\)\s*$")
-        code, out, err = tc.run_capture([exe, "version"])
-        checks.append(("version", code == 0 and version.match(out) is not None, out + err))
-        code, out2, err = tc.run_capture([exe, "--version"])
-        checks.append(("--version", code == 0 and out2 == out, out2 + err))
+        code, plain, err = tc.run_capture([exe, "version"])
+        version = re.fullmatch(r"goose (\S+) \(runtime ([0-9a-f]{12})\)\s*", plain)
+        checks.append(("version", code == 0 and version is not None and not err, plain + err))
+        code, out, err = tc.run_capture([exe, "--version"])
+        checks.append(("--version", code == 0 and out == plain and not err, out + err))
+        for verb in ("version", "--version"):
+            code, out, err = tc.run_capture([exe, verb, "--json"])
+            try:
+                info = json.loads(out)
+            except ValueError:
+                info = None
+            checks.append((f"{verb} --json", code == 0 and not err and version is not None and
+                           info == {"version": version[1], "runtime_hash": version[2]}, out + err))
+        code, out, err = tc.run_capture([exe, "version", "--", "--json"])
+        checks.append(("version ignores --json after --", code == 0 and out == plain and not err,
+                       out + err))
         # A word that is no command, option or file is a mistyped command.
         code, out, err = tc.run_capture([exe, "biuld", str(probe)])
         checks.append(("a mistyped command", code == 1 and "unknown command biuld" in err and
@@ -2564,11 +2575,13 @@ def main():
                     tc.write_text(probe_dir / "complete_me.goose", "fn main() {}\n")
                     probe_sh = (f"source '{script}'; t() {{ COMP_WORDS=(\"$@\"); "
                                 "COMP_CWORD=$(( ${#COMP_WORDS[@]} - 1 )); COMPREPLY=(); _goose; "
-                                "echo \"${COMPREPLY[*]}\"; }; t goose bu; t goose build --dr; t goose complete_m")
+                                "echo \"${COMPREPLY[*]}\"; }; t goose bu; t goose build --dr; "
+                                "t goose complete_m; t goose version --j")
                     r2 = subprocess.run(["bash", "-c", probe_sh], capture_output=True, text=True,
                                         cwd=probe_dir)
                     lines = r2.stdout.splitlines()
-                    checks.append(("completion bash, run", lines == ["build", "--dry-run", "complete_me.goose"],
+                    checks.append(("completion bash, run",
+                                   lines == ["build", "--dry-run", "complete_me.goose", "--json"],
                                    r2.stdout + r2.stderr))
                 else:
                     r2 = subprocess.run(["zsh", "-n", str(script)], capture_output=True, text=True)

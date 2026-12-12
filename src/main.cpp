@@ -898,11 +898,14 @@ Options:
                         take the one kept from last time.
 )";
     if (topic == "version") return
-R"(usage: goose version
-       goose --version
+R"(usage: goose version [--json]
+       goose --version [--json]
 
 Prints the compiler's version and the runtime's: a hash of the runtime's
 text, which the runtime that goose --emit-runtime writes has to match.
+
+Options:
+  --json                Report version and runtime_hash as JSON.
 )";
     if (topic == "completion") return
 R"(usage: goose completion bash|zsh|fish|powershell
@@ -1171,7 +1174,7 @@ static string CompletionScript(const string &shell) {
     // The options of the commands that take some; a file alone is a run.
     vector<pair<string, vector<string>>> optsof;
     for (auto &v : verbs)
-        if (v != "help" && v != "completion" && v != "version") optsof.push_back({ v, HelpOptions(v) });
+        if (v != "help" && v != "completion") optsof.push_back({ v, HelpOptions(v) });
     auto words = [](const vector<string> &ws) {
         string s;
         for (auto &w : ws) Append(s, s.empty() ? "" : " ", w);
@@ -1191,11 +1194,11 @@ static string CompletionScript(const string &shell) {
         for (auto &[v, opts] : optsof) Append(s, "        ", v, ") opts=\"", words(opts), "\" ;;\n");
         Append(s, "        help) COMPREPLY=($(compgen -W \"", words(topics), "\" -- \"$cur\")); return ;;\n"
                   "        completion) COMPREPLY=($(compgen -W \"", words(shells), "\" -- \"$cur\")); return ;;\n"
-                  "        version) return ;;\n"
                   "        *) opts=\"", runopts, " --help --version\" ;;\n"
                   "    esac\n"
                   "    if [[ $cur == -* ]]; then COMPREPLY=($(compgen -W \"$opts\" -- \"$cur\")); return; fi\n"
                   "    COMPREPLY=()\n"
+                  "    [[ $verb == version ]] && return\n"
                   "    [[ -z $verb ]] && COMPREPLY=($(compgen -W \"", words(verbs), "\" -- \"$cur\"))\n"
                   "    COMPREPLY+=($(compgen -f -X '!*.goose' -- \"$cur\") $(compgen -d -- \"$cur\"))\n"
                   "}\n"
@@ -1214,10 +1217,10 @@ static string CompletionScript(const string &shell) {
         for (auto &[v, opts] : optsof) Append(s, "        ", v, ") opts=(", words(opts), ") ;;\n");
         Append(s, "        help) compadd -- ", words(topics), "; return ;;\n"
                   "        completion) compadd -- ", words(shells), "; return ;;\n"
-                  "        version) return ;;\n"
                   "        *) opts=(", runopts, " --help --version) ;;\n"
                   "    esac\n"
                   "    if [[ $PREFIX == -* ]]; then compadd -- $opts; return; fi\n"
+                  "    [[ $verb == version ]] && return\n"
                   "    if [[ -z $verb ]]; then\n"
                   "        local -a commands\n"
                   "        commands=(\n");
@@ -1279,8 +1282,8 @@ static string CompletionScript(const string &shell) {
                   "    }\n"
                   "    $candidates = if ($verb -eq 'help') { ", list(topics), " }\n"
                   "        elseif ($verb -eq 'completion') { ", list(shells), " }\n"
-                  "        elseif ($verb -eq 'version') { @() }\n"
                   "        elseif ($wordToComplete -like '-*') { $opts }\n"
+                  "        elseif ($verb -eq 'version') { @() }\n"
                   "        else {\n"
                   "            $dir = Split-Path $wordToComplete\n"
                   "            $files = @(Get-ChildItem -Path \"$wordToComplete*\" -ErrorAction SilentlyContinue |\n"
@@ -1361,6 +1364,7 @@ int Main(int argc, char **argv) {
     stderrcolor = StderrColor(false);
     // --help anywhere before a `--` is the help on the command given, or on
     // all of them when none is; --version likewise prints the version.
+    auto versionjson = false;
     for (int i = firstarg; i < argc; i++) {
         string arg = argv[i];
         if (arg == "--") break;
@@ -1369,6 +1373,7 @@ int Main(int argc, char **argv) {
             return 0;
         }
         if (arg == "--version" && (verb.empty() || verb == "version")) verb = "version";
+        if (arg == "--json") versionjson = true;
     }
     // A first word that is no command, no option and no file is a command
     // mistyped, not a program: `goose biuld x.goose`.
@@ -1409,7 +1414,16 @@ int Main(int argc, char **argv) {
         return 0;
     }
     if (verb == "version") {
-        printf("goose %s (runtime %s)\n", CompilerVersion(), RuntimeVersion().c_str());
+        if (versionjson) {
+            string s = "{\"version\": ";
+            JsonQuote(s, CompilerVersion());
+            s += ", \"runtime_hash\": ";
+            JsonQuote(s, RuntimeVersion());
+            s += "}\n";
+            fputs(s.c_str(), stdout);
+        } else {
+            printf("goose %s (runtime %s)\n", CompilerVersion(), RuntimeVersion().c_str());
+        }
         return 0;
     }
     if (verb == "lsp") return RunLsp(exe, vector<string>(argv + firstarg, argv + argc));
