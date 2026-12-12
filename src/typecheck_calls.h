@@ -29,6 +29,40 @@ inline void WarnDeprecatedCall(TypeCheck &tc, Call *c, string_view name, SFuncti
     if (direct) WarnDeprecatedFn(tc, c, sf);
 }
 
+// At an untyped parameter the call decides between a copy and a reference
+// (§4.1). A direct field write ending the body changes only the copy, and
+// nothing reads the new value: no defer, and at most a literal result.
+// A flat struct rules out writing through a reference field. A bare name
+// at the call rules out a temporary or an explicit copy(x).
+inline void WarnDiscardedFieldWrite(TypeCheck &tc, Block *body, const vector<Param> &decls,
+                                    const vector<VarDef *> &params, const vector<Node *> &args) {
+    if (!body || body->stmts.empty()) return;
+    auto tail = body->tail;
+    if (tail && !Is<IntLit>(tail) && !Is<FltLit>(tail) && !Is<BoolLit>(tail) && !Is<StrLit>(tail))
+        return;
+    auto last = body->stmts.back();
+    auto assign = Is<Assign>(last);
+    auto step = Is<IncDec>(last);
+    if (!assign && !step) return;
+    auto field = Is<Dot>(assign ? assign->lval : step->lval);
+    if (!field || field->fieldidx < 0) return;
+    auto base = Is<Ident>(field->obj);
+    if (!base || !base->vdef) return;
+    for (size_t i = 0; i < params.size() && i < args.size(); i++) {
+        if (params[i] != base->vdef || decls[i].type || decls[i].isvar) continue;
+        auto arg = Is<Ident>(args[i]);
+        auto t = params[i]->type;
+        if (!arg || !arg->vdef || !t || t->kind != TY_STRUCT || t->lq ||
+            tc.ast.FetchedOrBuiltinFile(arg->line.fileidx)) return;
+        // Use only facts already known. A warning must not settle a
+        // coroutine frame to find out whether its storage is flat.
+        auto si = t->struc->inst;
+        if (!si || !si->validated || si->hasframe || !si->flat || si->sclass != SC_FIXED) return;
+        tc.Warn(arg, cat("the final write to ", base->name, ".", field->name,
+                         " is never read: the parameter holds a copy of ", arg->name, " (§4.1)"));
+    }
+}
+
 // Naming a deprecated function as a value. A set warns only when every
 // overload is deprecated, so a live overload of the same name stays quiet
 // until a call selects the deprecated one.
@@ -564,6 +598,8 @@ inline Val TypeCheck::ResolveCall(Call *c, vector<SFunction *> &cands, FnSpec *e
     CheckCalleeRelative(c, spec, argvals);
     CalleesReturn({ spec }, argsreach);
     WarnDeprecatedCall(*this, c, name, best.sf);
+    if (!spec->inprogress && !spec->incycle && !spec->hasdefer)
+        WarnDiscardedFieldWrite(*this, spec->body, best.sf->params, spec->params, argnodes);
     return CallResult(c, spec, argvals);
 }
 
@@ -4324,6 +4360,8 @@ inline Val TypeCheck::CheckFunValCall(Call *c, const FnValBind &fb, TypeExpr *ex
         Error(c, "a block result containing relative links to its destination cannot be a "
                  "resize fill value, which is constructed once and copied");
     if (needslocation && resultdest.used) *resultdest.used = true;
+    if (!scopes.back().hasdefer)
+        WarnDiscardedFieldWrite(*this, c->fvbody, params, c->fvparams, c->args);
     PopScope();
     frames.pop_back();
     cur.kills.clear();
