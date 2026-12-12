@@ -504,6 +504,86 @@ enum Value {
     Obj { count: i64 },
 }
 
+// Append one parsed value. The root may itself be an object member or
+// array element: only follow a sibling while inside an open container.
+fn format_node(out: u8[>..]&, n: Node&, pretty: bool = false) {
+    var parents: Node&[>..<] = [];
+    var cur .= n;
+
+    fn newline() {
+        if pretty {
+            out.push('\n');
+            for i in parents.len { out.append("  "); }
+        }
+    }
+
+    // decode_string keeps lone UTF-16 surrogates as three bytes. Put
+    // them back into escape form rather than writing ill-formed UTF-8.
+    fn string(s: const u8[:]) {
+        out.push('"');
+        var start = 0;
+        for c, i in s {
+            if c != 0xed || s.len - i < 3 { continue; }
+            let b = s[i + 1];
+            let d = s[i + 2];
+            if b < 0xa0 || b > 0xbf || d < 0x80 || d > 0xbf { continue; }
+            format_escaped(out, s[start..i]);
+            out.append("\\u");
+            format_uint(out, 0xd000 | ((b & 63) as u64 << 6) | (d & 63), 16);
+            start = i + 3;
+        }
+        format_escaped(out, s[start..]);
+        out.push('"');
+    }
+
+    loop {
+        if parents.len > 0 {
+            newline();
+            match parents[parents.len - 1].val {
+                Obj => {
+                    string(cur.key);
+                    out.push(':');
+                    if pretty { out.push(' '); }
+                },
+                _ => {},
+            }
+        }
+        match cur.val {
+            Null => { out.append("null"); },
+            Bool b => { format_bool(out, b.v); },
+            Int i => { format_int(out, i.v); },
+            Num x => { format_number(out, x.v); },
+            Str s => { string(s.s); },
+            Arr => { out.push('['); },
+            Obj => { out.push('{'); },
+        }
+        let child = cur.first;
+        if child {
+            parents.push(cur);
+            cur .= child;
+            continue;
+        }
+        // A leaf (or an empty container) finishes its ancestors up to
+        // the next sibling, or the end of the chosen subtree.
+        loop {
+            match cur.val {
+                Arr => { out.push(']'); },
+                Obj => { out.push('}'); },
+                _ => {},
+            }
+            if parents.len == 0 { return; }
+            let next = cur.next;
+            if next {
+                out.push(',');
+                cur .= next;
+                break;
+            }
+            cur .= parents.pop();
+            newline();
+        }
+    }
+}
+
 // A container the parser is inside of: its node, its last child so far and
 // how many it has, and whether it is an object.
 struct Open { node: Node?, last: Node?, count: i64, is_obj: bool }
