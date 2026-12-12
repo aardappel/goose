@@ -985,23 +985,59 @@ inline bool FormatFilesUnder(const string &dir, vector<string> &files) {
     return true;
 }
 
-// `goose format [--check] [path...]`, or `goose format [-]` for standard
-// input. Exits with 0 where every file is formatted (or now is), 1 where
-// --check found one that is not, and 2 on any error, which wins.
+// Read the whole list before formatting anything. A path from the list is
+// never an option, even if it is "-" or starts with "--".
+inline bool ReadFormatPaths(vector<string> &paths) {
+    SetBinaryStdio();
+    string path;
+    for (int c; (c = fgetc(stdin)) != EOF;) {
+        if (c) {
+            path += (char)c;
+        } else if (path.empty()) {
+            fprintf(stderr, "goose format --files0-from -: empty path\n");
+            return false;
+        } else {
+            paths.push_back(path);
+            path.clear();
+        }
+    }
+    if (ferror(stdin)) {
+        fprintf(stderr, "goose format --files0-from -: cannot read standard input\n");
+        return false;
+    }
+    if (!path.empty()) {
+        fprintf(stderr, "goose format --files0-from -: missing NUL after the last path\n");
+        return false;
+    }
+    return true;
+}
+
+// Exit with 0 where every file is formatted (or now is), 1 where --check
+// found one that is not, and 2 on any error, which wins.
 inline int RunFormat(const vector<string> &args) {
-    auto check = false, verify = false, usestdin = false;
+    auto check = false, verify = false, usestdin = false, files0 = false;
     vector<string> paths;
-    for (auto &a : args) {
+    for (size_t i = 0; i < args.size(); i++) {
+        auto &a = args[i];
         if (a == "--check") check = true;
         else if (a == "--verify") verify = true;
         else if (a == "-") usestdin = true;
-        else if (a.size() > 1 && a[0] == '-') {
-            fprintf(stderr, "goose format takes --check, files and directories, or - for standard "
-                            "input, not %s\n", a.c_str());
+        else if (a == "--files0-from") {
+            if (files0 || ++i == args.size() || args[i] != "-") {
+                fprintf(stderr, "goose format takes --files0-from - once, with - for standard input\n");
+                return 2;
+            }
+            files0 = true;
+        } else if (a.size() > 1 && a[0] == '-') {
+            fprintf(stderr, "goose format: unknown option %s\n", a.c_str());
             return 2;
         } else {
             paths.push_back(a);
         }
+    }
+    if (files0 && (usestdin || !paths.empty())) {
+        fprintf(stderr, "goose format --files0-from - takes no other inputs\n");
+        return 2;
     }
     if (usestdin && !paths.empty()) {
         fprintf(stderr, "goose format -: standard input is the only input, with no files\n");
@@ -1010,6 +1046,10 @@ inline int RunFormat(const vector<string> &args) {
     if (check && verify) {
         fprintf(stderr, "goose format takes --check or --verify, not both\n");
         return 2;
+    }
+    if (files0) {
+        if (!ReadFormatPaths(paths)) return 2;
+        if (paths.empty()) return 0;
     }
     auto report = [](const string &name, const FormatResult &res) {
         if (!res.diags.empty()) {

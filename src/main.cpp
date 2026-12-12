@@ -845,6 +845,7 @@ Options:
 )";
     if (topic == "format") return
 R"(usage: goose format [--check] file.goose|dir...
+       goose format [--check] --files0-from -
        goose format [-]
 
 Rewrites each file in the standard layout, in place: indentation, the
@@ -857,6 +858,8 @@ does not parse is left as it is, with its errors.
 
 Options:
   --check               Write nothing: list the files that are not formatted.
+  --files0-from -       Read NUL-terminated paths from standard input instead
+                        of naming files or directories on the command line.
 
 Exit status:
   0                     Every file is formatted (or now is).
