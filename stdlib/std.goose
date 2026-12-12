@@ -1722,10 +1722,57 @@ fn format_replaced(out: u8[>..]&, s: u8[:], old: u8[:], with: u8[:]) {
     out.append(s[start..]);
 }
 
-// F(codepoint) for each UTF-8 sequence. Malformed bytes yield 0xFFFD, one
-// for each maximal subpart, as Unicode (§3.9) and the WHATWG decoder count
-// them: a lead byte and the continuation bytes that fit it, up to the first
-// that does not, which then starts the next sequence.
+// The non-ASCII part of the decoder, shared by both entry points. Work
+// at a byte offset in the original slice, so iteration needs no new
+// slice or empty-input test for every code point.
+inline fn utf8_detail::decode_nonascii(s: u8[:], i: i64, b: i64) -> i64, i64 {
+    // The length the lead byte announces, its payload bits, and the range
+    // of its second byte, which rules out overlong forms, surrogates and
+    // code points past 0x10FFFF (Unicode Table 3-7). A byte that cannot lead
+    // has n = 0 and is malformed alone.
+    var n = 0;
+    var cp = 0;
+    var lo = 0x80;
+    var hi = 0xBF;
+    if b >= 0xC2 && b <= 0xDF {
+        n = 2;
+        cp = b & 0x1F;
+    } else if b >= 0xE0 && b <= 0xEF {
+        n = 3;
+        cp = b & 0x0F;
+        if b == 0xE0 { lo = 0xA0; } else if b == 0xED { hi = 0x9F; }
+    } else if b >= 0xF0 && b <= 0xF4 {
+        n = 4;
+        cp = b & 0x07;
+        if b == 0xF0 { lo = 0x90; } else if b == 0xF4 { hi = 0x8F; }
+    }
+    var k = 1;
+    while k < n && i + k < s.len {
+        let c = s[i + k] as i64;
+        if c < lo || c > hi { break; }
+        cp = (cp << 6) | (c & 0x3F);
+        lo = 0x80;
+        hi = 0xBF;
+        k += 1;
+    }
+    if k == n { return cp, k; }
+    return 0xFFFD, k;
+}
+
+// The first UTF-8 code point and its byte count; 0, 0 on empty input.
+// Malformed bytes yield 0xFFFD, one for each maximal subpart, as Unicode
+// (§3.9) and the WHATWG decoder count them: a lead byte and the continuation
+// bytes that fit it, up to the first that does not.
+inline fn decode_utf8(s: u8[:]) -> i64, i64 {
+    if s.len == 0 { return 0, 0; }
+    let b = s[0] as i64;
+    if b < 0x80 { return b, 1; }
+    let cp, n = utf8_detail::decode_nonascii(s, 0, b);
+    return cp, n;
+}
+
+// F(codepoint) for each UTF-8 sequence. Keep the ASCII fast path in the
+// loop and use the same non-ASCII decoder as decode_utf8.
 fn each_utf8<F>(s: u8[:]) {
     var i = 0;
     while i < s.len {
@@ -1735,37 +1782,9 @@ fn each_utf8<F>(s: u8[:]) {
             i += 1;
             continue;
         }
-        // The length the lead byte announces, its payload bits, and the
-        // range of its second byte, which rules out overlong forms,
-        // surrogates and code points past 0x10FFFF (Unicode Table 3-7). A
-        // byte that cannot lead has n = 0 and is malformed alone.
-        var n = 0;
-        var cp = 0;
-        var lo = 0x80;
-        var hi = 0xBF;
-        if b >= 0xC2 && b <= 0xDF {
-            n = 2;
-            cp = b & 0x1F;
-        } else if b >= 0xE0 && b <= 0xEF {
-            n = 3;
-            cp = b & 0x0F;
-            if b == 0xE0 { lo = 0xA0; } else if b == 0xED { hi = 0x9F; }
-        } else if b >= 0xF0 && b <= 0xF4 {
-            n = 4;
-            cp = b & 0x07;
-            if b == 0xF0 { lo = 0x90; } else if b == 0xF4 { hi = 0x8F; }
-        }
-        var k = 1;
-        while k < n && i + k < s.len {
-            let c = s[i + k] as i64;
-            if c < lo || c > hi { break; }
-            cp = (cp << 6) | (c & 0x3F);
-            lo = 0x80;
-            hi = 0xBF;
-            k += 1;
-        }
-        if k == n { F(cp); } else { F(0xFFFD); }
-        i += k;
+        let cp, n = utf8_detail::decode_nonascii(s, i, b);
+        F(cp);
+        i += n;
     }
 }
 
