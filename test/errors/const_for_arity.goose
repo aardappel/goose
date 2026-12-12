@@ -1,3 +1,3 @@
-// error: const for source requires exactly 2 binding(s)
+// error: fields requires two or three bindings
 struct S { a: i64 }
-fn main() { const for <N, A, U> in fields<S> {} }
+fn main() { const for <N, A, U, I> in fields<S> {} }

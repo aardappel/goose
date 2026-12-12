@@ -3208,7 +3208,10 @@ Point { 2, 3, "pt" }
 
 `fields<T>` binds each field's name (a string constant) and an
 *accessor*, usable as `v.A` or as the label `A:` in a literal of that
-struct type. `types<…>` binds a type, and `[…]` binds a constant
+struct type. Add a third binding, `const for <N, A, U> in fields<T>`, to
+use the field's type without constructing a `T`. This is the type you
+read: for a `varint` field, `same<U, i64>` is true.
+`types<…>` binds a type, and `[…]` binds a constant
 (literals, named constants, and the integer expressions an array size
 allows). A statement fragment gets its own scope for each entry, and a constructor
 fragment contributes initializers. `break` and `continue`
