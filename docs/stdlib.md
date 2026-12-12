@@ -1487,6 +1487,8 @@ Base64 as RFC 4648 §4 defines it: the standard alphabet (`A`-`Z`, `a`-`z`,
 ```goose
 fn encode(out: u8[>..]&, src: const u8[:])            // appends 4 characters per 3 bytes, padded
 fn decode(out: u8[>..]&, src: const u8[:]) -> bool    // appends the bytes; false if src is invalid
+fn encode_url(out: u8[>..]&, src: const u8[:])        // URL and filename alphabet, no padding
+fn decode_url(out: u8[>..]&, src: const u8[:]) -> bool
 ```
 
 `decode` accepts only whole groups of four characters, the last of which
@@ -1496,15 +1498,26 @@ It does not require the bits left over before the padding to be zero, so
 `Zh==` decodes the same as `Zg==`; most decoders allow this. On invalid
 input it returns `false` and leaves `out` as it was.
 
+`encode_url` and `decode_url` use the URL and filename alphabet (RFC 4648
+§5): `-` and `_` in place of `+` and `/`, with no `=` padding. `decode_url`
+accepts only the spelling `encode_url` would produce. It rejects whitespace,
+padding, a one-character final group and nonzero unused bits (`Zg` is valid,
+`Zh` is not). Like `decode`, it appends on success and leaves `out` unchanged
+on failure.
+
 ```goose
 var text: u8[>..] = [];
 base64::encode(text, "foobar");              // "Zm9vYmFy"
 var bytes: u8[>..] = [];
 if !base64::decode(bytes, text) { abort("not base64"); }
+
+let pair: u8[2] = [251, 255];
+var name: u8[>..] = [];
+base64::encode_url(name, pair);              // "-_8"
 ```
 
 The codec computes the alphabet rather than looking it up, so the C
-compiler vectorizes both loops. Both are also `simd fn`s (spec §7.12): when
+compiler can vectorize the loops. All four functions are `simd fn`s (spec §7.12): when
 clang builds for x86-64, they run as AVX2 or AVX-512 code on a CPU that
 supports it, several times faster than with the baseline SSE2.
 
