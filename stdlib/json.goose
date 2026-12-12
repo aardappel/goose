@@ -642,6 +642,71 @@ fn member(n: Node?, key: u8[:]) -> Node? {
     return null;
 }
 
+// Follow a JSON Pointer (RFC 6901, string form) from n. The empty path
+// names n itself. Return null for a malformed or unresolved path, including
+// a name that occurs twice. A JSON null is a node like any other.
+fn pointer(n: Node?, path: const u8[:]) -> Node? {
+    // Decode escapes as we compare. Consume both bytes at once, so that
+    // ~01 names the two bytes ~1, not a slash.
+    fn matches(key: const u8[:], token: const u8[:], escaped: bool) -> bool {
+        if !escaped { return key == token; }
+        var pos = 0;
+        for c in key {
+            guard pos < token.len else { return false; }
+            var b = token[pos];
+            pos++;
+            if b == '~' {
+                guard pos < token.len else { return false; }
+                if token[pos] == '0' { b = '~'; }
+                else if token[pos] == '1' { b = '/'; }
+                else { return false; }
+                pos++;
+            }
+            if b != c { return false; }
+        }
+        return pos == token.len;
+    }
+
+    if path.len == 0 { return n; }
+    guard path[0] == '/' else { return null; }
+    var node = n;
+    var rest = path[1..];
+    loop {
+        guard node else { return null; }
+        let token, tail, more = split_once(rest, '/');
+        var c = node.first;
+        match node.val {
+            Obj => {
+                let escaped = contains(token, '~');
+                var found: Node? = null;
+                while c {
+                    if matches(c.key, token, escaped) {
+                        if found { return null; }
+                        found .= c;
+                    }
+                    c .= c.next;
+                }
+                node .= found;
+            },
+            Arr a => {
+                // parse_int checks overflow, but allows signs and leading zeros.
+                guard token.len > 0 && ascii::is_digit(token[0])
+                      && (token.len == 1 || token[0] != '0') else { return null; }
+                let i, ok = parse_int(token);
+                guard ok && i < a.count else { return null; }
+                for k in i {
+                    guard c else { return null; }
+                    c .= c.next;
+                }
+                node .= c;
+            },
+            _ => { return null; },
+        }
+        if !more { return node; }
+        rest = tail;
+    }
+}
+
 // F(child) for each element of an array or member of an object, in order.
 fn each<F>(n: Node&) {
     var c = n.first;
