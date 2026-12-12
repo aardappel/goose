@@ -345,6 +345,7 @@ against it (`goose version` prints the runtime's hash, which must match).
 | `--header out.h` | Also write a header for a C host, declaring the program's `export fn`s, of which there must be one at least. The C then has no `main`: the host calls `goose_init(argc, argv)` once, which runs the program's `main`, and then calls the exported functions; `goose_exit()` ends the program, after which `goose_init` may start it again. |
 | `--include header.h` | Have the generated C include this header, for small shims written against the generated types (spec §7.10). May be repeated. |
 | `--jit` | Also run the program in this process. |
+| `--depfile out.d` | Write the inputs of `-o out.c` as a Make or Ninja dependency rule. |
 | `--emit-runtime out.c` | Write the runtime's C. |
 | `--<package>-link msvc\|cc` | Print the path of the response file that links the native part of a package compiled into `goose`, for the `msvc` or `cc` style of command line. |
 
@@ -365,6 +366,44 @@ A `ui` program puts the `ui` response file before the `gfx` one it draws
 through. For packages that are not compiled in, and for a program's own C,
 `goose build --dry-run` prints the commands that build each native part and
 the response file it makes.
+
+### Tracking imports in an external build
+
+With one input and `-o`, use `--depfile` to rerun Goose when an imported
+module changes, without maintaining that list in a second place. For GNU
+Make (the recipe starts with a tab):
+
+```make
+out/app.c: app.goose
+	goose -o "$@" --depfile out/app.d "$<"
+
+-include out/app.d
+```
+
+Or with Ninja:
+
+```ninja
+rule goose
+  command = goose -o $out --depfile $out.d $in
+  depfile = $out.d
+  deps = gcc
+
+build out/app.c: goose app.goose
+```
+
+The target is the C file. Its prerequisites are the source, all resolved
+imports (including packages and standard library modules), existing
+`.build` sidecars, embedded files and shaders, and files read by shader
+`#include` directives. Relative paths are relative to the compiler's
+working directory, not to the depfile. The C compiler tracks C headers.
+Rebuild explicitly when changing the compiler or its flags, adding a
+sidecar, or changing how an import resolves.
+
+The option is for C emission only, not `goose build`, `--jit` or
+`--multi-test`. Use separate paths for the C, depfile and any header or
+debug map. Spaces, `#` and `$` are quoted. For portability, avoid Make
+metacharacters: control characters, literal backslashes (other than Windows
+separators), `*`, `?`, `[`, `]`, `%`, `;`, `|` and `=` are rejected.
 
 ## 9. Formatting
 

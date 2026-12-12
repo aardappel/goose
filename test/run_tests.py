@@ -2827,6 +2827,15 @@ def main():
             r.fail("command line paths", str(e))
     r.show_task(cli_paths)
 
+    def depfile():
+        from depfile import check_depfile
+        try:
+            check_depfile(exe, gendir)
+            r.ok("C depfile: imports, sidecars, embedded data, shader includes and rebuilds")
+        except (RuntimeError, OSError, subprocess.TimeoutExpired) as e:
+            r.fail("C depfile", str(e))
+    r.show_task(depfile)
+
     def emit_order():
         from emit_order import check_emit_order
         try:
