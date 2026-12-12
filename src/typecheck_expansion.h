@@ -10,23 +10,44 @@ namespace goose {
 // nested block's locals are not in scope yet, and its tail may be unreachable.
 inline bool TypeCheck::IsValuelessTail(const Node *n) {
     size_t visited = 0;
-    vector<pair<int, TypeExpr *>> bindings;
-    function<TypeExpr *(TypeExpr *)> shape = [&](TypeExpr *t) -> TypeExpr * {
+    // A field's type can name a generic of its enclosing declaration.
+    // Follow only the names needed to see the nested source's shape, not
+    // an instantiation (which could report errors in an unreachable tail).
+    struct Shape {
+        TypeExpr *type;
+        const Shape *owner = nullptr;
+    };
+    vector<pair<int, Shape>> bindings;
+    function<Shape(Shape)> shape = [&](Shape s) -> Shape {
         set<TypeExpr *> seen;
-        while (t && t->kind == TY_GENERIC) {
-            if (!seen.insert(t).second) return nullptr;
-            auto id = t->named->expansionbinding;
-            if (!id) { t = LookupBindingOuter(t->named->name); continue; }
-            auto found = find_if(bindings.rbegin(), bindings.rend(),
-                                 [&](auto &b) { return b.first == id; });
-            t = found == bindings.rend() ? nullptr : found->second;
+        while (s.type && s.type->kind == TY_GENERIC) {
+            if (!seen.insert(s.type).second) return {};
+            auto name = s.type->named->name;
+            if (auto id = s.type->named->expansionbinding) {
+                auto found = find_if(bindings.rbegin(), bindings.rend(),
+                                     [&](auto &b) { return b.first == id; });
+                if (found == bindings.rend()) return {};
+                s = found->second;
+            } else if (s.owner) {
+                auto o = s.owner->type;
+                if (o->kind == TY_VARIANT) o = o->var->adt;
+                auto &params = o->kind == TY_STRUCT ? o->struc->st->generics : o->enu->en->generics;
+                auto &args = o->kind == TY_STRUCT ? o->struc->args : o->enu->args;
+                auto p = find_if(params.begin(), params.end(), [&](auto &g) { return g.name == name; });
+                if (p == params.end() || args.size() != params.size()) return {};
+                s = { args[p - params.begin()], s.owner->owner };
+            } else {
+                s.type = LookupBindingOuter(name);
+            }
         }
+        auto t = s.type;
         if (t && t->kind == TY_VARIANT && !t->var->variant) {
-            auto owner = shape(t->var->adt);
-            auto v = owner && owner->kind == TY_ENUM ? owner->enu->en->FindVariant(t->var->name) : nullptr;
-            return v ? ast.VariantTypeOf(owner, v, t->line) : nullptr;
+            auto owner = shape({ t->var->adt, s.owner });
+            auto e = owner.type;
+            auto v = e && e->kind == TY_ENUM ? e->enu->en->FindVariant(t->var->name) : nullptr;
+            return { v ? ast.VariantTypeOf(e, v, t->line) : nullptr, owner.owner };
         }
-        return t;
+        return s;
     };
     function<bool(const Node *)> walk;
     auto arms = [&](const vector<MatchArm> &as) {
@@ -44,28 +65,34 @@ inline bool TypeCheck::IsValuelessTail(const Node *n) {
             return !fi->elseb || walk(fi->thenb) || walk(fi->elseb);
         if (auto m = Is<MatchExpr>(x)) return arms(m->arms);
         if (auto cf = Is<ConstFor>(x)) {
-            auto entry = [&](TypeExpr *t = nullptr) {
-                if (t) bindings.push_back({ cf->bindings.back(), t });
+            auto entry = [&](Shape s = {}) {
+                if (s.type) bindings.push_back({ cf->bindings.back(), s });
                 auto result = arms(cf->arms);
-                if (t) bindings.pop_back();
+                if (s.type) bindings.pop_back();
                 return result;
             };
             if (cf->source == ES_CONSTANTS) return !cf->constants.empty() && entry();
             if (cf->source == ES_TYPES) {
-                for (auto t : cf->types) if (entry(shape(t))) return true;
+                for (auto t : cf->types) if (entry(shape({ t }))) return true;
                 return false;
             }
-            auto t = shape(cf->types[0]);
+            auto source = shape({ cf->types[0] });
+            auto t = source.type;
             if (!t) return false;
             if (cf->source == ES_FIELDS) {
                 auto fields = t->kind == TY_STRUCT ? &t->struc->st->fields
                             : t->kind == TY_VARIANT ? &t->var->variant->fields : nullptr;
-                return fields && any_of(fields->begin(), fields->end(),
-                                        [](const Field &f) { return !f.ispad && !f.hidden; }) && entry();
+                if (!fields) return false;
+                for (auto &f : *fields) {
+                    if (f.ispad || f.hidden) continue;
+                    if (cf->bindings.size() == 2) return entry();
+                    if (entry({ f.type, &source })) return true;
+                }
+                return false;
             }
             if (t->kind == TY_ENUM) {
                 for (auto &v : t->enu->en->variants)
-                    if (entry(ast.VariantTypeOf(t, &v, cf->line))) return true;
+                    if (entry({ ast.VariantTypeOf(t, &v, cf->line), source.owner })) return true;
             }
             return false;
         }
@@ -360,11 +387,14 @@ inline void TypeCheck::ExpandConstFor(ConstFor *cf, const function<void(Expansio
             // A variant type's payload is a struct-like run of fields (§3.5),
             // reached as a struct's are, on a value of that variant type.
             auto t = ast.PlainOf(types[0]);
-            auto &fields = t->kind == TY_VARIANT ? t->var->variant->fields : GetStructInst(t)->st->fields;
-            for (auto &f : fields) {
+            auto run = FieldRuns(t).front();
+            for (size_t i = 0; i < run.fields->size(); i++) {
+                auto &f = (*run.fields)[i];
                 if (f.ispad || f.hidden) continue;
                 entries.push_back({ { cf->bindings[0], ast.New<StrLit>(cf->line, string(f.name)) },
                                     { cf->bindings[1], nullptr, nullptr, t, f.name } });
+                if (cf->bindings.size() == 3)
+                    entries.back().push_back({ cf->bindings[2], nullptr, LoadType((*run.ftypes)[i]) });
                 descriptions.push_back(cat("field ", TypeStr(t), ".", f.name));
             }
         } else if (cf->source == ES_VARIANTS) {
