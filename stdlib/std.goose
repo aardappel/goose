@@ -186,6 +186,44 @@ fn sha512_blocks(state: u64[8]&, blocks: const u8[:]) {
     bits_detail::sha512_blocks(state[0], blocks);
 }
 
+// AES-GCM (NIST SP 800-38D), its bulk. A GHASH value y is a 16-byte block,
+// as GCM writes it. ghash_key prepares the hash key h (the block the AES
+// key encrypts the zero block to) as its powers H to H^8, and ghash_blocks
+// folds each whole 16-byte block b of `blocks` into y: y = (y ^ b) * H.
+// aes_gcm_blocks encrypts data in place in counter mode, whole 16-byte
+// blocks of it, from counter block ctr under round keys rk (aes_enc's:
+// 11, 13 or 15 of them), and folds the ciphertext into y as ghash_blocks
+// does; with `decrypt` it decrypts, hashing what it reads. ctr then holds
+// the counter block after the last, whose last four bytes are a
+// big-endian counter that wraps alone (GCM's inc32). The rest of GCM is
+// the caller's: J0, the AAD and the lengths block through ghash_blocks, a
+// last partial block through aes_enc and a zero-padded copy, and the tag,
+// y XOR the encryption of J0.
+//
+// Where hardware_aes() and hardware_clmul() hold, aes_gcm_blocks runs the
+// counter mode's rounds and the hash's products interleaved, six blocks at
+// a time on x86-64 and eight on arm64; elsewhere it takes a block at a time
+// through the portable rounds and product, in constant time but slowly.
+struct GhashKey { powers: u64[24] }
+extern fn bits_detail::ghash_key(hp: u64&, h: const u8&) = "gs_ghash_key";
+extern fn bits_detail::ghash_blocks(hp: const u64&, y: u8&, blocks: const u8[:]) = "gs_ghash_blocks";
+extern fn bits_detail::aes_gcm_blocks(rk: const u64&, rounds: i64, hp: const u64&, ctr: u8&, y: u8&, data: u8[:],
+                                      decrypt: i64) = "gs_aes_gcm_blocks";
+fn ghash_key(h: const u8[:]) -> GhashKey {
+    assert(h.len == 16);
+    var k = GhashKey { powers: [0; 24] };
+    bits_detail::ghash_key(k.powers[0], h[0]);
+    return k;
+}
+fn ghash_blocks(key: const GhashKey&, y: u8[16]&, blocks: const u8[:]) {
+    assert(blocks.len % 16 == 0);
+    bits_detail::ghash_blocks(key.powers[0], y[0], blocks);
+}
+fn aes_gcm_blocks(rk: const u64[2][:], key: const GhashKey&, ctr: u8[16]&, y: u8[16]&, data: u8[:], decrypt: bool) {
+    assert((rk.len == 11 || rk.len == 13 || rk.len == 15) && data.len % 16 == 0);
+    bits_detail::aes_gcm_blocks(rk[0][0], rk.len - 1, key.powers[0], ctr[0], y[0], data, if decrypt { 1 } else { 0 });
+}
+
 // x's bits rotated by n, an integer of any type taken modulo the width: a
 // negative n turns the other way. Masking n first makes its conversion to
 // i64 exact at every count type. These and byte_swap are the runtime's, so

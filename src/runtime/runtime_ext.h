@@ -380,7 +380,8 @@ static uint64_t gs_sub_borrow(uint64_t a, uint64_t b, uint64_t c, uint64_t *k) {
    indexes that depend on the data (an S-box from inversion in GF(2^8)),
    slow but constant time. gs_cpu_crypto() reports which are instructions:
    bit 0 AES, 1 the carry-less product, 2 SHA-1, 3 SHA-256, 4 SHA-512, and
-   bit 5 that the AES instruction XORs its key in first (arm64's AESE). */
+   bit 5 that the AES instruction XORs its key in first (arm64's AESE); on
+   x86-64 bit 6 is SSE4.1 and bit 7 AVX, which AES-GCM's kernels take. */
 #if !defined(__TINYC__) && (defined(__x86_64__) || defined(_M_X64)) && \
     (defined(__GNUC__) || defined(__clang__) || defined(_MSC_VER))
 #define GS_CRYPTO_X86 1
@@ -399,17 +400,28 @@ static uint64_t gs_sub_borrow(uint64_t a, uint64_t b, uint64_t c, uint64_t *k) {
 
 #if GS_CRYPTO_X86
 static GS_NOINLINE uint32_t gs_crypto_detect(void) {
-    uint32_t c;
+    uint32_t c, f, xcr0 = 0;
 #if defined(__GNUC__) || defined(__clang__)
     uint32_t a, b, d;
     __asm__("cpuid" : "=a"(a), "=b"(b), "=c"(c), "=d"(d) : "a"(1), "c"(0));
+    if (((c >> 27) & 1) && ((c >> 28) & 1)) {
+        uint32_t hi;
+        __asm__("xgetbv" : "=a"(xcr0), "=d"(hi) : "c"(0));
+        (void)hi;
+    }
 #else
     int r[4];
     __cpuid(r, 1);
     c = (uint32_t)r[2];
+    if (((c >> 27) & 1) && ((c >> 28) & 1)) xcr0 = (uint32_t)_xgetbv(0);
 #endif
-    /* AES-NI (bit 25) and PCLMULQDQ (bit 1) both, or neither. */
-    return ((c >> 25) & (c >> 1) & 1) ? 3u : 0u;
+    /* AES-NI (bit 25) and PCLMULQDQ (bit 1) both, or neither; SSE4.1 (bit
+       19); AVX (bit 28) where the OS saves the YMM registers (OSXSAVE, bit
+       27, then XCR0's bits 1 and 2). */
+    f = ((c >> 25) & (c >> 1) & 1) ? 3u : 0u;
+    if ((c >> 19) & 1) f |= 64u;
+    if ((xcr0 & 6) == 6) f |= 128u;
+    return f;
 }
 
 /* Detected at the first call and kept: every thread computes the same, so
@@ -1068,6 +1080,621 @@ static void gs_sha512_blocks(gs_u64 *st, sl_u8 p) {
     gs_sha512_soft(h, p.data, p.len);
 #endif
     for (i = 0; i < 8; i++) st[i] = h[i];
+}
+
+/* ---------------------------------------------------------------------
+   AES-GCM (NIST SP 800-38D): std's ghash_key, ghash_blocks and
+   aes_gcm_blocks. A GHASH value is the 128-bit integer whose big-endian
+   bytes are its block, as two u64 halves, the low one first. The hash
+   key's powers H^1 to H^8 (std's GhashKey) are, for power p, hp[3 p] and
+   hp[3 p + 1] the halves of H^p and hp[3 p + 2] their XOR, the operands
+   of Karatsuba's three carry-less products.
+
+   aes_gcm_blocks encrypts or decrypts whole blocks in counter mode and
+   folds the ciphertext into the hash in one pass ("stitched"): a pass
+   puts six counter blocks through the AES rounds (eight on arm64) and
+   multiplies as many ciphertext blocks by powers of H between them, so
+   that the AES unit and the carry-less multiplier work at once rather
+   than in turn (two passes over the data cost the sum of their times; one
+   costs about the larger), the products of a pass sharing one reduction.
+   Encryption hashes what it wrote, a chunk behind; decryption what it
+   reads, before it overwrites it. The counter is the counter block's last
+   four bytes, big-endian, and wraps alone (GCM's inc32).
+
+   The kernels need the AES and carry-less multiply instructions, and on
+   x86-64 SSE4.1, which every CPU with AES-NI has. GCC and clang build
+   them for those by a target attribute, and once more with AVX's
+   three-operand forms, which save the register copies; MSVC compiles the
+   intrinsics in any function. Without the instructions, and under TinyCC,
+   the same is done a block at a time by the rounds and products above,
+   which are then the portable ones: constant time, and slow. The kernels
+   clear the registers they used as they return (GS_ZERO_REGS, where the
+   compiler has zero_call_used_regs), which held the key schedule and the
+   powers of H. */
+
+#if defined(__has_attribute) && !defined(__TINYC__)
+#if __has_attribute(zero_call_used_regs)
+#define GS_ZERO_REGS __attribute__((zero_call_used_regs("used")))
+#endif
+#endif
+#ifndef GS_ZERO_REGS
+#define GS_ZERO_REGS
+#endif
+
+#if defined(_MSC_VER) && !defined(__clang__)
+#define GS_GCM_BSWAP32(x) _byteswap_ulong(x)
+#else
+#define GS_GCM_BSWAP32(x) __builtin_bswap32(x)
+#endif
+
+static uint64_t gs_gcm_be64(const uint8_t *p) {
+    uint64_t r = 0;
+    int i;
+    for (i = 0; i < 8; i++) r = r << 8 | p[i];
+    return r;
+}
+static void gs_gcm_put_be64(uint8_t *p, uint64_t x) {
+    int i;
+    for (i = 0; i < 8; i++) p[i] = (uint8_t)(x >> (56 - 8 * i));
+}
+
+/* The reduction of a 256-bit carry-less product v3:v2:v1:v0: the products
+   are of the operands as integers, so GCM's reflected bit order costs a
+   shift by one first, and then x^128 = x^7 + x^2 + x + 1 folds the low half
+   into the high. (r1, r0) is the result. */
+static GS_INLINE void gs_ghash_reduce(uint64_t v0, uint64_t v1, uint64_t v2, uint64_t v3,
+                                      uint64_t *r1, uint64_t *r0) {
+    v3 = (v3 << 1) | (v2 >> 63);
+    v2 = (v2 << 1) | (v1 >> 63);
+    v1 = (v1 << 1) | (v0 >> 63);
+    v0 = v0 << 1;
+    v2 ^= v0 ^ (v0 >> 1) ^ (v0 >> 2) ^ (v0 >> 7);
+    v1 ^= (v0 << 63) ^ (v0 << 62) ^ (v0 << 57);
+    v3 ^= v1 ^ (v1 >> 1) ^ (v1 >> 2) ^ (v1 >> 7);
+    v2 ^= (v1 << 63) ^ (v1 << 62) ^ (v1 << 57);
+    *r1 = v3;
+    *r0 = v2;
+}
+
+/* y = y * b in GF(2^128), GCM's bit order: Karatsuba's three carry-less
+   products, then the reduction. hb holds b's halves and their XOR. */
+static void gs_ghash_mul(uint64_t *y1, uint64_t *y0, const gs_u64 *hb) {
+    uint64_t lh, hh, mh;
+    uint64_t ll = gs_clmul(*y0, hb[0], &lh);
+    uint64_t hl = gs_clmul(*y1, hb[1], &hh);
+    uint64_t ml = gs_clmul(*y0 ^ *y1, hb[2], &mh);
+    uint64_t m0 = ml ^ ll ^ hl, m1 = mh ^ lh ^ hh;
+    gs_ghash_reduce(ll, lh ^ m0, hl ^ m1, hh, y1, y0);
+}
+
+/* std's ghash_key: H^1 to H^8 of the hash key h (16 bytes) into hp. */
+static void gs_ghash_key(gs_u64 *hp, const uint8_t *h) {
+    uint64_t y1 = gs_gcm_be64(h), y0 = gs_gcm_be64(h + 8);
+    int p;
+    hp[0] = y0;
+    hp[1] = y1;
+    hp[2] = y0 ^ y1;
+    for (p = 1; p < 8; p++) {
+        gs_ghash_mul(&y1, &y0, hp);
+        hp[3 * p] = y0;
+        hp[3 * p + 1] = y1;
+        hp[3 * p + 2] = y0 ^ y1;
+    }
+}
+
+/* A block at a time, on the functions above: where the kernels are not. */
+static void gs_ghash_blocks_1(const gs_u64 *hp, gs_u64 *y, const uint8_t *p, int64_t nb) {
+    uint64_t y1 = y[1], y0 = y[0];
+    for (; nb > 0; nb--, p += 16) {
+        y1 ^= gs_gcm_be64(p);
+        y0 ^= gs_gcm_be64(p + 8);
+        gs_ghash_mul(&y1, &y0, hp);
+    }
+    y[0] = y0;
+    y[1] = y1;
+}
+static void gs_gcm_blocks_1(const gs_u64 *rk, int64_t rounds, const gs_u64 *hp, uint8_t *ctr, gs_u64 *y,
+                            uint8_t *p, int64_t nb, int64_t decrypt) {
+    uint32_t c = (uint32_t)ctr[12] << 24 | (uint32_t)ctr[13] << 16 | (uint32_t)ctr[14] << 8 | ctr[15];
+    uint64_t y1 = y[1], y0 = y[0];
+    int64_t i, r;
+    for (i = 0; i < nb; i++, p += 16, c++) {
+        uint8_t cb[16];
+        gs_u64 x[2], d[2];
+        memcpy(cb, ctr, 12);
+        cb[12] = (uint8_t)(c >> 24); cb[13] = (uint8_t)(c >> 16);
+        cb[14] = (uint8_t)(c >> 8); cb[15] = (uint8_t)c;
+        gs_load_block(cb, x);
+        gs_xor_block(x, rk);
+        for (r = 1; r < rounds; r++) gs_aes_enc(x, rk + 2 * r);
+        gs_aes_enc_last(x, rk + 2 * rounds);
+        if (decrypt) {
+            y1 ^= gs_gcm_be64(p);
+            y0 ^= gs_gcm_be64(p + 8);
+            gs_ghash_mul(&y1, &y0, hp);
+        }
+        gs_load_block(p, d);
+        gs_xor_block(d, x);
+        gs_store_block(p, d);
+        if (!decrypt) {
+            y1 ^= gs_gcm_be64(p);
+            y0 ^= gs_gcm_be64(p + 8);
+            gs_ghash_mul(&y1, &y0, hp);
+        }
+    }
+    y[0] = y0;
+    y[1] = y1;
+    ctr[12] = (uint8_t)(c >> 24); ctr[13] = (uint8_t)(c >> 16);
+    ctr[14] = (uint8_t)(c >> 8); ctr[15] = (uint8_t)c;
+}
+
+#if GS_CRYPTO_X86
+#if defined(__GNUC__) || defined(__clang__)
+#include <immintrin.h>
+#endif
+
+/* A block's bytes as the 128-bit integer they are big-endian: lane 0 the
+   low half (bytes 8-15), lane 1 the high (bytes 0-7). */
+#define GS_GCM_X_BSWAP(v) _mm_shuffle_epi8((v), bswap_mask)
+#define GS_GCM_X_LD(p) _mm_loadu_si128((const __m128i *)(const void *)(p))
+#define GS_GCM_X_ST(p, v) _mm_storeu_si128((__m128i *)(void *)(p), (v))
+
+/* lo, hi, mid += the block at s (^ y for the first) times power p (pw[p]
+   and its halves' XOR kw[p]: the kernel's own form of hp, below). */
+#define GS_GCM_X_ACC(s, p)                                                           \
+    do {                                                                              \
+        __m128i a_ = GS_GCM_X_BSWAP(GS_GCM_X_LD(s));                                  \
+        __m128i t_;                                                                   \
+        if ((p) == 5) a_ = _mm_xor_si128(a_, yv);                                     \
+        t_ = _mm_xor_si128(a_, _mm_shuffle_epi32(a_, 0x4e));                          \
+        lo = _mm_xor_si128(lo, _mm_clmulepi64_si128(a_, pw[p], 0x00));                \
+        hi = _mm_xor_si128(hi, _mm_clmulepi64_si128(a_, pw[p], 0x11));                \
+        mid = _mm_xor_si128(mid, _mm_clmulepi64_si128(t_, kw[p], 0x00));              \
+    } while (0)
+
+/* GS_GCM_X_ACC for a power chosen at run time, y XORed into the first. */
+#define GS_GCM_X_ACCK(s, p, first)                                                   \
+    do {                                                                              \
+        __m128i a_ = GS_GCM_X_BSWAP(GS_GCM_X_LD(s));                                  \
+        __m128i t_;                                                                   \
+        if (first) a_ = _mm_xor_si128(a_, yv);                                        \
+        t_ = _mm_xor_si128(a_, _mm_shuffle_epi32(a_, 0x4e));                          \
+        lo = _mm_xor_si128(lo, _mm_clmulepi64_si128(a_, pw[p], 0x00));                \
+        hi = _mm_xor_si128(hi, _mm_clmulepi64_si128(a_, pw[p], 0x11));                \
+        mid = _mm_xor_si128(mid, _mm_clmulepi64_si128(t_, kw[p], 0x00));              \
+    } while (0)
+
+#define GS_GCM_X_ROUND(r)                                                            \
+    do {                                                                              \
+        __m128i k_ = GS_GCM_X_LD(rk + 2 * (r));                                       \
+        x0 = _mm_aesenc_si128(x0, k_); x1 = _mm_aesenc_si128(x1, k_);                 \
+        x2 = _mm_aesenc_si128(x2, k_); x3 = _mm_aesenc_si128(x3, k_);                 \
+        x4 = _mm_aesenc_si128(x4, k_); x5 = _mm_aesenc_si128(x5, k_);                 \
+    } while (0)
+
+/* Counter block n of the chunk, its key XORed in. While the counter's last
+   byte does not wrap within the chunk (fast), the block is cv (the chunk's
+   first) plus n in that byte, an addition to the top byte of lane 3;
+   otherwise the counter is put in whole. */
+#define GS_GCM_X_CTR(n)                                                              \
+    _mm_xor_si128(fast ? _mm_add_epi32(cv, _mm_set_epi32((n) << 24, 0, 0, 0))         \
+                       : _mm_insert_epi32(base, (int)GS_GCM_BSWAP32(b + (n)), 3), k0)
+
+#define GS_GCM_X_OUT(d, n, x)                                                        \
+    GS_GCM_X_ST((d) + 16 * (n), _mm_xor_si128(GS_GCM_X_LD((d) + 16 * (n)), _mm_aesenclast_si128((x), klast)))
+
+/* The reduction of lo, hi, mid into the new y. The powers are in
+   POLYVAL's domain (each H^k times x: see GS_GCM_X_POWERS), so the
+   product needs no shift by one and its reduction is POLYVAL's (RFC
+   8452): two carry-less products by the polynomial's top half, each
+   folding 64 bits. */
+#define GS_GCM_X_FOLD()                                                              \
+    do {                                                                              \
+        __m128i m_ = _mm_xor_si128(mid, _mm_xor_si128(lo, hi));                       \
+        __m128i l_ = _mm_xor_si128(lo, _mm_slli_si128(m_, 8));                        \
+        __m128i h_ = _mm_xor_si128(hi, _mm_srli_si128(m_, 8));                        \
+        l_ = _mm_xor_si128(_mm_clmulepi64_si128(l_, poly, 0x10), _mm_shuffle_epi32(l_, 0x4e)); \
+        l_ = _mm_xor_si128(_mm_clmulepi64_si128(l_, poly, 0x10), _mm_shuffle_epi32(l_, 0x4e)); \
+        yv = _mm_xor_si128(h_, l_);                                                   \
+    } while (0)
+
+/* One chunk of six blocks: encrypt the six at d, hashing the six at s,
+   interleaved: rounds 1 to 6 each carry one block's products. Six, not
+   eight as on arm64: x86 has 16 vector registers, and eight blocks with
+   the hash's accumulators spill. Six still cover AESENC's latency. */
+#define GS_GCM_X_CHUNK(d, s)                                                         \
+    do {                                                                              \
+        __m128i x0, x1, x2, x3, x4, x5, lo, hi, mid;                                  \
+        uint32_t b = c;                                                               \
+        int fast = (c & 255) <= 250;                                                  \
+        if (!fast) cv = _mm_insert_epi32(base, (int)GS_GCM_BSWAP32(c), 3);            \
+        lo = hi = mid = _mm_setzero_si128();                                          \
+        x0 = GS_GCM_X_CTR(0); x1 = GS_GCM_X_CTR(1); x2 = GS_GCM_X_CTR(2);             \
+        x3 = GS_GCM_X_CTR(3); x4 = GS_GCM_X_CTR(4); x5 = GS_GCM_X_CTR(5);             \
+        GS_GCM_X_ROUND(1); GS_GCM_X_ACC((s) + 0, 5);                                  \
+        GS_GCM_X_ROUND(2); GS_GCM_X_ACC((s) + 16, 4);                                 \
+        GS_GCM_X_ROUND(3); GS_GCM_X_ACC((s) + 32, 3);                                 \
+        GS_GCM_X_ROUND(4); GS_GCM_X_ACC((s) + 48, 2);                                 \
+        GS_GCM_X_ROUND(5); GS_GCM_X_ACC((s) + 64, 1);                                 \
+        GS_GCM_X_ROUND(6); GS_GCM_X_ACC((s) + 80, 0);                                 \
+        GS_GCM_X_ROUND(7); GS_GCM_X_ROUND(8); GS_GCM_X_ROUND(9);                      \
+        if (rounds > 10) { GS_GCM_X_ROUND(10); GS_GCM_X_ROUND(11); }                  \
+        if (rounds > 12) { GS_GCM_X_ROUND(12); GS_GCM_X_ROUND(13); }                  \
+        GS_GCM_X_FOLD();                                                              \
+        GS_GCM_X_OUT(d, 0, x0); GS_GCM_X_OUT(d, 1, x1); GS_GCM_X_OUT(d, 2, x2);       \
+        GS_GCM_X_OUT(d, 3, x3); GS_GCM_X_OUT(d, 4, x4); GS_GCM_X_OUT(d, 5, x5);       \
+        c += 6;                                                                       \
+        cv = fast && (c & 255) >= 6 ? _mm_add_epi32(cv, _mm_set_epi32(6 << 24, 0, 0, 0)) \
+                                    : _mm_insert_epi32(base, (int)GS_GCM_BSWAP32(c), 3); \
+    } while (0)
+
+#define GS_GCM_X_ENC_ONLY(d)                                                         \
+    do {                                                                              \
+        __m128i x0, x1, x2, x3, x4, x5;                                               \
+        uint32_t b = c;                                                               \
+        int fast = (c & 255) <= 250;                                                  \
+        x0 = GS_GCM_X_CTR(0); x1 = GS_GCM_X_CTR(1); x2 = GS_GCM_X_CTR(2);             \
+        x3 = GS_GCM_X_CTR(3); x4 = GS_GCM_X_CTR(4); x5 = GS_GCM_X_CTR(5);             \
+        GS_GCM_X_ROUND(1); GS_GCM_X_ROUND(2); GS_GCM_X_ROUND(3); GS_GCM_X_ROUND(4);   \
+        GS_GCM_X_ROUND(5); GS_GCM_X_ROUND(6); GS_GCM_X_ROUND(7); GS_GCM_X_ROUND(8);   \
+        GS_GCM_X_ROUND(9);                                                            \
+        if (rounds > 10) { GS_GCM_X_ROUND(10); GS_GCM_X_ROUND(11); }                  \
+        if (rounds > 12) { GS_GCM_X_ROUND(12); GS_GCM_X_ROUND(13); }                  \
+        GS_GCM_X_OUT(d, 0, x0); GS_GCM_X_OUT(d, 1, x1); GS_GCM_X_OUT(d, 2, x2);       \
+        GS_GCM_X_OUT(d, 3, x3); GS_GCM_X_OUT(d, 4, x4); GS_GCM_X_OUT(d, 5, x5);       \
+        c += 6;                                                                       \
+        cv = fast && (c & 255) >= 6 ? _mm_add_epi32(cv, _mm_set_epi32(6 << 24, 0, 0, 0)) \
+                                    : _mm_insert_epi32(base, (int)GS_GCM_BSWAP32(c), 3); \
+    } while (0)
+
+#define GS_GCM_X_HASH_ONLY(s)                                                        \
+    do {                                                                              \
+        __m128i lo, hi, mid;                                                          \
+        lo = hi = mid = _mm_setzero_si128();                                          \
+        GS_GCM_X_ACC((s) + 0, 5); GS_GCM_X_ACC((s) + 16, 4); GS_GCM_X_ACC((s) + 32, 3); \
+        GS_GCM_X_ACC((s) + 48, 2); GS_GCM_X_ACC((s) + 64, 1); GS_GCM_X_ACC((s) + 80, 0); \
+        GS_GCM_X_FOLD();                                                              \
+    } while (0)
+
+/* The last k (1 to 5) whole blocks, as a short chunk: their counter
+   blocks through the rounds side by side, and their hash against H^k down
+   to H^1 with one fold (the input for decryption, the output for
+   encryption). */
+#define GS_GCM_X_REM(d, k)                                                           \
+    do {                                                                              \
+        __m128i xr[5], lo, hi, mid;                                                   \
+        int64_t j_, r_;                                                               \
+        lo = hi = mid = _mm_setzero_si128();                                          \
+        for (j_ = 0; j_ < (k); j_++)                                                  \
+            xr[j_] = _mm_xor_si128(_mm_insert_epi32(base, (int)GS_GCM_BSWAP32(c + (uint32_t)j_), 3), k0); \
+        if (decrypt) for (j_ = 0; j_ < (k); j_++) GS_GCM_X_ACCK((d) + 16 * j_, (k) - 1 - j_, j_ == 0); \
+        for (r_ = 1; r_ < rounds; r_++) {                                             \
+            __m128i k_ = GS_GCM_X_LD(rk + 2 * r_);                                    \
+            for (j_ = 0; j_ < (k); j_++) xr[j_] = _mm_aesenc_si128(xr[j_], k_);       \
+        }                                                                             \
+        for (j_ = 0; j_ < (k); j_++)                                                  \
+            GS_GCM_X_ST((d) + 16 * j_, _mm_xor_si128(GS_GCM_X_LD((d) + 16 * j_), _mm_aesenclast_si128(xr[j_], klast))); \
+        if (!decrypt) for (j_ = 0; j_ < (k); j_++) GS_GCM_X_ACCK((d) + 16 * j_, (k) - 1 - j_, j_ == 0); \
+        GS_GCM_X_FOLD();                                                              \
+        c += (uint32_t)(k);                                                           \
+    } while (0)
+
+/* y into yv, and the powers H^1 to H^6 times x (POLYVAL's mulX: a shift
+   left by one, the polynomial XORed in when a bit carries out) with their
+   halves' XOR for Karatsuba's middle product. */
+#define GS_GCM_X_POWERS                                                              \
+    const __m128i bswap_mask = _mm_set_epi8(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15); \
+    const __m128i poly = _mm_set_epi64x((long long)0xc200000000000000ULL, 1);          \
+    __m128i yv = _mm_set_epi64x((long long)y[1], (long long)y[0]);                    \
+    __m128i pw[6], kw[6];                                                             \
+    int64_t i;                                                                        \
+    for (i = 0; i < 6; i++) {                                                         \
+        uint64_t h0 = hp[3 * i], h1 = hp[3 * i + 1], m = 0 - (h1 >> 63);              \
+        uint64_t s0 = (h0 << 1) ^ (m & 1), s1 = ((h1 << 1) | (h0 >> 63)) ^ (m & 0xc200000000000000ULL); \
+        pw[i] = _mm_set_epi64x((long long)s1, (long long)s0);                         \
+        kw[i] = _mm_cvtsi64_si128((long long)(s0 ^ s1));                              \
+    }
+
+/* The whole run, for one instruction set (the body is the same for the AVX
+   build, whose three-operand forms save the register copies). */
+#define GS_GCM_X_BODY                                                                \
+    GS_GCM_X_POWERS                                                                   \
+    uint32_t c = (uint32_t)ctr[12] << 24 | (uint32_t)ctr[13] << 16 | (uint32_t)ctr[14] << 8 | ctr[15]; \
+    int64_t n6 = nb / 6;                                                              \
+    __m128i base = GS_GCM_X_LD(ctr);                                                  \
+    __m128i k0 = GS_GCM_X_LD(rk);                                                     \
+    __m128i klast = GS_GCM_X_LD(rk + 2 * rounds);                                     \
+    __m128i cv = _mm_insert_epi32(base, (int)GS_GCM_BSWAP32(c), 3);                   \
+    if (decrypt) {                                                                    \
+        for (i = 0; i < n6; i++) GS_GCM_X_CHUNK(p + 96 * i, p + 96 * i);              \
+    } else if (n6 > 0) {                                                              \
+        GS_GCM_X_ENC_ONLY(p);                                                         \
+        for (i = 1; i < n6; i++) GS_GCM_X_CHUNK(p + 96 * i, p + 96 * (i - 1));        \
+        GS_GCM_X_HASH_ONLY(p + 96 * (n6 - 1));                                        \
+    }                                                                                 \
+    if (nb % 6) GS_GCM_X_REM(p + 96 * n6, nb % 6);                                    \
+    y[0] = (uint64_t)_mm_cvtsi128_si64(yv);                                           \
+    y[1] = (uint64_t)_mm_extract_epi64(yv, 1);                                        \
+    ctr[12] = (uint8_t)(c >> 24); ctr[13] = (uint8_t)(c >> 16);                       \
+    ctr[14] = (uint8_t)(c >> 8); ctr[15] = (uint8_t)c;
+
+/* The hash alone, six blocks to a fold, then the last few as one. */
+#define GS_GHASH_X_BODY                                                              \
+    GS_GCM_X_POWERS                                                                   \
+    int64_t n6 = nb / 6;                                                              \
+    for (i = 0; i < n6; i++) GS_GCM_X_HASH_ONLY(p + 96 * i);                          \
+    if (nb % 6) {                                                                     \
+        __m128i lo, hi, mid;                                                          \
+        int64_t j_, k_ = nb % 6;                                                      \
+        lo = hi = mid = _mm_setzero_si128();                                          \
+        for (j_ = 0; j_ < k_; j_++) GS_GCM_X_ACCK(p + 96 * n6 + 16 * j_, k_ - 1 - j_, j_ == 0); \
+        GS_GCM_X_FOLD();                                                              \
+    }                                                                                 \
+    y[0] = (uint64_t)_mm_cvtsi128_si64(yv);                                           \
+    y[1] = (uint64_t)_mm_extract_epi64(yv, 1);
+
+#if defined(__GNUC__) || defined(__clang__)
+#define GS_GCM_SSE __attribute__((target("sse4.1,aes,pclmul")))
+static __attribute__((target("avx,aes,pclmul"))) GS_NOINLINE GS_ZERO_REGS void
+gs_gcm_blocks6_avx(const gs_u64 *rk, int64_t rounds, const gs_u64 *hp, uint8_t *ctr, gs_u64 *y, uint8_t *p,
+                   int64_t nb, int64_t decrypt) {
+    GS_GCM_X_BODY
+}
+#else
+#define GS_GCM_SSE
+#endif
+static GS_GCM_SSE GS_NOINLINE GS_ZERO_REGS void gs_gcm_blocks6_sse(const gs_u64 *rk, int64_t rounds, const gs_u64 *hp,
+                                                                  uint8_t *ctr, gs_u64 *y, uint8_t *p, int64_t nb,
+                                                                  int64_t decrypt) {
+    GS_GCM_X_BODY
+}
+static GS_GCM_SSE GS_NOINLINE GS_ZERO_REGS void gs_ghash6_sse(const gs_u64 *hp, gs_u64 *y, const uint8_t *p,
+                                                             int64_t nb) {
+    GS_GHASH_X_BODY
+}
+#undef GS_GCM_SSE
+#undef GS_GHASH_X_BODY
+#undef GS_GCM_X_BODY
+#undef GS_GCM_X_POWERS
+#undef GS_GCM_X_REM
+#undef GS_GCM_X_HASH_ONLY
+#undef GS_GCM_X_ENC_ONLY
+#undef GS_GCM_X_CHUNK
+#undef GS_GCM_X_FOLD
+#undef GS_GCM_X_OUT
+#undef GS_GCM_X_CTR
+#undef GS_GCM_X_ROUND
+#undef GS_GCM_X_ACCK
+#undef GS_GCM_X_ACC
+#undef GS_GCM_X_ST
+#undef GS_GCM_X_LD
+#undef GS_GCM_X_BSWAP
+#endif
+
+#if GS_CRYPTO_ARM
+/* Lane 0 the low half of the block as a big-endian integer, lane 1 the
+   high, as on x86: each 8-byte half reversed, then the halves swapped. */
+static GS_INLINE uint64x2_t gs_gcm_a_bswap(uint8x16_t v) {
+    uint64x2_t r = vreinterpretq_u64_u8(vrev64q_u8(v));
+    return vextq_u64(r, r, 1);
+}
+
+#define GS_GCM_A_ACC(s, p)                                                           \
+    do {                                                                              \
+        uint64x2_t a_ = gs_gcm_a_bswap(vld1q_u8(s));                                  \
+        uint64x2_t h_ = vld1q_u64(hp + 3 * (p));                                      \
+        uint64x2_t t_;                                                                \
+        if ((p) == 7) a_ = veorq_u64(a_, yv);                                         \
+        t_ = veorq_u64(a_, vextq_u64(a_, a_, 1));                                     \
+        lo = veorq_u64(lo, vreinterpretq_u64_p128(vmull_p64((poly64_t)vgetq_lane_u64(a_, 0), \
+                                                            (poly64_t)vgetq_lane_u64(h_, 0)))); \
+        hi = veorq_u64(hi, vreinterpretq_u64_p128(vmull_high_p64(vreinterpretq_p64_u64(a_), \
+                                                                 vreinterpretq_p64_u64(h_)))); \
+        mid = veorq_u64(mid, vreinterpretq_u64_p128(vmull_p64((poly64_t)vgetq_lane_u64(t_, 0), \
+                                                              (poly64_t)hp[3 * (p) + 2]))); \
+    } while (0)
+
+/* GS_GCM_A_ACC for a power chosen at run time, y XORed into the first. */
+#define GS_GCM_A_ACCK(s, p, first)                                                   \
+    do {                                                                              \
+        uint64x2_t a_ = gs_gcm_a_bswap(vld1q_u8(s));                                  \
+        uint64x2_t h_ = vld1q_u64(hp + 3 * (p));                                      \
+        uint64x2_t t_;                                                                \
+        if (first) a_ = veorq_u64(a_, yv);                                            \
+        t_ = veorq_u64(a_, vextq_u64(a_, a_, 1));                                     \
+        lo = veorq_u64(lo, vreinterpretq_u64_p128(vmull_p64((poly64_t)vgetq_lane_u64(a_, 0), \
+                                                            (poly64_t)vgetq_lane_u64(h_, 0)))); \
+        hi = veorq_u64(hi, vreinterpretq_u64_p128(vmull_high_p64(vreinterpretq_p64_u64(a_), \
+                                                                 vreinterpretq_p64_u64(h_)))); \
+        mid = veorq_u64(mid, vreinterpretq_u64_p128(vmull_p64((poly64_t)vgetq_lane_u64(t_, 0), \
+                                                              (poly64_t)hp[3 * (p) + 2]))); \
+    } while (0)
+
+/* AESE XORs the key in first: x86's round r is AESE with key r - 1, then
+   AESMC; the last is AESE with the second-to-last key, then the XOR. */
+#define GS_GCM_A_ROUND(r)                                                            \
+    do {                                                                              \
+        uint8x16_t k_ = vld1q_u8((const uint8_t *)(rk + 2 * (r)));                    \
+        x0 = vaesmcq_u8(vaeseq_u8(x0, k_)); x1 = vaesmcq_u8(vaeseq_u8(x1, k_));       \
+        x2 = vaesmcq_u8(vaeseq_u8(x2, k_)); x3 = vaesmcq_u8(vaeseq_u8(x3, k_));       \
+        x4 = vaesmcq_u8(vaeseq_u8(x4, k_)); x5 = vaesmcq_u8(vaeseq_u8(x5, k_));       \
+        x6 = vaesmcq_u8(vaeseq_u8(x6, k_)); x7 = vaesmcq_u8(vaeseq_u8(x7, k_));       \
+    } while (0)
+
+#define GS_GCM_A_CTR(n) vreinterpretq_u8_u32(vsetq_lane_u32(GS_GCM_BSWAP32(b + (n)), base, 3))
+
+#define GS_GCM_A_OUT(d, n, x)                                                        \
+    vst1q_u8((d) + 16 * (n), veorq_u8(vld1q_u8((d) + 16 * (n)), veorq_u8(vaeseq_u8((x), kpen), klast)))
+
+/* The reduction of lo, hi, mid into the new y, as gs_ghash_reduce: the
+   256-bit product shifted by one for GCM's bit order, then folded. */
+#define GS_GCM_A_FOLD()                                                              \
+    do {                                                                              \
+        uint64x2_t z_ = vdupq_n_u64(0);                                               \
+        uint64x2_t m_ = veorq_u64(mid, veorq_u64(lo, hi));                            \
+        uint64x2_t l_ = veorq_u64(lo, vextq_u64(z_, m_, 1));                          \
+        uint64x2_t h_ = veorq_u64(hi, vextq_u64(m_, z_, 1));                          \
+        uint64x2_t cl_ = vshrq_n_u64(l_, 63), ch_ = vshrq_n_u64(h_, 63);              \
+        uint64x2_t x_, b_, g_;                                                        \
+        l_ = vorrq_u64(vshlq_n_u64(l_, 1), vextq_u64(z_, cl_, 1));                    \
+        h_ = vorrq_u64(vorrq_u64(vshlq_n_u64(h_, 1), vextq_u64(z_, ch_, 1)), vextq_u64(cl_, z_, 1)); \
+        x_ = veorq_u64(veorq_u64(vshlq_n_u64(l_, 63), vshlq_n_u64(l_, 62)), vshlq_n_u64(l_, 57)); \
+        b_ = veorq_u64(l_, vextq_u64(z_, x_, 1));                                     \
+        g_ = veorq_u64(veorq_u64(b_, vshrq_n_u64(b_, 1)), veorq_u64(vshrq_n_u64(b_, 2), vshrq_n_u64(b_, 7))); \
+        yv = veorq_u64(veorq_u64(h_, g_), vextq_u64(x_, z_, 1));                      \
+    } while (0)
+
+#define GS_GCM_A_CTR8()                                                              \
+    x0 = GS_GCM_A_CTR(0); x1 = GS_GCM_A_CTR(1); x2 = GS_GCM_A_CTR(2); x3 = GS_GCM_A_CTR(3); \
+    x4 = GS_GCM_A_CTR(4); x5 = GS_GCM_A_CTR(5); x6 = GS_GCM_A_CTR(6); x7 = GS_GCM_A_CTR(7)
+
+#define GS_GCM_A_TAIL(d)                                                             \
+    if (rounds > 10) { GS_GCM_A_ROUND(9); GS_GCM_A_ROUND(10); }                       \
+    if (rounds > 12) { GS_GCM_A_ROUND(11); GS_GCM_A_ROUND(12); }                      \
+    GS_GCM_A_OUT(d, 0, x0); GS_GCM_A_OUT(d, 1, x1); GS_GCM_A_OUT(d, 2, x2); GS_GCM_A_OUT(d, 3, x3); \
+    GS_GCM_A_OUT(d, 4, x4); GS_GCM_A_OUT(d, 5, x5); GS_GCM_A_OUT(d, 6, x6); GS_GCM_A_OUT(d, 7, x7); \
+    c += 8
+
+static GS_NOINLINE GS_ZERO_REGS void gs_gcm_blocks8_arm(const gs_u64 *rk, int64_t rounds, const gs_u64 *hp,
+                                                       uint8_t *ctr, gs_u64 *y, uint8_t *p, int64_t nb,
+                                                       int64_t decrypt) {
+    int64_t n8 = nb / 8, k = nb % 8;
+    uint32_t c = (uint32_t)ctr[12] << 24 | (uint32_t)ctr[13] << 16 | (uint32_t)ctr[14] << 8 | ctr[15];
+    uint32x4_t base = vreinterpretq_u32_u8(vld1q_u8(ctr));
+    uint8x16_t kpen = vld1q_u8((const uint8_t *)(rk + 2 * (rounds - 1)));
+    uint8x16_t klast = vld1q_u8((const uint8_t *)(rk + 2 * rounds));
+    uint64x2_t yv = vcombine_u64(vcreate_u64(y[0]), vcreate_u64(y[1]));
+    int64_t i;
+    for (i = 0; i <= n8; i++) {
+        uint8_t *d = p + 128 * i;
+        /* Encryption hashes the chunk before; decryption this one. */
+        uint8_t *s = decrypt ? d : d - 128;
+        int crypt = i < n8, hash = decrypt ? crypt : i > 0;
+        uint8x16_t x0, x1, x2, x3, x4, x5, x6, x7;
+        uint32_t b = c;
+        if (crypt && hash) {
+            uint64x2_t lo = vdupq_n_u64(0), hi = vdupq_n_u64(0), mid = vdupq_n_u64(0);
+            GS_GCM_A_CTR8();
+            GS_GCM_A_ROUND(0); GS_GCM_A_ACC(s + 0, 7);
+            GS_GCM_A_ROUND(1); GS_GCM_A_ACC(s + 16, 6);
+            GS_GCM_A_ROUND(2); GS_GCM_A_ACC(s + 32, 5);
+            GS_GCM_A_ROUND(3); GS_GCM_A_ACC(s + 48, 4);
+            GS_GCM_A_ROUND(4); GS_GCM_A_ACC(s + 64, 3);
+            GS_GCM_A_ROUND(5); GS_GCM_A_ACC(s + 80, 2);
+            GS_GCM_A_ROUND(6); GS_GCM_A_ACC(s + 96, 1);
+            GS_GCM_A_ROUND(7); GS_GCM_A_ACC(s + 112, 0);
+            GS_GCM_A_ROUND(8);
+            GS_GCM_A_FOLD();
+            GS_GCM_A_TAIL(d);
+        } else if (crypt) {
+            GS_GCM_A_CTR8();
+            GS_GCM_A_ROUND(0); GS_GCM_A_ROUND(1); GS_GCM_A_ROUND(2); GS_GCM_A_ROUND(3);
+            GS_GCM_A_ROUND(4); GS_GCM_A_ROUND(5); GS_GCM_A_ROUND(6); GS_GCM_A_ROUND(7);
+            GS_GCM_A_ROUND(8);
+            GS_GCM_A_TAIL(d);
+        } else if (hash) {
+            uint64x2_t lo = vdupq_n_u64(0), hi = vdupq_n_u64(0), mid = vdupq_n_u64(0);
+            GS_GCM_A_ACC(s + 0, 7); GS_GCM_A_ACC(s + 16, 6); GS_GCM_A_ACC(s + 32, 5); GS_GCM_A_ACC(s + 48, 4);
+            GS_GCM_A_ACC(s + 64, 3); GS_GCM_A_ACC(s + 80, 2); GS_GCM_A_ACC(s + 96, 1); GS_GCM_A_ACC(s + 112, 0);
+            GS_GCM_A_FOLD();
+        }
+    }
+    /* The last k (1 to 7) whole blocks, as a short chunk. */
+    if (k) {
+        uint8_t *d = p + 128 * n8;
+        uint8x16_t xr[7];
+        uint64x2_t lo = vdupq_n_u64(0), hi = vdupq_n_u64(0), mid = vdupq_n_u64(0);
+        int64_t j, r;
+        for (j = 0; j < k; j++) xr[j] = vreinterpretq_u8_u32(vsetq_lane_u32(GS_GCM_BSWAP32(c + (uint32_t)j), base, 3));
+        if (decrypt) for (j = 0; j < k; j++) GS_GCM_A_ACCK(d + 16 * j, k - 1 - j, j == 0);
+        for (r = 0; r < rounds - 1; r++) {
+            uint8x16_t k_ = vld1q_u8((const uint8_t *)(rk + 2 * r));
+            for (j = 0; j < k; j++) xr[j] = vaesmcq_u8(vaeseq_u8(xr[j], k_));
+        }
+        for (j = 0; j < k; j++) vst1q_u8(d + 16 * j, veorq_u8(vld1q_u8(d + 16 * j), veorq_u8(vaeseq_u8(xr[j], kpen), klast)));
+        if (!decrypt) for (j = 0; j < k; j++) GS_GCM_A_ACCK(d + 16 * j, k - 1 - j, j == 0);
+        GS_GCM_A_FOLD();
+        c += (uint32_t)k;
+    }
+    y[0] = vgetq_lane_u64(yv, 0);
+    y[1] = vgetq_lane_u64(yv, 1);
+    ctr[12] = (uint8_t)(c >> 24); ctr[13] = (uint8_t)(c >> 16);
+    ctr[14] = (uint8_t)(c >> 8); ctr[15] = (uint8_t)c;
+}
+
+/* The hash alone, eight blocks to a fold, then the last few as one. */
+static GS_NOINLINE GS_ZERO_REGS void gs_ghash8_arm(const gs_u64 *hp, gs_u64 *y, const uint8_t *p, int64_t nb) {
+    int64_t n8 = nb / 8, k = nb % 8, i, j;
+    uint64x2_t yv = vcombine_u64(vcreate_u64(y[0]), vcreate_u64(y[1]));
+    for (i = 0; i < n8; i++) {
+        const uint8_t *s = p + 128 * i;
+        uint64x2_t lo = vdupq_n_u64(0), hi = vdupq_n_u64(0), mid = vdupq_n_u64(0);
+        GS_GCM_A_ACC(s + 0, 7); GS_GCM_A_ACC(s + 16, 6); GS_GCM_A_ACC(s + 32, 5); GS_GCM_A_ACC(s + 48, 4);
+        GS_GCM_A_ACC(s + 64, 3); GS_GCM_A_ACC(s + 80, 2); GS_GCM_A_ACC(s + 96, 1); GS_GCM_A_ACC(s + 112, 0);
+        GS_GCM_A_FOLD();
+    }
+    if (k) {
+        const uint8_t *s = p + 128 * n8;
+        uint64x2_t lo = vdupq_n_u64(0), hi = vdupq_n_u64(0), mid = vdupq_n_u64(0);
+        for (j = 0; j < k; j++) GS_GCM_A_ACCK(s + 16 * j, k - 1 - j, j == 0);
+        GS_GCM_A_FOLD();
+    }
+    y[0] = vgetq_lane_u64(yv, 0);
+    y[1] = vgetq_lane_u64(yv, 1);
+}
+#undef GS_GCM_A_TAIL
+#undef GS_GCM_A_CTR8
+#undef GS_GCM_A_FOLD
+#undef GS_GCM_A_OUT
+#undef GS_GCM_A_CTR
+#undef GS_GCM_A_ROUND
+#undef GS_GCM_A_ACCK
+#undef GS_GCM_A_ACC
+#endif
+
+/* std's ghash_blocks and aes_gcm_blocks: y is the GHASH value's 16-byte
+   block, taken apart into the halves the kernels work on and put back. */
+static void gs_ghash_blocks(const gs_u64 *hp, uint8_t *yb, sl_u8 blocks) {
+    gs_u64 y[2];
+    int64_t nb = blocks.len / 16;
+    if (nb <= 0) return;
+    y[1] = gs_gcm_be64(yb);
+    y[0] = gs_gcm_be64(yb + 8);
+#if GS_CRYPTO_X86
+    if ((gs_cpu_crypto() & 66) == 66) gs_ghash6_sse(hp, y, blocks.data, nb);
+    else gs_ghash_blocks_1(hp, y, blocks.data, nb);
+#elif GS_CRYPTO_ARM
+    gs_ghash8_arm(hp, y, blocks.data, nb);
+#else
+    gs_ghash_blocks_1(hp, y, blocks.data, nb);
+#endif
+    gs_gcm_put_be64(yb, y[1]);
+    gs_gcm_put_be64(yb + 8, y[0]);
+}
+
+static void gs_aes_gcm_blocks(const gs_u64 *rk, int64_t rounds, const gs_u64 *hp, uint8_t *ctr, uint8_t *yb,
+                              sl_u8 data, int64_t decrypt) {
+    gs_u64 y[2];
+    int64_t nb = data.len / 16;
+    if (nb <= 0) return;
+    y[1] = gs_gcm_be64(yb);
+    y[0] = gs_gcm_be64(yb + 8);
+#if GS_CRYPTO_X86
+    if ((gs_cpu_crypto() & 67) != 67)
+        gs_gcm_blocks_1(rk, rounds, hp, ctr, y, data.data, nb, decrypt);
+#if defined(__GNUC__) || defined(__clang__)
+    else if (gs_cpu_crypto() & 128)
+        gs_gcm_blocks6_avx(rk, rounds, hp, ctr, y, data.data, nb, decrypt);
+#endif
+    else
+        gs_gcm_blocks6_sse(rk, rounds, hp, ctr, y, data.data, nb, decrypt);
+#elif GS_CRYPTO_ARM
+    gs_gcm_blocks8_arm(rk, rounds, hp, ctr, y, data.data, nb, decrypt);
+#else
+    gs_gcm_blocks_1(rk, rounds, hp, ctr, y, data.data, nb, decrypt);
+#endif
+    gs_gcm_put_be64(yb, y[1]);
+    gs_gcm_put_be64(yb + 8, y[0]);
 }
 
 /* std's rotl, rotr and byte_swap, so each is one instruction rather than an
