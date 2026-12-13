@@ -22,7 +22,7 @@ V1 has exactly four expansion sources:
 
 | Source | Bindings | Meaning |
 |---|---|---|
-| `fields<T>` | `<N, A>` | Each direct field's name and accessor, in declaration order |
+| `fields<T>` | `<N, A>` or `<N, A, U>` | Each direct field's name, accessor and optionally read type, in declaration order |
 | `variants<E>` | `<N, V>` | Each variant's name and the variant, in declaration order |
 | `types<T1, T2, ...>` | `<U>` | An explicit sequence of types |
 | `[c1, c2, ...]` | `<C>` | An explicit sequence of constants |
@@ -96,10 +96,8 @@ validated against section 3.3 during specialization. The enclosing list
 determines the grammar of `fragments`; the compiler does not guess the
 fragment category from the body after parsing it.
 
-The binding count is exact: two for `fields` and `variants`, one for either
-explicit list.
-V1 has no third field-type binding, index binding, binding annotations, or
-optional outputs. A binding may go unused. The source is resolved
+`fields` takes two or three bindings, `variants` takes two and either explicit
+list takes one. A binding may go unused. The source is resolved
 before its own binders enter scope; enclosing expansion bindings remain
 available to it.
 
@@ -126,6 +124,11 @@ For each entry:
   literal is a valid expression.
 * `A` identifies the field declaration in its concrete owning struct
   instantiation. It is neither a string nor a runtime value.
+* The optional `U` is a type binding as in section 3.2. It is the type a
+  field read yields after generic substitution and before contextual
+  conversions: `varint` reads as `i64`, a relative reference as an ordinary
+  reference. A resizable array keeps its array type. Using `U` neither
+  requires a default value nor makes a copy of the field.
 
 The accessor has two substitution positions in v1:
 
@@ -580,10 +583,9 @@ includes:
 
 ## 10. Future work, explicitly outside v1
 
-* **Declared field types.** A possible third binding is `<N, A, U>`. V1
-  accepts only `<N, A>`. A later design must distinguish storage type from
-  read-value type: a `varint` field is declared `varint` but reads as `i64`,
-  and not every storage type is legal as an ordinary function result.
+* **Field storage types.** The third binding in section 3.1 gives the
+  read type, not the storage representation. It does not expose the width
+  of a relative reference, for example.
 * **Constant integer ranges.** Reuse half-open `lo..hi` syntax with constant
   bounds if adopted. V1 supports explicit constant lists only.
 * **`const if` or filtering.** Designed in section 11: a set of compile-time
@@ -951,19 +953,13 @@ Regression fixtures follow section 9's layout as `test/typing/const_if_*.goose`,
 
 ### 11.6 Considered for v1 and left out
 
-* **The field's type.** A predicate `has_type<A, T>` would answer whether
-  the field's declared type is `T`. It was dropped to avoid deciding, in a
-  throwaway form, the storage-versus-read-type question section 10 raises
-  for a third binding `<N, A, U>`: a `varint` field is declared `varint`
-  and reads as `i64`. Once `U` exists, `same<U, i64>` covers fields, and a
-  v1 `has_type` that had picked one answer could disagree with it. Until
-  then, per-type behavior of a field's value is written as overloads, as
-  Honk writes it today.
+* **The field's type.** Instead of a dedicated `has_type<A, T>` predicate,
+  use `same<U, T>` with the optional read type from section 3.1. This does
+  not test the field's storage type (section 10).
 * **Type kind predicates.** `is_struct<T>`, `is_adt<T>`, `is_array<T>`,
   `is_integer<T>` and the like. Overloading already dispatches on kind at
-  runtime, and without a field-type binding a kind predicate cannot drive
-  `fields<U>` recursion, which is where it would earn its place. A concrete
-  need should fix the set.
+  runtime. A kind predicate could select which fields to recurse into
+  with `fields<U>`. A concrete need should fix the set.
 * **A value form.** `let x = const if C { a } else { b };` is cheap, since
   the chosen block is already an expression and no branch joining is needed,
   but it needs an expression-position parse, the tail rule above and a

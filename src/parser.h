@@ -2182,9 +2182,14 @@ struct Parser {
             if (cf->source == ES_VARIANTS && cf->types.size() != 1)
                 Error("variants requires exactly one type");
         }
-        auto arity = cf->source == ES_FIELDS || cf->source == ES_VARIANTS ? 2u : 1u;
-        if (cf->names.size() != arity)
-            Error(cat("const for source requires exactly ", arity, " binding(s)"));
+        if (cf->source == ES_FIELDS) {
+            if (cf->names.size() != 2 && cf->names.size() != 3)
+                Error("fields requires two or three bindings");
+        } else {
+            auto arity = cf->source == ES_VARIANTS ? 2u : 1u;
+            if (cf->names.size() != arity)
+                Error(cat("const for source requires exactly ", arity, " binding(s)"));
+        }
         if (initializers) {
             bool defaults = false;
             ParseInitList(cf->inits, defaults, true);
