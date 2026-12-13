@@ -36,7 +36,7 @@ language's type and lifetime rules make this memory model safe to use.
   structure with a million elements takes a single store, no matter how
   deeply it is nested.
 * **Growth preserves references.** A reference into a growing array stays valid for as
-  long as the array does. In the corresponding benchmarks, Goose keeps typed
+  long as the array does. In the corresponding benchmarks, Goose code uses typed
   references where C++ must call `reserve` and safe Rust uses `u32` indices.
 * **Memory safe with zero annotations.** There is no lifetime syntax, there
   are no aliasing or exclusivity rules, and there is no `unsafe`. The compiler
@@ -44,7 +44,7 @@ language's type and lifetime rules make this memory model safe to use.
   outlive their owners.
 * **Nested data stays inline.** A string, an array of strings, a record with
   variable-size fields and an array of those records are each stored as one
-  contiguous block that contains no pointers. A example record that takes 160 bytes
+  contiguous block that contains no pointers. An example record that takes 160 bytes
   and one allocation in C++ takes 29 bytes and no allocations in Goose.
 * **Variable sized Enums.** Variable-mode ADTs store each value at
   the size of its own variant rather than that of the largest variant. On the
@@ -52,9 +52,9 @@ language's type and lifetime rules make this memory model safe to use.
   and run at 2x its speed.
 * **Links narrower than pointers.** A relative reference stores a typed, checked
   link as a 1, 2 or 4-byte offset. Structures built from them are position
-  independent, so a data structure can be written to a file as is. Saving
-  it is a single write, and loading it is a single read followed by a
-  verification pass that rejects malformed or hostile data.
+  independent and can be written straight to a file. Saving one is a single
+  write, and loading it is a single read followed by a verification pass that
+  rejects malformed or hostile data.
 * **Everything is built in place, guaranteed.** A value is constructed at its
   final destination through any depth of calls. `items.push(parse(line))`
   writes the parsed record directly into the array, and returning a growable
@@ -68,23 +68,23 @@ language's type and lifetime rules make this memory model safe to use.
   orderings do not exist in the language.
 * **Generics and higher-order functions with no overhead.** An untyped
   parameter is generic. Function values are compile-time entities, so
-  `xs.filter() { it > 0 }` compiles to what the handwrittend loop would looks like and builds its
+  `xs.filter() { it > 0 }` compiles to what a handwritten loop would look like and builds its
   result directly in its destination.
 * **Compiles to C and can call C.** Goose compiles to one C file, so it runs wherever
   a C compiler does and calls C directly through `extern fn`. The bundled
   TinyCC backend compiles and runs a program in-process, with no build step.
 
-The [tutorial](docs/tutorial.md) walks through all of this by example, the
-[reference](docs/reference.md) covers the whole language topic by topic,
-the [specification](docs/goose_spec.md) has the exact rules, and the
-[benchmarks](bench/results.md) have the numbers, including the cases where
-Goose loses.
+Start with the [tutorial](docs/tutorial.md) for an introduction by example, or
+use the [reference](docs/reference.md) to look up individual features. The exact
+rules are in the [specification](docs/goose_spec.md), and the
+[benchmarks](bench/results.md) report all measurements, including the cases
+where Goose is slower.
 
 ## Features
 
-This section focuses on what distinguishes Goose. The [tutorial](docs/tutorial.md)
-explains these features in more detail, and the [samples](samples/README.md)
-show them in thirty-one complete programs.
+This section highlights what sets Goose apart. See the [tutorial](docs/tutorial.md)
+for a fuller walkthrough, and the [samples](samples/README.md) for thirty-one
+complete programs.
 
 ### One memory model: data stacks freed at scope exit
 
@@ -92,7 +92,7 @@ A program has the native call stack, static data and N data stacks, where the
 compiler works out N. A data stack is a large address-space reservation with a
 bump pointer, and there is no other memory. At most one resizable value is
 live per stack and it is always on top, so growth never moves anything and
-never checks a capacity. All of this is proved at compile time; the runtime
+never needs a capacity check. The compiler proves this statically; the runtime
 tracks only the bump pointers.
 
 ```goose
@@ -114,9 +114,9 @@ for i: i32 in 2..1000001 { items.push(Item { i, 0.0 }); }
 first.weight = 99.5;                                  // still valid, a million pushes later
 ```
 
-`push` returns a reference to the new element, so a program can link elements
-while building the array. A `vector<T>` or `Vec<T>` may reallocate and cannot
-provide this guarantee. Stable references account for several benchmark gains.
+`push` returns a reference to the new element, so you can link elements
+while building the array. `vector<T>` and `Vec<T>` can reallocate and cannot
+guarantee that. Stable references are behind several of the benchmark wins.
 
 ### Safe references, no annotations
 
@@ -124,8 +124,8 @@ Every reference and slice has a static *root*: the variable that bounds its
 target's lifetime. A reference must not outlive the variable that owns its
 target or access that target through an incompatible type. The compiler infers
 roots and specializes functions for them, so no annotations are needed. There
-are no aliasing or exclusivity rules. When a lifetime check fails, the error
-names the reference's root and its destination:
+are no aliasing or exclusivity rules. When a lifetime check fails, the compiler
+reports both the reference's root and its destination:
 
 ```goose
 fn longest(a: u8[:], b: u8[:]) -> u8[:] { if a.len >= b.len { a } else { b } }
@@ -139,16 +139,15 @@ var w = outer[..];
 }                                  //        which does not outlive the destination (§9.2)
 ```
 
-A slice `T[:]` lets a function accept a range from any array kind without
-copying its elements. For example, `split` returns slices into its input, and
-a dictionary keyed by `u8[:]` stores views of strings rather than copies.
+Use a slice `T[:]` to pass a range from any array kind without copying its
+elements. For example, `split` returns slices into its input, and a dictionary
+keyed by `u8[:]` stores views of strings instead of copies.
 
 ### Nested data stays inline
 
-There is no single array type. Instead there is a family of array types that
-differ only in how their size can change. Every member is laid out as
-`[metadata][elements...]`, inline and packed, never as a pointer to a separate
-block of elements:
+Goose has a family of array types that differ only in how their size can
+change. Each array is stored packed as `[metadata][elements...]`, inline rather
+than behind a pointer to a separate block:
 
 | Type | What it is |
 |---|---|
@@ -159,10 +158,10 @@ block of elements:
 | `T[>..<]` | **grow-shrink**: stacks, queues, heaps |
 
 Strings are `u8` arrays: `u8[>..]` is a builder, `u8[]` a finished string
-stored inline in whatever holds it, `u8[..16]` a small string inside a struct,
-`u8[:]` a view. A struct may contain variable-size parts, which are stored
-inline in declaration order, so a record is a sequence of bytes with no
-indirection in it:
+stored inline inside its parent, `u8[..16]` a small string inside a struct,
+and `u8[:]` a view. A struct may contain variable-size fields, stored inline in
+declaration order, so a record is a contiguous byte sequence with no pointer
+indirection:
 
 ```goose
 struct Item  { sku: u8[varint], qty: varint, cents: varint }
@@ -177,9 +176,9 @@ book.push(Order { id: 1001, customer: "alice",
 That order is **29 bytes and 0 allocations**. As C++ `std::string` +
 `std::vector<Item>` it is 160 bytes and 1 allocation, and as Rust `String` +
 `Vec<Item>` it is 153 bytes and 4 allocations. An entire order book is a single
-array, so reading it streams through the cache. The trade-off is that an array
-of variable-size elements is sequential: you can iterate it but not index it
-(unless you keep a second array of references into it as an index).
+array, so reading it streams through the cache. Because elements have variable
+size, the array is sequential: you can iterate it, not index it (unless you
+keep a separate array of references as an index).
 
 ### Enums in two sizes
 
@@ -187,9 +186,9 @@ Algebraic data types are the only form of dynamic polymorphism; there is no
 inheritance and there are no vtables. Every ADT can be stored in two ways,
 chosen at the point of use. Fixed mode (`Shape`) stores a tag plus room for
 the largest payload, so values can be indexed and overwritten. Variable mode
-(`Shape..`) gives each value exactly the size of its variant. An array of
-such values becomes sequential and a value never changes variant, but in
-exchange you may take references *into* a payload:
+(`Shape..`) gives each value the exact size of its variant. You can take
+references *into* a variable-mode payload, at the cost of sequential iteration
+and not being able to change a value's variant:
 
 ```goose
 enum Shape { Circle { r: f64 }, Rect { w: f64, h: f64 }, Dot }
@@ -203,9 +202,9 @@ for s in packed {
 }
 ```
 
-*Case functions* provide another way to dispatch on a variant: define one
-overload per variant. Calls dispatch on the tag through a jump table, and the
-compiler checks that the overloads cover every variant:
+You can also dispatch on a variant with *case functions* by defining one
+overload per variant. Calls jump through a tag table, and the compiler checks
+that every variant is handled:
 
 ```goose
 fn area(s: Shape.Circle) -> f64 { 3.14159 * s.r * s.r }
@@ -248,9 +247,8 @@ a reference, and `Node?` is a nullable reference that `if`, `guard` and
 invalidate `cur`. When lifetimes are not nested, the standard library's
 [`slot_pool<T>`](docs/stdlib.md#slot_pool) pairs a grow-only `items` array
 with a freelist. `alloc_ref` reuses a free slot or
-pushes a new one, and `free` returns a slot to the pool. Since a slot's memory
-is never actually freed, a stale slot reads a *different value of the correct
-type* rather than corrupting memory.
+pushes a new one, and `free` returns a slot to the pool. Since a slot's memory is never actually freed, reading through a stale reference
+returns a *different value of the same type* instead of corrupting memory.
 
 [`slice_pool<T>`](docs/stdlib.md#slice_pool) provides contiguous runs with
 allocation, free and resize operations. The language features `reusable` and
@@ -267,20 +265,19 @@ image[image.len - 3] = 200;                     // tamper with a link ...
 var bad, bok = from_bytes<Node[>..]>(image);    // ... and it is false and an empty array
 ```
 
-The tree's links are self-relative, so the tree means the same thing wherever
-it is stored. Saving it writes its bytes and loading it reads them back, with
-no serializer, no schema and no pointer fixups. `from_bytes` checks the
-framing, every tag, every length and every link before the bytes become a
-value, so a corrupt or hostile file makes it return `false`, never a wild
-reference.
+Because the tree's links are self-relative, the bytes are valid at any address.
+You can write them straight to disk and read them back with no serializer,
+schema, or pointer fixups. Before constructing a value, `from_bytes` verifies
+the framing, tags, lengths, and links; on corrupt or hostile input it returns
+`false` instead of producing a bad reference.
 
 ### In-place construction
 
-The copy-free construction guarantee
-([spec §4.3](docs/goose_spec.md#43-the-in-place-construction-guarantee)) says a
-constructed value is always built at its final location, which is passed down
-through calls. A function returning a grow-only array by value writes its
-elements directly into the caller's variable, or into a field of the record
+Under the copy-free construction guarantee
+([spec §4.3](docs/goose_spec.md#43-the-in-place-construction-guarantee)), every
+value is built directly at its final destination, which callers pass down
+through the call chain. A function returning a grow-only array by value writes
+its elements directly into the caller's variable, or into a field of the record
 being built inside another array, so out-parameters are rarely needed.
 
 ```goose
@@ -311,12 +308,12 @@ fn parse_user(line: u8[:]) -> User {              // returns a User: no Result, 
 ```
 
 `return E from f` returns `E` as the result of the innermost active call of
-`f`, however many frames up that call is. Every function in between keeps its
-plain signature. The construct is checked statically: every call of
-`parse_user` must lie inside a `load` call, so nothing can go uncaught at
-runtime. It is implemented as a hidden discriminant checked in each frame
-rather than as an unwinder, and the message is built directly where `load`'s
-caller wants it. The parsers in the samples use it for every syntax error.
+`f`, however many frames up that call is. Intermediate functions keep their
+normal signatures. The compiler checks statically that every call to
+`parse_user` happens inside a call to `load`, making uncaught returns
+impossible at runtime. Each frame checks a hidden discriminant instead of
+unwinding the stack, and the error message is built directly in `load`'s return
+slot. The parsers in the samples use this for every syntax error.
 
 ### Generics and function blocks
 
@@ -339,12 +336,12 @@ sort(xs) { a, b => a > b };
 
 Everything is monomorphized. Type arguments are inferred from argument types;
 type parameters that do not appear in those types can be supplied explicitly.
-Function values are passed as generic parameters. Every call of a function
+Function values are passed as generic parameters. Every call to a function
 value is direct and can be inlined, function values cannot escape, and there
 are no closure objects or function pointers, so a higher-order function
-compiles to exactly the loop it looks like. A block may `return` from its
-lexically enclosing function, and nested functions can use the enclosing
-function's locals.
+compiles down to a normal loop. A block may `return` from its lexically
+enclosing function, and nested functions can use the enclosing function's
+locals.
 
 ### Threads with no shared memory
 
@@ -364,12 +361,13 @@ There is no shared mutable memory. A `thread_fn` and everything it calls is
 compiled as its own program with its own data stacks and its own copies of the
 globals. Values are passed between threads through typed queues, one per
 type, and must be *flat*, with no references at any depth. Passing them is
-cheap because a flat Goose value is contiguous: a job or a result can carry
-real data, such as pixels, and passing it is a single `memcpy`.
+cheap because a flat Goose value is contiguous: a job or result can include
+bulk data such as pixels, and passing it is a single `memcpy`.
 
 A failed check or `abort` in a worker started with `thread_spawn_contained`
-ends only that worker. Its message goes to whoever waits for it, not to
-stderr, so a supervisor can log it and start another:
+ends only that worker. Instead of printing to stderr, the error message is
+passed to the caller waiting on the worker, so a supervisor can log it and
+start another:
 
 ```goose
 var why: u8[>..] = [];
@@ -402,11 +400,11 @@ backend can compile and run that C inside the Goose compiler's process.
 Much of the speed comes from the memory model: no heap allocation or
 per-object teardown, contiguous data, narrow links, and enums sized for the
 variant they contain. Every index is bounds-checked, and the compiler removes
-checks it can prove unnecessary. An `assert` on a slice length often lets the
-compiler remove the remaining checks in a kernel, so that the kernel can be
-vectorized. `--bce-lines` reports the checks that remain. `checkfree fn`
-rejects a kernel if any bounds check remains in it; index types let graph
-edges keep the validation done while the graph was built.
+checks it can prove unnecessary. Adding an `assert` on a slice length is often
+enough for the compiler to remove the remaining checks in a loop so it can
+vectorize. Run with `--bce-lines` to see which checks remain. Mark a function
+`checkfree fn` to make any remaining bounds check a compile error, or use index
+types to preserve validation done while building a graph.
 Benchmark measurements use whole-process wall-clock time, including teardown.
 
 | Geometric mean over 16 benchmarks | vs idiomatic C++ | vs hand-optimized C++ | vs best safe Rust |
@@ -433,26 +431,25 @@ The [summary](bench/summary.md) explains the gains and losses;
   choice per container.
 * There are no escaping closures, no function pointers and no dynamic
   dispatch beyond ADT tags, and only whole-program compilation is supported.
-* A slot that was returned to a pool but is still referenced
-  reads whatever its next owner put there. That is a logic bug, but never
+* If you keep using a reference to a slot after returning it to a pool, you
+  will read whatever the next allocation put there. That is a logic bug, not
   memory corruption.
 
-[Tutorial §18](docs/tutorial.md#18-limitations) is the full list.
+[Tutorial §18](docs/tutorial.md#18-limitations) has the full list.
 
 ## Install a release
 
 Prebuilt compilers for Windows (x64), Linux (x64) and macOS (Apple silicon
 and Intel) are on the [releases page](https://github.com/aardappel/goose/releases),
 with the graphics, audio, ui and physics packages compiled in. Unpack one
-anywhere and put its directory on PATH: the compiler finds the standard
-library, TinyCC's runtime and the packages beside itself, and keeps what it
-builds under `~/.goose` (`GOOSE_HOME`). The archive also holds these docs, the
-samples and the VS Code extension.
+anywhere and put its directory on PATH: the compiler looks for the standard
+library, TinyCC's runtime and the bundled packages next to the executable, and
+stores build output under `~/.goose` (`GOOSE_HOME`). The archive also includes
+these docs, the samples and the VS Code extension.
 
-Each release also has `SHA256SUMS`, the SHA-256 of every archive. In the
-directory an archive was downloaded to, `sha256sum -c --ignore-missing
-SHA256SUMS` checks it (on macOS, `shasum -a 256` in place of `sha256sum`); on
-Windows, `Get-FileHash` prints the hash to compare with the archive's line.
+Each release includes a `SHA256SUMS` file. From your download directory, verify
+the archive with `sha256sum -c --ignore-missing SHA256SUMS` (use `shasum -a 256`
+on macOS, or compare the output of `Get-FileHash` on Windows).
 
 Running a program in-process (`goose file.goose`) needs nothing else on
 Windows. On Linux it needs the C library's headers (`libc6-dev`, or
@@ -460,9 +457,9 @@ Windows. On Linux it needs the C library's headers (`libc6-dev`, or
 (`xcode-select --install`). `goose build` also needs a C compiler: Visual
 Studio 2022 or later, or clang, on Windows; gcc or clang elsewhere. The Linux
 compiler needs glibc 2.35 or later (Ubuntu 22.04, Debian 12), and the macOS
-compiler needs macOS 13.3 or later. macOS keeps a downloaded archive's files
-from running until `xattr -dr com.apple.quarantine` is run on the unpacked
-directory.
+compiler needs macOS 13.3 or later. On macOS, clear the quarantine attribute on
+the unpacked directory with `xattr -dr com.apple.quarantine` before running the
+binary.
 
 On macOS, a recent release is also on Homebrew: `brew install goose-lang`.
 
@@ -480,13 +477,13 @@ and run `mise install` to install Goose and its dependencies.
 You need CMake 3.27 or later, a C++20 compiler (MSVC, clang or gcc) and Python
 3 for the test and sample runners. TinyCC, which the in-process backend is
 built from, is part of the tree. The graphics, audio, ui and physics
-modules are packages in repositories of their own
+modules are separate packages
 ([goose_gfx](https://github.com/aardappel/goose_gfx) and
 [goose_physics](https://github.com/aardappel/goose_physics);
 `docs/design/packages.md`). `-DGOOSE_BUILTIN_LIBS=all` fetches them with git
 at configure time, at the pinned tags, and compiles them into the compiler,
 so programs that use them run with nothing else installed. Without that
-option the compiler is built on its own, and the first time a program
+option, only the core compiler is built, and the first time a program
 imports one of these packages, the package is built into `~/.goose`, which
 needs git, cmake and a C compiler.
 
@@ -501,7 +498,7 @@ cmake --build build --config Release
 `gfx`, which includes `audio` and `ui` too). On
 Linux, SDL needs the X11 or Wayland development packages
 ([`third_party/SDL/docs/README-linux.md`](https://github.com/libsdl-org/SDL/blob/main/docs/README-linux.md));
-without them the build leaves the `gfx` module out and says what to install.
+without them, the build skips the `gfx` module and prints the missing packages.
 
 To install the standalone compiler (configure without `GOOSE_BUILTIN_LIBS`):
 ```bash
@@ -516,7 +513,7 @@ still control the configured fallbacks for builds and custom layouts.
 For a release with builtin packages use `scripts/package_release.py`,
 which also bundles their sources and link libraries.
 
-A tagged `git archive` carries its version with it. For source trees
+A tagged `git archive` already embeds its version string. For source trees
 without Git metadata or a substituted archive version, configure with
 `-DGOOSE_VERSION=v2026.6` (using the version being packaged).
 
@@ -554,13 +551,13 @@ tag checks, each of which names its source line when it fails, and
 resizable value lives on a data stack of 2 GB of reserved address space,
 committed as it is used, and `--stack-reserve 16G` changes that size.
 [The command line](docs/command_line.md) describes every command and
-option, including how to write the C for a build system or a C host of your
-own (`goose -o tour.c tour.goose`).
+option, including how to emit C for a build system or your own C host
+(`goose -o tour.c tour.goose`).
 
-A program with C of its own lists that C in a sidecar file beside the
-source, `foo.build` beside `foo.goose`: `c_sources = ["impl.c"];`. Both
-forms build that C, so an `extern fn` can call it either way. A program uses
-a library by writing `import name from "source";` in its root file. The
+If your program includes custom C files, list them in a sidecar file next to
+the source, `foo.build` beside `foo.goose`: `c_sources = ["impl.c"];`. Both
+`goose run` and `goose build` compile that C so an `extern fn` can call it. To
+use a library, write `import name from "source";` in the root file. The
 source is a directory (`"./lib"`), or a git repository at a tag or commit
 (`"owner/repo@v1"` on GitHub, `"host/owner/repo@ref"`), which is fetched
 into `~/.goose` and built there once per C compiler
@@ -576,10 +573,9 @@ python test/run_tests.py
 python samples/run_samples.py
 ```
 
-For editing, the [VS Code extension](vscode/README.md) gives syntax
-highlighting, the compiler's language server (`goose lsp`: errors as you
-type, hover, go to definition, completion, rename, symbols) and one-key runs
-through the JIT:
+The [VS Code extension](vscode/README.md) provides syntax highlighting, the
+compiler's language server (`goose lsp`: errors as you type, hover, go to
+definition, completion, rename, symbols) and one-key runs through the JIT:
 
 ```bash
 code --install-extension vscode/goose-language.vsix
@@ -593,17 +589,15 @@ has the configuration for Neovim, Helix and Emacs.
 * [Documentation index](docs/index.md): the map of everything below, and
   the root of the documentation site built from these files
   ([how](docs/site/README.md)).
-* [Tutorial](docs/tutorial.md): the friendly introduction, by example. Read
-  this first.
-* [Language reference](docs/reference.md): every feature, topic by topic,
-  with a compiling example for each. It covers the whole language and is
-  written to be read.
+* [Tutorial](docs/tutorial.md): an introduction by example. Start here.
+* [Language reference](docs/reference.md): every language feature organized by
+  topic, with a compiling example for each.
 * [Language specification](docs/goose_spec.md): the exact rules, when you want
   to know why something did not compile.
 * [Samples](samples/README.md): thirty-one complete programs in reading
-  order, from a tour of the language to a JSON parser, a threaded Mandelbrot, a
-  file tree built from two pools, a spinning cube on the GPU, thousands of
-  boxes raining into a heap and a to-do list in windows of widgets.
+  order, from a language tour and JSON parser to a threaded Mandelbrot, a
+  pool-based file tree, a GPU spinning cube, a 3D physics stress test, and a
+  Nuklear to-do app.
 * [Standard library](docs/stdlib.md): fourteen modules, all written in readable
   Goose under `stdlib/`. They include `gfx` for graphics on SDL3's GPU API ([how
   it is built](https://github.com/aardappel/goose_gfx/blob/main/docs/gfx.md))
@@ -617,8 +611,8 @@ has the configuration for Neovim, Helix and Emacs.
   `goose`, from running and building to writing the C yourself, the
   formatter and the language server.
 * [Building programs and using packages](docs/packages.md): libraries from
-  git repositories or directories, a program's own C, and how to make a
-  package of your own.
+  git repositories or directories, adding custom C code, and writing your own
+  package.
 * [Benchmarks](bench/summary.md): the numbers, with the
   [full results](bench/results.md) and the [design](bench/design.md) behind them.
 * [Implementation notes](docs/implementation.md): how the compiler works, pass

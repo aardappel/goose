@@ -76,9 +76,9 @@ The language server also completes names in scope and members after a `.`,
 finds references and calls, renames, shows inlay hints, folds, and formats:
 **Format Document** (Shift+Alt+F) lays the file out as `goose format` does,
 and `"editor.formatOnSave": true` does it on every save. It does not provide
-debugging (`docs/design/language_server.md` has the plan). A
-function body that no instantiation reaches has no types: hover says so, and
-member completion there offers every field and function.
+debugging (`docs/design/language_server.md` has the plan). A function body
+that no instantiation reaches has no inferred types; hover indicates this, and
+member completion falls back to listing all fields and functions.
 
 ## Install the prebuilt extension
 
@@ -158,9 +158,9 @@ unfetched package is an error at its import, which **Goose: Check Program**
 `goose fetch` resolves.
 
 Without the language server, checks use `goose check --diagnostics json` and never run the program or
-generate C. A compiler that rejects the flag is checked with plain `goose check`
-from then on, until it is rebuilt, and its text output is parsed instead; the
-Goose output channel shows the compiler's text either way. Checks run on
+generate C. A compiler that rejects the flag falls back to regular `goose check` until it
+is rebuilt, parsing text output instead; the Goose output channel shows the
+compiler's text either way. Checks run on
 saved files, wait while any open Goose file in the same folder has unsaved
 changes, and keep the last result, marked stale, until the next check completes.
 Changing Goose settings or workspace folders, or closing the files that use an

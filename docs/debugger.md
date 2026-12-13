@@ -1,10 +1,9 @@
 # Debugging Goose programs
 
-A Goose program is C by the time it runs, so the C debuggers debug it:
-LLDB, gdb, and Visual Studio or cdb on Windows. `goose build -g` builds the
-program so that they show and step the Goose source rather than the
-generated C. This page describes what `-g` does, then how to debug on the
-command line and in an editor.
+A Goose program compiles to C, so you can debug it with standard C debuggers:
+LLDB, gdb, and Visual Studio or cdb on Windows. Building with `goose build -g`
+maps locations back to your `.goose` files so the debugger shows and steps
+Goose source instead of generated C.
 
 ## 1. What `-g` does
 
