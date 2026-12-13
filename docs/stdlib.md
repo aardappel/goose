@@ -1259,11 +1259,13 @@ file.
 
 `random_bytes` fills its argument from the operating system's
 cryptographically secure generator, for keys, nonces and other secrets:
-`getentropy` on macOS, Linux and the BSDs (`/dev/urandom` where the kernel
-lacks it), and `ProcessPrng` on Windows 10 and later (`RtlGenRandom` before
-that), looked up at run time so that a program links no further library.
-`false` means the OS gave no bytes; the contents of `out` are then not to be
-used. `random_seed` takes its value the same way, and falls back to a mix of
+`getentropy` on macOS, Linux and the BSDs, and `ProcessPrng` on Windows 10
+and later (`RtlGenRandom` before that), looked up at run time so that a
+program links no further library. `false` means the OS gave no bytes; the
+contents of `out` are then not to be used. On Linux there is no fallback to
+`/dev/urandom`, which can answer before the kernel's generator is seeded, so
+`random_bytes` returns `false` on a kernel before 3.17 or in a sandbox that
+denies `getrandom`. `random_seed` takes its value the same way, and falls back to a mix of
 the clocks only if that fails, so it is not for secrets. `std`'s `rng` is
 never for secrets.
 
