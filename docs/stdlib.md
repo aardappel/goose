@@ -460,6 +460,7 @@ fn words(s: u8[:]) -> const u8[:][>..]                     // split at runs of A
 fn each_word<F>(s: u8[:])                                  // F(word)
 fn join<T>(out: u8[>..]&, parts: T[:], sep: u8[:])         // T any u8 array/slice type
 fn format_replaced(out: u8[>..]&, s: u8[:], old: u8[:], with: u8[:])
+fn decode_utf8(s: u8[:]) -> i64, i64                       // code point and byte count; 0, 0 on empty
 fn each_utf8<F>(s: u8[:])                                  // F(codepoint); malformed bytes give 0xFFFD
 fn push_utf8(out: u8[>..]&, cp: i64)                       // 0xFFFD's bytes for cp outside 0..0x10FFFF
 fn ascii::is_digit(c: u8) -> bool                          // '0'-'9'
@@ -502,12 +503,19 @@ while i < text.len && ascii::hex_value(text[i]) >= 0 {
 print(v, " ", i, " ", ascii::is_alpha(text[i + 1]));   // 8075 4 true
 ```
 
-`each_utf8` decodes as the WHATWG decoder does. A sequence cut short, an
-overlong form, a surrogate or a code point past 0x10FFFF gives one 0xFFFD
-for each maximal subpart (Unicode §3.9), and the byte that broke a sequence
-starts the next one: `[0xC3, 'A']` gives 0xFFFD and then `A`. `push_utf8`
-writes a surrogate as the three bytes of its own code, which is how `json`
-keeps a lone `\u` escape.
+`decode_utf8` returns the first code point and the number of bytes it
+consumed (1–4), or `0, 0` for an empty slice. A NUL byte is `0, 1`.
+For example, `decode_utf8("€x")` returns `0x20AC, 3`, and
+`decode_utf8([0xE2, 0x82, 'x'])` returns `0xFFFD, 2`, leaving `x` for
+the next call. Positions remain byte offsets, so advancing by the
+returned count walks the slice without copying or rescanning its prefix.
+
+Both `decode_utf8` and `each_utf8` decode as the WHATWG decoder does.
+A sequence cut short, an overlong form, a surrogate or a code point past
+0x10FFFF gives one 0xFFFD for each maximal subpart (Unicode §3.9), and the
+byte that broke a sequence starts the next one: `[0xC3, 'A']` gives 0xFFFD
+and then `A`. `push_utf8` writes a surrogate as the three bytes of its own
+code, which is how `json` keeps a lone `\u` escape.
 
 ```goose
 var line: u8[>..] = [];
