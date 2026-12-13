@@ -164,7 +164,11 @@ If the name produces the wrong library filename, map it in the sidecar's
 `dylibs` list using a platform suffix, for example `dylibs_linux =
 ["SDL2=libSDL2-2.0.so.0"];`. A package supplies defaults for its own names. The
 program's sidecar can override any of those names, with precedence determined
-separately for each platform. Mapping a name that no block declares is an error.
+separately for each platform. A mapping may name an extern block in an
+unimported module of the package, including when its entry file is checked
+directly with `goose check`. Excluded directories and directories with their
+own sidecar do not count. Mapping a name that no eligible block declares is
+an error.
 
 A program that calls only these functions compiles and links no native code and
 can run with `goose run` without a C toolchain. The rest of this section covers
