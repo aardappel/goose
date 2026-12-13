@@ -790,9 +790,11 @@ inline void CodeGen::EmitSizeWalk(string &b, TypeExpr *t, const string &q) {
                            FixedSize(a.sub), ";\n");
                     return;
                 default:
-                    // Resizable values never nest inside bytes values;
-                    // their length lives in a frame header (C.2).
-                    assert(false);
+                    // A_GROW arrays with resizable elements (recursive types):
+                    // the element has a header on the data stack; call SizeFn
+                    // recursively — SizeFn emits a forward declaration into
+                    // protos first, so mutual recursion in C is handled.
+                    EmitSizeElems(b, a.sub, q);
                     return;
             }
         }
