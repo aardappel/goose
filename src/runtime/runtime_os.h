@@ -860,19 +860,22 @@ static int gs_os_entropy(uint8_t *p, size_t n) {
 #else
 static int gs_os_entropy(uint8_t *p, size_t n) {
     size_t done = 0;
-    /* Bionic declares getentropy from API 28 on, and Android targets
-       before that see nothing to declare: their kernels from 3.17 have
-       the getrandom syscall the call is built on, but the /dev/urandom
-       read below answers every question it does. */
 #if !defined(__ANDROID__) || !defined(__ANDROID_API__) || __ANDROID_API__ >= 28
+    /* getentropy waits until the kernel's generator is seeded. When it
+       fails (a kernel before Linux 3.17, or a sandbox that denies
+       getrandom) there is no fallback: early in boot /dev/urandom answers
+       before the generator is seeded (random(4)), and those bytes could
+       become a key or a nonce. */
     while (done < n) {
         size_t part = n - done > 256 ? 256 : n - done;
-        if (getentropy(p + done, part) != 0) break;
+        if (getentropy(p + done, part) != 0) return 0;
         done += part;
     }
-    if (done == n) return 1;
-#endif
-    /* No getentropy (ENOSYS: a kernel before Linux 3.17): the device. */
+    return 1;
+#else
+    /* Bionic declares getentropy from API 28 on, and Android targets
+       before that see nothing to declare. An app starts long after boot,
+       when the generator behind /dev/urandom has been seeded. */
     FILE *f = fopen("/dev/urandom", "rb");
     if (!f) return 0;
     while (done < n) {
@@ -882,6 +885,7 @@ static int gs_os_entropy(uint8_t *p, size_t n) {
     }
     fclose(f);
     return done == n;
+#endif
 }
 #endif
 
