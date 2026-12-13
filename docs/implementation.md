@@ -4176,8 +4176,12 @@ tag, the results, and a slot for each local the body keeps across a yield.
   inside a layout check begins no other: only the frames its own body asks
   about are laid out inside it, since another coroutine's check, begun
   there, would find the frame being laid out unfinished and take a call of
-  it for a cycle. So a coroutine may be declared, and its frame first
-  used, before or after the coroutines it calls. A later check of the body
+  it for a cycle. A type query is no reason to lay one out either: a
+  frame is fixed-size, so `CanContain` answers no for any other size
+  class without asking its fields, which a shrink in the layout check of
+  a callee asks of every root that holds a frame. So a coroutine may be
+  declared, and its frame first used, before or after the coroutines it
+  calls. A later check of the body
   gives each kept local the slot the layout check gave the local met at
   the same point (`CoroSlot`).
 * **A yield** (`CheckYield`, `CheckSuspension`) checks R1, R2, R5 and R8
