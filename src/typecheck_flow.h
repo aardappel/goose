@@ -1662,13 +1662,11 @@ inline Val TypeCheck::CheckMatch(MatchExpr *m, TypeExpr *expected, bool wantvalu
                 if (!found->has_payload && !arm.generated)
                     Error(arm.body, cat("variant ", found->name, " has no payload to bind"));
                 auto vt = ast.VariantTypeOf(enumtype, found, m->line);
-                // Packed resizable ADTs have one owning header, but no
-                // persistent header for a payload view (C.2). Do not let
-                // the backend manufacture a plain pointer or a stale copy.
-                if (ClassOf(vt) == SC_RESIZABLE)
-                    Error(arm.body, "binding a resizable ADT payload is not supported by "
-                                    "the C backend yet; match its tag without a payload "
-                                    "binder, or use a standalone resizable struct");
+                // &-binding a resizable ADT payload is now supported: the payload
+                // lies at p+tag_size in the owner's bytes, and a gs_rref to it is
+                // built in codegen. The shrink-liveness check already prevents the
+                // binder from being live across a whole assignment of the scrutinee
+                // (§5.1).
                 binder = ResetLocal(arm.binder);
                 binder->name = arm.pat.binder;
                 binder->line = m->line;
@@ -1687,14 +1685,18 @@ inline Val TypeCheck::CheckMatch(MatchExpr *m, TypeExpr *expected, bool wantvalu
                                             enumtype->enu->en->name, " by reference "
                                             "(§3.5); bind by value: ", found->name,
                                             " ", arm.pat.binder));
-                    if (ClassOf(enumtype) == SC_RESIZABLE)
-                        Error(arm.body, cat("cannot bind the payload of resizable ",
-                                            enumtype->enu->en->name, " by reference: a "
-                                            "whole assignment may replace its variant "
-                                            "(§3.5); bind by value: ", found->name,
-                                            " ", arm.pat.binder));
+                    // Note: a resizable varmode ADT's payload may be bound by
+                    // reference; the shrink-liveness check (§5.1) prevents
+                    // the binder from being live across a whole assignment.
+                    // A whole assignment of a varmode resizable ADT replaces
+                    // its variant, which would invalidate the reference.
+                    // A resizable ADT's payload is live as a byteview into
+                    // the owner's bytes.  Setting byteview on the scrutinee's
+                    // val makes the shrink-liveness check (§5.1) detect a
+                    // whole assignment of the scrutinee while the binder is
+                    // in scope.
                     binder->type = ast.RefTo(vt, m->line);
-                    BindProv(binder, sv);
+                    { Val sv2 = sv; sv2.byteview = true; BindProv(binder, sv2); }
                     ReadBack held;
                     if (TempContents(sv, held)) NoRelRefTempRead(m->scrutinee, enumtype, vt);
                 } else {
@@ -1702,6 +1704,10 @@ inline Val TypeCheck::CheckMatch(MatchExpr *m, TypeExpr *expected, bool wantvalu
                         Error(arm.body, cat("payload of ", found->name, " contains "
                                             "self-relative references; bind it by reference "
                                             "(&", arm.pat.binder, ")"));
+                    if (ClassOf(vt) == SC_RESIZABLE)
+                        Error(arm.body, cat("cannot copy the payload of ", found->name,
+                                            " by value: it is resizable; bind it by "
+                                            "reference (&", arm.pat.binder, ")"));
                     binder->type = vt;  // Payload copy, any mode (§8.1).
                     binder->isvar = false;
                     binder->copybind = true;

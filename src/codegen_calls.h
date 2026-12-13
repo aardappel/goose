@@ -974,10 +974,30 @@ inline vector<string> CodeGen::EmitDispatch(Call *c, Dst d0, vector<Dst> *alldst
     auto ei = EIOf(enumtype);
     auto ts = TagSize(ei->en);
     string p, copied, sv, tag;
+    string rz_stk;  // Scrutinee's stack for resizable-payload binders.
+    string rz_len;  // Scrutinee's length lvalue for resizable-payload binders.
     vector<string> snap(ei->en->variants.size());
     auto scrutinee = [&]() {
         if (varmode) {
-            if (isref) {
+            if (IsResz(enumtype)) {
+                // For a resizable ADT, we need both the byte base (for the
+                // tag and payload) and the owner's stack (for payload refs).
+                if (isref) {
+                    // Scrutinee is a fat reference (gs_rref).
+                    auto x = GenX(sn);
+                    auto tmp = T();
+                    L("gs_rref ", tmp, " = ", x, ";");
+                    rz_stk = cat(tmp, ".stk");
+                    rz_len = cat(tmp, ".hdr->len");
+                    p = T();
+                    L("uint8_t *", p, " = ", tmp, ".hdr->base;");
+                } else {
+                    auto lv = GenLoc(sn);
+                    p = lv.s;
+                    rz_stk = lv.stk;
+                    rz_len = lv.lenlv;
+                }
+            } else if (isref) {
                 auto x = GenX(sn);
                 p = T();
                 L(CT(st), " ", p, " = ", x, ";");
@@ -1084,8 +1104,24 @@ inline vector<string> CodeGen::EmitDispatch(Call *c, Dst d0, vector<Dst> *alldst
         string varg;
         string payload = varmode ? cat("(", byref ? p : copied, " + ", ts, ")") : "";
         if (byref) {
-            if (IsBytesT(vt)) varg = payload;
-            else {
+            if (IsResz(vt)) {
+                // A resizable payload in-tape has no persistent gs_rhdr.
+                // Build a temporary gs_rhdr for the duration of this arm
+                // using the payload byte base and the outer header's len.
+                auto hoff = IsFrameObj(vt) ? cat(FoBytesPrefix(vt)) : string("0");
+                auto pb = T();
+                if (hoff == "0")
+                    L("uint8_t *", pb, " = ", payload, ";");
+                else
+                    L("uint8_t *", pb, " = ", payload, " + ", hoff, ";");
+                auto hdr_tmp = T();
+                L("gs_rhdr ", hdr_tmp, " = { ", pb, ", ", rz_len, " };");
+                auto tv = T();
+                L("gs_rref ", tv, " = { &", hdr_tmp, ", ", rz_stk, " };");
+                varg = tv;
+            } else if (IsBytesT(vt)) {
+                varg = payload;
+            } else {
                 auto tv = T();
                 L(CT(vt), " *", tv, " = (", CT(vt), " *)(", payload, ");");
                 varg = tv;

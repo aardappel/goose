@@ -1363,10 +1363,8 @@ inline Val TypeCheck::TryDispatch(Call *c, vector<SFunction *> &cands, FnSpec *e
         }
         return alike;
     });
-    if (ClassOf(enumtype) == SC_RESIZABLE)
-        Error(c, "dispatching a resizable ADT payload is not supported by the C backend "
-                 "yet; match its tag without a payload binder, or use a standalone "
-                 "resizable struct");
+    // The codegen now generates the payload reference correctly for
+    // resizable ADTs: a gs_rref pointing at the in-tape payload bytes.
     // The cases take the payload as match binders do (§8.1): a fixed-mode one
     // by value only, and one holding self-relative references by reference.
     auto en = enumtype->enu->en;
@@ -1377,6 +1375,10 @@ inline Val TypeCheck::TryDispatch(Call *c, vector<SFunction *> &cands, FnSpec *e
                 Error(c, cat("cannot pass the payload of fixed-mode ", en->name,
                              " by reference to a case of ", name, " (§3.5); take it by "
                              "value: ", TypeStr(vt)));
+        } else if (ClassOf(vt) == SC_RESIZABLE) {
+            Error(c, cat("cannot copy the payload of ", en->variants[vi].name,
+                         " by value into a case of ", name, ": it is resizable; take "
+                         "it by reference: ", TypeStr(vt), "&"));
         } else if (HasRelRefT(vt)) {
             Error(c, cat("cannot copy the payload of ", en->variants[vi].name, ", which "
                          "contains self-relative references, into a case of ", name,
@@ -2342,9 +2344,17 @@ inline void TypeCheck::JoinCycle(FnSpec *spec, Node *callnode) {
     }
     for (auto i = fi; i <= last; i++) {
         auto end = i < last ? frames[i + 1].varbase : (int)vars.size();
+        // The named result of this frame's function (if any): a local
+        // built directly at the caller's destination holds no stack of its
+        // own, so it does not add a stack per activation (§7.8 relaxation,
+        // design doc §4.1).
+        VarDef *namedresult = frames[i].spec ? NamedResultOf(frames[i].spec) : nullptr;
         for (auto vi = frames[i].varbase; vi < end; vi++) {
             auto v = vars[vi];
             if (!v->type || !NeedsCycleStack(v->type)) continue;
+            // A named result built at the caller's destination is exempt:
+            // it holds no stack of its own across the cycle call.
+            if (!v->isparam && v == namedresult) continue;
             if (v->isparam)
                 Error(frames[i].cyclecall,
                       cat(FrameFnName(i), " calls into its recursive cycle while by-value "
