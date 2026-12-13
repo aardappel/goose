@@ -132,6 +132,12 @@ const count: i64 = 1;
 coro fn counter(n: i64) yield i64 { yield n; }
 fn unchecked() { not_declared(); }
 """)
+        module_dir = root / "stdlib"
+        module_dir.mkdir()
+        tc.write_text(module_dir / "toolbox.goose", """namespace toolbox;
+fn dot(a: i64, b: i64) -> i64 { a * b }
+fn dot(a: f64, b: f64) -> f64 { a * b }
+""")
 
         def doc(*args, expect="", error=""):
             code, out, err = tc.run_capture([exe, "doc", *args], cwd=root)
@@ -151,6 +157,13 @@ fn unchecked() { not_declared(); }
             "library.goose:5\nfn calc::id<T>(value: T) -> T\n    Identity.\n      Keeps its input.\n\n"
             "library.goose:6\nfn calc::id(value: i64, offset: i64 = ...) -> i64\n"))
         doc("library.goose", "other::id", expect="helper.goose:3\nfn other::id()\n    Separate.\n")
+        doc("--stdlib", str(module_dir), "toolbox", expect=(
+            "fn toolbox::dot(a: i64, b: i64) -> i64\n"
+            "fn toolbox::dot(a: f64, b: f64) -> f64\n"))
+        doc("--stdlib", str(module_dir), "toolbox", "dot", expect=(
+            f"{module_dir / 'toolbox.goose'}:2\nfn toolbox::dot(a: i64, b: i64) -> i64\n\n"
+            f"{module_dir / 'toolbox.goose'}:3\nfn toolbox::dot(a: f64, b: f64) -> f64\n"))
+        doc("--stdlib", str(module_dir), "missing", error="cannot find the module missing")
         doc("library.goose", "calc::Box", expect=(
             "library.goose:7\nstruct calc::Box<T>\n    let size: i64 = ...\n"
             "        Number of values.\n    value: T\n"))

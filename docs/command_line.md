@@ -216,6 +216,19 @@ name, including the namespace, not a file's alias for it. For example,
 if `app.goose` imports `binary`, `goose doc app.goose binary::Reader`
 also works. An unqualified name matches only the global namespace.
 
+When you know a module name rather than its file, `doc` resolves it as an
+import. This works from anywhere the module can be imported:
+
+```bash
+goose doc binary
+goose doc std each_chunk
+goose doc vec dot
+```
+
+The module's declarations are listed by default. A short name with a module
+matches declarations by their final name, including overloads in namespaces.
+`--stdlib` selects the standard library as it does for other commands.
+
 Like `--dump-docs`, `doc` stops after parsing: it needs no `main` and
 neither typechecks nor runs the code. As in an editor's hover, signatures
 omit initializers and inferred types, and `= ...` stands for a default value.

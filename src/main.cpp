@@ -835,13 +835,13 @@ nothing.
 Options:
 )", COMPILEOPTIONS);
     if (topic == "doc") return
-R"(usage: goose doc file.goose [qualified-name] [options]
+R"(usage: goose doc file.goose|module [qualified-name] [options]
 
-Lists the declarations in the file, in source order. With a name, prints
-each matching declaration in the file and its imports, with its source
-location, documentation and members. Give the full name as declared, e.g.
-binary::read_bytes. Parses only: needs no main, fetches nothing and runs
-nothing.
+Lists the declarations in the file or module, in source order. A module
+name is resolved as an import. With a name, prints each match in that
+module and its imports, with its source location, documentation and members.
+Use a qualified name, or a short name with a module. Parses only: needs no
+main, fetches nothing and runs nothing.
 
 Options:
   --stdlib dir          The standard library's directory (or GOOSE_STDLIB).
@@ -1361,7 +1361,8 @@ static string ManPage() {
 // imports: the file that uses a package need not know where it is installed.
 // Use the same parsed signatures and comments as editor hovers, before any
 // name resolution, specialization or type inference.
-static string DescribeApi(Ast &ast, string_view name) {
+static string DescribeApi(Ast &ast, string_view name, int indexfile = 0,
+                          bool shortname = false) {
     string s;
     auto comment = [&](string_view doc, int indent) {
         auto text = DocText(doc);
@@ -1382,8 +1383,13 @@ static string DescribeApi(Ast &ast, string_view name) {
     };
     for (auto d : ast.topdecls) {
         auto line = d->line;
-        if (name.empty() && line.fileidx != 0) continue;
-        auto matches = [&](string_view qname) { return name.empty() || qname == name; };
+        if (name.empty() && line.fileidx != indexfile) continue;
+        auto matches = [&](string_view qname) {
+            if (name.empty() || qname == name) return true;
+            auto sep = qname.rfind("::");
+            return shortname && name.find("::") == string_view::npos &&
+                   qname.substr(sep == string_view::npos ? 0 : sep + 2) == name;
+        };
         auto show = [&](const string &header, string_view doc) {
             if (!name.empty()) {
                 if (!s.empty()) s += "\n";
@@ -1502,6 +1508,7 @@ int Main(int argc, char **argv) {
     if (verb == "lsp") return RunLsp(exe, vector<string>(argv + firstarg, argv + argc));
     if (verb == "format") return RunFormat(vector<string>(argv + firstarg, argv + argc));
     string outname, headername, stdlibdir, shaderfile, shadersource, dumpfile;
+    string docmodule, docsource;
     auto dump = false, dumpdocs = false, tokens = false, parseonly = false, specs = false;
     auto nocgen = false;
     auto roundtrip = false, multitest = false;
@@ -1727,6 +1734,10 @@ int Main(int argc, char **argv) {
                              : cat("goose ", verb, " --help lists its options.").c_str());
         return 1;
     }
+    if (verb == "doc" && !FileExists(files[0])) {
+        docmodule = files[0];
+        docsource = cat("import ", docmodule, ";\n");
+    }
     // With no output file the program is compiled into this process and run,
     // which is what --jit asks for explicitly; a build writes the C to its
     // build directory instead.
@@ -1771,14 +1782,21 @@ int Main(int argc, char **argv) {
         auto &ast = *astp;
         if (jsondiag) ast.sink = [&](const Diagnostic &d) { found.push_back(d); };
         auto stdlibdirs = StdlibDirs(stdlibdir, exe);
-        ParseProgram(ast, filename, stdlibdirs, DirOf(exe));
+        SourceProvider sources;
+        if (!docmodule.empty())
+            sources = [&](const string &path) -> const string * {
+                return path == filename ? &docsource : nullptr;
+            };
+        ParseProgram(ast, filename, stdlibdirs, DirOf(exe), sources);
         // The parser reported what it recovered from as it went; nothing
         // further is asked of a program with a syntax error.
         if (!ast.errors.empty()) return 1;
         if (verb == "doc") {
-            auto s = DescribeApi(ast, docname);
+            auto s = DescribeApi(ast, docname, docmodule.empty() ? 0 : 1,
+                                 !docmodule.empty());
             if (!docname.empty() && s.empty())
-                throw CompileError { cat("no declaration named ", docname, " in ", filename,
+                throw CompileError { cat("no declaration named ", docname, " in ",
+                                         docmodule.empty() ? filename : docmodule,
                                          " or its imports") };
             fputs(s.c_str(), stdout);
             return 0;
