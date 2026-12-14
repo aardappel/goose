@@ -16,7 +16,7 @@ import std;
 // Returns false at the first malformed record, which F does not see: a
 // quote in a field that is not quoted, a quoted field with no closing
 // quote, or anything but a separator or a line break after a closing quote.
-fn each_record<F>(text: const u8[:], sep: u8 = ',') -> bool {
+deprecated "use each_record_or_error" fn each_record<F>(text: const u8[:], sep: u8 = ',') -> bool {
     let error = each_record_or_error(text, sep) { fields => F(fields) };
     return error == -1;
 }

@@ -2,6 +2,7 @@
 // fields, doubled quotes, separators and line breaks inside quotes, LF and
 // CRLF records, blank lines, other separators, each kind of malformed
 // record, and format_field's quoting read back by each_record.
+// warning: each_record is deprecated: use each_record_or_error
 import std;
 import csv;
 

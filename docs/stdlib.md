@@ -1519,6 +1519,9 @@ fn each_record_or_error<F>(text: const u8[:], sep: u8 = ',') -> i64
 fn format_field(out: u8[>..]&, s: u8[:], sep: u8 = ',')         // s, quoted where it needs to be
 ```
 
+`each_record` is retained for compatibility but deprecated; use
+`each_record_or_error` when the malformed-record offset is needed.
+
 `each_record` passes each record's fields to its block, in order, as slices
 of the text. Nothing is copied, and the slice of fields belongs to the
 reader and is reused for the next record. A field may be quoted, and a
