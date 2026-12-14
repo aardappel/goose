@@ -317,7 +317,9 @@ fn find_pair(s: u8[:], a: const ByteSet&, d: i64, b: const ByteSet&) -> i64
 These functions scan in the runtime. On x86-64 they test 16 bytes at a time
 with SSE2, which every such CPU has. A set that is not at most three bytes,
 one range, or the complement of either is looked up in nibble tables, which
-needs SSSE3; the runtime checks for it when the program starts. On AArch64
+needs SSSE3; the runtime checks for it when the program starts. On a CPU
+with AVX2, which the runtime also checks for, a search over 32 positions or
+more tests 32 bytes at a time, for every kind of set. On AArch64
 (little-endian, built with clang or gcc) they use NEON, which every such CPU
 has, for every kind of set, and `find_any` tests 64 bytes at a time where
 the search is that long. Elsewhere, and in a JIT run, they test one byte at
