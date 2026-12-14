@@ -805,14 +805,18 @@ provider over data the server already has from checking. It is the first
 thing to build because every later claim shows up in it.
 
 **Status.** The first cut is `goose claims` ([command_line.md](../command_line.md)
-§4): every fact the pass states keeps the node whose walk stated it, and a
-removed check's reasons are the edges of the shortest proof the query found,
-named by statement and line (or as what every call site passes, an index
-type, a variable's invariant). Per function it prints the checks removed,
+§4): every fact the pass states carries the set of reasons it rests on (the
+statement that stated it, and for one made from others, theirs: a join's
+bound rests on each branch's proof, an interval on its operands' bounds, an
+invariant on each write's proof), and a removed check's reasons are the
+union over the shortest proof the query found, named by statement and line
+(or as what every call site passes, an index type, a variable's
+invariant). The proof is looked for first among the function's own
+reasons, so an assert that settles a check is named even where the call
+sites pass something tighter. Per function it prints the checks removed,
 each reason with how many checks it served, and the kept checks with
-`KeptWhy`. An interval the pass computed for a product or a sum is named by
-the expression that made it, not by its operands' bounds. Still open: the
-claims lines (abortfree, effects, distinct), and the code lens.
+`KeptWhy`. Still open: the claims lines (abortfree, effects, distinct), and
+the code lens.
 
 ### 3.7 What stays out
 

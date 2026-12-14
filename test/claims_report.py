@@ -72,7 +72,95 @@ main (claims.goose:23)
   by:
     the declaration of a at line 24 (3)
     the for loop at line 25 (3)
+    a.push(i) at line 25 (3)
 6 of 7 bounds checks removed
+"""
+
+# A bound a join makes rests on the condition before it and on both
+# branches: without line 2, a[j] is kept.
+JOIN = """\
+fn guarded(a: i64[>..]&, c: bool) -> i64 {
+    if a.len < 10 { return 0; }
+    var j = 0;
+    if c {
+        j = 3;
+    } else {
+        j = 4;
+    }
+    a[j]
+}
+
+fn main() {
+    var a: i64[>..] = [];
+    for i in 20 { a.push(i); }
+    print(guarded(a, a[0] == 0));
+}
+"""
+
+JOIN_BY = """\
+guarded (join.goose:1)
+  1 of 1 bounds check removed
+  by:
+    the if condition at line 2
+    the join after the if at line 4
+    the assignment at line 5
+    the assignment at line 7
+"""
+
+# The assert settles a[k] whatever the call site passes, so it is the
+# reason, at -O0 and inlined at -O2, though the call site's k == 5 is
+# tighter.
+OWN = """\
+fn pick(a: i64[>..]&, k: i64) -> i64 {
+    assert(k >= 0 && k < a.len);
+    a[k]
+}
+
+fn main() {
+    var a: i64[>..] = [];
+    for i in 100 { a.push(i); }
+    print(pick(a, 5));
+}
+"""
+
+OWN_BY = """\
+pick (own.goose:1)
+  1 of 1 bounds check removed
+  by:
+    the assert at line 2
+"""
+
+# An interval an expression computes rests on its operands' bounds: the
+# outer loop's too.
+DERIVED = """\
+let W = 64;
+
+fn blur(src: u8[>..]&) -> i64 {
+    var t = 0;
+    for y in 1..W - 1 {
+        for x in 1..W - 1 {
+            let i = y * W + x;
+            t += src[i - W] + src[i + W];
+        }
+    }
+    t
+}
+
+fn main() {
+    var a: u8[>..] = [];
+    for i in W * W { a.push(0); }
+    print(blur(a));
+}
+"""
+
+DERIVED_BY = """\
+blur (derived.goose:3)
+  2 of 2 bounds checks removed
+  by:
+    what every call site passes (2)
+    the for loop at line 5 (2)
+    the for loop at line 6 (2)
+    the declaration of i at line 7 (2)
 """
 
 SPECIALIZATIONS = """\
@@ -121,6 +209,23 @@ def check_claims_report(exe, base):
         code, out, err = tc.run_capture([exe, "claims", "claims.goose"], cwd=root)
         if code != 0 or not out.endswith(" of 7 bounds checks removed\n"):
             raise RuntimeError(f"claims: goose claims (exit {code}) printed:\n{out}{err}")
+        # What a proof rests on: a join's branches, the function's own
+        # assert, an interval's operands.
+        for name, source, expect, opts in (("join", JOIN, JOIN_BY, []),
+                                           ("own", OWN, OWN_BY, []),
+                                           ("own", OWN, OWN_BY, ["-O2"]),
+                                           ("derived", DERIVED, DERIVED_BY, ["-O0"])):
+            tc.write_text(root / f"{name}.goose", source)
+            code, out, err = tc.run_capture([exe, "claims", *opts, f"{name}.goose"], cwd=root)
+            if code != 0 or not out.startswith(expect):
+                raise RuntimeError(f"claims: {name} {' '.join(opts)} (exit {code}) printed:\n"
+                                   f"{out}{err}\nwhere it should start:\n{expect}")
+        # Under --diagnostics json stdout is the JSON's, and the report goes
+        # to stderr.
+        code, out, err = tc.run_capture([exe, "claims", "--diagnostics", "json", "join.goose"],
+                                        cwd=root)
+        if code != 0 or not out.lstrip().startswith("[") or JOIN_BY not in err:
+            raise RuntimeError(f"claims: --diagnostics json (exit {code}) printed:\n{out}{err}")
         # The first copy removed a[3]. The second kept a[k], so both the
         # text and the reason must come from the second copy.
         tc.write_text(root / "get.goose", SPECIALIZATIONS)
@@ -141,9 +246,10 @@ def check_claims_report(exe, base):
     # Only claims builds the reasons and checks that every edge has one.
     fixtures = list(bounds_fixtures())
     for f in fixtures:
-        code, out, err = tc.run_capture([exe, "claims", f])
-        if code != 0 or not out.endswith(" bounds checks removed\n"):
-            raise RuntimeError(f"claims: {f.name} (exit {code}) printed:\n{out}{err}")
+        for opt in ("-O0", "-O2"):
+            code, out, err = tc.run_capture([exe, "claims", opt, f])
+            if code != 0 or not out.endswith(" bounds checks removed\n"):
+                raise RuntimeError(f"claims: {f.name} {opt} (exit {code}) printed:\n{out}{err}")
     return len(fixtures)
 
 
