@@ -1908,6 +1908,10 @@ struct CodeGen {
             externs += "};\n";
             if (splitbuild) externs += "#endif\n";
         }
+        if (splitbuild)
+            for (auto s : { &pdata, &data, &protos })
+                if (s->starts_with("static ") || s->find("\nstatic ") != string::npos)
+                    Fail(Line {}, "internal: a split build's shared declarations hold a static");
         Append(head, "\n/* ---- types ---- */\n#pragma pack(push, 1)\n", tdecls, pdata,
                "#pragma pack(pop)\n\n/* ---- data ---- */\n", data);
         Append(result, "\n/* ---- extern prototypes ---- */\n", externs,

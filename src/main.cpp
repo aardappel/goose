@@ -2038,23 +2038,28 @@ int Main(int argc, char **argv) {
                     auto codeat = out.size() - cg.code.size();
                     using Range = pair<size_t, size_t>;
                     vector<vector<Range>> units(n);
-                    vector<size_t> sizes(n);
                     size_t from = 0;
+                    size_t done = 0;
                     for (auto [begin, end] : cg.splitranges) {
                         assert(from <= begin && begin < end && end <= cg.code.size());
-                        if (from < begin) units[0].emplace_back(from, begin), sizes[0] += begin - from;
+                        if (from < begin) {
+                            units[0].emplace_back(from, begin);
+                            done += begin - from;
+                        }
                         from = end;
                     }
-                    if (from < cg.code.size())
-                        units[0].emplace_back(from, cg.code.size()), sizes[0] += cg.code.size() - from;
-                    auto ranges = cg.splitranges;
-                    stable_sort(ranges.begin(), ranges.end(), [](Range a, Range b) {
-                        return a.second - a.first > b.second - b.first;
-                    });
-                    for (auto range : ranges) {
-                        auto u = std::min_element(sizes.begin(), sizes.end()) - sizes.begin();
-                        units[u].push_back(range);
-                        sizes[u] += range.second - range.first;
+                    if (from < cg.code.size()) {
+                        units[0].emplace_back(from, cg.code.size());
+                        done += cg.code.size() - from;
+                    }
+                    size_t last = 0;
+                    for (auto [begin, end] : cg.splitranges) {
+                        auto mid = done + (end - begin) / 2;
+                        while (last + 1 < n &&
+                               mid >= cg.code.size() * (last + 1) / n)
+                            last++;
+                        units[last].emplace_back(begin, end);
+                        done += end - begin;
                     }
                     const string headerfile = "goose_split_decls.h";
                     write(cat(builddir, "/", headerfile), out.substr(0, codeat));
