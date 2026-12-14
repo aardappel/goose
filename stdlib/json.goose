@@ -506,14 +506,17 @@ enum Value {
 
 // Append one parsed value. The root may itself be an object member or
 // array element: only follow a sibling while inside an open container.
-fn format_node(out: u8[>..]&, n: Node&, pretty: bool = false) {
+fn format_node(out: u8[>..]&, n: Node&, indent: i64 = 0) {
+    if indent < 0 { abort("json: negative indentation"); }
     var parents: Node&[>..<] = [];
     var cur .= n;
 
     fn newline() {
-        if pretty {
+        if indent > 0 {
             out.push('\n');
-            for i in parents.len { out.append("  "); }
+            for i in parents.len {
+                for j in indent { out.push(' '); }
+            }
         }
     }
 
@@ -543,7 +546,7 @@ fn format_node(out: u8[>..]&, n: Node&, pretty: bool = false) {
                 Obj => {
                     string(cur.key);
                     out.push(':');
-                    if pretty { out.push(' '); }
+                    if indent > 0 { out.push(' '); }
                 },
                 _ => {},
             }

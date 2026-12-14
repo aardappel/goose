@@ -26,11 +26,11 @@ fn main() {
     out.append("x = ");
     json::format_node(out, x);
     out.append("; y = ");
-    json::format_node(out, y, true);
+    json::format_node(out, y, 2);
     assert(out == "x = [{},[],{\"\":\"\\n\",\"dup\":true,\"dup\":false},null]; y = 42");
 
     out.clear();
-    json::format_node(out, x, true);
+    json::format_node(out, x, 2);
     assert(out == "[\n  {},\n  [],\n  {\n    \"\": \"\\n\",\n    \"dup\": true,\n    \"dup\": false\n  },\n  null\n]");
     assert(compact(out) == "[{},[],{\"\":\"\\n\",\"dup\":true,\"dup\":false},null]");
     out.clear();

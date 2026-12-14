@@ -1597,12 +1597,13 @@ json::format_number(out, player.y);
 out.append("]}");
 ```
 
-`format_node(out: u8[>..]&, n: Node&, pretty: bool = false)` appends
+`format_node(out: u8[>..]&, n: Node&, indent: i64 = 0)` appends
 one value from a successful `parse`. Pass the root for the whole document
 or any child for its value alone, without its key or siblings. The default
-is compact JSON. With `pretty` set, nonempty containers put each member or
-element on its own line, indented by two spaces per level. Empty containers
-stay on one line. Neither form adds a final newline.
+is compact JSON. An indent greater than zero puts nonempty containers one
+member or element per line, with that many spaces per level. Zero means
+compact; negative indentation aborts. Empty containers stay on one line.
+Neither form adds a final newline.
 
 ```goose
 import json;
@@ -1615,7 +1616,7 @@ fn main() {
     let items = json::member(root, "items");
     guard items else { abort("no items"); }
     var out: u8[>..] = [];
-    json::format_node(out, items, true);
+    json::format_node(out, items, 2);
     print(out);
 }
 ```
