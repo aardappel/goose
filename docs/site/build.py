@@ -211,7 +211,7 @@ def main():
     shutil.copy(os.path.join(SITE, "style.css"), os.path.join(out_dir, "style.css"))
     sys.path.insert(0, SITE)
     from generate_search import build_index
-    search_file = build_index(out_dir, PAGES, a.pandoc)
+    search_file = build_index(out_dir, PAGES)
     SEARCH_ARGS.extend(["--metadata", "searchfile=" + search_file])
     with open(os.path.join(SITE, "search.js"), "rb") as f:
         SEARCH_ARGS.extend(["--metadata", "searchver=" + hashlib.sha256(f.read()).hexdigest()[:10]])
