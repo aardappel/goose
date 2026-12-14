@@ -151,7 +151,9 @@ through a generated wrapper project (`BuildCMakePart`). The wrapper has the
 JIT library as a shared target linked to the package's own target, and a
 probe executable whose link line, read from CMake's file API reply
 (`json.h`, `CMakeLinkClosure`), is the package's link closure; that link
-line is written as the package's response file. Processes that build the
+line is written as the package's response file. The configure command
+also defines `GOOSE_EXECUTABLE`, the running compiler's path, for a project
+that runs `goose`. Processes that build the
 same native part at the same time take turns on a lock in its directory,
 and the response file and the stamp are each replaced as a whole
 (`BuildNativePart`).
@@ -4170,9 +4172,18 @@ tag, the results, and a slot for each local the body keeps across a yield.
   (`GetStructInst`), at the start of a statement once the globals are
   checked (`SettlePending`), or after every root (`FinishFrames`). It runs
   as a root with every typed global taken as initialized (`LayoutRoot`),
-  and the specializations it makes are kept apart (`SpecsOf`). A later
-  check of the body gives each kept local the slot the layout check gave
-  the local met at the same point (`CoroSlot`).
+  and the specializations it makes are kept apart (`SpecsOf`). A statement
+  inside a layout check begins no other: only the frames its own body asks
+  about are laid out inside it, since another coroutine's check, begun
+  there, would find the frame being laid out unfinished and take a call of
+  it for a cycle. A type query is no reason to lay one out either: a
+  frame is fixed-size, so `CanContain` answers no for any other size
+  class without asking its fields, which a shrink in the layout check of
+  a callee asks of every root that holds a frame. So a coroutine may be
+  declared, and its frame first used, before or after the coroutines it
+  calls. A later check of the body
+  gives each kept local the slot the layout check gave the local met at
+  the same point (`CoroSlot`).
 * **A yield** (`CheckYield`, `CheckSuspension`) checks R1, R2, R5 and R8
   against the scopes and the node path, then builds for each local named
   after it (`UsedAfter`) an assignment into its slot and a read back
@@ -6656,7 +6667,7 @@ state. The registry is sized to the program's region count; the runtime
 allocates it as the thread program starts and frees it together with the
 thread program's regions.
 
-**Trimming.** `os.trim_memory` (`gs_trim_memory`) walks the calling thread
+**Trimming.** `trim_memory` (`gs_trim_memory`) walks the calling thread
 program's registry and gives back each region's complete pages above its
 stack's top. Windows decommits them, stopping at the highest page the fault
 handler has committed (`gs_region::committed`). Linux drops them with
@@ -6892,6 +6903,21 @@ x86-64 the search tests 16 bytes at a time:
   a switch inside the loop compiled to two indirect jumps per block);
 * with SSSE3 `pshufb` nibble tables for any other set, when the CPUID check
   that `gs_rt_start` makes finds SSSE3.
+
+A search over 32 positions or more tests 32 bytes at a time instead, when
+the same check finds AVX2 and the operating system saving the YMM
+registers (CPUID leaf 1's OSXSAVE and AVX, XCR0's bits 1 and 2, leaf 7's
+AVX2): a CPU can have AVX2 where the system or a hypervisor has it off.
+The 32-byte loops are the 16-byte ones (`GS_ANY_LOOP_W` and
+`GS_PAIR_LOOP_W` take the block's width, load and mask), on the same
+registers broadcast to both halves: the compares need nothing more, and
+`vpshufb`, which looks up each 16-byte half in its own half of the table
+register, finds the same table in both. clang and gcc build them for AVX2
+by `target("avx2")` on those functions alone, and MSVC builds AVX2
+intrinsics in any function, so the rest of the program is built for the
+target as before and runs on any x86-64 CPU. clang and gcc put a
+`vzeroupper` at those functions' returns; under MSVC the search calls
+`_mm256_zeroupper()` once they return.
 
 On AArch64 (little-endian, clang or gcc) the same loops run on NEON, which
 every such CPU has, so there is no check. The compares are NEON's, and the
@@ -7836,15 +7862,20 @@ walk of the clones records what the source alone does not say:
   the call). It is read from the clone's own names (an arm a `const for`
   generated has no counterpart among the arms of the source's match).
 * `patternvariants`: the variant each match pattern's name resolved to.
+* `constextra`: integer literal spellings and literal `bool`/string constant
+  values captured before the optimizer mutates initializers.
 
 A binding with no place is one the compiler synthesized, such as a block's
 implicit `it`.
 
 **Features** (`lsp_features.h`). Each request locates its file's analysis
 and the occurrence at its position (`Locate`, `FileIndex::At`). Hover
-renders a declaration header (`FnHeader`, `VariantHeader`), the type a clone
-gave the node, the specializations a function has (`SpecsText`) and the
-documentation comment (`DocText`, with the `//` stripped); for builtins
+renders a declaration header (`FnHeader`, `VariantHeader`, `VarDefHeader`), the
+type a clone gave the node, `= value` on a `let` or `const` header when every
+checked clone agrees on a checker-folded numeric constant (`VarDef::constknown`)
+or literal bool/string (`Analysis::constextra`, `DeclConstValue`), the
+specializations a function has (`SpecsText`) and the documentation comment
+(`DocText`, with the `//` stripped); for builtins
 (`builtins.h`, `builtindocs` compact form strings, compile-time checked via
 `CheckBuiltinDocs()`), it renders the arity-matched form, concrete call
 types and documentation (or all forms without concrete types when uncalled or

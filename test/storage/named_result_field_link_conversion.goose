@@ -29,11 +29,11 @@ fn main() {
     var grown: Entry[>..] = entries();
     grown.push(Entry { field: [46] });
     assert(grown[0].inner .== grown[0].field && first(grown[1].prev) == 42);
-    var shrinking: Entry[>..<] = grown_entries();
-    assert(shrinking[1].inner .== shrinking[1].field && first(shrinking[1].prev) == 44);
+    var grown2: Entry[>..] = grown_entries();
+    assert(grown2[1].inner .== grown2[1].field && first(grown2[1].prev) == 44);
     var held = Held { entries: entries() };
     assert(first(held.entries[1].prev) == 42);
     let value = entries();
     assert(value[0].inner .== value[0].field && first(value[1].prev) == 42);
-    print(grown.len, " ", shrinking.len, " ", held.entries.len, " ", value.len);
+    print(grown.len, " ", grown2.len, " ", held.entries.len, " ", value.len);
 }

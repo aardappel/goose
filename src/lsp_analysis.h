@@ -19,7 +19,8 @@ struct Place {
 // A name as a file has it: a use, or a declaration of something.
 struct Occurrence {
     enum Kind {
-        IDENT, DOT, TYPE, INIT,                     // Uses: a name, a member, a type name, a literal's field.
+        IDENT, DOT, TYPE, INIT, STORAGE,            // Uses: a name, a member, a type name, a literal's field,
+                                                    // the global array an `in` or `upto` type names.
         FN, STRUCT, ENUM, ALIAS, GLOBAL, LOCAL,     // Declarations.
         FIELD, VARIANT, PARAM, GENERIC, BINDER      // Parts of declarations, and the bindings of loops, arms and blocks.
     };
@@ -29,7 +30,7 @@ struct Occurrence {
     const Node *node = nullptr;     // IDENT, DOT: the source node. INIT: the StructLit. GLOBAL,
                                     // LOCAL: the VarDecl. BINDER: the ForLoop, MatchExpr or FunVal.
     const Call *call = nullptr;     // IDENT, DOT: the source Call whose callee this is.
-    TypeExpr *type = nullptr;       // TYPE
+    TypeExpr *type = nullptr;       // TYPE. STORAGE: the TY_REF or TY_INT.
     SFunction *sf = nullptr;        // FN, PARAM
     SStruct *st = nullptr;          // STRUCT
     SEnum *en = nullptr;            // ENUM, VARIANT
@@ -40,7 +41,8 @@ struct Occurrence {
     const GenericParam *generic = nullptr;  // GENERIC
     int index = 0;                  // GLOBAL, LOCAL: which name. INIT: which initializer. BINDER: 0
                                     // the loop variable, 1 its index; a match arm's number; a
-                                    // block parameter's number.
+                                    // block parameter's number. STORAGE: 0 the global, 1 the field
+                                    // of it that is the array (`u32 in world.items`).
     bool callee = false;            // IDENT, DOT: a call's callee.
     bool isvar = false;             // A declaration that can be assigned.
 
@@ -99,6 +101,15 @@ struct FileIndex {
     }
 };
 
+// Non-numeric literal constant values (bool, string) and integer literal
+// spellings captured in Analysis::Build() before Optimizer mutations.
+struct ConstExtra {
+    enum Kind : uint8_t { NONE, INTTEXT, BOOL, STR };
+    Kind kind = NONE;
+    bool bval = false;
+    string_view text;
+};
+
 struct Analysis {
     unique_ptr<Ast> ast;
     bool parsed = false;            // Past resolution: the indexes stand on a whole program.
@@ -119,6 +130,10 @@ struct Analysis {
     // place is synthesized, such as a block's implicit `it`.
     unordered_map<const VarDef *, const VarDecl *> vardecls;
     unordered_map<const VarDef *, Place> defplaces;
+    unordered_map<const VarDef *, ConstExtra> constextra;
+    // The source Idents where only a constant can stand, whose value the
+    // check reads off the global of the name without resolving the node.
+    unordered_set<const Node *> constants;
     // The variant a match pattern's name (its source Ident) resolved to.
     unordered_map<const Node *, const SVariant *> patternvariants;
     struct FvBinder { int idx; const Node *call; VarDef *vd; };
@@ -326,6 +341,41 @@ struct Analysis {
             o.len = len;
             add(o, t->line.fileidx, start);
         }
+        // The global arrays types name, and the field where one is a
+        // component of a root struct.
+        for (auto t : a.alltypes) {
+            auto inpool = t->kind == TY_REF && !t->ref->poolname.empty();
+            if (!inpool && !(t->kind == TY_INT && t->ix)) continue;
+            auto l = inpool ? t->ref->poolline : t->ix->line;
+            if (l.line <= 0 || !infile(l.fileidx)) continue;
+            auto &f = files[(size_t)l.fileidx].text;
+            auto start = f.OffsetOf(l.line, l.col);
+            if (start < 0) continue;
+            Occurrence o;
+            o.kind = Occurrence::STORAGE;
+            o.type = t;
+            o.len = f.NameLengthAt((size_t)start);
+            o.name = f.text.substr((size_t)start, o.len);
+            add(o, l.fileidx, start);
+            if ((inpool ? t->ref->poolname : t->ix->name).find('.') == string_view::npos) continue;
+            auto next = [&](size_t i) { return f.text.find_first_not_of(" \t\r\n", i); };
+            auto dot = next((size_t)start + o.len);
+            if (dot == string_view::npos || f.text[dot] != '.') continue;
+            auto field = next(dot + 1);
+            if (field == string_view::npos) continue;
+            o.index = 1;
+            o.len = f.NameLengthAt(field);
+            o.name = f.text.substr(field, o.len);
+            add(o, l.fileidx, (int64_t)field);
+        }
+        // The names where only a constant can stand: array sizes and fill
+        // counts, match patterns, what a const for lists or a const if or
+        // const assert tests, and the strings an embed builtin takes.
+        function<void(Node *)> constant = [&](Node *n) {
+            if (!n) return;
+            if (Is<Ident>(n)) constants.insert(n);
+            n->Children(constant);
+        };
         // Uses inside bodies and initializers, the bindings declared there,
         // and the extent of every node, from the earliest token in it to
         // its end: a visit gives where its node's tokens start, -1 for
@@ -402,12 +452,21 @@ struct Analysis {
                 // list supplies. The index counts across a const if's branches.
                 vector<const vector<MatchArm> *> lists;
                 if (auto m = Is<MatchExpr>(n)) lists.push_back(&m->arms);
-                else if (auto cf = Is<ConstFor>(n)) lists.push_back(&cf->arms);
-                else for (auto &br : Is<ConstIf>(n)->branches) lists.push_back(&br.arms);
+                else if (auto cf = Is<ConstFor>(n)) {
+                    lists.push_back(&cf->arms);
+                    for (auto c : cf->constants) constant(c);
+                } else for (auto &br : Is<ConstIf>(n)->branches) {
+                    lists.push_back(&br.arms);
+                    constant(br.cond);
+                }
                 int index = 0;
                 for (auto arms : lists) {
                     for (auto &arm : *arms) {
                         auto i = index++;
+                        for (auto &item : arm.pat.items) {
+                            constant(item.lo);
+                            constant(item.hi);
+                        }
                         if (arm.pat.binder.empty()) continue;
                         auto o = decl(Occurrence::BINDER);
                         o.node = n;
@@ -425,6 +484,10 @@ struct Analysis {
                     o.isvar = fv->params[i].isvar;
                     at(o, fv->params[i].line, fv->params[i].name);
                 }
+            } else if (auto al = Is<ArrayLit>(n)) {
+                constant(al->fillcount);
+            } else if (auto ca = Is<ConstAssert>(n)) {
+                constant(ca->cond);
             }
             int64_t start = infile(fileidx) && n->line.line > 0
                 ? files[(size_t)fileidx].text.OffsetOf(n->line.line, n->line.col) : -1;
@@ -438,6 +501,10 @@ struct Analysis {
                     auto end = f.text.OffsetOf(n->end.line, n->end.col);
                     if (end >= start) f.calls.push_back({ (size_t)start, (size_t)end, c });
                 }
+                auto id = Is<Ident>(c->callee);
+                auto b = id ? LookupBuiltin(id->name) : nullptr;
+                if (b && (b->kind == B_EMBED_SHADER || b->kind == B_EMBED_FILE))
+                    for (auto arg : c->args) constant(arg);
                 child(c->callee, c);
                 for (auto arg : c->args) child(arg, nullptr);
                 if (c->trailing) child(c->trailing, nullptr);
@@ -462,6 +529,14 @@ struct Analysis {
                 for (auto &f : v.fields) if (f.defaultval) visit(f.defaultval, nullptr);
         for (auto g : a.globals) {
             for (auto init : g->inits) visit(init, nullptr);
+        }
+        // The sizes in types, which are no node's children. An alias's uses
+        // share its own.
+        unordered_set<const Node *> sizes;
+        for (auto t : a.alltypes) {
+            if (t->kind != TY_ARRAY || !t->arr->sizeexpr || !sizes.insert(t->arr->sizeexpr).second) continue;
+            constant(t->arr->sizeexpr);
+            visit(t->arr->sizeexpr, nullptr);
         }
         // The declarations' extents, outermost of all.
         for (auto d : a.topdecls) {
@@ -500,6 +575,7 @@ struct Analysis {
         // its own: those a const for generated, one set per entry, have no
         // counterpart among the source's.
         auto bind = [&](const VarDef *vd, Place p) { if (vd && p.Known()) defplaces[vd] = p; };
+        unordered_map<const VarDef *, pair<const VarDecl *, size_t>> declof;
         auto exemplar = false;
         function<void(Node *)> mark = [&](Node *n) {
             if (!n) return;
@@ -512,6 +588,7 @@ struct Analysis {
                 for (size_t i = 0; i < v->defs.size() && i < v->names.size(); i++) {
                     if (!v->defs[i]) continue;
                     vardecls[v->defs[i]] = Is<VarDecl>(n->Origin());
+                    declof[v->defs[i]] = { v, i };
                     bind(v->defs[i], PlaceOfView(fileidx, v->names[i]));
                 }
             } else if (auto fl = Is<ForLoop>(n)) {
@@ -548,6 +625,7 @@ struct Analysis {
             for (size_t i = 0; i < g->defs.size() && i < g->names.size(); i++) {
                 if (!g->defs[i]) continue;
                 vardecls[g->defs[i]] = g;
+                declof[g->defs[i]] = { g, i };
                 bind(g->defs[i], PlaceOfView(g->line.fileidx, g->names[i]));
             }
         }
@@ -560,6 +638,72 @@ struct Analysis {
             auto own = false;
             for (auto sf = sp->sf; sf && !own; sf = sf->outer) own = sf == sp->exemplar;
             if (own && sp->body) mark(sp->body);
+        }
+        // Capture integer literal spellings and bool/string literal constants
+        // here: TypeCheckProgram has finished (VarDef::refwrite is final) and
+        // Optimizer has not yet rewritten initializers in place.
+        auto isbyteseq = [](const TypeExpr *t) {
+            return t && t->cq &&
+                   ((t->kind == TY_SLICE && t->sub && IsU8(t->sub)) ||
+                    (t->kind == TY_ARRAY && t->arr && t->arr->sub && IsU8(t->arr->sub)));
+        };
+        unordered_set<const VarDef *> visiting;
+        function<bool(const Node *, bool &)> evalbool;
+        function<bool(const Node *, string_view &)> evalstr;
+        auto initof = [](const VarDef *d, const VarDecl *vd, size_t idx) -> const Node * {
+            if (!d || !d->type || d->isvar || d->refwrite) return nullptr;
+            if (vd->byref || vd->results || vd->inits.size() != vd->names.size() || idx >= vd->inits.size())
+                return nullptr;
+            return vd->inits[idx];
+        };
+        auto initofdef = [&](const VarDef *d) -> const Node * {
+            auto it = declof.find(d);
+            return it == declof.end() ? nullptr : initof(d, it->second.first, it->second.second);
+        };
+        evalbool = [&](const Node *n, bool &out) -> bool {
+            if (!n) return false;
+            if (auto bl = Is<BoolLit>(n)) { out = bl->val; return true; }
+            if (auto u = Is<Unary>(n); u && u->op == T_NOT) {
+                if (!evalbool(u->child, out)) return false;
+                out = !out;
+                return true;
+            }
+            if (auto id = Is<Ident>(n); id && id->vdef && visiting.insert(id->vdef).second) {
+                auto ok = evalbool(initofdef(id->vdef), out);
+                visiting.erase(id->vdef);
+                return ok;
+            }
+            return false;
+        };
+        evalstr = [&](const Node *n, string_view &out) -> bool {
+            if (!n) return false;
+            if (auto sl = Is<StrLit>(n)) { out = sl->val; return true; }
+            if (auto id = Is<Ident>(n); id && id->vdef && isbyteseq(id->vdef->type) &&
+                visiting.insert(id->vdef).second) {
+                auto ok = evalstr(initofdef(id->vdef), out);
+                visiting.erase(id->vdef);
+                return ok;
+            }
+            return false;
+        };
+        for (auto &[d, di] : declof) {
+            auto init = initof(d, di.first, di.second);
+            if (!init) continue;
+            if (d->constknown && IsIntT(d->type)) {
+                if (auto il = Is<IntLit>(init); il && !il->text.empty() &&
+                    il->val == WrapStorage(d->constval, d->type->intstorage))
+                    constextra[d] = { ConstExtra::INTTEXT, false, il->text };
+            } else if (d->type->kind == TY_BOOL) {
+                auto b = false;
+                visiting.insert(d);
+                if (evalbool(init, b)) constextra[d] = { ConstExtra::BOOL, b, {} };
+                visiting.erase(d);
+            } else if (isbyteseq(d->type)) {
+                string_view sv;
+                visiting.insert(d);
+                if (evalstr(init, sv)) constextra[d] = { ConstExtra::STR, false, sv };
+                visiting.erase(d);
+            }
         }
     }
 };

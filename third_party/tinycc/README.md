@@ -60,5 +60,10 @@ Local changes:
   system's error statuses (`0xC...`) as fatal: a C++ throw or
   `OutputDebugString`'s goes on to its handler.
 
+- `tcctools.c`: allocate `tfile` in `tcc_tool_ar` with `tcc_malloc` instead of
+  a fixed `char tfile[260]` buffer, which overflowed (and aborted under
+  `_FORTIFY_SOURCE`) when building `libtcc1.a` inside a build directory path
+  longer than 255 bytes.
+
 To update, copy the same files from a newer TinyCC commit and record that
 commit here. Preserve the local changes until they are included upstream.

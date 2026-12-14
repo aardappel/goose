@@ -363,7 +363,7 @@ inline string CodeGen::Sanitize(string_view name) {
 // replace.
 inline string CodeGen::Sanitize(string_view ns, string_view name) {
     if (ns.empty()) return Sanitize(name);
-    return cat(ns, "_", name, "_g", ns.size());
+    return cat(ns, "_", Sanitize(name), ns.size());
 }
 
 inline string CodeGen::Unique(string base) {

@@ -1137,10 +1137,11 @@ var edges: NodeId[>..] = [];
 ```
 
 * `uN` is `u8`, `u16`, `u32` or `u64`. `a` names a global `var` (or
-  `reusable var`) of a grow-only type `T[>..]` with fixed-size elements,
-  resolved where the type is written, as a pool's name is (§3.9). Anything
-  else is a compile error: a local or parameter has no name where a type
-  is declared, any other array kind can shrink, and a sequential array
+  `reusable var`) of a grow-only type `T[>..]` with fixed-size elements, or a
+  fixed-size global array `T[N]` (`const`, `let` or `var`) with fixed-size
+  elements, resolved where the type is written, as a pool's name is (§3.9).
+  Anything else is a compile error: a local or parameter has no name where a
+  type is declared, any other array kind can shrink, and a sequential array
   cannot be indexed.
   A mutable direct array field of a global `var` root is also allowed, as in
   `u32 in graph.nodes` or `u32 upto graph.edges`, using the same component-name
@@ -1162,8 +1163,11 @@ var edges: NodeId[>..] = [];
   index or bound type. Converting to a wider width of the same array's type
   is implicit (`u16 in a` to `u32 in a`), and so is converting an index
   type to the bound type of its array; the other directions take an `as`,
-  which checks. A constant is never of an index type and never adapts to
-  one, since nothing about `a.len` is known at compile time.
+  which checks. For a fixed-size array `a`, converting an out-of-range
+  compile-time integer constant (or one that does not fit `uN`) is a compile
+  error, and valid constant conversions can initialize `const` globals
+  statically. A constant is never of an index type and never adapts to one
+  implicitly.
 * **Loops.** `for i in lo..hi` whose bounds are both of index or bound types
   of one array `a` gives `i` the index type of `a` at their joined width,
   since `lo <= i < hi <= a.len`. A count loop `for i in n` with n of an
@@ -1186,18 +1190,20 @@ var edges: NodeId[>..] = [];
   literal's `..`, a field default and a global without an initializer all
   need one, and an empty array has no index at all.
 * **Never shrunk.** An array an index or bound type names is never shrunk:
-  `pop`, `pop_n`, `resize`, `clear` and a whole assignment of it are errors
-  anywhere, directly or through a reference parameter, as is a shrink
-  through a reference that may only bound such an array's storage (§9.5).
-  Its length only grows, so a value once in range stays in range.
+  `pop`, `pop_n`, `resize`, `clear` and a whole assignment of a resizable
+  one are errors anywhere, directly or through a reference parameter, as is
+  a shrink through a reference that may only bound such an array's storage
+  (§9.5). Its length only grows, and a fixed-size array's never changes, so
+  a value once in range stays in range.
 * **What stays out.** `format` and `to_bytes(a, out)` do not write into an
   array of `u8 in x`, which is not a byte array. When `from_bytes` verifies
   an image, it checks each index in the image against its array's length,
   and rejects the image if any index is out of range. The arguments of
   `qput`, `qget`, `qpoll`, `qlimit` and `thread_spawn` take no type holding
-  an index type: each thread program's copy of the array grows on its own
-  (§11.2). An `extern fn` or `export fn` signature holds none either, since
-  C code is not checked against the array.
+  an index type of a grow-only array: each thread program's copy of a
+  grow-only array grows on its own (§11.2), whereas a fixed-size array has
+  the same length in every thread. An `extern fn` or `export fn` signature
+  holds none either, since C code is not checked against the array.
 
 ---
 
@@ -1838,7 +1844,13 @@ whole cycle has been checked.
   so no struct, variant or array literal holds such a reference, even where
   the literal itself is passed down or returned. `f(S { a[..] })` is an
   error, as `let s = S { a[..] };` is. So is binding a global reference or
-  slice variable to one, since a global is storage as well.
+  slice variable to one, since a global is storage as well. Nor does a
+  grow-shrink array receive a result of another nonfixed array kind whose
+  elements hold self-relative references: built in place (§3.9, §7.3), it
+  may hold links its function stored between those elements, which a shrink
+  would leave naming freed ones. A function declared to return the
+  grow-shrink type builds its result under this rule, so that result can
+  be received.
   What counts is where a reference *may* point, whatever its root says. A
   value that may be any of several (§9.2) is stored only where each of them
   could be. A parameter given a value that may point into the array is not
@@ -2098,8 +2110,9 @@ scope exit, apart from the one length check below.
   `linear` parameter, the value returned for a `linear` result, the initializer
   of a linear field or of a pushed element, the initializer of a declaration
   whose annotation holds a linear value, the new value of `replace`. A `defer`
-  whose body consumes a variable declared outside it claims the variable for
-  every exit of the block the `defer` is in. Any other use reads the value
+  whose body consumes, takes or replaces a variable declared outside it claims
+  the variable for every exit of the block the `defer` is in, and leaves it
+  holding nothing at the body's end. Any other use reads the value
   as its plain type and consumes nothing. Where paths join, a variable's
   states agree; a loop body does not consume a variable declared outside it
   without giving it a value again.
@@ -2574,8 +2587,8 @@ refs[i]; for x in r`), leaves the array free.
 
 **Specialization-time expansion.** `const for` specializes a fragment once
 per entry of a compiler-known sequence. Its v1 sources are `fields<T>` with
-two bindings (field name string and field accessor), `variants<E>` with two
-bindings (variant name string and variant), `types<T1, T2, ...>` with one
+a field name string, an accessor and optionally a read type, `variants<E>`
+with two bindings (variant name string and variant), `types<T1, T2, ...>` with one
 type binding, and `[c1, c2, ...]` with one constant binding. `fields`,
 `variants` and `types` are contextual identifiers in this header, not
 keywords or ordinary function calls. Bindings use required angle brackets:
@@ -2597,7 +2610,15 @@ variant type (a variant's payload) in declaration order. Its accessor
 identifies the field of that particular struct instantiation: another struct
 with the same field name does not match. A variant's accessor reaches a
 value of that variant type only, not the ADT before it is matched. It can
-appear in a member access or initializer label. `variants<E>` visits every
+appear in a member access or initializer label.
+
+In `const for <N, A, U> in fields<T>`, the optional third binding `U` is the
+type obtained by reading the field, after substitution and before any
+contextual conversion. A `varint` field reads as `i64`, a relative reference
+as an ordinary reference (§3.9). No value of `T` is required. As for a
+`types<...>` binding, each use must be legal for that type.
+
+`variants<E>` visits every
 variant of a concrete ADT in declaration order, with or without payload; its
 variant binding is written where a variant's name is: a type, a constructor,
 a `match` pattern with or without a binder, and, for a variant without
@@ -2704,11 +2725,20 @@ Restrictions, all checked statically:
   holding one, directly or in a function it calls. What counts is anything
   those may point at anywhere in the function, so that, like a name, such a
   use is an error in any defer of the function, whichever exit runs it.
+* The value an exit carries out (a `return`'s, a `break`'s, a block's tail
+  value) is complete before the bodies the exit runs, so no reference or
+  slice in it may point into an array one of those bodies shrinks, directly
+  or in a function it calls (§5.1, §5.2). A variable read in a body is
+  likewise still used at any shrink written after the `defer`.
 * The body is checked where it is written: it names what is declared
-  before it, and a `var` optional narrowed before it is not narrowed in it,
-  since an assignment before an exit may have undone that. What the body
+  before it, and a `var` optional, or a linear `let` or parameter of
+  optional type, narrowed before it is not narrowed in it, since an
+  assignment, `take` or `replace` before an exit may have undone that: such a
+  body tests the value again (`defer { if b { release(b); } }`). What the body
   assigns is not assigned after the statement, since the body runs at the
-  exits.
+  exits. The code that runs after an exit does follow the body: after the
+  block, after the loop a `break` leaves, and in the next iteration, an
+  optional the body may assign, rebind, `take` or `replace` is not narrowed.
 * A `defer` is a statement of a function's body, or of a block in one; a
   global initializer has no scope exit.
 
@@ -4911,8 +4941,10 @@ relative of the Linda tuple-space / coordination style.
   (runtime-internal allocation is permitted here). `qput` uses the queue of
   its argument's type: a variant literal has its variant type (§3.5) and an
   integer literal is an `i64`, so `qput(Shape.Circle { r: 1.0 })` does not
-  feed `qget<Shape>()`. A `qget` or `qpoll` of a type that no `qput` in the
-  program sends is a warning, since it can receive nothing.
+  feed `qget<Shape>()`. Const qualification does not distinguish queues,
+  including inside arrays and generic arguments. A `qget` or `qpoll` of a
+  type that no `qput` in the program sends is a warning, since it can receive
+  nothing.
 * **Bounded queues**: `qput` never blocks. It returns `true` once the value
   is queued, and returns `false` immediately, queueing nothing, when the
   queue holds its limit of messages. A call statement drops the result
@@ -5118,15 +5150,12 @@ its resolution is described.
     This problem only affects `u64`: `u8`/`u16`/`u32` all widen implicitly
     into `i64` (§6.3), so the same code on a `u32` hash already needs no
     casts.
-    What remains is a problem for the *analysis*, not the language: the
-    bounds-check pass (§10.5) follows a `u64` value's range through
-    `%`, `&` and casts, but drops it as soon as the value is bound to a
-    `u64` local, because in general a `u64` need not fit `i64`. A `let` has
-    one value, so it could carry its initializer's range as §6.1's
-    non-negativity already does. That would be the narrow, checkable
-    version of "track that this `u64` fits `i64`". Until then, the
-    open-addressed map in `bench/goose/words.goose` keeps the four checks
-    around `slots[idx]`.
+    The bounds-check pass (§10.5) can track a local `u64` when it proves
+    that the initializer and every subsequent write fit in `i64`. In the
+    probe loop in `bench/goose/words.goose`, both the initial hash and
+    each increment are masked by the table size minus one, so the pass
+    can remove the checks on `slots[idx]`. This proof does not change
+    which signed and unsigned operands may be mixed.
 0f. **Bounds-check analysis, known gaps** (§10.5) — a loop's exit condition
     is a disjunction (`!(i < n && p)`), which a difference-constraint domain
     cannot represent, so post-loop bounds rely on the inferred invariants

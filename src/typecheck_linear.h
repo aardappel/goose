@@ -212,6 +212,7 @@ inline void TypeCheck::ConsumeVar(VarDef *vd, Node *at) {
         case LS_MIXED:
             UseLinear(vd, at);
     }
+    NoteDeferLinear(vd);
     o.state = LS_CONSUMED;
     o.empty = 0;
     o.claim = 0;
@@ -531,6 +532,7 @@ inline bool TypeCheck::LinearAssign(Node *at, const LVal &lv, TypeExpr *target) 
     if (!HoldsLinear(target)) return false;
     linearused = true;
     if (lv.var && lv.var->linear) {
+        NoteDeferLinear(lv.var);
         auto &o = lv.var->lin;
         auto mask = LinearLeafMask(lv.var->type);
         auto holds = lv.var->assigned && reachable &&
@@ -594,6 +596,8 @@ inline void TypeCheck::CallMayPropagate(Node *at, FnSpec *spec, string_view name
 inline Val TypeCheck::CheckTake(Call *c, vector<Node *> &args) {
     linearused = true;
     auto lv = CheckLValue(args[0]);
+    // Emptied or refilled where a defer body runs (RunDeferKills).
+    if (lv.var && IsOptional(lv.var->type)) NoteDeferUnnarrow(lv.var);
     auto t = lv.var ? lv.var->type : lv.type;
     // A plain reference names the place it points at.
     if (IsPlainRef(t) && !t->lq) {
@@ -619,6 +623,7 @@ inline Val TypeCheck::CheckTake(Call *c, vector<Node *> &args) {
     if (tracked && whole && base == lv.var && base->linear) {
         // The variable's linear value: left empty, which it then reads as.
         UseLinear(base, args[0]);
+        NoteDeferLinear(base);
         if (base->lin.state == LS_CLAIMED)
             Error(c, cat(base->name, " is released by the defer", LinearWhere(base->lin.at),
                          ": taking it as well would release it twice"));
@@ -636,6 +641,11 @@ inline Val TypeCheck::CheckTake(Call *c, vector<Node *> &args) {
     } else if (!lv.writable) {
         Error(c, cat("cannot take ", ExprStr(args[0]), " through a non-writable value (const, "
                      "or a read-only instantiation, §9.5): take writes the empty value back"));
+    }
+    if (lv.var && IsOptional(lv.var->type)) {
+        lv.var->narrowed = nullptr;
+        if (auto spec = CurRealFrame().spec; spec && lv.var->ownerspec != spec)
+            spec->record.reboundoptionals.insert(lv.var);
     }
     args[0]->exprtype = t;
     // A relative link gives the reference it stands for.
@@ -664,8 +674,11 @@ inline Val TypeCheck::CheckTake(Call *c, vector<Node *> &args) {
 inline Val TypeCheck::CheckReplace(Call *c, vector<Node *> &args) {
     linearused = true;
     auto lv = CheckLValue(args[0]);
+    // Emptied or refilled where a defer body runs (RunDeferKills).
+    if (lv.var && IsOptional(lv.var->type)) NoteDeferUnnarrow(lv.var);
     auto t = lv.var ? lv.var->type : lv.type;
-    if (IsPlainRef(t) && !t->lq) {
+    auto throughref = IsPlainRef(t) && !t->lq;
+    if (throughref) {
         DerefLValue(lv, args[0]);
         t = lv.type;
     }
@@ -679,17 +692,19 @@ inline Val TypeCheck::CheckReplace(Call *c, vector<Node *> &args) {
     uint32_t bits = 0;
     auto whole = false;
     auto tracked = LinearPath(args[0], base, bits, whole);
-    if (tracked && whole && base == lv.var && base->linear) {
+    auto wholevar = tracked && whole && base == lv.var && base->linear;
+    if (wholevar) {
         UseLinear(base, args[0]);
+        NoteDeferLinear(base);
         if (base->lin.state == LS_CLAIMED)
             Error(c, cat(base->name, " is released by the defer", LinearWhere(base->lin.at),
                          ": the value replace returns would be released as well"));
-        base->lin = LinearFlow {};
     } else if (!lv.writable && !(lv.var && lv.var->linear)) {
         Error(c, cat("cannot replace ", ExprStr(args[0]), " through a non-writable value "
                      "(const, or a read-only instantiation, §9.5)"));
     }
     args[0]->exprtype = t;
+    RecordLocation(args[0], lv, throughref, c->line);
     auto vt = IsRelRef(t) ? LoadType(t) : t;
     Val old;
     old.type = vt;
@@ -714,9 +729,41 @@ inline Val TypeCheck::CheckReplace(Call *c, vector<Node *> &args) {
     }
     // A variable now points where either value did.
     if (lv.var && IsRefOrSlice(t) && !lv.var->isglobal) AddBinding(lv.var, nv);
-    auto keep = tracked ? base->lin.empty & ~bits : 0;
-    NoteLinearFill(c);
-    if (tracked) base->lin.empty = keep;
+    if (lv.var && IsOptional(lv.var->type)) {
+        lv.var->narrowed = nullptr;
+        if (auto spec = CurRealFrame().spec; spec && lv.var->ownerspec != spec)
+            spec->record.reboundoptionals.insert(lv.var);
+    }
+    if (wholevar) {
+        if (reachable) {
+            if (base->lin.state == LS_CONSUMED || base->lin.state == LS_MIXED)
+                Error(c, cat("cannot consume ", base->name, " while computing its replacement in "
+                             "replace(): replace() also returns its previous value"));
+            if (base->lin.state == LS_CLAIMED)
+                Error(c, cat(base->name, " is released by the defer", LinearWhere(base->lin.at),
+                             ": the value replace returns would be released as well"));
+            base->lin = LinearFlow {};
+        }
+        NoteLinearFill(c);
+        if (reachable && LinearEmptyable(base->type) && HoldsNothing(args[1])) {
+            base->lin.state = LS_EMPTY;
+            base->lin.at = c;
+            base->lin.empty = LinearLeafMask(base->type);
+        }
+    } else {
+        if (reachable && tracked && base->linear &&
+            (base->lin.state == LS_CONSUMED || base->lin.state == LS_MIXED))
+            Error(c, cat("cannot consume ", base->name, " while replacing ", ExprStr(args[0]),
+                         ": the new value would be written into a consumed variable"));
+        auto keep = tracked ? base->lin.empty & ~bits : 0;
+        NoteLinearFill(c);
+        if (tracked) base->lin.empty = keep;
+        // A variable emptied whole holds what the field now does.
+        if (reachable && tracked && base->linear && base->lin.state == LS_EMPTY) {
+            base->lin.state = LS_HELD;
+            base->lin.at = c;
+        }
+    }
     c->rettypes.push_back(vt);
     return old;
 }

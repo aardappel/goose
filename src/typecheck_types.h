@@ -449,8 +449,13 @@ inline bool TypeCheck::Reaches(TypeExpr *t, const function<bool(TypeExpr *)> &pr
 // Whether a value of type t holds an index or bound type at any depth,
 // through references and slices too: what may not reach code that neither
 // keeps the array's length nor is checked against it (§3.11).
-inline bool TypeCheck::HoldsIndexT(TypeExpr *t) {
-    return Reaches(t, [](TypeExpr *t) { return t->kind == TY_INT && t->ix; });
+inline bool TypeCheck::HoldsIndexT(TypeExpr *t, bool growonly) {
+    return Reaches(t, [&](TypeExpr *x) {
+        if (x->kind != TY_INT || !x->ix) return false;
+        if (!growonly) return true;
+        auto at = x->ix->arr ? x->ix->arr->type : nullptr;
+        return !at || !IsArrayKind(at, A_FIXED);
+    });
 }
 
 // Whether a value of type t can hold a plain reference or a slice at any
@@ -703,9 +708,6 @@ inline void TypeCheck::ValidateLinear(TypeExpr *t, Line l, int pos) {
         Error(l, cat("linear qualifies a reference, a slice, a struct or an integer handle, not ",
                      TypeStr(ast.BorrowedOf(t)),
                      IsRelRef(t) ? ": a linear relative link has a fixed width" : ""));
-    if (pos == VT_POINTEE)
-        Error(l, cat("a reference to a linear value borrows it, as its plain type: write ",
-                     TypeStr(ast.BorrowedOf(t)), "&, not (", TypeStr(t), ")&"));
     if (pos == VT_GLOBAL && !LinearEmptyable(t))
         Error(l, cat("a global of type ", TypeStr(t), " would hold its obligation for good: a "
                      "global has no scope exit, and nothing could consume it; keep it in a "
@@ -853,6 +855,9 @@ inline void TypeCheck::ValidatePointee(TypeExpr *t, Line l) {
     // ones substitution makes later.
     if (t->ref->pool && t->ref->pool->type && !HasGenerics(t->ref->sub)) ValidatePool(t);
     ValidateType(t->ref->sub, l, VT_POINTEE);
+    if (t->ref->sub->lq)
+        Error(l, cat("a reference to a linear value borrows it, as its plain type: write ",
+                     TypeStr(ast.BorrowedOf(t->ref->sub)), "&, not (", TypeStr(t->ref->sub), ")&"));
     if (t->ref->lenstorage >= 0 && ClassOf(t->ref->sub) == SC_ROOT)
         Error(l, "root struct references must be plain references, not relative references");
 }
@@ -1217,14 +1222,18 @@ inline void TypeCheck::ResolveIndexTypes() {
     }
 }
 
-// The array must never shrink, which only a grow-only one can promise
-// (§5.1), and must be indexable: fixed-size elements.
+// The array must never shrink, which a grow-only global var or a fixed-size
+// global array promises (§3.11, §5.1), and must be indexable: fixed-size
+// elements.
 inline void TypeCheck::ValidateIndexType(TypeExpr *t) {
     auto a = t->ix->arr;
     auto at = a->type;
-    if (!at || !IsArrayKind(at, A_GROW) || !a->isvar)
+    auto fixed = at && IsArrayKind(at, A_FIXED);
+    auto grow = at && IsArrayKind(at, A_GROW) && a->isvar;
+    if (!fixed && !grow)
         Error(t->line, cat("in ", a->name, ": the array of an index type must be a grow-only "
-                           "resizable global var (", a->name, ": T[>..]), not ",
+                           "resizable global var (", a->name, ": T[>..]) or a fixed-size global "
+                           "array (", a->name, ": T[N]), not ",
                            at ? TypeStr(at) : string("an unresolved type"),
                            ", since the type relies on its length never going down (§3.11)"));
     if (ClassOf(at->arr->sub) != SC_FIXED)
@@ -1320,6 +1329,11 @@ inline bool TypeCheck::CanContainWalk(TypeExpr *t, TypeExpr *of) {
     // A root's component variables enumerate their own regions; the owner
     // itself names only the control record, never all their storage at once.
     if (t->kind == TY_STRUCT && t->struc->st->isroot) return false;
+    // A frame is fixed-size (coroutines.md 4.1), so no array that grows and
+    // no root is part of it. Its fields are asked only for what they could
+    // hold: asking lays the frame out, and that may be from inside the check
+    // of a coroutine its own body calls.
+    if (t->kind == TY_STRUCT && t->struc->st->coro && ClassOf(of) != SC_FIXED) return false;
     if (t->kind == TY_ARRAY) return CanContain(t->arr->sub, of);
     return AnyField(t, [&](TypeExpr *ft) { return CanContain(ft, of); });
 }

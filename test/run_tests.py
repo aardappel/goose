@@ -2491,7 +2491,8 @@ def main():
             r.show_task(clang_simd, "simd_versions", HERE / "codegen" / "simd_versions.goose",
                         clang_simd_versions)
             r.show_task(clang_simd, "stdlib_base64", HERE / "stdlib" / "stdlib_base64.goose",
-                        clang_simd_named("base64_encode", "base64_decode"))
+                        clang_simd_named("base64_encode", "base64_decode",
+                                         "base64_encode_url", "base64_decode_url"))
             r.show_task(clang_mul_add)
             r.show_task(clang_vec)
 
@@ -2510,6 +2511,18 @@ def main():
             checks.append(("run", code == 0 and out.strip() == "verbs", out + err))
         code, out, err = tc.run_capture([exe, "check", probe])
         checks.append(("check", code == 0 and not out and not err, out + err))
+        # A large write can fail immediately; a short dump may fail only on close.
+        for flag, tail, marker in [("--emit-runtime", [], "GS_RUNTIME_OBJECT"),
+                                   ("--dump-file", [probe], 'print("verbs")')]:
+            dest = gendir / (flag[2:] + ".txt")
+            command = [exe, "check", flag] if tail else [exe, flag]
+            code, out, err = tc.run_capture([*command, dest, *tail])
+            checks.append((flag, code == 0 and dest.is_file() and
+                           marker in dest.read_text(encoding="utf-8"), out + err))
+            if Path("/dev/full").is_char_device():
+                code, out, err = tc.run_capture([*command, "/dev/full", *tail])
+                checks.append((f"{flag} write failure", code == 1 and "cannot write" in err
+                               and "/dev/full" in err and "wrote " not in out, out + err))
         code, out, err = tc.run_capture([exe, "check", "--stats", probe])
         checks.append(("check --stats", code == 0 and "typechecked ok" in out + err and
                        "verbs" not in out, out + err))
@@ -2819,7 +2832,7 @@ def main():
     def cli_paths():
         from cli_paths import check_cli_paths
         try:
-            check_cli_paths(exe, cc, gendir)
+            check_cli_paths(exe, cc, gendir, jit=jit)
             r.ok("command line paths: new -o directories, \".\" and \"..\" sources, rooted "
                  "--include, unresolved imports, a directory as a source or an embed_file, "
                  "the configured standard library, no runtime sources")
@@ -2946,6 +2959,16 @@ def main():
     r.show_task(lsp_protocol)
 
     r.section("native builds, packages and runtime I/O")
+
+    def shared_library_paths():
+        from shared_library_paths import check_shared_library_paths
+        try:
+            check_shared_library_paths(exe, cc, gendir)
+            r.ok("shared library paths: C host lookup from another directory and after relocation")
+        except (RuntimeError, OSError, subprocess.TimeoutExpired) as e:
+            r.fail("shared library paths", str(e))
+    if cc and sys.platform.startswith("linux"):
+        r.show_task(shared_library_paths)
 
     def extern_types():
         from extern_types import check_extern_types
@@ -3091,6 +3114,19 @@ def main():
             r.fail("commit limit", str(e))
     if cc:
         r.show_task(commit_limit)
+
+    def cmake_install():
+        from cmake_install import check_cmake_install
+        try:
+            skipped = check_cmake_install(exe, gendir, jit=jit)
+            if skipped:
+                r.say(f"skip CMake install ({skipped})")
+            else:
+                r.ok("CMake install: relocated compiler, stdlib, TinyCC and archive version")
+        except (RuntimeError, OSError, subprocess.TimeoutExpired) as e:
+            r.fail("CMake install", str(e))
+    if cc:
+        r.show_task(cmake_install)
 
     def native_toolchain():
         from native_toolchain import check_native_toolchain

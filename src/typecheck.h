@@ -349,6 +349,9 @@ struct TypeCheck {
         // every point of the scope after that (CheckSuspension).
         bool hasdefer = false;
         Line deferline;
+        // Variables whose narrowing a `defer` written in it may undo: its
+        // body runs as the scope is left, before the code after it.
+        vector<VarDef *> deferkills;
     };
 
     vector<Frame> frames;
@@ -388,9 +391,13 @@ struct TypeCheck {
     void ExpandInitializers(vector<FieldInit> &inits);
     void ExpandArms(vector<MatchArm> &arms);
     bool IsValuelessTail(const Node *n);
-    bool MentionsName(Node *n, string_view name, set<SFunction *> &seen);
+    vector<SFunction *> MentionSearchFunctions();
+    bool MentionsName(Node *n, string_view name, set<SFunction *> &seen,
+                      optional<vector<SFunction *>> &functions);
     bool EscapingContinue(Node *n);
     bool UsedAfter(VarDef *v);
+    using UsedAfterCache = unordered_map<VarDef *, bool>;
+    bool UsedAfter(VarDef *v, UsedAfterCache *cache);
 
     // The node being checked and every node it is nested in, innermost last,
     // from the statement being checked outward (CheckStmt, CheckV,
@@ -469,6 +476,8 @@ struct TypeCheck {
         // (BodyState::renderwalks): not the path to a resizable, which a
         // shrink leaves in place, but its parts as the walk read them.
         bool inplace = false;
+        // `node` is the place a `replace` writes, not an assignment's.
+        bool replaced = false;
     };
     template<typename F> void HoldAs(Node *n, const Val &v, HoldKind kind, Node *parent,
                                      const char *render, F f);
@@ -1302,7 +1311,7 @@ struct TypeCheck {
     SizeClass ClassOf(TypeExpr *t);
     bool IsFlat(TypeExpr *t);
     bool Reaches(TypeExpr *t, const function<bool(TypeExpr *)> &pred);
-    bool HoldsIndexT(TypeExpr *t);
+    bool HoldsIndexT(TypeExpr *t, bool growonly = false);
     bool HoldsPlainRef(TypeExpr *t);
     bool HasDefault(TypeExpr *t, string &why);
 
@@ -1637,7 +1646,24 @@ struct TypeCheck {
     void MergeFlow(const FlowState &a, const FlowState &b);
     void NarrowCond(Node *cond, bool sense, bool linearonly = false);
 
-    void KillNarrow(VarDef *vd) { vd->narrowed = nullptr; }
+    void KillNarrow(VarDef *vd) {
+        vd->narrowed = nullptr;
+        NoteDeferUnnarrow(vd);
+    }
+    // While a defer body is checked, the variables it may un-narrow
+    // (CheckDefer): an assignment, a rebind, a take, a replace, or a callee
+    // that rebinds a global.
+    set<VarDef *> *deferunnarrows = nullptr;
+    void NoteDeferUnnarrow(VarDef *vd) {
+        if (deferunnarrows) deferunnarrows->insert(vd);
+    }
+    // While a defer body is checked, the linear variables it consumes,
+    // takes, replaces or assigns whole (CheckDefer).
+    set<VarDef *> *deferlinear = nullptr;
+    void NoteDeferLinear(VarDef *vd) {
+        if (deferlinear) deferlinear->insert(vd);
+    }
+    void RunDeferKills(int fromscope);
     // vd, about to be narrowed, joins narrowedglobals if it is a global.
     void NoteNarrowed(VarDef *vd) {
         if (!vd->isglobal) return;
@@ -2618,6 +2644,19 @@ struct TypeCheck {
     // outside it (NoteDeferMention), for CheckDefers.
     int deferbodies = 0;
     unordered_map<Defer *, vector<VarDef *>> defermentions;
+    // The arrays each body shrinks (NoteDeferShrink), for the exits that run
+    // it after their value is complete (DeferShrinksAtExit).
+    struct DeferShrink {
+        VarDef *root;
+        TypeExpr *bound;
+        bool growonly;
+        bool operator==(const DeferShrink &o) const {
+            return root == o.root && bound == o.bound && growonly == o.growonly;
+        }
+    };
+    unordered_map<Defer *, vector<DeferShrink>> defershrinks;
+    void NoteDeferShrink(VarDef *root, TypeExpr *bound, bool growonly);
+    void DeferShrinksAtExit(Node *at, const Val &v, TypeExpr *t, int from, const char *exit);
     void CheckDefer(Defer *d);
     bool InDeferBody();
 
@@ -2732,6 +2771,7 @@ struct TypeCheck {
     void CheckCycleInit(VarDef *d, int fi, int calls);
     void AssignableClassCheck(TypeExpr *t, Node *at);
     void CheckAssign(Assign *a);
+    void RecordLocation(Node *lval, const LVal &held, bool throughref, Line at);
     Val CheckAssignedValue(Assign *a, TypeExpr *target, TypeExpr *arr, const Roots &built,
                            Dest dest);
     void CheckRebind(Assign *a, LVal &lv);
@@ -2798,7 +2838,7 @@ struct TypeCheck {
     // (ShrinkTarget::viaclass).
     void GrowOnlyShrinkAt(Node *c, const string &op, VarDef *vd, const string &what,
                           TypeExpr *bound = nullptr, TypeExpr *arr = nullptr,
-                          bool viaclass = false);
+                          bool viaclass = false, UsedAfterCache *liveness = nullptr);
     // Kills (Kill): the part of a holder a checked location path names, a
     // whole assignment's of a value holding no references, and whether those
     // in force empty every slot of a `t` at `base` in container c that can
@@ -2955,7 +2995,7 @@ struct TypeCheck {
     }
 
     void CheckShrinkHolders(Node *at, const string &op, VarDef *root, const string &what,
-                            TypeExpr *bound = nullptr);
+                            TypeExpr *bound = nullptr, UsedAfterCache *liveness = nullptr);
     // Records an event on root for callers: globals and captured owners
     // remain external roots (`external` gets the specialization they are
     // external to), while a specialization's parameter roots map at calls
@@ -2964,7 +3004,8 @@ struct TypeCheck {
     void NoteShrink(VarDef *root, TypeExpr *bound = nullptr,
                     ShrinkBalance balance = SB_UNBALANCED);
     void ShrinkGrowShrink(Node *at, const string &op, VarDef *root, const string &what,
-                          TypeExpr *bound = nullptr, ShrinkBalance balance = SB_UNBALANCED);
+                          TypeExpr *bound = nullptr, ShrinkBalance balance = SB_UNBALANCED,
+                          UsedAfterCache *liveness = nullptr);
     bool ResizesToMark(Node *recv, Node *len);
     bool SamePath(Node *a, Node *b);
     void CheckCursorBound(SliceExpr *se, TypeExpr *seqtype);
@@ -3018,7 +3059,7 @@ struct TypeCheck {
     }
     bool CallersJudge(VarDef *r, VarDef *root);
     void NoteLiveViews(Node *at, const string &prefix, VarDef *root, const string &what,
-                       bool growonly, TypeExpr *bound);
+                       bool growonly, TypeExpr *bound, UsedAfterCache *liveness = nullptr);
     // A view still used after a shrink (NoteLiveViews), or one a callee's
     // pair leads to at a call (ApplyCalleeLiveShrinks): where it may point,
     // and at what.

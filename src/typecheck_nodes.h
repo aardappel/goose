@@ -323,6 +323,13 @@ inline Val StructLit::Check(TypeCheck &tc, TypeExpr *expected) {
     variant = nullptr;
     if (!implicit) tc.ConstNamesIn(type);
     auto t = tc.Subst(type);
+    // A name that names nothing is no type to build here: say unknown type,
+    // as a declaration's does. Subst leaves an unbound generic as it is for
+    // ValidateType to report, and a literal's type is none ValidateType sees;
+    // an opaque name stands for an exemplar's type variable, which keeps the
+    // construction error below.
+    if (t->kind == TY_GENERIC && !t->named->opaque)
+        tc.Error(this, cat("unknown type: ", t->named->name));
     if (t->kind == TY_VARIANT) {
         if (t->var->adt->kind != TY_ENUM)
             tc.Error(this, cat("variant literal of non-ADT type ", tc.TypeStr(t->var->adt)));
@@ -591,6 +598,21 @@ inline Val AsCast::Check(TypeCheck &tc, TypeExpr *) {
             tc.Error(this, cat("only an integer converts to ", tc.TypeStr(tt), ", not ",
                                tc.TypeStr(st), " (§3.11)"));
         tc.RequireIndexArray(tt, this, cat("converting to ", tc.TypeStr(tt)));
+        auto at = tt->ix->arr->type;
+        if (at && IsArrayKind(at, A_FIXED) && cv.ck == CK_INT) {
+            auto len = tc.ArraySize(at->arr);
+            auto ok = (cv.uns || cv.ival >= 0) &&
+                      (tt->ix->upto ? (uint64_t)cv.ival <= (uint64_t)len
+                                    : (uint64_t)cv.ival < (uint64_t)len);
+            if (!ok)
+                tc.Error(this, cat("constant ", cv.uns ? cat((uint64_t)cv.ival) : cat(cv.ival),
+                                   " is out of range for ", tc.TypeStr(tt), " (",
+                                   tt->ix->arr->name, " has length ", len, ", §3.11)"));
+            if (!FitsIntStorage(cv.ival, cv.uns, tt->intstorage))
+                tc.Error(this, cat("constant ", cv.uns ? cat((uint64_t)cv.ival) : cat(cv.ival),
+                                   " does not fit in ", IntStorageName(tt->intstorage),
+                                   " for ", tc.TypeStr(tt), " (§3.11)"));
+        }
         return v;
     }
     tc.NoteCast(this, raw, cv, v);

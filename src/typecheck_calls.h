@@ -2218,7 +2218,7 @@ inline void TypeCheck::ApplyCalleeRebinds(FnSpec *spec) {
     if (!rec) return;
     auto caller = CurRealFrame().spec;
     for (auto v : rec->reboundoptionals) {
-        v->narrowed = nullptr;
+        KillNarrow(v);
         if (caller && v->ownerspec != caller) caller->record.reboundoptionals.insert(v);
     }
 }
@@ -3316,6 +3316,7 @@ inline void TypeCheck::CheckSpecBodyOnce(FnSpec *spec, vector<Val> *argvals, Lin
                     rv->name = p.name;
                     rv->depth = ra.depth;
                     rv->classfrom = argvals ? (*argvals)[i].Root() : nullptr;
+                    if (pt->kind == TY_REF) rv->classpointee = pt->ref->sub;
                     rv->poolclass = true;
                     rv->classpool = ra.pool;
                     rv->growshrink = ra.growshrink;
@@ -4095,6 +4096,9 @@ inline void TypeCheck::CheckReturn(Return *r) {
                              "globals or static data");
             }
         }
+        for (size_t i = 0; i < vals.size(); i++)
+            DeferShrinksAtExit(r, vals[i], expectone(i) ? expectone(i) : vals[i].type,
+                               frames[tf].scopebase, "return");
         RecordReturn(tspec, vals, r);
     }
     // The return leaves every scope of its function, and of the calls

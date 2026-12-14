@@ -80,7 +80,7 @@ ST_FUNC int tcc_tool_ar(int argc, char **argv)
     char *anames = NULL;
     int *afpos = NULL;
     int istrlen, strpos = 0, fpos = 0, funccnt = 0, funcmax, hofs;
-    char tfile[260], stmp[20];
+    char *tfile = NULL, stmp[20];
     char *file, *name;
     int ret = 2;
     const char *ops_conflict = "habdiopN";  // unsupported but destructive if ignored.
@@ -180,6 +180,7 @@ finish:
     }
     created_file = argv[i_lib];
 
+    tfile = tcc_malloc(strlen(argv[i_lib]) + 5);
     sprintf(tfile, "%s.tmp", argv[i_lib]);
     if ((fo = fopen(tfile, "wb+")) == NULL)
     {
@@ -333,6 +334,8 @@ the_end:
         remove(created_file);
     if (fo)
         fclose(fo), remove(tfile);
+    if (tfile)
+        tcc_free(tfile);
     return ret;
 }
 

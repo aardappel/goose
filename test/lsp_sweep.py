@@ -6,7 +6,10 @@ waits for the diagnostics, then asks hover, definition, completion and
 signature help at every identifier start and at every position right after a
 `.` (found lexically, outside comments and strings), and the incoming and
 outgoing calls of a function named there, asks semantic tokens,
-document symbols, folding ranges, inlay hints and code lenses once, sends a
+document symbols, folding ranges, inlay hints and code lenses once, the
+document highlights and type definitions at every position, the code
+actions for every diagnostic and the
+fix-all action, and range formatting of the whole file, sends a
 burst of ten random one-character edits and waits for their diagnostics, puts
 the text back and waits for the diagnostics to be the first ones again, and
 closes the file. It fails on a server exit, a reply that is an error, a
@@ -53,7 +56,8 @@ QUICK = [
 ]
 
 PER_POSITION = ("textDocument/hover", "textDocument/definition", "textDocument/completion",
-                "textDocument/signatureHelp")
+                "textDocument/signatureHelp", "textDocument/documentHighlight",
+                "textDocument/typeDefinition")
 CALL_HIERARCHY = ("callHierarchy/incomingCalls", "callHierarchy/outgoingCalls")
 PER_FILE = ("textDocument/semanticTokens/full", "textDocument/documentSymbol",
             "textDocument/foldingRange", "textDocument/inlayHint", "textDocument/codeLens")
@@ -129,6 +133,40 @@ def positions_in(text):
         else:
             i += 1
     return sorted(p for p in found if p <= n)
+
+
+def symbol_positions_in(text):
+    """The offsets of the characters of type suffixes and their look-alikes
+    (`[`, `]`, `&`, `?`, `<`, `>`, `:`) outside comments and literals."""
+    code = set()
+    i, n = 0, len(text)
+    while i < n:
+        c = text[i]
+        if text.startswith("//", i):
+            j = text.find("\n", i)
+            i = n if j < 0 else j
+        elif text.startswith("/*", i):
+            depth, i = 1, i + 2
+            while i < n and depth:
+                if text.startswith("/*", i):
+                    depth, i = depth + 1, i + 2
+                elif text.startswith("*/", i):
+                    depth, i = depth - 1, i + 2
+                else:
+                    i += 1
+        elif text.startswith('"""', i):
+            j = text.find('"""', i + 3)
+            i = n if j < 0 else j + 3
+        elif c == '"' or c == "'":
+            i += 1
+            while i < n and text[i] != c and text[i] != "\n":
+                i += 2 if text[i] == "\\" else 1
+            i += 1
+        else:
+            if c in "[]&?<>:":
+                code.add(i)
+            i += 1
+    return sorted(code)
 
 
 class Text:
@@ -364,7 +402,7 @@ def sweep_file(item):
     td = {"textDocument": {"uri": uri}}
     at = "start"
 
-    def timed(method, params):
+    def timed(method, params, refusal=None):
         nonlocal at
         at = f"{method} at {params['position']['line'] + 1}:{params['position']['character'] + 1}" \
             if "position" in params else method
@@ -373,7 +411,7 @@ def sweep_file(item):
         ms = seconds * 1000
         if ms > rec["slowest_ms"]:
             rec["slowest_ms"], rec["slowest"] = ms, at
-        if "error" in m:
+        if "error" in m and not (refusal and m["error"].get("code") == refusal):
             rec["failures"].append(f"{at}: error reply {json.dumps(m['error'])[:300]}")
         if ms > limit * 1000:
             rec["failures"].append(f"{at}: {ms:.0f} ms")
@@ -401,12 +439,47 @@ def sweep_file(item):
             p = {**td, "position": doc.position(off)}
             for method in PER_POSITION:
                 timed(method, p)
+            # Prepare rename may refuse (a keyword, a builtin), as an error.
+            timed("textDocument/prepareRename", p, refusal=-32803)
+        # Hover on the punctuation of types and expressions (a type's
+        # suffix, an index, an address-of, a comparison), where hover reads
+        # the text rather than an occurrence.
+        punct = symbol_positions_in(text)
+        if cap and len(punct) > cap:
+            punct = [punct[i * len(punct) // cap] for i in range(cap)]
+        for off in punct:
+            timed("textDocument/hover", {**td, "position": doc.position(off)})
+        # Positions a client may send that are no place in the document:
+        # negative, past the end, the largest uinteger.
+        for line, ch in ((-1, 0), (0, -5), (len(doc.starts) + 3, 0), (2147483647, 2147483647)):
+            p = {**td, "position": {"line": line, "character": ch}}
+            for method in ("textDocument/hover", "textDocument/documentHighlight",
+                           "textDocument/typeDefinition"):
+                timed(method, p)
+            timed("textDocument/prepareRename", p, refusal=-32803)
+            timed("textDocument/onTypeFormatting", {**p, "ch": ";", "options": {"tabSize": 4, "insertSpaces": True}})
+            timed("textDocument/rangeFormatting", {**td, "range": {"start": p["position"], "end": {
+                "line": 2147483647, "character": 2147483647}}, "options": {"tabSize": 4, "insertSpaces": True}})
+        # A keystroke on every line, up to the cap.
+        nlines = len(doc.starts)
+        step = max(1, nlines // cap) if cap else 1
+        for line in range(0, nlines, step):
+            timed("textDocument/onTypeFormatting", {**td, "position": {"line": line, "character": 0}, "ch": ";",
+                                                    "options": {"tabSize": 4, "insertSpaces": True}})
             for item in timed("textDocument/prepareCallHierarchy", p).get("result") or []:
                 for method in CALL_HIERARCHY:
                     timed(method, {"item": item})
         whole = {"start": {"line": 0, "character": 0}, "end": {"line": len(doc.starts), "character": 0}}
         for method in PER_FILE:
             timed(method, {**td, "range": whole} if method == "textDocument/inlayHint" else td)
+        # The quick fixes for every diagnostic, and the fix-all action; and
+        # the whole file formatted as a range.
+        for d in first:
+            timed("textDocument/codeAction", {**td, "range": d["range"], "context": {"diagnostics": [d]}})
+        timed("textDocument/codeAction", {**td, "range": whole,
+                                          "context": {"diagnostics": [], "only": ["source.fixAll"]}})
+        timed("textDocument/rangeFormatting", {**td, "range": whole,
+                                               "options": {"tabSize": 4, "insertSpaces": True}})
         if not opts["edits"]:
             s.send("textDocument/didClose", td, request=False)
             return rec

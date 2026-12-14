@@ -283,6 +283,7 @@ struct TypeRef : TypeDetail {        // TY_REF
     // type's identity from then on.
     string_view poolname;
     string_view poolns;              // The namespace poolname resolves in (as TypeName::ns).
+    Line poolline;                   // Where it is written.
     VarDef *pool = nullptr;
 };
 
@@ -300,6 +301,7 @@ struct TypeVariant : TypeDetail {    // TY_VARIANT
 struct TypeIndex : TypeDetail {
     string_view name;
     string_view ns;                  // The namespace name resolves in (as TypeName::ns).
+    Line line;                       // Where it is written.
     VarDef *arr = nullptr;
     bool upto = false;
 };
@@ -1908,6 +1910,12 @@ struct VarDef {
     bool constnot = false;      // A constlit whose constval is `~c`, c >= 0 (Val::notconst).
     bool constflt = false;      // A float constant, of value constfval.
     double constfval = 0;
+    // A `let` or `const` whose initializer the checker folded to a constant:
+    // constval (an integer) or constfval (constflt), whether or not it is
+    // constlit; constsrc is the named constant it was read from (Val::constfrom),
+    // whose value a writable reference may yet change.
+    bool constknown = false;
+    VarDef *constsrc = nullptr;
     VarDef *constfrom = nullptr;    // The initializer's Val::constfrom.
     // A `let` initialized to exactly `X.len` (§5.2): the path X, as checked
     // there. Resizing the same X back to it is a balanced shrink.
@@ -1924,6 +1932,10 @@ struct VarDef {
     // so references in a pool class are rooted outside the cycle and exempt
     // from the cycle store rule.
     VarDef *classfrom = nullptr;
+    // The pointee of the parameter whose name this class uses, if a
+    // reference. Only for spelling component names in diagnostics: the
+    // class can also bound storage of a different type reached through it.
+    TypeExpr *classpointee = nullptr;
     bool poolclass = false;
     // The global pool, or owner of named pool components, every call site's
     // argument for this class is rooted in (§3.9); usually null.

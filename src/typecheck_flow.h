@@ -23,6 +23,7 @@ inline void TypeCheck::PushScope(int kind, Node *node) {
 inline void TypeCheck::PopScope() {
     auto &s = scopes.back();
     LinearScopeEnd(s, (int)scopes.size() - 1);
+    RunDeferKills((int)scopes.size() - 1);
     // A `var x = []` that nothing ever pushed into has no type to give
     // codegen; the scope ending is the last chance to say so.
     for (auto i = s.varbase; i < (int)vars.size(); i++)
@@ -632,7 +633,14 @@ inline VarDef *TypeCheck::RootComponent(VarDef *owner, TypeExpr *t, int field) {
         for (auto e : elems)
             if (ElemArrayPlaces(ft, e) == 1) c->onearray.push_back(e);
     } else c->type = ft;
-    c->name = ast.Intern(cat(owner->name, ".", si->st->fields[field].name));
+    // A projection through a holder can be a component of a root the
+    // parameter leads to, not a field of the parameter itself (#464).
+    auto name = si->st->fields[field].name;
+    if (IsClassRoot(owner) &&
+        (!owner->classpointee || !TypeEq(ast.PlainOf(owner->classpointee), t)))
+        c->name = ast.Intern(cat(si->st->name, ".", name, " reached through ", owner->name));
+    else
+        c->name = ast.Intern(cat(owner->name, ".", name));
     c->line = owner->line;
     c->depth = owner->depth;
     c->ownerspec = owner->ownerspec;
@@ -1533,7 +1541,12 @@ inline Val TypeCheck::CheckBlockBody(Block *b, TypeExpr *expected, bool wantvalu
                                      bool onjoin) {
     BlockScope bs(*this, b);
     CheckStmts(b);
-    return b->tail ? CheckBranchBody(b->tail, expected, wantvalue, onpath, onjoin) : VoidVal();
+    if (!b->tail) return VoidVal();
+    auto v = CheckBranchBody(b->tail, expected, wantvalue, onpath, onjoin);
+    if (wantvalue)
+        DeferShrinksAtExit(b->tail, v, expected ? expected : v.type, blockpos.back().scopeidx,
+                           "end a block with");
+    return v;
 }
 
 inline Val TypeCheck::CheckBlockVal(Block *b, TypeExpr *expected, bool wantvalue) {
@@ -1929,6 +1942,8 @@ inline TypeCheck::Scope TypeCheck::CheckLoopPasses(Node *x, FlowState &head,
         pass();
         auto &s = scopes.back();
         if (reachable) {
+            // The body's defers run before the next iteration.
+            RunDeferKills((int)scopes.size() - 1);
             s.backedge = s.backedges ? JoinFlow(s.backedge, SaveFlow()) : SaveFlow();
             s.backedges = true;
         }
@@ -2305,6 +2320,7 @@ inline void TypeCheck::CheckBreak(Break *b) {
             DestScope ds(*this, unstored ? Dest {} : scopes[si].breakdest);
             v = CheckValue(b->val, expected, false, CopiesBranch(be));
         }
+        DeferShrinksAtExit(b->val, v, expected ? expected : v.type, si, "break with");
         // The construct's value is a new one: the break's type and what its
         // references point at, never the operand's storage or literal form,
         // but for a number's: an integer constant, or a float of literals,
@@ -2353,6 +2369,7 @@ inline void TypeCheck::CheckBreak(Break *b) {
     }
     RequireLinearConsumed(scopes[si].varbase, b, "this break", nullptr);
     RunLinearClaims(si);
+    RunDeferKills(si);
     NoteBreak(si);
     reachable = false;
 }
@@ -2387,6 +2404,7 @@ inline void TypeCheck::CheckContinue(Node *n) {
     if (si < 0) Error(n, "continue outside of a loop");
     RequireLinearConsumed(scopes[si].varbase, n, "this continue", nullptr);
     RunLinearClaims(si);
+    RunDeferKills(si);
     auto &sc = scopes[si];
     sc.backedge = sc.backedges ? JoinFlow(sc.backedge, SaveFlow()) : SaveFlow();
     sc.backedges = true;
@@ -2400,8 +2418,9 @@ inline void TypeCheck::CheckContinue(Node *n) {
 // scope that marks it (SK_DEFER). It names what is declared before it,
 // which is what every exit of the block has run past. Of the flow facts
 // here, definite assignment holds at every exit too, and so does the
-// narrowing of a `let`; a `var`'s narrowing may have been undone by an
-// assignment between here and an exit, so the body is checked without it.
+// narrowing of a plain `let`; a `var`'s or linear `let`'s narrowing may have
+// been undone by an assignment, take(), or replace() between here and an exit,
+// so the body is checked without it.
 // The body itself assigns nothing as far as the code after it can tell:
 // it runs at the exits, after the last read in the block, so the flow
 // after the statement is the flow before it, a body that cannot complete
@@ -2417,24 +2436,44 @@ inline void TypeCheck::CheckDefer(Defer *d) {
     if (frames.back().isdefault || !real.sf || !real.spec)
         Error(d, "defer outside of a function: a global initializer has no scope exit (§6.6)");
     real.spec->hasdefer = true;
+    // What another specialization's check of this body recorded names that
+    // check's variables.
+    defershrinks.erase(d);
     auto saved = SaveFlow();
     for (auto &e : saved.locals)
-        if (e.var->isvar) e.var->narrowed = nullptr;
+        if (e.var->isvar || e.var->linear) e.var->narrowed = nullptr;
     for (auto v : narrowedglobals)
-        if (v->isvar) v->narrowed = nullptr;
+        if (v->isvar || v->linear) v->narrowed = nullptr;
     auto linearbefore = SaveLinear();
+    set<VarDef *> unnarrows, linearops;
     PushScope(SK_DEFER, d);
     {
         Saved<int> db(deferbodies, deferbodies + 1);
+        Saved<set<VarDef *> *> du(deferunnarrows, &unnarrows);
+        Saved<set<VarDef *> *> dl(deferlinear, &linearops);
         CheckBlockVal(d->body, nullptr, false);
     }
     PopScope();
-    // A linear variable the body consumes it claims (docs/design/ownership.md
-    // 4.3): every exit of the block the defer is written in then releases
-    // it, and until one does the code after the defer may still use it.
+    // A defer in this one's body runs within it, so what it un-narrows and
+    // what it does to a linear variable this body does as well.
+    if (deferunnarrows) deferunnarrows->insert(unnarrows.begin(), unnarrows.end());
+    if (deferlinear) deferlinear->insert(linearops.begin(), linearops.end());
+    // A linear variable the body consumes, takes or replaces it claims
+    // (docs/design/ownership.md 4.3), whether it holds a value here or is
+    // empty: every exit of the block the defer is written in then releases
+    // it, and until one does the code after the defer may borrow it but not
+    // move it on, which would leave the handle's bits for the body to release
+    // again. The body runs after that code, so it must leave the variable
+    // holding nothing.
     vector<VarDef *> claimed;
-    for (auto &[v, before] : linearbefore.vars)
-        if (v->lin.state == LS_CONSUMED && before.state == LS_HELD) claimed.push_back(v);
+    for (auto &[v, before] : linearbefore.vars) {
+        if (!v->linear || (!linearops.count(v) && v->lin.state == before.state)) continue;
+        if (reachable && (v->lin.state == LS_HELD || v->lin.state == LS_MIXED))
+            Error(d, cat(v->name, " may hold a value when the defer body ends, and nothing at the "
+                         "exits runs after it to release that: a defer that takes, replaces or "
+                         "assigns a linear variable must leave it empty or consumed"));
+        if (before.state == LS_HELD || before.state == LS_EMPTY) claimed.push_back(v);
+    }
     RestoreFlow(saved);
     RestoreLinear(linearbefore);
     for (auto v : claimed) {
@@ -2447,7 +2486,17 @@ inline void TypeCheck::CheckDefer(Defer *d) {
         scopes.back().hasdefer = true;
         scopes.back().deferline = d->line;
     }
+    for (auto v : unnarrows) scopes.back().deferkills.push_back(v);
     d->exprtype = ast.voidtype;
+}
+
+// Leaving the scopes from `fromscope` in runs their defers, so a variable
+// one may un-narrow is not narrowed in the code that runs next: after the
+// block, after the loop a break leaves, or at the next iteration. Only the
+// rest of the defer's own block runs before its body (CheckDefer).
+inline void TypeCheck::RunDeferKills(int fromscope) {
+    for (auto i = fromscope; i < (int)scopes.size(); i++)
+        for (auto v : scopes[i].deferkills) v->narrowed = nullptr;
 }
 
 // The scope of the innermost defer body the code being checked is written
@@ -2492,6 +2541,61 @@ inline void TypeCheck::NoteDeferMention(VarDef *v) {
             if (scopes[i].kind != SK_DEFER) continue;
             auto &m = defermentions[(Defer *)scopes[i].node];
             if (find(m.begin(), m.end(), v) == m.end()) m.push_back(v);
+        }
+    }
+}
+
+// A shrink in the code being checked, for each defer body it is lexically
+// in, as NoteDeferMention finds them: the body runs at an exit of its
+// block, after the value that exit carries out is complete.
+inline void TypeCheck::NoteDeferShrink(VarDef *root, TypeExpr *bound, bool growonly) {
+    if (!root) return;
+    for (auto fi = (int)frames.size() - 1; fi >= 0; fi = frames[fi].lexframe) {
+        auto hi = fi + 1 < (int)frames.size() ? frames[fi + 1].scopebase : (int)scopes.size();
+        for (auto i = hi - 1; i >= frames[fi].scopebase; i--) {
+            if (scopes[i].kind != SK_DEFER) continue;
+            auto &v = defershrinks[(Defer *)scopes[i].node];
+            DeferShrink s { root, bound, growonly };
+            if (find(v.begin(), v.end(), s) == v.end()) v.push_back(s);
+        }
+    }
+}
+
+// A value an exit carries out of the scopes from `from` on, a return's, a
+// block's tail or a break's, is complete before the defer bodies registered
+// in the blocks it leaves run (§6.6). Of type t, a reference or slice in it
+// may not point into an array one of those bodies shrinks (§5.1, §5.2), as
+// a variable used after the shrink may not.
+inline void TypeCheck::DeferShrinksAtExit(Node *at, const Val &v, TypeExpr *t, int from,
+                                          const char *exit) {
+    if (defershrinks.empty() || !t) return;
+    auto isrs = IsRefOrSlice(t);
+    if (!isrs && !HoldsPlainRef(t)) return;
+    auto roots = isrs ? v.AsRoots() : ContentsOf(v);
+    auto pointee = isrs ? PointeeOf(t) : nullptr;
+    for (auto &bp : blockpos) {
+        if (bp.scopeidx < from) continue;
+        auto &stmts = bp.block->stmts;
+        for (size_t j = 0; j < bp.idx && j < stmts.size(); j++) {
+            auto d = Is<Defer>(stmts[j]);
+            if (!d) continue;
+            auto it = defershrinks.find(d);
+            if (it == defershrinks.end()) continue;
+            for (auto &s : it->second) {
+                if (!ShrinkMayFree(s.root, s.bound, s.growonly, pointee, v.byteview)) continue;
+                auto into = roots.Any([&](const RootAlt &a) {
+                    // An exact null root is static data, an inexact one
+                    // the globals' depth.
+                    if (!a.root) return !a.exact && Depth(s.root) <= 0;
+                    if (DifferentComponents(a.root, a.exact || a.projected, s.root, !s.bound))
+                        return false;
+                    return a.root == s.root || (!a.exact && Depth(a.root) >= Depth(s.root));
+                });
+                if (into)
+                    Error(at, cat("cannot ", exit, " a value that may point into ", s.root->name,
+                                  ": the defer at ", Where(d->line), " shrinks it once the value "
+                                  "is complete (§5.1, §6.6)"));
+            }
         }
     }
 }
@@ -2901,6 +3005,8 @@ inline void TypeCheck::CheckVarDecl(VarDecl *vd, bool global) {
         d->constuns = v.uns;
         d->constflt = v.ck == CK_FLT;
         d->constfval = v.fval;
+        d->constknown = !vd->isvar && !vd->byref && (v.ck != CK_NONE || v.notconst);
+        d->constsrc = v.constfrom;
         d->constfrom = d->constlit ? v.constfrom : nullptr;
         Finish(d, ann ? ann : v.type, &v, vd->inits[i]);
         if (auto y = Is<Yield>(vd->inits[i]); y && !vd->isvar && y->accepts.size() > 1)
@@ -3018,6 +3124,36 @@ inline Val TypeCheck::CheckAssignedValue(Assign *a, TypeExpr *target, TypeExpr *
     return v;
 }
 
+inline void TypeCheck::RecordLocation(Node *lval, const LVal &held, bool throughref, Line at) {
+    // A shrink only frees element storage. A field path from a variable, or
+    // from a reference to a resizable value, stays in that value's own
+    // storage (a frame object's prefix included). A path through an element,
+    // a slice or another reference stays live, and so does the pointee that
+    // `=` writes through a path ending in a reference.
+    auto owns = [&](TypeExpr *t) {
+        return t && t->kind != TY_SLICE &&
+               (t->kind != TY_REF || ClassOf(t->ref->sub) == SC_RESIZABLE);
+    };
+    auto infields = [&](Node *n) {
+        while (auto d = Is<Dot>(n)) {
+            n = d->obj;
+            if (!Is<Ident>(n) && !owns(n->exprtype)) return false;
+        }
+        auto id = Is<Ident>(n);
+        return id && id->vdef && owns(id->vdef->type);
+    };
+    // The location, evaluated before the right-hand side (HeldOperands): a
+    // reference to the slot itself, not a read-back of what it holds.
+    if (throughref || !infields(lval)) {
+        Val loc;
+        loc.type = ast.RefTo(held.type, at);
+        loc.SetProv(held);
+        nodevals[lval] = loc;
+    } else {
+        nodevals.erase(lval);
+    }
+}
+
 inline void TypeCheck::CheckAssign(Assign *a) {
     // A result of `a, b = f();` stands for the call's value, which a target
     // takes as `a = f()` would take it: a non-fixed one is constructed there,
@@ -3049,33 +3185,7 @@ inline void TypeCheck::CheckAssign(Assign *a) {
     auto held = lv;
     auto throughref = a->op != T_DOTASSIGN && IsPlainRef(held.type);
     if (throughref) DerefLValue(held, a->lval);
-    // A shrink only frees element storage. A field path from a variable, or
-    // from a reference to a resizable value, stays in that value's own
-    // storage (a frame object's prefix included). A path through an element,
-    // a slice or another reference stays live, and so does the pointee that
-    // `=` writes through a path ending in a reference.
-    auto owns = [&](TypeExpr *t) {
-        return t && t->kind != TY_SLICE &&
-               (t->kind != TY_REF || ClassOf(t->ref->sub) == SC_RESIZABLE);
-    };
-    auto infields = [&](Node *n) {
-        while (auto d = Is<Dot>(n)) {
-            n = d->obj;
-            if (!Is<Ident>(n) && !owns(n->exprtype)) return false;
-        }
-        auto id = Is<Ident>(n);
-        return id && id->vdef && owns(id->vdef->type);
-    };
-    // The location, evaluated before the right-hand side (HeldOperands): a
-    // reference to the slot itself, not a read-back of what it holds.
-    if (throughref || !infields(a->lval)) {
-        Val loc;
-        loc.type = ast.RefTo(held.type, a->line);
-        loc.SetProv(held);
-        nodevals[a->lval] = loc;
-    } else {
-        nodevals.erase(a->lval);
-    }
+    RecordLocation(a->lval, held, throughref, a->line);
     if (a->op == T_DOTASSIGN) { CheckRebind(a, lv); return; }
     if (lv.isvarint)
         Error(a, "varint fields are written only at construction (§3.6)");
@@ -3217,7 +3327,7 @@ inline void TypeCheck::CheckRebind(Assign *a, LVal &lv) {
             if (!v.isnull && wasplain) {
                 SetNarrowed(lv.var, NarrowedRef(target, a->line));
             } else {
-                lv.var->narrowed = nullptr;
+                KillNarrow(lv.var);
             }
         }
     } else {

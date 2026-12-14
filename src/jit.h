@@ -30,6 +30,13 @@ inline string JitLibPath(const string &exedir) {
         fclose(f);
         return beside;
     }
+    #ifdef GOOSE_INSTALL_TCC_LIB_PATH
+        auto installed = (filesystem::path(exedir) / GOOSE_INSTALL_TCC_LIB_PATH).generic_string();
+        if (auto f = fopen(cat(installed, "/include/tccdefs.h").c_str(), "rb")) {
+            fclose(f);
+            return installed;
+        }
+    #endif
     return staged;
 }
 
