@@ -2716,9 +2716,12 @@ inline bool TypeCheck::HolderMayPointInto(VarDef *holder, VarDef *arr, TypeExpr 
         }
     }
     // Whatever a store put there, or a view derived from it later, lies in a
-    // slot of the holder's type.
+    // slot of the holder's type. Its top-level qualifiers do not change which
+    // references it holds, so it is asked as declared: loading a const holder
+    // would make a fresh node each time (LoadType), a cache entry nothing
+    // asks for again.
     if (!pathslive && holder->type && !IsRefOrSlice(holder->type) &&
-        !CanHoldViewInto(LoadType(holder->type), arrtype))
+        !CanHoldViewInto(holder->type, arrtype))
         return false;
     auto contains = [&](TypeExpr *pt) { return !arrtype || CanContain(arrtype, pt); };
     auto found = [&](size_t i, TypeExpr *through) {
