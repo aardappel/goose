@@ -2907,9 +2907,8 @@ def main():
     def claims_report():
         from claims_report import check_claims_report
         try:
-            check_claims_report(exe, gendir)
-            r.ok("goose claims: each function's removed checks with the facts that proved "
-                 "them, and its kept ones with why")
+            n = check_claims_report(exe, gendir)
+            r.ok(f"goose claims: reasons for removed and kept checks, and reports for {n} fixtures")
         except (RuntimeError, OSError, subprocess.TimeoutExpired) as e:
             r.fail("goose claims", str(e))
     r.show_task(claims_report)

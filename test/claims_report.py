@@ -4,11 +4,18 @@ facts the proofs went through (a for loop's bounds, an assert, an if
 condition, declarations, what every call site passes) with how many checks
 each served, and each kept check with why. It goes to stdout; a checkfree
 function that keeps a check is still the error it is under goose check, after
-the report. Compiled at -O0 here, so each function is judged as itself rather
-than inlined into main, and the reasons are those of its own body."""
+the report. The exact report below is for -O0, so each function is judged
+as itself and the reasons are those of its own body."""
+import argparse
+import os
+import re
+import sys
 import tempfile
 from pathlib import Path
 
+HERE = Path(__file__).resolve().parent
+if __name__ == "__main__":
+    sys.path.insert(0, str(HERE.parent / "scripts"))
 import toolchain as tc
 
 SOURCE = """\
@@ -68,6 +75,21 @@ main (claims.goose:23)
 6 of 7 bounds checks removed
 """
 
+def bounds_fixtures():
+    """The bounds-check regressions and other positive fixtures with index
+    types, narrow integers or limited arrays."""
+    bounds = re.compile(r"//\s*bce:|\b[iu](?:8|16|32)\b|\bu64\s+(?:in|upto)\b|\[\s*\.\.(?!\s*\])")
+    for f in sorted(HERE.glob("*/*.goose")):
+        if f.parent.name in ("errors", "errors_tc", "lsp") or f.name == "lexer_tokens.goose":
+            continue
+        if f.parent.name == "goose_in_goose" and f.name != "main.goose":
+            continue
+        text = f.read_text(encoding="utf-8")
+        if text.startswith(("// parse-only", "// xfail:")) or re.search(r"^// error:", text, re.M):
+            continue
+        if f.stem.startswith("bce") or bounds.search(text):
+            yield f
+
 
 def check_claims_report(exe, base):
     """Raises RuntimeError on a failure."""
@@ -96,3 +118,19 @@ def check_claims_report(exe, base):
         code, out, err = tc.run_capture([exe, "claims", "--no-bce", "claims.goose"], cwd=root)
         if code == 0 or "--no-bce" not in err:
             raise RuntimeError(f"claims: --no-bce was accepted (exit {code}):\n{out}{err}")
+    # Only claims builds the reasons and checks that every edge has one.
+    fixtures = list(bounds_fixtures())
+    for f in fixtures:
+        code, out, err = tc.run_capture([exe, "claims", f])
+        if code != 0 or not out.endswith(" bounds checks removed\n"):
+            raise RuntimeError(f"claims: {f.name} (exit {code}) printed:\n{out}{err}")
+    return len(fixtures)
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--exe", help="the goose compiler to test")
+    exe = tc.find_goose(ap.parse_args().exe)
+    os.environ["GOOSE_HOME"] = str(tc.REPO_ROOT / "build" / "goose-home")
+    n = check_claims_report(exe, tc.REPO_ROOT / "build" / "gen")
+    print(f"goose claims passed on the report checks and {n} fixtures")

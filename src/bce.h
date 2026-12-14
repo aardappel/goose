@@ -118,9 +118,9 @@
 // Reasons (goose claims): every fact keeps the node whose walk stated it
 // (Fact::why, from curnode), and each one-shot base the node that made it. A
 // proven query asked again with Explain follows the shortest path back and
-// names its edges: those statements, what every call site passes (a fact
-// with no node, from SeedEntryFacts), or the axiom behind an edge (a
-// variable's type, index type or invariant, a limited array's capacity).
+// names its edges: those statements, what every call site passes (marked
+// by SeedEntryFacts), or the axiom behind an edge (a variable's type,
+// index type or invariant, a limited array's capacity).
 // Nothing is recorded or explained unless the report was asked for, beyond
 // the node pointer each fact carries.
 //
@@ -329,10 +329,14 @@ struct BCE {
         }
     };
 
-    // l <= r + c. `why` is the node whose walk stated it, null for what a
-    // specialization's call sites grant it at entry (SeedEntryFacts): what
-    // `goose claims` names as the reason a removed check could not fire.
+    // l <= r + c. `why` is the node whose walk stated it, EntryWhy() for
+    // what every call site passes, or null for a fact with no known reason.
     struct Fact { Base l, r; int64_t c; Node *why = nullptr; };
+    // A distinct node marks entry facts without enlarging Fact.
+    static Node *EntryWhy() {
+        static Block entry(Line {});
+        return &entry;
+    }
     struct Term { bool ok = false; Base b; int64_t off = 0; };
 
     // A one-shot base that is an exact multiple of a term, tmp == x * m, or
@@ -938,9 +942,14 @@ struct BCE {
     // target, which is what relating a call's arguments pairwise needs. The
     // graph is the facts and the bases they name, few enough to sit in place.
     // With `rev`, the paths run the other way: from each base in `to` to `l`.
-    // With `why`, the reasons for the path to to[0] are added to it (Explain).
-    small_vector<int64_t, 4> DistsFrom(Base l, span<const Base> to, bool rev = false,
-                                       map<string, Line> *why = nullptr) {
+    small_vector<int64_t, 4> DistsFrom(Base l, span<const Base> to, bool rev = false) {
+        return DistsFromT<false>(l, to, rev, nullptr);
+    }
+    // With WHY, Explain collects the reasons on the path to `to[0]`.
+    // The ordinary instantiation keeps none of that bookkeeping.
+    template <bool WHY>
+    small_vector<int64_t, 4> DistsFromT(Base l, span<const Base> to, bool rev,
+                                        map<string, Line> *why) {
         small_vector<Base, 16> nodes = { Zero(), l };
         auto add = [&](const Base &b) {
             for (auto &x : nodes) if (x == b) return;
@@ -970,58 +979,47 @@ struct BCE {
         };
         struct Edge { int a, b; int64_t w; };
         small_vector<Edge, 32> edges;
-        // Each edge's reason, kept only when one is asked for, as `srcs`.
+        // Push each edge with its reason. Only Explain keeps the reasons.
         small_vector<EdgeSrc, 32> srcs;
-        auto src = [&](uint8_t kind, Node *n = nullptr, VarDef *v = nullptr, int pid = -1) {
-            if (why) srcs.push_back({ kind, n, v, pid });
+        auto edge = [&](Edge e, [[maybe_unused]] int kind, [[maybe_unused]] Node *n = nullptr,
+                        [[maybe_unused]] VarDef *v = nullptr, [[maybe_unused]] int pid = -1) {
+            edges.push_back(e);
+            if constexpr (WHY) srcs.push_back({ (uint8_t)kind, n, v, pid });
         };
-        for (auto &f : flow.facts) {
-            edges.push_back({ idx(f.l), idx(f.r), f.c });
-            src(ES_FACT, f.why);
-        }
+        for (auto &f : flow.facts)
+            edge({ idx(f.l), idx(f.r), f.c }, ES_FACT, f.why);
         for (size_t i = 0; i < nodes.size(); i++) {
             auto &b = nodes[i];
             if (b.kind == BK_LEN) {
-                edges.push_back({ 0, (int)i, 0 });         // 0 <= len.
-                src(ES_NONE);
+                edge({ 0, (int)i, 0 }, ES_NONE);   // 0 <= len.
                 // len <= 2^48 (§10.4), or a limited array's capacity.
                 auto cap = places[b.id].cap;
                 auto limited = cap >= 0 && cap < LENMAX;
-                edges.push_back({ (int)i, 0, limited ? cap : LENMAX });
-                src(limited ? ES_CAP : ES_NONE, nullptr, nullptr, b.id);
+                edge({ (int)i, 0, limited ? cap : LENMAX }, limited ? ES_CAP : ES_NONE,
+                     nullptr, nullptr, b.id);
             } else if (b.kind == BK_TMP) {
                 auto it = tmpival.find(b.id);
                 if (it != tmpival.end()) {
-                    auto n = b.id < (int)tmpwhy.size() ? tmpwhy[b.id] : nullptr;
-                    edges.push_back({ 0, (int)i, SatSub(0, it->second.first) });
-                    src(ES_TMP, n);
-                    edges.push_back({ (int)i, 0, it->second.second });
-                    src(ES_TMP, n);
+                    auto n = WHY && b.id < (int)tmpwhy.size() ? tmpwhy[b.id] : nullptr;
+                    edge({ 0, (int)i, SatSub(0, it->second.first) }, ES_TMP, n);
+                    edge({ (int)i, 0, it->second.second }, ES_TMP, n);
                 }
             } else if (b.kind == BK_VAR) {
                 auto v = varof[b.id];
                 auto t = v->type;
                 if (t && t->kind == TY_INT && IntBits(t->intstorage) < 64) {
                     auto [lo, hi] = IntRange(t->intstorage);
-                    edges.push_back({ 0, (int)i, -lo });
-                    src(ES_INTTYPE, nullptr, v);
-                    edges.push_back({ (int)i, 0, hi });
-                    src(ES_INTTYPE, nullptr, v);
+                    edge({ 0, (int)i, -lo }, ES_INTTYPE, nullptr, v);
+                    edge({ (int)i, 0, hi }, ES_INTTYPE, nullptr, v);
                 }
-                if (Ge0(v)) {
-                    edges.push_back({ 0, (int)i, 0 });
-                    src(ES_GE0, nullptr, v);
-                }
+                if (Ge0(v)) edge({ 0, (int)i, 0 }, ES_GE0, nullptr, v);
                 if (IsIndexT(t)) {
-                    edges.push_back({ 0, (int)i, 0 });   // Unsigned, u64 too.
-                    src(ES_INDEXTYPE, nullptr, v);
+                    edge({ 0, (int)i, 0 }, ES_INDEXTYPE, nullptr, v);   // Unsigned, u64 too.
                     auto at = t->ix->arr ? t->ix->arr->type : nullptr;
                     if (at && IsArrayKind(at, A_FIXED) && at->arr->size >= 0) {
                         auto upper = at->arr->size + (t->ix->upto ? 0 : -1);
-                        if (upper >= 0) {
-                            edges.push_back({ (int)i, 0, std::min(upper, LENMAX) });
-                            src(ES_INDEXTYPE, nullptr, v);
-                        }
+                        if (upper >= 0)
+                            edge({ (int)i, 0, std::min(upper, LENMAX) }, ES_INDEXTYPE, nullptr, v);
                     }
                 }
                 auto it = lelen.find(v);
@@ -1029,10 +1027,7 @@ struct BCE {
                     for (auto [pid, c] : it->second) {
                         if (!LeLenHolds(b, v, pid)) continue;
                         auto li = idx(LenBase(pid));
-                        if (li >= 0) {
-                            edges.push_back({ (int)i, li, c });
-                            src(ES_LELEN, nullptr, v, pid);
-                        }
+                        if (li >= 0) edge({ (int)i, li, c }, ES_LELEN, nullptr, v, pid);
                     }
             }
         }
@@ -1042,18 +1037,16 @@ struct BCE {
                 auto [pid, slack] = IndexBoundOf(nodes[i]);
                 if (pid < 0) continue;
                 auto li = idx(LenBase(pid));
-                if (li >= 0) {
-                    edges.push_back({ (int)i, li, slack });
-                    src(ES_INDEXTYPE, nullptr,
-                        nodes[i].kind == BK_VAR ? varof[nodes[i].id] : nullptr, pid);
-                }
+                if (li >= 0)
+                    edge({ (int)i, li, slack }, ES_INDEXTYPE, nullptr,
+                         WHY && nodes[i].kind == BK_VAR ? varof[nodes[i].id] : nullptr, pid);
             }
         small_vector<int64_t, 16> dist;
         dist.resize(nodes.size(), INF);
         dist[idx(l)] = 0;
         // The edge each base's distance last came over, for `why`.
         small_vector<int, 16> pred;
-        if (why) pred.resize(nodes.size(), -1);
+        if constexpr (WHY) pred.resize(nodes.size(), -1);
         for (size_t round = 0; round < nodes.size(); round++) {
             auto changed = false;
             for (size_t k = 0; k < edges.size(); k++) {
@@ -1064,23 +1057,24 @@ struct BCE {
                 if (nd < dist[b]) {
                     dist[b] = nd;
                     changed = true;
-                    if (why) pred[b] = (int)k;
+                    if constexpr (WHY) pred[b] = (int)k;
                 }
             }
             if (!changed) break;
         }
-        // Every edge above is pushed with its reason; a new one without
-        // would shift the rest, so then nothing is named.
-        assert(!why || srcs.size() == edges.size());
-        if (why && !to.empty() && srcs.size() == edges.size()) {
-            // Back from the target along the edges that set each distance;
-            // the steps are bounded in case saturation left a cycle.
-            auto at = idx(to[0]);
-            for (size_t steps = 0; at >= 0 && pred[at] >= 0 && steps < nodes.size(); steps++) {
-                auto &e = edges[pred[at]];
-                auto [l, d] = Describe(srcs[pred[at]]);
-                if (!d.empty()) why->emplace(d, l);
-                at = rev ? e.b : e.a;
+        // A missing reason would shift the rest, so then nothing is named.
+        if constexpr (WHY) {
+            assert(srcs.size() == edges.size());
+            if (!to.empty() && srcs.size() == edges.size()) {
+                // Follow the edges that set each distance back from the target.
+                // Bound the steps in case saturation left a cycle.
+                auto at = idx(to[0]);
+                for (size_t steps = 0; at >= 0 && pred[at] >= 0 && steps < nodes.size(); steps++) {
+                    auto &e = edges[pred[at]];
+                    auto [where, d] = Describe(srcs[pred[at]]);
+                    if (!d.empty()) why->emplace(d, where);
+                    at = rev ? e.b : e.a;
+                }
             }
         }
         small_vector<int64_t, 4> r;
@@ -2460,12 +2454,15 @@ struct BCE {
                 bs[k] = VarBase(p);
             }
         }
+        auto outer = curnode;
+        if (claims) curnode = EntryWhy();
         for (auto x = 0; x < n; x++)
             for (auto y = 0; y < n; y++) {
                 auto cv = S.c[x * n + y];
                 if (x != y && ok[x] && ok[y] && cv != INF && cv != INT64_MIN)
                     AddFactB(bs[x], bs[y], cv);
             }
+        curnode = outer;
     }
 
     // ------------------------------------------------------------------
@@ -2893,8 +2890,8 @@ struct BCE {
         auto vl = e.v ? e.v->line : Line {};
         switch (e.kind) {
             case ES_FACT:
-                if (!e.n) return { Line {}, "what every call site passes" };
-                return { e.n->line, NodeText(e.n) };
+                if (e.n == EntryWhy()) return { Line {}, "what every call site passes" };
+                [[fallthrough]];
             case ES_TMP:
                 if (!e.n) return {};
                 return { e.n->line, NodeText(e.n) };
@@ -2917,7 +2914,7 @@ struct BCE {
     // Adds to `why` the reasons on the shortest proof of l <= r + c.
     void Explain(Base l, Base r, map<string, Line> &why) {
         if (l == r) return;
-        DistsFrom(l, span(&r, 1), false, &why);
+        DistsFromT<true>(l, span(&r, 1), false, &why);
     }
 
     int claimfile = -1;             // The file of the function a claim is reported in,
