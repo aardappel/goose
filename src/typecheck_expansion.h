@@ -110,7 +110,7 @@ inline Node *TypeCheck::ExpansionConstant(Node *n, set<VarDecl *> &visiting, con
         auto i = ast.New<IntLit>(n->line, v.ival, string_view {}, v.uns);
         // An unannotated named literal keeps its ordinary adaptability.
         // Arithmetic still follows ConstIntValue's evaluation widths.
-        if (auto id = Is<Ident>(n)) {
+        if (auto id = Is<Ident>(n); id && !id->genericint) {
             auto g = ast.LookupGlobal(id->name, id->ns);
             if (g && !g->type && g->defs[0]->constlit) literal = true;
         }

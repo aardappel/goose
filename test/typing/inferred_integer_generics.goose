@@ -23,6 +23,17 @@ fn nested(a: u8[..3]&) -> i64 {
     local(a) + N
 }
 
+fn const_for_shadow<i64 N>(a: u8[..N]&) {
+    const for <N> in [1, 2] {
+        var z: i64[..N] = [];
+        print(N, " ", z.cap);
+    }
+}
+
+fn match_generic<i64 N>(x: i64, a: u8[..N]&) -> i64 {
+    match x { N => 1, _ => 2 }
+}
+
 fn main() {
     var a: u8[..3] = [];
     var b: u8[..7] = [];
@@ -34,5 +45,7 @@ fn main() {
     let x = duplicate([1, 2, 3]);
     let y = duplicate([4, 5]);
     print(x.len, " ", y.len, " ", x[2], " ", y[1]);
+    const_for_shadow(a);
+    print(match_generic(3, a));
     print(N);
 }

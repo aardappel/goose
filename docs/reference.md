@@ -797,10 +797,11 @@ can.
 The `k` of `T[k]` and `T[..k]`, and the count of a fill literal `[v; n]`,
 is a constant expression: literals, named constants, arithmetic on them,
 and the `.len` of a global whose length is fixed by its declaration (`const
-names = ["a", "bc"]; var counts: i64[names.len];`). A type parameter is a
-type, never a size: `fn f<N>(a: i64[N])` is an error, since there are no
-size parameters. A local that hides a global's name is not a constant
-either. Spec §3.3.
+names = ["a", "bc"]; var counts: i64[names.len];`). An integer generic
+parameter names a compile-time `i64` value: `fn f<i64 N>(a: u8[..N]&)`
+infers `N` from the static capacity of `a`. A plain `<N>` is a type
+parameter, not a size: `fn f<N>(a: i64[N])` is an error. A local that hides
+a global's name is not a constant either. Spec §3.3.
 
 ### Element restrictions
 
