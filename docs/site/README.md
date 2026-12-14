@@ -15,8 +15,7 @@ The command needs pandoc 2.11 or later on PATH. The pages are written to
 `build/site`; open `build/site/index.html` in a browser. `--check` verifies
 every internal link and fragment of the built site, including the `spec §`
 links between documents and the URLs in the generated search index, and
-fails on a broken one. Run `python docs/site/test_search.py` for the
-focused search-index regression tests (using the same pandoc on PATH).
+fails on a broken one, so the check covers the search index on every build.
 
 | File | Role |
 |---|---|
