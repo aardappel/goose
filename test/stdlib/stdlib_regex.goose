@@ -218,10 +218,12 @@ fn main() {
           token.skip == regex::Skip.Prefix, " ", key.skip == regex::Skip.Line, " ",
           regex::count(first, lines), " ", regex::count(start, lines), " ", regex::count(last, lines), " ",
           regex::count(ends, lines) == 3000);
+    // Anchored at the start of the text: one attempt there, nothing to skip to.
+    print(regex::compile("^GET /").skip == regex::Skip.Scan, " ", regex::compile("\\Aab|\\Acd").skip == regex::Skip.Scan);
 
     // Errors, and the regex a malformed pattern gives.
     let bad = ["[", "[a", "(", "(a", "a)", "*a", "+", "a{", "a{1", "a{x}", "a{2,1}", "a{1001}",
-               "\\", "\\q", "\\xg1", "[z-a]", "(?x)", "(?P<n", "[[a]]", "[a--b]", "[\\w&&x]", "\\b{start}", "(?R)",
+               "\\", "\\q", "\\xg1", "[z-a]", "(?x)", "(?P<n", "[[a]]", "[a--b]", "[\\w&&x]", "\\b{start}", "\\<", "\\>", "(?R)",
                "(?:a{1000}){20}", "[ab]*a[ab]{20}"];
     for p in bad {
         var err: u8[>..] = [];

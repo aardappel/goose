@@ -117,6 +117,7 @@ x*\b on ab c => 0,0 2,2 3,3 4,4
 (?m)$|()(?s:.)b|(?s:.) on A.b => 0,1|-1,-1 1,3|1,1
 true true 0 true true
 true true true true 1 0 1 true
+true true
 regex: unclosed class at offset 1 in [ / false 0 -1 -1
 regex: unclosed class at offset 2 in [a / false 0 -1 -1
 regex: unclosed group at offset 1 in ( / false 0 -1 -1
@@ -139,6 +140,8 @@ regex: nested classes are not supported at offset 1 in [[a]] / false 0 -1 -1
 regex: class set operations are not supported at offset 3 in [a--b] / false 0 -1 -1
 regex: class set operations are not supported at offset 3 in [\w&&x] / false 0 -1 -1
 regex: unsupported word boundary at offset 0 in \b{start} / false 0 -1 -1
+regex: unsupported word boundary at offset 0 in \< / false 0 -1 -1
+regex: unsupported word boundary at offset 0 in \> / false 0 -1 -1
 regex: unsupported flag at offset 2 in (?R) / false 0 -1 -1
 regex: the pattern is too large: (?:a{1000}){20} / false 0 -1 -1
 regex: the pattern's DFA would be too large: [ab]*a[ab]{20} / false 0 -1 -1

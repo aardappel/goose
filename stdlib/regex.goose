@@ -32,7 +32,7 @@
 // the byte before it (none, `\n`, a word byte or another), and holds its
 // assertions and its match over until the next byte, or the end of the
 // text, settles them, as the crate's DFAs do. Patterns without assertions
-// are built and searched as before.
+// need none of this.
 //
 // Not supported: CRLF mode (?R), the other word boundaries (`\b{start}`,
 // `\<` and the like), class set operations, and patterns too large to
@@ -392,6 +392,7 @@ fn build(pattern: u8[:], err: u8[>..]&, aborts: bool) -> Regex {
             let c = pattern[pos];
             if c == 'A' { pos++; return assertion(Look.TextStart); }
             if c == 'z' { pos++; return assertion(Look.TextEnd); }
+            guard c != '<' && c != '>' else { return fail_at("unsupported word boundary", pos - 1); }
             if c == 'b' || c == 'B' {
                 // \b{start} and the like are the crate's other word
                 // boundaries; \b{2} is a repetition
@@ -704,15 +705,15 @@ fn build(pattern: u8[:], err: u8[>..]&, aborts: bool) -> Regex {
         }
     }
 
-    // Whether every match of node n starts at the start of a line: at the
-    // start of the text or after a newline.
-    recursive fn at_line_start(n: i32) -> bool {
+    // Whether every match of node n starts at the start of the text or, with
+    // `lines`, at the start of a line.
+    recursive fn anchored(n: i32, lines: bool) -> bool {
         match nodes[n] {
-            Look l => l.look == Look.TextStart || l.look == Look.LineStart,
-            Cat c => at_line_start(c.first) || (fixed_len(c.first) == 0 && at_line_start(c.second)),
-            Alt a => at_line_start(a.first) && at_line_start(a.second),
-            Repeat r => r.min > 0 && at_line_start(r.sub),
-            Group g => at_line_start(g.sub),
+            Look l => l.look == Look.TextStart || (lines && l.look == Look.LineStart),
+            Cat c => anchored(c.first, lines) || (fixed_len(c.first) == 0 && anchored(c.second, lines)),
+            Alt a => anchored(a.first, lines) && anchored(a.second, lines),
+            Repeat r => r.min > 0 && anchored(r.sub, lines),
+            Group g => anchored(g.sub, lines),
             _ => false,
         }
     }
@@ -769,7 +770,9 @@ fn build(pattern: u8[:], err: u8[>..]&, aborts: bool) -> Regex {
     var skip = Skip.Scan;
     var bprog: Inst[>..] = [];
     var bentry = push(bprog, Inst.Match);
-    if looks && at_line_start(root) && filter_share >= frequency('\n') / 100.0 {
+    if looks && anchored(root, false) {
+        // one attempt, at the start of the text: no place to skip to
+    } else if looks && anchored(root, true) && filter_share >= frequency('\n') / 100.0 {
         skip = Skip.Line;
         inner = [false; 256];
         inner['\n'] = true;
