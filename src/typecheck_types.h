@@ -708,9 +708,6 @@ inline void TypeCheck::ValidateLinear(TypeExpr *t, Line l, int pos) {
         Error(l, cat("linear qualifies a reference, a slice, a struct or an integer handle, not ",
                      TypeStr(ast.BorrowedOf(t)),
                      IsRelRef(t) ? ": a linear relative link has a fixed width" : ""));
-    if (pos == VT_POINTEE)
-        Error(l, cat("a reference to a linear value borrows it, as its plain type: write ",
-                     TypeStr(ast.BorrowedOf(t)), "&, not (", TypeStr(t), ")&"));
     if (pos == VT_GLOBAL && !LinearEmptyable(t))
         Error(l, cat("a global of type ", TypeStr(t), " would hold its obligation for good: a "
                      "global has no scope exit, and nothing could consume it; keep it in a "
@@ -858,6 +855,9 @@ inline void TypeCheck::ValidatePointee(TypeExpr *t, Line l) {
     // ones substitution makes later.
     if (t->ref->pool && t->ref->pool->type && !HasGenerics(t->ref->sub)) ValidatePool(t);
     ValidateType(t->ref->sub, l, VT_POINTEE);
+    if (t->ref->sub->lq)
+        Error(l, cat("a reference to a linear value borrows it, as its plain type: write ",
+                     TypeStr(ast.BorrowedOf(t->ref->sub)), "&, not (", TypeStr(t->ref->sub), ")&"));
     if (t->ref->lenstorage >= 0 && ClassOf(t->ref->sub) == SC_ROOT)
         Error(l, "root struct references must be plain references, not relative references");
 }
