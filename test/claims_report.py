@@ -75,6 +75,20 @@ main (claims.goose:23)
 6 of 7 bounds checks removed
 """
 
+SPECIALIZATIONS = """\
+fn get<T>(a: T[>..]&, k: i64) -> T {
+    a[k]
+}
+
+fn main() {
+    var a: i64[>..] = [];
+    var f: f64[>..] = [];
+    for i in 20 { a.push(i); f.push(0.0); }
+    print(get(a, 3), get(f, a[19]));
+}
+"""
+
+
 def bounds_fixtures():
     """The bounds-check regressions and other positive fixtures with index
     types, narrow integers or limited arrays."""
@@ -107,6 +121,12 @@ def check_claims_report(exe, base):
         code, out, err = tc.run_capture([exe, "claims", "claims.goose"], cwd=root)
         if code != 0 or not out.endswith(" of 7 bounds checks removed\n"):
             raise RuntimeError(f"claims: goose claims (exit {code}) printed:\n{out}{err}")
+        # The first copy removed a[3]. The second kept a[k], so both the
+        # text and the reason must come from the second copy.
+        tc.write_text(root / "get.goose", SPECIALIZATIONS)
+        code, out, err = tc.run_capture([exe, "claims", "-O2", "get.goose"], cwd=root)
+        if code != 0 or "  kept at line 2: a[k]: nothing shows k >= 0\n" not in out:
+            raise RuntimeError(f"claims: get (exit {code}) printed:\n{out}{err}")
         # A checkfree function that keeps a check: the report, then the error.
         tc.write_text(root / "kept.goose", SOURCE.replace("lo > a.len - 4", "lo > a.len"))
         code, out, err = tc.run_capture([exe, "claims", "-O0", "kept.goose"], cwd=root)

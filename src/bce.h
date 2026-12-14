@@ -2925,13 +2925,13 @@ struct BCE {
                      std::initializer_list<pair<Base, Base>> proof) {
         if (!claims) return;
         auto &c = claimout[{ n->line.fileidx, n->line.line, n->line.col }];
-        if (c.what.empty()) {
-            c.line = n->line;
-            c.what = ExprText(n);
-        }
+        c.line = n->line;
         if (!removed) {
-            if (!c.kept) c.keptwhy = keptwhy;
-            c.kept = true;
+            if (!c.kept) {
+                c.kept = true;
+                c.what = ExprText(n);
+                c.keptwhy = keptwhy;
+            }
             return;
         }
         if (fnspans.empty())
