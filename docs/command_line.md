@@ -388,18 +388,15 @@ found one that is not, and 2 when a file does not parse or cannot be read or
 written, or an option is wrong. [editors.md](editors.md#formatting) shows how
 to format on save.
 
-To check only changed Goose files, run this from the repository root:
+To check only changed Goose files from the repository root:
 
 ```bash
-git diff --name-only -z --diff-filter=ACMR HEAD -- '*.goose' | goose format --check --files0-from -
+git diff --name-only -z --diff-filter=ACMR HEAD -- '*.goose' | xargs -0 -r goose format --check
 ```
 
-`--files0-from -` reads paths from standard input instead of the command
-line. Each path ends in a NUL byte, so spaces and line breaks are part of
-the name. Even `-` and `--check` in the list are literal paths. Directories
-work as above. An empty list does nothing. An empty path or a missing final
-NUL is an error (exit 2) before any file is changed. Omit `--check` to
-rewrite the listed files.
+`-z` preserves names containing spaces or other characters, and `-r` makes
+an empty changed-file list a no-op. This pipeline uses the existing formatter
+interface without adding a second file-list option.
 
 ## 10. The language server
 
