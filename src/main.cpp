@@ -502,15 +502,15 @@ void ParseProgram(Ast &ast, const string &rootpath, const vector<string> &stdlib
                          return rank[a->line.fileidx] < rank[b->line.fileidx];
                      });
     // A sidecar's dylibs entry names a library some extern block declares
-    // (§7.10): the program's, one in any package it uses; a package's, one
-    // of its own. A package's blocks are those of all its files, including
-    // modules this program does not import, which only a scan of them finds
-    // (PackageExternNames); it is made only for a name no parsed block has.
+    // (§7.10): the program's, one in its own files or any package it uses;
+    // a package's, one of its own. A package's blocks are those of all its
+    // files, including optional modules, even when its entry is checked
+    // as the root file. Scan only for a name no parsed block has.
     vector<set<string>> scanned(ast.packages.size());
     vector<bool> isscanned(ast.packages.size());
     auto scannedlibs = [&](size_t p) -> const set<string> & {
         if (!isscanned[p]) {
-            PackageExternNames(ast, (int)p, &scanned[p]);
+            PackageExternNames(ast, (int)p, &scanned[p], p == 0);
             isscanned[p] = true;
         }
         return scanned[p];
@@ -526,6 +526,11 @@ void ParseProgram(Ast &ast, const string &rootpath, const vector<string> &stdlib
                 if ((p == 0 || q == p) && !ast.packages[q].stdlib && ast.packages[q].builtin < 0 &&
                     !ast.packages[q].root.empty() && scannedlibs(q).count(d.name))
                     found = true;
+            // An entry checked as the root has the same optional modules
+            // as when its package is imported. This is validation only;
+            // the program's native symbol table still uses parsed files.
+            if (!found && p == 0 && scannedlibs(0).count(d.name))
+                found = true;
             if (!found)
                 throw CompileError { cat(pkg.sidecar, ": dylibs maps ", d.name, ", which no "
                                          "extern block ", p == 0 ? "in the program" : "of the package",
@@ -686,10 +691,7 @@ void GenRuntimeHeader(const char *exe) {
     }
     out += "};\n\n}  // namespace goose\n";
     auto path = cat(dir, "../runtime_inline.h");
-    auto f = fopen(path.c_str(), "wb");
-    if (!f) throw CompileError { cat("cannot write ", path) };
-    fwrite(out.data(), 1, out.size(), f);
-    fclose(f);
+    if (!WriteFileChecked(path, out)) throw CompileError { cat("cannot write ", path) };
     printf("wrote %s (%d bytes)\n", path.c_str(), (int)out.size());
 }
 
@@ -1492,13 +1494,10 @@ int Main(int argc, char **argv) {
         else if (arg == "--emit-runtime" && i + 1 < argc) {
             auto path = argv[++i];
             auto src = RuntimeObjectSource();
-            auto f = fopen(path, "wb");
-            if (!f) {
+            if (!WriteFileChecked(path, src)) {
                 fprintf(stderr, "cannot write output file: %s\n", path);
                 return 1;
             }
-            fwrite(src.data(), 1, src.size(), f);
-            fclose(f);
             printf("wrote %s (%d bytes)\n", path, (int)src.size());
             return 0;
         }
@@ -1692,10 +1691,8 @@ int Main(int argc, char **argv) {
         string dumped;
         if (roundtrip || !dumpfile.empty()) ast.Dump(dumped);
         if (!dumpfile.empty()) {
-            auto f = fopen(dumpfile.c_str(), "wb");
-            if (!f) throw CompileError { cat("cannot write dump file: ", dumpfile) };
-            fwrite(dumped.data(), 1, dumped.size(), f);
-            fclose(f);
+            if (!WriteFileChecked(dumpfile, dumped))
+                throw CompileError { cat("cannot write dump file: ", dumpfile) };
         }
         ResolveTypeNames(ast);
         // As after the parse, which an unknown type name is part of.

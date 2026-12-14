@@ -18,6 +18,19 @@ fn fill<T>(dst: T[:], v: T) {
     for i in dst.len { dst[i] = v; }
 }
 
+// A linear type is named to a query, and to a const for, as any other is.
+fn kinds<T>() {
+    const for <U> in types<T, T[>..]> {
+        const if same<U, linear Buf?> {
+            print("linear Buf?");
+        } else const if holds_linear<U> {
+            print("linear");
+        } else {
+            print("plain");
+        }
+    }
+}
+
 fn small<T>() -> i64 {
     const assert same<T, u8> || same<T, i64>, "small takes a u8 or an i64";
     const assert LIMIT > 2 && LIMIT * 2 == 8, "LIMIT is 4";
@@ -33,6 +46,10 @@ fn main() {
     var xs = [0, 0, 0];
     fill(xs, 7);
     print(xs, " ", small<u8>(), " ", small<i64>());
+    kinds<linear Buf?>();
+    kinds<linear i64>();
+    kinds<Buf?>();
+    const for <N, A> in fields<linear Conn> { print(N); }
     const assert true, "never said";
     // `assert` after `const` begins an assertion only where a condition
     // follows: it is still a name a constant can have.

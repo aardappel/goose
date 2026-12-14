@@ -114,7 +114,7 @@ Test fixtures are grouped by category; `run_tests.py` stays at the root of `test
 | `storage/` | Relative references, pools and serialization. |
 | `threads/` | Workers, queues, shared globals, contained workers' aborts and `runtime_threads_lifecycle.c`, the native runtime lifecycle test; `host_exit.c` is the C host of `host_exit.goose`, a library build the host starts, ends with `goose_exit` and starts again (the `host_exit` task). Imported helpers live in `threads/spawn/`. |
 | `stdlib/` | Standard-library modules. |
-| `coroutines/` | `coro fn` (`docs/design/coroutines.md`): generators, resume values and results, the locals a frame keeps across yields, where a yield may stand in a statement, a coroutine calling a coroutine, one declared before or after it, coroutines declared in namespaces (`coroutines/ns/` is their library side), the fields of a frame type, frames as values in variables, fields, arrays, pools and across threads, a task table that holds the handles of its connections and its frames' slots, and the aborts of resuming a finished coroutine, reading an unfinished one's result and answering a yield with a variant it does not list. The rejections are `errors/coro_*.goose` and `errors_tc/coro_*.goose`, one per rule. |
+| `coroutines/` | `coro fn` (`docs/design/coroutines.md`): generators, resume values and results, the locals a frame keeps across yields, where a yield may stand in a statement, a coroutine calling a coroutine, one declared before or after it, one called from two coroutines whose frames a root holds, coroutines declared in namespaces (`coroutines/ns/` is their library side), the fields of a frame type, frames as values in variables, fields, arrays, pools and across threads, a task table that holds the handles of its connections and its frames' slots, and the aborts of resuming a finished coroutine, reading an unfinished one's result and answering a yield with a variant it does not list. The rejections are `errors/coro_*.goose` and `errors_tc/coro_*.goose`, one per rule. |
 | `goose_in_goose/` | A Goose-written compiler used as one multi-file bootstrap regression: build and run three generations, check a C fixed point and repeated self-checks of the stage-2 compiler, and compare JIT/native self-compilation. |
 | `audio/` | The `audio` module: the offline PCM mixer advanced by exact frame counts; the rejection of bad rates, PCM, parameters and output; voice and sound capacity and stale handles; and the threading rejection. |
 | `gfx/` | The `gfx` graphics module: headless rendering, textures, compute, frames and input, a runtime misuse, shaders from files and from the program; shader and threading rejections (fixtures with `// error:` markers). The programs hold their shaders; the shader files beside them are for the file form of `embed_shader` and `--compile-shader`. |
@@ -465,6 +465,10 @@ additional roots in order:
    name spelled through a namespace alias (`g::norm` for `geo::norm`) find
    its declaration and edit only its leaf, and that completion after `g::`
    offers the aliased namespace's names.
+   `constant_names.goose` checks that references and rename find a global where
+   only a constant can stand (array sizes, fill counts, match patterns,
+   `const if`, `const for` and `const assert`, an embed builtin's string) and
+   where a pool-relative reference or an index type names it as its array.
 4. `errors_tc/recovery/inside_braces.goose` checks errors inside struct-literal and
    match braces. They must appear at their source locations, with no extra errors.
 5. `exemplar.goose` and `errors_tc/recovery/exemplar_unchecked.goose` check queries

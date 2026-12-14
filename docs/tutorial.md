@@ -28,9 +28,9 @@
 
 This tutorial introduces Goose through examples. It assumes some experience
 with C, C++, Rust, Go, or a similar language and focuses on Goose's
-differences. Start here, then go on to
-[the language reference](reference.md), which covers the whole language topic
-by topic. Consult [the specification](goose_spec.md) for exact rules, and see
+differences. Start here, then move on to
+[the language reference](reference.md) for a complete feature-by-feature
+breakdown. Consult [the specification](goose_spec.md) for exact rules, and see
 [`samples/`](../samples/README.md) for complete programs.
 
 Much of the syntax is familiar: braces, `let`, `fn`, `struct`, and `match`.
@@ -62,7 +62,7 @@ block contains no pointers.
 words:  05 00 00 00 | 05 w o r d 0 | 05 w o r d 1 | 05 w o r d 2 | ...
 ```
 
-The memory model has four main properties:
+The memory model works like this:
 
 * Memory is a handful of big **data stacks**. Growth is a pointer bump.
 * Every dynamic value is **owned by a variable**. The only deallocation is a
@@ -73,14 +73,12 @@ The memory model has four main properties:
   compiler proves they never dangle, without annotations such as `'a` and
   without `Rc`.
 
-This model has limitations. They are listed in
-[section 18](#18-limitations), together with the rules that impose
-them and how to work with each. It also has measurable benefits: over
-sixteen benchmarks Goose runs at about **3.3x the speed of idiomatic C++**,
-roughly level with hand-tuned C++ and with the best safe Rust, while using
-**1.9x less memory** than the C++ and 1.2x less than the Rust
-([`bench/summary.md`](../bench/summary.md)). Most of the gains come from
-differences in data layout and memory management.
+[Section 18](#18-limitations) lists the limitations of this model, the rules
+behind them, and how to work around each one. On sixteen benchmarks, Goose
+runs at about **3.3x the speed of idiomatic C++**, roughly level with
+hand-tuned C++ and the best safe Rust, while using **1.9x less memory** than
+C++ and 1.2x less than Rust ([`bench/summary.md`](../bench/summary.md)). Most
+of the gains come from differences in data layout and memory management.
 
 ---
 
@@ -123,9 +121,8 @@ two threads never interleaves. There is no format string and no `<<`.
 print("answer=", 42, " ratio=", 0.75, " yes=", 3 > 2);
 ```
 
-Every value can be printed, not only scalars: arrays print as `[1, 2, 3]`,
-structs as `Point { 1, 2 }`, and a `u8` array as its bytes. The samples print
-a lot because printing is a convenient way to inspect values.
+You can print any value: arrays print as `[1, 2, 3]`, structs as
+`Point { 1, 2 }`, and `u8` arrays as their bytes.
 
 ---
 
@@ -171,8 +168,9 @@ fn total(xs: i64[:]) -> i64 {
 ```
 
 `if`, `match`, `block` and `{ }` are **expressions**: a block's value is its
-trailing expression. So there is no ternary operator, and no need to declare
-a variable and then assign it in every branch:
+trailing expression. Because they produce values, Goose needs no ternary
+operator, and you do not have to declare a variable before assigning to it in
+each branch:
 
 ```goose
 let kind  = if hp > 50 { "healthy" } else { "hurt" };
@@ -196,8 +194,8 @@ let verdict = block {
 
 `defer` runs a statement or a block when the enclosing block ends, whichever
 way it ends: the end of the block, `break`, `continue`, `return`, or a
-`return … from` passing through. The cleanup stays next to what it cleans
-up, and runs on the ways out that the code after it does not mention:
+`return … from` passing through. This keeps cleanup next to setup and ensures
+it runs even on early exits:
 
 ```goose
 guard gfx::open("demo", 640, 480, 0) else { return; }
@@ -222,8 +220,8 @@ for x, i in xs { }          // with the index
 ```
 
 Several return values are a calling convention, not a tuple type (Goose has
-no tuple type). By custom, a trailing `bool` says whether the other values
-mean anything:
+no tuple type). By convention, a trailing `bool` indicates whether the other
+return values are valid:
 
 ```goose
 fn divide(a: i64, b: i64) -> i64, bool {
@@ -239,7 +237,7 @@ use `=`: `q, ok = divide(9, 3);`.
 
 Only `return` and a call's results carry several values, so a branch cannot
 end in `a, b`. `return if c { 1, 2 } else { 3, 4 };` is an error; instead,
-each branch returns on its own, as in `divide`.
+each branch returns directly, as in `divide`.
 
 Trailing parameters can have defaults, which a call may leave out:
 
@@ -255,17 +253,18 @@ A default is evaluated at each call that leaves it out. It can refer to the
 same things a top-level declaration can (globals, constants and functions),
 but never to the caller's variables, even ones with matching names.
 
-Three arithmetic rules need particular attention:
+Pay attention to these arithmetic rules:
 
 **Arithmetic happens at the operands' own width.** `u8 + u8` is an 8-bit add.
 A narrower type widens into a wider one implicitly; nothing narrows without
 `as` (range-checked in debug) or `as!` (never checked). `u32 + i32` is a
-compile error that asks which one you meant; the language does not silently
-promote both to 64 bits. The declared widths determine the operation.
+compile error; you have to pick a width explicitly, because the language does
+not silently promote both to 64 bits. The declared widths determine the
+operation.
 
 Integers become floats implicitly, so `n * x` with `x: f32` is an `f32`
 multiply; a float becomes an integer only through `as`. A float literal has
-no width of its own, and neither does an expression made of float literals
+no fixed width, and neither does an expression made of float literals
 and integers: `n * 0.5` is computed in `f32` when it is passed to an `f32`
 parameter, and is an `f64` in `let h = n * 0.5;`. An `if` or `match` whose
 branches are all literals adapts to its context as a literal does. A branch
@@ -280,9 +279,9 @@ picks a type or an operation's width, as in `let id = b as i32;` or
 `(a as i64) * b`, is not redundant and gets no warning.
 
 **`%` is Euclidean.** The result is in `[0, |b|)` and never negative, at
-every integer type. So `x % n` is a valid index into a length-`n` array for
-*any* `x`, and the compiler can drop the bounds check instead of demanding a
-guard you know is redundant.
+every integer type. That means `x % n` is a valid index into a length-`n` array
+for *any* `x`, and the compiler can drop the bounds check instead of demanding
+a redundant guard.
 
 ```goose
 print(-7 % 3, " ", 7 % -3);       // 2 1
@@ -308,24 +307,22 @@ A data stack is a multi-gigabyte address-space reservation with a bump
 pointer. There is no other memory system: no `malloc`, no free list, no GC,
 no reference counting and no destructors.
 
-So every dynamic value is owned by a variable, and the rules that make this
-work are:
+Every dynamic value is owned by a variable:
 
 1. Values are pushed in lifetime order and popped **en masse** when the
    owning scope exits.
-2. At most one *resizable* value is live per stack, and it is the topmost
-   thing on that stack for its entire lifetime. So growth is a pointer bump
-   with no capacity check, and the value **never moves**.
+2. At most one *resizable* value is live per stack, and it stays on top of
+   that stack for its entire lifetime. Growth is a pointer bump with no
+   capacity check, and the value **never moves**.
 
-The compiler proves all of this statically. There is no runtime bookkeeping
-beyond the bump pointers.
+The compiler proves this statically, so the runtime only tracks the bump
+pointers.
 
-"One resizable per stack" sounds alarming until you notice the plural in
-"N data stacks": three growable arrays alive at once get three stacks, and a
-stack is reused as soon as a scope frees it. N is whatever the deepest point
-of your program needs, computed once at compile time. An unused stack needs
-only reserved address space. You never write any of this down: the language
-has no syntax for stacks.
+Multiple growable arrays can be alive at once because the compiler assigns
+separate data stacks: three live arrays get three stacks, and each stack is
+reused as soon as a scope frees it. N is whatever the deepest point of your
+program needs, computed once at compile time. An unused stack uses only
+reserved address space, and you never specify stacks in source code.
 
 ### Leaving a scope frees its data
 
@@ -357,10 +354,10 @@ print(items.len, " items, first is ", items[0]);
 1000000 items, first is Item { 1, 99.5 }
 ```
 
-Neither a `vector<T>` nor a `Vec<T>` can promise that: both reallocate, which
-invalidates references into them. This property is why so much Goose code
-holds typed references where the equivalent Rust code holds `u32` indices
-into an arena, and it accounts for a good share of the benchmark gains.
+Neither `vector<T>` nor `Vec<T>` guarantees that, because reallocation
+invalidates existing references. As a result, Goose code often uses typed
+references where Rust uses `u32` indices into an arena, which drives much of
+the benchmark speedup.
 
 `push` returns a reference to the element it just made, which is the
 idiomatic way to link up data you are building.
@@ -387,8 +384,8 @@ function that needs its own copy calls `copy`.
 
 ## 5. The array family
 
-Goose has no single "array type". It has several, and they differ only in
-what can happen to their size.
+Goose has a family of array types that differ only in how their size can
+change.
 
 | Type | What it is | Metadata |
 |---|---|---|
@@ -400,15 +397,15 @@ what can happen to their size.
 | `T[>..]` | *resizable*, **grow-only**: the workhorse | a length, kept by the owner |
 | `T[>..<]` | *resizable*, **grow-shrink**: stacks, queues, heaps | a length, kept by the owner |
 
-All but the two resizables are stored as `[metadata][elements...]`, inline
-in whatever holds them (a variable, a struct field, an element of another
-array) and packed, with no pointer to a separate element block. A `T[..k]`
-reserves room for all `k` elements wherever it sits. Its length takes the
-smallest unsigned type that can count to `k`: a `u8` up to 255, a `u16` up
-to 65535. That is no limit on `k`: a `u8[..300]` has a `u16` length.
+All except the two resizable kinds are stored inline and packed as
+`[metadata][elements...]` inside their parent (a variable, struct field, or
+enclosing array), with no pointer to a separate block. A `T[..k]` reserves
+space for all `k` elements inline, using the smallest unsigned integer that can
+represent `k` for its length (`u8` up to 255, `u16` up to 65535, and so on:
+`u8[..300]` uses a `u16` length).
 
-A resizable's elements instead sit on top of a data stack (section 4),
-where they can grow, and the variable that owns them keeps the length.
+A resizable array's elements live on top of a data stack (section 4) so they
+can grow, while the owning variable stores the length.
 
 ```goose
 var fixed: i32[4] = [1, 2, 3, 4];
@@ -451,7 +448,7 @@ Some things work differently from a `std::vector` or a `Vec`:
   one-per-stack rule below is copied into a `T[]`:
   `let done: i64[] = copy(grow);`.
 
-Which to reach for:
+Which kind to use:
 
 * **`[>..]` is the default.** Use it for arenas, pools, string builders, tree
   storage, and scratch space refilled between phases. "Grow-only" guarantees
@@ -460,7 +457,7 @@ Which to reach for:
 * **`[>..<]`** for a stack or priority queue. The restriction is that
   references into it may be held in variables only, never in storage, so
   that the compiler can track them when it checks a shrink.
-* **`[..k]` / `[..]`** when the array must sit inline inside something else,
+* **`[..k]` / `[..]`** when the array must live inline inside another value,
   such as a 16-byte name inside a struct or a small list inside an array
   element.
 * **`[]` / `[varint]`** for finished data: a string in a record, a node in a
@@ -473,12 +470,11 @@ only to those two. The other kinds can go anywhere.
 
 ## 6. Strings are byte arrays
 
-There is no string type. A string is any array-family type with `u8`
-elements, and which one you pick says what you want:
+Strings are `u8` arrays, and the array kind determines how the string is
+stored:
 
 * `u8[>..]` — a builder. Appending is a pointer bump.
-* `u8[]` / `u8[varint]` — a finished string, stored inline in whatever holds
-  it.
+* `u8[]` / `u8[varint]` — a finished string, stored inline inside its parent.
 * `u8[..16]` — a small string that lives inside a struct with no indirection.
 * `u8[:]` — a *view* of somebody else's bytes. A string literal is one of
   these, specifically a `const u8[:]`, since literals live in read-only
@@ -518,12 +514,10 @@ usage: wc [-l] file
 words.push(str("word", i));         // written straight into the new element
 ```
 
-There is no temporary string that is then copied into the array. The
-copy-free construction guarantee
-([spec §4.3](goose_spec.md#43-the-in-place-construction-guarantee)) says
-that a constructed value is always built in its final location, which is
-passed down through calls, and that the compiler must not need to fall back
-to building it somewhere else first.
+No temporary string is created and copied. Under the copy-free construction
+guarantee ([spec §4.3](goose_spec.md#43-the-in-place-construction-guarantee)),
+every constructed value is built directly in its final location, which callers
+pass down, with no fallback copy.
 
 Slicing text copies nothing, because a slice is a pointer and a count into
 bytes that already exist:
@@ -556,8 +550,8 @@ let cmd = words("  go   north ");
 print(cmd.len, " words: ", cmd);          // 2 words: ["go", "north"]
 ```
 
-A struct can also hold its strings inline, so an array of such structs is
-one block that you can sort and copy as plain data:
+A struct can also store its strings inline, so an array of such structs is
+one block that you can sort and copy directly:
 
 ```goose
 struct Person { name: u8[..16], age: i32 }
@@ -578,10 +572,9 @@ print(people);
 [ada (36), grace (45), linus (20)]
 ```
 
-A value that can be one of several strings is a view of whichever string it
-turns out to be. When one branch is a slice, as a string literal is, a
-branch that gives an inline string field gives a slice of that whole field,
-with nothing copied, and the `if` is a `const u8[:]`:
+When an `if` expression selects between a slice (such as a string literal) and
+an inline string field, the inline field decays to a slice without copying, so
+the whole expression has type `const u8[:]`:
 
 ```goose
 let who = if people.len > 3 { "a crowd" } else { people[1].name };
@@ -593,8 +586,8 @@ print(who);                             // grace
 ## 7. Slices that cannot dangle
 
 `T[:]` is a reference plus a count, like C++'s `span`/`string_view` or
-Rust's `&[T]`. It lets a function process a range of any array kind without
-copying its elements.
+Rust's `&[T]`. Use it to process a range from any array kind without copying
+elements.
 
 ```goose
 fn total(xs: i64[:]) -> i64 { var t = 0; for x in xs { t += x; } return t; }
@@ -616,9 +609,9 @@ fixed[0] = 99;
 print(view[0]);                   // 99
 ```
 
-The difference from `string_view` is that this one is checked. Every
-reference and slice carries a static **root**: the variable that bounds the
-lifetime of what it points at. The lifetime system consists of one rule:
+Unlike `string_view`, Goose slices are lifetime-checked. Every reference and
+slice carries a static **root**: the variable that bounds the lifetime of what
+it points at. The lifetime system consists of one rule:
 
 > A reference must not outlive the variable that owns its target, and must
 > never observe its target at a wrong type.
@@ -657,28 +650,26 @@ each_split(text, ' ') { counts.update(it, 0) { it += 1; }; };
 print(counts.count, " distinct words");
 ```
 
-That is all of word-frequency counting, with nothing copied. The file is
-read once into one buffer, and every key, every table row and every line of
-the final report points into that buffer
+That counts word frequencies without copying any strings. The file is read
+once into one buffer, and every key, every table row and every line of the
+final report points into that buffer
 ([`15_word_freq`](../samples/15_word_freq.goose) does this over a book).
 
 The `const` qualifier describes writability. Writability is inferred
 rather than annotated: a string literal is read-only, and `&x` of a `var` is
-writable. A *slot* (a field, an element or a global) has to say which kind
-it holds. `dictionary<const u8[:], i32>` says "these keys may be read-only
-views", which allows literals and other read-only views to be keys.
-Parameters are generic over constness, so you almost never write `const`,
-except on a slot that must accept read-only data and on a parameter you
-want to document as read-only.
+writable. A *slot* (a field, an element or a global) has to specify which kind
+it stores. `dictionary<const u8[:], i32>` marks keys as read-only views so
+literals and other read-only slices can be inserted. Parameters are generic
+over constness, so you almost never write `const`, except on a slot that must
+accept read-only data or on a parameter you want to document as read-only.
 
 ---
 
 ## 8. Nested data stays inline
 
-A struct may contain variable-size parts, and they sit **inline**, in
-declaration order. Combine that with `varint` fields (a LEB128 integer that
-takes as many bytes as its value needs), and a record becomes a run of bytes
-with no indirection in it:
+A struct may contain variable-size fields stored **inline** in declaration
+order. Combined with `varint` fields (LEB128 integers sized to their value),
+a record packs into a contiguous byte sequence with no pointer indirection:
 
 ```goose
 struct Item  { sku: u8[varint], qty: varint, cents: varint }
@@ -686,9 +677,8 @@ struct Order { id: varint, customer: u8[varint], items: Item[varint] }
 ```
 
 In most languages `Order` is a struct owning a `String` and a `Vec<Item>`,
-with each `Item` owning another `String`. In Goose an order is its header
-followed by its items, laid end to end, and the whole order book is one array
-of such orders.
+with each `Item` owning another `String`. In Goose, an order's header and
+items are packed consecutively, and the entire order book is one array.
 
 ```goose
 // "SKU:qty:cents;..." -> items, built straight into the field that gets them
@@ -719,9 +709,8 @@ for o in book {
 alice owes 4498 cents over 2 items
 ```
 
-It is worth counting the bytes, because a real program can have millions of
-records like this one. That order (id 1001, customer `alice`, and two items
-with 5- and 7-character SKUs) takes:
+In a program with millions of records, the size difference adds up. That order
+(id 1001, customer `alice`, and two items with 5- and 7-character SKUs) takes:
 
 | | bytes | allocations |
 |---|---:|---:|
@@ -746,9 +735,8 @@ directly into the order's field, inside the book. In Goose, returning a
 built-up value costs the same as writing through an out-parameter, which is
 why out-parameters rarely appear.
 
-The downside of variable-size elements is that the array becomes
-**sequential**: offsets are data-dependent, so you can iterate it but not
-index it.
+Because elements have variable size, the array is **sequential**: offsets are
+data-dependent, so you can iterate it but not index it.
 
 ```goose
 for o in book { print(o); }     // fine
@@ -773,13 +761,13 @@ Goose has no inheritance, traits or vtables.
 enum Shape { Circle { r: f64 }, Rect { w: f64, h: f64 }, Dot }
 ```
 
-What is unusual is that every ADT type can be stored **two ways**, chosen at
-the point of use:
+Every ADT can be stored in fixed mode or variable mode, chosen at the point of
+use:
 
 **Fixed mode** (`Shape`) is what Rust's `enum` and C++'s `variant` do: a tag
 plus room for the largest payload, here 1 + 16 = 17 bytes for every value,
-including `Dot`. In return, an array of fixed-mode values can be indexed, and
-you may overwrite an element with a different variant.
+including `Dot`. An array of fixed-mode values can be indexed, and you may
+overwrite an element with a different variant.
 
 ```goose
 var shapes: Shape[>..] = [];
@@ -790,11 +778,11 @@ shapes[2] = Shape.Rect { w: 1.0, h: 1.0 };      // a different variant, in place
 ```
 
 **Variable mode** (`Shape..`, note the trailing dots) gives each value
-exactly the size of its own variant: a `Dot` is 1 byte, a `Circle` 9, a
-`Rect` 17. The downside is that the elements are packed against each other,
-so the array is sequential (unless you keep an index beside it, see
-[section 10](#an-index-for-variable-size-elements)), and a value can never
-change variant. In return, you may take references *into* a payload:
+the exact size of its variant: a `Dot` is 1 byte, a `Circle` 9, and a
+`Rect` 17. Because elements are packed back-to-back, the array is sequential
+(unless you keep an index beside it, see
+[section 10](#an-index-for-variable-size-elements)) and a value cannot change
+variant, but you can take references *into* a payload:
 
 ```goose
 var packed: Shape..[>..] = [];
@@ -819,8 +807,8 @@ only on variable-mode payloads.
 For a tree of mostly-small nodes the memory difference is large. It is the
 biggest single source of the memory savings in the benchmarks: the `records`
 benchmark uses 4.0x less memory than a Rust `enum` in which every element is
-sized for its `String` variant, and it runs 2.0–2.3x faster for the same
-reason, because the cache does less work.
+sized for its `String` variant, and it runs 2.0–2.3x faster because less data
+moves through the cache.
 
 ### `match`, and match written as functions
 
@@ -837,12 +825,12 @@ fn name(s: Shape) -> u8[:] {
 ```
 
 An arm may list several variants, as in `Circle, Dot => "round"`. Such an
-arm binds no payload, because each variant's payload is a type of its own.
+arm binds no payload, because each variant's payload has its own type.
 
 A match on an integer accepts literals, half-open ranges and named constants
 (`let` globals, or `ns::NAME` from another namespace), so a program's own
 codes can appear by name in a `match` too. One arm may list several of them.
-The type of the scrutinee decides whether a bare name is a variant or a
+The scrutinee's type determines whether a bare name refers to a variant or a
 constant:
 
 ```goose
@@ -874,8 +862,8 @@ for s in shapes { print(s, " area ", area(s)); }
 
 The call dispatches on the tag through a jump table, and exhaustiveness is
 checked as it is for a `match`: if you add a variant, this code stops
-compiling until the new variant gets its own case. Variant types
-(`Shape.Circle`) are ordinary types you can name and pass around.
+compiling until you add a matching overload. Variant types (`Shape.Circle`)
+are regular types you can name and pass around.
 
 ---
 
@@ -883,10 +871,10 @@ compiling until the new variant gets its own case. Variant types
 
 A `T&` is a machine address. It is eight bytes, allows no arithmetic or
 casts, and never dangles. For a data structure with a lot of links, eight
-bytes per link is often more than you want, and an address is not something
-you can save to a file.
+bytes per link is often more than you want, and an address cannot be saved to
+a file.
 
-So Goose also has **relative references**, which store a link as a narrow
+Goose also provides **relative references**, which store a link as a narrow
 offset:
 
 * `T&<u32>` — *self-relative*: an offset from the field itself to the target,
@@ -895,11 +883,11 @@ offset:
   whole. Section 15 explains how this supports serialization.
 * `T&<u32 in pool>` — *pool-relative*: an offset from a named global pool's
   base. Storing one is a subtraction from a base already in a register. Unlike
-  self-relative links, these let other arrays hold links *into* the pool.
+  self-relative links, other arrays can store these links *into* the pool.
 
-Widths are `u8`, `u16`, `u32`, `u64` or `varint`. Loading either form gives
-you an ordinary `T&`, and storing a `T&` into one re-encodes it. `T&<u32>?`
-uses offset 0 as null, so a link takes four bytes including its null.
+Widths are `u8`, `u16`, `u32`, `u64` or `varint`. Loading either form produces
+a `T&`, and storing a `T&` into one re-encodes it. `T&<u32>?` uses offset 0 as
+null, so a link takes four bytes including its null.
 
 Here is a binary search tree stored in one grow-only array, with 4-byte
 self-relative children:
@@ -926,7 +914,7 @@ fn insert(pool: Node[>..]&, key: i32) {
 }
 ```
 
-The example uses three reference features:
+A few details from that example:
 
 **`.=` binds and rebinds a reference.** References are *transparent*: an
 expression that denotes a reference behaves as its target everywhere, with no
@@ -973,10 +961,10 @@ let head .= pool.alloc_with() { Node { val: 0, prev: self, next: self } };
 This is the sentinel of a circular doubly-linked list, allocated before
 `main` runs. Because the sentinel exists, no link in the list is ever null.
 Every insert and remove is the same four stores, with no special cases, and
-every link load is a plain add rather than an add plus a null test.
-`alloc_with` selects the slot before running its builder, so `self` names
-the node in its final location. The ordinary `alloc_ref` value argument
-suffices for nodes whose links already name existing elements:
+every link load is just an add rather than an add plus a null test.
+`alloc_with` selects the slot before running its builder, so `self` refers to
+the node in its final location. Regular `alloc_ref` works for nodes whose
+links already point to existing elements:
 
 ```goose
 fn insert_after(p: Node&, v: i64) -> Node& {
@@ -1047,18 +1035,17 @@ to it. When that reference is stored in `mark_at`, it becomes the mark's
 offset from the base of `marks`. `mark_at[i]` is then a load and an add, so
 the marks can be reached in any order.
 
-Look at what `marks` holds. A `Label` consists of its tag, a one-byte length
-and its text, all inside the element: with `hello, goose` it is 14 bytes, and
-the next mark starts where the text ends. The five marks, including their
-strings, take 44 bytes in one block, with no pointers and no allocations. An
-enum in Rust or C++ has one fixed size, so a string variant holds a
-fixed-size string object, which stores any text that does not fit in it
-somewhere else, and every element is as large as the largest variant. Here
-each value is exactly as long as its contents, and the index can still reach
-any of them at 4 bytes per element.
+In `marks`, a `Label` consists of its tag, a one-byte length and its text, all
+inside the element: with `hello, goose` it is 14 bytes, and the next mark
+starts where the text ends. The five marks, including their strings, take 44
+bytes in one block, with no pointers and no allocations. An enum in Rust or
+C++ has one fixed size, so a string variant stores a fixed-size string object
+that allocates longer text elsewhere, and every element is as large as the
+largest variant. Here each value is as long as its contents, and the index can
+still reach any of them at 4 bytes per element.
 
 The array that an `in` offset is measured from has to be a global. An array
-local to a function can be indexed the same way with plain references,
+local to a function can be indexed the same way with regular references,
 `(Mark..&)[>..]`, at 8 bytes per entry.
 [`05_shapes`](../samples/05_shapes.goose) ends with this example.
 
@@ -1085,21 +1072,20 @@ let s2 = pool.alloc_index(Item { 12, 2.0 });   // takes slot s0 back
 ```
 
 `alloc_index` / `alloc_ref` take a free slot if there is one, and push a new
-element otherwise. `free(i)` records a slot for reuse. That looks like an
-allocator, so it is worth being precise about what `free` does and does not
-do:
+element otherwise. `free(i)` records a slot for reuse. Despite the name,
+`free` does not work like a heap allocator:
 
 > **All elements remain valid at all times.** `free` does not release any
 > memory and does not end any lifetime; it adds an index to a freelist.
 > The slot is still a live, well-typed `Item` afterwards, and it still
 > belongs to the pool, which still belongs to its owning scope.
 
-Reuse preserves memory and type safety. A reference to a slot that was freed
-and reused reads a *different `Item`*: a valid one, but not the one you were
-thinking of. That is the same class of mistake as keeping an index into an
-array you have since overwritten: a logic bug, and one you can reason about
-locally. Memory is never accessed at a type it was not written with, and
-nothing goes out of bounds, because nothing was freed.
+Reuse preserves memory and type safety. Reading through a reference to a freed
+and reused slot returns a *different* valid `Item` instead of the old one.
+Like keeping a stale array index after overwriting that entry, this is a local
+logic bug rather than memory corruption. Memory is never accessed at a type it
+was not written with, and nothing goes out of bounds, because nothing was
+freed.
 
 Within a pool, the program manages slot reuse independently of scope.
 After returning a slot, stop using references to its old contents: they
@@ -1113,12 +1099,11 @@ evens removed: 10 30 50   (6 slots)
 two more, both from the freelist: 10 30 50 7 8   (6 slots)
 ```
 
-The [`slice_pool<T>`](stdlib.md#slice_pool) module hands out *runs* of elements
-rather than single slots — `alloc_slice(n)`, `realloc_slice(s, n)`,
-`free_slice(s)` — with a freelist of spans that merges neighbours. That is
-what you use for the child lists of an n-ary tree, where each node's entries
-want to be one contiguous run you can walk as a plain slice. Both pool types
-expose their backing array as `pool.items`; its length includes freed storage.
+The [`slice_pool<T>`](stdlib.md#slice_pool) module allocates contiguous *runs*
+of elements (`alloc_slice(n)`, `realloc_slice(s, n)`, `free_slice(s)`) using a
+coalescing span freelist. Use it for structures like the child lists of an
+n-ary tree, where each node needs a contiguous slice. Both pool types expose
+their backing array as `pool.items`; its length includes freed storage.
 
 **`reusable` and `reusable[]` are deprecated** in favor of these library types.
 They remain available for existing code; removal is a later step.
@@ -1170,33 +1155,29 @@ error: line 2: expected name,age
 error: line 1: bad age
 ```
 
-Look at what `parse_record` does *not* have. Its return type is `User`, not
-`Result<User, E>` or `(User, bool)`. It has no error parameter, no `?` on
-the calls it makes, and nothing to propagate. The same is true of every
-function between it and `load`, however many there are. All the error
-handling in the program consists of the two `guard`s that produce a message
-and the one `if err.len > 0` that reports it.
+Notice that `parse_record` returns `User` directly, with no `Result` wrapper,
+error parameter, or `?` propagation—and the same applies to every intermediate
+function between it and `load`. All error handling lives in the two `guard`s
+that build a message and the single `if err.len > 0` that reports it.
 
-Three properties keep the cost low:
+This stays fast for a few reasons:
 
 * **It is checked statically.** Validity is a compile-time property: every
   call site of a function containing `return … from load` must lie inside the
   dynamic extent of a `load` call, and the whole-program compiler verifies
   that in call-graph order. There is no "uncaught" case at runtime.
-* **The implementation is a hidden discriminant**, not an unwinder. Each
-  frame on the path gains a flag that says either "this result is mine" or
-  "propagate to `load`", and a caller checks it and returns immediately in
-  the second case. Normal epilogues run, so every data-stack watermark is
-  restored automatically. There are no unwind tables and no `setjmp`, and no
-  destructors run, because there are none.
-* **The result is built where `load`'s caller wants it.** `str("line ", …)`
-  builds its message directly at `load`'s return destination, without
-  passing it through the frames being unwound.
+* **Each frame checks a hidden discriminant** instead of unwinding the stack.
+  Frames on the call path gain a flag indicating whether to return normally or
+  propagate to `load`, and callers check it and return immediately in the
+  second case. Normal epilogues run, restoring every data-stack watermark
+  automatically, with no unwind tables, `setjmp`, or destructors.
+* **The result is built directly in `load`'s return slot.** `str("line ", …)`
+  writes its message straight into `load`'s destination instead of passing it
+  through the unwound frames.
 
-So on the success path the only cost is one flag check per frame on the way
-out. That is why the parsers in the samples use this for *every* syntax
-error rather than reserving it for catastrophes
-([`17_calc`](../samples/17_calc.goose),
+On the success path, the only overhead is one flag check per frame on return,
+so the sample parsers use this for *every* syntax error rather than reserving
+it for rare failures ([`17_calc`](../samples/17_calc.goose),
 [`18_json`](../samples/18_json.goose): a bad token, a missing bracket and a
 bad escape take one line each).
 
@@ -1212,13 +1193,13 @@ than from the HOF that calls it
 place you will meet it.
 
 Some calls stop the program instead of reporting an error: `assert(c)` for
-invariants, `abort(msg)` with a message, and `exit(code)`. The checker knows
-that the last two never return, so a branch that ends in either one gives no
-value. That knowledge also propagates through ordinary calls, including
-wrappers around `exception::throw`: a value-returning function can end by
-calling a function that never returns, without a dummy result afterward.
-Statements and a trailing expression after a proven exit are not
-typechecked. Unknown recursive calls are conservatively assumed to return.
+invariants, `abort(msg)` with a message, and `exit(code)`. Because the
+typechecker treats `abort` and `exit` as diverging, a branch ending in either
+one does not need to produce a value. That knowledge also propagates through
+ordinary calls, including wrappers around `exception::throw`: a value-returning
+function can end by calling a function that never returns, without a dummy
+result afterward. Statements and a trailing expression after a proven exit are
+not typechecked. Unknown recursive calls are conservatively assumed to return.
 
 ---
 
@@ -1231,11 +1212,11 @@ fn twice(x) { x + x }
 fn span<T>(a: T, b: T) -> T { if a > b { a - b } else { b - a } }
 ```
 
-`<T>` either says that two parameters must have the same type, or names a
-type that no parameter carries. Type arguments are normally inferred from
-the arguments, as in `foo(1)`. An explicit list such as `foo<i64>(1)` can
-supply leading type arguments; it is required for a type variable that no
-argument determines:
+Use `<T>` when two parameters must share the same type, or when a type
+parameter does not appear in the argument types. Type arguments are normally
+inferred from the arguments, as in `foo(1)`. An explicit list such as
+`foo<i64>(1)` can supply leading type arguments; it is required for a type
+variable that no argument determines:
 
 ```goose
 fn zero<T>() -> T { default<T>() }   // T's default value
@@ -1313,8 +1294,8 @@ passing a state struct through every call
 Recursion is opt-in and annotated. The entry of a recursive cycle is a
 `recursive fn`, every function in the cycle needs an explicit signature, and
 **no function in a cycle may hold growable data across a call back into the
-cycle**, because every activation would need a data stack of its own. So a
-recursive builder takes the pool it grows as a parameter:
+cycle**, because every activation would need its own data stack. A recursive
+builder therefore takes the pool it grows as a parameter:
 
 ```goose
 recursive fn in_order(n: Node&, out: i32[>..]&) {
@@ -1346,8 +1327,8 @@ recursive fn show(n: Node&, depth: i64) {
 }
 ```
 
-That is a real constraint on how you write recursive code, and it is also
-the main reason that each level of recursion uses only native stack.
+This constrains how you structure recursive code, but it ensures each
+recursive call uses only the native stack.
 
 ### Several tables, one context
 
@@ -1478,10 +1459,9 @@ place thread-local storage, so compile threaded programs with `-o`.)
 
 ## 15. Saving and loading data as bytes
 
-If a structure's links are self-relative offsets, the structure means the
-same thing wherever it is in memory. So saving it is a write of its bytes,
-and loading it is a read. There is no serializer, no schema, no pointer
-fixup and no allocation per node.
+When a structure uses self-relative links, its bytes are valid at any address,
+so saving is a single write and loading is a single read. There is no
+serializer, schema, pointer fixup, or per-node allocation.
 
 ```goose
 struct Node { word: u8[..24], count: i32, left: Node&<u32>?, right: Node&<u32>? }
@@ -1497,12 +1477,13 @@ print("loaded ", ok, ", ", loaded.len, " nodes, 'fox' = ", lookup(loaded, "fox")
 `bytes_of(a)` is the same thing without the copy: a read-only *view* of the
 element region, which you can pass directly to `write_file`.
 
-The more interesting half is `from_bytes`. Bytes arriving from outside the
-program are the only place where a reference could enter without the
-compiler having proved it valid, so `from_bytes` **verifies before the bytes
-become a value**. It checks the framing, every tag, every length, and that
-every link points to the start of an element in that same image. A corrupt or
-hostile file gives `false` and an empty array, never a wild reference.
+Loading with `from_bytes` requires validation. Bytes arriving from outside the
+program are the only place where a reference could enter without the compiler
+having proved it valid, so `from_bytes` **verifies before the bytes become a
+value**. It checks the framing, every tag, every length, and that every link
+points to the start of an element in that same image. On corrupt or hostile
+input, it returns `false` and an empty array instead of creating a bad
+reference.
 
 ```goose
 image[image.len - 3] = 200;                  // tamper with a link
@@ -1515,11 +1496,11 @@ loaded true, 9 nodes, 'fox' = 4
 accepted: false, nodes 0
 ```
 
-What it verifies is *safety*, not integrity. An image whose data bytes were
-edited still describes a well-formed structure, so it takes a checksum, not
-the verifier, to tell you that the file is the one you wrote. What comes back
-is an ordinary array: you can index it and grow it, references into it are
-ordinary references, and the lifetime system needs no new rule for it.
+This verifies *safety*, not data integrity: an image whose payload bytes were
+edited still describes a well-formed structure, so use a checksum if you need
+to verify the file matches what you wrote. The returned value is a normal
+array—you can index it, grow it, and take references into it under the
+standard lifetime rules.
 
 ---
 
@@ -1537,13 +1518,12 @@ extern fn stats_of(xs: i32[:], out: Stats&);    // a struct filled through a ref
 extern fn c_version(out: u8[>..]&);             // a builder C appends to
 ```
 
-The types that may cross are exactly those with a plain C shape: the scalars
-and `bool`, flat fixed-size structs and arrays (by value, or through a
-reference as a pointer), slices of those (as a `{ data, len }` struct), and
-a `u8[>..]&` builder. Anything else is rejected at the declaration rather
-than mis-marshalled at the call. A call compiles to a direct C call with no
-calling-convention extras. Your own C can be added with
-`--include header.h`.
+Only types with a direct C representation may cross the boundary: scalars and
+`bool`, flat fixed-size structs and arrays (by value, or through a reference
+as a pointer), slices of those (as a `{ data, len }` struct), and a
+`u8[>..]&` builder. Anything else is rejected at the declaration rather than
+mis-marshalled at the call. A call compiles to a direct C call with no
+calling-convention extras. Your own C can be added with `--include header.h`.
 
 ---
 
@@ -1553,18 +1533,17 @@ Goose's performance depends on both its memory model and compiler
 optimization. The distinction helps when choosing data layouts and tuning
 loops.
 
-**Benefits of the memory model.** There is no allocator on any path. There
-is no teardown: a scope exit is a pointer store, not a walk. Data is
-contiguous, so the cache does less work: an array of records is *one* block,
-not one block per record. Links are narrow: 2- and 4-byte offsets where a
-pointer would be 8. And with variable-mode enums, a tree of mostly-small
-nodes no longer reserves room for its largest variant in every node.
+**Benefits of the memory model.** Because there is no heap allocator and scope
+exit is a single pointer store, allocation and teardown overhead disappear.
+Storing records contiguously in one block reduces cache misses, narrow 2- and
+4-byte relative links cut pointer size, and variable-mode enums avoid padding
+small nodes up to the largest variant.
 
 **Where it does need the optimizer**, and where you can help it. Every index
 is bounds-checked, and the compiler proves most of the checks unnecessary
-and removes them. But "most" is not "all", and any check it cannot prove
-unnecessary stays in the program. What helps is to give the analysis a
-length it can use. Here is a blur kernel over row slices:
+and removes them. Any check it cannot prove unnecessary stays in the program.
+To help the analysis, give it a length it can use. Here is a blur kernel over
+row slices:
 
 ```goose
 let W = 512;
@@ -1589,36 +1568,34 @@ bce: elided 11/11 index and 0/4 slice checks
 ```
 
 With one `assert` per row, every index inside the pixel loop is a loop
-counter plus a constant, checked against a known length. So all eleven
-checks are removed, and the C backend gets the same loop it would get from
-C. Without the assertion, none of them are removed, and the loop does not
-vectorize. `--bce-lines` tells you, per line, which checks remain; use it
-when a kernel is slower than you expect.
+counter plus a constant, checked against a known length. All eleven checks are
+removed, and the C backend gets the same loop it would get from C. Without the
+assertion, none of them are removed, and the loop does not vectorize. Run with
+`--bce-lines` to see which checks remain per line when a kernel is slower than
+you expect.
 
-Two language rules also help the analysis. A grow-only array can only shrink
-at a `pop`/`pop_n`/`resize`/`clear` the compiler can see, so a bound
-established before a `push` still holds after it. And because `%` is
-Euclidean, the result of a reduction is always in range.
+Grow-only arrays and Euclidean `%` also help the analysis. A grow-only array
+can only shrink at a `pop`/`pop_n`/`resize`/`clear` the compiler can see, so a
+bound established before a `push` still holds after it, and Euclidean `%`
+always produces an in-range index.
 
 **What the numbers say** ([`bench/summary.md`](../bench/summary.md),
 [`bench/results.md`](../bench/results.md)): over sixteen benchmarks, Goose
 runs at 3.3x the speed of idiomatic C++, 1.16x the speed of hand-optimized
 C++ and 1.05–1.11x the speed of the best safe Rust, on 1.9x/1.3x/1.2x less
 memory. The losses are listed too, with explanations. `particles` is a flat
-float kernel where the design never predicted an advantage, and there is
-none. `calc`, at 0.82x against Rust, is the only loss the summary attributes
-to Goose's own design rather than to a backend, and the summary names the
-three things that cause it. Every measurement is whole-process wall-clock
-time including teardown, which takes time in the other languages and none
-in Goose.
+float kernel where the memory model offers no advantage, and performance
+matches. `calc`, at 0.82x against Rust, is the only loss attributed to Goose's
+own design rather than to a backend; the summary breaks down the causes. Every
+measurement is whole-process wall-clock time including teardown, which takes
+time in the other languages and none in Goose.
 
 ---
 
 ## 18. Limitations
 
-You will meet all of these. Each one links to the section above that shows
-how to work with it, where there is one, and to the specification rule that
-imposes it.
+Each limitation below links to the workaround above (where one exists) and the
+corresponding specification rule.
 
 * **You have to think about where data lives.** Not constantly, but you now
   answer the question "who owns this, and how long does its scope last"
@@ -1631,8 +1608,9 @@ imposes it.
   Scratch in a block that ends before the call is fine; anything that lives
   longer is passed in. This changes how a recursive-descent parser is
   structured: the state becomes locals of the non-recursive entry function,
-  or a struct of references to those locals. That is arguably nicer, but it
-  is a change ([Several tables, one context](#several-tables-one-context);
+  or a struct of references to those locals. That often leads to cleaner state
+  management, though it requires a different layout
+  ([Several tables, one context](#several-tables-one-context);
   [spec §7.8](goose_spec.md#78-recursion)).
 * **Arrays of variable-size elements cannot be indexed.** For each
   container you choose between "compact and walkable" and "indexable", or
@@ -1646,7 +1624,7 @@ imposes it.
   [§8.1](goose_spec.md#81-match)).
 * **No closures that escape, no function pointers, no dynamic dispatch beyond
   ADT tags.** The closed-world compiler is what makes roots and destinations
-  static; it is also what stops you writing a plugin system
+  static; it is also what prevents writing a plugin system
   ([section 13](#13-generics-and-blocks-that-disappear);
   [spec §7.6](goose_spec.md#76-static-function-values),
   [§8.2](goose_spec.md#82-case-functions-match-as-an-overload-set)).
@@ -1660,9 +1638,9 @@ imposes it.
 * **Whole-program compilation.** There is no separate compilation, and there
   are no shared libraries of Goose code
   ([spec §10.1](goose_spec.md#101-whole-program-call-graph-order)).
-* **A pool manages its elements loosely.** Nothing is freed and
-  nothing is unsafe, but if you still use a slot after handing it back, you
-  read whatever its next owner put there. This is the array equivalent of a
+* **Pools do not detect stale references.** Because memory is never released,
+  reusing a freed slot is memory-safe, but reading through an old reference
+  returns whatever was allocated there next. This is the array equivalent of a
   stale index, and it is up to you to avoid it
   ([section 11](#11-lifetimes-that-do-not-nest);
   [spec §9.4](goose_spec.md#94-type-safe-reuse-and-stale-references)).
@@ -1671,7 +1649,7 @@ imposes it.
   ([spec §12](goose_spec.md#12-builtins-the-standard-library-and-what-v1-leaves-out)),
   no subprocesses or networking in the library yet ([`os`](stdlib.md#os)).
 
-An ordinary struct still has at most one resizable tail. A
+A regular struct still has at most one resizable tail. A
 [`root struct`](reference.md#root-structs) bundles state with independently
 stored fields, including multiple resizable arrays. Declare the owner as a
 local or global variable and pass it by reference.
@@ -1698,10 +1676,10 @@ fn main() {
 }
 ```
 
-An `export fn` is an ordinary Goose function; the compiler adds a C wrapper
-for it. The optional string picks the C symbol; without it, the Goose name
-is used. When you ask for a header, the compiler builds the C for a C host
-program, with no `main` of its own:
+An `export fn` is a normal Goose function with a generated C wrapper. The
+optional string sets the C symbol name (defaulting to the Goose name). Passing
+`--header` generates C intended to be linked into a C host program, without
+emitting a `main` function:
 
 ```sh
 goose --standalone --header hello.h -o hello.c hello.goose
@@ -1760,8 +1738,7 @@ called `goose_init`. The signatures that may cross are the ones from
 * **[`docs/implementation.md`](implementation.md)** — how the compiler works,
   if you want to hack on it.
 
-One last piece of advice: when the checker rejects something, read the whole
-error. It names both ends of the problem: the reference *and* where it was
-bound, the holder *and* the line that stored into it, or the instantiation
-*and* the call chain that produced it. Use those locations to decide which
-binding, store, or scope needs to change.
+When the typechecker rejects a program, read the full error message. It
+reports both sides of the mismatch—such as a reference and where it was bound,
+or an instantiation and its call chain—so you can see which binding, store, or
+scope to fix.

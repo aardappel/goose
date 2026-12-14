@@ -11,7 +11,7 @@ specification. The other documents cover the library, tools, and compiler.
 |---|---|---|
 | [README](../README.md) | What Goose is and why, in one page, with the numbers. | You want to know whether to look further. |
 | [Tutorial](tutorial.md) | The language by example, concentrating on what is different about Goose: where values live, the array family, references that survive growth, enums in two sizes, `return … from`, threads. | You are new to Goose. It takes about an afternoon to read. |
-| [Language reference](reference.md) | Every feature, topic by topic, with a compiling example for each. It covers the whole language in a form meant for reading, and points into the specification for every rule. | You know the basics and want all of it, or want to look something up. |
+| [Language reference](reference.md) | Every feature organized by topic, with a compiling example for each, linking into the specification for every rule. | You know the basics and want complete coverage, or want to look something up. |
 | [Specification](goose_spec.md) | The exact rules, in the language an implementor needs: size classes, construction, the lifetime and shrink rules, the compilation model, the representation. | You want to know why something did not compile, or are writing an implementation. |
 
 ## Library and tools
@@ -133,11 +133,10 @@ and the reference describe what was built; these say why.
 ## Getting the compiler
 
 Prebuilt compilers for Windows, Linux and macOS are on the
-[releases page](https://github.com/aardappel/goose/releases); the
-[README](../README.md#install-a-release) says what each platform needs
-beside them, and how to [build from source](../README.md#build-and-run).
-For questions and discussion, use the
-[Discord](https://discord.gg/397eZdbnsR) and the
+[releases page](https://github.com/aardappel/goose/releases); see the
+[README](../README.md#install-a-release) for platform requirements and how to
+[build from source](../README.md#build-and-run). For questions and discussion,
+join the [Discord](https://discord.gg/397eZdbnsR) or visit the
 [GitHub repository](https://github.com/aardappel/goose).
 
 ## Standalone pages

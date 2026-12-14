@@ -6,10 +6,10 @@
 > Builtin behavior and historical examples below remain relevant to existing
 > code; removal is planned separately, after the remaining migration gaps.
 
-If you have not written Goose before, read [`docs/tutorial.md`](../docs/tutorial.md)
-first: it introduces the language by example and says which of these to read
-when. [`docs/reference.md`](../docs/reference.md) then covers the whole
-language, topic by topic.
+If you have not written Goose before, start with
+[`docs/tutorial.md`](../docs/tutorial.md), which introduces the language by
+example and points to relevant samples along the way. See
+[`docs/reference.md`](../docs/reference.md) for full topic-by-topic coverage.
 
 These short, self-contained programs demonstrate common programming tasks
 using Goose's memory model: flat data, references into growing arrays,
@@ -24,10 +24,10 @@ process:
     goose build 01_tour.goose && ./01_tour
     goose 01_tour.goose
 
-You can also build the C that the compiler writes by hand: write it with
-`goose -o tour.c 01_tour.goose` and link it with the runtime that
-`goose --emit-runtime` writes, or use `--standalone` for a C file that holds
-the runtime itself. `goose build --dry-run` prints those commands.
+You can also compile the generated C yourself: emit it with
+`goose -o tour.c 01_tour.goose` and link it with the runtime from
+`goose --emit-runtime`, or pass `--standalone` to emit a single self-contained
+C file. `goose build --dry-run` prints those commands.
 
 `run_samples.py` compiles and runs them all and compares their output with
 `expected/`, both as executables and in-process where the in-process backend

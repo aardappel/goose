@@ -286,6 +286,7 @@ struct TypeRef : TypeDetail {        // TY_REF
     // type's identity from then on.
     string_view poolname;
     string_view poolns;              // The namespace poolname resolves in (as TypeName::ns).
+    Line poolline;                   // Where it is written.
     VarDef *pool = nullptr;
 };
 
@@ -303,6 +304,7 @@ struct TypeVariant : TypeDetail {    // TY_VARIANT
 struct TypeIndex : TypeDetail {
     string_view name;
     string_view ns;                  // The namespace name resolves in (as TypeName::ns).
+    Line line;                       // Where it is written.
     VarDef *arr = nullptr;
     bool upto = false;
 };
@@ -1941,6 +1943,10 @@ struct VarDef {
     // so references in a pool class are rooted outside the cycle and exempt
     // from the cycle store rule.
     VarDef *classfrom = nullptr;
+    // The pointee of the parameter whose name this class uses, if a
+    // reference. Only for spelling component names in diagnostics: the
+    // class can also bound storage of a different type reached through it.
+    TypeExpr *classpointee = nullptr;
     bool poolclass = false;
     // The global pool, or owner of named pool components, every call site's
     // argument for this class is rooted in (§3.9); usually null.

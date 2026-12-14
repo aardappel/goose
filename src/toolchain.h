@@ -130,14 +130,19 @@ inline std::error_code RenamePath(const string &from, const string &to) {
     }
 }
 
-// A file whose directory may not exist yet. False when it cannot be written.
-inline bool WriteFileMakingDirs(const string &path, const string &text) {
-    std::error_code ec;
-    filesystem::create_directories(filesystem::path(path).parent_path(), ec);
+// A buffered write may fail only when the file is closed.
+inline bool WriteFileChecked(const string &path, const string &text) {
     auto f = fopen(path.c_str(), "wb");
     if (!f) return false;
     auto ok = fwrite(text.data(), 1, text.size(), f) == text.size();
     return fclose(f) == 0 && ok;
+}
+
+// A file whose directory may not exist yet. False when it cannot be written.
+inline bool WriteFileMakingDirs(const string &path, const string &text) {
+    std::error_code ec;
+    filesystem::create_directories(filesystem::path(path).parent_path(), ec);
+    return WriteFileChecked(path, text);
 }
 
 // Writes `text` to `path` unless the file holds it already, so that its

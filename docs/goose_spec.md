@@ -2594,8 +2594,8 @@ refs[i]; for x in r`), leaves the array free.
 
 **Specialization-time expansion.** `const for` specializes a fragment once
 per entry of a compiler-known sequence. Its v1 sources are `fields<T>` with
-two bindings (field name string and field accessor), `variants<E>` with two
-bindings (variant name string and variant), `types<T1, T2, ...>` with one
+a field name string, an accessor and optionally a read type, `variants<E>`
+with two bindings (variant name string and variant), `types<T1, T2, ...>` with one
 type binding, and `[c1, c2, ...]` with one constant binding. `fields`,
 `variants` and `types` are contextual identifiers in this header, not
 keywords or ordinary function calls. Bindings use required angle brackets:
@@ -2617,7 +2617,15 @@ variant type (a variant's payload) in declaration order. Its accessor
 identifies the field of that particular struct instantiation: another struct
 with the same field name does not match. A variant's accessor reaches a
 value of that variant type only, not the ADT before it is matched. It can
-appear in a member access or initializer label. `variants<E>` visits every
+appear in a member access or initializer label.
+
+In `const for <N, A, U> in fields<T>`, the optional third binding `U` is the
+type obtained by reading the field, after substitution and before any
+contextual conversion. A `varint` field reads as `i64`, a relative reference
+as an ordinary reference (§3.9). No value of `T` is required. As for a
+`types<...>` binding, each use must be legal for that type.
+
+`variants<E>` visits every
 variant of a concrete ADT in declaration order, with or without payload; its
 variant binding is written where a variant's name is: a type, a constructor,
 a `match` pattern with or without a binder, and, for a variant without
@@ -5150,15 +5158,12 @@ its resolution is described.
     This problem only affects `u64`: `u8`/`u16`/`u32` all widen implicitly
     into `i64` (§6.3), so the same code on a `u32` hash already needs no
     casts.
-    What remains is a problem for the *analysis*, not the language: the
-    bounds-check pass (§10.5) follows a `u64` value's range through
-    `%`, `&` and casts, but drops it as soon as the value is bound to a
-    `u64` local, because in general a `u64` need not fit `i64`. A `let` has
-    one value, so it could carry its initializer's range as §6.1's
-    non-negativity already does. That would be the narrow, checkable
-    version of "track that this `u64` fits `i64`". Until then, the
-    open-addressed map in `bench/goose/words.goose` keeps the four checks
-    around `slots[idx]`.
+    The bounds-check pass (§10.5) can track a local `u64` when it proves
+    that the initializer and every subsequent write fit in `i64`. In the
+    probe loop in `bench/goose/words.goose`, both the initial hash and
+    each increment are masked by the table size minus one, so the pass
+    can remove the checks on `slots[idx]`. This proof does not change
+    which signed and unsigned operands may be mixed.
 0f. **Bounds-check analysis, known gaps** (§10.5) — a loop's exit condition
     is a disjunction (`!(i < n && p)`), which a difference-constraint domain
     cannot represent, so post-loop bounds rely on the inferred invariants

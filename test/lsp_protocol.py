@@ -799,6 +799,11 @@ def check_lsp_protocol(exe, base):
     alias = fixtures / "ns_alias.goose"
     atext = alias.read_text(encoding="utf-8")
     queries(alias, atext, open_fixture(alias, atext))
+    # Globals named where only a constant can stand, or as the array of a
+    # type, which the check reads off their declarations.
+    constants = fixtures / "constant_names.goose"
+    cntext = constants.read_text(encoding="utf-8")
+    queries(constants, cntext, open_fixture(constants, cntext))
 
     # Statements with errors inside the braces of a struct literal or a
     # match they opened: each published where it is, and nothing after
