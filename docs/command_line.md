@@ -441,6 +441,9 @@ imports (including packages and standard library modules), existing
 `.build` sidecars, embedded files and shaders, and files read by shader
 `#include` directives. Relative paths are relative to the compiler's
 working directory, not to the depfile. The C compiler tracks C headers.
+Imported inputs also have an empty rule (the Make `-MP` form), so Make can
+recover if an imported file is renamed or removed; Ninja accepts the same
+lines. The root source is not given an empty rule.
 Rebuild explicitly when changing the compiler or its flags, adding a
 sidecar, or changing how an import resolves.
 

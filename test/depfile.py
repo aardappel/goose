@@ -39,11 +39,12 @@ def check_depfile(exe, base):
         run(exe, "-o", out.name, "--depfile", dep, "app.goose")
         rule = dep.read_text(encoding="utf-8")
         require(out.read_bytes() == before, "changed C output")
-        require(rule.startswith("out\\ file.c: ") and rule.count("\n") == 1, rule)
+        require(rule.startswith("out\\ file.c: "), rule)
         for name in ["app.goose", "app.build", "std.goose", "data\\ \\#1$$.txt",
                      "local\\ package/p.build", "local\\ package/p.goose",
                      "local\\ package/leaf.goose"]:
-            require(rule.count(name) == 1, f"expected {name} once: {rule}")
+            require(rule.count(name) == (1 if name == "app.goose" else 2),
+                    f"expected {name} on the target and empty rule: {rule}")
 
         # A path collision, invalid mode or write error must not refresh the target.
         for args in [["--check"], ["--jit"], ["--parse"], ["--dump-docs"],
@@ -64,7 +65,8 @@ def check_depfile(exe, base):
         gfx = Path(__file__).resolve().parent / "gfx"
         run(exe, "-o", "shader.c", "--depfile", dep, gfx / "gfx_shader_sources.goose")
         shader = dep.read_text(encoding="utf-8")
-        require(shader.count("probe.frag") == shader.count("probe_common.glsl") == 1, shader)
+        require(shader.count("probe.frag") == shader.count("probe_common.glsl") == 2,
+                f"expected the shader includes on the target and empty rule: {shader}")
 
         # Check directory aliases even before either output exists.
         if os.name != "posix":
@@ -99,3 +101,20 @@ def check_depfile(exe, base):
             os.utime(leaf, ns=(stamp + 1000000000, stamp + 1000000000))
             run(tool)
             require(target.read_bytes() != old, f"{tool} missed a transitive change")
+
+            leaf2 = pkg / "leaf2.goose"
+            leaf.rename(leaf2)
+            tc.write_text(pkg / "p.goose",
+                          "namespace p; import .leaf2; fn get() -> i64 { value() }\n")
+            run(tool)
+            rebuilt = dep.read_text(encoding="utf-8")
+            require("leaf2.goose" in rebuilt and "leaf.goose" not in rebuilt,
+                    f"{tool} did not recover from an imported-file rename: {rebuilt}")
+
+            leaf2.unlink()
+            tc.write_text(pkg / "p.goose",
+                          "namespace p; fn get() -> i64 { 44 }\n")
+            run(tool)
+            rebuilt = dep.read_text(encoding="utf-8")
+            require("leaf2.goose" not in rebuilt,
+                    f"{tool} did not recover from an imported-file removal: {rebuilt}")
