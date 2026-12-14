@@ -23,7 +23,12 @@ from packaging.version import InvalidVersion, Version
 # A provisional distribution name; PyPI's "goose" belongs to another project.
 NAME = "goose-lang"
 PACKAGE = "goose_lang"
-TAG = "py3-none-linux_x86_64"
+PLATFORM_TAGS = {
+    "linux-x64": "manylinux_2_35_x86_64",
+    "windows-x64": "win_amd64",
+    "macos-x64": "macosx_13_0_x86_64",
+    "macos-arm64": "macosx_13_0_arm64",
+}
 
 LAUNCHER = '''"""Launch the bundled Goose compiler without changing its resource paths."""
 import os
@@ -33,6 +38,8 @@ from pathlib import Path
 
 def main():
     exe = Path(__file__).resolve().parent / "_release" / "goose"
+    if os.name == "nt":
+        exe = exe.with_suffix(".exe")
     os.execv(str(exe), [str(exe), *sys.argv[1:]])
 '''
 
@@ -48,11 +55,13 @@ def wheel_version(version):
         raise SystemExit(f"package_wheel: invalid version {version!r}: {e}") from e
 
 
-def package(release, version, out):
-    if sys.platform != "linux" or platform.machine() != "x86_64":
-        raise SystemExit("package_wheel: this prototype is Linux x86-64 only")
+def package(release, version, out, platform_name):
+    if platform_name not in PLATFORM_TAGS:
+        raise SystemExit(f"package_wheel: unsupported platform {platform_name!r}")
+    tag = PLATFORM_TAGS[platform_name]
+    exe_name = "goose.exe" if platform_name == "windows-x64" else "goose"
     release, out = release.resolve(), out.resolve()
-    for rel in ("goose", "stdlib/std.goose", "tcclib/include/tccdefs.h", "LICENSE"):
+    for rel in (exe_name, "stdlib/std.goose", "tcclib/include/tccdefs.h", "LICENSE"):
         if not (release / rel).is_file():
             raise SystemExit(f"package_wheel: incomplete release: missing {rel}")
     version = wheel_version(version)
@@ -77,7 +86,7 @@ def package(release, version, out):
             encoding="utf-8")
         (info / "WHEEL").write_text(
             "Wheel-Version: 1.0\nGenerator: goose package_wheel.py\n"
-            f"Root-Is-Purelib: false\nTag: {TAG}\n", encoding="utf-8")
+            f"Root-Is-Purelib: false\nTag: py3-none-{tag}\n", encoding="utf-8")
         (info / "entry_points.txt").write_text(
             f"[console_scripts]\ngoose = {PACKAGE}:main\n", encoding="utf-8")
         # wheel pack writes RECORD and preserves the executable's mode.
@@ -90,8 +99,9 @@ def main():
     p.add_argument("--release", required=True, type=Path)
     p.add_argument("--version", required=True)
     p.add_argument("--out", required=True, type=Path)
+    p.add_argument("--platform", required=True, choices=tuple(PLATFORM_TAGS))
     args = p.parse_args()
-    package(args.release, args.version, args.out)
+    package(args.release, args.version, args.out, args.platform)
 
 
 if __name__ == "__main__":

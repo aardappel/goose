@@ -21,8 +21,12 @@ def main():
         root = Path(tmp)
         venv = root / "venv"
         subprocess.run([sys.executable, "-m", "venv", str(venv)], check=True)
-        python = venv / "bin" / "python"
-        goose = venv / "bin" / "goose"
+        if os.name == "nt":
+            python = venv / "Scripts" / "python.exe"
+            goose = venv / "Scripts" / "goose.exe"
+        else:
+            python = venv / "bin" / "python"
+            goose = venv / "bin" / "goose"
         subprocess.run([str(python), "-m", "pip", "install", "--no-index",
                         "--no-deps", str(wheel)], check=True)
         env = dict(os.environ, GOOSE_HOME=str(root / "goose-home"))
