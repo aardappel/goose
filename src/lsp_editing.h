@@ -92,6 +92,10 @@ inline TypeExpr *ValueTypeOf(const Located &loc, const Occurrence &occ) {
             auto f = FieldOfInit(an, occ);
             return f ? f->type : nullptr;
         }
+        case Occurrence::STORAGE: {
+            auto g = StorageNamed(occ);
+            return g ? g->type : nullptr;
+        }
         case Occurrence::FN:    return occ.sf->rets.empty() ? nullptr : occ.sf->rets[0];
         case Occurrence::PARAM: {
             if (occ.param->type) return occ.param->type;
@@ -137,6 +141,7 @@ inline TypeExpr *ValueTypeOf(const Located &loc, const Occurrence &occ) {
                 if (auto t = an.TypeOf(occ.call)) return t;
             if (occ.kind == Occurrence::IDENT)
                 if (auto ci = ResolvedIdent(an, occ); ci && ci->vdef) return ci->vdef->type;
+            if (auto g = ConstantNamed(an, occ.node)) return g->type;
             return an.TypeOf(occ.node);
         default:
             return nullptr;

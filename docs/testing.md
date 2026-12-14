@@ -465,6 +465,10 @@ additional roots in order:
    name spelled through a namespace alias (`g::norm` for `geo::norm`) find
    its declaration and edit only its leaf, and that completion after `g::`
    offers the aliased namespace's names.
+   `constant_names.goose` checks that references and rename find a global where
+   only a constant can stand (array sizes, fill counts, match patterns,
+   `const if`, `const for` and `const assert`, an embed builtin's string) and
+   where a pool-relative reference or an index type names it as its array.
 4. `errors_tc/recovery/inside_braces.goose` checks errors inside struct-literal and
    match braces. They must appear at their source locations, with no extra errors.
 5. `exemplar.goose` and `errors_tc/recovery/exemplar_unchecked.goose` check queries

@@ -283,6 +283,7 @@ struct TypeRef : TypeDetail {        // TY_REF
     // type's identity from then on.
     string_view poolname;
     string_view poolns;              // The namespace poolname resolves in (as TypeName::ns).
+    Line poolline;                   // Where it is written.
     VarDef *pool = nullptr;
 };
 
@@ -300,6 +301,7 @@ struct TypeVariant : TypeDetail {    // TY_VARIANT
 struct TypeIndex : TypeDetail {
     string_view name;
     string_view ns;                  // The namespace name resolves in (as TypeName::ns).
+    Line line;                       // Where it is written.
     VarDef *arr = nullptr;
     bool upto = false;
 };
