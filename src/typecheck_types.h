@@ -1450,10 +1450,11 @@ inline void TypeCheck::ReachedThroughRefs(TypeExpr *t, vector<TypeExpr *> &out) 
         if (auto it = reachedthrough.find(t); it != reachedthrough.end()) {
             out = it->second;
 #ifndef NDEBUG
-            // Assertion builds compare each cached answer with the walk.
+            // Assertion builds compare each cached answer with the walk, up
+            // to TypeEq: a pointee loads into a fresh node (LoadType).
             vector<TypeExpr *> walked;
             ReachedThroughRefsWalk(t, walked);
-            assert(walked == out);
+            assert(TypeArgsEq(walked, out));
 #endif
             return;
         }
