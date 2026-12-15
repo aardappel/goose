@@ -389,6 +389,15 @@ found one that is not, and 2 when a file does not parse or cannot be read or
 written, or an option is wrong. [editors.md](editors.md#formatting) shows how
 to format on save.
 
+To check only changed Goose files from the repository root:
+
+```bash
+git diff --name-only -z --diff-filter=ACMR HEAD -- '*.goose' | xargs -0 -r goose format --check
+```
+
+`-z` preserves names containing spaces or other characters, and `-r` makes
+an empty changed-file list a no-op.
+
 ## 10. The language server
 
 ```bash
