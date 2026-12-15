@@ -1,7 +1,7 @@
 // runtime-debug: stdlib/csv.goose's records with plain, empty and quoted
 // fields, doubled quotes, separators and line breaks inside quotes, LF and
 // CRLF records, blank lines, other separators, each kind of malformed
-// record, and format_field's quoting read back by each_record.
+// record, and format_field's quoting read back by each_record_or_error.
 // warning: each_record is deprecated: use each_record_or_error
 import std;
 import csv;
@@ -18,7 +18,7 @@ fn show(out: u8[>..]&, field: u8[:]) {
 fn dump(name: u8[:], text: u8[:], sep: u8) {
     var line: u8[>..] = [];
     format(line, name, ":");
-    let ok = csv::each_record(text, sep) { fields =>
+    let error = csv::each_record_or_error(text, sep) { fields =>
         line.append(" [");
         for f, i in fields {
             if i > 0 { line.push('|'); }
@@ -26,7 +26,7 @@ fn dump(name: u8[:], text: u8[:], sep: u8) {
         }
         line.push(']');
     };
-    if !ok { line.append(" malformed"); }
+    if error >= 0 { line.append(" malformed"); }
     print(line);
 }
 
@@ -86,10 +86,10 @@ fn main() {
     dump("cr after quote", "\"a\"\rb\n", ',');
     dump("space after quote", "\"a\" ,b\n", ',');
 
-    // The block's `return` leaves the function calling each_record.
+    // The block's `return` leaves the function calling each_record_or_error.
     fn first_long(text: u8[:]) -> i64 {
         var n = 0;
-        csv::each_record(text) { fields =>
+        csv::each_record_or_error(text) { fields =>
             if fields.len > 2 { return n; }
             n++;
         };
@@ -121,7 +121,7 @@ fn main() {
     var records = 0;
     var at = 0;
     var wrong = 0;
-    let ok = csv::each_record(text) { fields =>
+    let ok = csv::each_record_or_error(text) { fields =>
         if fields.len != counts[records] { wrong++; }
         for f in fields {
             var got: u8[>..] = [];
@@ -131,7 +131,7 @@ fn main() {
             at++;
         }
         records++;
-    };
+    } == -1;
     print(ok, " ", records, " records, ", at, " fields, ", wrong, " wrong");
 
     var fields: u8[>..] = [];
