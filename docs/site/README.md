@@ -20,7 +20,7 @@ fails on a broken one, so the check covers the search index on every build.
 | File | Role |
 |---|---|
 | `build.py` | lists the pages, runs pandoc on each, copies the logo, the extension and `docs/html`, checks the links |
-| `generate_search.py` | builds the section search index from Pandoc's parsed Markdown and heading IDs |
+| `generate_search.py` | reads the Markdown files and builds the section search index with Pandoc-compatible heading IDs |
 | `template.html` | the page: a top bar, a sidebar table of contents, the text |
 | `style.css` | the only stylesheet |
 | `links.lua` | a pandoc filter: `.md` links become `.html`, `.goose` links point to the sample pages, and the `<details>` table of contents each file carries for GitHub is dropped in favour of the sidebar |
