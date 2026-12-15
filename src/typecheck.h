@@ -1524,6 +1524,13 @@ struct TypeCheck {
         for (auto r = root; r; r = r->componentowner) if (r == base) return true;
         return false;
     }
+    // The class parameter p of spec stands for: null for static data, and
+    // where the entry call passed it nowhere, which makes its places the
+    // back edges' (FnRecord::given) and none of them the parameter's own.
+    static VarDef *ParamClass(FnSpec *spec, size_t p) {
+        return p < spec->roots.size() && spec->roots[p].unknown ? nullptr
+                                                                 : spec->params[p]->ref.Root();
+    }
     int ClassParam(FnSpec *spec, VarDef *root, bool &view);
     Roots ProjectClass(VarDef *root, VarDef *base, const Roots &args);
     Roots MapClass(FnSpec *spec, VarDef *root, const vector<Val> &args);
@@ -2553,6 +2560,7 @@ struct TypeCheck {
     void LoadSliceArgs(vector<Val> &argvals, const vector<TypeExpr *> &ptypes);
     void RefSliceArgs(vector<Val> &argvals, const vector<TypeExpr *> &ptypes, Line at);
     void NoteHeld(Val &av, TypeExpr *slice);
+    bool KeepsClasses(FnSpec *spec, vector<RootArg> &args, const vector<Val> &argvals);
     bool HasView(Val &av, TypeExpr *pt, int reach, SFunction *sf);
     // The class root of parameter p's view in spec's body (FnSpec::views),
     // or null where it has none or the slot holds static data.
@@ -2575,6 +2583,7 @@ struct TypeCheck {
     // on. One whose check ends outside any cycle drops its own.
     string_view FrameFnName(int fi);
     static VarDef *UltimateRoot(VarDef *v);
+    bool SameStorage(VarDef *a, VarDef *b);
     void ValidatePoolArgs(FnSpec *spec, vector<Val> &argvals, Node *callnode);
     // A reference or slice parameter class its creating call rooted exactly,
     // which every call back into the recursive cycle passes on as that call

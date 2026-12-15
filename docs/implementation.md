@@ -863,11 +863,11 @@ own region even when the owner instance is only lifetime-bounded. It permits
 excluding sibling fields without claiming exact owner identity. Joins keep the
 proof only when both alternatives have it, weakening removes it, and reading
 an ordinary reference out of the component loses it. Self-relative reads stay
-within the region. `LiveShrink` carries the same proof across calls; the root
-domain tests cover its join laws. Holders have per-component store records,
-including reference-valued fields, and a whole-owner traversal visits those
-records. An alias of the descriptor must not conceal references stored in its
-components.
+within the region. `LiveShrink` carries the same proof across calls. The root
+domain tests cover its join laws. Holders
+have per-component store records, including reference-valued fields, and a
+whole-owner traversal visits those records. An alias of the descriptor must
+not conceal references stored in its components.
 
 The C backend binds every component through the existing local/global storage
 path and constructs a private descriptor of component references. Fixed fields
@@ -1317,7 +1317,7 @@ anywhere by that agreement, as a branch of an `if` would not be.
 | `a.push(v)`, `a.alloc_ref(v)`, `&a[i]` of an element that is no reference | `a`'s root | `a`'s exactness |
 | `a.alloc_slice(n)`, `a.realloc_slice(s, n)` | `a`'s root | `a`'s exactness |
 | `a[lo..hi]` (`SliceExpr::Check`) | `a`'s root | `a`'s exactness |
-| a call result (`CallResult`) | every root the callee's returns give (`RetRoot::alts`), mapped and then united as branches are (`MergeVals`). The mapping (`RetAltVal`) takes a parameter's class back to the argument's roots at this site (at a back edge, to every argument the class's parameters get), a global or captured local to itself, and null to static data. At a back edge, static data only bounds the result: the key gave a parameter static data, but the back edge may give it other storage | only where they all map to one root exactly |
+| a call result (`CallResult`) | every root the callee's returns give (`RetRoot::alts`), mapped and then united as branches are (`MergeVals`). The mapping (`RetAltVal`) takes a parameter's class back to the argument's roots at this site (at a back edge, to every argument the class's parameters get), a global or captured local to itself, and null to static data | only where they all map to one root exactly |
 | an `if`, `match`, `block` or `loop` value of reference or slice type (`MergeVals`), array branches joined as a slice included (`CheckJoin`) | every one of its branches' roots, an array's where it is stored | only where they all name one root exactly |
 | an array, struct or variant literal, and a call's value result | a temporary (`TempRoot`): anything that views it, instead of being built from it, views a temporary | no |
 | any other `if`, `match`, `block`, `loop` or bare `{ }` value, a function value's call, and a `default<T>()` other than a null reference's or an empty slice's (`TempCopy`); `copy(x)` | a temporary (`TempRoot`), holding what the value it copied held | no; a copy's yes |
@@ -1390,7 +1390,8 @@ what the holder holds, by the deepest root its references point into. So
 the holder's contents (`contentexact`, and the store event that stands for
 them) are exactly that array only where all of the argument's references
 point into one array (`RootArg::heldexact`, part of the key), and never in
-a `recursive fn`, whose back edges reuse the body whatever they pass.
+a `recursive fn`, whose back edges reuse the body whatever the holders they
+pass hold (`KeepsClasses` does not compare it).
 
 A reference to a slice is rooted at the slot holding the slice, whether it
 binds a slice lvalue by reference (`RefSliceArgs` gives the argument the
@@ -2295,8 +2296,7 @@ one (`CheckAssign`, or `PointeeAssign` through a reference, with
    (`classuses`, which `NoteClassUses` fills at every call, back edges
    included), with a class standing for every argument its calls gave it.
    A root that bounds the storage and names no container it was read out of
-   (static data a back edge returns included, which `RetAltVal` makes
-   inexact) may be any array its pointee fits. A store through a reference
+   may be any array its pointee fits. A store through a reference
    into a global slice variable's slot is both an event on the variable and
    its binding (§3.5);
 6. The shrink is recorded for callers by `NoteShrink`, using `shrinkexternals`
@@ -2960,7 +2960,26 @@ the body, as a growth of one would be.
 
 ### 3.11 Recursion
 
-A call that reaches a specialization already `inprogress` is a back edge.
+A call that reaches a specialization already `inprogress` is a back edge,
+whatever its arguments' roots are, as long as they keep to what the body takes
+its parameters' classes for (`KeepsClasses`). The entry call's key gives the
+body facts about its arguments: that parameters share a class, that one is
+a field of another's owner (`ownerparam`), that one is static data (class 0),
+writable, no byte view, or leads into no grow-shrink array it does not name.
+A back edge that breaks one of them does not match the specialization, as one
+with other types would not, and so finds or makes one of its own, under
+`MAXNESTEDSPECS`. Types apart, only such facts make a back edge another
+call: arguments in other storage, or of other depths, do not.
+
+A reference or slice parameter that the entry call passed nowhere
+(`RootArg::unknown`: a null, or a result the round does not know yet) has no
+class. Its places are the back edges': `FnRecord::given` gathers where their
+arguments point, and the next round's body binds the parameter to that. This
+holds only for places that mean the same in every activation, a global or the
+class of a parameter that the same back edge passes on; any other breaks the
+key. Such a parameter's roots are not its own, so nothing maps them through
+the argument a call passes for it (`ParamClass`).
+
 `ValidateCycle` requires the reused specialization's function to be
 `recursive`, and every function from it inward on the call path to have
 fully typed parameters. It commits an unknown return type to "returns
@@ -3033,8 +3052,9 @@ statement, so the stores its body made before it was marked are inside
 the cycle too. The cycle's next round checks the body again with the mark
 set (**Rounds** below), and the error names the call that joined the
 function to the cycle (`FnSpec::joinedat`). `ValidatePoolArgs` requires
-every pool-class and pool-named parameter to be passed the same ultimate
-root the entry call passed (`UltimateRoot` follows `classfrom` chains).
+every pool-class and pool-named parameter to be passed the same storage
+the entry call passed (`SameStorage`: one ultimate root, which `UltimateRoot`
+follows `classfrom` chains to, or one field of one owner).
 The cycle store rule is §3.5 rule 4; the optimizer never inlines into a
 cycle member.
 
@@ -3118,7 +3138,8 @@ completion, returns, shrinks, growths, stores and rebinds are not recorded
 yet, so a cycle is checked in rounds until what its members record
 settles. The head (the outermost member on the call path that found the
 cycle) runs the rounds. Each round moves every member's `FnRecord` into
-`FnSpec::prev` and leaves a fresh record in its place. This snapshots only
+`FnSpec::prev` and leaves a fresh record in its place, which keeps only what
+`given` holds so far. This snapshots only
 the return roots and call effects, plus the event range used to replay
 stores; the specialization's identity, parameters, lexical environment and
 annotated body stay in `FnSpec`. Wherever a call applies its callee's
@@ -3156,9 +3177,9 @@ whose specialization is keyed `RootArg::unknown`. A round was checked
 against settled facts, so its errors stand and it is the last round, when
 it:
 
-* changed no member's record (`SameRecord`: normal completion, return
-  roots, shrinks and their balances, growths, stores through classes,
-  pairs, rebinds);
+* changed no member's record (`SameRecord`: the places given to null
+  parameters, normal completion, return roots, shrinks and their balances,
+  growths, stores through classes, pairs, rebinds);
 * broke or bounded no threaded class (`threadbounds` counts the latter);
   and
 * noted no fact about a variable declared outside the cycle's activations
@@ -3177,12 +3198,7 @@ class's parameters, united; an ordinary call, whose classes group the
 arguments as the key's do, takes the first. The result is read-only where
 any return is, and a byte view where any u8 view may be. It is no slot
 read (§3.10), and neither are a holder's contents, since not every return
-is checked yet. A parameter that the key gave static data (class 0) has no
-class root for a record to name. So a back edge that passes it storage of
-its own gets a holder result rooted at the activation itself, which may
-only be passed down (`CallResult`). A reference result is mapped as
-recorded, which parsers that pass a literal key at the entry call rely on
-(`samples/18_json.goose`). What a return records leaves out the container
+is checked yet. What a return records leaves out the container
 the value was read out of (`RootAlt::from`), since the next round's
 activation would treat that container as its own.
 
@@ -7373,11 +7389,6 @@ refuses outright:
   refinement (TODO 5). Beyond the spec's rule, a merged value or a rebound
   variable that may be rooted at a threaded class is pass-down only; the
   spec stores such a value where each of its roots could be.
-* When the entry call gave a reference, slice or holder parameter static
-  data and a back edge passes storage of its own to that parameter, the
-  back edge gets a holder result that may only be passed down. The body was
-  checked with that parameter as static data, which no record can map to
-  what the back edge passes (§3.11).
 * A plain reference parameter's root class is identified with a global pool
   only inside a recursive cycle or through the `in pool` form (§9.5 above,
   `bench/notes.md` item 1), so `index_of`, a relative store and an exact
@@ -7499,12 +7510,9 @@ refuses outright:
   what its path reached would only move the rejection to the call.
 * A shrink of a global array counts another global as holding a reference
   into it where the store record says it may (§3.10). The record is coarse
-  in two places. First, static data that a back edge returns is an inexact
-  root (`RetAltVal`), which may be any array its pointee fits, so a global
-  given such a result counts wherever it could. Second, a global holder
-  passed to a by-value holder parameter gives it class 0, with no call-site
-  facts for the class, so what the callee stores of it also counts wherever
-  it could.
+  in one place: a global holder passed to a by-value holder parameter gives
+  it class 0, with no call-site facts for the class, so what the callee
+  stores of it counts wherever it could.
 * A local holder's `contents` are one set for the whole holder (§3.6): a
   view stored in one of its fields or elements is among what a read out of
   any other field or element may point into, whatever their types. A holder

@@ -2524,6 +2524,10 @@ struct FnRecord {
     // normally to propagate that exit. Unknown recursive calls may return.
     bool mayreturn = true;
     vector<RetRoot> retroots;      // Per ret: the checked returns' roots and the prediction.
+    // Per parameter the entry call of a recursive cycle passed nowhere
+    // (RootArg::unknown): where the back edges' arguments point, which the
+    // next round's body takes it to (TypeCheck::KeepsClasses).
+    vector<Roots> given;
     // External optional bindings this body (or a callee) may rebind.
     set<VarDef *> reboundoptionals;
     // Arrays the body may shrink, itself or through its callees (§5.1,

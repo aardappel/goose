@@ -1908,7 +1908,7 @@ inline string TypeCheck::LibraryParamArg(VarDef *root) {
     if (!root || !f.spec || !f.call || !ast.StdlibFile(f.sf->line.fileidx)) return "";
     auto an = f.call->ValueArgNodes();
     for (size_t p = 0; p < f.spec->params.size() && p < an.size(); p++)
-        if (f.spec->params[p]->ref.Root() == root) return ExprStr(an[p]);
+        if (ParamClass(f.spec, p) == root) return ExprStr(an[p]);
     return "";
 }
 

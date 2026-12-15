@@ -706,7 +706,7 @@ inline int TypeCheck::ClassParam(FnSpec *spec, VarDef *root, bool &view) {
     for (auto r = root; r; r = r->componentowner)
         for (size_t p = 0; p < spec->params.size(); p++) {
             view = ViewClassOf(spec, p) == r;
-            if (spec->params[p]->ref.Root() == r || view) return (int)p;
+            if (ParamClass(spec, p) == r || view) return (int)p;
         }
     return -1;
 }
@@ -722,7 +722,7 @@ inline Roots TypeCheck::MapClass(FnSpec *spec, VarDef *root, const vector<Val> &
     bool view = false;
     auto p = ClassParam(spec, root, view);
     if (p < 0 || p >= (int)args.size()) return RootsOf(root);
-    auto base = view ? ViewClassOf(spec, p) : spec->params[p]->ref.Root();
+    auto base = view ? ViewClassOf(spec, p) : ParamClass(spec, p);
     return ProjectClass(root, base, view ? args[p].held.AsRoots()
                                         : ClassArgRoots(spec->argtypes[p], args[p]));
 }

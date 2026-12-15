@@ -3342,6 +3342,20 @@ recursive fn walk(scratch: i64[>..<]&, depth: i64) -> i64 {
 }
 ```
 
+**What a back edge passes.** The bodies of a cycle are checked with what is
+known of the entry call's arguments: which of them point into one storage, or
+into a field of a root struct another one refers to, which are static data,
+which may be written, which are byte views (§3.8), and which lead into a
+grow-shrink array. A back edge whose arguments keep to all of that reuses the
+bodies, whatever else they point at. One whose arguments do not, such as a
+view of an array where the entry call passed a string literal, is checked as
+a call of its own, as one with other type arguments is (below). A reference
+or slice parameter that the entry call passed `null` points wherever the back
+edges point it. Where that is a global, or storage behind a parameter that
+the same call passes on, the bodies are checked with it. Anywhere else, a
+local of the cycle say, the back edge is again a call of its own, in which
+the parameter may only be passed down.
+
 **Polymorphic recursion.** A recursive call may instantiate its callee with
 different type arguments from those of the call it is in (§7.7):
 `flip<A, B>` calling `flip<B, A>` is back at `flip<A, B>` one round later,
@@ -3464,11 +3478,7 @@ those returns right away. Instead, **a cycle is checked in rounds**:
 * Each later round gives every back edge what the round before recorded of
   its callee: the union of the roots its returns give, one root for each
   way a return can go, mapped through the back edge's own arguments, and
-  read-only where any return is. A back edge reuses the body whatever it
-  passes, so it maps a parameter's root through the arguments it gives the
-  parameters that the entry call gave that root (it may give two of them
-  two arrays where the entry call gave one), and merges the lot as a call
-  merges its callee's returns (§9.2).
+  read-only where any return is.
 * The errors that stand are those of the round after the last round that
   changed anything. That includes a variable outside the cycle, which is
   one variable at every level of a nested function's recursion (§7.5): a
@@ -4211,9 +4221,9 @@ Rules (scopes ordered by nesting; globals are the outermost scope, §11.1):
   references all point into one variable is bound to that root exactly. An
   instance whose references point into several variables has each of their
   roots, so a function given both kinds of instance is checked for each
-  kind. A `recursive fn`'s back edges reuse its body whatever they pass
-  (§7.8), so its by-value parameters are always taken to be of the second
-  kind.
+  kind. A `recursive fn`'s back edges reuse its body whatever the references
+  in a struct they pass point into (§7.8), so its by-value parameters are
+  always taken to be of the second kind.
 * References into a value being copied by value do not transfer to the copy;
   they keep referring to the source (plain value semantics).
 * A reference *variable* commits to the root of its first binding. `.=` may
@@ -5268,9 +5278,7 @@ its resolution is described.
     edge's own arguments. In the first round the result points nowhere
     yet, and the next round repeats that round's checks with the result. A
     result holding references is checked by the roots of what it
-    holds, in the same way. One case remains: a back edge that passes
-    storage of its own for a parameter the entry call gave static data gets
-    a holder result that may only be passed down.
+    holds, in the same way.
 1. **varint format benchmark** — DONE: ULEB128 was adopted (§3.6). The
    break-even point against the best branchless format is at ~70–75%
    single-byte values (a cliff, not a slope); above it ULEB is ~3x faster,

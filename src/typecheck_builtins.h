@@ -1968,7 +1968,7 @@ inline void TypeCheck::ApplyCalleeStores(FnSpec *spec, vector<Val> &argvals, Nod
     };
     auto paramof = [&](VarDef *cr) -> int {
         for (size_t p = 0; p < spec->params.size() && p < argvals.size(); p++)
-            if (cr && spec->params[p]->ref.Root() == cr) return (int)p;
+            if (cr && ParamClass(spec, p) == cr) return (int)p;
         return -1;
     };
     auto push = [&](VarDef *container, const RootAlt &a, TypeExpr *pointee, VarDef *src,
@@ -2405,7 +2405,7 @@ inline void TypeCheck::NoteClassUses(FnSpec *spec, const vector<Val> &argvals) {
             u.byteview = argvals[p].held.byteview;
             NoteClassUse(vr, u);
         }
-        auto cr = spec->params[p]->ref.Root();
+        auto cr = ParamClass(spec, p);
         if (!IsClassRoot(cr)) continue;
         auto pt = spec->argtypes[p];
         ClassUse u;
@@ -3683,7 +3683,7 @@ inline void TypeCheck::ApplyCalleeLiveShrinks(Node *at, FnSpec *spec, vector<Val
         bool view = false;
         auto p = ClassParam(spec, r, view);
         if (p >= 0 && p < (int)args.size()) {
-            auto base = view ? ViewClassOf(spec, p) : spec->params[p]->ref.Root();
+            auto base = view ? ViewClassOf(spec, p) : ParamClass(spec, p);
             auto m = ProjectClass(r, base, view ? views[p] : args[p]);
             if (!exact && !projected) m.Weaken();
             return m;
@@ -3701,7 +3701,7 @@ inline void TypeCheck::ApplyCalleeLiveShrinks(Node *at, FnSpec *spec, vector<Val
             return LoadType(GetStructInst(r->componentbase)->ftypes[r->componentfield]);
         for (size_t p = 0; r && p < spec->params.size() && p < spec->argtypes.size(); p++) {
             auto pt = spec->argtypes[p];
-            if (spec->params[p]->ref.Root() == r && pt->kind == TY_REF &&
+            if (ParamClass(spec, p) == r && pt->kind == TY_REF &&
                 ClassOf(pt->ref->sub) == SC_RESIZABLE)
                 return LoadType(pt->ref->sub);
         }
@@ -3719,7 +3719,7 @@ inline void TypeCheck::ApplyCalleeLiveShrinks(Node *at, FnSpec *spec, vector<Val
         // grow-shrink array (§5.2), as the scans say of a slot read.
         auto liveparam = false;
         for (size_t p = 0; p < spec->params.size(); p++)
-            liveparam = liveparam || spec->params[p]->ref.Root() == orig.live;
+            liveparam = liveparam || ParamClass(spec, p) == orig.live;
         auto slotsafe = liveparam && !orig.growonly && !orig.inplace && !orig.contents;
         for (auto &sa : shrunk.alts) {
             for (auto &la : live.alts) {
