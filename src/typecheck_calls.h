@@ -3410,6 +3410,7 @@ inline void TypeCheck::CheckSpecBodyOnce(FnSpec *spec, vector<Val> *argvals, Lin
     classroots.resize(nclasses + 1, nullptr);
     // Classes whose members are all references or slices rooted exactly.
     vector<bool> exactrefs(classroots.size(), true);
+    vector<size_t> holders;   // The holder parameters with contents to record.
     for (size_t i = 0; i < sf->params.size(); i++) {
         auto &p = sf->params[i];
         auto pt = spec->argtypes[i];
@@ -3508,16 +3509,7 @@ inline void TypeCheck::CheckSpecBodyOnce(FnSpec *spec, vector<Val> *argvals, Lin
             // were copied into, is bounded by it (RootCandidates).
             vd->ref.Set(cr, ra.heldexact);
             vd->refrootknown = true;
-            // Its contents are whatever the call site's value pointed at:
-            // bounded by the class root, as an event of its own.
-            Roots held;
-            held.Set(cr, ra.heldexact, nullptr, ra.slotread);
-            auto stored = vd->storedinto;
-            auto first = storeevents.size();
-            RecordStore(vd, held, ra.byteview, nullptr);
-            vd->storedinto = stored;
-            if (!ra.heldexact)
-                for (auto k = first; k < storeevents.size(); k++) storeevents[k].incoming = true;
+            holders.push_back(i);
         }
         spec->params.push_back(vd);
     }
@@ -3531,6 +3523,22 @@ inline void TypeCheck::CheckSpecBodyOnce(FnSpec *spec, vector<Val> *argvals, Lin
         classroots[ra.cls] = component;
         for (auto p : spec->params)
             for (auto &a : p->ref.alts) if (a.root == old) a.root = component;
+    }
+    // A holder's contents are whatever the call site's value pointed at:
+    // bounded by its class root, as an event of its own. They are recorded
+    // once the classes are final: the loop above replaces the class of a
+    // view into an owner parameter's field by that field's component.
+    for (auto i : holders) {
+        auto vd = spec->params[i];
+        auto &ra = spec->roots[i];
+        Roots held;
+        held.Set(vd->ref.Root(), ra.heldexact, nullptr, ra.slotread);
+        auto stored = vd->storedinto;
+        auto first = storeevents.size();
+        RecordStore(vd, held, ra.byteview, nullptr);
+        vd->storedinto = stored;
+        if (!ra.heldexact)
+            for (auto k = first; k < storeevents.size(); k++) storeevents[k].incoming = true;
     }
     // A view's contents are a variable of the body, outside its loops.
     // Loads and stores through any alias see this binding or holder record;

@@ -1520,6 +1520,14 @@ struct TypeCheck {
         return within_a && within_b && a && b && a->componentbase && b->componentbase &&
                a->componentfield != b->componentfield && TypeEq(a->componentbase, b->componentbase);
     }
+    // Whether the storage v names exactly is in no root struct of type t: a
+    // field of another root type, or a variable that is no root struct. A
+    // root struct is never part of another value (§3.4).
+    bool OutsideRootType(VarDef *v, TypeExpr *t) {
+        if (!t) return false;
+        if (v->componentbase) return !TypeEq(v->componentbase, t);
+        return v->type && !IsRefOrSlice(v->type) && ClassOf(LoadType(v->type)) != SC_ROOT;
+    }
     bool ProjectedFrom(VarDef *root, VarDef *base) {
         for (auto r = root; r; r = r->componentowner) if (r == base) return true;
         return false;

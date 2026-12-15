@@ -863,8 +863,11 @@ own region even when the owner instance is only lifetime-bounded. It permits
 excluding sibling fields without claiming exact owner identity. Joins keep the
 proof only when both alternatives have it, weakening removes it, and reading
 an ordinary reference out of the component loses it. Self-relative reads stay
-within the region. `LiveShrink` carries the same proof across calls. The root
-domain tests cover its join laws. Holders
+within the region. `LiveShrink` carries the same proof across calls, where an
+exact root at a component has it too. A pair whose live side has it is no
+pair where the array shrunk is exactly another field's, another root type's
+or a variable's that is no root struct (`OutsideRootType`), since a root struct
+is part of no other value. The root domain tests cover its join laws. Holders
 have per-component store records, including reference-valued fields, and a
 whole-owner traversal visits those records. An alias of the descriptor must
 not conceal references stored in its components.
@@ -1391,7 +1394,10 @@ the holder's contents (`contentexact`, and the store event that stands for
 them) are exactly that array only where all of the argument's references
 point into one array (`RootArg::heldexact`, part of the key), and never in
 a `recursive fn`, whose back edges reuse the body whatever the holders they
-pass hold (`KeepsClasses` does not compare it).
+pass hold (`KeepsClasses` does not compare it). The contents are recorded
+once the classes are final: a class whose argument lies in a field of an
+owner another parameter refers to is replaced by that field's component
+(`RootArg::ownerparam`).
 
 A reference to a slice is rooted at the slot holding the slice, whether it
 binds a slice lvalue by reference (`RefSliceArgs` gives the argument the

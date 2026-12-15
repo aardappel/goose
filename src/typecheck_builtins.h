@@ -3591,6 +3591,9 @@ template<typename F> void TypeCheck::EachHolderRoot(VarDef *holder, size_t from,
 inline bool TypeCheck::NoteLiveShrink(LiveShrink ls, FnSpec *current) {
     auto s = ls.shrunk, l = ls.live;
     if (!s || !l || IsTemp(s) || IsTemp(l)) return true;
+    // An exact root at a root struct's field lies within it, which merging
+    // the pair with one the field only bounds keeps.
+    ls.liveprojected = ls.liveprojected || (ls.liveexact && l->componentbase);
     auto outside = [&](VarDef *v) {
         return IsClassRoot(v) || (v->type && (v->isglobal || v->ownerspec != current));
     };
@@ -3602,7 +3605,9 @@ inline bool TypeCheck::NoteLiveShrink(LiveShrink ls, FnSpec *current) {
         if (!current) return false;
         if (!outside(s)) return true;
     } else {
-        if (DifferentComponents(l, ls.liveexact || ls.liveprojected, s, ls.shrunkexact)) return true;
+        if (DifferentComponents(l, ls.liveprojected, s, ls.shrunkexact) ||
+            (ls.liveprojected && ls.shrunkexact && OutsideRootType(s, l->componentbase)))
+            return true;
         // What a rendering walks in place goes with the storage it lies in,
         // a shrink of either kind relaying it out; its fixed-size parts, and
         // what they refer to, are judged as any view is.
@@ -3685,7 +3690,14 @@ inline void TypeCheck::ApplyCalleeLiveShrinks(Node *at, FnSpec *spec, vector<Val
         if (p >= 0 && p < (int)args.size()) {
             auto base = view ? ViewClassOf(spec, p) : ParamClass(spec, p);
             auto m = ProjectClass(r, base, view ? views[p] : args[p]);
-            if (!exact && !projected) m.Weaken();
+            // What the class only bounds, the argument does too: lying in
+            // a field names no owner.
+            if (!exact)
+                for (auto &a : m.alts) {
+                    a.projected = projected && (a.projected ||
+                                                (a.exact && a.root && a.root->componentbase));
+                    a.exact = a.classread = false;
+                }
             return m;
         }
         Roots one;
