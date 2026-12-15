@@ -1,4 +1,4 @@
-"""Compare warm optimized Clang builds of one pinned Goose program.
+"""Compare warm native builds of one pinned Goose program.
 
 Example: python bench/split_build.py --exe build/goose --runs 5 path/main.goose
 Add --verify-args (last, followed by the program's arguments, or nothing)
@@ -25,7 +25,7 @@ def main():
     p.add_argument("--exe", required=True, type=Path)
     p.add_argument("--runs", type=int, default=5)
     p.add_argument("--units", type=int, nargs="+", default=[1, 4, 8])
-    p.add_argument("--cc", default="clang")
+    p.add_argument("--cc", default=None)
     p.add_argument("--stdlib", type=Path)
     p.add_argument("--verify-cwd", type=Path, help="working directory of the built program")
     p.add_argument("--verify-output", metavar="FILENAME",
@@ -56,7 +56,7 @@ def main():
     expected = None
     with tempfile.TemporaryDirectory(prefix="goose-split-bench-") as tmp:
         root = Path(tmp)
-        out = root / "bench"
+        out = root / ("bench.exe" if os.name == "nt" else "bench")
         result = root / args.verify_output if args.verify_output else None
         env = dict(os.environ, GOOSE_HOME=str(root / "home"))
 
@@ -68,10 +68,11 @@ def main():
             return r.stdout
 
         print(run([str(exe), "version"]).decode().strip())
-        tools = json.loads(run([str(exe), "toolchain", "--cc", args.cc, "--json"]))
+        tc_cmd = [str(exe), "toolchain", "--json"]
+        if args.cc:
+            tc_cmd += ["--cc", args.cc]
+        tools = json.loads(run(tc_cmd))
         print(f"C compiler: {tools['cc']['path']} ({tools['cc']['version']})")
-        if tools["cc"]["name"] != "clang" or tools["cc"]["style"] != "cc":
-            p.error("the split build requires Clang")
         print(f"Host: {platform.platform()}, {os.cpu_count()} logical CPUs")
         print(f"Source: {source}; stdlib: {stdlib or '(default)'}")
         print("Using a fresh temporary GOOSE_HOME, warmed for each configuration.", flush=True)
@@ -79,8 +80,10 @@ def main():
         def build(n):
             if out.exists():
                 out.unlink()
-            argv = [str(exe), "build", "--cc", args.cc, "-O2", "--stats",
+            argv = [str(exe), "build", "-O2", "--stats",
                     "--split", str(n), "-o", str(out), str(source)]
+            if args.cc:
+                argv += ["--cc", args.cc]
             if stdlib:
                 argv += ["--stdlib", str(stdlib)]
             start = time.perf_counter()

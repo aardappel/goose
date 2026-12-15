@@ -1122,19 +1122,19 @@ GS_API void gs_qfree(gs_queue *q);
 R"GSRT(#ifndef GS_RUNTIME_OBJECT
 
 )GSRT"
-R"GSRT(/* The current thread program's stack block: every stack the compiler
-   counted for it, reserved as the program starts (gs_stack_block).
-   gs_sp-relative indices resolve through it. */
-// A split native build defines the program state in its owner C file.
-// Other units declare the very same thread-local variables.
+R"GSRT(/* A split native build defines the program state in its owner C file; other
+   units declare the same thread-local variables. */
 #ifndef GS_PROGRAM_SHARED
 #define GS_PROGRAM_SHARED static
 #endif
-GS_PROGRAM_SHARED GS_TLS gs_stack *gs_stks;
-GS_PROGRAM_SHARED GS_TLS int64_t gs_nstks;
 
 )GSRT"
-R"GSRT(/* The current program instance's globals (goose_spec.md 11.1), a struct the
+R"GSRT(/* The current thread program's stack block: every stack the compiler
+   counted for it, reserved as the program starts (gs_stack_block).
+   gs_sp-relative indices resolve through it. */
+GS_PROGRAM_SHARED GS_TLS gs_stack *gs_stks;
+GS_PROGRAM_SHARED GS_TLS int64_t gs_nstks;
+/* The current program instance's globals (goose_spec.md 11.1), a struct the
    compiler lays out: main's is its one static instance, a worker's a fresh
    copy of the globals its program uses, taken from the spawning instance
    at spawn like the arguments (11.2). No global is shared between program

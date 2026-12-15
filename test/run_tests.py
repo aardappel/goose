@@ -3186,11 +3186,11 @@ def main():
     def split_build():
         from split_build import check_split_build
         try:
-            skipped = check_split_build(exe, gendir)
+            skipped = check_split_build(exe, gendir, cc)
             if skipped:
                 r.say(f"skip split build ({skipped})")
             else:
-                r.ok("split build: optimized Clang, merged specializations, shared data, queues, and runtime stacks")
+                r.ok("split build: parallel C units, merged specializations, shared data, queues, and runtime stacks")
         except (RuntimeError, OSError, subprocess.TimeoutExpired) as e:
             r.fail("split build", str(e))
     if cc and args.profile == "baseline":

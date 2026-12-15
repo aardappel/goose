@@ -86,11 +86,13 @@ struct Builder {
     // its output kept in `logfile`. False when it failed, after saying so.
     bool Run(const vector<string> &argv, const string &what, const string &logfile,
              bool parallel = false) const {
-        if (opts.dryrun || opts.verbose) fprintf(msgs, "%s\n", CommandLineText(argv).c_str());
-        if (opts.dryrun) return true;
-        fflush(msgs);
         ProcessResult r;
         if (parallel) {
+            if (opts.dryrun) {
+                fprintf(msgs, "%s\n", CommandLineText(argv).c_str());
+                return true;
+            }
+            if (opts.verbose) ProgressPrint(CommandLineText(argv));
             // ProgressStep is a stack, not a collection of independent jobs.
             // Keep one parent step and print each worker's verbose output
             // together rather than mixing pieces of different diagnostics.
@@ -98,6 +100,9 @@ struct Builder {
             if (opts.verbose && !r.output.empty())
                 ProgressPrint(cat(what, ":\n", r.output));
         } else {
+            if (opts.dryrun || opts.verbose) fprintf(msgs, "%s\n", CommandLineText(argv).c_str());
+            if (opts.dryrun) return true;
+            fflush(msgs);
             ProgressStep step(what);
             r = RunProcess(argv, "", opts.verbose);
         }
@@ -196,7 +201,7 @@ struct Builder {
             if (opts.shared) argv.push_back("/LD");
             else argv.push_back("/F67108864");
             argv.push_back(cat("/Fe:", exe));
-            argv.push_back(cat("/Fo:", builddir, "/"));
+            if (!src.empty()) argv.push_back(cat("/Fo:", builddir, "/"));
             if (opts.debug) argv.push_back(cat("/Fd:", builddir, "/", PathStem(exe), ".pdb"));
             if (!src.empty()) argv.push_back(src);
             for (auto &o : objects) argv.push_back(o);
@@ -328,8 +333,9 @@ inline int BuildExecutable(const string &rootfile, const string &cfile,
         // Each generated C unit gets its own object and log. Bound the
         // concurrent compiler invocations, and only link after all succeed.
         vector<string> unitobjects;
-        for (auto &c : cfiles) unitobjects.push_back(cat(c, ".o"));
-        vector<char> ok(cfiles.size(), false);
+        const char *ext = b.tc.style == "msvc" ? ".obj" : ".o";
+        for (auto &c : cfiles) unitobjects.push_back(cat(c, ext));
+        vector<char> ok(cfiles.size(), 0);
         vector<exception_ptr> errors(cfiles.size());
         auto compile = [&](size_t i) {
             try {
@@ -357,7 +363,7 @@ inline int BuildExecutable(const string &rootfile, const string &cfile,
             for (auto &job : jobs) job.join();
         }
         for (auto &error : errors) if (error) rethrow_exception(error);
-        if (std::find(ok.begin(), ok.end(), false) != ok.end()) return 1;
+        if (std::find(ok.begin(), ok.end(), (char)0) != ok.end()) return 1;
         objects.insert(objects.begin(), unitobjects.begin(), unitobjects.end());
         src.clear();
     }

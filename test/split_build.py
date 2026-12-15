@@ -1,7 +1,7 @@
-"""Opt-in optimized Clang native builds must keep the one-unit program's
-observable behavior, including merged specializations and shared state."""
+"""Parallel split native builds must keep the one-unit program's observable
+behavior across supported compilers, including merged specializations and
+shared state."""
 import os
-import shutil
 import subprocess
 import tempfile
 from pathlib import Path
@@ -9,17 +9,17 @@ from pathlib import Path
 import toolchain as tc
 
 
-def check_split_build(exe, base):
-    if tc.IS_WINDOWS:
-        return "not supported on Windows"
-    if not shutil.which("clang"):
-        return "no clang"
+def check_split_build(exe, base, cc=None):
+    cc = cc or tc.test_cc()
+    if not cc:
+        return "no C compiler"
     if (os.cpu_count() or 1) < 2:
         return "one logical CPU"
     exe = Path(exe).resolve()
     here = tc.REPO_ROOT / "test"
     base = Path(base).resolve()
     base.mkdir(parents=True, exist_ok=True)
+    cc_args = ["--cc", cc.cc]
     with tempfile.TemporaryDirectory(prefix="split-build-", dir=base) as tmp:
         root = Path(tmp)
         env = dict(os.environ)
@@ -46,34 +46,41 @@ def check_split_build(exe, base):
         fixtures = ["codegen/merged_specs.goose", "codegen/root_split_params.goose",
                     "lifetimes/shrink_liveness_replayed.goose", "threads/zero_size_messages.goose",
                     "gfx/gfx_shader_sources.goose"]
-        # Also exercise Goose's own optimizer; the recursive and multi-result
-        # helpers in root_split_params remain out of line at -O2.
-        cases = [(name, "-O0") for name in fixtures] + [("codegen/root_split_params.goose", "-O2")]
-        for name, opt in cases:
+        # Also exercise Goose's own optimizer, --debug, and -g; the recursive
+        # and multi-result helpers in root_split_params remain out of line at -O2.
+        cases = ([(name, ["-O0"]) for name in fixtures]
+                 + [("codegen/root_split_params.goose", ["-O2"]),
+                    ("codegen/root_split_params.goose", ["-O0", "--debug"]),
+                    ("codegen/root_split_params.goose", ["-g"])])
+        for name, flags in cases:
             source = here / name
             expected = (here / "expected" / f"{source.stem}.out").read_text(encoding="utf-8")
-            # Goose -O0 keeps the specializations visible; Clang always
-            # compiles at -O2 here. Both builds must print the fixture's output.
             app = root / ("probe" + tc.EXE_SUFFIX)
-            single = [exe, "build", "--cc", "clang", opt, "--split", "1", "-o", app, source]
+            single = [exe, "build", *cc_args, *flags, "--split", "1", "-o", app, source]
             run(single)
             if run([app]) != expected:
-                raise RuntimeError(f"single-unit build output differs for {name}")
-            split = [exe, "build", "--cc", "clang", opt, "--stats", "--split", "2", "-o", app, source]
+                raise RuntimeError(f"single-unit build output differs for {name} ({flags})")
+            split = [exe, "build", *cc_args, *flags, "--stats", "--split", "2", "-o", app, source]
             out = run(split)
             if "split generated C into 2 units" not in out:
-                raise RuntimeError(f"did not exercise two units for {name}:\n{out}")
+                raise RuntimeError(f"did not exercise two units for {name} ({flags}):\n{out}")
             if run([app]) != expected:
-                raise RuntimeError(f"split-unit build output differs for {name}")
+                raise RuntimeError(f"split-unit build output differs for {name} ({flags})")
 
         # Dynamic extern slots must point to the one set of resolved
         # addresses even when the calls are in separate C units.
-        lib = root / ("libsplit_probe.dylib" if tc.IS_MACOS else "libsplit_probe.so")
+        lib_name = "split_probe.dll" if tc.IS_WINDOWS else (
+            "libsplit_probe.dylib" if tc.IS_MACOS else "libsplit_probe.so")
+        lib = root / lib_name
         cfile = root / "probe.c"
-        tc.write_text(cfile, "#include <stdint.h>\nstatic int64_t value;\n"
-                             "int64_t step(int64_t n) { return value += n; }\n")
-        flag = "-dynamiclib" if tc.IS_MACOS else "-shared"
-        run(["clang", flag, "-fPIC", "-O2", "-o", lib, cfile])
+        tc.write_text(cfile, "#include <stdint.h>\n"
+                             "#ifdef _WIN32\n#define EXPORT __declspec(dllexport)\n"
+                             "#else\n#define EXPORT\n#endif\n"
+                             "static int64_t value;\n"
+                             "EXPORT int64_t step(int64_t n) { return value += n; }\n")
+        ok, log = cc.compile_shared(cfile, lib, opt=2)
+        if not ok:
+            raise RuntimeError(f"building split_probe library failed:\n{log}")
         # The root's generated name used to collide with the first extra
         # C file. Exercise the name through the real driver and linker.
         source = root / "goose_split_1.goose"
@@ -87,7 +94,7 @@ def check_split_build(exe, base):
                                         "int64_t linked_step(int64_t n) { return value += n; }\n")
         tc.write_text(source.with_suffix(".build"), f'dylibs = ["probe=./{lib.name}"];\n'
                                                   'c_sources = ["linked.c"];\n')
-        build = [exe, "build", "--cc", "clang", "-O0", "-o", app, source]
+        build = [exe, "build", *cc_args, "-O0", "-o", app, source]
         run(build)
         if run([app]) != "2 7\n":
             raise RuntimeError("ordinary build: dynamic extern binding differs")
@@ -111,8 +118,8 @@ def check_split_build(exe, base):
         reject(build + ["--split", "33"], "--split takes a number")
         reject(build + ["--split"], "--split takes a number")
         reject([exe, "run", "--split", "2", source], "--split is an option of goose build")
-        reject(build + ["--split", "2", "--debug"], "--split needs an optimized goose build")
-        reject(build + ["--split", "2", "--standalone"], "--split needs an optimized goose build")
+        reject(build + ["--split", "2", "--standalone"], "--split requires a goose build with a separate runtime")
+        reject(build + ["--split", "2", "--shared"], "--split requires a goose build with a separate runtime")
         reject(build + ["--split", "2", "-DGS_SPLIT_OWNER"], "--split reserves the C define")
-        reject(build + ["--split", "2", "--include", "probe.h"], "--split does not yet support")
+        reject(build + ["--split", "2", "--include", "probe.h"], "--split does not support")
     return None
