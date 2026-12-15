@@ -82,6 +82,18 @@ def check_diagnostics_json(exe, base):
                 diags[0]["endCol"] == diags[0]["col"] + 1 and diags[0]["endLine"] == 2,
                 "lexer error at its caret", err + "\n" + json.dumps(diags))
 
+        # A wrapper's appended choice can override the default it prepended.
+        def check_mode(*modes):
+            flags = [arg for mode in modes for arg in ("--diagnostics", mode)]
+            return tc.run_capture([exe, "check", *flags, "lexer.goose"], cwd=root)
+
+        for first, last in (("json", "text"), ("text", "json")):
+            want = check_mode(last)
+            got = check_mode(first, last)
+            require(want[0] != 0 and got == want,
+                    f"--diagnostics {first} --diagnostics {last} should match {last} alone",
+                    f"got {got!r}\nexpected {want!r}")
+
         # A carriage return ends a line only before a line feed: a lone one is
         # one error at it, which ends the scan, and CRLF reads as LF.
         diags, err = both("cr.goose", "//\rfn main() {}\r")
