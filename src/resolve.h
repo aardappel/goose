@@ -219,6 +219,7 @@ inline void ResolveTypeNames(Ast &ast) {
             t->kind = TY_ENUM;
             t->enu = d;
             t->cq = cq;
+            t->lq = lq;
         } else {
             auto line = t->line;
             *t = *target;

@@ -1213,8 +1213,11 @@ inline bool TypeCheck::BindTypes(TypeExpr *pt, TypeExpr *at,
             auto bindto = at;
             if (pt->named->varmode) {
                 if (at->kind != TY_ENUM) return false;
-                if (at->enu->varmode)
+                if (at->enu->varmode) {
                     bindto = ast.EnumOf(at->enu->en, at->enu->args, false, at->line);
+                    if (at->cq) bindto = ast.ConstOf(bindto);
+                    if (at->lq) bindto = ast.LinearOf(bindto);
+                }
             }
             // `linear T` binds T to the plain type.
             if (pt->lq && bindto->lq) bindto = ast.BorrowedOf(bindto);
