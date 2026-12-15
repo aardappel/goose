@@ -21,7 +21,7 @@ conventions, and the builtins and language rules it required (§8). It
 preserves the reasoning at the time. Later changes include `const` types,
 namespaces, generic aliases, serialization, graphics, physics, user
 interfaces, directories and atomic replacement in `os`, and the `base64`,
-`csv`, `json` and `regex` modules; some rules and limitations below have
+`csv`, `json`, `regex` and `time` modules; some rules and limitations below have
 therefore been superseded. See `../stdlib.md` for the current API and
 `../goose_spec.md` for current language rules. References of the form §N
 refer to that specification.
@@ -1114,8 +1114,9 @@ These operations can be expressed using existing functions and short loops:
   (`bench/design.md`); `read_file` into a `u8[>..]` and spec TODO 16's
   whole-region copy are the way to do it, and typed `read_u32_le`-style
   accessors can wait for a format that needs them.
-* Date/time formatting, directories, subprocesses, networking: `os` grows
-  when a program needs them, one extern at a time.
+* Local time and named time zones, directories, subprocesses, networking:
+  `os` grows when a program needs them, one extern at a time. UTC calendar
+  arithmetic and RFC 3339 text are in the separate `time` module.
 * Thread helpers: `thread_fn`s take no function values and no generics
   (§11.2), so a `parallel_for` cannot be written in the library. A
   `wait_all(ids: i64[:])` loop is one line. Revisit with spec TODO 9.
