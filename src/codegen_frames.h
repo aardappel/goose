@@ -563,7 +563,8 @@ inline string CodeGen::SigParams(FnSpec *sp, bool decls, bool er) {
                 if (fs.empty()) fs = { { cat(CT(rt), " "), "" } };
                 for (auto &[ct, member] : fs) {
                     auto path = member.empty() ? fn : cat(fn, ".", member);
-                    auto base = member.empty() ? cat(pn, "_", fn) : cat(pn, "_", fn, "_", member);
+                    auto base = member.empty() ? cat(pn, "_", SanitizeLocal(ri->st->fields[f].name))
+                                               : cat(pn, "_", fn, "_", member);
                     auto m = decls ? Unique2(base) : base;
                     add(cat(ct, m));
                     Append(sets, " ", pn, ".", path, " = ", m, ";");
@@ -1201,8 +1202,8 @@ inline string CodeGen::PoolBase(const VarDef *pool) {
     if (!curspec) return cat(gnames[pool], ".base");
     for (auto &p : poolbases) if (p.first == pool) return p.second;
     auto stem = pool->componentowner
-        ? cat(Sanitize(pool->componentowner->name), "_", pool->componentfield)
-        : Sanitize(pool->name);
+        ? cat(SanitizeLocal(pool->componentowner->name), "_", pool->componentfield)
+        : SanitizeLocal(pool->name);
     auto name = Unique2(cat("gs_pb_", stem));
     poolbases.push_back({ pool, name });
     return name;
@@ -1221,9 +1222,9 @@ inline string CodeGen::LocalName(VarDef *vd) {
     if (it != vnames.end()) return it->second;
     if (linedirs && !blockends.empty()) scopeends[vd] = blockends.back();
     if (vd->componentowner)
-        return vnames[vd] = Unique2(cat("gs_component_", Sanitize(vd->componentowner->name),
+        return vnames[vd] = Unique2(cat("gs_component_", SanitizeLocal(vd->componentowner->name),
                                        "_", vd->componentfield));
-    return vnames[vd] = Unique2(Sanitize(vd->name));
+    return vnames[vd] = Unique2(SanitizeLocal(vd->name));
 }
 
 inline string CodeGen::VName(const VarDef *vd) {

@@ -1173,14 +1173,14 @@ inline void ForLoop::CgStmt(CodeGen &cg) {
             auto rep = nbinds++ > 0;
             if (wide) {
                 if (rep) {
-                    iv = cg.Unique2(cg.Sanitize(vdef->name));
+                    iv = cg.Unique2(cg.SanitizeLocal(vdef->name));
                     cg.vnames[vdef] = iv;
                 }
                 cg.L(cg.CT(vdef->type), " ", iv, " = (", cg.CT(vdef->type), ")", ctr, ";");
             }
             if (sepix) {
                 if (rep) {
-                    ix = cg.Unique2(cg.Sanitize(idxdef->name));
+                    ix = cg.Unique2(cg.SanitizeLocal(idxdef->name));
                     cg.vnames[idxdef] = ix;
                 }
                 cg.L("int64_t ", ix, " = ", gi, ";");
@@ -1242,7 +1242,7 @@ inline void ForLoop::CgStmt(CodeGen &cg) {
     auto bindix = [&]() {
         if (!typedix) return;
         if (nixbinds++) {
-            ix = cg.Unique2(cg.Sanitize(idxdef->name));
+            ix = cg.Unique2(cg.SanitizeLocal(idxdef->name));
             cg.vnames[idxdef] = ix;
         }
         cg.L(cg.CT(idxdef->type), " ", ix, " = (", cg.CT(idxdef->type), ")", gi, ";");
@@ -1326,7 +1326,7 @@ inline void ForLoop::CgStmt(CodeGen &cg) {
         // its own: an aggregate's declaration moves to the top of the
         // function (HoistAggregateDecls).
         if (nbinds++) {
-            iv = cg.Unique2(cg.Sanitize(vdef->name));
+            iv = cg.Unique2(cg.SanitizeLocal(vdef->name));
             cg.vnames[vdef] = iv;
         }
         bindix();

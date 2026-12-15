@@ -62,7 +62,7 @@ def check_main_stack(exe, cc, base):
         if r.returncode != 0:
             raise RuntimeError(f"goose -o:\n{r.stdout}{r.stderr}")
         text = cfile.read_text(encoding="utf-8")
-        body = text.split("static gs_i64 rec_g(gs_i64 n_g)", 1)
+        body = text.split("static gs_i64 rec_g(gs_i64 n_gv)", 1)
         if len(body) != 2 or "rec_g(" not in body[1].split("\nstatic ", 1)[0]:
             raise RuntimeError("the recursion was turned into a loop, so it no longer "
                                "needs a deep native stack")

@@ -14,7 +14,7 @@
 //                              "file": "/abs/prog.goose", "line": 2 } ] },
 //     "functions": [ { "c": "area_g", "name": "geo::area", "file": "/abs/geo.goose",
 //                      "line": 3, "end": 7, "bindings": { "T": "i64" }, "fnvals": { "F": "inc" },
-//                      "locals": [ { "c": "w_g", "name": "w", "type": "i64",
+//                      "locals": [ { "c": "w_gv", "name": "w", "type": "i64",
 //                                    "param": true, "line": 3, "end": 7 } ] } ],
 //     "types": [ { "c": "Point_g", "name": "Point", "kind": "struct",
 //                  "fields": [ { "c": "x_g", "name": "x", "type": "i32" } ] },

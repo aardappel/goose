@@ -482,6 +482,7 @@ struct CodeGen {
 
     string Sanitize(string_view name);
     string Sanitize(string_view ns, string_view name);
+    string SanitizeLocal(string_view name);
     string Unique(string base);
 
     // ------------------------------------------------------------------

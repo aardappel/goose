@@ -366,6 +366,19 @@ inline string CodeGen::Sanitize(string_view ns, string_view name) {
     return cat(ns, "_", Sanitize(name), ns.size());
 }
 
+// Local variables and parameters use a suffix (`_gv`) disjoint from every
+// type, function, global, and field suffix (`_g`, `_g<n>`, `_vm`, `_p`,
+// `_m<n>`, `_k`, `_er`, `_simd<n>`), so a local named before a typedef is
+// lazily emitted (NameCT) can never shadow that typedef in C.
+inline string CodeGen::SanitizeLocal(string_view name) {
+    string s(name);
+    if (s.empty()) s = "_";
+    // `result#1`, a name the parser makes that no program can write
+    // (Parser::ParseMultiAssign); a local's C name is unique either way.
+    for (auto &c : s) if (c == '#') c = '_';
+    return s + "_gv";
+}
+
 inline string CodeGen::Unique(string base) {
     if (!used.count(base)) { used.insert(base); return base; }
     for (auto n = 2;; n++) {

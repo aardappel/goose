@@ -1937,7 +1937,7 @@ def main():
             return
         text = cfile.read_text()
         def given(fn, var):
-            return re.search(rf"\b{fn}_g\(&\(\*{var}_g\)[,)]", text) is not None
+            return re.search(rf"\b{fn}_g\(&\(\*{var}_gv\)[,)]", text) is not None
         # ("spoil", "d") is pass_on's parameter handed on.
         moved = [("bump", "a"), ("spoil", "dl"), ("spoil", "d")]
         copied = [("bump", "b"), ("spoil", "c"), ("bump", "c"), ("spoil", "e"),
@@ -2138,7 +2138,7 @@ def main():
             split = ("fill", "forward", "aliased", "deep")
             whole = ("via_same", "stored", "captured")
             ok = all(n in sigs and "_first_g_hdr" in sigs[n] and "r_S_g" not in sigs[n] for n in split)
-            ok &= all(n in sigs and "r_S_g s_g" in sigs[n] and "_first_g_hdr" not in sigs[n] for n in whole)
+            ok &= all(n in sigs and "r_S_g s_gv" in sigs[n] and "_first_g_hdr" not in sigs[n] for n in whole)
             if ok:
                 r.ok(f"root split params O{opt}")
             else:
