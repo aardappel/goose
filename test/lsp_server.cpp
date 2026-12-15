@@ -178,6 +178,61 @@ int main(int argc, char **argv) {
                     scj.s.find("\"label\":\"reverse\"") != string::npos,
                     "missing generic slice UFCS methods on xs.: " + scj.s);
         }
+        // FirstDue/NextDue priority: an unanalyzed configured root must run
+        // before an earlier open-file root (even with a later due time) and
+        // prune the open-file root once analyzed.
+        {
+            auto dir = DirOf(CanonicalPath(argv[2]));
+            auto modpath = dir + "prio_mod.goose";
+            auto mainpath = dir + "prio_main.goose";
+            const string modsrc = "fn helper(x: i64) -> i64 { return x + 1; }\n";
+            const string mainsrc = "import prio_mod;\nfn main() { print(helper(1)); }\n";
+            struct Cleanup {
+                string a, b;
+                ~Cleanup() { remove(a.c_str()); remove(b.c_str()); }
+            } cleanup { modpath, mainpath };
+            auto writefile = [](const string &path, const string &data) {
+                FILE *f = fopen(path.c_str(), "wb");
+                Require(f != nullptr, "cannot open " + path);
+                auto wrote = fwrite(data.data(), 1, data.size(), f);
+                fclose(f);
+                Require(wrote == data.size(), "cannot write " + path);
+            };
+            writefile(modpath, modsrc);
+            writefile(mainpath, mainsrc);
+            Server server(ExePath(argv[0]), argv[1]);
+            Handle(server, "initialize", "{\"capabilities\":{}}");
+            Handle(server, "textDocument/didOpen",
+                   DocumentParams(UriOfPath(CanonicalPath(modpath)), modsrc), false);
+            JsonOut cfg;
+            cfg.BeginObject();
+            cfg.Key("settings");
+            cfg.BeginObject();
+            cfg.Key("goose");
+            cfg.BeginObject();
+            cfg.Key("entryFiles");
+            cfg.BeginArray();
+            cfg.Str(mainpath);
+            cfg.EndArray();
+            cfg.EndObject();
+            cfg.EndObject();
+            cfg.EndObject();
+            Handle(server, "workspace/didChangeConfiguration", cfg.s, false);
+            auto modroot = server.ws.FindRoot(PathKey(modpath));
+            auto mainroot = server.ws.FindRoot(PathKey(mainpath));
+            Require(modroot && mainroot && !modroot->configured && mainroot->configured,
+                    "expected unconfigured mod root and configured main root");
+            // Even when mainroot is due strictly later than modroot, FirstDue and
+            // NextDue must both select the unanalyzed configured root.
+            mainroot->due = modroot->due + chrono::milliseconds(100);
+            Require(server.ws.FirstDue() == mainroot, "FirstDue did not prioritize unanalyzed configured root");
+            Require(server.ws.NextDue() == mainroot->due, "NextDue did not align with FirstDue");
+            server.ws.Settle();
+            Require(server.ws.roots.size() == 1 && server.ws.FindRoot(PathKey(modpath)) == nullptr,
+                    "configured root analysis did not prune open-file root");
+            Require(mainroot->Reaches(PathKey(modpath)) && mainroot->analysis && !mainroot->dirty,
+                    "configured root did not analyze and reach mod");
+        }
         return failures ? 1 : 0;
     } catch (const exception &e) {
         fprintf(stderr, "lsp test failed: %s\n", e.what());

@@ -270,8 +270,8 @@ in the queue.
 
 2. `ResolveTypeNames`, then `TypeCheckProgram` with `nomain`.
 
-3. The optimizer and BCE, to report `checkfree` errors. These take a fifth of
-   the analysis time and can be skipped through a setting.
+3. The optimizer and BCE, to report `checkfree` errors. These run only when the
+   program contains a `checkfree` function.
 
 Diagnostics are collected instead of thrown or printed (§5 C), then the indexes
 are built. A cancelled analysis is discarded. If a parse error stops analysis
