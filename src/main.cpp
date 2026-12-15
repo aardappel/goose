@@ -1734,7 +1734,7 @@ int Main(int argc, char **argv) {
                              : cat("goose ", verb, " --help lists its options.").c_str());
         return 1;
     }
-    if (verb == "doc" && !FileExists(files[0])) {
+    if (verb == "doc" && !FileExists(files[0]) && !files[0].ends_with(".goose")) {
         docmodule = files[0];
         docsource = cat("import ", docmodule, ";\n");
     }

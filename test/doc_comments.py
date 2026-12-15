@@ -161,9 +161,10 @@ fn dot(a: f64, b: f64) -> f64 { a * b }
             "fn toolbox::dot(a: i64, b: i64) -> i64\n"
             "fn toolbox::dot(a: f64, b: f64) -> f64\n"))
         doc("--stdlib", str(module_dir), "toolbox", "dot", expect=(
-            f"{module_dir / 'toolbox.goose'}:2\nfn toolbox::dot(a: i64, b: i64) -> i64\n\n"
-            f"{module_dir / 'toolbox.goose'}:3\nfn toolbox::dot(a: f64, b: f64) -> f64\n"))
+            f"{(module_dir / 'toolbox.goose').as_posix()}:2\nfn toolbox::dot(a: i64, b: i64) -> i64\n\n"
+            f"{(module_dir / 'toolbox.goose').as_posix()}:3\nfn toolbox::dot(a: f64, b: f64) -> f64\n"))
         doc("--stdlib", str(module_dir), "missing", error="cannot find the module missing")
+        doc("nosuch.goose", error="cannot open file: nosuch.goose")
         doc("library.goose", "calc::Box", expect=(
             "library.goose:7\nstruct calc::Box<T>\n    let size: i64 = ...\n"
             "        Number of values.\n    value: T\n"))
