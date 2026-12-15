@@ -68,6 +68,42 @@ inline const char *TName(TType t) {
     return names[t];
 }
 
+// The keyword spelled `s`, or T_IDENT. Every keyword starts with a..z and is
+// 2..9 bytes long, so a bucketed constexpr table avoids hashing identifiers.
+inline TType LookupKeyword(string_view s) {
+    if (s.size() < 2 || s.size() > 9 || (unsigned)(uint8_t)(s[0] - 'a') >= 26) return T_IDENT;
+    struct Entry { string_view name; TType tok; };
+    struct Bucket { uint8_t start = 0, count = 0; };
+    struct Table {
+        Entry entries[64];
+        Bucket buckets[26][10];
+    };
+    static constexpr Table table = [] {
+        Table t {};
+        Entry raw[] = {
+            #define F(tok, str) { str, tok },
+            TOKENS_KEYWORDS
+            #undef F
+        };
+        uint8_t idx = 0;
+        for (int ch = 0; ch < 26; ch++) {
+            for (size_t len = 2; len <= 9; len++) {
+                t.buckets[ch][len].start = idx;
+                for (auto &e : raw)
+                    if (e.name[0] - 'a' == ch && e.name.size() == len) t.entries[idx++] = e;
+                t.buckets[ch][len].count = idx - t.buckets[ch][len].start;
+            }
+        }
+        return t;
+    }();
+    auto b = table.buckets[(uint8_t)(s[0] - 'a')][s.size()];
+    for (uint8_t i = 0; i < b.count; i++) {
+        auto &e = table.entries[b.start + i];
+        if (e.name == s) return e.tok;
+    }
+    return T_IDENT;
+}
+
 inline bool IsIdentStart(char c) { return isalpha((uint8_t)c) || c == '_'; }
 inline bool IsIdentCont(char c)  { return isalnum((uint8_t)c) || c == '_'; }
 
@@ -118,7 +154,6 @@ struct Lexer {
     bool iuns = false;               // T_INTLIT above i64.max: a u64 constant.
     double fval = 0;                 // T_FLTLIT value.
     string sval;                     // T_STRLIT decoded value.
-    string numbuf;                   // Scratch buffer for INTLIT/FLTLIT digits
     bool smultiline = false;         // T_STRLIT: a """ string spanning lines.
     int tokline = 1;
     const char *toklinestart = nullptr;
@@ -134,6 +169,7 @@ struct Lexer {
     // (DepthBefore).
     int curlies = 0;
 
+    Lexer() = default;
     Lexer(string_view _filename, const char *_source, int _fileidx = 0,
           const char *_end = nullptr)
         : p(_source), filename(_filename), source(_source), end(_end), fileidx(_fileidx) {
@@ -150,7 +186,15 @@ struct Lexer {
     // The token after the current one, without moving. One the lexer
     // rejects reads as the end: the scan that reaches it raises the error.
     TType PeekTok() const {
-        auto copy = *this;
+        Lexer copy;
+        copy.p = p;
+        copy.linestart = linestart;
+        copy.line = line;
+        copy.filename = filename;
+        copy.source = source;
+        copy.end = end;
+        copy.fileidx = fileidx;
+        copy.curlies = curlies;
         try {
             copy.Next();
         } catch (CompileError &) {
@@ -231,6 +275,9 @@ struct Lexer {
         prevend = p;
         prevendline = line;
         prevendlinestart = linestart;
+        // Keep sval empty outside string tokens so parser lookahead copies
+        // never duplicate a previous string literal's buffer.
+        sval.clear();
         // The run of // comment lines on lines of their own, each directly
         // below the one before, that the scan has passed: the token's
         // documentation where it ends on the line above the token.
@@ -401,22 +448,22 @@ struct Lexer {
 
             default: {
                 if (isdigit((uint8_t)c)) {
-                    numbuf.clear();
                     auto ScanDigits = [&](bool ishex) {
                         auto isdig = [ishex](uint8_t ch) { return ishex ? (bool)isxdigit(ch) : (bool)isdigit(ch); };
                         while (isdig((uint8_t)*p) || *p == '_') {
-                            if (*p == '_') {
-                                if (!isdig((uint8_t)p[-1]) || !isdig((uint8_t)p[1]))
-                                    Error("invalid numeric separator");
-                            } else {
-                                  numbuf += *p;
-                            }
+                            if (*p == '_' && (!isdig((uint8_t)p[-1]) || !isdig((uint8_t)p[1])))
+                                Error("invalid numeric separator");
                             p++;
                         }
                     };
+                    auto StripSeparators = [&]() {
+                        string buf;
+                        buf.reserve((size_t)(p - start));
+                        for (auto q = start; q < p; q++) if (*q != '_') buf += *q;
+                        return buf;
+                    };
                     if (c == '0' && (*p == 'x' || *p == 'X')) {
                         p++;
-                        numbuf += "0x";
                         auto numstart = p;
                         ScanDigits(true);
                         if (p == numstart) Error("hex digits expected after 0x");
@@ -424,39 +471,42 @@ struct Lexer {
                         auto ishexfloat = false;
                         if (*p == '.' && isxdigit((uint8_t)p[1])) {
                             ishexfloat = true;
-                            numbuf += '.';
                             p++;
                             ScanDigits(true);
                         }
                         if (*p == 'p' || *p == 'P') {
                             ishexfloat = true;
-                            numbuf += 'p';
                             p++;
-                            if (*p == '+' || *p == '-') { numbuf += *p; p++;}
+                            if (*p == '+' || *p == '-') p++;
                             if (!isdigit((uint8_t)*p)) Error("exponent digits expected in hex float");
                             ScanDigits(false);
                         } else if (ishexfloat) {
                             Error("hex float requires a p exponent");
                         }
                         if (ishexfloat) {
-                            fval = strtod(numbuf.c_str(), nullptr);
+                            auto buf = StripSeparators();
+                            fval = strtod(buf.c_str(), nullptr);
                             Set(T_FLTLIT);
                             return;
                         }
-                        errno = 0;
-                        ival = (int64_t)strtoull(numbuf.c_str(), nullptr, 16);
-                        if (errno) Error("hex literal too large for 64 bits");
+                        uint64_t u = 0;
+                        for (auto q = numstart; q < p; q++) {
+                            if (*q == '_') continue;
+                            if (u > (UINT64_MAX >> 4)) Error("hex literal too large for 64 bits");
+                            uint64_t d = *q <= '9' ? (uint64_t)(*q - '0')
+                                                   : (uint64_t)((*q | 0x20) - 'a' + 10);
+                            u = (u << 4) | d;
+                        }
+                        ival = (int64_t)u;
                         iuns = ival < 0;
                         Set(T_INTLIT);
                         return;
                     }
-                    numbuf += c;
                     ScanDigits(false);
                     // A '.' only makes this a float if a digit follows; "1..2" must
                     // lex as int, "..", int.
                     auto isfloat = *p == '.' && isdigit((uint8_t)p[1]);
                     if (isfloat) {
-                        numbuf += '.';
                         p++;
                         ScanDigits(false);
                     }
@@ -464,20 +514,26 @@ struct Lexer {
                         (isdigit((uint8_t)p[1]) ||
                          ((p[1] == '+' || p[1] == '-') && isdigit((uint8_t)p[2])))) {
                         isfloat = true;
-                        numbuf += 'e';
-                        p ++;
-                        if (*p == '+' || *p == '-') { numbuf += *p; p++; }
+                        p++;
+                        if (*p == '+' || *p == '-') p++;
                         ScanDigits(false);
                     }
                     if (isfloat) {
-                        fval = strtod(numbuf.c_str(), nullptr);
+                        auto buf = StripSeparators();
+                        fval = strtod(buf.c_str(), nullptr);
                         Set(T_FLTLIT);
                     } else {
                         // Decimal literals cover the full u64 range; a value
                         // above i64.max is a u64 constant (§2).
-                        errno = 0;
-                        ival = (int64_t)strtoull(numbuf.c_str(), nullptr, 10);
-                        if (errno) Error(cat("integer literal too large for 64 bits: ", numbuf));
+                        uint64_t u = 0;
+                        for (auto q = start; q < p; q++) {
+                            if (*q == '_') continue;
+                            uint64_t d = (uint8_t)(*q - '0');
+                            if (u > (UINT64_MAX - d) / 10)
+                                Error(cat("integer literal too large for 64 bits: ", StripSeparators()));
+                            u = u * 10 + d;
+                        }
+                        ival = (int64_t)u;
                         iuns = ival < 0;
                         Set(T_INTLIT);
                     }
@@ -486,13 +542,7 @@ struct Lexer {
                 if (IsIdentStart(c)) {
                     while (IsIdentCont(*p)) p++;
                     Set(T_IDENT);
-                    static const unordered_map<string_view, TType> keywords = {
-                        #define F(t, s) { s, t },
-                        TOKENS_KEYWORDS
-                        #undef F
-                    };
-                    auto it = keywords.find(attr);
-                    if (it != keywords.end()) tok = it->second;
+                    tok = LookupKeyword(attr);
                     return;
                 }
                 Error(cat("illegal character: ", QuotedCharAt(start)));
