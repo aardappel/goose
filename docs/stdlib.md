@@ -1691,6 +1691,39 @@ json::format_number(out, player.y);
 out.append("]}");
 ```
 
+`format_node(out: u8[>..]&, n: Node&, indent: i64 = 0)` appends
+one value from a successful `parse`. Pass the root for the whole document
+or any child for its value alone, without its key or siblings. The default
+is compact JSON. An indent greater than zero puts nonempty containers one
+member or element per line, with that many spaces per level. Zero means
+compact; negative indentation aborts. Empty containers stay on one line.
+Neither form adds a final newline.
+
+```goose
+import json;
+
+fn main() {
+    var doc:     json::Node[>..] = [];
+    var decoded: u8[>..]         = [];
+    let root, err = json::parse("{\"items\":[1,{\"x\":true}],\"more\":false}", doc, decoded);
+    guard root else { abort(err); }
+    let items = json::member(root, "items");
+    guard items else { abort("no items"); }
+    var out: u8[>..] = [];
+    json::format_node(out, items, 2);
+    print(out);
+}
+```
+
+The writer follows child and sibling links, keeping one reference per open
+container on a local stack without recursion. Compact writing takes time
+linear in the output. Indentation can add quadratically many spaces to a
+deeply nested document. Object order, duplicate keys and `i64` integers
+survive a round trip, but whitespace, escape spelling and number spelling
+need not. Other numbers use `format_number`, so an exponent that overflowed
+to infinity writes as `null`. The writer re-escapes lone surrogate codes as
+`\uXXXX`; like the parser, it does not validate raw UTF-8.
+
 ### The document tree
 
 ```goose
