@@ -3185,6 +3185,12 @@ inline vector<TypeCheck::ShrinkTarget> TypeCheck::ShrinkTargets(const Roots &roo
             }
         out.push_back({ r, bound, viaclass });
     };
+    // A root that is both: its own storage, and what its references lead to.
+    auto addbound = [&](VarDef *r) {
+        for (auto &t : out)
+            if (t.root == r && t.bound) return;
+        out.push_back({ r, true, false });
+    };
     auto own = classbound ? CurRealFrame().spec : nullptr;
     for (auto &a : roots.alts) {
         auto root = a.root;
@@ -3203,6 +3209,22 @@ inline vector<TypeCheck::ShrinkTarget> TypeCheck::ShrinkTargets(const Roots &roo
                 for (auto &c : cands.alts) if (c.root == root && c.exact) isbound = false;
             }
             add(root, isbound, false);
+            // Its own storage holds an `arr`, but the references it holds may
+            // lead to another one, which it bounds too (#536).
+            if (!isbound && !IsTemp(root)) {
+                TypeExpr *st = nullptr;
+                if (root->type) st = LoadType(root->type);
+                else if (root->componentbase)
+                    st = LoadType(GetStructInst(root->componentbase)
+                                      ->ftypes[root->componentfield]);
+                if (st && arr && !IsRefOrSlice(st)) {
+                    vector<TypeExpr *> reached;
+                    ReachedThroughRefs(st, reached);
+                    if (any_of(reached.begin(), reached.end(),
+                               [&](TypeExpr *t) { return MayHoldValueOf(t, arr); }))
+                        addbound(root);
+                }
+            }
         }
         for (auto &c : cands.alts)
             if (c.root && c.root != root) add(c.root, !c.exact, behind);
