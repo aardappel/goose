@@ -260,6 +260,61 @@ fn f() {
             (int_literal)))))))
 
 ========================================
+A cast's type before a range
+========================================
+
+fn f() {
+    for i in a as Idx..b {}
+    let s = d[a as const i64..^b as u8 as i64];
+    for n in a as u32 in nodes..nodes.len {}
+}
+
+---
+
+(source_file
+  (function_declaration
+    (identifier)
+    (parameters)
+    (block
+      (for_expression
+        (identifier)
+        (range_expression
+          (cast_expression
+            (identifier)
+            (named_type
+              (identifier)))
+          (identifier))
+        (block))
+      (variable_declaration
+        (identifier)
+        (slice_expression
+          (identifier)
+          (slice_bound
+            (cast_expression
+              (identifier)
+              (const_type
+                (primitive_type))))
+          (slice_bound
+            (cast_expression
+              (cast_expression
+                (identifier)
+                (primitive_type))
+              (primitive_type)))))
+      (for_expression
+        (identifier)
+        (range_expression
+          (cast_expression
+            (identifier)
+            (index_type
+              (primitive_type)
+              (storage_name
+                (identifier))))
+          (field_expression
+            (identifier)
+            (identifier)))
+        (block)))))
+
+========================================
 Match patterns
 ========================================
 
