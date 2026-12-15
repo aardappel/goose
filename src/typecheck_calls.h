@@ -95,9 +95,11 @@ inline Val TypeCheck::CheckNamedCall(Call *c, Ident *id, TypeExpr *expected) {
     if (auto vd = LookupVar(id->name, id->ns); vd && !vd->isglobal)
         Error(c, cat(id->name, " is a variable, not a function"));
     const FnValBind *fb;
-    if (auto t = LookupTypeParam(id->name, fb))
+    if (auto t = LookupTypeParam(id->name, fb)) {
+        if (t->kind == TY_CONSTARG) Error(c, cat(id->name, " is an integer generic parameter, not a function"));
         Error(c, cat("type parameter ", id->name, " is bound to the type ", TypeStr(t),
                      ", not a function"));
+    }
     if (fb) {
         id->vdef = nullptr;
         return CheckFunValCall(c, *fb, expected);
@@ -253,9 +255,11 @@ inline Val TypeCheck::CheckUfcsCall(Call *c, Dot *d, TypeExpr *expected) {
     // call's own (§11.1). A type parameter of the name hides the functions
     // of the name.
     const FnValBind *fb;
-    if (auto t = LookupTypeParam(d->name, fb))
+    if (auto t = LookupTypeParam(d->name, fb)) {
+        if (t->kind == TY_CONSTARG) Error(c, cat(d->name, " is an integer generic parameter, not a function"));
         Error(c, cat("type parameter ", d->name, " is bound to the type ", TypeStr(t),
                      ", not a function"));
+    }
     if (fb)
         Error(c, cat("type parameter ", d->name, " is bound to a function value, which is "
                      "called as ", d->name, "(...), not as a member"));
@@ -874,6 +878,10 @@ inline bool TypeCheck::TryMatch(SFunction *sf, Call *c, vector<Val> &argvals, Ma
         return false;
     }
     for (size_t i = 0; i < c->tyargs.size(); i++) {
+        if (sf->generics[i].integer) {
+            why = "integer generic parameters must be inferred from array arguments";
+            return false;
+        }
         auto t = Subst(c->tyargs[i]);
         ValidateType(t, c->line, VT_LOCAL);
         mi.bindings.push_back({ sf->generics[i].name, t });
@@ -974,7 +982,18 @@ inline bool TypeCheck::TryMatch(SFunction *sf, Call *c, vector<Val> &argvals, Ma
     vector<string_view> unbound;
     for (auto &g : sf->generics) {
         auto found = false;
-        for (auto &[n, t] : mi.bindings) found |= n == g.name;
+        for (auto &[n, t] : mi.bindings) {
+            if (n != g.name) continue;
+            if (g.integer != (t->kind == TY_CONSTARG)) {
+                why = cat("wrong kind of argument for generic parameter ", g.name);
+                return false;
+            }
+            found = true;
+        }
+        if (!found && g.integer) {
+            why = cat("cannot infer integer generic parameter ", g.name, " from a statically-sized array argument");
+            return false;
+        }
         if (!found) unbound.push_back(g.name);
     }
     // A left-out parameter has the type the arguments give it: its default
@@ -1092,12 +1111,14 @@ inline TypeExpr *TypeCheck::UnifyArgRaw(TypeExpr *pt, Val &av,
     if (at && at->lq && !pt->lq) at = ast.BorrowedOf(at);
     auto hadgen = HasGenerics(pt);
     if (hadgen) {
-        if (!BindTypes(pt, at, b)) {
+        auto extent_mismatch = false;
+        if (!BindTypes(pt, at, b, &extent_mismatch)) {
             // The one shape-changing coercion generics see through:
             // whole-array arguments to slice parameters (§3.10).
             if (pt->kind == TY_SLICE && at->kind == TY_ARRAY)
-                BindTypes(pt->sub, at->arr->sub, b);
+                BindTypes(pt->sub, at->arr->sub, b, &extent_mismatch);
         }
+        if (extent_mismatch) return nullptr;
     }
     auto ct = own();
     if (!ct || HasGenerics(ct)) return nullptr;
@@ -1170,7 +1191,7 @@ inline bool TypeCheck::HasGenerics(TypeExpr *t) {
         case TY_GENERIC: return !t->named->opaque;
         case TY_STRUCT: for (auto a : t->struc->args) if (HasGenerics(a)) return true; return false;
         case TY_ENUM:   for (auto a : t->enu->args) if (HasGenerics(a)) return true; return false;
-        case TY_ARRAY:  return HasGenerics(t->arr->sub);
+        case TY_ARRAY:  return !t->arr->sizeparam.empty() || HasGenerics(t->arr->sub);
         case TY_SLICE:  return HasGenerics(t->sub);
         case TY_REF:    return HasGenerics(t->ref->sub);
         case TY_VARIANT: return HasGenerics(t->var->adt);
@@ -1185,7 +1206,7 @@ inline bool TypeCheck::HasGenerics(TypeExpr *t) {
 // Structural binding of pt's generic leaves against concrete at. Loose:
 // the caller re-validates with FitsAt after substitution.
 inline bool TypeCheck::BindTypes(TypeExpr *pt, TypeExpr *at,
-                                 vector<pair<string_view, TypeExpr *>> &b) {
+                                 vector<pair<string_view, TypeExpr *>> &b, bool *extent_mismatch) {
     switch (pt->kind) {
         case TY_GENERIC: {
             auto name = pt->named->name;
@@ -1206,26 +1227,43 @@ inline bool TypeCheck::BindTypes(TypeExpr *pt, TypeExpr *at,
             if (at->kind != TY_STRUCT || at->struc->st != pt->struc->st ||
                 at->struc->args.size() != pt->struc->args.size()) return false;
             for (size_t i = 0; i < pt->struc->args.size(); i++)
-                if (!BindTypes(pt->struc->args[i], at->struc->args[i], b)) return false;
+                if (!BindTypes(pt->struc->args[i], at->struc->args[i], b, extent_mismatch)) return false;
             return true;
         case TY_ENUM:
             if (at->kind != TY_ENUM || at->enu->en != pt->enu->en ||
                 at->enu->args.size() != pt->enu->args.size()) return false;
             for (size_t i = 0; i < pt->enu->args.size(); i++)
-                if (!BindTypes(pt->enu->args[i], at->enu->args[i], b)) return false;
+                if (!BindTypes(pt->enu->args[i], at->enu->args[i], b, extent_mismatch)) return false;
             return true;
-        case TY_ARRAY:
+        case TY_ARRAY: {
             if (at->kind != TY_ARRAY || at->arr->akind != pt->arr->akind) return false;
-            return BindTypes(pt->arr->sub, at->arr->sub, b);
+            auto name = pt->arr->sizeparam;
+            if (!name.empty()) {
+                auto mismatch = [&] { if (extent_mismatch) *extent_mismatch = true; return false; };
+                if (!at->arr->sizeparam.empty()) return mismatch();
+                auto size = ArraySize(at->arr);
+                if (size < 0) return mismatch();
+                TypeExpr *bound = nullptr;
+                for (auto &[n, t] : b) if (n == name) { bound = t; break; }
+                if (bound) {
+                    if (bound->kind != TY_CONSTARG || bound->constarg != size) return mismatch();
+                } else {
+                    auto arg = ast.NewType(TY_CONSTARG, pt->line);
+                    arg->constarg = size;
+                    b.push_back({ name, arg });
+                }
+            }
+            return BindTypes(pt->arr->sub, at->arr->sub, b, extent_mismatch);
+        }
         case TY_SLICE:
             if (at->kind != TY_SLICE) return false;
-            return BindTypes(pt->sub, at->sub, b);
+            return BindTypes(pt->sub, at->sub, b, extent_mismatch);
         case TY_REF:
             if (at->kind != TY_REF) return false;
-            return BindTypes(pt->ref->sub, at->ref->sub, b);
+            return BindTypes(pt->ref->sub, at->ref->sub, b, extent_mismatch);
         case TY_VARIANT: {
             if (at->kind != TY_VARIANT || at->var->name != pt->var->name) return false;
-            return BindTypes(pt->var->adt, at->var->adt, b);
+            return BindTypes(pt->var->adt, at->var->adt, b, extent_mismatch);
         }
         default:
             return TypeEq(pt, at);

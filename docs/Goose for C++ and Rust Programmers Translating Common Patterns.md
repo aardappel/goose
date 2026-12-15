@@ -277,7 +277,9 @@ fn zero<T>() -> T { default<T>() }           // explicit type arg when nothing i
 let half = zero<f64>() + 0.5;
 ```
 
-A type parameter is always a type, never a size: `fn f<N>(a: i64[N])` is an error. Take a slice `T[:]` instead, which every array kind converts to.
+A type parameter is a type: `fn f<T>(a: T[:])` takes a slice of that element
+type. A separate integer generic declares a compile-time size:
+`fn f<i64 N>(a: u8[..N]&)` infers `N` from the argument's static capacity.
 
 Errors appear at the instantiation, with the call chain that produced it, much like a C++ template error but with the chain spelled out.
 

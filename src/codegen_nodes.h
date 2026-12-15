@@ -64,6 +64,7 @@ inline string StrLit::CgX(CodeGen &cg) {
 }
 
 inline string Ident::CgX(CodeGen &cg) {
+    if (genericint) return CodeGen::IntStr(*genericint);
     assert(vdef);   // Named-function values never reach runtime.
     auto x = cg.LoadLoc(cg.VarLoc(vdef), exprtype, line);
     // A struct moved out of its variable leaves the linear values there empty

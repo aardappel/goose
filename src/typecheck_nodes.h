@@ -148,9 +148,17 @@ inline Val Ident::Check(TypeCheck &tc, TypeExpr *) {
     // A type parameter bound to a function value, or a named function: a
     // compile-time function value (§7.6). One bound to a type is no value.
     const FnValBind *fb;
-    if (auto t = tc.LookupTypeParam(name, fb))
+    if (auto t = tc.LookupTypeParam(name, fb)) {
+        if (t->kind == TY_CONSTARG) {
+            genericint = t->constarg;
+            Val v;
+            v.type = tc.ast.inttypes[IS_I64];
+            v.nonneg = *genericint >= 0;
+            return v;
+        }
         tc.Error(this, cat("type parameter ", name, " is bound to the type ", tc.TypeStr(t),
                            ", not a value"));
+    }
     if (fb) {
         Val v;
         v.type = tc.fntype;

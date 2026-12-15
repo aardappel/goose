@@ -115,6 +115,8 @@ inline Node *StrLit::Clone1(Ast &ast) const { return ast.New<StrLit>(line, val, 
 inline Node *Ident::Clone1(Ast &ast) const {
     auto n = ast.New<Ident>(line, name, ns);
     n->expansionerror = expansionerror;
+    n->extentmatched = extentmatched;
+    n->generic_extent = generic_extent;
     return n;
 }
 
