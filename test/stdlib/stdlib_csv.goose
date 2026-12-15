@@ -1,8 +1,7 @@
 // runtime-debug: stdlib/csv.goose's records with plain, empty and quoted
 // fields, doubled quotes, separators and line breaks inside quotes, LF and
 // CRLF records, blank lines, other separators, each kind of malformed
-// record, and format_field's quoting read back by each_record_or_error.
-// warning: each_record is deprecated: use each_record_or_error
+// record, and format_field's quoting read back by each_record.
 import std;
 import csv;
 
@@ -18,7 +17,7 @@ fn show(out: u8[>..]&, field: u8[:]) {
 fn dump(name: u8[:], text: u8[:], sep: u8) {
     var line: u8[>..] = [];
     format(line, name, ":");
-    let error = csv::each_record_or_error(text, sep) { fields =>
+    let error = csv::each_record(text, sep) { fields =>
         line.append(" [");
         for f, i in fields {
             if i > 0 { line.push('|'); }
@@ -33,14 +32,11 @@ fn dump(name: u8[:], text: u8[:], sep: u8) {
 // The offset is relative to the input bytes, not to the field or line.
 fn check_offset(text: u8[:], sep: u8, expected: i64, rows: i64) {
     var count = 0;
-    let error = csv::each_record_or_error(text, sep) { fields =>
+    let error = csv::each_record(text, sep) { fields =>
         assert(fields.len > 0);
         count++;
     };
     assert(error == expected && count == rows);
-    var seen = 0;
-    let ok = csv::each_record(text, sep) { fields => seen++; };
-    assert(ok == (error == -1) && seen == count);
 }
 
 fn main() {
@@ -56,7 +52,7 @@ fn main() {
 
     // A block can stop before a malformed record is scanned.
     fn stop_early(text: u8[:]) -> i64 {
-        let error = csv::each_record_or_error(text) { fields =>
+        let error = csv::each_record(text) { fields =>
             if fields[0] == "done" { return 42; }
         };
         return error;
@@ -86,10 +82,10 @@ fn main() {
     dump("cr after quote", "\"a\"\rb\n", ',');
     dump("space after quote", "\"a\" ,b\n", ',');
 
-    // The block's `return` leaves the function calling each_record_or_error.
+    // The block's `return` leaves the function calling each_record.
     fn first_long(text: u8[:]) -> i64 {
         var n = 0;
-        csv::each_record_or_error(text) { fields =>
+        csv::each_record(text) { fields =>
             if fields.len > 2 { return n; }
             n++;
         };
@@ -121,7 +117,7 @@ fn main() {
     var records = 0;
     var at = 0;
     var wrong = 0;
-    let ok = csv::each_record_or_error(text) { fields =>
+    let ok = csv::each_record(text) { fields =>
         if fields.len != counts[records] { wrong++; }
         for f in fields {
             var got: u8[>..] = [];

@@ -41,7 +41,7 @@ fn generate_data(s: CsvParse&) {
 
 fn parse_points(s: CsvParse&) -> Point[>..] {
     var points: Point[>..] = [];
-    let err = csv::each_record_or_error(s.data) { record =>
+    let err = csv::each_record(s.data) { record =>
         let x, xok = parse_flt(record[1]);
         let z, zok = parse_flt(record[3]);
         let y, yok = parse_flt(record[5]);

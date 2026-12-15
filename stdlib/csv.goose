@@ -13,17 +13,11 @@ import std;
 // breaks. Records end at LF or CRLF, a final line break being optional. A
 // header is a record like any other.
 //
-// Returns false at the first malformed record, which F does not see: a
-// quote in a field that is not quoted, a quoted field with no closing
-// quote, or anything but a separator or a line break after a closing quote.
-deprecated "use each_record_or_error" fn each_record<F>(text: const u8[:], sep: u8 = ',') -> bool {
-    let error = each_record_or_error(text, sep) { fields => F(fields) };
-    return error == -1;
-}
-
-// As each_record, but return the byte offset of the first error, or -1
-// on success. An unterminated quoted field fails at text.len.
-fn each_record_or_error<F>(text: const u8[:], sep: u8 = ',') -> i64 {
+// Returns -1 on success, or the zero-based byte offset in `text` of the first
+// malformed record (which F does not see): a quote in an unquoted field, a
+// quoted field with no closing quote (reported as `text.len`), or anything but
+// a separator or a line break after a closing quote.
+fn each_record<F>(text: const u8[:], sep: u8 = ',') -> i64 {
     assert(sep != '"' && sep != '\n' && sep != '\r');
     var fields: (const u8[:])[>..] = [];
     var pos = 0;
