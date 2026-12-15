@@ -90,6 +90,8 @@ def check_depfile(exe, base):
             if target.exists():
                 target.unlink()
             leaf = pkg / "leaf.goose"
+            tc.write_text(pkg / "p.goose",
+                          "namespace p; import .leaf; fn get() -> i64 { value() }\n")
             tc.write_text(leaf, "namespace p; fn value() -> i64 { 42 }\n")
             run(tool)
             stamp = target.stat().st_mtime_ns
@@ -107,7 +109,7 @@ def check_depfile(exe, base):
             tc.write_text(pkg / "p.goose",
                           "namespace p; import .leaf2; fn get() -> i64 { value() }\n")
             run(tool)
-            rebuilt = dep.read_text(encoding="utf-8")
+            rebuilt = (root / "app.d").read_text(encoding="utf-8")
             require("leaf2.goose" in rebuilt and "leaf.goose" not in rebuilt,
                     f"{tool} did not recover from an imported-file rename: {rebuilt}")
 
@@ -115,6 +117,6 @@ def check_depfile(exe, base):
             tc.write_text(pkg / "p.goose",
                           "namespace p; fn get() -> i64 { 44 }\n")
             run(tool)
-            rebuilt = dep.read_text(encoding="utf-8")
+            rebuilt = (root / "app.d").read_text(encoding="utf-8")
             require("leaf2.goose" not in rebuilt,
                     f"{tool} did not recover from an imported-file removal: {rebuilt}")
