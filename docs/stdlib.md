@@ -47,19 +47,19 @@ through `extern fn` (spec §7.10):
 * the physics layer behind `physics`, which is in the
   [goose_physics](https://github.com/aardappel/goose_physics) package.
 
-Both packages are repositories of their own. The design and its rationale
-are described in `design/stdlib_design.md` and in the packages' own
+Both packages live in separate repositories. The design and rationale are
+described in `design/stdlib_design.md` and in each package's documentation:
 [docs/gfx.md](https://github.com/aardappel/goose_gfx/blob/main/docs/gfx.md),
 [docs/ui.md](https://github.com/aardappel/goose_gfx/blob/main/docs/ui.md), [docs/audio.md](https://github.com/aardappel/goose_gfx/blob/main/docs/audio.md) and
 [docs/physics.md](https://github.com/aardappel/goose_physics/blob/main/docs/physics.md).
-This document is the reference.
+This document is the API reference.
 
 For **text rendering, fonts and game HUDs**, start with
 [`ui`](#text-rendering-and-game-huds), which renders over `gfx`. For external
 binary file formats, use [`binary`](#binary); `from_bytes` reads Goose's own
-serialization format. Text formats have modules of their own:
-[`json`](#json), [`csv`](#csv) and [`base64`](#base64), and
-[`regex`](#regex) searches text with regular expressions.
+serialization format. Text formats are handled by [`json`](#json),
+[`csv`](#csv), and [`base64`](#base64), and [`regex`](#regex) searches text
+with regular expressions.
 
 The library uses these conventions:
 
@@ -96,8 +96,8 @@ The library uses these conventions:
   references to values that cannot be copied (spec §3.9) can be sorted too.
   They store whole elements with `.=`, as generic code may (spec §3.8). An
   array of relative references (self-relative or `in pool`) is reordered
-  the same way. A `T` local or parameter holds the plain reference, and
-  each element the reference is stored back into encodes it again. For a
+  the same way. A `T` local or parameter holds a regular reference, and each element the
+reference is stored back into re-encodes it. For a
   self-relative link, this requires the link to point within that
   element's root (spec §3.9), which a link moved within its own array does.
   `swap(a, b)` exchanges the values `a` and `b` refer to. `remove_at`,
@@ -192,14 +192,13 @@ coordinate's tile and offset are `div_euclid(x, width)` and `x % width`.
 Both functions return the operands' integer type and abort on a zero
 divisor. `rem(MIN, -1)` is zero, including at `i64`; `div_euclid` follows
 `/`'s overflow rules (always abort at `i64.min, -1`; at narrower signed
-widths, debug abort and release wrap). Unsigned `rem` and `div_euclid` are
-ordinary `%` and `/`. Neither function takes floats; float `%` is already
-the truncating remainder (`fmod`). The identities
-`b * (a / b) + rem(a, b) == a` and
+widths, debug abort and release wrap). Unsigned `rem` and `div_euclid` behave like standard `%` and `/`. Neither
+function takes floats; float `%` is already the truncating remainder (`fmod`).
+The identities `b * (a / b) + rem(a, b) == a` and
 `b * div_euclid(a, b) + a % b == a` hold mathematically when the quotient
 is representable, but evaluating their intermediate products can overflow.
 
-`lerp` is the plain `a + (b - a) * t` of HLSL and most graphics libraries.
+`lerp` computes `a + (b - a) * t`, matching HLSL and most graphics libraries.
 When `b - a` overflows although `a` and `b` are finite, the result is not
 finite.
 
@@ -318,7 +317,9 @@ fn find_pair(s: u8[:], a: const ByteSet&, d: i64, b: const ByteSet&) -> i64
 These functions scan in the runtime. On x86-64 they test 16 bytes at a time
 with SSE2, which every such CPU has. A set that is not at most three bytes,
 one range, or the complement of either is looked up in nibble tables, which
-needs SSSE3; the runtime checks for it when the program starts. On AArch64
+needs SSSE3; the runtime checks for it when the program starts. On a CPU
+with AVX2, which the runtime also checks for, a search over 32 positions or
+more tests 32 bytes at a time, for every kind of set. On AArch64
 (little-endian, built with clang or gcc) they use NEON, which every such CPU
 has, for every kind of set, and `find_any` tests 64 bytes at a time where
 the search is that long. Elsewhere, and in a JIT run, they test one byte at
@@ -461,6 +462,7 @@ fn words(s: u8[:]) -> const u8[:][>..]                     // split at runs of A
 fn each_word<F>(s: u8[:])                                  // F(word)
 fn join<T>(out: u8[>..]&, parts: T[:], sep: u8[:])         // T any u8 array/slice type
 fn format_replaced(out: u8[>..]&, s: u8[:], old: u8[:], with: u8[:])
+fn decode_utf8(s: u8[:]) -> i64, i64                       // code point and byte count; 0, 0 on empty
 fn each_utf8<F>(s: u8[:])                                  // F(codepoint); malformed bytes give 0xFFFD
 fn push_utf8(out: u8[>..]&, cp: i64)                       // 0xFFFD's bytes for cp outside 0..0x10FFFF
 fn ascii::is_digit(c: u8) -> bool                          // '0'-'9'
@@ -469,8 +471,8 @@ fn ascii::is_alnum(c: u8) -> bool                          // either
 fn ascii::hex_value(c: u8) -> i64                          // 0-15 for 0-9, a-f, A-F; -1 otherwise
 ```
 
-The builtins `format`/`str`/`print` do the plain rendering of scalars and
-strings; the functions here add control over the output, and parsing. In
+The builtins `format`, `str`, and `print` handle default rendering of scalars
+and strings; the functions here add formatting control and parsing. In
 base 10, `format_int` and `format_uint` write the same text as `format`
 (after any padding) and run as fast. A nonpositive `width` adds no padding.
 `format_int` and `format_uint` abort
@@ -503,12 +505,19 @@ while i < text.len && ascii::hex_value(text[i]) >= 0 {
 print(v, " ", i, " ", ascii::is_alpha(text[i + 1]));   // 8075 4 true
 ```
 
-`each_utf8` decodes as the WHATWG decoder does. A sequence cut short, an
-overlong form, a surrogate or a code point past 0x10FFFF gives one 0xFFFD
-for each maximal subpart (Unicode §3.9), and the byte that broke a sequence
-starts the next one: `[0xC3, 'A']` gives 0xFFFD and then `A`. `push_utf8`
-writes a surrogate as the three bytes of its own code, which is how `json`
-keeps a lone `\u` escape.
+`decode_utf8` returns the first code point and the number of bytes it
+consumed (1–4), or `0, 0` for an empty slice. A NUL byte is `0, 1`.
+For example, `decode_utf8("€x")` returns `0x20AC, 3`, and
+`decode_utf8([0xE2, 0x82, 'x'])` returns `0xFFFD, 2`, leaving `x` for
+the next call. Positions remain byte offsets, so advancing by the
+returned count walks the slice without copying or rescanning its prefix.
+
+Both `decode_utf8` and `each_utf8` decode as the WHATWG decoder does.
+A sequence cut short, an overlong form, a surrogate or a code point past
+0x10FFFF gives one 0xFFFD for each maximal subpart (Unicode §3.9), and the
+byte that broke a sequence starts the next one: `[0xC3, 'A']` gives 0xFFFD
+and then `A`. `push_utf8` writes a surrogate as the three bytes of its own
+code, which is how `json` keeps a lone `\u` escape.
 
 ```goose
 var line: u8[>..] = [];
@@ -539,8 +548,7 @@ number of places: `format_flt(out, 0.1, 20)` writes
 `format_flt(out, 2.675, 2)` writes `2.67`, since the double nearest 2.675
 is just below it. Only a value that is exactly halfway rounds differently
 from `printf`, which rounds half to even: `format_flt(out, 0.125, 2)`
-writes `0.13`. The plain `format` writes the shortest text that reads back
-as the same value.
+writes `0.13`. Built-in `format` writes the shortest text that parses back to the same value.
 
 ## exception
 
@@ -843,7 +851,7 @@ and moves it to its block to be emptied, a released one holding nothing; it
 leaves the pool empty, which a local pool of linear-holding elements must be
 where its scope ends. A pool whose elements hold slots of the same pool
 cannot be emptied that way (its links would dangle as it shrinks), so it is
-a global. For such elements the plain operations are compile errors
+a global. For such elements, the non-linear operations are compile errors
 (`const assert !holds_linear<T>`): a slot freed by index would be reused with
 whatever its element still held. For elements that hold no linear values
 they stay beside the linear ones, unchecked. The fields `items` and
@@ -1261,11 +1269,13 @@ file.
 
 `random_bytes` fills its argument from the operating system's
 cryptographically secure generator, for keys, nonces and other secrets:
-`getentropy` on macOS, Linux and the BSDs (`/dev/urandom` where the kernel
-lacks it), and `ProcessPrng` on Windows 10 and later (`RtlGenRandom` before
-that), looked up at run time so that a program links no further library.
-`false` means the OS gave no bytes; the contents of `out` are then not to be
-used. `random_seed` takes its value the same way, and falls back to a mix of
+`getentropy` on macOS, Linux and the BSDs, and `ProcessPrng` on Windows 10
+and later (`RtlGenRandom` before that), looked up at run time so that a
+program links no further library. `false` means the OS gave no bytes; the
+contents of `out` are then not to be used. On Linux there is no fallback to
+`/dev/urandom`, which can answer before the kernel's generator is seeded, so
+`random_bytes` returns `false` on a kernel before 3.17 or in a sandbox that
+denies `getrandom`. `random_seed` takes its value the same way, and falls back to a mix of
 the clocks only if that fails, so it is not for secrets. `std`'s `rng` is
 never for secrets.
 
@@ -1394,6 +1404,7 @@ fn read_f32le(data: const u8[:], at: i64) -> f32, bool    // and read_f32be
 fn read_f64le(data: const u8[:], at: i64) -> f64, bool    // and read_f64be
 fn read_bytes(data: const u8[:], at: i64, size: i64) -> const u8[:], bool
 fn read_name(data: const u8[:], at: i64, width: i64) -> const u8[:], bool
+fn read_cstring(data: const u8[:], at: i64) -> const u8[:], bool
 ```
 
 Offsets and sizes are bytes. Negative values, truncated fields and offsets
@@ -1407,6 +1418,20 @@ included.
 before its first NUL, or all `width` bytes if there is no NUL. It does not
 validate padding or interpret the bytes as a particular text encoding.
 
+Use `read_cstring` for adjacent NUL-terminated strings. It borrows the bytes
+before the first NUL, without checking their encoding. A NUL at the start
+gives an empty slice and `true`. If the input ends first, even at the end
+of a subreader, the read returns an empty slice and `false`. Unlike
+`read_name`, the cursor form consumes just the bytes and their terminator.
+
+```goose
+var names = binary::reader("one\0two\0");
+let first, ok = binary::read_cstring(names);
+assert(ok && first == "one" && names.pos == 4);
+let second, found = binary::read_cstring(names);
+assert(found && second == "two" && names.pos == 8);
+```
+
 ### Cursor and bounded subreaders
 
 ```goose
@@ -1416,6 +1441,7 @@ fn read_u8(r: Reader&) -> u8, bool
 fn read_u16le(r: Reader&) -> u16, bool    // every offset read has a cursor form
 fn read_bytes(r: Reader&, size: i64) -> const u8[:], bool
 fn read_name(r: Reader&, width: i64) -> const u8[:], bool
+fn read_cstring(r: Reader&) -> const u8[:], bool
 fn skip(r: Reader&, size: i64) -> bool
 fn subreader(r: Reader&, size: i64) -> Reader, bool
 ```
@@ -1489,6 +1515,8 @@ Base64 as RFC 4648 §4 defines it: the standard alphabet (`A`-`Z`, `a`-`z`,
 ```goose
 fn encode(out: u8[>..]&, src: const u8[:])            // appends 4 characters per 3 bytes, padded
 fn decode(out: u8[>..]&, src: const u8[:]) -> bool    // appends the bytes; false if src is invalid
+fn encode_url(out: u8[>..]&, src: const u8[:])        // URL and filename alphabet, no padding
+fn decode_url(out: u8[>..]&, src: const u8[:]) -> bool
 ```
 
 `decode` accepts only whole groups of four characters, the last of which
@@ -1498,15 +1526,26 @@ It does not require the bits left over before the padding to be zero, so
 `Zh==` decodes the same as `Zg==`; most decoders allow this. On invalid
 input it returns `false` and leaves `out` as it was.
 
+`encode_url` and `decode_url` use the URL and filename alphabet (RFC 4648
+§5): `-` and `_` in place of `+` and `/`, with no `=` padding. `decode_url`
+accepts only the spelling `encode_url` would produce. It rejects whitespace,
+padding, a one-character final group and nonzero unused bits (`Zg` is valid,
+`Zh` is not). Like `decode`, it appends on success and leaves `out` unchanged
+on failure.
+
 ```goose
 var text: u8[>..] = [];
 base64::encode(text, "foobar");              // "Zm9vYmFy"
 var bytes: u8[>..] = [];
 if !base64::decode(bytes, text) { abort("not base64"); }
+
+let pair: u8[2] = [251, 255];
+var name: u8[>..] = [];
+base64::encode_url(name, pair);              // "-_8"
 ```
 
 The codec computes the alphabet rather than looking it up, so the C
-compiler vectorizes both loops. Both are also `simd fn`s (spec §7.12): when
+compiler can vectorize the loops. All four functions are `simd fn`s (spec §7.12): when
 clang builds for x86-64, they run as AVX2 or AVX-512 code on a CPU that
 supports it, several times faster than with the baseline SSE2.
 
@@ -1632,9 +1671,8 @@ it found the text malformed, such as
 `json: expected ',' or '}' at byte 41`. The nodes before that point have
 already been pushed.
 
-The parser is a single loop
-that keeps the open containers on a stack of its own, so nesting of any
-depth can be parsed. `member` and the accessors accept a null node, so
+The parser is a single loop that tracks open containers on its own stack, so
+it can parse arbitrary nesting depth. `member` and the accessors accept a null node, so
 lookups can be chained. Duplicate keys stay in the tree, and `member` finds
 the first.
 
@@ -1957,8 +1995,8 @@ while gfx::frame() {
 gfx::close();
 ```
 
-Errors: a call that can fail for reasons outside the program returns false or
-a zero handle, and `error()` says why. A call that the program should not
+Errors: a call that fails for external reasons returns `false` or a zero
+handle, and `error()` returns the reason. A call that the program should not
 have made is printed when it happens and skipped, and the program aborts at
 the next `frame()`, `check()`, read back or `close()`. Examples are a draw
 with no pipeline bound, a texture the shader samples left unbound, a
@@ -2004,7 +2042,7 @@ happened between two frames, which text editing needs. The events are:
 * buttons (`MOUSE_*`, with X1 and X2), with their click count;
 * the wheel.
 
-When headless, gfx uses a clipboard of its own rather than the system's.
+When headless, gfx uses an internal clipboard instead of the system clipboard.
 
 `mouse_pos` reports the mouse's position from the moment the window opens,
 even before the mouse first moves. `mouse_in_window` is true while the
@@ -2416,7 +2454,7 @@ Like `gfx`, the module is optional: it needs a compiler built with the
 response file). A compiler built without it still typechecks and generates
 C for such a program; only running the program in-process fails.
 Everything is in namespace `physics`; `samples/28_physics_boxes.goose` is a
-complete program, and the package's [docs/physics.md](https://github.com/aardappel/goose_physics/blob/main/docs/physics.md) says how it works.
+complete program, and the package's [docs/physics.md](https://github.com/aardappel/goose_physics/blob/main/docs/physics.md) explains how it works.
 
 The API is Box3D's under Goose names: `b3Body_GetPosition` is
 `position(body)`, `b3CreateRevoluteJoint` is `create_revolute_joint`, a
@@ -2429,16 +2467,15 @@ returns how many there are), and friction and restitution mixing is chosen
 from the `MIX_*` rules. Custom contact filters, pre-solve callbacks, debug
 drawing and the standalone dynamic tree are not included.
 
-Physics runs on the main thread; a `thread_fn` reaching it is a compile
-error. Box3D spreads a step over worker threads of its own, as many as
-`WorldDef.workers` asks for, and the results are the same for any number of
-workers.
+Physics runs on the main thread; calling it from a `thread_fn` is a compile
+error. Box3D spreads a step across its own worker threads (controlled by
+`WorldDef.workers`), producing the same results regardless of worker count.
 
 ### Errors
 
-A call that can fail for reasons outside the program, such as a file that
-is not there or points that make no hull, returns false or a zero handle,
-and `error()` says why. A call that the program should not have made is
+A call that fails for external reasons, such as a missing file or points that
+cannot form a hull, returns `false` or a zero handle, and `error()` returns
+the reason. A call that the program should not have made is
 reported when it happens and skipped, and the program aborts at the next
 `step()`, `destroy(world)` or `check()`. Examples are a destroyed body, a
 revolute function on a prismatic joint, and a height field on a dynamic
@@ -2792,9 +2829,9 @@ combo boxes, contextual menus, tooltips, menus, styles and fonts. Like
 `goose --ui-link msvc|cc` prints, together with gfx's if it renders through
 gfx (`cl app.c @<ui> @<gfx>`). A compiler built without it still
 typechecks and generates C for such a program; only running the program
-in-process fails. Everything is in namespace `ui`;
-`samples/29_ui_todo.goose` is a complete program, and the package's
-[docs/ui.md](https://github.com/aardappel/goose_gfx/blob/main/docs/ui.md) says how it works.
+in-process fails. Everything is in namespace `ui`; `samples/29_ui_todo.goose` is a complete
+program, and the package's
+[docs/ui.md](https://github.com/aardappel/goose_gfx/blob/main/docs/ui.md) explains how it works.
 
 The API is Nuklear's under Goose names: `nk_button_label` is
 `button_label`. In immediate mode, the program declares on each frame which
@@ -2833,9 +2870,8 @@ ui runs on the main thread; a `thread_fn` reaching it is a compile error.
 
 ### Errors
 
-A call that can fail for reasons outside the program, such as a font file
-that is not there or bytes that are not a font, returns false or a zero
-handle, and `error()` says why. A call that the program should not have
+A call that fails for external reasons, such as a missing font file or invalid
+font data, returns `false` or a zero handle, and `error()` returns the reason. A call that the program should not have
 made is printed when it happens and skipped, and the program aborts at the
 next `input_begin`, `convert`, `render`, `destroy(context)` or `check()`.
 Examples are a widget outside a window, a group ended that was never begun,

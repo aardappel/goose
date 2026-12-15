@@ -466,6 +466,34 @@ inline const SVariant *PatternVariantOf(const Analysis &an, const Occurrence &oc
     return it == an.patternvariants.end() ? nullptr : it->second;
 }
 
+// The global a name stands for where only a constant can stand
+// (Analysis::constants); null anywhere else, for a const for's binding,
+// which hides the global of its name, and where no global has the name.
+inline const VarDef *ConstantNamed(const Analysis &an, const Node *n) {
+    auto id = Is<Ident>(n);
+    if (!id || !an.constants.count(n) || n->expansionbinding || an.patternvariants.count(n)) return nullptr;
+    auto g = an.ast->LookupGlobal(id->name, id->ns);
+    if (!g) return nullptr;
+    auto leaf = GlobalLeaf(id->name);
+    for (size_t i = 0; i < g->defs.size() && i < g->names.size(); i++)
+        if (g->names[i] == leaf) return g->defs[i];
+    return nullptr;
+}
+
+// What a STORAGE occurrence names: a global array, or the root struct with
+// the array in it and then that field, as a variable of its own. Null where
+// the check did not resolve it.
+inline const VarDef *StorageNamed(const Occurrence &occ) {
+    auto arr = occ.type->kind == TY_REF ? occ.type->ref->pool : occ.type->ix->arr;
+    return !occ.index && arr && arr->componentowner ? arr->componentowner : arr;
+}
+inline const Field *FieldOfStorage(const Occurrence &occ) {
+    auto c = occ.index ? StorageNamed(occ) : nullptr;
+    if (!c || !c->componentowner || c->componentfield < 0) return nullptr;
+    auto t = c->componentowner->type;
+    return t && t->kind == TY_STRUCT ? &t->struc->st->fields[(size_t)c->componentfield] : nullptr;
+}
+
 // The leaf of a spelling: what follows its last `::`.
 inline string_view LeafOf(string_view spelled) {
     auto q = spelled.rfind("::");
@@ -601,7 +629,8 @@ inline UfcsTarget ResolveUfcs(const Located &loc, size_t offset, const Dot *d) {
 
 // Non-call property (`.len`, `.cap`) when the receiver type is known to support it.
 inline const BuiltinDef *ResolveDotProperty(const Analysis &an, const Dot *d) {
-    auto rt = DerefType(an.TypeOf(d->obj));
+    auto g = ConstantNamed(an, d->obj);
+    auto rt = DerefType(g ? g->type : an.TypeOf(d->obj));
     if (!rt) return nullptr;
     auto b = LookupBuiltin(d->name);
     return b && (b->flags & BF_PROPERTY) && (RecvKindOf(rt) & b->recv) ? b : nullptr;
@@ -752,6 +781,25 @@ inline HoverText BuiltinCallHover(const Located &loc, const Occurrence &occ, con
     return h;
 }
 
+// A variable, from its declaration and what the check gave it.
+inline HoverText VarDefHover(const Analysis &an, const VarDef *vdef) {
+    HoverText h;
+    auto vd = an.VarDeclOf(vdef);
+    size_t idx = 0;
+    if (vd) {
+        auto leaf = GlobalLeaf(vdef->name);
+        for (size_t k = 0; k < vd->names.size(); k++)
+            if (vd->names[k] == leaf) { idx = k; break; }
+    }
+    h.header = VarDefHeader(an, vdef, vd, idx);
+    if (vd) h.doc = DocText(vd->doc);
+    return h;
+}
+
+inline HoverText FieldHover(const Field &f) {
+    return { cat(f.isconst ? "let " : "", f.name, ": ", TypeText(f.type)), DocText(f.doc), {} };
+}
+
 inline HoverText HoverIdent(const Located &loc, const Occurrence &occ) {
     HoverText h;
     auto &an = *loc.an;
@@ -764,15 +812,7 @@ inline HoverText HoverIdent(const Located &loc, const Occurrence &occ) {
     }
     if (auto ci = ResolvedIdent(an, occ)) {
         if (ci->vdef) {
-            auto vd = an.VarDeclOf(ci->vdef);
-            size_t idx = 0;
-            if (vd) {
-                auto leaf = GlobalLeaf(ci->vdef->name);
-                for (size_t k = 0; k < vd->names.size(); k++)
-                    if (vd->names[k] == leaf) { idx = k; break; }
-            }
-            h.header = VarDefHeader(an, ci->vdef, vd, idx);
-            if (vd) h.doc = DocText(vd->doc);
+            h = VarDefHover(an, ci->vdef);
             auto types = an.TypesOf(occ.node, 4);
             if (types.size() > 1) {
                 h.extra = "// in other instantiations:";
@@ -785,6 +825,7 @@ inline HoverText HoverIdent(const Located &loc, const Occurrence &occ) {
         }
         return h;
     }
+    if (auto g = ConstantNamed(an, id); g && g->type) return VarDefHover(an, g);
     if (occ.callee) {
         auto call = ResolvedCall(loc, occ);
         if (auto sf = CalleeOf(call)) return FnHover(sf);
@@ -938,8 +979,7 @@ inline HoverText HoverOf(const Located &loc, const Occurrence &occ) {
             break;
         }
         case Occurrence::FIELD:
-            h.header = cat(occ.field->isconst ? "let " : "", occ.field->name, ": ", TypeText(occ.field->type));
-            h.doc = DocText(occ.field->doc);
+            h = FieldHover(*occ.field);
             break;
         case Occurrence::VARIANT:
             h.header = VariantHeader(occ.en, occ.variant);
@@ -1021,10 +1061,11 @@ inline HoverText HoverOf(const Located &loc, const Occurrence &occ) {
             break;
         }
         case Occurrence::INIT:
-            if (auto f = FieldOfInit(an, occ)) {
-                h.header = cat(f->isconst ? "let " : "", f->name, ": ", TypeText(f->type));
-                h.doc = DocText(f->doc);
-            }
+            if (auto f = FieldOfInit(an, occ)) h = FieldHover(*f);
+            break;
+        case Occurrence::STORAGE:
+            if (auto f = FieldOfStorage(occ)) h = FieldHover(*f);
+            else if (auto g = StorageNamed(occ); !occ.index && g && g->type) h = VarDefHover(an, g);
             break;
         case Occurrence::IDENT: return HoverIdent(loc, occ);
         case Occurrence::DOT:   return HoverDot(loc, occ);
@@ -1089,11 +1130,16 @@ inline Place DefinitionOf(const Located &loc, const Occurrence &occ) {
         case Occurrence::INIT:
             if (auto f = FieldOfInit(an, occ)) return PlaceOfLine(an, f->line, f->name.size());
             return {};
+        case Occurrence::STORAGE:
+            if (auto f = FieldOfStorage(occ)) return PlaceOfLine(an, f->line, f->name.size());
+            if (auto g = StorageNamed(occ); !occ.index && g) return PlaceOfVarDef(an, g);
+            return {};
         case Occurrence::IDENT: {
             auto id = Is<Ident>(occ.node);
             if (auto v = PatternVariantOf(an, occ)) return PlaceOfLine(an, v->line, v->name.size());
             if (auto ci = ResolvedIdent(an, occ))
                 return ci->vdef ? PlaceOfVarDef(an, ci->vdef) : PlaceOfFn(an, ci->fnref);
+            if (auto g = ConstantNamed(an, id)) return PlaceOfVarDef(an, g);
             if (occ.callee)
                 if (auto call = ResolvedCall(loc, occ)) {
                     auto sf = CalleeOf(call);
@@ -1351,6 +1397,10 @@ inline int SemanticTokenOf(const Located &loc, const Occurrence &occ, int &modif
                 default:         return -1;
             }
         case Occurrence::INIT: return ST_PROPERTY;
+        case Occurrence::STORAGE:
+            if (occ.index) return ST_PROPERTY;
+            if (auto g = StorageNamed(occ)) modifiers = readonly(g->isvar);
+            return ST_VARIABLE;
         case Occurrence::IDENT: {
             auto id = Is<Ident>(occ.node);
             if (PatternVariantOf(an, occ)) return ST_ENUMMEMBER;
@@ -1358,6 +1408,10 @@ inline int SemanticTokenOf(const Located &loc, const Occurrence &occ, int &modif
                 if (ci->fnref) return ST_FUNCTION;
                 modifiers = readonly(ci->vdef->isvar);
                 return ci->vdef->isparam ? ST_PARAMETER : ST_VARIABLE;
+            }
+            if (auto g = ConstantNamed(an, id)) {
+                modifiers = readonly(g->isvar);
+                return ST_VARIABLE;
             }
             if (occ.callee) {
                 auto call = ResolvedCall(loc, occ);

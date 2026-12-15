@@ -212,6 +212,7 @@ inline void TypeCheck::ConsumeVar(VarDef *vd, Node *at) {
         case LS_MIXED:
             UseLinear(vd, at);
     }
+    NoteDeferLinear(vd);
     o.state = LS_CONSUMED;
     o.empty = 0;
     o.claim = 0;
@@ -531,6 +532,7 @@ inline bool TypeCheck::LinearAssign(Node *at, const LVal &lv, TypeExpr *target) 
     if (!HoldsLinear(target)) return false;
     linearused = true;
     if (lv.var && lv.var->linear) {
+        NoteDeferLinear(lv.var);
         auto &o = lv.var->lin;
         auto mask = LinearLeafMask(lv.var->type);
         auto holds = lv.var->assigned && reachable &&
@@ -621,6 +623,7 @@ inline Val TypeCheck::CheckTake(Call *c, vector<Node *> &args) {
     if (tracked && whole && base == lv.var && base->linear) {
         // The variable's linear value: left empty, which it then reads as.
         UseLinear(base, args[0]);
+        NoteDeferLinear(base);
         if (base->lin.state == LS_CLAIMED)
             Error(c, cat(base->name, " is released by the defer", LinearWhere(base->lin.at),
                          ": taking it as well would release it twice"));
@@ -692,6 +695,7 @@ inline Val TypeCheck::CheckReplace(Call *c, vector<Node *> &args) {
     auto wholevar = tracked && whole && base == lv.var && base->linear;
     if (wholevar) {
         UseLinear(base, args[0]);
+        NoteDeferLinear(base);
         if (base->lin.state == LS_CLAIMED)
             Error(c, cat(base->name, " is released by the defer", LinearWhere(base->lin.at),
                          ": the value replace returns would be released as well"));

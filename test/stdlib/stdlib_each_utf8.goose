@@ -52,7 +52,8 @@ fn main() {
         var n = 0;
         var got = -1;
         each_utf8(b) { n += 1; got = it; };
-        if n != 1 || got != cp { bad += 1; }
+        let decoded, width = decode_utf8(b);
+        if n != 1 || got != cp || decoded != cp || width != b.len { bad += 1; }
         cp += 1;
     }
     print(bad, " ", bytes);
