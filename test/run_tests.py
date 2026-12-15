@@ -2144,6 +2144,41 @@ def main():
             else:
                 r.fail(f"root split params O{opt}", "\n".join(f"{n}: {s}" for n, s in sigs.items()))
     r.show_task(root_split_params)
+    # Two flattened root parameters with same-named fields must keep distinct,
+    # parameter-specific C parameter names in both forward declarations
+    # (decls=false) and definitions (decls=true).
+    def split_root_duplicate_fields():
+        def pnames(sig):
+            return [re.search(r"(\w+)\s*$", p)[1] for p in sig.split(",") if p.strip()]
+        for opt in (0, 2):
+            cfile = gendir / f"local_shadows_type-O{opt}-split.c"
+            code, out, err = r.goose(f"-O{opt}", "-o", cfile, HERE / "codegen" / "local_shadows_type.goose")
+            if code != 0:
+                r.fail(f"split root duplicate fields O{opt}", out + err)
+                continue
+            text = cfile.read_text()
+            protos = {m[1]: m[2] for m in re.finditer(r"^static [^\n;(]*\b(\w+?)_g(?:_\d+)?\(([^\n]*)\);$",
+                                                      text, re.MULTILINE)}
+            defs = {m[1]: m[2] for m in re.finditer(r"^static [^\n;(]*\b(\w+?)_g(?:_\d+)?\(([^\n]*)\) \{$",
+                                                    text, re.MULTILINE)}
+            ok = True
+            for fn in ("split_root_pair", "split_root_same_pair"):
+                if fn not in protos or fn not in defs:
+                    ok = False
+                    continue
+                ps, ds = protos[fn], defs[fn]
+                pn, dn = pnames(ps), pnames(ds)
+                ok &= "r_SplitRoot" not in ps and "r_SplitRoot" not in ds
+                ok &= len(pn) == len(set(pn)) and len(dn) == len(set(dn))
+                ok &= {"p0_foo_gv", "p1_foo_gv", "p0_buf_g_hdr", "p1_buf_g_hdr"} <= set(pn)
+                ok &= {"a_gv_foo_gv", "b_gv_foo_gv", "a_gv_buf_g_hdr", "b_gv_buf_g_hdr"} <= set(dn)
+            if ok:
+                r.ok(f"split root duplicate fields O{opt}")
+            else:
+                r.fail(f"split root duplicate fields O{opt}",
+                       "\n".join(f"{fn}: proto={protos.get(fn)} def={defs.get(fn)}"
+                                 for fn in ("split_root_pair", "split_root_same_pair")))
+    r.show_task(split_root_duplicate_fields)
     # Fields nothing can move are member stores, not stores through a
     # pointer taken first (StableDest).
     def member_stores():

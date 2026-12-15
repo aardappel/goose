@@ -1,3 +1,4 @@
+// all-levels
 // Regression tests for issue #582: local variables and parameters must not
 // collide in generated C with lazily emitted struct/enum/synthesized typedefs,
 // globals, or internal prefixes.
@@ -95,12 +96,41 @@ fn loop_binder_shadows() -> i64 {
 
 struct s_gv_foo { v: i64 }
 
+struct a_gv_foo { v: i64 }
+
+struct b_gv_foo { v: i64 }
+
+struct p0_foo { v: i64 }
+
+struct p1_foo { v: i64 }
+
 root struct SplitRoot { foo: i64, buf: i64[>..] }
+
+root struct SplitRootOther { foo: i64, buf: i64[>..] }
 
 fn split_root_shadow(s: SplitRoot&) -> i64 {
     let x = s_gv_foo { v: 11 };
     s.buf.push(s.foo + x.v);
     return s.buf[0];
+}
+
+// Multiple results keep both helpers out of line so both the forward
+// declaration (decls=false) and definition (decls=true) flatten both root
+// parameters with same-named scalar and resizable fields.
+fn split_root_pair(a: SplitRoot&, b: SplitRootOther&) -> i64, i64 {
+    let x = a_gv_foo { v: 1 };
+    let y = b_gv_foo { v: 2 };
+    let z = p0_foo { v: 3 };
+    let w = p1_foo { v: 4 };
+    a.buf.push(a.foo + x.v + z.v);
+    b.buf.push(b.foo + y.v + w.v);
+    return a.buf[a.buf.len - 1], b.buf[b.buf.len - 1];
+}
+
+fn split_root_same_pair(a: SplitRoot&, b: SplitRoot&) -> i64, i64 {
+    a.buf.push(a.foo + 10);
+    b.buf.push(b.foo + 20);
+    return a.buf[a.buf.len - 1], b.buf[b.buf.len - 1];
 }
 
 struct ginit { k: i64 }
@@ -154,6 +184,12 @@ fn main() {
     print(loop_binder_shadows());
     var sr = SplitRoot { foo: 5, buf: [] };
     print(split_root_shadow(sr));
+    var sr_other = SplitRootOther { foo: 7, buf: [] };
+    let p1, p2 = split_root_pair(sr, sr_other);
+    print(p1 + p2);
+    var sr2 = SplitRoot { foo: 9, buf: [] };
+    let q1, q2 = split_root_same_pair(sr, sr2);
+    print(q1 + q2);
     print(g_from_block);
     print(pool_base_shadow());
     print(match_binder_shadows());
