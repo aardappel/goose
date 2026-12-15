@@ -395,8 +395,7 @@ git diff --name-only -z --diff-filter=ACMR HEAD -- '*.goose' | xargs -0 -r goose
 ```
 
 `-z` preserves names containing spaces or other characters, and `-r` makes
-an empty changed-file list a no-op. This pipeline uses the existing formatter
-interface without adding a second file-list option.
+an empty changed-file list a no-op.
 
 ## 10. The language server
 
