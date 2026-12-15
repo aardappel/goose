@@ -213,6 +213,8 @@ struct Lexer {
         throw CompileError { d.text, { d } };
     }
 
+    bool AtEnd(const char *q) const { return end ? q >= end : !*q; }
+
     // The diagnostic ErrorAt would throw, for one the parser reports and
     // goes on past.
     Diagnostic Diagnose(const string &msg, int errline, const char *errlinestart,
@@ -222,7 +224,7 @@ struct Lexer {
         d.message = msg;
         if (errlinestart) {
             auto lineend = errlinestart;
-            while (*lineend && *lineend != '\n' && *lineend != '\r') lineend++;
+            while (!AtEnd(lineend) && *lineend != '\n' && *lineend != '\r') lineend++;
             auto caretpos = caret ? caret : errlinestart == toklinestart ? attr.data() : nullptr;
             if (caretpos && caretpos >= errlinestart && caretpos <= lineend) {
                 d.where.col = (int)(caretpos - errlinestart) + 1;
@@ -232,32 +234,59 @@ struct Lexer {
                 d.where.endcol = d.where.col + (int)max<size_t>(len, 1);
             }
         }
-        d.text = RenderDiagnostic(d, filename, errlinestart ? string_view(source) : string_view());
+        auto src = errlinestart
+                       ? string_view(source, end ? (size_t)(end - source) : strlen(source))
+                       : string_view();
+        d.text = RenderDiagnostic(d, filename, src);
         return d;
     }
 
     // Where the parser recovers from an error the scan of a token raised
     // (`scanning`: an escape, a character or a string the lexer rejected),
     // the rest of that token is no token either: the scan goes on after
-    // the line, or for a """ string after its closing quotes where it has
-    // them.
+    // the line, or for a """ string or /* comment after its closing delimiter
+    // where it has one.
     void SkipBrokenToken() {
         if (!scanning) return;
         auto start = attr.data();
         if (start[0] == '"' && start[1] == '"' && start[2] == '"') {
-            auto close = strstr(start + 3, "\"\"\"");
+            const char *close = nullptr;
+            if (end) {
+                auto rest = string_view(start + 3, (size_t)(end - (start + 3)));
+                auto pos = rest.find("\"\"\"");
+                if (pos != string_view::npos) close = start + 3 + pos;
+            } else {
+                close = strstr(start + 3, "\"\"\"");
+            }
             if (close) {
                 // `line` counts the line breaks before linestart, which
                 // LexRawString moves past p through the lines it checked
                 // before the one it raised the error on.
-                for (auto q = linestart; q < close; q++)
+                for (auto q = linestart; q < close; q++) {
+                    if (*q == '\r' && q[1] != '\n') BareCarriageReturn(q);
                     if (*q == '\n') { line++; linestart = q + 1; }
+                }
                 p = close + 3;
                 Next();
                 return;
             }
         }
-        while (*p && *p != '\n') p++;
+        if (start[0] == '/' && start[1] == '*') {
+            auto q = start + 2;
+            for (auto nesting = 1; nesting && !AtEnd(q);) {
+                switch (*q++) {
+                    case '\r': if (*q != '\n') BareCarriageReturn(q - 1); break;
+                    case '*': if (*q == '/') { q++; nesting--; } break;
+                    case '/': if (*q == '*') { q++; nesting++; } break;
+                }
+            }
+            for (auto s = linestart; s < q; s++)
+                if (*s == '\n') { line++; linestart = s + 1; }
+            p = q;
+            Next();
+            return;
+        }
+        while (!AtEnd(p) && *p != '\n' && *p != '\r') p++;
         Next();
     }
 
@@ -269,6 +298,11 @@ struct Lexer {
         scanning = false;
         ErrorAt("a carriage return without a line feed after it: line endings are LF "
                 "or CRLF", line, linestart, at);
+    }
+
+    [[noreturn]] void EmbeddedNul(const char *at) {
+        p = at + 1;
+        ErrorAt("NUL character in source", line, linestart, at);
     }
 
     void Next() {
@@ -399,7 +433,10 @@ struct Lexer {
                     for (auto q = linestart; q < start; q++) own = own && (*q == ' ' || *q == '\t');
                     if (own && (!docstart || docline + 1 != line)) docstart = start;
                     // A CR is left to the scan above, which takes CRLF.
-                    while (*p && *p != '\n' && *p != '\r') p++;
+                    while (!AtEnd(p) && *p != '\n' && *p != '\r') {
+                        if (!*p) EmbeddedNul(p);
+                        p++;
+                    }
                     if (own) {
                         docend = p;
                         docline = line;
@@ -411,7 +448,10 @@ struct Lexer {
                     p++;
                     for (auto nesting = 1; nesting;) {
                         switch (*p++) {
-                            case 0: p--; Error("unterminated /* comment");
+                            case 0:
+                                if (!AtEnd(p - 1)) EmbeddedNul(p - 1);
+                                p--;
+                                Error("unterminated /* comment");
                             case '\r': if (*p != '\n') BareCarriageReturn(p - 1); break;
                             case '\n': line++; linestart = p; break;
                             case '*': if (*p == '/') { p++; nesting--; } break;
@@ -559,12 +599,20 @@ struct Lexer {
     void LexRawString() {
         sval.clear();
         auto q = p;
-        while (*q == ' ' || *q == '\t' || *q == '\r') q++;
+        while (*q == ' ' || *q == '\t') q++;
+        if (*q == '\r') {
+            if (q[1] != '\n') BareCarriageReturn(q);
+            q++;
+        }
         smultiline = *q == '\n';
         if (!smultiline) {
             for (; !(p[0] == '"' && p[1] == '"' && p[2] == '"'); p++) {
-                if (!*p) Error("unterminated \"\"\" string");
-                if (*p == '\n' || (*p == '\r' && p[1] == '\n'))
+                if (!*p) {
+                    if (!AtEnd(p)) EmbeddedNul(p);
+                    Error("unterminated \"\"\" string");
+                }
+                if (*p == '\r' && p[1] != '\n') BareCarriageReturn(p);
+                if (*p == '\n' || *p == '\r')
                     Error("a multi-line string's text starts on the line after its opening \"\"\"");
                 sval += *p;
             }
@@ -573,14 +621,30 @@ struct Lexer {
         }
         auto first = q + 1;
         auto close = first;
-        for (; !(close[0] == '"' && close[1] == '"' && close[2] == '"'); close++)
-            if (!*close) Error("unterminated \"\"\" string");
-        auto closestart = close;
-        while (closestart > first && closestart[-1] != '\n') closestart--;
+        auto scanline = line + 1;
+        auto scanlinestart = first;
+        for (; !(close[0] == '"' && close[1] == '"' && close[2] == '"'); close++) {
+            if (!*close) {
+                line = scanline;
+                linestart = scanlinestart;
+                if (!AtEnd(close)) EmbeddedNul(close);
+                ErrorAt("unterminated \"\"\" string", tokline, toklinestart);
+            }
+            if (*close == '\r' && close[1] != '\n') {
+                line = scanline;
+                linestart = scanlinestart;
+                BareCarriageReturn(close);
+            }
+            if (*close == '\n') {
+                scanline++;
+                scanlinestart = close + 1;
+            }
+        }
+        auto closestart = scanlinestart;
         auto margin = string_view(closestart, (size_t)(close - closestart));
         if (margin.find_first_not_of(" \t") != string_view::npos)
             ErrorAt("only indentation may come before the closing \"\"\" of a multi-line string",
-                    line + 1 + (int)count(first, closestart, '\n'), closestart, close);
+                    scanline, closestart, close);
         line++;
         for (auto l = first; l < closestart; line++) {
             linestart = l;
@@ -626,13 +690,20 @@ struct Lexer {
                     return v;
                 }
                 default: {
+                    if (!e && !AtEnd(p - 1)) EmbeddedNul(p - 1);
+                    if (e == '\r' && *p != '\n') BareCarriageReturn(p - 1);
                     p -= 2;
                     auto seq = Utf8CharAt(p + 1);
                     Error(cat("unknown escape sequence: \\", seq.empty() ? QuotedCharAt(p + 1) : string(seq)));
                 }
             }
         }
-        if (!c || c == '\n') { p--; Error(cat("unterminated ", quote == '"' ? "string" : "character", " literal")); }
+        if (!c && !AtEnd(p - 1)) EmbeddedNul(p - 1);
+        if (c == '\r' && *p != '\n') BareCarriageReturn(p - 1);
+        if (!c || c == '\n' || c == '\r') {
+            p--;
+            Error(cat("unterminated ", quote == '"' ? "string" : "character", " literal"));
+        }
         return (uint8_t)c;
     }
 };
