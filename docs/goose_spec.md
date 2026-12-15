@@ -5468,8 +5468,8 @@ variant     := ident ( "{" fieldlist "}" )?
 fieldlist   := field ("," field)* ","?
 field       := ("let" | "const")? ident ":" type ("=" expr)? | "pad" intlit?
 typealias   := "type" declname "=" type ";"
-generics    := "<" ident ((":" "i64") | (":" type)?)
-                    ("," ident ((":" "i64") | (":" type)?))* ">"
+generics    := "<" generic ("," generic)* ">"
+generic     := "i64" ident | ident (":" type)?
 
 fndecl      := "deprecated" strlit? "trusted"? "checkfree"? ("export" strlit? | "extern" strlit?)?
                "checkfree"? "simd"? "inline"? "recursive"? ("coro"? "fn" | "thread_fn")
