@@ -111,30 +111,39 @@ jobs:
             echo "the release fetched packages it has compiled in:"; ls -R build/goose-home/pkg | head -20; exit 1
           fi
 
-      # Opt-in wheel prototype: builds on manual runs and is also prepared
-      # for a tag when the separate trusted-publishing job is enabled.
-      - name: Build wheel prototype
-        if: github.event_name == 'workflow_dispatch' || github.ref_type == 'tag'
+      # Opt-in PyPI wheel packaging: builds on manual runs and on tags when
+      # repository variable PUBLISH_PYPI=true is set.
+      - name: Build wheel
+        if: github.event_name == 'workflow_dispatch' || (github.ref_type == 'tag' && vars.PUBLISH_PYPI == 'true')
         shell: bash
         run: |
           python -m pip install wheel packaging
           python scripts/package_wheel.py --platform "${{ matrix.platform }}" --release "dist/$RELEASE_NAME" --version "$GOOSE_VERSION" --out dist/wheels
 
       - name: Validate Linux wheel with auditwheel
-        if: (github.event_name == 'workflow_dispatch' || github.ref_type == 'tag') && runner.os == 'Linux'
+        if: (github.event_name == 'workflow_dispatch' || (github.ref_type == 'tag' && vars.PUBLISH_PYPI == 'true')) && runner.os == 'Linux'
         shell: bash
         run: |
           python -m pip install auditwheel
-          auditwheel show dist/wheels/*.whl
+          out=$(auditwheel show dist/wheels/*.whl)
+          echo "$out"
+          python -c '
+          import re, sys
+          text = " ".join(sys.argv[1].split())
+          m = re.search(r"consistent with the following platform tag:\s*\"([^\"]+)\"", text)
+          expected = "manylinux_2_35_x86_64"
+          if not m or m.group(1) != expected:
+              raise SystemExit(f"auditwheel tag mismatch: expected {expected!r}, got {m.group(1) if m else None!r}")
+          ' "$out"
 
       - name: Test installed wheel
-        if: github.event_name == 'workflow_dispatch' || github.ref_type == 'tag'
+        if: github.event_name == 'workflow_dispatch' || (github.ref_type == 'tag' && vars.PUBLISH_PYPI == 'true')
         shell: bash
         run: |
           python scripts/test_package_wheel.py --wheel dist/wheels/*.whl
 
-      - name: Upload wheel prototype
-        if: github.event_name == 'workflow_dispatch' || github.ref_type == 'tag'
+      - name: Upload wheel
+        if: github.event_name == 'workflow_dispatch' || (github.ref_type == 'tag' && vars.PUBLISH_PYPI == 'true')
         uses: actions/upload-artifact@v4
         with:
           name: goose-wheel-${{ matrix.platform }}

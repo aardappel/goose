@@ -1,16 +1,15 @@
 #!/usr/bin/env python3
-"""Prototype Linux wheel for an already packaged Goose release.
+"""Package a relocatable Goose release directory as a platform Python wheel.
 
 Requires the Python wheel and packaging packages. The entire relocatable
 release directory stays together inside site-packages; the generated goose
-console script execs its binary so it can find its resources beside itself.
-No publication is performed. The linux_x86_64 tag is for local installation,
-not a manylinux compatibility claim.
+console script runs the bundled binary so it can find its resources beside
+itself. Supported platforms map to PyPI-compatible wheel platform tags
+(manylinux_2_35_x86_64, win_amd64, macosx_13_0_x86_64, macosx_13_0_arm64).
 
-  python scripts/package_wheel.py --release dist/goose --version v2026.6 --out dist/wheels
+  python scripts/package_wheel.py --platform linux-x64 --release dist/goose --version v2026.6 --out dist/wheels
 """
 import argparse
-import platform
 import re
 import shutil
 import subprocess
@@ -32,6 +31,7 @@ PLATFORM_TAGS = {
 
 LAUNCHER = '''"""Launch the bundled Goose compiler without changing its resource paths."""
 import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -40,7 +40,10 @@ def main():
     exe = Path(__file__).resolve().parent / "_release" / "goose"
     if os.name == "nt":
         exe = exe.with_suffix(".exe")
-    os.execv(str(exe), [str(exe), *sys.argv[1:]])
+    argv = [str(exe), *sys.argv[1:]]
+    if os.name == "nt":
+        sys.exit(subprocess.run(argv).returncode)
+    os.execv(str(exe), argv)
 '''
 
 
@@ -76,13 +79,13 @@ def package(release, version, out, platform_name):
         (info / "METADATA").write_text(
             "Metadata-Version: 2.1\n"
             f"Name: {NAME}\nVersion: {version}\n"
-            "Summary: The Goose programming language compiler (release prototype)\n"
+            "Summary: The Goose programming language compiler\n"
             "Requires-Python: >=3.8\n"
             "License: Apache-2.0 (bundled components retain their licenses)\n"
             "Project-URL: Source, https://github.com/aardappel/goose\n"
             "\n"
             "A relocatable Goose release with its standard library and native resources.\n"
-            "The Linux executable requires the same C library and toolchain as the release archive.\n",
+            "The bundled executable requires the same system libraries and C toolchain as the release archive.\n",
             encoding="utf-8")
         (info / "WHEEL").write_text(
             "Wheel-Version: 1.0\nGenerator: goose package_wheel.py\n"

@@ -48,11 +48,23 @@ def main():
         expected = "wheel 42\n"
         if run(goose, "run", source) != expected:
             raise RuntimeError("installed wheel: JIT output differs")
-        exe = root / "sample"
+        exe = root / ("sample.exe" if os.name == "nt" else "sample")
         run(goose, "build", "-o", exe, source)
         if run(exe) != expected:
             raise RuntimeError("installed wheel: native output differs")
-        print("Installed wheel: version, JIT and native sample passed")
+        spaced_dir = root / "dir with space"
+        spaced_dir.mkdir()
+        spaced_source = spaced_dir / "sample ok.goose"
+        spaced_source.write_text(source.read_text(encoding="utf-8"), encoding="utf-8")
+        if run(goose, "run", spaced_source) != expected:
+            raise RuntimeError("installed wheel: spaced-path JIT output differs")
+        bad = root / "bad.goose"
+        bad.write_text('fn main() { let x: i64 = "bad"; }\n', encoding="utf-8")
+        failed = subprocess.run([str(goose), "check", str(bad)], cwd=root, env=env,
+                                capture_output=True, text=True)
+        if failed.returncode == 0:
+            raise RuntimeError("installed wheel: failing goose check exited 0")
+        print("Installed wheel: version, JIT, native, spaced path and error exit passed")
 
 
 if __name__ == "__main__":
