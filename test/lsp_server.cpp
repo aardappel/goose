@@ -233,6 +233,33 @@ int main(int argc, char **argv) {
             Require(mainroot->Reaches(PathKey(modpath)) && mainroot->analysis && !mainroot->dirty,
                     "configured root did not analyze and reach mod");
         }
+        {
+            // JsonReader bounds, truncated escapes, control bytes, embedded NULs, and RFC 8259 numbers.
+            auto badjson = [](string_view s) {
+                try {
+                    ParseJson(s);
+                    return false;
+                } catch (const CompileError &) {
+                    return true;
+                }
+            };
+            Require(badjson(""), "empty JSON must fail");
+            Require(badjson("\"abc\\"), "trailing backslash at end of string must fail");
+            Require(badjson("\"\\u12"), "truncated \\u escape must fail");
+            Require(badjson("\"a\nb\""), "raw newline in string must fail");
+            Require(badjson(string_view("\"a\0b\"", 5)), "embedded NUL in string must fail");
+            Require(badjson(string_view("123\0extra", 9)), "embedded NUL after value must fail");
+            Require(badjson("NaN") && badjson("-Infinity") && badjson("-") && badjson("+1") &&
+                        badjson("0x10") && badjson("-0x10") && badjson("01") && badjson("1.") &&
+                        badjson("1e+"),
+                    "non-JSON number forms must fail");
+            auto ok = ParseJson("\"\\u0000\\uD83D\\uDE00\"");
+            Require(ok.kind == Json::STRING && ok.str.size() == 5 && ok.str[0] == '\0',
+                    "escaped \\u0000 and surrogate pair must decode");
+            auto sliced = ParseJson(string_view("42500", 2));
+            Require(sliced.kind == Json::NUMBER && sliced.num == 42.0,
+                    "non-NUL-terminated string_view number must stop at end");
+        }
         return failures ? 1 : 0;
     } catch (const exception &e) {
         fprintf(stderr, "lsp test failed: %s\n", e.what());
