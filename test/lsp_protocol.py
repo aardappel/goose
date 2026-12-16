@@ -1417,6 +1417,36 @@ def check_editor_features(client, fixtures, open_fixture, queries, fail):
         client.diagnostics_for(pool_uri, lambda d: len(d) == 0)
         client.send("textDocument/didClose", {"textDocument": {"uri": pool_uri}}, request=False)
 
+        # Module-qualified relative-reference pool (`mod::pool_state.items`) declared
+        # as `let` in another file -> `var`, plus applying the edit clears the error.
+        pmod_p, papp_p = qroot / "qf_pool_mod.goose", qroot / "qf_pool_app.goose"
+        pmod_src = "namespace qf_pool_mod;\nroot struct PoolState { items: i32[>..] = [] }\nlet pool_state = PoolState {};\n"
+        papp_src = "import qf_pool_mod;\ntype Link = i32&<u32 in qf_pool_mod::pool_state.items>;\nfn main() {}\n"
+        pmod_p.write_text(pmod_src, encoding="utf-8")
+        papp_p.write_text(papp_src, encoding="utf-8")
+        pmod_uri, papp_uri = uri_of(pmod_p), uri_of(papp_p)
+        client.send("textDocument/didOpen", {"textDocument": {"uri": pmod_uri, "languageId": "goose", "version": 1,
+                                                              "text": pmod_src}}, request=False)
+        client.send("textDocument/didOpen", {"textDocument": {"uri": papp_uri, "languageId": "goose", "version": 1,
+                                                              "text": papp_src}}, request=False)
+        padiags = client.diagnostics_for(papp_uri, lambda d: len(d) > 0)
+        got = client.request("textDocument/codeAction", {
+            "textDocument": {"uri": papp_uri}, "range": padiags[0]["range"],
+            "context": {"diagnostics": padiags, "only": ["quickfix"]}})
+        act = next((a for a in got or [] if a["title"] == "Change `let` to `var`" and a.get("isPreferred")), None)
+        if not act:
+            fail("module-qualified pool let -> var quick fix missing", got)
+        pmedits = act["edit"]["changes"].get(pmod_uri, act["edit"]["changes"].get(pmod_uri.lower(), []))
+        if len(pmedits) != 1 or pmedits[0]["range"] != {"start": {"line": 2, "character": 0}, "end": {"line": 2, "character": 3}} \
+                or pmedits[0]["newText"] != "var":
+            fail("module-qualified pool let -> var edit wrong", act)
+        new_pmod = pmod_src.replace("let pool_state", "var pool_state", 1)
+        client.send("textDocument/didChange", {"textDocument": {"uri": pmod_uri, "version": 2},
+                                               "contentChanges": [{"text": new_pmod}]}, request=False)
+        client.diagnostics_for(papp_uri, lambda d: len(d) == 0)
+        client.send("textDocument/didClose", {"textDocument": {"uri": papp_uri}}, request=False)
+        client.send("textDocument/didClose", {"textDocument": {"uri": pmod_uri}}, request=False)
+
         # Nested mutable field inside a `let` field (§4.4): applying `&p` clears the error.
         nested_p = qroot / "qf_nested_let.goose"
         nested_src = (

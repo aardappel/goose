@@ -470,11 +470,13 @@ inline size_t LetKeywordAt(const Analysis &an, const FileIndex &fi, const VarDec
     return string_view::npos;
 }
 
-// Whether a type (or the pointee of a reference type) is `const`.
+// Whether a type (or the pointee of a reference/slice type) is `const`.
 inline bool IsConstType(const TypeExpr *t) {
     if (!t) return false;
     if (t->cq) return true;
-    return t->kind == TY_REF && t->ref && t->ref->sub && t->ref->sub->cq;
+    if (t->kind == TY_REF && t->ref) return IsConstType(t->ref->sub);
+    if (t->kind == TY_SLICE) return IsConstType(t->sub);
+    return false;
 }
 
 // Whether an expression reads from a `const` variable, field, slice, or
@@ -583,10 +585,37 @@ inline QuickFixEdit LetToVarFix(const Located &loc, string_view message, size_t 
         if (auto at = message.find(kPoolVar); at != string_view::npos && at > 3) {
             auto pool = message.substr(3, at - 3);
             if (auto dot = pool.find('.'); dot != string_view::npos) pool = pool.substr(0, dot);
-            auto sp = SpellingOf(loc.fi->text.text, start, end, pool, false);
-            if (sp != string_view::npos)
-                if (auto occ = loc.fi->At(sp); occ && occ->kind == Occurrence::STORAGE && !occ->index)
-                    return fromPlace(DefinitionOf(loc, *occ));
+            auto want = LeafOf(pool);
+            // ValidatePool anchors the diagnostic at the TY_REF's `t->line`.
+            // Match that exact TY_REF STORAGE occurrence first (handling
+            // module-qualified pools like `mod::pool_state.items` and multiline
+            // types), falling back to the nearest matching STORAGE occurrence
+            // on the diagnostic's line(s).
+            auto text = loc.fi->text.text;
+            auto from = start;
+            while (from > 0 && text[from - 1] != '\n') from--;
+            auto stop = text.find('\n', max(start, end));
+            if (stop == string_view::npos) stop = text.size();
+            const Occurrence *exact = nullptr, *after = nullptr, *before = nullptr;
+            for (auto &occ : loc.fi->occs) {
+                if (occ.kind != Occurrence::STORAGE || occ.index || !occ.type || occ.type->kind != TY_REF)
+                    continue;
+                if (LeafOf(occ.name) != want) continue;
+                auto &tl = occ.type->line;
+                if (tl.fileidx == loc.fi->fileidx && tl.line > 0) {
+                    auto toff = loc.fi->text.OffsetOf(tl.line, tl.col);
+                    if (toff >= 0 && (size_t)toff >= start && (size_t)toff <= max(start, end)) {
+                        exact = &occ;
+                        break;
+                    }
+                }
+                if (occ.start >= from && occ.start + occ.len <= stop) {
+                    if (occ.start >= start) { if (!after) after = &occ; }
+                    else before = &occ;
+                }
+            }
+            if (auto occ = exact ? exact : (after ? after : before))
+                return fromPlace(DefinitionOf(loc, *occ));
         }
         return {};
     }
@@ -673,15 +702,35 @@ inline QuickFixEdit ByRefBindFix(const Located &loc, string_view message, size_t
         auto decl = tfi.At(bstart);
         if (!decl || decl->kind != Occurrence::BINDER || decl->isvar || decl->name.empty()) return {};
         if (decl->start > 0 && tfi.text.text[decl->start - 1] == '&') return {};
+        auto forEachClone = [&](const Node *n, auto fn) {
+            fn(n);
+            if (auto it = an.clones.find(n); it != an.clones.end())
+                for (auto c : it->second) fn(c);
+        };
         if (auto fl = Is<ForLoop>(decl->node)) {
             if (decl->index != 0) return {};   // Never the loop index binder.
-            if (require_writable && IsConstExpr(an, fl->iter)) return {};
+            if (require_writable) {
+                bool checked = false, all_writable = true;
+                forEachClone(fl, [&](const Node *n) {
+                    if (auto c = Is<ForLoop>(n); c && (c->iterkind == IK_ARRAY || c->iterkind == IK_SLICE)) {
+                        checked = true;
+                        if (!c->iterwritable) all_writable = false;
+                    }
+                });
+                if (!checked || !all_writable) return {};
+            }
         } else if (auto m = EnclosingMatch(tfi, *decl)) {
-            if (require_writable && IsConstExpr(an, m->scrutinee)) return {};
-            auto st = an.TypeOf(m->scrutinee);
-            if (st && st->kind == TY_REF && st->ref) st = st->ref->sub;
-            // Fixed-mode enums cannot bind payloads by reference (§3.5).
-            if (st && st->kind == TY_ENUM && (!st->enu || !st->enu->varmode)) return {};
+            bool checked = false, all_byrefok = true, all_writable = true;
+            forEachClone(m, [&](const Node *n) {
+                if (auto c = Is<MatchExpr>(n); c && c->scrutinee && c->scrutinee->exprtype) {
+                    checked = true;
+                    if (!c->byrefok) all_byrefok = false;
+                    if (!c->scrutineewritable) all_writable = false;
+                }
+            });
+            // Fixed-mode and resizable enums cannot bind payloads by reference (§3.5).
+            if (checked && !all_byrefok) return {};
+            if (require_writable && (!checked || !all_writable)) return {};
         } else {
             return {};
         }

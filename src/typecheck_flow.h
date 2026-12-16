@@ -1631,6 +1631,8 @@ inline Val TypeCheck::CheckMatch(MatchExpr *m, TypeExpr *expected, bool wantvalu
         if (m->arms[i].pat.kind == P_WILDCARD)
             Error(m->arms[i + 1].body, "_ must be the last match arm");
     if (enumtype) {
+        m->byrefok = enumtype->enu->varmode && ClassOf(enumtype) != SC_RESIZABLE;
+        m->scrutineewritable = sv.writable && !enumtype->cq && !(st->kind == TY_REF && st->cq);
         auto inst = GetEnumInst(enumtype);
         auto en = inst->en;
         vector<bool> covered(en->variants.size(), false);
@@ -2102,6 +2104,7 @@ inline void TypeCheck::CheckFor(ForLoop *x) {
             iterprov.ClearReads();   // As DerefLValue.
             if (t->kind == TY_SLICE) iterprov = SlotView(iv, t);
         }
+        auto iterconst = t->cq;
         t = LoadType(t);
         RequireComplete(t, x->line);
         if (IsIntT(t)) {
@@ -2128,6 +2131,8 @@ inline void TypeCheck::CheckFor(ForLoop *x) {
                              "loop's binder is for an integer range or count"));
             auto elem = t->kind == TY_ARRAY ? t->arr->sub : t->sub;
             elemtype = elem;
+            x->iterwritable = iterprov.writable && !iterconst && !elem->cq &&
+                              !(elem->kind == TY_REF && elem->ref && elem->ref->sub && elem->ref->sub->cq);
             if (intemp) NoRelRefTempRead(x->iter, t, elem);
             x->iterkind = t->kind == TY_ARRAY ? IK_ARRAY : IK_SLICE;
             // Non-fixed elements bind by reference either way (§4.1).

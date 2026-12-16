@@ -421,6 +421,119 @@ fn qf_match_self_relref_multiline() {
     }
 }
 
+// Rvalue/temporary iterables, nested copy binders, const-element containers,
+// and call-returned references/slices:
+type CPt = const Pt;
+struct ConstElemBag { xs: (const Pt)[..4] }
+struct OuterConstElemSlice { s: (const Pt)[:] }
+
+fn make_pts() -> Pt[2] { return [Pt { x: 1, y: 2 }, Pt { x: 3, y: 4 }]; }
+fn get_pts_slice(pts: Pt[:]) -> Pt[:] { return pts; }
+fn get_var_enum(e: VarEnum..&) -> VarEnum..& { return e; }
+
+fn neg_for_array_lit() {
+    for p in [Pt { x: 1, y: 2 }] {
+        p.x = 2;
+    }
+}
+
+fn neg_for_call_rvalue() {
+    for p in make_pts() {
+        p.x = 2;
+    }
+}
+
+fn neg_for_call_readonly_slice() {
+    const pts = [Pt { x: 1, y: 2 }];
+    for p in get_pts_slice(pts[..]) {
+        p.x = 2;
+    }
+}
+
+fn qf_for_call_writable_slice() {
+    var pts = [Pt { x: 1, y: 2 }];
+    for p in get_pts_slice(pts[..]) {
+        p.x = 2;
+    }
+}
+
+fn neg_for_nested_copy_binder() {
+    var grid = [[Pt { x: 1, y: 2 }]];
+    for row in grid {
+        for p in row {
+            p.x = 2;
+        }
+    }
+}
+
+fn qf_for_nested_ref_binder() {
+    var grid = [[Pt { x: 1, y: 2 }]];
+    for &row in grid {
+        for p in row {
+            p.x = 2;
+        }
+    }
+}
+
+fn neg_for_const_elem_array() {
+    var xs: (const Pt)[>..] = [Pt { x: 1, y: 2 }];
+    for p in xs {
+        p.x = 2;
+    }
+}
+
+fn neg_for_const_elem_alias() {
+    var xs: CPt[>..] = [Pt { x: 1, y: 2 }];
+    for p in xs {
+        p.x = 2;
+    }
+}
+
+fn call_const_elem_slice() {
+    var xs: (const Pt)[>..] = [Pt { x: 1, y: 2 }];
+    neg_for_const_elem_slice(xs[..]);
+}
+
+fn neg_for_const_elem_slice(xs: (const Pt)[:]) {
+    for p in xs {
+        p.x = 2;
+    }
+}
+
+fn qf_for_const_elem_array_push() {
+    var bs: ConstElemBag[>..] = [ConstElemBag { xs: [] }];
+    for b in bs {
+        b.xs.push(Pt { x: 1, y: 2 });
+    }
+}
+
+fn neg_for_const_elem_slice_field() {
+    var base: (const Pt)[>..] = [Pt { x: 1, y: 2 }];
+    var ps: OuterConstElemSlice[>..] = [OuterConstElemSlice { s: base[..] }];
+    for p in ps {
+        p.s[0].x = 2;
+    }
+}
+
+fn neg_match_call_readonly_ref() {
+    var es: VarEnum..[>..] = [];
+    let e .= es.push(VarEnum.A { x: 1 });
+    let ce: const VarEnum..& = e;
+    match get_var_enum(ce) {
+        A a => { a.x = 2; },
+        B => {},
+    }
+}
+
+fn qf_match_call_writable_ref() {
+    var es: VarEnum..[>..] = [];
+    let e .= es.push(VarEnum.A { x: 1 });
+    match get_var_enum(e) {
+        A a => { a.x = 2; },
+        B => {},
+    }
+}
+
 fn main() {}
 
 // lsp: error 24
@@ -476,6 +589,19 @@ fn main() {}
 // lsp: error 395
 // lsp: error 408
 // lsp: error 419
+// lsp: error 436
+// lsp: error 442
+// lsp: error 449
+// lsp: error 456
+// lsp: error 464
+// lsp: error 473
+// lsp: error 481
+// lsp: error 488
+// lsp: error 499
+// lsp: error 506
+// lsp: error 514
+// lsp: error 523
+// lsp: error 532
 // lsp: action 24 "Change `let` to `var`" @23 -> "    var x = 1;"
 // lsp: action 30 "Change `let` to `var`" @29 -> "    var x = 1;"
 // lsp: action 36 "Change `let` to `var`" @35 -> "    var x = 1;"
@@ -529,3 +655,16 @@ fn main() {}
 // lsp: action 395 none
 // lsp: action 408 none
 // lsp: action 419 "Bind `c` by reference (`&c`)" @418 -> "        Cons &c =>"
+// lsp: action 436 none
+// lsp: action 442 none
+// lsp: action 449 none
+// lsp: action 456 "Bind `p` by reference (`&p`)" @455 -> "    for &p in get_pts_slice(pts[..]) {"
+// lsp: action 464 none
+// lsp: action 473 "Bind `p` by reference (`&p`)" @472 -> "        for &p in row {"
+// lsp: action 481 none
+// lsp: action 488 none
+// lsp: action 499 none
+// lsp: action 506 "Bind `b` by reference (`&b`)" @505 -> "    for &b in bs {"
+// lsp: action 514 none
+// lsp: action 523 none
+// lsp: action 532 "Bind `a` by reference (`&a`)" @532 -> "        A &a => { a.x = 2; },"
