@@ -2723,7 +2723,9 @@ inline bool TypeCheck::HolderMayPointInto(VarDef *holder, VarDef *arr, TypeExpr 
     if (!pathslive && holder->type && !IsRefOrSlice(holder->type) &&
         !CanHoldViewInto(holder->type, arrtype))
         return false;
-    auto contains = [&](TypeExpr *pt) { return !arrtype || CanContain(arrtype, pt); };
+    auto contains = [&](TypeExpr *pt) {
+        return !arrtype || CanContain(arrtype, pt) || PathToOwner(pt, arr);
+    };
     auto found = [&](size_t i, TypeExpr *through) {
         auto &e = storeevents[i];
         if (!e.src || through) *where = e.at;
@@ -2766,11 +2768,17 @@ inline bool TypeCheck::HolderMayPointInto(VarDef *holder, VarDef *arr, TypeExpr 
             if (hit) *where = e.at;
         } else if (e.src) {
             // A copy of another container's contents: whatever that one
-            // holds, from its own first event on.
+            // holds, from its own first event on. One reference or slice
+            // read out of it may have been taken through a reference to a
+            // whole array there instead, whose slot has no room for it
+            // (pathslive).
+            auto view = e.pointee && ClassOf(e.pointee) != SC_RESIZABLE &&
+                        (contains(e.pointee) || CanHoldViewInto(e.pointee, arrtype));
+            PathsScope ps(*this, view || e.byteview);
             hit = HolderMayPointInto(e.src, arr, arrtype, 0, where, seen, nullptr, via,
                                      incoming);
         } else if (e.exact) {
-            hit = e.root == arr;
+            hit = e.root == arr || (pathslive && e.root && arr->componentowner == e.root);
         } else if (e.root) {
             hit = WithinDepth(arr, e.root) && (!e.pointee || contains(e.pointee));
         }

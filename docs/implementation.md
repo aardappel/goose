@@ -2288,7 +2288,14 @@ one (`CheckAssign`, or `PointeeAssign` through a reference, with
    lexical parents', and in a function value's body also those of the
    function running it (`ShrinkScanVars`). Every caller's variables are
    judged at its call instead, the first caller's too (**Calls** below),
-   where the rest of its statement is in view;
+   where the rest of its statement is in view.
+
+   The scan also follows a holder's paths for a single view or reference
+   that a store record says came out of it (`StoreEvent::src`), since it may
+   have been taken through one: after `box.s = v.src[..]` in a callee, `box`
+   holds a `u8` view that `v`, with only a `u8[>..]&` field, has no slot for.
+   Wherever paths are followed, one to a root struct leads into the arrays of
+   its fields (`PathToOwner`);
 5. for a global receiver, the other globals are judged once every function
    has been checked (`NoteGlobalShrink` keeps the first shrink of each
    array, with its instantiation chain, for `CheckGlobalShrinks`). A global

@@ -328,7 +328,8 @@ inline bool TypeCheck::HeldRefsMayPointInto(VarDef *v, const Prov &p, TypeExpr *
     auto freed = false;
     for (auto pt : pointees)
         freed = freed || ((pathslive || ClassOf(pt) != SC_RESIZABLE) &&
-                          ShrinkMayFree(root, bound, growonly, pt, byteview && IsU8(pt)));
+                          (ShrinkMayFree(root, bound, growonly, pt, byteview && IsU8(pt)) ||
+                           PathToOwner(pt, root)));
     if (!freed) return false;
     if (v && !v->refrootknown) return !UnboundIsBottom() && Depth(v) >= Depth(root);
     for (auto &a : p.alts) {

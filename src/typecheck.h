@@ -1493,6 +1493,12 @@ struct TypeCheck {
         PathsScope(TypeCheck &t, bool on) : tc(t), saved(t.pathslive) { tc.pathslive = saved || on; }
         ~PathsScope() { tc.pathslive = saved; }
     };
+    // Where paths are followed, one to a root struct leads into the arrays
+    // of its fields, whose storage is not part of any value (§3.4): whether
+    // a reference to a `pt` is one to a struct that arr may be a field of.
+    bool PathToOwner(TypeExpr *pt, VarDef *arr) {
+        return pathslive && arr->componentbase && TypeEq(ast.PlainOf(pt), arr->componentbase);
+    }
     // A parameter's class whose grow-only shrink is being scanned, and the
     // type of the array the shrink frees as the callee's record or the
     // receiver gives it: a class root has no type of its own (ShrunkType).
