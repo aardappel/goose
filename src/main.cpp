@@ -846,14 +846,15 @@ about each function's bounds checks: how many were removed, what one proof of
 each removed check rests on (a loop's bounds, a condition, an assert, a
 declaration, the join after an if, an index type, what every call site
 passes, ...) with how many checks each reason served, and every check kept
-with why. Where the function's own statements prove a check, those are named.
+with why. Where the function's own statements prove a check, those are named,
+except that the range of a computed index may be credited to the callers.
 Only the functions the program reaches are judged, and the standard library's
 are left out. With --diagnostics json the report goes to stderr.
 
 Options:
   -O0, -O1, -O2         Inlining level (default -O2, as goose check: a check
                         counts as removed only where every inlined copy of it
-                        was; -O0 proves each function on its own).
+                        was; -O0 judges each function as written).
 )", COMPILEOPTIONS);
     if (topic == "doc") return
 R"(usage: goose doc file.goose|module [qualified-name] [options]
@@ -1883,7 +1884,10 @@ int Main(int argc, char **argv) {
             bce.claims = verb == "claims";
             bce.RunAll();
             // Under --diagnostics json, stdout is the JSON's.
-            if (bce.claims) fputs(bce.ClaimsReport().c_str(), jsondiag ? stderr : stdout);
+            if (bce.claims) {
+                fputs(bce.ClaimsReport().c_str(), jsondiag ? stderr : stdout);
+                fflush(stdout);   // Ahead of a checkfree function's error, redirected too.
+            }
             if (stats) fprintf(msgs, "bce: elided %d/%d index and %d/%d slice checks\n",
                     bce.idxelided, bce.idxtotal, bce.slelided, bce.sltotal);
             if (!bce.checkfreefails.empty()) throw bce.CheckfreeError();

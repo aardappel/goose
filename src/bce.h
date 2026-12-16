@@ -115,25 +115,44 @@
 // on entry, which bounds a partition's or compaction's second index by the
 // first (StepCounters).
 //
-// Reasons (goose claims): every fact, one-shot base and granted invariant
-// carries the set of reasons it rests on (an id into `whys`): the statement
-// that stated it, and for one made from others, theirs. A fact both flows of
-// a join imply rests on the join and on each flow's proof of it (Meet); what
-// a derivation, a declaration or assignment, a condition or a check's
-// operands make rests on what their queries proved, such as that a sum
-// cannot wrap (Trace: Derived, TraceScope); a Lin relation on its operands'
-// relation (LinRelate); a loop's lengths on its pushes; an invariant on
-// what each write's query rested on (RecordSet). A proven check's queries
-// are asked again with WhyOf, which follows the shortest path back and takes
-// the union of its edges' sets: statements, what every call site passes
-// (SeedEntryFacts), and axioms (a variable's type, index type or invariant,
-// a limited array's capacity). Each query, a check's and a premise's, is
-// first asked of the edges whose reasons are all in the function the text
-// is in, with the facts the table dropped for stronger ones on other
-// reasons (Flow::weak), so a check its own assert settles is not credited to
-// tighter facts its callers pass (PreferOwn). Nothing is recorded or
-// explained unless the report was asked for, beyond the int each fact
-// carries and each flow's empty list of weak facts.
+// Reasons (goose claims): every fact, one-shot base, Lin relation and
+// granted invariant carries the set of reasons it rests on (an id into
+// `whys`): the statement that stated it, and for one made from others,
+// theirs. What the walk of a node states rests by default on every query that
+// held while it walked that node (Trace, which Walk starts afresh for each),
+// such as the one that shows `n - 1` cannot wrap; a child's queries reach its
+// parent with the term they made (Derived's memo, slicelenwhy). So a reason
+// has to be left out on purpose, never put in: a part of a node whose queries
+// the rest does not depend on is a TraceScope, Because hands on what one part
+// learnt to the facts that use it, and a question whose answer states nothing
+// is Holds rather than Query. Forgetting one names a statement too many. What
+// can still go missing is what a Because or a Holds was told and nobody
+// handed on; no judgement changes then, so only deleting the statement shows
+// it (test/claims_report.py).
+//
+// Reasons outlive a node in six places, each with its own: a fact both flows
+// of a join state rests on what it does in each, and one they only imply on
+// each flow's proof of it and on the join (Meet); a
+// variable shifted in place takes the shift's along in its facts and Lin
+// relations (ShiftCore); a Lin relation passes its operands' on (LinRelate);
+// a loop's facts rest on their endpoint and its lengths on its pushes
+// (ForLoop); an invariant, and the bridge of a monotone variable, on what
+// each write's query did (RecordSet, RecordShift, RecordSetDir), those of
+// the invariants it was proved from included (Grounded); and what the call
+// sites prove is one reason, theirs (SeedEntryFacts).
+//
+// A proven check's queries are asked again with WhyOf, which follows the
+// shortest path back and takes the union of its edges' sets: statements, what
+// every call site passes, and axioms (a variable's type, index type or
+// invariant, a limited array's capacity). Each query, a check's and a
+// premise's, is first asked of the edges whose reasons are all in the
+// function the text is in, with the facts the table dropped for stronger ones
+// on other reasons (Flow::weak), so a check its own assert settles is not
+// credited to tighter facts its callers pass (PreferOwn). A computed
+// interval is the exception: it is made once, of the tightest facts, whoever
+// stated them. Nothing is recorded or explained unless the report was asked
+// for, beyond the int each fact and Lin carries and each flow's empty list of
+// weak facts.
 //
 // Speculation: in the body of a loop that can be straight-line code, codegen
 // evaluates the right operand of && or || whatever the left gives where that
@@ -213,8 +232,15 @@ struct BCE {
         uint8_t kind;
         Node *n = nullptr;
         VarDef *v = nullptr;
-        int pid = -1;
-        auto Key() const { return make_tuple(kind, (uintptr_t)n, (uintptr_t)v, pid); }
+        // The array of an RS_CAP or an RS_LELEN, as the variable its place is
+        // rooted at and whether a path leads on from there: a place's number
+        // means nothing in another body, where a global's reasons are read.
+        VarDef *arr = nullptr;
+        bool path = false;
+        int64_t c = 0;   // RS_LELEN: v <= len(arr) + c.
+        auto Key() const {
+            return make_tuple(kind, (uintptr_t)n, (uintptr_t)v, (uintptr_t)arr, path, c);
+        }
         bool operator<(const Reason &o) const { return Key() < o.Key(); }
         bool operator==(const Reason &o) const { return Key() == o.Key(); }
     };
@@ -227,11 +253,14 @@ struct BCE {
     // What a granted invariant rests on: v >= 0, and v <= len(P) + c.
     map<VarDef *, int> ge0why;
     map<tuple<VarDef *, int, int64_t>, int> lelenwhy;
-    // While a derivation runs (Derived): what its queries rested on so far,
-    // the outermost derived expression, which names a base or fact made
-    // inside it while a check's operand is derived, and the innermost one,
-    // whose index type an IndexTypeTerm base is.
-    struct Trace { bool on = false; int why = 0; Node *outer = nullptr, *inner = nullptr; };
+    map<VarDef *, int> monowhy;   // And that v only rises, or only falls (mono).
+    // What the queries of the node being walked have rested on so far, which
+    // every fact and base it makes names (CurWhy): Walk starts each node with
+    // none. While a derivation runs (Derived), also the outermost derived
+    // expression, which names a base or fact made inside it while a check's
+    // operand is derived, and the innermost one, whose index type an
+    // IndexTypeTerm base is.
+    struct Trace { int why = 0; Node *outer = nullptr, *inner = nullptr; };
     Trace trace;
 
     int WhySet(vector<Reason> rs) {
@@ -241,6 +270,10 @@ struct BCE {
         return it->second;
     }
     int Why1(Reason r) { return WhySet({ r }); }
+    int ArrayWhy(uint8_t kind, VarDef *v, int pid, int64_t c = 0) {
+        auto &p = places[pid];
+        return Why1({ kind, nullptr, v, p.rootv, !p.path.empty(), c });
+    }
     int Union(int a, int b) {
         if (a == b || !b) return a;
         if (!a) return b;
@@ -257,27 +290,52 @@ struct BCE {
     int TmpWhy(int id) { return id < (int)tmpwhy.size() ? tmpwhy[id] : 0; }
     map<Node *, int> derivedwhy;   // By derived node: what its derivation rested on.
     map<VarDef *, int> gge0why;    // By global granted >= 0: what its writes rested on.
-    int Ge0Why(VarDef *v) {
-        auto w = Why1({ RS_GE0, nullptr, v });
-        auto g = ge0why.find(v);
-        if (g != ge0why.end()) return Union(w, g->second);
+    int Ge0Writes(VarDef *v) {
+        if (auto g = ge0why.find(v); g != ge0why.end()) return g->second;
         auto h = gge0why.find(v);
-        return h == gge0why.end() ? w : Union(w, h->second);
+        return h == gge0why.end() ? 0 : h->second;
     }
-    // A derivation outside Derived, such as a slice's length or the lengths
-    // a loop's pushes leave: under claims, the facts it states rest on what
-    // its queries did, as a derived term's do.
+    int Ge0Why(VarDef *v) { return Union(Why1({ RS_GE0, nullptr, v }), Ge0Writes(v)); }
+    int LeLenWhy(VarDef *v, int pid, int64_t c) {
+        auto g = lelenwhy.find({ v, pid, c });
+        return Union(ArrayWhy(RS_LELEN, v, pid, c), g == lelenwhy.end() ? 0 : g->second);
+    }
+    // `why` with what each v >= 0 it names was granted on. The walks that
+    // record the writes assume the v >= 0 they are about to grant, so what
+    // they recorded names those without their own writes' reasons.
+    int Grounded(int why) {
+        set<VarDef *> seen;
+        for (auto more = true; more;) {
+            more = false;
+            auto reasons = whys[why];   // A copy: a union can move them.
+            for (auto &r : reasons)
+                if (r.kind == RS_GE0 && seen.insert(r.v).second) {
+                    why = Union(why, Ge0Writes(r.v));
+                    more = true;
+                }
+        }
+        return why;
+    }
+    // A part of a node's work whose queries the facts after it do not rest
+    // on. Leaving one out only makes a report name too much; what is learnt
+    // in one and used after it has to be handed on (Because, Rest).
     struct TraceScope {
         BCE &b;
-        bool on;
         Trace saved;
-        explicit TraceScope(BCE &bce) : b(bce), on(bce.claims) {
-            if (!on) return;
-            saved = b.trace;
-            b.trace = Trace { true, 0, saved.outer, saved.inner };
-        }
-        ~TraceScope() { if (on) b.trace = saved; }
+        explicit TraceScope(BCE &bce) : b(bce) { if (b.claims) saved = b.trace; }
+        ~TraceScope() { if (b.claims) b.trace = saved; }
     };
+    // f's result, with what its own queries rested on added to `why` rather
+    // than to what the facts made next do.
+    template<typename F> auto Because(int &why, F f) {
+        TraceScope ts(*this);
+        if (claims) trace.why = 0;
+        auto r = f();
+        if (claims) why = Union(why, trace.why);
+        return r;
+    }
+    // The facts made from here on rest on `why` too.
+    void Rest(int why) { if (claims) trace.why = Union(trace.why, why); }
     // A statement as a fact's reason, rather than an expression in one.
     static bool StatementNode(Node *n) {
         if (Is<ForLoop>(n) || Is<While>(n) || Is<IfExpr>(n) || Is<MatchExpr>(n) ||
@@ -288,11 +346,11 @@ struct BCE {
     }
     // What a fact or base made now rests on: the statement the walk is in,
     // or where the walk is in an expression, such as a check deriving its
-    // operand, the derived expression; and what the derivation queried.
-    int CurWhy() { return claims ? StatementWhy() : 0; }
+    // operand, the derived expression; what its queries did; and `also`.
+    int CurWhy(int also = 0) { return claims ? Union(StatementWhy(), also) : 0; }
     int StatementWhy() {
         auto n = curnode;
-        if (trace.on && trace.outer && (!n || !StatementNode(n))) n = trace.outer;
+        if (trace.outer && (!n || !StatementNode(n))) n = trace.outer;
         return Union(n ? Why1({ RS_STMT, n }) : 0, trace.why);
     }
 
@@ -437,8 +495,9 @@ struct BCE {
     // with the same m relate as their operands do (LinRelate), which is what
     // compares `2 * i + 1` with a `2 * n` length or `j >> 5` with a
     // `(n + 31) >> 5` one. A quotient is `exact` once x's term is known to
-    // be the value the machine divided rather than one that wrapped.
-    struct Lin { int tmp; Term x; int64_t m; bool quot, exact; };
+    // be the value the machine divided rather than one that wrapped. `why` is
+    // what the relation between tmp and x rests on (goose claims).
+    struct Lin { int tmp; Term x; int64_t m; bool quot, exact; int why = 0; };
 
     // The generation of each variable or place id a kill has bumped, by id;
     // the others are at 0. A body bumps few, and a flow is copied at every
@@ -875,9 +934,11 @@ struct BCE {
         // decides c (RecordSet).
         vector<pair<int, int64_t>> le;
         bool declseen = false;
-        // goose claims: what the writes' queries for ge0 and each le rested on.
+        // goose claims: what the writes' queries for ge0, for each le, for
+        // wrapfree and for setdec and setinc rested on.
         int gewhy = 0;
         map<pair<int, int64_t>, int> lewhy;
+        int wrapwhy = 0, decwhy = 0, incwhy = 0;
     };
     map<VarDef *, Cand> cands;
     // Global integer variables that are nonnegative at every program point:
@@ -1034,7 +1095,8 @@ struct BCE {
         auto hi = t->intstorage == IS_U64 ? LENMAX
                                           : std::min(IntRange(t->intstorage).second, LENMAX);
         auto typed = [&](Base m) {
-            if (claims) tmpwhy[m.id] = Why1({ RS_INDEXTYPE, trace.on ? trace.inner : nullptr });
+            if (claims)
+                tmpwhy[m.id] = Why1({ RS_INDEXTYPE, trace.inner ? trace.inner : curnode });
         };
         if (at && IsArrayKind(at, A_FIXED) && at->arr->size >= 0) {
             auto upper = at->arr->size + (t->ix->upto ? 0 : -1);
@@ -1056,20 +1118,27 @@ struct BCE {
     // ------------------------------------------------------------------
     // The query: prove l <= r + c from facts + axioms, by shortest path.
 
-    // Inside a derivation (claims), what a query that held rested on is
-    // added to what the derivation's bases and facts rest on (Trace).
+    // Under claims, the facts the node being walked makes next rest on what
+    // a query that held did (Trace).
     bool Query(Base l, Base r, int64_t c) {
-        auto d = DistOnly(l, r);
-        auto ok = d != INF && d <= c;
-        if (ok && trace.on) trace.why = Union(trace.why, PreferOwn(l, r, c));
+        auto ok = Holds(l, r, c);
+        if (ok && claims) Rest(PreferOwn(l, r, c));
         return ok;
     }
 
     // The smallest c for which `l <= r + c` is provable, INF when nothing is.
     int64_t Dist(Base l, Base r) {
         auto d = DistOnly(l, r);
-        if (d != INF && trace.on) trace.why = Union(trace.why, PreferOwn(l, r, d));
+        if (d != INF && claims) Rest(PreferOwn(l, r, d));
         return d;
+    }
+
+    // The same two for an answer that gives no fact its reasons: a check's
+    // judgement, which RecordClaim explains, a choice codegen makes, or one
+    // whose reasons the caller takes with PreferOwn or has (StateLeLen).
+    bool Holds(Base l, Base r, int64_t c) {
+        auto d = DistOnly(l, r);
+        return d != INF && d <= c;
     }
     int64_t DistOnly(Base l, Base r) {
         if (l == r) return 0;
@@ -1134,12 +1203,12 @@ struct BCE {
             }
             edges.push_back(e);
         };
-        auto axiom = [&](uint8_t kind, VarDef *v = nullptr, int pid = -1) {
-            return [=, this] { return Why1({ kind, nullptr, v, pid }); };
+        auto axiom = [&](uint8_t kind, VarDef *v) {
+            return [=, this] { return Why1({ kind, nullptr, v }); };
         };
         auto none = [] { return 0; };
         for (auto &f : flow.facts)
-            edge({ idx(f.l), idx(f.r), f.c }, [&] { return f.why; });
+            edge({ idx(f.l), idx(f.r), f.c }, [&] { assert(f.why); return f.why; });
         if constexpr (WHY)
             if (own)
                 for (auto &f : flow.weak)
@@ -1152,7 +1221,7 @@ struct BCE {
                 auto cap = places[b.id].cap;
                 auto limited = cap >= 0 && cap < LENMAX;
                 edge({ (int)i, 0, limited ? cap : LENMAX },
-                     [&] { return limited ? Why1({ RS_CAP, nullptr, nullptr, b.id }) : 0; });
+                     [&] { return limited ? ArrayWhy(RS_CAP, nullptr, b.id) : 0; });
             } else if (b.kind == BK_TMP) {
                 auto it = tmpival.find(b.id);
                 if (it != tmpival.end()) {
@@ -1184,11 +1253,7 @@ struct BCE {
                         if (!LeLenHolds(b, v, pid)) continue;
                         auto li = idx(LenBase(pid));
                         if (li >= 0)
-                            edge({ (int)i, li, c }, [&] {
-                                auto g = lelenwhy.find({ v, pid, c });
-                                return Union(Why1({ RS_LELEN, nullptr, v, pid }),
-                                             g == lelenwhy.end() ? 0 : g->second);
-                            });
+                            edge({ (int)i, li, c }, [&] { return LeLenWhy(v, pid, c); });
                     }
             }
         }
@@ -1201,7 +1266,7 @@ struct BCE {
                 if (li >= 0)
                     edge({ (int)i, li, slack }, [&] {
                         return nodes[i].kind == BK_VAR
-                                   ? Why1({ RS_INDEXTYPE, nullptr, varof[nodes[i].id], pid })
+                                   ? Why1({ RS_INDEXTYPE, nullptr, varof[nodes[i].id] })
                                    : TmpWhy(nodes[i].id);
                     });
             }
@@ -1213,15 +1278,14 @@ struct BCE {
         if constexpr (WHY) pred.resize(nodes.size(), -1);
         for (size_t round = 0; round < nodes.size(); round++) {
             auto changed = false;
-            for (size_t k = 0; k < edges.size(); k++) {
-                auto &e = edges[k];
+            for (auto &e : edges) {
                 auto a = rev ? e.b : e.a, b = rev ? e.a : e.b;
                 if (dist[a] == INF) continue;
                 auto nd = SatAdd(dist[a], e.w);
                 if (nd < dist[b]) {
                     dist[b] = nd;
                     changed = true;
-                    if constexpr (WHY) pred[b] = (int)k;
+                    if constexpr (WHY) pred[b] = (int)(&e - &edges[0]);
                 }
             }
             if (!changed) break;
@@ -1408,7 +1472,11 @@ struct BCE {
     // nonnegative: the i64 sum could only have wrapped to a value near
     // -2^63, which every shift short of 63 leaves negative.
     bool LinExact(Lin &l) {
-        if (!l.exact && l.quot && l.x.off > 0 && Query(Zero(), TmpB(l.tmp), 0)) l.exact = true;
+        if (!l.exact && l.quot && l.x.off > 0)
+            if (Holds(Zero(), TmpB(l.tmp), 0)) {
+                l.exact = true;
+                if (claims) l.why = Union(l.why, PreferOwn(Zero(), TmpB(l.tmp), 0));
+            }
         return l.exact;
     }
 
@@ -1456,15 +1524,15 @@ struct BCE {
                 auto &e = flow.lins[who[k]];
                 // Each rests on the operands' relation, and on what made
                 // each base the exact multiple or quotient it is (claims).
-                auto both = claims ? Union(CurWhy(), Union(TmpWhy(l.tmp), TmpWhy(e.tmp))) : 0;
+                auto both = CurWhy(Union(l.why, e.why));
                 auto c1 = scaled(fwd[k], l.x.off, e.x.off);
                 if (c1 != INF)
                     AddFactB(TmpB(l.tmp), TmpB(e.tmp), c1,
-                             claims ? Union(both, PreferOwn(l.x.b, e.x.b, fwd[k])) : -1);
+                             Union(both, PreferOwn(l.x.b, e.x.b, fwd[k])));
                 auto c2 = scaled(bwd[k], e.x.off, l.x.off);
                 if (c2 != INF)
                     AddFactB(TmpB(e.tmp), TmpB(l.tmp), c2,
-                             claims ? Union(both, PreferOwn(e.x.b, l.x.b, bwd[k])) : -1);
+                             Union(both, PreferOwn(e.x.b, l.x.b, bwd[k])));
             }
         }
         AddLin(l);
@@ -1483,12 +1551,15 @@ struct BCE {
         if (m == 1) return x;
         for (auto &e : flow.lins) {
             int64_t d;
-            if (!e.quot && e.m == m && e.x.b == x.b && MulIn(x.off - e.x.off, m, d) && SmallOff(d))
+            if (!e.quot && e.m == m && e.x.b == x.b && MulIn(x.off - e.x.off, m, d) &&
+                SmallOff(d)) {
+                Rest(e.why);
                 return Term { true, TmpB(e.tmp), d };
+            }
         }
         auto r = IvalTerm(t, lo, hi);
         if (xi.lo >= 0) AddFactB(x.b, r.b, SatSub(0, x.off));   // x <= x * m.
-        LinRelate(Lin { r.b.id, x, m, false, true });
+        LinRelate(Lin { r.b.id, x, m, false, true, trace.why });
         return r;
     }
 
@@ -1516,12 +1587,14 @@ struct BCE {
         if (!l || !l->quot || !LinExact(*l)) return;
         auto x = l->x;
         auto m = l->m;
-        auto up = Dist(t.b, Zero()), dn = Dist(Zero(), t.b);
+        auto upwhy = l->why, dnwhy = l->why;   // goose claims: what each side rests on.
+        auto up = Because(upwhy, [&] { return Dist(t.b, Zero()); });
+        auto dn = Because(dnwhy, [&] { return Dist(Zero(), t.b); });
         int64_t v;
         if (up != INF && up < CCAP && MulIn(SatAdd(up, 1), m, v))
-            AddFactB(x.b, Zero(), SatSub(SatSub(v, 1), x.off));
+            AddFactB(x.b, Zero(), SatSub(SatSub(v, 1), x.off), CurWhy(upwhy));
         if (dn != INF && dn > -CCAP && MulIn(SatSub(0, dn), m, v))
-            AddFactB(Zero(), x.b, SatSub(x.off, v));
+            AddFactB(Zero(), x.b, SatSub(x.off, v), CurWhy(dnwhy));
     }
 
     // ------------------------------------------------------------------
@@ -1551,6 +1624,8 @@ struct BCE {
         }
         if (auto id = Is<Ident>(n)) {
             if (!IntBaseVar(id->vdef)) return {};
+            // A u64 is a base only for staying within [0, i64.max].
+            if (claims && u64ok.count(id->vdef)) Rest(Ge0Why(id->vdef));
             return Term { true, VarBase(id->vdef), 0 };
         }
         if (auto d = Is<Dot>(n); d && d->member == B_LEN) return LenTermOf(d->obj);
@@ -1617,7 +1692,9 @@ struct BCE {
         // An if's value, as the join named it (IfExpr::BceWalk).
         if (Is<IfExpr>(n) && !IsIndexT(n->exprtype)) {
             auto it = mode == M_KILLS ? derived.end() : derived.find(n);
-            return it != derived.end() && it->second.second == nextgen ? it->second.first : Term {};
+            if (it == derived.end() || it->second.second != nextgen) return {};
+            if (claims) Rest(derivedwhy[n]);
+            return it->second.first;
         }
         // Any other value of an index or bound type: a branch's, a match's.
         if (IsIndexT(n->exprtype)) return Derived(n, [&] { return IndexTypeTerm(n->exprtype); });
@@ -1671,10 +1748,8 @@ struct BCE {
         if (it != derived.end()) {
             if (it->second.second != nextgen) return Term {};
             // The term rests on what its derivation did.
-            if (trace.on) {
-                auto w = derivedwhy.find(n);
-                if (w != derivedwhy.end()) trace.why = Union(trace.why, w->second);
-            }
+            if (claims)
+                if (auto w = derivedwhy.find(n); w != derivedwhy.end()) Rest(w->second);
             return it->second.first;
         }
         Term t;
@@ -1683,12 +1758,12 @@ struct BCE {
             // makes rest on (Trace), and so what the term does, for whatever
             // takes it in: an enclosing derivation or statement, or a check.
             auto outer = trace;
-            trace = Trace { true, 0, outer.on && outer.outer ? outer.outer : n, n };
+            trace = Trace { 0, outer.outer ? outer.outer : n, n };
             t = f();
-            auto why = trace.why;
+            auto why = t.ok ? trace.why : 0;   // Nothing rests on a derivation that failed.
             trace = outer;
             derivedwhy[n] = why;
-            if (trace.on) trace.why = Union(trace.why, why);
+            Rest(why);
         } else {
             t = f();
         }
@@ -1704,12 +1779,24 @@ struct BCE {
         if (mode == M_KILLS) return {};
         auto t = OpType(b);
         if (!t || t->kind != TY_INT || t->intstorage == IS_VARINT) return {};
-        auto rt = TermOf(b->right);
-        if (b->op == T_BITAND &&
-            !(rt.ok && NoWrap(rt, t->intstorage) && Query(Zero(), rt.b, rt.off))) {
-            auto lt = TermOf(b->left);
-            if (lt.ok && NoWrap(lt, t->intstorage) && Query(Zero(), lt.b, lt.off)) rt = lt;
+        auto rwhy = 0;   // goose claims: what the operand taken rests on.
+        auto rt = Because(rwhy, [&] { return TermOf(b->right); });
+        if (b->op == T_BITAND) {
+            auto masks = [&](const Term &m, int &why) {
+                return Because(why, [&] {
+                    return m.ok && NoWrap(m, t->intstorage) && Query(Zero(), m.b, m.off);
+                });
+            };
+            if (!masks(rt, rwhy)) {
+                auto lwhy = 0;
+                auto lt = Because(lwhy, [&] { return TermOf(b->left); });
+                if (masks(lt, lwhy)) {
+                    rt = lt;
+                    rwhy = lwhy;
+                }
+            }
         }
+        Rest(rwhy);
         if (!rt.ok || !CmpAdmissible(rt)) return {};
         if (b->op == T_MOD) {
             if (!NoWrap(rt, t->intstorage)) return {};
@@ -1785,8 +1872,10 @@ struct BCE {
             for (auto &e : flow.lins) {
                 if (!e.quot || e.m != m || !(e.x.b == xt.b)) continue;
                 auto d = xt.off - e.x.off;
-                if (d == 0 || (exact && LinExact(e) && d % m == 0))
+                if (d == 0 || (exact && LinExact(e) && d % m == 0)) {
+                    Rest(e.why);
                     return Term { true, TmpB(e.tmp), d / m };
+                }
             }
         auto q = TmpBase();
         if (bounded) {
@@ -1798,7 +1887,7 @@ struct BCE {
             auto below = (shift || k >= 2) && Query(Zero(), xt.b, SatSub(xt.off, 1));
             AddFactB(q, xt.b, below ? SatSub(xt.off, 1) : xt.off);
         }
-        if (lin) LinRelate(Lin { q.id, xt, m, true, exact });
+        if (lin) LinRelate(Lin { q.id, xt, m, true, exact, trace.why });
         return Term { true, q, 0 };
     }
 
@@ -1919,8 +2008,9 @@ struct BCE {
         if (!bridge) return;
         auto it = mono.find(v);
         if (it == mono.end()) return;
-        if (it->second > 0) AddFactB(old, VarBase(v), 0);   // old <= new.
-        else AddFactB(VarBase(v), old, 0);                  // new <= old.
+        auto why = CurWhy(claims ? monowhy[v] : 0);
+        if (it->second > 0) AddFactB(old, VarBase(v), 0, why);   // old <= new.
+        else AddFactB(VarBase(v), old, 0, why);                  // new <= old.
     }
 
     bool Mentioned(const Base &b) {
@@ -2663,14 +2753,23 @@ struct BCE {
         auto &st = *cp;
         auto [lo, hi] = IntRange(v->type->intstorage);
         auto vb = VarBase(v);
+        if (claims) {
+            // That it is a shift, by 0 too, is what the term rests on.
+            st.wrapwhy = Union(st.wrapwhy, trace.why);
+            st.gewhy = Union(st.gewhy, trace.why);
+            for (auto &le : st.le) LeWhy(st, le, trace.why);
+        }
         if (c > 0) {
-            auto nowrap = Query(vb, Zero(), SatSub(hi, c));   // v <= hi - c.
+            auto nowrap = Holds(vb, Zero(), SatSub(hi, c));   // v <= hi - c.
             st.wrapfree = st.wrapfree && nowrap;
             st.ge0 = st.ge0 && nowrap;
-            if (claims && st.ge0)
-                st.gewhy = Union(st.gewhy, PreferOwn(vb, Zero(), SatSub(hi, c)));
+            if (claims && nowrap) {
+                auto why = PreferOwn(vb, Zero(), SatSub(hi, c));
+                st.wrapwhy = Union(st.wrapwhy, why);
+                st.gewhy = Union(st.gewhy, why);
+            }
             for (auto pit = st.le.begin(); pit != st.le.end();)
-                if (Query(vb, LenBase(pit->first), SatSub(pit->second, c))) {
+                if (Holds(vb, LenBase(pit->first), SatSub(pit->second, c))) {
                     if (claims)
                         LeWhy(st, *pit,
                               PreferOwn(vb, LenBase(pit->first), SatSub(pit->second, c)));
@@ -2679,10 +2778,16 @@ struct BCE {
                     pit = st.le.erase(pit);
                 }
         } else if (c < 0) {
-            auto nowrap = Query(Zero(), vb, SatSub(c, lo));   // v >= lo - c.
+            auto nowrap = Holds(Zero(), vb, SatSub(c, lo));   // v >= lo - c.
             st.wrapfree = st.wrapfree && nowrap;
-            st.ge0 = st.ge0 && Query(Zero(), vb, c);          // v >= -c.
-            if (claims && st.ge0) st.gewhy = Union(st.gewhy, PreferOwn(Zero(), vb, c));
+            st.ge0 = st.ge0 && Holds(Zero(), vb, c);          // v >= -c.
+            if (claims) {
+                auto why = nowrap ? PreferOwn(Zero(), vb, SatSub(c, lo)) : 0;
+                st.wrapwhy = Union(st.wrapwhy, why);
+                // It keeps v within every granted v <= len + c as well.
+                for (auto &le : st.le) LeWhy(st, le, why);
+                if (st.ge0) st.gewhy = Union(st.gewhy, PreferOwn(Zero(), vb, c));
+            }
             if (!nowrap) st.le.clear();
         }
     }
@@ -2697,10 +2802,9 @@ struct BCE {
         auto cp = CandOf(v);
         if (!cp) return;
         auto &st = *cp;
-        // goose claims: what the value's term rests on (SetWrite's trace).
-        auto termwhy = claims && trace.on ? trace.why : 0;
         // A term that may have wrapped says nothing about the value.
         auto exact = NoWrap(t, v->type->intstorage);
+        auto termwhy = trace.why;   // goose claims: what the term and that rest on.
         // The declaration's value decides how far above len(P) the bound
         // sits: `var j = 1` before a loop that strides j up to `j + 4 <=
         // len` stays within len + 1, and a value below len, such as a masked
@@ -2709,7 +2813,7 @@ struct BCE {
         if (isdecl && !st.declseen) {
             vector<pair<int, int64_t>> le;
             for (auto [pid, c] : st.le) {
-                auto d = exact ? Dist(t.b, LenBase(pid)) : INF;
+                auto d = exact ? DistOnly(t.b, LenBase(pid)) : INF;
                 if (d == INF) continue;
                 auto need = SatAdd(d, t.off);
                 if (!SmallOff(need)) continue;
@@ -2719,11 +2823,11 @@ struct BCE {
             st.le = std::move(le);
         }
         if (isdecl) st.declseen = true;
-        st.ge0 = st.ge0 && exact && Query(Zero(), t.b, t.off);
+        st.ge0 = st.ge0 && exact && Holds(Zero(), t.b, t.off);
         if (claims && st.ge0)
             st.gewhy = Union(st.gewhy, Union(termwhy, PreferOwn(Zero(), t.b, t.off)));
         for (auto pit = st.le.begin(); pit != st.le.end();)
-            if (exact && Query(t.b, LenBase(pit->first), SatSub(pit->second, t.off))) {
+            if (exact && Holds(t.b, LenBase(pit->first), SatSub(pit->second, t.off))) {
                 if (claims)
                     LeWhy(st, *pit,
                           Union(termwhy, PreferOwn(t.b, LenBase(pit->first),
@@ -2741,8 +2845,15 @@ struct BCE {
         if (!cp) return;
         auto &st = *cp;
         auto exact = t.ok && NoWrap(t, v->type->intstorage);
-        st.setdec = st.setdec && exact && Query(t.b, VarBase(v), SatSub(0, t.off));   // e <= v.
-        st.setinc = st.setinc && exact && Query(VarBase(v), t.b, t.off);              // v <= e.
+        auto vb = VarBase(v);
+        st.setdec = st.setdec && exact && Holds(t.b, vb, SatSub(0, t.off));   // e <= v.
+        st.setinc = st.setinc && exact && Holds(vb, t.b, t.off);              // v <= e.
+        if (!claims) return;
+        auto also = [&](int &why, Base l, Base r, int64_t c) {
+            why = Union(why, Union(trace.why, PreferOwn(l, r, c)));
+        };
+        if (st.setdec) also(st.decwhy, t.b, vb, SatSub(0, t.off));
+        if (st.setinc) also(st.incwhy, vb, t.b, t.off);
     }
 
     // Re-assert granted axioms as stored facts so a shift transports them.
@@ -2753,13 +2864,8 @@ struct BCE {
         auto it = lelen.find(v);
         if (it != lelen.end())
             for (auto [pid, c] : it->second)
-                if (LeLenHolds(vb, v, pid)) {
-                    auto g = claims ? lelenwhy.find({ v, pid, c }) : lelenwhy.end();
-                    AddFactB(vb, LenBase(pid), c,
-                             claims ? Union(Why1({ RS_LELEN, nullptr, v, pid }),
-                                            g == lelenwhy.end() ? 0 : g->second)
-                                    : 0);
-                }
+                if (LeLenHolds(vb, v, pid))
+                    AddFactB(vb, LenBase(pid), c, claims ? LeLenWhy(v, pid, c) : 0);
     }
 
     // Whether the granted `v <= len(P) + c` holds of v's base vb. Every
@@ -2794,10 +2900,8 @@ struct BCE {
                         : Query(Zero(), VarBase(v), SatSub(c, lo));
         if (!ok) { BumpVar(v); return; }
         // Each fact about v now rests on the shift too, and on why it
-        // cannot wrap.
-        auto shift = !claims ? 0
-                             : Union(CurWhy(), c > 0 ? PreferOwn(VarBase(v), Zero(), SatSub(hi, c))
-                                                     : PreferOwn(Zero(), VarBase(v), SatSub(c, lo)));
+        // cannot wrap, as does each multiple and quotient of it.
+        auto shift = CurWhy();
         Materialize(v);
         // The base keeps its generation and is reinterpreted as the new value
         // (every fact mentioning it shifts below), so any memoized term built
@@ -2815,7 +2919,10 @@ struct BCE {
         shifted(flow.facts);
         if (claims) shifted(flow.weak);
         for (auto &l : flow.lins)
-            if (l.x.b == vb) l.x.off = SatSub(l.x.off, c);
+            if (l.x.b == vb) {
+                l.x.off = SatSub(l.x.off, c);
+                if (claims) l.why = Union(l.why, shift);
+            }
         erase_if(flow.lins, [](const Lin &l) { return !SmallOff(l.x.off); });
     }
 
@@ -2831,7 +2938,6 @@ struct BCE {
     // bridges the generations of a monotone one.
     void SetWrite(VarDef *v, Node *rhs, bool isdecl) {
         NoteInt(OwnerTarget(v));
-        TraceScope ts(*this);   // What the value's term and NoWrap rest on.
         auto t = mode == M_KILLS ? Term {} : TermOf(rhs);
         if (mode == M_RECORD) {
             if (t.ok && t.b == VarBase(v)) RecordShift(v, t.off);
@@ -2852,7 +2958,8 @@ struct BCE {
     // A value the facts place below each re-bindable length v is granted
     // to stay below states those bounds anew, past any earlier rebind
     // (LeLenHolds). Shifts and steps keep what was stated: the recording
-    // walk proved they keep v within every granted bound.
+    // walk proved they keep v within every granted bound (and recorded, for
+    // goose claims, what each write's proof of it rests on: lelenwhy).
     void StateLeLen(VarDef *v) {
         auto it = lelen.find(v);
         if (it == lelen.end()) return;
@@ -2862,7 +2969,7 @@ struct BCE {
         if (at != st.end() && *at == id) st.erase(at);
         auto vb = VarBase(v);
         for (auto [pid, c] : it->second)
-            if (rebound.count(pid) && !Query(vb, LenBase(pid), c)) return;
+            if (rebound.count(pid) && !Holds(vb, LenBase(pid), c)) return;
         st.insert(std::lower_bound(st.begin(), st.end(), id), id);
     }
 
@@ -3121,58 +3228,74 @@ struct BCE {
         return s;
     }
 
-    string PlaceText(int pid) {
-        auto &p = places[pid];
-        return p.rootv ? cat(p.rootv->name, p.path.empty() ? "" : "...", ".len") : "a length";
+    static tuple<int, int, int> LinePos(const Line &l) {
+        return { (int)l.fileidx, (int)l.line, (int)l.col };
+    }
+
+    // n as written where that fits in a line of the report, or nothing.
+    string ShortText(Node *n) {
+        auto s = ExprText(n);
+        return s.size() <= 60 && s.find('\n') == string::npos ? s : string();
+    }
+
+    static string ArrayText(const Reason &r) {
+        return r.arr ? cat(r.arr->name, r.path ? "..." : "") : "an array";
+    }
+
+    // Whose variable v is, where it is not the claim's function's own.
+    string Whose(VarDef *v) {
+        if (!v || v->isglobal || !claimspan) return "";
+        auto in = InnermostSpan(fnspans, v->line);
+        return in && in != claimspan ? cat(" in ", in->sf->qname) : "";
     }
 
     string NodeText(Node *n) {
         auto at = At(n->line);
         if (Is<ForLoop>(n)) return cat("the for loop at ", at);
         if (Is<While>(n)) return cat("the while condition at ", at);
-        if (auto ie = Is<IfExpr>(n)) {
-            // A guard parses to an if whose then-block, the rest of the
-            // guard's block, has the guard's own position (ParseGuard).
-            auto guard = ie->thenb && ie->thenb->line.fileidx == n->line.fileidx &&
-                         ie->thenb->line.line == n->line.line && ie->thenb->line.col == n->line.col;
-            return cat(guard ? "the guard at " : "the if condition at ", at);
-        }
+        // An if's, a guard's, or one of a function inlined at that line.
+        if (Is<IfExpr>(n)) return cat("the condition at ", at);
         if (Is<MatchExpr>(n)) return cat("the match at ", at);
         if (Is<LoopExpr>(n)) return cat("the loop at ", at);
-        if (Is<Index>(n)) return cat("the check of ", ExprText(n), " at ", at);
-        if (Is<SliceExpr>(n)) return cat("the slice ", ExprText(n), " at ", at);
+        auto s = ShortText(n);
+        if (Is<Index>(n)) return cat("the check ", s.empty() ? "" : cat("of ", s, " "), "at ", at);
+        if (Is<SliceExpr>(n)) return cat("the slice ", s.empty() ? "" : cat(s, " "), "at ", at);
         if (auto d = Is<VarDecl>(n); d && d->defs.size() == 1 && d->defs[0]) {
             // An inlined call binds its parameters as declarations at the
             // call, of variables whose text is in the callee.
             auto def = d->defs[0];
             if (d->inits.size() == 1 && d->inits[0] &&
-                InnermostSpan(fnspans, def->line) != InnermostSpan(fnspans, d->line))
-                return cat("the call at ", at, " passing ", ExprText(d->inits[0]), " as ",
-                           def->name);
+                InnermostSpan(fnspans, def->line) != InnermostSpan(fnspans, d->line)) {
+                auto arg = ShortText(d->inits[0]);
+                if (arg.empty()) return cat("the argument ", def->name, " of the call at ", at);
+                return cat("the call at ", at, " passing ", arg, " as ", def->name);
+            }
             return cat("the declaration of ", d->defs[0]->name, " at ", at);
         }
         if (Is<Assign>(n) || Is<IncDec>(n)) return cat("the assignment at ", at);
         if (auto c = Is<Call>(n); c && c->builtin == B_ASSERT) return cat("the assert at ", at);
         // Any other expression as written, when it is short: a call such as
         // a push, a conversion, an operation.
-        auto s = ExprText(n);
-        if (s.size() <= 60 && s.find('\n') == string::npos) return cat(s, " at ", at);
-        return cat("the statement at ", at);
+        return cat(s.empty() ? "the statement" : s, " at ", at);
     }
 
     // The join after n: where an if's or a match's branches, or a
     // short-circuit operator's paths, meet.
     string JoinText(Node *n) {
         auto at = At(n->line);
-        if (Is<IfExpr>(n)) return cat("the join after the if at ", at);
+        if (Is<IfExpr>(n)) return cat("the join after the condition at ", at);
         if (Is<MatchExpr>(n)) return cat("the join after the match at ", at);
-        if (Is<Binary>(n)) return cat("the join after ", ExprText(n), " at ", at);
+        if (Is<Binary>(n)) {
+            auto s = ShortText(n);
+            return cat("the join after ", s.empty() ? "the operator" : s, " at ", at);
+        }
         return NodeText(n);
     }
 
     // A reason in words, and where it is (for ordering).
     pair<Line, string> Describe(const Reason &e) {
         auto vl = e.v ? e.v->line : Line {};
+        auto whose = Whose(e.v ? e.v : e.arr);
         switch (e.kind) {
             case RS_STMT:
                 if (!e.n) return {};
@@ -3183,21 +3306,26 @@ struct BCE {
             case RS_ENTRY:
                 return { Line {}, "what every call site passes" };
             case RS_CAP:
-                return { Line {}, cat("the capacity of ", PlaceText(e.pid)) };
+                return { Line {}, cat("the capacity of ", ArrayText(e), whose) };
             case RS_INTTYPE:
-                return { vl, cat("the range of ", e.v->name, "'s type") };
+                return { vl, cat("the range of ", e.v->name, "'s type", whose) };
             case RS_GE0:
-                return { vl, cat(e.v->name, " >= 0 at every write") };
+                return { vl, cat(e.v->name, " >= 0 at every write", whose) };
             case RS_INDEXTYPE:
                 if (e.v && e.v->type)
-                    return { vl, cat("the index type of ", e.v->name, " (", TypeName(e.v->type),
-                                     ")") };
-                if (e.n && e.n->exprtype)
-                    return { e.n->line, cat("the index type of ", ExprText(e.n), " at ",
-                                            At(e.n->line), " (", TypeName(e.n->exprtype), ")") };
+                    return { vl, cat("the index type of ", e.v->name, whose, " (",
+                                     TypeName(e.v->type), ")") };
+                if (e.n && e.n->exprtype) {
+                    auto s = ShortText(e.n);
+                    return { e.n->line, cat("the index type of ", s.empty() ? "the value" : s,
+                                            " at ", At(e.n->line), " (",
+                                            TypeName(e.n->exprtype), ")") };
+                }
                 return { Line {}, "an index type" };
             case RS_LELEN:
-                return { vl, cat(e.v->name, " <= ", PlaceText(e.pid), " at every write") };
+                return { vl, cat(e.v->name, e.c < 0 ? " < " : " <= ", ArrayText(e), ".len",
+                                 e.c < -1 ? cat(" - ", -e.c - 1) : e.c > 0 ? cat(" + ", e.c) : "",
+                                 " at every write", whose) };
             default:
                 return {};
         }
@@ -3256,7 +3384,7 @@ struct BCE {
     // queries l <= r + c it made. Each is explained from the function's own
     // reasons where those prove it, and from every fact otherwise.
     void RecordClaim(Node *n, bool removed, const string &keptwhy,
-                     std::initializer_list<tuple<Base, Base, int64_t>> proof, int operands = 0) {
+                     std::initializer_list<tuple<Base, Base, int64_t>> proof, int terms = 0) {
         if (!claims) return;
         auto &c = claimout[{ n->line.fileidx, n->line.line, n->line.col }];
         c.line = n->line;
@@ -3271,7 +3399,7 @@ struct BCE {
         EnsureSpans();
         claimfile = n->line.fileidx;
         claimspan = InnermostSpan(fnspans, n->line);
-        auto why = operands;   // What the operands' terms rest on.
+        auto why = terms;   // What the terms the queries compare rest on.
         for (auto &[l, r, k] : proof) {
             int64_t d;
             auto own = WhyOf(l, r, true, &d);
@@ -3279,7 +3407,11 @@ struct BCE {
         }
         for (auto &e : whys[why]) {
             auto [where, text] = Describe(e);
-            if (!text.empty()) c.by.emplace(text, where);
+            if (text.empty()) continue;
+            // Two reasons can read the same. A set holds its reasons in no
+            // meaningful order, so the first in the source gives the place.
+            auto [it, fresh] = c.by.emplace(text, where);
+            if (!fresh && LinePos(where) < LinePos(it->second)) it->second = where;
         }
         claimfile = -1;
         claimspan = nullptr;
@@ -3294,18 +3426,14 @@ struct BCE {
         else e.second++;
     }
 
-    void JudgeIndex(Index *ix, const Term &lent) {
+    // lentwhy is what the length's term rests on (goose claims).
+    void JudgeIndex(Index *ix, const Term &lent, int lentwhy) {
         if (mode == M_KILLS) return;
-        Term it;
-        auto operand = 0;   // goose claims: what the index's term rests on.
-        {
-            TraceScope ts(*this);
-            it = TermOf(ix->idx);
-            operand = trace.why;
-        }
+        auto it = TermOf(ix->idx);
+        auto terms = Union(trace.why, lentwhy);   // goose claims: what both terms rest on.
         auto proven = [&] {
-            return lent.ok && it.ok && Query(Zero(), it.b, it.off) &&
-                   Query(it.b, lent.b, SatSub(SatSub(lent.off, it.off), 1));
+            return lent.ok && it.ok && Holds(Zero(), it.b, it.off) &&
+                   Holds(it.b, lent.b, SatSub(SatSub(lent.off, it.off), 1));
         };
         // A probed operand runs no checks, so none completes to state facts.
         if (probing) {
@@ -3322,9 +3450,9 @@ struct BCE {
                 RecordClaim(ix, ok, ok ? string() : KeptWhy(ix->idx, ix->obj, it, lent, -1),
                             { { Zero(), it.b, it.off },
                               { it.b, lent.b, SatSub(SatSub(lent.off, it.off), 1) } },
-                            operand);
+                            terms);
         }
-        CheckedFacts(it, lent, -1);
+        CheckedFacts(it, lent, -1, 0, lentwhy);
     }
 
     // A conversion into an index or bound type (§3.11): the check `a[x]`
@@ -3342,16 +3470,11 @@ struct BCE {
                 lent = Term { true, LenBase(pit->second), 0 };
         }
         auto slack = t->ix->upto ? 0 : -1;
-        Term xt;
-        auto operand = 0;   // goose claims: what the converted value's term rests on.
-        {
-            TraceScope ts(*this);
-            xt = TermOf(ac->child);
-            operand = trace.why;
-        }
+        auto xt = TermOf(ac->child);
+        auto terms = trace.why;   // goose claims: what the value's term rests on.
         auto proven = [&] {
-            return lent.ok && xt.ok && Query(Zero(), xt.b, xt.off) &&
-                   Query(xt.b, lent.b, SatAdd(SatSub(lent.off, xt.off), slack));
+            return lent.ok && xt.ok && Holds(Zero(), xt.b, xt.off) &&
+                   Holds(xt.b, lent.b, SatAdd(SatSub(lent.off, xt.off), slack));
         };
         if (probing) {
             if (!proven()) probefail = true;
@@ -3368,7 +3491,7 @@ struct BCE {
                             ok ? string() : KeptWhy(ac->child, nullptr, xt, lent, slack, t),
                             { { Zero(), xt.b, xt.off },
                               { xt.b, lent.b, SatAdd(SatSub(lent.off, xt.off), slack) } },
-                            operand);
+                            terms);
         }
         CheckedFacts(xt, lent, slack);
     }
@@ -3438,7 +3561,7 @@ struct BCE {
                            "or an index type is");
             return cat("the analysis cannot relate ", xs, " to ", against);
         }
-        if (!Query(Zero(), xt.b, xt.off)) return cat("nothing shows ", xs, " >= 0");
+        if (!Holds(Zero(), xt.b, xt.off)) return cat("nothing shows ", xs, " >= 0");
         auto rel = slack < 0 ? " < " : " <= ";
         if (IsIndexT(t) && obj)
             return cat("nothing shows ", xs, rel, against, "; ", xs, " is a ", TypeName(t),
@@ -3447,9 +3570,6 @@ struct BCE {
         return cat("nothing shows ", xs, rel, against);
     }
 
-    // The errors, each where the check is, with its source line.
-    // The checks kept in checkfree functions, as one error reporting them
-    // all: each at its line, which the text echoes.
     // The claims report: per function whose text holds checks, in source
     // order, how many it has and how many were removed, the reasons the
     // removed ones' proofs went through (with how many checks each served),
@@ -3478,8 +3598,7 @@ struct BCE {
                 f.removed++;
                 for (auto &[b, l] : c.by) {
                     auto &e = f.by[b];
-                    e.first = l;
-                    e.second++;
+                    if (!e.second++ || LinePos(l) < LinePos(e.first)) e.first = l;
                 }
             }
         }
@@ -3503,11 +3622,10 @@ struct BCE {
                 // The reasons that served the most checks first, then in
                 // source order.
                 vector<pair<string, pair<Line, int>>> by(f.by.begin(), f.by.end());
-                auto pos = [](const Line &l) { return make_tuple(l.fileidx, l.line, l.col); };
                 std::stable_sort(by.begin(), by.end(), [&](auto &a, auto &b) {
                     if (a.second.second != b.second.second)
                         return a.second.second > b.second.second;
-                    return pos(a.second.first) < pos(b.second.first);
+                    return LinePos(a.second.first) < LinePos(b.second.first);
                 });
                 out += "  by:";
                 for (auto &[why, ln] : by)
@@ -3522,6 +3640,9 @@ struct BCE {
         return out;
     }
 
+    // The errors, each where the check is, with its source line.
+    // The checks kept in checkfree functions, as one error reporting them
+    // all: each at its line, which the text echoes.
     CompileError CheckfreeError() {
         CompileError e;
         for (auto &f : checkfreefails) {
@@ -3547,10 +3668,15 @@ struct BCE {
     // hold afterwards. A term's value is the machine's here even where the
     // addition forming it could have wrapped: a wrapped i64 value lies
     // outside [0, 2^48], which the check would have rejected.
-    void CheckedFacts(const Term &x, const Term &lent, int64_t slack) {
+    // xwhy and lentwhy are what the two terms rest on (goose claims).
+    void CheckedFacts(const Term &x, const Term &lent, int64_t slack, int xwhy = 0,
+                      int lentwhy = 0) {
         if (!x.ok) return;
+        TraceScope ts(*this);
+        Rest(xwhy);
         AddFactB(Zero(), x.b, x.off);
-        if (lent.ok) AddFactB(x.b, lent.b, SatAdd(SatSub(lent.off, x.off), slack));
+        if (lent.ok)
+            AddFactB(x.b, lent.b, SatAdd(SatSub(lent.off, x.off), slack), CurWhy(lentwhy));
         QuotBack(x);
     }
 
@@ -3574,7 +3700,6 @@ struct BCE {
     // `src[lo..lo + W]` row idiom, a constant length -- or when the lower
     // bound is a constant, leaving a length offset from the upper bound's.
     Term SliceLenTerm(const Term &lot, const Term &hit) {
-        TraceScope ts(*this);
         if (!lot.ok || !hit.ok) return {};
         auto d = SatSub(hit.off, lot.off);
         if (!SmallOff(d)) return {};
@@ -3584,41 +3709,54 @@ struct BCE {
         if (lot.b.kind == BK_ZERO) return Term { true, hit.b, d };
         if (mode == M_KILLS || !CmpAdmissible(lot) || !CmpAdmissible(hit)) return {};
         auto m = TmpBase();
-        int64_t minlen = 0;
-        if (auto dlh = Dist(lot.b, hit.b); dlh != INF) {
-            auto lb = SatSub(d, dlh);
-            if (lb > 0 && lb < CCAP) minlen = lb;
-        }
-        AddFactB(Zero(), m, SatSub(0, minlen));
-        if (auto dhl = Dist(hit.b, lot.b); dhl != INF) {
+        // What bounds the length: how far apart the bounds' bases are known
+        // to be, and the lower bound's least value. Each only where it says
+        // anything, so that (goose claims) nothing else names its reasons.
+        auto minlen = [&](int &why) {
+            auto dlh = Because(why, [&] { return Dist(lot.b, hit.b); });
+            auto lb = dlh != INF ? SatSub(d, dlh) : 0;
+            return lb > 0 && lb < CCAP ? lb : 0;
+        };
+        auto minlo = [&](int &why) {
+            auto d0l = Because(why, [&] { return Dist(Zero(), lot.b); });
+            auto lo = d0l != INF ? SatSub(lot.off, d0l) : 0;
+            return lo > 0 && lo < OFFCAP ? lo : 0;
+        };
+        auto lenwhy = 0, upwhy = 0, lowhy = 0;
+        auto least = minlen(lenwhy);
+        AddFactB(Zero(), m, SatSub(0, least), CurWhy(least ? lenwhy : 0));
+        if (auto dhl = Because(upwhy, [&] { return Dist(hit.b, lot.b); }); dhl != INF) {
             auto ub = SatAdd(dhl, d);
-            if (ub >= 0 && ub < CCAP) AddFactB(m, Zero(), ub);
+            if (ub >= 0 && ub < CCAP) AddFactB(m, Zero(), ub, CurWhy(upwhy));
         }
-        int64_t minlo = 0;
-        if (auto d0l = Dist(Zero(), lot.b); d0l != INF) {
-            auto lo = SatSub(lot.off, d0l);
-            if (lo > 0 && lo < OFFCAP) minlo = lo;
-        }
-        AddFactB(m, hit.b, SatSub(hit.off, minlo));
+        auto lo = minlo(lowhy);
+        AddFactB(m, hit.b, SatSub(hit.off, lo), CurWhy(lo ? lowhy : 0));
         return Term { true, m, 0 };
     }
 
     // The length of the value the last walked SliceExpr produced, consumed by
-    // the declaration or assignment that binds it.
+    // the index, declaration or assignment it is an operand of, and what that
+    // term rests on (goose claims), which SliceLen hands to the facts that
+    // follow.
     Term slicelen;
+    int slicelenwhy = 0;
+    const Term &SliceLen() {
+        Rest(slicelenwhy);
+        return slicelen;
+    }
 
     // `bounds` is what the bounds' terms rest on (goose claims).
     void JudgeSlice(SliceExpr *se, const Term &lent, const Term &lot, const Term &hit,
-                    int bounds = 0) {
+                    int bounds) {
         if (probing) {
             probefail = true;
             return;
         }
         sltotal++;
         auto ok = lent.ok && lot.ok && hit.ok &&
-                  Query(Zero(), lot.b, lot.off) &&
-                  Query(lot.b, hit.b, SatSub(hit.off, lot.off)) &&
-                  Query(hit.b, lent.b, SatSub(lent.off, hit.off));
+                  Holds(Zero(), lot.b, lot.off) &&
+                  Holds(lot.b, hit.b, SatSub(hit.off, lot.off)) &&
+                  Holds(hit.b, lent.b, SatSub(lent.off, hit.off));
         if (ok) { se->nobc = true; slelided++; }
         RecordLine(se->line, ok);
         if (!ok) {
@@ -3628,9 +3766,9 @@ struct BCE {
                           " is not one the analysis tracks here");
             else if (!lot.ok || !hit.ok)
                 why = "the analysis cannot relate the slice's bounds to the length";
-            else if (!Query(Zero(), lot.b, lot.off))
+            else if (!Holds(Zero(), lot.b, lot.off))
                 why = "nothing shows the lower bound >= 0";
-            else if (!Query(lot.b, hit.b, SatSub(hit.off, lot.off)))
+            else if (!Holds(lot.b, hit.b, SatSub(hit.off, lot.off)))
                 why = "nothing shows the lower bound <= the upper bound";
             else
                 why = cat("nothing shows the upper bound <= ", ExprText(se->obj), ".len");
@@ -3664,7 +3802,7 @@ struct BCE {
         if (op != T_LT && op != T_GT && op != T_LTEQ && op != T_GTEQ && op != T_EQ &&
             op != T_NEQ)
             return;
-        TraceScope ts(*this);   // What the operands' terms and the queries rest on.
+        TraceScope ts(*this);   // The other comparisons do not rest on this one's queries.
         auto ltype = b->left->exprtype, rtype = b->right->exprtype;
         auto u64cmp = ltype && rtype && ltype->kind == TY_INT && rtype->kind == TY_INT &&
                       ltype->intstorage == IS_U64 && rtype->intstorage == IS_U64;
@@ -3733,6 +3871,7 @@ struct BCE {
         auto savedflow = flow;
         auto savedderived = derived;
         auto savedslicelen = slicelen;
+        auto savedslicelenwhy = slicelenwhy;
         probing = true;
         probefail = false;
         Walk(bn->right);
@@ -3740,6 +3879,7 @@ struct BCE {
         flow = std::move(savedflow);
         derived = std::move(savedderived);
         slicelen = savedslicelen;
+        slicelenwhy = savedslicelenwhy;
         bn->specidx = probefail || bn->specidx < 0 ? -1 : 1;
     }
 
@@ -3803,8 +3943,11 @@ struct BCE {
     // fails to complete by diverging, which the enclosing statement sees).
     bool Walk(Node *n) {
         if (!n) return true;
+        if (!claims) return n->BceWalk(*this);
         auto outer = curnode;
+        TraceScope ts(*this);
         curnode = n;
+        trace = Trace {};   // What n states rests on what n's own queries do.
         auto r = n->BceWalk(*this);
         curnode = outer;
         return r;
@@ -4036,8 +4179,9 @@ struct BCE {
     }
 
     // A value a join names by one base, p, that each incoming flow knows by
-    // a term of its own: ta in the first, tb in the second.
-    struct Phi { Base p; Term ta, tb; };
+    // a term of its own: ta in the first, tb in the second. whya and whyb
+    // are what those rest on (goose claims).
+    struct Phi { Base p; Term ta, tb; int whya = 0, whyb = 0; };
 
     // The join keeps the facts both flows state. A variable one of them
     // re-bound is named after the join by the later generation, which the
@@ -4079,6 +4223,7 @@ struct BCE {
                 if (l.tmp == k.tmp && l.x.b == k.x.b && l.x.off == k.x.off) {
                     r.lins.push_back(l);
                     r.lins.back().exact = l.exact && k.exact;
+                    if (claims) r.lins.back().why = Union(l.why, k.why);
                     break;
                 }
         r.vgen = Gens::Max(a.vgen, b.vgen);
@@ -4130,8 +4275,9 @@ struct BCE {
             for (auto &ph : phis) {
                 auto &t = first ? ph.ta : ph.tb;
                 if (t.b == ph.p && !t.off) continue;
-                scratch.facts.push_back({ ph.p, t.b, t.off, phiwhy });
-                scratch.facts.push_back({ t.b, ph.p, SatSub(0, t.off), phiwhy });
+                auto why = claims ? Union(phiwhy, first ? ph.whya : ph.whyb) : 0;
+                scratch.facts.push_back({ ph.p, t.b, t.off, why });
+                scratch.facts.push_back({ t.b, ph.p, SatSub(0, t.off), why });
             }
             return scratch;
         };
@@ -4231,6 +4377,7 @@ struct BCE {
         lelen.clear();
         ge0why.clear();
         lelenwhy.clear();
+        monowhy.clear();
         rebound.clear();
         mono.clear();
         ownvars.clear();
@@ -4335,7 +4482,16 @@ struct BCE {
             auto &wk = wkinds[v];
             auto dec = !wk.inc && (!wk.setw || c.setdec);
             auto inc = !wk.dec && (!wk.setw || c.setinc);
-            if (c.wrapfree && dec != inc) mono[v] = inc ? 1 : -1;
+            if (c.wrapfree && dec != inc) {
+                mono[v] = inc ? 1 : -1;
+                if (claims)
+                    monowhy[v] = Union(c.wrapwhy, !wk.setw ? 0 : inc ? c.incwhy : c.decwhy);
+            }
+        }
+        if (claims) {
+            for (auto &[v, w] : ge0why) w = Grounded(w);
+            for (auto &[k, w] : lelenwhy) w = Grounded(w);
+            for (auto &[v, w] : monowhy) w = Grounded(w);
         }
         mode = M_JUDGE;
         flow = Flow {};
@@ -4517,6 +4673,7 @@ struct BCE {
                 dropped = check(sp->body) || dropped;
             }
         }
+        if (claims) for (auto &[v, w] : gge0why) w = Grounded(w);
         ge0.clear();
         cands.clear();
     }
@@ -4757,6 +4914,7 @@ inline bool Index::BceWalk(BCE &b) {
     auto lent = b.mode == BCE::M_KILLS ? BCE::Term {}
                 : Is<SliceExpr>(obj)   ? b.slicelen
                                        : b.LenTermOf(obj);
+    auto lentwhy = Is<SliceExpr>(obj) ? b.slicelenwhy : 0;   // goose claims.
     b.Walk(idx);
     // The receiver is evaluated before its index. A rebind or growth in
     // the index must not replace that earlier receiver's length proof:
@@ -4764,7 +4922,7 @@ inline bool Index::BceWalk(BCE &b) {
     // one compared only while that generation is still current. Other
     // kills in the index (an inlined call's own locals) leave it alone.
     if (lent.b.kind == BCE::BK_LEN && !(lent.b == b.LenBase(lent.b.id))) lent = BCE::Term {};
-    b.JudgeIndex(this, lent);
+    b.JudgeIndex(this, lent, lentwhy);
     return true;
 }
 
@@ -4783,32 +4941,30 @@ inline bool SliceExpr::BceWalk(BCE &b) {
     auto lent = kills ? BCE::Term {} : b.LenTermOf(obj);
     b.slicelen = BCE::Term {};
     b.Walk(lo);
-    auto bounds = 0;   // goose claims: what the bounds' terms rest on.
-    BCE::Term lot;
-    {
-        BCE::TraceScope ts(b);
-        lot = kills ? BCE::Term {}
-                    : b.SliceBound(lo, lo_from_end, lent, BCE::Term { true, BCE::Zero(), 0 });
-        bounds = b.trace.why;
-    }
+    auto lowhy = 0, hiwhy = 0;   // goose claims: what each bound's term rests on.
+    auto lot = kills ? BCE::Term {} : b.Because(lowhy, [&] {
+        return b.SliceBound(lo, lo_from_end, lent, BCE::Term { true, BCE::Zero(), 0 });
+    });
     auto gen = b.nextgen;
     b.Walk(hi);
-    BCE::Term hit;
-    {
-        BCE::TraceScope ts(b);
-        hit = kills ? BCE::Term {} : b.SliceBound(hi, hi_from_end, lent, lent);
-        if (b.claims) bounds = b.Union(bounds, b.trace.why);
-    }
+    auto hit = kills ? BCE::Term {} : b.Because(hiwhy, [&] {
+        return b.SliceBound(hi, hi_from_end, lent, lent);
+    });
     // Evaluating the upper bound may have re-pinned what the lower one names,
     // in which case the captured term no longer denotes the value compared.
     if (b.nextgen != gen) lot = BCE::Term {};
-    if (!kills) b.slicelen = b.SliceLenTerm(lot, hit);
-    if (b.mode == BCE::M_JUDGE) b.JudgeSlice(this, lent, lot, hit, bounds);
+    if (!kills) {
+        b.slicelenwhy = b.Union(lowhy, hiwhy);
+        b.slicelen = b.Because(b.slicelenwhy, [&] { return b.SliceLenTerm(lot, hit); });
+    }
+    if (b.mode == BCE::M_JUDGE) b.JudgeSlice(this, lent, lot, hit, b.Union(lowhy, hiwhy));
     if (!kills) {
         // A completed slice has 0 <= lo <= hi <= len.
-        b.CheckedFacts(lot, BCE::Term {}, 0);
-        b.CheckedFacts(hit, lent, 0);
-        if (lot.ok && hit.ok) b.AddFactB(lot.b, hit.b, BCE::SatSub(hit.off, lot.off));
+        b.CheckedFacts(lot, BCE::Term {}, 0, lowhy);
+        b.CheckedFacts(hit, lent, 0, hiwhy);
+        if (lot.ok && hit.ok)
+            b.AddFactB(lot.b, hit.b, BCE::SatSub(hit.off, lot.off),
+                       b.CurWhy(b.Union(lowhy, hiwhy)));
     }
     return true;
 }
@@ -4861,6 +5017,7 @@ inline bool Call::BceWalk(BCE &b) {
     auto walkarg = [&](Node *a) {
         b.Walk(a);
         if (!site) return;
+        BCE::TraceScope ts(b);   // "What every call site passes" is the reason (SeedEntryFacts).
         auto t = a->exprtype;
         auto isint = BCE::MachineInt(t);
         auto it = isint ? b.TermOf(a) : BCE::Term {};
@@ -4970,7 +5127,7 @@ inline bool Call::BceWalk(BCE &b) {
                 // put the length at one or more, that check cannot fire.
                 auto lt = b.mode == BCE::M_KILLS || !rn ? BCE::Term {} : b.LenTermOf(rn);
                 if (b.mode == BCE::M_JUDGE && lt.ok &&
-                    b.Query(BCE::Zero(), lt.b, BCE::SatSub(lt.off, 1)))
+                    b.Holds(BCE::Zero(), lt.b, BCE::SatSub(lt.off, 1)))
                     nobc = true;
                 b.GrowShrinkKill(rn, -1, -1);
                 if (lt.ok && lt.b.kind != BCE::BK_ZERO)
@@ -5088,21 +5245,30 @@ inline bool IfExpr::BceWalk(BCE &b) {
     small_vector<BCE::Phi, 1> val;
     auto u64val = exprtype && exprtype->kind == TY_INT && exprtype->intstorage == IS_U64;
     if (elseb && (BCE::MachineInt(exprtype) || u64val)) {
-        auto et = b.TermOf(elseb);
-        auto eok = b.CmpAdmissible(et) &&
-                   (!u64val || (b.NoWrap(et, IS_U64) && b.Query(BCE::Zero(), et.b, et.off)));
+        BCE::Term tt, et;
+        auto thenwhy = 0, elsewhy = 0;   // goose claims: what each term rests on.
+        auto branch = [&](Node *n, BCE::Term &t, int &why) {
+            return b.Because(why, [&] {
+                t = b.TermOf(n);
+                return b.CmpAdmissible(t) &&
+                       (!u64val || (b.NoWrap(t, IS_U64) && b.Query(BCE::Zero(), t.b, t.off)));
+            });
+        };
+        auto eok = branch(elseb, et, elsewhy);
         std::swap(thenf, b.flow);
-        auto tt = b.TermOf(thenb);
-        auto tok = b.CmpAdmissible(tt) &&
-                   (!u64val || (b.NoWrap(tt, IS_U64) && b.Query(BCE::Zero(), tt.b, tt.off)));
+        auto tok = branch(thenb, tt, thenwhy);
         std::swap(thenf, b.flow);
         if (tok && eok) {
             auto p = b.IndexTypeTerm(exprtype);
-            val.push_back({ p.ok ? p.b : b.TmpBase(), tt, et });
+            val.push_back({ p.ok ? p.b : b.TmpBase(), tt, et, thenwhy, elsewhy });
         }
     }
     b.flow = b.Meet(thenf, b.flow, val);
-    if (!val.empty()) b.derived[this] = { BCE::Term { true, val[0].p, 0 }, b.nextgen };
+    if (!val.empty()) {
+        b.derived[this] = { BCE::Term { true, val[0].p, 0 }, b.nextgen };
+        // That it has a term at all rests on both branches having one.
+        if (b.claims) b.derivedwhy[this] = b.Union(val[0].whya, val[0].whyb);
+    }
     return true;
 }
 
@@ -5228,31 +5394,33 @@ inline bool ForLoop::BceWalk(BCE &b) {
     // so capture those terms before the body havoc; array and slice loops
     // re-read the length every iteration, so capture after.
     BCE::Term lot, hit;
+    // An endpoint is only the term's value where the addition that formed it
+    // cannot have wrapped, which is decided in the state it was evaluated in.
+    // What that rests on (goose claims) is what each side's facts do.
+    auto lowhy = 0, hiwhy = 0;
+    auto endpoint = [&](Node *n, int &why) {
+        b.Walk(n);
+        return b.Because(why, [&] {
+            auto t = b.TermOf(n);
+            return b.CmpAdmissible(t) ? t : BCE::Term {};
+        });
+    };
     if (iterkind == IK_RANGE) {
         if (auto r = Is<RangeExpr>(iter)) {
             // Codegen saves each endpoint when it is evaluated. In particular,
             // the upper endpoint must not replace an earlier lower read.
-            // An endpoint is only the term's value where the addition that
-            // formed it cannot have wrapped, which is decided in the state
-            // it was evaluated in.
-            b.Walk(r->lo);
-            lot = b.TermOf(r->lo);
-            if (!b.CmpAdmissible(lot)) lot = BCE::Term {};
+            lot = endpoint(r->lo, lowhy);
             auto gen = b.nextgen;
-            b.Walk(r->hi);
-            hit = b.TermOf(r->hi);
-            if (!b.CmpAdmissible(hit)) hit = BCE::Term {};
+            hit = endpoint(r->hi, hiwhy);
             // A shift keeps its variable's generation, so an upper endpoint
             // that moved anything may have changed what the lower term names.
             if (b.nextgen != gen && lot.b.kind != BCE::BK_ZERO) lot = BCE::Term {};
         }
+    } else if (iterkind == IK_COUNT) {
+        lot = BCE::Term { true, BCE::Zero(), 0 };
+        hit = endpoint(iter, hiwhy);
     } else {
         b.Walk(iter);
-        if (iterkind == IK_COUNT) {
-            lot = BCE::Term { true, BCE::Zero(), 0 };
-            hit = b.TermOf(iter);
-            if (!b.CmpAdmissible(hit)) hit = BCE::Term {};
-        }
     }
     // Counted push loops `for _ in n { ...; a.push(x); ...; }`: when no other
     // statement can touch a's length and no break or continue skips an
@@ -5322,15 +5490,17 @@ inline bool ForLoop::BceWalk(BCE &b) {
     vector<pair<VarDef *, int64_t>> stepped;
     vector<int> stepwhy;   // goose claims: what each one's c rests on.
     if (iv && b.IntBaseVar(iv) && !iv->captured && !b.addrof.count(iv)) {
+        BCE::TraceScope ts(b);
         auto start = iterkind == IK_ARRAY || iterkind == IK_SLICE
                          ? BCE::Term { true, BCE::Zero(), 0 } : lot;
         if (start.ok && b.CmpAdmissible(start))
             for (auto v : b.StepCounters(body)) {
-                auto d = b.Dist(b.VarBase(v), start.b);
+                auto why = lowhy;
+                auto d = b.Because(why, [&] { return b.Dist(b.VarBase(v), start.b); });
                 auto c = BCE::SatSub(d, start.off);
                 if (BCE::SmallOff(c)) {
                     stepped.push_back({ v, c });
-                    stepwhy.push_back(b.claims ? b.PreferOwn(b.VarBase(v), start.b, d) : 0);
+                    stepwhy.push_back(why);
                 }
             }
     }
@@ -5353,22 +5523,22 @@ inline bool ForLoop::BceWalk(BCE &b) {
         if (b.mode == BCE::M_JUDGE) {
             lenbound = -1;
             lenexact = false;
-            auto up = hit.ok ? b.Dist(hit.b, BCE::Zero()) : BCE::INF;
+            auto up = hit.ok ? b.DistOnly(hit.b, BCE::Zero()) : BCE::INF;
             auto ub = up == BCE::INF ? BCE::INF : BCE::SatAdd(up, hit.off);
             if (ub >= 0 && ub < BCE::LENMAX) {
                 lenbound = ub;
-                lenexact = b.Query(BCE::Zero(), hit.b, BCE::SatSub(hit.off, ub));
+                lenexact = b.Holds(BCE::Zero(), hit.b, BCE::SatSub(hit.off, ub));
             }
         }
     }
     auto exitf = b.flow;
     if (iv) {
         auto vb = b.VarBase(iv);
-        if (lot.ok) b.AddFactB(lot.b, vb, BCE::SatSub(0, lot.off));
-        if (hit.ok) b.AddFactB(vb, hit.b, BCE::SatSub(hit.off, 1));
+        if (lot.ok) b.AddFactB(lot.b, vb, BCE::SatSub(0, lot.off), b.CurWhy(lowhy));
+        if (hit.ok) b.AddFactB(vb, hit.b, BCE::SatSub(hit.off, 1), b.CurWhy(hiwhy));
         for (size_t k = 0; k < stepped.size(); k++)
             b.AddFactB(b.VarBase(stepped[k].first), vb, stepped[k].second,
-                       b.claims ? b.Union(b.CurWhy(), stepwhy[k]) : -1);
+                       b.CurWhy(stepwhy[k]));
     }
     if ((iterkind == IK_RANGE || iterkind == IK_COUNT) && idxdef)
         b.AddFactB(BCE::Zero(), b.VarBase(idxdef), 0);
@@ -5376,7 +5546,7 @@ inline bool ForLoop::BceWalk(BCE &b) {
     b.flow = std::move(exitf);
     b.loopdepth--;
     if (!pushpids.empty()) {
-        BCE::TraceScope ts(b);   // The lengths rest on the queries below.
+        b.Rest(b.Union(lowhy, hiwhy));   // The lengths rest on both endpoints.
         BCE::Term iters;
         if (iterkind == IK_COUNT) {
             iters = hit;
@@ -5393,19 +5563,19 @@ inline bool ForLoop::BceWalk(BCE &b) {
                 auto [pid, k] = pushpids[i];
                 auto &pre = prelens[i];
                 auto post = b.LenBase(pid);
-                // The loop, its pushes and the queries so far (claims).
-                auto why = [&] { return b.claims ? b.Union(b.CurWhy(), pushwhy[i]) : -1; };
+                BCE::TraceScope ts(b);
+                b.Rest(pushwhy[i]);
                 if (iters.b.kind == BCE::BK_ZERO) {
                     auto total = iters.off;
                     for (auto m = int64_t(1); m < k && total != BCE::INF; m++)
                         total = BCE::SatAdd(total, iters.off);
                     if (total == BCE::INF) continue;
-                    b.AddFactB(post, pre.b, total, why());              // post == pre + k*n.
-                    b.AddFactB(pre.b, post, BCE::SatSub(0, total), why());
+                    b.AddFactB(post, pre.b, total);              // post == pre + k*n.
+                    b.AddFactB(pre.b, post, BCE::SatSub(0, total));
                 } else if (k == 1) {
-                    b.AddFactB(iters.b, post, BCE::SatSub(0, iters.off), why());   // n <= post.
-                    if (b.Query(pre.b, BCE::Zero(), 0))                            // pre == 0:
-                        b.AddFactB(post, iters.b, iters.off, why());               // post == n.
+                    b.AddFactB(iters.b, post, BCE::SatSub(0, iters.off));   // n <= post.
+                    if (b.Query(pre.b, BCE::Zero(), 0))                     // pre == 0:
+                        b.AddFactB(post, iters.b, iters.off);               // post == n.
                 }
             }
         }
@@ -5506,7 +5676,7 @@ inline bool VarDecl::BceWalk(BCE &b) {
         // or reference bound to a place, that place's.
         if (b.mode != BCE::M_KILLS && v->type && v->type->kind == TY_SLICE &&
             Is<SliceExpr>(inits[0]))
-            lt = b.slicelen;
+            lt = b.SliceLen();
         else if (b.mode != BCE::M_KILLS && v->type && IsRefOrSlice(v->type))
             lt = b.BoundLenOf(inits[0]);
         if (b.IntBaseVar(v)) {
@@ -5585,7 +5755,7 @@ inline bool Assign::BceWalk(BCE &b) {
         auto fresh = b.mode != BCE::M_KILLS && t && t->kind == TY_ARRAY && op == T_ASSIGN
                          ? b.FreshLenOf(rhs) : BCE::Term {};
         if (b.mode != BCE::M_KILLS && t && t->kind == TY_SLICE && op == T_ASSIGN)
-            fresh = Is<SliceExpr>(rhs) ? b.slicelen : b.BoundLenOf(rhs);
+            fresh = Is<SliceExpr>(rhs) ? b.SliceLen() : b.BoundLenOf(rhs);
         // A slice variable is the slot that references to it measure too.
         if (t && t->kind == TY_SLICE) b.SlotWriteKill(BCE::UK_OWNED, v);
         else if (t && t->kind != TY_FLT && t->kind != TY_BOOL && t->kind != TY_INT)

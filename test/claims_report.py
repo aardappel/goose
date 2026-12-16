@@ -5,7 +5,16 @@ condition, declarations, what every call site passes) with how many checks
 each served, and each kept check with why. It goes to stdout; a checkfree
 function that keeps a check is still the error it is under goose check, after
 the report. The exact report below is for -O0, so each function is judged
-as itself and the reasons are those of its own body."""
+as itself and the reasons are those of its own body.
+
+A reason that is left out changes no judgement and no exact report but its
+own, so nothing above would notice one. The deletion check does: where a
+function loses a line and a check that was removed then stays, the proof
+needed that line, and the report has to name it. Run by hand, it takes any
+files:
+
+    python3 test/claims_report.py --exe build/goose --deletions file.goose...
+"""
 import argparse
 import os
 import re
@@ -66,7 +75,7 @@ guess (claims.goose:12)
 window (claims.goose:16): checkfree
   1 of 1 bounds check removed
   by:
-    the if condition at line 17
+    the condition at line 17
 main (claims.goose:23)
   3 of 3 bounds checks removed
   by:
@@ -101,8 +110,8 @@ JOIN_BY = """\
 guarded (join.goose:1)
   1 of 1 bounds check removed
   by:
-    the if condition at line 2
-    the join after the if at line 4
+    the condition at line 2
+    the join after the condition at line 4
     the assignment at line 5
     the assignment at line 7
 """
@@ -163,6 +172,71 @@ blur (derived.goose:3)
     the declaration of i at line 7 (2)
 """
 
+# A global's reasons are read in another function than they were recorded in:
+# the limited array is set's, and get's own is not.
+GLOBAL = """\
+var g = 0;
+
+fn set(small: i64[..10]&) { g = small.len + 1; }
+
+fn get(other: i64[>..]&) -> i64 {
+    if g >= other.len { return 0; }
+    other[g]
+}
+
+fn main() {
+    var s: i64[..10] = [];
+    var o: i64[>..] = [];
+    for i in 20 { o.push(i); }
+    set(s);
+    print(get(o));
+}
+"""
+
+GLOBAL_BY = """\
+get (global.goose:5)
+  1 of 1 bounds check removed
+  by:
+    the capacity of small in set
+    g >= 0 at every write
+    the condition at line 6
+"""
+
+# An invariant is named with its offset, and an operand by what it needs: the
+# mask is 7, whatever is known of n.
+OFFSET = """\
+fn past(a: i64[>..]&, n: i64) {
+    let i = a.len + 1;
+    defer { if i >= 2 { print(a[i - 2]); } }
+}
+
+fn mask(a: i64[>..]&, n: i64) -> i64 {
+    if a.len < 8 { return 0; }
+    if n < -100 { return 0; }
+    a[7 & (n as i8 as i64)]
+}
+
+fn main() {
+    var a: i64[>..] = [];
+    for i in 20 { if i != 30 { a.push(i); } }
+    past(a, 1);
+    print(mask(a, a[3]));
+}
+"""
+
+OFFSET_BY = """\
+past (offset.goose:1)
+  1 of 1 bounds check removed
+  by:
+    i <= a.len + 1 at every write
+    the condition at line 3
+mask (offset.goose:6)
+  1 of 1 bounds check removed
+  by:
+    the condition at line 7
+    (7 & ((n as i8) as i64)) at line 9
+"""
+
 SPECIALIZATIONS = """\
 fn get<T>(a: T[>..]&, k: i64) -> T {
     a[k]
@@ -177,20 +251,122 @@ fn main() {
 """
 
 
-def bounds_fixtures():
-    """The bounds-check regressions and other positive fixtures with index
-    types, narrow integers or limited arrays."""
-    bounds = re.compile(r"//\s*bce:|\b[iu](?:8|16|32)\b|\bu64\s+(?:in|upto)\b|\[\s*\.\.(?!\s*\])")
-    for f in sorted(HERE.glob("*/*.goose")):
-        if f.parent.name in ("errors", "errors_tc", "lsp") or f.name == "lexer_tokens.goose":
+# clamp's two ifs are inlined at the call, where there is no if to name.
+INLINED = """\
+import std;
+
+fn at(a: i64[>..]&, k: i64) -> i64 {
+    if a.len < 1 { return 0; }
+    a[clamp(k, 0, a.len - 1)]
+}
+
+fn main() {
+    var a: i64[>..] = [];
+    for i in 9 { if i != 4 { a.push(i); } }
+    print(at(a, a[2]));
+}
+"""
+
+INLINED_BY = """\
+at (inlined.goose:3)
+  1 of 1 bounds check removed
+  by:
+    the condition at line 4
+    the call at line 5 passing (a.len - 1) as hi
+    the condition at line 5
+    the join after the condition at line 5
+"""
+
+# Files to one compiler process (--multi-test).
+BATCH = 48
+
+
+def run_each(exe, args, files):
+    """(exit code, stdout, stderr) of `goose args file` for each of files, in
+    as few processes as BATCH allows."""
+    from run_tests import split_multi
+    results = []
+    for i in range(0, len(files), BATCH):
+        chunk = files[i:i + BATCH]
+        code, out, err = tc.run_capture([exe, *args, "--multi-test", *chunk])
+        outs, errs = split_multi(out, chunk)[0], split_multi(err, chunk)[0]
+        if len(outs) != len(chunk) or len(errs) != len(chunk):
+            raise RuntimeError(f"claims: goose {' '.join(args)} (exit {code}) ended at "
+                               f"{chunk[min(len(outs), len(errs))]}:\n{err[-2000:]}")
+        results += [(c, o, e) for (c, o), (_, e) in zip(outs, errs)]
+    return results
+
+
+def line_outcomes(err, file):
+    """{line: (checks removed, checks kept)} from goose check --bce-lines."""
+    return {int(line): (int(removed), int(kept)) for line, removed, kept in
+            re.findall(rf"^bce-line: {re.escape(str(file))}:(\d+): (\d+) elided, (\d+) kept$",
+                       err, re.M)}
+
+
+def named_lines(report):
+    """{a function's first line: the lines of its own its reasons name}. One in
+    another function says which, as `line 3 in main`."""
+    functions = {}
+    for line in report.splitlines():
+        if head := re.match(r"\S.* \(.*:(\d+)\)(?:: checkfree)?$", line):
+            lines = functions.setdefault(int(head[1]), set())
+        elif functions and line.startswith("    "):
+            lines.update(int(n) for n in re.findall(r"\bline (\d+)\b(?! in )", line))
+    return functions
+
+
+def check_deletions(exe, opt, file, tmp):
+    """Deletes each one-line statement of file in turn. Raises RuntimeError
+    where a removed check of the same function then stays and the report of the
+    whole file does not name the line; otherwise returns {a function's first
+    line: the lines of it whose deletion kept a check}, for the functions with
+    a removed check. A line that only leaves (return, break, abort, exit) is
+    named by the condition it is under, and a deletion that does not compile
+    says nothing. A checkfree function is judged as a plain one: what is an
+    error there is what this looks for."""
+    lines = re.sub(r"^((?:export \"\w+\" )?(?:\w+ )*)checkfree (?=.*\bfn )", r"\1",
+                   file.read_text(encoding="utf-8"), flags=re.M).split("\n")
+    file = tmp / file.name
+    tc.write_text(file, "\n".join(lines))
+    (code, report, err), = run_each(exe, ["claims", opt], [file])
+    if code != 0:
+        raise RuntimeError(f"claims: {file.name} {opt} (exit {code}), copied to a directory of "
+                           f"its own, printed:\n{report}{err}")
+    reasons = named_lines(report)
+    starts = [n for n, line in enumerate(lines, 1)
+              if re.match(r"(?:export \"\w+\" )?(?:\w+ )*fn ", line)]
+
+    def function(n):
+        return max((s for s in starts if s <= n), default=0)
+
+    (code, _, err), = run_each(exe, ["check", opt, "--bce-lines"], [file])
+    if code != 0:
+        raise RuntimeError(f"claims: goose check {file.name} {opt} (exit {code}) printed:\n{err}")
+    before = {n: outcome for n, outcome in line_outcomes(err, file).items() if outcome[0]}
+    needed = {function(n): set() for n in before}
+    cuts = []
+    for n, line in enumerate(lines, 1):
+        if (not line.strip() or line.count("{") != line.count("}") or
+                re.match(r"\s*(?://|\}|return\b|break\b|continue\b|abort\b|exit\b)|.*\bfn ", line)):
             continue
-        if f.parent.name == "goose_in_goose" and f.name != "main.goose":
+        cut = tmp / f"{file.stem}_{n}.goose"
+        tc.write_text(cut, "\n".join(lines[:n - 1] + [""] + lines[n:]))
+        cuts.append((n, cut))
+    for (n, cut), (code, _, err) in zip(cuts, run_each(exe, ["check", opt, "--bce-lines"],
+                                                       [cut for _, cut in cuts])):
+        if code != 0:
             continue
-        text = f.read_text(encoding="utf-8")
-        if text.startswith(("// parse-only", "// xfail:")) or re.search(r"^// error:", text, re.M):
-            continue
-        if f.stem.startswith("bce") or bounds.search(text):
-            yield f
+        for check, (_, kept) in line_outcomes(err, cut).items():
+            if (check not in before or kept <= before[check][1] or check == n or
+                    function(check) != function(n)):
+                continue
+            needed[function(check)].add(n)
+            if n not in reasons.get(function(check), ()):
+                raise RuntimeError(f"claims: {file.name} {opt}: without line {n} "
+                                   f"(`{lines[n - 1].strip()}`) the check at line {check} stays, "
+                                   f"and the report does not name it:\n{report}")
+    return needed
 
 
 def check_claims_report(exe, base):
@@ -212,9 +388,12 @@ def check_claims_report(exe, base):
         # What a proof rests on: a join's branches, the function's own
         # assert, an interval's operands.
         for name, source, expect, opts in (("join", JOIN, JOIN_BY, []),
-                                           ("own", OWN, OWN_BY, []),
+                                           ("own", OWN, OWN_BY, ["-O0"]),
                                            ("own", OWN, OWN_BY, ["-O2"]),
-                                           ("derived", DERIVED, DERIVED_BY, ["-O0"])):
+                                           ("derived", DERIVED, DERIVED_BY, ["-O0"]),
+                                           ("inlined", INLINED, INLINED_BY, ["-O2"]),
+                                           ("global", GLOBAL, GLOBAL_BY, ["-O0"]),
+                                           ("offset", OFFSET, OFFSET_BY, ["-O0"])):
             tc.write_text(root / f"{name}.goose", source)
             code, out, err = tc.run_capture([exe, "claims", *opts, f"{name}.goose"], cwd=root)
             if code != 0 or not out.startswith(expect):
@@ -243,20 +422,45 @@ def check_claims_report(exe, base):
         code, out, err = tc.run_capture([exe, "claims", "--no-bce", "claims.goose"], cwd=root)
         if code == 0 or "--no-bce" not in err:
             raise RuntimeError(f"claims: --no-bce was accepted (exit {code}):\n{out}{err}")
-    # Only claims builds the reasons and checks that every edge has one.
-    fixtures = list(bounds_fixtures())
-    for f in fixtures:
-        for opt in ("-O0", "-O2"):
-            code, out, err = tc.run_capture([exe, "claims", opt, f])
+        # Every line a check needs is named. Each function of these fixtures
+        # but main is there for a check that needs some.
+        needed = 0
+        for name in ("values", "lengths", "writes"):
+            f = HERE / "optimizer" / f"claims_{name}.goose"
+            counts = check_deletions(exe, "-O0", f, root)
+            text = f.read_text(encoding="utf-8").split("\n")
+            for n, line in enumerate(text, 1):
+                if re.match(r"fn (?!main\b)", line) and not counts.get(n):
+                    raise RuntimeError(f"claims: {f.name}: no line of `{line}` decides a check")
+            needed += sum(len(cuts) for cuts in counts.values())
+    # Only claims builds the reasons and asserts that every fact has one, so
+    # it runs over what the pass is tested on too.
+    fixtures = sorted(HERE.glob("*/bce*.goose"))
+    for opt in ("-O0", "-O2"):
+        for f, (code, out, err) in zip(fixtures, run_each(exe, ["claims", opt], fixtures)):
             if code != 0 or not out.endswith(" bounds checks removed\n"):
                 raise RuntimeError(f"claims: {f.name} {opt} (exit {code}) printed:\n{out}{err}")
-    return len(fixtures)
+    return len(fixtures), needed
 
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--exe", help="the goose compiler to test")
-    exe = tc.find_goose(ap.parse_args().exe)
+    ap.add_argument("--opt", default="-O0", help="the level --deletions judges at (-O0)")
+    ap.add_argument("--deletions", nargs="+", type=Path, metavar="file",
+                    help="check that the report of each file names every line a check needs")
+    args = ap.parse_args()
+    exe = tc.find_goose(args.exe)
     os.environ["GOOSE_HOME"] = str(tc.REPO_ROOT / "build" / "goose-home")
-    n = check_claims_report(exe, tc.REPO_ROOT / "build" / "gen")
-    print(f"goose claims passed on the report checks and {n} fixtures")
+    if args.deletions:
+        for f in args.deletions:
+            with tempfile.TemporaryDirectory(prefix="claims-") as tmp:
+                try:
+                    counts = check_deletions(exe, args.opt, f.resolve(), Path(tmp).resolve())
+                except RuntimeError as e:
+                    sys.exit(str(e))
+                n = sum(len(cuts) for cuts in counts.values())
+            print(f"{f}: {n} deletions kept a check, and the report names every one")
+        sys.exit(0)
+    n, needed = check_claims_report(exe, tc.REPO_ROOT / "build" / "gen")
+    print(f"goose claims passed on the report checks, {needed} deletions and {n} fixtures")
