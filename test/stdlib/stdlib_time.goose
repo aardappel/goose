@@ -162,6 +162,7 @@ fn main() {
     check_format_ns(-999999999, "1969-12-31T23:59:59.000000001Z");
     check_format_ns(-1000000000, "1969-12-31T23:59:59.000000000Z");
     check_format_ns(-1000000001, "1969-12-31T23:59:58.999999999Z");
+    check_format_ns(-1500000000, "1969-12-31T23:59:58.500000000Z");
     check_format_ns(-86400000000000, "1969-12-31T00:00:00.000000000Z");
     check_format_ns(-86400000000001, "1969-12-30T23:59:59.999999999Z");
     check_format_ns(i64_min, "1677-09-21T00:12:43.145224192Z");
@@ -235,34 +236,6 @@ fn main() {
             abort("weekday cycle");
         }
         z++;
-    }
-
-    // Day of year: common, leap, century, zero, negative, and extreme years.
-    if time::day_of_year(2023, 1, 1) != 1 || time::day_of_year(2023, 2, 28) != 59 ||
-       time::day_of_year(2023, 3, 1) != 60 || time::day_of_year(2023, 12, 31) != 365 ||
-       time::day_of_year(2024, 1, 1) != 1 || time::day_of_year(2024, 2, 29) != 60 ||
-       time::day_of_year(2024, 3, 1) != 61 || time::day_of_year(2024, 12, 31) != 366 ||
-       time::day_of_year(1900, 3, 1) != 60 || time::day_of_year(1900, 12, 31) != 365 ||
-       time::day_of_year(2000, 2, 29) != 60 || time::day_of_year(2000, 12, 31) != 366 ||
-       time::day_of_year(0, 2, 29) != 60 || time::day_of_year(0, 12, 31) != 366 ||
-       time::day_of_year(-1, 3, 1) != 60 || time::day_of_year(-1, 12, 31) != 365 ||
-       time::day_of_year(-100, 3, 1) != 60 || time::day_of_year(-400, 3, 1) != 61 ||
-       time::day_of_year(-400, 12, 31) != 366 ||
-       time::day_of_year(i64_min, 2, 29) != 60 || time::day_of_year(i64_min, 12, 31) != 366 ||
-       time::day_of_year(i64_max, 3, 1) != 60 || time::day_of_year(i64_max, 12, 31) != 365 {
-        abort("day_of_year");
-    }
-    for y in [-400, -100, 0, 1900, 2000, 2023, 2024] {
-        let jan1 = time::days_from_civil(y, 1, 1);
-        let dec31 = time::days_from_civil(y, 12, 31);
-        var d = jan1;
-        while d <= dec31 {
-            let cy, cm, cd = time::civil_from_days(d);
-            if cy != y || time::day_of_year(cy, cm, cd) != d - jan1 + 1 {
-                abort("day_of_year full year");
-            }
-            d++;
-        }
     }
     print("ok");
 }

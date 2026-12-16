@@ -1364,7 +1364,6 @@ fn date_ok(y: i64, m: i64, d: i64) -> bool
 fn days_from_civil(y: i64, m: i64, d: i64) -> i64
 fn civil_from_days(z: i64) -> i64, i64, i64
 fn weekday(z: i64) -> i64
-fn day_of_year(y: i64, m: i64, d: i64) -> i64
 fn format_time(out: u8[>..]&, t: i64)
 fn format_time_ns(out: u8[>..]&, ns: i64)
 fn parse_time(s: const u8[:]) -> i64, bool
@@ -1375,14 +1374,12 @@ The day conversions use the proleptic Gregorian calendar, where day 0 is
 1970-01-01. Months and days are one-based, and civil years include year 0
 and negative years. `days_in_month` returns the length of a month, or 0
 for a month outside 1 through 12; `date_ok` checks whether the three
-fields form a valid date. `days_from_civil` and `day_of_year` abort for
-an invalid date, so call `date_ok` first for untrusted fields. `weekday`
-returns the day of the week for day `z`, from `0` (Sunday) through `6`
-(Saturday; day 0, 1970-01-01, is `4`, Thursday), and works across the
-full `i64` range. `day_of_year` returns the one-based ordinal day of the
-year (`1` through `365`, or `366` in a leap year). `days_from_civil` and
-`civil_from_days` use ordinary `i64` arithmetic, which can overflow for
-extreme inputs.
+fields form a valid date. `days_from_civil` aborts for an invalid date,
+so call `date_ok` first for untrusted fields. `weekday` returns the day
+of the week for day `z`, from `0` (Sunday) through `6` (Saturday; day 0,
+1970-01-01, is `4`, Thursday), and works across the full `i64` range.
+`days_from_civil` and `civil_from_days` use ordinary `i64` arithmetic,
+which can overflow for extreme inputs.
 
 `format_time` appends `YYYY-MM-DDTHH:MM:SSZ` to the caller's builder.
 Its input is whole Unix seconds, in UTC years 0000 through 9999
@@ -1427,7 +1424,7 @@ fn main() {
     print(ns_text);                        // 2026-10-24T12:00:00.250000000Z
 
     let day = time::days_from_civil(2026, 10, 24);
-    print(time::weekday(day), " ", time::day_of_year(2026, 10, 24));   // 6 297
+    print(time::weekday(day));             // 6
 }
 ```
 

@@ -6,14 +6,12 @@ namespace time;
 
 import std;
 
-fn time_detail::is_leap(y: i64) -> bool {
-    return y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
-}
-
 // Number of days in a Gregorian month, or 0 for an invalid month.
 fn days_in_month(y: i64, m: i64) -> i64 {
     if m < 1 || m > 12 { return 0; }
-    if m == 2 { return if time_detail::is_leap(y) { 29 } else { 28 }; }
+    if m == 2 {
+        return if y % 4 == 0 && (y % 100 != 0 || y % 400 == 0) { 29 } else { 28 };
+    }
     return if m == 4 || m == 6 || m == 9 || m == 11 { 30 } else { 31 };
 }
 
@@ -50,19 +48,12 @@ fn weekday(z: i64) -> i64 {
     return (z % 7 + 4) % 7;
 }
 
-// 1-based ordinal day of the year (1..366) for a valid Gregorian date.
-fn day_of_year(y: i64, m: i64, d: i64) -> i64 {
-    if !date_ok(y, m, d) { abort("time: invalid civil date"); }
-    let before: i64[12] = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334];
-    return before[m - 1] + d + (if m > 2 && time_detail::is_leap(y) { 1 } else { 0 });
-}
-
 // The formatter and parser use the same four-digit UTC year range.
 fn time_detail::formattable(t: i64) -> bool {
     return t >= -62167219200 && t <= 253402300799;
 }
 
-// Values handed to digit by format_time and format_time_ns are all in 0..9.
+// Values handed to digit by format_time are all in 0..9.
 fn time_detail::digit(n: i64) -> u8 { return '0' + n as u8; }
 
 // Append YYYY-MM-DDTHH:MM:SSZ for whole Unix seconds in years 0000-9999.
@@ -86,24 +77,10 @@ fn format_time(out: u8[>..]&, t: i64) {
 // Append YYYY-MM-DDTHH:MM:SS.nnnnnnnnnZ for Unix nanoseconds.
 // Every i64 value falls in UTC years 1677-2262, so this never aborts.
 fn format_time_ns(out: u8[>..]&, ns: i64) {
-    let t = div_euclid(ns, 1000000000);
-    let frac = ns % 1000000000;
-    let y, m, d = civil_from_days(div_euclid(t, 86400));
-    let second = t % 86400;
-    let h = second / 3600;
-    let minute = second / 60 % 60;
-    let sec = second % 60;
-    // This is always thirty bytes; grow the builder once.
-    let text: u8[30] = [
-        time_detail::digit(y / 1000), time_detail::digit(y / 100 % 10), time_detail::digit(y / 10 % 10), time_detail::digit(y % 10), '-',
-        time_detail::digit(m / 10), time_detail::digit(m % 10), '-', time_detail::digit(d / 10), time_detail::digit(d % 10), 'T',
-        time_detail::digit(h / 10), time_detail::digit(h % 10), ':', time_detail::digit(minute / 10), time_detail::digit(minute % 10), ':',
-        time_detail::digit(sec / 10), time_detail::digit(sec % 10), '.',
-        time_detail::digit(frac / 100000000), time_detail::digit(frac / 10000000 % 10), time_detail::digit(frac / 1000000 % 10),
-        time_detail::digit(frac / 100000 % 10), time_detail::digit(frac / 10000 % 10), time_detail::digit(frac / 1000 % 10),
-        time_detail::digit(frac / 100 % 10), time_detail::digit(frac / 10 % 10), time_detail::digit(frac % 10), 'Z',
-    ];
-    out.append(text);
+    format_time(out, div_euclid(ns, 1000000000));
+    out[out.len - 1] = '.';    // Over the Z.
+    format_int(out, ns % 1000000000, 10, 9, '0');
+    out.push('Z');
 }
 
 // The caller checks the field's width. Subtracting '0' in u8 also
