@@ -1522,68 +1522,6 @@ fn each_captures<F>(re: Regex&, text: u8[:]) {
     };
 }
 
-// Appends `with` to `out` with capture references expanded from `caps`, as
-// the crate's Captures::expand does: `$$` writes `$`, `$n` and `${n}` write
-// group n (empty when the group did not take part, is out of range, or the
-// name is not a number), and a lone `$` or unclosed `${` is written
-// literally.
-fn format_expand(out: u8[>..]&, caps: Captures, with: u8[:]) {
-    let groups = caps.slots.len / 2;
-    fn is_cap_byte(b: u8) -> bool { ascii::is_alnum(b) || b == '_' }
-    fn parse_group(s: u8[:]) -> i64 {
-        if s.len == 0 || groups <= 0 { return -1; }
-        var n: i64 = 0;
-        for b in s {
-            if !ascii::is_digit(b) { return -1; }
-            let d = (b - '0') as i64;
-            let rem = groups - 1 - d;
-            if rem < 0 || n > rem / 10 { return -1; }
-            n = n * 10 + d;
-        }
-        return n;
-    }
-    var i = 0;
-    var has_close = true;
-    while i < with.len {
-        let rel = position(with[i..], '$');
-        if rel < 0 {
-            out.append(with[i..]);
-            return;
-        }
-        let d = i + rel;
-        out.append(with[i..d]);
-        if d + 1 >= with.len {
-            out.push('$');
-            return;
-        }
-        let next = with[d + 1];
-        if next == '$' {
-            out.push('$');
-            i = d + 2;
-        } else if next == '{' {
-            let close = if has_close { position(with[d + 2..], '}') } else { -1 };
-            if close < 0 {
-                has_close = false;
-                out.push('$');
-                i = d + 1;
-            } else {
-                let k = parse_group(with[d + 2..d + 2 + close]);
-                if k >= 0 { out.append(group(caps, k)); }
-                i = d + 3 + close;
-            }
-        } else if is_cap_byte(next) {
-            var e = d + 2;
-            while e < with.len && is_cap_byte(with[e]) { e++; }
-            let k = parse_group(with[d + 1..e]);
-            if k >= 0 { out.append(group(caps, k)); }
-            i = e;
-        } else {
-            out.push('$');
-            i = d + 1;
-        }
-    }
-}
-
 // Appends text to out with every match replaced by F(captures), as the
 // crate's replace_all with a closure: the text between matches stays as it
 // is.
@@ -1594,27 +1532,5 @@ fn format_replaced<F>(out: u8[>..]&, re: Regex&, text: u8[:]) {
         out.append(F(caps));
         last = caps.slots[1];
     };
-    out.append(text[last..]);
-}
-
-// Appends text to out with every match replaced by `with`, expanding `$0`,
-// `$1`, `${1}` and `$$` as format_expand does, as the crate's replace_all
-// with a replacement string does. When `with` has no `$`, captures are not
-// computed.
-fn format_replaced(out: u8[>..]&, re: Regex&, text: u8[:], with: u8[:]) {
-    var last = 0;
-    if position(with, '$') < 0 {
-        each_match(re, text) { s, e =>
-            out.append(text[last..s]);
-            out.append(with);
-            last = e;
-        };
-    } else {
-        each_captures(re, text) { caps =>
-            out.append(text[last..caps.slots[0]]);
-            format_expand(out, caps, with);
-            last = caps.slots[1];
-        };
-    }
     out.append(text[last..]);
 }

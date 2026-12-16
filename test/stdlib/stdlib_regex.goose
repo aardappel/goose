@@ -296,15 +296,12 @@ fn main() {
     show_split("\\b", "ab cd");
     show_split("\\b", "");
 
-    // Malformed regex matches nothing, so each_split yields the whole text
-    // and template format_replaced copies it unchanged.
+    // Malformed regex matches nothing, so each_split yields the whole text.
     var bad_err: u8[>..] = [];
     let bad_re = regex::compile("[", bad_err);
     var bad_split: u8[>..] = [];
     regex::each_split(bad_re, "a,b") { format(bad_split, "[", it, "]"); };
-    var bad_rep: u8[>..] = [];
-    regex::format_replaced(bad_rep, bad_re, "a,b", "$0!");
-    print(bad_split, " / ", bad_rep);
+    print(bad_split);
 
     // Slices from each_split are rooted in the caller's text and outlive the block.
     var mutable_src: u8[>..] = [];
@@ -327,102 +324,4 @@ fn main() {
     print(split_at(",", "a,bb,ccc", 0), " ", split_at(",", "a,bb,ccc", 1), " ",
           split_at(",", "a,bb,ccc", 2), " ", split_at(",", "a,bb,ccc", 3), " ",
           split_at(",", "solo", 0));
-
-    // Template format_replaced and format_expand.
-    fn show_replace(pattern: u8[:], text: u8[:], with: u8[:]) {
-        var out: u8[>..] = [];
-        out.append("rep ");
-        visible(out, pattern);
-        out.append(" => ");
-        let re = regex::compile(pattern);
-        var res: u8[>..] = [];
-        regex::format_replaced(res, re, text, with);
-        visible(out, res);
-        print(out);
-    }
-    // Literal fast path (no `$`).
-    show_replace("\\d+", "a1b22c333", "#");
-    show_replace("\\s+", "a  b\tc", "");
-    show_replace("(a|bc)+(d)", "abcad x", "Z");
-    show_replace("\\d+", "abc", "#");
-    show_replace("\\d+", "", "#");
-    show_replace("", "", "!");
-    show_replace("", "ab", "-");
-    show_replace("\\b", "ab cd", "|");
-
-    // Appends to existing content in `out`.
-    var prefixed: u8[>..] = [];
-    prefixed.append("pre:");
-    let word_re = regex::compile("(\\w+)");
-    regex::format_replaced(prefixed, word_re, "hi", "[$1]");
-    print(prefixed);
-
-    // Capture expansion: $0/$1/${1}/$$, disambiguation, leading zeros,
-    // optional/unmatched, out-of-range, non-numeric, overflow, lone $,
-    // malformed braces, multi-digit groups, backtracker, assertions, nullable.
-    show_replace("(\\w+)=(\\d+)", "x=1 y=2", "$2:$1[$0]");
-    show_replace("(\\w+)", "hi", "[$1a][${1}a][$1_][${1}_][$1-]");
-    show_replace("(\\w+)", "hi", "$$|$$1|$$$1|$$$$");
-    show_replace("(a)(b)", "ab", "$00-$01-${02}");
-    show_replace("(a)(b)?(c)", "ac abc", "($1|$2|$3)");
-    show_replace("(a)", "a", "[$1][$2][${99}]");
-    show_replace("(?P<word>\\w+)", "hi", "[$word][${word}][${}][${1a}][${1 2}][$1]");
-    show_replace("(a)", "a", "[$99999999999999999999999999][${99999999999999999999999999}][${0000000000000000000000000001}]");
-    show_replace("(a)", "a", "$! $ $- $");
-    show_replace("(a)", "a", "${1");
-    show_replace("(a)", "a", "${");
-    show_replace("(a)", "a", "${1 $1");
-    show_replace("(a)", "a", "${1${1}}");
-    show_replace("(a)", "a", "${1} ${2");
-
-    // Multiple replacement templates where an invalid or unclosed `${...`
-    // construct is followed by another valid replacement reference.
-    let pair_re = regex::compile("(\\w+)=(\\d+)");
-    fn show_pair_tpl(re: regex::Regex&, tpl: u8[:]) {
-        var out: u8[>..] = [];
-        out.append("tpl ");
-        visible(out, tpl);
-        out.append(" => ");
-        var res: u8[>..] = [];
-        regex::format_replaced(res, re, "x=1 y=2", tpl);
-        visible(out, res);
-        print(out);
-    }
-    show_pair_tpl(pair_re, "${bad}$1");
-    show_pair_tpl(pair_re, "${bad}${2}");
-    show_pair_tpl(pair_re, "${1a}->$2/${1}");
-    show_pair_tpl(pair_re, "${}$2");
-    show_pair_tpl(pair_re, "${1 $2");
-    show_pair_tpl(pair_re, "${bad $1 $$ $0");
-    show_pair_tpl(pair_re, "${1 ${2 $2");
-    show_pair_tpl(pair_re, "${1 ${2}${1}");
-    show_pair_tpl(pair_re, "${1 ${2} $2");
-
-    show_replace("(a)(b)(c)(d)(e)(f)(g)(h)(i)(j)", "abcdefghij", "$10-${10}-$11");
-    show_replace("([a-c]*)c([a-c]*)", "abcbca", "$2/$1");
-    show_replace("(?m)^(\\w+):(\\d*)$", "a:1\nb:\nc:3x", "$1=[$2]");
-    show_replace("a*", "baaa", "[$0]");
-
-    // Direct format_expand: normal captures, empty/odd slots, and many unclosed `${`.
-    var exp_out: u8[>..] = [];
-    exp_out.append("exp:");
-    let kv_re = regex::compile("(\\w+)-(\\d+)");
-    regex::each_captures(kv_re, "k-7") { caps =>
-        regex::format_expand(exp_out, caps, "${2}/${1}/$$");
-    };
-    let empty_slots: i64[] = [];
-    let empty_caps = regex::Captures { text: "abc", slots: empty_slots };
-    exp_out.push(' ');
-    regex::format_expand(exp_out, empty_caps, "$0-${0}-$$-$");
-    let odd_slots: i64[] = [0];
-    let odd_caps = regex::Captures { text: "abc", slots: odd_slots };
-    exp_out.push(' ');
-    regex::format_expand(exp_out, odd_caps, "$0-${0}-ok");
-    print(exp_out);
-
-    var many_open: u8[>..] = [];
-    for i in 2000 { many_open.append("${"); }
-    var many_out: u8[>..] = [];
-    regex::format_expand(many_out, empty_caps, many_open);
-    print(many_out.len == many_open.len && many_out == many_open);
 }

@@ -1840,12 +1840,8 @@ fn count(re: Regex&, text: u8[:]) -> i64             // the matches each_match f
 fn each_match<F>(re: Regex&, text: u8[:])            // F(start, end) for each match
 fn each_split<F>(re: Regex&, text: u8[:])            // F(part) for each slice between matches
 fn each_captures<F>(re: Regex&, text: u8[:])         // F(caps: Captures) for each match
-fn format_expand(out: u8[>..]&, caps: Captures, with: u8[:])
-                                                     // with, expanding $0, $1, ${1} and $$
 fn format_replaced<F>(out: u8[>..]&, re: Regex&, text: u8[:])
                                                      // text, each match replaced by F(caps)
-fn format_replaced(out: u8[>..]&, re: Regex&, text: u8[:], with: u8[:])
-                                                     // text, each match replaced by expanded with
 struct Captures { text: const u8[:], slots: const i64[:] }
 fn group(c: Captures, k: i64) -> const u8[:]         // group k's text; empty if it took no part
 ```
@@ -1866,15 +1862,6 @@ slice the text by the slots instead. `each_split` yields the slices of
 `text` between matches, as the crate's `split` does (keeping empty parts at
 leading, trailing, adjacent or zero-width matches); its slices are rooted
 in `text`.
-
-`format_expand` and the four-argument `format_replaced` expand capture
-references as the crate's `Captures::expand` and `replace_all` do: `$$`
-writes a literal `$`; `$n` and `${n}` write group `n` (`$0` is the whole
-match); an unbraced name runs across `[0-9A-Za-z_]`, so write `${1}a` when
-a word byte follows a group number; an unmatched group, out-of-range index
-or non-numeric name expands to empty; and a lone `$` or unclosed `${` is
-written literally. When `with` contains no `$`, `format_replaced` skips
-computing captures.
 
 The supported syntax is:
 
@@ -1923,7 +1910,7 @@ looks where a match can be; a search for a pattern anchored with `\A` ends
 at its first byte past the start. Where the pattern gives a group a fixed
 place in the match, the group is taken from that place; otherwise it comes
 from a backtracker that runs over the match alone. `find`, `matches`,
-`count`, `each_split` and literal `format_replaced` (without `$`) use neither.
+`count` and `each_split` use neither.
 A DFA can need exponentially many states, and a pattern whose program or
 DFAs would grow too large (`[ab]*a[ab]{20}`, or counted repetitions in the
 thousands) is reported as an error rather than compiled. Make the `Regex`
@@ -1956,15 +1943,11 @@ fn main() {
     let sep = regex::compile("[,\\s]+");
     var parts: const u8[:][>..] = [];
     regex::each_split(sep, "a, b  c") { parts.push(it); };
-
-    let pair = regex::compile("(\\w+)=(\\d+)");
-    var out: u8[>..] = [];
-    regex::format_replaced(out, pair, "x=1 y=2", "${2}:$1 ($$0=$0)");
-    print(parts.len, " ", out);
+    print(parts.len, " ", parts[0], "|", parts[1], "|", parts[2]);
 }
 ```
 ```
-3 1:x ($0=x=1) 2:y ($0=y=2)
+3 a|b|c
 ```
 
 ## gfx

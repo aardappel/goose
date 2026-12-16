@@ -166,44 +166,6 @@ split (?m)$ on a\nb => [a] [\nb] []
 split (?m)$\n^ on a\n\nb => [a] [] [b]
 split \b on ab cd => [] [ab] [ ] [cd] []
 split \b on  => []
-[a,b] / a,b
+[a,b]
 3 one|two|three
 1 2 3 -1 4
-rep \d+ => a#b#c#
-rep \s+ => abc
-rep (a|bc)+(d) => Z x
-rep \d+ => abc
-rep \d+ => 
-rep  => !
-rep  => -a-b-
-rep \b => |ab| |cd|
-pre:[hi]
-rep (\w+)=(\d+) => 1:x[x=1] 2:y[y=2]
-rep (\w+) => [][hia][][hi_][hi-]
-rep (\w+) => $|$1|$hi|$$
-rep (a)(b) => ab-a-b
-rep (a)(b)?(c) => (a||c) (a|b|c)
-rep (a) => [a][][]
-rep (?P<word>\w+) => [][][][][][hi]
-rep (a) => [][][a]
-rep (a) => $! $ $- $
-rep (a) => ${1
-rep (a) => ${
-rep (a) => ${1 a
-rep (a) => }
-rep (a) => a ${2
-tpl ${bad}$1 => x y
-tpl ${bad}${2} => 1 2
-tpl ${1a}->$2/${1} => ->1/x ->2/y
-tpl ${}$2 => 1 2
-tpl ${1 $2 => ${1 1 ${1 2
-tpl ${bad $1 $$ $0 => ${bad x $ x=1 ${bad y $ y=2
-tpl ${1 ${2 $2 => ${1 ${2 1 ${1 ${2 2
-tpl ${1 ${2}${1} => x y
-tpl ${1 ${2} $2 =>  1  2
-rep (a)(b)(c)(d)(e)(f)(g)(h)(i)(j) => j-j-
-rep ([a-c]*)c([a-c]*) => a/abcb
-rep (?m)^(\w+):(\d*)$ => a=[1]\nb=[]\nc:3x
-rep a* => []b[aaa]
-exp:7/k/$ --$-$ --ok
-true
