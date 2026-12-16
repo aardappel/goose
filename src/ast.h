@@ -533,6 +533,11 @@ struct RootAlt {
     // This excludes sibling fields without claiming one exact owner instance.
     // Reading an ordinary reference out of the component loses this proof.
     bool projected = false;
+    // Read out of a global `var` reference or slice, which any function may
+    // rebind (TypeCheck::GlobalVarRead): field identity tells it apart from
+    // nothing unless a field access on it shows a field (§9.2). A merge keeps
+    // it where any value has it.
+    bool globalvar = false;
     bool operator==(const RootAlt &) const = default;
 };
 
@@ -564,7 +569,8 @@ struct Roots {
             return false;
         auto key = [how](RootAlt a) {
             if (how == Compare::Cycle) a.from = nullptr;
-            if (how == Compare::GlobalReach) a.slotread = a.classread = a.projected = false;
+            if (how == Compare::GlobalReach)
+                a.slotread = a.classread = a.projected = a.globalvar = false;
             return a;
         };
         for (auto &a : alts)
@@ -615,6 +621,7 @@ struct Roots {
             b.slotread = b.slotread && a.slotread;
             b.classread = b.classread && a.classread;
             b.projected = b.projected && a.projected;
+            b.globalvar = b.globalvar || a.globalvar;
             if (b.from != a.from) b.from = nullptr;
             return b != before;
         }
@@ -2367,6 +2374,9 @@ template<typename K> struct BoundShrink {
     K key;
     TypeExpr *type = nullptr;
     ShrinkBalance balance = SB_UNBALANCED;
+    // The array lies in the field `key` is a component for, of whichever
+    // owner it leads to (TypeCheck::ShrinkTarget::within).
+    bool within = false;
 };
 
 // A reference, slice or holder value stored into a container (§9.2): what
@@ -2427,12 +2437,19 @@ struct StoreEvent {
 struct LiveShrink {
     VarDef *shrunk = nullptr;
     bool shrunkexact = true;
+    // Within the shrunk root component's own storage (RootAlt::projected).
+    bool shrunkprojected = false;
     // The type of the array shrunk where `shrunk` only bounds it, leading to
     // it through the references its storage holds; null where it holds it.
     TypeExpr *bound = nullptr;
     VarDef *live = nullptr;      // The root of what is still used.
     bool liveexact = true;
     bool liveprojected = false;
+    // Field identity does not judge the pair (TypeCheck::FieldIdentityApart):
+    // it was noted in a defer body, whose shrink runs at an exit, after
+    // bindings a later store may change, or what is still used is a global
+    // `var`'s value (TypeCheck::GlobalVarValue).
+    bool nofield = false;
     TypeExpr *pointee = nullptr; // What it points at; null: unknown.
     bool byteview = false;
     bool growonly = false;       // The shrink is §5.1's, else §5.2's.

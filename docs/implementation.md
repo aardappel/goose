@@ -864,10 +864,14 @@ excluding sibling fields without claiming exact owner identity. Joins keep the
 proof only when both alternatives have it, weakening removes it, and reading
 an ordinary reference out of the component loses it. Self-relative reads stay
 within the region. `LiveShrink` carries the same proof across calls, where an
-exact root at a component has it too. A pair whose live side has it is no
-pair where the array shrunk is exactly another field's, another root type's
-or a variable's that is no root struct (`OutsideRootType`), since a root struct
-is part of no other value. The root domain tests cover its join laws. Holders
+exact root at a component has it too. Field identity (spec §9.2,
+`FieldIdentityApart`) uses it beside `DifferentComponents`: views in different
+fields, of one root type or of two, are different arrays, and so are a view
+in a field and a variable that is no root struct and no named result, since a
+root struct is part of no other value. A shrink target carries the proof as
+`ShrinkTarget::within`, apart from `bound`, and callee records carry it as
+`LiveShrink::shrunkprojected` and `BoundShrink::within`. A defer body's
+shrinks, judged where the defer is written, do not use it. The root domain tests cover its join laws. Holders
 have per-component store records, including reference-valued fields, and a
 whole-owner traversal visits those records. An alias of the descriptor must
 not conceal references stored in its components.

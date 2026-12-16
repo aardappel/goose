@@ -1438,7 +1438,13 @@ struct TypeCheck {
     // (GlobalVarRead).
     Roots RefRootsOf(VarDef *vd) {
         if (BoundAnywhere(vd) && CurRealFrame().spec) return GlobalVarRead(vd);
-        if (vd->refrootknown) return vd->ref;
+        if (vd->refrootknown) {
+            Roots r = vd->ref;
+            // Any function may rebind a global `var` (RootAlt::globalvar).
+            if (vd->isglobal && vd->isvar && CurRealFrame().spec)
+                for (auto &a : r.alts) a.globalvar = true;
+            return r;
+        }
         Roots r;
         if (UnboundIsBottom()) r.SetUnknown();
         else r.Set(temproot, false);
@@ -1479,6 +1485,15 @@ struct TypeCheck {
         PathsScope(TypeCheck &t, bool on) : tc(t), saved(t.pathslive) { tc.pathslive = saved || on; }
         ~PathsScope() { tc.pathslive = saved; }
     };
+    // The shrink target being judged lies in its root's field
+    // (ShrinkTarget::within), where the root may only bound it.
+    bool shrinkwithin = false;
+    struct WithinScope {
+        TypeCheck &tc;
+        bool saved;
+        WithinScope(TypeCheck &t, bool on) : tc(t), saved(t.shrinkwithin) { tc.shrinkwithin = on; }
+        ~WithinScope() { tc.shrinkwithin = saved; }
+    };
     // A parameter's class whose grow-only shrink is being scanned, and the
     // type of the array the shrink frees as the callee's record or the
     // receiver gives it: a class root has no type of its own (ShrunkType).
@@ -1518,17 +1533,86 @@ struct TypeCheck {
                    : ClassOf(t) != SC_FIXED;
     }
     Roots ProjectRoots(const Roots &parents, TypeExpr *t, int field);
+    // Two fields of one root type, each within its own storage, which no
+    // owner holds in another's.
     bool DifferentComponents(VarDef *a, bool within_a, VarDef *b, bool within_b) {
         return within_a && within_b && a && b && a->componentbase && b->componentbase &&
                a->componentfield != b->componentfield && TypeEq(a->componentbase, b->componentbase);
     }
-    // Whether the storage v names exactly is in no root struct of type t: a
-    // field of another root type, or a variable that is no root struct. A
-    // root struct is never part of another value (§3.4).
-    bool OutsideRootType(VarDef *v, TypeExpr *t) {
-        if (!t) return false;
-        if (v->componentbase) return !TypeEq(v->componentbase, t);
-        return v->type && !IsRefOrSlice(v->type) && ClassOf(LoadType(v->type)) != SC_ROOT;
+    // Whether v's own storage, named exactly, is a variable's that lies in
+    // no root struct: neither a component, a root owner, a reference or slice
+    // nor a named result, which a call may build in place in a field (§7.3).
+    // A root struct is part of no other value (§3.4). A class or a temporary
+    // has no type of its own.
+    bool OutsideComponents(VarDef *v, bool exact) {
+        return exact && v && v->type && !v->componentbase && !v->componentowner &&
+               !IsTemp(v) && !IsRefOrSlice(v->type) && ClassOf(LoadType(v->type)) != SC_ROOT &&
+               !MayBeNamedResult(v);
+    }
+    // Whether the function v is a local of may return it by name, building it
+    // at the result's destination (§7.3): a single-name declaration of the
+    // body's top level whose name one of its returns, or its tail, gives
+    // (NamedResultOf, which a body still being checked has not bound the
+    // returns of yet). Cached per specialization, by name and line.
+    map<FnSpec *, vector<pair<string_view, Line>>> namedresultsof;
+    bool MayBeNamedResult(VarDef *v) {
+        auto spec = v->ownerspec;
+        if (!spec || !spec->body || v->isglobal) return false;
+        auto it = namedresultsof.find(spec);
+        if (it == namedresultsof.end()) {
+            vector<string_view> names;
+            auto consider = [&](Node *val) {
+                if (auto id = Is<Ident>(val)) names.push_back(id->name);
+            };
+            function<void(Node *)> walk = [&](Node *n) {
+                if (!n) return;
+                if (auto r = Is<Return>(n); r && (!r->target || r->target == spec->sf))
+                    for (auto x : r->vals) consider(x);
+                RunChildren(n, walk);
+            };
+            walk(spec->body);
+            consider(spec->body->tail);
+            vector<pair<string_view, Line>> tops;
+            for (auto st : spec->body->stmts)
+                if (auto vd = Is<VarDecl>(st); vd && vd->defs.size() == 1 &&
+                                               find(names.begin(), names.end(),
+                                                    vd->defs[0]->name) != names.end())
+                    tops.push_back({ vd->defs[0]->name, vd->defs[0]->line });
+            it = namedresultsof.emplace(spec, std::move(tops)).first;
+        }
+        for (auto &[name, line] : it->second)
+            if (name == v->name && line.line == v->line.line && line.fileidx == v->line.fileidx)
+                return true;
+        return false;
+    }
+    // Whether alternative a is a value read out of a global `var` reference
+    // or slice (RootAlt::globalvar), which any function may rebind: field
+    // identity tells it apart from nothing, unless a field access on it
+    // establishes a field (§9.2).
+    static bool GlobalVarValue(const RootAlt &a) { return a.globalvar && !a.projected; }
+    // Whether alternative a lies in its root's field, or is exactly its
+    // root's own storage, as field identity takes it.
+    static bool FieldAlt(const RootAlt &a) {
+        return (a.exact || a.projected) && !GlobalVarValue(a);
+    }
+    static bool ExactAlt(const RootAlt &a) { return a.exact && !GlobalVarValue(a); }
+    // Field identity (§9.2), beyond DifferentComponents: a and b are
+    // different arrays where each lies in a field (`within`: exactly there,
+    // or a field access shows it, RootAlt::projected) and the fields differ,
+    // of one root type or of two, or where one lies in a field and the other
+    // is exactly (`exact`) a variable that lies in no root struct. Not for a
+    // defer body's shrinks (ShrinkInDefer): they are judged where the defer
+    // is written, against bindings a later store may change before they run
+    // (§6.6).
+    bool FieldIdentityApart(VarDef *a, bool within_a, bool exact_a, VarDef *b, bool within_b,
+                            bool exact_b) {
+        if (ShrinkInDefer()) return false;
+        auto fa = within_a && a && a->componentbase;
+        auto fb = within_b && b && b->componentbase;
+        if (fa && fb)
+            return a->componentfield != b->componentfield ||
+                   !TypeEq(a->componentbase, b->componentbase);
+        return (fa && OutsideComponents(b, exact_b)) || (fb && OutsideComponents(a, exact_a));
     }
     bool ProjectedFrom(VarDef *root, VarDef *base) {
         for (auto r = root; r; r = r->componentowner) if (r == base) return true;
@@ -2700,6 +2784,17 @@ struct TypeCheck {
     void DeferShrinksAtExit(Node *at, const Val &v, TypeExpr *t, int from, const char *exit);
     void CheckDefer(Defer *d);
     bool InDeferBody();
+    // Whether a shrink checked here runs in a defer body: one the code is
+    // written in (InDeferBody), or one open where a function value called
+    // here runs, in the activation it is called in.
+    bool ShrinkInDefer() {
+        if (InDeferBody()) return true;
+        auto fi = (int)frames.size() - 1;
+        while (fi > 0 && frames[fi].isfunval) fi--;
+        for (auto i = frames[fi].scopebase; i < (int)scopes.size(); i++)
+            if (scopes[i].kind == SK_DEFER) return true;
+        return false;
+    }
 
     // ------------------------------------------------------------------
     // Linear values (docs/design/ownership.md; typecheck_linear.h): the obligation
@@ -3056,13 +3151,17 @@ struct TypeCheck {
     // `viaclass`: only where the storage behind a parameter's class of the
     // activation leads, which the class's own target, a bound, records for
     // the call sites (`classbound`).
+    // `within`: the array is root's own storage, or lies in the field root
+    // is a component for (RootAlt::projected), which field identity judges
+    // (FieldIdentityApart) whether or not root only bounds it.
     struct ShrinkTarget {
         VarDef *root = nullptr;
         bool bound = false;
         bool viaclass = false;
+        bool within = false;
     };
     vector<ShrinkTarget> ShrinkTargets(const Roots &roots, TypeExpr *arr, bool slots = false,
-                                       bool classbound = false);
+                                       bool classbound = false, bool shrink = false);
     string TargetStr(const ShrinkTarget &t);
     void ShrinkThrough(Node *at, const string &verb, const string &recv, const Roots &roots,
                        TypeExpr *arr, ShrinkBalance balance = SB_UNBALANCED);

@@ -3289,7 +3289,7 @@ inline bool TypeCheck::SameRecord(const FnRecord &a, const FnRecord &b, const Fn
         if (x.size() != y.size()) return false;
         for (size_t i = 0; i < x.size(); i++)
             if (x[i].key != y[i].key || x[i].balance != y[i].balance ||
-                !sametype(x[i].type, y[i].type))
+                x[i].within != y[i].within || !sametype(x[i].type, y[i].type))
                 return false;
         return true;
     };
@@ -3299,7 +3299,9 @@ inline bool TypeCheck::SameRecord(const FnRecord &a, const FnRecord &b, const Fn
     if (a.liveshrinks.size() != b.liveshrinks.size()) return why("live shrinks");
     for (size_t i = 0; i < a.liveshrinks.size(); i++) {
         auto &p = a.liveshrinks[i], &q = b.liveshrinks[i];
-        if (p.shrunk != q.shrunk || p.shrunkexact != q.shrunkexact || p.live != q.live ||
+        if (p.shrunk != q.shrunk || p.shrunkexact != q.shrunkexact ||
+            p.shrunkprojected != q.shrunkprojected || p.nofield != q.nofield ||
+            p.live != q.live ||
             p.liveexact != q.liveexact || p.liveprojected != q.liveprojected ||
             p.byteview != q.byteview || p.growonly != q.growonly ||
             p.contents != q.contents || p.inplace != q.inplace || !sametype(p.bound, q.bound) ||
@@ -3909,6 +3911,7 @@ inline Val TypeCheck::RetAltVal(FnSpec *spec, const RootAlt &alt, vector<Val> &a
     m.Set(alt.root, alt.exact, alt.from, alt.slotread);
     m.alts[0].classread = alt.classread;
     m.alts[0].projected = alt.projected;
+    m.alts[0].globalvar = alt.globalvar;
     m.writable = true;
     if (!alt.root || alt.root->isglobal || alt.root->ownerspec) return m;
     auto v = m;

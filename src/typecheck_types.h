@@ -1619,6 +1619,8 @@ inline Roots TypeCheck::ReadBackRoot(TypeExpr *rt, const Roots &container, bool 
     // wherever the container sits (§3.9).
     if (relative && rt->ref->pool) {
         out.Set(rt->ref->pool, true);
+        // The type names the pool's field (RootAlt::projected).
+        out.alts[0].projected = rt->ref->pool->componentbase != nullptr;
         return out;
     }
     auto of = PointeeOf(rt);
