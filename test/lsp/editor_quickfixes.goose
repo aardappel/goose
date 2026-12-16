@@ -261,6 +261,166 @@ fn neg_match_fixed_mode() {
     }
 }
 
+// Nested field/index/slice paths and read-only specializations:
+// In Goose (§4.4), `let` on an intermediate field forbids only whole-field
+// assignment, so mutating writable contents inside it is valid once `&` is
+// added; `const` anywhere along the path (§9.5), a leaf `let` field (§4.4),
+// or a read-only specialization must offer no quick fix.
+struct Bag { xs: i64[..4] }
+struct OuterConst { const inner: Pt }
+struct OuterLetConst { let inner: const Pt }
+struct OuterLet { let inner: Pt }
+struct OuterRec { inner: Rec }
+struct OuterMidLet { mid: OuterLet }
+struct OuterRecArr { arr: Rec[2] }
+struct OuterConstArr { const arr: Pt[2] }
+struct OuterLetArr { let arr: Pt[2] }
+struct OuterConstSlice { s: const Pt[:] }
+struct OuterConstBag { const inner: Bag }
+struct OuterLetBag { let inner: Bag }
+enum NestedEnum { A { const cinner: Pt, rec: Rec, let linner: Pt }, B }
+
+fn qf_for_nested_let_intermediate() {
+    var ps: OuterLet[>..] = [OuterLet { inner: Pt { x: 1, y: 2 } }];
+    for p in ps {
+        p.inner.x = 2;
+    }
+}
+
+fn qf_for_nested_let_array_elem() {
+    var ps: OuterLetArr[>..] = [OuterLetArr { arr: [Pt { x: 1, y: 2 }, Pt { x: 3, y: 4 }] }];
+    for p in ps {
+        p.arr[0].x = 2;
+    }
+}
+
+fn qf_for_nested_let_push() {
+    var ps: OuterLetBag[>..] = [OuterLetBag { inner: Bag { xs: [] } }];
+    for p in ps {
+        p.inner.xs.push(1);
+    }
+}
+
+fn qf_match_nested_let_intermediate() {
+    var es: NestedEnum..[>..] = [];
+    let e .= es.push(NestedEnum.A { cinner: Pt { x: 1, y: 2 }, rec: Rec { id: 1, n: 2 }, linner: Pt { x: 3, y: 4 } });
+    match e {
+        A a => { a.linner.x = 5; },
+        B => {},
+    }
+}
+
+fn neg_for_nested_const_field() {
+    var ps: OuterConst[>..] = [OuterConst { inner: Pt { x: 1, y: 2 } }];
+    for p in ps {
+        p.inner.x = 2;
+    }
+}
+
+fn neg_for_nested_let_const_field() {
+    var ps: OuterLetConst[>..] = [OuterLetConst { inner: Pt { x: 1, y: 2 } }];
+    for p in ps {
+        p.inner.x = 2;
+    }
+}
+
+fn neg_for_nested_let_leaf_field() {
+    var ps: OuterRec[>..] = [OuterRec { inner: Rec { id: 1, n: 2 } }];
+    for p in ps {
+        p.inner.id = 2;
+    }
+}
+
+fn neg_for_nested_let_whole_assign() {
+    var ps: OuterMidLet[>..] = [OuterMidLet { mid: OuterLet { inner: Pt { x: 1, y: 2 } } }];
+    for p in ps {
+        p.mid.inner = Pt { x: 3, y: 4 };
+    }
+}
+
+fn neg_for_array_let_leaf_field() {
+    var ps: OuterRecArr[>..] = [OuterRecArr { arr: [Rec { id: 1, n: 2 }, Rec { id: 3, n: 4 }] }];
+    for p in ps {
+        p.arr[0].id = 2;
+    }
+}
+
+fn neg_for_const_array_nested_field() {
+    var ps: OuterConstArr[>..] = [OuterConstArr { arr: [Pt { x: 1, y: 2 }, Pt { x: 3, y: 4 }] }];
+    for p in ps {
+        p.arr[0].x = 2;
+    }
+}
+
+fn neg_for_const_slice_nested_field() {
+    var base = [Pt { x: 1, y: 2 }];
+    var ps: OuterConstSlice[>..] = [OuterConstSlice { s: base[..] }];
+    for p in ps {
+        p.s[0].x = 2;
+    }
+}
+
+fn neg_for_nested_const_field_push() {
+    var ps: OuterConstBag[>..] = [OuterConstBag { inner: Bag { xs: [] } }];
+    for p in ps {
+        p.inner.xs.push(1);
+    }
+}
+
+fn neg_match_nested_const_field() {
+    var es: NestedEnum..[>..] = [];
+    let e .= es.push(NestedEnum.A { cinner: Pt { x: 1, y: 2 }, rec: Rec { id: 1, n: 2 }, linner: Pt { x: 3, y: 4 } });
+    match e {
+        A a => { a.cinner.x = 5; },
+        B => {},
+    }
+}
+
+fn neg_match_nested_let_leaf_field() {
+    var es: NestedEnum..[>..] = [];
+    let e .= es.push(NestedEnum.A { cinner: Pt { x: 1, y: 2 }, rec: Rec { id: 1, n: 2 }, linner: Pt { x: 3, y: 4 } });
+    match e {
+        A a => { a.rec.id = 5; },
+        B => {},
+    }
+}
+
+fn call_readonly_slice() {
+    const pts = [Pt { x: 1, y: 2 }];
+    neg_for_readonly_slice_param(pts[..]);
+}
+
+fn neg_for_readonly_slice_param(pts: Pt[:]) {
+    for p in pts {
+        p.x = 2;
+    }
+}
+
+fn call_readonly_match() {
+    var es: VarEnum..[>..] = [];
+    let e .= es.push(VarEnum.A { x: 1 });
+    let ce: const VarEnum..& = e;
+    neg_match_readonly_ref_param(ce);
+}
+
+fn neg_match_readonly_ref_param(e: VarEnum..&) {
+    match e {
+        A a => { a.x = 2; },
+        B => {},
+    }
+}
+
+fn qf_match_self_relref_multiline() {
+    var ss: RelEnum..[>..] = [];
+    let s0 .= ss.push(RelEnum.Nil);
+    let s1 .= ss.push(RelEnum.Cons { v: 1, next: s0 });
+    match s1 {
+        Cons c =>
+            print(c.v),
+        Nil => {},
+    }
+}
+
 fn main() {}
 
 // lsp: error 24
@@ -299,6 +459,23 @@ fn main() {}
 // lsp: error 245
 // lsp: error 252
 // lsp: error 259
+// lsp: error 286
+// lsp: error 293
+// lsp: error 300
+// lsp: error 308
+// lsp: error 316
+// lsp: error 323
+// lsp: error 330
+// lsp: error 337
+// lsp: error 344
+// lsp: error 351
+// lsp: error 359
+// lsp: error 366
+// lsp: error 374
+// lsp: error 383
+// lsp: error 395
+// lsp: error 408
+// lsp: error 419
 // lsp: action 24 "Change `let` to `var`" @23 -> "    var x = 1;"
 // lsp: action 30 "Change `let` to `var`" @29 -> "    var x = 1;"
 // lsp: action 36 "Change `let` to `var`" @35 -> "    var x = 1;"
@@ -335,3 +512,20 @@ fn main() {}
 // lsp: action 245 none
 // lsp: action 252 none
 // lsp: action 259 none
+// lsp: action 286 "Bind `p` by reference (`&p`)" @285 -> "    for &p in ps {"
+// lsp: action 293 "Bind `p` by reference (`&p`)" @292 -> "    for &p in ps {"
+// lsp: action 300 "Bind `p` by reference (`&p`)" @299 -> "    for &p in ps {"
+// lsp: action 308 "Bind `a` by reference (`&a`)" @308 -> "        A &a => { a.linner.x = 5; },"
+// lsp: action 316 none
+// lsp: action 323 none
+// lsp: action 330 none
+// lsp: action 337 none
+// lsp: action 344 none
+// lsp: action 351 none
+// lsp: action 359 none
+// lsp: action 366 none
+// lsp: action 374 none
+// lsp: action 383 none
+// lsp: action 395 none
+// lsp: action 408 none
+// lsp: action 419 "Bind `c` by reference (`&c`)" @418 -> "        Cons &c =>"

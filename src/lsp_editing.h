@@ -478,27 +478,29 @@ inline bool IsConstType(const TypeExpr *t) {
 }
 
 // Whether an expression reads from a `const` variable, field, slice, or
-// reference (checking `VarDef::type` and `Field::type` as well as `exprtype`,
-// since `LoadType` strips `const` from non-reference value expressions).
+// reference, or a read-only specialization of a reference/slice variable
+// (checking all clones plus `VarDef::type`, `VarDef::ref.writable`, and
+// `Field::type` as well as `exprtype`, since `LoadType` strips `const` from
+// non-reference value expressions).
 inline bool IsConstExpr(const Analysis &an, const Node *expr) {
     for (auto cur = expr; cur; ) {
-        if (IsConstType(an.TypeOf(cur))) return true;
+        if (an.Find(cur, [](const Node *n) { return IsConstType(n->exprtype); })) return true;
         if (auto id = Is<Ident>(cur)) {
-            auto c = an.Find(id, [](const Node *n) {
+            return an.Find(id, [](const Node *n) {
                 auto x = Is<Ident>(n);
-                return x && x->vdef && x->vdef->type;
-            });
-            return c && IsConstType(Is<Ident>(c)->vdef->type);
+                if (!x || !x->vdef || !x->vdef->type) return false;
+                auto t = x->vdef->type;
+                return IsConstType(t) ||
+                       ((t->kind == TY_REF || t->kind == TY_SLICE) && !x->vdef->ref.writable);
+            }) != nullptr;
         }
         if (auto d = Is<Dot>(cur)) {
-            auto c = an.Find(d, [](const Node *n) {
+            if (an.Find(d, [](const Node *n) {
                 auto x = Is<Dot>(n);
-                return x && x->fieldidx >= 0;
-            });
-            if (c) {
-                auto f = FieldOfDot(Is<Dot>(c));
-                if (f && IsConstType(f->type)) return true;
-            }
+                if (!x || x->fieldidx < 0) return false;
+                auto f = FieldOfDot(x);
+                return f && IsConstType(f->type);
+            })) return true;
             cur = d->obj;
             continue;
         }
@@ -626,20 +628,25 @@ inline const MatchExpr *EnclosingMatch(const FileIndex &fi, const Occurrence &de
 }
 
 // Unwraps field/index accesses from `expr` to its base `Ident`, returning null
-// if the path passes through a `const` value (or, for a whole-value write,
-// ends at a `let`/`const` struct field) that `&` on the root would not make
-// writable.
+// if binding the root with `&` would not make the write valid:
+// - for a whole-value write (`=`, compound assignment, `++`/`--`), ending at a
+//   `let` struct/variant field (`Field::isconst`) remains invalid (§4.4). Note
+//   that in Goose (§4.4, `TypeCheck::ResolveMemberLValue`), `let` on an
+//   intermediate field forbids only assigning that field as a whole; writing a
+//   mutable sub-field or element inside it (e.g., `p.inner.x = 2` for
+//   `let inner: Pt`) is valid once `p` is bound by reference (`&p`).
+// - passing through any `const` value, field (`const f: T` / `let f: const T`),
+//   slice, reference, or read-only specialization along the full field/index
+//   path (`IsConstExpr`) forbids all writes inside its contents (§9.5).
 inline const Ident *WritablePathBase(const Analysis &an, const Node *expr, bool whole_write) {
     if (whole_write) {
         if (auto d = Is<Dot>(expr)) {
-            auto c = an.Find(d, [](const Node *n) {
+            if (an.Find(d, [](const Node *n) {
                 auto x = Is<Dot>(n);
-                return x && x->fieldidx >= 0;
-            });
-            if (c) {
-                auto f = FieldOfDot(Is<Dot>(c));
-                if (f && f->isconst) return nullptr;
-            }
+                if (!x || x->fieldidx < 0) return false;
+                auto f = FieldOfDot(x);
+                return f && f->isconst;
+            })) return nullptr;
         }
     }
     if (IsConstExpr(an, expr)) return nullptr;
@@ -718,9 +725,24 @@ inline QuickFixEdit ByRefBindFix(const Located &loc, string_view message, size_t
                         for (auto &br : ci->branches) lists.push_back(&br.arms);
                     for (auto arms : lists) {
                         for (auto &arm : *arms) {
-                            if (arm.pat.byref || arm.pat.binder != name || !arm.body || !inSpans(arm.body)) continue;
+                            if (arm.pat.byref || arm.pat.binder != name) continue;
                             auto off = an.OffsetOfView(loc.fi->fileidx, arm.pat.binder);
-                            if (off >= 0) return makeBinderFix(loc.fi->fileidx, (size_t)off, false);
+                            if (off < 0) continue;
+                            auto bstart = (size_t)off, bend = bstart + arm.pat.binder.size();
+                            // The checker anchors this error at `arm.body`, while a client
+                            // or binder-anchored diagnostic may point at the binder or pattern.
+                            auto atArm = (arm.body && inSpans(arm.body)) ||
+                                         (start >= bstart && start <= bend);
+                            if (!atArm) {
+                                for (auto &item : arm.pat.items) {
+                                    if (item.lo && inSpans(item.lo)) {
+                                        atArm = true;
+                                        break;
+                                    }
+                                }
+                            }
+                            if (!atArm) continue;
+                            return makeBinderFix(loc.fi->fileidx, bstart, false);
                         }
                     }
                 }

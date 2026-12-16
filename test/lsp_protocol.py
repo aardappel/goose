@@ -1417,6 +1417,78 @@ def check_editor_features(client, fixtures, open_fixture, queries, fail):
         client.diagnostics_for(pool_uri, lambda d: len(d) == 0)
         client.send("textDocument/didClose", {"textDocument": {"uri": pool_uri}}, request=False)
 
+        # Nested mutable field inside a `let` field (§4.4): applying `&p` clears the error.
+        nested_p = qroot / "qf_nested_let.goose"
+        nested_src = (
+            "struct Inner { id: i64 }\n"
+            "struct Outer { let inner: Inner }\n"
+            "fn main() {\n"
+            "    var ps: Outer[>..] = [Outer { inner: Inner { id: 1 } }];\n"
+            "    for p in ps { p.inner.id = 2; }\n"
+            "}\n"
+        )
+        nested_p.write_text(nested_src, encoding="utf-8")
+        nested_uri = uri_of(nested_p)
+        client.send("textDocument/didOpen", {"textDocument": {"uri": nested_uri, "languageId": "goose", "version": 1,
+                                                              "text": nested_src}}, request=False)
+        ndiags = client.diagnostics_for(nested_uri, lambda d: len(d) > 0)
+        got = client.request("textDocument/codeAction", {
+            "textDocument": {"uri": nested_uri}, "range": ndiags[0]["range"],
+            "context": {"diagnostics": ndiags, "only": ["quickfix"]}})
+        act = next((a for a in got or [] if a["title"] == "Bind `p` by reference (`&p`)" and a.get("isPreferred")), None)
+        if not act:
+            fail("nested let-intermediate &p quick fix missing", got)
+        nedits = act["edit"]["changes"].get(nested_uri, act["edit"]["changes"].get(nested_uri.lower(), []))
+        if len(nedits) != 1 or nedits[0]["range"] != {"start": {"line": 4, "character": 8}, "end": {"line": 4, "character": 8}} \
+                or nedits[0]["newText"] != "&":
+            fail("nested let-intermediate &p edit wrong", act)
+        new_nested = nested_src.replace("for p in ps", "for &p in ps", 1)
+        client.send("textDocument/didChange", {"textDocument": {"uri": nested_uri, "version": 2},
+                                               "contentChanges": [{"text": new_nested}]}, request=False)
+        client.diagnostics_for(nested_uri, lambda d: len(d) == 0)
+        client.send("textDocument/didClose", {"textDocument": {"uri": nested_uri}}, request=False)
+
+        # Self-relative match payload: both the compiler's arm-body-anchored diagnostic
+        # (including across lines) and a binder-anchored diagnostic produce `&c`, and
+        # applying `&c` clears the error.
+        rel_p = qroot / "qf_match_relref.goose"
+        rel_src = (
+            "enum Rel { Nil, Cons { v: i64, next: Rel..&<u32>? } }\n"
+            "fn main() {\n"
+            "    var ss: Rel..[>..] = [];\n"
+            "    let s0 .= ss.push(Rel.Nil);\n"
+            "    let s1 .= ss.push(Rel.Cons { v: 1, next: s0 });\n"
+            "    match s1 {\n"
+            "        Cons c =>\n"
+            "            print(c.v),\n"
+            "        Nil => {},\n"
+            "    }\n"
+            "}\n"
+        )
+        rel_p.write_text(rel_src, encoding="utf-8")
+        rel_uri = uri_of(rel_p)
+        client.send("textDocument/didOpen", {"textDocument": {"uri": rel_uri, "languageId": "goose", "version": 1,
+                                                              "text": rel_src}}, request=False)
+        rdiags = client.diagnostics_for(rel_uri, lambda d: len(d) > 0)
+        binder_range = {"start": {"line": 6, "character": 13}, "end": {"line": 6, "character": 14}}
+        for label, diag in (("body-anchored", rdiags[0]),
+                            ("binder-anchored", {**rdiags[0], "range": binder_range})):
+            got = client.request("textDocument/codeAction", {
+                "textDocument": {"uri": rel_uri}, "range": diag["range"],
+                "context": {"diagnostics": [diag], "only": ["quickfix"]}})
+            act = next((a for a in got or [] if a["title"] == "Bind `c` by reference (`&c`)" and a.get("isPreferred")), None)
+            if not act:
+                fail(f"self-relative match payload ({label}) &c quick fix missing", got)
+            redits = act["edit"]["changes"].get(rel_uri, act["edit"]["changes"].get(rel_uri.lower(), []))
+            if len(redits) != 1 or redits[0]["range"] != {"start": {"line": 6, "character": 13}, "end": {"line": 6, "character": 13}} \
+                    or redits[0]["newText"] != "&":
+                fail(f"self-relative match payload ({label}) &c edit wrong", act)
+        new_rel = rel_src.replace("Cons c =>", "Cons &c =>", 1)
+        client.send("textDocument/didChange", {"textDocument": {"uri": rel_uri, "version": 2},
+                                               "contentChanges": [{"text": new_rel}]}, request=False)
+        client.diagnostics_for(rel_uri, lambda d: len(d) == 0)
+        client.send("textDocument/didClose", {"textDocument": {"uri": rel_uri}}, request=False)
+
     nowhere = {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}}
     got = client.request("textDocument/codeAction", {**doc, "range": nowhere,
                                                     "context": {"diagnostics": [], "only": ["source.fixAll"]}})
