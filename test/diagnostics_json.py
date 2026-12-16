@@ -108,6 +108,11 @@ def check_diagnostics_json(exe, base):
         for name, source, line, col in (
             ("cr_block_comment.goose", "/* outer /* nested */\r */\nfn main() {}\n", 1, 22),
             ("cr_inside_body.goose", "fn main() {\r\n    print(1);\r    print(2);\r}\n", 2, 14),
+            ("cr_string.goose", 'fn main() { let s = "a\rb"; }\n', 1, 23),
+            ("cr_char.goose", "fn main() { let c = '\r'; }\n", 1, 22),
+            ("cr_raw_open.goose", 'fn main() { let s = """ \r \n"""; }\n', 1, 25),
+            ("cr_raw_single.goose", 'fn main() { let s = """a\rb"""; }\n', 1, 25),
+            ("cr_raw_multi.goose", 'fn main() {\n    let s = """\n        a\rb\n        """;\n}\n', 3, 10),
         ):
             diags, err = both(name, source)
             require(len(diags) == 1 and diags[0]["severity"] == "error" and
@@ -144,6 +149,15 @@ def check_diagnostics_json(exe, base):
         require([d["line"] for d in diags] == [1, 2] and
                 diags[0]["message"] == "NUL character in source" and diags[0]["col"] == 13,
                 "a NUL byte", err + "\n" + json.dumps(diags))
+        for name, source, lines, col in (
+            ("nul_in_string.goose", 'fn main() {\n    let s = "a\0b";\n}\nfn f() { let x: i64 = ; }\n', [2, 4], 15),
+            ("nul_in_raw.goose", 'fn main() {\n    let s = """\n        a\0b\n        """;\n    let x: i64 = ;\n}\n', [3, 5], 10),
+            ("nul_in_comment.goose", "fn main() {}\n/* outer\n   /* inner \0 */ end */\nfn f() { let x: i64 = ; }\n", [3, 4], 13),
+        ):
+            diags, err = both(name, source)
+            require([d["line"] for d in diags] == lines and
+                    diags[0]["message"] == "NUL character in source" and diags[0]["col"] == col,
+                    f"{name}: NUL recovery", err + "\n" + json.dumps(diags))
 
         # A typecheck error, over the node it is at, reached through a call:
         # the chain's entries are at the calls that made the instantiations.

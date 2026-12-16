@@ -3081,7 +3081,7 @@ R"GSRT(static GS_AVX2 GS_INLINE __m256i gs_bsm32_test(const gs_bsm32 *m, int k, 
 )GSRT"
 R"GSRT(static GS_AVX2 GS_INLINE __m256i gs_bsm32_tables(const gs_bsm32 *m, __m256i x) {
     __m256i lo = _mm256_shuffle_epi8(m->a, x);
-    __m256i hi = _mm256_shuffle_epi8(m->b, _mm256_xor_si256(x, _mm256_set1_epi8((char)0x80)));
+    __m256i hi = _mm256_shuffle_epi8(m->b, _mm256_xor_si256(x, _mm256_set1_epi8(-128)));
     __m256i bit =
         _mm256_shuffle_epi8(m->c, _mm256_and_si256(_mm256_srli_epi16(x, 4), _mm256_set1_epi8(7)));
     return _mm256_cmpeq_epi8(_mm256_and_si256(_mm256_or_si256(lo, hi), bit), bit);

@@ -2746,6 +2746,40 @@ struct BCE {
         }
     }
 
+    // A write to a non-Ident, non-reference lvalue (a field or element path):
+    // kills what an element store or a field store can change or redirect.
+    void CompoundLvalWriteKill(Node *lval) {
+        auto lt = lval->exprtype;
+        // A value stored in or into an element changes a length only if it holds
+        // one, which only a reference into the element measures, and redirects
+        // what such a reference reads through the element only if it holds a
+        // reference.
+        auto elemwrite = [&] {
+            if (HoldsLen(lt)) ElementLvalKill(lval);
+            if (HoldsRef(lt)) {
+                auto [k, u] = ChainUlt(lval, true);
+                RefSlotWriteKill(k, u, nullptr);
+            }
+        };
+        if (Is<Index>(lval)) return elemwrite();
+        if (lt && !HoldsLen(lt, true)) return;   // Nor can a field write of a value without one.
+        auto ch = ChainOf(lval);
+        if (ch.kind == CH_INDEX) return elemwrite();
+        if (ch.kind == CH_FAIL || !ch.root) {
+            StorageWriteKill(UK_OPAQUE, nullptr, nullptr);
+            return;
+        }
+        if (!ch.anycross) {
+            StorageWriteKill(UK_OWNED, ch.root, ch.root);
+        } else if (ch.rootonlycross) {
+            auto [k, u] = UltOf(ch.root);
+            if (k != UK_STATIC) StorageWriteKill(k, u, ch.root);
+            else RebindKill(ch.root);
+        } else {
+            StorageWriteKill(UK_OPAQUE, nullptr, ch.root);
+        }
+    }
+
     // ------------------------------------------------------------------
     // Judging.
 
@@ -4109,29 +4143,7 @@ inline void BceUnknownWrite(BCE &b, Node *lval) {
             b.StorageWriteKill(BCE::UK_OWNED, v, v);
         return;
     }
-    auto elemwrite = [&] {
-        if (BCE::HoldsLen(lt)) b.ElementLvalKill(lval);
-        if (BCE::HoldsRef(lt)) {
-            auto [k, u] = b.ChainUlt(lval, true);
-            b.RefSlotWriteKill(k, u, nullptr);
-        }
-    };
-    if (Is<Index>(lval)) return elemwrite();
-    auto ch = b.ChainOf(lval);
-    if (ch.kind == BCE::CH_INDEX) return elemwrite();
-    if (ch.kind == BCE::CH_FAIL || !ch.root) {
-        b.StorageWriteKill(BCE::UK_OPAQUE, nullptr, nullptr);
-        return;
-    }
-    if (!ch.anycross) {
-        b.StorageWriteKill(BCE::UK_OWNED, ch.root, ch.root);
-    } else if (ch.rootonlycross) {
-        auto [k, u] = b.UltOf(ch.root);
-        if (k != BCE::UK_STATIC) b.StorageWriteKill(k, u, ch.root);
-        else b.RebindKill(ch.root);
-    } else {
-        b.StorageWriteKill(BCE::UK_OPAQUE, nullptr, ch.root);
-    }
+    b.CompoundLvalWriteKill(lval);
 }
 
 // A struct moved out of its variable leaves the linear slices there empty
@@ -4873,37 +4885,7 @@ inline bool Assign::BceWalk(BCE &b) {
         }
         return true;
     }
-    auto lt = lval->exprtype;
-    // A value stored in or into an element changes a length only if it holds
-    // one, which only a reference into the element measures, and redirects
-    // what such a reference reads through the element only if it holds a
-    // reference.
-    auto elemwrite = [&] {
-        if (BCE::HoldsLen(lt)) b.ElementLvalKill(lval);
-        if (BCE::HoldsRef(lt)) {
-            auto [k, u] = b.ChainUlt(lval, true);
-            b.RefSlotWriteKill(k, u, nullptr);
-        }
-        return true;
-    };
-    if (Is<Index>(lval)) return elemwrite();
-    if (lt && !BCE::HoldsLen(lt, true))
-        return true;                    // Nor can a field write of a value without one.
-    auto ch = b.ChainOf(lval);
-    if (ch.kind == BCE::CH_INDEX) return elemwrite();
-    if (ch.kind == BCE::CH_FAIL || !ch.root) {
-        b.StorageWriteKill(BCE::UK_OPAQUE, nullptr, nullptr);
-        return true;
-    }
-    if (!ch.anycross) {
-        b.StorageWriteKill(BCE::UK_OWNED, ch.root, ch.root);
-    } else if (ch.rootonlycross) {
-        auto [k, u] = b.UltOf(ch.root);
-        if (k != BCE::UK_STATIC) b.StorageWriteKill(k, u, ch.root);
-        else b.RebindKill(ch.root);
-    } else {
-        b.StorageWriteKill(BCE::UK_OPAQUE, nullptr, ch.root);
-    }
+    b.CompoundLvalWriteKill(lval);
     return true;
 }
 

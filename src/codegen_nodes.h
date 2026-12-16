@@ -1344,15 +1344,12 @@ inline void ForLoop::CgStmt(CodeGen &cg) {
         } else if (IsRelRef(v.elem)) {
             // A relative-reference element bound by value: the binding is the
             // decoded pointer, as indexing the array would give (§3.9).
-            auto fa = cg.T();
-            cg.L("uint8_t *", fa, " = (uint8_t *)&", elem, ";");
-            auto off = cg.T();
-            cg.L("int64_t ", off, " = (int64_t)*(", cg.RelCT(v.elem), " *)(", fa, ");");
-            auto target = cat("(", cg.CT(et), ")(", cg.RelTarget(v.elem, fa, off), ")");
-            if (v.elem->ref->optional)
-                cg.L(cg.CT(et), " ", iv, " = ", off, " ? ", target, " : NULL;");
-            else
-                cg.L(cg.CT(et), " ", iv, " = ", target, ";");
+            CodeGen::Loc el;
+            el.t = v.elem;
+            el.s = elem;
+            el.val = true;
+            auto vct = cg.CT(et), val = cg.LoadLoc(el, et, line);
+            cg.L(vct, " ", iv, " = ", val, ";");
         } else {
             cg.FixedLocal(et, iv, elem, true);
             cg.vnames[vdef] = iv;

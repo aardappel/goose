@@ -2503,7 +2503,9 @@ inline void TypeCheck::RunDeferKills(int fromscope) {
 }
 
 // The scope of the innermost defer body the code being checked is written
-// in, as InDeferBody finds one; -1 for none.
+// in: one of the scopes of its frame, or of the frames it is lexically in
+// through function values; -1 for none. A nested named function's own scopes
+// end the chain, since its returns and loops are its own.
 inline int TypeCheck::DeferDepth() {
     for (auto fi = (int)frames.size() - 1; fi >= 0;) {
         auto hi = fi + 1 < (int)frames.size() ? frames[fi + 1].scopebase : (int)scopes.size();
@@ -2515,19 +2517,8 @@ inline int TypeCheck::DeferDepth() {
     return -1;
 }
 
-// Whether the code being checked is written in a defer body: one of the
-// scopes of its frame, or of the frames it is lexically in through function
-// values, is a body's. A nested named function's own scopes end the chain,
-// since its returns and loops are its own.
 inline bool TypeCheck::InDeferBody() {
-    for (auto fi = (int)frames.size() - 1; fi >= 0;) {
-        auto hi = fi + 1 < (int)frames.size() ? frames[fi + 1].scopebase : (int)scopes.size();
-        for (auto i = hi - 1; i >= frames[fi].scopebase; i--)
-            if (scopes[i].kind == SK_DEFER) return true;
-        if (!frames[fi].isfunval) break;
-        fi = frames[fi].lexframe;
-    }
-    return false;
+    return DeferDepth() >= 0;
 }
 
 // A use of v in the code being checked: for each defer body the use is

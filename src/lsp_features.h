@@ -1748,12 +1748,7 @@ inline bool References(Workspace &ws, const Json &params, JsonOut &j) {
 }
 
 inline bool IsKeyword(string_view s) {
-    static const set<string_view> keywords = {
-        #define F(t, str) str,
-        TOKENS_KEYWORDS
-        #undef F
-    };
-    return keywords.count(s) > 0;
+    return LookupKeyword(s) != T_IDENT;
 }
 
 inline bool IsIdentifier(string_view s) {

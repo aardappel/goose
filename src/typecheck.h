@@ -1138,7 +1138,9 @@ struct TypeCheck {
                         Error(t->line, cat("variable mode (..) requires an ADT type, not ",
                                            TypeStr(b)));
                     if (b->enu->varmode) return b;
-                    return ast.EnumOf(b->enu->en, b->enu->args, true, t->line);
+                    auto e = ast.EnumOf(b->enu->en, b->enu->args, true, t->line);
+                    if (b->cq) e = ast.ConstOf(e);
+                    return b->lq ? ast.LinearOf(e) : e;
                 }
                 return b;
             }

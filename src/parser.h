@@ -158,7 +158,7 @@ struct Parser {
             case T_DEFER: case T_RETURN: case T_BREAK: case T_CONTINUE:
                 return !declaration;
             default:
-                return AtInline() || AtCheckfree() || AtDeprecated() || AtTrusted() || AtCoro();
+                return AtFnModifier();
         }
     }
 
@@ -307,7 +307,7 @@ struct Parser {
     bool AtInline() {
         if (lex.tok != T_IDENT || lex.attr != "inline") return false;
         auto next = lex.PeekTok();
-        return next == T_FN || next == T_RECURSIVE || next == T_THREADFN;
+        return next == T_FN || next == T_RECURSIVE || next == T_THREADFN || next == T_IDENT;
     }
 
     // `checkfree` likewise, before the rest of a declaration's modifiers
@@ -316,7 +316,7 @@ struct Parser {
         if (lex.tok != T_IDENT || lex.attr != "checkfree") return false;
         auto next = lex.PeekTok();
         return next == T_FN || next == T_RECURSIVE || next == T_THREADFN || next == T_SIMD ||
-               next == T_EXTERN || next == T_IDENT;
+               next == T_EXTERN || next == T_EXPORT || next == T_IDENT;
     }
 
     // The tokens after `deprecated` (and its optional message) are a function
@@ -350,13 +350,17 @@ struct Parser {
     bool AtTrusted() {
         if (lex.tok != T_IDENT || lex.attr != "trusted") return false;
         auto next = lex.PeekTok();
-        return next == T_FN || next == T_RECURSIVE || next == T_SIMD || next == T_IDENT ||
-               next == T_EXTERN || next == T_EXPORT;
+        return next == T_FN || next == T_RECURSIVE || next == T_THREADFN || next == T_SIMD ||
+               next == T_EXTERN || next == T_EXPORT || next == T_IDENT;
     }
 
     // `coro` likewise, before `fn` (docs/design/coroutines.md 4.1).
     bool AtCoro() {
         return lex.tok == T_IDENT && lex.attr == "coro" && lex.PeekTok() == T_FN;
+    }
+
+    bool AtFnModifier() {
+        return AtInline() || AtCheckfree() || AtDeprecated() || AtTrusted() || AtCoro();
     }
     // Whether the code being parsed is in the body of a `coro fn`, where
     // `yield` begins a yield and is a name nowhere else. A function nested
@@ -588,7 +592,7 @@ struct Parser {
             ParseStructDecl(true);
             return;
         }
-        if (AtInline() || AtCheckfree() || AtDeprecated() || AtTrusted() || AtCoro()) goto fndecl;
+        if (AtFnModifier()) goto fndecl;
         switch (lex.tok) {
             case T_STRUCT: ParseStructDecl(); return;
             case T_ENUM:   ParseEnumDecl();   return;
@@ -889,17 +893,19 @@ struct Parser {
             }
         }
         auto checkfree = false;
-        if (AtCheckfree()) {
-            checkfree = true;
-            lex.Next();
-        }
-        auto trusted = [&]() {
-            if (!AtTrusted()) return;
-            if (sf->trusted) Error("trusted repeated in a function declaration");
-            sf->trusted = true;
-            lex.Next();
+        auto quals = [&]() {
+            while (AtCheckfree() || AtTrusted()) {
+                if (AtCheckfree()) {
+                    if (checkfree) Error("checkfree repeated in a function declaration");
+                    checkfree = true;
+                } else {
+                    if (sf->trusted) Error("trusted repeated in a function declaration");
+                    sf->trusted = true;
+                }
+                lex.Next();
+            }
         };
-        trusted();
+        quals();
         if (lex.tok == T_EXPORT) {
             if (sf->isextern) Error("export fn cannot be extern");
             sf->isexport = true;
@@ -926,11 +932,7 @@ struct Parser {
                 lex.Next();
             }
         }
-        trusted();
-        if (!checkfree && AtCheckfree()) {
-            checkfree = true;
-            lex.Next();
-        }
+        quals();
         if (checkfree && sf->isextern)
             Error("extern fn cannot be checkfree: it has no body to check");
         if (sf->trusted && sf->isextern)
@@ -2480,7 +2482,7 @@ struct Parser {
     // One statement of b, or its tail; returns false once the block has
     // ended (its `}` consumed, by a guard's rest of the block included).
     bool ParseStatement(Block *b) {
-        if (AtInline() || AtCheckfree() || AtDeprecated() || AtTrusted() || AtCoro())
+        if (AtFnModifier())
             goto nestedfndecl;
         switch (lex.tok) {
             case T_LET: case T_VAR: case T_CONST: case T_REUSABLE: {
@@ -2588,7 +2590,7 @@ struct Parser {
                 case T_SIMD:
                     Error(cat("defer takes a statement or a block, not `", TokStr(), "`"));
                 default:
-                    if (AtDeprecated())
+                    if (AtFnModifier())
                         Error(cat("defer takes a statement or a block, not `", TokStr(), "`"));
                     break;
             }
