@@ -3287,8 +3287,10 @@ struct TypeCheck {
     // function it calls. The location assigned is `lval`, of type `target`.
     void CheckBuiltUses(Node *rhs, Node *lval, TypeExpr *target, const Roots &built,
                         TypeExpr *arr);
-    Alias ReachesBuilt(VarDef *v, VarDef *built, bool exact, Node *lval, TypeExpr *target,
+    Alias ReachesBuilt(VarDef *v, int field, const RootAlt &built, Node *lval, TypeExpr *target,
                        TypeExpr *arr, VarDef *&root);
+    Alias OwnsBuilt(const RootAlt &owner, TypeExpr *ot, int field, const RootAlt &built,
+                    Node *lval, TypeExpr *target);
     bool MayHoldBuilt(TypeExpr *y, Node *lval, TypeExpr *target);
     template<typename F, typename G> void EachUse(Node *n, F named, G called);
     bool FieldsApart(Node *use, Node *lval, TypeExpr *target);

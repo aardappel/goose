@@ -3503,36 +3503,45 @@ static bool EscapingBreak(Node *n) {
 // Whether the rest of the statement being checked (LaterOperands) may take a
 // reference or slice out of v: it names v other than to read a field path
 // whose value holds none, itself or in a nested function it calls. Syntactic,
-// as UsedAfter is: a field path is resolved by name against v's type.
+// as UsedAfter is: a field path is resolved by name against v's type. A root
+// struct's field has no name of its own, so what is asked is whether its
+// owner is named other than to read another field.
 inline bool TypeCheck::ExposedLater(VarDef *v) {
+    string_view field;
+    if (v->componentowner && v->type) {
+        field = GetStructInst(v->componentbase)->st->fields[v->componentfield].name;
+        v = v->componentowner;
+    }
     optional<vector<SFunction *>> functions;
     auto vframe = FrameOfScope(Depth(v) - 1);
-    // The type of the field path `n` reads starting at v, or null.
-    auto fieldtype = [&](Node *n) -> TypeExpr * {
+    // Whether the field path `n` reads starting at v exposes it; nothing
+    // where n is no such path.
+    auto pathexposes = [&](Node *n) -> optional<bool> {
         vector<string_view> names;
         while (auto d = Is<Dot>(n)) {
             names.push_back(d->name);
             n = d->obj;
         }
         auto id = Is<Ident>(n);
-        if (!id || id->name != v->name || names.empty() || !v->type) return nullptr;
+        if (!id || id->name != v->name || names.empty() || !v->type) return nullopt;
+        if (!field.empty() && names.back() != field) return false;
         auto t = v->type;
         if (t->kind == TY_REF) t = t->ref->sub;
         for (auto i = names.size(); i-- > 0;) {
-            if (t->kind != TY_STRUCT) return nullptr;
+            if (t->kind != TY_STRUCT) return nullopt;
             auto inst = GetStructInst(t);
             TypeExpr *ft = nullptr;
             for (size_t k = 0; k < inst->st->fields.size() && k < inst->ftypes.size(); k++)
                 if (inst->st->fields[k].name == names[i]) ft = inst->ftypes[k];
-            if (!ft) return nullptr;
+            if (!ft) return nullopt;
             t = ft;
         }
-        return t;
+        return HoldsPlainRef(t);
     };
     function<bool(Node *)> exposes = [&](Node *n) -> bool {
         set<SFunction *> seen;
         if (!n || !MentionsName(n, v->name, seen, functions)) return false;
-        if (auto ft = fieldtype(n)) return HoldsPlainRef(ft);
+        if (auto p = pathexposes(n)) return *p;
         if (Is<Ident>(n)) return true;
         // A mention by a nested function the node calls, not by its operands.
         auto inchild = false, any = false;

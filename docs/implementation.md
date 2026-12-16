@@ -2947,6 +2947,11 @@ walks it for anything that may use the array:
   for growth, with `AL_DEFER` going to `growconflicts`). `MayHoldBuilt`
   accepts the location's type, a resizable on its tail path, or, for a
   field path, storage holding its holder by value;
+* a root struct, or a reference to one, whose fields are storage of their
+  own (`OwnsBuilt`): a root that is one of its components names the field
+  under construction, which the identifier's path may read or be apart
+  from. Behind a root that names no storage, a parameter's class or a
+  bound, it may be any field that can be the location;
 * for each call, and each specialization it may run (`spec`, `dispatch`,
   `fmtspecs`), what that callee's body and its callees' bodies name outside
   their own activations (`NamedOutside`, walking the checked bodies with

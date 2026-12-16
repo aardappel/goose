@@ -4304,24 +4304,51 @@ inline bool TypeCheck::MayHoldBuilt(TypeExpr *y, Node *lval, TypeExpr *target) {
 // is the array's variable or the value holding it, or a reference to storage
 // that can be or hold the location (MayHoldBuilt). A slice, or a reference
 // to anything else, points into the old elements, which the shrink the
-// assignment starts with keeps from being used (§5.1), or elsewhere.
-inline TypeCheck::Alias TypeCheck::ReachesBuilt(VarDef *v, VarDef *built, bool exact,
+// assignment starts with keeps from being used (§5.1), or elsewhere. A root
+// struct, or a reference to one, leads to the arrays of its fields: the one
+// read, `field`, or all of them where that is -1.
+inline TypeCheck::Alias TypeCheck::ReachesBuilt(VarDef *v, int field, const RootAlt &built,
                                                 Node *lval, TypeExpr *target, TypeExpr *arr,
                                                 VarDef *&root) {
     auto t = v->type;
     if (!t || t->kind == TY_SLICE || IsRelRef(t))
         return AL_NO;
     auto isref = t->kind == TY_REF;
-    if (isref ? !MayHoldBuilt(t->ref->sub, lval, target) : !CanContain(t, arr)) return AL_NO;
+    auto held = isref ? t->ref->sub : t;
+    auto owner = ClassOf(held) == SC_ROOT;
+    if (!owner && (isref ? !MayHoldBuilt(held, lval, target) : !CanContain(t, arr))) return AL_NO;
     auto roots = isref ? RefRootsOf(v) : RootsOf(v);
     auto worst = AL_NO;
     for (auto &a : roots.alts) {
-        auto may = MayAliasRoots(a.root, a.exact, built, exact);
+        auto may = owner ? OwnsBuilt(a, held, field, built, lval, target)
+                         : MayAliasRoots(a.root, a.exact, built.root, built.exact);
         if (may == AL_NO) continue;
         if (worst == AL_NO || may == AL_YES) root = a.root;
         worst = may == AL_YES ? AL_YES : worst == AL_YES ? AL_YES : AL_DEFER;
     }
     return worst;
+}
+
+// Whether `field` of the root struct of type ot at `owner`, or any of its
+// fields where that is -1, can be the storage under construction at `built`.
+// That lies in a root struct only as one of its fields (§3.4), which the
+// root says, or behind a root that names no storage of its own: a
+// parameter's class, or a bound.
+inline TypeCheck::Alias TypeCheck::OwnsBuilt(const RootAlt &owner, TypeExpr *ot, int field,
+                                             const RootAlt &built, Node *lval, TypeExpr *target) {
+    auto b = built.root;
+    ot = ast.PlainOf(ot);
+    if (b->componentbase && (built.exact || built.projected)) {
+        if (!TypeEq(b->componentbase, ot) || (field >= 0 && field != b->componentfield))
+            return AL_NO;
+        return MayAliasRoots(owner.root, owner.exact, b->componentowner, built.exact);
+    }
+    if (built.exact && !IsClassRoot(b)) return AL_NO;
+    auto &fts = GetStructInst(ot)->ftypes;
+    for (size_t i = 0; i < fts.size(); i++)
+        if ((field < 0 || (int)i == field) && MayHoldBuilt(fts[i], lval, target))
+            return MayAliasRoots(owner.root, owner.exact, b, built.exact);
+    return AL_NO;
 }
 
 // The array a whole assignment replaces has no contents while the
@@ -4350,16 +4377,18 @@ inline void TypeCheck::CheckBuiltUses(Node *rhs, Node *lval, TypeExpr *target,
         if (may == AL_YES) Error(at, msg);
         growconflicts.push_back({ at, CurRealFrame().spec, root, b, msg });
     };
-    auto check = [&](Node *at, VarDef *v, const string &how, const string &via) {
+    auto check = [&](Node *at, VarDef *v, int field, const string &how, const string &via) {
         for (auto &b : built.alts) {
             if (!b.root || IsTemp(b.root)) continue;
             VarDef *root = nullptr;
-            auto may = ReachesBuilt(v, b.root, b.exact, lval, target, arr, root);
+            auto may = ReachesBuilt(v, field, b, lval, target, arr, root);
             if (may == AL_NO) continue;
             // The reference the assignment writes through needs no mention.
             auto refers = v->type->kind == TY_REF && v != lvvar;
-            auto why = via.empty() ? (refers ? cat(v->name, " may refer to ", what) : string())
-                                   : cat(via, refers ? cat(", which may refer to ", what) : "");
+            auto verb = refers && ClassOf(v->type->ref->sub) == SC_ROOT ? " may lead to "
+                                                                        : " may refer to ";
+            auto why = via.empty() ? (refers ? cat(v->name, verb, what) : string())
+                                   : cat(via, refers ? cat(", which", verb, what) : "");
             report(at, may, root, b.root, how, why);
         }
     };
@@ -4380,9 +4409,13 @@ inline void TypeCheck::CheckBuiltUses(Node *rhs, Node *lval, TypeExpr *target,
         if (!v || !v->type || !vt) return;
         vector<TypeExpr *> reached;
         ReachedThroughRefs(vt, reached);
-        if (none_of(reached.begin(), reached.end(),
-                    [&](TypeExpr *y) { return MayHoldBuilt(y, lval, target); }))
-            return;
+        auto leads = false;
+        vector<TypeExpr *> owners;
+        for (auto y : reached) {
+            leads = leads || MayHoldBuilt(y, lval, target);
+            if (ClassOf(y) == SC_ROOT) owners.push_back(y);
+        }
+        if (!leads && owners.empty()) return;
         Roots at;
         if (IsRefOrSlice(v->type)) at = Bounds(RefRootsOf(v));
         else if (!v->isglobal && !v->contents.Unknown()) at = v->contents;
@@ -4390,7 +4423,9 @@ inline void TypeCheck::CheckBuiltUses(Node *rhs, Node *lval, TypeExpr *target,
         for (auto &b : built.alts) {
             if (!b.root || IsTemp(b.root)) continue;
             for (auto &a : at.alts) {
-                auto may = MayAliasRoots(a.root, a.exact, b.root, b.exact);
+                auto may = leads ? MayAliasRoots(a.root, a.exact, b.root, b.exact) : AL_NO;
+                for (auto ot : owners)
+                    if (may == AL_NO) may = OwnsBuilt(a, ot, -1, b, lval, target);
                 if (may == AL_NO) continue;
                 report(id, may, a.root, b.root, cat("use ", ExprStr(path)),
                        cat(ExprStr(path), " may refer to ", what));
@@ -4401,14 +4436,17 @@ inline void TypeCheck::CheckBuiltUses(Node *rhs, Node *lval, TypeExpr *target,
     EachUse(rhs,
             [&](Ident *id, Node *path) {
                 if (FieldsApart(path, lval, target)) return;
-                check(id, id->vdef, cat("use ", ExprStr(path)), string());
+                // The field of id's own value that the path starts with.
+                auto field = -1;
+                for (auto d = Is<Dot>(path); d; d = Is<Dot>(d->obj)) field = d->fieldidx;
+                check(id, id->vdef, field, cat("use ", ExprStr(path)), string());
                 if (path != id) checkread(id, path);
             },
             [&](Call *c, FnSpec *sp) {
                 vector<VarDef *> named;
                 auto pending = NamedOutside(sp, named);
                 for (auto v : named)
-                    check(c, v, cat("call ", sp->sf->name),
+                    check(c, v, -1, cat("call ", sp->sf->name),
                           cat(sp->sf->name, pending ? ", still being checked, may use "
                                                     : " uses ", v->name));
             });
