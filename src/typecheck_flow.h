@@ -1817,13 +1817,10 @@ inline Val TypeCheck::CheckMatch(MatchExpr *m, TypeExpr *expected, bool wantvalu
                 ArmRange r;
                 r.lo = PatternValue(pi.lo, ul);
                 auto end = pi.hi ? PatternValue(pi.hi, uh) : r.lo;
-                // Pattern values must fit the scrutinee's type (a u64
-                // scrutinee accepts any 64-bit pattern).
-                if (sit != IS_U64) {
-                    if (!FitsIntStorage(r.lo, ul, sit) || (pi.hi && !FitsIntStorage(end, uh, sit)))
-                        Error(arm.body, cat("match pattern does not fit the scrutinee "
-                                            "type ", TypeStr(st)));
-                }
+                // Pattern values must fit the scrutinee's type (§8.1).
+                if (!FitsIntStorage(r.lo, ul, sit) || (pi.hi && !FitsIntStorage(end, uh, sit)))
+                    Error(arm.body, cat("match pattern does not fit the scrutinee "
+                                        "type ", TypeStr(st)));
                 // The arm keeps the last value it matches: the value past it,
                 // which a range's end names, does not exist at the top of a type.
                 r.hi = r.lo;
