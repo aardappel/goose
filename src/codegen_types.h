@@ -367,10 +367,14 @@ inline string CodeGen::Sanitize(string_view ns, string_view name) {
 }
 
 inline string CodeGen::Unique(string base) {
-    if (!used.count(base)) { used.insert(base); return base; }
+    // A global name assigned while a function is being emitted must also avoid
+    // that function's locals, which were allocated before it and may shadow it
+    // in C (a local `d` and the typedef of `struct d` both spell `d_g`).
+    auto taken = [&](const string &s) { return used.count(s) || fnused.count(s); };
+    if (!taken(base)) { used.insert(base); return base; }
     for (auto n = 2;; n++) {
         auto s = cat(base, "_", n);
-        if (!used.count(s)) { used.insert(s); return s; }
+        if (!taken(s)) { used.insert(s); return s; }
     }
 }
 
