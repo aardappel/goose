@@ -262,10 +262,10 @@ fn neg_match_fixed_mode() {
 }
 
 // Nested field/index/slice paths and read-only specializations:
-// In Goose (§4.4), `let` on an intermediate field forbids only whole-field
-// assignment, so mutating writable contents inside it is valid once `&` is
-// added; `const` anywhere along the path (§9.5), a leaf `let` field (§4.4),
-// or a read-only specialization must offer no quick fix.
+// When a copy binder's own underlying storage is writable, the checker's
+// `Diagnostic::fix` offers `&x` as the message recommends (letting a follow-up
+// diagnostic name any `const` or `let` field/element on the path); read-only
+// specializations and non-writable iterables/scrutinees offer no quick fix.
 struct Bag { xs: i64[..4] }
 struct OuterConst { const inner: Pt }
 struct OuterLetConst { let inner: const Pt }
@@ -534,6 +534,24 @@ fn qf_match_call_writable_ref() {
     }
 }
 
+fn qf_const_for_let() {
+    let total = 0;
+    const for <C> in [1, 2, 3] { total += C; }
+    print(total);
+}
+
+fn qf_for_const_ref_array() {
+    var a = Pt { x: 1, y: 2 };
+    const rs: Pt&[1] = [a];
+    for r in rs { r.x = 2; }
+}
+
+fn qf_for_to_bytes() {
+    var p = [Pt { x: 1, y: 2 }];
+    var xs: u8[..16][>..] = [];
+    for x in xs { p.to_bytes(x); }
+}
+
 fn main() {}
 
 // lsp: error 24
@@ -602,6 +620,9 @@ fn main() {}
 // lsp: error 514
 // lsp: error 523
 // lsp: error 532
+// lsp: error 539
+// lsp: error 546
+// lsp: error 552
 // lsp: action 24 "Change `let` to `var`" @23 -> "    var x = 1;"
 // lsp: action 30 "Change `let` to `var`" @29 -> "    var x = 1;"
 // lsp: action 36 "Change `let` to `var`" @35 -> "    var x = 1;"
@@ -635,23 +656,23 @@ fn main() {}
 // lsp: action 224 none
 // lsp: action 231 none
 // lsp: action 238 none
-// lsp: action 245 none
-// lsp: action 252 none
+// lsp: action 245 "Bind `s` by reference (`&s`)" @244 -> "    for &s in ss {"
+// lsp: action 252 "Bind `r` by reference (`&r`)" @251 -> "    for &r in rs {"
 // lsp: action 259 none
 // lsp: action 286 "Bind `p` by reference (`&p`)" @285 -> "    for &p in ps {"
 // lsp: action 293 "Bind `p` by reference (`&p`)" @292 -> "    for &p in ps {"
 // lsp: action 300 "Bind `p` by reference (`&p`)" @299 -> "    for &p in ps {"
 // lsp: action 308 "Bind `a` by reference (`&a`)" @308 -> "        A &a => { a.linner.x = 5; },"
-// lsp: action 316 none
-// lsp: action 323 none
-// lsp: action 330 none
-// lsp: action 337 none
-// lsp: action 344 none
-// lsp: action 351 none
-// lsp: action 359 none
-// lsp: action 366 none
-// lsp: action 374 none
-// lsp: action 383 none
+// lsp: action 316 "Bind `p` by reference (`&p`)" @315 -> "    for &p in ps {"
+// lsp: action 323 "Bind `p` by reference (`&p`)" @322 -> "    for &p in ps {"
+// lsp: action 330 "Bind `p` by reference (`&p`)" @329 -> "    for &p in ps {"
+// lsp: action 337 "Bind `p` by reference (`&p`)" @336 -> "    for &p in ps {"
+// lsp: action 344 "Bind `p` by reference (`&p`)" @343 -> "    for &p in ps {"
+// lsp: action 351 "Bind `p` by reference (`&p`)" @350 -> "    for &p in ps {"
+// lsp: action 359 "Bind `p` by reference (`&p`)" @358 -> "    for &p in ps {"
+// lsp: action 366 "Bind `p` by reference (`&p`)" @365 -> "    for &p in ps {"
+// lsp: action 374 "Bind `a` by reference (`&a`)" @374 -> "        A &a => { a.cinner.x = 5; },"
+// lsp: action 383 "Bind `a` by reference (`&a`)" @383 -> "        A &a => { a.rec.id = 5; },"
 // lsp: action 395 none
 // lsp: action 408 none
 // lsp: action 419 "Bind `c` by reference (`&c`)" @418 -> "        Cons &c =>"
@@ -665,6 +686,9 @@ fn main() {}
 // lsp: action 488 none
 // lsp: action 499 none
 // lsp: action 506 "Bind `b` by reference (`&b`)" @505 -> "    for &b in bs {"
-// lsp: action 514 none
+// lsp: action 514 "Bind `p` by reference (`&p`)" @513 -> "    for &p in ps {"
 // lsp: action 523 none
 // lsp: action 532 "Bind `a` by reference (`&a`)" @532 -> "        A &a => { a.x = 2; },"
+// lsp: action 539 "Change `let` to `var`" @538 -> "    var total = 0;"
+// lsp: action 546 "Bind `r` by reference (`&r`)" @546 -> "    for &r in rs { r.x = 2; }"
+// lsp: action 552 "Bind `x` by reference (`&x`)" @552 -> "    for &x in xs { p.to_bytes(x); }"

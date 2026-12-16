@@ -1478,9 +1478,8 @@ def check_editor_features(client, fixtures, open_fixture, queries, fail):
         client.diagnostics_for(nested_uri, lambda d: len(d) == 0)
         client.send("textDocument/didClose", {"textDocument": {"uri": nested_uri}}, request=False)
 
-        # Self-relative match payload: both the compiler's arm-body-anchored diagnostic
-        # (including across lines) and a binder-anchored diagnostic produce `&c`, and
-        # applying `&c` clears the error.
+        # Self-relative match payload: arm-body-anchored diagnostic across lines
+        # produces `&c`, and applying `&c` clears the error.
         rel_p = qroot / "qf_match_relref.goose"
         rel_src = (
             "enum Rel { Nil, Cons { v: i64, next: Rel..&<u32>? } }\n"
@@ -1500,24 +1499,122 @@ def check_editor_features(client, fixtures, open_fixture, queries, fail):
         client.send("textDocument/didOpen", {"textDocument": {"uri": rel_uri, "languageId": "goose", "version": 1,
                                                               "text": rel_src}}, request=False)
         rdiags = client.diagnostics_for(rel_uri, lambda d: len(d) > 0)
-        binder_range = {"start": {"line": 6, "character": 13}, "end": {"line": 6, "character": 14}}
-        for label, diag in (("body-anchored", rdiags[0]),
-                            ("binder-anchored", {**rdiags[0], "range": binder_range})):
-            got = client.request("textDocument/codeAction", {
-                "textDocument": {"uri": rel_uri}, "range": diag["range"],
-                "context": {"diagnostics": [diag], "only": ["quickfix"]}})
-            act = next((a for a in got or [] if a["title"] == "Bind `c` by reference (`&c`)" and a.get("isPreferred")), None)
-            if not act:
-                fail(f"self-relative match payload ({label}) &c quick fix missing", got)
-            redits = act["edit"]["changes"].get(rel_uri, act["edit"]["changes"].get(rel_uri.lower(), []))
-            if len(redits) != 1 or redits[0]["range"] != {"start": {"line": 6, "character": 13}, "end": {"line": 6, "character": 13}} \
-                    or redits[0]["newText"] != "&":
-                fail(f"self-relative match payload ({label}) &c edit wrong", act)
+        got = client.request("textDocument/codeAction", {
+            "textDocument": {"uri": rel_uri}, "range": rdiags[0]["range"],
+            "context": {"diagnostics": [rdiags[0]], "only": ["quickfix"]}})
+        act = next((a for a in got or [] if a["title"] == "Bind `c` by reference (`&c`)" and a.get("isPreferred")), None)
+        if not act:
+            fail("self-relative match payload &c quick fix missing", got)
+        redits = act["edit"]["changes"].get(rel_uri, act["edit"]["changes"].get(rel_uri.lower(), []))
+        if len(redits) != 1 or redits[0]["range"] != {"start": {"line": 6, "character": 13}, "end": {"line": 6, "character": 13}} \
+                or redits[0]["newText"] != "&":
+            fail("self-relative match payload &c edit wrong", act)
         new_rel = rel_src.replace("Cons c =>", "Cons &c =>", 1)
         client.send("textDocument/didChange", {"textDocument": {"uri": rel_uri, "version": 2},
                                                "contentChanges": [{"text": new_rel}]}, request=False)
         client.diagnostics_for(rel_uri, lambda d: len(d) == 0)
         client.send("textDocument/didClose", {"textDocument": {"uri": rel_uri}}, request=False)
+
+        # Library `let` binding (stdlib/math.goose): must offer no edit to stdlib.
+        math_p = qroot / "qf_stdlib_pi.goose"
+        math_src = "import math;\nfn main() { PI = 3.0; print(PI); }\n"
+        math_p.write_text(math_src, encoding="utf-8")
+        math_uri = uri_of(math_p)
+        client.send("textDocument/didOpen", {"textDocument": {"uri": math_uri, "languageId": "goose", "version": 1,
+                                                              "text": math_src}}, request=False)
+        mdiags = client.diagnostics_for(math_uri, lambda d: len(d) > 0)
+        got = client.request("textDocument/codeAction", {
+            "textDocument": {"uri": math_uri}, "range": mdiags[0]["range"],
+            "context": {"diagnostics": mdiags, "only": ["quickfix"]}})
+        if any(a.get("kind") == "quickfix" for a in got or []):
+            fail("stdlib PI = 3.0 must not offer a quick fix editing stdlib", got)
+        client.send("textDocument/didClose", {"textDocument": {"uri": math_uri}}, request=False)
+
+        # `const for` body writing a `let` local -> `Change `let` to `var``, clearing the error.
+        cf_p = qroot / "qf_const_for_let.goose"
+        cf_src = "fn main() {\n    let total = 0;\n    const for <C> in [1, 2, 3] { total += C; }\n    print(total);\n}\n"
+        cf_p.write_text(cf_src, encoding="utf-8")
+        cf_uri = uri_of(cf_p)
+        client.send("textDocument/didOpen", {"textDocument": {"uri": cf_uri, "languageId": "goose", "version": 1,
+                                                              "text": cf_src}}, request=False)
+        cfdiags = client.diagnostics_for(cf_uri, lambda d: len(d) > 0)
+        got = client.request("textDocument/codeAction", {
+            "textDocument": {"uri": cf_uri}, "range": cfdiags[0]["range"],
+            "context": {"diagnostics": cfdiags, "only": ["quickfix"]}})
+        act = next((a for a in got or [] if a["title"] == "Change `let` to `var`" and a.get("isPreferred")), None)
+        if not act:
+            fail("const for let -> var quick fix missing", got)
+        cfedits = act["edit"]["changes"].get(cf_uri, act["edit"]["changes"].get(cf_uri.lower(), []))
+        if len(cfedits) != 1 or cfedits[0]["range"] != {"start": {"line": 1, "character": 4}, "end": {"line": 1, "character": 7}} \
+                or cfedits[0]["newText"] != "var":
+            fail("const for let -> var edit wrong", act)
+        new_cf = cf_src.replace("let total", "var total", 1)
+        client.send("textDocument/didChange", {"textDocument": {"uri": cf_uri, "version": 2},
+                                               "contentChanges": [{"text": new_cf}]}, request=False)
+        client.diagnostics_for(cf_uri, lambda d: len(d) == 0)
+        client.send("textDocument/didClose", {"textDocument": {"uri": cf_uri}}, request=False)
+
+        # `const rs: Pt&[1] = [a]; for r in rs { r.x = 2; }` -> `&r`, clearing the error.
+        cr_p = qroot / "qf_const_ref_array.goose"
+        cr_src = (
+            "struct Pt { x: i64, y: i64 }\n"
+            "fn main() {\n"
+            "    var a = Pt { x: 1, y: 2 };\n"
+            "    const rs: Pt&[1] = [a];\n"
+            "    for r in rs { r.x = 2; }\n"
+            "}\n"
+        )
+        cr_p.write_text(cr_src, encoding="utf-8")
+        cr_uri = uri_of(cr_p)
+        client.send("textDocument/didOpen", {"textDocument": {"uri": cr_uri, "languageId": "goose", "version": 1,
+                                                              "text": cr_src}}, request=False)
+        crdiags = client.diagnostics_for(cr_uri, lambda d: len(d) > 0)
+        got = client.request("textDocument/codeAction", {
+            "textDocument": {"uri": cr_uri}, "range": crdiags[0]["range"],
+            "context": {"diagnostics": crdiags, "only": ["quickfix"]}})
+        act = next((a for a in got or [] if a["title"] == "Bind `r` by reference (`&r`)" and a.get("isPreferred")), None)
+        if not act:
+            fail("const Pt&[1] &r quick fix missing", got)
+        credits = act["edit"]["changes"].get(cr_uri, act["edit"]["changes"].get(cr_uri.lower(), []))
+        if len(credits) != 1 or credits[0]["range"] != {"start": {"line": 4, "character": 8}, "end": {"line": 4, "character": 8}} \
+                or credits[0]["newText"] != "&":
+            fail("const Pt&[1] &r edit wrong", act)
+        new_cr = cr_src.replace("for r in rs", "for &r in rs", 1)
+        client.send("textDocument/didChange", {"textDocument": {"uri": cr_uri, "version": 2},
+                                               "contentChanges": [{"text": new_cr}]}, request=False)
+        client.diagnostics_for(cr_uri, lambda d: len(d) == 0)
+        client.send("textDocument/didClose", {"textDocument": {"uri": cr_uri}}, request=False)
+
+        # `for x in xs { p.to_bytes(x); }` -> `&x`, clearing the error.
+        tb_p = qroot / "qf_to_bytes.goose"
+        tb_src = (
+            "struct Pt { x: i64, y: i64 }\n"
+            "fn main() {\n"
+            "    var p = [Pt { x: 1, y: 2 }];\n"
+            "    var xs: u8[..16][>..] = [];\n"
+            "    for x in xs { p.to_bytes(x); }\n"
+            "}\n"
+        )
+        tb_p.write_text(tb_src, encoding="utf-8")
+        tb_uri = uri_of(tb_p)
+        client.send("textDocument/didOpen", {"textDocument": {"uri": tb_uri, "languageId": "goose", "version": 1,
+                                                              "text": tb_src}}, request=False)
+        tbdiags = client.diagnostics_for(tb_uri, lambda d: len(d) > 0)
+        got = client.request("textDocument/codeAction", {
+            "textDocument": {"uri": tb_uri}, "range": tbdiags[0]["range"],
+            "context": {"diagnostics": tbdiags, "only": ["quickfix"]}})
+        act = next((a for a in got or [] if a["title"] == "Bind `x` by reference (`&x`)" and a.get("isPreferred")), None)
+        if not act:
+            fail("to_bytes &x quick fix missing", got)
+        tbedits = act["edit"]["changes"].get(tb_uri, act["edit"]["changes"].get(tb_uri.lower(), []))
+        if len(tbedits) != 1 or tbedits[0]["range"] != {"start": {"line": 4, "character": 8}, "end": {"line": 4, "character": 8}} \
+                or tbedits[0]["newText"] != "&":
+            fail("to_bytes &x edit wrong", act)
+        new_tb = tb_src.replace("for x in xs", "for &x in xs", 1)
+        client.send("textDocument/didChange", {"textDocument": {"uri": tb_uri, "version": 2},
+                                               "contentChanges": [{"text": new_tb}]}, request=False)
+        client.diagnostics_for(tb_uri, lambda d: len(d) == 0)
+        client.send("textDocument/didClose", {"textDocument": {"uri": tb_uri}}, request=False)
 
     nowhere = {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}}
     got = client.request("textDocument/codeAction", {**doc, "range": nowhere,

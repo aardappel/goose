@@ -1270,8 +1270,9 @@ inline void TypeCheck::ValidatePool(TypeExpr *t) {
                            "grow-only resizable global (", pool->name, ": T[>..]), not ",
                            pt ? TypeStr(pt) : string("an unresolved type"), " (§3.9)"));
     if (!pool->isvar)
-        Error(t->line, cat("in ", pool->name, ": a relative reference's pool must be a "
-                           "var (§3.9)"));
+        ErrorIn(LocOf(t->line), cat("in ", pool->name, ": a relative reference's pool must be a "
+                                    "var (§3.9)"), Chain(ActiveExpansionTrace()),
+                { (pool->componentowner ? pool->componentowner : pool)->name, false });
     if (!CanContain(pt, t->ref->sub))
         Error(t->line, cat("in ", pool->name, ": ", TypeStr(pool->type),
                            " cannot hold a value of type ", TypeStr(t->ref->sub),

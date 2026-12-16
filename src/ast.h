@@ -1324,10 +1324,6 @@ NODE(MatchExpr)
     BCE_MARK
     Node *scrutinee;
     vector<MatchArm> arms;
-    // Filled by typecheck: whether an enum scrutinee permits `&x` payload
-    // bindings (§3.5) and yields writable references through them (§9.5).
-    bool byrefok = false;
-    bool scrutineewritable = false;
     MatchExpr(Line l, Node *_scrutinee) : Node(l, NKind), scrutinee(_scrutinee) {}
 NODE_END
 
@@ -1407,9 +1403,6 @@ NODE(ForLoop)
     VarDef *vdef = nullptr;
     VarDef *idxdef = nullptr;
     int iterkind = 0;           // IterKind, typecheck.h.
-    // Whether iterating this sequence by reference (`for &x in ...`) yields
-    // writable element references (§9.5).
-    bool iterwritable = false;
     // In a coroutine's body: variables of the loop's own, which a yield in
     // its body keeps in the frame with the binders (R3), where codegen would
     // otherwise keep C temporaries: the counter of a range or count, or the
@@ -1893,6 +1886,7 @@ struct VarDef {
     // write would silently update instead of the element, so none is
     // allowed (§6.5, §8.1).
     bool copybind = false;
+    bool copywritable = false;  // Bound by reference instead, it could be written.
     bool isglobal = false;
     // A global's position in ast.globals' definitions (TypeCheck::NoteNarrowed).
     int globalindex = 0;
