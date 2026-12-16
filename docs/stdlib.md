@@ -1458,6 +1458,8 @@ fn read_f64le(data: const u8[:], at: i64) -> f64, bool    // and read_f64be
 fn read_bytes(data: const u8[:], at: i64, size: i64) -> const u8[:], bool
 fn read_name(data: const u8[:], at: i64, width: i64) -> const u8[:], bool
 fn read_cstring(data: const u8[:], at: i64) -> const u8[:], bool
+fn read_uleb128(data: const u8[:], at: i64) -> u64, i64, bool
+fn read_sleb128(data: const u8[:], at: i64) -> i64, i64, bool
 ```
 
 Offsets and sizes are bytes. Negative values, truncated fields and offsets
@@ -1485,6 +1487,12 @@ let second, found = binary::read_cstring(names);
 assert(found && second == "two" && names.pos == 8);
 ```
 
+`read_uleb128` and `read_sleb128` decode 64-bit unsigned and signed LEB128
+varints (1 to 10 bytes) and return the value, the number of bytes consumed,
+and a success flag. Padded encodings up to 10 bytes are accepted, as formats
+such as WebAssembly and DWARF allow; truncated inputs, sequences longer than
+10 bytes, and values outside `u64` or `i64` return `0, 0, false`.
+
 ### Cursor and bounded subreaders
 
 ```goose
@@ -1495,6 +1503,8 @@ fn read_u16le(r: Reader&) -> u16, bool    // every offset read has a cursor form
 fn read_bytes(r: Reader&, size: i64) -> const u8[:], bool
 fn read_name(r: Reader&, width: i64) -> const u8[:], bool
 fn read_cstring(r: Reader&) -> const u8[:], bool
+fn read_uleb128(r: Reader&) -> u64, bool
+fn read_sleb128(r: Reader&) -> i64, bool
 fn skip(r: Reader&, size: i64) -> bool
 fn subreader(r: Reader&, size: i64) -> Reader, bool
 ```
@@ -1543,20 +1553,28 @@ fn write_u64le(out: u8[>..]&, v: u64)    // and write_u64be
 fn write_i64le(out: u8[>..]&, v: i64)    // and write_i64be
 fn write_f32le(out: u8[>..]&, v: f32)    // and write_f32be
 fn write_f64le(out: u8[>..]&, v: f64)    // and write_f64be
+fn write_uleb128(out: u8[>..]&, v: u64)
+fn write_sleb128(out: u8[>..]&, v: i64)
 ```
 
 Each write appends the value's bytes to `out`, in the order the read of the
 same name takes them, so a write followed by that read gives the value back.
-A float write keeps the value's bits exactly, NaN payloads included. The
-writes cannot fail; `out` grows as an append does.
+A float write keeps the value's bits exactly, NaN payloads included.
+`write_uleb128` and `write_sleb128` emit the shortest 1-to-10-byte LEB128
+encoding. The writes cannot fail; `out` grows as an append does.
 
 ```goose
 var out: u8[>..] = [];
 binary::write_u32be(out, 0x89504E47);    // a signature, most significant byte first
 binary::write_u16le(out, 3);
 binary::write_f32le(out, 1.5);
+binary::write_uleb128(out, 624485);
+binary::write_sleb128(out, -123456);
 let version, version_ok = binary::read_u16le(out, 4);
 assert(version_ok && version == 3);
+let u, ulen, uok = binary::read_uleb128(out, 10);
+let s, slen, sok = binary::read_sleb128(out, 10 + ulen);
+assert(uok && u == 624485 && ulen == 3 && sok && s == -123456 && slen == 3);
 ```
 
 ## base64
