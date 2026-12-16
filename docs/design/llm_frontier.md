@@ -805,10 +805,11 @@ provider over data the server already has from checking. It is the first
 thing to build because every later claim shows up in it.
 
 **Status.** The first cut is `goose claims` ([command_line.md](../command_line.md)
-§4): every fact the pass states carries the set of reasons it rests on (the
+§4.2): every fact the pass states carries the set of reasons it rests on (the
 statement that stated it, and for one made from others, theirs: a join's
 bound rests on each branch's proof, an interval on its operands' bounds, an
-invariant on each write's proof), and a removed check's reasons are the
+invariant on each write's proof, a loop's bound on why its endpoint cannot
+wrap), and a removed check's reasons are the
 union over the shortest proof the query found, named by statement and line
 (or as what every call site passes, an index type, a variable's
 invariant). The proof is looked for first among the function's own

@@ -240,58 +240,103 @@ Use `goose fetch` first for a package not yet in the cache.
 
 ### 4.2. What the compiler proved
 
-```bash
-goose claims -O0 blur.goose
-```
+The compiler removes every bounds check it can prove never fires.
+`goose claims` checks a program as `goose check` does, then prints on stdout
+what it proved about each function: how many checks were removed, what
+their proofs rest on, and which were kept and why. Read it in place of
+re-deriving the bounds by hand, or to see which statement a hot loop owes its
+speed to.
 
-`goose claims` checks the program as `goose check` does, then prints on
-stdout what the compiler proved about each function's bounds checks: how
-many of its checks were removed, what the proof of each removed one rests
-on, each reason with how many checks it served, and every check that was
-kept, with why. It is the certificate of
-[design/llm_frontier.md](design/llm_frontier.md) §3.6, read in place of
-re-deriving the bounds by hand:
+Take this function, whose caller passes any `n`:
 
 ```
-blur (bench/goose/blur.goose:18): checkfree
-  10 of 10 bounds checks removed
+fn total(a: i64[>..]&, n: i64) -> i64 {
+    var s = 0;
+    if n < 0 { return 0; }
+    if n > a.len { return 0; }
+    for i in n - 1 { s += a[i]; }
+    s
+}
+```
+
+`goose claims -O0 total.goose` says about it:
+
+```
+total (total.goose:1)
+  1 of 1 bounds check removed
   by:
-    what every call site passes (10)
-    the for loop at line 19 (10)
-    the for loop at line 20 (10)
-    the declaration of i at line 21 (10)
+    the condition at line 3
+    the condition at line 4
+    the for loop at line 5
+```
+
+Line 4 and the loop keep `i` below `a.len`. Line 3 is there because for the
+smallest `i64` there is, `n - 1` wraps around to the largest. Nothing in the
+loop says so, and the report does.
+
+**Reading the reasons.** Those after `by:` are everything one proof of a check
+rests on. Each is listed once for the function, those that served the most
+checks first, with how many in parentheses where that is more than one:
+
+| Reason | What it stands for |
+|---|---|
+| `the for loop at line N` | The loop's bounds. |
+| `the condition at line N` | The condition of an `if` or a `guard`, or one inside a function inlined at that line. |
+| `the while condition`, `the assert`, `the match at line N` | The same for those. |
+| `the declaration of x`, `the assignment at line N` | The value written. |
+| `a.push(x) at line N`, or another expression | An operation that set a length or computed a bounded value. |
+| `the check of a[i] at line N` | An earlier check: past it, `i` is in range. |
+| `the join after the condition at line N` | Each branch implies the bound. The statements that make it so in each are listed too. |
+| `what every call site passes` | All the calls of the function agree on it. |
+| `the call at line N passing x as p`, `the argument p of the call at line N` | At `-O1` and `-O2`, an argument of an inlined call. |
+| `i >= 0 at every write`, `k <= a.len + 1 at every write` | An invariant of a variable. What the proof of each write rests on is listed too. |
+| `the index type of i`, `the range of i's type`, `the capacity of a` | What a type says. |
+
+A reason in another function names that function (`at line 28 in main`).
+
+**What to rely on.** Where a function loses a statement and a check that was
+removed then stays, the report names that statement, or, if it only leaves
+the function or a loop, the condition it is under. (Rarely, a deletion changes
+where the compiler looks for a proof rather than the proof: an index `a[i]`
+elsewhere in the function is what makes it try `i <= a.len`.) The converse does
+not hold: the compiler may know another proof, so a check can survive the
+deletion of one of its reasons. The function's own statements are preferred to its
+callers': an `assert` that settles a check is named even where the call sites
+pass something tighter. The exception is an index whose range the compiler has
+to compute: a product, a quotient or a sum of two variables, as in
+`a[y * 10 + x]`. It does so once, from the tightest bounds it has, and those
+may be the callers', so the report can say `what every call site passes` where
+asserts in the function would do as well.
+
+**Kept checks** are listed with what is missing. In a function that only
+returns `a[k]`:
+
+```
 guess (claims.goose:12)
   0 of 1 bounds check removed
   kept at line 13: a[k]: nothing shows k >= 0
 ```
 
-The reasons of a removed check are everything one proof of it rests on. A
-reason is a statement that stated a fact (a `for` loop's bounds, an `if`,
-`guard`, `while` or `assert` condition, a declaration or assignment, a push
-or resize, a completed check), the join after an `if` or a `match` whose
-branches each imply a bound, what every call site of a specialization
-passes it, or an invariant of a variable or its type
-(`k <= a.len at every write`, an index type). A bound made from others
-names what they rest on in turn: one an expression computes names the
-statements its operands' bounds came from, one a join makes those of each
-branch, and an invariant what each write's proof rested on. Where the
-function's own statements prove a check, those are its reasons, even if its
-call sites pass something tighter. The compiler may know another proof as
-well, so a check can outlive the deletion of one of its reasons. A reason
-outside the function names the function it is in.
+**Which level.** By default `goose claims` judges at `-O2`, as `goose check` and
+a build do, so the report says what the build removes. A function inlined into
+its callers is then proven by their facts as well, and a check counts as
+removed only where every specialization and inlined copy of it was; a copy
+that a constant argument makes unreachable is not judged. `-O0` inlines
+nothing, so each function is judged as written, the way a reviewer reads it,
+knowing of its callers only what all of them pass. It can keep a check that
+inlining removes, and a `checkfree` function then fails as it would under
+`goose check -O0`.
 
-By default `goose claims` judges at `-O2`, as `goose check` and a build do,
-so the report says what the build removes: a function inlined into its
-callers is proven by their facts as well, and a check counts as removed
-only where every specialization and inlined copy of it was removed. `-O0`
-proves each function on its own, as a reviewer reads it, as above; it can
-keep a check that inlining removes, and a `checkfree` function then fails
-as it would under `goose check -O0`. Only the functions the program reaches
-(from `main`, its exports, its threads and its global initializers) are
-judged: one that nothing calls is not in the report. The standard library's
-functions are left out. A `checkfree` function that keeps a check is still
-the error it is under `goose check`, printed after the report. With
-`--diagnostics json` the report goes to stderr, and stdout is the JSON.
+**What is judged.** Only the functions the program reaches from `main`, its
+exports, its threads and its global initializers: one that nothing calls is
+not in the report. The standard library's are left out. A `checkfree` function
+that keeps a check is still the error it is under `goose check`, printed after
+the report. With `--diagnostics json` the report goes to stderr, and stdout is
+the JSON.
+
+How the compiler finds the reasons is described at the top of `src/bce.h`. The
+idea is the certificate of [design/llm_frontier.md](design/llm_frontier.md)
+§3.6.
 
 ## 5. Options for run, build and check
 
