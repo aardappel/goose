@@ -55,16 +55,48 @@ inline vector<string> ScanModuleNames(const string &dir, bool *readable = nullpt
         if (readable) *readable = false;
         return names;
     }
-    filesystem::recursive_directory_iterator it(base, filesystem::directory_options::skip_permission_denied,
-                                                ec), end;
-    for (; !ec && it != end; it.increment(ec)) {
-        std::error_code fec;
-        if (!it->is_regular_file(fec) || fec) continue;
-        auto rel = it->path().lexically_relative(base).generic_string();
-        string name;
-        if (ModuleNameOfFile(rel, name)) names.push_back(std::move(name));
+    auto complete = true;
+    // An unreadable directory is skipped, not the walk around it: the
+    // modules in its readable siblings are still offered.
+    vector<filesystem::path> pending { base };
+    while (!pending.empty()) {
+        auto current = std::move(pending.back());
+        pending.pop_back();
+        std::error_code dec;
+        filesystem::directory_iterator it(current, dec), end;
+        if (dec) {
+            complete = false;
+            continue;
+        }
+        for (; !dec && it != end; it.increment(dec)) {
+            std::error_code fec;
+            auto p = it->path();
+            auto isdir = it->is_directory(fec);
+            if (fec) {
+                complete = false;
+                continue;
+            }
+            if (isdir) {
+                // Do not follow a directory symlink, as the recursive walk
+                // this replaces did not.
+                auto link = it->is_symlink(fec);
+                if (fec) complete = false;
+                else if (!link) pending.push_back(std::move(p));
+                continue;
+            }
+            auto isfile = it->is_regular_file(fec);
+            if (fec) {
+                complete = false;
+                continue;
+            }
+            if (!isfile) continue;
+            auto rel = p.lexically_relative(base).generic_string();
+            string name;
+            if (ModuleNameOfFile(rel, name)) names.push_back(std::move(name));
+        }
+        if (dec) complete = false;
     }
-    if (readable) *readable = !ec;
+    if (readable) *readable = complete;
     sort(names.begin(), names.end());
     names.erase(unique(names.begin(), names.end()), names.end());
     return names;
@@ -137,6 +169,7 @@ struct Workspace {
         if (dir.empty()) return {};
         auto root = PackageDir(dir);
         auto key = PathKey(root);
+        if (key.empty()) return {};
         vector<string> names;
         if (auto it = modulecache.find(key); it != modulecache.end()) {
             names = it->second;
@@ -149,12 +182,23 @@ struct Workspace {
             }
         }
         set<string> seen(names.begin(), names.end());
+        // `root` is absolute, forward-slashed and ends in a separator, so
+        // `key` is its case-folded form of the same length. Both paths are
+        // normalized the same way; the relative name is taken from the
+        // normalized full path, keeping the case the file has on disk.
+        auto relative = [&](const string &path, string &rel) {
+            auto full = CanonicalPath(path);
+            auto fullkey = PathKey(full);
+            if (full.size() <= root.size() || fullkey.compare(0, key.size(), key) != 0) return false;
+            if (key.back() != '/' && fullkey[key.size()] != '/') return false;
+            rel = full.substr(root.size());
+            return true;
+        };
         for (auto &[k, doc] : open) {
-            if (doc.path.size() <= root.size()) continue;
-            if (PathKey(doc.path).compare(0, key.size(), key) != 0) continue;
+            string rel;
+            if (!relative(doc.path, rel)) continue;
             string name;
-            if (ModuleNameOfFile(string_view(doc.path).substr(root.size()), name) &&
-                seen.insert(name).second)
+            if (ModuleNameOfFile(rel, name) && seen.insert(name).second)
                 names.push_back(std::move(name));
         }
         sort(names.begin(), names.end());

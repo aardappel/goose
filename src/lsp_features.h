@@ -2613,7 +2613,9 @@ inline void MemberCompletions(const Located &loc, size_t dotpos, Completions &ou
 }
 
 // Whether a module name a client has typed is a prefix of a candidate name,
-// ignoring case.
+// ignoring case. Goose's names are case sensitive, but the item inserts the
+// file's own spelling, so a looser filter only helps find it; this is the
+// prefix filtering the spec asks for.
 inline bool ModulePrefixMatches(string_view name, string_view typed) {
     if (typed.size() > name.size()) return false;
     for (size_t i = 0; i < typed.size(); i++)
