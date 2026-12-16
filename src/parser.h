@@ -158,7 +158,7 @@ struct Parser {
             case T_DEFER: case T_RETURN: case T_BREAK: case T_CONTINUE:
                 return !declaration;
             default:
-                return AtInline() || AtCheckfree() || AtDeprecated() || AtTrusted() || AtCoro();
+                return AtFnModifier();
         }
     }
 
@@ -307,7 +307,7 @@ struct Parser {
     bool AtInline() {
         if (lex.tok != T_IDENT || lex.attr != "inline") return false;
         auto next = lex.PeekTok();
-        return next == T_FN || next == T_RECURSIVE || next == T_THREADFN;
+        return next == T_FN || next == T_RECURSIVE || next == T_THREADFN || next == T_IDENT;
     }
 
     // `checkfree` likewise, before the rest of a declaration's modifiers
@@ -316,7 +316,7 @@ struct Parser {
         if (lex.tok != T_IDENT || lex.attr != "checkfree") return false;
         auto next = lex.PeekTok();
         return next == T_FN || next == T_RECURSIVE || next == T_THREADFN || next == T_SIMD ||
-               next == T_EXTERN || next == T_IDENT;
+               next == T_EXTERN || next == T_EXPORT || next == T_IDENT;
     }
 
     // The tokens after `deprecated` (and its optional message) are a function
@@ -350,13 +350,17 @@ struct Parser {
     bool AtTrusted() {
         if (lex.tok != T_IDENT || lex.attr != "trusted") return false;
         auto next = lex.PeekTok();
-        return next == T_FN || next == T_RECURSIVE || next == T_SIMD || next == T_IDENT ||
-               next == T_EXTERN || next == T_EXPORT;
+        return next == T_FN || next == T_RECURSIVE || next == T_THREADFN || next == T_SIMD ||
+               next == T_EXTERN || next == T_EXPORT || next == T_IDENT;
     }
 
     // `coro` likewise, before `fn` (docs/design/coroutines.md 4.1).
     bool AtCoro() {
         return lex.tok == T_IDENT && lex.attr == "coro" && lex.PeekTok() == T_FN;
+    }
+
+    bool AtFnModifier() {
+        return AtInline() || AtCheckfree() || AtDeprecated() || AtTrusted() || AtCoro();
     }
     // Whether the code being parsed is in the body of a `coro fn`, where
     // `yield` begins a yield and is a name nowhere else. A function nested
@@ -588,7 +592,7 @@ struct Parser {
             ParseStructDecl(true);
             return;
         }
-        if (AtInline() || AtCheckfree() || AtDeprecated() || AtTrusted() || AtCoro()) goto fndecl;
+        if (AtFnModifier()) goto fndecl;
         switch (lex.tok) {
             case T_STRUCT: ParseStructDecl(); return;
             case T_ENUM:   ParseEnumDecl();   return;
@@ -653,17 +657,25 @@ struct Parser {
     }
 
     // `kept`, where given, is moved past each whole parameter (ParseMembers).
-    void ParseGenerics(vector<GenericParam> &generics, Ast::DeclMark *kept = nullptr) {
+    void ParseGenerics(vector<GenericParam> &generics, Ast::DeclMark *kept = nullptr,
+                       bool allow_integer = false) {
         if (lex.tok != T_LT) return;
         Role(R_ANGLE_OPEN);
         lex.Next();
         for (;;) {
             GenericParam g;
+            if (IsNext(T_TI64)) {
+                if (!allow_integer) Error("integer generic parameters are supported only on ordinary functions");
+                g.integer = true;
+            }
             g.line = CurLine();
             g.name = ExpectIdent("generic parameter list");
             for (auto &prev : generics)
                 if (prev.name == g.name) Error(cat("duplicate type parameter name: ", g.name));
-            if (IsNext(T_COLON)) g.bound = ParseType();
+            if (IsNext(T_COLON)) {
+                if (g.integer) Error("an integer generic parameter takes no type bound");
+                g.bound = ParseType();
+            }
             generics.push_back(g);
             KeepMember(kept);
             if (!IsNext(T_COMMA)) break;
@@ -680,9 +692,23 @@ struct Parser {
     void BindGenericNames(size_t firsttype, const vector<GenericParam> &generics) {
         for (auto i = firsttype; i < ast.alltypes.size(); i++) {
             auto t = ast.alltypes[i];
+            if (t->kind == TY_ARRAY && t->arr->sizeexpr) {
+                if (auto id = Is<Ident>(t->arr->sizeexpr); id && !id->extentmatched) {
+                    for (auto &g : generics) if (id->name == g.name) {
+                        id->extentmatched = true;
+                        id->generic_extent = g.integer;
+                        if (g.integer) t->arr->sizeparam = g.name;
+                        break;
+                    }
+                }
+            }
             if (t->kind != TY_UNRESOLVED) continue;
             for (auto &g : generics)
-                if (t->named->name == g.name) { t->kind = TY_GENERIC; break; }
+                if (t->named->name == g.name) {
+                    t->kind = TY_GENERIC;
+                    t->named->integerparam = g.integer;
+                    break;
+                }
         }
     }
 
@@ -867,17 +893,19 @@ struct Parser {
             }
         }
         auto checkfree = false;
-        if (AtCheckfree()) {
-            checkfree = true;
-            lex.Next();
-        }
-        auto trusted = [&]() {
-            if (!AtTrusted()) return;
-            if (sf->trusted) Error("trusted repeated in a function declaration");
-            sf->trusted = true;
-            lex.Next();
+        auto quals = [&]() {
+            while (AtCheckfree() || AtTrusted()) {
+                if (AtCheckfree()) {
+                    if (checkfree) Error("checkfree repeated in a function declaration");
+                    checkfree = true;
+                } else {
+                    if (sf->trusted) Error("trusted repeated in a function declaration");
+                    sf->trusted = true;
+                }
+                lex.Next();
+            }
         };
-        trusted();
+        quals();
         if (lex.tok == T_EXPORT) {
             if (sf->isextern) Error("export fn cannot be extern");
             sf->isexport = true;
@@ -904,11 +932,7 @@ struct Parser {
                 lex.Next();
             }
         }
-        trusted();
-        if (!checkfree && AtCheckfree()) {
-            checkfree = true;
-            lex.Next();
-        }
+        quals();
         if (checkfree && sf->isextern)
             Error("extern fn cannot be checkfree: it has no body to check");
         if (sf->trusted && sf->isextern)
@@ -974,7 +998,8 @@ struct Parser {
         // function stands, with no body (SFunction::brokensig). A nested one
         // is lost with the statement it is, as the block recovers.
         auto header = [&](Ast::DeclMark *kept) {
-            ParseGenerics(sf->generics, kept);
+            ParseGenerics(sf->generics, kept,
+                          !sf->iscoro && !sf->isextern && !sf->isexport && !sf->isthread);
             if (lex.tok == T_LPAREN) Role(R_LIST);
             Expect(T_LPAREN, "function declaration");
             while (lex.tok != T_RPAREN) {
@@ -982,6 +1007,9 @@ struct Parser {
                 p.isvar = IsNext(T_VAR);
                 p.line = CurLine();
                 p.name = ExpectIdent("parameter list");
+                for (auto &g : sf->generics)
+                    if (g.integer && g.name == p.name)
+                        Error(cat("parameter ", p.name, " shadows an integer generic parameter"));
                 for (auto &prev : sf->params)
                     if (prev.name == p.name) Error(cat("duplicate parameter name: ", p.name));
                 if (IsNext(T_COLON)) p.type = ParseType();
@@ -1316,6 +1344,7 @@ struct Parser {
                         // `T&<u32 in pool>`: offsets measured from a named
                         // global pool rather than from the field (§3.9).
                         if (IsNext(T_IN)) {
+                            r->ref->poolline = CurLine();
                             r->ref->poolname = ParseStorageName("relative reference pool");
                             r->ref->poolns = curns;
                         }
@@ -1402,6 +1431,7 @@ struct Parser {
                 it->intstorage = t->intstorage;
                 it->ix = ast.NewDetail<TypeIndex>();
                 it->ix->upto = upto;
+                it->ix->line = CurLine();
                 it->ix->name = ParseStorageName(upto ? "bound type" : "index type");
                 it->ix->ns = curns;
                 // It takes no postfix: `u32 in nodes[>..]` would read as an
@@ -2182,9 +2212,14 @@ struct Parser {
             if (cf->source == ES_VARIANTS && cf->types.size() != 1)
                 Error("variants requires exactly one type");
         }
-        auto arity = cf->source == ES_FIELDS || cf->source == ES_VARIANTS ? 2u : 1u;
-        if (cf->names.size() != arity)
-            Error(cat("const for source requires exactly ", arity, " binding(s)"));
+        if (cf->source == ES_FIELDS) {
+            if (cf->names.size() != 2 && cf->names.size() != 3)
+                Error("fields requires two or three bindings");
+        } else {
+            auto arity = cf->source == ES_VARIANTS ? 2u : 1u;
+            if (cf->names.size() != arity)
+                Error(cat("const for source requires exactly ", arity, " binding(s)"));
+        }
         if (initializers) {
             bool defaults = false;
             ParseInitList(cf->inits, defaults, true);
@@ -2447,7 +2482,7 @@ struct Parser {
     // One statement of b, or its tail; returns false once the block has
     // ended (its `}` consumed, by a guard's rest of the block included).
     bool ParseStatement(Block *b) {
-        if (AtInline() || AtCheckfree() || AtDeprecated() || AtTrusted() || AtCoro())
+        if (AtFnModifier())
             goto nestedfndecl;
         switch (lex.tok) {
             case T_LET: case T_VAR: case T_CONST: case T_REUSABLE: {
@@ -2555,7 +2590,7 @@ struct Parser {
                 case T_SIMD:
                     Error(cat("defer takes a statement or a block, not `", TokStr(), "`"));
                 default:
-                    if (AtDeprecated())
+                    if (AtFnModifier())
                         Error(cat("defer takes a statement or a block, not `", TokStr(), "`"));
                     break;
             }

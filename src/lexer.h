@@ -68,6 +68,42 @@ inline const char *TName(TType t) {
     return names[t];
 }
 
+// The keyword spelled `s`, or T_IDENT. Every keyword starts with a..z and is
+// 2..9 bytes long, so a bucketed constexpr table avoids hashing identifiers.
+inline TType LookupKeyword(string_view s) {
+    if (s.size() < 2 || s.size() > 9 || (unsigned)(uint8_t)(s[0] - 'a') >= 26) return T_IDENT;
+    struct Entry { string_view name; TType tok; };
+    struct Bucket { uint8_t start = 0, count = 0; };
+    struct Table {
+        Entry entries[64];
+        Bucket buckets[26][10];
+    };
+    static constexpr Table table = [] {
+        Table t {};
+        Entry raw[] = {
+            #define F(tok, str) { str, tok },
+            TOKENS_KEYWORDS
+            #undef F
+        };
+        uint8_t idx = 0;
+        for (int ch = 0; ch < 26; ch++) {
+            for (size_t len = 2; len <= 9; len++) {
+                t.buckets[ch][len].start = idx;
+                for (auto &e : raw)
+                    if (e.name[0] - 'a' == ch && e.name.size() == len) t.entries[idx++] = e;
+                t.buckets[ch][len].count = idx - t.buckets[ch][len].start;
+            }
+        }
+        return t;
+    }();
+    auto b = table.buckets[(uint8_t)(s[0] - 'a')][s.size()];
+    for (uint8_t i = 0; i < b.count; i++) {
+        auto &e = table.entries[b.start + i];
+        if (e.name == s) return e.tok;
+    }
+    return T_IDENT;
+}
+
 inline bool IsIdentStart(char c) { return isalpha((uint8_t)c) || c == '_'; }
 inline bool IsIdentCont(char c)  { return isalnum((uint8_t)c) || c == '_'; }
 
@@ -118,7 +154,6 @@ struct Lexer {
     bool iuns = false;               // T_INTLIT above i64.max: a u64 constant.
     double fval = 0;                 // T_FLTLIT value.
     string sval;                     // T_STRLIT decoded value.
-    string numbuf;                   // Scratch buffer for INTLIT/FLTLIT digits
     bool smultiline = false;         // T_STRLIT: a """ string spanning lines.
     int tokline = 1;
     const char *toklinestart = nullptr;
@@ -134,6 +169,7 @@ struct Lexer {
     // (DepthBefore).
     int curlies = 0;
 
+    Lexer() = default;
     Lexer(string_view _filename, const char *_source, int _fileidx = 0,
           const char *_end = nullptr)
         : p(_source), filename(_filename), source(_source), end(_end), fileidx(_fileidx) {
@@ -150,7 +186,15 @@ struct Lexer {
     // The token after the current one, without moving. One the lexer
     // rejects reads as the end: the scan that reaches it raises the error.
     TType PeekTok() const {
-        auto copy = *this;
+        Lexer copy;
+        copy.p = p;
+        copy.linestart = linestart;
+        copy.line = line;
+        copy.filename = filename;
+        copy.source = source;
+        copy.end = end;
+        copy.fileidx = fileidx;
+        copy.curlies = curlies;
         try {
             copy.Next();
         } catch (CompileError &) {
@@ -169,6 +213,8 @@ struct Lexer {
         throw CompileError { d.text, { d } };
     }
 
+    bool AtEnd(const char *q) const { return end ? q >= end : !*q; }
+
     // The diagnostic ErrorAt would throw, for one the parser reports and
     // goes on past.
     Diagnostic Diagnose(const string &msg, int errline, const char *errlinestart,
@@ -178,7 +224,7 @@ struct Lexer {
         d.message = msg;
         if (errlinestart) {
             auto lineend = errlinestart;
-            while (*lineend && *lineend != '\n' && *lineend != '\r') lineend++;
+            while (!AtEnd(lineend) && *lineend != '\n' && *lineend != '\r') lineend++;
             auto caretpos = caret ? caret : errlinestart == toklinestart ? attr.data() : nullptr;
             if (caretpos && caretpos >= errlinestart && caretpos <= lineend) {
                 d.where.col = (int)(caretpos - errlinestart) + 1;
@@ -188,32 +234,59 @@ struct Lexer {
                 d.where.endcol = d.where.col + (int)max<size_t>(len, 1);
             }
         }
-        d.text = RenderDiagnostic(d, filename, errlinestart ? string_view(source) : string_view());
+        auto src = errlinestart
+                       ? string_view(source, end ? (size_t)(end - source) : strlen(source))
+                       : string_view();
+        d.text = RenderDiagnostic(d, filename, src);
         return d;
     }
 
     // Where the parser recovers from an error the scan of a token raised
     // (`scanning`: an escape, a character or a string the lexer rejected),
     // the rest of that token is no token either: the scan goes on after
-    // the line, or for a """ string after its closing quotes where it has
-    // them.
+    // the line, or for a """ string or /* comment after its closing delimiter
+    // where it has one.
     void SkipBrokenToken() {
         if (!scanning) return;
         auto start = attr.data();
         if (start[0] == '"' && start[1] == '"' && start[2] == '"') {
-            auto close = strstr(start + 3, "\"\"\"");
+            const char *close = nullptr;
+            if (end) {
+                auto rest = string_view(start + 3, (size_t)(end - (start + 3)));
+                auto pos = rest.find("\"\"\"");
+                if (pos != string_view::npos) close = start + 3 + pos;
+            } else {
+                close = strstr(start + 3, "\"\"\"");
+            }
             if (close) {
                 // `line` counts the line breaks before linestart, which
                 // LexRawString moves past p through the lines it checked
                 // before the one it raised the error on.
-                for (auto q = linestart; q < close; q++)
+                for (auto q = linestart; q < close; q++) {
+                    if (*q == '\r' && q[1] != '\n') BareCarriageReturn(q);
                     if (*q == '\n') { line++; linestart = q + 1; }
+                }
                 p = close + 3;
                 Next();
                 return;
             }
         }
-        while (*p && *p != '\n') p++;
+        if (start[0] == '/' && start[1] == '*') {
+            auto q = start + 2;
+            for (auto nesting = 1; nesting && !AtEnd(q);) {
+                switch (*q++) {
+                    case '\r': if (*q != '\n') BareCarriageReturn(q - 1); break;
+                    case '*': if (*q == '/') { q++; nesting--; } break;
+                    case '/': if (*q == '*') { q++; nesting++; } break;
+                }
+            }
+            for (auto s = linestart; s < q; s++)
+                if (*s == '\n') { line++; linestart = s + 1; }
+            p = q;
+            Next();
+            return;
+        }
+        while (!AtEnd(p) && *p != '\n' && *p != '\r') p++;
         Next();
     }
 
@@ -227,10 +300,18 @@ struct Lexer {
                 "or CRLF", line, linestart, at);
     }
 
+    [[noreturn]] void EmbeddedNul(const char *at) {
+        p = at + 1;
+        ErrorAt("NUL character in source", line, linestart, at);
+    }
+
     void Next() {
         prevend = p;
         prevendline = line;
         prevendlinestart = linestart;
+        // Keep sval empty outside string tokens so parser lookahead copies
+        // never duplicate a previous string literal's buffer.
+        sval.clear();
         // The run of // comment lines on lines of their own, each directly
         // below the one before, that the scan has passed: the token's
         // documentation where it ends on the line above the token.
@@ -352,7 +433,10 @@ struct Lexer {
                     for (auto q = linestart; q < start; q++) own = own && (*q == ' ' || *q == '\t');
                     if (own && (!docstart || docline + 1 != line)) docstart = start;
                     // A CR is left to the scan above, which takes CRLF.
-                    while (*p && *p != '\n' && *p != '\r') p++;
+                    while (!AtEnd(p) && *p != '\n' && *p != '\r') {
+                        if (!*p) EmbeddedNul(p);
+                        p++;
+                    }
                     if (own) {
                         docend = p;
                         docline = line;
@@ -364,7 +448,10 @@ struct Lexer {
                     p++;
                     for (auto nesting = 1; nesting;) {
                         switch (*p++) {
-                            case 0: p--; Error("unterminated /* comment");
+                            case 0:
+                                if (!AtEnd(p - 1)) EmbeddedNul(p - 1);
+                                p--;
+                                Error("unterminated /* comment");
                             case '\r': if (*p != '\n') BareCarriageReturn(p - 1); break;
                             case '\n': line++; linestart = p; break;
                             case '*': if (*p == '/') { p++; nesting--; } break;
@@ -401,22 +488,22 @@ struct Lexer {
 
             default: {
                 if (isdigit((uint8_t)c)) {
-                    numbuf.clear();
                     auto ScanDigits = [&](bool ishex) {
                         auto isdig = [ishex](uint8_t ch) { return ishex ? (bool)isxdigit(ch) : (bool)isdigit(ch); };
                         while (isdig((uint8_t)*p) || *p == '_') {
-                            if (*p == '_') {
-                                if (!isdig((uint8_t)p[-1]) || !isdig((uint8_t)p[1]))
-                                    Error("invalid numeric separator");
-                            } else {
-                                  numbuf += *p;
-                            }
+                            if (*p == '_' && (!isdig((uint8_t)p[-1]) || !isdig((uint8_t)p[1])))
+                                Error("invalid numeric separator");
                             p++;
                         }
                     };
+                    auto StripSeparators = [&]() {
+                        string buf;
+                        buf.reserve((size_t)(p - start));
+                        for (auto q = start; q < p; q++) if (*q != '_') buf += *q;
+                        return buf;
+                    };
                     if (c == '0' && (*p == 'x' || *p == 'X')) {
                         p++;
-                        numbuf += "0x";
                         auto numstart = p;
                         ScanDigits(true);
                         if (p == numstart) Error("hex digits expected after 0x");
@@ -424,39 +511,42 @@ struct Lexer {
                         auto ishexfloat = false;
                         if (*p == '.' && isxdigit((uint8_t)p[1])) {
                             ishexfloat = true;
-                            numbuf += '.';
                             p++;
                             ScanDigits(true);
                         }
                         if (*p == 'p' || *p == 'P') {
                             ishexfloat = true;
-                            numbuf += 'p';
                             p++;
-                            if (*p == '+' || *p == '-') { numbuf += *p; p++;}
+                            if (*p == '+' || *p == '-') p++;
                             if (!isdigit((uint8_t)*p)) Error("exponent digits expected in hex float");
                             ScanDigits(false);
                         } else if (ishexfloat) {
                             Error("hex float requires a p exponent");
                         }
                         if (ishexfloat) {
-                            fval = strtod(numbuf.c_str(), nullptr);
+                            auto buf = StripSeparators();
+                            fval = strtod(buf.c_str(), nullptr);
                             Set(T_FLTLIT);
                             return;
                         }
-                        errno = 0;
-                        ival = (int64_t)strtoull(numbuf.c_str(), nullptr, 16);
-                        if (errno) Error("hex literal too large for 64 bits");
+                        uint64_t u = 0;
+                        for (auto q = numstart; q < p; q++) {
+                            if (*q == '_') continue;
+                            if (u > (UINT64_MAX >> 4)) Error("hex literal too large for 64 bits");
+                            uint64_t d = *q <= '9' ? (uint64_t)(*q - '0')
+                                                   : (uint64_t)((*q | 0x20) - 'a' + 10);
+                            u = (u << 4) | d;
+                        }
+                        ival = (int64_t)u;
                         iuns = ival < 0;
                         Set(T_INTLIT);
                         return;
                     }
-                    numbuf += c;
                     ScanDigits(false);
                     // A '.' only makes this a float if a digit follows; "1..2" must
                     // lex as int, "..", int.
                     auto isfloat = *p == '.' && isdigit((uint8_t)p[1]);
                     if (isfloat) {
-                        numbuf += '.';
                         p++;
                         ScanDigits(false);
                     }
@@ -464,20 +554,26 @@ struct Lexer {
                         (isdigit((uint8_t)p[1]) ||
                          ((p[1] == '+' || p[1] == '-') && isdigit((uint8_t)p[2])))) {
                         isfloat = true;
-                        numbuf += 'e';
-                        p ++;
-                        if (*p == '+' || *p == '-') { numbuf += *p; p++; }
+                        p++;
+                        if (*p == '+' || *p == '-') p++;
                         ScanDigits(false);
                     }
                     if (isfloat) {
-                        fval = strtod(numbuf.c_str(), nullptr);
+                        auto buf = StripSeparators();
+                        fval = strtod(buf.c_str(), nullptr);
                         Set(T_FLTLIT);
                     } else {
                         // Decimal literals cover the full u64 range; a value
                         // above i64.max is a u64 constant (§2).
-                        errno = 0;
-                        ival = (int64_t)strtoull(numbuf.c_str(), nullptr, 10);
-                        if (errno) Error(cat("integer literal too large for 64 bits: ", numbuf));
+                        uint64_t u = 0;
+                        for (auto q = start; q < p; q++) {
+                            if (*q == '_') continue;
+                            uint64_t d = (uint8_t)(*q - '0');
+                            if (u > (UINT64_MAX - d) / 10)
+                                Error(cat("integer literal too large for 64 bits: ", StripSeparators()));
+                            u = u * 10 + d;
+                        }
+                        ival = (int64_t)u;
                         iuns = ival < 0;
                         Set(T_INTLIT);
                     }
@@ -486,13 +582,7 @@ struct Lexer {
                 if (IsIdentStart(c)) {
                     while (IsIdentCont(*p)) p++;
                     Set(T_IDENT);
-                    static const unordered_map<string_view, TType> keywords = {
-                        #define F(t, s) { s, t },
-                        TOKENS_KEYWORDS
-                        #undef F
-                    };
-                    auto it = keywords.find(attr);
-                    if (it != keywords.end()) tok = it->second;
+                    tok = LookupKeyword(attr);
                     return;
                 }
                 Error(cat("illegal character: ", QuotedCharAt(start)));
@@ -509,12 +599,20 @@ struct Lexer {
     void LexRawString() {
         sval.clear();
         auto q = p;
-        while (*q == ' ' || *q == '\t' || *q == '\r') q++;
+        while (*q == ' ' || *q == '\t') q++;
+        if (*q == '\r') {
+            if (q[1] != '\n') BareCarriageReturn(q);
+            q++;
+        }
         smultiline = *q == '\n';
         if (!smultiline) {
             for (; !(p[0] == '"' && p[1] == '"' && p[2] == '"'); p++) {
-                if (!*p) Error("unterminated \"\"\" string");
-                if (*p == '\n' || (*p == '\r' && p[1] == '\n'))
+                if (!*p) {
+                    if (!AtEnd(p)) EmbeddedNul(p);
+                    Error("unterminated \"\"\" string");
+                }
+                if (*p == '\r' && p[1] != '\n') BareCarriageReturn(p);
+                if (*p == '\n' || *p == '\r')
                     Error("a multi-line string's text starts on the line after its opening \"\"\"");
                 sval += *p;
             }
@@ -523,14 +621,30 @@ struct Lexer {
         }
         auto first = q + 1;
         auto close = first;
-        for (; !(close[0] == '"' && close[1] == '"' && close[2] == '"'); close++)
-            if (!*close) Error("unterminated \"\"\" string");
-        auto closestart = close;
-        while (closestart > first && closestart[-1] != '\n') closestart--;
+        auto scanline = line + 1;
+        auto scanlinestart = first;
+        for (; !(close[0] == '"' && close[1] == '"' && close[2] == '"'); close++) {
+            if (!*close) {
+                line = scanline;
+                linestart = scanlinestart;
+                if (!AtEnd(close)) EmbeddedNul(close);
+                ErrorAt("unterminated \"\"\" string", tokline, toklinestart);
+            }
+            if (*close == '\r' && close[1] != '\n') {
+                line = scanline;
+                linestart = scanlinestart;
+                BareCarriageReturn(close);
+            }
+            if (*close == '\n') {
+                scanline++;
+                scanlinestart = close + 1;
+            }
+        }
+        auto closestart = scanlinestart;
         auto margin = string_view(closestart, (size_t)(close - closestart));
         if (margin.find_first_not_of(" \t") != string_view::npos)
             ErrorAt("only indentation may come before the closing \"\"\" of a multi-line string",
-                    line + 1 + (int)count(first, closestart, '\n'), closestart, close);
+                    scanline, closestart, close);
         line++;
         for (auto l = first; l < closestart; line++) {
             linestart = l;
@@ -576,13 +690,20 @@ struct Lexer {
                     return v;
                 }
                 default: {
+                    if (!e && !AtEnd(p - 1)) EmbeddedNul(p - 1);
+                    if (e == '\r' && *p != '\n') BareCarriageReturn(p - 1);
                     p -= 2;
                     auto seq = Utf8CharAt(p + 1);
                     Error(cat("unknown escape sequence: \\", seq.empty() ? QuotedCharAt(p + 1) : string(seq)));
                 }
             }
         }
-        if (!c || c == '\n') { p--; Error(cat("unterminated ", quote == '"' ? "string" : "character", " literal")); }
+        if (!c && !AtEnd(p - 1)) EmbeddedNul(p - 1);
+        if (c == '\r' && *p != '\n') BareCarriageReturn(p - 1);
+        if (!c || c == '\n' || c == '\r') {
+            p--;
+            Error(cat("unterminated ", quote == '"' ? "string" : "character", " literal"));
+        }
         return (uint8_t)c;
     }
 };

@@ -214,7 +214,12 @@ module.exports = grammar({
       ';',
     ),
 
-    type_parameters: $ => seq('<', commaSep1($.type_parameter), '>'),
+    type_parameters: $ => seq('<', commaSep1(choice($.type_parameter, $.integer_parameter)), '>'),
+
+    integer_parameter: $ => seq(
+      field('type', alias('i64', $.primitive_type)),
+      field('name', $.identifier),
+    ),
 
     type_parameter: $ => seq(
       field('name', $.identifier),

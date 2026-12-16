@@ -598,7 +598,7 @@ has the configuration for Neovim, Helix and Emacs.
   order, from a language tour and JSON parser to a threaded Mandelbrot, a
   pool-based file tree, a GPU spinning cube, a 3D physics stress test, and a
   Nuklear to-do app.
-* [Standard library](docs/stdlib.md): fourteen modules, all written in readable
+* [Standard library](docs/stdlib.md): twenty-one modules, all written in readable
   Goose under `stdlib/`. They include `gfx` for graphics on SDL3's GPU API ([how
   it is built](https://github.com/aardappel/goose_gfx/blob/main/docs/gfx.md))
   and `physics` for rigid body physics on Box3D ([how it is

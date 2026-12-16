@@ -1968,7 +1968,7 @@ inline void TypeCheck::ApplyCalleeStores(FnSpec *spec, vector<Val> &argvals, Nod
     };
     auto paramof = [&](VarDef *cr) -> int {
         for (size_t p = 0; p < spec->params.size() && p < argvals.size(); p++)
-            if (cr && spec->params[p]->ref.Root() == cr) return (int)p;
+            if (cr && ParamClass(spec, p) == cr) return (int)p;
         return -1;
     };
     auto push = [&](VarDef *container, const RootAlt &a, TypeExpr *pointee, VarDef *src,
@@ -2405,7 +2405,7 @@ inline void TypeCheck::NoteClassUses(FnSpec *spec, const vector<Val> &argvals) {
             u.byteview = argvals[p].held.byteview;
             NoteClassUse(vr, u);
         }
-        auto cr = spec->params[p]->ref.Root();
+        auto cr = ParamClass(spec, p);
         if (!IsClassRoot(cr)) continue;
         auto pt = spec->argtypes[p];
         ClassUse u;
@@ -2716,9 +2716,12 @@ inline bool TypeCheck::HolderMayPointInto(VarDef *holder, VarDef *arr, TypeExpr 
         }
     }
     // Whatever a store put there, or a view derived from it later, lies in a
-    // slot of the holder's type.
+    // slot of the holder's type. Its top-level qualifiers do not change which
+    // references it holds, so it is asked as declared: loading a const holder
+    // would make a fresh node each time (LoadType), a cache entry nothing
+    // asks for again.
     if (!pathslive && holder->type && !IsRefOrSlice(holder->type) &&
-        !CanHoldViewInto(LoadType(holder->type), arrtype))
+        !CanHoldViewInto(holder->type, arrtype))
         return false;
     auto contains = [&](TypeExpr *pt) { return !arrtype || CanContain(arrtype, pt); };
     auto found = [&](size_t i, TypeExpr *through) {
@@ -3185,6 +3188,12 @@ inline vector<TypeCheck::ShrinkTarget> TypeCheck::ShrinkTargets(const Roots &roo
             }
         out.push_back({ r, bound, viaclass });
     };
+    // A root that is both: its own storage, and what its references lead to.
+    auto addbound = [&](VarDef *r) {
+        for (auto &t : out)
+            if (t.root == r && t.bound) return;
+        out.push_back({ r, true, false });
+    };
     auto own = classbound ? CurRealFrame().spec : nullptr;
     for (auto &a : roots.alts) {
         auto root = a.root;
@@ -3203,6 +3212,22 @@ inline vector<TypeCheck::ShrinkTarget> TypeCheck::ShrinkTargets(const Roots &roo
                 for (auto &c : cands.alts) if (c.root == root && c.exact) isbound = false;
             }
             add(root, isbound, false);
+            // Its own storage holds an `arr`, but the references it holds may
+            // lead to another one, which it bounds too (#536).
+            if (!isbound && !IsTemp(root)) {
+                TypeExpr *st = nullptr;
+                if (root->type) st = LoadType(root->type);
+                else if (root->componentbase)
+                    st = LoadType(GetStructInst(root->componentbase)
+                                      ->ftypes[root->componentfield]);
+                if (st && arr && !IsRefOrSlice(st)) {
+                    vector<TypeExpr *> reached;
+                    ReachedThroughRefs(st, reached);
+                    if (any_of(reached.begin(), reached.end(),
+                               [&](TypeExpr *t) { return MayHoldValueOf(t, arr); }))
+                        addbound(root);
+                }
+            }
         }
         for (auto &c : cands.alts)
             if (c.root && c.root != root) add(c.root, !c.exact, behind);
@@ -3566,6 +3591,9 @@ template<typename F> void TypeCheck::EachHolderRoot(VarDef *holder, size_t from,
 inline bool TypeCheck::NoteLiveShrink(LiveShrink ls, FnSpec *current) {
     auto s = ls.shrunk, l = ls.live;
     if (!s || !l || IsTemp(s) || IsTemp(l)) return true;
+    // An exact root at a root struct's field lies within it, which merging
+    // the pair with one the field only bounds keeps.
+    ls.liveprojected = ls.liveprojected || (ls.liveexact && l->componentbase);
     auto outside = [&](VarDef *v) {
         return IsClassRoot(v) || (v->type && (v->isglobal || v->ownerspec != current));
     };
@@ -3577,7 +3605,9 @@ inline bool TypeCheck::NoteLiveShrink(LiveShrink ls, FnSpec *current) {
         if (!current) return false;
         if (!outside(s)) return true;
     } else {
-        if (DifferentComponents(l, ls.liveexact || ls.liveprojected, s, ls.shrunkexact)) return true;
+        if (DifferentComponents(l, ls.liveprojected, s, ls.shrunkexact) ||
+            (ls.liveprojected && ls.shrunkexact && OutsideRootType(s, l->componentbase)))
+            return true;
         // What a rendering walks in place goes with the storage it lies in,
         // a shrink of either kind relaying it out; its fixed-size parts, and
         // what they refer to, are judged as any view is.
@@ -3658,9 +3688,16 @@ inline void TypeCheck::ApplyCalleeLiveShrinks(Node *at, FnSpec *spec, vector<Val
         bool view = false;
         auto p = ClassParam(spec, r, view);
         if (p >= 0 && p < (int)args.size()) {
-            auto base = view ? ViewClassOf(spec, p) : spec->params[p]->ref.Root();
+            auto base = view ? ViewClassOf(spec, p) : ParamClass(spec, p);
             auto m = ProjectClass(r, base, view ? views[p] : args[p]);
-            if (!exact && !projected) m.Weaken();
+            // What the class only bounds, the argument does too: lying in
+            // a field names no owner.
+            if (!exact)
+                for (auto &a : m.alts) {
+                    a.projected = projected && (a.projected ||
+                                                (a.exact && a.root && a.root->componentbase));
+                    a.exact = a.classread = false;
+                }
             return m;
         }
         Roots one;
@@ -3676,7 +3713,7 @@ inline void TypeCheck::ApplyCalleeLiveShrinks(Node *at, FnSpec *spec, vector<Val
             return LoadType(GetStructInst(r->componentbase)->ftypes[r->componentfield]);
         for (size_t p = 0; r && p < spec->params.size() && p < spec->argtypes.size(); p++) {
             auto pt = spec->argtypes[p];
-            if (spec->params[p]->ref.Root() == r && pt->kind == TY_REF &&
+            if (ParamClass(spec, p) == r && pt->kind == TY_REF &&
                 ClassOf(pt->ref->sub) == SC_RESIZABLE)
                 return LoadType(pt->ref->sub);
         }
@@ -3694,7 +3731,7 @@ inline void TypeCheck::ApplyCalleeLiveShrinks(Node *at, FnSpec *spec, vector<Val
         // grow-shrink array (§5.2), as the scans say of a slot read.
         auto liveparam = false;
         for (size_t p = 0; p < spec->params.size(); p++)
-            liveparam = liveparam || spec->params[p]->ref.Root() == orig.live;
+            liveparam = liveparam || ParamClass(spec, p) == orig.live;
         auto slotsafe = liveparam && !orig.growonly && !orig.inplace && !orig.contents;
         for (auto &sa : shrunk.alts) {
             for (auto &la : live.alts) {

@@ -37,6 +37,7 @@ goose file.goose [options] [-- program args...]
 | `goose run file.goose` | Compile the program and run it in this process ([§2](#2-running-a-program)). `goose file.goose` is the same. |
 | `goose build file.goose` | Build an executable, or with `--shared` a shared library, using a C compiler on this machine ([§3](#3-building-an-executable)). |
 | `goose check file.goose` | Parse and typecheck the program, and write and run nothing ([§4](#4-checking-a-program)). |
+| `goose doc file.goose [qualified-name]` | List signatures or read a declaration and its documentation ([§4.1](#41-browsing-a-library)). |
 | `goose fetch file.goose` | Fetch the packages the program declares ([§7](#7-packages)). |
 | `goose format file.goose\|dir...` | Rewrite files in the standard layout ([§9](#9-formatting)). |
 | `goose toolchain` | Report the C compiler, cmake and git found, and `GOOSE_HOME` ([§11](#11-toolchain-version-help-and-completion)). |
@@ -51,9 +52,9 @@ with no dot or slash in it, which is neither a command nor an existing
 file, is taken as a mistyped command: `goose biuld x.goose` suggests
 `build` and does nothing.
 
-Options may come before or after the file, in any order. Each command takes
-one program, its *root file*: the file that holds `main` and declares the
-program's packages. Everything after `--` belongs to the program being run.
+Options may come before or after the file, in any order. Give a program's
+*root file*: the file that holds `main` and declares its packages. For `doc`,
+a library file will do. Everything after `--` belongs to the program being run.
 `--help` or `-h` anywhere before a `--` prints the help on the command given,
 and `goose --version` is `goose version`.
 
@@ -194,6 +195,48 @@ and exit code 1 when it is not. It takes the options in
 editor or another tool the errors as data ([§6](#6-what-goose-prints)), and
 with `--stacks` a check also reports the program's data stacks.
 
+### 4.1. Browsing a library
+
+From the source tree, try:
+
+```bash
+goose doc stdlib/binary.goose
+goose doc stdlib/binary.goose binary::read_bytes
+goose doc stdlib/binary.goose binary::Reader
+```
+
+The first lists the declarations in that file alone, in source order,
+whether documented or not. The second shows both overloads, the one that
+takes a slice and offset and the one that takes a `Reader&`, each with its
+file, line and any documentation comments. The third shows the fields of
+`Reader`. An enum's entry includes its variants and their fields.
+
+A lookup searches the file **and its imports**. Give the exact declared
+name, including the namespace, not a file's alias for it. For example,
+if `app.goose` imports `binary`, `goose doc app.goose binary::Reader`
+also works. An unqualified name matches only the global namespace.
+
+When you know a module name rather than its file, `doc` resolves it as an
+import. This works from anywhere the module can be imported:
+
+```bash
+goose doc binary
+goose doc std each_chunk
+goose doc vec dot
+```
+
+The module's declarations are listed by default. A short name with a module
+matches declarations by their final name, including overloads in namespaces.
+`--stdlib` selects the standard library as it does for other commands.
+
+Like `--dump-docs`, `doc` stops after parsing: it needs no `main` and
+neither typechecks nor runs the code. As in an editor's hover, signatures
+omit initializers and inferred types, and `= ...` stands for a default value.
+As with `goose check`, `--stdlib dir` selects the standard library and
+`--color` controls diagnostics.
+The imports must already be available locally: `doc` implies `--offline`.
+Use `goose fetch` first for a package not yet in the cache.
+
 ## 5. Options for run, build and check
 
 These options have the same meaning for `goose run`, `goose build`,
@@ -266,6 +309,7 @@ command), or `TERM` is `dumb`, there is no live line, only the one-line
 notes. `GOOSE_PROGRESS=plain` or `GOOSE_PROGRESS=live` overrides that
 choice, and `-v` and `--dry-run` always use plain output.
 
+If `--diagnostics` is given more than once, the last value wins.
 `--diagnostics json` prints the errors and warnings on stdout as a JSON
 array, after anything a run's program printed. What `goose` itself would
 have printed on stdout, the `--stats` lines and a build's `built` line,
@@ -388,6 +432,15 @@ found one that is not, and 2 when a file does not parse or cannot be read or
 written, or an option is wrong. [editors.md](editors.md#formatting) shows how
 to format on save.
 
+To check only changed Goose files from the repository root:
+
+```bash
+git diff --name-only -z --diff-filter=ACMR HEAD -- '*.goose' | xargs -0 -r goose format --check
+```
+
+`-z` preserves names containing spaces or other characters, and `-r` makes
+an empty changed-file list a no-op.
+
 ## 10. The language server
 
 ```bash
@@ -485,6 +538,7 @@ own C, the libraries it links and the executable's name
 |---|---|
 | `run` | The program's: 0 when `main` returns, the code it passes to `exit`, and 1 when it aborts. 1 when it does not compile. |
 | `build`, `check`, `fetch`, `-o` | 0 on success, 1 on an error in the program, a failed C compile or a failed fetch. |
+| `doc` | 0 on success, 1 on a parse error, a missing import or a name not found. |
 | `format` | 0 when every file is formatted, 1 when `--check` found one that is not, 2 on a file that does not parse or a wrong option. |
 | `toolchain` | 1 when there is no C compiler. |
 | any | 1 on a wrong option, a mistyped command, or a missing file. |

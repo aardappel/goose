@@ -2491,7 +2491,8 @@ def main():
             r.show_task(clang_simd, "simd_versions", HERE / "codegen" / "simd_versions.goose",
                         clang_simd_versions)
             r.show_task(clang_simd, "stdlib_base64", HERE / "stdlib" / "stdlib_base64.goose",
-                        clang_simd_named("base64_encode", "base64_decode"))
+                        clang_simd_named("base64_encode", "base64_decode",
+                                         "base64_encode_url", "base64_decode_url"))
             r.show_task(clang_mul_add)
             r.show_task(clang_vec)
 
@@ -2510,6 +2511,18 @@ def main():
             checks.append(("run", code == 0 and out.strip() == "verbs", out + err))
         code, out, err = tc.run_capture([exe, "check", probe])
         checks.append(("check", code == 0 and not out and not err, out + err))
+        # A large write can fail immediately; a short dump may fail only on close.
+        for flag, tail, marker in [("--emit-runtime", [], "GS_RUNTIME_OBJECT"),
+                                   ("--dump-file", [probe], 'print("verbs")')]:
+            dest = gendir / (flag[2:] + ".txt")
+            command = [exe, "check", flag] if tail else [exe, flag]
+            code, out, err = tc.run_capture([*command, dest, *tail])
+            checks.append((flag, code == 0 and dest.is_file() and
+                           marker in dest.read_text(encoding="utf-8"), out + err))
+            if Path("/dev/full").is_char_device():
+                code, out, err = tc.run_capture([*command, "/dev/full", *tail])
+                checks.append((f"{flag} write failure", code == 1 and "cannot write" in err
+                               and "/dev/full" in err and "wrote " not in out, out + err))
         code, out, err = tc.run_capture([exe, "check", "--stats", probe])
         checks.append(("check --stats", code == 0 and "typechecked ok" in out + err and
                        "verbs" not in out, out + err))
@@ -2553,7 +2566,7 @@ def main():
             # fish names a long option without its dashes.
             names = ["-l debug", "-l check"] if shell == "fish" else ["--debug", "--check"]
             checks.append((f"completion {shell}", code == 0 and
-                           all(v in out for v in ["build", "format", ".goose", *names]),
+                           all(v in out for v in ["build", "doc", "format", ".goose", *names]),
                            out[:400] + err))
             if shell in ("bash", "zsh") and shutil.which(shell) and os.name != "nt":
                 script = gendir / f"completion.{shell}"
@@ -2579,7 +2592,7 @@ def main():
         # The man page holds every command's help.
         code, man, err = tc.run_capture([exe, "help", "--man"])
         checks.append(("help --man", code == 0 and man.startswith(".TH GOOSE 1") and
-                       all(f".SS {v}\n" in man for v in ["run", "build", "format", "completion"]),
+                       all(f".SS {v}\n" in man for v in ["run", "build", "doc", "format", "completion"]),
                        man[:400] + err))
         if shutil.which("groff") and os.name != "nt":
             page = gendir / "goose.1"
@@ -2609,7 +2622,7 @@ def main():
         checks.append(("--help", code == 0 and "build" in overview and
                        "--multi-test" not in overview, overview + err))
         pages = overview
-        for cmd in ["run", "build", "check", "fetch", "format", "toolchain", "version", "lsp",
+        for cmd in ["run", "build", "check", "doc", "fetch", "format", "toolchain", "version", "lsp",
                     "completion"]:
             code, out, err = tc.run_capture([exe, cmd, "--help"])
             checks.append((f"{cmd} --help", code == 0 and

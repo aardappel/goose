@@ -633,7 +633,14 @@ inline VarDef *TypeCheck::RootComponent(VarDef *owner, TypeExpr *t, int field) {
         for (auto e : elems)
             if (ElemArrayPlaces(ft, e) == 1) c->onearray.push_back(e);
     } else c->type = ft;
-    c->name = ast.Intern(cat(owner->name, ".", si->st->fields[field].name));
+    // A projection through a holder can be a component of a root the
+    // parameter leads to, not a field of the parameter itself (#464).
+    auto name = si->st->fields[field].name;
+    if (IsClassRoot(owner) &&
+        (!owner->classpointee || !TypeEq(ast.PlainOf(owner->classpointee), t)))
+        c->name = ast.Intern(cat(si->st->name, ".", name, " reached through ", owner->name));
+    else
+        c->name = ast.Intern(cat(owner->name, ".", name));
     c->line = owner->line;
     c->depth = owner->depth;
     c->ownerspec = owner->ownerspec;
@@ -699,7 +706,7 @@ inline int TypeCheck::ClassParam(FnSpec *spec, VarDef *root, bool &view) {
     for (auto r = root; r; r = r->componentowner)
         for (size_t p = 0; p < spec->params.size(); p++) {
             view = ViewClassOf(spec, p) == r;
-            if (spec->params[p]->ref.Root() == r || view) return (int)p;
+            if (ParamClass(spec, p) == r || view) return (int)p;
         }
     return -1;
 }
@@ -715,7 +722,7 @@ inline Roots TypeCheck::MapClass(FnSpec *spec, VarDef *root, const vector<Val> &
     bool view = false;
     auto p = ClassParam(spec, root, view);
     if (p < 0 || p >= (int)args.size()) return RootsOf(root);
-    auto base = view ? ViewClassOf(spec, p) : spec->params[p]->ref.Root();
+    auto base = view ? ViewClassOf(spec, p) : ParamClass(spec, p);
     return ProjectClass(root, base, view ? args[p].held.AsRoots()
                                         : ClassArgRoots(spec->argtypes[p], args[p]));
 }
@@ -765,7 +772,9 @@ inline VarDef *TypeCheck::LookupVar(string_view name, string_view ns, Node *use)
 // neither: the name resolves in the namespace, then globally.
 inline const char *TypeCheck::ScopeNameKind(string_view name) {
     const FnValBind *fn;
-    if (LookupTypeParam(name, fn) || fn) return "type parameter";
+    if (auto t = LookupTypeParam(name, fn))
+        return t->kind == TY_CONSTARG ? "integer generic parameter" : "type parameter";
+    if (fn) return "type parameter";
     if (LookupLocalFn(name)) return "nested function";
     return nullptr;
 }
@@ -826,8 +835,8 @@ inline void TypeCheck::DefaultScopeName(string_view name, Node *at, bool fnonly)
 // wins, then the first after it (LookupLocalFns).
 inline void TypeCheck::DeclareLocalFn(FnDecl *fd) {
     for (auto &p : fd->sf->params)
-        if (p.type) ConstNamesIn(p.type);
-    for (auto t : fd->sf->rets) ConstNamesIn(t);
+        if (p.type) ConstNamesIn(p.type, &fd->sf->generics);
+    for (auto t : fd->sf->rets) ConstNamesIn(t, &fd->sf->generics);
     auto top = (int)frames.size() - 1;
     auto &fr = frames[top];
     auto &site = declsites.emplace_back();
@@ -1751,9 +1760,10 @@ inline Val TypeCheck::CheckMatch(MatchExpr *m, TypeExpr *expected, bool wantvalu
             auto u = Is<Unary>(n);
             if (auto id = Is<Ident>(u ? u->child : n)) {
                 ConstName(id, "match pattern");
-                auto g = ast.LookupGlobal(id->name, id->ns);
-                if (!g) Error(n, cat("unknown constant ", id->name, " in an integer match"));
-                if (g->isvar)
+                auto g = id->genericint ? nullptr : ast.LookupGlobal(id->name, id->ns);
+                if (!g && !id->genericint)
+                    Error(n, cat("unknown constant ", id->name, " in an integer match"));
+                if (g && g->isvar)
                     Error(n, cat("match pattern ", id->name, " names a var global, "
                                  "not a constant"));
             }
@@ -2493,7 +2503,9 @@ inline void TypeCheck::RunDeferKills(int fromscope) {
 }
 
 // The scope of the innermost defer body the code being checked is written
-// in, as InDeferBody finds one; -1 for none.
+// in: one of the scopes of its frame, or of the frames it is lexically in
+// through function values; -1 for none. A nested named function's own scopes
+// end the chain, since its returns and loops are its own.
 inline int TypeCheck::DeferDepth() {
     for (auto fi = (int)frames.size() - 1; fi >= 0;) {
         auto hi = fi + 1 < (int)frames.size() ? frames[fi + 1].scopebase : (int)scopes.size();
@@ -2505,19 +2517,8 @@ inline int TypeCheck::DeferDepth() {
     return -1;
 }
 
-// Whether the code being checked is written in a defer body: one of the
-// scopes of its frame, or of the frames it is lexically in through function
-// values, is a body's. A nested named function's own scopes end the chain,
-// since its returns and loops are its own.
 inline bool TypeCheck::InDeferBody() {
-    for (auto fi = (int)frames.size() - 1; fi >= 0;) {
-        auto hi = fi + 1 < (int)frames.size() ? frames[fi + 1].scopebase : (int)scopes.size();
-        for (auto i = hi - 1; i >= frames[fi].scopebase; i--)
-            if (scopes[i].kind == SK_DEFER) return true;
-        if (!frames[fi].isfunval) break;
-        fi = frames[fi].lexframe;
-    }
-    return false;
+    return DeferDepth() >= 0;
 }
 
 // A use of v in the code being checked: for each defer body the use is

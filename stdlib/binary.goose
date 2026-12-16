@@ -113,6 +113,15 @@ fn read_name(data: const u8[:], at: i64, width: i64) -> const u8[:], bool {
     return field[..size], true;
 }
 
+// A variable-width byte string must end in a NUL within this slice.
+fn read_cstring(data: const u8[:], at: i64) -> const u8[:], bool {
+    if !range_ok(data, at, 1) { return data[..0], false; }
+    let tail = data[at..];
+    let size = position(tail, 0);
+    if size < 0 { return data[..0], false; }
+    return tail[..size], true;
+}
+
 // Every read returns its own success flag. Failures leave pos unchanged, so
 // callers may try another read. A name consumes its entire field width.
 struct Reader { data: const u8[:], pos: i64 }
@@ -204,6 +213,11 @@ fn read_name(r: Reader&, width: i64) -> const u8[:], bool {
     let name, ok = read_name(r.data, r.pos, width);
     if ok { r.pos += width; }
     return name, ok;
+}
+fn read_cstring(r: Reader&) -> const u8[:], bool {
+    let bytes, ok = read_cstring(r.data, r.pos);
+    if ok { r.pos += bytes.len + 1; }
+    return bytes, ok;
 }
 fn skip(r: Reader&, size: i64) -> bool {
     if !range_ok(r.data, r.pos, size) { return false; }

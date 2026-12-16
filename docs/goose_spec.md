@@ -345,8 +345,8 @@ data...]`, inline, packed (exact layouts in Appendix C).
 
 A size or capacity `k` is fixed at compile time, as is the count `n` of a
 fill literal `[v; n]` (§4.2). A name in a size or count is a named constant
-(a `let` or `const` global, §11.1), and resolves as any name does,
-lexically first. Such an expression may also use `X.len` of a global `X`
+(a `let` or `const` global, §11.1, or an inferred integer generic
+parameter), and resolves as any name does, lexically first. Such an expression may also use `X.len` of a global `X`
 whose declaration fixes its length, and `X.cap` of a global whose
 declaration fixes its capacity (`const names = ["a", "bc"]; var counts:
 i64[names.len];`). A written type `T[k]` fixes the length, and `T[..k]`
@@ -370,9 +370,16 @@ it. A size is also
 an error where it names one of a function's or a block's parameters or
 type parameters in that function's or block's parameter and result types,
 or one of a generic struct's or enum's type parameters in its field
-types. A type parameter stands for a type, and there are no size
-parameters (`fn f<N>(a: i64[N])` is an error). The names in a type
-alias's sizes resolve where the alias is declared.
+types. A type parameter stands for a type (`fn f<N>(a: i64[N])` is an
+error). An ordinary function can instead declare an integer generic
+parameter, `fn f<i64 N>(a: i64[N])` or `fn f<i64 N>(a: u8[..N]&)`.
+`N` is inferred from a fixed length or static capacity in an argument's
+type, not its current runtime length. A name inferred in several arguments
+must have the same value in each. It can be used as a typed `i64` constant
+in the body and directly as an array extent. This form does not accept
+explicit integer arguments or expressions in dependent array extents, and
+is not supported on generic structs, enums or coroutines. The names in a
+type alias's sizes resolve where the alias is declared.
 
 Indexing is bounds-checked: against `k` for fixed arrays (with checks
 statically elided where provable), and against the current length for all
@@ -2587,8 +2594,8 @@ refs[i]; for x in r`), leaves the array free.
 
 **Specialization-time expansion.** `const for` specializes a fragment once
 per entry of a compiler-known sequence. Its v1 sources are `fields<T>` with
-two bindings (field name string and field accessor), `variants<E>` with two
-bindings (variant name string and variant), `types<T1, T2, ...>` with one
+a field name string, an accessor and optionally a read type, `variants<E>`
+with two bindings (variant name string and variant), `types<T1, T2, ...>` with one
 type binding, and `[c1, c2, ...]` with one constant binding. `fields`,
 `variants` and `types` are contextual identifiers in this header, not
 keywords or ordinary function calls. Bindings use required angle brackets:
@@ -2610,7 +2617,15 @@ variant type (a variant's payload) in declaration order. Its accessor
 identifies the field of that particular struct instantiation: another struct
 with the same field name does not match. A variant's accessor reaches a
 value of that variant type only, not the ADT before it is matched. It can
-appear in a member access or initializer label. `variants<E>` visits every
+appear in a member access or initializer label.
+
+In `const for <N, A, U> in fields<T>`, the optional third binding `U` is the
+type obtained by reading the field, after substitution and before any
+contextual conversion. A `varint` field reads as `i64`, a relative reference
+as an ordinary reference (§3.9). No value of `T` is required. As for a
+`types<...>` binding, each use must be legal for that type.
+
+`variants<E>` visits every
 variant of a concrete ADT in declaration order, with or without payload; its
 variant binding is written where a variant's name is: a type, a constructor,
 a `match` pattern with or without a binder, and, for a variant without
@@ -3327,6 +3342,20 @@ recursive fn walk(scratch: i64[>..<]&, depth: i64) -> i64 {
 }
 ```
 
+**What a back edge passes.** The bodies of a cycle are checked with what is
+known of the entry call's arguments: which of them point into one storage, or
+into a field of a root struct another one refers to, which are static data,
+which may be written, which are byte views (§3.8), and which lead into a
+grow-shrink array. A back edge whose arguments keep to all of that reuses the
+bodies, whatever else they point at. One whose arguments do not, such as a
+view of an array where the entry call passed a string literal, is checked as
+a call of its own, as one with other type arguments is (below). A reference
+or slice parameter that the entry call passed `null` points wherever the back
+edges point it. Where that is a global, or storage behind a parameter that
+the same call passes on, the bodies are checked with it. Anywhere else, a
+local of the cycle say, the back edge is again a call of its own, in which
+the parameter may only be passed down.
+
 **Polymorphic recursion.** A recursive call may instantiate its callee with
 different type arguments from those of the call it is in (§7.7):
 `flip<A, B>` calling `flip<B, A>` is back at `flip<A, B>` one round later,
@@ -3449,11 +3478,7 @@ those returns right away. Instead, **a cycle is checked in rounds**:
 * Each later round gives every back edge what the round before recorded of
   its callee: the union of the roots its returns give, one root for each
   way a return can go, mapped through the back edge's own arguments, and
-  read-only where any return is. A back edge reuses the body whatever it
-  passes, so it maps a parameter's root through the arguments it gives the
-  parameters that the entry call gave that root (it may give two of them
-  two arrays where the entry call gave one), and merges the lot as a call
-  merges its callee's returns (§9.2).
+  read-only where any return is.
 * The errors that stand are those of the round after the last round that
   changed anything. That includes a variable outside the cycle, which is
   one variable at every level of a nested function's recursion (§7.5): a
@@ -4196,9 +4221,9 @@ Rules (scopes ordered by nesting; globals are the outermost scope, §11.1):
   references all point into one variable is bound to that root exactly. An
   instance whose references point into several variables has each of their
   roots, so a function given both kinds of instance is checked for each
-  kind. A `recursive fn`'s back edges reuse its body whatever they pass
-  (§7.8), so its by-value parameters are always taken to be of the second
-  kind.
+  kind. A `recursive fn`'s back edges reuse its body whatever the references
+  in a struct they pass point into (§7.8), so its by-value parameters are
+  always taken to be of the second kind.
 * References into a value being copied by value do not transfer to the copy;
   they keep referring to the source (plain value semantics).
 * A reference *variable* commits to the root of its first binding. `.=` may
@@ -4766,7 +4791,8 @@ it leaves the caller's own facts about `src` intact.
   makes `count(xs)` an error. A type parameter bound to a type is not a
   value (in `fn f<N>(x: N)`, `N` as an expression is an error, and `::N`
   names a global `N`). No type parameter or nested function is a constant
-  that a size or a match pattern may name (§3.3, §8.1). A function name's
+  that a size or a match pattern may name (§3.3, §8.1); an inferred integer
+  generic parameter is an `i64` constant (§3.3). A function name's
   overload set is the set of the first namespace in this order that
   declares the name at all; sets never merge across namespaces (a
   namespaced `hash` overload reaches the global integer overloads as
@@ -5142,15 +5168,12 @@ its resolution is described.
     This problem only affects `u64`: `u8`/`u16`/`u32` all widen implicitly
     into `i64` (§6.3), so the same code on a `u32` hash already needs no
     casts.
-    What remains is a problem for the *analysis*, not the language: the
-    bounds-check pass (§10.5) follows a `u64` value's range through
-    `%`, `&` and casts, but drops it as soon as the value is bound to a
-    `u64` local, because in general a `u64` need not fit `i64`. A `let` has
-    one value, so it could carry its initializer's range as §6.1's
-    non-negativity already does. That would be the narrow, checkable
-    version of "track that this `u64` fits `i64`". Until then, the
-    open-addressed map in `bench/goose/words.goose` keeps the four checks
-    around `slots[idx]`.
+    The bounds-check pass (§10.5) can track a local `u64` when it proves
+    that the initializer and every subsequent write fit in `i64`. In the
+    probe loop in `bench/goose/words.goose`, both the initial hash and
+    each increment are masked by the table size minus one, so the pass
+    can remove the checks on `slots[idx]`. This proof does not change
+    which signed and unsigned operands may be mixed.
 0f. **Bounds-check analysis, known gaps** (§10.5) — a loop's exit condition
     is a disjunction (`!(i < n && p)`), which a difference-constraint domain
     cannot represent, so post-loop bounds rely on the inferred invariants
@@ -5255,9 +5278,7 @@ its resolution is described.
     edge's own arguments. In the first round the result points nowhere
     yet, and the next round repeats that round's checks with the result. A
     result holding references is checked by the roots of what it
-    holds, in the same way. One case remains: a back edge that passes
-    storage of its own for a parameter the entry call gave static data gets
-    a holder result that may only be passed down.
+    holds, in the same way.
 1. **varint format benchmark** — DONE: ULEB128 was adopted (§3.6). The
    break-even point against the best branchless format is at ~70–75%
    single-byte values (a cliff, not a slope); above it ULEB is ~3x faster,
@@ -5455,7 +5476,8 @@ variant     := ident ( "{" fieldlist "}" )?
 fieldlist   := field ("," field)* ","?
 field       := ("let" | "const")? ident ":" type ("=" expr)? | "pad" intlit?
 typealias   := "type" declname "=" type ";"
-generics    := "<" ident (":" type)? ("," ident (":" type)?)* ">"
+generics    := "<" generic ("," generic)* ">"
+generic     := "i64" ident | ident (":" type)?
 
 fndecl      := "deprecated" strlit? "trusted"? "checkfree"? ("export" strlit? | "extern" strlit?)?
                "checkfree"? "simd"? "inline"? "recursive"? ("coro"? "fn" | "thread_fn")
