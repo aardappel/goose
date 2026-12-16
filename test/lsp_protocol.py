@@ -1041,6 +1041,7 @@ def check_lsp_protocol(exe, base):
     if code != 0:
         raise RuntimeError(f"goose lsp exited with {code}:\n{tc.decode(two.p.stderr.read())}")
     check_buffer_imports(exe, base / "buffer_imports")
+    check_import_completion(exe, base / "import_completion")
     check_position_encodings(exe, fixtures, fail)
     check_unchanged_and_checkfree(exe, base / "unchanged_and_checkfree", fail)
 
@@ -1508,6 +1509,234 @@ def check_buffer_imports(exe, base):
             code = client.p.wait(timeout=30)
             if code != 0:
                 raise RuntimeError(f"buffer import server exited with {code}:\n{tc.decode(client.p.stderr.read())}")
+
+
+def check_import_completion(exe, base):
+    """Module completion in `import` directives: the modules of the standard
+    library (as the configured directory holds them), the file's package, its
+    relative directory and the packages the root declared; filtering by the
+    typed prefix, the edit that replaces it, incomplete directives, files that
+    cannot be named by an import, missing package directories, and changes to
+    the files and buffers the modules come from."""
+    base = Path(base).resolve()
+    if base.exists():
+        shutil.rmtree(base)
+    project = base / "project"
+    project.mkdir(parents=True)
+    (project / "sub").mkdir()
+    (project / "bad-dir").mkdir()
+    deps = project / "deps"
+    deps.mkdir()
+    stdlib = base / "stdlib"
+    stdlib.mkdir()
+    (stdlib / "custom_only.goose").write_text("fn custom_only() -> i64 { 1 }\n", encoding="utf-8")
+    main = project / "main.goose"
+    main.write_text("fn main() {}\n", encoding="utf-8")
+    (project / "helper.goose").write_text("fn helper() -> i64 { 1 }\n", encoding="utf-8")
+    (project / "sub" / "nested.goose").write_text("fn nested() -> i64 { 1 }\n", encoding="utf-8")
+    for name in ("bad-name", "2bad", "fn"):
+        (project / f"{name}.goose").write_text("fn invalid() -> i64 { 1 }\n", encoding="utf-8")
+    (project / "bad-dir" / "module.goose").write_text("fn invalid() -> i64 { 1 }\n", encoding="utf-8")
+    (deps / "tool.goose").write_text("fn tool() -> i64 { 1 }\n", encoding="utf-8")
+    (deps / "util.goose").write_text("fn util() -> i64 { 1 }\n", encoding="utf-8")
+    buffer = project / "buffer_only.goose"
+    added = project / "added.goose"
+    client = Client(exe, project)
+    try:
+        client.request("initialize", {
+            "capabilities": {},
+            "initializationOptions": {"entryFiles": [str(main)], "stdlib": str(stdlib)}})
+        client.send("initialized", {}, request=False)
+        uri = uri_of(main)
+        version = [0]
+        opened = [False]
+
+        def ask(text, line, character=None):
+            if character is None:
+                character = len(text.splitlines()[line])
+            if not opened[0]:
+                client.send("textDocument/didOpen", {"textDocument": {
+                    "uri": uri, "languageId": "goose", "version": 1, "text": text}}, request=False)
+                opened[0] = True
+            else:
+                version[0] += 1
+                client.send("textDocument/didChange", {"textDocument": {"uri": uri, "version": version[0]},
+                                                       "contentChanges": [{"text": text}]}, request=False)
+            got = client.request("textDocument/completion", {
+                "textDocument": {"uri": uri}, "position": {"line": line, "character": character}})
+            return {item["label"]: item for item in got["items"]}
+
+        def apply_edit(text, item):
+            """The text with a completion's textEdit applied, one line only."""
+            edit = item["textEdit"]
+            rng = edit["range"]
+            if rng["start"]["line"] != rng["end"]["line"]:
+                raise RuntimeError(f"module completion edit spans lines: {item}")
+            lines = text.split("\n")
+            line = lines[rng["start"]["line"]]
+            lines[rng["start"]["line"]] = (line[:rng["start"]["character"]] + edit["newText"] +
+                                            line[rng["end"]["character"]:])
+            return "\n".join(lines)
+
+        # Empty input: the standard library, the configured stdlib directory's
+        # modules, the local modules and the nested ones; no file an import
+        # cannot name, and not the importing file itself.
+        items = ask("import \nfn main() {}\n", 0, 7)
+        for name in ("std", "json", "custom_only", "helper", "sub.nested"):
+            if name not in items:
+                raise RuntimeError(f"module completion after `import ` lacks {name}: {sorted(items)}")
+        for name in ("bad-name", "2bad", "fn", "bad-dir.module", "main"):
+            if name in items:
+                raise RuntimeError(f"module completion after `import ` offers {name}: {sorted(items)}")
+        if items["std"].get("kind") != 9 or "standard library" not in items["std"].get("detail", ""):
+            raise RuntimeError(f"the std item is not a module of the standard library: {items['std']}")
+
+        # Filtering, ignoring case, and the edit that replaces the typed name.
+        for typed in ("js", "JS"):
+            items = ask(f"import {typed}", 0, len(f"import {typed}"))
+            if set(items) != {"json"}:
+                raise RuntimeError(f"module completion after `import {typed}` is not just json: {sorted(items)}")
+        item = items["json"]
+        if item.get("textEdit", {}).get("range") != {
+                "start": {"line": 0, "character": 7}, "end": {"line": 0, "character": 9}}:
+            raise RuntimeError(f"json completion replaces the wrong range: {item}")
+        if apply_edit("import JS", item) != "import json":
+            raise RuntimeError(f"json completion does not replace the typed name: {item}")
+        items = ask("import st;", 0, 9)
+        if "std" not in items:
+            raise RuntimeError(f"module completion before `;` lacks std: {sorted(items)}")
+        if apply_edit("import st;", items["std"]) != "import std;":
+            raise RuntimeError(f"std completion does not replace the typed name of `import st;`: {items['std']}")
+        items = ask("import sub.\nfn main() {}\n", 0, 11)
+        if set(items) != {"sub.nested"}:
+            raise RuntimeError(f"module completion after `import sub.` is not just sub.nested: {sorted(items)}")
+
+        # Relative imports name the importing file's directory, with the dot.
+        items = ask("import .\nfn main() {}\n", 0, 8)
+        for name in (".helper", ".sub.nested"):
+            if name not in items:
+                raise RuntimeError(f"relative module completion after `import .` lacks {name}: {sorted(items)}")
+        for name in ("helper", "custom_only", ".main"):
+            if name in items:
+                raise RuntimeError(f"relative module completion offers {name}: {sorted(items)}")
+        items = ask("import .he", 0, len("import .he"))
+        if set(items) != {".helper"}:
+            raise RuntimeError(f"relative module completion after `import .he` is not just .helper: {sorted(items)}")
+        if apply_edit("import .he", items[".helper"]) != "import .helper":
+            raise RuntimeError(f"relative module completion does not replace the typed name: {items['.helper']}")
+
+        # Incomplete directives, and the declarations after them, are still
+        # import context; the name is filtered and the edit is on that line.
+        for text, line, character, want in (
+                ("import \nfn main() {}\n", 0, 7, "std"),
+                ("import \nfn main() {}\n", 0, 6, "std"),
+                ("import st\nfn main() {}\n", 0, 9, "std"),
+                ("import sub.\nfn main() {}\n", 0, 11, "sub.nested")):
+            items = ask(text, line, character)
+            if want not in items:
+                raise RuntimeError(f"incomplete import completion lacks {want}: {sorted(items)}")
+        items = ask("import ", 0, 7)
+        if not items or "std" not in items:
+            raise RuntimeError(f"module completion at the end of an unfinished import is empty: {sorted(items)}")
+
+        # Declared packages: their entry and their modules, alongside the
+        # local modules of the program the root declares them for.
+        text = 'import tool from "./deps";\nimport \nfn main() {}\n'
+        items = ask(text, 1, 7)
+        for name in ("tool", "tool.util", "helper"):
+            if name not in items:
+                raise RuntimeError(f"package module completion lacks {name}: {sorted(items)}")
+        if "package tool" not in items["tool"].get("detail", ""):
+            raise RuntimeError(f"the tool item is not the declared package's entry: {items['tool']}")
+
+        # A missing package directory does not stop the modules that are there.
+        text = 'import missing from "./does-not-exist";\nimport \nfn main() {}\n'
+        items = ask(text, 1, 7)
+        for name in ("std", "helper"):
+            if name not in items:
+                raise RuntimeError(f"completion with a missing package directory lacks {name}: {sorted(items)}")
+
+        # Outside an import name, including a comment and a keyword in a
+        # function, no module is offered, and the ordinary names still are.
+        text = "import std;\nfn main() {\n    let value = 1;\n    let x = va\n}\n"
+        items = ask(text, 3, len(text.splitlines()[3]))
+        if "value" not in items:
+            raise RuntimeError(f"ordinary completion after an import no longer offers value: {sorted(items)}")
+        for name in ("std", "json", "helper", "custom_only"):
+            if name in items:
+                raise RuntimeError(f"completion outside an import offers the module {name}: {sorted(items)}")
+        comment = "// import \nfn main() {}\n"
+        items = ask(comment, 0, len(comment.splitlines()[0]))
+        for name in ("std", "json", "helper"):
+            if name in items:
+                raise RuntimeError(f"completion in a comment offers the module {name}: {sorted(items)}")
+        inside = "fn main() {\n    import \n}\n"
+        items = ask(inside, 1, len(inside.splitlines()[1]))
+        for name in ("std", "json", "helper"):
+            if name in items:
+                raise RuntimeError(f"completion of an import inside a function offers {name}: {sorted(items)}")
+
+        # Watched-file changes and open buffers update the modules offered,
+        # without an analysis of the buffer asking for them.
+        items = ask("import \nfn main() {}\n", 0, 7)
+        if "added" in items:
+            raise RuntimeError("module completion offers a file before it exists")
+        added.write_text("fn added() -> i64 { 1 }\n", encoding="utf-8")
+        client.send("workspace/didChangeWatchedFiles", {"changes": [
+            {"uri": uri_of(added), "type": 1}]}, request=False)
+        items = ask("import \nfn main() {}\n", 0, 7)
+        if "added" not in items:
+            raise RuntimeError(f"module completion did not learn the new file: {sorted(items)}")
+        added.unlink()
+        client.send("workspace/didChangeWatchedFiles", {"changes": [
+            {"uri": uri_of(added), "type": 3}]}, request=False)
+        items = ask("import \nfn main() {}\n", 0, 7)
+        if "added" in items:
+            raise RuntimeError(f"module completion kept the deleted file: {sorted(items)}")
+        client.send("textDocument/didOpen", {"textDocument": {
+            "uri": uri_of(buffer), "languageId": "goose", "version": 1,
+            "text": "fn buffered() -> i64 { 1 }\n"}}, request=False)
+        items = ask("import \nfn main() {}\n", 0, 7)
+        if "buffer_only" not in items:
+            raise RuntimeError(f"module completion lacks the open unsaved module: {sorted(items)}")
+        client.send("textDocument/didClose", {"textDocument": {"uri": uri_of(buffer)}}, request=False)
+        items = ask("import \nfn main() {}\n", 0, 7)
+        if "buffer_only" in items:
+            raise RuntimeError(f"module completion kept the closed unsaved module: {sorted(items)}")
+    finally:
+        client.request("shutdown", None)
+        client.send("exit", request=False)
+        code = client.p.wait(timeout=30)
+        if code != 0:
+            raise RuntimeError(f"module completion server exited with {code}:\n{tc.decode(client.p.stderr.read())}")
+
+    # A standard library directory that does not exist is simply empty; the
+    # completion still answers from the directories that are there.
+    empty = base / "empty"
+    empty.mkdir()
+    root = empty / "main.goose"
+    root.write_text("import \n", encoding="utf-8")
+    client = Client(exe, empty)
+    try:
+        client.request("initialize", {
+            "capabilities": {},
+            "initializationOptions": {"entryFiles": [str(root)],
+                                      "stdlib": str(base / "no-such-stdlib")}})
+        client.send("initialized", {}, request=False)
+        uri = uri_of(root)
+        client.send("textDocument/didOpen", {"textDocument": {
+            "uri": uri, "languageId": "goose", "version": 1, "text": "import \n"}}, request=False)
+        got = client.request("textDocument/completion", {
+            "textDocument": {"uri": uri}, "position": {"line": 0, "character": 7}})
+        labels = {item["label"] for item in got["items"]}
+        if "std" not in labels:
+            raise RuntimeError(f"completion with a missing stdlib directory lost the fallback modules: {sorted(labels)}")
+    finally:
+        client.request("shutdown", None)
+        client.send("exit", request=False)
+        code = client.p.wait(timeout=30)
+        if code != 0:
+            raise RuntimeError(f"missing-stdlib server exited with {code}:\n{tc.decode(client.p.stderr.read())}")
 
 
 def check_position_encodings(exe, fixtures, fail):

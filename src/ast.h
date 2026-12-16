@@ -2835,6 +2835,20 @@ struct Ast {
     // a go to definition on the import line opens.
     struct ImportSite { Line line; Line end; string path; };
     vector<ImportSite> imports;
+    // Every import directive as a file wrote it, including one the parser
+    // recovered from, so that completion knows where a module name is being
+    // written. `path` is the slash-separated name without the leading dot;
+    // `name` and `nameend` delimit the whole name as written, the dot
+    // included.
+    struct ImportDraft {
+        int fileidx = 0;
+        Line line;                       // Of `import`.
+        bool relative = false;           // Leading dot form.
+        Line name;                       // First token of the name, or where it would be.
+        Line nameend;                    // One past the last token of the name.
+        string path;                     // Slash-separated, no leading dot.
+    };
+    vector<ImportDraft> importdrafts;
 
     // Every namespace alias, `namespace name = target;`, with the file that
     // declares it and where its target is written: the parser rewrites

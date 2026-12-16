@@ -564,21 +564,48 @@ struct Parser {
             case T_IMPORT: {
                 Import imp;
                 imp.line = line;
+                Ast::ImportDraft draft;
+                draft.fileidx = fileidx;
+                draft.line = line;
                 lex.Next();
-                imp.relative = IsNext(T_DOT);
-                imp.path = ExpectIdent("import");
-                while (IsNext(T_DOT)) Append(imp.path, "/", ExpectIdent("import"));
-                // `from` is an identifier here, as in `return x from f`.
-                if (lex.tok == T_IDENT && lex.attr == "from") {
-                    if (imp.relative || imp.path.find('/') != string::npos)
-                        Error("a sourced import names one package: import name from \"source\";");
-                    lex.Next();
-                    if (lex.tok != T_STRLIT) Error("expected the package's source, a string, after from");
-                    imp.source = lex.sval;
-                    lex.Next();
+                draft.name = CurLine();
+                draft.nameend = draft.name;
+                try {
+                    if (lex.tok == T_DOT) {
+                        imp.relative = true;
+                        draft.relative = true;
+                        lex.Next();
+                        draft.nameend = PrevEnd();
+                    }
+                    imp.path = ExpectIdent("import");
+                    draft.path = imp.path;
+                    draft.nameend = PrevEnd();
+                    while (lex.tok == T_DOT) {
+                        lex.Next();
+                        draft.nameend = PrevEnd();
+                        auto part = ExpectIdent("import");
+                        Append(imp.path, "/", part);
+                        Append(draft.path, "/", part);
+                        draft.nameend = PrevEnd();
+                    }
+                    // `from` is an identifier here, as in `return x from f`.
+                    if (lex.tok == T_IDENT && lex.attr == "from") {
+                        if (imp.relative || imp.path.find('/') != string::npos)
+                            Error("a sourced import names one package: import name from \"source\";");
+                        lex.Next();
+                        if (lex.tok != T_STRLIT) Error("expected the package's source, a string, after from");
+                        imp.source = lex.sval;
+                        lex.Next();
+                    }
+                    Expect(T_SEMI, "import");
+                    imp.end = PrevEnd();
+                } catch (CompileError &) {
+                    // An import the parser did not finish is still where the
+                    // editor asks for module completion.
+                    ast.importdrafts.push_back(std::move(draft));
+                    throw;
                 }
-                Expect(T_SEMI, "import");
-                imp.end = PrevEnd();
+                ast.importdrafts.push_back(std::move(draft));
                 // Not a topdecl: the driver inlines the imported file's decls,
                 // which keeps a dump of the program self-contained.
                 imports.push_back(imp);

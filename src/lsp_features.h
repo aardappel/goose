@@ -2309,18 +2309,28 @@ struct Completions {
     struct Item {
         string label, detail, doc, insert, sort;
         int kind;
+        // A module item replaces the whole name written so far: the range
+        // and the spelling the item inserts, instead of insertText alone.
+        size_t editstart = 0, editend = 0;
+        bool hasedit = false;
     };
     vector<Item> items;
     set<string> seen;
 
     void Add(string_view label, int kind, int group, string detail = {}, string_view doc = {},
-             string_view insert = {}) {
+             string_view insert = {}, const pair<size_t, size_t> *edit = nullptr) {
         if (label.empty() || !seen.insert(string(label)).second) return;
-        items.push_back({ string(label), std::move(detail), DocText(doc), string(insert),
-                          cat(group, label), kind });
+        Item item { string(label), std::move(detail), DocText(doc), string(insert),
+                    cat(group, label), kind };
+        if (edit) {
+            item.editstart = edit->first;
+            item.editend = edit->second;
+            item.hasedit = true;
+        }
+        items.push_back(std::move(item));
     }
 
-    void Write(JsonOut &j) const {
+    void Write(JsonOut &j, const TextIndex *text = nullptr) const {
         j.BeginObject();
         j.Member("isIncomplete", false);
         j.Key("items");
@@ -2337,7 +2347,16 @@ struct Completions {
                 j.Member("value", it.doc);
                 j.EndObject();
             }
-            if (!it.insert.empty() && it.insert != it.label) j.Member("insertText", it.insert);
+            if (it.hasedit && text) {
+                j.Key("textEdit");
+                j.BeginObject();
+                j.Key("range");
+                WriteRange(j, *text, it.editstart, it.editend);
+                j.Member("newText", it.insert.empty() ? it.label : it.insert);
+                j.EndObject();
+            } else if (!it.insert.empty() && it.insert != it.label) {
+                j.Member("insertText", it.insert);
+            }
             j.Member("sortText", it.sort);
             j.EndObject();
         }
@@ -2593,16 +2612,120 @@ inline void MemberCompletions(const Located &loc, size_t dotpos, Completions &ou
     }
 }
 
+// Whether a module name a client has typed is a prefix of a candidate name,
+// ignoring case.
+inline bool ModulePrefixMatches(string_view name, string_view typed) {
+    if (typed.size() > name.size()) return false;
+    for (size_t i = 0; i < typed.size(); i++)
+        if (tolower((unsigned char)name[i]) != tolower((unsigned char)typed[i])) return false;
+    return true;
+}
+
+// Completion of a module name in an `import` directive: the modules of the
+// standard library, the importing file's package, its relative directory and
+// the packages the root declared, in the order ParseProgram resolves them.
+// The parser's ImportDrafts say where the name is written, so a complete
+// import, an unfinished one and one that failed to parse all count, and no
+// text outside an import does.
+inline bool ImportCompletions(Workspace &ws, const Located &loc, size_t offset, Completions &out) {
+    auto &an = *loc.an;
+    auto &ast = *an.ast;
+    auto &f = *loc.fi;
+    auto &text = f.text.text;
+    offset = min(offset, text.size());
+    for (auto &d : ast.importdrafts) {
+        if (d.fileidx != f.fileidx) continue;
+        auto [s64, e64] = ExtentIn(f, d.name, d.nameend);
+        if (s64 < 0) continue;
+        auto s = (size_t)s64, e = (size_t)e64;
+        auto editstart = s, editend = e;
+        auto in = offset >= s && offset <= e;
+        auto typedend = min(offset, e);
+        // The spaces after the name, or after `import` while no name is
+        // written yet, are still the directive's name being typed, on the
+        // line it began on.
+        auto blanks = [&](size_t a, size_t b) {
+            for (size_t i = min(a, b); i < max(a, b); i++)
+                if (!isspace((unsigned char)text[i])) return false;
+            return true;
+        };
+        auto onimportline = d.line.line > 0 && f.text.LineOf(offset) == d.line.line - 1;
+        if (!in && onimportline) {
+            auto kw = f.text.OffsetOf(d.line.line, d.line.col);
+            auto kwend = kw < 0 ? e : (size_t)kw + 6;
+            if (offset < s && d.path.empty() && !d.relative && offset >= kwend && blanks(offset, s)) {
+                in = true;
+                editstart = editend = offset;
+                typedend = offset;
+            } else if (offset > e && blanks(e, offset)) {
+                in = true;
+            }
+        }
+        if (!in) continue;
+        string typed;
+        for (size_t i = s; i < min(typedend, e) && i < text.size(); i++)
+            if (!isspace((unsigned char)text[i])) typed += text[i];
+        // At the end of the keyword itself `import` has no space yet: the
+        // item inserts one with the name.
+        auto needspace = editstart == editend && editstart > 0 &&
+                         !isspace((unsigned char)text[editstart - 1]);
+        auto filepath = ast.sources[(size_t)f.fileidx].first;
+        auto selfkey = PathKey(filepath);
+        auto isself = [&](const string &root, const string &rel) {
+            auto path = PackageDir(root);
+            for (auto c : rel) path += c == '.' ? '/' : c;
+            path += ".goose";
+            return PathKey(path) == selfkey;
+        };
+        auto add = [&](const string &label, const string &detail, const string &root,
+                       const string &rel) {
+            if (!ModulePrefixMatches(label, typed) || isself(root, rel)) return;
+            string insert = needspace ? cat(" ", label) : label;
+            pair<size_t, size_t> edit { editstart, editend };
+            out.Add(label, CK_MODULE, 0, detail, {}, insert, &edit);
+        };
+        auto pkg = f.fileidx < (int)ast.filepkg.size() ? ast.filepkg[f.fileidx] : -1;
+        auto havepkg = pkg >= 0 && pkg < (int)ast.packages.size();
+        if (d.relative) {
+            auto dir = DirOf(filepath);
+            for (auto &name : ws.ModulesUnder(dir)) add(cat(".", name), "relative module", dir, name);
+            return true;
+        }
+        if (havepkg) {
+            auto &cur = ast.packages[(size_t)pkg];
+            auto root = cur.root.empty() ? DirOf(filepath) : cur.root;
+            for (auto &name : ws.ModulesUnder(root)) add(name, "module", root, name);
+            for (size_t i = 1; i < ast.packages.size(); i++) {
+                if ((int)i == pkg) continue;
+                auto &p = ast.packages[i];
+                if (p.stdlib || p.root.empty()) continue;
+                for (auto &name : ws.ModulesUnder(p.root)) {
+                    auto label = name == p.name ? p.name : cat(p.name, ".", name);
+                    add(label, cat("package ", p.name), p.root, name);
+                }
+            }
+        }
+        for (auto &dir : ws.stdlibdirs)
+            for (auto &name : ws.ModulesUnder(dir)) add(name, "standard library", dir, name);
+        return true;
+    }
+    return false;
+}
+
 inline bool Completion(Workspace &ws, const Json &params, JsonOut &j) {
     Located loc;
     if (!Locate(ws, params, loc)) return false;
     auto &text = loc.fi->text.text;
     auto offset = min(loc.offset, text.size());
+    Completions out;
+    if (ImportCompletions(ws, loc, offset, out)) {
+        out.Write(j, &loc.fi->text);
+        return true;
+    }
     // The name being typed, and what comes before it: a `.`, a `::`, or
     // anything else.
     auto start = offset;
     while (start > 0 && IsIdentCont(text[start - 1])) start--;
-    Completions out;
     if (start > 0 && text[start - 1] == '.' && !(start > 1 && text[start - 2] == '.')) {
         MemberCompletions(loc, start - 1, out);
     } else if (start > 1 && text[start - 1] == ':' && text[start - 2] == ':') {

@@ -19,6 +19,57 @@ struct Document {
     string text;
 };
 
+// A module name a file under a directory gives: its path relative to that
+// directory, without `.goose`, with each component checked as a name an
+// import can spell. An import path is a list of identifiers, so a file or
+// directory whose name is not one cannot be imported by name.
+inline bool ModuleNameOfFile(string_view rel, string &name) {
+    constexpr string_view ext = ".goose";
+    if (rel.size() <= ext.size() || rel.substr(rel.size() - ext.size()) != ext) return false;
+    rel.remove_suffix(ext.size());
+    name.clear();
+    for (size_t start = 0;;) {
+        auto slash = rel.find('/', start);
+        auto end = slash == string_view::npos ? rel.size() : slash;
+        auto comp = rel.substr(start, end - start);
+        if (comp.empty() || !IsIdentStart(comp[0])) return false;
+        for (char c : comp)
+            if (!IsIdentCont(c)) return false;
+        if (LookupKeyword(comp) != T_IDENT) return false;
+        if (!name.empty()) name += '.';
+        name.append(comp);
+        if (slash == string_view::npos) break;
+        start = end + 1;
+    }
+    return true;
+}
+
+// The module names of the `.goose` files under a directory, dotted and
+// relative to it. A directory that is missing or cannot be read contributes
+// nothing; `readable`, where given, says whether the scan saw all of it.
+inline vector<string> ScanModuleNames(const string &dir, bool *readable = nullptr) {
+    vector<string> names;
+    std::error_code ec;
+    auto base = filesystem::path(dir);
+    if (!filesystem::is_directory(base, ec)) {
+        if (readable) *readable = false;
+        return names;
+    }
+    filesystem::recursive_directory_iterator it(base, filesystem::directory_options::skip_permission_denied,
+                                                ec), end;
+    for (; !ec && it != end; it.increment(ec)) {
+        std::error_code fec;
+        if (!it->is_regular_file(fec) || fec) continue;
+        auto rel = it->path().lexically_relative(base).generic_string();
+        string name;
+        if (ModuleNameOfFile(rel, name)) names.push_back(std::move(name));
+    }
+    if (readable) *readable = !ec;
+    sort(names.begin(), names.end());
+    names.erase(unique(names.begin(), names.end()), names.end());
+    return names;
+}
+
 // A diagnostic as the protocol's JSON. Its key, the range, severity and
 // message it starts with, is what two roots' reports of one error in a
 // file both reach share; the related lines after it, an instantiation
@@ -50,6 +101,10 @@ struct Workspace {
     string exe;
     vector<string> stdlibdirs;
     map<string, Document> open;     // By PathKey.
+    // The module names of each directory scanned for completion, by the
+    // directory's PathKey. The files' change notifications empty it, and the
+    // open documents under a directory are added as they are read.
+    map<string, vector<string>> modulecache;
     vector<unique_ptr<Root>> roots;
     // The commands the client runs itself, which code lenses may name: the
     // protocol has no way to ask, so its initialization options list them
@@ -71,6 +126,39 @@ struct Workspace {
 
     Workspace(Transport &r, const string &e, const string &stdlib) : rpc(r), exe(e) {
         stdlibdirs = StdlibDirs(stdlib, exe);
+    }
+
+    void InvalidateModules() { modulecache.clear(); }
+
+    // The modules a directory offers an import: its `.goose` files, dotted
+    // and relative to it, and the open documents under it that the disk does
+    // not have yet, since an import reaches those too.
+    vector<string> ModulesUnder(const string &dir) {
+        if (dir.empty()) return {};
+        auto root = PackageDir(dir);
+        auto key = PathKey(root);
+        vector<string> names;
+        if (auto it = modulecache.find(key); it != modulecache.end()) {
+            names = it->second;
+        } else {
+            std::error_code ec;
+            if (filesystem::is_directory(filesystem::path(root), ec)) {
+                auto readable = false;
+                names = ScanModuleNames(root, &readable);
+                if (readable) modulecache.emplace(key, names);
+            }
+        }
+        set<string> seen(names.begin(), names.end());
+        for (auto &[k, doc] : open) {
+            if (doc.path.size() <= root.size()) continue;
+            if (PathKey(doc.path).compare(0, key.size(), key) != 0) continue;
+            string name;
+            if (ModuleNameOfFile(string_view(doc.path).substr(root.size()), name) &&
+                seen.insert(name).second)
+                names.push_back(std::move(name));
+        }
+        sort(names.begin(), names.end());
+        return names;
     }
 
     ~Workspace() {
@@ -114,6 +202,7 @@ struct Workspace {
         if (!options || options->kind != Json::OBJECT) return;
         if (auto lib = options->Get("stdlib"); lib && lib->kind == Json::STRING && !lib->str.empty())
             stdlibdirs = StdlibDirs(lib->str, exe);
+        InvalidateModules();
         if (auto entries = options->Get("entryFiles"); entries && entries->kind == Json::ARRAY) {
             set<string> keep;
             for (auto &e : entries->arr) {
@@ -279,6 +368,8 @@ struct Workspace {
         auto path = PathOfUri(uri);
         auto key = PathKey(path);
         open.erase(key);
+        // The closed buffer is a module only if the disk has it now.
+        InvalidateModules();
         if (auto r = FindRoot(key); r && !r->configured) {
             RemoveRoot(r);
             RootOpenFiles();
