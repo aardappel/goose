@@ -374,6 +374,30 @@ fn main() {
     show_replace("(a)", "a", "${1 $1");
     show_replace("(a)", "a", "${1${1}}");
     show_replace("(a)", "a", "${1} ${2");
+
+    // Multiple replacement templates where an invalid or unclosed `${...`
+    // construct is followed by another valid replacement reference.
+    let pair_re = regex::compile("(\\w+)=(\\d+)");
+    fn show_pair_tpl(re: regex::Regex&, tpl: u8[:]) {
+        var out: u8[>..] = [];
+        out.append("tpl ");
+        visible(out, tpl);
+        out.append(" => ");
+        var res: u8[>..] = [];
+        regex::format_replaced(res, re, "x=1 y=2", tpl);
+        visible(out, res);
+        print(out);
+    }
+    show_pair_tpl(pair_re, "${bad}$1");
+    show_pair_tpl(pair_re, "${bad}${2}");
+    show_pair_tpl(pair_re, "${1a}->$2/${1}");
+    show_pair_tpl(pair_re, "${}$2");
+    show_pair_tpl(pair_re, "${1 $2");
+    show_pair_tpl(pair_re, "${bad $1 $$ $0");
+    show_pair_tpl(pair_re, "${1 ${2 $2");
+    show_pair_tpl(pair_re, "${1 ${2}${1}");
+    show_pair_tpl(pair_re, "${1 ${2} $2");
+
     show_replace("(a)(b)(c)(d)(e)(f)(g)(h)(i)(j)", "abcdefghij", "$10-${10}-$11");
     show_replace("([a-c]*)c([a-c]*)", "abcbca", "$2/$1");
     show_replace("(?m)^(\\w+):(\\d*)$", "a:1\nb:\nc:3x", "$1=[$2]");
