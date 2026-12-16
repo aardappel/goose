@@ -2934,6 +2934,9 @@ inline bool TypeCheck::GrowOnlyTail(TypeExpr *t) {
 inline bool TypeCheck::IsGrowOnlyRootVar(VarDef *r) {
     auto v = r;
     while (v && !v->type && v->classfrom) v = v->classfrom;
+    // A field of a parameter's root struct, whose class has no type either.
+    if (v && !v->type && v->componentbase)
+        return GrowOnlyTail(LoadType(GetStructInst(v->componentbase)->ftypes[v->componentfield]));
     return v && v->type && GrowOnlyTail(LoadType(v->type));
 }
 
