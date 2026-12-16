@@ -186,14 +186,14 @@ struct Reassociator {
             refs.push_back(id);
         }
         // The chain's own calls, regrouped: each takes what the ones before
-        // it combined and the next operand.
+        // it combined and the next operand. Use the outer call last: its
+        // result type includes any widening at the use of the chain.
         vector<size_t> order = ns;
         order.insert(order.end(), cs.begin(), cs.end());
         Node *acc = refs[order[0]];
         for (size_t k = 1; k < order.size(); k++) {
-            auto cc = calls[k - 1];
+            auto cc = calls[calls.size() - k];
             cc->args = { acc, refs[order[k]] };
-            cc->exprtype = k + 1 == order.size() ? c->exprtype : K->rets[0];
             acc = cc;
         }
         blk->tail = acc;
