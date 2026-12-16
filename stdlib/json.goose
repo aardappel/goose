@@ -269,6 +269,153 @@ fn put8(out: u8[:], at: i64, v: u64) {
     for j in 8 { o[j] = (w >> (8 * j)) as! u8; }
 }
 
+// --- streaming writer -----------------------------------------------------------
+
+// An open container in a Writer: whether it is an object, and whether at least
+// one member or element has already been started in it. Kept as its own type
+// (distinct from u8) so shrinking the stack never aliases the output buffer.
+struct WriterFrame { is_obj: bool, has_item: bool }
+
+// A streaming JSON writer that appends compact or indented RFC 8259 JSON into
+// `out`, tracking open containers on `frames` without recursion.
+struct Writer {
+    out:          u8[>..]&,
+    indent:       i64               = 0,
+    started:      bool              = false,
+    expect_value: bool              = false,
+    frames:       WriterFrame[>..<] = [],
+}
+
+fn writer(out: u8[>..]&, indent: i64 = 0) -> Writer {
+    if indent < 0 { abort("json: negative indentation"); }
+    return Writer { out: out, indent: indent, .. };
+}
+
+fn writer_newline(w: Writer&) {
+    if w.indent > 0 {
+        w.out.push('\n');
+        for i in w.frames.len {
+            for j in w.indent { w.out.push(' '); }
+        }
+    }
+}
+
+// Validates that a value may be written now and emits any separator/indentation
+// needed before it.
+fn before_value(w: Writer&) {
+    if w.frames.len == 0 {
+        if w.started { abort("json: multiple root values"); }
+        w.started = true;
+        return;
+    }
+    let top = w.frames.len - 1;
+    if w.frames[top].is_obj {
+        if !w.expect_value { abort("json: value in object without key"); }
+        w.expect_value = false;
+        return;
+    }
+    if w.frames[top].has_item {
+        w.out.push(',');
+    } else {
+        w.frames[top].has_item = true;
+    }
+    writer_newline(w);
+}
+
+fn write_null(w: Writer&) {
+    before_value(w);
+    w.out.append("null");
+}
+
+fn write_bool(w: Writer&, b: bool) {
+    before_value(w);
+    format_bool(w.out, b);
+}
+
+fn write_int(w: Writer&, v: i64) {
+    before_value(w);
+    format_int(w.out, v);
+}
+
+fn write_number(w: Writer&, v: f64) {
+    before_value(w);
+    format_number(w.out, v);
+}
+
+fn write_string(w: Writer&, s: const u8[:]) {
+    before_value(w);
+    format_string(w.out, s);
+}
+
+fn write_key(w: Writer&, key: const u8[:]) {
+    if w.frames.len == 0 || !w.frames[w.frames.len - 1].is_obj {
+        abort("json: key outside object");
+    }
+    if w.expect_value { abort("json: missing value for key"); }
+    let top = w.frames.len - 1;
+    if w.frames[top].has_item {
+        w.out.push(',');
+    } else {
+        w.frames[top].has_item = true;
+    }
+    writer_newline(w);
+    format_key(w.out, key);
+    if w.indent > 0 { w.out.push(' '); }
+    w.expect_value = true;
+}
+
+fn begin_object(w: Writer&) {
+    before_value(w);
+    w.out.push('{');
+    w.frames.push(WriterFrame { is_obj: true, has_item: false });
+}
+
+fn end_object(w: Writer&) {
+    if w.frames.len == 0 { abort("json: unexpected end_object"); }
+    let top = w.frames[w.frames.len - 1];
+    if !top.is_obj { abort("json: end_object inside array"); }
+    if w.expect_value { abort("json: missing value for key"); }
+    w.frames.pop();
+    if top.has_item { writer_newline(w); }
+    w.out.push('}');
+}
+
+fn begin_array(w: Writer&) {
+    before_value(w);
+    w.out.push('[');
+    w.frames.push(WriterFrame { is_obj: false, has_item: false });
+}
+
+fn end_array(w: Writer&) {
+    if w.frames.len == 0 { abort("json: unexpected end_array"); }
+    let top = w.frames[w.frames.len - 1];
+    if top.is_obj { abort("json: end_array inside object"); }
+    w.frames.pop();
+    if top.has_item { writer_newline(w); }
+    w.out.push(']');
+}
+
+fn write_object<F>(w: Writer&) {
+    begin_object(w);
+    F();
+    end_object(w);
+}
+
+fn write_array<F>(w: Writer&) {
+    begin_array(w);
+    F();
+    end_array(w);
+}
+
+// Verifies that a complete root value has been written and every opened
+// container has been closed.
+fn finish(w: Writer&) {
+    if w.frames.len > 0 {
+        abort(if w.frames[w.frames.len - 1].is_obj { "json: unclosed object" } else { "json: unclosed array" });
+    }
+    if !w.started { abort("json: missing root value"); }
+}
+
 // --- scanning -------------------------------------------------------------------
 
 // JSON's white space, all of it at or below ' ', so that the first compare
