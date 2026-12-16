@@ -11,7 +11,8 @@ of a directory its sidecar excludes.
 
 A CMake package is configured again when its cmake_options change, including
 after a configure that failed for want of one; a cmake_target its project
-does not define is reported at configure; a target compiled as C++ that
+does not define is reported at configure; a project that runs `goose` is
+given the running compiler's path, not the one on PATH; a target compiled as C++ that
 publishes a C++ standard to what links it builds, for both runs; built again
 with nothing changed, the files the compiler generates for CMake keep their
 times; and a program's own CMake target builds whether the program is named
@@ -246,6 +247,32 @@ def check_native_rebuild(exe, base, *, jit):
         expect_failure([exe, "build", "-o", app, user],
                        "names the CMake target nosuch, which",
                        "goose build of a package naming a target its project does not define")
+
+        # A project that runs the compiler finds the running one in
+        # GOOSE_EXECUTABLE, whatever PATH holds.
+        sidecar, user, app = package(
+            "gx",
+            "cmake_minimum_required(VERSION 3.20)\nproject(gx C)\n"
+            "if(NOT DEFINED GOOSE_EXECUTABLE)\n"
+            '    message(FATAL_ERROR "gx was given no GOOSE_EXECUTABLE")\n'
+            "endif()\n"
+            'file(REAL_PATH "${GOOSE_EXECUTABLE}" found)\n'
+            'file(REAL_PATH "${GX_EXPECTED}" expected)\n'
+            "if(NOT found STREQUAL expected)\n"
+            '    message(FATAL_ERROR "gx was given ${found}, not ${expected}")\n'
+            "endif()\n"
+            'execute_process(COMMAND "${GOOSE_EXECUTABLE}" version RESULT_VARIABLE status OUTPUT_QUIET)\n'
+            "if(NOT status EQUAL 0)\n"
+            '    message(FATAL_ERROR "gx could not run ${GOOSE_EXECUTABLE}")\n'
+            "endif()\n"
+            "add_library(gx STATIC gx.c)\n",
+            {"gx.c": "#include <stdint.h>\nint64_t gx_five(void) { return 5; }\n"},
+            "namespace gx;\nextern fn gx_five() -> i64;\n"
+            "fn f(x: i64) -> i64 { gx_five() + x }\n")
+        tc.write_text(sidecar, 'cmake_target = "gx";\n'
+                               f'cmake_options = ["GX_EXPECTED={Path(exe).resolve().as_posix()}"];\n')
+        expect([exe, "build", "-o", app, user], None, "goose build of a package that runs goose")
+        expect([app], ["12"], "the program using a package that runs goose")
 
         # A C++ target publishing the standard it needs.
         sidecar, user, app = package(

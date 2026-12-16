@@ -215,8 +215,9 @@ struct Server {
         } else if (method == "workspace/didChangeWatchedFiles") {
             if (auto changes = p.Get("changes"); changes && changes->kind == Json::ARRAY)
                 for (auto &c : changes->arr) {
-                    auto key = PathKey(PathOfUri(JsonStr(c.Get("uri"))));
-                    if (!ws.open.count(key)) ws.Touch(key);
+                    auto path = PathOfUri(JsonStr(c.Get("uri")));
+                    auto key = PathKey(path);
+                    if (!ws.open.count(key)) ws.TouchFromDisk(path, key);
                 }
         } else if (method == "textDocument/hover") {
             Respond(m, [&](JsonOut &j) { return Hover(ws, p, j); });

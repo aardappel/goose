@@ -127,12 +127,15 @@ inline bool HasSidecar(const filesystem::path &dir) {
 // Every C symbol the package's extern fns name: for the program, those of
 // the files it parsed; for a library, those of every .goose file under its
 // root, so that the library built once serves whatever modules a program
-// imports from it. That leaves out the directories its sidecar excludes and
+// imports from it. Sidecar dylib validation can also scan package 0 as a
+// directory, since its entry may be a library being checked on its own.
+// The directory scan leaves out the directories its sidecar excludes and
 // those below the root with a sidecar of their own, such as an example
 // program with C of its own.
-inline vector<string> PackageExternNames(const Ast &ast, int pkg, set<string> *libs = nullptr) {
+inline vector<string> PackageExternNames(const Ast &ast, int pkg, set<string> *libs = nullptr,
+                                         bool scan_program = false) {
     set<string> names;
-    if (pkg == 0) {
+    if (pkg == 0 && !scan_program) {
         for (size_t i = 0; i < ast.sources.size(); i++)
             if (ast.filepkg[i] == pkg) {
                 try {
@@ -141,8 +144,11 @@ inline vector<string> PackageExternNames(const Ast &ast, int pkg, set<string> *l
             }
     } else {
         auto &p = ast.packages[pkg];
+        // Unlike imported roots, the program's root may be relative or
+        // empty. Use the same absolute spelling as its excluded directories.
+        auto root = pkg == 0 ? PackageDir(p.root.empty() ? "." : p.root) : p.root;
         std::error_code ec;
-        filesystem::recursive_directory_iterator it(filesystem::path(p.root), ec), end;
+        filesystem::recursive_directory_iterator it(filesystem::path(root), ec), end;
         for (; !ec && it != end; it.increment(ec)) {
             auto path = ForwardSlashes(it->path().string());
             std::error_code fec;
@@ -329,6 +335,13 @@ inline bool BuildCMakePart(const Ast &ast, int pkg, const Builder &b, bool wantj
         "endif()\n"
         "# The JIT library: the symbol table pulls what it names out of the target.\n"
         "add_library(", jitname, " SHARED \"", symsrc, "\")\n"
+        "if(MSVC)\n"
+        "    set_source_files_properties(\"", symsrc, "\" PROPERTIES COMPILE_OPTIONS \"/w\")\n"
+        "elseif(CMAKE_C_COMPILER_ID MATCHES \"GNU|Clang\")\n"
+        "    set_source_files_properties(\"", symsrc, "\" PROPERTIES COMPILE_OPTIONS \"-w;-fno-lto\")\n"
+        "else()\n"
+        "    set_source_files_properties(\"", symsrc, "\" PROPERTIES COMPILE_OPTIONS \"-w\")\n"
+        "endif()\n"
         "target_link_libraries(", jitname, " PRIVATE ", p.cmake_target, ")\n"
         "set_target_properties(", jitname, " PROPERTIES PREFIX \"\" OUTPUT_NAME \"", jitname, "\"\n"
         "    LIBRARY_OUTPUT_DIRECTORY \"", out.dir, "\" RUNTIME_OUTPUT_DIRECTORY \"", out.dir, "\"\n"
@@ -370,6 +383,10 @@ inline bool BuildCMakePart(const Ast &ast, int pkg, const Builder &b, bool wantj
             argv.push_back(cat("-DCMAKE_CXX_COMPILER=", b.tc.cxx.empty() ? b.tc.cc : b.tc.cxx));
         #endif
     }
+    // The compiler running this build, for a package whose project runs
+    // `goose` itself (a generated source, say), so that it is not whichever
+    // one PATH finds first.
+    argv.push_back(cat("-DGOOSE_EXECUTABLE=", ForwardSlashes(ExePath("goose"))));
     for (auto &o : p.cmake_options) argv.push_back(cat("-D", o));
     // The configure command that last succeeded. Another one starts from a
     // fresh cache, as `cmake --fresh` would, so that an option taken out of

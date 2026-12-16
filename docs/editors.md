@@ -13,7 +13,7 @@ the standard library the way `goose check` does (`GOOSE_STDLIB`, or the
 its source checkout, add `--stdlib` and the directory to the command:
 `goose lsp --stdlib /path/to/goose/stdlib`.
 
-Besides diagnostics, the server answers hover, go to definition and type
+Besides diagnostics, the server answers hover (also on an `import`, a builtin type such as `i64`, and a type's suffix such as `[>..]` or `&`), go to definition and type
 definition, references, document highlights, rename (with prepare rename),
 document and workspace symbols, completion, signature help, call hierarchy,
 semantic tokens, inlay hints, code lenses,
@@ -22,11 +22,11 @@ range or a line as `}` or `;` is typed. The quick fixes remove a redundant
 `&`, all of a file's at once as a `source.fixAll` action, and offer the names
 near an unknown identifier, function, member, type or field.
 
-Each open file is analyzed as a program of its own, with the files it
-imports. To have a module checked as part of the program that imports it
-(and the errors of that program shown in it), name the program's entry
-file in the client's initialization options, as an absolute path:
-`{ "entryFiles": ["/path/to/project/main.goose"] }`. The snippets show
+Each open file is analyzed as a standalone program along with the files it
+imports. To check a module as part of the program that imports it (and show
+that program's errors in it), list the program's entry file in the client's
+initialization options as an absolute path:
+`{ "entryFiles": ["/path/to/project/main.goose"] }`. The snippets below show
 where these options go.
 
 The server's semantic tokens color names by what they resolve to
@@ -208,8 +208,8 @@ status 1, for a CI step or a commit hook.
 
 The language server formats too (`textDocument/formatting`), the editor's
 text rather than the file on disk, with edits to the lines that change
-only, so the cursor and marks on the others stay. A document that does not
-parse gets no edits; its diagnostics say why.
+only, so the cursor and marks on the others stay. A document that does not parse gets no edits; diagnostics report the syntax
+errors.
 
 In Neovim, `vim.lsp.buf.format()` formats; to format on save, in the
 configuration above:

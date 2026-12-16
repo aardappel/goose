@@ -178,6 +178,88 @@ int main(int argc, char **argv) {
                     scj.s.find("\"label\":\"reverse\"") != string::npos,
                     "missing generic slice UFCS methods on xs.: " + scj.s);
         }
+        // FirstDue/NextDue priority: an unanalyzed configured root must run
+        // before an earlier open-file root (even with a later due time) and
+        // prune the open-file root once analyzed.
+        {
+            auto dir = DirOf(CanonicalPath(argv[2]));
+            auto modpath = dir + "prio_mod.goose";
+            auto mainpath = dir + "prio_main.goose";
+            const string modsrc = "fn helper(x: i64) -> i64 { return x + 1; }\n";
+            const string mainsrc = "import prio_mod;\nfn main() { print(helper(1)); }\n";
+            struct Cleanup {
+                string a, b;
+                ~Cleanup() { remove(a.c_str()); remove(b.c_str()); }
+            } cleanup { modpath, mainpath };
+            auto writefile = [](const string &path, const string &data) {
+                FILE *f = fopen(path.c_str(), "wb");
+                Require(f != nullptr, "cannot open " + path);
+                auto wrote = fwrite(data.data(), 1, data.size(), f);
+                fclose(f);
+                Require(wrote == data.size(), "cannot write " + path);
+            };
+            writefile(modpath, modsrc);
+            writefile(mainpath, mainsrc);
+            Server server(ExePath(argv[0]), argv[1]);
+            Handle(server, "initialize", "{\"capabilities\":{}}");
+            Handle(server, "textDocument/didOpen",
+                   DocumentParams(UriOfPath(CanonicalPath(modpath)), modsrc), false);
+            JsonOut cfg;
+            cfg.BeginObject();
+            cfg.Key("settings");
+            cfg.BeginObject();
+            cfg.Key("goose");
+            cfg.BeginObject();
+            cfg.Key("entryFiles");
+            cfg.BeginArray();
+            cfg.Str(mainpath);
+            cfg.EndArray();
+            cfg.EndObject();
+            cfg.EndObject();
+            cfg.EndObject();
+            Handle(server, "workspace/didChangeConfiguration", cfg.s, false);
+            auto modroot = server.ws.FindRoot(PathKey(modpath));
+            auto mainroot = server.ws.FindRoot(PathKey(mainpath));
+            Require(modroot && mainroot && !modroot->configured && mainroot->configured,
+                    "expected unconfigured mod root and configured main root");
+            // Even when mainroot is due strictly later than modroot, FirstDue and
+            // NextDue must both select the unanalyzed configured root.
+            mainroot->due = modroot->due + chrono::milliseconds(100);
+            Require(server.ws.FirstDue() == mainroot, "FirstDue did not prioritize unanalyzed configured root");
+            Require(server.ws.NextDue() == mainroot->due, "NextDue did not align with FirstDue");
+            server.ws.Settle();
+            Require(server.ws.roots.size() == 1 && server.ws.FindRoot(PathKey(modpath)) == nullptr,
+                    "configured root analysis did not prune open-file root");
+            Require(mainroot->Reaches(PathKey(modpath)) && mainroot->analysis && !mainroot->dirty,
+                    "configured root did not analyze and reach mod");
+        }
+        {
+            // JsonReader bounds, truncated escapes, control bytes, embedded NULs, and RFC 8259 numbers.
+            auto badjson = [](string_view s) {
+                try {
+                    ParseJson(s);
+                    return false;
+                } catch (const CompileError &) {
+                    return true;
+                }
+            };
+            Require(badjson(""), "empty JSON must fail");
+            Require(badjson("\"abc\\"), "trailing backslash at end of string must fail");
+            Require(badjson("\"\\u12"), "truncated \\u escape must fail");
+            Require(badjson("\"a\nb\""), "raw newline in string must fail");
+            Require(badjson(string_view("\"a\0b\"", 5)), "embedded NUL in string must fail");
+            Require(badjson(string_view("123\0extra", 9)), "embedded NUL after value must fail");
+            Require(badjson("NaN") && badjson("-Infinity") && badjson("-") && badjson("+1") &&
+                        badjson("0x10") && badjson("-0x10") && badjson("01") && badjson("1.") &&
+                        badjson("1e+"),
+                    "non-JSON number forms must fail");
+            auto ok = ParseJson("\"\\u0000\\uD83D\\uDE00\"");
+            Require(ok.kind == Json::STRING && ok.str.size() == 5 && ok.str[0] == '\0',
+                    "escaped \\u0000 and surrogate pair must decode");
+            auto sliced = ParseJson(string_view("42500", 2));
+            Require(sliced.kind == Json::NUMBER && sliced.num == 42.0,
+                    "non-NUL-terminated string_view number must stop at end");
+        }
         return failures ? 1 : 0;
     } catch (const exception &e) {
         fprintf(stderr, "lsp test failed: %s\n", e.what());

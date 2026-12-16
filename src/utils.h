@@ -116,7 +116,8 @@ inline string RenderDiagnostic(const Diagnostic &d, string_view filename, string
         if (ln == w.line) {
             auto end = p;
             while (end < e && *end != '\n' && *end != '\r') end++;
-            Append(s, "\n", string_view(p, (size_t)(end - p)));
+            s += '\n';
+            for (auto q = p; q < end; q++) s += *q ? *q : ' ';
             if (w.col > 0 && w.col - 1 <= end - p) {
                 s += '\n';
                 for (auto q = p; q < p + w.col - 1; q++) s += *q == '\t' ? '\t' : ' ';

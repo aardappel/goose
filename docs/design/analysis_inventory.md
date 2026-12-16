@@ -343,7 +343,8 @@ values, narrowed environment, `needs`, and per argument a `RootArg` with
 class number, `depthkey`, writability, pool, and four grow-shrink and view
 bits. `exact` and `concrete` are ANDed across sites afterwards and settled
 by `SettleParamRootExactness`. A back edge reuses the in-progress body
-whatever its roots.
+whatever its roots, unless it breaks what the key says of the arguments
+(`KeepsClasses`).
 
 **Assessment.** The code is well commented, but the key mixes two
 strategies: facts the body needs to answer comparisons inline

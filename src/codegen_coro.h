@@ -190,13 +190,12 @@ inline void CodeGen::GenCoroFor(ForLoop *fl) {
             L(CT(et), " ", iv, " = &", elem, ";");
         } else if (IsRelRef(v.elem)) {
             // As ForLoop::CgStmt: the binding is the decoded pointer.
-            auto fa = T();
-            L("uint8_t *", fa, " = (uint8_t *)&", elem, ";");
-            auto off = T();
-            L("int64_t ", off, " = (int64_t)*(", RelCT(v.elem), " *)(", fa, ");");
-            auto target = cat("(", CT(et), ")(", RelOrigin(v.elem, fa), " + ", off, ")");
-            if (v.elem->ref->optional) L(CT(et), " ", iv, " = ", off, " ? ", target, " : NULL;");
-            else L(CT(et), " ", iv, " = ", target, ";");
+            Loc el;
+            el.t = v.elem;
+            el.s = elem;
+            el.val = true;
+            auto vct = CT(et), val = LoadLoc(el, et, fl->line);
+            L(vct, " ", iv, " = ", val, ";");
         } else {
             FixedLocal(et, iv, elem, true);
             vnames[vdef] = iv;

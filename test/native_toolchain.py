@@ -75,6 +75,15 @@ def check_native_toolchain(exe, base, *, jit):
             require(packages == want,
                     f"goose run used toolchains {sorted(packages - want)} for the package, "
                     f"where goose toolchain reports {sorted(want)}")
+            if info["cc"].get("name") == "gcc" and not tc.IS_WINDOWS:
+                lto_env = dict(env,
+                               GOOSE_HOME=str(root / "home-lto"),
+                               CFLAGS="-flto -Werror=lto-type-mismatch",
+                               LDFLAGS="-flto")
+                r = subprocess.run([str(exe), "run", str(source)], cwd=root, env=lto_env,
+                                   capture_output=True, text=True, errors="replace", timeout=600)
+                require(r.returncode == 0 and r.stdout.split() == ["12", "-15"],
+                        f"goose run under LTO:\n{r.stdout}{r.stderr}")
     return None
 
 

@@ -2748,6 +2748,11 @@ inline void TypeCheck::ConstName(Ident *id, const char *what) {
     if (!id->expansionerror.empty()) Error(id, string(id->expansionerror));
     if (auto vd = LookupVar(id->name, id->ns); vd && !vd->isglobal)
         Error(id, cat(what, " ", id->name, " names a local variable, not a constant"));
+    const FnValBind *fn;
+    if (auto t = LookupTypeParam(id->name, fn); t && t->kind == TY_CONSTARG) {
+        id->genericint = t->constarg;
+        return;
+    }
     if (auto kind = ScopeNameKind(id->name))
         Error(id, cat(what, " ", id->name, " names a ", kind, ", not a constant"));
     DefaultScopeName(id->name, id, false);
@@ -2762,8 +2767,22 @@ inline void TypeCheck::ConstNames(Node *n, const char *what) {
 // a trailing block's signature. A type that comes from elsewhere -- a
 // field's, one a type parameter is bound to, an alias's -- was checked where
 // it is written.
-inline void TypeCheck::ConstNamesIn(TypeExpr *t) {
-    SizeNames(t, [&](Ident *id, const char *w) { ConstName(id, w); });
+inline void TypeCheck::ConstNamesIn(TypeExpr *t, const vector<GenericParam> *own) {
+    SizeNames(t, [&](Ident *id, const char *w) {
+        // Array types are shared between specializations; Subst replaces a
+        // direct extent with a new literal. Never attach a binding to it here.
+        if (id->generic_extent) {
+            if (own)
+                for (auto &g : *own) if (g.integer && g.name == id->name) return;
+            if (auto vd = LookupVar(id->name, id->ns); vd && !vd->isglobal)
+                Error(id, cat(w, " ", id->name, " names a local variable, not a constant"));
+            return;
+        }
+        const FnValBind *fn;
+        if (auto b = LookupTypeParam(id->name, fn); b && b->kind == TY_CONSTARG)
+            Error(id, "an integer generic array extent must be a direct parameter name");
+        ConstName(id, w);
+    });
 }
 
 // A size in the parameter or result types of a function or a block names
@@ -2791,8 +2810,11 @@ inline void TypeCheck::SignatureNames(const vector<Param> &params,
 inline void TypeCheck::TypeParamSizes(TypeExpr *t, const vector<GenericParam> &generics) {
     SizeNames(t, [&](Ident *id, const char *what) {
         for (auto &g : generics)
-            if (g.name == id->name)
+            if (g.name == id->name) {
+                if (g.integer && id->generic_extent) continue;
+                if (g.integer) Error(id, "an integer generic array extent must be a direct parameter name");
                 Error(id, cat(what, " ", id->name, " names a type parameter, not a constant"));
+            }
     });
 }
 
@@ -2820,6 +2842,13 @@ inline bool TypeCheck::ConstIntValue(Node *n, Val &v, bool &literal,
         return true;
     }
     if (auto id = Is<Ident>(n)) {
+        if (id->genericint) {
+            v.type = ast.inttypes[IS_I64];
+            v.ck = CK_INT;
+            v.ival = *id->genericint;
+            literal = false;
+            return true;
+        }
         auto g = ast.LookupGlobal(id->name, id->ns);
         if (!g || g->isvar || g->inits.size() != 1) return false;
         if (!visiting.insert(g).second)
@@ -2858,7 +2887,7 @@ inline bool TypeCheck::ConstIntValue(Node *n, Val &v, bool &literal,
         // A constant a check gives no type of its own: a literal, or a named
         // constant, which only its annotation would give one.
         auto adapts = literal;
-        if (auto id = Is<Ident>(u->child)) {
+        if (auto id = Is<Ident>(u->child); id && !id->genericint) {
             auto g = ast.LookupGlobal(id->name, id->ns);
             adapts = g && !g->type;
         }
@@ -2956,6 +2985,7 @@ inline bool TypeCheck::ConstIntValue(Node *n, Val &v, bool &literal,
 // type that gives the global decides (RelyOnExtent).
 inline bool TypeCheck::ConstExtent(Ident *id, bool cap, int64_t &extent,
                                    set<VarDecl *> &visiting, ConstUse *use) {
+    if (id->genericint) return false;   // An integer has neither .len nor .cap.
     auto g = ast.LookupGlobal(id->name, id->ns);
     if (!g || g->byref || g->reusable || g->names.size() != 1 || g->inits.size() > 1)
         return false;
@@ -3390,36 +3420,51 @@ inline void TypeCheck::CheckStmts(Block *b) {
     blockpos.back().idx = b->stmts.size();
 }
 
+// Every nested function a syntactic mention can name, in the same order
+// as the lookup. Collect these once per walk: scanning the open blocks for
+// declarations on every identifier made even a function without nested
+// declarations take quadratic time.
+inline vector<SFunction *> TypeCheck::MentionSearchFunctions() {
+    vector<SFunction *> functions;
+    for (auto &[si, sf] : localfns) functions.push_back(sf);
+    for (auto &bp : blockpos)
+        for (auto st : bp.block->stmts)
+            if (auto fd = Is<FnDecl>(st)) functions.push_back(fd->sf);
+    ForOuterFns((int)frames.size() - 1, [&](const OuterFn &o) {
+        functions.push_back(o.sf);
+        return false;
+    });
+    return functions;
+}
+
 // Whether the code under n names `name`: a variable use, or a nested
 // function whose body does, called or passed as a static function argument
 // (§7.6). Syntactic, so a shadowing declaration counts too, which only errs
 // on the safe side.
-inline bool TypeCheck::MentionsName(Node *n, string_view name, set<SFunction *> &seen) {
+inline bool TypeCheck::MentionsName(Node *n, string_view name, set<SFunction *> &seen,
+                                    optional<vector<SFunction *>> &functions) {
     if (!n) return false;
     auto localfn = [&](string_view fname) {
-        auto check = [&](SFunction *sf) {
-            return sf->name == fname && sf->body && seen.insert(sf).second &&
-                   MentionsName(sf->body, name, seen);
-        };
-        for (auto &[si, sf] : localfns) if (check(sf)) return true;
-        for (auto &bp : blockpos)
-            for (auto st : bp.block->stmts)
-                if (auto fd = Is<FnDecl>(st); fd && check(fd->sf)) return true;
-        return ForOuterFns((int)frames.size() - 1, [&](const OuterFn &o) { return check(o.sf); });
+        if (!functions) functions = MentionSearchFunctions();
+        for (auto sf : *functions)
+            if (sf->name == fname && sf->body && seen.insert(sf).second &&
+                MentionsName(sf->body, name, seen, functions))
+                return true;
+        return false;
     };
     if (auto id = Is<Ident>(n)) {
         if (id->name == name || localfn(id->name)) return true;
     }
     if (auto fd = Is<FnDecl>(n)) {
         if (fd->sf->body && seen.insert(fd->sf).second &&
-            MentionsName(fd->sf->body, name, seen))
+            MentionsName(fd->sf->body, name, seen, functions))
             return true;
     }
     if (auto c = Is<Call>(n)) {
         if (auto d = Is<Dot>(c->callee); d && localfn(d->name)) return true;
     }
     auto hit = false;
-    n->Children([&](Node *ch) { hit = hit || MentionsName(ch, name, seen); });
+    n->Children([&](Node *ch) { hit = hit || MentionsName(ch, name, seen, functions); });
     return hit;
 }
 
@@ -3456,6 +3501,7 @@ static bool EscapingBreak(Node *n) {
 // whose value holds none, itself or in a nested function it calls. Syntactic,
 // as UsedAfter is: a field path is resolved by name against v's type.
 inline bool TypeCheck::ExposedLater(VarDef *v) {
+    optional<vector<SFunction *>> functions;
     auto vframe = FrameOfScope(Depth(v) - 1);
     // The type of the field path `n` reads starting at v, or null.
     auto fieldtype = [&](Node *n) -> TypeExpr * {
@@ -3481,14 +3527,14 @@ inline bool TypeCheck::ExposedLater(VarDef *v) {
     };
     function<bool(Node *)> exposes = [&](Node *n) -> bool {
         set<SFunction *> seen;
-        if (!n || !MentionsName(n, v->name, seen)) return false;
+        if (!n || !MentionsName(n, v->name, seen, functions)) return false;
         if (auto ft = fieldtype(n)) return HoldsPlainRef(ft);
         if (Is<Ident>(n)) return true;
         // A mention by a nested function the node calls, not by its operands.
         auto inchild = false, any = false;
         n->Children([&](Node *ch) {
             set<SFunction *> s;
-            if (!MentionsName(ch, v->name, s)) return;
+            if (!MentionsName(ch, v->name, s, functions)) return;
             inchild = true;
             any = any || exposes(ch);
         });
@@ -3520,24 +3566,25 @@ inline bool TypeCheck::UsedAfter(VarDef *v) {
     // Components have no source identifier of their own. A later use of
     // their owner conservatively keeps the component's stored views live.
     if (v->componentowner && v->type) v = v->componentowner;
+    optional<vector<SFunction *>> functions;
     set<SFunction *> seen;
     auto vframe = FrameOfScope(Depth(v) - 1);
     auto mentions = [&](Node *n, int fi) {
-        if (NamesFrame(fi, vframe) && MentionsName(n, v->name, seen)) return true;
+        if (NamesFrame(fi, vframe) && MentionsName(n, v->name, seen, functions)) return true;
         auto checkenv = [&](FnSpec *env) {
             for (; env; env = env->lexparent) {
                 for (auto &[fname, fb] : env->fnvals) {
                     if (!NamesFrame(LexFrame(fb), vframe)) continue;
                     set<SFunction *> fseen;
-                    if (!MentionsName(n, fname, fseen)) continue;
-                    if (fb.fv && MentionsName(fb.fv->body, v->name, seen)) return true;
+                    if (!MentionsName(n, fname, fseen, functions)) continue;
+                    if (fb.fv && MentionsName(fb.fv->body, v->name, seen, functions)) return true;
                     if (fb.named && fb.named->body && seen.insert(fb.named).second &&
-                        MentionsName(fb.named->body, v->name, seen))
+                        MentionsName(fb.named->body, v->name, seen, functions))
                         return true;
                     if (fb.set)
                         for (auto sf : *fb.set)
                             if (sf->body && seen.insert(sf).second &&
-                                MentionsName(sf->body, v->name, seen))
+                                MentionsName(sf->body, v->name, seen, functions))
                                 return true;
                 }
             }
@@ -3614,10 +3661,22 @@ inline bool TypeCheck::UsedAfter(VarDef *v) {
     return false;
 }
 
+// The array being shrunk does not affect the syntactic liveness result.
+// A call replay can share it among its hits, never across program points.
+inline bool TypeCheck::UsedAfter(VarDef *v, UsedAfterCache *cache) {
+    if (!cache) return UsedAfter(v);
+    auto [it, inserted] = cache->try_emplace(v, false);
+    if (inserted) it->second = UsedAfter(v);
+    return it->second;
+}
+
 inline void TypeCheck::CheckStmt(Node *n) {
     // A statement's start is where a body's check can begin: the frames met
-    // since the last are laid out here, before any question about them.
-    if (globalsdone && !pendingframes.empty()) SettlePending();
+    // since the last are laid out here, before any question about them. Not
+    // inside a layout check, which lays out only the frames its own body
+    // asks about: another coroutine's, begun there, would find the frame
+    // being laid out unfinished, and a call of it would read as a cycle.
+    if (globalsdone && !layoutdepth && !pendingframes.empty()) SettlePending();
     DestScope ds(*this, Dest {});
     ast.CheckCancel();
     // A statement inside a returned value's block is no part of that value:

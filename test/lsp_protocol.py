@@ -21,7 +21,9 @@ those, else UTF-16 units. Each server is seen out. The row of
 docs/testing.md on this file has the details."""
 import json
 import re
+import shutil
 import subprocess
+import tempfile
 import time
 import urllib.parse
 from pathlib import Path
@@ -44,8 +46,8 @@ def uri_of(path):
 
 
 class Client:
-    def __init__(self, exe, cwd):
-        self.p = subprocess.Popen([exe, "lsp"], cwd=cwd, stdin=subprocess.PIPE,
+    def __init__(self, exe, cwd, args=()):
+        self.p = subprocess.Popen([exe, "lsp", *args], cwd=cwd, stdin=subprocess.PIPE,
                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         self.seq = 0
         self.pending = []    # Notifications read while waiting for a reply.
@@ -434,6 +436,18 @@ def check_lsp_protocol(exe, base):
                 got = client.request("textDocument/hover", {**doc, "position": position(pos)})
                 if not got or json.loads(want) not in got["contents"]["value"]:
                     fail(f"hover {pos} lacks {want}", got)
+            elif kind == "hoverrange":
+                # `hoverrange L:C L2:C2-L3:C3`: the range the hover answers for.
+                pos, span = rest.split()
+                a_, b_ = span.split("-")
+                got = client.request("textDocument/hover", {**doc, "position": position(pos)})
+                if not got or got.get("range") != {"start": position(a_), "end": position(b_)}:
+                    fail(f"hover {pos} is not for {span}", got)
+            elif kind == "nohover":
+                # `nohover L:C`: nothing to say there (an index, an operator).
+                got = client.request("textDocument/hover", {**doc, "position": position(rest.strip())})
+                if got:
+                    fail(f"hover {rest.strip()} is not none", got)
             elif kind == "definition":
                 # `-> none`: a name that resolves to no declaration.
                 pos, _, target = rest.split(" ", 2)
@@ -785,6 +799,11 @@ def check_lsp_protocol(exe, base):
     alias = fixtures / "ns_alias.goose"
     atext = alias.read_text(encoding="utf-8")
     queries(alias, atext, open_fixture(alias, atext))
+    # Globals named where only a constant can stand, or as the array of a
+    # type, which the check reads off their declarations.
+    constants = fixtures / "constant_names.goose"
+    cntext = constants.read_text(encoding="utf-8")
+    queries(constants, cntext, open_fixture(constants, cntext))
 
     # Statements with errors inside the braces of a struct literal or a
     # match they opened: each published where it is, and nothing after
@@ -821,6 +840,10 @@ def check_lsp_protocol(exe, base):
     const_hover = fixtures / "const_hover.goose"
     chtext = const_hover.read_text(encoding="utf-8")
     queries(const_hover, chtext, open_fixture(const_hover, chtext))
+    # Integer generic names denote typed constants rather than types.
+    integer_generics = fixtures / "integer_generics.goose"
+    igtext = integer_generics.read_text(encoding="utf-8")
+    queries(integer_generics, igtext, open_fixture(integer_generics, igtext))
 
     # Roots as files open and close (docs/design/language_server.md §4),
     # judged by the diagnostics an editor has once a request has had the
@@ -1019,6 +1042,286 @@ def check_lsp_protocol(exe, base):
         raise RuntimeError(f"goose lsp exited with {code}:\n{tc.decode(two.p.stderr.read())}")
     check_buffer_imports(exe, base / "buffer_imports")
     check_position_encodings(exe, fixtures, fail)
+    check_unchanged_and_checkfree(exe, base / "unchanged_and_checkfree", fail)
+
+
+def check_unchanged_and_checkfree(exe, base, fail):
+    """Opening or closing an unchanged file reached by a configured root
+    publishes its cached diagnostics without re-analyzing; closing a modified
+    unsaved file reverts diagnostics to disk; and a program with a checkfree
+    function still runs Optimizer+BCE in lsp."""
+    base.mkdir(parents=True, exist_ok=True)
+    mod = base / "mod.goose"
+    main = base / "main.goose"
+    mod_src = "fn helper(x: i64) -> i64 { return x + 1; }\n"
+    main_src = ("import mod;\n"
+                "checkfree fn hot(xs: i64[:]) -> i64 { return xs[xs[0]]; }\n"
+                "fn main() { var xs = [1, 2]; print(hot(xs[..]) + helper(0)); }\n")
+    mod.write_text(mod_src, encoding="utf-8", newline="\n")
+    main.write_text(main_src, encoding="utf-8", newline="\n")
+    client = Client(exe, base)
+    client.request("initialize", {"processId": None, "rootUri": uri_of(base),
+                                  "capabilities": {"workspace": {"codeLens": {"refreshSupport": True}}},
+                                  "initializationOptions": {"entryFiles": [str(main)]}})
+    client.send("initialized", {}, request=False)
+    main_d = client.diagnostics_for(uri_of(main), lambda d: len(d) > 0)
+    if not any("checkfree" in d["message"] for d in main_d):
+        fail("checkfree diagnostic missing in lsp", main_d)
+    # Drain initial mod.goose diagnostics and the refresh request from the main.goose analysis.
+    client.diagnostics_for(uri_of(mod), lambda d: len(d) == 0)
+    client.request("textDocument/hover", {
+        "textDocument": {"uri": uri_of(main)}, "position": {"line": 2, "character": 15}})
+    refreshes_before = len(client.requests)
+    # Unchanged didOpen: re-publishes cached diagnostics immediately without re-analyzing.
+    client.send("textDocument/didOpen", {"textDocument": {
+        "uri": uri_of(mod), "languageId": "goose", "version": 1, "text": mod_src}}, request=False)
+    client.diagnostics_for(uri_of(mod), lambda d: len(d) == 0)
+    got = client.request("textDocument/hover", {
+        "textDocument": {"uri": uri_of(mod)}, "position": {"line": 0, "character": 4}})
+    if not got or "helper" not in got["contents"]["value"]:
+        fail("hover after unchanged didOpen", got)
+    if len(client.requests) != refreshes_before:
+        fail("unchanged didOpen triggered re-analysis", client.requests[refreshes_before:])
+    # No-op didChange: does not dirty or re-analyze.
+    client.send("textDocument/didChange", {"textDocument": {"uri": uri_of(mod), "version": 2},
+                                          "contentChanges": [{"text": mod_src}]}, request=False)
+    got = client.request("textDocument/hover", {
+        "textDocument": {"uri": uri_of(mod)}, "position": {"line": 0, "character": 4}})
+    if not got or "helper" not in got["contents"]["value"]:
+        fail("hover after no-op didChange", got)
+    if len(client.requests) != refreshes_before:
+        fail("no-op didChange triggered re-analysis", client.requests[refreshes_before:])
+    # Incremental no-op didChange (with range): does not dirty or re-analyze.
+    client.send("textDocument/didChange", {"textDocument": {"uri": uri_of(mod), "version": 3},
+                                          "contentChanges": [{
+                                              "range": {"start": {"line": 0, "character": 3},
+                                                        "end": {"line": 0, "character": 9}},
+                                              "text": "helper"}]}, request=False)
+    got = client.request("textDocument/hover", {
+        "textDocument": {"uri": uri_of(mod)}, "position": {"line": 0, "character": 4}})
+    if not got or "helper" not in got["contents"]["value"]:
+        fail("hover after incremental no-op didChange", got)
+    if len(client.requests) != refreshes_before:
+        fail("incremental no-op didChange triggered re-analysis", client.requests[refreshes_before:])
+    # Unchanged didClose: does not dirty or re-analyze.
+    client.send("textDocument/didClose", {"textDocument": {"uri": uri_of(mod)}}, request=False)
+    client.request("textDocument/hover", {
+        "textDocument": {"uri": uri_of(main)}, "position": {"line": 1, "character": 15}})
+    if len(client.requests) != refreshes_before:
+        fail("unchanged didClose triggered re-analysis", client.requests[refreshes_before:])
+    # Re-open with modified text containing a typecheck error, then close to revert to disk.
+    client.send("textDocument/didOpen", {"textDocument": {
+        "uri": uri_of(mod), "languageId": "goose", "version": 4,
+        "text": "fn helper(x: i64) -> i64 { return missing_sym; }\n"}}, request=False)
+    err_d = client.diagnostics_for(uri_of(mod), lambda d: len(d) > 0)
+    if not err_d:
+        fail("modified didOpen did not produce error", err_d)
+    client.send("textDocument/didClose", {"textDocument": {"uri": uri_of(mod)}}, request=False)
+    clean_d = client.diagnostics_for(uri_of(mod), lambda d: len(d) == 0)
+    if clean_d:
+        fail("didClose of modified file did not revert diagnostics to disk", clean_d)
+    # Re-open with a lex error (before ParseProgram succeeds), then close to revert to disk.
+    client.send("textDocument/didOpen", {"textDocument": {
+        "uri": uri_of(mod), "languageId": "goose", "version": 5,
+        "text": "fn helper(x: i64) -> i64 { let s = \"unterminated\n"}}, request=False)
+    lex_d = client.diagnostics_for(uri_of(mod), lambda d: len(d) > 0)
+    if not lex_d:
+        fail("lex-error didOpen did not produce error", lex_d)
+    client.send("textDocument/didClose", {"textDocument": {"uri": uri_of(mod)}}, request=False)
+    clean_d2 = client.diagnostics_for(uri_of(mod), lambda d: len(d) == 0)
+    if clean_d2:
+        fail("didClose after lex error did not revert diagnostics to disk", clean_d2)
+    # Drain hover/refresh before testing workspace/didChangeWatchedFiles on the closed file.
+    client.request("textDocument/hover", {
+        "textDocument": {"uri": uri_of(main)}, "position": {"line": 1, "character": 15}})
+    refreshes_watch = len(client.requests)
+    # Unchanged watched file: does not dirty or re-analyze.
+    client.send("workspace/didChangeWatchedFiles", {
+        "changes": [{"uri": uri_of(mod), "type": 2}]}, request=False)
+    client.request("textDocument/hover", {
+        "textDocument": {"uri": uri_of(main)}, "position": {"line": 1, "character": 15}})
+    if len(client.requests) != refreshes_watch:
+        fail("unchanged didChangeWatchedFiles triggered re-analysis", client.requests[refreshes_watch:])
+    # Modified watched file on disk: triggers re-analysis and reports error.
+    mod.write_text("fn helper(x: i64) -> i64 { return bad_watch_sym; }\n", encoding="utf-8", newline="\n")
+    client.send("workspace/didChangeWatchedFiles", {
+        "changes": [{"uri": uri_of(mod), "type": 2}]}, request=False)
+    watch_err = client.diagnostics_for(uri_of(mod), lambda d: len(d) > 0)
+    if not any("bad_watch_sym" in d["message"] for d in watch_err):
+        fail("modified didChangeWatchedFiles did not report error", watch_err)
+    # Restored watched file on disk: triggers re-analysis and clears diagnostics.
+    mod.write_text(mod_src, encoding="utf-8", newline="\n")
+    client.send("workspace/didChangeWatchedFiles", {
+        "changes": [{"uri": uri_of(mod), "type": 2}]}, request=False)
+    clean_watch = client.diagnostics_for(uri_of(mod), lambda d: len(d) == 0)
+    if clean_watch:
+        fail("restored didChangeWatchedFiles did not clear diagnostics", clean_watch)
+    # Deleted watched file on disk: triggers re-analysis and reports import error on main.
+    mod.unlink()
+    client.send("workspace/didChangeWatchedFiles", {
+        "changes": [{"uri": uri_of(mod), "type": 3}]}, request=False)
+    del_err = client.diagnostics_for(uri_of(main), lambda d: any("mod" in x["message"] for x in d))
+    if not del_err:
+        fail("deleted didChangeWatchedFiles did not report import error", del_err)
+    # Recreated watched file on disk: clears missing-import error on main even though the
+    # failed analysis no longer reached mod.goose.
+    mod.write_text(mod_src, encoding="utf-8", newline="\n")
+    client.send("workspace/didChangeWatchedFiles", {
+        "changes": [{"uri": uri_of(mod), "type": 1}]}, request=False)
+    recreated_d = client.diagnostics_for(
+        uri_of(main), lambda d: any("checkfree" in x["message"] for x in d) and all("mod" not in x["message"] for x in d))
+    if not recreated_d:
+        fail("recreated didChangeWatchedFiles did not clear import error", recreated_d)
+    # Delete mod.goose again, then recreate without a watch event; opening main.goose
+    # must still re-analyze and clear the stale missing-import error.
+    mod.unlink()
+    client.send("workspace/didChangeWatchedFiles", {
+        "changes": [{"uri": uri_of(mod), "type": 3}]}, request=False)
+    del_err2 = client.diagnostics_for(uri_of(main), lambda d: any("mod" in x["message"] for x in d))
+    if not del_err2:
+        fail("second deleted didChangeWatchedFiles did not report import error", del_err2)
+    mod.write_text(mod_src, encoding="utf-8", newline="\n")
+    client.send("textDocument/didOpen", {"textDocument": {
+        "uri": uri_of(main), "languageId": "goose", "version": 1, "text": main_src}}, request=False)
+    reopened_d = client.diagnostics_for(
+        uri_of(main), lambda d: any("checkfree" in x["message"] for x in d) and all("mod" not in x["message"] for x in d))
+    if not reopened_d:
+        fail("reopening main after restoring missing import did not clear import error", reopened_d)
+    client.send("textDocument/didClose", {"textDocument": {"uri": uri_of(main)}}, request=False)
+    client.request("shutdown", None)
+    client.send("exit", request=False)
+    code = client.p.wait(timeout=30)
+    if code != 0:
+        raise RuntimeError(f"goose lsp exited with {code}:\n{tc.decode(client.p.stderr.read())}")
+
+
+def check_import_hovers(client, fixtures, fail):
+    """Import hovers: a user module named like a standard library one
+    (`json`) shows its own leading comment; an import split across lines
+    answers for the name alone; and a module's hover has the first paragraph
+    of its leading comment, not the rest, with a server whose standard
+    library is a scratch one."""
+    main = fixtures / "hover_module" / "main.goose"
+    text = main.read_text(encoding="utf-8")
+    uri = uri_of(main)
+    client.send("textDocument/didOpen", {"textDocument": {"uri": uri, "languageId": "goose", "version": 1,
+                                                          "text": text}}, request=False)
+    client.diagnostics_for(uri)
+    doc = {"textDocument": {"uri": uri}}
+    lines = text.split("\n")
+    jl = next(i for i, l in enumerate(lines) if l.startswith("import .json"))
+    got = client.request("textDocument/hover", {**doc, "position": {"line": jl, "character": 9}})
+    value = got["contents"]["value"] if got else ""
+    if "My own json module" not in value or "RFC 8259" in value or "parse_it" not in value:
+        fail("hover of a user module named json", got)
+    sl = next(i for i, l in enumerate(lines) if l.strip() == "std;")
+    got = client.request("textDocument/hover", {**doc, "position": {"line": sl, "character": 5}})
+    want = {"start": {"line": sl, "character": 4}, "end": {"line": sl, "character": 7}}
+    if not got or got.get("range") != want:
+        fail("hover range of an import split across lines", got)
+    client.send("textDocument/didClose", {"textDocument": {"uri": uri}}, request=False)
+
+    scratch = Path(tempfile.mkdtemp(prefix="goose-lsp-import-"))
+    try:
+        (scratch / "stdlib").mkdir()
+        (scratch / "proj").mkdir()
+        (scratch / "stdlib" / "mymod.goose").write_text(
+            "// Comment of mymod,\n// on two lines.\n//\n// Its details.\n\nfn mine() -> i64 { 1 }\n")
+        prog = scratch / "proj" / "main.goose"
+        ptext = "import mymod;\n\nfn main() { print(mine()); }\n"
+        prog.write_text(ptext)
+        other = Client(client.p.args[0], scratch, ["--stdlib", str(scratch / "stdlib")])
+        try:
+            other.request("initialize", {"processId": None, "rootUri": uri_of(scratch), "capabilities": {}})
+            other.send("initialized", {}, request=False)
+            puri = uri_of(prog)
+            other.send("textDocument/didOpen", {"textDocument": {"uri": puri, "languageId": "goose", "version": 1,
+                                                                 "text": ptext}}, request=False)
+            other.diagnostics_for(puri)
+            pdoc = {"textDocument": {"uri": puri}, "position": {"line": 0, "character": 8}}
+            got = other.request("textDocument/hover", pdoc)
+            value = got["contents"]["value"] if got else ""
+            if "Comment of mymod, on two lines." not in value or "Its details" in value or "`mine`" not in value:
+                fail("hover of a module: its leading comment's first paragraph", got)
+            other.request("shutdown", None)
+            other.send("exit", request=False)
+        finally:
+            try:
+                other.p.wait(timeout=10)
+            except Exception:
+                other.p.kill()
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+
+
+def check_builtin_type_hovers(client, fixtures, fail):
+    """The hover texts of the builtin types and type suffixes, written in the
+    server rather than read from the spec, checked against it: each integer
+    type's range is the one its width gives, and every section a text cites
+    (`§3.1`) is a heading of docs/goose_spec.md."""
+    spec = (fixtures.parent.parent / "docs" / "goose_spec.md").read_text(encoding="utf-8")
+    sections = set(re.findall(r"^#{2,4} (\d+(?:\.\d+)*)\b", spec, re.MULTILINE))
+    lines = ["fn f<T>(a: T[:], b: T?, c: T&) -> i64 { 0 }"]
+    probes = []
+    for t in ("i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "f32", "f64", "bool", "varint"):
+        probes.append((len(lines), 4, t))
+        lines.append(f"let {t[0]}_{t}: {t} = 0;" if t not in ("bool", "varint") else f"// {t}")
+    suffixes = ["[]", "[4]", "[..4]", "[..]", "[>..]", "[>..<]", "[u16]", "[:]", "&", "?"]
+    for sfx in suffixes:
+        probes.append((len(lines), len("struct P { x: i64 } fn g(p: P"), sfx))
+        lines.append(f"struct P{len(lines)} {{ x: i64 }} fn g{len(lines)}(p: P{len(lines)}{sfx}) {{ }}")
+    # The same suffixes after a builtin scalar, whose name ends right
+    # before them.
+    scalarprobes = []
+    for sfx in suffixes:
+        scalarprobes.append((len(lines), sfx))
+        lines.append(f"fn h{len(lines)}(p: u8{sfx}) {{ }}")
+    # The scalar names alone: as types in a signature.
+    text = "\n".join(lines) + "\n"
+    path = fixtures / "hover_builtin_spec.goose"
+    uri = uri_of(path)
+    client.send("textDocument/didOpen", {"textDocument": {"uri": uri, "languageId": "goose", "version": 1,
+                                                          "text": text}}, request=False)
+    client.diagnostics_for(uri)
+    doc = {"textDocument": {"uri": uri}}
+
+    def hover_at(line, ch):
+        got = client.request("textDocument/hover", {**doc, "position": {"line": line, "character": ch}})
+        return got["contents"]["value"] if got else ""
+    texts = []
+    for line, _, t in probes:
+        ltext = lines[line]
+        if t in ("bool", "varint") or t.startswith(("[", "&", "?")):
+            continue
+        got = hover_at(line, ltext.index(": " + t) + 2)
+        texts.append(got)
+        bits = int(t[1:])
+        lo, hi = (-(1 << (bits - 1)), (1 << (bits - 1)) - 1) if t[0] == "i" else (0, (1 << bits) - 1)
+        if t[0] in "iu" and (f"`{lo}`" not in got or f"`{hi}`" not in got):
+            fail(f"hover of {t} gives its range {lo} to {hi}", got)
+        if t[0] == "f" and f"type {t}" not in got:
+            fail(f"hover of {t}", got)
+    for line, ch, sfx in probes:
+        if not sfx.startswith(("[", "&", "?")):
+            continue
+        ltext = lines[line]
+        got = hover_at(line, ltext.index("(p: ") + 4 + len(f"P{line}"))
+        if f"type P{line}{sfx}" not in got:
+            fail(f"hover of the suffix {sfx}", got)
+        texts.append(got)
+    for line, sfx in scalarprobes:
+        ltext = lines[line]
+        for k in range(len(sfx)):
+            if sfx[k].isalnum():
+                continue   # A name in it (`[u16]`'s `u16`) is that name's hover.
+            got = hover_at(line, ltext.index("(p: u8") + 6 + k)
+            if f"type u8{sfx}" not in got:
+                fail(f"hover of the suffix {sfx} of u8, at its character {k}", got)
+    for got in texts:
+        for cited in re.findall(r"§(\d+(?:\.\d+)*)", got):
+            if cited not in sections:
+                fail(f"hover cites §{cited}, which docs/goose_spec.md has no heading for", got)
+    client.send("textDocument/didClose", {"textDocument": {"uri": uri}}, request=False)
 
 
 def check_editor_features(client, fixtures, open_fixture, queries, fail):
@@ -1031,13 +1334,21 @@ def check_editor_features(client, fixtures, open_fixture, queries, fail):
     uri = uri_of(editor)
     doc = {"textDocument": {"uri": uri}}
     queries(editor, etext, open_fixture(editor, etext))
-    for name in ("editor_highlight_writes.goose",):
+    for name in ("editor_highlight_writes.goose", "hover_builtin_scalar.goose"):
         f = fixtures / name
         ftext = f.read_text(encoding="utf-8")
         queries(f, ftext, open_fixture(f, ftext))
+    check_import_hovers(client, fixtures, fail)
     ed = fixtures / "editor_edges.goose"
     edtext = ed.read_text(encoding="utf-8")
     queries(ed, edtext, open_fixture(ed, edtext))
+    hbt = fixtures / "hover_builtin_text.goose"
+    hbttext = hbt.read_text(encoding="utf-8")
+    queries(hbt, hbttext, open_fixture(hbt, hbttext))
+    check_builtin_type_hovers(client, fixtures, fail)
+    hb = fixtures / "hover_builtin.goose"
+    hbtext = hb.read_text(encoding="utf-8")
+    queries(hb, hbtext, open_fixture(hb, hbtext))
     for n in ("", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13"):
         f = fixtures / f"editor_unknown{n}.goose"
         ftext = f.read_text(encoding="utf-8")

@@ -110,6 +110,10 @@ struct TypeCheck {
     // at each store and shrink it judges.
     using TypePairCache = flat_map<pair<TypeExpr *, TypeExpr *>, bool>;
     TypePairCache cancontain, reachesthrough;
+    // ReachedThroughRefs' answers for complete type graphs, which the shrink
+    // checks (CanHoldViewInto, HeldViews) ask of the same few types for
+    // every holder in scope at every shrink they judge.
+    unordered_map<TypeExpr *, vector<TypeExpr *>> reachedthrough;
     bool library = false;   // Built for a C host (--header): fn main() is optional.
     bool nomain = false;    // Checking only: a file without fn main() is checked on its own.
 
@@ -349,6 +353,9 @@ struct TypeCheck {
         // every point of the scope after that (CheckSuspension).
         bool hasdefer = false;
         Line deferline;
+        // Variables whose narrowing a `defer` written in it may undo: its
+        // body runs as the scope is left, before the code after it.
+        vector<VarDef *> deferkills;
     };
 
     vector<Frame> frames;
@@ -388,9 +395,13 @@ struct TypeCheck {
     void ExpandInitializers(vector<FieldInit> &inits);
     void ExpandArms(vector<MatchArm> &arms);
     bool IsValuelessTail(const Node *n);
-    bool MentionsName(Node *n, string_view name, set<SFunction *> &seen);
+    vector<SFunction *> MentionSearchFunctions();
+    bool MentionsName(Node *n, string_view name, set<SFunction *> &seen,
+                      optional<vector<SFunction *>> &functions);
     bool EscapingContinue(Node *n);
     bool UsedAfter(VarDef *v);
+    using UsedAfterCache = unordered_map<VarDef *, bool>;
+    bool UsedAfter(VarDef *v, UsedAfterCache *cache);
 
     // The node being checked and every node it is nested in, innermost last,
     // from the statement being checked outward (CheckStmt, CheckV,
@@ -591,7 +602,7 @@ struct TypeCheck {
             case TY_ENUM:
                 for (auto a : t->enu->args) if (NamesGeneric(a, name)) return true;
                 return false;
-            case TY_ARRAY:   return NamesGeneric(t->arr->sub, name);
+            case TY_ARRAY:   return t->arr->sizeparam == name || NamesGeneric(t->arr->sub, name);
             case TY_SLICE:   return NamesGeneric(t->sub, name);
             case TY_REF:     return NamesGeneric(t->ref->sub, name);
             case TY_VARIANT: return NamesGeneric(t->var->adt, name);
@@ -915,6 +926,7 @@ struct TypeCheck {
 
     // Evaluated A_FIXED size / A_LIMITED capacity, cached in the shared detail.
     int64_t ArraySize(TypeArray *a) {
+        if (!a->sizeparam.empty()) Error(a->sizeexpr, cat("unbound integer generic parameter ", a->sizeparam));
         if (a->size < 0 && a->sizeexpr) {
             auto v = ConstIntOrError(a->sizeexpr, "array size");
             if (v < 0) Error(a->sizeexpr, "array size cannot be negative");
@@ -944,7 +956,7 @@ struct TypeCheck {
     // ConstIntValue takes as globals, checked where they are written.
     void ConstName(Ident *id, const char *what);
     void ConstNames(Node *n, const char *what);
-    void ConstNamesIn(TypeExpr *t);
+    void ConstNamesIn(TypeExpr *t, const vector<GenericParam> *own = nullptr);
     void SignatureNames(const vector<Param> &params, const vector<TypeExpr *> &rets,
                         const vector<GenericParam> &generics);
     void TypeParamSizes(TypeExpr *t, const vector<GenericParam> &generics);
@@ -994,6 +1006,7 @@ struct TypeCheck {
         switch (a->kind) {
             case TY_INT:  return a->intstorage == b->intstorage && SameIndex(a, b);
             case TY_FLT:  return a->fltstorage == b->fltstorage;
+            case TY_CONSTARG: return a->constarg == b->constarg;
             case TY_BOOL: case TY_VOID: case TY_FN: return true;
             case TY_STRUCT: {
                 if (a->struc->st != b->struc->st) return false;
@@ -1006,6 +1019,7 @@ struct TypeCheck {
             case TY_ARRAY: {
                 auto &x = *a->arr, &y = *b->arr;
                 if (x.akind != y.akind || !TypeEq(x.sub, y.sub)) return false;
+                if (!x.sizeparam.empty() || !y.sizeparam.empty()) return x.sizeparam == y.sizeparam;
                 switch (x.akind) {
                     case A_FIXED:   return ArraySize(a->arr) == ArraySize(b->arr);
                     case A_VAR: {
@@ -1114,6 +1128,8 @@ struct TypeCheck {
                 if (!t->named->expansionerror.empty()) Error(t->line, string(t->named->expansionerror));
                 auto b = LookupBindingOuter(t->named->name);
                 if (!b) return t;  // Unknown name; ValidateType reports it.
+                if (b->kind == TY_CONSTARG)
+                    Error(t->line, cat("integer generic parameter ", t->named->name, " is a value, not a type"));
                 if (!t->named->args.empty())
                     Error(t->line, cat("generic parameter ", t->named->name,
                                        " takes no type arguments"));
@@ -1122,7 +1138,9 @@ struct TypeCheck {
                         Error(t->line, cat("variable mode (..) requires an ADT type, not ",
                                            TypeStr(b)));
                     if (b->enu->varmode) return b;
-                    return ast.EnumOf(b->enu->en, b->enu->args, true, t->line);
+                    auto e = ast.EnumOf(b->enu->en, b->enu->args, true, t->line);
+                    if (b->cq) e = ast.ConstOf(e);
+                    return b->lq ? ast.LinearOf(e) : e;
                 }
                 return b;
             }
@@ -1138,11 +1156,22 @@ struct TypeCheck {
             }
             case TY_ARRAY: {
                 auto sub = Subst(t->arr->sub);
-                if (sub == t->arr->sub) return t;
+                auto arg = t->arr->sizeparam.empty() ? nullptr : LookupBindingOuter(t->arr->sizeparam);
+                if (!arg && sub == t->arr->sub) return t;
                 auto n = ast.NewType(TY_ARRAY, t->line);
                 n->arr = ast.NewDetail<TypeArray>();
                 *n->arr = *t->arr;
                 n->arr->sub = sub;
+                if (arg) {
+                    if (arg->kind != TY_CONSTARG)
+                        Error(t->arr->sizeexpr, cat(t->arr->sizeparam, " is not an integer generic argument"));
+                    // Never cache an instantiation's size in the shared declaration.
+                    auto size = ast.New<IntLit>(t->arr->sizeexpr->line, arg->constarg);
+                    size->fixedtype = ast.inttypes[IS_I64];
+                    n->arr->sizeexpr = size;
+                    n->arr->size = arg->constarg;
+                    n->arr->sizeparam = {};
+                }
                 return n;
             }
             case TY_SLICE: {
@@ -1493,9 +1522,24 @@ struct TypeCheck {
         return within_a && within_b && a && b && a->componentbase && b->componentbase &&
                a->componentfield != b->componentfield && TypeEq(a->componentbase, b->componentbase);
     }
+    // Whether the storage v names exactly is in no root struct of type t: a
+    // field of another root type, or a variable that is no root struct. A
+    // root struct is never part of another value (§3.4).
+    bool OutsideRootType(VarDef *v, TypeExpr *t) {
+        if (!t) return false;
+        if (v->componentbase) return !TypeEq(v->componentbase, t);
+        return v->type && !IsRefOrSlice(v->type) && ClassOf(LoadType(v->type)) != SC_ROOT;
+    }
     bool ProjectedFrom(VarDef *root, VarDef *base) {
         for (auto r = root; r; r = r->componentowner) if (r == base) return true;
         return false;
+    }
+    // The class parameter p of spec stands for: null for static data, and
+    // where the entry call passed it nowhere, which makes its places the
+    // back edges' (FnRecord::given) and none of them the parameter's own.
+    static VarDef *ParamClass(FnSpec *spec, size_t p) {
+        return p < spec->roots.size() && spec->roots[p].unknown ? nullptr
+                                                                 : spec->params[p]->ref.Root();
     }
     int ClassParam(FnSpec *spec, VarDef *root, bool &view);
     Roots ProjectClass(VarDef *root, VarDef *base, const Roots &args);
@@ -1639,7 +1683,24 @@ struct TypeCheck {
     void MergeFlow(const FlowState &a, const FlowState &b);
     void NarrowCond(Node *cond, bool sense, bool linearonly = false);
 
-    void KillNarrow(VarDef *vd) { vd->narrowed = nullptr; }
+    void KillNarrow(VarDef *vd) {
+        vd->narrowed = nullptr;
+        NoteDeferUnnarrow(vd);
+    }
+    // While a defer body is checked, the variables it may un-narrow
+    // (CheckDefer): an assignment, a rebind, a take, a replace, or a callee
+    // that rebinds a global.
+    set<VarDef *> *deferunnarrows = nullptr;
+    void NoteDeferUnnarrow(VarDef *vd) {
+        if (deferunnarrows) deferunnarrows->insert(vd);
+    }
+    // While a defer body is checked, the linear variables it consumes,
+    // takes, replaces or assigns whole (CheckDefer).
+    set<VarDef *> *deferlinear = nullptr;
+    void NoteDeferLinear(VarDef *vd) {
+        if (deferlinear) deferlinear->insert(vd);
+    }
+    void RunDeferKills(int fromscope);
     // vd, about to be narrowed, joins narrowedglobals if it is a global.
     void NoteNarrowed(VarDef *vd) {
         if (!vd->isglobal) return;
@@ -1876,6 +1937,7 @@ struct TypeCheck {
     void NoLimitedLinkDrop(Node *n, TypeExpr *from, TypeExpr *to);
     bool MaySameType(TypeExpr *a, TypeExpr *b);
     void ReachedThroughRefs(TypeExpr *t, vector<TypeExpr *> &out);
+    void ReachedThroughRefsWalk(TypeExpr *t, vector<TypeExpr *> &out);
     bool ReachesThroughRefs(TypeExpr *t, TypeExpr *of);
     void BoundReach(VarDef *r, vector<TypeExpr *> &out);
     TypeExpr *PointeeOf(TypeExpr *t);
@@ -2487,7 +2549,8 @@ struct TypeCheck {
     TypeExpr *LitElemsAt(const Val &av, TypeExpr *dt, bool &tofloat, string *why = nullptr);
     bool HasGenerics(TypeExpr *t);
     bool HasOpaque(TypeExpr *t);
-    bool BindTypes(TypeExpr *pt, TypeExpr *at, vector<pair<string_view, TypeExpr *>> &b);
+    bool BindTypes(TypeExpr *pt, TypeExpr *at, vector<pair<string_view, TypeExpr *>> &b,
+                   bool *extent_mismatch = nullptr);
     TypeExpr *SubstOwn(TypeExpr *pt, vector<pair<string_view, TypeExpr *>> &b);
     Val TryDispatch(Call *c, vector<SFunction *> &cands, FnSpec *env, vector<Node *> &argnodes,
                     vector<Val> &argvals, string_view name, const FlowMark &entry,
@@ -2507,6 +2570,7 @@ struct TypeCheck {
     void LoadSliceArgs(vector<Val> &argvals, const vector<TypeExpr *> &ptypes);
     void RefSliceArgs(vector<Val> &argvals, const vector<TypeExpr *> &ptypes, Line at);
     void NoteHeld(Val &av, TypeExpr *slice);
+    bool KeepsClasses(FnSpec *spec, vector<RootArg> &args, const vector<Val> &argvals);
     bool HasView(Val &av, TypeExpr *pt, int reach, SFunction *sf);
     // The class root of parameter p's view in spec's body (FnSpec::views),
     // or null where it has none or the slot holds static data.
@@ -2529,6 +2593,7 @@ struct TypeCheck {
     // on. One whose check ends outside any cycle drops its own.
     string_view FrameFnName(int fi);
     static VarDef *UltimateRoot(VarDef *v);
+    bool SameStorage(VarDef *a, VarDef *b);
     void ValidatePoolArgs(FnSpec *spec, vector<Val> &argvals, Node *callnode);
     // A reference or slice parameter class its creating call rooted exactly,
     // which every call back into the recursive cycle passes on as that call
@@ -2814,7 +2879,7 @@ struct TypeCheck {
     // (ShrinkTarget::viaclass).
     void GrowOnlyShrinkAt(Node *c, const string &op, VarDef *vd, const string &what,
                           TypeExpr *bound = nullptr, TypeExpr *arr = nullptr,
-                          bool viaclass = false);
+                          bool viaclass = false, UsedAfterCache *liveness = nullptr);
     // Kills (Kill): the part of a holder a checked location path names, a
     // whole assignment's of a value holding no references, and whether those
     // in force empty every slot of a `t` at `base` in container c that can
@@ -2971,7 +3036,7 @@ struct TypeCheck {
     }
 
     void CheckShrinkHolders(Node *at, const string &op, VarDef *root, const string &what,
-                            TypeExpr *bound = nullptr);
+                            TypeExpr *bound = nullptr, UsedAfterCache *liveness = nullptr);
     // Records an event on root for callers: globals and captured owners
     // remain external roots (`external` gets the specialization they are
     // external to), while a specialization's parameter roots map at calls
@@ -2980,7 +3045,8 @@ struct TypeCheck {
     void NoteShrink(VarDef *root, TypeExpr *bound = nullptr,
                     ShrinkBalance balance = SB_UNBALANCED);
     void ShrinkGrowShrink(Node *at, const string &op, VarDef *root, const string &what,
-                          TypeExpr *bound = nullptr, ShrinkBalance balance = SB_UNBALANCED);
+                          TypeExpr *bound = nullptr, ShrinkBalance balance = SB_UNBALANCED,
+                          UsedAfterCache *liveness = nullptr);
     bool ResizesToMark(Node *recv, Node *len);
     bool SamePath(Node *a, Node *b);
     void CheckCursorBound(SliceExpr *se, TypeExpr *seqtype);
@@ -3034,7 +3100,7 @@ struct TypeCheck {
     }
     bool CallersJudge(VarDef *r, VarDef *root);
     void NoteLiveViews(Node *at, const string &prefix, VarDef *root, const string &what,
-                       bool growonly, TypeExpr *bound);
+                       bool growonly, TypeExpr *bound, UsedAfterCache *liveness = nullptr);
     // A view still used after a shrink (NoteLiveViews), or one a callee's
     // pair leads to at a call (ApplyCalleeLiveShrinks): where it may point,
     // and at what.
@@ -3600,6 +3666,9 @@ struct TypeCheck {
     }
 
     void CheckExemplar(SFunction *sf) {
+        // A size is not an opaque type; an arbitrary size would give the
+        // editor false diagnostics. Analyze actual instantiations instead.
+        for (auto &g : sf->generics) if (g.integer) return;
         auto spec = ast.NewFnSpec();
         spec->sf = sf;
         for (auto &g : sf->generics) spec->bindings.push_back({ g.name, OpaqueType(g.name) });

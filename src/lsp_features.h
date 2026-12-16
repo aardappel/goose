@@ -47,6 +47,7 @@ inline string GenericsText(const vector<GenericParam> &gs) {
     string s = "<";
     for (size_t i = 0; i < gs.size(); i++) {
         if (i) s += ", ";
+        if (gs[i].integer) s += "i64 ";
         s += gs[i].name;
         if (gs[i].bound) Append(s, ": ", TypeText(gs[i].bound));
     }
@@ -395,11 +396,11 @@ inline const SFunction *CalleeOf(const Call *c) {
     return nullptr;
 }
 
-// The first clone of a name the check resolved to a variable or a function.
+// The first clone of a name the check resolved to a variable, function or integer generic.
 inline const Ident *ResolvedIdent(const Analysis &an, const Occurrence &occ) {
     auto c = an.Find(occ.node, [](const Node *n) {
         auto x = Is<Ident>(n);
-        return x && (x->vdef || x->fnref);
+        return x && (x->vdef || x->fnref || x->genericint);
     });
     return c ? Is<Ident>(c) : nullptr;
 }
@@ -464,6 +465,34 @@ inline const SVariant *PatternVariantOf(const Analysis &an, const Occurrence &oc
     if (occ.kind != Occurrence::IDENT) return nullptr;
     auto it = an.patternvariants.find(occ.node);
     return it == an.patternvariants.end() ? nullptr : it->second;
+}
+
+// The global a name stands for where only a constant can stand
+// (Analysis::constants); null anywhere else, for a const for's binding,
+// which hides the global of its name, and where no global has the name.
+inline const VarDef *ConstantNamed(const Analysis &an, const Node *n) {
+    auto id = Is<Ident>(n);
+    if (!id || !an.constants.count(n) || n->expansionbinding || an.patternvariants.count(n)) return nullptr;
+    auto g = an.ast->LookupGlobal(id->name, id->ns);
+    if (!g) return nullptr;
+    auto leaf = GlobalLeaf(id->name);
+    for (size_t i = 0; i < g->defs.size() && i < g->names.size(); i++)
+        if (g->names[i] == leaf) return g->defs[i];
+    return nullptr;
+}
+
+// What a STORAGE occurrence names: a global array, or the root struct with
+// the array in it and then that field, as a variable of its own. Null where
+// the check did not resolve it.
+inline const VarDef *StorageNamed(const Occurrence &occ) {
+    auto arr = occ.type->kind == TY_REF ? occ.type->ref->pool : occ.type->ix->arr;
+    return !occ.index && arr && arr->componentowner ? arr->componentowner : arr;
+}
+inline const Field *FieldOfStorage(const Occurrence &occ) {
+    auto c = occ.index ? StorageNamed(occ) : nullptr;
+    if (!c || !c->componentowner || c->componentfield < 0) return nullptr;
+    auto t = c->componentowner->type;
+    return t && t->kind == TY_STRUCT ? &t->struc->st->fields[(size_t)c->componentfield] : nullptr;
 }
 
 // The leaf of a spelling: what follows its last `::`.
@@ -601,7 +630,8 @@ inline UfcsTarget ResolveUfcs(const Located &loc, size_t offset, const Dot *d) {
 
 // Non-call property (`.len`, `.cap`) when the receiver type is known to support it.
 inline const BuiltinDef *ResolveDotProperty(const Analysis &an, const Dot *d) {
-    auto rt = DerefType(an.TypeOf(d->obj));
+    auto g = ConstantNamed(an, d->obj);
+    auto rt = DerefType(g ? g->type : an.TypeOf(d->obj));
     if (!rt) return nullptr;
     auto b = LookupBuiltin(d->name);
     return b && (b->flags & BF_PROPERTY) && (RecvKindOf(rt) & b->recv) ? b : nullptr;
@@ -752,6 +782,25 @@ inline HoverText BuiltinCallHover(const Located &loc, const Occurrence &occ, con
     return h;
 }
 
+// A variable, from its declaration and what the check gave it.
+inline HoverText VarDefHover(const Analysis &an, const VarDef *vdef) {
+    HoverText h;
+    auto vd = an.VarDeclOf(vdef);
+    size_t idx = 0;
+    if (vd) {
+        auto leaf = GlobalLeaf(vdef->name);
+        for (size_t k = 0; k < vd->names.size(); k++)
+            if (vd->names[k] == leaf) { idx = k; break; }
+    }
+    h.header = VarDefHeader(an, vdef, vd, idx);
+    if (vd) h.doc = DocText(vd->doc);
+    return h;
+}
+
+inline HoverText FieldHover(const Field &f) {
+    return { cat(f.isconst ? "let " : "", f.name, ": ", TypeText(f.type)), DocText(f.doc), {} };
+}
+
 inline HoverText HoverIdent(const Located &loc, const Occurrence &occ) {
     HoverText h;
     auto &an = *loc.an;
@@ -763,16 +812,11 @@ inline HoverText HoverIdent(const Located &loc, const Occurrence &occ) {
         return h;
     }
     if (auto ci = ResolvedIdent(an, occ)) {
-        if (ci->vdef) {
-            auto vd = an.VarDeclOf(ci->vdef);
-            size_t idx = 0;
-            if (vd) {
-                auto leaf = GlobalLeaf(ci->vdef->name);
-                for (size_t k = 0; k < vd->names.size(); k++)
-                    if (vd->names[k] == leaf) { idx = k; break; }
-            }
-            h.header = VarDefHeader(an, ci->vdef, vd, idx);
-            if (vd) h.doc = DocText(vd->doc);
+        if (ci->genericint) {
+            // The value can differ across specializations, but its declared type cannot.
+            h.header = cat("integer generic parameter i64 ", id->name);
+        } else if (ci->vdef) {
+            h = VarDefHover(an, ci->vdef);
             auto types = an.TypesOf(occ.node, 4);
             if (types.size() > 1) {
                 h.extra = "// in other instantiations:";
@@ -785,6 +829,7 @@ inline HoverText HoverIdent(const Located &loc, const Occurrence &occ) {
         }
         return h;
     }
+    if (auto g = ConstantNamed(an, id); g && g->type) return VarDefHover(an, g);
     if (occ.callee) {
         auto call = ResolvedCall(loc, occ);
         if (auto sf = CalleeOf(call)) return FnHover(sf);
@@ -938,8 +983,7 @@ inline HoverText HoverOf(const Located &loc, const Occurrence &occ) {
             break;
         }
         case Occurrence::FIELD:
-            h.header = cat(occ.field->isconst ? "let " : "", occ.field->name, ": ", TypeText(occ.field->type));
-            h.doc = DocText(occ.field->doc);
+            h = FieldHover(*occ.field);
             break;
         case Occurrence::VARIANT:
             h.header = VariantHeader(occ.en, occ.variant);
@@ -970,7 +1014,7 @@ inline HoverText HoverOf(const Located &loc, const Occurrence &occ) {
             break;
         }
         case Occurrence::GENERIC:
-            h.header = cat("type parameter ", occ.generic->name);
+            h.header = cat(occ.generic->integer ? "integer generic parameter i64 " : "type parameter ", occ.generic->name);
             if (occ.generic->bound) Append(h.header, ": ", TypeText(occ.generic->bound));
             break;
         case Occurrence::BINDER: {
@@ -1021,10 +1065,11 @@ inline HoverText HoverOf(const Located &loc, const Occurrence &occ) {
             break;
         }
         case Occurrence::INIT:
-            if (auto f = FieldOfInit(an, occ)) {
-                h.header = cat(f->isconst ? "let " : "", f->name, ": ", TypeText(f->type));
-                h.doc = DocText(f->doc);
-            }
+            if (auto f = FieldOfInit(an, occ)) h = FieldHover(*f);
+            break;
+        case Occurrence::STORAGE:
+            if (auto f = FieldOfStorage(occ)) h = FieldHover(*f);
+            else if (auto g = StorageNamed(occ); !occ.index && g && g->type) h = VarDefHover(an, g);
             break;
         case Occurrence::IDENT: return HoverIdent(loc, occ);
         case Occurrence::DOT:   return HoverDot(loc, occ);
@@ -1033,12 +1078,27 @@ inline HoverText HoverOf(const Located &loc, const Occurrence &occ) {
     return h;
 }
 
+// In lsp_hover_builtin.h: hover where no occurrence is (an import, a
+// builtin scalar type, a type's suffix), and the builtin scalar types'
+// documentation, which completion gives their keywords too.
+struct ScalarTypeDoc;
+inline const ScalarTypeDoc *ScalarTypeDocOf(string_view name);
+inline string ScalarTypeDocText(const ScalarTypeDoc &d);
+inline bool HoverWithoutOccurrence(const Located &loc, HoverText &h, size_t &start, size_t &end);
+
 inline bool Hover(Workspace &ws, const Json &params, JsonOut &j) {
     Located loc;
     if (!Locate(ws, params, loc)) return false;
     auto occ = loc.fi->At(loc.offset);
-    if (!occ) return false;
-    auto h = HoverOf(loc, *occ);
+    HoverText h;
+    size_t rstart = 0, rend = 0;
+    if (occ) {
+        h = HoverOf(loc, *occ);
+        rstart = occ->start;
+        rend = occ->start + occ->len;
+    } else if (!HoverWithoutOccurrence(loc, h, rstart, rend)) {
+        return false;
+    }
     if (h.header.empty()) return false;
     auto value = cat("```goose\n", h.header, "\n```");
     if (!h.extra.empty()) Append(value, "\n```goose\n", h.extra, "\n```");
@@ -1050,10 +1110,11 @@ inline bool Hover(Workspace &ws, const Json &params, JsonOut &j) {
     j.Member("value", value);
     j.EndObject();
     j.Key("range");
-    WriteRange(j, loc.fi->text, occ->start, occ->start + occ->len);
+    WriteRange(j, loc.fi->text, rstart, rend);
     j.EndObject();
     return true;
 }
+
 // --- go to definition ------------------------------------------------------------
 
 inline Place DefinitionOf(const Located &loc, const Occurrence &occ) {
@@ -1073,11 +1134,22 @@ inline Place DefinitionOf(const Located &loc, const Occurrence &occ) {
         case Occurrence::INIT:
             if (auto f = FieldOfInit(an, occ)) return PlaceOfLine(an, f->line, f->name.size());
             return {};
+        case Occurrence::STORAGE:
+            if (auto f = FieldOfStorage(occ)) return PlaceOfLine(an, f->line, f->name.size());
+            if (auto g = StorageNamed(occ); !occ.index && g) return PlaceOfVarDef(an, g);
+            return {};
         case Occurrence::IDENT: {
             auto id = Is<Ident>(occ.node);
             if (auto v = PatternVariantOf(an, occ)) return PlaceOfLine(an, v->line, v->name.size());
-            if (auto ci = ResolvedIdent(an, occ))
+            if (auto ci = ResolvedIdent(an, occ)) {
+                if (ci->genericint) {
+                    if (auto g = GenericAt(an, loc.fi->fileidx, occ.start, id->name); g && g->integer)
+                        return PlaceOfLine(an, g->line, g->name.size());
+                    return {};
+                }
                 return ci->vdef ? PlaceOfVarDef(an, ci->vdef) : PlaceOfFn(an, ci->fnref);
+            }
+            if (auto g = ConstantNamed(an, id)) return PlaceOfVarDef(an, g);
             if (occ.callee)
                 if (auto call = ResolvedCall(loc, occ)) {
                     auto sf = CalleeOf(call);
@@ -1319,7 +1391,9 @@ inline int SemanticTokenOf(const Located &loc, const Occurrence &occ, int &modif
         case Occurrence::ENUM:    modifiers = SM_DECLARATION; return ST_ENUM;
         case Occurrence::ALIAS:   modifiers = SM_DECLARATION; return ST_TYPE;
         case Occurrence::VARIANT: modifiers = SM_DECLARATION; return ST_ENUMMEMBER;
-        case Occurrence::GENERIC: modifiers = SM_DECLARATION; return ST_TYPEPARAMETER;
+        case Occurrence::GENERIC:
+            modifiers = SM_DECLARATION | (occ.generic->integer ? SM_READONLY : 0);
+            return occ.generic->integer ? ST_PARAMETER : ST_TYPEPARAMETER;
         case Occurrence::FIELD:   modifiers = SM_DECLARATION | readonly(occ.isvar); return ST_PROPERTY;
         case Occurrence::PARAM:   modifiers = SM_DECLARATION | readonly(occ.isvar); return ST_PARAMETER;
         case Occurrence::GLOBAL: case Occurrence::LOCAL: case Occurrence::BINDER:
@@ -1335,13 +1409,22 @@ inline int SemanticTokenOf(const Located &loc, const Occurrence &occ, int &modif
                 default:         return -1;
             }
         case Occurrence::INIT: return ST_PROPERTY;
+        case Occurrence::STORAGE:
+            if (occ.index) return ST_PROPERTY;
+            if (auto g = StorageNamed(occ)) modifiers = readonly(g->isvar);
+            return ST_VARIABLE;
         case Occurrence::IDENT: {
             auto id = Is<Ident>(occ.node);
             if (PatternVariantOf(an, occ)) return ST_ENUMMEMBER;
             if (auto ci = ResolvedIdent(an, occ)) {
+                if (ci->genericint) { modifiers = SM_READONLY; return ST_PARAMETER; }
                 if (ci->fnref) return ST_FUNCTION;
                 modifiers = readonly(ci->vdef->isvar);
                 return ci->vdef->isparam ? ST_PARAMETER : ST_VARIABLE;
+            }
+            if (auto g = ConstantNamed(an, id)) {
+                modifiers = readonly(g->isvar);
+                return ST_VARIABLE;
             }
             if (occ.callee) {
                 auto call = ResolvedCall(loc, occ);
@@ -1413,6 +1496,43 @@ inline bool SemanticTokens(Workspace &ws, const Json &params, JsonOut &j) {
 
 // --- signature help --------------------------------------------------------------------
 
+// The end of the comment or literal that starts at text[i], or i where none
+// does, as the lexer reads them: a line comment up to its newline, a block
+// comment with the ones nested in it, a triple-quoted string, and a string
+// or character literal with `\` escapes, which ends at its line. One left
+// open runs to the end of the text. Signature help and hover
+// (InCommentOrLiteral) both skip comments and literals with it.
+inline size_t SkipCommentOrLiteral(string_view text, size_t i) {
+    if (text.substr(i, 2) == "//") {
+        auto e = text.find('\n', i);
+        return e == string_view::npos ? text.size() : e;
+    }
+    if (text.substr(i, 2) == "/*") {
+        auto nesting = 0;
+        for (auto j = i; j + 1 < text.size(); j++) {
+            if (text.substr(j, 2) == "/*") {
+                nesting++;
+                j++;
+            } else if (text.substr(j, 2) == "*/") {
+                j++;
+                if (!--nesting) return j + 1;
+            }
+        }
+        return text.size();
+    }
+    if (text.substr(i, 3) == "\"\"\"") {
+        auto e = text.find("\"\"\"", i + 3);
+        return e == string_view::npos ? text.size() : e + 3;
+    }
+    if (i < text.size() && (text[i] == '"' || text[i] == '\'')) {
+        auto j = i + 1;
+        for (; j < text.size() && text[j] != text[i] && text[j] != '\n'; j++)
+            if (text[j] == '\\') j++;
+        return j < text.size() && text[j] == text[i] ? j + 1 : min(j, text.size());
+    }
+    return i;
+}
+
 inline void WriteSignature(JsonOut &j, const SFunction *sf) {
     j.BeginObject();
     j.Member("label", FnHeader(sf));
@@ -1482,25 +1602,11 @@ inline bool SignatureHelp(Workspace &ws, const Json &params, JsonOut &j) {
     auto active = 0;
     auto depth = 0;
     auto end = min(loc.offset, text.size());
+    auto before = string_view(text).substr(0, end);
     for (auto i = paren + 1; i < end; i++) {
         auto c = text[i];
-        if (text.substr(i, 3) == "\"\"\"") {
-            i = min(text.find("\"\"\"", i + 3), end) + 2;
-        } else if (c == '"' || c == '\'') {
-            for (i++; i < end && text[i] != c; i++) if (text[i] == '\\') i++;
-        } else if (text.substr(i, 2) == "//") {
-            while (i < end && text[i] != '\n') i++;
-        } else if (text.substr(i, 2) == "/*") {
-            // Block comments nest.
-            for (auto nesting = 0; i < end; i++) {
-                if (text.substr(i, 2) == "/*") {
-                    nesting++;
-                    i++;
-                } else if (text.substr(i, 2) == "*/") {
-                    i++;
-                    if (!--nesting) break;
-                }
-            }
+        if (auto e = SkipCommentOrLiteral(before, i); e != i) {
+            i = e - 1;
         } else if (c == '(' || c == '[' || c == '{') {
             depth++;
         } else if (c == ')' || c == ']' || c == '}') {
@@ -1642,12 +1748,7 @@ inline bool References(Workspace &ws, const Json &params, JsonOut &j) {
 }
 
 inline bool IsKeyword(string_view s) {
-    static const set<string_view> keywords = {
-        #define F(t, str) str,
-        TOKENS_KEYWORDS
-        #undef F
-    };
-    return keywords.count(s) > 0;
+    return LookupKeyword(s) != T_IDENT;
 }
 
 inline bool IsIdentifier(string_view s) {
@@ -2340,7 +2441,9 @@ inline void ScopeCompletions(const Located &loc, size_t offset, Completions &out
         for (auto &p : sf->params)
             out.Add(p.name, CK_VARIABLE, 0, cat("parameter ", p.isvar ? "var " : "", p.name,
                                                  p.type ? cat(": ", TypeText(p.type)) : string()));
-        for (auto &g : sf->generics) out.Add(g.name, CK_TYPEPARAMETER, 0, cat("type parameter ", g.name));
+        for (auto &g : sf->generics)
+            out.Add(g.name, g.integer ? CK_CONSTANT : CK_TYPEPARAMETER, 0,
+                    cat(g.integer ? "integer generic parameter i64 " : "type parameter ", g.name));
         if (sf->body) walk(sf->body);
     }
     auto filens = enclosing.empty() ? NamespaceOfFile(ast, f.fileidx) : enclosing[0]->ns;
@@ -2349,7 +2452,11 @@ inline void ScopeCompletions(const Located &loc, size_t offset, Completions &out
     for (auto &b : builtindefs)
         if (!(b.flags & BF_PROPERTY))
             out.Add(b.name, CK_FUNCTION, 2, BuiltinCompletionDetail(b), BuiltinDocByKind(b.kind).doc);
-    for (int t = T_IMPORT; t <= T_TF64; t++) out.Add(TName((TType)t), CK_KEYWORD, 3);
+    for (int t = T_IMPORT; t <= T_TF64; t++) {
+        auto name = string_view(TName((TType)t));
+        if (auto d = ScalarTypeDocOf(name)) out.Add(name, CK_KEYWORD, 3, "builtin type", ScalarTypeDocText(*d));
+        else out.Add(name, CK_KEYWORD, 3);
+    }
 }
 
 // Whether a parameter type takes a value of a type, as a call binding the
