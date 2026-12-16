@@ -2860,14 +2860,28 @@ inline TypeExpr *TypeCheck::StoredSlotMayPointInto(VarDef *holder, TypeExpr *poi
 // can hold: what a reference into some other array would be a reference
 // to. Relative references point into their own root or a named pool.
 inline void TypeCheck::RefPointees(TypeExpr *t, vector<TypeExpr *> &out) {
-    switch (t->kind) {
-        case TY_REF:
-            if (t->ref->lenstorage < 0) out.push_back(LoadType(t->ref->sub));
-            return;
-        case TY_SLICE: out.push_back(t->sub); return;
-        case TY_ARRAY: RefPointees(t->arr->sub, out); return;
-        default: EachField(t, [&](TypeExpr *ft) { RefPointees(ft, out); }); return;
-    }
+    // Cycle guard for recursive types: a struct/enum already visited
+    // contributes no new pointees via the cycle edge.
+    set<const void *> seen;
+    function<void(TypeExpr *)> walk = [&](TypeExpr *x) {
+        switch (x->kind) {
+            case TY_REF:
+                if (x->ref->lenstorage < 0) out.push_back(LoadType(x->ref->sub));
+                return;
+            case TY_SLICE: out.push_back(x->sub); return;
+            case TY_ARRAY: walk(x->arr->sub); return;
+            default: {
+                auto key = x->kind == TY_STRUCT ? (const void *)GetStructInst(x)
+                         : x->kind == TY_ENUM   ? (const void *)GetEnumInst(x)
+                         : x->kind == TY_VARIANT ? (const void *)GetEnumInst(x->var->adt)
+                         : nullptr;
+                if (key && !seen.insert(key).second) return;
+                EachField(x, walk);
+                return;
+            }
+        }
+    };
+    walk(t);
 }
 
 // RefPointees, each with whether the reference is one to a slice: its root
@@ -2875,17 +2889,29 @@ inline void TypeCheck::RefPointees(TypeExpr *t, vector<TypeExpr *> &out) {
 // whose binding says what the slot holds, rather than storage whose store
 // record says it (StoredSlotMayPointInto).
 inline void TypeCheck::RefSlots(TypeExpr *t, vector<pair<TypeExpr *, bool>> &out) {
-    switch (t->kind) {
-        case TY_REF:
-            if (t->ref->lenstorage < 0) {
-                auto st = LoadType(t->ref->sub);
-                out.push_back({ st, st->kind == TY_SLICE });
+    set<const void *> seen;
+    function<void(TypeExpr *)> walk = [&](TypeExpr *x) {
+        switch (x->kind) {
+            case TY_REF:
+                if (x->ref->lenstorage < 0) {
+                    auto st = LoadType(x->ref->sub);
+                    out.push_back({ st, st->kind == TY_SLICE });
+                }
+                return;
+            case TY_SLICE: out.push_back({ x->sub, false }); return;
+            case TY_ARRAY: walk(x->arr->sub); return;
+            default: {
+                auto key = x->kind == TY_STRUCT ? (const void *)GetStructInst(x)
+                         : x->kind == TY_ENUM   ? (const void *)GetEnumInst(x)
+                         : x->kind == TY_VARIANT ? (const void *)GetEnumInst(x->var->adt)
+                         : nullptr;
+                if (key && !seen.insert(key).second) return;
+                EachField(x, walk);
+                return;
             }
-            return;
-        case TY_SLICE: out.push_back({ t->sub, false }); return;
-        case TY_ARRAY: RefSlots(t->arr->sub, out); return;
-        default: EachField(t, [&](TypeExpr *ft) { RefSlots(ft, out); }); return;
-    }
+        }
+    };
+    walk(t);
 }
 
 // Whether a value of type t holds plain references or slices outside the

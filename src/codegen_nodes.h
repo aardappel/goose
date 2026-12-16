@@ -620,11 +620,15 @@ inline void MatchExpr::CgAny(CodeGen &cg, const Dst &d) {
     auto ei = cg.EIOf(enumtype);
     auto ts = cg.TagSize(ei->en);
     string p, sv, tag;
+    string rz_stk;    // Stack from scrutinee's location when enumtype is resizable.
+    string rz_lenlv;  // Length lvalue from scrutinee's location (outer header len).
     if (varmode || isref) {
         if (cg.IsResz(enumtype)) {
             auto lv = cg.GenLoc(scrutinee);
             if (lv.t->kind == TY_REF) cg.DerefLoc(lv);
             p = lv.s;   // Tag inspection needs only the owner's byte base.
+            rz_stk = lv.stk;
+            rz_lenlv = lv.lenlv;
         } else if (isref) {
             auto x = cg.GenPure(scrutinee);
             p = varmode ? x : cat("((uint8_t *)", x, ")");
@@ -666,8 +670,27 @@ inline void MatchExpr::CgAny(CodeGen &cg, const Dst &d) {
                          : "");
             if (arm.pat.byref) {
                 // Variable-mode payloads only (§8.1).
-                if (cg.IsBytesT(vt)) cg.L("uint8_t *", bn, " = ", payload, ";");
-                else cg.L(cg.CT(vt), " *", bn, " = (", cg.CT(vt), " *)(", payload, ");");
+                if (cg.IsResz(vt)) {
+                    // A resizable payload in-tape has no persistent gs_rhdr.
+                    // Build a temporary gs_rhdr for the duration of this arm
+                    // using the payload byte base and the outer header's len.
+                    auto hoff = cg.IsFrameObj(vt) ? cat(cg.FoBytesPrefix(vt)) : string("0");
+                    // payload_base = p + tag_size + hoff = payload + hoff
+                    auto pb = cg.T();
+                    if (hoff == "0")
+                        cg.L("uint8_t *", pb, " = ", payload, ";");
+                    else
+                        cg.L("uint8_t *", pb, " = ", payload, " + ", hoff, ";");
+                    auto hdr_tmp = cg.T();
+                    cg.L("gs_rhdr ", hdr_tmp, " = { ", pb, ", ", rz_lenlv, " };");
+                    auto t = cg.T();
+                    cg.L("gs_rref ", t, " = { &", hdr_tmp, ", ", rz_stk, " };");
+                    cg.L(cg.CT(arm.binder->type), " ", bn, " = ", t, ";");
+                } else if (cg.IsBytesT(vt)) {
+                    cg.L("uint8_t *", bn, " = ", payload, ";");
+                } else {
+                    cg.L(cg.CT(vt), " *", bn, " = (", cg.CT(vt), " *)(", payload, ");");
+                }
             } else if (cg.IsBytesT(vt)) {
                 // By-value copy of a variable payload onto its own stack.
                 auto stk = cg.AllocStk(true);

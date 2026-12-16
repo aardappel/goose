@@ -371,24 +371,33 @@ inline SizeClass TypeCheck::ClassOf(TypeExpr *t) {
             // itself by value; references to self are fine (fixed class). A
             // coroutine's state is fixed-size whatever its layout check
             // finds, and unvalidated until that is done.
-            if (!inst->validated && !inst->st->stateof)
+            // Exception: if the cycle passes through an A_VAR or A_GROW
+            // array element (inclassof_array == true), the cycle is allowed —
+            // return SC_VARIABLE; ValidateType will set the real class once
+            // the struct finishes validating.
+            if (!inst->validated && !inst->st->stateof) {
+                if (inclassof_array) return SC_VARIABLE;
                 Error(t->line, cat("struct ", inst->st->name, " contains itself by value"));
+            }
             return inst->sclass;
         }
         case TY_ENUM: {
             if (!t->enu->varmode) return SC_FIXED;
             auto inst = GetEnumInst(t);
-            if (!inst->validated)
+            if (!inst->validated) {
+                if (inclassof_array) return SC_VARIABLE;
                 Error(t->line, cat("enum ", inst->en->name, " contains itself by value"));
+            }
             return inst->varclass;
         }
-        case TY_ARRAY:
+        case TY_ARRAY: {
             switch (t->arr->akind) {
                 case A_FIXED:   return SC_FIXED;
                 case A_VAR:     return SC_VARIABLE;
                 case A_LIMITED: return ArraySize(t->arr) >= 0 ? SC_FIXED : SC_VARIABLE;
                 default:        return SC_RESIZABLE;
             }
+        }
         case TY_VARIANT: {
             auto c = SC_FIXED;
             EachField(t, [&](TypeExpr *ft) { c = std::max(c, ClassOf(ft)); });
@@ -464,12 +473,25 @@ inline bool TypeCheck::HoldsIndexT(TypeExpr *t, bool growonly) {
 // `in pool` one into its named global pool, so a structure linked only by
 // those (a node pool) can never hold a reference into some other local.
 inline bool TypeCheck::HoldsPlainRef(TypeExpr *t) {
-    switch (t->kind) {
-        case TY_REF: return t->ref->lenstorage < 0;
-        case TY_SLICE: return true;
-        case TY_ARRAY: return HoldsPlainRef(t->arr->sub);
-        default: return AnyField(t, [&](TypeExpr *ft) { return HoldsPlainRef(ft); });
-    }
+    // Cycle guard for recursive types: a struct/enum already in the traversal
+    // contributes no new plain references via the cycle edge itself.
+    set<const void *> seen;
+    function<bool(TypeExpr *)> walk = [&](TypeExpr *x) -> bool {
+        switch (x->kind) {
+            case TY_REF: return x->ref->lenstorage < 0;
+            case TY_SLICE: return true;
+            case TY_ARRAY: return walk(x->arr->sub);
+            case TY_STRUCT: case TY_ENUM: case TY_VARIANT: {
+                auto key = x->kind == TY_STRUCT ? (const void *)GetStructInst(x)
+                         : x->kind == TY_ENUM   ? (const void *)GetEnumInst(x)
+                         : (const void *)GetEnumInst(x->var->adt);
+                if (!seen.insert(key).second) return false;
+                return AnyField(x, walk);
+            }
+            default: return false;
+        }
+    };
+    return walk(t);
 }
 
 // Whether a value of type t is meaningful as bytes on their own
@@ -544,13 +566,23 @@ inline bool TypeCheck::VerifiableElem(TypeExpr *t, TypeExpr *elem, string &why) 
 // names an element of the array a verified image loaded, wherever the value
 // carrying it ends up.
 inline bool TypeCheck::HoldsRelRef(TypeExpr *t) {
-    switch (t->kind) {
-        case TY_REF: return t->ref->lenstorage >= 0;
-        case TY_STRUCT: case TY_ENUM: case TY_VARIANT:
-            return AnyField(t, [&](TypeExpr *ft) { return HoldsRelRef(ft); });
-        case TY_ARRAY: return HoldsRelRef(t->arr->sub);
-        default: return false;
-    }
+    // Cycle guard for recursive types (cycle through A_VAR/A_GROW array).
+    set<const void *> seen;
+    function<bool(TypeExpr *)> walk = [&](TypeExpr *x) -> bool {
+        switch (x->kind) {
+            case TY_REF: return x->ref->lenstorage >= 0;
+            case TY_STRUCT: case TY_ENUM: case TY_VARIANT: {
+                auto key = x->kind == TY_STRUCT ? (const void *)GetStructInst(x)
+                         : x->kind == TY_ENUM   ? (const void *)GetEnumInst(x)
+                         : (const void *)GetEnumInst(x->var->adt);
+                if (!seen.insert(key).second) return false;
+                return AnyField(x, walk);
+            }
+            case TY_ARRAY: return walk(x->arr->sub);
+            default: return false;
+        }
+    };
+    return walk(t);
 }
 
 // Does a type have a default value (§4.2)? Everything does except a
@@ -812,7 +844,15 @@ inline void TypeCheck::ValidateType(TypeExpr *t, Line l, int pos) {
                 Error(l, cat("an array of linear-holding elements (", TypeStr(t), ") is not ",
                              pos == VT_RET ? "returned" : "passed", " by value: declare it "
                              "where it lives, and pass a reference to it"));
+            // For A_VAR/A_GROW arrays, allow a by-value cycle through the
+            // element type (recursive struct/enum): set inclassof_array so
+            // ClassOf returns SC_VARIABLE instead of erroring when the
+            // element type is still being validated (the cycle is OK here).
+            bool prev_inclassof = inclassof_array;
+            if (t->arr->akind == A_VAR || t->arr->akind == A_GROW)
+                inclassof_array = true;
             auto ec = ClassOf(t->arr->sub);
+            inclassof_array = prev_inclassof;
             switch (t->arr->akind) {
                 case A_FIXED:
                     ArraySize(t->arr);
@@ -832,6 +872,10 @@ inline void TypeCheck::ValidateType(TypeExpr *t, Line l, int pos) {
                                      TypeStr(t->arr->sub)));
                     break;
                 case A_VAR: case A_GROW:
+                    // A recursive struct/enum element returns SC_VARIABLE
+                    // from ClassOf (via the inclassof_array path above), so
+                    // this only fires for genuinely resizable non-recursive
+                    // types (e.g. i64[>..]).
                     if (ec == SC_RESIZABLE)
                         Error(l, cat("array elements may not be resizable: ",
                                      TypeStr(t->arr->sub)));
@@ -955,7 +999,24 @@ inline Val TypeCheck::CheckIntAny(Node *n) {
 // `in pool` offset is measured from the pool and copies fine (§3.9), and
 // counts only with `inpool`.
 inline bool TypeCheck::HasRelRefT(TypeExpr *t, bool inpool) {
-    return HasRelRefOf(t, inpool, [&](TypeExpr *x) { return FieldRuns(x); });
+    // Cycle guard for recursive types: use a seen set so we don't loop on
+    // an in-progress or already-validated recursive struct/enum instance.
+    set<const void *> seen;
+    function<bool(TypeExpr *)> walk = [&](TypeExpr *x) -> bool {
+        switch (x->kind) {
+            case TY_REF: return IsRelRef(x) && (inpool || !x->ref->pool);
+            case TY_ARRAY: return walk(x->arr->sub);
+            case TY_STRUCT: case TY_ENUM: case TY_VARIANT: {
+                auto key = x->kind == TY_STRUCT ? (const void *)GetStructInst(x)
+                         : x->kind == TY_ENUM   ? (const void *)GetEnumInst(x)
+                         : (const void *)GetEnumInst(x->var->adt);
+                if (!seen.insert(key).second) return false;
+                return AnyFieldOf(FieldRuns(x), walk);
+            }
+            default: return false;
+        }
+    };
+    return walk(t);
 }
 
 // Whether n constructs its result with valid self-relative links for this use.

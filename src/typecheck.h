@@ -1386,6 +1386,10 @@ struct TypeCheck {
     // always one the type at hand contains by value (§3.4), never one a
     // reference leads back to, as `enum L { Nil, Cons { next: L? } }` does.
     int typesbuilding = 0;
+    // Set true when ClassOf is recursing into an A_VAR or A_GROW array
+    // element: a by-value cycle that passes through such an array is allowed
+    // (the element is a growing-struct / recursive ADT, not a plain copy).
+    bool inclassof_array = false;
     // The types whose instances led to the one being built, outermost
     // first: those being built, and for a pointee that waited, the ones that
     // were when it was met (LimitNestedInsts).
@@ -3304,6 +3308,7 @@ struct TypeCheck {
         size_t frames, scopes, vars, localfns, blockpos, outerbodies, cyclerounds, typechain,
                laterpointees, fnspecs, structinsts, enuminsts;
         int typesbuilding, deferbodies;
+        bool inclassof_array;
         BodyState cur;
         struct GlobalFlow { VarDef *v; bool assigned, maybeassigned; TypeExpr *narrowed; };
         vector<GlobalFlow> globals;
@@ -3314,7 +3319,7 @@ struct TypeCheck {
               typechain(t.typechain.size()), laterpointees(t.laterpointees.size()),
               fnspecs(t.ast.fnspecs.size()), structinsts(t.ast.structinsts.size()),
               enuminsts(t.ast.enuminsts.size()), typesbuilding(t.typesbuilding),
-              deferbodies(t.deferbodies), cur(t.cur) {
+              deferbodies(t.deferbodies), inclassof_array(t.inclassof_array), cur(t.cur) {
             for (auto g : tc.ast.globals)
                 for (auto v : g->defs) globals.push_back({ v, v->assigned, v->maybeassigned, v->narrowed });
         }
@@ -3330,6 +3335,7 @@ struct TypeCheck {
             tc.laterpointees.resize(laterpointees);
             tc.typesbuilding = typesbuilding;
             tc.deferbodies = deferbodies;
+            tc.inclassof_array = inclassof_array;
             tc.cur = cur;
             tc.reachable = true;
             tc.fitnode = nullptr;

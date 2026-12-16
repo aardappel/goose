@@ -1235,10 +1235,35 @@ inline string CodeGen::GenRefVal(Node *child, Line ln) {
     if (IsResz(lv.t)) {
         // A frame object's tail (or a nested frame object) has a header
         // of its own to point at.
-        if (lv.hdr.empty() || lv.stk.empty())
+        if (lv.hdr.empty() || lv.stk.empty()) {
+            // A resizable value reached through an ADT payload pointer
+            // (p + tag_size) has no persistent gs_rhdr, but does have
+            // a stk and lenlv from the scrutinee's location.  Build a
+            // temporary gs_rhdr from the byte base and outer len.
+            if (!lv.stk.empty() && !lv.lenlv.empty()) {
+                auto t = T();
+                if (IsFrameObj(lv.t)) {
+                    auto pb = T();
+                    auto hoff = FoBytesPrefix(lv.t);
+                    if (hoff)
+                        L("uint8_t *", pb, " = ", lv.s, " + ", hoff, ";");
+                    else
+                        L("uint8_t *", pb, " = ", lv.s, ";");
+                    auto hdr_tmp = T();
+                    L("gs_rhdr ", hdr_tmp, " = { ", pb, ", ", lv.lenlv, " };");
+                    L("gs_rref ", t, " = { &", hdr_tmp, ", ", lv.stk, " };");
+                } else {
+                    // Plain resizable (variable-mode array tail at base).
+                    auto hdr_tmp = T();
+                    L("gs_rhdr ", hdr_tmp, " = { ", lv.s, ", ", lv.lenlv, " };");
+                    L("gs_rref ", t, " = { &", hdr_tmp, ", ", lv.stk, " };");
+                }
+                return t;
+            }
             Fail(ln, "a reference to a resizable value nested in a variable-size "
                      "prefix or an ADT payload is unsupported; reference the owning "
                      "variable");
+        }
         auto t = T();
         L("gs_rref ", t, " = { (gs_rhdr *)&", lv.hdr, ", ", lv.stk, " };");
         return t;
