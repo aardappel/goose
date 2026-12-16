@@ -133,7 +133,7 @@ fn read_uleb128(data: const u8[:], at: i64) -> u64, i64, bool {
     while i < tail.len && i < 10 {
         let b = tail[i];
         if shift == 63 && b > 1 { return 0, 0, false; }
-        value |= (b & 0x7f) as u64 << shift;
+        value |= ((b & 0x7f) as u64) << shift;
         i++;
         if b < 0x80 { return value, i, true; }
         shift += 7;
@@ -154,10 +154,10 @@ fn read_sleb128(data: const u8[:], at: i64) -> i64, i64, bool {
         i++;
         if shift == 63 {
             if b == 0x00 { return value as! i64, i, true; }
-            if b == 0x7f { return (value | (1 as u64 << 63)) as! i64, i, true; }
+            if b == 0x7f { return (value | ((1 as u64) << 63)) as! i64, i, true; }
             return 0, 0, false;
         }
-        value |= (b & 0x7f) as u64 << shift;
+        value |= ((b & 0x7f) as u64) << shift;
         shift += 7;
         if b < 0x80 {
             if (b & 0x40) != 0 { value |= (~(0 as u64)) << shift; }
