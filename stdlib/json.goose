@@ -271,150 +271,72 @@ fn put8(out: u8[:], at: i64, v: u64) {
 
 // --- streaming writer -----------------------------------------------------------
 
-// An open container in a Writer: whether it is an object, and whether at least
-// one member or element has already been started in it. Kept as its own type
-// (distinct from u8) so shrinking the stack never aliases the output buffer.
-struct WriterFrame { is_obj: bool, has_item: bool }
+// Where a Writer is: before a container's first item, after an item, or
+// where a value goes with nothing before it (the root, and after a key).
+enum json_detail::At { First, Next, Value }
 
 // A streaming JSON writer that appends compact or indented RFC 8259 JSON into
-// `out`, tracking open containers on `frames` without recursion.
+// `out`. Set `indent > 0` for pretty-printed output matching `format_node`.
 struct Writer {
-    out:          u8[>..]&,
-    indent:       i64               = 0,
-    started:      bool              = false,
-    expect_value: bool              = false,
-    frames:       WriterFrame[>..<] = [],
+    out:      u8[>..]&,
+    indent:   i64             = 0,
+    depth:    i64             = 0,
+    inobject: bool            = false,
+    at:       json_detail::At = json_detail::At.Value,
 }
 
-fn writer(out: u8[>..]&, indent: i64 = 0) -> Writer {
-    if indent < 0 { abort("json: negative indentation"); }
-    return Writer { out: out, indent: indent, .. };
-}
-
-fn writer_newline(w: Writer&) {
+fn json_detail::newline(w: json::Writer&) {
     if w.indent > 0 {
         w.out.push('\n');
-        for i in w.frames.len {
-            for j in w.indent { w.out.push(' '); }
-        }
+        for _ in w.depth * w.indent { w.out.push(' '); }
     }
 }
 
-// Emits a comma before subsequent items in the current container and indents
-// onto a new line when pretty-printing.
-fn writer_begin_item(w: Writer&) {
-    let top = w.frames.len - 1;
-    if w.frames[top].has_item {
-        w.out.push(',');
-    } else {
-        w.frames[top].has_item = true;
+fn json_detail::begin_item(w: json::Writer&) {
+    if w.at == At.Next { w.out.push(','); }
+    newline(w);
+}
+
+fn json_detail::begin_value(w: json::Writer&) {
+    if w.at != At.Value {
+        assert(w.depth > 0 && !w.inobject); // A second root, or a member without a key.
+        begin_item(w);
     }
-    writer_newline(w);
+    w.at = At.Next;
 }
 
-// Validates that a value may be written now and emits any separator/indentation
-// needed before it.
-fn before_value(w: Writer&) {
-    if w.frames.len == 0 {
-        if w.started { abort("json: multiple root values"); }
-        w.started = true;
-        return;
-    }
-    if w.frames[w.frames.len - 1].is_obj {
-        if !w.expect_value { abort("json: value in object without key"); }
-        w.expect_value = false;
-        return;
-    }
-    writer_begin_item(w);
-}
-
-fn write_null(w: Writer&) {
-    before_value(w);
-    w.out.append("null");
-}
-
-fn write_bool(w: Writer&, b: bool) {
-    before_value(w);
-    format_bool(w.out, b);
-}
-
-fn write_int(w: Writer&, v: i64) {
-    before_value(w);
-    format_int(w.out, v);
-}
-
-fn write_number(w: Writer&, v: f64) {
-    before_value(w);
-    format_number(w.out, v);
-}
-
-fn write_string(w: Writer&, s: const u8[:]) {
-    before_value(w);
-    format_string(w.out, s);
+fn json_detail::write_container<F>(w: json::Writer&, object: bool) {
+    begin_value(w);
+    let outer = w.inobject;
+    w.inobject = object;
+    w.out.push(if object { '{' } else { '[' });
+    w.depth++;
+    w.at = At.First;
+    F();
+    assert(w.at != At.Value); // A key without a value.
+    w.depth--;
+    if w.at == At.Next { newline(w); }
+    w.out.push(if object { '}' } else { ']' });
+    w.inobject = outer;
+    w.at = At.Next;
 }
 
 fn write_key(w: Writer&, key: const u8[:]) {
-    if w.frames.len == 0 || !w.frames[w.frames.len - 1].is_obj {
-        abort("json: key outside object");
-    }
-    if w.expect_value { abort("json: missing value for key"); }
-    writer_begin_item(w);
+    assert(w.inobject && w.at != json_detail::At.Value);
+    json_detail::begin_item(w);
     format_key(w.out, key);
     if w.indent > 0 { w.out.push(' '); }
-    w.expect_value = true;
+    w.at = json_detail::At.Value;
 }
 
-fn begin_object(w: Writer&) {
-    before_value(w);
-    w.out.push('{');
-    w.frames.push(WriterFrame { is_obj: true, has_item: false });
-}
+fn write_object<F>(w: Writer&) { json_detail::write_container(w, true, F); }
+fn write_array<F>(w: Writer&) { json_detail::write_container(w, false, F); }
 
-fn end_object(w: Writer&) {
-    if w.frames.len == 0 { abort("json: unexpected end_object"); }
-    let top = w.frames[w.frames.len - 1];
-    if !top.is_obj { abort("json: end_object inside array"); }
-    if w.expect_value { abort("json: missing value for key"); }
-    w.frames.pop();
-    if top.has_item { writer_newline(w); }
-    w.out.push('}');
-}
-
-fn begin_array(w: Writer&) {
-    before_value(w);
-    w.out.push('[');
-    w.frames.push(WriterFrame { is_obj: false, has_item: false });
-}
-
-fn end_array(w: Writer&) {
-    if w.frames.len == 0 { abort("json: unexpected end_array"); }
-    let top = w.frames[w.frames.len - 1];
-    if top.is_obj { abort("json: end_array inside object"); }
-    w.frames.pop();
-    if top.has_item { writer_newline(w); }
-    w.out.push(']');
-}
-
-fn write_object<F>(w: Writer&) {
-    begin_object(w);
-    F();
-    end_object(w);
-}
-
-fn write_array<F>(w: Writer&) {
-    begin_array(w);
-    F();
-    end_array(w);
-}
-
-// Verifies that a complete root value has been written and every opened
-// container has been closed.
-fn finish(w: Writer&) {
-    if w.frames.len > 0 {
-        abort(if w.frames[w.frames.len - 1].is_obj { "json: unclosed object" } else { "json: unclosed array" });
-    }
-    if !w.started { abort("json: missing root value"); }
-}
+fn write_null(w: Writer&) { json_detail::begin_value(w); w.out.append("null"); }
+fn write_bool(w: Writer&, b: bool) { json_detail::begin_value(w); format_bool(w.out, b); }
+fn write_int(w: Writer&, v: i64) { json_detail::begin_value(w); format_int(w.out, v); }
+fn write_number(w: Writer&, v: f64) { json_detail::begin_value(w); format_number(w.out, v); }
+fn write_string(w: Writer&, s: const u8[:]) { json_detail::begin_value(w); format_string(w.out, s); }
 
 // --- scanning -------------------------------------------------------------------
 

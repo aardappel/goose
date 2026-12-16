@@ -1691,48 +1691,39 @@ json::format_number(out, player.y);
 out.append("]}");
 ```
 
-For structured output without building a document tree, `Writer` tracks open
-containers on a local stack and writes brackets, separators and indentation
-directly into `out`:
+For structured output without building a document tree, `Writer` writes
+brackets, commas and indentation directly into `out`:
 
 ```goose
-struct Writer { out: u8[>..]&, indent: i64, ... }
-fn writer(out: u8[>..]&, indent: i64 = 0) -> Writer
+struct Writer { out: u8[>..]&, indent: i64 = 0, ... }
+fn write_object<F>(w: Writer&)              // '{', F(), '}'
+fn write_array<F>(w: Writer&)               // '[', F(), ']'
+fn write_key(w: Writer&, key: const u8[:])
 fn write_null(w: Writer&)
 fn write_bool(w: Writer&, b: bool)
 fn write_int(w: Writer&, v: i64)
 fn write_number(w: Writer&, v: f64)
 fn write_string(w: Writer&, s: const u8[:])
-fn write_key(w: Writer&, key: const u8[:])
-fn begin_object(w: Writer&)
-fn end_object(w: Writer&)
-fn begin_array(w: Writer&)
-fn end_array(w: Writer&)
-fn write_object<F>(w: Writer&)              // begin_object, F(), end_object
-fn write_array<F>(w: Writer&)               // begin_array, F(), end_array
-fn finish(w: Writer&)                       // aborts if incomplete or containers remain open
 ```
 
-`writer` follows the same formatting rules as `format_node`: zero indentation
-writes compact JSON, positive indentation puts nonempty containers one member
-or element per line with `indent` spaces per level and `": "` after keys,
-empty containers stay on one line, no trailing newline is added, and negative
-indentation aborts. Scalar values use `format_bool`, `format_int`,
-`format_number` and `format_string` (so NaN and infinities write as `null`,
-and bytes from 0x80 up pass through unchanged). Structural misuse — a key
-outside an object, a value inside an object without a key, two keys in a row,
-closing a mismatched or unopened container, a second root value, or calling
-`finish` without a complete root value — aborts with a `"json: ..."` message.
-Container nesting is tracked iteratively on `Writer`'s own stack rather than
-the call stack, so `begin_object`/`begin_array` handle nesting depth limited by
-available memory.
+Construct a writer with `json::Writer { out: out, .. }` for compact JSON, or
+set `indent` to a positive space count for pretty-printed output matching
+`format_node` (nonempty containers one member or element per line with
+`indent` spaces per level and `": "` after keys, empty containers on one line,
+no trailing newline). Scalar values use `format_bool`, `format_int`,
+`format_number` and `format_string`, so NaN and infinities write as `null` and
+bytes from 0x80 up pass through unchanged. Because containers are written as
+blocks, unclosed or mismatched brackets cannot occur; other structural misuse
+— a second root value, a value inside an object without a key, a key outside
+an object, two keys in a row, or a key left without a value when its object
+closes — fails an assertion.
 
 ```goose
 import json;
 
 fn main() {
     var out: u8[>..] = [];
-    var w = json::writer(out, 2);
+    var w = json::Writer { out: out, indent: 2, .. };
     w.write_object() {
         w.write_key("name");
         w.write_string("hero");
@@ -1742,7 +1733,6 @@ fn main() {
             w.write_number(-2.25);
         };
     };
-    w.finish();
     print(out);
 }
 ```

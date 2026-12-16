@@ -3,7 +3,7 @@ import json;
 
 fn main() {
     var out: u8[>..] = [];
-    var w = json::writer(out);
+    var w = json::Writer { out: out, .. };
     w.write_int(1);
     w.write_int(2);
 }

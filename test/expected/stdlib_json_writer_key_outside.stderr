@@ -1,1 +1,2 @@
-json: key outside object
+assert failed
+stdlib_json_writer_key_outside.goose:7)
