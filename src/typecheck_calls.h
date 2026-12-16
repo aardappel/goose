@@ -1824,8 +1824,11 @@ inline FnSpec *TypeCheck::GetOrCreateSpec(MatchInfo &mi, vector<Val> &argvals, N
         if (!r || !r->componentowner || !roots[i].exact) continue;
         for (size_t j = 0; j < roots.size(); j++) {
             auto pt = mi.paramtypes[j];
+            // A holder's class owns the fields of every root struct its
+            // references lead to, whichever types those are.
             if (!roots[j].exact || argroots[j] != r->componentowner ||
-                pt->kind != TY_REF || ClassOf(pt->ref->sub) != SC_ROOT) continue;
+                pt->kind != TY_REF || !TypeEq(ast.PlainOf(pt->ref->sub), r->componentbase))
+                continue;
             roots[i].ownerparam = (int)j;
             roots[i].ownerfield = r->componentfield;
             break;
