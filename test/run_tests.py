@@ -2880,8 +2880,9 @@ def main():
                 r.say(f"skip main stack ({skipped})")
             else:
                 where = "run" + (" and built" if cc else "")
+                limit = "" if tc.IS_WINDOWS else " with the soft stack limit lowered to 8 MB"
                 r.ok(f"main stack: a recursion of about 12 MB built / 24 MB in goose run, "
-                     f"{where} with the soft stack limit lowered to 8 MB")
+                     f"{where}{limit}")
         except (RuntimeError, OSError, subprocess.TimeoutExpired) as e:
             r.fail("main stack", str(e))
     r.show_task(main_stack)

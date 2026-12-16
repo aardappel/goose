@@ -199,7 +199,8 @@ struct Builder {
         for (auto &f : CFlags()) argv.push_back(f);
         if (tc.style == "msvc") {
             if (opts.shared) argv.push_back("/LD");
-            else argv.push_back("/F67108864");
+            // clang-cl ignores cl's /F.
+            else argv.push_back(tc.name == "clang-cl" ? "/clang:-Wl,/STACK:67108864" : "/F67108864");
             argv.push_back(cat("/Fe:", exe));
             if (!src.empty()) argv.push_back(cat("/Fo:", builddir, "/"));
             if (opts.debug) argv.push_back(cat("/Fd:", builddir, "/", PathStem(exe), ".pdb"));

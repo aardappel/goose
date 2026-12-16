@@ -1,6 +1,8 @@
-"""Linux-only: a recursion that needs more than the usual 8 MB main-thread
-stack but less than the 64 MB soft limit raised for an executable, run in
-process and built.
+"""Linux and Windows: a recursion that needs more than the usual main-thread
+stack (a soft limit of 8 MB on Linux, 1 MB reserved by a Windows link) but
+less than the 64 MB an executable is given, run in process and built: on
+Windows with each C compiler goose finds, since each has its own way to ask
+for the stack.
 
 The array is read after the recursive call, so the call is not in tail
 position and stays a call, and the array stays a native local. At -O2 the C
@@ -49,8 +51,8 @@ def run(argv, cwd):
 def check_main_stack(exe, cc, base):
     """Returns why it was skipped, or None when the check ran; raises
     RuntimeError on a failure."""
-    if not sys.platform.startswith("linux"):
-        return "not Linux"
+    if not sys.platform.startswith("linux") and not tc.IS_WINDOWS:
+        return "not Linux or Windows"
     base = Path(base).resolve()
     base.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="main-stack-", dir=base) as tmp:
@@ -70,13 +72,17 @@ def check_main_stack(exe, cc, base):
         if r.returncode != 0 or r.stdout.splitlines() != [WANT]:
             raise RuntimeError(f"goose run: exit {r.returncode}, wanted {WANT}:\n"
                                f"{r.stdout}{r.stderr}")
-        if cc:
+        choices = [[]] if cc else []
+        if cc and tc.IS_WINDOWS:
+            choices = [["--cc", name] for name in ("msvc", "clang-cl", "clang", "gcc")
+                       if run([exe, "toolchain", "--cc", name], root).returncode == 0]
+        for choice in choices:
             app = root / ("stack" + tc.EXE_SUFFIX)
-            r = run([exe, "build", "-o", app, source], root)
+            r = run([exe, "build", *choice, "-o", app, source], root)
             if r.returncode != 0:
-                raise RuntimeError(f"goose build:\n{r.stdout}{r.stderr}")
+                raise RuntimeError(f"goose build {' '.join(choice)}:\n{r.stdout}{r.stderr}")
             r = run([app], root)
             if r.returncode != 0 or r.stdout.splitlines() != [WANT]:
-                raise RuntimeError(f"built: exit {r.returncode}, wanted {WANT}:\n"
+                raise RuntimeError(f"built {' '.join(choice)}: exit {r.returncode}, wanted {WANT}:\n"
                                    f"{r.stdout}{r.stderr}")
     return None
