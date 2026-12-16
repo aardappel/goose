@@ -674,11 +674,12 @@ def check_lsp_protocol(exe, base):
                 if not r or r["placeholder"] != want or text_at(r["range"]) != want:
                     fail(f"prepare rename {pos} is not {want}", m)
             elif kind == "action":
-                # `action L "TITLE" -> "LINE"`: the published diagnostic on line L
-                # has a quick fix titled TITLE, which makes line L read LINE;
-                # `action L none`: it has none.
-                m2 = re.match(r'(\d+) (?:none|"([^"]*)" -> "(.*)")$', rest)
-                at, title, after = int(m2.group(1)), m2.group(2), m2.group(3)
+                # `action L "TITLE" [@D] -> "LINE"`: the published diagnostic on
+                # line L has a quick fix titled TITLE, which makes line D (default
+                # L) read LINE; `action L none`: it has none.
+                m2 = re.match(r'(\d+) (?:none|"([^"]*)"(?: @(\d+))? -> "(.*)")$', rest)
+                at, title, target_line, after = int(m2.group(1)), m2.group(2), m2.group(3), m2.group(4)
+                edit_line = int(target_line) if target_line else at
                 ds = [d for d in diags if d["range"]["start"]["line"] == at - 1]
                 if len(ds) != 1:
                     fail(f"action {at}: not one diagnostic on the line", diags)
@@ -691,13 +692,16 @@ def check_lsp_protocol(exe, base):
                 act = next((a for a in got or [] if a["title"] == title and a["kind"] == "quickfix"), None)
                 if not act or act["diagnostics"] != ds:
                     fail(f"action {at} lacks {title}", got)
+                if target_line and not act.get("isPreferred"):
+                    fail(f"action {at} {title} is not preferred", act)
                 edits = act["edit"]["changes"].get(uri, act["edit"]["changes"].get(uri.lower(), []))
-                line_text = lines[at - 1]
+                line_text = lines[edit_line - 1]
                 for e in sorted(edits, key=lambda e: -e["range"]["start"]["character"]):
-                    if e["range"]["start"]["line"] != at - 1 or e["range"]["end"]["line"] != at - 1:
-                        fail(f"action {at} edits another line", act)
+                    if e["range"]["start"]["line"] != edit_line - 1 or e["range"]["end"]["line"] != edit_line - 1:
+                        fail(f"action {at} edits line {e['range']['start']['line'] + 1}, not {edit_line}", act)
                     s_, e_ = e["range"]["start"]["character"], e["range"]["end"]["character"]
-                    line_text = line_text[:s_] + e["newText"] + line_text[e_:]
+                    raw = line_text.encode("utf-16-le")
+                    line_text = (raw[:s_ * 2] + e["newText"].encode("utf-16-le") + raw[e_ * 2:]).decode("utf-16-le")
                 if line_text != after:
                     fail(f"action {at} {title} makes {line_text!r}, not {after!r}", act)
             else:
@@ -1353,6 +1357,65 @@ def check_editor_features(client, fixtures, open_fixture, queries, fail):
         f = fixtures / f"editor_unknown{n}.goose"
         ftext = f.read_text(encoding="utf-8")
         queries(f, ftext, open_fixture(f, ftext))
+    qf = fixtures / "editor_quickfixes.goose"
+    qftext = qf.read_text(encoding="utf-8")
+    queries(qf, qftext, open_fixture(qf, qftext))
+
+    # Cross-file `let` -> `var` quick fix + applying the edit clears the error.
+    with tempfile.TemporaryDirectory() as qdir:
+        qroot = Path(qdir)
+        lib_p, app_p = qroot / "qf_lib.goose", qroot / "qf_app.goose"
+        lib_src = "let shared_count = 1;\n"
+        app_src = "import qf_lib;\nfn main() {\n    shared_count = 2;\n    print(shared_count);\n}\n"
+        lib_p.write_text(lib_src, encoding="utf-8")
+        app_p.write_text(app_src, encoding="utf-8")
+        lib_uri, app_uri = uri_of(lib_p), uri_of(app_p)
+        client.send("textDocument/didOpen", {"textDocument": {"uri": lib_uri, "languageId": "goose", "version": 1,
+                                                              "text": lib_src}}, request=False)
+        client.send("textDocument/didOpen", {"textDocument": {"uri": app_uri, "languageId": "goose", "version": 1,
+                                                              "text": app_src}}, request=False)
+        adiags = client.diagnostics_for(app_uri, lambda d: len(d) > 0)
+        got = client.request("textDocument/codeAction", {
+            "textDocument": {"uri": app_uri}, "range": adiags[0]["range"],
+            "context": {"diagnostics": adiags, "only": ["quickfix"]}})
+        act = next((a for a in got or [] if a["title"] == "Change `let` to `var`" and a.get("isPreferred")), None)
+        if not act:
+            fail("cross-file let -> var quick fix missing", got)
+        changes = act["edit"]["changes"]
+        ledits = changes.get(lib_uri, changes.get(lib_uri.lower(), []))
+        if len(ledits) != 1 or ledits[0]["range"] != {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 3}} \
+                or ledits[0]["newText"] != "var":
+            fail("cross-file let -> var edit wrong", act)
+        new_lib = "var" + lib_src[3:]
+        client.send("textDocument/didChange", {"textDocument": {"uri": lib_uri, "version": 2},
+                                               "contentChanges": [{"text": new_lib}]}, request=False)
+        client.diagnostics_for(app_uri, lambda d: len(d) == 0)
+        client.send("textDocument/didClose", {"textDocument": {"uri": app_uri}}, request=False)
+        client.send("textDocument/didClose", {"textDocument": {"uri": lib_uri}}, request=False)
+
+        # Relative-reference pool declared as `let` -> `var`, plus applying the edit clears the error.
+        pool_p = qroot / "qf_pool.goose"
+        pool_src = "root struct PoolState { items: i32[>..] = [] }\nlet pool_state = PoolState {};\ntype Link = i32&<u32 in pool_state.items>;\nfn main() {}\n"
+        pool_p.write_text(pool_src, encoding="utf-8")
+        pool_uri = uri_of(pool_p)
+        client.send("textDocument/didOpen", {"textDocument": {"uri": pool_uri, "languageId": "goose", "version": 1,
+                                                              "text": pool_src}}, request=False)
+        pdiags = client.diagnostics_for(pool_uri, lambda d: len(d) > 0)
+        got = client.request("textDocument/codeAction", {
+            "textDocument": {"uri": pool_uri}, "range": pdiags[0]["range"],
+            "context": {"diagnostics": pdiags, "only": ["quickfix"]}})
+        act = next((a for a in got or [] if a["title"] == "Change `let` to `var`" and a.get("isPreferred")), None)
+        if not act:
+            fail("pool let -> var quick fix missing", got)
+        pedits = act["edit"]["changes"].get(pool_uri, act["edit"]["changes"].get(pool_uri.lower(), []))
+        if len(pedits) != 1 or pedits[0]["range"] != {"start": {"line": 1, "character": 0}, "end": {"line": 1, "character": 3}} \
+                or pedits[0]["newText"] != "var":
+            fail("pool let -> var edit wrong", act)
+        new_pool = pool_src.replace("let pool_state", "var pool_state", 1)
+        client.send("textDocument/didChange", {"textDocument": {"uri": pool_uri, "version": 2},
+                                               "contentChanges": [{"text": new_pool}]}, request=False)
+        client.diagnostics_for(pool_uri, lambda d: len(d) == 0)
+        client.send("textDocument/didClose", {"textDocument": {"uri": pool_uri}}, request=False)
 
     nowhere = {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}}
     got = client.request("textDocument/codeAction", {**doc, "range": nowhere,

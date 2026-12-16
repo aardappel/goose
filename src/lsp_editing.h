@@ -1,9 +1,10 @@
 // Goose compiler — the language server's editing features (docs/design/
 // language_server.md §6): prepare rename, document highlights, go to type
-// definition, and code actions (quick fixes for a redundant `&` and for an
-// unknown name, and the fix-all action). Each takes the request's params
-// and writes its result, or writes nothing and returns false for a null
-// result; what they find names with is lsp_features.h's.
+// definition, and code actions (quick fixes for a redundant `&`, immutable
+// `let` bindings, by-value `for`/`match` binders, and unknown names, plus
+// the fix-all action). Each takes the request's params and writes its
+// result, or writes nothing and returns false for a null result; what they
+// find names with is lsp_features.h's.
 #pragma once
 
 namespace goose {
@@ -409,6 +410,362 @@ inline size_t RedundantAmpersandAt(string_view text, size_t start) {
 
 inline bool IsRedundantRef(string_view message) { return message.substr(0, 12) == "redundant &:"; }
 
+// A single-edit quick fix targeting a file in the analysis.
+struct QuickFixEdit {
+    int fileidx = -1;
+    size_t start = 0, end = 0;
+    string newtext;
+    string title;
+    bool Valid() const { return fileidx >= 0; }
+};
+
+// Advances `i` past whitespace and `//` or nested `/* ... */` comments, up to `limit`.
+inline void SkipWsAndComments(string_view text, size_t &i, size_t limit) {
+    while (i < limit) {
+        auto c = text[i];
+        if (c == ' ' || c == '\t' || c == '\r' || c == '\n') { i++; continue; }
+        if (c == '/' && i + 1 < limit && text[i + 1] == '/') {
+            i += 2;
+            while (i < limit && text[i] != '\n') i++;
+            continue;
+        }
+        if (c == '/' && i + 1 < limit && text[i + 1] == '*') {
+            i += 2;
+            for (int depth = 1; i < limit && depth > 0; ) {
+                if (i + 1 < limit && text[i] == '/' && text[i + 1] == '*') { depth++; i += 2; }
+                else if (i + 1 < limit && text[i] == '*' && text[i + 1] == '/') { depth--; i += 2; }
+                else i++;
+            }
+            continue;
+        }
+        break;
+    }
+}
+
+// The byte offset of the `let` keyword in `vd` (handling `reusable let` and
+// `reusable[] let`, with any whitespace or comments between tokens), or npos
+// if `vd` is not a plain `let` declaration (`var`, `const`, or synthesized).
+inline size_t LetKeywordAt(const Analysis &an, const FileIndex &fi, const VarDecl *vd) {
+    if (!vd || vd->isvar || vd->isconst || vd->results || vd->names.empty()) return string_view::npos;
+    if (vd->line.fileidx != fi.fileidx || vd->line.line <= 0) return string_view::npos;
+    auto start = fi.text.OffsetOf(vd->line.line, vd->line.col);
+    auto limit = an.OffsetOfView(fi.fileidx, vd->names[0]);
+    if (start < 0 || limit < 0 || start >= limit) return string_view::npos;
+    auto text = fi.text.text;
+    auto i = (size_t)start, end = (size_t)limit;
+    while (i < end) {
+        SkipWsAndComments(text, i, end);
+        if (i >= end) break;
+        if (IsIdentStart(text[i])) {
+            auto wstart = i;
+            while (i < end && IsIdentCont(text[i])) i++;
+            auto word = text.substr(wstart, i - wstart);
+            if (word == "let") return wstart;
+            if (word == "reusable") continue;
+            return string_view::npos;
+        }
+        if (text[i] == '[' || text[i] == ']') { i++; continue; }
+        return string_view::npos;
+    }
+    return string_view::npos;
+}
+
+// Whether a type (or the pointee of a reference type) is `const`.
+inline bool IsConstType(const TypeExpr *t) {
+    if (!t) return false;
+    if (t->cq) return true;
+    return t->kind == TY_REF && t->ref && t->ref->sub && t->ref->sub->cq;
+}
+
+// Whether an expression reads from a `const` variable, field, slice, or
+// reference (checking `VarDef::type` and `Field::type` as well as `exprtype`,
+// since `LoadType` strips `const` from non-reference value expressions).
+inline bool IsConstExpr(const Analysis &an, const Node *expr) {
+    for (auto cur = expr; cur; ) {
+        if (IsConstType(an.TypeOf(cur))) return true;
+        if (auto id = Is<Ident>(cur)) {
+            auto c = an.Find(id, [](const Node *n) {
+                auto x = Is<Ident>(n);
+                return x && x->vdef && x->vdef->type;
+            });
+            return c && IsConstType(Is<Ident>(c)->vdef->type);
+        }
+        if (auto d = Is<Dot>(cur)) {
+            auto c = an.Find(d, [](const Node *n) {
+                auto x = Is<Dot>(n);
+                return x && x->fieldidx >= 0;
+            });
+            if (c) {
+                auto f = FieldOfDot(Is<Dot>(c));
+                if (f && IsConstType(f->type)) return true;
+            }
+            cur = d->obj;
+            continue;
+        }
+        if (auto ix = Is<Index>(cur)) { cur = ix->obj; continue; }
+        if (auto sl = Is<SliceExpr>(cur)) { cur = sl->obj; continue; }
+        return false;
+    }
+    return false;
+}
+
+// The declaration `Ident` resolves to via `DefinitionOf`, or an unknown Place.
+inline Place IdentDefinition(const Located &loc, const Ident *id) {
+    if (!id || id->line.fileidx != loc.fi->fileidx || id->line.line <= 0) return {};
+    auto off = loc.fi->text.OffsetOf(id->line.line, id->line.col);
+    if (off < 0) return {};
+    auto occ = loc.fi->At((size_t)off);
+    if (!occ || occ->kind != Occurrence::IDENT || occ->node != id) return {};
+    return DefinitionOf(loc, *occ);
+}
+
+// The `lval` expressions of the innermost `Assign` or `IncDec` at `start`
+// (including siblings at the exact same span for multi-target `a, b = f()`).
+inline vector<const Node *> InnermostAssignLvals(const FileIndex &fi, size_t start) {
+    vector<const Node *> out;
+    auto spans = fi.SpansAt(start);
+    bool found = false;
+    size_t fstart = 0, fend = 0;
+    for (auto it = spans.rbegin(); it != spans.rend(); ++it) {
+        const Node *lval = nullptr;
+        if (auto a = Is<Assign>((*it)->node)) lval = a->lval;
+        else if (auto inc = Is<IncDec>((*it)->node)) lval = inc->lval;
+        if (!lval) continue;
+        if (!found) {
+            found = true;
+            fstart = (*it)->start;
+            fend = (*it)->end;
+        } else if ((*it)->start != fstart || (*it)->end != fend) {
+            break;
+        }
+        out.push_back(lval);
+    }
+    return out;
+}
+
+// Quick fix replacing `let` with `var` on the declaration a diagnostic is
+// about: assigning/rebinding a `let` local or global (including delayed-init
+// `let`), `let x = []`, `reusable let` / `reusable[] let`, or a `let` global
+// named as a relative-reference pool. Never rewrites `const` declarations,
+// parameters, binders, or `struct` `let` fields.
+inline QuickFixEdit LetToVarFix(const Located &loc, string_view message, size_t start, size_t end) {
+    auto &an = *loc.an;
+    auto starts = [&](string_view p) { return message.size() >= p.size() && message.substr(0, p.size()) == p; };
+    auto makeFix = [&](int fileidx, const VarDecl *vd) -> QuickFixEdit {
+        if (fileidx < 0 || fileidx >= (int)an.files.size()) return {};
+        auto &tfi = an.files[(size_t)fileidx];
+        auto kw = LetKeywordAt(an, tfi, vd);
+        if (kw == string_view::npos) return {};
+        return { fileidx, kw, kw + 3, "var", "Change `let` to `var`" };
+    };
+    auto fromPlace = [&](Place target) -> QuickFixEdit {
+        if (!target.Known() || target.fileidx >= (int)an.files.size()) return {};
+        auto &tfi = an.files[(size_t)target.fileidx];
+        auto decl = tfi.At(target.start);
+        if (!decl || (decl->kind != Occurrence::LOCAL && decl->kind != Occurrence::GLOBAL)) return {};
+        return makeFix(target.fileidx, Is<VarDecl>(decl->node));
+    };
+
+    // Declaration-anchored errors: `let x = []` and `reusable[[]] let ...`.
+    if (starts("a let bound to [] can never receive elements") ||
+        message == "reusable requires var" || message == "reusable[] requires var") {
+        auto spans = loc.fi->SpansAt(start);
+        for (auto it = spans.rbegin(); it != spans.rend(); ++it)
+            if (auto vd = Is<VarDecl>((*it)->node)) return makeFix(loc.fi->fileidx, vd);
+        return {};
+    }
+
+    // `in <pool>: a relative reference's pool must be a var (§3.9)`
+    if (starts("in ")) {
+        constexpr string_view kPoolVar = ": a relative reference's pool must be a var";
+        if (auto at = message.find(kPoolVar); at != string_view::npos && at > 3) {
+            auto pool = message.substr(3, at - 3);
+            if (auto dot = pool.find('.'); dot != string_view::npos) pool = pool.substr(0, dot);
+            auto sp = SpellingOf(loc.fi->text.text, start, end, pool, false);
+            if (sp != string_view::npos)
+                if (auto occ = loc.fi->At(sp); occ && occ->kind == Occurrence::STORAGE && !occ->index)
+                    return fromPlace(DefinitionOf(loc, *occ));
+        }
+        return {};
+    }
+
+    // `cannot assign to let <name>...` / `cannot rebind let <name>...`
+    string_view name;
+    auto parseLetName = [&](string_view prefix, bool allow_bare) {
+        if (!starts(prefix)) return false;
+        auto rest = message.substr(prefix.size());
+        size_t n = 0;
+        while (n < rest.size() && (IsIdentCont(rest[n]) || rest[n] == ':')) n++;
+        if (!n) return false;
+        auto tail = rest.substr(n);
+        if ((allow_bare && tail.empty()) || tail == " (§4.4)" ||
+            (tail.size() >= 15 && tail.substr(0, 15) == ", which may be ")) {
+            name = rest.substr(0, n);
+            return true;
+        }
+        return false;
+    };
+    if (!parseLetName("cannot assign to let ", false) && !parseLetName("cannot rebind let ", true)) return {};
+
+    for (auto lval : InnermostAssignLvals(*loc.fi, start)) {
+        if (auto id = Is<Ident>(lval); id && LeafOf(id->name) == LeafOf(name))
+            if (auto fix = fromPlace(IdentDefinition(loc, id)); fix.Valid()) return fix;
+    }
+    return {};
+}
+
+// The `MatchExpr` enclosing a match-arm `Occurrence::BINDER` (which may live
+// directly in the `MatchExpr` or in a `const for`/`const if` inside its arms).
+inline const MatchExpr *EnclosingMatch(const FileIndex &fi, const Occurrence &decl) {
+    if (auto m = Is<MatchExpr>(decl.node)) return m;
+    if (!Is<ConstFor>(decl.node) && !Is<ConstIf>(decl.node)) return nullptr;
+    auto spans = fi.SpansAt(decl.start);
+    for (auto it = spans.rbegin(); it != spans.rend(); ++it)
+        if (auto m = Is<MatchExpr>((*it)->node)) return m;
+    return nullptr;
+}
+
+// Unwraps field/index accesses from `expr` to its base `Ident`, returning null
+// if the path passes through a `const` value (or, for a whole-value write,
+// ends at a `let`/`const` struct field) that `&` on the root would not make
+// writable.
+inline const Ident *WritablePathBase(const Analysis &an, const Node *expr, bool whole_write) {
+    if (whole_write) {
+        if (auto d = Is<Dot>(expr)) {
+            auto c = an.Find(d, [](const Node *n) {
+                auto x = Is<Dot>(n);
+                return x && x->fieldidx >= 0;
+            });
+            if (c) {
+                auto f = FieldOfDot(Is<Dot>(c));
+                if (f && f->isconst) return nullptr;
+            }
+        }
+    }
+    if (IsConstExpr(an, expr)) return nullptr;
+    auto cur = expr;
+    while (cur) {
+        if (auto d = Is<Dot>(cur)) { cur = d->obj; continue; }
+        if (auto ix = Is<Index>(cur)) { cur = ix->obj; continue; }
+        return Is<Ident>(cur);
+    }
+    return nullptr;
+}
+
+// Quick fix inserting `&` before a by-value `for` or `match` binder when a
+// diagnostic requires binding by reference: writing a copy binder, mutating
+// through a copy binder via a builtin (`.push`, `format`, `to_bytes`, ...),
+// matching a payload containing self-relative references, or iterating
+// elements containing relative references or linear values.
+inline QuickFixEdit ByRefBindFix(const Located &loc, string_view message, size_t start, size_t) {
+    auto &an = *loc.an;
+    auto starts = [&](string_view p) { return message.size() >= p.size() && message.substr(0, p.size()) == p; };
+    auto makeBinderFix = [&](int fileidx, size_t bstart, bool require_writable) -> QuickFixEdit {
+        if (fileidx < 0 || fileidx >= (int)an.files.size()) return {};
+        auto &tfi = an.files[(size_t)fileidx];
+        auto decl = tfi.At(bstart);
+        if (!decl || decl->kind != Occurrence::BINDER || decl->isvar || decl->name.empty()) return {};
+        if (decl->start > 0 && tfi.text.text[decl->start - 1] == '&') return {};
+        if (auto fl = Is<ForLoop>(decl->node)) {
+            if (decl->index != 0) return {};   // Never the loop index binder.
+            if (require_writable && IsConstExpr(an, fl->iter)) return {};
+        } else if (auto m = EnclosingMatch(tfi, *decl)) {
+            if (require_writable && IsConstExpr(an, m->scrutinee)) return {};
+            auto st = an.TypeOf(m->scrutinee);
+            if (st && st->kind == TY_REF && st->ref) st = st->ref->sub;
+            // Fixed-mode enums cannot bind payloads by reference (§3.5).
+            if (st && st->kind == TY_ENUM && (!st->enu || !st->enu->varmode)) return {};
+        } else {
+            return {};
+        }
+        return { fileidx, decl->start, decl->start, "&",
+                 cat("Bind `", decl->name, "` by reference (`&", decl->name, "`)") };
+    };
+
+    // `cannot write <name>: a by-value binding is a copy of the element; bind it by reference (&<name>)...`
+    if (starts("cannot write ")) {
+        constexpr string_view kCopyMid = ": a by-value binding is a copy of the element; bind it by reference (&";
+        if (auto mid = message.find(kCopyMid, 13); mid != string_view::npos && mid > 13) {
+            auto name = message.substr(13, mid - 13);
+            for (auto lval : InnermostAssignLvals(*loc.fi, start)) {
+                auto id = WritablePathBase(an, lval, true);
+                if (!id || id->name != name) continue;
+                auto target = IdentDefinition(loc, id);
+                if (target.Known())
+                    if (auto fix = makeBinderFix(target.fileidx, target.start, true); fix.Valid()) return fix;
+            }
+        }
+        return {};
+    }
+
+    // `payload of <Variant> contains self-relative references; bind it by reference (&<name>)`
+    if (starts("payload of ")) {
+        constexpr string_view kPayloadMid = " contains self-relative references; bind it by reference (&";
+        if (auto mid = message.find(kPayloadMid); mid != string_view::npos && message.back() == ')') {
+            auto nstart = mid + kPayloadMid.size();
+            if (nstart < message.size() - 1) {
+                auto name = message.substr(nstart, message.size() - 1 - nstart);
+                auto spans = loc.fi->SpansAt(start);
+                auto inSpans = [&](const Node *n) {
+                    for (auto s : spans) if (s->node == n) return true;
+                    return false;
+                };
+                for (auto it = spans.rbegin(); it != spans.rend(); ++it) {
+                    vector<const vector<MatchArm> *> lists;
+                    if (auto m = Is<MatchExpr>((*it)->node)) lists.push_back(&m->arms);
+                    else if (auto cf = Is<ConstFor>((*it)->node)) lists.push_back(&cf->arms);
+                    else if (auto ci = Is<ConstIf>((*it)->node))
+                        for (auto &br : ci->branches) lists.push_back(&br.arms);
+                    for (auto arms : lists) {
+                        for (auto &arm : *arms) {
+                            if (arm.pat.byref || arm.pat.binder != name || !arm.body || !inSpans(arm.body)) continue;
+                            auto off = an.OffsetOfView(loc.fi->fileidx, arm.pat.binder);
+                            if (off >= 0) return makeBinderFix(loc.fi->fileidx, (size_t)off, false);
+                        }
+                    }
+                }
+            }
+        }
+        return {};
+    }
+
+    // `for` loop errors requiring `&x`: elements containing relative references or linear values.
+    if (message == "elements containing relative references require the &x binding form (copies are not supported)" ||
+        (starts("elements holding linear values (") &&
+         message.find(") are not copied: bind them by reference, as for &") != string_view::npos)) {
+        auto spans = loc.fi->SpansAt(start);
+        for (auto it = spans.rbegin(); it != spans.rend(); ++it) {
+            if (auto fl = Is<ForLoop>((*it)->node)) {
+                if (fl->byref || fl->var.empty()) return {};
+                auto off = an.OffsetOfView(loc.fi->fileidx, fl->var);
+                if (off >= 0) return makeBinderFix(loc.fi->fileidx, (size_t)off, false);
+                return {};
+            }
+        }
+        return {};
+    }
+
+    // Mutating builtin call on a by-value `for`/`match` binder:
+    // `cannot .<op> through a non-writable value (...)` or `cannot append through a non-writable value (...)`.
+    auto isMemberWrite = starts("cannot .") && message.find(" through a non-writable value (") != string_view::npos;
+    auto isAppendWrite = starts("cannot append through a non-writable value (");
+    if (isMemberWrite || isAppendWrite) {
+        auto spans = loc.fi->SpansAt(start);
+        for (auto it = spans.rbegin(); it != spans.rend(); ++it) {
+            auto c = Is<Call>((*it)->node);
+            if (!c) continue;
+            auto args = c->ArgNodes();
+            auto recv = isAppendWrite ? (args.size() >= 2 ? args[1] : nullptr)
+                                      : (!args.empty() ? args[0] : nullptr);
+            auto id = WritablePathBase(an, recv, false);
+            if (!id) return {};
+            auto target = IdentDefinition(loc, id);
+            return target.Known() ? makeBinderFix(target.fileidx, target.start, true) : QuickFixEdit {};
+        }
+    }
+    return {};
+}
+
 // One text edit, as the protocol has it.
 inline void WriteTextEdit(JsonOut &j, const TextIndex &t, size_t start, size_t end, string_view text) {
     j.BeginObject();
@@ -445,6 +802,12 @@ inline void WriteJson(JsonOut &j, const Json &v) {
 // `textDocument/codeAction`: the quick fixes for the diagnostics the client
 // sends in the request's context, on the analyzed text of the document:
 //   - "redundant &: ..." warnings: remove the `&`;
+//   - immutable `let` diagnostics (assign/rebind, `let x = []`, `reusable let`,
+//     `let` relative-reference pool): replace `let` with `var` at the
+//     declaration;
+//   - by-value `for`/`match` binder diagnostics (writes/mutating builtins on a
+//     copy binder, self-relative or linear payloads/elements): insert `&`
+//     before the binder;
 //   - an unknown name, function, member, type or field: each declared or
 //     builtin name of its kind within a few edits of it, nearest first;
 // and with `only` asking for `source` or `source.fixAll` (or not asking),
@@ -456,7 +819,6 @@ inline bool CodeActions(Workspace &ws, const Json &params, JsonOut &j) {
     auto &an = *loc.an;
     auto &t = loc.fi->text;
     auto text = t.text;
-    auto uri = loc.fi->uri;
     auto context = params.Get("context");
     auto diags = context ? context->Get("diagnostics") : nullptr;
     auto only = context ? context->Get("only") : nullptr;
@@ -470,9 +832,9 @@ inline bool CodeActions(Workspace &ws, const Json &params, JsonOut &j) {
     auto offsetOf = [&](const Json *pos) {
         return pos ? t.OffsetOfPosition(JsonInt(pos->Get("line")), JsonInt(pos->Get("character"))) : (size_t)0;
     };
-    // An action with one edit in this document, for the diagnostic `d`.
-    auto action = [&](const string &title, const char *kind, const Json *d, bool preferred,
-                      const vector<tuple<size_t, size_t, string>> &edits) {
+    // An action with edits in `tfi`, for the diagnostic `d`.
+    auto actionIn = [&](const FileIndex &tfi, const string &title, const char *kind, const Json *d,
+                        bool preferred, const vector<tuple<size_t, size_t, string>> &edits) {
         j.BeginObject();
         j.Member("title", title);
         j.Member("kind", kind);
@@ -487,13 +849,17 @@ inline bool CodeActions(Workspace &ws, const Json &params, JsonOut &j) {
         j.BeginObject();
         j.Key("changes");
         j.BeginObject();
-        j.Key(uri);
+        j.Key(tfi.uri);
         j.BeginArray();
-        for (auto &[s, e, nt] : edits) WriteTextEdit(j, t, s, e, nt);
+        for (auto &[s, e, nt] : edits) WriteTextEdit(j, tfi.text, s, e, nt);
         j.EndArray();
         j.EndObject();
         j.EndObject();
         j.EndObject();
+    };
+    auto action = [&](const string &title, const char *kind, const Json *d, bool preferred,
+                      const vector<tuple<size_t, size_t, string>> &edits) {
+        actionIn(*loc.fi, title, kind, d, preferred, edits);
     };
     j.BeginArray();
     // Whether a diagnostic asked about is a redundant `&`: the action fixing
@@ -511,6 +877,16 @@ inline bool CodeActions(Workspace &ws, const Json &params, JsonOut &j) {
                     action("Remove the redundant `&`", "quickfix", &d, true, { { amp, amp + 1, "" } });
                     redundant = true;
                 }
+                continue;
+            }
+            if (auto fix = LetToVarFix(loc, message, start, end); fix.Valid()) {
+                actionIn(an.files[(size_t)fix.fileidx], fix.title, "quickfix", &d, true,
+                         { { fix.start, fix.end, fix.newtext } });
+                continue;
+            }
+            if (auto fix = ByRefBindFix(loc, message, start, end); fix.Valid()) {
+                actionIn(an.files[(size_t)fix.fileidx], fix.title, "quickfix", &d, true,
+                         { { fix.start, fix.end, fix.newtext } });
                 continue;
             }
             auto u = UnknownNameIn(message);
