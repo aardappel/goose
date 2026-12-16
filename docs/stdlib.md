@@ -13,6 +13,7 @@
 - [quat](#quat)
 - [math](#math)
 - [os](#os)
+- [path](#path)
 - [time](#time)
 - [ffi](#ffi)
 - [binary](#binary)
@@ -27,8 +28,8 @@
 
 </details>
 
-The standard library has twenty-one modules under `stdlib/`: `std`,
-`dictionary`, `slot_pool`, `slice_pool`, `vec`, `mat`, `quat`, `math`, `os`, `time`, `ffi`, `binary`,
+The standard library has twenty-two modules under `stdlib/`: `std`,
+`dictionary`, `slot_pool`, `slice_pool`, `vec`, `mat`, `quat`, `math`, `os`, `path`, `time`, `ffi`, `binary`,
 `base64`, `csv`, `json`, `regex`, `audio`, `gfx`, `physics`, `ui`, and `exception`.
 Import each module by name,
 for example `import std;`. The compiler locates the library in its source
@@ -60,7 +61,8 @@ For **text rendering, fonts and game HUDs**, start with
 binary file formats, use [`binary`](#binary); `from_bytes` reads Goose's own
 serialization format. Text formats are handled by [`json`](#json),
 [`csv`](#csv), and [`base64`](#base64), and [`regex`](#regex) searches text
-with regular expressions. [`time`](#time) converts UTC dates and timestamps.
+with regular expressions. [`path`](#path) manipulates file paths lexically and
+[`time`](#time) converts UTC dates and timestamps.
 
 The library uses these conventions:
 
@@ -109,7 +111,7 @@ reference is stored back into re-encodes it. For a
   but its temporary array cannot hold copies of self-relative links (spec
   §3.9).
 * The `std`, `dictionary`, `slot_pool`, `slice_pool`, `vec`, `mat`, `quat`, `math`, and `os` names are global;
-  `time`, `ffi`, `binary`, `base64`, `csv`, `json`, `regex`, `audio`, `gfx`,
+  `path`, `time`, `ffi`, `binary`, `base64`, `csv`, `json`, `regex`, `audio`, `gfx`,
   `physics`, `ui` and `exception` use their own namespaces, and so do the
   helpers `std` and `json` read and write float text with, in `float_text`,
   and `std`'s ASCII character classes, in `ascii`.
@@ -1351,6 +1353,79 @@ can continue to use ordinary file operations and their chosen locations.
 `exit(code)` and `abort(msg)` are builtins, so that the checker knows they
 diverge. Subprocesses and networking are not in v1; they arrive as
 `extern fn`s when a program needs them.
+
+## path
+
+Lexical path operations over UTF-8 byte slices. `import path;` puts the
+functions in namespace `path`. Nothing touches the filesystem or allocates:
+inspection functions return read-only slices into their input, and
+normalizing builders append to a caller-provided `u8[>..]&`.
+
+```goose
+fn is_abs(p: const u8[:]) -> bool
+fn root(p: const u8[:]) -> const u8[:]
+fn split(p: const u8[:]) -> const u8[:], const u8[:]
+fn dir(p: const u8[:]) -> const u8[:]
+fn base(p: const u8[:]) -> const u8[:]
+fn ext(p: const u8[:]) -> const u8[:]
+fn stem(p: const u8[:]) -> const u8[:]
+fn each_part<F>(p: const u8[:])
+fn clean(out: u8[>..]&, p: const u8[:])
+fn join(out: u8[>..]&, a: const u8[:], b: const u8[:])
+fn join<T>(out: u8[>..]&, parts: const T[:])
+fn with_ext(out: u8[>..]&, p: const u8[:], new_ext: const u8[:])
+```
+
+Both `/` and `\` are treated as separators on every platform. `root` returns
+the root or drive prefix of `p`, or an empty slice for a plain relative path:
+`/` (or `\`) for POSIX roots, `C:/` / `C:\` for drive-absolute paths, `C:`
+for drive-relative paths, and `//server/share` / `\\server\share` for UNC
+roots (two leading separators followed by non-empty server and share names
+separated by one separator). `is_abs` is `true` for POSIX, drive-absolute and
+UNC roots, and `false` for relative and drive-relative paths (`C:`, `C:foo`).
+
+`split` separates `p` into `(dir, base)` after stripping trailing separators
+outside the root; `dir` and `base` return the two halves. A root-only or
+empty path gives `(root, "")`, and a single relative name gives `("", name)`.
+`ext` returns the final component's extension including its leading `.`, or
+empty when there is none; `stem` returns the rest of `base(p)`, so `stem(p)`
+followed by `ext(p)` always equals `base(p)`. The extension begins at the
+last `.` preceded by at least one non-`.` byte: `.gitignore`, `.` and `..`
+have empty extensions, while `archive.tar.gz` has stem `archive.tar` and
+extension `.gz`.
+
+`each_part` passes each lexical component of `p` to its block as a slice into
+`p`: `root(p)` first when non-empty, then each non-empty segment between
+separators, keeping `.` and `..` as written. A block's `return` leaves the
+enclosing function.
+
+`clean` appends the lexically cleaned form of `p` to `out`, normalizing
+separators to `/`, dropping empty and `.` segments, and resolving `..`
+without escaping past a root (`/` or `C:/` or `//server/share`). An empty
+relative result writes `.` (or `C:.` for a drive-relative prefix). `join`
+combines two paths or a slice of paths (`T` any `u8` array or slice type) and
+cleans the result; any part starting with a root or drive prefix replaces
+everything before it. `with_ext` appends `p` with its final component's
+extension replaced by `new_ext` (inserting a leading `.` when `new_ext` is
+non-empty and omits one), or stripped when `new_ext` is empty; empty,
+root-only, `.` and `..` paths are appended unchanged.
+
+```goose
+import std;
+import path;
+
+fn main() {
+    var p: u8[>..] = [];
+    path::join(p, ["assets", "maps", "..", "levels/e1m1.wad"]);
+    var bak: u8[>..] = [];
+    path::with_ext(bak, p, ".bak");
+    print(p, " | ", path::dir(p), " | ", path::stem(p), " | ", path::ext(p), " | ", bak);
+}
+```
+
+```
+assets/levels/e1m1.wad | assets/levels | e1m1 | .wad | assets/levels/e1m1.bak
+```
 
 ## time
 
