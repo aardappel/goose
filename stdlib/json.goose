@@ -300,6 +300,18 @@ fn writer_newline(w: Writer&) {
     }
 }
 
+// Emits a comma before subsequent items in the current container and indents
+// onto a new line when pretty-printing.
+fn writer_begin_item(w: Writer&) {
+    let top = w.frames.len - 1;
+    if w.frames[top].has_item {
+        w.out.push(',');
+    } else {
+        w.frames[top].has_item = true;
+    }
+    writer_newline(w);
+}
+
 // Validates that a value may be written now and emits any separator/indentation
 // needed before it.
 fn before_value(w: Writer&) {
@@ -308,18 +320,12 @@ fn before_value(w: Writer&) {
         w.started = true;
         return;
     }
-    let top = w.frames.len - 1;
-    if w.frames[top].is_obj {
+    if w.frames[w.frames.len - 1].is_obj {
         if !w.expect_value { abort("json: value in object without key"); }
         w.expect_value = false;
         return;
     }
-    if w.frames[top].has_item {
-        w.out.push(',');
-    } else {
-        w.frames[top].has_item = true;
-    }
-    writer_newline(w);
+    writer_begin_item(w);
 }
 
 fn write_null(w: Writer&) {
@@ -352,13 +358,7 @@ fn write_key(w: Writer&, key: const u8[:]) {
         abort("json: key outside object");
     }
     if w.expect_value { abort("json: missing value for key"); }
-    let top = w.frames.len - 1;
-    if w.frames[top].has_item {
-        w.out.push(',');
-    } else {
-        w.frames[top].has_item = true;
-    }
-    writer_newline(w);
+    writer_begin_item(w);
     format_key(w.out, key);
     if w.indent > 0 { w.out.push(' '); }
     w.expect_value = true;

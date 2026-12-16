@@ -278,7 +278,7 @@ fn main() {
         """);
     check_format_node_parity("[1, \"a\\\"\\\\\\u0000\\b\\f\\n\\r\\t\", {}, [], true, false, null]");
 
-    // Deep iterative nesting: 20,000 levels without recursion.
+    // Deep iterative nesting: 20,000 array/object pairs (40,000 open containers) without recursion.
     var deep_expected: u8[>..] = [];
     for i in 20000 { deep_expected.append("[{\"k\":"); }
     deep_expected.append("0");

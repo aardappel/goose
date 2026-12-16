@@ -1724,7 +1724,8 @@ outside an object, a value inside an object without a key, two keys in a row,
 closing a mismatched or unopened container, a second root value, or calling
 `finish` without a complete root value — aborts with a `"json: ..."` message.
 Container nesting is tracked iteratively on `Writer`'s own stack rather than
-the call stack, so `begin_object`/`begin_array` handle arbitrary depth.
+the call stack, so `begin_object`/`begin_array` handle nesting depth limited by
+available memory.
 
 ```goose
 import json;
