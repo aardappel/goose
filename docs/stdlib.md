@@ -1357,9 +1357,10 @@ diverge. Subprocesses and networking are not in v1; they arrive as
 ## path
 
 Lexical path operations over UTF-8 byte slices. `import path;` puts the
-functions in namespace `path`. Nothing touches the filesystem or allocates:
-inspection functions return read-only slices into their input, and
-normalizing builders append to a caller-provided `u8[>..]&`.
+functions in namespace `path`. Nothing touches the filesystem or allocates
+temporary buffers: inspection functions return read-only slices into their
+input, and normalizing builders write directly into a caller-provided
+`u8[>..]&`.
 
 ```goose
 fn is_abs(p: const u8[:]) -> bool
@@ -1402,13 +1403,17 @@ enclosing function.
 `clean` appends the lexically cleaned form of `p` to `out`, normalizing
 separators to `/`, dropping empty and `.` segments, and resolving `..`
 without escaping past a root (`/` or `C:/` or `//server/share`). An empty
-relative result writes `.` (or `C:.` for a drive-relative prefix). `join`
-combines two paths or a slice of paths (`T` any `u8` array or slice type) and
-cleans the result; any part starting with a root or drive prefix replaces
-everything before it. `with_ext` appends `p` with its final component's
-extension replaced by `new_ext` (inserting a leading `.` when `new_ext` is
-non-empty and omits one), or stripped when `new_ext` is empty; empty,
-root-only, `.` and `..` paths are appended unchanged.
+relative result writes `.` (or `C:.` for a drive-relative prefix), and a
+relative result whose first surviving segment starts with an ASCII letter
+followed by `:` is prefixed with `./` so it stays relative instead of becoming
+a Windows drive prefix. `join` combines two paths or a slice of paths (`T` any
+`u8` array or slice type) and cleans the result; any part starting with a root
+or drive prefix replaces everything before it. `with_ext` appends `p` with
+trailing separators stripped and its final component's extension replaced by
+`new_ext` (inserting a leading `.` when `new_ext` is non-empty and omits one),
+or stripped when `new_ext` is empty (so `"a/b.txt/"` with `".md"` becomes
+`"a/b.md"`); empty, root-only, `.` and `..` paths (including any trailing
+separators such as `"a/./"`) are appended unchanged.
 
 ```goose
 import std;

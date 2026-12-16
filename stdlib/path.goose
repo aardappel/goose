@@ -14,6 +14,10 @@ fn path_detail::is_sep(c: u8) -> bool {
     return c == '/' || c == '\\';
 }
 
+fn path_detail::has_drive_prefix(p: const u8[:]) -> bool {
+    return p.len >= 2 && ascii::is_alpha(p[0]) && p[1] == ':';
+}
+
 // Length of a UNC root (`//server/share` or `\\server\share`) at the start of
 // `p`, or 0 when `p` does not begin with a valid server and share name.
 fn path_detail::unc_root_len(p: const u8[:]) -> i64 {
@@ -33,7 +37,7 @@ fn path_detail::unc_root_len(p: const u8[:]) -> i64 {
 //   - POSIX root `/` or `\`: 1
 //   - Relative path: 0
 fn path_detail::root_len(p: const u8[:]) -> i64 {
-    if p.len >= 2 && ascii::is_alpha(p[0]) && p[1] == ':' {
+    if has_drive_prefix(p) {
         if p.len >= 3 && is_sep(p[2]) { return 3; }
         return 2;
     }
@@ -68,7 +72,7 @@ fn path_detail::ext_offset(b: const u8[:]) -> i64 {
 // Drive-relative paths such as `C:` and `C:foo` are not absolute.
 fn is_abs(p: const u8[:]) -> bool {
     if p.len >= 1 && path_detail::is_sep(p[0]) { return true; }
-    return p.len >= 3 && ascii::is_alpha(p[0]) && p[1] == ':' && path_detail::is_sep(p[2]);
+    return p.len >= 3 && path_detail::has_drive_prefix(p) && path_detail::is_sep(p[2]);
 }
 
 // The root or drive prefix of `p`, as a slice into `p`, or empty for a plain
@@ -145,41 +149,55 @@ let path_detail::ROOT_DRIVE_ABS: i64 = 3;
 let path_detail::ROOT_UNC: i64 = 4;
 
 struct path_detail::State {
-    root_kind:  i64         = 0,
-    drive:      u8          = 0,
-    unc_server: const u8[:] = "",
-    unc_share:  const u8[:] = "",
+    base_len:  i64 = 0,
+    root_end:  i64 = 0,
+    root_kind: i64 = 0,
+    dotdots:   i64 = 0,
+    seg_count: i64 = 0,
 }
 
-// Feed one path into the lexical accumulator (`s`, `segs`). A path with a
-// root or drive prefix replaces everything accumulated before it.
-inline fn path_detail::push_path(s: State&, segs: (const u8[:])[>..]&, p: const u8[:]) {
+// Feed one path directly into `out`, normalizing separators, collapsing `.`
+// and `..`, and resetting to `s.base_len` if `p` starts with a root or drive
+// prefix. Writes in place into `out` without temporary allocations.
+inline fn path_detail::push_path(out: u8[>..]&, s: State&, p: const u8[:]) {
     if p.len == 0 { return; }
     var pos = 0;
-    if p.len >= 2 && ascii::is_alpha(p[0]) && p[1] == ':' {
-        s.drive = p[0];
-        segs.clear();
+    if has_drive_prefix(p) {
+        out.resize(s.base_len);
+        out.push(p[0]);
+        out.push(':');
         if p.len >= 3 && is_sep(p[2]) {
+            out.push('/');
             s.root_kind = ROOT_DRIVE_ABS;
             pos = 3;
         } else {
             s.root_kind = ROOT_DRIVE_REL;
             pos = 2;
         }
+        s.root_end = out.len;
+        s.dotdots = 0;
+        s.seg_count = 0;
     } else if is_sep(p[0]) {
-        segs.clear();
         let unc = unc_root_len(p);
         if unc > 0 {
             var server_end = 2;
             while server_end < unc && !is_sep(p[server_end]) { server_end++; }
+            out.resize(s.base_len);
+            out.append("//");
+            out.append(p[2..server_end]);
+            out.push('/');
+            out.append(p[server_end + 1..unc]);
             s.root_kind = ROOT_UNC;
-            s.unc_server = p[2..server_end];
-            s.unc_share = p[server_end + 1..unc];
             pos = unc;
         } else {
+            out.resize(s.base_len);
+            out.push('/');
             s.root_kind = ROOT_POSIX;
             pos = 1;
         }
+        s.root_end = out.len;
+        s.dotdots = 0;
+        s.seg_count = 0;
     }
     let rooted = s.root_kind == ROOT_POSIX || s.root_kind == ROOT_DRIVE_ABS ||
                  s.root_kind == ROOT_UNC;
@@ -191,72 +209,67 @@ inline fn path_detail::push_path(s: State&, segs: (const u8[:])[>..]&, p: const 
         let seg = p[start..pos];
         if seg == "." { continue; }
         if seg == ".." {
-            if segs.len > 0 && segs[segs.len - 1] != ".." {
-                segs.resize(segs.len - 1);
+            if s.seg_count > s.dotdots {
+                s.seg_count--;
+                if s.seg_count == 0 {
+                    out.resize(s.root_end);
+                } else {
+                    var end = out.len;
+                    while end > s.root_end && out[end - 1] != '/' { end--; }
+                    out.resize(end - 1);
+                }
             } else if !rooted {
-                segs.push(seg);
+                if s.seg_count > 0 { out.push('/'); }
+                out.append("..");
+                s.dotdots++;
+                s.seg_count++;
             }
             continue;
         }
-        segs.push(seg);
+        if s.seg_count > 0 || s.root_kind == ROOT_UNC {
+            out.push('/');
+        } else if s.root_kind == ROOT_REL && has_drive_prefix(seg) {
+            out.append("./");
+        }
+        out.append(seg);
+        s.seg_count++;
     }
 }
 
-inline fn path_detail::emit_cleaned(out: u8[>..]&, s: const State&, segs: const (const u8[:])[:]) {
-    if s.root_kind == ROOT_POSIX {
-        out.push('/');
-    } else if s.root_kind == ROOT_DRIVE_REL {
-        out.push(s.drive);
-        out.push(':');
-    } else if s.root_kind == ROOT_DRIVE_ABS {
-        out.push(s.drive);
-        out.push(':');
-        out.push('/');
-    } else if s.root_kind == ROOT_UNC {
-        out.append("//");
-        out.append(s.unc_server);
-        out.push('/');
-        out.append(s.unc_share);
-    }
-    if segs.len == 0 {
-        if s.root_kind == ROOT_REL || s.root_kind == ROOT_DRIVE_REL { out.push('.'); }
-        return;
-    }
-    for seg, i in segs {
-        if i > 0 || s.root_kind == ROOT_UNC { out.push('/'); }
-        out.append(seg);
+inline fn path_detail::finish_clean(out: u8[>..]&, s: const State&) {
+    if s.seg_count == 0 && (s.root_kind == ROOT_REL || s.root_kind == ROOT_DRIVE_REL) {
+        out.push('.');
     }
 }
 
 // Appends the lexically cleaned form of `p` to `out`: separators normalized
 // to `/`, empty and `.` segments removed, `..` resolved without escaping past
-// a root, and an empty relative result written as `.`.
+// a root, an empty relative result written as `.`, and a relative result whose
+// first surviving segment begins with `<alpha>:` prefixed with `./` so it does
+// not become a drive prefix.
 fn clean(out: u8[>..]&, p: const u8[:]) {
-    var s = path_detail::State {};
-    var segs: (const u8[:])[>..] = [];
-    path_detail::push_path(s, segs, p);
-    path_detail::emit_cleaned(out, s, segs);
+    var s = path_detail::State { base_len: out.len, root_end: out.len };
+    path_detail::push_path(out, s, p);
+    path_detail::finish_clean(out, s);
 }
 
 // Appends the cleaned join of `a` and `b` to `out`. If `b` starts with a root
 // or drive prefix, it replaces `a`.
 fn join(out: u8[>..]&, a: const u8[:], b: const u8[:]) {
-    var s = path_detail::State {};
-    var segs: (const u8[:])[>..] = [];
-    path_detail::push_path(s, segs, a);
-    path_detail::push_path(s, segs, b);
-    path_detail::emit_cleaned(out, s, segs);
+    var s = path_detail::State { base_len: out.len, root_end: out.len };
+    path_detail::push_path(out, s, a);
+    path_detail::push_path(out, s, b);
+    path_detail::finish_clean(out, s);
 }
 
 // Appends the cleaned join of `parts` to `out`; `T` is any `u8` array or
 // slice type. Any part with a root or drive prefix replaces earlier parts.
 fn join<T>(out: u8[>..]&, parts: const T[:]) {
-    var s = path_detail::State {};
-    var segs: (const u8[:])[>..] = [];
+    var s = path_detail::State { base_len: out.len, root_end: out.len };
     for i in parts.len {
-        path_detail::push_path(s, segs, parts[i]);
+        path_detail::push_path(out, s, parts[i]);
     }
-    path_detail::emit_cleaned(out, s, segs);
+    path_detail::finish_clean(out, s);
 }
 
 // Appends `p` to `out` with its final component's extension replaced by
