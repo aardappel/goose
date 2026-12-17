@@ -154,14 +154,15 @@ inline void TypeExpr::Dump(string &s, size_t limit) const {
         case TY_SLICE: SubDump(sub); s += "[:]"; break;
         case TY_REF:
             SubDump(ref->sub);
+            // Adjacent reference suffixes would lex as the logical and operator.
+            if (ref->lenstorage >= 0 || !ref->optional)
+                s += !s.empty() && s.back() == '&' ? " &" : "&";
             if (ref->lenstorage >= 0) {
-                Append(s, "&<", IntStorageName(ref->lenstorage));
+                Append(s, "<", IntStorageName(ref->lenstorage));
                 if (!ref->poolname.empty()) Append(s, " in ", ref->poolname);
                 s += ">";
-                if (ref->optional) s += "?";
-            } else {
-                s += ref->optional ? "?" : "&";  // Canonically T?, not T&?.
             }
+            if (ref->optional) s += "?";
             break;
         case TY_VARIANT:
             SubDump(var->adt);
