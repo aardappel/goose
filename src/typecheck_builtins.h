@@ -1625,7 +1625,9 @@ inline void TypeCheck::GrowOnlyShrinkAt(Node *c, const string &op, VarDef *vd,
     // bounds the storage, any such array of the type may be the one.
     for (auto ia : indexarrays) {
         if (ia == vd || (bound && !vd->isglobal && ia->type && TypeEq(LoadType(ia->type), bound) &&
-                         !(shrinkwithin && FieldIdentityApart(vd, true, false, ia, true, true))))
+                         !(shrinkwithin && FieldIdentityApart(vd, true, false, ia, true, true)) &&
+                         !(shrinkfield &&
+                           FieldIdentityApart(shrinkfield, true, false, ia, true, true))))
             Error(c, cat("cannot ", op, " ", what, ia == vd ? "" : cat(", which may be ", ia->name),
                          ": an index type names ", ia->name, ", so its length never goes "
                          "down (§3.11)"));
