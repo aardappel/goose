@@ -869,7 +869,8 @@ exact root at a component has it too. Field identity (spec §9.2,
 fields, of one root type or of two, are different arrays, and so are a view
 in a field and a variable that is no root struct and no named result, since a
 root struct is part of no other value. A shrink target carries the proof as
-`ShrinkTarget::within`, apart from `bound`, and callee records carry it as
+`ShrinkTarget::within`, apart from `bound`, and the field its receiver lies in
+as `ShrinkTarget::field`, and callee records carry the proof as
 `LiveShrink::shrunkprojected` and `BoundShrink::within`. A defer body's
 shrinks, judged where the defer is written, do not use it. The root domain tests cover its join laws. Holders
 have per-component store records, including reference-valued fields, and a
@@ -2644,7 +2645,11 @@ first. Where the root is such a bound, or its own storage cannot hold the
 array (a holder it was read out of), the scans filter pointees by the
 array's type rather than the root's type, and `NoteShrink` records it as
 `shrinkparambounds` or `shrinkexternalbounds` with that type. Diagnostics
-name the other arrays as arrays the receiver may point at.
+name the other arrays as arrays the receiver may point at. Where the
+receiver is a field access through a reference, each target also carries
+that field (`ShrinkTarget::field`): whichever array the target is, it lies
+in that field, so a view of another field is told apart from it (spec §9.2,
+`ApartFromShrink`).
 
 **Calls** (`ApplyCalleeShrinks`): for a checked callee, each `shrinkparams`
 entry becomes a shrink of the argument's root at the call, and of every

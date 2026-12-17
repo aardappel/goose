@@ -1817,8 +1817,7 @@ type shrunk, or that hold or lead to one: `s.text = copy(t)` in a callee
 frees no global `u8[>..]` the caller views, where the caller's struct refers
 to a local text and a node pool. A struct built from the caller's own struct
 parameter's reference fields leads where those fields do, which the caller's
-callers judge in turn. Here too, the shrink frees no array that field
-identity (§9.2) tells apart from its receiver.
+callers judge in turn.
 
 Nor can a shrink inside a function tell what its parameters point into. A
 parameter's pointee is whatever each call passes, which may be a global, a
@@ -1831,10 +1830,9 @@ where a view of a global or of such a variable is still used after a shrink
 of a parameter's pointee. Each call judges the pair by the arguments it
 passes. A call that may make the two one array is an error, as a still-used
 variable of the caller would be, and a call that passes its own parameters
-on records the pair for its own callers. Where field identity (§9.2) tells the
-two apart, a call cannot make them one array, whatever roots its arguments
-have. A call into a recursive cycle still being checked is judged again
-against the pairs the cycle records, once the whole cycle has been checked.
+on records the pair for its own callers. A call into a recursive cycle still
+being checked is judged again against the pairs the cycle records, once the
+whole cycle has been checked.
 
 ### 5.2 Grow-shrink `[>..<]`
 
@@ -4542,9 +4540,6 @@ candidate for it. Then, depending on where `C`'s own root lies:
    `cache.bytes`, so an unrelated reusable byte pool cannot be that buffer.
    Shrinking it still checks every live reference and stored view into
    `buffer`, including those in the caller.
-   Whatever root a read in this case has, a root struct's field selected on
-   what it gives, such as `v.src.text` for a `View&` parameter `v`, still lies
-   in that field (field identity, §9.2).
 4. **A temporary** (§9.2). Everything in it came from the literal's
    initializers, from the call whose result it is, or from the value it is
    a copy of, so its root is theirs: the innermost root among the
@@ -5246,11 +5241,11 @@ its resolution is described.
     rooted at a parameter the cycle passes on.
     Third, field identity (§9.2) does not judge a shrink in a `defer` body
     (§6.6), which is checked where the `defer` is written, before stores that
-    may still retarget a view used after the block: a view of another field
-    is not told apart from the array it frees.
-    Fourth, a value that may be either a read-back that §9.5 roots exactly at
-    a field's storage or a field access of that field through a reference is
-    not taken to lie in the field (§9.2).
+    may still retarget a view used after the block: there, lying in another
+    field does not tell a view apart from the array it frees.
+    Fourth, where a value may be either a read-back that §9.5 roots exactly
+    at a field's storage or a field access of that field through a reference,
+    and both have the same root, it is not taken to lie in the field (§9.2).
     Fifth, a view kept in a value that holds references, such as a struct or
     an array, is not taken to lie in a field that only a field access through
     a reference shows: after `let h = Box { v.src.text[..] }`, a shrink of
