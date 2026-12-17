@@ -1036,8 +1036,12 @@ inline Val TypeCheck::CheckValue(Node *&n, TypeExpr *expected, bool callsite, bo
     // A nominal default is an ordinary construction at this destination,
     // including relative fields; do not turn it into a copied call result.
     if (auto c = Is<Call>(n); c && c->builtin == B_DEFAULT &&
-        v.type->kind != TY_ARRAY && Is<StructLit>(c->defaultinit))
+        v.type->kind != TY_ARRAY && Is<StructLit>(c->defaultinit)) {
         n = c->defaultinit;
+        // The destination takes the literal, so its pending obligation follows it.
+        auto &f = cur.linearfresh;
+        std::replace(f.begin(), f.end(), orig, n);
+    }
     // A linear value (docs/design/ownership.md) meets no destination type
     // here as what it is where a variable or a fresh value gives it, which
     // whatever takes it consumes: a handle stays the reference it is. Read
