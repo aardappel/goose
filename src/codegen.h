@@ -305,8 +305,11 @@ struct CodeGen {
         for (size_t i = 0; i < v.size(); i++) {
             auto c = v[i];
             auto u = (uint8_t)c;
-            if (c == '"' || c == '\\') { s += '\\'; s += c; }
-            else if (u >= 32 && u < 127) s += c;
+            // Two question marks can start a trigraph even inside a C string literal.
+            if (c == '"' || c == '\\' || (c == '?' && i && v[i - 1] == '?')) {
+                s += '\\';
+                s += c;
+            } else if (u >= 32 && u < 127) s += c;
             else {
                 char buf[8];
                 snprintf(buf, sizeof(buf), "\\%03o", u);
