@@ -462,18 +462,18 @@ struct Optimizer {
 
     void OptBlock(Block *b) {
         depth++;
-        vector<Node *> out;
+        size_t kept = 0;
         auto dead = false;
         for (auto st : b->stmts) {
             if (dead) break;  // Statically unreachable after a hard jump.
             auto r = OptStmt(st);
             if (!r) continue;
-            out.push_back(r);
+            b->stmts[kept++] = r;
             // The checker leaves values after program termination unadapted:
             // they never reach a destination and must not become C assignments.
             if (Jumps(r)) dead = true;
         }
-        b->stmts = std::move(out);
+        b->stmts.resize(kept);
         if (b->tail) {
             if (dead) {
                 // Folding introduced divergence before the tail; the block no
