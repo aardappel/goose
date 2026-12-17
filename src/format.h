@@ -713,23 +713,8 @@ inline void LexForCheck(const string &src, vector<CheckTok> &toks, vector<string
     }
 }
 
-// The dump and documentation of a single file's parse, or why it failed.
-inline bool ParseForCheck(const string &filename, const string &text, string &dump, string &docs,
-                          string &why) {
-    Ast ast;
-    ast.sink = [](const Diagnostic &) {};
-    ast.sources.emplace_back(filename, make_unique<string>(text));
-    try {
-        Parser p(ast, ast.sources[0].first, *ast.sources[0].second, 0);
-        p.ParseTop();
-    } catch (CompileError &e) {
-        why = e.msg;
-        return false;
-    }
-    if (!ast.errors.empty()) {
-        why = ast.errors[0].text;
-        return false;
-    }
+// The dump and documentation of a single file's parse.
+inline void DumpForCheck(Ast &ast, string &dump, string &docs) {
     ast.Dump(dump);
     string raw;
     DumpDocs(ast, raw);
@@ -742,17 +727,17 @@ inline bool ParseForCheck(const string &filename, const string &text, string &du
         Append(docs, l.substr(0, t == string_view::npos ? 0 : t + 1), "\n");
         pos = e + 1;
     }
-    return true;
 }
 
 // Why `out` is not `in` formatted, or "" where it is: the tokens differ
 // other than by a comma before a closing bracket, the comments differ
 // other than in whitespace, or the parse of `out` differs.
-inline string CheckSame(const string &in, const string &out, const string &filename) {
+inline string CheckSame(Ast &input, const string &out) {
+    auto &[filename, in] = input.sources[0];
     vector<CheckTok> a, b;
     vector<string> ca, cb;
     try {
-        LexForCheck(in, a, ca);
+        LexForCheck(*in, a, ca);
         LexForCheck(out, b, cb);
     } catch (CompileError &e) {
         return cat("the formatted text does not lex: ", e.msg);
@@ -774,11 +759,20 @@ inline string CheckSame(const string &in, const string &out, const string &filen
         return cat("the formatted text's tokens differ from the input's at its line ", line);
     }
     if (ca != cb) return "the formatted text's comments differ from the input's";
-    string dumpa, docsa, dumpb, docsb, why;
-    if (!ParseForCheck(filename, in, dumpa, docsa, why))
-        return cat("the input does not parse again: ", why);
-    if (!ParseForCheck(filename, out, dumpb, docsb, why))
-        return cat("the formatted text does not parse: ", why);
+    Ast formatted;
+    formatted.sink = [](const Diagnostic &) {};
+    formatted.sources.emplace_back(filename, make_unique<string>(out));
+    try {
+        Parser p(formatted, filename, *formatted.sources[0].second, 0);
+        p.ParseTop();
+    } catch (CompileError &e) {
+        return cat("the formatted text does not parse: ", e.msg);
+    }
+    if (!formatted.errors.empty())
+        return cat("the formatted text does not parse: ", formatted.errors[0].text);
+    string dumpa, docsa, dumpb, docsb;
+    DumpForCheck(input, dumpa, docsa);
+    DumpForCheck(formatted, dumpb, docsb);
     if (dumpa != dumpb) return "the formatted text parses to a different program";
     if (docsa != docsb) return "the formatted text's documentation comments differ";
     return "";
@@ -834,7 +828,7 @@ inline FormatResult Format(string_view input, const string &filename, bool verif
         r.internal = e.msg;
         return r;
     }
-    r.internal = format::CheckSame(text, r.text, filename);
+    r.internal = format::CheckSame(ast, r.text);
     if (!r.internal.empty()) return r;
     if (verify_idempotent) {
         auto again = Format(r.text, filename);
