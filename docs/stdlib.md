@@ -1626,38 +1626,46 @@ Comma-separated values as RFC 4180 defines them. `import csv;` puts the
 reader and the writer's quoting in namespace `csv`.
 
 ```goose
-fn each_record<F>(text: const u8[:], sep: u8 = ',') -> bool    // F(fields: const u8[:][:]) per record
-fn format_field(out: u8[>..]&, s: u8[:], sep: u8 = ',')         // s, quoted where it needs to be
+fn each_record<F>(text: const u8[:], sep: u8 = ',') -> i64  // F(fields: const u8[:][:]) per record
+fn format_field(out: u8[>..]&, s: u8[:], sep: u8 = ',')     // s, quoted where it needs to be
 ```
 
-`each_record` passes each record's fields to its block, in order, as slices
-of the text. Nothing is copied, and the slice of fields belongs to the
-reader and is reused for the next record. A field may be quoted, and a
-quoted field may contain separators, line breaks and doubled quotes, each
-of which stands for one quote. A quoted field is passed without its
-surrounding quotes, with its doubled quotes left as they are. Since a field
-that is not quoted cannot contain a quote,
-`format_replaced(out, field, "\"\"", "\"")` appends the text of any field.
-Records end at LF or CRLF, except that the last record does not need to.
-An empty line is a record of one empty field, and a header is a record like
-any other. Spaces around a field are part of it. `sep` may be any byte
+`each_record` passes each record's fields to its block, in order, as slices of
+the text. Nothing is copied, and the slice of fields belongs to the reader and
+is reused for the next record. A field may be quoted, and a quoted field may
+contain separators, line breaks and doubled quotes, each of which stands for
+one quote. A quoted field is passed without its surrounding quotes, with its
+doubled quotes left as they are. Since a field that is not quoted cannot
+contain a quote, `format_replaced(out, field, "\"\"", "\"")` appends the text
+of any field. Records end at LF or CRLF, except that the last record does not
+need to. An empty line is a record of one empty field, and a header is a record
+like any other. Spaces around a field are part of it. `sep` may be any byte
 except a quote or a line break, such as `';'`, or `'\t'` for tab-separated
 values.
 
-`each_record` returns `false` at the first malformed record, after passing
-every earlier record to its block; the block does not see the malformed
-record. A record is malformed if it has a quote in a field that is not
-quoted, a quoted field with no closing quote, or anything other than a
-separator or a line break after a closing quote. A block's `return` leaves
-the function that called `each_record`, as with every block.
+`each_record` returns `-1` on success. On failure it stops at the first
+malformed record, after passing every earlier record to its block (the block
+does not see the malformed record), and returns the zero-based byte offset in
+`text` of the unexpected quote or the first invalid byte after a closing quote.
+An unclosed quoted field gives `text.len`, one byte past the input, so check
+the offset before indexing the text. A record is malformed if it has a quote in
+a field that is not quoted, a quoted field with no closing quote, or anything
+other than a separator or a line break after a closing quote. A block's
+`return` leaves the function that called `each_record`, as with every block.
 
 ```goose
 var total = 0.0;
-let ok = csv::each_record(text) { fields =>
+let err = csv::each_record(text) { fields =>
     let price, valid = parse_flt(fields[2]);
     if valid { total += price; }
 };
-if !ok { abort("malformed CSV"); }
+if err >= 0 { abort("malformed CSV"); }
+```
+
+```goose
+var rows = 0;
+let at = csv::each_record("a,b\r\n\"c\"d,e") { fields => rows++; };
+assert(rows == 1 && at == 8);  // The d after the closing quote.
 ```
 
 `format_field` appends `s` as it is or, if `s` contains the separator, a
