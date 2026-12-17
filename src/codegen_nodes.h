@@ -530,7 +530,10 @@ inline void IfExpr::CgAny(CodeGen &cg, const Dst &d) {
     }
     if (hoist) {
         auto ct = cg.T();
-        cg.L("uint8_t ", ct, " = (uint8_t)(", c, ");");
+        // An optional's truth is its reference, whose address a cast alone
+        // would cut to its low byte.
+        cg.L("uint8_t ", ct, " = (uint8_t)(", c,
+             cond->exprtype->kind == TY_BOOL ? ");" : " != 0);");
         c = ct;
         cg.EmitHoistedCheck(ta, ea, c);
         ta->nobc = ea->nobc = true;
