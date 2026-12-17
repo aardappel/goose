@@ -1585,11 +1585,13 @@ struct TypeCheck {
             walk(spec->body);
             consider(spec->body->tail);
             vector<pair<string_view, Line>> tops;
+            // Read off the declarations themselves: a declaration's variable
+            // is made only where it is checked, which may come after this.
             for (auto st : spec->body->stmts)
-                if (auto vd = Is<VarDecl>(st); vd && vd->defs.size() == 1 &&
-                                               find(names.begin(), names.end(),
-                                                    vd->defs[0]->name) != names.end())
-                    tops.push_back({ vd->defs[0]->name, vd->defs[0]->line });
+                if (auto vd = Is<VarDecl>(st); vd && vd->names.size() == 1 &&
+                                               find(names.begin(), names.end(), vd->names[0]) !=
+                                                   names.end())
+                    tops.push_back({ vd->names[0], vd->line });
             it = namedresultsof.emplace(spec, std::move(tops)).first;
         }
         for (auto &[name, line] : it->second)
