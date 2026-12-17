@@ -2866,6 +2866,14 @@ inline bool TypeCheck::ConstIntValue(Node *n, Val &v, bool &literal,
         }
         auto g = ast.LookupGlobal(id->name, id->ns);
         if (!g || g->isvar || g->inits.size() != 1) return false;
+        if (use && use->integers) {
+            auto it = use->integers->find(g);
+            if (it != use->integers->end()) {
+                v = it->second.first;
+                literal = it->second.second;
+                return true;
+            }
+        }
         if (!visiting.insert(g).second)
             Error(n, cat("cycle in constant initializer: ", id->name));
         if (use) {
@@ -2893,6 +2901,10 @@ inline bool TypeCheck::ConstIntValue(Node *n, Val &v, bool &literal,
             literal = false;
         } else if (g->defs[0]->assigned && !g->defs[0]->constlit) {
             literal = false;
+        }
+        if (use) {
+            if (!use->integers) use->integers.emplace();
+            use->integers->try_emplace(g, v, literal);
         }
         return true;
     }

@@ -914,6 +914,10 @@ struct TypeCheck {
         Node *at;
         const char *what;
         VarDef *named = nullptr;
+        // One evaluation may reach an initializer along many paths. Its value
+        // and literal adaptability are stable for this use, even when the
+        // global declarations have not all been checked yet.
+        optional<unordered_map<VarDecl *, pair<Val, bool>>> integers = {};
     };
 
     bool ConstIntValue(Node *n, Val &v, bool &literal, set<VarDecl *> &visiting,
