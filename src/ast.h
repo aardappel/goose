@@ -2368,6 +2368,9 @@ template<typename K> struct BoundShrink {
     K key;
     TypeExpr *type = nullptr;
     ShrinkBalance balance = SB_UNBALANCED;
+    // The array lies in the field `key` is a component for, of whichever
+    // owner it leads to (TypeCheck::ShrinkTarget::within).
+    bool within = false;
 };
 
 // A reference, slice or holder value stored into a container (§9.2): what
@@ -2428,12 +2431,18 @@ struct StoreEvent {
 struct LiveShrink {
     VarDef *shrunk = nullptr;
     bool shrunkexact = true;
+    // Within the shrunk root component's own storage (RootAlt::projected).
+    bool shrunkprojected = false;
     // The type of the array shrunk where `shrunk` only bounds it, leading to
     // it through the references its storage holds; null where it holds it.
     TypeExpr *bound = nullptr;
     VarDef *live = nullptr;      // The root of what is still used.
     bool liveexact = true;
     bool liveprojected = false;
+    // Field identity does not judge the pair (TypeCheck::FieldIdentityApart):
+    // it was noted in a defer body, whose shrink runs at an exit, after
+    // bindings a later store may change.
+    bool nofield = false;
     TypeExpr *pointee = nullptr; // What it points at; null: unknown.
     bool byteview = false;
     bool growonly = false;       // The shrink is §5.1's, else §5.2's.

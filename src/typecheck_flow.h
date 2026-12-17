@@ -232,7 +232,9 @@ inline bool TypeCheck::Viewable(TypeExpr *t) {
 inline bool TypeCheck::RefMayPointInto(VarDef *v, VarDef *root, bool growonly, TypeExpr *bound) {
     if (v->refrootknown) {
         for (auto &a : v->ref.alts) {
-            if (DifferentComponents(a.root, a.exact || a.projected, root, !bound)) continue;
+            if (DifferentComponents(a.root, a.exact || a.projected, root, !bound) ||
+                ApartFromShrink(a, root, !bound))
+                continue;
             if (growonly && a.classread && !v->isvar) {
                 if (ClassReadMayPointInto(a.root, root, bound)) return true;
                 continue;
@@ -377,7 +379,8 @@ inline bool TypeCheck::HeldRefsMayPointInto(VarDef *v, const Prov &p, TypeExpr *
         // included, so that says where it points, and, where its elements
         // hold references, where those may.
         if (r && !r->type && a.exact && slot) {
-            if (RefMayPointInto(slot, root) || (v && v->isvar && Depth(r) >= Depth(root)))
+            if (RefMayPointInto(slot, root, false, bound) ||
+                (v && v->isvar && Depth(r) >= Depth(root)))
                 return true;
             if (growonly && HoldsPlainRef(sub->sub) &&
                 HeldRefsMayPointInto(slot, slot->ref, slot->type, root, bound, growonly))
@@ -389,7 +392,8 @@ inline bool TypeCheck::HeldRefsMayPointInto(VarDef *v, const Prov &p, TypeExpr *
             continue;
         }
         if (slot) {
-            if (RefMayPointInto(slot, root) || (v && v->isvar && Depth(slot) >= Depth(root)))
+            if (RefMayPointInto(slot, root, false, bound) ||
+                (v && v->isvar && Depth(slot) >= Depth(root)))
                 return true;
             continue;
         }
