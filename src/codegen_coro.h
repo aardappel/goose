@@ -171,12 +171,13 @@ inline void CodeGen::GenCoroFor(ForLoop *fl) {
                     nullptr, 0, { vdef, idxdef });
         return;
     }
-    auto lv = GenLoc(fl->iter);
-    if (lv.t->kind == TY_REF) DerefLoc(lv);
     L(c, " = 0;");
     auto et = vdef->type;
     GenLoopBody([&]() {
-        // The length and the elements where they are now.
+        // The length and the elements where they are now: locate the sequence
+        // on each iteration so no path cursor or decoded pointer crosses a yield.
+        auto lv = GenLoc(fl->iter);
+        if (lv.t->kind == TY_REF) DerefLoc(lv);
         auto v = ArrayView(lv);
         auto si = (int)cscopes.size() - 1;
         L("if (", c, " >= (", v.len, ")) goto ", cscopes[si].brklbl, ";");

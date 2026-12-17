@@ -1,0 +1,10 @@
+empty
+single 42
+doc 10 20 30
+vardoc 100 201 302
+mut 5 6 10 12
+mut_after 6 12
+rel 7 8 9
+selfrel 3 6 9
+local 10 20 30 7 8 9
+nested 13 14 23 24
