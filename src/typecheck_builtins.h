@@ -4090,13 +4090,18 @@ inline void TypeCheck::ApplyCalleeShrinks(Node *at, FnSpec *spec, vector<Val> &a
     // unbalanced, under its root or another that may name it: an inexact
     // or bound one, or a parameter class, which may be a global, a
     // captured variable or another class (MayAliasRoots; two classes of
-    // one activation only the call sites could tell apart).
+    // one activation only the call sites could tell apart). A resizable
+    // array of another type is another array, whatever the roots
+    // (CheckGrowsSince).
     auto judge = [&](const Hit &h) {
         if (h.growonly || h.balance == SB_UNBALANCED) return SB_UNBALANCED;
         auto judged = h.balance;
+        auto harr = SoleResizableIn(h.arr);
         for (auto &u : hits) {
             if (u.growonly || MayAliasRoots(h.root, !h.bound, u.root, !u.bound) == AL_NO)
                 continue;
+            auto uarr = SoleResizableIn(u.arr);
+            if (harr && uarr && !TopConstEq(harr, uarr)) continue;
             if (u.balance == SB_UNBALANCED) return SB_UNBALANCED;
             judged = std::max(judged, u.balance);
         }
