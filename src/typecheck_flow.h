@@ -1128,6 +1128,10 @@ inline Val TypeCheck::MergeVals(const Val &a, bool areach, const Val &b, bool br
                                 bool wantvalue) {
     if (!areach) return b;
     if (!breach) return a;
+    if (wantvalue && a.type && b.type && a.type->lq != b.type->lq)
+        Error(at, cat("branches disagree: one gives a linear value (", TypeStr(a.type->lq ? a.type : b.type),
+                      "), which moves, and the other a ", TypeStr(a.type->lq ? b.type : a.type),
+                      ", which it only borrows"));
     Val v;
     // Branches that are all integer constants are one of them, a constant
     // of no committed type yet (Val::litint); floats of literals and the

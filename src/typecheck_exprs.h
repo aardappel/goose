@@ -1542,10 +1542,6 @@ inline TypeExpr *TypeCheck::UnifyBranch(TypeExpr *a, TypeExpr *b, Node *at, bool
     if (!a) return b;
     if (!b) return a;
     if (TypeEq(a, b)) return a;
-    if (a->lq != b->lq && wantvalue)
-        Error(at, cat("branches disagree: one gives a linear value (", TypeStr(a->lq ? a : b),
-                      "), which moves, and the other a ", TypeStr(a->lq ? b : a),
-                      ", which it only borrows"));
     if (TopConstEq(a, b)) return a->cq ? a : b;   // Read-only in one branch: in both.
     if (a->kind == TY_INT && b->kind == TY_INT && (a->ix || b->ix)) {
         // Index or bound types of one array join at the wider width, as a
