@@ -1857,6 +1857,24 @@ def main():
         r"^worker `worker`: 0 data stacks \+ 0 argument and global stacks = 0 regions$",
         r"^thread cap: none, no worker holds a region$",
     ])
+    # Keep the operands at or below the element limit. Only the packed
+    # layout, including length headers, padding and tags, exceeds it (§10.4).
+    def layout_limit():
+        source = gendir / "layout_limit.goose"
+        for decl, ty, fits in [
+            ("", "u8[281474976710656]", True),
+            ("", "u8[4294967296][4294967296]", False),
+            ("", "u8[..281474976710656]", False),
+            ("struct S { a: u8, pad 281474976710656 }", "S", False),
+            ("enum E { A { x: u8[281474976710656] } }", "E", False),
+        ]:
+            tc.write_text(source, f"{decl}\nfn main() {{ let v = default<{ty}>(); }}\n")
+            code, out, err = r.goose("-O0", "--check", "--stacks", source)
+            if code != (0 if fits else 1) or (not fits and "2^48 byte limit" not in err):
+                r.fail(f"layout limit {ty}", out + err)
+            else:
+                r.ok(f"layout limit {ty}")
+    r.show_task(layout_limit)
     # The loops codegen restates, read in the C of their fixture, where -O1
     # keeps each function a C function of its own.
     def loop_shapes():

@@ -487,6 +487,9 @@ struct CodeGen {
     const Layout &StructLayout(StructInst *si);
     const Layout &VariantLayout(EnumInst *ei, int vi);
     int64_t FixedSize(TypeExpr *t);
+    [[noreturn]] void LayoutTooLarge(Line l) {
+        Fail(l, "fixed layout exceeds the 2^48 byte limit (§10.4)");
+    }
 
     // ------------------------------------------------------------------
     // Naming: one global identifier space for types, functions, globals, and

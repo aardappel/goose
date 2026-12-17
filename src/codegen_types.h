@@ -258,6 +258,7 @@ inline CodeGen::Layout CodeGen::LayoutFields(const vector<Field> &fields,
         if (f.ispad) {
             lo.offs.push_back(off);
             if (f.padsize >= 0) {
+                if (f.padsize > MAX_VALUE_SIZE - off) LayoutTooLarge(f.line);
                 off += f.padsize;
             } else {
                 // Bare pad: align the next real field to its own size.
@@ -271,6 +272,7 @@ inline CodeGen::Layout CodeGen::LayoutFields(const vector<Field> &fields,
         }
         lo.offs.push_back(off);
         off += FixedSize(ftypes[i]);
+        if (off > MAX_VALUE_SIZE) LayoutTooLarge(f.line);
     }
     lo.size = off;
     return lo;
@@ -313,7 +315,9 @@ inline int64_t CodeGen::FixedSize(TypeExpr *t) {
             int64_t maxp = 0;
             for (size_t vi = 0; vi < ei->en->variants.size(); vi++)
                 maxp = std::max(maxp, VariantLayout(ei, (int)vi).size);
-            return TagSize(ei->en) + maxp;
+            auto size = TagSize(ei->en) + maxp;
+            if (size > MAX_VALUE_SIZE) LayoutTooLarge(t->line);
+            return size;
         }
         case TY_VARIANT: {
             auto ei = EIVar(t);
@@ -321,12 +325,13 @@ inline int64_t CodeGen::FixedSize(TypeExpr *t) {
         }
         case TY_ARRAY: {
             auto &a = *t->arr;
-            switch (a.akind) {
-                case A_FIXED:   return ArrSize(t->arr) * FixedSize(a.sub);
-                case A_LIMITED: return IntSize(LenStore(t->arr)) +
-                                       ArrSize(t->arr) * FixedSize(a.sub);
-                default: assert(false); return 0;
-            }
+            assert(a.akind == A_FIXED || a.akind == A_LIMITED);
+            auto header = a.akind == A_LIMITED ? IntSize(LenStore(t->arr)) : 0;
+            auto count = ArrSize(t->arr), width = FixedSize(a.sub);
+            // Two valid extents can overflow even an i64 when arrays nest.
+            if (width && count > (MAX_VALUE_SIZE - header) / width)
+                LayoutTooLarge(t->line);
+            return header + count * width;
         }
         default: assert(false); return 0;
     }
