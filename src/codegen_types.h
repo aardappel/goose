@@ -1412,27 +1412,14 @@ inline string CodeGen::EqFn(TypeExpr *t) {
 
 inline void CodeGen::EmitEqFixed(string &bo, TypeExpr *t) {
     switch (t->kind) {
-        case TY_STRUCT: {
-            auto si = SI(t);
-            for (size_t i = 0; i < si->st->fields.size(); i++) {
-                auto &f = si->st->fields[i];
+        case TY_STRUCT: case TY_VARIANT: {
+            auto &run = FieldRuns(t).front();
+            for (size_t i = 0; i < run.fields->size(); i++) {
+                auto &f = (*run.fields)[i];
                 if (f.ispad) continue;
                 auto fn = Sanitize(f.name);
-                Append(bo, "    if (!", EqX(si->ftypes[i], cat("a->", fn), cat("b->", fn)),
-                       ") return 0;\n");
-            }
-            Append(bo, "    return 1;\n");
-            return;
-        }
-        case TY_VARIANT: {
-            auto ei = EIVar(t);
-            auto vi = ei->en->VariantIndex(t->var->variant);
-            auto &v = ei->en->variants[vi];
-            for (size_t i = 0; i < v.fields.size(); i++) {
-                if (v.fields[i].ispad) continue;
-                auto fn = Sanitize(v.fields[i].name);
-                Append(bo, "    if (!", EqX(ei->vftypes[vi][i], cat("a->", fn),
-                                            cat("b->", fn)), ") return 0;\n");
+                auto eq = EqX((*run.ftypes)[i], cat("a->", fn), cat("b->", fn));
+                Append(bo, "    if (!", eq, ") return 0;\n");
             }
             Append(bo, "    return 1;\n");
             return;
