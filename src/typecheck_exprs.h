@@ -1970,7 +1970,18 @@ inline Val TypeCheck::CheckLogical(Binary *b) {
         if (gn && !gv->narrowed) b->rightkills.push_back(gv);
     // What it leaves emptied may not be, but what it ended stays ended.
     auto rightkills = cur.kills;
+    // Join the right operand's obligations with those on the short-circuit
+    // path. In `h && release(h)`, for example, the skipped path knows h
+    // is null. Reuse the snapshot's entries for the right-hand exit.
+    if (!reachable) mid.lin.clear();
+    for (auto &l : mid.lin) l.flow = l.var->lin;
     RestoreFlow(snap);
+    if (!snap.lin.empty()) {
+        NarrowCond(b->left, b->op == T_OROR, true);
+        for (auto &l : mid.lin)
+            if (InScope(l.var, l.index)) l.var->lin = JoinLinear(l.var->lin, l.flow);
+        LinearAgree(b, "condition");
+    }
     erase_if(cur.kills, [&](const Kill &k) {
         return none_of(rightkills.begin(), rightkills.end(), [&](const Kill &l) {
             return l.container == k.container && l.base == k.base && l.path == k.path;
