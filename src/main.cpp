@@ -545,9 +545,11 @@ void ParseProgram(Ast &ast, const string &rootpath, const vector<string> &stdlib
 void CheckRoundtrip(const string &dumped, const string &path,
                     const vector<string> &stdlibdirs, const string &exedir) {
     Ast again;
+    again.sink = [](const Diagnostic &) {};
     try {
         ParseProgram(again, path, stdlibdirs, exedir,
                      [&](const string &p) -> const string * { return p == path ? &dumped : nullptr; });
+        if (!again.errors.empty()) throw CompileError { again.errors.front().text };
     } catch (CompileError &e) {
         throw CompileError { cat("the dump does not parse again:\n", e.msg) };
     }
