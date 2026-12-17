@@ -308,8 +308,10 @@ struct BCE {
     // with the same m relate as their operands do (LinRelate), which is what
     // compares `2 * i + 1` with a `2 * n` length or `j >> 5` with a
     // `(n + 31) >> 5` one. A quotient is `exact` once x's term is known to
-    // be the value the machine divided rather than one that wrapped.
-    struct Lin { int tmp; Term x; int64_t m; bool quot, exact; };
+    // be the value the machine divided rather than one that wrapped. One made
+    // for a condition's operand (`cond`) predates what the condition and the
+    // guards after it show about x, so a later use states that (Restate).
+    struct Lin { int tmp; Term x; int64_t m; bool quot, exact, cond = false; };
 
     // The generation of each variable or place id a kill has bumped, by id;
     // the others are at 0. A body bumps few, and a flow is copied at every
@@ -1181,12 +1183,19 @@ struct BCE {
     // `x / m <= y / m + ceil(c / m)`. Only bases some fact names are worth
     // relating; the others can no longer meet a length or a bound.
     void LinRelate(Lin l) {
+        RelateLin(l);
+        l.cond = readingcond;
+        AddLin(l);
+    }
+
+    void RelateLin(Lin l) {
         small_vector<Base, 4> to;
         small_vector<int, 4> who;
         if (LinExact(l))
             for (size_t i = 0; i < flow.lins.size(); i++) {
                 auto &e = flow.lins[i];
-                if (e.m == l.m && e.quot == l.quot && Mentioned(TmpB(e.tmp)) && LinExact(e)) {
+                if (e.tmp != l.tmp && e.m == l.m && e.quot == l.quot &&
+                    Mentioned(TmpB(e.tmp)) && LinExact(e)) {
                     to.push_back(e.x.b);
                     who.push_back((int)i);
                 }
@@ -1211,7 +1220,17 @@ struct BCE {
                 if (c2 != INF) AddFactB(TmpB(e.tmp), TmpB(l.tmp), c2);
             }
         }
-        AddLin(l);
+    }
+
+    // A later use of a Lin base that a condition made (Lin::cond): states what
+    // is known by now of l's operand, as a base made here would have. The use
+    // is t, on l's base, with the constant bounds iv.
+    void Restate(const Lin &l, const Term &t, const Ival &iv) {
+        if (iv.ok) {
+            AddFactB(Zero(), t.b, SatSub(t.off, iv.lo));
+            AddFactB(t.b, Zero(), SatSub(iv.hi, t.off));
+        }
+        RelateLin(l);
     }
 
     // `x * m` for a constant m >= 1, where x's bounds show the product fits
@@ -1227,8 +1246,14 @@ struct BCE {
         if (m == 1) return x;
         for (auto &e : flow.lins) {
             int64_t d;
-            if (!e.quot && e.m == m && e.x.b == x.b && MulIn(x.off - e.x.off, m, d) && SmallOff(d))
-                return Term { true, TmpB(e.tmp), d };
+            if (!e.quot && e.m == m && e.x.b == x.b && MulIn(x.off - e.x.off, m, d) && SmallOff(d)) {
+                auto r = Term { true, TmpB(e.tmp), d };
+                if (e.cond) {
+                    if (xi.lo >= 0) AddFactB(x.b, r.b, SatSub(d, x.off));
+                    Restate(e, r, Ival { true, lo, hi });
+                }
+                return r;
+            }
         }
         auto r = IvalTerm(t, lo, hi);
         if (xi.lo >= 0) AddFactB(x.b, r.b, SatSub(0, x.off));   // x <= x * m.
@@ -1409,11 +1434,29 @@ struct BCE {
     // re-deriving would attach the old value's bound to new operands.
     map<Node *, pair<Term, int>> derived;
 
+    // Set while CondFacts reads a comparison's operands. One condition is read
+    // on several flows (both branches, a loop's body and exit, a short-circuit
+    // operand and what follows the join), but a derivation states what it
+    // knows of its one-shot base in the flow it ran on only. On a flow that
+    // knows nothing of the base, or has it from an earlier condition and not
+    // what this use restates (Restate), the operand is derived again: it was
+    // evaluated on that path too, and the generation guard still holds.
+    bool readingcond = false;
+
+    bool Stated(const Base &b) {
+        if (b.kind != BK_TMP) return true;
+        auto l = LinOf(b);
+        return l ? !l->cond : Mentioned(b);
+    }
+
     template<typename F> Term Derived(Node *n, F f) {
         if (mode == M_KILLS) return {};   // Never poison the memo from a havoc walk.
         auto it = derived.find(n);
-        if (it != derived.end()) return it->second.second == nextgen ? it->second.first
-                                                                    : Term {};
+        if (it != derived.end()) {
+            auto &[t, gen] = it->second;
+            if (gen != nextgen) return {};
+            if (!readingcond || Stated(t.b)) return t;
+        }
         auto t = f();
         derived[n] = { t, nextgen };
         return t;
@@ -1504,25 +1547,31 @@ struct BCE {
         auto exact = shift ? NoWrap(xt, t->intstorage) : nonneg;
         // The same dividend base again: the same quotient, or one whole steps
         // from it where both operands are exact.
+        Term q;
+        Ival qv;
+        if (bounded) qv = shift ? Ival { true, iv.lo >> k, iv.hi >> k }
+                                : Ival { true, iv.lo / k, iv.hi / k };
         if (lin)
             for (auto &e : flow.lins) {
                 if (!e.quot || e.m != m || !(e.x.b == xt.b)) continue;
                 auto d = xt.off - e.x.off;
-                if (d == 0 || (exact && LinExact(e) && d % m == 0))
-                    return Term { true, TmpB(e.tmp), d / m };
+                if (d == 0 || (exact && LinExact(e) && d % m == 0)) {
+                    q = Term { true, TmpB(e.tmp), d / m };
+                    if (!e.cond) return q;
+                    Restate(e, q, qv);
+                    break;
+                }
             }
-        auto q = TmpBase();
-        if (bounded) {
-            tmpival[q.id] = shift ? pair<int64_t, int64_t> { iv.lo >> k, iv.hi >> k }
-                                  : pair<int64_t, int64_t> { iv.lo / k, iv.hi / k };
-        }
+        auto fresh = !q.ok;
+        if (fresh) q = Term { true, TmpBase(), 0 };
+        if (fresh && qv.ok) tmpival[q.b.id] = { qv.lo, qv.hi };
         if (nonneg) {
-            AddFactB(Zero(), q, 0);
+            AddFactB(Zero(), q.b, q.off);
             auto below = (shift || k >= 2) && Query(Zero(), xt.b, SatSub(xt.off, 1));
-            AddFactB(q, xt.b, below ? SatSub(xt.off, 1) : xt.off);
+            AddFactB(q.b, xt.b, SatSub(below ? SatSub(xt.off, 1) : xt.off, q.off));
         }
-        if (lin) LinRelate(Lin { q.id, xt, m, true, exact });
-        return Term { true, q, 0 };
+        if (lin && fresh) LinRelate(Lin { q.b.id, xt, m, true, exact });
+        return q;
     }
 
     // Whether an integer expression is provably nonnegative: its term, or a
@@ -3058,7 +3107,9 @@ struct BCE {
         auto u64cmp = ltype && rtype && ltype->kind == TY_INT && rtype->kind == TY_INT &&
                       ltype->intstorage == IS_U64 && rtype->intstorage == IS_U64;
         if (!u64cmp && (!MachineInt(ltype) || !MachineInt(rtype))) return;
+        readingcond = true;
         auto lt = TermOf(b->left), rt = TermOf(b->right);
+        readingcond = false;
         if (!lt.ok || !rt.ok || !CmpAdmissible(lt) || !CmpAdmissible(rt)) return;
         if (u64cmp && (!NoWrap(lt, IS_U64) || !NoWrap(rt, IS_U64) ||
                        !Query(Zero(), lt.b, lt.off) || !Query(Zero(), rt.b, rt.off)))
@@ -4376,12 +4427,17 @@ inline bool IfExpr::BceWalk(BCE &b) {
         return true;
     }
     auto killfree = !b.HasKillEffects(cond);
+    // Both outcomes are read here, before a write in the first branch
+    // advances the generation the condition's terms are good for.
     auto base = b.flow;
-    if (killfree) b.CondFacts(cond, true);
+    if (killfree) {
+        b.CondFacts(cond, false);
+        std::swap(base, b.flow);
+        b.CondFacts(cond, true);
+    }
     auto fellthen = b.Walk(thenb);
     auto thenf = std::move(b.flow);
     b.flow = std::move(base);
-    if (killfree) b.CondFacts(cond, false);
     auto fellelse = b.Walk(elseb);
     // An earlier walk's value base, which this one replaces or drops.
     b.derived.erase(this);
@@ -4486,7 +4542,15 @@ inline bool While::BceWalk(BCE &b) {
     b.Walk(cond);
     auto exitf = b.flow;
     auto killfree = !b.HasKillEffects(cond);
-    if (killfree) b.CondFacts(cond, true);
+    auto breaks = condbreaks || b.HasBreaks(body);
+    if (killfree) {
+        // As for an if, the exit's facts are read before the body's writes.
+        if (!breaks) {
+            b.CondFacts(cond, false);
+            std::swap(exitf, b.flow);
+        }
+        b.CondFacts(cond, true);
+    }
     b.Walk(body);
     if (condbreaks) {
         b.flow = std::move(top);
@@ -4495,8 +4559,7 @@ inline bool While::BceWalk(BCE &b) {
         // A break in the body leaves after any part of it ran, which may have
         // moved what the condition's evaluation stated. The loop depth still
         // counts a redeclaration in the body as a kill, as at entry.
-        if (b.HasBreaks(body)) b.StripKills(body);
-        else if (killfree) b.CondFacts(cond, false);
+        if (breaks) b.StripKills(body);
     }
     b.loopdepth--;
     return true;

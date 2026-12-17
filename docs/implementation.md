@@ -4717,8 +4717,10 @@ and `x / m <= y / m + ceil(c / m)` for quotients. This is what bounds
 `flags.len == (n + 31) >> 5`, where `i < n` and `j < n`. A multiple or
 quotient of an operand base that already has a Lin base is that Lin base
 plus an offset (`ScaledTerm`, `QuotTerm`). So `buf[4 * i..4 * i + 4]` is
-known to be four long, and `(y - 1) * W..y * W` is known to be ordered. A
-quotient is related only once its operand is known to be the value the
+known to be four long, and `(y - 1) * W..y * W` is known to be ordered. One
+that a condition made (`Lin::cond`) is also given what is known of the
+operand at the later use, such as the guards after the condition
+(`Restate`). A quotient is related only once its operand is known to be the value the
 machine shifted: either an operand that cannot have wrapped, or a sum with
 a positive offset whose quotient is non-negative (a wrapped `i64` sum lies
 near `-2^63`). A completed check or a length that bounds a quotient also
@@ -4863,8 +4865,19 @@ itself changed tracked state (through a mutating call inside it) adds
 nothing (`HasKillEffects`), since the comparison ran against pre-kill
 values. Changes to locals that the condition declares itself, such as the
 parameter of a predicate inlined into it, do not count, since its
-comparisons cannot name them. A completed `pop` proves the old length was
-at least one, and a `pop` where the facts already put the length at one or
+comparisons cannot name them.
+
+One condition is read on several flows: both branches of an `if`, a loop's
+body and its exit, a short-circuit operand and the state after the join. An
+operand with a base of its own (`n * 4`, `n / 2`, `n % m`) states what it
+knows of that base only in the flow it was derived on, so a flow that has
+nothing on the memoized base derives the operand again (`readingcond`). It
+may, because a comparison is read only where it was evaluated: the right
+side of `&&` for a true condition, of `||` for a false one. An `if` and a
+`while` read both outcomes before they walk a branch or a body, whose writes
+would advance the generation that the operands' terms are good for.
+
+A completed `pop` proves the old length was at least one, and a `pop` where the facts already put the length at one or
 more loses its emptiness check (`Call::nobc`), as after
 `if s.len != 0 { s.pop() }`. A completed `pop_n(n)` proves `0 <= n <= old length`
 (`CheckedFacts`), and a constant `n` steps the length down exactly. A
