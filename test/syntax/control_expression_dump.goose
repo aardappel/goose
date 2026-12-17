@@ -10,7 +10,11 @@ fn early(x: i64) -> i64 {
         _ => return 5
     }
 }
-fn double(x: i64) -> i64 { x * 2 }
+fn from::twice(x: i64) -> i64 {
+    apply(x * 2) { from => return (from) from from::twice; }
+    return 0;
+}
+fn double(x: i64) -> i64 { return (from::twice(x)); }
 fn skip(x: i64) {
     match x {
         1 => print(1),

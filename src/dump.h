@@ -602,7 +602,16 @@ inline void Return::Dump(string &s, int ind) const {
     s += "return";
     for (size_t i = 0; i < vals.size(); i++) {
         s += i ? ", " : " ";
+        auto start = s.size();
         vals[i]->Dump(s, ind);
+        // At the start of the first value, `from::name` reads as a return
+        // target, as does `from` followed by the target's own `from`.
+        auto value = string_view(s).substr(start);
+        if (!i && (value.substr(0, 6) == "from::" ||
+                   (vals.size() == 1 && !from.empty() && value == "from"))) {
+            s.insert(start, "(");
+            s += ")";
+        }
     }
     if (!from.empty()) Append(s, " from ", from);
 }
