@@ -246,6 +246,11 @@ def check_cli(exe, root):
     expect("a file with a NUL byte", code == 2 and "NUL character" in err and
            nul.read_bytes() == b"fn f(){a;}\0\nfn g() {}\n", f"exit {code}: {out}{err}")
 
+    cr = write("bare_cr.goose", "fn f(){}\r\r\n")
+    code, out, err = run(exe, [cr])
+    expect("a bare CR before CRLF", code == 2 and "carriage return" in err and
+           cr.read_bytes() == b"fn f(){}\r\r\n", f"exit {code}: {out}{err}")
+
     # A read-only file is not replaced.
     ro = write("ro.goose", messy)
     os.chmod(ro, stat.S_IREAD)

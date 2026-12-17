@@ -797,8 +797,12 @@ inline FormatResult Format(string_view input, const string &filename, bool verif
         // Line breaks are \n; a \r of a \r\n is whitespace to the lexer anyway.
         string t;
         t.reserve(src.size());
-        for (size_t i = 0; i < src.size(); i++)
-            if (!(src[i] == '\r' && i + 1 < src.size() && src[i + 1] == '\n')) t += src[i];
+        for (size_t i = 0; i < src.size(); i++) {
+            // Keep a run of CRs intact so the lexer sees any bare one before CRLF.
+            if (src[i] == '\r' && i + 1 < src.size() && src[i + 1] == '\n' &&
+                (!i || src[i - 1] != '\r')) continue;
+            t += src[i];
+        }
         src = std::move(t);
     }
     Ast ast;
