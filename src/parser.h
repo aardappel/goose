@@ -2395,6 +2395,7 @@ struct Parser {
             // Tentative `params =>` prefix; else the body starts right away
             // with an implicit `it` parameter.
             auto save = lex;
+            auto mark = ast.Mark();
             auto rolemark = RoleMark();
             vector<Param> params;
             auto ok = true;
@@ -2425,6 +2426,7 @@ struct Parser {
                 fv->explicit_params = true;
             } else {
                 lex = save;
+                ast.DropSince(mark);
                 DropRoles(rolemark);
             }
         }
