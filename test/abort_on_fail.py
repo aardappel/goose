@@ -31,6 +31,15 @@ fn main() {
 }
 """
 
+STACK_OVERFLOW_PROGRAM = """\
+fn main() {
+    var a: i64[>..] = [];
+    while true {
+        a.push(1);
+    }
+}
+"""
+
 
 def _build(exe, source, out, extra, env):
     r = subprocess.run([str(exe), "build", *extra, "-o", str(out), str(source)],
@@ -61,9 +70,11 @@ def check_abort_on_fail(exe, base):
         oob_src = root / "oob.goose"
         abort_src = root / "abort_msg.goose"
         exit_src = root / "exit_code.goose"
+        ovf_src = root / "stack_ovf.goose"
         tc.write_text(oob_src, OOB_PROGRAM)
         tc.write_text(abort_src, ABORT_PROGRAM)
         tc.write_text(exit_src, EXIT_PROGRAM)
+        tc.write_text(ovf_src, STACK_OVERFLOW_PROGRAM)
 
         # Default (GS_ABORT_ON_FAIL=0): OOB exits with 1.
         default_bin = root / ("oob_default" + tc.EXE_SUFFIX)
@@ -91,8 +102,23 @@ def check_abort_on_fail(exe, base):
             if rc != 2:
                 raise RuntimeError(f"abort_on_fail: {mode} exit(2) ended with {rc}, expected 2")
 
-        # Hosted JIT: must still exit 1 cleanly rather than aborting the compiler.
+        # Built data-stack overflow with -DGS_ABORT_ON_FAIL=1 terminates as a crash.
+        ovf_bin = root / ("stack_ovf" + tc.EXE_SUFFIX)
+        _build(exe, ovf_src, ovf_bin, ["--stack-reserve", "1M", "-DGS_ABORT_ON_FAIL=1"], env)
+        rc = subprocess.run([str(ovf_bin)], cwd=root, capture_output=True, timeout=60).returncode
+        _expect_abort(rc, "data stack overflow")
+
+        # Hosted JIT (`goose run`): runtime errors and stack overflows still exit 1 cleanly.
         r = subprocess.run([str(exe), "-DGS_ABORT_ON_FAIL=1", str(oob_src)],
                            cwd=root, env=env, capture_output=True, timeout=60)
         if r.returncode != 1:
             raise RuntimeError(f"abort_on_fail: JIT OOB ended with {r.returncode}, expected 1")
+
+        r = subprocess.run(
+            [str(exe), "run", "--stack-reserve", "1M", "-DGS_ABORT_ON_FAIL=1", str(ovf_src)],
+            cwd=root, env=env, capture_output=True, timeout=60,
+        )
+        if r.returncode != 1:
+            raise RuntimeError(
+                f"abort_on_fail: JIT stack overflow ended with {r.returncode}, expected 1"
+            )

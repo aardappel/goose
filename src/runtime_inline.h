@@ -2168,18 +2168,14 @@ R"GSRT(static GS_NORETURN void gs_end(int code) {
 }
 
 )GSRT"
-R"GSRT(static GS_NORETURN void gs_end_fail(void) {
-#ifdef GS_HOSTED_JIT
-    gs_jit_exit(1);
-#else
-    if (!gs_end_first()) gs_park();
-    fflush(NULL);
-    if (gs_abort_on_fail) abort();
-    #ifdef __TINYC__
-        if (gs_current_thread_id < 0) exit(1);
-    #endif
-    _Exit(1);
-#endif
+R"GSRT(/* gs_end(1) for a runtime error, by abort() under GS_ABORT_ON_FAIL. */
+static GS_NORETURN void gs_end_fail(void) {
+    if (gs_abort_on_fail) {
+        if (!gs_end_first()) gs_park();
+        fflush(NULL);
+        abort();
+    }
+    gs_end(1);
 }
 
 )GSRT"
@@ -3450,7 +3446,11 @@ R"GSRT(GS_API void gs_rt_start(int argc, char **argv, uint64_t reserve, uint64_t
        would forget them rather than release them. */
     if (gs_regions)
         gs_panic("a program is already started in this process: call its goose_exit first");
+#ifdef GS_HOSTED_JIT
+    (void)abort_on_fail;   /* The process is the compiler's. */
+#else
     gs_abort_on_fail = abort_on_fail;
+#endif
     gs_argc = argc;
     gs_argv = argv;
     /* A region's usable part is whole pages: the guard gap behind it has to
