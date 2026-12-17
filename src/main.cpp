@@ -572,6 +572,69 @@ void CheckRoundtrip(const string &dumped, const string &path,
                              lineat(dumped), "\nand dumps again as\n    ", lineat(redumped)) };
 }
 
+// One word of a GCC-style dependency rule. Do not silently interpret a
+// filename as a pattern, another rule, a recipe, or an order-only prerequisite.
+static string DepWord(const string &path) {
+    auto p = filesystem::path(path);
+    auto name = p.generic_string();
+    auto drive = p.root_name().generic_string();
+    string s;
+    for (size_t i = 0; i < name.size(); i++) {
+        auto c = name[i];
+        if (c == '$') s += '$';
+        else if (c == ' ' || c == '#' || (c == ':' && i >= drive.size())) s += '\\';
+        else if ((unsigned char)c < ' ' || strchr("\\*?[]%;|=", c))
+            throw CompileError { cat("--depfile cannot represent this path: ", path) };
+        s += c;
+    }
+    return s;
+}
+
+// Only the sources the compiler read, never everything under a package
+// directory. The C compiler tracks the headers included by the generated C.
+static string DependencyRule(const Ast &ast, const string &depfile, const string &output,
+                             const string &header, const string &debugmap,
+                             const vector<string> &includes) {
+    // New outputs need not exist yet. Resolve their existing prefix, and
+    // also use equivalent below to catch hard links between existing files.
+    auto key = [](const string &path) {
+        std::error_code ec;
+        auto abs = filesystem::absolute(path, ec);
+        auto resolved = filesystem::weakly_canonical(abs, ec);
+        auto name = ec ? AbsolutePath(path) : resolved.generic_string();
+        #ifdef _WIN32
+            for (auto &c : name) c = (char)tolower((unsigned char)c);
+        #endif
+        return name;
+    };
+    auto dest = key(depfile);
+    auto distinct = [&](const string &path) {
+        if (path.empty()) return;
+        std::error_code ec;
+        if (key(path) == dest || filesystem::equivalent(path, depfile, ec))
+            throw CompileError { cat("--depfile would overwrite ", path) };
+    };
+    distinct(output);
+    distinct(header);
+    distinct(debugmap);
+    for (auto &path : includes) distinct(path);
+    map<string, string> paths;
+    auto add = [&](const string &path) {
+        distinct(path);
+        paths.emplace(key(path), path);
+    };
+    for (auto &source : ast.sources) add(source.first);
+    for (auto &pkg : ast.packages) if (pkg.hassidecar) add(pkg.sidecar);
+    for (auto &path : *ast.embeddedinputs) add(path);
+    auto rule = cat(DepWord(output), ":");
+    for (auto &entry : paths) Append(rule, " ", DepWord(entry.second));
+    rule += "\n";
+    for (auto &entry : paths)
+        if (entry.second != ast.sources[0].first)
+            Append(rule, DepWord(entry.second), ":\n");
+    return rule;
+}
+
 void DumpTokens(const string &path) {
     string contents;
     if (!LoadSource(path, contents)) throw CompileError { cat("cannot open file: ", path) };
@@ -955,6 +1018,7 @@ Options:
                         starts the program through goose_init and may end it
                         through goose_exit.
   --include header.h    Have the C include this header (may be repeated).
+  --depfile out.d       Write the C file's dependencies for Make or Ninja.
   --jit                 Also run the program in this process.
   --emit-runtime out.c  Write the runtime's C.
   --<package>-link msvc|cc
@@ -1458,11 +1522,13 @@ int Main(int argc, char **argv) {
     }
     // Errors and warnings in color on a terminal (--color changes it).
     stderrcolor = StderrColor(false);
+    auto wantsdeps = false;
     // --help anywhere before a `--` is the help on the command given, or on
     // all of them when none is; --version likewise prints the version.
     for (int i = firstarg; i < argc; i++) {
         string arg = argv[i];
         if (arg == "--") break;
+        if (arg == "--depfile") wantsdeps = true;
         if (arg == "--help" || arg == "-h") {
             fputs(HelpText(verb).c_str(), stdout);
             return 0;
@@ -1513,7 +1579,7 @@ int Main(int argc, char **argv) {
     }
     if (verb == "lsp") return RunLsp(exe, vector<string>(argv + firstarg, argv + argc));
     if (verb == "format") return RunFormat(vector<string>(argv + firstarg, argv + argc));
-    string outname, headername, stdlibdir, shaderfile, shadersource, dumpfile;
+    string outname, headername, stdlibdir, shaderfile, shadersource, dumpfile, depfile;
     string docmodule, docsource;
     auto dump = false, dumpdocs = false, tokens = false, parseonly = false, specs = false;
     auto nocgen = false;
@@ -1547,6 +1613,13 @@ int Main(int argc, char **argv) {
         if (arg == "--") {
             for (int j = i + 1; j < argc; j++) progargs.push_back(argv[j]);
             break;
+        }
+        // These actions return from the argument loop itself, even if
+        // --depfile would have come later.
+        if (wantsdeps && (arg == "--emit-runtime" || arg == "--gen-runtime-header" ||
+                          (arg.starts_with("--") && arg.ends_with("-link")))) {
+            fprintf(stderr, "--depfile requires C output (-o out.c) for a single program\n");
+            return 1;
         }
         if (arg == "--dump") dump = true;
         else if (arg == "--tokens") tokens = true;
@@ -1641,6 +1714,13 @@ int Main(int argc, char **argv) {
         else if (arg == "-O2") optlevel = 2;
         else if (arg == "-o" && i + 1 < argc) outname = argv[++i];
         else if (arg == "--header" && i + 1 < argc) headername = argv[++i];
+        else if (arg == "--depfile") {
+            if (!depfile.empty() || i + 1 == argc || !*argv[i + 1] || *argv[i + 1] == '-') {
+                fprintf(stderr, "--depfile takes one output path, once\n");
+                return 1;
+            }
+            depfile = argv[++i];
+        }
         else if (arg == "--include" && i + 1 < argc) includenames.push_back(argv[++i]);
         else if (arg == "--stdlib" && i + 1 < argc) stdlibdir = argv[++i];
         else if (arg == "--cc" && i + 1 < argc) ccrequest = argv[++i];
@@ -1677,6 +1757,12 @@ int Main(int argc, char **argv) {
     }
     if (splitoption && verb != "build") {
         fprintf(stderr, "--split is an option of goose build\n");
+        return 1;
+    }
+    if (!depfile.empty() && (!verb.empty() || outname.empty() || files.size() != 1 ||
+        multitest || forcejit || nocgen || tokens || parseonly || dump || dumpdocs ||
+        !dumpfile.empty() || !shaderfile.empty())) {
+        fprintf(stderr, "--depfile requires C output (-o out.c) for a single program\n");
         return 1;
     }
     if (verbose || dryrun) ProgressPlain();
@@ -1817,6 +1903,7 @@ int Main(int argc, char **argv) {
         }
         astp = make_unique<Ast>();
         auto &ast = *astp;
+        if (!depfile.empty()) ast.embeddedinputs = make_unique<set<string>>();
         if (jsondiag) ast.sink = [&](const Diagnostic &d) { found.push_back(d); };
         auto stdlibdirs = StdlibDirs(stdlibdir, exe);
         SourceProvider sources;
@@ -2014,6 +2101,20 @@ int Main(int argc, char **argv) {
         };
         if (!outfile.empty() && !nocgen) {
             auto out = assemble(!standalone, false, !cg.splitbuild);
+            // -g's map, beside the C a debugger finds through its
+            // debug information (codegen_debugmap.h).
+            string mapfile;
+            if (debuginfo) {
+                mapfile = outfile.size() > 2 && outfile.compare(outfile.size() - 2, 2, ".c") == 0
+                              ? outfile.substr(0, outfile.size() - 2) : outfile;
+                mapfile += ".debug.json";
+            }
+            // A failed depfile must not leave the build target looking fresh.
+            if (!depfile.empty()) {
+                auto rule = DependencyRule(ast, depfile, outfile, headername, mapfile, includes);
+                if (!WriteFileMakingDirs(depfile, rule))
+                    throw CompileError { cat("cannot write dependency file: ", depfile) };
+            }
             auto write = [&](const string &path, const string &text) {
                 if (!WriteFileMakingDirs(path, text))
                     throw CompileError { cat("cannot write output file: ", path) };
@@ -2081,12 +2182,7 @@ int Main(int argc, char **argv) {
                     if (stats) fprintf(msgs, "split generated C into %zu units\n", n);
                 }
             }
-            // -g's map, beside the C a debugger finds through its
-            // debug information (codegen_debugmap.h).
             if (debuginfo) {
-                auto mapfile = outfile.size() > 2 && outfile.compare(outfile.size() - 2, 2, ".c") == 0
-                                   ? outfile.substr(0, outfile.size() - 2) : outfile;
-                mapfile += ".debug.json";
                 if (!WriteFileMakingDirs(mapfile, cg.DebugMap()))
                     throw CompileError { cat("cannot write output file: ", mapfile) };
             }
