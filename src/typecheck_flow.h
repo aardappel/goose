@@ -2562,24 +2562,31 @@ inline void TypeCheck::NoteDeferMention(VarDef *v) {
 }
 
 // A shrink in the code being checked, for each defer body it is lexically
-// in, as NoteDeferMention finds them: the body runs at an exit of its
-// block, after the value that exit carries out is complete. A grow-only
-// shrink of an array declared before the defer, which GrowOnlyShrinkAt
-// judged with `op` .. `viaclass`, is judged again at those exits.
+// in, as NoteDeferMention finds them, and, in a function value's body, for
+// each one open in the activation running it, which the body runs in the
+// middle of (§7.6): the body runs at an exit of its block, after the value
+// that exit carries out is complete. A grow-only shrink of an array declared
+// before the defer, which GrowOnlyShrinkAt judged with `op` .. `viaclass`, is
+// judged again at those exits.
 inline void TypeCheck::NoteDeferShrink(VarDef *root, TypeExpr *bound, bool growonly,
                                        const string &op, const string &what, TypeExpr *arr,
                                        bool viaclass) {
     if (!root) return;
+    auto note = [&](int i) {
+        if (scopes[i].kind != SK_DEFER) return;
+        auto &v = defershrinks[(Defer *)scopes[i].node].list;
+        DeferShrink s { root, bound, growonly, !op.empty() && RootDepth(root) <= i,
+                        op, what, arr, viaclass };
+        if (find(v.begin(), v.end(), s) == v.end()) v.push_back(s);
+    };
     for (auto fi = (int)frames.size() - 1; fi >= 0; fi = frames[fi].lexframe) {
         auto hi = fi + 1 < (int)frames.size() ? frames[fi + 1].scopebase : (int)scopes.size();
-        for (auto i = hi - 1; i >= frames[fi].scopebase; i--) {
-            if (scopes[i].kind != SK_DEFER) continue;
-            auto &v = defershrinks[(Defer *)scopes[i].node].list;
-            DeferShrink s { root, bound, growonly, !op.empty() && RootDepth(root) <= i,
-                            op, what, arr, viaclass };
-            if (find(v.begin(), v.end(), s) == v.end()) v.push_back(s);
-        }
+        for (auto i = hi - 1; i >= frames[fi].scopebase; i--) note(i);
     }
+    auto fi = (int)frames.size() - 1;
+    if (!frames[fi].isfunval) return;
+    while (fi > 0 && frames[fi].isfunval) fi--;
+    for (auto i = frames[fi].scopebase; i < (int)scopes.size(); i++) note(i);
 }
 
 // The defer bodies an exit of the scopes from `from` on runs (§6.6): each
