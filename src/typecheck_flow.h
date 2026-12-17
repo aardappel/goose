@@ -2804,6 +2804,9 @@ inline void TypeCheck::CheckVarDecl(VarDecl *vd, bool global) {
         if (t->kind == TY_VOID) Error(vd, "initializer has no value");
         if (t->kind == TY_FN)
             Error(vd, "function values are compile-time only and cannot be stored (§7.6)");
+        // What a global may hold of linear values is the same whether its type
+        // is written or inferred.
+        if (global && !ann && HoldsLinear(t)) ValidateType(t, vd->line, VT_GLOBAL);
         d->type = t;
         TrackLinear(d);
         if (global) CheckVarExtent(d, vd);
