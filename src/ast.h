@@ -1886,6 +1886,7 @@ struct VarDef {
     // write would silently update instead of the element, so none is
     // allowed (§6.5, §8.1).
     bool copybind = false;
+    bool copywritable = false;  // Bound by reference instead, it could be written.
     bool isglobal = false;
     // A global's position in ast.globals' definitions (TypeCheck::NoteNarrowed).
     int globalindex = 0;

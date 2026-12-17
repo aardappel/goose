@@ -96,6 +96,10 @@ struct Diagnostic {
     struct Related { DiagLoc where; string message; };
     vector<Related> related;
     string text;                // As the terminal shows it.
+    // The declaration to change for what the error refuses to be allowed,
+    // which an editor offers to do: the name, a view into its source, of a
+    // `let` to make a `var`, or of a by-value binder to put an `&` before.
+    struct Fix { string_view name; bool byref = false; } fix;
 };
 
 // The text the terminal shows for d: `file:line: error: message` (the message

@@ -438,7 +438,7 @@ inline string CodeGen::EnsureEr(FnSpec *sp) {
     auto name = Unique(cat(sinfo[sp].cname, "_er"));
     ernames[sp] = name;
     auto ret = SigRet(sp), params = SigParams(sp, false, true);
-    Append(protos, "static ", FnAttrs(sp), ret, " ", name, "(", params, ");\n");
+    Append(protos, FnLinkage(), FnAttrs(sp), ret, " ", name, "(", params, ");\n");
     erqueue.push_back(sp);
     return name;
 }
@@ -637,7 +637,7 @@ inline void CodeGen::EmitSimdVersions(FnSpec *sp, const string &name, const stri
                " static ", ret, " ", versions[lv], "(", params, ") {\n", fnbody,
                "}\n#undef GS_MUL_ADD_MODE\n#define GS_MUL_ADD_MODE GS_MUL_ADD_BASE\n#endif\n");
     }
-    Append(code, "static ", ret, " ", name, "(", params, ") {\n",
+    Append(code, FnLinkage(), ret, " ", name, "(", params, ") {\n",
            "#if GS_SIMD >= 1\n    switch (gs_simd_level()) {\n");
     for (int lv = SIMD_LEVELS; lv >= 1; lv--) {
         if (lv > 1) Append(code, "#if GS_SIMD >= ", lv, "\n");
@@ -790,7 +790,7 @@ inline void CodeGen::EmitSpec(FnSpec *sp, bool er) {
     SpecText st { sp, er, code.size(), 0, { name } };
     LineDir(code, sp->sf->line);
     if (sp->sf->issimd) EmitSimdVersions(sp, name, params, fnbody, st.names);
-    else Append(code, "static ", FnAttrs(sp), ret, " ", name, "(", params, ") {\n", fnbody,
+    else Append(code, FnLinkage(), FnAttrs(sp), ret, " ", name, "(", params, ") {\n", fnbody,
                 "}\n\n");
     if (linedirs) Append(code, LINE_RESET, "\n");
     st.end = code.size();
@@ -957,14 +957,14 @@ inline void CodeGen::EmitGlobalDecls() {
                 // be assigned as a whole.
                 if (!d->isvar && d->type->cq && !PrefVar(d) &&
                     StaticInitX(g->inits[di], d->type, init)) {
-                    Append(data, "static const ", VarCT(d), " ", name, " = ", init, ";\n");
+                    StaticData(data, cat("const ", VarCT(d), " ", name), init);
                     gstatic[d] = g->inits[di];
                     gnames[d] = cat("(*(", VarCT(d), " *)&", name, ")");
                 } else if (!d->isvar && d->type->cq && !PrefVar(d) && IsFlatFixed(d->type)) {
                     // Written once, by gs_init_globals before any worker
                     // exists (a long fill, say), then read in place by every
                     // instance: a static all the same, if not a const one.
-                    Append(data, "static ", VarCT(d), " ", name, ";\n");
+                    Append(data, DataLinkage(), VarCT(d), " ", name, ";\n");
                     gshared.insert(d);
                     gnames[d] = name;
                 } else {
@@ -1077,13 +1077,13 @@ inline void CodeGen::InitGlobalStack(VarDef *d) {
 }
 
 inline void CodeGen::EmitProgramInit() {
-    Append(data, "static int gs_program_initialized;\n");
+    Append(data, DataLinkage(), "int gs_program_initialized;\n");
     // What an export's wrapper admits a call on (§7.11): 0 on a thread other
     // than the one the program started on, 1 there while no Goose code runs,
     // 2 while Goose code runs on the thread. Only 1 does: the export enters
     // at gs_sp 0, over stacks whose tops running Goose code may hold in
     // locals, and on a worker's block it may not even have its stacks.
-    Append(data, "static GS_TLS int gs_entry_state;\n");
+    Append(data, DataLinkage(), "GS_TLS int gs_entry_state;\n");
     // Every function is emitted by now, so the counts are final: the main
     // program's stacks, and the most regions it and any one worker hold.
     // The worker thunks follow, each opening its program's block.

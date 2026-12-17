@@ -372,8 +372,8 @@ inline Val TypeCheck::CheckBuiltin(Call *c, const BuiltinDef &d, vector<Node *> 
         if (!(RecvKindOf(rt) & d.recv))
             Error(c, cat(".", d.name, " is not available on ", TypeStr(rv.type)));
         if ((d.flags & BF_WRITE) && !rv.writable)
-            Error(c, cat("cannot .", d.name, " through a non-writable value "
-                         "(let, const, or a read-only instantiation, §9.5)"));
+            CopyError(c, cat("cannot .", d.name, " through a non-writable value "
+                             "(let, const, or a read-only instantiation, §9.5)"), rv.Root());
         // A reference that may point at such a pool, but is not a pool
         // reference, says so.
         auto notpoolref = [&](int ru) -> string {
@@ -842,8 +842,8 @@ inline void TypeCheck::CheckByteOut(Call *c, Node *out, const string &form) {
                ot->arr->akind == A_LIMITED);
     if (!ok) Error(c, cat(form, " appends to a growable u8 array, not ", TypeStr(ov.type)));
     if (!ov.writable)
-        Error(c, "cannot append through a non-writable value (let, or "
-                 "non-writable provenance, §9.5)");
+        CopyError(c, "cannot append through a non-writable value (let, or "
+                     "non-writable provenance, §9.5)", ov.Root());
     NoteGrow(c, ov, cat(BuiltinByKind(c->builtin).grows, " ", ExprStr(out)), ot);
 }
 

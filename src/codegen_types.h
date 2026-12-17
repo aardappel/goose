@@ -367,10 +367,14 @@ inline string CodeGen::Sanitize(string_view ns, string_view name) {
 }
 
 inline string CodeGen::Unique(string base) {
-    if (!used.count(base)) { used.insert(base); return base; }
+    // A global name assigned while a function is being emitted must also avoid
+    // that function's locals, which were allocated before it and may shadow it
+    // in C (a local `d` and the typedef of `struct d` both spell `d_g`).
+    auto taken = [&](const string &s) { return used.count(s) || fnused.count(s); };
+    if (!taken(base)) { used.insert(base); return base; }
     for (auto n = 2;; n++) {
         auto s = cat(base, "_", n);
-        if (!used.count(s)) { used.insert(s); return s; }
+        if (!taken(s)) { used.insert(s); return s; }
     }
 }
 
@@ -747,9 +751,9 @@ inline string CodeGen::SizeFn(TypeExpr *t) {
     auto name = cat("gs_size_", m);
     if (sizefns.count(m)) return name;
     sizefns.insert(m);
-    Append(protos, "static int64_t ", name, "(const uint8_t *p);\n");
+    Append(protos, FnLinkage(), "int64_t ", name, "(const uint8_t *p);\n");
     string b;
-    Append(b, "static int64_t ", name, "(const uint8_t *p) {\n");
+    Append(b, FnLinkage(), "int64_t ", name, "(const uint8_t *p) {\n");
     Append(b, "    const uint8_t *q = p;\n");
     EmitSizeWalk(b, t, "q");
     Append(b, "    return q - p;\n}\n\n");
@@ -918,10 +922,10 @@ inline string CodeGen::VerifyFn(TypeExpr *elem) {
     auto name = cat("gs_verify_", m);
     if (verifyfns.count(m)) return name;
     verifyfns.insert(m);
-    Append(protos, "static int64_t ", name, "(const uint8_t *p, int64_t n, uint8_t *bm);\n");
+    Append(protos, FnLinkage(), "int64_t ", name, "(const uint8_t *p, int64_t n, uint8_t *bm);\n");
     vtmpn = 0;
     string b;
-    Append(b, "static int64_t ", name, "(const uint8_t *p, int64_t n, uint8_t *bm) {\n");
+    Append(b, FnLinkage(), "int64_t ", name, "(const uint8_t *p, int64_t n, uint8_t *bm) {\n");
     // A type whose values can occupy no bytes has no recoverable element
     // count: only the empty image is one of its arrays.
     if (MinBytes(elem) <= 0) {
@@ -1368,8 +1372,8 @@ inline string CodeGen::EqFn(TypeExpr *t) {
     if (eqfns.count(m)) return name;
     eqfns.insert(m);
     auto bytes = IsBytesT(t);
-    auto sig = bytes ? cat("static uint8_t ", name, "(const uint8_t *a, const uint8_t *b)")
-                     : cat("static uint8_t ", name, "(const ", CT(t), " *a, const ", CT(t),
+    auto sig = bytes ? cat(FnLinkage(), "uint8_t ", name, "(const uint8_t *a, const uint8_t *b)")
+                     : cat(FnLinkage(), "uint8_t ", name, "(const ", CT(t), " *a, const ", CT(t),
                            " *b)");
     Append(protos, sig, ";\n");
     string bo;

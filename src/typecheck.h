@@ -639,13 +639,14 @@ struct TypeCheck {
     // The text echoes the offending source line, with a caret under the
     // node, and then the chain.
     [[noreturn]] void ErrorIn(DiagLoc where, const string &msg,
-                              vector<Diagnostic::Related> chain) {
+                              vector<Diagnostic::Related> chain, Diagnostic::Fix fix = {}) {
         for (auto &w : cur.pendingwarnings) if (!w.cast) PrintWarning(w);
         cur.pendingwarnings.clear();
         Diagnostic d;
         d.where = where;
         d.message = msg;
         d.related = std::move(chain);
+        d.fix = fix;
         LibraryCallLocation(d);
         d.text = ast.DiagnosticText(d);
         throw CompileError { d.text, { d } };
@@ -811,6 +812,19 @@ struct TypeCheck {
     [[noreturn]] void Error(const Node *n, const string &msg) {
         ErrorIn(LocOf(n), msg,
                 Chain(n->expansiontrace.empty() ? ActiveExpansionTrace() : n->expansiontrace));
+    }
+
+    // An error that changing the declaration of `name` resolves
+    // (Diagnostic::fix). Not a defaulted parameter of Error: that would take
+    // room in every caller's frame, which the checker's recursion is short of.
+    [[noreturn]] void FixError(const Node *n, const string &msg, const string_view &name, bool byref) {
+        ErrorIn(LocOf(n), msg,
+                Chain(n->expansiontrace.empty() ? ActiveExpansionTrace() : n->expansiontrace),
+                { name, byref });
+    }
+    // An error about a write through vd, which may be a by-value binder.
+    [[noreturn]] void CopyError(const Node *n, const string &msg, const VarDef *vd) {
+        FixError(n, msg, vd && vd->copywritable ? vd->name : string_view(), true);
     }
 
     // A warning, about node `at` as the source has it; or, where `cast` is

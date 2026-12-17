@@ -1458,6 +1458,8 @@ fn read_f64le(data: const u8[:], at: i64) -> f64, bool    // and read_f64be
 fn read_bytes(data: const u8[:], at: i64, size: i64) -> const u8[:], bool
 fn read_name(data: const u8[:], at: i64, width: i64) -> const u8[:], bool
 fn read_cstring(data: const u8[:], at: i64) -> const u8[:], bool
+fn read_uleb128(data: const u8[:], at: i64) -> u64, i64, bool
+fn read_sleb128(data: const u8[:], at: i64) -> i64, i64, bool
 ```
 
 Offsets and sizes are bytes. Negative values, truncated fields and offsets
@@ -1485,6 +1487,12 @@ let second, found = binary::read_cstring(names);
 assert(found && second == "two" && names.pos == 8);
 ```
 
+`read_uleb128` and `read_sleb128` decode 64-bit unsigned and signed LEB128
+varints (1 to 10 bytes) and return the value, the number of bytes consumed,
+and a success flag. Padded encodings up to 10 bytes are accepted, as formats
+such as WebAssembly and DWARF allow; truncated inputs, sequences longer than
+10 bytes, and values outside `u64` or `i64` return `0, 0, false`.
+
 ### Cursor and bounded subreaders
 
 ```goose
@@ -1495,6 +1503,8 @@ fn read_u16le(r: Reader&) -> u16, bool    // every offset read has a cursor form
 fn read_bytes(r: Reader&, size: i64) -> const u8[:], bool
 fn read_name(r: Reader&, width: i64) -> const u8[:], bool
 fn read_cstring(r: Reader&) -> const u8[:], bool
+fn read_uleb128(r: Reader&) -> u64, bool
+fn read_sleb128(r: Reader&) -> i64, bool
 fn skip(r: Reader&, size: i64) -> bool
 fn subreader(r: Reader&, size: i64) -> Reader, bool
 ```
@@ -1543,20 +1553,28 @@ fn write_u64le(out: u8[>..]&, v: u64)    // and write_u64be
 fn write_i64le(out: u8[>..]&, v: i64)    // and write_i64be
 fn write_f32le(out: u8[>..]&, v: f32)    // and write_f32be
 fn write_f64le(out: u8[>..]&, v: f64)    // and write_f64be
+fn write_uleb128(out: u8[>..]&, v: u64)
+fn write_sleb128(out: u8[>..]&, v: i64)
 ```
 
 Each write appends the value's bytes to `out`, in the order the read of the
 same name takes them, so a write followed by that read gives the value back.
-A float write keeps the value's bits exactly, NaN payloads included. The
-writes cannot fail; `out` grows as an append does.
+A float write keeps the value's bits exactly, NaN payloads included.
+`write_uleb128` and `write_sleb128` emit the shortest 1-to-10-byte LEB128
+encoding. The writes cannot fail; `out` grows as an append does.
 
 ```goose
 var out: u8[>..] = [];
 binary::write_u32be(out, 0x89504E47);    // a signature, most significant byte first
 binary::write_u16le(out, 3);
 binary::write_f32le(out, 1.5);
+binary::write_uleb128(out, 624485);
+binary::write_sleb128(out, -123456);
 let version, version_ok = binary::read_u16le(out, 4);
 assert(version_ok && version == 3);
+let u, ulen, uok = binary::read_uleb128(out, 10);
+let s, slen, sok = binary::read_sleb128(out, 10 + ulen);
+assert(uok && u == 624485 && ulen == 3 && sok && s == -123456 && slen == 3);
 ```
 
 ## base64
@@ -1608,38 +1626,46 @@ Comma-separated values as RFC 4180 defines them. `import csv;` puts the
 reader and the writer's quoting in namespace `csv`.
 
 ```goose
-fn each_record<F>(text: const u8[:], sep: u8 = ',') -> bool    // F(fields: const u8[:][:]) per record
-fn format_field(out: u8[>..]&, s: u8[:], sep: u8 = ',')         // s, quoted where it needs to be
+fn each_record<F>(text: const u8[:], sep: u8 = ',') -> i64  // F(fields: const u8[:][:]) per record
+fn format_field(out: u8[>..]&, s: u8[:], sep: u8 = ',')     // s, quoted where it needs to be
 ```
 
-`each_record` passes each record's fields to its block, in order, as slices
-of the text. Nothing is copied, and the slice of fields belongs to the
-reader and is reused for the next record. A field may be quoted, and a
-quoted field may contain separators, line breaks and doubled quotes, each
-of which stands for one quote. A quoted field is passed without its
-surrounding quotes, with its doubled quotes left as they are. Since a field
-that is not quoted cannot contain a quote,
-`format_replaced(out, field, "\"\"", "\"")` appends the text of any field.
-Records end at LF or CRLF, except that the last record does not need to.
-An empty line is a record of one empty field, and a header is a record like
-any other. Spaces around a field are part of it. `sep` may be any byte
+`each_record` passes each record's fields to its block, in order, as slices of
+the text. Nothing is copied, and the slice of fields belongs to the reader and
+is reused for the next record. A field may be quoted, and a quoted field may
+contain separators, line breaks and doubled quotes, each of which stands for
+one quote. A quoted field is passed without its surrounding quotes, with its
+doubled quotes left as they are. Since a field that is not quoted cannot
+contain a quote, `format_replaced(out, field, "\"\"", "\"")` appends the text
+of any field. Records end at LF or CRLF, except that the last record does not
+need to. An empty line is a record of one empty field, and a header is a record
+like any other. Spaces around a field are part of it. `sep` may be any byte
 except a quote or a line break, such as `';'`, or `'\t'` for tab-separated
 values.
 
-`each_record` returns `false` at the first malformed record, after passing
-every earlier record to its block; the block does not see the malformed
-record. A record is malformed if it has a quote in a field that is not
-quoted, a quoted field with no closing quote, or anything other than a
-separator or a line break after a closing quote. A block's `return` leaves
-the function that called `each_record`, as with every block.
+`each_record` returns `-1` on success. On failure it stops at the first
+malformed record, after passing every earlier record to its block (the block
+does not see the malformed record), and returns the zero-based byte offset in
+`text` of the unexpected quote or the first invalid byte after a closing quote.
+An unclosed quoted field gives `text.len`, one byte past the input, so check
+the offset before indexing the text. A record is malformed if it has a quote in
+a field that is not quoted, a quoted field with no closing quote, or anything
+other than a separator or a line break after a closing quote. A block's
+`return` leaves the function that called `each_record`, as with every block.
 
 ```goose
 var total = 0.0;
-let ok = csv::each_record(text) { fields =>
+let err = csv::each_record(text) { fields =>
     let price, valid = parse_flt(fields[2]);
     if valid { total += price; }
 };
-if !ok { abort("malformed CSV"); }
+if err >= 0 { abort("malformed CSV"); }
+```
+
+```goose
+var rows = 0;
+let at = csv::each_record("a,b\r\n\"c\"d,e") { fields => rows++; };
+assert(rows == 1 && at == 8);  // The d after the closing quote.
 ```
 
 `format_field` appends `s` as it is or, if `s` contains the separator, a
@@ -1838,6 +1864,7 @@ fn find(re: Regex&, text: u8[:]) -> i64, i64         // the first match's start 
 fn matches(re: Regex&, text: u8[:]) -> bool          // whether there is a match
 fn count(re: Regex&, text: u8[:]) -> i64             // the matches each_match finds
 fn each_match<F>(re: Regex&, text: u8[:])            // F(start, end) for each match
+fn each_split<F>(re: Regex&, text: u8[:])            // F(part) for each slice between matches
 fn each_captures<F>(re: Regex&, text: u8[:])         // F(caps: Captures) for each match
 fn format_replaced<F>(out: u8[>..]&, re: Regex&, text: u8[:])
                                                      // text, each match replaced by F(caps)
@@ -1857,7 +1884,10 @@ groups are numbered by their opening parentheses. Group k spans
 took no part. A repeated group captures its last iteration. The slice that
 `group` returns is rooted at the `Captures` the block was given. A view of
 a group that has to outlive the block, such as a dictionary key, should
-slice the text by the slots instead.
+slice the text by the slots instead. `each_split` yields the slices of
+`text` between matches, as the crate's `split` does (keeping empty parts at
+leading, trailing, adjacent or zero-width matches); its slices are rooted
+in `text`.
 
 The supported syntax is:
 
@@ -1905,7 +1935,8 @@ search skips through the text with `find_pair` or `find_any` (above) and only
 looks where a match can be; a search for a pattern anchored with `\A` ends
 at its first byte past the start. Where the pattern gives a group a fixed
 place in the match, the group is taken from that place; otherwise it comes
-from a backtracker that runs over the match alone. `find`, `matches` and `count` use neither.
+from a backtracker that runs over the match alone. `find`, `matches`,
+`count` and `each_split` use neither.
 A DFA can need exponentially many states, and a pattern whose program or
 DFAs would grow too large (`[ab]*a[ab]{20}`, or counted repetitions in the
 thousands) is reported as an error rather than compiled. Make the `Regex`
@@ -1928,6 +1959,21 @@ regex::format_replaced(out, field, template) { caps =>
     let value = vars.get(regex::group(caps, 1));
     if value { value } else { "" }
 };
+```
+
+```goose
+import std;
+import regex;
+
+fn main() {
+    let sep = regex::compile("[,\\s]+");
+    var parts: const u8[:][>..] = [];
+    regex::each_split(sep, "a, b  c") { parts.push(it); };
+    print(parts.len, " ", parts[0], "|", parts[1], "|", parts[2]);
+}
+```
+```
+3 a|b|c
 ```
 
 ## gfx

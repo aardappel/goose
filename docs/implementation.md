@@ -5250,7 +5250,11 @@ Layout details needed for byte/C compatibility (`FixedSize`, `LayoutFields`,
   enum; the enum's union holds the variant's struct by value, and so emits
   the struct first. Every program name carries the `_g` suffix
   (`Sanitize`), and a namespaced name also carries the namespace's length.
-  A type's mangle names its C type, its per-type functions (`gs_eq_<T>`,
+  Locals are named before some declarations they can share a spelling with
+  (a local `d` and `struct d` both spell `d_g`), so a type or global name
+  assigned while a function is emitted avoids that function's locals too
+  (`Unique`, `Unique2`). A type's mangle names its C type, its per-type
+  functions (`gs_eq_<T>`,
   `gs_size_<T>`, ...) and its queue. The mangle writes the type's parts in
   a row, so some pairs of types come out the same (`E<F..>` and `E<F>..`,
   `E<G.B>` and `E<G>.B`, `A<B>` and a struct `A_g_B`). The first type to
