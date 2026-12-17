@@ -69,6 +69,9 @@ enum TypeKind {
     TY_VOID,        // Typecheck-created: the "type" of statements and valueless blocks.
 };
 
+// No value occupies more bytes, and no array has more elements (§10.4).
+inline constexpr int64_t MAX_VALUE_SIZE = int64_t(1) << 48;
+
 enum ArrayKind {
     A_FIXED,       // T[k]           sizeexpr = k, a constant expression
     A_VAR,         // T[] / T[u8]    lenstorage = length field storage, -1 = default

@@ -950,6 +950,8 @@ struct TypeCheck {
             if (v < 0) Error(a->sizeexpr, "array size cannot be negative");
             a->size = v;
         }
+        if (a->sizeexpr && a->size > MAX_VALUE_SIZE)
+            Error(a->sizeexpr, cat("array size ", a->size, " exceeds the 2^48 element limit (§10.4)"));
         return a->size;
     }
 
@@ -2269,6 +2271,8 @@ struct TypeCheck {
 
     void MustFit(Val &v, Node *n, TypeExpr *dt);
     void CheckArrayCount(Node *n, TypeExpr *t, int64_t count) {
+        if (count > MAX_VALUE_SIZE)
+            Error(n, cat("array length ", count, " exceeds the 2^48 element limit (§10.4)"));
         if (!t || t->kind != TY_ARRAY) return;
         auto a = t->arr;
         auto ls = a->akind == A_VAR ? (a->lenstorage < 0 ? IS_U32 : (IntStorage)a->lenstorage)

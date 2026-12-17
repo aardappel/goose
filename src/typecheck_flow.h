@@ -2178,13 +2178,13 @@ inline void TypeCheck::CheckFor(ForLoop *x) {
         // fixed-size or static-capacity array's length bounds them, anything
         // else's only the largest length there is (§10.4).
         if (idxtype && (x->iterkind == IK_ARRAY || x->iterkind == IK_SLICE)) {
-            auto len = int64_t(1) << 48;
+            auto len = MAX_VALUE_SIZE;
             if (t->kind == TY_ARRAY &&
                 (t->arr->akind == A_FIXED || (t->arr->akind == A_LIMITED && t->arr->sizeexpr)))
                 len = ArraySize(t->arr);
             if (len > 0 && !FitsIntStorage(len - 1, false, idxtype->intstorage))
                 Error(x, cat("an index into ", TypeStr(t), " can reach ",
-                             len == int64_t(1) << 48 ? string("2^48 - 1") : cat(len - 1),
+                             len == MAX_VALUE_SIZE ? string("2^48 - 1") : cat(len - 1),
                              ", which ", TypeStr(idxtype), " does not hold; bind the index as "
                              "an i64 and convert it with `as` (§6.5)"));
         }
