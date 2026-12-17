@@ -589,6 +589,12 @@ inline Val AsCast::Check(TypeCheck &tc, TypeExpr *) {
         totype = ov.type = tt;
         return ov;
     }
+    if (tt->lq) {
+        tc.ValidateLinear(tt, line, VT_LOCAL);
+        if (!tc.InTrusted())
+            tc.Error(this, cat("a numeric cast cannot create a ", tc.TypeStr(tt),
+                               ": only a trusted fn may begin a linear obligation"));
+    }
     if (tt->kind == TY_INT && tt->intstorage == IS_VARINT)
         tc.Error(this, "cannot cast to varint (varints are written at construction only)");
     if (tt->kind != TY_INT && tt->kind != TY_FLT)
