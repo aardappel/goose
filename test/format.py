@@ -204,6 +204,13 @@ def check_cli(exe, root):
     expect("leaves a formatted file and its time alone",
            code == 0 and int(f.stat().st_mtime) == old, f"exit {code}: {out}{err}")
 
+    sibling = write("collision.goose.format-tmp", "preserve me")
+    target = write("collision.goose", messy)
+    code, out, err = run(exe, [target])
+    expect("leaves an existing temporary file alone",
+           code == 0 and target.read_text() == tidy and sibling.exists() and
+           sibling.read_text() == "preserve me", f"exit {code}: {out}{err}")
+
     # --check lists what is not formatted and writes nothing.
     g = write("two.goose", messy)
     code, out, err = run(exe, ["--check", f, g])

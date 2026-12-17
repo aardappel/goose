@@ -10,6 +10,7 @@
 // before a closing bracket, and a parse to the same dump and documentation.
 // Format is pure, so the language server can call it as well.
 #pragma once
+#include <cerrno>
 
 namespace goose {
 
@@ -963,14 +964,20 @@ inline bool WriteFormatted(const string &path, const string &text) {
     if (ec) target = filesystem::path(path);
     auto perms = filesystem::status(target, ec).permissions();
     if (ec || (perms & filesystem::perms::owner_write) == filesystem::perms::none) return false;
-    auto tmp = target.string() + ".format-tmp";
-    auto f = fopen(tmp.c_str(), "wb");
+    // An existing sibling may be another writer's or unrelated to formatting.
+    auto stem = target.string() + ".format-tmp";
+    auto tmp = stem;
+    auto f = fopen(tmp.c_str(), "wbx");
+    for (int i = 1; !f && errno == EEXIST && i < 8; i++) {
+        tmp = cat(stem, ".", i);
+        f = fopen(tmp.c_str(), "wbx");
+    }
     if (!f) return false;
     auto ok = fwrite(text.data(), 1, text.size(), f) == text.size();
     ok = fclose(f) == 0 && ok;
     if (ok) {
         filesystem::permissions(filesystem::path(tmp), perms, ec);
-        ok = !RenamePath(tmp, target.string());
+        ok = !ec && !RenamePath(tmp, target.string());
     }
     if (!ok) filesystem::remove(filesystem::path(tmp), ec);
     return ok;
