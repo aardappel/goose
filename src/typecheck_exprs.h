@@ -342,6 +342,10 @@ inline Val TypeCheck::ContainerRead(LVal lv) {
 // the body runs (HoldForSequence).
 template<typename F> void TypeCheck::ForOperands(Node *n, F f) {
     if (auto c = Is<Call>(n)) {
+        // A lowered coroutine call runs as its block (CheckLoweredCall),
+        // whose StructLit holds the cloned arguments; the original callee
+        // and args remain as written for diagnostics.
+        if (c->lowered) return;
         auto builtin = c->builtin >= 0;
         auto member = builtin && (BuiltinByKind(c->builtin).flags & BF_MEMBER);
         auto repl = builtin && c->builtin == B_REPLACE;
@@ -425,7 +429,7 @@ inline int TypeCheck::OperandIndex(Node *parent, Node *child, int next) {
         if (u < al->elems.size()) guess = al->elems[u];
     } else if (auto sl = Is<StructLit>(parent)) {
         if (u < sl->inits.size()) guess = sl->inits[u].val;
-    } else if (auto c = Is<Call>(parent)) {
+    } else if (auto c = Is<Call>(parent); c && !c->lowered) {
         if (Is<Dot>(c->callee)) u--;
         if (u < c->args.size()) guess = c->args[u];
     }
