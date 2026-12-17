@@ -1045,6 +1045,7 @@ def check_lsp_protocol(exe, base):
     if code != 0:
         raise RuntimeError(f"goose lsp exited with {code}:\n{tc.decode(two.p.stderr.read())}")
     check_buffer_imports(exe, base / "buffer_imports")
+    check_import_completion(exe, base / "import_completion")
     check_position_encodings(exe, fixtures, fail)
     check_unchanged_and_checkfree(exe, base / "unchanged_and_checkfree", fail)
 
@@ -1777,6 +1778,80 @@ def check_buffer_imports(exe, base):
             code = client.p.wait(timeout=30)
             if code != 0:
                 raise RuntimeError(f"buffer import server exited with {code}:\n{tc.decode(client.p.stderr.read())}")
+
+
+def check_import_completion(exe, base):
+    """Completion on an `import` line, one component at a time: the modules
+    and directories of the program, a declared package and the standard
+    library, a buffer not on disk among them, and nothing an import cannot
+    name."""
+    base = Path(base).resolve()
+    if base.exists():
+        shutil.rmtree(base)
+    for f in ("main", "helper", "bad-name", "fn", "sub/nested", "sub/deeper/renderer",
+              "deps/tool", "deps/util", "other/extra", "other/util"):
+        path = base / f"{f}.goose"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("", encoding="utf-8")
+    stdlib = base / "stdlib"
+    stdlib.mkdir()
+    (stdlib / "custom_only.goose").write_text("", encoding="utf-8")
+    self_dir = base / "self"
+    self_dir.mkdir()
+    (self_dir / "json.goose").write_text("", encoding="utf-8")
+    (self_dir / "helper.goose").write_text("", encoding="utf-8")
+    uri = uri_of(base / "main.goose")
+    client = Client(exe, base)
+    try:
+        client.request("initialize", {
+            "capabilities": {},
+            "initializationOptions": {"entryFiles": [str(base / "main.goose")],
+                                      "stdlib": str(stdlib)}})
+        client.send("initialized", {}, request=False)
+        for u in (uri, uri_of(base / "sub" / "unsaved.goose")):
+            client.send("textDocument/didOpen", {"textDocument": {
+                "uri": u, "languageId": "goose", "version": 1, "text": ""}}, request=False)
+        tool = 'import tool from "./deps";\nimport extra from "./other";\n'
+        for text, has, hasnot in (
+                ("import |", "helper sub std gfx custom_only", "main bad-name fn nested"),
+                ("import |\nlinear struct S { x: i64 }", "helper", ""),
+                ("import sub.|\nroot struct S { x: i64 }", "nested unsaved", "helper std"),
+                ("import .sub.|", "nested", "helper"),
+                ("import sub.deeper.|", "renderer", "helper"),
+                (tool + "import |", "tool extra helper", "util"),
+                (tool + "import tool.|", "util", "helper"),
+                (tool + "import extra.|", "util", "helper"),
+                ("import missing.|", "", "helper"),
+                ("// import |", "print", "helper"),
+                ("fn main() {\n    import |\n}", "main", "helper")):
+            before, after = text.split("|", 1)
+            client.send("textDocument/didChange", {"textDocument": {"uri": uri, "version": 2},
+                                                   "contentChanges": [{"text": before + after}]},
+                        request=False)
+            got = client.request("textDocument/completion", {
+                "textDocument": {"uri": uri}, "position": {
+                    "line": before.count("\n"), "character": len(before.split("\n")[-1])}})
+            labels = {item["label"] for item in got["items"]}
+            if not labels.issuperset(has.split()) or labels.intersection(hasnot.split()):
+                raise RuntimeError(f"completion at {text!r} gives {sorted(labels)}")
+
+        # A file named json.goose does not offer json as the standard
+        # library's module: there the name resolves to the file itself.
+        self_uri = uri_of(self_dir / "json.goose")
+        client.send("textDocument/didOpen", {"textDocument": {
+            "uri": self_uri, "languageId": "goose", "version": 1, "text": "import \n"}},
+            request=False)
+        got = client.request("textDocument/completion", {
+            "textDocument": {"uri": self_uri}, "position": {"line": 0, "character": 7}})
+        labels = {item["label"] for item in got["items"]}
+        if "json" in labels or "helper" not in labels:
+            raise RuntimeError(f"completion in json.goose offers json or loses helper: {sorted(labels)}")
+    finally:
+        client.request("shutdown", None)
+        client.send("exit", request=False)
+        code = client.p.wait(timeout=30)
+        if code != 0:
+            raise RuntimeError(f"module completion server exited with {code}:\n{tc.decode(client.p.stderr.read())}")
 
 
 def check_position_encodings(exe, fixtures, fail):

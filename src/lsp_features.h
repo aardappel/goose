@@ -2298,7 +2298,7 @@ inline bool SelectionRanges(Workspace &ws, const Json &params, JsonOut &j) {
 // LSP CompletionItemKind.
 enum CompletionKind {
     CK_METHOD = 2, CK_FUNCTION = 3, CK_FIELD = 5, CK_VARIABLE = 6, CK_MODULE = 9, CK_PROPERTY = 10,
-    CK_ENUM = 13, CK_KEYWORD = 14, CK_ENUMMEMBER = 20, CK_CONSTANT = 21, CK_STRUCT = 22,
+    CK_ENUM = 13, CK_KEYWORD = 14, CK_FOLDER = 19, CK_ENUMMEMBER = 20, CK_CONSTANT = 21, CK_STRUCT = 22,
     CK_TYPEPARAMETER = 25
 };
 
@@ -2593,6 +2593,78 @@ inline void MemberCompletions(const Located &loc, size_t dotpos, Completions &ou
     }
 }
 
+// On an `import` line, the modules and directories of the one directory the
+// components before the cursor name, in each place ParseProgram looks, in
+// its order: the importing file's package and relative directory, the
+// packages the root declared, the blessed packages by name, and the standard
+// library. A buffer not on disk counts as a module too. No directory is
+// walked deeper than that one. False where the text is not an import name,
+// a function's body or a comment included.
+inline bool ImportCompletions(Workspace &ws, const Located &loc, size_t start, Completions &out) {
+    auto &ast = *loc.an->ast;
+    auto &text = loc.fi->text.text;
+    auto line = string_view(text).substr(0, start);
+    line.remove_prefix(line.rfind('\n') + 1);
+    auto skipblanks = [&] { while (!line.empty() && (line[0] == ' ' || line[0] == '\t')) line.remove_prefix(1); };
+    skipblanks();
+    if (line.size() < 7 || line.substr(0, 6) != "import" || IsIdentCont(line[6]) ||
+        !FunctionsAround(*loc.an, *loc.fi, start).empty())
+        return false;
+    line.remove_prefix(6);
+    skipblanks();
+    auto relative = !line.empty() && line[0] == '.';
+    if (relative) line.remove_prefix(1);
+    string sub;   // The components before this one, each with its slash.
+    for (auto c : line) {
+        if (c != '.' && !IsIdentCont(c)) return false;
+        sub += c == '.' ? '/' : c;
+    }
+    auto &self = ast.sources[(size_t)loc.fi->fileidx].first;
+    auto selfkey = PathKey(self);
+    auto list = [&](const string &dir, const string &detail) {
+        auto add = [&](const string &path, const string &name, int kind) {
+            if (name.empty() || !IsIdentStart(name[0]) || LookupKeyword(name) != T_IDENT ||
+                !all_of(name.begin(), name.end(), [](char c) { return IsIdentCont(c); }))
+                return;
+            if (PathKey(path) == selfkey) out.seen.insert(name);
+            else out.Add(name, kind, 0, detail);
+        };
+        std::error_code ec;
+        for (filesystem::directory_iterator it(filesystem::path(dir), ec), end;
+             !ec && it != end; it.increment(ec)) {
+            auto &p = it->path();
+            std::error_code fec;
+            auto isdir = it->is_directory(fec);
+            if (fec) continue;
+            if (isdir) add(p.string(), p.filename().string(), CK_FOLDER);
+            else if (p.extension() == ".goose") add(p.string(), p.stem().string(), CK_MODULE);
+        }
+        for (auto &[key, doc] : ws.open) {
+            if (PathKey(DirOf(doc.path)) != PathKey(dir) ||
+                filesystem::path(doc.path).extension() != ".goose")
+                continue;
+            add(doc.path, PathStem(doc.path), CK_MODULE);
+        }
+    };
+    if (relative) {
+        list(cat(DirOf(self), sub), "relative module");
+        return true;
+    }
+    auto pkg = (size_t)ast.filepkg[(size_t)loc.fi->fileidx];
+    list(cat(ast.packages[pkg].root, sub), "module");
+    for (size_t i = 1; i < ast.packages.size(); i++) {
+        auto &p = ast.packages[i];
+        if (i == pkg || p.stdlib) continue;
+        if (sub.empty()) out.Add(p.name, CK_MODULE, 0, "package");
+        else if (sub.rfind(p.name + "/", 0) == 0)
+            list(cat(p.root, sub.substr(p.name.size() + 1)), cat("package ", p.name));
+    }
+    if (sub.empty())
+        for (auto &b : BlessedTable()) out.Add(b.import, CK_MODULE, 0, cat("package ", b.package));
+    for (auto &dir : ws.stdlibdirs) list(cat(dir, sub), "standard library");
+    return true;
+}
+
 inline bool Completion(Workspace &ws, const Json &params, JsonOut &j) {
     Located loc;
     if (!Locate(ws, params, loc)) return false;
@@ -2603,7 +2675,8 @@ inline bool Completion(Workspace &ws, const Json &params, JsonOut &j) {
     auto start = offset;
     while (start > 0 && IsIdentCont(text[start - 1])) start--;
     Completions out;
-    if (start > 0 && text[start - 1] == '.' && !(start > 1 && text[start - 2] == '.')) {
+    if (ImportCompletions(ws, loc, start, out)) {
+    } else if (start > 0 && text[start - 1] == '.' && !(start > 1 && text[start - 2] == '.')) {
         MemberCompletions(loc, start - 1, out);
     } else if (start > 1 && text[start - 1] == ':' && text[start - 2] == ':') {
         auto nsend = start - 2;
