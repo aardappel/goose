@@ -571,8 +571,11 @@ inline vector<OutLine> Lines(const vector<Item> &items, const unordered_map<int,
     return out;
 }
 
-// The formatted text of `src`, whose tokens carry `roles`.
-inline string Layout(const string &src, const vector<pair<const char *, uint8_t>> &roles) {
+// The formatted text of `src`, whose tokens carry `roles`. For range
+// formatting, record the source lines [first, last) of each output line,
+// grouping the lines of a multi-line token into one span.
+inline string Layout(const string &src, const vector<pair<const char *, uint8_t>> &roles,
+                     vector<pair<size_t, size_t>> *spans) {
     auto items = Collect(src, roles);
     auto out = Lines(items, {});
     // Tables, as gofmt lines them up: a run of consecutive lines that declare
@@ -636,8 +639,17 @@ inline string Layout(const string &src, const vector<pair<const char *, uint8_t>
         a = b;
     }
     string s;
+    if (spans) spans->clear();
+    size_t line = 0;
     for (size_t k = 0; k < out.size(); k++) {
         auto &l = out[k];
+        if (spans) {
+            line += (size_t)l.orignl;
+            if (l.blank) spans->push_back({ line - 1, line });
+            auto first = line;
+            line += (size_t)count(l.text.begin(), l.text.end(), '\n');
+            spans->push_back({ first, line + 1 });
+        }
         s.append((size_t)l.blank, '\n');
         s += l.text;
         if (!l.comment.empty()) {
@@ -776,7 +788,8 @@ inline string CheckSame(const string &in, const string &out, const string &filen
 // `src` formatted. A file that does not parse is not formatted: its
 // diagnostics say why. `verify_idempotent` checks as well that formatting
 // the result again changes nothing.
-inline FormatResult Format(string_view input, const string &filename, bool verify_idempotent = false) {
+inline FormatResult Format(string_view input, const string &filename, bool verify_idempotent = false,
+                           vector<pair<size_t, size_t>> *spans = nullptr) {
     FormatResult r;
     string src(input);
     StripBom(src);
@@ -811,7 +824,7 @@ inline FormatResult Format(string_view input, const string &filename, bool verif
         return r;
     }
     try {
-        r.text = format::Layout(text, roles);
+        r.text = format::Layout(text, roles, spans);
     } catch (CompileError &e) {
         r.internal = e.msg;
         return r;

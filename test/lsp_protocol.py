@@ -1688,7 +1688,14 @@ def check_editor_features(client, fixtures, open_fixture, queries, fail):
     # with no final newline: a range on the line before the last leaves the
     # last alone. Positions past the end, or negative, are no crash: past
     # the end is the end; a range wholly before the start has no edits.
+    raw_string = 'fn main() {\nlet s = """\nhello\nworld\n""";\nprint(s);\n}\n'
     for text, rng, want in (
+            ("fn main() {\nprint(1);\n    print(1);\n    print(1);\nprint(1);\n}\n",
+             ((1, 0), (2, 0)), {1: "    print(1);\n"}),
+            (raw_string, ((2, 0), (3, 0)), {}),
+            (raw_string, ((4, 0), (6, 0)), {5: "    print(s);\n"}),
+            (raw_string, ((1, 0), (5, 0)), {1: '    let s = """\n', 2: "    hello\n",
+                                           3: "    world\n", 4: '    """;\n'}),
             ("fn main() {\n  let a = 1;\n\n\n\n      let b = 2;\n        let c = 3;\n    print(a, b, c);\n}\n",
              ((5, 0), (6, 0)), {5: "    let b = 2;\n"}),
             ("fn main() {\n  let a = 1;\n  print(a);\n}", ((1, 0), (2, 0)), {1: "    let a = 1;\n"}),
@@ -1712,7 +1719,7 @@ def check_editor_features(client, fixtures, open_fixture, queries, fail):
             got = client.request("textDocument/onTypeFormatting", {**edoc, "position": {
                 "line": rng[0][0], "character": rng[0][1]}, "ch": ";"}, raw=True)
             have = {e["range"]["start"]["line"]: e["newText"] for e in got.get("result") or []}
-            if "error" in got or any(l != rng[0][0] for l in have):
+            if "error" in got or any(l != rng[0][0] for l in have) or (text == raw_string and have):
                 fail(f"on-type formatting on line {rng[0][0]} of {text!r}", got)
         got = client.request("textDocument/onTypeFormatting", {**edoc, "position": {"line": -3, "character": 0},
                                                                "ch": ";"}, raw=True)
