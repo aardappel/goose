@@ -3465,7 +3465,7 @@ order-independent. Spec §7.1.
   call views the same storage. The compiler checks each call, and where two
   arguments are the caller's own parameters, the caller must declare one of
   them `distinct` as well. A `par for` or `simd for` body may then read
-  `src` beside the loop variable's index while writing `out`
+  `src` beside the iteration's index while writing `out`
   ([section 22](#22-threads)). The type must hold a reference or slice.
 * A reference parameter, `n: i64&`, binds an lvalue of the pointee type
   without `&`. A slice parameter takes every array kind. A by-value
@@ -4521,14 +4521,14 @@ import std;
 
 let P = 4;                                  // partitions: one chunk per iteration
 
-fn saxpy(ys: f32[:], xs: const f32[:], a: f32) {
+fn saxpy(ys: distinct f32[:], xs: const f32[:], a: f32) {
     assert(xs.len == ys.len);
     par simd for &y, i in ys { y = a * xs[i] + y; }   // y is ys[i]: this iteration's
 }
 
 // Keep the values above a threshold: each iteration fills its own chunk of
 // the output and reports how many, and the caller compacts.
-fn filter(vals: const i64[:], keep: i64[:], counts: i64[:], threshold: i64) {
+fn filter(vals: const i64[:], keep: distinct i64[:], counts: distinct i64[:], threshold: i64) {
     assert(keep.len == vals.len && counts.len == P);
     par for k in P {
         let src = vals.chunk(k, P);         // a read-only view
@@ -4539,7 +4539,7 @@ fn filter(vals: const i64[:], keep: i64[:], counts: i64[:], threshold: i64) {
     }
 }
 
-fn count_and_sum(xs: const f64[:], partial: f64[:]) -> i64 {
+fn count_and_sum(xs: const f64[:], partial: distinct f64[:]) -> i64 {
     var nonzero = 0;                        // an integer reduction: exact in any order
     par for k in P {
         var acc = 0.0;
@@ -4605,10 +4605,21 @@ Inside the body, with `i` the loop variable:
   globals, is read-only, as a by-value `for` binding is. A function called
   from the body is handed such values read-only and is checked that way.
 * An iteration writes what it owns: the element a `for &x` binds, the
-  element `a[i]` of a captured array, a chunk `a.chunk(i, n)` or
-  `a.chunk_at(bounds, i)` of one ([section 5](#5-the-array-family)), paths
-  into those, and its own locals. `a[i + 1]` and a slice `a[lo..hi]` taken
-  in the body are not owned; the compiler says so where you write to them.
+  element `a[i]` of a captured array at the iteration's index `i` (the
+  index binder of a sequence loop, not its element), a chunk `a.chunk(i,
+  n)` or `a.chunk_at(bounds, i)` of one ([section 5](#5-the-array-family)),
+  paths into those that stay inside the element or chunk, and its own
+  locals. `a[i + 1]` and a slice `a[lo..hi]` taken in the body are not
+  owned; the compiler says so where you write to them.
+* What is owned is a place of one array's own storage. An array is owned
+  one way in a loop, by its elements or by the chunks of one partition,
+  whose count or bounds must not depend on `i` or on the body's variables.
+  Two arrays both owned at `i`, one of them written, must be two storages:
+  `a[1..]` and `a[..n]` are two views of one, and equal indices into them
+  are not one element, so two such parameters need `distinct` on one of
+  them, as `saxpy`'s `ys` above. And a reference or slice stored in the
+  owned element points wherever it was made to point: writing through it
+  is refused, and reading through it is reading that storage.
 * A captured integer `var` that the body only updates, with one of `+=`
   `-=` `*=` `&=` `|=` `^=` `++` `--`, or only as `x = min(x, e)` or `x =
   max(x, e)` with `std`'s `min` and `max` and the variable first, is a
@@ -4640,8 +4651,8 @@ Inside the body, with `i` the loop variable:
   cannot inline is rejected there: a `recursive` one, a `simd fn`, a call
   dispatched over an enum's variants, or a function calling one of those.
   An `extern fn` stays a call, and usually leaves the loop scalar.
-* An array the iterations write is read only at the loop variable's index
-  (and for its length), and so is any array that might be the same storage.
+* An array the iterations write is read only at the iteration's index (and
+  for its length), and so is any array that might be the same storage.
   Two parameters may be the same storage unless one of them is declared
   `distinct` ([Parameters](#parameters)), which every call is then checked
   for: a call that hands the same array to both is rejected at the call, and

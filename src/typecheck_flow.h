@@ -2049,6 +2049,9 @@ inline void TypeCheck::CheckFor(ForLoop *x) {
     Prov iterprov;   // What a reference binding points into.
     ReadBack contents;   // Where the elements point, when the array is a temporary.
     auto intemp = false;
+    // The sequence is a slice, or was reached through a loaded reference or
+    // slice: its storage is behind a view, not a variable's own (ParOwned).
+    auto seqview = false;
     // A binder's written integer type (§6.5).
     auto written = [&](TypeExpr *te, const char *what) -> TypeExpr * {
         if (!te) return nullptr;
@@ -2157,6 +2160,7 @@ inline void TypeCheck::CheckFor(ForLoop *x) {
                              ParName(x), " yet"));
             if (intemp) NoRelRefTempRead(x->iter, t, elem);
             x->iterkind = t->kind == TY_ARRAY ? IK_ARRAY : IK_SLICE;
+            seqview = t->kind == TY_SLICE || iv.throughload;
             // Non-fixed elements bind by reference either way (§4.1).
             if (x->byref && ClassOf(elem) != SC_FIXED && !InGenericCode()) {
                 Warn(x, "redundant &: elements of this type bind by reference without it "
@@ -2260,6 +2264,8 @@ inline void TypeCheck::CheckFor(ForLoop *x) {
                                    intemp ? &contents : nullptr, slotread, true);
             iterprov.TakeAlts(rb);
             for (auto &a : iterprov.alts) a.slotread = slotread;
+            iterprov.throughload = true;
+            ParLoaded(iterprov, x->iter);
         }
         auto vd = NewVar(x->var, bindtype, x->line, false, x->vdef);
         vd->assigned = vd->maybeassigned = true;
@@ -2290,10 +2296,24 @@ inline void TypeCheck::CheckFor(ForLoop *x) {
         if (x->iterkind == IK_RANGE) CoroForVars(x, x->iter->exprtype, x->iter->exprtype);
         else if (x->iterkind == IK_COUNT) CoroForVars(x, x->iter->exprtype, x->iter->exprtype);
         else CoroForVars(x, ast.inttypes[IS_I64], nullptr);
-        // The elements a `for &x` hands out are the iterations' writes.
-        if (ps.pb && byref)
-            for (auto &a : seqprov.alts)
-                if (a.root && !IsTemp(a.root)) ps.pb->written.insert(a.root);
+        // The loop's own sequence: iteration i owns its element, which a
+        // `for &x` hands out to write.
+        if (ps.pb && (x->iterkind == IK_ARRAY || x->iterkind == IK_SLICE)) {
+            auto p = x->iter;
+            for (;;) {
+                if (auto u = Is<Unary>(p); u && u->op == T_BITAND) p = u->child;
+                else if (auto d = Is<Dot>(p)) p = d->obj;
+                else if (auto ix = Is<Index>(p)) p = ix->obj;
+                else break;
+            }
+            auto id = Is<Ident>(p);
+            auto o = ParOwned(id ? id->vdef : nullptr, x->iter, seqprov, seqview, x->iter);
+            if (byref) {
+                o->written = true;
+                for (auto &a : seqprov.alts)
+                    if (a.root && !IsTemp(a.root)) ps.pb->written.insert(a.root);
+            }
+        }
         CheckLoopBody(x->body);
         if (ps.pb) CheckParBody(x, *ps.pb);
     });
@@ -3428,7 +3448,8 @@ inline void TypeCheck::CheckRebind(Assign *a, LVal &lv) {
 
 // Provenance for writing the pointee of the reference at lv.
 inline bool TypeCheck::PointeeWritable(LVal &lv, Node *at) {
-    if (lv.parcapt) return false;   // The pointee is the parent's storage (§11.3).
+    // The pointee is the parent's storage (§11.3).
+    if (lv.parcapt || lv.parloaded) return false;
     if (lv.var) {
         RequireAssigned(lv.var, at);
         return lv.var->ref.writable;
@@ -3740,11 +3761,16 @@ inline void TypeCheck::ReapplyParCapture(LVal &lv) {
     lv.writable = false;
 }
 
-inline bool TypeCheck::IsParBinder(Node *idx) {
+// The iteration's index: the binder of a range or count, or the index
+// binder of a sequence loop, whose element binder is a value two
+// iterations may share.
+inline bool TypeCheck::IsParIndex(Node *idx) {
     auto pb = CurParBody();
     auto id = Is<Ident>(idx);
-    return pb && id && id->vdef &&
-           (id->vdef == pb->loop->vdef || (pb->loop->idxdef && id->vdef == pb->loop->idxdef));
+    if (!pb || !id || !id->vdef) return false;
+    auto l = pb->loop;
+    auto seq = l->iterkind == IK_ARRAY || l->iterkind == IK_SLICE;
+    return id->vdef == (seq ? l->idxdef : l->vdef);
 }
 
 // A mention of a captured variable that no other iteration's writes can
@@ -3763,9 +3789,75 @@ inline void TypeCheck::ParOwnedUse(VarDef *vd, Node *at) {
         }
 }
 
+// An element or chunk the iteration owns, of the array `path` names
+// (ParBody::Owned); `shape` is a chunk's partition as written.
+inline TypeCheck::ParBody::Owned *TypeCheck::ParOwned(VarDef *var, Node *path, const Roots &roots,
+                                                      bool view, Node *at, const string &shape) {
+    auto pb = CurParBody();
+    if (!pb) return nullptr;
+    ParBody::Owned o;
+    o.var = var;
+    o.path = ExprStr(path);
+    o.roots = roots;
+    o.view = view;
+    o.chunk = !shape.empty();
+    o.shape = shape;
+    o.at = at;
+    pb->owned.push_back(o);
+    return &pb->owned.back();
+}
+
+// The partition a chunk at the iteration's index is owned within is the
+// loop's, the same in every iteration: an expression of the binders or
+// of the body's own variables is refused.
+inline void TypeCheck::ParInvariant(Node *e, const char *what) {
+    auto pb = CurParBody();
+    if (!pb) return;
+    function<void(Node *)> walk = [&](Node *n) {
+        if (!n) return;
+        if (auto id = Is<Ident>(n); id && id->vdef && pb->locals.count(id->vdef))
+            Error(n, cat(what, " must be the same in every iteration of a ", ParName(pb->loop),
+                         ", whose chunks are disjoint only within one partition (§11.3): ",
+                         id->name, " is the iteration's own"));
+        n->Children(walk);
+    };
+    walk(e);
+}
+
+// A reference or slice loaded out of storage inside a par for body points
+// where that storage said, which is the enclosing function's or the
+// program's unless every root is the iteration's own: no iteration owns
+// it, so a write through it is refused (ParCapturedWrite), and a read is
+// a free use of its roots (CheckParBody).
+inline void TypeCheck::ParLoaded(Prov &p, Node *at) {
+    auto pb = CurParBody();
+    if (!pb) return;
+    auto loaded = false;
+    for (auto &a : p.alts) {
+        if (!a.root || IsTemp(a.root) || !ParCaptured(a.root)) continue;
+        pb->loadeduses[a.root].push_back(at ? at : pb->loop);
+        loaded = true;
+    }
+    if (!loaded) return;
+    p.parloaded = true;
+    p.writable = false;
+}
+
 // A length or capacity: nothing the body may do changes it.
 inline void TypeCheck::ParLengthRead(const Val &recv, Node *at) {
     if (recv.parcapt) ParOwnedUse(recv.parcapt, at);
+    auto pb = CurParBody();
+    if (!recv.parloaded || !pb) return;
+    for (auto &a : recv.alts) {
+        auto it = pb->loadeduses.find(a.root);
+        if (it == pb->loadeduses.end()) continue;
+        auto &uses = it->second;
+        for (size_t i = uses.size(); i-- > 0;)
+            if (uses[i] == at) {
+                uses.erase(uses.begin() + i);
+                break;
+            }
+    }
 }
 
 // A captured variable of a type a reduction may have: a local var of the
@@ -3781,7 +3873,18 @@ inline bool TypeCheck::ReducibleVar(const VarDef *vd) {
 // call is resolved (ParCapturedAssign): it may be `x = min(x, e)`.
 inline void TypeCheck::ParCapturedWrite(Node *at, Node *target, LVal &lv, TType op, Node *rhs) {
     auto pb = CurParBody();
-    if (!pb || !lv.parcapt) return;
+    if (!pb) return;
+    if (!lv.parcapt) {
+        if (!lv.parloaded || lv.writable) return;
+        VarDef *into = nullptr;
+        for (auto &a : lv.alts)
+            if (a.root && !IsTemp(a.root) && ParCaptured(a.root) && !into) into = a.root;
+        Error(at, cat("this path writes through a reference or slice loaded out of storage, into ",
+                      into ? ClassParamName(into) : "the enclosing function's storage",
+                      ", which no iteration of this ", ParName(pb->loop), " owns: owning an "
+                      "element or chunk does not extend to what the references and slices "
+                      "stored in it point at (§11.3)"));
+    }
     auto vd = lv.parcapt;
     if (lv.var == vd) {
         auto reducible = ReducibleVar(vd);
@@ -3803,7 +3906,7 @@ inline void TypeCheck::ParCapturedWrite(Node *at, Node *target, LVal &lv, TType 
     if (!lv.writable)
         Error(at, cat("this path writes into ", vd->name, ", which the enclosing ", owner,
                       " owns: the body of a ", ParName(pb->loop), " writes a captured array "
-                      "only through its `for &x` element, at the loop variable's index, or "
+                      "only through its `for &x` element, at the iteration's index, or "
                       "through a chunk at it (§11.3)"));
 }
 
@@ -3885,7 +3988,11 @@ inline void TypeCheck::NoteWrite(const Roots &r, VarDef *basevar) {
     for (auto &a : r.alts) {
         auto root = a.root;
         if (!root || IsTemp(root)) continue;
-        if (pb && !pb->locals.count(root)) pb->written.insert(root);
+        if (pb && !pb->locals.count(root)) {
+            pb->written.insert(root);
+            for (auto &o : pb->owned)
+                for (auto &b : o.roots.alts) o.written = o.written || b.root == root;
+        }
         outer(root);
     }
     outer(basevar);
@@ -4048,6 +4155,43 @@ inline void TypeCheck::CheckParBody(ForLoop *x, ParBody &pb) {
     walk(x->body);
     x->reductions = pb.reductions;
     x->parwritten.assign(pb.written.begin(), pb.written.end());
+    // What the iterations own is of one array's own storage: an array is
+    // owned one way, and two arrays owned at the index, either of them
+    // written, must be two storages, since equal indices into two views of
+    // one storage need not be one element. Two paths from one variable
+    // that crossed no view are two of its fields.
+    for (size_t i = 0; i < pb.owned.size(); i++) {
+        auto &p = pb.owned[i];
+        for (size_t j = 0; j < i; j++) {
+            auto &q = pb.owned[j];
+            if (p.path == q.path) {
+                if (p.chunk != q.chunk)
+                    Error(p.at, cat(p.path, " is both indexed and chunked at the iteration's index "
+                                    "in this ", what, ": the iterations own an element of an "
+                                    "array or a chunk of it, not both (§11.3)"));
+                if (p.chunk && p.shape != q.shape)
+                    Error(p.at, cat(p.path, " is chunked as ", q.shape, " and as ", p.shape,
+                                    " in this ", what, ": the chunks of one array are disjoint "
+                                    "only within one partition (§11.3)"));
+                continue;
+            }
+            if (!p.view && !q.view && p.var && p.var == q.var) continue;
+            if (!p.written && !q.written) continue;
+            for (auto &a : p.roots.alts)
+                for (auto &b : q.roots.alts) {
+                    if (!MayAlias(a.root, b.root)) continue;
+                    auto both = IsClassRoot(a.root) && IsClassRoot(b.root);
+                    Error(p.at, cat(q.path, " and ", p.path, " are both owned at the iteration's "
+                                    "index in this ", what, ", but ",
+                                    a.root == b.root ? cat("both view ", ClassParamName(a.root))
+                                                     : "may view the same storage",
+                                    ": equal indices into two views need not be one element "
+                                    "(§11.3); ",
+                                    both ? "declare one of the two parameters distinct (§7.1), " : "",
+                                    "index one array for both, or view two arrays"));
+                }
+        }
+    }
     for (auto &[v, uses] : pb.freeuses) {
         if (uses.empty()) continue;
         if (auto op = pb.Reduction(v)) {
@@ -4069,15 +4213,32 @@ inline void TypeCheck::CheckParBody(ForLoop *x, ParBody &pb) {
                 if (!MayAlias(r, w)) continue;
                 if (r == w)
                     Error(uses[0], cat(v->name, " is storage the iterations of this ", what,
-                                       " write (§11.3): read it only at the loop variable's "
-                                       "index, or take what you need from it before the loop"));
+                                       " write (§11.3): read it only at the iteration's index, "
+                                       "or take what you need from it before the loop"));
                 auto both = IsClassRoot(r) && IsClassRoot(w);
                 Error(uses[0], cat(v->name, " may alias ", ClassParamName(w),
                                    ", which the iterations of this ", what, " write (§11.3): ",
                                    both ? "declare one of the two parameters distinct (§7.1), " : "",
-                                   "read it only at the loop variable's index, or take what you "
+                                   "read it only at the iteration's index, or take what you "
                                    "need from it before the loop"));
             }
+    }
+    // A read through a reference or slice loaded out of storage reaches
+    // what no iteration owns (ParLoaded): it must be nothing they write.
+    for (auto &[r, uses] : pb.loadeduses) {
+        if (uses.empty()) continue;
+        for (auto w : pb.written) {
+            if (!MayAlias(r, w)) continue;
+            auto both = r != w && IsClassRoot(r) && IsClassRoot(w);
+            Error(uses[0], cat("this reads through a reference or slice loaded out of storage, "
+                               "into ", ClassParamName(r),
+                               r == w ? "" : cat(", which may alias ", ClassParamName(w)),
+                               ", which the iterations of this ", what, " write (§11.3): owning "
+                               "an element or chunk does not extend to what the references and "
+                               "slices stored in it point at; ",
+                               both ? "declare one of the two parameters distinct (§7.1), or " : "",
+                               "take what you need from it before the loop"));
+        }
     }
 }
 

@@ -697,6 +697,15 @@ struct Prov : Roots {
     // byte view loaded out of one never does. One not stored may cover any
     // that its roots lead to (TypeCheck::GrowShrinkTaint).
     bool freshview = false;
+    // A reference or slice loaded out of storage lies on the path here
+    // (TypeCheck::ReadBackLVal): the places reached are wherever it pointed,
+    // none of them a place of the variable the path started at.
+    bool throughload = false;
+    // Inside a par for body (§11.3), that load was of a reference or slice
+    // into storage of the enclosing function's or the program's, which no
+    // iteration owns: not writable, and a read through it is a free use of
+    // its roots (TypeCheck::ParLoaded).
+    bool parloaded = false;
     int reusable = 0;            // Root is a reusable pool (§5.4): its RU_ kind.
     // Where the path to the pointee crossed a reference or slice: the type of
     // the last one's pointee, which the fields and elements stepped into

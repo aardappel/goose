@@ -5038,12 +5038,27 @@ or count, the index binder of an array form):
   `const` reference (§9.5). A call made from the body hands such a value
   on read-only, and the callee is checked in that instantiation.
 * **An iteration writes what it owns.** The element a `for &x` form binds;
-  the element `a[i]` of a captured array or slice, and any path into it;
-  the run `a.chunk(i, n)` or `a.chunk_at(bounds, i)` of one (§3.3), and any
-  path into it; and the body's own locals, which exist once per iteration.
-  Runs and elements of distinct `i` are disjoint, which is a fact of the
-  builtins, not something the implementation proves; `a[i + 1]` is not
-  owned, and neither is a slice `a[lo..hi]` taken in the body.
+  the element `a[i]` of a captured array or slice at the iteration's index
+  `i`, the binder of a range or count or the index binder of a sequence
+  loop, and any path into it that crosses no reference or slice stored
+  there; the run `a.chunk(i, n)` or `a.chunk_at(bounds, i)` of one (§3.3),
+  and any such path into it; and the body's own locals, which exist once
+  per iteration. Runs and elements of distinct `i` are disjoint, which is a
+  fact of the builtins, not something the implementation proves; `a[i + 1]`
+  is not owned, and neither is a slice `a[lo..hi]` taken in the body.
+  What is owned is a place of one array's own storage, which bounds the
+  rule three ways. An array is owned one way in a loop: by its elements,
+  or by the chunks of one partition, whose count or bounds is the same
+  expression in every iteration, of what the loop captures and not of `i`
+  or of the body's variables. Two arrays both owned at `i`, either of them
+  written, must be two storages: two views such as `a[1..]` and `a[..n]`
+  index one storage at an offset, so equal indices into them are not one
+  element, and two parameters are known apart only by `distinct` (§7.1);
+  two fields of one value are two storages. And ownership stops at a
+  reference or slice stored in the owned place: where it points is storage
+  the element's ownership says nothing about, so a write through it is
+  refused, and a read through it is a read of whatever it may point into,
+  under the rule below.
 * **Reductions.** A captured `var` that the body updates with one compound
   operator, always the same one, and does not otherwise mention, is a
   reduction; so is one the body updates only as `x = min(x, e)` or `x =
@@ -5097,9 +5112,10 @@ or count, the index binder of an array form):
   dispatched over an enum's variants, or of a function that reaches one of
   those. An `extern fn` stays a call, which usually leaves the loop scalar.
 * **No racing reads.** A captured array or slice that the iterations write,
-  through `for &x`, `a[i]` or a chunk, is read in the body only at the loop
-  variable's index or for its length, and so is any captured array or slice
-  that may be the same storage. Two parameters of the function may be the
+  through `for &x`, `a[i]` or a chunk, is read in the body only at the
+  iteration's index or for its length, and so is any captured array or slice
+  that may be the same storage, and so is what a reference or slice loaded
+  out of storage in the body may point into. Two parameters of the function may be the
   same storage unless one of them is `distinct` (§7.1), which every call of
   the function is checked for; a parameter and a global of a type a slice
   can view may be the same storage; a local of the function is never

@@ -6,7 +6,7 @@
 
 var scale = 3;                           // each program instance has its own copy
 
-fn weigh(xs: const i64[:], out: i64[:]) -> i64 {
+fn weigh(xs: const i64[:], out: distinct i64[:]) -> i64 {
     assert(out.len == xs.len);
     var total = 0;
     par for i in xs.len {

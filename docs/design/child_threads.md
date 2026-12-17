@@ -74,8 +74,13 @@ A float `reduce var` is a reduction in a fixed shape of blocks and lanes
 (spec §11.3), the same bits under every chunk count and from every loop
 kind; `min` and `max` reductions are the shape `x = min(x, e)` with `std`'s
 two-argument `min` and `max`, the variable first, an integer unmarked and a
-float as a `reduce var`. Child programs, the proven rule, the SPMD lowering
-and an argmin are not
+float as a `reduce var`. Ownership is of one array's own storage (spec
+§11.3, from a reader's four counterexamples): an array is owned one way,
+its chunks within one partition of an invariant count or bounds, two
+arrays owned at the index must be two storages (two views of one array are
+refused, two parameters need `distinct`), and ownership stops at a
+reference or slice stored in the owned place. Child programs, the proven
+rule, the SPMD lowering and an argmin are not
 implemented;
 `print` in a body stays excluded. Measured on the branch: a warm fork costs
 3-5 µs; a pool of every logical CPU made a tiny loop's fork cost a
@@ -620,11 +625,11 @@ indices, and the only form whose body may hold growable locals
 ([4.5](#45-stackless-and-stackful-bodies)):
 
 ```goose
-fn count_distinct(rows: const i64[:], bits: i64, distinct: i64[:]) {
+fn count_distinct(rows: const i64[:], bits: i64, found: distinct i64[:]) {
     par for k in P {                        // threads; one chunk of rows each
         var table: Slot[>..] = [];          // growable: a child program, which has no lane form
         ...                                 // the body is in section 5
-        distinct[k] = n;
+        found[k] = n;
     }
 }
 ```
@@ -636,7 +641,7 @@ thread's chunk loop is a `simd for`. This is OpenMP's `parallel for simd`
 kernel; it is the form for a flat loop over a large array:
 
 ```goose
-fn saxpy(ys: f32[:], xs: const f32[:], a: f32) {
+fn saxpy(ys: distinct f32[:], xs: const f32[:], a: f32) {
     assert(xs.len == ys.len);
     par simd for &y, i in ys { y = a * xs[i] + y; }
 }
@@ -687,11 +692,18 @@ variable:
   `for` binding is: no assignment, no `push`, no `resize`, no shrink, no
   write through a reference or slice read out of them. The diagnostics are
   the writability rule's.
-* **R2. What this iteration owns is writable.** Three ways to own a place:
+* **R2. What this iteration owns is writable.** Three ways to own a place
+  of one array's own storage, each stopping at a reference or slice stored
+  in the place (where that points, the place's ownership says nothing
+  about), one way per array, and two arrays owned at `i` being two
+  storages (two views of one array, or two parameters without `distinct`,
+  are refused):
   * the element a `for &x` form binds (`x` is `arr[i]`, and no other
     iteration binds it);
   * a chunk a chunking builtin hands out from a captured array or slice
-    with `i` as its index ([4.4](#44-disjoint-writes-structural-first-proven-second));
+    with `i` as its index, within one partition per array whose count or
+    bounds is the same in every iteration
+    ([4.4](#44-disjoint-writes-structural-first-proven-second));
   * a place indexed by an expression of `i` for which the prover shows
     that no other iteration reads or writes it
     ([4.4](#44-disjoint-writes-structural-first-proven-second)); `out[i]`
@@ -742,7 +754,10 @@ Inside a `par for k in n`, `out.chunk(k, n)` is a writable slice of `out`
 that this iteration owns, and `src.chunk(k, n)` is a read-only view of
 `src` (R1) of the same shape. Any number of arrays can be chunked the same
 way, which is how a scan reads one column and writes another, and how a
-probe reads keys, reads a shared table, and writes matches. The equal-parts
+probe reads keys, reads a shared table, and writes matches; each array is
+chunked one way in the loop, within a partition whose count or bounds is
+the same in every iteration, and the arrays are two storages, which for two
+parameters `distinct` on one of them says. The equal-parts
 form is rayon's `par_chunks_mut` ([rayon-chunks]); the bounds form is what
 a partitioned hash table or a CSR row structure needs, and its one check at
 the fork is the price of taking a runtime array as the partition.
@@ -1076,7 +1091,7 @@ declares a growable, so it runs on threads with a stack block each, and
 reports a fixed-size summary per iteration:
 
 ```goose
-fn count_distinct(rows: const i64[:], bits: i64, distinct: i64[:]) {
+fn count_distinct(rows: const i64[:], bits: i64, found: distinct i64[:]) {
     par for k in P {
         let mine = rows.chunk(k, P);
         var table: Slot[>..] = [];              // a nonfixed local: this is a child program
@@ -1088,7 +1103,7 @@ fn count_distinct(rows: const i64[:], bits: i64, distinct: i64[:]) {
         }
         var n = 0;
         for s in table { if s.key != 0 { n++; } }
-        distinct[k] = n;
+        found[k] = n;
     }
 }
 ```
