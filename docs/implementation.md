@@ -6666,12 +6666,16 @@ A marked loop (spec §11.3, `ForLoop::par`) is checked by the rules in
   binding the loop variable from `gs_i` (an index binder as `gs_i -
   gs_base` for a range) or the element `gs_seq[gs_i]`, then the body as any
   function's, through `GenLoopBody`; a `par simd for` puts the pragma on
-  this loop. Fixed-size captures the body may not write come by value
+  this loop. Fixed-size captures the body only reads come by value
   (`ParByValue`), so the loop reads locals where a nested function would
-  reload through pointers a store could alias; resizables, pools, bytes,
-  large fixed values and reduction variables come as a nested function's
-  free variables do. The body is stackless: a `needssp` body is refused
-  with a diagnostic, the checker having admitted no variable-size local.
+  reload through pointers a store could alias; those whose elements or
+  chunks the body writes (`ForLoop::parwritten`, the checker's written
+  roots, remapped by the inliner's `ForLoop::Cp1`), resizables, pools,
+  bytes, large fixed values and reduction variables come as a nested
+  function's free variables do. The body is stackless: a `needssp` body is
+  refused with a diagnostic, the checker having admitted no variable-size
+  local; naming a captured resizable only addresses it, so an `Ident` in a
+  par body does not make it `needssp`.
   `GenParFork`, at the loop's place in the enclosing function, evaluates
   the range or the sequence view once, fills `struct gs_par_env_<fn>` with
   it, the program instance (`gs_gl`) and the capture arguments in

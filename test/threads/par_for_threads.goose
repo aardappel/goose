@@ -45,6 +45,17 @@ fn saxpy(ys: f32[:], xs: const f32[:], a: f32) {
 }
 
 // Rows on threads, the cells of a row in a plain loop; the row is the
+// A growable local of the function, captured and written at the index:
+// the body reaches it in place.
+fn cubes_sum(n: i64) -> i64 {
+    var cubes: i64[>..] = [];
+    cubes.resize(n, 0);
+    par for k in n { cubes[k] = (k % 100) * (k % 100) * (k % 100); }
+    var total = 0;
+    for c in cubes { total += c; }
+    return total;
+}
+
 // iteration's own through chunk.
 fn fill_rows(grid: i64[:], w: i64) {
     let h = grid.len / w;
@@ -95,3 +106,5 @@ fn main() {
     for v in grid { gsum += v; }
     print(gsum, " ", grid[1024 * 100 + 5]);
 }
+
+    print(cubes_sum(N));

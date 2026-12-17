@@ -3990,6 +3990,7 @@ inline void TypeCheck::CheckParBody(ForLoop *x, ParBody &pb) {
     };
     walk(x->body);
     x->reductions = pb.reductions;
+    x->parwritten.assign(pb.written.begin(), pb.written.end());
     for (auto &[v, uses] : pb.freeuses) {
         if (uses.empty()) continue;
         if (auto op = pb.Reduction(v)) {

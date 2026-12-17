@@ -1474,6 +1474,10 @@ NODE(ForLoop)
 NODE_END
 
 enum ExpansionSource { ES_FIELDS, ES_TYPES, ES_CONSTANTS, ES_VARIANTS };
+    // Filled by typecheck for a marked loop: the roots of the captured
+    // places the body writes, its owned elements and chunks (§11.3), which
+    // the body must reach in place (CodeGen::ParByValue).
+    vector<VarDef *> parwritten;
 
 NODE(ConstFor)
     ExpansionSource source = ES_FIELDS;
