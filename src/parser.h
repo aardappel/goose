@@ -753,6 +753,8 @@ struct Parser {
             if (IsNext(T_PAD)) {
                 f.ispad = true;
                 if (lex.tok == T_INTLIT) {
+                    if (lex.iuns || lex.ival > MAX_VALUE_SIZE)
+                        Error("padding exceeds the 2^48 byte limit (§10.4)");
                     f.padsize = lex.ival;
                     lex.Next();
                 }
