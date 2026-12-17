@@ -42,6 +42,12 @@ fn civil_from_days(z: i64) -> i64, i64, i64 {
            doy - (153 * mp + 2) / 5 + 1;
 }
 
+// Day of the week for day z (0 = Sunday .. 6 = Saturday; day 0 is Thursday).
+// Taking % 7 before adding 4 avoids overflow across the full i64 range.
+fn weekday(z: i64) -> i64 {
+    return (z % 7 + 4) % 7;
+}
+
 // The formatter and parser use the same four-digit UTC year range.
 fn time_detail::formattable(t: i64) -> bool {
     return t >= -62167219200 && t <= 253402300799;
@@ -68,6 +74,15 @@ fn format_time(out: u8[>..]&, t: i64) {
     out.append(text);
 }
 
+// Append YYYY-MM-DDTHH:MM:SS.nnnnnnnnnZ for Unix nanoseconds.
+// Every i64 value falls in UTC years 1677-2262, so this never aborts.
+fn format_time_ns(out: u8[>..]&, ns: i64) {
+    format_time(out, div_euclid(ns, 1000000000));
+    out[out.len - 1] = '.';    // Over the Z.
+    format_int(out, ns % 1000000000, 10, 9, '0');
+    out.push('Z');
+}
+
 // The caller checks the field's width. Subtracting '0' in u8 also
 // rejects bytes below '0' because unsigned subtraction wraps.
 fn time_detail::read_two(s: const u8[:]) -> i64 {
@@ -84,52 +99,83 @@ fn time_detail::read_four(s: const u8[:]) -> i64 {
     return hi * 100 + lo;
 }
 
+// Shared RFC 3339 parser returning whole UTC seconds in years 0000-9999,
+// subsecond nanoseconds (0..999999999, truncated past 9 digits), and ok.
+fn time_detail::parse_rfc3339(s: const u8[:]) -> i64, i64, bool {
+    if s.len < 20 || s[4] != '-' || s[7] != '-' ||
+       (s[10] != 'T' && s[10] != 't' && s[10] != ' ') || s[13] != ':' || s[16] != ':' {
+        return 0, 0, false;
+    }
+    let y = read_four(s[..4]);
+    let m = read_two(s[5..7]);
+    let d = read_two(s[8..10]);
+    let h = read_two(s[11..13]);
+    let minute = read_two(s[14..16]);
+    let sec = read_two(s[17..19]);
+    if y < 0 || !time::date_ok(y, m, d) || h < 0 || h > 23 ||
+       minute < 0 || minute > 59 || sec < 0 || sec > 60 { return 0, 0, false; }
+    var pos = 19;
+    var frac: i64 = 0;
+    if s[pos] == '.' {
+        pos++;
+        let start = pos;
+        var scale: i64 = 100000000;
+        while pos < s.len && ascii::is_digit(s[pos]) {
+            if scale > 0 {
+                frac += (s[pos] - '0') * scale;
+                scale /= 10;
+            }
+            pos++;
+        }
+        if pos == start { return 0, 0, false; }
+    }
+    if pos >= s.len { return 0, 0, false; }
+    let zone = s[pos];
+    var offset = 0;
+    if zone == 'Z' || zone == 'z' {
+        if s.len - pos != 1 { return 0, 0, false; }
+    } else {
+        if (zone != '+' && zone != '-') || s.len - pos != 6 || s[pos + 3] != ':' {
+            return 0, 0, false;
+        }
+        let hours = read_two(s[pos + 1..pos + 3]);
+        let minutes = read_two(s[pos + 4..]);
+        if hours < 0 || hours > 23 || minutes < 0 || minutes > 59 { return 0, 0, false; }
+        offset = hours * 3600 + minutes * 60;
+        if zone == '-' { offset = -offset; }
+    }
+    let t = time::days_from_civil(y, m, d) * 86400 + h * 3600 + minute * 60 + min(sec, 59) - offset;
+    if !formattable(t) { return 0, 0, false; }
+    if sec == 60 {
+        if t % 86400 != 86399 { return 0, 0, false; }
+        let _, month, day = time::civil_from_days(div_euclid(t, 86400));
+        if !((month == 6 && day == 30) || (month == 12 && day == 31)) {
+            return 0, 0, false;
+        }
+    }
+    return t, frac, true;
+}
+
 // Parse RFC 3339 to whole Unix seconds, accepting offsets and dropping
 // fractional seconds. A possible leap second (June 30 / December 31 in
 // UTC) maps to the preceding :59; no table of historical leaps is needed.
 fn parse_time(s: const u8[:]) -> i64, bool {
-    if s.len < 20 || s[4] != '-' || s[7] != '-' ||
-       (s[10] != 'T' && s[10] != 't' && s[10] != ' ') || s[13] != ':' || s[16] != ':' {
-        return 0, false;
-    }
-    let y = time_detail::read_four(s[..4]);
-    let m = time_detail::read_two(s[5..7]);
-    let d = time_detail::read_two(s[8..10]);
-    let h = time_detail::read_two(s[11..13]);
-    let minute = time_detail::read_two(s[14..16]);
-    let sec = time_detail::read_two(s[17..19]);
-    if y < 0 || !date_ok(y, m, d) || h < 0 || h > 23 ||
-       minute < 0 || minute > 59 || sec < 0 || sec > 60 { return 0, false; }
-    var pos = 19;
-    if s[pos] == '.' {
-        pos++;
-        let start = pos;
-        while pos < s.len && ascii::is_digit(s[pos]) { pos++; }
-        if pos == start { return 0, false; }
-    }
-    if pos >= s.len { return 0, false; }
-    let zone = s[pos];
-    var offset = 0;
-    if zone == 'Z' || zone == 'z' {
-        if s.len - pos != 1 { return 0, false; }
-    } else {
-        if (zone != '+' && zone != '-') || s.len - pos != 6 || s[pos + 3] != ':' {
-            return 0, false;
-        }
-        let hours = time_detail::read_two(s[pos + 1..pos + 3]);
-        let minutes = time_detail::read_two(s[pos + 4..]);
-        if hours < 0 || hours > 23 || minutes < 0 || minutes > 59 { return 0, false; }
-        offset = hours * 3600 + minutes * 60;
-        if zone == '-' { offset = -offset; }
-    }
-    let t = days_from_civil(y, m, d) * 86400 + h * 3600 + minute * 60 + min(sec, 59) - offset;
-    if !time_detail::formattable(t) { return 0, false; }
-    if sec == 60 {
-        if t % 86400 != 86399 { return 0, false; }
-        let _, month, day = civil_from_days(div_euclid(t, 86400));
-        if !((month == 6 && day == 30) || (month == 12 && day == 31)) {
-            return 0, false;
-        }
-    }
+    let t, _, ok = time_detail::parse_rfc3339(s);
+    if !ok { return 0, false; }
     return t, true;
+}
+
+// Parse RFC 3339 to Unix nanoseconds, accepting offsets and fractional
+// seconds (truncated past 9 digits). Rejects instants outside i64 nanoseconds
+// (1677-09-21T00:12:43.145224192Z through 2262-04-11T23:47:16.854775807Z).
+fn parse_time_ns(s: const u8[:]) -> i64, bool {
+    let t, frac, ok = time_detail::parse_rfc3339(s);
+    if !ok { return 0, false; }
+    if t < -9223372037 || t > 9223372036 { return 0, false; }
+    if t == -9223372037 {
+        if frac < 145224192 { return 0, false; }
+        return -9223372036 * 1000000000 + (frac - 1000000000), true;
+    }
+    if t == 9223372036 && frac > 854775807 { return 0, false; }
+    return t * 1000000000 + frac, true;
 }
