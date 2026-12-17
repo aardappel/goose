@@ -2721,18 +2721,38 @@ struct TypeCheck {
     int deferbodies = 0;
     unordered_map<Defer *, vector<VarDef *>> defermentions;
     // The arrays each body shrinks (NoteDeferShrink), for the exits that run
-    // it after their value is complete (DeferShrinksAtExit).
+    // it after their value is complete (DeferShrinksAtExit), and, for a
+    // grow-only array in scope at the defer, for each exit that runs the body
+    // (DeferShrinksLeaving), with the GrowOnlyShrinkAt arguments that judge it.
     struct DeferShrink {
         VarDef *root;
         TypeExpr *bound;
         bool growonly;
+        bool atexits = false;
+        string op, what;
+        TypeExpr *arr = nullptr;
+        bool viaclass = false;
         bool operator==(const DeferShrink &o) const {
             return root == o.root && bound == o.bound && growonly == o.growonly;
         }
     };
-    unordered_map<Defer *, vector<DeferShrink>> defershrinks;
-    void NoteDeferShrink(VarDef *root, TypeExpr *bound, bool growonly);
+    // Each body's, with the variables in scope at the defer and the store
+    // events the body made.
+    struct DeferShrinks {
+        vector<DeferShrink> list;
+        int vars = 0;
+        pair<size_t, size_t> events { 0, 0 };
+    };
+    unordered_map<Defer *, DeferShrinks> defershrinks;
+    // While DeferShrinksLeaving judges a body's shrink: the end of the
+    // variables ShrinkScanVars walks, and the body's store events, which
+    // follow the shrink as far as that judgment goes (StoredLater).
+    int scanvarsend = INT_MAX;
+    pair<size_t, size_t> laterevents { 0, 0 };
+    void NoteDeferShrink(VarDef *root, TypeExpr *bound, bool growonly, const string &op = {},
+                         const string &what = {}, TypeExpr *arr = nullptr, bool viaclass = false);
     void DeferShrinksAtExit(Node *at, const Val &v, TypeExpr *t, int from, const char *exit);
+    void DeferShrinksLeaving(Node *at, int from);
     void CheckDefer(Defer *d);
     bool InDeferBody();
 
@@ -2948,6 +2968,7 @@ struct TypeCheck {
         size_t classbase = 0;
     } replay;
     bool StoredLater(size_t i) {
+        if (i >= laterevents.first && i < laterevents.second) return true;
         if (i < callorder.base || !callorder.origins) return false;
         auto k = i - callorder.base;
         if (k >= callorder.origins->size()) return false;

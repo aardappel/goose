@@ -1615,7 +1615,7 @@ inline void TypeCheck::GrowOnlyShrinkAt(Node *c, const string &op, VarDef *vd,
     }
     if (!frames.back().spec)
         Error(c, cat("cannot ", op, " ", what, " in a global initializer (§5.1)"));
-    if (deferbodies) NoteDeferShrink(vd, bound, true);
+    if (deferbodies) NoteDeferShrink(vd, bound, true, op, what, arr, viaclass);
     if (vd->reusable)
         Error(c, cat("cannot ", op, " reusable pool ", what,
                      ": its slots stay live for the freelist (§5.4)"));

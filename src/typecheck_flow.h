@@ -1551,11 +1551,16 @@ inline Val TypeCheck::CheckBlockBody(Block *b, TypeExpr *expected, bool wantvalu
                                      bool onjoin) {
     BlockScope bs(*this, b);
     CheckStmts(b);
-    if (!b->tail) return VoidVal();
-    auto v = CheckBranchBody(b->tail, expected, wantvalue, onpath, onjoin);
-    if (wantvalue)
-        DeferShrinksAtExit(b->tail, v, expected ? expected : v.type, blockpos.back().scopeidx,
-                           "end a block with");
+    auto v = VoidVal();
+    if (b->tail) {
+        v = CheckBranchBody(b->tail, expected, wantvalue, onpath, onjoin);
+        if (wantvalue)
+            DeferShrinksAtExit(b->tail, v, expected ? expected : v.type,
+                               blockpos.back().scopeidx, "end a block with");
+    }
+    if (reachable)
+        DeferShrinksLeaving(b->tail ? b->tail : b->stmts.empty() ? b : b->stmts.back(),
+                            blockpos.back().scopeidx);
     return v;
 }
 
@@ -2379,6 +2384,7 @@ inline void TypeCheck::CheckBreak(Break *b) {
             Error(b, "this construct mixes valueless and valued breaks");
         sc.valuelessbreak = true;
     }
+    DeferShrinksLeaving(b, si);
     RequireLinearConsumed(scopes[si].varbase, b, "this break", nullptr);
     RunLinearClaims(si);
     RunDeferKills(si);
@@ -2414,6 +2420,7 @@ inline void TypeCheck::CheckContinue(Node *n) {
     if (si == -2) Error(n, "continue cannot cross a const for expansion boundary");
     if (si == -3) JumpLeavesDefer(n, "continue");
     if (si < 0) Error(n, "continue outside of a loop");
+    DeferShrinksLeaving(n, si);
     RequireLinearConsumed(scopes[si].varbase, n, "this continue", nullptr);
     RunLinearClaims(si);
     RunDeferKills(si);
@@ -2451,6 +2458,8 @@ inline void TypeCheck::CheckDefer(Defer *d) {
     // What another specialization's check of this body recorded names that
     // check's variables.
     defershrinks.erase(d);
+    auto vars0 = (int)vars.size();
+    auto events0 = storeevents.size();
     auto saved = SaveFlow();
     for (auto &e : saved.locals)
         if (e.var->isvar || e.var->linear) e.var->narrowed = nullptr;
@@ -2466,6 +2475,10 @@ inline void TypeCheck::CheckDefer(Defer *d) {
         CheckBlockVal(d->body, nullptr, false);
     }
     PopScope();
+    if (auto it = defershrinks.find(d); it != defershrinks.end()) {
+        it->second.vars = vars0;
+        it->second.events = { events0, storeevents.size() };
+    }
     // A defer in this one's body runs within it, so what it un-narrows and
     // what it does to a linear variable this body does as well.
     if (deferunnarrows) deferunnarrows->insert(unnarrows.begin(), unnarrows.end());
@@ -2550,16 +2563,50 @@ inline void TypeCheck::NoteDeferMention(VarDef *v) {
 
 // A shrink in the code being checked, for each defer body it is lexically
 // in, as NoteDeferMention finds them: the body runs at an exit of its
-// block, after the value that exit carries out is complete.
-inline void TypeCheck::NoteDeferShrink(VarDef *root, TypeExpr *bound, bool growonly) {
+// block, after the value that exit carries out is complete. A grow-only
+// shrink of an array declared before the defer, which GrowOnlyShrinkAt
+// judged with `op` .. `viaclass`, is judged again at those exits.
+inline void TypeCheck::NoteDeferShrink(VarDef *root, TypeExpr *bound, bool growonly,
+                                       const string &op, const string &what, TypeExpr *arr,
+                                       bool viaclass) {
     if (!root) return;
     for (auto fi = (int)frames.size() - 1; fi >= 0; fi = frames[fi].lexframe) {
         auto hi = fi + 1 < (int)frames.size() ? frames[fi + 1].scopebase : (int)scopes.size();
         for (auto i = hi - 1; i >= frames[fi].scopebase; i--) {
             if (scopes[i].kind != SK_DEFER) continue;
-            auto &v = defershrinks[(Defer *)scopes[i].node];
-            DeferShrink s { root, bound, growonly };
+            auto &v = defershrinks[(Defer *)scopes[i].node].list;
+            DeferShrink s { root, bound, growonly, !op.empty() && RootDepth(root) <= i,
+                            op, what, arr, viaclass };
             if (find(v.begin(), v.end(), s) == v.end()) v.push_back(s);
+        }
+    }
+}
+
+// The defer bodies an exit of the scopes from `from` on runs (§6.6): each
+// grow-only shrink in one is judged again here, where it runs, since a store
+// after the defer may have pointed a variable still used after the exit into
+// the array. The variables declared after the defer are gone by then, and
+// the stores the body makes itself were judged as it was checked. A return
+// leaves none of the function's variables to use, and its callers judge
+// the shrink against their own.
+inline void TypeCheck::DeferShrinksLeaving(Node *at, int from) {
+    if (defershrinks.empty()) return;
+    for (size_t k = 0; k < blockpos.size(); k++) {
+        if (blockpos[k].scopeidx < from) continue;
+        auto &stmts = blockpos[k].block->stmts;
+        for (size_t j = 0; j < blockpos[k].idx && j < stmts.size(); j++) {
+            auto d = Is<Defer>(stmts[j]);
+            auto it = d ? defershrinks.find(d) : defershrinks.end();
+            if (it == defershrinks.end()) continue;
+            auto &ds = it->second;
+            Saved<int> sv(scanvarsend, ds.vars);
+            Saved<pair<size_t, size_t>> se(laterevents, ds.events);
+            for (auto &s : ds.list)
+                if (s.atexits)
+                    GrowOnlyShrinkAt(at, s.op, s.root,
+                                     cat(s.what, " on leaving the block (the defer at ",
+                                         Where(d->line), ")"),
+                                     s.bound, s.arr, s.viaclass);
         }
     }
 }
@@ -2584,7 +2631,7 @@ inline void TypeCheck::DeferShrinksAtExit(Node *at, const Val &v, TypeExpr *t, i
             if (!d) continue;
             auto it = defershrinks.find(d);
             if (it == defershrinks.end()) continue;
-            for (auto &s : it->second) {
+            for (auto &s : it->second.list) {
                 if (!ShrinkMayFree(s.root, s.bound, s.growonly, pointee, v.byteview)) continue;
                 auto into = roots.Any([&](const RootAlt &a) {
                     // An exact null root is static data, an inexact one

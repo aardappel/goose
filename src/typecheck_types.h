@@ -1415,7 +1415,8 @@ inline TypeExpr *TypeCheck::PointeeOf(TypeExpr *t) {
 }
 
 // The variables of frame fi and of the frames up its lexical chain,
-// innermost first: each frame's, as many as are declared by now, then those
+// innermost first: each frame's, as many as are declared by now (or by the
+// defer DeferShrinksLeaving judges, scanvarsend), then those
 // of its lexical parent, or for a default's frame those of the code running
 // it, the frame below. A frame `seen` marks ends the walk, and each frame
 // walked is marked.
@@ -1426,7 +1427,7 @@ inline void TypeCheck::LexicalVars(int fi, vector<bool> *seen,
         auto &fr = frames[fi];
         auto limit = fi == (int)frames.size() - 1 ? (int)vars.size()
                                                   : frames[fi + 1].varbase;
-        for (auto i = limit - 1; i >= fr.varbase; i--) f(vars[i]);
+        for (auto i = std::min(limit, scanvarsend) - 1; i >= fr.varbase; i--) f(vars[i]);
         fi = fr.isdefault ? fi - 1 : fr.lexframe;
     }
 }
