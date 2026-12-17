@@ -2271,7 +2271,7 @@ struct Parser {
         ahead.Next();
         if (ahead.attr != "assert") return false;
         auto after = ahead.PeekTok();
-        return after != T_ASSIGN && after != T_COLON;
+        return after != T_ASSIGN && after != T_DOTASSIGN && after != T_COLON && after != T_COMMA;
     }
 
     // `const assert c, "message";` (const_for.md §11.7): c is a condition as

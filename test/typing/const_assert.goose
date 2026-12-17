@@ -55,4 +55,12 @@ fn main() {
     // follows: it is still a name a constant can have.
     const assert = 5;
     print(assert);
+    {
+        const assert, other = 6, 7;
+        print(assert, " ", other);
+    }
+    {
+        const assert .= n;
+        print(assert);
+    }
 }
