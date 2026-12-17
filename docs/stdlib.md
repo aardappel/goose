@@ -13,6 +13,7 @@
 - [quat](#quat)
 - [math](#math)
 - [os](#os)
+- [path](#path)
 - [time](#time)
 - [ffi](#ffi)
 - [binary](#binary)
@@ -27,8 +28,8 @@
 
 </details>
 
-The standard library has twenty-one modules under `stdlib/`: `std`,
-`dictionary`, `slot_pool`, `slice_pool`, `vec`, `mat`, `quat`, `math`, `os`, `time`, `ffi`, `binary`,
+The standard library has twenty-two modules under `stdlib/`: `std`,
+`dictionary`, `slot_pool`, `slice_pool`, `vec`, `mat`, `quat`, `math`, `os`, `path`, `time`, `ffi`, `binary`,
 `base64`, `csv`, `json`, `regex`, `audio`, `gfx`, `physics`, `ui`, and `exception`.
 Import each module by name,
 for example `import std;`. The compiler locates the library in its source
@@ -60,7 +61,8 @@ For **text rendering, fonts and game HUDs**, start with
 binary file formats, use [`binary`](#binary); `from_bytes` reads Goose's own
 serialization format. Text formats are handled by [`json`](#json),
 [`csv`](#csv), and [`base64`](#base64), and [`regex`](#regex) searches text
-with regular expressions. [`time`](#time) converts UTC dates and timestamps.
+with regular expressions. [`path`](#path) splits and joins file paths and takes
+their extensions, and [`time`](#time) converts UTC dates and timestamps.
 
 The library uses these conventions:
 
@@ -109,7 +111,7 @@ reference is stored back into re-encodes it. For a
   but its temporary array cannot hold copies of self-relative links (spec
   §3.9).
 * The `std`, `dictionary`, `slot_pool`, `slice_pool`, `vec`, `mat`, `quat`, `math`, and `os` names are global;
-  `time`, `ffi`, `binary`, `base64`, `csv`, `json`, `regex`, `audio`, `gfx`,
+  `path`, `time`, `ffi`, `binary`, `base64`, `csv`, `json`, `regex`, `audio`, `gfx`,
   `physics`, `ui` and `exception` use their own namespaces, and so do the
   helpers `std` and `json` read and write float text with, in `float_text`,
   and `std`'s ASCII character classes, in `ascii`.
@@ -1351,6 +1353,53 @@ can continue to use ordinary file operations and their chosen locations.
 `exit(code)` and `abort(msg)` are builtins, so that the checker knows they
 diverge. Subprocesses and networking are not in v1; they arrive as
 `extern fn`s when a program needs them.
+
+## path
+
+Path splitting, extension and joining over UTF-8 byte slices. `import path;`
+puts the functions in namespace `path`. Nothing touches the filesystem:
+`split` and `ext` return read-only slices into their input, and `join`
+appends to a caller-provided `u8[>..]&`.
+
+```goose
+fn split(p: const u8[:]) -> const u8[:], const u8[:]
+fn ext(p: const u8[:]) -> const u8[:]
+fn join(out: u8[>..]&, a: const u8[:], b: const u8[:])
+```
+
+Both `/` and `\` are treated as separators on every platform. A path's root
+is `/` (or `\`), a Windows drive prefix `C:`, or a drive prefix with a
+separator `C:/` (or `C:\`).
+
+`split` returns `p`'s directory and its last name as slices into `p`,
+without the separators between and after them. A root-only or empty path
+gives `(root, "")`, and a single relative name gives `("", name)`. `ext`
+returns the extension of `p`'s last name including its leading `.`, or an
+empty slice when there is none: `.`, `..`, and leading-dot names such as
+`.gitignore` have no extension, while `archive.tar.gz` yields `.gz` and
+`.a.b` yields `.b`.
+
+`join` appends `b` as seen from the directory `a`: when `b` has a root,
+only `b` is appended; otherwise `a` is appended, followed by `/` if `a` is
+non-empty and does not end in a separator, followed by `b`. The bytes of `a`
+and `b` are left alone: `join` does not clean paths, resolve `..`, or rewrite
+`\` to `/`.
+
+```goose
+import std;
+import path;
+
+fn main() {
+    var p: u8[>..] = [];
+    path::join(p, "assets/levels", "e1m1.wad");
+    let dir, name = path::split(p);
+    print(p, " | ", dir, " | ", name, " | ", path::ext(p));
+}
+```
+
+```
+assets/levels/e1m1.wad | assets/levels | e1m1.wad | .wad
+```
 
 ## time
 
