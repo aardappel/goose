@@ -132,6 +132,9 @@ typedef double gs_f64 GS_ALIGN1;
 #ifndef GS_STACK_STATS
 #define GS_STACK_STATS 0    /* 1: each thread program reports its stack use as it ends. */
 #endif
+#ifndef GS_ABORT_ON_FAIL
+#define GS_ABORT_ON_FAIL 0  /* 1: runtime errors abort() rather than _Exit(1). */
+#endif
 /* §10.4 caps a stack reservation at 2^48 bytes, which is what lets the
    compiler treat every size, count and index as fitting in 48 bits: the
    guard region enforces it, so no growth path needs its own check. */
@@ -945,7 +948,8 @@ GS_API void gs_raise_main_stack(void);
    main program and any one worker hold (the compiler's static counts),
    which size their registries and give hardware_threads() its cap. */
 GS_API void gs_rt_start(int argc, char **argv, uint64_t reserve, uint64_t gap,
-                        uint64_t budget, int64_t mainregions, int64_t workerregions);
+                        uint64_t budget, int64_t mainregions, int64_t workerregions,
+                        int abort_on_fail);
 /* A fresh region, registered to the calling thread program. */
 GS_API uint8_t *gs_reserve_region(gs_stack *stack);
 /* The calling thread program's stack use, on stderr (GS_STACK_STATS):
@@ -1125,7 +1129,7 @@ static void gs_stack_block(int64_t n) {
 static void gs_rt_init(int argc, char **argv, int64_t mainstacks, int64_t mainregions,
                        int64_t workerregions) {
     gs_rt_start(argc, argv, GS_STACK_RESERVE, GS_STACK_GAP, GS_STACK_BUDGET, mainregions,
-                workerregions);
+                workerregions, GS_ABORT_ON_FAIL);
     gs_stack_block(mainstacks);
 }
 

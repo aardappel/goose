@@ -155,6 +155,9 @@ R"GSRT(/* Configuration; all overridable from the compile command line. */
 #ifndef GS_STACK_STATS
 #define GS_STACK_STATS 0    /* 1: each thread program reports its stack use as it ends. */
 #endif
+#ifndef GS_ABORT_ON_FAIL
+#define GS_ABORT_ON_FAIL 0  /* 1: runtime errors abort() rather than _Exit(1). */
+#endif
 /* §10.4 caps a stack reservation at 2^48 bytes, which is what lets the
    compiler treat every size, count and index as fitting in 48 bits: the
    guard region enforces it, so no growth path needs its own check. */
@@ -1029,7 +1032,8 @@ GS_API void gs_raise_main_stack(void);
    main program and any one worker hold (the compiler's static counts),
    which size their registries and give hardware_threads() its cap. */
 GS_API void gs_rt_start(int argc, char **argv, uint64_t reserve, uint64_t gap,
-                        uint64_t budget, int64_t mainregions, int64_t workerregions);
+                        uint64_t budget, int64_t mainregions, int64_t workerregions,
+                        int abort_on_fail);
 /* A fresh region, registered to the calling thread program. */
 GS_API uint8_t *gs_reserve_region(gs_stack *stack);
 /* The calling thread program's stack use, on stderr (GS_STACK_STATS):
@@ -1226,7 +1230,7 @@ R"GSRT(/* The compiler passes the main program's stack count and the most region
 static void gs_rt_init(int argc, char **argv, int64_t mainstacks, int64_t mainregions,
                        int64_t workerregions) {
     gs_rt_start(argc, argv, GS_STACK_RESERVE, GS_STACK_GAP, GS_STACK_BUDGET, mainregions,
-                workerregions);
+                workerregions, GS_ABORT_ON_FAIL);
     gs_stack_block(mainstacks);
 }
 
@@ -1499,6 +1503,8 @@ R"GSRT(/* Ends the process with `code`, its streams flushed: exit() and every
    runs inside the compiler, where exit() on the main thread returns to it
    instead. */
 static GS_NORETURN void gs_end(int code);
+static GS_NORETURN void gs_end_fail(void);
+static int gs_abort_on_fail = 0;
 
 )GSRT"
 R"GSRT(#include <setjmp.h>
@@ -1516,7 +1522,7 @@ R"GSRT(#include <setjmp.h>
 )GSRT"
 R"GSRT(GS_API GS_NORETURN void gs_panic(const char *msg) {
     fprintf(stderr, "goose runtime error: %s\n", msg);
-    gs_end(1);
+    gs_end_fail();
 }
 
 )GSRT"
@@ -1549,7 +1555,7 @@ static GS_NORETURN void gs_fail(const void *msg, int64_t len, const char *file, 
         fwrite(msg, 1, (size_t)len, stderr);
         if (file) fprintf(stderr, " (%s:%d)\n", file, line);
         else fputc('\n', stderr);
-        gs_end(1);
+        gs_end_fail();
     }
     memcpy(text, lead, (size_t)pre);
     if (len) memcpy(text + pre, msg, (size_t)len);
@@ -1566,7 +1572,7 @@ static GS_NORETURN void gs_fail(const void *msg, int64_t len, const char *file, 
 #ifdef GS_HOSTED_JIT
     gs_jit_trace();
 #endif
-    gs_end(1);
+    gs_end_fail();
 }
 
 )GSRT"
@@ -1769,7 +1775,7 @@ R"GSRT(GS_API GS_NORETURN void gs_stack_overflow(const void *at) {
         if ((uintptr_t)at - (uintptr_t)r->base < r->size) {
             char msg[GS_OVERFLOW_TEXT];
             fwrite(msg, 1, gs_overflow_text(msg, r), stderr);
-            gs_end(1);
+            gs_end_fail();
         }
     }
     gs_panic("data stack overflow");
@@ -1831,6 +1837,7 @@ R"GSRT(static LONG WINAPI gs_fault_filter(EXCEPTION_POINTERS *ep) {
         static const char msg[] = "goose runtime error: native call stack overflow\n";
         DWORD written;
         WriteFile(GetStdHandle(STD_ERROR_HANDLE), msg, sizeof(msg) - 1, &written, NULL);
+        if (gs_abort_on_fail) return EXCEPTION_CONTINUE_SEARCH;
         ExitProcess(1);
     }
     if (code != STATUS_ACCESS_VIOLATION)
@@ -1861,12 +1868,14 @@ R"GSRT(static LONG WINAPI gs_fault_filter(EXCEPTION_POINTERS *ep) {
                 DWORD written;
                 WriteFile(GetStdHandle(STD_ERROR_HANDLE), nomem, sizeof(nomem) - 1, &written,
                           NULL);
+                if (gs_abort_on_fail) return EXCEPTION_CONTINUE_SEARCH;
                 ExitProcess(1);
             }
             char msg[GS_OVERFLOW_TEXT];
             DWORD written;
             WriteFile(GetStdHandle(STD_ERROR_HANDLE), msg, (DWORD)gs_overflow_text(msg, r),
                       &written, NULL);
+            if (gs_abort_on_fail) return EXCEPTION_CONTINUE_SEARCH;
             ExitProcess(1);
         }
     }
@@ -1990,6 +1999,7 @@ R"GSRT(static void gs_fault_handler(int sig, siginfo_t *info, void *ctx) {
             char msg[GS_OVERFLOW_TEXT];
             ssize_t w = write(2, msg, gs_overflow_text(msg, r));
             (void)w;
+            if (gs_abort_on_fail) abort();
             _exit(1);
         }
     }
@@ -1997,6 +2007,7 @@ R"GSRT(static void gs_fault_handler(int sig, siginfo_t *info, void *ctx) {
         static const char msg[] = "goose runtime error: native call stack overflow\n";
         ssize_t w = write(2, msg, sizeof(msg) - 1);
         (void)w;
+        if (gs_abort_on_fail) abort();
         _exit(1);
     }
     /* Not ours: the access faults again under what handled it before, the
@@ -2159,6 +2170,17 @@ R"GSRT(static GS_NORETURN void gs_end(int code) {
     #endif
     _Exit(code);
 #endif
+}
+
+)GSRT"
+R"GSRT(/* gs_end(1) for a runtime error, by abort() under GS_ABORT_ON_FAIL. */
+static GS_NORETURN void gs_end_fail(void) {
+    if (gs_abort_on_fail) {
+        if (!gs_end_first()) gs_park();
+        fflush(NULL);
+        abort();
+    }
+    gs_end(1);
 }
 
 )GSRT"
@@ -3422,12 +3444,18 @@ GS_API void gs_raise_main_stack(void) {
 
 )GSRT"
 R"GSRT(GS_API void gs_rt_start(int argc, char **argv, uint64_t reserve, uint64_t gap,
-                        uint64_t budget, int64_t mainregions, int64_t workerregions) {
+                        uint64_t budget, int64_t mainregions, int64_t workerregions,
+                        int abort_on_fail) {
     /* A host's goose_init of a second program (an image it reloaded, say)
        over the regions of the first, which share this runtime: starting
        would forget them rather than release them. */
     if (gs_regions)
         gs_panic("a program is already started in this process: call its goose_exit first");
+#ifdef GS_HOSTED_JIT
+    (void)abort_on_fail;   /* The process is the compiler's. */
+#else
+    gs_abort_on_fail = abort_on_fail;
+#endif
     gs_argc = argc;
     gs_argv = argv;
     /* A region's usable part is whole pages: the guard gap behind it has to
@@ -3483,6 +3511,7 @@ R"GSRT(/* The inverse, on main's thread: its regions and registry, then the faul
 static void gs_rt_release(void) {
     gs_release_regions();
     gs_fault_uninstall();
+    gs_abort_on_fail = 0;
     gs_argc = 0;
     gs_argv = NULL;
 }
