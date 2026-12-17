@@ -1,6 +1,6 @@
 // par for and simd for (§11.3): what a body may touch. The iterations own
-// the element a `for &x` binds, the element at the loop variable of any
-// captured array, and a chunk at it; they read everything else, call
+// the element a `for &x` binds, the element at the iteration's index of
+// any captured array, and a chunk at it; they read everything else, call
 // functions without effects, and accumulate integer reductions. This
 // program's output is the sequential loops' whatever runs them.
 
@@ -13,12 +13,12 @@ fn scale(xs: f32[:], s: f32) {
     simd for &x in xs { x = x * s; }
 }
 
-fn saxpy(ys: f32[:], xs: const f32[:], a: f32) {
+fn saxpy(ys: distinct f32[:], xs: const f32[:], a: f32) {
     assert(xs.len == ys.len);
     par simd for &y, i in ys { y = a * xs[i] + y; }
 }
 
-fn square_into(out: i64[:], xs: const i64[:]) {
+fn square_into(out: distinct i64[:], xs: const i64[:]) {
     assert(out.len == xs.len);
     par for i in xs.len { out[i] = xs[i] * xs[i]; }
 }
@@ -47,7 +47,7 @@ fn widest(xs: const u8[:]) -> u8, u8 {
 
 let P = 3;
 
-fn filter(vals: const i64[:], keep: i64[:], counts: i64[:], threshold: i64) {
+fn filter(vals: const i64[:], keep: distinct i64[:], counts: distinct i64[:], threshold: i64) {
     assert(keep.len == vals.len && counts.len == P);
     par for k in P {
         let src = vals.chunk(k, P);
@@ -59,8 +59,8 @@ fn filter(vals: const i64[:], keep: i64[:], counts: i64[:], threshold: i64) {
 }
 
 fn hypots(ps: const Particle[:], out: distinct f64[:]) {
-    par for k in bounds_of(ps.len).len - 1 {
-        let b = bounds_of(ps.len);
+    let b = bounds_of(ps.len);           // the partition: one array, made before the loop
+    par for k in b.len - 1 {
         let mine = out.chunk_at(b, k);
         let from = b[k];
         for &h, j in mine { h = hypot(ps[from + j].x, ps[from + j].v); }
@@ -95,7 +95,7 @@ fn nested(grid: i64[:], w: i64) {
     }
 }
 
-// A stencil reads its source beside the loop variable's index, so the two
+// A stencil reads its source beside the iteration's index, so the two
 // slices must be known apart: distinct, which every call is checked for (§7.1).
 fn smooth(out: distinct f32[:], src: const f32[:]) {
     assert(out.len == src.len);

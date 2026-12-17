@@ -594,9 +594,15 @@ inline Val TypeCheck::CheckBuiltin(Call *c, const BuiltinDef &d, vector<Node *> 
         if (rt->kind == TY_SLICE) v.reached = elem;
         if (rt->cq) v.writable = false;
         v.type->cq = !v.writable;
-        // Inside a par for body, the chunk at the loop variable is the
-        // iteration's own, writable as the receiver is outside it (§11.3).
-        if (rv.parcapt && IsParBinder(args[d.kind == B_CHUNK ? 1 : 2])) {
+        // Inside a par for body, the chunk at the iteration's index is the
+        // iteration's own, writable as the receiver is outside it (§11.3),
+        // the runs being disjoint only within one partition: the count or
+        // the bounds are the same in every iteration.
+        if (rv.parcapt && IsParIndex(args[d.kind == B_CHUNK ? 1 : 2])) {
+            auto part = args[d.kind == B_CHUNK ? 2 : 1];
+            ParInvariant(part, d.kind == B_CHUNK ? "the count of a chunk" : "the bounds of a chunk_at");
+            ParOwned(rv.parcapt, args[0], rv, rt->kind == TY_SLICE || rv.throughload, c,
+                     cat(d.name, "(", ExprStr(part), ")"));
             v.writable = rv.parwritable && !rt->cq;
             v.type->cq = !v.writable;
             ParOwnedUse(rv.parcapt, args[0]);

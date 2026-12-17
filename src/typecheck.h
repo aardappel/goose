@@ -369,11 +369,13 @@ struct TypeCheck {
     // so of what the enclosing function and the globals hold the body may
     // write only what no other iteration touches: every captured variable
     // is read-only inside it (ParCapture), but for the element a `for &x`
-    // binds, the element at the loop variable of a captured array and a
-    // chunk at it (CheckLValue, CheckBuiltin), and a captured local that
-    // one operator accumulates, a reduction (ParCapturedWrite). What the
-    // body calls may have no effect but writes to what it is handed, and a
-    // captured array the iterations write may not alias one they read
+    // binds, the element at the iteration's index of a captured array and
+    // a chunk at it (CheckLValue, CheckBuiltin; ParBody::Owned), and a
+    // captured local that one operator accumulates, a reduction
+    // (ParCapturedWrite). Ownership stops at a reference or slice stored in
+    // the owned place (ParLoaded). What the body calls may have no effect
+    // but writes to what it is handed, and a captured array the iterations
+    // write may not alias one they read
     // freely (CheckParBody). The rules judge the code of the frame the loop
     // is in; a function called from the body is judged by its summary
     // (FnSpec::effects, FnSpec::outerwrites).
@@ -384,10 +386,33 @@ struct TypeCheck {
         int loopscope = 0;      // The loop's own scope: a break may not reach it or beyond.
         set<VarDef *> locals;   // Declared inside the body: the iteration's own.
         set<VarDef *> written;  // Roots of the captured places the body writes (NoteWrite).
-        // Mentions of captured variables other than as `a[i]` with the loop
-        // variable, as the receiver of chunk(i, n), or as `a.len`: where a
-        // may alias a written root, the iterations race.
+        // Mentions of captured variables other than as `a[i]` with the
+        // iteration's index, as the receiver of chunk(i, n), or as `a.len`:
+        // where a may alias a written root, the iterations race.
         map<VarDef *, vector<Node *>> freeuses;
+        // Reads through references and slices loaded out of the enclosing
+        // function's or the program's storage (ParLoaded), by the roots they
+        // may point into: free uses of those roots.
+        map<VarDef *, vector<Node *>> loadeduses;
+        // What the iterations own of the captured arrays (§11.3): the
+        // element at the iteration's index (`a[i]`, the loop's own `for &x`)
+        // or the chunk at it. Ownership is of one array's own storage, so
+        // two of these on different arrays that may be one storage race, and
+        // one array is owned one way (CheckParBody).
+        struct Owned {
+            VarDef *var = nullptr;  // The captured variable the path starts at, if one.
+            string path;            // The array as written: `a`, `s.rows`.
+            Roots roots;
+            // The array is a slice, or the path to it crossed a loaded
+            // reference or slice: the storage is behind a view, not the
+            // variable's own.
+            bool view = false;
+            bool chunk = false;
+            string shape;           // chunk: the partition as written, `chunk(n)` or `chunk_at(b)`.
+            bool written = false;   // Its elements are written (NoteWrite).
+            Node *at = nullptr;
+        };
+        vector<Owned> owned;
         // Captured locals accumulated by one operation, the reductions, and
         // the only mentions of them the body may make: the writes' targets,
         // and the variable as a min's or max's first argument.
@@ -418,8 +443,12 @@ struct TypeCheck {
     void ParCapture(VarDef *vd, Val &v, Node *at);
     void ParCaptureLV(VarDef *vd, LVal &lv, Node *at);
     void ReapplyParCapture(LVal &lv);
-    bool IsParBinder(Node *idx);
+    bool IsParIndex(Node *idx);
     void ParOwnedUse(VarDef *vd, Node *at);
+    ParBody::Owned *ParOwned(VarDef *var, Node *path, const Roots &roots, bool view, Node *at,
+                             const string &shape = "");
+    void ParInvariant(Node *e, const char *what);
+    void ParLoaded(Prov &p, Node *at);
     void ParLengthRead(const Val &recv, Node *at);
     void ParCapturedWrite(Node *at, Node *target, LVal &lv, TType op, Node *rhs);
     void ParCapturedAssign(Assign *a, LVal &lv);
@@ -2102,9 +2131,9 @@ struct TypeCheck {
     void RequireAssigned(VarDef *vd, Node *at, string_view use = {});
     void RequireIndexArray(TypeExpr *t, Node *at, string_view what);
     void SliceProvenance(LVal &lv, Node *at);
-    void ReadBackLVal(LVal &lv);
+    void ReadBackLVal(LVal &lv, Node *at = nullptr);
     bool SlotLoadWritable(TypeExpr *t, bool path);
-    Val ContainerRead(LVal lv);
+    Val ContainerRead(LVal lv, Node *at = nullptr);
     void CheckAccessorOwner(Node *at, TypeExpr *owner, TypeExpr *t, StructLit *lit = nullptr);
     void ResolveMemberLValue(LVal &lv, Dot *d);
     // Where a holder value's references point: what was derived for it, else

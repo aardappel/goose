@@ -10,7 +10,8 @@ let N = 1 << 20;
 let P = 16;
 
 // A chunked scan with a per-chunk count and a per-chunk float partial.
-fn classify(vals: const i64[:], keep: i64[:], counts: i64[:], partial: f64[:]) {
+fn classify(vals: const i64[:], keep: distinct i64[:], counts: distinct i64[:],
+            partial: distinct f64[:]) {
     assert(keep.len == vals.len && counts.len == P && partial.len == P);
     par for k in P {
         let src = vals.chunk(k, P);
@@ -39,12 +40,11 @@ fn tally(xs: const i64[:]) -> i64, i64, u64 {
     return sum, odd, bits;
 }
 
-fn saxpy(ys: f32[:], xs: const f32[:], a: f32) {
+fn saxpy(ys: distinct f32[:], xs: const f32[:], a: f32) {
     assert(xs.len == ys.len);
     par simd for &y, i in ys { y = a * xs[i] + y; }
 }
 
-// Rows on threads, the cells of a row in a plain loop; the row is the
 // A growable local of the function, captured and written at the index:
 // the body reaches it in place.
 fn cubes_sum(n: i64) -> i64 {
@@ -56,6 +56,7 @@ fn cubes_sum(n: i64) -> i64 {
     return total;
 }
 
+// Rows on threads, the cells of a row in a plain loop; the row is the
 // iteration's own through chunk.
 fn fill_rows(grid: i64[:], w: i64) {
     let h = grid.len / w;
@@ -105,6 +106,6 @@ fn main() {
     var gsum = 0;
     for v in grid { gsum += v; }
     print(gsum, " ", grid[1024 * 100 + 5]);
-}
 
     print(cubes_sum(N));
+}

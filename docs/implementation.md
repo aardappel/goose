@@ -6621,8 +6621,19 @@ A marked loop (spec §11.3, `ForLoop::par`) is checked by the rules in
   variable in scope below its `varbase`, and every global, is captured, and
   `Ident::Check` and `CheckLValue` mark a value read from one `parcapt` and
   read-only, remembering how writable it was (`parwritable`). The element
-  at the loop variable (`CheckLValue`'s index case), a chunk at it
-  (`CheckBuiltin`) and the `for &x` binder get that writability back; a
+  at the iteration's index (`CheckLValue`'s index case; `IsParIndex`: a
+  range's binder or a sequence loop's index binder), a chunk at it
+  (`CheckBuiltin`) and the `for &x` binder get that writability back, each
+  recorded as a `ParBody::Owned` with the array's path, roots, whether it
+  is a view and the chunk's partition expression, which `ParInvariant`
+  refuses when it names a binder or body local; after the body the records
+  are checked pairwise, one array (one path) owned one way, two paths that
+  may alias (`MayAlias`, with two inline paths from one variable disjoint)
+  refused where either is written (`NoteWrite` marks the record). A
+  reference or slice loaded out of storage (`ReadBackLVal`, the for
+  binder's read-back) whose roots are not the iteration's own is
+  `Prov::parloaded`: not writable, and its roots are `loadeduses` the race
+  check tests against the written roots. A
   whole write to a captured `var` with one compound operator registers a
   reduction (`ParCapturedWrite`, a `ReduceOp`): an integer under any of
   them, a float declared `reduce var` (`VarDecl::isreduce`, carried to the

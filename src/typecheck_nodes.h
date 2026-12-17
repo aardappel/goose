@@ -538,7 +538,7 @@ inline Val Dot::Check(TypeCheck &tc, TypeExpr *) {
     lv.intemp = tc.TempContents(ov, lv.contents);
     tc.ResolveMemberLValue(lv, this);
     if (lv.intemp) tc.NoRelRefTempRead(obj, t, lv.type);
-    return tc.ContainerRead(lv);
+    return tc.ContainerRead(lv, this);
 }
 
 inline Val Call::Check(TypeCheck &tc, TypeExpr *expected) { return tc.CheckCall(this, expected); }

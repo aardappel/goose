@@ -98,10 +98,12 @@ inline TypeCheck::LVal TypeCheck::CheckLValue(Node *n) {
         if (lv.intemp) NoRelRefTempRead(ix->obj, lv.type, elem);
         CheckIntAny(ix->idx);
         if (lv.type->cq) lv.writable = false;   // An element of a const value.
-        // Inside a par for body, the element at the loop variable of a
+        // Inside a par for body, the element at the iteration's index of a
         // captured array is the iteration's own, writable as the array is
-        // outside the body (§11.3); the path on from it is ordinary.
-        if (lv.parcapt && IsParBinder(ix->idx)) {
+        // outside the body (§11.3); the path on from it is ordinary until it
+        // crosses a reference or slice stored there (ReadBackLVal).
+        if (lv.parcapt && IsParIndex(ix->idx)) {
+            ParOwned(lv.parcapt, ix->obj, lv, lv.type->kind == TY_SLICE || lv.throughload, ix);
             lv.writable = lv.parwritable && !lv.type->cq;
             ParOwnedUse(lv.parcapt, ix->obj);
             lv.parcapt = nullptr;
@@ -194,7 +196,7 @@ inline void TypeCheck::DerefLValue(LVal &lv, Node *at) {
         // as its slot says rather than the path to the slot (§9.5). A
         // relative one loads as an ordinary reference into the same pool,
         // so it keeps the container's root.
-        ReadBackLVal(lv);
+        ReadBackLVal(lv, at);
     }
     lv.type = lv.type->ref->sub;
     lv.reached = LoadType(lv.type);
@@ -248,7 +250,7 @@ inline void TypeCheck::RequireIndexArray(TypeExpr *t, Node *at, string_view what
 inline void TypeCheck::SliceProvenance(LVal &lv, Node *at) {
     if (lv.type->kind != TY_SLICE) return;
     if (!lv.var) {
-        if (lv.fromstorage) ReadBackLVal(lv);
+        if (lv.fromstorage) ReadBackLVal(lv, at);
         else if (lv.throughref) lv.SetProv(SlotView(lv, lv.type));
         lv.reached = lv.type->sub;
         return;
@@ -263,7 +265,7 @@ inline void TypeCheck::SliceProvenance(LVal &lv, Node *at) {
 // of it is a read-back, so its root is re-derived (§9.5). Out of a field or
 // an element it is as writable as the slot says (SlotLoadWritable); a slice
 // loaded through a reference is no more writable than the reference.
-inline void TypeCheck::ReadBackLVal(LVal &lv) {
+inline void TypeCheck::ReadBackLVal(LVal &lv, Node *at) {
     if (!IsRefOrSlice(lv.type)) return;
     // A byte view can point at any typed storage. Its owner cannot be
     // recovered by enumerating u8 containers. Global slots may have been
@@ -288,6 +290,8 @@ inline void TypeCheck::ReadBackLVal(LVal &lv) {
     lv.intemp = false;
     lv.writable = lv.isslot ? SlotLoadWritable(lv.type, lv.writable)
                             : lv.writable && !lv.type->cq;
+    lv.throughload = true;
+    ParLoaded(lv, at);
 }
 
 // How writable a reference or slice loaded out of a field or an element of
@@ -303,13 +307,13 @@ inline bool TypeCheck::SlotLoadWritable(TypeExpr *t, bool path) {
 
 // The value a field or element location yields: the load, which for a
 // reference or slice is a read-back (ReadBackLVal).
-inline Val TypeCheck::ContainerRead(LVal lv) {
+inline Val TypeCheck::ContainerRead(LVal lv, Node *at) {
     Val v;
     if (lv.type->kind == TY_SLICE) {
         v.slot = lv;
         v.hasslot = true;
     }
-    ReadBackLVal(lv);
+    ReadBackLVal(lv, at);
     v.type = LoadType(lv.type);
     v.SetProv(lv);
     if (!IsRefOrSlice(v.type) && HoldsPlainRef(v.type)) {
@@ -811,10 +815,17 @@ inline Val TypeCheck::DecayRef(const Val &v) {
     }
     r.isvarint = IsVarintT(v.type->ref->sub);
     r.basevar = v.basevar;
-    // The pointee of a captured reference is the parent's storage (§11.3).
+    r.throughload = v.throughload;
+    // The pointee of a captured reference is the parent's storage (§11.3),
+    // as that of a reference loaded out of the parent's storage is.
     if (v.parcapt) {
         r.parcapt = v.parcapt;
         r.parwritable = r.writable;
+        r.writable = false;
+        if (r.hasslot) r.slot.writable = false;
+    }
+    if (v.parloaded) {
+        r.parloaded = true;
         r.writable = false;
         if (r.hasslot) r.slot.writable = false;
     }
