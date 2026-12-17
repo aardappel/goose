@@ -435,6 +435,7 @@ GS_API uint8_t gs_os_make_dir(sl_u8 path);
 GS_API uint8_t gs_os_is_dir(sl_u8 path);
 GS_API uint8_t gs_os_remove_dir(sl_u8 path);
 GS_API uint8_t gs_os_list_dir(sl_u8 path, gs_rref out);
+GS_API uint8_t gs_os_list_dir_kinds(sl_u8 path, gs_rref out);
 GS_API void gs_os_write_stdout(sl_u8 s);
 GS_API void gs_os_write_stderr(sl_u8 s);
 GS_API void gs_os_flush_stdout(void);
