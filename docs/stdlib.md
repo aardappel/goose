@@ -1856,6 +1856,7 @@ fn find(re: Regex&, text: u8[:]) -> i64, i64         // the first match's start 
 fn matches(re: Regex&, text: u8[:]) -> bool          // whether there is a match
 fn count(re: Regex&, text: u8[:]) -> i64             // the matches each_match finds
 fn each_match<F>(re: Regex&, text: u8[:])            // F(start, end) for each match
+fn each_split<F>(re: Regex&, text: u8[:])            // F(part) for each slice between matches
 fn each_captures<F>(re: Regex&, text: u8[:])         // F(caps: Captures) for each match
 fn format_replaced<F>(out: u8[>..]&, re: Regex&, text: u8[:])
                                                      // text, each match replaced by F(caps)
@@ -1875,7 +1876,10 @@ groups are numbered by their opening parentheses. Group k spans
 took no part. A repeated group captures its last iteration. The slice that
 `group` returns is rooted at the `Captures` the block was given. A view of
 a group that has to outlive the block, such as a dictionary key, should
-slice the text by the slots instead.
+slice the text by the slots instead. `each_split` yields the slices of
+`text` between matches, as the crate's `split` does (keeping empty parts at
+leading, trailing, adjacent or zero-width matches); its slices are rooted
+in `text`.
 
 The supported syntax is:
 
@@ -1923,7 +1927,8 @@ search skips through the text with `find_pair` or `find_any` (above) and only
 looks where a match can be; a search for a pattern anchored with `\A` ends
 at its first byte past the start. Where the pattern gives a group a fixed
 place in the match, the group is taken from that place; otherwise it comes
-from a backtracker that runs over the match alone. `find`, `matches` and `count` use neither.
+from a backtracker that runs over the match alone. `find`, `matches`,
+`count` and `each_split` use neither.
 A DFA can need exponentially many states, and a pattern whose program or
 DFAs would grow too large (`[ab]*a[ab]{20}`, or counted repetitions in the
 thousands) is reported as an error rather than compiled. Make the `Regex`
@@ -1946,6 +1951,21 @@ regex::format_replaced(out, field, template) { caps =>
     let value = vars.get(regex::group(caps, 1));
     if value { value } else { "" }
 };
+```
+
+```goose
+import std;
+import regex;
+
+fn main() {
+    let sep = regex::compile("[,\\s]+");
+    var parts: const u8[:][>..] = [];
+    regex::each_split(sep, "a, b  c") { parts.push(it); };
+    print(parts.len, " ", parts[0], "|", parts[1], "|", parts[2]);
+}
+```
+```
+3 a|b|c
 ```
 
 ## gfx

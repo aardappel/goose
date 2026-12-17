@@ -1400,6 +1400,17 @@ fn each_match<F>(re: Regex&, text: u8[:]) {
     }
 }
 
+// F(part) for each slice of text between matches of re, left to right, as
+// the crate's split yields them.
+fn each_split<F>(re: Regex&, text: u8[:]) {
+    var last = 0;
+    each_match(re, text) { s, e =>
+        F(text[last..s]);
+        last = e;
+    };
+    F(text[last..]);
+}
+
 // The number of matches: what find_iter(text).count() counts. A match that
 // cannot be empty is counted from its end alone, as the crate's count()
 // does: only a match's start takes the reverse DFA.

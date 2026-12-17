@@ -261,4 +261,67 @@ fn main() {
         return -1;
     }
     print(second_digit_run("a1b22c333"), " ", second_digit_run("a1"));
+
+    // each_split: normal, empty input, leading/trailing/adjacent, nullable,
+    // assertions, malformed regex, slices outliving the block, early return.
+    fn show_split(pattern: u8[:], text: u8[:]) {
+        var line: u8[>..] = [];
+        line.append("split ");
+        visible(line, pattern);
+        line.append(" on ");
+        visible(line, text);
+        line.append(" =>");
+        let re = regex::compile(pattern);
+        regex::each_split(re, text) { part =>
+            line.append(" [");
+            visible(line, part);
+            line.push(']');
+        };
+        print(line);
+    }
+    show_split("[,\\s]+", "a, b  c");
+    show_split(",", "abc");
+    show_split(",", "");
+    show_split("", "");
+    show_split("a*", "");
+    show_split("", "abc");
+    show_split(",", ",a,,b,");
+    show_split("a*", "baaa");
+    show_split("x*", "axxb");
+    show_split("^", "ab");
+    show_split("$", "ab");
+    show_split("(?m)^", "a\nb");
+    show_split("(?m)$", "a\nb");
+    show_split("(?m)$\\n^", "a\n\nb");
+    show_split("\\b", "ab cd");
+    show_split("\\b", "");
+
+    // Malformed regex matches nothing, so each_split yields the whole text.
+    var bad_err: u8[>..] = [];
+    let bad_re = regex::compile("[", bad_err);
+    var bad_split: u8[>..] = [];
+    regex::each_split(bad_re, "a,b") { format(bad_split, "[", it, "]"); };
+    print(bad_split);
+
+    // Slices from each_split are rooted in the caller's text and outlive the block.
+    var mutable_src: u8[>..] = [];
+    mutable_src.append("one--two--three");
+    var kept: const u8[:][>..] = [];
+    let dashes = regex::compile("-+");
+    regex::each_split(dashes, mutable_src) { kept.push(it); };
+    print(kept.len, " ", kept[0], "|", kept[1], "|", kept[2]);
+
+    // Early `return` from each_split, both mid-iteration and on the trailing part.
+    fn split_at(pattern: u8[:], text: u8[:], target: i64) -> i64 {
+        let re = regex::compile(pattern);
+        var idx = 0;
+        regex::each_split(re, text) { part =>
+            if idx == target { return part.len; }
+            idx++;
+        };
+        return -1;
+    }
+    print(split_at(",", "a,bb,ccc", 0), " ", split_at(",", "a,bb,ccc", 1), " ",
+          split_at(",", "a,bb,ccc", 2), " ", split_at(",", "a,bb,ccc", 3), " ",
+          split_at(",", "solo", 0));
 }
