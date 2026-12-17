@@ -1708,12 +1708,14 @@ inline Val TypeCheck::CheckMatch(MatchExpr *m, TypeExpr *expected, bool wantvalu
                     if (TempContents(sv, held)) NoRelRefTempRead(m->scrutinee, enumtype, vt);
                 } else {
                     if (HasRelRefT(vt))
-                        Error(arm.body, cat("payload of ", found->name, " contains "
-                                            "self-relative references; bind it by reference "
-                                            "(&", arm.pat.binder, ")"));
+                        FixError(arm.body, cat("payload of ", found->name, " contains "
+                                               "self-relative references; bind it by reference "
+                                               "(&", arm.pat.binder, ")"), arm.pat.binder, true);
                     binder->type = vt;  // Payload copy, any mode (§8.1).
                     binder->isvar = false;
                     binder->copybind = true;
+                    binder->copywritable = sv.writable && enumtype->enu->varmode &&
+                                           ClassOf(enumtype) != SC_RESIZABLE;
                     if (HoldsPlainRef(vt)) {
                         // A copied payload holding references: its contents
                         // are the scrutinee's, and its source the one
@@ -2143,8 +2145,8 @@ inline void TypeCheck::CheckFor(ForLoop *x) {
                 // with relative references *inside* it cannot be copied
                 // out of the root they are measured against (§3.9).
                 if (HasRelRefT(elem) && elem->kind != TY_REF)
-                    Error(x, "elements containing relative references require the "
-                             "&x binding form (copies are not supported)");
+                    FixError(x, "elements containing relative references require the "
+                                "&x binding form (copies are not supported)", x->var, true);
                 bindtype = LoadType(elem);
             }
             // An element holding a linear value is not copied out of the array
@@ -2153,8 +2155,9 @@ inline void TypeCheck::CheckFor(ForLoop *x) {
             if (HoldsLinear(elem)) {
                 if (!elem->lq) {
                     if (!byref)
-                        Error(x, cat("elements holding linear values (", TypeStr(elem), ") are not "
-                                     "copied: bind them by reference, as for &", x->var, " in ..."));
+                        FixError(x, cat("elements holding linear values (", TypeStr(elem), ") are not "
+                                        "copied: bind them by reference, as for &", x->var, " in ..."),
+                                 x->var, true);
                 } else if (byref && elem->kind != TY_REF) {
                     Error(x, cat("a linear value's slot is not bound by reference: `for ", x->var,
                                  " in ...` borrows each ", TypeStr(elem),
@@ -2232,6 +2235,7 @@ inline void TypeCheck::CheckFor(ForLoop *x) {
         auto vd = NewVar(x->var, bindtype, x->line, false, x->vdef);
         vd->assigned = vd->maybeassigned = true;
         vd->copybind = (x->iterkind == IK_ARRAY || x->iterkind == IK_SLICE) && !byref;
+        vd->copywritable = vd->copybind && iterprov.writable && !elemtype->cq;
         if (!IsRefOrSlice(bindtype) && HoldsPlainRef(bindtype)) {
             // A holder element copied out: its contents are the array's, and
             // its source the one container it lies in, as a holder read out
@@ -2809,7 +2813,7 @@ inline void TypeCheck::CheckVarDecl(VarDecl *vd, bool global) {
         }
         if (vd->reusable) {
             auto kw = vd->reusable == RU_SLICES ? "reusable[]" : "reusable";
-            if (!vd->isvar) Error(vd, cat(kw, " requires var"));
+            if (!vd->isvar) FixError(vd, cat(kw, " requires var"), d->name, false);
             if (!IsArrayKind(t, A_GROW) || ClassOf(t->arr->sub) != SC_FIXED)
                 Error(vd, cat(kw, " applies to grow-only arrays of fixed-size "
                                   "elements (§5.4)"));
@@ -2968,8 +2972,8 @@ inline void TypeCheck::CheckVarDecl(VarDecl *vd, bool global) {
                                         "whole initializer is [] takes it from what goes into it "
                                         "first (§4.2); annotate the type of ", vd->names[i]));
             if (!vd->isvar)
-                Error(vd->inits[i], "a let bound to [] can never receive elements; "
-                                    "annotate its type, or make it a var");
+                FixError(vd->inits[i], "a let bound to [] can never receive elements; "
+                                       "annotate its type, or make it a var", vd->names[i], false);
             v.type = PendingArray(vd->inits[i]->line);
             vd->inits[i]->exprtype = v.type;
             v.emptyarr = false;
@@ -3273,7 +3277,7 @@ inline void TypeCheck::CheckRebind(Assign *a, LVal &lv) {
         Error(a, "varint-width relative references are written only at construction");
     if (lv.var) {
         if (!lv.var->isvar && lv.var->assigned)
-            Error(a, cat("cannot rebind let ", lv.var->name));
+            FixError(a, cat("cannot rebind let ", lv.var->name), lv.var->name, false);
     } else {
         NoLetAssign(a, lv);
         if (!lv.writable)
@@ -3489,7 +3493,7 @@ inline bool TypeCheck::CheckRefRebindRoot(Node *at, VarDef *vd, const Val &rv,
 // A `let` binding or field is not assigned as a whole (§4.4).
 inline void TypeCheck::NoLetAssign(Node *at, const LVal &lv) {
     if (lv.letbound && !lv.copyof)
-        Error(at, cat("cannot assign to let ", lv.letname, " (§4.4)"));
+        FixError(at, cat("cannot assign to let ", lv.letname, " (§4.4)"), lv.letname, false);
 }
 
 // A `let` declared without a value gets one once: where it does, no path
@@ -3497,17 +3501,17 @@ inline void TypeCheck::NoLetAssign(Node *at, const LVal &lv) {
 inline void TypeCheck::NoLetReassign(Node *at, const VarDef *vd, const char *verb,
                                      const char *done) {
     if (!vd->isvar && vd->maybeassigned)
-        Error(at, cat("cannot ", verb, " let ", vd->name, ", which may be ", done,
-                      " already (§4.4)"));
+        FixError(at, cat("cannot ", verb, " let ", vd->name, ", which may be ", done,
+                         " already (§4.4)"), vd->name, false);
 }
 
 // A by-value `for` or `match` binding is a copy of the element: a write
 // would update the copy and nothing else (§6.5, §8.1).
 inline void TypeCheck::NoCopyWrite(Node *at, const LVal &lv) {
     if (lv.copyof)
-        Error(at, cat("cannot write ", lv.copyof->name, ": a by-value binding is a copy "
-                      "of the element; bind it by reference (&", lv.copyof->name,
-                      ") to write the element (§6.5)"));
+        CopyError(at, cat("cannot write ", lv.copyof->name, ": a by-value binding is a copy "
+                          "of the element; bind it by reference (&", lv.copyof->name,
+                          ") to write the element (§6.5)"), lv.copyof);
 }
 
 // Whether `=`, a compound assignment or `++`/`--` may write the location as
