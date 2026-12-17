@@ -61,7 +61,7 @@ BLOCK = '''
 import ffi;
 struct Point { x: i32, y: i32 }
 extern "%s" {
-    fn add(a: i32, b: i32) -> i32 = "dlt_add";
+    fn arithmetic::add(a: i32, b: i32) -> i32 = "dlt_add";
     fn scale(x: f64, f: f32) -> f64 = "dlt_scale";
     fn swap(p: Point) -> Point = "dlt_swap";
     fn bump(p: Point&) = "dlt_bump";
@@ -78,7 +78,7 @@ extern "%s" {
 
 MAIN = '''
 fn main() {
-    print(add(40, 2));
+    print(arithmetic::add(40, 2));
     print(scale(1.5, 2.0));
     let p = swap(Point { 1, 2 });
     print(p.x, " ", p.y);

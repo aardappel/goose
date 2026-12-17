@@ -847,6 +847,7 @@ struct Parser {
         Expect(T_LCURLY, "extern block");
         auto broken = false;
         while (lex.DepthBefore() > depth && lex.tok != T_RCURLY && lex.tok != T_EOF) {
+            curns = filens;
             ExternPrefix pre { CurLine(), lex.doc, "", lib };
             auto memberp = lex.attr.data();
             ParseMembers(broken, depth, startp, [&](Ast::DeclMark &kept) {
