@@ -233,7 +233,7 @@ inline bool TypeCheck::RefMayPointInto(VarDef *v, VarDef *root, bool growonly, T
     if (v->refrootknown) {
         for (auto &a : v->ref.alts) {
             if (DifferentComponents(a.root, a.exact || a.projected, root, !bound) ||
-                FieldIdentityApart(a.root, FieldAlt(a), ExactAlt(a), root, shrinkwithin, !bound))
+                ApartFromShrink(a, root, !bound))
                 continue;
             if (growonly && a.classread && !v->isvar) {
                 if (ClassReadMayPointInto(a.root, root, bound)) return true;
@@ -529,10 +529,7 @@ inline Prov TypeCheck::GlobalVarRead(VarDef *vd) {
     self.Set(vd, true);
     auto slotread = SlotReadable(t);
     p.TakeAlts(ReadBackRoot(t, self, p.byteview, nullptr, slotread));
-    for (auto &a : p.alts) {
-        a.slotread = slotread;
-        a.globalvar = true;
-    }
+    for (auto &a : p.alts) a.slotread = slotread;
     return p;
 }
 
@@ -572,9 +569,6 @@ inline Prov TypeCheck::RefProvOf(VarDef *vd) {
                                     !vd->type->cq, true);
         if (cands.Any([](const RootAlt &a) { return a.root != nullptr; })) p.alts = cands.alts;
     }
-    // Any function may rebind a global `var` (RootAlt::globalvar).
-    if (vd->isglobal && vd->isvar && CurRealFrame().spec)
-        for (auto &a : p.alts) a.globalvar = true;
     return p;
 }
 

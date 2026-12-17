@@ -1438,13 +1438,7 @@ struct TypeCheck {
     // (GlobalVarRead).
     Roots RefRootsOf(VarDef *vd) {
         if (BoundAnywhere(vd) && CurRealFrame().spec) return GlobalVarRead(vd);
-        if (vd->refrootknown) {
-            Roots r = vd->ref;
-            // Any function may rebind a global `var` (RootAlt::globalvar).
-            if (vd->isglobal && vd->isvar && CurRealFrame().spec)
-                for (auto &a : r.alts) a.globalvar = true;
-            return r;
-        }
+        if (vd->refrootknown) return vd->ref;
         Roots r;
         if (UnboundIsBottom()) r.SetUnknown();
         else r.Set(temproot, false);
@@ -1486,14 +1480,32 @@ struct TypeCheck {
         ~PathsScope() { tc.pathslive = saved; }
     };
     // The shrink target being judged lies in its root's field
-    // (ShrinkTarget::within), where the root may only bound it.
+    // (ShrinkTarget::within), where the root may only bound it; and the field
+    // the shrink's receiver lies in (ShrinkTarget::field), which says where
+    // the array lies whatever root the target names.
     bool shrinkwithin = false;
+    VarDef *shrinkfield = nullptr;
     struct WithinScope {
         TypeCheck &tc;
         bool saved;
-        WithinScope(TypeCheck &t, bool on) : tc(t), saved(t.shrinkwithin) { tc.shrinkwithin = on; }
-        ~WithinScope() { tc.shrinkwithin = saved; }
+        VarDef *savedfield;
+        WithinScope(TypeCheck &t, bool on, VarDef *field)
+            : tc(t), saved(t.shrinkwithin), savedfield(t.shrinkfield) {
+            tc.shrinkwithin = on;
+            tc.shrinkfield = field;
+        }
+        ~WithinScope() {
+            tc.shrinkwithin = saved;
+            tc.shrinkfield = savedfield;
+        }
     };
+    // Whether field identity tells a view at alternative a apart from the
+    // shrink target being judged, at root (exactly, or only bounded by it).
+    bool ApartFromShrink(const RootAlt &a, VarDef *root, bool exact) {
+        auto within = a.exact || a.projected;
+        return FieldIdentityApart(a.root, within, a.exact, root, shrinkwithin, exact) ||
+               (shrinkfield && FieldIdentityApart(a.root, within, a.exact, shrinkfield, true, false));
+    }
     // A parameter's class whose grow-only shrink is being scanned, and the
     // type of the array the shrink frees as the callee's record or the
     // receiver gives it: a class root has no type of its own (ShrunkType).
@@ -1585,17 +1597,6 @@ struct TypeCheck {
                 return true;
         return false;
     }
-    // Whether alternative a is a value read out of a global `var` reference
-    // or slice (RootAlt::globalvar), which any function may rebind: field
-    // identity tells it apart from nothing, unless a field access on it
-    // establishes a field (§9.2).
-    static bool GlobalVarValue(const RootAlt &a) { return a.globalvar && !a.projected; }
-    // Whether alternative a lies in its root's field, or is exactly its
-    // root's own storage, as field identity takes it.
-    static bool FieldAlt(const RootAlt &a) {
-        return (a.exact || a.projected) && !GlobalVarValue(a);
-    }
-    static bool ExactAlt(const RootAlt &a) { return a.exact && !GlobalVarValue(a); }
     // Field identity (§9.2), beyond DifferentComponents: a and b are
     // different arrays where each lies in a field (`within`: exactly there,
     // or a field access shows it, RootAlt::projected) and the fields differ,
@@ -3159,6 +3160,7 @@ struct TypeCheck {
         bool bound = false;
         bool viaclass = false;
         bool within = false;
+        VarDef *field = nullptr;    // The component the receiver lies in.
     };
     vector<ShrinkTarget> ShrinkTargets(const Roots &roots, TypeExpr *arr, bool slots = false,
                                        bool classbound = false, bool shrink = false);

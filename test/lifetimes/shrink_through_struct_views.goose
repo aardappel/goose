@@ -290,6 +290,24 @@ fn merged_field() {
     print(merged_field_transfer(v), " ", dest.text.len);
 }
 
+// output_buffer: As in_body, with an output buffer as well. out may refer to
+// the array the clear frees, but whichever array that is, it lies in a
+// Destination's text, and s views a Source's (§5.1, §9.2, #464).
+fn output_buffer_transfer(v: View&, out: u8[>..]&) -> i64 {
+    let s = v.src.text[..];
+    v.dst.text.clear();
+    out.append(s);
+    return s.len;
+}
+
+fn output_buffer() {
+    var source = Source { text: [1, 2] };
+    var dest = Destination { text: [3] };
+    var out: u8[>..] = [];
+    var v = View { src: source, dst: dest };
+    print(output_buffer_transfer(v, out), " ", out.len, " ", dest.text.len);
+}
+
 fn main() {
     in_body();
     whole_assign();
@@ -306,4 +324,5 @@ fn main() {
     field_result();
     by_value();
     merged_field();
+    output_buffer();
 }

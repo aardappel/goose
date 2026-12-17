@@ -4179,9 +4179,7 @@ field accesses within it stay there: for `v: View&` whose `src` is a
 an `in` pool link leads into its pool's (§3.9). Any other reference or slice
 read out of a field leaves it. A value read back out of a holder lies in a
 field only where the read-back rule roots it exactly at a field's storage
-(§9.5). Field identity tells a value read out of a global `var` reference or
-slice, which any function may rebind, apart from nothing, unless a field
-access through it shows a field.
+(§9.5).
 
 Two views name different arrays where every root of the one is told apart from
 every root of the other: they lie in different fields, or one lies in a field
@@ -5234,7 +5232,7 @@ its resolution is described.
     (`let r: T& = o;`) is the only workaround. This may be acceptable;
     revisit it with more usage.
 0d. **Lifetime precision, remaining cases** — the checker is still more
-    conservative than the spec in four places. First, long-distance returns
+    conservative than the spec in six places. First, long-distance returns
     (§7.9) written in a named function only carry references to
     globals/static data. The precise rule, which a function value's return
     follows, is that the references are rooted at or above the target's
@@ -5253,6 +5251,15 @@ its resolution is described.
     Fourth, a value that may be either a read-back that §9.5 roots exactly at
     a field's storage or a field access of that field through a reference is
     not taken to lie in the field (§9.2).
+    Fifth, a view kept in a value that holds references, such as a struct or
+    an array, is not taken to lie in a field that only a field access through
+    a reference shows: after `let h = Box { v.src.text[..] }`, a shrink of
+    `v.dst.text` is refused while `h` is still used (§9.2).
+    Sixth, a callee whose shrink of a field through a reference may also
+    shrink an array a parameter refers to is recorded as shrinking that
+    parameter's array, whatever field it lies in: after `transfer(v, o)`
+    clears `v.dst.text`, a caller's view of `o` counts as one it may have
+    shrunk (§5.1, §9.2).
     (One-root-per-reference-variable is a language rule, §9.2; a function's
     result is rooted as a branch's value is, at the innermost of its
     returns' roots. Writability follows `const` types; storage no longer

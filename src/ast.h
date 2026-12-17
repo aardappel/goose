@@ -533,11 +533,6 @@ struct RootAlt {
     // This excludes sibling fields without claiming one exact owner instance.
     // Reading an ordinary reference out of the component loses this proof.
     bool projected = false;
-    // Read out of a global `var` reference or slice, which any function may
-    // rebind (TypeCheck::GlobalVarRead): field identity tells it apart from
-    // nothing unless a field access on it shows a field (§9.2). A merge keeps
-    // it where any value has it.
-    bool globalvar = false;
     bool operator==(const RootAlt &) const = default;
 };
 
@@ -569,8 +564,7 @@ struct Roots {
             return false;
         auto key = [how](RootAlt a) {
             if (how == Compare::Cycle) a.from = nullptr;
-            if (how == Compare::GlobalReach)
-                a.slotread = a.classread = a.projected = a.globalvar = false;
+            if (how == Compare::GlobalReach) a.slotread = a.classread = a.projected = false;
             return a;
         };
         for (auto &a : alts)
@@ -621,7 +615,6 @@ struct Roots {
             b.slotread = b.slotread && a.slotread;
             b.classread = b.classread && a.classread;
             b.projected = b.projected && a.projected;
-            b.globalvar = b.globalvar || a.globalvar;
             if (b.from != a.from) b.from = nullptr;
             return b != before;
         }
@@ -2447,8 +2440,7 @@ struct LiveShrink {
     bool liveprojected = false;
     // Field identity does not judge the pair (TypeCheck::FieldIdentityApart):
     // it was noted in a defer body, whose shrink runs at an exit, after
-    // bindings a later store may change, or what is still used is a global
-    // `var`'s value (TypeCheck::GlobalVarValue).
+    // bindings a later store may change.
     bool nofield = false;
     TypeExpr *pointee = nullptr; // What it points at; null: unknown.
     bool byteview = false;

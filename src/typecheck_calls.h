@@ -3911,7 +3911,6 @@ inline Val TypeCheck::RetAltVal(FnSpec *spec, const RootAlt &alt, vector<Val> &a
     m.Set(alt.root, alt.exact, alt.from, alt.slotread);
     m.alts[0].classread = alt.classread;
     m.alts[0].projected = alt.projected;
-    m.alts[0].globalvar = alt.globalvar;
     m.writable = true;
     if (!alt.root || alt.root->isglobal || alt.root->ownerspec) return m;
     auto v = m;
