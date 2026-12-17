@@ -269,6 +269,75 @@ fn put8(out: u8[:], at: i64, v: u64) {
     for j in 8 { o[j] = (w >> (8 * j)) as! u8; }
 }
 
+// --- streaming writer -----------------------------------------------------------
+
+// Where a Writer is: before a container's first item, after an item, or
+// where a value goes with nothing before it (the root, and after a key).
+enum json_detail::At { First, Next, Value }
+
+// A streaming JSON writer that appends compact or indented RFC 8259 JSON into
+// `out`. Set `indent > 0` for pretty-printed output matching `format_node`.
+struct Writer {
+    out:      u8[>..]&,
+    indent:   i64             = 0,
+    depth:    i64             = 0,
+    inobject: bool            = false,
+    at:       json_detail::At = json_detail::At.Value,
+}
+
+fn json_detail::newline(w: json::Writer&) {
+    if w.indent > 0 {
+        w.out.push('\n');
+        for _ in w.depth * w.indent { w.out.push(' '); }
+    }
+}
+
+fn json_detail::begin_item(w: json::Writer&) {
+    if w.at == At.Next { w.out.push(','); }
+    newline(w);
+}
+
+fn json_detail::begin_value(w: json::Writer&) {
+    if w.at != At.Value {
+        assert(w.depth > 0 && !w.inobject); // A second root, or a member without a key.
+        begin_item(w);
+    }
+    w.at = At.Next;
+}
+
+fn json_detail::write_container<F>(w: json::Writer&, object: bool) {
+    begin_value(w);
+    let outer = w.inobject;
+    w.inobject = object;
+    w.out.push(if object { '{' } else { '[' });
+    w.depth++;
+    w.at = At.First;
+    F();
+    assert(w.at != At.Value); // A key without a value.
+    w.depth--;
+    if w.at == At.Next { newline(w); }
+    w.out.push(if object { '}' } else { ']' });
+    w.inobject = outer;
+    w.at = At.Next;
+}
+
+fn write_key(w: Writer&, key: const u8[:]) {
+    assert(w.inobject && w.at != json_detail::At.Value);
+    json_detail::begin_item(w);
+    format_key(w.out, key);
+    if w.indent > 0 { w.out.push(' '); }
+    w.at = json_detail::At.Value;
+}
+
+fn write_object<F>(w: Writer&) { json_detail::write_container(w, true, F); }
+fn write_array<F>(w: Writer&) { json_detail::write_container(w, false, F); }
+
+fn write_null(w: Writer&) { json_detail::begin_value(w); w.out.append("null"); }
+fn write_bool(w: Writer&, b: bool) { json_detail::begin_value(w); format_bool(w.out, b); }
+fn write_int(w: Writer&, v: i64) { json_detail::begin_value(w); format_int(w.out, v); }
+fn write_number(w: Writer&, v: f64) { json_detail::begin_value(w); format_number(w.out, v); }
+fn write_string(w: Writer&, s: const u8[:]) { json_detail::begin_value(w); format_string(w.out, s); }
+
 // --- scanning -------------------------------------------------------------------
 
 // JSON's white space, all of it at or below ' ', so that the first compare

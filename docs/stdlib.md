@@ -1717,6 +1717,52 @@ json::format_number(out, player.y);
 out.append("]}");
 ```
 
+For structured output without building a document tree, `Writer` writes
+brackets, commas and indentation directly into `out`:
+
+```goose
+struct Writer { out: u8[>..]&, indent: i64 = 0, ... }
+fn write_object<F>(w: Writer&)              // '{', F(), '}'
+fn write_array<F>(w: Writer&)               // '[', F(), ']'
+fn write_key(w: Writer&, key: const u8[:])
+fn write_null(w: Writer&)
+fn write_bool(w: Writer&, b: bool)
+fn write_int(w: Writer&, v: i64)
+fn write_number(w: Writer&, v: f64)
+fn write_string(w: Writer&, s: const u8[:])
+```
+
+Construct a writer with `json::Writer { out: out, .. }` for compact JSON, or
+set `indent` to a positive space count for pretty-printed output matching
+`format_node` (nonempty containers one member or element per line with
+`indent` spaces per level and `": "` after keys, empty containers on one line,
+no trailing newline). Scalar values use `format_bool`, `format_int`,
+`format_number` and `format_string`, so NaN and infinities write as `null` and
+bytes from 0x80 up pass through unchanged. Because containers are written as
+blocks, unclosed or mismatched brackets cannot occur; other structural misuse
+— a second root value, a value inside an object without a key, a key outside
+an object, two keys in a row, or a key left without a value when its object
+closes — fails an assertion.
+
+```goose
+import json;
+
+fn main() {
+    var out: u8[>..] = [];
+    var w = json::Writer { out: out, indent: 2, .. };
+    w.write_object() {
+        w.write_key("name");
+        w.write_string("hero");
+        w.write_key("pos");
+        w.write_array() {
+            w.write_number(1.5);
+            w.write_number(-2.25);
+        };
+    };
+    print(out);
+}
+```
+
 `format_node(out: u8[>..]&, n: Node&, indent: i64 = 0)` appends
 one value from a successful `parse`. Pass the root for the whole document
 or any child for its value alone, without its key or siblings. The default
