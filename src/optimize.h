@@ -107,7 +107,7 @@ struct Optimizer {
     // times the size the use rule allows is worth its copy there, which is
     // what keeps a small wrapper around inlined code from staying a call
     // inside a hot loop.
-    int loopdepth = 0;
+    vector<Node *> loopnodes;
     static constexpr int LOOPNCU = 4;
     // The largest callee the used-once rule inlines. A used-once callee adds
     // no code where it is inlined, but every walk of its caller pays for the
@@ -349,7 +349,6 @@ struct Optimizer {
     // which operands carry a value from one iteration to the next.
     unique_ptr<Reassociator> reassoc;
     Node *TryReassoc(Call *c);
-    vector<Node *> loopnodes;
     int reassociated = 0;
 
     // ------------------------------------------------------------------
@@ -859,7 +858,7 @@ inline Node *Optimizer::TryInline(Call *c) {
     auto K = c->spec;
     auto &info = inlineinfo[K];
     if (!K->live || !K->body) return nullptr;
-    auto ncuhere = loopdepth > 0 && !colddepth ? ncu * LOOPNCU : ncu;
+    auto ncuhere = !loopnodes.empty() && !colddepth ? ncu * LOOPNCU : ncu;
     // An `inline fn` passes the size rules wherever inlining is on.
     auto small = (K->sf->isinline && nc > 0) || info.nodecount < nc || info.nodecount * K->uses < ncuhere;
     if (info.noinline) {
@@ -884,7 +883,7 @@ inline Node *Optimizer::TryInline(Call *c) {
     if (info.nestedcalls && !curspec) return nullptr;
     auto argnodes = c->ValueArgNodes();
     if (argnodes.size() != K->params.size()) return nullptr;
-    if (!small && deferonce && branchdepth > 0 && loopdepth == 0) {
+    if (!small && deferonce && branchdepth > 0 && loopnodes.empty()) {
         deferred.push_back(K);
         return nullptr;
     }
@@ -1632,37 +1631,30 @@ inline Node *EarlyBlock::Opt(Optimizer &o) {
 }
 
 inline Node *While::Opt(Optimizer &o) {
-    o.loopdepth++;
     o.loopnodes.push_back(this);
     cond = o.OptIn(this, cond);
     if (auto b = Is<BoolLit>(cond); b && !b->val) {
         o.loopnodes.pop_back();
-        o.loopdepth--;
         o.folded++;
         return o.EmptyBlock(this);
     }
     o.OptBlock(body);
     o.loopnodes.pop_back();
-    o.loopdepth--;
     return this;
 }
 
 inline Node *LoopExpr::Opt(Optimizer &o) {
-    o.loopdepth++;
     o.loopnodes.push_back(this);
     o.OptBlock(body);
     o.loopnodes.pop_back();
-    o.loopdepth--;
     return this;
 }
 
 inline Node *ForLoop::Opt(Optimizer &o) {
     iter = o.OptViewed(iter);
-    o.loopdepth++;
     o.loopnodes.push_back(this);
     o.OptBlock(body);
     o.loopnodes.pop_back();
-    o.loopdepth--;
     return this;
 }
 
