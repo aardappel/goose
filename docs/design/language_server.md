@@ -237,7 +237,7 @@ settings through the protocol). There are four files:
 | File | Holds |
 |---|---|
 | `lsp_rpc.h` | The transport: `Content-Length` framing on stdin/stdout (both in binary mode), a JSON writer beside `json.h`'s reader, request ids, `$/cancelRequest`, the reader thread and the message queue |
-| `lsp_workspace.h` | `Overlay` (open documents: path, text, version), `Root` (an entry file, its latest `Analysis`, its import set), root selection from the configuration and the open documents, `workspace/didChangeWatchedFiles`, the module-name cache for completion, scheduling: the debounce, the cancel flag, running an analysis on the compiler stack |
+| `lsp_workspace.h` | `Overlay` (open documents: path, text, version), `Root` (an entry file, its latest `Analysis`, its import set), root selection from the configuration and the open documents, `workspace/didChangeWatchedFiles`, scheduling: the debounce, the cancel flag, running an analysis on the compiler stack |
 | `lsp_analysis.h` | `Analysis`: the `Ast`, the diagnostics per file, and the indexes built once after the check: nodes per file sorted by offset, source node to clones, declarations with their positions; the queries `NodeAt`, `DeclOf`, `TypeOf`, `ReferencesTo`, `ScopeAt` |
 | `lsp_features.h` | One handler per request, mapping queries to protocol structures: hover, definition, references, rename, call hierarchy, document and workspace symbols, completion, signature help, semantic tokens, inlay hints, folding and selection ranges, code lens, and formatting of a document, a range or a line |
 | `lsp_editing.h` | Prepare rename, document highlights, go to type definition, and code actions (the quick fixes and the fix-all action) |
@@ -352,9 +352,7 @@ extent, and the real parse then fails again outside it, where recovery
 catches it. One more kind of recovery matters for completion: a `.` with
 no name after it parses as a `Dot` with an empty name, marked incomplete.
 The checker checks it for the type of its object and then silently stops
-checking the body there (§6). An `import` the parser did not finish is
-kept with every other import in `Ast::importdrafts`, with the name as far
-as it was written, for module completion (§6).
+checking the body there (§6).
 
 *D2, the checker.* The constructor checks the roots in order: the global
 initializers, `main`, each `thread_fn`, each unreached function
@@ -426,7 +424,7 @@ tree, and its `Format` in `format.h` is pure, which the server calls).
 | Document symbols | the parsed file's declarations, nested functions and fields included, replacing the lexical scan | A (ends, for the ranges) |
 | Workspace symbols | the declaration tables of every root | |
 | Completion of names | the parse tree: the bindings of the blocks enclosing the position (`VarDecl`, parameters, `for` and `match` binders, nested functions), then the namespace's globals, functions, types, the builtins table and the keywords; works in generic bodies, which have no clone | A |
-| Completion of module names | `Ast::importdrafts`: the modules of the standard library directories, the importing file's package and relative directory (the `.goose` files under them whose names an import can spell, plus open buffers not on disk), and the packages the root declared, in the order `ParseProgram` resolves an import; filtered by the name typed and replaced with a `textEdit` over that name | A, D (the draft); the workspace module cache |
+| Completion of module names | the text before the cursor on an `import` line: the modules and directories of the one directory the components before the current one name, in the places and order `ParseProgram` looks (the importing file's package and relative directory, the packages the root declared, the blessed packages by name, the standard library), and a buffer not on disk among them; false in a function or a comment | A |
 | Completion after `.` | the incomplete `Dot`'s object type from its clone: the instance's fields, the enum's variants, the functions whose first parameter accepts the type (UFCS), the builtins table's members by receiver kind (`BR_` masks); without a clone, every field and function name | D1 (the incomplete `Dot`) |
 | Signature help | the overloads of the callee's name (`LocalFnsAt`, `Namespace::functionmap`, or `ResolveUfcs` following `CheckUfcsCall`'s order with fallback when the receiver type is unknown) and `builtindocs`' parsed forms, parameters and doc; the active parameter by commas (clamped for variadic builtins) | A |
 | Semantic tokens | the parse tree, the symbol tables, and resolved call/member annotations: function, type, type parameter, variant, field, namespace, parameter, variable (`let` read-only), and `defaultLibrary` on builtins | A |
