@@ -515,6 +515,10 @@ inline bool TypeCheck::ImageSafe(TypeExpr *t, string &why) {
 // reference into a field of an element would need every valid address of
 // that type enumerated, which v1 does not do.
 inline bool TypeCheck::VerifiableElem(TypeExpr *t, TypeExpr *elem, string &why) {
+    if (t->lq) {
+        why = cat(TypeStr(t), " is a linear value, which an image cannot create");
+        return false;
+    }
     switch (t->kind) {
         case TY_REF: {
             if (!ImageSafe(t, why)) return false;
