@@ -1188,14 +1188,14 @@ inline string CodeGen::FromChannels(FnSpec *t, const string &tid) {
     auto &rets = t->rets;
     for (size_t i = 0; i < rets.size(); i++) {
         if (IsFix(rets[i])) {
-            Append(decls, "static GS_TLS ", CT(rets[i]), NeedsResultLocation(rets[i]) ? " *" : " ",
+            Append(decls, DataLinkage(), "GS_TLS ", CT(rets[i]), NeedsResultLocation(rets[i]) ? " *" : " ",
                    "gs_lret_", tid, "_", i, ";\n");
             continue;
         }
-        Append(decls, "static GS_TLS gs_stack *gs_fdst_", tid, "_", i, ";\n");
-        Append(decls, "static GS_TLS uint8_t *gs_fval_", tid, "_", i, ";\n");
+        Append(decls, DataLinkage(), "GS_TLS gs_stack *gs_fdst_", tid, "_", i, ";\n");
+        Append(decls, DataLinkage(), "GS_TLS uint8_t *gs_fval_", tid, "_", i, ";\n");
         if (IsResz(rets[i]))
-            Append(decls, "static GS_TLS ", IsFrameObj(rets[i]) ? CT(rets[i]) : string("int64_t"),
+            Append(decls, DataLinkage(), "GS_TLS ", IsFrameObj(rets[i]) ? CT(rets[i]) : string("int64_t"),
                    " gs_lret_", tid, "_", i, ";\n");
     }
     return decls;
