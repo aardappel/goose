@@ -386,7 +386,8 @@ struct Parser {
     bool AtLinear() {
         if (lex.tok != T_IDENT || lex.attr != "linear") return false;
         auto next = lex.PeekTok();
-        return next == T_IDENT || next == T_CONST || next == T_COLONCOLON || IsPrimTypeToken(next);
+        return next == T_IDENT || next == T_CONST || next == T_COLONCOLON ||
+               next == T_LPAREN || IsPrimTypeToken(next);
     }
 
     void Expect(TType t, const char *context) {
