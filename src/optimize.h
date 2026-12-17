@@ -1227,6 +1227,7 @@ inline Node *ForLoop::Cp1(Inliner &inl) const {
     c->suspends = suspends;
     c->par = par;
     for (auto &[v, op] : reductions) c->reductions.push_back({ inl.Remap(v), op });
+    for (auto v : parwritten) c->parwritten.push_back(inl.Remap(v));
     return c;
 }
 

@@ -1466,6 +1466,10 @@ NODE(ForLoop)
     // order at the join; a float's (a `reduce var`) is accumulated in a
     // fixed shape of blocks and lanes (CodeGen::GenParFork, EmitParBody).
     vector<pair<VarDef *, ReduceOp>> reductions;
+    // Filled by typecheck for a marked loop: the roots of the captured
+    // places the body writes, its owned elements and chunks (§11.3), which
+    // the body must reach in place (CodeGen::ParByValue).
+    vector<VarDef *> parwritten;
     // Filled by codegen for a `par for`: the specialization its body is
     // outlined as, a function of a chunk of the range over the captured
     // variables as free variables (CodeGen::EmitParBody).

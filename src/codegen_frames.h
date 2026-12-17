@@ -386,8 +386,12 @@ inline void CodeGen::CollectSpecs() {
                     (IsBytesT(v->type) || HoldsFatRef(v->type)))
                     si.globals.insert(v);
             }
+            // A par for body may not grow, copy or construct a variable-size
+            // value of the enclosing function's (§11.3): naming one only
+            // addresses it, through the pointer and stack it arrives as.
             if (n->exprtype && n->exprtype->kind != TY_VOID && n->exprtype->kind != TY_FN &&
-                n->exprtype->kind != TY_GENERIC && NeedsStack(n->exprtype))
+                n->exprtype->kind != TY_GENERIC && NeedsStack(n->exprtype) &&
+                !(IsParBody(sp) && Is<Ident>(n)))
                 si.needssp = true;
             // A declared variable is held on a data stack (BindLocal) even
             // when no expression names it.
