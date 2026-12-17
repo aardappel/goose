@@ -445,7 +445,10 @@ inline Prov TypeCheck::SlotView(const Prov &p, TypeExpr *slice) {
             out.freshview = out.freshview || h->ref.freshview;
             continue;
         }
-        if (r->type && IsRefOrSlice(r->type)) {
+        // A root struct's field has a variable of its own (RootComponent),
+        // which is never bound: what was stored in the field says where its
+        // slice points, as it does for any other field.
+        if (r->type && IsRefOrSlice(r->type) && !r->componentowner) {
             auto v = RefProvOf(r);
             out.Add(v);
             out.writable = out.writable && v.writable;
