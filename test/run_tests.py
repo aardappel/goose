@@ -2174,9 +2174,10 @@ def main():
         text = cfile.read_text()
         listed = re.search(r"^static const a260_i64 LONG_g\w* = ", text, re.MULTILINE)
         filled = re.search(r"^static a300_i64 FILLED_g\w*;$", text, re.MULTILINE)
-        if not listed or not filled or "GS_GL->FILLED_g" in text:
-            r.fail(f"static arrays {f.name}",
-                   f"LONG static: {bool(listed)}, FILLED shared: {bool(filled)}")
+        nested = re.search(r"^static a32_a32_u32 GRID_g\w*;$", text, re.MULTILINE)
+        if not listed or not filled or not nested or "GS_GL->FILLED_g" in text:
+            r.fail(f"static arrays {f.name}", f"LONG static: {bool(listed)}, "
+                   f"FILLED shared: {bool(filled)}, GRID shared: {bool(nested)}")
         else:
             r.ok(f"static arrays {f.name}")
     r.show_task(static_arrays)

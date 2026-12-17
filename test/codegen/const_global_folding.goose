@@ -51,6 +51,8 @@ const LONG: i64[260] = [
     240, 241, 242, 243, 244, 245, 246, 247, 248, 249, 250, 251, 252, 253, 254, 255, 256, 257, 258, 259
 ];
 const FILLED: i64[300] = [3; 300];
+const ROW: u32[32] = [9; 32];
+const GRID: u32[32][32] = [ROW; 32];
 
 var paint = RED;
 
@@ -70,5 +72,5 @@ fn main() {
     var sum = 0.0;
     for c in PALETTE { sum += c.r + c.g + c.b; }
     print(sum);
-    print(LONG[259], " ", LONG[17], " ", FILLED[299]);
+    print(LONG[259], " ", LONG[17], " ", FILLED[299], " ", GRID[30][31]);
 }

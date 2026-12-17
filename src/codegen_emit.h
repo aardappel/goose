@@ -811,7 +811,7 @@ inline void CodeGen::EmitSpec(FnSpec *sp, bool er) {
 // relative references -- leaving the value to gs_init_globals. A global
 // that is static data itself stands for its initializer, spelled out
 // again, since a C initializer cannot read another object.
-inline bool CodeGen::StaticInitX(Node *n, TypeExpr *t, string &out) {
+inline bool CodeGen::StaticInitX(Node *n, TypeExpr *t, string &out, int64_t budget) {
     if (!n || !t || !IsFix(t) || HasRelRef(t)) return false;
     if (auto id = Is<Ident>(n)) {
         auto it = id->vdef ? gstatic.find(id->vdef) : gstatic.end();
@@ -820,14 +820,14 @@ inline bool CodeGen::StaticInitX(Node *n, TypeExpr *t, string &out) {
         if (it == gstatic.end() ||
             !(TEq(id->vdef->type, t) || (t->kind == TY_INT && id->vdef->type->kind == TY_INT)))
             return false;
-        return StaticInitX(it->second, t, out);
+        return StaticInitX(it->second, t, out, budget);
     }
     switch (t->kind) {
         case TY_INT: {
             if (auto c = Is<AsCast>(n); c && c->totype && c->totype->ix) {
                 auto at = c->totype->ix->arr ? c->totype->ix->arr->type : nullptr;
                 if (at && IsArrayKind(at, A_FIXED))
-                    return StaticInitX(c->child, ast.NoIndex(c->totype), out);
+                    return StaticInitX(c->child, ast.NoIndex(c->totype), out, budget);
                 return false;
             }
             auto i = Is<IntLit>(n);
@@ -857,7 +857,7 @@ inline bool CodeGen::StaticInitX(Node *n, TypeExpr *t, string &out) {
             for (size_t fi = 0; fi < si->st->fields.size(); fi++) {
                 if (si->st->fields[fi].ispad) continue;   // Pads zero-fill.
                 string fx;
-                if (!StaticInitX(sl->InitFor((int)fi), si->ftypes[fi], fx)) return false;
+                if (!StaticInitX(sl->InitFor((int)fi), si->ftypes[fi], fx, budget)) return false;
                 Append(s, any ? ", " : "", ".", Sanitize(si->st->fields[fi].name),
                        " = ", fx);
                 any = true;
@@ -872,18 +872,18 @@ inline bool CodeGen::StaticInitX(Node *n, TypeExpr *t, string &out) {
             if (k < 1) return false;
             string s = "{ { ";
             if (auto str = Is<StrLit>(n)) {
-                if (k > MAXSTATICELEMS || !IsU8(a.sub) || (int64_t)str->val.size() != k) return false;
+                if (k > budget || !IsU8(a.sub) || (int64_t)str->val.size() != k) return false;
                 for (int64_t e = 0; e < k; e++)
                     Append(s, e ? ", " : "", (int)(uint8_t)str->val[(size_t)e]);
             } else if (auto al = Is<ArrayLit>(n)) {
                 string ex;
                 if (al->fillval) {
-                    if (k > MAXSTATICELEMS || !StaticInitX(al->fillval, a.sub, ex)) return false;
+                    if (k > budget || !StaticInitX(al->fillval, a.sub, ex, budget / k)) return false;
                     for (int64_t e = 0; e < k; e++) Append(s, e ? ", " : "", ex);
                 } else {
                     if ((int64_t)al->elems.size() != k) return false;
                     for (int64_t e = 0; e < k; e++) {
-                        if (!StaticInitX(al->elems[(size_t)e], a.sub, ex)) return false;
+                        if (!StaticInitX(al->elems[(size_t)e], a.sub, ex, budget)) return false;
                         Append(s, e ? ", " : "", ex);
                     }
                 }

@@ -1748,11 +1748,11 @@ struct CodeGen {
     // Spelling out more elements of a fill or a string than this would trade
     // startup work for source size; such a value keeps its runtime
     // initialization, a loop or a copy, as a shared static (gshared). Listed
-    // elements are spelled out either way, so their static initializer has
-    // no limit.
+    // elements are spelled out either way. Nested fills divide the budget
+    // between their copies, including fills reached through a named constant.
     static constexpr int64_t MAXSTATICELEMS = 256;
 
-    bool StaticInitX(Node *n, TypeExpr *t, string &out);
+    bool StaticInitX(Node *n, TypeExpr *t, string &out, int64_t budget = MAXSTATICELEMS);
     void EmitGlobalDecls();
     void InitGlobalValue(VarDef *d, Node *init);
     void EmitGlobalInit();
