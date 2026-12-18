@@ -340,7 +340,7 @@ class Gen:
         if "ifvalue" in f:
             opts.append(("ifval", 1.2))
         if "call" in f and any(h[2] == t for h in self.helpers):
-            opts.append(("call", 2))
+            opts.append(("call", 4))
         kind = self.pick(opts)
         return getattr(self, "x_" + kind)(ctx, t, d - 1), "exact"
 
@@ -919,7 +919,7 @@ class Gen:
         if self.structs:
             out.append("")
         if "call" in f:
-            for _ in range(r.randint(0, 3)):
+            for _ in range(r.randint(1, 3)):
                 out += self.helper() + [""]
 
         # The kernel. Its slices and tables, and one captured `let` of every

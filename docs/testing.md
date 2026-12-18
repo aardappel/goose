@@ -537,15 +537,20 @@ writes to several outputs, inlined helpers with early returns, `min`, `max`,
 denormals, `-0.0`, type minima and maxima), and the kernel runs at lengths
 on both sides of 4, 8 and 16 lanes.
 
-Each program's C is emitted once and built with clang-cl at `/O2` four
-ways: `-DGS_SPMD=0` (the scalar loop alone, the reference), the default
-level, `/arch:AVX2` and `/arch:AVX512`, and once at `/Od`, which checks the
-reference itself. Every build must print the same checksums of the outputs'
-bits, NaN payloads included, and abort with the same message; where the
-program is tagged as possibly aborting in several iterations, only that it
-aborts and its exit code are compared. With `GOOSE_SPMD_REPORT=1` the
-compiler reports whether it lowered each loop, and the summary counts how
-many it did and why not.
+Each program's C is emitted once and built with clang-cl at `/O2` at the
+default level, `/arch:AVX2` and `/arch:AVX512`, each once with `-DGS_SPMD=0`
+(the scalar loop alone) and once without, and with `-DGS_SPMD=0` at `/Od`.
+The scalar loop at the default level is the reference. Every build must
+print the same checksums of the outputs' bits and abort with the same
+message; where the program is tagged as possibly aborting in several
+iterations, only that it aborts and its exit code are compared. A mismatch
+is blamed on the lowering where only builds with `GS_SPMD` on disagree, and
+on the scalar builds (the C compiler, or Goose's scalar code) where one of
+those does. Outputs that differ only in a NaN's sign or payload are counted
+apart and do not fail the run (`--strict-nan` makes them fail): C compilers
+do not keep those bits across optimization levels. With
+`GOOSE_SPMD_REPORT=1` the compiler reports whether it lowered each loop, and
+the summary counts how many it did and why not.
 
 ```
 python test/spmd_fuzz.py --count 500 --keep-failing build/spmd_fuzz/failing
@@ -560,9 +565,10 @@ python test/spmd_fuzz.py --reduce build/spmd_fuzz/failing/s17/p.goose
 clang,v145` adds MSVC's builds, and `--reduce` deletes statements and
 simplifies expressions while the same mismatch persists. clang 22
 miscompiles some loop bodies under the `vectorize(assume_safety)` pragma
-that `simd for` emits (`test/spmd_fuzz_issues/README.md`), so the script
-removes that pragma from the C before building unless given `--pragma
-keep`. 500 programs take about two minutes on 30 threads.
+that `simd for` emits, and at `/arch:AVX512` some without it
+(`test/spmd_fuzz_issues/README.md`), so the script removes that pragma from
+the C before building unless given `--pragma keep`, and the rest shows as
+mismatches of the scalar builds. 500 programs take about three minutes on 30 threads.
 
 ## Fixture audit
 
