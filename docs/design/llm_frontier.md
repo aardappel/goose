@@ -140,7 +140,8 @@ four sentences that the plan follows:
    facts suffice. And the idiom that makes index types apply to a context,
    documented, hinted and tried on the repository's largest program.
 2. **Version 2 puts claims in signatures.** `requires`, an entry `assert`
-   that every call is judged against; `ensures`, proven at every return
+   that every call is judged against, its check placed in the callee or at
+   the calls by the compiler; `ensures`, proven at every return
    and never checked; `abortfree`, the claim that the abort set is empty
    ([3.2](#32-contracts-in-the-fact-language-requires-and-ensures),
    [3.3](#33-abortfree-no-runtime-check-of-any-kind)); and `pure` as a
@@ -254,7 +255,7 @@ worth having for their first column alone.
 
 | Claim | The reviewer learns | The compiler spends it on | Standing |
 |---|---|---|---|
-| `requires c` | the function's precondition, and at which calls it holds | entry facts the body could not get from an opaque caller, or inside a recursive cycle; the callee's check, where every call proves it | version 2 |
+| `requires c` | the function's precondition, and at which calls it holds | entry facts the body could not get from an opaque caller, or inside a recursive cycle; the check, at each call that proves it, placed by the compiler | version 2 |
 | `ensures c` | what the result and the lengths satisfy on return | result facts the caller never had: `xs[find(xs, k)]` without a check; length facts that survive a call the effect summary would otherwise kill | version 2 |
 | `abortfree` | the function cannot fail | the checks, where the backend is TinyCC; under an optimizing C compiler nothing that can be measured; the admission rule of masked lanes and GPU kernels | version 2 |
 | `pure` | what the function touches | nothing in C, which infers it; compile-time evaluation later | inferred on the branch; the pin is version 2 |
@@ -571,11 +572,10 @@ The word adds three things to an `assert` written there.
    reads the clause in the caller's state with the parameters standing for
    the arguments: an integer parameter is the argument's term as it was
    sampled, a parameter's `.len` is the length of the array passed, a
-   global is itself. Where every call of a specialization establishes the
-   clause, its check is dropped from the callee. Where one does not, the
-   check stays where an `assert` has it today, in the callee, once per
-   call. A copy inlined into a caller is judged there by itself, as any
-   `assert` is.
+   global is itself. A call that establishes the clause owes no check; a
+   call that does not runs the check once, before the callee's body. Where
+   the code of that check sits is the compiler's choice (below). A copy
+   inlined into a caller is judged there by itself, as any `assert` is.
 2. *A claiming caller must establish it.* Inside a `checkfree` or
    `abortfree` function, a call that does not establish a callee's
    `requires` is an error at the call that names both ("the call at line
@@ -590,14 +590,37 @@ entry, an `export fn`, a `format` overload, one inside a recursive cycle
 (whose calls are judged after it). The fact holds there all the same, and
 for a cycle that is new: its functions get entry facts today from nowhere.
 
-The October text moved the check itself to each call that could not prove
-it. That needs the clause instantiated over the argument temporaries in
-the generated code, and it would buy one compare per call at the sites
-that prove it while another site does not. [2.4](#24-what-is-left-at-run-time-measured)
-puts the cost of every remaining check together at nothing measurable, and
-a callee small and hot enough for one compare to matter is inlined, where
-the clause is judged site by site already. So the check stays in the
-callee until a measurement moves it.
+**Where the check sits is the compiler's choice.** The meaning fixes only
+that a call which does not establish the clause runs its check once, before
+the body, and that a call which does establish it need not. Neither the
+program nor the report can tell where the compare was compiled, so the
+compiler places it per specialization, from what the call sites recorded:
+
+* *Every call establishes it:* no check anywhere.
+* *In the callee*, as an `assert` is today: one copy, and every call pays
+  the compare, the ones that proved it included. Right where few calls
+  prove it, and the only choice for a function whose callers the pass
+  cannot all see (above).
+* *At the calls that do not establish it*, the callee compiled without:
+  the calls that prove it pay nothing, and the check is in the caller's
+  flow, where a call in a loop with invariant arguments has its check
+  hoisted out of the loop as any invariant test is. That is the case with
+  a speedup in it: one compare per call becomes one per loop. It costs the
+  clause instantiated over the argument temporaries at each such call.
+* *Both*, where the function is large and its calls split: a checked entry
+  that runs the checks and continues into the body, which the establishing
+  calls enter directly.
+
+The choice is a cost decision like inlining's: the count of calls that do
+and do not establish the clause, whether an unproven call sits in a loop,
+and the size of the check. A check that fails reports the same either way,
+the clause and the call. [2.4](#24-what-is-left-at-run-time-measured) puts
+the cost of every remaining check together at nothing measurable, and a
+callee small and hot enough for one compare to matter is inlined, where
+the clause is judged site by site already; so the first implementation
+takes the first two placements, and the third and fourth come when the
+report shows a function whose calls split and whose check is in a hot
+loop. Nothing a program says changes when they do.
 
 *Measured.* The probe read every callee's leading `assert`s as a clause
 would be read, at each call that stays one. In the programs of the
@@ -733,7 +756,8 @@ types +685 in 19.
 | a condition the facts prove, and an `assert` that loses its check to it (the primitive both clauses stand on; [section 7](#7-order), version 1) | `bce.h` beside `CondFacts`, one flag in codegen | 55 lines in the probe |
 | `requires`: the clause after the signature, kept as the body's leading `assert` in every specialization | parser, as `coro fn`'s `yield T resume U` is parsed; dump, formatter, hover, grammar | about 150 |
 | reading a clause at a call: parameters stand for the arguments | `TermOf` and the length terms, under a substitution; the memo of derived terms bypassed | 45 lines in the probe |
-| dropping the callee's check when every call proves it; the error in a claiming caller | beside `Sites` and `KeptInCheckfree` | about 100 |
+| placing the check: none when every call proves it, in the callee otherwise; the error in a claiming caller | beside `Sites` and `KeptInCheckfree` | about 100 |
+| later, where measured: the check at the calls that do not prove it, or a checked entry beside the body | codegen: the clause over the argument temporaries; a second entry | about 150 |
 | `ensures`: named results in a signature | parser, dump, formatter, hover, grammar; the larger part | about 200 |
 | the clause typed with the results in scope; the modular walk; each `return` judged | checker, `RunSpec`, `Return::BceWalk` | about 200 |
 | facts at the call: the result's base, lengths after the kills | `Call::BceWalk` | about 100 |
@@ -741,8 +765,9 @@ types +685 in 19.
 That is about 350 lines for `requires` and about 500 for `ensures`,
 before fixtures and spec text: the size of index types and a quarter, as
 estimated in October, but cut so that `requires` lands alone and first.
-The runtime cost is nil where a clause is proven and one comparison per
-call where it is not, which is what the `assert` costs today.
+The runtime cost is at most what the `assert` costs today, one comparison
+per call, and nil at a call that proves the clause once the check is
+placed at the calls.
 
 **Gain.** Not speed: an `assert` outside a loop costs nothing that can be
 measured. For the reviewer, the precondition is in the signature and the
@@ -2259,7 +2284,7 @@ about 1,850). Items already built are in the last rows, for the record.
 | 5 | `restrict` on `distinct` slices; `pure` on extern prototypes ([4.1](#41-distinct-roots-as-restrict), [3.4](#34-effects-pure-and-frames)) | nothing new | a call or load hoisted under clang: 58x on the constructed case | 120 | nothing |
 | 6 | The remaining aborts judged: capacity, `pop_n`, `resize`, a divisor ([3.3](#33-abortfree-no-runtime-check-of-any-kind)) | a complete abort set | three in four `pop_n` and `resize` checks, one in five capacity checks, 4% more divisions; time only under TinyCC | 150 | 1 |
 | 7 | The context idiom: a global root and index types, documented, hinted by the report, and tried on `goose_in_goose` ([2.4](#24-what-is-left-at-run-time-measured)) | the remedy, next to each kept check that has it | reaches the class that is 56% of the kept index checks in programs with real work | docs, one conversion | 2 |
-| 8 | `requires` ([3.2](#32-contracts-in-the-fact-language-requires-and-ensures)) | the precondition in the signature, and at which calls it holds | entry facts in cycles; the callee's check where every call proves it, as two calls in three do today | 350 | 1 |
+| 8 | `requires` ([3.2](#32-contracts-in-the-fact-language-requires-and-ensures)) | the precondition in the signature, and at which calls it holds | entry facts in cycles; the check at the calls that prove it, two in three today, placed in the callee or at the calls as the compiler finds cheaper | 350 | 1 |
 | 9 | `ensures`, with named results ([3.2](#32-contracts-in-the-fact-language-requires-and-ensures)) | what a result and a length satisfy on return | bound: the 13% of kept index checks indexed by a call's result, and what 4 leaves of its bound | 500 | 8 |
 | 10 | `abortfree fn` ([3.3](#33-abortfree-no-runtime-check-of-any-kind)) | "nothing in here can fail", pinned | nothing measurable under an optimizing C compiler; the admission rule of masked lanes and GPU kernels | 300, and the library pass | 6, 8 |
 | 11 | `pure fn` as a pin ([3.4](#34-effects-pure-and-frames)) | what the function touches, pinned | nothing in C; compile-time evaluation later | 200 | 2 |
@@ -2372,8 +2397,6 @@ Together about 1,350 lines.
 * `pure` and `const` attributes on Goose functions in the generated C:
   measured, nothing ([3.4](#34-effects-pure-and-frames)).
 * Frames as clauses (`reads`, `writes`): the report shows them.
-* A `requires` check moved to the calls that cannot prove it: one compare
-  per call, in the callee, until a measurement moves it.
 * Naming a place through an inlined reference parameter: 24 of 5,996
   ([2.4](#24-what-is-left-at-run-time-measured)).
 * Everything [3.7](#37-what-stays-out) keeps out.
