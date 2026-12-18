@@ -206,3 +206,9 @@ that one asset file.
 | Sample | What it shows |
 |---|---|
 | [38_fmt](38_fmt.goose) | Printf-style strings with the `fmt` module: a fresh string, hex and a literal percent, a fixed number of decimal places, and a builder that already holds text. |
+
+## Paths
+
+| Sample | What it shows |
+|---|---|
+| [39_path](39_path.goose) | File paths with the `path` module: absolute Unix, Windows and UNC paths, joining parts without cleaning them, removing `.` and `..` lexically, and one normalized absolute key for two spellings of the same file. |

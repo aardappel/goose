@@ -63,8 +63,8 @@ binary file formats, use [`binary`](#binary); `from_bytes` reads Goose's own
 serialization format. Text formats are handled by [`json`](#json),
 [`csv`](#csv), and [`base64`](#base64), printf-style strings by
 [`fmt`](#fmt), and [`regex`](#regex) searches text
-with regular expressions. [`path`](#path) splits and joins file paths and takes
-their extensions, and [`time`](#time) converts UTC dates and timestamps.
+with regular expressions. [`path`](#path) splits, joins and normalizes file paths
+and takes their extensions, and [`time`](#time) converts UTC dates and timestamps.
 
 The library uses these conventions:
 
@@ -1442,20 +1442,30 @@ diverge. Subprocesses and networking are not in v1; they arrive as
 
 ## path
 
-Path splitting, extension and joining over UTF-8 byte slices. `import path;`
-puts the functions in namespace `path`. Nothing touches the filesystem:
-`split` and `ext` return read-only slices into their input, and `join`
-appends to a caller-provided `u8[>..]&`.
+Path splitting, extension, joining and normalizing over UTF-8 byte slices.
+`import path;` puts the functions in namespace `path`. Nothing touches the
+filesystem: `split` and `ext` return read-only slices into their input, and
+`join` and `normalize` either append to a caller-provided `u8[>..]&` or
+return a fresh `u8[>..]`.
+[`samples/39_path.goose`](../samples/39_path.goose) checks absolute paths,
+joins parts, normalizes them, and keys one file reached two ways.
 
 ```goose
 fn split(p: const u8[:]) -> const u8[:], const u8[:]
 fn ext(p: const u8[:]) -> const u8[:]
 fn join(out: u8[>..]&, a: const u8[:], b: const u8[:])
+fn join(base: const u8[:], rel: const u8[:]) -> u8[>..]
+fn is_absolute(p: const u8[:]) -> bool
+fn normalize(out: u8[>..]&, p: const u8[:])
+fn normalize(p: const u8[:]) -> u8[>..]
 ```
 
-Both `/` and `\` are treated as separators on every platform. A path's root
-is `/` (or `\`), a Windows drive prefix `C:`, or a drive prefix with a
-separator `C:/` (or `C:\`).
+Both `/` and `\` are separators on every platform. A path's root is `/`
+(or `\`), a Windows drive prefix `C:`, or a drive prefix with a separator
+`C:/` (or `C:\`). A path is absolute when it begins with a separator
+(`/a`, `\a`, `//server/share`, `\\server\share`) or with a drive and a
+separator (`C:/a`, `C:\a`). `a`, `C:a` and `C:` are not: `C:a` is relative
+to the current directory on that drive.
 
 `split` returns `p`'s directory and its last name as slices into `p`,
 without the separators between and after them. A root-only or empty path
@@ -1465,26 +1475,53 @@ empty slice when there is none: `.`, `..`, and leading-dot names such as
 `.gitignore` have no extension, while `archive.tar.gz` yields `.gz` and
 `.a.b` yields `.b`.
 
-`join` appends `b` as seen from the directory `a`: when `b` has a root,
-only `b` is appended; otherwise `a` is appended, followed by `/` if `a` is
-non-empty and does not end in a separator, followed by `b`. The bytes of `a`
-and `b` are left alone: `join` does not clean paths, resolve `..`, or rewrite
-`\` to `/`.
+The appending `join` appends `b` as seen from the directory `a`: when `b`
+has a root, only `b` is appended; otherwise `a` is appended, followed by
+`/` if `a` is non-empty and does not end in a separator, followed by `b`.
+The bytes of `a` and `b` are left alone: it does not clean paths, resolve
+`..`, or rewrite `\` to `/`.
+
+The returning `join` builds that path. An absolute `rel` is copied
+unchanged. A drive-relative `rel` (`C:notes`, `C:`) is joined onto `base`
+when `base` names the same drive, ignoring letter case, and copied
+unchanged otherwise. Any other `rel` is joined onto `base` the same way,
+including the separator rule above, and is not cleaned either.
+
+`normalize` removes `.` and resolvable `..` components and repeated
+separators, and rewrites `\` to `/`, so one place has one spelling:
+`a/./b/../c` gives `a/c`. A leading `../` of a relative path stays, `..`
+at a root is dropped, and a path with nothing left gives `.`, its root
+(`/`, `C:/`), or its drive (`C:`). A leading `//` or `\\` stays `//`, so
+a UNC path does not collapse into a root path; `..` applies to the names
+after that prefix, and a prefix with no names left gives `/`. It is
+lexical only: a `..` after a symbolic link is resolved as written, not to
+where the link points.
+
+A file table can key on the normalized absolute path. `is_absolute` decides
+whether the working directory is needed:
 
 ```goose
 import std;
 import path;
+
+fn file_key(cwd: const u8[:], p: const u8[:]) -> u8[>..] {
+    if path::is_absolute(p) { return path::normalize(p); }
+    let joined = path::join(cwd, p);
+    return path::normalize(joined);
+}
 
 fn main() {
     var p: u8[>..] = [];
     path::join(p, "assets/levels", "e1m1.wad");
     let dir, name = path::split(p);
     print(p, " | ", dir, " | ", name, " | ", path::ext(p));
+    print(file_key("/proj", "src/../src/main.goose"));
 }
 ```
 
 ```
 assets/levels/e1m1.wad | assets/levels | e1m1.wad | .wad
+/proj/src/main.goose
 ```
 
 ## time

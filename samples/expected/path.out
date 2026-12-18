@@ -1,0 +1,15 @@
+abs /a true
+abs a false
+abs C:/a true
+abs C:a false
+abs \\server\share true
+join assets/levels/e1m1.wad
+join a/link/../b
+norm a/b
+norm a/c
+norm C:/b
+drive C:/work/notes.txt
+unc //server/share/b
+key /proj/src/main.goose
+key /proj/src/main.goose
+same true
