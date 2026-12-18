@@ -352,6 +352,11 @@ struct BCE {
     // The Lin bases a flow has made, with their operands named as that flow
     // names them: a shift reinterprets a variable's base in place
     // (ShiftCore), so the operands move with the facts, path by path.
+    static inline uint64_t NextFlowVer() {
+        static uint64_t seq = 1;
+        return ++seq;
+    }
+
     struct Flow {
         vector<Fact> facts;
         Gens vgen, pgen;   // By var id / place id.
@@ -359,8 +364,10 @@ struct BCE {
         // Sorted var ids whose current value a write has placed against a
         // re-bindable place's length since its last rebind (LeLenHolds).
         small_vector<int, 4> lestated;
+        uint64_t ver = NextFlowVer();
     };
     Flow flow;
+    uint64_t ctx_ver = 1;
     int nextgen = 0;
 
     static constexpr int64_t INF = INT64_MAX;
@@ -423,11 +430,12 @@ struct BCE {
         if (c < -CCAP) c = -CCAP;
         for (auto &f : flow.facts)
             if (f.l == l && f.r == r) {
-                if (c < f.c) f.c = c;       // Keep the strongest.
+                if (c < f.c) { f.c = c; flow.ver = NextFlowVer(); }       // Keep the strongest.
                 return;
             }
         if (flow.facts.size() >= MAXFACTS) flow.facts.erase(flow.facts.begin());
         flow.facts.push_back({ l, r, c });
+        flow.ver = NextFlowVer();
     }
 
     // ------------------------------------------------------------------
@@ -845,6 +853,7 @@ struct BCE {
 
     void IndexPlaces() {
         ixpid.clear();
+        ctx_ver++;
         tmplen.clear();
         for (auto a : indexarrays) ixpid[a] = PlaceOfVar(a);
     }
@@ -902,100 +911,220 @@ struct BCE {
     // target, which is what relating a call's arguments pairwise needs. The
     // graph is the facts and the bases they name, few enough to sit in place.
     // With `rev`, the paths run the other way: from each base in `to` to `l`.
-    small_vector<int64_t, 4> DistsFrom(Base l, span<const Base> to, bool rev = false) {
-        small_vector<Base, 16> nodes = { Zero(), l };
-        auto add = [&](const Base &b) {
-            for (auto &x : nodes) if (x == b) return;
+    struct DistGraph {
+        struct Edge { int to, next; int64_t w; };
+        small_vector<Base, 32> nodes;
+        int stack_ht[1024];
+        vector<int> heap_ht;
+        int *ht = nullptr;
+        size_t cap = 0, mask = 0;
+        small_vector<int, 32> fhead, rhead;
+        small_vector<Edge, 64> fedges, redges;
+
+        static size_t BHash(const Base &b) {
+            uint64_t h = ((uint64_t)b.kind << 56) ^ ((uint64_t)(uint32_t)b.id << 24) ^
+                         (uint64_t)(uint32_t)b.gen;
+            return (size_t)((h * 0x9E3779B97F4A7C15ull) >> 32);
+        }
+        void Rehash() {
+            cap = cap ? cap * 2 : 64;
+            mask = cap - 1;
+            heap_ht.assign(cap, -1);
+            ht = heap_ht.data();
+            for (int i = 0; i < (int)nodes.size(); i++) {
+                size_t p = BHash(nodes[i]) & mask;
+                while (ht[p] >= 0) p = (p + 1) & mask;
+                ht[p] = i;
+            }
+        }
+        int Add(const Base &b) {
+            if ((nodes.size() + 1) * 2 > cap) Rehash();
+            size_t p = BHash(b) & mask;
+            while (ht[p] >= 0) {
+                if (nodes[ht[p]] == b) return ht[p];
+                p = (p + 1) & mask;
+            }
+            int id = (int)nodes.size();
             nodes.push_back(b);
-        };
-        for (auto &b : to) add(b);
-        for (auto &f : flow.facts) { add(f.l); add(f.r); }
-        // Length bases of index and bound types' arrays.
-        if (!ixpid.empty())
-            for (size_t i = 0; i < nodes.size(); i++) {
-                auto [pid, slack] = IndexBoundOf(nodes[i]);
-                if (pid >= 0) add(LenBase(pid));
+            ht[p] = id;
+            return id;
+        }
+        int Idx(const Base &b) const {
+            if (!ht) return -1;
+            size_t p = BHash(b) & mask;
+            while (ht[p] >= 0) {
+                if (nodes[ht[p]] == b) return ht[p];
+                p = (p + 1) & mask;
             }
-        // Length bases contributed by granted v <= len(P) + c invariants.
-        if (!lelen.empty())
-            for (size_t i = 0; i < nodes.size(); i++) {
-                if (nodes[i].kind != BK_VAR) continue;
-                auto v = varof[nodes[i].id];
-                auto it = lelen.find(v);
-                if (it != lelen.end())
-                    for (auto [pid, c] : it->second)
-                        if (LeLenHolds(nodes[i], v, pid)) add(LenBase(pid));
-            }
-        auto idx = [&](const Base &b) {
-            for (size_t i = 0; i < nodes.size(); i++) if (nodes[i] == b) return (int)i;
             return -1;
-        };
-        struct Edge { int a, b; int64_t w; };
-        small_vector<Edge, 32> edges;
-        for (auto &f : flow.facts) edges.push_back({ idx(f.l), idx(f.r), f.c });
-        for (size_t i = 0; i < nodes.size(); i++) {
-            auto &b = nodes[i];
-            if (b.kind == BK_LEN) {
-                edges.push_back({ 0, (int)i, 0 });         // 0 <= len.
-                // len <= 2^48 (§10.4), or a limited array's capacity.
-                auto cap = places[b.id].cap;
-                edges.push_back({ (int)i, 0, cap >= 0 && cap < LENMAX ? cap : LENMAX });
-            } else if (b.kind == BK_TMP) {
-                auto it = tmpival.find(b.id);
-                if (it != tmpival.end()) {
-                    edges.push_back({ 0, (int)i, SatSub(0, it->second.first) });
-                    edges.push_back({ (int)i, 0, it->second.second });
-                }
-            } else if (b.kind == BK_VAR) {
-                auto v = varof[b.id];
-                auto t = v->type;
-                if (t && t->kind == TY_INT && IntBits(t->intstorage) < 64) {
-                    auto [lo, hi] = IntRange(t->intstorage);
-                    edges.push_back({ 0, (int)i, -lo });
-                    edges.push_back({ (int)i, 0, hi });
-                }
-                if (Ge0(v)) edges.push_back({ 0, (int)i, 0 });
-                if (IsIndexT(t)) {
-                    edges.push_back({ 0, (int)i, 0 });   // Unsigned, u64 too.
-                    auto at = t->ix->arr ? t->ix->arr->type : nullptr;
-                    if (at && IsArrayKind(at, A_FIXED) && at->arr->size >= 0) {
-                        auto upper = at->arr->size + (t->ix->upto ? 0 : -1);
-                        if (upper >= 0) edges.push_back({ (int)i, 0, std::min(upper, LENMAX) });
-                    }
-                }
-                auto it = lelen.find(v);
-                if (it != lelen.end())
-                    for (auto [pid, c] : it->second) {
-                        if (!LeLenHolds(b, v, pid)) continue;
-                        auto li = idx(LenBase(pid));
-                        if (li >= 0) edges.push_back({ (int)i, li, c });
-                    }
-            }
         }
-        // Index and bound types: v <= len(P) + slack.
-        if (!ixpid.empty())
+        void Build(BCE &bce, span<const Base> extras) {
+            nodes.clear();
+            fhead.clear();
+            rhead.clear();
+            fedges.clear();
+            redges.clear();
+            nodes.reserve(bce.flow.facts.size() + extras.size() + 8);
+            size_t est = (bce.flow.facts.size() * 2 + extras.size() + 16) * 2;
+            cap = std::bit_ceil(std::max<size_t>(64, est));
+            if (cap > 1024) {
+                heap_ht.assign(cap, -1);
+                ht = heap_ht.data();
+            } else {
+                memset(stack_ht, -1, cap * sizeof(int));
+                ht = stack_ht;
+            }
+            mask = cap - 1;
+            Add(Zero());
+            for (auto &b : extras) Add(b);
+            for (auto &f : bce.flow.facts) { Add(f.l); Add(f.r); }
+            if (!bce.ixpid.empty())
+                for (size_t i = 0; i < nodes.size(); i++) {
+                    auto [pid, slack] = bce.IndexBoundOf(nodes[i]);
+                    if (pid >= 0) Add(bce.LenBase(pid));
+                }
+            if (!bce.lelen.empty())
+                for (size_t i = 0; i < nodes.size(); i++) {
+                    if (nodes[i].kind != BK_VAR) continue;
+                    auto v = bce.varof[nodes[i].id];
+                    auto it = bce.lelen.find(v);
+                    if (it != bce.lelen.end())
+                        for (auto [pid, c] : it->second)
+                            if (bce.LeLenHolds(nodes[i], v, pid)) Add(bce.LenBase(pid));
+                }
+            fhead.resize(nodes.size(), -1);
+            rhead.resize(nodes.size(), -1);
+            fedges.reserve(bce.flow.facts.size() + nodes.size() * 2);
+            redges.reserve(bce.flow.facts.size() + nodes.size() * 2);
+            auto addedge = [&](int a, int b, int64_t w) {
+                fedges.push_back({ b, fhead[a], w });
+                fhead[a] = (int)fedges.size() - 1;
+                redges.push_back({ a, rhead[b], w });
+                rhead[b] = (int)redges.size() - 1;
+            };
+            for (auto &f : bce.flow.facts) addedge(Idx(f.l), Idx(f.r), f.c);
             for (size_t i = 0; i < nodes.size(); i++) {
-                auto [pid, slack] = IndexBoundOf(nodes[i]);
-                if (pid < 0) continue;
-                auto li = idx(LenBase(pid));
-                if (li >= 0) edges.push_back({ (int)i, li, slack });
+                auto &b = nodes[i];
+                if (b.kind == BK_LEN) {
+                    addedge(0, (int)i, 0);
+                    auto capl = bce.places[b.id].cap;
+                    addedge((int)i, 0, capl >= 0 && capl < LENMAX ? capl : LENMAX);
+                } else if (b.kind == BK_TMP) {
+                    auto it = bce.tmpival.find(b.id);
+                    if (it != bce.tmpival.end()) {
+                        addedge(0, (int)i, SatSub(0, it->second.first));
+                        addedge((int)i, 0, it->second.second);
+                    }
+                } else if (b.kind == BK_VAR) {
+                    auto v = bce.varof[b.id];
+                    auto t = v->type;
+                    if (t && t->kind == TY_INT && IntBits(t->intstorage) < 64) {
+                        auto [lo, hi] = IntRange(t->intstorage);
+                        addedge(0, (int)i, -lo);
+                        addedge((int)i, 0, hi);
+                    }
+                    if (bce.Ge0(v)) addedge(0, (int)i, 0);
+                    if (IsIndexT(t)) {
+                        addedge(0, (int)i, 0);   // Unsigned, u64 too.
+                        auto at = t->ix->arr ? t->ix->arr->type : nullptr;
+                        if (at && IsArrayKind(at, A_FIXED) && at->arr->size >= 0) {
+                            auto upper = at->arr->size + (t->ix->upto ? 0 : -1);
+                            if (upper >= 0) addedge((int)i, 0, std::min(upper, LENMAX));
+                        }
+                    }
+                    auto it = bce.lelen.find(v);
+                    if (it != bce.lelen.end())
+                        for (auto [pid, c] : it->second) {
+                            if (!bce.LeLenHolds(b, v, pid)) continue;
+                            auto li = Idx(bce.LenBase(pid));
+                            if (li >= 0) addedge((int)i, li, c);
+                        }
+                }
             }
-        small_vector<int64_t, 16> dist;
-        dist.resize(nodes.size(), INF);
-        dist[idx(l)] = 0;
-        for (size_t round = 0; round < nodes.size(); round++) {
-            auto changed = false;
-            for (auto &e : edges) {
-                auto a = rev ? e.b : e.a, b = rev ? e.a : e.b;
-                if (dist[a] == INF) continue;
-                auto nd = SatAdd(dist[a], e.w);
-                if (nd < dist[b]) { dist[b] = nd; changed = true; }
-            }
-            if (!changed) break;
+            if (!bce.ixpid.empty())
+                for (size_t i = 0; i < nodes.size(); i++) {
+                    auto [pid, slack] = bce.IndexBoundOf(nodes[i]);
+                    if (pid < 0) continue;
+                    auto li = Idx(bce.LenBase(pid));
+                    if (li >= 0) addedge((int)i, li, slack);
+                }
         }
-        small_vector<int64_t, 4> r;
-        for (auto &b : to) r.push_back(dist[idx(b)]);
-        return r;
+        small_vector<int64_t, 4> Solve(const Base &l, span<const Base> to, bool rev = false) const {
+            int src = Idx(l);
+            small_vector<int64_t, 32> dist;
+            dist.resize(nodes.size(), INF);
+            if (src >= 0) {
+                dist[src] = 0;
+                const auto &head = rev ? rhead : fhead;
+                const auto &edges = rev ? redges : fedges;
+                small_vector<int, 32> q[2];
+                small_vector<uint8_t, 32> in_next;
+                in_next.resize(nodes.size(), 0);
+                int cur = 0;
+                q[0].push_back(src);
+                for (size_t round = 0; round < nodes.size() && !q[cur].empty(); round++) {
+                    auto &curr = q[cur];
+                    auto &next = q[cur ^ 1];
+                    next.clear();
+                    for (int u : curr) {
+                        auto du = dist[u];
+                        for (int ei = head[u]; ei >= 0; ei = edges[ei].next) {
+                            auto &e = edges[ei];
+                            auto nd = SatAdd(du, e.w);
+                            if (nd < dist[e.to]) {
+                                dist[e.to] = nd;
+                                if (!in_next[e.to]) {
+                                    in_next[e.to] = 1;
+                                    next.push_back(e.to);
+                                }
+                            }
+                        }
+                    }
+                    for (int v : next) in_next[v] = 0;
+                    cur ^= 1;
+                }
+            }
+            small_vector<int64_t, 4> r;
+            for (auto &b : to) {
+                int bi = Idx(b);
+                r.push_back(bi >= 0 ? dist[bi] : INF);
+            }
+            return r;
+        }
+    };
+
+    DistGraph cached_dg;
+    uint64_t cached_flow_ver = 0;
+    uint64_t cached_ctx_ver = 0;
+
+    void EnsureGraph() {
+        if (cached_flow_ver == flow.ver && cached_ctx_ver == ctx_ver) return;
+        cached_dg.Build(*this, {});
+        cached_flow_ver = flow.ver;
+        cached_ctx_ver = ctx_ver;
+    }
+
+    const DistGraph &GraphFor(span<const Base> extras, DistGraph &local) {
+        EnsureGraph();
+        for (auto &b : extras)
+            if (cached_dg.Idx(b) < 0) {
+                local.Build(*this, extras);
+                return local;
+            }
+        return cached_dg;
+    }
+
+    small_vector<int64_t, 4> DistsFrom(Base l, span<const Base> to, bool rev = false) {
+        EnsureGraph();
+        auto all_in = cached_dg.Idx(l) >= 0;
+        for (auto &b : to) if (cached_dg.Idx(b) < 0) { all_in = false; break; }
+        if (all_in) return cached_dg.Solve(l, to, rev);
+        small_vector<Base, 8> extras;
+        extras.push_back(l);
+        for (auto &b : to) extras.push_back(b);
+        DistGraph local;
+        local.Build(*this, extras);
+        return local.Solve(l, to, rev);
     }
 
     // ------------------------------------------------------------------
@@ -1014,9 +1143,12 @@ struct BCE {
     Ival BoundsOf(const Term &t) {
         if (!t.ok) return {};
         if (t.b.kind == BK_ZERO) return Ival { true, t.off, t.off };
-        auto up = Dist(t.b, Zero());   // b <= up.
+        Base z = Zero();
+        DistGraph local;
+        auto &g = GraphFor(span(&t.b, 1), local);
+        auto up = g.Solve(t.b, span(&z, 1), false)[0];   // b <= up.
         if (up == INF) return {};
-        auto dn = Dist(Zero(), t.b);   // 0 <= b + dn, i.e. b >= -dn.
+        auto dn = g.Solve(t.b, span(&z, 1), true)[0];    // 0 <= b + dn, i.e. b >= -dn.
         if (dn == INF) return {};
         auto hi = SatAdd(up, t.off), lo = SatAdd(SatSub(0, dn), t.off);
         if (hi == INF || lo == INF || hi > CCAP || lo < -CCAP) return {};
@@ -1201,7 +1333,12 @@ struct BCE {
                 }
             }
         if (!to.empty()) {
-            auto fwd = DistsFrom(l.x.b, to), bwd = DistsFrom(l.x.b, to, true);
+            small_vector<Base, 8> extras;
+            extras.push_back(l.x.b);
+            for (auto &b : to) extras.push_back(b);
+            DistGraph local;
+            auto &g = GraphFor(extras, local);
+            auto fwd = g.Solve(l.x.b, to, false), bwd = g.Solve(l.x.b, to, true);
             // From `xb <= yb + d` and the operands' offsets, the bound
             // between the Lin bases.
             auto scaled = [&](int64_t d, int64_t xoff, int64_t yoff) -> int64_t {
@@ -1687,6 +1824,7 @@ struct BCE {
         if (!freshvars || !freshvars->count(v)) anybump = true;
         auto old = VarBase(v);
         flow.vgen.Set(VarId(v), ++nextgen);
+        flow.ver = NextFlowVer();
         if (vksum) vksum->insert(v);
         if (!bridge) return;
         auto it = mono.find(v);
@@ -1706,6 +1844,7 @@ struct BCE {
         if (!freshvars || !freshvars->count(places[pid].rootv)) anybump = true;
         auto old = LenBase(pid);
         flow.pgen.Set(pid, ++nextgen);
+        flow.ver = NextFlowVer();
         if (ksum) ksum->insert(pid);
         if (rebind && rbsum) rbsum->insert(pid);
         else if (shsum && dir <= 0) shsum->insert(pid);
@@ -1729,6 +1868,7 @@ struct BCE {
         }
         auto old = LenBase(pid);
         flow.pgen.Set(pid, ++nextgen);
+        flow.ver = NextFlowVer();
         auto nw = LenBase(pid);
         AddFactB(nw, old, delta);            // new <= old + delta.
         AddFactB(old, nw, SatSub(0, delta)); // old <= new - delta.
@@ -1874,6 +2014,7 @@ struct BCE {
         for (size_t i = 0; i < places.size(); i++)
             if (places[i].rootv == root) BumpPlace((int)i, 0, true);
         // What a variable was placed below no longer bounds it here.
+        auto oldsz = flow.lestated.size();
         erase_if(flow.lestated, [&](int id) {
             auto it = lelen.find(varof[id]);
             if (it == lelen.end()) return false;
@@ -1881,6 +2022,7 @@ struct BCE {
                 if (places[pid].rootv == root) return true;
             return false;
         });
+        if (flow.lestated.size() != oldsz) flow.ver = NextFlowVer();
     }
 
     // A reference stored into a field or element slot, in storage tu owns
@@ -2362,25 +2504,39 @@ struct BCE {
                 auto [islen, j] = bases[k];
                 terms[k] = islen ? (moved ? Term {} : ArgLenTerm(an[j], slens[j])) : ints[j];
             }
+            small_vector<Base, 16> extras;
+            auto need_graph = false;
+            for (auto x = 0; x < n; x++) {
+                if (!terms[x].ok) continue;
+                for (auto y = 0; y < n; y++)
+                    if (y != x && terms[y].ok && S.c[x * n + y] != INF) { need_graph = true; break; }
+                extras.push_back(terms[x].b);
+            }
+            DistGraph local_g;
+            const DistGraph *gp = need_graph ? &GraphFor(extras, local_g) : nullptr;
             auto anyfinite = false;
             for (auto x = 0; x < n; x++) {
-                vector<Base> to;
-                vector<int> ys;
+                small_vector<Base, 8> to;
+                small_vector<int, 8> ys;
                 if (terms[x].ok)
                     for (auto y = 0; y < n; y++)
-                        if (y != x && terms[y].ok) {
+                        if (y != x && terms[y].ok && S.c[x * n + y] != INF) {
                             to.push_back(terms[y].b);
                             ys.push_back(y);
                         }
-                auto d = to.empty() ? small_vector<int64_t, 4> {} : DistsFrom(terms[x].b, to);
+                auto d = to.empty() ? small_vector<int64_t, 4> {} : gp->Solve(terms[x].b, to, false);
+                size_t yi = 0;
                 for (auto y = 0; y < n; y++) {
                     if (y == x) continue;
                     auto &cell = S.c[x * n + y];
+                    if (cell == INF) continue;
                     auto cv = INF;
-                    auto yit = std::find(ys.begin(), ys.end(), y);
                     // `bx <= by + d` for the bases is `X - offx <= Y - offy + d`.
-                    if (yit != ys.end() && d[yit - ys.begin()] != INF)
-                        cv = SatAdd(d[yit - ys.begin()], terms[x].off - terms[y].off);
+                    if (yi < ys.size() && ys[yi] == y) {
+                        if (d[yi] != INF)
+                            cv = SatAdd(d[yi], terms[x].off - terms[y].off);
+                        yi++;
+                    }
                     if (cv > cell) cell = cv;
                     if (cell != INF) anyfinite = true;
                 }
@@ -2542,6 +2698,7 @@ struct BCE {
             if (l == r) continue;
             f.c = SatAdd(f.c, l ? c : -c);
         }
+        flow.ver = NextFlowVer();
         for (auto &l : flow.lins)
             if (l.x.b == vb) l.x.off = SatSub(l.x.off, c);
         erase_if(flow.lins, [](const Lin &l) { return !SmallOff(l.x.off); });
@@ -2586,11 +2743,12 @@ struct BCE {
         auto &st = flow.lestated;
         auto id = VarId(v);
         auto at = std::lower_bound(st.begin(), st.end(), id);
-        if (at != st.end() && *at == id) st.erase(at);
+        if (at != st.end() && *at == id) { st.erase(at); flow.ver = NextFlowVer(); }
         auto vb = VarBase(v);
         for (auto [pid, c] : it->second)
             if (rebound.count(pid) && !Query(vb, LenBase(pid), c)) return;
         st.insert(std::lower_bound(st.begin(), st.end(), id), id);
+        flow.ver = NextFlowVer();
     }
 
     // `v + rhs` for the compound assignment `v += rhs` (or `-=`), which a
@@ -3482,12 +3640,43 @@ struct BCE {
     // knows of it is only its axioms, which hold of the joined value anyway.
     Flow Meet(const Flow &a, const Flow &b, span<const Phi> vals = {}) {
         Flow r;
-        for (auto &f : a.facts)
-            for (auto &g : b.facts)
-                if (f.l == g.l && f.r == g.r) {
-                    r.facts.push_back({ f.l, f.r, std::max(f.c, g.c) });
-                    break;
+        if (!a.facts.empty() && !b.facts.empty()) {
+            if (b.facts.size() <= 16) {
+                for (auto &f : a.facts)
+                    for (auto &g : b.facts)
+                        if (f.l == g.l && f.r == g.r) {
+                            r.facts.push_back({ f.l, f.r, std::max(f.c, g.c) });
+                            break;
+                        }
+            } else {
+                size_t cap = std::bit_ceil(b.facts.size() * 2);
+                int stack_ht[512];
+                vector<int> heap_ht;
+                int *ht = stack_ht;
+                if (cap > 512) { heap_ht.assign(cap, -1); ht = heap_ht.data(); }
+                else memset(stack_ht, -1, cap * sizeof(int));
+                size_t mask = cap - 1;
+                auto fhash = [](const Base &l, const Base &rr) -> size_t {
+                    return DistGraph::BHash(l) * 31u + DistGraph::BHash(rr);
+                };
+                for (int i = 0; i < (int)b.facts.size(); i++) {
+                    size_t p = fhash(b.facts[i].l, b.facts[i].r) & mask;
+                    while (ht[p] >= 0) p = (p + 1) & mask;
+                    ht[p] = i;
                 }
+                for (auto &f : a.facts) {
+                    size_t p = fhash(f.l, f.r) & mask;
+                    while (ht[p] >= 0) {
+                        auto &g = b.facts[ht[p]];
+                        if (f.l == g.l && f.r == g.r) {
+                            r.facts.push_back({ f.l, f.r, std::max(f.c, g.c) });
+                            break;
+                        }
+                        p = (p + 1) & mask;
+                    }
+                }
+            }
+        }
         for (auto &l : a.lins)
             for (auto &k : b.lins)
                 if (l.tmp == k.tmp && l.x.b == k.x.b && l.x.off == k.x.off) {
@@ -3547,10 +3736,12 @@ struct BCE {
                 flow.facts.push_back({ ph.p, t.b, t.off });
                 flow.facts.push_back({ t.b, ph.p, SatSub(0, t.off) });
             }
+            DistGraph dg;
+            dg.Build(*this, to);
             vector<int64_t> out;
             out.reserve(phis.size() * to.size() * 2);
             for (auto &ph : phis) {
-                auto up = DistsFrom(ph.p, to), dn = DistsFrom(ph.p, to, true);
+                auto up = dg.Solve(ph.p, to, false), dn = dg.Solve(ph.p, to, true);
                 for (size_t i = 0; i < to.size(); i++) {
                     out.push_back(up[i]);
                     out.push_back(dn[i]);
@@ -3610,6 +3801,7 @@ struct BCE {
         effectfulterms.clear();
         cands.clear();
         ge0.clear();
+        ctx_ver++;
         lelen.clear();
         rebound.clear();
         mono.clear();
@@ -3679,6 +3871,7 @@ struct BCE {
         buildcands();
         while (!cands.empty()) {
             ge0.clear();
+            ctx_ver++;
             for (auto &[v, ok] : gge0) if (ok) ge0.insert(v);
             for (auto v : u64ok) ge0.insert(v);
             mode = M_RECORD;
@@ -3698,6 +3891,7 @@ struct BCE {
             buildcands();
         }
         ge0.clear();
+        ctx_ver++;
         for (auto &[v, ok] : gge0) if (ok) ge0.insert(v);
         for (auto &[v, c] : cands) {
             if (!c.declseen) continue;
@@ -3845,6 +4039,7 @@ struct BCE {
         auto check = [&](Node *n) {
             cands.clear();
             ge0.clear();
+            ctx_ver++;
             // The inductive hypothesis: every candidate standing (seedglobals).
             seedglobals = true;
             mode = M_RECORD;
@@ -3852,6 +4047,7 @@ struct BCE {
             Walk(n);
             mode = M_JUDGE;
             seedglobals = false;
+            ctx_ver++;
             auto dropped = false;
             for (auto &[v, c] : cands) {
                 auto it = gge0.find(v);
@@ -3885,6 +4081,7 @@ struct BCE {
             }
         }
         ge0.clear();
+        ctx_ver++;
         cands.clear();
     }
 
