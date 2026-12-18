@@ -1,6 +1,7 @@
-// runtime-debug: stdlib/path.goose split, ext, and non-cleaning join across
-// POSIX, Windows drive, dotfile, trailing/multiple-separator, empty, UTF-8,
-// arbitrary-byte, and builder-append cases.
+// runtime-debug: stdlib/path.goose split, ext, non-cleaning join, is_abs,
+// normalize, and absolute across POSIX, Windows drive, dotfile,
+// trailing/multiple-separator, empty, UTF-8, arbitrary-byte, and
+// builder-append cases.
 import std;
 import path;
 
@@ -26,6 +27,32 @@ fn check_join(a: const u8[:], b: const u8[:], want: const u8[:]) {
     path::join(out, a, b);
     out.append(">>");
     check_eq(str("join(", a, ", ", b, ")"), out, str("<<", want, ">>"));
+}
+
+fn check_is_abs(p: const u8[:], want: bool) {
+    if path::is_abs(p) != want {
+        abort(str("is_abs(", p, "): got ", path::is_abs(p), ", want ", want));
+    }
+}
+
+fn check_normalize(p: const u8[:], want: const u8[:]) {
+    var out: u8[>..] = [];
+    out.append("<<");
+    path::normalize(out, p);
+    out.append(">>");
+    check_eq(str("normalize(", p, ")"), out, str("<<", want, ">>"));
+    // Normalizing twice spells the same, so it can key a table.
+    var again: u8[>..] = [];
+    path::normalize(again, want);
+    check_eq(str("normalize again(", want, ")"), again, want);
+}
+
+fn check_absolute(cwd: const u8[:], p: const u8[:], want: const u8[:]) {
+    var out: u8[>..] = [];
+    out.append("<<");
+    path::absolute(out, cwd, p);
+    out.append(">>");
+    check_eq(str("absolute(", cwd, ", ", p, ")"), out, str("<<", want, ">>"));
 }
 
 fn test_split() {
@@ -96,7 +123,7 @@ fn test_split() {
     check_split("ä:/a", "ä:", "a");
 
     // Repeated split walks up to a fixed root.
-    var cur: const u8[:] = "/a/b/c";
+    var cur:  const u8[:] = "/a/b/c";
     var name: const u8[:] = "";
     cur, name = path::split(cur);
     check_eq("walk /1 d", cur, "/a/b");
@@ -247,7 +274,7 @@ fn test_utf8_and_raw_bytes() {
 
     // Embedded NUL bytes and non-UTF-8 bytes pass through untouched.
     let nul_path: u8[9] = ['a', 0, 'b', '/', 'c', 0, '.', 't', 'x'];
-    let nul_dir: u8[3] = ['a', 0, 'b'];
+    let nul_dir:  u8[3] = ['a', 0, 'b'];
     let nul_name: u8[5] = ['c', 0, '.', 't', 'x'];
     let nd, nn = path::split(nul_path);
     check_eq("nul dir", nd, nul_dir);
@@ -258,9 +285,9 @@ fn test_utf8_and_raw_bytes() {
     check_eq("nul join", nj, nul_path);
 
     let bad_utf8: u8[8] = [0x80, 0xff, '/', 0xfe, '.', 0xc0, 0xaf, '/'];
-    let bad_dir: u8[2] = [0x80, 0xff];
+    let bad_dir:  u8[2] = [0x80, 0xff];
     let bad_name: u8[4] = [0xfe, '.', 0xc0, 0xaf];
-    let bad_ext: u8[3] = ['.', 0xc0, 0xaf];
+    let bad_ext:  u8[3] = ['.', 0xc0, 0xaf];
     let bd, bn = path::split(bad_utf8);
     check_eq("bad utf8 dir", bd, bad_dir);
     check_eq("bad utf8 name", bn, bad_name);
@@ -270,10 +297,141 @@ fn test_utf8_and_raw_bytes() {
     check_eq("bad utf8 join", bj, bad_utf8[..7]);
 }
 
+fn test_is_abs() {
+    check_is_abs("", false);
+    check_is_abs(".", false);
+    check_is_abs("..", false);
+    check_is_abs("a", false);
+    check_is_abs("a/b", false);
+    check_is_abs("./a", false);
+    check_is_abs("../a", false);
+    check_is_abs("/", true);
+    check_is_abs("/a", true);
+    check_is_abs("///a", true);
+    check_is_abs("\\", true);
+    check_is_abs("\\a\\b", true);
+    check_is_abs("//server/share", true);
+    check_is_abs("C:", false);
+    check_is_abs("C:a", false);
+    check_is_abs("C:a/b", false);
+    check_is_abs("c:..\\a", false);
+    check_is_abs("C:/", true);
+    check_is_abs("C:\\", true);
+    check_is_abs("C:/a", true);
+    check_is_abs("z:\\dir\\file.txt", true);
+    check_is_abs("1:/a", false);
+    check_is_abs("ä:/a", false);
+}
+
+fn test_normalize() {
+    // Empty and dot-only paths.
+    check_normalize("", ".");
+    check_normalize(".", ".");
+    check_normalize("./", ".");
+    check_normalize("././.", ".");
+    check_normalize("a/..", ".");
+    check_normalize("a/b/../..", ".");
+    check_normalize("..", "..");
+    check_normalize("../..", "../..");
+    check_normalize("../a/..", "..");
+    check_normalize("a/../../b", "../b");
+    check_normalize("../../a/../b", "../../b");
+
+    // Separators collapse and backslashes become slashes.
+    check_normalize("a/b/c", "a/b/c");
+    check_normalize("a//b///c/", "a/b/c");
+    check_normalize("a\\b\\c", "a/b/c");
+    check_normalize("a/b\\c/d", "a/b/c/d");
+    check_normalize("./a/./b/.", "a/b");
+    check_normalize("a/./b/../c", "a/c");
+    check_normalize("a/b/../../c", "c");
+    check_normalize(".gitignore", ".gitignore");
+    check_normalize("a/.hidden/../b", "a/b");
+    check_normalize(".../a", ".../a");
+    check_normalize("a/.../..", "a");
+
+    // Roots stay, and `..` cannot climb above them.
+    check_normalize("/", "/");
+    check_normalize("///", "/");
+    check_normalize("\\", "/");
+    check_normalize("/a/b", "/a/b");
+    check_normalize("/a//b/", "/a/b");
+    check_normalize("/a/../b", "/b");
+    check_normalize("/../a", "/a");
+    check_normalize("/../../..", "/");
+    check_normalize("//server/share", "/server/share");
+    check_normalize("\\a\\..\\b", "/b");
+
+    // Windows drives, absolute and drive-relative.
+    check_normalize("C:", "C:");
+    check_normalize("C:.", "C:");
+    check_normalize("C:a", "C:a");
+    check_normalize("C:a/b", "C:a/b");
+    check_normalize("C:a\\b", "C:a/b");
+    check_normalize("C:a/..", "C:");
+    check_normalize("C:../a", "C:../a");
+    check_normalize("C:a/../../b", "C:../b");
+    check_normalize("C:/", "C:/");
+    check_normalize("C:\\", "C:/");
+    check_normalize("C:/a/b", "C:/a/b");
+    check_normalize("C:\\a\\..\\b", "C:/b");
+    check_normalize("C:/../a", "C:/a");
+    check_normalize("c:/A/./B", "c:/A/B");
+    check_normalize("1:/a/../b", "1:/b");
+
+    // UTF-8 names pass through.
+    check_normalize("données/./café/../résumé.pdf", "données/résumé.pdf");
+}
+
+fn test_absolute() {
+    // Relative paths join onto cwd, then normalize.
+    check_absolute("/home/nathan/project", "src/main.goose",
+        "/home/nathan/project/src/main.goose");
+    check_absolute("/home/nathan/project", "./src/../README.md",
+        "/home/nathan/project/README.md");
+    check_absolute("/home/nathan/project", "../other/file.txt",
+        "/home/nathan/other/file.txt");
+    check_absolute("/home/nathan/project/", "a//b", "/home/nathan/project/a/b");
+    check_absolute("/", "a", "/a");
+    check_absolute("/a/b", "", "/a/b");
+    check_absolute("/a/b", ".", "/a/b");
+    check_absolute("/a/b", "..", "/a");
+    check_absolute("/a", "../../b", "/b");
+
+    // An absolute path ignores cwd but is still normalized, so the
+    // same file reached two ways keys alike.
+    check_absolute("/home/nathan/project", "/etc/../etc/hosts", "/etc/hosts");
+    check_absolute("relative/cwd", "/a/./b", "/a/b");
+    check_absolute("", "/a/b/", "/a/b");
+
+    // Windows drives.
+    check_absolute("C:/work/project", "src\\main.goose",
+        "C:/work/project/src/main.goose");
+    check_absolute("C:/work/project", "D:\\other\\file.txt", "D:/other/file.txt");
+    check_absolute("C:/work/project", "C:notes.txt", "C:/work/project/notes.txt");
+    check_absolute("c:/work/project", "C:../notes.txt", "c:/work/notes.txt");
+    check_absolute("C:/work/project", "D:notes.txt", "D:notes.txt");
+
+    // A relative or empty cwd cannot make a path absolute.
+    check_absolute("", "a/./b", "a/b");
+    check_absolute("work/project", "../file.txt", "work/file.txt");
+    check_absolute("", "", ".");
+
+    // The same file through different spellings gives one key.
+    var key1: u8[>..] = [];
+    var key2: u8[>..] = [];
+    path::absolute(key1, "/home/nathan/project", "src/../src/main.goose");
+    path::absolute(key2, "/home/nathan", "project/./src/main.goose");
+    check_eq("absolute key", key1, key2);
+}
+
 fn main() {
     test_split();
     test_ext();
     test_join();
+    test_is_abs();
+    test_normalize();
+    test_absolute();
     test_utf8_and_raw_bytes();
     print("ok");
 }
