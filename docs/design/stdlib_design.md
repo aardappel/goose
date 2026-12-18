@@ -276,7 +276,7 @@ constant (§2): `format(out, 'x')` appends `120`, and a byte is appended with
 | `stdlib/mat.goose` | `vec`, `math` | `float2x2`…`double4x4` (fixed arrays of columns), transforms, cameras | §6.1 elementwise math on fixed arrays |
 | `stdlib/quat.goose` | `mat`, `vec`, `math` | `quat<T>`, `floatq`, `doubleq`, rotations, slerp, conversions to and from matrices | — |
 | `stdlib/os.goose` | `std` | files, stdio, arguments, environment, time, sleep, entropy | `extern fn`, runtime C in `src/runtime/runtime_os.h` |
-| `stdlib/path.goose` | `std` | path splitting, extension, and joining | — |
+| `stdlib/path.goose` | `std` | path splitting, extension, joining, and normalizing | — |
 
 `import std;` must be written explicitly; nothing is imported
 automatically. The compiler resolves `import std;` by looking in three
