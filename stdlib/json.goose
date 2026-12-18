@@ -8,49 +8,94 @@ import std;
 
 // --- writing --------------------------------------------------------------------
 
+// ByteSet of bytes requiring JSON escaping (0x00..0x1f, '"', '\\'), built once
+// so long scans jump across clean spans in 16/32-byte SIMD chunks.
+fn escape_byte_set() -> ByteSet {
+    var members: bool[256] = [false; 256];
+    for c in 0x20 { members[c] = true; }
+    members['"'] = true;
+    members['\\'] = true;
+    return byte_set(members);
+}
+let ESCAPE_SET:    ByteSet = escape_byte_set();
+let BACKSLASH_SET: ByteSet = byte_set(['\\']);
+
+inline fn find_escape_short(s: u8[:]) -> i64 {
+    for c, i in s {
+        if c < 0x20 || c == '"' || c == '\\' { return i; }
+    }
+    return -1;
+}
+
+inline fn find_escape(s: u8[:]) -> i64 {
+    if s.len >= 16 { return find_any(s, ESCAPE_SET); }
+    return find_escape_short(s);
+}
+
+inline fn write_escaped_byte(out: u8[>..]&, c: u8) {
+    if c == '"' || c == '\\' { out.push('\\'); out.push(c); }
+    else if c == '\n' { out.append("\\n"); }
+    else if c == '\r' { out.append("\\r"); }
+    else if c == '\t' { out.append("\\t"); }
+    else if c == 8 { out.append("\\b"); }
+    else if c == 12 { out.append("\\f"); }
+    else {
+        out.append("\\u00");
+        out.push("0123456789abcdef"[c >> 4]);
+        out.push("0123456789abcdef"[c & 15]);
+    }
+}
+
+fn format_escaped_from(out: u8[>..]&, s: u8[:], first_hit: i64) {
+    var start = 0;
+    var hit = first_hit;
+    while hit >= 0 {
+        let pos = start + hit;
+        out.append(s[start..pos]);
+        write_escaped_byte(out, s[pos]);
+        start = pos + 1;
+        if start >= s.len { return; }
+        hit = find_escape(s[start..]);
+        if hit >= 0 && hit < 16 { break; }
+    }
+    if hit < 0 { out.append(s[start..]); return; }
+    let tail = start;
+    for c, i in s[tail..] {
+        if c >= 0x20 && c != '"' && c != '\\' { continue; }
+        let pos = tail + i;
+        out.append(s[start..pos]);
+        write_escaped_byte(out, c);
+        start = pos + 1;
+    }
+    out.append(s[start..]);
+}
+
 // s as a JSON string: quoted, with '"', '\' and the control characters
 // escaped. Most strings have none of those, and go out in one piece.
 fn format_string(out: u8[>..]&, s: u8[:]) {
     out.push('"');
-    if plain(s) { out.append(s); } else { format_escaped(out, s); }
+    let hit = find_escape(s);
+    if hit < 0 { out.append(s); } else { format_escaped_from(out, s, hit); }
     out.push('"');
 }
 
 // An object key and its colon.
 fn format_key(out: u8[>..]&, key: u8[:]) {
     out.push('"');
-    if plain(key) { out.append(key); } else { format_escaped(out, key); }
+    let hit = find_escape(key);
+    if hit < 0 { out.append(key); } else { format_escaped_from(out, key, hit); }
     out.append("\":");
 }
 
 // Whether s holds nothing a JSON string escapes.
 fn plain(s: u8[:]) -> bool {
-    for c in s {
-        if c < 0x20 || c == '"' || c == '\\' { return false; }
-    }
-    return true;
+    return find_escape(s) < 0;
 }
 
 // s with its quotes, backslashes and control characters escaped.
 fn format_escaped(out: u8[>..]&, s: u8[:]) {
-    var start = 0;
-    for c, i in s {
-        if c >= 0x20 && c != '"' && c != '\\' { continue; }
-        out.append(s[start..i]);
-        start = i + 1;
-        if c == '"' || c == '\\' { out.push('\\'); out.push(c); }
-        else if c == '\n' { out.append("\\n"); }
-        else if c == '\r' { out.append("\\r"); }
-        else if c == '\t' { out.append("\\t"); }
-        else if c == 8 { out.append("\\b"); }
-        else if c == 12 { out.append("\\f"); }
-        else {
-            out.append("\\u00");
-            out.push("0123456789abcdef"[c >> 4]);
-            out.push("0123456789abcdef"[c & 15]);
-        }
-    }
-    out.append(s[start..]);
+    let hit = find_escape(s);
+    if hit < 0 { out.append(s); } else { format_escaped_from(out, s, hit); }
 }
 
 fn format_bool(out: u8[>..]&, b: bool) {
@@ -360,11 +405,13 @@ fn scan_string(text: u8[:], at: i64) -> i64, bool {
     var pos = at;
     var escaped = false;
     while pos < text.len {
+        let hit = find_escape(text[pos..]);
+        if hit < 0 { return -1, false; }
+        pos += hit;
         let c = text[pos];
         if c == '"' { return pos, escaped; }
         if c == '\\' { escaped = true; pos += 2; continue; }
-        if c < 0x20 { return -1, false; }
-        pos++;
+        return -1, false;
     }
     return -1, false;
 }
@@ -374,7 +421,14 @@ fn scan_string(text: u8[:], at: i64) -> i64, bool {
 fn valid_escapes(text: u8[:], from: i64, to: i64) -> bool {
     var pos = from;
     while pos < to {
-        if text[pos] != '\\' { pos++; continue; }
+        if to - pos >= 16 {
+            let hit = find_any(text[pos..to], BACKSLASH_SET);
+            if hit < 0 { return true; }
+            pos += hit;
+        } else if text[pos] != '\\' {
+            pos++;
+            continue;
+        }
         guard pos + 1 < to else { return false; }
         let e = text[pos + 1];
         if e == 'u' {
@@ -398,9 +452,21 @@ fn decode_string(text: u8[:], at: i64, end: i64, out: u8[>..]&) -> const u8[:], 
     let first = out.len;
     var pos = at;
     while pos < end {
-        let c = text[pos];
+        if end - pos >= 16 {
+            let hit = find_any(text[pos..end], BACKSLASH_SET);
+            if hit < 0 {
+                out.append(text[pos..end]);
+                break;
+            }
+            if hit > 0 {
+                out.append(text[pos..pos + hit]);
+                pos += hit;
+            }
+        } else {
+            let c = text[pos];
+            if c != '\\' { out.push(c); pos++; continue; }
+        }
         pos++;
-        if c != '\\' { out.push(c); continue; }
         let e = text[pos];
         pos++;
         if e == '"' || e == '\\' || e == '/' { out.push(e); }
