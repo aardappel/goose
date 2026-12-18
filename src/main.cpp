@@ -132,21 +132,42 @@ string RelativeTo(const string &path, const string &dir) {
     return rel;
 }
 
-// Where the standard library lives (§11.1): an explicit --stdlib or
-// GOOSE_STDLIB, else a `stdlib/` directory found by walking up from the
-// executable (a release's, or the source tree's for a build inside it), else
-// the one CMake was configured with (GOOSE_STDLIB_PATH: the source tree's, or
-// a package's install location). A directory more than one of those name is
-// in the list once, as the first named it.
-vector<string> StdlibDirs(const string &stdlibdir, const string &exe) {
+// Where the standard library lives (§11.1). One directory: an explicit
+// --stdlib or GOOSE_STDLIB, else the first `stdlib/` that holds std.goose
+// walking up from the file being compiled (so a program inside this source
+// tree uses this tree's library, not an older one installed beside the
+// executable), else the same walk from the executable, else the directory
+// CMake was configured with (GOOSE_STDLIB_PATH), else `stdlib/` in the
+// working directory. Every standard-library import resolves in that one
+// directory. Taking a module from a later directory would load that
+// directory's own std.goose beside the first, and the two copies declare
+// the same names. A directory more than one of those name is considered
+// once, as the first named it. When nothing holds std.goose, the candidates
+// are returned so the error can list them.
+vector<string> StdlibDirs(const string &stdlibdir, const string &exe, const string &rootfile) {
+    auto norm = [](const string &dir) {
+        return filesystem::path(dir).lexically_normal().generic_string();
+    };
+    // An explicit location is the standard library even without std.goose,
+    // so a later directory cannot supply a second copy.
+    if (!stdlibdir.empty()) return { norm(cat(stdlibdir, "/")) };
+    if (auto env = getenv("GOOSE_STDLIB")) return { norm(cat(env, "/")) };
     vector<string> cands;
-    if (!stdlibdir.empty()) cands.push_back(cat(stdlibdir, "/"));
-    if (auto env = getenv("GOOSE_STDLIB")) cands.push_back(cat(env, "/"));
+    // `dir` has a trailing separator. A few levels cover a file nested in
+    // the tree; walking to the root would let an unrelated stdlib higher up
+    // the disk win.
+    auto walk = [&](string dir) {
+        for (int n = 0; n < 8 && !dir.empty(); n++) {
+            cands.push_back(cat(dir, "stdlib/"));
+            while (!dir.empty() && (dir.back() == '/' || dir.back() == '\\')) dir.pop_back();
+            auto parent = DirOf(dir);
+            if (parent.empty() || parent == dir + "/" || parent == dir + "\\") break;
+            dir = parent;
+        }
+    };
+    walk(DirOf(AbsolutePath(rootfile)));
+    walk(DirOf(AbsolutePath(exe)));
     auto exedir = DirOf(exe);
-    cands.push_back(cat(exedir, "stdlib/"));
-    cands.push_back(cat(exedir, "../stdlib/"));
-    cands.push_back(cat(exedir, "../../stdlib/"));
-    cands.push_back(cat(exedir, "../../../stdlib/"));
     #ifdef GOOSE_INSTALL_STDLIB_PATH
         cands.push_back(cat((filesystem::path(exedir) / GOOSE_INSTALL_STDLIB_PATH).generic_string(), "/"));
     #endif
@@ -159,9 +180,11 @@ vector<string> StdlibDirs(const string &stdlibdir, const string &exe) {
     for (auto &dir : cands) {
         std::error_code ec;
         auto canon = filesystem::weakly_canonical(filesystem::path(dir), ec);
+        if (!seen.insert(ec ? dir : canon.string()).second) continue;
         // Normalized: its files' paths are what diagnostics and runtime errors print.
-        if (seen.insert(ec ? dir : canon.string()).second)
-            dirs.push_back(filesystem::path(dir).lexically_normal().generic_string());
+        auto spelled = norm(dir);
+        if (FileExists(cat(spelled, "std.goose"))) return { spelled };
+        dirs.push_back(spelled);
     }
     return dirs;
 }
@@ -1905,7 +1928,7 @@ int Main(int argc, char **argv) {
         auto &ast = *astp;
         if (!depfile.empty()) ast.embeddedinputs = make_unique<set<string>>();
         if (jsondiag) ast.sink = [&](const Diagnostic &d) { found.push_back(d); };
-        auto stdlibdirs = StdlibDirs(stdlibdir, exe);
+        auto stdlibdirs = StdlibDirs(stdlibdir, exe, filename);
         SourceProvider sources;
         if (!docmodule.empty())
             sources = [&](const string &path) -> const string * {

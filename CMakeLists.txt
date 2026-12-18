@@ -90,7 +90,10 @@ add_executable(goose
 # Keep argv, CRT file access, filesystem paths and Win32's narrow APIs in
 # the same encoding as Goose strings. Windows 10 1903+ applies this before
 # the C runtime constructs argv; setlocale() in main would be too late.
-if(MSVC)
+# MSVC and Clang's lld-link embed src/goose.manifest through /MANIFEST:EMBED.
+# Putting that manifest in goose.rc as well makes lld reject a duplicate
+# resource. The resource script is for Windows linkers that do not embed one.
+if(MSVC OR (WIN32 AND CMAKE_LINKER MATCHES "(^|[/\\\\])lld-link"))
     target_sources(goose PRIVATE src/goose.manifest)
 elseif(WIN32)
     enable_language(RC)
