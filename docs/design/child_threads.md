@@ -32,9 +32,13 @@
   - [4.8 In the spec](#48-in-the-spec)
   - [4.9 The runtime](#49-the-runtime)
   - [4.10 What the compiler needs](#410-what-the-compiler-needs)
+  - [4.11 The lane lowering: a body compiled to lanes and masks](#411-the-lane-lowering-a-body-compiled-to-lanes-and-masks)
+  - [4.12 The lane layer and instruction sets](#412-the-lane-layer-and-instruction-sets)
+  - [4.13 Measured: a lowered body against ISPC](#413-measured-a-lowered-body-against-ispc)
 - [5. The query engine's phases, written out](#5-the-query-engines-phases-written-out)
 - [6. Options side by side](#6-options-side-by-side)
 - [7. Recommendation and order](#7-recommendation-and-order)
+  - [7.1 The lane lowering in stages](#71-the-lane-lowering-in-stages)
 - [8. Open questions](#8-open-questions)
 - [References](#references)
 
@@ -101,6 +105,34 @@ for` gains only where the loop vectorizes anyway and wants wider registers;
 a kernel that wants both writes a `simd fn` whose loop is a `simd for`,
 which is one line more than either.
 
+**Status (branch `spmd`, December 2026).** One question is being settled
+before `rfc-par-for` lands, because the branch's design leans on its
+answer: can `simd for` be ISPC's model in full, a body written per element
+with whatever control flow it needs and compiled to lanes and masks by
+Goose itself, or must the lane level be vector types that the programmer
+writes? The keyword's meaning, "these iterations may run on lanes", is the
+right design only if the compiler can make lanes of a body with an `if`
+and a `while` in it. The assertion lowering cannot: it hands the C compiler
+a fact, and no C compiler vectorizes an outer loop around a
+data-dependent inner one. On a Mandelbrot row the pragma changes nothing
+under MSVC or clang at SSE2, AVX2 or AVX-512 (0.95-1.03x). The same body
+lowered by hand, the way [4.11](#411-the-lane-lowering-a-body-compiled-to-lanes-and-masks)
+has the compiler do it and with no cleverness, runs 4.3x faster under MSVC
+with AVX2, and under clang 1.9x, 3.5x and 6.6x at SSE2, AVX2 and AVX-512,
+against 1.5x, 4.1x and 6.3x for ISPC's own code for the kernel, every
+result the scalar loop's bit for bit
+([4.13](#413-measured-a-lowered-body-against-ispc)). So the lowering is
+worth having, and the C compilers make good code of what Goose would hand
+them; what is left to show is that the compiler can do by rule what was
+done there by hand, over the control flow real kernels have. That is the
+plan of [7.1](#71-the-lane-lowering-in-stages), under way on branch `spmd`.
+Two findings from llm_frontier.md's measurements bear on the assertion
+lowering that exists: clang has no pragma that only asserts independence
+(`vectorize(assume_safety)` also overrides the cost model, and slowed an
+array-of-structs particle update by 21-28% where it was applied unasked),
+and MSVC's `ivdep`, which does only assert, took a flat blur from 73 to
+37 ms ([llm_frontier.md 4.1](llm_frontier.md#41-distinct-roots-as-restrict)).
+
 ## 0. Summary
 
 * **One claim, two keywords, two levels.** A loop marked `simd for`,
@@ -153,10 +185,23 @@ which is one line more than either.
   allowed through child programs, structural disjointness joins the proven
   kind, and the runtime's pool is shared by both levels
   ([4.7](#47-aborts)).
+* **Lanes are the compiler's to make.** `simd for` has two lowerings. The
+  first, built, tells the C compiler that the iterations are independent
+  and leaves the vectorizing to it, which works for straight-line bodies
+  and does nothing for a body with a data-dependent loop or exit in it.
+  The second has Goose make the lanes itself: every value that differs
+  between iterations becomes a vector, every branch on one a mask, as ISPC
+  does, with nothing added to the language since the rules a body already
+  meets are that transformation's preconditions. By hand it is worth
+  3.5-6.6x on a kernel the first lowering leaves alone, level with ISPC
+  ([4.11](#411-the-lane-lowering-a-body-compiled-to-lanes-and-masks),
+  [4.13](#413-measured-a-lowered-body-against-ispc)).
 * **Order.** Structural chunks and stackless children first, which needs no
-  prover work and only a small checker rule; then child programs; then the
-  two-iteration proof; then `simd for` as a vectorizer assertion and later
-  as SPMD ([7](#7-recommendation-and-order)).
+  prover work and only a small checker rule, and `simd for` as a vectorizer
+  assertion: both built. Then the lane lowering, ahead of everything else
+  because the keyword's design stands on it
+  ([7.1](#71-the-lane-lowering-in-stages)); then child programs and the
+  two-iteration proof ([7](#7-recommendation-and-order)).
 
 ## 1. The problem
 
@@ -603,9 +648,10 @@ iterations may be spread over SIMD lanes. In v1 that means the loop is
 emitted with the C compiler's "iterations are independent" assertion
 (`#pragma clang loop vectorize(assume_safety)`, `#pragma GCC ivdep`) and
 `restrict` on the arrays it writes, so the vectorizer no longer has to
-prove what the checker proved; later it means the SPMD lowering of
-llm_frontier §4.4, where the body is compiled per lane width with masks
-for its `if`s. No thread is started, nothing is forked, and the loop
+prove what the checker proved; its second lowering is
+[4.11](#411-the-lane-lowering-a-body-compiled-to-lanes-and-masks)'s, where
+the compiler makes the lanes itself and a branch in the body is a mask. No
+thread is started, nothing is forked, and the loop
 costs what a `for` costs to enter. This is the form for an inner loop
 over pixels, for any loop that already runs inside a child, and for a
 loop the programmer wants vectorized without threads:
@@ -678,7 +724,8 @@ A reader knows a loop's lowering from its first word, and the compiler
 never promotes a loop that was not marked. What llm_frontier §4.3
 sketched as `par for` is this note's `par simd for`, with threads and
 lanes named separately so that each can be asked for alone; its §4.4
-option 2, the SPMD lowering, is the second lowering of `simd for`.
+option 2, the SPMD lowering, is the second lowering of `simd for`
+([4.11](#411-the-lane-lowering-a-body-compiled-to-lanes-and-masks)).
 Nothing else there changes except the thread pool, which is the one this
 note specifies, and the admission rules, which are the ones below.
 
@@ -907,11 +954,15 @@ costs exactly one thing:
 * Stack overflow on a pool thread's native stack, `exit(code)` and runtime
   failures end the program, as they do for workers.
 
-For `simd for` the stricter rule stays where it matters: an SPMD lowering
-needs the body to have no kept check, or the lowering is the scalar loop.
-With the v1 lane lowering being the C compiler's vectorizer plus an
-assertion, a kept check simply means the loop does not vectorize, as
-today.
+For `simd for` the same rule holds, and an earlier draft's stricter one,
+that a body compiled to lanes must keep no check, is withdrawn. A kept
+check in a lowered body is a vector compare under the mask and a branch to
+the abort, cheaper per element than the scalar check
+([4.11](#411-the-lane-lowering-a-body-compiled-to-lanes-and-masks)); the
+abort reported is the lowest failing lane's of the first check to fail,
+which is one of the iterations' aborts, as above. Under the assertion
+lowering a kept check means what it means in any loop: the C compiler
+vectorizes around it or does not.
 
 ### 4.8 In the spec
 
@@ -1001,7 +1052,8 @@ A few hundred lines of C beside `runtime_threads.h`:
 | checker | R4, R5, reductions, aborts, nesting | `needs` for `return from`, cycle rules | ~200 lines |
 | codegen | outline the body with an environment struct; the chunk loop; the fork call | nested-function free variables, thread thunks, `simd` versions | ~400 lines |
 | codegen | child programs: a third program kind | thread programs' per-program specialization and stack numbering | ~300 lines |
-| codegen | `simd for`: `restrict` from `distinct` roots and an independence assertion on the loop | §4.1's `restrict`, `simd` versions | ~50 lines; SPMD later, per llm_frontier §4.4 |
+| codegen | `simd for`: `restrict` from `distinct` roots and an independence assertion on the loop | §4.1's `restrict`, `simd` versions | ~50 lines |
+| codegen, runtime | `simd for`: the lane lowering ([4.11](#411-the-lane-lowering-a-body-compiled-to-lanes-and-masks)) | the scalar emitter for uniform subexpressions; `simd fn`'s versions for the lane count; the vector types of implementation.md §6.14 | an emitter of 2,500-3,500 lines; a lane layer of ~500 lines over vector extensions and ~1,500 generated for MSVC |
 | runtime | the pool, forks, stack blocks, knobs | `runtime_threads.h`'s threads and regions | ~300 lines of C, three platforms |
 | spec, reference, tests | the section, the diagnostics, `test/errors_tc` fixtures per rule, a `--par-test` report | | |
 
@@ -1009,6 +1061,232 @@ The first row group that ships, structural R2 plus R1, R3 to R5, the
 outlining and the pool, is about 1,500 lines of compiler and runtime and
 no new analysis. It is enough for every phase in
 [5](#5-the-query-engines-phases-written-out).
+
+### 4.11 The lane lowering: a body compiled to lanes and masks
+
+The assertion lowering of [4.2](#42-which-level-a-loop-gets) leaves the
+vectorizing to the C compiler, which does it for a straight-line body and
+some `if`s and for nothing else: not for a loop inside the body whose trip
+count differs per iteration, not for an early exit, not reliably for a
+branch with a store in it. Those are the bodies ISPC exists for
+([ispc-paper]), and its answer is the one proposed here: the compiler
+itself rewrites the body to run `W` consecutive iterations at once, a
+*lane* each, turning every value that differs between them into a vector
+and every branch on such a value into a *mask*. The C compiler then gets
+straight-line vector code, which it compiles as written.
+
+The rules of [4.3](#43-what-a-body-may-touch) are that transformation's
+preconditions, and the checker enforces them today: the iterations are
+independent, so any interleaving of them is unobservable, a statement-wise
+one included; every Goose call in the body is inlined, so the body is one
+piece of code with no call to hand a vector to; and a body has no growable
+local. Nothing is added to the language. In particular the programmer
+writes no `uniform` or `varying`, ISPC's qualifiers on every declaration:
+with the body in one piece, which values differ between iterations is
+found, not declared.
+
+**Shapes.** Each value in the body has one of three shapes.
+
+| Shape | What it is | In C |
+|---|---|---|
+| uniform | the same in every iteration: a captured variable, a literal, anything computed from those alone | one scalar, emitted as it is today |
+| linear | the loop variable, and `c * i + u` for a constant `c` and a uniform `u`: lane `l` holds lane 0's value plus `c * l` | one scalar and the constant; never a vector until arithmetic needs one |
+| varying | one value per lane | a vector of the value's own type, `W` lanes |
+
+A local is varying if anything assigned to it is, or if any assignment to
+it runs under a varying condition (two iterations might then disagree on
+whether it happened); the shapes are the least fixed point of that over
+the body. A `let` bound to a linear value stays linear, which is what
+keeps `a[i]`, `row[x - 1]` and `dst[y * W + x]` runs of consecutive
+elements and not gathers. A struct or a small fixed array that is varying
+is a vector per number in it, so `Vec3` arithmetic is three vector
+operations and no layout changes. Slices, optionals, variants and
+references other than the loop's own element are uniform, or the loop is
+not lowered (below).
+
+**Control flow.** A condition that is uniform stays a C `if` or loop
+around the lowered statements. A varying one is a mask, the set of lanes
+for which the scalar loop would be running the statement at hand:
+
+* `if c { A } else { B }`: `A` runs under `m & c` and `B` under `m & ~c`,
+  where `m` is the mask the `if` runs under, each skipped when its mask is
+  empty. That test, "any lane?", is the only branch the construct costs.
+* Under a mask, an assignment to a variable declared outside it keeps the
+  old value in the other lanes (a blend); a store to memory is a masked
+  store; a check looks at the masked lanes only. A variable declared under
+  the mask needs none of that.
+* `while c { B }`: a lane leaves the loop when `c` fails for it, and the
+  loop runs while a lane remains. Its variables hold, for a lane that has
+  left, the values it left with.
+* `break`, `continue` and the `return` of an inlined function take their
+  lanes out of the masks of everything up to the construct they leave,
+  until that construct ends (`break`, `return`) or begins its next
+  iteration (`continue`). One mask of departed lanes per construct is the
+  whole bookkeeping.
+* `a && b`, `a || b`: where `b` can neither abort nor write, both are
+  evaluated and combined; otherwise `b` runs under `a`'s mask, as the
+  nested `if` it abbreviates.
+
+**Memory.** By the shape of the index into a captured array or slice:
+
+| Index | Read | Write |
+|---|---|---|
+| uniform | one scalar load | not owned, so the checker has refused it |
+| linear, stride 1: `a[i]`, `a[i + u]`, the `&x` of the loop | one unaligned vector load | one vector store; under a mask a masked store, or load, blend, store (the elements are the vector's own iterations', so nothing else writes them) |
+| linear, another stride; a field of the element, `ps[i].vel.x` | a strided load: a gather with constant offsets, or loads and a shuffle | per lane, or a scatter where the target has one |
+| varying: `table[h]` | a gather, the index forced to 0 in the lanes that are off | cannot arise: only the element at `i` is owned, and `a[h]` is not |
+
+The last cell is worth a sentence. Scatters are where SPMD compilers lose
+both speed and safety (two lanes writing one element), and the ownership
+rule has already ruled them out: a lowered body writes memory only at its
+own lane's element.
+
+**Checks and aborts.** A bounds check BCE kept is one vector compare of the
+index with the length under the mask and one branch to the abort, which
+reports the lowest failing lane as the scalar check would have; for a
+linear index it is two scalar compares, of the first and the last lane. A
+division's zero test, an `assert` and an `abort(msg)` have the same shape.
+The spec already leaves open which abort is reported when two iterations
+would abort ([4.7](#47-aborts)), and an abort that comes before another
+lane's later writes shows nothing, the process being gone. What a lane
+that is off must never do is fault: so a gather's index and an integer
+divisor are made harmless in those lanes, a contiguous load under a mask
+first tests that the whole run lies inside the array (and loads lane by
+lane where it does not), and an extern is called for active lanes only.
+
+**Exactness.** Each lane computes the scalar operation. IEEE addition,
+subtraction, multiplication, division and square root are correctly
+rounded at any vector width, and contraction is off in the whole
+translation unit (implementation.md §6.13); integer operations wrap at
+their own width, shift counts are masked, `%` is Euclidean by the same
+formula, and a float-to-integer cast is the hardware conversion where every
+active lane is in range and the scalar function elsewhere. So a lowered
+loop leaves the bits the scalar loop leaves. That is what lets the
+iterations a whole vector does not cover, a debug build, TinyCC and
+`-DGS_SPMD=0` run the scalar loop instead, and it is what a differential
+test of every `simd for` program checks. The two exceptions are the ones
+the language has already: `mul_add`, and a `reduce var`'s stated order.
+
+**Lane count.** A lowered loop has a *lane unit* of 8, 16, 32 or 64 bits,
+the width of the narrowest varying number in it, and `W` is the register
+width over the unit: 8 lanes of `f32` under AVX2. A wider value takes more
+registers per vector, an `i64` in a unit-32 loop two. That matters more in
+Goose than in ISPC, whose integers are 32 bits by default where Goose's are
+64: the Mandelbrot of [4.13](#413-measured-a-lowered-body-against-ispc)
+with an `i64` iteration count takes 1.4 times as long as with an `i32` one
+at AVX2 (ISPC's code for it, 1.1 to 1.4 times). The remedy is the
+program's, a typed local (`var k: i32`) or an index type, and the report's
+to point at.
+
+**Calls.** A Goose callee is inlined (the existing rule), and its `return`s
+are masks as above. An `extern pure fn` the lane layer has an operation for
+(`sqrt`, `abs`, `floor`, `ceil`, `trunc`) is that operation; any other
+(`sin`, `exp`, `pow`) is called once per active lane, which is exact and
+slow, and reported. Fast transcendental functions are then a library
+matter: written in Goose they are inlined and lowered like any body, with
+the same bits in the scalar loop, which is how ISPC's own math library is
+built.
+
+**Reductions.** An integer reduction keeps a vector accumulator and folds
+its lanes after the loop, exact in any order. A float `reduce var` is
+already defined as 16 lanes per block (spec §11.3), which is `16 / W`
+vector accumulators at 4, 8 or 16 lanes: the shape was chosen so that
+lanes compute it.
+
+**What is not lowered.** Where a body holds something the lowering does not
+cover, the whole loop keeps today's lowering, the scalar loop under the
+pragma, and stays correct; `GOOSE_SPMD_REPORT=1` says which construct and
+line. The first stages leave out: a varying slice or chunk (`a.chunk(i,
+n)` in a `simd for`, each lane with a run of its own), a body-local array
+indexed by a varying value, a `match` or an optional that is varying, a
+`defer` in the body. The list shrinks by stages; that none of it is a wall
+is what stage 2 has to show ([7.1](#71-the-lane-lowering-in-stages)).
+
+**Where it sits.** After the checker, the optimizer and BCE, in codegen: a
+second emitter for one construct (`codegen_spmd.h`), entered from
+`ForLoop::CgStmt` for a `simd for`. It classifies the body first, and
+either emits the vector loop followed by the scalar loop for the
+iterations left over, or declines. Uniform subexpressions go through the
+existing emitter. No pass before codegen changes, and no rule of the
+checker.
+
+**Against ISPC**, for a reader who knows it:
+
+| | ISPC | Goose `simd for` |
+|---|---|---|
+| which values differ per lane | declared: `uniform`, `varying` | inferred |
+| a call with varying arguments | a second calling convention, with a mask argument | does not exist: bodies are inlined |
+| independence of iterations | assumed: a `foreach` that races is the programmer's bug | checked ([4.3](#43-what-a-body-may-touch)) |
+| a scatter with two lanes on one element | undefined | cannot be written |
+| an access out of bounds | undefined | the scalar loop's abort |
+| float results | FMA and fast-math by option | the scalar loop's bits |
+| lane-level operations in the source (`programIndex`, `reduce_add`, `foreach_active`, `cif`) | yes | none: a body has no meaning but the loop's |
+| integers | 32 bits by default | 64 bits by default, narrowed by the program |
+
+### 4.12 The lane layer and instruction sets
+
+The lowered body is C over a small vocabulary in the runtime, every
+operation spelled `gs_v<op>(T, U)(args)` with `T` the element type and `U`
+the loop's lane unit, and every type `GS_V<U>(T)`. One text therefore
+serves each instruction set and each of two implementations:
+
+* **clang and gcc: GCC's vector extensions** ([gcc-vec]). A vector type of
+  any element type and lane count, operators for arithmetic and compares,
+  `__builtin_convertvector` between element types. One generic definition
+  per operation, and a vector wider than the target's registers (8 lanes of
+  `i64` under AVX2) is the C compiler's to split. This implementation is
+  also arm64's and wasm's, without a line of its own.
+* **MSVC: intrinsics.** It is the one compiler with no vector extensions,
+  so it gets a definition per operation, type, unit and level, the 64-bit
+  types of a unit-32 loop as pairs of registers; mechanical, and generated.
+* **TinyCC, and `-DGS_SPMD=0`: none.** The scalar loop is the loop.
+
+The lane count is the level's: 4, 8 or 16 lanes of unit 32 at SSE2, AVX2
+and AVX-512. A `simd fn` already emits its body's text once per level under
+a target attribute, redefining a macro between the copies for `mul_add`
+(implementation.md §6.13); the lane count is one more macro redefined
+there. So a `simd for` inside a `simd fn` gets the widest lanes the machine
+has for one dispatch per call, and a `simd for` elsewhere gets the
+translation unit's baseline. MSVC has no target attribute but accepts AVX2
+intrinsics in any function, so versions under it are a later step; until
+then its level is `/arch`'s.
+
+Vectors appear only as locals of the function the loop is in and inside
+macro expansions, never as parameters or results, for the reason
+implementation.md §6.14 gives: code built for one instruction set must not
+hand a wide vector to code built for another.
+
+### 4.13 Measured: a lowered body against ISPC
+
+`bench/spmd/hand` holds a Mandelbrot row loop three ways: the scalar C the
+compiler emits today, with and without the pragma; the body lowered by
+hand exactly as [4.11](#411-the-lane-lowering-a-body-compiled-to-lanes-and-masks)
+prescribes, masks kept mechanically and nothing tuned, over a prototype of
+the lane layer in both implementations; and ISPC 1.32's code for the same
+kernel, built with `--opt=disable-fma`. A 1021x768 image (a width no lane
+count divides, so the scalar remainder runs too), 256 iterations, best of
+15, on a Ryzen 9 9950X3D. Times in ms, with the speedup over the scalar
+loop of the same build:
+
+| Build | scalar | pragma | lowered, `i32` count | ISPC, `i32` | lowered, `i64` count | ISPC, `i64` |
+|---|---|---|---|---|---|---|
+| MSVC 19.51, `/arch:AVX2`, 8 lanes | 89.2 | 89.1 (1.00x) | 20.7 (4.32x) | | 28.9 (3.00x) | |
+| clang 22, SSE2, 4 lanes | 83.9 | 84.1 (1.00x) | 44.5 (1.88x) | 54.5 (1.54x) | 73.5 (1.18x) | 64.4 (1.34x) |
+| clang 22, AVX2, 8 lanes | 86.0 | 87.8 (0.98x) | 24.7 (3.48x) | 20.9 (4.13x) | 34.9 (2.51x) | 29.9 (2.92x) |
+| clang 22, AVX-512, 16 lanes | 91.1 | 95.9 (0.95x) | 13.8 (6.62x) | 14.4 (6.34x) | 19.7 (4.58x) | 15.9 (5.70x) |
+
+Every lowered result and every one of ISPC's is the scalar loop's, bit for
+bit. What the table says:
+
+* The assertion does nothing for a body with a data-dependent loop in it,
+  under either compiler at any level.
+* A mechanical lowering is within 20% of ISPC at AVX2 and level with it at
+  SSE2 and AVX-512, without one tuned line. The speedup stays under the
+  lane count for both, because the lanes of a vector iterate until its
+  slowest pixel escapes.
+* MSVC, given intrinsics, makes code as fast as ISPC's.
+* A 64-bit count costs 1.4 times the time at AVX2, and more at SSE2; ISPC
+  pays 1.1 to 1.4 times for it.
 
 ## 5. The query engine's phases, written out
 
@@ -1162,7 +1440,8 @@ is the form the issue's prototype used; the inner `simd for` is unchanged.
 | A. `par for` with structural ownership, stackless bodies, a static pool | [4.1](#41-one-construct-two-levels)-[4.4](#44-disjoint-writes-structural-first-proven-second) without the prover, [4.5](#45-stackless-and-stackful-bodies)'s first half, [4.9](#49-the-runtime) | the issue's every phase, no copies, 10 µs forks; the core count on partitioned work | ~1,500 lines; three builtins; one keyword | **v1** |
 | B. Child programs (stackful bodies) | [4.5](#45-stackless-and-stackful-bodies)'s second half | growable scratch per iteration; the issue's point 4 | a third program kind in codegen; stack blocks per pool thread; the budget cap | **v2**, when A's "size the output from the input" idiom proves insufficient |
 | C. Proven disjointness | the two-iteration judgement | stencils and strided writes without restructuring; the reviewer's "parallel because proven" | ~1,000 lines of prover and diagnostics; `distinct` from llm_frontier §4.1 | **v3**, after `requires`/`abortfree` per llm_frontier §7 |
-| D. `simd for`, and `par simd for` as the two together | the independence assertion now, SPMD later | the MSVC blur gap at once; ISPC-class gains later | assertion: ~50 lines; SPMD: mask maintenance, per llm_frontier §4.4 | assertion in v1, SPMD when measured |
+| D. `simd for`, and `par simd for` as the two together | the independence assertion, then the lane lowering of [4.11](#411-the-lane-lowering-a-body-compiled-to-lanes-and-masks) | the MSVC blur gap at once; by hand 3.5-6.6x on a kernel with control flow, level with ISPC ([4.13](#413-measured-a-lowered-body-against-ispc)) | assertion: ~50 lines, built; lane lowering: a second emitter in codegen and a lane layer in the runtime | assertion in v1; the lane lowering next, in the stages of [7.1](#71-the-lane-lowering-in-stages) |
+| I. Vector types in the language (`f32x8`, masks, `select`) in place of the lane lowering | Zig's `@Vector`, Rust's `std::simd`: the programmer writes the lanes | predictable code; shuffles and byte tricks, which no loop body expresses | the width, the masks, the tail and the scalar twin of every kernel are the programmer's, and nothing checks the twin computes the same | not instead: the fallback if 7.1 fails; later, beside it, for library kernels, over the same lane layer |
 | E. Pooled `thread_fn` workers given borrowed `const` views, joined by `thread_wait` in the same scope (the issue's literal shape) | today's workers, with reference parameters allowed when every id is waited before the scope ends | no new construct | ids are runtime values flowing through arrays and loops; the checker cannot see the join; the scope would have to become a construct, at which point it is A with worse syntax | rejected; Rust's RFC 3151 made the same choice, "relying on closures rather than guards" ([rfc-3151]) |
 | F. A statement form, `par { f(a); g(b); }`, each statement a child (ISPC's `launch`/`sync`, Cilk's `spawn`/`sync`, ParaSail's `\|\|`) | heterogeneous children | pipelines with unlike stages | same rules as A (each statement a body with R1-R5); a second syntax | later, as sugar over A's rules when a program needs it |
 | G. Work-stealing tasks | TBB, Cilk, rayon | nested and irregular parallelism balanced automatically | a deque per thread, nondeterministic block-to-thread mapping, no gain on static kernels | not in v1; the atomic-counter block mode of [4.9](#49-the-runtime) covers uneven rows |
@@ -1188,20 +1467,85 @@ is the form the issue's prototype used; the inner `simd for` is unchanged.
 4. **`simd for`** with the independence assertion (option D's first half)
    and `restrict` from distinct roots, measured on the MSVC `blur` row;
    `par simd for` is then the two lowerings on one loop.
+
+   **Then the lane lowering** of `simd for`
+   ([4.11](#411-the-lane-lowering-a-body-compiled-to-lanes-and-masks)), in
+   the stages of [7.1](#71-the-lane-lowering-in-stages). It comes before
+   the steps below because the design of this one stands on it: if lanes
+   could not be made by the compiler, `simd` would be the wrong word to
+   have put on a loop.
 5. **Child programs** (option B) when a program needs per-iteration
    growables: the third program kind, the kept stack blocks, the cap.
 6. **Proven disjointness** (option C) after `requires` and `abortfree`
    exist, so that its diagnostics can name the fact that was missing; a
    `--par-test` report over the benchmark corpus first, to see which loops
    would qualify, as llm_frontier §7 step 6 proposes.
-7. **SPMD lanes and the GPU** as llm_frontier §4.4 and §4.5 lay out, as
-   backends for the body shape the checker admits by then.
+7. **The GPU** as llm_frontier §4.5 lays out, as one more backend for the
+   body shape the checker admits and the lane lowering classifies.
 
 Step 3 is where the issue's workload runs at memory bandwidth across
 cores; steps 1 and 2 are small and independent and can land at any time.
+Steps 1 to 4 are built on `rfc-par-for`.
+
+### 7.1 The lane lowering in stages
+
+The question the stages answer, in the order of what would change the
+design soonest: whether a compiler rule can produce what
+[4.13](#413-measured-a-lowered-body-against-ispc) wrote by hand, over the
+control flow that real kernels have, at a size Goose can carry. Each stage
+ends in kernels that run and in a number.
+
+| Stage | What is lowered | Done when |
+|---|---|---|
+| 0 | by hand: one kernel, and the lane layer's vocabulary in both implementations | done ([4.13](#413-measured-a-lowered-body-against-ispc)) |
+| 1 | the emitter's core. Shapes; `let` and `var`, assignment, `if` and `else` as a statement and as a value, `while`, an inner `for` over a range, `break` and `continue`, `&&` and `\|\|`; arithmetic, compares and casts over the number types; reads and writes at a linear index, with their checks; the scalar loop for the remainder; the vector-extension layer; the report | Mandelbrot, a branchy per-element kernel and a stencil compile from Goose source to the hand-written shape, leave the scalar loop's bits, and run within 10% of the hand-lowered C |
+| 2 | what kernels are made of. Inlined calls and their `return`s; struct values; `sqrt` and its kind as lane operations, other pure externs per lane; gathers; fields of the loop's element (`for &p in ps`); integer division; the sequence forms of the loop | ISPC's own example kernels, ported as a Goose programmer would write them (an ambient-occlusion renderer, a ray marcher through a volume, option pricing, a noise function, a particle update), are lowered without being rewritten around the compiler, and run at 70% or more of ISPC's speed for the same kernel at the same level |
+| 3 | reductions in lanes; `par simd for`; the lane count per `simd fn` version; the MSVC implementation of the layer | the same table under MSVC, and with threads |
+| 4 | by need: a masked last vector in place of the scalar remainder; an unmasked copy of a region for vectors whose lanes all agree; varying slices; body-local arrays indexed per lane; a cost model for the lane unit; transcendental functions written in Goose | |
+
+What would count against the direction, and send the lane level toward
+vector types (option I): a class of ordinary kernel bodies that stage 2
+cannot lower for a reason of the language and not of effort (none is
+known; the candidates were scatters, which ownership removes, and calls
+with varying arguments, which inlining removes); lowered code far from
+ISPC's on those kernels for a reason out of the compiler's reach (64-bit
+integers and arrays of structs are the two to watch); or an emitter whose
+size and fragility approach the rest of codegen's.
+
+Vector types are not excluded by the lane lowering. The lane layer is
+their implementation, in the runtime already, and a library kernel that
+wants a shuffle or a byte trick (base64, hashing; llm_frontier.md §4.4's
+option 1) has a different need from a loop body with branches in it. The
+question is which of the two a Goose programmer meets first, and the plan
+is that it is the loop.
 
 ## 8. Open questions
 
+* **The lane unit.** The narrowest varying number sets the lane count, and
+  wider values take more registers. A byte loop with `i64` temporaries
+  would then have 32 lanes of four registers each under AVX2; whether the
+  rule needs a cost model, or a cap (no value over four registers), waits
+  for a kernel that shows it.
+* **64-bit integers in a lowered body.** The default integer is `i64`, and
+  it costs 1.4x on the one kernel measured. Narrowing by proof (BCE knows
+  ranges) is possible for counters with a constant bound; whether it is
+  worth more than a line in the report telling the programmer to type the
+  local is open.
+* **Arrays of structs.** `for &p in particles` reads and writes fields at
+  a stride, which is a gather and a scatter by lanes: correct, and at best
+  as fast as the scalar loop on AVX2. ISPC's answer is a `soa<N>` layout
+  ([ispc]); Goose's would be [soa.md](soa.md)'s. Until then the report
+  says "strided", and the programmer keeps hot fields in arrays of their
+  own.
+* **Versions under MSVC.** MSVC accepts AVX2 intrinsics in a function of a
+  translation unit built for SSE2, so a `simd fn` could have versions
+  there too; scalar float code in such a function is encoded without VEX,
+  and mixing the two has a cost on Intel cores that needs measuring.
+* **A masked remainder.** The iterations a whole vector does not cover run
+  the scalar loop, which doubles the body's code. One last vector under a
+  mask of the lanes that exist would do instead, as ISPC does; it needs
+  every operation to be safe under a mask at the top level, which the
+  first stages do not otherwise need.
 * **An unasked assertion on `par for`.** A `par for` body that would be
   admitted as `simd for` could get the independence assertion on its chunk
   loop without `simd` being written; the claim is the same. Left off so
@@ -1342,6 +1686,7 @@ The measurements: `bench/fork_cost/spawn_cost.goose`,
 [banerjee]: https://en.wikipedia.org/wiki/Banerjee_test "The Banerjee dependence test"
 [omega]: https://dl.acm.org/doi/10.1145/125826.125848 "Pugh: the Omega test (Supercomputing 1991)"
 [gcc-ivdep]: https://gcc.gnu.org/onlinedocs/gcc/Loop-Specific-Pragmas.html "GCC: #pragma GCC ivdep"
+[gcc-vec]: https://gcc.gnu.org/onlinedocs/gcc/Vector-Extensions.html "GCC: vector extensions"
 [llvm-parallel]: https://llvm.org/docs/LangRef.html#llvm-loop-parallel-accesses "LLVM: llvm.loop.parallel_accesses"
 [chase-lev]: https://www.dre.vanderbilt.edu/~schmidt/PDF/work-stealing-dequeue.pdf "Chase and Lev: dynamic circular work-stealing deque (SPAA 2005)"
 [futex]: https://man7.org/linux/man-pages/man2/futex.2.html "futex(2)"
