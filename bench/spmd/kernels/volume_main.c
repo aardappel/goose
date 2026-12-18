@@ -4,7 +4,7 @@
 extern void volume_ispc(const float *grid, float *img, int32_t w, int32_t h);
 
 int main(int argc, char **argv) {
-    const int32_t W = 256, H = 256, NX = 64, NY = 64, NZ = 64;
+    const int32_t W = 224, H = 224, NX = 64, NY = 64, NZ = 64;
     uint64_t s = 88172645463325252ull;
     float *grid = malloc(sizeof(float) * NX * NY * NZ), *img = calloc((size_t)W * H, sizeof(float));
     size_t k = 0;

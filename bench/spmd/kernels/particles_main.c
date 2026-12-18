@@ -7,7 +7,7 @@ typedef struct { vec pos, vel; } Particle;
 extern void simulate_ispc(Particle *ps, int32_t n, int32_t steps);
 
 int main(int argc, char **argv) {
-    const int32_t N = 100003, STEPS = 200;
+    const int32_t N = 100003, STEPS = 300;
     uint64_t seed = 88172645463325252ull;
     Particle *input = malloc(sizeof(Particle) * N), *ps = malloc(sizeof(Particle) * N);
     for (int32_t i = 0; i < N; i++) {

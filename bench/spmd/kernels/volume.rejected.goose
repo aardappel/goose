@@ -1,3 +1,5 @@
+// REJECTED by today's checker: the image without `distinct`, beside the density grid of its element type.
+// bench/spmd/BASELINE.md has the message; volume.goose is accepted.
 // Volume: ray marching through a 3D density grid, after ISPC's
 // examples/cpu/volume_rendering, simplified: a fixed pinhole camera in place
 // of the example's matrices, and no gamma correction (a pow). Per pixel: the
@@ -19,8 +21,8 @@ import binary;
 import math;
 import vec;
 
-let W = 256;
-let H = 256;
+let W = 224;
+let H = 224;
 let NX = 64;
 let NY = 64;
 let NZ = 64;

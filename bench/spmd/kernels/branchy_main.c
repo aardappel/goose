@@ -4,7 +4,7 @@
 extern void branchy_ispc(const float *xs, const int32_t *seeds, float *out, int32_t count);
 
 int main(int argc, char **argv) {
-    const int32_t N = 2000003;
+    const int32_t N = 1800003;
     uint64_t s = 88172645463325252ull;
     float *xs = malloc(sizeof(float) * N), *out = calloc(N, sizeof(float));
     int32_t *seeds = malloc(sizeof(int32_t) * N);

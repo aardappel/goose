@@ -1,3 +1,5 @@
+// REJECTED by today's checker: the results without `distinct`, beside inputs of their element type.
+// bench/spmd/BASELINE.md has the message; options.goose is accepted.
 // Options: ISPC's examples/cpu/options, both kernels, over arrays of the
 // five inputs (spot, strike, time, rate, volatility) as the example lays
 // them out. Black-Scholes prices every option; the binomial-tree put (64

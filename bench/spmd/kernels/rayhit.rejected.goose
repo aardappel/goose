@@ -1,3 +1,5 @@
+// REJECTED by today's checker: the hits without `distinct`, beside rays of another element type.
+// bench/spmd/BASELINE.md has the message; rayhit.goose is accepted.
 // Rayhit: the nearest of a list of spheres that each ray of an array hits.
 // A ray that misses the scene's bounding sphere is written as a miss and
 // left with `continue`; the others test every sphere, going on to the next

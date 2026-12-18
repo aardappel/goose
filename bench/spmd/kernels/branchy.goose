@@ -14,7 +14,7 @@ import std;
 import os;
 import binary;
 
-let N = 2000003;
+let N = 1800003;
 
 fn branchy(xs: f32[:], seeds: i32[:], out: distinct f32[:]) {
     assert(seeds.len == xs.len && out.len == xs.len);

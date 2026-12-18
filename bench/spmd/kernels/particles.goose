@@ -13,7 +13,7 @@ import binary;
 import vec;
 
 let N = 100003;
-let STEPS = 200;
+let STEPS = 300;
 let DT: f32 = 0.0009765625;             // 1 / 1024
 let GRAVITY: f32 = 9.8125;
 let BOX: f32 = 10.0;

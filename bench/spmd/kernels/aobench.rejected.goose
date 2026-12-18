@@ -1,3 +1,5 @@
+// REJECTED by today's checker: the scene as `let` globals (SPHERES, PLANE) in place of `const`.
+// bench/spmd/BASELINE.md has the message; aobench.goose is accepted.
 // aobench: ambient occlusion of three spheres on a plane, after ISPC's
 // examples/cpu/aobench. Per pixel, NSUB x NSUB primary rays; where one hits,
 // NAO x NAO random rays over the hemisphere of the hit point, each tested

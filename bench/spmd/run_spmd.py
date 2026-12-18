@@ -27,6 +27,9 @@ Options:
   --no-ispc           leave ISPC out
   --out <dir>         build directory (default build/spmd under the repo)
   --jobs N            parallel builds (default 4); runs are always one at a time
+  --vec-report        run nothing: say, per `simd for` loop of today's C and
+                      per C build, whether the C compiler vectorizes it
+                      (clang's -Rpass remarks, MSVC's /Qvec-report:2)
 
 Timings are only as good as the machine is idle: run it alone.
 """
@@ -91,6 +94,62 @@ def run_exe(exe, reps):
     return float(t.group(1)), c.group(1).lower(), None
 
 
+def simd_loop_lines(cfile):
+    """The C line of each loop the compiler marked GS_SIMD_LOOP: the line
+    after the marker."""
+    lines = Path(cfile).read_text(encoding="utf-8", errors="replace").splitlines()
+    return [n + 2 for n, l in enumerate(lines) if l.strip() == "GS_SIMD_LOOP"]
+
+
+def vec_report(exe, ccs, builds, kernels, out):
+    """For each kernel's `simd for` loops as today's C carries them, whether
+    each C build vectorizes the loop: clang's -Rpass remarks and MSVC's
+    /Qvec-report:2, at the loop's line. Compiles only; runs nothing."""
+    vdir = out / "vecreport"
+    vdir.mkdir(parents=True, exist_ok=True)
+    print("| kernel | loop (C line) | " + " | ".join(b[0] for b in builds) + " |")
+    print("|---|---|" + "---|" * len(builds))
+    for k in kernels:
+        cfile = vdir / f"{k}_simd.c"
+        ok, text = goose_to_c(exe, KDIR / f"{k}.goose", cfile, vdir / f"{k}.goose.log")
+        if not ok:
+            print(f"| {k} | goose failed |" + " |" * len(builds))
+            continue
+        loops = simd_loop_lines(cfile)
+        verdicts = {n: [] for n in loops}
+        for label, ccname, flags, _ in builds:
+            cc = ccs[ccname]
+            if ccname == "clang":
+                extra = flags + ["/clang:-Rpass=loop-vectorize", "/clang:-Rpass-missed=loop-vectorize",
+                                 "/clang:-Rpass-analysis=loop-vectorize"]
+            else:
+                extra = flags + ["/Qvec-report:2"]
+            obj = vdir / f"{k}_{slug(label)}.obj"
+            _, log = cc.compile_object(cfile, obj, opt=2, defines=[STACK_RESERVE], extra=extra)
+            tc.write_text(vdir / f"{k}_{slug(label)}.log", log)
+            for n in loops:
+                if ccname == "clang":
+                    # clang-cl writes its locations MSVC's way, file(line,col).
+                    hits = [l for l in log.splitlines()
+                            if re.search(rf"(\.c:{n}:\d+:|\({n},\d+\):) remark", l)]
+                    vec = [l for l in hits if "vectorized loop" in l]
+                    if vec:
+                        m = re.search(r"vectorization width: (\d+)", vec[0])
+                        verdicts[n].append(f"vectorized, width {m.group(1)}" if m else "vectorized")
+                    else:
+                        why = [re.sub(r"^.*remark: ", "", l).split(" [-R")[0] for l in hits]
+                        verdicts[n].append("scalar" + (f": {why[-1]}" if why else " (no remark)"))
+                else:
+                    hits = [l for l in log.splitlines() if re.search(rf"\({n}\) : info C500", l)]
+                    if any("C5001" in l for l in hits):
+                        verdicts[n].append("vectorized")
+                    else:
+                        m = re.search(r"reason '(\d+)'", " ".join(hits))
+                        verdicts[n].append(f"scalar (reason {m.group(1)})" if m else "scalar")
+        for n in loops:
+            print(f"| {k} | {n} | " + " | ".join(verdicts[n]) + " |")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--exe")
@@ -101,6 +160,7 @@ def main():
     ap.add_argument("--no-ispc", action="store_true")
     ap.add_argument("--out", default=str(repo / "build" / "spmd"))
     ap.add_argument("--jobs", type=int, default=4)
+    ap.add_argument("--vec-report", action="store_true")
     args = ap.parse_args()
     tc.setup_console()
 
@@ -108,6 +168,9 @@ def main():
     ccs = tc.find_ccs()
     kernels = args.kernels.split(",") if args.kernels else KERNELS
     builds = [b for b in BUILDS if b[1] in ccs and (not args.cc or b[1] == args.cc)]
+    if args.vec_report:
+        vec_report(exe, ccs, builds, kernels, Path(args.out))
+        return
     ispc = None if args.no_ispc else Path(args.ispc)
     if ispc and not ispc.exists():
         print(f"no ispc at {ispc}; ISPC columns left out")

@@ -1,3 +1,5 @@
+// REJECTED by today's checker: the output without `distinct`, beside an input of its element type.
+// bench/spmd/BASELINE.md has the message; branchy.goose is accepted.
 // Branchy: per-element control flow over an f32 array. An if/else chain on
 // the value picks one of four computations: a square, a reflection with a
 // nested if on a second input, Newton's square root iterated until it stops
@@ -14,7 +16,7 @@ import std;
 import os;
 import binary;
 
-let N = 2000003;
+let N = 1800003;
 
 fn branchy(xs: f32[:], seeds: i32[:], out: f32[:]) {
     assert(seeds.len == xs.len && out.len == xs.len);

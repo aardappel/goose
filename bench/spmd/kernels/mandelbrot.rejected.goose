@@ -1,5 +1,6 @@
-// REJECTED: the natural (and ISPC's) way to write the output pixel, out[j * w + i],
-// with no row slice. See BASELINE.md for the checker's message.
+// REJECTED by today's checker: the output pixel written as out[j * w + i], ISPC's way,
+// with no row slice. bench/spmd/BASELINE.md has the message; mandelbrot.goose is the
+// accepted version.
 // Mandelbrot: f32 math, an i32 iteration count, one `simd for` over the
 // pixels of a row. The kernel of bench/spmd/hand, as a Goose program.
 // A width no lane count divides, so the remainder runs too.

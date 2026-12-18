@@ -19,8 +19,8 @@ import binary;
 import math;
 import vec;
 
-let W = 256;
-let H = 256;
+let W = 224;
+let H = 224;
 let NX = 64;
 let NY = 64;
 let NZ = 64;
