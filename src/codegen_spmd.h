@@ -1790,11 +1790,14 @@ inline void CodeGen::SpmdNote(const ForLoop *f, const string &msg) {
     if (spmdnoted.insert(line).second) fprintf(stderr, "%s\n", line.c_str());
 }
 
-// A `simd for` over a range or a count, lowered where the body allows it:
-// the counter, the vector loop over whole vectors of iterations under
-// GS_SPMD, and the scalar loop `scalar` emits from the head it is given, for
-// the iterations left and for every build without the lane layer. False,
-// and nothing emitted, where the loop is not lowered.
+// A `simd for` over a range, a count or a sequence (`seq`, its elements),
+// lowered where the body allows it: under GS_SPMD the counter and the vector
+// loop over whole vectors of iterations, and then the scalar loop, which
+// `scalar` emits from the head it is given. With the lane layer that loop
+// runs the iterations left over, from where the counter stands; without it
+// (MSVC, TinyCC, a debug build) it is the loop as it has always been
+// written, counter and pragma included, which is the form MSVC's vectorizer
+// takes. False, and nothing emitted, where the loop is not lowered.
 inline bool CodeGen::SpmdLoop(ForLoop *f, TypeExpr *ct, const string &ctr, const string &lov,
                               const string &hiv, bool fromzero,
                               const function<void(const string &)> &scalar, const ArrView *seq) {
@@ -1824,17 +1827,17 @@ inline bool CodeGen::SpmdLoop(ForLoop *f, TypeExpr *ct, const string &ctr, const
     SpmdNote(f, cat("lowered, unit ", s.unit));
     L("{");
     ind++;
+    L("#if GS_SPMD");
     auto hi = hiv;
     if (seq) {
         // The elements stay where they are and as many as they are: a marked
         // loop's body grows and shrinks nothing it captures.
         hi = T();
         L("int64_t ", hi, " = ", hiv, ";");
-        L("int64_t ", ctr, " = 0;");
-    } else {
-        L(CT(ct), " ", ctr, " = ", lov, ";");
     }
-    L("#if GS_SPMD");
+    // A C type by its own name, which stays declared here, under the test
+    // (HoistAggregateDecls).
+    L(seq ? string("int64_t") : CT(ct, false), " ", ctr, " = ", lov, ";");
     {
         NameScope ns(*this);
         if (seq) {
@@ -1849,12 +1852,11 @@ inline bool CodeGen::SpmdLoop(ForLoop *f, TypeExpr *ct, const string &ctr, const
     L("#endif");
     // The iterations left over are fewer than a vector's: nothing for the C
     // compiler to vectorize.
-    L("#if GS_SPMD");
-    L("GS_SPMD_REST");
-    L("#else");
-    L("GS_SIMD_LOOP");
-    L("#endif");
-    scalar(cat("for (; ", ctr, " < ", hi, "; ", ctr, "++) {"));
+    auto pad = string((size_t)ind * 4, ' ');
+    auto ict = seq ? string("int64_t") : CT(ct);
+    scalar(cat("#if GS_SPMD\n", pad, "GS_SPMD_REST\n", pad, "for (; ", ctr, " < ", hi, "; ", ctr,
+               "++) {\n", pad, "#else\n", pad, "GS_SIMD_LOOP\n", pad, "for (", ict, " ", ctr, " = ", lov,
+               "; ", ctr, " < ", seq ? cat("(", hiv, ")") : hiv, "; ", ctr, "++) {\n", pad, "#endif"));
     ind--;
     L("}");
     return true;
