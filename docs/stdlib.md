@@ -1232,10 +1232,18 @@ fn resource_dir(out: u8[>..]&) -> bool               // appends; unchanged on fa
 fn time() -> f64                                     // seconds since the epoch
 fn clock() -> f64                                    // monotonic, high resolution
 fn time_ns() -> i64         fn clock_ns() -> i64
+fn local_offset_s() -> i64                           // add to a UTC timestamp for local civil time
 fn sleep(seconds: f64)      fn sleep_ms(ms: i64)
 fn random_seed() -> u64                              // entropy, for rng
 fn random_bytes(out: u8[:]) -> bool                  // cryptographic; false: the OS gave none
 ```
+
+`time()` and `time_ns()` read the wall clock as a duration since the Unix
+epoch, in UTC. `local_offset_s()` is the seconds to add to such a timestamp
+so that its calendar fields are local civil time, including daylight saving
+when the operating system is observing it. `time::format_time(time() +
+local_offset_s())` prints those fields. The offset can differ across a
+daylight-saving transition, so read it when the fields are formatted.
 
 The offset overload of `read_file` opens and seeks the file on each call.
 It appends up to `max` bytes from the zero-based byte offset and returns
@@ -1403,17 +1411,26 @@ assets/levels/e1m1.wad | assets/levels | e1m1.wad | .wad
 
 ## time
 
-UTC calendar arithmetic and RFC 3339 timestamps. `import time;` puts the
+UTC calendar arithmetic and timestamp text. `import time;` puts the
 functions in namespace `time`. Import `os` separately for the current
-time (`time()` or `time_ns()`).
+time (`time()` or `time_ns()`) and for `local_offset_s()`, the seconds
+to add so the printed fields are local civil time. The module has no
+named time zone. [`samples/37_format_time.goose`](../samples/37_format_time.goose) runs the
+calls below.
 
 ```goose
 fn days_in_month(y: i64, m: i64) -> i64
 fn date_ok(y: i64, m: i64, d: i64) -> bool
 fn days_from_civil(y: i64, m: i64, d: i64) -> i64
 fn civil_from_days(z: i64) -> i64, i64, i64
+fn time_to_parts(t: i64) -> i64, i64, i64, i64, i64, i64
+fn time_to_parts(seconds: f64) -> i64, i64, i64, i64, i64, i64
 fn format_time(out: u8[>..]&, t: i64)
+fn format_time(out: u8[>..]&, t: i64, fmt: const u8[:])
+fn format_time(out: u8[>..]&, seconds: f64, fmt: const u8[:] = ISO_8601)
+fn format_time(seconds: f64, fmt: const u8[:] = ISO_8601) -> u8[>..]
 fn parse_time(s: const u8[:]) -> i64, bool
+let ISO_8601                                            // "%Y-%m-%dT%H:%M:%SZ"
 ```
 
 The day conversions use the proleptic Gregorian calendar, where day 0 is
@@ -1424,33 +1441,58 @@ fields form a valid date. `days_from_civil` aborts for an invalid date,
 so call `date_ok` first for untrusted fields. Both day conversions use
 ordinary `i64` arithmetic, which can overflow for extreme inputs.
 
-`format_time` appends `YYYY-MM-DDTHH:MM:SSZ` to the caller's builder.
-Its input is whole Unix seconds, in UTC years 0000 through 9999
-(inclusive); a timestamp outside this range aborts.
+`time_to_parts` splits a Unix time into year, month, day, hour, minute
+and second, in UTC. An `f64` is floored to the whole second that contains
+it, so a fraction before 1970 belongs to the previous second. A non-finite
+`f64`, or one that does not fit in `i64`, aborts. The `i64` form does not:
+it is the same split `civil_from_days` uses, and it has the same overflow
+at the far ends of `i64`.
 
-`parse_time` reads a whole RFC 3339 timestamp with `Z` (or `z`) or a
-numeric offset `+HH:MM` / `-HH:MM`, accepting `T`, `t` or a single space
-between date and time and discarding any fractional part. It returns
-whole Unix seconds in UTC and a trailing success flag. The written year
-must have four digits (0000 through 9999); invalid dates or malformed
-text return `0, false`, as do offsets that put the UTC timestamp outside
-the range of `format_time`. Thus every successful parse can be formatted.
-A possible leap second at 23:59:60 UTC on June 30 or December 31 maps to
-the preceding second, :59. The parser does
-not keep a historical leap-second table. There is no local time or named
-time zone conversion.
+`format_time(out, t)` appends `YYYY-MM-DDTHH:MM:SSZ` to the caller's
+builder. Its input is whole Unix seconds, in UTC years 0000 through 9999
+(inclusive); a timestamp outside this range aborts. The other overloads
+take a format string. The placeholders are `%Y` (year), `%m`
+(month), `%d` (day), `%H` (hour, 00-23), `%M` (minute) and `%S` (second),
+each zero-padded, and `%%` for a percent sign. Every other byte is
+copied. A `%` that is not one of those forms aborts, including one at
+the end of the string. The strings `iso` and
+`rfc3339` are aliases for `ISO_8601`, which is `%Y-%m-%dT%H:%M:%SZ`, the
+same text the one-argument builder writes. Omitting `fmt` uses that
+pattern. `format_time(seconds, fmt)` returns a fresh string;
+`format_time(out, seconds, fmt)` appends to a builder. `seconds` is an
+`f64` from `time()`, floored the same way as `time_to_parts`. A result
+outside years 0000 through 9999 aborts, as it does for `format_time(out, t)`.
+Every timestamp in that range is an exact `f64` integer, so `t as f64`
+loses nothing.
+
+`parse_time` reads that text back to whole Unix seconds and a trailing
+success flag. It accepts `T`, `t` or a single space between date and time,
+and discards any fractional part. A trailing `Z` (or `z`) or a numeric
+offset `+HH:MM` / `-HH:MM` is applied; if the zone is absent the fields
+are UTC, which covers `YYYY-MM-DD HH:MM:SS`. The written year must have
+four digits (0000 through 9999). Invalid dates or malformed text return
+`0, false`, as do offsets that put the UTC timestamp outside the range of
+`format_time`. Thus every successful parse can be formatted. A possible
+leap second at 23:59:60 UTC on June 30 or December 31 maps to the
+preceding second, :59. The parser does not keep a historical leap-second
+table.
 
 ```goose
-import std;
 import time;
 
 fn main() {
+    print(time::format_time(0.0, "%Y-%m-%d %H:%M:%S"));
     let t, ok = time::parse_time("2026-10-24T14:30:00+02:30");
     if !ok { abort("invalid timestamp"); }
     var text: u8[>..] = [];
     time::format_time(text, t);
-    print(text);                           // 2026-10-24T12:00:00Z
+    print(text);
 }
+```
+
+```
+1970-01-01 00:00:00
+2026-10-24T12:00:00Z
 ```
 
 ## ffi

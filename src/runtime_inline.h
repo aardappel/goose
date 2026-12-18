@@ -4815,6 +4815,7 @@ GS_API void gs_os_arg(int64_t i, gs_rref out);
 GS_API uint8_t gs_os_getenv(sl_u8 name, gs_rref out);
 GS_API uint8_t gs_os_resource_dir(gs_rref out);
 GS_API int64_t gs_os_time_ns(void);
+GS_API int64_t gs_os_local_offset_s(void);
 GS_API int64_t gs_os_clock_ns(void);
 GS_API void gs_os_sleep_ms(int64_t ms);
 GS_API uint64_t gs_os_random_u64(void);
@@ -5718,6 +5719,38 @@ GS_API int64_t gs_os_time_ns(void) {
     struct timespec ts;
     clock_gettime(CLOCK_REALTIME, &ts);
     return (int64_t)ts.tv_sec * 1000000000 + ts.tv_nsec;
+#endif
+}
+
+)GSRT"
+R"GSRT(/* Seconds to add to a UTC timestamp so its calendar fields are local civil
+   time, from the operating system's current zone, daylight saving included. */
+GS_API int64_t gs_os_local_offset_s(void) {
+#ifdef _WIN32
+    /* Bias is minutes, and UTC = local + bias, so the seconds to add are
+       the negation. DaylightBias is extra on top of Bias during summer;
+       StandardBias is extra during winter and is zero in most zones. */
+    DYNAMIC_TIME_ZONE_INFORMATION tz;
+    DWORD kind = GetDynamicTimeZoneInformation(&tz);
+    if (kind == TIME_ZONE_ID_INVALID) return 0;
+    LONG bias = tz.Bias;
+    if (kind == TIME_ZONE_ID_DAYLIGHT) bias += tz.DaylightBias;
+    else if (kind == TIME_ZONE_ID_STANDARD) bias += tz.StandardBias;
+    return -(int64_t)bias * 60;
+#else
+    time_t now = time(NULL);
+    struct tm utc, loc;
+    int day;
+    gmtime_r(&now, &utc);
+    localtime_r(&now, &loc);
+    day = loc.tm_yday - utc.tm_yday;
+    /* A year boundary is a one-day step, not a 364-day one. */
+    if (day > 1) day = -1;
+    else if (day < -1) day = 1;
+    return (int64_t)day * 86400
+         + (int64_t)(loc.tm_hour - utc.tm_hour) * 3600
+         + (int64_t)(loc.tm_min - utc.tm_min) * 60
+         + (int64_t)(loc.tm_sec - utc.tm_sec);
 #endif
 }
 

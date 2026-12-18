@@ -69,9 +69,13 @@ fn args() -> u8[:][>..] {
     return out;
 }
 
-// Time.
-extern fn time_ns() -> i64 = "gs_os_time_ns";    // wall clock, nanoseconds since the epoch
-extern fn clock_ns() -> i64 = "gs_os_clock_ns";  // monotonic, high resolution
+// Time. Instants are durations since the Unix epoch. Calendar fields and
+// timestamp text are `time::format_time`, `time::parse_time` and
+// `time::time_to_parts` (`import time`), in UTC. `local_offset_s` is the
+// seconds to add so those fields are local civil time.
+extern fn time_ns() -> i64 = "gs_os_time_ns";                  // wall clock, nanoseconds since the epoch
+extern fn local_offset_s() -> i64 = "gs_os_local_offset_s";    // seconds to add to UTC for local civil time
+extern fn clock_ns() -> i64 = "gs_os_clock_ns";                // monotonic, high resolution
 extern fn sleep_ms(ms: i64) = "gs_os_sleep_ms";
 
 // A nanosecond count past 2^53 rounds to the nearest f64. A sleep is whole

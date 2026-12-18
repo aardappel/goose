@@ -754,6 +754,7 @@ fn env(name: u8[:], out: u8[>..]&) -> bool
 fn time() -> f64                                     // seconds since the epoch
 fn clock() -> f64                                    // monotonic, high resolution
 fn time_ns() -> i64      fn clock_ns() -> i64
+fn local_offset_s() -> i64                           // add to a UTC timestamp for local civil time
 fn sleep(seconds: f64)   fn sleep_ms(ms: i64)
 fn random_seed() -> u64                              // OS entropy, for rng
 fn random_bytes(out: u8[:]) -> bool                  // OS CSPRNG, for keys and nonces

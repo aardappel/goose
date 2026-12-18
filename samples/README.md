@@ -194,3 +194,9 @@ pathfinding, directional monster art and the larger weapon set. Unimplemented
 weapon/ammo pickups provide bullets; a chainsaw pickup does the same. The
 WAD's own sprites, font and sounds keep the sample self-contained beyond
 that one asset file.
+
+## Dates
+
+| Sample | What it shows |
+|---|---|
+| [37_format_time](37_format_time.goose) | UTC timestamps with the `time` module: the current local time on stderr, an ISO-8601 string, a format pattern, Gregorian leap days, a numeric offset converted back to UTC, a log line built around a parsed time, flooring a fraction before 1970, and a date that fails to parse. |
