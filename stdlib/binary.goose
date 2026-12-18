@@ -103,11 +103,17 @@ fn read_f64be(data: const u8[:], at: i64) -> f64, bool {
     return f64_of_bits(bits), ok;
 }
 
+let binary_detail::NUL_SET: ByteSet = byte_set([0]);
+
 // Validate the entire field, then trim at its first NUL (or keep the full
 // width if none). These are bytes: no encoding or padding validation is done.
 fn read_name(data: const u8[:], at: i64, width: i64) -> const u8[:], bool {
     let field, ok = read_bytes(data, at, width);
     if !ok { return field, false; }
+    if field.len >= 16 {
+        let z = find_any(field, binary_detail::NUL_SET);
+        return field[..if z < 0 { field.len } else { z }], true;
+    }
     var size = 0;
     while size < field.len && field[size] != 0 { size++; }
     return field[..size], true;
@@ -117,7 +123,7 @@ fn read_name(data: const u8[:], at: i64, width: i64) -> const u8[:], bool {
 fn read_cstring(data: const u8[:], at: i64) -> const u8[:], bool {
     if !range_ok(data, at, 1) { return data[..0], false; }
     let tail = data[at..];
-    let size = position(tail, 0);
+    let size = if tail.len >= 16 { find_any(tail, binary_detail::NUL_SET) } else { position(tail, 0) };
     if size < 0 { return data[..0], false; }
     return tail[..size], true;
 }
