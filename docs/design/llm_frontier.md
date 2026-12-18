@@ -12,6 +12,7 @@
   - [2.1 The prover](#21-the-prover)
   - [2.2 The claims](#22-the-claims)
   - [2.3 What it cannot state, and what it does not spend](#23-what-it-cannot-state-and-what-it-does-not-spend)
+  - [2.4 What is left at run time, measured](#24-what-is-left-at-run-time-measured)
 - [3. Correctness: a ladder of claims](#3-correctness-a-ladder-of-claims)
   - [3.1 Principles](#31-principles)
   - [3.2 Contracts in the fact language: `requires` and `ensures`](#32-contracts-in-the-fact-language-requires-and-ensures)
@@ -36,14 +37,18 @@
   - [5.5 Prior art](#55-prior-art)
 - [6. The cost picture](#6-the-cost-picture)
 - [7. Order](#7-order)
+  - [7.1 Version 1: spend what is proven, and say it](#71-version-1-spend-what-is-proven-and-say-it)
+  - [7.2 Version 2: claims in the signature](#72-version-2-claims-in-the-signature)
+  - [7.3 Version 3: designs that need a note first](#73-version-3-designs-that-need-a-note-first)
+  - [7.4 Not on the plan](#74-not-on-the-plan)
 - [8. Open questions](#8-open-questions)
 - [References](#references)
 
 </details>
 
-Research note, October 2026. Nothing here is implemented, and every piece
-of syntax is a placeholder. The question was where the next frontier lies
-for a language that is written mostly by language models and reviewed by
+Research note, October 2026, revised December 2026 ahead of the
+implementation. The question was where the next frontier lies for a
+language that is written mostly by language models and reviewed by
 people, along three axes: speed, safety and correctness. The answer
 proposed here concentrates on correctness, because that is where Goose
 has an unusual head start: it already proves things about programs in
@@ -57,72 +62,101 @@ Section 2 is the inventory of what exists, sections 3 to 5 are the
 designs, section 6 is the cost picture, and section 7 the order to build
 in.
 
+**The December revision** does three things.
+
+* **Two parts have been built, and have documents of their own.** The
+  owning handles of [5.4](#54-owning-handles-a-free-is-a-shrink) are
+  `linear` values, on master since December 2026:
+  [ownership.md](ownership.md) is their design, and its
+  [section 10](ownership.md#10-implementation-status) says what was built.
+  The `par for` of
+  [4.3](#43-par-for-shared-memory-iteration-proven-race-free) is `par for`
+  and `simd for` on the `rfc-par-for` branch, which lands on master before
+  any work below starts: [child_threads.md](child_threads.md) is their
+  design and status. Both sections here are now short, and say only what
+  those documents changed against this note and what they left for it.
+* **The rest was measured.** A probe build of the compiler recorded every
+  runtime check in every program of the repository, whether the prover
+  discharges it, and why not; the benchmarks were rebuilt with every abort
+  declared unreachable, to bound what further proofs can buy; and four of
+  the proposals were prototyped far enough to count what they reach.
+  [Section 2.4](#24-what-is-left-at-run-time-measured) has the numbers.
+  They move the ranking: the speed that proofs still have to give is in
+  loops the C compiler leaves scalar and in what it cannot hoist, not in
+  the checks that remain, and the largest class of remaining checks is one
+  that contracts cannot reach and types can.
+* **Section 7 is a plan in three versions**, each item with the compiler
+  code it touches, a size calibrated against features of the same shape
+  that have landed, and the measurement that says it is done.
+
+Syntax that is not built yet is still a placeholder.
+
 ## 0. Summary
 
 The thesis: **a claim is the unit of trust between a machine author and a
 human reviewer**, and the claims worth having are the ones the compiler
 checks with the analyses it already runs, states in the language itself,
-and then spends on code generation. Goose has three today: `checkfree`
-(no bounds check left in this function), index types (`u32 in nodes`: an
-integer that is in range wherever it is observed) and `assert` (a fact the
-prover takes as given and a check the program keeps). Everything proposed
-here is a step from those, in rough order of return on effort:
+and then spends on code generation. Goose had three in October:
+`checkfree` (no bounds check left in this function), index types (`u32 in
+nodes`: an integer that is in range wherever it is observed) and `assert`
+(a fact the prover takes as given and a check the program keeps). It has
+`linear` since (a handle released exactly once), and on the `rfc-par-for`
+branch `distinct` parameters and loops whose iterations are checked to be
+independent.
 
-1. **A certificate.** `goose claims` prints, per function, the claims the
-   compiler verified and the facts it used, and the language server shows
-   the same as a code lens. The pass already records why every kept check
-   was kept; recording why each one was removed is the symmetric half.
-   This is the cheapest thing in the note and the one a reviewer sees
-   first ([3.6](#36-the-certificate)).
-2. **Distinct roots as `restrict`.** The checker already knows, per
-   specialization, when two reference parameters have distinct exact
-   roots. Emitting that as `restrict` in the C gives MSVC what it lacks
-   on the flat blur kernel, today 3.3-3.6x slower than clang's build of
-   the same C for exactly this reason; the C++ row of that kernel with
-   `__restrict` halves the gap. No syntax; codegen only
-   ([4.1](#41-distinct-roots-as-restrict)).
-3. **Contracts in the fact language.** `requires` and `ensures` clauses
-   whose propositions are the ones the bounds-check prover already
-   understands: linear relations between integers and lengths, with a
-   boolean guard. A `requires` is an `assert` whose check moves to the
-   call site, where it is usually proven away. An `ensures` is a fact the
-   caller gets back about a result or a length, which today "has no base"
-   and so proves nothing. Both are claims a reviewer reads in the
-   signature, and both are facts the optimizer did not have
-   ([3.2](#32-contracts-in-the-fact-language-requires-and-ensures)).
-4. **`abortfree`.** The rung above `checkfree`: no runtime check of any
-   kind remains, so the function cannot abort except by exhausting a
-   stack. Its `assert`s must be proven or lifted into `requires`. This is
-   SPARK's "Silver" level (absence of run-time errors) for a language
-   whose abort set is seven items long, and it is what makes the two speed
-   features below legal
-   ([3.3](#33-abortfree-no-runtime-check-of-any-kind)).
-5. **`pure` and frames.** Declared effects checked against the summaries
-   the checker already computes for every function; emitted as `pure` and
-   `const` attributes in C, and the basis for compile-time evaluation
-   later ([3.4](#34-effects-pure-and-frames)).
-6. **`par for`.** A loop whose iterations run on threads of the *same*
-   program, accepted only when the body is `abortfree`, grows nothing, and
-   the prover shows that no two iterations touch the same element. It has
-   no meaning of its own, as `simd` has none: the program computes exactly
-   what the sequential loop does, so the compiler may run it either way.
-   Goose's thread model keeps its "no data races" promise because the
-   race-freedom is proven, not trusted
-   ([4.3](#43-par-for-shared-memory-iteration-proven-race-free)).
-7. **Owning pool handles.** A handle that is freed exactly once, by the
-   program or, where it did not, by the compiler at the owner's exit, and
-   whose release is treated as the shrink it is for every reference
-   derived from it. It closes the leak and double-free hole of pools and
-   most of the stale-read hole, at the price of a non-copyable value
-   class, which is the most invasive change in this note
-   ([5.4](#54-owning-handles-a-free-is-a-shrink)).
-8. **Termination** as a claim, cheap for counted loops and monotone
-   `while` loops, honest about recursion over pool-linked structures,
-   which it cannot prove ([3.5](#35-termination)).
-9. **GPU kernels and explicit SIMD** from the same body shape as
-   `par for`, later: large gains on a narrow class of programs, a second
-   emitter to maintain, and a layout mismatch to solve first
-   ([4.4](#44-explicit-simd), [4.5](#45-the-same-bodies-on-a-gpu)).
+**What was measured** ([2.4](#24-what-is-left-at-run-time-measured)), in
+four sentences that the plan follows:
+
+* *The checks that remain cost an optimizing C compiler nothing.* With
+  every abort in the benchmarks declared unreachable, the median benchmark
+  moves by 0% under MSVC and by 2% the wrong way under clang. They do cost
+  under TinyCC, where the pass as it stands is worth up to 31%.
+* *What costs is what the C compiler is not told.* A stencil runs 1.8 to
+  1.9 times faster under MSVC once its inner loop is asserted independent,
+  which a prototype infers with no annotation; a call is hoisted out of a
+  loop under clang, 58 times faster, by `restrict` on one parameter, where
+  a `pure` attribute does nothing.
+* *Most of the bounds checks that remain are out of the ladder's reach.*
+  In the programs with real work 56% of them, and in the largest 93%,
+  index an array that lives in a context struct passed by reference, more
+  than half of those with an id that was read out of a field. A contract
+  cannot carry a stored id; an index type can, and it can only name a
+  global.
+* *The claims are mostly true already, and unsaid.* In those programs 28%
+  of the functions may not abort at all and 37% keep no bounds check,
+  through everything they call; 2 of 760 declare it.
+
+**The plan** ([section 7](#7-order)) is three versions.
+
+1. **Version 1 spends what is proven and says it, with no new syntax.**
+   A condition the facts prove, and the `assert` it removes. The report:
+   per function, its abort set, its kept checks with reasons and remedies,
+   its effects, its loops and the claims it would hold, as text, as JSON
+   and as a code lens ([3.6](#36-the-certificate)). Loop independence
+   inferred for loops nobody marked, and `restrict` from `distinct`
+   ([4.1](#41-distinct-roots-as-restrict)). Call summaries that know a
+   field from its struct and a growth from a shrink
+   ([4.2](#42-abort-free-loops)). The remaining aborts judged where the
+   facts suffice. And the idiom that makes index types apply to a context,
+   documented, hinted and tried on the repository's largest program.
+2. **Version 2 puts claims in signatures.** `requires`, an entry `assert`
+   that every call is judged against; `ensures`, proven at every return
+   and never checked; `abortfree`, the claim that the abort set is empty
+   ([3.2](#32-contracts-in-the-fact-language-requires-and-ensures),
+   [3.3](#33-abortfree-no-runtime-check-of-any-kind)); and `pure` as a
+   pin of the inferred effects, if wanted
+   ([3.4](#34-effects-pure-and-frames)).
+3. **Version 3 is designs that need a note first**: types that name an
+   array that is not a global, for indices, links and stored handles
+   alike; facts guarded by a boolean; proven disjointness for marked
+   loops; termination as a claim; masked lanes, SIMD types and GPU
+   kernels.
+
+Built since October, and now documented elsewhere: `par for` and
+`simd for` ([4.3](#43-par-for-shared-memory-iteration-proven-race-free),
+[child_threads.md](child_threads.md)) and owning handles as `linear`
+values ([5.4](#54-owning-handles-a-free-is-a-shrink),
+[ownership.md](ownership.md)).
 
 Not proposed: an SMT solver, quantifiers over array contents, ghost code,
 a proof language beside the programming language, or general refinement
@@ -180,22 +214,26 @@ it only where the exposure finds a gap.
 
 * **Speed.** Goose already runs ahead of C++ and safe Rust on its
   benchmarks ([bench/summary.md](../../bench/summary.md)) and leaves
-  little on the table for scalar CPU code. What remains is in three
-  places: the C backend does not pass on what the checker knows about
-  aliasing (a 3.3x loss on one kernel under MSVC), loops with runtime
-  checks in them are side-exit loops the C compiler will not vectorize or
-  reorder freely, and parallelism across cores is only available through
-  share-nothing workers that copy their inputs. Each of these is a place
-  where a *proof* the compiler can already make, or almost make, is worth
-  a multiple. Explicit SIMD and GPU execution are real but narrower wins
-  with a much larger surface; they come last.
-* **Safety.** Goose is memory safe and race free already. The hole that is
-  left is logical: a pool slot freed twice, never freed, or read through a
-  stale handle gives the wrong value of the right type. It matters most
-  for exactly the programs pools are for (editors, servers, games), and
-  it is the one place where a reviewer of generated code has to reason
-  about pairing by hand. There is a cheap library answer (generations) and
-  a deeper language one (owning handles); this note sizes both.
+  little on the table for scalar CPU code. In October what remained was
+  put in three places: the C backend does not pass on what the checker
+  knows about aliasing, loops with runtime checks in them are side-exit
+  loops the C compiler will not vectorize or reorder freely, and
+  parallelism across cores was only available through share-nothing
+  workers that copy their inputs. The third is built
+  ([4.3](#43-par-for-shared-memory-iteration-proven-race-free)). The
+  first measures as the one that is left: a factor of 1.8 under MSVC and
+  of 58 under clang, on different kernels
+  ([4.1](#41-distinct-roots-as-restrict)). The second measures as nothing
+  outside the loops the first is about: the checks that remain cost no
+  time that can be found ([4.2](#42-abort-free-loops)). Explicit SIMD and
+  GPU execution are real but narrower wins with a much larger surface;
+  they come last.
+* **Safety.** Goose is memory safe and race free already. The hole that
+  was left is logical: a pool slot freed twice, never freed, or read
+  through a stale handle gives the wrong value of the right type. It
+  matters most for exactly the programs pools are for (editors, servers,
+  games). The first two are compile errors since `linear` handles
+  ([5.4](#54-owning-handles-a-free-is-a-shrink)); the stale read is open.
 * **Correctness.** This is where the head start is, and where the largest
   share of this note goes. The ladder `assert` → `checkfree` already shows
   the shape: a fact the programmer states once, a proof the compiler
@@ -210,18 +248,20 @@ Goose that has always been the point of proving: the bounds-check pass
 exists to remove checks, `assert` exists to give it facts, index types
 exist to move a check to where data enters so that a loop runs without
 one. The note keeps this coupling deliberately. Every claim below comes
-with what the optimizer gets from it:
+with what the optimizer gets from it, and since December with a
+measurement of how much, which for three rows is "nothing": those are
+worth having for their first column alone.
 
-| Claim | The reviewer learns | The compiler spends it on |
-|---|---|---|
-| `requires c` | the function's precondition, checked at every call | entry facts the body could not get from an opaque caller, or inside a recursive cycle; the check runs at call sites, where it is usually proven away |
-| `ensures c` | what the result and the lengths satisfy on return | result facts the caller never had: `xs[find(xs, k)]` without a check; length facts that survive a call the effect summary would otherwise kill |
-| `abortfree` | the function cannot fail | no side exits in loops: vectorization and speculation; C attributes; the precondition of `par for` and of GPU kernels |
-| `pure`, `writes(…)` | what the function touches | `__attribute__((pure))`/`const` in C (common-subexpression elimination, hoisting), fewer kills in the caller, compile-time evaluation later |
-| distinct roots | two arguments cannot alias | `restrict` in the generated C |
-| termination | every loop and recursion is bounded | with `pure` and `abortfree`, the function is `const` in C's sense: calls can be deleted, merged and moved freely |
-| `par for` | iterations are independent | the loop runs on all cores, and the program's meaning does not change |
-| owning handles | every allocation is freed exactly once | a freed slot's references are dead, so a pool can shrink or compact where it cannot today |
+| Claim | The reviewer learns | The compiler spends it on | Standing |
+|---|---|---|---|
+| `requires c` | the function's precondition, and at which calls it holds | entry facts the body could not get from an opaque caller, or inside a recursive cycle; the callee's check, where every call proves it | version 2 |
+| `ensures c` | what the result and the lengths satisfy on return | result facts the caller never had: `xs[find(xs, k)]` without a check; length facts that survive a call the effect summary would otherwise kill | version 2 |
+| `abortfree` | the function cannot fail | the checks, where the backend is TinyCC; under an optimizing C compiler nothing that can be measured; the admission rule of masked lanes and GPU kernels | version 2 |
+| `pure` | what the function touches | nothing in C, which infers it; compile-time evaluation later | inferred on the branch; the pin is version 2 |
+| `distinct`, and two variables being two arrays | two arrays cannot alias | an independence assertion on a loop; `restrict` on a slice parameter | the word is built; spending it is version 1 |
+| termination | every loop and recursion is bounded | nothing | reported in version 1 |
+| `simd for`, `par for` | iterations are independent | lanes and cores, and the program's meaning does not change | built, on the branch |
+| `linear` | every handle is released exactly once | nothing yet: a pool that could compact needs the release to be a shrink | built |
 
 ## 2. What Goose already proves
 
@@ -295,11 +335,27 @@ rule rather than an optimization.
   no reference outlives its root, nothing writes through a read-only view,
   nothing but flat values crosses a queue. They are not the subject here
   except as the machinery the new claims reuse.
+* **`linear`** values (since December 2026) are consumed exactly once: no
+  copy and no drop, checked as a flow fact per variable. It is the first
+  claim about what a program does with a value rather than about the value
+  ([5.4](#54-owning-handles-a-free-is-a-shrink)).
+* **On the `rfc-par-for` branch**, three more. A `distinct` parameter views
+  storage that no other parameter of the call does, checked at every call.
+  A loop marked `simd for` or `par for` has iterations that are
+  independent, checked by structural rules. An `extern pure fn` is free of
+  effects, on its declarer's word, and the effects of every function with
+  a body are inferred
+  ([4.3](#43-par-for-shared-memory-iteration-proven-race-free)).
 
 ### 2.3 What it cannot state, and what it does not spend
 
-The gaps that the designs in sections 3 to 5 close, in the order they
-come up:
+The gaps that the designs in sections 3 to 5 close. Two from the October
+list are closed since: parallelism no longer has to copy
+([4.3](#43-par-for-shared-memory-iteration-proven-race-free)), and pool
+pairing is checked for the code that asks
+([5.4](#54-owning-handles-a-free-is-a-shrink)). What is left, with three
+that the measurements of [2.4](#24-what-is-left-at-run-time-measured)
+added:
 
 * **A call's result has no base.** A value returned by a call, like one
   read out of an array or a field, is an opaque one-shot value bounded
@@ -309,30 +365,135 @@ come up:
 * **A callee in a recursive cycle gets no entry facts**, and neither does
   a thread entry or an `export fn`. Their preconditions have to be
   `assert`ed inside, which costs a check per call.
+* **An `assert` the pass could prove still runs.** The pass takes an
+  `assert`'s condition as a fact and never asks whether it had it already.
+* **A call's summary has no direction and names no field.** It says that a
+  callee may resize or overwrite what a parameter reaches. A callee that
+  only pushes onto one array of a struct kills, in its caller, every
+  length under that struct.
+* **An index type names a global.** `u32 in nodes` needs `nodes` to be a
+  global array or a field of a global root. An array that a program keeps
+  in a context struct and hands around by reference cannot be named, and
+  an index into it that is stored anywhere is a plain integer.
 * **No disjunctions, no implications.** The domain cannot say
   `r == -1 || 0 <= r < n`. The usual Goose shape for "found or not" is a
   second `bool` result or a `T?`, so the fact that matters is conditional
-  on a boolean, which the domain also cannot state. A small extension,
-  facts guarded by a boolean variable, covers the idioms.
+  on a boolean, which the domain also cannot state.
 * **No facts about array contents.** `∀k: 0 <= adj[k] < n` is not a fact
   the domain holds; index types are the answer for what is stored, and an
   analysis of content invariants was built, measured and dropped for
   producing no speedup (implementation.md §5.12). This note does not
   reopen that.
-* **The checker knows two references are distinct and tells no one.** Per
-  specialization, two exact roots at different variables are different
-  storage. The C backend does not emit `restrict` from that, and a C
-  compiler that cannot see it leaves a loop scalar.
+* **Distinctness is known and not passed on.** The pass knows that two
+  variables are two arrays, and a `distinct` parameter says the same of a
+  parameter. Outside a `simd for` the C backend emits nothing from either,
+  and a C compiler that cannot see it leaves a loop scalar or a call
+  inside a loop.
 * **A check is a side exit.** A loop containing one has a path out that
   the C compiler must preserve in order, which blocks vectorization under
   MSVC outright and limits what clang may speculate. `checkfree` removes
   the bounds checks; division, capacity and `assert` remain.
-* **Parallelism copies.** Workers are separate programs, so a kernel over
-  a large array runs on one core unless the array is cut up and sent
-  through queues by value.
-* **Pool pairing is unchecked.** `alloc` and `free` are ordinary calls;
-  the checker pairs nothing, and a stale reference to a freed slot is a
-  valid reference to a valid value.
+
+### 2.4 What is left at run time, measured
+
+**Method.** A probe build of the compiler records, while the bounds-check
+pass judges a body, every runtime check that body will emit, whether the
+facts at that point discharge it, and a reason code where they do not.
+(It is the `rfc-par-for` tip with one patch to the pass, kept as the local
+branch `frontier-probe`, whose `bench/frontier_probe` has the scripts that
+ran it.) Records are merged by source position, and a site counts as
+discharged only where it is in every specialization and every inlined
+copy. The probe ran at `-O2` over 1,069 programs: every test that is a
+program (not the error fixtures, and not those that need the graphics,
+audio and physics packages), every benchmark and every sample. *Programs with real work* below are the
+benchmarks, the samples and `test/goose_in_goose`, a compiler in 14 files
+and the largest program in the repository. The pass removes four of the
+kinds today (index, slice, conversion, `pop`); for the others,
+"discharged" is the probe's own judgement over the facts already there.
+The counts are of sites in the source, not of executions.
+
+| Check | All programs: sites | discharged | With real work: sites | discharged | Standard library: sites | discharged |
+|---|---:|---:|---:|---:|---:|---:|
+| index | 8,566 | 64% | 3,518 | 56% | 689 | 72% |
+| slice | 2,165 | 63% | 595 | 42% | 120 | 44% |
+| conversion into an index type | 80 | 63% | 9 | 78% | 0 | |
+| `pop` on empty | 387 | 74% | 56 | 73% | 16 | 88% |
+| `pop_n`, `resize` out of range | 291 | 76% | 117 | 63% | 18 | 89% |
+| capacity of a limited array | 183 | 21% | 36 | 8% | 16 | 13% |
+| division by zero | 877 | 81% | 358 | 81% | 95 | 92% |
+| `assert` | 937 | 7% | 169 | 9% | 17 | 29% |
+| `abort(msg)` | 365 | not judged | 90 | | 11 | |
+| checks inside pool and other builtins | 358 | not judged | 33 | | 8 | |
+
+**Where the bounds checks that remain are.** The probe classified each
+kept index check by where its array is and where its index comes from.
+In the programs with real work, 1,541 kept sites:
+
+| The array is | share | The index is | share |
+|---|---:|---|---:|
+| a field of a struct behind a reference parameter | 56% | read out of a field or an element, directly or through a local | 42% |
+| a local array | 17% | computed in the function (a counter, an expression, a constant) | 32% |
+| a field of a local struct | 9% | the result of a call, directly or through a local | 13% |
+| a global array or a field of a global | 8% | a parameter | 10% |
+| a parameter | 5% | not classified | 2% |
+| an element of another array, or not classified | 5% | | |
+
+The first row is one program shape: a context struct that owns the arrays
+(`ctx.nodes`, `ctx.tokens`, `ctx.types`, `ctx.symbols`), passed by
+reference to every function, with ids into those arrays stored in each
+other's elements. In `goose_in_goose` it is 93% of the 908 checks that
+remain. It is how a compiler, an editor, a scene graph or an entity
+system is written, and it is how a model writes one. Nothing in the
+ladder of section 3 reaches it. A `requires n < ctx.nodes.len` moves the
+check to a caller that read `n` out of a field; an `ensures` on the
+function that made the node is forgotten the moment the id is stored. The
+tool for a stored id is an index type, and an index type cannot name
+`ctx.nodes`, because `ctx` is a parameter. So the largest class of
+remaining checks waits on one of two things: the program keeping its
+context as a global root, which works today and which nothing tells its
+author, or a type that can name an array through something other than a
+global ([section 7](#7-order), versions 1 and 3).
+
+**What the checks cost.** With every abort in the benchmarks declared
+unreachable, the median benchmark changes by 0% under MSVC and gets 2%
+slower under clang, and the rows that move more move in opposite
+directions under the two compilers ([4.2](#42-abort-free-loops)). The
+checks that remain are not where the time is.
+
+**Where time is.** In a loop the C compiler leaves scalar for want of an
+aliasing fact Goose holds: 1.8 to 1.9 times on a stencil under MSVC,
+inferred with no annotation by a prototype
+([4.1](#41-distinct-roots-as-restrict)). In a call or a load the C
+compiler cannot move: 58 times on a constructed case under clang, from
+`restrict` on one parameter, where a `pure` attribute does nothing
+([3.4](#34-effects-pure-and-frames)). And in a base and a length read
+again in every iteration, in 44% of the loops that index through a
+reference or a field ([4.2](#42-abort-free-loops)).
+
+**What the claims would say today.** Of the functions in the programs
+with real work, 28% may not abort at all through everything they call,
+and 37% keep no bounds check, with nothing written; 2 of the 760 declare
+it ([3.3](#33-abortfree-no-runtime-check-of-any-kind)). An `assert` at
+the head of a function, read as a `requires`, is established by two of
+every three calls as the callers stand, and in the sample that was read
+closely the calls that fail got their array from a call
+([3.2](#32-contracts-in-the-fact-language-requires-and-ensures)). Three
+loops in four are a `for`, and one function in six is in a recursive
+cycle ([3.5](#35-termination)).
+
+**What did not pay.** Naming an array reached through an inlined callee's
+reference parameter as the caller names it, so that the callee's
+`c.nodes.len - 1` is the caller's, was prototyped because a three-line
+example needs it. Over the corpus it discharges 24 of 5,996 kept sites.
+It is not on the plan.
+
+**What the numbers change.** Three things, which sections 0 and 7 follow.
+Speed that a proof can still buy is in what the C compiler is not told,
+not in what the program still checks, so the two items of 4.1 lead and
+the ladder is argued on its claims alone. The reach of the ladder over
+the checks that remain is bounded by a class that needs types, so that
+class gets a track of its own. And the claims are mostly true already and
+unsaid, so the report that says them comes before any new word.
 
 ## 3. Correctness: a ladder of claims
 
@@ -356,9 +517,10 @@ come up:
 4. **A claim changes nothing about what the program computes.** Like
    `checkfree`, `simd` and `inline`, the claims are checked and then
    erased; a program with its claims removed means the same thing. The one
-   exception is a `requires` clause on a function whose callers the
-   compiler cannot see (a thread entry, an `export fn`), which runs as a
-   check at entry, as an `assert` there would.
+   exception is `requires`, which is an `assert` and behaves as one: it
+   is a check at the function's entry wherever the compiler has not shown
+   that every call establishes it. No other claim ever puts a check into
+   a program.
 5. **Gradual.** Nothing is required anywhere. A program with no claims
    compiles as today, and a function gains claims one at a time, in the
    order they pay.
@@ -371,13 +533,11 @@ every return must. The language of propositions is deliberately the
 domain's: comparisons (`<`, `<=`, `==`, `!=`, `>=`, `>`) between terms
 the pass can read (integer parameters and results, `.len` of parameters
 and of globals, constants, sums and differences with constants, the
-products and quotients the pass already handles), joined by `&&`, plus
-two forms the domain needs a small extension for: a boolean guard
-(`found: idx < xs.len`, read as "where `found` holds, `idx < xs.len`") and
-`distinct(a, b)` for two array or slice parameters
-([4.1](#41-distinct-roots-as-restrict)). An index-type parameter already
-carries its proposition in its type; `requires` is for relations between
-things.
+products and quotients the pass already handles), joined by `&&`. An
+index-type parameter already carries its proposition in its type, and a
+`distinct` parameter its own
+([4.3](#43-par-for-shared-memory-iteration-proven-race-free)); `requires`
+is for relations between things.
 
 ```goose
 var nodes: Node[>..] = [];
@@ -391,8 +551,7 @@ checkfree fn sum_at(ids: NodeId[:], weights: i32[>..]&) -> i64 {
     return t;
 }
 
-// Proposed: the same fact, stated in the signature. Each call site proves
-// it or checks it; the body gets it for free.
+// Proposed: the same fact, stated in the signature and judged at each call.
 checkfree fn sum_at(ids: NodeId[:], weights: i32[>..]&) -> i64
     requires weights.len >= nodes.len
 {
@@ -402,74 +561,129 @@ checkfree fn sum_at(ids: NodeId[:], weights: i32[>..]&) -> i64
 }
 ```
 
-**`requires` at the call.** The clause is instantiated with the call's
-arguments and judged in the caller's state, exactly as a conversion into
-an index type is judged as the index check it is: where the caller's facts
-prove it, nothing is emitted; where they do not, a check runs before the
-call, aborting with the clause's text and the call's location. Inside a
-`checkfree` or `abortfree` caller, an unproven `requires` is an error that
-names the call and the clause ("the call at line 40 does not establish
-`weights.len >= nodes.len`"), the diagnostic shape
-[index_types.md §6.5](index_types.md#65-diagnostics) wanted and could not
-give. Inside the callee, the clause is an entry fact from the first
-statement on, however the function was reached: from an opaque site, from
-inside a recursive cycle (which today contributes no facts to its callee),
-through a function value. For a thread entry and an `export fn`, whose
-callers the compiler never sees, the clause runs as a check at entry
-instead. A `requires` is thus an `assert` whose check has moved to where
-it can usually be proven, and whose text has moved to where a reviewer
-reads it.
+**`requires` is an entry `assert` that every call is judged against.**
+The clause is the function's first statement, an `assert` in every
+sense: the body has it as a fact from its first statement on, however the
+function was reached, and it is a check wherever it is not proven away.
+The word adds three things to an `assert` written there.
 
-**`ensures` at the return.** The clause may name the result as `result`,
-or several results by names the signature gives them (`-> idx: i64,
-found: bool`, a placeholder; [section 8](#8-open-questions)), the
-parameters, and lengths. Every
-`return` is a point where the clause is judged in the callee's state; an
-unproven one is a check there, or an error in an `abortfree` function.
-The caller gets the clause as facts after the call: about the result's
-one-shot base, and about the lengths it names, *which survive the call's
-effect summary*. That second part matters as much as the first: today a
-call to `fill(dst, n)` kills every fact about `dst.len` because the
-summary says `fill` resizes `dst`; with `ensures dst.len == n`, the
-caller's `for i in n { dst[i] }` is check-free again.
+1. *It is judged at each call.* At a call that stays a call, the pass
+   reads the clause in the caller's state with the parameters standing for
+   the arguments: an integer parameter is the argument's term as it was
+   sampled, a parameter's `.len` is the length of the array passed, a
+   global is itself. Where every call of a specialization establishes the
+   clause, its check is dropped from the callee. Where one does not, the
+   check stays where an `assert` has it today, in the callee, once per
+   call. A copy inlined into a caller is judged there by itself, as any
+   `assert` is.
+2. *A claiming caller must establish it.* Inside a `checkfree` or
+   `abortfree` function, a call that does not establish a callee's
+   `requires` is an error at the call that names both ("the call at line
+   40 does not establish `weights.len >= nodes.len`"): the diagnostic
+   [index_types.md §6.5](index_types.md#65-diagnostics) wanted and could
+   not give, since the fact had no name to report.
+3. *It is in the signature*, which is where the reviewer, the report and
+   the editor's hover read it.
+
+A function the pass cannot see every caller of keeps its check: a thread
+entry, an `export fn`, a `format` overload, one inside a recursive cycle
+(whose calls are judged after it). The fact holds there all the same, and
+for a cycle that is new: its functions get entry facts today from nowhere.
+
+The October text moved the check itself to each call that could not prove
+it. That needs the clause instantiated over the argument temporaries in
+the generated code, and it would buy one compare per call at the sites
+that prove it while another site does not. [2.4](#24-what-is-left-at-run-time-measured)
+puts the cost of every remaining check together at nothing measurable, and
+a callee small and hot enough for one compare to matter is inlined, where
+the clause is judged site by site already. So the check stays in the
+callee until a measurement moves it.
+
+*Measured.* The probe read every callee's leading `assert`s as a clause
+would be read, at each call that stays one. In the programs of the
+repository, 14 of 21 such calls establish the clause, and 73 of 89 calls
+of the standard library's (with Goose's inliner off, to have more calls:
+20 of 35, and 113 of 164). The calls that fail in
+`samples/22_image_filters.goose` are of one kind, and it is the next
+clause's subject: `main` fills its image through `generate(img)`, a call,
+and then knows nothing of `img.len` when it calls `blur(img, tmp)`, whose
+first line is `assert(src.len == W * H && dst.len == W * H)`.
+
+**`ensures` is proven at every return, and never checked.** The clause
+names the results by the names the signature gives them (`-> at: i64`;
+[section 8](#8-open-questions)), the parameters, and lengths as they are
+when the function returns.
 
 ```goose
 // The result is an index of xs, so xs[clamp(i, xs)] needs no check anywhere.
-fn clamp(i: i64, xs: i64[:]) -> i64
+fn clamp(i: i64, xs: i64[:]) -> at: i64
     requires xs.len > 0
-    ensures 0 <= result && result < xs.len
+    ensures 0 <= at && at < xs.len
 {
     if i < 0 { 0 } else if i >= xs.len { xs.len - 1 } else { i }
 }
 
-// A header parser: what is left of the input starts at result.
-fn skip_header(b: u8[:]) -> i64
-    ensures result <= b.len
+// A header parser: what is left of the input starts at the result.
+fn skip_header(b: u8[:]) -> start: i64
+    ensures start <= b.len
 { ... }
 
 fn body(b: u8[:]) -> u8[:] { b[skip_header(b)..] }    // no slice check
 
-// A conditional fact: where found holds, idx indexes keys.
-fn find_slot(keys: u64[:], k: u64) -> idx: i64, found: bool
-    ensures found: 0 <= idx && idx < keys.len
+// The sample's generator, and what main lacks today.
+fn generate(img: u8[>..]&)
+    ensures img.len == W * H
 { ... }
-
-fn bump(keys: u64[:], counts: i64[:], k: u64)
-    requires counts.len == keys.len
-{
-    let i, found = find_slot(keys, k);
-    if found { counts[i] += 1; }                       // no check: found releases the fact
-}
 ```
 
-**The boolean guard.** `found: P` is stored as a fact predicated on the
-boolean's one-shot base; when control enters a region where that boolean
-is known true (`if found`, `guard found else`, `assert(found)`), the
-predicated facts join the state. This is the one addition the domain
-needs for the idioms, and it is small: a predicated fact is a fact with
-one extra base it waits on. Optionals need nothing: a `T?` result that
-is narrowed is a `T&`, and the clause can speak about `result.len` after
-narrowing if `ensures` is allowed to be conditional on `result` itself.
+* *At the return.* Every `return` must establish the clause, by the pass,
+  from the body and the function's own `requires`. One that does not is a
+  compile error naming the return and the clause. No check is ever emitted
+  for an `ensures`: a function that cannot prove what it promises writes
+  `assert(at < xs.len)` before the return, and that `assert` is then the
+  check, in the source, where a reviewer sees it. The October text made an
+  unproven return a silent check; that is a cost at an exit that nobody
+  wrote, which principle 4 below rules out, and the model's repair is the
+  same one line either way.
+* *Modularly.* The proof may use the `requires` and nothing else about the
+  callers, so that no call elsewhere can make an `ensures` stop compiling
+  (principle 2). In the pass that is one more judging walk for the
+  specializations that have a clause, entered with the clause's own
+  `requires` instead of what the call sites established. What that walk
+  proves it may also mark, since the ordinary walk knows at least as much.
+* *At the call.* The caller gets the clause as facts after the call's
+  kills: about the result, which today is a value with no base, and about
+  the lengths the clause names, at their generation *after* the call. That
+  second part is what a summary cannot give: a call of `generate(img)`
+  kills every fact about `img.len`, because the summary says `generate`
+  resizes it, and `ensures img.len == W * H` states it again.
+* *What the first version says.* One integer result, or the length of one
+  array or slice result; lengths of parameters at exit; integer parameters
+  that the body does not reassign, so that the name means one value.
+
+*Measured.* The upper bound for result facts is the share of kept index
+checks whose index is a local initialized from a call, 12% in programs,
+or a call itself, 1%. The upper bound for everything a call could say
+about lengths, exit lengths and better summaries together
+([4.2](#42-abort-free-loops)), is what the probe proves when calls kill no
+length at all: 13% of the kept index checks and 17% of the kept slice
+checks. Both are bounds; the real figures need the clauses written.
+
+**The boolean guard is deferred.** The usual Goose shape for "found or
+not" is a second `bool` result, so the fact that matters is conditional:
+
+```goose
+fn find_slot(keys: u64[:], k: u64) -> idx: i64, found: bool
+    ensures found: 0 <= idx && idx < keys.len       // where found holds, idx indexes keys
+{ ... }
+```
+
+`found: P` would be stored as a fact that waits on a boolean and joins the
+state where that boolean is known true (`if found`, `guard found else`,
+`assert(found)`). It is the one addition the domain would need for the
+idiom, and nothing in the measurements sizes it, so it waits for
+experience with unconditional clauses. Until then such a function returns
+a `T?` or an enum, which narrow by the rules that exist.
 
 **What the clauses cannot say** is anything about contents, anything
 quantified, anything about values the domain does not track (a `u64`
@@ -481,72 +695,100 @@ correctness is established by tests, as today, and
 
 **Interaction with the rest of the language.**
 
-* *Inlining.* An inlined callee's `requires` is judged at the site like a
-  non-inlined one, and its `ensures` is granted to the caller at the
-  inlined body's exit, so inlining does not change what is proven.
-* *Function values.* A call through a function value is a call to each
-  function it may be; each `requires` is judged, and the caller gets the
+* *Inlining.* An inlined callee's `requires` is its leading `assert`,
+  judged in the caller's flow; its `ensures` is granted at the inlined
+  body's exit, so inlining does not change what is proven.
+* *Function values and dispatch.* A call that may reach several functions
+  is a call of each: each `requires` is judged, and the caller gets the
   meet of the `ensures`.
-* *Recursion.* A cycle's functions get their `requires` as entry facts in
-  every round, which is what the cycle lacks today; their `ensures` are
-  granted to back edges as they are to any call.
-* *Overloading.* Clauses take no part in resolution.
-* *`return … from`.* A long-distance return bypasses the frames between;
-  it lands at the target's destination and must satisfy the target's
-  `ensures` at the point it is written, judged in the writer's state. An
-  `ensures` that the writer cannot judge (it names the target's locals)
-  is a check at the landing.
-* *`defer`.* A `defer` body runs after the returned value is built; an
-  `ensures` about a length the `defer` may change is judged after it.
+* *Recursion.* A cycle's functions keep their `requires` checks and get
+  them as entry facts in every round; their `ensures` are granted to back
+  edges as they are to any call.
+* *Generics and overloading.* A clause is checked with each
+  specialization's body, and takes no part in resolution.
+* *`return … from`.* A long-distance return lands at the target's
+  destination, written by code that cannot judge the target's clause. The
+  first version refuses an `ensures` on a function such a return targets.
+* *`defer`.* A deferred body runs after the returned value is built; an
+  `ensures` about a length a `defer` may change is judged after its kills,
+  which the pass applies at every exit already.
+* *`export fn`, thread entries.* A `requires` is their entry check, as an
+  `assert` there is now.
+* *`extern fn`, `coro fn`.* No clauses in the first version: an extern has
+  no body to hold a check or to prove a promise, and an `ensures` on one
+  would be an assumption, which this note does not have
+  ([3.7](#37-what-stays-out)).
 * *Index types.* A `requires b.len >= a.len` is the standard companion of
   an `a`-indexed parameter used on `b`, and the `checkfree` core gains a
   clause: "an index of `a`'s index type into `b`, where `b.len >= a.len`
   is a `requires` of the function".
 
-**Cost.** Parser and checker for the clauses, instantiation at call sites
-and returns, emission of the fallback checks, the predicated-fact
-extension, diagnostics, and spec text for the core and for every
-interaction above. Index types were +685 lines in 19 files
-([index_types.md §8.4](index_types.md#84-size)); this is of that order,
-likely larger by half for the two-directional flow and the `return … from`
-cases. The new runtime cost is nil where a clause is proven and one
-comparison where it is not, which is what the `assert` cost today.
+**Cost.** Calibrated against what has landed with the same footprint
+(parser, checker, dump, formatter, hover, grammar, fixtures): a `distinct`
+parameter was +202 lines in 24 files, `extern pure fn` +104 in 12, index
+types +685 in 19.
 
-**Gain.** For the reviewer, the precondition is in the signature and the
-compiler confirms every caller meets it. For the optimizer, result facts
-and post-call length facts are new, and recursive cycles get entry facts
-for the first time. For the LLM, the error at an unproven call names the
-clause and the site, which is the kind of message that closes a loop in
-one iteration.
+| Piece | Where | Size |
+|---|---|---|
+| a condition the facts prove, and an `assert` that loses its check to it (the primitive both clauses stand on; [section 7](#7-order), version 1) | `bce.h` beside `CondFacts`, one flag in codegen | 55 lines in the probe |
+| `requires`: the clause after the signature, kept as the body's leading `assert` in every specialization | parser, as `coro fn`'s `yield T resume U` is parsed; dump, formatter, hover, grammar | about 150 |
+| reading a clause at a call: parameters stand for the arguments | `TermOf` and the length terms, under a substitution; the memo of derived terms bypassed | 45 lines in the probe |
+| dropping the callee's check when every call proves it; the error in a claiming caller | beside `Sites` and `KeptInCheckfree` | about 100 |
+| `ensures`: named results in a signature | parser, dump, formatter, hover, grammar; the larger part | about 200 |
+| the clause typed with the results in scope; the modular walk; each `return` judged | checker, `RunSpec`, `Return::BceWalk` | about 200 |
+| facts at the call: the result's base, lengths after the kills | `Call::BceWalk` | about 100 |
+
+That is about 350 lines for `requires` and about 500 for `ensures`,
+before fixtures and spec text: the size of index types and a quarter, as
+estimated in October, but cut so that `requires` lands alone and first.
+The runtime cost is nil where a clause is proven and one comparison per
+call where it is not, which is what the `assert` costs today.
+
+**Gain.** Not speed: an `assert` outside a loop costs nothing that can be
+measured. For the reviewer, the precondition is in the signature and the
+compiler says at which calls it holds. For the prover, results get facts,
+lengths get facts that survive a call, and recursive cycles get entry
+facts. For the model, the error at a call that does not establish a clause
+names the clause and the site, which is the kind of message that closes a
+loop in one iteration.
 
 ### 3.3 `abortfree`: no runtime check of any kind
 
-**What it is.** `abortfree fn` (the name is a placeholder; `proven` and a
-rename of `checkfree` are discussed in [section 8](#8-open-questions)) is
-`checkfree` extended to every abort of spec §9.3 that a proof can remove:
+**What it is.** `abortfree fn` (the name is a placeholder,
+[section 8](#8-open-questions)) is `checkfree` extended to every abort of
+spec §9.3 that a proof can remove. The table has, for each kind, what the
+probe of [2.4](#24-what-is-left-at-run-time-measured) counted in the
+repository's programs: source sites, and the share the pass's facts
+discharge at the site as it stands, in every specialization and inlined
+copy of it.
 
-| Abort | Proof obligation | Status of the proof |
-|---|---|---|
-| index or slice out of bounds, index-type conversion | as `checkfree` | exists |
-| `pop`/`pop_n`/`resize` below empty | `len >= 1`, `0 <= n <= len` at the call | exists (`Call::nobc`) |
-| limited-array capacity overflow | `len < cap` at each `push`, `len + k <= cap` at `append` | the domain has `Place::cap`; judging the push is new, small |
-| division or `%` by zero, `i64.min / -1` | divisor `!= 0`; or `>= 1` as `Binary::nonneg` already judges | partly exists; `!= 0` alone needs the strict-inequality handling conditions already get |
-| `assert(c)` | `c` proven at that point | new: an `assert` in an `abortfree` function must be provable or it is an error; the fix is to lift it into `requires` |
-| `abort(msg)` | unreachable | new: an error unless the prover shows the path dead, which it does for a branch whose condition it refutes |
-| relative-reference offset overflow at store | the pool's length fits the width | hard in general; v1 excludes `T&<u8>`/`<u16>` links into arrays the prover cannot bound, and allows `<u32>` links into arrays with a static cap or a `u32 upto` bound |
-| data-stack and native-stack exhaustion | none | excluded by definition, as native-stack exhaustion is excluded from everything today |
-| debug-only overflow and conversion checks | none in release | excluded: the claim is about release semantics. A separate `nowrap` rung could later ask the prover to show no signed wrap, using its `NoWrap` reasoning, for arithmetic over `i64` sums and differences; multiplications would mostly fail and need a `requires` |
+| Abort | Proof obligation | Sites | Discharged | Status of the proof |
+|---|---|---:|---:|---|
+| index out of bounds | as `checkfree` | 8,566 | 64% | exists, and removes the check |
+| slice out of bounds | as `checkfree` | 2,165 | 63% | exists |
+| conversion into an index type | as `checkfree` | 80 | 63% | exists |
+| `pop` on empty | `len >= 1` | 387 | 74% | exists (`Call::nobc`) |
+| `pop_n`, `resize` out of range | `0 <= n <= len`; `n >= 0`, and `n <= cap` for a limited array | 291 | 76% | the facts suffice as often as shown, and nothing uses them: both checks are always emitted |
+| limited-array capacity overflow | `len < cap` at a `push`, `len + k <= cap` at an `append` | 183 | 21% | the domain has `Place::cap`; judging the operation is new and small |
+| division or `%` by zero, `i64.min / -1` | divisor `!= 0` | 877 | 81% | 49% are computed unsigned by proof (`Binary::nonneg`), 28% have a constant divisor, and at 4% the facts put the divisor at 1 or more without the left operand being known non-negative, which nothing uses yet |
+| `assert(c)` | `c` proven at that point | 937 | 7% | new: the dual of `CondFacts`. Most of the rest are tests' assertions about values, which no fact covers |
+| `abort(msg)` | unreachable | 365 | none judged | new: an error unless the path is dead, which the pass knows for a branch whose condition it refutes |
+| the pools' and builtins' own checks (`free_slice`, a slice pool's length, `chunk`, `resume`, a queue's limit) | each its own | 358 | none judged | per builtin; most are a length or an index the domain can state |
+| relative-reference offset overflow at store | the root's span fits the width | not counted | | decided by the C preprocessor today, from the stack reservation: a program built with a 2 GB reservation has none for `u32` links |
+| data-stack and native-stack exhaustion | none | | | excluded by definition, as native-stack exhaustion is excluded from everything today |
+| debug-only overflow and conversion checks | none in release | | | excluded: the claim is about release semantics. A separate `nowrap` rung could later ask the prover to show no signed wrap, using its `NoWrap` reasoning |
 
-Everything the function calls must be `abortfree`, a builtin, or an
-`extern fn` declared so (an external function is trusted, as its types
-are). `print` and `str` are builtins that cannot fail short of stack
-exhaustion, and `format` into a limited array is a capacity check like
-any push. `qput` cannot abort; `qget` blocks and is excluded from
-`abortfree` as a matter of taste rather than proof (a function that can
-block forever is not one a reviewer wants under this word). The
-guarantee: *while an `abortfree` function executes, the only way the
-program can end is `exit`, a stack guard, or a contained worker's parent
-being killed.*
+As `checkfree` does since November 2026, the claim holds what the function
+calls to the same rule without their saying so: a callee is judged where
+it runs inside a claiming function, and the error names the chain of
+calls. An `extern fn` is trusted, as its types are. `print` and `str` are
+builtins that cannot fail short of stack exhaustion, and `format` into a
+limited array is a capacity check like any push. `qput` cannot abort;
+`qget` blocks and is excluded from `abortfree` as a matter of taste rather
+than proof (a function that can block forever is not one a reviewer wants
+under this word). The guarantee: *while an `abortfree` function executes,
+the only way the program can end is `exit`, a stack guard, or a contained
+worker's parent being killed.*
 
 ```goose
 let W = 2048;
@@ -572,42 +814,65 @@ are now the function's own contract, so a new caller that passes a wrong
 size is reported at the call rather than making `blur` stop compiling.
 
 **The abort set as an inferred effect.** The judgement behind the claim
-is useful without the claim. The effect summary already says what a
-function may resize or write; it can carry a *may-abort set* beside that
-(bounds, division, capacity, `assert`, `abort`), computed per
-specialization from the checks that survived and the callees' sets,
-over the same fixpoint. `abortfree` is then the claim that the set is
-empty, the certificate ([3.6](#36-the-certificate)) prints the set for
-every function whether or not it claims anything, and a caller sees
-what a callee may still abort on. Zig's error sets are the model for
-inferring and subtyping such a set, minus Zig's blind spot that its
-panics are not in it ([3.8](#38-prior-art)). A graded form,
-`checkfree` for bounds and `abortfree` for everything, falls out of the
-same data.
+is useful without the claim. A *may-abort set* (bounds, division,
+capacity, `assert`, `abort`) per specialization, from the checks that
+survived and the callees' sets, over the same call graph the effect
+summary uses: `abortfree` is the claim that the set is empty, the report
+([3.6](#36-the-certificate)) prints the set for every function whether or
+not it claims anything, and a caller sees what a callee may still abort
+on. Zig's error sets are the model for inferring and subtyping such a
+set, minus Zig's blind spot that its panics are not in it
+([3.8](#38-prior-art)). The probe computed these sets, and they say how
+far the code that exists is from the claim:
 
-**Why this rung matters more than it looks.** A reviewer of generated
-code wants exactly this sentence: "nothing in here can fail". It is
-SPARK's Silver level, absence of run-time errors, which Altran makes its
-default level at every safety integrity level and which Thales reached
-in half a day to a day on its case studies; and SPARK's own history says
-that at this level nearly every annotation can be inferred
-([3.8](#38-prior-art)). Goose reduces the same level to a language whose
-abort set is short and whose checks are already mostly proven. And it is the
-precondition of the speed features: a loop body that cannot abort has no
-side exit, so the C compiler may vectorize and speculate it
-([4.2](#42-abort-free-loops)); a `par for` body that cannot abort has no
-observable order of failure ([4.3](#43-par-for-shared-memory-iteration-proven-race-free));
-a GPU kernel has no abort at all, so only an `abortfree` body can be one
-([4.5](#45-the-same-bodies-on-a-gpu)).
+| Functions, all specializations merged | Programs with real work (benchmarks, samples, `goose_in_goose`) | Standard library |
+|---|---:|---:|
+| counted | 760 | 299 |
+| keep no check of their own | 40% | 54% |
+| may not abort at all, through everything they call | 28% | 36% |
+| keep no bounds check through everything they call, so `checkfree` would hold as written | 37% | 44% |
+| of those, may still abort some other way | 67 of 281 | 24 of 131 |
+| declared `checkfree` | 2 | 0 |
 
-**Cost.** The new judgements are small (capacity, divisor, `assert`,
-dead `abort`), since each reuses facts the pass holds. The diagnostics
-extend `KeptWhy` with the new kinds. The spec gains a core list for each
-abort kind, like §7.14's. The library cost is real: `abortfree` is
-transitive, so the standard library's small helpers (`min`, `max`,
-`swap`, the `vec` operations, `sort`'s partition) need the claim before a
-program can use them under it, as they needed `checkfree`. That is a
-one-time pass over the library that also audits it.
+Three readings. A quarter to a third of all functions meet the strongest
+claim today with nothing written, and nobody knows which, because nothing
+prints it. The two rungs are not one: a quarter of the functions that are
+free of bounds checks abort some other way (in the programs: division 21,
+capacity 21, `assert` 16, `abort` 15, `resize` 6), so folding `checkfree`
+into the stronger word, which [section 8](#8-open-questions) asked about,
+would cost a quarter of its present reach. And the claims are barely used:
+2 of 760. A report that says "this function would hold `abortfree`" is
+what turns an inferred property into a pinned one.
+
+**Why this rung matters.** A reviewer of generated code wants exactly this
+sentence: "nothing in here can fail". It is SPARK's Silver level, absence
+of run-time errors, which Altran makes its default level at every safety
+integrity level and which Thales reached in half a day to a day on its
+case studies; and SPARK's own history says that at this level nearly every
+annotation can be inferred ([3.8](#38-prior-art)). Its part in the speed
+features is smaller than the October text had it. `par for` does not need
+it ([4.3](#43-par-for-shared-memory-iteration-proven-race-free)), and a
+kept check costs a C compiler nothing that can be measured outside a loop
+it would otherwise vectorize ([4.2](#42-abort-free-loops)). What still
+needs a body that cannot abort is a lane lowering with masks and a GPU
+kernel ([4.4](#44-explicit-simd), [4.5](#45-the-same-bodies-on-a-gpu)),
+and a call the C compiler is to move: a helper with one kept check is, to
+clang, a function that may print and exit, and it will not hoist it
+([3.4](#34-effects-pure-and-frames)).
+
+**Cost.** The judgements are small and the probe has the five that matter
+(capacity, `pop_n`, `resize`, a divisor, `assert`), each a query or two
+where the operation is walked. Making them remove their checks is a flag
+per operation that codegen honours, as `Call::nobc` is for `pop`; that
+part is version 1 and needs no word. The claim itself is `checkfree`'s
+machinery over a wider set: `VerifiedSpecs` already finds what runs inside
+a claiming function, and `KeptInCheckfree` already records each kept check
+once with its reason and its chain of calls, for three kinds. The spec
+gains a core list per abort kind, like §7.14's. The library cost is real:
+36% of the standard library is there already, and the helpers a claiming
+program reaches (`min`, `max`, `swap`, the `vec` operations, `sort`'s
+partition) have to follow, which is a pass over the library that also
+audits it.
 
 **False rejections.** Code that is correct but not provable in the domain
 is rejected and must be restructured or given a `requires`. The known
@@ -620,69 +885,110 @@ which are usually constants or lengths already known positive, and
 
 ### 3.4 Effects: `pure` and frames
 
-**What exists.** `ComputeEffects` already knows, for every specialization,
-what it may resize or overwrite and which integers it may write
-(implementation.md §5.8), and the writability analysis knows what is
-written through each reference. A function that reads and writes only
-elements of its arguments has an effect summary that says so. What is
-missing is a way to *declare* an effect and have the inferred one checked
-against it, so that the declaration is a claim a reviewer can read and a
-contract callers can rely on before the callee changes.
+**What exists.** Everything a declared effect would be checked against is
+inferred already, in three places:
 
-**`pure fn`.** The function is a function of its arguments: it writes
-nothing outside its own locals and its result (no global, no pointee of
-a reference parameter, no element of a slice parameter), reads no
-mutable global (`let` and `const` globals are values and may be read),
-calls only `pure` functions, builtins without effects, and `extern pure
-fn`s (the declarer's assertion about the C function, as `math`'s
-bindings would carry), and does not `print`, use a queue, spawn, or
-`return … from`. This is D's definition less its "weak purity" (D lets a
-`pure` function mutate through its parameters, [d-pure]); in Goose that
-case is the frame below, since the kernels that write through a
-parameter are exactly the ones a reviewer wants to see the frame of. The
-known friction, in D and Nim alike, is debug output: both ended up with
-a special `debug` print that purity ignores ([d-pure], [nim-effects]).
-Goose should not; a `print` in a `pure` function is a rejection, and the
-model removes it.
+* The bounds-check pass summarizes every specialization (`ComputeEffects`,
+  implementation.md §5.8): the storage it may resize or overwrite, by
+  parameter, global or captured local, and the integers it may write. A
+  call kills what the summary names.
+* The checker on the `rfc-par-for` branch keeps a second summary per
+  specialization (`FnSpec::effects`, `FnSpec::outerwrites`): whether the
+  body or a callee prints, uses a queue or a thread, exits, calls an
+  extern not declared `pure` or needs a data stack, and which variables
+  outside its own activation it writes. A marked loop's body is admitted
+  by it ([4.3](#43-par-for-shared-memory-iteration-proven-race-free)).
+* The writability inference knows, per reference parameter, whether the
+  body writes through it.
 
-**Frames.** `reads(symbols)` and `writes(dst, counts)` list the globals
-and parameters the function may read, and may write through or resize;
-everything else is untouched, and the checker confirms the inferred
-summary is a subset. A function with a frame and no `pure` is the common
-kernel shape (`blur` writes `dst`, reads `src` and nothing else). SPARK's
-`Global` aspect is the model, and its practice is the right one: for
-code it can see, GNATprove "generates precise data and flow dependencies"
-itself, the user prints them with `--flow-show-gg`, and a written aspect
-is a pin against change rather than a proof ([spark-gg]). Goose is in the
-same position Prusti is in for Rust, where ownership *is* the frame and
-no frame annotation is ever needed ([prusti]); Dafny, by contrast, needs
-`reads` and `modifies` on everything and gave methods `reads` clauses
-only in 2023 ([dafny-reads]). So a frame in Goose is a checked
-restatement of the summary, generated by `goose claims` and checked in
-when the author wants it pinned ([3.6](#36-the-certificate)).
+The same branch has `extern pure fn`, the declarer's assertion about a C
+function, and makes `pure` before a function with a body an error, on the
+ground that a Goose function's effects are inferred. The only set no pass
+records is the mutable globals a body *reads*.
 
-**What the compiler spends.** A `pure` function is emitted with
-`__attribute__((const))` under gcc and clang, and a function whose frame
-reads globals but writes nothing with `((pure))` (MSVC has no
-equivalent; `__declspec(noalias)` is close for the frame case), so a call
-in a loop whose arguments do not change is hoisted, and two calls with the
-same arguments are merged. GCC's documentation of `const` excludes
-"functions with infinite loops" ([gcc-attrs]), so the attribute strictly
-needs termination too ([3.5](#35-termination)); until then `pure`, which
-does not, is the safe emission for both. The checker's own kills already use the
-inferred summary, so there is nothing new there; the declared frame
-mostly makes the summary visible and stable. Later, `pure` is the
-precondition for evaluating a call at compile time: Goose has an
-in-process backend, so a `pure` call on constant arguments in a `const`
-initializer or a `const for` count could be run by the compiler and
-replaced by its result. That is a feature of its own and only noted here.
+**`pure fn` as a claim.** The function is a function of its arguments: it
+writes nothing outside its own locals and its result (no global, no
+pointee of a reference parameter, no element of a slice parameter), reads
+no mutable global (`let` and `const` globals are values and may be read),
+calls only functions that are the same and `extern pure fn`s, and does not
+`print`, use a queue, spawn, or `return … from`. This is D's definition
+less its "weak purity" (D lets a `pure` function mutate through its
+parameters, [d-pure]). The known friction, in D and Nim alike, is debug
+output: both ended up with a special `debug` print that purity ignores
+([d-pure], [nim-effects]). Goose should not; a `print` in a `pure`
+function is a rejection, and the model removes it.
 
-**Cost.** Small: the summaries exist, the check is a subset test, the
-syntax is two clauses, the emission is an attribute. The subtlety is the
-treatment of externs (a trust boundary that has to be declared, not
-inferred) and of function values (a `pure` HOF is pure when its argument
-is, so purity must be judged per instantiation, which is how the summary
-already works).
+The branch's refusal of the word is right about where the facts come from
+and leaves out what a claim is for. An inferred effect is a report: an
+edit that adds a global write to a helper changes a line in a tool's
+output, somewhere. A claimed one is a pin: the same edit is an error at
+the function that said `pure`, in the next compile. That is the step
+`checkfree` took from "the pass removed the checks" to "this function says
+it has none", and SPARK's practice with `Global` is the same: GNATprove
+"generates precise data and flow dependencies" itself, the user prints
+them with `--flow-show-gg`, and a written aspect is a pin against change
+rather than a proof ([spark-gg]). So the order is inference, then the
+report, then the pin. Version 1 prints the inferred effects per function
+([3.6](#36-the-certificate)) and adds no word. Version 2 accepts `pure fn`
+on a body as a pin of the summary, which lifts that one error.
+
+**Frames.** `reads(symbols)` and `writes(dst, counts)` would list the
+globals and parameters a function may read, and may write through or
+resize, with the inferred summary checked to be a subset. Goose is in the
+position Prusti is in for Rust, where ownership *is* the frame and no
+frame annotation is ever needed ([prusti]); Dafny, by contrast, needs
+`reads` and `modifies` on everything and gave methods `reads` clauses only
+in 2023 ([dafny-reads]). The report shows a function's frame without
+syntax, and nothing measured asks for more than that, so frames as clauses
+are not on the plan.
+
+**What the compiler spends: not the C attribute.** The October version of
+this section proposed emitting `__attribute__((pure))` and `((const))`.
+Measured, that buys nothing: a C compiler that is handed the whole program
+as one translation unit infers both for itself, and what stops it moving a
+call is aliasing. The test is a kernel that adds a helper's result to
+every element, `out[i] = src[i] + weigh(table, k)`, where `weigh` is a
+loop over `table` that stays a call (Goose's inliner off, and `noinline`
+in the C so that the C compiler's does not undo that). The generated C,
+edited by hand, best of seven runs:
+
+| The generated C | clang | MSVC |
+|---|---:|---:|
+| as generated | 1,569 ms | 1,703 ms |
+| `__attribute__((pure))` on `weigh` (`__declspec(noalias)` under MSVC) | 1,607 | 1,700 |
+| `__restrict` on the data pointer of `out` | 27 | 1,859 |
+| both | 26 | 1,552 |
+
+Without being told, clang knows `weigh` only reads, and it hoists the call
+out of the loop the moment it knows the stores through `out` cannot reach
+`table`: 58 times faster, from a qualifier on another parameter. The
+attribute changes nothing in either column, and MSVC does neither. (Left
+free to inline `weigh`, clang hoists nothing in any of the four forms,
+1,439 to 1,671 ms: a loop spliced into another is no longer a call it can
+move.) So the
+effect summary's worth to the C compiler is what it says about *aliasing*,
+which is [4.1](#41-distinct-roots-as-restrict), and a function's own
+purity is worth declaring to C only where C cannot see the body: the
+runtime already declares libm's functions `const` for that reason, and
+`extern pure fn` should carry `__attribute__((pure))` on its prototype,
+which the branch does not emit yet.
+
+Later, `pure` is the precondition for evaluating a call at compile time:
+Goose has an in-process backend, so a `pure` call on constant arguments in
+a `const` initializer or a `const for` count could be run by the compiler
+and replaced by its result. That is a feature of its own and only noted
+here; it is the use that would make the pin worth more than the report.
+
+**Cost.** Version 1 is the attribute on extern prototypes, about ten
+lines, and the effects in the report. `pure fn` in version 2 is the size
+of `extern pure fn` (+104 lines in 12 files on the branch) and a half
+more: the word is parsed already; the check runs where a specialization's
+body is finished, over the summary (no effect bit but the data stack's, no
+outer write, no written parameter), plus a set of mutable globals read,
+recorded where `outerwrites` is; and the diagnostic has to name the
+statement, so each effect keeps its first site. A function value passed
+to a `pure` function is judged per instantiation, which is how the summary
+already works.
 
 ### 3.5 Termination
 
@@ -733,13 +1039,33 @@ system also has a loud escape hatch (`decreases *`, `partial`), and the
 residue that needs one is the same everywhere: search loops, parsers,
 fixpoints, `loop { … break }` state machines.
 
+**What this repository's loops look like.** The probe of
+[2.4](#24-what-is-left-at-run-time-measured) classified every loop it
+walked, by source site:
+
+| | loops | `for` over a sequence | `for` over a range or count | `while` on a counter the pass knows is monotone | other `while` | `loop` |
+|---|---:|---:|---:|---:|---:|---:|
+| programs (tests, benchmarks, samples) | 4,302 | 31% | 44% | 7% | 10% | 9% |
+| standard library | 231 | 16% | 26% | 26% | 18% | 14% |
+
+So the classification that costs nothing covers about four loops in five
+in programs and two in three in the library, before asking whether a `for`
+grows what it walks. The residue is what every system above reports:
+`loop { … break }`, and `while` loops on a queue's length, a parser's
+cursor or a flag. And 509 of the 3,074 functions in those programs, 17%,
+sit in a recursive cycle, each of which would need a variant.
+
 **What it buys.** For the reviewer, "`terminating`" on a parser or a
-solver is a real claim. For the optimizer, the gain is only through the
+solver is a real claim. For the optimizer the gain was to come through the
 combination: a function that is `pure`, `abortfree` and terminating is a
 value of its arguments and nothing else, which is what C's `const`
-attribute asserts and what lets a call be deleted when unused or moved
-anywhere. Alone, termination buys little, since C compilers already
-assume side-effect-free loops terminate.
+attribute asserts. [3.4](#34-effects-pure-and-frames) measured what that
+attribute is worth where the C compiler sees the body, which is nothing.
+Termination is therefore a claim for the reviewer alone, and the plan
+gives it one thing in version 1: the report prints the class of every loop
+and whether a function is in a cycle, so that "every loop here is counted"
+is something a reviewer can read off. A `terminating` word and
+`decreases` come when a program asks for the claim.
 
 **Cost.** The counted-loop and monotone-`while` cases are a classification
 of what the recording walk already finds, so they are cheap. Variants are
@@ -767,41 +1093,83 @@ flag in the summary if anyone asks.
 
 ### 3.6 The certificate
 
-The pass records why every kept check was kept (`KeptWhy`). Recording why
-every *removed* check was removed is symmetric: by which fact, from which
-statement or call site, through which generation. With that, a report can
-say, per function:
+A report, per function, of what the compiler established about it and
+what it did not. The pass records why every kept check was kept
+(`KeptWhy`), for the errors of `checkfree`; the report prints the same for
+every function, claimed or not, with the abort set and the effects beside
+it:
 
 ```
-blur (bench/goose/blur.goose:19): abortfree, requires src.len == W * W && dst.len == W * W
-  18 index checks removed: 18 by the requires clause and the bounds of y and x
-  may abort: nothing
-  effects: writes dst elements; reads src elements; no globals
-  distinct(src, dst): proven at both call sites in main (exact roots a, b)
-bfs (test/optimizer/checkfree_bfs.goose:46): checkfree
-  7 checks removed: 4 by index type NodeId, 2 by the assert at line 47, 1 by the while condition
-  0 checks kept
-  may abort: assert at line 47; dist.len >= nodes.len would be a requires
-  effects: writes dist elements, resizes q; reads nodes, edges
+blur  bench/goose/blur.goose:18  checkfree
+  checks       10 index: all proven
+  may abort    nothing                                  would hold: abortfree
+  effects      writes dst (elements); reads src; no I/O, no globals
+  loops        for y (19): counted; for x (20): counted, independent (asserted to the C compiler)
+bfs  bench/goose/graph.goose:27  checkfree
+  checks       9 index, 3 conversions to Vertex: all proven
+  may abort    assert at 28 (pool.len >= dist.len): not established by the call at 75
+  effects      writes dist (elements), q (resized); reads pool; no I/O
+  loops        while (34): monotone counter; loop (40): no bound found
+check_expression  test/goose_in_goose/checker.goose:247  recursive
+  checks       index: some proven, most kept, among them
+    258  ctx.symbols[s]     s is the result of lookup(...): an ensures on lookup would carry it
+    263  ctx.types[v.ty]    v.ty is read out of a field: an index type for Value.ty would
+                            carry it, which needs ctx.types to be a field of a global root
+  may abort    index, and through what it calls: index, abort
+  effects      writes ctx.nodes (elements); no I/O
 ```
 
-The shape above is a sketch; the point is that it is produced from data
-the pass already has, it is per function, and it names source lines. The
-same data is a code lens in the language server ("abortfree ✓ · 18 checks
-proven · pure"), which is how a reviewer in an editor meets a claim, and
-how a model learns which claims it can make. `--bce-lines` is the ancestor
-of this and stays as the per-line counting view.
+The shape and the wording are a sketch; the content is not. The probe that
+produced
+[2.4](#24-what-is-left-at-run-time-measured) is this report with its
+printer missing: every line above is a record it already writes, per
+check and per function. What the first version prints:
+
+* **Per function**, all specializations merged: the claims it declares;
+  its abort set, its own and through what it calls, by kind; each kept
+  check with its line, the reason in the terms `checkfree`'s error uses,
+  and the remedy where there is a standard one; the calls at which a
+  callee's `requires` is not established; its effects (I/O, queues,
+  threads, externs, outer variables written, and per parameter whether it
+  is read, written, resized, or only grown); each loop's class, whether it
+  got the independence assertion of
+  [4.1](#41-distinct-roots-as-restrict) and whether it reads a view again
+  in every iteration; and the strongest claims it would hold as written.
+* **Per program**, the totals of 2.4's tables, so that a change to the
+  program or to the pass is one diff of two reports.
+* **Three forms**: text from `goose check --claims`; the same as JSON, for
+  tools and for the model that is iterating; and a code lens over each
+  function ("no aborts · no effects", "5 checks kept"), which costs the
+  language server nothing new, since it runs the pass already to report
+  `checkfree` errors.
+
+The "would hold" line is how a claim gets written. Of the 760 functions
+in the programs with real work, 214 may not abort and 2 say so
+([3.3](#33-abortfree-no-runtime-check-of-any-kind)): the property is
+there, and nobody is told. A model that reads "would hold: abortfree"
+adds the word, and from then on the next edit that breaks it is an error.
+
+The October text had a second half: recording, for every check that was
+*removed*, the fact that removed it and the statement the fact came from.
+It is deferred. The pass answers a query with a shortest path over facts
+that carry no origin, so naming the proof means an origin on every fact,
+of which a state holds up to 200 and copies them at every branch, and a
+path out of a query that returns a distance. A reviewer needs the verdict
+and the reason for a failure; the derivation is for whoever debugs the
+pass, and `--bce-lines` stays for that.
 
 For the review workflow the certificate is what gets pasted into a pull
-request: the model writes the function with its claims, runs `goose
-claims`, and the reviewer reads the claims and the compiler's confirmation
-rather than re-deriving the bounds by hand. The certificate is cheap
-precisely because the claims are checked by the compiler on every build;
-it is a report, not a proof artifact that can go stale.
+request: the model writes the function with its claims, runs the report,
+and the reviewer reads the claims and the compiler's confirmation rather
+than re-deriving the bounds by hand. It is cheap precisely because the
+claims are checked by the compiler on every build; it is a report, not a
+proof artifact that can go stale.
 
-**Cost.** Small: a symmetric record in the pass, a printer, a code-lens
-provider over data the server already has from checking. It is the first
-thing to build because every later claim shows up in it.
+**Cost.** The probe's census is about 450 lines in the pass: 120 of them
+the record and its dump, the rest judgements that version 1 lands anyway.
+A printer in the two forms, the merge over specializations and the lens
+are about 400 more. It is built early, because every later item is
+measured with it and shows up in it.
 
 ### 3.7 What stays out
 
@@ -1200,44 +1568,125 @@ the checker, the C compiler, the externs the program declared `pure` or
 
 ### 4.1 Distinct roots as `restrict`
 
-**The evidence.** `bench/goose/blur.goose` is a nine-tap stencil with
-every check proven. Under clang it runs in 256-266 ms and is 1.10x faster
-than Rust; under MSVC the same C takes 930-952 ms, 3.3-3.6x slower,
-because MSVC "reports a possible loop-carried dependence between the loads
-through `src` and the stores through `dst`" and leaves the loop scalar
-([bench/notes.md](../../bench/notes.md)). The C++ row of the same kernel
-written with `__restrict` narrows that clang-to-MSVC gap to 1.83x, so the
-qualifier is worth about half of it; the rest is MSVC's vectorizer. The
-row-slice form of the Goose kernel vectorizes under both compilers,
-because the slices are locals with fresh bases.
+**The evidence, measured again.** `bench/goose/blur.goose` is a nine-tap
+stencil with every check proven. At W = 2048 and 16 passes its generated C
+runs in 35 to 37 ms under clang and in 70 to 73 ms under MSVC, which
+"reports a possible loop-carried dependence between the loads through
+`src` and the stores through `dst`" and leaves the inner loop scalar
+([bench/notes.md](../../bench/notes.md)). Either of two edits to that C,
+made by hand, closes the whole gap:
 
-**What the checker knows.** `blur(a, b)` in `main` is one specialization
-in which `src` is rooted exactly at `a` and `dst` exactly at `b`, two
-different variables, hence two different arrays (an exact root is a claim
-about storage identity, implementation.md §3.4). The bounds-check pass
-uses this already (`HandedApart`, `DistinctTypes`). Emitting `restrict`
-on the two parameters of that specialization is sound in C's sense: no
-object accessed through one is accessed through the other during the
-call. Where a parameter's root is inexact, or two parameters may share a
-root, nothing is emitted. Parameters of different array *types* are
-distinct by Goose's own argument and can be marked without root
-reasoning.
+| The generated C of `blur` | MSVC | clang |
+|---|---:|---:|
+| as generated | 73.1 ms | 35.9 ms |
+| `__restrict` on the local that holds the destination's base, read once ahead of the loop | 42.9 | 36.0 |
+| the pragma a `simd for` emits on the inner loop (`loop(ivdep)`) | 37.0 | 34.5 |
+| both | 35.8 | 37.0 |
 
-**As a claim.** `requires distinct(src, dst)` makes the same fact part of
-the contract, which matters for callers the specialization does not
-settle: two slices of one array passed as `src` and `dst` have the same
-root, and the call then checks that the ranges do not overlap (two
-comparisons) or, in an `abortfree` caller, is rejected. With the clause,
-the `restrict` is unconditional for the function, and a reviewer sees in
-the signature that the kernel is not an in-place one.
+Clang needs neither here: it versions the loop behind an overlap test of
+its own. It does use the qualifier where no such test is possible:
+[3.4](#34-effects-pure-and-frames) has a call it hoists out of a loop, 58
+times faster, once `restrict` on a parameter tells it that the loop's
+stores cannot reach what the call reads. So the fact is worth a factor
+under both compilers, in different places.
 
-**Cost and gain.** Codegen only for the inferred case: a few dozen lines
-to consult roots at parameter emission, plus the `GS_RESTRICT` macro per
-compiler. The clause form is part of [3.2](#32-contracts-in-the-fact-language-requires-and-ensures).
-The gain is the whole MSVC gap on this kernel class, and likely some of
-the `particles` and `scene` losses on the same backend; measure with the
-existing `bench/bce_ab.py` A/B harness. Nothing changes under clang,
-whose alias analysis already separated the two.
+**Where the fact comes from.** Not from the exactness of roots, as the
+October text proposed: the `rfc-par-for` branch tried that for its own
+purposes and dropped it
+([4.3](#43-par-for-shared-memory-iteration-proven-race-free)). Three
+sources hold up.
+
+* *Variables.* Two arrays that are different variables, or different
+  fields of one root, are different storage, and the bounds-check pass
+  names them as different places. After inlining, which is where `blur`
+  ends up at both of its calls, `src` and `dst` are the locals `a` and `b`
+  of `main`.
+* *Parameters.* A parameter declared `distinct` views storage that no
+  other parameter of the call does, and every call is checked for it. Two
+  parameters without the word may be one array.
+* *Types.* An `f32` array is not an `i64` array. Byte arrays are the
+  exception, since a `bytes_of` view lies over typed storage.
+
+**What to emit: an assertion on the loop, inferred.** The first lowering
+gives an unmarked loop what `simd for` gives a marked one. The pass
+decides, for an innermost `for` over a range, a count or a sequence, that
+its iterations are independent in memory, and codegen says so to the C
+compiler. The rule is `simd for`'s
+([child_threads.md 4.3](child_threads.md#43-what-a-body-may-touch)), read
+as a question instead of a demand:
+
+* every store in the body is to an element at an index that is the loop's
+  variable plus something the loop leaves alone, to a local of the body,
+  or to a scalar local that nothing else can reach;
+* every other access in the body that may name a stored-to array, by the
+  three sources above, is at that same index;
+* the body calls nothing but `extern pure fn`s, and grows nothing.
+
+A probe of this rule, 230 lines in the pass and one in codegen, marks both
+inlined copies of `blur`'s inner loop, and with its marks in place every
+benchmark prints what it printed before. What it buys, best of 15 runs:
+
+| | MSVC | clang, given `vectorize(assume_safety)` |
+|---|---:|---:|
+| `blur` | 69.5 → 38.2 ms, 1.82x | 35.5 → 35.2 |
+| `blur_assert` | 68.5 → 36.5 ms, 1.88x | 36.4 → 34.4 |
+| `particles` | 61.8 → 63.7 | 49.5 → 68.9, 0.72x |
+| `particles_scalar` | 53.8 → 50.9 | 51.1 → 65.1, 0.79x |
+
+The clang column is a warning about the spelling, not about the fact. Its
+loop pragma does two things: it assumes independence, and it turns
+vectorization on over the cost model's objection, and the particle update
+is a loop the cost model was right about. An inferred fact must be passed
+as an assertion and never as a request. MSVC's `loop(ivdep)` and GCC's
+`ivdep` are assertions. Clang has no loop pragma that is only one, so in
+the first version it gets nothing for an inferred loop, which costs
+nothing on these rows; `__builtin_assume_separate_storage` on the two
+bases is the candidate to measure. `simd for` keeps its pragma under every
+compiler, since there the program asked.
+
+How many loops the rule reaches, counted by the probe over the counted
+loops whose body stores to an element (a loop around another loop is
+among the "other"; the probe judges innermost loops only):
+
+| | such loops | inferred independent | refused: the store goes through an index chain or an array an element holds | a read may alias | grows, or calls | the index is not the loop's | other |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| all programs | 491 | 110, 22% | 137 | 64 | 122 | 21 | 37 |
+| programs with real work | 217 | 40, 18% | 94 | 34 | 22 | 13 | 14 |
+
+The first refusal is the probe's own limit, not the rule's: it follows a
+store to `a[i]` and to `x.f[i]` and gives up on `grid[y][x]`. The second
+is where `distinct` on a parameter does its work. `simd for` stays what it
+is, the form that makes the claim an error when it fails and that lets a
+program ask for lanes; the inference is for the loops nobody marked, and
+the report ([3.6](#36-the-certificate)) says of each loop which it got and
+why not.
+
+**What to emit: `restrict` on a `distinct` slice.** The second lowering is
+for what is not a loop dependence: a call or a load that could move if the
+stores could not reach it. A `distinct` slice parameter's data pointer is
+a C parameter, and takes `__restrict` where C's rule holds, which asks
+more than `distinct` says: during the call every access to those elements
+goes through that pointer. No other parameter reaches them, by the word.
+No global or captured array of a type that could be the same storage is
+read or written by the body or by what it calls, which is the effect
+summary plus the one set it lacks, the outer variables read
+([3.4](#34-effects-pure-and-frames)). An array behind a reference is
+passed as a pointer to its header, so the qualifier there would speak of
+the header and not of the elements; for those the equivalent is the
+qualifier on the hoisted base, the second row of the first table. MSVC
+honours it there. LLVM has used `restrict` on parameters only, so under
+clang that form is for MSVC's benefit alone.
+
+**Cost and gain.** The loop assertion is the larger piece: the probe's
+scan made exact about what an element store may be, the alias relation
+taken from one place for the checker and the pass (`MayAliasRoots` answers
+it for a marked loop today), fixtures in the manner of `--bce-test`
+(`// indep:yes`, `// indep:no`), and the differential fuzz that guards the
+bounds-check pass, about 400 lines. The parameter qualifier is about 100:
+`__restrict` is emitted already for fixed values passed by pointer
+(`PtrAbi`). The gain is the MSVC gap on the stencil class with no word
+written, and under clang the hoists that aliasing forbids. Both are
+measured with the harness that produced the tables above.
 
 ### 4.2 Abort-free loops
 
@@ -1247,145 +1696,120 @@ iterations' effects must be preserved, so stores cannot be sunk past it,
 loads cannot be hoisted over it freely, and a vectorizer must either
 prove it cannot fire (clang sometimes does) or give up (MSVC does: nine
 kept checks made `blur` 1.75x slower). `checkfree` is the Goose answer for
-the checks that dominate. `abortfree` extends it to the remaining aborts
-in the body, and the gain is the same kind in two places: loops with a
-division or a `pop` in them, and loops in which an `assert` was placed
-inside rather than hoisted. It also enables Goose's own codegen to
-speculate: the `&&`/`||` probing (`Binary::specidx`) evaluates an operand
-unconditionally only when every check in it is proven; with `abortfree`
-that is every operand of the function.
+the checks that dominate, and `abortfree` extends it to the rest.
 
-Honesty about the size of the gain: on clang the checks that remain are
-well-predicted branches and the measured cost of a kept check is usually
-small (index_types.md §10: 0-9% on a gather, within noise on a BFS). The
-large wins are on MSVC and in loops that a check stops from vectorizing
-at all. `abortfree` is worth having for the claim; the speed is a
-byproduct the compiler collects where it can.
+**Measured: the checks that remain, taken together, cost nothing that can
+be measured.** Each benchmark's generated C was built twice, as it is and
+with every abort its own code can reach (the index, division, `assert` and
+message forms) defined as unreachable, so that the C compiler deletes each
+check and may assume its condition besides. That is a ceiling: no proof
+can do more for a check than remove it and hand the optimizer the fact.
+Eighteen benchmarks, best of 15 runs each:
+
+| | MSVC | clang |
+|---|---:|---:|
+| median change with every check gone | 0% | 2% slower |
+| range | 7% slower to 15% faster | 13% slower to 19% faster |
+| benchmarks faster under both compilers by more than 2% | `sexp`, 7% and 5% | |
+
+The rows at the ends of the ranges are not the same rows: `lru_indices` is
+15% faster under MSVC and 13% slower under clang, `bintrees` 14% faster
+and 12% slower. That is the layout noise of 30 to 300 ms runs, the size by
+which one binary differs from itself between runs here, and it is the same
+finding [bench/notes.md](../../bench/notes.md) reports from three other
+directions: under clang "the checks have no measurable cost", an analysis
+of array contents removed more checks and "no measurable time", and
+rewriting benchmarks so that loaded indices were provable gave "no
+measurable gain". What costs is a loop left scalar
+([4.1](#41-distinct-roots-as-restrict)), not a branch that never fires.
+The backend this does not speak for is TinyCC, which optimizes nothing and
+pays for every check it is given. Under the JIT the pass as it stands is
+worth 29% on `blur`, 31% on `graph_csr`, 18% on `scene`, 11% on `words`
+and nothing on `calc`, `lru` or `graph` (wall time, compile included), so
+there a check removed is time saved and the checks that remain cost in
+proportion. That is the development loop's speed, not a release build's.
+
+**What a proof removes besides a check.** The base and length of an array
+reached through a reference or a field are read once ahead of a loop where
+the pass shows that the loop leaves them alone, and that hoist has been
+worth more than the checks it rides with (bench/notes.md: most of a +327%
+on `blur` under clang, before the kernel was inlined). The probe counted
+where it fails:
+
+| By loop, in all programs | loops | read once | read again in every iteration |
+|---|---:|---:|---:|
+| the length of the sequence a `for` walks | 1,045 | 91% | 9% |
+| the views a loop indexes through a reference or a field | 313 | 56% | 44% |
+
+Some of that is a loop that grows what it walks, which is a re-read the
+language asks for. Some is a call in the body, and there the summary is
+blunter than the callee: it names a parameter and not a field of it, and
+it has no direction, so a callee that pushes onto one array of a context
+struct kills every length under that context in its caller. A length
+established before such a call is lost after it, in a caller that inlining
+did not rescue. An unsound run of the probe in which calls change no
+length at all gives the bound for what any refinement of the summary, and
+any `ensures` about a length, can recover in the programs with real work:
+re-read lengths from 31 loops to 7, re-read views from 60 to 45, and 13%
+of the kept index checks and 17% of the kept slice checks. A summary by
+field path and with a direction (a callee that only grows an array leaves
+`old <= new`, as a `push` in the caller does) is the sound part of that
+bound, and it is in version 1 of [section 7](#7-order).
 
 ### 4.3 `par for`: shared-memory iteration, proven race-free
 
-**The gap.** Goose's threads share nothing (spec §11.2): a worker is a
-separate program with its own stacks and globals, fed by typed queues of
-flat values. This is why the language needs no locks and has no data
-races, and it is the right shape for servers and pipelines. It is the
-wrong shape for a kernel over one large array, where the work is a loop
-whose iterations are independent and the data is already in place: cutting
-the array into flat chunks, queueing them to workers and queueing the
-results back copies everything twice and leaves the stable references to
-the array behind. `samples/23_mandelbrot_threads.goose` is the shape today.
+**Status: built, on the `rfc-par-for` branch.**
+[child_threads.md](child_threads.md) is the design, and its opening status
+paragraph says what is implemented. This section keeps only the relation
+between the two notes.
 
-**The proposal.** `par for i in n { body }` (placeholder syntax) is a
-`for` loop whose iterations the compiler may run on several threads of the
-*same* program, over the same memory, when it can prove that doing so is
-unobservable. Like `simd`, the construct has no meaning of its own: the
-program computes exactly what the sequential loop computes, so an
-implementation may run it sequentially (the TinyCC backend would), and a
-program's output never depends on how many threads ran. The compiler
-accepts the loop only when:
+What the October sketch asked for was one loop form whose iterations run
+on threads of the same program wherever the compiler can show that to be
+unobservable. What was built is that, split by level
+([child_threads.md 4.1](child_threads.md#41-one-construct-two-levels)):
+`simd for` puts iterations on SIMD lanes of the calling thread, `par for`
+cuts the range into chunks on a pool of threads, `par simd for` does both,
+and none of them has a meaning of its own. Where the result differs from
+the sketch, that note decided it:
 
-1. **The body is `abortfree`.** An abort would otherwise be an observable
-   event whose iteration, message and timing depend on the schedule. With
-   no abort possible, iterations have no observable effect except their
-   writes.
-2. **The body grows nothing and declares no non-fixed local.** Threads of
-   one program cannot share its data stacks; a body whose locals are all
-   fixed-size needs only native stack. This is the recursion rule and the
-   coroutine rule in a third place: "no non-fixed value at the point where
-   the stack discipline would break" (spec §7.8,
-   [coroutines.md §2.2](coroutines.md#22-the-recursion-rule-is-the-coroutine-rule)).
-3. **Every write is to an element, and no two iterations write or
-   read-and-write the same element.** The body's effect summary must name
-   element writes only: no global written, no `push`, no whole-value
-   assignment to anything outside the body's locals, no `qput`, no
-   `print`, no `extern` call unless `pure`. Then the prover shows
-   disjointness: for the loop variable at two symbolic iterations `i1 <
-   i2`, every pair of a write place in one and a write or read place in
-   the other is disjoint. The domain can state this for the shapes
-   kernels use: `out[i]` trivially; `out[i * 4 + b]` for `b in 0..4` by
-   the `Lin` bases; `dst[y * W + x]` for `x in 1..W-1` by `Lin` plus
-   offsets, since `y1 + 1 <= y2` gives `y1 * W + W - 1 < y2 * W + 1`. This
-   is the "two-iteration check" that
-   [analysis_inventory.md §5](analysis_inventory.md#6-loops-two-iteration-check-instead-of-name-scans-small-effort-independent)
-   already proposes for another purpose, with disjointness as the
-   question. Reads of arrays the loop never writes need nothing. Arrays
-   reached through two parameters need `distinct` ([4.1](#41-distinct-roots-as-restrict)),
-   or the writes would have to be proven disjoint across parameters too.
-4. **Reductions** (`total += f(i)`) are a second accepted shape: a local
-   integer or float accumulated by one associative operation. Integers
-   are exact in any order; floats are not, and a float reduction in a
-   `par for` would make the result depend on the schedule, so v1 either
-   excludes float reductions or defines a fixed tree order with a fixed
-   chunk count, which is deterministic but differs from the sequential
-   sum. The honest v1 is integers only, with floats reduced by the program
-   into a per-iteration output element.
+| The sketch here | As built | child_threads.md |
+|---|---|---|
+| the body must be `abortfree` | aborts are allowed at the thread level, and which of several is reported is unspecified; a lane lowering that masks (SPMD) would still need a body with no kept check | [4.7](child_threads.md#47-aborts) |
+| disjoint writes are *proven*, by a two-iteration judgement in the prover's domain | disjoint writes are *structural*: the element a `for &x` binds, `a[i]` at the loop's own index, a `chunk` or `chunk_at` run. The proven form is not built | [4.4](child_threads.md#44-disjoint-writes-structural-first-proven-second) |
+| `requires distinct(a, b)` | a `distinct` qualifier on a parameter, checked at every call | [4.3](child_threads.md#43-what-a-body-may-touch) |
+| integer reductions only | an integer under one operator, `min` and `max` in one shape, and a float as a declared `reduce var`, accumulated in a fixed shape of blocks and lanes | [4.6](child_threads.md#46-results-reductions-determinism) |
+| a body with fixed-size locals only | the same; child programs, for bodies with growable locals, are not built | [4.5](child_threads.md#45-stackless-and-stackful-bodies) |
+| `extern` calls only if `pure` | `extern pure fn`, and an effect summary per specialization in the checker | [2.7](child_threads.md#27-what-the-checker-knows-about-effects-today) |
 
-```goose
-let W = 2048;
+Three things that branch settled matter for the rest of this note.
 
-abortfree fn blur(src: u8[>..]&, dst: u8[>..]&)
-    requires src.len == W * W && dst.len == W * W && distinct(src, dst)
-{
-    par for y in 1..W - 1 {                 // iteration y writes dst[y*W+1 .. y*W+W-1]
-        for x in 1..W - 1 {
-            let i = y * W + x;
-            let s = src[i - W - 1] + src[i - W] as u16 * 2 + src[i - W + 1]
-                  + src[i - 1] as u16 * 2 + src[i] as u16 * 4 + src[i + 1] as u16 * 2
-                  + src[i + W - 1] + src[i + W] as u16 * 2 + src[i + W + 1];
-            dst[i] = (s >> 4) as! u8;
-        }
-    }
-}
-```
+* **The effect summary exists.** Every specialization records whether it
+  or a callee prints, uses a queue or a thread, exits, calls an extern not
+  declared `pure` or needs a data stack, and which variables outside its
+  own activation it writes. [3.4](#34-effects-pure-and-frames) builds on
+  that summary instead of proposing it.
+* **Distinctness between parameters is declared, not inferred.** An
+  inference from the exactness of two parameters' roots was built first
+  and dropped: it failed late, at the loop, where the thing to report was
+  the call that passed one array twice.
+  [4.1](#41-distinct-roots-as-restrict) therefore takes what it emits
+  from the qualifier where parameters are concerned, and from storage
+  identity only between variables.
+* **Threads are for loops with milliseconds of work behind each fork, and
+  lanes are for everything else.** A warm fork costs 3 to 5 µs, and
+  `simd for` alone took the pixel loop of `samples/22_image_filters.goose`
+  from 10.8 ms to 0.2 ms. For the common loop the lane level is the one
+  that pays, which is why [4.1](#41-distinct-roots-as-restrict) now asks
+  what the compiler can give a loop that nobody marked.
 
-Each iteration of the outer loop writes a row of `dst` and reads three
-rows of `src`; the prover shows rows of `dst` are disjoint for distinct
-`y`, `src` is never written, and `src` and `dst` are distinct. Nothing
-else needs saying, and a reviewer reading the signature knows that this
-kernel is parallel *because the compiler proved it could be*, not because
-someone asserted it.
-
-**Why this keeps Goose's promise.** The language's claim is that data
-races do not exist, which it achieves today by construction (no sharing).
-`par for` achieves it by proof in a bounded, checkable form: the only
-shared memory is elements the prover showed no two iterations touch, and
-the only other effects are none. The spec can state this as a property
-every implementation must honour, with a core of accepted index shapes as
-§7.14 has for checks. Rust reaches the same guarantee for `rayon` through
-ownership and `Send`/`Sync`, with the disjointness made structural by
-`par_chunks_mut`; OpenMP and Chapel trust the programmer; Futhark and
-Halide are functional and race-free by construction. Goose's variant
-proves the disjointness of the indices the programmer wrote.
-
-**What the runtime needs.** A pool of native threads inside the program,
-started lazily, given a chunk of the index range and a pointer to the
-captured environment (the references the body uses, which are fat
-pointers to arrays that will not move, and the fixed-size captured
-values). The body is outlined as a C function over a range, which is what
-the codegen does for `simd` versions' dispatch and for thread thunks
-already. Chunking is static (range divided by `hardware_threads()`) or
-work-stealing by blocks; the deterministic result does not care. Native
-stack per thread is the only memory, as the body has no non-fixed locals.
-
-**Cost.** Checker: the effect-based admission (mostly existing summaries)
-and the two-iteration disjointness judgement over the pass's places and
-terms, which is the one new analysis in this section, perhaps a thousand
-lines with its diagnostics ("iterations `y` and `y + 1` may both write
-`dst[y * W + W]`"). Codegen: outlining and the dispatch, a few hundred
-lines. Runtime: the thread pool, a few hundred lines of C, Windows and
-POSIX. Spec: the construct, the admission rules, the core of accepted
-shapes, the interaction with `simd` (a `par for` body may be the loop a
-`simd fn` vectorizes; the two compose naturally) and with contained
-workers (an abort is impossible by rule 1, so nothing to say). Medium to
-high, concentrated in one analysis.
-
-**Gain.** The kernels Goose already targets (stencils, particles,
-Mandelbrot, matrix rows, byte transforms over independent blocks) are
-embarrassingly parallel and today run on one core unless copied. The
-expected speedup is the core count for memory-light kernels and the
-memory-bandwidth ratio for memory-bound ones, on the same code the
-reviewer already trusts. Against the share-nothing workers the saving is
-the two copies and the lost references, and against OpenMP it is the
-guarantee.
+What is left for this note is the proven form of disjointness. A body
+that writes `dst[y * W + x]` from a nest, or `out[i * 4 + b]`, is refused
+today and has to be written over `chunk` runs or row slices. It is
+[step 6 of child_threads.md](child_threads.md#7-recommendation-and-order),
+it needs no syntax, and it is in the third version of
+[section 7](#7-order): every loop marked so far in the benchmarks and
+samples was written to the structural rule, so nothing has yet been
+measured that is refused for want of the proof.
 
 ### 4.4 Explicit SIMD
 
@@ -1393,11 +1817,16 @@ guarantee.
 versions chosen at run time, relying on the C compiler to vectorize the
 loop (3-5x on base64 and matrix multiply; implementation.md §6.13, §9.11),
 and elementwise arithmetic on structs of 2 to 16 floats is emitted as one
-vector operation (1.25-1.6x on an FFT; §6.14). Both are "the compiler
-vectorizes what it can, and the programmer writes loops it can". What is
-missing is what autovectorizers cannot do: data-dependent control flow
-per lane (masks), lane permutations (shuffles, compaction), early exits,
-and table lookups turned into gathers only where that helps.
+vector operation (1.25-1.6x on an FFT; §6.14). On the `rfc-par-for`
+branch, `simd for` checks that one loop's iterations are independent,
+inlines every call in its body and tells the C compiler so
+([child_threads.md 4.2](child_threads.md#42-which-level-a-loop-gets)),
+and [4.1](#41-distinct-roots-as-restrict) proposes to infer the same for
+loops nobody marked. All of these are "the compiler vectorizes what it
+can, and the programmer writes loops it can". What is missing is what
+autovectorizers cannot do: data-dependent control flow per lane (masks),
+lane permutations (shuffles, compaction), early exits, and table lookups
+turned into gathers only where that helps.
 
 **What others built.** Every systems language that added SIMD chose
 between two shapes, and the record is consistent:
@@ -1433,28 +1862,32 @@ feature.
    version computes what the baseline does. This is the honest next step
    for the library kernels (byte sets, base64, hashing), where the
    programmer wants to choose the shape.
-2. **SPMD lowering of `par for`.** The admission rules of
-   [4.3](#43-par-for-shared-memory-iteration-proven-race-free) are exactly
-   ISPC's preconditions, met for free: iterations are independent by
-   proof, so lanes may be iterations; the body is `abortfree`, so no lane
-   can abort halfway through a vector; every call is inlined, so there is
-   no varying call ABI; there are no pointers between lanes and no
-   per-lane allocation. What remains is what ISPC had to build, mask
+2. **SPMD lowering of `simd for`.** The rules a `simd for` body is
+   admitted by
+   ([child_threads.md 4.3](child_threads.md#43-what-a-body-may-touch)) are
+   ISPC's preconditions, and all but one are checked today: iterations
+   are independent, so lanes may be iterations; every call is inlined, so
+   there is no varying call ABI; there are no pointers between lanes and
+   no per-lane allocation. The one a masked lowering adds is that the
+   body keeps no check, since a lane cannot abort halfway through a vector
+   ([child_threads.md 4.7](child_threads.md#47-aborts)), which is
+   `abortfree` asked of a loop body. What remains is what ISPC had to
+   build, mask
    maintenance for `if`, `while`, `break` and `return` inside the body,
    and a uniform/varying split that Goose can infer (everything not
    derived from the loop variable is uniform). The payoff is that one
    construct, "these iterations are independent", gets three lowerings
    chosen by the compiler: threads across chunks, lanes within a chunk,
    both; and later a GPU ([4.5](#45-the-same-bodies-on-a-gpu)). An
-   external ISPC backend for `par for` bodies in `simd fn`s would be a
+   external ISPC backend for `simd for` bodies in `simd fn`s would be a
    shortcut to measure the gain before building the masks (ISPC is
    C-like, so it is a second printer), at the cost of a toolchain beside
    the one C file ([ispc-dev]).
-3. **Cheap enablers**: `restrict` from roots ([4.1](#41-distinct-roots-as-restrict)),
-   `#pragma GCC ivdep`-style hints on loops whose bodies are `abortfree`
-   with proven-independent stores, `target_clones` for `simd fn` under
-   GCC. No syntax, no guarantees, and performance cliffs that are hard to
-   explain; worth doing because they are nearly free.
+3. **Cheap enablers**: the inferred loop assertion and the `restrict` of
+   [4.1](#41-distinct-roots-as-restrict), which are measured there and in
+   version 1 of the plan, and `target_clones` for `simd fn` under GCC. No
+   syntax and no guarantees; the report has to say which loops got the
+   assertion, or the cliffs are hard to explain.
 
 Not an option: the Bend/HVM route to parallelism, which gives up
 sequential speed for parallelism by construction. Its own numbers put a
@@ -1467,17 +1900,19 @@ The measured value of `simd` versions over the whole benchmark suite was
 1-4%, within noise (§6.13), because most loops are scalar or already
 vectorize, and the wins concentrate in codecs and kernels that a library
 writes once. So option 1 pays through the library, option 2 through the
-kernels `par for` already targets, and neither is urgent before the
-correctness ladder that both lean on.
+kernels `simd for` already targets, and neither is urgent before the
+rung that option 2 leans on.
 
 ### 4.5 The same bodies on a GPU
 
 **The fit.** A GPU compute kernel is a function over fixed-size values,
 indexing storage buffers of fixed-size elements, with no recursion, no
 dynamic allocation, no pointers in data, no function pointers, no
-exceptions, and a thread index as its loop variable. A `par for` body
-under the rules of [4.3](#43-par-for-shared-memory-iteration-proven-race-free)
-is almost exactly that, and `abortfree` answers the question every GPU
+exceptions, and a thread index as its loop variable. The body of a
+marked loop, under the rules of
+[child_threads.md 4.3](child_threads.md#43-what-a-body-may-touch), is
+almost exactly that, and `abortfree` asked of it answers the question
+every GPU
 language dodges, what an out-of-bounds access does (WGSL clamps, Vulkan
 makes it a device option, CUDA faults or reads garbage): a Goose kernel
 would have none, by proof, and need no robust-access mode. Goose already
@@ -1499,8 +1934,8 @@ uploads a `T[>..]` to a buffer and reads it back.
 * **Indices and widths.** GPUs prefer 32-bit indices and have no `i64`
   everywhere; `.len` is `i64` in Goose. Kernels would compute in `u32 in a`
   and `i32`, which index types make natural.
-* **Workgroups, shared memory, barriers, atomics.** Nothing in the
-  `par for` shape expresses them, and the kernels that need them
+* **Workgroups, shared memory, barriers, atomics.** Nothing in a marked
+  loop's shape expresses them, and the kernels that need them
   (reductions, scans, stencils with shared tiles) are the ones where GPUs
   shine. A v1 would cover map-style kernels and leave reductions to a
   second pass on the host or to a two-kernel idiom.
@@ -1516,9 +1951,10 @@ nothing in the prior art offers with compile-time bounds guarantees
 (Futhark comes closest with its size types). For everyone else, nothing,
 and a second code generator (a few thousand lines plus a layout story)
 to keep working across three graphics APIs. This is the largest pain in
-the note for the narrowest audience, and it should wait until `par for`
-exists and the layout question has an answer, at which point the
-emitter is a backend for a body shape the checker already admits.
+the note for the narrowest audience. The body shape exists now that the
+marked loops do; what it still waits for is `abortfree` asked of that
+body and an answer to the layout question, at which point the emitter is
+a backend for a shape the checker already admits.
 
 **What the kernel languages forbid**, checked against Goose's rules:
 
@@ -1601,10 +2037,12 @@ then the node, recursively) and
 [scope_exit_cleanup.md §5](scope_exit_cleanup.md#5-examples) shows where
 it slips.
 
-Three mechanisms, in increasing cost: a library with generations (stale
-reads become aborts), scoped allocations (the local case, freed at scope
-exit by the compiler), and owning handles (every allocation consumed
-exactly once, statically).
+Three mechanisms were proposed, in increasing cost: a library with
+generations (stale reads become aborts), scoped allocations (the local
+case, freed at scope exit by the compiler), and owning handles (every
+allocation consumed exactly once, statically). The third is the one that
+was built, in its linear form, and it closes the leak and the double free.
+The stale read is still open. The three subsections say where each stands.
 
 ### 5.2 Generations, as a library
 
@@ -1622,162 +2060,97 @@ fn get<T>(p: gen_pool<T>&, h: Handle) -> T& {
 }
 ```
 
-With `items` and `gens` as fields of a global pool, `h.i` can be a
-`u32 in pool.items` and `requires p.gens.len == p.items.len` the pool's
-invariant, so the two index checks vanish and the generation compare is
-the only cost: four bytes per slot and per handle, one load and compare
+The cost is four bytes per slot and per handle, and one load and compare
 per access. Vale's measurements of the same scheme and the slotmap
-libraries' experience are in [5.5](#55-prior-art). This needs no language
+libraries' experience are in [5.5](#55-prior-art). It needs no language
 change at all, and it turns the silent stale read into a clean abort with
-a location, which is what a reviewer most wants from a pool. A double
-free is caught the same way (the slot's generation has moved on), so what
-is left is the leak. For that, the same module can do what Zig's debug
-allocator and Odin's tracking allocator do ([5.5](#55-prior-art)): in
-debug builds, record the allocation site per live slot and report the
-unfreed ones, with their lines, when the pool's scope ends or on request.
-That is a report, not a guarantee, but it costs nothing to write and
-catches the leak in the test run. It is the right first step and should
-ship as a stdlib module whatever else happens.
+a location. A double free is caught the same way (the slot's generation
+has moved on), so what is left is the leak, and for that the same module
+can do what Zig's debug allocator and Odin's tracking allocator do
+([5.5](#55-prior-art)): in debug builds, record the allocation site per
+live slot and report the unfreed ones, with their lines, when the pool's
+scope ends or on request.
+
+**Status: not built, and not on the plan.** Linear handles
+([5.4](#54-owning-handles-a-free-is-a-shrink)) make the leak and the
+double free compile errors for the code that uses them, which was two of
+the three things generations were for. The third is as open as it was: a
+plain reference or index kept past a release reads whatever the slot holds
+next ([ownership.md 10.2](ownership.md#102-the-name)). Generations remain
+the cheap answer to that, and they answer it with a check on every access,
+which is the cost the rest of this note works to remove. It stays a
+library a program may want; nothing in section 7 depends on it.
 
 ### 5.3 Scoped allocations
 
 [scope_exit_cleanup.md §3.4](scope_exit_cleanup.md#34-scoped-pool-allocations)
-designs this already: `scoped let s = pool.alloc_slice(n);` roots the
-result at the declaring variable instead of the pool, so the existing
-store, return and branch rules forbid every escape; the compiler emits
-the `free_slice` at every exit as `defer` does; a manual free of it is an
-error. It is the "allocated here, released here" case with no new
-analysis, and it covers scratch runs and temporary nodes. Its gain is
-bounded by how often that case occurs; the note there says to build it
-when real code asks. Owning handles subsume it: a `scoped` allocation is
-an owning handle the compiler consumes at scope exit.
+designs `scoped let s = pool.alloc_slice(n);`: the result is rooted at the
+declaring variable instead of the pool, so the existing store, return and
+branch rules forbid every escape, and the compiler emits the `free_slice`
+at every exit as `defer` does.
+
+**Status: not built, and no longer wanted in this form.** The two features
+that exist give the same guarantee with the release written in the source:
+
+```goose
+let h = pool.take(v);
+defer pool.release(h);        // claims h: every exit of the block releases it, exactly once
+```
+
+The handle can be neither dropped nor released twice
+([ownership.md 4.4](ownership.md#44-the-flow-rules)), and the `defer` runs
+at every exit. What `scoped` would add is that an escape is refused by a
+root; a `linear` handle may instead be moved out by returning it, and the
+signature then says so. A form in which the compiler writes the release is
+the affine one, which [ownership.md 4.5](ownership.md#45-linear-now-affine-later)
+left unbuilt and [10.2](ownership.md#102-the-name) decided is no later
+stage of `linear`.
 
 ### 5.4 Owning handles: a free is a shrink
 
-**The idea.** A pool operation can return an *owning* handle, a value
-that is consumed at most once and freed exactly once: `let n =
-nodes.take(Node { … });` (placeholder) gives `n` the type `own Node&`. On
-every path out of its block the handle is either *consumed*, by
-`nodes.release(n)`, by passing it to a parameter declared `own`, by
-storing it into a field declared `own`, or by returning it, or it is
-*unconsumed*, and then the compiler frees it at the block's exit, as a
-`defer` it wrote itself. Consuming it twice is an error at the second
-use. So a leak is impossible by construction and a double free is a
-compile error, and the program says `release` only where it wants the
-slot back early. This is the affine discipline Swift's non-copyable
-types and Mojo's default take, with Austral's linear form (every handle
-consumed explicitly, nothing implicit) available per pool for the frees
-that need arguments ([5.5](#55-prior-art)). Goose's existing flow analysis
-(definite assignment, liveness) does the path reasoning, and the exit
-code is the `defer` machinery.
+**Status: built in the linear form, on master**, as `linear` values; `own`
+was the working name. [ownership.md](ownership.md) is the design, its
+[section 10](ownership.md#10-implementation-status) says what was built
+and where that departs from the design, and
+[reference §14](../reference.md#linear-handles) has the rules. The sketch
+that stood here is superseded. It differs from what was built in four
+ways:
 
-**A free is a shrink.** The handle is a reference, so the program reads
-and writes through it as through any `T&`, and may bind plain references
-to its target (`let r: Node& = n;`). The stale-read question is what
-happens to `r` after `nodes.release(n)`. Goose has answered this exact
-question for grow-shrink arrays (spec §5.2): a reference into a `T[>..<]`
-lives in variables only, never in storage, and a shrink is an error while
-any such variable is used afterwards. Treat a release as a shrink of the
-slot: every plain reference rooted at `n` must be dead by then (the
-liveness test, with the shrink summaries carrying it through calls), and
-none may have been stored into a holder. With that, a stale read through a
-reference is impossible, and the only stale access left is through a plain
-integer index, which the design keeps as the escape hatch it has always
-been. Relative links in pool elements (`Node&<u32 in nodes.items>`) are
-stored references and are therefore the hard case: a `Node` freed while
-another node links to it leaves a stale link. The pool finalizer design
-([scope_exit_cleanup.md §3.3](scope_exit_cleanup.md#33-pool-finalizers))
-is the complement: freeing a node runs the pool's finalizer, which must
-consume the node's `own` fields; what the finalizer cannot do is unlink
-the *other* nodes that point here, so stale relative links stay a logic
-bug, as in every pool design short of reference counting.
+| The sketch here | As built | ownership.md |
+|---|---|---|
+| affine: the compiler frees what a path leaves held | linear: the program writes every release, a `defer` claims a handle for every exit, and no code runs at an exit that the program did not write | [2](ownership.md#2-ownership-is-two-features), [4.5](ownership.md#45-linear-now-affine-later) |
+| a release is a shrink: every plain reference to the slot must be dead by then | not built. A reference kept past the release reads what the slot holds next, as before | [4.8](ownership.md#48-the-other-half-of-54-a-release-is-a-shrink) |
+| arrays of owning elements excluded | arrays of `linear`-holding elements are in, with a length compare where a local one reaches its scope exit; runs of them in a `slice_pool` are refused | [4.6](ownership.md#46-containers-the-boundary-where-static-becomes-checked), [10](ownership.md#10-implementation-status) |
+| relative links carry no obligation | linear relative links are in: four bytes, and the type names the pool | [10](ownership.md#10-implementation-status) |
 
-**Rules, sketched.**
+It cost about 1,850 lines of C++ and 90 error fixtures, against the
+"several thousand lines" estimated here for the affine form with
+containers. The split that made it cheap is the one
+[ownership.md section 2](ownership.md#2-ownership-is-two-features) draws:
+an obligation is a fact the checker tracks, a release is code the compiler
+writes, and only the second is expensive.
 
-1. An `own` value is not copyable: no `copy`, no silent fixed-size copy,
-   no `let m = n` (that is a move, after which `n` is dead), no passing
-   to a non-`own` parameter by value. Binding a plain reference to its
-   target is a borrow and allowed. A struct with an `own` field is itself
-   non-copyable, which in Goose means that reading it out of an array or
-   a field is by reference (`.=`, `&`) and never by the silent copy that
-   fixed-size values get today; this is the virality every linear system
-   has, and the one place where the feature changes how ordinary code
-   reads.
-2. On every path through its declaring block, including `break`,
-   `continue`, `return`, a block `return` through a HOF and a
-   `return … from` passing through the frame, it is consumed at most once;
-   where it is not consumed, the compiler frees it at the exit, on the
-   same paths and in the same order as a `defer` written at its
-   declaration. A `defer` body may consume it explicitly, and then every
-   path counts as consuming it there. A pool declared *linear* (opt-in)
-   turns the implicit free into an error, for the handles whose release
-   needs arguments or a second pool.
-3. A struct field of `own` type makes the struct an owner: when a slot
-   holding such a struct is freed, its `own` fields are freed too, by the
-   pool's finalizer ([scope_exit_cleanup.md §3.3](scope_exit_cleanup.md#33-pool-finalizers)),
-   which the compiler writes from the field types unless the program
-   writes one. Reading an `own` field out of a struct is a *destructive
-   read* (`take(n.entries)`), which leaves the field empty and hands the
-   obligation to the reader; a plain read is a borrow. A struct literal
-   must provide every `own` field with an `own` value, and `default<T>()`
-   is unavailable for such a struct.
-4. Arrays of `own` elements are excluded in v1, as references into
-   grow-shrink arrays were restricted to variables: the consumption rules
-   for `pop`, `clear`, scope exit and `for own x in xs` are a design of
-   their own.
-5. `own` values are not flat, so they do not cross queues or appear in
-   images; `from_bytes` never produces one.
-6. Releasing a handle is a shrink for every plain reference rooted at it
-   (rule above); `index_of` on a handle gives a plain index with no
-   obligation.
+What it leaves open is in
+[ownership.md 10.1](ownership.md#101-what-is-left-open), and two of its
+three items are this note's business:
 
-```goose
-// The file-tree sample under owning handles: a directory owns its run,
-// and releasing a node consumes both. The compiler rejects a release
-// that forgets the run, and a second release of the same node.
-struct Node { name: u8[..15], entries: own Link[:] }
+* **A handle stored as a pointer is checked as the program runs.** A
+  `linear T?` field has no pool in its type, so `release` of a handle read
+  out of one compares it against the pool: a subtraction, a remainder and
+  a compare. The remedy named there is a pointer with a link's static
+  identity, `T& in pool.items`.
+* **Locals.** A type cannot name a local pool, so a local pool's stored
+  handles are pointers with that check, and its scope exit knows the array
+  and not the pool.
 
-recursive fn release(n: own Node&) {
-    let entries = take(n.entries);                            // the run's obligation moves here
-    for e in entries { if e { release(take_child(e)); } }     // each child consumed once
-    runs.free_slice(entries);                                 // consumes the run
-    nodes.release(n);                                         // consumes the handle (or: fall off the end)
-}
-```
+Both are one gap, and it is the gap [2.4](#24-what-is-left-at-run-time-measured)
+finds behind most of the bounds checks that remain: a type can say that a
+value belongs to an array only where that array is a global. The plan
+takes it up once, for indices, links and handles together
+([section 7, version 3](#73-version-3-designs-that-need-a-note-first)).
 
-The sketch glosses over the relative links: `take_child(e)` would have to
-turn a stored `Link` into an `own` handle, which is the one step that needs
-a runtime occupancy check or a generation, since two parents could link to
-one child. A tree whose links are owned by exactly one parent (as a file
-tree's are) can make `Link` itself `own Node&<u32 in nodes.items>?` and
-store the obligation in the run, which rule 3 allows for a run of a
-struct; it is then the `slice_pool`'s `free_slice` that must refuse a run
-with unconsumed `own` elements, which rule 4 defers. So the honest v1 is:
-owning handles in locals, parameters, results and struct fields; runs of
-`own` later; relative links stay unowned and generation-checked where a
-program needs to be sure.
-
-**What it costs.** This is the most invasive item in the note: a value
-class the language does not have (non-copyable), touching assignment,
-`copy`, literals, `match` by value, HOF captures (a block that consumes a
-captured `own` can be called twice by its HOF, so capture of an `own`
-must be a move into the block, or forbidden), generics (a `T` instantiated
-with an `own` type must reject bodies that copy `T`, as index types
-already reject bodies that compute into `T`), `return … from`, `defer`,
-workers and images. The checker side reuses definite assignment, the
-shrink liveness test and the store record; the pool library gains the
-`own`-returning operations beside the existing ones. Swift's experience
-adding `~Copyable` to an existing language, and Austral's experience
-designing with linearity from the start, calibrate the size
-([5.5](#55-prior-art)). Expect several thousand lines and a spec section
-the size of §5.2.
-
-**What it buys.** Every allocation freed exactly once and no stale read
-through a reference, as compiler-checked claims; a reviewer reading
-`own Node&` in a signature knows the callee takes responsibility. And a
-fact the optimizer can spend later: a pool whose handles are all owned
-knows its live set exactly, so it could compact or return memory, which
-no Goose pool can do today because a stale reference might observe it.
+The fact the optimizer was to spend, a pool that knows its live set and
+can compact, needs the release-as-shrink half and waits with it.
 
 ### 5.5 Prior art
 
@@ -1871,95 +2244,190 @@ rebuilt.
 
 ## 6. The cost picture
 
-Gain is what the reviewer learns and what the compiler spends; pain is
-implementation size, spec text, library work and what correct programs
-it rejects. "Depends on" is the order forced by the designs.
+Gain is what the reviewer learns and what the compiler spends, with the
+measurement that sizes it; size is lines of compiler, before fixtures and
+spec text, calibrated against features of the same footprint that landed
+(`distinct` +202 lines, `extern pure fn` +104, index types +685, `linear`
+about 1,850). Items already built are in the last rows, for the record.
 
-| # | Feature | Gain for the reviewer | Gain for the compiler | Pain | Depends on |
+| # | Item | The reviewer gains | The compiler spends, measured | Size | Needs |
 |---|---|---|---|---|---|
-| 1 | Certificate (`goose claims`, code lens) | sees every claim and the facts behind it | none; it is a report | small: a symmetric record in the pass, a printer | nothing |
-| 2 | `restrict` from exact roots | none directly | about half of the 3.6x MSVC gap on flat `blur`, as the C++ `__restrict` row shows | small: codegen consults roots at parameter emission | nothing |
-| 3 | `requires`/`ensures` | preconditions and result facts in the signature, checked at every caller | result facts, post-call length facts, entry facts in cycles; checks move to call sites and vanish | medium: clauses, two-way fact flow, predicated facts, `return … from`, spec core; about the size of index types | 1 for visibility |
-| 4 | `abortfree` | "nothing in here can fail" | no side exits: vectorization, speculation; precondition of 6 and 8 | medium: new judgements are small; library audit is real; spec core per abort kind | 3 (asserts lift into `requires`) |
-| 5 | `pure`, `writes`/`reads` | what the function touches, as a stable contract | `pure`/`const` attributes; later, compile-time evaluation | small: summaries exist; externs need declarations | 1 |
-| 6 | `par for` | parallel because proven independent | the core count on kernels, with no copies | medium-high: the two-iteration disjointness analysis, outlining, a thread pool | 4, and `distinct` from 3 |
-| 7 | Generations (`gen_pool`) | stale reads abort with a line | none | small: a stdlib module | nothing |
-| 8 | Scoped allocations | local allocations cannot leak or escape | none | small: `defer` plus a root the checker enforces | nothing (subsumed by 10) |
-| 9 | Termination | "terminates" on loops and arithmetic recursion | with 4 and 5, `const` in C's sense | medium: cheap for counted and monotone loops; variants; nothing for pool recursion | 4 |
-| 10 | Owning handles | freed exactly once, no double free, no stale read through a reference | pools could compact later | high: a non-copyable value class touches everything that copies; containers of handles need destructive reads | 8's rules; finalizers |
-| 11 | Explicit SIMD types, or SPMD lowering of `par for` | none | masks, shuffles, gathers where autovectorization stops; lanes as iterations | medium-high: a type family and builtins, or mask maintenance for the body's control flow | types: nothing; SPMD: 6 |
-| 12 | GPU kernels | none beyond 6 | 10-100x on map-style kernels | high: a second emitter, a layout story, drivers | 6, `abortfree`, a layout decision |
+| 1 | A proven condition; an `assert` that loses its check to it ([3.2](#32-contracts-in-the-fact-language-requires-and-ensures)) | nothing yet | 7% of `assert` sites in programs, 29% in the library; the primitive under 8, 9 and 10 | 60 | nothing |
+| 2 | The report: `goose check --claims`, JSON, a code lens ([3.6](#36-the-certificate)) | every function's abort set, kept checks with reasons, effects, loops, and the claims it would hold | none; it is how every other row is measured | 550 | nothing |
+| 3 | Loop independence, inferred for unmarked loops ([4.1](#41-distinct-roots-as-restrict)) | which loops vectorize, and why the others do not | 1.8-1.9x on the flat stencil under MSVC; nothing lost under clang; 18-22% of the counted loops that store to an element, by a first rule | 400 | nothing |
+| 4 | Summaries by field and direction ([4.2](#42-abort-free-loops)) | per parameter: read, written, resized or only grown | bound, from an unsound run: 13% of kept index checks, 17% of kept slice checks, three in four of the re-read lengths | 250 | nothing |
+| 5 | `restrict` on `distinct` slices; `pure` on extern prototypes ([4.1](#41-distinct-roots-as-restrict), [3.4](#34-effects-pure-and-frames)) | nothing new | a call or load hoisted under clang: 58x on the constructed case | 120 | nothing |
+| 6 | The remaining aborts judged: capacity, `pop_n`, `resize`, a divisor ([3.3](#33-abortfree-no-runtime-check-of-any-kind)) | a complete abort set | three in four `pop_n` and `resize` checks, one in five capacity checks, 4% more divisions; time only under TinyCC | 150 | 1 |
+| 7 | The context idiom: a global root and index types, documented, hinted by the report, and tried on `goose_in_goose` ([2.4](#24-what-is-left-at-run-time-measured)) | the remedy, next to each kept check that has it | reaches the class that is 56% of the kept index checks in programs with real work | docs, one conversion | 2 |
+| 8 | `requires` ([3.2](#32-contracts-in-the-fact-language-requires-and-ensures)) | the precondition in the signature, and at which calls it holds | entry facts in cycles; the callee's check where every call proves it, as two calls in three do today | 350 | 1 |
+| 9 | `ensures`, with named results ([3.2](#32-contracts-in-the-fact-language-requires-and-ensures)) | what a result and a length satisfy on return | bound: the 13% of kept index checks indexed by a call's result, and what 4 leaves of its bound | 500 | 8 |
+| 10 | `abortfree fn` ([3.3](#33-abortfree-no-runtime-check-of-any-kind)) | "nothing in here can fail", pinned | nothing measurable under an optimizing C compiler; the admission rule of masked lanes and GPU kernels | 300, and the library pass | 6, 8 |
+| 11 | `pure fn` as a pin ([3.4](#34-effects-pure-and-frames)) | what the function touches, pinned | nothing in C; compile-time evaluation later | 200 | 2 |
+| 12 | Types that name an array that is not a global: indices, links, `T& in pool.items` ([2.4](#24-what-is-left-at-run-time-measured), [5.4](#54-owning-handles-a-free-is-a-shrink)) | stored ids and handles that carry their bound anywhere | the 56% class for programs that cannot use 7, and the release check of a stored `linear` handle | a note first | 7's result |
+| 13 | Facts guarded by a boolean ([3.2](#32-contracts-in-the-fact-language-requires-and-ensures)) | "found, and then in range" | unsized | small | 9 |
+| 14 | Proven disjointness for marked loops ([4.3](#43-par-for-shared-memory-iteration-proven-race-free)) | nests and strided writes admitted as written | cores and lanes for loops refused today | 1,000 | a refused loop that matters |
+| 15 | `terminating`, `decreases` ([3.5](#35-termination)) | "terminates" on loops and arithmetic recursion | nothing | medium | a program that asks |
+| 16 | Masked lanes, SIMD types, GPU kernels ([4.4](#44-explicit-simd), [4.5](#45-the-same-bodies-on-a-gpu)) | none | masks, shuffles and gathers where autovectorization stops; 10-100x on map-style kernels | high | 10, and experience with `simd for` |
+| | *Built:* `par for`, `simd for`, `distinct`, `extern pure fn` ([4.3](#43-par-for-shared-memory-iteration-proven-race-free)) | iterations are independent, checked | cores; lanes: 10.8 → 0.2 ms on one image kernel | on the `rfc-par-for` branch | |
+| | *Built:* `linear` handles ([5.4](#54-owning-handles-a-free-is-a-shrink)) | released exactly once | none | about 1,850 | |
 
-Three observations the table makes. The cheapest items (1, 2, 5, 7) are
-independent of each other and of everything else, and 2 alone is worth
-more measured speed than anything short of 6. The correctness ladder
-(3 → 4 → 9) is sequential and each rung is the precondition of a speed
-feature (4 for 6, 6 for 12), so correctness is the path to speed here, not
-a competitor for effort. And the safety item with the largest gain (10)
-is also the one with the least connection to the rest; it can wait for
-the evidence that 7 does not give enough.
+Three observations the table makes. The items with measured speed (3, 4,
+5) need no syntax and none of the ladder: the proofs they spend are ones
+the compiler makes or is handed already. The ladder (8, 9, 10) is worth
+building for what the reviewer and the model get from it, and should not
+be argued on speed; the October table's "correctness is the path to speed"
+holds for 16 only. And the widest reach over the checks that remain is
+not on the ladder at all: it is 7 now, and 12 if 7 is not enough.
 
 ## 7. Order
 
-1. **The certificate** ([3.6](#36-the-certificate)) and **`restrict` from
-   roots** ([4.1](#41-distinct-roots-as-restrict)): small, independent,
-   measurable at once with `bench/bce_ab.py` and the MSVC `blur` row.
-2. **`gen_pool`** in the standard library ([5.2](#52-generations-as-a-library)),
-   and the file-tree and LRU samples rewritten on it to see what the
-   generation check costs in the benchmarks.
-3. **`requires`/`ensures`** ([3.2](#32-contracts-in-the-fact-language-requires-and-ensures)),
-   starting with `requires` alone (one direction, the index-cast judgement
-   reused), then `ensures` and the predicated facts. Convert the
-   `checkfree` functions in `bench/goose` and the stdlib to clauses and
-   check that the certificate shows the same checks removed.
-4. **`pure` and frames** ([3.4](#34-effects-pure-and-frames)), emitted as
-   C attributes; measure on the `interp` and `calc` rows, where helper
-   calls in loops are common.
-5. **`abortfree`** ([3.3](#33-abortfree-no-runtime-check-of-any-kind)),
-   with the library audit, and the spec's core lists.
-6. **`par for`** ([4.3](#43-par-for-shared-memory-iteration-proven-race-free)):
-   the disjointness judgement first as a `--par-test` that reports which
-   loops would qualify over the benchmark suite, then the runtime and
-   codegen. Measure `blur`, `particles`, `mandelbrot` and `scene`.
-7. **Termination** ([3.5](#35-termination)) as a classification first
-   (the certificate reports "terminates: counted loops" with no new
-   syntax), variants later.
-8. **Owning handles** ([5.4](#54-owning-handles-a-free-is-a-shrink)) when
-   the evidence from 2 says generations are not enough, or when a program
-   needs the compaction they would allow.
-9. **SIMD types and GPU kernels** ([4.4](#44-explicit-simd), [4.5](#45-the-same-bodies-on-a-gpu))
-   after 6, as backends for the body shape it admits.
+Three versions. The first spends what is proven and says it, with no new
+syntax, and every item in it is measurable the day it lands. The second
+puts claims in signatures. The third is designs that need a note of their
+own before any code. Nothing here starts before `rfc-par-for` is on
+master, since items 3 to 5 are built on what it adds.
+
+### 7.1 Version 1: spend what is proven, and say it
+
+In this order, though only 6 depends on another (on 1):
+
+1. **A proven condition, and the `assert` it removes** (item 1). The dual
+   of `CondFacts` in the pass, and a flag on the `assert` that codegen
+   honours, for a condition made of comparisons of integers and lengths;
+   one that calls or indexes keeps its evaluation. *Done when* the
+   `--bce-test` annotations cover it, the differential fuzz has `assert`
+   shapes, and the report shows the 7% and 29%.
+2. **The report** (item 2). The probe's records with a printer, a merge
+   over specializations and a lens. *Done when* it reproduces the tables
+   of [2.4](#24-what-is-left-at-run-time-measured) from the compiler
+   itself, which retires the probe.
+3. **Loop independence, inferred** (item 3). The rule of
+   [4.1](#41-distinct-roots-as-restrict), as an assertion under MSVC and
+   GCC and nothing under clang. *Done when* `blur` under MSVC is at the
+   clang row with no annotation, no clang row moves, and fixtures pin
+   which loops qualify. *Then* measure `__builtin_assume_separate_storage`
+   for clang, and extend the rule to stores through an element's array,
+   which is where the probe gives up on 94 of 217 loops.
+4. **Summaries by field and direction** (item 4). `Effects` keyed by
+   parameter and field path, with growth told apart from the rest;
+   `ApplyEffects` bridges a growth as a `push` in the caller is bridged.
+   *Done when* the report says how much of the bound it reached: kept
+   index and slice checks, and loops that read a length or a view again.
+5. **`restrict` and `pure` where C cannot see** (item 5). *Done when* the
+   kernel of [3.4](#34-effects-pure-and-frames) hoists under clang with
+   `distinct` written in the Goose and nothing edited in the C.
+6. **The remaining aborts** (item 6), one flag per operation.
+7. **The context idiom** (item 7). A section in the reference's "writing
+   fast Goose", the hint in the report, and `test/goose_in_goose` moved
+   to a global root with index types for its ids. *Done when* its 908
+   kept index checks are counted again. That count decides how urgent
+   item 12 is.
+
+Together about 1,500 lines, less than `linear` took.
+
+### 7.2 Version 2: claims in the signature
+
+8. **`requires`**, alone and first. Convert the leading `assert`s of
+   `bench/goose` and of the standard library, and check that the report
+   shows the same checks removed.
+9. **`ensures`**, with named results. *Done when*
+   `samples/22_image_filters.goose` establishes its kernels'
+   preconditions at all three calls through an `ensures` on `generate`,
+   and the allocating functions of `goose_in_goose` say what they return.
+10. **`abortfree fn`**, with the spec's core lists and the pass over the
+    standard library, starting from the functions the report says would
+    hold it.
+11. **`pure fn`**, if the pin is wanted by then
+    ([section 8](#8-open-questions)).
+
+Together about 1,350 lines.
+
+### 7.3 Version 3: designs that need a note first
+
+12. **Types that name an array that is not a global.** One question for
+    three features: an index type, a relative link and a `linear` handle
+    stored as a pointer all need to say "into that array" of an array
+    that belongs to a parameter's root or to a local. What a design has
+    to settle is which instance a value belongs to: by provenance, as a
+    reference's root is tracked, which makes such an integer a
+    reference-like value for the lifetime rules; or by a root type of
+    which one instance is live at a time. Version 1's item 7 says how
+    much of the need is left once programs keep their context global:
+    what remains is libraries, which cannot name their user's global.
+13. **Facts guarded by a boolean**, when `ensures` has been used enough to
+    show the idiom is wanted.
+14. **Proven disjointness** for `simd for` and `par for`, when a loop that
+    matters is refused.
+15. **`terminating` and `decreases`**, when a program asks for the claim.
+16. **Masked lanes, SIMD types, GPU kernels**, after experience with
+    `simd for`.
+
+### 7.4 Not on the plan
+
+* A generational pool ([5.2](#52-generations-as-a-library)) and scoped
+  allocations ([5.3](#53-scoped-allocations)): `linear` covers what they
+  were for, except the stale read, which generations answer with a check.
+* An affine form of handles, and a release that is a shrink: they are
+  [ownership.md](ownership.md#101-what-is-left-open)'s to take up.
+* `pure` and `const` attributes on Goose functions in the generated C:
+  measured, nothing ([3.4](#34-effects-pure-and-frames)).
+* Frames as clauses (`reads`, `writes`): the report shows them.
+* A `requires` check moved to the calls that cannot prove it: one compare
+  per call, in the callee, until a measurement moves it.
+* Naming a place through an inlined reference parameter: 24 of 5,996
+  ([2.4](#24-what-is-left-at-run-time-measured)).
+* Everything [3.7](#37-what-stays-out) keeps out.
 
 ## 8. Open questions
 
+Four from the October list are settled elsewhere and gone from this one:
+float reductions (a declared `reduce var`,
+[child_threads.md 4.6](child_threads.md#46-results-reductions-determinism)),
+and the three about owned values in blocks, arrays and relative links
+([ownership.md section 10](ownership.md#10-implementation-status)). One is
+settled here: a `requires` on an `export fn` is its entry check
+([3.2](#32-contracts-in-the-fact-language-requires-and-ensures)).
+
 * **Names.** `checkfree` is taken and slightly overpromises; `abortfree`
-  (or `noabort`) says what it means but is long; `proven` says too little. One option:
-  `checkfree` becomes the strong claim (every check gone) and the
-  bounds-only rung is dropped, since a function with no bounds checks
-  usually has no other checks either, and the stdlib conversion would
-  show how often that fails.
-* **Clause syntax and named results.** Clauses after the signature read
-  well for one result; multiple results need names (`-> idx: i64, found:
-  bool`) or positions. Named results are a change to §7.3 with uses beyond
-  clauses (documentation, the language server) and may be worth doing
-  first.
-* **`requires` on an `export fn`.** Checked at entry, as proposed, or
-  documented into the generated C header as a comment and trusted? The
-  soundness bug of index_types.md §8.3 argues for the check.
-* **Float reductions in `par for`.** Exclude, or fix a tree order and
-  chunk count and accept a deterministic result that differs from the
-  sequential one? The exactness principle of `simd` says exclude.
-* **`pure` and global reads.** The proposed `pure` reads globals. A
-  stricter `const fn` that reads only its arguments would be the
-  compile-time-evaluable form; whether to have both words or infer the
-  stronger one silently.
-* **Capture of `own` values in blocks.** Move into the block, forbid, or
-  allow when the HOF is proven to call the block at most once (which the
-  effect summary could record).
-* **Arrays of `own`**, and `realloc_slice` of an `own` run.
-* **Relative links and ownership.** Whether a `Node&<u32 in pool>` link
-  can carry an obligation at all, or whether generations are the permanent
-  answer for stored links.
+  (or `noabort`) says what it means but is long; `proven` says too little.
+  Folding the two rungs into one word is answered by the count in
+  [3.3](#33-abortfree-no-runtime-check-of-any-kind): a quarter of the
+  functions that hold the weaker claim fail the stronger, so there are two.
+* **Clause syntax and named results.** `result` is a builtin since
+  coroutines (`result(frame)`), so a clause names what the signature
+  names: `-> at: i64`, and `-> idx: i64, found: bool` for several. Named
+  results are a change to §7.3 with uses beyond clauses (documentation,
+  the language server), and they are the larger half of `ensures`. Where
+  the clauses stand relative to a `coro fn`'s `yield T resume U` waits
+  until clauses on coroutines are wanted.
+* **The pin.** Whether `pure fn` on a body should be accepted, which
+  lifts an error the `rfc-par-for` branch chose
+  ([3.4](#34-effects-pure-and-frames)). And if so, whether there are two
+  words: the proposed `pure` may read immutable globals, and a stricter
+  one that reads only its arguments is the form a compiler can evaluate.
+* **Inferred independence under clang.** Clang's loop pragma is a request
+  as well as an assertion, and the inference must not make requests
+  ([4.1](#41-distinct-roots-as-restrict)). Whether
+  `__builtin_assume_separate_storage` carries the fact without the
+  request, on the clang versions Goose supports, is to be measured.
+* **A claim and a build setting.** The range check on a relative
+  reference's store is compiled in or out by the stack reservation
+  ([3.3](#33-abortfree-no-runtime-check-of-any-kind)). `abortfree` cannot
+  hold in one build and fail in another, so either the claim is judged
+  for the largest reservation, or links narrower than the reservation
+  need a bound the pass can see.
+* **Which instance.** The design question of
+  [7.3](#73-version-3-designs-that-need-a-note-first): a type that names
+  an array of a parameter's root has to say of which root, by a
+  provenance the checker tracks on the value or by a root type with one
+  live instance.
+* **Old values.** The first `ensures` refuses a clause that names a
+  parameter the body reassigns. Whether an `old(x)` is ever worth its
+  complexity is for a program to show.
+* **The JIT.** A check costs time under TinyCC and none under an
+  optimizing compiler ([4.2](#42-abort-free-loops)). How much the
+  development loop's speed should weigh in ordering version 1 is a matter
+  of what `goose run` is used for.
 * **Compile-time evaluation** of `pure` calls through the in-process
   backend: its own note.
 * **A `nowrap` rung** for signed arithmetic, and whether release-mode
