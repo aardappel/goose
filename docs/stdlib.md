@@ -4,6 +4,7 @@
 <summary>Table of contents</summary>
 
 - [std](#std)
+- [fmt](#fmt)
 - [exception](#exception)
 - [dictionary](#dictionary)
 - [slot_pool](#slot_pool)
@@ -28,7 +29,7 @@
 
 </details>
 
-The standard library has twenty-two modules under `stdlib/`: `std`,
+The standard library has twenty-three modules under `stdlib/`: `std`, `fmt`,
 `dictionary`, `slot_pool`, `slice_pool`, `vec`, `mat`, `quat`, `math`, `os`, `path`, `time`, `ffi`, `binary`,
 `base64`, `csv`, `json`, `regex`, `audio`, `gfx`, `physics`, `ui`, and `exception`.
 Import each module by name,
@@ -60,7 +61,8 @@ For **text rendering, fonts and game HUDs**, start with
 [`ui`](#text-rendering-and-game-huds), which renders over `gfx`. For external
 binary file formats, use [`binary`](#binary); `from_bytes` reads Goose's own
 serialization format. Text formats are handled by [`json`](#json),
-[`csv`](#csv), and [`base64`](#base64), and [`regex`](#regex) searches text
+[`csv`](#csv), and [`base64`](#base64), printf-style strings by
+[`fmt`](#fmt), and [`regex`](#regex) searches text
 with regular expressions. [`path`](#path) splits and joins file paths and takes
 their extensions, and [`time`](#time) converts UTC dates and timestamps.
 
@@ -111,7 +113,7 @@ reference is stored back into re-encodes it. For a
   but its temporary array cannot hold copies of self-relative links (spec
   §3.9).
 * The `std`, `dictionary`, `slot_pool`, `slice_pool`, `vec`, `mat`, `quat`, `math`, and `os` names are global;
-  `path`, `time`, `ffi`, `binary`, `base64`, `csv`, `json`, `regex`, `audio`, `gfx`,
+  `fmt`, `path`, `time`, `ffi`, `binary`, `base64`, `csv`, `json`, `regex`, `audio`, `gfx`,
   `physics`, `ui` and `exception` use their own namespaces, and so do the
   helpers `std` and `json` read and write float text with, in `float_text`,
   and `std`'s ASCII character classes, in `ascii`.
@@ -552,6 +554,82 @@ number of places: `format_flt(out, 0.1, 20)` writes
 is just below it. Only a value that is exactly halfway rounds differently
 from `printf`, which rounds half to even: `format_flt(out, 0.125, 2)`
 writes `0.13`. Built-in `format` writes the shortest text that parses back to the same value.
+[`fmt`](#fmt) is the printf-style layer on top of `format_int`, `format_uint`
+and `format_flt`: one pattern, then the values.
+
+## fmt
+
+Printf-style formatting. `import fmt;` puts the functions in namespace
+`fmt`. The builtin `format` appends each argument's own text; `fmt` keeps
+the surrounding words in a pattern. A call takes the pattern and zero to
+eight values (one overload per count; the language has no variadic
+parameter). [`samples/38_fmt.goose`](../samples/38_fmt.goose) runs the
+calls below.
+
+```goose
+fn format(pat: const u8[:]) -> u8[>..]
+fn format(pat: const u8[:], a) -> u8[>..]                 // and two through eight values
+fn format_to(out: u8[>..]&, pat: const u8[:])
+fn format_to(out: u8[>..]&, pat: const u8[:], a)          // and two through eight values
+```
+
+`format` returns a fresh `u8[>..]`. `format_to` appends to the caller's
+builder and leaves what is already there. The pattern is copied as bytes.
+A `%` starts a conversion:
+
+| Conversion | Value | Text |
+|---|---|---|
+| `%s` | any `u8` array or slice | its bytes |
+| `%d` | signed integer | decimal, with the sign (`format_int`) |
+| `%d` | unsigned integer | decimal, no sign (`format_uint`) |
+| `%u` | integer | unsigned decimal |
+| `%x` | integer | lowercase hex |
+| `%f` | `f32` or `f64` | fixed decimals (`format_flt`), six places |
+| `%.Nf` | `f32` or `f64` | N places, 0 through 64 |
+| `%%` | none | one `%` |
+
+A value is one of the eight integer widths, an `f32` or an `f64`, or any
+byte array or slice: a literal, a builder, a fixed or limited array. A
+byte or a character literal is an integer, so `'A'` matches `%d` and
+prints `65`; a one-byte string is `"A"` or a `u8[1]`. An `f32` widens to
+`f64`.
+
+`%u` and `%x` read the integer as a `u64`. A signed value is widened to
+`i64` first and then reinterpreted (`as!`), so a negative number is its
+64-bit two's complement: `%x` of `-1` is `ffffffffffffffff`, and `%u` of
+`-1` is `18446744073709551615`. `%d` of a signed value keeps the minus
+sign, including `i64.min`. `%f` rounds the way `format_flt` does, and a
+non-finite value is `inf`, `-inf` or `nan`. `%.0f` writes no decimal
+point.
+
+A bad pattern aborts: a trailing `%`, a conversion other than the ones
+above, a precision on anything but `%f`, or a precision above 64. So does
+a conversion whose value has the wrong kind among the types above (an
+integer for `%s`, a string for `%d`), and a count of conversions different
+from the count of values. The pattern is an ordinary string, so that match
+is made as the program runs. A value of some other type, or a ninth value,
+is a compile error. There is no width, flag or positional conversion.
+`format_int` and `format_uint` take a width, and `format_flt` takes the
+number of places, when a pattern is not the right tool.
+
+```goose
+import fmt;
+
+fn main() {
+    print(fmt::format("%s %d", "goose", 3));
+    var line: u8[>..] = [];
+    line.append("id=");
+    fmt::format_to(line, "%x", 255);
+    print(line);
+    print(fmt::format("%.2f", 1.25));
+}
+```
+
+```
+goose 3
+id=ff
+1.25
+```
 
 ## exception
 

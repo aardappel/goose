@@ -200,3 +200,9 @@ that one asset file.
 | Sample | What it shows |
 |---|---|
 | [37_format_time](37_format_time.goose) | UTC timestamps with the `time` module: the current local time on stderr, an ISO-8601 string, a format pattern, Gregorian leap days, a numeric offset converted back to UTC, a log line built around a parsed time, flooring a fraction before 1970, and a date that fails to parse. |
+
+## Formatted text
+
+| Sample | What it shows |
+|---|---|
+| [38_fmt](38_fmt.goose) | Printf-style strings with the `fmt` module: a fresh string, hex and a literal percent, a fixed number of decimal places, and a builder that already holds text. |

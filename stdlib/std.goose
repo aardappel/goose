@@ -1152,6 +1152,7 @@ fn make_heap<A, F>(xs: A&) {
 
 // ---- strings ---------------------------------------------------------------------
 // Plain rendering is the builtin `format`; these add control and parsing.
+// A pattern with several values is the `fmt` module (stdlib/fmt.goose).
 
 // Digits of v in the base (2..36), right-aligned in `width` with `pad`,
 // appended to `out`, any u8 array that grows (u8[>..], or a limited u8[..k]).
