@@ -397,10 +397,16 @@ written, and also when that happens in its own initializer or through a
 called function (`RequireAssigned`, which `Ident::Check` calls for every
 variable, and `CheckLValue` for a global before reading its type). The
 standard-library search order in `StdlibDirs` is `--stdlib`,
-`GOOSE_STDLIB`, `stdlib/` beside the executable and up to three
-ancestors, then `stdlib/` in the working directory. The candidate relative
-to the root file is tried before all of these; after it, the first
-candidate that exists is used.
+`GOOSE_STDLIB`, `stdlib/` walking up from the file being compiled, the
+same walk from the executable, the directory CMake was configured with,
+then `stdlib/` in the working directory. The candidate relative to the
+importing file's package is tried before any of these. The standard
+library is one directory: an explicit `--stdlib` or `GOOSE_STDLIB`, else
+the first of the rest that contains `std.goose`. A program inside this
+source tree therefore uses this tree's library rather than an older one
+installed beside the executable. Every standard-library import resolves
+there, so a module found only in a later directory cannot bring that
+directory's own `std.goose` in beside the first.
 
 **Positions and diagnostics.** Every node, type expression and declaration
 records where it starts (`Line`: the file, the 1-based line and the 1-based
