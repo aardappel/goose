@@ -150,8 +150,9 @@ four sentences that the plan follows:
 3. **Version 3 is designs that need a note first**: types that name an
    array that is not a global, for indices, links and stored handles
    alike; facts guarded by a boolean; proven disjointness for marked
-   loops; termination as a claim; masked lanes, SIMD types and GPU
-   kernels.
+   loops; termination as a claim; SIMD types and GPU kernels. One item
+   left this list in December: masked lanes for `simd for`, which is
+   being settled first ([4.4](#44-explicit-simd)).
 
 Built since October, and now documented elsewhere: `par for` and
 `simd for` ([4.3](#43-par-for-shared-memory-iteration-proven-race-free),
@@ -1890,24 +1891,33 @@ feature.
 2. **SPMD lowering of `simd for`.** The rules a `simd for` body is
    admitted by
    ([child_threads.md 4.3](child_threads.md#43-what-a-body-may-touch)) are
-   ISPC's preconditions, and all but one are checked today: iterations
-   are independent, so lanes may be iterations; every call is inlined, so
+   ISPC's preconditions, and they are checked today: iterations are
+   independent, so lanes may be iterations; every call is inlined, so
    there is no varying call ABI; there are no pointers between lanes and
-   no per-lane allocation. The one a masked lowering adds is that the
-   body keeps no check, since a lane cannot abort halfway through a vector
-   ([child_threads.md 4.7](child_threads.md#47-aborts)), which is
-   `abortfree` asked of a loop body. What remains is what ISPC had to
-   build, mask
-   maintenance for `if`, `while`, `break` and `return` inside the body,
-   and a uniform/varying split that Goose can infer (everything not
-   derived from the loop variable is uniform). The payoff is that one
-   construct, "these iterations are independent", gets three lowerings
-   chosen by the compiler: threads across chunks, lanes within a chunk,
-   both; and later a GPU ([4.5](#45-the-same-bodies-on-a-gpu)). An
-   external ISPC backend for `simd for` bodies in `simd fn`s would be a
-   shortcut to measure the gain before building the masks (ISPC is
-   C-like, so it is a second printer), at the cost of a toolchain beside
-   the one C file ([ispc-dev]).
+   no per-lane allocation. A kept check is no obstacle either, as an
+   earlier version of this note had it: under a mask it is a vector
+   compare and a branch to the abort, and which of two iterations' aborts
+   is reported is already unspecified
+   ([child_threads.md 4.7](child_threads.md#47-aborts)). What remains is
+   what ISPC had to build, mask maintenance for `if`, `while`, `break` and
+   `return` inside the body, and a uniform/varying split that Goose can
+   infer (everything not derived from the loop variable is uniform). The
+   payoff is that one construct, "these iterations are independent", gets
+   three lowerings chosen by the compiler: threads across chunks, lanes
+   within a chunk, both; and later a GPU
+   ([4.5](#45-the-same-bodies-on-a-gpu)). *This option is being settled
+   first, ahead of the plan of section 7 (December 2026, branch `spmd`,
+   whose child_threads.md has the design as its sections 4.11 to 4.13 and
+   the plan as 7.1):* `simd for` as a keyword is the right design only if
+   the compiler can make lanes of a body with control flow in it, and
+   otherwise the lane level would be option 1's types. Lowered by hand, a
+   Mandelbrot row runs 3.5x faster under clang with AVX2, 6.6x with
+   AVX-512 and 4.3x under MSVC with AVX2, level with ISPC's own code for
+   the kernel (4.1x and 6.3x) and with the scalar loop's results bit for
+   bit, where the assertion lowering changes nothing. ISPC is the
+   reference to measure against, not a backend: the generated code would
+   have to reach Goose's runtime from ISPC, and the lowering has to be
+   Goose's own in the end.
 3. **Cheap enablers**: the inferred loop assertion and the `restrict` of
    [4.1](#41-distinct-roots-as-restrict), which are measured there and in
    version 1 of the plan, and `target_clones` for `simd fn` under GCC. No
@@ -2292,7 +2302,7 @@ about 1,850). Items already built are in the last rows, for the record.
 | 13 | Facts guarded by a boolean ([3.2](#32-contracts-in-the-fact-language-requires-and-ensures)) | "found, and then in range" | unsized | small | 9 |
 | 14 | Proven disjointness for marked loops ([4.3](#43-par-for-shared-memory-iteration-proven-race-free)) | nests and strided writes admitted as written | cores and lanes for loops refused today | 1,000 | a refused loop that matters |
 | 15 | `terminating`, `decreases` ([3.5](#35-termination)) | "terminates" on loops and arithmetic recursion | nothing | medium | a program that asks |
-| 16 | Masked lanes, SIMD types, GPU kernels ([4.4](#44-explicit-simd), [4.5](#45-the-same-bodies-on-a-gpu)) | none | masks, shuffles and gathers where autovectorization stops; 10-100x on map-style kernels | high | 10, and experience with `simd for` |
+| 16 | Masked lanes, SIMD types, GPU kernels ([4.4](#44-explicit-simd), [4.5](#45-the-same-bodies-on-a-gpu)) | none | masks, shuffles and gathers where autovectorization stops; 10-100x on map-style kernels | high | masked lanes: under way ahead of everything here, on branch `spmd`; the rest: 10, and experience with `simd for` |
 | | *Built:* `par for`, `simd for`, `distinct`, `extern pure fn` ([4.3](#43-par-for-shared-memory-iteration-proven-race-free)) | iterations are independent, checked | cores; lanes: 10.8 → 0.2 ms on one image kernel | on the `rfc-par-for` branch | |
 | | *Built:* `linear` handles ([5.4](#54-owning-handles-a-free-is-a-shrink)) | released exactly once | none | about 1,850 | |
 
@@ -2384,8 +2394,12 @@ Together about 1,350 lines.
 14. **Proven disjointness** for `simd for` and `par for`, when a loop that
     matters is refused.
 15. **`terminating` and `decreases`**, when a program asks for the claim.
-16. **Masked lanes, SIMD types, GPU kernels**, after experience with
-    `simd for`.
+16. **SIMD types and GPU kernels**, after experience with `simd for`.
+    Masked lanes, the lowering of a `simd for` body to lanes by Goose
+    itself, are no longer waiting here: they are being settled before
+    version 1 starts and before `rfc-par-for` lands
+    ([4.4](#44-explicit-simd)), since the branch's design stands on the
+    answer.
 
 ### 7.4 Not on the plan
 
