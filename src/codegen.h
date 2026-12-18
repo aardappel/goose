@@ -1602,9 +1602,11 @@ struct CodeGen {
     }
     string AtLeastLeft(TypeExpr *ct, const string &hi, const string &ctr, int k, bool fromzero);
     // A `simd for` lowered to lanes and masks (codegen_spmd.h). GOOSE_SPMD=0
-    // in the environment leaves every marked loop to the C compiler, and
-    // GOOSE_SPMD_REPORT=1 says of each one whether it was lowered.
-    bool spmdon = true, spmdreport = false;
+    // in the environment leaves every marked loop to the C compiler,
+    // GOOSE_SPMD_REPORT=1 says of each one whether it was lowered, and
+    // GOOSE_SPMD_GUARD=1 tests every arm of a varying `if` for a lane before
+    // running it, the short ones included, to measure what that costs.
+    bool spmdon = true, spmdreport = false, spmdguard = false;
     set<string> spmdnoted;
     void SpmdNote(const ForLoop *f, const string &msg);
     bool SpmdLoop(ForLoop *f, TypeExpr *ct, const string &ctr, const string &lov, const string &hiv,
@@ -1935,6 +1937,7 @@ struct CodeGen {
           linedirs(_linedirs), maxstacks(_maxstacks) {
         if (auto e = getenv("GOOSE_SPMD")) spmdon = *e != '0';
         if (auto e = getenv("GOOSE_SPMD_REPORT")) spmdreport = *e && *e != '0';
+        if (auto e = getenv("GOOSE_SPMD_GUARD")) spmdguard = *e && *e != '0';
         for (auto t : ast.alltypes)
             if (t->kind == TY_REF && t->ref->pool) poolglobals.insert(t->ref->pool);
         ComputeRelRootMax();

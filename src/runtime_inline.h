@@ -1093,6 +1093,16 @@ R"GSRT(   This implementation is GCC's vector extensions, under clang and gcc: o
 #endif
 
 )GSRT"
+R"GSRT(/* On the scalar loop that runs the iterations a lowered loop's vectors left
+   over, fewer than a vector's: the C compiler's own vectorizer has nothing
+   to gain there. */
+#if GS_SPMD && defined(__clang__)
+#define GS_SPMD_REST _Pragma("clang loop vectorize(disable)")
+#else
+#define GS_SPMD_REST
+#endif
+
+)GSRT"
 R"GSRT(#if GS_SPMD
 /* The register width lanes are counted in: the translation unit's, and in a
    simd fn's version that version's (EmitSimdVersions redefines GS_VBITS). */
@@ -1119,10 +1129,18 @@ R"GSRT(#if GS_SPMD
 #define GS_VW(U) GS_CAT(GS_CAT(GS_VW_, GS_VBITS), _##U)
 
 )GSRT"
-R"GSRT(/* gs_v<T>x<W>, and gs_va<T>x<W> for a load or store at any address. */
+R"GSRT(/* gs_v<T>x<W>, and gs_va<T>x<W> for a load or store at any address. Under
+   clang also gs_ve<T>x<W>, the same vector as an OpenCL one, the kind whose
+   `?:` it takes in C (gs_vsel). */
+#if defined(__clang__)
+#define GS_VDEFE(T, CT, W) typedef CT gs_ve##T##x##W __attribute__((ext_vector_type(W)));
+#else
+#define GS_VDEFE(T, CT, W)
+#endif
 #define GS_VDEFT(T, CT, W) \
     typedef CT gs_v##T##x##W __attribute__((vector_size(sizeof(CT) * W))); \
-    typedef CT gs_va##T##x##W __attribute__((vector_size(sizeof(CT) * W), aligned(1), may_alias));
+    typedef CT gs_va##T##x##W __attribute__((vector_size(sizeof(CT) * W), aligned(1), may_alias)); \
+    GS_VDEFE(T, CT, W)
 #define GS_VDEFW(W) \
     GS_VDEFT(i8, int8_t, W) GS_VDEFT(u8, uint8_t, W) GS_VDEFT(i16, int16_t, W) \
     GS_VDEFT(u16, uint16_t, W) GS_VDEFT(i32, int32_t, W) GS_VDEFT(u32, uint32_t, W) \
@@ -1246,7 +1264,12 @@ R"GSRT(/* Masks. */
 #define gs_vmxor(U, a, b) ((a) ^ (b))
 #define gs_vmnot(U, a) (~(a))
 #define gs_vmandn(U, a, b) ((a) & ~(b))
+#if defined(__clang__)
+#define GS_VEM(U) GS_CAT(GS_CAT(gs_ve, GS_VMT_##U), GS_CAT(x, GS_VW(U)))
+#define gs_vmsel(U, m, a, b) ((GS_VM(U))((GS_VEM(U))(m) ? (GS_VEM(U))(a) : (GS_VEM(U))(b)))
+#else
 #define gs_vmsel(U, m, a, b) (((a) & (m)) | ((b) & ~(m)))
+#endif
 #if defined(__clang__)
 #define gs_vany(U, m) (__builtin_reduce_or(m) != 0)
 #else
@@ -1332,11 +1355,24 @@ R"GSRT(/* Compares: a mask of the unit's width, whatever T's. */
 #define gs_vne(T, U, a, b) __builtin_convertvector((a) != (b), GS_VM(U))
 
 )GSRT"
-R"GSRT(/* a where the mask is set, b elsewhere: the mask at T's width, then bits. */
+R"GSRT(/* a where the mask is set, b elsewhere, the mask brought to T's width.
+   Under clang it is an OpenCL vector's `?:`, which picks by each lane's sign
+   bit and compiles to one blend whatever the mask came from; from the bit
+   operations of the other form clang makes a blend only where it can see
+   that every lane of the mask is all ones or zero, which it cannot of a
+   mask a loop carries. */
+#if defined(__clang__)
+#define GS_VE(T, U) GS_CAT(gs_ve##T##x, GS_VW(U))
+#define GS_VEX(T, U) GS_VE(T, U)
+#define gs_vsel(T, U, m, a, b) \
+    ((GS_V(T, U))((GS_VEX(GS_VIT_##T, U))__builtin_convertvector((m), GS_VIN(T, U)) \
+                      ? (GS_VE(T, U))(a) : (GS_VE(T, U))(b)))
+#else
 #define GS_VSELX(VT, VI, m, a, b) \
     ((VT)(((VI)(a) & __builtin_convertvector((m), VI)) | \
           ((VI)(b) & ~__builtin_convertvector((m), VI))))
 #define gs_vsel(T, U, m, a, b) GS_VSELX(GS_V(T, U), GS_VIN(T, U), m, a, b)
+#endif
 
 )GSRT"
 R"GSRT(/* Conversions, as C converts a scalar: between integer widths, integer to

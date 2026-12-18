@@ -234,11 +234,11 @@ struct Spmd {
     }
     // An integer division that needs no test: BCE found its operands
     // positive, or it divides by a constant that is neither 0 nor -1.
-    static bool SafeDivisor(Binary *b) {
-        if (b->nonneg) return true;
-        auto lit = Is<IntLit>(b->right);
+    static bool SafeLit(Node *divisor) {
+        auto lit = Is<IntLit>(divisor);
         return lit && lit->val != 0 && (lit->uns || lit->val != -1);
     }
+    static bool SafeDivisor(Binary *b) { return b->nonneg || SafeLit(b->right); }
     bool SpecDecl(Node *s) {
         auto vd = Is<VarDecl>(s);
         if (!vd || vd->byref || vd->defs.size() != 1 || vd->inits.size() > 1) return false;
@@ -654,8 +654,11 @@ struct Spmd {
         auto m0 = curmask;
         auto los = SU;
         if (fl) {
-            if (fl->par || (fl->iterkind != IK_RANGE && fl->iterkind != IK_COUNT) || fl->idxdef ||
-                fl->suspends) {
+            if (fl->par & PF_PAR) {
+                Decline(n, "a par for in the body");
+                return SU;
+            }
+            if ((fl->iterkind != IK_RANGE && fl->iterkind != IK_COUNT) || fl->idxdef || fl->suspends) {
                 Decline(n, "a loop over a sequence, or with an index binder, whose body differs "
                            "between iterations");
                 return SU;
@@ -1096,7 +1099,7 @@ struct Spmd {
         }
         if (op != T_MOD && !OpName(op))
             cg.Fail(b->line, "internal: the lane lowering met an operator it did not classify");
-        return { SV, Arith(op, lt, lx, r, SafeDivisor(b), m, b->line), lt };
+        return { SV, Arith(op, lt, lx, r, b->right, SafeDivisor(b), m, b->line), lt };
     }
 
     Val GenCast(AsCast *c, const string &m) {
@@ -1163,9 +1166,13 @@ struct Spmd {
     // every lane is tested once, where a lane is on, and divides as one
     // vector operation; one that differs divides lane by lane, as the scalar
     // operation does and checks.
-    string IntDiv(bool div, TypeExpr *lt, const string &ax, const Val &r, bool safe, const string &m,
-                  Line line) {
+    string IntDiv(bool div, TypeExpr *lt, const string &ax, const Val &r, Node *divisor, bool safe,
+                  const string &m, Line line) {
         auto tn = TN(lt);
+        // The Euclidean remainder by a power of two is the low bits.
+        if (auto lit = Is<IntLit>(divisor); lit && !div && !lit->uns && lit->val > 0 &&
+                                            (lit->val & (lit->val - 1)) == 0)
+            return NewV(lt, Op2("and", lt, ax, cat("gs_vsplat(", tn, ", ", U, ", ", CodeGen::IntStr(lit->val - 1), ")")));
         auto loc = cg.LocArgs(line);
         if (r.sh != SU)
             return NewV(lt, cat(div ? "gs_vdivl(" : "gs_vmodl(", tn, ", ", U, ", ", ax, ", ", ToVec(r, lt),
@@ -1201,10 +1208,10 @@ struct Spmd {
         return res;
     }
     // a op b at t, for every operator of arithmetic.
-    string Arith(TType op, TypeExpr *t, const string &a, const Val &r, bool safe, const string &m,
-                 Line line) {
+    string Arith(TType op, TypeExpr *t, const string &a, const Val &r, Node *rnode, bool safe,
+                 const string &m, Line line) {
         auto div = op == T_DIV || op == T_DIVEQ, mod = op == T_MOD || op == T_MODEQ;
-        if ((div || mod) && IsInt(t)) return IntDiv(div, t, a, r, safe, m, line);
+        if ((div || mod) && IsInt(t)) return IntDiv(div, t, a, r, rnode, safe, m, line);
         if (mod) return NewV(t, Op2("fmod", t, a, ToVec(r, t)));
         return NewV(t, Op2(OpName(op), t, a, ToVec(r, t)));
     }
@@ -1231,6 +1238,7 @@ struct Spmd {
     // branched around.
     bool Light(Node *a) {
         if (!a) return true;
+        if (cg.spmdguard) return false;
         if (auto b = Is<Block>(a)) {
             if (b->stmts.size() > 8) return false;
             for (auto s : b->stmts) {
@@ -1299,7 +1307,7 @@ struct Spmd {
         } else {
             // The old value is read before the right side runs.
             auto old = Spec(a->rhs) ? name : NewV(t, name);
-            x = Arith(a->op, t, old, Gen(a->rhs, m), false, m, a->line);
+            x = Arith(a->op, t, old, Gen(a->rhs, m), a->rhs, SafeLit(a->rhs), m, a->line);
         }
         Blend(t, name, vdeclm[d], m, x);
     }
@@ -1312,7 +1320,8 @@ struct Spmd {
             return;
         }
         auto old = Loaded(pl, m);
-        Store(pl, m, { SV, Arith(a->op, pl.elem, old.s, Gen(a->rhs, m), false, m, a->line), pl.elem });
+        Store(pl, m, { SV, Arith(a->op, pl.elem, old.s, Gen(a->rhs, m), a->rhs, SafeLit(a->rhs), m, a->line),
+                       pl.elem });
     }
 
     void IncDecStmt(IncDec *i, const string &m) {
@@ -1749,7 +1758,11 @@ inline bool CodeGen::SpmdLoop(ForLoop *f, TypeExpr *ct, const string &ctr, const
         s.Emit(ct, ctr, hi, fromzero);
     }
     L("#endif");
-    L("#if !GS_SPMD");
+    // The iterations left over are fewer than a vector's: nothing for the C
+    // compiler to vectorize.
+    L("#if GS_SPMD");
+    L("GS_SPMD_REST");
+    L("#else");
     L("GS_SIMD_LOOP");
     L("#endif");
     scalar(cat("for (; ", ctr, " < ", hi, "; ", ctr, "++) {"));
