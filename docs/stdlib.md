@@ -2615,6 +2615,7 @@ device. `import audio;` uses the `audio::` namespace. It is a module of the
 `gfx` package ([goose_gfx](https://github.com/aardappel/goose_gfx)). It is compiled into the
 compiler with `-DGOOSE_BUILTIN_LIBS=all` and otherwise built on first use;
 `goose build` links it. See the package's [docs/audio.md](https://github.com/aardappel/goose_gfx/blob/main/docs/audio.md) for the mixer.
+Loading a file, and the voice controls added for that, are in [Audio files](audio.md).
 
 | Function | Behavior |
 |---|---|
@@ -2623,13 +2624,19 @@ compiler with `-DGOOSE_BUILTIN_LIBS=all` and otherwise built on first use;
 | `open_offline(sample_rate = 48000) -> bool` | Open the same mixer without a device or background thread. |
 | `close()` | Stop playback, free every sound, invalidate handles; safe to repeat. |
 | `create_sound(samples: const f32[:], sample_rate = 48000, channels = 1) -> Sound` | Copy mono or interleaved stereo PCM into owned storage. |
+| `load(path: const u8[:]) -> Sound` | Decode a WAV, MP3, OGG Vorbis or FLAC file into that same storage. |
 | `release_sound(sound) -> bool` | Stop its voices and free the PCM. Zero is harmless. |
 | `play(sound, volume = 1.0, pan = 0.0, pitch = 1.0, looping = false) -> Voice` | Start an independent voice, allowing overlapping repeats. |
-| `playing(voice) -> bool` | Whether the voice is still mixing. Stale/zero handles return false. |
+| `playing(voice) -> bool` | Whether the voice is still mixing. A paused voice is not. Stale/zero handles return false. |
+| `is_playing(voice) -> bool` | Same as `playing`. |
+| `pause(voice)`, `resume(voice)` | Keep the voice and its playhead, and take it out of or put it back into the mix. A stale voice is harmless. |
 | `stop(voice)`, `stop_all()` | Stop one or every voice. Completed/stale/zero voices are harmless. |
 | `set_voice(voice, volume, pan, pitch) -> bool` | Change a live voice without restarting. |
-| `voice_position(voice) -> f64` | Seconds into a playing voice's sound; -1 when it is not playing. |
-| `seek(voice, seconds: f64) -> bool` | Move a playing voice to that many seconds into its sound. |
+| `set_volume(voice, volume) -> bool`, `set_pan(voice, pan) -> bool`, `set_pitch(voice, pitch) -> bool`, `set_looping(voice, looping) -> bool` | Change one of those fields. A paused voice can still be changed. |
+| `voice_position(voice) -> f64` | Seconds into a playing voice's sound; -1 when it has no slot. |
+| `get_position(voice) -> f64` | Same as `voice_position`. |
+| `seek(voice, seconds: f64) -> bool` | Move a live voice, paused or mixing, to that many seconds into its sound. |
+| `get_duration(sound) -> f64` | Length of the sound in seconds, independent of pitch. 0 when the sound is not live. |
 | `render(out: f32[:]) -> bool` | Offline only: write interleaved stereo output and advance playback. |
 | `error() -> u8[>..]` | Most recent failure; successful calls do not clear it. |
 | `error_into(out: u8[:]) -> i64` | Copy as much error text as fits, returning its full length. |
@@ -2657,9 +2664,16 @@ the mixer, so a little audio already buffered by the device can remain after
 completion or stop. `voice_position` allows for that buffering: with a device
 it reports what the listener is hearing, smoothed between the device's
 callbacks, so it can keep something in time with a sound. Offline it is the
-mixer's own place. `seek` past the end wraps a looping voice and moves any
-other to its last frame; a negative position fails. The module has no file
-decoding, streaming input, recording, or effects.
+mixer's own place. A paused voice is not in the mix, so `voice_position`
+reports its frozen playhead and skips that buffering adjustment. `seek` past
+the end wraps a looping voice and moves any other to its last frame; a
+negative position fails. `load` decodes the whole file to f32 PCM on the
+calling thread, then keeps that PCM in a sound slot. Samples a
+decoder leaves outside `[-1, 1]` are clamped into range. More than two
+channels are mixed down to stereo; mono stays mono. The file's own rate is
+kept and the mixer resamples it. WAV, MP3, OGG Vorbis and FLAC are accepted.
+A file whose PCM would exceed 1 GiB is rejected. There is no streaming
+input, recording, or effects.
 
 ```goose
 import audio;

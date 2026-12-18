@@ -8,7 +8,8 @@
 #   A source is a path relative to this tree (while a package lives in it),
 #   or a git repository as a root file would write it, with its ref after @.
 #   Pin commits for reproducible builds; gfx, audio and ui share one revision.
+#   A path has no ref, written as "-". It is resolved from this source tree.
 physics        physics  github.com/aardappel/goose_physics  805ad8698593e2f7fb05d7b3f62d8cf75b6e435f
-gfx            gfx      github.com/aardappel/goose_gfx      v5
-audio          gfx      github.com/aardappel/goose_gfx      v5
-ui             gfx      github.com/aardappel/goose_gfx      v5
+gfx            gfx      ./packages/gfx                      -
+audio          gfx      ./packages/gfx                      -
+ui             gfx      ./packages/gfx                      -

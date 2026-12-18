@@ -21,6 +21,8 @@ specification. The other documents cover the library, tools, and compiler.
   `exception`, and `gfx`, `audio`, `physics` and `ui` for graphics, sound,
   rigid bodies and widgets. All are written in readable Goose under
   `stdlib/`.
+* [Audio files](audio.md): loading WAV, MP3, OGG Vorbis and FLAC, the voice
+  controls that go with that, and the decoder libraries.
 * [The command line](command_line.md): every command and option of
   `goose`: running, building and checking programs, what the compiler
   prints, writing the C yourself, the formatter and the language server.

@@ -1,0 +1,7 @@
+// The gfx package's native part: SDL3 and the C layers behind gfx, audio
+// and ui, one CMake project (CMakeLists.txt beside this file) whose target
+// goose_gfx_package carries all three. File decoding (miniaudio) is part of
+// that audio library, not a separate package target. Their functions run on
+// the main thread only.
+cmake_target = "goose_gfx_package";
+main_thread_only = true;
