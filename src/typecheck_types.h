@@ -464,12 +464,28 @@ inline bool TypeCheck::HoldsIndexT(TypeExpr *t, bool growonly) {
 // `in pool` one into its named global pool, so a structure linked only by
 // those (a node pool) can never hold a reference into some other local.
 inline bool TypeCheck::HoldsPlainRef(TypeExpr *t) {
+    if (!t) return false;
     switch (t->kind) {
         case TY_REF: return t->ref->lenstorage < 0;
         case TY_SLICE: return true;
-        case TY_ARRAY: return HoldsPlainRef(t->arr->sub);
-        default: return AnyField(t, [&](TypeExpr *ft) { return HoldsPlainRef(ft); });
+        case TY_STRUCT: case TY_ENUM: case TY_VARIANT: case TY_ARRAY:
+            if (auto known = holdsplainref.find(t)) {
+                assert(*known == HoldsPlainRefWalk(t));
+                return *known;
+            }
+            if (typesbuilding || !stabletypes.Ready(t)) return HoldsPlainRefWalk(t);
+            {
+                auto r = HoldsPlainRefWalk(t);
+                holdsplainref[t] = r;
+                return r;
+            }
+        default: return false;
     }
+}
+
+inline bool TypeCheck::HoldsPlainRefWalk(TypeExpr *t) {
+    if (t->kind == TY_ARRAY) return HoldsPlainRef(t->arr->sub);
+    return AnyField(t, [&](TypeExpr *ft) { return HoldsPlainRef(ft); });
 }
 
 // Whether a value of type t is meaningful as bytes on their own
@@ -1569,12 +1585,26 @@ inline Roots TypeCheck::RootCandidates(TypeExpr *of, int d, bool globalsonly, bo
     };
     if (!globalsonly) VisibleVars([&](VarDef *v) { if (!v->isglobal) consider(v, d); });
     auto unchecked = false;
-    for (auto g : ast.globals)
-        for (auto gd : g->defs) {
-            consider(gd, 0);
-            for (auto c : gd->components) if (c) consider(c, 0);
-            unchecked = unchecked || (!gd->type && !(g->type && IsRefOrSlice(g->type)));
-        }
+    auto global = [&](VarDecl *g, VarDef *gd) {
+        consider(gd, 0);
+        for (auto c : gd->components) if (c) consider(c, 0);
+        unchecked = unchecked || (!gd->type && !(g->type && IsRefOrSlice(g->type)));
+    };
+    auto settled = globalsdone && !typesbuilding && stabletypes.Ready(of);
+    auto known = settled ? globalcands.find(of) : nullptr;
+    if (known) {
+        for (auto [g, gd] : *known) global(g, gd);
+    } else {
+        vector<pair<VarDecl *, VarDef *>> cands;
+        for (auto g : ast.globals)
+            for (auto gd : g->defs) {
+                global(g, gd);
+                if (settled && (!stabletypes.Ready(gd->type) || IsRefOrSlice(gd->type) ||
+                                ClassOf(gd->type) == SC_ROOT || CanContain(gd->type, of)))
+                    cands.push_back({ g, gd });
+            }
+        if (settled) globalcands[of] = std::move(cands);
+    }
     // A writable reference or slice is never given static data but a null or an
     // empty slice (§9.5: literals only go into const slots), which point at no
     // storage, so static data does not stand beside a real candidate for one.
