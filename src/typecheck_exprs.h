@@ -1280,15 +1280,22 @@ inline bool TypeCheck::FitsPlain(Val &v, TypeExpr *dt) {
             // A threaded parameter class may be stored while it stays
             // threaded, and only where every activation's store lands in
             // the same storage: a parameter's class the slot may be in must
-            // stay threaded too. A function the cycle's rounds found to be
-            // in it by a call back into the cycle (FnSpec::joinedat) is in
-            // it from its first statement.
+            // stay threaded too. A store into storage outside the cycle is
+            // mapped through the entry call's arguments alone, so it takes no
+            // class a call back into the cycle may pass storage they do not
+            // name (ThreadedElsewhere). A function the cycle's rounds found
+            // to be in it by a call back into the cycle (FnSpec::joinedat) is
+            // in it from its first statement.
             auto joined = !spec->sf->isrec && spec->joinedat.line > 0
                               ? cat(spec->sf->name, " calls into its recursive cycle at ",
                                     Where(spec->joinedat))
                               : string();
+            auto outside = any_of(dsts.begin(), dsts.end(),
+                                  [&](const ShrinkTarget &d) { return CycleStorable(d.root); });
             for (auto &a : roots.alts) {
-                if (CycleStorable(a.root) || ThreadStorable(a.root)) continue;
+                if (CycleStorable(a.root) ||
+                    (ThreadStorable(a.root) && !(outside && ThreadedElsewhere(a.root))))
+                    continue;
                 fitfail = CycleStoreError(a.root, joined);
                 return false;
             }

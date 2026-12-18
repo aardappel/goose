@@ -3437,7 +3437,12 @@ of these:
 Each such argument must also outlive what the first call passed, since it
 may be stored wherever that argument may be (§9.2). What is rooted at
 such a parameter, or read through it, may then be stored in the same way,
-but the parameter is not itself storage to store into. For example, a
+but the parameter is not itself storage to store into. Where a call back
+into the cycle passes it storage reached through another parameter, what
+is rooted at it is not stored outside the cycle (a local of an enclosing
+function, a global), and a block does not return it out of the cycle
+(§7.6): the caller knows where those point only from what the call that
+first reached the function passed. For example, a
 builder hands the node read through the context to the function that links
 it under a new node (`rest(c, c.nodes.push(…))`). A tree walk gives the node
 the entry call passed, and then each node it collected into a caller's

@@ -2645,12 +2645,19 @@ struct TypeCheck {
         // every activation it points outside the cycle, though not at the
         // same storage.
         bool bounded = false;
+        // A call back into the cycle passes it storage reached through
+        // another threaded class: storage that only that class's mapping
+        // names, which the entry call's arguments for this one do not.
+        bool elsewhere = false;
     };
     unordered_map<VarDef *, ThreadedClass> threadedclasses;
-    size_t threadbounds = 0;   // Classes BoundThread bounded, for a cycle's rounds to settle.
+    size_t threadbounds = 0;   // Classes BoundThread bounded or ThreadElsewhere marked, for
+                               // a cycle's rounds to settle.
     void ValidateThreadArgs(FnSpec *spec, vector<Val> &argvals, Node *callnode);
     bool PointsOutside(VarDef *pr, const Roots &v, vector<VarDef *> &through);
     void BoundThread(VarDef *cls, const string &why);
+    void ThreadElsewhere(VarDef *cls, const string &why);
+    bool ThreadedElsewhere(VarDef *r);
     void NoteThreadedClass(VarDef *cls);
     bool ThreadedChain(VarDef *r);
     bool ThreadStorable(VarDef *r);

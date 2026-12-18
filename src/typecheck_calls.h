@@ -2795,6 +2795,14 @@ inline void TypeCheck::ValidateThreadArgs(FnSpec *spec, vector<Val> &argvals, No
                 if (find(heirs.begin(), heirs.end(), pr) == heirs.end()) heirs.push_back(pr);
             }
             BoundThread(pr, why);
+            // A field of another class's root struct is reached through it
+            // too, though it is storage the cycle may store into.
+            auto viaother = [&](const RootAlt &a) {
+                auto r = a.root;
+                while (r && r->componentowner) r = r->componentowner;
+                return r != a.root && r != pr && IsClassRoot(r);
+            };
+            if (!through.empty() || av.Any(viaother)) ThreadElsewhere(pr, why);
         } else {
             Unthread(pr, why);
         }
@@ -2892,6 +2900,27 @@ inline void TypeCheck::BoundThread(VarDef *cls, const string &why) {
     tc.why = why;
     threadbounds++;
     for (size_t k = 0; k < tc.heirs.size(); k++) BoundThread(tc.heirs[k], why);
+}
+
+// A threaded class a call back into its cycle passes storage reached
+// through another threaded class (ThreadedClass::elsewhere), as `why` says,
+// and the classes resting on it.
+inline void TypeCheck::ThreadElsewhere(VarDef *cls, const string &why) {
+    auto it = threadedclasses.find(cls);
+    if (it == threadedclasses.end() || it->second.broken || it->second.elsewhere) return;
+    auto &tc = it->second;
+    tc.elsewhere = true;
+    tc.why = why;
+    threadbounds++;
+    for (size_t k = 0; k < tc.heirs.size(); k++) ThreadElsewhere(tc.heirs[k], why);
+}
+
+// Whether a reference rooted at r may lie in storage that the entry call's
+// arguments of r's cycle do not name: r's class is not threaded, or a call
+// back into the cycle passes it storage reached through another class.
+inline bool TypeCheck::ThreadedElsewhere(VarDef *r) {
+    auto it = threadedclasses.find(r);
+    return it == threadedclasses.end() || it->second.broken || it->second.elsewhere;
 }
 
 // The cycle store rule's diagnostic (§7.8), with what broke or bounded the
@@ -4047,6 +4076,21 @@ inline void TypeCheck::ReturnThroughCalls(Val &v, int tf, Return *r) {
                              ", which dies with the call of ", s->sf->name,
                              " that this return leaves (§7.9)"));
         if (!mapped.Any(classof)) continue;
+        // Only the entry call's arguments map a return out of a recursive
+        // cycle, so a class a call back into it may pass storage they do not
+        // name (ThreadedElsewhere) is not returned out of it.
+        if (s->incycle || s->sf->isrec)
+            for (auto &a : mapped.alts) {
+                auto c = a.root;
+                while (c && c->componentowner) c = c->componentowner;
+                if (!classof(a) || !ThreadedElsewhere(c)) continue;
+                auto it = threadedclasses.find(c);
+                Error(r, cat("returning a reference rooted at parameter ", c->name, " of ",
+                             s->sf->name, " out of its recursive cycle, whose calls back "
+                             "into it may pass it other storage (§7.8)",
+                             it != threadedclasses.end() && !it->second.why.empty()
+                                 ? cat(": ", it->second.why) : string()));
+            }
         Val out;
         auto first = true;
         for (auto &a : mapped.alts) {
