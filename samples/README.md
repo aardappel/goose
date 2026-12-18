@@ -194,3 +194,9 @@ pathfinding, directional monster art and the larger weapon set. Unimplemented
 weapon/ammo pickups provide bullets; a chainsaw pickup does the same. The
 WAD's own sprites, font and sounds keep the sample self-contained beyond
 that one asset file.
+
+## Paths
+
+| Sample | What it shows |
+|---|---|
+| [39_path](39_path.goose) | File paths with the `path` module: absolute Unix, Windows and UNC paths, joining parts without cleaning them, removing `.` and `..` lexically, and one normalized absolute key for two spellings of the same file. |
