@@ -455,7 +455,7 @@ struct Spmd {
             Decline(ix, "an element at an index that is not the loop's own plus a constant (a gather)");
             return false;
         }
-        Count(MemT(elem));
+        Count(elem);   // A bool is a mask whatever the unit: it does not narrow it.
         return true;
     }
     Shape CIndex(Index *ix) {
@@ -562,7 +562,6 @@ struct Spmd {
             auto rs = C(a->rhs);
             auto uni = UniTree(a->rhs);
             if (rs != SU || !uni) NeedLane(a->rhs);
-            if (vars.count(id->vdef) && vars[id->vdef].shape != SU) CompoundOk(a, a->op, id->vdef->type);
             CVarWrite(a, id->vdef, rs, uni);
             if (vars.count(id->vdef) && vars[id->vdef].shape != SU) CompoundOk(a, a->op, id->vdef->type);
             return SU;
@@ -607,6 +606,8 @@ struct Spmd {
 
     Shape CIf(IfExpr *f) {
         auto cs = CV(f->cond);
+        if (!IsBoolT(f->cond->exprtype)) Decline(f, "a condition that is no bool around values "
+                                                    "that differ between iterations");
         auto mk = cs != SU;
         auto m0 = curmask;
         if (mk) curmask = ++nmask;
@@ -654,8 +655,10 @@ struct Spmd {
         auto m0 = curmask;
         auto los = SU;
         if (fl) {
-            if (fl->par & PF_PAR) {
-                Decline(n, "a par for in the body");
+            // A fork, and a float reduction's blocks and lanes (§11.3),
+            // are outlined bodies with an order of their own.
+            if ((fl->par & PF_PAR) || CodeGen::BlockedLoop(fl) || fl->parspec) {
+                Decline(n, "a par for, or a loop with a float reduction, in the body");
                 return SU;
             }
             if ((fl->iterkind != IK_RANGE && fl->iterkind != IK_COUNT) || fl->idxdef || fl->suspends) {
@@ -692,6 +695,8 @@ struct Spmd {
             }
         }
         if (w && CV(w->cond) != SU) Mark(masked, n);
+        if (w && !IsBoolT(w->cond->exprtype)) Decline(n, "a condition that is no bool around values "
+                                                         "that differ between iterations");
         CBlock(w ? w->body : fl ? fl->body : lp->body);
         cctl.pop_back();
         curmask = m0;
@@ -783,7 +788,7 @@ struct Spmd {
                     b.stride = 1;
                     b.body = true;
                 }
-            if (seqelem) Count(MemT(seqelem));
+            if (seqelem) Count(seqelem);
             cctl.push_back({ loop, 0, nullptr, true });
             CBlock(loop->body);
             if (!why.empty()) return false;
@@ -1252,6 +1257,36 @@ struct Spmd {
         if (auto f = Is<IfExpr>(a)) return Spec(f->cond) && Light(f->thenb) && Light(f->elseb);
         return Spec(a) || SpecAssign(*this, a);
     }
+    // An arm of assignments to locals and nothing else, an `if` of such arms
+    // on a varying condition included: what Merge computes for every lane.
+    bool PureStmt(Node *s, int &n) {
+        if (++n > 12) return false;
+        if (SpecDecl(s)) return true;
+        if (auto a = Is<Assign>(s)) {
+            auto id = Is<Ident>(a->lval);
+            return id && id->vdef != elemref && SpecAssign(*this, s);
+        }
+        if (auto i = Is<IncDec>(s)) {
+            auto id = Is<Ident>(i->lval);
+            return id && id->vdef != elemref;
+        }
+        if (auto f = Is<IfExpr>(s))
+            return ShapeOf(f->cond) != SU && Spec(f->cond) && PureArm(f->thenb, n) &&
+                   (!f->elseb || PureArm(f->elseb, n));
+        return false;
+    }
+    bool PureArm(Node *a, int &n) {
+        if (auto b = Is<Block>(a)) {
+            for (auto s : b->stmts)
+                if (!PureStmt(s, n)) return false;
+            return !b->tail || PureStmt(b->tail, n);
+        }
+        return PureStmt(a, n);
+    }
+    bool PureArms(IfExpr *f) {
+        auto n = 0;
+        return !cg.spmdguard && PureArm(f->thenb, n) && (!f->elseb || PureArm(f->elseb, n));
+    }
     // An arm that is a value and the declarations it reads.
     bool LightValue(Node *a) {
         if (auto b = Is<Block>(a)) return SpecBlock(b);
@@ -1288,12 +1323,63 @@ struct Spmd {
         vdeclm[d] = m;
     }
 
-    // name = x in the lanes of m, name being a local declared under dm.
+    // While Merge runs an arm: the locals the arm has assigned, each under a
+    // name of the arm's own.
+    vector<const VarDef *> *phi = nullptr;
+
+    // d = x in the lanes of m: the one place a varying local takes a value.
+    void SetVar(const VarDef *d, const string &m, const string &x) {
+        if (phi) {
+            if (std::find(phi->begin(), phi->end(), d) == phi->end()) phi->push_back(d);
+            vname[d] = IsBoolT(d->type) ? NewM(x) : NewV(d->type, x);
+            return;
+        }
+        Blend(d->type, vname[d], vdeclm[d], m, x);
+    }
+
+    // An `if` on a varying condition whose arms only assign locals (PureArms).
+    // Each arm computes what it assigns into temporaries, for every lane and
+    // from the values before the `if`, and each local assigned then takes the
+    // arm's value its lane's condition picks: one select per local, and the
+    // arms' operations side by side, where blending statement by statement
+    // would chain the second arm's behind the first's.
+    void Merge(IfExpr *f, const string &m, const string &cm) {
+        auto saved = vname;
+        auto outer = phi;
+        vector<const VarDef *> assigned;
+        unordered_map<const VarDef *, string> tn, en;
+        phi = &assigned;
+        Arm(f->thenb, m, nullptr);
+        for (auto d : assigned) tn[d] = vname[d];
+        vname = saved;
+        if (f->elseb) {
+            Arm(f->elseb, m, nullptr);
+            for (auto d : assigned)
+                if (saved.count(d) && vname[d] != saved[d]) en[d] = vname[d];
+            vname = saved;
+        }
+        phi = outer;
+        for (auto d : assigned) {
+            if (!saved.count(d)) continue;   // Declared in an arm, and gone with it.
+            auto a = tn.count(d) ? tn[d] : saved[d];
+            auto b = en.count(d) ? en[d] : saved[d];
+            SetVar(d, m, IsBoolT(d->type)
+                             ? cat("gs_vmsel(", U, ", ", cm, ", ", a, ", ", b, ")")
+                             : cat("gs_vsel(", TN(d->type), ", ", U, ", ", cm, ", ", a, ", ", b, ")"));
+        }
+    }
+
+    // name = x in the lanes of m and as it was in the others.
+    void Blend(const TypeExpr *t, const string &name, const string &m, const string &x) {
+        if (IsBoolT(t)) L(name, " = gs_vmsel(", U, ", ", All(m), ", ", x, ", ", name, ");");
+        else L(name, " = gs_vsel(", TN(t), ", ", U, ", ", All(m), ", ", x, ", ", name, ");");
+    }
+    // The same for a local declared under the mask dm: under that mask every
+    // lane the local exists for is on.
     void Blend(const TypeExpr *t, const string &name, const string &dm, const string &m,
                const string &x) {
         if (m == dm) L(name, " = ", x, ";");
-        else if (IsBoolT(t)) L(name, " = gs_vmsel(", U, ", ", All(m), ", ", x, ", ", name, ");");
-        else L(name, " = gs_vsel(", TN(t), ", ", U, ", ", All(m), ", ", x, ", ", name, ");");
+        else Blend(t, name, m, x);
     }
 
     void VarAssign(Assign *a, const VarDef *d, const string &m) {
@@ -1309,7 +1395,7 @@ struct Spmd {
             auto old = Spec(a->rhs) ? name : NewV(t, name);
             x = Arith(a->op, t, old, Gen(a->rhs, m), a->rhs, SafeLit(a->rhs), m, a->line);
         }
-        Blend(t, name, vdeclm[d], m, x);
+        SetVar(d, m, x);
     }
 
     // An assignment to elements: the place, its check, the old value where
@@ -1330,8 +1416,7 @@ struct Spmd {
         if (id && id->vdef != elemref) {
             auto d = id->vdef;
             auto t = d->type;
-            Blend(t, vname[d], vdeclm[d], m,
-                  Op2(name, t, vname[d], cat("gs_vsplat(", TN(t), ", ", U, ", 1)")));
+            SetVar(d, m, Op2(name, t, vname[d], cat("gs_vsplat(", TN(t), ", ", U, ", 1)")));
             return;
         }
         auto pl = id ? SeqPlace() : GenPlace(static_cast<Index *>(i->lval), m);
@@ -1448,6 +1533,10 @@ struct Spmd {
             auto res = isbool ? NewM(cat("gs_vmsel(", U, ", ", cm, ", ", tx, ", ", ex, ")"))
                               : NewV(rt, cat("gs_vsel(", TN(rt), ", ", U, ", ", cm, ", ", tx, ", ", ex, ")"));
             *out = { SV, res, rt };
+            return;
+        }
+        if (!out && PureArms(f)) {
+            Merge(f, m, cm);
             return;
         }
         auto mt = And(m, cm);
@@ -1608,7 +1697,7 @@ struct Spmd {
         if (!r->vals.empty()) {
             auto v = Gen(r->vals[0], m);
             auto &c = ctl[find()];
-            if (!c.res.empty()) Blend(c.rt, c.res, "\x01", m, IsBoolT(c.rt) ? ToMask(v) : ToVec(v, c.rt));
+            if (!c.res.empty()) Blend(c.rt, c.res, m, IsBoolT(c.rt) ? ToMask(v) : ToVec(v, c.rt));
         }
         auto &c = ctl[find()];
         L(c.brk, " = ", m.empty() ? MTrue() : MOp2("or", c.brk, m), ";");
@@ -1636,7 +1725,7 @@ struct Spmd {
         ctl.pop_back();
         if (!out) return;
         if (hasret) {
-            if (!tail.s.empty()) Blend(rt, c.res, "\x01", me, IsBoolT(rt) ? ToMask(tail) : ToVec(tail, rt));
+            if (!tail.s.empty()) Blend(rt, c.res, me, IsBoolT(rt) ? ToMask(tail) : ToVec(tail, rt));
             *out = { SV, c.res, rt };
             return;
         }

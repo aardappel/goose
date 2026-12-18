@@ -6681,6 +6681,51 @@ A marked loop (spec §11.3, `ForLoop::par`) is checked by the rules in
   no inliner removes, a recursive fn, a `simd fn` or a dispatched call,
   or one reaching those (`FnSpec::opaque`, set by `NoteOpaque` and joined
   by `PropagateEffects`).
+* **`simd for` lowered to lanes** (`codegen_spmd.h`,
+  `docs/design/child_threads.md` §4.11). The pragma gets a loop vectorized
+  only where its body is straight-line code, so for a `simd for` over a
+  range, a count or a sequence of numbers the compiler first tries to make
+  the lanes itself (`CodeGen::SpmdLoop`, from `ForLoop::CgStmt`): `GS_VW(U)`
+  consecutive iterations at once, every value that differs between them a
+  vector and every branch on one a mask, as C over the lane layer of
+  `runtime.h`, under `#if GS_SPMD`, followed by the scalar loop for the
+  iterations a whole vector does not cover. `Spmd::Classify` finds the shape
+  of every value as a least fixed point (uniform; linear, the loop's index
+  plus a uniform; varying), which loops and inlined bodies lose lanes one by
+  one (a varying condition or bound, a `break`, `continue` or `return` under
+  one), and the lane unit `U`, the narrowest varying number's width but at
+  least a quarter of the widest's. It admits the loop or names what it does
+  not lower, and a loop not lowered keeps the pragma;
+  `GOOSE_SPMD_REPORT=1` prints either per loop, and `GOOSE_SPMD=0` lowers
+  none. `Spmd::Emit` writes a subtree that is uniform throughout through
+  the scalar emitter (`cg.GenStmt`, `cg.GenVal`; under a mask, behind an
+  "any lane?" test where it could abort), and the rest itself, each vector
+  operation into a C temporary. A statement runs under a mask, a C variable
+  never changed while statements run under its name: a statement that can
+  take lanes away is followed by a new one (`Spmd::diverts`, `Narrow`), and
+  a loop's own mask changes between its iterations only, so an assignment
+  under the mask its variable was declared under is plain and under any
+  other a blend. An arm of an `if` on a varying condition is run behind an
+  "any lane?" test only where it is worth skipping; an arm of a few
+  assignments is blended, and where both arms only assign locals each
+  computes its values from those before the `if` and every local takes one
+  select (`Merge`), which keeps the arms' operations side by side. An
+  element at the loop's index or a uniform away from it is `GS_VW(U)`
+  consecutive elements; a bounds check BCE kept is two scalar compares of
+  the run where every lane is on and a check of the mask's lanes elsewhere
+  (`gs_vidxlin`, `gs_vidxlin_m`), which abort as the scalar check would for
+  the lowest lane outside; under a mask a run that leaves the array is read
+  and written lane by lane. The lane layer is GCC's vector extensions
+  (clang and gcc; `GS_SPMD` is 0 under MSVC and TinyCC, and in a debug
+  build, where the scalar loop checks overflow). Its lane count comes from
+  `GS_VBITS`, the translation unit's register width, which
+  `EmitSimdVersions` redefines around each version of a `simd fn`, so a
+  lowered loop in one has 4, 8 or 16 lanes of 32 bits with the version
+  that runs. Not lowered yet: gathers, struct and array values, calls that
+  stay calls with varying arguments (`sqrt` included), reductions, `par
+  simd for`. `test/codegen/spmd_*.goose` are built by clang with the layer
+  off and on at each level (`clang_spmd` in the runner), and
+  `test/spmd_fuzz.py` compares the two over random bodies.
 * **`par for` outlined.** `FindParLoops` makes a specialization per loop
   before `CollectSpecs`, with the loop's body as its body and the binders
   and the body's declarations re-owned to it, so the free variables

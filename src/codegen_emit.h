@@ -1609,7 +1609,11 @@ inline void CodeGen::EmitParBody(ParLoop &pl) {
         L("int64_t gs_cnt = gs_e - gs_i0 < GS_RED_LANES ? gs_e - gs_i0 : GS_RED_LANES;");
         head = "for (int64_t gs_k = 0; gs_k < gs_cnt; gs_k++) {";
     }
-    if (x->par & PF_SIMD) head = cat("GS_SIMD_LOOP\n", string((size_t)ind * 4, ' '), head);
+    if (x->par & PF_SIMD) {
+        SpmdNote(x, cat("not lowered: ", x->par & PF_PAR ? "a par simd for" : "a float reduction",
+                        " (line ", x->line.line, ")"));
+        head = cat("GS_SIMD_LOOP\n", string((size_t)ind * 4, ' '), head);
+    }
     auto bind = [&]() {
         if (blocked) {
             L("int64_t gs_i = gs_i0 + gs_k;");

@@ -523,6 +523,14 @@ request, or stops responding. It prints the slowest files and requests.
 
 ## Differential fuzzing of `simd for`
 
+The suite's own check of the lane lowering is the `spmd_*.goose` fixtures of
+`test/codegen`: besides their runs under every backend, which run the scalar
+loop except under clang and gcc, `clang_spmd` builds each with `-DGS_SPMD=0`
+and with the lane layer on, at the default level and, where the machine runs
+them, at `/arch:AVX2` and `/arch:AVX512`, and holds every build to the one
+expected output or abort message. It fails a fixture in which no loop was
+lowered.
+
 `test/spmd_fuzz.py` is not part of the suite. It checks the lane lowering
 of `simd for` (`docs/design/child_threads.md` §4.11), whose promise is that
 the vector loop leaves the bits the scalar loop leaves and aborts where it

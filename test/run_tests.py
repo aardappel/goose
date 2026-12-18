@@ -1627,9 +1627,12 @@ def main():
 
     # One level of category directories; nested syntax helpers and the modules
     # of the goose_in_goose bootstrap are exercised through their entry points.
-    # The lsp/ fixtures are the language server's, driven by lsp_protocol.py.
+    # The lsp/ fixtures are the language server's, driven by lsp_protocol.py,
+    # and spmd_fuzz_issues/ holds programs spmd_fuzz.py reduced, which C
+    # compilers miscompile.
     tests = [f for f in sorted(HERE.glob("*/*.goose"))
-             if f.parent.name not in ("errors", "errors_tc", "goose_in_goose", "lsp") and
+             if f.parent.name not in ("errors", "errors_tc", "goose_in_goose", "lsp",
+                                     "spmd_fuzz_issues") and
              f.name != "lexer_tokens.goose"]
     if len({f.stem for f in tests}) != len(tests):
         ap.error("fixture names must be unique across categories (shared expected/ and build outputs)")

@@ -239,6 +239,46 @@ fn shared(out: distinct f32[:], xs: const f32[:], table: const f32[:], k: i64) {
     }
 }
 
+// Arms that only assign locals: each arm computes its values from those
+// before the `if`, and every local takes the one its lane's condition picks.
+fn merged(out: distinct i32[:], ob: distinct bool[:], xs: const i32[:]) {
+    assert(out.len == xs.len && ob.len == xs.len);
+    simd for i in out.len {
+        var a = xs[i];
+        var b = a * 3;
+        var odd = false;
+        var n = 0;
+        while n < 6 {
+            if a % 2 == 0 {
+                a = a / 2;
+                b += a;
+            } else if b > 100 {
+                let t = b - a;
+                b = t / 3;
+                odd = !odd;
+            } else {
+                a = 3 * a + 1;
+                a ^= b;
+                odd = a > b;
+            }
+            if b < 0 { b = -b; }
+            n++;
+        }
+        out[i] = a + b;
+        ob[i] = odd;
+    }
+}
+
+// A marked loop in a marked loop's body is a loop in each lane.
+fn marks(out: distinct i32[:], xs: const i32[:]) {
+    assert(out.len == xs.len);
+    simd for i in out.len {
+        var bits: i32 = 0;
+        simd for j in 12 { bits += (xs[i] >> j) & 1; }
+        out[i] = bits;
+    }
+}
+
 fn run(n: i64) {
     var seed: u64 = 7 + n as! u64;
     var f: f32[>..] = [];
@@ -296,6 +336,10 @@ fn run(n: i64) {
           " ", fnv(bytes_of(ofl)));
     shared(of, f, table, n);
     print("  ", fnv(bytes_of(of)));
+    merged(oi, ofl, a);
+    print("  ", fnv(bytes_of(oi)), " ", fnv(bytes_of(ofl)));
+    marks(oi, a);
+    print("  ", fnv(bytes_of(oi)));
 }
 
 fn main() {

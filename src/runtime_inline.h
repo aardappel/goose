@@ -1264,12 +1264,7 @@ R"GSRT(/* Masks. */
 #define gs_vmxor(U, a, b) ((a) ^ (b))
 #define gs_vmnot(U, a) (~(a))
 #define gs_vmandn(U, a, b) ((a) & ~(b))
-#if defined(__clang__)
-#define GS_VEM(U) GS_CAT(GS_CAT(gs_ve, GS_VMT_##U), GS_CAT(x, GS_VW(U)))
-#define gs_vmsel(U, m, a, b) ((GS_VM(U))((GS_VEM(U))(m) ? (GS_VEM(U))(a) : (GS_VEM(U))(b)))
-#else
 #define gs_vmsel(U, m, a, b) (((a) & (m)) | ((b) & ~(m)))
-#endif
 #if defined(__clang__)
 #define gs_vany(U, m) (__builtin_reduce_or(m) != 0)
 #else
@@ -1355,23 +1350,35 @@ R"GSRT(/* Compares: a mask of the unit's width, whatever T's. */
 #define gs_vne(T, U, a, b) __builtin_convertvector((a) != (b), GS_VM(U))
 
 )GSRT"
-R"GSRT(/* a where the mask is set, b elsewhere, the mask brought to T's width.
-   Under clang it is an OpenCL vector's `?:`, which picks by each lane's sign
-   bit and compiles to one blend whatever the mask came from; from the bit
-   operations of the other form clang makes a blend only where it can see
-   that every lane of the mask is all ones or zero, which it cannot of a
-   mask a loop carries. */
+R"GSRT(/* a where the mask is set, b elsewhere, the mask brought to T's width: by
+   bit operations, or under clang as an OpenCL vector's `?:`, which picks by
+   each lane's sign bit. Which makes the better code depends on the
+   registers. In 256 bits the `?:` is one blend whatever the mask came from,
+   where clang makes a blend of the bit operations only if it can see every
+   lane of the mask to be all ones or zero, which it cannot of a mask a loop
+   carries (measured on a Mandelbrot row: 20.9 ms against 23.9). In 512 bits
+   the bit operations are one ternary-logic instruction and the `?:` a mask
+   register made of the vector first (12.5 ms against 16.5), and SSE2 has no
+   blend at all (44.4 against 51.5). */
+#define GS_VSELB(T, U, m, a, b) \
+    ((GS_V(T, U))(((GS_VIN(T, U))(a) & __builtin_convertvector((m), GS_VIN(T, U))) | \
+                  ((GS_VIN(T, U))(b) & ~__builtin_convertvector((m), GS_VIN(T, U)))))
 #if defined(__clang__)
 #define GS_VE(T, U) GS_CAT(gs_ve##T##x, GS_VW(U))
 #define GS_VEX(T, U) GS_VE(T, U)
-#define gs_vsel(T, U, m, a, b) \
+#define GS_VSELT(T, U, m, a, b) \
     ((GS_V(T, U))((GS_VEX(GS_VIT_##T, U))__builtin_convertvector((m), GS_VIN(T, U)) \
                       ? (GS_VE(T, U))(a) : (GS_VE(T, U))(b)))
+#if (defined(__x86_64__) || defined(_M_X64) || defined(__i386__)) && !defined(__SSE4_1__)
+#define GS_VSEL_128 GS_VSELB
 #else
-#define GS_VSELX(VT, VI, m, a, b) \
-    ((VT)(((VI)(a) & __builtin_convertvector((m), VI)) | \
-          ((VI)(b) & ~__builtin_convertvector((m), VI))))
-#define gs_vsel(T, U, m, a, b) GS_VSELX(GS_V(T, U), GS_VIN(T, U), m, a, b)
+#define GS_VSEL_128 GS_VSELT
+#endif
+#define GS_VSEL_256 GS_VSELT
+#define GS_VSEL_512 GS_VSELB
+#define gs_vsel(T, U, m, a, b) GS_CAT(GS_VSEL_, GS_VBITS)(T, U, m, a, b)
+#else
+#define gs_vsel(T, U, m, a, b) GS_VSELB(T, U, m, a, b)
 #endif
 
 )GSRT"
