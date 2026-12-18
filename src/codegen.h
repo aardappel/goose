@@ -1618,6 +1618,9 @@ struct CodeGen {
     // Emitting the vector loop of a lowered `simd for`: the scalar emitter's
     // own struct arithmetic there stays member by member (GenElemwiseInto).
     bool spmdbody = false;
+    // A loop was lowered, so the program's C needs the lane layer's
+    // intrinsics implementation (runtime_lanes.h) after the runtime.
+    bool spmdlowered = false;
     set<string> spmdnoted;
     void SpmdNote(const ForLoop *f, const string &msg);
     bool SpmdLoop(ForLoop *f, TypeExpr *ct, const string &ctr, const string &lov, const string &hiv,

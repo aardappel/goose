@@ -677,7 +677,8 @@ void DumpTokens(const string &path) {
 // order a standalone program holds them (runtime.h has how they divide), and
 // goose.h, the header native parts compile against (native.h).
 static const char *runtimefiles[] = { "runtime.h", "runtime_impl.h", "runtime_threads.h",
-                                      "runtime_ext.h", "runtime_os.h", "goose.h", "jit_c.h" };
+                                      "runtime_ext.h", "runtime_os.h", "goose.h", "jit_c.h",
+                                      "runtime_lanes.h" };
 
 static string RuntimeSections(std::initializer_list<const char *> names) {
     string s;
@@ -2125,11 +2126,15 @@ int Main(int argc, char **argv) {
                 Append(out, "#define GS_EMBEDDED_JIT 1\n",
                        RuntimeSections({ "jit_c.h" }));
             auto incsec = CodeGen::IncludeSection(embedded ? includes : file_includes);
+            // The lane layer's intrinsics, for a program with a lowered loop
+            // built by a C compiler that takes them (TinyCC does not).
+            auto lanes = cg.spmdlowered && !embedded ? RuntimeSections({ "runtime_lanes.h" }) : string();
             if (separate)
-                Append(out, RuntimeSections({ "runtime.h" }), cg.head,
+                Append(out, RuntimeSections({ "runtime.h" }), lanes, cg.head,
                        RuntimeSections({ "runtime_ext.h" }), incsec, cg.result);
             else
-                Append(out, RuntimeSections({ "runtime.h", "runtime_impl.h", "runtime_threads.h" }),
+                Append(out, RuntimeSections({ "runtime.h" }), lanes,
+                       RuntimeSections({ "runtime_impl.h", "runtime_threads.h" }),
                        cg.head, RuntimeSections({ "runtime_ext.h", "runtime_os.h" }), incsec,
                        cg.result);
             if (embedded)

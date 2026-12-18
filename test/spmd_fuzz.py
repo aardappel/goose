@@ -1452,12 +1452,14 @@ LEVELS = [("", [], []),
           ("-avx512", ["/arch:AVX512"], ["-mavx512f", "-mavx512bw", "-mavx512dq", "-mavx512vl", "-mfma"])]
 
 
-def make_configs(ccs, names):
+def make_configs(ccs, names, intrin=False):
     """The reference first: the scalar loop alone (-DGS_SPMD=0) at the
     default level. The scalar loop at the other levels and unoptimized tell a
     mismatch of the C compiler's from one of the lowering's: a lowered build
     that disagrees with the reference where the scalar build at its level
-    agrees is the lowering's."""
+    agrees is the lowering's. MSVC's lowered builds are the lane layer's x86
+    intrinsics (runtime_lanes.h); with `intrin`, clang's are built that way
+    too (spmdx), beside its vector extensions."""
     configs = []
     for name in names:
         cc = ccs.get(name)
@@ -1469,6 +1471,9 @@ def make_configs(ccs, names):
             configs.append(Config(f"{pre}ref{suffix}", cc, ["GS_SPMD=0"], extra))
         for suffix, extra in levels:
             configs.append(Config(f"{pre}spmd{suffix}", cc, [], extra))
+        if intrin and cc.name == "clang":
+            for suffix, extra in LEVELS:
+                configs.append(Config(f"{pre}spmdx{suffix}", cc, ["GS_SPMD_INTRIN=1"], extra))
     configs.append(Config("scalar-Od", configs[0].cc, ["GS_SPMD=0"], [], opt=0))
     return configs
 
@@ -1942,6 +1947,9 @@ def main():
     ap.add_argument("--features", default="all")
     ap.add_argument("--cc", default="clang", help="comma-separated C compilers (clang, v145, gcc); "
                     "the first one's GS_SPMD=0 build is the reference")
+    ap.add_argument("--intrin", action="store_true",
+                    help="also build clang's lowered loops over the x86 intrinsics lane layer "
+                         "(-DGS_SPMD_INTRIN=1), MSVC's")
     ap.add_argument("--pragma", choices=["strip", "keep"], default="strip",
                     help="remove clang's vectorize(assume_safety) from the C before building "
                          "(default), or build the C as emitted")
@@ -1962,7 +1970,8 @@ def main():
         return 0
     args.exe = str(tc.find_goose(args.exe))
     suppress_crash_dialogs()
-    configs = make_configs(tc.find_ccs(), [c.strip() for c in args.cc.split(",") if c.strip()])
+    configs = make_configs(tc.find_ccs(), [c.strip() for c in args.cc.split(",") if c.strip()],
+                           args.intrin)
     if args.reduce:
         return reduce(args, configs)
     if args.check:

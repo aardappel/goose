@@ -1002,11 +1002,21 @@ static uint64_t gs_f2uchk(double d, int f32, const char *file, int line) {
    measurements). The vectors are locals of the
    function the loop is in and values inside these macros, never a parameter
    or a result (the note on GS_VEC above). The macros name their arguments
-   more than once, so the compiler passes names and constants. */
+   more than once, so the compiler passes names and constants.
+
+   The other implementation is x86 intrinsics (runtime_lanes.h, which the
+   compiler puts after this file in a program with a lowered loop): MSVC's,
+   and with -DGS_SPMD_INTRIN=1 clang's and gcc's on x86-64. */
+#if !defined(GS_SPMD_INTRIN) && defined(_MSC_VER) && !defined(__clang__) && defined(_M_X64)
+#define GS_SPMD_INTRIN 1
+#endif
+#if GS_SPMD_INTRIN && !(defined(_M_X64) || defined(__x86_64__))
+#undef GS_SPMD_INTRIN
+#endif
 #ifndef GS_SPMD
 #define GS_SPMD 1
 #endif
-#if GS_DEBUG || defined(__TINYC__) || !(defined(__clang__) || defined(__GNUC__))
+#if GS_DEBUG || defined(__TINYC__) || !(defined(__clang__) || defined(__GNUC__) || GS_SPMD_INTRIN)
 #undef GS_SPMD
 #define GS_SPMD 0
 #endif
@@ -1020,7 +1030,7 @@ static uint64_t gs_f2uchk(double d, int f32, const char *file, int line) {
 #define GS_SPMD_REST
 #endif
 
-#if GS_SPMD
+#if GS_SPMD && !GS_SPMD_INTRIN
 /* gcc on x86, which takes a few operations from <immintrin.h>. */
 #if !defined(__clang__) && (defined(__x86_64__) || defined(__i386__)) && defined(__SSE2__)
 #define GS_VGCCX86 1

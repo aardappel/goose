@@ -1218,8 +1218,10 @@ inline void ForLoop::CgStmt(CodeGen &cg) {
             auto fromzero = !r || (lit && !lit->uns && lit->val == 0);
             if (cg.SpmdLoop(this, ct, ctr, lov, hiv, fromzero, [&](const string &head) {
                     cg.GenLoopBody(bind, body, d, head, nullptr, 0, { vdef, idxdef });
-                }))
+                })) {
+                cg.spmdlowered = true;
                 return;
+            }
         } else if (par & PF_SIMD) {
             cg.SpmdNote(this, cat("not lowered: a binder of a type of its own, or an index binder "
                                   "(line ", line.line, ")"));
@@ -1389,8 +1391,10 @@ inline void ForLoop::CgStmt(CodeGen &cg) {
     if ((par & PF_SIMD) && !moves && !typedix && !held) {
         if (cg.SpmdLoop(this, cg.ast.inttypes[IS_I64], gi, "0", v.len, true, [&](const string &head) {
                 cg.GenLoopBody(bind, body, d, head, nullptr, 0, { vdef, idxdef });
-            }, &v))
+            }, &v)) {
+            cg.spmdlowered = true;
             return;
+        }
     } else if (par & PF_SIMD) {
         cg.SpmdNote(this, cat("not lowered: a sequence that can move, or a binder of a type of its "
                               "own (line ", line.line, ")"));
