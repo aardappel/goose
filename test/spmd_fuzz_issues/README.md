@@ -1,0 +1,70 @@
+# Problems test/spmd_fuzz.py found
+
+Each file here is a reduced program; `python test/spmd_fuzz.py --check FILE`
+runs it through the fuzzer's oracle again.
+
+## clang 22 vectorizes a uniform remainder under lane 0's mask only
+
+Found December 18 2026 with today's compiler (no lane lowering), seed 285 of
+the default grammar, on clang-cl 22.1.3 as bundled with Visual Studio.
+
+`clang22_uniform_urem.c` is the problem without Goose: a loop reads
+`a[14 % n]` only in the iterations where `c[i] > 4`. The index is the same in
+every iteration. The vectorized loop computes `14 % n` only when lane 0 of
+the vector takes the branch, and the other lanes then load from whatever the
+register held (`implicit-def: $rdx` in the assembly). With lane 0 off and the
+others on:
+
+* under `#pragma clang loop vectorize(assume_safety)`, the pragma Goose emits
+  before every `simd for` (`GS_SIMD_LOOP`), the program crashes with an
+  access violation at /O2, /arch:AVX2 and /arch:AVX512;
+* without the pragma, at /arch:AVX512, where masked operations make the
+  vectorizer take the loop on its own, it prints 1066 for n = 8 where every
+  other build prints 0.
+
+      clang-cl /O2 /DPRAGMA clang22_uniform_urem.c && clang22_uniform_urem 8
+      clang-cl /O2 /arch:AVX512 clang22_uniform_urem.c && clang22_uniform_urem 8
+
+The Goose programs are the fuzzer's, reduced:
+
+* `clang22_uniform_urem.goose`: `a4[k_u64 % a4.len]` under a condition that
+  differs between iterations, in an inner loop clang unrolls. With the
+  pragma (`--pragma keep`), its clang-cl /O2 builds at the default SSE2
+  level, with and without `-DGS_SPMD=0`, print a wrong checksum; the
+  /arch:AVX2, /arch:AVX512 and unoptimized builds, `goose run`, and MSVC
+  print the right one.
+* `clang22_uniform_urem_crash.goose`, from the same seed: the same builds
+  crash instead.
+* `clang22_uniform_urem_avx512.goose`: `a3[un7 % a3.len]` after a
+  `continue` taken by some iterations. Without the pragma, the /arch:AVX512
+  builds crash, with and without `-DGS_SPMD=0`.
+
+This is a miscompilation in LLVM's loop vectorizer, not in Goose's C: the
+loop's iterations are independent, which is what `assume_safety` asserts,
+and the AVX-512 case needs no pragma at all. But the pragma lets the
+vectorizer at loops it would otherwise leave scalar, so every `simd for`
+built with clang 22 is exposed to it at every level; the fuzzer met it in
+about one program in a hundred. The lane lowering of
+docs/design/child_threads.md §4.11 does not depend on the C compiler's
+vectorizer for the lowered loop, but its scalar remainder loop and
+`-DGS_SPMD=0` still go through it.
+
+For the fuzzer this means a build of the scalar loop is not a trustworthy
+reference on its own. It removes the pragma from the C by default (`--pragma
+keep` builds the C as emitted), builds the scalar loop at every level and
+unoptimized as well as the lowered loop, and blames a mismatch on the
+lowering only where the scalar build at the same level agrees with the
+reference.
+
+Not reported upstream yet.
+
+## Not a bug: std's generics take the `&x` binder at its reference type
+
+`abs(x)` or `max(x, y)` with `x` the binder of `for &x in xs` instantiates the
+generic at `T = i32&`, as spec §3.8 says an untyped or generic parameter binds
+the argument's exact type, reference or not. `abs` then fails to check
+(`expected a value of type i32&, got i32` at its `-x`), `max(x, v)` finds no
+overload for a value `v`, and `min(x, a[i])` takes `a[i]` by reference, which
+in a `simd for` makes `a` an array owned at `i` and trips the rule that two
+such arrays must be distinct. This holds in any loop, not only a `simd for`;
+`abs(copy(x))` is the spelling that works, and the generator uses it.

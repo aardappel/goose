@@ -14,6 +14,7 @@
 - [Configurations and backends](#configurations-and-backends)
 - [Expected output and diagnostics](#expected-output-and-diagnostics)
 - [Additional compiler checks](#additional-compiler-checks)
+- [Differential fuzzing of `simd for`](#differential-fuzzing-of-simd-for)
 - [Fixture audit](#fixture-audit)
 
 </details>
@@ -519,6 +520,49 @@ The sweep fails if the server exits, returns an error, takes over 2 s for a
 request, or stops responding. It prints the slowest files and requests.
 `--quick` checks a handful of files in a second or two. The baseline is in
 `docs/design/language_server.md` §12.
+
+## Differential fuzzing of `simd for`
+
+`test/spmd_fuzz.py` is not part of the suite. It checks the lane lowering
+of `simd for` (`docs/design/child_threads.md` §4.11), whose promise is that
+the vector loop leaves the bits the scalar loop leaves and aborts where it
+aborts. It generates random programs that pass the checker by construction,
+each with a kernel holding one `simd for` over a body of locals of every
+number type, if/else nests and if-values, counter-bounded `while` loops,
+inner `for` loops, `loop` with `break`, `break` and `continue`, `&&` and
+`||`, arithmetic, bit operations, shifts and casts, integer division, reads
+at `i`, `i + c`, `i - c`, past the margins under a guard and at `x % a.len`,
+writes to several outputs, inlined helpers with early returns, `min`, `max`,
+`abs`, `sqrt` and float structs. Inputs hold edge values (NaN, infinities,
+denormals, `-0.0`, type minima and maxima), and the kernel runs at lengths
+on both sides of 4, 8 and 16 lanes.
+
+Each program's C is emitted once and built with clang-cl at `/O2` four
+ways: `-DGS_SPMD=0` (the scalar loop alone, the reference), the default
+level, `/arch:AVX2` and `/arch:AVX512`, and once at `/Od`, which checks the
+reference itself. Every build must print the same checksums of the outputs'
+bits, NaN payloads included, and abort with the same message; where the
+program is tagged as possibly aborting in several iterations, only that it
+aborts and its exit code are compared. With `GOOSE_SPMD_REPORT=1` the
+compiler reports whether it lowered each loop, and the summary counts how
+many it did and why not.
+
+```
+python test/spmd_fuzz.py --count 500 --keep-failing build/spmd_fuzz/failing
+python test/spmd_fuzz.py --features stage1 --count 500      # what stage 1 lowers
+python test/spmd_fuzz.py --print 17                         # one program
+python test/spmd_fuzz.py --check test/spmd_fuzz_issues/*.goose
+python test/spmd_fuzz.py --reduce build/spmd_fuzz/failing/s17/p.goose
+```
+
+`--features` restricts the grammar (`--features stage1,-loop`; the script's
+`FEATURES` lists the names), `--exe` picks the compiler under test, `--cc
+clang,v145` adds MSVC's builds, and `--reduce` deletes statements and
+simplifies expressions while the same mismatch persists. clang 22
+miscompiles some loop bodies under the `vectorize(assume_safety)` pragma
+that `simd for` emits (`test/spmd_fuzz_issues/README.md`), so the script
+removes that pragma from the C before building unless given `--pragma
+keep`. 500 programs take about two minutes on 30 threads.
 
 ## Fixture audit
 
