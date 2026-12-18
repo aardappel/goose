@@ -804,6 +804,61 @@ GS_API uint8_t gs_os_getenv(sl_u8 name, gs_rref out) {
 #endif
 }
 
+/* os.path_sep and os.list_sep: the separator of a path's parts, and of the
+   entries of a list such as PATH's, as the platform writes them (Windows
+   takes '/' in paths too, but ':' belongs to its drive letters). */
+GS_API uint8_t gs_os_path_sep(void) {
+#ifdef _WIN32
+    return '\\';
+#else
+    return '/';
+#endif
+}
+
+GS_API uint8_t gs_os_list_sep(void) {
+#ifdef _WIN32
+    return ';';
+#else
+    return ':';
+#endif
+}
+
+/* os.temp_dir: the directory for temporary files, appended with no
+   trailing separator unless it is a root: GetTempPathW's (TMP, TEMP,
+   USERPROFILE, then the Windows directory) on Windows, else $TMPDIR, else
+   /tmp, as Go's os.TempDir. */
+GS_API uint8_t gs_os_temp_dir(gs_rref out) {
+#ifdef _WIN32
+    wchar_t buf[MAX_PATH + 2];
+    DWORD n = GetTempPathW(MAX_PATH + 1, buf);
+    if (!n || n > MAX_PATH + 1) return 0;
+    while (n > 3 && (buf[n - 1] == L'\\' || buf[n - 1] == L'/')) n--;
+    return (uint8_t)gs_os_append_wide(out, buf, (int)n);
+#else
+    const char *t = getenv("TMPDIR");
+    size_t n;
+    if (!t || !*t) t = "/tmp";
+    n = strlen(t);
+    while (n > 1 && t[n - 1] == '/') n--;
+    gs_bld_append(out, t, (int64_t)n);
+    return 1;
+#endif
+}
+
+/* os.home_dir: the user's home directory, $HOME, or %USERPROFILE% on
+   Windows, as Go's os.UserHomeDir; false, with nothing appended, where it
+   is not set or empty. */
+GS_API uint8_t gs_os_home_dir(gs_rref out) {
+#ifdef _WIN32
+    static const char name[] = "USERPROFILE";
+#else
+    static const char name[] = "HOME";
+#endif
+    sl_u8 n = { (uint8_t *)name, (int64_t)sizeof name - 1 };
+    int64_t before = out.hdr->len;
+    return gs_os_getenv(n, out) && out.hdr->len > before;
+}
+
 /* Wall-clock time in nanoseconds since the Unix epoch. */
 GS_API int64_t gs_os_time_ns(void) {
     /* Neither branch uses C11's timespec_get: the Microsoft C runtime tcc

@@ -55,6 +55,38 @@ fn resource_dir() -> u8[>..] {
     return out;
 }
 
+// Paths as the platform writes them: the separator of a path's parts ('\\'
+// on Windows, which takes '/' too, else '/') and of the entries of a list
+// such as PATH's (';' on Windows, where ':' belongs to drive letters, else
+// ':'), as Go's os.PathSeparator and os.PathListSeparator.
+extern fn path_sep() -> u8 = "gs_os_path_sep";
+extern fn list_sep() -> u8 = "gs_os_list_sep";
+
+// The entries of a list such as PATH's, split at list_sep(): none for an
+// empty list, an empty entry where two separators meet (Go's
+// filepath.SplitList, less its quoting on Windows).
+fn split_list(list: u8[:]) -> const u8[:][>..] {
+    if list.len == 0 {
+        var none: const u8[:][>..] = [];
+        return none;
+    }
+    return split(list, list_sep());
+}
+
+// The directory for temporary files, with no trailing separator unless it
+// is a root: $TMPDIR, else /tmp; on Windows GetTempPathW's (TMP, TEMP, ...).
+// The builder form appends nothing on failure; the string form aborts.
+extern fn temp_dir(out: u8[>..]&) -> bool = "gs_os_temp_dir";
+fn temp_dir() -> u8[>..] {
+    var out: u8[>..] = [];
+    if !temp_dir(out) { abort("cannot locate the temporary directory"); }
+    return out;
+}
+
+// The user's home directory: $HOME, %USERPROFILE% on Windows; false, with
+// nothing appended, where it is not set.
+extern fn home_dir(out: u8[>..]&) -> bool = "gs_os_home_dir";
+
 // The bytes behind args(): grow-only, so the slices handed out stay valid
 // however many times it is called.
 var argv_text: u8[>..] = [];
