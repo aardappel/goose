@@ -1601,6 +1601,15 @@ struct CodeGen {
         return cat("GS_SIMD_LOOP\n", string((size_t)ind * 4, ' '), head);
     }
     string AtLeastLeft(TypeExpr *ct, const string &hi, const string &ctr, int k, bool fromzero);
+    // A `simd for` lowered to lanes and masks (codegen_spmd.h). GOOSE_SPMD=0
+    // in the environment leaves every marked loop to the C compiler, and
+    // GOOSE_SPMD_REPORT=1 says of each one whether it was lowered.
+    bool spmdon = true, spmdreport = false;
+    set<string> spmdnoted;
+    void SpmdNote(const ForLoop *f, const string &msg);
+    bool SpmdLoop(ForLoop *f, TypeExpr *ct, const string &ctr, const string &lov, const string &hiv,
+                  bool fromzero, const function<void(const string &)> &scalar,
+                  const ArrView *seq = nullptr);
     void GenBodyCopy(Block *bodyb, int si, size_t first = 0);
     void GenBlocked(ForLoop *f, int k, const string &more, const string &step,
                     const function<void()> &bind, const string &cond, bool tail);
@@ -1924,6 +1933,8 @@ struct CodeGen {
         : ast(_ast), library(_library), sharedlibrary(_sharedlibrary),
           norfcheck(_norfcheck), noelide(_noelide), splitbuild(_splitbuild),
           linedirs(_linedirs), maxstacks(_maxstacks) {
+        if (auto e = getenv("GOOSE_SPMD")) spmdon = *e != '0';
+        if (auto e = getenv("GOOSE_SPMD_REPORT")) spmdreport = *e && *e != '0';
         for (auto t : ast.alltypes)
             if (t->kind == TY_REF && t->ref->pool) poolglobals.insert(t->ref->pool);
         ComputeRelRootMax();

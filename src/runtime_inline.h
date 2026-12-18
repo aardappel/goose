@@ -1064,6 +1064,372 @@ R"GSRT(#endif
 
 )GSRT"
 R"GSRT(/* ---------------------------------------------------------------------------
+   Lanes (§11.3): a `simd for` whose body the compiler lowered itself
+   (codegen_spmd.h) runs GS_VW(U) consecutive iterations at once, a lane
+   each, as C over the vocabulary below. T is an element type (i8 ... u64,
+   f32, f64) and U the loop's lane unit in bits, the width whose lanes fill
+   one register: a loop of unit 32 has 256 / 32 lanes under AVX2, and an i64
+   in it is a vector of two registers. GS_V(T, U) is the vector type and
+   GS_VM(U) a mask, a vector of signed integers of the unit's width that are
+   all ones or zero per lane. Every operation computes in each lane what the
+   scalar operation computes (§6.2, §6.3), so the lowered loop leaves what
+   the scalar loop leaves, which is the loop under every compiler without
+   this vocabulary (GS_SPMD 0: MSVC, TinyCC), in a debug build, and for the
+   iterations a whole vector does not cover.
+
+)GSRT"
+R"GSRT(   This implementation is GCC's vector extensions, under clang and gcc: one
+   generic definition per operation, and a vector wider than the target's
+   registers is the C compiler's to split. The vectors are locals of the
+   function the loop is in and values inside these macros, never a parameter
+   or a result (the note on GS_VEC above). The macros name their arguments
+   more than once, so the compiler passes names and constants. */
+#ifndef GS_SPMD
+#define GS_SPMD 1
+#endif
+#if GS_DEBUG || defined(__TINYC__) || !(defined(__clang__) || defined(__GNUC__))
+#undef GS_SPMD
+#define GS_SPMD 0
+#endif
+
+)GSRT"
+R"GSRT(#if GS_SPMD
+/* The register width lanes are counted in: the translation unit's, and in a
+   simd fn's version that version's (EmitSimdVersions redefines GS_VBITS). */
+#if defined(__AVX512F__) && defined(__AVX512BW__) && defined(__AVX512DQ__) && defined(__AVX512VL__)
+#define GS_VBITS_BASE 512
+#elif defined(__AVX2__)
+#define GS_VBITS_BASE 256
+#else
+#define GS_VBITS_BASE 128
+#endif
+#define GS_VBITS GS_VBITS_BASE
+#define GS_VW_128_8 16
+#define GS_VW_128_16 8
+#define GS_VW_128_32 4
+#define GS_VW_128_64 2
+#define GS_VW_256_8 32
+#define GS_VW_256_16 16
+#define GS_VW_256_32 8
+#define GS_VW_256_64 4
+#define GS_VW_512_8 64
+#define GS_VW_512_16 32
+#define GS_VW_512_32 16
+#define GS_VW_512_64 8
+#define GS_VW(U) GS_CAT(GS_CAT(GS_VW_, GS_VBITS), _##U)
+
+)GSRT"
+R"GSRT(/* gs_v<T>x<W>, and gs_va<T>x<W> for a load or store at any address. */
+#define GS_VDEFT(T, CT, W) \
+    typedef CT gs_v##T##x##W __attribute__((vector_size(sizeof(CT) * W))); \
+    typedef CT gs_va##T##x##W __attribute__((vector_size(sizeof(CT) * W), aligned(1), may_alias));
+#define GS_VDEFW(W) \
+    GS_VDEFT(i8, int8_t, W) GS_VDEFT(u8, uint8_t, W) GS_VDEFT(i16, int16_t, W) \
+    GS_VDEFT(u16, uint16_t, W) GS_VDEFT(i32, int32_t, W) GS_VDEFT(u32, uint32_t, W) \
+    GS_VDEFT(i64, int64_t, W) GS_VDEFT(u64, uint64_t, W) GS_VDEFT(f32, float, W) \
+    GS_VDEFT(f64, double, W)
+GS_VDEFW(2) GS_VDEFW(4) GS_VDEFW(8) GS_VDEFW(16) GS_VDEFW(32) GS_VDEFW(64)
+#define GS_V(T, U) GS_CAT(gs_v##T##x, GS_VW(U))
+#define GS_VA(T, U) GS_CAT(gs_va##T##x, GS_VW(U))
+/* GS_V of a type some macro below names: its argument expands first. */
+#define GS_VX(T, U) GS_V(T, U)
+#define GS_VM(U) GS_VX(GS_VMT_##U, U)
+#define GS_VMT_8 i8
+#define GS_VMT_16 i16
+#define GS_VMT_32 i32
+#define GS_VMT_64 i64
+
+)GSRT"
+R"GSRT(/* Per element type: its C type, its kind (signed, unsigned, float), its
+   width, the unsigned type signed arithmetic wraps in, and the signed
+   integer type as wide, whose vectors hold its lanes' bits. */
+#define GS_VC_i8 int8_t
+#define GS_VC_u8 uint8_t
+#define GS_VC_i16 int16_t
+#define GS_VC_u16 uint16_t
+#define GS_VC_i32 int32_t
+#define GS_VC_u32 uint32_t
+#define GS_VC_i64 int64_t
+#define GS_VC_u64 uint64_t
+#define GS_VC_f32 float
+#define GS_VC_f64 double
+#define GS_VK_i8 ks
+#define GS_VK_u8 ku
+#define GS_VK_i16 ks
+#define GS_VK_u16 ku
+#define GS_VK_i32 ks
+#define GS_VK_u32 ku
+#define GS_VK_i64 ks
+#define GS_VK_u64 ku
+#define GS_VK_f32 kf
+#define GS_VK_f64 kf
+#define GS_VB_i8 8
+#define GS_VB_u8 8
+#define GS_VB_i16 16
+#define GS_VB_u16 16
+#define GS_VB_i32 32
+#define GS_VB_u32 32
+#define GS_VB_i64 64
+#define GS_VB_u64 64
+#define GS_VUT_i8 u8
+#define GS_VUT_u8 u8
+#define GS_VUT_i16 u16
+#define GS_VUT_u16 u16
+#define GS_VUT_i32 u32
+#define GS_VUT_u32 u32
+#define GS_VUT_i64 u64
+#define GS_VUT_u64 u64
+#define GS_VIT_i8 i8
+#define GS_VIT_u8 i8
+#define GS_VIT_i16 i16
+#define GS_VIT_u16 i16
+#define GS_VIT_i32 i32
+#define GS_VIT_u32 i32
+#define GS_VIT_i64 i64
+#define GS_VIT_u64 i64
+#define GS_VIT_f32 i32
+#define GS_VIT_f64 i64
+/* A macro chosen by T's kind. */
+#define GS_VD(p, T) GS_CAT(p, GS_VK_##T)
+/* The vector of T's unsigned twin, and of the signed integers as wide. */
+#define GS_VUN(T, U) GS_VX(GS_VUT_##T, U)
+#define GS_VIN(T, U) GS_VX(GS_VIT_##T, U)
+
+)GSRT"
+R"GSRT(#define GS_VREP2(x) x, x
+#define GS_VREP4(x) GS_VREP2(x), GS_VREP2(x)
+#define GS_VREP8(x) GS_VREP4(x), GS_VREP4(x)
+#define GS_VREP16(x) GS_VREP8(x), GS_VREP8(x)
+#define GS_VREP32(x) GS_VREP16(x), GS_VREP16(x)
+#define GS_VREP64(x) GS_VREP32(x), GS_VREP32(x)
+#define GS_VIOTA2 0, 1
+#define GS_VIOTA4 GS_VIOTA2, 2, 3
+#define GS_VIOTA8 GS_VIOTA4, 4, 5, 6, 7
+#define GS_VIOTA16 GS_VIOTA8, 8, 9, 10, 11, 12, 13, 14, 15
+#define GS_VIOTA32 \
+    GS_VIOTA16, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31
+#define GS_VIOTA64 \
+    GS_VIOTA32, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, \
+    52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63
+
+)GSRT"
+R"GSRT(/* x in every lane; lane l holding l; zero. */
+#define gs_vsplat(T, U, x) ((GS_V(T, U)){ GS_CAT(GS_VREP, GS_VW(U))(x) })
+#define gs_viota(T, U) ((GS_V(T, U)){ GS_CAT(GS_VIOTA, GS_VW(U)) })
+#define gs_vzero(T, U) ((GS_V(T, U)){ 0 })
+/* Lane l holding b + l * s at T, an integer type, wrapping as T does. */
+#define gs_vlin(T, U, b, s) \
+    ((GS_V(T, U))(gs_vsplat(GS_VUT_##T, U, (GS_CAT(GS_VC_, GS_VUT_##T))(b)) + \
+                  gs_viota(GS_VUT_##T, U) * (GS_CAT(GS_VC_, GS_VUT_##T))(s)))
+/* The same as the float F the i64 values b + l * s convert to: through i32
+   where every lane fits one, which converts the same values with the one
+   conversion every instruction set has. */
+#define gs_vlin2f(F, U, b, s) \
+    (__extension__({ \
+        int64_t gs_b_ = (b), gs_s_ = (s); \
+        GS_V(F, U) gs_r_; \
+        if (gs_b_ >= -2147483647 - 1 && gs_b_ <= 2147483647 && \
+            gs_b_ + (GS_VW(U) - 1) * gs_s_ >= -2147483647 - 1 && \
+            gs_b_ + (GS_VW(U) - 1) * gs_s_ <= 2147483647) \
+            gs_r_ = __builtin_convertvector(gs_vlin(i32, U, gs_b_, gs_s_), GS_V(F, U)); \
+        else \
+            gs_r_ = __builtin_convertvector(gs_vlin(i64, U, gs_b_, gs_s_), GS_V(F, U)); \
+        gs_r_; }))
+
+)GSRT"
+R"GSRT(/* Masks. */
+#define gs_vmfalse(U) ((GS_VM(U)){ 0 })
+#define gs_vmtrue(U) (~gs_vmfalse(U))
+#define gs_vmsplat(U, c) ((GS_VM(U)){ GS_CAT(GS_VREP, GS_VW(U))(-((c) != 0)) })
+#define gs_vmand(U, a, b) ((a) & (b))
+#define gs_vmor(U, a, b) ((a) | (b))
+#define gs_vmxor(U, a, b) ((a) ^ (b))
+#define gs_vmnot(U, a) (~(a))
+#define gs_vmandn(U, a, b) ((a) & ~(b))
+#define gs_vmsel(U, m, a, b) (((a) & (m)) | ((b) & ~(m)))
+#if defined(__clang__)
+#define gs_vany(U, m) (__builtin_reduce_or(m) != 0)
+#else
+#define gs_vany(U, m) \
+    (__extension__({ \
+        GS_VM(U) gs_m_ = (m); \
+        int gs_r_ = 0; \
+        for (int gs_l_ = 0; gs_l_ < GS_VW(U); gs_l_++) gs_r_ |= gs_m_[gs_l_] != 0; \
+        gs_r_; }))
+#endif
+
+)GSRT"
+R"GSRT(/* Arithmetic at T. A signed integer's wraps (§6.2), so it is computed on
+   the unsigned lanes; a shift count is taken modulo the width. */
+#define GS_VBIN_kf(T, U, op, a, b) ((a) op (b))
+#define GS_VBIN_ku(T, U, op, a, b) ((a) op (b))
+#define GS_VBIN_ks(T, U, op, a, b) ((GS_V(T, U))((GS_VUN(T, U))(a) op (GS_VUN(T, U))(b)))
+#define gs_vadd(T, U, a, b) GS_VD(GS_VBIN_, T)(T, U, +, a, b)
+#define gs_vsub(T, U, a, b) GS_VD(GS_VBIN_, T)(T, U, -, a, b)
+#define gs_vmul(T, U, a, b) GS_VD(GS_VBIN_, T)(T, U, *, a, b)
+#define gs_vdiv(T, U, a, b) ((a) / (b))
+#define GS_VNEG_kf(T, U, a) (-(a))
+#define GS_VNEG_ku(T, U, a) (-(a))
+#define GS_VNEG_ks(T, U, a) ((GS_V(T, U))(-(GS_VUN(T, U))(a)))
+#define gs_vneg(T, U, a) GS_VD(GS_VNEG_, T)(T, U, a)
+#define gs_vand(T, U, a, b) ((a) & (b))
+#define gs_vor(T, U, a, b) ((a) | (b))
+#define gs_vxor(T, U, a, b) ((a) ^ (b))
+#define gs_vnot(T, U, a) (~(a))
+#define gs_vshl(T, U, a, n) \
+    ((GS_V(T, U))((GS_VUN(T, U))(a) << ((GS_VUN(T, U))(n) & (GS_VB_##T - 1))))
+#define gs_vshr(T, U, a, n) ((a) >> ((n) & (GS_VB_##T - 1)))
+/* Integer division (§6.2). gs_vdivk and gs_vmodk take a divisor d that is
+   the same in every lane and neither 0 nor -1, which the compiler has seen
+   to: one vector operation, the remainder Euclidean as the scalar one is.
+   gs_vdivl and gs_vmodl divide lane by lane for the lanes of mask m, each as
+   the scalar operation divides and checks. A float's remainder is fmod's. */
+#define gs_vdivk(T, U, a, d) ((a) / gs_vsplat(T, U, d))
+#define GS_VMODK_ku(T, U, a, d) ((a) % gs_vsplat(T, U, d))
+#define GS_VMODK_ks(T, U, a, d) \
+    (__extension__({ \
+        GS_V(T, U) gs_r_ = (a) % gs_vsplat(T, U, d); \
+        gs_vadd(T, U, gs_r_, \
+                (GS_V(T, U))((gs_r_ < 0) & \
+                             gs_vsplat(T, U, (GS_VC_##T)((d) < 0 ? 0u - (GS_CAT(GS_VC_, GS_VUT_##T))(d) \
+                                                                 : (GS_CAT(GS_VC_, GS_VUT_##T))(d))))); }))
+#define gs_vmodk(T, U, a, d) GS_VD(GS_VMODK_, T)(T, U, a, d)
+#define GS_VMODL_ku(T, a, b, f, l) gs_mod_##T(a, b, f, l)
+#define GS_VMODL_ks(T, a, b, f, l) gs_mod_##T(gs_t_, a, b, f, l)
+#define gs_vdivl(T, U, a, b, m, f, l) \
+    (__extension__({ \
+        GS_V(T, U) gs_a_ = (a), gs_b_ = (b), gs_r_ = gs_vzero(T, U); \
+        GS_VM(U) gs_m_ = (m); \
+        for (int gs_l_ = 0; gs_l_ < GS_VW(U); gs_l_++) \
+            if (gs_m_[gs_l_]) gs_r_[gs_l_] = gs_div_##T(gs_a_[gs_l_], gs_b_[gs_l_], (f), (l)); \
+        gs_r_; }))
+#define gs_vmodl(T, U, a, b, m, f, l) \
+    (__extension__({ \
+        GS_V(T, U) gs_a_ = (a), gs_b_ = (b), gs_r_ = gs_vzero(T, U); \
+        GS_VM(U) gs_m_ = (m); \
+        int64_t gs_t_ = 0; \
+        (void)gs_t_; \
+        for (int gs_l_ = 0; gs_l_ < GS_VW(U); gs_l_++) \
+            if (gs_m_[gs_l_]) \
+                gs_r_[gs_l_] = GS_VD(GS_VMODL_, T)(T, gs_a_[gs_l_], gs_b_[gs_l_], (f), (l)); \
+        gs_r_; }))
+#define GS_VFMOD_f32 fmodf
+#define GS_VFMOD_f64 fmod
+#define gs_vfmod(T, U, a, b) \
+    (__extension__({ \
+        GS_V(T, U) gs_a_ = (a), gs_b_ = (b), gs_r_; \
+        for (int gs_l_ = 0; gs_l_ < GS_VW(U); gs_l_++) \
+            gs_r_[gs_l_] = GS_VFMOD_##T(gs_a_[gs_l_], gs_b_[gs_l_]); \
+        gs_r_; }))
+
+)GSRT"
+R"GSRT(/* Compares: a mask of the unit's width, whatever T's. */
+#define gs_vlt(T, U, a, b) __builtin_convertvector((a) < (b), GS_VM(U))
+#define gs_vle(T, U, a, b) __builtin_convertvector((a) <= (b), GS_VM(U))
+#define gs_vgt(T, U, a, b) __builtin_convertvector((a) > (b), GS_VM(U))
+#define gs_vge(T, U, a, b) __builtin_convertvector((a) >= (b), GS_VM(U))
+#define gs_veq(T, U, a, b) __builtin_convertvector((a) == (b), GS_VM(U))
+#define gs_vne(T, U, a, b) __builtin_convertvector((a) != (b), GS_VM(U))
+
+)GSRT"
+R"GSRT(/* a where the mask is set, b elsewhere: the mask at T's width, then bits. */
+#define GS_VSELX(VT, VI, m, a, b) \
+    ((VT)(((VI)(a) & __builtin_convertvector((m), VI)) | \
+          ((VI)(b) & ~__builtin_convertvector((m), VI))))
+#define gs_vsel(T, U, m, a, b) GS_VSELX(GS_V(T, U), GS_VIN(T, U), m, a, b)
+
+)GSRT"
+R"GSRT(/* Conversions, as C converts a scalar: between integer widths, integer to
+   float, between the floats. A bool is 0 or 1 in an integer of type T. */
+#define gs_vconv(F, T, U, x) __builtin_convertvector((x), GS_V(T, U))
+#define gs_vm2i(T, U, m) (__builtin_convertvector((m), GS_V(T, U)) & 1)
+#define gs_vi2m(T, U, x) gs_vne(T, U, x, gs_vzero(T, U))
+/* A float to the integer T as `as` converts it (gs_f2iwrap): the hardware's
+   conversion where every lane is within i32, whose low bits are T's, and
+   lane by lane where one is not. */
+#define gs_vf2i(F, T, U, x) \
+    (__extension__({ \
+        GS_V(F, U) gs_x_ = (x); \
+        GS_V(T, U) gs_r_; \
+        if (!gs_vany(U, gs_vmnot(U, gs_vmand(U, \
+                gs_vge(F, U, gs_x_, gs_vsplat(F, U, (GS_VC_##F)-2147483648.0)), \
+                gs_vlt(F, U, gs_x_, gs_vsplat(F, U, (GS_VC_##F)2147483648.0)))))) \
+            gs_r_ = __builtin_convertvector(__builtin_convertvector(gs_x_, GS_V(i32, U)), \
+                                            GS_V(T, U)); \
+        else \
+            for (int gs_l_ = 0; gs_l_ < GS_VW(U); gs_l_++) \
+                gs_r_[gs_l_] = (GS_VC_##T)gs_f2iwrap((double)gs_x_[gs_l_]); \
+        gs_r_; }))
+
+)GSRT"
+R"GSRT(/* GS_VW(U) consecutive elements at p, of C type T's. */
+#define gs_vload(T, U, p) (*(const GS_VA(T, U) *)(const void *)(p))
+#define gs_vstore(T, U, p, v) ((void)(*(GS_VA(T, U) *)(void *)(p) = (v)))
+/* The bounds check of the elements b .. b + GS_VW(U) - 1 of an array of n,
+   every lane on: the scalar check's failure for the lowest lane outside. */
+static GS_NOINLINE GS_NORETURN void gs_vidxfail(int64_t b, int64_t w, int64_t n,
+                                                const char *file, int line) {
+    for (int64_t l = 0; l < w; l++)
+        if ((uint64_t)b + (uint64_t)l >= (uint64_t)n)
+            gs_idxfail((int64_t)((uint64_t)b + (uint64_t)l), n, file, line);
+    gs_idxfail(b, n, file, line);
+}
+#define gs_vidxlin(U, b, n, f, l) \
+    ((uint64_t)(b) < (uint64_t)(n) && (uint64_t)((n) - (b)) >= (uint64_t)GS_VW(U) \
+         ? (void)0 : gs_vidxfail((b), GS_VW(U), (n), (f), (l)))
+/* The same check for the lanes of mask m only: where the whole run lies
+   inside the array every lane's does, and elsewhere each lane of the mask is
+   checked on its own, the lowest first. */
+#define gs_vidxlin_m(U, b, n, m, f, l) \
+    do { \
+        int64_t gs_b_ = (b), gs_n_ = (n); \
+        if (!((uint64_t)gs_b_ < (uint64_t)gs_n_ && \
+              (uint64_t)(gs_n_ - gs_b_) >= (uint64_t)GS_VW(U))) { \
+            GS_VM(U) gs_m_ = (m); \
+            for (int gs_l_ = 0; gs_l_ < GS_VW(U); gs_l_++) \
+                if (gs_m_[gs_l_] && (uint64_t)gs_b_ + (uint64_t)gs_l_ >= (uint64_t)gs_n_) \
+                    gs_idxfail((int64_t)((uint64_t)gs_b_ + (uint64_t)gs_l_), gs_n_, (f), (l)); \
+        } \
+    } while (0)
+/* The elements b .. b + GS_VW(U) - 1 of the n at p for the lanes of mask m
+   only, which the compiler has checked or proven inside the array. Where
+   the whole run lies inside it is read or written as one, the other lanes'
+   elements rewritten as they were (they are the vector's own iterations',
+   which nothing else writes); where it does not, lane by lane. */
+#define gs_vload_m(T, U, p, b, n, m) \
+    (__extension__({ \
+        __typeof__(p) gs_p_ = (p); \
+        int64_t gs_b_ = (b), gs_n_ = (n); \
+        GS_V(T, U) gs_r_; \
+        if ((uint64_t)gs_b_ < (uint64_t)gs_n_ && \
+            (uint64_t)(gs_n_ - gs_b_) >= (uint64_t)GS_VW(U)) { \
+            gs_r_ = gs_vload(T, U, gs_p_ + gs_b_); \
+        } else { \
+            GS_VM(U) gs_m_ = (m); \
+            gs_r_ = gs_vzero(T, U); \
+            for (int gs_l_ = 0; gs_l_ < GS_VW(U); gs_l_++) \
+                if (gs_m_[gs_l_]) gs_r_[gs_l_] = gs_p_[gs_b_ + gs_l_]; \
+        } \
+        gs_r_; }))
+#define gs_vstore_m(T, U, p, b, n, m, v) \
+    do { \
+        __typeof__(p) gs_p_ = (p); \
+        int64_t gs_b_ = (b), gs_n_ = (n); \
+        GS_VM(U) gs_m_ = (m); \
+        GS_V(T, U) gs_v_ = (v); \
+        if ((uint64_t)gs_b_ < (uint64_t)gs_n_ && \
+            (uint64_t)(gs_n_ - gs_b_) >= (uint64_t)GS_VW(U)) { \
+            GS_V(T, U) gs_o_ = gs_vload(T, U, gs_p_ + gs_b_); \
+            gs_vstore(T, U, gs_p_ + gs_b_, gs_vsel(T, U, gs_m_, gs_v_, gs_o_)); \
+        } else { \
+            for (int gs_l_ = 0; gs_l_ < GS_VW(U); gs_l_++) \
+                if (gs_m_[gs_l_]) gs_p_[gs_b_ + gs_l_] = gs_v_[gs_l_]; \
+        } \
+    } while (0)
+#endif
+
+)GSRT"
+R"GSRT(/* ---------------------------------------------------------------------------
    Data stacks (§1.2, Appendix C.1/C.4): large reserved regions, committed on
    use, bump-pointer allocation, watermark restore on scope exit. Emitted code
    holds them per thread program via gs_stks (index = the hidden gs_sp

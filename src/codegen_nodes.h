@@ -1211,6 +1211,19 @@ inline void ForLoop::CgStmt(CodeGen &cg) {
                           cat(ctr, " < ", hiv), !whole);
             return;
         }
+        // A `simd for` the compiler makes the lanes of itself, where its body
+        // allows (codegen_spmd.h); elsewhere the C compiler's to vectorize.
+        if ((par & PF_SIMD) && gi.empty() && !wide) {
+            auto lit = r ? Is<IntLit>(r->lo) : nullptr;
+            auto fromzero = !r || (lit && !lit->uns && lit->val == 0);
+            if (cg.SpmdLoop(this, ct, ctr, lov, hiv, fromzero, [&](const string &head) {
+                    cg.GenLoopBody(bind, body, d, head, nullptr, 0, { vdef, idxdef });
+                }))
+                return;
+        } else if (par & PF_SIMD) {
+            cg.SpmdNote(this, cat("not lowered: a binder of a type of its own, or an index binder "
+                                  "(line ", line.line, ")"));
+        }
         cg.GenLoopBody(bind, body, d,
             cg.SimdHead(this, cat("for (", ict, " ", ctr, " = ", lov, "; ", ctr, " < ", hiv, "; ",
                                   step, ") {")),
@@ -1370,6 +1383,18 @@ inline void ForLoop::CgStmt(CodeGen &cg) {
             cg.vnames[vdef] = iv;
         }
     };
+    // A `simd for` over a sequence, lowered where its body allows
+    // (codegen_spmd.h): the counter is the index, and the element at it the
+    // binder's.
+    if ((par & PF_SIMD) && !moves && !typedix && !held) {
+        if (cg.SpmdLoop(this, cg.ast.inttypes[IS_I64], gi, "0", v.len, true, [&](const string &head) {
+                cg.GenLoopBody(bind, body, d, head, nullptr, 0, { vdef, idxdef });
+            }, &v))
+            return;
+    } else if (par & PF_SIMD) {
+        cg.SpmdNote(this, cat("not lowered: a sequence that can move, or a binder of a type of its "
+                              "own (line ", line.line, ")"));
+    }
     // Blocks of iterations need the count fixed at entry: a length the body
     // cannot change, of elements that stay where they are. A loop known to
     // be shorter than two blocks is better off without them.

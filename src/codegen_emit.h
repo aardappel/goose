@@ -634,10 +634,14 @@ inline void CodeGen::EmitSimdVersions(FnSpec *sp, const string &name, const stri
     for (int lv = SIMD_LEVELS; lv >= 1; lv--) {
         versions[lv] = Unique(cat(name, "_simd", lv));
         names.push_back(versions[lv]);
-        Append(code, "#if GS_SIMD >= ", lv,
+        // A lowered simd for in it (codegen_spmd.h) counts its lanes in the
+        // version's registers: 256 bits at level 1, 512 at level 2.
+        Append(code, "#if GS_SIMD >= ", lv, "\n#undef GS_VBITS\n#define GS_VBITS ",
+               lv == 1 ? 256 : 512,
                "\n#undef GS_MUL_ADD_MODE\n#define GS_MUL_ADD_MODE fused\nGS_SIMD_TARGET", lv,
                " static ", ret, " ", versions[lv], "(", params, ") {\n", fnbody,
-               "}\n#undef GS_MUL_ADD_MODE\n#define GS_MUL_ADD_MODE GS_MUL_ADD_BASE\n#endif\n");
+               "}\n#undef GS_MUL_ADD_MODE\n#define GS_MUL_ADD_MODE GS_MUL_ADD_BASE\n#undef GS_VBITS\n"
+               "#define GS_VBITS GS_VBITS_BASE\n#endif\n");
     }
     Append(code, FnLinkage(), ret, " ", name, "(", params, ") {\n",
            "#if GS_SIMD >= 1\n    switch (gs_simd_level()) {\n");

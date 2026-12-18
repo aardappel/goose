@@ -2578,6 +2578,64 @@ def main():
                 if out is not None and r.check_stdout(name, f"clang-{label}", out):
                     r.ok(f"{label}-clang {name}.goose")
 
+        # Whether this machine runs AVX-512 code (F, BW, DQ and VL, the level
+        # a lowered `simd for` counts 512-bit lanes at); None where unknown.
+        def host_avx512():
+            if tc.IS_WINDOWS:
+                try:
+                    import ctypes
+                    # PF_AVX512F_INSTRUCTIONS_AVAILABLE; the CPUs with it this
+                    # runs on have the other three.
+                    return bool(ctypes.windll.kernel32.IsProcessorFeaturePresent(41))
+                except (AttributeError, OSError):
+                    return None
+            if sys.platform.startswith("linux"):
+                try:
+                    for line in open("/proc/cpuinfo", encoding="utf-8"):
+                        if line.startswith("flags"):
+                            flags = set(line.split(":", 1)[1].split())
+                            return {"avx512f", "avx512bw", "avx512dq", "avx512vl"} <= flags
+                except OSError:
+                    return None
+            return None
+
+        # A `simd for` body lowered to lanes and masks (codegen_spmd.h): each
+        # spmd_* fixture, built by clang with the lane layer off, which runs
+        # the scalar loop, and on, at the baseline's lane count and, where
+        # this machine runs them, AVX2's and AVX-512's, prints the same bytes
+        # and aborts with the same message.
+        def clang_spmd(f):
+            name = f.stem
+            src = gendir / f"spmdclang-{name}.c"
+            code, out, err = r.goose("-O2", "-o", src, f)
+            if code != 0:
+                r.fail(f"spmd-clang {name}.goose", out + err)
+                return
+            if not re.search(r"^\s+#if GS_SPMD$", src.read_text(encoding="utf-8"), re.M):
+                r.fail(f"spmd-clang {name}.goose", "no simd for was lowered")
+                return
+            x86 = platform.machine().lower() in ("x86_64", "amd64")
+            msvc = clang.style == "msvc"
+            levels = [("", [])]
+            if x86 and host_fma():
+                levels.append(("-avx2", ["/arch:AVX2"] if msvc else ["-mavx2", "-mfma"]))
+            if x86 and host_avx512():
+                levels.append(("-avx512", ["/arch:AVX512"] if msvc else
+                               ["-mavx512f", "-mavx512bw", "-mavx512dq", "-mavx512vl", "-mfma"]))
+            for tag, flags in levels:
+                for on in ("0", "1"):
+                    label = f"spmd{on}{tag}"
+                    out_exe = gendir / f"spmdclang-{name}{tag}-{on}{tc.EXE_SUFFIX}"
+                    ok, log = clang.compile(src, out_exe, opt=2, warn="off", strict_decls=True,
+                                            defines=[f"GS_SPMD={on}"], extra=flags, runtime=r.runtime,
+                                            log=gendir / f"spmdclang-{name}{tag}-{on}.log")
+                    if not ok:
+                        r.fail(f"{label}-clang {name}.goose", "\n".join(log.splitlines()[:8]))
+                        continue
+                    out = r.run_expected([out_exe], name, f"clang-{label} {name}.goose")
+                    if out is not None and r.check_stdout(name, f"clang-{label}", out):
+                        r.ok(f"{label}-clang {name}.goose")
+
         if args.profile == "sanitize":
             pass  # The full generated-C suite already ran through Clang.
         elif not clang:
@@ -2596,6 +2654,8 @@ def main():
             r.show_task(clang_simd, "simd_uniform_divisor", HERE / "codegen" / "simd_uniform_divisor.goose",
                         lambda ctext: [f for f in ("rem_under_if_g", "rem_after_continue_g", "quotient_g")
                                        if f"{f}_simd1(" not in ctext or f"{f}_simd2(" not in ctext])
+            for f in sorted((HERE / "codegen").glob("spmd_*.goose")):
+                r.show_task(clang_spmd, f)
 
     r.section("driver, diagnostics and language server")
 
