@@ -1198,6 +1198,11 @@ R"GSRT(/* Per element type: its C type, its kind (signed, unsigned, float), its
 #define GS_VC_u64 uint64_t
 #define GS_VC_f32 float
 #define GS_VC_f64 double
+/* gs_vs<T>: a T at any address, which a field of an element is (structs
+   are packed). */
+#define GS_VDEFS(T) typedef GS_VC_##T gs_vs##T __attribute__((aligned(1), may_alias));
+GS_VDEFS(i8) GS_VDEFS(u8) GS_VDEFS(i16) GS_VDEFS(u16) GS_VDEFS(i32) GS_VDEFS(u32)
+GS_VDEFS(i64) GS_VDEFS(u64) GS_VDEFS(f32) GS_VDEFS(f64)
 #define GS_VK_i8 ks
 #define GS_VK_u8 ku
 #define GS_VK_i16 ks
@@ -1680,7 +1685,7 @@ R"GSRT(/* Elements that are structs, a leaf field at a time; the layout in memor
    compiler has checked or proven inside the array of n: the load reads
    another lane's element only where the whole run lies inside the array,
    and leaves that lane unspecified; the store writes no other lane's. */
-#define GS_VFP(T, a, i, s) ((GS_VC_##T *)((a) + (uintptr_t)(i) * (uintptr_t)(s)))
+#define GS_VFP(T, a, i, s) ((gs_vs##T *)((a) + (uintptr_t)(i) * (uintptr_t)(s)))
 #define gs_vloadf(T, U, p, s, o, b) \
     (__extension__({ \
         uintptr_t gs_fa_ = (uintptr_t)(p) + (uintptr_t)(b) * (uintptr_t)(s) + (uintptr_t)(o); \
