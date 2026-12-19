@@ -275,7 +275,7 @@ The `-D` macros that the runtime reads, which configure a program:
 | `GS_STACK_GAP` | 1 MB | The unmapped gap after each data stack, which makes runaway growth abort. |
 | `GS_STACK_BUDGET` | 32 TB | The address space all thread programs together are meant to take; `hardware_threads()` is capped at what it has room for. |
 | `GS_MAX_STACKS` | 1024 | The most data stacks one thread program may use. A program that needs more fails to compile. |
-| `GS_SIMD` | 2 | The highest CPU level for `simd` functions' versions under clang on x86-64: 0 or 1 lowers it. |
+| `GS_SIMD` | 2 | The highest CPU level for `simd` functions' versions under clang or gcc on x86-64: 0 or 1 lowers it. |
 
 A program that runs out of a data stack ends with a message that names
 `--stack-reserve`. `--stacks` and `-DGS_STACK_STATS=1` show how many stacks

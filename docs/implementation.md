@@ -6420,7 +6420,7 @@ parameters (the names of `SigParams`' declarations). Every caller,
 prototype, function value, export wrapper and thread thunk names the
 baseline, so nothing else changes. The versions are under
 `#if GS_SIMD >= <level>` and the switch is under `#if GS_SIMD >= 1`. The
-runtime (`runtime.h`) sets `GS_SIMD` to 2 under clang on x86-64 and to 0
+runtime (`runtime.h`) sets `GS_SIMD` to 2 under clang or gcc on x86-64 and to 0
 everywhere else, where the C compiler sees one ordinary function, so MSVC,
 TinyCC and other targets get no overhead from it. A build can lower it with
 `-DGS_SIMD=1` (no AVX-512 version) or `0`.
