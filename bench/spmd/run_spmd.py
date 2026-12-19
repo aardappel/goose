@@ -48,8 +48,8 @@ sys.path.insert(0, str(repo / "scripts"))
 import toolchain as tc  # noqa: E402
 
 KDIR = here / "kernels"
-KERNELS = ["mandelbrot", "mandelbrot_i64", "branchy", "stencil", "aobench", "volume",
-           "options", "noise", "particles", "rayhit"]
+KERNELS = ["mandelbrot", "mandelbrot_i64", "mandelbrot_bound", "branchy", "stencil", "aobench",
+           "volume", "options", "noise", "particles", "rayhit"]
 
 # (label, C compiler, flags, ISPC target shown on that row)
 # The `simd for` column under MSVC is the lane layer's x86 intrinsics

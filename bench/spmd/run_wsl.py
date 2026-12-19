@@ -25,7 +25,7 @@ Levels: base (x86-64, SSE2), avx2 (-mavx2 -mfma), avx512 (-mavx512f
 
 Options:
   --exe <goose.exe>   the compiler under test
-  --kernels a,b       only these kernels (default the four lowered ones)
+  --kernels a,b       only these kernels (default all of them)
   --cc gcc,clang      the C compilers (default both)
   --levels a,b        the levels (default all three)
   --reps N            timed repetitions inside each program (default 15)
@@ -50,7 +50,8 @@ from pathlib import Path
 here = Path(__file__).resolve().parent
 repo = here.parents[1]
 
-KERNELS = ["mandelbrot", "mandelbrot_i64", "branchy", "stencil"]
+KERNELS = ["mandelbrot", "mandelbrot_i64", "mandelbrot_bound", "branchy", "stencil", "aobench",
+           "volume", "options", "noise", "particles", "rayhit"]
 LEVELS = {
     "base": [],
     "avx2": ["-mavx2", "-mfma"],
