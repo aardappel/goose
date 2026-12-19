@@ -194,3 +194,9 @@ pathfinding, directional monster art and the larger weapon set. Unimplemented
 weapon/ammo pickups provide bullets; a chainsaw pickup does the same. The
 WAD's own sprites, font and sounds keep the sample self-contained beyond
 that one asset file.
+
+## Strings
+
+| Sample | What it shows |
+|---|---|
+| [36_string](36_string.goose) | The `string` module: empty and blank checks, `trim` as a slice, prefix, suffix and substring search, and `replace`. |
