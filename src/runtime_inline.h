@@ -1481,6 +1481,24 @@ R"GSRT(/* Conversions, as C converts a scalar: between integer widths, integer t
 #define gs_vconv(F, T, U, x) __builtin_convertvector((x), GS_V(T, U))
 #define gs_vm2i(T, U, m) (__builtin_convertvector((m), GS_V(T, U)) & 1)
 #define gs_vi2m(T, U, x) gs_vne(T, U, x, gs_vzero(T, U))
+/* An i64 vector as floats of type T (f32 or f64), each lane converted as C
+   converts it, which is what gs_vconv does: by way of i32 where every
+   lane's value is one, the same conversion of the same values and the one
+   every instruction set has, and directly elsewhere. With AVX-512DQ the
+   direct conversion is an instruction, and is all of it. */
+#if defined(__AVX512DQ__)
+#define gs_vq2f(T, U, x) gs_vconv(i64, T, U, x)
+#else
+#define gs_vq2f(T, U, x) \
+    (__extension__({ \
+        GS_V(i64, U) gs_qx_ = (x); \
+        GS_V(i32, U) gs_qn_ = __builtin_convertvector(gs_qx_, GS_V(i32, U)); \
+        GS_VM(U) gs_qw_ = gs_vne(i64, U, gs_qx_, __builtin_convertvector(gs_qn_, GS_V(i64, U))); \
+        GS_V(T, U) gs_qr_; \
+        if (!gs_vany(U, gs_qw_)) gs_qr_ = __builtin_convertvector(gs_qn_, GS_V(T, U)); \
+        else gs_qr_ = __builtin_convertvector(gs_qx_, GS_V(T, U)); \
+        gs_qr_; }))
+#endif
 /* A float to the integer T as `as` converts it (gs_f2iwrap): the hardware's
    conversion where every lane is within i32, whose low bits are T's, and
    lane by lane where one is not. */

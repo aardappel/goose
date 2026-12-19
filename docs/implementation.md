@@ -6741,7 +6741,23 @@ A marked loop (spec §11.3, `ForLoop::par`) is checked by the rules in
   the body only reads is a gather (`gs_vgather`: the instruction under AVX2
   and AVX-512 for elements as wide as the unit, a load per lane elsewhere)
   behind a vector compare of the mask's lanes that reports the lowest one
-  outside (`gs_vidx`); a lane that is off reads nothing.
+  outside (`gs_vidx`); a lane that is off reads nothing. Goose's own
+  integer is 64 bits, two registers a value in a loop of 32-bit floats, so
+  a gather's index is worth knowing the range of: each pass keeps an
+  interval for every integer local at the point it has reached (`renv`; a
+  declaration, or an assignment under the mask and nesting of the
+  declaration, sets it, any other assignment widens it, and a loop forgets
+  what it assigns), and `RangeOf` follows `&` with a non-negative value,
+  sums, differences and products of small values, a remainder by a positive
+  one, a constant table's contents (`TableRange`) and a comparison through
+  an `if` value (`Refine`, which is what bounds a `clamp`). An index proven
+  inside a fixed array is gathered without its check, and one that fits an
+  i32 is computed in 32-bit lanes (`Narrow`) whatever type the program gave
+  it. `GOOSE_SPMD_RANGES=0` turns both off, and `GOOSE_SPMD_RANGECHECK=1`
+  keeps the checks, so that one that could fail aborts the lowered loop
+  alone. An i64 that becomes a float goes by way of i32 where every lane's
+  value fits one (`gs_vq2f`), the one integer conversion every instruction
+  set has.
 
   Of the calls the optimizer leaves in the body, a pure extern's is the
   lowering's own: `sqrt`, a float's `abs`, `floor`, `ceil` and `trunc` are

@@ -90,6 +90,25 @@ fn widths(out: distinct i64[:], b8: const u8[:], b16: const u16[:], s32: const i
     }
 }
 
+// Indices the compiler knows the range of: a masked i64, a table's
+// contents, a clamp. Inside a fixed array the gather needs no check, and
+// what fits 32 bits is computed in 32-bit lanes; an index it knows nothing
+// of keeps its type and its check.
+fn ranges(out: distinct i64[:], xs: const f32[:], vals: const i64[:], keys: const i64[:]) {
+    assert(out.len == xs.len && keys.len == xs.len && vals.len >= 64);
+    simd for i in out.len {
+        var a = (xs[i] * 300.0) as i64;
+        a &= 15;
+        let b = PERM[a] + (a >> 2);                 // 0 to 18: the check stays
+        let c = PERM[(a + 1) & 15] * 3 + PERM[15 - a];
+        var d = clamp(keys[i], 0, 63);
+        if a > 7 { d = d / 2 + 1; }
+        var e = keys[i] * 7;                        // nothing known
+        if e < 0 || e >= vals.len { e = 5; }
+        out[i] = vals[c] + vals[d] * 2 + vals[e & 63] + vals[e] + PERM[b % 16];
+    }
+}
+
 // Fields of elements that are structs, and a walk along `next`.
 fn nodes(out: distinct f32[:], start: const i32[:], ns: const Node[:]) {
     assert(out.len == start.len);
@@ -157,6 +176,8 @@ fn main() {
         let d = sum_i64(io);
         nodes(fo, start, ns);
         let e = sum_f32(fo);
-        print(n, ": ", a, " ", b, " ", c, " ", d, " ", e);
+        ranges(io, xs, vals, keys);
+        let f = sum_i64(io);
+        print(n, ": ", a, " ", b, " ", c, " ", d, " ", e, " ", f);
     }
 }

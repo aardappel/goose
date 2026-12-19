@@ -585,6 +585,10 @@ that `simd for` emits, and at `/arch:AVX512` some without it
 (`test/spmd_fuzz_issues/README.md`), so the script removes that pragma from
 the C before building unless given `--pragma keep`, and the rest shows as
 mismatches of the scalar builds. 500 programs take about three minutes on 30 threads.
+Run with `GOOSE_SPMD_RANGECHECK=1` in the environment, the compiler keeps
+the gather bounds checks its value ranges would drop (`docs/implementation.md`
+§6.16): a range that is wrong then shows as an abort of the lowered builds
+alone.
 
 ## Fixture audit
 

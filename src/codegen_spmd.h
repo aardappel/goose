@@ -137,6 +137,7 @@ struct Spmd {
         int declmask = -1;      // The mask its declaration runs under.
         int64_t stride = 1;     // SL: the step from lane to lane.
         bool body = false;      // Declared by the body, and the body's to write.
+        int cnest = 0;          // The conditional constructs around its declaration.
     };
     unordered_map<const VarDef *, Var> vars;
     unordered_map<const Node *, Shape> eshape;
@@ -224,7 +225,340 @@ struct Spmd {
         auto &v = vars[d];
         v.declmask = curmask;
         v.body = writable;
+        v.cnest = cnest;
         order.push_back(d);
+        renv.erase(d);
+    }
+
+    // ------------------------------------------------------------------
+    // Ranges of integers. A pass walks the body in the order it runs, so it
+    // keeps, beside the shapes, an interval for every integer local at the
+    // point it has reached (`renv`), and from those the interval of an index
+    // where an element is gathered. An index proven inside a fixed array
+    // needs no check, and one that fits 32 bits is computed in 32-bit lanes
+    // whatever type the program gave it: Goose's own integer is 64 bits, two
+    // registers a value in a loop of 32-bit floats. An interval is of the
+    // values the scalar loop computes; arithmetic that could wrap has its
+    // type's whole range, and so has anything not followed here.
+    struct Range {
+        bool ok = false;
+        int64_t lo = 0, hi = 0;
+    };
+    unordered_map<const VarDef *, Range> renv;
+    unordered_map<const Node *, Range> nrange;      // Per node, as last computed.
+    unordered_map<const VarDef *, Range> tables;
+    // Locals a C pointer of the scalar emitter's may write at any time.
+    set<const VarDef *> escaped;
+    // Gathers whose index is proven inside the array, and whose index fits
+    // an i32 though its type is wider.
+    set<const Node *> safeidx, fits32;
+    // The constructs around the pass that run their statements for some
+    // values only: arms, loop bodies, the right operand of && and ||.
+    int cnest = 0;
+
+    static Range TypeRange(const TypeExpr *t) {
+        if (IsBoolT(t)) return { true, 0, 1 };
+        if (!IsInt(t)) return {};
+        auto b = IntBits(t->intstorage);
+        if (IsUnsigned(t->intstorage))
+            return b == 64 ? Range {} : Range { true, 0, (int64_t)((uint64_t(1) << b) - 1) };
+        if (b == 64) return { true, INT64_MIN, INT64_MAX };
+        return { true, -(int64_t(1) << (b - 1)), (int64_t(1) << (b - 1)) - 1 };
+    }
+    static Range Join(const Range &a, const Range &b) {
+        if (!a.ok || !b.ok) return {};
+        return { true, std::min(a.lo, b.lo), std::max(a.hi, b.hi) };
+    }
+    static bool Within(const Range &r, int64_t lo, int64_t hi) { return r.ok && r.lo >= lo && r.hi <= hi; }
+    // r as the range of a value of type t: itself where every value of it
+    // is one of t's, and all of t where one would wrap.
+    static Range Fit(const Range &r, const TypeExpr *t) {
+        auto tr = TypeRange(t);
+        if (!r.ok) return tr;
+        if (!tr.ok) return IsInt(t) && r.lo >= 0 ? r : Range {};    // A u64 holds every i64 from 0 up.
+        return r.lo >= tr.lo && r.hi <= tr.hi ? r : tr;
+    }
+    Range VarRange(const VarDef *d) {
+        auto t = cg.OperandT(d->type);
+        if (escaped.count(d) || aliasof.count(d) || d == elemref) return TypeRange(t);
+        auto it = renv.find(d);
+        return it != renv.end() && it->second.ok ? it->second : TypeRange(t);
+    }
+    void Forget(const VarDef *d) { renv.erase(d); }
+    // d takes a value in r: all it holds from here where the assignment runs
+    // wherever d lives (`strong`), and one more value it may hold elsewhere.
+    void SetRange(const VarDef *d, const Range &r, bool strong) {
+        auto t = cg.OperandT(d->type);
+        if (!IsInt(t)) return;
+        auto nr = Fit(r, t);
+        renv[d] = strong ? nr : Join(VarRange(d), nr);
+    }
+    // a op b at the integer type t.
+    static Range RangeBin(TType op, const TypeExpr *t, const Range &a, const Range &b) {
+        const int64_t S = int64_t(1) << 31;
+        auto small = Within(a, -S, S) && Within(b, -S, S);
+        Range r;
+        switch (op) {
+            case T_PLUS: case T_PLUSEQ: case T_INC:
+                if (small) r = { true, a.lo + b.lo, a.hi + b.hi };
+                break;
+            case T_MINUS: case T_MINUSEQ: case T_DEC:
+                if (small) r = { true, a.lo - b.hi, a.hi - b.lo };
+                break;
+            case T_MUL: case T_MULEQ:
+                if (small) {
+                    int64_t ps[4] = { a.lo * b.lo, a.lo * b.hi, a.hi * b.lo, a.hi * b.hi };
+                    r = { true, *std::min_element(ps, ps + 4), *std::max_element(ps, ps + 4) };
+                }
+                break;
+            case T_BITAND: case T_ANDEQ:
+                // The bits of a non-negative operand bound the result's.
+                if (a.ok && a.lo >= 0 && b.ok && b.lo >= 0) r = { true, 0, std::min(a.hi, b.hi) };
+                else if (a.ok && a.lo >= 0) r = { true, 0, a.hi };
+                else if (b.ok && b.lo >= 0) r = { true, 0, b.hi };
+                break;
+            case T_BITOR: case T_OREQ: case T_XOR: case T_XOREQ:
+                if (a.ok && b.ok && a.lo >= 0 && b.lo >= 0) {
+                    auto top = (uint64_t)std::max(a.hi, b.hi);
+                    uint64_t bound = 1;
+                    while (bound <= top && bound < (uint64_t(1) << 62)) bound <<= 1;
+                    if (bound > top) r = { true, 0, (int64_t)(bound - 1) };
+                }
+                break;
+            case T_SHR: case T_SHREQ:
+                if (a.ok && a.lo >= 0) r = { true, 0, a.hi };
+                break;
+            case T_DIV: case T_DIVEQ:
+                if (a.ok && a.lo >= 0 && b.ok && b.lo > 0) r = { true, 0, a.hi };
+                break;
+            case T_MOD: case T_MODEQ:
+                // Euclidean (§6.2): from 0 up to the divisor.
+                if (b.ok && b.lo > 0) r = { true, 0, b.hi - 1 };
+                break;
+            default: break;
+        }
+        return Fit(r, t);
+    }
+    // The values a constant table of integers holds: a global whose contents
+    // are read-only, initialized by a literal of literals.
+    Range TableRange(Node *obj) {
+        auto id = Is<Ident>(obj);
+        if (!id || !id->vdef || !id->vdef->isglobal || !id->vdef->type || !id->vdef->type->cq) return {};
+        auto memo = tables.find(id->vdef);
+        if (memo != tables.end()) return memo->second;
+        Range r;
+        auto first = true, ok = true;
+        auto add = [&](Node *e) {
+            auto neg = false;
+            if (auto u = Is<Unary>(e); u && u->op == T_MINUS) {
+                neg = true;
+                e = u->child;
+            }
+            auto lit = Is<IntLit>(e);
+            if (!lit || (lit->uns && lit->val < 0) || (neg && lit->val == INT64_MIN)) {
+                ok = false;
+                return;
+            }
+            auto v = neg ? -lit->val : lit->val;
+            r = first ? Range { true, v, v } : Join(r, { true, v, v });
+            first = false;
+        };
+        for (auto g : cg.ast.globals)
+            for (size_t k = 0; k < g->defs.size() && k < g->inits.size(); k++) {
+                if (g->defs[k] != id->vdef) continue;
+                auto al = Is<ArrayLit>(g->inits[k]);
+                if (!al || al->capexpr) ok = false;
+                else if (al->fillval) add(al->fillval);
+                else for (auto e : al->elems) add(e);
+            }
+        if (!ok || first) r = {};
+        tables[id->vdef] = r;
+        return r;
+    }
+    // What a comparison of an integer local with a value says of the local
+    // where it holds (`truth`) or does not.
+    bool Refine(Node *cond, bool truth, const VarDef *&d, Range &rr) {
+        auto b = Is<Binary>(cond);
+        if (!b || !IsInt(cg.OperandT(b->left->exprtype)) || !IsInt(cg.OperandT(b->right->exprtype))) return false;
+        auto op = b->op;
+        if (op != T_LT && op != T_GT && op != T_LTEQ && op != T_GTEQ) return false;
+        auto lid = Is<Ident>(b->left), rid = Is<Ident>(b->right);
+        Node *other = nullptr;
+        auto varleft = lid && lid->vdef && !lid->vdef->isglobal;
+        if (varleft) {
+            d = lid->vdef;
+            other = b->right;
+        } else if (rid && rid->vdef && !rid->vdef->isglobal) {
+            d = rid->vdef;
+            other = b->left;
+        } else {
+            return false;
+        }
+        if (escaped.count(d) || aliasof.count(d) || d == elemref || !IsInt(cg.OperandT(d->type))) return false;
+        // The other side runs nothing that could write the local.
+        if (!Spec(other)) return false;
+        auto c = RangeOf(other);
+        rr = VarRange(d);
+        if (!c.ok || !rr.ok) return false;
+        // As `d op other`, where it holds.
+        if (!varleft) op = op == T_LT ? T_GT : op == T_GT ? T_LT : op == T_LTEQ ? T_GTEQ : T_LTEQ;
+        if (!truth) op = op == T_LT ? T_GTEQ : op == T_GT ? T_LTEQ : op == T_LTEQ ? T_GT : T_LT;
+        if (op == T_LT) {
+            if (c.hi == INT64_MIN) return false;
+            rr.hi = std::min(rr.hi, c.hi - 1);
+        } else if (op == T_LTEQ) {
+            rr.hi = std::min(rr.hi, c.hi);
+        } else if (op == T_GT) {
+            if (c.lo == INT64_MAX) return false;
+            rr.lo = std::max(rr.lo, c.lo + 1);
+        } else {
+            rr.lo = std::max(rr.lo, c.lo);
+        }
+        return rr.lo <= rr.hi;
+    }
+    Range RangeOf(Node *n) {
+        if (!n) return {};
+        auto r = Range1(n);
+        nrange[n] = r;
+        return r;
+    }
+    Range Range1(Node *n) {
+        auto nt = n->exprtype ? cg.OperandT(n->exprtype) : nullptr;
+        switch (n->nkind) {
+            case NK_IntLit: {
+                auto lit = static_cast<IntLit *>(n);
+                if (lit->uns && lit->val < 0) return {};
+                return { true, lit->val, lit->val };
+            }
+            case NK_BoolLit: return { true, 0, 1 };
+            case NK_Ident: {
+                auto id = static_cast<Ident *>(n);
+                if (id->genericint) return { true, *id->genericint, *id->genericint };
+                if (!id->vdef || id->vdef->isglobal || !id->vdef->type) return TypeRange(nt);
+                return VarRange(id->vdef);
+            }
+            case NK_AsCast: {
+                auto c = static_cast<AsCast *>(n);
+                auto r = RangeOf(c->child);
+                if (!IsInt(c->totype)) return {};
+                return IsInt(cg.OperandT(c->child->exprtype)) ? Fit(r, c->totype) : TypeRange(c->totype);
+            }
+            case NK_Unary: {
+                auto u = static_cast<Unary *>(n);
+                auto r = RangeOf(u->child);
+                if (u->op == T_BITAND) return n->exprtype && n->exprtype->kind != TY_REF ? r : Range {};
+                auto ot = cg.OperandT(u->child->exprtype);
+                if (!IsInt(ot)) return TypeRange(nt);
+                if (u->op == T_MINUS && Within(r, -(int64_t(1) << 31), int64_t(1) << 31))
+                    return Fit({ true, -r.hi, -r.lo }, ot);
+                return TypeRange(ot);
+            }
+            case NK_Binary: {
+                auto b = static_cast<Binary *>(n);
+                auto x = RangeOf(b->left);
+                auto y = RangeOf(b->right);
+                switch (b->op) {
+                    case T_LT: case T_GT: case T_LTEQ: case T_GTEQ: case T_EQ: case T_NEQ: case T_ANDAND:
+                    case T_OROR: case T_DOTEQ: case T_DOTNEQ:
+                        return { true, 0, 1 };
+                    default: break;
+                }
+                auto lt = cg.OperandT(b->left->exprtype);
+                return IsInt(lt) ? RangeBin(b->op, lt, x, y) : Range {};
+            }
+            case NK_Dot: {
+                auto d = static_cast<Dot *>(n);
+                if (d->member == B_LEN) {
+                    auto ot = cg.OperandT(d->obj->exprtype);
+                    if (ot && ot->kind == TY_ARRAY && ot->arr->akind == A_FIXED) {
+                        auto k = cg.ArrSize(ot->arr);
+                        return { true, k, k };
+                    }
+                    return { true, 0, INT64_MAX };
+                }
+                return TypeRange(nt);
+            }
+            case NK_Index: {
+                auto ix = static_cast<Index *>(n);
+                RangeOf(ix->idx);
+                auto r = TableRange(ix->obj);
+                if (r.ok) return r;
+                auto ot = cg.OperandT(ix->obj->exprtype);
+                auto et = ot && ot->kind == TY_SLICE ? ot->sub : ot && ot->kind == TY_ARRAY ? ot->arr->sub : nt;
+                return TypeRange(et);
+            }
+            case NK_IfExpr: {
+                auto f = static_cast<IfExpr *>(n);
+                if (!f->elseb) return TypeRange(nt);
+                // An arm that is a value alone is its value where the
+                // condition went its way.
+                auto arm = [&](Node *a, bool truth) {
+                    auto v = a;
+                    if (auto b = Is<Block>(a)) {
+                        if (!b->tail) return Range {};
+                        if (!b->stmts.empty()) return RangeOf(b->tail);
+                        v = b->tail;
+                    }
+                    const VarDef *d = nullptr;
+                    Range rr;
+                    if (!Refine(f->cond, truth, d, rr)) return RangeOf(v);
+                    auto had = renv.count(d) != 0;
+                    auto old = had ? renv[d] : Range {};
+                    renv[d] = rr;
+                    auto r = RangeOf(v);
+                    if (had) renv[d] = old;
+                    else renv.erase(d);
+                    return r;
+                };
+                auto x = arm(f->thenb, true);
+                auto y = arm(f->elseb, false);
+                return Join(x, y);
+            }
+            case NK_Block: {
+                auto b = static_cast<Block *>(n);
+                return b->tail ? RangeOf(b->tail) : Range {};
+            }
+            case NK_InlineBlock: {
+                auto ib = static_cast<InlineBlock *>(n);
+                if (retto.count(ib) || !ib->body->tail) return TypeRange(nt);
+                return RangeOf(ib->body->tail);
+            }
+            default: return TypeRange(nt);
+        }
+    }
+    // An assignment's effect on the range of the body's variable d it writes
+    // into: the variable's new value where it is the variable itself that
+    // is assigned, all it holds where that runs under the mask and the
+    // nesting of its declaration; anything else forgets what it held.
+    void RangeAssign(Node *lval, const VarDef *d, TType op, Node *rhs) {
+        auto id = Is<Ident>(lval);
+        auto t = cg.OperandT(d->type);
+        if (!id || id->vdef != d || !IsInt(t)) {
+            Forget(d);
+            return;
+        }
+        auto r = rhs ? RangeOf(rhs) : Range { true, 1, 1 };
+        if (op != T_ASSIGN) r = RangeBin(op, t, VarRange(d), r);
+        auto &v = vars[d];
+        SetRange(d, r, v.declmask == curmask && v.cnest == cnest);
+    }
+    // The variables of the body that something in n may assign, references
+    // followed to what they name.
+    void Assigned(Node *n, set<const VarDef *> &out) {
+        if (!n) return;
+        Node *target = nullptr;
+        if (auto a = Is<Assign>(n)) target = a->lval;
+        else if (auto i = Is<IncDec>(n)) target = i->lval;
+        else if (auto u = Is<Unary>(n); u && u->op == T_BITAND && n->exprtype && n->exprtype->kind == TY_REF)
+            target = u->child;
+        else if (auto id = Is<Ident>(n); id && id->vdef && n->exprtype && n->exprtype->kind == TY_REF)
+            target = n;
+        if (target) {
+            auto r = RootOf(target);
+            if (r.owner) out.insert(r.owner);
+            if (auto rv = RootVar(target)) out.insert(rv);
+        }
+        RunChildren(n, [&](Node *ch) { Assigned(ch, out); });
     }
 
     static bool IsLoop(const Node *n) {
@@ -551,6 +885,7 @@ struct Spmd {
                 for (auto d : { fl->vdef, fl->idxdef })
                     if (d) Declare(d);
             Node *target = nullptr;
+            auto pointer = false;
             if (auto a = Is<Assign>(m)) {
                 target = a->lval;
                 if (a->op == T_DOTASSIGN && aliasof.count(RootVar(a->lval)))
@@ -560,10 +895,16 @@ struct Spmd {
             } else if (auto u = Is<Unary>(m); u && u->op == T_BITAND && m->exprtype &&
                                               m->exprtype->kind == TY_REF && !aliasinits.count(m)) {
                 target = u->child;
+                pointer = true;
             }
             if (target) {
                 auto r = RootOf(target);
                 if (r.owner && vars[r.owner].declmask != curmask) RaiseLocal(m, r.owner);
+                if (r.owner) {
+                    Forget(r.owner);
+                    // A pointer of the scalar emitter's: written whenever.
+                    if (pointer) escaped.insert(r.owner);
+                }
             }
             RunChildren(m, walk);
         };
@@ -585,6 +926,8 @@ struct Spmd {
                                             (id->vdef == elemref || aliasof.count(id->vdef)))
             target = init;
         if (!target || RootVar(target) == d || IsBinder(RootVar(target))) return false;
+        // What a pass knew before it met the name is found again with it.
+        if (!aliasof.count(d)) changed = true;
         aliasof[d] = target;
         aliasinits.insert(init);
         // What a reference names is a variable in full: no lane 0 and a step.
@@ -701,7 +1044,9 @@ struct Spmd {
             // lanes the left one sends on.
             auto m0 = curmask;
             if (ls != SU && !Spec(b->right)) curmask = ++nmask;
+            cnest++;
             CV(b->right);
+            cnest--;
             curmask = m0;
             return SV;
         }
@@ -799,7 +1144,19 @@ struct Spmd {
                         "(a scatter)");
             return false;
         }
-        Count(it);
+        // A gather. Where the index's values are known: inside a fixed array
+        // it needs no check, and within an i32 it is computed as one.
+        auto ir = cg.spmdranges ? RangeOf(ix->idx) : Range {};
+        auto ot = cg.OperandT(ix->obj->exprtype);
+        if (ir.ok && ot && ot->kind == TY_ARRAY && ot->arr->akind == A_FIXED && ir.lo >= 0 &&
+            ir.hi < cg.ArrSize(ot->arr))
+            safeidx.insert(ix);
+        if (Within(ir, INT32_MIN, INT32_MAX) && Bits(it) > 32) {
+            fits32.insert(ix);
+            Count(cg.ast.inttypes[IS_I32]);
+        } else {
+            Count(it);
+        }
         return true;
     }
     // The indices on the path of a place: an array local's is the same in
@@ -947,6 +1304,7 @@ struct Spmd {
             if (init && !arr) NeedLow(init);
             if (s == SL) vars[d].stride = Stride(init);
         }
+        if (IsInt(d->type)) SetRange(d, !init ? Range { true, 0, 0 } : lit ? Range {} : RangeOf(init), true);
         Raise(d, s);
         if (vars[d].shape == SV) CountT(d->type);
         return SU;
@@ -1019,6 +1377,7 @@ struct Spmd {
                     Decline(a, "an element of an array local reached through a reference or a field");
                 else CompoundOk(a, a->op, t);
             }
+            RangeAssign(a->lval, r.owner, a->op, a->rhs);
             return SU;
         }
         if (r.k == Root::ELEM || (r.k == Root::MEM && !UniTree(a))) {
@@ -1054,6 +1413,7 @@ struct Spmd {
                 else if (!OwnedIndex(i->lval, r.owner))
                     Decline(i, "an element of an array local reached through a reference or a field");
             }
+            RangeAssign(i->lval, r.owner, i->op, nullptr);
             return SU;
         }
         if (r.k == Root::ELEM || (r.k == Root::MEM && !UniTree(i))) {
@@ -1076,9 +1436,11 @@ struct Spmd {
         auto mk = cs != SU;
         auto m0 = curmask;
         if (mk) curmask = ++nmask;
+        cnest++;
         C(f->thenb);
         curmask = mk ? ++nmask : m0;
         if (f->elseb) C(f->elseb);
+        cnest--;
         curmask = m0;
         return SV;
     }
@@ -1185,6 +1547,7 @@ struct Spmd {
         for (auto d : out) {
             Raise(d, SV);
             CountT(d->type);
+            Forget(d);
         }
         // The vectors it reads are counted where they are declared; what it
         // declares itself is the lanes' from here on.
@@ -1318,6 +1681,11 @@ struct Spmd {
         auto bm = masked.count(n) || carried.count(n) ? ++nmask : m0;
         cctl.push_back({ n, bm, nullptr, true });
         curmask = bm;
+        // What the loop assigns has no one range inside it, nor after it; a
+        // counter runs from its low bound to below its high one.
+        set<const VarDef *> assigned;
+        Assigned(n, assigned);
+        for (auto d : assigned) Forget(d);
         if (fl) {
             Declare(fl->vdef, !seq);
             if (fl->idxdef) Declare(fl->idxdef, false);
@@ -1325,11 +1693,19 @@ struct Spmd {
                 Raise(fl->vdef, SV);
                 Count(fl->vdef->type);
             }
+            if (!seq) {
+                auto r = Is<RangeExpr>(fl->iter);
+                auto lo = r ? RangeOf(r->lo) : Range { true, 0, 0 };
+                auto hi = RangeOf(r ? r->hi : fl->iter);
+                if (lo.ok && hi.ok && hi.hi > lo.lo) SetRange(fl->vdef, { true, lo.lo, hi.hi - 1 }, true);
+            }
         }
+        cnest++;
         if (w && CV(w->cond) != SU) Mark(masked, n);
         if (w && !IsBoolT(cg.OperandT(w->cond->exprtype)))
             Decline(n, "a condition that is no bool around values that differ between iterations");
         CBlock(w ? w->body : fl ? fl->body : lp->body);
+        cnest--;
         cctl.pop_back();
         curmask = m0;
         pend.erase(n);
@@ -1498,6 +1874,12 @@ struct Spmd {
             eshape.clear();
             diverts.clear();
             order.clear();
+            renv.clear();
+            nrange.clear();
+            escaped.clear();
+            safeidx.clear();
+            fits32.clear();
+            cnest = 0;
             minbits = 64;
             maxbits = 0;
             // The binders: a range's counter and a sequence's index are
@@ -1664,6 +2046,9 @@ struct Spmd {
         }
         if (SameT(v.t, want)) return v.s;
         assert(IsNum(v.t));
+        // An i64 to a float: by way of i32 where the lanes allow it.
+        if (want->kind == TY_FLT && v.t->kind == TY_INT && v.t->intstorage == IS_I64)
+            return cat("gs_vq2f(", TN(want), ", ", U, ", ", v.s, ")");
         return cat("gs_vconv(", TN(v.t), ", ", TN(want), ", ", U, ", ", v.s, ")");
     }
     // v, a bool, as a mask in a variable.
@@ -2180,12 +2565,19 @@ struct Spmd {
         // Any other index: a gather, each lane its own element.
         // The index at the type its vector has: an i32's stays one register
         // of a 32-bit unit, where the i64 the node widens it to would be two.
+        // One whose values fit an i32 is computed as one (Narrow).
         pl.k = Pl::GATHER;
-        auto iv = Gen(ix->idx, m);
-        pl.it = iv.sh == SV && IsInt(iv.t) ? iv.t : cg.OperandT(ix->idx->exprtype);
-        auto x = ToVec(iv, pl.it);
-        pl.ix = NewV(pl.it, x);
-        if (!ix->nobc)
+        if (fits32.count(ix)) {
+            pl.it = cg.ast.inttypes[IS_I32];
+            pl.ix = NewV(pl.it, Narrow(ix->idx, m));
+        } else {
+            auto iv = Gen(ix->idx, m);
+            pl.it = iv.sh == SV && IsInt(iv.t) ? iv.t : cg.OperandT(ix->idx->exprtype);
+            auto x = ToVec(iv, pl.it);
+            pl.ix = NewV(pl.it, x);
+        }
+        // No check where the index is proven inside the array (Ranges).
+        if (!ix->nobc && (!safeidx.count(ix) || cg.spmdcheck))
             L("gs_vidx(", TN(pl.it), ", ", U, ", ", pl.ix, ", ", pl.n, ", ", All(m), ", ", cg.LocArgs(ix->line), ");");
         // The gather instructions' declarations, once per program.
         if (!cg.spmdgather) {
@@ -2193,6 +2585,32 @@ struct Spmd {
             Append(cg.protos, "#if GS_SPMD && GS_VGATHER_NATIVE\n#include <immintrin.h>\n#endif\n");
         }
         return pl;
+    }
+
+    // n, an integer whose values all fit an i32 (Ranges), as an i32 vector:
+    // sums, differences, products and bit operations of such values whose
+    // results fit as well are computed in 32-bit lanes, where no step can
+    // wrap; anything else is computed as it is and its low half taken.
+    string Narrow(Node *n, const string &m) {
+        auto i32 = cg.ast.inttypes[IS_I32];
+        auto fits = [&](Node *x) {
+            auto it = nrange.find(x);
+            return it != nrange.end() && Within(it->second, INT32_MIN, INT32_MAX);
+        };
+        auto b = Is<Binary>(n);
+        if (b && !Uni(n) && ShapeOf(n) != SL) {
+            auto op = b->op;
+            auto arith = op == T_PLUS || op == T_MINUS || op == T_MUL || op == T_BITAND || op == T_BITOR ||
+                         op == T_XOR;
+            if (arith && IsInt(cg.OperandT(b->left->exprtype)) && fits(b->left) && fits(b->right) && fits(b)) {
+                auto l = Narrow(b->left, m);
+                if (!Spec(b->right)) l = NewV(i32, l);
+                auto r = Narrow(b->right, m);
+                return NewV(i32, Op2(OpName(op), i32, l, r));
+            }
+        }
+        auto v = Gen(n, m);
+        return ToVec(v, i32);
     }
 
     // The value at a place, for the lanes of m.
