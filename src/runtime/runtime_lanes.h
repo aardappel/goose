@@ -18,8 +18,10 @@
    register where they fill less, and a struct of registers where they fill
    several. A mask is a register of the unit's lane width, all ones or zero
    per lane, under SSE2 and AVX2, and a mask register (__mmask<lanes>) under
-   AVX-512. Integer division, a float's remainder and the conversions x86
-   lacks below AVX-512 (64-bit integers to f32) go lane by lane, as do a
+   AVX-512. Integer division by a divisor that differs between lanes, a
+   64-bit one by any divisor but a power of two, a float's remainder and the
+   conversions x86 lacks below AVX-512 (64-bit integers to f32) go lane by
+   lane, as do a
    shift whose count differs between lanes where the level has no such
    shift, a masked load or store at a run that leaves the array, and a
    float-to-integer cast with a lane outside i32. */

@@ -6836,7 +6836,9 @@ A marked loop (spec §11.3, `ForLoop::par`) is checked by the rules in
   (a struct of several, or the low part of a 128-bit one); a mask is a
   register of the unit's lanes under SSE2 and AVX2 and a mask register
   under AVX-512. The vector code is inlined into the loop and what goes lane
-  by lane is not: integer division, `fmod`, 64-bit integers to `f32` below
+  by lane is not: integer division by a divisor that differs between lanes
+  (a uniform one is a shift for a power of two, else, up to 32 bits, the
+  exact quotient of the doubles), `fmod`, 64-bit integers to `f32` below
   AVX-512, a shift whose count differs between lanes where the level has no
   such shift, a masked access at a run that leaves the array, a float cast
   with a lane outside i32. The driver appends the file to `runtime.h` only
