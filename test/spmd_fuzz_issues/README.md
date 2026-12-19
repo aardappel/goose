@@ -70,6 +70,35 @@ unoptimized as well as the lowered loop, and blames a mismatch on the
 lowering only where the scalar build at the same level agrees with the
 reference.
 
+## MSVC 19.51 takes the sign of a narrow value shifted left from before the shift
+
+Found December 18 2026, seeds 51144 and 60089 of the `stage2` preset (the
+programs are kept on branch spmd-msvc). `msvc_shift_sign.c` is the problem
+without Goose, `MSVC_REPORT_shift_sign.md` the report for Microsoft's
+Developer Community, not filed: cl 19.51 at /O1 and /O2 compiles
+`(int8_t)((uint64_t)k << 5) < 0`, with `k` an `int8_t`, as `k < 0`, which is
+what Goose's `k << 5 < 0` on an i8 is in C (`gs_shl_i8`). 19.50 and older
+are right. In seed 51144 such a test is a loop's condition (`(k_i8 << 5) <
+0`); in seed 60089 an i8 argument of 124 reaches a comparison sign-extended
+as -132, which the same switch puts right.
+
+Goose passes `/d2ssa-patterns-cmp-` to cl 19.51 (src/toolchain.h, and
+scripts/toolchain.py for the suite and the fuzzer), which turns off SSA
+compare patterns that 19.51 added. The fixture
+`test/codegen/narrow_shift_sign.goose` fails without it. C that a user
+compiles by hand from `goose -o` does not get it.
+
+## MSVC 19.50 and 19.51 lose lanes stored, set one by one and loaded back
+
+Found December 18 2026 in the lane layer's SSE2 intrinsics on branch
+spmd-msvc: a lane set by storing the vector to an array, writing one
+element and loading the array back, in a loop, lost lane 0 of each
+register. `msvc_lane_store.c` and `MSVC_REPORT_lane_store.md` are the
+reproducer and the draft report. The layer sets a lane with a blend instead
+(scripts/gen_spmd_intrin.py, gen_set); `/d2ssa-cse-` would also avoid it,
+and Goose does not pass it. Goose's C outside the lane layer has no vectors
+under MSVC.
+
 ## Not a bug: std's generics take the `&x` binder at its reference type
 
 `abs(x)` or `max(x, y)` with `x` the binder of `for &x in xs` instantiates the
