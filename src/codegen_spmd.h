@@ -3446,7 +3446,10 @@ struct Spmd {
             auto cv = Gen(w->cond, lm);
             L("if (!(", cv.s, ")) break;");
         }
-        if (!out.empty()) L("if (!", Any(lm), ") break;");
+        // With no lane on the loop is over, whatever its own test says: a
+        // uniform test that can abort is not evaluated then (GenUni), so a
+        // `break` under one would never be taken.
+        if (!lm.empty()) L("if (!", Any(lm), ") break;");
         bind();
         auto me = Stmts(body, lm, nullptr);
         if (!out.empty() && me != lm) L(lm, " = ", me, ";");
