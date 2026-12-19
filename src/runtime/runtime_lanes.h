@@ -121,6 +121,28 @@ static __inline int gs_simd_level(void) {
 #define GS_XSLOW static __attribute__((noinline, unused))
 #define GS_XHELP static __attribute__((noinline, unused))
 #endif
+/* A float in every lane where it may be a +0.0 the C compiler knows: a
+   splat of anything but a literal that is not zero (gs_vconst), and a zero.
+   MSVC, from 19.14 through the 19.52 preview, folds a vector add of a
+   constant +0.0 to its other operand, which is wrong where that is -0.0
+   (test/spmd_fuzz_issues/MSVC_REPORT_add_zero.md). An integer broadcast of
+   the scalar it does not take for a constant, and the add is computed; a
+   variable costs the one broadcast set1 costs. */
+#if defined(_MSC_VER) && !defined(__clang__)
+#define GS_XFSPLAT_PS128(x) _mm_castsi128_ps(_mm_shuffle_epi32(_mm_castps_si128(_mm_set_ss(x)), 0))
+#define GS_XFSPLAT_PD128(x) _mm_castsi128_pd(_mm_shuffle_epi32(_mm_castpd_si128(_mm_set_sd(x)), 0x44))
+#define GS_XFSPLAT_PS256(x) _mm256_castsi256_ps(_mm256_broadcastd_epi32(_mm_castps_si128(_mm_set_ss(x))))
+#define GS_XFSPLAT_PD256(x) _mm256_castsi256_pd(_mm256_broadcastq_epi64(_mm_castpd_si128(_mm_set_sd(x))))
+#define GS_XFSPLAT_PS512(x) _mm512_castsi512_ps(_mm512_broadcastd_epi32(_mm_castps_si128(_mm_set_ss(x))))
+#define GS_XFSPLAT_PD512(x) _mm512_castsi512_pd(_mm512_broadcastq_epi64(_mm_castpd_si128(_mm_set_sd(x))))
+#else
+#define GS_XFSPLAT_PS128(x) _mm_set1_ps(x)
+#define GS_XFSPLAT_PD128(x) _mm_set1_pd(x)
+#define GS_XFSPLAT_PS256(x) _mm256_set1_ps(x)
+#define GS_XFSPLAT_PD256(x) _mm256_set1_pd(x)
+#define GS_XFSPLAT_PS512(x) _mm512_set1_ps(x)
+#define GS_XFSPLAT_PD512(x) _mm512_set1_pd(x)
+#endif
 /* A width above the translation unit's is built for a simd fn's version,
    under that version's target (clang; MSVC takes these intrinsics in any
    function). */
@@ -156,6 +178,7 @@ static __inline int gs_simd_level(void) {
 
 /* The vocabulary (runtime.h's lane layer has each one's meaning). */
 #define gs_vsplat(T, U, x) GS_XF(splat_##T##_##U)(x)
+#define gs_vconst(T, U, k) GS_XF(const_##T##_##U)(k)
 #define gs_viota(T, U) GS_XF(iota_##T##_##U)()
 #define gs_vzero(T, U) GS_XF(zero_##T##_##U)()
 #define gs_vlin(T, U, b, s) GS_XF(lin_##T##_##U)((uint64_t)(b), (uint64_t)(s))
@@ -518,7 +541,7 @@ GS_X128_F gs_x128_v_i64_8 gs_x128_splat_i64_8(int64_t x) {
 }
 #define gs_x128_splat_u64_8 gs_x128_splat_i64_8
 GS_X128_F gs_x128_v_f32_8 gs_x128_splat_f32_8(float x) {
-    __m128 t1 = _mm_castsi128_ps(_mm_shuffle_epi32(_mm_castps_si128(_mm_set_ss(x)), 0));
+    __m128 t1 = GS_XFSPLAT_PS128(x);
     gs_x128_v_f32_8 r;
     r.r0 = t1;
     r.r1 = t1;
@@ -527,7 +550,37 @@ GS_X128_F gs_x128_v_f32_8 gs_x128_splat_f32_8(float x) {
     return r;
 }
 GS_X128_F gs_x128_v_f64_8 gs_x128_splat_f64_8(double x) {
-    __m128d t1 = _mm_castsi128_pd(_mm_shuffle_epi32(_mm_castpd_si128(_mm_set_sd(x)), 0x44));
+    __m128d t1 = GS_XFSPLAT_PD128(x);
+    gs_x128_v_f64_8 r;
+    r.r0 = t1;
+    r.r1 = t1;
+    r.r2 = t1;
+    r.r3 = t1;
+    r.r4 = t1;
+    r.r5 = t1;
+    r.r6 = t1;
+    r.r7 = t1;
+    return r;
+}
+#define gs_x128_const_i8_8 gs_x128_splat_i8_8
+#define gs_x128_const_u8_8 gs_x128_const_i8_8
+#define gs_x128_const_i16_8 gs_x128_splat_i16_8
+#define gs_x128_const_u16_8 gs_x128_const_i16_8
+#define gs_x128_const_i32_8 gs_x128_splat_i32_8
+#define gs_x128_const_u32_8 gs_x128_const_i32_8
+#define gs_x128_const_i64_8 gs_x128_splat_i64_8
+#define gs_x128_const_u64_8 gs_x128_const_i64_8
+GS_X128_F gs_x128_v_f32_8 gs_x128_const_f32_8(float x) {
+    __m128 t1 = _mm_set1_ps(x);
+    gs_x128_v_f32_8 r;
+    r.r0 = t1;
+    r.r1 = t1;
+    r.r2 = t1;
+    r.r3 = t1;
+    return r;
+}
+GS_X128_F gs_x128_v_f64_8 gs_x128_const_f64_8(double x) {
+    __m128d t1 = _mm_set1_pd(x);
     gs_x128_v_f64_8 r;
     r.r0 = t1;
     r.r1 = t1;
@@ -574,22 +627,22 @@ GS_X128_F gs_x128_v_i64_8 gs_x128_zero_i64_8(void) {
 #define gs_x128_zero_u64_8 gs_x128_zero_i64_8
 GS_X128_F gs_x128_v_f32_8 gs_x128_zero_f32_8(void) {
     gs_x128_v_f32_8 r;
-    r.r0 = _mm_castsi128_ps(_mm_shuffle_epi32(_mm_castps_si128(_mm_set_ss(0.0f)), 0));
-    r.r1 = _mm_castsi128_ps(_mm_shuffle_epi32(_mm_castps_si128(_mm_set_ss(0.0f)), 0));
-    r.r2 = _mm_castsi128_ps(_mm_shuffle_epi32(_mm_castps_si128(_mm_set_ss(0.0f)), 0));
-    r.r3 = _mm_castsi128_ps(_mm_shuffle_epi32(_mm_castps_si128(_mm_set_ss(0.0f)), 0));
+    r.r0 = GS_XFSPLAT_PS128(0.0f);
+    r.r1 = GS_XFSPLAT_PS128(0.0f);
+    r.r2 = GS_XFSPLAT_PS128(0.0f);
+    r.r3 = GS_XFSPLAT_PS128(0.0f);
     return r;
 }
 GS_X128_F gs_x128_v_f64_8 gs_x128_zero_f64_8(void) {
     gs_x128_v_f64_8 r;
-    r.r0 = _mm_castsi128_pd(_mm_shuffle_epi32(_mm_castpd_si128(_mm_set_sd(0.0)), 0x44));
-    r.r1 = _mm_castsi128_pd(_mm_shuffle_epi32(_mm_castpd_si128(_mm_set_sd(0.0)), 0x44));
-    r.r2 = _mm_castsi128_pd(_mm_shuffle_epi32(_mm_castpd_si128(_mm_set_sd(0.0)), 0x44));
-    r.r3 = _mm_castsi128_pd(_mm_shuffle_epi32(_mm_castpd_si128(_mm_set_sd(0.0)), 0x44));
-    r.r4 = _mm_castsi128_pd(_mm_shuffle_epi32(_mm_castpd_si128(_mm_set_sd(0.0)), 0x44));
-    r.r5 = _mm_castsi128_pd(_mm_shuffle_epi32(_mm_castpd_si128(_mm_set_sd(0.0)), 0x44));
-    r.r6 = _mm_castsi128_pd(_mm_shuffle_epi32(_mm_castpd_si128(_mm_set_sd(0.0)), 0x44));
-    r.r7 = _mm_castsi128_pd(_mm_shuffle_epi32(_mm_castpd_si128(_mm_set_sd(0.0)), 0x44));
+    r.r0 = GS_XFSPLAT_PD128(0.0);
+    r.r1 = GS_XFSPLAT_PD128(0.0);
+    r.r2 = GS_XFSPLAT_PD128(0.0);
+    r.r3 = GS_XFSPLAT_PD128(0.0);
+    r.r4 = GS_XFSPLAT_PD128(0.0);
+    r.r5 = GS_XFSPLAT_PD128(0.0);
+    r.r6 = GS_XFSPLAT_PD128(0.0);
+    r.r7 = GS_XFSPLAT_PD128(0.0);
     return r;
 }
 #define gs_x128_iota_u8_8 gs_x128_iota_i8_8
@@ -6099,14 +6152,38 @@ GS_X128_F gs_x128_v_i64_16 gs_x128_splat_i64_16(int64_t x) {
 }
 #define gs_x128_splat_u64_16 gs_x128_splat_i64_16
 GS_X128_F gs_x128_v_f32_16 gs_x128_splat_f32_16(float x) {
-    __m128 t1 = _mm_castsi128_ps(_mm_shuffle_epi32(_mm_castps_si128(_mm_set_ss(x)), 0));
+    __m128 t1 = GS_XFSPLAT_PS128(x);
     gs_x128_v_f32_16 r;
     r.r0 = t1;
     r.r1 = t1;
     return r;
 }
 GS_X128_F gs_x128_v_f64_16 gs_x128_splat_f64_16(double x) {
-    __m128d t1 = _mm_castsi128_pd(_mm_shuffle_epi32(_mm_castpd_si128(_mm_set_sd(x)), 0x44));
+    __m128d t1 = GS_XFSPLAT_PD128(x);
+    gs_x128_v_f64_16 r;
+    r.r0 = t1;
+    r.r1 = t1;
+    r.r2 = t1;
+    r.r3 = t1;
+    return r;
+}
+#define gs_x128_const_i8_16 gs_x128_splat_i8_16
+#define gs_x128_const_u8_16 gs_x128_const_i8_16
+#define gs_x128_const_i16_16 gs_x128_splat_i16_16
+#define gs_x128_const_u16_16 gs_x128_const_i16_16
+#define gs_x128_const_i32_16 gs_x128_splat_i32_16
+#define gs_x128_const_u32_16 gs_x128_const_i32_16
+#define gs_x128_const_i64_16 gs_x128_splat_i64_16
+#define gs_x128_const_u64_16 gs_x128_const_i64_16
+GS_X128_F gs_x128_v_f32_16 gs_x128_const_f32_16(float x) {
+    __m128 t1 = _mm_set1_ps(x);
+    gs_x128_v_f32_16 r;
+    r.r0 = t1;
+    r.r1 = t1;
+    return r;
+}
+GS_X128_F gs_x128_v_f64_16 gs_x128_const_f64_16(double x) {
+    __m128d t1 = _mm_set1_pd(x);
     gs_x128_v_f64_16 r;
     r.r0 = t1;
     r.r1 = t1;
@@ -6140,16 +6217,16 @@ GS_X128_F gs_x128_v_i64_16 gs_x128_zero_i64_16(void) {
 #define gs_x128_zero_u64_16 gs_x128_zero_i64_16
 GS_X128_F gs_x128_v_f32_16 gs_x128_zero_f32_16(void) {
     gs_x128_v_f32_16 r;
-    r.r0 = _mm_castsi128_ps(_mm_shuffle_epi32(_mm_castps_si128(_mm_set_ss(0.0f)), 0));
-    r.r1 = _mm_castsi128_ps(_mm_shuffle_epi32(_mm_castps_si128(_mm_set_ss(0.0f)), 0));
+    r.r0 = GS_XFSPLAT_PS128(0.0f);
+    r.r1 = GS_XFSPLAT_PS128(0.0f);
     return r;
 }
 GS_X128_F gs_x128_v_f64_16 gs_x128_zero_f64_16(void) {
     gs_x128_v_f64_16 r;
-    r.r0 = _mm_castsi128_pd(_mm_shuffle_epi32(_mm_castpd_si128(_mm_set_sd(0.0)), 0x44));
-    r.r1 = _mm_castsi128_pd(_mm_shuffle_epi32(_mm_castpd_si128(_mm_set_sd(0.0)), 0x44));
-    r.r2 = _mm_castsi128_pd(_mm_shuffle_epi32(_mm_castpd_si128(_mm_set_sd(0.0)), 0x44));
-    r.r3 = _mm_castsi128_pd(_mm_shuffle_epi32(_mm_castpd_si128(_mm_set_sd(0.0)), 0x44));
+    r.r0 = GS_XFSPLAT_PD128(0.0);
+    r.r1 = GS_XFSPLAT_PD128(0.0);
+    r.r2 = GS_XFSPLAT_PD128(0.0);
+    r.r3 = GS_XFSPLAT_PD128(0.0);
     return r;
 }
 GS_X128_F gs_x128_v_i8_16 gs_x128_iota_i8_16(void) {
@@ -10509,10 +10586,28 @@ GS_X128_F gs_x128_v_i64_32 gs_x128_splat_i64_32(int64_t x) {
 }
 #define gs_x128_splat_u64_32 gs_x128_splat_i64_32
 GS_X128_F gs_x128_v_f32_32 gs_x128_splat_f32_32(float x) {
-    return _mm_castsi128_ps(_mm_shuffle_epi32(_mm_castps_si128(_mm_set_ss(x)), 0));
+    return GS_XFSPLAT_PS128(x);
 }
 GS_X128_F gs_x128_v_f64_32 gs_x128_splat_f64_32(double x) {
-    __m128d t1 = _mm_castsi128_pd(_mm_shuffle_epi32(_mm_castpd_si128(_mm_set_sd(x)), 0x44));
+    __m128d t1 = GS_XFSPLAT_PD128(x);
+    gs_x128_v_f64_32 r;
+    r.r0 = t1;
+    r.r1 = t1;
+    return r;
+}
+#define gs_x128_const_i8_32 gs_x128_splat_i8_32
+#define gs_x128_const_u8_32 gs_x128_const_i8_32
+#define gs_x128_const_i16_32 gs_x128_splat_i16_32
+#define gs_x128_const_u16_32 gs_x128_const_i16_32
+#define gs_x128_const_i32_32 gs_x128_splat_i32_32
+#define gs_x128_const_u32_32 gs_x128_const_i32_32
+#define gs_x128_const_i64_32 gs_x128_splat_i64_32
+#define gs_x128_const_u64_32 gs_x128_const_i64_32
+GS_X128_F gs_x128_v_f32_32 gs_x128_const_f32_32(float x) {
+    return _mm_set1_ps(x);
+}
+GS_X128_F gs_x128_v_f64_32 gs_x128_const_f64_32(double x) {
+    __m128d t1 = _mm_set1_pd(x);
     gs_x128_v_f64_32 r;
     r.r0 = t1;
     r.r1 = t1;
@@ -10538,12 +10633,12 @@ GS_X128_F gs_x128_v_i64_32 gs_x128_zero_i64_32(void) {
 }
 #define gs_x128_zero_u64_32 gs_x128_zero_i64_32
 GS_X128_F gs_x128_v_f32_32 gs_x128_zero_f32_32(void) {
-    return _mm_castsi128_ps(_mm_shuffle_epi32(_mm_castps_si128(_mm_set_ss(0.0f)), 0));
+    return GS_XFSPLAT_PS128(0.0f);
 }
 GS_X128_F gs_x128_v_f64_32 gs_x128_zero_f64_32(void) {
     gs_x128_v_f64_32 r;
-    r.r0 = _mm_castsi128_pd(_mm_shuffle_epi32(_mm_castpd_si128(_mm_set_sd(0.0)), 0x44));
-    r.r1 = _mm_castsi128_pd(_mm_shuffle_epi32(_mm_castpd_si128(_mm_set_sd(0.0)), 0x44));
+    r.r0 = GS_XFSPLAT_PD128(0.0);
+    r.r1 = GS_XFSPLAT_PD128(0.0);
     return r;
 }
 GS_X128_F gs_x128_v_i8_32 gs_x128_iota_i8_32(void) {
@@ -14318,10 +14413,24 @@ GS_X128_F gs_x128_v_i32_64 gs_x128_splat_i32_64(int32_t x) {
 #define gs_x128_splat_u32_64 gs_x128_splat_i32_64
 #define gs_x128_splat_u64_64 gs_x128_splat_i64_64
 GS_X128_F gs_x128_v_f32_64 gs_x128_splat_f32_64(float x) {
-    return _mm_castsi128_ps(_mm_shuffle_epi32(_mm_castps_si128(_mm_set_ss(x)), 0));
+    return GS_XFSPLAT_PS128(x);
 }
 GS_X128_F gs_x128_v_f64_64 gs_x128_splat_f64_64(double x) {
-    return _mm_castsi128_pd(_mm_shuffle_epi32(_mm_castpd_si128(_mm_set_sd(x)), 0x44));
+    return GS_XFSPLAT_PD128(x);
+}
+#define gs_x128_const_i8_64 gs_x128_splat_i8_64
+#define gs_x128_const_u8_64 gs_x128_const_i8_64
+#define gs_x128_const_i16_64 gs_x128_splat_i16_64
+#define gs_x128_const_u16_64 gs_x128_const_i16_64
+#define gs_x128_const_i32_64 gs_x128_splat_i32_64
+#define gs_x128_const_u32_64 gs_x128_const_i32_64
+#define gs_x128_const_i64_64 gs_x128_splat_i64_64
+#define gs_x128_const_u64_64 gs_x128_const_i64_64
+GS_X128_F gs_x128_v_f32_64 gs_x128_const_f32_64(float x) {
+    return _mm_set1_ps(x);
+}
+GS_X128_F gs_x128_v_f64_64 gs_x128_const_f64_64(double x) {
+    return _mm_set1_pd(x);
 }
 GS_X128_F gs_x128_v_i8_64 gs_x128_zero_i8_64(void) {
     return _mm_setzero_si128();
@@ -14340,10 +14449,10 @@ GS_X128_F gs_x128_v_i64_64 gs_x128_zero_i64_64(void) {
 }
 #define gs_x128_zero_u64_64 gs_x128_zero_i64_64
 GS_X128_F gs_x128_v_f32_64 gs_x128_zero_f32_64(void) {
-    return _mm_castsi128_ps(_mm_shuffle_epi32(_mm_castps_si128(_mm_set_ss(0.0f)), 0));
+    return GS_XFSPLAT_PS128(0.0f);
 }
 GS_X128_F gs_x128_v_f64_64 gs_x128_zero_f64_64(void) {
-    return _mm_castsi128_pd(_mm_shuffle_epi32(_mm_castpd_si128(_mm_set_sd(0.0)), 0x44));
+    return GS_XFSPLAT_PD128(0.0);
 }
 GS_X128_F gs_x128_v_i8_64 gs_x128_iota_i8_64(void) {
     return _mm_setr_epi32(256, 0, 0, 0);
@@ -18007,7 +18116,7 @@ GS_X256_F gs_x256_v_i64_8 gs_x256_splat_i64_8(int64_t x) {
 }
 #define gs_x256_splat_u64_8 gs_x256_splat_i64_8
 GS_X256_F gs_x256_v_f32_8 gs_x256_splat_f32_8(float x) {
-    __m256 t1 = _mm256_castsi256_ps(_mm256_broadcastd_epi32(_mm_castps_si128(_mm_set_ss(x))));
+    __m256 t1 = GS_XFSPLAT_PS256(x);
     gs_x256_v_f32_8 r;
     r.r0 = t1;
     r.r1 = t1;
@@ -18016,7 +18125,37 @@ GS_X256_F gs_x256_v_f32_8 gs_x256_splat_f32_8(float x) {
     return r;
 }
 GS_X256_F gs_x256_v_f64_8 gs_x256_splat_f64_8(double x) {
-    __m256d t1 = _mm256_castsi256_pd(_mm256_broadcastq_epi64(_mm_castpd_si128(_mm_set_sd(x))));
+    __m256d t1 = GS_XFSPLAT_PD256(x);
+    gs_x256_v_f64_8 r;
+    r.r0 = t1;
+    r.r1 = t1;
+    r.r2 = t1;
+    r.r3 = t1;
+    r.r4 = t1;
+    r.r5 = t1;
+    r.r6 = t1;
+    r.r7 = t1;
+    return r;
+}
+#define gs_x256_const_i8_8 gs_x256_splat_i8_8
+#define gs_x256_const_u8_8 gs_x256_const_i8_8
+#define gs_x256_const_i16_8 gs_x256_splat_i16_8
+#define gs_x256_const_u16_8 gs_x256_const_i16_8
+#define gs_x256_const_i32_8 gs_x256_splat_i32_8
+#define gs_x256_const_u32_8 gs_x256_const_i32_8
+#define gs_x256_const_i64_8 gs_x256_splat_i64_8
+#define gs_x256_const_u64_8 gs_x256_const_i64_8
+GS_X256_F gs_x256_v_f32_8 gs_x256_const_f32_8(float x) {
+    __m256 t1 = _mm256_set1_ps(x);
+    gs_x256_v_f32_8 r;
+    r.r0 = t1;
+    r.r1 = t1;
+    r.r2 = t1;
+    r.r3 = t1;
+    return r;
+}
+GS_X256_F gs_x256_v_f64_8 gs_x256_const_f64_8(double x) {
+    __m256d t1 = _mm256_set1_pd(x);
     gs_x256_v_f64_8 r;
     r.r0 = t1;
     r.r1 = t1;
@@ -18063,22 +18202,22 @@ GS_X256_F gs_x256_v_i64_8 gs_x256_zero_i64_8(void) {
 #define gs_x256_zero_u64_8 gs_x256_zero_i64_8
 GS_X256_F gs_x256_v_f32_8 gs_x256_zero_f32_8(void) {
     gs_x256_v_f32_8 r;
-    r.r0 = _mm256_castsi256_ps(_mm256_broadcastd_epi32(_mm_castps_si128(_mm_set_ss(0.0f))));
-    r.r1 = _mm256_castsi256_ps(_mm256_broadcastd_epi32(_mm_castps_si128(_mm_set_ss(0.0f))));
-    r.r2 = _mm256_castsi256_ps(_mm256_broadcastd_epi32(_mm_castps_si128(_mm_set_ss(0.0f))));
-    r.r3 = _mm256_castsi256_ps(_mm256_broadcastd_epi32(_mm_castps_si128(_mm_set_ss(0.0f))));
+    r.r0 = GS_XFSPLAT_PS256(0.0f);
+    r.r1 = GS_XFSPLAT_PS256(0.0f);
+    r.r2 = GS_XFSPLAT_PS256(0.0f);
+    r.r3 = GS_XFSPLAT_PS256(0.0f);
     return r;
 }
 GS_X256_F gs_x256_v_f64_8 gs_x256_zero_f64_8(void) {
     gs_x256_v_f64_8 r;
-    r.r0 = _mm256_castsi256_pd(_mm256_broadcastq_epi64(_mm_castpd_si128(_mm_set_sd(0.0))));
-    r.r1 = _mm256_castsi256_pd(_mm256_broadcastq_epi64(_mm_castpd_si128(_mm_set_sd(0.0))));
-    r.r2 = _mm256_castsi256_pd(_mm256_broadcastq_epi64(_mm_castpd_si128(_mm_set_sd(0.0))));
-    r.r3 = _mm256_castsi256_pd(_mm256_broadcastq_epi64(_mm_castpd_si128(_mm_set_sd(0.0))));
-    r.r4 = _mm256_castsi256_pd(_mm256_broadcastq_epi64(_mm_castpd_si128(_mm_set_sd(0.0))));
-    r.r5 = _mm256_castsi256_pd(_mm256_broadcastq_epi64(_mm_castpd_si128(_mm_set_sd(0.0))));
-    r.r6 = _mm256_castsi256_pd(_mm256_broadcastq_epi64(_mm_castpd_si128(_mm_set_sd(0.0))));
-    r.r7 = _mm256_castsi256_pd(_mm256_broadcastq_epi64(_mm_castpd_si128(_mm_set_sd(0.0))));
+    r.r0 = GS_XFSPLAT_PD256(0.0);
+    r.r1 = GS_XFSPLAT_PD256(0.0);
+    r.r2 = GS_XFSPLAT_PD256(0.0);
+    r.r3 = GS_XFSPLAT_PD256(0.0);
+    r.r4 = GS_XFSPLAT_PD256(0.0);
+    r.r5 = GS_XFSPLAT_PD256(0.0);
+    r.r6 = GS_XFSPLAT_PD256(0.0);
+    r.r7 = GS_XFSPLAT_PD256(0.0);
     return r;
 }
 #define gs_x256_iota_u8_8 gs_x256_iota_i8_8
@@ -22553,14 +22692,38 @@ GS_X256_F gs_x256_v_i64_16 gs_x256_splat_i64_16(int64_t x) {
 }
 #define gs_x256_splat_u64_16 gs_x256_splat_i64_16
 GS_X256_F gs_x256_v_f32_16 gs_x256_splat_f32_16(float x) {
-    __m256 t1 = _mm256_castsi256_ps(_mm256_broadcastd_epi32(_mm_castps_si128(_mm_set_ss(x))));
+    __m256 t1 = GS_XFSPLAT_PS256(x);
     gs_x256_v_f32_16 r;
     r.r0 = t1;
     r.r1 = t1;
     return r;
 }
 GS_X256_F gs_x256_v_f64_16 gs_x256_splat_f64_16(double x) {
-    __m256d t1 = _mm256_castsi256_pd(_mm256_broadcastq_epi64(_mm_castpd_si128(_mm_set_sd(x))));
+    __m256d t1 = GS_XFSPLAT_PD256(x);
+    gs_x256_v_f64_16 r;
+    r.r0 = t1;
+    r.r1 = t1;
+    r.r2 = t1;
+    r.r3 = t1;
+    return r;
+}
+#define gs_x256_const_i8_16 gs_x256_splat_i8_16
+#define gs_x256_const_u8_16 gs_x256_const_i8_16
+#define gs_x256_const_i16_16 gs_x256_splat_i16_16
+#define gs_x256_const_u16_16 gs_x256_const_i16_16
+#define gs_x256_const_i32_16 gs_x256_splat_i32_16
+#define gs_x256_const_u32_16 gs_x256_const_i32_16
+#define gs_x256_const_i64_16 gs_x256_splat_i64_16
+#define gs_x256_const_u64_16 gs_x256_const_i64_16
+GS_X256_F gs_x256_v_f32_16 gs_x256_const_f32_16(float x) {
+    __m256 t1 = _mm256_set1_ps(x);
+    gs_x256_v_f32_16 r;
+    r.r0 = t1;
+    r.r1 = t1;
+    return r;
+}
+GS_X256_F gs_x256_v_f64_16 gs_x256_const_f64_16(double x) {
+    __m256d t1 = _mm256_set1_pd(x);
     gs_x256_v_f64_16 r;
     r.r0 = t1;
     r.r1 = t1;
@@ -22594,16 +22757,16 @@ GS_X256_F gs_x256_v_i64_16 gs_x256_zero_i64_16(void) {
 #define gs_x256_zero_u64_16 gs_x256_zero_i64_16
 GS_X256_F gs_x256_v_f32_16 gs_x256_zero_f32_16(void) {
     gs_x256_v_f32_16 r;
-    r.r0 = _mm256_castsi256_ps(_mm256_broadcastd_epi32(_mm_castps_si128(_mm_set_ss(0.0f))));
-    r.r1 = _mm256_castsi256_ps(_mm256_broadcastd_epi32(_mm_castps_si128(_mm_set_ss(0.0f))));
+    r.r0 = GS_XFSPLAT_PS256(0.0f);
+    r.r1 = GS_XFSPLAT_PS256(0.0f);
     return r;
 }
 GS_X256_F gs_x256_v_f64_16 gs_x256_zero_f64_16(void) {
     gs_x256_v_f64_16 r;
-    r.r0 = _mm256_castsi256_pd(_mm256_broadcastq_epi64(_mm_castpd_si128(_mm_set_sd(0.0))));
-    r.r1 = _mm256_castsi256_pd(_mm256_broadcastq_epi64(_mm_castpd_si128(_mm_set_sd(0.0))));
-    r.r2 = _mm256_castsi256_pd(_mm256_broadcastq_epi64(_mm_castpd_si128(_mm_set_sd(0.0))));
-    r.r3 = _mm256_castsi256_pd(_mm256_broadcastq_epi64(_mm_castpd_si128(_mm_set_sd(0.0))));
+    r.r0 = GS_XFSPLAT_PD256(0.0);
+    r.r1 = GS_XFSPLAT_PD256(0.0);
+    r.r2 = GS_XFSPLAT_PD256(0.0);
+    r.r3 = GS_XFSPLAT_PD256(0.0);
     return r;
 }
 GS_X256_F gs_x256_v_i8_16 gs_x256_iota_i8_16(void) {
@@ -26746,10 +26909,28 @@ GS_X256_F gs_x256_v_i64_32 gs_x256_splat_i64_32(int64_t x) {
 }
 #define gs_x256_splat_u64_32 gs_x256_splat_i64_32
 GS_X256_F gs_x256_v_f32_32 gs_x256_splat_f32_32(float x) {
-    return _mm256_castsi256_ps(_mm256_broadcastd_epi32(_mm_castps_si128(_mm_set_ss(x))));
+    return GS_XFSPLAT_PS256(x);
 }
 GS_X256_F gs_x256_v_f64_32 gs_x256_splat_f64_32(double x) {
-    __m256d t1 = _mm256_castsi256_pd(_mm256_broadcastq_epi64(_mm_castpd_si128(_mm_set_sd(x))));
+    __m256d t1 = GS_XFSPLAT_PD256(x);
+    gs_x256_v_f64_32 r;
+    r.r0 = t1;
+    r.r1 = t1;
+    return r;
+}
+#define gs_x256_const_i8_32 gs_x256_splat_i8_32
+#define gs_x256_const_u8_32 gs_x256_const_i8_32
+#define gs_x256_const_i16_32 gs_x256_splat_i16_32
+#define gs_x256_const_u16_32 gs_x256_const_i16_32
+#define gs_x256_const_i32_32 gs_x256_splat_i32_32
+#define gs_x256_const_u32_32 gs_x256_const_i32_32
+#define gs_x256_const_i64_32 gs_x256_splat_i64_32
+#define gs_x256_const_u64_32 gs_x256_const_i64_32
+GS_X256_F gs_x256_v_f32_32 gs_x256_const_f32_32(float x) {
+    return _mm256_set1_ps(x);
+}
+GS_X256_F gs_x256_v_f64_32 gs_x256_const_f64_32(double x) {
+    __m256d t1 = _mm256_set1_pd(x);
     gs_x256_v_f64_32 r;
     r.r0 = t1;
     r.r1 = t1;
@@ -26775,12 +26956,12 @@ GS_X256_F gs_x256_v_i64_32 gs_x256_zero_i64_32(void) {
 }
 #define gs_x256_zero_u64_32 gs_x256_zero_i64_32
 GS_X256_F gs_x256_v_f32_32 gs_x256_zero_f32_32(void) {
-    return _mm256_castsi256_ps(_mm256_broadcastd_epi32(_mm_castps_si128(_mm_set_ss(0.0f))));
+    return GS_XFSPLAT_PS256(0.0f);
 }
 GS_X256_F gs_x256_v_f64_32 gs_x256_zero_f64_32(void) {
     gs_x256_v_f64_32 r;
-    r.r0 = _mm256_castsi256_pd(_mm256_broadcastq_epi64(_mm_castpd_si128(_mm_set_sd(0.0))));
-    r.r1 = _mm256_castsi256_pd(_mm256_broadcastq_epi64(_mm_castpd_si128(_mm_set_sd(0.0))));
+    r.r0 = GS_XFSPLAT_PD256(0.0);
+    r.r1 = GS_XFSPLAT_PD256(0.0);
     return r;
 }
 GS_X256_F gs_x256_v_i8_32 gs_x256_iota_i8_32(void) {
@@ -30512,10 +30693,24 @@ GS_X256_F gs_x256_v_i32_64 gs_x256_splat_i32_64(int32_t x) {
 #define gs_x256_splat_u32_64 gs_x256_splat_i32_64
 #define gs_x256_splat_u64_64 gs_x256_splat_i64_64
 GS_X256_F gs_x256_v_f32_64 gs_x256_splat_f32_64(float x) {
-    return _mm_castsi128_ps(_mm_shuffle_epi32(_mm_castps_si128(_mm_set_ss(x)), 0));
+    return GS_XFSPLAT_PS128(x);
 }
 GS_X256_F gs_x256_v_f64_64 gs_x256_splat_f64_64(double x) {
-    return _mm256_castsi256_pd(_mm256_broadcastq_epi64(_mm_castpd_si128(_mm_set_sd(x))));
+    return GS_XFSPLAT_PD256(x);
+}
+#define gs_x256_const_i8_64 gs_x256_splat_i8_64
+#define gs_x256_const_u8_64 gs_x256_const_i8_64
+#define gs_x256_const_i16_64 gs_x256_splat_i16_64
+#define gs_x256_const_u16_64 gs_x256_const_i16_64
+#define gs_x256_const_i32_64 gs_x256_splat_i32_64
+#define gs_x256_const_u32_64 gs_x256_const_i32_64
+#define gs_x256_const_i64_64 gs_x256_splat_i64_64
+#define gs_x256_const_u64_64 gs_x256_const_i64_64
+GS_X256_F gs_x256_v_f32_64 gs_x256_const_f32_64(float x) {
+    return _mm_set1_ps(x);
+}
+GS_X256_F gs_x256_v_f64_64 gs_x256_const_f64_64(double x) {
+    return _mm256_set1_pd(x);
 }
 GS_X256_F gs_x256_v_i8_64 gs_x256_zero_i8_64(void) {
     return _mm_setzero_si128();
@@ -30534,10 +30729,10 @@ GS_X256_F gs_x256_v_i64_64 gs_x256_zero_i64_64(void) {
 }
 #define gs_x256_zero_u64_64 gs_x256_zero_i64_64
 GS_X256_F gs_x256_v_f32_64 gs_x256_zero_f32_64(void) {
-    return _mm_castsi128_ps(_mm_shuffle_epi32(_mm_castps_si128(_mm_set_ss(0.0f)), 0));
+    return GS_XFSPLAT_PS128(0.0f);
 }
 GS_X256_F gs_x256_v_f64_64 gs_x256_zero_f64_64(void) {
-    return _mm256_castsi256_pd(_mm256_broadcastq_epi64(_mm_castpd_si128(_mm_set_sd(0.0))));
+    return GS_XFSPLAT_PD256(0.0);
 }
 GS_X256_F gs_x256_v_i8_64 gs_x256_iota_i8_64(void) {
     return _mm_setr_epi32(50462976, 0, 0, 0);
@@ -34120,7 +34315,7 @@ GS_X512_F gs_x512_v_i64_8 gs_x512_splat_i64_8(int64_t x) {
 }
 #define gs_x512_splat_u64_8 gs_x512_splat_i64_8
 GS_X512_F gs_x512_v_f32_8 gs_x512_splat_f32_8(float x) {
-    __m512 t1 = _mm512_castsi512_ps(_mm512_broadcastd_epi32(_mm_castps_si128(_mm_set_ss(x))));
+    __m512 t1 = GS_XFSPLAT_PS512(x);
     gs_x512_v_f32_8 r;
     r.r0 = t1;
     r.r1 = t1;
@@ -34129,7 +34324,37 @@ GS_X512_F gs_x512_v_f32_8 gs_x512_splat_f32_8(float x) {
     return r;
 }
 GS_X512_F gs_x512_v_f64_8 gs_x512_splat_f64_8(double x) {
-    __m512d t1 = _mm512_castsi512_pd(_mm512_broadcastq_epi64(_mm_castpd_si128(_mm_set_sd(x))));
+    __m512d t1 = GS_XFSPLAT_PD512(x);
+    gs_x512_v_f64_8 r;
+    r.r0 = t1;
+    r.r1 = t1;
+    r.r2 = t1;
+    r.r3 = t1;
+    r.r4 = t1;
+    r.r5 = t1;
+    r.r6 = t1;
+    r.r7 = t1;
+    return r;
+}
+#define gs_x512_const_i8_8 gs_x512_splat_i8_8
+#define gs_x512_const_u8_8 gs_x512_const_i8_8
+#define gs_x512_const_i16_8 gs_x512_splat_i16_8
+#define gs_x512_const_u16_8 gs_x512_const_i16_8
+#define gs_x512_const_i32_8 gs_x512_splat_i32_8
+#define gs_x512_const_u32_8 gs_x512_const_i32_8
+#define gs_x512_const_i64_8 gs_x512_splat_i64_8
+#define gs_x512_const_u64_8 gs_x512_const_i64_8
+GS_X512_F gs_x512_v_f32_8 gs_x512_const_f32_8(float x) {
+    __m512 t1 = _mm512_set1_ps(x);
+    gs_x512_v_f32_8 r;
+    r.r0 = t1;
+    r.r1 = t1;
+    r.r2 = t1;
+    r.r3 = t1;
+    return r;
+}
+GS_X512_F gs_x512_v_f64_8 gs_x512_const_f64_8(double x) {
+    __m512d t1 = _mm512_set1_pd(x);
     gs_x512_v_f64_8 r;
     r.r0 = t1;
     r.r1 = t1;
@@ -34176,22 +34401,22 @@ GS_X512_F gs_x512_v_i64_8 gs_x512_zero_i64_8(void) {
 #define gs_x512_zero_u64_8 gs_x512_zero_i64_8
 GS_X512_F gs_x512_v_f32_8 gs_x512_zero_f32_8(void) {
     gs_x512_v_f32_8 r;
-    r.r0 = _mm512_castsi512_ps(_mm512_broadcastd_epi32(_mm_castps_si128(_mm_set_ss(0.0f))));
-    r.r1 = _mm512_castsi512_ps(_mm512_broadcastd_epi32(_mm_castps_si128(_mm_set_ss(0.0f))));
-    r.r2 = _mm512_castsi512_ps(_mm512_broadcastd_epi32(_mm_castps_si128(_mm_set_ss(0.0f))));
-    r.r3 = _mm512_castsi512_ps(_mm512_broadcastd_epi32(_mm_castps_si128(_mm_set_ss(0.0f))));
+    r.r0 = GS_XFSPLAT_PS512(0.0f);
+    r.r1 = GS_XFSPLAT_PS512(0.0f);
+    r.r2 = GS_XFSPLAT_PS512(0.0f);
+    r.r3 = GS_XFSPLAT_PS512(0.0f);
     return r;
 }
 GS_X512_F gs_x512_v_f64_8 gs_x512_zero_f64_8(void) {
     gs_x512_v_f64_8 r;
-    r.r0 = _mm512_castsi512_pd(_mm512_broadcastq_epi64(_mm_castpd_si128(_mm_set_sd(0.0))));
-    r.r1 = _mm512_castsi512_pd(_mm512_broadcastq_epi64(_mm_castpd_si128(_mm_set_sd(0.0))));
-    r.r2 = _mm512_castsi512_pd(_mm512_broadcastq_epi64(_mm_castpd_si128(_mm_set_sd(0.0))));
-    r.r3 = _mm512_castsi512_pd(_mm512_broadcastq_epi64(_mm_castpd_si128(_mm_set_sd(0.0))));
-    r.r4 = _mm512_castsi512_pd(_mm512_broadcastq_epi64(_mm_castpd_si128(_mm_set_sd(0.0))));
-    r.r5 = _mm512_castsi512_pd(_mm512_broadcastq_epi64(_mm_castpd_si128(_mm_set_sd(0.0))));
-    r.r6 = _mm512_castsi512_pd(_mm512_broadcastq_epi64(_mm_castpd_si128(_mm_set_sd(0.0))));
-    r.r7 = _mm512_castsi512_pd(_mm512_broadcastq_epi64(_mm_castpd_si128(_mm_set_sd(0.0))));
+    r.r0 = GS_XFSPLAT_PD512(0.0);
+    r.r1 = GS_XFSPLAT_PD512(0.0);
+    r.r2 = GS_XFSPLAT_PD512(0.0);
+    r.r3 = GS_XFSPLAT_PD512(0.0);
+    r.r4 = GS_XFSPLAT_PD512(0.0);
+    r.r5 = GS_XFSPLAT_PD512(0.0);
+    r.r6 = GS_XFSPLAT_PD512(0.0);
+    r.r7 = GS_XFSPLAT_PD512(0.0);
     return r;
 }
 GS_X512_F gs_x512_v_i8_8 gs_x512_iota_i8_8(void) {
@@ -38298,14 +38523,38 @@ GS_X512_F gs_x512_v_i64_16 gs_x512_splat_i64_16(int64_t x) {
 }
 #define gs_x512_splat_u64_16 gs_x512_splat_i64_16
 GS_X512_F gs_x512_v_f32_16 gs_x512_splat_f32_16(float x) {
-    __m512 t1 = _mm512_castsi512_ps(_mm512_broadcastd_epi32(_mm_castps_si128(_mm_set_ss(x))));
+    __m512 t1 = GS_XFSPLAT_PS512(x);
     gs_x512_v_f32_16 r;
     r.r0 = t1;
     r.r1 = t1;
     return r;
 }
 GS_X512_F gs_x512_v_f64_16 gs_x512_splat_f64_16(double x) {
-    __m512d t1 = _mm512_castsi512_pd(_mm512_broadcastq_epi64(_mm_castpd_si128(_mm_set_sd(x))));
+    __m512d t1 = GS_XFSPLAT_PD512(x);
+    gs_x512_v_f64_16 r;
+    r.r0 = t1;
+    r.r1 = t1;
+    r.r2 = t1;
+    r.r3 = t1;
+    return r;
+}
+#define gs_x512_const_i8_16 gs_x512_splat_i8_16
+#define gs_x512_const_u8_16 gs_x512_const_i8_16
+#define gs_x512_const_i16_16 gs_x512_splat_i16_16
+#define gs_x512_const_u16_16 gs_x512_const_i16_16
+#define gs_x512_const_i32_16 gs_x512_splat_i32_16
+#define gs_x512_const_u32_16 gs_x512_const_i32_16
+#define gs_x512_const_i64_16 gs_x512_splat_i64_16
+#define gs_x512_const_u64_16 gs_x512_const_i64_16
+GS_X512_F gs_x512_v_f32_16 gs_x512_const_f32_16(float x) {
+    __m512 t1 = _mm512_set1_ps(x);
+    gs_x512_v_f32_16 r;
+    r.r0 = t1;
+    r.r1 = t1;
+    return r;
+}
+GS_X512_F gs_x512_v_f64_16 gs_x512_const_f64_16(double x) {
+    __m512d t1 = _mm512_set1_pd(x);
     gs_x512_v_f64_16 r;
     r.r0 = t1;
     r.r1 = t1;
@@ -38339,16 +38588,16 @@ GS_X512_F gs_x512_v_i64_16 gs_x512_zero_i64_16(void) {
 #define gs_x512_zero_u64_16 gs_x512_zero_i64_16
 GS_X512_F gs_x512_v_f32_16 gs_x512_zero_f32_16(void) {
     gs_x512_v_f32_16 r;
-    r.r0 = _mm512_castsi512_ps(_mm512_broadcastd_epi32(_mm_castps_si128(_mm_set_ss(0.0f))));
-    r.r1 = _mm512_castsi512_ps(_mm512_broadcastd_epi32(_mm_castps_si128(_mm_set_ss(0.0f))));
+    r.r0 = GS_XFSPLAT_PS512(0.0f);
+    r.r1 = GS_XFSPLAT_PS512(0.0f);
     return r;
 }
 GS_X512_F gs_x512_v_f64_16 gs_x512_zero_f64_16(void) {
     gs_x512_v_f64_16 r;
-    r.r0 = _mm512_castsi512_pd(_mm512_broadcastq_epi64(_mm_castpd_si128(_mm_set_sd(0.0))));
-    r.r1 = _mm512_castsi512_pd(_mm512_broadcastq_epi64(_mm_castpd_si128(_mm_set_sd(0.0))));
-    r.r2 = _mm512_castsi512_pd(_mm512_broadcastq_epi64(_mm_castpd_si128(_mm_set_sd(0.0))));
-    r.r3 = _mm512_castsi512_pd(_mm512_broadcastq_epi64(_mm_castpd_si128(_mm_set_sd(0.0))));
+    r.r0 = GS_XFSPLAT_PD512(0.0);
+    r.r1 = GS_XFSPLAT_PD512(0.0);
+    r.r2 = GS_XFSPLAT_PD512(0.0);
+    r.r3 = GS_XFSPLAT_PD512(0.0);
     return r;
 }
 GS_X512_F gs_x512_v_i8_16 gs_x512_iota_i8_16(void) {
@@ -41969,10 +42218,28 @@ GS_X512_F gs_x512_v_i64_32 gs_x512_splat_i64_32(int64_t x) {
 }
 #define gs_x512_splat_u64_32 gs_x512_splat_i64_32
 GS_X512_F gs_x512_v_f32_32 gs_x512_splat_f32_32(float x) {
-    return _mm512_castsi512_ps(_mm512_broadcastd_epi32(_mm_castps_si128(_mm_set_ss(x))));
+    return GS_XFSPLAT_PS512(x);
 }
 GS_X512_F gs_x512_v_f64_32 gs_x512_splat_f64_32(double x) {
-    __m512d t1 = _mm512_castsi512_pd(_mm512_broadcastq_epi64(_mm_castpd_si128(_mm_set_sd(x))));
+    __m512d t1 = GS_XFSPLAT_PD512(x);
+    gs_x512_v_f64_32 r;
+    r.r0 = t1;
+    r.r1 = t1;
+    return r;
+}
+#define gs_x512_const_i8_32 gs_x512_splat_i8_32
+#define gs_x512_const_u8_32 gs_x512_const_i8_32
+#define gs_x512_const_i16_32 gs_x512_splat_i16_32
+#define gs_x512_const_u16_32 gs_x512_const_i16_32
+#define gs_x512_const_i32_32 gs_x512_splat_i32_32
+#define gs_x512_const_u32_32 gs_x512_const_i32_32
+#define gs_x512_const_i64_32 gs_x512_splat_i64_32
+#define gs_x512_const_u64_32 gs_x512_const_i64_32
+GS_X512_F gs_x512_v_f32_32 gs_x512_const_f32_32(float x) {
+    return _mm512_set1_ps(x);
+}
+GS_X512_F gs_x512_v_f64_32 gs_x512_const_f64_32(double x) {
+    __m512d t1 = _mm512_set1_pd(x);
     gs_x512_v_f64_32 r;
     r.r0 = t1;
     r.r1 = t1;
@@ -41998,12 +42265,12 @@ GS_X512_F gs_x512_v_i64_32 gs_x512_zero_i64_32(void) {
 }
 #define gs_x512_zero_u64_32 gs_x512_zero_i64_32
 GS_X512_F gs_x512_v_f32_32 gs_x512_zero_f32_32(void) {
-    return _mm512_castsi512_ps(_mm512_broadcastd_epi32(_mm_castps_si128(_mm_set_ss(0.0f))));
+    return GS_XFSPLAT_PS512(0.0f);
 }
 GS_X512_F gs_x512_v_f64_32 gs_x512_zero_f64_32(void) {
     gs_x512_v_f64_32 r;
-    r.r0 = _mm512_castsi512_pd(_mm512_broadcastq_epi64(_mm_castpd_si128(_mm_set_sd(0.0))));
-    r.r1 = _mm512_castsi512_pd(_mm512_broadcastq_epi64(_mm_castpd_si128(_mm_set_sd(0.0))));
+    r.r0 = GS_XFSPLAT_PD512(0.0);
+    r.r1 = GS_XFSPLAT_PD512(0.0);
     return r;
 }
 GS_X512_F gs_x512_v_i8_32 gs_x512_iota_i8_32(void) {
@@ -45729,10 +45996,24 @@ GS_X512_F gs_x512_v_i64_64 gs_x512_splat_i64_64(int64_t x) {
 }
 #define gs_x512_splat_u64_64 gs_x512_splat_i64_64
 GS_X512_F gs_x512_v_f32_64 gs_x512_splat_f32_64(float x) {
-    return _mm256_castsi256_ps(_mm256_broadcastd_epi32(_mm_castps_si128(_mm_set_ss(x))));
+    return GS_XFSPLAT_PS256(x);
 }
 GS_X512_F gs_x512_v_f64_64 gs_x512_splat_f64_64(double x) {
-    return _mm512_castsi512_pd(_mm512_broadcastq_epi64(_mm_castpd_si128(_mm_set_sd(x))));
+    return GS_XFSPLAT_PD512(x);
+}
+#define gs_x512_const_i8_64 gs_x512_splat_i8_64
+#define gs_x512_const_u8_64 gs_x512_const_i8_64
+#define gs_x512_const_i16_64 gs_x512_splat_i16_64
+#define gs_x512_const_u16_64 gs_x512_const_i16_64
+#define gs_x512_const_i32_64 gs_x512_splat_i32_64
+#define gs_x512_const_u32_64 gs_x512_const_i32_64
+#define gs_x512_const_i64_64 gs_x512_splat_i64_64
+#define gs_x512_const_u64_64 gs_x512_const_i64_64
+GS_X512_F gs_x512_v_f32_64 gs_x512_const_f32_64(float x) {
+    return _mm256_set1_ps(x);
+}
+GS_X512_F gs_x512_v_f64_64 gs_x512_const_f64_64(double x) {
+    return _mm512_set1_pd(x);
 }
 GS_X512_F gs_x512_v_i8_64 gs_x512_zero_i8_64(void) {
     return _mm_setzero_si128();
@@ -45751,10 +46032,10 @@ GS_X512_F gs_x512_v_i64_64 gs_x512_zero_i64_64(void) {
 }
 #define gs_x512_zero_u64_64 gs_x512_zero_i64_64
 GS_X512_F gs_x512_v_f32_64 gs_x512_zero_f32_64(void) {
-    return _mm256_castsi256_ps(_mm256_broadcastd_epi32(_mm_castps_si128(_mm_set_ss(0.0f))));
+    return GS_XFSPLAT_PS256(0.0f);
 }
 GS_X512_F gs_x512_v_f64_64 gs_x512_zero_f64_64(void) {
-    return _mm512_castsi512_pd(_mm512_broadcastq_epi64(_mm_castpd_si128(_mm_set_sd(0.0))));
+    return GS_XFSPLAT_PD512(0.0);
 }
 GS_X512_F gs_x512_v_i8_64 gs_x512_iota_i8_64(void) {
     return _mm_setr_epi32(50462976, 117835012, 0, 0);

@@ -1,8 +1,8 @@
 // 0 + x in a `simd for` lowered to lanes, with x -0.0 in some lanes: the
 // sum is +0.0, so 1 / sum is inf. MSVC folds a vector add of a constant
 // +0.0 to its other operand (test/spmd_fuzz_issues/MSVC_REPORT_add_zero.md),
-// so the lane layer's float splats and zeros are integer broadcasts it does
-// not take for zeros (scripts/gen_spmd_intrin.py, Reg.fzero_hidden).
+// so under it the lane layer's float splats and zeros are integer broadcasts
+// it does not take for zeros (GS_XFSPLAT_* in runtime_lanes.h).
 
 import std;
 import math;

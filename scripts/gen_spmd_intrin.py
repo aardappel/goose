@@ -246,19 +246,10 @@ class Reg:
             return f"{self.p}_set1_epi64{'' if self.rb == 512 else 'x'}(({c})({v}))"
         return f"{self.p}_set1_{self.e}(({c})({v}))"
 
-    def fzero_hidden(self, v):
-        """A float register of v in every lane, broadcast as an integer. cl
-        (19.14 through at least 19.51) folds a vector add of a constant +0.0
-        to its other operand, which is wrong where that is -0.0
-        (test/spmd_fuzz_issues/MSVC_REPORT_add_zero.md); a zero broadcast this
-        way it does not know for one, and the add is computed. A variable
-        costs the one broadcast set1 costs; a constant is broadcast from
-        memory once, where set1's would be a memory operand of each use."""
-        sx = f"_mm_set_s{self.e[1]}({v})"
-        if self.rb == 128:
-            return self.fromi(f"_mm_shuffle_epi32(_mm_cast{self.e}_si128({sx}), {'0x44' if self.B == 64 else '0'})")
-        q = "q_epi64" if self.B == 64 else "d_epi32"
-        return self.fromi(f"{self.p}_broadcast{q}(_mm_cast{self.e}_si128({sx}))")
+    def fsplat(self, v):
+        """A float register of v in every lane where v may be a +0.0 the C
+        compiler knows (GS_XFSPLAT_* in the header)."""
+        return f"GS_XFSPLAT_{self.e.upper()}{self.rb}({v})"
 
     def ones(self):
         return f"{self.p}_set1_epi32(-1)"
@@ -588,9 +579,8 @@ def gen_splat(lv, T, U):
     ly = lv.lay(T, U)
     r = Reg(lv, ly.rb, T)
     b = Body()
-    # A float splat or zero hides a +0.0 from MSVC (Reg.fzero_hidden): the
-    # compiler's operands that are constants come from these.
-    s = r.fzero_hidden("x") if isf(T) else r.set1("x")
+    # x may be a zero the C compiler knows, whatever it is to Goose.
+    s = r.fsplat("x") if isf(T) else r.set1("x")
     if ly.n == 1:
         b(f"return {s};")
     else:
@@ -599,11 +589,26 @@ def gen_splat(lv, T, U):
     return lv.fn(lv.name("splat", T, U), lv.vt(T, U), [f"{CT[T]} x"], b)
 
 
+def gen_const(lv, T, U):
+    """gs_vconst: a literal that is not zero at T in every lane, as set1."""
+    if not isf(T):
+        return lv.alias(lv.name("const", T, U), lv.need("splat", T, U))
+    ly = lv.lay(T, U)
+    r = Reg(lv, ly.rb, T)
+    b = Body()
+    if ly.n == 1:
+        b(f"return {r.set1('x')};")
+    else:
+        x = b.tmp(regtype(ly.rb, T), r.set1("x"))
+        lv.ret(b, T, U, [x] * ly.n)
+    return lv.fn(lv.name("const", T, U), lv.vt(T, U), [f"{CT[T]} x"], b)
+
+
 def gen_zero(lv, T, U):
     ly = lv.lay(T, U)
     r = Reg(lv, ly.rb, T)
     b = Body()
-    zero = r.fzero_hidden("0.0f" if BITS[T] == 32 else "0.0") if isf(T) else r.zero()
+    zero = r.fsplat("0.0f" if BITS[T] == 32 else "0.0") if isf(T) else r.zero()
     lv.ret(b, T, U, [zero] * ly.n)
     return lv.fn(lv.name("zero", T, U), lv.vt(T, U), [], b)
 
@@ -1601,6 +1606,7 @@ def _any(T):
 # op: (generator, which T, shared between the signed and unsigned type of a width)
 OPS = {
     "splat": (gen_splat, _any, True),
+    "const": (gen_const, _any, True),
     "zero": (gen_zero, _any, True),
     "iota": (gen_iota, _any, True),
     "lin": (gen_lin, _ints, True),
@@ -1845,6 +1851,28 @@ static __inline int gs_simd_level(void) {
 #define GS_XSLOW static __attribute__((noinline, unused))
 #define GS_XHELP static __attribute__((noinline, unused))
 #endif
+/* A float in every lane where it may be a +0.0 the C compiler knows: a
+   splat of anything but a literal that is not zero (gs_vconst), and a zero.
+   MSVC, from 19.14 through the 19.52 preview, folds a vector add of a
+   constant +0.0 to its other operand, which is wrong where that is -0.0
+   (test/spmd_fuzz_issues/MSVC_REPORT_add_zero.md). An integer broadcast of
+   the scalar it does not take for a constant, and the add is computed; a
+   variable costs the one broadcast set1 costs. */
+#if defined(_MSC_VER) && !defined(__clang__)
+#define GS_XFSPLAT_PS128(x) _mm_castsi128_ps(_mm_shuffle_epi32(_mm_castps_si128(_mm_set_ss(x)), 0))
+#define GS_XFSPLAT_PD128(x) _mm_castsi128_pd(_mm_shuffle_epi32(_mm_castpd_si128(_mm_set_sd(x)), 0x44))
+#define GS_XFSPLAT_PS256(x) _mm256_castsi256_ps(_mm256_broadcastd_epi32(_mm_castps_si128(_mm_set_ss(x))))
+#define GS_XFSPLAT_PD256(x) _mm256_castsi256_pd(_mm256_broadcastq_epi64(_mm_castpd_si128(_mm_set_sd(x))))
+#define GS_XFSPLAT_PS512(x) _mm512_castsi512_ps(_mm512_broadcastd_epi32(_mm_castps_si128(_mm_set_ss(x))))
+#define GS_XFSPLAT_PD512(x) _mm512_castsi512_pd(_mm512_broadcastq_epi64(_mm_castpd_si128(_mm_set_sd(x))))
+#else
+#define GS_XFSPLAT_PS128(x) _mm_set1_ps(x)
+#define GS_XFSPLAT_PD128(x) _mm_set1_pd(x)
+#define GS_XFSPLAT_PS256(x) _mm256_set1_ps(x)
+#define GS_XFSPLAT_PD256(x) _mm256_set1_pd(x)
+#define GS_XFSPLAT_PS512(x) _mm512_set1_ps(x)
+#define GS_XFSPLAT_PD512(x) _mm512_set1_pd(x)
+#endif
 /* A width above the translation unit's is built for a simd fn's version,
    under that version's target (clang; MSVC takes these intrinsics in any
    function). */
@@ -1882,6 +1910,7 @@ static __inline int gs_simd_level(void) {
 DISPATCH = r"""
 /* The vocabulary (runtime.h's lane layer has each one's meaning). */
 #define gs_vsplat(T, U, x) GS_XF(splat_##T##_##U)(x)
+#define gs_vconst(T, U, k) GS_XF(const_##T##_##U)(k)
 #define gs_viota(T, U) GS_XF(iota_##T##_##U)()
 #define gs_vzero(T, U) GS_XF(zero_##T##_##U)()
 #define gs_vlin(T, U, b, s) GS_XF(lin_##T##_##U)((uint64_t)(b), (uint64_t)(s))

@@ -1796,9 +1796,26 @@ struct Spmd {
         return u;
     }
 
+    // Whether x is a C number literal that is not zero as a float of t's
+    // width: what gs_vconst takes. Any other float splat may be a +0.0 the C
+    // compiler knows, which the intrinsics layer keeps from MSVC
+    // (runtime_lanes.h, test/spmd_fuzz_issues/MSVC_REPORT_add_zero.md).
+    static bool NonZeroLiteral(const string &x, const TypeExpr *t) {
+        auto s = x.c_str();
+        if (*s == '-') s++;
+        if (!isdigit((unsigned char)*s)) return false;
+        char *end;
+        auto d = strtod(s, &end);
+        if (*end == 'f' || *end == 'F') end++;
+        if (*end) return false;
+        return t->fltstorage == FS_F32 ? (float)d != 0 : d != 0;
+    }
+
     // v as a vector of `want`, converted as C converts a scalar.
     string ToVec(const Val &v, TypeExpr *want) {
         assert(IsNum(want));
+        if (v.sh == SU && want->kind == TY_FLT && NonZeroLiteral(v.s, want))
+            return cat("gs_vconst(", TN(want), ", ", U, ", (", cg.CT(want, false), ")(", v.s, "))");
         if (v.sh == SU) return cat("gs_vsplat(", TN(want), ", ", U, ", ", Scalar(v.s, want), ")");
         if (v.sh == SL) {
             if (IsInt(want)) return cat("gs_vlin(", TN(want), ", ", U, ", ", v.s, ", ", v.stride, ")");
@@ -2346,8 +2363,8 @@ struct Spmd {
             Val r { SV, cg.T(), tt };
             r.low = cg.T();
             r.all32 = cg.T();
-            auto lo = cat("gs_vsplat(", TN(st), ", ", U, ", -2147483648.0)");
-            auto hi = cat("gs_vsplat(", TN(st), ", ", U, ", 2147483648.0)");
+            auto lo = cat("gs_vconst(", TN(st), ", ", U, ", -2147483648.0)");
+            auto hi = cat("gs_vconst(", TN(st), ", ", U, ", 2147483648.0)");
             auto in = MOp2("and", Op2("ge", st, f, lo), Op2("lt", st, f, hi));
             L("int ", r.all32, " = !", Any(MOp1("not", in)), ";");
             L(VT(i32t), " ", r.low, ";");
@@ -3171,7 +3188,7 @@ struct Spmd {
             pl.t = ST(sd);
             t = vnarrow.count(sd) && !cg.spmdcheck ? i32t : sd->type;
         }
-        auto one = cat("gs_vsplat(", TN(t), ", ", U, ", 1)");
+        auto one = cat("gs_vconst(", TN(t), ", ", U, ", 1)");
         Val v { SV, NewV(t, Op2(i->op == T_INC ? "add" : "sub", t, ToVec(old, t), one)), t };
         if (Is<Ident>(i->lval)) CheckWrite(i, v, m, i->line);
         Store(pl, m, v);

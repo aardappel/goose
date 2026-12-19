@@ -1169,8 +1169,11 @@ GS_VDEFW(2) GS_VDEFW(4) GS_VDEFW(8) GS_VDEFW(16) GS_VDEFW(32) GS_VDEFW(64)
     GS_VIOTA32, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, \
     52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63
 
-/* x in every lane; lane l holding l; zero. */
+/* x in every lane; lane l holding l; zero. gs_vconst is gs_vsplat of a
+   literal that is not zero at T; a float splat that may be zero, the layer
+   in intrinsics spells another way for MSVC (runtime_lanes.h). */
 #define gs_vsplat(T, U, x) ((GS_V(T, U)){ GS_CAT(GS_VREP, GS_VW(U))(x) })
+#define gs_vconst(T, U, k) gs_vsplat(T, U, k)
 #define gs_viota(T, U) ((GS_V(T, U)){ GS_CAT(GS_VIOTA, GS_VW(U)) })
 #define gs_vzero(T, U) ((GS_V(T, U)){ 0 })
 /* Lane l holding b + l * s at T, an integer type, wrapping as T does. */

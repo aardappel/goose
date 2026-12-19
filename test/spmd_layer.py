@@ -218,8 +218,10 @@ def build_tests(V, U):
             # have shows here (MSVC's 0.0 + x is x, test/spmd_fuzz_issues).
             ks = ["0.0", "-0.0", "1.0", "-1.0", "INFINITY", "(-INFINITY)", "NAN", "2.5"]
             sfx = "f" if g.BITS[T] == 32 else ""
-            consts = [f"gs_vsplat({T}, {U}, ({ct})({k}{sfx if k[0].isdigit() or k[1:2].isdigit() else ''}))"
-                      for k in ks] + [f"gs_vzero({T}, {U})"]
+            lits = [f"({ct})({k}{sfx if k[0].isdigit() or k[1:2].isdigit() else ''})" for k in ks]
+            consts = [f"gs_vsplat({T}, {U}, {k})" for k in lits] + [f"gs_vzero({T}, {U})"]
+            # gs_vconst holds the ones that are not zero.
+            consts += [f"gs_vconst({T}, {U}, {k})" for k in lits[2:]]
             if ("i32", T) in g.domain("conv"):
                 consts.append(f"gs_vconv(i32, {T}, {U}, gs_vzero(i32, {U}))")
             # e: the edge values themselves, -0.0 among them, in every lane
@@ -247,6 +249,8 @@ def build_tests(V, U):
             P.test(f"vis_cmp_{T}_{U}", lines)
         P.test(f"splat_{T}_{U}", pre + [f"{ct} x = in_{T}[o * 11];"] + put(T, U, f"gs_vsplat({T}, {U}, x)"))
         P.test(f"zero_{T}_{U}", pre + put(T, U, f"gs_vzero({T}, {U})"))
+        P.test(f"const_{T}_{U}", pre + put(T, U, f"gs_vconst({T}, {U}, ({ct})3)") +
+               (put(T, U, f"gs_vconst({T}, {U}, ({ct})-2.5)") if g.isf(T) else []))
         if (T,) in g.domain("lin"):
             P.test(f"lin_{T}_{U}", pre + ["int64_t lb = in_i64[o * 13 + 5];"] +
                    put(T, U, f"gs_vlin({T}, {U}, lb, 1)") + put(T, U, f"gs_vlin({T}, {U}, lb, 3)") +
