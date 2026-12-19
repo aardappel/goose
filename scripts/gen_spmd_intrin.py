@@ -1356,26 +1356,21 @@ def field_scatter(lv, T, rb, a, offs, v, k=None):
     return f"{pfx(rb)}_mask_i32scatter_{e}((void *)({a}), {k}, {offs}, {v}, 1);"
 
 
+INLINE_LANES = 16   # lane-by-lane memory loops up to this many lanes are inlined
+
+
 def gen_loadf(lv, T, U):
     """The field of T, o bytes into elements of s bytes, of the GS_VW(U)
-    elements from b on."""
+    elements from b on: lane by lane, inlined where the lanes are few."""
     L = lv.V // U
-    ly = lv.lay(T, U)
     b = Body()
     b("uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;")
-    if native_field(lv, T, U):
-        b(f"if ((uint64_t)s <= 0x7fffffffu / {L}u) {{")
-        offs = b.tmp("__m512i" if ly.lpr == 16 else "__m256i" if ly.lpr == 8 else "__m128i",
-                     offsets(lv, ly.rb, ly.lpr))
-        body = Body()
-        lv.ret(body, T, U, [field_gather(lv, T, ly.rb, f"a + {k * ly.lpr}u * (uintptr_t)s", offs)
-                            for k in range(ly.n)])
-        for l in body.lines:
-            b("    " + l)
-        b("}")
-    b(f"{{ {CT[T]} ra[{L}];")
-    b(f"gs_xlanes_ldf(ra, a, s, ~0ull, {L}, sizeof(ra[0]));")
-    b(f"return {lv.need('load', T, U)}(ra); }}")
+    b(f"{CT[T]} ra[{L}];")
+    if L <= INLINE_LANES:
+        b(f"for (int l = 0; l < {L}; l++) memcpy(&ra[l], (const void *)(a + (uintptr_t)l * (uintptr_t)s), sizeof(ra[0]));")
+    else:
+        b(f"gs_xlanes_ldf(ra, a, s, ~0ull, {L}, sizeof(ra[0]));")
+    b(f"return {lv.need('load', T, U)}(ra);")
     return lv.fn(lv.name("loadf", T, U), lv.vt(T, U), ["const void *p", "int64_t s", "int64_t o", "int64_t b"], b)
 
 
@@ -1393,21 +1388,17 @@ def gen_loadf_m(lv, T, U):
 
 def gen_storef(lv, T, U, masked):
     L = lv.V // U
-    ly = lv.lay(T, U)
     b = Body()
     b("uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;")
-    if lv.k and native_field(lv, T, U):
-        b(f"if ((uint64_t)s <= 0x7fffffffu / {L}u) {{")
-        offs = b.tmp("__m512i" if ly.lpr == 16 else "__m256i" if ly.lpr == 8 else "__m128i",
-                     offsets(lv, ly.rb, ly.lpr))
-        ks = m_to_t(lv, b, U, T, "m") if masked else [None] * ly.n
-        for k, (v, km) in enumerate(zip(lv.regs(T, U, "v"), ks)):
-            b("    " + field_scatter(lv, T, ly.rb, f"a + {k * ly.lpr}u * (uintptr_t)s", offs, v, km))
-        b("    return;")
-        b("}")
-    b(f"{{ {CT[T]} va[{L}];")
+    b(f"{CT[T]} va[{L}];")
     b(f"{lv.need('store', T, U)}(va, v);")
-    b(f"gs_xlanes_stf(a, s, va, {lv.need('mbits', U) + '(m)' if masked else '~0ull'}, {L}, sizeof(va[0])); }}")
+    if L <= INLINE_LANES and not masked:
+        b(f"for (int l = 0; l < {L}; l++) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));")
+    elif L <= INLINE_LANES:
+        b(f"uint64_t mb = {lv.need('mbits', U)}(m);")
+        b(f"for (int l = 0; l < {L}; l++) if ((mb >> l) & 1) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));")
+    else:
+        b(f"gs_xlanes_stf(a, s, va, {lv.need('mbits', U) + '(m)' if masked else '~0ull'}, {L}, sizeof(va[0]));")
     params = ["void *p", "int64_t s", "int64_t o", "int64_t b"] + ([f"{lv.mt(U)} m"] if masked else []) + \
         [f"{lv.vt(T, U)} v"]
     return lv.fn(lv.name("storef_m" if masked else "storef", T, U), "void", params, b)
@@ -1463,6 +1454,22 @@ def gen_gather(lv, T, IT, U, field):
             mk = Reg(lv, rb, T).fromi("m")
             b(f"    return {pfx(rb)}_mask_{w}gather_{e}({z}, ({ct})p, ix, {mk}, {sc});")
         b("}")
+    if L <= INLINE_LANES:
+        # Every lane reads, the ones that are off element 0, which exists
+        # where a lane is on.
+        b(f"{{ {CT[T]} ra[{L}];")
+        b(f"{CT[IT]} ia[{L}];")
+        b(f"if (!{lv.need('any', U)}(m)) return {lv.need('zero', T, U)}();")
+        b(f"{lv.need('store', IT, U)}(ia, {lv.need('sel', IT, U)}(m, i, {lv.need('zero', IT, U)}()));")
+        if field:
+            b(f"for (int l = 0; l < {L}; l++) memcpy(&ra[l], (const char *)p + o + (int64_t)ia[l] * s, sizeof(ra[0]));")
+        else:
+            b(f"for (int l = 0; l < {L}; l++) ra[l] = ((const {CT[T]} *)p)[(int64_t)ia[l]];")
+        b("(void)n;")
+        b(f"return {lv.need('load', T, U)}(ra); }}")
+        params = ["const void *p", "int64_t n"] + (["int64_t s", "int64_t o"] if field else []) + \
+            [f"{lv.vt(IT, U)} i", f"{lv.mt(U)} m"]
+        return lv.fn(lv.name("gatherf" if field else "gather", T, IT, U), lv.vt(T, U), params, b)
     b(f"{{ {CT[T]} ra[{L}];")
     b(f"int64_t ia[{L}];")
     b(f"{lv.need('store', 'i64', U)}(ia, {lv.need('conv', IT, 'i64', U)}(i));")
