@@ -99,6 +99,40 @@ reproducer and the draft report. The layer sets a lane with a blend instead
 and Goose does not pass it. Goose's C outside the lane layer has no vectors
 under MSVC.
 
+## MSVC folds a vector add of +0.0 to the other operand
+
+Found December 18 2026 in lowered loops over the intrinsics lane layer:
+seed 8100254 of `--features all` (`k_i32 + sqrt(a2[i])` with `k_i32` 0 and
+`a2[i]` -0.0) and seed 8300116 of `--features stage2` (`V2d { k_u32, a1[i] }
++ o4[i]` with `k_u32` 0 and the `x` of `o4[i]` -0.0; its fields are f64).
+`msvc_add_zero.c` and `MSVC_REPORT_add_zero.md` are the reproducer and the
+draft report: from 19.14 to 19.51, cl at /O1 and /O2 compiles
+`_mm_add_pd(_mm_setzero_pd(), x)`, and every width and float type of it, as
+`x`, which is -0.0 where the sum is +0.0. No `/d2` switch stops it. Of the
+other identities tried on the same intrinsics, cl folds none.
+
+The lane layer's float splats and zeros broadcast the value as an integer
+(`Reg.fzero_hidden` in scripts/gen_spmd_intrin.py), which cl does not see
+as a zero; a variable costs the one broadcast set1 costs, and a constant
+the broadcast of its memory operand where cl does not take it out of the
+loop. The fixture `test/codegen/spmd_add_zero.goose` fails without it (at AVX2), and
+test/spmd_layer.py's `vis_*` tests give the layer's float operations
+operands the compiler sees: constants of both zeros, ones, infinities and
+NaN, and the same vector twice.
+
+## MSVC 19.51 takes most of an hour over one lowered loop at /arch:AVX2
+
+Seed 8100135 of `--features all`: cl 19.51 /O2 /arch:AVX2 builds the C with
+the lane layer on (`v145-spmd-avx2`) in over 40 minutes, where SSE2 and
+AVX-512 take a second. Its `simd for` holds nested loops with breaks and
+continues, lowered to many mask tests. Of cl's SSA switches,
+`/d2ssa-loop-iv-multi-exit-` (induction variables of loops with several
+exits, a pass 19.38 does not have) and `/d2ssa-cfg-jt-` (jump threading)
+each bring it to a second. Goose passes the first to cl 19.51 beside the
+other two (src/toolchain.h, scripts/toolchain.py); over bench/spmd's
+kernels at three levels it changes 96 of 46782 instructions in innermost
+loops. Not reduced to C of its own, and not reported.
+
 ## Not a bug: std's generics take the `&x` binder at its reference type
 
 `abs(x)` or `max(x, y)` with `x` the binder of `for &x in xs` instantiates the
