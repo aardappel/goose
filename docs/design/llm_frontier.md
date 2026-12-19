@@ -1916,9 +1916,9 @@ feature.
    a Goose programmer writes them, each leaving the scalar loop's results
    bit for bit, where the assertion lowering changes nothing on any body
    with a data-dependent loop in it. Under clang with AVX2 they run at
-   96% or more of ISPC's speed on eight of the ten that have an ISPC
-   version, and at 1.7 to 2 times its speed where the body has short
-   branches or the data is an array of structs. Goose's 64-bit integers,
+   ISPC's speed or better on seven of the ten that have an ISPC version,
+   and at 1.5 to 1.9 times its speed where the body has short branches or
+   the data is an array of structs. Goose's 64-bit integers,
    the one cost ISPC's 32-bit `int` does not have, are computed in 32-bit
    lanes wherever bounds-check elimination's ranges prove, or one test at
    the loop's entry shows, that they fit; the same ranges removed every
