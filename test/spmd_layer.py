@@ -177,6 +177,8 @@ def build_tests(V):
             ct = g.CT[T]
             a, b, c, d = (ld(T, U, n, offs.format(k=k)) for n, k in (("a", 0), ("b", 101), ("c", 53), ("d", 211)))
             pre = [f"const int W = {W};", "(void)W;"]
+            if not (has("load", T, U) and has("store", T, U)):
+                continue
             if has("load", T, U):
                 P.test(f"load_{T}_{U}", pre + [a] + put(T, U, "a"))
             for op in ("add", "sub", "mul", "div", "and", "or", "xor", "shl", "shr", "fmod"):
@@ -209,7 +211,7 @@ def build_tests(V):
             if has("i2m", T, U):
                 P.test(f"i2m_{T}_{U}", pre + [a, f"GS_VM({U}) m = gs_vi2m({T}, {U}, a);"] + putm(U, "m"))
             if has("divk", T, U):
-                ds = [7, -3, 1, 2, 100, -128] if T[0] == "i" else [7, 3, 1, 2, 100, 255]
+                ds = [7, -3, 1, 2, 100, -128, 64, -16] if T[0] == "i" else [7, 3, 1, 2, 100, 255, 64, 128]
                 lines = pre + [a]
                 for dv in ds:
                     lines += [f"{{ {ct} dv = ({ct})({dv});"] + put(T, U, f"gs_vdivk({T}, {U}, a, dv)") + \

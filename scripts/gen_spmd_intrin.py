@@ -802,16 +802,72 @@ def gen_shift(lv, op, T, U):
 
 
 def gen_divk(lv, T, U):
-    return slow(lv, "divk", T, U, {"a": (T, "v"), "d": (CT[T], "s")}, f"ra[l] = ({CT[T]})(aa[l] / d);")
+    """a / d for a d the compiler has seen is neither 0 nor -1 (and usually a
+    constant, which the inlined tests below fold): a shift for a power of
+    two; for lanes of up to 32 bits the quotient of the doubles, which is
+    exact (an error under half an ulp cannot carry a quotient below 2^53 to
+    the next integer, which is at least 1/|d| away); lane by lane else."""
+    B = BITS[T]
+    ly = lv.lay(T, U)
+    ct, uct = CT[T], CT[ut(T)]
+    b = Body()
+    if B >= 16:
+        r = Reg(lv, ly.rb, T)
+        p = r.p
+        b(f"if (d > 0 && (d & (d - 1)) == 0) {{")
+        b("    int k = 0;")
+        b(f"    while ((({uct})d >> k) != 1) k++;")
+        b("    {")
+        b("    __m128i c = _mm_cvtsi32_si128(k);")
+        ar = lv.regs(T, U, "a")
+        if isu(T):
+            exprs = [f"{p}_srl_epi{B}({a}, c)" for a in ar]
+        else:
+            # Toward zero: a negative lane biased by d - 1 first.
+            b(f"    __m128i cb = _mm_cvtsi32_si128({B} - k);")
+            exprs = []
+            for i, a in enumerate(ar):
+                sgn = f"{p}_srai_epi{B}({a}, {B - 1})" if (B < 64 or lv.k) else r.gt(r.zero(), a)
+                tv = b.tmp(regtype(ly.rb, T), f"{p}_add_epi{B}({a}, {p}_srl_epi{B}({sgn}, cb))")
+                if B < 64 or lv.k:
+                    exprs.append(f"{p}_sra_epi{B}({tv}, c)")
+                else:
+                    s = b.tmp(regtype(ly.rb, T), f"{p}_srl_epi64({r.set1('0x8000000000000000ull')}, c)")
+                    exprs.append(f"{p}_sub_epi64({r.ixor(f'{p}_srl_epi64({tv}, c)', s)}, {s})")
+        lines = Body()
+        lv.ret(lines, T, U, exprs)
+        for l in lines.lines:
+            b("    " + l)
+        b("    }")
+        b("}")
+    if B <= 32:
+        x = lv.need("conv", T, "f64", U)
+        dv = lv.need("div", "f64", U)
+        sp = lv.need("splat", "f64", U)
+        # Every quotient fits an i32: a u32's reaches 2^31 only for d = 1, a
+        # power of two.
+        b(f"{lv.vt('f64', U)} q = {dv}({x}(a), {sp}((double)d));")
+        b(f"return {lv.need('conv', 'i32', T, U)}({lv.need('cvtt', 'f64', U)}(q));")
+    else:
+        sl = slow(lv, "divkl", T, U, {"a": (T, "v"), "d": (ct, "s")}, f"ra[l] = ({ct})(aa[l] / d);")
+        b(f"return {sl}(a, d);")
+    return lv.fn(lv.name("divk", T, U), lv.vt(T, U), [f"{lv.vt(T, U)} a", f"{ct} d"], b)
 
 
 def gen_modk(lv, T, U):
+    """a - (a / d) * d, and for a signed T the Euclidean remainder: |d| added
+    to a negative one."""
+    ct, uct = CT[T], CT[ut(T)]
+    b = Body()
+    r = f"{lv.need('sub', T, U)}(a, {lv.need('mul', T, U)}({lv.need('divk', T, U)}(a, d), {lv.need('splat', T, U)}(d)))"
     if isu(T):
-        return slow(lv, "modk", T, U, {"a": (T, "v"), "d": (CT[T], "s")}, f"ra[l] = ({CT[T]})(aa[l] % d);")
-    u = CT[ut(T)]
-    return slow(lv, "modk", T, U, {"a": (T, "v"), "d": (CT[T], "s")},
-                f"{{ {CT[T]} r = ({CT[T]})(aa[l] % d); ra[l] = r < 0 ? ({CT[T]})(({u})r + q) : r; }}",
-                pre=[f"{u} q = d < 0 ? ({u})(0u - ({u})d) : ({u})d;"])
+        b(f"return {r};")
+    else:
+        b(f"{lv.vt(T, U)} r = {r};")
+        b(f"{ct} q = ({ct})(d < 0 ? ({uct})(0u - ({uct})d) : ({uct})d);")
+        b(f"return {lv.need('sel', T, U)}({lv.need('gt', T, U)}({lv.need('zero', T, U)}(), r), "
+          f"{lv.need('add', T, U)}(r, {lv.need('splat', T, U)}(q)), r);")
+    return lv.fn(lv.name("modk", T, U), lv.vt(T, U), [f"{lv.vt(T, U)} a", f"{ct} d"], b)
 
 
 def gen_divl(lv, op, T, U):
@@ -1083,6 +1139,24 @@ def gen_conv(lv, F, T, U):
     return lv.fn(name, lv.vt(T, U), [f"{lv.vt(F, U)} x"], b)
 
 
+def gen_cvtt(lv, F, U):
+    """The float lanes truncated to i32 by the hardware's conversion: right
+    for every lane within i32."""
+    lf = lv.lay(F, U)
+    r = Reg(lv, lf.rb, F)
+    b = Body()
+    xs = lv.regs(F, U, "x")
+    if BITS[F] == 32:
+        ys = [f"{r.p}_cvttps_epi32({x})" for x in xs]
+    else:
+        def ins(x, rb):
+            y = f"{pfx(rb)}_cvttpd_epi32({x})"
+            return (y, 32) if rb == 512 else (y, rb // 16)
+        ys = narrow(lv, b, xs, lf, 32, "", ins)
+    lv.ret(b, "i32", U, ys)
+    return lv.fn(lv.name("cvtt", F, U), lv.vt("i32", U), [f"{lv.vt(F, U)} x"], b)
+
+
 def gen_f2i(lv, F, T, U):
     """A float to the integer T as `as` converts it (gs_f2iwrap): the
     hardware's conversion where every lane is within i32, whose low bits are
@@ -1108,23 +1182,7 @@ def gen_f2i(lv, F, T, U):
             else:
                 both = f"{r.p}_and_{r.e}({r.p}_cmp_{r.e}({x}, lo, _CMP_GE_OQ), {r.p}_cmp_{r.e}({x}, hi, _CMP_LT_OQ))"
             conds.append(f"({r.p}_movemask_{r.e}({both}) & 0x{full:x}) == 0x{full:x}")
-    b(f"if ({' && '.join(conds)}) {{")
-    l32 = lv.lay("i32", U)
-    if BITS[F] == 32:
-        ys = [f"{r.p}_cvttps_epi32({x})" for x in xs]
-    else:
-        def ins(x, rb):
-            y = f"{pfx(rb)}_cvttpd_epi32({x})"
-            return (y, 32) if rb == 512 else (y, rb // 16)
-        ys = narrow(lv, b, xs, lf, 32, "", ins)
-    b(f"    {lv.vt('i32', U)} y;")
-    if l32.n == 1:
-        b(f"    y = {ys[0]};")
-    else:
-        for k, y in enumerate(ys):
-            b(f"    y.r{k} = {y};")
-    b(f"    return {lv.need('conv', 'i32', T, U)}(y);")
-    b("}")
+    b(f"if ({' && '.join(conds)}) return {lv.need('conv', 'i32', T, U)}({lv.need('cvtt', F, U)}(x));")
     sl = slow(lv, "f2il", F, U, {"x": (F, "v")}, f"ra[l] = ({CT[T]})gs_f2iwrap((double)xa[l]);",
               ret=T, args=[F, T, U])
     b(f"return {sl}(x);")
@@ -1189,7 +1247,7 @@ UOPS = {
     "mnot": gen_mnot, "msel": gen_msel, "any": gen_any, "mbits": gen_mbits, "idxlin_m": gen_idxlin_m,
 }
 TOPS = {"conv": gen_conv, "f2i": gen_f2i}
-FOPS = {"lin2f": gen_lin2f}
+FOPS = {"lin2f": gen_lin2f, "cvtt": gen_cvtt}
 
 
 def need(self, op, *args):
@@ -1246,6 +1304,9 @@ def fill_level(lv):
         if U <= 8:
             convs |= {"i64", "u64"}
         convs |= {"i32"}
+        # Division's doubles, at any unit, for the fallbacks and tests.
+        lv.need("load", "f64", U)
+        lv.need("store", "f64", U)
         for F in sorted(convs, key=TYPES.index):
             lv.need("load", F, U)
             lv.need("store", F, U)
@@ -1383,9 +1444,11 @@ static __inline int gs_simd_level(void) {
 #if defined(_MSC_VER) && !defined(__clang__)
 #define GS_XINL static __forceinline
 #define GS_XSLOW static __declspec(noinline)
+#define GS_XHELP static __declspec(noinline)
 #else
-#define GS_XINL static inline __attribute__((always_inline))
+#define GS_XINL static inline __attribute__((always_inline, unused))
 #define GS_XSLOW static __attribute__((noinline, unused))
+#define GS_XHELP static __attribute__((noinline, unused))
 #endif
 /* A width above the translation unit's is built for a simd fn's version,
    under that version's target (clang; MSVC takes these intrinsics in any
@@ -1465,16 +1528,16 @@ DISPATCH = r"""
    `size` bytes: element b + l of p into r[l], zero in the others; v[l] to
    element b + l of p; and the bounds check of b + l in an array of n, the
    lowest lane's failure first. */
-static GS_NOINLINE void gs_xlanes_ld(void *r, const void *p, int64_t b, uint64_t mb, int w, int size) {
+GS_XHELP void gs_xlanes_ld(void *r, const void *p, int64_t b, uint64_t mb, int w, int size) {
     memset(r, 0, (size_t)w * (size_t)size);
     for (int l = 0; l < w; l++)
         if ((mb >> l) & 1) memcpy((char *)r + l * size, (const char *)p + (b + l) * size, (size_t)size);
 }
-static GS_NOINLINE void gs_xlanes_st(void *p, int64_t b, const void *v, uint64_t mb, int w, int size) {
+GS_XHELP void gs_xlanes_st(void *p, int64_t b, const void *v, uint64_t mb, int w, int size) {
     for (int l = 0; l < w; l++)
         if ((mb >> l) & 1) memcpy((char *)p + (b + l) * size, (const char *)v + l * size, (size_t)size);
 }
-static GS_NOINLINE void gs_xidx_m(int64_t b, int64_t n, uint64_t mb, int w, const char *f, int ln) {
+GS_XHELP void gs_xidx_m(int64_t b, int64_t n, uint64_t mb, int w, const char *f, int ln) {
     for (int l = 0; l < w; l++)
         if (((mb >> l) & 1) && (uint64_t)b + (uint64_t)l >= (uint64_t)n)
             gs_idxfail((int64_t)((uint64_t)b + (uint64_t)l), n, f, ln);
@@ -1482,7 +1545,7 @@ static GS_NOINLINE void gs_xidx_m(int64_t b, int64_t n, uint64_t mb, int w, cons
 
 /* The bounds check of the elements b .. b + GS_VW(U) - 1 of an array of n,
    every lane on: the scalar check's failure for the lowest lane outside. */
-static GS_NOINLINE GS_NORETURN void gs_vidxfail(int64_t b, int64_t w, int64_t n,
+GS_XHELP GS_NORETURN void gs_vidxfail(int64_t b, int64_t w, int64_t n,
                                                 const char *file, int line) {
     for (int64_t l = 0; l < w; l++)
         if ((uint64_t)b + (uint64_t)l >= (uint64_t)n)
