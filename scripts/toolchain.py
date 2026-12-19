@@ -472,9 +472,16 @@ def find_ccs():
         cl = str(clpath) if clpath.exists() else shutil.which("cl")
         if cl:
             ver = _version_of(_first_line([cl], stderr_too=True))
+            # C compiler bug workaround [msvc-fill-copy] (test/cc_bugs/README.md):
             # 19.51 copies a large one-value fill as a memset of the value's
-            # low byte: DescribeToolchain in src/toolchain.h has the details.
-            quirks = ("/d2ssa-patterns-intrinsic-",) if ver.startswith("19.51.") else ()
+            # low byte.
+            # C compiler bug workaround [msvc-shift-sign]: it takes the sign of
+            # a narrow value shifted left from the value before the shift;
+            # with the second switch alone it can take most of an hour over
+            # one function, which the third avoids. DescribeToolchain in
+            # src/toolchain.h has the details and passes the same switches.
+            quirks = (("/d2ssa-patterns-intrinsic-", "/d2ssa-patterns-cmp-", "/d2ssa-loop-iv-multi-exit-")
+                      if ver.startswith("19.51.") else ())
             found[name] = CC(name, cl, cl, "msvc",
                              f"MSVC {ver} (toolset {toolset})", quirks)
         clangcl = root / "VC" / "Tools" / "Llvm" / "x64" / "bin" / "clang-cl.exe"

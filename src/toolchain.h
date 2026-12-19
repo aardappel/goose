@@ -313,13 +313,33 @@ inline Toolchain DescribeToolchain(const string &name, const string &style, cons
         t.version = ToolVersion(cc, {});
         auto toolset = getenv("VCToolsVersion");
         t.desc = cat("MSVC ", t.version, toolset ? cat(" (toolset ", toolset, ")") : string());
-        // 19.51 (toolset 14.51) compiles a copy out of memory that a loop just
-        // filled with one value, 4 KB or more of it, as a memset of that
-        // value's low byte, at /O1 as at /O2: an i64 fill of 1 copies as
-        // 0x0101010101010101. This internal switch turns off the SSA
-        // intrinsic rewrites, new in 19.51, that do it; 19.44 and 19.52 copy
-        // correctly. scripts/toolchain.py passes the same to the suite's cl.
-        if (t.version.rfind("19.51.", 0) == 0) t.cflags.push_back("/d2ssa-patterns-intrinsic-");
+        // Switches that only cl 19.51 gets, for two of its miscompiles
+        // (test/cc_bugs/README.md); older versions refuse a /d2 name they do
+        // not know. scripts/toolchain.py passes the same ones to the suite's
+        // cl.
+        //
+        // C compiler bug workaround [msvc-fill-copy]: 19.51 (toolset 14.51)
+        // compiles a copy out of memory that a loop just filled with one
+        // value, 4 KB or more of it, as a memset of that value's low byte, at
+        // /O1 as at /O2: an i64 fill of 1 copies as 0x0101010101010101.
+        // /d2ssa-patterns-intrinsic- turns off the SSA intrinsic rewrites,
+        // new in 19.51, that do it; 19.44 and 19.52 copy correctly.
+        //
+        // C compiler bug workaround [msvc-shift-sign]: 19.51 takes the sign of
+        // a narrow value shifted left in 64 bits and narrowed again, as in
+        // (int8_t)((uint64_t)k << 5) < 0, from k before the shift.
+        // /d2ssa-patterns-cmp- turns off the SSA compare patterns, also new
+        // in 19.51, that do it; 19.44 and 19.52 are right. With those
+        // patterns off, 19.51 at /arch:AVX2 spent over 30 minutes compiling
+        // one function of nested loops with many exits that takes it a second
+        // otherwise, and a second again with the induction variable analysis
+        // of loops with several exits (new since 19.38) off as well, so
+        // /d2ssa-loop-iv-multi-exit- always goes with /d2ssa-patterns-cmp-.
+        if (t.version.rfind("19.51.", 0) == 0) {
+            t.cflags.push_back("/d2ssa-patterns-intrinsic-");
+            t.cflags.push_back("/d2ssa-patterns-cmp-");
+            t.cflags.push_back("/d2ssa-loop-iv-multi-exit-");
+        }
     } else {
         t.version = ToolVersion(cc, { "--version" });
         t.desc = cat(name, " ", t.version);
