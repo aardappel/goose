@@ -36,6 +36,7 @@
   - [4.12 The lane layer and instruction sets](#412-the-lane-layer-and-instruction-sets)
   - [4.13 Measured: a lowered body against ISPC](#413-measured-a-lowered-body-against-ispc)
   - [4.14 What the fuzzer found in the C compilers](#414-what-the-fuzzer-found-in-the-c-compilers)
+  - [4.15 Sixty-four-bit integers in lanes](#415-sixty-four-bit-integers-in-lanes)
 - [5. The query engine's phases, written out](#5-the-query-engines-phases-written-out)
 - [6. Options side by side](#6-options-side-by-side)
 - [7. Recommendation and order](#7-recommendation-and-order)
@@ -130,10 +131,15 @@ lines over a lane layer of 400 takes Mandelbrot from Goose source to
 ISPC's speed (1.8x, 4.3x and 7.1x at the three levels, against ISPC's
 1.7x, 4.3x and 6.9x) and a per-element kernel of short branches to 1.4 to
 1.9 times ISPC's, and some 3,000 generated loops of nested `if`, `while`,
-`break` and `continue` leave the scalar loop's bits at every level. What
-is left to show is the rest of what kernels are made of (struct values,
-gathers, arrays of structs), which is stage 2, under way on branch
-`spmd`.
+`break` and `continue` leave the scalar loop's bits at every level. Stage
+2 took the rest of what kernels are made of, struct values, arrays of
+structs, gathers and `sqrt`'s kind: ten kernels, six of them ISPC's own
+examples, are lowered as a Goose programmer writes them, by an emitter of
+3,700 lines over a layer of 740, each leaving the scalar loop's bits and
+ISPC's ([4.13](#413-measured-a-lowered-body-against-ispc)). What is left is cost and reach, not feasibility: 64-bit
+integers in lanes, which is where Goose's code is behind ISPC's where it
+is behind ([4.15](#415-sixty-four-bit-integers-in-lanes)); reductions and `par simd for`; and the layer in
+intrinsics for MSVC, which exists for stage 1's operations.
 
 Three findings bear on the assertion lowering that exists. clang has no
 pragma that only asserts independence: `vectorize(assume_safety)` also
@@ -1112,12 +1118,18 @@ the body. A `let` bound to a linear value stays linear, which is what
 keeps `a[i]`, `row[x - 1]` and `dst[y * W + x]` runs of consecutive
 elements and not gathers. Linear ends where lanes could wrap apart: 64-bit
 `+` and `-` of a uniform and widening casts keep it, and anything else of
-a linear value, a multiple of the loop variable included, is varying. A
-struct or a small fixed array that is varying
-is a vector per number in it, so `Vec3` arithmetic is three vector
-operations and no layout changes. Slices, optionals, variants and
-references other than the loop's own element are uniform, or the loop is
-not lowered (below).
+a linear value, a multiple of the loop variable included, is varying.
+
+**Values.** A lane holds a number or a bool. A struct of them that is
+varying is a vector per leaf, nested structs flattened, so `float3`
+arithmetic is three vector operations and no layout changes; one that is
+uniform stays the C value it was, and is splatted leaf by leaf where a
+varying one meets it. A fixed array the body declares is a C array of such
+vectors where something varying is stored in it, indexed where the index
+is uniform. A reference to a variable of the body, to a field of one or to
+the loop's own element is another name of that place, resolved at each use
+and never a pointer. Slices, optionals and variants are uniform, or the
+statement that holds a varying one runs lane by lane (below).
 
 **Control flow.** A condition that is uniform stays a C `if` or loop
 around the lowered statements. A varying one is a mask, the set of lanes
@@ -1126,13 +1138,15 @@ for which the scalar loop would be running the statement at hand:
 * `if c { A } else { B }`: `A` runs under `m & c` and `B` under `m & ~c`,
   where `m` is the mask the `if` runs under. What that costs is chosen by
   the arms. Two arms that are values are both computed and selected
-  between. Two arms that only assign locals (up to 12 statements, `if`s of
-  the same kind inside them included) are both computed for every lane,
-  with one select per local at the end. An arm of up to 8 simple
-  statements, stores and a closing `break` or `continue` among them, runs
-  under its mask without a test. Any other arm is skipped when its mask is
-  empty, and that test, "any lane?", is then the only branch the construct
-  costs. The test is not free: where lanes often disagree it mispredicts.
+  between. Two arms that only assign locals (`if`s of the same kind inside
+  them included) are both computed for every lane, with one select per
+  local at the end. A short arm, stores and a closing `break` or `continue`
+  among its statements, runs under its mask without a test. Both hold only
+  for arms that are cheap: an operation counts 1, a load 4, a division or a
+  square root 6, and an arm may cost 24 (the two arms of a merge 36). Any
+  other arm is skipped when its mask is empty, and that test, "any lane?",
+  is then the only branch the construct costs. The test is not free: where
+  lanes often disagree it mispredicts.
   ISPC's code for a Collatz walk with a short `if`/`else` loses to the
   scalar loop at SSE2 and AVX2 for that reason, and the same kernel here
   with every arm behind a test runs at 0.47x, 0.84x and 1.29x of the
@@ -1160,13 +1174,22 @@ for which the scalar loop would be running the statement at hand:
 |---|---|---|
 | uniform | one scalar load | not owned, so the checker has refused it |
 | linear, stride 1: `a[i]`, `a[i + u]`, the `&x` of the loop | one unaligned vector load | one vector store; under a mask a masked store, or load, blend, store (the elements are the vector's own iterations', so nothing else writes them) |
-| linear, another stride; a field of the element, `ps[i].vel.x` | a strided load: a gather with constant offsets, or loads and a shuffle | per lane, or a scatter where the target has one |
-| varying: `table[h]` | a gather, the index forced to 0 in the lanes that are off | cannot arise: only the element at `i` is owned, and `a[h]` is not |
+| linear, an element that is a struct: `ps[i].vel.x`, the `&p` of the loop | a strided load of each leaf field that is read; the struct keeps its layout in memory | a strided store of each leaf that is written |
+| varying: `table[h]` | a gather, the hardware's under AVX2 and AVX-512 for elements as wide as the unit; a lane that is off reads nothing | cannot arise: only the element at `i` is owned, and `a[h]` is not |
 
 The last cell is worth a sentence. Scatters are where SPMD compilers lose
 both speed and safety (two lanes writing one element), and the ownership
 rule has already ruled them out: a lowered body writes memory only at its
 own lane's element.
+
+The element a `for &p in ps` binds is a variable of the lanes for the
+iterations of one vector, where the body reaches the array only through
+`p`: each leaf the body reads is loaded once, each leaf it writes is
+stored once at the end, and everything between is registers. That is why
+an array of structs costs little here. ISPC's code for the same particle
+update reads and writes field by field through gathers and scatters, and
+is slower than its own scalar code at AVX2
+([4.13](#413-measured-a-lowered-body-against-ispc)).
 
 **Checks and aborts.** A bounds check BCE kept is one vector compare of the
 index with the length under the mask and one branch to the abort, which
@@ -1211,18 +1234,33 @@ an `i64` in a unit-32 loop two. That matters more in Goose than in ISPC,
 whose integers are 32 bits by default where Goose's are 64: the Mandelbrot
 of [4.13](#413-measured-a-lowered-body-against-ispc) with an `i64`
 iteration count takes 1.5 times as long as with an `i32` one (ISPC's code
-for it, 1.2 to 1.4 times). The remedy is the
-program's, a typed local (`var k: i32`) or an index type, and the report's
-to point at.
+for it, 1.2 to 1.4 times). The remedy is to compute such a value in
+32-bit lanes wherever it is proven to fit ([4.15](#415-sixty-four-bit-integers-in-lanes)).
 
 **Calls.** A Goose callee is inlined (the existing rule), and its `return`s
 are masks as above. An `extern pure fn` the lane layer has an operation for
-(`sqrt`, `abs`, `floor`, `ceil`, `trunc`) is that operation; any other
-(`sin`, `exp`, `pow`) is called once per active lane, which is exact and
-slow, and reported. Fast transcendental functions are then a library
-matter: written in Goose they are inlined and lowered like any body, with
-the same bits in the scalar loop, which is how ISPC's own math library is
-built.
+(`sqrt`, `abs`, `floor`, `ceil`, `trunc`, and `binary`'s bit casts between
+floats and integers) is that operation; any other (`sin`, `exp`, `pow`) is
+called once per active lane, which is exact and slow, and reported. Fast
+transcendental functions are then a library matter: written in Goose they
+are inlined and lowered like any body, with the same bits in the scalar
+loop, which is how ISPC's own math library is built (the option-pricing
+kernel of [4.13](#413-measured-a-lowered-body-against-ispc) carries its
+own `exp` and `log`). `std`'s `min`, `max` and `abs` are Goose functions,
+so they arrive as compares and selects, which clang folds back into the
+instructions (`minps`, `pmaxsd`, `pabsd`); `clamp` keeps a compare and a
+blend.
+
+**Lane by lane.** A statement that has no vector form runs once per lane
+that is on, through the scalar emitter, on C copies of the lanes'
+variables it names, with those it may write stored back: a call the
+optimizer left (one of several results, or past its nesting limit), a
+`match` on a varying value, a reference to an element of a body-local
+array. It must not be left by a jump, and what it declares must be
+numbers, bools or structs of them; otherwise the loop is not lowered. The
+report names each such statement with its line, because that is where a
+lowered loop is slower than it reads: the ambient-occlusion kernel's
+`ortho_basis`, a call of three results, is 3 to 6% of its time.
 
 **Reductions.** An integer reduction keeps a vector accumulator and folds
 its lanes after the loop, exact in any order. A float `reduce var` is
@@ -1233,14 +1271,17 @@ lanes compute it.
 **What is not lowered.** Where a body holds something the lowering does not
 cover, the whole loop keeps today's lowering, the scalar loop under the
 pragma, and stays correct; `GOOSE_SPMD_REPORT=1` says which construct and
-line. The first stages leave out: a varying slice or chunk (`a.chunk(i,
-n)` in a `simd for`, each lane with a run of its own), a body-local array
-indexed by a varying value, a reference to a body local, a `match` or an
-optional that is varying, a `defer` in the body, and a body holding
-something the compiler cannot emit twice (its uniform parts are written
-by the scalar emitter once for the vector loop and once for the scalar
-one). The list shrinks by stages; that none of it is a wall
-is what stage 2 has to show ([7.1](#71-the-lane-lowering-in-stages)).
+line. After stage 2 that is: a reduction and a `par simd for` (stage 3); a
+statement with no vector form that a jump leaves, in practice a `match` on
+a varying value with a `break`, `continue` or `return` in an arm (7 to 9%
+of the fuzzer's loops, and no kernel's); a varying slice or chunk
+(`a.chunk(i, n)` in a `simd for`, each lane with a run of its own); a loop
+binder of an index type or of a type of its own; a `defer` in the body;
+and a body holding something the compiler cannot emit twice (its uniform
+parts are written by the scalar emitter once for the vector loop and once
+for the scalar one). None of these is a wall: each is a construct the
+emitter has not been taught, and the scalar loop is always there
+([7.1](#71-the-lane-lowering-in-stages)).
 
 **Where it sits.** After the checker, the optimizer and BCE, in codegen: a
 second emitter for one construct (`codegen_spmd.h`), entered from
@@ -1271,8 +1312,8 @@ recognizes the loop when the counter is declared ahead of it.
 
 ### 4.12 The lane layer and instruction sets
 
-The lowered body is C over a small vocabulary in the runtime (48
-operations in 400 lines after stage 1), every operation spelled
+The lowered body is C over a small vocabulary in the runtime (66
+operations in 740 lines after stage 2), every operation spelled
 `gs_v<op>(T, U, args)` with `T` the element type and `U` the loop's lane
 unit, every type `GS_V(T, U)`, a mask `GS_VM(U)` and the lane count
 `GS_VW(U)`. A type is a macro call and never a name of its own, because
@@ -1292,7 +1333,17 @@ instruction set and each of two implementations:
   all ones or zero, which it cannot of a mask a loop carries; at 512 bits
   the bit operations are one ternary-logic instruction and the `?:` costs
   a mask register; SSE2 has no blend at all (a Mandelbrot row: 20.9
-  against 23.9 ms, 12.5 against 16.5, 44.4 against 51.5).
+  against 23.9 ms, 12.5 against 16.5, 44.4 against 51.5). gcc 13 needed
+  its own spelling of three operations to reach clang's code: compares of
+  a vector wider than a register, which it otherwise does lane by lane in
+  scalar code, the any-lane test and the select (`bench/spmd/GCC.md`).
+  With those it is level with clang where every number is as wide as the
+  unit. Where widths mix it is not, because it keeps a vector wider than a
+  register in memory, and where elements or values are structs its code
+  for this layer is 2 to 16 times slower than clang's at AVX2 (volume 2.0,
+  the ambient-occlusion kernel 2.8, particles 4.1, rayhit 16), slower than
+  its own scalar loop on the last two. On x86 the intrinsics below are its
+  remedy.
 * **MSVC: intrinsics.** It is the one compiler with no vector extensions,
   so it gets a definition per operation, type, unit and level, the 64-bit
   types of a unit-32 loop as pairs of registers; mechanical, and generated.
@@ -1367,9 +1418,30 @@ beats the scalar loop there at SSE2, where four lanes that each wait for
 the slowest do not pay for a body this small. A 64-bit count costs Goose
 more than it costs ISPC (79% of ISPC's speed at AVX-512). The stencil
 shows nothing gained where the C compiler vectorizes already, and nothing
-lost. The six kernels that need stage 2 are not lowered yet; ISPC's
-speedups on them at AVX2 run from 1.5x to 11x, an array-of-structs
-particle update aside, which it slows to 0.63x (`bench/spmd/BASELINE.md`).
+lost.
+
+**The kernels of stage 2.** Six more, four of them ISPC's examples ported
+as a Goose programmer writes them, with struct values, `sqrt`, gathers and
+arrays of structs. Lowered-loop time in ms, Goose's and then ISPC's (clang
+22, best of 15, the machine shared, so preliminary; every checksum is the
+scalar loop's and ISPC's):
+
+| Kernel | SSE2 | AVX2 | AVX-512 |
+|---|---|---|---|
+| ambient occlusion: `float3` values, `sqrt`, nested loops | 62.3, 63.4 | 31.0, 36.6 | 18.5, 16.8 |
+| volume: a ray marched through a grid, `i64` voxel coordinates | 88.7, 65.7 | 48.7, 44.0 | 41.8, 29.7 |
+| options: Black-Scholes, and a binomial tree in a body-local array | 33.0, 35.5 | 18.8, 19.6 | 9.2, 9.9 |
+| noise: 24 table lookups at computed indices per call | 23.5, 22.0 | 15.4, 12.6 | 11.6, 10.3 |
+| particles: an array of structs updated in place | 58.0, 45.4 | 43.2, 84.1 | 49.8, 116.9 |
+| rayhit: ray tests over arrays of structs | 71.7, 58.0 | 24.9, 42.8 | 20.2, 22.6 |
+
+At AVX2 every kernel runs at 82% or more of ISPC's speed and four are
+ahead of it. The arrays of structs are where Goose is well ahead at the
+wider levels (the element as a variable of the lanes, [4.11](#411-the-lane-lowering-a-body-compiled-to-lanes-and-masks)), and behind
+at SSE2. Where Goose is behind at the wider levels the cause is one,
+64-bit integers ([4.15](#415-sixty-four-bit-integers-in-lanes)): the volume kernel's voxel coordinates, and the
+noise kernel's indices, which ran at 67% of ISPC's speed until ranges
+removed its 24 bounds checks and narrowed its lookups.
 
 ### 4.14 What the fuzzer found in the C compilers
 
@@ -1399,6 +1471,68 @@ both bear on a lowering that hands it a scalar loop:
   unoptimized and an optimized build of plain scalar code (7 generated
   programs in 1,000). Neither IEEE 754 nor C fixes which NaN an operation
   returns, so no lowering can promise it, the scalar one included.
+
+### 4.15 Sixty-four-bit integers in lanes
+
+Goose's integer is 64 bits wide and a kernel's floats are mostly 32, so a
+lowered loop of unit 32 holds each of its integers in two registers,
+compares them into masks of the wrong width, and converts them to floats
+the slow way. ISPC does not have the problem because it does not have the
+integer: its `int` is 32 bits, and so is its addressing unless a program
+is built with `--addressing=64`, which is a limit of 4 GB on what a loop
+may index, chosen per compilation. Goose should not take that limit on,
+and does not need it.
+
+**What costs and what does not.** The loop's index costs nothing at 64
+bits: it is linear ([4.11](#411-the-lane-lowering-a-body-compiled-to-lanes-and-masks)), one scalar, and `a[i]` or `a[i + u]` over an
+array of any size is one vector load. What costs is an integer that
+differs between lanes: a counter (`var k = 0`, incremented while a lane
+runs), an index computed from data (`table[h]`), a coordinate cast from a
+float (`floor(x) as i64`). Measured ([4.13](#413-measured-a-lowered-body-against-ispc)): the Mandelbrot row with an
+`i64` count takes 1.4 times as long as with an `i32` count at AVX2 and 1.6
+times at AVX-512; the noise kernel, whose lookups chain through computed
+`i64` indices, ran at 67% of ISPC's speed; the volume kernel, with `i64`
+voxel coordinates, runs at 77 to 86%.
+
+**Narrowing by proof.** A varying integer that is proven to fit 32 bits is
+computed in 32-bit lanes. Nothing wraps, so the bits are those of the
+64-bit computation, and the type the programmer wrote keeps its meaning.
+The proof has three sources:
+
+1. *Ranges the compiler derives.* Literals, `&` and `%` by a constant, the
+   element type of what was loaded and the contents of a `const` table,
+   the bound of a loop's guard (`while k < 256`), the arms of a `min`,
+   `max` or `clamp`. BCE has an interval domain for this already and is
+   where it belongs, because the same interval removes a bounds check, in
+   the scalar loop too. Of the noise kernel's 24 gather checks, BCE keeps
+   8 today only because `ix &= 255` on a `var` loses the interval that
+   `let i = x & 255` keeps, and 16 because a `const` table's contents are
+   not a range.
+2. *What the program states.* An `assert` before the loop, a typed local
+   (`var k: i32`), and above all an index type: `u32 in a` (reference §15)
+   is an index width chosen by the programmer with its proof attached,
+   which is the language's existing answer to "say how wide an index is".
+3. *A test at the loop's entry*, where the bound is a uniform value known
+   only at run time: an iteration limit passed as a parameter, a slice's
+   length. The loop is emitted under the assumption that the bound fits 31
+   bits, the assumption is tested once before the vector loop, and the
+   64-bit vector loop takes over where it fails. Nothing is limited: an
+   array of 2^31 elements or more is merely not narrowed.
+
+**What narrowing cannot do.** A value with no bound stays 64 bits wide: a
+float cast to `i64` and used at its full width. There the cast is where
+the programmer chose the width, `as i32` is the remedy, and the report
+names the line. A cast that is only ever clamped or masked into a small
+range could be converted in 32-bit lanes with the same result for every
+input; that is a pattern to recognize later.
+
+**Status.** Ranges for gather indices are built, in the emitter (constant
+tables, masks, small sums, counted loops): the noise kernel's 24 checks
+are gone from the vector loop and its lookups run in 32-bit lanes, which
+took it from 67% of ISPC's speed to 82% at AVX2 and 89% at AVX-512. Being
+built: the intervals moved to BCE as their one source, narrow storage of
+varying locals, the loop guard, the entry test and index types
+([7.1](#71-the-lane-lowering-in-stages), stage 2b).
 
 ## 5. The query engine's phases, written out
 
@@ -1611,7 +1745,8 @@ ends in kernels that run and in a number.
 |---|---|---|
 | 0 | by hand: one kernel, and the lane layer's vocabulary in both implementations | done ([4.13](#413-measured-a-lowered-body-against-ispc)) |
 | 1 | the emitter's core. Shapes; `let` and `var`, assignment, `if` and `else` as a statement and as a value, `while`, `loop`, inner `for` loops, `break` and `continue`, `&&` and `\|\|`; arithmetic, compares, casts and integer division over the number types; inlined calls and their `return`s; reads and writes at a linear index, with their checks; the range, count and sequence forms of the loop; the scalar loop for the remainder; the lane count per `simd fn` version; the vector-extension layer; the report | done: Mandelbrot, a branchy per-element kernel and a stencil compile from Goose source to the hand-written shape and leave the scalar loop's bits, and Mandelbrot runs within 10% of the hand-lowered C ([4.13](#413-measured-a-lowered-body-against-ispc)). An emitter of 1,865 lines, a layer of 394, 8 fixtures built with the layer off and on at three levels |
-| 2 | what kernels are made of. Struct values and body-local arrays; `sqrt` and its kind as lane operations, other pure externs per lane; gathers; elements that are structs, and their fields (`for &p in ps`); references to body locals | ISPC's own example kernels, ported as a Goose programmer would write them (an ambient-occlusion renderer, a ray marcher through a volume, option pricing, a noise function, a particle update), are lowered without being rewritten around the compiler, and run at 70% or more of ISPC's speed for the same kernel at the same level |
+| 2 | what kernels are made of. Struct values and body-local arrays; `sqrt` and its kind as lane operations, other pure externs per lane; gathers; elements that are structs, and their fields (`for &p in ps`); references to body locals; a statement with no vector form lane by lane | done: ISPC's own example kernels, ported as a Goose programmer would write them (an ambient-occlusion renderer, a ray marcher through a volume, option pricing, a noise function), and a particle update and a ray test over arrays of structs, are lowered as written, leave the scalar loop's bits and ISPC's, and at AVX2 run at 82% or more of ISPC's speed, four of the six ahead of it ([4.13](#413-measured-a-lowered-body-against-ispc)). The emitter is 3,700 lines and the layer 740, with 18 fixtures and a fuzzer grammar of which 92% is lowered |
+| 2b | 64-bit integers ([4.15](#415-sixty-four-bit-integers-in-lanes)). A varying integer proven to fit 32 bits computed in 32-bit lanes, the proof from BCE's intervals, from what the program states and from a test at the loop's entry; gather checks the intervals make unnecessary removed; index types lowered | under way: the Mandelbrot with an `i64` count within 10% of the one with an `i32` count, and the noise kernel as written at 85% or more of ISPC |
 | 3 | reductions in lanes; `par simd for`; the intrinsics implementation of the layer, which is MSVC's | the same table under MSVC, and with threads |
 | 4 | by need: a masked last vector in place of the scalar remainder; an unmasked copy of a region for vectors whose lanes all agree; varying slices; body-local arrays indexed per lane; a cost model for the lane unit; transcendental functions written in Goose | |
 
@@ -1623,6 +1758,17 @@ with varying arguments, which inlining removes); lowered code far from
 ISPC's on those kernels for a reason out of the compiler's reach (64-bit
 integers and arrays of structs are the two to watch); or an emitter whose
 size and fragility approach the rest of codegen's.
+
+After stage 2 none of the three has shown. No kernel body was refused for
+a reason of the language: what the emitter declines today is a `match`
+that a jump leaves, and what it runs lane by lane is a call of several
+results. Arrays of structs turned out to be where Goose is ahead of ISPC,
+and 64-bit integers where it is behind, by a third on the worst kernel
+before any narrowing and for a reason inside the compiler's reach
+([4.15](#415-sixty-four-bit-integers-in-lanes)). The emitter is a fifth of the size of the rest of codegen (3,700
+lines against 16,700), and the differential fuzzer has left no wrong
+result standing: some 5,000 lowered loops agree with the scalar loop at
+three levels, after the handful of faults it found in new code were fixed.
 
 Vector types are not excluded by the lane lowering. The lane layer is
 their implementation, in the runtime already, and a library kernel that
