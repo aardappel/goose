@@ -1837,25 +1837,15 @@ const float_text::POW5: u64[28] = [1, 5, 25, 125, 625, 3125, 15625, 78125, 39062
                                    11920928955078125, 59604644775390625, 298023223876953125,
                                    1490116119384765625, 7450580596923828125];
 
-// The bits of a double.
-fn float_text::bits_of(x: f64) -> u64 {
-    let a: f64[1] = [x];
-    let b = bytes_of(a);
-    return b[0] | (b[1] as u64) << 8 | (b[2] as u64) << 16 | (b[3] as u64) << 24 |
-        (b[4] as u64) << 32 | (b[5] as u64) << 40 | (b[6] as u64) << 48 | (b[7] as u64) << 56;
-}
+// The bits of a double and back.
+extern fn float_text::bits_of(x: f64) -> u64 = "gs_f64_to_bits";
+extern fn float_text::from_bits(bits: u64) -> f64 = "gs_f64_from_bits";
 
 // a * b in 128 bits: the high and the low half.
-fn float_text::mul_wide(a: u64, b: u64) -> u64, u64 {
-    let a0 = a & 0xFFFFFFFF;
-    let a1 = a >> 32;
-    let b0 = b & 0xFFFFFFFF;
-    let b1 = b >> 32;
-    let p00 = a0 * b0;
-    let p01 = a0 * b1;
-    let p10 = a1 * b0;
-    let mid = (p00 >> 32) + (p01 & 0xFFFFFFFF) + (p10 & 0xFFFFFFFF);
-    return a1 * b1 + (p01 >> 32) + (p10 >> 32) + (mid >> 32), (mid << 32) | (p00 & 0xFFFFFFFF);
+inline fn float_text::mul_wide(a: u64, b: u64) -> u64, u64 {
+    var lo: u64 = 0;
+    let hi = bits_detail::mul_wide(a, b, lo);
+    return hi, lo;
 }
 
 // 2^53: the integers up to it are exact in binary64.
@@ -1984,7 +1974,7 @@ fn float_text::eisel_lemire(mant: u64, exp10: i64) -> f64, bool {
         exp2++;
     }
     guard exp2 >= 1 && exp2 < 0x7FF else { return 0.0, false; }
-    return ldexp(r, (exp2 - 1075) as! i32), true;
+    return from_bits(((exp2 as u64) << 52) | (r & 0xFFFFFFFFFFFFF)), true;
 }
 
 // -- exact rounding
