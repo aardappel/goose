@@ -53,6 +53,11 @@ void gs_idxfail(int64_t i, int64_t n, const char *file, int line) {
 void gs_divfail(const char *file, int line) { (void)file; (void)line; printf("divfail\n"); exit(3); }
 void gs_divovf(const char *file, int line) { (void)file; (void)line; printf("divovf\n"); exit(3); }
 
+#if defined(_MSC_VER) && !defined(__clang__)
+static __declspec(noinline) double gs_t_call(double x) { return x < 0 ? -x : x * 0.5; }
+#else
+static __attribute__((noinline)) double gs_t_call(double x) { return x < 0 ? -x : x * 0.5; }
+#endif
 static uint64_t gs_t_hash;
 static void gs_t_put(const void *p, int w, int size, int isfloat) {
     const unsigned char *b = (const unsigned char *)p;
@@ -243,7 +248,10 @@ def build_tests(V, U):
                                         f"for (int l = 0; l < W; l++) g[l] = gs_vget({T}, {U}, a, l);",
                                         f"gs_t_put(g, W, sizeof(g[0]), {fl});",
                                         f"gs_vset({T}, {U}, a, o % W, in_{T}[o + 400]);",
-                                        f"gs_vset({T}, {U}, a, W - 1, gs_vget({T}, {U}, b, 0));"] + put(T, U, "a"))
+                                        f"gs_vset({T}, {U}, a, W - 1, gs_vget({T}, {U}, b, 0));",
+                                        # Lane by lane around a call, as the lowering calls a function.
+                                        f"for (int l = 0; l < W; l++) gs_vset({T}, {U}, b, l, ({ct})gs_t_call((double)gs_vget({T}, {U}, a, l)));"]
+               + put(T, U, "a") + put(T, U, "b"))
         # Fields of struct elements: s bytes each, the field o2 bytes in.
         for s, o2 in ((g.BITS[T] // 8, 0), (24, 4), (40, 16)):
             sz = g.BITS[T] // 8

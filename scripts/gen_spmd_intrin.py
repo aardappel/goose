@@ -1526,7 +1526,7 @@ OPS = {
     "store": (gen_store, _any, True),
     "load_m": (gen_load_m, _any, True),
     "store_m": (gen_store_m, _any, True),
-    "get": (gen_get, _any, True),
+    "get": (gen_get, _any, False),
     "set": (gen_set, _any, True),
     "sqrt": (lambda lv, T, U: gen_math(lv, "sqrt", T, U), _floats, False),
     "abs": (lambda lv, T, U: gen_math(lv, "abs", T, U), _floats, False),

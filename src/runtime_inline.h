@@ -10700,25 +10700,41 @@ GS_X128_F int8_t gs_x128_get_i8_8(gs_x128_v_i8_8 v, int l) {
     gs_x128_store_i8_8(a, v);
     return a[l];
 }
-#define gs_x128_get_u8_8 gs_x128_get_i8_8
+GS_X128_F uint8_t gs_x128_get_u8_8(gs_x128_v_u8_8 v, int l) {
+    uint8_t a[16];
+    gs_x128_store_u8_8(a, v);
+    return a[l];
+}
 GS_X128_F int16_t gs_x128_get_i16_8(gs_x128_v_i16_8 v, int l) {
     int16_t a[16];
     gs_x128_store_i16_8(a, v);
     return a[l];
 }
-#define gs_x128_get_u16_8 gs_x128_get_i16_8
+GS_X128_F uint16_t gs_x128_get_u16_8(gs_x128_v_u16_8 v, int l) {
+    uint16_t a[16];
+    gs_x128_store_u16_8(a, v);
+    return a[l];
+}
 GS_X128_F int32_t gs_x128_get_i32_8(gs_x128_v_i32_8 v, int l) {
     int32_t a[16];
     gs_x128_store_i32_8(a, v);
     return a[l];
 }
-#define gs_x128_get_u32_8 gs_x128_get_i32_8
+GS_X128_F uint32_t gs_x128_get_u32_8(gs_x128_v_u32_8 v, int l) {
+    uint32_t a[16];
+    gs_x128_store_u32_8(a, v);
+    return a[l];
+}
 GS_X128_F int64_t gs_x128_get_i64_8(gs_x128_v_i64_8 v, int l) {
     int64_t a[16];
     gs_x128_store_i64_8(a, v);
     return a[l];
 }
-#define gs_x128_get_u64_8 gs_x128_get_i64_8
+GS_X128_F uint64_t gs_x128_get_u64_8(gs_x128_v_u64_8 v, int l) {
+    uint64_t a[16];
+    gs_x128_store_u64_8(a, v);
+    return a[l];
+}
 GS_X128_F float gs_x128_get_f32_8(gs_x128_v_f32_8 v, int l) {
     float a[16];
     gs_x128_store_f32_8(a, v);
@@ -10882,15 +10898,15 @@ GS_X128_F gs_x128_v_i64_8 gs_x128_loadf_i64_8(const void *p, int64_t s, int64_t 
 GS_X128_F gs_x128_v_f32_8 gs_x128_loadf_f32_8(const void *p, int64_t s, int64_t o, int64_t b) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
     { float ra[16];
-    gs_xlanes_ldf(ra, a, s, ~0ull, 16, sizeof(ra[0]));
+)GSRT"
+R"GSRT(    gs_xlanes_ldf(ra, a, s, ~0ull, 16, sizeof(ra[0]));
     return gs_x128_load_f32_8(ra); }
 }
 GS_X128_F gs_x128_v_f64_8 gs_x128_loadf_f64_8(const void *p, int64_t s, int64_t o, int64_t b) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
     { double ra[16];
     gs_xlanes_ldf(ra, a, s, ~0ull, 16, sizeof(ra[0]));
-)GSRT"
-R"GSRT(    return gs_x128_load_f64_8(ra); }
+    return gs_x128_load_f64_8(ra); }
 }
 GS_X128_F gs_x128_v_i8_8 gs_x128_loadf_m_i8_8(const void *p, int64_t s, int64_t o, int64_t b, int64_t n, gs_x128_m_8 m) {
     int8_t ra[16];
@@ -11032,12 +11048,12 @@ GS_X128_F gs_x128_v_i64_8 gs_x128_conv_i8_i64_8(gs_x128_v_i8_8 x) {
     __m128i t3 = _mm_unpacklo_epi16(t2, _mm_cmpgt_epi16(_mm_setzero_si128(), t2));
     __m128i t4 = _mm_unpacklo_epi32(t3, _mm_cmpgt_epi32(_mm_setzero_si128(), t3));
     __m128i t5 = _mm_srli_si128(x, 2);
-    __m128i t6 = _mm_unpacklo_epi8(t5, _mm_cmpgt_epi8(_mm_setzero_si128(), t5));
+)GSRT"
+R"GSRT(    __m128i t6 = _mm_unpacklo_epi8(t5, _mm_cmpgt_epi8(_mm_setzero_si128(), t5));
     __m128i t7 = _mm_unpacklo_epi16(t6, _mm_cmpgt_epi16(_mm_setzero_si128(), t6));
     __m128i t8 = _mm_unpacklo_epi32(t7, _mm_cmpgt_epi32(_mm_setzero_si128(), t7));
     __m128i t9 = _mm_srli_si128(x, 4);
-)GSRT"
-R"GSRT(    __m128i t10 = _mm_unpacklo_epi8(t9, _mm_cmpgt_epi8(_mm_setzero_si128(), t9));
+    __m128i t10 = _mm_unpacklo_epi8(t9, _mm_cmpgt_epi8(_mm_setzero_si128(), t9));
     __m128i t11 = _mm_unpacklo_epi16(t10, _mm_cmpgt_epi16(_mm_setzero_si128(), t10));
     __m128i t12 = _mm_unpacklo_epi32(t11, _mm_cmpgt_epi32(_mm_setzero_si128(), t11));
     __m128i t13 = _mm_srli_si128(x, 6);
@@ -11199,14 +11215,14 @@ GS_X128_F gs_x128_v_f32_8 gs_x128_conv_i16_f32_8(gs_x128_v_i16_8 x) {
     gs_x128_v_f32_8 r;
     r.r0 = _mm_cvtepi32_ps(y.r0);
     r.r1 = _mm_cvtepi32_ps(y.r1);
-    r.r2 = _mm_cvtepi32_ps(y.r2);
+)GSRT"
+R"GSRT(    r.r2 = _mm_cvtepi32_ps(y.r2);
     r.r3 = _mm_cvtepi32_ps(y.r3);
     return r;
 }
 GS_X128_F gs_x128_v_i8_8 gs_x128_conv_u16_i8_8(gs_x128_v_u16_8 x) {
     __m128i t1 = _mm_packus_epi16(_mm_and_si128(x.r0, _mm_set1_epi16((short)(255))), _mm_and_si128(x.r1, _mm_set1_epi16((short)(255))));
-)GSRT"
-R"GSRT(    return t1;
+    return t1;
 }
 #define gs_x128_conv_u16_u8_8 gs_x128_conv_u16_i8_8
 #define gs_x128_conv_u16_i16_8(x) (x)
@@ -11392,14 +11408,14 @@ GS_X128_F gs_x128_v_i8_8 gs_x128_conv_i64_i8_8(gs_x128_v_i64_8 x) {
     __m128i t19 = _mm_shuffle_epi32(x.r3, 0x08);
     __m128i t20 = _mm_srai_epi32(_mm_slli_epi32(t19, 16), 16);
     __m128i t21 = _mm_packs_epi32(t20, t20);
-    __m128i t22 = _mm_and_si128(t21, _mm_set1_epi16(255));
+)GSRT"
+R"GSRT(    __m128i t22 = _mm_and_si128(t21, _mm_set1_epi16(255));
     __m128i t23 = _mm_packus_epi16(t22, t22);
     __m128i t24 = t23;
     __m128i t25 = _mm_shuffle_epi32(x.r4, 0x08);
     __m128i t26 = _mm_srai_epi32(_mm_slli_epi32(t25, 16), 16);
     __m128i t27 = _mm_packs_epi32(t26, t26);
-)GSRT"
-R"GSRT(    __m128i t28 = _mm_and_si128(t27, _mm_set1_epi16(255));
+    __m128i t28 = _mm_and_si128(t27, _mm_set1_epi16(255));
     __m128i t29 = _mm_packus_epi16(t28, t28);
     __m128i t30 = t29;
     __m128i t31 = _mm_shuffle_epi32(x.r5, 0x08);
@@ -11574,15 +11590,15 @@ GS_X128_F gs_x128_v_i16_8 gs_x128_conv_u64_i16_8(gs_x128_v_u64_8 x) {
     __m128i t3 = _mm_packs_epi32(t2, t2);
     __m128i t4 = t3;
     __m128i t5 = _mm_shuffle_epi32(x.r1, 0x08);
-    __m128i t6 = _mm_srai_epi32(_mm_slli_epi32(t5, 16), 16);
+)GSRT"
+R"GSRT(    __m128i t6 = _mm_srai_epi32(_mm_slli_epi32(t5, 16), 16);
     __m128i t7 = _mm_packs_epi32(t6, t6);
     __m128i t8 = t7;
     __m128i t9 = _mm_shuffle_epi32(x.r2, 0x08);
     __m128i t10 = _mm_srai_epi32(_mm_slli_epi32(t9, 16), 16);
     __m128i t11 = _mm_packs_epi32(t10, t10);
     __m128i t12 = t11;
-)GSRT"
-R"GSRT(    __m128i t13 = _mm_shuffle_epi32(x.r3, 0x08);
+    __m128i t13 = _mm_shuffle_epi32(x.r3, 0x08);
     __m128i t14 = _mm_srai_epi32(_mm_slli_epi32(t13, 16), 16);
     __m128i t15 = _mm_packs_epi32(t14, t14);
     __m128i t16 = t15;
@@ -11781,15 +11797,15 @@ GS_X128_F gs_x128_v_f32_8 gs_x128_conv_f64_f32_8(gs_x128_v_f64_8 x) {
     __m128i t5 = _mm_castps_si128(_mm_cvtpd_ps(x.r4));
     __m128i t6 = _mm_castps_si128(_mm_cvtpd_ps(x.r5));
     __m128i t7 = _mm_castps_si128(_mm_cvtpd_ps(x.r6));
-    __m128i t8 = _mm_castps_si128(_mm_cvtpd_ps(x.r7));
+)GSRT"
+R"GSRT(    __m128i t8 = _mm_castps_si128(_mm_cvtpd_ps(x.r7));
     __m128i t9 = _mm_unpacklo_epi64(t1, t2);
     __m128i t10 = _mm_unpacklo_epi64(t3, t4);
     __m128i t11 = _mm_unpacklo_epi64(t5, t6);
     __m128i t12 = _mm_unpacklo_epi64(t7, t8);
     gs_x128_v_f32_8 r;
     r.r0 = _mm_castsi128_ps(t9);
-)GSRT"
-R"GSRT(    r.r1 = _mm_castsi128_ps(t10);
+    r.r1 = _mm_castsi128_ps(t10);
     r.r2 = _mm_castsi128_ps(t11);
     r.r3 = _mm_castsi128_ps(t12);
     return r;
@@ -11890,11 +11906,11 @@ GS_X128_SLOW gs_x128_v_i32_8 gs_x128_f2il_f64_i32_8(gs_x128_v_f64_8 x) {
 }
 GS_X128_F gs_x128_v_i32_8 gs_x128_f2i_f64_i32_8(gs_x128_v_f64_8 x) {
     __m128d lo = _mm_set1_pd(-2147483648.0), hi = _mm_set1_pd(2147483648.0);
-    if ((_mm_movemask_pd(_mm_and_pd(_mm_cmpge_pd(x.r0, lo), _mm_cmplt_pd(x.r0, hi))) & 0x3) == 0x3 && (_mm_movemask_pd(_mm_and_pd(_mm_cmpge_pd(x.r1, lo), _mm_cmplt_pd(x.r1, hi))) & 0x3) == 0x3 && (_mm_movemask_pd(_mm_and_pd(_mm_cmpge_pd(x.r2, lo), _mm_cmplt_pd(x.r2, hi))) & 0x3) == 0x3 && (_mm_movemask_pd(_mm_and_pd(_mm_cmpge_pd(x.r3, lo), _mm_cmplt_pd(x.r3, hi))) & 0x3) == 0x3 && (_mm_movemask_pd(_mm_and_pd(_mm_cmpge_pd(x.r4, lo), _mm_cmplt_pd(x.r4, hi))) & 0x3) == 0x3 && (_mm_movemask_pd(_mm_and_pd(_mm_cmpge_pd(x.r5, lo), _mm_cmplt_pd(x.r5, hi))) & 0x3) == 0x3 && (_mm_movemask_pd(_mm_and_pd(_mm_cmpge_pd(x.r6, lo), _mm_cmplt_pd(x.r6, hi))) & 0x3) == 0x3 && (_mm_movemask_pd(_mm_and_pd(_mm_cmpge_pd(x.r7, lo), _mm_cmplt_pd(x.r7, hi))) & 0x3) == 0x3) return gs_x128_conv_i32_i32_8(gs_x128_cvtt_f64_8(x));
+)GSRT"
+R"GSRT(    if ((_mm_movemask_pd(_mm_and_pd(_mm_cmpge_pd(x.r0, lo), _mm_cmplt_pd(x.r0, hi))) & 0x3) == 0x3 && (_mm_movemask_pd(_mm_and_pd(_mm_cmpge_pd(x.r1, lo), _mm_cmplt_pd(x.r1, hi))) & 0x3) == 0x3 && (_mm_movemask_pd(_mm_and_pd(_mm_cmpge_pd(x.r2, lo), _mm_cmplt_pd(x.r2, hi))) & 0x3) == 0x3 && (_mm_movemask_pd(_mm_and_pd(_mm_cmpge_pd(x.r3, lo), _mm_cmplt_pd(x.r3, hi))) & 0x3) == 0x3 && (_mm_movemask_pd(_mm_and_pd(_mm_cmpge_pd(x.r4, lo), _mm_cmplt_pd(x.r4, hi))) & 0x3) == 0x3 && (_mm_movemask_pd(_mm_and_pd(_mm_cmpge_pd(x.r5, lo), _mm_cmplt_pd(x.r5, hi))) & 0x3) == 0x3 && (_mm_movemask_pd(_mm_and_pd(_mm_cmpge_pd(x.r6, lo), _mm_cmplt_pd(x.r6, hi))) & 0x3) == 0x3 && (_mm_movemask_pd(_mm_and_pd(_mm_cmpge_pd(x.r7, lo), _mm_cmplt_pd(x.r7, hi))) & 0x3) == 0x3) return gs_x128_conv_i32_i32_8(gs_x128_cvtt_f64_8(x));
     return gs_x128_f2il_f64_i32_8(x);
 }
-)GSRT"
-R"GSRT(#define gs_x128_f2i_f64_u32_8 gs_x128_f2i_f64_i32_8
+#define gs_x128_f2i_f64_u32_8 gs_x128_f2i_f64_i32_8
 GS_X128_SLOW gs_x128_v_i64_8 gs_x128_f2il_f64_i64_8(gs_x128_v_f64_8 x) {
     double xa[16];
     int64_t ra[16];
@@ -12062,7 +12078,8 @@ GS_X128_F gs_x128_v_i8_8 gs_x128_gather_i8_i64_8(const void *p, int64_t n, gs_x1
     (void)n;
     return gs_x128_load_i8_8(ra); }
 }
-GS_X128_F gs_x128_v_i8_8 gs_x128_gather_i8_u64_8(const void *p, int64_t n, gs_x128_v_u64_8 i, gs_x128_m_8 m) {
+)GSRT"
+R"GSRT(GS_X128_F gs_x128_v_i8_8 gs_x128_gather_i8_u64_8(const void *p, int64_t n, gs_x128_v_u64_8 i, gs_x128_m_8 m) {
     { int8_t ra[16];
     int64_t ia[16];
     gs_x128_store_i64_8(ia, gs_x128_conv_u64_i64_8(i));
@@ -12082,8 +12099,7 @@ GS_X128_F gs_x128_v_u8_8 gs_x128_gather_u8_u8_8(const void *p, int64_t n, gs_x12
     { uint8_t ra[16];
     int64_t ia[16];
     gs_x128_store_i64_8(ia, gs_x128_conv_u8_i64_8(i));
-)GSRT"
-R"GSRT(    gs_xgather(ra, (uintptr_t)p, sizeof(ra[0]), ia, gs_x128_mbits_8(m), 16, sizeof(ra[0]));
+    gs_xgather(ra, (uintptr_t)p, sizeof(ra[0]), ia, gs_x128_mbits_8(m), 16, sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u8_8(ra); }
 }
@@ -12243,7 +12259,8 @@ GS_X128_F gs_x128_v_u16_8 gs_x128_gather_u16_u32_8(const void *p, int64_t n, gs_
     { uint16_t ra[16];
     int64_t ia[16];
     gs_x128_store_i64_8(ia, gs_x128_conv_u32_i64_8(i));
-    gs_xgather(ra, (uintptr_t)p, sizeof(ra[0]), ia, gs_x128_mbits_8(m), 16, sizeof(ra[0]));
+)GSRT"
+R"GSRT(    gs_xgather(ra, (uintptr_t)p, sizeof(ra[0]), ia, gs_x128_mbits_8(m), 16, sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u16_8(ra); }
 }
@@ -12263,8 +12280,7 @@ GS_X128_F gs_x128_v_u16_8 gs_x128_gather_u16_u64_8(const void *p, int64_t n, gs_
     (void)n;
     return gs_x128_load_u16_8(ra); }
 }
-)GSRT"
-R"GSRT(GS_X128_F gs_x128_v_i32_8 gs_x128_gather_i32_i8_8(const void *p, int64_t n, gs_x128_v_i8_8 i, gs_x128_m_8 m) {
+GS_X128_F gs_x128_v_i32_8 gs_x128_gather_i32_i8_8(const void *p, int64_t n, gs_x128_v_i8_8 i, gs_x128_m_8 m) {
     { int32_t ra[16];
     int64_t ia[16];
     gs_x128_store_i64_8(ia, gs_x128_conv_i8_i64_8(i));
@@ -12424,7 +12440,8 @@ GS_X128_F gs_x128_v_i64_8 gs_x128_gather_i64_u16_8(const void *p, int64_t n, gs_
     (void)n;
     return gs_x128_load_i64_8(ra); }
 }
-GS_X128_F gs_x128_v_i64_8 gs_x128_gather_i64_i32_8(const void *p, int64_t n, gs_x128_v_i32_8 i, gs_x128_m_8 m) {
+)GSRT"
+R"GSRT(GS_X128_F gs_x128_v_i64_8 gs_x128_gather_i64_i32_8(const void *p, int64_t n, gs_x128_v_i32_8 i, gs_x128_m_8 m) {
     { int64_t ra[16];
     int64_t ia[16];
     gs_x128_store_i64_8(ia, gs_x128_conv_i32_i64_8(i));
@@ -12443,8 +12460,7 @@ GS_X128_F gs_x128_v_i64_8 gs_x128_gather_i64_u32_8(const void *p, int64_t n, gs_
 GS_X128_F gs_x128_v_i64_8 gs_x128_gather_i64_i64_8(const void *p, int64_t n, gs_x128_v_i64_8 i, gs_x128_m_8 m) {
     { int64_t ra[16];
     int64_t ia[16];
-)GSRT"
-R"GSRT(    gs_x128_store_i64_8(ia, gs_x128_conv_i64_i64_8(i));
+    gs_x128_store_i64_8(ia, gs_x128_conv_i64_i64_8(i));
     gs_xgather(ra, (uintptr_t)p, sizeof(ra[0]), ia, gs_x128_mbits_8(m), 16, sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i64_8(ra); }
@@ -12605,7 +12621,8 @@ GS_X128_F gs_x128_v_f64_8 gs_x128_gather_f64_i16_8(const void *p, int64_t n, gs_
     { double ra[16];
     int64_t ia[16];
     gs_x128_store_i64_8(ia, gs_x128_conv_i16_i64_8(i));
-    gs_xgather(ra, (uintptr_t)p, sizeof(ra[0]), ia, gs_x128_mbits_8(m), 16, sizeof(ra[0]));
+)GSRT"
+R"GSRT(    gs_xgather(ra, (uintptr_t)p, sizeof(ra[0]), ia, gs_x128_mbits_8(m), 16, sizeof(ra[0]));
     (void)n;
     return gs_x128_load_f64_8(ra); }
 }
@@ -12625,8 +12642,7 @@ GS_X128_F gs_x128_v_f64_8 gs_x128_gather_f64_i32_8(const void *p, int64_t n, gs_
     (void)n;
     return gs_x128_load_f64_8(ra); }
 }
-)GSRT"
-R"GSRT(GS_X128_F gs_x128_v_f64_8 gs_x128_gather_f64_u32_8(const void *p, int64_t n, gs_x128_v_u32_8 i, gs_x128_m_8 m) {
+GS_X128_F gs_x128_v_f64_8 gs_x128_gather_f64_u32_8(const void *p, int64_t n, gs_x128_v_u32_8 i, gs_x128_m_8 m) {
     { double ra[16];
     int64_t ia[16];
     gs_x128_store_i64_8(ia, gs_x128_conv_u32_i64_8(i));
@@ -12778,7 +12794,8 @@ GS_X128_F gs_x128_v_u8_8 gs_x128_gatherf_u8_u64_8(const void *p, int64_t n, int6
     (void)n;
     return gs_x128_load_u8_8(ra); }
 }
-GS_X128_F gs_x128_v_i16_8 gs_x128_gatherf_i16_i8_8(const void *p, int64_t n, int64_t s, int64_t o, gs_x128_v_i8_8 i, gs_x128_m_8 m) {
+)GSRT"
+R"GSRT(GS_X128_F gs_x128_v_i16_8 gs_x128_gatherf_i16_i8_8(const void *p, int64_t n, int64_t s, int64_t o, gs_x128_v_i8_8 i, gs_x128_m_8 m) {
     { int16_t ra[16];
     int64_t ia[16];
     gs_x128_store_i64_8(ia, gs_x128_conv_i8_i64_8(i));
@@ -12795,8 +12812,7 @@ GS_X128_F gs_x128_v_i16_8 gs_x128_gatherf_i16_u8_8(const void *p, int64_t n, int
     return gs_x128_load_i16_8(ra); }
 }
 GS_X128_F gs_x128_v_i16_8 gs_x128_gatherf_i16_i16_8(const void *p, int64_t n, int64_t s, int64_t o, gs_x128_v_i16_8 i, gs_x128_m_8 m) {
-)GSRT"
-R"GSRT(    { int16_t ra[16];
+    { int16_t ra[16];
     int64_t ia[16];
     gs_x128_store_i64_8(ia, gs_x128_conv_i16_i64_8(i));
     gs_xgather(ra, (uintptr_t)p + (uintptr_t)o, s, ia, gs_x128_mbits_8(m), 16, sizeof(ra[0]));
@@ -12947,7 +12963,8 @@ GS_X128_F gs_x128_v_i32_8 gs_x128_gatherf_i32_i32_8(const void *p, int64_t n, in
     (void)n;
     return gs_x128_load_i32_8(ra); }
 }
-GS_X128_F gs_x128_v_i32_8 gs_x128_gatherf_i32_u32_8(const void *p, int64_t n, int64_t s, int64_t o, gs_x128_v_u32_8 i, gs_x128_m_8 m) {
+)GSRT"
+R"GSRT(GS_X128_F gs_x128_v_i32_8 gs_x128_gatherf_i32_u32_8(const void *p, int64_t n, int64_t s, int64_t o, gs_x128_v_u32_8 i, gs_x128_m_8 m) {
     { int32_t ra[16];
     int64_t ia[16];
     gs_x128_store_i64_8(ia, gs_x128_conv_u32_i64_8(i));
@@ -12964,8 +12981,7 @@ GS_X128_F gs_x128_v_i32_8 gs_x128_gatherf_i32_i64_8(const void *p, int64_t n, in
     return gs_x128_load_i32_8(ra); }
 }
 GS_X128_F gs_x128_v_i32_8 gs_x128_gatherf_i32_u64_8(const void *p, int64_t n, int64_t s, int64_t o, gs_x128_v_u64_8 i, gs_x128_m_8 m) {
-)GSRT"
-R"GSRT(    { int32_t ra[16];
+    { int32_t ra[16];
     int64_t ia[16];
     gs_x128_store_i64_8(ia, gs_x128_conv_u64_i64_8(i));
     gs_xgather(ra, (uintptr_t)p + (uintptr_t)o, s, ia, gs_x128_mbits_8(m), 16, sizeof(ra[0]));
@@ -13116,7 +13132,8 @@ GS_X128_F gs_x128_v_u64_8 gs_x128_gatherf_u64_u8_8(const void *p, int64_t n, int
     (void)n;
     return gs_x128_load_u64_8(ra); }
 }
-GS_X128_F gs_x128_v_u64_8 gs_x128_gatherf_u64_i16_8(const void *p, int64_t n, int64_t s, int64_t o, gs_x128_v_i16_8 i, gs_x128_m_8 m) {
+)GSRT"
+R"GSRT(GS_X128_F gs_x128_v_u64_8 gs_x128_gatherf_u64_i16_8(const void *p, int64_t n, int64_t s, int64_t o, gs_x128_v_i16_8 i, gs_x128_m_8 m) {
     { uint64_t ra[16];
     int64_t ia[16];
     gs_x128_store_i64_8(ia, gs_x128_conv_i16_i64_8(i));
@@ -13133,8 +13150,7 @@ GS_X128_F gs_x128_v_u64_8 gs_x128_gatherf_u64_u16_8(const void *p, int64_t n, in
     return gs_x128_load_u64_8(ra); }
 }
 GS_X128_F gs_x128_v_u64_8 gs_x128_gatherf_u64_i32_8(const void *p, int64_t n, int64_t s, int64_t o, gs_x128_v_i32_8 i, gs_x128_m_8 m) {
-)GSRT"
-R"GSRT(    { uint64_t ra[16];
+    { uint64_t ra[16];
     int64_t ia[16];
     gs_x128_store_i64_8(ia, gs_x128_conv_i32_i64_8(i));
     gs_xgather(ra, (uintptr_t)p + (uintptr_t)o, s, ia, gs_x128_mbits_8(m), 16, sizeof(ra[0]));
@@ -13285,7 +13301,8 @@ GS_X128_F gs_x128_v_f64_8 gs_x128_gatherf_f64_i64_8(const void *p, int64_t n, in
     (void)n;
     return gs_x128_load_f64_8(ra); }
 }
-GS_X128_F gs_x128_v_f64_8 gs_x128_gatherf_f64_u64_8(const void *p, int64_t n, int64_t s, int64_t o, gs_x128_v_u64_8 i, gs_x128_m_8 m) {
+)GSRT"
+R"GSRT(GS_X128_F gs_x128_v_f64_8 gs_x128_gatherf_f64_u64_8(const void *p, int64_t n, int64_t s, int64_t o, gs_x128_v_u64_8 i, gs_x128_m_8 m) {
     { double ra[16];
     int64_t ia[16];
     gs_x128_store_i64_8(ia, gs_x128_conv_u64_i64_8(i));
@@ -13299,8 +13316,7 @@ GS_X128_F gs_x128_v_f32_8 gs_x128_lin2f_f32_8(int64_t b, int64_t s) {
     return gs_x128_conv_i64_f32_8(gs_x128_lin_i64_8((uint64_t)b, (uint64_t)s));
 }
 GS_X128_F gs_x128_v_f64_8 gs_x128_lin2f_f64_8(int64_t b, int64_t s) {
-)GSRT"
-R"GSRT(    if (b >= -2147483647 - 1 && b <= 2147483647 && b + (16 - 1) * s >= -2147483647 - 1 && b + (16 - 1) * s <= 2147483647)
+    if (b >= -2147483647 - 1 && b <= 2147483647 && b + (16 - 1) * s >= -2147483647 - 1 && b + (16 - 1) * s <= 2147483647)
         return gs_x128_conv_i32_f64_8(gs_x128_lin_i32_8((uint64_t)b, (uint64_t)s));
     return gs_x128_conv_i64_f64_8(gs_x128_lin_i64_8((uint64_t)b, (uint64_t)s));
 }
@@ -13438,7 +13454,8 @@ GS_X128_F int gs_x128_mget_16(gs_x128_m_16 m, int l) {
     return (int)((gs_x128_mbits_16(m) >> l) & 1);
 }
 GS_X128_F gs_x128_m_16 gs_x128_eq_i16_16(gs_x128_v_i16_16 a, gs_x128_v_i16_16 b) {
-    __m128i t1 = _mm_cmpeq_epi16(a, b);
+)GSRT"
+R"GSRT(    __m128i t1 = _mm_cmpeq_epi16(a, b);
     return t1;
 }
 GS_X128_F gs_x128_v_i16_16 gs_x128_iota_i16_16(void) {
@@ -13459,8 +13476,7 @@ GS_X128_F gs_x128_v_i8_16 gs_x128_splat_i8_16(int8_t x) {
 GS_X128_F gs_x128_v_i32_16 gs_x128_splat_i32_16(int32_t x) {
     __m128i t1 = _mm_set1_epi32((int)(x));
     gs_x128_v_i32_16 r;
-)GSRT"
-R"GSRT(    r.r0 = t1;
+    r.r0 = t1;
     r.r1 = t1;
     return r;
 }
@@ -13657,7 +13673,8 @@ GS_X128_F gs_x128_v_i64_16 gs_x128_sub_i64_16(gs_x128_v_i64_16 a, gs_x128_v_i64_
 GS_X128_F gs_x128_v_f32_16 gs_x128_sub_f32_16(gs_x128_v_f32_16 a, gs_x128_v_f32_16 b) {
     gs_x128_v_f32_16 r;
     r.r0 = _mm_sub_ps(a.r0, b.r0);
-    r.r1 = _mm_sub_ps(a.r1, b.r1);
+)GSRT"
+R"GSRT(    r.r1 = _mm_sub_ps(a.r1, b.r1);
     return r;
 }
 GS_X128_F gs_x128_v_f64_16 gs_x128_sub_f64_16(gs_x128_v_f64_16 a, gs_x128_v_f64_16 b) {
@@ -13680,8 +13697,7 @@ GS_X128_F gs_x128_v_i32_16 gs_x128_mul_i32_16(gs_x128_v_i32_16 a, gs_x128_v_i32_
     gs_x128_v_i32_16 r;
     r.r0 = gs_x128_r128mul_32(a.r0, b.r0);
     r.r1 = gs_x128_r128mul_32(a.r1, b.r1);
-)GSRT"
-R"GSRT(    return r;
+    return r;
 }
 #define gs_x128_mul_u32_16 gs_x128_mul_i32_16
 GS_X128_F gs_x128_v_i64_16 gs_x128_mul_i64_16(gs_x128_v_i64_16 a, gs_x128_v_i64_16 b) {
@@ -13872,7 +13888,8 @@ GS_X128_F gs_x128_v_f64_16 gs_x128_neg_f64_16(gs_x128_v_f64_16 a) {
     r.r0 = _mm_xor_pd(a.r0, _mm_set1_pd(-0.0));
     r.r1 = _mm_xor_pd(a.r1, _mm_set1_pd(-0.0));
     r.r2 = _mm_xor_pd(a.r2, _mm_set1_pd(-0.0));
-    r.r3 = _mm_xor_pd(a.r3, _mm_set1_pd(-0.0));
+)GSRT"
+R"GSRT(    r.r3 = _mm_xor_pd(a.r3, _mm_set1_pd(-0.0));
     return r;
 }
 GS_X128_F gs_x128_v_i8_16 gs_x128_and_i8_16(gs_x128_v_i8_16 a, gs_x128_v_i8_16 b) {
@@ -13894,8 +13911,7 @@ GS_X128_F gs_x128_v_i64_16 gs_x128_and_i64_16(gs_x128_v_i64_16 a, gs_x128_v_i64_
     gs_x128_v_i64_16 r;
     r.r0 = _mm_and_si128(a.r0, b.r0);
     r.r1 = _mm_and_si128(a.r1, b.r1);
-)GSRT"
-R"GSRT(    r.r2 = _mm_and_si128(a.r2, b.r2);
+    r.r2 = _mm_and_si128(a.r2, b.r2);
     r.r3 = _mm_and_si128(a.r3, b.r3);
     return r;
 }
@@ -14061,7 +14077,8 @@ GS_X128_SLOW gs_x128_v_i8_16 gs_x128_shrl_i8_16(gs_x128_v_i8_16 a, gs_x128_v_i8_
 GS_X128_F gs_x128_v_i8_16 gs_x128_shr_i8_16(gs_x128_v_i8_16 a, gs_x128_v_i8_16 n) {
     int8_t c0 = (int8_t)_mm_cvtsi128_si32(n);
     __m128i cs = _mm_set1_epi8((char)(c0));
-    if (!(((unsigned)(_mm_movemask_epi8(_mm_cmpeq_epi8(n, cs)) & 0xffu)) == 0xffu)) return gs_x128_shrl_i8_16(a, n);
+)GSRT"
+R"GSRT(    if (!(((unsigned)(_mm_movemask_epi8(_mm_cmpeq_epi8(n, cs)) & 0xffu)) == 0xffu)) return gs_x128_shrl_i8_16(a, n);
     __m128i c = _mm_cvtsi32_si128((int)(c0 & 7));
     __m128i t1 = _mm_set1_epi8((char)((uint8_t)(0xff >> (c0 & 7))));
     __m128i t2 = _mm_set1_epi8((char)((uint8_t)(0x80 >> (c0 & 7))));
@@ -14079,8 +14096,7 @@ GS_X128_SLOW gs_x128_v_u8_16 gs_x128_shrl_u8_16(gs_x128_v_u8_16 a, gs_x128_v_u8_
 GS_X128_F gs_x128_v_u8_16 gs_x128_shr_u8_16(gs_x128_v_u8_16 a, gs_x128_v_u8_16 n) {
     uint8_t c0 = (uint8_t)_mm_cvtsi128_si32(n);
     __m128i cs = _mm_set1_epi8((char)(c0));
-)GSRT"
-R"GSRT(    if (!(((unsigned)(_mm_movemask_epi8(_mm_cmpeq_epi8(n, cs)) & 0xffu)) == 0xffu)) return gs_x128_shrl_u8_16(a, n);
+    if (!(((unsigned)(_mm_movemask_epi8(_mm_cmpeq_epi8(n, cs)) & 0xffu)) == 0xffu)) return gs_x128_shrl_u8_16(a, n);
     __m128i c = _mm_cvtsi32_si128((int)(c0 & 7));
     __m128i t1 = _mm_set1_epi8((char)((uint8_t)(0xff >> (c0 & 7))));
     return _mm_and_si128(_mm_srl_epi16(a, c), t1);
@@ -14223,7 +14239,8 @@ GS_X128_F gs_x128_v_i8_16 gs_x128_conv_i32_i8_16(gs_x128_v_i32_16 x) {
     __m128i t1 = _mm_srai_epi32(_mm_slli_epi32(x.r0, 16), 16);
     __m128i t2 = _mm_packs_epi32(t1, t1);
     __m128i t3 = _mm_and_si128(t2, _mm_set1_epi16(255));
-    __m128i t4 = _mm_packus_epi16(t3, t3);
+)GSRT"
+R"GSRT(    __m128i t4 = _mm_packus_epi16(t3, t3);
     __m128i t5 = t4;
     __m128i t6 = _mm_srai_epi32(_mm_slli_epi32(x.r1, 16), 16);
     __m128i t7 = _mm_packs_epi32(t6, t6);
@@ -14246,8 +14263,7 @@ GS_X128_F gs_x128_v_i32_16 gs_x128_cvtt_f64_16(gs_x128_v_f64_16 x) {
     return r;
 }
 GS_X128_F gs_x128_v_i8_16 gs_x128_divk_i8_16(gs_x128_v_i8_16 a, int8_t d) {
-)GSRT"
-R"GSRT(    gs_x128_v_f64_16 q = gs_x128_div_f64_16(gs_x128_conv_i8_f64_16(a), gs_x128_splat_f64_16((double)d));
+    gs_x128_v_f64_16 q = gs_x128_div_f64_16(gs_x128_conv_i8_f64_16(a), gs_x128_splat_f64_16((double)d));
     return gs_x128_conv_i32_i8_16(gs_x128_cvtt_f64_16(q));
 }
 GS_X128_F gs_x128_v_i32_16 gs_x128_conv_u8_i32_16(gs_x128_v_u8_16 x) {
@@ -14414,7 +14430,8 @@ GS_X128_F gs_x128_v_i64_16 gs_x128_divk_i64_16(gs_x128_v_i64_16 a, int64_t d) {
     __m128i t2 = _mm_srl_epi64(_mm_set1_epi64x((long long)(0x8000000000000000ull)), c);
     __m128i t3 = _mm_add_epi64(a.r1, _mm_srl_epi64(gs_x128_r128gt64(_mm_setzero_si128(), a.r1), cb));
     __m128i t4 = _mm_srl_epi64(_mm_set1_epi64x((long long)(0x8000000000000000ull)), c);
-    __m128i t5 = _mm_add_epi64(a.r2, _mm_srl_epi64(gs_x128_r128gt64(_mm_setzero_si128(), a.r2), cb));
+)GSRT"
+R"GSRT(    __m128i t5 = _mm_add_epi64(a.r2, _mm_srl_epi64(gs_x128_r128gt64(_mm_setzero_si128(), a.r2), cb));
     __m128i t6 = _mm_srl_epi64(_mm_set1_epi64x((long long)(0x8000000000000000ull)), c);
     __m128i t7 = _mm_add_epi64(a.r3, _mm_srl_epi64(gs_x128_r128gt64(_mm_setzero_si128(), a.r3), cb));
     __m128i t8 = _mm_srl_epi64(_mm_set1_epi64x((long long)(0x8000000000000000ull)), c);
@@ -14428,8 +14445,7 @@ GS_X128_F gs_x128_v_i64_16 gs_x128_divk_i64_16(gs_x128_v_i64_16 a, int64_t d) {
     }
     return gs_x128_divkl_i64_16(a, d);
 }
-)GSRT"
-R"GSRT(GS_X128_SLOW gs_x128_v_u64_16 gs_x128_divkl_u64_16(gs_x128_v_u64_16 a, uint64_t d) {
+GS_X128_SLOW gs_x128_v_u64_16 gs_x128_divkl_u64_16(gs_x128_v_u64_16 a, uint64_t d) {
     uint64_t aa[8];
     uint64_t ra[8];
     gs_x128_store_u64_16(aa, a);
@@ -14576,7 +14592,8 @@ GS_X128_SLOW gs_x128_v_u8_16 gs_x128_divl_u8_16(gs_x128_v_u8_16 a, gs_x128_v_u8_
     for (int l = 0; l < 8; l++) ra[l] = (mb >> l) & 1 ? (uint8_t)gs_div_u8(aa[l], ba[l], f, ln) : 0;
     return gs_x128_load_u8_16(ra);
 }
-GS_X128_SLOW gs_x128_v_i16_16 gs_x128_divl_i16_16(gs_x128_v_i16_16 a, gs_x128_v_i16_16 b, gs_x128_m_16 m, const char *f, int ln) {
+)GSRT"
+R"GSRT(GS_X128_SLOW gs_x128_v_i16_16 gs_x128_divl_i16_16(gs_x128_v_i16_16 a, gs_x128_v_i16_16 b, gs_x128_m_16 m, const char *f, int ln) {
     int16_t aa[8], ba[8], ra[8];
     uint64_t mb = gs_x128_mbits_16(m);
     gs_x128_store_i16_16(aa, a);
@@ -14592,8 +14609,7 @@ GS_X128_SLOW gs_x128_v_u16_16 gs_x128_divl_u16_16(gs_x128_v_u16_16 a, gs_x128_v_
     for (int l = 0; l < 8; l++) ra[l] = (mb >> l) & 1 ? (uint16_t)gs_div_u16(aa[l], ba[l], f, ln) : 0;
     return gs_x128_load_u16_16(ra);
 }
-)GSRT"
-R"GSRT(GS_X128_SLOW gs_x128_v_i32_16 gs_x128_divl_i32_16(gs_x128_v_i32_16 a, gs_x128_v_i32_16 b, gs_x128_m_16 m, const char *f, int ln) {
+GS_X128_SLOW gs_x128_v_i32_16 gs_x128_divl_i32_16(gs_x128_v_i32_16 a, gs_x128_v_i32_16 b, gs_x128_m_16 m, const char *f, int ln) {
     int32_t aa[8], ba[8], ra[8];
     uint64_t mb = gs_x128_mbits_16(m);
     gs_x128_store_i32_16(aa, a);
@@ -14749,7 +14765,8 @@ GS_X128_F gs_x128_m_16 gs_x128_gt_u8_16(gs_x128_v_u8_16 a, gs_x128_v_u8_16 b) {
 #define gs_x128_lt_u8_16(a, b) gs_x128_gt_u8_16(b, a)
 #define gs_x128_lt_i16_16(a, b) gs_x128_gt_i16_16(b, a)
 GS_X128_F gs_x128_m_16 gs_x128_gt_u16_16(gs_x128_v_u16_16 a, gs_x128_v_u16_16 b) {
-    __m128i t1 = _mm_cmpgt_epi16(_mm_xor_si128(a, _mm_set1_epi16((short)(0x8000))), _mm_xor_si128(b, _mm_set1_epi16((short)(0x8000))));
+)GSRT"
+R"GSRT(    __m128i t1 = _mm_cmpgt_epi16(_mm_xor_si128(a, _mm_set1_epi16((short)(0x8000))), _mm_xor_si128(b, _mm_set1_epi16((short)(0x8000))));
     return t1;
 }
 #define gs_x128_lt_u16_16(a, b) gs_x128_gt_u16_16(b, a)
@@ -14762,8 +14779,7 @@ GS_X128_F gs_x128_m_16 gs_x128_gt_u32_16(gs_x128_v_u32_16 a, gs_x128_v_u32_16 b)
 }
 #define gs_x128_lt_u32_16(a, b) gs_x128_gt_u32_16(b, a)
 #define gs_x128_lt_i64_16(a, b) gs_x128_gt_i64_16(b, a)
-)GSRT"
-R"GSRT(GS_X128_F gs_x128_m_16 gs_x128_gt_u64_16(gs_x128_v_u64_16 a, gs_x128_v_u64_16 b) {
+GS_X128_F gs_x128_m_16 gs_x128_gt_u64_16(gs_x128_v_u64_16 a, gs_x128_v_u64_16 b) {
     __m128i t1 = gs_x128_r128gt64(_mm_xor_si128(a.r0, _mm_set1_epi64x((long long)(0x8000000000000000ull))), _mm_xor_si128(b.r0, _mm_set1_epi64x((long long)(0x8000000000000000ull))));
     __m128i t2 = gs_x128_r128gt64(_mm_xor_si128(a.r1, _mm_set1_epi64x((long long)(0x8000000000000000ull))), _mm_xor_si128(b.r1, _mm_set1_epi64x((long long)(0x8000000000000000ull))));
     __m128i t3 = gs_x128_r128gt64(_mm_xor_si128(a.r2, _mm_set1_epi64x((long long)(0x8000000000000000ull))), _mm_xor_si128(b.r2, _mm_set1_epi64x((long long)(0x8000000000000000ull))));
@@ -14911,7 +14927,8 @@ GS_X128_F gs_x128_m_16 gs_x128_eq_f64_16(gs_x128_v_f64_16 a, gs_x128_v_f64_16 b)
     __m128i t2 = _mm_castpd_si128(_mm_cmpeq_pd(a.r1, b.r1));
     __m128i t3 = _mm_castpd_si128(_mm_cmpeq_pd(a.r2, b.r2));
     __m128i t4 = _mm_castpd_si128(_mm_cmpeq_pd(a.r3, b.r3));
-    __m128i t5 = _mm_packs_epi32(t1, t1);
+)GSRT"
+R"GSRT(    __m128i t5 = _mm_packs_epi32(t1, t1);
     __m128i t6 = _mm_packs_epi32(t5, t5);
     __m128i t7 = t6;
     __m128i t8 = _mm_packs_epi32(t2, t2);
@@ -14932,8 +14949,7 @@ GS_X128_F gs_x128_m_16 gs_x128_eq_f64_16(gs_x128_v_f64_16 a, gs_x128_v_f64_16 b)
 #define gs_x128_ne_u8_16 gs_x128_ne_i8_16
 #define gs_x128_ne_i16_16(a, b) gs_x128_mnot_16(gs_x128_eq_i16_16(a, b))
 #define gs_x128_ne_u16_16 gs_x128_ne_i16_16
-)GSRT"
-R"GSRT(#define gs_x128_ne_i32_16(a, b) gs_x128_mnot_16(gs_x128_eq_i32_16(a, b))
+#define gs_x128_ne_i32_16(a, b) gs_x128_mnot_16(gs_x128_eq_i32_16(a, b))
 #define gs_x128_ne_u32_16 gs_x128_ne_i32_16
 #define gs_x128_ne_i64_16(a, b) gs_x128_mnot_16(gs_x128_eq_i64_16(a, b))
 #define gs_x128_ne_u64_16 gs_x128_ne_i64_16
@@ -15084,7 +15100,8 @@ GS_X128_F gs_x128_v_i32_16 gs_x128_load_m_i32_16(const void *p, int64_t b, int64
     return gs_x128_load_i32_16(ra);
 }
 #define gs_x128_load_m_u32_16 gs_x128_load_m_i32_16
-GS_X128_F gs_x128_v_i64_16 gs_x128_load_m_i64_16(const void *p, int64_t b, int64_t n, gs_x128_m_16 m) {
+)GSRT"
+R"GSRT(GS_X128_F gs_x128_v_i64_16 gs_x128_load_m_i64_16(const void *p, int64_t b, int64_t n, gs_x128_m_16 m) {
     int64_t ra[8];
     if ((uint64_t)b < (uint64_t)n && (uint64_t)(n - b) >= 8u) return gs_x128_load_i64_16((const int64_t *)p + b);
     gs_xlanes_ld(ra, p, b, gs_x128_mbits_16(m), 8, sizeof(ra[0]));
@@ -15099,8 +15116,7 @@ GS_X128_F gs_x128_v_f32_16 gs_x128_load_m_f32_16(const void *p, int64_t b, int64
 }
 GS_X128_F gs_x128_v_f64_16 gs_x128_load_m_f64_16(const void *p, int64_t b, int64_t n, gs_x128_m_16 m) {
     double ra[8];
-)GSRT"
-R"GSRT(    if ((uint64_t)b < (uint64_t)n && (uint64_t)(n - b) >= 8u) return gs_x128_load_f64_16((const double *)p + b);
+    if ((uint64_t)b < (uint64_t)n && (uint64_t)(n - b) >= 8u) return gs_x128_load_f64_16((const double *)p + b);
     gs_xlanes_ld(ra, p, b, gs_x128_mbits_16(m), 8, sizeof(ra[0]));
     return gs_x128_load_f64_16(ra);
 }
@@ -15173,25 +15189,41 @@ GS_X128_F int8_t gs_x128_get_i8_16(gs_x128_v_i8_16 v, int l) {
     gs_x128_store_i8_16(a, v);
     return a[l];
 }
-#define gs_x128_get_u8_16 gs_x128_get_i8_16
+GS_X128_F uint8_t gs_x128_get_u8_16(gs_x128_v_u8_16 v, int l) {
+    uint8_t a[8];
+    gs_x128_store_u8_16(a, v);
+    return a[l];
+}
 GS_X128_F int16_t gs_x128_get_i16_16(gs_x128_v_i16_16 v, int l) {
     int16_t a[8];
     gs_x128_store_i16_16(a, v);
     return a[l];
 }
-#define gs_x128_get_u16_16 gs_x128_get_i16_16
+GS_X128_F uint16_t gs_x128_get_u16_16(gs_x128_v_u16_16 v, int l) {
+    uint16_t a[8];
+    gs_x128_store_u16_16(a, v);
+    return a[l];
+}
 GS_X128_F int32_t gs_x128_get_i32_16(gs_x128_v_i32_16 v, int l) {
     int32_t a[8];
     gs_x128_store_i32_16(a, v);
     return a[l];
 }
-#define gs_x128_get_u32_16 gs_x128_get_i32_16
+GS_X128_F uint32_t gs_x128_get_u32_16(gs_x128_v_u32_16 v, int l) {
+    uint32_t a[8];
+    gs_x128_store_u32_16(a, v);
+    return a[l];
+}
 GS_X128_F int64_t gs_x128_get_i64_16(gs_x128_v_i64_16 v, int l) {
     int64_t a[8];
     gs_x128_store_i64_16(a, v);
     return a[l];
 }
-#define gs_x128_get_u64_16 gs_x128_get_i64_16
+GS_X128_F uint64_t gs_x128_get_u64_16(gs_x128_v_u64_16 v, int l) {
+    uint64_t a[8];
+    gs_x128_store_u64_16(a, v);
+    return a[l];
+}
 GS_X128_F float gs_x128_get_f32_16(gs_x128_v_f32_16 v, int l) {
     float a[8];
     gs_x128_store_f32_16(a, v);
@@ -15261,7 +15293,8 @@ GS_X128_F gs_x128_v_f32_16 gs_x128_floor_f32_16(gs_x128_v_f32_16 a) {
 GS_X128_F gs_x128_v_f64_16 gs_x128_floor_f64_16(gs_x128_v_f64_16 a) {
     gs_x128_v_f64_16 r;
     r.r0 = gs_x128_r128floor_f64(a.r0);
-    r.r1 = gs_x128_r128floor_f64(a.r1);
+)GSRT"
+R"GSRT(    r.r1 = gs_x128_r128floor_f64(a.r1);
     r.r2 = gs_x128_r128floor_f64(a.r2);
     r.r3 = gs_x128_r128floor_f64(a.r3);
     return r;
@@ -15296,8 +15329,7 @@ GS_X128_F gs_x128_v_f64_16 gs_x128_trunc_f64_16(gs_x128_v_f64_16 a) {
 }
 GS_X128_F gs_x128_v_i8_16 gs_x128_loadf_i8_16(const void *p, int64_t s, int64_t o, int64_t b) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-)GSRT"
-R"GSRT(    { int8_t ra[8];
+    { int8_t ra[8];
     gs_xlanes_ldf(ra, a, s, ~0ull, 8, sizeof(ra[0]));
     return gs_x128_load_i8_16(ra); }
 }
@@ -15422,7 +15454,8 @@ GS_X128_F void gs_x128_storef_m_i8_16(void *p, int64_t s, int64_t o, int64_t b, 
     gs_xlanes_stf(a, s, va, gs_x128_mbits_16(m), 8, sizeof(va[0])); }
 }
 #define gs_x128_storef_m_u8_16 gs_x128_storef_m_i8_16
-GS_X128_F void gs_x128_storef_m_i16_16(void *p, int64_t s, int64_t o, int64_t b, gs_x128_m_16 m, gs_x128_v_i16_16 v) {
+)GSRT"
+R"GSRT(GS_X128_F void gs_x128_storef_m_i16_16(void *p, int64_t s, int64_t o, int64_t b, gs_x128_m_16 m, gs_x128_v_i16_16 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
     { int16_t va[8];
     gs_x128_store_i16_16(va, v);
@@ -15444,8 +15477,7 @@ GS_X128_F void gs_x128_storef_m_i64_16(void *p, int64_t s, int64_t o, int64_t b,
 }
 #define gs_x128_storef_m_u64_16 gs_x128_storef_m_i64_16
 GS_X128_F void gs_x128_storef_m_f32_16(void *p, int64_t s, int64_t o, int64_t b, gs_x128_m_16 m, gs_x128_v_f32_16 v) {
-)GSRT"
-R"GSRT(    uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
+    uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
     { float va[8];
     gs_x128_store_f32_16(va, v);
     gs_xlanes_stf(a, s, va, gs_x128_mbits_16(m), 8, sizeof(va[0])); }
@@ -15595,7 +15627,8 @@ GS_X128_F gs_x128_v_i64_16 gs_x128_conv_u16_i64_16(gs_x128_v_u16_16 x) {
     __m128i t6 = _mm_unpacklo_epi32(t5, _mm_setzero_si128());
     __m128i t7 = _mm_srli_si128(x, 8);
     __m128i t8 = _mm_unpacklo_epi16(t7, _mm_setzero_si128());
-    __m128i t9 = _mm_unpacklo_epi32(t8, _mm_setzero_si128());
+)GSRT"
+R"GSRT(    __m128i t9 = _mm_unpacklo_epi32(t8, _mm_setzero_si128());
     __m128i t10 = _mm_srli_si128(x, 12);
     __m128i t11 = _mm_unpacklo_epi16(t10, _mm_setzero_si128());
     __m128i t12 = _mm_unpacklo_epi32(t11, _mm_setzero_si128());
@@ -15630,8 +15663,7 @@ GS_X128_F gs_x128_v_i64_16 gs_x128_conv_i32_i64_16(gs_x128_v_i32_16 x) {
     r.r3 = t8;
     return r;
 }
-)GSRT"
-R"GSRT(#define gs_x128_conv_i32_u64_16 gs_x128_conv_i32_i64_16
+#define gs_x128_conv_i32_u64_16 gs_x128_conv_i32_i64_16
 GS_X128_F gs_x128_v_f32_16 gs_x128_conv_i32_f32_16(gs_x128_v_i32_16 x) {
     gs_x128_v_f32_16 r;
     r.r0 = _mm_cvtepi32_ps(x.r0);
@@ -15791,7 +15823,8 @@ GS_X128_F gs_x128_v_i8_16 gs_x128_conv_u64_i8_16(gs_x128_v_u64_16 x) {
     __m128i t25 = _mm_unpacklo_epi16(t6, t12);
     __m128i t26 = _mm_unpacklo_epi16(t18, t24);
     __m128i t27 = _mm_unpacklo_epi32(t25, t26);
-    return t27;
+)GSRT"
+R"GSRT(    return t27;
 }
 #define gs_x128_conv_u64_u8_16 gs_x128_conv_u64_i8_16
 GS_X128_F gs_x128_v_i16_16 gs_x128_conv_u64_i16_16(gs_x128_v_u64_16 x) {
@@ -15819,8 +15852,7 @@ GS_X128_F gs_x128_v_i16_16 gs_x128_conv_u64_i16_16(gs_x128_v_u64_16 x) {
 #define gs_x128_conv_u64_u16_16 gs_x128_conv_u64_i16_16
 GS_X128_F gs_x128_v_i32_16 gs_x128_conv_u64_i32_16(gs_x128_v_u64_16 x) {
     __m128i t1 = _mm_castps_si128(_mm_shuffle_ps(_mm_castsi128_ps(x.r0), _mm_castsi128_ps(x.r1), 0x88));
-)GSRT"
-R"GSRT(    __m128i t2 = _mm_castps_si128(_mm_shuffle_ps(_mm_castsi128_ps(x.r2), _mm_castsi128_ps(x.r3), 0x88));
+    __m128i t2 = _mm_castps_si128(_mm_shuffle_ps(_mm_castsi128_ps(x.r2), _mm_castsi128_ps(x.r3), 0x88));
     gs_x128_v_i32_16 r;
     r.r0 = t1;
     r.r1 = t2;
@@ -16001,7 +16033,8 @@ GS_X128_SLOW gs_x128_v_i16_16 gs_x128_f2il_f32_i16_16(gs_x128_v_f32_16 x) {
     float xa[8];
     int16_t ra[8];
     gs_x128_store_f32_16(xa, x);
-    for (int l = 0; l < 8; l++) ra[l] = (int16_t)gs_f2iwrap((double)xa[l]);
+)GSRT"
+R"GSRT(    for (int l = 0; l < 8; l++) ra[l] = (int16_t)gs_f2iwrap((double)xa[l]);
     return gs_x128_load_i16_16(ra);
 }
 GS_X128_F gs_x128_v_i16_16 gs_x128_f2i_f32_i16_16(gs_x128_v_f32_16 x) {
@@ -16022,8 +16055,7 @@ GS_X128_F gs_x128_v_i32_16 gs_x128_f2i_f32_i32_16(gs_x128_v_f32_16 x) {
     if ((_mm_movemask_ps(_mm_and_ps(_mm_cmpge_ps(x.r0, lo), _mm_cmplt_ps(x.r0, hi))) & 0xf) == 0xf && (_mm_movemask_ps(_mm_and_ps(_mm_cmpge_ps(x.r1, lo), _mm_cmplt_ps(x.r1, hi))) & 0xf) == 0xf) return gs_x128_conv_i32_i32_16(gs_x128_cvtt_f32_16(x));
     return gs_x128_f2il_f32_i32_16(x);
 }
-)GSRT"
-R"GSRT(#define gs_x128_f2i_f32_u32_16 gs_x128_f2i_f32_i32_16
+#define gs_x128_f2i_f32_u32_16 gs_x128_f2i_f32_i32_16
 GS_X128_SLOW gs_x128_v_i64_16 gs_x128_f2il_f32_i64_16(gs_x128_v_f32_16 x) {
     float xa[8];
     int64_t ra[8];
@@ -16151,7 +16183,8 @@ GS_X128_F gs_x128_v_i64_16 gs_x128_cast_f64_i64_16(gs_x128_v_f64_16 x) {
     r.r0 = _mm_castpd_si128(x.r0);
     r.r1 = _mm_castpd_si128(x.r1);
     r.r2 = _mm_castpd_si128(x.r2);
-    r.r3 = _mm_castpd_si128(x.r3);
+)GSRT"
+R"GSRT(    r.r3 = _mm_castpd_si128(x.r3);
     return r;
 }
 GS_X128_F gs_x128_v_u64_16 gs_x128_cast_f64_u64_16(gs_x128_v_f64_16 x) {
@@ -16183,8 +16216,7 @@ GS_X128_F gs_x128_v_i8_16 gs_x128_gather_i8_i16_16(const void *p, int64_t n, gs_
     { int8_t ra[8];
     int64_t ia[8];
     gs_x128_store_i64_16(ia, gs_x128_conv_i16_i64_16(i));
-)GSRT"
-R"GSRT(    gs_xgather(ra, (uintptr_t)p, sizeof(ra[0]), ia, gs_x128_mbits_16(m), 8, sizeof(ra[0]));
+    gs_xgather(ra, (uintptr_t)p, sizeof(ra[0]), ia, gs_x128_mbits_16(m), 8, sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i8_16(ra); }
 }
@@ -16335,7 +16367,8 @@ GS_X128_F gs_x128_v_i16_16 gs_x128_gather_i16_i32_16(const void *p, int64_t n, g
 GS_X128_F gs_x128_v_i16_16 gs_x128_gather_i16_u32_16(const void *p, int64_t n, gs_x128_v_u32_16 i, gs_x128_m_16 m) {
     { int16_t ra[8];
     int64_t ia[8];
-    gs_x128_store_i64_16(ia, gs_x128_conv_u32_i64_16(i));
+)GSRT"
+R"GSRT(    gs_x128_store_i64_16(ia, gs_x128_conv_u32_i64_16(i));
     gs_xgather(ra, (uintptr_t)p, sizeof(ra[0]), ia, gs_x128_mbits_16(m), 8, sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i16_16(ra); }
@@ -16362,8 +16395,7 @@ GS_X128_F gs_x128_v_u16_16 gs_x128_gather_u16_i8_16(const void *p, int64_t n, gs
     gs_x128_store_i64_16(ia, gs_x128_conv_i8_i64_16(i));
     gs_xgather(ra, (uintptr_t)p, sizeof(ra[0]), ia, gs_x128_mbits_16(m), 8, sizeof(ra[0]));
     (void)n;
-)GSRT"
-R"GSRT(    return gs_x128_load_u16_16(ra); }
+    return gs_x128_load_u16_16(ra); }
 }
 GS_X128_F gs_x128_v_u16_16 gs_x128_gather_u16_u8_16(const void *p, int64_t n, gs_x128_v_u8_16 i, gs_x128_m_16 m) {
     { uint16_t ra[8];
@@ -16513,7 +16545,8 @@ GS_X128_F gs_x128_v_u32_16 gs_x128_gather_u32_u16_16(const void *p, int64_t n, g
     { uint32_t ra[8];
     int64_t ia[8];
     gs_x128_store_i64_16(ia, gs_x128_conv_u16_i64_16(i));
-    gs_xgather(ra, (uintptr_t)p, sizeof(ra[0]), ia, gs_x128_mbits_16(m), 8, sizeof(ra[0]));
+)GSRT"
+R"GSRT(    gs_xgather(ra, (uintptr_t)p, sizeof(ra[0]), ia, gs_x128_mbits_16(m), 8, sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u32_16(ra); }
 }
@@ -16541,8 +16574,7 @@ GS_X128_F gs_x128_v_u32_16 gs_x128_gather_u32_i64_16(const void *p, int64_t n, g
     (void)n;
     return gs_x128_load_u32_16(ra); }
 }
-)GSRT"
-R"GSRT(GS_X128_F gs_x128_v_u32_16 gs_x128_gather_u32_u64_16(const void *p, int64_t n, gs_x128_v_u64_16 i, gs_x128_m_16 m) {
+GS_X128_F gs_x128_v_u32_16 gs_x128_gather_u32_u64_16(const void *p, int64_t n, gs_x128_v_u64_16 i, gs_x128_m_16 m) {
     { uint32_t ra[8];
     int64_t ia[8];
     gs_x128_store_i64_16(ia, gs_x128_conv_u64_i64_16(i));
@@ -16690,7 +16722,8 @@ GS_X128_F gs_x128_v_f32_16 gs_x128_gather_f32_u8_16(const void *p, int64_t n, gs
     { float ra[8];
     int64_t ia[8];
     gs_x128_store_i64_16(ia, gs_x128_conv_u8_i64_16(i));
-    gs_xgather(ra, (uintptr_t)p, sizeof(ra[0]), ia, gs_x128_mbits_16(m), 8, sizeof(ra[0]));
+)GSRT"
+R"GSRT(    gs_xgather(ra, (uintptr_t)p, sizeof(ra[0]), ia, gs_x128_mbits_16(m), 8, sizeof(ra[0]));
     (void)n;
     return gs_x128_load_f32_16(ra); }
 }
@@ -16718,8 +16751,7 @@ GS_X128_F gs_x128_v_f32_16 gs_x128_gather_f32_i32_16(const void *p, int64_t n, g
     (void)n;
     return gs_x128_load_f32_16(ra); }
 }
-)GSRT"
-R"GSRT(GS_X128_F gs_x128_v_f32_16 gs_x128_gather_f32_u32_16(const void *p, int64_t n, gs_x128_v_u32_16 i, gs_x128_m_16 m) {
+GS_X128_F gs_x128_v_f32_16 gs_x128_gather_f32_u32_16(const void *p, int64_t n, gs_x128_v_u32_16 i, gs_x128_m_16 m) {
     { float ra[8];
     int64_t ia[8];
     gs_x128_store_i64_16(ia, gs_x128_conv_u32_i64_16(i));
@@ -16865,7 +16897,8 @@ GS_X128_F gs_x128_v_i8_16 gs_x128_gatherf_i8_i64_16(const void *p, int64_t n, in
 }
 GS_X128_F gs_x128_v_i8_16 gs_x128_gatherf_i8_u64_16(const void *p, int64_t n, int64_t s, int64_t o, gs_x128_v_u64_16 i, gs_x128_m_16 m) {
     { int8_t ra[8];
-    int64_t ia[8];
+)GSRT"
+R"GSRT(    int64_t ia[8];
     gs_x128_store_i64_16(ia, gs_x128_conv_u64_i64_16(i));
     gs_xgather(ra, (uintptr_t)p + (uintptr_t)o, s, ia, gs_x128_mbits_16(m), 8, sizeof(ra[0]));
     (void)n;
@@ -16891,8 +16924,7 @@ GS_X128_F gs_x128_v_u8_16 gs_x128_gatherf_u8_i16_16(const void *p, int64_t n, in
     { uint8_t ra[8];
     int64_t ia[8];
     gs_x128_store_i64_16(ia, gs_x128_conv_i16_i64_16(i));
-)GSRT"
-R"GSRT(    gs_xgather(ra, (uintptr_t)p + (uintptr_t)o, s, ia, gs_x128_mbits_16(m), 8, sizeof(ra[0]));
+    gs_xgather(ra, (uintptr_t)p + (uintptr_t)o, s, ia, gs_x128_mbits_16(m), 8, sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u8_16(ra); }
 }
@@ -17032,7 +17064,8 @@ GS_X128_F gs_x128_v_u16_16 gs_x128_gatherf_u16_u16_16(const void *p, int64_t n, 
     (void)n;
     return gs_x128_load_u16_16(ra); }
 }
-GS_X128_F gs_x128_v_u16_16 gs_x128_gatherf_u16_i32_16(const void *p, int64_t n, int64_t s, int64_t o, gs_x128_v_i32_16 i, gs_x128_m_16 m) {
+)GSRT"
+R"GSRT(GS_X128_F gs_x128_v_u16_16 gs_x128_gatherf_u16_i32_16(const void *p, int64_t n, int64_t s, int64_t o, gs_x128_v_i32_16 i, gs_x128_m_16 m) {
     { uint16_t ra[8];
     int64_t ia[8];
     gs_x128_store_i64_16(ia, gs_x128_conv_i32_i64_16(i));
@@ -17057,8 +17090,7 @@ GS_X128_F gs_x128_v_u16_16 gs_x128_gatherf_u16_i64_16(const void *p, int64_t n, 
     return gs_x128_load_u16_16(ra); }
 }
 GS_X128_F gs_x128_v_u16_16 gs_x128_gatherf_u16_u64_16(const void *p, int64_t n, int64_t s, int64_t o, gs_x128_v_u64_16 i, gs_x128_m_16 m) {
-)GSRT"
-R"GSRT(    { uint16_t ra[8];
+    { uint16_t ra[8];
     int64_t ia[8];
     gs_x128_store_i64_16(ia, gs_x128_conv_u64_i64_16(i));
     gs_xgather(ra, (uintptr_t)p + (uintptr_t)o, s, ia, gs_x128_mbits_16(m), 8, sizeof(ra[0]));
@@ -17197,7 +17229,8 @@ GS_X128_F gs_x128_v_i64_16 gs_x128_gatherf_i64_i8_16(const void *p, int64_t n, i
     { int64_t ra[8];
     int64_t ia[8];
     gs_x128_store_i64_16(ia, gs_x128_conv_i8_i64_16(i));
-    gs_xgather(ra, (uintptr_t)p + (uintptr_t)o, s, ia, gs_x128_mbits_16(m), 8, sizeof(ra[0]));
+)GSRT"
+R"GSRT(    gs_xgather(ra, (uintptr_t)p + (uintptr_t)o, s, ia, gs_x128_mbits_16(m), 8, sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i64_16(ra); }
 }
@@ -17225,8 +17258,7 @@ GS_X128_F gs_x128_v_i64_16 gs_x128_gatherf_i64_u16_16(const void *p, int64_t n, 
     (void)n;
     return gs_x128_load_i64_16(ra); }
 }
-)GSRT"
-R"GSRT(GS_X128_F gs_x128_v_i64_16 gs_x128_gatherf_i64_i32_16(const void *p, int64_t n, int64_t s, int64_t o, gs_x128_v_i32_16 i, gs_x128_m_16 m) {
+GS_X128_F gs_x128_v_i64_16 gs_x128_gatherf_i64_i32_16(const void *p, int64_t n, int64_t s, int64_t o, gs_x128_v_i32_16 i, gs_x128_m_16 m) {
     { int64_t ra[8];
     int64_t ia[8];
     gs_x128_store_i64_16(ia, gs_x128_conv_i32_i64_16(i));
@@ -17363,7 +17395,8 @@ GS_X128_F gs_x128_v_f32_16 gs_x128_gatherf_f32_i32_16(const void *p, int64_t n, 
     return gs_x128_load_f32_16(ra); }
 }
 GS_X128_F gs_x128_v_f32_16 gs_x128_gatherf_f32_u32_16(const void *p, int64_t n, int64_t s, int64_t o, gs_x128_v_u32_16 i, gs_x128_m_16 m) {
-    { float ra[8];
+)GSRT"
+R"GSRT(    { float ra[8];
     int64_t ia[8];
     gs_x128_store_i64_16(ia, gs_x128_conv_u32_i64_16(i));
     gs_xgather(ra, (uintptr_t)p + (uintptr_t)o, s, ia, gs_x128_mbits_16(m), 8, sizeof(ra[0]));
@@ -17390,8 +17423,7 @@ GS_X128_F gs_x128_v_f64_16 gs_x128_gatherf_f64_i8_16(const void *p, int64_t n, i
     { double ra[8];
     int64_t ia[8];
     gs_x128_store_i64_16(ia, gs_x128_conv_i8_i64_16(i));
-)GSRT"
-R"GSRT(    gs_xgather(ra, (uintptr_t)p + (uintptr_t)o, s, ia, gs_x128_mbits_16(m), 8, sizeof(ra[0]));
+    gs_xgather(ra, (uintptr_t)p + (uintptr_t)o, s, ia, gs_x128_mbits_16(m), 8, sizeof(ra[0]));
     (void)n;
     return gs_x128_load_f64_16(ra); }
 }
@@ -17515,7 +17547,8 @@ GS_X128_F void gs_x128_idx_u16_16(gs_x128_v_u16_16 i, int64_t n, gs_x128_m_16 m,
 }
 GS_X128_F void gs_x128_idx_i32_16(gs_x128_v_i32_16 i, int64_t n, gs_x128_m_16 m, const char *f, int ln) {
     gs_x128_m_16 ok = gs_x128_lt_u32_16(i, gs_x128_splat_u32_16((uint32_t)((uint64_t)n > (uint64_t)0x7fffffffu ? (uint64_t)0x7fffffffu + 1 : (uint64_t)n)));
-    gs_x128_m_16 bad = gs_x128_mandn_16(m, ok);
+)GSRT"
+R"GSRT(    gs_x128_m_16 bad = gs_x128_mandn_16(m, ok);
     if (gs_x128_any_16(bad)) {
         int32_t ia[8];
         uint64_t mb = gs_x128_mbits_16(bad);
@@ -17535,8 +17568,7 @@ GS_X128_F void gs_x128_idx_u32_16(gs_x128_v_u32_16 i, int64_t n, gs_x128_m_16 m,
 }
 GS_X128_F void gs_x128_idx_i64_16(gs_x128_v_i64_16 i, int64_t n, gs_x128_m_16 m, const char *f, int ln) {
     gs_x128_m_16 ok = gs_x128_lt_u64_16(i, gs_x128_splat_u64_16((uint64_t)((uint64_t)n > (uint64_t)0x7fffffffffffffffull ? (uint64_t)0x7fffffffffffffffull + 1 : (uint64_t)n)));
-)GSRT"
-R"GSRT(    gs_x128_m_16 bad = gs_x128_mandn_16(m, ok);
+    gs_x128_m_16 bad = gs_x128_mandn_16(m, ok);
     if (gs_x128_any_16(bad)) {
         int64_t ia[8];
         uint64_t mb = gs_x128_mbits_16(bad);
@@ -17706,7 +17738,8 @@ GS_X128_F gs_x128_v_i32_32 gs_x128_lin_i32_32(uint64_t b, uint64_t s) {
 #define gs_x128_lin_u32_32 gs_x128_lin_i32_32
 GS_X128_F gs_x128_v_i64_32 gs_x128_lin_i64_32(uint64_t b, uint64_t s) {
     __m128i d = s == 1 ? _mm_setr_epi32(0, 0, 1, 0) : gs_x128_r128mul_64(_mm_setr_epi32(0, 0, 1, 0), _mm_set1_epi64x((long long)((int64_t)s)));
-    gs_x128_v_i64_32 r;
+)GSRT"
+R"GSRT(    gs_x128_v_i64_32 r;
     r.r0 = _mm_add_epi64(_mm_set1_epi64x((long long)((int64_t)b)), d);
     r.r1 = _mm_add_epi64(_mm_set1_epi64x((long long)((int64_t)(b + 2u * s))), d);
     return r;
@@ -17736,8 +17769,7 @@ GS_X128_F gs_x128_v_f32_32 gs_x128_add_f32_32(gs_x128_v_f32_32 a, gs_x128_v_f32_
 }
 GS_X128_F gs_x128_v_f64_32 gs_x128_add_f64_32(gs_x128_v_f64_32 a, gs_x128_v_f64_32 b) {
     gs_x128_v_f64_32 r;
-)GSRT"
-R"GSRT(    r.r0 = _mm_add_pd(a.r0, b.r0);
+    r.r0 = _mm_add_pd(a.r0, b.r0);
     r.r1 = _mm_add_pd(a.r1, b.r1);
     return r;
 }
@@ -17921,7 +17953,8 @@ GS_X128_F gs_x128_v_i8_32 gs_x128_neg_i8_32(gs_x128_v_i8_32 a) {
     return _mm_sub_epi8(_mm_setzero_si128(), a);
 }
 #define gs_x128_neg_u8_32 gs_x128_neg_i8_32
-GS_X128_F gs_x128_v_i16_32 gs_x128_neg_i16_32(gs_x128_v_i16_32 a) {
+)GSRT"
+R"GSRT(GS_X128_F gs_x128_v_i16_32 gs_x128_neg_i16_32(gs_x128_v_i16_32 a) {
     return _mm_sub_epi16(_mm_setzero_si128(), a);
 }
 #define gs_x128_neg_u16_32 gs_x128_neg_i16_32
@@ -17953,8 +17986,7 @@ GS_X128_F gs_x128_v_i16_32 gs_x128_and_i16_32(gs_x128_v_i16_32 a, gs_x128_v_i16_
     return _mm_and_si128(a, b);
 }
 #define gs_x128_and_u16_32 gs_x128_and_i16_32
-)GSRT"
-R"GSRT(GS_X128_F gs_x128_v_i32_32 gs_x128_and_i32_32(gs_x128_v_i32_32 a, gs_x128_v_i32_32 b) {
+GS_X128_F gs_x128_v_i32_32 gs_x128_and_i32_32(gs_x128_v_i32_32 a, gs_x128_v_i32_32 b) {
     return _mm_and_si128(a, b);
 }
 #define gs_x128_and_u32_32 gs_x128_and_i32_32
@@ -18110,7 +18142,8 @@ GS_X128_F gs_x128_v_i8_32 gs_x128_shr_i8_32(gs_x128_v_i8_32 a, gs_x128_v_i8_32 n
     __m128i c = _mm_cvtsi32_si128((int)(c0 & 7));
     __m128i t1 = _mm_set1_epi8((char)((uint8_t)(0xff >> (c0 & 7))));
     __m128i t2 = _mm_set1_epi8((char)((uint8_t)(0x80 >> (c0 & 7))));
-    return _mm_sub_epi8(_mm_xor_si128(_mm_and_si128(_mm_srl_epi16(a, c), t1), t2), t2);
+)GSRT"
+R"GSRT(    return _mm_sub_epi8(_mm_xor_si128(_mm_and_si128(_mm_srl_epi16(a, c), t1), t2), t2);
 }
 GS_X128_SLOW gs_x128_v_u8_32 gs_x128_shrl_u8_32(gs_x128_v_u8_32 a, gs_x128_v_u8_32 n) {
     uint8_t aa[4];
@@ -18138,8 +18171,7 @@ GS_X128_SLOW gs_x128_v_i16_32 gs_x128_shrl_i16_32(gs_x128_v_i16_32 a, gs_x128_v_
     for (int l = 0; l < 4; l++) ra[l] = (int16_t)(aa[l] >> (na[l] & 15));
     return gs_x128_load_i16_32(ra);
 }
-)GSRT"
-R"GSRT(GS_X128_F gs_x128_v_i16_32 gs_x128_shr_i16_32(gs_x128_v_i16_32 a, gs_x128_v_i16_32 n) {
+GS_X128_F gs_x128_v_i16_32 gs_x128_shr_i16_32(gs_x128_v_i16_32 a, gs_x128_v_i16_32 n) {
     int16_t c0 = (int16_t)_mm_cvtsi128_si32(n);
     __m128i cs = _mm_set1_epi16((short)(c0));
     if (!(((unsigned)(_mm_movemask_epi8(_mm_cmpeq_epi16(n, cs)) & 0xffu)) == 0xffu)) return gs_x128_shrl_i16_32(a, n);
@@ -18287,7 +18319,8 @@ GS_X128_F gs_x128_v_i32_32 gs_x128_conv_i16_i32_32(gs_x128_v_i16_32 x) {
     __m128i t2 = _mm_unpacklo_epi16(t1, _mm_cmpgt_epi16(_mm_setzero_si128(), t1));
     return t2;
 }
-GS_X128_F gs_x128_v_f64_32 gs_x128_conv_i16_f64_32(gs_x128_v_i16_32 x) {
+)GSRT"
+R"GSRT(GS_X128_F gs_x128_v_f64_32 gs_x128_conv_i16_f64_32(gs_x128_v_i16_32 x) {
     gs_x128_v_i32_32 y = gs_x128_conv_i16_i32_32(x);
     gs_x128_v_f64_32 r;
     r.r0 = _mm_cvtepi32_pd(y);
@@ -18319,8 +18352,7 @@ GS_X128_F gs_x128_v_i32_32 gs_x128_conv_u16_i32_32(gs_x128_v_u16_32 x) {
     __m128i t2 = _mm_unpacklo_epi16(t1, _mm_setzero_si128());
     return t2;
 }
-)GSRT"
-R"GSRT(GS_X128_F gs_x128_v_f64_32 gs_x128_conv_u16_f64_32(gs_x128_v_u16_32 x) {
+GS_X128_F gs_x128_v_f64_32 gs_x128_conv_u16_f64_32(gs_x128_v_u16_32 x) {
     gs_x128_v_i32_32 y = gs_x128_conv_u16_i32_32(x);
     gs_x128_v_f64_32 r;
     r.r0 = _mm_cvtepi32_pd(y);
@@ -18474,7 +18506,8 @@ GS_X128_F gs_x128_m_32 gs_x128_gt_i32_32(gs_x128_v_i32_32 a, gs_x128_v_i32_32 b)
     __m128i t1 = _mm_cmpgt_epi32(a, b);
     return t1;
 }
-GS_X128_F gs_x128_v_i32_32 gs_x128_modk_i32_32(gs_x128_v_i32_32 a, int32_t d) {
+)GSRT"
+R"GSRT(GS_X128_F gs_x128_v_i32_32 gs_x128_modk_i32_32(gs_x128_v_i32_32 a, int32_t d) {
     gs_x128_v_i32_32 r = gs_x128_sub_i32_32(a, gs_x128_mul_i32_32(gs_x128_divk_i32_32(a, d), gs_x128_splat_i32_32(d)));
     int32_t q = (int32_t)(d < 0 ? (uint32_t)(0u - (uint32_t)d) : (uint32_t)d);
     return gs_x128_sel_i32_32(gs_x128_gt_i32_32(gs_x128_zero_i32_32(), r), gs_x128_add_i32_32(r, gs_x128_splat_i32_32(q)), r);
@@ -18495,8 +18528,7 @@ GS_X128_F gs_x128_v_i64_32 gs_x128_sel_i64_32(gs_x128_m_32 m, gs_x128_v_i64_32 a
 GS_X128_F gs_x128_m_32 gs_x128_gt_i64_32(gs_x128_v_i64_32 a, gs_x128_v_i64_32 b) {
     __m128i t1 = gs_x128_r128gt64(a.r0, b.r0);
     __m128i t2 = gs_x128_r128gt64(a.r1, b.r1);
-)GSRT"
-R"GSRT(    __m128i t3 = _mm_packs_epi32(t1, t2);
+    __m128i t3 = _mm_packs_epi32(t1, t2);
     return t3;
 }
 GS_X128_F gs_x128_v_i64_32 gs_x128_modk_i64_32(gs_x128_v_i64_32 a, int64_t d) {
@@ -18632,7 +18664,8 @@ GS_X128_SLOW gs_x128_v_i64_32 gs_x128_modl_i64_32(gs_x128_v_i64_32 a, gs_x128_v_
     gs_x128_store_i64_32(ba, b);
     int64_t t = 0;
     (void)t;
-    for (int l = 0; l < 4; l++) ra[l] = (mb >> l) & 1 ? (int64_t)gs_mod_i64(t, aa[l], ba[l], f, ln) : 0;
+)GSRT"
+R"GSRT(    for (int l = 0; l < 4; l++) ra[l] = (mb >> l) & 1 ? (int64_t)gs_mod_i64(t, aa[l], ba[l], f, ln) : 0;
     return gs_x128_load_i64_32(ra);
 }
 GS_X128_SLOW gs_x128_v_u64_32 gs_x128_modl_u64_32(gs_x128_v_u64_32 a, gs_x128_v_u64_32 b, gs_x128_m_32 m, const char *f, int ln) {
@@ -18661,8 +18694,7 @@ GS_X128_SLOW gs_x128_v_f32_32 gs_x128_fmod_f32_32(gs_x128_v_f32_32 a, gs_x128_v_
 GS_X128_F void gs_x128_store_f64_32(void *p, gs_x128_v_f64_32 v) {
     _mm_storeu_pd((double *)(p), v.r0);
     _mm_storeu_pd((double *)((char *)p + 16), v.r1);
-)GSRT"
-R"GSRT(}
+}
 GS_X128_F gs_x128_v_f64_32 gs_x128_load_f64_32(const void *p) {
     gs_x128_v_f64_32 r;
     r.r0 = _mm_loadu_pd((const double *)(p));
@@ -18803,7 +18835,8 @@ GS_X128_F gs_x128_m_32 gs_x128_ne_f64_32(gs_x128_v_f64_32 a, gs_x128_v_f64_32 b)
 #define gs_x128_sel_u8_32 gs_x128_sel_i8_32
 #define gs_x128_sel_u16_32 gs_x128_sel_i16_32
 #define gs_x128_sel_u32_32 gs_x128_sel_i32_32
-#define gs_x128_sel_u64_32 gs_x128_sel_i64_32
+)GSRT"
+R"GSRT(#define gs_x128_sel_u64_32 gs_x128_sel_i64_32
 GS_X128_F gs_x128_v_f32_32 gs_x128_sel_f32_32(gs_x128_m_32 m, gs_x128_v_f32_32 a, gs_x128_v_f32_32 b) {
     return _mm_castsi128_ps(_mm_or_si128(_mm_and_si128(m, _mm_castps_si128(a)), _mm_andnot_si128(m, _mm_castps_si128(b))));
 }
@@ -18827,8 +18860,7 @@ GS_X128_F gs_x128_v_i8_32 gs_x128_m2i_i8_32(gs_x128_m_32 m) {
 GS_X128_F gs_x128_v_i16_32 gs_x128_m2i_i16_32(gs_x128_m_32 m) {
     __m128i t1 = _mm_packs_epi32(m, m);
     __m128i t2 = t1;
-)GSRT"
-R"GSRT(    return _mm_and_si128(t2, _mm_set1_epi16((short)(1)));
+    return _mm_and_si128(t2, _mm_set1_epi16((short)(1)));
 }
 #define gs_x128_m2i_u16_32 gs_x128_m2i_i16_32
 GS_X128_F gs_x128_v_i32_32 gs_x128_m2i_i32_32(gs_x128_m_32 m) {
@@ -18974,28 +19006,45 @@ GS_X128_F void gs_x128_store_m_f64_32(void *p, int64_t b, int64_t n, gs_x128_m_3
 }
 GS_X128_F int8_t gs_x128_get_i8_32(gs_x128_v_i8_32 v, int l) {
     int8_t a[4];
-    gs_x128_store_i8_32(a, v);
+)GSRT"
+R"GSRT(    gs_x128_store_i8_32(a, v);
     return a[l];
 }
-#define gs_x128_get_u8_32 gs_x128_get_i8_32
+GS_X128_F uint8_t gs_x128_get_u8_32(gs_x128_v_u8_32 v, int l) {
+    uint8_t a[4];
+    gs_x128_store_u8_32(a, v);
+    return a[l];
+}
 GS_X128_F int16_t gs_x128_get_i16_32(gs_x128_v_i16_32 v, int l) {
     int16_t a[4];
     gs_x128_store_i16_32(a, v);
     return a[l];
 }
-#define gs_x128_get_u16_32 gs_x128_get_i16_32
+GS_X128_F uint16_t gs_x128_get_u16_32(gs_x128_v_u16_32 v, int l) {
+    uint16_t a[4];
+    gs_x128_store_u16_32(a, v);
+    return a[l];
+}
 GS_X128_F int32_t gs_x128_get_i32_32(gs_x128_v_i32_32 v, int l) {
     int32_t a[4];
     gs_x128_store_i32_32(a, v);
     return a[l];
 }
-#define gs_x128_get_u32_32 gs_x128_get_i32_32
+GS_X128_F uint32_t gs_x128_get_u32_32(gs_x128_v_u32_32 v, int l) {
+    uint32_t a[4];
+    gs_x128_store_u32_32(a, v);
+    return a[l];
+}
 GS_X128_F int64_t gs_x128_get_i64_32(gs_x128_v_i64_32 v, int l) {
     int64_t a[4];
     gs_x128_store_i64_32(a, v);
     return a[l];
 }
-#define gs_x128_get_u64_32 gs_x128_get_i64_32
+GS_X128_F uint64_t gs_x128_get_u64_32(gs_x128_v_u64_32 v, int l) {
+    uint64_t a[4];
+    gs_x128_store_u64_32(a, v);
+    return a[l];
+}
 GS_X128_F float gs_x128_get_f32_32(gs_x128_v_f32_32 v, int l) {
     float a[4];
     gs_x128_store_f32_32(a, v);
@@ -19011,8 +19060,7 @@ GS_X128_F gs_x128_v_i8_32 gs_x128_set_i8_32(gs_x128_v_i8_32 v, int l, int8_t x) 
 }
 #define gs_x128_set_u8_32 gs_x128_set_i8_32
 GS_X128_F gs_x128_v_i16_32 gs_x128_set_i16_32(gs_x128_v_i16_32 v, int l, int16_t x) {
-)GSRT"
-R"GSRT(    return gs_x128_sel_i16_32(gs_x128_eq_i32_32(gs_x128_iota_i32_32(), gs_x128_splat_i32_32((int32_t)l)), gs_x128_splat_i16_32(x), v);
+    return gs_x128_sel_i16_32(gs_x128_eq_i32_32(gs_x128_iota_i32_32(), gs_x128_splat_i32_32((int32_t)l)), gs_x128_splat_i16_32(x), v);
 }
 #define gs_x128_set_u16_32 gs_x128_set_i16_32
 GS_X128_F gs_x128_v_i32_32 gs_x128_set_i32_32(gs_x128_v_i32_32 v, int l, int32_t x) {
@@ -19141,7 +19189,8 @@ GS_X128_F gs_x128_v_i64_32 gs_x128_loadf_m_i64_32(const void *p, int64_t s, int6
     gs_xlanes_ldf(ra, (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o, s, gs_x128_mbits_32(m), 4, sizeof(ra[0]));
     return gs_x128_load_i64_32(ra);
 }
-#define gs_x128_loadf_m_u64_32 gs_x128_loadf_m_i64_32
+)GSRT"
+R"GSRT(#define gs_x128_loadf_m_u64_32 gs_x128_loadf_m_i64_32
 GS_X128_F gs_x128_v_f32_32 gs_x128_loadf_m_f32_32(const void *p, int64_t s, int64_t o, int64_t b, int64_t n, gs_x128_m_32 m) {
     float ra[4];
     if ((uint64_t)b < (uint64_t)n && (uint64_t)(n - b) >= 4u) return gs_x128_loadf_f32_32(p, s, o, b);
@@ -19168,8 +19217,7 @@ GS_X128_F void gs_x128_storef_i16_32(void *p, int64_t s, int64_t o, int64_t b, g
     gs_xlanes_stf(a, s, va, ~0ull, 4, sizeof(va[0])); }
 }
 #define gs_x128_storef_u16_32 gs_x128_storef_i16_32
-)GSRT"
-R"GSRT(GS_X128_F void gs_x128_storef_i32_32(void *p, int64_t s, int64_t o, int64_t b, gs_x128_v_i32_32 v) {
+GS_X128_F void gs_x128_storef_i32_32(void *p, int64_t s, int64_t o, int64_t b, gs_x128_v_i32_32 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
     { int32_t va[4];
     gs_x128_store_i32_32(va, v);
@@ -19304,7 +19352,8 @@ GS_X128_F gs_x128_v_i8_32 gs_x128_conv_i16_i8_32(gs_x128_v_i16_32 x) {
 GS_X128_F gs_x128_v_i64_32 gs_x128_conv_i16_i64_32(gs_x128_v_i16_32 x) {
     __m128i t1 = x;
     __m128i t2 = _mm_unpacklo_epi16(t1, _mm_cmpgt_epi16(_mm_setzero_si128(), t1));
-    __m128i t3 = _mm_unpacklo_epi32(t2, _mm_cmpgt_epi32(_mm_setzero_si128(), t2));
+)GSRT"
+R"GSRT(    __m128i t3 = _mm_unpacklo_epi32(t2, _mm_cmpgt_epi32(_mm_setzero_si128(), t2));
     __m128i t4 = _mm_srli_si128(x, 4);
     __m128i t5 = _mm_unpacklo_epi16(t4, _mm_cmpgt_epi16(_mm_setzero_si128(), t4));
     __m128i t6 = _mm_unpacklo_epi32(t5, _mm_cmpgt_epi32(_mm_setzero_si128(), t5));
@@ -19343,8 +19392,7 @@ GS_X128_F gs_x128_v_i64_32 gs_x128_conv_u16_i64_32(gs_x128_v_u16_32 x) {
 #define gs_x128_conv_u16_u64_32 gs_x128_conv_u16_i64_32
 GS_X128_F gs_x128_v_f32_32 gs_x128_conv_u16_f32_32(gs_x128_v_u16_32 x) {
     gs_x128_v_i32_32 y = gs_x128_conv_u16_i32_32(x);
-)GSRT"
-R"GSRT(    return _mm_cvtepi32_ps(y);
+    return _mm_cvtepi32_ps(y);
 }
 GS_X128_F gs_x128_v_i64_32 gs_x128_conv_i32_i64_32(gs_x128_v_i32_32 x) {
     __m128i t1 = x;
@@ -19508,7 +19556,8 @@ GS_X128_SLOW gs_x128_v_u8_32 gs_x128_conv_f32_u8_32(gs_x128_v_f32_32 x) {
 }
 GS_X128_SLOW gs_x128_v_i16_32 gs_x128_conv_f32_i16_32(gs_x128_v_f32_32 x) {
     float xa[4];
-    int16_t ra[4];
+)GSRT"
+R"GSRT(    int16_t ra[4];
     gs_x128_store_f32_32(xa, x);
     for (int l = 0; l < 4; l++) ra[l] = (int16_t)xa[l];
     return gs_x128_load_i16_32(ra);
@@ -19552,8 +19601,7 @@ GS_X128_SLOW gs_x128_v_u64_32 gs_x128_conv_f32_u64_32(gs_x128_v_f32_32 x) {
 GS_X128_F gs_x128_v_f64_32 gs_x128_conv_f32_f64_32(gs_x128_v_f32_32 x) {
     gs_x128_v_f64_32 r;
     r.r0 = _mm_cvtps_pd(_mm_castsi128_ps(_mm_castps_si128(x)));
-)GSRT"
-R"GSRT(    r.r1 = _mm_cvtps_pd(_mm_castsi128_ps(_mm_srli_si128(_mm_castps_si128(x), 8)));
+    r.r1 = _mm_cvtps_pd(_mm_castsi128_ps(_mm_srli_si128(_mm_castps_si128(x), 8)));
     return r;
 }
 GS_X128_SLOW gs_x128_v_i8_32 gs_x128_conv_f64_i8_32(gs_x128_v_f64_32 x) {
@@ -19697,7 +19745,8 @@ GS_X128_SLOW gs_x128_v_i16_32 gs_x128_f2il_f64_i16_32(gs_x128_v_f64_32 x) {
 GS_X128_F gs_x128_v_i16_32 gs_x128_f2i_f64_i16_32(gs_x128_v_f64_32 x) {
     __m128d lo = _mm_set1_pd(-2147483648.0), hi = _mm_set1_pd(2147483648.0);
     if ((_mm_movemask_pd(_mm_and_pd(_mm_cmpge_pd(x.r0, lo), _mm_cmplt_pd(x.r0, hi))) & 0x3) == 0x3 && (_mm_movemask_pd(_mm_and_pd(_mm_cmpge_pd(x.r1, lo), _mm_cmplt_pd(x.r1, hi))) & 0x3) == 0x3) return gs_x128_conv_i32_i16_32(gs_x128_cvtt_f64_32(x));
-    return gs_x128_f2il_f64_i16_32(x);
+)GSRT"
+R"GSRT(    return gs_x128_f2il_f64_i16_32(x);
 }
 #define gs_x128_f2i_f64_u16_32 gs_x128_f2i_f64_i16_32
 GS_X128_SLOW gs_x128_v_i32_32 gs_x128_f2il_f64_i32_32(gs_x128_v_f64_32 x) {
@@ -19725,8 +19774,7 @@ GS_X128_F gs_x128_v_i64_32 gs_x128_f2i_f64_i64_32(gs_x128_v_f64_32 x) {
     if ((_mm_movemask_pd(_mm_and_pd(_mm_cmpge_pd(x.r0, lo), _mm_cmplt_pd(x.r0, hi))) & 0x3) == 0x3 && (_mm_movemask_pd(_mm_and_pd(_mm_cmpge_pd(x.r1, lo), _mm_cmplt_pd(x.r1, hi))) & 0x3) == 0x3) return gs_x128_conv_i32_i64_32(gs_x128_cvtt_f64_32(x));
     return gs_x128_f2il_f64_i64_32(x);
 }
-)GSRT"
-R"GSRT(#define gs_x128_f2i_f64_u64_32 gs_x128_f2i_f64_i64_32
+#define gs_x128_f2i_f64_u64_32 gs_x128_f2i_f64_i64_32
 #define gs_x128_cast_i8_i8_32(x) (x)
 #define gs_x128_cast_i8_u8_32(x) (x)
 #define gs_x128_cast_u8_i8_32(x) (x)
@@ -19881,7 +19929,8 @@ GS_X128_F gs_x128_v_u8_32 gs_x128_gather_u8_i32_32(const void *p, int64_t n, gs_
     { uint8_t ra[4];
     int64_t ia[4];
     gs_x128_store_i64_32(ia, gs_x128_conv_i32_i64_32(i));
-    gs_xgather(ra, (uintptr_t)p, sizeof(ra[0]), ia, gs_x128_mbits_32(m), 4, sizeof(ra[0]));
+)GSRT"
+R"GSRT(    gs_xgather(ra, (uintptr_t)p, sizeof(ra[0]), ia, gs_x128_mbits_32(m), 4, sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u8_32(ra); }
 }
@@ -19917,8 +19966,7 @@ GS_X128_F gs_x128_v_i16_32 gs_x128_gather_i16_i8_32(const void *p, int64_t n, gs
     (void)n;
     return gs_x128_load_i16_32(ra); }
 }
-)GSRT"
-R"GSRT(GS_X128_F gs_x128_v_i16_32 gs_x128_gather_i16_u8_32(const void *p, int64_t n, gs_x128_v_u8_32 i, gs_x128_m_32 m) {
+GS_X128_F gs_x128_v_i16_32 gs_x128_gather_i16_u8_32(const void *p, int64_t n, gs_x128_v_u8_32 i, gs_x128_m_32 m) {
     { int16_t ra[4];
     int64_t ia[4];
     gs_x128_store_i64_32(ia, gs_x128_conv_u8_i64_32(i));
@@ -20059,7 +20107,8 @@ GS_X128_F gs_x128_v_i32_32 gs_x128_gather_i32_i16_32(const void *p, int64_t n, g
     int64_t ia[4];
     gs_x128_store_i64_32(ia, gs_x128_conv_i16_i64_32(i));
     gs_xgather(ra, (uintptr_t)p, sizeof(ra[0]), ia, gs_x128_mbits_32(m), 4, sizeof(ra[0]));
-    (void)n;
+)GSRT"
+R"GSRT(    (void)n;
     return gs_x128_load_i32_32(ra); }
 }
 GS_X128_F gs_x128_v_i32_32 gs_x128_gather_i32_u16_32(const void *p, int64_t n, gs_x128_v_u16_32 i, gs_x128_m_32 m) {
@@ -20094,8 +20143,7 @@ GS_X128_F gs_x128_v_i32_32 gs_x128_gather_i32_i64_32(const void *p, int64_t n, g
     (void)n;
     return gs_x128_load_i32_32(ra); }
 }
-)GSRT"
-R"GSRT(GS_X128_F gs_x128_v_i32_32 gs_x128_gather_i32_u64_32(const void *p, int64_t n, gs_x128_v_u64_32 i, gs_x128_m_32 m) {
+GS_X128_F gs_x128_v_i32_32 gs_x128_gather_i32_u64_32(const void *p, int64_t n, gs_x128_v_u64_32 i, gs_x128_m_32 m) {
     { int32_t ra[4];
     int64_t ia[4];
     gs_x128_store_i64_32(ia, gs_x128_conv_u64_i64_32(i));
@@ -20239,7 +20287,8 @@ GS_X128_F gs_x128_v_u64_32 gs_x128_gather_u64_i8_32(const void *p, int64_t n, gs
     (void)n;
     return gs_x128_load_u64_32(ra); }
 }
-GS_X128_F gs_x128_v_u64_32 gs_x128_gather_u64_u8_32(const void *p, int64_t n, gs_x128_v_u8_32 i, gs_x128_m_32 m) {
+)GSRT"
+R"GSRT(GS_X128_F gs_x128_v_u64_32 gs_x128_gather_u64_u8_32(const void *p, int64_t n, gs_x128_v_u8_32 i, gs_x128_m_32 m) {
     { uint64_t ra[4];
     int64_t ia[4];
     gs_x128_store_i64_32(ia, gs_x128_conv_u8_i64_32(i));
@@ -20271,8 +20320,7 @@ GS_X128_F gs_x128_v_u64_32 gs_x128_gather_u64_i32_32(const void *p, int64_t n, g
     (void)n;
     return gs_x128_load_u64_32(ra); }
 }
-)GSRT"
-R"GSRT(GS_X128_F gs_x128_v_u64_32 gs_x128_gather_u64_u32_32(const void *p, int64_t n, gs_x128_v_u32_32 i, gs_x128_m_32 m) {
+GS_X128_F gs_x128_v_u64_32 gs_x128_gather_u64_u32_32(const void *p, int64_t n, gs_x128_v_u32_32 i, gs_x128_m_32 m) {
     { uint64_t ra[4];
     int64_t ia[4];
     gs_x128_store_i64_32(ia, gs_x128_conv_u32_i64_32(i));
@@ -20416,7 +20464,8 @@ GS_X128_F gs_x128_v_f64_32 gs_x128_gather_f64_i64_32(const void *p, int64_t n, g
     (void)n;
     return gs_x128_load_f64_32(ra); }
 }
-GS_X128_F gs_x128_v_f64_32 gs_x128_gather_f64_u64_32(const void *p, int64_t n, gs_x128_v_u64_32 i, gs_x128_m_32 m) {
+)GSRT"
+R"GSRT(GS_X128_F gs_x128_v_f64_32 gs_x128_gather_f64_u64_32(const void *p, int64_t n, gs_x128_v_u64_32 i, gs_x128_m_32 m) {
     { double ra[4];
     int64_t ia[4];
     gs_x128_store_i64_32(ia, gs_x128_conv_u64_i64_32(i));
@@ -20448,8 +20497,7 @@ GS_X128_F gs_x128_v_i8_32 gs_x128_gatherf_i8_i16_32(const void *p, int64_t n, in
     (void)n;
     return gs_x128_load_i8_32(ra); }
 }
-)GSRT"
-R"GSRT(GS_X128_F gs_x128_v_i8_32 gs_x128_gatherf_i8_u16_32(const void *p, int64_t n, int64_t s, int64_t o, gs_x128_v_u16_32 i, gs_x128_m_32 m) {
+GS_X128_F gs_x128_v_i8_32 gs_x128_gatherf_i8_u16_32(const void *p, int64_t n, int64_t s, int64_t o, gs_x128_v_u16_32 i, gs_x128_m_32 m) {
     { int8_t ra[4];
     int64_t ia[4];
     gs_x128_store_i64_32(ia, gs_x128_conv_u16_i64_32(i));
@@ -20583,7 +20631,8 @@ GS_X128_F gs_x128_v_i16_32 gs_x128_gatherf_i16_u16_32(const void *p, int64_t n, 
     gs_x128_store_i64_32(ia, gs_x128_conv_u16_i64_32(i));
     gs_xgather(ra, (uintptr_t)p + (uintptr_t)o, s, ia, gs_x128_mbits_32(m), 4, sizeof(ra[0]));
     (void)n;
-    return gs_x128_load_i16_32(ra); }
+)GSRT"
+R"GSRT(    return gs_x128_load_i16_32(ra); }
 }
 GS_X128_F gs_x128_v_i16_32 gs_x128_gatherf_i16_i32_32(const void *p, int64_t n, int64_t s, int64_t o, gs_x128_v_i32_32 i, gs_x128_m_32 m) {
     { int16_t ra[4];
@@ -20614,8 +20663,7 @@ GS_X128_F gs_x128_v_i16_32 gs_x128_gatherf_i16_u64_32(const void *p, int64_t n, 
     int64_t ia[4];
     gs_x128_store_i64_32(ia, gs_x128_conv_u64_i64_32(i));
     gs_xgather(ra, (uintptr_t)p + (uintptr_t)o, s, ia, gs_x128_mbits_32(m), 4, sizeof(ra[0]));
-)GSRT"
-R"GSRT(    (void)n;
+    (void)n;
     return gs_x128_load_i16_32(ra); }
 }
 GS_X128_F gs_x128_v_u16_32 gs_x128_gatherf_u16_i8_32(const void *p, int64_t n, int64_t s, int64_t o, gs_x128_v_i8_32 i, gs_x128_m_32 m) {
@@ -20750,7 +20798,8 @@ GS_X128_F gs_x128_v_u32_32 gs_x128_gatherf_u32_i8_32(const void *p, int64_t n, i
     { uint32_t ra[4];
     int64_t ia[4];
     gs_x128_store_i64_32(ia, gs_x128_conv_i8_i64_32(i));
-    gs_xgather(ra, (uintptr_t)p + (uintptr_t)o, s, ia, gs_x128_mbits_32(m), 4, sizeof(ra[0]));
+)GSRT"
+R"GSRT(    gs_xgather(ra, (uintptr_t)p + (uintptr_t)o, s, ia, gs_x128_mbits_32(m), 4, sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u32_32(ra); }
 }
@@ -20781,8 +20830,7 @@ GS_X128_F gs_x128_v_u32_32 gs_x128_gatherf_u32_u16_32(const void *p, int64_t n, 
 GS_X128_F gs_x128_v_u32_32 gs_x128_gatherf_u32_i32_32(const void *p, int64_t n, int64_t s, int64_t o, gs_x128_v_i32_32 i, gs_x128_m_32 m) {
     { uint32_t ra[4];
     int64_t ia[4];
-)GSRT"
-R"GSRT(    gs_x128_store_i64_32(ia, gs_x128_conv_i32_i64_32(i));
+    gs_x128_store_i64_32(ia, gs_x128_conv_i32_i64_32(i));
     gs_xgather(ra, (uintptr_t)p + (uintptr_t)o, s, ia, gs_x128_mbits_32(m), 4, sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u32_32(ra); }
@@ -20915,7 +20963,8 @@ GS_X128_F gs_x128_v_u64_32 gs_x128_gatherf_u64_i32_32(const void *p, int64_t n, 
     (void)n;
     return gs_x128_load_u64_32(ra); }
 }
-GS_X128_F gs_x128_v_u64_32 gs_x128_gatherf_u64_u32_32(const void *p, int64_t n, int64_t s, int64_t o, gs_x128_v_u32_32 i, gs_x128_m_32 m) {
+)GSRT"
+R"GSRT(GS_X128_F gs_x128_v_u64_32 gs_x128_gatherf_u64_u32_32(const void *p, int64_t n, int64_t s, int64_t o, gs_x128_v_u32_32 i, gs_x128_m_32 m) {
     { uint64_t ra[4];
     int64_t ia[4];
     gs_x128_store_i64_32(ia, gs_x128_conv_u32_i64_32(i));
@@ -20947,8 +20996,7 @@ GS_X128_F gs_x128_v_f32_32 gs_x128_gatherf_f32_i8_32(const void *p, int64_t n, i
     (void)n;
     return gs_x128_load_f32_32(ra); }
 }
-)GSRT"
-R"GSRT(GS_X128_F gs_x128_v_f32_32 gs_x128_gatherf_f32_u8_32(const void *p, int64_t n, int64_t s, int64_t o, gs_x128_v_u8_32 i, gs_x128_m_32 m) {
+GS_X128_F gs_x128_v_f32_32 gs_x128_gatherf_f32_u8_32(const void *p, int64_t n, int64_t s, int64_t o, gs_x128_v_u8_32 i, gs_x128_m_32 m) {
     { float ra[4];
     int64_t ia[4];
     gs_x128_store_i64_32(ia, gs_x128_conv_u8_i64_32(i));
@@ -21076,7 +21124,8 @@ GS_X128_F gs_x128_v_f32_32 gs_x128_lin2f_f32_32(int64_t b, int64_t s) {
 GS_X128_F gs_x128_v_f64_32 gs_x128_lin2f_f64_32(int64_t b, int64_t s) {
     if (b >= -2147483647 - 1 && b <= 2147483647 && b + (4 - 1) * s >= -2147483647 - 1 && b + (4 - 1) * s <= 2147483647)
         return gs_x128_conv_i32_f64_32(gs_x128_lin_i32_32((uint64_t)b, (uint64_t)s));
-    return gs_x128_conv_i64_f64_32(gs_x128_lin_i64_32((uint64_t)b, (uint64_t)s));
+)GSRT"
+R"GSRT(    return gs_x128_conv_i64_f64_32(gs_x128_lin_i64_32((uint64_t)b, (uint64_t)s));
 }
 GS_X128_F gs_x128_v_f32_32 gs_x128_q2f_f32_32(gs_x128_v_i64_32 x) {
     gs_x128_v_i32_32 n = gs_x128_conv_i64_i32_32(x);
@@ -21103,8 +21152,7 @@ GS_X128_F void gs_x128_idx_i8_32(gs_x128_v_i8_32 i, int64_t n, gs_x128_m_32 m, c
 GS_X128_F void gs_x128_idx_u8_32(gs_x128_v_u8_32 i, int64_t n, gs_x128_m_32 m, const char *f, int ln) {
     gs_x128_m_32 ok = gs_x128_mor_32(gs_x128_lt_u8_32(i, gs_x128_splat_u8_32((uint8_t)((uint64_t)n > (uint64_t)(uint8_t)~(uint8_t)0 ? (uint64_t)(uint8_t)~(uint8_t)0 : (uint64_t)n))), gs_x128_msplat_32((uint64_t)n > (uint64_t)(uint8_t)~(uint8_t)0));
     gs_x128_m_32 bad = gs_x128_mandn_32(m, ok);
-)GSRT"
-R"GSRT(    if (gs_x128_any_32(bad)) {
+    if (gs_x128_any_32(bad)) {
         uint8_t ia[4];
         uint64_t mb = gs_x128_mbits_32(bad);
         gs_x128_store_u8_32(ia, i);
@@ -21238,7 +21286,8 @@ GS_X128_F gs_x128_v_i32_64 gs_x128_splat_i32_64(int32_t x) {
     return _mm_set1_epi32((int)(x));
 }
 #define gs_x128_splat_u32_64 gs_x128_splat_i32_64
-#define gs_x128_splat_u64_64 gs_x128_splat_i64_64
+)GSRT"
+R"GSRT(#define gs_x128_splat_u64_64 gs_x128_splat_i64_64
 GS_X128_F gs_x128_v_f32_64 gs_x128_splat_f32_64(float x) {
     return _mm_set1_ps(x);
 }
@@ -21284,8 +21333,7 @@ GS_X128_F gs_x128_v_f32_64 gs_x128_iota_f32_64(void) {
     return _mm_setr_ps(0.0f, 1.0f, 0.0f, 0.0f);
 }
 GS_X128_F gs_x128_v_f64_64 gs_x128_iota_f64_64(void) {
-)GSRT"
-R"GSRT(    return _mm_setr_pd(0.0, 1.0);
+    return _mm_setr_pd(0.0, 1.0);
 }
 GS_X128_F gs_x128_v_i8_64 gs_x128_lin_i8_64(uint64_t b, uint64_t s) {
     __m128i d = s == 1 ? _mm_setr_epi32(256, 0, 0, 0) : gs_x128_r128mul_8(_mm_setr_epi32(256, 0, 0, 0), _mm_set1_epi8((char)((int8_t)s)));
@@ -21439,7 +21487,8 @@ GS_X128_F gs_x128_v_i32_64 gs_x128_load_i32_64(const void *p) {
 }
 GS_X128_SLOW gs_x128_v_i32_64 gs_x128_div_i32_64(gs_x128_v_i32_64 a, gs_x128_v_i32_64 b) {
     int32_t aa[2];
-    int32_t ba[2];
+)GSRT"
+R"GSRT(    int32_t ba[2];
     int32_t ra[2];
     gs_x128_store_i32_64(aa, a);
     gs_x128_store_i32_64(ba, b);
@@ -21483,8 +21532,7 @@ GS_X128_SLOW gs_x128_v_u64_64 gs_x128_div_u64_64(gs_x128_v_u64_64 a, gs_x128_v_u
     for (int l = 0; l < 2; l++) ra[l] = (uint64_t)(aa[l] / ba[l]);
     return gs_x128_load_u64_64(ra);
 }
-)GSRT"
-R"GSRT(GS_X128_F gs_x128_v_f32_64 gs_x128_div_f32_64(gs_x128_v_f32_64 a, gs_x128_v_f32_64 b) {
+GS_X128_F gs_x128_v_f32_64 gs_x128_div_f32_64(gs_x128_v_f32_64 a, gs_x128_v_f32_64 b) {
     return _mm_div_ps(a, b);
 }
 GS_X128_F gs_x128_v_f64_64 gs_x128_div_f64_64(gs_x128_v_f64_64 a, gs_x128_v_f64_64 b) {
@@ -21634,7 +21682,8 @@ GS_X128_SLOW gs_x128_v_i64_64 gs_x128_shll_i64_64(gs_x128_v_i64_64 a, gs_x128_v_
     int64_t ra[2];
     gs_x128_store_i64_64(aa, a);
     gs_x128_store_i64_64(na, n);
-    for (int l = 0; l < 2; l++) ra[l] = (int64_t)((uint64_t)aa[l] << (na[l] & 63));
+)GSRT"
+R"GSRT(    for (int l = 0; l < 2; l++) ra[l] = (int64_t)((uint64_t)aa[l] << (na[l] & 63));
     return gs_x128_load_i64_64(ra);
 }
 GS_X128_F gs_x128_v_i64_64 gs_x128_shl_i64_64(gs_x128_v_i64_64 a, gs_x128_v_i64_64 n) {
@@ -21669,8 +21718,7 @@ GS_X128_SLOW gs_x128_v_u8_64 gs_x128_shrl_u8_64(gs_x128_v_u8_64 a, gs_x128_v_u8_
     uint8_t ra[2];
     gs_x128_store_u8_64(aa, a);
     gs_x128_store_u8_64(na, n);
-)GSRT"
-R"GSRT(    for (int l = 0; l < 2; l++) ra[l] = (uint8_t)(aa[l] >> (na[l] & 7));
+    for (int l = 0; l < 2; l++) ra[l] = (uint8_t)(aa[l] >> (na[l] & 7));
     return gs_x128_load_u8_64(ra);
 }
 GS_X128_F gs_x128_v_u8_64 gs_x128_shr_u8_64(gs_x128_v_u8_64 a, gs_x128_v_u8_64 n) {
@@ -21810,7 +21858,8 @@ GS_X128_F gs_x128_v_i32_64 gs_x128_conv_u8_i32_64(gs_x128_v_u8_64 x) {
     __m128i t3 = _mm_unpacklo_epi16(t2, _mm_setzero_si128());
     return t3;
 }
-GS_X128_F gs_x128_v_f64_64 gs_x128_conv_u8_f64_64(gs_x128_v_u8_64 x) {
+)GSRT"
+R"GSRT(GS_X128_F gs_x128_v_f64_64 gs_x128_conv_u8_f64_64(gs_x128_v_u8_64 x) {
     gs_x128_v_i32_64 y = gs_x128_conv_u8_i32_64(x);
     return _mm_cvtepi32_pd(y);
 }
@@ -21848,8 +21897,7 @@ GS_X128_F gs_x128_v_i16_64 gs_x128_divk_i16_64(gs_x128_v_i16_64 a, int16_t d) {
     gs_x128_v_f64_64 q = gs_x128_div_f64_64(gs_x128_conv_i16_f64_64(a), gs_x128_splat_f64_64((double)d));
     return gs_x128_conv_i32_i16_64(gs_x128_cvtt_f64_64(q));
 }
-)GSRT"
-R"GSRT(GS_X128_F gs_x128_v_i32_64 gs_x128_conv_u16_i32_64(gs_x128_v_u16_64 x) {
+GS_X128_F gs_x128_v_i32_64 gs_x128_conv_u16_i32_64(gs_x128_v_u16_64 x) {
     __m128i t1 = x;
     __m128i t2 = _mm_unpacklo_epi16(t1, _mm_setzero_si128());
     return t2;
@@ -21996,7 +22044,8 @@ GS_X128_F gs_x128_v_i32_64 gs_x128_sel_i32_64(gs_x128_m_64 m, gs_x128_v_i32_64 a
 GS_X128_F gs_x128_m_64 gs_x128_gt_i32_64(gs_x128_v_i32_64 a, gs_x128_v_i32_64 b) {
     __m128i t1 = _mm_cmpgt_epi32(a, b);
     __m128i t2 = t1;
-    __m128i t3 = _mm_unpacklo_epi32(t2, t2);
+)GSRT"
+R"GSRT(    __m128i t3 = _mm_unpacklo_epi32(t2, t2);
     return t3;
 }
 GS_X128_F gs_x128_v_i32_64 gs_x128_modk_i32_64(gs_x128_v_i32_64 a, int32_t d) {
@@ -22022,8 +22071,7 @@ GS_X128_F gs_x128_v_i64_64 gs_x128_modk_i64_64(gs_x128_v_i64_64 a, int64_t d) {
 GS_X128_F gs_x128_v_u64_64 gs_x128_modk_u64_64(gs_x128_v_u64_64 a, uint64_t d) {
     return gs_x128_sub_u64_64(a, gs_x128_mul_u64_64(gs_x128_divk_u64_64(a, d), gs_x128_splat_u64_64(d)));
 }
-)GSRT"
-R"GSRT(GS_X128_SLOW gs_x128_v_i8_64 gs_x128_divl_i8_64(gs_x128_v_i8_64 a, gs_x128_v_i8_64 b, gs_x128_m_64 m, const char *f, int ln) {
+GS_X128_SLOW gs_x128_v_i8_64 gs_x128_divl_i8_64(gs_x128_v_i8_64 a, gs_x128_v_i8_64 b, gs_x128_m_64 m, const char *f, int ln) {
     int8_t aa[2], ba[2], ra[2];
     uint64_t mb = gs_x128_mbits_64(m);
     gs_x128_store_i8_64(aa, a);
@@ -22153,7 +22201,8 @@ GS_X128_SLOW gs_x128_v_i64_64 gs_x128_modl_i64_64(gs_x128_v_i64_64 a, gs_x128_v_
 }
 GS_X128_SLOW gs_x128_v_u64_64 gs_x128_modl_u64_64(gs_x128_v_u64_64 a, gs_x128_v_u64_64 b, gs_x128_m_64 m, const char *f, int ln) {
     uint64_t aa[2], ba[2], ra[2];
-    uint64_t mb = gs_x128_mbits_64(m);
+)GSRT"
+R"GSRT(    uint64_t mb = gs_x128_mbits_64(m);
     gs_x128_store_u64_64(aa, a);
     gs_x128_store_u64_64(ba, b);
     for (int l = 0; l < 2; l++) ra[l] = (mb >> l) & 1 ? (uint64_t)gs_mod_u64(aa[l], ba[l], f, ln) : 0;
@@ -22191,8 +22240,7 @@ GS_X128_SLOW gs_x128_v_f64_64 gs_x128_fmod_f64_64(gs_x128_v_f64_64 a, gs_x128_v_
 }
 #define gs_x128_lt_i8_64(a, b) gs_x128_gt_i8_64(b, a)
 GS_X128_F gs_x128_m_64 gs_x128_gt_u8_64(gs_x128_v_u8_64 a, gs_x128_v_u8_64 b) {
-)GSRT"
-R"GSRT(    __m128i t1 = _mm_cmpgt_epi8(_mm_xor_si128(a, _mm_set1_epi8((char)(0x80))), _mm_xor_si128(b, _mm_set1_epi8((char)(0x80))));
+    __m128i t1 = _mm_cmpgt_epi8(_mm_xor_si128(a, _mm_set1_epi8((char)(0x80))), _mm_xor_si128(b, _mm_set1_epi8((char)(0x80))));
     __m128i t2 = t1;
     __m128i t3 = _mm_unpacklo_epi8(t2, t2);
     __m128i t4 = _mm_unpacklo_epi16(t3, t3);
@@ -22328,7 +22376,8 @@ GS_X128_F gs_x128_v_f32_64 gs_x128_sel_f32_64(gs_x128_m_64 m, gs_x128_v_f32_64 a
 GS_X128_F gs_x128_v_f64_64 gs_x128_sel_f64_64(gs_x128_m_64 m, gs_x128_v_f64_64 a, gs_x128_v_f64_64 b) {
     return _mm_castsi128_pd(_mm_or_si128(_mm_and_si128(m, _mm_castpd_si128(a)), _mm_andnot_si128(m, _mm_castpd_si128(b))));
 }
-GS_X128_F gs_x128_v_i8_64 gs_x128_m2i_i8_64(gs_x128_m_64 m) {
+)GSRT"
+R"GSRT(GS_X128_F gs_x128_v_i8_64 gs_x128_m2i_i8_64(gs_x128_m_64 m) {
     __m128i t1 = _mm_packs_epi32(m, m);
     __m128i t2 = _mm_packs_epi32(t1, t1);
     __m128i t3 = _mm_packs_epi16(t2, t2);
@@ -22365,8 +22414,7 @@ GS_X128_F gs_x128_m_64 gs_x128_i2m_i32_64(gs_x128_v_i32_64 x) {
     return gs_x128_ne_i32_64(x, gs_x128_zero_i32_64());
 }
 #define gs_x128_i2m_u32_64 gs_x128_i2m_i32_64
-)GSRT"
-R"GSRT(GS_X128_F gs_x128_m_64 gs_x128_i2m_i64_64(gs_x128_v_i64_64 x) {
+GS_X128_F gs_x128_m_64 gs_x128_i2m_i64_64(gs_x128_v_i64_64 x) {
     return gs_x128_ne_i64_64(x, gs_x128_zero_i64_64());
 }
 #define gs_x128_i2m_u64_64 gs_x128_i2m_i64_64
@@ -22485,25 +22533,42 @@ GS_X128_F int8_t gs_x128_get_i8_64(gs_x128_v_i8_64 v, int l) {
     gs_x128_store_i8_64(a, v);
     return a[l];
 }
-#define gs_x128_get_u8_64 gs_x128_get_i8_64
+GS_X128_F uint8_t gs_x128_get_u8_64(gs_x128_v_u8_64 v, int l) {
+    uint8_t a[2];
+    gs_x128_store_u8_64(a, v);
+    return a[l];
+}
 GS_X128_F int16_t gs_x128_get_i16_64(gs_x128_v_i16_64 v, int l) {
     int16_t a[2];
     gs_x128_store_i16_64(a, v);
     return a[l];
 }
-#define gs_x128_get_u16_64 gs_x128_get_i16_64
+GS_X128_F uint16_t gs_x128_get_u16_64(gs_x128_v_u16_64 v, int l) {
+    uint16_t a[2];
+    gs_x128_store_u16_64(a, v);
+    return a[l];
+}
 GS_X128_F int32_t gs_x128_get_i32_64(gs_x128_v_i32_64 v, int l) {
     int32_t a[2];
     gs_x128_store_i32_64(a, v);
     return a[l];
 }
-#define gs_x128_get_u32_64 gs_x128_get_i32_64
+GS_X128_F uint32_t gs_x128_get_u32_64(gs_x128_v_u32_64 v, int l) {
+    uint32_t a[2];
+    gs_x128_store_u32_64(a, v);
+    return a[l];
+}
 GS_X128_F int64_t gs_x128_get_i64_64(gs_x128_v_i64_64 v, int l) {
     int64_t a[2];
     gs_x128_store_i64_64(a, v);
     return a[l];
 }
-#define gs_x128_get_u64_64 gs_x128_get_i64_64
+GS_X128_F uint64_t gs_x128_get_u64_64(gs_x128_v_u64_64 v, int l) {
+    uint64_t a[2];
+)GSRT"
+R"GSRT(    gs_x128_store_u64_64(a, v);
+    return a[l];
+}
 GS_X128_F float gs_x128_get_f32_64(gs_x128_v_f32_64 v, int l) {
     float a[2];
     gs_x128_store_f32_64(a, v);
@@ -22536,8 +22601,7 @@ GS_X128_F gs_x128_v_f32_64 gs_x128_set_f32_64(gs_x128_v_f32_64 v, int l, float x
 GS_X128_F gs_x128_v_f64_64 gs_x128_set_f64_64(gs_x128_v_f64_64 v, int l, double x) {
     return gs_x128_sel_f64_64(gs_x128_eq_i64_64(gs_x128_iota_i64_64(), gs_x128_splat_i64_64((int64_t)l)), gs_x128_splat_f64_64(x), v);
 }
-)GSRT"
-R"GSRT(GS_X128_F gs_x128_v_f32_64 gs_x128_sqrt_f32_64(gs_x128_v_f32_64 a) {
+GS_X128_F gs_x128_v_f32_64 gs_x128_sqrt_f32_64(gs_x128_v_f32_64 a) {
     return _mm_sqrt_ps(a);
 }
 GS_X128_F gs_x128_v_f64_64 gs_x128_sqrt_f64_64(gs_x128_v_f64_64 a) {
@@ -22655,7 +22719,8 @@ GS_X128_F void gs_x128_storef_i8_64(void *p, int64_t s, int64_t o, int64_t b, gs
 }
 #define gs_x128_storef_u8_64 gs_x128_storef_i8_64
 GS_X128_F void gs_x128_storef_i16_64(void *p, int64_t s, int64_t o, int64_t b, gs_x128_v_i16_64 v) {
-    uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
+)GSRT"
+R"GSRT(    uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
     { int16_t va[2];
     gs_x128_store_i16_64(va, v);
     gs_xlanes_stf(a, s, va, ~0ull, 2, sizeof(va[0])); }
@@ -22694,8 +22759,7 @@ GS_X128_F void gs_x128_storef_m_i8_64(void *p, int64_t s, int64_t o, int64_t b, 
     gs_xlanes_stf(a, s, va, gs_x128_mbits_64(m), 2, sizeof(va[0])); }
 }
 #define gs_x128_storef_m_u8_64 gs_x128_storef_m_i8_64
-)GSRT"
-R"GSRT(GS_X128_F void gs_x128_storef_m_i16_64(void *p, int64_t s, int64_t o, int64_t b, gs_x128_m_64 m, gs_x128_v_i16_64 v) {
+GS_X128_F void gs_x128_storef_m_i16_64(void *p, int64_t s, int64_t o, int64_t b, gs_x128_m_64 m, gs_x128_v_i16_64 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
     { int16_t va[2];
     gs_x128_store_i16_64(va, v);
@@ -22831,7 +22895,8 @@ GS_X128_F gs_x128_v_i8_64 gs_x128_conv_u32_i8_64(gs_x128_v_u32_64 x) {
 }
 #define gs_x128_conv_u32_u8_64 gs_x128_conv_u32_i8_64
 GS_X128_F gs_x128_v_i16_64 gs_x128_conv_u32_i16_64(gs_x128_v_u32_64 x) {
-    __m128i t1 = _mm_srai_epi32(_mm_slli_epi32(x, 16), 16);
+)GSRT"
+R"GSRT(    __m128i t1 = _mm_srai_epi32(_mm_slli_epi32(x, 16), 16);
     __m128i t2 = _mm_packs_epi32(t1, t1);
     __m128i t3 = t2;
     return t3;
@@ -22881,8 +22946,7 @@ GS_X128_SLOW gs_x128_v_f32_64 gs_x128_conv_i64_f32_64(gs_x128_v_i64_64 x) {
     for (int l = 0; l < 2; l++) ra[l] = (float)xa[l];
     return gs_x128_load_f32_64(ra);
 }
-)GSRT"
-R"GSRT(GS_X128_F gs_x128_v_f64_64 gs_x128_conv_i64_f64_64(gs_x128_v_i64_64 x) {
+GS_X128_F gs_x128_v_f64_64 gs_x128_conv_i64_f64_64(gs_x128_v_i64_64 x) {
     return gs_x128_r128i64f64(x);
 }
 GS_X128_F gs_x128_v_i8_64 gs_x128_conv_u64_i8_64(gs_x128_v_u64_64 x) {
@@ -23053,7 +23117,8 @@ GS_X128_SLOW gs_x128_v_i8_64 gs_x128_f2il_f32_i8_64(gs_x128_v_f32_64 x) {
     return gs_x128_load_i8_64(ra);
 }
 GS_X128_F gs_x128_v_i8_64 gs_x128_f2i_f32_i8_64(gs_x128_v_f32_64 x) {
-    __m128 lo = _mm_set1_ps(-2147483648.0f), hi = _mm_set1_ps(2147483648.0f);
+)GSRT"
+R"GSRT(    __m128 lo = _mm_set1_ps(-2147483648.0f), hi = _mm_set1_ps(2147483648.0f);
     if ((_mm_movemask_ps(_mm_and_ps(_mm_cmpge_ps(x, lo), _mm_cmplt_ps(x, hi))) & 0x3) == 0x3) return gs_x128_conv_i32_i8_64(gs_x128_cvtt_f32_64(x));
     return gs_x128_f2il_f32_i8_64(x);
 }
@@ -23091,8 +23156,7 @@ GS_X128_SLOW gs_x128_v_i64_64 gs_x128_f2il_f32_i64_64(gs_x128_v_f32_64 x) {
     for (int l = 0; l < 2; l++) ra[l] = (int64_t)gs_f2iwrap((double)xa[l]);
     return gs_x128_load_i64_64(ra);
 }
-)GSRT"
-R"GSRT(GS_X128_F gs_x128_v_i64_64 gs_x128_f2i_f32_i64_64(gs_x128_v_f32_64 x) {
+GS_X128_F gs_x128_v_i64_64 gs_x128_f2i_f32_i64_64(gs_x128_v_f32_64 x) {
     __m128 lo = _mm_set1_ps(-2147483648.0f), hi = _mm_set1_ps(2147483648.0f);
     if ((_mm_movemask_ps(_mm_and_ps(_mm_cmpge_ps(x, lo), _mm_cmplt_ps(x, hi))) & 0x3) == 0x3) return gs_x128_conv_i32_i64_64(gs_x128_cvtt_f32_64(x));
     return gs_x128_f2il_f32_i64_64(x);
@@ -23226,7 +23290,8 @@ GS_X128_F gs_x128_v_i8_64 gs_x128_gather_i8_u16_64(const void *p, int64_t n, gs_
 }
 GS_X128_F gs_x128_v_i8_64 gs_x128_gather_i8_i32_64(const void *p, int64_t n, gs_x128_v_i32_64 i, gs_x128_m_64 m) {
     { int8_t ra[2];
-    int64_t ia[2];
+)GSRT"
+R"GSRT(    int64_t ia[2];
     gs_x128_store_i64_64(ia, gs_x128_conv_i32_i64_64(i));
     gs_xgather(ra, (uintptr_t)p, sizeof(ra[0]), ia, gs_x128_mbits_64(m), 2, sizeof(ra[0]));
     (void)n;
@@ -23268,8 +23333,7 @@ GS_X128_F gs_x128_v_u8_64 gs_x128_gather_u8_u8_64(const void *p, int64_t n, gs_x
     { uint8_t ra[2];
     int64_t ia[2];
     gs_x128_store_i64_64(ia, gs_x128_conv_u8_i64_64(i));
-)GSRT"
-R"GSRT(    gs_xgather(ra, (uintptr_t)p, sizeof(ra[0]), ia, gs_x128_mbits_64(m), 2, sizeof(ra[0]));
+    gs_xgather(ra, (uintptr_t)p, sizeof(ra[0]), ia, gs_x128_mbits_64(m), 2, sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u8_64(ra); }
 }
@@ -23405,7 +23469,8 @@ GS_X128_F gs_x128_v_u16_64 gs_x128_gather_u16_i16_64(const void *p, int64_t n, g
     { uint16_t ra[2];
     int64_t ia[2];
     gs_x128_store_i64_64(ia, gs_x128_conv_i16_i64_64(i));
-    gs_xgather(ra, (uintptr_t)p, sizeof(ra[0]), ia, gs_x128_mbits_64(m), 2, sizeof(ra[0]));
+)GSRT"
+R"GSRT(    gs_xgather(ra, (uintptr_t)p, sizeof(ra[0]), ia, gs_x128_mbits_64(m), 2, sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u16_64(ra); }
 }
@@ -23446,8 +23511,7 @@ GS_X128_F gs_x128_v_u16_64 gs_x128_gather_u16_u64_64(const void *p, int64_t n, g
     int64_t ia[2];
     gs_x128_store_i64_64(ia, gs_x128_conv_u64_i64_64(i));
     gs_xgather(ra, (uintptr_t)p, sizeof(ra[0]), ia, gs_x128_mbits_64(m), 2, sizeof(ra[0]));
-)GSRT"
-R"GSRT(    (void)n;
+    (void)n;
     return gs_x128_load_u16_64(ra); }
 }
 GS_X128_F gs_x128_v_i32_64 gs_x128_gather_i32_i8_64(const void *p, int64_t n, gs_x128_v_i8_64 i, gs_x128_m_64 m) {
@@ -23582,7 +23646,8 @@ GS_X128_F gs_x128_v_i64_64 gs_x128_gather_i64_i8_64(const void *p, int64_t n, gs
     { int64_t ra[2];
     int64_t ia[2];
     gs_x128_store_i64_64(ia, gs_x128_conv_i8_i64_64(i));
-    gs_xgather(ra, (uintptr_t)p, sizeof(ra[0]), ia, gs_x128_mbits_64(m), 2, sizeof(ra[0]));
+)GSRT"
+R"GSRT(    gs_xgather(ra, (uintptr_t)p, sizeof(ra[0]), ia, gs_x128_mbits_64(m), 2, sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i64_64(ra); }
 }
@@ -23626,8 +23691,7 @@ GS_X128_F gs_x128_v_i64_64 gs_x128_gather_i64_u32_64(const void *p, int64_t n, g
     (void)n;
     return gs_x128_load_i64_64(ra); }
 }
-)GSRT"
-R"GSRT(GS_X128_F gs_x128_v_i64_64 gs_x128_gather_i64_i64_64(const void *p, int64_t n, gs_x128_v_i64_64 i, gs_x128_m_64 m) {
+GS_X128_F gs_x128_v_i64_64 gs_x128_gather_i64_i64_64(const void *p, int64_t n, gs_x128_v_i64_64 i, gs_x128_m_64 m) {
     { int64_t ra[2];
     int64_t ia[2];
     gs_x128_store_i64_64(ia, gs_x128_conv_i64_i64_64(i));
@@ -23760,7 +23824,8 @@ GS_X128_F gs_x128_v_f32_64 gs_x128_gather_f32_i64_64(const void *p, int64_t n, g
     int64_t ia[2];
     gs_x128_store_i64_64(ia, gs_x128_conv_i64_i64_64(i));
     gs_xgather(ra, (uintptr_t)p, sizeof(ra[0]), ia, gs_x128_mbits_64(m), 2, sizeof(ra[0]));
-    (void)n;
+)GSRT"
+R"GSRT(    (void)n;
     return gs_x128_load_f32_64(ra); }
 }
 GS_X128_F gs_x128_v_f32_64 gs_x128_gather_f32_u64_64(const void *p, int64_t n, gs_x128_v_u64_64 i, gs_x128_m_64 m) {
@@ -23803,8 +23868,7 @@ GS_X128_F gs_x128_v_f64_64 gs_x128_gather_f64_u16_64(const void *p, int64_t n, g
     (void)n;
     return gs_x128_load_f64_64(ra); }
 }
-)GSRT"
-R"GSRT(GS_X128_F gs_x128_v_f64_64 gs_x128_gather_f64_i32_64(const void *p, int64_t n, gs_x128_v_i32_64 i, gs_x128_m_64 m) {
+GS_X128_F gs_x128_v_f64_64 gs_x128_gather_f64_i32_64(const void *p, int64_t n, gs_x128_v_i32_64 i, gs_x128_m_64 m) {
     { double ra[2];
     int64_t ia[2];
     gs_x128_store_i64_64(ia, gs_x128_conv_i32_i64_64(i));
@@ -23933,7 +23997,8 @@ GS_X128_F gs_x128_v_u8_64 gs_x128_gatherf_u8_u16_64(const void *p, int64_t n, in
     return gs_x128_load_u8_64(ra); }
 }
 GS_X128_F gs_x128_v_u8_64 gs_x128_gatherf_u8_i32_64(const void *p, int64_t n, int64_t s, int64_t o, gs_x128_v_i32_64 i, gs_x128_m_64 m) {
-    { uint8_t ra[2];
+)GSRT"
+R"GSRT(    { uint8_t ra[2];
     int64_t ia[2];
     gs_x128_store_i64_64(ia, gs_x128_conv_i32_i64_64(i));
     gs_xgather(ra, (uintptr_t)p + (uintptr_t)o, s, ia, gs_x128_mbits_64(m), 2, sizeof(ra[0]));
@@ -23972,8 +24037,7 @@ GS_X128_F gs_x128_v_i16_64 gs_x128_gatherf_i16_i8_64(const void *p, int64_t n, i
     (void)n;
     return gs_x128_load_i16_64(ra); }
 }
-)GSRT"
-R"GSRT(GS_X128_F gs_x128_v_i16_64 gs_x128_gatherf_i16_u8_64(const void *p, int64_t n, int64_t s, int64_t o, gs_x128_v_u8_64 i, gs_x128_m_64 m) {
+GS_X128_F gs_x128_v_i16_64 gs_x128_gatherf_i16_u8_64(const void *p, int64_t n, int64_t s, int64_t o, gs_x128_v_u8_64 i, gs_x128_m_64 m) {
     { int16_t ra[2];
     int64_t ia[2];
     gs_x128_store_i64_64(ia, gs_x128_conv_u8_i64_64(i));
@@ -24101,7 +24165,8 @@ GS_X128_F gs_x128_v_i32_64 gs_x128_gatherf_i32_i8_64(const void *p, int64_t n, i
     (void)n;
     return gs_x128_load_i32_64(ra); }
 }
-GS_X128_F gs_x128_v_i32_64 gs_x128_gatherf_i32_u8_64(const void *p, int64_t n, int64_t s, int64_t o, gs_x128_v_u8_64 i, gs_x128_m_64 m) {
+)GSRT"
+R"GSRT(GS_X128_F gs_x128_v_i32_64 gs_x128_gatherf_i32_u8_64(const void *p, int64_t n, int64_t s, int64_t o, gs_x128_v_u8_64 i, gs_x128_m_64 m) {
     { int32_t ra[2];
     int64_t ia[2];
     gs_x128_store_i64_64(ia, gs_x128_conv_u8_i64_64(i));
@@ -24137,8 +24202,7 @@ GS_X128_F gs_x128_v_i32_64 gs_x128_gatherf_i32_u32_64(const void *p, int64_t n, 
     { int32_t ra[2];
     int64_t ia[2];
     gs_x128_store_i64_64(ia, gs_x128_conv_u32_i64_64(i));
-)GSRT"
-R"GSRT(    gs_xgather(ra, (uintptr_t)p + (uintptr_t)o, s, ia, gs_x128_mbits_64(m), 2, sizeof(ra[0]));
+    gs_xgather(ra, (uintptr_t)p + (uintptr_t)o, s, ia, gs_x128_mbits_64(m), 2, sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i32_64(ra); }
 }
@@ -24266,7 +24330,8 @@ GS_X128_F gs_x128_v_i64_64 gs_x128_gatherf_i64_u32_64(const void *p, int64_t n, 
     { int64_t ra[2];
     int64_t ia[2];
     gs_x128_store_i64_64(ia, gs_x128_conv_u32_i64_64(i));
-    gs_xgather(ra, (uintptr_t)p + (uintptr_t)o, s, ia, gs_x128_mbits_64(m), 2, sizeof(ra[0]));
+)GSRT"
+R"GSRT(    gs_xgather(ra, (uintptr_t)p + (uintptr_t)o, s, ia, gs_x128_mbits_64(m), 2, sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i64_64(ra); }
 }
@@ -24303,8 +24368,7 @@ GS_X128_F gs_x128_v_u64_64 gs_x128_gatherf_u64_u8_64(const void *p, int64_t n, i
     return gs_x128_load_u64_64(ra); }
 }
 GS_X128_F gs_x128_v_u64_64 gs_x128_gatherf_u64_i16_64(const void *p, int64_t n, int64_t s, int64_t o, gs_x128_v_i16_64 i, gs_x128_m_64 m) {
-)GSRT"
-R"GSRT(    { uint64_t ra[2];
+    { uint64_t ra[2];
     int64_t ia[2];
     gs_x128_store_i64_64(ia, gs_x128_conv_i16_i64_64(i));
     gs_xgather(ra, (uintptr_t)p + (uintptr_t)o, s, ia, gs_x128_mbits_64(m), 2, sizeof(ra[0]));
@@ -24433,7 +24497,8 @@ GS_X128_F gs_x128_v_f64_64 gs_x128_gatherf_f64_u8_64(const void *p, int64_t n, i
 }
 GS_X128_F gs_x128_v_f64_64 gs_x128_gatherf_f64_i16_64(const void *p, int64_t n, int64_t s, int64_t o, gs_x128_v_i16_64 i, gs_x128_m_64 m) {
     { double ra[2];
-    int64_t ia[2];
+)GSRT"
+R"GSRT(    int64_t ia[2];
     gs_x128_store_i64_64(ia, gs_x128_conv_i16_i64_64(i));
     gs_xgather(ra, (uintptr_t)p + (uintptr_t)o, s, ia, gs_x128_mbits_64(m), 2, sizeof(ra[0]));
     (void)n;
@@ -24471,8 +24536,7 @@ GS_X128_F gs_x128_v_f64_64 gs_x128_gatherf_f64_i64_64(const void *p, int64_t n, 
     (void)n;
     return gs_x128_load_f64_64(ra); }
 }
-)GSRT"
-R"GSRT(GS_X128_F gs_x128_v_f64_64 gs_x128_gatherf_f64_u64_64(const void *p, int64_t n, int64_t s, int64_t o, gs_x128_v_u64_64 i, gs_x128_m_64 m) {
+GS_X128_F gs_x128_v_f64_64 gs_x128_gatherf_f64_u64_64(const void *p, int64_t n, int64_t s, int64_t o, gs_x128_v_u64_64 i, gs_x128_m_64 m) {
     { double ra[2];
     int64_t ia[2];
     gs_x128_store_i64_64(ia, gs_x128_conv_u64_i64_64(i));
@@ -24576,7 +24640,8 @@ GS_X128_F void gs_x128_idx_u64_64(gs_x128_v_u64_64 i, int64_t n, gs_x128_m_64 m,
     gs_x128_m_64 ok = gs_x128_mor_64(gs_x128_lt_u64_64(i, gs_x128_splat_u64_64((uint64_t)((uint64_t)n > (uint64_t)(uint64_t)~(uint64_t)0 ? (uint64_t)(uint64_t)~(uint64_t)0 : (uint64_t)n))), gs_x128_msplat_64((uint64_t)n > (uint64_t)(uint64_t)~(uint64_t)0));
     gs_x128_m_64 bad = gs_x128_mandn_64(m, ok);
     if (gs_x128_any_64(bad)) {
-        uint64_t ia[2];
+)GSRT"
+R"GSRT(        uint64_t ia[2];
         uint64_t mb = gs_x128_mbits_64(bad);
         gs_x128_store_u64_64(ia, i);
         for (int l = 0; l < 2; l++) if ((mb >> l) & 1) gs_idxfail((int64_t)ia[l], n, f, ln);
@@ -26797,25 +26862,41 @@ GS_X256_F int8_t gs_x256_get_i8_8(gs_x256_v_i8_8 v, int l) {
     gs_x256_store_i8_8(a, v);
     return a[l];
 }
-#define gs_x256_get_u8_8 gs_x256_get_i8_8
+GS_X256_F uint8_t gs_x256_get_u8_8(gs_x256_v_u8_8 v, int l) {
+    uint8_t a[32];
+    gs_x256_store_u8_8(a, v);
+    return a[l];
+}
 GS_X256_F int16_t gs_x256_get_i16_8(gs_x256_v_i16_8 v, int l) {
     int16_t a[32];
     gs_x256_store_i16_8(a, v);
     return a[l];
 }
-#define gs_x256_get_u16_8 gs_x256_get_i16_8
+GS_X256_F uint16_t gs_x256_get_u16_8(gs_x256_v_u16_8 v, int l) {
+    uint16_t a[32];
+    gs_x256_store_u16_8(a, v);
+    return a[l];
+}
 GS_X256_F int32_t gs_x256_get_i32_8(gs_x256_v_i32_8 v, int l) {
     int32_t a[32];
     gs_x256_store_i32_8(a, v);
     return a[l];
 }
-#define gs_x256_get_u32_8 gs_x256_get_i32_8
+GS_X256_F uint32_t gs_x256_get_u32_8(gs_x256_v_u32_8 v, int l) {
+    uint32_t a[32];
+    gs_x256_store_u32_8(a, v);
+    return a[l];
+}
 GS_X256_F int64_t gs_x256_get_i64_8(gs_x256_v_i64_8 v, int l) {
     int64_t a[32];
     gs_x256_store_i64_8(a, v);
     return a[l];
 }
-#define gs_x256_get_u64_8 gs_x256_get_i64_8
+GS_X256_F uint64_t gs_x256_get_u64_8(gs_x256_v_u64_8 v, int l) {
+    uint64_t a[32];
+    gs_x256_store_u64_8(a, v);
+    return a[l];
+}
 GS_X256_F float gs_x256_get_f32_8(gs_x256_v_f32_8 v, int l) {
     float a[32];
     gs_x256_store_f32_8(a, v);
@@ -26916,13 +26997,13 @@ GS_X256_F gs_x256_v_f32_8 gs_x256_ceil_f32_8(gs_x256_v_f32_8 a) {
     r.r3 = _mm256_round_ps(a.r3, _MM_FROUND_TO_POS_INF | _MM_FROUND_NO_EXC);
     return r;
 }
-GS_X256_F gs_x256_v_f64_8 gs_x256_ceil_f64_8(gs_x256_v_f64_8 a) {
+)GSRT"
+R"GSRT(GS_X256_F gs_x256_v_f64_8 gs_x256_ceil_f64_8(gs_x256_v_f64_8 a) {
     gs_x256_v_f64_8 r;
     r.r0 = _mm256_round_pd(a.r0, _MM_FROUND_TO_POS_INF | _MM_FROUND_NO_EXC);
     r.r1 = _mm256_round_pd(a.r1, _MM_FROUND_TO_POS_INF | _MM_FROUND_NO_EXC);
     r.r2 = _mm256_round_pd(a.r2, _MM_FROUND_TO_POS_INF | _MM_FROUND_NO_EXC);
-)GSRT"
-R"GSRT(    r.r3 = _mm256_round_pd(a.r3, _MM_FROUND_TO_POS_INF | _MM_FROUND_NO_EXC);
+    r.r3 = _mm256_round_pd(a.r3, _MM_FROUND_TO_POS_INF | _MM_FROUND_NO_EXC);
     r.r4 = _mm256_round_pd(a.r4, _MM_FROUND_TO_POS_INF | _MM_FROUND_NO_EXC);
     r.r5 = _mm256_round_pd(a.r5, _MM_FROUND_TO_POS_INF | _MM_FROUND_NO_EXC);
     r.r6 = _mm256_round_pd(a.r6, _MM_FROUND_TO_POS_INF | _MM_FROUND_NO_EXC);
@@ -27054,11 +27135,11 @@ GS_X256_F gs_x256_v_i32_8 gs_x256_loadf_m_i32_8(const void *p, int64_t s, int64_
     return gs_x256_load_i32_8(ra);
 }
 #define gs_x256_loadf_m_u32_8 gs_x256_loadf_m_i32_8
-GS_X256_F gs_x256_v_i64_8 gs_x256_loadf_m_i64_8(const void *p, int64_t s, int64_t o, int64_t b, int64_t n, gs_x256_m_8 m) {
+)GSRT"
+R"GSRT(GS_X256_F gs_x256_v_i64_8 gs_x256_loadf_m_i64_8(const void *p, int64_t s, int64_t o, int64_t b, int64_t n, gs_x256_m_8 m) {
     int64_t ra[32];
     if ((uint64_t)b < (uint64_t)n && (uint64_t)(n - b) >= 32u) return gs_x256_loadf_i64_8(p, s, o, b);
-)GSRT"
-R"GSRT(    gs_xlanes_ldf(ra, (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o, s, gs_x256_mbits_8(m), 32, sizeof(ra[0]));
+    gs_xlanes_ldf(ra, (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o, s, gs_x256_mbits_8(m), 32, sizeof(ra[0]));
     return gs_x256_load_i64_8(ra);
 }
 #define gs_x256_loadf_m_u64_8 gs_x256_loadf_m_i64_8
@@ -27209,14 +27290,14 @@ GS_X256_F gs_x256_v_i64_8 gs_x256_conv_u8_i64_8(gs_x256_v_u8_8 x) {
     return r;
 }
 #define gs_x256_conv_u8_u64_8 gs_x256_conv_u8_i64_8
-GS_X256_F gs_x256_v_f32_8 gs_x256_conv_u8_f32_8(gs_x256_v_u8_8 x) {
+)GSRT"
+R"GSRT(GS_X256_F gs_x256_v_f32_8 gs_x256_conv_u8_f32_8(gs_x256_v_u8_8 x) {
     gs_x256_v_i32_8 y = gs_x256_conv_u8_i32_8(x);
     gs_x256_v_f32_8 r;
     r.r0 = _mm256_cvtepi32_ps(y.r0);
     r.r1 = _mm256_cvtepi32_ps(y.r1);
     r.r2 = _mm256_cvtepi32_ps(y.r2);
-)GSRT"
-R"GSRT(    r.r3 = _mm256_cvtepi32_ps(y.r3);
+    r.r3 = _mm256_cvtepi32_ps(y.r3);
     return r;
 }
 GS_X256_F gs_x256_v_i8_8 gs_x256_conv_i16_i8_8(gs_x256_v_i16_8 x) {
@@ -27350,9 +27431,9 @@ GS_X256_F gs_x256_v_f32_8 gs_x256_conv_u32_f32_8(gs_x256_v_u32_8 x) {
 GS_X256_F gs_x256_v_i8_8 gs_x256_conv_i64_i8_8(gs_x256_v_i64_8 x) {
     __m256i t1 = _mm256_shuffle_epi8(x.r0, _mm256_setr_epi8(0, 8, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, 0, 8, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128));
     __m128i t2 = _mm_unpacklo_epi16(_mm256_castsi256_si128(t1), _mm256_extracti128_si256(t1, 1));
-    __m256i t3 = _mm256_shuffle_epi8(x.r1, _mm256_setr_epi8(0, 8, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, 0, 8, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128));
 )GSRT"
-R"GSRT(    __m128i t4 = _mm_unpacklo_epi16(_mm256_castsi256_si128(t3), _mm256_extracti128_si256(t3, 1));
+R"GSRT(    __m256i t3 = _mm256_shuffle_epi8(x.r1, _mm256_setr_epi8(0, 8, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, 0, 8, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128));
+    __m128i t4 = _mm_unpacklo_epi16(_mm256_castsi256_si128(t3), _mm256_extracti128_si256(t3, 1));
     __m256i t5 = _mm256_shuffle_epi8(x.r2, _mm256_setr_epi8(0, 8, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, 0, 8, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128));
     __m128i t6 = _mm_unpacklo_epi16(_mm256_castsi256_si128(t5), _mm256_extracti128_si256(t5, 1));
     __m256i t7 = _mm256_shuffle_epi8(x.r3, _mm256_setr_epi8(0, 8, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, 0, 8, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128));
@@ -27441,9 +27522,9 @@ GS_X256_F gs_x256_v_f64_8 gs_x256_conv_i64_f64_8(gs_x256_v_i64_8 x) {
 GS_X256_F gs_x256_v_i8_8 gs_x256_conv_u64_i8_8(gs_x256_v_u64_8 x) {
     __m256i t1 = _mm256_shuffle_epi8(x.r0, _mm256_setr_epi8(0, 8, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, 0, 8, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128));
     __m128i t2 = _mm_unpacklo_epi16(_mm256_castsi256_si128(t1), _mm256_extracti128_si256(t1, 1));
-    __m256i t3 = _mm256_shuffle_epi8(x.r1, _mm256_setr_epi8(0, 8, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, 0, 8, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128));
 )GSRT"
-R"GSRT(    __m128i t4 = _mm_unpacklo_epi16(_mm256_castsi256_si128(t3), _mm256_extracti128_si256(t3, 1));
+R"GSRT(    __m256i t3 = _mm256_shuffle_epi8(x.r1, _mm256_setr_epi8(0, 8, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, 0, 8, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128));
+    __m128i t4 = _mm_unpacklo_epi16(_mm256_castsi256_si128(t3), _mm256_extracti128_si256(t3, 1));
     __m256i t5 = _mm256_shuffle_epi8(x.r2, _mm256_setr_epi8(0, 8, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, 0, 8, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128));
     __m128i t6 = _mm_unpacklo_epi16(_mm256_castsi256_si128(t5), _mm256_extracti128_si256(t5, 1));
     __m256i t7 = _mm256_shuffle_epi8(x.r3, _mm256_setr_epi8(0, 8, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, 0, 8, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128));
@@ -27541,15 +27622,15 @@ GS_X256_SLOW gs_x256_v_u8_8 gs_x256_conv_f32_u8_8(gs_x256_v_f32_8 x) {
     uint8_t ra[32];
     gs_x256_store_f32_8(xa, x);
     for (int l = 0; l < 32; l++) ra[l] = (uint8_t)xa[l];
-    return gs_x256_load_u8_8(ra);
+)GSRT"
+R"GSRT(    return gs_x256_load_u8_8(ra);
 }
 GS_X256_SLOW gs_x256_v_i16_8 gs_x256_conv_f32_i16_8(gs_x256_v_f32_8 x) {
     float xa[32];
     int16_t ra[32];
     gs_x256_store_f32_8(xa, x);
     for (int l = 0; l < 32; l++) ra[l] = (int16_t)xa[l];
-)GSRT"
-R"GSRT(    return gs_x256_load_i16_8(ra);
+    return gs_x256_load_i16_8(ra);
 }
 GS_X256_SLOW gs_x256_v_u16_8 gs_x256_conv_f32_u16_8(gs_x256_v_f32_8 x) {
     float xa[32];
@@ -27715,12 +27796,12 @@ GS_X256_SLOW gs_x256_v_i32_8 gs_x256_f2il_f32_i32_8(gs_x256_v_f32_8 x) {
     int32_t ra[32];
     gs_x256_store_f32_8(xa, x);
     for (int l = 0; l < 32; l++) ra[l] = (int32_t)gs_f2iwrap((double)xa[l]);
-    return gs_x256_load_i32_8(ra);
+)GSRT"
+R"GSRT(    return gs_x256_load_i32_8(ra);
 }
 GS_X256_F gs_x256_v_i32_8 gs_x256_f2i_f32_i32_8(gs_x256_v_f32_8 x) {
     __m256 lo = _mm256_set1_ps(-2147483648.0f), hi = _mm256_set1_ps(2147483648.0f);
-)GSRT"
-R"GSRT(    if ((_mm256_movemask_ps(_mm256_and_ps(_mm256_cmp_ps(x.r0, lo, _CMP_GE_OQ), _mm256_cmp_ps(x.r0, hi, _CMP_LT_OQ))) & 0xff) == 0xff && (_mm256_movemask_ps(_mm256_and_ps(_mm256_cmp_ps(x.r1, lo, _CMP_GE_OQ), _mm256_cmp_ps(x.r1, hi, _CMP_LT_OQ))) & 0xff) == 0xff && (_mm256_movemask_ps(_mm256_and_ps(_mm256_cmp_ps(x.r2, lo, _CMP_GE_OQ), _mm256_cmp_ps(x.r2, hi, _CMP_LT_OQ))) & 0xff) == 0xff && (_mm256_movemask_ps(_mm256_and_ps(_mm256_cmp_ps(x.r3, lo, _CMP_GE_OQ), _mm256_cmp_ps(x.r3, hi, _CMP_LT_OQ))) & 0xff) == 0xff) return gs_x256_conv_i32_i32_8(gs_x256_cvtt_f32_8(x));
+    if ((_mm256_movemask_ps(_mm256_and_ps(_mm256_cmp_ps(x.r0, lo, _CMP_GE_OQ), _mm256_cmp_ps(x.r0, hi, _CMP_LT_OQ))) & 0xff) == 0xff && (_mm256_movemask_ps(_mm256_and_ps(_mm256_cmp_ps(x.r1, lo, _CMP_GE_OQ), _mm256_cmp_ps(x.r1, hi, _CMP_LT_OQ))) & 0xff) == 0xff && (_mm256_movemask_ps(_mm256_and_ps(_mm256_cmp_ps(x.r2, lo, _CMP_GE_OQ), _mm256_cmp_ps(x.r2, hi, _CMP_LT_OQ))) & 0xff) == 0xff && (_mm256_movemask_ps(_mm256_and_ps(_mm256_cmp_ps(x.r3, lo, _CMP_GE_OQ), _mm256_cmp_ps(x.r3, hi, _CMP_LT_OQ))) & 0xff) == 0xff) return gs_x256_conv_i32_i32_8(gs_x256_cvtt_f32_8(x));
     return gs_x256_f2il_f32_i32_8(x);
 }
 #define gs_x256_f2i_f32_u32_8 gs_x256_f2i_f32_i32_8
@@ -27785,11 +27866,11 @@ GS_X256_SLOW gs_x256_v_i64_8 gs_x256_f2il_f64_i64_8(gs_x256_v_f64_8 x) {
 }
 GS_X256_F gs_x256_v_i64_8 gs_x256_f2i_f64_i64_8(gs_x256_v_f64_8 x) {
     __m256d lo = _mm256_set1_pd(-2147483648.0), hi = _mm256_set1_pd(2147483648.0);
-    if ((_mm256_movemask_pd(_mm256_and_pd(_mm256_cmp_pd(x.r0, lo, _CMP_GE_OQ), _mm256_cmp_pd(x.r0, hi, _CMP_LT_OQ))) & 0xf) == 0xf && (_mm256_movemask_pd(_mm256_and_pd(_mm256_cmp_pd(x.r1, lo, _CMP_GE_OQ), _mm256_cmp_pd(x.r1, hi, _CMP_LT_OQ))) & 0xf) == 0xf && (_mm256_movemask_pd(_mm256_and_pd(_mm256_cmp_pd(x.r2, lo, _CMP_GE_OQ), _mm256_cmp_pd(x.r2, hi, _CMP_LT_OQ))) & 0xf) == 0xf && (_mm256_movemask_pd(_mm256_and_pd(_mm256_cmp_pd(x.r3, lo, _CMP_GE_OQ), _mm256_cmp_pd(x.r3, hi, _CMP_LT_OQ))) & 0xf) == 0xf && (_mm256_movemask_pd(_mm256_and_pd(_mm256_cmp_pd(x.r4, lo, _CMP_GE_OQ), _mm256_cmp_pd(x.r4, hi, _CMP_LT_OQ))) & 0xf) == 0xf && (_mm256_movemask_pd(_mm256_and_pd(_mm256_cmp_pd(x.r5, lo, _CMP_GE_OQ), _mm256_cmp_pd(x.r5, hi, _CMP_LT_OQ))) & 0xf) == 0xf && (_mm256_movemask_pd(_mm256_and_pd(_mm256_cmp_pd(x.r6, lo, _CMP_GE_OQ), _mm256_cmp_pd(x.r6, hi, _CMP_LT_OQ))) & 0xf) == 0xf && (_mm256_movemask_pd(_mm256_and_pd(_mm256_cmp_pd(x.r7, lo, _CMP_GE_OQ), _mm256_cmp_pd(x.r7, hi, _CMP_LT_OQ))) & 0xf) == 0xf) return gs_x256_conv_i32_i64_8(gs_x256_cvtt_f64_8(x));
+)GSRT"
+R"GSRT(    if ((_mm256_movemask_pd(_mm256_and_pd(_mm256_cmp_pd(x.r0, lo, _CMP_GE_OQ), _mm256_cmp_pd(x.r0, hi, _CMP_LT_OQ))) & 0xf) == 0xf && (_mm256_movemask_pd(_mm256_and_pd(_mm256_cmp_pd(x.r1, lo, _CMP_GE_OQ), _mm256_cmp_pd(x.r1, hi, _CMP_LT_OQ))) & 0xf) == 0xf && (_mm256_movemask_pd(_mm256_and_pd(_mm256_cmp_pd(x.r2, lo, _CMP_GE_OQ), _mm256_cmp_pd(x.r2, hi, _CMP_LT_OQ))) & 0xf) == 0xf && (_mm256_movemask_pd(_mm256_and_pd(_mm256_cmp_pd(x.r3, lo, _CMP_GE_OQ), _mm256_cmp_pd(x.r3, hi, _CMP_LT_OQ))) & 0xf) == 0xf && (_mm256_movemask_pd(_mm256_and_pd(_mm256_cmp_pd(x.r4, lo, _CMP_GE_OQ), _mm256_cmp_pd(x.r4, hi, _CMP_LT_OQ))) & 0xf) == 0xf && (_mm256_movemask_pd(_mm256_and_pd(_mm256_cmp_pd(x.r5, lo, _CMP_GE_OQ), _mm256_cmp_pd(x.r5, hi, _CMP_LT_OQ))) & 0xf) == 0xf && (_mm256_movemask_pd(_mm256_and_pd(_mm256_cmp_pd(x.r6, lo, _CMP_GE_OQ), _mm256_cmp_pd(x.r6, hi, _CMP_LT_OQ))) & 0xf) == 0xf && (_mm256_movemask_pd(_mm256_and_pd(_mm256_cmp_pd(x.r7, lo, _CMP_GE_OQ), _mm256_cmp_pd(x.r7, hi, _CMP_LT_OQ))) & 0xf) == 0xf) return gs_x256_conv_i32_i64_8(gs_x256_cvtt_f64_8(x));
     return gs_x256_f2il_f64_i64_8(x);
 }
-)GSRT"
-R"GSRT(#define gs_x256_f2i_f64_u64_8 gs_x256_f2i_f64_i64_8
+#define gs_x256_f2i_f64_u64_8 gs_x256_f2i_f64_i64_8
 #define gs_x256_cast_i8_i8_8(x) (x)
 #define gs_x256_cast_i8_u8_8(x) (x)
 #define gs_x256_cast_u8_i8_8(x) (x)
@@ -27966,7 +28047,8 @@ GS_X256_F gs_x256_v_u8_8 gs_x256_gather_u8_u8_8(const void *p, int64_t n, gs_x25
     gs_x256_store_i64_8(ia, gs_x256_conv_u8_i64_8(i));
     gs_xgather(ra, (uintptr_t)p, sizeof(ra[0]), ia, gs_x256_mbits_8(m), 32, sizeof(ra[0]));
     (void)n;
-    return gs_x256_load_u8_8(ra); }
+)GSRT"
+R"GSRT(    return gs_x256_load_u8_8(ra); }
 }
 GS_X256_F gs_x256_v_u8_8 gs_x256_gather_u8_i16_8(const void *p, int64_t n, gs_x256_v_i16_8 i, gs_x256_m_8 m) {
     { uint8_t ra[32];
@@ -27992,8 +28074,7 @@ GS_X256_F gs_x256_v_u8_8 gs_x256_gather_u8_i32_8(const void *p, int64_t n, gs_x2
     (void)n;
     return gs_x256_load_u8_8(ra); }
 }
-)GSRT"
-R"GSRT(GS_X256_F gs_x256_v_u8_8 gs_x256_gather_u8_u32_8(const void *p, int64_t n, gs_x256_v_u32_8 i, gs_x256_m_8 m) {
+GS_X256_F gs_x256_v_u8_8 gs_x256_gather_u8_u32_8(const void *p, int64_t n, gs_x256_v_u32_8 i, gs_x256_m_8 m) {
     { uint8_t ra[32];
     int64_t ia[32];
     gs_x256_store_i64_8(ia, gs_x256_conv_u32_i64_8(i));
@@ -28148,7 +28229,8 @@ GS_X256_F gs_x256_v_u16_8 gs_x256_gather_u16_u64_8(const void *p, int64_t n, gs_
 GS_X256_F gs_x256_v_i32_8 gs_x256_gather_i32_i8_8(const void *p, int64_t n, gs_x256_v_i8_8 i, gs_x256_m_8 m) {
     { int32_t ra[32];
     int64_t ia[32];
-    gs_x256_store_i64_8(ia, gs_x256_conv_i8_i64_8(i));
+)GSRT"
+R"GSRT(    gs_x256_store_i64_8(ia, gs_x256_conv_i8_i64_8(i));
     gs_xgather(ra, (uintptr_t)p, sizeof(ra[0]), ia, gs_x256_mbits_8(m), 32, sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i32_8(ra); }
@@ -28172,8 +28254,7 @@ GS_X256_F gs_x256_v_i32_8 gs_x256_gather_i32_i16_8(const void *p, int64_t n, gs_
 GS_X256_F gs_x256_v_i32_8 gs_x256_gather_i32_u16_8(const void *p, int64_t n, gs_x256_v_u16_8 i, gs_x256_m_8 m) {
     { int32_t ra[32];
     int64_t ia[32];
-)GSRT"
-R"GSRT(    gs_x256_store_i64_8(ia, gs_x256_conv_u16_i64_8(i));
+    gs_x256_store_i64_8(ia, gs_x256_conv_u16_i64_8(i));
     gs_xgather(ra, (uintptr_t)p, sizeof(ra[0]), ia, gs_x256_mbits_8(m), 32, sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i32_8(ra); }
@@ -28329,7 +28410,8 @@ GS_X256_F gs_x256_v_i64_8 gs_x256_gather_i64_i64_8(const void *p, int64_t n, gs_
     gs_xgather(ra, (uintptr_t)p, sizeof(ra[0]), ia, gs_x256_mbits_8(m), 32, sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i64_8(ra); }
-}
+)GSRT"
+R"GSRT(}
 GS_X256_F gs_x256_v_i64_8 gs_x256_gather_i64_u64_8(const void *p, int64_t n, gs_x256_v_u64_8 i, gs_x256_m_8 m) {
     { int64_t ra[32];
     int64_t ia[32];
@@ -28353,8 +28435,7 @@ GS_X256_F gs_x256_v_u64_8 gs_x256_gather_u64_u8_8(const void *p, int64_t n, gs_x
     gs_xgather(ra, (uintptr_t)p, sizeof(ra[0]), ia, gs_x256_mbits_8(m), 32, sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u64_8(ra); }
-)GSRT"
-R"GSRT(}
+}
 GS_X256_F gs_x256_v_u64_8 gs_x256_gather_u64_i16_8(const void *p, int64_t n, gs_x256_v_i16_8 i, gs_x256_m_8 m) {
     { uint64_t ra[32];
     int64_t ia[32];
@@ -28511,7 +28592,8 @@ GS_X256_F gs_x256_v_f64_8 gs_x256_gather_f64_u32_8(const void *p, int64_t n, gs_
     { double ra[32];
     int64_t ia[32];
     gs_x256_store_i64_8(ia, gs_x256_conv_u32_i64_8(i));
-    gs_xgather(ra, (uintptr_t)p, sizeof(ra[0]), ia, gs_x256_mbits_8(m), 32, sizeof(ra[0]));
+)GSRT"
+R"GSRT(    gs_xgather(ra, (uintptr_t)p, sizeof(ra[0]), ia, gs_x256_mbits_8(m), 32, sizeof(ra[0]));
     (void)n;
     return gs_x256_load_f64_8(ra); }
 }
@@ -28534,8 +28616,7 @@ GS_X256_F gs_x256_v_f64_8 gs_x256_gather_f64_u64_8(const void *p, int64_t n, gs_
 GS_X256_F gs_x256_v_i8_8 gs_x256_gatherf_i8_i8_8(const void *p, int64_t n, int64_t s, int64_t o, gs_x256_v_i8_8 i, gs_x256_m_8 m) {
     { int8_t ra[32];
     int64_t ia[32];
-)GSRT"
-R"GSRT(    gs_x256_store_i64_8(ia, gs_x256_conv_i8_i64_8(i));
+    gs_x256_store_i64_8(ia, gs_x256_conv_i8_i64_8(i));
     gs_xgather(ra, (uintptr_t)p + (uintptr_t)o, s, ia, gs_x256_mbits_8(m), 32, sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i8_8(ra); }
@@ -28682,7 +28763,8 @@ GS_X256_F gs_x256_v_i16_8 gs_x256_gatherf_i16_i16_8(const void *p, int64_t n, in
     gs_x256_store_i64_8(ia, gs_x256_conv_i16_i64_8(i));
     gs_xgather(ra, (uintptr_t)p + (uintptr_t)o, s, ia, gs_x256_mbits_8(m), 32, sizeof(ra[0]));
     (void)n;
-    return gs_x256_load_i16_8(ra); }
+)GSRT"
+R"GSRT(    return gs_x256_load_i16_8(ra); }
 }
 GS_X256_F gs_x256_v_i16_8 gs_x256_gatherf_i16_u16_8(const void *p, int64_t n, int64_t s, int64_t o, gs_x256_v_u16_8 i, gs_x256_m_8 m) {
     { int16_t ra[32];
@@ -28704,8 +28786,7 @@ GS_X256_F gs_x256_v_i16_8 gs_x256_gatherf_i16_u32_8(const void *p, int64_t n, in
     { int16_t ra[32];
     int64_t ia[32];
     gs_x256_store_i64_8(ia, gs_x256_conv_u32_i64_8(i));
-)GSRT"
-R"GSRT(    gs_xgather(ra, (uintptr_t)p + (uintptr_t)o, s, ia, gs_x256_mbits_8(m), 32, sizeof(ra[0]));
+    gs_xgather(ra, (uintptr_t)p + (uintptr_t)o, s, ia, gs_x256_mbits_8(m), 32, sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i16_8(ra); }
 }
@@ -28851,7 +28932,8 @@ GS_X256_F gs_x256_v_i32_8 gs_x256_gatherf_i32_u64_8(const void *p, int64_t n, in
     gs_x256_store_i64_8(ia, gs_x256_conv_u64_i64_8(i));
     gs_xgather(ra, (uintptr_t)p + (uintptr_t)o, s, ia, gs_x256_mbits_8(m), 32, sizeof(ra[0]));
     (void)n;
-    return gs_x256_load_i32_8(ra); }
+)GSRT"
+R"GSRT(    return gs_x256_load_i32_8(ra); }
 }
 GS_X256_F gs_x256_v_u32_8 gs_x256_gatherf_u32_i8_8(const void *p, int64_t n, int64_t s, int64_t o, gs_x256_v_i8_8 i, gs_x256_m_8 m) {
     { uint32_t ra[32];
@@ -28873,8 +28955,7 @@ GS_X256_F gs_x256_v_u32_8 gs_x256_gatherf_u32_i16_8(const void *p, int64_t n, in
     { uint32_t ra[32];
     int64_t ia[32];
     gs_x256_store_i64_8(ia, gs_x256_conv_i16_i64_8(i));
-)GSRT"
-R"GSRT(    gs_xgather(ra, (uintptr_t)p + (uintptr_t)o, s, ia, gs_x256_mbits_8(m), 32, sizeof(ra[0]));
+    gs_xgather(ra, (uintptr_t)p + (uintptr_t)o, s, ia, gs_x256_mbits_8(m), 32, sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u32_8(ra); }
 }
@@ -29020,7 +29101,8 @@ GS_X256_F gs_x256_v_u64_8 gs_x256_gatherf_u64_i32_8(const void *p, int64_t n, in
     gs_x256_store_i64_8(ia, gs_x256_conv_i32_i64_8(i));
     gs_xgather(ra, (uintptr_t)p + (uintptr_t)o, s, ia, gs_x256_mbits_8(m), 32, sizeof(ra[0]));
     (void)n;
-    return gs_x256_load_u64_8(ra); }
+)GSRT"
+R"GSRT(    return gs_x256_load_u64_8(ra); }
 }
 GS_X256_F gs_x256_v_u64_8 gs_x256_gatherf_u64_u32_8(const void *p, int64_t n, int64_t s, int64_t o, gs_x256_v_u32_8 i, gs_x256_m_8 m) {
     { uint64_t ra[32];
@@ -29041,8 +29123,7 @@ GS_X256_F gs_x256_v_u64_8 gs_x256_gatherf_u64_i64_8(const void *p, int64_t n, in
 GS_X256_F gs_x256_v_u64_8 gs_x256_gatherf_u64_u64_8(const void *p, int64_t n, int64_t s, int64_t o, gs_x256_v_u64_8 i, gs_x256_m_8 m) {
     { uint64_t ra[32];
     int64_t ia[32];
-)GSRT"
-R"GSRT(    gs_x256_store_i64_8(ia, gs_x256_conv_u64_i64_8(i));
+    gs_x256_store_i64_8(ia, gs_x256_conv_u64_i64_8(i));
     gs_xgather(ra, (uintptr_t)p + (uintptr_t)o, s, ia, gs_x256_mbits_8(m), 32, sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u64_8(ra); }
@@ -29185,7 +29266,8 @@ GS_X256_F gs_x256_v_f64_8 gs_x256_lin2f_f64_8(int64_t b, int64_t s) {
         return gs_x256_conv_i32_f64_8(gs_x256_lin_i32_8((uint64_t)b, (uint64_t)s));
     return gs_x256_conv_i64_f64_8(gs_x256_lin_i64_8((uint64_t)b, (uint64_t)s));
 }
-GS_X256_F gs_x256_v_f32_8 gs_x256_q2f_f32_8(gs_x256_v_i64_8 x) {
+)GSRT"
+R"GSRT(GS_X256_F gs_x256_v_f32_8 gs_x256_q2f_f32_8(gs_x256_v_i64_8 x) {
     gs_x256_v_i32_8 n = gs_x256_conv_i64_i32_8(x);
     if (!gs_x256_any_8(gs_x256_ne_i64_8(x, gs_x256_conv_i32_i64_8(n))))
         return gs_x256_conv_i32_f32_8(n);
@@ -29204,8 +29286,7 @@ GS_X256_F void gs_x256_idx_i8_8(gs_x256_v_i8_8 i, int64_t n, gs_x256_m_8 m, cons
         int8_t ia[32];
         uint64_t mb = gs_x256_mbits_8(bad);
         gs_x256_store_i8_8(ia, i);
-)GSRT"
-R"GSRT(        for (int l = 0; l < 32; l++) if ((mb >> l) & 1) gs_idxfail((int64_t)ia[l], n, f, ln);
+        for (int l = 0; l < 32; l++) if ((mb >> l) & 1) gs_idxfail((int64_t)ia[l], n, f, ln);
     }
 }
 GS_X256_F void gs_x256_idx_u8_8(gs_x256_v_u8_8 i, int64_t n, gs_x256_m_8 m, const char *f, int ln) {
@@ -29348,7 +29429,8 @@ GS_X256_F gs_x256_v_i32_16 gs_x256_splat_i32_16(int32_t x) {
 #define gs_x256_splat_u32_16 gs_x256_splat_i32_16
 GS_X256_F gs_x256_v_i64_16 gs_x256_splat_i64_16(int64_t x) {
     __m256i t1 = _mm256_set1_epi64x((long long)(x));
-    gs_x256_v_i64_16 r;
+)GSRT"
+R"GSRT(    gs_x256_v_i64_16 r;
     r.r0 = t1;
     r.r1 = t1;
     r.r2 = t1;
@@ -29386,8 +29468,7 @@ GS_X256_F gs_x256_v_i32_16 gs_x256_zero_i32_16(void) {
     r.r1 = _mm256_setzero_si256();
     return r;
 }
-)GSRT"
-R"GSRT(#define gs_x256_zero_u32_16 gs_x256_zero_i32_16
+#define gs_x256_zero_u32_16 gs_x256_zero_i32_16
 GS_X256_F gs_x256_v_i64_16 gs_x256_zero_i64_16(void) {
     gs_x256_v_i64_16 r;
     r.r0 = _mm256_setzero_si256();
@@ -29553,7 +29634,8 @@ GS_X256_F gs_x256_v_f64_16 gs_x256_sub_f64_16(gs_x256_v_f64_16 a, gs_x256_v_f64_
 GS_X256_F gs_x256_v_i8_16 gs_x256_mul_i8_16(gs_x256_v_i8_16 a, gs_x256_v_i8_16 b) {
     return gs_x256_r128mul_8(a, b);
 }
-#define gs_x256_mul_u8_16 gs_x256_mul_i8_16
+)GSRT"
+R"GSRT(#define gs_x256_mul_u8_16 gs_x256_mul_i8_16
 GS_X256_F gs_x256_v_i16_16 gs_x256_mul_i16_16(gs_x256_v_i16_16 a, gs_x256_v_i16_16 b) {
     return _mm256_mullo_epi16(a, b);
 }
@@ -29577,8 +29659,7 @@ GS_X256_F gs_x256_v_i64_16 gs_x256_mul_i64_16(gs_x256_v_i64_16 a, gs_x256_v_i64_
 GS_X256_F gs_x256_v_f32_16 gs_x256_mul_f32_16(gs_x256_v_f32_16 a, gs_x256_v_f32_16 b) {
     gs_x256_v_f32_16 r;
     r.r0 = _mm256_mul_ps(a.r0, b.r0);
-)GSRT"
-R"GSRT(    r.r1 = _mm256_mul_ps(a.r1, b.r1);
+    r.r1 = _mm256_mul_ps(a.r1, b.r1);
     return r;
 }
 GS_X256_F gs_x256_v_f64_16 gs_x256_mul_f64_16(gs_x256_v_f64_16 a, gs_x256_v_f64_16 b) {
@@ -29761,7 +29842,8 @@ GS_X256_F gs_x256_v_i8_16 gs_x256_and_i8_16(gs_x256_v_i8_16 a, gs_x256_v_i8_16 b
     return _mm_and_si128(a, b);
 }
 #define gs_x256_and_u8_16 gs_x256_and_i8_16
-GS_X256_F gs_x256_v_i16_16 gs_x256_and_i16_16(gs_x256_v_i16_16 a, gs_x256_v_i16_16 b) {
+)GSRT"
+R"GSRT(GS_X256_F gs_x256_v_i16_16 gs_x256_and_i16_16(gs_x256_v_i16_16 a, gs_x256_v_i16_16 b) {
     return _mm256_and_si256(a, b);
 }
 #define gs_x256_and_u16_16 gs_x256_and_i16_16
@@ -29785,8 +29867,7 @@ GS_X256_F gs_x256_v_i8_16 gs_x256_or_i8_16(gs_x256_v_i8_16 a, gs_x256_v_i8_16 b)
     return _mm_or_si128(a, b);
 }
 #define gs_x256_or_u8_16 gs_x256_or_i8_16
-)GSRT"
-R"GSRT(GS_X256_F gs_x256_v_i16_16 gs_x256_or_i16_16(gs_x256_v_i16_16 a, gs_x256_v_i16_16 b) {
+GS_X256_F gs_x256_v_i16_16 gs_x256_or_i16_16(gs_x256_v_i16_16 a, gs_x256_v_i16_16 b) {
     return _mm256_or_si256(a, b);
 }
 #define gs_x256_or_u16_16 gs_x256_or_i16_16
@@ -29944,7 +30025,8 @@ GS_X256_SLOW gs_x256_v_i16_16 gs_x256_shrl_i16_16(gs_x256_v_i16_16 a, gs_x256_v_
     int16_t aa[16];
     int16_t na[16];
     int16_t ra[16];
-    gs_x256_store_i16_16(aa, a);
+)GSRT"
+R"GSRT(    gs_x256_store_i16_16(aa, a);
     gs_x256_store_i16_16(na, n);
     for (int l = 0; l < 16; l++) ra[l] = (int16_t)(aa[l] >> (na[l] & 15));
     return gs_x256_load_i16_16(ra);
@@ -29963,8 +30045,7 @@ GS_X256_SLOW gs_x256_v_u16_16 gs_x256_shrl_u16_16(gs_x256_v_u16_16 a, gs_x256_v_
     gs_x256_store_u16_16(aa, a);
     gs_x256_store_u16_16(na, n);
     for (int l = 0; l < 16; l++) ra[l] = (uint16_t)(aa[l] >> (na[l] & 15));
-)GSRT"
-R"GSRT(    return gs_x256_load_u16_16(ra);
+    return gs_x256_load_u16_16(ra);
 }
 GS_X256_F gs_x256_v_u16_16 gs_x256_shr_u16_16(gs_x256_v_u16_16 a, gs_x256_v_u16_16 n) {
     uint16_t c0 = (uint16_t)_mm_cvtsi128_si32(_mm256_castsi256_si128(n));
@@ -30093,7 +30174,8 @@ GS_X256_F gs_x256_v_i16_16 gs_x256_conv_i32_i16_16(gs_x256_v_i32_16 x) {
     __m256i t1 = _mm256_permute4x64_epi64(_mm256_packus_epi32(_mm256_and_si256(x.r0, _mm256_set1_epi32((int)(65535))), _mm256_and_si256(x.r1, _mm256_set1_epi32((int)(65535)))), 0xd8);
     return t1;
 }
-GS_X256_F gs_x256_v_i16_16 gs_x256_divk_i16_16(gs_x256_v_i16_16 a, int16_t d) {
+)GSRT"
+R"GSRT(GS_X256_F gs_x256_v_i16_16 gs_x256_divk_i16_16(gs_x256_v_i16_16 a, int16_t d) {
     if (d > 0 && (d & (d - 1)) == 0) {
         int k = 0;
         while (((uint16_t)d >> k) != 1) k++;
@@ -30114,8 +30196,7 @@ GS_X256_F gs_x256_v_i32_16 gs_x256_conv_u16_i32_16(gs_x256_v_u16_16 x) {
     return r;
 }
 GS_X256_F gs_x256_v_f64_16 gs_x256_conv_u16_f64_16(gs_x256_v_u16_16 x) {
-)GSRT"
-R"GSRT(    gs_x256_v_i32_16 y = gs_x256_conv_u16_i32_16(x);
+    gs_x256_v_i32_16 y = gs_x256_conv_u16_i32_16(x);
     gs_x256_v_f64_16 r;
     r.r0 = _mm256_cvtepi32_pd(_mm256_castsi256_si128(y.r0));
     r.r1 = _mm256_cvtepi32_pd(_mm256_extracti128_si256(y.r0, 1));
@@ -30257,7 +30338,8 @@ GS_X256_F gs_x256_v_i8_16 gs_x256_modk_i8_16(gs_x256_v_i8_16 a, int8_t d) {
     return gs_x256_sel_i8_16(gs_x256_gt_i8_16(gs_x256_zero_i8_16(), r), gs_x256_add_i8_16(r, gs_x256_splat_i8_16(q)), r);
 }
 GS_X256_F gs_x256_v_u8_16 gs_x256_modk_u8_16(gs_x256_v_u8_16 a, uint8_t d) {
-    return gs_x256_sub_u8_16(a, gs_x256_mul_u8_16(gs_x256_divk_u8_16(a, d), gs_x256_splat_u8_16(d)));
+)GSRT"
+R"GSRT(    return gs_x256_sub_u8_16(a, gs_x256_mul_u8_16(gs_x256_divk_u8_16(a, d), gs_x256_splat_u8_16(d)));
 }
 GS_X256_F gs_x256_v_i16_16 gs_x256_sel_i16_16(gs_x256_m_16 m, gs_x256_v_i16_16 a, gs_x256_v_i16_16 b) {
     return _mm256_blendv_epi8(b, a, m);
@@ -30272,8 +30354,7 @@ GS_X256_F gs_x256_v_i16_16 gs_x256_modk_i16_16(gs_x256_v_i16_16 a, int16_t d) {
     return gs_x256_sel_i16_16(gs_x256_gt_i16_16(gs_x256_zero_i16_16(), r), gs_x256_add_i16_16(r, gs_x256_splat_i16_16(q)), r);
 }
 GS_X256_F gs_x256_v_u16_16 gs_x256_modk_u16_16(gs_x256_v_u16_16 a, uint16_t d) {
-)GSRT"
-R"GSRT(    return gs_x256_sub_u16_16(a, gs_x256_mul_u16_16(gs_x256_divk_u16_16(a, d), gs_x256_splat_u16_16(d)));
+    return gs_x256_sub_u16_16(a, gs_x256_mul_u16_16(gs_x256_divk_u16_16(a, d), gs_x256_splat_u16_16(d)));
 }
 GS_X256_F gs_x256_v_i32_16 gs_x256_sel_i32_16(gs_x256_m_16 m, gs_x256_v_i32_16 a, gs_x256_v_i32_16 b) {
     gs_x256_v_i32_16 r;
@@ -30383,7 +30464,8 @@ GS_X256_SLOW gs_x256_v_i64_16 gs_x256_divl_i64_16(gs_x256_v_i64_16 a, gs_x256_v_
     gs_x256_store_i64_16(aa, a);
     gs_x256_store_i64_16(ba, b);
     for (int l = 0; l < 16; l++) ra[l] = (mb >> l) & 1 ? (int64_t)gs_div_i64(aa[l], ba[l], f, ln) : 0;
-    return gs_x256_load_i64_16(ra);
+)GSRT"
+R"GSRT(    return gs_x256_load_i64_16(ra);
 }
 GS_X256_SLOW gs_x256_v_u64_16 gs_x256_divl_u64_16(gs_x256_v_u64_16 a, gs_x256_v_u64_16 b, gs_x256_m_16 m, const char *f, int ln) {
     uint64_t aa[16], ba[16], ra[16];
@@ -30403,8 +30485,7 @@ GS_X256_SLOW gs_x256_v_i8_16 gs_x256_modl_i8_16(gs_x256_v_i8_16 a, gs_x256_v_i8_
     for (int l = 0; l < 16; l++) ra[l] = (mb >> l) & 1 ? (int8_t)gs_mod_i8(t, aa[l], ba[l], f, ln) : 0;
     return gs_x256_load_i8_16(ra);
 }
-)GSRT"
-R"GSRT(GS_X256_SLOW gs_x256_v_u8_16 gs_x256_modl_u8_16(gs_x256_v_u8_16 a, gs_x256_v_u8_16 b, gs_x256_m_16 m, const char *f, int ln) {
+GS_X256_SLOW gs_x256_v_u8_16 gs_x256_modl_u8_16(gs_x256_v_u8_16 a, gs_x256_v_u8_16 b, gs_x256_m_16 m, const char *f, int ln) {
     uint8_t aa[16], ba[16], ra[16];
     uint64_t mb = gs_x256_mbits_16(m);
     gs_x256_store_u8_16(aa, a);
@@ -30534,14 +30615,14 @@ GS_X256_F gs_x256_m_16 gs_x256_gt_u64_16(gs_x256_v_u64_16 a, gs_x256_v_u64_16 b)
     __m256i t2 = _mm256_cmpgt_epi64(_mm256_xor_si256(a.r1, _mm256_set1_epi64x((long long)(0x8000000000000000ull))), _mm256_xor_si256(b.r1, _mm256_set1_epi64x((long long)(0x8000000000000000ull))));
     __m256i t3 = _mm256_cmpgt_epi64(_mm256_xor_si256(a.r2, _mm256_set1_epi64x((long long)(0x8000000000000000ull))), _mm256_xor_si256(b.r2, _mm256_set1_epi64x((long long)(0x8000000000000000ull))));
     __m256i t4 = _mm256_cmpgt_epi64(_mm256_xor_si256(a.r3, _mm256_set1_epi64x((long long)(0x8000000000000000ull))), _mm256_xor_si256(b.r3, _mm256_set1_epi64x((long long)(0x8000000000000000ull))));
-    __m256i t5 = _mm256_shuffle_epi8(t1, _mm256_setr_epi8(0, 1, 8, 9, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, 0, 1, 8, 9, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128));
+)GSRT"
+R"GSRT(    __m256i t5 = _mm256_shuffle_epi8(t1, _mm256_setr_epi8(0, 1, 8, 9, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, 0, 1, 8, 9, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128));
     __m128i t6 = _mm_unpacklo_epi32(_mm256_castsi256_si128(t5), _mm256_extracti128_si256(t5, 1));
     __m256i t7 = _mm256_shuffle_epi8(t2, _mm256_setr_epi8(0, 1, 8, 9, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, 0, 1, 8, 9, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128));
     __m128i t8 = _mm_unpacklo_epi32(_mm256_castsi256_si128(t7), _mm256_extracti128_si256(t7, 1));
     __m256i t9 = _mm256_shuffle_epi8(t3, _mm256_setr_epi8(0, 1, 8, 9, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, 0, 1, 8, 9, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128));
     __m128i t10 = _mm_unpacklo_epi32(_mm256_castsi256_si128(t9), _mm256_extracti128_si256(t9, 1));
-)GSRT"
-R"GSRT(    __m256i t11 = _mm256_shuffle_epi8(t4, _mm256_setr_epi8(0, 1, 8, 9, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, 0, 1, 8, 9, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128));
+    __m256i t11 = _mm256_shuffle_epi8(t4, _mm256_setr_epi8(0, 1, 8, 9, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, 0, 1, 8, 9, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128));
     __m128i t12 = _mm_unpacklo_epi32(_mm256_castsi256_si128(t11), _mm256_extracti128_si256(t11, 1));
     __m128i t13 = _mm_unpacklo_epi64(t6, t8);
     __m128i t14 = _mm_unpacklo_epi64(t10, t12);
@@ -30633,15 +30714,15 @@ GS_X256_F gs_x256_m_16 gs_x256_eq_i32_16(gs_x256_v_i32_16 a, gs_x256_v_i32_16 b)
 GS_X256_F gs_x256_m_16 gs_x256_eq_i64_16(gs_x256_v_i64_16 a, gs_x256_v_i64_16 b) {
     __m256i t1 = _mm256_cmpeq_epi64(a.r0, b.r0);
     __m256i t2 = _mm256_cmpeq_epi64(a.r1, b.r1);
-    __m256i t3 = _mm256_cmpeq_epi64(a.r2, b.r2);
+)GSRT"
+R"GSRT(    __m256i t3 = _mm256_cmpeq_epi64(a.r2, b.r2);
     __m256i t4 = _mm256_cmpeq_epi64(a.r3, b.r3);
     __m256i t5 = _mm256_shuffle_epi8(t1, _mm256_setr_epi8(0, 1, 8, 9, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, 0, 1, 8, 9, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128));
     __m128i t6 = _mm_unpacklo_epi32(_mm256_castsi256_si128(t5), _mm256_extracti128_si256(t5, 1));
     __m256i t7 = _mm256_shuffle_epi8(t2, _mm256_setr_epi8(0, 1, 8, 9, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, 0, 1, 8, 9, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128));
     __m128i t8 = _mm_unpacklo_epi32(_mm256_castsi256_si128(t7), _mm256_extracti128_si256(t7, 1));
     __m256i t9 = _mm256_shuffle_epi8(t3, _mm256_setr_epi8(0, 1, 8, 9, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, 0, 1, 8, 9, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128));
-)GSRT"
-R"GSRT(    __m128i t10 = _mm_unpacklo_epi32(_mm256_castsi256_si128(t9), _mm256_extracti128_si256(t9, 1));
+    __m128i t10 = _mm_unpacklo_epi32(_mm256_castsi256_si128(t9), _mm256_extracti128_si256(t9, 1));
     __m256i t11 = _mm256_shuffle_epi8(t4, _mm256_setr_epi8(0, 1, 8, 9, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, 0, 1, 8, 9, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128));
     __m128i t12 = _mm_unpacklo_epi32(_mm256_castsi256_si128(t11), _mm256_extracti128_si256(t11, 1));
     __m128i t13 = _mm_unpacklo_epi64(t6, t8);
@@ -30725,7 +30806,8 @@ GS_X256_F gs_x256_v_f64_16 gs_x256_sel_f64_16(gs_x256_m_16 m, gs_x256_v_f64_16 a
     return r;
 }
 GS_X256_F gs_x256_v_i8_16 gs_x256_m2i_i8_16(gs_x256_m_16 m) {
-    __m256i t1 = _mm256_shuffle_epi8(m, _mm256_setr_epi8(0, 2, 4, 6, 8, 10, 12, 14, -128, -128, -128, -128, -128, -128, -128, -128, 0, 2, 4, 6, 8, 10, 12, 14, -128, -128, -128, -128, -128, -128, -128, -128));
+)GSRT"
+R"GSRT(    __m256i t1 = _mm256_shuffle_epi8(m, _mm256_setr_epi8(0, 2, 4, 6, 8, 10, 12, 14, -128, -128, -128, -128, -128, -128, -128, -128, 0, 2, 4, 6, 8, 10, 12, 14, -128, -128, -128, -128, -128, -128, -128, -128));
     __m128i t2 = _mm_unpacklo_epi64(_mm256_castsi256_si128(t1), _mm256_extracti128_si256(t1, 1));
     return _mm_and_si128(t2, _mm_set1_epi8((char)(1)));
 }
@@ -30744,8 +30826,7 @@ GS_X256_F gs_x256_v_i32_16 gs_x256_m2i_i32_16(gs_x256_m_16 m) {
 GS_X256_F gs_x256_v_i64_16 gs_x256_m2i_i64_16(gs_x256_m_16 m) {
     gs_x256_v_i64_16 r;
     r.r0 = _mm256_and_si256(_mm256_cvtepi16_epi64(_mm256_castsi256_si128(m)), _mm256_set1_epi64x((long long)(1)));
-)GSRT"
-R"GSRT(    r.r1 = _mm256_and_si256(_mm256_cvtepi16_epi64(_mm_srli_si128(_mm256_castsi256_si128(m), 8)), _mm256_set1_epi64x((long long)(1)));
+    r.r1 = _mm256_and_si256(_mm256_cvtepi16_epi64(_mm_srli_si128(_mm256_castsi256_si128(m), 8)), _mm256_set1_epi64x((long long)(1)));
     r.r2 = _mm256_and_si256(_mm256_cvtepi16_epi64(_mm256_extracti128_si256(m, 1)), _mm256_set1_epi64x((long long)(1)));
     r.r3 = _mm256_and_si256(_mm256_cvtepi16_epi64(_mm_srli_si128(_mm256_extracti128_si256(m, 1), 8)), _mm256_set1_epi64x((long long)(1)));
     return r;
@@ -30882,25 +30963,42 @@ GS_X256_F int8_t gs_x256_get_i8_16(gs_x256_v_i8_16 v, int l) {
     gs_x256_store_i8_16(a, v);
     return a[l];
 }
-#define gs_x256_get_u8_16 gs_x256_get_i8_16
+GS_X256_F uint8_t gs_x256_get_u8_16(gs_x256_v_u8_16 v, int l) {
+    uint8_t a[16];
+    gs_x256_store_u8_16(a, v);
+    return a[l];
+}
 GS_X256_F int16_t gs_x256_get_i16_16(gs_x256_v_i16_16 v, int l) {
     int16_t a[16];
     gs_x256_store_i16_16(a, v);
+)GSRT"
+R"GSRT(    return a[l];
+}
+GS_X256_F uint16_t gs_x256_get_u16_16(gs_x256_v_u16_16 v, int l) {
+    uint16_t a[16];
+    gs_x256_store_u16_16(a, v);
     return a[l];
 }
-#define gs_x256_get_u16_16 gs_x256_get_i16_16
 GS_X256_F int32_t gs_x256_get_i32_16(gs_x256_v_i32_16 v, int l) {
     int32_t a[16];
     gs_x256_store_i32_16(a, v);
     return a[l];
 }
-#define gs_x256_get_u32_16 gs_x256_get_i32_16
+GS_X256_F uint32_t gs_x256_get_u32_16(gs_x256_v_u32_16 v, int l) {
+    uint32_t a[16];
+    gs_x256_store_u32_16(a, v);
+    return a[l];
+}
 GS_X256_F int64_t gs_x256_get_i64_16(gs_x256_v_i64_16 v, int l) {
     int64_t a[16];
     gs_x256_store_i64_16(a, v);
     return a[l];
 }
-#define gs_x256_get_u64_16 gs_x256_get_i64_16
+GS_X256_F uint64_t gs_x256_get_u64_16(gs_x256_v_u64_16 v, int l) {
+    uint64_t a[16];
+    gs_x256_store_u64_16(a, v);
+    return a[l];
+}
 GS_X256_F float gs_x256_get_f32_16(gs_x256_v_f32_16 v, int l) {
     float a[16];
     gs_x256_store_f32_16(a, v);
@@ -30919,8 +31017,7 @@ GS_X256_F gs_x256_v_i16_16 gs_x256_set_i16_16(gs_x256_v_i16_16 v, int l, int16_t
     return gs_x256_sel_i16_16(gs_x256_eq_i16_16(gs_x256_iota_i16_16(), gs_x256_splat_i16_16((int16_t)l)), gs_x256_splat_i16_16(x), v);
 }
 #define gs_x256_set_u16_16 gs_x256_set_i16_16
-)GSRT"
-R"GSRT(GS_X256_F gs_x256_v_i32_16 gs_x256_set_i32_16(gs_x256_v_i32_16 v, int l, int32_t x) {
+GS_X256_F gs_x256_v_i32_16 gs_x256_set_i32_16(gs_x256_v_i32_16 v, int l, int32_t x) {
     return gs_x256_sel_i32_16(gs_x256_eq_i16_16(gs_x256_iota_i16_16(), gs_x256_splat_i16_16((int16_t)l)), gs_x256_splat_i32_16(x), v);
 }
 #define gs_x256_set_u32_16 gs_x256_set_i32_16
@@ -31051,7 +31148,8 @@ GS_X256_F gs_x256_v_i64_16 gs_x256_loadf_i64_16(const void *p, int64_t s, int64_
 GS_X256_F gs_x256_v_f32_16 gs_x256_loadf_f32_16(const void *p, int64_t s, int64_t o, int64_t b) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
     if ((uint64_t)s <= 0x7fffffffu / 16u) {
-    __m256i t1 = _mm256_mullo_epi32(_mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7), _mm256_set1_epi32((int)s));
+)GSRT"
+R"GSRT(    __m256i t1 = _mm256_mullo_epi32(_mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7), _mm256_set1_epi32((int)s));
         gs_x256_v_f32_16 r;
         r.r0 = _mm256_i32gather_ps((const float *)(a + 0u * (uintptr_t)s), t1, 1);
         r.r1 = _mm256_i32gather_ps((const float *)(a + 8u * (uintptr_t)s), t1, 1);
@@ -31079,8 +31177,7 @@ GS_X256_F gs_x256_v_f64_16 gs_x256_loadf_f64_16(const void *p, int64_t s, int64_
 GS_X256_F gs_x256_v_i8_16 gs_x256_loadf_m_i8_16(const void *p, int64_t s, int64_t o, int64_t b, int64_t n, gs_x256_m_16 m) {
     int8_t ra[16];
     if ((uint64_t)b < (uint64_t)n && (uint64_t)(n - b) >= 16u) return gs_x256_loadf_i8_16(p, s, o, b);
-)GSRT"
-R"GSRT(    gs_xlanes_ldf(ra, (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o, s, gs_x256_mbits_16(m), 16, sizeof(ra[0]));
+    gs_xlanes_ldf(ra, (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o, s, gs_x256_mbits_16(m), 16, sizeof(ra[0]));
     return gs_x256_load_i8_16(ra);
 }
 #define gs_x256_loadf_m_u8_16 gs_x256_loadf_m_i8_16
@@ -31195,7 +31292,8 @@ GS_X256_F void gs_x256_storef_m_f64_16(void *p, int64_t s, int64_t o, int64_t b,
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
     { double va[16];
     gs_x256_store_f64_16(va, v);
-    gs_xlanes_stf(a, s, va, gs_x256_mbits_16(m), 16, sizeof(va[0])); }
+)GSRT"
+R"GSRT(    gs_xlanes_stf(a, s, va, gs_x256_mbits_16(m), 16, sizeof(va[0])); }
 }
 #define gs_x256_conv_i8_i8_16(x) (x)
 #define gs_x256_conv_i8_u8_16(x) (x)
@@ -31232,8 +31330,7 @@ GS_X256_F gs_x256_v_i64_16 gs_x256_conv_u8_i64_16(gs_x256_v_u8_16 x) {
     r.r0 = _mm256_cvtepu8_epi64(x);
     r.r1 = _mm256_cvtepu8_epi64(_mm_srli_si128(x, 4));
     r.r2 = _mm256_cvtepu8_epi64(_mm_srli_si128(x, 8));
-)GSRT"
-R"GSRT(    r.r3 = _mm256_cvtepu8_epi64(_mm_srli_si128(x, 12));
+    r.r3 = _mm256_cvtepu8_epi64(_mm_srli_si128(x, 12));
     return r;
 }
 #define gs_x256_conv_u8_u64_16 gs_x256_conv_u8_i64_16
@@ -31346,7 +31443,8 @@ GS_X256_F gs_x256_v_i8_16 gs_x256_conv_i64_i8_16(gs_x256_v_i64_16 x) {
     __m256i t3 = _mm256_shuffle_epi8(x.r1, _mm256_setr_epi8(0, 8, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, 0, 8, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128));
     __m128i t4 = _mm_unpacklo_epi16(_mm256_castsi256_si128(t3), _mm256_extracti128_si256(t3, 1));
     __m256i t5 = _mm256_shuffle_epi8(x.r2, _mm256_setr_epi8(0, 8, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, 0, 8, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128));
-    __m128i t6 = _mm_unpacklo_epi16(_mm256_castsi256_si128(t5), _mm256_extracti128_si256(t5, 1));
+)GSRT"
+R"GSRT(    __m128i t6 = _mm_unpacklo_epi16(_mm256_castsi256_si128(t5), _mm256_extracti128_si256(t5, 1));
     __m256i t7 = _mm256_shuffle_epi8(x.r3, _mm256_setr_epi8(0, 8, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, 0, 8, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128));
     __m128i t8 = _mm_unpacklo_epi16(_mm256_castsi256_si128(t7), _mm256_extracti128_si256(t7, 1));
     __m128i t9 = _mm_unpacklo_epi32(t2, t4);
@@ -31360,8 +31458,7 @@ GS_X256_F gs_x256_v_i16_16 gs_x256_conv_i64_i16_16(gs_x256_v_i64_16 x) {
     __m128i t2 = _mm_unpacklo_epi32(_mm256_castsi256_si128(t1), _mm256_extracti128_si256(t1, 1));
     __m256i t3 = _mm256_shuffle_epi8(x.r1, _mm256_setr_epi8(0, 1, 8, 9, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, 0, 1, 8, 9, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128));
     __m128i t4 = _mm_unpacklo_epi32(_mm256_castsi256_si128(t3), _mm256_extracti128_si256(t3, 1));
-)GSRT"
-R"GSRT(    __m256i t5 = _mm256_shuffle_epi8(x.r2, _mm256_setr_epi8(0, 1, 8, 9, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, 0, 1, 8, 9, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128));
+    __m256i t5 = _mm256_shuffle_epi8(x.r2, _mm256_setr_epi8(0, 1, 8, 9, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, 0, 1, 8, 9, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128));
     __m128i t6 = _mm_unpacklo_epi32(_mm256_castsi256_si128(t5), _mm256_extracti128_si256(t5, 1));
     __m256i t7 = _mm256_shuffle_epi8(x.r3, _mm256_setr_epi8(0, 1, 8, 9, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, 0, 1, 8, 9, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128));
     __m128i t8 = _mm_unpacklo_epi32(_mm256_castsi256_si128(t7), _mm256_extracti128_si256(t7, 1));
@@ -31460,7 +31557,8 @@ GS_X256_SLOW gs_x256_v_i8_16 gs_x256_conv_f32_i8_16(gs_x256_v_f32_16 x) {
     for (int l = 0; l < 16; l++) ra[l] = (int8_t)xa[l];
     return gs_x256_load_i8_16(ra);
 }
-GS_X256_SLOW gs_x256_v_u8_16 gs_x256_conv_f32_u8_16(gs_x256_v_f32_16 x) {
+)GSRT"
+R"GSRT(GS_X256_SLOW gs_x256_v_u8_16 gs_x256_conv_f32_u8_16(gs_x256_v_f32_16 x) {
     float xa[16];
     uint8_t ra[16];
     gs_x256_store_f32_16(xa, x);
@@ -31500,8 +31598,7 @@ GS_X256_SLOW gs_x256_v_i64_16 gs_x256_conv_f32_i64_16(gs_x256_v_f32_16 x) {
     int64_t ra[16];
     gs_x256_store_f32_16(xa, x);
     for (int l = 0; l < 16; l++) ra[l] = (int64_t)xa[l];
-)GSRT"
-R"GSRT(    return gs_x256_load_i64_16(ra);
+    return gs_x256_load_i64_16(ra);
 }
 GS_X256_SLOW gs_x256_v_u64_16 gs_x256_conv_f32_u64_16(gs_x256_v_f32_16 x) {
     float xa[16];
@@ -31642,7 +31739,8 @@ GS_X256_SLOW gs_x256_v_i64_16 gs_x256_f2il_f32_i64_16(gs_x256_v_f32_16 x) {
 }
 GS_X256_F gs_x256_v_i64_16 gs_x256_f2i_f32_i64_16(gs_x256_v_f32_16 x) {
     __m256 lo = _mm256_set1_ps(-2147483648.0f), hi = _mm256_set1_ps(2147483648.0f);
-    if ((_mm256_movemask_ps(_mm256_and_ps(_mm256_cmp_ps(x.r0, lo, _CMP_GE_OQ), _mm256_cmp_ps(x.r0, hi, _CMP_LT_OQ))) & 0xff) == 0xff && (_mm256_movemask_ps(_mm256_and_ps(_mm256_cmp_ps(x.r1, lo, _CMP_GE_OQ), _mm256_cmp_ps(x.r1, hi, _CMP_LT_OQ))) & 0xff) == 0xff) return gs_x256_conv_i32_i64_16(gs_x256_cvtt_f32_16(x));
+)GSRT"
+R"GSRT(    if ((_mm256_movemask_ps(_mm256_and_ps(_mm256_cmp_ps(x.r0, lo, _CMP_GE_OQ), _mm256_cmp_ps(x.r0, hi, _CMP_LT_OQ))) & 0xff) == 0xff && (_mm256_movemask_ps(_mm256_and_ps(_mm256_cmp_ps(x.r1, lo, _CMP_GE_OQ), _mm256_cmp_ps(x.r1, hi, _CMP_LT_OQ))) & 0xff) == 0xff) return gs_x256_conv_i32_i64_16(gs_x256_cvtt_f32_16(x));
     return gs_x256_f2il_f32_i64_16(x);
 }
 #define gs_x256_f2i_f32_u64_16 gs_x256_f2i_f32_i64_16
@@ -31659,8 +31757,7 @@ GS_X256_F gs_x256_v_i8_16 gs_x256_f2i_f64_i8_16(gs_x256_v_f64_16 x) {
     return gs_x256_f2il_f64_i8_16(x);
 }
 #define gs_x256_f2i_f64_u8_16 gs_x256_f2i_f64_i8_16
-)GSRT"
-R"GSRT(GS_X256_SLOW gs_x256_v_i16_16 gs_x256_f2il_f64_i16_16(gs_x256_v_f64_16 x) {
+GS_X256_SLOW gs_x256_v_i16_16 gs_x256_f2il_f64_i16_16(gs_x256_v_f64_16 x) {
     double xa[16];
     int16_t ra[16];
     gs_x256_store_f64_16(xa, x);
@@ -31789,7 +31886,8 @@ GS_X256_F gs_x256_v_i8_16 gs_x256_gather_i8_u8_16(const void *p, int64_t n, gs_x
     (void)n;
     return gs_x256_load_i8_16(ra); }
 }
-GS_X256_F gs_x256_v_i8_16 gs_x256_gather_i8_i16_16(const void *p, int64_t n, gs_x256_v_i16_16 i, gs_x256_m_16 m) {
+)GSRT"
+R"GSRT(GS_X256_F gs_x256_v_i8_16 gs_x256_gather_i8_i16_16(const void *p, int64_t n, gs_x256_v_i16_16 i, gs_x256_m_16 m) {
     { int8_t ra[16];
     int64_t ia[16];
     gs_x256_store_i64_16(ia, gs_x256_conv_i16_i64_16(i));
@@ -31821,8 +31919,7 @@ GS_X256_F gs_x256_v_i8_16 gs_x256_gather_i8_u32_16(const void *p, int64_t n, gs_
     (void)n;
     return gs_x256_load_i8_16(ra); }
 }
-)GSRT"
-R"GSRT(GS_X256_F gs_x256_v_i8_16 gs_x256_gather_i8_i64_16(const void *p, int64_t n, gs_x256_v_i64_16 i, gs_x256_m_16 m) {
+GS_X256_F gs_x256_v_i8_16 gs_x256_gather_i8_i64_16(const void *p, int64_t n, gs_x256_v_i64_16 i, gs_x256_m_16 m) {
     { int8_t ra[16];
     int64_t ia[16];
     gs_x256_store_i64_16(ia, gs_x256_conv_i64_i64_16(i));
@@ -31966,7 +32063,8 @@ GS_X256_F gs_x256_v_i16_16 gs_x256_gather_i16_u64_16(const void *p, int64_t n, g
     (void)n;
     return gs_x256_load_i16_16(ra); }
 }
-GS_X256_F gs_x256_v_u16_16 gs_x256_gather_u16_i8_16(const void *p, int64_t n, gs_x256_v_i8_16 i, gs_x256_m_16 m) {
+)GSRT"
+R"GSRT(GS_X256_F gs_x256_v_u16_16 gs_x256_gather_u16_i8_16(const void *p, int64_t n, gs_x256_v_i8_16 i, gs_x256_m_16 m) {
     { uint16_t ra[16];
     int64_t ia[16];
     gs_x256_store_i64_16(ia, gs_x256_conv_i8_i64_16(i));
@@ -31998,8 +32096,7 @@ GS_X256_F gs_x256_v_u16_16 gs_x256_gather_u16_u16_16(const void *p, int64_t n, g
     (void)n;
     return gs_x256_load_u16_16(ra); }
 }
-)GSRT"
-R"GSRT(GS_X256_F gs_x256_v_u16_16 gs_x256_gather_u16_i32_16(const void *p, int64_t n, gs_x256_v_i32_16 i, gs_x256_m_16 m) {
+GS_X256_F gs_x256_v_u16_16 gs_x256_gather_u16_i32_16(const void *p, int64_t n, gs_x256_v_i32_16 i, gs_x256_m_16 m) {
     { uint16_t ra[16];
     int64_t ia[16];
     gs_x256_store_i64_16(ia, gs_x256_conv_i32_i64_16(i));
@@ -32143,7 +32240,8 @@ GS_X256_F gs_x256_v_u32_16 gs_x256_gather_u32_u32_16(const void *p, int64_t n, g
     (void)n;
     return gs_x256_load_u32_16(ra); }
 }
-GS_X256_F gs_x256_v_u32_16 gs_x256_gather_u32_i64_16(const void *p, int64_t n, gs_x256_v_i64_16 i, gs_x256_m_16 m) {
+)GSRT"
+R"GSRT(GS_X256_F gs_x256_v_u32_16 gs_x256_gather_u32_i64_16(const void *p, int64_t n, gs_x256_v_i64_16 i, gs_x256_m_16 m) {
     { uint32_t ra[16];
     int64_t ia[16];
     gs_x256_store_i64_16(ia, gs_x256_conv_i64_i64_16(i));
@@ -32175,8 +32273,7 @@ GS_X256_F gs_x256_v_i64_16 gs_x256_gather_i64_u8_16(const void *p, int64_t n, gs
     (void)n;
     return gs_x256_load_i64_16(ra); }
 }
-)GSRT"
-R"GSRT(GS_X256_F gs_x256_v_i64_16 gs_x256_gather_i64_i16_16(const void *p, int64_t n, gs_x256_v_i16_16 i, gs_x256_m_16 m) {
+GS_X256_F gs_x256_v_i64_16 gs_x256_gather_i64_i16_16(const void *p, int64_t n, gs_x256_v_i16_16 i, gs_x256_m_16 m) {
     { int64_t ra[16];
     int64_t ia[16];
     gs_x256_store_i64_16(ia, gs_x256_conv_i16_i64_16(i));
@@ -32320,7 +32417,8 @@ GS_X256_F gs_x256_v_f32_16 gs_x256_gather_f32_u16_16(const void *p, int64_t n, g
     (void)n;
     return gs_x256_load_f32_16(ra); }
 }
-GS_X256_F gs_x256_v_f32_16 gs_x256_gather_f32_i32_16(const void *p, int64_t n, gs_x256_v_i32_16 i, gs_x256_m_16 m) {
+)GSRT"
+R"GSRT(GS_X256_F gs_x256_v_f32_16 gs_x256_gather_f32_i32_16(const void *p, int64_t n, gs_x256_v_i32_16 i, gs_x256_m_16 m) {
     { float ra[16];
     int64_t ia[16];
     gs_x256_store_i64_16(ia, gs_x256_conv_i32_i64_16(i));
@@ -32352,8 +32450,7 @@ GS_X256_F gs_x256_v_f32_16 gs_x256_gather_f32_u64_16(const void *p, int64_t n, g
     (void)n;
     return gs_x256_load_f32_16(ra); }
 }
-)GSRT"
-R"GSRT(GS_X256_F gs_x256_v_f64_16 gs_x256_gather_f64_i8_16(const void *p, int64_t n, gs_x256_v_i8_16 i, gs_x256_m_16 m) {
+GS_X256_F gs_x256_v_f64_16 gs_x256_gather_f64_i8_16(const void *p, int64_t n, gs_x256_v_i8_16 i, gs_x256_m_16 m) {
     { double ra[16];
     int64_t ia[16];
     gs_x256_store_i64_16(ia, gs_x256_conv_i8_i64_16(i));
@@ -32492,7 +32589,8 @@ GS_X256_F gs_x256_v_u8_16 gs_x256_gatherf_u8_i8_16(const void *p, int64_t n, int
 GS_X256_F gs_x256_v_u8_16 gs_x256_gatherf_u8_u8_16(const void *p, int64_t n, int64_t s, int64_t o, gs_x256_v_u8_16 i, gs_x256_m_16 m) {
     { uint8_t ra[16];
     int64_t ia[16];
-    gs_x256_store_i64_16(ia, gs_x256_conv_u8_i64_16(i));
+)GSRT"
+R"GSRT(    gs_x256_store_i64_16(ia, gs_x256_conv_u8_i64_16(i));
     gs_xgather(ra, (uintptr_t)p + (uintptr_t)o, s, ia, gs_x256_mbits_16(m), 16, sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u8_16(ra); }
@@ -32521,8 +32619,7 @@ GS_X256_F gs_x256_v_u8_16 gs_x256_gatherf_u8_i32_16(const void *p, int64_t n, in
     (void)n;
     return gs_x256_load_u8_16(ra); }
 }
-)GSRT"
-R"GSRT(GS_X256_F gs_x256_v_u8_16 gs_x256_gatherf_u8_u32_16(const void *p, int64_t n, int64_t s, int64_t o, gs_x256_v_u32_16 i, gs_x256_m_16 m) {
+GS_X256_F gs_x256_v_u8_16 gs_x256_gatherf_u8_u32_16(const void *p, int64_t n, int64_t s, int64_t o, gs_x256_v_u32_16 i, gs_x256_m_16 m) {
     { uint8_t ra[16];
     int64_t ia[16];
     gs_x256_store_i64_16(ia, gs_x256_conv_u32_i64_16(i));
@@ -32658,7 +32755,8 @@ GS_X256_F gs_x256_v_u16_16 gs_x256_gatherf_u16_u32_16(const void *p, int64_t n, 
     (void)n;
     return gs_x256_load_u16_16(ra); }
 }
-GS_X256_F gs_x256_v_u16_16 gs_x256_gatherf_u16_i64_16(const void *p, int64_t n, int64_t s, int64_t o, gs_x256_v_i64_16 i, gs_x256_m_16 m) {
+)GSRT"
+R"GSRT(GS_X256_F gs_x256_v_u16_16 gs_x256_gatherf_u16_i64_16(const void *p, int64_t n, int64_t s, int64_t o, gs_x256_v_i64_16 i, gs_x256_m_16 m) {
     { uint16_t ra[16];
     int64_t ia[16];
     gs_x256_store_i64_16(ia, gs_x256_conv_i64_i64_16(i));
@@ -32685,8 +32783,7 @@ GS_X256_F gs_x256_v_i32_16 gs_x256_gatherf_i32_i8_16(const void *p, int64_t n, i
 GS_X256_F gs_x256_v_i32_16 gs_x256_gatherf_i32_u8_16(const void *p, int64_t n, int64_t s, int64_t o, gs_x256_v_u8_16 i, gs_x256_m_16 m) {
     { int32_t ra[16];
     int64_t ia[16];
-)GSRT"
-R"GSRT(    gs_x256_store_i64_16(ia, gs_x256_conv_u8_i64_16(i));
+    gs_x256_store_i64_16(ia, gs_x256_conv_u8_i64_16(i));
     gs_xgather(ra, (uintptr_t)p + (uintptr_t)o, s, ia, gs_x256_mbits_16(m), 16, sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i32_16(ra); }
@@ -32822,7 +32919,8 @@ GS_X256_F gs_x256_v_i64_16 gs_x256_gatherf_i64_u8_16(const void *p, int64_t n, i
 GS_X256_F gs_x256_v_i64_16 gs_x256_gatherf_i64_i16_16(const void *p, int64_t n, int64_t s, int64_t o, gs_x256_v_i16_16 i, gs_x256_m_16 m) {
     { int64_t ra[16];
     int64_t ia[16];
-    gs_x256_store_i64_16(ia, gs_x256_conv_i16_i64_16(i));
+)GSRT"
+R"GSRT(    gs_x256_store_i64_16(ia, gs_x256_conv_i16_i64_16(i));
     gs_xgather(ra, (uintptr_t)p + (uintptr_t)o, s, ia, gs_x256_mbits_16(m), 16, sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i64_16(ra); }
@@ -32851,8 +32949,7 @@ GS_X256_F gs_x256_v_i64_16 gs_x256_gatherf_i64_u32_16(const void *p, int64_t n, 
     (void)n;
     return gs_x256_load_i64_16(ra); }
 }
-)GSRT"
-R"GSRT(GS_X256_F gs_x256_v_i64_16 gs_x256_gatherf_i64_i64_16(const void *p, int64_t n, int64_t s, int64_t o, gs_x256_v_i64_16 i, gs_x256_m_16 m) {
+GS_X256_F gs_x256_v_i64_16 gs_x256_gatherf_i64_i64_16(const void *p, int64_t n, int64_t s, int64_t o, gs_x256_v_i64_16 i, gs_x256_m_16 m) {
     { int64_t ra[16];
     int64_t ia[16];
     gs_x256_store_i64_16(ia, gs_x256_conv_i64_i64_16(i));
@@ -32988,7 +33085,8 @@ GS_X256_F gs_x256_v_f32_16 gs_x256_gatherf_f32_i64_16(const void *p, int64_t n, 
     (void)n;
     return gs_x256_load_f32_16(ra); }
 }
-GS_X256_F gs_x256_v_f32_16 gs_x256_gatherf_f32_u64_16(const void *p, int64_t n, int64_t s, int64_t o, gs_x256_v_u64_16 i, gs_x256_m_16 m) {
+)GSRT"
+R"GSRT(GS_X256_F gs_x256_v_f32_16 gs_x256_gatherf_f32_u64_16(const void *p, int64_t n, int64_t s, int64_t o, gs_x256_v_u64_16 i, gs_x256_m_16 m) {
     { float ra[16];
     int64_t ia[16];
     gs_x256_store_i64_16(ia, gs_x256_conv_u64_i64_16(i));
@@ -33016,8 +33114,7 @@ GS_X256_F gs_x256_v_f64_16 gs_x256_gatherf_f64_i16_16(const void *p, int64_t n, 
     { double ra[16];
     int64_t ia[16];
     gs_x256_store_i64_16(ia, gs_x256_conv_i16_i64_16(i));
-)GSRT"
-R"GSRT(    gs_xgather(ra, (uintptr_t)p + (uintptr_t)o, s, ia, gs_x256_mbits_16(m), 16, sizeof(ra[0]));
+    gs_xgather(ra, (uintptr_t)p + (uintptr_t)o, s, ia, gs_x256_mbits_16(m), 16, sizeof(ra[0]));
     (void)n;
     return gs_x256_load_f64_16(ra); }
 }
@@ -33134,7 +33231,8 @@ GS_X256_F void gs_x256_idx_i32_16(gs_x256_v_i32_16 i, int64_t n, gs_x256_m_16 m,
     }
 }
 GS_X256_F void gs_x256_idx_u32_16(gs_x256_v_u32_16 i, int64_t n, gs_x256_m_16 m, const char *f, int ln) {
-    gs_x256_m_16 ok = gs_x256_mor_16(gs_x256_lt_u32_16(i, gs_x256_splat_u32_16((uint32_t)((uint64_t)n > (uint64_t)(uint32_t)~(uint32_t)0 ? (uint64_t)(uint32_t)~(uint32_t)0 : (uint64_t)n))), gs_x256_msplat_16((uint64_t)n > (uint64_t)(uint32_t)~(uint32_t)0));
+)GSRT"
+R"GSRT(    gs_x256_m_16 ok = gs_x256_mor_16(gs_x256_lt_u32_16(i, gs_x256_splat_u32_16((uint32_t)((uint64_t)n > (uint64_t)(uint32_t)~(uint32_t)0 ? (uint64_t)(uint32_t)~(uint32_t)0 : (uint64_t)n))), gs_x256_msplat_16((uint64_t)n > (uint64_t)(uint32_t)~(uint32_t)0));
     gs_x256_m_16 bad = gs_x256_mandn_16(m, ok);
     if (gs_x256_any_16(bad)) {
         uint32_t ia[16];
@@ -33158,8 +33256,7 @@ GS_X256_F void gs_x256_idx_u64_16(gs_x256_v_u64_16 i, int64_t n, gs_x256_m_16 m,
     gs_x256_m_16 bad = gs_x256_mandn_16(m, ok);
     if (gs_x256_any_16(bad)) {
         uint64_t ia[16];
-)GSRT"
-R"GSRT(        uint64_t mb = gs_x256_mbits_16(bad);
+        uint64_t mb = gs_x256_mbits_16(bad);
         gs_x256_store_u64_16(ia, i);
         for (int l = 0; l < 16; l++) if ((mb >> l) & 1) gs_idxfail((int64_t)ia[l], n, f, ln);
     }
@@ -33318,7 +33415,8 @@ GS_X256_F gs_x256_v_i64_32 gs_x256_lin_i64_32(uint64_t b, uint64_t s) {
     __m256i d = s == 1 ? _mm256_setr_epi32(0, 0, 1, 0, 2, 0, 3, 0) : gs_x256_r256mul_64(_mm256_setr_epi32(0, 0, 1, 0, 2, 0, 3, 0), _mm256_set1_epi64x((long long)((int64_t)s)));
     gs_x256_v_i64_32 r;
     r.r0 = _mm256_add_epi64(_mm256_set1_epi64x((long long)((int64_t)b)), d);
-    r.r1 = _mm256_add_epi64(_mm256_set1_epi64x((long long)((int64_t)(b + 4u * s))), d);
+)GSRT"
+R"GSRT(    r.r1 = _mm256_add_epi64(_mm256_set1_epi64x((long long)((int64_t)(b + 4u * s))), d);
     return r;
 }
 #define gs_x256_lin_u64_32 gs_x256_lin_i64_32
@@ -33358,8 +33456,7 @@ GS_X256_F gs_x256_v_i16_32 gs_x256_sub_i16_32(gs_x256_v_i16_32 a, gs_x256_v_i16_
     return _mm_sub_epi16(a, b);
 }
 #define gs_x256_sub_u16_32 gs_x256_sub_i16_32
-)GSRT"
-R"GSRT(GS_X256_F gs_x256_v_i32_32 gs_x256_sub_i32_32(gs_x256_v_i32_32 a, gs_x256_v_i32_32 b) {
+GS_X256_F gs_x256_v_i32_32 gs_x256_sub_i32_32(gs_x256_v_i32_32 a, gs_x256_v_i32_32 b) {
     return _mm256_sub_epi32(a, b);
 }
 #define gs_x256_sub_u32_32 gs_x256_sub_i32_32
@@ -33529,7 +33626,8 @@ GS_X256_F gs_x256_v_i8_32 gs_x256_neg_i8_32(gs_x256_v_i8_32 a) {
 }
 #define gs_x256_neg_u8_32 gs_x256_neg_i8_32
 GS_X256_F gs_x256_v_i16_32 gs_x256_neg_i16_32(gs_x256_v_i16_32 a) {
-    return _mm_sub_epi16(_mm_setzero_si128(), a);
+)GSRT"
+R"GSRT(    return _mm_sub_epi16(_mm_setzero_si128(), a);
 }
 #define gs_x256_neg_u16_32 gs_x256_neg_i16_32
 GS_X256_F gs_x256_v_i32_32 gs_x256_neg_i32_32(gs_x256_v_i32_32 a) {
@@ -33570,8 +33668,7 @@ GS_X256_F gs_x256_v_i64_32 gs_x256_and_i64_32(gs_x256_v_i64_32 a, gs_x256_v_i64_
     r.r1 = _mm256_and_si256(a.r1, b.r1);
     return r;
 }
-)GSRT"
-R"GSRT(#define gs_x256_and_u64_32 gs_x256_and_i64_32
+#define gs_x256_and_u64_32 gs_x256_and_i64_32
 GS_X256_F gs_x256_v_i8_32 gs_x256_or_i8_32(gs_x256_v_i8_32 a, gs_x256_v_i8_32 b) {
     return _mm_or_si128(a, b);
 }
@@ -33716,7 +33813,8 @@ GS_X256_SLOW gs_x256_v_i16_32 gs_x256_shrl_i16_32(gs_x256_v_i16_32 a, gs_x256_v_
     int16_t ra[8];
     gs_x256_store_i16_32(aa, a);
     gs_x256_store_i16_32(na, n);
-    for (int l = 0; l < 8; l++) ra[l] = (int16_t)(aa[l] >> (na[l] & 15));
+)GSRT"
+R"GSRT(    for (int l = 0; l < 8; l++) ra[l] = (int16_t)(aa[l] >> (na[l] & 15));
     return gs_x256_load_i16_32(ra);
 }
 GS_X256_F gs_x256_v_i16_32 gs_x256_shr_i16_32(gs_x256_v_i16_32 a, gs_x256_v_i16_32 n) {
@@ -33748,8 +33846,7 @@ GS_X256_F gs_x256_v_i32_32 gs_x256_shr_i32_32(gs_x256_v_i32_32 a, gs_x256_v_i32_
 GS_X256_F gs_x256_v_u32_32 gs_x256_shr_u32_32(gs_x256_v_u32_32 a, gs_x256_v_u32_32 b) {
     return _mm256_srlv_epi32(a, _mm256_and_si256(b, _mm256_set1_epi32((int)(31))));
 }
-)GSRT"
-R"GSRT(GS_X256_SLOW gs_x256_v_i64_32 gs_x256_shrl_i64_32(gs_x256_v_i64_32 a, gs_x256_v_i64_32 n) {
+GS_X256_SLOW gs_x256_v_i64_32 gs_x256_shrl_i64_32(gs_x256_v_i64_32 a, gs_x256_v_i64_32 n) {
     int64_t aa[8];
     int64_t na[8];
     int64_t ra[8];
@@ -33885,7 +33982,8 @@ GS_X256_F gs_x256_v_i32_32 gs_x256_divk_i32_32(gs_x256_v_i32_32 a, int32_t d) {
         return _mm256_sra_epi32(t1, c);
         }
     }
-    gs_x256_v_f64_32 q = gs_x256_div_f64_32(gs_x256_conv_i32_f64_32(a), gs_x256_splat_f64_32((double)d));
+)GSRT"
+R"GSRT(    gs_x256_v_f64_32 q = gs_x256_div_f64_32(gs_x256_conv_i32_f64_32(a), gs_x256_splat_f64_32((double)d));
     return gs_x256_conv_i32_i32_32(gs_x256_cvtt_f64_32(q));
 }
 GS_X256_F gs_x256_v_f64_32 gs_x256_conv_u32_f64_32(gs_x256_v_u32_32 x) {
@@ -33919,8 +34017,7 @@ GS_X256_F gs_x256_v_i64_32 gs_x256_divk_i64_32(gs_x256_v_i64_32 a, int64_t d) {
         int k = 0;
         while (((uint64_t)d >> k) != 1) k++;
         {
-)GSRT"
-R"GSRT(        __m128i c = _mm_cvtsi32_si128(k);
+        __m128i c = _mm_cvtsi32_si128(k);
         __m128i cb = _mm_cvtsi32_si128(64 - k);
     __m256i t1 = _mm256_add_epi64(a.r0, _mm256_srl_epi64(_mm256_cmpgt_epi64(_mm256_setzero_si256(), a.r0), cb));
     __m256i t2 = _mm256_srl_epi64(_mm256_set1_epi64x((long long)(0x8000000000000000ull)), c);
@@ -34032,7 +34129,8 @@ GS_X256_SLOW gs_x256_v_i8_32 gs_x256_divl_i8_32(gs_x256_v_i8_32 a, gs_x256_v_i8_
     for (int l = 0; l < 8; l++) ra[l] = (mb >> l) & 1 ? (int8_t)gs_div_i8(aa[l], ba[l], f, ln) : 0;
     return gs_x256_load_i8_32(ra);
 }
-GS_X256_SLOW gs_x256_v_u8_32 gs_x256_divl_u8_32(gs_x256_v_u8_32 a, gs_x256_v_u8_32 b, gs_x256_m_32 m, const char *f, int ln) {
+)GSRT"
+R"GSRT(GS_X256_SLOW gs_x256_v_u8_32 gs_x256_divl_u8_32(gs_x256_v_u8_32 a, gs_x256_v_u8_32 b, gs_x256_m_32 m, const char *f, int ln) {
     uint8_t aa[8], ba[8], ra[8];
     uint64_t mb = gs_x256_mbits_32(m);
     gs_x256_store_u8_32(aa, a);
@@ -34064,8 +34162,7 @@ GS_X256_SLOW gs_x256_v_i32_32 gs_x256_divl_i32_32(gs_x256_v_i32_32 a, gs_x256_v_
     for (int l = 0; l < 8; l++) ra[l] = (mb >> l) & 1 ? (int32_t)gs_div_i32(aa[l], ba[l], f, ln) : 0;
     return gs_x256_load_i32_32(ra);
 }
-)GSRT"
-R"GSRT(GS_X256_SLOW gs_x256_v_u32_32 gs_x256_divl_u32_32(gs_x256_v_u32_32 a, gs_x256_v_u32_32 b, gs_x256_m_32 m, const char *f, int ln) {
+GS_X256_SLOW gs_x256_v_u32_32 gs_x256_divl_u32_32(gs_x256_v_u32_32 a, gs_x256_v_u32_32 b, gs_x256_m_32 m, const char *f, int ln) {
     uint32_t aa[8], ba[8], ra[8];
     uint64_t mb = gs_x256_mbits_32(m);
     gs_x256_store_u32_32(aa, a);
@@ -34203,7 +34300,8 @@ GS_X256_F gs_x256_m_32 gs_x256_gt_u8_32(gs_x256_v_u8_32 a, gs_x256_v_u8_32 b) {
 #define gs_x256_lt_u8_32(a, b) gs_x256_gt_u8_32(b, a)
 #define gs_x256_lt_i16_32(a, b) gs_x256_gt_i16_32(b, a)
 GS_X256_F gs_x256_m_32 gs_x256_gt_u16_32(gs_x256_v_u16_32 a, gs_x256_v_u16_32 b) {
-    __m128i t1 = _mm_cmpgt_epi16(_mm_xor_si128(a, _mm_set1_epi16((short)(0x8000))), _mm_xor_si128(b, _mm_set1_epi16((short)(0x8000))));
+)GSRT"
+R"GSRT(    __m128i t1 = _mm_cmpgt_epi16(_mm_xor_si128(a, _mm_set1_epi16((short)(0x8000))), _mm_xor_si128(b, _mm_set1_epi16((short)(0x8000))));
     return _mm256_cvtepi16_epi32(t1);
 }
 #define gs_x256_lt_u16_32(a, b) gs_x256_gt_u16_32(b, a)
@@ -34227,8 +34325,7 @@ GS_X256_F gs_x256_m_32 gs_x256_gt_f32_32(gs_x256_v_f32_32 a, gs_x256_v_f32_32 b)
 }
 #define gs_x256_lt_f32_32(a, b) gs_x256_gt_f32_32(b, a)
 GS_X256_F gs_x256_m_32 gs_x256_gt_f64_32(gs_x256_v_f64_32 a, gs_x256_v_f64_32 b) {
-)GSRT"
-R"GSRT(    __m256i t1 = _mm256_castpd_si256(_mm256_cmp_pd(a.r0, b.r0, _CMP_GT_OQ));
+    __m256i t1 = _mm256_castpd_si256(_mm256_cmp_pd(a.r0, b.r0, _CMP_GT_OQ));
     __m256i t2 = _mm256_castpd_si256(_mm256_cmp_pd(a.r1, b.r1, _CMP_GT_OQ));
     __m256i t3 = _mm256_permute4x64_epi64(_mm256_packs_epi32(t1, t2), 0xd8);
     return t3;
@@ -34343,7 +34440,8 @@ GS_X256_F gs_x256_v_i64_32 gs_x256_m2i_i64_32(gs_x256_m_32 m) {
     r.r1 = _mm256_and_si256(_mm256_cvtepi32_epi64(_mm256_extracti128_si256(m, 1)), _mm256_set1_epi64x((long long)(1)));
     return r;
 }
-#define gs_x256_m2i_u64_32 gs_x256_m2i_i64_32
+)GSRT"
+R"GSRT(#define gs_x256_m2i_u64_32 gs_x256_m2i_i64_32
 GS_X256_F gs_x256_m_32 gs_x256_i2m_i8_32(gs_x256_v_i8_32 x) {
     return gs_x256_ne_i8_32(x, gs_x256_zero_i8_32());
 }
@@ -34376,8 +34474,7 @@ GS_X256_F gs_x256_v_i8_32 gs_x256_load_m_i8_32(const void *p, int64_t b, int64_t
 GS_X256_F gs_x256_v_i16_32 gs_x256_load_m_i16_32(const void *p, int64_t b, int64_t n, gs_x256_m_32 m) {
     int16_t ra[8];
     if ((uint64_t)b < (uint64_t)n && (uint64_t)(n - b) >= 8u) return gs_x256_load_i16_32((const int16_t *)p + b);
-)GSRT"
-R"GSRT(    gs_xlanes_ld(ra, p, b, gs_x256_mbits_32(m), 8, sizeof(ra[0]));
+    gs_xlanes_ld(ra, p, b, gs_x256_mbits_32(m), 8, sizeof(ra[0]));
     return gs_x256_load_i16_32(ra);
 }
 #define gs_x256_load_m_u16_32 gs_x256_load_m_i16_32
@@ -34476,25 +34573,41 @@ GS_X256_F int8_t gs_x256_get_i8_32(gs_x256_v_i8_32 v, int l) {
     gs_x256_store_i8_32(a, v);
     return a[l];
 }
-#define gs_x256_get_u8_32 gs_x256_get_i8_32
+GS_X256_F uint8_t gs_x256_get_u8_32(gs_x256_v_u8_32 v, int l) {
+    uint8_t a[8];
+    gs_x256_store_u8_32(a, v);
+    return a[l];
+}
 GS_X256_F int16_t gs_x256_get_i16_32(gs_x256_v_i16_32 v, int l) {
     int16_t a[8];
     gs_x256_store_i16_32(a, v);
     return a[l];
 }
-#define gs_x256_get_u16_32 gs_x256_get_i16_32
+GS_X256_F uint16_t gs_x256_get_u16_32(gs_x256_v_u16_32 v, int l) {
+    uint16_t a[8];
+    gs_x256_store_u16_32(a, v);
+    return a[l];
+}
 GS_X256_F int32_t gs_x256_get_i32_32(gs_x256_v_i32_32 v, int l) {
     int32_t a[8];
     gs_x256_store_i32_32(a, v);
     return a[l];
 }
-#define gs_x256_get_u32_32 gs_x256_get_i32_32
+GS_X256_F uint32_t gs_x256_get_u32_32(gs_x256_v_u32_32 v, int l) {
+    uint32_t a[8];
+    gs_x256_store_u32_32(a, v);
+    return a[l];
+}
 GS_X256_F int64_t gs_x256_get_i64_32(gs_x256_v_i64_32 v, int l) {
     int64_t a[8];
     gs_x256_store_i64_32(a, v);
     return a[l];
 }
-#define gs_x256_get_u64_32 gs_x256_get_i64_32
+GS_X256_F uint64_t gs_x256_get_u64_32(gs_x256_v_u64_32 v, int l) {
+    uint64_t a[8];
+    gs_x256_store_u64_32(a, v);
+    return a[l];
+}
 GS_X256_F float gs_x256_get_f32_32(gs_x256_v_f32_32 v, int l) {
     float a[8];
     gs_x256_store_f32_32(a, v);
@@ -34514,7 +34627,8 @@ GS_X256_F gs_x256_v_i16_32 gs_x256_set_i16_32(gs_x256_v_i16_32 v, int l, int16_t
 }
 #define gs_x256_set_u16_32 gs_x256_set_i16_32
 GS_X256_F gs_x256_v_i32_32 gs_x256_set_i32_32(gs_x256_v_i32_32 v, int l, int32_t x) {
-    return gs_x256_sel_i32_32(gs_x256_eq_i32_32(gs_x256_iota_i32_32(), gs_x256_splat_i32_32((int32_t)l)), gs_x256_splat_i32_32(x), v);
+)GSRT"
+R"GSRT(    return gs_x256_sel_i32_32(gs_x256_eq_i32_32(gs_x256_iota_i32_32(), gs_x256_splat_i32_32((int32_t)l)), gs_x256_splat_i32_32(x), v);
 }
 #define gs_x256_set_u32_32 gs_x256_set_i32_32
 GS_X256_F gs_x256_v_i64_32 gs_x256_set_i64_32(gs_x256_v_i64_32 v, int l, int64_t x) {
@@ -34554,8 +34668,7 @@ GS_X256_F gs_x256_v_f64_32 gs_x256_floor_f64_32(gs_x256_v_f64_32 a) {
     r.r1 = _mm256_round_pd(a.r1, _MM_FROUND_TO_NEG_INF | _MM_FROUND_NO_EXC);
     return r;
 }
-)GSRT"
-R"GSRT(GS_X256_F gs_x256_v_f32_32 gs_x256_ceil_f32_32(gs_x256_v_f32_32 a) {
+GS_X256_F gs_x256_v_f32_32 gs_x256_ceil_f32_32(gs_x256_v_f32_32 a) {
     return _mm256_round_ps(a, _MM_FROUND_TO_POS_INF | _MM_FROUND_NO_EXC);
 }
 GS_X256_F gs_x256_v_f64_32 gs_x256_ceil_f64_32(gs_x256_v_f64_32 a) {
@@ -34666,7 +34779,8 @@ GS_X256_F gs_x256_v_i64_32 gs_x256_loadf_m_i64_32(const void *p, int64_t s, int6
 GS_X256_F gs_x256_v_f32_32 gs_x256_loadf_m_f32_32(const void *p, int64_t s, int64_t o, int64_t b, int64_t n, gs_x256_m_32 m) {
     float ra[8];
     if ((uint64_t)b < (uint64_t)n && (uint64_t)(n - b) >= 8u) return gs_x256_loadf_f32_32(p, s, o, b);
-    gs_xlanes_ldf(ra, (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o, s, gs_x256_mbits_32(m), 8, sizeof(ra[0]));
+)GSRT"
+R"GSRT(    gs_xlanes_ldf(ra, (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o, s, gs_x256_mbits_32(m), 8, sizeof(ra[0]));
     return gs_x256_load_f32_32(ra);
 }
 GS_X256_F gs_x256_v_f64_32 gs_x256_loadf_m_f64_32(const void *p, int64_t s, int64_t o, int64_t b, int64_t n, gs_x256_m_32 m) {
@@ -34703,8 +34817,7 @@ GS_X256_F void gs_x256_storef_i64_32(void *p, int64_t s, int64_t o, int64_t b, g
     gs_xlanes_stf(a, s, va, ~0ull, 8, sizeof(va[0])); }
 }
 #define gs_x256_storef_u64_32 gs_x256_storef_i64_32
-)GSRT"
-R"GSRT(GS_X256_F void gs_x256_storef_f32_32(void *p, int64_t s, int64_t o, int64_t b, gs_x256_v_f32_32 v) {
+GS_X256_F void gs_x256_storef_f32_32(void *p, int64_t s, int64_t o, int64_t b, gs_x256_v_f32_32 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
     { float va[8];
     gs_x256_store_f32_32(va, v);
@@ -34836,7 +34949,8 @@ GS_X256_F gs_x256_v_i64_32 gs_x256_conv_i32_i64_32(gs_x256_v_i32_32 x) {
     r.r1 = _mm256_cvtepi32_epi64(_mm256_extracti128_si256(x, 1));
     return r;
 }
-#define gs_x256_conv_i32_u64_32 gs_x256_conv_i32_i64_32
+)GSRT"
+R"GSRT(#define gs_x256_conv_i32_u64_32 gs_x256_conv_i32_i64_32
 GS_X256_F gs_x256_v_f32_32 gs_x256_conv_i32_f32_32(gs_x256_v_i32_32 x) {
     return _mm256_cvtepi32_ps(x);
 }
@@ -34866,8 +34980,7 @@ GS_X256_F gs_x256_v_f32_32 gs_x256_conv_u32_f32_32(gs_x256_v_u32_32 x) {
 }
 GS_X256_F gs_x256_v_i8_32 gs_x256_conv_i64_i8_32(gs_x256_v_i64_32 x) {
     __m256i t1 = _mm256_shuffle_epi8(x.r0, _mm256_setr_epi8(0, 8, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, 0, 8, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128));
-)GSRT"
-R"GSRT(    __m128i t2 = _mm_unpacklo_epi16(_mm256_castsi256_si128(t1), _mm256_extracti128_si256(t1, 1));
+    __m128i t2 = _mm_unpacklo_epi16(_mm256_castsi256_si128(t1), _mm256_extracti128_si256(t1, 1));
     __m256i t3 = _mm256_shuffle_epi8(x.r1, _mm256_setr_epi8(0, 8, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, 0, 8, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128));
     __m128i t4 = _mm_unpacklo_epi16(_mm256_castsi256_si128(t3), _mm256_extracti128_si256(t3, 1));
     __m128i t5 = _mm_unpacklo_epi32(t2, t4);
@@ -34981,7 +35094,8 @@ GS_X256_SLOW gs_x256_v_u32_32 gs_x256_conv_f32_u32_32(gs_x256_v_f32_32 x) {
     uint32_t ra[8];
     gs_x256_store_f32_32(xa, x);
     for (int l = 0; l < 8; l++) ra[l] = (uint32_t)xa[l];
-    return gs_x256_load_u32_32(ra);
+)GSRT"
+R"GSRT(    return gs_x256_load_u32_32(ra);
 }
 GS_X256_SLOW gs_x256_v_i64_32 gs_x256_conv_f32_i64_32(gs_x256_v_f32_32 x) {
     float xa[8];
@@ -35033,8 +35147,7 @@ GS_X256_SLOW gs_x256_v_u16_32 gs_x256_conv_f64_u16_32(gs_x256_v_f64_32 x) {
     return gs_x256_load_u16_32(ra);
 }
 GS_X256_SLOW gs_x256_v_i32_32 gs_x256_conv_f64_i32_32(gs_x256_v_f64_32 x) {
-)GSRT"
-R"GSRT(    double xa[8];
+    double xa[8];
     int32_t ra[8];
     gs_x256_store_f64_32(xa, x);
     for (int l = 0; l < 8; l++) ra[l] = (int32_t)xa[l];
@@ -35157,7 +35270,8 @@ GS_X256_SLOW gs_x256_v_i32_32 gs_x256_f2il_f64_i32_32(gs_x256_v_f64_32 x) {
     return gs_x256_load_i32_32(ra);
 }
 GS_X256_F gs_x256_v_i32_32 gs_x256_f2i_f64_i32_32(gs_x256_v_f64_32 x) {
-    __m256d lo = _mm256_set1_pd(-2147483648.0), hi = _mm256_set1_pd(2147483648.0);
+)GSRT"
+R"GSRT(    __m256d lo = _mm256_set1_pd(-2147483648.0), hi = _mm256_set1_pd(2147483648.0);
     if ((_mm256_movemask_pd(_mm256_and_pd(_mm256_cmp_pd(x.r0, lo, _CMP_GE_OQ), _mm256_cmp_pd(x.r0, hi, _CMP_LT_OQ))) & 0xf) == 0xf && (_mm256_movemask_pd(_mm256_and_pd(_mm256_cmp_pd(x.r1, lo, _CMP_GE_OQ), _mm256_cmp_pd(x.r1, hi, _CMP_LT_OQ))) & 0xf) == 0xf) return gs_x256_conv_i32_i32_32(gs_x256_cvtt_f64_32(x));
     return gs_x256_f2il_f64_i32_32(x);
 }
@@ -35190,8 +35304,7 @@ GS_X256_F gs_x256_v_f32_32 gs_x256_cast_i32_f32_32(gs_x256_v_i32_32 x) {
 }
 #define gs_x256_cast_u32_i32_32(x) (x)
 #define gs_x256_cast_u32_u32_32(x) (x)
-)GSRT"
-R"GSRT(GS_X256_F gs_x256_v_f32_32 gs_x256_cast_u32_f32_32(gs_x256_v_u32_32 x) {
+GS_X256_F gs_x256_v_f32_32 gs_x256_cast_u32_f32_32(gs_x256_v_u32_32 x) {
     return _mm256_castsi256_ps(x);
 }
 #define gs_x256_cast_i64_i64_32(x) (x)
@@ -35337,7 +35450,8 @@ GS_X256_F gs_x256_v_u8_32 gs_x256_gather_u8_i32_32(const void *p, int64_t n, gs_
 GS_X256_F gs_x256_v_u8_32 gs_x256_gather_u8_u32_32(const void *p, int64_t n, gs_x256_v_u32_32 i, gs_x256_m_32 m) {
     { uint8_t ra[8];
     int64_t ia[8];
-    gs_x256_store_i64_32(ia, gs_x256_conv_u32_i64_32(i));
+)GSRT"
+R"GSRT(    gs_x256_store_i64_32(ia, gs_x256_conv_u32_i64_32(i));
     gs_xgather(ra, (uintptr_t)p, sizeof(ra[0]), ia, gs_x256_mbits_32(m), 8, sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u8_32(ra); }
@@ -35378,8 +35492,7 @@ GS_X256_F gs_x256_v_i16_32 gs_x256_gather_i16_i16_32(const void *p, int64_t n, g
     { int16_t ra[8];
     int64_t ia[8];
     gs_x256_store_i64_32(ia, gs_x256_conv_i16_i64_32(i));
-)GSRT"
-R"GSRT(    gs_xgather(ra, (uintptr_t)p, sizeof(ra[0]), ia, gs_x256_mbits_32(m), 8, sizeof(ra[0]));
+    gs_xgather(ra, (uintptr_t)p, sizeof(ra[0]), ia, gs_x256_mbits_32(m), 8, sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i16_32(ra); }
 }
@@ -35514,7 +35627,8 @@ GS_X256_F gs_x256_v_i32_32 gs_x256_gather_i32_u8_32(const void *p, int64_t n, gs
 GS_X256_F gs_x256_v_i32_32 gs_x256_gather_i32_i16_32(const void *p, int64_t n, gs_x256_v_i16_32 i, gs_x256_m_32 m) {
     if ((int64_t)n <= 0x7fffffff) {
         __m256i ix = gs_x256_conv_i16_i32_32(i);
-        return _mm256_mask_i32gather_epi32(_mm256_setzero_si256(), (const int *)p, ix, m, 4);
+)GSRT"
+R"GSRT(        return _mm256_mask_i32gather_epi32(_mm256_setzero_si256(), (const int *)p, ix, m, 4);
     }
     { int32_t ra[8];
     int64_t ia[8];
@@ -35555,8 +35669,7 @@ GS_X256_F gs_x256_v_i32_32 gs_x256_gather_i32_u32_32(const void *p, int64_t n, g
     { int32_t ra[8];
     int64_t ia[8];
     gs_x256_store_i64_32(ia, gs_x256_conv_u32_i64_32(i));
-)GSRT"
-R"GSRT(    gs_xgather(ra, (uintptr_t)p, sizeof(ra[0]), ia, gs_x256_mbits_32(m), 8, sizeof(ra[0]));
+    gs_xgather(ra, (uintptr_t)p, sizeof(ra[0]), ia, gs_x256_mbits_32(m), 8, sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i32_32(ra); }
 }
@@ -35692,7 +35805,8 @@ GS_X256_F gs_x256_v_i64_32 gs_x256_gather_i64_u8_32(const void *p, int64_t n, gs
     { int64_t ra[8];
     int64_t ia[8];
     gs_x256_store_i64_32(ia, gs_x256_conv_u8_i64_32(i));
-    gs_xgather(ra, (uintptr_t)p, sizeof(ra[0]), ia, gs_x256_mbits_32(m), 8, sizeof(ra[0]));
+)GSRT"
+R"GSRT(    gs_xgather(ra, (uintptr_t)p, sizeof(ra[0]), ia, gs_x256_mbits_32(m), 8, sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i64_32(ra); }
 }
@@ -35732,8 +35846,7 @@ GS_X256_F gs_x256_v_i64_32 gs_x256_gather_i64_i64_32(const void *p, int64_t n, g
     { int64_t ra[8];
     int64_t ia[8];
     gs_x256_store_i64_32(ia, gs_x256_conv_i64_i64_32(i));
-)GSRT"
-R"GSRT(    gs_xgather(ra, (uintptr_t)p, sizeof(ra[0]), ia, gs_x256_mbits_32(m), 8, sizeof(ra[0]));
+    gs_xgather(ra, (uintptr_t)p, sizeof(ra[0]), ia, gs_x256_mbits_32(m), 8, sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i64_32(ra); }
 }
@@ -35869,7 +35982,8 @@ GS_X256_F gs_x256_v_f32_32 gs_x256_gather_f32_i32_32(const void *p, int64_t n, g
     (void)n;
     return gs_x256_load_f32_32(ra); }
 }
-GS_X256_F gs_x256_v_f32_32 gs_x256_gather_f32_u32_32(const void *p, int64_t n, gs_x256_v_u32_32 i, gs_x256_m_32 m) {
+)GSRT"
+R"GSRT(GS_X256_F gs_x256_v_f32_32 gs_x256_gather_f32_u32_32(const void *p, int64_t n, gs_x256_v_u32_32 i, gs_x256_m_32 m) {
     if ((int64_t)n <= 0x7fffffff) {
         __m256i ix = gs_x256_conv_u32_i32_32(i);
         return _mm256_mask_i32gather_ps(_mm256_setzero_ps(), (const float *)p, ix, _mm256_castsi256_ps(m), 4);
@@ -35907,8 +36021,7 @@ GS_X256_F gs_x256_v_f32_32 gs_x256_gather_f32_u64_32(const void *p, int64_t n, g
 }
 GS_X256_F gs_x256_v_f64_32 gs_x256_gather_f64_i8_32(const void *p, int64_t n, gs_x256_v_i8_32 i, gs_x256_m_32 m) {
     { double ra[8];
-)GSRT"
-R"GSRT(    int64_t ia[8];
+    int64_t ia[8];
     gs_x256_store_i64_32(ia, gs_x256_conv_i8_i64_32(i));
     gs_xgather(ra, (uintptr_t)p, sizeof(ra[0]), ia, gs_x256_mbits_32(m), 8, sizeof(ra[0]));
     (void)n;
@@ -36042,7 +36155,8 @@ GS_X256_F gs_x256_v_u8_32 gs_x256_gatherf_u8_i8_32(const void *p, int64_t n, int
     (void)n;
     return gs_x256_load_u8_32(ra); }
 }
-GS_X256_F gs_x256_v_u8_32 gs_x256_gatherf_u8_u8_32(const void *p, int64_t n, int64_t s, int64_t o, gs_x256_v_u8_32 i, gs_x256_m_32 m) {
+)GSRT"
+R"GSRT(GS_X256_F gs_x256_v_u8_32 gs_x256_gatherf_u8_u8_32(const void *p, int64_t n, int64_t s, int64_t o, gs_x256_v_u8_32 i, gs_x256_m_32 m) {
     { uint8_t ra[8];
     int64_t ia[8];
     gs_x256_store_i64_32(ia, gs_x256_conv_u8_i64_32(i));
@@ -36078,8 +36192,7 @@ GS_X256_F gs_x256_v_u8_32 gs_x256_gatherf_u8_u32_32(const void *p, int64_t n, in
     { uint8_t ra[8];
     int64_t ia[8];
     gs_x256_store_i64_32(ia, gs_x256_conv_u32_i64_32(i));
-)GSRT"
-R"GSRT(    gs_xgather(ra, (uintptr_t)p + (uintptr_t)o, s, ia, gs_x256_mbits_32(m), 8, sizeof(ra[0]));
+    gs_xgather(ra, (uintptr_t)p + (uintptr_t)o, s, ia, gs_x256_mbits_32(m), 8, sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u8_32(ra); }
 }
@@ -36207,7 +36320,8 @@ GS_X256_F gs_x256_v_u16_32 gs_x256_gatherf_u16_u32_32(const void *p, int64_t n, 
     { uint16_t ra[8];
     int64_t ia[8];
     gs_x256_store_i64_32(ia, gs_x256_conv_u32_i64_32(i));
-    gs_xgather(ra, (uintptr_t)p + (uintptr_t)o, s, ia, gs_x256_mbits_32(m), 8, sizeof(ra[0]));
+)GSRT"
+R"GSRT(    gs_xgather(ra, (uintptr_t)p + (uintptr_t)o, s, ia, gs_x256_mbits_32(m), 8, sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u16_32(ra); }
 }
@@ -36244,8 +36358,7 @@ GS_X256_F gs_x256_v_i32_32 gs_x256_gatherf_i32_u8_32(const void *p, int64_t n, i
     return gs_x256_load_i32_32(ra); }
 }
 GS_X256_F gs_x256_v_i32_32 gs_x256_gatherf_i32_i16_32(const void *p, int64_t n, int64_t s, int64_t o, gs_x256_v_i16_32 i, gs_x256_m_32 m) {
-)GSRT"
-R"GSRT(    { int32_t ra[8];
+    { int32_t ra[8];
     int64_t ia[8];
     gs_x256_store_i64_32(ia, gs_x256_conv_i16_i64_32(i));
     gs_xgather(ra, (uintptr_t)p + (uintptr_t)o, s, ia, gs_x256_mbits_32(m), 8, sizeof(ra[0]));
@@ -36373,7 +36486,8 @@ GS_X256_F gs_x256_v_i64_32 gs_x256_gatherf_i64_u8_32(const void *p, int64_t n, i
     return gs_x256_load_i64_32(ra); }
 }
 GS_X256_F gs_x256_v_i64_32 gs_x256_gatherf_i64_i16_32(const void *p, int64_t n, int64_t s, int64_t o, gs_x256_v_i16_32 i, gs_x256_m_32 m) {
-    { int64_t ra[8];
+)GSRT"
+R"GSRT(    { int64_t ra[8];
     int64_t ia[8];
     gs_x256_store_i64_32(ia, gs_x256_conv_i16_i64_32(i));
     gs_xgather(ra, (uintptr_t)p + (uintptr_t)o, s, ia, gs_x256_mbits_32(m), 8, sizeof(ra[0]));
@@ -36412,8 +36526,7 @@ GS_X256_F gs_x256_v_i64_32 gs_x256_gatherf_i64_i64_32(const void *p, int64_t n, 
     (void)n;
     return gs_x256_load_i64_32(ra); }
 }
-)GSRT"
-R"GSRT(GS_X256_F gs_x256_v_i64_32 gs_x256_gatherf_i64_u64_32(const void *p, int64_t n, int64_t s, int64_t o, gs_x256_v_u64_32 i, gs_x256_m_32 m) {
+GS_X256_F gs_x256_v_i64_32 gs_x256_gatherf_i64_u64_32(const void *p, int64_t n, int64_t s, int64_t o, gs_x256_v_u64_32 i, gs_x256_m_32 m) {
     { int64_t ra[8];
     int64_t ia[8];
     gs_x256_store_i64_32(ia, gs_x256_conv_u64_i64_32(i));
@@ -36541,7 +36654,8 @@ GS_X256_F gs_x256_v_f32_32 gs_x256_gatherf_f32_i64_32(const void *p, int64_t n, 
     (void)n;
     return gs_x256_load_f32_32(ra); }
 }
-GS_X256_F gs_x256_v_f32_32 gs_x256_gatherf_f32_u64_32(const void *p, int64_t n, int64_t s, int64_t o, gs_x256_v_u64_32 i, gs_x256_m_32 m) {
+)GSRT"
+R"GSRT(GS_X256_F gs_x256_v_f32_32 gs_x256_gatherf_f32_u64_32(const void *p, int64_t n, int64_t s, int64_t o, gs_x256_v_u64_32 i, gs_x256_m_32 m) {
     { float ra[8];
     int64_t ia[8];
     gs_x256_store_i64_32(ia, gs_x256_conv_u64_i64_32(i));
@@ -36577,8 +36691,7 @@ GS_X256_F gs_x256_v_f64_32 gs_x256_gatherf_f64_u16_32(const void *p, int64_t n, 
     { double ra[8];
     int64_t ia[8];
     gs_x256_store_i64_32(ia, gs_x256_conv_u16_i64_32(i));
-)GSRT"
-R"GSRT(    gs_xgather(ra, (uintptr_t)p + (uintptr_t)o, s, ia, gs_x256_mbits_32(m), 8, sizeof(ra[0]));
+    gs_xgather(ra, (uintptr_t)p + (uintptr_t)o, s, ia, gs_x256_mbits_32(m), 8, sizeof(ra[0]));
     (void)n;
     return gs_x256_load_f64_32(ra); }
 }
@@ -36687,7 +36800,8 @@ GS_X256_F void gs_x256_idx_i32_32(gs_x256_v_i32_32 i, int64_t n, gs_x256_m_32 m,
     }
 }
 GS_X256_F void gs_x256_idx_u32_32(gs_x256_v_u32_32 i, int64_t n, gs_x256_m_32 m, const char *f, int ln) {
-    gs_x256_m_32 ok = gs_x256_mor_32(gs_x256_lt_u32_32(i, gs_x256_splat_u32_32((uint32_t)((uint64_t)n > (uint64_t)(uint32_t)~(uint32_t)0 ? (uint64_t)(uint32_t)~(uint32_t)0 : (uint64_t)n))), gs_x256_msplat_32((uint64_t)n > (uint64_t)(uint32_t)~(uint32_t)0));
+)GSRT"
+R"GSRT(    gs_x256_m_32 ok = gs_x256_mor_32(gs_x256_lt_u32_32(i, gs_x256_splat_u32_32((uint32_t)((uint64_t)n > (uint64_t)(uint32_t)~(uint32_t)0 ? (uint64_t)(uint32_t)~(uint32_t)0 : (uint64_t)n))), gs_x256_msplat_32((uint64_t)n > (uint64_t)(uint32_t)~(uint32_t)0));
     gs_x256_m_32 bad = gs_x256_mandn_32(m, ok);
     if (gs_x256_any_32(bad)) {
         uint32_t ia[8];
@@ -36724,8 +36838,7 @@ GS_X256_F gs_x256_m_64 gs_x256_mfalse_64(void) {
 GS_X256_F gs_x256_m_64 gs_x256_mtrue_64(void) {
     return _mm256_set1_epi32(-1);
 }
-)GSRT"
-R"GSRT(GS_X256_F gs_x256_m_64 gs_x256_msplat_64(int c) {
+GS_X256_F gs_x256_m_64 gs_x256_msplat_64(int c) {
     return _mm256_set1_epi64x((long long)(-(int)(c != 0)));
 }
 GS_X256_F gs_x256_m_64 gs_x256_mand_64(gs_x256_m_64 a, gs_x256_m_64 b) {
@@ -36867,7 +36980,8 @@ GS_X256_F gs_x256_v_i32_64 gs_x256_add_i32_64(gs_x256_v_i32_64 a, gs_x256_v_i32_
 GS_X256_F gs_x256_v_i64_64 gs_x256_add_i64_64(gs_x256_v_i64_64 a, gs_x256_v_i64_64 b) {
     return _mm256_add_epi64(a, b);
 }
-#define gs_x256_add_u64_64 gs_x256_add_i64_64
+)GSRT"
+R"GSRT(#define gs_x256_add_u64_64 gs_x256_add_i64_64
 GS_X256_F gs_x256_v_f32_64 gs_x256_add_f32_64(gs_x256_v_f32_64 a, gs_x256_v_f32_64 b) {
     return _mm_add_ps(a, b);
 }
@@ -36913,8 +37027,7 @@ GS_X256_F gs_x256_v_i64_64 gs_x256_mul_i64_64(gs_x256_v_i64_64 a, gs_x256_v_i64_
 }
 #define gs_x256_mul_u64_64 gs_x256_mul_i64_64
 GS_X256_F gs_x256_v_f32_64 gs_x256_mul_f32_64(gs_x256_v_f32_64 a, gs_x256_v_f32_64 b) {
-)GSRT"
-R"GSRT(    return _mm_mul_ps(a, b);
+    return _mm_mul_ps(a, b);
 }
 GS_X256_F gs_x256_v_f64_64 gs_x256_mul_f64_64(gs_x256_v_f64_64 a, gs_x256_v_f64_64 b) {
     return _mm256_mul_pd(a, b);
@@ -37074,7 +37187,8 @@ GS_X256_F gs_x256_v_i8_64 gs_x256_or_i8_64(gs_x256_v_i8_64 a, gs_x256_v_i8_64 b)
     return _mm_or_si128(a, b);
 }
 #define gs_x256_or_u8_64 gs_x256_or_i8_64
-GS_X256_F gs_x256_v_i16_64 gs_x256_or_i16_64(gs_x256_v_i16_64 a, gs_x256_v_i16_64 b) {
+)GSRT"
+R"GSRT(GS_X256_F gs_x256_v_i16_64 gs_x256_or_i16_64(gs_x256_v_i16_64 a, gs_x256_v_i16_64 b) {
     return _mm_or_si128(a, b);
 }
 #define gs_x256_or_u16_64 gs_x256_or_i16_64
@@ -37122,8 +37236,7 @@ GS_X256_SLOW gs_x256_v_i8_64 gs_x256_shll_i8_64(gs_x256_v_i8_64 a, gs_x256_v_i8_
     int8_t aa[4];
     int8_t na[4];
     int8_t ra[4];
-)GSRT"
-R"GSRT(    gs_x256_store_i8_64(aa, a);
+    gs_x256_store_i8_64(aa, a);
     gs_x256_store_i8_64(na, n);
     for (int l = 0; l < 4; l++) ra[l] = (int8_t)((uint8_t)aa[l] << (na[l] & 7));
     return gs_x256_load_i8_64(ra);
@@ -37248,7 +37361,8 @@ GS_X256_F gs_x256_v_i64_64 gs_x256_shr_i64_64(gs_x256_v_i64_64 a, gs_x256_v_i64_
     int64_t c0 = (int64_t)_mm_cvtsi128_si64(_mm256_castsi256_si128(n));
     __m256i cs = _mm256_set1_epi64x((long long)(c0));
     if (!(((unsigned)(_mm256_movemask_epi8(_mm256_cmpeq_epi64(n, cs)) & 0xffffffffu)) == 0xffffffffu)) return gs_x256_shrl_i64_64(a, n);
-    __m128i c = _mm_cvtsi32_si128((int)(c0 & 63));
+)GSRT"
+R"GSRT(    __m128i c = _mm_cvtsi32_si128((int)(c0 & 63));
     __m256i t1 = _mm256_srl_epi64(_mm256_set1_epi64x((long long)(0x8000000000000000ull)), c);
     return _mm256_sub_epi64(_mm256_xor_si256(_mm256_srl_epi64(a, c), t1), t1);
 }
@@ -37289,8 +37403,7 @@ GS_X256_F gs_x256_v_u8_64 gs_x256_divk_u8_64(gs_x256_v_u8_64 a, uint8_t d) {
 GS_X256_F gs_x256_v_i32_64 gs_x256_conv_i16_i32_64(gs_x256_v_i16_64 x) {
     return _mm_cvtepi16_epi32(x);
 }
-)GSRT"
-R"GSRT(GS_X256_F gs_x256_v_f64_64 gs_x256_conv_i16_f64_64(gs_x256_v_i16_64 x) {
+GS_X256_F gs_x256_v_f64_64 gs_x256_conv_i16_f64_64(gs_x256_v_i16_64 x) {
     gs_x256_v_i32_64 y = gs_x256_conv_i16_i32_64(x);
     return _mm256_cvtepi32_pd(y);
 }
@@ -37423,7 +37536,8 @@ GS_X256_F gs_x256_v_u8_64 gs_x256_modk_u8_64(gs_x256_v_u8_64 a, uint8_t d) {
     return gs_x256_sub_u8_64(a, gs_x256_mul_u8_64(gs_x256_divk_u8_64(a, d), gs_x256_splat_u8_64(d)));
 }
 GS_X256_F gs_x256_v_i16_64 gs_x256_sel_i16_64(gs_x256_m_64 m, gs_x256_v_i16_64 a, gs_x256_v_i16_64 b) {
-    __m256i t1 = _mm256_shuffle_epi8(m, _mm256_setr_epi8(0, 1, 8, 9, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, 0, 1, 8, 9, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128));
+)GSRT"
+R"GSRT(    __m256i t1 = _mm256_shuffle_epi8(m, _mm256_setr_epi8(0, 1, 8, 9, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, 0, 1, 8, 9, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128));
     __m128i t2 = _mm_unpacklo_epi32(_mm256_castsi256_si128(t1), _mm256_extracti128_si256(t1, 1));
     return _mm_blendv_epi8(b, a, t2);
 }
@@ -37451,8 +37565,7 @@ GS_X256_F gs_x256_m_64 gs_x256_gt_i32_64(gs_x256_v_i32_64 a, gs_x256_v_i32_64 b)
 GS_X256_F gs_x256_v_i32_64 gs_x256_modk_i32_64(gs_x256_v_i32_64 a, int32_t d) {
     gs_x256_v_i32_64 r = gs_x256_sub_i32_64(a, gs_x256_mul_i32_64(gs_x256_divk_i32_64(a, d), gs_x256_splat_i32_64(d)));
     int32_t q = (int32_t)(d < 0 ? (uint32_t)(0u - (uint32_t)d) : (uint32_t)d);
-)GSRT"
-R"GSRT(    return gs_x256_sel_i32_64(gs_x256_gt_i32_64(gs_x256_zero_i32_64(), r), gs_x256_add_i32_64(r, gs_x256_splat_i32_64(q)), r);
+    return gs_x256_sel_i32_64(gs_x256_gt_i32_64(gs_x256_zero_i32_64(), r), gs_x256_add_i32_64(r, gs_x256_splat_i32_64(q)), r);
 }
 GS_X256_F gs_x256_v_u32_64 gs_x256_modk_u32_64(gs_x256_v_u32_64 a, uint32_t d) {
     return gs_x256_sub_u32_64(a, gs_x256_mul_u32_64(gs_x256_divk_u32_64(a, d), gs_x256_splat_u32_64(d)));
@@ -37568,7 +37681,8 @@ GS_X256_SLOW gs_x256_v_u16_64 gs_x256_modl_u16_64(gs_x256_v_u16_64 a, gs_x256_v_
     uint16_t aa[4], ba[4], ra[4];
     uint64_t mb = gs_x256_mbits_64(m);
     gs_x256_store_u16_64(aa, a);
-    gs_x256_store_u16_64(ba, b);
+)GSRT"
+R"GSRT(    gs_x256_store_u16_64(ba, b);
     for (int l = 0; l < 4; l++) ra[l] = (mb >> l) & 1 ? (uint16_t)gs_mod_u16(aa[l], ba[l], f, ln) : 0;
     return gs_x256_load_u16_64(ra);
 }
@@ -37611,8 +37725,7 @@ GS_X256_SLOW gs_x256_v_u64_64 gs_x256_modl_u64_64(gs_x256_v_u64_64 a, gs_x256_v_
 GS_X256_F void gs_x256_store_f32_64(void *p, gs_x256_v_f32_64 v) {
     _mm_storeu_ps((float *)(p), v);
 }
-)GSRT"
-R"GSRT(GS_X256_F gs_x256_v_f32_64 gs_x256_load_f32_64(const void *p) {
+GS_X256_F gs_x256_v_f32_64 gs_x256_load_f32_64(const void *p) {
     return _mm_loadu_ps((const float *)(p));
 }
 GS_X256_SLOW gs_x256_v_f32_64 gs_x256_fmod_f32_64(gs_x256_v_f32_64 a, gs_x256_v_f32_64 b) {
@@ -37732,7 +37845,8 @@ GS_X256_F gs_x256_m_64 gs_x256_eq_f64_64(gs_x256_v_f64_64 a, gs_x256_v_f64_64 b)
 #define gs_x256_ne_i64_64(a, b) gs_x256_mnot_64(gs_x256_eq_i64_64(a, b))
 #define gs_x256_ne_u64_64 gs_x256_ne_i64_64
 GS_X256_F gs_x256_m_64 gs_x256_ne_f32_64(gs_x256_v_f32_64 a, gs_x256_v_f32_64 b) {
-    __m128i t1 = _mm_castps_si128(_mm_cmpneq_ps(a, b));
+)GSRT"
+R"GSRT(    __m128i t1 = _mm_castps_si128(_mm_cmpneq_ps(a, b));
     return _mm256_cvtepi32_epi64(t1);
 }
 GS_X256_F gs_x256_m_64 gs_x256_ne_f64_64(gs_x256_v_f64_64 a, gs_x256_v_f64_64 b) {
@@ -37762,8 +37876,7 @@ GS_X256_F gs_x256_v_i16_64 gs_x256_m2i_i16_64(gs_x256_m_64 m) {
     __m128i t2 = _mm_unpacklo_epi32(_mm256_castsi256_si128(t1), _mm256_extracti128_si256(t1, 1));
     return _mm_and_si128(t2, _mm_set1_epi16((short)(1)));
 }
-)GSRT"
-R"GSRT(#define gs_x256_m2i_u16_64 gs_x256_m2i_i16_64
+#define gs_x256_m2i_u16_64 gs_x256_m2i_i16_64
 GS_X256_F gs_x256_v_i32_64 gs_x256_m2i_i32_64(gs_x256_m_64 m) {
     __m256i t1 = _mm256_shuffle_epi8(m, _mm256_setr_epi8(0, 1, 2, 3, 8, 9, 10, 11, -128, -128, -128, -128, -128, -128, -128, -128, 0, 1, 2, 3, 8, 9, 10, 11, -128, -128, -128, -128, -128, -128, -128, -128));
     __m128i t2 = _mm_unpacklo_epi64(_mm256_castsi256_si128(t1), _mm256_extracti128_si256(t1, 1));
@@ -37882,7 +37995,8 @@ GS_X256_F void gs_x256_store_m_i64_64(void *p, int64_t b, int64_t n, gs_x256_m_6
 #define gs_x256_store_m_u64_64 gs_x256_store_m_i64_64
 GS_X256_F void gs_x256_store_m_f32_64(void *p, int64_t b, int64_t n, gs_x256_m_64 m, gs_x256_v_f32_64 v) {
     float va[4];
-    if ((uint64_t)b < (uint64_t)n && (uint64_t)(n - b) >= 4u) {
+)GSRT"
+R"GSRT(    if ((uint64_t)b < (uint64_t)n && (uint64_t)(n - b) >= 4u) {
         float *q = (float *)p + b;
         gs_x256_store_f32_64(q, gs_x256_sel_f32_64(m, v, gs_x256_load_f32_64(q)));
         return;
@@ -37905,25 +38019,41 @@ GS_X256_F int8_t gs_x256_get_i8_64(gs_x256_v_i8_64 v, int l) {
     gs_x256_store_i8_64(a, v);
     return a[l];
 }
-#define gs_x256_get_u8_64 gs_x256_get_i8_64
+GS_X256_F uint8_t gs_x256_get_u8_64(gs_x256_v_u8_64 v, int l) {
+    uint8_t a[4];
+    gs_x256_store_u8_64(a, v);
+    return a[l];
+}
 GS_X256_F int16_t gs_x256_get_i16_64(gs_x256_v_i16_64 v, int l) {
     int16_t a[4];
     gs_x256_store_i16_64(a, v);
     return a[l];
 }
-#define gs_x256_get_u16_64 gs_x256_get_i16_64
+GS_X256_F uint16_t gs_x256_get_u16_64(gs_x256_v_u16_64 v, int l) {
+    uint16_t a[4];
+    gs_x256_store_u16_64(a, v);
+    return a[l];
+}
 GS_X256_F int32_t gs_x256_get_i32_64(gs_x256_v_i32_64 v, int l) {
     int32_t a[4];
     gs_x256_store_i32_64(a, v);
     return a[l];
 }
-#define gs_x256_get_u32_64 gs_x256_get_i32_64
+GS_X256_F uint32_t gs_x256_get_u32_64(gs_x256_v_u32_64 v, int l) {
+    uint32_t a[4];
+    gs_x256_store_u32_64(a, v);
+    return a[l];
+}
 GS_X256_F int64_t gs_x256_get_i64_64(gs_x256_v_i64_64 v, int l) {
     int64_t a[4];
     gs_x256_store_i64_64(a, v);
     return a[l];
 }
-#define gs_x256_get_u64_64 gs_x256_get_i64_64
+GS_X256_F uint64_t gs_x256_get_u64_64(gs_x256_v_u64_64 v, int l) {
+    uint64_t a[4];
+    gs_x256_store_u64_64(a, v);
+    return a[l];
+}
 GS_X256_F float gs_x256_get_f32_64(gs_x256_v_f32_64 v, int l) {
     float a[4];
     gs_x256_store_f32_64(a, v);
@@ -37939,8 +38069,7 @@ GS_X256_F gs_x256_v_i8_64 gs_x256_set_i8_64(gs_x256_v_i8_64 v, int l, int8_t x) 
 }
 #define gs_x256_set_u8_64 gs_x256_set_i8_64
 GS_X256_F gs_x256_v_i16_64 gs_x256_set_i16_64(gs_x256_v_i16_64 v, int l, int16_t x) {
-)GSRT"
-R"GSRT(    return gs_x256_sel_i16_64(gs_x256_eq_i64_64(gs_x256_iota_i64_64(), gs_x256_splat_i64_64((int64_t)l)), gs_x256_splat_i16_64(x), v);
+    return gs_x256_sel_i16_64(gs_x256_eq_i64_64(gs_x256_iota_i64_64(), gs_x256_splat_i64_64((int64_t)l)), gs_x256_splat_i16_64(x), v);
 }
 #define gs_x256_set_u16_64 gs_x256_set_i16_64
 GS_X256_F gs_x256_v_i32_64 gs_x256_set_i32_64(gs_x256_v_i32_64 v, int l, int32_t x) {
@@ -38046,7 +38175,8 @@ GS_X256_F gs_x256_v_f64_64 gs_x256_loadf_f64_64(const void *p, int64_t s, int64_
 GS_X256_F gs_x256_v_i8_64 gs_x256_loadf_m_i8_64(const void *p, int64_t s, int64_t o, int64_t b, int64_t n, gs_x256_m_64 m) {
     int8_t ra[4];
     if ((uint64_t)b < (uint64_t)n && (uint64_t)(n - b) >= 4u) return gs_x256_loadf_i8_64(p, s, o, b);
-    gs_xlanes_ldf(ra, (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o, s, gs_x256_mbits_64(m), 4, sizeof(ra[0]));
+)GSRT"
+R"GSRT(    gs_xlanes_ldf(ra, (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o, s, gs_x256_mbits_64(m), 4, sizeof(ra[0]));
     return gs_x256_load_i8_64(ra);
 }
 #define gs_x256_loadf_m_u8_64 gs_x256_loadf_m_i8_64
@@ -38083,8 +38213,7 @@ GS_X256_F gs_x256_v_f64_64 gs_x256_loadf_m_f64_64(const void *p, int64_t s, int6
     gs_xlanes_ldf(ra, (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o, s, gs_x256_mbits_64(m), 4, sizeof(ra[0]));
     return gs_x256_load_f64_64(ra);
 }
-)GSRT"
-R"GSRT(GS_X256_F void gs_x256_storef_i8_64(void *p, int64_t s, int64_t o, int64_t b, gs_x256_v_i8_64 v) {
+GS_X256_F void gs_x256_storef_i8_64(void *p, int64_t s, int64_t o, int64_t b, gs_x256_v_i8_64 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
     { int8_t va[4];
     gs_x256_store_i8_64(va, v);
@@ -38199,7 +38328,8 @@ GS_X256_F gs_x256_v_i8_64 gs_x256_conv_i16_i8_64(gs_x256_v_i16_64 x) {
     return t1;
 }
 #define gs_x256_conv_i16_u8_64 gs_x256_conv_i16_i8_64
-#define gs_x256_conv_i16_i16_64(x) (x)
+)GSRT"
+R"GSRT(#define gs_x256_conv_i16_i16_64(x) (x)
 #define gs_x256_conv_i16_u16_64(x) (x)
 #define gs_x256_conv_i16_u32_64 gs_x256_conv_i16_i32_64
 GS_X256_F gs_x256_v_i64_64 gs_x256_conv_i16_i64_64(gs_x256_v_i16_64 x) {
@@ -38252,8 +38382,7 @@ GS_X256_F gs_x256_v_i64_64 gs_x256_conv_u32_i64_64(gs_x256_v_u32_64 x) {
 GS_X256_F gs_x256_v_f32_64 gs_x256_conv_u32_f32_64(gs_x256_v_u32_64 x) {
     return gs_x256_r128u32f32(x);
 }
-)GSRT"
-R"GSRT(GS_X256_F gs_x256_v_i8_64 gs_x256_conv_i64_i8_64(gs_x256_v_i64_64 x) {
+GS_X256_F gs_x256_v_i8_64 gs_x256_conv_i64_i8_64(gs_x256_v_i64_64 x) {
     __m256i t1 = _mm256_shuffle_epi8(x, _mm256_setr_epi8(0, 8, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, 0, 8, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128));
     __m128i t2 = _mm_unpacklo_epi16(_mm256_castsi256_si128(t1), _mm256_extracti128_si256(t1, 1));
     return t2;
@@ -38370,7 +38499,8 @@ GS_X256_SLOW gs_x256_v_u64_64 gs_x256_conv_f32_u64_64(gs_x256_v_f32_64 x) {
     return gs_x256_load_u64_64(ra);
 }
 #define gs_x256_conv_f32_f32_64(x) (x)
-GS_X256_F gs_x256_v_f64_64 gs_x256_conv_f32_f64_64(gs_x256_v_f32_64 x) {
+)GSRT"
+R"GSRT(GS_X256_F gs_x256_v_f64_64 gs_x256_conv_f32_f64_64(gs_x256_v_f32_64 x) {
     return _mm256_cvtps_pd(_mm_castsi128_ps(_mm_castps_si128(x)));
 }
 GS_X256_SLOW gs_x256_v_i8_64 gs_x256_conv_f64_i8_64(gs_x256_v_f64_64 x) {
@@ -38437,8 +38567,7 @@ GS_X256_F gs_x256_v_f32_64 gs_x256_conv_f64_f32_64(gs_x256_v_f64_64 x) {
 GS_X256_F gs_x256_v_i32_64 gs_x256_cvtt_f32_64(gs_x256_v_f32_64 x) {
     return _mm_cvttps_epi32(x);
 }
-)GSRT"
-R"GSRT(GS_X256_SLOW gs_x256_v_i8_64 gs_x256_f2il_f32_i8_64(gs_x256_v_f32_64 x) {
+GS_X256_SLOW gs_x256_v_i8_64 gs_x256_f2il_f32_i8_64(gs_x256_v_f32_64 x) {
     float xa[4];
     int8_t ra[4];
     gs_x256_store_f32_64(xa, x);
@@ -38549,7 +38678,8 @@ GS_X256_F gs_x256_v_i64_64 gs_x256_f2i_f64_i64_64(gs_x256_v_f64_64 x) {
 #define gs_x256_cast_i16_i16_64(x) (x)
 #define gs_x256_cast_i16_u16_64(x) (x)
 #define gs_x256_cast_u16_i16_64(x) (x)
-#define gs_x256_cast_u16_u16_64(x) (x)
+)GSRT"
+R"GSRT(#define gs_x256_cast_u16_u16_64(x) (x)
 #define gs_x256_cast_i32_i32_64(x) (x)
 #define gs_x256_cast_i32_u32_64(x) (x)
 GS_X256_F gs_x256_v_f32_64 gs_x256_cast_i32_f32_64(gs_x256_v_i32_64 x) {
@@ -38608,8 +38738,7 @@ GS_X256_F gs_x256_v_i8_64 gs_x256_gather_i8_i16_64(const void *p, int64_t n, gs_
     (void)n;
     return gs_x256_load_i8_64(ra); }
 }
-)GSRT"
-R"GSRT(GS_X256_F gs_x256_v_i8_64 gs_x256_gather_i8_u16_64(const void *p, int64_t n, gs_x256_v_u16_64 i, gs_x256_m_64 m) {
+GS_X256_F gs_x256_v_i8_64 gs_x256_gather_i8_u16_64(const void *p, int64_t n, gs_x256_v_u16_64 i, gs_x256_m_64 m) {
     { int8_t ra[4];
     int64_t ia[4];
     gs_x256_store_i64_64(ia, gs_x256_conv_u16_i64_64(i));
@@ -38733,7 +38862,8 @@ GS_X256_F gs_x256_v_i16_64 gs_x256_gather_i16_i16_64(const void *p, int64_t n, g
     { int16_t ra[4];
     int64_t ia[4];
     gs_x256_store_i64_64(ia, gs_x256_conv_i16_i64_64(i));
-    gs_xgather(ra, (uintptr_t)p, sizeof(ra[0]), ia, gs_x256_mbits_64(m), 4, sizeof(ra[0]));
+)GSRT"
+R"GSRT(    gs_xgather(ra, (uintptr_t)p, sizeof(ra[0]), ia, gs_x256_mbits_64(m), 4, sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i16_64(ra); }
 }
@@ -38787,8 +38917,7 @@ GS_X256_F gs_x256_v_u16_64 gs_x256_gather_u16_i8_64(const void *p, int64_t n, gs
 }
 GS_X256_F gs_x256_v_u16_64 gs_x256_gather_u16_u8_64(const void *p, int64_t n, gs_x256_v_u8_64 i, gs_x256_m_64 m) {
     { uint16_t ra[4];
-)GSRT"
-R"GSRT(    int64_t ia[4];
+    int64_t ia[4];
     gs_x256_store_i64_64(ia, gs_x256_conv_u8_i64_64(i));
     gs_xgather(ra, (uintptr_t)p, sizeof(ra[0]), ia, gs_x256_mbits_64(m), 4, sizeof(ra[0]));
     (void)n;
@@ -38910,7 +39039,8 @@ GS_X256_F gs_x256_v_u32_64 gs_x256_gather_u32_i8_64(const void *p, int64_t n, gs
     { uint32_t ra[4];
     int64_t ia[4];
     gs_x256_store_i64_64(ia, gs_x256_conv_i8_i64_64(i));
-    gs_xgather(ra, (uintptr_t)p, sizeof(ra[0]), ia, gs_x256_mbits_64(m), 4, sizeof(ra[0]));
+)GSRT"
+R"GSRT(    gs_xgather(ra, (uintptr_t)p, sizeof(ra[0]), ia, gs_x256_mbits_64(m), 4, sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u32_64(ra); }
 }
@@ -38966,8 +39096,7 @@ GS_X256_F gs_x256_v_u32_64 gs_x256_gather_u32_u64_64(const void *p, int64_t n, g
     { uint32_t ra[4];
     int64_t ia[4];
     gs_x256_store_i64_64(ia, gs_x256_conv_u64_i64_64(i));
-)GSRT"
-R"GSRT(    gs_xgather(ra, (uintptr_t)p, sizeof(ra[0]), ia, gs_x256_mbits_64(m), 4, sizeof(ra[0]));
+    gs_xgather(ra, (uintptr_t)p, sizeof(ra[0]), ia, gs_x256_mbits_64(m), 4, sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u32_64(ra); }
 }
@@ -39091,7 +39220,8 @@ GS_X256_F gs_x256_v_u64_64 gs_x256_gather_u64_u8_64(const void *p, int64_t n, gs
     (void)n;
     return gs_x256_load_u64_64(ra); }
 }
-GS_X256_F gs_x256_v_u64_64 gs_x256_gather_u64_i16_64(const void *p, int64_t n, gs_x256_v_i16_64 i, gs_x256_m_64 m) {
+)GSRT"
+R"GSRT(GS_X256_F gs_x256_v_u64_64 gs_x256_gather_u64_i16_64(const void *p, int64_t n, gs_x256_v_i16_64 i, gs_x256_m_64 m) {
     if (1) {
         __m256i ix = gs_x256_conv_i16_i64_64(i);
         return _mm256_mask_i64gather_epi64(_mm256_setzero_si256(), (const long long *)p, ix, m, 8);
@@ -39147,8 +39277,7 @@ GS_X256_F gs_x256_v_u64_64 gs_x256_gather_u64_i64_64(const void *p, int64_t n, g
     { uint64_t ra[4];
     int64_t ia[4];
     gs_x256_store_i64_64(ia, gs_x256_conv_i64_i64_64(i));
-)GSRT"
-R"GSRT(    gs_xgather(ra, (uintptr_t)p, sizeof(ra[0]), ia, gs_x256_mbits_64(m), 4, sizeof(ra[0]));
+    gs_xgather(ra, (uintptr_t)p, sizeof(ra[0]), ia, gs_x256_mbits_64(m), 4, sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u64_64(ra); }
 }
@@ -39271,7 +39400,8 @@ GS_X256_F gs_x256_v_f64_64 gs_x256_gather_f64_u16_64(const void *p, int64_t n, g
     }
     { double ra[4];
     int64_t ia[4];
-    gs_x256_store_i64_64(ia, gs_x256_conv_u16_i64_64(i));
+)GSRT"
+R"GSRT(    gs_x256_store_i64_64(ia, gs_x256_conv_u16_i64_64(i));
     gs_xgather(ra, (uintptr_t)p, sizeof(ra[0]), ia, gs_x256_mbits_64(m), 4, sizeof(ra[0]));
     (void)n;
     return gs_x256_load_f64_64(ra); }
@@ -39326,8 +39456,7 @@ GS_X256_F gs_x256_v_f64_64 gs_x256_gather_f64_u64_64(const void *p, int64_t n, g
 }
 GS_X256_F gs_x256_v_i8_64 gs_x256_gatherf_i8_i8_64(const void *p, int64_t n, int64_t s, int64_t o, gs_x256_v_i8_64 i, gs_x256_m_64 m) {
     { int8_t ra[4];
-)GSRT"
-R"GSRT(    int64_t ia[4];
+    int64_t ia[4];
     gs_x256_store_i64_64(ia, gs_x256_conv_i8_i64_64(i));
     gs_xgather(ra, (uintptr_t)p + (uintptr_t)o, s, ia, gs_x256_mbits_64(m), 4, sizeof(ra[0]));
     (void)n;
@@ -39441,7 +39570,8 @@ GS_X256_F gs_x256_v_u8_64 gs_x256_gatherf_u8_i64_64(const void *p, int64_t n, in
     { uint8_t ra[4];
     int64_t ia[4];
     gs_x256_store_i64_64(ia, gs_x256_conv_i64_i64_64(i));
-    gs_xgather(ra, (uintptr_t)p + (uintptr_t)o, s, ia, gs_x256_mbits_64(m), 4, sizeof(ra[0]));
+)GSRT"
+R"GSRT(    gs_xgather(ra, (uintptr_t)p + (uintptr_t)o, s, ia, gs_x256_mbits_64(m), 4, sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u8_64(ra); }
 }
@@ -39493,8 +39623,7 @@ GS_X256_F gs_x256_v_i16_64 gs_x256_gatherf_i16_i32_64(const void *p, int64_t n, 
     (void)n;
     return gs_x256_load_i16_64(ra); }
 }
-)GSRT"
-R"GSRT(GS_X256_F gs_x256_v_i16_64 gs_x256_gatherf_i16_u32_64(const void *p, int64_t n, int64_t s, int64_t o, gs_x256_v_u32_64 i, gs_x256_m_64 m) {
+GS_X256_F gs_x256_v_i16_64 gs_x256_gatherf_i16_u32_64(const void *p, int64_t n, int64_t s, int64_t o, gs_x256_v_u32_64 i, gs_x256_m_64 m) {
     { int16_t ra[4];
     int64_t ia[4];
     gs_x256_store_i64_64(ia, gs_x256_conv_u32_i64_64(i));
@@ -39607,7 +39736,8 @@ GS_X256_F gs_x256_v_i32_64 gs_x256_gatherf_i32_i16_64(const void *p, int64_t n, 
     return gs_x256_load_i32_64(ra); }
 }
 GS_X256_F gs_x256_v_i32_64 gs_x256_gatherf_i32_u16_64(const void *p, int64_t n, int64_t s, int64_t o, gs_x256_v_u16_64 i, gs_x256_m_64 m) {
-    { int32_t ra[4];
+)GSRT"
+R"GSRT(    { int32_t ra[4];
     int64_t ia[4];
     gs_x256_store_i64_64(ia, gs_x256_conv_u16_i64_64(i));
     gs_xgather(ra, (uintptr_t)p + (uintptr_t)o, s, ia, gs_x256_mbits_64(m), 4, sizeof(ra[0]));
@@ -39658,8 +39788,7 @@ GS_X256_F gs_x256_v_u32_64 gs_x256_gatherf_u32_u8_64(const void *p, int64_t n, i
     { uint32_t ra[4];
     int64_t ia[4];
     gs_x256_store_i64_64(ia, gs_x256_conv_u8_i64_64(i));
-)GSRT"
-R"GSRT(    gs_xgather(ra, (uintptr_t)p + (uintptr_t)o, s, ia, gs_x256_mbits_64(m), 4, sizeof(ra[0]));
+    gs_xgather(ra, (uintptr_t)p + (uintptr_t)o, s, ia, gs_x256_mbits_64(m), 4, sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u32_64(ra); }
 }
@@ -39775,7 +39904,8 @@ GS_X256_F gs_x256_v_i64_64 gs_x256_gatherf_i64_u64_64(const void *p, int64_t n, 
     (void)n;
     return gs_x256_load_i64_64(ra); }
 }
-GS_X256_F gs_x256_v_u64_64 gs_x256_gatherf_u64_i8_64(const void *p, int64_t n, int64_t s, int64_t o, gs_x256_v_i8_64 i, gs_x256_m_64 m) {
+)GSRT"
+R"GSRT(GS_X256_F gs_x256_v_u64_64 gs_x256_gatherf_u64_i8_64(const void *p, int64_t n, int64_t s, int64_t o, gs_x256_v_i8_64 i, gs_x256_m_64 m) {
     { uint64_t ra[4];
     int64_t ia[4];
     gs_x256_store_i64_64(ia, gs_x256_conv_i8_i64_64(i));
@@ -39823,8 +39953,7 @@ GS_X256_F gs_x256_v_u64_64 gs_x256_gatherf_u64_u32_64(const void *p, int64_t n, 
     (void)n;
     return gs_x256_load_u64_64(ra); }
 }
-)GSRT"
-R"GSRT(GS_X256_F gs_x256_v_u64_64 gs_x256_gatherf_u64_i64_64(const void *p, int64_t n, int64_t s, int64_t o, gs_x256_v_i64_64 i, gs_x256_m_64 m) {
+GS_X256_F gs_x256_v_u64_64 gs_x256_gatherf_u64_i64_64(const void *p, int64_t n, int64_t s, int64_t o, gs_x256_v_i64_64 i, gs_x256_m_64 m) {
     { uint64_t ra[4];
     int64_t ia[4];
     gs_x256_store_i64_64(ia, gs_x256_conv_i64_i64_64(i));
@@ -39940,7 +40069,8 @@ GS_X256_F gs_x256_v_f64_64 gs_x256_gatherf_f64_i32_64(const void *p, int64_t n, 
     { double ra[4];
     int64_t ia[4];
     gs_x256_store_i64_64(ia, gs_x256_conv_i32_i64_64(i));
-    gs_xgather(ra, (uintptr_t)p + (uintptr_t)o, s, ia, gs_x256_mbits_64(m), 4, sizeof(ra[0]));
+)GSRT"
+R"GSRT(    gs_xgather(ra, (uintptr_t)p + (uintptr_t)o, s, ia, gs_x256_mbits_64(m), 4, sizeof(ra[0]));
     (void)n;
     return gs_x256_load_f64_64(ra); }
 }
@@ -39985,8 +40115,7 @@ GS_X256_F gs_x256_v_f32_64 gs_x256_q2f_f32_64(gs_x256_v_i64_64 x) {
     return gs_x256_conv_i64_f32_64(x);
 }
 GS_X256_F gs_x256_v_f64_64 gs_x256_q2f_f64_64(gs_x256_v_i64_64 x) {
-)GSRT"
-R"GSRT(    gs_x256_v_i32_64 n = gs_x256_conv_i64_i32_64(x);
+    gs_x256_v_i32_64 n = gs_x256_conv_i64_i32_64(x);
     if (!gs_x256_any_64(gs_x256_ne_i64_64(x, gs_x256_conv_i32_i64_64(n))))
         return gs_x256_conv_i32_f64_64(n);
     return gs_x256_conv_i64_f64_64(x);
@@ -41889,25 +42018,41 @@ GS_X512_F int8_t gs_x512_get_i8_8(gs_x512_v_i8_8 v, int l) {
     gs_x512_store_i8_8(a, v);
     return a[l];
 }
-#define gs_x512_get_u8_8 gs_x512_get_i8_8
+GS_X512_F uint8_t gs_x512_get_u8_8(gs_x512_v_u8_8 v, int l) {
+    uint8_t a[64];
+    gs_x512_store_u8_8(a, v);
+    return a[l];
+}
 GS_X512_F int16_t gs_x512_get_i16_8(gs_x512_v_i16_8 v, int l) {
     int16_t a[64];
     gs_x512_store_i16_8(a, v);
     return a[l];
 }
-#define gs_x512_get_u16_8 gs_x512_get_i16_8
+GS_X512_F uint16_t gs_x512_get_u16_8(gs_x512_v_u16_8 v, int l) {
+    uint16_t a[64];
+    gs_x512_store_u16_8(a, v);
+    return a[l];
+}
 GS_X512_F int32_t gs_x512_get_i32_8(gs_x512_v_i32_8 v, int l) {
     int32_t a[64];
     gs_x512_store_i32_8(a, v);
     return a[l];
 }
-#define gs_x512_get_u32_8 gs_x512_get_i32_8
+GS_X512_F uint32_t gs_x512_get_u32_8(gs_x512_v_u32_8 v, int l) {
+    uint32_t a[64];
+    gs_x512_store_u32_8(a, v);
+    return a[l];
+}
 GS_X512_F int64_t gs_x512_get_i64_8(gs_x512_v_i64_8 v, int l) {
     int64_t a[64];
     gs_x512_store_i64_8(a, v);
     return a[l];
 }
-#define gs_x512_get_u64_8 gs_x512_get_i64_8
+GS_X512_F uint64_t gs_x512_get_u64_8(gs_x512_v_u64_8 v, int l) {
+    uint64_t a[64];
+    gs_x512_store_u64_8(a, v);
+    return a[l];
+}
 GS_X512_F float gs_x512_get_f32_8(gs_x512_v_f32_8 v, int l) {
     float a[64];
     gs_x512_store_f32_8(a, v);
@@ -42008,13 +42153,13 @@ GS_X512_F gs_x512_v_f32_8 gs_x512_ceil_f32_8(gs_x512_v_f32_8 a) {
     r.r3 = _mm512_roundscale_ps(a.r3, _MM_FROUND_TO_POS_INF | _MM_FROUND_NO_EXC);
     return r;
 }
-GS_X512_F gs_x512_v_f64_8 gs_x512_ceil_f64_8(gs_x512_v_f64_8 a) {
+)GSRT"
+R"GSRT(GS_X512_F gs_x512_v_f64_8 gs_x512_ceil_f64_8(gs_x512_v_f64_8 a) {
     gs_x512_v_f64_8 r;
     r.r0 = _mm512_roundscale_pd(a.r0, _MM_FROUND_TO_POS_INF | _MM_FROUND_NO_EXC);
     r.r1 = _mm512_roundscale_pd(a.r1, _MM_FROUND_TO_POS_INF | _MM_FROUND_NO_EXC);
     r.r2 = _mm512_roundscale_pd(a.r2, _MM_FROUND_TO_POS_INF | _MM_FROUND_NO_EXC);
-)GSRT"
-R"GSRT(    r.r3 = _mm512_roundscale_pd(a.r3, _MM_FROUND_TO_POS_INF | _MM_FROUND_NO_EXC);
+    r.r3 = _mm512_roundscale_pd(a.r3, _MM_FROUND_TO_POS_INF | _MM_FROUND_NO_EXC);
     r.r4 = _mm512_roundscale_pd(a.r4, _MM_FROUND_TO_POS_INF | _MM_FROUND_NO_EXC);
     r.r5 = _mm512_roundscale_pd(a.r5, _MM_FROUND_TO_POS_INF | _MM_FROUND_NO_EXC);
     r.r6 = _mm512_roundscale_pd(a.r6, _MM_FROUND_TO_POS_INF | _MM_FROUND_NO_EXC);
@@ -42142,14 +42287,14 @@ GS_X512_F gs_x512_v_i16_8 gs_x512_loadf_m_i16_8(const void *p, int64_t s, int64_
 GS_X512_F gs_x512_v_i32_8 gs_x512_loadf_m_i32_8(const void *p, int64_t s, int64_t o, int64_t b, int64_t n, gs_x512_m_8 m) {
     int32_t ra[64];
     if ((uint64_t)b < (uint64_t)n && (uint64_t)(n - b) >= 64u) return gs_x512_loadf_i32_8(p, s, o, b);
-    gs_xlanes_ldf(ra, (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o, s, gs_x512_mbits_8(m), 64, sizeof(ra[0]));
+)GSRT"
+R"GSRT(    gs_xlanes_ldf(ra, (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o, s, gs_x512_mbits_8(m), 64, sizeof(ra[0]));
     return gs_x512_load_i32_8(ra);
 }
 #define gs_x512_loadf_m_u32_8 gs_x512_loadf_m_i32_8
 GS_X512_F gs_x512_v_i64_8 gs_x512_loadf_m_i64_8(const void *p, int64_t s, int64_t o, int64_t b, int64_t n, gs_x512_m_8 m) {
     int64_t ra[64];
-)GSRT"
-R"GSRT(    if ((uint64_t)b < (uint64_t)n && (uint64_t)(n - b) >= 64u) return gs_x512_loadf_i64_8(p, s, o, b);
+    if ((uint64_t)b < (uint64_t)n && (uint64_t)(n - b) >= 64u) return gs_x512_loadf_i64_8(p, s, o, b);
     gs_xlanes_ldf(ra, (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o, s, gs_x512_mbits_8(m), 64, sizeof(ra[0]));
     return gs_x512_load_i64_8(ra);
 }
@@ -42277,12 +42422,12 @@ GS_X512_F void gs_x512_storef_m_i32_8(void *p, int64_t s, int64_t o, int64_t b, 
 #define gs_x512_storef_m_u32_8 gs_x512_storef_m_i32_8
 GS_X512_F void gs_x512_storef_m_i64_8(void *p, int64_t s, int64_t o, int64_t b, gs_x512_m_8 m, gs_x512_v_i64_8 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    if ((uint64_t)s <= 0x7fffffffu / 64u) {
+)GSRT"
+R"GSRT(    if ((uint64_t)s <= 0x7fffffffu / 64u) {
     __m256i t1 = _mm256_mullo_epi32(_mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7), _mm256_set1_epi32((int)s));
         _mm512_mask_i32scatter_epi64((void *)(a + 0u * (uintptr_t)s), (__mmask8)m, t1, v.r0, 1);
         _mm512_mask_i32scatter_epi64((void *)(a + 8u * (uintptr_t)s), (__mmask8)(m >> 8), t1, v.r1, 1);
-)GSRT"
-R"GSRT(        _mm512_mask_i32scatter_epi64((void *)(a + 16u * (uintptr_t)s), (__mmask8)(m >> 16), t1, v.r2, 1);
+        _mm512_mask_i32scatter_epi64((void *)(a + 16u * (uintptr_t)s), (__mmask8)(m >> 16), t1, v.r2, 1);
         _mm512_mask_i32scatter_epi64((void *)(a + 24u * (uintptr_t)s), (__mmask8)(m >> 24), t1, v.r3, 1);
         _mm512_mask_i32scatter_epi64((void *)(a + 32u * (uintptr_t)s), (__mmask8)(m >> 32), t1, v.r4, 1);
         _mm512_mask_i32scatter_epi64((void *)(a + 40u * (uintptr_t)s), (__mmask8)(m >> 40), t1, v.r5, 1);
@@ -42426,7 +42571,8 @@ GS_X512_F gs_x512_v_f32_8 gs_x512_conv_i16_f32_8(gs_x512_v_i16_8 x) {
 GS_X512_F gs_x512_v_i8_8 gs_x512_conv_u16_i8_8(gs_x512_v_u16_8 x) {
     __m256i t1 = _mm512_cvtepi16_epi8(x.r0);
     __m256i t2 = _mm512_cvtepi16_epi8(x.r1);
-    __m512i t3 = _mm512_inserti64x4(_mm512_castsi256_si512(t1), t2, 1);
+)GSRT"
+R"GSRT(    __m512i t3 = _mm512_inserti64x4(_mm512_castsi256_si512(t1), t2, 1);
     return t3;
 }
 #define gs_x512_conv_u16_u8_8 gs_x512_conv_u16_i8_8
@@ -42435,8 +42581,7 @@ GS_X512_F gs_x512_v_i8_8 gs_x512_conv_u16_i8_8(gs_x512_v_u16_8 x) {
 #define gs_x512_conv_u16_u32_8 gs_x512_conv_u16_i32_8
 GS_X512_F gs_x512_v_i64_8 gs_x512_conv_u16_i64_8(gs_x512_v_u16_8 x) {
     gs_x512_v_i64_8 r;
-)GSRT"
-R"GSRT(    r.r0 = _mm512_cvtepu16_epi64(_mm512_castsi512_si128(x.r0));
+    r.r0 = _mm512_cvtepu16_epi64(_mm512_castsi512_si128(x.r0));
     r.r1 = _mm512_cvtepu16_epi64(_mm512_extracti32x4_epi32(x.r0, 1));
     r.r2 = _mm512_cvtepu16_epi64(_mm512_extracti32x4_epi32(x.r0, 2));
     r.r3 = _mm512_cvtepu16_epi64(_mm512_extracti32x4_epi32(x.r0, 3));
@@ -42598,7 +42743,8 @@ GS_X512_F gs_x512_v_f32_8 gs_x512_conv_i64_f32_8(gs_x512_v_i64_8 x) {
     __m256i t8 = _mm256_castps_si256(_mm512_cvtepi64_ps(x.r7));
     __m512i t9 = _mm512_inserti64x4(_mm512_castsi256_si512(t1), t2, 1);
     __m512i t10 = _mm512_inserti64x4(_mm512_castsi256_si512(t3), t4, 1);
-    __m512i t11 = _mm512_inserti64x4(_mm512_castsi256_si512(t5), t6, 1);
+)GSRT"
+R"GSRT(    __m512i t11 = _mm512_inserti64x4(_mm512_castsi256_si512(t5), t6, 1);
     __m512i t12 = _mm512_inserti64x4(_mm512_castsi256_si512(t7), t8, 1);
     gs_x512_v_f32_8 r;
     r.r0 = _mm512_castsi512_ps(t9);
@@ -42607,8 +42753,7 @@ GS_X512_F gs_x512_v_f32_8 gs_x512_conv_i64_f32_8(gs_x512_v_i64_8 x) {
     r.r3 = _mm512_castsi512_ps(t12);
     return r;
 }
-)GSRT"
-R"GSRT(GS_X512_F gs_x512_v_f64_8 gs_x512_conv_i64_f64_8(gs_x512_v_i64_8 x) {
+GS_X512_F gs_x512_v_f64_8 gs_x512_conv_i64_f64_8(gs_x512_v_i64_8 x) {
     gs_x512_v_f64_8 r;
     r.r0 = _mm512_cvtepi64_pd(x.r0);
     r.r1 = _mm512_cvtepi64_pd(x.r1);
@@ -42784,7 +42929,8 @@ GS_X512_F gs_x512_v_f64_8 gs_x512_conv_f32_f64_8(gs_x512_v_f32_8 x) {
     r.r7 = _mm512_cvtps_pd(_mm256_castsi256_ps(_mm512_extracti64x4_epi64(_mm512_castps_si512(x.r3), 1)));
     return r;
 }
-GS_X512_SLOW gs_x512_v_i8_8 gs_x512_conv_f64_i8_8(gs_x512_v_f64_8 x) {
+)GSRT"
+R"GSRT(GS_X512_SLOW gs_x512_v_i8_8 gs_x512_conv_f64_i8_8(gs_x512_v_f64_8 x) {
     double xa[64];
     int8_t ra[64];
     gs_x512_store_f64_8(xa, x);
@@ -42794,8 +42940,7 @@ GS_X512_SLOW gs_x512_v_i8_8 gs_x512_conv_f64_i8_8(gs_x512_v_f64_8 x) {
 GS_X512_SLOW gs_x512_v_u8_8 gs_x512_conv_f64_u8_8(gs_x512_v_f64_8 x) {
     double xa[64];
     uint8_t ra[64];
-)GSRT"
-R"GSRT(    gs_x512_store_f64_8(xa, x);
+    gs_x512_store_f64_8(xa, x);
     for (int l = 0; l < 64; l++) ra[l] = (uint8_t)xa[l];
     return gs_x512_load_u8_8(ra);
 }
@@ -45886,25 +46031,41 @@ GS_X512_F int8_t gs_x512_get_i8_16(gs_x512_v_i8_16 v, int l) {
     gs_x512_store_i8_16(a, v);
     return a[l];
 }
-#define gs_x512_get_u8_16 gs_x512_get_i8_16
+GS_X512_F uint8_t gs_x512_get_u8_16(gs_x512_v_u8_16 v, int l) {
+    uint8_t a[32];
+    gs_x512_store_u8_16(a, v);
+    return a[l];
+}
 GS_X512_F int16_t gs_x512_get_i16_16(gs_x512_v_i16_16 v, int l) {
     int16_t a[32];
     gs_x512_store_i16_16(a, v);
     return a[l];
 }
-#define gs_x512_get_u16_16 gs_x512_get_i16_16
+GS_X512_F uint16_t gs_x512_get_u16_16(gs_x512_v_u16_16 v, int l) {
+    uint16_t a[32];
+    gs_x512_store_u16_16(a, v);
+    return a[l];
+}
 GS_X512_F int32_t gs_x512_get_i32_16(gs_x512_v_i32_16 v, int l) {
     int32_t a[32];
     gs_x512_store_i32_16(a, v);
     return a[l];
 }
-#define gs_x512_get_u32_16 gs_x512_get_i32_16
+GS_X512_F uint32_t gs_x512_get_u32_16(gs_x512_v_u32_16 v, int l) {
+    uint32_t a[32];
+    gs_x512_store_u32_16(a, v);
+    return a[l];
+}
 GS_X512_F int64_t gs_x512_get_i64_16(gs_x512_v_i64_16 v, int l) {
     int64_t a[32];
     gs_x512_store_i64_16(a, v);
     return a[l];
 }
-#define gs_x512_get_u64_16 gs_x512_get_i64_16
+GS_X512_F uint64_t gs_x512_get_u64_16(gs_x512_v_u64_16 v, int l) {
+    uint64_t a[32];
+    gs_x512_store_u64_16(a, v);
+    return a[l];
+}
 GS_X512_F float gs_x512_get_f32_16(gs_x512_v_f32_16 v, int l) {
     float a[32];
     gs_x512_store_f32_16(a, v);
@@ -45951,7 +46112,8 @@ GS_X512_F gs_x512_v_f64_16 gs_x512_sqrt_f64_16(gs_x512_v_f64_16 a) {
     r.r3 = _mm512_sqrt_pd(a.r3);
     return r;
 }
-GS_X512_F gs_x512_v_f32_16 gs_x512_abs_f32_16(gs_x512_v_f32_16 a) {
+)GSRT"
+R"GSRT(GS_X512_F gs_x512_v_f32_16 gs_x512_abs_f32_16(gs_x512_v_f32_16 a) {
     gs_x512_v_f32_16 r;
     r.r0 = _mm512_andnot_ps(_mm512_set1_ps(-0.0f), a.r0);
     r.r1 = _mm512_andnot_ps(_mm512_set1_ps(-0.0f), a.r1);
@@ -45960,8 +46122,7 @@ GS_X512_F gs_x512_v_f32_16 gs_x512_abs_f32_16(gs_x512_v_f32_16 a) {
 GS_X512_F gs_x512_v_f64_16 gs_x512_abs_f64_16(gs_x512_v_f64_16 a) {
     gs_x512_v_f64_16 r;
     r.r0 = _mm512_andnot_pd(_mm512_set1_pd(-0.0), a.r0);
-)GSRT"
-R"GSRT(    r.r1 = _mm512_andnot_pd(_mm512_set1_pd(-0.0), a.r1);
+    r.r1 = _mm512_andnot_pd(_mm512_set1_pd(-0.0), a.r1);
     r.r2 = _mm512_andnot_pd(_mm512_set1_pd(-0.0), a.r2);
     r.r3 = _mm512_andnot_pd(_mm512_set1_pd(-0.0), a.r3);
     return r;
@@ -46101,15 +46262,15 @@ GS_X512_F gs_x512_v_i32_16 gs_x512_loadf_m_i32_16(const void *p, int64_t s, int6
     return gs_x512_load_i32_16(ra);
 }
 #define gs_x512_loadf_m_u32_16 gs_x512_loadf_m_i32_16
-GS_X512_F gs_x512_v_i64_16 gs_x512_loadf_m_i64_16(const void *p, int64_t s, int64_t o, int64_t b, int64_t n, gs_x512_m_16 m) {
+)GSRT"
+R"GSRT(GS_X512_F gs_x512_v_i64_16 gs_x512_loadf_m_i64_16(const void *p, int64_t s, int64_t o, int64_t b, int64_t n, gs_x512_m_16 m) {
     int64_t ra[32];
     if ((uint64_t)b < (uint64_t)n && (uint64_t)(n - b) >= 32u) return gs_x512_loadf_i64_16(p, s, o, b);
     gs_xlanes_ldf(ra, (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o, s, gs_x512_mbits_16(m), 32, sizeof(ra[0]));
     return gs_x512_load_i64_16(ra);
 }
 #define gs_x512_loadf_m_u64_16 gs_x512_loadf_m_i64_16
-)GSRT"
-R"GSRT(GS_X512_F gs_x512_v_f32_16 gs_x512_loadf_m_f32_16(const void *p, int64_t s, int64_t o, int64_t b, int64_t n, gs_x512_m_16 m) {
+GS_X512_F gs_x512_v_f32_16 gs_x512_loadf_m_f32_16(const void *p, int64_t s, int64_t o, int64_t b, int64_t n, gs_x512_m_16 m) {
     float ra[32];
     if ((uint64_t)b < (uint64_t)n && (uint64_t)(n - b) >= 32u) return gs_x512_loadf_f32_16(p, s, o, b);
     gs_xlanes_ldf(ra, (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o, s, gs_x512_mbits_16(m), 32, sizeof(ra[0]));
@@ -46236,7 +46397,8 @@ GS_X512_F void gs_x512_storef_m_f32_16(void *p, int64_t s, int64_t o, int64_t b,
     if ((uint64_t)s <= 0x7fffffffu / 32u) {
     __m512i t1 = _mm512_mullo_epi32(_mm512_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15), _mm512_set1_epi32((int)s));
         _mm512_mask_i32scatter_ps((void *)(a + 0u * (uintptr_t)s), (__mmask16)m, t1, v.r0, 1);
-        _mm512_mask_i32scatter_ps((void *)(a + 16u * (uintptr_t)s), (__mmask16)(m >> 16), t1, v.r1, 1);
+)GSRT"
+R"GSRT(        _mm512_mask_i32scatter_ps((void *)(a + 16u * (uintptr_t)s), (__mmask16)(m >> 16), t1, v.r1, 1);
         return;
     }
     { float va[32];
@@ -46246,8 +46408,7 @@ GS_X512_F void gs_x512_storef_m_f32_16(void *p, int64_t s, int64_t o, int64_t b,
 GS_X512_F void gs_x512_storef_m_f64_16(void *p, int64_t s, int64_t o, int64_t b, gs_x512_m_16 m, gs_x512_v_f64_16 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
     if ((uint64_t)s <= 0x7fffffffu / 32u) {
-)GSRT"
-R"GSRT(    __m256i t1 = _mm256_mullo_epi32(_mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7), _mm256_set1_epi32((int)s));
+    __m256i t1 = _mm256_mullo_epi32(_mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7), _mm256_set1_epi32((int)s));
         _mm512_mask_i32scatter_pd((void *)(a + 0u * (uintptr_t)s), (__mmask8)m, t1, v.r0, 1);
         _mm512_mask_i32scatter_pd((void *)(a + 8u * (uintptr_t)s), (__mmask8)(m >> 8), t1, v.r1, 1);
         _mm512_mask_i32scatter_pd((void *)(a + 16u * (uintptr_t)s), (__mmask8)(m >> 16), t1, v.r2, 1);
@@ -46416,7 +46577,8 @@ GS_X512_F gs_x512_v_i16_16 gs_x512_conv_i64_i16_16(gs_x512_v_i64_16 x) {
     __m128i t4 = _mm512_cvtepi64_epi16(x.r3);
     __m256i t5 = _mm256_inserti128_si256(_mm256_castsi128_si256(t1), t2, 1);
     __m256i t6 = _mm256_inserti128_si256(_mm256_castsi128_si256(t3), t4, 1);
-    __m512i t7 = _mm512_inserti64x4(_mm512_castsi256_si512(t5), t6, 1);
+)GSRT"
+R"GSRT(    __m512i t7 = _mm512_inserti64x4(_mm512_castsi256_si512(t5), t6, 1);
     return t7;
 }
 #define gs_x512_conv_i64_u16_16 gs_x512_conv_i64_i16_16
@@ -46427,8 +46589,7 @@ GS_X512_F gs_x512_v_i32_16 gs_x512_conv_i64_i32_16(gs_x512_v_i64_16 x) {
     __m256i t4 = _mm512_cvtepi64_epi32(x.r3);
     __m512i t5 = _mm512_inserti64x4(_mm512_castsi256_si512(t1), t2, 1);
     __m512i t6 = _mm512_inserti64x4(_mm512_castsi256_si512(t3), t4, 1);
-)GSRT"
-R"GSRT(    gs_x512_v_i32_16 r;
+    gs_x512_v_i32_16 r;
     r.r0 = t5;
     r.r1 = t6;
     return r;
@@ -46617,7 +46778,8 @@ GS_X512_SLOW gs_x512_v_u32_16 gs_x512_conv_f64_u32_16(gs_x512_v_f64_16 x) {
     double xa[32];
     uint32_t ra[32];
     gs_x512_store_f64_16(xa, x);
-    for (int l = 0; l < 32; l++) ra[l] = (uint32_t)xa[l];
+)GSRT"
+R"GSRT(    for (int l = 0; l < 32; l++) ra[l] = (uint32_t)xa[l];
     return gs_x512_load_u32_16(ra);
 }
 GS_X512_SLOW gs_x512_v_i64_16 gs_x512_conv_f64_i64_16(gs_x512_v_f64_16 x) {
@@ -46634,8 +46796,7 @@ GS_X512_SLOW gs_x512_v_u64_16 gs_x512_conv_f64_u64_16(gs_x512_v_f64_16 x) {
     for (int l = 0; l < 32; l++) ra[l] = (uint64_t)xa[l];
     return gs_x512_load_u64_16(ra);
 }
-)GSRT"
-R"GSRT(GS_X512_F gs_x512_v_f32_16 gs_x512_conv_f64_f32_16(gs_x512_v_f64_16 x) {
+GS_X512_F gs_x512_v_f32_16 gs_x512_conv_f64_f32_16(gs_x512_v_f64_16 x) {
     __m256i t1 = _mm256_castps_si256(_mm512_cvtpd_ps(x.r0));
     __m256i t2 = _mm256_castps_si256(_mm512_cvtpd_ps(x.r1));
     __m256i t3 = _mm256_castps_si256(_mm512_cvtpd_ps(x.r2));
@@ -46754,12 +46915,12 @@ GS_X512_SLOW gs_x512_v_i64_16 gs_x512_f2il_f64_i64_16(gs_x512_v_f64_16 x) {
 }
 GS_X512_F gs_x512_v_i64_16 gs_x512_f2i_f64_i64_16(gs_x512_v_f64_16 x) {
     __m512d lo = _mm512_set1_pd(-2147483648.0), hi = _mm512_set1_pd(2147483648.0);
-    if (((_mm512_cmp_pd_mask(x.r0, lo, _CMP_GE_OQ) & _mm512_cmp_pd_mask(x.r0, hi, _CMP_LT_OQ)) & 0xffu) == 0xffu && ((_mm512_cmp_pd_mask(x.r1, lo, _CMP_GE_OQ) & _mm512_cmp_pd_mask(x.r1, hi, _CMP_LT_OQ)) & 0xffu) == 0xffu && ((_mm512_cmp_pd_mask(x.r2, lo, _CMP_GE_OQ) & _mm512_cmp_pd_mask(x.r2, hi, _CMP_LT_OQ)) & 0xffu) == 0xffu && ((_mm512_cmp_pd_mask(x.r3, lo, _CMP_GE_OQ) & _mm512_cmp_pd_mask(x.r3, hi, _CMP_LT_OQ)) & 0xffu) == 0xffu) return gs_x512_conv_i32_i64_16(gs_x512_cvtt_f64_16(x));
+)GSRT"
+R"GSRT(    if (((_mm512_cmp_pd_mask(x.r0, lo, _CMP_GE_OQ) & _mm512_cmp_pd_mask(x.r0, hi, _CMP_LT_OQ)) & 0xffu) == 0xffu && ((_mm512_cmp_pd_mask(x.r1, lo, _CMP_GE_OQ) & _mm512_cmp_pd_mask(x.r1, hi, _CMP_LT_OQ)) & 0xffu) == 0xffu && ((_mm512_cmp_pd_mask(x.r2, lo, _CMP_GE_OQ) & _mm512_cmp_pd_mask(x.r2, hi, _CMP_LT_OQ)) & 0xffu) == 0xffu && ((_mm512_cmp_pd_mask(x.r3, lo, _CMP_GE_OQ) & _mm512_cmp_pd_mask(x.r3, hi, _CMP_LT_OQ)) & 0xffu) == 0xffu) return gs_x512_conv_i32_i64_16(gs_x512_cvtt_f64_16(x));
     return gs_x512_f2il_f64_i64_16(x);
 }
 #define gs_x512_f2i_f64_u64_16 gs_x512_f2i_f64_i64_16
-)GSRT"
-R"GSRT(#define gs_x512_cast_i8_i8_16(x) (x)
+#define gs_x512_cast_i8_i8_16(x) (x)
 #define gs_x512_cast_i8_u8_16(x) (x)
 #define gs_x512_cast_u8_i8_16(x) (x)
 #define gs_x512_cast_u8_u8_16(x) (x)
@@ -46941,7 +47102,8 @@ GS_X512_F gs_x512_v_u8_16 gs_x512_gather_u8_u32_16(const void *p, int64_t n, gs_
     { uint8_t ra[32];
     int64_t ia[32];
     gs_x512_store_i64_16(ia, gs_x512_conv_u32_i64_16(i));
-    gs_xgather(ra, (uintptr_t)p, sizeof(ra[0]), ia, gs_x512_mbits_16(m), 32, sizeof(ra[0]));
+)GSRT"
+R"GSRT(    gs_xgather(ra, (uintptr_t)p, sizeof(ra[0]), ia, gs_x512_mbits_16(m), 32, sizeof(ra[0]));
     (void)n;
     return gs_x512_load_u8_16(ra); }
 }
@@ -46953,8 +47115,7 @@ GS_X512_F gs_x512_v_u8_16 gs_x512_gather_u8_i64_16(const void *p, int64_t n, gs_
     (void)n;
     return gs_x512_load_u8_16(ra); }
 }
-)GSRT"
-R"GSRT(GS_X512_F gs_x512_v_u8_16 gs_x512_gather_u8_u64_16(const void *p, int64_t n, gs_x512_v_u64_16 i, gs_x512_m_16 m) {
+GS_X512_F gs_x512_v_u8_16 gs_x512_gather_u8_u64_16(const void *p, int64_t n, gs_x512_v_u64_16 i, gs_x512_m_16 m) {
     { uint8_t ra[32];
     int64_t ia[32];
     gs_x512_store_i64_16(ia, gs_x512_conv_u64_i64_16(i));
@@ -47118,7 +47279,8 @@ GS_X512_F gs_x512_v_i32_16 gs_x512_gather_i32_u16_16(const void *p, int64_t n, g
     { int32_t ra[32];
     int64_t ia[32];
     gs_x512_store_i64_16(ia, gs_x512_conv_u16_i64_16(i));
-    gs_xgather(ra, (uintptr_t)p, sizeof(ra[0]), ia, gs_x512_mbits_16(m), 32, sizeof(ra[0]));
+)GSRT"
+R"GSRT(    gs_xgather(ra, (uintptr_t)p, sizeof(ra[0]), ia, gs_x512_mbits_16(m), 32, sizeof(ra[0]));
     (void)n;
     return gs_x512_load_i32_16(ra); }
 }
@@ -47130,8 +47292,7 @@ GS_X512_F gs_x512_v_i32_16 gs_x512_gather_i32_i32_16(const void *p, int64_t n, g
     (void)n;
     return gs_x512_load_i32_16(ra); }
 }
-)GSRT"
-R"GSRT(GS_X512_F gs_x512_v_i32_16 gs_x512_gather_i32_u32_16(const void *p, int64_t n, gs_x512_v_u32_16 i, gs_x512_m_16 m) {
+GS_X512_F gs_x512_v_i32_16 gs_x512_gather_i32_u32_16(const void *p, int64_t n, gs_x512_v_u32_16 i, gs_x512_m_16 m) {
     { int32_t ra[32];
     int64_t ia[32];
     gs_x512_store_i64_16(ia, gs_x512_conv_u32_i64_16(i));
@@ -47295,7 +47456,8 @@ GS_X512_F gs_x512_v_u64_16 gs_x512_gather_u64_u8_16(const void *p, int64_t n, gs
     { uint64_t ra[32];
     int64_t ia[32];
     gs_x512_store_i64_16(ia, gs_x512_conv_u8_i64_16(i));
-    gs_xgather(ra, (uintptr_t)p, sizeof(ra[0]), ia, gs_x512_mbits_16(m), 32, sizeof(ra[0]));
+)GSRT"
+R"GSRT(    gs_xgather(ra, (uintptr_t)p, sizeof(ra[0]), ia, gs_x512_mbits_16(m), 32, sizeof(ra[0]));
     (void)n;
     return gs_x512_load_u64_16(ra); }
 }
@@ -47307,8 +47469,7 @@ GS_X512_F gs_x512_v_u64_16 gs_x512_gather_u64_i16_16(const void *p, int64_t n, g
     (void)n;
     return gs_x512_load_u64_16(ra); }
 }
-)GSRT"
-R"GSRT(GS_X512_F gs_x512_v_u64_16 gs_x512_gather_u64_u16_16(const void *p, int64_t n, gs_x512_v_u16_16 i, gs_x512_m_16 m) {
+GS_X512_F gs_x512_v_u64_16 gs_x512_gather_u64_u16_16(const void *p, int64_t n, gs_x512_v_u16_16 i, gs_x512_m_16 m) {
     { uint64_t ra[32];
     int64_t ia[32];
     gs_x512_store_i64_16(ia, gs_x512_conv_u16_i64_16(i));
@@ -47472,7 +47633,8 @@ GS_X512_F gs_x512_v_f64_16 gs_x512_gather_f64_u64_16(const void *p, int64_t n, g
     { double ra[32];
     int64_t ia[32];
     gs_x512_store_i64_16(ia, gs_x512_conv_u64_i64_16(i));
-    gs_xgather(ra, (uintptr_t)p, sizeof(ra[0]), ia, gs_x512_mbits_16(m), 32, sizeof(ra[0]));
+)GSRT"
+R"GSRT(    gs_xgather(ra, (uintptr_t)p, sizeof(ra[0]), ia, gs_x512_mbits_16(m), 32, sizeof(ra[0]));
     (void)n;
     return gs_x512_load_f64_16(ra); }
 }
@@ -47484,8 +47646,7 @@ GS_X512_F gs_x512_v_i8_16 gs_x512_gatherf_i8_i8_16(const void *p, int64_t n, int
     (void)n;
     return gs_x512_load_i8_16(ra); }
 }
-)GSRT"
-R"GSRT(GS_X512_F gs_x512_v_i8_16 gs_x512_gatherf_i8_u8_16(const void *p, int64_t n, int64_t s, int64_t o, gs_x512_v_u8_16 i, gs_x512_m_16 m) {
+GS_X512_F gs_x512_v_i8_16 gs_x512_gatherf_i8_u8_16(const void *p, int64_t n, int64_t s, int64_t o, gs_x512_v_u8_16 i, gs_x512_m_16 m) {
     { int8_t ra[32];
     int64_t ia[32];
     gs_x512_store_i64_16(ia, gs_x512_conv_u8_i64_16(i));
@@ -47638,7 +47799,8 @@ GS_X512_F gs_x512_v_i16_16 gs_x512_gatherf_i16_u16_16(const void *p, int64_t n, 
     return gs_x512_load_i16_16(ra); }
 }
 GS_X512_F gs_x512_v_i16_16 gs_x512_gatherf_i16_i32_16(const void *p, int64_t n, int64_t s, int64_t o, gs_x512_v_i32_16 i, gs_x512_m_16 m) {
-    { int16_t ra[32];
+)GSRT"
+R"GSRT(    { int16_t ra[32];
     int64_t ia[32];
     gs_x512_store_i64_16(ia, gs_x512_conv_i32_i64_16(i));
     gs_xgather(ra, (uintptr_t)p + (uintptr_t)o, s, ia, gs_x512_mbits_16(m), 32, sizeof(ra[0]));
@@ -47649,8 +47811,7 @@ GS_X512_F gs_x512_v_i16_16 gs_x512_gatherf_i16_u32_16(const void *p, int64_t n, 
     { int16_t ra[32];
     int64_t ia[32];
     gs_x512_store_i64_16(ia, gs_x512_conv_u32_i64_16(i));
-)GSRT"
-R"GSRT(    gs_xgather(ra, (uintptr_t)p + (uintptr_t)o, s, ia, gs_x512_mbits_16(m), 32, sizeof(ra[0]));
+    gs_xgather(ra, (uintptr_t)p + (uintptr_t)o, s, ia, gs_x512_mbits_16(m), 32, sizeof(ra[0]));
     (void)n;
     return gs_x512_load_i16_16(ra); }
 }
@@ -47804,7 +47965,8 @@ GS_X512_F gs_x512_v_u32_16 gs_x512_gatherf_u32_i8_16(const void *p, int64_t n, i
     gs_x512_store_i64_16(ia, gs_x512_conv_i8_i64_16(i));
     gs_xgather(ra, (uintptr_t)p + (uintptr_t)o, s, ia, gs_x512_mbits_16(m), 32, sizeof(ra[0]));
     (void)n;
-    return gs_x512_load_u32_16(ra); }
+)GSRT"
+R"GSRT(    return gs_x512_load_u32_16(ra); }
 }
 GS_X512_F gs_x512_v_u32_16 gs_x512_gatherf_u32_u8_16(const void *p, int64_t n, int64_t s, int64_t o, gs_x512_v_u8_16 i, gs_x512_m_16 m) {
     { uint32_t ra[32];
@@ -47814,8 +47976,7 @@ GS_X512_F gs_x512_v_u32_16 gs_x512_gatherf_u32_u8_16(const void *p, int64_t n, i
     (void)n;
     return gs_x512_load_u32_16(ra); }
 }
-)GSRT"
-R"GSRT(GS_X512_F gs_x512_v_u32_16 gs_x512_gatherf_u32_i16_16(const void *p, int64_t n, int64_t s, int64_t o, gs_x512_v_i16_16 i, gs_x512_m_16 m) {
+GS_X512_F gs_x512_v_u32_16 gs_x512_gatherf_u32_i16_16(const void *p, int64_t n, int64_t s, int64_t o, gs_x512_v_i16_16 i, gs_x512_m_16 m) {
     { uint32_t ra[32];
     int64_t ia[32];
     gs_x512_store_i64_16(ia, gs_x512_conv_i16_i64_16(i));
@@ -47970,7 +48131,8 @@ GS_X512_F gs_x512_v_u64_16 gs_x512_gatherf_u64_i32_16(const void *p, int64_t n, 
 GS_X512_F gs_x512_v_u64_16 gs_x512_gatherf_u64_u32_16(const void *p, int64_t n, int64_t s, int64_t o, gs_x512_v_u32_16 i, gs_x512_m_16 m) {
     { uint64_t ra[32];
     int64_t ia[32];
-    gs_x512_store_i64_16(ia, gs_x512_conv_u32_i64_16(i));
+)GSRT"
+R"GSRT(    gs_x512_store_i64_16(ia, gs_x512_conv_u32_i64_16(i));
     gs_xgather(ra, (uintptr_t)p + (uintptr_t)o, s, ia, gs_x512_mbits_16(m), 32, sizeof(ra[0]));
     (void)n;
     return gs_x512_load_u64_16(ra); }
@@ -47978,8 +48140,7 @@ GS_X512_F gs_x512_v_u64_16 gs_x512_gatherf_u64_u32_16(const void *p, int64_t n, 
 GS_X512_F gs_x512_v_u64_16 gs_x512_gatherf_u64_i64_16(const void *p, int64_t n, int64_t s, int64_t o, gs_x512_v_i64_16 i, gs_x512_m_16 m) {
     { uint64_t ra[32];
     int64_t ia[32];
-)GSRT"
-R"GSRT(    gs_x512_store_i64_16(ia, gs_x512_conv_i64_i64_16(i));
+    gs_x512_store_i64_16(ia, gs_x512_conv_i64_i64_16(i));
     gs_xgather(ra, (uintptr_t)p + (uintptr_t)o, s, ia, gs_x512_mbits_16(m), 32, sizeof(ra[0]));
     (void)n;
     return gs_x512_load_u64_16(ra); }
@@ -48131,14 +48292,14 @@ GS_X512_F gs_x512_v_f64_16 gs_x512_lin2f_f64_16(int64_t b, int64_t s) {
     return gs_x512_conv_i64_f64_16(gs_x512_lin_i64_16((uint64_t)b, (uint64_t)s));
 }
 #define gs_x512_q2f_f32_16 gs_x512_conv_i64_f32_16
-#define gs_x512_q2f_f64_16 gs_x512_conv_i64_f64_16
+)GSRT"
+R"GSRT(#define gs_x512_q2f_f64_16 gs_x512_conv_i64_f64_16
 GS_X512_F void gs_x512_idx_i8_16(gs_x512_v_i8_16 i, int64_t n, gs_x512_m_16 m, const char *f, int ln) {
     gs_x512_m_16 ok = gs_x512_lt_u8_16(i, gs_x512_splat_u8_16((uint8_t)((uint64_t)n > (uint64_t)0x7fu ? (uint64_t)0x7fu + 1 : (uint64_t)n)));
     gs_x512_m_16 bad = gs_x512_mandn_16(m, ok);
     if (gs_x512_any_16(bad)) {
         int8_t ia[32];
-)GSRT"
-R"GSRT(        uint64_t mb = gs_x512_mbits_16(bad);
+        uint64_t mb = gs_x512_mbits_16(bad);
         gs_x512_store_i8_16(ia, i);
         for (int l = 0; l < 32; l++) if ((mb >> l) & 1) gs_idxfail((int64_t)ia[l], n, f, ln);
     }
@@ -48305,7 +48466,8 @@ GS_X512_F gs_x512_v_i64_32 gs_x512_zero_i64_32(void) {
     r.r1 = _mm512_setzero_si512();
     return r;
 }
-#define gs_x512_zero_u64_32 gs_x512_zero_i64_32
+)GSRT"
+R"GSRT(#define gs_x512_zero_u64_32 gs_x512_zero_i64_32
 GS_X512_F gs_x512_v_f32_32 gs_x512_zero_f32_32(void) {
     return _mm512_setzero_ps();
 }
@@ -48318,8 +48480,7 @@ GS_X512_F gs_x512_v_f64_32 gs_x512_zero_f64_32(void) {
 GS_X512_F gs_x512_v_i8_32 gs_x512_iota_i8_32(void) {
     return _mm_setr_epi32(50462976, 117835012, 185207048, 252579084);
 }
-)GSRT"
-R"GSRT(#define gs_x512_iota_u8_32 gs_x512_iota_i8_32
+#define gs_x512_iota_u8_32 gs_x512_iota_i8_32
 GS_X512_F gs_x512_v_i16_32 gs_x512_iota_i16_32(void) {
     return _mm256_setr_epi32(65536, 196610, 327684, 458758, 589832, 720906, 851980, 983054);
 }
@@ -48488,7 +48649,8 @@ GS_X512_SLOW gs_x512_v_i16_32 gs_x512_div_i16_32(gs_x512_v_i16_32 a, gs_x512_v_i
     int16_t ba[16];
     int16_t ra[16];
     gs_x512_store_i16_32(aa, a);
-    gs_x512_store_i16_32(ba, b);
+)GSRT"
+R"GSRT(    gs_x512_store_i16_32(ba, b);
     for (int l = 0; l < 16; l++) ra[l] = (int16_t)(aa[l] / ba[l]);
     return gs_x512_load_i16_32(ra);
 }
@@ -48499,8 +48661,7 @@ GS_X512_SLOW gs_x512_v_u16_32 gs_x512_div_u16_32(gs_x512_v_u16_32 a, gs_x512_v_u
     uint16_t ba[16];
     uint16_t ra[16];
     gs_x512_store_u16_32(aa, a);
-)GSRT"
-R"GSRT(    gs_x512_store_u16_32(ba, b);
+    gs_x512_store_u16_32(ba, b);
     for (int l = 0; l < 16; l++) ra[l] = (uint16_t)(aa[l] / ba[l]);
     return gs_x512_load_u16_32(ra);
 }
@@ -48691,7 +48852,8 @@ GS_X512_F gs_x512_v_i8_32 gs_x512_shl_i8_32(gs_x512_v_i8_32 a, gs_x512_v_i8_32 n
     return _mm_and_si128(_mm_sll_epi16(a, c), t1);
 }
 #define gs_x512_shl_u8_32 gs_x512_shl_i8_32
-GS_X512_F gs_x512_v_i16_32 gs_x512_shl_i16_32(gs_x512_v_i16_32 a, gs_x512_v_i16_32 b) {
+)GSRT"
+R"GSRT(GS_X512_F gs_x512_v_i16_32 gs_x512_shl_i16_32(gs_x512_v_i16_32 a, gs_x512_v_i16_32 b) {
     return _mm256_sllv_epi16(a, _mm256_and_si256(b, _mm256_set1_epi16((short)(15))));
 }
 #define gs_x512_shl_u16_32 gs_x512_shl_i16_32
@@ -48699,8 +48861,7 @@ GS_X512_F gs_x512_v_i32_32 gs_x512_shl_i32_32(gs_x512_v_i32_32 a, gs_x512_v_i32_
     return _mm512_sllv_epi32(a, _mm512_and_si512(b, _mm512_set1_epi32((int)(31))));
 }
 #define gs_x512_shl_u32_32 gs_x512_shl_i32_32
-)GSRT"
-R"GSRT(GS_X512_F gs_x512_v_i64_32 gs_x512_shl_i64_32(gs_x512_v_i64_32 a, gs_x512_v_i64_32 b) {
+GS_X512_F gs_x512_v_i64_32 gs_x512_shl_i64_32(gs_x512_v_i64_32 a, gs_x512_v_i64_32 b) {
     gs_x512_v_i64_32 r;
     r.r0 = _mm512_sllv_epi64(a.r0, _mm512_and_si512(b.r0, _mm512_set1_epi64((long long)(63))));
     r.r1 = _mm512_sllv_epi64(a.r1, _mm512_and_si512(b.r1, _mm512_set1_epi64((long long)(63))));
@@ -48867,7 +49028,8 @@ GS_X512_F gs_x512_v_i32_32 gs_x512_divk_i32_32(gs_x512_v_i32_32 a, int32_t d) {
     if (d > 0 && (d & (d - 1)) == 0) {
         int k = 0;
         while (((uint32_t)d >> k) != 1) k++;
-        {
+)GSRT"
+R"GSRT(        {
         __m128i c = _mm_cvtsi32_si128(k);
         __m128i cb = _mm_cvtsi32_si128(32 - k);
     __m512i t1 = _mm512_add_epi32(a, _mm512_srl_epi32(_mm512_srai_epi32(a, 31), cb));
@@ -48877,8 +49039,7 @@ GS_X512_F gs_x512_v_i32_32 gs_x512_divk_i32_32(gs_x512_v_i32_32 a, int32_t d) {
     gs_x512_v_f64_32 q = gs_x512_div_f64_32(gs_x512_conv_i32_f64_32(a), gs_x512_splat_f64_32((double)d));
     return gs_x512_conv_i32_i32_32(gs_x512_cvtt_f64_32(q));
 }
-)GSRT"
-R"GSRT(GS_X512_F gs_x512_v_f64_32 gs_x512_conv_u32_f64_32(gs_x512_v_u32_32 x) {
+GS_X512_F gs_x512_v_f64_32 gs_x512_conv_u32_f64_32(gs_x512_v_u32_32 x) {
     gs_x512_v_f64_32 r;
     r.r0 = _mm512_cvtepu32_pd(_mm512_castsi512_si256(x));
     r.r1 = _mm512_cvtepu32_pd(_mm512_extracti64x4_epi64(x, 1));
@@ -49029,15 +49190,15 @@ GS_X512_SLOW gs_x512_v_u16_32 gs_x512_divl_u16_32(gs_x512_v_u16_32 a, gs_x512_v_
     uint16_t aa[16], ba[16], ra[16];
     uint64_t mb = gs_x512_mbits_32(m);
     gs_x512_store_u16_32(aa, a);
-    gs_x512_store_u16_32(ba, b);
+)GSRT"
+R"GSRT(    gs_x512_store_u16_32(ba, b);
     for (int l = 0; l < 16; l++) ra[l] = (mb >> l) & 1 ? (uint16_t)gs_div_u16(aa[l], ba[l], f, ln) : 0;
     return gs_x512_load_u16_32(ra);
 }
 GS_X512_SLOW gs_x512_v_i32_32 gs_x512_divl_i32_32(gs_x512_v_i32_32 a, gs_x512_v_i32_32 b, gs_x512_m_32 m, const char *f, int ln) {
     int32_t aa[16], ba[16], ra[16];
     uint64_t mb = gs_x512_mbits_32(m);
-)GSRT"
-R"GSRT(    gs_x512_store_i32_32(aa, a);
+    gs_x512_store_i32_32(aa, a);
     gs_x512_store_i32_32(ba, b);
     for (int l = 0; l < 16; l++) ra[l] = (mb >> l) & 1 ? (int32_t)gs_div_i32(aa[l], ba[l], f, ln) : 0;
     return gs_x512_load_i32_32(ra);
@@ -49197,15 +49358,15 @@ GS_X512_F gs_x512_m_32 gs_x512_gt_f32_32(gs_x512_v_f32_32 a, gs_x512_v_f32_32 b)
 }
 #define gs_x512_lt_f32_32(a, b) gs_x512_gt_f32_32(b, a)
 GS_X512_F gs_x512_m_32 gs_x512_gt_f64_32(gs_x512_v_f64_32 a, gs_x512_v_f64_32 b) {
-    return (__mmask16)((uint64_t)_mm512_cmp_pd_mask(a.r0, b.r0, _CMP_GT_OQ) | ((uint64_t)_mm512_cmp_pd_mask(a.r1, b.r1, _CMP_GT_OQ) << 8));
+)GSRT"
+R"GSRT(    return (__mmask16)((uint64_t)_mm512_cmp_pd_mask(a.r0, b.r0, _CMP_GT_OQ) | ((uint64_t)_mm512_cmp_pd_mask(a.r1, b.r1, _CMP_GT_OQ) << 8));
 }
 #define gs_x512_lt_f64_32(a, b) gs_x512_gt_f64_32(b, a)
 GS_X512_F gs_x512_m_32 gs_x512_ge_i8_32(gs_x512_v_i8_32 a, gs_x512_v_i8_32 b) {
     return (__mmask16)_mm_cmp_epi8_mask(a, b, _MM_CMPINT_NLT);
 }
 #define gs_x512_le_i8_32(a, b) gs_x512_ge_i8_32(b, a)
-)GSRT"
-R"GSRT(GS_X512_F gs_x512_m_32 gs_x512_ge_u8_32(gs_x512_v_u8_32 a, gs_x512_v_u8_32 b) {
+GS_X512_F gs_x512_m_32 gs_x512_ge_u8_32(gs_x512_v_u8_32 a, gs_x512_v_u8_32 b) {
     return (__mmask16)_mm_cmp_epu8_mask(a, b, _MM_CMPINT_NLT);
 }
 #define gs_x512_le_u8_32(a, b) gs_x512_ge_u8_32(b, a)
@@ -49352,15 +49513,15 @@ GS_X512_F gs_x512_v_i16_32 gs_x512_load_m_i16_32(const void *p, int64_t b, int64
     gs_xlanes_ld(ra, p, b, gs_x512_mbits_32(m), 16, sizeof(ra[0]));
     return gs_x512_load_i16_32(ra);
 }
-#define gs_x512_load_m_u16_32 gs_x512_load_m_i16_32
+)GSRT"
+R"GSRT(#define gs_x512_load_m_u16_32 gs_x512_load_m_i16_32
 GS_X512_F gs_x512_v_i32_32 gs_x512_load_m_i32_32(const void *p, int64_t b, int64_t n, gs_x512_m_32 m) {
     int32_t ra[16];
     if ((uint64_t)b < (uint64_t)n && (uint64_t)(n - b) >= 16u) return gs_x512_load_i32_32((const int32_t *)p + b);
     gs_xlanes_ld(ra, p, b, gs_x512_mbits_32(m), 16, sizeof(ra[0]));
     return gs_x512_load_i32_32(ra);
 }
-)GSRT"
-R"GSRT(#define gs_x512_load_m_u32_32 gs_x512_load_m_i32_32
+#define gs_x512_load_m_u32_32 gs_x512_load_m_i32_32
 GS_X512_F gs_x512_v_i64_32 gs_x512_load_m_i64_32(const void *p, int64_t b, int64_t n, gs_x512_m_32 m) {
     int64_t ra[16];
     if ((uint64_t)b < (uint64_t)n && (uint64_t)(n - b) >= 16u) return gs_x512_load_i64_32((const int64_t *)p + b);
@@ -49449,25 +49610,41 @@ GS_X512_F int8_t gs_x512_get_i8_32(gs_x512_v_i8_32 v, int l) {
     gs_x512_store_i8_32(a, v);
     return a[l];
 }
-#define gs_x512_get_u8_32 gs_x512_get_i8_32
+GS_X512_F uint8_t gs_x512_get_u8_32(gs_x512_v_u8_32 v, int l) {
+    uint8_t a[16];
+    gs_x512_store_u8_32(a, v);
+    return a[l];
+}
 GS_X512_F int16_t gs_x512_get_i16_32(gs_x512_v_i16_32 v, int l) {
     int16_t a[16];
     gs_x512_store_i16_32(a, v);
     return a[l];
 }
-#define gs_x512_get_u16_32 gs_x512_get_i16_32
+GS_X512_F uint16_t gs_x512_get_u16_32(gs_x512_v_u16_32 v, int l) {
+    uint16_t a[16];
+    gs_x512_store_u16_32(a, v);
+    return a[l];
+}
 GS_X512_F int32_t gs_x512_get_i32_32(gs_x512_v_i32_32 v, int l) {
     int32_t a[16];
     gs_x512_store_i32_32(a, v);
     return a[l];
 }
-#define gs_x512_get_u32_32 gs_x512_get_i32_32
+GS_X512_F uint32_t gs_x512_get_u32_32(gs_x512_v_u32_32 v, int l) {
+    uint32_t a[16];
+    gs_x512_store_u32_32(a, v);
+    return a[l];
+}
 GS_X512_F int64_t gs_x512_get_i64_32(gs_x512_v_i64_32 v, int l) {
     int64_t a[16];
     gs_x512_store_i64_32(a, v);
     return a[l];
 }
-#define gs_x512_get_u64_32 gs_x512_get_i64_32
+GS_X512_F uint64_t gs_x512_get_u64_32(gs_x512_v_u64_32 v, int l) {
+    uint64_t a[16];
+    gs_x512_store_u64_32(a, v);
+    return a[l];
+}
 GS_X512_F float gs_x512_get_f32_32(gs_x512_v_f32_32 v, int l) {
     float a[16];
     gs_x512_store_f32_32(a, v);
@@ -49521,7 +49698,8 @@ GS_X512_F gs_x512_v_f64_32 gs_x512_abs_f64_32(gs_x512_v_f64_32 a) {
 GS_X512_F gs_x512_v_f32_32 gs_x512_floor_f32_32(gs_x512_v_f32_32 a) {
     return _mm512_roundscale_ps(a, _MM_FROUND_TO_NEG_INF | _MM_FROUND_NO_EXC);
 }
-GS_X512_F gs_x512_v_f64_32 gs_x512_floor_f64_32(gs_x512_v_f64_32 a) {
+)GSRT"
+R"GSRT(GS_X512_F gs_x512_v_f64_32 gs_x512_floor_f64_32(gs_x512_v_f64_32 a) {
     gs_x512_v_f64_32 r;
     r.r0 = _mm512_roundscale_pd(a.r0, _MM_FROUND_TO_NEG_INF | _MM_FROUND_NO_EXC);
     r.r1 = _mm512_roundscale_pd(a.r1, _MM_FROUND_TO_NEG_INF | _MM_FROUND_NO_EXC);
@@ -49536,8 +49714,7 @@ GS_X512_F gs_x512_v_f64_32 gs_x512_ceil_f64_32(gs_x512_v_f64_32 a) {
     r.r1 = _mm512_roundscale_pd(a.r1, _MM_FROUND_TO_POS_INF | _MM_FROUND_NO_EXC);
     return r;
 }
-)GSRT"
-R"GSRT(GS_X512_F gs_x512_v_f32_32 gs_x512_trunc_f32_32(gs_x512_v_f32_32 a) {
+GS_X512_F gs_x512_v_f32_32 gs_x512_trunc_f32_32(gs_x512_v_f32_32 a) {
     return _mm512_roundscale_ps(a, _MM_FROUND_TO_ZERO | _MM_FROUND_NO_EXC);
 }
 GS_X512_F gs_x512_v_f64_32 gs_x512_trunc_f64_32(gs_x512_v_f64_32 a) {
@@ -49665,7 +49842,8 @@ GS_X512_F void gs_x512_storef_i16_32(void *p, int64_t s, int64_t o, int64_t b, g
 GS_X512_F void gs_x512_storef_i32_32(void *p, int64_t s, int64_t o, int64_t b, gs_x512_v_i32_32 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
     if ((uint64_t)s <= 0x7fffffffu / 16u) {
-    __m512i t1 = _mm512_mullo_epi32(_mm512_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15), _mm512_set1_epi32((int)s));
+)GSRT"
+R"GSRT(    __m512i t1 = _mm512_mullo_epi32(_mm512_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15), _mm512_set1_epi32((int)s));
         _mm512_i32scatter_epi32((void *)(a + 0u * (uintptr_t)s), t1, v, 1);
         return;
     }
@@ -49678,8 +49856,7 @@ GS_X512_F void gs_x512_storef_i64_32(void *p, int64_t s, int64_t o, int64_t b, g
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
     if ((uint64_t)s <= 0x7fffffffu / 16u) {
     __m256i t1 = _mm256_mullo_epi32(_mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7), _mm256_set1_epi32((int)s));
-)GSRT"
-R"GSRT(        _mm512_i32scatter_epi64((void *)(a + 0u * (uintptr_t)s), t1, v.r0, 1);
+        _mm512_i32scatter_epi64((void *)(a + 0u * (uintptr_t)s), t1, v.r0, 1);
         _mm512_i32scatter_epi64((void *)(a + 8u * (uintptr_t)s), t1, v.r1, 1);
         return;
     }
@@ -49828,7 +50005,8 @@ GS_X512_F gs_x512_v_f32_32 gs_x512_conv_i16_f32_32(gs_x512_v_i16_32 x) {
     gs_x512_v_i32_32 y = gs_x512_conv_i16_i32_32(x);
     return _mm512_cvtepi32_ps(y);
 }
-GS_X512_F gs_x512_v_i8_32 gs_x512_conv_u16_i8_32(gs_x512_v_u16_32 x) {
+)GSRT"
+R"GSRT(GS_X512_F gs_x512_v_i8_32 gs_x512_conv_u16_i8_32(gs_x512_v_u16_32 x) {
     __m128i t1 = _mm256_cvtepi16_epi8(x);
     return t1;
 }
@@ -49847,8 +50025,7 @@ GS_X512_F gs_x512_v_f32_32 gs_x512_conv_u16_f32_32(gs_x512_v_u16_32 x) {
     gs_x512_v_i32_32 y = gs_x512_conv_u16_i32_32(x);
     return _mm512_cvtepi32_ps(y);
 }
-)GSRT"
-R"GSRT(GS_X512_F gs_x512_v_i64_32 gs_x512_conv_i32_i64_32(gs_x512_v_i32_32 x) {
+GS_X512_F gs_x512_v_i64_32 gs_x512_conv_i32_i64_32(gs_x512_v_i32_32 x) {
     gs_x512_v_i64_32 r;
     r.r0 = _mm512_cvtepi32_epi64(_mm512_castsi512_si256(x));
     r.r1 = _mm512_cvtepi32_epi64(_mm512_extracti64x4_epi64(x, 1));
@@ -50033,7 +50210,8 @@ GS_X512_SLOW gs_x512_v_i16_32 gs_x512_conv_f64_i16_32(gs_x512_v_f64_32 x) {
     gs_x512_store_f64_32(xa, x);
     for (int l = 0; l < 16; l++) ra[l] = (int16_t)xa[l];
     return gs_x512_load_i16_32(ra);
-}
+)GSRT"
+R"GSRT(}
 GS_X512_SLOW gs_x512_v_u16_32 gs_x512_conv_f64_u16_32(gs_x512_v_f64_32 x) {
     double xa[16];
     uint16_t ra[16];
@@ -50055,8 +50233,7 @@ GS_X512_SLOW gs_x512_v_u32_32 gs_x512_conv_f64_u32_32(gs_x512_v_f64_32 x) {
     for (int l = 0; l < 16; l++) ra[l] = (uint32_t)xa[l];
     return gs_x512_load_u32_32(ra);
 }
-)GSRT"
-R"GSRT(GS_X512_SLOW gs_x512_v_i64_32 gs_x512_conv_f64_i64_32(gs_x512_v_f64_32 x) {
+GS_X512_SLOW gs_x512_v_i64_32 gs_x512_conv_f64_i64_32(gs_x512_v_f64_32 x) {
     double xa[16];
     int64_t ra[16];
     gs_x512_store_f64_32(xa, x);
@@ -50195,7 +50372,8 @@ GS_X512_F gs_x512_v_i64_32 gs_x512_f2i_f64_i64_32(gs_x512_v_f64_32 x) {
 #define gs_x512_cast_i32_i32_32(x) (x)
 #define gs_x512_cast_i32_u32_32(x) (x)
 GS_X512_F gs_x512_v_f32_32 gs_x512_cast_i32_f32_32(gs_x512_v_i32_32 x) {
-    return _mm512_castsi512_ps(x);
+)GSRT"
+R"GSRT(    return _mm512_castsi512_ps(x);
 }
 #define gs_x512_cast_u32_i32_32(x) (x)
 #define gs_x512_cast_u32_u32_32(x) (x)
@@ -50215,8 +50393,7 @@ GS_X512_F gs_x512_v_f64_32 gs_x512_cast_i64_f64_32(gs_x512_v_i64_32 x) {
 GS_X512_F gs_x512_v_f64_32 gs_x512_cast_u64_f64_32(gs_x512_v_u64_32 x) {
     gs_x512_v_f64_32 r;
     r.r0 = _mm512_castsi512_pd(x.r0);
-)GSRT"
-R"GSRT(    r.r1 = _mm512_castsi512_pd(x.r1);
+    r.r1 = _mm512_castsi512_pd(x.r1);
     return r;
 }
 GS_X512_F gs_x512_v_i32_32 gs_x512_cast_f32_i32_32(gs_x512_v_f32_32 x) {
@@ -50383,7 +50560,8 @@ GS_X512_F gs_x512_v_i16_32 gs_x512_gather_i16_u8_32(const void *p, int64_t n, gs
     (void)n;
     return gs_x512_load_i16_32(ra); }
 }
-GS_X512_F gs_x512_v_i16_32 gs_x512_gather_i16_i16_32(const void *p, int64_t n, gs_x512_v_i16_32 i, gs_x512_m_32 m) {
+)GSRT"
+R"GSRT(GS_X512_F gs_x512_v_i16_32 gs_x512_gather_i16_i16_32(const void *p, int64_t n, gs_x512_v_i16_32 i, gs_x512_m_32 m) {
     { int16_t ra[16];
     int64_t ia[16];
     gs_x512_store_i64_32(ia, gs_x512_conv_i16_i64_32(i));
@@ -50399,8 +50577,7 @@ GS_X512_F gs_x512_v_i16_32 gs_x512_gather_i16_u16_32(const void *p, int64_t n, g
     (void)n;
     return gs_x512_load_i16_32(ra); }
 }
-)GSRT"
-R"GSRT(GS_X512_F gs_x512_v_i16_32 gs_x512_gather_i16_i32_32(const void *p, int64_t n, gs_x512_v_i32_32 i, gs_x512_m_32 m) {
+GS_X512_F gs_x512_v_i16_32 gs_x512_gather_i16_i32_32(const void *p, int64_t n, gs_x512_v_i32_32 i, gs_x512_m_32 m) {
     { int16_t ra[16];
     int64_t ia[16];
     gs_x512_store_i64_32(ia, gs_x512_conv_i32_i64_32(i));
@@ -50559,7 +50736,8 @@ GS_X512_F gs_x512_v_i32_32 gs_x512_gather_i32_i32_32(const void *p, int64_t n, g
 GS_X512_F gs_x512_v_i32_32 gs_x512_gather_i32_u32_32(const void *p, int64_t n, gs_x512_v_u32_32 i, gs_x512_m_32 m) {
     if ((int64_t)n <= 0x7fffffff) {
         __m512i ix = gs_x512_conv_u32_i32_32(i);
-        return _mm512_mask_i32gather_epi32(_mm512_setzero_si512(), m, ix, p, 4);
+)GSRT"
+R"GSRT(        return _mm512_mask_i32gather_epi32(_mm512_setzero_si512(), m, ix, p, 4);
     }
     { int32_t ra[16];
     int64_t ia[16];
@@ -50576,8 +50754,7 @@ GS_X512_F gs_x512_v_i32_32 gs_x512_gather_i32_i64_32(const void *p, int64_t n, g
     { int32_t ra[16];
     int64_t ia[16];
     gs_x512_store_i64_32(ia, gs_x512_conv_i64_i64_32(i));
-)GSRT"
-R"GSRT(    gs_xgather(ra, (uintptr_t)p, sizeof(ra[0]), ia, gs_x512_mbits_32(m), 16, sizeof(ra[0]));
+    gs_xgather(ra, (uintptr_t)p, sizeof(ra[0]), ia, gs_x512_mbits_32(m), 16, sizeof(ra[0]));
     (void)n;
     return gs_x512_load_i32_32(ra); }
 }
@@ -50739,7 +50916,8 @@ GS_X512_F gs_x512_v_i64_32 gs_x512_gather_i64_u32_32(const void *p, int64_t n, g
 }
 GS_X512_F gs_x512_v_i64_32 gs_x512_gather_i64_i64_32(const void *p, int64_t n, gs_x512_v_i64_32 i, gs_x512_m_32 m) {
     { int64_t ra[16];
-    int64_t ia[16];
+)GSRT"
+R"GSRT(    int64_t ia[16];
     gs_x512_store_i64_32(ia, gs_x512_conv_i64_i64_32(i));
     gs_xgather(ra, (uintptr_t)p, sizeof(ra[0]), ia, gs_x512_mbits_32(m), 16, sizeof(ra[0]));
     (void)n;
@@ -50755,8 +50933,7 @@ GS_X512_F gs_x512_v_i64_32 gs_x512_gather_i64_u64_32(const void *p, int64_t n, g
 }
 GS_X512_F gs_x512_v_u64_32 gs_x512_gather_u64_i8_32(const void *p, int64_t n, gs_x512_v_i8_32 i, gs_x512_m_32 m) {
     { uint64_t ra[16];
-)GSRT"
-R"GSRT(    int64_t ia[16];
+    int64_t ia[16];
     gs_x512_store_i64_32(ia, gs_x512_conv_i8_i64_32(i));
     gs_xgather(ra, (uintptr_t)p, sizeof(ra[0]), ia, gs_x512_mbits_32(m), 16, sizeof(ra[0]));
     (void)n;
@@ -50918,7 +51095,8 @@ GS_X512_F gs_x512_v_f64_32 gs_x512_gather_f64_i8_32(const void *p, int64_t n, gs
     { double ra[16];
     int64_t ia[16];
     gs_x512_store_i64_32(ia, gs_x512_conv_i8_i64_32(i));
-    gs_xgather(ra, (uintptr_t)p, sizeof(ra[0]), ia, gs_x512_mbits_32(m), 16, sizeof(ra[0]));
+)GSRT"
+R"GSRT(    gs_xgather(ra, (uintptr_t)p, sizeof(ra[0]), ia, gs_x512_mbits_32(m), 16, sizeof(ra[0]));
     (void)n;
     return gs_x512_load_f64_32(ra); }
 }
@@ -50934,8 +51112,7 @@ GS_X512_F gs_x512_v_f64_32 gs_x512_gather_f64_i16_32(const void *p, int64_t n, g
     { double ra[16];
     int64_t ia[16];
     gs_x512_store_i64_32(ia, gs_x512_conv_i16_i64_32(i));
-)GSRT"
-R"GSRT(    gs_xgather(ra, (uintptr_t)p, sizeof(ra[0]), ia, gs_x512_mbits_32(m), 16, sizeof(ra[0]));
+    gs_xgather(ra, (uintptr_t)p, sizeof(ra[0]), ia, gs_x512_mbits_32(m), 16, sizeof(ra[0]));
     (void)n;
     return gs_x512_load_f64_32(ra); }
 }
@@ -51087,7 +51264,8 @@ GS_X512_F gs_x512_v_u8_32 gs_x512_gatherf_u8_u32_32(const void *p, int64_t n, in
     { uint8_t ra[16];
     int64_t ia[16];
     gs_x512_store_i64_32(ia, gs_x512_conv_u32_i64_32(i));
-    gs_xgather(ra, (uintptr_t)p + (uintptr_t)o, s, ia, gs_x512_mbits_32(m), 16, sizeof(ra[0]));
+)GSRT"
+R"GSRT(    gs_xgather(ra, (uintptr_t)p + (uintptr_t)o, s, ia, gs_x512_mbits_32(m), 16, sizeof(ra[0]));
     (void)n;
     return gs_x512_load_u8_32(ra); }
 }
@@ -51103,8 +51281,7 @@ GS_X512_F gs_x512_v_u8_32 gs_x512_gatherf_u8_u64_32(const void *p, int64_t n, in
     { uint8_t ra[16];
     int64_t ia[16];
     gs_x512_store_i64_32(ia, gs_x512_conv_u64_i64_32(i));
-)GSRT"
-R"GSRT(    gs_xgather(ra, (uintptr_t)p + (uintptr_t)o, s, ia, gs_x512_mbits_32(m), 16, sizeof(ra[0]));
+    gs_xgather(ra, (uintptr_t)p + (uintptr_t)o, s, ia, gs_x512_mbits_32(m), 16, sizeof(ra[0]));
     (void)n;
     return gs_x512_load_u8_32(ra); }
 }
@@ -51252,7 +51429,8 @@ GS_X512_F gs_x512_v_i32_32 gs_x512_gatherf_i32_u8_32(const void *p, int64_t n, i
     (void)n;
     return gs_x512_load_i32_32(ra); }
 }
-GS_X512_F gs_x512_v_i32_32 gs_x512_gatherf_i32_i16_32(const void *p, int64_t n, int64_t s, int64_t o, gs_x512_v_i16_32 i, gs_x512_m_32 m) {
+)GSRT"
+R"GSRT(GS_X512_F gs_x512_v_i32_32 gs_x512_gatherf_i32_i16_32(const void *p, int64_t n, int64_t s, int64_t o, gs_x512_v_i16_32 i, gs_x512_m_32 m) {
     { int32_t ra[16];
     int64_t ia[16];
     gs_x512_store_i64_32(ia, gs_x512_conv_i16_i64_32(i));
@@ -51268,8 +51446,7 @@ GS_X512_F gs_x512_v_i32_32 gs_x512_gatherf_i32_u16_32(const void *p, int64_t n, 
     (void)n;
     return gs_x512_load_i32_32(ra); }
 }
-)GSRT"
-R"GSRT(GS_X512_F gs_x512_v_i32_32 gs_x512_gatherf_i32_i32_32(const void *p, int64_t n, int64_t s, int64_t o, gs_x512_v_i32_32 i, gs_x512_m_32 m) {
+GS_X512_F gs_x512_v_i32_32 gs_x512_gatherf_i32_i32_32(const void *p, int64_t n, int64_t s, int64_t o, gs_x512_v_i32_32 i, gs_x512_m_32 m) {
     { int32_t ra[16];
     int64_t ia[16];
     gs_x512_store_i64_32(ia, gs_x512_conv_i32_i64_32(i));
@@ -51416,7 +51593,8 @@ GS_X512_F gs_x512_v_i64_32 gs_x512_gatherf_i64_u32_32(const void *p, int64_t n, 
 GS_X512_F gs_x512_v_i64_32 gs_x512_gatherf_i64_i64_32(const void *p, int64_t n, int64_t s, int64_t o, gs_x512_v_i64_32 i, gs_x512_m_32 m) {
     { int64_t ra[16];
     int64_t ia[16];
-    gs_x512_store_i64_32(ia, gs_x512_conv_i64_i64_32(i));
+)GSRT"
+R"GSRT(    gs_x512_store_i64_32(ia, gs_x512_conv_i64_i64_32(i));
     gs_xgather(ra, (uintptr_t)p + (uintptr_t)o, s, ia, gs_x512_mbits_32(m), 16, sizeof(ra[0]));
     (void)n;
     return gs_x512_load_i64_32(ra); }
@@ -51432,8 +51610,7 @@ GS_X512_F gs_x512_v_i64_32 gs_x512_gatherf_i64_u64_32(const void *p, int64_t n, 
 GS_X512_F gs_x512_v_u64_32 gs_x512_gatherf_u64_i8_32(const void *p, int64_t n, int64_t s, int64_t o, gs_x512_v_i8_32 i, gs_x512_m_32 m) {
     { uint64_t ra[16];
     int64_t ia[16];
-)GSRT"
-R"GSRT(    gs_x512_store_i64_32(ia, gs_x512_conv_i8_i64_32(i));
+    gs_x512_store_i64_32(ia, gs_x512_conv_i8_i64_32(i));
     gs_xgather(ra, (uintptr_t)p + (uintptr_t)o, s, ia, gs_x512_mbits_32(m), 16, sizeof(ra[0]));
     (void)n;
     return gs_x512_load_u64_32(ra); }
@@ -51582,7 +51759,8 @@ GS_X512_F gs_x512_v_f64_32 gs_x512_gatherf_f64_i16_32(const void *p, int64_t n, 
     (void)n;
     return gs_x512_load_f64_32(ra); }
 }
-GS_X512_F gs_x512_v_f64_32 gs_x512_gatherf_f64_u16_32(const void *p, int64_t n, int64_t s, int64_t o, gs_x512_v_u16_32 i, gs_x512_m_32 m) {
+)GSRT"
+R"GSRT(GS_X512_F gs_x512_v_f64_32 gs_x512_gatherf_f64_u16_32(const void *p, int64_t n, int64_t s, int64_t o, gs_x512_v_u16_32 i, gs_x512_m_32 m) {
     { double ra[16];
     int64_t ia[16];
     gs_x512_store_i64_32(ia, gs_x512_conv_u16_i64_32(i));
@@ -51598,8 +51776,7 @@ GS_X512_F gs_x512_v_f64_32 gs_x512_gatherf_f64_i32_32(const void *p, int64_t n, 
     (void)n;
     return gs_x512_load_f64_32(ra); }
 }
-)GSRT"
-R"GSRT(GS_X512_F gs_x512_v_f64_32 gs_x512_gatherf_f64_u32_32(const void *p, int64_t n, int64_t s, int64_t o, gs_x512_v_u32_32 i, gs_x512_m_32 m) {
+GS_X512_F gs_x512_v_f64_32 gs_x512_gatherf_f64_u32_32(const void *p, int64_t n, int64_t s, int64_t o, gs_x512_v_u32_32 i, gs_x512_m_32 m) {
     { double ra[16];
     int64_t ia[16];
     gs_x512_store_i64_32(ia, gs_x512_conv_u32_i64_32(i));
@@ -51729,7 +51906,8 @@ GS_X512_F gs_x512_m_64 gs_x512_msplat_64(int c) {
 GS_X512_F gs_x512_m_64 gs_x512_mand_64(gs_x512_m_64 a, gs_x512_m_64 b) {
     return (gs_x512_m_64)(a & b);
 }
-GS_X512_F gs_x512_m_64 gs_x512_mor_64(gs_x512_m_64 a, gs_x512_m_64 b) {
+)GSRT"
+R"GSRT(GS_X512_F gs_x512_m_64 gs_x512_mor_64(gs_x512_m_64 a, gs_x512_m_64 b) {
     return (gs_x512_m_64)(a | b);
 }
 GS_X512_F gs_x512_m_64 gs_x512_mxor_64(gs_x512_m_64 a, gs_x512_m_64 b) {
@@ -51751,8 +51929,7 @@ GS_X512_F uint64_t gs_x512_mbits_64(gs_x512_m_64 m) {
     return (uint64_t)m;
 }
 GS_X512_F void gs_x512_idxlin_m_64(int64_t b, int64_t n, gs_x512_m_64 m, const char *f, int ln) {
-)GSRT"
-R"GSRT(    if (!((uint64_t)b < (uint64_t)n && (uint64_t)(n - b) >= 8u)) gs_xidx_m(b, n, gs_x512_mbits_64(m), 8, f, ln);
+    if (!((uint64_t)b < (uint64_t)n && (uint64_t)(n - b) >= 8u)) gs_xidx_m(b, n, gs_x512_mbits_64(m), 8, f, ln);
 }
 GS_X512_F int gs_x512_mget_64(gs_x512_m_64 m, int l) {
     return (int)((gs_x512_mbits_64(m) >> l) & 1);
@@ -51915,7 +52092,8 @@ GS_X512_F gs_x512_v_f64_64 gs_x512_mul_f64_64(gs_x512_v_f64_64 a, gs_x512_v_f64_
 GS_X512_F void gs_x512_store_i8_64(void *p, gs_x512_v_i8_64 v) {
     _mm_storel_epi64((__m128i *)p, v);
 }
-GS_X512_F gs_x512_v_i8_64 gs_x512_load_i8_64(const void *p) {
+)GSRT"
+R"GSRT(GS_X512_F gs_x512_v_i8_64 gs_x512_load_i8_64(const void *p) {
     return _mm_loadl_epi64((const __m128i *)p);
 }
 GS_X512_SLOW gs_x512_v_i8_64 gs_x512_div_i8_64(gs_x512_v_i8_64 a, gs_x512_v_i8_64 b) {
@@ -51938,8 +52116,7 @@ GS_X512_SLOW gs_x512_v_u8_64 gs_x512_div_u8_64(gs_x512_v_u8_64 a, gs_x512_v_u8_6
     for (int l = 0; l < 8; l++) ra[l] = (uint8_t)(aa[l] / ba[l]);
     return gs_x512_load_u8_64(ra);
 }
-)GSRT"
-R"GSRT(GS_X512_F void gs_x512_store_i16_64(void *p, gs_x512_v_i16_64 v) {
+GS_X512_F void gs_x512_store_i16_64(void *p, gs_x512_v_i16_64 v) {
     _mm_storeu_si128((__m128i *)(p), v);
 }
 GS_X512_F gs_x512_v_i16_64 gs_x512_load_i16_64(const void *p) {
@@ -52120,7 +52297,8 @@ GS_X512_SLOW gs_x512_v_i8_64 gs_x512_shll_i8_64(gs_x512_v_i8_64 a, gs_x512_v_i8_
 }
 GS_X512_F gs_x512_v_i8_64 gs_x512_shl_i8_64(gs_x512_v_i8_64 a, gs_x512_v_i8_64 n) {
     int8_t c0 = (int8_t)_mm_cvtsi128_si32(n);
-    __m128i cs = _mm_set1_epi8((char)(c0));
+)GSRT"
+R"GSRT(    __m128i cs = _mm_set1_epi8((char)(c0));
     if (!((_mm_cmp_epi8_mask(n, cs, _MM_CMPINT_NE) & 0xffull) == 0)) return gs_x512_shll_i8_64(a, n);
     __m128i c = _mm_cvtsi32_si128((int)(c0 & 7));
     __m128i t1 = _mm_set1_epi8((char)((uint8_t)(0xff << (c0 & 7))));
@@ -52135,8 +52313,7 @@ GS_X512_F gs_x512_v_i32_64 gs_x512_shl_i32_64(gs_x512_v_i32_64 a, gs_x512_v_i32_
     return _mm256_sllv_epi32(a, _mm256_and_si256(b, _mm256_set1_epi32((int)(31))));
 }
 #define gs_x512_shl_u32_64 gs_x512_shl_i32_64
-)GSRT"
-R"GSRT(GS_X512_F gs_x512_v_i64_64 gs_x512_shl_i64_64(gs_x512_v_i64_64 a, gs_x512_v_i64_64 b) {
+GS_X512_F gs_x512_v_i64_64 gs_x512_shl_i64_64(gs_x512_v_i64_64 a, gs_x512_v_i64_64 b) {
     return _mm512_sllv_epi64(a, _mm512_and_si512(b, _mm512_set1_epi64((long long)(63))));
 }
 #define gs_x512_shl_u64_64 gs_x512_shl_i64_64
@@ -52300,7 +52477,8 @@ GS_X512_F gs_x512_v_u32_64 gs_x512_divk_u32_64(gs_x512_v_u32_64 a, uint32_t d) {
         return _mm256_srl_epi32(a, c);
         }
     }
-    gs_x512_v_f64_64 q = gs_x512_div_f64_64(gs_x512_conv_u32_f64_64(a), gs_x512_splat_f64_64((double)d));
+)GSRT"
+R"GSRT(    gs_x512_v_f64_64 q = gs_x512_div_f64_64(gs_x512_conv_u32_f64_64(a), gs_x512_splat_f64_64((double)d));
     return gs_x512_conv_i32_u32_64(gs_x512_cvtt_f64_64(q));
 }
 GS_X512_SLOW gs_x512_v_i64_64 gs_x512_divkl_i64_64(gs_x512_v_i64_64 a, int64_t d) {
@@ -52318,8 +52496,7 @@ GS_X512_F gs_x512_v_i64_64 gs_x512_divk_i64_64(gs_x512_v_i64_64 a, int64_t d) {
         __m128i c = _mm_cvtsi32_si128(k);
         __m128i cb = _mm_cvtsi32_si128(64 - k);
     __m512i t1 = _mm512_add_epi64(a, _mm512_srl_epi64(_mm512_srai_epi64(a, 63), cb));
-)GSRT"
-R"GSRT(        return _mm512_sra_epi64(t1, c);
+        return _mm512_sra_epi64(t1, c);
         }
     }
     return gs_x512_divkl_i64_64(a, d);
@@ -52454,7 +52631,8 @@ GS_X512_SLOW gs_x512_v_i64_64 gs_x512_divl_i64_64(gs_x512_v_i64_64 a, gs_x512_v_
     for (int l = 0; l < 8; l++) ra[l] = (mb >> l) & 1 ? (int64_t)gs_div_i64(aa[l], ba[l], f, ln) : 0;
     return gs_x512_load_i64_64(ra);
 }
-GS_X512_SLOW gs_x512_v_u64_64 gs_x512_divl_u64_64(gs_x512_v_u64_64 a, gs_x512_v_u64_64 b, gs_x512_m_64 m, const char *f, int ln) {
+)GSRT"
+R"GSRT(GS_X512_SLOW gs_x512_v_u64_64 gs_x512_divl_u64_64(gs_x512_v_u64_64 a, gs_x512_v_u64_64 b, gs_x512_m_64 m, const char *f, int ln) {
     uint64_t aa[8], ba[8], ra[8];
     uint64_t mb = gs_x512_mbits_64(m);
     gs_x512_store_u64_64(aa, a);
@@ -52472,8 +52650,7 @@ GS_X512_SLOW gs_x512_v_i8_64 gs_x512_modl_i8_64(gs_x512_v_i8_64 a, gs_x512_v_i8_
     for (int l = 0; l < 8; l++) ra[l] = (mb >> l) & 1 ? (int8_t)gs_mod_i8(t, aa[l], ba[l], f, ln) : 0;
     return gs_x512_load_i8_64(ra);
 }
-)GSRT"
-R"GSRT(GS_X512_SLOW gs_x512_v_u8_64 gs_x512_modl_u8_64(gs_x512_v_u8_64 a, gs_x512_v_u8_64 b, gs_x512_m_64 m, const char *f, int ln) {
+GS_X512_SLOW gs_x512_v_u8_64 gs_x512_modl_u8_64(gs_x512_v_u8_64 a, gs_x512_v_u8_64 b, gs_x512_m_64 m, const char *f, int ln) {
     uint8_t aa[8], ba[8], ra[8];
     uint64_t mb = gs_x512_mbits_64(m);
     gs_x512_store_u8_64(aa, a);
@@ -52624,7 +52801,8 @@ GS_X512_F gs_x512_m_64 gs_x512_ge_i64_64(gs_x512_v_i64_64 a, gs_x512_v_i64_64 b)
 GS_X512_F gs_x512_m_64 gs_x512_ge_u64_64(gs_x512_v_u64_64 a, gs_x512_v_u64_64 b) {
     return (__mmask8)_mm512_cmp_epu64_mask(a, b, _MM_CMPINT_NLT);
 }
-#define gs_x512_le_u64_64(a, b) gs_x512_ge_u64_64(b, a)
+)GSRT"
+R"GSRT(#define gs_x512_le_u64_64(a, b) gs_x512_ge_u64_64(b, a)
 GS_X512_F gs_x512_m_64 gs_x512_ge_f32_64(gs_x512_v_f32_64 a, gs_x512_v_f32_64 b) {
     return (__mmask8)_mm256_cmp_ps_mask(a, b, _CMP_GE_OQ);
 }
@@ -52641,8 +52819,7 @@ GS_X512_F gs_x512_m_64 gs_x512_eq_i16_64(gs_x512_v_i16_64 a, gs_x512_v_i16_64 b)
     return (__mmask8)_mm_cmp_epi16_mask(a, b, _MM_CMPINT_EQ);
 }
 #define gs_x512_eq_u16_64 gs_x512_eq_i16_64
-)GSRT"
-R"GSRT(GS_X512_F gs_x512_m_64 gs_x512_eq_i32_64(gs_x512_v_i32_64 a, gs_x512_v_i32_64 b) {
+GS_X512_F gs_x512_m_64 gs_x512_eq_i32_64(gs_x512_v_i32_64 a, gs_x512_v_i32_64 b) {
     return (__mmask8)_mm256_cmp_epi32_mask(a, b, _MM_CMPINT_EQ);
 }
 #define gs_x512_eq_u32_64 gs_x512_eq_i32_64
@@ -52790,7 +52967,8 @@ GS_X512_F void gs_x512_store_m_i16_64(void *p, int64_t b, int64_t n, gs_x512_m_6
 #define gs_x512_store_m_u16_64 gs_x512_store_m_i16_64
 GS_X512_F void gs_x512_store_m_i32_64(void *p, int64_t b, int64_t n, gs_x512_m_64 m, gs_x512_v_i32_64 v) {
     int32_t va[8];
-    if ((uint64_t)b < (uint64_t)n && (uint64_t)(n - b) >= 8u) {
+)GSRT"
+R"GSRT(    if ((uint64_t)b < (uint64_t)n && (uint64_t)(n - b) >= 8u) {
         int32_t *q = (int32_t *)p + b;
         gs_x512_store_i32_64(q, gs_x512_sel_i32_64(m, v, gs_x512_load_i32_64(q)));
         return;
@@ -52810,8 +52988,7 @@ GS_X512_F void gs_x512_store_m_i64_64(void *p, int64_t b, int64_t n, gs_x512_m_6
     gs_xlanes_st(p, b, va, gs_x512_mbits_64(m), 8, sizeof(va[0]));
 }
 #define gs_x512_store_m_u64_64 gs_x512_store_m_i64_64
-)GSRT"
-R"GSRT(GS_X512_F void gs_x512_store_m_f32_64(void *p, int64_t b, int64_t n, gs_x512_m_64 m, gs_x512_v_f32_64 v) {
+GS_X512_F void gs_x512_store_m_f32_64(void *p, int64_t b, int64_t n, gs_x512_m_64 m, gs_x512_v_f32_64 v) {
     float va[8];
     if ((uint64_t)b < (uint64_t)n && (uint64_t)(n - b) >= 8u) {
         float *q = (float *)p + b;
@@ -52836,25 +53013,41 @@ GS_X512_F int8_t gs_x512_get_i8_64(gs_x512_v_i8_64 v, int l) {
     gs_x512_store_i8_64(a, v);
     return a[l];
 }
-#define gs_x512_get_u8_64 gs_x512_get_i8_64
+GS_X512_F uint8_t gs_x512_get_u8_64(gs_x512_v_u8_64 v, int l) {
+    uint8_t a[8];
+    gs_x512_store_u8_64(a, v);
+    return a[l];
+}
 GS_X512_F int16_t gs_x512_get_i16_64(gs_x512_v_i16_64 v, int l) {
     int16_t a[8];
     gs_x512_store_i16_64(a, v);
     return a[l];
 }
-#define gs_x512_get_u16_64 gs_x512_get_i16_64
+GS_X512_F uint16_t gs_x512_get_u16_64(gs_x512_v_u16_64 v, int l) {
+    uint16_t a[8];
+    gs_x512_store_u16_64(a, v);
+    return a[l];
+}
 GS_X512_F int32_t gs_x512_get_i32_64(gs_x512_v_i32_64 v, int l) {
     int32_t a[8];
     gs_x512_store_i32_64(a, v);
     return a[l];
 }
-#define gs_x512_get_u32_64 gs_x512_get_i32_64
+GS_X512_F uint32_t gs_x512_get_u32_64(gs_x512_v_u32_64 v, int l) {
+    uint32_t a[8];
+    gs_x512_store_u32_64(a, v);
+    return a[l];
+}
 GS_X512_F int64_t gs_x512_get_i64_64(gs_x512_v_i64_64 v, int l) {
     int64_t a[8];
     gs_x512_store_i64_64(a, v);
     return a[l];
 }
-#define gs_x512_get_u64_64 gs_x512_get_i64_64
+GS_X512_F uint64_t gs_x512_get_u64_64(gs_x512_v_u64_64 v, int l) {
+    uint64_t a[8];
+    gs_x512_store_u64_64(a, v);
+    return a[l];
+}
 GS_X512_F float gs_x512_get_f32_64(gs_x512_v_f32_64 v, int l) {
     float a[8];
     gs_x512_store_f32_64(a, v);
@@ -52956,7 +53149,8 @@ GS_X512_F gs_x512_v_i64_64 gs_x512_loadf_i64_64(const void *p, int64_t s, int64_
 GS_X512_F gs_x512_v_f32_64 gs_x512_loadf_f32_64(const void *p, int64_t s, int64_t o, int64_t b) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
     if ((uint64_t)s <= 0x7fffffffu / 8u) {
-    __m256i t1 = _mm256_mullo_epi32(_mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7), _mm256_set1_epi32((int)s));
+)GSRT"
+R"GSRT(    __m256i t1 = _mm256_mullo_epi32(_mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7), _mm256_set1_epi32((int)s));
         return _mm256_i32gather_ps((const float *)(a + 0u * (uintptr_t)s), t1, 1);
     }
     { float ra[8];
@@ -52979,8 +53173,7 @@ GS_X512_F gs_x512_v_i8_64 gs_x512_loadf_m_i8_64(const void *p, int64_t s, int64_
     gs_xlanes_ldf(ra, (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o, s, gs_x512_mbits_64(m), 8, sizeof(ra[0]));
     return gs_x512_load_i8_64(ra);
 }
-)GSRT"
-R"GSRT(#define gs_x512_loadf_m_u8_64 gs_x512_loadf_m_i8_64
+#define gs_x512_loadf_m_u8_64 gs_x512_loadf_m_i8_64
 GS_X512_F gs_x512_v_i16_64 gs_x512_loadf_m_i16_64(const void *p, int64_t s, int64_t o, int64_t b, int64_t n, gs_x512_m_64 m) {
     int16_t ra[8];
     if ((uint64_t)b < (uint64_t)n && (uint64_t)(n - b) >= 8u) return gs_x512_loadf_i16_64(p, s, o, b);
@@ -53101,7 +53294,8 @@ GS_X512_F void gs_x512_storef_m_i32_64(void *p, int64_t s, int64_t o, int64_t b,
 }
 #define gs_x512_storef_m_u32_64 gs_x512_storef_m_i32_64
 GS_X512_F void gs_x512_storef_m_i64_64(void *p, int64_t s, int64_t o, int64_t b, gs_x512_m_64 m, gs_x512_v_i64_64 v) {
-    uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
+)GSRT"
+R"GSRT(    uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
     if ((uint64_t)s <= 0x7fffffffu / 8u) {
     __m256i t1 = _mm256_mullo_epi32(_mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7), _mm256_set1_epi32((int)s));
         _mm512_mask_i32scatter_epi64((void *)(a + 0u * (uintptr_t)s), (__mmask8)m, t1, v, 1);
@@ -53124,8 +53318,7 @@ GS_X512_F void gs_x512_storef_m_f32_64(void *p, int64_t s, int64_t o, int64_t b,
     gs_xlanes_stf(a, s, va, gs_x512_mbits_64(m), 8, sizeof(va[0])); }
 }
 GS_X512_F void gs_x512_storef_m_f64_64(void *p, int64_t s, int64_t o, int64_t b, gs_x512_m_64 m, gs_x512_v_f64_64 v) {
-)GSRT"
-R"GSRT(    uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
+    uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
     if ((uint64_t)s <= 0x7fffffffu / 8u) {
     __m256i t1 = _mm256_mullo_epi32(_mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7), _mm256_set1_epi32((int)s));
         _mm512_mask_i32scatter_pd((void *)(a + 0u * (uintptr_t)s), (__mmask8)m, t1, v, 1);
@@ -53299,7 +53492,8 @@ GS_X512_SLOW gs_x512_v_u16_64 gs_x512_conv_f32_u16_64(gs_x512_v_f32_64 x) {
     for (int l = 0; l < 8; l++) ra[l] = (uint16_t)xa[l];
     return gs_x512_load_u16_64(ra);
 }
-GS_X512_SLOW gs_x512_v_i32_64 gs_x512_conv_f32_i32_64(gs_x512_v_f32_64 x) {
+)GSRT"
+R"GSRT(GS_X512_SLOW gs_x512_v_i32_64 gs_x512_conv_f32_i32_64(gs_x512_v_f32_64 x) {
     float xa[8];
     int32_t ra[8];
     gs_x512_store_f32_64(xa, x);
@@ -53332,8 +53526,7 @@ GS_X512_F gs_x512_v_f64_64 gs_x512_conv_f32_f64_64(gs_x512_v_f32_64 x) {
     return _mm512_cvtps_pd(_mm256_castsi256_ps(_mm256_castps_si256(x)));
 }
 GS_X512_SLOW gs_x512_v_i8_64 gs_x512_conv_f64_i8_64(gs_x512_v_f64_64 x) {
-)GSRT"
-R"GSRT(    double xa[8];
+    double xa[8];
     int8_t ra[8];
     gs_x512_store_f64_64(xa, x);
     for (int l = 0; l < 8; l++) ra[l] = (int8_t)xa[l];
@@ -53484,7 +53677,8 @@ GS_X512_SLOW gs_x512_v_i32_64 gs_x512_f2il_f64_i32_64(gs_x512_v_f64_64 x) {
 GS_X512_F gs_x512_v_i32_64 gs_x512_f2i_f64_i32_64(gs_x512_v_f64_64 x) {
     __m512d lo = _mm512_set1_pd(-2147483648.0), hi = _mm512_set1_pd(2147483648.0);
     if (((_mm512_cmp_pd_mask(x, lo, _CMP_GE_OQ) & _mm512_cmp_pd_mask(x, hi, _CMP_LT_OQ)) & 0xffu) == 0xffu) return gs_x512_conv_i32_i32_64(gs_x512_cvtt_f64_64(x));
-    return gs_x512_f2il_f64_i32_64(x);
+)GSRT"
+R"GSRT(    return gs_x512_f2il_f64_i32_64(x);
 }
 #define gs_x512_f2i_f64_u32_64 gs_x512_f2i_f64_i32_64
 GS_X512_SLOW gs_x512_v_i64_64 gs_x512_f2il_f64_i64_64(gs_x512_v_f64_64 x) {
@@ -53511,8 +53705,7 @@ GS_X512_F gs_x512_v_i64_64 gs_x512_f2i_f64_i64_64(gs_x512_v_f64_64 x) {
 #define gs_x512_cast_i32_i32_64(x) (x)
 #define gs_x512_cast_i32_u32_64(x) (x)
 GS_X512_F gs_x512_v_f32_64 gs_x512_cast_i32_f32_64(gs_x512_v_i32_64 x) {
-)GSRT"
-R"GSRT(    return _mm256_castsi256_ps(x);
+    return _mm256_castsi256_ps(x);
 }
 #define gs_x512_cast_u32_i32_64(x) (x)
 #define gs_x512_cast_u32_u32_64(x) (x)
@@ -53669,7 +53862,8 @@ GS_X512_F gs_x512_v_u8_64 gs_x512_gather_u8_u64_64(const void *p, int64_t n, gs_
     gs_x512_store_i64_64(ia, gs_x512_conv_u64_i64_64(i));
     gs_xgather(ra, (uintptr_t)p, sizeof(ra[0]), ia, gs_x512_mbits_64(m), 8, sizeof(ra[0]));
     (void)n;
-    return gs_x512_load_u8_64(ra); }
+)GSRT"
+R"GSRT(    return gs_x512_load_u8_64(ra); }
 }
 GS_X512_F gs_x512_v_i16_64 gs_x512_gather_i16_i8_64(const void *p, int64_t n, gs_x512_v_i8_64 i, gs_x512_m_64 m) {
     { int16_t ra[8];
@@ -53695,8 +53889,7 @@ GS_X512_F gs_x512_v_i16_64 gs_x512_gather_i16_i16_64(const void *p, int64_t n, g
     (void)n;
     return gs_x512_load_i16_64(ra); }
 }
-)GSRT"
-R"GSRT(GS_X512_F gs_x512_v_i16_64 gs_x512_gather_i16_u16_64(const void *p, int64_t n, gs_x512_v_u16_64 i, gs_x512_m_64 m) {
+GS_X512_F gs_x512_v_i16_64 gs_x512_gather_i16_u16_64(const void *p, int64_t n, gs_x512_v_u16_64 i, gs_x512_m_64 m) {
     { int16_t ra[8];
     int64_t ia[8];
     gs_x512_store_i64_64(ia, gs_x512_conv_u16_i64_64(i));
@@ -53848,7 +54041,8 @@ GS_X512_F gs_x512_v_i32_64 gs_x512_gather_i32_u32_64(const void *p, int64_t n, g
     (void)n;
     return gs_x512_load_i32_64(ra); }
 }
-GS_X512_F gs_x512_v_i32_64 gs_x512_gather_i32_i64_64(const void *p, int64_t n, gs_x512_v_i64_64 i, gs_x512_m_64 m) {
+)GSRT"
+R"GSRT(GS_X512_F gs_x512_v_i32_64 gs_x512_gather_i32_i64_64(const void *p, int64_t n, gs_x512_v_i64_64 i, gs_x512_m_64 m) {
     { int32_t ra[8];
     int64_t ia[8];
     gs_x512_store_i64_64(ia, gs_x512_conv_i64_i64_64(i));
@@ -53872,8 +54066,7 @@ GS_X512_F gs_x512_v_u32_64 gs_x512_gather_u32_i8_64(const void *p, int64_t n, gs
     (void)n;
     return gs_x512_load_u32_64(ra); }
 }
-)GSRT"
-R"GSRT(GS_X512_F gs_x512_v_u32_64 gs_x512_gather_u32_u8_64(const void *p, int64_t n, gs_x512_v_u8_64 i, gs_x512_m_64 m) {
+GS_X512_F gs_x512_v_u32_64 gs_x512_gather_u32_u8_64(const void *p, int64_t n, gs_x512_v_u8_64 i, gs_x512_m_64 m) {
     { uint32_t ra[8];
     int64_t ia[8];
     gs_x512_store_i64_64(ia, gs_x512_conv_u8_i64_64(i));
@@ -54032,7 +54225,8 @@ GS_X512_F gs_x512_v_u64_64 gs_x512_gather_u64_i8_64(const void *p, int64_t n, gs
     }
     { uint64_t ra[8];
     int64_t ia[8];
-    gs_x512_store_i64_64(ia, gs_x512_conv_i8_i64_64(i));
+)GSRT"
+R"GSRT(    gs_x512_store_i64_64(ia, gs_x512_conv_i8_i64_64(i));
     gs_xgather(ra, (uintptr_t)p, sizeof(ra[0]), ia, gs_x512_mbits_64(m), 8, sizeof(ra[0]));
     (void)n;
     return gs_x512_load_u64_64(ra); }
@@ -54057,8 +54251,7 @@ GS_X512_F gs_x512_v_u64_64 gs_x512_gather_u64_i16_64(const void *p, int64_t n, g
     { uint64_t ra[8];
     int64_t ia[8];
     gs_x512_store_i64_64(ia, gs_x512_conv_i16_i64_64(i));
-)GSRT"
-R"GSRT(    gs_xgather(ra, (uintptr_t)p, sizeof(ra[0]), ia, gs_x512_mbits_64(m), 8, sizeof(ra[0]));
+    gs_xgather(ra, (uintptr_t)p, sizeof(ra[0]), ia, gs_x512_mbits_64(m), 8, sizeof(ra[0]));
     (void)n;
     return gs_x512_load_u64_64(ra); }
 }
@@ -54218,7 +54411,8 @@ GS_X512_F gs_x512_v_f64_64 gs_x512_gather_f64_i16_64(const void *p, int64_t n, g
     { double ra[8];
     int64_t ia[8];
     gs_x512_store_i64_64(ia, gs_x512_conv_i16_i64_64(i));
-    gs_xgather(ra, (uintptr_t)p, sizeof(ra[0]), ia, gs_x512_mbits_64(m), 8, sizeof(ra[0]));
+)GSRT"
+R"GSRT(    gs_xgather(ra, (uintptr_t)p, sizeof(ra[0]), ia, gs_x512_mbits_64(m), 8, sizeof(ra[0]));
     (void)n;
     return gs_x512_load_f64_64(ra); }
 }
@@ -54242,8 +54436,7 @@ GS_X512_F gs_x512_v_f64_64 gs_x512_gather_f64_i32_64(const void *p, int64_t n, g
     { double ra[8];
     int64_t ia[8];
     gs_x512_store_i64_64(ia, gs_x512_conv_i32_i64_64(i));
-)GSRT"
-R"GSRT(    gs_xgather(ra, (uintptr_t)p, sizeof(ra[0]), ia, gs_x512_mbits_64(m), 8, sizeof(ra[0]));
+    gs_xgather(ra, (uintptr_t)p, sizeof(ra[0]), ia, gs_x512_mbits_64(m), 8, sizeof(ra[0]));
     (void)n;
     return gs_x512_load_f64_64(ra); }
 }
@@ -54395,7 +54588,8 @@ GS_X512_F gs_x512_v_u8_64 gs_x512_gatherf_u8_u32_64(const void *p, int64_t n, in
     (void)n;
     return gs_x512_load_u8_64(ra); }
 }
-GS_X512_F gs_x512_v_u8_64 gs_x512_gatherf_u8_i64_64(const void *p, int64_t n, int64_t s, int64_t o, gs_x512_v_i64_64 i, gs_x512_m_64 m) {
+)GSRT"
+R"GSRT(GS_X512_F gs_x512_v_u8_64 gs_x512_gatherf_u8_i64_64(const void *p, int64_t n, int64_t s, int64_t o, gs_x512_v_i64_64 i, gs_x512_m_64 m) {
     { uint8_t ra[8];
     int64_t ia[8];
     gs_x512_store_i64_64(ia, gs_x512_conv_i64_i64_64(i));
@@ -54415,8 +54609,7 @@ GS_X512_F gs_x512_v_i16_64 gs_x512_gatherf_i16_i8_64(const void *p, int64_t n, i
     { int16_t ra[8];
     int64_t ia[8];
     gs_x512_store_i64_64(ia, gs_x512_conv_i8_i64_64(i));
-)GSRT"
-R"GSRT(    gs_xgather(ra, (uintptr_t)p + (uintptr_t)o, s, ia, gs_x512_mbits_64(m), 8, sizeof(ra[0]));
+    gs_xgather(ra, (uintptr_t)p + (uintptr_t)o, s, ia, gs_x512_mbits_64(m), 8, sizeof(ra[0]));
     (void)n;
     return gs_x512_load_i16_64(ra); }
 }
@@ -54560,7 +54753,8 @@ GS_X512_F gs_x512_v_i32_64 gs_x512_gatherf_i32_i16_64(const void *p, int64_t n, 
     { int32_t ra[8];
     int64_t ia[8];
     gs_x512_store_i64_64(ia, gs_x512_conv_i16_i64_64(i));
-    gs_xgather(ra, (uintptr_t)p + (uintptr_t)o, s, ia, gs_x512_mbits_64(m), 8, sizeof(ra[0]));
+)GSRT"
+R"GSRT(    gs_xgather(ra, (uintptr_t)p + (uintptr_t)o, s, ia, gs_x512_mbits_64(m), 8, sizeof(ra[0]));
     (void)n;
     return gs_x512_load_i32_64(ra); }
 }
@@ -54580,8 +54774,7 @@ GS_X512_F gs_x512_v_i32_64 gs_x512_gatherf_i32_i32_64(const void *p, int64_t n, 
     (void)n;
     return gs_x512_load_i32_64(ra); }
 }
-)GSRT"
-R"GSRT(GS_X512_F gs_x512_v_i32_64 gs_x512_gatherf_i32_u32_64(const void *p, int64_t n, int64_t s, int64_t o, gs_x512_v_u32_64 i, gs_x512_m_64 m) {
+GS_X512_F gs_x512_v_i32_64 gs_x512_gatherf_i32_u32_64(const void *p, int64_t n, int64_t s, int64_t o, gs_x512_v_u32_64 i, gs_x512_m_64 m) {
     { int32_t ra[8];
     int64_t ia[8];
     gs_x512_store_i64_64(ia, gs_x512_conv_u32_i64_64(i));
@@ -54725,7 +54918,8 @@ GS_X512_F gs_x512_v_i64_64 gs_x512_gatherf_i64_i64_64(const void *p, int64_t n, 
     (void)n;
     return gs_x512_load_i64_64(ra); }
 }
-GS_X512_F gs_x512_v_i64_64 gs_x512_gatherf_i64_u64_64(const void *p, int64_t n, int64_t s, int64_t o, gs_x512_v_u64_64 i, gs_x512_m_64 m) {
+)GSRT"
+R"GSRT(GS_X512_F gs_x512_v_i64_64 gs_x512_gatherf_i64_u64_64(const void *p, int64_t n, int64_t s, int64_t o, gs_x512_v_u64_64 i, gs_x512_m_64 m) {
     { int64_t ra[8];
     int64_t ia[8];
     gs_x512_store_i64_64(ia, gs_x512_conv_u64_i64_64(i));
@@ -54745,8 +54939,7 @@ GS_X512_F gs_x512_v_u64_64 gs_x512_gatherf_u64_u8_64(const void *p, int64_t n, i
     { uint64_t ra[8];
     int64_t ia[8];
     gs_x512_store_i64_64(ia, gs_x512_conv_u8_i64_64(i));
-)GSRT"
-R"GSRT(    gs_xgather(ra, (uintptr_t)p + (uintptr_t)o, s, ia, gs_x512_mbits_64(m), 8, sizeof(ra[0]));
+    gs_xgather(ra, (uintptr_t)p + (uintptr_t)o, s, ia, gs_x512_mbits_64(m), 8, sizeof(ra[0]));
     (void)n;
     return gs_x512_load_u64_64(ra); }
 }
@@ -54890,7 +55083,8 @@ GS_X512_F gs_x512_v_f64_64 gs_x512_gatherf_f64_u16_64(const void *p, int64_t n, 
     { double ra[8];
     int64_t ia[8];
     gs_x512_store_i64_64(ia, gs_x512_conv_u16_i64_64(i));
-    gs_xgather(ra, (uintptr_t)p + (uintptr_t)o, s, ia, gs_x512_mbits_64(m), 8, sizeof(ra[0]));
+)GSRT"
+R"GSRT(    gs_xgather(ra, (uintptr_t)p + (uintptr_t)o, s, ia, gs_x512_mbits_64(m), 8, sizeof(ra[0]));
     (void)n;
     return gs_x512_load_f64_64(ra); }
 }
@@ -54912,8 +55106,7 @@ GS_X512_F gs_x512_v_f64_64 gs_x512_gatherf_f64_u32_64(const void *p, int64_t n, 
 }
 GS_X512_F gs_x512_v_f64_64 gs_x512_gatherf_f64_i64_64(const void *p, int64_t n, int64_t s, int64_t o, gs_x512_v_i64_64 i, gs_x512_m_64 m) {
     { double ra[8];
-)GSRT"
-R"GSRT(    int64_t ia[8];
+    int64_t ia[8];
     gs_x512_store_i64_64(ia, gs_x512_conv_i64_i64_64(i));
     gs_xgather(ra, (uintptr_t)p + (uintptr_t)o, s, ia, gs_x512_mbits_64(m), 8, sizeof(ra[0]));
     (void)n;
