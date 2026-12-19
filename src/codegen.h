@@ -1607,11 +1607,14 @@ struct CodeGen {
     // GOOSE_SPMD_GUARD=1 tests every arm of a varying `if` for a lane before
     // running it, the short ones included, to measure what that costs.
     bool spmdon = true, spmdreport = false, spmdguard = false, spmdgather = false;
-    // GOOSE_SPMD_RANGES=0 leaves a gather's index at the type the program
-    // gave it and keeps every bounds check BCE kept; GOOSE_SPMD_RANGECHECK=1
-    // keeps the checks the ranges would drop, so that one that could fail
-    // shows as an abort of the lowered loop alone (test/spmd_fuzz.py).
-    bool spmdranges = true, spmdcheck = false;
+    // GOOSE_SPMD_RANGES=0 computes every 64-bit integer of a lowered loop in
+    // 64-bit lanes, whatever range bounds-check elimination recorded for it
+    // (Ast::lanefacts). GOOSE_SPMD_RANGECHECK=1 tests those ranges while the
+    // lowered loop runs, and keeps the bounds checks BCE elided in it: a
+    // range or an elision that is wrong shows as an abort of the lowered
+    // loop alone (test/spmd_fuzz.py). GOOSE_SPMD_ENTRY=0 fails every loop's
+    // entry test, so that the loop behind it runs.
+    bool spmdranges = true, spmdcheck = false, spmdentry = true;
     // Emitting the vector loop of a lowered `simd for`: the scalar emitter's
     // own struct arithmetic there stays member by member (GenElemwiseInto).
     bool spmdbody = false;
@@ -1948,6 +1951,7 @@ struct CodeGen {
         if (auto e = getenv("GOOSE_SPMD_GUARD")) spmdguard = *e && *e != '0';
         if (auto e = getenv("GOOSE_SPMD_RANGES")) spmdranges = *e != '0';
         if (auto e = getenv("GOOSE_SPMD_RANGECHECK")) spmdcheck = *e && *e != '0';
+        if (auto e = getenv("GOOSE_SPMD_ENTRY")) spmdentry = *e != '0';
         for (auto t : ast.alltypes)
             if (t->kind == TY_REF && t->ref->pool) poolglobals.insert(t->ref->pool);
         ComputeRelRootMax();

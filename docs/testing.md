@@ -585,10 +585,19 @@ that `simd for` emits, and at `/arch:AVX512` some without it
 (`test/spmd_fuzz_issues/README.md`), so the script removes that pragma from
 the C before building unless given `--pragma keep`, and the rest shows as
 mismatches of the scalar builds. 500 programs take about three minutes on 30 threads.
-Run with `GOOSE_SPMD_RANGECHECK=1` in the environment, the compiler keeps
-the gather bounds checks its value ranges would drop (`docs/implementation.md`
-§6.16): a range that is wrong then shows as an abort of the lowered builds
-alone.
+The `narrow` feature (in `all`, not in `stage1` or `grammar1`) draws 64-bit
+integers whose ranges the compiler can know, on both sides of 2^31 and
+2^32: masks, remainders, shifts, const tables, clamps, sums of widened
+narrower integers, 64-bit counters under guards, and bounds passed by the
+caller that are known only at run time and at times past 32 bits, so that
+both the loop behind the entry test and the one past it run. Run with
+`GOOSE_SPMD_RANGECHECK=1` in the environment, the lowered loop tests every
+interval bounds-check elimination recorded for it and keeps the bounds
+checks the pass elided in it (`docs/implementation.md` §6.16): an interval
+or an elision that is wrong then shows as an abort of the lowered builds
+alone, reported as an index failure that names the interval. With
+`GOOSE_SPMD_ENTRY=0` every entry test fails, and the loop behind it runs
+for every program.
 
 ## Fixture audit
 

@@ -104,21 +104,29 @@ FEATURES = {
     "bitcast": "a float's bits as an integer and back",
     "results": "helpers of two results (which run lane by lane)",
     "match": "match on an integer of the lanes (which runs lane by lane)",
+    "narrow": "64-bit integers of known ranges around 2^31 and 2^32: masks, remainders, shifts, const "
+              "tables, clamps, counters under guards, bounds and loop ranges known only at run time",
 }
 FORMS = ["count", "range", "elemfor", "valfor"]
 # What stage 2 of the lowering added to the grammar (docs/design/
 # child_threads.md §7.1).
 STAGE2 = {"ref", "array", "aos", "istruct", "structeq", "lanemath", "bitcast", "results", "match"}
+# What the 64-bit stage added: the ranges bounds-check elimination proves,
+# which decide the lanes a 64-bit integer is computed in.
+STAGE3 = {"narrow"}
+# Values at and around the edges of 32 bits, for 64-bit integers.
+EDGE32 = [2147483647, 2147483648, 2147483649, -2147483647, -2147483648, -2147483649, 4294967295,
+          4294967296, 4294967297, -4294967296, 1073741824, 1073741823, 2147483646]
 PRESETS = {
     "all": set(FEATURES) | set(NUMS),
     # docs/design/child_threads.md §7.1 stage 1: no calls, structs, gathers,
     # integer division or sequence forms of the loop.
     "stage1": (set(FEATURES) | set(NUMS)) - STAGE2 - {"call", "std", "sqrt", "fmod", "struct", "gather",
-                                                      "div", "elemfor", "valfor"},
+                                                      "div", "elemfor", "valfor"} - STAGE3,
     # Everything stage 2 lowers, which is the whole grammar.
     "stage2": set(FEATURES) | set(NUMS),
     # The grammar as it was before stage 2's additions.
-    "grammar1": (set(FEATURES) | set(NUMS)) - STAGE2,
+    "grammar1": (set(FEATURES) | set(NUMS)) - STAGE2 - STAGE3,
 }
 
 
@@ -306,6 +314,8 @@ class Gen:
         if is_float(t):
             return r.choice(FLOAT_LITS)
         lo, hi = int_range(t)
+        if not cmp and "narrow" in self.f and BITS[t] == 64 and r.random() < 0.1:
+            return lit_text(r.choice([v for v in EDGE32 if lo <= v <= hi]))
         if cmp:
             # Inside the type's range, so that no comparison is decided by the
             # type alone (spec §6.1: a warning, or an error past the range).
@@ -363,12 +373,54 @@ class Gen:
             for s in self.structs:
                 if STRUCTS[s][0] == t:
                     opts.append(("field", 1))
+        if "narrow" in f and t in ("i64", "u64"):
+            opts.append(("ranged", 4))
         if "ifvalue" in f:
             opts.append(("ifval", 1.2))
         if "call" in f and any(h[2] == t for h in self.helpers):
             opts.append(("call", 4))
         kind = self.pick(opts)
         return getattr(self, "x_" + kind)(ctx, t, d - 1), "exact"
+
+    def x_ranged(self, ctx, t, d):
+        """A 64-bit integer whose range the compiler can know: at times inside
+        32 bits, at times just past them."""
+        r = self.r
+        kind = r.randint(0, 7)
+        e, _ = self.expr(ctx, t, d, exact=True)
+        if kind == 0:
+            return f"({e} & {r.choice([255, 7, 65535, 2147483647, 4294967295, 2147483648, 1073741823])})"
+        if kind == 1:
+            return f"({e} % {r.choice([8, 256, 1000, 2147483647, 2147483648, 4294967296])})"
+        if kind == 2:
+            return f"({e} >> {r.choice([33, 32, 31, 40, 48, 1])})"
+        if kind == 3:
+            # A const table's contents: small, or around 2^31.
+            ix = f"(({e} & 7) as! i64)" if t == "u64" else f"({e} & 7)"
+            if t == "u64":
+                return f"KTU[{ix}]"
+            tb = r.choice(["KTA", "KTA", "KTB", "KTC"])
+            return f"(KTC[{ix}] as i64)" if tb == "KTC" else f"{tb}[{ix}]"
+        if kind == 4 and t == "i64":
+            # Sums and products of narrower integers, widened.
+            st = r.choice([x for x in ("i32", "i16", "u8", "u16", "u32", "i8") if x in self.ints] or ["i64"])
+            if st != "i64":
+                a, _ = self.expr(ctx, st, 1, exact=True)
+                b, _ = self.expr(ctx, st, 1, exact=True)
+                op = r.choice(["+", "-", "*", "+"])
+                return f"(({a} as i64) {op} ({b} as i64))"
+        if kind == 5 and t == "i64":
+            lo = r.choice([0, -5, -2147483648, -2147483649, 1])
+            hi = r.choice([255, 2147483647, 2147483648, 4294967295, 100])
+            return f"(if {e} < {lo} {{ {lo} }} else if {e} > {hi} {{ {hi} }} else {{ {e} }})"
+        if kind == 6:
+            # A table read at an index another table gives.
+            ix = f"(({e} & 7) as! i64)" if t == "u64" else f"({e} & 7)"
+            inner = f"(KTC[{ix}] {r.choice(['+ 0', '+ 1', '* 1', '& 7', '- 1'])})"
+            out = f"KTA[{inner} & 15]" if r.random() < 0.5 else f"KTD[{inner}]"
+            return f"({out} as! u64)" if t == "u64" else out
+        b, _ = self.expr(ctx, t, 1, exact=True)
+        return f"(({e} & {r.choice([4095, 65535, 1048575])}) {r.choice(['+', '*', '-'])} ({b} & {r.choice([255, 65535, 2047])}))"
 
     def x_arith(self, ctx, t, d):
         ops = ["+", "-", "*"]
@@ -945,6 +997,8 @@ class Gen:
         return f"({e} & {mask})"
 
     def s_while(self, ctx):
+        if "narrow" in self.f and self.r.random() < 0.5:
+            return self.s_while64(ctx)
         c = self.name("c")
         cond = f"{c} < {self.bound(ctx, 'i32', 7)}"
         if self.r.random() < 0.7:
@@ -952,6 +1006,29 @@ class Gen:
         body = self.loop_body(ctx, ([f"{c}++;"], [Var(c, "i32", False)]), self.r.randint(1, 4))
         ctx.add(Var(c, "i32", False))
         return [f"var {c}: i32 = 0;", f"while {cond} {{"] + body + ["}"], False
+
+    def s_while64(self, ctx):
+        """A 64-bit counter under a guard: a literal bound, a masked one, or
+        one the caller passes, known only at run time and at times past 32
+        bits (the second clause then ends the loop)."""
+        r = self.r
+        c = self.name("c")
+        ct = r.choice(["i64", "i64", "u64"] if "u64" in self.types else ["i64"])
+        big = [v.name for v in ctx.visible() if v.type == ct and v.name.startswith("un")]
+        k = r.random()
+        if big and k < 0.45:
+            cond = f"{c} < {r.choice(big)} && {c} < {r.randint(1, 7)}"
+        elif k < 0.7:
+            cond = f"{c} < {r.randint(0, 7)}"
+        else:
+            cond = f"{c} < {self.bound(ctx, ct, 7)}"
+        if r.random() < 0.6:
+            cond += f" && {self.bexpr(ctx, r.randint(1, 2))}"
+        step = r.choice([f"{c} += 1;", f"{c}++;", f"{c} += 2;"])
+        body = self.loop_body(ctx, ([step], [Var(c, ct, False)]), r.randint(1, 4))
+        ctx.add(Var(c, ct, False))
+        start = r.choice(["0", "0", "1"])
+        return [f"var {c}: {ct} = {start};", f"while {cond} {{"] + body + ["}"], False
 
     def s_for(self, ctx):
         j = self.name("j")
@@ -1125,6 +1202,15 @@ class Gen:
             out.append(f"struct {s} {{ {', '.join(f'{x}: {ft}' for x in fields)} }}")
         if self.structs:
             out.append("")
+        if "narrow" in f:
+            tr = random.Random(self.seed * 7919 + 5)
+            near = 2147483640
+            out += [f"const KTA: i64[16] = [{', '.join(str(tr.randint(-5, 20)) for _ in range(16))}];",
+                    f"const KTB: i64[8] = [{', '.join(str(near + tr.randint(0, 15)) for _ in range(8))}];",
+                    f"const KTC: i32[8] = [{', '.join(str(tr.randint(0, 7)) for _ in range(8))}];",
+                    f"const KTD: i64[8] = [{', '.join(str(tr.choice(EDGE32 + [0, 1, -1, 5])) for _ in range(8))}];",
+                    f"const KTU: u64[8] = [{', '.join(str(tr.choice([0, 3, 255, 4294967295, 4294967296, 2147483648, 70000])) for _ in range(8))}];",
+                    ""]
         if "call" in f:
             for _ in range(r.randint(1, 3)):
                 out += self.helper() + [""]
@@ -1243,6 +1329,8 @@ class Gen:
         else:
             lo, hi = int_range(t)
             edges = sorted({0, 1, lo, hi, lo + 1, hi - 1} | ({-1, -2} if lo < 0 else {2}))
+            if "narrow" in self.f and BITS[t] == 64:
+                edges = sorted(set(edges) | {v for v in EDGE32 if lo <= v <= hi})
             edge_vals = ", ".join(lit_text(e) for e in edges)
             if signed(t):
                 ordinary = f"x = (((r >> 8) % 41) as! {t}) - 20;"
@@ -1316,6 +1404,11 @@ class Gen:
                 bits = r.choice(EDGE_F32 if t == "f32" else EDGE_F64)
                 return f"{'f32_of_bits' if t == 'f32' else 'f64_of_bits'}({bits})"
             return f"n * {r.choice(['0.75', '1.5', '(-0.5)'])} - 2.0"
+        if "narrow" in self.f and BITS[t] == 64 and k < 0.7:
+            big = r.choice([v for v in EDGE32 if v > 0])
+            if t == "u64":
+                return r.choice([f"((n + {big}) as! u64)", f"(({big} - n) as! u64)", f"((n * {big}) as! u64)"])
+            return r.choice([f"n + {big}", f"{big} - n", f"n * {big}", f"(-{big}) - n"])
         if t == "i64":
             return f"n * {r.randint(1, 5)} - {r.randint(0, 9)}"
         return f"(n * {r.randint(1, 5)} - {r.randint(0, 9)}) as! {t}"
@@ -1461,10 +1554,10 @@ def compare(ref, got, abort):
     if abort == "many" and rc != 0:
         if gc != rc:
             return f"exit code {gc}, reference {rc}"
-        if go != ro:
-            return "stdout differs before the abort"
         if not ge:
             return "no abort message"
+        if go != ro:
+            return NAN_BITS if float_lines_only_nan(ro, go) else "stdout differs before the abort"
         return None
     if gc != rc:
         return f"exit code {gc}, reference {rc}"

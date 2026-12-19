@@ -6741,23 +6741,52 @@ A marked loop (spec §11.3, `ForLoop::par`) is checked by the rules in
   the body only reads is a gather (`gs_vgather`: the instruction under AVX2
   and AVX-512 for elements as wide as the unit, a load per lane elsewhere)
   behind a vector compare of the mask's lanes that reports the lowest one
-  outside (`gs_vidx`); a lane that is off reads nothing. Goose's own
-  integer is 64 bits, two registers a value in a loop of 32-bit floats, so
-  a gather's index is worth knowing the range of: each pass keeps an
-  interval for every integer local at the point it has reached (`renv`; a
-  declaration, or an assignment under the mask and nesting of the
-  declaration, sets it, any other assignment widens it, and a loop forgets
-  what it assigns), and `RangeOf` follows `&` with a non-negative value,
-  sums, differences and products of small values, a remainder by a positive
-  one, a constant table's contents (`TableRange`) and a comparison through
-  an `if` value (`Refine`, which is what bounds a `clamp`). An index proven
-  inside a fixed array is gathered without its check, and one that fits an
-  i32 is computed in 32-bit lanes (`Narrow`) whatever type the program gave
-  it. `GOOSE_SPMD_RANGES=0` turns both off, and `GOOSE_SPMD_RANGECHECK=1`
-  keeps the checks, so that one that could fail aborts the lowered loop
-  alone. An i64 that becomes a float goes by way of i32 where every lane's
-  value fits one (`gs_vq2f`), the one integer conversion every instruction
-  set has.
+  outside (`gs_vidx`); a lane that is off reads nothing.
+
+  Goose's own integer is 64 bits, two registers a value in a loop of 32-bit
+  floats, so the lanes compute a 64-bit integer as an i32 wherever its
+  values are known to fit one. The knowledge is bounds-check elimination's
+  (§9.1): while it walks a marked loop's body it records the constant
+  interval of every 64-bit integer the body computes and of every such
+  variable after each write (`Ast::lanefacts`, `BCE::NoteLane`), from its
+  facts and, for sums, differences and products, from the operands'
+  intervals. Recording only observes (the flow and the memo of derived
+  terms are put back), so the pass judges exactly what it would have, and
+  the same intervals are what removes a bounds check, in the scalar loop
+  too. In the emitter a value that fits says so (`Val::n32`), and an
+  operation whose result fits is computed in 32-bit lanes: a sum, a
+  difference, a product, a bit operation or a left shift from the low
+  halves of its operands whatever they hold, a comparison, a right shift, a
+  quotient or a remainder from operands that fit themselves
+  (`GenBinary64`, `Narrow32`); a comparison then gives the unit's mask
+  directly and a conversion to a float is the 32-bit one. A variable that
+  one declaration gives one value is stored as an i32 for each stretch of
+  its life whose writes all fit, a stretch running from the declaration or
+  from an assignment to every lane the variable exists for (under the mask
+  and at the nesting of the declaration) to the next such assignment, which
+  starts a vector of its own (`NoteWrite`, `EnterStretch`); a variable a
+  reference names or a statement run lane by lane writes stays as declared.
+  A loop whose unit is 64 bits narrows nothing.
+
+  A value bounded by something known only at run time (`while k < maxiter`,
+  an offset added to the loop's index) has no constant interval. For those
+  the pass records a second one, which holds where the loop's own counter
+  and each 64-bit variable the body leaves alone lie in [-2^30, 2^30), with
+  the assumptions each interval needs. The loop is then emitted twice: for
+  the values that test admits, behind the test of exactly the assumptions
+  its narrowing relied on (`EntryTest`), and behind that as it is without
+  them, which runs whatever the first left, all of it where the test
+  fails. Nothing is limited: past 2^30 the same loop runs in 64-bit lanes.
+  `GOOSE_SPMD_REPORT=1` names each value that stays in 64-bit lanes with
+  its line and the reason, and what the entry test tests.
+  `GOOSE_SPMD_RANGES=0` narrows nothing, `GOOSE_SPMD_ENTRY=0` fails every
+  entry test, and `GOOSE_SPMD_RANGECHECK=1` tests each recorded interval
+  where the lowered loop computes the value, under the mask the scalar
+  loop would compute it for, and keeps the bounds checks BCE elided in the
+  loop: an interval or an elision that is wrong aborts the lowered loop
+  alone. A 64-bit integer with no bound that becomes a float goes by way
+  of i32 where every lane's value fits one (`gs_vq2f`), the one integer
+  conversion every instruction set has.
 
   Of the calls the optimizer leaves in the body, a pure extern's is the
   lowering's own: `sqrt`, a float's `abs`, `floor`, `ceil` and `trunc` are
@@ -7293,7 +7322,10 @@ call sites*. In practice:
   a[i]; i++; }`, and the downward `while d > 0 { d--; a[d]; }`. The loop
   variable's `>= 0` and `<= len` invariants are inferred for a local counter
   whose every write is either an assignment of a provable value or a
-  `++`/`--`/`+= c`/`-= c` that cannot wrap;
+  `++`/`--`/`+= c`/`-= c` that cannot wrap. A step cannot wrap where a
+  constant bounds the counter, and where the facts place it below another
+  variable or a length by at least the step: `k < n` leaves room for `k +
+  1` whatever the `i64` `n` holds;
 * the same loops over an array that the body *grows*: a `push` never lowers a
   bound (`grow_during_loop` in `test/optimizer/bce.goose`);
 * a second index that a counted `for` loop steps by at most one per
@@ -7347,6 +7379,13 @@ call sites*. In practice:
 * a byte (or any value of a type narrower than 64 bits) read out of an
   array, a field or a call, used to index a table large enough for its
   type's range: `tab[s[i]]` into 256 entries, `tab[s[i] >> 2]` into 64;
+* a value read out of a `const` global array of integer literals, whose
+  contents bound it: `PERM[PERM[x & 255] + y]` into a table of 512 holding
+  0 to 255, for `y` in the same range. The bound is the hull of the
+  elements and zero;
+* a `var` bounded by a compound assignment, read as the assignment it
+  abbreviates: `i &= 255`, `i %= n`, `i >>= 3`, `i *= 2`, `i /= 4`, `i <<= 1`
+  bound `i` as `i = i & 255` and the rest do;
 * an index or slice bound that an earlier check on the same path already
   passed: `xs[k]` after `xs[k]`, `xs[i]` for `i in lo..hi` after
   `xs[lo..hi]`.
