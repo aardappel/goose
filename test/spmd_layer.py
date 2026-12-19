@@ -85,6 +85,10 @@ static void gs_t_end(const char *name) { printf("%s %016llx\n", name, (unsigned 
 """
 
 
+# Float operands of the vis_* tests, each in every lane in turn.
+EDGES = [-0.0, 0.0, 1.0, -1.0, float("inf"), float("-inf"), float("nan"), 2.5, -0.0, 1e-30]
+
+
 def values(T, rng):
     B = g.BITS[T]
     if g.isf(T):
@@ -207,6 +211,40 @@ def build_tests(V, U):
         for op in ("neg", "not", "sqrt", "abs", "floor", "ceil", "trunc"):
             if (T,) in g.domain(op):
                 P.test(f"{op}_{T}_{U}", pre + [a] + put(T, U, f"gs_v{op}({T}, {U}, a)"))
+        if g.isf(T):
+            # Operands the C compiler sees: constants of both zeros, ones,
+            # infinities and NaN, from splat, zero and an integer conversion,
+            # and the same vector twice. Folding an identity IEEE does not
+            # have shows here (MSVC's 0.0 + x is x, test/spmd_fuzz_issues).
+            ks = ["0.0", "-0.0", "1.0", "-1.0", "INFINITY", "(-INFINITY)", "NAN", "2.5"]
+            sfx = "f" if g.BITS[T] == 32 else ""
+            consts = [f"gs_vsplat({T}, {U}, ({ct})({k}{sfx if k[0].isdigit() or k[1:2].isdigit() else ''}))"
+                      for k in ks] + [f"gs_vzero({T}, {U})"]
+            if ("i32", T) in g.domain("conv"):
+                consts.append(f"gs_vconv(i32, {T}, {U}, gs_vzero(i32, {U}))")
+            # e: the edge values themselves, -0.0 among them, in every lane
+            # in turn.
+            e = [f"{ct} ek[64];", "for (int l = 0; l < W; l++) ek[l] = ed_" + T + "[(l + o) % ED];",
+                 f"GS_V({T}, {U}) e = gs_vload({T}, {U}, ek);"]
+            for op in ("add", "sub", "mul", "div"):
+                lines = pre + [a] + e
+                for v in ("a", "e"):
+                    for k in consts:
+                        lines += put(T, U, f"gs_v{op}({T}, {U}, {k}, {v})") + put(T, U, f"gs_v{op}({T}, {U}, {v}, {k})")
+                    lines += put(T, U, f"gs_v{op}({T}, {U}, {v}, {v})")
+                P.test(f"vis_{op}_{T}_{U}", lines)
+            lines = pre + [a] + e
+            for v in ("a", "e"):
+                for cmp in ("lt", "le", "gt", "ge", "eq", "ne"):
+                    lines += putm(U, f"gs_v{cmp}({T}, {U}, {v}, {v})")
+                    for k in consts[:2] + consts[6:7]:
+                        lines += putm(U, f"gs_v{cmp}({T}, {U}, {v}, {k})")
+                lines += put(T, U, f"gs_vsel({T}, {U}, gs_vmtrue({U}), gs_vadd({T}, {U}, {v}, {consts[0]}), {v})")
+            for un in ("neg", "sqrt", "abs", "floor", "ceil", "trunc"):
+                if (T,) in g.domain(un):
+                    for k in consts:
+                        lines += put(T, U, f"gs_v{un}({T}, {U}, {k})")
+            P.test(f"vis_cmp_{T}_{U}", lines)
         P.test(f"splat_{T}_{U}", pre + [f"{ct} x = in_{T}[o * 11];"] + put(T, U, f"gs_vsplat({T}, {U}, x)"))
         P.test(f"zero_{T}_{U}", pre + put(T, U, f"gs_vzero({T}, {U})"))
         if (T,) in g.domain("lin"):
@@ -331,6 +369,9 @@ def program(prefix, P, rng):
     for T in g.TYPES:
         vs = values(T, rng)
         out.append(f"static {g.CT[T]} in_{T}[{N}] = {{ {', '.join(clit(T, v) for v in vs)} }};\n")
+    out.append(f"#define ED {len(EDGES)}\n")
+    for T in ("f32", "f64"):
+        out.append(f"static const {g.CT[T]} ed_{T}[ED] = {{ {', '.join(clit(T, v) for v in EDGES)} }};\n")
     out += P.lines
     out.append("int main(void) {\n" + "".join(f"    {fn}();\n" for fn, _ in P.tests) + "    return 0;\n}\n")
     return "".join(out)

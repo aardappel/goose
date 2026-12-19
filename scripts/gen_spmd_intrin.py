@@ -246,6 +246,20 @@ class Reg:
             return f"{self.p}_set1_epi64{'' if self.rb == 512 else 'x'}(({c})({v}))"
         return f"{self.p}_set1_{self.e}(({c})({v}))"
 
+    def fzero_hidden(self, v):
+        """A float register of v in every lane, broadcast as an integer. cl
+        (19.14 through at least 19.51) folds a vector add of a constant +0.0
+        to its other operand, which is wrong where that is -0.0
+        (test/spmd_fuzz_issues/MSVC_REPORT_add_zero.md); a zero broadcast this
+        way it does not know for one, and the add is computed. A variable
+        costs the one broadcast set1 costs; a constant is broadcast from
+        memory once, where set1's would be a memory operand of each use."""
+        sx = f"_mm_set_s{self.e[1]}({v})"
+        if self.rb == 128:
+            return self.fromi(f"_mm_shuffle_epi32(_mm_cast{self.e}_si128({sx}), {'0x44' if self.B == 64 else '0'})")
+        q = "q_epi64" if self.B == 64 else "d_epi32"
+        return self.fromi(f"{self.p}_broadcast{q}(_mm_cast{self.e}_si128({sx}))")
+
     def ones(self):
         return f"{self.p}_set1_epi32(-1)"
 
@@ -574,18 +588,23 @@ def gen_splat(lv, T, U):
     ly = lv.lay(T, U)
     r = Reg(lv, ly.rb, T)
     b = Body()
+    # A float splat or zero hides a +0.0 from MSVC (Reg.fzero_hidden): the
+    # compiler's operands that are constants come from these.
+    s = r.fzero_hidden("x") if isf(T) else r.set1("x")
     if ly.n == 1:
-        b(f"return {r.set1('x')};")
+        b(f"return {s};")
     else:
-        x = b.tmp(regtype(ly.rb, T), r.set1("x"))
+        x = b.tmp(regtype(ly.rb, T), s)
         lv.ret(b, T, U, [x] * ly.n)
     return lv.fn(lv.name("splat", T, U), lv.vt(T, U), [f"{CT[T]} x"], b)
 
 
 def gen_zero(lv, T, U):
     ly = lv.lay(T, U)
+    r = Reg(lv, ly.rb, T)
     b = Body()
-    lv.ret(b, T, U, [Reg(lv, ly.rb, T).zero()] * ly.n)
+    zero = r.fzero_hidden("0.0f" if BITS[T] == 32 else "0.0") if isf(T) else r.zero()
+    lv.ret(b, T, U, [zero] * ly.n)
     return lv.fn(lv.name("zero", T, U), lv.vt(T, U), [], b)
 
 
