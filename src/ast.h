@@ -2371,6 +2371,7 @@ template<typename K> struct BoundShrink {
     K key;
     TypeExpr *type = nullptr;
     ShrinkBalance balance = SB_UNBALANCED;
+    bool projected = false;  // Within the component, as for RootAlt.
 };
 
 // A reference, slice or holder value stored into a container (§9.2): what
@@ -2386,6 +2387,7 @@ struct StoreEvent {
     VarDef *root = nullptr;      // Null: static data.
     VarDef *src = nullptr;
     bool exact = false;
+    bool projected = false;     // Within the component, as for RootAlt.
     TypeExpr *pointee = nullptr; // Null: unknown (a holder value's contents).
     bool byteview = false;
     Line at;
@@ -2431,6 +2433,7 @@ struct StoreEvent {
 struct LiveShrink {
     VarDef *shrunk = nullptr;
     bool shrunkexact = true;
+    bool shrunkprojected = false;
     // The type of the array shrunk where `shrunk` only bounds it, leading to
     // it through the references its storage holds; null where it holds it.
     TypeExpr *bound = nullptr;
@@ -2584,7 +2587,7 @@ struct FnRecord {
     // mapped for its own arguments (TypeCheck::ApplyCalleeStores).
     struct BodyEvent {
         VarDef *container, *root, *src;
-        bool exact, classread;
+        bool exact, projected, classread;
     };
     vector<BodyEvent> bodyevents;
 };

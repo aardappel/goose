@@ -255,7 +255,7 @@ inline bool TypeCheck::ClassReadMayPointInto(VarDef *cls, VarDef *root, TypeExpr
     auto arrtype = ShrunkType(root, bound);
     Line where;
     PathsScope ps(*this, inplace);
-    return HolderMayPointInto(cls, root, arrtype, LiveEventBase(cls), &where);
+    return HolderMayPointInto(cls, root, arrtype, !bound, LiveEventBase(cls), &where);
 }
 
 // Whether a binding of v that its record does not show may point into the
@@ -369,7 +369,7 @@ inline bool TypeCheck::HeldRefsMayPointInto(VarDef *v, const Prov &p, TypeExpr *
                 Line where;
                 auto from = LiveEventBase(r);
                 if (emptied) from = std::max(from, since);
-                if (HolderMayPointInto(r, root, arrtype, from, &where)) return true;
+                if (HolderMayPointInto(r, root, arrtype, !bound, from, &where)) return true;
                 continue;
             }
         }
@@ -2568,15 +2568,14 @@ inline void TypeCheck::NoteDeferMention(VarDef *v) {
 // that exit carries out is complete. A grow-only shrink of an array declared
 // before the defer, which GrowOnlyShrinkAt judged with `op` .. `viaclass`, is
 // judged again at those exits.
-inline void TypeCheck::NoteDeferShrink(VarDef *root, TypeExpr *bound, bool growonly,
-                                       const string &op, const string &what, TypeExpr *arr,
-                                       bool viaclass) {
-    if (!root) return;
+inline void TypeCheck::NoteDeferShrink(const ShrinkTarget &target, TypeExpr *bound, bool growonly,
+                                       const string &op, const string &what, TypeExpr *arr) {
+    if (!target.root) return;
     auto note = [&](int i) {
         if (scopes[i].kind != SK_DEFER) return;
         auto &v = defershrinks[(Defer *)scopes[i].node].list;
-        DeferShrink s { root, bound, growonly, !op.empty() && RootDepth(root) <= i,
-                        op, what, arr, viaclass };
+        DeferShrink s { target, bound, growonly, !op.empty() && RootDepth(target.root) <= i,
+                        op, what, arr };
         if (find(v.begin(), v.end(), s) == v.end()) v.push_back(s);
     };
     for (auto fi = (int)frames.size() - 1; fi >= 0; fi = frames[fi].lexframe) {
@@ -2610,10 +2609,10 @@ inline void TypeCheck::DeferShrinksLeaving(Node *at, int from) {
             Saved<pair<size_t, size_t>> se(laterevents, ds.events);
             for (auto &s : ds.list)
                 if (s.atexits)
-                    GrowOnlyShrinkAt(at, s.op, s.root,
+                    GrowOnlyShrinkAt(at, s.op, s.target,
                                      cat(s.what, " on leaving the block (the defer at ",
                                          Where(d->line), ")"),
-                                     s.bound, s.arr, s.viaclass);
+                                     s.arr);
         }
     }
 }
@@ -2639,17 +2638,19 @@ inline void TypeCheck::DeferShrinksAtExit(Node *at, const Val &v, TypeExpr *t, i
             auto it = defershrinks.find(d);
             if (it == defershrinks.end()) continue;
             for (auto &s : it->second.list) {
-                if (!ShrinkMayFree(s.root, s.bound, s.growonly, pointee, v.byteview)) continue;
+                auto root = s.target.root;
+                if (!ShrinkMayFree(root, s.bound, s.growonly, pointee, v.byteview)) continue;
                 auto into = roots.Any([&](const RootAlt &a) {
                     // An exact null root is static data, an inexact one
                     // the globals' depth.
-                    if (!a.root) return !a.exact && Depth(s.root) <= 0;
-                    if (DifferentComponents(a.root, a.exact || a.projected, s.root, !s.bound))
+                    if (!a.root) return !a.exact && Depth(root) <= 0;
+                    if (DifferentComponents(a.root, a.exact || a.projected, root,
+                                            !s.bound || s.target.projected))
                         return false;
-                    return a.root == s.root || (!a.exact && Depth(a.root) >= Depth(s.root));
+                    return a.root == root || (!a.exact && Depth(a.root) >= Depth(root));
                 });
                 if (into)
-                    Error(at, cat("cannot ", exit, " a value that may point into ", s.root->name,
+                    Error(at, cat("cannot ", exit, " a value that may point into ", root->name,
                                   ": the defer at ", Where(d->line), " shrinks it once the value "
                                   "is complete (§5.1, §6.6)"));
             }

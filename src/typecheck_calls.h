@@ -3321,7 +3321,7 @@ inline bool TypeCheck::SameRecord(const FnRecord &a, const FnRecord &b, const Fn
         if (x.size() != y.size()) return false;
         for (size_t i = 0; i < x.size(); i++)
             if (x[i].key != y[i].key || x[i].balance != y[i].balance ||
-                !sametype(x[i].type, y[i].type))
+                x[i].projected != y[i].projected || !sametype(x[i].type, y[i].type))
                 return false;
         return true;
     };
@@ -3331,7 +3331,8 @@ inline bool TypeCheck::SameRecord(const FnRecord &a, const FnRecord &b, const Fn
     if (a.liveshrinks.size() != b.liveshrinks.size()) return why("live shrinks");
     for (size_t i = 0; i < a.liveshrinks.size(); i++) {
         auto &p = a.liveshrinks[i], &q = b.liveshrinks[i];
-        if (p.shrunk != q.shrunk || p.shrunkexact != q.shrunkexact || p.live != q.live ||
+        if (p.shrunk != q.shrunk || p.shrunkexact != q.shrunkexact ||
+            p.shrunkprojected != q.shrunkprojected || p.live != q.live ||
             p.liveexact != q.liveexact || p.liveprojected != q.liveprojected ||
             p.byteview != q.byteview || p.growonly != q.growonly ||
             p.contents != q.contents || p.inplace != q.inplace || !sametype(p.bound, q.bound) ||
@@ -3340,7 +3341,8 @@ inline bool TypeCheck::SameRecord(const FnRecord &a, const FnRecord &b, const Fn
     }
     auto sameevents = [&](const StoreEvent &p, const StoreEvent &q) {
         return p.container == q.container && p.root == q.root && p.src == q.src &&
-               p.exact == q.exact && p.byteview == q.byteview && p.bound == q.bound &&
+               p.exact == q.exact && p.projected == q.projected &&
+               p.byteview == q.byteview && p.bound == q.bound &&
                p.slot == q.slot && p.sliceref == q.sliceref && p.classread == q.classread &&
                sametype(p.pointee, q.pointee) && sametype(p.reached, q.reached);
     };
@@ -3824,7 +3826,8 @@ inline void TypeCheck::CheckSpecBodyOnce(FnSpec *spec, vector<Val> *argvals, Lin
     spec->record.bodyevents.clear();
     for (auto i = spec->record.eventstart; i < storeevents.size(); i++) {
         auto &e = storeevents[i];
-        spec->record.bodyevents.push_back({ e.container, e.root, e.src, e.exact, e.classread });
+        spec->record.bodyevents.push_back(
+            { e.container, e.root, e.src, e.exact, e.projected, e.classread });
     }
     spec->rounds++;
 }

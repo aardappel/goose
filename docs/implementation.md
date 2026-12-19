@@ -869,12 +869,14 @@ bounds its owner back to an argument (`BoundProjection`). For example,
 a function may return `s.text` or follow `s.next` and return that
 owner's `text`. The caller knows the field in either case, even when
 it cannot tell whose `text` the function returned.
-`LiveShrink` carries the same proof across calls, where an exact
-root at a component has it too. A pair whose live side has it is no pair
-where the array shrunk is exactly another field's, another root type's
-or a variable's that is no root struct (`OutsideRootType`), since a root struct
-is part of no other value. The root domain tests cover its join laws. Holders
-have per-component store records, including reference-valued fields, and a
+`DifferentComponents` uses that fact in the shrink scans, in the pairs
+`LiveShrink` carries across calls and in whole assignments. A field lies
+apart from every other field, including another root type's, and from
+the storage of an ordinary variable, since a root struct is part of no
+other value. The root domain tests cover its join laws. A stored view
+keeps its projection in `StoreEvent`. This restricts where the view itself
+points, never where a reference it leads to may point. Holders have
+per-component store records, including reference-valued fields, and a
 whole-owner traversal visits those records. An alias of the descriptor must
 not conceal references stored in its components.
 
@@ -2650,10 +2652,14 @@ result) only bounds the array. So the array may be any array of its type
 owned at the root's depth or outside it: every candidate `RootCandidates`
 finds for that type at the root's depth (locals, pointees of references in
 scope, parameter classes, globals, and the bounds standing for the caller's
-storage a parameter's references lead to). The root itself is scanned
-first. Where the root is such a bound, or its own storage cannot hold the
-array (a holder it was read out of), the scans filter pointees by the
-array's type rather than the root's type, and `NoteShrink` records it as
+storage a parameter's references lead to). A projection still restricts
+the candidates to storage that can be in that field. Both a bound
+(`BoundShrink`) and the shrunk side of a pair (`LiveShrink`) keep that
+restriction across calls, as long as every shrink joined into the entry
+has it. The root itself is scanned first. Where the root is such a bound,
+or its own storage cannot hold the array (a holder it was read out of),
+the scans filter pointees by the array's type rather than the root's
+type, and `NoteShrink` records it as
 `shrinkparambounds` or `shrinkexternalbounds` with that type. Diagnostics
 name the other arrays as arrays the receiver may point at.
 
@@ -7568,8 +7574,8 @@ refuses outright:
   the arrays in storage that can hold what the reference points at, as a
   store through the reference does (§3.5). This is because the pairs of
   roots the shrink leaves its callers (`LiveShrink`) and its bound summaries
-  (`BoundShrink`) carry only the array's type, so narrowing the shrink by
-  what its path reached would only move the rejection to the call.
+  (`BoundShrink`) carry the array's type and any root field it lies in,
+  but no path through ordinary structs.
 * A shrink of a global array counts another global as holding a reference
   into it where the store record says it may (§3.10). The record is coarse
   in one place: a global holder passed to a by-value holder parameter gives
