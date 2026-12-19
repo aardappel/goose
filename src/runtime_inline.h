@@ -1092,8 +1092,13 @@ R"GSRT(   This implementation is GCC's vector extensions, under clang and gcc: o
 )GSRT"
 R"GSRT(   The other implementation is x86 intrinsics (runtime_lanes.h, which the
    compiler puts after this file in a program with a lowered loop): MSVC's,
-   and with -DGS_SPMD_INTRIN=1 clang's and gcc's on x86-64. */
-#if !defined(GS_SPMD_INTRIN) && defined(_MSC_VER) && !defined(__clang__) && defined(_M_X64)
+   which has no vector extensions, and gcc's on x86-64, whose code for these
+   falls far behind clang's where values are wider than the lane unit or
+   elements are structs (bench/spmd/GCC.md). -DGS_SPMD_INTRIN=0 or 1 picks
+   the other under gcc and clang. */
+#if !defined(GS_SPMD_INTRIN) && !defined(__TINYC__) && \
+    ((defined(_MSC_VER) && !defined(__clang__) && defined(_M_X64)) || \
+     (defined(__GNUC__) && !defined(__clang__) && defined(__x86_64__)))
 #define GS_SPMD_INTRIN 1
 #endif
 #if GS_SPMD_INTRIN && !(defined(_M_X64) || defined(__x86_64__))
@@ -7753,9 +7758,10 @@ R"GSRT(/* Lanes (§11.3) in x86 intrinsics: the vocabulary of runtime.h's lane
 
 )GSRT"
 R"GSRT(   The same operations as the vector-extension implementation in runtime.h,
-   with the same results bit for bit and the same aborts, for the compiler
-   without vector extensions (MSVC, where it is the default) and, with
-   -DGS_SPMD_INTRIN=1, for clang and gcc, so the two can be compared on one
+   with the same results bit for bit and the same aborts: the default under
+   MSVC, which has no vector extensions, and under gcc on x86-64, whose code
+   for them falls behind clang's; -DGS_SPMD_INTRIN=1 selects it under clang
+   and =0 the vector extensions under gcc, so the two can be compared on one
    program. Each operation is a static force-inlined function per element
    type T, lane unit U and register width, gs_x<V>_<op>_<T>_<U>, and the
    gs_v<op> macros pick the one of the width GS_VBITS names: 128 (SSE2, and

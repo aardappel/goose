@@ -6807,8 +6807,9 @@ A marked loop (spec §11.3, `ForLoop::par`) is checked by the rules in
   such statement. A loop over a uniform sequence runs inside the body as
   the scalar loop binds it.
 
-  The lane layer is GCC's vector extensions under clang and gcc, and x86
-  intrinsics under MSVC (`runtime_lanes.h`, below); `GS_SPMD` is 0 under
+  The lane layer is GCC's vector extensions under clang (and gcc off
+  x86-64), and x86 intrinsics under MSVC and gcc on x86-64
+  (`runtime_lanes.h`, below); `GS_SPMD` is 0 under
   TinyCC and in a debug build, where the scalar loop checks overflow. The
   vector extensions have gcc's own spelling of the compares (a register at a
   time), `gs_vany` and, on x86, `gs_vsel` (intrinsics), where gcc's code for
@@ -6829,10 +6830,13 @@ A marked loop (spec §11.3, `ForLoop::par`) is checked by the rules in
   vector extensions, so there each operation is a static force-inlined
   function per element type, unit and register width,
   `gs_x<V>_<op>_<T>_<U>`, and the `gs_v<op>` macros pick the one of the
-  width `GS_VBITS` names. It is the default under MSVC on x64
-  (`GS_SPMD_INTRIN`, runtime.h) and `-DGS_SPMD_INTRIN=1` selects it under
-  clang and gcc, which is how the suite and the fuzzer compare the two
-  implementations on one program. A vector is the registers its lanes fill
+  width `GS_VBITS` names. It is the default under MSVC and under gcc on
+  x86-64 (`GS_SPMD_INTRIN`, runtime.h), where gcc's code over the vector
+  extensions fell 2 to 16 times behind clang's on kernels with values wider
+  than the unit or struct elements and over the intrinsics is level with it;
+  `-DGS_SPMD_INTRIN=1` selects it under clang and `=0` the vector
+  extensions under gcc, which is how the suite and the fuzzer compare the
+  two implementations on one program. A vector is the registers its lanes fill
   (a struct of several, or the low part of a 128-bit one); a mask is a
   register of the unit's lanes under SSE2 and AVX2 and a mask register
   under AVX-512. Every operation of the vector-extension block is there at

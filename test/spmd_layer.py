@@ -58,6 +58,10 @@ static __declspec(noinline) double gs_t_call(double x) { return x < 0 ? -x : x *
 #else
 static __attribute__((noinline)) double gs_t_call(double x) { return x < 0 ? -x : x * 0.5; }
 #endif
+/* runtime_ext.h's square roots, which a vector-extension build without a
+   vector sqrt calls lane by lane (gcc). */
+static double gs_sqrt(double x) { return sqrt(x); }
+static float gs_sqrtf(float x) { return sqrtf(x); }
 static uint64_t gs_t_hash;
 static void gs_t_put(const void *p, int w, int size, int isfloat) {
     const unsigned char *b = (const unsigned char *)p;

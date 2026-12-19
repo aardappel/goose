@@ -1007,8 +1007,13 @@ static uint64_t gs_f2uchk(double d, int f32, const char *file, int line) {
 
    The other implementation is x86 intrinsics (runtime_lanes.h, which the
    compiler puts after this file in a program with a lowered loop): MSVC's,
-   and with -DGS_SPMD_INTRIN=1 clang's and gcc's on x86-64. */
-#if !defined(GS_SPMD_INTRIN) && defined(_MSC_VER) && !defined(__clang__) && defined(_M_X64)
+   which has no vector extensions, and gcc's on x86-64, whose code for these
+   falls far behind clang's where values are wider than the lane unit or
+   elements are structs (bench/spmd/GCC.md). -DGS_SPMD_INTRIN=0 or 1 picks
+   the other under gcc and clang. */
+#if !defined(GS_SPMD_INTRIN) && !defined(__TINYC__) && \
+    ((defined(_MSC_VER) && !defined(__clang__) && defined(_M_X64)) || \
+     (defined(__GNUC__) && !defined(__clang__) && defined(__x86_64__)))
 #define GS_SPMD_INTRIN 1
 #endif
 #if GS_SPMD_INTRIN && !(defined(_M_X64) || defined(__x86_64__))

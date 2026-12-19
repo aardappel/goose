@@ -17,9 +17,10 @@ lanes, so the vector loop, its masks and the scalar remainder all run.
 The C of each program is emitted once and built with clang at /O2 several
 ways: -DGS_SPMD=0 (the scalar loop alone) at the default level as the
 reference, the same at /arch:AVX2 and /arch:AVX512, GS_SPMD left on at the
-three levels, and the scalar loop at /Od. --intrin adds the lowered builds
-over the lane layer's x86 intrinsics (-DGS_SPMD_INTRIN=1), which are what
-MSVC's own lowered builds (--cc clang,v145) use. Every build must print the
+three levels, and the scalar loop at /Od. The lowered builds are over the
+lane layer's vector extensions under clang and its x86 intrinsics under MSVC
+(--cc clang,v145) and gcc; --intrin adds clang's and gcc's over the other
+layer (-DGS_SPMD_INTRIN=1 and =0). Every build must print the
 same checksums of the outputs' bits, and abort the same way: exactly, for a
 program tagged as having at most one aborting iteration; only in that it
 aborts and with which exit code, where several iterations may abort. A
@@ -1459,9 +1460,10 @@ def make_configs(ccs, names, intrin=False):
     default level. The scalar loop at the other levels and unoptimized tell a
     mismatch of the C compiler's from one of the lowering's: a lowered build
     that disagrees with the reference where the scalar build at its level
-    agrees is the lowering's. MSVC's lowered builds are the lane layer's x86
-    intrinsics (runtime_lanes.h); with `intrin`, clang's are built that way
-    too (spmdx), beside its vector extensions."""
+    agrees is the lowering's. MSVC's and gcc's lowered builds are the lane
+    layer's x86 intrinsics (runtime_lanes.h), clang's its vector extensions;
+    with `intrin`, clang's and gcc's are built over the other as well
+    (spmdx)."""
     configs = []
     for name in names:
         cc = ccs.get(name)
@@ -1473,9 +1475,12 @@ def make_configs(ccs, names, intrin=False):
             configs.append(Config(f"{pre}ref{suffix}", cc, ["GS_SPMD=0"], extra))
         for suffix, extra in levels:
             configs.append(Config(f"{pre}spmd{suffix}", cc, [], extra))
-        if intrin and cc.name == "clang":
+        # The lane layer a compiler does not default to: the intrinsics for
+        # clang, the vector extensions for gcc on x86-64.
+        other = {"clang": "1", "gcc": "0"}.get(cc.name)
+        if intrin and other:
             for suffix, extra in levels:
-                configs.append(Config(f"{pre}spmdx{suffix}", cc, ["GS_SPMD_INTRIN=1"], extra))
+                configs.append(Config(f"{pre}spmdx{suffix}", cc, [f"GS_SPMD_INTRIN={other}"], extra))
     configs.append(Config("scalar-Od", configs[0].cc, ["GS_SPMD=0"], [], opt=0))
     return configs
 
@@ -1950,8 +1955,9 @@ def main():
     ap.add_argument("--cc", default="clang", help="comma-separated C compilers (clang, v145, gcc); "
                     "the first one's GS_SPMD=0 build is the reference")
     ap.add_argument("--intrin", action="store_true",
-                    help="also build clang's lowered loops over the x86 intrinsics lane layer "
-                         "(-DGS_SPMD_INTRIN=1), MSVC's")
+                    help="also build clang's and gcc's lowered loops over the lane layer each does "
+                         "not default to (spmdx): clang's over the x86 intrinsics, gcc's over the "
+                         "vector extensions")
     ap.add_argument("--pragma", choices=["strip", "keep"], default="strip",
                     help="remove clang's vectorize(assume_safety) from the C before building "
                          "(default), or build the C as emitted")

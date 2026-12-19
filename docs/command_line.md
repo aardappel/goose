@@ -278,7 +278,7 @@ The `-D` macros that the runtime reads, which configure a program:
 | `GS_SIMD` | 2 | The highest CPU level for `simd` functions' versions under clang on x86-64: 0 or 1 lowers it. |
 | `GS_SIMD_MSVC` | 2 | The same under MSVC on x64, where a program with a lowered `simd for` has the versions. |
 | `GS_SPMD` | 1 | 0 runs every `simd for` as its scalar loop, not lowered to lanes (TinyCC and debug builds always do). |
-| `GS_SPMD_INTRIN` | 0 (MSVC: 1) | 1 builds lowered loops over the lane layer's x86 intrinsics (MSVC's) under clang or gcc on x86-64, rather than their vector extensions. |
+| `GS_SPMD_INTRIN` | 1 under MSVC and gcc on x86-64, else 0 | Whether lowered loops are built over the lane layer's x86 intrinsics or over the C compiler's vector extensions: 1 selects the intrinsics under clang, 0 the vector extensions under gcc. |
 
 A program that runs out of a data stack ends with a message that names
 `--stack-reserve`. `--stacks` and `-DGS_STACK_STATS=1` show how many stacks

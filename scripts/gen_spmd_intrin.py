@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """gen_spmd_intrin.py: writes src/runtime/runtime_lanes.h, the lane layer
 (runtime.h's "Lanes" vocabulary: GS_V, GS_VM, gs_v<op>) in x86 intrinsics,
-for MSVC, which has no vector extensions, and for clang and gcc under
--DGS_SPMD_INTRIN=1.
+the default for MSVC, which has no vector extensions, and for gcc on x86-64,
+and for clang under -DGS_SPMD_INTRIN=1.
 
     python scripts/gen_spmd_intrin.py            # rewrite the header
     python scripts/gen_spmd_intrin.py --check    # fail if it is stale
@@ -1708,9 +1708,10 @@ HEADER = r"""/* Lanes (§11.3) in x86 intrinsics: the vocabulary of runtime.h's 
    script and run it.
 
    The same operations as the vector-extension implementation in runtime.h,
-   with the same results bit for bit and the same aborts, for the compiler
-   without vector extensions (MSVC, where it is the default) and, with
-   -DGS_SPMD_INTRIN=1, for clang and gcc, so the two can be compared on one
+   with the same results bit for bit and the same aborts: the default under
+   MSVC, which has no vector extensions, and under gcc on x86-64, whose code
+   for them falls behind clang's; -DGS_SPMD_INTRIN=1 selects it under clang
+   and =0 the vector extensions under gcc, so the two can be compared on one
    program. Each operation is a static force-inlined function per element
    type T, lane unit U and register width, gs_x<V>_<op>_<T>_<U>, and the
    gs_v<op> macros pick the one of the width GS_VBITS names: 128 (SSE2, and
