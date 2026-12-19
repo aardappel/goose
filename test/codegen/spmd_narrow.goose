@@ -144,6 +144,25 @@ fn divmod(a: i64, b: i64) -> i64, i64 {
     return a / b, a % b;
 }
 
+// An entry test beside 64-bit variables the body declares in statements
+// the scalar emitter writes, a counter and the parameters of inlined
+// calls: they do not exist where the test is, and it names none of them.
+fn inner(out: distinct i64[:], keys: const i64[:], w: const f32[:], limit: i64, scale: i64) {
+    assert(out.len == keys.len && out.len == w.len);
+    simd for i in out.len {
+        var c = 0;
+        var u = scale;
+        while c < 3 {
+            u = max(u, c * 2) + min(c, limit);
+            c += 1;
+        }
+        var k = 0;
+        while k < limit && k < (keys[i] & 7) { k += 1; }
+        let z = w[i] * 4.0;
+        out[i] = k * 100 + u + max(k, c) + z as i64;
+    }
+}
+
 // Index types: an index of the width the program chose, gathered with at
 // that width and with no check.
 var verts: f32[>..] = [];
@@ -203,6 +222,10 @@ fn main() {
         }
         lanes(o64, keys);
         print(n, " lanes ", sum_i64(o64));
+        for limit in limits {
+            inner(o64, keys, xs, limit, n);
+            print(n, " inner ", limit, " ", sum_i64(o64));
+        }
         near.resize(0, 0 as (u32 in verts));
         far.resize(0, 0 as (u64 in verts));
         blend.resize(0, 0.0);

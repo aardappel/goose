@@ -1320,22 +1320,32 @@ struct BCE {
     }
 
     // The 64-bit integer variables a simd loop's body or bounds name, each
-    // with the base it has now.
-    void LaneCandidates(Node *n, vector<pair<Node *, Base>> &out, set<VarDef *> &seen) {
+    // with the base it has now; `inside` takes those the body declares
+    // itself, which do not exist where the loop is entered.
+    void LaneCandidates(Node *n, vector<pair<Node *, Base>> &out, set<VarDef *> &seen,
+                        set<VarDef *> &inside) {
         if (!n) return;
         if (auto id = Is<Ident>(n)) {
             auto v = id->vdef;
             if (v && IntBaseVar(v) && Wide(v->type) && seen.insert(v).second)
                 out.push_back({ n, VarBase(v) });
+        } else if (auto vd = Is<VarDecl>(n)) {
+            for (auto d : vd->defs) inside.insert(d);
+        } else if (auto fl = Is<ForLoop>(n)) {
+            inside.insert(fl->vdef);
+            inside.insert(fl->idxdef);
+        } else if (auto me = Is<MatchExpr>(n)) {
+            for (auto &arm : me->arms) inside.insert(arm.binder);
         }
-        n->Children([&](Node *ch) { LaneCandidates(ch, out, seen); });
+        n->Children([&](Node *ch) { LaneCandidates(ch, out, seen, inside); });
     }
 
     // Opens the record of simd loop f, whose body is about to be walked with
     // the loop's own facts in place: the variables in `cands` the body left
     // alone, and the loop's counter, become what it may assume where the
     // facts do not bound them already.
-    void OpenLanes(ForLoop *f, const vector<pair<Node *, Base>> &cands, VarDef *counter) {
+    void OpenLanes(ForLoop *f, const vector<pair<Node *, Base>> &cands, const set<VarDef *> &inside,
+                   VarDef *counter) {
         auto &facts = ast.lanefacts[f];
         facts = Ast::LaneFacts {};
         LaneRec rec { &facts, {} };
@@ -1349,7 +1359,7 @@ struct BCE {
         if (counter && IntBaseVar(counter) && Wide(counter->type)) assume(nullptr, VarBase(counter));
         for (auto &[id, b] : cands) {
             auto v = Is<Ident>(id)->vdef;
-            if (v != f->vdef && v != f->idxdef && VarBase(v) == b) assume(id, b);
+            if (v != f->vdef && v != f->idxdef && !inside.count(v) && VarBase(v) == b) assume(id, b);
         }
         lanerecs.push_back(std::move(rec));
     }
@@ -5147,11 +5157,12 @@ inline bool ForLoop::BceWalk(BCE &b) {
             }
     }
     vector<pair<Node *, BCE::Base>> lanecands;
+    set<VarDef *> laneinside;
     auto lanes = (par & PF_SIMD) && b.mode == BCE::M_JUDGE && !b.probing;
     if (lanes) {
         set<VarDef *> seen;
-        b.LaneCandidates(iter, lanecands, seen);
-        b.LaneCandidates(body, lanecands, seen);
+        b.LaneCandidates(iter, lanecands, seen, laneinside);
+        b.LaneCandidates(body, lanecands, seen, laneinside);
     }
     b.loopdepth++;
     // Codegen reads the views ahead of the whole loop, the iteration
@@ -5189,7 +5200,7 @@ inline bool ForLoop::BceWalk(BCE &b) {
     }
     if ((iterkind == IK_RANGE || iterkind == IK_COUNT) && idxdef)
         b.AddFactB(BCE::Zero(), b.VarBase(idxdef), 0);
-    if (lanes) b.OpenLanes(this, lanecands, iv);
+    if (lanes) b.OpenLanes(this, lanecands, laneinside, iv);
     b.Walk(body);
     if (lanes) b.lanerecs.pop_back();
     b.flow = std::move(exitf);
