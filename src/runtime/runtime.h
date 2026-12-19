@@ -1373,6 +1373,236 @@ static GS_NOINLINE GS_NORETURN void gs_vidxfail(int64_t b, int64_t w, int64_t n,
                 if (gs_m_[gs_l_]) gs_p_[gs_b_ + gs_l_] = gs_v_[gs_l_]; \
         } \
     } while (0)
+
+/* A lane at a time, for what has no vector form (a C function called once
+   per lane, a statement the compiler runs lane by lane): lane l of the
+   vector v as a C value of T's type, and lane l of the mask m as 0 or 1;
+   and the statements that set lane l of the variable v to x, and lane l of
+   the variable m to c != 0. */
+#define gs_vget(T, U, v, l) ((v)[l])
+#define gs_vset(T, U, v, l, x) ((void)((v)[l] = (x)))
+#define gs_vmget(U, m, l) ((m)[l] != 0)
+#define gs_vmset(U, m, l, c) ((void)((m)[l] = -((c) != 0)))
+
+/* What math's sqrt, abs, floor, ceil and trunc compute, in every lane (T is
+   f32 or f64): each has an instruction that gives the C function's value,
+   but for a NaN's sign and payload. GS_VMATH1 is the C function itself, a
+   lane at a time, where the C compiler has no vector form of it. */
+#define GS_VMATH1(T, U, f, a) \
+    (__extension__({ \
+        GS_V(T, U) gs_ma_ = (a), gs_mr_; \
+        for (int gs_l_ = 0; gs_l_ < GS_VW(U); gs_l_++) gs_mr_[gs_l_] = f(gs_ma_[gs_l_]); \
+        gs_mr_; }))
+#define GS_VFN_sqrt_f32 gs_sqrtf
+#define GS_VFN_sqrt_f64 gs_sqrt
+#define GS_VFN_abs_f32 fabsf
+#define GS_VFN_abs_f64 fabs
+#define GS_VFN_floor_f32 floorf
+#define GS_VFN_floor_f64 floor
+#define GS_VFN_ceil_f32 ceilf
+#define GS_VFN_ceil_f64 ceil
+#define GS_VFN_trunc_f32 truncf
+#define GS_VFN_trunc_f64 trunc
+#if defined(__clang__) && defined(__has_builtin)
+#if __has_builtin(__builtin_elementwise_sqrt)
+#define gs_vsqrt(T, U, a) __builtin_elementwise_sqrt(a)
+#endif
+#if __has_builtin(__builtin_elementwise_abs)
+#define gs_vabs(T, U, a) __builtin_elementwise_abs(a)
+#endif
+#if __has_builtin(__builtin_elementwise_floor)
+#define gs_vfloor(T, U, a) __builtin_elementwise_floor(a)
+#endif
+#if __has_builtin(__builtin_elementwise_ceil)
+#define gs_vceil(T, U, a) __builtin_elementwise_ceil(a)
+#endif
+#if __has_builtin(__builtin_elementwise_trunc)
+#define gs_vtrunc(T, U, a) __builtin_elementwise_trunc(a)
+#endif
+#endif
+#ifndef gs_vsqrt
+#define gs_vsqrt(T, U, a) GS_VMATH1(T, U, GS_VFN_sqrt_##T, a)
+#endif
+#ifndef gs_vabs
+#define gs_vabs(T, U, a) GS_VMATH1(T, U, GS_VFN_abs_##T, a)
+#endif
+#ifndef gs_vfloor
+#define gs_vfloor(T, U, a) GS_VMATH1(T, U, GS_VFN_floor_##T, a)
+#endif
+#ifndef gs_vceil
+#define gs_vceil(T, U, a) GS_VMATH1(T, U, GS_VFN_ceil_##T, a)
+#endif
+#ifndef gs_vtrunc
+#define gs_vtrunc(T, U, a) GS_VMATH1(T, U, GS_VFN_trunc_##T, a)
+#endif
+/* The bits of each lane of x, a vector of F, as a vector of T, a type as
+   wide: what binary's bits_of_f32, f32_of_bits and the f64 pair compute. */
+#define gs_vcast(F, T, U, x) ((GS_V(T, U))(x))
+
+/* Elements that are structs, a leaf field at a time; the layout in memory
+   is the scalar code's. p points at element 0 of an array whose elements
+   are s bytes each, and the field, a T in memory, lies o bytes into its
+   element. gs_vloadf is the field of the GS_VW(U) elements from element b
+   on, lane l that of element b + l, and gs_vstoref stores the lanes of v to
+   them. The _m forms are for the lanes of mask m only, whose elements the
+   compiler has checked or proven inside the array of n: the load reads
+   another lane's element only where the whole run lies inside the array,
+   and leaves that lane unspecified; the store writes no other lane's. */
+#define GS_VFP(T, a, i, s) ((GS_VC_##T *)((a) + (uintptr_t)(i) * (uintptr_t)(s)))
+#define gs_vloadf(T, U, p, s, o, b) \
+    (__extension__({ \
+        uintptr_t gs_fa_ = (uintptr_t)(p) + (uintptr_t)(b) * (uintptr_t)(s) + (uintptr_t)(o); \
+        GS_V(T, U) gs_fr_; \
+        for (int gs_l_ = 0; gs_l_ < GS_VW(U); gs_l_++) \
+            gs_fr_[gs_l_] = *GS_VFP(T, gs_fa_, gs_l_, s); \
+        gs_fr_; }))
+#define gs_vloadf_m(T, U, p, s, o, b, n, m) \
+    (__extension__({ \
+        int64_t gs_fb_ = (b), gs_fn_ = (n); \
+        uintptr_t gs_fa_ = (uintptr_t)(p) + (uintptr_t)gs_fb_ * (uintptr_t)(s) + (uintptr_t)(o); \
+        GS_VM(U) gs_fm_ = (m); \
+        GS_V(T, U) gs_fr_ = gs_vzero(T, U); \
+        if ((uint64_t)gs_fb_ < (uint64_t)gs_fn_ && \
+            (uint64_t)(gs_fn_ - gs_fb_) >= (uint64_t)GS_VW(U)) { \
+            for (int gs_l_ = 0; gs_l_ < GS_VW(U); gs_l_++) \
+                gs_fr_[gs_l_] = *GS_VFP(T, gs_fa_, gs_l_, s); \
+        } else { \
+            for (int gs_l_ = 0; gs_l_ < GS_VW(U); gs_l_++) \
+                if (gs_fm_[gs_l_]) gs_fr_[gs_l_] = *GS_VFP(T, gs_fa_, gs_l_, s); \
+        } \
+        gs_fr_; }))
+#define gs_vstoref(T, U, p, s, o, b, v) \
+    do { \
+        uintptr_t gs_fa_ = (uintptr_t)(p) + (uintptr_t)(b) * (uintptr_t)(s) + (uintptr_t)(o); \
+        GS_V(T, U) gs_fv_ = (v); \
+        for (int gs_l_ = 0; gs_l_ < GS_VW(U); gs_l_++) \
+            *GS_VFP(T, gs_fa_, gs_l_, s) = gs_fv_[gs_l_]; \
+    } while (0)
+#define gs_vstoref_m(T, U, p, s, o, b, m, v) \
+    do { \
+        uintptr_t gs_fa_ = (uintptr_t)(p) + (uintptr_t)(b) * (uintptr_t)(s) + (uintptr_t)(o); \
+        GS_VM(U) gs_fm_ = (m); \
+        GS_V(T, U) gs_fv_ = (v); \
+        for (int gs_l_ = 0; gs_l_ < GS_VW(U); gs_l_++) \
+            if (gs_fm_[gs_l_]) *GS_VFP(T, gs_fa_, gs_l_, s) = gs_fv_[gs_l_]; \
+    } while (0)
+
+/* The bounds check of a gather: for the lanes of mask m, the index i[l],
+   of the integer type IT, lies inside an array of n elements, or the scalar
+   check's failure (gs_idxfail) for the lowest lane whose index does not.
+   GS_VIDXOK is the mask of the lanes whose index is inside: one unsigned
+   compare at IT's width, with a negative index a large one, against n or,
+   where n is more than IT holds, against the most it holds. */
+#define GS_VSMAX_i8 0x7f
+#define GS_VSMAX_i16 0x7fff
+#define GS_VSMAX_i32 0x7fffffff
+#define GS_VSMAX_i64 0x7fffffffffffffffULL
+#define GS_VUMAX_u8 0xff
+#define GS_VUMAX_u16 0xffff
+#define GS_VUMAX_u32 0xffffffffULL
+#define GS_VUMAX_u64 0xffffffffffffffffULL
+#define GS_VIDXOK_ks(IT, U, i, n) \
+    gs_vlt(GS_VUT_##IT, U, (GS_VUN(IT, U))(i), \
+           gs_vsplat(GS_VUT_##IT, U, \
+                     (GS_CAT(GS_VC_, GS_VUT_##IT))((uint64_t)(n) > (uint64_t)GS_VSMAX_##IT \
+                                                       ? (uint64_t)GS_VSMAX_##IT + 1 \
+                                                       : (uint64_t)(n))))
+#define GS_VIDXOK_ku(IT, U, i, n) \
+    gs_vmor(U, \
+            gs_vlt(IT, U, (i), \
+                   gs_vsplat(IT, U, (GS_VC_##IT)((uint64_t)(n) > (uint64_t)GS_VUMAX_##IT \
+                                                     ? (uint64_t)GS_VUMAX_##IT : (uint64_t)(n)))), \
+            gs_vmsplat(U, (uint64_t)(n) > (uint64_t)GS_VUMAX_##IT))
+#define gs_vidx(IT, U, i, n, m, f, l) \
+    do { \
+        GS_V(IT, U) gs_xi_ = (i); \
+        GS_VM(U) gs_xb_ = gs_vmandn(U, (m), GS_VD(GS_VIDXOK_, IT)(IT, U, gs_xi_, n)); \
+        if (gs_vany(U, gs_xb_)) \
+            for (int gs_xl_ = 0; gs_xl_ < GS_VW(U); gs_xl_++) \
+                if (gs_xb_[gs_xl_]) gs_idxfail((int64_t)gs_xi_[gs_xl_], (n), (f), (l)); \
+    } while (0)
+
+/* A gather: lane l of the result is the element at index i[l] of the array
+   of n elements at p, for the lanes of mask m, whose indices the compiler
+   has checked (gs_vidx) or proven inside the array. The other lanes'
+   indices may be anything: no element is read for them (an empty array has
+   none to read), and their lanes of the result are unspecified. T is the
+   elements' type in memory, and IT the integer type of the index vector i.
+   gs_vgatherf is the same of a field of elements that are structs
+   (gs_vloadf: elements of s bytes, the field o bytes in).
+
+   The generic form gives a lane that is off index 0, an element wherever a
+   lane is on, and loads lane by lane where one is. Under AVX2 and AVX-512 a
+   gather of elements as wide as the unit is the instruction, by 32-bit
+   indices where the unit is 32 bits and the array has no more elements than
+   those can reach. These forms need immintrin.h, which the compiler
+   includes in a program that gathers (GS_VGATHER_NATIVE). */
+#define gs_vgatherf(T, U, p, n, s, o, IT, i, m) \
+    (__extension__({ \
+        uintptr_t gs_ga_ = (uintptr_t)(p) + (uintptr_t)(o); \
+        GS_VM(U) gs_gm_ = (m); \
+        GS_V(IT, U) gs_gi_ = (i) & __builtin_convertvector(gs_gm_, GS_V(IT, U)); \
+        GS_V(T, U) gs_gr_ = gs_vzero(T, U); \
+        if (gs_vany(U, gs_gm_)) \
+            for (int gs_l_ = 0; gs_l_ < GS_VW(U); gs_l_++) \
+                gs_gr_[gs_l_] = *GS_VFP(T, gs_ga_, (int64_t)gs_gi_[gs_l_], s); \
+        gs_gr_; }))
+#define GS_VGATHERG(T, U, p, n, IT, i, m) gs_vgatherf(T, U, p, n, sizeof(GS_VC_##T), 0, IT, i, m)
+#define GS_VB_f32 32
+#define GS_VB_f64 64
+#if (defined(__x86_64__) || defined(_M_X64)) && defined(__AVX2__)
+#define GS_VGATHER_NATIVE 1
+#define GS_VGATHER32_256(T, U, p, n, IT, i, m) \
+    ((int64_t)(n) <= 0x7fffffff \
+         ? (GS_V(T, U))_mm256_mask_i32gather_epi32( \
+               _mm256_setzero_si256(), (const int *)(const void *)(p), \
+               (__m256i)__builtin_convertvector((i), GS_V(i32, U)), (__m256i)(m), 4) \
+         : GS_VGATHERG(T, U, p, n, IT, i, m))
+#define GS_VGATHER64_256(T, U, p, n, IT, i, m) \
+    ((GS_V(T, U))_mm256_mask_i64gather_epi64( \
+        _mm256_setzero_si256(), (const long long *)(const void *)(p), \
+        (__m256i)__builtin_convertvector((i), GS_V(i64, U)), (__m256i)(m), 8))
+#else
+#define GS_VGATHER_NATIVE 0
+#define GS_VGATHER32_256 GS_VGATHERG
+#define GS_VGATHER64_256 GS_VGATHERG
+#endif
+#if GS_VGATHER_NATIVE && GS_VBITS_BASE == 512
+#define GS_VGATHER32_512(T, U, p, n, IT, i, m) \
+    ((int64_t)(n) <= 0x7fffffff \
+         ? (GS_V(T, U))_mm512_mask_i32gather_epi32( \
+               _mm512_setzero_si512(), _mm512_movepi32_mask((__m512i)(m)), \
+               (__m512i)__builtin_convertvector((i), GS_V(i32, U)), (const void *)(p), 4) \
+         : GS_VGATHERG(T, U, p, n, IT, i, m))
+#define GS_VGATHER64_512(T, U, p, n, IT, i, m) \
+    ((GS_V(T, U))_mm512_mask_i64gather_epi64( \
+        _mm512_setzero_si512(), _mm512_movepi64_mask((__m512i)(m)), \
+        (__m512i)__builtin_convertvector((i), GS_V(i64, U)), (const void *)(p), 8))
+#else
+#define GS_VGATHER32_512 GS_VGATHERG
+#define GS_VGATHER64_512 GS_VGATHERG
+#endif
+#define GS_VGATHER32_128 GS_VGATHERG
+#define GS_VGATHER64_128 GS_VGATHERG
+#define GS_VGATHER_8_8 GS_VGATHERG
+#define GS_VGATHER_8_16 GS_VGATHERG
+#define GS_VGATHER_8_32 GS_VGATHERG
+#define GS_VGATHER_8_64 GS_VGATHERG
+#define GS_VGATHER_16_8 GS_VGATHERG
+#define GS_VGATHER_16_16 GS_VGATHERG
+#define GS_VGATHER_16_32 GS_VGATHERG
+#define GS_VGATHER_16_64 GS_VGATHERG
+#define GS_VGATHER_32_8 GS_VGATHERG
+#define GS_VGATHER_32_16 GS_VGATHERG
+#define GS_VGATHER_32_32 GS_CAT(GS_VGATHER32_, GS_VBITS)
+#define GS_VGATHER_32_64 GS_VGATHERG
+#define GS_VGATHER_64_8 GS_VGATHERG
+#define GS_VGATHER_64_16 GS_VGATHERG
+#define GS_VGATHER_64_32 GS_VGATHERG
+#define GS_VGATHER_64_64 GS_CAT(GS_VGATHER64_, GS_VBITS)
+#define GS_VGATHERX(U, B) GS_VGATHER_##U##_##B
+#define GS_VGATHERY(U, B) GS_VGATHERX(U, B)
+#define gs_vgather(T, U, p, n, IT, i, m) GS_VGATHERY(U, GS_VB_##T)(T, U, p, n, IT, i, m)
 #endif
 
 /* ---------------------------------------------------------------------------

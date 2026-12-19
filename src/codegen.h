@@ -1606,7 +1606,7 @@ struct CodeGen {
     // GOOSE_SPMD_REPORT=1 says of each one whether it was lowered, and
     // GOOSE_SPMD_GUARD=1 tests every arm of a varying `if` for a lane before
     // running it, the short ones included, to measure what that costs.
-    bool spmdon = true, spmdreport = false, spmdguard = false;
+    bool spmdon = true, spmdreport = false, spmdguard = false, spmdgather = false;
     set<string> spmdnoted;
     void SpmdNote(const ForLoop *f, const string &msg);
     bool SpmdLoop(ForLoop *f, TypeExpr *ct, const string &ctr, const string &lov, const string &hiv,
