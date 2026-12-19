@@ -9,7 +9,8 @@ loops a `continue` in a block may cut short, cursors moved before a break,
 if-values as indices, multiples and quotients of an index against those of a
 length, stride loops from a start above zero, masked probes, nonzero guards,
 whole-struct stores through element references, pops under a length
-guard), each with random off-by-one
+guard, indices bounded by compound assignments, indices read out of const
+tables), each with random off-by-one
 mutations that make some of them unsafe. Every program runs through the JIT
 with the pass on and off; a check the pass wrongly elides turns an abort into
 a read past the end, so the two runs differ. Programs that differ are kept.
@@ -33,7 +34,7 @@ def shape(r, a, n):
     off = pick(0, 0, 0, 1, -1)
     off2 = pick(0, 0, 0, 1, -1, 2)
     k = r.randint(0, 4)
-    kind = r.randint(0, 22)
+    kind = r.randint(0, 25)
     if kind == 0:   # two indices towards each other
         return [f"var {i} = {max(0, off)};", f"var {j} = {a}.len - {1 - off2 if off2 <= 1 else 0};",
                 f"while {i} {pick('<', '<', '<=')} {j} {{",
@@ -134,6 +135,31 @@ def shape(r, a, n):
                 f"for {i} in {k} {{ {st}.push({i}); }}",
                 f"if {st}.len {pick('>=', '>=', '>')} {pick(2, 2, 1)} {{ acc += {st}.pop() * 3 + {st}.pop(); }}",
                 f"if {st}.len != 0 {{ {st}.pop(); acc += {st}.len; }}"]
+    if kind == 23:  # an index a compound assignment bounds, into the 8-entry table
+        m = f"m{n}"
+        step = pick([f"{m} &= {pick(7, 7, 7, 15, 8)};"], [f"{m} %= {pick(8, 8, 9, 4)};"],
+                    [f"{m} >>= {pick(1, 2)};", f"{m} &= {pick(7, 7, 9)};"],
+                    [f"{m} &= 3;", f"{m} *= {pick(2, 2, 3)};"],
+                    [f"{m} &= 3;", f"{m} <<= {pick(1, 1, 2)};"],
+                    [f"{m} &= 31;", f"{m} /= {pick(4, 4, 3, 5)};"],
+                    [f"{m} &= 7;", f"{m} {pick('+=', '-=')} {pick(0, 0, 1)};"],
+                    [f"{m} %= 4;", f"{m} *= 2;", f"{m} += {pick(0, 1, 2)};"])
+        return [f"for {i} in {a}.len {{",
+                f"    var {m} = {a}[{i}] * {pick(1, 3, 1000003, -7)} - {pick(0, 4, 4000)};"] + \
+               ["    " + l for l in step] + [f"    acc += CT[{m}];", "}"]
+    if kind == 24:  # an index read out of a const table, into a const table
+        x = f"({a}[{i}] {pick('& 7', '& 7', '% 8', '& 15')})"
+        inner = pick(f"CT[{x}]", f"CT[{x}] + {pick(0, 1, -1)}", f"CN[{a}[{i}] & 3] + {pick(2, 2, 1, 3)}",
+                     f"(CT[{x}] + CN[{i} & 3]) & 7")
+        outer = pick(f"CT[{inner}]", f"CS[CT[{x}] * 2 + CT[({i} + 1) & 7]{pick('', '', ' + 1', ' + 2')}]",
+                     f"CS[CT[{inner}] + CT[{x}]]")
+        return [f"for {i} in {a}.len {{", f"    acc += {outer};", "}"]
+    if kind == 25:  # a table's value moved by compound assignments, then an index
+        t = f"t{n}"
+        return [f"for {i} in {a}.len {{", f"    var {t} = CT[{a}[{i}] & 7];",
+                f"    {t} *= {pick(2, 2, 3)};", f"    {t} {pick('+=', '-=')} {pick(0, 1, 1)};",
+                f"    if {a}[{i}] > 4 {{ {t} &= {pick(7, 15)}; }}",
+                f"    acc += CS[{t}];", "}"]
     return [f"var {w} = 1;", f"while {w} < {a}.len {{", f"    var {i} = 0;",   # doubling passes
             f"    while {i} < {a}.len {{", f"        let {s} = min({i} + {w}, {a}.len);",
             f"        if {s} > {i} {{ acc += {a}[{s} - 1]; }}",
@@ -143,7 +169,12 @@ def shape(r, a, n):
 
 def program(seed):
     r = random.Random(seed)
+    tr = random.Random(seed * 7919 + 13)
+    vmax = tr.choice([7, 7, 7, 8, 5, 3])
     lines = ["import std;", "struct Pt { x: i64, y: i64 }",
+             f"const CT: i64[8] = [{', '.join(str(tr.randint(0, vmax)) for _ in range(8))}];",
+             f"const CS: i64[16] = [{', '.join(str(tr.randint(0, 15)) for _ in range(16))}];",
+             f"const CN: i64[4] = [{', '.join(str(tr.randint(-2, 3)) for _ in range(4))}];",
              "fn find(xs: i64[:], v: i64) -> i64 {", "    for x, i in xs { if x == v { return i; } }",
              "    return -1;", "}",
              "fn clampi(x: i64, lo: i64, hi: i64) -> i64 {",
