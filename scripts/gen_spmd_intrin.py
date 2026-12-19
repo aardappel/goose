@@ -1220,13 +1220,14 @@ def gen_get(lv, T, U):
 
 
 def gen_set(lv, T, U):
-    L = lv.V // U
-    b = Body()
-    b(f"{CT[T]} a[{L}];")
-    b(f"{lv.need('store', T, U)}(a, v);")
-    b("a[l] = x;")
-    b(f"return {lv.need('load', T, U)}(a);")
-    return lv.fn(lv.name("set", T, U), lv.vt(T, U), [f"{lv.vt(T, U)} v", "int l", f"{CT[T]} x"], b)
+    """v with lane l x: x blended into the lane an index compare picks. Not
+    through memory: MSVC 19.51 at /O2 loses lanes of a vector stored to an
+    array, one element written and loaded back, where that runs in a loop
+    around a call (the lowering's lane-by-lane calls)."""
+    iu = f"i{U}"
+    m = f"{lv.need('eq', iu, U)}({lv.need('iota', iu, U)}(), {lv.need('splat', iu, U)}(({CT[iu]})l))"
+    return lv.fn(lv.name("set", T, U), lv.vt(T, U), [f"{lv.vt(T, U)} v", "int l", f"{CT[T]} x"],
+                 [f"return {lv.need('sel', T, U)}({m}, {lv.need('splat', T, U)}(x), v);"])
 
 
 def gen_mget(lv, U):

@@ -11,7 +11,7 @@ both under each C build (MSVC /O2 at its default level, /arch:AVX2 and
 extensions and again with its x86 intrinsics, MSVC's), and
   (c) ISPC's code for <name>.ispc at sse2-i32x4, avx2-i32x8 and
       avx512skx-x16, linked with the clang-built driver <name>_main.c, shown
-      on the clang row of the same instruction-set level.
+      on the MSVC and clang rows of the same instruction-set level.
 Every program prints `time_ms <best of reps>` and `checksum <hex>`. The
 table gives milliseconds and the speedup over Goose scalar of the same C
 build, and flags each checksum that differs from that build's Goose scalar.
@@ -56,9 +56,9 @@ KERNELS = ["mandelbrot", "mandelbrot_i64", "branchy", "stencil", "aobench", "vol
 # (runtime_lanes.h); the clang rows marked "intrin" build it there too
 # (GS_SPMD_INTRIN), beside clang's own rows of its vector extensions.
 BUILDS = [
-    ("MSVC /O2", "v145", [], None),
-    ("MSVC /O2 /arch:AVX2", "v145", ["/arch:AVX2"], None),
-    ("MSVC /O2 /arch:AVX512", "v145", ["/arch:AVX512"], None),
+    ("MSVC /O2", "v145", [], "sse2-i32x4"),
+    ("MSVC /O2 /arch:AVX2", "v145", ["/arch:AVX2"], "avx2-i32x8"),
+    ("MSVC /O2 /arch:AVX512", "v145", ["/arch:AVX512"], "avx512skx-x16"),
     ("clang /O2", "clang", [], "sse2-i32x4"),
     ("clang /O2 /arch:AVX2", "clang", ["/arch:AVX2"], "avx2-i32x8"),
     ("clang /O2 /arch:AVX512", "clang", ["/arch:AVX512"], "avx512skx-x16"),
