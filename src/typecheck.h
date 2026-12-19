@@ -1569,6 +1569,12 @@ struct TypeCheck {
     }
     int ClassParam(FnSpec *spec, VarDef *root, bool &view);
     Roots ProjectClass(VarDef *root, VarDef *base, const Roots &args);
+    // What a callee's class only bounds, its argument does too. A
+    // projection still names a field, without naming its owner.
+    static void BoundProjection(RootAlt &a, bool projected) {
+        a.projected = projected && (a.projected || (a.exact && a.root && a.root->componentbase));
+        a.exact = a.classread = false;
+    }
     Roots MapClass(FnSpec *spec, VarDef *root, const vector<Val> &args);
     VarDef *NewVar(string_view name, TypeExpr *type, Line l, bool isvar,
                    VarDef *previous = nullptr);
@@ -3053,6 +3059,19 @@ struct TypeCheck {
         vector<Diagnostic::Related> chain;
     };
     vector<GlobalShrink> globalshrinks;
+    // A holder named while a field is rebuilt (§4.4). Its links to the
+    // field's owner may go through globals or the caller's storage, whose
+    // stores are all known only once checking is over.
+    struct BuiltLink {
+        VarDef *holder = nullptr;
+        VarDef *built = nullptr;
+        FnSpec *spec = nullptr;
+        size_t end = 0;  // Stores into this activation's locals before the use.
+        Line at;
+        string msg;
+        vector<Diagnostic::Related> chain;
+    };
+    vector<BuiltLink> builtlinks;
     void NoteGlobalShrink(Node *at, const string &prefix, VarDef *vd, TypeExpr *bound);
     [[noreturn]] void ThreadIndexError(Node *at, TypeExpr *t);
     void CheckGlobalShrinks();
@@ -3061,6 +3080,8 @@ struct TypeCheck {
     // Whether what a store record leads to may point into the array `arr`
     // of type `arrtype`: its stores followed through the containers they
     // copied and the calls that passed the parameter classes they name.
+    // For a whole assignment (link), follow references to holders too,
+    // and count reaching the owner of the field as reaching the field.
     struct GlobalReach {
         TypeCheck &tc;
         VarDef *arr;
@@ -3068,6 +3089,7 @@ struct TypeCheck {
         const map<VarDef *, vector<size_t>> &bycontainer;
         set<VarDef *> held;
         set<tuple<VarDef *, bool, bool, bool>> rooted;
+        const BuiltLink *link = nullptr;
         bool Fits(TypeExpr *pointee, bool byteview);
         bool Root(VarDef *r, bool exact, VarDef *from, TypeExpr *pointee, bool byteview);
         bool Class(VarDef *cr, bool exact, TypeExpr *pointee, bool byteview);
@@ -3325,15 +3347,15 @@ struct TypeCheck {
                         TypeExpr *arr);
     Alias ReachesBuilt(VarDef *v, int field, const RootAlt &built, Node *lval, TypeExpr *target,
                        TypeExpr *arr, VarDef *&root);
-    Alias OwnsBuilt(const RootAlt &owner, TypeExpr *ot, int field, const RootAlt &built,
-                    Node *lval, TypeExpr *target);
+    VarDef *BuiltOwner(TypeExpr *ot, int field, const RootAlt &built, Node *lval, TypeExpr *target);
     bool MayHoldBuilt(TypeExpr *y, Node *lval, TypeExpr *target);
     template<typename F, typename G> void EachUse(Node *n, F named, G called);
     bool FieldsApart(Node *use, Node *lval, TypeExpr *target);
-    bool NamedOutside(FnSpec *spec, vector<VarDef *> &out);
+    using OutsideUse = pair<VarDef *, Dot *>;
+    bool NamedOutside(FnSpec *spec, vector<OutsideUse> &out);
     // Its results for callees whose bodies were all checked, which no
     // later check changes.
-    map<FnSpec *, vector<VarDef *>> namedoutside;
+    map<FnSpec *, vector<OutsideUse>> namedoutside;
     // `fill`: a resize's fill value (Dest::fill).
     void ElemArg(Node *&n, TypeExpr *elem, Val &rv, bool fill = false);
 

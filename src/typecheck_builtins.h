@@ -2474,10 +2474,31 @@ inline void TypeCheck::NoteGlobalShrink(Node *at, const string &prefix, VarDef *
 // another global may hold one (§5.1). A bound stands for every array of its
 // type the root's references may lead to, which for a global are globals.
 inline void TypeCheck::CheckGlobalShrinks() {
-    if (globalshrinks.empty()) return;
+    if (globalshrinks.empty() && builtlinks.empty()) return;
     map<VarDef *, vector<size_t>> bycontainer;
     for (size_t i = 0; i < madestores.size(); i++)
         bycontainer[madestores[i].container].push_back(i);
+    // A link to an owner is harmless across a shrink, but not while a
+    // field is being rebuilt. Ask only of holders the right-hand side
+    // uses, and of each field a call may have passed for the destination.
+    for (auto &use : builtlinks) CheckItem([&] {
+        set<VarDef *> seen;
+        auto reaches = [&](auto &&self, VarDef *r) -> bool {
+            if (!r || !seen.insert(r).second) return false;
+            if (IsClassRoot(r)) {
+                auto it = classuses.find(r);
+                if (it != classuses.end())
+                    for (auto &u : it->second)
+                        for (auto &a : u.roots.alts)
+                            if (!a.exact || self(self, a.root)) return true;
+                return false;
+            }
+            if (!r->componentowner) return false;
+            GlobalReach reach { *this, r, r->type, bycontainer, {}, {}, &use };
+            return reach.Holds(use.holder);
+        };
+        if (reaches(reaches, use.built)) ErrorIn(LocOf(use.at), use.msg, use.chain);
+    });
     for (auto &gs : globalshrinks) CheckItem([&] {
         vector<VarDef *> arrays;
         if (!gs.bound) arrays.push_back(gs.arr);
@@ -2592,6 +2613,9 @@ inline bool TypeCheck::ZeroIsValue(TypeExpr *t) {
 // Whether a reference to a pointee of this type, or a byte view, can point
 // into the array.
 inline bool TypeCheck::GlobalReach::Fits(TypeExpr *pointee, bool byteview) {
+    if (link && pointee && (tc.TypeEq(tc.ast.PlainOf(pointee), arr->componentbase) ||
+                            tc.ReachesThroughRefs(pointee, arr->componentbase)))
+        return true;
     if (byteview) return tc.Viewable(arrtype);
     return !pointee || tc.CanContain(arrtype, pointee);
 }
@@ -2604,7 +2628,7 @@ inline bool TypeCheck::GlobalReach::Fits(TypeExpr *pointee, bool byteview) {
 inline bool TypeCheck::GlobalReach::Root(VarDef *r, bool exact, VarDef *from, TypeExpr *pointee,
                                          bool byteview) {
     if (tc.IsClassRoot(r)) return Class(r, exact, pointee, byteview);
-    if (exact) return r == arr;
+    if (exact) return r == arr || (link && (r == arr->componentowner || Holds(r)));
     if (from && !IsTemp(from)) return Holds(from);
     return Fits(pointee, byteview);
 }
@@ -2649,6 +2673,9 @@ inline bool TypeCheck::GlobalReach::Holds(VarDef *x, Line *where) {
     for (auto c = x; c; c = c->componentowner) {
         if (auto it = bycontainer.find(c); it != bycontainer.end()) {
             for (auto i : it->second) {
+                // A later store into a local cannot reach this use. A
+                // defer, like a global, sees stores checked after it.
+                if (link && c->ownerspec == link->spec && i >= link->end) break;
                 auto &e = tc.madestores[i];
                 if (!Event(e)) continue;
                 if (where) *where = e.at;
@@ -2841,7 +2868,7 @@ inline TypeExpr *TypeCheck::StoredSlotMayPointInto(VarDef *holder, TypeExpr *poi
         vector<TypeExpr *> ps;
         ReachedThroughRefs(st, ps);
         for (auto pt : ps)
-            if (!arrtype || CanContain(arrtype, pt) ||
+            if (!arrtype || CanContain(arrtype, pt) || PathToOwner(pt, arr) ||
                 (byteview && IsU8(pt) && Viewable(arrtype)))
                 return true;
         return false;
@@ -3704,14 +3731,8 @@ inline void TypeCheck::ApplyCalleeLiveShrinks(Node *at, FnSpec *spec, vector<Val
         if (p >= 0 && p < (int)args.size()) {
             auto base = view ? ViewClassOf(spec, p) : ParamClass(spec, p);
             auto m = ProjectClass(r, base, view ? views[p] : args[p]);
-            // What the class only bounds, the argument does too: lying in
-            // a field names no owner.
             if (!exact)
-                for (auto &a : m.alts) {
-                    a.projected = projected && (a.projected ||
-                                                (a.exact && a.root && a.root->componentbase));
-                    a.exact = a.classread = false;
-                }
+                for (auto &a : m.alts) BoundProjection(a, projected);
             return m;
         }
         Roots one;
@@ -4325,11 +4346,26 @@ inline TypeCheck::Alias TypeCheck::ReachesBuilt(VarDef *v, int field, const Root
     auto held = isref ? t->ref->sub : t;
     auto owner = ClassOf(held) == SC_ROOT;
     if (!owner && (isref ? !MayHoldBuilt(held, lval, target) : !CanContain(t, arr))) return AL_NO;
+    auto other = owner ? BuiltOwner(held, field, built, lval, target) : built.root;
+    if (!other) return AL_NO;
     auto roots = isref ? RefRootsOf(v) : RootsOf(v);
     auto worst = AL_NO;
     for (auto &a : roots.alts) {
-        auto may = owner ? OwnsBuilt(a, held, field, built, lval, target)
-                         : MayAliasRoots(a.root, a.exact, built.root, built.exact);
+        if (!a.root || IsTemp(a.root)) continue;
+        // A returned projection may name the field without naming its
+        // owner. It still lies apart from every other field.
+        if (!owner) {
+            if (DifferentComponents(a.root, a.exact || a.projected, other,
+                                    built.exact || built.projected)) continue;
+            if (a.projected && built.exact && OutsideRootType(other, a.root->componentbase))
+                continue;
+            if (built.projected && a.exact && OutsideRootType(a.root, other->componentbase))
+                continue;
+        }
+        auto may = MayAliasRoots(a.root, a.exact, other, built.exact);
+        // The callers can tell two arguments apart, but that says
+        // nothing of an owner either argument only bounds (§9.2).
+        if (may == AL_DEFER && (!a.exact || !built.exact)) may = AL_YES;
         if (may == AL_NO) continue;
         if (worst == AL_NO || may == AL_YES) root = a.root;
         worst = may == AL_YES ? AL_YES : worst == AL_YES ? AL_YES : AL_DEFER;
@@ -4337,26 +4373,25 @@ inline TypeCheck::Alias TypeCheck::ReachesBuilt(VarDef *v, int field, const Root
     return worst;
 }
 
-// Whether `field` of the root struct of type ot at `owner`, or any of its
-// fields where that is -1, can be the storage under construction at `built`.
-// That lies in a root struct only as one of its fields (§3.4), which the
-// root says, or behind a root that names no storage of its own: a
-// parameter's class, or a bound.
-inline TypeCheck::Alias TypeCheck::OwnsBuilt(const RootAlt &owner, TypeExpr *ot, int field,
-                                             const RootAlt &built, Node *lval, TypeExpr *target) {
+// The owner of the storage under construction at `built`, if it may
+// lie in field `field` of a root struct of type ot (any field for -1).
+// A root struct owns only its fields (§3.4). A parameter's class or a
+// bound may stand for any field that can hold the location.
+inline VarDef *TypeCheck::BuiltOwner(TypeExpr *ot, int field, const RootAlt &built,
+                                      Node *lval, TypeExpr *target) {
     auto b = built.root;
     ot = ast.PlainOf(ot);
     if (b->componentbase && (built.exact || built.projected)) {
         if (!TypeEq(b->componentbase, ot) || (field >= 0 && field != b->componentfield))
-            return AL_NO;
-        return MayAliasRoots(owner.root, owner.exact, b->componentowner, built.exact);
+            return nullptr;
+        return b->componentowner;
     }
-    if (built.exact && !IsClassRoot(b)) return AL_NO;
+    if (built.exact && !IsClassRoot(b)) return nullptr;
     auto &fts = GetStructInst(ot)->ftypes;
     for (size_t i = 0; i < fts.size(); i++)
         if ((field < 0 || (int)i == field) && MayHoldBuilt(fts[i], lval, target))
-            return MayAliasRoots(owner.root, owner.exact, b, built.exact);
-    return AL_NO;
+            return b;
+    return nullptr;
 }
 
 // The array a whole assignment replaces has no contents while the
@@ -4373,21 +4408,31 @@ inline void TypeCheck::CheckBuiltUses(Node *rhs, Node *lval, TypeExpr *target,
     auto base = lval;
     while (auto d = Is<Dot>(base)) base = d->obj;
     auto lvvar = Is<Ident>(base) ? Is<Ident>(base)->vdef : nullptr;
-    // `via` says which function names v, when the right-hand side's own
-    // text does not.
+    auto message = [&](const string &how, const string &why) {
+        return cat("cannot ", how, " in the value assigned to ", what, ": ",
+                   why.empty() ? string() : cat(why, ", and "),
+                   "that value is built over the old contents of ", what,
+                   " (§4.4); build it in a variable of its own, and assign copy() of "
+                   "that");
+    };
     auto report = [&](Node *at, Alias may, VarDef *root, VarDef *b, const string &how,
                       const string &why) {
-        auto msg = cat("cannot ", how, " in the value assigned to ", what, ": ",
-                       why.empty() ? string() : cat(why, ", and "),
-                       "that value is built over the old contents of ", what,
-                       " (§4.4); build it in a variable of its own, and assign copy() of "
-                       "that");
+        auto msg = message(how, why);
         if (may == AL_YES) Error(at, msg);
         growconflicts.push_back({ at, CurRealFrame().spec, root, b, msg });
     };
-    auto check = [&](Node *at, VarDef *v, int field, const string &how, const string &via) {
+    set<pair<VarDef *, VarDef *>> linked;
+    // `via` says which function names v, when the right-hand side's own
+    // text does not.
+    auto check = [&](Node *at, VarDef *v, Dot *path, const string &how, const string &via) {
+        if (!v->type) return;
+        auto field = -1;
+        for (auto d = path; d; d = Is<Dot>(d->obj)) field = d->fieldidx;
+        // A path apart does not name the location itself. Its references
+        // may still lead to the root struct that owns it.
+        auto apart = path && FieldsApart(path, lval, target);
         for (auto &b : built.alts) {
-            if (!b.root || IsTemp(b.root)) continue;
+            if (apart || !b.root || IsTemp(b.root)) continue;
             VarDef *root = nullptr;
             auto may = ReachesBuilt(v, field, b, lval, target, arr, root);
             if (may == AL_NO) continue;
@@ -4399,62 +4444,79 @@ inline void TypeCheck::CheckBuiltUses(Node *rhs, Node *lval, TypeExpr *target,
                                    : cat(via, refers ? cat(", which", verb, what) : "");
             report(at, may, root, b.root, how, why);
         }
-    };
-    // A field path reads a value out of the variable's storage, a reference
-    // among them, which may lead to the location whatever the variable's own
-    // type holds: where the references stored there point, by a local
-    // holder's record, else anywhere the variable's storage bounds.
-    auto checkread = [&](Ident *id, Node *path) {
-        auto v = id->vdef;
-        // The field's own type: a reference loads as what it refers to.
-        TypeExpr *vt = nullptr;
-        if (auto d = Is<Dot>(path); d && d->fieldidx >= 0) {
-            auto ot = d->obj->exprtype;
+        // What the value read holds: the field's own type (a reference
+        // loads as what it refers to), or the whole holder where no field
+        // is selected. A reference to a holder exposes its contents too.
+        auto held = v->type->kind == TY_REF ? v->type->ref->sub : v->type;
+        auto vt = held;
+        if (path) {
+            auto ot = path->obj->exprtype;
             if (ot && ot->kind == TY_REF) ot = ot->ref->sub;
             auto runs = ot ? FieldRuns(ot) : span<const FieldRun>();
-            if (runs.size() == 1) vt = (*runs[0].ftypes)[d->fieldidx];
+            if (runs.size() != 1) return;
+            vt = (*runs[0].ftypes)[path->fieldidx];
         }
-        if (!v || !v->type || !vt) return;
+        if (!HoldsPlainRef(vt)) return;
         vector<TypeExpr *> reached;
         ReachedThroughRefs(vt, reached);
         auto leads = false;
         vector<TypeExpr *> owners;
         for (auto y : reached) {
-            leads = leads || MayHoldBuilt(y, lval, target);
             if (ClassOf(y) == SC_ROOT) owners.push_back(y);
+            else if (MayHoldBuilt(y, lval, target)) leads = true;
         }
         if (!leads && owners.empty()) return;
-        Roots at;
-        if (IsRefOrSlice(v->type)) at = Bounds(RefRootsOf(v));
-        else if (!v->isglobal && !v->contents.Unknown()) at = v->contents;
-        else at = Bounds(RootsOf(v));
+        auto name = path ? ExprStr(path) : string(v->name);
+        auto holders = IsRefOrSlice(v->type) ? RefRootsOf(v) : RootsOf(v);
+        if (field >= 0 && ClassOf(held) == SC_ROOT)
+            holders = ProjectRoots(holders, held, field);
         for (auto &b : built.alts) {
             if (!b.root || IsTemp(b.root)) continue;
-            for (auto &a : at.alts) {
-                auto may = leads ? MayAliasRoots(a.root, a.exact, b.root, b.exact) : AL_NO;
-                for (auto ot : owners)
-                    if (may == AL_NO) may = OwnsBuilt(a, ot, -1, b, lval, target);
+            // The holder and the owner may be different even where a
+            // chain of references leads from one to the other. Follow
+            // their stores once every call is known (CheckGlobalShrinks).
+            auto owner = any_of(owners.begin(), owners.end(), [&](TypeExpr *ot) {
+                return BuiltOwner(ot, -1, b, lval, target) != nullptr;
+            });
+            if (owner || (leads && (b.root->componentbase || IsClassRoot(b.root)))) {
+                auto why = via.empty() ? cat(name, " may lead to ", what)
+                                       : cat(via, ", which may lead to ", what);
+                auto msg = message(how, why);
+                for (auto &a : holders.alts) {
+                    if (!a.root || IsTemp(a.root)) continue;
+                    if (!b.exact || !a.exact) {
+                        if (MayAliasRoots(a.root, false, b.root, b.exact) != AL_NO) Error(at, msg);
+                    } else if (linked.emplace(a.root, b.root).second) {
+                        auto end = deferbodies ? size_t(-1) : madestores.size();
+                        builtlinks.push_back({ a.root, b.root, CurRealFrame().spec, end,
+                                               at->line, msg, Chain({}) });
+                    }
+                }
+            }
+            if (!leads || !path || b.root->componentbase) continue;
+            // Other references a field path reads point where the local
+            // holder's record says, else anywhere its storage bounds.
+            Roots roots;
+            if (IsRefOrSlice(v->type)) roots = Bounds(RefRootsOf(v));
+            else if (!v->isglobal && !v->contents.Unknown()) roots = v->contents;
+            else roots = Bounds(RootsOf(v));
+            for (auto &a : roots.alts) {
+                auto may = MayAliasRoots(a.root, a.exact, b.root, b.exact);
                 if (may == AL_NO) continue;
-                report(id, may, a.root, b.root, cat("use ", ExprStr(path)),
-                       cat(ExprStr(path), " may refer to ", what));
+                report(at, may, a.root, b.root, how, cat(name, " may refer to ", what));
                 break;
             }
         }
     };
     EachUse(rhs,
             [&](Ident *id, Node *path) {
-                if (FieldsApart(path, lval, target)) return;
-                // The field of id's own value that the path starts with.
-                auto field = -1;
-                for (auto d = Is<Dot>(path); d; d = Is<Dot>(d->obj)) field = d->fieldidx;
-                check(id, id->vdef, field, cat("use ", ExprStr(path)), string());
-                if (path != id) checkread(id, path);
+                check(id, id->vdef, Is<Dot>(path), cat("use ", ExprStr(path)), string());
             },
             [&](Call *c, FnSpec *sp) {
-                vector<VarDef *> named;
+                vector<OutsideUse> named;
                 auto pending = NamedOutside(sp, named);
-                for (auto v : named)
-                    check(c, v, -1, cat("call ", sp->sf->name),
+                for (auto [v, path] : named)
+                    check(c, v, path, cat("call ", sp->sf->name),
                           cat(sp->sf->name, pending ? ", still being checked, may use "
                                                     : " uses ", v->name));
             });
@@ -4539,13 +4601,13 @@ inline bool TypeCheck::FieldsApart(Node *use, Node *lval, TypeExpr *target) {
 // checked (a recursive cycle) is not known in full: it counts as naming
 // every global and every variable in scope on the path being checked, and
 // the result says so.
-inline bool TypeCheck::NamedOutside(FnSpec *spec, vector<VarDef *> &out) {
+inline bool TypeCheck::NamedOutside(FnSpec *spec, vector<OutsideUse> &out) {
     if (auto it = namedoutside.find(spec); it != namedoutside.end()) {
         out = it->second;
         return false;
     }
     set<FnSpec *> walked;
-    vector<VarDef *> named;
+    vector<OutsideUse> named;
     auto pending = false;
     function<void(FnSpec *)> visit = [&](FnSpec *sp) {
         if (sp->sf->isextern || !walked.insert(sp).second) return;
@@ -4558,23 +4620,22 @@ inline bool TypeCheck::NamedOutside(FnSpec *spec, vector<VarDef *> &out) {
         }
         // Rounds reuse the same annotated body; the record only tells us
         // whether a completed round exists to justify reading it.
-        EachUse(sp->body, [&](Ident *id, Node *) { named.push_back(id->vdef); },
+        EachUse(sp->body,
+                [&](Ident *id, Node *path) { named.emplace_back(id->vdef, Is<Dot>(path)); },
                 [&](Call *, FnSpec *callee) { visit(callee); });
     };
     visit(spec);
-    set<VarDef *> seen;
-    auto add = [&](VarDef *v) {
-        if (seen.insert(v).second) out.push_back(v);
-        for (auto c : v->components)
-            if (c && seen.insert(c).second) out.push_back(c);
+    set<OutsideUse> seen;
+    auto add = [&](VarDef *v, Dot *path) {
+        if (seen.emplace(v, path).second) out.emplace_back(v, path);
     };
     // A variable of an activation the call runs is created by it.
-    for (auto v : named)
-        if (v->isglobal || !walked.count(v->ownerspec)) add(v);
+    for (auto [v, path] : named)
+        if (v->isglobal || !walked.count(v->ownerspec)) add(v, path);
     if (pending) {
         for (auto g : ast.globals)
-            for (auto vd : g->defs) add(vd);
-        for (auto vd : vars) add(vd);
+            for (auto vd : g->defs) add(vd, nullptr);
+        for (auto vd : vars) add(vd, nullptr);
     } else {
         namedoutside[spec] = out;
     }
