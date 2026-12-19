@@ -1324,12 +1324,12 @@ def gen_q2f(lv, T, U):
 
 # struct fields and gathers
 
-def offsets(lv, rb, n):
+def offsets(n):
     """i32 byte offsets 0, s, 2s ... of n lanes, in the register a gather of
-    that many lanes takes."""
+    that many lanes takes; constants where s is."""
     r = 512 if n == 16 else 256 if n == 8 else 128
-    io = Reg(lv, r, "i32").lanes_const(range(n))
-    return f"{pfx(r)}_mullo_epi32({io}, {pfx(r)}_set1_epi32((int)s))"
+    vals = [f"(int)({l} * s)" for l in range(n)] + ["0"] * (r // 32 - n)
+    return f"{pfx(r)}_setr_epi32({', '.join(vals)})"
 
 
 def native_field(lv, T, U):
@@ -1357,20 +1357,84 @@ def field_scatter(lv, T, rb, a, offs, v, k=None):
 
 
 INLINE_LANES = 16   # lane-by-lane memory loops up to this many lanes are inlined
+SCATTER = False     # AVX-512's field stores by the scatter instruction
+
+
+def lane_addr(l):
+    return f"(a + {l}u * (uintptr_t)s)"
+
+
+def field_scalar_loads(lv, T, U):
+    """The lanes of a field of 32 or 64 bits as registers built from scalar
+    loads (_mm*_setr), which compilers keep in registers; on this machine's
+    Zen 5 these beat the gather instruction by constant offsets."""
+    ly = lv.lay(T, U)
+    B = BITS[T]
+    sc = {"f32": "gs_xld32f", "f64": "gs_xld64f"}.get(T, "gs_xld32" if B == 32 else "gs_xld64")
+    rb = ly.rb
+    n = rb // B
+    p = pfx(rb)
+    out = []
+    for k in range(ly.n):
+        ls = [f"{sc}({lane_addr(k * ly.lpr + j)})" for j in range(ly.lpr)]
+        ls += (["0.0f"] if T == "f32" else ["0.0"] if T == "f64" else ["0"]) * (n - len(ls))
+        if isf(T):
+            out.append(f"{p}_setr_{fsuf(T)}({', '.join(ls)})")
+        elif B == 32:
+            out.append(f"{p}_setr_epi32({', '.join(ls)})")
+        elif rb == 128:
+            out.append(f"_mm_set_epi64x({ls[1]}, {ls[0]})")
+        elif rb == 256:
+            out.append(f"_mm256_setr_epi64x({', '.join(ls)})")
+        else:
+            out.append(f"_mm512_setr_epi64({', '.join(ls)})")
+    return out
+
+
+def field_lane_stores(lv, b, T, U, masked):
+    """The lanes of v (32 or 64 bits) stored one at a time from registers:
+    each 128-bit quarter extracted, then an element store per lane."""
+    ly = lv.lay(T, U)
+    B = BITS[T]
+    r = Reg(lv, ly.rb, T)
+    vs = [b.tmp(ireg(ly.rb), r.toi(v)) for v in lv.regs(T, U, "v")]
+    if masked:
+        b(f"uint64_t mb = {lv.need('mbits', U)}(m);")
+    per = 128 // B
+    for k, v in enumerate(vs):
+        for q in range(max(1, ly.rbytes // 16)):
+            x = b.tmp("__m128i", chunk(lv, b, [v], ly.rb, q * 16, 16))
+            for j in range(per):
+                l = k * ly.lpr + q * per + j
+                if q * per + j >= ly.lpr:
+                    break
+                if B == 32:
+                    e = x if j == 0 else f"_mm_shuffle_epi32({x}, {j * 0x55})"
+                    st = f"gs_xst32({lane_addr(l)}, _mm_cvtsi128_si32({e}));"
+                else:
+                    e = x if j == 0 else f"_mm_unpackhi_epi64({x}, {x})"
+                    st = f"_mm_storel_epi64((__m128i *){lane_addr(l)}, {e});"
+                b(f"if ((mb >> {l}) & 1) {st}" if masked else st)
 
 
 def gen_loadf(lv, T, U):
     """The field of T, o bytes into elements of s bytes, of the GS_VW(U)
-    elements from b on: lane by lane, inlined where the lanes are few."""
+    elements from b on: a gather by constant offsets under AVX2 and
+    AVX-512, registers built from scalar loads under SSE2, for fields of 32
+    and 64 bits; a load per lane otherwise."""
     L = lv.V // U
+    ly = lv.lay(T, U)
     b = Body()
     b("uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;")
-    b(f"{CT[T]} ra[{L}];")
+    if BITS[T] in (32, 64) and L <= INLINE_LANES:
+        lv.ret(b, T, U, field_scalar_loads(lv, T, U))
+        return lv.fn(lv.name("loadf", T, U), lv.vt(T, U), ["const void *p", "int64_t s", "int64_t o", "int64_t b"], b)
+    b(f"{{ {CT[T]} ra[{L}];")
     if L <= INLINE_LANES:
         b(f"for (int l = 0; l < {L}; l++) memcpy(&ra[l], (const void *)(a + (uintptr_t)l * (uintptr_t)s), sizeof(ra[0]));")
     else:
         b(f"gs_xlanes_ldf(ra, a, s, ~0ull, {L}, sizeof(ra[0]));")
-    b(f"return {lv.need('load', T, U)}(ra);")
+    b(f"return {lv.need('load', T, U)}(ra); }}")
     return lv.fn(lv.name("loadf", T, U), lv.vt(T, U), ["const void *p", "int64_t s", "int64_t o", "int64_t b"], b)
 
 
@@ -1387,10 +1451,28 @@ def gen_loadf_m(lv, T, U):
 
 
 def gen_storef(lv, T, U, masked):
+    """The lanes of v (of m only) to the field: a scatter by constant offsets
+    under AVX-512, element stores from registers for fields of 32 and 64
+    bits elsewhere, a store per lane otherwise."""
     L = lv.V // U
+    ly = lv.lay(T, U)
     b = Body()
     b("uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;")
-    b(f"{CT[T]} va[{L}];")
+    params = ["void *p", "int64_t s", "int64_t o", "int64_t b"] + ([f"{lv.mt(U)} m"] if masked else []) + \
+        [f"{lv.vt(T, U)} v"]
+    name = lv.name("storef_m" if masked else "storef", T, U)
+    if SCATTER and lv.k and native_field(lv, T, U):
+        b(f"if ((uint64_t)s <= 0x7fffffffu / {L}u) {{")
+        offs = b.tmp("__m512i" if ly.lpr == 16 else "__m256i" if ly.lpr == 8 else "__m128i", offsets(ly.lpr))
+        ks = m_to_t(lv, b, U, T, "m") if masked else [None] * ly.n
+        for k, (v, km) in enumerate(zip(lv.regs(T, U, "v"), ks)):
+            b("    " + field_scatter(lv, T, ly.rb, lane_addr(k * ly.lpr), offs, v, km))
+        b("    return;")
+        b("}")
+    elif BITS[T] in (32, 64) and L <= INLINE_LANES:
+        field_lane_stores(lv, b, T, U, masked)
+        return lv.fn(name, "void", params, b)
+    b(f"{{ {CT[T]} va[{L}];")
     b(f"{lv.need('store', T, U)}(va, v);")
     if L <= INLINE_LANES and not masked:
         b(f"for (int l = 0; l < {L}; l++) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));")
@@ -1399,9 +1481,8 @@ def gen_storef(lv, T, U, masked):
         b(f"for (int l = 0; l < {L}; l++) if ((mb >> l) & 1) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));")
     else:
         b(f"gs_xlanes_stf(a, s, va, {lv.need('mbits', U) + '(m)' if masked else '~0ull'}, {L}, sizeof(va[0]));")
-    params = ["void *p", "int64_t s", "int64_t o", "int64_t b"] + ([f"{lv.mt(U)} m"] if masked else []) + \
-        [f"{lv.vt(T, U)} v"]
-    return lv.fn(lv.name("storef_m" if masked else "storef", T, U), "void", params, b)
+    b("}")
+    return lv.fn(name, "void", params, b)
 
 
 def gen_idx(lv, IT, U):
@@ -1859,6 +1940,14 @@ GS_XHELP void gs_xlanes_st(void *p, int64_t b, const void *v, uint64_t mb, int w
     for (int l = 0; l < w; l++)
         if ((mb >> l) & 1) memcpy((char *)p + (b + l) * size, (const char *)v + l * size, (size_t)size);
 }
+/* One element of 32 or 64 bits at an address, as a scalar of its type,
+   whatever the address's alignment. */
+GS_XINL int32_t gs_xld32(uintptr_t a) { int32_t x; memcpy(&x, (const void *)a, 4); return x; }
+GS_XINL long long gs_xld64(uintptr_t a) { long long x; memcpy(&x, (const void *)a, 8); return x; }
+GS_XINL float gs_xld32f(uintptr_t a) { float x; memcpy(&x, (const void *)a, 4); return x; }
+GS_XINL double gs_xld64f(uintptr_t a) { double x; memcpy(&x, (const void *)a, 8); return x; }
+GS_XINL void gs_xst32(uintptr_t a, int32_t x) { memcpy((void *)a, &x, 4); }
+
 /* The same for fields at a stride of s bytes from address a: lane l's at
    a + l * s; and a gather, lane l's at a + ix[l] * s. */
 GS_XHELP void gs_xlanes_ldf(void *r, uintptr_t a, int64_t s, uint64_t mb, int w, int size) {

@@ -233,6 +233,14 @@ GS_XHELP void gs_xlanes_st(void *p, int64_t b, const void *v, uint64_t mb, int w
     for (int l = 0; l < w; l++)
         if ((mb >> l) & 1) memcpy((char *)p + (b + l) * size, (const char *)v + l * size, (size_t)size);
 }
+/* One element of 32 or 64 bits at an address, as a scalar of its type,
+   whatever the address's alignment. */
+GS_XINL int32_t gs_xld32(uintptr_t a) { int32_t x; memcpy(&x, (const void *)a, 4); return x; }
+GS_XINL long long gs_xld64(uintptr_t a) { long long x; memcpy(&x, (const void *)a, 8); return x; }
+GS_XINL float gs_xld32f(uintptr_t a) { float x; memcpy(&x, (const void *)a, 4); return x; }
+GS_XINL double gs_xld64f(uintptr_t a) { double x; memcpy(&x, (const void *)a, 8); return x; }
+GS_XINL void gs_xst32(uintptr_t a, int32_t x) { memcpy((void *)a, &x, 4); }
+
 /* The same for fields at a stride of s bytes from address a: lane l's at
    a + l * s; and a gather, lane l's at a + ix[l] * s. */
 GS_XHELP void gs_xlanes_ldf(void *r, uintptr_t a, int64_t s, uint64_t mb, int w, int size) {
@@ -3093,43 +3101,63 @@ GS_X128_F gs_x128_v_f64_8 gs_x128_trunc_f64_8(gs_x128_v_f64_8 a) {
 }
 GS_X128_F gs_x128_v_i8_8 gs_x128_loadf_i8_8(const void *p, int64_t s, int64_t o, int64_t b) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int8_t ra[16];
+    { int8_t ra[16];
     for (int l = 0; l < 16; l++) memcpy(&ra[l], (const void *)(a + (uintptr_t)l * (uintptr_t)s), sizeof(ra[0]));
-    return gs_x128_load_i8_8(ra);
+    return gs_x128_load_i8_8(ra); }
 }
 #define gs_x128_loadf_u8_8 gs_x128_loadf_i8_8
 GS_X128_F gs_x128_v_i16_8 gs_x128_loadf_i16_8(const void *p, int64_t s, int64_t o, int64_t b) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int16_t ra[16];
+    { int16_t ra[16];
     for (int l = 0; l < 16; l++) memcpy(&ra[l], (const void *)(a + (uintptr_t)l * (uintptr_t)s), sizeof(ra[0]));
-    return gs_x128_load_i16_8(ra);
+    return gs_x128_load_i16_8(ra); }
 }
 #define gs_x128_loadf_u16_8 gs_x128_loadf_i16_8
 GS_X128_F gs_x128_v_i32_8 gs_x128_loadf_i32_8(const void *p, int64_t s, int64_t o, int64_t b) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int32_t ra[16];
-    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const void *)(a + (uintptr_t)l * (uintptr_t)s), sizeof(ra[0]));
-    return gs_x128_load_i32_8(ra);
+    gs_x128_v_i32_8 r;
+    r.r0 = _mm_setr_epi32(gs_xld32((a + 0u * (uintptr_t)s)), gs_xld32((a + 1u * (uintptr_t)s)), gs_xld32((a + 2u * (uintptr_t)s)), gs_xld32((a + 3u * (uintptr_t)s)));
+    r.r1 = _mm_setr_epi32(gs_xld32((a + 4u * (uintptr_t)s)), gs_xld32((a + 5u * (uintptr_t)s)), gs_xld32((a + 6u * (uintptr_t)s)), gs_xld32((a + 7u * (uintptr_t)s)));
+    r.r2 = _mm_setr_epi32(gs_xld32((a + 8u * (uintptr_t)s)), gs_xld32((a + 9u * (uintptr_t)s)), gs_xld32((a + 10u * (uintptr_t)s)), gs_xld32((a + 11u * (uintptr_t)s)));
+    r.r3 = _mm_setr_epi32(gs_xld32((a + 12u * (uintptr_t)s)), gs_xld32((a + 13u * (uintptr_t)s)), gs_xld32((a + 14u * (uintptr_t)s)), gs_xld32((a + 15u * (uintptr_t)s)));
+    return r;
 }
 #define gs_x128_loadf_u32_8 gs_x128_loadf_i32_8
 GS_X128_F gs_x128_v_i64_8 gs_x128_loadf_i64_8(const void *p, int64_t s, int64_t o, int64_t b) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int64_t ra[16];
-    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const void *)(a + (uintptr_t)l * (uintptr_t)s), sizeof(ra[0]));
-    return gs_x128_load_i64_8(ra);
+    gs_x128_v_i64_8 r;
+    r.r0 = _mm_set_epi64x(gs_xld64((a + 1u * (uintptr_t)s)), gs_xld64((a + 0u * (uintptr_t)s)));
+    r.r1 = _mm_set_epi64x(gs_xld64((a + 3u * (uintptr_t)s)), gs_xld64((a + 2u * (uintptr_t)s)));
+    r.r2 = _mm_set_epi64x(gs_xld64((a + 5u * (uintptr_t)s)), gs_xld64((a + 4u * (uintptr_t)s)));
+    r.r3 = _mm_set_epi64x(gs_xld64((a + 7u * (uintptr_t)s)), gs_xld64((a + 6u * (uintptr_t)s)));
+    r.r4 = _mm_set_epi64x(gs_xld64((a + 9u * (uintptr_t)s)), gs_xld64((a + 8u * (uintptr_t)s)));
+    r.r5 = _mm_set_epi64x(gs_xld64((a + 11u * (uintptr_t)s)), gs_xld64((a + 10u * (uintptr_t)s)));
+    r.r6 = _mm_set_epi64x(gs_xld64((a + 13u * (uintptr_t)s)), gs_xld64((a + 12u * (uintptr_t)s)));
+    r.r7 = _mm_set_epi64x(gs_xld64((a + 15u * (uintptr_t)s)), gs_xld64((a + 14u * (uintptr_t)s)));
+    return r;
 }
 #define gs_x128_loadf_u64_8 gs_x128_loadf_i64_8
 GS_X128_F gs_x128_v_f32_8 gs_x128_loadf_f32_8(const void *p, int64_t s, int64_t o, int64_t b) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    float ra[16];
-    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const void *)(a + (uintptr_t)l * (uintptr_t)s), sizeof(ra[0]));
-    return gs_x128_load_f32_8(ra);
+    gs_x128_v_f32_8 r;
+    r.r0 = _mm_setr_ps(gs_xld32f((a + 0u * (uintptr_t)s)), gs_xld32f((a + 1u * (uintptr_t)s)), gs_xld32f((a + 2u * (uintptr_t)s)), gs_xld32f((a + 3u * (uintptr_t)s)));
+    r.r1 = _mm_setr_ps(gs_xld32f((a + 4u * (uintptr_t)s)), gs_xld32f((a + 5u * (uintptr_t)s)), gs_xld32f((a + 6u * (uintptr_t)s)), gs_xld32f((a + 7u * (uintptr_t)s)));
+    r.r2 = _mm_setr_ps(gs_xld32f((a + 8u * (uintptr_t)s)), gs_xld32f((a + 9u * (uintptr_t)s)), gs_xld32f((a + 10u * (uintptr_t)s)), gs_xld32f((a + 11u * (uintptr_t)s)));
+    r.r3 = _mm_setr_ps(gs_xld32f((a + 12u * (uintptr_t)s)), gs_xld32f((a + 13u * (uintptr_t)s)), gs_xld32f((a + 14u * (uintptr_t)s)), gs_xld32f((a + 15u * (uintptr_t)s)));
+    return r;
 }
 GS_X128_F gs_x128_v_f64_8 gs_x128_loadf_f64_8(const void *p, int64_t s, int64_t o, int64_t b) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    double ra[16];
-    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const void *)(a + (uintptr_t)l * (uintptr_t)s), sizeof(ra[0]));
-    return gs_x128_load_f64_8(ra);
+    gs_x128_v_f64_8 r;
+    r.r0 = _mm_setr_pd(gs_xld64f((a + 0u * (uintptr_t)s)), gs_xld64f((a + 1u * (uintptr_t)s)));
+    r.r1 = _mm_setr_pd(gs_xld64f((a + 2u * (uintptr_t)s)), gs_xld64f((a + 3u * (uintptr_t)s)));
+    r.r2 = _mm_setr_pd(gs_xld64f((a + 4u * (uintptr_t)s)), gs_xld64f((a + 5u * (uintptr_t)s)));
+    r.r3 = _mm_setr_pd(gs_xld64f((a + 6u * (uintptr_t)s)), gs_xld64f((a + 7u * (uintptr_t)s)));
+    r.r4 = _mm_setr_pd(gs_xld64f((a + 8u * (uintptr_t)s)), gs_xld64f((a + 9u * (uintptr_t)s)));
+    r.r5 = _mm_setr_pd(gs_xld64f((a + 10u * (uintptr_t)s)), gs_xld64f((a + 11u * (uintptr_t)s)));
+    r.r6 = _mm_setr_pd(gs_xld64f((a + 12u * (uintptr_t)s)), gs_xld64f((a + 13u * (uintptr_t)s)));
+    r.r7 = _mm_setr_pd(gs_xld64f((a + 14u * (uintptr_t)s)), gs_xld64f((a + 15u * (uintptr_t)s)));
+    return r;
 }
 GS_X128_F gs_x128_v_i8_8 gs_x128_loadf_m_i8_8(const void *p, int64_t s, int64_t o, int64_t b, int64_t n, gs_x128_m_8 m) {
     int8_t ra[16];
@@ -3173,89 +3201,293 @@ GS_X128_F gs_x128_v_f64_8 gs_x128_loadf_m_f64_8(const void *p, int64_t s, int64_
 }
 GS_X128_F void gs_x128_storef_i8_8(void *p, int64_t s, int64_t o, int64_t b, gs_x128_v_i8_8 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int8_t va[16];
+    { int8_t va[16];
     gs_x128_store_i8_8(va, v);
     for (int l = 0; l < 16; l++) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    }
 }
 #define gs_x128_storef_u8_8 gs_x128_storef_i8_8
 GS_X128_F void gs_x128_storef_i16_8(void *p, int64_t s, int64_t o, int64_t b, gs_x128_v_i16_8 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int16_t va[16];
+    { int16_t va[16];
     gs_x128_store_i16_8(va, v);
     for (int l = 0; l < 16; l++) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    }
 }
 #define gs_x128_storef_u16_8 gs_x128_storef_i16_8
 GS_X128_F void gs_x128_storef_i32_8(void *p, int64_t s, int64_t o, int64_t b, gs_x128_v_i32_8 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int32_t va[16];
-    gs_x128_store_i32_8(va, v);
-    for (int l = 0; l < 16; l++) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    __m128i t1 = v.r0;
+    __m128i t2 = v.r1;
+    __m128i t3 = v.r2;
+    __m128i t4 = v.r3;
+    __m128i t5 = t1;
+    gs_xst32((a + 0u * (uintptr_t)s), _mm_cvtsi128_si32(t5));
+    gs_xst32((a + 1u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t5, 85)));
+    gs_xst32((a + 2u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t5, 170)));
+    gs_xst32((a + 3u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t5, 255)));
+    __m128i t6 = t2;
+    gs_xst32((a + 4u * (uintptr_t)s), _mm_cvtsi128_si32(t6));
+    gs_xst32((a + 5u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t6, 85)));
+    gs_xst32((a + 6u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t6, 170)));
+    gs_xst32((a + 7u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t6, 255)));
+    __m128i t7 = t3;
+    gs_xst32((a + 8u * (uintptr_t)s), _mm_cvtsi128_si32(t7));
+    gs_xst32((a + 9u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t7, 85)));
+    gs_xst32((a + 10u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t7, 170)));
+    gs_xst32((a + 11u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t7, 255)));
+    __m128i t8 = t4;
+    gs_xst32((a + 12u * (uintptr_t)s), _mm_cvtsi128_si32(t8));
+    gs_xst32((a + 13u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t8, 85)));
+    gs_xst32((a + 14u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t8, 170)));
+    gs_xst32((a + 15u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t8, 255)));
 }
 #define gs_x128_storef_u32_8 gs_x128_storef_i32_8
 GS_X128_F void gs_x128_storef_i64_8(void *p, int64_t s, int64_t o, int64_t b, gs_x128_v_i64_8 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int64_t va[16];
-    gs_x128_store_i64_8(va, v);
-    for (int l = 0; l < 16; l++) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    __m128i t1 = v.r0;
+    __m128i t2 = v.r1;
+    __m128i t3 = v.r2;
+    __m128i t4 = v.r3;
+    __m128i t5 = v.r4;
+    __m128i t6 = v.r5;
+    __m128i t7 = v.r6;
+    __m128i t8 = v.r7;
+    __m128i t9 = t1;
+    _mm_storel_epi64((__m128i *)(a + 0u * (uintptr_t)s), t9);
+    _mm_storel_epi64((__m128i *)(a + 1u * (uintptr_t)s), _mm_unpackhi_epi64(t9, t9));
+    __m128i t10 = t2;
+    _mm_storel_epi64((__m128i *)(a + 2u * (uintptr_t)s), t10);
+    _mm_storel_epi64((__m128i *)(a + 3u * (uintptr_t)s), _mm_unpackhi_epi64(t10, t10));
+    __m128i t11 = t3;
+    _mm_storel_epi64((__m128i *)(a + 4u * (uintptr_t)s), t11);
+    _mm_storel_epi64((__m128i *)(a + 5u * (uintptr_t)s), _mm_unpackhi_epi64(t11, t11));
+    __m128i t12 = t4;
+    _mm_storel_epi64((__m128i *)(a + 6u * (uintptr_t)s), t12);
+    _mm_storel_epi64((__m128i *)(a + 7u * (uintptr_t)s), _mm_unpackhi_epi64(t12, t12));
+    __m128i t13 = t5;
+    _mm_storel_epi64((__m128i *)(a + 8u * (uintptr_t)s), t13);
+    _mm_storel_epi64((__m128i *)(a + 9u * (uintptr_t)s), _mm_unpackhi_epi64(t13, t13));
+    __m128i t14 = t6;
+    _mm_storel_epi64((__m128i *)(a + 10u * (uintptr_t)s), t14);
+    _mm_storel_epi64((__m128i *)(a + 11u * (uintptr_t)s), _mm_unpackhi_epi64(t14, t14));
+    __m128i t15 = t7;
+    _mm_storel_epi64((__m128i *)(a + 12u * (uintptr_t)s), t15);
+    _mm_storel_epi64((__m128i *)(a + 13u * (uintptr_t)s), _mm_unpackhi_epi64(t15, t15));
+    __m128i t16 = t8;
+    _mm_storel_epi64((__m128i *)(a + 14u * (uintptr_t)s), t16);
+    _mm_storel_epi64((__m128i *)(a + 15u * (uintptr_t)s), _mm_unpackhi_epi64(t16, t16));
 }
 #define gs_x128_storef_u64_8 gs_x128_storef_i64_8
 GS_X128_F void gs_x128_storef_f32_8(void *p, int64_t s, int64_t o, int64_t b, gs_x128_v_f32_8 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    float va[16];
-    gs_x128_store_f32_8(va, v);
-    for (int l = 0; l < 16; l++) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    __m128i t1 = _mm_castps_si128(v.r0);
+    __m128i t2 = _mm_castps_si128(v.r1);
+    __m128i t3 = _mm_castps_si128(v.r2);
+    __m128i t4 = _mm_castps_si128(v.r3);
+    __m128i t5 = t1;
+    gs_xst32((a + 0u * (uintptr_t)s), _mm_cvtsi128_si32(t5));
+    gs_xst32((a + 1u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t5, 85)));
+    gs_xst32((a + 2u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t5, 170)));
+    gs_xst32((a + 3u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t5, 255)));
+    __m128i t6 = t2;
+    gs_xst32((a + 4u * (uintptr_t)s), _mm_cvtsi128_si32(t6));
+    gs_xst32((a + 5u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t6, 85)));
+    gs_xst32((a + 6u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t6, 170)));
+    gs_xst32((a + 7u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t6, 255)));
+    __m128i t7 = t3;
+    gs_xst32((a + 8u * (uintptr_t)s), _mm_cvtsi128_si32(t7));
+    gs_xst32((a + 9u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t7, 85)));
+    gs_xst32((a + 10u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t7, 170)));
+    gs_xst32((a + 11u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t7, 255)));
+    __m128i t8 = t4;
+    gs_xst32((a + 12u * (uintptr_t)s), _mm_cvtsi128_si32(t8));
+    gs_xst32((a + 13u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t8, 85)));
+    gs_xst32((a + 14u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t8, 170)));
+    gs_xst32((a + 15u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t8, 255)));
 }
 GS_X128_F void gs_x128_storef_f64_8(void *p, int64_t s, int64_t o, int64_t b, gs_x128_v_f64_8 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    double va[16];
-    gs_x128_store_f64_8(va, v);
-    for (int l = 0; l < 16; l++) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    __m128i t1 = _mm_castpd_si128(v.r0);
+    __m128i t2 = _mm_castpd_si128(v.r1);
+    __m128i t3 = _mm_castpd_si128(v.r2);
+    __m128i t4 = _mm_castpd_si128(v.r3);
+    __m128i t5 = _mm_castpd_si128(v.r4);
+    __m128i t6 = _mm_castpd_si128(v.r5);
+    __m128i t7 = _mm_castpd_si128(v.r6);
+    __m128i t8 = _mm_castpd_si128(v.r7);
+    __m128i t9 = t1;
+    _mm_storel_epi64((__m128i *)(a + 0u * (uintptr_t)s), t9);
+    _mm_storel_epi64((__m128i *)(a + 1u * (uintptr_t)s), _mm_unpackhi_epi64(t9, t9));
+    __m128i t10 = t2;
+    _mm_storel_epi64((__m128i *)(a + 2u * (uintptr_t)s), t10);
+    _mm_storel_epi64((__m128i *)(a + 3u * (uintptr_t)s), _mm_unpackhi_epi64(t10, t10));
+    __m128i t11 = t3;
+    _mm_storel_epi64((__m128i *)(a + 4u * (uintptr_t)s), t11);
+    _mm_storel_epi64((__m128i *)(a + 5u * (uintptr_t)s), _mm_unpackhi_epi64(t11, t11));
+    __m128i t12 = t4;
+    _mm_storel_epi64((__m128i *)(a + 6u * (uintptr_t)s), t12);
+    _mm_storel_epi64((__m128i *)(a + 7u * (uintptr_t)s), _mm_unpackhi_epi64(t12, t12));
+    __m128i t13 = t5;
+    _mm_storel_epi64((__m128i *)(a + 8u * (uintptr_t)s), t13);
+    _mm_storel_epi64((__m128i *)(a + 9u * (uintptr_t)s), _mm_unpackhi_epi64(t13, t13));
+    __m128i t14 = t6;
+    _mm_storel_epi64((__m128i *)(a + 10u * (uintptr_t)s), t14);
+    _mm_storel_epi64((__m128i *)(a + 11u * (uintptr_t)s), _mm_unpackhi_epi64(t14, t14));
+    __m128i t15 = t7;
+    _mm_storel_epi64((__m128i *)(a + 12u * (uintptr_t)s), t15);
+    _mm_storel_epi64((__m128i *)(a + 13u * (uintptr_t)s), _mm_unpackhi_epi64(t15, t15));
+    __m128i t16 = t8;
+    _mm_storel_epi64((__m128i *)(a + 14u * (uintptr_t)s), t16);
+    _mm_storel_epi64((__m128i *)(a + 15u * (uintptr_t)s), _mm_unpackhi_epi64(t16, t16));
 }
 GS_X128_F void gs_x128_storef_m_i8_8(void *p, int64_t s, int64_t o, int64_t b, gs_x128_m_8 m, gs_x128_v_i8_8 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int8_t va[16];
+    { int8_t va[16];
     gs_x128_store_i8_8(va, v);
     uint64_t mb = gs_x128_mbits_8(m);
     for (int l = 0; l < 16; l++) if ((mb >> l) & 1) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    }
 }
 #define gs_x128_storef_m_u8_8 gs_x128_storef_m_i8_8
 GS_X128_F void gs_x128_storef_m_i16_8(void *p, int64_t s, int64_t o, int64_t b, gs_x128_m_8 m, gs_x128_v_i16_8 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int16_t va[16];
+    { int16_t va[16];
     gs_x128_store_i16_8(va, v);
     uint64_t mb = gs_x128_mbits_8(m);
     for (int l = 0; l < 16; l++) if ((mb >> l) & 1) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    }
 }
 #define gs_x128_storef_m_u16_8 gs_x128_storef_m_i16_8
 GS_X128_F void gs_x128_storef_m_i32_8(void *p, int64_t s, int64_t o, int64_t b, gs_x128_m_8 m, gs_x128_v_i32_8 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int32_t va[16];
-    gs_x128_store_i32_8(va, v);
+    __m128i t1 = v.r0;
+    __m128i t2 = v.r1;
+    __m128i t3 = v.r2;
+    __m128i t4 = v.r3;
     uint64_t mb = gs_x128_mbits_8(m);
-    for (int l = 0; l < 16; l++) if ((mb >> l) & 1) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    __m128i t5 = t1;
+    if ((mb >> 0) & 1) gs_xst32((a + 0u * (uintptr_t)s), _mm_cvtsi128_si32(t5));
+    if ((mb >> 1) & 1) gs_xst32((a + 1u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t5, 85)));
+    if ((mb >> 2) & 1) gs_xst32((a + 2u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t5, 170)));
+    if ((mb >> 3) & 1) gs_xst32((a + 3u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t5, 255)));
+    __m128i t6 = t2;
+    if ((mb >> 4) & 1) gs_xst32((a + 4u * (uintptr_t)s), _mm_cvtsi128_si32(t6));
+    if ((mb >> 5) & 1) gs_xst32((a + 5u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t6, 85)));
+    if ((mb >> 6) & 1) gs_xst32((a + 6u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t6, 170)));
+    if ((mb >> 7) & 1) gs_xst32((a + 7u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t6, 255)));
+    __m128i t7 = t3;
+    if ((mb >> 8) & 1) gs_xst32((a + 8u * (uintptr_t)s), _mm_cvtsi128_si32(t7));
+    if ((mb >> 9) & 1) gs_xst32((a + 9u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t7, 85)));
+    if ((mb >> 10) & 1) gs_xst32((a + 10u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t7, 170)));
+    if ((mb >> 11) & 1) gs_xst32((a + 11u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t7, 255)));
+    __m128i t8 = t4;
+    if ((mb >> 12) & 1) gs_xst32((a + 12u * (uintptr_t)s), _mm_cvtsi128_si32(t8));
+    if ((mb >> 13) & 1) gs_xst32((a + 13u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t8, 85)));
+    if ((mb >> 14) & 1) gs_xst32((a + 14u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t8, 170)));
+    if ((mb >> 15) & 1) gs_xst32((a + 15u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t8, 255)));
 }
 #define gs_x128_storef_m_u32_8 gs_x128_storef_m_i32_8
 GS_X128_F void gs_x128_storef_m_i64_8(void *p, int64_t s, int64_t o, int64_t b, gs_x128_m_8 m, gs_x128_v_i64_8 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int64_t va[16];
-    gs_x128_store_i64_8(va, v);
+    __m128i t1 = v.r0;
+    __m128i t2 = v.r1;
+    __m128i t3 = v.r2;
+    __m128i t4 = v.r3;
+    __m128i t5 = v.r4;
+    __m128i t6 = v.r5;
+    __m128i t7 = v.r6;
+    __m128i t8 = v.r7;
     uint64_t mb = gs_x128_mbits_8(m);
-    for (int l = 0; l < 16; l++) if ((mb >> l) & 1) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    __m128i t9 = t1;
+    if ((mb >> 0) & 1) _mm_storel_epi64((__m128i *)(a + 0u * (uintptr_t)s), t9);
+    if ((mb >> 1) & 1) _mm_storel_epi64((__m128i *)(a + 1u * (uintptr_t)s), _mm_unpackhi_epi64(t9, t9));
+    __m128i t10 = t2;
+    if ((mb >> 2) & 1) _mm_storel_epi64((__m128i *)(a + 2u * (uintptr_t)s), t10);
+    if ((mb >> 3) & 1) _mm_storel_epi64((__m128i *)(a + 3u * (uintptr_t)s), _mm_unpackhi_epi64(t10, t10));
+    __m128i t11 = t3;
+    if ((mb >> 4) & 1) _mm_storel_epi64((__m128i *)(a + 4u * (uintptr_t)s), t11);
+    if ((mb >> 5) & 1) _mm_storel_epi64((__m128i *)(a + 5u * (uintptr_t)s), _mm_unpackhi_epi64(t11, t11));
+    __m128i t12 = t4;
+    if ((mb >> 6) & 1) _mm_storel_epi64((__m128i *)(a + 6u * (uintptr_t)s), t12);
+    if ((mb >> 7) & 1) _mm_storel_epi64((__m128i *)(a + 7u * (uintptr_t)s), _mm_unpackhi_epi64(t12, t12));
+    __m128i t13 = t5;
+    if ((mb >> 8) & 1) _mm_storel_epi64((__m128i *)(a + 8u * (uintptr_t)s), t13);
+    if ((mb >> 9) & 1) _mm_storel_epi64((__m128i *)(a + 9u * (uintptr_t)s), _mm_unpackhi_epi64(t13, t13));
+    __m128i t14 = t6;
+    if ((mb >> 10) & 1) _mm_storel_epi64((__m128i *)(a + 10u * (uintptr_t)s), t14);
+    if ((mb >> 11) & 1) _mm_storel_epi64((__m128i *)(a + 11u * (uintptr_t)s), _mm_unpackhi_epi64(t14, t14));
+    __m128i t15 = t7;
+    if ((mb >> 12) & 1) _mm_storel_epi64((__m128i *)(a + 12u * (uintptr_t)s), t15);
+    if ((mb >> 13) & 1) _mm_storel_epi64((__m128i *)(a + 13u * (uintptr_t)s), _mm_unpackhi_epi64(t15, t15));
+    __m128i t16 = t8;
+    if ((mb >> 14) & 1) _mm_storel_epi64((__m128i *)(a + 14u * (uintptr_t)s), t16);
+    if ((mb >> 15) & 1) _mm_storel_epi64((__m128i *)(a + 15u * (uintptr_t)s), _mm_unpackhi_epi64(t16, t16));
 }
 #define gs_x128_storef_m_u64_8 gs_x128_storef_m_i64_8
 GS_X128_F void gs_x128_storef_m_f32_8(void *p, int64_t s, int64_t o, int64_t b, gs_x128_m_8 m, gs_x128_v_f32_8 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    float va[16];
-    gs_x128_store_f32_8(va, v);
+    __m128i t1 = _mm_castps_si128(v.r0);
+    __m128i t2 = _mm_castps_si128(v.r1);
+    __m128i t3 = _mm_castps_si128(v.r2);
+    __m128i t4 = _mm_castps_si128(v.r3);
     uint64_t mb = gs_x128_mbits_8(m);
-    for (int l = 0; l < 16; l++) if ((mb >> l) & 1) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    __m128i t5 = t1;
+    if ((mb >> 0) & 1) gs_xst32((a + 0u * (uintptr_t)s), _mm_cvtsi128_si32(t5));
+    if ((mb >> 1) & 1) gs_xst32((a + 1u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t5, 85)));
+    if ((mb >> 2) & 1) gs_xst32((a + 2u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t5, 170)));
+    if ((mb >> 3) & 1) gs_xst32((a + 3u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t5, 255)));
+    __m128i t6 = t2;
+    if ((mb >> 4) & 1) gs_xst32((a + 4u * (uintptr_t)s), _mm_cvtsi128_si32(t6));
+    if ((mb >> 5) & 1) gs_xst32((a + 5u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t6, 85)));
+    if ((mb >> 6) & 1) gs_xst32((a + 6u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t6, 170)));
+    if ((mb >> 7) & 1) gs_xst32((a + 7u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t6, 255)));
+    __m128i t7 = t3;
+    if ((mb >> 8) & 1) gs_xst32((a + 8u * (uintptr_t)s), _mm_cvtsi128_si32(t7));
+    if ((mb >> 9) & 1) gs_xst32((a + 9u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t7, 85)));
+    if ((mb >> 10) & 1) gs_xst32((a + 10u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t7, 170)));
+    if ((mb >> 11) & 1) gs_xst32((a + 11u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t7, 255)));
+    __m128i t8 = t4;
+    if ((mb >> 12) & 1) gs_xst32((a + 12u * (uintptr_t)s), _mm_cvtsi128_si32(t8));
+    if ((mb >> 13) & 1) gs_xst32((a + 13u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t8, 85)));
+    if ((mb >> 14) & 1) gs_xst32((a + 14u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t8, 170)));
+    if ((mb >> 15) & 1) gs_xst32((a + 15u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t8, 255)));
 }
 GS_X128_F void gs_x128_storef_m_f64_8(void *p, int64_t s, int64_t o, int64_t b, gs_x128_m_8 m, gs_x128_v_f64_8 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    double va[16];
-    gs_x128_store_f64_8(va, v);
+    __m128i t1 = _mm_castpd_si128(v.r0);
+    __m128i t2 = _mm_castpd_si128(v.r1);
+    __m128i t3 = _mm_castpd_si128(v.r2);
+    __m128i t4 = _mm_castpd_si128(v.r3);
+    __m128i t5 = _mm_castpd_si128(v.r4);
+    __m128i t6 = _mm_castpd_si128(v.r5);
+    __m128i t7 = _mm_castpd_si128(v.r6);
+    __m128i t8 = _mm_castpd_si128(v.r7);
     uint64_t mb = gs_x128_mbits_8(m);
-    for (int l = 0; l < 16; l++) if ((mb >> l) & 1) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    __m128i t9 = t1;
+    if ((mb >> 0) & 1) _mm_storel_epi64((__m128i *)(a + 0u * (uintptr_t)s), t9);
+    if ((mb >> 1) & 1) _mm_storel_epi64((__m128i *)(a + 1u * (uintptr_t)s), _mm_unpackhi_epi64(t9, t9));
+    __m128i t10 = t2;
+    if ((mb >> 2) & 1) _mm_storel_epi64((__m128i *)(a + 2u * (uintptr_t)s), t10);
+    if ((mb >> 3) & 1) _mm_storel_epi64((__m128i *)(a + 3u * (uintptr_t)s), _mm_unpackhi_epi64(t10, t10));
+    __m128i t11 = t3;
+    if ((mb >> 4) & 1) _mm_storel_epi64((__m128i *)(a + 4u * (uintptr_t)s), t11);
+    if ((mb >> 5) & 1) _mm_storel_epi64((__m128i *)(a + 5u * (uintptr_t)s), _mm_unpackhi_epi64(t11, t11));
+    __m128i t12 = t4;
+    if ((mb >> 6) & 1) _mm_storel_epi64((__m128i *)(a + 6u * (uintptr_t)s), t12);
+    if ((mb >> 7) & 1) _mm_storel_epi64((__m128i *)(a + 7u * (uintptr_t)s), _mm_unpackhi_epi64(t12, t12));
+    __m128i t13 = t5;
+    if ((mb >> 8) & 1) _mm_storel_epi64((__m128i *)(a + 8u * (uintptr_t)s), t13);
+    if ((mb >> 9) & 1) _mm_storel_epi64((__m128i *)(a + 9u * (uintptr_t)s), _mm_unpackhi_epi64(t13, t13));
+    __m128i t14 = t6;
+    if ((mb >> 10) & 1) _mm_storel_epi64((__m128i *)(a + 10u * (uintptr_t)s), t14);
+    if ((mb >> 11) & 1) _mm_storel_epi64((__m128i *)(a + 11u * (uintptr_t)s), _mm_unpackhi_epi64(t14, t14));
+    __m128i t15 = t7;
+    if ((mb >> 12) & 1) _mm_storel_epi64((__m128i *)(a + 12u * (uintptr_t)s), t15);
+    if ((mb >> 13) & 1) _mm_storel_epi64((__m128i *)(a + 13u * (uintptr_t)s), _mm_unpackhi_epi64(t15, t15));
+    __m128i t16 = t8;
+    if ((mb >> 14) & 1) _mm_storel_epi64((__m128i *)(a + 14u * (uintptr_t)s), t16);
+    if ((mb >> 15) & 1) _mm_storel_epi64((__m128i *)(a + 15u * (uintptr_t)s), _mm_unpackhi_epi64(t16, t16));
 }
 #define gs_x128_conv_i8_i8_8(x) (x)
 #define gs_x128_conv_i8_u8_8(x) (x)
@@ -7693,43 +7925,51 @@ GS_X128_F gs_x128_v_f64_16 gs_x128_trunc_f64_16(gs_x128_v_f64_16 a) {
 }
 GS_X128_F gs_x128_v_i8_16 gs_x128_loadf_i8_16(const void *p, int64_t s, int64_t o, int64_t b) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int8_t ra[8];
+    { int8_t ra[8];
     for (int l = 0; l < 8; l++) memcpy(&ra[l], (const void *)(a + (uintptr_t)l * (uintptr_t)s), sizeof(ra[0]));
-    return gs_x128_load_i8_16(ra);
+    return gs_x128_load_i8_16(ra); }
 }
 #define gs_x128_loadf_u8_16 gs_x128_loadf_i8_16
 GS_X128_F gs_x128_v_i16_16 gs_x128_loadf_i16_16(const void *p, int64_t s, int64_t o, int64_t b) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int16_t ra[8];
+    { int16_t ra[8];
     for (int l = 0; l < 8; l++) memcpy(&ra[l], (const void *)(a + (uintptr_t)l * (uintptr_t)s), sizeof(ra[0]));
-    return gs_x128_load_i16_16(ra);
+    return gs_x128_load_i16_16(ra); }
 }
 #define gs_x128_loadf_u16_16 gs_x128_loadf_i16_16
 GS_X128_F gs_x128_v_i32_16 gs_x128_loadf_i32_16(const void *p, int64_t s, int64_t o, int64_t b) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int32_t ra[8];
-    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const void *)(a + (uintptr_t)l * (uintptr_t)s), sizeof(ra[0]));
-    return gs_x128_load_i32_16(ra);
+    gs_x128_v_i32_16 r;
+    r.r0 = _mm_setr_epi32(gs_xld32((a + 0u * (uintptr_t)s)), gs_xld32((a + 1u * (uintptr_t)s)), gs_xld32((a + 2u * (uintptr_t)s)), gs_xld32((a + 3u * (uintptr_t)s)));
+    r.r1 = _mm_setr_epi32(gs_xld32((a + 4u * (uintptr_t)s)), gs_xld32((a + 5u * (uintptr_t)s)), gs_xld32((a + 6u * (uintptr_t)s)), gs_xld32((a + 7u * (uintptr_t)s)));
+    return r;
 }
 #define gs_x128_loadf_u32_16 gs_x128_loadf_i32_16
 GS_X128_F gs_x128_v_i64_16 gs_x128_loadf_i64_16(const void *p, int64_t s, int64_t o, int64_t b) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int64_t ra[8];
-    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const void *)(a + (uintptr_t)l * (uintptr_t)s), sizeof(ra[0]));
-    return gs_x128_load_i64_16(ra);
+    gs_x128_v_i64_16 r;
+    r.r0 = _mm_set_epi64x(gs_xld64((a + 1u * (uintptr_t)s)), gs_xld64((a + 0u * (uintptr_t)s)));
+    r.r1 = _mm_set_epi64x(gs_xld64((a + 3u * (uintptr_t)s)), gs_xld64((a + 2u * (uintptr_t)s)));
+    r.r2 = _mm_set_epi64x(gs_xld64((a + 5u * (uintptr_t)s)), gs_xld64((a + 4u * (uintptr_t)s)));
+    r.r3 = _mm_set_epi64x(gs_xld64((a + 7u * (uintptr_t)s)), gs_xld64((a + 6u * (uintptr_t)s)));
+    return r;
 }
 #define gs_x128_loadf_u64_16 gs_x128_loadf_i64_16
 GS_X128_F gs_x128_v_f32_16 gs_x128_loadf_f32_16(const void *p, int64_t s, int64_t o, int64_t b) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    float ra[8];
-    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const void *)(a + (uintptr_t)l * (uintptr_t)s), sizeof(ra[0]));
-    return gs_x128_load_f32_16(ra);
+    gs_x128_v_f32_16 r;
+    r.r0 = _mm_setr_ps(gs_xld32f((a + 0u * (uintptr_t)s)), gs_xld32f((a + 1u * (uintptr_t)s)), gs_xld32f((a + 2u * (uintptr_t)s)), gs_xld32f((a + 3u * (uintptr_t)s)));
+    r.r1 = _mm_setr_ps(gs_xld32f((a + 4u * (uintptr_t)s)), gs_xld32f((a + 5u * (uintptr_t)s)), gs_xld32f((a + 6u * (uintptr_t)s)), gs_xld32f((a + 7u * (uintptr_t)s)));
+    return r;
 }
 GS_X128_F gs_x128_v_f64_16 gs_x128_loadf_f64_16(const void *p, int64_t s, int64_t o, int64_t b) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    double ra[8];
-    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const void *)(a + (uintptr_t)l * (uintptr_t)s), sizeof(ra[0]));
-    return gs_x128_load_f64_16(ra);
+    gs_x128_v_f64_16 r;
+    r.r0 = _mm_setr_pd(gs_xld64f((a + 0u * (uintptr_t)s)), gs_xld64f((a + 1u * (uintptr_t)s)));
+    r.r1 = _mm_setr_pd(gs_xld64f((a + 2u * (uintptr_t)s)), gs_xld64f((a + 3u * (uintptr_t)s)));
+    r.r2 = _mm_setr_pd(gs_xld64f((a + 4u * (uintptr_t)s)), gs_xld64f((a + 5u * (uintptr_t)s)));
+    r.r3 = _mm_setr_pd(gs_xld64f((a + 6u * (uintptr_t)s)), gs_xld64f((a + 7u * (uintptr_t)s)));
+    return r;
 }
 GS_X128_F gs_x128_v_i8_16 gs_x128_loadf_m_i8_16(const void *p, int64_t s, int64_t o, int64_t b, int64_t n, gs_x128_m_16 m) {
     int8_t ra[8];
@@ -7773,89 +8013,181 @@ GS_X128_F gs_x128_v_f64_16 gs_x128_loadf_m_f64_16(const void *p, int64_t s, int6
 }
 GS_X128_F void gs_x128_storef_i8_16(void *p, int64_t s, int64_t o, int64_t b, gs_x128_v_i8_16 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int8_t va[8];
+    { int8_t va[8];
     gs_x128_store_i8_16(va, v);
     for (int l = 0; l < 8; l++) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    }
 }
 #define gs_x128_storef_u8_16 gs_x128_storef_i8_16
 GS_X128_F void gs_x128_storef_i16_16(void *p, int64_t s, int64_t o, int64_t b, gs_x128_v_i16_16 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int16_t va[8];
+    { int16_t va[8];
     gs_x128_store_i16_16(va, v);
     for (int l = 0; l < 8; l++) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    }
 }
 #define gs_x128_storef_u16_16 gs_x128_storef_i16_16
 GS_X128_F void gs_x128_storef_i32_16(void *p, int64_t s, int64_t o, int64_t b, gs_x128_v_i32_16 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int32_t va[8];
-    gs_x128_store_i32_16(va, v);
-    for (int l = 0; l < 8; l++) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    __m128i t1 = v.r0;
+    __m128i t2 = v.r1;
+    __m128i t3 = t1;
+    gs_xst32((a + 0u * (uintptr_t)s), _mm_cvtsi128_si32(t3));
+    gs_xst32((a + 1u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t3, 85)));
+    gs_xst32((a + 2u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t3, 170)));
+    gs_xst32((a + 3u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t3, 255)));
+    __m128i t4 = t2;
+    gs_xst32((a + 4u * (uintptr_t)s), _mm_cvtsi128_si32(t4));
+    gs_xst32((a + 5u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t4, 85)));
+    gs_xst32((a + 6u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t4, 170)));
+    gs_xst32((a + 7u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t4, 255)));
 }
 #define gs_x128_storef_u32_16 gs_x128_storef_i32_16
 GS_X128_F void gs_x128_storef_i64_16(void *p, int64_t s, int64_t o, int64_t b, gs_x128_v_i64_16 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int64_t va[8];
-    gs_x128_store_i64_16(va, v);
-    for (int l = 0; l < 8; l++) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    __m128i t1 = v.r0;
+    __m128i t2 = v.r1;
+    __m128i t3 = v.r2;
+    __m128i t4 = v.r3;
+    __m128i t5 = t1;
+    _mm_storel_epi64((__m128i *)(a + 0u * (uintptr_t)s), t5);
+    _mm_storel_epi64((__m128i *)(a + 1u * (uintptr_t)s), _mm_unpackhi_epi64(t5, t5));
+    __m128i t6 = t2;
+    _mm_storel_epi64((__m128i *)(a + 2u * (uintptr_t)s), t6);
+    _mm_storel_epi64((__m128i *)(a + 3u * (uintptr_t)s), _mm_unpackhi_epi64(t6, t6));
+    __m128i t7 = t3;
+    _mm_storel_epi64((__m128i *)(a + 4u * (uintptr_t)s), t7);
+    _mm_storel_epi64((__m128i *)(a + 5u * (uintptr_t)s), _mm_unpackhi_epi64(t7, t7));
+    __m128i t8 = t4;
+    _mm_storel_epi64((__m128i *)(a + 6u * (uintptr_t)s), t8);
+    _mm_storel_epi64((__m128i *)(a + 7u * (uintptr_t)s), _mm_unpackhi_epi64(t8, t8));
 }
 #define gs_x128_storef_u64_16 gs_x128_storef_i64_16
 GS_X128_F void gs_x128_storef_f32_16(void *p, int64_t s, int64_t o, int64_t b, gs_x128_v_f32_16 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    float va[8];
-    gs_x128_store_f32_16(va, v);
-    for (int l = 0; l < 8; l++) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    __m128i t1 = _mm_castps_si128(v.r0);
+    __m128i t2 = _mm_castps_si128(v.r1);
+    __m128i t3 = t1;
+    gs_xst32((a + 0u * (uintptr_t)s), _mm_cvtsi128_si32(t3));
+    gs_xst32((a + 1u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t3, 85)));
+    gs_xst32((a + 2u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t3, 170)));
+    gs_xst32((a + 3u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t3, 255)));
+    __m128i t4 = t2;
+    gs_xst32((a + 4u * (uintptr_t)s), _mm_cvtsi128_si32(t4));
+    gs_xst32((a + 5u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t4, 85)));
+    gs_xst32((a + 6u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t4, 170)));
+    gs_xst32((a + 7u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t4, 255)));
 }
 GS_X128_F void gs_x128_storef_f64_16(void *p, int64_t s, int64_t o, int64_t b, gs_x128_v_f64_16 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    double va[8];
-    gs_x128_store_f64_16(va, v);
-    for (int l = 0; l < 8; l++) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    __m128i t1 = _mm_castpd_si128(v.r0);
+    __m128i t2 = _mm_castpd_si128(v.r1);
+    __m128i t3 = _mm_castpd_si128(v.r2);
+    __m128i t4 = _mm_castpd_si128(v.r3);
+    __m128i t5 = t1;
+    _mm_storel_epi64((__m128i *)(a + 0u * (uintptr_t)s), t5);
+    _mm_storel_epi64((__m128i *)(a + 1u * (uintptr_t)s), _mm_unpackhi_epi64(t5, t5));
+    __m128i t6 = t2;
+    _mm_storel_epi64((__m128i *)(a + 2u * (uintptr_t)s), t6);
+    _mm_storel_epi64((__m128i *)(a + 3u * (uintptr_t)s), _mm_unpackhi_epi64(t6, t6));
+    __m128i t7 = t3;
+    _mm_storel_epi64((__m128i *)(a + 4u * (uintptr_t)s), t7);
+    _mm_storel_epi64((__m128i *)(a + 5u * (uintptr_t)s), _mm_unpackhi_epi64(t7, t7));
+    __m128i t8 = t4;
+    _mm_storel_epi64((__m128i *)(a + 6u * (uintptr_t)s), t8);
+    _mm_storel_epi64((__m128i *)(a + 7u * (uintptr_t)s), _mm_unpackhi_epi64(t8, t8));
 }
 GS_X128_F void gs_x128_storef_m_i8_16(void *p, int64_t s, int64_t o, int64_t b, gs_x128_m_16 m, gs_x128_v_i8_16 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int8_t va[8];
+    { int8_t va[8];
     gs_x128_store_i8_16(va, v);
     uint64_t mb = gs_x128_mbits_16(m);
     for (int l = 0; l < 8; l++) if ((mb >> l) & 1) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    }
 }
 #define gs_x128_storef_m_u8_16 gs_x128_storef_m_i8_16
 GS_X128_F void gs_x128_storef_m_i16_16(void *p, int64_t s, int64_t o, int64_t b, gs_x128_m_16 m, gs_x128_v_i16_16 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int16_t va[8];
+    { int16_t va[8];
     gs_x128_store_i16_16(va, v);
     uint64_t mb = gs_x128_mbits_16(m);
     for (int l = 0; l < 8; l++) if ((mb >> l) & 1) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    }
 }
 #define gs_x128_storef_m_u16_16 gs_x128_storef_m_i16_16
 GS_X128_F void gs_x128_storef_m_i32_16(void *p, int64_t s, int64_t o, int64_t b, gs_x128_m_16 m, gs_x128_v_i32_16 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int32_t va[8];
-    gs_x128_store_i32_16(va, v);
+    __m128i t1 = v.r0;
+    __m128i t2 = v.r1;
     uint64_t mb = gs_x128_mbits_16(m);
-    for (int l = 0; l < 8; l++) if ((mb >> l) & 1) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    __m128i t3 = t1;
+    if ((mb >> 0) & 1) gs_xst32((a + 0u * (uintptr_t)s), _mm_cvtsi128_si32(t3));
+    if ((mb >> 1) & 1) gs_xst32((a + 1u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t3, 85)));
+    if ((mb >> 2) & 1) gs_xst32((a + 2u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t3, 170)));
+    if ((mb >> 3) & 1) gs_xst32((a + 3u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t3, 255)));
+    __m128i t4 = t2;
+    if ((mb >> 4) & 1) gs_xst32((a + 4u * (uintptr_t)s), _mm_cvtsi128_si32(t4));
+    if ((mb >> 5) & 1) gs_xst32((a + 5u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t4, 85)));
+    if ((mb >> 6) & 1) gs_xst32((a + 6u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t4, 170)));
+    if ((mb >> 7) & 1) gs_xst32((a + 7u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t4, 255)));
 }
 #define gs_x128_storef_m_u32_16 gs_x128_storef_m_i32_16
 GS_X128_F void gs_x128_storef_m_i64_16(void *p, int64_t s, int64_t o, int64_t b, gs_x128_m_16 m, gs_x128_v_i64_16 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int64_t va[8];
-    gs_x128_store_i64_16(va, v);
+    __m128i t1 = v.r0;
+    __m128i t2 = v.r1;
+    __m128i t3 = v.r2;
+    __m128i t4 = v.r3;
     uint64_t mb = gs_x128_mbits_16(m);
-    for (int l = 0; l < 8; l++) if ((mb >> l) & 1) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    __m128i t5 = t1;
+    if ((mb >> 0) & 1) _mm_storel_epi64((__m128i *)(a + 0u * (uintptr_t)s), t5);
+    if ((mb >> 1) & 1) _mm_storel_epi64((__m128i *)(a + 1u * (uintptr_t)s), _mm_unpackhi_epi64(t5, t5));
+    __m128i t6 = t2;
+    if ((mb >> 2) & 1) _mm_storel_epi64((__m128i *)(a + 2u * (uintptr_t)s), t6);
+    if ((mb >> 3) & 1) _mm_storel_epi64((__m128i *)(a + 3u * (uintptr_t)s), _mm_unpackhi_epi64(t6, t6));
+    __m128i t7 = t3;
+    if ((mb >> 4) & 1) _mm_storel_epi64((__m128i *)(a + 4u * (uintptr_t)s), t7);
+    if ((mb >> 5) & 1) _mm_storel_epi64((__m128i *)(a + 5u * (uintptr_t)s), _mm_unpackhi_epi64(t7, t7));
+    __m128i t8 = t4;
+    if ((mb >> 6) & 1) _mm_storel_epi64((__m128i *)(a + 6u * (uintptr_t)s), t8);
+    if ((mb >> 7) & 1) _mm_storel_epi64((__m128i *)(a + 7u * (uintptr_t)s), _mm_unpackhi_epi64(t8, t8));
 }
 #define gs_x128_storef_m_u64_16 gs_x128_storef_m_i64_16
 GS_X128_F void gs_x128_storef_m_f32_16(void *p, int64_t s, int64_t o, int64_t b, gs_x128_m_16 m, gs_x128_v_f32_16 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    float va[8];
-    gs_x128_store_f32_16(va, v);
+    __m128i t1 = _mm_castps_si128(v.r0);
+    __m128i t2 = _mm_castps_si128(v.r1);
     uint64_t mb = gs_x128_mbits_16(m);
-    for (int l = 0; l < 8; l++) if ((mb >> l) & 1) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    __m128i t3 = t1;
+    if ((mb >> 0) & 1) gs_xst32((a + 0u * (uintptr_t)s), _mm_cvtsi128_si32(t3));
+    if ((mb >> 1) & 1) gs_xst32((a + 1u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t3, 85)));
+    if ((mb >> 2) & 1) gs_xst32((a + 2u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t3, 170)));
+    if ((mb >> 3) & 1) gs_xst32((a + 3u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t3, 255)));
+    __m128i t4 = t2;
+    if ((mb >> 4) & 1) gs_xst32((a + 4u * (uintptr_t)s), _mm_cvtsi128_si32(t4));
+    if ((mb >> 5) & 1) gs_xst32((a + 5u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t4, 85)));
+    if ((mb >> 6) & 1) gs_xst32((a + 6u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t4, 170)));
+    if ((mb >> 7) & 1) gs_xst32((a + 7u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t4, 255)));
 }
 GS_X128_F void gs_x128_storef_m_f64_16(void *p, int64_t s, int64_t o, int64_t b, gs_x128_m_16 m, gs_x128_v_f64_16 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    double va[8];
-    gs_x128_store_f64_16(va, v);
+    __m128i t1 = _mm_castpd_si128(v.r0);
+    __m128i t2 = _mm_castpd_si128(v.r1);
+    __m128i t3 = _mm_castpd_si128(v.r2);
+    __m128i t4 = _mm_castpd_si128(v.r3);
     uint64_t mb = gs_x128_mbits_16(m);
-    for (int l = 0; l < 8; l++) if ((mb >> l) & 1) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    __m128i t5 = t1;
+    if ((mb >> 0) & 1) _mm_storel_epi64((__m128i *)(a + 0u * (uintptr_t)s), t5);
+    if ((mb >> 1) & 1) _mm_storel_epi64((__m128i *)(a + 1u * (uintptr_t)s), _mm_unpackhi_epi64(t5, t5));
+    __m128i t6 = t2;
+    if ((mb >> 2) & 1) _mm_storel_epi64((__m128i *)(a + 2u * (uintptr_t)s), t6);
+    if ((mb >> 3) & 1) _mm_storel_epi64((__m128i *)(a + 3u * (uintptr_t)s), _mm_unpackhi_epi64(t6, t6));
+    __m128i t7 = t3;
+    if ((mb >> 4) & 1) _mm_storel_epi64((__m128i *)(a + 4u * (uintptr_t)s), t7);
+    if ((mb >> 5) & 1) _mm_storel_epi64((__m128i *)(a + 5u * (uintptr_t)s), _mm_unpackhi_epi64(t7, t7));
+    __m128i t8 = t4;
+    if ((mb >> 6) & 1) _mm_storel_epi64((__m128i *)(a + 6u * (uintptr_t)s), t8);
+    if ((mb >> 7) & 1) _mm_storel_epi64((__m128i *)(a + 7u * (uintptr_t)s), _mm_unpackhi_epi64(t8, t8));
 }
 #define gs_x128_conv_i8_i8_16(x) (x)
 #define gs_x128_conv_i8_u8_16(x) (x)
@@ -11633,43 +11965,41 @@ GS_X128_F gs_x128_v_f64_32 gs_x128_trunc_f64_32(gs_x128_v_f64_32 a) {
 }
 GS_X128_F gs_x128_v_i8_32 gs_x128_loadf_i8_32(const void *p, int64_t s, int64_t o, int64_t b) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int8_t ra[4];
+    { int8_t ra[4];
     for (int l = 0; l < 4; l++) memcpy(&ra[l], (const void *)(a + (uintptr_t)l * (uintptr_t)s), sizeof(ra[0]));
-    return gs_x128_load_i8_32(ra);
+    return gs_x128_load_i8_32(ra); }
 }
 #define gs_x128_loadf_u8_32 gs_x128_loadf_i8_32
 GS_X128_F gs_x128_v_i16_32 gs_x128_loadf_i16_32(const void *p, int64_t s, int64_t o, int64_t b) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int16_t ra[4];
+    { int16_t ra[4];
     for (int l = 0; l < 4; l++) memcpy(&ra[l], (const void *)(a + (uintptr_t)l * (uintptr_t)s), sizeof(ra[0]));
-    return gs_x128_load_i16_32(ra);
+    return gs_x128_load_i16_32(ra); }
 }
 #define gs_x128_loadf_u16_32 gs_x128_loadf_i16_32
 GS_X128_F gs_x128_v_i32_32 gs_x128_loadf_i32_32(const void *p, int64_t s, int64_t o, int64_t b) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int32_t ra[4];
-    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const void *)(a + (uintptr_t)l * (uintptr_t)s), sizeof(ra[0]));
-    return gs_x128_load_i32_32(ra);
+    return _mm_setr_epi32(gs_xld32((a + 0u * (uintptr_t)s)), gs_xld32((a + 1u * (uintptr_t)s)), gs_xld32((a + 2u * (uintptr_t)s)), gs_xld32((a + 3u * (uintptr_t)s)));
 }
 #define gs_x128_loadf_u32_32 gs_x128_loadf_i32_32
 GS_X128_F gs_x128_v_i64_32 gs_x128_loadf_i64_32(const void *p, int64_t s, int64_t o, int64_t b) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int64_t ra[4];
-    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const void *)(a + (uintptr_t)l * (uintptr_t)s), sizeof(ra[0]));
-    return gs_x128_load_i64_32(ra);
+    gs_x128_v_i64_32 r;
+    r.r0 = _mm_set_epi64x(gs_xld64((a + 1u * (uintptr_t)s)), gs_xld64((a + 0u * (uintptr_t)s)));
+    r.r1 = _mm_set_epi64x(gs_xld64((a + 3u * (uintptr_t)s)), gs_xld64((a + 2u * (uintptr_t)s)));
+    return r;
 }
 #define gs_x128_loadf_u64_32 gs_x128_loadf_i64_32
 GS_X128_F gs_x128_v_f32_32 gs_x128_loadf_f32_32(const void *p, int64_t s, int64_t o, int64_t b) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    float ra[4];
-    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const void *)(a + (uintptr_t)l * (uintptr_t)s), sizeof(ra[0]));
-    return gs_x128_load_f32_32(ra);
+    return _mm_setr_ps(gs_xld32f((a + 0u * (uintptr_t)s)), gs_xld32f((a + 1u * (uintptr_t)s)), gs_xld32f((a + 2u * (uintptr_t)s)), gs_xld32f((a + 3u * (uintptr_t)s)));
 }
 GS_X128_F gs_x128_v_f64_32 gs_x128_loadf_f64_32(const void *p, int64_t s, int64_t o, int64_t b) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    double ra[4];
-    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const void *)(a + (uintptr_t)l * (uintptr_t)s), sizeof(ra[0]));
-    return gs_x128_load_f64_32(ra);
+    gs_x128_v_f64_32 r;
+    r.r0 = _mm_setr_pd(gs_xld64f((a + 0u * (uintptr_t)s)), gs_xld64f((a + 1u * (uintptr_t)s)));
+    r.r1 = _mm_setr_pd(gs_xld64f((a + 2u * (uintptr_t)s)), gs_xld64f((a + 3u * (uintptr_t)s)));
+    return r;
 }
 GS_X128_F gs_x128_v_i8_32 gs_x128_loadf_m_i8_32(const void *p, int64_t s, int64_t o, int64_t b, int64_t n, gs_x128_m_32 m) {
     int8_t ra[4];
@@ -11713,89 +12043,125 @@ GS_X128_F gs_x128_v_f64_32 gs_x128_loadf_m_f64_32(const void *p, int64_t s, int6
 }
 GS_X128_F void gs_x128_storef_i8_32(void *p, int64_t s, int64_t o, int64_t b, gs_x128_v_i8_32 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int8_t va[4];
+    { int8_t va[4];
     gs_x128_store_i8_32(va, v);
     for (int l = 0; l < 4; l++) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    }
 }
 #define gs_x128_storef_u8_32 gs_x128_storef_i8_32
 GS_X128_F void gs_x128_storef_i16_32(void *p, int64_t s, int64_t o, int64_t b, gs_x128_v_i16_32 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int16_t va[4];
+    { int16_t va[4];
     gs_x128_store_i16_32(va, v);
     for (int l = 0; l < 4; l++) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    }
 }
 #define gs_x128_storef_u16_32 gs_x128_storef_i16_32
 GS_X128_F void gs_x128_storef_i32_32(void *p, int64_t s, int64_t o, int64_t b, gs_x128_v_i32_32 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int32_t va[4];
-    gs_x128_store_i32_32(va, v);
-    for (int l = 0; l < 4; l++) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    __m128i t1 = v;
+    __m128i t2 = t1;
+    gs_xst32((a + 0u * (uintptr_t)s), _mm_cvtsi128_si32(t2));
+    gs_xst32((a + 1u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t2, 85)));
+    gs_xst32((a + 2u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t2, 170)));
+    gs_xst32((a + 3u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t2, 255)));
 }
 #define gs_x128_storef_u32_32 gs_x128_storef_i32_32
 GS_X128_F void gs_x128_storef_i64_32(void *p, int64_t s, int64_t o, int64_t b, gs_x128_v_i64_32 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int64_t va[4];
-    gs_x128_store_i64_32(va, v);
-    for (int l = 0; l < 4; l++) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    __m128i t1 = v.r0;
+    __m128i t2 = v.r1;
+    __m128i t3 = t1;
+    _mm_storel_epi64((__m128i *)(a + 0u * (uintptr_t)s), t3);
+    _mm_storel_epi64((__m128i *)(a + 1u * (uintptr_t)s), _mm_unpackhi_epi64(t3, t3));
+    __m128i t4 = t2;
+    _mm_storel_epi64((__m128i *)(a + 2u * (uintptr_t)s), t4);
+    _mm_storel_epi64((__m128i *)(a + 3u * (uintptr_t)s), _mm_unpackhi_epi64(t4, t4));
 }
 #define gs_x128_storef_u64_32 gs_x128_storef_i64_32
 GS_X128_F void gs_x128_storef_f32_32(void *p, int64_t s, int64_t o, int64_t b, gs_x128_v_f32_32 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    float va[4];
-    gs_x128_store_f32_32(va, v);
-    for (int l = 0; l < 4; l++) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    __m128i t1 = _mm_castps_si128(v);
+    __m128i t2 = t1;
+    gs_xst32((a + 0u * (uintptr_t)s), _mm_cvtsi128_si32(t2));
+    gs_xst32((a + 1u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t2, 85)));
+    gs_xst32((a + 2u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t2, 170)));
+    gs_xst32((a + 3u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t2, 255)));
 }
 GS_X128_F void gs_x128_storef_f64_32(void *p, int64_t s, int64_t o, int64_t b, gs_x128_v_f64_32 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    double va[4];
-    gs_x128_store_f64_32(va, v);
-    for (int l = 0; l < 4; l++) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    __m128i t1 = _mm_castpd_si128(v.r0);
+    __m128i t2 = _mm_castpd_si128(v.r1);
+    __m128i t3 = t1;
+    _mm_storel_epi64((__m128i *)(a + 0u * (uintptr_t)s), t3);
+    _mm_storel_epi64((__m128i *)(a + 1u * (uintptr_t)s), _mm_unpackhi_epi64(t3, t3));
+    __m128i t4 = t2;
+    _mm_storel_epi64((__m128i *)(a + 2u * (uintptr_t)s), t4);
+    _mm_storel_epi64((__m128i *)(a + 3u * (uintptr_t)s), _mm_unpackhi_epi64(t4, t4));
 }
 GS_X128_F void gs_x128_storef_m_i8_32(void *p, int64_t s, int64_t o, int64_t b, gs_x128_m_32 m, gs_x128_v_i8_32 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int8_t va[4];
+    { int8_t va[4];
     gs_x128_store_i8_32(va, v);
     uint64_t mb = gs_x128_mbits_32(m);
     for (int l = 0; l < 4; l++) if ((mb >> l) & 1) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    }
 }
 #define gs_x128_storef_m_u8_32 gs_x128_storef_m_i8_32
 GS_X128_F void gs_x128_storef_m_i16_32(void *p, int64_t s, int64_t o, int64_t b, gs_x128_m_32 m, gs_x128_v_i16_32 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int16_t va[4];
+    { int16_t va[4];
     gs_x128_store_i16_32(va, v);
     uint64_t mb = gs_x128_mbits_32(m);
     for (int l = 0; l < 4; l++) if ((mb >> l) & 1) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    }
 }
 #define gs_x128_storef_m_u16_32 gs_x128_storef_m_i16_32
 GS_X128_F void gs_x128_storef_m_i32_32(void *p, int64_t s, int64_t o, int64_t b, gs_x128_m_32 m, gs_x128_v_i32_32 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int32_t va[4];
-    gs_x128_store_i32_32(va, v);
+    __m128i t1 = v;
     uint64_t mb = gs_x128_mbits_32(m);
-    for (int l = 0; l < 4; l++) if ((mb >> l) & 1) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    __m128i t2 = t1;
+    if ((mb >> 0) & 1) gs_xst32((a + 0u * (uintptr_t)s), _mm_cvtsi128_si32(t2));
+    if ((mb >> 1) & 1) gs_xst32((a + 1u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t2, 85)));
+    if ((mb >> 2) & 1) gs_xst32((a + 2u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t2, 170)));
+    if ((mb >> 3) & 1) gs_xst32((a + 3u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t2, 255)));
 }
 #define gs_x128_storef_m_u32_32 gs_x128_storef_m_i32_32
 GS_X128_F void gs_x128_storef_m_i64_32(void *p, int64_t s, int64_t o, int64_t b, gs_x128_m_32 m, gs_x128_v_i64_32 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int64_t va[4];
-    gs_x128_store_i64_32(va, v);
+    __m128i t1 = v.r0;
+    __m128i t2 = v.r1;
     uint64_t mb = gs_x128_mbits_32(m);
-    for (int l = 0; l < 4; l++) if ((mb >> l) & 1) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    __m128i t3 = t1;
+    if ((mb >> 0) & 1) _mm_storel_epi64((__m128i *)(a + 0u * (uintptr_t)s), t3);
+    if ((mb >> 1) & 1) _mm_storel_epi64((__m128i *)(a + 1u * (uintptr_t)s), _mm_unpackhi_epi64(t3, t3));
+    __m128i t4 = t2;
+    if ((mb >> 2) & 1) _mm_storel_epi64((__m128i *)(a + 2u * (uintptr_t)s), t4);
+    if ((mb >> 3) & 1) _mm_storel_epi64((__m128i *)(a + 3u * (uintptr_t)s), _mm_unpackhi_epi64(t4, t4));
 }
 #define gs_x128_storef_m_u64_32 gs_x128_storef_m_i64_32
 GS_X128_F void gs_x128_storef_m_f32_32(void *p, int64_t s, int64_t o, int64_t b, gs_x128_m_32 m, gs_x128_v_f32_32 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    float va[4];
-    gs_x128_store_f32_32(va, v);
+    __m128i t1 = _mm_castps_si128(v);
     uint64_t mb = gs_x128_mbits_32(m);
-    for (int l = 0; l < 4; l++) if ((mb >> l) & 1) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    __m128i t2 = t1;
+    if ((mb >> 0) & 1) gs_xst32((a + 0u * (uintptr_t)s), _mm_cvtsi128_si32(t2));
+    if ((mb >> 1) & 1) gs_xst32((a + 1u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t2, 85)));
+    if ((mb >> 2) & 1) gs_xst32((a + 2u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t2, 170)));
+    if ((mb >> 3) & 1) gs_xst32((a + 3u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t2, 255)));
 }
 GS_X128_F void gs_x128_storef_m_f64_32(void *p, int64_t s, int64_t o, int64_t b, gs_x128_m_32 m, gs_x128_v_f64_32 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    double va[4];
-    gs_x128_store_f64_32(va, v);
+    __m128i t1 = _mm_castpd_si128(v.r0);
+    __m128i t2 = _mm_castpd_si128(v.r1);
     uint64_t mb = gs_x128_mbits_32(m);
-    for (int l = 0; l < 4; l++) if ((mb >> l) & 1) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    __m128i t3 = t1;
+    if ((mb >> 0) & 1) _mm_storel_epi64((__m128i *)(a + 0u * (uintptr_t)s), t3);
+    if ((mb >> 1) & 1) _mm_storel_epi64((__m128i *)(a + 1u * (uintptr_t)s), _mm_unpackhi_epi64(t3, t3));
+    __m128i t4 = t2;
+    if ((mb >> 2) & 1) _mm_storel_epi64((__m128i *)(a + 2u * (uintptr_t)s), t4);
+    if ((mb >> 3) & 1) _mm_storel_epi64((__m128i *)(a + 3u * (uintptr_t)s), _mm_unpackhi_epi64(t4, t4));
 }
 #define gs_x128_conv_i8_i8_32(x) (x)
 #define gs_x128_conv_i8_u8_32(x) (x)
@@ -15288,43 +15654,35 @@ GS_X128_F gs_x128_v_f64_64 gs_x128_trunc_f64_64(gs_x128_v_f64_64 a) {
 }
 GS_X128_F gs_x128_v_i8_64 gs_x128_loadf_i8_64(const void *p, int64_t s, int64_t o, int64_t b) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int8_t ra[2];
+    { int8_t ra[2];
     for (int l = 0; l < 2; l++) memcpy(&ra[l], (const void *)(a + (uintptr_t)l * (uintptr_t)s), sizeof(ra[0]));
-    return gs_x128_load_i8_64(ra);
+    return gs_x128_load_i8_64(ra); }
 }
 #define gs_x128_loadf_u8_64 gs_x128_loadf_i8_64
 GS_X128_F gs_x128_v_i16_64 gs_x128_loadf_i16_64(const void *p, int64_t s, int64_t o, int64_t b) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int16_t ra[2];
+    { int16_t ra[2];
     for (int l = 0; l < 2; l++) memcpy(&ra[l], (const void *)(a + (uintptr_t)l * (uintptr_t)s), sizeof(ra[0]));
-    return gs_x128_load_i16_64(ra);
+    return gs_x128_load_i16_64(ra); }
 }
 #define gs_x128_loadf_u16_64 gs_x128_loadf_i16_64
 GS_X128_F gs_x128_v_i32_64 gs_x128_loadf_i32_64(const void *p, int64_t s, int64_t o, int64_t b) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int32_t ra[2];
-    for (int l = 0; l < 2; l++) memcpy(&ra[l], (const void *)(a + (uintptr_t)l * (uintptr_t)s), sizeof(ra[0]));
-    return gs_x128_load_i32_64(ra);
+    return _mm_setr_epi32(gs_xld32((a + 0u * (uintptr_t)s)), gs_xld32((a + 1u * (uintptr_t)s)), 0, 0);
 }
 #define gs_x128_loadf_u32_64 gs_x128_loadf_i32_64
 GS_X128_F gs_x128_v_i64_64 gs_x128_loadf_i64_64(const void *p, int64_t s, int64_t o, int64_t b) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int64_t ra[2];
-    for (int l = 0; l < 2; l++) memcpy(&ra[l], (const void *)(a + (uintptr_t)l * (uintptr_t)s), sizeof(ra[0]));
-    return gs_x128_load_i64_64(ra);
+    return _mm_set_epi64x(gs_xld64((a + 1u * (uintptr_t)s)), gs_xld64((a + 0u * (uintptr_t)s)));
 }
 #define gs_x128_loadf_u64_64 gs_x128_loadf_i64_64
 GS_X128_F gs_x128_v_f32_64 gs_x128_loadf_f32_64(const void *p, int64_t s, int64_t o, int64_t b) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    float ra[2];
-    for (int l = 0; l < 2; l++) memcpy(&ra[l], (const void *)(a + (uintptr_t)l * (uintptr_t)s), sizeof(ra[0]));
-    return gs_x128_load_f32_64(ra);
+    return _mm_setr_ps(gs_xld32f((a + 0u * (uintptr_t)s)), gs_xld32f((a + 1u * (uintptr_t)s)), 0.0f, 0.0f);
 }
 GS_X128_F gs_x128_v_f64_64 gs_x128_loadf_f64_64(const void *p, int64_t s, int64_t o, int64_t b) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    double ra[2];
-    for (int l = 0; l < 2; l++) memcpy(&ra[l], (const void *)(a + (uintptr_t)l * (uintptr_t)s), sizeof(ra[0]));
-    return gs_x128_load_f64_64(ra);
+    return _mm_setr_pd(gs_xld64f((a + 0u * (uintptr_t)s)), gs_xld64f((a + 1u * (uintptr_t)s)));
 }
 GS_X128_F gs_x128_v_i8_64 gs_x128_loadf_m_i8_64(const void *p, int64_t s, int64_t o, int64_t b, int64_t n, gs_x128_m_64 m) {
     int8_t ra[2];
@@ -15368,89 +15726,101 @@ GS_X128_F gs_x128_v_f64_64 gs_x128_loadf_m_f64_64(const void *p, int64_t s, int6
 }
 GS_X128_F void gs_x128_storef_i8_64(void *p, int64_t s, int64_t o, int64_t b, gs_x128_v_i8_64 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int8_t va[2];
+    { int8_t va[2];
     gs_x128_store_i8_64(va, v);
     for (int l = 0; l < 2; l++) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    }
 }
 #define gs_x128_storef_u8_64 gs_x128_storef_i8_64
 GS_X128_F void gs_x128_storef_i16_64(void *p, int64_t s, int64_t o, int64_t b, gs_x128_v_i16_64 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int16_t va[2];
+    { int16_t va[2];
     gs_x128_store_i16_64(va, v);
     for (int l = 0; l < 2; l++) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    }
 }
 #define gs_x128_storef_u16_64 gs_x128_storef_i16_64
 GS_X128_F void gs_x128_storef_i32_64(void *p, int64_t s, int64_t o, int64_t b, gs_x128_v_i32_64 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int32_t va[2];
-    gs_x128_store_i32_64(va, v);
-    for (int l = 0; l < 2; l++) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    __m128i t1 = v;
+    __m128i t2 = t1;
+    gs_xst32((a + 0u * (uintptr_t)s), _mm_cvtsi128_si32(t2));
+    gs_xst32((a + 1u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t2, 85)));
 }
 #define gs_x128_storef_u32_64 gs_x128_storef_i32_64
 GS_X128_F void gs_x128_storef_i64_64(void *p, int64_t s, int64_t o, int64_t b, gs_x128_v_i64_64 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int64_t va[2];
-    gs_x128_store_i64_64(va, v);
-    for (int l = 0; l < 2; l++) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    __m128i t1 = v;
+    __m128i t2 = t1;
+    _mm_storel_epi64((__m128i *)(a + 0u * (uintptr_t)s), t2);
+    _mm_storel_epi64((__m128i *)(a + 1u * (uintptr_t)s), _mm_unpackhi_epi64(t2, t2));
 }
 #define gs_x128_storef_u64_64 gs_x128_storef_i64_64
 GS_X128_F void gs_x128_storef_f32_64(void *p, int64_t s, int64_t o, int64_t b, gs_x128_v_f32_64 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    float va[2];
-    gs_x128_store_f32_64(va, v);
-    for (int l = 0; l < 2; l++) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    __m128i t1 = _mm_castps_si128(v);
+    __m128i t2 = t1;
+    gs_xst32((a + 0u * (uintptr_t)s), _mm_cvtsi128_si32(t2));
+    gs_xst32((a + 1u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t2, 85)));
 }
 GS_X128_F void gs_x128_storef_f64_64(void *p, int64_t s, int64_t o, int64_t b, gs_x128_v_f64_64 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    double va[2];
-    gs_x128_store_f64_64(va, v);
-    for (int l = 0; l < 2; l++) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    __m128i t1 = _mm_castpd_si128(v);
+    __m128i t2 = t1;
+    _mm_storel_epi64((__m128i *)(a + 0u * (uintptr_t)s), t2);
+    _mm_storel_epi64((__m128i *)(a + 1u * (uintptr_t)s), _mm_unpackhi_epi64(t2, t2));
 }
 GS_X128_F void gs_x128_storef_m_i8_64(void *p, int64_t s, int64_t o, int64_t b, gs_x128_m_64 m, gs_x128_v_i8_64 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int8_t va[2];
+    { int8_t va[2];
     gs_x128_store_i8_64(va, v);
     uint64_t mb = gs_x128_mbits_64(m);
     for (int l = 0; l < 2; l++) if ((mb >> l) & 1) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    }
 }
 #define gs_x128_storef_m_u8_64 gs_x128_storef_m_i8_64
 GS_X128_F void gs_x128_storef_m_i16_64(void *p, int64_t s, int64_t o, int64_t b, gs_x128_m_64 m, gs_x128_v_i16_64 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int16_t va[2];
+    { int16_t va[2];
     gs_x128_store_i16_64(va, v);
     uint64_t mb = gs_x128_mbits_64(m);
     for (int l = 0; l < 2; l++) if ((mb >> l) & 1) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    }
 }
 #define gs_x128_storef_m_u16_64 gs_x128_storef_m_i16_64
 GS_X128_F void gs_x128_storef_m_i32_64(void *p, int64_t s, int64_t o, int64_t b, gs_x128_m_64 m, gs_x128_v_i32_64 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int32_t va[2];
-    gs_x128_store_i32_64(va, v);
+    __m128i t1 = v;
     uint64_t mb = gs_x128_mbits_64(m);
-    for (int l = 0; l < 2; l++) if ((mb >> l) & 1) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    __m128i t2 = t1;
+    if ((mb >> 0) & 1) gs_xst32((a + 0u * (uintptr_t)s), _mm_cvtsi128_si32(t2));
+    if ((mb >> 1) & 1) gs_xst32((a + 1u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t2, 85)));
 }
 #define gs_x128_storef_m_u32_64 gs_x128_storef_m_i32_64
 GS_X128_F void gs_x128_storef_m_i64_64(void *p, int64_t s, int64_t o, int64_t b, gs_x128_m_64 m, gs_x128_v_i64_64 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int64_t va[2];
-    gs_x128_store_i64_64(va, v);
+    __m128i t1 = v;
     uint64_t mb = gs_x128_mbits_64(m);
-    for (int l = 0; l < 2; l++) if ((mb >> l) & 1) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    __m128i t2 = t1;
+    if ((mb >> 0) & 1) _mm_storel_epi64((__m128i *)(a + 0u * (uintptr_t)s), t2);
+    if ((mb >> 1) & 1) _mm_storel_epi64((__m128i *)(a + 1u * (uintptr_t)s), _mm_unpackhi_epi64(t2, t2));
 }
 #define gs_x128_storef_m_u64_64 gs_x128_storef_m_i64_64
 GS_X128_F void gs_x128_storef_m_f32_64(void *p, int64_t s, int64_t o, int64_t b, gs_x128_m_64 m, gs_x128_v_f32_64 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    float va[2];
-    gs_x128_store_f32_64(va, v);
+    __m128i t1 = _mm_castps_si128(v);
     uint64_t mb = gs_x128_mbits_64(m);
-    for (int l = 0; l < 2; l++) if ((mb >> l) & 1) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    __m128i t2 = t1;
+    if ((mb >> 0) & 1) gs_xst32((a + 0u * (uintptr_t)s), _mm_cvtsi128_si32(t2));
+    if ((mb >> 1) & 1) gs_xst32((a + 1u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t2, 85)));
 }
 GS_X128_F void gs_x128_storef_m_f64_64(void *p, int64_t s, int64_t o, int64_t b, gs_x128_m_64 m, gs_x128_v_f64_64 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    double va[2];
-    gs_x128_store_f64_64(va, v);
+    __m128i t1 = _mm_castpd_si128(v);
     uint64_t mb = gs_x128_mbits_64(m);
-    for (int l = 0; l < 2; l++) if ((mb >> l) & 1) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    __m128i t2 = t1;
+    if ((mb >> 0) & 1) _mm_storel_epi64((__m128i *)(a + 0u * (uintptr_t)s), t2);
+    if ((mb >> 1) & 1) _mm_storel_epi64((__m128i *)(a + 1u * (uintptr_t)s), _mm_unpackhi_epi64(t2, t2));
 }
 #define gs_x128_conv_i8_i8_64(x) (x)
 #define gs_x128_conv_i8_u8_64(x) (x)
@@ -19823,43 +20193,43 @@ GS_X256_F gs_x256_v_f64_8 gs_x256_trunc_f64_8(gs_x256_v_f64_8 a) {
 }
 GS_X256_F gs_x256_v_i8_8 gs_x256_loadf_i8_8(const void *p, int64_t s, int64_t o, int64_t b) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int8_t ra[32];
+    { int8_t ra[32];
     gs_xlanes_ldf(ra, a, s, ~0ull, 32, sizeof(ra[0]));
-    return gs_x256_load_i8_8(ra);
+    return gs_x256_load_i8_8(ra); }
 }
 #define gs_x256_loadf_u8_8 gs_x256_loadf_i8_8
 GS_X256_F gs_x256_v_i16_8 gs_x256_loadf_i16_8(const void *p, int64_t s, int64_t o, int64_t b) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int16_t ra[32];
+    { int16_t ra[32];
     gs_xlanes_ldf(ra, a, s, ~0ull, 32, sizeof(ra[0]));
-    return gs_x256_load_i16_8(ra);
+    return gs_x256_load_i16_8(ra); }
 }
 #define gs_x256_loadf_u16_8 gs_x256_loadf_i16_8
 GS_X256_F gs_x256_v_i32_8 gs_x256_loadf_i32_8(const void *p, int64_t s, int64_t o, int64_t b) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int32_t ra[32];
+    { int32_t ra[32];
     gs_xlanes_ldf(ra, a, s, ~0ull, 32, sizeof(ra[0]));
-    return gs_x256_load_i32_8(ra);
+    return gs_x256_load_i32_8(ra); }
 }
 #define gs_x256_loadf_u32_8 gs_x256_loadf_i32_8
 GS_X256_F gs_x256_v_i64_8 gs_x256_loadf_i64_8(const void *p, int64_t s, int64_t o, int64_t b) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int64_t ra[32];
+    { int64_t ra[32];
     gs_xlanes_ldf(ra, a, s, ~0ull, 32, sizeof(ra[0]));
-    return gs_x256_load_i64_8(ra);
+    return gs_x256_load_i64_8(ra); }
 }
 #define gs_x256_loadf_u64_8 gs_x256_loadf_i64_8
 GS_X256_F gs_x256_v_f32_8 gs_x256_loadf_f32_8(const void *p, int64_t s, int64_t o, int64_t b) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    float ra[32];
+    { float ra[32];
     gs_xlanes_ldf(ra, a, s, ~0ull, 32, sizeof(ra[0]));
-    return gs_x256_load_f32_8(ra);
+    return gs_x256_load_f32_8(ra); }
 }
 GS_X256_F gs_x256_v_f64_8 gs_x256_loadf_f64_8(const void *p, int64_t s, int64_t o, int64_t b) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    double ra[32];
+    { double ra[32];
     gs_xlanes_ldf(ra, a, s, ~0ull, 32, sizeof(ra[0]));
-    return gs_x256_load_f64_8(ra);
+    return gs_x256_load_f64_8(ra); }
 }
 GS_X256_F gs_x256_v_i8_8 gs_x256_loadf_m_i8_8(const void *p, int64_t s, int64_t o, int64_t b, int64_t n, gs_x256_m_8 m) {
     int8_t ra[32];
@@ -19903,83 +20273,95 @@ GS_X256_F gs_x256_v_f64_8 gs_x256_loadf_m_f64_8(const void *p, int64_t s, int64_
 }
 GS_X256_F void gs_x256_storef_i8_8(void *p, int64_t s, int64_t o, int64_t b, gs_x256_v_i8_8 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int8_t va[32];
+    { int8_t va[32];
     gs_x256_store_i8_8(va, v);
     gs_xlanes_stf(a, s, va, ~0ull, 32, sizeof(va[0]));
+    }
 }
 #define gs_x256_storef_u8_8 gs_x256_storef_i8_8
 GS_X256_F void gs_x256_storef_i16_8(void *p, int64_t s, int64_t o, int64_t b, gs_x256_v_i16_8 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int16_t va[32];
+    { int16_t va[32];
     gs_x256_store_i16_8(va, v);
     gs_xlanes_stf(a, s, va, ~0ull, 32, sizeof(va[0]));
+    }
 }
 #define gs_x256_storef_u16_8 gs_x256_storef_i16_8
 GS_X256_F void gs_x256_storef_i32_8(void *p, int64_t s, int64_t o, int64_t b, gs_x256_v_i32_8 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int32_t va[32];
+    { int32_t va[32];
     gs_x256_store_i32_8(va, v);
     gs_xlanes_stf(a, s, va, ~0ull, 32, sizeof(va[0]));
+    }
 }
 #define gs_x256_storef_u32_8 gs_x256_storef_i32_8
 GS_X256_F void gs_x256_storef_i64_8(void *p, int64_t s, int64_t o, int64_t b, gs_x256_v_i64_8 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int64_t va[32];
+    { int64_t va[32];
     gs_x256_store_i64_8(va, v);
     gs_xlanes_stf(a, s, va, ~0ull, 32, sizeof(va[0]));
+    }
 }
 #define gs_x256_storef_u64_8 gs_x256_storef_i64_8
 GS_X256_F void gs_x256_storef_f32_8(void *p, int64_t s, int64_t o, int64_t b, gs_x256_v_f32_8 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    float va[32];
+    { float va[32];
     gs_x256_store_f32_8(va, v);
     gs_xlanes_stf(a, s, va, ~0ull, 32, sizeof(va[0]));
+    }
 }
 GS_X256_F void gs_x256_storef_f64_8(void *p, int64_t s, int64_t o, int64_t b, gs_x256_v_f64_8 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    double va[32];
+    { double va[32];
     gs_x256_store_f64_8(va, v);
     gs_xlanes_stf(a, s, va, ~0ull, 32, sizeof(va[0]));
+    }
 }
 GS_X256_F void gs_x256_storef_m_i8_8(void *p, int64_t s, int64_t o, int64_t b, gs_x256_m_8 m, gs_x256_v_i8_8 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int8_t va[32];
+    { int8_t va[32];
     gs_x256_store_i8_8(va, v);
     gs_xlanes_stf(a, s, va, gs_x256_mbits_8(m), 32, sizeof(va[0]));
+    }
 }
 #define gs_x256_storef_m_u8_8 gs_x256_storef_m_i8_8
 GS_X256_F void gs_x256_storef_m_i16_8(void *p, int64_t s, int64_t o, int64_t b, gs_x256_m_8 m, gs_x256_v_i16_8 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int16_t va[32];
+    { int16_t va[32];
     gs_x256_store_i16_8(va, v);
     gs_xlanes_stf(a, s, va, gs_x256_mbits_8(m), 32, sizeof(va[0]));
+    }
 }
 #define gs_x256_storef_m_u16_8 gs_x256_storef_m_i16_8
 GS_X256_F void gs_x256_storef_m_i32_8(void *p, int64_t s, int64_t o, int64_t b, gs_x256_m_8 m, gs_x256_v_i32_8 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int32_t va[32];
+    { int32_t va[32];
     gs_x256_store_i32_8(va, v);
     gs_xlanes_stf(a, s, va, gs_x256_mbits_8(m), 32, sizeof(va[0]));
+    }
 }
 #define gs_x256_storef_m_u32_8 gs_x256_storef_m_i32_8
 GS_X256_F void gs_x256_storef_m_i64_8(void *p, int64_t s, int64_t o, int64_t b, gs_x256_m_8 m, gs_x256_v_i64_8 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int64_t va[32];
+    { int64_t va[32];
     gs_x256_store_i64_8(va, v);
     gs_xlanes_stf(a, s, va, gs_x256_mbits_8(m), 32, sizeof(va[0]));
+    }
 }
 #define gs_x256_storef_m_u64_8 gs_x256_storef_m_i64_8
 GS_X256_F void gs_x256_storef_m_f32_8(void *p, int64_t s, int64_t o, int64_t b, gs_x256_m_8 m, gs_x256_v_f32_8 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    float va[32];
+    { float va[32];
     gs_x256_store_f32_8(va, v);
     gs_xlanes_stf(a, s, va, gs_x256_mbits_8(m), 32, sizeof(va[0]));
+    }
 }
 GS_X256_F void gs_x256_storef_m_f64_8(void *p, int64_t s, int64_t o, int64_t b, gs_x256_m_8 m, gs_x256_v_f64_8 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    double va[32];
+    { double va[32];
     gs_x256_store_f64_8(va, v);
     gs_xlanes_stf(a, s, va, gs_x256_mbits_8(m), 32, sizeof(va[0]));
+    }
 }
 #define gs_x256_conv_i8_i8_8(x) (x)
 #define gs_x256_conv_i8_u8_8(x) (x)
@@ -23824,43 +24206,51 @@ GS_X256_F gs_x256_v_f64_16 gs_x256_trunc_f64_16(gs_x256_v_f64_16 a) {
 }
 GS_X256_F gs_x256_v_i8_16 gs_x256_loadf_i8_16(const void *p, int64_t s, int64_t o, int64_t b) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int8_t ra[16];
+    { int8_t ra[16];
     for (int l = 0; l < 16; l++) memcpy(&ra[l], (const void *)(a + (uintptr_t)l * (uintptr_t)s), sizeof(ra[0]));
-    return gs_x256_load_i8_16(ra);
+    return gs_x256_load_i8_16(ra); }
 }
 #define gs_x256_loadf_u8_16 gs_x256_loadf_i8_16
 GS_X256_F gs_x256_v_i16_16 gs_x256_loadf_i16_16(const void *p, int64_t s, int64_t o, int64_t b) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int16_t ra[16];
+    { int16_t ra[16];
     for (int l = 0; l < 16; l++) memcpy(&ra[l], (const void *)(a + (uintptr_t)l * (uintptr_t)s), sizeof(ra[0]));
-    return gs_x256_load_i16_16(ra);
+    return gs_x256_load_i16_16(ra); }
 }
 #define gs_x256_loadf_u16_16 gs_x256_loadf_i16_16
 GS_X256_F gs_x256_v_i32_16 gs_x256_loadf_i32_16(const void *p, int64_t s, int64_t o, int64_t b) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int32_t ra[16];
-    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const void *)(a + (uintptr_t)l * (uintptr_t)s), sizeof(ra[0]));
-    return gs_x256_load_i32_16(ra);
+    gs_x256_v_i32_16 r;
+    r.r0 = _mm256_setr_epi32(gs_xld32((a + 0u * (uintptr_t)s)), gs_xld32((a + 1u * (uintptr_t)s)), gs_xld32((a + 2u * (uintptr_t)s)), gs_xld32((a + 3u * (uintptr_t)s)), gs_xld32((a + 4u * (uintptr_t)s)), gs_xld32((a + 5u * (uintptr_t)s)), gs_xld32((a + 6u * (uintptr_t)s)), gs_xld32((a + 7u * (uintptr_t)s)));
+    r.r1 = _mm256_setr_epi32(gs_xld32((a + 8u * (uintptr_t)s)), gs_xld32((a + 9u * (uintptr_t)s)), gs_xld32((a + 10u * (uintptr_t)s)), gs_xld32((a + 11u * (uintptr_t)s)), gs_xld32((a + 12u * (uintptr_t)s)), gs_xld32((a + 13u * (uintptr_t)s)), gs_xld32((a + 14u * (uintptr_t)s)), gs_xld32((a + 15u * (uintptr_t)s)));
+    return r;
 }
 #define gs_x256_loadf_u32_16 gs_x256_loadf_i32_16
 GS_X256_F gs_x256_v_i64_16 gs_x256_loadf_i64_16(const void *p, int64_t s, int64_t o, int64_t b) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int64_t ra[16];
-    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const void *)(a + (uintptr_t)l * (uintptr_t)s), sizeof(ra[0]));
-    return gs_x256_load_i64_16(ra);
+    gs_x256_v_i64_16 r;
+    r.r0 = _mm256_setr_epi64x(gs_xld64((a + 0u * (uintptr_t)s)), gs_xld64((a + 1u * (uintptr_t)s)), gs_xld64((a + 2u * (uintptr_t)s)), gs_xld64((a + 3u * (uintptr_t)s)));
+    r.r1 = _mm256_setr_epi64x(gs_xld64((a + 4u * (uintptr_t)s)), gs_xld64((a + 5u * (uintptr_t)s)), gs_xld64((a + 6u * (uintptr_t)s)), gs_xld64((a + 7u * (uintptr_t)s)));
+    r.r2 = _mm256_setr_epi64x(gs_xld64((a + 8u * (uintptr_t)s)), gs_xld64((a + 9u * (uintptr_t)s)), gs_xld64((a + 10u * (uintptr_t)s)), gs_xld64((a + 11u * (uintptr_t)s)));
+    r.r3 = _mm256_setr_epi64x(gs_xld64((a + 12u * (uintptr_t)s)), gs_xld64((a + 13u * (uintptr_t)s)), gs_xld64((a + 14u * (uintptr_t)s)), gs_xld64((a + 15u * (uintptr_t)s)));
+    return r;
 }
 #define gs_x256_loadf_u64_16 gs_x256_loadf_i64_16
 GS_X256_F gs_x256_v_f32_16 gs_x256_loadf_f32_16(const void *p, int64_t s, int64_t o, int64_t b) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    float ra[16];
-    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const void *)(a + (uintptr_t)l * (uintptr_t)s), sizeof(ra[0]));
-    return gs_x256_load_f32_16(ra);
+    gs_x256_v_f32_16 r;
+    r.r0 = _mm256_setr_ps(gs_xld32f((a + 0u * (uintptr_t)s)), gs_xld32f((a + 1u * (uintptr_t)s)), gs_xld32f((a + 2u * (uintptr_t)s)), gs_xld32f((a + 3u * (uintptr_t)s)), gs_xld32f((a + 4u * (uintptr_t)s)), gs_xld32f((a + 5u * (uintptr_t)s)), gs_xld32f((a + 6u * (uintptr_t)s)), gs_xld32f((a + 7u * (uintptr_t)s)));
+    r.r1 = _mm256_setr_ps(gs_xld32f((a + 8u * (uintptr_t)s)), gs_xld32f((a + 9u * (uintptr_t)s)), gs_xld32f((a + 10u * (uintptr_t)s)), gs_xld32f((a + 11u * (uintptr_t)s)), gs_xld32f((a + 12u * (uintptr_t)s)), gs_xld32f((a + 13u * (uintptr_t)s)), gs_xld32f((a + 14u * (uintptr_t)s)), gs_xld32f((a + 15u * (uintptr_t)s)));
+    return r;
 }
 GS_X256_F gs_x256_v_f64_16 gs_x256_loadf_f64_16(const void *p, int64_t s, int64_t o, int64_t b) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    double ra[16];
-    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const void *)(a + (uintptr_t)l * (uintptr_t)s), sizeof(ra[0]));
-    return gs_x256_load_f64_16(ra);
+    gs_x256_v_f64_16 r;
+    r.r0 = _mm256_setr_pd(gs_xld64f((a + 0u * (uintptr_t)s)), gs_xld64f((a + 1u * (uintptr_t)s)), gs_xld64f((a + 2u * (uintptr_t)s)), gs_xld64f((a + 3u * (uintptr_t)s)));
+    r.r1 = _mm256_setr_pd(gs_xld64f((a + 4u * (uintptr_t)s)), gs_xld64f((a + 5u * (uintptr_t)s)), gs_xld64f((a + 6u * (uintptr_t)s)), gs_xld64f((a + 7u * (uintptr_t)s)));
+    r.r2 = _mm256_setr_pd(gs_xld64f((a + 8u * (uintptr_t)s)), gs_xld64f((a + 9u * (uintptr_t)s)), gs_xld64f((a + 10u * (uintptr_t)s)), gs_xld64f((a + 11u * (uintptr_t)s)));
+    r.r3 = _mm256_setr_pd(gs_xld64f((a + 12u * (uintptr_t)s)), gs_xld64f((a + 13u * (uintptr_t)s)), gs_xld64f((a + 14u * (uintptr_t)s)), gs_xld64f((a + 15u * (uintptr_t)s)));
+    return r;
 }
 GS_X256_F gs_x256_v_i8_16 gs_x256_loadf_m_i8_16(const void *p, int64_t s, int64_t o, int64_t b, int64_t n, gs_x256_m_16 m) {
     int8_t ra[16];
@@ -23904,89 +24294,269 @@ GS_X256_F gs_x256_v_f64_16 gs_x256_loadf_m_f64_16(const void *p, int64_t s, int6
 }
 GS_X256_F void gs_x256_storef_i8_16(void *p, int64_t s, int64_t o, int64_t b, gs_x256_v_i8_16 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int8_t va[16];
+    { int8_t va[16];
     gs_x256_store_i8_16(va, v);
     for (int l = 0; l < 16; l++) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    }
 }
 #define gs_x256_storef_u8_16 gs_x256_storef_i8_16
 GS_X256_F void gs_x256_storef_i16_16(void *p, int64_t s, int64_t o, int64_t b, gs_x256_v_i16_16 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int16_t va[16];
+    { int16_t va[16];
     gs_x256_store_i16_16(va, v);
     for (int l = 0; l < 16; l++) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    }
 }
 #define gs_x256_storef_u16_16 gs_x256_storef_i16_16
 GS_X256_F void gs_x256_storef_i32_16(void *p, int64_t s, int64_t o, int64_t b, gs_x256_v_i32_16 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int32_t va[16];
-    gs_x256_store_i32_16(va, v);
-    for (int l = 0; l < 16; l++) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    __m256i t1 = v.r0;
+    __m256i t2 = v.r1;
+    __m128i t3 = _mm256_castsi256_si128(t1);
+    gs_xst32((a + 0u * (uintptr_t)s), _mm_cvtsi128_si32(t3));
+    gs_xst32((a + 1u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t3, 85)));
+    gs_xst32((a + 2u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t3, 170)));
+    gs_xst32((a + 3u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t3, 255)));
+    __m128i t4 = _mm256_extracti128_si256(t1, 1);
+    gs_xst32((a + 4u * (uintptr_t)s), _mm_cvtsi128_si32(t4));
+    gs_xst32((a + 5u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t4, 85)));
+    gs_xst32((a + 6u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t4, 170)));
+    gs_xst32((a + 7u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t4, 255)));
+    __m128i t5 = _mm256_castsi256_si128(t2);
+    gs_xst32((a + 8u * (uintptr_t)s), _mm_cvtsi128_si32(t5));
+    gs_xst32((a + 9u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t5, 85)));
+    gs_xst32((a + 10u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t5, 170)));
+    gs_xst32((a + 11u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t5, 255)));
+    __m128i t6 = _mm256_extracti128_si256(t2, 1);
+    gs_xst32((a + 12u * (uintptr_t)s), _mm_cvtsi128_si32(t6));
+    gs_xst32((a + 13u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t6, 85)));
+    gs_xst32((a + 14u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t6, 170)));
+    gs_xst32((a + 15u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t6, 255)));
 }
 #define gs_x256_storef_u32_16 gs_x256_storef_i32_16
 GS_X256_F void gs_x256_storef_i64_16(void *p, int64_t s, int64_t o, int64_t b, gs_x256_v_i64_16 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int64_t va[16];
-    gs_x256_store_i64_16(va, v);
-    for (int l = 0; l < 16; l++) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    __m256i t1 = v.r0;
+    __m256i t2 = v.r1;
+    __m256i t3 = v.r2;
+    __m256i t4 = v.r3;
+    __m128i t5 = _mm256_castsi256_si128(t1);
+    _mm_storel_epi64((__m128i *)(a + 0u * (uintptr_t)s), t5);
+    _mm_storel_epi64((__m128i *)(a + 1u * (uintptr_t)s), _mm_unpackhi_epi64(t5, t5));
+    __m128i t6 = _mm256_extracti128_si256(t1, 1);
+    _mm_storel_epi64((__m128i *)(a + 2u * (uintptr_t)s), t6);
+    _mm_storel_epi64((__m128i *)(a + 3u * (uintptr_t)s), _mm_unpackhi_epi64(t6, t6));
+    __m128i t7 = _mm256_castsi256_si128(t2);
+    _mm_storel_epi64((__m128i *)(a + 4u * (uintptr_t)s), t7);
+    _mm_storel_epi64((__m128i *)(a + 5u * (uintptr_t)s), _mm_unpackhi_epi64(t7, t7));
+    __m128i t8 = _mm256_extracti128_si256(t2, 1);
+    _mm_storel_epi64((__m128i *)(a + 6u * (uintptr_t)s), t8);
+    _mm_storel_epi64((__m128i *)(a + 7u * (uintptr_t)s), _mm_unpackhi_epi64(t8, t8));
+    __m128i t9 = _mm256_castsi256_si128(t3);
+    _mm_storel_epi64((__m128i *)(a + 8u * (uintptr_t)s), t9);
+    _mm_storel_epi64((__m128i *)(a + 9u * (uintptr_t)s), _mm_unpackhi_epi64(t9, t9));
+    __m128i t10 = _mm256_extracti128_si256(t3, 1);
+    _mm_storel_epi64((__m128i *)(a + 10u * (uintptr_t)s), t10);
+    _mm_storel_epi64((__m128i *)(a + 11u * (uintptr_t)s), _mm_unpackhi_epi64(t10, t10));
+    __m128i t11 = _mm256_castsi256_si128(t4);
+    _mm_storel_epi64((__m128i *)(a + 12u * (uintptr_t)s), t11);
+    _mm_storel_epi64((__m128i *)(a + 13u * (uintptr_t)s), _mm_unpackhi_epi64(t11, t11));
+    __m128i t12 = _mm256_extracti128_si256(t4, 1);
+    _mm_storel_epi64((__m128i *)(a + 14u * (uintptr_t)s), t12);
+    _mm_storel_epi64((__m128i *)(a + 15u * (uintptr_t)s), _mm_unpackhi_epi64(t12, t12));
 }
 #define gs_x256_storef_u64_16 gs_x256_storef_i64_16
 GS_X256_F void gs_x256_storef_f32_16(void *p, int64_t s, int64_t o, int64_t b, gs_x256_v_f32_16 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    float va[16];
-    gs_x256_store_f32_16(va, v);
-    for (int l = 0; l < 16; l++) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    __m256i t1 = _mm256_castps_si256(v.r0);
+    __m256i t2 = _mm256_castps_si256(v.r1);
+    __m128i t3 = _mm256_castsi256_si128(t1);
+    gs_xst32((a + 0u * (uintptr_t)s), _mm_cvtsi128_si32(t3));
+    gs_xst32((a + 1u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t3, 85)));
+    gs_xst32((a + 2u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t3, 170)));
+    gs_xst32((a + 3u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t3, 255)));
+    __m128i t4 = _mm256_extracti128_si256(t1, 1);
+    gs_xst32((a + 4u * (uintptr_t)s), _mm_cvtsi128_si32(t4));
+    gs_xst32((a + 5u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t4, 85)));
+    gs_xst32((a + 6u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t4, 170)));
+    gs_xst32((a + 7u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t4, 255)));
+    __m128i t5 = _mm256_castsi256_si128(t2);
+    gs_xst32((a + 8u * (uintptr_t)s), _mm_cvtsi128_si32(t5));
+    gs_xst32((a + 9u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t5, 85)));
+    gs_xst32((a + 10u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t5, 170)));
+    gs_xst32((a + 11u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t5, 255)));
+    __m128i t6 = _mm256_extracti128_si256(t2, 1);
+    gs_xst32((a + 12u * (uintptr_t)s), _mm_cvtsi128_si32(t6));
+    gs_xst32((a + 13u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t6, 85)));
+    gs_xst32((a + 14u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t6, 170)));
+    gs_xst32((a + 15u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t6, 255)));
 }
 GS_X256_F void gs_x256_storef_f64_16(void *p, int64_t s, int64_t o, int64_t b, gs_x256_v_f64_16 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    double va[16];
-    gs_x256_store_f64_16(va, v);
-    for (int l = 0; l < 16; l++) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    __m256i t1 = _mm256_castpd_si256(v.r0);
+    __m256i t2 = _mm256_castpd_si256(v.r1);
+    __m256i t3 = _mm256_castpd_si256(v.r2);
+    __m256i t4 = _mm256_castpd_si256(v.r3);
+    __m128i t5 = _mm256_castsi256_si128(t1);
+    _mm_storel_epi64((__m128i *)(a + 0u * (uintptr_t)s), t5);
+    _mm_storel_epi64((__m128i *)(a + 1u * (uintptr_t)s), _mm_unpackhi_epi64(t5, t5));
+    __m128i t6 = _mm256_extracti128_si256(t1, 1);
+    _mm_storel_epi64((__m128i *)(a + 2u * (uintptr_t)s), t6);
+    _mm_storel_epi64((__m128i *)(a + 3u * (uintptr_t)s), _mm_unpackhi_epi64(t6, t6));
+    __m128i t7 = _mm256_castsi256_si128(t2);
+    _mm_storel_epi64((__m128i *)(a + 4u * (uintptr_t)s), t7);
+    _mm_storel_epi64((__m128i *)(a + 5u * (uintptr_t)s), _mm_unpackhi_epi64(t7, t7));
+    __m128i t8 = _mm256_extracti128_si256(t2, 1);
+    _mm_storel_epi64((__m128i *)(a + 6u * (uintptr_t)s), t8);
+    _mm_storel_epi64((__m128i *)(a + 7u * (uintptr_t)s), _mm_unpackhi_epi64(t8, t8));
+    __m128i t9 = _mm256_castsi256_si128(t3);
+    _mm_storel_epi64((__m128i *)(a + 8u * (uintptr_t)s), t9);
+    _mm_storel_epi64((__m128i *)(a + 9u * (uintptr_t)s), _mm_unpackhi_epi64(t9, t9));
+    __m128i t10 = _mm256_extracti128_si256(t3, 1);
+    _mm_storel_epi64((__m128i *)(a + 10u * (uintptr_t)s), t10);
+    _mm_storel_epi64((__m128i *)(a + 11u * (uintptr_t)s), _mm_unpackhi_epi64(t10, t10));
+    __m128i t11 = _mm256_castsi256_si128(t4);
+    _mm_storel_epi64((__m128i *)(a + 12u * (uintptr_t)s), t11);
+    _mm_storel_epi64((__m128i *)(a + 13u * (uintptr_t)s), _mm_unpackhi_epi64(t11, t11));
+    __m128i t12 = _mm256_extracti128_si256(t4, 1);
+    _mm_storel_epi64((__m128i *)(a + 14u * (uintptr_t)s), t12);
+    _mm_storel_epi64((__m128i *)(a + 15u * (uintptr_t)s), _mm_unpackhi_epi64(t12, t12));
 }
 GS_X256_F void gs_x256_storef_m_i8_16(void *p, int64_t s, int64_t o, int64_t b, gs_x256_m_16 m, gs_x256_v_i8_16 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int8_t va[16];
+    { int8_t va[16];
     gs_x256_store_i8_16(va, v);
     uint64_t mb = gs_x256_mbits_16(m);
     for (int l = 0; l < 16; l++) if ((mb >> l) & 1) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    }
 }
 #define gs_x256_storef_m_u8_16 gs_x256_storef_m_i8_16
 GS_X256_F void gs_x256_storef_m_i16_16(void *p, int64_t s, int64_t o, int64_t b, gs_x256_m_16 m, gs_x256_v_i16_16 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int16_t va[16];
+    { int16_t va[16];
     gs_x256_store_i16_16(va, v);
     uint64_t mb = gs_x256_mbits_16(m);
     for (int l = 0; l < 16; l++) if ((mb >> l) & 1) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    }
 }
 #define gs_x256_storef_m_u16_16 gs_x256_storef_m_i16_16
 GS_X256_F void gs_x256_storef_m_i32_16(void *p, int64_t s, int64_t o, int64_t b, gs_x256_m_16 m, gs_x256_v_i32_16 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int32_t va[16];
-    gs_x256_store_i32_16(va, v);
+    __m256i t1 = v.r0;
+    __m256i t2 = v.r1;
     uint64_t mb = gs_x256_mbits_16(m);
-    for (int l = 0; l < 16; l++) if ((mb >> l) & 1) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    __m128i t3 = _mm256_castsi256_si128(t1);
+    if ((mb >> 0) & 1) gs_xst32((a + 0u * (uintptr_t)s), _mm_cvtsi128_si32(t3));
+    if ((mb >> 1) & 1) gs_xst32((a + 1u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t3, 85)));
+    if ((mb >> 2) & 1) gs_xst32((a + 2u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t3, 170)));
+    if ((mb >> 3) & 1) gs_xst32((a + 3u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t3, 255)));
+    __m128i t4 = _mm256_extracti128_si256(t1, 1);
+    if ((mb >> 4) & 1) gs_xst32((a + 4u * (uintptr_t)s), _mm_cvtsi128_si32(t4));
+    if ((mb >> 5) & 1) gs_xst32((a + 5u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t4, 85)));
+    if ((mb >> 6) & 1) gs_xst32((a + 6u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t4, 170)));
+    if ((mb >> 7) & 1) gs_xst32((a + 7u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t4, 255)));
+    __m128i t5 = _mm256_castsi256_si128(t2);
+    if ((mb >> 8) & 1) gs_xst32((a + 8u * (uintptr_t)s), _mm_cvtsi128_si32(t5));
+    if ((mb >> 9) & 1) gs_xst32((a + 9u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t5, 85)));
+    if ((mb >> 10) & 1) gs_xst32((a + 10u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t5, 170)));
+    if ((mb >> 11) & 1) gs_xst32((a + 11u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t5, 255)));
+    __m128i t6 = _mm256_extracti128_si256(t2, 1);
+    if ((mb >> 12) & 1) gs_xst32((a + 12u * (uintptr_t)s), _mm_cvtsi128_si32(t6));
+    if ((mb >> 13) & 1) gs_xst32((a + 13u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t6, 85)));
+    if ((mb >> 14) & 1) gs_xst32((a + 14u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t6, 170)));
+    if ((mb >> 15) & 1) gs_xst32((a + 15u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t6, 255)));
 }
 #define gs_x256_storef_m_u32_16 gs_x256_storef_m_i32_16
 GS_X256_F void gs_x256_storef_m_i64_16(void *p, int64_t s, int64_t o, int64_t b, gs_x256_m_16 m, gs_x256_v_i64_16 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int64_t va[16];
-    gs_x256_store_i64_16(va, v);
+    __m256i t1 = v.r0;
+    __m256i t2 = v.r1;
+    __m256i t3 = v.r2;
+    __m256i t4 = v.r3;
     uint64_t mb = gs_x256_mbits_16(m);
-    for (int l = 0; l < 16; l++) if ((mb >> l) & 1) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    __m128i t5 = _mm256_castsi256_si128(t1);
+    if ((mb >> 0) & 1) _mm_storel_epi64((__m128i *)(a + 0u * (uintptr_t)s), t5);
+    if ((mb >> 1) & 1) _mm_storel_epi64((__m128i *)(a + 1u * (uintptr_t)s), _mm_unpackhi_epi64(t5, t5));
+    __m128i t6 = _mm256_extracti128_si256(t1, 1);
+    if ((mb >> 2) & 1) _mm_storel_epi64((__m128i *)(a + 2u * (uintptr_t)s), t6);
+    if ((mb >> 3) & 1) _mm_storel_epi64((__m128i *)(a + 3u * (uintptr_t)s), _mm_unpackhi_epi64(t6, t6));
+    __m128i t7 = _mm256_castsi256_si128(t2);
+    if ((mb >> 4) & 1) _mm_storel_epi64((__m128i *)(a + 4u * (uintptr_t)s), t7);
+    if ((mb >> 5) & 1) _mm_storel_epi64((__m128i *)(a + 5u * (uintptr_t)s), _mm_unpackhi_epi64(t7, t7));
+    __m128i t8 = _mm256_extracti128_si256(t2, 1);
+    if ((mb >> 6) & 1) _mm_storel_epi64((__m128i *)(a + 6u * (uintptr_t)s), t8);
+    if ((mb >> 7) & 1) _mm_storel_epi64((__m128i *)(a + 7u * (uintptr_t)s), _mm_unpackhi_epi64(t8, t8));
+    __m128i t9 = _mm256_castsi256_si128(t3);
+    if ((mb >> 8) & 1) _mm_storel_epi64((__m128i *)(a + 8u * (uintptr_t)s), t9);
+    if ((mb >> 9) & 1) _mm_storel_epi64((__m128i *)(a + 9u * (uintptr_t)s), _mm_unpackhi_epi64(t9, t9));
+    __m128i t10 = _mm256_extracti128_si256(t3, 1);
+    if ((mb >> 10) & 1) _mm_storel_epi64((__m128i *)(a + 10u * (uintptr_t)s), t10);
+    if ((mb >> 11) & 1) _mm_storel_epi64((__m128i *)(a + 11u * (uintptr_t)s), _mm_unpackhi_epi64(t10, t10));
+    __m128i t11 = _mm256_castsi256_si128(t4);
+    if ((mb >> 12) & 1) _mm_storel_epi64((__m128i *)(a + 12u * (uintptr_t)s), t11);
+    if ((mb >> 13) & 1) _mm_storel_epi64((__m128i *)(a + 13u * (uintptr_t)s), _mm_unpackhi_epi64(t11, t11));
+    __m128i t12 = _mm256_extracti128_si256(t4, 1);
+    if ((mb >> 14) & 1) _mm_storel_epi64((__m128i *)(a + 14u * (uintptr_t)s), t12);
+    if ((mb >> 15) & 1) _mm_storel_epi64((__m128i *)(a + 15u * (uintptr_t)s), _mm_unpackhi_epi64(t12, t12));
 }
 #define gs_x256_storef_m_u64_16 gs_x256_storef_m_i64_16
 GS_X256_F void gs_x256_storef_m_f32_16(void *p, int64_t s, int64_t o, int64_t b, gs_x256_m_16 m, gs_x256_v_f32_16 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    float va[16];
-    gs_x256_store_f32_16(va, v);
+    __m256i t1 = _mm256_castps_si256(v.r0);
+    __m256i t2 = _mm256_castps_si256(v.r1);
     uint64_t mb = gs_x256_mbits_16(m);
-    for (int l = 0; l < 16; l++) if ((mb >> l) & 1) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    __m128i t3 = _mm256_castsi256_si128(t1);
+    if ((mb >> 0) & 1) gs_xst32((a + 0u * (uintptr_t)s), _mm_cvtsi128_si32(t3));
+    if ((mb >> 1) & 1) gs_xst32((a + 1u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t3, 85)));
+    if ((mb >> 2) & 1) gs_xst32((a + 2u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t3, 170)));
+    if ((mb >> 3) & 1) gs_xst32((a + 3u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t3, 255)));
+    __m128i t4 = _mm256_extracti128_si256(t1, 1);
+    if ((mb >> 4) & 1) gs_xst32((a + 4u * (uintptr_t)s), _mm_cvtsi128_si32(t4));
+    if ((mb >> 5) & 1) gs_xst32((a + 5u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t4, 85)));
+    if ((mb >> 6) & 1) gs_xst32((a + 6u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t4, 170)));
+    if ((mb >> 7) & 1) gs_xst32((a + 7u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t4, 255)));
+    __m128i t5 = _mm256_castsi256_si128(t2);
+    if ((mb >> 8) & 1) gs_xst32((a + 8u * (uintptr_t)s), _mm_cvtsi128_si32(t5));
+    if ((mb >> 9) & 1) gs_xst32((a + 9u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t5, 85)));
+    if ((mb >> 10) & 1) gs_xst32((a + 10u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t5, 170)));
+    if ((mb >> 11) & 1) gs_xst32((a + 11u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t5, 255)));
+    __m128i t6 = _mm256_extracti128_si256(t2, 1);
+    if ((mb >> 12) & 1) gs_xst32((a + 12u * (uintptr_t)s), _mm_cvtsi128_si32(t6));
+    if ((mb >> 13) & 1) gs_xst32((a + 13u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t6, 85)));
+    if ((mb >> 14) & 1) gs_xst32((a + 14u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t6, 170)));
+    if ((mb >> 15) & 1) gs_xst32((a + 15u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t6, 255)));
 }
 GS_X256_F void gs_x256_storef_m_f64_16(void *p, int64_t s, int64_t o, int64_t b, gs_x256_m_16 m, gs_x256_v_f64_16 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    double va[16];
-    gs_x256_store_f64_16(va, v);
+    __m256i t1 = _mm256_castpd_si256(v.r0);
+    __m256i t2 = _mm256_castpd_si256(v.r1);
+    __m256i t3 = _mm256_castpd_si256(v.r2);
+    __m256i t4 = _mm256_castpd_si256(v.r3);
     uint64_t mb = gs_x256_mbits_16(m);
-    for (int l = 0; l < 16; l++) if ((mb >> l) & 1) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    __m128i t5 = _mm256_castsi256_si128(t1);
+    if ((mb >> 0) & 1) _mm_storel_epi64((__m128i *)(a + 0u * (uintptr_t)s), t5);
+    if ((mb >> 1) & 1) _mm_storel_epi64((__m128i *)(a + 1u * (uintptr_t)s), _mm_unpackhi_epi64(t5, t5));
+    __m128i t6 = _mm256_extracti128_si256(t1, 1);
+    if ((mb >> 2) & 1) _mm_storel_epi64((__m128i *)(a + 2u * (uintptr_t)s), t6);
+    if ((mb >> 3) & 1) _mm_storel_epi64((__m128i *)(a + 3u * (uintptr_t)s), _mm_unpackhi_epi64(t6, t6));
+    __m128i t7 = _mm256_castsi256_si128(t2);
+    if ((mb >> 4) & 1) _mm_storel_epi64((__m128i *)(a + 4u * (uintptr_t)s), t7);
+    if ((mb >> 5) & 1) _mm_storel_epi64((__m128i *)(a + 5u * (uintptr_t)s), _mm_unpackhi_epi64(t7, t7));
+    __m128i t8 = _mm256_extracti128_si256(t2, 1);
+    if ((mb >> 6) & 1) _mm_storel_epi64((__m128i *)(a + 6u * (uintptr_t)s), t8);
+    if ((mb >> 7) & 1) _mm_storel_epi64((__m128i *)(a + 7u * (uintptr_t)s), _mm_unpackhi_epi64(t8, t8));
+    __m128i t9 = _mm256_castsi256_si128(t3);
+    if ((mb >> 8) & 1) _mm_storel_epi64((__m128i *)(a + 8u * (uintptr_t)s), t9);
+    if ((mb >> 9) & 1) _mm_storel_epi64((__m128i *)(a + 9u * (uintptr_t)s), _mm_unpackhi_epi64(t9, t9));
+    __m128i t10 = _mm256_extracti128_si256(t3, 1);
+    if ((mb >> 10) & 1) _mm_storel_epi64((__m128i *)(a + 10u * (uintptr_t)s), t10);
+    if ((mb >> 11) & 1) _mm_storel_epi64((__m128i *)(a + 11u * (uintptr_t)s), _mm_unpackhi_epi64(t10, t10));
+    __m128i t11 = _mm256_castsi256_si128(t4);
+    if ((mb >> 12) & 1) _mm_storel_epi64((__m128i *)(a + 12u * (uintptr_t)s), t11);
+    if ((mb >> 13) & 1) _mm_storel_epi64((__m128i *)(a + 13u * (uintptr_t)s), _mm_unpackhi_epi64(t11, t11));
+    __m128i t12 = _mm256_extracti128_si256(t4, 1);
+    if ((mb >> 14) & 1) _mm_storel_epi64((__m128i *)(a + 14u * (uintptr_t)s), t12);
+    if ((mb >> 15) & 1) _mm_storel_epi64((__m128i *)(a + 15u * (uintptr_t)s), _mm_unpackhi_epi64(t12, t12));
 }
 #define gs_x256_conv_i8_i8_16(x) (x)
 #define gs_x256_conv_i8_u8_16(x) (x)
@@ -27521,43 +28091,41 @@ GS_X256_F gs_x256_v_f64_32 gs_x256_trunc_f64_32(gs_x256_v_f64_32 a) {
 }
 GS_X256_F gs_x256_v_i8_32 gs_x256_loadf_i8_32(const void *p, int64_t s, int64_t o, int64_t b) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int8_t ra[8];
+    { int8_t ra[8];
     for (int l = 0; l < 8; l++) memcpy(&ra[l], (const void *)(a + (uintptr_t)l * (uintptr_t)s), sizeof(ra[0]));
-    return gs_x256_load_i8_32(ra);
+    return gs_x256_load_i8_32(ra); }
 }
 #define gs_x256_loadf_u8_32 gs_x256_loadf_i8_32
 GS_X256_F gs_x256_v_i16_32 gs_x256_loadf_i16_32(const void *p, int64_t s, int64_t o, int64_t b) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int16_t ra[8];
+    { int16_t ra[8];
     for (int l = 0; l < 8; l++) memcpy(&ra[l], (const void *)(a + (uintptr_t)l * (uintptr_t)s), sizeof(ra[0]));
-    return gs_x256_load_i16_32(ra);
+    return gs_x256_load_i16_32(ra); }
 }
 #define gs_x256_loadf_u16_32 gs_x256_loadf_i16_32
 GS_X256_F gs_x256_v_i32_32 gs_x256_loadf_i32_32(const void *p, int64_t s, int64_t o, int64_t b) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int32_t ra[8];
-    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const void *)(a + (uintptr_t)l * (uintptr_t)s), sizeof(ra[0]));
-    return gs_x256_load_i32_32(ra);
+    return _mm256_setr_epi32(gs_xld32((a + 0u * (uintptr_t)s)), gs_xld32((a + 1u * (uintptr_t)s)), gs_xld32((a + 2u * (uintptr_t)s)), gs_xld32((a + 3u * (uintptr_t)s)), gs_xld32((a + 4u * (uintptr_t)s)), gs_xld32((a + 5u * (uintptr_t)s)), gs_xld32((a + 6u * (uintptr_t)s)), gs_xld32((a + 7u * (uintptr_t)s)));
 }
 #define gs_x256_loadf_u32_32 gs_x256_loadf_i32_32
 GS_X256_F gs_x256_v_i64_32 gs_x256_loadf_i64_32(const void *p, int64_t s, int64_t o, int64_t b) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int64_t ra[8];
-    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const void *)(a + (uintptr_t)l * (uintptr_t)s), sizeof(ra[0]));
-    return gs_x256_load_i64_32(ra);
+    gs_x256_v_i64_32 r;
+    r.r0 = _mm256_setr_epi64x(gs_xld64((a + 0u * (uintptr_t)s)), gs_xld64((a + 1u * (uintptr_t)s)), gs_xld64((a + 2u * (uintptr_t)s)), gs_xld64((a + 3u * (uintptr_t)s)));
+    r.r1 = _mm256_setr_epi64x(gs_xld64((a + 4u * (uintptr_t)s)), gs_xld64((a + 5u * (uintptr_t)s)), gs_xld64((a + 6u * (uintptr_t)s)), gs_xld64((a + 7u * (uintptr_t)s)));
+    return r;
 }
 #define gs_x256_loadf_u64_32 gs_x256_loadf_i64_32
 GS_X256_F gs_x256_v_f32_32 gs_x256_loadf_f32_32(const void *p, int64_t s, int64_t o, int64_t b) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    float ra[8];
-    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const void *)(a + (uintptr_t)l * (uintptr_t)s), sizeof(ra[0]));
-    return gs_x256_load_f32_32(ra);
+    return _mm256_setr_ps(gs_xld32f((a + 0u * (uintptr_t)s)), gs_xld32f((a + 1u * (uintptr_t)s)), gs_xld32f((a + 2u * (uintptr_t)s)), gs_xld32f((a + 3u * (uintptr_t)s)), gs_xld32f((a + 4u * (uintptr_t)s)), gs_xld32f((a + 5u * (uintptr_t)s)), gs_xld32f((a + 6u * (uintptr_t)s)), gs_xld32f((a + 7u * (uintptr_t)s)));
 }
 GS_X256_F gs_x256_v_f64_32 gs_x256_loadf_f64_32(const void *p, int64_t s, int64_t o, int64_t b) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    double ra[8];
-    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const void *)(a + (uintptr_t)l * (uintptr_t)s), sizeof(ra[0]));
-    return gs_x256_load_f64_32(ra);
+    gs_x256_v_f64_32 r;
+    r.r0 = _mm256_setr_pd(gs_xld64f((a + 0u * (uintptr_t)s)), gs_xld64f((a + 1u * (uintptr_t)s)), gs_xld64f((a + 2u * (uintptr_t)s)), gs_xld64f((a + 3u * (uintptr_t)s)));
+    r.r1 = _mm256_setr_pd(gs_xld64f((a + 4u * (uintptr_t)s)), gs_xld64f((a + 5u * (uintptr_t)s)), gs_xld64f((a + 6u * (uintptr_t)s)), gs_xld64f((a + 7u * (uintptr_t)s)));
+    return r;
 }
 GS_X256_F gs_x256_v_i8_32 gs_x256_loadf_m_i8_32(const void *p, int64_t s, int64_t o, int64_t b, int64_t n, gs_x256_m_32 m) {
     int8_t ra[8];
@@ -27601,89 +28169,169 @@ GS_X256_F gs_x256_v_f64_32 gs_x256_loadf_m_f64_32(const void *p, int64_t s, int6
 }
 GS_X256_F void gs_x256_storef_i8_32(void *p, int64_t s, int64_t o, int64_t b, gs_x256_v_i8_32 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int8_t va[8];
+    { int8_t va[8];
     gs_x256_store_i8_32(va, v);
     for (int l = 0; l < 8; l++) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    }
 }
 #define gs_x256_storef_u8_32 gs_x256_storef_i8_32
 GS_X256_F void gs_x256_storef_i16_32(void *p, int64_t s, int64_t o, int64_t b, gs_x256_v_i16_32 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int16_t va[8];
+    { int16_t va[8];
     gs_x256_store_i16_32(va, v);
     for (int l = 0; l < 8; l++) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    }
 }
 #define gs_x256_storef_u16_32 gs_x256_storef_i16_32
 GS_X256_F void gs_x256_storef_i32_32(void *p, int64_t s, int64_t o, int64_t b, gs_x256_v_i32_32 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int32_t va[8];
-    gs_x256_store_i32_32(va, v);
-    for (int l = 0; l < 8; l++) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    __m256i t1 = v;
+    __m128i t2 = _mm256_castsi256_si128(t1);
+    gs_xst32((a + 0u * (uintptr_t)s), _mm_cvtsi128_si32(t2));
+    gs_xst32((a + 1u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t2, 85)));
+    gs_xst32((a + 2u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t2, 170)));
+    gs_xst32((a + 3u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t2, 255)));
+    __m128i t3 = _mm256_extracti128_si256(t1, 1);
+    gs_xst32((a + 4u * (uintptr_t)s), _mm_cvtsi128_si32(t3));
+    gs_xst32((a + 5u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t3, 85)));
+    gs_xst32((a + 6u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t3, 170)));
+    gs_xst32((a + 7u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t3, 255)));
 }
 #define gs_x256_storef_u32_32 gs_x256_storef_i32_32
 GS_X256_F void gs_x256_storef_i64_32(void *p, int64_t s, int64_t o, int64_t b, gs_x256_v_i64_32 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int64_t va[8];
-    gs_x256_store_i64_32(va, v);
-    for (int l = 0; l < 8; l++) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    __m256i t1 = v.r0;
+    __m256i t2 = v.r1;
+    __m128i t3 = _mm256_castsi256_si128(t1);
+    _mm_storel_epi64((__m128i *)(a + 0u * (uintptr_t)s), t3);
+    _mm_storel_epi64((__m128i *)(a + 1u * (uintptr_t)s), _mm_unpackhi_epi64(t3, t3));
+    __m128i t4 = _mm256_extracti128_si256(t1, 1);
+    _mm_storel_epi64((__m128i *)(a + 2u * (uintptr_t)s), t4);
+    _mm_storel_epi64((__m128i *)(a + 3u * (uintptr_t)s), _mm_unpackhi_epi64(t4, t4));
+    __m128i t5 = _mm256_castsi256_si128(t2);
+    _mm_storel_epi64((__m128i *)(a + 4u * (uintptr_t)s), t5);
+    _mm_storel_epi64((__m128i *)(a + 5u * (uintptr_t)s), _mm_unpackhi_epi64(t5, t5));
+    __m128i t6 = _mm256_extracti128_si256(t2, 1);
+    _mm_storel_epi64((__m128i *)(a + 6u * (uintptr_t)s), t6);
+    _mm_storel_epi64((__m128i *)(a + 7u * (uintptr_t)s), _mm_unpackhi_epi64(t6, t6));
 }
 #define gs_x256_storef_u64_32 gs_x256_storef_i64_32
 GS_X256_F void gs_x256_storef_f32_32(void *p, int64_t s, int64_t o, int64_t b, gs_x256_v_f32_32 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    float va[8];
-    gs_x256_store_f32_32(va, v);
-    for (int l = 0; l < 8; l++) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    __m256i t1 = _mm256_castps_si256(v);
+    __m128i t2 = _mm256_castsi256_si128(t1);
+    gs_xst32((a + 0u * (uintptr_t)s), _mm_cvtsi128_si32(t2));
+    gs_xst32((a + 1u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t2, 85)));
+    gs_xst32((a + 2u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t2, 170)));
+    gs_xst32((a + 3u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t2, 255)));
+    __m128i t3 = _mm256_extracti128_si256(t1, 1);
+    gs_xst32((a + 4u * (uintptr_t)s), _mm_cvtsi128_si32(t3));
+    gs_xst32((a + 5u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t3, 85)));
+    gs_xst32((a + 6u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t3, 170)));
+    gs_xst32((a + 7u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t3, 255)));
 }
 GS_X256_F void gs_x256_storef_f64_32(void *p, int64_t s, int64_t o, int64_t b, gs_x256_v_f64_32 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    double va[8];
-    gs_x256_store_f64_32(va, v);
-    for (int l = 0; l < 8; l++) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    __m256i t1 = _mm256_castpd_si256(v.r0);
+    __m256i t2 = _mm256_castpd_si256(v.r1);
+    __m128i t3 = _mm256_castsi256_si128(t1);
+    _mm_storel_epi64((__m128i *)(a + 0u * (uintptr_t)s), t3);
+    _mm_storel_epi64((__m128i *)(a + 1u * (uintptr_t)s), _mm_unpackhi_epi64(t3, t3));
+    __m128i t4 = _mm256_extracti128_si256(t1, 1);
+    _mm_storel_epi64((__m128i *)(a + 2u * (uintptr_t)s), t4);
+    _mm_storel_epi64((__m128i *)(a + 3u * (uintptr_t)s), _mm_unpackhi_epi64(t4, t4));
+    __m128i t5 = _mm256_castsi256_si128(t2);
+    _mm_storel_epi64((__m128i *)(a + 4u * (uintptr_t)s), t5);
+    _mm_storel_epi64((__m128i *)(a + 5u * (uintptr_t)s), _mm_unpackhi_epi64(t5, t5));
+    __m128i t6 = _mm256_extracti128_si256(t2, 1);
+    _mm_storel_epi64((__m128i *)(a + 6u * (uintptr_t)s), t6);
+    _mm_storel_epi64((__m128i *)(a + 7u * (uintptr_t)s), _mm_unpackhi_epi64(t6, t6));
 }
 GS_X256_F void gs_x256_storef_m_i8_32(void *p, int64_t s, int64_t o, int64_t b, gs_x256_m_32 m, gs_x256_v_i8_32 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int8_t va[8];
+    { int8_t va[8];
     gs_x256_store_i8_32(va, v);
     uint64_t mb = gs_x256_mbits_32(m);
     for (int l = 0; l < 8; l++) if ((mb >> l) & 1) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    }
 }
 #define gs_x256_storef_m_u8_32 gs_x256_storef_m_i8_32
 GS_X256_F void gs_x256_storef_m_i16_32(void *p, int64_t s, int64_t o, int64_t b, gs_x256_m_32 m, gs_x256_v_i16_32 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int16_t va[8];
+    { int16_t va[8];
     gs_x256_store_i16_32(va, v);
     uint64_t mb = gs_x256_mbits_32(m);
     for (int l = 0; l < 8; l++) if ((mb >> l) & 1) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    }
 }
 #define gs_x256_storef_m_u16_32 gs_x256_storef_m_i16_32
 GS_X256_F void gs_x256_storef_m_i32_32(void *p, int64_t s, int64_t o, int64_t b, gs_x256_m_32 m, gs_x256_v_i32_32 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int32_t va[8];
-    gs_x256_store_i32_32(va, v);
+    __m256i t1 = v;
     uint64_t mb = gs_x256_mbits_32(m);
-    for (int l = 0; l < 8; l++) if ((mb >> l) & 1) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    __m128i t2 = _mm256_castsi256_si128(t1);
+    if ((mb >> 0) & 1) gs_xst32((a + 0u * (uintptr_t)s), _mm_cvtsi128_si32(t2));
+    if ((mb >> 1) & 1) gs_xst32((a + 1u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t2, 85)));
+    if ((mb >> 2) & 1) gs_xst32((a + 2u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t2, 170)));
+    if ((mb >> 3) & 1) gs_xst32((a + 3u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t2, 255)));
+    __m128i t3 = _mm256_extracti128_si256(t1, 1);
+    if ((mb >> 4) & 1) gs_xst32((a + 4u * (uintptr_t)s), _mm_cvtsi128_si32(t3));
+    if ((mb >> 5) & 1) gs_xst32((a + 5u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t3, 85)));
+    if ((mb >> 6) & 1) gs_xst32((a + 6u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t3, 170)));
+    if ((mb >> 7) & 1) gs_xst32((a + 7u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t3, 255)));
 }
 #define gs_x256_storef_m_u32_32 gs_x256_storef_m_i32_32
 GS_X256_F void gs_x256_storef_m_i64_32(void *p, int64_t s, int64_t o, int64_t b, gs_x256_m_32 m, gs_x256_v_i64_32 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int64_t va[8];
-    gs_x256_store_i64_32(va, v);
+    __m256i t1 = v.r0;
+    __m256i t2 = v.r1;
     uint64_t mb = gs_x256_mbits_32(m);
-    for (int l = 0; l < 8; l++) if ((mb >> l) & 1) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    __m128i t3 = _mm256_castsi256_si128(t1);
+    if ((mb >> 0) & 1) _mm_storel_epi64((__m128i *)(a + 0u * (uintptr_t)s), t3);
+    if ((mb >> 1) & 1) _mm_storel_epi64((__m128i *)(a + 1u * (uintptr_t)s), _mm_unpackhi_epi64(t3, t3));
+    __m128i t4 = _mm256_extracti128_si256(t1, 1);
+    if ((mb >> 2) & 1) _mm_storel_epi64((__m128i *)(a + 2u * (uintptr_t)s), t4);
+    if ((mb >> 3) & 1) _mm_storel_epi64((__m128i *)(a + 3u * (uintptr_t)s), _mm_unpackhi_epi64(t4, t4));
+    __m128i t5 = _mm256_castsi256_si128(t2);
+    if ((mb >> 4) & 1) _mm_storel_epi64((__m128i *)(a + 4u * (uintptr_t)s), t5);
+    if ((mb >> 5) & 1) _mm_storel_epi64((__m128i *)(a + 5u * (uintptr_t)s), _mm_unpackhi_epi64(t5, t5));
+    __m128i t6 = _mm256_extracti128_si256(t2, 1);
+    if ((mb >> 6) & 1) _mm_storel_epi64((__m128i *)(a + 6u * (uintptr_t)s), t6);
+    if ((mb >> 7) & 1) _mm_storel_epi64((__m128i *)(a + 7u * (uintptr_t)s), _mm_unpackhi_epi64(t6, t6));
 }
 #define gs_x256_storef_m_u64_32 gs_x256_storef_m_i64_32
 GS_X256_F void gs_x256_storef_m_f32_32(void *p, int64_t s, int64_t o, int64_t b, gs_x256_m_32 m, gs_x256_v_f32_32 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    float va[8];
-    gs_x256_store_f32_32(va, v);
+    __m256i t1 = _mm256_castps_si256(v);
     uint64_t mb = gs_x256_mbits_32(m);
-    for (int l = 0; l < 8; l++) if ((mb >> l) & 1) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    __m128i t2 = _mm256_castsi256_si128(t1);
+    if ((mb >> 0) & 1) gs_xst32((a + 0u * (uintptr_t)s), _mm_cvtsi128_si32(t2));
+    if ((mb >> 1) & 1) gs_xst32((a + 1u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t2, 85)));
+    if ((mb >> 2) & 1) gs_xst32((a + 2u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t2, 170)));
+    if ((mb >> 3) & 1) gs_xst32((a + 3u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t2, 255)));
+    __m128i t3 = _mm256_extracti128_si256(t1, 1);
+    if ((mb >> 4) & 1) gs_xst32((a + 4u * (uintptr_t)s), _mm_cvtsi128_si32(t3));
+    if ((mb >> 5) & 1) gs_xst32((a + 5u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t3, 85)));
+    if ((mb >> 6) & 1) gs_xst32((a + 6u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t3, 170)));
+    if ((mb >> 7) & 1) gs_xst32((a + 7u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t3, 255)));
 }
 GS_X256_F void gs_x256_storef_m_f64_32(void *p, int64_t s, int64_t o, int64_t b, gs_x256_m_32 m, gs_x256_v_f64_32 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    double va[8];
-    gs_x256_store_f64_32(va, v);
+    __m256i t1 = _mm256_castpd_si256(v.r0);
+    __m256i t2 = _mm256_castpd_si256(v.r1);
     uint64_t mb = gs_x256_mbits_32(m);
-    for (int l = 0; l < 8; l++) if ((mb >> l) & 1) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    __m128i t3 = _mm256_castsi256_si128(t1);
+    if ((mb >> 0) & 1) _mm_storel_epi64((__m128i *)(a + 0u * (uintptr_t)s), t3);
+    if ((mb >> 1) & 1) _mm_storel_epi64((__m128i *)(a + 1u * (uintptr_t)s), _mm_unpackhi_epi64(t3, t3));
+    __m128i t4 = _mm256_extracti128_si256(t1, 1);
+    if ((mb >> 2) & 1) _mm_storel_epi64((__m128i *)(a + 2u * (uintptr_t)s), t4);
+    if ((mb >> 3) & 1) _mm_storel_epi64((__m128i *)(a + 3u * (uintptr_t)s), _mm_unpackhi_epi64(t4, t4));
+    __m128i t5 = _mm256_castsi256_si128(t2);
+    if ((mb >> 4) & 1) _mm_storel_epi64((__m128i *)(a + 4u * (uintptr_t)s), t5);
+    if ((mb >> 5) & 1) _mm_storel_epi64((__m128i *)(a + 5u * (uintptr_t)s), _mm_unpackhi_epi64(t5, t5));
+    __m128i t6 = _mm256_extracti128_si256(t2, 1);
+    if ((mb >> 6) & 1) _mm_storel_epi64((__m128i *)(a + 6u * (uintptr_t)s), t6);
+    if ((mb >> 7) & 1) _mm_storel_epi64((__m128i *)(a + 7u * (uintptr_t)s), _mm_unpackhi_epi64(t6, t6));
 }
 #define gs_x256_conv_i8_i8_32(x) (x)
 #define gs_x256_conv_i8_u8_32(x) (x)
@@ -31075,43 +31723,35 @@ GS_X256_F gs_x256_v_f64_64 gs_x256_trunc_f64_64(gs_x256_v_f64_64 a) {
 }
 GS_X256_F gs_x256_v_i8_64 gs_x256_loadf_i8_64(const void *p, int64_t s, int64_t o, int64_t b) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int8_t ra[4];
+    { int8_t ra[4];
     for (int l = 0; l < 4; l++) memcpy(&ra[l], (const void *)(a + (uintptr_t)l * (uintptr_t)s), sizeof(ra[0]));
-    return gs_x256_load_i8_64(ra);
+    return gs_x256_load_i8_64(ra); }
 }
 #define gs_x256_loadf_u8_64 gs_x256_loadf_i8_64
 GS_X256_F gs_x256_v_i16_64 gs_x256_loadf_i16_64(const void *p, int64_t s, int64_t o, int64_t b) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int16_t ra[4];
+    { int16_t ra[4];
     for (int l = 0; l < 4; l++) memcpy(&ra[l], (const void *)(a + (uintptr_t)l * (uintptr_t)s), sizeof(ra[0]));
-    return gs_x256_load_i16_64(ra);
+    return gs_x256_load_i16_64(ra); }
 }
 #define gs_x256_loadf_u16_64 gs_x256_loadf_i16_64
 GS_X256_F gs_x256_v_i32_64 gs_x256_loadf_i32_64(const void *p, int64_t s, int64_t o, int64_t b) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int32_t ra[4];
-    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const void *)(a + (uintptr_t)l * (uintptr_t)s), sizeof(ra[0]));
-    return gs_x256_load_i32_64(ra);
+    return _mm_setr_epi32(gs_xld32((a + 0u * (uintptr_t)s)), gs_xld32((a + 1u * (uintptr_t)s)), gs_xld32((a + 2u * (uintptr_t)s)), gs_xld32((a + 3u * (uintptr_t)s)));
 }
 #define gs_x256_loadf_u32_64 gs_x256_loadf_i32_64
 GS_X256_F gs_x256_v_i64_64 gs_x256_loadf_i64_64(const void *p, int64_t s, int64_t o, int64_t b) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int64_t ra[4];
-    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const void *)(a + (uintptr_t)l * (uintptr_t)s), sizeof(ra[0]));
-    return gs_x256_load_i64_64(ra);
+    return _mm256_setr_epi64x(gs_xld64((a + 0u * (uintptr_t)s)), gs_xld64((a + 1u * (uintptr_t)s)), gs_xld64((a + 2u * (uintptr_t)s)), gs_xld64((a + 3u * (uintptr_t)s)));
 }
 #define gs_x256_loadf_u64_64 gs_x256_loadf_i64_64
 GS_X256_F gs_x256_v_f32_64 gs_x256_loadf_f32_64(const void *p, int64_t s, int64_t o, int64_t b) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    float ra[4];
-    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const void *)(a + (uintptr_t)l * (uintptr_t)s), sizeof(ra[0]));
-    return gs_x256_load_f32_64(ra);
+    return _mm_setr_ps(gs_xld32f((a + 0u * (uintptr_t)s)), gs_xld32f((a + 1u * (uintptr_t)s)), gs_xld32f((a + 2u * (uintptr_t)s)), gs_xld32f((a + 3u * (uintptr_t)s)));
 }
 GS_X256_F gs_x256_v_f64_64 gs_x256_loadf_f64_64(const void *p, int64_t s, int64_t o, int64_t b) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    double ra[4];
-    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const void *)(a + (uintptr_t)l * (uintptr_t)s), sizeof(ra[0]));
-    return gs_x256_load_f64_64(ra);
+    return _mm256_setr_pd(gs_xld64f((a + 0u * (uintptr_t)s)), gs_xld64f((a + 1u * (uintptr_t)s)), gs_xld64f((a + 2u * (uintptr_t)s)), gs_xld64f((a + 3u * (uintptr_t)s)));
 }
 GS_X256_F gs_x256_v_i8_64 gs_x256_loadf_m_i8_64(const void *p, int64_t s, int64_t o, int64_t b, int64_t n, gs_x256_m_64 m) {
     int8_t ra[4];
@@ -31155,89 +31795,121 @@ GS_X256_F gs_x256_v_f64_64 gs_x256_loadf_m_f64_64(const void *p, int64_t s, int6
 }
 GS_X256_F void gs_x256_storef_i8_64(void *p, int64_t s, int64_t o, int64_t b, gs_x256_v_i8_64 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int8_t va[4];
+    { int8_t va[4];
     gs_x256_store_i8_64(va, v);
     for (int l = 0; l < 4; l++) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    }
 }
 #define gs_x256_storef_u8_64 gs_x256_storef_i8_64
 GS_X256_F void gs_x256_storef_i16_64(void *p, int64_t s, int64_t o, int64_t b, gs_x256_v_i16_64 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int16_t va[4];
+    { int16_t va[4];
     gs_x256_store_i16_64(va, v);
     for (int l = 0; l < 4; l++) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    }
 }
 #define gs_x256_storef_u16_64 gs_x256_storef_i16_64
 GS_X256_F void gs_x256_storef_i32_64(void *p, int64_t s, int64_t o, int64_t b, gs_x256_v_i32_64 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int32_t va[4];
-    gs_x256_store_i32_64(va, v);
-    for (int l = 0; l < 4; l++) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    __m128i t1 = v;
+    __m128i t2 = t1;
+    gs_xst32((a + 0u * (uintptr_t)s), _mm_cvtsi128_si32(t2));
+    gs_xst32((a + 1u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t2, 85)));
+    gs_xst32((a + 2u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t2, 170)));
+    gs_xst32((a + 3u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t2, 255)));
 }
 #define gs_x256_storef_u32_64 gs_x256_storef_i32_64
 GS_X256_F void gs_x256_storef_i64_64(void *p, int64_t s, int64_t o, int64_t b, gs_x256_v_i64_64 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int64_t va[4];
-    gs_x256_store_i64_64(va, v);
-    for (int l = 0; l < 4; l++) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    __m256i t1 = v;
+    __m128i t2 = _mm256_castsi256_si128(t1);
+    _mm_storel_epi64((__m128i *)(a + 0u * (uintptr_t)s), t2);
+    _mm_storel_epi64((__m128i *)(a + 1u * (uintptr_t)s), _mm_unpackhi_epi64(t2, t2));
+    __m128i t3 = _mm256_extracti128_si256(t1, 1);
+    _mm_storel_epi64((__m128i *)(a + 2u * (uintptr_t)s), t3);
+    _mm_storel_epi64((__m128i *)(a + 3u * (uintptr_t)s), _mm_unpackhi_epi64(t3, t3));
 }
 #define gs_x256_storef_u64_64 gs_x256_storef_i64_64
 GS_X256_F void gs_x256_storef_f32_64(void *p, int64_t s, int64_t o, int64_t b, gs_x256_v_f32_64 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    float va[4];
-    gs_x256_store_f32_64(va, v);
-    for (int l = 0; l < 4; l++) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    __m128i t1 = _mm_castps_si128(v);
+    __m128i t2 = t1;
+    gs_xst32((a + 0u * (uintptr_t)s), _mm_cvtsi128_si32(t2));
+    gs_xst32((a + 1u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t2, 85)));
+    gs_xst32((a + 2u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t2, 170)));
+    gs_xst32((a + 3u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t2, 255)));
 }
 GS_X256_F void gs_x256_storef_f64_64(void *p, int64_t s, int64_t o, int64_t b, gs_x256_v_f64_64 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    double va[4];
-    gs_x256_store_f64_64(va, v);
-    for (int l = 0; l < 4; l++) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    __m256i t1 = _mm256_castpd_si256(v);
+    __m128i t2 = _mm256_castsi256_si128(t1);
+    _mm_storel_epi64((__m128i *)(a + 0u * (uintptr_t)s), t2);
+    _mm_storel_epi64((__m128i *)(a + 1u * (uintptr_t)s), _mm_unpackhi_epi64(t2, t2));
+    __m128i t3 = _mm256_extracti128_si256(t1, 1);
+    _mm_storel_epi64((__m128i *)(a + 2u * (uintptr_t)s), t3);
+    _mm_storel_epi64((__m128i *)(a + 3u * (uintptr_t)s), _mm_unpackhi_epi64(t3, t3));
 }
 GS_X256_F void gs_x256_storef_m_i8_64(void *p, int64_t s, int64_t o, int64_t b, gs_x256_m_64 m, gs_x256_v_i8_64 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int8_t va[4];
+    { int8_t va[4];
     gs_x256_store_i8_64(va, v);
     uint64_t mb = gs_x256_mbits_64(m);
     for (int l = 0; l < 4; l++) if ((mb >> l) & 1) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    }
 }
 #define gs_x256_storef_m_u8_64 gs_x256_storef_m_i8_64
 GS_X256_F void gs_x256_storef_m_i16_64(void *p, int64_t s, int64_t o, int64_t b, gs_x256_m_64 m, gs_x256_v_i16_64 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int16_t va[4];
+    { int16_t va[4];
     gs_x256_store_i16_64(va, v);
     uint64_t mb = gs_x256_mbits_64(m);
     for (int l = 0; l < 4; l++) if ((mb >> l) & 1) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    }
 }
 #define gs_x256_storef_m_u16_64 gs_x256_storef_m_i16_64
 GS_X256_F void gs_x256_storef_m_i32_64(void *p, int64_t s, int64_t o, int64_t b, gs_x256_m_64 m, gs_x256_v_i32_64 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int32_t va[4];
-    gs_x256_store_i32_64(va, v);
+    __m128i t1 = v;
     uint64_t mb = gs_x256_mbits_64(m);
-    for (int l = 0; l < 4; l++) if ((mb >> l) & 1) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    __m128i t2 = t1;
+    if ((mb >> 0) & 1) gs_xst32((a + 0u * (uintptr_t)s), _mm_cvtsi128_si32(t2));
+    if ((mb >> 1) & 1) gs_xst32((a + 1u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t2, 85)));
+    if ((mb >> 2) & 1) gs_xst32((a + 2u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t2, 170)));
+    if ((mb >> 3) & 1) gs_xst32((a + 3u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t2, 255)));
 }
 #define gs_x256_storef_m_u32_64 gs_x256_storef_m_i32_64
 GS_X256_F void gs_x256_storef_m_i64_64(void *p, int64_t s, int64_t o, int64_t b, gs_x256_m_64 m, gs_x256_v_i64_64 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int64_t va[4];
-    gs_x256_store_i64_64(va, v);
+    __m256i t1 = v;
     uint64_t mb = gs_x256_mbits_64(m);
-    for (int l = 0; l < 4; l++) if ((mb >> l) & 1) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    __m128i t2 = _mm256_castsi256_si128(t1);
+    if ((mb >> 0) & 1) _mm_storel_epi64((__m128i *)(a + 0u * (uintptr_t)s), t2);
+    if ((mb >> 1) & 1) _mm_storel_epi64((__m128i *)(a + 1u * (uintptr_t)s), _mm_unpackhi_epi64(t2, t2));
+    __m128i t3 = _mm256_extracti128_si256(t1, 1);
+    if ((mb >> 2) & 1) _mm_storel_epi64((__m128i *)(a + 2u * (uintptr_t)s), t3);
+    if ((mb >> 3) & 1) _mm_storel_epi64((__m128i *)(a + 3u * (uintptr_t)s), _mm_unpackhi_epi64(t3, t3));
 }
 #define gs_x256_storef_m_u64_64 gs_x256_storef_m_i64_64
 GS_X256_F void gs_x256_storef_m_f32_64(void *p, int64_t s, int64_t o, int64_t b, gs_x256_m_64 m, gs_x256_v_f32_64 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    float va[4];
-    gs_x256_store_f32_64(va, v);
+    __m128i t1 = _mm_castps_si128(v);
     uint64_t mb = gs_x256_mbits_64(m);
-    for (int l = 0; l < 4; l++) if ((mb >> l) & 1) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    __m128i t2 = t1;
+    if ((mb >> 0) & 1) gs_xst32((a + 0u * (uintptr_t)s), _mm_cvtsi128_si32(t2));
+    if ((mb >> 1) & 1) gs_xst32((a + 1u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t2, 85)));
+    if ((mb >> 2) & 1) gs_xst32((a + 2u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t2, 170)));
+    if ((mb >> 3) & 1) gs_xst32((a + 3u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t2, 255)));
 }
 GS_X256_F void gs_x256_storef_m_f64_64(void *p, int64_t s, int64_t o, int64_t b, gs_x256_m_64 m, gs_x256_v_f64_64 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    double va[4];
-    gs_x256_store_f64_64(va, v);
+    __m256i t1 = _mm256_castpd_si256(v);
     uint64_t mb = gs_x256_mbits_64(m);
-    for (int l = 0; l < 4; l++) if ((mb >> l) & 1) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    __m128i t2 = _mm256_castsi256_si128(t1);
+    if ((mb >> 0) & 1) _mm_storel_epi64((__m128i *)(a + 0u * (uintptr_t)s), t2);
+    if ((mb >> 1) & 1) _mm_storel_epi64((__m128i *)(a + 1u * (uintptr_t)s), _mm_unpackhi_epi64(t2, t2));
+    __m128i t3 = _mm256_extracti128_si256(t1, 1);
+    if ((mb >> 2) & 1) _mm_storel_epi64((__m128i *)(a + 2u * (uintptr_t)s), t3);
+    if ((mb >> 3) & 1) _mm_storel_epi64((__m128i *)(a + 3u * (uintptr_t)s), _mm_unpackhi_epi64(t3, t3));
 }
 #define gs_x256_conv_i8_i8_64(x) (x)
 #define gs_x256_conv_i8_u8_64(x) (x)
@@ -35270,43 +35942,43 @@ GS_X512_F gs_x512_v_f64_8 gs_x512_trunc_f64_8(gs_x512_v_f64_8 a) {
 }
 GS_X512_F gs_x512_v_i8_8 gs_x512_loadf_i8_8(const void *p, int64_t s, int64_t o, int64_t b) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int8_t ra[64];
+    { int8_t ra[64];
     gs_xlanes_ldf(ra, a, s, ~0ull, 64, sizeof(ra[0]));
-    return gs_x512_load_i8_8(ra);
+    return gs_x512_load_i8_8(ra); }
 }
 #define gs_x512_loadf_u8_8 gs_x512_loadf_i8_8
 GS_X512_F gs_x512_v_i16_8 gs_x512_loadf_i16_8(const void *p, int64_t s, int64_t o, int64_t b) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int16_t ra[64];
+    { int16_t ra[64];
     gs_xlanes_ldf(ra, a, s, ~0ull, 64, sizeof(ra[0]));
-    return gs_x512_load_i16_8(ra);
+    return gs_x512_load_i16_8(ra); }
 }
 #define gs_x512_loadf_u16_8 gs_x512_loadf_i16_8
 GS_X512_F gs_x512_v_i32_8 gs_x512_loadf_i32_8(const void *p, int64_t s, int64_t o, int64_t b) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int32_t ra[64];
+    { int32_t ra[64];
     gs_xlanes_ldf(ra, a, s, ~0ull, 64, sizeof(ra[0]));
-    return gs_x512_load_i32_8(ra);
+    return gs_x512_load_i32_8(ra); }
 }
 #define gs_x512_loadf_u32_8 gs_x512_loadf_i32_8
 GS_X512_F gs_x512_v_i64_8 gs_x512_loadf_i64_8(const void *p, int64_t s, int64_t o, int64_t b) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int64_t ra[64];
+    { int64_t ra[64];
     gs_xlanes_ldf(ra, a, s, ~0ull, 64, sizeof(ra[0]));
-    return gs_x512_load_i64_8(ra);
+    return gs_x512_load_i64_8(ra); }
 }
 #define gs_x512_loadf_u64_8 gs_x512_loadf_i64_8
 GS_X512_F gs_x512_v_f32_8 gs_x512_loadf_f32_8(const void *p, int64_t s, int64_t o, int64_t b) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    float ra[64];
+    { float ra[64];
     gs_xlanes_ldf(ra, a, s, ~0ull, 64, sizeof(ra[0]));
-    return gs_x512_load_f32_8(ra);
+    return gs_x512_load_f32_8(ra); }
 }
 GS_X512_F gs_x512_v_f64_8 gs_x512_loadf_f64_8(const void *p, int64_t s, int64_t o, int64_t b) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    double ra[64];
+    { double ra[64];
     gs_xlanes_ldf(ra, a, s, ~0ull, 64, sizeof(ra[0]));
-    return gs_x512_load_f64_8(ra);
+    return gs_x512_load_f64_8(ra); }
 }
 GS_X512_F gs_x512_v_i8_8 gs_x512_loadf_m_i8_8(const void *p, int64_t s, int64_t o, int64_t b, int64_t n, gs_x512_m_8 m) {
     int8_t ra[64];
@@ -35350,83 +36022,95 @@ GS_X512_F gs_x512_v_f64_8 gs_x512_loadf_m_f64_8(const void *p, int64_t s, int64_
 }
 GS_X512_F void gs_x512_storef_i8_8(void *p, int64_t s, int64_t o, int64_t b, gs_x512_v_i8_8 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int8_t va[64];
+    { int8_t va[64];
     gs_x512_store_i8_8(va, v);
     gs_xlanes_stf(a, s, va, ~0ull, 64, sizeof(va[0]));
+    }
 }
 #define gs_x512_storef_u8_8 gs_x512_storef_i8_8
 GS_X512_F void gs_x512_storef_i16_8(void *p, int64_t s, int64_t o, int64_t b, gs_x512_v_i16_8 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int16_t va[64];
+    { int16_t va[64];
     gs_x512_store_i16_8(va, v);
     gs_xlanes_stf(a, s, va, ~0ull, 64, sizeof(va[0]));
+    }
 }
 #define gs_x512_storef_u16_8 gs_x512_storef_i16_8
 GS_X512_F void gs_x512_storef_i32_8(void *p, int64_t s, int64_t o, int64_t b, gs_x512_v_i32_8 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int32_t va[64];
+    { int32_t va[64];
     gs_x512_store_i32_8(va, v);
     gs_xlanes_stf(a, s, va, ~0ull, 64, sizeof(va[0]));
+    }
 }
 #define gs_x512_storef_u32_8 gs_x512_storef_i32_8
 GS_X512_F void gs_x512_storef_i64_8(void *p, int64_t s, int64_t o, int64_t b, gs_x512_v_i64_8 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int64_t va[64];
+    { int64_t va[64];
     gs_x512_store_i64_8(va, v);
     gs_xlanes_stf(a, s, va, ~0ull, 64, sizeof(va[0]));
+    }
 }
 #define gs_x512_storef_u64_8 gs_x512_storef_i64_8
 GS_X512_F void gs_x512_storef_f32_8(void *p, int64_t s, int64_t o, int64_t b, gs_x512_v_f32_8 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    float va[64];
+    { float va[64];
     gs_x512_store_f32_8(va, v);
     gs_xlanes_stf(a, s, va, ~0ull, 64, sizeof(va[0]));
+    }
 }
 GS_X512_F void gs_x512_storef_f64_8(void *p, int64_t s, int64_t o, int64_t b, gs_x512_v_f64_8 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    double va[64];
+    { double va[64];
     gs_x512_store_f64_8(va, v);
     gs_xlanes_stf(a, s, va, ~0ull, 64, sizeof(va[0]));
+    }
 }
 GS_X512_F void gs_x512_storef_m_i8_8(void *p, int64_t s, int64_t o, int64_t b, gs_x512_m_8 m, gs_x512_v_i8_8 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int8_t va[64];
+    { int8_t va[64];
     gs_x512_store_i8_8(va, v);
     gs_xlanes_stf(a, s, va, gs_x512_mbits_8(m), 64, sizeof(va[0]));
+    }
 }
 #define gs_x512_storef_m_u8_8 gs_x512_storef_m_i8_8
 GS_X512_F void gs_x512_storef_m_i16_8(void *p, int64_t s, int64_t o, int64_t b, gs_x512_m_8 m, gs_x512_v_i16_8 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int16_t va[64];
+    { int16_t va[64];
     gs_x512_store_i16_8(va, v);
     gs_xlanes_stf(a, s, va, gs_x512_mbits_8(m), 64, sizeof(va[0]));
+    }
 }
 #define gs_x512_storef_m_u16_8 gs_x512_storef_m_i16_8
 GS_X512_F void gs_x512_storef_m_i32_8(void *p, int64_t s, int64_t o, int64_t b, gs_x512_m_8 m, gs_x512_v_i32_8 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int32_t va[64];
+    { int32_t va[64];
     gs_x512_store_i32_8(va, v);
     gs_xlanes_stf(a, s, va, gs_x512_mbits_8(m), 64, sizeof(va[0]));
+    }
 }
 #define gs_x512_storef_m_u32_8 gs_x512_storef_m_i32_8
 GS_X512_F void gs_x512_storef_m_i64_8(void *p, int64_t s, int64_t o, int64_t b, gs_x512_m_8 m, gs_x512_v_i64_8 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int64_t va[64];
+    { int64_t va[64];
     gs_x512_store_i64_8(va, v);
     gs_xlanes_stf(a, s, va, gs_x512_mbits_8(m), 64, sizeof(va[0]));
+    }
 }
 #define gs_x512_storef_m_u64_8 gs_x512_storef_m_i64_8
 GS_X512_F void gs_x512_storef_m_f32_8(void *p, int64_t s, int64_t o, int64_t b, gs_x512_m_8 m, gs_x512_v_f32_8 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    float va[64];
+    { float va[64];
     gs_x512_store_f32_8(va, v);
     gs_xlanes_stf(a, s, va, gs_x512_mbits_8(m), 64, sizeof(va[0]));
+    }
 }
 GS_X512_F void gs_x512_storef_m_f64_8(void *p, int64_t s, int64_t o, int64_t b, gs_x512_m_8 m, gs_x512_v_f64_8 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    double va[64];
+    { double va[64];
     gs_x512_store_f64_8(va, v);
     gs_xlanes_stf(a, s, va, gs_x512_mbits_8(m), 64, sizeof(va[0]));
+    }
 }
 #define gs_x512_conv_i8_i8_8(x) (x)
 #define gs_x512_conv_i8_u8_8(x) (x)
@@ -39105,43 +39789,43 @@ GS_X512_F gs_x512_v_f64_16 gs_x512_trunc_f64_16(gs_x512_v_f64_16 a) {
 }
 GS_X512_F gs_x512_v_i8_16 gs_x512_loadf_i8_16(const void *p, int64_t s, int64_t o, int64_t b) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int8_t ra[32];
+    { int8_t ra[32];
     gs_xlanes_ldf(ra, a, s, ~0ull, 32, sizeof(ra[0]));
-    return gs_x512_load_i8_16(ra);
+    return gs_x512_load_i8_16(ra); }
 }
 #define gs_x512_loadf_u8_16 gs_x512_loadf_i8_16
 GS_X512_F gs_x512_v_i16_16 gs_x512_loadf_i16_16(const void *p, int64_t s, int64_t o, int64_t b) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int16_t ra[32];
+    { int16_t ra[32];
     gs_xlanes_ldf(ra, a, s, ~0ull, 32, sizeof(ra[0]));
-    return gs_x512_load_i16_16(ra);
+    return gs_x512_load_i16_16(ra); }
 }
 #define gs_x512_loadf_u16_16 gs_x512_loadf_i16_16
 GS_X512_F gs_x512_v_i32_16 gs_x512_loadf_i32_16(const void *p, int64_t s, int64_t o, int64_t b) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int32_t ra[32];
+    { int32_t ra[32];
     gs_xlanes_ldf(ra, a, s, ~0ull, 32, sizeof(ra[0]));
-    return gs_x512_load_i32_16(ra);
+    return gs_x512_load_i32_16(ra); }
 }
 #define gs_x512_loadf_u32_16 gs_x512_loadf_i32_16
 GS_X512_F gs_x512_v_i64_16 gs_x512_loadf_i64_16(const void *p, int64_t s, int64_t o, int64_t b) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int64_t ra[32];
+    { int64_t ra[32];
     gs_xlanes_ldf(ra, a, s, ~0ull, 32, sizeof(ra[0]));
-    return gs_x512_load_i64_16(ra);
+    return gs_x512_load_i64_16(ra); }
 }
 #define gs_x512_loadf_u64_16 gs_x512_loadf_i64_16
 GS_X512_F gs_x512_v_f32_16 gs_x512_loadf_f32_16(const void *p, int64_t s, int64_t o, int64_t b) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    float ra[32];
+    { float ra[32];
     gs_xlanes_ldf(ra, a, s, ~0ull, 32, sizeof(ra[0]));
-    return gs_x512_load_f32_16(ra);
+    return gs_x512_load_f32_16(ra); }
 }
 GS_X512_F gs_x512_v_f64_16 gs_x512_loadf_f64_16(const void *p, int64_t s, int64_t o, int64_t b) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    double ra[32];
+    { double ra[32];
     gs_xlanes_ldf(ra, a, s, ~0ull, 32, sizeof(ra[0]));
-    return gs_x512_load_f64_16(ra);
+    return gs_x512_load_f64_16(ra); }
 }
 GS_X512_F gs_x512_v_i8_16 gs_x512_loadf_m_i8_16(const void *p, int64_t s, int64_t o, int64_t b, int64_t n, gs_x512_m_16 m) {
     int8_t ra[32];
@@ -39185,83 +39869,95 @@ GS_X512_F gs_x512_v_f64_16 gs_x512_loadf_m_f64_16(const void *p, int64_t s, int6
 }
 GS_X512_F void gs_x512_storef_i8_16(void *p, int64_t s, int64_t o, int64_t b, gs_x512_v_i8_16 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int8_t va[32];
+    { int8_t va[32];
     gs_x512_store_i8_16(va, v);
     gs_xlanes_stf(a, s, va, ~0ull, 32, sizeof(va[0]));
+    }
 }
 #define gs_x512_storef_u8_16 gs_x512_storef_i8_16
 GS_X512_F void gs_x512_storef_i16_16(void *p, int64_t s, int64_t o, int64_t b, gs_x512_v_i16_16 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int16_t va[32];
+    { int16_t va[32];
     gs_x512_store_i16_16(va, v);
     gs_xlanes_stf(a, s, va, ~0ull, 32, sizeof(va[0]));
+    }
 }
 #define gs_x512_storef_u16_16 gs_x512_storef_i16_16
 GS_X512_F void gs_x512_storef_i32_16(void *p, int64_t s, int64_t o, int64_t b, gs_x512_v_i32_16 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int32_t va[32];
+    { int32_t va[32];
     gs_x512_store_i32_16(va, v);
     gs_xlanes_stf(a, s, va, ~0ull, 32, sizeof(va[0]));
+    }
 }
 #define gs_x512_storef_u32_16 gs_x512_storef_i32_16
 GS_X512_F void gs_x512_storef_i64_16(void *p, int64_t s, int64_t o, int64_t b, gs_x512_v_i64_16 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int64_t va[32];
+    { int64_t va[32];
     gs_x512_store_i64_16(va, v);
     gs_xlanes_stf(a, s, va, ~0ull, 32, sizeof(va[0]));
+    }
 }
 #define gs_x512_storef_u64_16 gs_x512_storef_i64_16
 GS_X512_F void gs_x512_storef_f32_16(void *p, int64_t s, int64_t o, int64_t b, gs_x512_v_f32_16 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    float va[32];
+    { float va[32];
     gs_x512_store_f32_16(va, v);
     gs_xlanes_stf(a, s, va, ~0ull, 32, sizeof(va[0]));
+    }
 }
 GS_X512_F void gs_x512_storef_f64_16(void *p, int64_t s, int64_t o, int64_t b, gs_x512_v_f64_16 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    double va[32];
+    { double va[32];
     gs_x512_store_f64_16(va, v);
     gs_xlanes_stf(a, s, va, ~0ull, 32, sizeof(va[0]));
+    }
 }
 GS_X512_F void gs_x512_storef_m_i8_16(void *p, int64_t s, int64_t o, int64_t b, gs_x512_m_16 m, gs_x512_v_i8_16 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int8_t va[32];
+    { int8_t va[32];
     gs_x512_store_i8_16(va, v);
     gs_xlanes_stf(a, s, va, gs_x512_mbits_16(m), 32, sizeof(va[0]));
+    }
 }
 #define gs_x512_storef_m_u8_16 gs_x512_storef_m_i8_16
 GS_X512_F void gs_x512_storef_m_i16_16(void *p, int64_t s, int64_t o, int64_t b, gs_x512_m_16 m, gs_x512_v_i16_16 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int16_t va[32];
+    { int16_t va[32];
     gs_x512_store_i16_16(va, v);
     gs_xlanes_stf(a, s, va, gs_x512_mbits_16(m), 32, sizeof(va[0]));
+    }
 }
 #define gs_x512_storef_m_u16_16 gs_x512_storef_m_i16_16
 GS_X512_F void gs_x512_storef_m_i32_16(void *p, int64_t s, int64_t o, int64_t b, gs_x512_m_16 m, gs_x512_v_i32_16 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int32_t va[32];
+    { int32_t va[32];
     gs_x512_store_i32_16(va, v);
     gs_xlanes_stf(a, s, va, gs_x512_mbits_16(m), 32, sizeof(va[0]));
+    }
 }
 #define gs_x512_storef_m_u32_16 gs_x512_storef_m_i32_16
 GS_X512_F void gs_x512_storef_m_i64_16(void *p, int64_t s, int64_t o, int64_t b, gs_x512_m_16 m, gs_x512_v_i64_16 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int64_t va[32];
+    { int64_t va[32];
     gs_x512_store_i64_16(va, v);
     gs_xlanes_stf(a, s, va, gs_x512_mbits_16(m), 32, sizeof(va[0]));
+    }
 }
 #define gs_x512_storef_m_u64_16 gs_x512_storef_m_i64_16
 GS_X512_F void gs_x512_storef_m_f32_16(void *p, int64_t s, int64_t o, int64_t b, gs_x512_m_16 m, gs_x512_v_f32_16 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    float va[32];
+    { float va[32];
     gs_x512_store_f32_16(va, v);
     gs_xlanes_stf(a, s, va, gs_x512_mbits_16(m), 32, sizeof(va[0]));
+    }
 }
 GS_X512_F void gs_x512_storef_m_f64_16(void *p, int64_t s, int64_t o, int64_t b, gs_x512_m_16 m, gs_x512_v_f64_16 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    double va[32];
+    { double va[32];
     gs_x512_store_f64_16(va, v);
     gs_xlanes_stf(a, s, va, gs_x512_mbits_16(m), 32, sizeof(va[0]));
+    }
 }
 #define gs_x512_conv_i8_i8_16(x) (x)
 #define gs_x512_conv_i8_u8_16(x) (x)
@@ -42550,43 +43246,41 @@ GS_X512_F gs_x512_v_f64_32 gs_x512_trunc_f64_32(gs_x512_v_f64_32 a) {
 }
 GS_X512_F gs_x512_v_i8_32 gs_x512_loadf_i8_32(const void *p, int64_t s, int64_t o, int64_t b) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int8_t ra[16];
+    { int8_t ra[16];
     for (int l = 0; l < 16; l++) memcpy(&ra[l], (const void *)(a + (uintptr_t)l * (uintptr_t)s), sizeof(ra[0]));
-    return gs_x512_load_i8_32(ra);
+    return gs_x512_load_i8_32(ra); }
 }
 #define gs_x512_loadf_u8_32 gs_x512_loadf_i8_32
 GS_X512_F gs_x512_v_i16_32 gs_x512_loadf_i16_32(const void *p, int64_t s, int64_t o, int64_t b) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int16_t ra[16];
+    { int16_t ra[16];
     for (int l = 0; l < 16; l++) memcpy(&ra[l], (const void *)(a + (uintptr_t)l * (uintptr_t)s), sizeof(ra[0]));
-    return gs_x512_load_i16_32(ra);
+    return gs_x512_load_i16_32(ra); }
 }
 #define gs_x512_loadf_u16_32 gs_x512_loadf_i16_32
 GS_X512_F gs_x512_v_i32_32 gs_x512_loadf_i32_32(const void *p, int64_t s, int64_t o, int64_t b) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int32_t ra[16];
-    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const void *)(a + (uintptr_t)l * (uintptr_t)s), sizeof(ra[0]));
-    return gs_x512_load_i32_32(ra);
+    return _mm512_setr_epi32(gs_xld32((a + 0u * (uintptr_t)s)), gs_xld32((a + 1u * (uintptr_t)s)), gs_xld32((a + 2u * (uintptr_t)s)), gs_xld32((a + 3u * (uintptr_t)s)), gs_xld32((a + 4u * (uintptr_t)s)), gs_xld32((a + 5u * (uintptr_t)s)), gs_xld32((a + 6u * (uintptr_t)s)), gs_xld32((a + 7u * (uintptr_t)s)), gs_xld32((a + 8u * (uintptr_t)s)), gs_xld32((a + 9u * (uintptr_t)s)), gs_xld32((a + 10u * (uintptr_t)s)), gs_xld32((a + 11u * (uintptr_t)s)), gs_xld32((a + 12u * (uintptr_t)s)), gs_xld32((a + 13u * (uintptr_t)s)), gs_xld32((a + 14u * (uintptr_t)s)), gs_xld32((a + 15u * (uintptr_t)s)));
 }
 #define gs_x512_loadf_u32_32 gs_x512_loadf_i32_32
 GS_X512_F gs_x512_v_i64_32 gs_x512_loadf_i64_32(const void *p, int64_t s, int64_t o, int64_t b) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int64_t ra[16];
-    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const void *)(a + (uintptr_t)l * (uintptr_t)s), sizeof(ra[0]));
-    return gs_x512_load_i64_32(ra);
+    gs_x512_v_i64_32 r;
+    r.r0 = _mm512_setr_epi64(gs_xld64((a + 0u * (uintptr_t)s)), gs_xld64((a + 1u * (uintptr_t)s)), gs_xld64((a + 2u * (uintptr_t)s)), gs_xld64((a + 3u * (uintptr_t)s)), gs_xld64((a + 4u * (uintptr_t)s)), gs_xld64((a + 5u * (uintptr_t)s)), gs_xld64((a + 6u * (uintptr_t)s)), gs_xld64((a + 7u * (uintptr_t)s)));
+    r.r1 = _mm512_setr_epi64(gs_xld64((a + 8u * (uintptr_t)s)), gs_xld64((a + 9u * (uintptr_t)s)), gs_xld64((a + 10u * (uintptr_t)s)), gs_xld64((a + 11u * (uintptr_t)s)), gs_xld64((a + 12u * (uintptr_t)s)), gs_xld64((a + 13u * (uintptr_t)s)), gs_xld64((a + 14u * (uintptr_t)s)), gs_xld64((a + 15u * (uintptr_t)s)));
+    return r;
 }
 #define gs_x512_loadf_u64_32 gs_x512_loadf_i64_32
 GS_X512_F gs_x512_v_f32_32 gs_x512_loadf_f32_32(const void *p, int64_t s, int64_t o, int64_t b) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    float ra[16];
-    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const void *)(a + (uintptr_t)l * (uintptr_t)s), sizeof(ra[0]));
-    return gs_x512_load_f32_32(ra);
+    return _mm512_setr_ps(gs_xld32f((a + 0u * (uintptr_t)s)), gs_xld32f((a + 1u * (uintptr_t)s)), gs_xld32f((a + 2u * (uintptr_t)s)), gs_xld32f((a + 3u * (uintptr_t)s)), gs_xld32f((a + 4u * (uintptr_t)s)), gs_xld32f((a + 5u * (uintptr_t)s)), gs_xld32f((a + 6u * (uintptr_t)s)), gs_xld32f((a + 7u * (uintptr_t)s)), gs_xld32f((a + 8u * (uintptr_t)s)), gs_xld32f((a + 9u * (uintptr_t)s)), gs_xld32f((a + 10u * (uintptr_t)s)), gs_xld32f((a + 11u * (uintptr_t)s)), gs_xld32f((a + 12u * (uintptr_t)s)), gs_xld32f((a + 13u * (uintptr_t)s)), gs_xld32f((a + 14u * (uintptr_t)s)), gs_xld32f((a + 15u * (uintptr_t)s)));
 }
 GS_X512_F gs_x512_v_f64_32 gs_x512_loadf_f64_32(const void *p, int64_t s, int64_t o, int64_t b) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    double ra[16];
-    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const void *)(a + (uintptr_t)l * (uintptr_t)s), sizeof(ra[0]));
-    return gs_x512_load_f64_32(ra);
+    gs_x512_v_f64_32 r;
+    r.r0 = _mm512_setr_pd(gs_xld64f((a + 0u * (uintptr_t)s)), gs_xld64f((a + 1u * (uintptr_t)s)), gs_xld64f((a + 2u * (uintptr_t)s)), gs_xld64f((a + 3u * (uintptr_t)s)), gs_xld64f((a + 4u * (uintptr_t)s)), gs_xld64f((a + 5u * (uintptr_t)s)), gs_xld64f((a + 6u * (uintptr_t)s)), gs_xld64f((a + 7u * (uintptr_t)s)));
+    r.r1 = _mm512_setr_pd(gs_xld64f((a + 8u * (uintptr_t)s)), gs_xld64f((a + 9u * (uintptr_t)s)), gs_xld64f((a + 10u * (uintptr_t)s)), gs_xld64f((a + 11u * (uintptr_t)s)), gs_xld64f((a + 12u * (uintptr_t)s)), gs_xld64f((a + 13u * (uintptr_t)s)), gs_xld64f((a + 14u * (uintptr_t)s)), gs_xld64f((a + 15u * (uintptr_t)s)));
+    return r;
 }
 GS_X512_F gs_x512_v_i8_32 gs_x512_loadf_m_i8_32(const void *p, int64_t s, int64_t o, int64_t b, int64_t n, gs_x512_m_32 m) {
     int8_t ra[16];
@@ -42630,89 +43324,257 @@ GS_X512_F gs_x512_v_f64_32 gs_x512_loadf_m_f64_32(const void *p, int64_t s, int6
 }
 GS_X512_F void gs_x512_storef_i8_32(void *p, int64_t s, int64_t o, int64_t b, gs_x512_v_i8_32 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int8_t va[16];
+    { int8_t va[16];
     gs_x512_store_i8_32(va, v);
     for (int l = 0; l < 16; l++) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    }
 }
 #define gs_x512_storef_u8_32 gs_x512_storef_i8_32
 GS_X512_F void gs_x512_storef_i16_32(void *p, int64_t s, int64_t o, int64_t b, gs_x512_v_i16_32 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int16_t va[16];
+    { int16_t va[16];
     gs_x512_store_i16_32(va, v);
     for (int l = 0; l < 16; l++) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    }
 }
 #define gs_x512_storef_u16_32 gs_x512_storef_i16_32
 GS_X512_F void gs_x512_storef_i32_32(void *p, int64_t s, int64_t o, int64_t b, gs_x512_v_i32_32 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int32_t va[16];
-    gs_x512_store_i32_32(va, v);
-    for (int l = 0; l < 16; l++) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    __m512i t1 = v;
+    __m128i t2 = _mm512_castsi512_si128(t1);
+    gs_xst32((a + 0u * (uintptr_t)s), _mm_cvtsi128_si32(t2));
+    gs_xst32((a + 1u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t2, 85)));
+    gs_xst32((a + 2u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t2, 170)));
+    gs_xst32((a + 3u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t2, 255)));
+    __m128i t3 = _mm512_extracti32x4_epi32(t1, 1);
+    gs_xst32((a + 4u * (uintptr_t)s), _mm_cvtsi128_si32(t3));
+    gs_xst32((a + 5u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t3, 85)));
+    gs_xst32((a + 6u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t3, 170)));
+    gs_xst32((a + 7u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t3, 255)));
+    __m128i t4 = _mm512_extracti32x4_epi32(t1, 2);
+    gs_xst32((a + 8u * (uintptr_t)s), _mm_cvtsi128_si32(t4));
+    gs_xst32((a + 9u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t4, 85)));
+    gs_xst32((a + 10u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t4, 170)));
+    gs_xst32((a + 11u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t4, 255)));
+    __m128i t5 = _mm512_extracti32x4_epi32(t1, 3);
+    gs_xst32((a + 12u * (uintptr_t)s), _mm_cvtsi128_si32(t5));
+    gs_xst32((a + 13u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t5, 85)));
+    gs_xst32((a + 14u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t5, 170)));
+    gs_xst32((a + 15u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t5, 255)));
 }
 #define gs_x512_storef_u32_32 gs_x512_storef_i32_32
 GS_X512_F void gs_x512_storef_i64_32(void *p, int64_t s, int64_t o, int64_t b, gs_x512_v_i64_32 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int64_t va[16];
-    gs_x512_store_i64_32(va, v);
-    for (int l = 0; l < 16; l++) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    __m512i t1 = v.r0;
+    __m512i t2 = v.r1;
+    __m128i t3 = _mm512_castsi512_si128(t1);
+    _mm_storel_epi64((__m128i *)(a + 0u * (uintptr_t)s), t3);
+    _mm_storel_epi64((__m128i *)(a + 1u * (uintptr_t)s), _mm_unpackhi_epi64(t3, t3));
+    __m128i t4 = _mm512_extracti32x4_epi32(t1, 1);
+    _mm_storel_epi64((__m128i *)(a + 2u * (uintptr_t)s), t4);
+    _mm_storel_epi64((__m128i *)(a + 3u * (uintptr_t)s), _mm_unpackhi_epi64(t4, t4));
+    __m128i t5 = _mm512_extracti32x4_epi32(t1, 2);
+    _mm_storel_epi64((__m128i *)(a + 4u * (uintptr_t)s), t5);
+    _mm_storel_epi64((__m128i *)(a + 5u * (uintptr_t)s), _mm_unpackhi_epi64(t5, t5));
+    __m128i t6 = _mm512_extracti32x4_epi32(t1, 3);
+    _mm_storel_epi64((__m128i *)(a + 6u * (uintptr_t)s), t6);
+    _mm_storel_epi64((__m128i *)(a + 7u * (uintptr_t)s), _mm_unpackhi_epi64(t6, t6));
+    __m128i t7 = _mm512_castsi512_si128(t2);
+    _mm_storel_epi64((__m128i *)(a + 8u * (uintptr_t)s), t7);
+    _mm_storel_epi64((__m128i *)(a + 9u * (uintptr_t)s), _mm_unpackhi_epi64(t7, t7));
+    __m128i t8 = _mm512_extracti32x4_epi32(t2, 1);
+    _mm_storel_epi64((__m128i *)(a + 10u * (uintptr_t)s), t8);
+    _mm_storel_epi64((__m128i *)(a + 11u * (uintptr_t)s), _mm_unpackhi_epi64(t8, t8));
+    __m128i t9 = _mm512_extracti32x4_epi32(t2, 2);
+    _mm_storel_epi64((__m128i *)(a + 12u * (uintptr_t)s), t9);
+    _mm_storel_epi64((__m128i *)(a + 13u * (uintptr_t)s), _mm_unpackhi_epi64(t9, t9));
+    __m128i t10 = _mm512_extracti32x4_epi32(t2, 3);
+    _mm_storel_epi64((__m128i *)(a + 14u * (uintptr_t)s), t10);
+    _mm_storel_epi64((__m128i *)(a + 15u * (uintptr_t)s), _mm_unpackhi_epi64(t10, t10));
 }
 #define gs_x512_storef_u64_32 gs_x512_storef_i64_32
 GS_X512_F void gs_x512_storef_f32_32(void *p, int64_t s, int64_t o, int64_t b, gs_x512_v_f32_32 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    float va[16];
-    gs_x512_store_f32_32(va, v);
-    for (int l = 0; l < 16; l++) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    __m512i t1 = _mm512_castps_si512(v);
+    __m128i t2 = _mm512_castsi512_si128(t1);
+    gs_xst32((a + 0u * (uintptr_t)s), _mm_cvtsi128_si32(t2));
+    gs_xst32((a + 1u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t2, 85)));
+    gs_xst32((a + 2u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t2, 170)));
+    gs_xst32((a + 3u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t2, 255)));
+    __m128i t3 = _mm512_extracti32x4_epi32(t1, 1);
+    gs_xst32((a + 4u * (uintptr_t)s), _mm_cvtsi128_si32(t3));
+    gs_xst32((a + 5u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t3, 85)));
+    gs_xst32((a + 6u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t3, 170)));
+    gs_xst32((a + 7u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t3, 255)));
+    __m128i t4 = _mm512_extracti32x4_epi32(t1, 2);
+    gs_xst32((a + 8u * (uintptr_t)s), _mm_cvtsi128_si32(t4));
+    gs_xst32((a + 9u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t4, 85)));
+    gs_xst32((a + 10u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t4, 170)));
+    gs_xst32((a + 11u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t4, 255)));
+    __m128i t5 = _mm512_extracti32x4_epi32(t1, 3);
+    gs_xst32((a + 12u * (uintptr_t)s), _mm_cvtsi128_si32(t5));
+    gs_xst32((a + 13u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t5, 85)));
+    gs_xst32((a + 14u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t5, 170)));
+    gs_xst32((a + 15u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t5, 255)));
 }
 GS_X512_F void gs_x512_storef_f64_32(void *p, int64_t s, int64_t o, int64_t b, gs_x512_v_f64_32 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    double va[16];
-    gs_x512_store_f64_32(va, v);
-    for (int l = 0; l < 16; l++) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    __m512i t1 = _mm512_castpd_si512(v.r0);
+    __m512i t2 = _mm512_castpd_si512(v.r1);
+    __m128i t3 = _mm512_castsi512_si128(t1);
+    _mm_storel_epi64((__m128i *)(a + 0u * (uintptr_t)s), t3);
+    _mm_storel_epi64((__m128i *)(a + 1u * (uintptr_t)s), _mm_unpackhi_epi64(t3, t3));
+    __m128i t4 = _mm512_extracti32x4_epi32(t1, 1);
+    _mm_storel_epi64((__m128i *)(a + 2u * (uintptr_t)s), t4);
+    _mm_storel_epi64((__m128i *)(a + 3u * (uintptr_t)s), _mm_unpackhi_epi64(t4, t4));
+    __m128i t5 = _mm512_extracti32x4_epi32(t1, 2);
+    _mm_storel_epi64((__m128i *)(a + 4u * (uintptr_t)s), t5);
+    _mm_storel_epi64((__m128i *)(a + 5u * (uintptr_t)s), _mm_unpackhi_epi64(t5, t5));
+    __m128i t6 = _mm512_extracti32x4_epi32(t1, 3);
+    _mm_storel_epi64((__m128i *)(a + 6u * (uintptr_t)s), t6);
+    _mm_storel_epi64((__m128i *)(a + 7u * (uintptr_t)s), _mm_unpackhi_epi64(t6, t6));
+    __m128i t7 = _mm512_castsi512_si128(t2);
+    _mm_storel_epi64((__m128i *)(a + 8u * (uintptr_t)s), t7);
+    _mm_storel_epi64((__m128i *)(a + 9u * (uintptr_t)s), _mm_unpackhi_epi64(t7, t7));
+    __m128i t8 = _mm512_extracti32x4_epi32(t2, 1);
+    _mm_storel_epi64((__m128i *)(a + 10u * (uintptr_t)s), t8);
+    _mm_storel_epi64((__m128i *)(a + 11u * (uintptr_t)s), _mm_unpackhi_epi64(t8, t8));
+    __m128i t9 = _mm512_extracti32x4_epi32(t2, 2);
+    _mm_storel_epi64((__m128i *)(a + 12u * (uintptr_t)s), t9);
+    _mm_storel_epi64((__m128i *)(a + 13u * (uintptr_t)s), _mm_unpackhi_epi64(t9, t9));
+    __m128i t10 = _mm512_extracti32x4_epi32(t2, 3);
+    _mm_storel_epi64((__m128i *)(a + 14u * (uintptr_t)s), t10);
+    _mm_storel_epi64((__m128i *)(a + 15u * (uintptr_t)s), _mm_unpackhi_epi64(t10, t10));
 }
 GS_X512_F void gs_x512_storef_m_i8_32(void *p, int64_t s, int64_t o, int64_t b, gs_x512_m_32 m, gs_x512_v_i8_32 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int8_t va[16];
+    { int8_t va[16];
     gs_x512_store_i8_32(va, v);
     uint64_t mb = gs_x512_mbits_32(m);
     for (int l = 0; l < 16; l++) if ((mb >> l) & 1) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    }
 }
 #define gs_x512_storef_m_u8_32 gs_x512_storef_m_i8_32
 GS_X512_F void gs_x512_storef_m_i16_32(void *p, int64_t s, int64_t o, int64_t b, gs_x512_m_32 m, gs_x512_v_i16_32 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int16_t va[16];
+    { int16_t va[16];
     gs_x512_store_i16_32(va, v);
     uint64_t mb = gs_x512_mbits_32(m);
     for (int l = 0; l < 16; l++) if ((mb >> l) & 1) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    }
 }
 #define gs_x512_storef_m_u16_32 gs_x512_storef_m_i16_32
 GS_X512_F void gs_x512_storef_m_i32_32(void *p, int64_t s, int64_t o, int64_t b, gs_x512_m_32 m, gs_x512_v_i32_32 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int32_t va[16];
-    gs_x512_store_i32_32(va, v);
+    __m512i t1 = v;
     uint64_t mb = gs_x512_mbits_32(m);
-    for (int l = 0; l < 16; l++) if ((mb >> l) & 1) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    __m128i t2 = _mm512_castsi512_si128(t1);
+    if ((mb >> 0) & 1) gs_xst32((a + 0u * (uintptr_t)s), _mm_cvtsi128_si32(t2));
+    if ((mb >> 1) & 1) gs_xst32((a + 1u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t2, 85)));
+    if ((mb >> 2) & 1) gs_xst32((a + 2u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t2, 170)));
+    if ((mb >> 3) & 1) gs_xst32((a + 3u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t2, 255)));
+    __m128i t3 = _mm512_extracti32x4_epi32(t1, 1);
+    if ((mb >> 4) & 1) gs_xst32((a + 4u * (uintptr_t)s), _mm_cvtsi128_si32(t3));
+    if ((mb >> 5) & 1) gs_xst32((a + 5u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t3, 85)));
+    if ((mb >> 6) & 1) gs_xst32((a + 6u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t3, 170)));
+    if ((mb >> 7) & 1) gs_xst32((a + 7u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t3, 255)));
+    __m128i t4 = _mm512_extracti32x4_epi32(t1, 2);
+    if ((mb >> 8) & 1) gs_xst32((a + 8u * (uintptr_t)s), _mm_cvtsi128_si32(t4));
+    if ((mb >> 9) & 1) gs_xst32((a + 9u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t4, 85)));
+    if ((mb >> 10) & 1) gs_xst32((a + 10u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t4, 170)));
+    if ((mb >> 11) & 1) gs_xst32((a + 11u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t4, 255)));
+    __m128i t5 = _mm512_extracti32x4_epi32(t1, 3);
+    if ((mb >> 12) & 1) gs_xst32((a + 12u * (uintptr_t)s), _mm_cvtsi128_si32(t5));
+    if ((mb >> 13) & 1) gs_xst32((a + 13u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t5, 85)));
+    if ((mb >> 14) & 1) gs_xst32((a + 14u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t5, 170)));
+    if ((mb >> 15) & 1) gs_xst32((a + 15u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t5, 255)));
 }
 #define gs_x512_storef_m_u32_32 gs_x512_storef_m_i32_32
 GS_X512_F void gs_x512_storef_m_i64_32(void *p, int64_t s, int64_t o, int64_t b, gs_x512_m_32 m, gs_x512_v_i64_32 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int64_t va[16];
-    gs_x512_store_i64_32(va, v);
+    __m512i t1 = v.r0;
+    __m512i t2 = v.r1;
     uint64_t mb = gs_x512_mbits_32(m);
-    for (int l = 0; l < 16; l++) if ((mb >> l) & 1) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    __m128i t3 = _mm512_castsi512_si128(t1);
+    if ((mb >> 0) & 1) _mm_storel_epi64((__m128i *)(a + 0u * (uintptr_t)s), t3);
+    if ((mb >> 1) & 1) _mm_storel_epi64((__m128i *)(a + 1u * (uintptr_t)s), _mm_unpackhi_epi64(t3, t3));
+    __m128i t4 = _mm512_extracti32x4_epi32(t1, 1);
+    if ((mb >> 2) & 1) _mm_storel_epi64((__m128i *)(a + 2u * (uintptr_t)s), t4);
+    if ((mb >> 3) & 1) _mm_storel_epi64((__m128i *)(a + 3u * (uintptr_t)s), _mm_unpackhi_epi64(t4, t4));
+    __m128i t5 = _mm512_extracti32x4_epi32(t1, 2);
+    if ((mb >> 4) & 1) _mm_storel_epi64((__m128i *)(a + 4u * (uintptr_t)s), t5);
+    if ((mb >> 5) & 1) _mm_storel_epi64((__m128i *)(a + 5u * (uintptr_t)s), _mm_unpackhi_epi64(t5, t5));
+    __m128i t6 = _mm512_extracti32x4_epi32(t1, 3);
+    if ((mb >> 6) & 1) _mm_storel_epi64((__m128i *)(a + 6u * (uintptr_t)s), t6);
+    if ((mb >> 7) & 1) _mm_storel_epi64((__m128i *)(a + 7u * (uintptr_t)s), _mm_unpackhi_epi64(t6, t6));
+    __m128i t7 = _mm512_castsi512_si128(t2);
+    if ((mb >> 8) & 1) _mm_storel_epi64((__m128i *)(a + 8u * (uintptr_t)s), t7);
+    if ((mb >> 9) & 1) _mm_storel_epi64((__m128i *)(a + 9u * (uintptr_t)s), _mm_unpackhi_epi64(t7, t7));
+    __m128i t8 = _mm512_extracti32x4_epi32(t2, 1);
+    if ((mb >> 10) & 1) _mm_storel_epi64((__m128i *)(a + 10u * (uintptr_t)s), t8);
+    if ((mb >> 11) & 1) _mm_storel_epi64((__m128i *)(a + 11u * (uintptr_t)s), _mm_unpackhi_epi64(t8, t8));
+    __m128i t9 = _mm512_extracti32x4_epi32(t2, 2);
+    if ((mb >> 12) & 1) _mm_storel_epi64((__m128i *)(a + 12u * (uintptr_t)s), t9);
+    if ((mb >> 13) & 1) _mm_storel_epi64((__m128i *)(a + 13u * (uintptr_t)s), _mm_unpackhi_epi64(t9, t9));
+    __m128i t10 = _mm512_extracti32x4_epi32(t2, 3);
+    if ((mb >> 14) & 1) _mm_storel_epi64((__m128i *)(a + 14u * (uintptr_t)s), t10);
+    if ((mb >> 15) & 1) _mm_storel_epi64((__m128i *)(a + 15u * (uintptr_t)s), _mm_unpackhi_epi64(t10, t10));
 }
 #define gs_x512_storef_m_u64_32 gs_x512_storef_m_i64_32
 GS_X512_F void gs_x512_storef_m_f32_32(void *p, int64_t s, int64_t o, int64_t b, gs_x512_m_32 m, gs_x512_v_f32_32 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    float va[16];
-    gs_x512_store_f32_32(va, v);
+    __m512i t1 = _mm512_castps_si512(v);
     uint64_t mb = gs_x512_mbits_32(m);
-    for (int l = 0; l < 16; l++) if ((mb >> l) & 1) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    __m128i t2 = _mm512_castsi512_si128(t1);
+    if ((mb >> 0) & 1) gs_xst32((a + 0u * (uintptr_t)s), _mm_cvtsi128_si32(t2));
+    if ((mb >> 1) & 1) gs_xst32((a + 1u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t2, 85)));
+    if ((mb >> 2) & 1) gs_xst32((a + 2u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t2, 170)));
+    if ((mb >> 3) & 1) gs_xst32((a + 3u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t2, 255)));
+    __m128i t3 = _mm512_extracti32x4_epi32(t1, 1);
+    if ((mb >> 4) & 1) gs_xst32((a + 4u * (uintptr_t)s), _mm_cvtsi128_si32(t3));
+    if ((mb >> 5) & 1) gs_xst32((a + 5u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t3, 85)));
+    if ((mb >> 6) & 1) gs_xst32((a + 6u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t3, 170)));
+    if ((mb >> 7) & 1) gs_xst32((a + 7u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t3, 255)));
+    __m128i t4 = _mm512_extracti32x4_epi32(t1, 2);
+    if ((mb >> 8) & 1) gs_xst32((a + 8u * (uintptr_t)s), _mm_cvtsi128_si32(t4));
+    if ((mb >> 9) & 1) gs_xst32((a + 9u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t4, 85)));
+    if ((mb >> 10) & 1) gs_xst32((a + 10u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t4, 170)));
+    if ((mb >> 11) & 1) gs_xst32((a + 11u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t4, 255)));
+    __m128i t5 = _mm512_extracti32x4_epi32(t1, 3);
+    if ((mb >> 12) & 1) gs_xst32((a + 12u * (uintptr_t)s), _mm_cvtsi128_si32(t5));
+    if ((mb >> 13) & 1) gs_xst32((a + 13u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t5, 85)));
+    if ((mb >> 14) & 1) gs_xst32((a + 14u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t5, 170)));
+    if ((mb >> 15) & 1) gs_xst32((a + 15u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t5, 255)));
 }
 GS_X512_F void gs_x512_storef_m_f64_32(void *p, int64_t s, int64_t o, int64_t b, gs_x512_m_32 m, gs_x512_v_f64_32 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    double va[16];
-    gs_x512_store_f64_32(va, v);
+    __m512i t1 = _mm512_castpd_si512(v.r0);
+    __m512i t2 = _mm512_castpd_si512(v.r1);
     uint64_t mb = gs_x512_mbits_32(m);
-    for (int l = 0; l < 16; l++) if ((mb >> l) & 1) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    __m128i t3 = _mm512_castsi512_si128(t1);
+    if ((mb >> 0) & 1) _mm_storel_epi64((__m128i *)(a + 0u * (uintptr_t)s), t3);
+    if ((mb >> 1) & 1) _mm_storel_epi64((__m128i *)(a + 1u * (uintptr_t)s), _mm_unpackhi_epi64(t3, t3));
+    __m128i t4 = _mm512_extracti32x4_epi32(t1, 1);
+    if ((mb >> 2) & 1) _mm_storel_epi64((__m128i *)(a + 2u * (uintptr_t)s), t4);
+    if ((mb >> 3) & 1) _mm_storel_epi64((__m128i *)(a + 3u * (uintptr_t)s), _mm_unpackhi_epi64(t4, t4));
+    __m128i t5 = _mm512_extracti32x4_epi32(t1, 2);
+    if ((mb >> 4) & 1) _mm_storel_epi64((__m128i *)(a + 4u * (uintptr_t)s), t5);
+    if ((mb >> 5) & 1) _mm_storel_epi64((__m128i *)(a + 5u * (uintptr_t)s), _mm_unpackhi_epi64(t5, t5));
+    __m128i t6 = _mm512_extracti32x4_epi32(t1, 3);
+    if ((mb >> 6) & 1) _mm_storel_epi64((__m128i *)(a + 6u * (uintptr_t)s), t6);
+    if ((mb >> 7) & 1) _mm_storel_epi64((__m128i *)(a + 7u * (uintptr_t)s), _mm_unpackhi_epi64(t6, t6));
+    __m128i t7 = _mm512_castsi512_si128(t2);
+    if ((mb >> 8) & 1) _mm_storel_epi64((__m128i *)(a + 8u * (uintptr_t)s), t7);
+    if ((mb >> 9) & 1) _mm_storel_epi64((__m128i *)(a + 9u * (uintptr_t)s), _mm_unpackhi_epi64(t7, t7));
+    __m128i t8 = _mm512_extracti32x4_epi32(t2, 1);
+    if ((mb >> 10) & 1) _mm_storel_epi64((__m128i *)(a + 10u * (uintptr_t)s), t8);
+    if ((mb >> 11) & 1) _mm_storel_epi64((__m128i *)(a + 11u * (uintptr_t)s), _mm_unpackhi_epi64(t8, t8));
+    __m128i t9 = _mm512_extracti32x4_epi32(t2, 2);
+    if ((mb >> 12) & 1) _mm_storel_epi64((__m128i *)(a + 12u * (uintptr_t)s), t9);
+    if ((mb >> 13) & 1) _mm_storel_epi64((__m128i *)(a + 13u * (uintptr_t)s), _mm_unpackhi_epi64(t9, t9));
+    __m128i t10 = _mm512_extracti32x4_epi32(t2, 3);
+    if ((mb >> 14) & 1) _mm_storel_epi64((__m128i *)(a + 14u * (uintptr_t)s), t10);
+    if ((mb >> 15) & 1) _mm_storel_epi64((__m128i *)(a + 15u * (uintptr_t)s), _mm_unpackhi_epi64(t10, t10));
 }
 #define gs_x512_conv_i8_i8_32(x) (x)
 #define gs_x512_conv_i8_u8_32(x) (x)
@@ -46018,43 +46880,35 @@ GS_X512_F gs_x512_v_f64_64 gs_x512_trunc_f64_64(gs_x512_v_f64_64 a) {
 }
 GS_X512_F gs_x512_v_i8_64 gs_x512_loadf_i8_64(const void *p, int64_t s, int64_t o, int64_t b) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int8_t ra[8];
+    { int8_t ra[8];
     for (int l = 0; l < 8; l++) memcpy(&ra[l], (const void *)(a + (uintptr_t)l * (uintptr_t)s), sizeof(ra[0]));
-    return gs_x512_load_i8_64(ra);
+    return gs_x512_load_i8_64(ra); }
 }
 #define gs_x512_loadf_u8_64 gs_x512_loadf_i8_64
 GS_X512_F gs_x512_v_i16_64 gs_x512_loadf_i16_64(const void *p, int64_t s, int64_t o, int64_t b) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int16_t ra[8];
+    { int16_t ra[8];
     for (int l = 0; l < 8; l++) memcpy(&ra[l], (const void *)(a + (uintptr_t)l * (uintptr_t)s), sizeof(ra[0]));
-    return gs_x512_load_i16_64(ra);
+    return gs_x512_load_i16_64(ra); }
 }
 #define gs_x512_loadf_u16_64 gs_x512_loadf_i16_64
 GS_X512_F gs_x512_v_i32_64 gs_x512_loadf_i32_64(const void *p, int64_t s, int64_t o, int64_t b) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int32_t ra[8];
-    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const void *)(a + (uintptr_t)l * (uintptr_t)s), sizeof(ra[0]));
-    return gs_x512_load_i32_64(ra);
+    return _mm256_setr_epi32(gs_xld32((a + 0u * (uintptr_t)s)), gs_xld32((a + 1u * (uintptr_t)s)), gs_xld32((a + 2u * (uintptr_t)s)), gs_xld32((a + 3u * (uintptr_t)s)), gs_xld32((a + 4u * (uintptr_t)s)), gs_xld32((a + 5u * (uintptr_t)s)), gs_xld32((a + 6u * (uintptr_t)s)), gs_xld32((a + 7u * (uintptr_t)s)));
 }
 #define gs_x512_loadf_u32_64 gs_x512_loadf_i32_64
 GS_X512_F gs_x512_v_i64_64 gs_x512_loadf_i64_64(const void *p, int64_t s, int64_t o, int64_t b) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int64_t ra[8];
-    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const void *)(a + (uintptr_t)l * (uintptr_t)s), sizeof(ra[0]));
-    return gs_x512_load_i64_64(ra);
+    return _mm512_setr_epi64(gs_xld64((a + 0u * (uintptr_t)s)), gs_xld64((a + 1u * (uintptr_t)s)), gs_xld64((a + 2u * (uintptr_t)s)), gs_xld64((a + 3u * (uintptr_t)s)), gs_xld64((a + 4u * (uintptr_t)s)), gs_xld64((a + 5u * (uintptr_t)s)), gs_xld64((a + 6u * (uintptr_t)s)), gs_xld64((a + 7u * (uintptr_t)s)));
 }
 #define gs_x512_loadf_u64_64 gs_x512_loadf_i64_64
 GS_X512_F gs_x512_v_f32_64 gs_x512_loadf_f32_64(const void *p, int64_t s, int64_t o, int64_t b) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    float ra[8];
-    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const void *)(a + (uintptr_t)l * (uintptr_t)s), sizeof(ra[0]));
-    return gs_x512_load_f32_64(ra);
+    return _mm256_setr_ps(gs_xld32f((a + 0u * (uintptr_t)s)), gs_xld32f((a + 1u * (uintptr_t)s)), gs_xld32f((a + 2u * (uintptr_t)s)), gs_xld32f((a + 3u * (uintptr_t)s)), gs_xld32f((a + 4u * (uintptr_t)s)), gs_xld32f((a + 5u * (uintptr_t)s)), gs_xld32f((a + 6u * (uintptr_t)s)), gs_xld32f((a + 7u * (uintptr_t)s)));
 }
 GS_X512_F gs_x512_v_f64_64 gs_x512_loadf_f64_64(const void *p, int64_t s, int64_t o, int64_t b) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    double ra[8];
-    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const void *)(a + (uintptr_t)l * (uintptr_t)s), sizeof(ra[0]));
-    return gs_x512_load_f64_64(ra);
+    return _mm512_setr_pd(gs_xld64f((a + 0u * (uintptr_t)s)), gs_xld64f((a + 1u * (uintptr_t)s)), gs_xld64f((a + 2u * (uintptr_t)s)), gs_xld64f((a + 3u * (uintptr_t)s)), gs_xld64f((a + 4u * (uintptr_t)s)), gs_xld64f((a + 5u * (uintptr_t)s)), gs_xld64f((a + 6u * (uintptr_t)s)), gs_xld64f((a + 7u * (uintptr_t)s)));
 }
 GS_X512_F gs_x512_v_i8_64 gs_x512_loadf_m_i8_64(const void *p, int64_t s, int64_t o, int64_t b, int64_t n, gs_x512_m_64 m) {
     int8_t ra[8];
@@ -46098,89 +46952,165 @@ GS_X512_F gs_x512_v_f64_64 gs_x512_loadf_m_f64_64(const void *p, int64_t s, int6
 }
 GS_X512_F void gs_x512_storef_i8_64(void *p, int64_t s, int64_t o, int64_t b, gs_x512_v_i8_64 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int8_t va[8];
+    { int8_t va[8];
     gs_x512_store_i8_64(va, v);
     for (int l = 0; l < 8; l++) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    }
 }
 #define gs_x512_storef_u8_64 gs_x512_storef_i8_64
 GS_X512_F void gs_x512_storef_i16_64(void *p, int64_t s, int64_t o, int64_t b, gs_x512_v_i16_64 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int16_t va[8];
+    { int16_t va[8];
     gs_x512_store_i16_64(va, v);
     for (int l = 0; l < 8; l++) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    }
 }
 #define gs_x512_storef_u16_64 gs_x512_storef_i16_64
 GS_X512_F void gs_x512_storef_i32_64(void *p, int64_t s, int64_t o, int64_t b, gs_x512_v_i32_64 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int32_t va[8];
-    gs_x512_store_i32_64(va, v);
-    for (int l = 0; l < 8; l++) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    __m256i t1 = v;
+    __m128i t2 = _mm256_castsi256_si128(t1);
+    gs_xst32((a + 0u * (uintptr_t)s), _mm_cvtsi128_si32(t2));
+    gs_xst32((a + 1u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t2, 85)));
+    gs_xst32((a + 2u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t2, 170)));
+    gs_xst32((a + 3u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t2, 255)));
+    __m128i t3 = _mm256_extracti128_si256(t1, 1);
+    gs_xst32((a + 4u * (uintptr_t)s), _mm_cvtsi128_si32(t3));
+    gs_xst32((a + 5u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t3, 85)));
+    gs_xst32((a + 6u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t3, 170)));
+    gs_xst32((a + 7u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t3, 255)));
 }
 #define gs_x512_storef_u32_64 gs_x512_storef_i32_64
 GS_X512_F void gs_x512_storef_i64_64(void *p, int64_t s, int64_t o, int64_t b, gs_x512_v_i64_64 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int64_t va[8];
-    gs_x512_store_i64_64(va, v);
-    for (int l = 0; l < 8; l++) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    __m512i t1 = v;
+    __m128i t2 = _mm512_castsi512_si128(t1);
+    _mm_storel_epi64((__m128i *)(a + 0u * (uintptr_t)s), t2);
+    _mm_storel_epi64((__m128i *)(a + 1u * (uintptr_t)s), _mm_unpackhi_epi64(t2, t2));
+    __m128i t3 = _mm512_extracti32x4_epi32(t1, 1);
+    _mm_storel_epi64((__m128i *)(a + 2u * (uintptr_t)s), t3);
+    _mm_storel_epi64((__m128i *)(a + 3u * (uintptr_t)s), _mm_unpackhi_epi64(t3, t3));
+    __m128i t4 = _mm512_extracti32x4_epi32(t1, 2);
+    _mm_storel_epi64((__m128i *)(a + 4u * (uintptr_t)s), t4);
+    _mm_storel_epi64((__m128i *)(a + 5u * (uintptr_t)s), _mm_unpackhi_epi64(t4, t4));
+    __m128i t5 = _mm512_extracti32x4_epi32(t1, 3);
+    _mm_storel_epi64((__m128i *)(a + 6u * (uintptr_t)s), t5);
+    _mm_storel_epi64((__m128i *)(a + 7u * (uintptr_t)s), _mm_unpackhi_epi64(t5, t5));
 }
 #define gs_x512_storef_u64_64 gs_x512_storef_i64_64
 GS_X512_F void gs_x512_storef_f32_64(void *p, int64_t s, int64_t o, int64_t b, gs_x512_v_f32_64 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    float va[8];
-    gs_x512_store_f32_64(va, v);
-    for (int l = 0; l < 8; l++) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    __m256i t1 = _mm256_castps_si256(v);
+    __m128i t2 = _mm256_castsi256_si128(t1);
+    gs_xst32((a + 0u * (uintptr_t)s), _mm_cvtsi128_si32(t2));
+    gs_xst32((a + 1u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t2, 85)));
+    gs_xst32((a + 2u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t2, 170)));
+    gs_xst32((a + 3u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t2, 255)));
+    __m128i t3 = _mm256_extracti128_si256(t1, 1);
+    gs_xst32((a + 4u * (uintptr_t)s), _mm_cvtsi128_si32(t3));
+    gs_xst32((a + 5u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t3, 85)));
+    gs_xst32((a + 6u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t3, 170)));
+    gs_xst32((a + 7u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t3, 255)));
 }
 GS_X512_F void gs_x512_storef_f64_64(void *p, int64_t s, int64_t o, int64_t b, gs_x512_v_f64_64 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    double va[8];
-    gs_x512_store_f64_64(va, v);
-    for (int l = 0; l < 8; l++) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    __m512i t1 = _mm512_castpd_si512(v);
+    __m128i t2 = _mm512_castsi512_si128(t1);
+    _mm_storel_epi64((__m128i *)(a + 0u * (uintptr_t)s), t2);
+    _mm_storel_epi64((__m128i *)(a + 1u * (uintptr_t)s), _mm_unpackhi_epi64(t2, t2));
+    __m128i t3 = _mm512_extracti32x4_epi32(t1, 1);
+    _mm_storel_epi64((__m128i *)(a + 2u * (uintptr_t)s), t3);
+    _mm_storel_epi64((__m128i *)(a + 3u * (uintptr_t)s), _mm_unpackhi_epi64(t3, t3));
+    __m128i t4 = _mm512_extracti32x4_epi32(t1, 2);
+    _mm_storel_epi64((__m128i *)(a + 4u * (uintptr_t)s), t4);
+    _mm_storel_epi64((__m128i *)(a + 5u * (uintptr_t)s), _mm_unpackhi_epi64(t4, t4));
+    __m128i t5 = _mm512_extracti32x4_epi32(t1, 3);
+    _mm_storel_epi64((__m128i *)(a + 6u * (uintptr_t)s), t5);
+    _mm_storel_epi64((__m128i *)(a + 7u * (uintptr_t)s), _mm_unpackhi_epi64(t5, t5));
 }
 GS_X512_F void gs_x512_storef_m_i8_64(void *p, int64_t s, int64_t o, int64_t b, gs_x512_m_64 m, gs_x512_v_i8_64 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int8_t va[8];
+    { int8_t va[8];
     gs_x512_store_i8_64(va, v);
     uint64_t mb = gs_x512_mbits_64(m);
     for (int l = 0; l < 8; l++) if ((mb >> l) & 1) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    }
 }
 #define gs_x512_storef_m_u8_64 gs_x512_storef_m_i8_64
 GS_X512_F void gs_x512_storef_m_i16_64(void *p, int64_t s, int64_t o, int64_t b, gs_x512_m_64 m, gs_x512_v_i16_64 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int16_t va[8];
+    { int16_t va[8];
     gs_x512_store_i16_64(va, v);
     uint64_t mb = gs_x512_mbits_64(m);
     for (int l = 0; l < 8; l++) if ((mb >> l) & 1) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    }
 }
 #define gs_x512_storef_m_u16_64 gs_x512_storef_m_i16_64
 GS_X512_F void gs_x512_storef_m_i32_64(void *p, int64_t s, int64_t o, int64_t b, gs_x512_m_64 m, gs_x512_v_i32_64 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int32_t va[8];
-    gs_x512_store_i32_64(va, v);
+    __m256i t1 = v;
     uint64_t mb = gs_x512_mbits_64(m);
-    for (int l = 0; l < 8; l++) if ((mb >> l) & 1) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    __m128i t2 = _mm256_castsi256_si128(t1);
+    if ((mb >> 0) & 1) gs_xst32((a + 0u * (uintptr_t)s), _mm_cvtsi128_si32(t2));
+    if ((mb >> 1) & 1) gs_xst32((a + 1u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t2, 85)));
+    if ((mb >> 2) & 1) gs_xst32((a + 2u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t2, 170)));
+    if ((mb >> 3) & 1) gs_xst32((a + 3u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t2, 255)));
+    __m128i t3 = _mm256_extracti128_si256(t1, 1);
+    if ((mb >> 4) & 1) gs_xst32((a + 4u * (uintptr_t)s), _mm_cvtsi128_si32(t3));
+    if ((mb >> 5) & 1) gs_xst32((a + 5u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t3, 85)));
+    if ((mb >> 6) & 1) gs_xst32((a + 6u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t3, 170)));
+    if ((mb >> 7) & 1) gs_xst32((a + 7u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t3, 255)));
 }
 #define gs_x512_storef_m_u32_64 gs_x512_storef_m_i32_64
 GS_X512_F void gs_x512_storef_m_i64_64(void *p, int64_t s, int64_t o, int64_t b, gs_x512_m_64 m, gs_x512_v_i64_64 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    int64_t va[8];
-    gs_x512_store_i64_64(va, v);
+    __m512i t1 = v;
     uint64_t mb = gs_x512_mbits_64(m);
-    for (int l = 0; l < 8; l++) if ((mb >> l) & 1) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    __m128i t2 = _mm512_castsi512_si128(t1);
+    if ((mb >> 0) & 1) _mm_storel_epi64((__m128i *)(a + 0u * (uintptr_t)s), t2);
+    if ((mb >> 1) & 1) _mm_storel_epi64((__m128i *)(a + 1u * (uintptr_t)s), _mm_unpackhi_epi64(t2, t2));
+    __m128i t3 = _mm512_extracti32x4_epi32(t1, 1);
+    if ((mb >> 2) & 1) _mm_storel_epi64((__m128i *)(a + 2u * (uintptr_t)s), t3);
+    if ((mb >> 3) & 1) _mm_storel_epi64((__m128i *)(a + 3u * (uintptr_t)s), _mm_unpackhi_epi64(t3, t3));
+    __m128i t4 = _mm512_extracti32x4_epi32(t1, 2);
+    if ((mb >> 4) & 1) _mm_storel_epi64((__m128i *)(a + 4u * (uintptr_t)s), t4);
+    if ((mb >> 5) & 1) _mm_storel_epi64((__m128i *)(a + 5u * (uintptr_t)s), _mm_unpackhi_epi64(t4, t4));
+    __m128i t5 = _mm512_extracti32x4_epi32(t1, 3);
+    if ((mb >> 6) & 1) _mm_storel_epi64((__m128i *)(a + 6u * (uintptr_t)s), t5);
+    if ((mb >> 7) & 1) _mm_storel_epi64((__m128i *)(a + 7u * (uintptr_t)s), _mm_unpackhi_epi64(t5, t5));
 }
 #define gs_x512_storef_m_u64_64 gs_x512_storef_m_i64_64
 GS_X512_F void gs_x512_storef_m_f32_64(void *p, int64_t s, int64_t o, int64_t b, gs_x512_m_64 m, gs_x512_v_f32_64 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    float va[8];
-    gs_x512_store_f32_64(va, v);
+    __m256i t1 = _mm256_castps_si256(v);
     uint64_t mb = gs_x512_mbits_64(m);
-    for (int l = 0; l < 8; l++) if ((mb >> l) & 1) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    __m128i t2 = _mm256_castsi256_si128(t1);
+    if ((mb >> 0) & 1) gs_xst32((a + 0u * (uintptr_t)s), _mm_cvtsi128_si32(t2));
+    if ((mb >> 1) & 1) gs_xst32((a + 1u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t2, 85)));
+    if ((mb >> 2) & 1) gs_xst32((a + 2u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t2, 170)));
+    if ((mb >> 3) & 1) gs_xst32((a + 3u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t2, 255)));
+    __m128i t3 = _mm256_extracti128_si256(t1, 1);
+    if ((mb >> 4) & 1) gs_xst32((a + 4u * (uintptr_t)s), _mm_cvtsi128_si32(t3));
+    if ((mb >> 5) & 1) gs_xst32((a + 5u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t3, 85)));
+    if ((mb >> 6) & 1) gs_xst32((a + 6u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t3, 170)));
+    if ((mb >> 7) & 1) gs_xst32((a + 7u * (uintptr_t)s), _mm_cvtsi128_si32(_mm_shuffle_epi32(t3, 255)));
 }
 GS_X512_F void gs_x512_storef_m_f64_64(void *p, int64_t s, int64_t o, int64_t b, gs_x512_m_64 m, gs_x512_v_f64_64 v) {
     uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;
-    double va[8];
-    gs_x512_store_f64_64(va, v);
+    __m512i t1 = _mm512_castpd_si512(v);
     uint64_t mb = gs_x512_mbits_64(m);
-    for (int l = 0; l < 8; l++) if ((mb >> l) & 1) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), &va[l], sizeof(va[0]));
+    __m128i t2 = _mm512_castsi512_si128(t1);
+    if ((mb >> 0) & 1) _mm_storel_epi64((__m128i *)(a + 0u * (uintptr_t)s), t2);
+    if ((mb >> 1) & 1) _mm_storel_epi64((__m128i *)(a + 1u * (uintptr_t)s), _mm_unpackhi_epi64(t2, t2));
+    __m128i t3 = _mm512_extracti32x4_epi32(t1, 1);
+    if ((mb >> 2) & 1) _mm_storel_epi64((__m128i *)(a + 2u * (uintptr_t)s), t3);
+    if ((mb >> 3) & 1) _mm_storel_epi64((__m128i *)(a + 3u * (uintptr_t)s), _mm_unpackhi_epi64(t3, t3));
+    __m128i t4 = _mm512_extracti32x4_epi32(t1, 2);
+    if ((mb >> 4) & 1) _mm_storel_epi64((__m128i *)(a + 4u * (uintptr_t)s), t4);
+    if ((mb >> 5) & 1) _mm_storel_epi64((__m128i *)(a + 5u * (uintptr_t)s), _mm_unpackhi_epi64(t4, t4));
+    __m128i t5 = _mm512_extracti32x4_epi32(t1, 3);
+    if ((mb >> 6) & 1) _mm_storel_epi64((__m128i *)(a + 6u * (uintptr_t)s), t5);
+    if ((mb >> 7) & 1) _mm_storel_epi64((__m128i *)(a + 7u * (uintptr_t)s), _mm_unpackhi_epi64(t5, t5));
 }
 #define gs_x512_conv_i8_i8_64(x) (x)
 #define gs_x512_conv_i8_u8_64(x) (x)
