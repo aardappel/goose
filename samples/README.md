@@ -212,3 +212,9 @@ that one asset file.
 | Sample | What it shows |
 |---|---|
 | [39_path](39_path.goose) | File paths with the `path` module: absolute Unix, Windows and UNC paths, joining parts without cleaning them, removing `.` and `..` lexically, and one normalized absolute key for two spellings of the same file. |
+
+## Strings
+
+| Sample | What it shows |
+|---|---|
+| [40_string](40_string.goose) | The `string` module: empty and blank checks, `trim` as a slice, prefix, suffix and substring search, and `replace`. |

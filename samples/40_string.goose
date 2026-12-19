@@ -2,7 +2,7 @@
 // input, and replace when the text has to be rebuilt.
 //
 // Build and run (from this directory):
-//   goose -o string.c 36_string.goose && cl string.c && string
+//   goose -o string.c 40_string.goose && cl string.c && string
 
 import std;
 import string;

@@ -14,6 +14,7 @@
 - [quat](#quat)
 - [math](#math)
 - [os](#os)
+- [string](#string)
 - [path](#path)
 - [time](#time)
 - [ffi](#ffi)
@@ -29,8 +30,8 @@
 
 </details>
 
-The standard library has twenty-three modules under `stdlib/`: `std`, `fmt`,
-`dictionary`, `slot_pool`, `slice_pool`, `vec`, `mat`, `quat`, `math`, `os`, `path`, `time`, `ffi`, `binary`,
+The standard library has twenty-four modules under `stdlib/`: `std`, `fmt`,
+`dictionary`, `slot_pool`, `slice_pool`, `vec`, `mat`, `quat`, `math`, `os`, `string`, `path`, `time`, `ffi`, `binary`,
 `base64`, `csv`, `json`, `regex`, `audio`, `gfx`, `physics`, `ui`, and `exception`.
 Import each module by name,
 for example `import std;`. The compiler locates the library in its source
@@ -63,7 +64,8 @@ binary file formats, use [`binary`](#binary); `from_bytes` reads Goose's own
 serialization format. Text formats are handled by [`json`](#json),
 [`csv`](#csv), and [`base64`](#base64), printf-style strings by
 [`fmt`](#fmt), and [`regex`](#regex) searches text
-with regular expressions. [`path`](#path) splits, joins and normalizes file paths
+with regular expressions. [`string`](#string) trims, searches and replaces
+byte strings. [`path`](#path) splits, joins and normalizes file paths
 and takes their extensions, and [`time`](#time) converts UTC dates and timestamps.
 
 The library uses these conventions:
@@ -113,7 +115,7 @@ reference is stored back into re-encodes it. For a
   but its temporary array cannot hold copies of self-relative links (spec
   §3.9).
 * The `std`, `dictionary`, `slot_pool`, `slice_pool`, `vec`, `mat`, `quat`, `math`, and `os` names are global;
-  `fmt`, `path`, `time`, `ffi`, `binary`, `base64`, `csv`, `json`, `regex`, `audio`, `gfx`,
+  `fmt`, `string`, `path`, `time`, `ffi`, `binary`, `base64`, `csv`, `json`, `regex`, `audio`, `gfx`,
   `physics`, `ui` and `exception` use their own namespaces, and so do the
   helpers `std` and `json` read and write float text with, in `float_text`,
   and `std`'s ASCII character classes, in `ascii`.
@@ -486,7 +488,9 @@ for such a base. `parse_flt` gives the double nearest to the decimal, as C's
 `strtod` does, so a float's text from `print` or `format` reads back as the
 same value, including the `inf`, `-inf` and `nan` they write for the
 non-finite values. Strings are `u8` arrays: input is a `u8[:]`, output goes
-to a `u8[>..]&` builder, and storage is a `u8[]` or `u8[..k]`.
+to a `u8[>..]&` builder, and storage is a `u8[]` or `u8[..k]`. Emptiness,
+blankness, a substring search and a fresh string with every match replaced
+are in [`string`](#string).
 
 `split_once` cuts s at the first sep, as Go's `strings.Cut` does: the part
 before and the part after, read-only slices into s, and `true`. When sep is
@@ -1439,6 +1443,67 @@ can continue to use ordinary file operations and their chosen locations.
 `exit(code)` and `abort(msg)` are builtins, so that the checker knows they
 diverge. Subprocesses and networking are not in v1; they arrive as
 `extern fn`s when a program needs them.
+
+## string
+
+Byte-string helpers. `import string;` puts the functions in namespace
+`string`. They read bytes, not Unicode characters. `trim`, `starts_with`,
+`ends_with` and `contains` answer from slices of the input and copy nothing.
+`replace` is the call that builds a fresh string.
+[`samples/40_string.goose`](../samples/40_string.goose) trims a line, splits
+it, and replaces a word.
+
+```goose
+fn is_empty(s: const u8[:]) -> bool
+fn is_blank(s: const u8[:]) -> bool                 // empty, or only ASCII whitespace
+fn trim(s: const u8[:]) -> const u8[:]              // a sub-slice; ASCII whitespace
+fn starts_with(s: const u8[:], prefix: const u8[:]) -> bool
+fn ends_with(s: const u8[:], suffix: const u8[:]) -> bool
+fn contains(s: const u8[:], needle: const u8[:]) -> bool
+fn replace(s: const u8[:], from: const u8[:], to: const u8[:]) -> u8[>..]
+```
+
+ASCII whitespace is the set `std`'s `trim` and `words` use: space, tab, CR,
+LF, vertical tab and form feed. `is_empty` is `s.len == 0`. `is_blank` is
+true for the empty string and for a string of only that whitespace. `trim`
+drops it from both ends and leaves the bytes between, including whitespace
+in the middle.
+
+`starts_with` and `ends_with` compare bytes. An empty prefix or suffix
+matches any string, including the empty one; a pattern longer than `s` does
+not. `contains` is true when `needle` occurs anywhere. An empty needle
+occurs at the start, as `find` reports it. `std` already has generic
+`starts_with`, `ends_with` and `trim`, and `find` for a subsequence.
+`contains` here searches for a byte sequence, where `std`'s `contains`
+searches for one element.
+
+`replace` copies `s` with every non-overlapping occurrence of `from`
+replaced by `to`, matched from the left. The text just written is not
+searched again, so replacing `"a"` with `"aa"` in `"a"` yields `"aa"`.
+Adjacent matches do not overlap: `"aaa"` with `"aa"` replaced by `"b"`
+yields `"ba"`. An empty `from` copies `s` and inserts nothing, the same
+rule as `format_replaced`, because a zero-width match would not move the
+search forward. The result is a fresh `u8[>..]` even when nothing changed.
+
+```goose
+import std;
+import string;
+
+fn main() {
+    let raw = "  \tname = Goose\n";
+    let line = string::trim(raw);
+    let key, value, ok = split_once(line, " = ");
+    print(key, " -> ", value, " ", ok);
+    print(string::replace(line, "Goose", "world"));
+    print(string::is_blank(" \t"), " ", string::starts_with(value, "Goo"));
+}
+```
+
+```
+name -> Goose true
+name = world
+true true
+```
 
 ## path
 
