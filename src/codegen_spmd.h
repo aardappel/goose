@@ -1796,10 +1796,12 @@ struct Spmd {
         return u;
     }
 
+    // C compiler bug workaround [msvc-add-zero] (test/cc_bugs/README.md).
     // Whether x is a C number literal that is not zero as a float of t's
     // width: what gs_vconst takes. Any other float splat may be a +0.0 the C
     // compiler knows, which the intrinsics layer keeps from MSVC
-    // (runtime_lanes.h, test/spmd_fuzz_issues/MSVC_REPORT_add_zero.md).
+    // (GS_XFSPLAT_* in runtime_lanes.h), so nothing but such a literal may
+    // go through gs_vconst.
     static bool NonZeroLiteral(const string &x, const TypeExpr *t) {
         auto s = x.c_str();
         if (*s == '-') s++;

@@ -1244,10 +1244,11 @@ def gen_get(lv, T, U):
 
 
 def gen_set(lv, T, U):
-    """v with lane l x: x blended into the lane an index compare picks. Not
-    through memory: MSVC 19.51 at /O2 loses lanes of a vector stored to an
-    array, one element written and loaded back, where that runs in a loop
-    around a call (the lowering's lane-by-lane calls)."""
+    """v with lane l x: x blended into the lane an index compare picks.
+    C compiler bug workaround [msvc-lane-store] (test/cc_bugs/README.md): not
+    through memory, where MSVC since 19.50 at /O2 loses lanes of a vector
+    stored to an array, one element written and loaded back, where that runs
+    in a loop around a call (the lowering's lane-by-lane calls)."""
     iu = f"i{U}"
     m = f"{lv.need('eq', iu, U)}({lv.need('iota', iu, U)}(), {lv.need('splat', iu, U)}(({CT[iu]})l))"
     return lv.fn(lv.name("set", T, U), lv.vt(T, U), [f"{lv.vt(T, U)} v", "int l", f"{CT[T]} x"],
@@ -1851,13 +1852,14 @@ static __inline int gs_simd_level(void) {
 #define GS_XSLOW static __attribute__((noinline, unused))
 #define GS_XHELP static __attribute__((noinline, unused))
 #endif
-/* A float in every lane where it may be a +0.0 the C compiler knows: a
+/* C compiler bug workaround [msvc-add-zero] (test/cc_bugs/README.md).
+   A float in every lane where it may be a +0.0 the C compiler knows: a
    splat of anything but a literal that is not zero (gs_vconst), and a zero.
    MSVC, from 19.14 through the 19.52 preview, folds a vector add of a
-   constant +0.0 to its other operand, which is wrong where that is -0.0
-   (test/spmd_fuzz_issues/MSVC_REPORT_add_zero.md). An integer broadcast of
-   the scalar it does not take for a constant, and the add is computed; a
-   variable costs the one broadcast set1 costs. */
+   constant +0.0 to its other operand, which is wrong where that is -0.0. An
+   integer broadcast of the scalar it does not take for a constant, and the
+   add is computed; a variable costs the one broadcast set1 costs. Under
+   MSVC these must not become set1 or setzero again. */
 #if defined(_MSC_VER) && !defined(__clang__)
 #define GS_XFSPLAT_PS128(x) _mm_castsi128_ps(_mm_shuffle_epi32(_mm_castps_si128(_mm_set_ss(x)), 0))
 #define GS_XFSPLAT_PD128(x) _mm_castsi128_pd(_mm_shuffle_epi32(_mm_castpd_si128(_mm_set_sd(x)), 0x44))

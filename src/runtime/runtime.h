@@ -1171,7 +1171,8 @@ GS_VDEFW(2) GS_VDEFW(4) GS_VDEFW(8) GS_VDEFW(16) GS_VDEFW(32) GS_VDEFW(64)
 
 /* x in every lane; lane l holding l; zero. gs_vconst is gs_vsplat of a
    literal that is not zero at T; a float splat that may be zero, the layer
-   in intrinsics spells another way for MSVC (runtime_lanes.h). */
+   in intrinsics spells another way for MSVC (runtime_lanes.h): C compiler
+   bug [msvc-add-zero] of test/cc_bugs/README.md. */
 #define gs_vsplat(T, U, x) ((GS_V(T, U)){ GS_CAT(GS_VREP, GS_VW(U))(x) })
 #define gs_vconst(T, U, k) gs_vsplat(T, U, k)
 #define gs_viota(T, U) ((GS_V(T, U)){ GS_CAT(GS_VIOTA, GS_VW(U)) })

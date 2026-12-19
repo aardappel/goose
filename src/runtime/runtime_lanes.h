@@ -121,13 +121,14 @@ static __inline int gs_simd_level(void) {
 #define GS_XSLOW static __attribute__((noinline, unused))
 #define GS_XHELP static __attribute__((noinline, unused))
 #endif
-/* A float in every lane where it may be a +0.0 the C compiler knows: a
+/* C compiler bug workaround [msvc-add-zero] (test/cc_bugs/README.md).
+   A float in every lane where it may be a +0.0 the C compiler knows: a
    splat of anything but a literal that is not zero (gs_vconst), and a zero.
    MSVC, from 19.14 through the 19.52 preview, folds a vector add of a
-   constant +0.0 to its other operand, which is wrong where that is -0.0
-   (test/spmd_fuzz_issues/MSVC_REPORT_add_zero.md). An integer broadcast of
-   the scalar it does not take for a constant, and the add is computed; a
-   variable costs the one broadcast set1 costs. */
+   constant +0.0 to its other operand, which is wrong where that is -0.0. An
+   integer broadcast of the scalar it does not take for a constant, and the
+   add is computed; a variable costs the one broadcast set1 costs. Under
+   MSVC these must not become set1 or setzero again. */
 #if defined(_MSC_VER) && !defined(__clang__)
 #define GS_XFSPLAT_PS128(x) _mm_castsi128_ps(_mm_shuffle_epi32(_mm_castps_si128(_mm_set_ss(x)), 0))
 #define GS_XFSPLAT_PD128(x) _mm_castsi128_pd(_mm_shuffle_epi32(_mm_castpd_si128(_mm_set_sd(x)), 0x44))

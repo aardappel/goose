@@ -247,7 +247,7 @@ extensions. Every build of a kernel prints the same checksum.
   on volume at SSE2 and on particles at every level; clang over the same
   intrinsics is not, so that is MSVC's code for them. Ten of volume's 47 ms
   at AVX-512 are the price of the layer's remedy for MSVC's fold of a
-  vector add of zero (test/spmd_fuzz_issues/README.md). Its scalar loops
+  vector add of zero (test/cc_bugs/README.md). Its scalar loops
   are slower than clang's on branchy, options and noise, so its speedups
   there are the largest in the table (15 times on options at AVX-512).
 * **gcc.** Over the intrinsics gcc is within 20% of clang on every kernel

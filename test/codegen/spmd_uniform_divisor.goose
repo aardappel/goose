@@ -4,7 +4,7 @@
 // where the first lane of a vector takes the branch and gives every lane
 // that lane's result, so with the first lane off and others on the other
 // lanes read at whatever index a register held (GS_DIVQ in runtime.h,
-// test/spmd_fuzz_issues/LLVM_REPORT.md). The pattern p turns off the first
+// C compiler bug [clang-uniform-division] of test/cc_bugs). The pattern p turns off the first
 // lane of every vector of p or a multiple of p iterations.
 
 import std;

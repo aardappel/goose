@@ -215,7 +215,7 @@ def build_tests(V, U):
             # Operands the C compiler sees: constants of both zeros, ones,
             # infinities and NaN, from splat, zero and an integer conversion,
             # and the same vector twice. Folding an identity IEEE does not
-            # have shows here (MSVC's 0.0 + x is x, test/spmd_fuzz_issues).
+            # have shows here (MSVC's 0.0 + x is x, [msvc-add-zero] of test/cc_bugs).
             ks = ["0.0", "-0.0", "1.0", "-1.0", "INFINITY", "(-INFINITY)", "NAN", "2.5"]
             sfx = "f" if g.BITS[T] == 32 else ""
             lits = [f"({ct})({k}{sfx if k[0].isdigit() or k[1:2].isdigit() else ''})" for k in ks]

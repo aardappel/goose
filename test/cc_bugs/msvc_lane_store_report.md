@@ -3,8 +3,8 @@
 Found December 18 2026 in the SSE2 intrinsics layer of a code generator: a
 lane of a vector set by storing it to an array, writing one element and
 loading it back, in a loop. Reproducer: `msvc_lane_store.c` beside this
-file. The layer now sets a lane with a blend instead (branch spmd-msvc,
-scripts/gen_spmd_intrin.py, gen_set).
+file. The layer sets a lane with a blend instead
+(scripts/gen_spmd_intrin.py, gen_set).
 
 ---
 

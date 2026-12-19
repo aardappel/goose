@@ -1483,7 +1483,10 @@ Every checksum is the scalar loop's and ISPC's. What the table says:
 (the scalar loop unoptimized and at `/O2` for three levels, the lowered
 loop at the three levels), and the same ways with MSVC or gcc when asked,
 and compares the output bit for bit. No difference has come from the
-lowering. The ones found came from the C compilers:
+lowering. The ones found came from the C compilers; each has an entry in
+`test/cc_bugs/README.md` with its reproducer, and the code that exists for
+one carries a comment the suite checks against that index, so that none is
+simplified away by accident:
 
 * **clang's vectorizer miscompiles a loop shape.** An integer `/` or `%`
   whose operands are the same in every iteration, under a condition,
@@ -1494,7 +1497,7 @@ lowering. The ones found came from the C compilers:
   AVX-512, and a wrong result with no pragma at all at AVX-512. A divisor
   known to be nonzero does not avoid it, and a division, a signed and an
   unsigned remainder all show it. About one generated program in 150
-  does. `test/spmd_fuzz_issues/clang22_uniform_urem.c` is the loop in 20
+  does. `test/cc_bugs/clang_uniform_division.c` is the loop in 20
   lines of C; MSVC, gcc 13, TinyCC and unoptimized builds compile it
   right. It reaches Goose two ways: a `simd for` the lane lowering
   declines keeps the pragma, and at AVX-512 any loop clang chooses to
@@ -1503,7 +1506,7 @@ lowering. The ones found came from the C compilers:
   scalar loop after it is marked not to be vectorized. The fault is in
   clang 17 through 23 and trunk (12 to 16 are right; 4 to 11 crash on the
   same loop from an older one), and LLVM has no report of it:
-  `test/spmd_fuzz_issues/LLVM_REPORT.md` is one, with the cause (the
+  `test/cc_bugs/clang_uniform_division_report.md` is one, with the cause (the
   division is placed per lane under that lane's mask, and the address made
   from it reads lane 0's copy). Goose's remedy is `GS_DIVQ`: under those
   clangs the result of a division by a divisor that is not a literal
@@ -1516,7 +1519,7 @@ lowering. The ones found came from the C compilers:
   programs in several thousand had it. 19.44, 19.50 and the 19.52 preview
   are right. `/d2ssa-patterns-cmp-` turns the responsible pass off and is
   passed to that version beside the switch it needed before
-  (`src/toolchain.h`; `test/spmd_fuzz_issues/MSVC_REPORT_shift_sign.md`).
+  (`src/toolchain.h`; `test/cc_bugs/msvc_shift_sign_report.md`).
   With that pass off, 19.51 at `/arch:AVX2` takes over half an hour to
   compile one lowered loop in a thousand (nested loops with breaks, which
   lower to many mask tests) that takes it a second otherwise, so a third
@@ -1526,7 +1529,7 @@ lowering. The ones found came from the C compilers:
   of two SSE registers stored to an array, one element written and the
   array loaded again returns stale lanes at `/O2`, in the 19.52 preview
   too. Only vector code has the shape, and the intrinsics layer sets a
-  lane by a blend instead (`MSVC_REPORT_lane_store.md`).
+  lane by a blend instead (`test/cc_bugs/msvc_lane_store_report.md`).
 * **MSVC folds a vector addition of zero.** `_mm_add_pd(0.0, x)` becomes
   `x` at `/O1` and `/O2`, also under `/fp:strict`, at every width and in
   every version from 19.14 to the 19.52 preview, which makes `0.0 + -0.0`
@@ -1547,7 +1550,7 @@ lowering. The ones found came from the C compilers:
   constant by value would avoid that and is not built. MSVC's own
   vectorizer makes the same fold in a scalar loop that calls its vector
   math library, as in `fmod(0.0 + sqrt(x), 7.5)` at `/arch:AVX2`, which
-  nothing in Goose's C prevents (`MSVC_REPORT_add_zero.md`).
+  nothing in Goose's C prevents (`test/cc_bugs/msvc_add_zero_report.md`).
 * **Which NaN.** clang changes a NaN's sign or payload between an
   unoptimized and an optimized build of plain scalar code (7 generated
   programs in 1,000). Neither IEEE 754 nor C fixes which NaN an operation
