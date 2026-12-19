@@ -184,6 +184,21 @@ R"GSRT(#ifdef _MSC_VER
 #endif
 
 )GSRT"
+R"GSRT(#if (defined(__GNUC__) || defined(__clang__)) && !defined(__TINYC__)
+#define GS_LIKELY(x) __builtin_expect(!!(x), 1)
+#define GS_UNLIKELY(x) __builtin_expect(!!(x), 0)
+#define GS_COLD __attribute__((cold))
+#define GS_PURE __attribute__((pure))
+#define GS_CONST __attribute__((const))
+#else
+#define GS_LIKELY(x) (x)
+#define GS_UNLIKELY(x) (x)
+#define GS_COLD
+#define GS_PURE
+#define GS_CONST
+#endif
+
+)GSRT"
 R"GSRT(#if GS_NEED_THREADS
 #ifdef _MSC_VER
 #define GS_TLS __declspec(thread)
@@ -253,30 +268,30 @@ typedef struct {
 } gs_loc;
 
 )GSRT"
-R"GSRT(GS_API GS_NORETURN void gs_panic(const char *msg);
-GS_API GS_NORETURN void gs_abort(int err, const char *file, int line);
+R"GSRT(GS_API GS_NORETURN GS_COLD void gs_panic(const char *msg);
+GS_API GS_NORETURN GS_COLD void gs_abort(int err, const char *file, int line);
 /* The program's own abort(msg) (§9.3): the message is Goose bytes, not a C
    string, so it goes out with an explicit length. */
-GS_API GS_NORETURN void gs_abort_msg(const uint8_t *msg, int64_t len, const char *file,
-                                     int line);
-GS_API GS_NORETURN void gs_exit(int64_t code);
+GS_API GS_NORETURN GS_COLD void gs_abort_msg(const uint8_t *msg, int64_t len, const char *file,
+                                             int line);
+GS_API GS_NORETURN GS_COLD void gs_exit(int64_t code);
 /* Growth from the data stack whose top is `at` that no region could hold,
    reported as the fault handler reports an overrun into the guard gap. */
-GS_API GS_NORETURN void gs_stack_overflow(const void *at);
-GS_API GS_NORETURN void gs_idxfail(int64_t i, int64_t n, const char *file, int line);
-GS_API GS_NORETURN void gs_divfail(const char *file, int line);
-GS_API GS_NORETURN void gs_divovf(const char *file, int line);
+GS_API GS_NORETURN GS_COLD void gs_stack_overflow(const void *at);
+GS_API GS_NORETURN GS_COLD void gs_idxfail(int64_t i, int64_t n, const char *file, int line);
+GS_API GS_NORETURN GS_COLD void gs_divfail(const char *file, int line);
+GS_API GS_NORETURN GS_COLD void gs_divovf(const char *file, int line);
 /* The debug build's failing overflow and `as` checks. */
-GS_API GS_NORETURN void gs_ovf(int64_t a, const char *op, int64_t b, const char *type,
-                               const char *file, int line);
-GS_API GS_NORETURN void gs_ovf_neg(int64_t a, const char *type, const char *file, int line);
-GS_API GS_NORETURN void gs_asfail_i(const char *why, int64_t v, const char *type,
-                                    const char *file, int line);
-GS_API GS_NORETURN void gs_asfail_u(const char *why, uint64_t v, const char *type,
-                                    const char *file, int line);
+GS_API GS_NORETURN GS_COLD void gs_ovf(int64_t a, const char *op, int64_t b, const char *type,
+                                       const char *file, int line);
+GS_API GS_NORETURN GS_COLD void gs_ovf_neg(int64_t a, const char *type, const char *file, int line);
+GS_API GS_NORETURN GS_COLD void gs_asfail_i(const char *why, int64_t v, const char *type,
+                                            const char *file, int line);
+GS_API GS_NORETURN GS_COLD void gs_asfail_u(const char *why, uint64_t v, const char *type,
+                                            const char *file, int line);
 /* f32: d is an f32's value, and takes that type's text form. */
-GS_API GS_NORETURN void gs_asfail_f(const char *why, double d, int f32, const char *type,
-                                    const char *file, int line);
+GS_API GS_NORETURN GS_COLD void gs_asfail_f(const char *why, double d, int f32, const char *type,
+                                            const char *file, int line);
 
 )GSRT"
 R"GSRT(/* Bounds check as one unsigned compare; the index operand must be side-effect
@@ -285,8 +300,9 @@ R"GSRT(/* Bounds check as one unsigned compare; the index operand must be side-e
    one the C compiler knows does not return, also where gs_idxfail is in the
    runtime object. */
 #define GS_IDX(i, n, f, l) \
-    ((uint64_t)(i) < (uint64_t)(n) ? (i) \
-                                   : (gs_idxfail((int64_t)(i), (n), (f), (l)), (int64_t)0))
+    (GS_LIKELY((uint64_t)(i) < (uint64_t)(n)) \
+         ? (i) \
+         : (gs_idxfail((int64_t)(i), (n), (f), (l)), (int64_t)0))
 
 )GSRT"
 R"GSRT(/* Statically unreachable spots (e.g. an ADT tag no variant matches): checked
@@ -933,14 +949,14 @@ R"GSRT(/* `as!` float-to-int: truncate toward zero, wrap modulo 2^64 (§6.3). De
    the C cast truncates by itself (one hardware conversion, where trunc() is
    a libm call on baseline x86-64), so only NaN and the values beyond the
    range take the wrap, out of line. */
-static GS_NOINLINE int64_t gs_f2iwrap_slow(double d) {
+static GS_NOINLINE GS_CONST GS_COLD int64_t gs_f2iwrap_slow(double d) {
     if (!(d > -INFINITY && d < INFINITY)) return 0;
     d = fmod(trunc(d), 18446744073709551616.0);
     if (d < 0) d += 18446744073709551616.0;
     return (int64_t)(uint64_t)d;
 }
-static int64_t gs_f2iwrap(double d) {
-    if (d >= -9223372036854775808.0 && d < 9223372036854775808.0) return (int64_t)d;
+static inline int64_t gs_f2iwrap(double d) {
+    if (GS_LIKELY(d >= -9223372036854775808.0 && d < 9223372036854775808.0)) return (int64_t)d;
     return gs_f2iwrap_slow(d);
 }
 
@@ -1333,21 +1349,40 @@ R"GSRT(/* An inline array's length prefix is one byte unless the array holds 128
    inline, where the compilers peel the first byte themselves. */
 
 )GSRT"
-R"GSRT(static GS_NOINLINE int64_t gs_uleb_read_slow(const uint8_t *p) {
+R"GSRT(static GS_NOINLINE GS_PURE GS_COLD int64_t gs_uleb_read_slow(const uint8_t *p) {
     return gs_uleb_read(p);
 }
 
 )GSRT"
-R"GSRT(static GS_NOINLINE int64_t gs_uleb_size_slow(const uint8_t *p) {
+R"GSRT(static GS_NOINLINE GS_PURE GS_COLD int64_t gs_uleb_size_slow(const uint8_t *p) {
     return gs_uleb_size(p);
 }
 
 )GSRT"
-R"GSRT(#define GS_ULEB_READ(p) ((*(p) & 0x80) ? gs_uleb_read_slow(p) : (int64_t)*(p))
-#define GS_ULEB_SIZE(p) ((*(p) & 0x80) ? gs_uleb_size_slow(p) : (int64_t)1)
+R"GSRT(static GS_NOINLINE GS_COLD const uint8_t *gs_uleb_step_slow(const uint8_t *p, int64_t *out) {
+    uint64_t v = 0;
+    unsigned shift = 0;
+    for (;;) {
+        uint8_t b = *p++;
+        v |= (uint64_t)(b & 0x7f) << shift;
+        if (!(b & 0x80)) { *out = (int64_t)v; return p; }
+        shift += 7;
+    }
+}
 
 )GSRT"
-R"GSRT(static int64_t gs_uleb_write(uint8_t *p, uint64_t v) {
+R"GSRT(static inline const uint8_t *gs_uleb_step(const uint8_t *p, int64_t *out) {
+    uint8_t b = *p;
+    if (GS_LIKELY(!(b & 0x80))) { *out = (int64_t)b; return p + 1; }
+    return gs_uleb_step_slow(p, out);
+}
+
+)GSRT"
+R"GSRT(#define GS_ULEB_READ(p) (GS_UNLIKELY(*(p) & 0x80) ? gs_uleb_read_slow(p) : (int64_t)*(p))
+#define GS_ULEB_SIZE(p) (GS_UNLIKELY(*(p) & 0x80) ? gs_uleb_size_slow(p) : (int64_t)1)
+
+)GSRT"
+R"GSRT(static GS_NOINLINE GS_COLD int64_t gs_uleb_write_slow(uint8_t *p, uint64_t v) {
     uint8_t *q = p;
     for (;;) {
         uint8_t b = v & 0x7f;
@@ -1355,6 +1390,12 @@ R"GSRT(static int64_t gs_uleb_write(uint8_t *p, uint64_t v) {
         if (v) *q++ = b | 0x80; else { *q++ = b; break; }
     }
     return (int64_t)(q - p);
+}
+
+)GSRT"
+R"GSRT(static inline int64_t gs_uleb_write(uint8_t *p, uint64_t v) {
+    if (GS_LIKELY(v < 128)) { *p = (uint8_t)v; return 1; }
+    return gs_uleb_write_slow(p, v);
 }
 
 )GSRT"
