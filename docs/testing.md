@@ -541,9 +541,14 @@ inner `for` loops, `loop` with `break`, `break` and `continue`, `&&` and
 `||`, arithmetic, bit operations, shifts and casts, integer division, reads
 at `i`, `i + c`, `i - c`, past the margins under a guard and at `x % a.len`,
 writes to several outputs, inlined helpers with early returns, `min`, `max`,
-`abs`, `sqrt` and float structs. Inputs hold edge values (NaN, infinities,
-denormals, `-0.0`, type minima and maxima), and the kernel runs at lengths
-on both sides of 4, 8 and 16 lanes.
+`abs`, `sqrt` and float structs; and, since stage 2 of the lowering,
+helpers that take a number by reference (bound to locals, fields, array
+elements and the loop's own element), fixed arrays as locals, inputs and
+outputs that are arrays of structs, a struct of integers, struct equality,
+`floor`, `ceil`, `trunc` and `round`, float bit casts, helpers of two
+results and `match` on an integer, the last two of which run lane by lane.
+Inputs hold edge values (NaN, infinities, denormals, `-0.0`, type minima and
+maxima), and the kernel runs at lengths on both sides of 4, 8 and 16 lanes.
 
 Each program's C is emitted once and built with clang-cl at `/O2` at the
 default level, `/arch:AVX2` and `/arch:AVX512`, each once with `-DGS_SPMD=0`
@@ -563,13 +568,16 @@ the summary counts how many it did and why not.
 ```
 python test/spmd_fuzz.py --count 500 --keep-failing build/spmd_fuzz/failing
 python test/spmd_fuzz.py --features stage1 --count 500      # what stage 1 lowers
+python test/spmd_fuzz.py --features grammar1 --count 500    # the grammar before stage 2's additions
 python test/spmd_fuzz.py --print 17                         # one program
 python test/spmd_fuzz.py --check test/spmd_fuzz_issues/*.goose
 python test/spmd_fuzz.py --reduce build/spmd_fuzz/failing/s17/p.goose
 ```
 
 `--features` restricts the grammar (`--features stage1,-loop`; the script's
-`FEATURES` lists the names), `--exe` picks the compiler under test, `--cc
+`FEATURES` lists the names; `stage2`, like `all`, is the whole of it, and
+the old grammar under a new name keeps its programs seed for seed), `--exe`
+picks the compiler under test, `--cc
 clang,v145` adds MSVC's builds, and `--reduce` deletes statements and
 simplifies expressions while the same mismatch persists. clang 22
 miscompiles some loop bodies under the `vectorize(assume_safety)` pragma

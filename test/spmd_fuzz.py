@@ -63,7 +63,7 @@ FLOATS = ["f32", "f64"]
 NUMS = INTS + FLOATS
 BITS = {"i8": 8, "i16": 16, "i32": 32, "i64": 64, "u8": 8, "u16": 16, "u32": 32, "u64": 64,
         "f32": 32, "f64": 64}
-STRUCTS = {"V3f": ("f32", ["x", "y", "z"]), "V2d": ("f64", ["x", "y"])}
+STRUCTS = {"V3f": ("f32", ["x", "y", "z"]), "V2d": ("f64", ["x", "y"]), "V2i": ("i32", ["x", "y"])}
 
 FEATURES = {
     "if": "if / else if / else statements",
@@ -95,14 +95,30 @@ FEATURES = {
     "abort1": "a tagged minority with one out-of-range read in one iteration",
     "abortn": "a tagged minority whose division or gather may abort in several iterations",
     "edge": "edge input values (NaN, infinities, denormals, -0.0, minima, maxima)",
+    "ref": "helpers that take a number by reference, bound to locals, fields and the loop's element",
+    "array": "fixed arrays as locals of the body, at indices uniform and not",
+    "aos": "inputs and outputs that are arrays of structs",
+    "istruct": "a struct of integers used as a value",
+    "structeq": "== and != of struct values",
+    "lanemath": "floor, ceil and trunc, and round, which is called lane by lane",
+    "bitcast": "a float's bits as an integer and back",
+    "results": "helpers of two results (which run lane by lane)",
+    "match": "match on an integer of the lanes (which runs lane by lane)",
 }
 FORMS = ["count", "range", "elemfor", "valfor"]
+# What stage 2 of the lowering added to the grammar (docs/design/
+# child_threads.md §7.1).
+STAGE2 = {"ref", "array", "aos", "istruct", "structeq", "lanemath", "bitcast", "results", "match"}
 PRESETS = {
     "all": set(FEATURES) | set(NUMS),
     # docs/design/child_threads.md §7.1 stage 1: no calls, structs, gathers,
     # integer division or sequence forms of the loop.
-    "stage1": (set(FEATURES) | set(NUMS)) - {"call", "std", "sqrt", "fmod", "struct", "gather",
-                                              "div", "elemfor", "valfor"},
+    "stage1": (set(FEATURES) | set(NUMS)) - STAGE2 - {"call", "std", "sqrt", "fmod", "struct", "gather",
+                                                      "div", "elemfor", "valfor"},
+    # Everything stage 2 lowers, which is the whole grammar.
+    "stage2": set(FEATURES) | set(NUMS),
+    # The grammar as it was before stage 2's additions.
+    "grammar1": (set(FEATURES) | set(NUMS)) - STAGE2,
 }
 
 
@@ -246,8 +262,12 @@ class Gen:
         self.types = [t for t in NUMS if t in feats]
         self.ints = [t for t in self.types if is_int(t)]
         self.floats = [t for t in self.types if is_float(t)]
-        self.structs = [s for s, (ft, _) in STRUCTS.items() if "struct" in feats and ft in self.types]
+        self.structs = [s for s, (ft, _) in STRUCTS.items()
+                        if "struct" in feats and ft in self.types and (s != "V2i" or "istruct" in feats)]
         self.helpers = []       # (name, param types, result type)
+        self.refhelpers = []    # (name, the reference parameter's type, the other's)
+        self.multihelpers = []  # (name, param types, result types)
+        self.refnames = set()   # reference parameters in scope: a generic takes a copy
         self.inputs = []        # (name, element type)
         self.outputs = []
         self.slices = []        # (name, element type, offset)
@@ -321,6 +341,8 @@ class Gen:
                 opts.append(("cast", 2))
             if "std" in f:
                 opts.append(("minmax", 1))
+            if "istruct" in f and any(STRUCTS[s][0] == t for s in self.structs):
+                opts.append(("field", 1))
         if signed(t) or is_float(t):
             opts.append(("neg", 0.6))
             if "std" in f:
@@ -328,6 +350,10 @@ class Gen:
         if is_float(t):
             if "sqrt" in f:
                 opts.append(("sqrt", 1))
+            if "lanemath" in f:
+                opts.append(("lanemath", 1.2))
+            if "bitcast" in f and "u32" in self.types and "u64" in self.types:
+                opts.append(("ofbits", 0.5))
             if "fmod" in f:
                 opts.append(("fmod", 0.4))
             if "std" in f:
@@ -393,6 +419,8 @@ class Gen:
         a, _ = self.expr(ctx, t, d, exact=True)
         if a == "x" and self.elem and self.elem[2][0] == "o":
             return "copy(x)"
+        if a in self.refnames:
+            return f"copy({a})"
         return a
 
     def x_abs(self, ctx, t, d):
@@ -406,6 +434,13 @@ class Gen:
     def x_sqrt(self, ctx, t, d):
         a, _ = self.expr(ctx, t, d, exact=True)
         return f"sqrt({a})"
+
+    def x_lanemath(self, ctx, t, d):
+        return f"{self.r.choice(['floor', 'ceil', 'trunc', 'round', 'round'])}({self.generic_arg(ctx, t, d)})"
+
+    def x_ofbits(self, ctx, t, d):
+        a, _ = self.expr(ctx, "u32" if t == "f32" else "u64", d, exact=True)
+        return f"{t}_of_bits({a})"
 
     def x_fmod(self, ctx, t, d):
         a, _ = self.expr(ctx, t, d, exact=True)
@@ -448,9 +483,33 @@ class Gen:
         s = self.r.choice([s for s in self.structs if STRUCTS[s][0] == t])
         field = self.r.choice(STRUCTS[s][1])
         sv = [v for v in ctx.visible() if v.type == s]
+        if "aos" in self.f and ctx.mode == "kernel":
+            sa = [a for a, et in self.inputs + self.outputs_readable() if et == s]
+            if sa and self.r.random() < 0.5:
+                return f"{self.read(ctx, self.r.choice(sa))}.{field}"
         if sv and self.r.random() < 0.6:
             return f"{self.r.choice(sv).name}.{field}"
         return f"({self.sexpr(ctx, s, d)}).{field}"
+
+    def array_index(self, ctx, v):
+        """An index into an array local: a literal, a counter or a value
+        every lane shares, or one of each lane's own, kept in range."""
+        r = self.r
+        n = int(v.type.split(":")[2])
+        k = r.random()
+        if k < 0.4:
+            return str(r.randint(0, n - 1))
+        counters = [c for c in ctx.visible() if c.name[0] == "j" or c.name.startswith("k_i")]
+        if counters and k < 0.85:
+            c = r.choice(counters)
+            return f"({c.name} & {n - 1})" if c.type != "u64" else f"(({c.name} & {n - 1}) as! i64)"
+        gt = r.choice(self.ints)
+        e, _ = self.expr(ctx, gt, 1, exact=True)
+        return f"(({e} & {n - 1}) as! i64)" if gt == "u64" else f"({e} & {n - 1})"
+
+    def slit(self, s):
+        ft, fields = STRUCTS[s]
+        return f"{s} {{ {', '.join(self.lit(ft) for _ in fields)} }}"
 
     def leaf(self, ctx, t, exact):
         r = self.r
@@ -464,6 +523,14 @@ class Gen:
                 cands.append(((v.name, "widen", False), 1))
             elif v.type == "i64" and v.name == "i" and is_int(t):
                 cands.append(((f"(i as! {t})", "exact", False), 1.5))
+        for v in ctx.visible():
+            if v.type.startswith("arr:") and v.type.split(":")[1] == t:
+                cands.append(((f"{v.name}[{self.array_index(ctx, v)}]", "exact", False), 2.5))
+        if ctx.mode == "kernel" and "bitcast" in self.f and t in ("u32", "u64"):
+            ft = "f32" if t == "u32" else "f64"
+            for a, et in self.inputs:
+                if et == ft:
+                    cands.append(((f"bits_of_{ft}({a}[i])", "exact", False), 1))
         if ctx.mode == "kernel":
             arrays = [(a, et, 3) for a, et in self.inputs]
             arrays += [(o, et, 1) for o, et in self.outputs_readable()]
@@ -487,7 +554,7 @@ class Gen:
         """An exact expression of type t where no variable has that type,
         which happens only in a helper: a local the helper declares first,
         converted from a parameter."""
-        if ctx.mode != "helper":
+        if ctx.mode not in ("helper", "refhelper", "multi"):
             return self.lit(t)
         if t not in ctx.locals_of_type:
             p = self.r.choice(ctx.params)
@@ -526,7 +593,7 @@ class Gen:
         if k == "lo":
             return f"{arr}[i - {r.randint(1, self.margin_lo)}]"
         if k == "guard":
-            fill = self.lit(et)
+            fill = self.slit(et) if et in STRUCTS else self.lit(et)
             if r.random() < 0.5:
                 c = self.margin_hi + r.randint(1, 3)
                 return f"(if i + {c} < {arr}.len {{ {arr}[i + {c}] }} else {{ {fill} }})"
@@ -585,7 +652,13 @@ class Gen:
             opts += [("and", 2), ("or", 2), ("not", 0.7)]
         if self.floats:
             opts.append(("nan", 0.4))
+        if "structeq" in self.f and self.structs and d > 0:
+            opts.append(("seq", 0.6))
         k = self.pick(opts)
+        if k == "seq":
+            s = r.choice(self.structs)
+            # In parentheses: a condition does not start with a struct literal.
+            return f"(({self.sexpr(ctx, s, d - 1)}) {r.choice(['==', '!='])} ({self.sexpr(ctx, s, d - 1)}))"
         if k == "var":
             if bools_arr and (not bools or r.random() < 0.4):
                 return self.read(ctx, r.choice(bools_arr))
@@ -615,6 +688,11 @@ class Gen:
         opts = [("ctor", 2)]
         if vs:
             opts.append(("var", 3))
+        sa = []
+        if "aos" in self.f and ctx.mode == "kernel":
+            sa = [a for a, et in self.inputs + self.outputs_readable() if et == s]
+            if sa:
+                opts.append(("elem", 3))
         if d > 0:
             opts += [("bin", 2), ("scale", 1.5), ("neg", 0.4)]
             if "ifvalue" in self.f:
@@ -622,6 +700,8 @@ class Gen:
         k = self.pick(opts)
         if k == "var":
             return r.choice(vs).name
+        if k == "elem":
+            return self.read(ctx, r.choice(sa))
         if k == "ctor":
             return f"{s} {{ {', '.join(self.expr(ctx, ft, max(0, d - 1))[0] for _ in fields)} }}"
         if k == "bin":
@@ -630,6 +710,8 @@ class Gen:
             a = self.sexpr(ctx, s, d - 1)
             k2, _ = self.expr(ctx, ft, d - 1)
             form = r.randint(0, 2)
+            if form == 2 and is_int(ft):
+                return f"({a} / {self.divisor(ctx, ft, d - 1)})"
             return f"({a} * {k2})" if form == 0 else f"({k2} * {a})" if form == 1 else f"({a} / {k2})"
         if k == "neg":
             return f"(-{self.sexpr(ctx, s, d - 1)})"
@@ -698,7 +780,17 @@ class Gen:
             opts += [("assign", 3), ("compound", 2.5)]
         if ctx.mode == "kernel":
             opts.append(("write", 3))
+        if "array" in f and ctx.mode == "kernel":
+            opts.append(("arrdecl", 0.8))
+            if any(v.type.startswith("arr:") for v in ctx.visible()):
+                opts.append(("arrwrite", 2.5))
+        if "ref" in f and ctx.mode in ("kernel", "refhelper") and self.ref_targets(ctx):
+            opts.append(("refcall", 2))
+        if "results" in f and ctx.mode == "kernel" and self.multihelpers:
+            opts.append(("results", 1))
         if nest:
+            if "match" in f and ctx.mode == "kernel" and self.ints:
+                opts.append(("match", 0.8))
             if "if" in f:
                 opts.append(("if", 3.5))
             if "while" in f:
@@ -715,12 +807,69 @@ class Gen:
             opts.append(("contif", 0.6))
             if ctx.ifdepth > 0:
                 opts.append(("cont", 0.8))
-        if ctx.mode == "helper":
+        if ctx.mode in ("helper", "refhelper"):
             opts.append(("retif", 1))
             if ctx.ifdepth > 0 or ctx.loops > 0:
                 opts.append(("ret", 1))
         kind = self.pick(opts)
         return getattr(self, "s_" + kind)(ctx)
+
+    def s_arrdecl(self, ctx):
+        r = self.r
+        t = r.choice(self.types + (["bool"] if "bool" in self.f else []))
+        n = r.choice([2, 4, 4, 8])
+        name = self.name("r")
+        if n <= 4 and r.random() < 0.5:
+            init = f"[{', '.join(self.expr(ctx, t, 1, exact=True)[0] for _ in range(n))}]"
+        else:
+            init = f"[{self.expr(ctx, t, self.edepth(), exact=True)[0]}; {n}]"
+        ctx.add(Var(name, f"arr:{t}:{n}", False))
+        return [f"var {name}: {t}[{n}] = {init};"], False
+
+    def s_arrwrite(self, ctx):
+        v = self.r.choice([v for v in ctx.visible() if v.type.startswith("arr:")])
+        t = v.type.split(":")[1]
+        target = f"{v.name}[{self.array_index(ctx, v)}]"
+        if self.r.random() < 0.4:
+            return [self.compound(ctx, target, t)], False
+        return [f"{target} = {self.expr(ctx, t, self.edepth())[0]};"], False
+
+    def ref_targets(self, ctx):
+        """(text, type) of what a reference parameter can be bound to here."""
+        ts = {h[1] for h in self.refhelpers}
+        out = []
+        for v in ctx.mutables():
+            if v.type in ts:
+                out.append((v.name, v.type))
+            elif v.type in STRUCTS and STRUCTS[v.type][0] in ts:
+                out += [(f"{v.name}.{fld}", STRUCTS[v.type][0]) for fld in STRUCTS[v.type][1]]
+        for v in ctx.visible():
+            if v.type.startswith("arr:") and v.type.split(":")[1] in ts:
+                out.append((f"{v.name}[{self.r.randint(0, int(v.type.split(':')[2]) - 1)}]", v.type.split(":")[1]))
+        return out
+
+    def s_refcall(self, ctx):
+        target, t = self.r.choice(self.ref_targets(ctx))
+        name, _, qt = self.r.choice([h for h in self.refhelpers if h[1] == t])
+        return [f"{name}({target}, {self.expr(ctx, qt, self.edepth())[0]});"], False
+
+    def s_results(self, ctx):
+        name, params, rets = self.r.choice(self.multihelpers)
+        a, b = self.name("v"), self.name("v")
+        args = [self.expr(ctx, p, self.edepth())[0] for p in params]
+        ctx.add(Var(a, rets[0], False))
+        ctx.add(Var(b, rets[1], False))
+        return [f"let {a}, {b} = {name}({', '.join(args)});"], False
+
+    def s_match(self, ctx):
+        r = self.r
+        t = r.choice(self.ints)
+        e, _ = self.expr(ctx, t, self.edepth(), exact=True)
+        lines = [f"match {e} & 3 {{", "    0 => {"] + ["    " + l for l in self.sub(ctx, r.randint(1, 2), True)]
+        lines += ["    },", f"    {r.choice(['1', '1, 2'])} => {{"]
+        lines += ["    " + l for l in self.sub(ctx, r.randint(1, 2), True)]
+        lines += ["    },", "    _ => {"] + ["    " + l for l in self.sub(ctx, r.randint(1, 2), True)]
+        return lines + ["    },", "}"], False
 
     def s_decl(self, ctx):
         t = self.decl_type()
@@ -746,6 +895,8 @@ class Gen:
             ft = STRUCTS[t][0]
             if r.random() < 0.5:
                 return f"{target} {r.choice(['+=', '-='])} {self.sexpr(ctx, t, 1)};"
+            if is_int(ft):
+                return f"{target} *= {self.expr(ctx, ft, 1)[0]};"
             return f"{target} {r.choice(['*=', '/='])} {self.expr(ctx, ft, 1)[0]};"
         if is_int(t):
             opts = [("+=", 3), ("-=", 2), ("*=", 1), ("++", 1.5), ("--", 1)]
@@ -840,9 +991,13 @@ class Gen:
         return ["continue;"], True
 
     def s_retif(self, ctx):
+        if ctx.ret is None:
+            return [f"if {self.cond(ctx)} {{ return; }}"], False
         return [f"if {self.cond(ctx)} {{ return {self.expr(ctx, ctx.ret, self.edepth())[0]}; }}"], False
 
     def s_ret(self, ctx):
+        if ctx.ret is None:
+            return ["return;"], True
         return [f"return {self.expr(ctx, ctx.ret, self.edepth())[0]};"], True
 
     # --- the program ---------------------------------------------------------
@@ -867,10 +1022,61 @@ class Gen:
         self.helpers.append((name, [t for _, t in params], ret))
         return lines
 
+    def ref_helper(self):
+        """fn hr(p: T&, q: U): reads and writes p, some of it under
+        conditions, and may hand p on to an earlier such helper."""
+        r = self.r
+        name = self.name("hr")
+        t, qt = r.choice(self.types), r.choice(self.types)
+        p, q = self.name("p"), self.name("p")
+        ctx = Ctx("refhelper", None)
+        ctx.add(Var(p, t, True))
+        ctx.add(Var(q, qt, False))
+        ctx.params = list(ctx.visible())
+        self.refnames = {p}
+        self.budget = r.randint(2, 6)
+        body = []
+        for _ in range(r.randint(1, 3)):
+            lines, ends = self.stmt(ctx)
+            body += lines
+            if ends:
+                break
+        else:
+            body.append(self.compound(ctx, p, t) if r.random() < 0.5
+                        else f"{p} = {self.expr(ctx, t, self.edepth())[0]};")
+        self.refnames = set()
+        lines = [f"fn {name}({p}: {t}&, {q}: {qt}) {{"]
+        lines += ["    " + decl for _, decl in ctx.locals_of_type.values()]
+        lines += ["    " + l for l in body] + ["}"]
+        self.refhelpers.append((name, t, qt))
+        return lines
+
+    def multi_helper(self):
+        r = self.r
+        name = self.name("hm")
+        params = [(self.name("p"), r.choice(self.types)) for _ in range(r.randint(1, 2))]
+        rets = [r.choice(self.types), r.choice(self.types)]
+        ctx = Ctx("multi", None)
+        for p, t in params:
+            ctx.add(Var(p, t, False))
+        ctx.params = list(ctx.visible())
+        self.budget = 2
+        body = []
+        for _ in range(r.randint(0, 2)):
+            body += self.s_decl(ctx)[0]
+        vals = ", ".join(self.expr(ctx, t, self.edepth())[0] for t in rets)
+        lines = [f"fn {name}({', '.join(f'{p}: {t}' for p, t in params)}) -> {rets[0]}, {rets[1]} {{"]
+        lines += ["    " + decl for _, decl in ctx.locals_of_type.values()]
+        lines += ["    " + l for l in body] + [f"    return {vals};", "}"]
+        self.multihelpers.append((name, [t for _, t in params], rets))
+        return lines
+
     def element_types(self):
         ts = list(self.types)
         if "bool" in self.f:
             ts.append("bool")
+        if "aos" in self.f:
+            ts += self.structs
         return ts
 
     def program(self):
@@ -907,12 +1113,13 @@ class Gen:
             et = r.choice(self.types)
             self.tables.append((self.name("t"), et, r.choice([3, 4, 8, 5])))
 
+        pure = "pure " if "bitcast" in f else ""
         out = [f"// spmd_fuzz seed={self.seed} abort={self.abort} form={form}",
                "import std;", "import math;", "",
-               'extern fn f32_of_bits(bits: u32) -> f32 = "gs_f32_from_bits";',
-               'extern fn f64_of_bits(bits: u64) -> f64 = "gs_f64_from_bits";',
-               'extern fn bits_of_f32(v: f32) -> u32 = "gs_f32_to_bits";',
-               'extern fn bits_of_f64(v: f64) -> u64 = "gs_f64_to_bits";', ""]
+               f'extern {pure}fn f32_of_bits(bits: u32) -> f32 = "gs_f32_from_bits";',
+               f'extern {pure}fn f64_of_bits(bits: u64) -> f64 = "gs_f64_from_bits";',
+               f'extern {pure}fn bits_of_f32(v: f32) -> u32 = "gs_f32_to_bits";',
+               f'extern {pure}fn bits_of_f64(v: f64) -> u64 = "gs_f64_to_bits";', ""]
         for s in self.structs:
             ft, fields = STRUCTS[s]
             out.append(f"struct {s} {{ {', '.join(f'{x}: {ft}' for x in fields)} }}")
@@ -921,6 +1128,11 @@ class Gen:
         if "call" in f:
             for _ in range(r.randint(1, 3)):
                 out += self.helper() + [""]
+        if "ref" in f:
+            for _ in range(r.randint(1, 2)):
+                out += self.ref_helper() + [""]
+        if "results" in f and r.random() < 0.5:
+            out += self.multi_helper() + [""]
 
         # The kernel. Its slices and tables, and one captured `let` of every
         # type, are uniform values the body reads.
@@ -974,7 +1186,7 @@ class Gen:
         if self.abort == "one" and not self.abort_placed:
             a, et = r.choice(self.inputs)
             v = self.name("v")
-            body.insert(r.randint(0, len(body)), f"let {v}: {et} = {self.abort1_read(a)};")
+            body.insert(self.insert_at(body), f"let {v}: {et} = {self.abort1_read(a)};")
             self.abort_placed += 1
         if self.abort == "many" and not self.abort_placed:
             v = self.name("v")
@@ -983,7 +1195,7 @@ class Gen:
                 stmt = f"let {v}: {et} = {a}[((i * 7 + k_i64) & 63)];"
             else:
                 stmt = f"let {v}: i64 = k_i64 / ((i * 7 + k_i64) & 7);"
-            body.insert(r.randint(0, len(body)), stmt)
+            body.insert(self.insert_at(body), stmt)
             self.abort_placed += 1
         # Every output is written at the end of an iteration that gets there.
         for o, t in self.outputs:
@@ -992,13 +1204,24 @@ class Gen:
         kern += ["    " + head] + ["        " + l for l in body] + ["    }", "}", ""]
         out += kern
 
-        used = sorted({et for _, et in self.inputs + self.outputs}, key=lambda t: (t == "bool", t))
-        for t in used:
-            out += self.fill_fn(t) + [""]
-        for t in sorted({et for _, et in self.outputs}):
-            out += self.hash_fn(t) + [""]
+        used = {et for _, et in self.inputs + self.outputs}
+        used |= {STRUCTS[et][0] for et in used if et in STRUCTS}
+        hashed = {et for _, et in self.outputs}
+        hashed |= {STRUCTS[et][0] for et in hashed if et in STRUCTS}
+        for t in sorted(used, key=lambda t: (t in STRUCTS, t == "bool", t)):
+            out += (self.fill_struct(t) if t in STRUCTS else self.fill_fn(t)) + [""]
+        for t in sorted(hashed, key=lambda t: (t in STRUCTS, t)):
+            out += (self.hash_struct(t) if t in STRUCTS else self.hash_fn(t)) + [""]
         out += self.main_fn()
         return Program(self.seed, "\n".join(out) + "\n", self.abort, form)
+
+    def insert_at(self, body):
+        """Where a statement can go among the body's lines: anywhere but
+        between a match and its arms."""
+        k = self.r.randint(0, len(body))
+        while k > 0 and (body[k - 1].lstrip().startswith("match ") or body[k - 1].strip() == "},"):
+            k -= 1
+        return k
 
     def fill_fn(self, t):
         """Deterministic contents for an array of t from a seed: mostly small
@@ -1041,6 +1264,26 @@ class Gen:
         body += ["            " + random_bits, "        } else {", "            " + ordinary, "        }"]
         return lines + body + ["    }", "}"]
 
+    def fill_struct(self, s):
+        """An array of structs from an array of its members' type, three or
+        two to an element."""
+        ft, fields = STRUCTS[s]
+        k = len(fields)
+        zero = "0.0" if is_float(ft) else "0"
+        return [f"fn fill_{s}(xs: {s}[:], seed: u64) {{",
+                f"    var ms: {ft}[>..] = [];", f"    ms.resize(xs.len * {k}, {zero});",
+                f"    fill_{ft}(ms, seed);", "    for &x, i in xs {",
+                f"        x = {s} {{ {', '.join(f'ms[i * {k} + {j}]' for j in range(k))} }};", "    }", "}"]
+
+    def hash_struct(self, s):
+        ft, fields = STRUCTS[s]
+        k = len(fields)
+        zero = "0.0" if is_float(ft) else "0"
+        lines = [f"fn hash_{s}(xs: {s}[:], canon: bool) -> u64 {{",
+                 f"    var ms: {ft}[>..] = [];", f"    ms.resize(xs.len * {k}, {zero});", "    for x, i in xs {"]
+        lines += [f"        ms[i * {k} + {j}] = x.{fld};" for j, fld in enumerate(fields)]
+        return lines + ["    }", f"    return hash_{ft}(ms, canon);", "}"]
+
     def hash_fn(self, t):
         lines = [f"fn hash_{t}(xs: {t}[:], canon: bool) -> u64 {{",
                  "    var h: u64 = 14695981039346656037;", "    for v in xs {"]
@@ -1057,6 +1300,11 @@ class Gen:
         else:
             lines.append("        h = (h ^ v) * 1099511628211;")
         return lines + ["    }", "    return h;", "}"]
+
+    @staticmethod
+    def zero_struct(s):
+        ft, fields = STRUCTS[s]
+        return f"{s} {{ {', '.join('0.0' if is_float(ft) else '0' for _ in fields)} }}"
 
     def uniform_arg(self, t):
         r = self.r
@@ -1080,13 +1328,13 @@ class Gen:
         lines += [f"    lens.push({n});" for n in chosen]
         lines += ["    for n in lens {"]
         for k, (a, et) in enumerate(self.inputs + self.outputs):
-            z = "false" if et == "bool" else "0"
+            z = "false" if et == "bool" else self.zero_struct(et) if et in STRUCTS else "0"
             lines += [f"        var {a}: {et}[>..] = [];", f"        {a}.resize(n, {z});",
                       f"        fill_{et}({a}, {r.randint(1, 1 << 30)} + (n as! u64));"]
         args = [a for a, _ in self.inputs + self.outputs] + [self.uniform_arg(t) for _, t in self.uniforms]
         lines.append(f"        kernel({', '.join(args)});")
         for o, et in self.outputs:
-            if is_float(et):
+            if is_float(et) or (et in STRUCTS and is_float(STRUCTS[et][0])):
                 lines.append(f'        print(n, " {o} ", hash_{et}({o}, false), " ", hash_{et}({o}, true));')
             else:
                 lines.append(f'        print(n, " {o} ", hash_{et}({o}, false));')
