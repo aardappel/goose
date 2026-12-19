@@ -2245,6 +2245,62 @@ def main():
 
         r.section("compiler roots, runtime lifecycle and clang")
 
+        # test/cc_bugs/README.md has an entry for every C compiler bug Goose
+        # works around, and a comment "C compiler bug workaround [id]" marks
+        # each place in the source that exists for one. An id without an
+        # entry, a listed site without its comment or a listed test that is
+        # gone means a workaround was added or taken out without its entry,
+        # and the README says what has to hold before one goes. cl's switches
+        # are in src/toolchain.h for the compiler and in scripts/toolchain.py
+        # for this suite, and have to be the same list.
+        def cc_bug_index():
+            root = HERE.parent
+            readme = (HERE / "cc_bugs" / "README.md").read_text(encoding="utf-8")
+            entries = {m.group(1): m.group(2)
+                       for m in re.finditer(r"^## ([a-z0-9-]+)\n(.*?)(?=^## |\Z)", readme, re.M | re.S)}
+            tagged = {}     # id -> the files with its comment
+            for d in ("src", "scripts", "stdlib"):
+                for p in sorted((root / d).rglob("*")):
+                    # runtime_inline.h is src/runtime's text again.
+                    if p.suffix not in (".h", ".cpp", ".py", ".goose") or p.name == "runtime_inline.h":
+                        continue
+                    text = p.read_text(encoding="utf-8", errors="replace")
+                    for i in re.findall(r"C compiler bug workaround \[([a-z0-9-]+)\]", text):
+                        tagged.setdefault(i, set()).add(p.relative_to(root).as_posix())
+            problems = []
+
+            def field(body, name):
+                m = re.search(rf"^- \*\*{name}:\*\*(.*?)(?=^- \*\*|\Z)", body, re.M | re.S)
+                return re.findall(r"`([^`]+)`", m.group(1)) if m else []
+
+            for i, files in sorted(tagged.items()):
+                if i not in entries:
+                    problems.append(f"[{i}] in {', '.join(sorted(files))} has no entry")
+            for i, body in sorted(entries.items()):
+                sites = field(body, "Sites")
+                if not sites:
+                    problems.append(f"[{i}] lists no site")
+                for f in sites:
+                    if f not in tagged.get(i, ()):
+                        problems.append(f"[{i}] lists {f}, which has no comment "
+                                        f"\"C compiler bug workaround [{i}]\"")
+                for f in sorted(tagged.get(i, set()) - set(sites)):
+                    problems.append(f"[{i}] is in {f}, which its entry does not list")
+                for f in field(body, "Test"):
+                    if f.startswith("test/") and not (root / f).exists():
+                        problems.append(f"[{i}] names the test {f}, which does not exist")
+            switches = [re.findall(r'"(/d2[A-Za-z0-9-]+)"', (root / f).read_text(encoding="utf-8"))
+                        for f in ("src/toolchain.h", "scripts/toolchain.py")]
+            if switches[0] != switches[1]:
+                problems.append(f"src/toolchain.h passes cl {switches[0]} and scripts/toolchain.py {switches[1]}")
+            if problems:
+                r.fail("cc bug index", "test/cc_bugs/README.md and the source disagree:\n  " +
+                       "\n  ".join(problems))
+            else:
+                r.ok(f"cc bug index ({len(entries)} entries, {sum(len(v) for v in tagged.values())} sites)")
+
+        r.show_task(cc_bug_index)
+
         # Algebraic properties of the compiler's root domain are easier to
         # exhaust over small abstract states than to express in Goose, and
         # its containers to compare with the standard ones directly.

@@ -487,8 +487,10 @@ inline vector<string> CodeGen::SplitBraceInit(const string &init) {
 // Moves every declaration of an aggregate-typed C local (a struct, array,
 // slice or header typedef; never a scalar or a pointer) out of a finished
 // body into a block of declarations for the function's opening brace,
-// leaving an initializer behind as an assignment. MSVC 19.44 through 19.51
-// at any optimization level miscompiles a read through a *copy* of a
+// leaving an initializer behind as an assignment.
+// C compiler bug workaround [msvc-block-local-address] (test/cc_bugs/README.md):
+// MSVC 19.44 through 19.51 at any optimization level miscompiles a read
+// through a *copy* of a
 // struct that holds the address of a block-scoped local -- the local's
 // stores are treated as dead -- and a slice of a fixed array declared in
 // a loop body, passed to an inlined callee, is exactly that shape. A local
