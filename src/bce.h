@@ -413,6 +413,15 @@ struct BCE {
         if (l == r) return;
         if (c >= CCAP) return;              // Too weak to matter.
         if (c < -CCAP) c = -CCAP;
+        // A bound that a one-shot base's own interval gives is an axiom
+        // already (DistsFrom), and would only take a place under the cap.
+        if (l.kind == BK_ZERO && r.kind == BK_TMP) {
+            auto it = tmpival.find(r.id);
+            if (it != tmpival.end() && SatSub(0, it->second.first) <= c) return;
+        } else if (r.kind == BK_ZERO && l.kind == BK_TMP) {
+            auto it = tmpival.find(l.id);
+            if (it != tmpival.end() && it->second.second <= c) return;
+        }
         for (auto &f : flow.facts)
             if (f.l == l && f.r == r) {
                 if (c < f.c) f.c = c;       // Keep the strongest.
@@ -1377,8 +1386,14 @@ struct BCE {
         // A value read out of storage or returned by a call has no base, but
         // a narrow integer type still bounds it.
         if (Is<Index>(n) || Is<Dot>(n) || Is<Call>(n))
-            return Derived(n, [&] {
-                return IsIndexT(n->exprtype) ? IndexTypeTerm(n->exprtype) : TypeRangeTerm(n);
+            return Derived(n, [&]() -> Term {
+                if (IsIndexT(n->exprtype)) return IndexTypeTerm(n->exprtype);
+                if (auto ix = Is<Index>(n)) {
+                    auto iv = TableBounds(ix->obj);
+                    if (iv.ok && FitsType(n->exprtype, iv.lo, iv.hi))
+                        return IvalTerm(n->exprtype, iv.lo, iv.hi);
+                }
+                return TypeRangeTerm(n);
             });
         // An if's value, as the join named it (IfExpr::BceWalk).
         if (Is<IfExpr>(n) && !IsIndexT(n->exprtype)) {
@@ -1388,6 +1403,48 @@ struct BCE {
         // Any other value of an index or bound type: a branch's, a match's.
         if (IsIndexT(n->exprtype)) return Derived(n, [&] { return IndexTypeTerm(n->exprtype); });
         return {};
+    }
+
+    // What an element of a `const` global array of integer literals can
+    // hold: the hull of its elements, and of zero, which is what a global
+    // holds until its initializer has run. Nothing writes such an array
+    // (§9.5), so every load from it reads a value in that range.
+    map<VarDef *, Ival> tableivals;
+    Ival TableBounds(Node *obj) {
+        auto id = Is<Ident>(obj);
+        auto v = id ? id->vdef : nullptr;
+        if (!v || !v->isglobal || !v->type || !v->type->cq) return {};
+        auto memo = tableivals.find(v);
+        if (memo != tableivals.end()) return memo->second;
+        Ival r { true, 0, 0 };
+        auto add = [&](Node *e) {
+            auto neg = false;
+            if (auto u = Is<Unary>(e); u && u->op == T_MINUS) {
+                neg = true;
+                e = u->child;
+            }
+            auto lit = Is<IntLit>(e);
+            if (!lit || lit->val >= CCAP || lit->val <= -CCAP || (lit->uns && lit->val < 0)) {
+                r.ok = false;
+                return;
+            }
+            auto x = neg ? -lit->val : lit->val;
+            r.lo = std::min(r.lo, x);
+            r.hi = std::max(r.hi, x);
+        };
+        auto found = false;
+        for (auto g : ast.globals)
+            for (size_t k = 0; k < g->defs.size() && k < g->inits.size(); k++) {
+                if (g->defs[k] != v) continue;
+                found = true;
+                auto al = Is<ArrayLit>(g->inits[k]);
+                if (!al || al->capexpr) r.ok = false;
+                else if (al->fillval) add(al->fillval);
+                else for (auto e : al->elems) add(e);
+            }
+        if (!found) r.ok = false;
+        tableivals[v] = r;
+        return r;
     }
 
     // The storage range of a value of a sub-64-bit integer type (§6.2: every
@@ -2587,14 +2644,30 @@ struct BCE {
         st.insert(std::lower_bound(st.begin(), st.end(), id), id);
     }
 
-    // `v + rhs` for the compound assignment `v += rhs` (or `-=`), which a
-    // plain assignment's rules then read: one node per assignment, so that
-    // terms derived from it are memoized like any other operand's.
+    // The operator a compound assignment applies, for those whose result
+    // has a term (TermOf); T_ASSIGN for any other.
+    static TType CompoundOp(TType op) {
+        switch (op) {
+            case T_PLUSEQ:  return T_PLUS;
+            case T_MINUSEQ: return T_MINUS;
+            case T_MULEQ:   return T_MUL;
+            case T_DIVEQ:   return T_DIV;
+            case T_MODEQ:   return T_MOD;
+            case T_ANDEQ:   return T_BITAND;
+            case T_SHLEQ:   return T_SHL;
+            case T_SHREQ:   return T_SHR;
+            default:        return T_ASSIGN;
+        }
+    }
+
+    // `v op rhs` for the compound assignment `v op= rhs`, which a plain
+    // assignment's rules then read: one node per assignment, so that terms
+    // derived from it are memoized like any other operand's.
     map<Assign *, Binary *> compoundsums;
     Binary *CompoundSum(Assign *a) {
         auto &bin = compoundsums[a];
         if (!bin) {
-            bin = ast.New<Binary>(a->line, a->op == T_PLUSEQ ? T_PLUS : T_MINUS, a->lval, a->rhs);
+            bin = ast.New<Binary>(a->line, CompoundOp(a->op), a->lval, a->rhs);
             bin->exprtype = a->lval->exprtype;
         }
         return bin;
@@ -4081,8 +4154,8 @@ inline void Assign::BceMark(BCE &b) {
             (c >= 0 ? b.wkinds[v].inc : b.wkinds[v].dec) = true;
         } else if (BCE::IsUnitStep(this, v)) {
             b.wkinds[v].inc = true;
-        } else if ((op == T_PLUSEQ || op == T_MINUSEQ) && !BCE::WritesVar(rhs, v)) {
-            b.wkinds[v].setw = true;   // v = v + rhs (Assign::BceWalk).
+        } else if (BCE::CompoundOp(op) != T_ASSIGN && !BCE::WritesVar(rhs, v)) {
+            b.wkinds[v].setw = true;   // v = v op rhs (Assign::BceWalk).
         } else {
             b.wbad.insert(v);
         }
@@ -4949,6 +5022,9 @@ inline bool Assign::BceWalk(BCE &b) {
                 // As `v = v + rhs`, unless the rhs changed what v + rhs
                 // would read (Binary::BceWalk's effectful terms).
                 else b.SetWrite(v, b.nextgen == gen ? b.CompoundSum(this) : nullptr, false);
+            } else if (BCE::CompoundOp(op) != T_ASSIGN && !BCE::WritesVar(rhs, v)) {
+                // As `v = v op rhs`, on the same condition.
+                b.SetWrite(v, b.nextgen == gen ? b.CompoundSum(this) : nullptr, false);
             } else {
                 b.VarKillWrite(v);
             }
