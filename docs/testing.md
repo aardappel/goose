@@ -604,17 +604,21 @@ alone, reported as an index failure that names the interval. With
 for every program.
 
 `test/spmd_layer.py` checks the lane layer's two implementations against
-each other without the lowering in between: every operation and type and
-unit combination that `scripts/gen_spmd_intrin.py` writes in x86
-intrinsics, about 1,040 per level, runs directly on inputs of edge values,
-built by clang over the vector extensions (the reference) and over the
-intrinsics, and by MSVC, at each of the three levels; every result must
-hash the same, a NaN lane as one value. It reaches the units and types a
-random body seldom does (the fuzzer's loops are mostly of unit 16), and
-takes about a minute.
+each other without the lowering in between: every operation at every
+type and unit combination, about 6,000 tests in a C file per level and
+unit, runs directly on inputs of edge values (lanes set in a loop around a
+call, gathers by every index type with the lanes that are off pointing
+outside the array, struct fields at three strides), built by clang over the
+vector extensions (the reference) and over the intrinsics, and by MSVC, at
+each of the three levels; every result must hash the same, a NaN lane as
+one value. It reaches the units and types a random body seldom does (the
+fuzzer's loops are mostly of unit 16), and takes about a minute. The suite
+itself runs `scripts/gen_spmd_intrin.py --check --vocab`: the header is
+what the script writes, and has every `gs_v` operation of `runtime.h` at
+every combination.
 
 ```
-python test/spmd_layer.py [--levels 128,256,512] [--cc clang,v145]
+python test/spmd_layer.py [--levels 128,256,512] [--units 8,16,32,64] [--cc clang,v145]
 ```
 
 ## Fixture audit

@@ -6835,16 +6835,28 @@ A marked loop (spec §11.3, `ForLoop::par`) is checked by the rules in
   implementations on one program. A vector is the registers its lanes fill
   (a struct of several, or the low part of a 128-bit one); a mask is a
   register of the unit's lanes under SSE2 and AVX2 and a mask register
-  under AVX-512. The vector code is inlined into the loop and what goes lane
-  by lane is not: integer division by a divisor that differs between lanes
-  (a uniform one is a shift for a power of two, else, up to 32 bits, the
-  exact quotient of the doubles), `fmod`, 64-bit integers to `f32` below
-  AVX-512, a shift whose count differs between lanes where the level has no
-  such shift, a masked access at a run that leaves the array, a float cast
-  with a lane outside i32. The driver appends the file to `runtime.h` only
-  in a program with a lowered loop (`CodeGen::spmdlowered`, set where
-  `SpmdLoop` lowers one), since MSVC spends 35-50 ms on its definitions.
-  The same file gives `simd fn`s their versions under MSVC (§6.13).
+  under AVX-512. Every operation of the vector-extension block is there at
+  every type, unit and level, combinations the lane unit's rule excludes
+  included, so that whatever the lowering writes builds under MSVC:
+  `gen_spmd_intrin.py --vocab`, which the suite runs, fails for a name or
+  combination the header lacks, and `test/spmd_layer.py` runs each one
+  against the vector extensions. The vector code is inlined into the loop
+  and what goes lane by lane is not: integer division by a divisor that
+  differs between lanes (a uniform one is a shift for a power of two, else,
+  up to 32 bits, the exact quotient of the doubles), `fmod`, 64-bit integers
+  to `f32` below AVX-512, a shift whose count differs between lanes where
+  the level has no such shift, a masked access at a run that leaves the
+  array, a float cast with a lane outside i32, a field store below AVX-512
+  (which has scatters), and a gather other than of elements as wide as the
+  unit at AVX2 and up. A lane is set by a blend into the lane an index
+  compare picks, not through memory, which MSVC 19.51 miscompiled in the
+  lowering's loops of lane-by-lane calls. The driver appends the file to
+  `runtime.h` only in a program with a lowered loop (`CodeGen::spmdlowered`,
+  set where `SpmdLoop` lowers one), and of it only the sections of the
+  units the program's loops have (`LanesFor`, main.cpp: each loop's head
+  names `GS_VW(<unit>)`), which leaves MSVC 10-30 ms of definitions to
+  compile. The same file gives `simd fn`s their versions under MSVC
+  (§6.13), where `mul_add` fuses through the FMA instruction.
 * **`par for` outlined.** `FindParLoops` makes a specialization per loop
   before `CollectSpecs`, with the loop's body as its body and the binders
   and the body's declarations re-owned to it, so the free variables
