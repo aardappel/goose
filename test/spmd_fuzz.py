@@ -417,7 +417,7 @@ class Gen:
             # A table read at an index another table gives.
             ix = f"(({e} & 7) as! i64)" if t == "u64" else f"({e} & 7)"
             inner = f"(KTC[{ix}] {r.choice(['+ 0', '+ 1', '* 1', '& 7', '- 1'])})"
-            out = f"KTA[{inner} & 15]" if r.random() < 0.5 else f"KTD[{inner}]"
+            out = f"KTA[{inner} & 15]" if r.random() < 0.5 else f"KTD[{inner} & 7]"
             return f"({out} as! u64)" if t == "u64" else out
         b, _ = self.expr(ctx, t, 1, exact=True)
         return f"(({e} & {r.choice([4095, 65535, 1048575])}) {r.choice(['+', '*', '-'])} ({b} & {r.choice([255, 65535, 2047])}))"

@@ -2944,14 +2944,17 @@ struct Spmd {
                      v.sh == SV && Wide64(v.t) && !v.n32);
     }
     // The assumptions the loop's entry can test: its own range, and
-    // variables of the enclosing function.
+    // variables that exist there, which are globals and the enclosing
+    // function's that the scalar emitter has named by now.
     uint32_t Usable() {
         uint32_t u = 0;
         for (size_t k = 0; facts && k < facts->assumes.size() && k < 32; k++) {
             auto e = facts->assumes[k].expr;
             auto id = e ? Is<Ident>(e) : nullptr;
-            auto it = id && id->vdef ? vars.find(id->vdef) : vars.end();
-            if (!e || (id && id->vdef && (it == vars.end() || !it->second.body))) u |= 1u << k;
+            auto d = id ? id->vdef : nullptr;
+            auto it = d ? vars.find(d) : vars.end();
+            auto body = it != vars.end() && it->second.body;
+            if (!e || (d && !body && (d->isglobal || cg.vnames.count(d)))) u |= 1u << k;
         }
         return u;
     }
@@ -3738,7 +3741,10 @@ inline bool CodeGen::SpmdLoop(ForLoop *f, TypeExpr *ct, const string &ctr, const
             // of it where the test fails. The test is known once the first
             // is emitted, and is what its narrowing relied on.
             vector<string> vals;
-            for (auto &as : s.facts->assumes) vals.push_back(as.expr ? GenVal(as.expr) : string());
+            for (size_t k = 0; k < s.facts->assumes.size(); k++) {
+                auto e = s.facts->assumes[k].expr;
+                vals.push_back(e && (s.usable >> k & 1) ? GenVal(e) : string());
+            }
             auto at = body.size();
             {
                 // The body's C names are this emission's own.
