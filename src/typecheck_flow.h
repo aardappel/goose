@@ -1554,13 +1554,13 @@ inline Val TypeCheck::CheckBlockBody(Block *b, TypeExpr *expected, bool wantvalu
     auto v = VoidVal();
     if (b->tail) {
         v = CheckBranchBody(b->tail, expected, wantvalue, onpath, onjoin);
-        if (wantvalue)
-            DeferShrinksAtExit(b->tail, v, expected ? expected : v.type,
-                               blockpos.back().scopeidx, "end a block with");
     }
     if (reachable)
         DeferShrinksLeaving(b->tail ? b->tail : b->stmts.empty() ? b : b->stmts.back(),
                             blockpos.back().scopeidx);
+    if (b->tail && wantvalue)
+        DeferShrinksAtExit(b->tail, v, expected ? expected : v.type,
+                           blockpos.back().scopeidx, "end a block with");
     return v;
 }
 
@@ -2337,6 +2337,7 @@ inline void TypeCheck::CheckBreak(Break *b) {
             DestScope ds(*this, unstored ? Dest {} : scopes[si].breakdest);
             v = CheckValue(b->val, expected, false, CopiesBranch(be));
         }
+        DeferShrinksLeaving(b, si);
         DeferShrinksAtExit(b->val, v, expected ? expected : v.type, si, "break with");
         // The construct's value is a new one: the break's type and what its
         // references point at, never the operand's storage or literal form,
@@ -2383,8 +2384,8 @@ inline void TypeCheck::CheckBreak(Break *b) {
         if (sc.breaktype)
             Error(b, "this construct mixes valueless and valued breaks");
         sc.valuelessbreak = true;
+        DeferShrinksLeaving(b, si);
     }
-    DeferShrinksLeaving(b, si);
     RequireLinearConsumed(scopes[si].varbase, b, "this break", nullptr);
     RunLinearClaims(si);
     RunDeferKills(si);
@@ -2444,8 +2445,8 @@ inline void TypeCheck::CheckContinue(Node *n) {
 // it runs at the exits, after the last read in the block, so the flow
 // after the statement is the flow before it, a body that cannot complete
 // included. Its effects on storage -- stores, growths, shrinks -- are
-// recorded like any statement's, and the lifetime rules see the
-// variables live here, which are at least those live at any exit.
+// recorded like any statement's. A later binding can change what the
+// body does, so exits also judge it with the bindings there.
 // Leaving the body is rejected where the jump is written (CheckReturn,
 // FindBreakScope); what it may call, and whether it names the function's
 // named result, are checked once every specialization is known
@@ -2455,29 +2456,34 @@ inline void TypeCheck::CheckDefer(Defer *d) {
     if (frames.back().isdefault || !real.sf || !real.spec)
         Error(d, "defer outside of a function: a global initializer has no scope exit (§6.6)");
     real.spec->hasdefer = true;
-    // What another specialization's check of this body recorded names that
-    // check's variables.
-    defershrinks.erase(d);
+    auto &ds = defershrinks[d];
+    // Keep the syntax before implicit conversions and call arguments
+    // are inserted, including across a loop's successive passes.
+    auto body = ds.body ? ds.body : (Block *)d->body->Clone(ast);
+    ds = {};
+    ds.body = body;
+    defermentions.erase(d);
     auto vars0 = (int)vars.size();
     auto events0 = storeevents.size();
     auto saved = SaveFlow();
-    for (auto &e : saved.locals)
-        if (e.var->isvar || e.var->linear) e.var->narrowed = nullptr;
-    for (auto v : narrowedglobals)
-        if (v->isvar || v->linear) v->narrowed = nullptr;
     auto linearbefore = SaveLinear();
     set<VarDef *> unnarrows, linearops;
-    PushScope(SK_DEFER, d);
     {
-        Saved<int> db(deferbodies, deferbodies + 1);
+        Saved<vector<BlockPos>> positions(blockpos, blockpos);
+        if (!blockpos.empty()) blockpos.back().pending = blockpos.back().idx;
         Saved<set<VarDef *> *> du(deferunnarrows, &unnarrows);
         Saved<set<VarDef *> *> dl(deferlinear, &linearops);
-        CheckBlockVal(d->body, nullptr, false);
+        CheckDeferBody(d, d->body, saved);
     }
-    PopScope();
-    if (auto it = defershrinks.find(d); it != defershrinks.end()) {
-        it->second.vars = vars0;
-        it->second.events = { events0, storeevents.size() };
+    ds.vars = vars0;
+    ds.fns = (int)localfns.size();
+    ds.events = { events0, storeevents.size() };
+    for (auto v : defermentions[d])
+        if (v->type && !v->linear && (IsRefOrSlice(v->type) || HoldsPlainRef(v->type)))
+            ds.bindings.push_back(EnvReadOf(v));
+    if (!ds.bindings.empty()) {
+        ds.entry = saved;
+        ds.original = ds.list;
     }
     // A defer in this one's body runs within it, so what it un-narrows and
     // what it does to a linear variable this body does as well.
@@ -2589,25 +2595,75 @@ inline void TypeCheck::NoteDeferShrink(VarDef *root, TypeExpr *bound, bool growo
     for (auto i = frames[fi].scopebase; i < (int)scopes.size(); i++) note(i);
 }
 
-// The defer bodies an exit of the scopes from `from` on runs (§6.6): each
-// grow-only shrink in one is judged again here, where it runs, since a store
-// after the defer may have pointed a variable still used after the exit into
-// the array. The variables declared after the defer are gone by then, and
-// the stores the body makes itself were judged as it was checked. A return
-// leaves none of the function's variables to use, and its callers judge
-// the shrink against their own.
+inline void TypeCheck::CheckDeferBody(Defer *d, Block *body, const FlowState &entry) {
+    for (auto &e : entry.locals)
+        if (e.var->isvar || e.var->linear) e.var->narrowed = nullptr;
+    for (auto v : narrowedglobals)
+        if (v->isvar || v->linear) v->narrowed = nullptr;
+    PushScope(SK_DEFER, d);
+    {
+        Saved<int> db(deferbodies, deferbodies + 1);
+        CheckBlockVal(body, nullptr, false);
+    }
+    PopScope();
+}
+
+// The names and narrowing in a deferred body are its declaration's, but
+// a reference it uses can have been rebound since. Recheck those bodies
+// with the new bindings, including stores made by a defer that ran first.
+// Keep the checked tree that code generation uses independent of this exit.
+inline void TypeCheck::RecheckDefer(Defer *d, DeferShrinks &ds) {
+    auto flow = SaveFlow();
+    {
+        Saved<vector<VarDef *>> vs(vars, { vars.begin(), vars.begin() + ds.vars });
+        Saved<decltype(localfns)> fs(localfns, { localfns.begin(), localfns.begin() + ds.fns });
+        RestoreFlow(ds.entry);
+        cur.kills = flow.kills;
+        // As for an expansion, a nested declaration has its own captures
+        // and specializations. There are no expansion bindings to substitute.
+        Block *copy;
+        {
+            ExpansionClone ctx;
+            ctx.trace = ds.body->expansiontrace;
+            Saved<ExpansionClone *> clone(ast.expansionclone, &ctx);
+            copy = (Block *)ds.body->Clone(ast);
+        }
+        ds.list.clear();
+        CheckDeferBody(d, copy, ds.entry);
+    }
+    RestoreFlow(flow);
+}
+
+// An exit runs the deferred bodies of the scopes from `from` on, last
+// registered first. Only earlier bodies remain live during each one.
+// Where the bindings have not changed, the recorded grow-only shrinks
+// still need judging against stores made since the defer (§5.1, §6.6).
 inline void TypeCheck::DeferShrinksLeaving(Node *at, int from) {
-    if (defershrinks.empty()) return;
-    for (size_t k = 0; k < blockpos.size(); k++) {
-        if (blockpos[k].scopeidx < from) continue;
+    if (defershrinks.empty() || blockpos.empty() || blockpos.back().scopeidx < from) return;
+    if (none_of(scopes.begin() + from, scopes.end(), [](const Scope &s) { return s.hasdefer; }))
+        return;
+    // A return's operands are complete. DeferShrinksAtExit judges the
+    // returned values themselves, including conversions to copies.
+    optional<Saved<vector<PathEntry>>> path;
+    if (Is<Return>(at)) path.emplace(cur.nodepath, vector<PathEntry> {});
+    Saved<vector<BlockPos>> positions(blockpos, blockpos);
+    for (auto k = blockpos.size(); k-- > 0;) {
+        if (blockpos[k].scopeidx < from) break;
         auto &stmts = blockpos[k].block->stmts;
-        for (size_t j = 0; j < blockpos[k].idx && j < stmts.size(); j++) {
+        for (auto j = min(blockpos[k].idx, stmts.size()); j-- > 0;) {
             auto d = Is<Defer>(stmts[j]);
             auto it = d ? defershrinks.find(d) : defershrinks.end();
             if (it == defershrinks.end()) continue;
             auto &ds = it->second;
-            Saved<int> sv(scanvarsend, ds.vars);
+            blockpos[k].pending = j;
             Saved<pair<size_t, size_t>> se(laterevents, ds.events);
+            if (any_of(ds.bindings.begin(), ds.bindings.end(),
+                       [&](const EnvRead &b) { return !EnvIs(b.var, b); })) {
+                RecheckDefer(d, ds);
+                continue;
+            }
+            if (!ds.bindings.empty()) ds.list = ds.original;
+            Saved<int> sv(scanvarsend, ds.vars);
             for (auto &s : ds.list)
                 if (s.atexits)
                     GrowOnlyShrinkAt(at, s.op, s.root,
@@ -2615,6 +2671,7 @@ inline void TypeCheck::DeferShrinksLeaving(Node *at, int from) {
                                          Where(d->line), ")"),
                                      s.bound, s.arr, s.viaclass);
         }
+        blockpos[k].pending = 0;
     }
 }
 

@@ -864,6 +864,7 @@ inline void TypeCheck::CheckCoroReturn(Return *r, int tf) {
         r->finishes = true;
     }
     for (auto s : r->stores) CheckStmt(s);
+    DeferShrinksLeaving(r, frames[tf].scopebase);
     RequireLinearConsumed(frames[tf].varbase, r, "this return", nullptr);
     RunLinearClaims(frames[tf].scopebase);
     NoteExit(tf);

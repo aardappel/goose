@@ -3686,8 +3686,9 @@ inline bool TypeCheck::UsedAfter(VarDef *v) {
         auto &stmts = bp.block->stmts;
         // Deferred bodies registered earlier in an open block run when that
         // block exits, after the shrink (§6.6).
-        for (size_t j = 0; j < bp.idx && j < stmts.size(); j++)
+        for (size_t j = 0; j < bp.pending && j < bp.idx && j < stmts.size(); j++)
             if (auto d = Is<Defer>(stmts[j]); d && mentions(d->body, fi)) return true;
+        if (bp.pending != SIZE_MAX) continue;
         // A function value's body, whole.
         if (fr.isfunval && !fr.isdefault && bp.scopeidx == fr.scopebase &&
             Depth(v) - 1 < bp.scopeidx && mentions(bp.block, fi))

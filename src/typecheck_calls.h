@@ -2156,6 +2156,8 @@ inline void TypeCheck::NoteCalleeEnvReads(FnSpec *callee) {
     auto spec = CurRealFrame().spec;
     if (!spec || spec == callee) return;
     for (auto &r : callee->envreads) {
+        // A cached nested function reads the same captures as a fresh one.
+        if (deferbodies && r.var->type && IsRefOrSlice(r.var->type)) NoteDeferMention(r.var);
         if (r.var->ownerspec == spec) continue;
         auto known = false;
         for (auto &s : spec->envreads) known = known || s.var == r.var;
@@ -3747,6 +3749,9 @@ inline void TypeCheck::CheckSpecBodyOnce(FnSpec *spec, vector<Val> *argvals, Lin
                                 Error(tail, cat("function ", sf->name, " must return value(s)"));
                         } else {
                             vector<Val> vals = { tv };
+                            DeferShrinksLeaving(tail, frames[fi].scopebase);
+                            DeferShrinksAtExit(tail, tv, expected ? expected : tv.type,
+                                               frames[fi].scopebase, "return");
                             RecordReturn(spec, vals, tail);
                             // The tail is the body's return: its exit.
                             RequireLinearConsumed(frames[fi].varbase, tail,
@@ -3759,6 +3764,7 @@ inline void TypeCheck::CheckSpecBodyOnce(FnSpec *spec, vector<Val> *argvals, Lin
                     }
                 }
             }
+            if (reachable) DeferShrinksLeaving(spec->body, frames[fi].scopebase);
         } catch (Abandoned &) {
             if (!sf->broken) throw;
             abandoned = true;
@@ -4226,6 +4232,7 @@ inline void TypeCheck::CheckReturn(Return *r) {
             }
         }
     }
+    DeferShrinksLeaving(r, frames.back().scopebase);
     if (vals.empty() && tspec->retsknown && !tspec->rets.empty())
         Error(r, cat("function ", frames[tf].sf->name, " must return value(s)"));
     if (!vals.empty() || !tspec->retsknown) {
@@ -4469,6 +4476,11 @@ inline Val TypeCheck::CheckFunValCall(Call *c, const FnValBind &fb, TypeExpr *ex
         Error(c->fvbody->tail, "cannot infer the element type of []: a block's value is checked "
                                "without its call's destination type (§7.6); end the block with an "
                                "annotated local instead, as in `let e: T[] = []; e`");
+    if (reachable) {
+        DeferShrinksLeaving(c->fvbody, frames.back().scopebase);
+        if (c->fvbody->tail)
+            DeferShrinksAtExit(c->fvbody->tail, v, v.type, frames.back().scopebase, "return");
+    }
     c->fvbody->exprtype = v.type;
     if (needslocation && !ResultLayoutFits(v.type, expected))
         Error(c, "a block result containing relative links to its destination cannot change "

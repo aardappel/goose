@@ -4159,10 +4159,26 @@ lexically inside the body's scopes (`Frame::lexframe`). The flow state the
 body is checked in is the statement's less the narrowing of every `var`,
 which an assignment between the statement and an exit may undo; the flow
 after the statement is the flow before it, since the body's assignments
-happen at exits that nothing in the block observes. The body's stores,
-growths and shrinks are recorded like any statement's, and the lifetime
-rules see the variables live at the statement, which are at least those
-live at any exit.
+happen at exits that nothing in the block observes. The body records
+stores, growths and shrinks like any statement. The check also keeps
+its original syntax, visible declarations and the reference bindings
+on which the check depended, including a nested callee's captures.
+
+`DeferShrinksLeaving` visits the bodies an exit runs, innermost block
+first and in reverse order within each block. Only earlier registrations
+remain for `UsedAfter` to count in a block being left. This includes
+function and function value exits, a call that can return past the caller,
+and a coroutine's completion. A grow-only shrink is judged again against
+stores since registration. Where a binding changed, `RecheckDefer`
+instead checks a fresh copy under the declaration's visibility and flow
+facts with the exit's bindings. A deferred rebind can thus affect a body
+that runs later. Nested functions in the copy get their own captures and
+specializations. Code generation keeps the original checked body.
+
+Once an exit's value is complete, `DeferShrinksAtExit` checks it against
+the bodies' shrinks, including those found with the new bindings. This
+also applies to function and function value tails. An element copied
+out of the array survives its clear, but a view of that element does not.
 
 Two rules need the whole program and run after every root (`CheckDefers`).
 The body may call nothing that uses long-distance return machinery: a
