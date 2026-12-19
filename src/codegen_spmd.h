@@ -144,6 +144,7 @@ struct Spmd {
             bool narrow;
             uint32_t needs;
             int wideline;
+            int writes;
         };
         bool nar = false;
         vector<Stretch> stretches;
@@ -297,9 +298,10 @@ struct Spmd {
         if (!v.nar) return;
         if (decl || (v.declmask == curmask && v.cnest == cnest)) {
             stretchat[key] = { d, (int)v.stretches.size() };
-            v.stretches.push_back({ true, 0, 0 });
+            v.stretches.push_back({ true, 0, 0, 0 });
         }
         auto &st = v.stretches.back();
+        st.writes++;
         if (st.narrow && !Fits(key, st.needs)) {
             st.narrow = false;
             st.wideline = line.line;
@@ -1679,6 +1681,9 @@ struct Spmd {
     unordered_map<const VarDef *, pair<string, string>> vforms;
     set<const VarDef *> vnarrow;
     set<int> widelines;
+    // A variable that holds a float cast to i64 and nothing else since: the
+    // low halves and the flag (Val::low, Val::all32).
+    unordered_map<const VarDef *, pair<string, string>> fromfloat;
     // Under GOOSE_SPMD_RANGECHECK: the lanes an arm computed ahead of its
     // condition runs for in the scalar loop, innermost last.
     vector<string> specmask;
@@ -1692,6 +1697,9 @@ struct Spmd {
         vector<string> lv;      // SV, a struct: a vector or a mask per leaf.
         bool n32 = false;       // A 64-bit integer whose value fits an i32...
         uint32_t nbits = 0;     // ...given these assumptions of the loop's entry test.
+        // An i64 a float was cast to (FromFloat): an i32 vector of its low
+        // halves, and a C flag set where every lane's value is an i32's.
+        string low, all32;
         bool none() const { return s.empty() && lv.empty(); }
     };
 
@@ -1806,6 +1814,18 @@ struct Spmd {
         }
         if (SameT(v.t, want)) return v.s;
         assert(IsNum(v.t));
+        // A float cast to i64: its low half is at hand, and it converts back
+        // from that where every lane fit one.
+        if (!v.low.empty() && v.sh == SV && Wide64(v.t)) {
+            if (SameT(want, i32t)) return v.low;
+            if (want->kind == TY_FLT) {
+                auto x = cg.T();
+                L(VT(want), " ", x, ";");
+                L("if (", v.all32, ") ", x, " = gs_vconv(i32, ", TN(want), ", ", U, ", ", v.low, "); else ", x,
+                  " = gs_vq2f(", TN(want), ", ", U, ", ", v.s, ");");
+                return x;
+            }
+        }
         // A 64-bit integer that fits an i32 converts to a float from one.
         if (want->kind == TY_FLT && Wide64(v.t) && v.n32 && (needs |= v.nbits, true))
             return cat("gs_vconv(i32, ", TN(want), ", ", U, ", gs_vconv(", TN(v.t), ", i32, ", U, ", ", v.s, "))");
@@ -1878,7 +1898,12 @@ struct Spmd {
             L(ct, " ", x, " = ", v.s, ";");
             return { SU, x, v.t };
         }
-        if (IsLane(t)) return { SV, NewL(v.t, v.s), v.t, 0, {}, v.n32 };
+        if (IsLane(t)) {
+            // The same value, so what is known of it holds of the copy.
+            auto r = v;
+            r.s = NewL(v.t, v.s);
+            return r;
+        }
         auto &ls = Leaves(t);
         vector<string> x;
         for (size_t i = 0; i < ls.size(); i++) x.push_back(NewL(ls[i].t, v.lv[i]));
@@ -2078,7 +2103,14 @@ struct Spmd {
                 if (d == elemref || aliasof.count(d)) return Load(Resolve(n, m), m);
                 auto &v = vars[d];
                 if (v.shape == SL) return { SL, VN(d), d->type, v.stride };
-                if (IsLane(d->type)) return { SV, VN(d), ST(d) };
+                if (IsLane(d->type)) {
+                    Val r { SV, VN(d), ST(d) };
+                    if (auto ff = fromfloat.find(d); ff != fromfloat.end() && !vnarrow.count(d)) {
+                        r.low = ff->second.first;
+                        r.all32 = ff->second.second;
+                    }
+                    return r;
+                }
                 return FromLV(d->type, vname[d]);
             }
             case NK_Unary: return GenUnary(static_cast<Unary *>(n), m);
@@ -2301,8 +2333,34 @@ struct Spmd {
         auto st = v.sh == SU ? cg.OperandT(c->child->exprtype) : v.t;
         // A float to an integer wraps as `as` defines it (§6.3); the rest
         // convert as C does.
-        if (IsInt(tt) && st->kind == TY_FLT)
-            return { SV, NewV(tt, cat("gs_vf2i(", TN(st), ", ", TN(tt), ", ", U, ", ", ToVec(v, st), ")")), tt };
+        if (IsInt(tt) && st->kind == TY_FLT) {
+            auto f = NewV(st, ToVec(v, st));
+            if (!narrowon || cg.spmdcheck || tt->intstorage != IS_I64)
+                return { SV, NewV(tt, cat("gs_vf2i(", TN(st), ", ", TN(tt), ", ", U, ", ", f, ")")), tt };
+            // To an i64 in a loop of a narrower unit: one test of whether
+            // every lane's float lies in an i32's range, where the hardware
+            // converts it and the i64 is that i32 widened; the i64 as `as`
+            // defines it otherwise, and its low halves, which are the float
+            // as an i32 (§6.3). What reads the value takes the form it
+            // needs (Val::low, Val::all32).
+            Val r { SV, cg.T(), tt };
+            r.low = cg.T();
+            r.all32 = cg.T();
+            auto lo = cat("gs_vsplat(", TN(st), ", ", U, ", -2147483648.0)");
+            auto hi = cat("gs_vsplat(", TN(st), ", ", U, ", 2147483648.0)");
+            auto in = MOp2("and", Op2("ge", st, f, lo), Op2("lt", st, f, hi));
+            L("int ", r.all32, " = !", Any(MOp1("not", in)), ";");
+            L(VT(i32t), " ", r.low, ";");
+            L(VT(tt), " ", r.s, ";");
+            L("if (", r.all32, ") {");
+            L("    ", r.low, " = gs_vconv(", TN(st), ", i32, ", U, ", ", f, ");");
+            L("    ", r.s, " = gs_vconv(i32, ", TN(tt), ", ", U, ", ", r.low, ");");
+            L("} else {");
+            L("    ", r.s, " = gs_vf2i(", TN(st), ", ", TN(tt), ", ", U, ", ", f, ");");
+            L("    ", r.low, " = gs_vconv(", TN(tt), ", i32, ", U, ", ", r.s, ");");
+            L("}");
+            return r;
+        }
         if (narrowon && !cg.spmdcheck && IsInt(st)) {
             // A 64-bit integer that fits an i32 converts to a float as one,
             // and a conversion to a 64-bit integer that fits stays one.
@@ -2839,6 +2897,7 @@ struct Spmd {
                 CheckWrite(d, v, m, vd->line);
                 x = ToVec(v, t0);
                 wide = v.sh == SV && Wide64(v.t) && !v.n32;
+                if (!n0 && dv.stretches[0].writes == 1 && !v.low.empty()) fromfloat[d] = { v.low, v.all32 };
             }
             auto wname = anyw ? cg.Unique2(base) : string();
             auto nname = anyn ? cg.Unique2(cat(base, "n")) : string();
@@ -2922,6 +2981,7 @@ struct Spmd {
     // `wide`: the value it starts with is in 64-bit lanes already, for a
     // reason of its own.
     void EnterStretch(const VarDef *d, const Var::Stretch &st, bool wide) {
+        if (&st != &vars[d].stretches[0]) fromfloat.erase(d);
         auto &f = vforms[d];
         vname[d] = { st.narrow ? f.second : f.first };
         if (st.narrow) {
@@ -3070,6 +3130,11 @@ struct Spmd {
             return;
         }
         auto old = Load(pl, m);
+        if (sd && !vnarrow.count(sd))
+            if (auto ff = fromfloat.find(sd); ff != fromfloat.end()) {
+                old.low = ff->second.first;
+                old.all32 = ff->second.second;
+            }
         if (pl.k == Pl::LOCAL && !Spec(a->rhs)) old = Snap(old, pl.t);
         auto r = Gen(a->rhs, m);
         if (sd) {
@@ -3216,7 +3281,12 @@ struct Spmd {
                 Ahead ahead(*this, m, cg.spmdcheck ? NewM(MOp1("not", cm)) : string());
                 Arm(f->elseb, m, &ev);
             }
-            *out = Select(rt, cm, tv, ev);
+            // An i32 where the value fits one, unless an arm is a 64-bit
+            // vector: its low half would be taken here for nothing, where
+            // whoever needs one takes the select's.
+            auto wide = [&](const Val &v) { return v.sh == SV && v.t && Wide64(v.t); };
+            auto st = SameT(rt, i32t) && (wide(tv) || wide(ev)) ? cg.OperandT(f->exprtype) : rt;
+            *out = Select(st, cm, tv, ev);
             return;
         }
         if (!out && PureArms(f)) {
@@ -3590,6 +3660,7 @@ struct Spmd {
         unimemo.clear();
         vforms.clear();
         vnarrow.clear();
+        fromfloat.clear();
         specmask.clear();
         ctl.clear();
         auto w = cat("GS_VW(", U, ")");
