@@ -1080,7 +1080,10 @@ R"GSRT(/* ----------------------------------------------------------------------
 )GSRT"
 R"GSRT(   This implementation is GCC's vector extensions, under clang and gcc: one
    generic definition per operation, and a vector wider than the target's
-   registers is the C compiler's to split. The vectors are locals of the
+   registers is the C compiler's to split. gcc gets its own definitions of
+   three, where its code for the generic one is far behind clang's: the
+   compares, gs_vany and, on x86, gs_vsel (bench/spmd/GCC.md has the
+   measurements). The vectors are locals of the
    function the loop is in and values inside these macros, never a parameter
    or a result (the note on GS_VEC above). The macros name their arguments
    more than once, so the compiler passes names and constants. */
@@ -1104,6 +1107,13 @@ R"GSRT(/* On the scalar loop that runs the iterations a lowered loop's vectors l
 
 )GSRT"
 R"GSRT(#if GS_SPMD
+/* gcc on x86, which takes a few operations from <immintrin.h>. */
+#if !defined(__clang__) && (defined(__x86_64__) || defined(__i386__)) && defined(__SSE2__)
+#define GS_VGCCX86 1
+#include <immintrin.h>
+#else
+#define GS_VGCCX86 0
+#endif
 /* The register width lanes are counted in: the translation unit's, and in a
    simd fn's version that version's (EmitSimdVersions redefines GS_VBITS). */
 #if defined(__AVX512F__) && defined(__AVX512BW__) && defined(__AVX512DQ__) && defined(__AVX512VL__)
@@ -1189,6 +1199,8 @@ R"GSRT(/* Per element type: its C type, its kind (signed, unsigned, float), its
 #define GS_VB_u32 32
 #define GS_VB_i64 64
 #define GS_VB_u64 64
+#define GS_VB_f32 32
+#define GS_VB_f64 64
 #define GS_VUT_i8 u8
 #define GS_VUT_u8 u8
 #define GS_VUT_i16 u16
@@ -1267,6 +1279,20 @@ R"GSRT(/* Masks. */
 #define gs_vmsel(U, m, a, b) (((a) & (m)) | ((b) & ~(m)))
 #if defined(__clang__)
 #define gs_vany(U, m) (__builtin_reduce_or(m) != 0)
+#elif GS_VGCCX86
+/* gcc makes the loop below an or of shuffled halves, eight instructions
+   before the branch at 256 bits where one test does. */
+#define GS_VANY_512(m) \
+    (__extension__({ __m512i gs_vany_ = (__m512i)(m); _mm512_test_epi64_mask(gs_vany_, gs_vany_) != 0; }))
+#define GS_VANY_256(m) \
+    (__extension__({ __m256i gs_vany_ = (__m256i)(m); !_mm256_testz_si256(gs_vany_, gs_vany_); }))
+#if defined(__SSE4_1__)
+#define GS_VANY_128(m) \
+    (__extension__({ __m128i gs_vany_ = (__m128i)(m); !_mm_testz_si128(gs_vany_, gs_vany_); }))
+#else
+#define GS_VANY_128(m) (_mm_movemask_epi8((__m128i)(m)) != 0)
+#endif
+#define gs_vany(U, m) GS_CAT(GS_VANY_, GS_VBITS)(m)
 #else
 #define gs_vany(U, m) \
     (__extension__({ \
@@ -1341,13 +1367,39 @@ R"GSRT(/* Arithmetic at T. A signed integer's wraps (§6.2), so it is computed o
         gs_r_; }))
 
 )GSRT"
-R"GSRT(/* Compares: a mask of the unit's width, whatever T's. */
-#define gs_vlt(T, U, a, b) __builtin_convertvector((a) < (b), GS_VM(U))
-#define gs_vle(T, U, a, b) __builtin_convertvector((a) <= (b), GS_VM(U))
-#define gs_vgt(T, U, a, b) __builtin_convertvector((a) > (b), GS_VM(U))
-#define gs_vge(T, U, a, b) __builtin_convertvector((a) >= (b), GS_VM(U))
-#define gs_veq(T, U, a, b) __builtin_convertvector((a) == (b), GS_VM(U))
-#define gs_vne(T, U, a, b) __builtin_convertvector((a) != (b), GS_VM(U))
+R"GSRT(/* Compares: a mask of the unit's width, whatever T's. gcc compares a vector
+   wider than the target's registers (an i64 in a loop of unit 32) lane by
+   lane in scalar code, a compare, a set and an insert each, so under gcc
+   such a vector is compared a register at a time. */
+#if defined(__clang__)
+#define GS_VCMP(T, U, op, a, b) __builtin_convertvector((a) op (b), GS_VM(U))
+#else
+#define GS_VCMP(T, U, op, a, b) \
+    (__extension__({ \
+        GS_V(T, U) gs_vca_ = (a), gs_vcb_ = (b); \
+        GS_VM(U) gs_vcm_; \
+        if (sizeof gs_vca_ > GS_VBITS / 8) { \
+            enum { gs_vcn_ = sizeof gs_vca_ > GS_VBITS / 8 ? sizeof gs_vca_ / (GS_VBITS / 8) : 1 }; \
+            GS_VX(T, GS_VB_##T) gs_vcpa_[gs_vcn_], gs_vcpb_[gs_vcn_]; \
+            GS_VIN(T, GS_VB_##T) gs_vcpr_[gs_vcn_]; \
+            GS_VIN(T, U) gs_vcr_; \
+            __builtin_memcpy(gs_vcpa_, &gs_vca_, sizeof gs_vca_); \
+            __builtin_memcpy(gs_vcpb_, &gs_vcb_, sizeof gs_vcb_); \
+            for (int gs_l_ = 0; gs_l_ < gs_vcn_; gs_l_++) \
+                gs_vcpr_[gs_l_] = (GS_VIN(T, GS_VB_##T))(gs_vcpa_[gs_l_] op gs_vcpb_[gs_l_]); \
+            __builtin_memcpy(&gs_vcr_, gs_vcpr_, sizeof gs_vcr_); \
+            gs_vcm_ = __builtin_convertvector(gs_vcr_, GS_VM(U)); \
+        } else { \
+            gs_vcm_ = __builtin_convertvector(gs_vca_ op gs_vcb_, GS_VM(U)); \
+        } \
+        gs_vcm_; }))
+#endif
+#define gs_vlt(T, U, a, b) GS_VCMP(T, U, <, a, b)
+#define gs_vle(T, U, a, b) GS_VCMP(T, U, <=, a, b)
+#define gs_vgt(T, U, a, b) GS_VCMP(T, U, >, a, b)
+#define gs_vge(T, U, a, b) GS_VCMP(T, U, >=, a, b)
+#define gs_veq(T, U, a, b) GS_VCMP(T, U, ==, a, b)
+#define gs_vne(T, U, a, b) GS_VCMP(T, U, !=, a, b)
 
 )GSRT"
 R"GSRT(/* a where the mask is set, b elsewhere, the mask brought to T's width: by
@@ -1377,6 +1429,48 @@ R"GSRT(/* a where the mask is set, b elsewhere, the mask brought to T's width: b
 #define GS_VSEL_256 GS_VSELT
 #define GS_VSEL_512 GS_VSELB
 #define gs_vsel(T, U, m, a, b) GS_CAT(GS_VSEL_, GS_VBITS)(T, U, m, a, b)
+#elif GS_VGCCX86
+/* gcc makes the bit operations three in a row, and blends only by
+   intrinsic: in 256 bits, and in 128 with SSE4.1, for a T as wide as the
+   unit (a wider one spans registers, a narrower one part of one, and keeps
+   the bit operations). gcc reads a blend as a select by the mask's sign,
+   which it computes with a compare before the blend where several blends
+   share one mask; the empty asm gives each blend a mask of its own, which
+   it takes as it is (a Mandelbrot row under AVX2: 23.9 ms, clang 24.3,
+   against 26.4 with the bit operations). */
+#define GS_VSELW_8_8 S
+#define GS_VSELW_16_16 S
+#define GS_VSELW_32_32 S
+#define GS_VSELW_64_64 S
+#define GS_VSELW_8_16 B
+#define GS_VSELW_8_32 B
+#define GS_VSELW_8_64 B
+#define GS_VSELW_16_8 B
+#define GS_VSELW_16_32 B
+#define GS_VSELW_16_64 B
+#define GS_VSELW_32_8 B
+#define GS_VSELW_32_16 B
+#define GS_VSELW_32_64 B
+#define GS_VSELW_64_8 B
+#define GS_VSELW_64_16 B
+#define GS_VSELW_64_32 B
+#define GS_VSELWX(b, U) GS_VSELW_##b##_##U
+#define GS_VSELWY(b, U) GS_VSELWX(b, U)
+#define GS_VSEL_B GS_VSELB
+#define GS_VSEL_S(T, U, m, a, b) GS_CAT(GS_VSELS_, GS_VBITS)(T, U, m, a, b)
+#define GS_VBLEND(T, U, blend, R, m, a, b) \
+    (__extension__({ \
+        GS_VIN(T, U) gs_vsm_ = __builtin_convertvector((m), GS_VIN(T, U)); \
+        __asm__ __volatile__("" : "+x"(gs_vsm_)); \
+        (GS_V(T, U))blend((R)(b), (R)(a), (R)gs_vsm_); }))
+#define GS_VSELS_256(T, U, m, a, b) GS_VBLEND(T, U, _mm256_blendv_epi8, __m256i, m, a, b)
+#if defined(__SSE4_1__)
+#define GS_VSELS_128(T, U, m, a, b) GS_VBLEND(T, U, _mm_blendv_epi8, __m128i, m, a, b)
+#else
+#define GS_VSELS_128 GS_VSELB
+#endif
+#define GS_VSELS_512 GS_VSELB
+#define gs_vsel(T, U, m, a, b) GS_CAT(GS_VSEL_, GS_VSELWY(GS_VB_##T, U))(T, U, m, a, b)
 #else
 #define gs_vsel(T, U, m, a, b) GS_VSELB(T, U, m, a, b)
 #endif
@@ -1650,8 +1744,6 @@ R"GSRT(   The generic form gives a lane that is off index 0, an element wherever
                 gs_gr_[gs_l_] = *GS_VFP(T, gs_ga_, (int64_t)gs_gi_[gs_l_], s); \
         gs_gr_; }))
 #define GS_VGATHERG(T, U, p, n, IT, i, m) gs_vgatherf(T, U, p, n, sizeof(GS_VC_##T), 0, IT, i, m)
-#define GS_VB_f32 32
-#define GS_VB_f64 64
 #if (defined(__x86_64__) || defined(_M_X64)) && defined(__AVX2__)
 #define GS_VGATHER_NATIVE 1
 #define GS_VGATHER32_256(T, U, p, n, IT, i, m) \

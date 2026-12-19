@@ -6757,7 +6757,10 @@ A marked loop (spec §11.3, `ForLoop::par`) is checked by the rules in
 
   The lane layer is GCC's vector extensions (clang and gcc; `GS_SPMD` is 0
   under MSVC and TinyCC, and in a debug build, where the scalar loop checks
-  overflow). Its lane count comes from `GS_VBITS`, the translation unit's
+  overflow), with gcc's own spelling of the compares (a register at a
+  time), `gs_vany` and, on x86, `gs_vsel` (intrinsics), where gcc's code for
+  the generic one fell far behind clang's (`bench/spmd/GCC.md`). Its lane
+  count comes from `GS_VBITS`, the translation unit's
   register width, which `EmitSimdVersions` redefines around each version of
   a `simd fn`, so a lowered loop in one has 4, 8 or 16 lanes of 32 bits
   with the version that runs. Not lowered: reductions, `par simd for`, a
