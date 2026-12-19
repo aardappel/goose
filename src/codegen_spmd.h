@@ -1436,12 +1436,23 @@ struct Spmd {
         auto mk = cs != SU;
         auto m0 = curmask;
         if (mk) curmask = ++nmask;
+        // An arm's statements one by one, as Arm emits them, a uniform
+        // block's too: under a mask each uniform statement is tested for a
+        // lane on its own, so a declaration that needs the test is the
+        // lanes' (CVarDecl) and not the scalar emitter's inside that test.
+        auto arm = [&](Node *a) {
+            if (auto b = Is<Block>(a)) eshape[a] = CBlock(b);
+            else C(a);
+        };
         cnest++;
-        C(f->thenb);
+        arm(f->thenb);
         curmask = mk ? ++nmask : m0;
-        if (f->elseb) C(f->elseb);
+        if (f->elseb) arm(f->elseb);
         cnest--;
         curmask = m0;
+        // Its value is a vector of its own, whatever its arms' were: two
+        // linear ones are scalars each, and their select is not.
+        if (f->elseb) CountT(cg.OperandT(f->exprtype));
         return SV;
     }
 
@@ -1616,6 +1627,8 @@ struct Spmd {
         cctl.pop_back();
         curmask = m0;
         pend.erase(ib);
+        // As an `if`'s: the value its returns collect in is a vector.
+        if (retto.count(ib)) CountT(cg.OperandT(ib->exprtype));
         return SV;
     }
 
