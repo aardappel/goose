@@ -1911,6 +1911,28 @@ GS_X128_F gs_x128_v_f32_8 gs_x128_conv_u32_f32_8(gs_x128_v_u32_8 x) {
     r.r3 = gs_x128_r128u32f32(x.r3);
     return r;
 }
+GS_X128_F gs_x128_v_i64_8 gs_x128_load_i64_8(const void *p) {
+    gs_x128_v_i64_8 r;
+    r.r0 = _mm_loadu_si128((const __m128i *)(p));
+    r.r1 = _mm_loadu_si128((const __m128i *)((const char *)p + 16));
+    r.r2 = _mm_loadu_si128((const __m128i *)((const char *)p + 32));
+    r.r3 = _mm_loadu_si128((const __m128i *)((const char *)p + 48));
+    r.r4 = _mm_loadu_si128((const __m128i *)((const char *)p + 64));
+    r.r5 = _mm_loadu_si128((const __m128i *)((const char *)p + 80));
+    r.r6 = _mm_loadu_si128((const __m128i *)((const char *)p + 96));
+    r.r7 = _mm_loadu_si128((const __m128i *)((const char *)p + 112));
+    return r;
+}
+GS_X128_F void gs_x128_store_i64_8(void *p, gs_x128_v_i64_8 v) {
+    _mm_storeu_si128((__m128i *)(p), v.r0);
+    _mm_storeu_si128((__m128i *)((char *)p + 16), v.r1);
+    _mm_storeu_si128((__m128i *)((char *)p + 32), v.r2);
+    _mm_storeu_si128((__m128i *)((char *)p + 48), v.r3);
+    _mm_storeu_si128((__m128i *)((char *)p + 64), v.r4);
+    _mm_storeu_si128((__m128i *)((char *)p + 80), v.r5);
+    _mm_storeu_si128((__m128i *)((char *)p + 96), v.r6);
+    _mm_storeu_si128((__m128i *)((char *)p + 112), v.r7);
+}
 GS_X128_F gs_x128_v_i8_8 gs_x128_conv_i64_i8_8(gs_x128_v_i64_8 x) {
     __m128i t1 = _mm_shuffle_epi32(x.r0, 0x08);
     __m128i t2 = _mm_srai_epi32(_mm_slli_epi32(t1, 16), 16);
@@ -2028,16 +2050,6 @@ GS_X128_F gs_x128_v_i32_8 gs_x128_conv_i64_i32_8(gs_x128_v_i64_8 x) {
     return r;
 }
 #define gs_x128_conv_i64_u32_8 gs_x128_conv_i64_i32_8
-GS_X128_F void gs_x128_store_i64_8(void *p, gs_x128_v_i64_8 v) {
-    _mm_storeu_si128((__m128i *)(p), v.r0);
-    _mm_storeu_si128((__m128i *)((char *)p + 16), v.r1);
-    _mm_storeu_si128((__m128i *)((char *)p + 32), v.r2);
-    _mm_storeu_si128((__m128i *)((char *)p + 48), v.r3);
-    _mm_storeu_si128((__m128i *)((char *)p + 64), v.r4);
-    _mm_storeu_si128((__m128i *)((char *)p + 80), v.r5);
-    _mm_storeu_si128((__m128i *)((char *)p + 96), v.r6);
-    _mm_storeu_si128((__m128i *)((char *)p + 112), v.r7);
-}
 GS_X128_SLOW gs_x128_v_f32_8 gs_x128_conv_i64_f32_8(gs_x128_v_i64_8 x) {
     int64_t xa[16];
     float ra[16];
@@ -2045,6 +2057,8 @@ GS_X128_SLOW gs_x128_v_f32_8 gs_x128_conv_i64_f32_8(gs_x128_v_i64_8 x) {
     for (int l = 0; l < 16; l++) ra[l] = (float)xa[l];
     return gs_x128_load_f32_8(ra);
 }
+#define gs_x128_load_u64_8 gs_x128_load_i64_8
+#define gs_x128_store_u64_8 gs_x128_store_i64_8
 GS_X128_F gs_x128_v_i8_8 gs_x128_conv_u64_i8_8(gs_x128_v_u64_8 x) {
     __m128i t1 = _mm_shuffle_epi32(x.r0, 0x08);
     __m128i t2 = _mm_srai_epi32(_mm_slli_epi32(t1, 16), 16);
@@ -2162,7 +2176,6 @@ GS_X128_F gs_x128_v_i32_8 gs_x128_conv_u64_i32_8(gs_x128_v_u64_8 x) {
     return r;
 }
 #define gs_x128_conv_u64_u32_8 gs_x128_conv_u64_i32_8
-#define gs_x128_store_u64_8 gs_x128_store_i64_8
 GS_X128_SLOW gs_x128_v_f32_8 gs_x128_conv_u64_f32_8(gs_x128_v_u64_8 x) {
     uint64_t xa[16];
     float ra[16];
@@ -7924,6 +7937,28 @@ GS_X256_F gs_x256_v_f32_8 gs_x256_conv_u32_f32_8(gs_x256_v_u32_8 x) {
     r.r3 = gs_x256_r256u32f32(x.r3);
     return r;
 }
+GS_X256_F gs_x256_v_i64_8 gs_x256_load_i64_8(const void *p) {
+    gs_x256_v_i64_8 r;
+    r.r0 = _mm256_loadu_si256((const __m256i *)(p));
+    r.r1 = _mm256_loadu_si256((const __m256i *)((const char *)p + 32));
+    r.r2 = _mm256_loadu_si256((const __m256i *)((const char *)p + 64));
+    r.r3 = _mm256_loadu_si256((const __m256i *)((const char *)p + 96));
+    r.r4 = _mm256_loadu_si256((const __m256i *)((const char *)p + 128));
+    r.r5 = _mm256_loadu_si256((const __m256i *)((const char *)p + 160));
+    r.r6 = _mm256_loadu_si256((const __m256i *)((const char *)p + 192));
+    r.r7 = _mm256_loadu_si256((const __m256i *)((const char *)p + 224));
+    return r;
+}
+GS_X256_F void gs_x256_store_i64_8(void *p, gs_x256_v_i64_8 v) {
+    _mm256_storeu_si256((__m256i *)(p), v.r0);
+    _mm256_storeu_si256((__m256i *)((char *)p + 32), v.r1);
+    _mm256_storeu_si256((__m256i *)((char *)p + 64), v.r2);
+    _mm256_storeu_si256((__m256i *)((char *)p + 96), v.r3);
+    _mm256_storeu_si256((__m256i *)((char *)p + 128), v.r4);
+    _mm256_storeu_si256((__m256i *)((char *)p + 160), v.r5);
+    _mm256_storeu_si256((__m256i *)((char *)p + 192), v.r6);
+    _mm256_storeu_si256((__m256i *)((char *)p + 224), v.r7);
+}
 GS_X256_F gs_x256_v_i8_8 gs_x256_conv_i64_i8_8(gs_x256_v_i64_8 x) {
     __m256i t1 = _mm256_shuffle_epi8(x.r0, _mm256_setr_epi8(0, 8, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, 0, 8, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128));
     __m128i t2 = _mm_unpacklo_epi16(_mm256_castsi256_si128(t1), _mm256_extracti128_si256(t1, 1));
@@ -7993,16 +8028,6 @@ GS_X256_F gs_x256_v_i32_8 gs_x256_conv_i64_i32_8(gs_x256_v_i64_8 x) {
     return r;
 }
 #define gs_x256_conv_i64_u32_8 gs_x256_conv_i64_i32_8
-GS_X256_F void gs_x256_store_i64_8(void *p, gs_x256_v_i64_8 v) {
-    _mm256_storeu_si256((__m256i *)(p), v.r0);
-    _mm256_storeu_si256((__m256i *)((char *)p + 32), v.r1);
-    _mm256_storeu_si256((__m256i *)((char *)p + 64), v.r2);
-    _mm256_storeu_si256((__m256i *)((char *)p + 96), v.r3);
-    _mm256_storeu_si256((__m256i *)((char *)p + 128), v.r4);
-    _mm256_storeu_si256((__m256i *)((char *)p + 160), v.r5);
-    _mm256_storeu_si256((__m256i *)((char *)p + 192), v.r6);
-    _mm256_storeu_si256((__m256i *)((char *)p + 224), v.r7);
-}
 GS_X256_SLOW gs_x256_v_f32_8 gs_x256_conv_i64_f32_8(gs_x256_v_i64_8 x) {
     int64_t xa[32];
     float ra[32];
@@ -8010,6 +8035,8 @@ GS_X256_SLOW gs_x256_v_f32_8 gs_x256_conv_i64_f32_8(gs_x256_v_i64_8 x) {
     for (int l = 0; l < 32; l++) ra[l] = (float)xa[l];
     return gs_x256_load_f32_8(ra);
 }
+#define gs_x256_load_u64_8 gs_x256_load_i64_8
+#define gs_x256_store_u64_8 gs_x256_store_i64_8
 GS_X256_F gs_x256_v_i8_8 gs_x256_conv_u64_i8_8(gs_x256_v_u64_8 x) {
     __m256i t1 = _mm256_shuffle_epi8(x.r0, _mm256_setr_epi8(0, 8, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, 0, 8, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128, -128));
     __m128i t2 = _mm_unpacklo_epi16(_mm256_castsi256_si128(t1), _mm256_extracti128_si256(t1, 1));
@@ -8079,7 +8106,6 @@ GS_X256_F gs_x256_v_i32_8 gs_x256_conv_u64_i32_8(gs_x256_v_u64_8 x) {
     return r;
 }
 #define gs_x256_conv_u64_u32_8 gs_x256_conv_u64_i32_8
-#define gs_x256_store_u64_8 gs_x256_store_i64_8
 GS_X256_SLOW gs_x256_v_f32_8 gs_x256_conv_u64_f32_8(gs_x256_v_u64_8 x) {
     uint64_t xa[32];
     float ra[32];
@@ -13184,6 +13210,28 @@ GS_X512_F gs_x512_v_f32_8 gs_x512_conv_u32_f32_8(gs_x512_v_u32_8 x) {
     r.r3 = _mm512_cvtepu32_ps(x.r3);
     return r;
 }
+GS_X512_F gs_x512_v_i64_8 gs_x512_load_i64_8(const void *p) {
+    gs_x512_v_i64_8 r;
+    r.r0 = _mm512_loadu_si512((const void *)(p));
+    r.r1 = _mm512_loadu_si512((const void *)((const char *)p + 64));
+    r.r2 = _mm512_loadu_si512((const void *)((const char *)p + 128));
+    r.r3 = _mm512_loadu_si512((const void *)((const char *)p + 192));
+    r.r4 = _mm512_loadu_si512((const void *)((const char *)p + 256));
+    r.r5 = _mm512_loadu_si512((const void *)((const char *)p + 320));
+    r.r6 = _mm512_loadu_si512((const void *)((const char *)p + 384));
+    r.r7 = _mm512_loadu_si512((const void *)((const char *)p + 448));
+    return r;
+}
+GS_X512_F void gs_x512_store_i64_8(void *p, gs_x512_v_i64_8 v) {
+    _mm512_storeu_si512((void *)(p), v.r0);
+    _mm512_storeu_si512((void *)((char *)p + 64), v.r1);
+    _mm512_storeu_si512((void *)((char *)p + 128), v.r2);
+    _mm512_storeu_si512((void *)((char *)p + 192), v.r3);
+    _mm512_storeu_si512((void *)((char *)p + 256), v.r4);
+    _mm512_storeu_si512((void *)((char *)p + 320), v.r5);
+    _mm512_storeu_si512((void *)((char *)p + 384), v.r6);
+    _mm512_storeu_si512((void *)((char *)p + 448), v.r7);
+}
 GS_X512_F gs_x512_v_i8_8 gs_x512_conv_i64_i8_8(gs_x512_v_i64_8 x) {
     __m128i t1 = _mm512_cvtepi64_epi8(x.r0);
     __m128i t2 = _mm512_cvtepi64_epi8(x.r1);
@@ -13265,6 +13313,8 @@ GS_X512_F gs_x512_v_f32_8 gs_x512_conv_i64_f32_8(gs_x512_v_i64_8 x) {
     r.r3 = _mm512_castsi512_ps(t12);
     return r;
 }
+#define gs_x512_load_u64_8 gs_x512_load_i64_8
+#define gs_x512_store_u64_8 gs_x512_store_i64_8
 GS_X512_F gs_x512_v_i8_8 gs_x512_conv_u64_i8_8(gs_x512_v_u64_8 x) {
     __m128i t1 = _mm512_cvtepi64_epi8(x.r0);
     __m128i t2 = _mm512_cvtepi64_epi8(x.r1);

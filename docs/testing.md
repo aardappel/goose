@@ -603,6 +603,20 @@ alone, reported as an index failure that names the interval. With
 `GOOSE_SPMD_ENTRY=0` every entry test fails, and the loop behind it runs
 for every program.
 
+`test/spmd_layer.py` checks the lane layer's two implementations against
+each other without the lowering in between: every operation and type and
+unit combination that `scripts/gen_spmd_intrin.py` writes in x86
+intrinsics, about 1,040 per level, runs directly on inputs of edge values,
+built by clang over the vector extensions (the reference) and over the
+intrinsics, and by MSVC, at each of the three levels; every result must
+hash the same, a NaN lane as one value. It reaches the units and types a
+random body seldom does (the fuzzer's loops are mostly of unit 16), and
+takes about a minute.
+
+```
+python test/spmd_layer.py [--levels 128,256,512] [--cc clang,v145]
+```
+
 ## Fixture audit
 
 A fixture is load-bearing when some regression would fail it and nothing

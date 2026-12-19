@@ -1227,8 +1227,8 @@ def unit_types(U):
 MEMOPS = ["splat", "zero", "load", "store", "load_m", "store_m", "sel", "m2i", "i2m", "eq", "ne"]
 
 
-def level_text(V):
-    lv = Level(V)
+def fill_level(lv):
+    """Every function of level lv the lowering can name."""
     for U in UNITS:
         for op in UOPS:
             lv.need(op, U)
@@ -1247,6 +1247,8 @@ def level_text(V):
             convs |= {"i64", "u64"}
         convs |= {"i32"}
         for F in sorted(convs, key=TYPES.index):
+            lv.need("load", F, U)
+            lv.need("store", F, U)
             for T in sorted(convs, key=TYPES.index):
                 if F not in full and T not in full:
                     continue
@@ -1259,6 +1261,11 @@ def level_text(V):
         for F in ("f32", "f64"):
             if F in full:
                 lv.need("lin2f", F, U)
+
+
+def level_text(V):
+    lv = Level(V)
+    fill_level(lv)
     return lv.typedefs(), "".join(lv.out)
 
 
@@ -1510,7 +1517,25 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--check", action="store_true", help="fail if the header is not what this writes")
     ap.add_argument("--out", default=str(OUT))
+    ap.add_argument("--stats", action="store_true",
+                    help="print each level's function count and its lane-by-lane functions")
     args = ap.parse_args()
+    if args.stats:
+        for V in LEVELS:
+            lv = Level(V)
+            fill_level(lv)
+            slows = {}
+            for f in lv.out:
+                if f.startswith(f"GS_X{V}_SLOW"):
+                    name = f.split("(")[0].split()[-1][len(lv.p):]
+                    op, rest = name.split("_", 1)
+                    slows.setdefault(op, []).append(rest)
+            fns = sum(1 for f in lv.out if not f.startswith("#define"))
+            print(f"{V}: {fns} functions, {len(lv.out) - fns} aliases, "
+                  f"{sum(f.count(chr(10)) for f in lv.out)} lines; lane by lane:")
+            for op, combos in sorted(slows.items()):
+                print(f"  {op}: {' '.join(combos)}")
+        return
     text = generate()
     out = Path(args.out)
     if args.check:
