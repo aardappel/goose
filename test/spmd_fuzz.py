@@ -1353,7 +1353,10 @@ class Config:
         self.spmd = "GS_SPMD=0" not in defines
 
 
-LEVELS = [("", []), ("-avx2", ["/arch:AVX2"]), ("-avx512", ["/arch:AVX512"])]
+# (suffix, flags in the msvc style, flags in the gcc style)
+LEVELS = [("", [], []),
+          ("-avx2", ["/arch:AVX2"], ["-mavx2", "-mfma"]),
+          ("-avx512", ["/arch:AVX512"], ["-mavx512f", "-mavx512bw", "-mavx512dq", "-mavx512vl", "-mfma"])]
 
 
 def make_configs(ccs, names):
@@ -1368,9 +1371,10 @@ def make_configs(ccs, names):
         if not cc:
             sys.exit(f"C compiler {name} not found (have {', '.join(ccs)})")
         pre = "" if name == names[0] else f"{name}-"
-        for suffix, extra in LEVELS:
+        levels = [(suffix, msvc if cc.style == "msvc" else gnu) for suffix, msvc, gnu in LEVELS]
+        for suffix, extra in levels:
             configs.append(Config(f"{pre}ref{suffix}", cc, ["GS_SPMD=0"], extra))
-        for suffix, extra in LEVELS:
+        for suffix, extra in levels:
             configs.append(Config(f"{pre}spmd{suffix}", cc, [], extra))
     configs.append(Config("scalar-Od", configs[0].cc, ["GS_SPMD=0"], [], opt=0))
     return configs
@@ -1843,7 +1847,7 @@ def main():
     ap.add_argument("--count", type=int, default=200)
     ap.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) - 2))
     ap.add_argument("--features", default="all")
-    ap.add_argument("--cc", default="clang", help="comma-separated C compilers (clang, v145); "
+    ap.add_argument("--cc", default="clang", help="comma-separated C compilers (clang, v145, gcc); "
                     "the first one's GS_SPMD=0 build is the reference")
     ap.add_argument("--pragma", choices=["strip", "keep"], default="strip",
                     help="remove clang's vectorize(assume_safety) from the C before building "
