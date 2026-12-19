@@ -64,7 +64,8 @@ the `uint32_t` form and `(int8_t)(((uint32_t)k << 5) & 0xff)` fail too.
 **Versions** (assembly on Compiler Explorer, x64 /O2): 19.20, 19.29,
 19.30, 19.38, 19.40, 19.43, 19.44, 19.50 (VS 18.0 and 18.2) right; 19.51
 (VS 18.6, 19.51.36246) and "latest" wrong. Locally cl 19.51.36260
-(toolset 14.51.36231) wrong.
+(toolset 14.51.36231) wrong; 19.44.35229 and the 19.52.36725 preview
+(toolset 14.52.36725) right, at /O1 and /O2.
 
 **Workaround.** `/d2ssa-patterns-cmp-`, a switch 19.50 does not have yet,
 restores the right result; so do `/d2ssa-undef-int-overflow-` and

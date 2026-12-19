@@ -8,7 +8,7 @@ scripts/gen_spmd_intrin.py, gen_set).
 
 ---
 
-**Title:** MSVC 19.50/19.51 /O2: 16-byte reload after an 8-byte store into a local array returns the older 16-byte store's lanes
+**Title:** MSVC 19.50 to 19.52 /O2: 16-byte reload after an 8-byte store into a local array returns the older 16-byte store's lanes
 
 Four doubles held in two `__m128d`, stored to a local `double a[4]`, one
 element overwritten, and loaded back, four times in a row inside a loop:
@@ -82,7 +82,7 @@ four plain doubles copied with `memcpy`, are right.
 
 **Versions** (assembly on Compiler Explorer, x64 /O2): 19.20 through 19.44
 right; 19.50 (VS 18.0, 18.2), 19.51 (VS 18.6) and "latest" wrong. Locally
-cl 19.51.36260 wrong.
+cl 19.44.35229 right; 19.51.36260 and the 19.52.36725 preview wrong.
 
 **Workaround.** `/d2ssa-cse-` (or `/d2SSAOptimizer-`) restores the right
 result.

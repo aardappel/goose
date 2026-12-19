@@ -62,24 +62,26 @@ compares of x with itself, blends on them, FMA with 1 and 0, (x + 2^52) -
 No `/d2` switch of 19.51's c2.dll stops it (all 641 names tried as
 `/d2<name>-`).
 
-The auto-vectorizer meets it too, in plain C: cl 19.51 /O2 /arch:AVX2
-(not SSE2, not AVX-512) vectorizes
+The auto-vectorizer meets it too, in plain C: cl /O2 /arch:AVX2 (not SSE2,
+not AVX-512, not with /fp:strict) vectorizes
 
 ```c
 __declspec(noinline) void rem(double *o, const double *a, int n)
 {
-    int k = 0;
-    for (int i = 0; i < n; i++) o[i] = fmod((double)k + sqrt(a[i]), 7.5);
+    for (int i = 0; i < n; i++) o[i] = fmod(0.0 + sqrt(a[i]), 7.5);
 }
 ```
 
-and with every `a[i]` -0.0 stores -0.0 where `0 + sqrt(-0.0)` is +0.0.
+and with every `a[i]` -0.0 stores -0.0 in the elements its vector loop
+writes, where `0.0 + sqrt(-0.0)` is +0.0 (19.44.35229, 19.51.36260 and the
+19.52.36725 preview). The same loop without the `fmod`, and one of `0.0 +
+a[i]` alone, are computed correctly.
 
 **Versions** (assembly on Compiler Explorer, x64 /O2, `_mm_add_pd`,
 `_mm256_add_pd` and `_mm512_add_ps` forms): 19.10 computes the add; 19.14,
 19.20, 19.24, 19.29, 19.30, 19.34, 19.38, 19.40, 19.43, 19.44, 19.50 (VS
-18.0, 18.2), 19.51 (VS 18.6) and "latest" fold it. Locally cl 19.51.36260
-folds it.
+18.0, 18.2), 19.51 (VS 18.6) and "latest" fold it. Locally cl 19.44.35229,
+19.51.36260 and the 19.52.36725 preview fold it.
 
 **Workaround.** Build the zero as an integer broadcast of the scalar
 (`_mm_castsi128_pd(_mm_shuffle_epi32(_mm_castpd_si128(_mm_set_sd(0.0)),

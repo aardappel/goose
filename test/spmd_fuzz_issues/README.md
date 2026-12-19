@@ -78,7 +78,7 @@ without Goose, `MSVC_REPORT_shift_sign.md` the report for Microsoft's
 Developer Community, not filed: cl 19.51 at /O1 and /O2 compiles
 `(int8_t)((uint64_t)k << 5) < 0`, with `k` an `int8_t`, as `k < 0`, which is
 what Goose's `k << 5 < 0` on an i8 is in C (`gs_shl_i8`). 19.50 and older
-are right. In seed 51144 such a test is a loop's condition (`(k_i8 << 5) <
+are right, and so is the 19.52 preview (19.52.36725). In seed 51144 such a test is a loop's condition (`(k_i8 << 5) <
 0`); in seed 60089 an i8 argument of 124 reaches a comparison sign-extended
 as -132, which the same switch puts right.
 
@@ -86,15 +86,18 @@ Goose passes `/d2ssa-patterns-cmp-` to cl 19.51 (src/toolchain.h, and
 scripts/toolchain.py for the suite and the fuzzer), which turns off SSA
 compare patterns that 19.51 added. The fixture
 `test/codegen/narrow_shift_sign.goose` fails without it. C that a user
-compiles by hand from `goose -o` does not get it.
+compiles by hand from `goose -o` does not get it. With those patterns off,
+19.51 takes most of an hour over one lowered loop (below), so a third switch
+goes with it.
 
-## MSVC 19.50 and 19.51 lose lanes stored, set one by one and loaded back
+## MSVC since 19.50 loses lanes stored, set one by one and loaded back
 
 Found December 18 2026 in the lane layer's SSE2 intrinsics on branch
 spmd-msvc: a lane set by storing the vector to an array, writing one
 element and loading the array back, in a loop, lost lane 0 of each
 register. `msvc_lane_store.c` and `MSVC_REPORT_lane_store.md` are the
-reproducer and the draft report. The layer sets a lane with a blend instead
+reproducer and the draft report: 19.44 is right, 19.50, 19.51 and the 19.52
+preview (19.52.36725) are wrong. The layer sets a lane with a blend instead
 (scripts/gen_spmd_intrin.py, gen_set); `/d2ssa-cse-` would also avoid it,
 and Goose does not pass it. Goose's C outside the lane layer has no vectors
 under MSVC.
@@ -106,36 +109,52 @@ seed 8100254 of `--features all` (`k_i32 + sqrt(a2[i])` with `k_i32` 0 and
 `a2[i]` -0.0) and seed 8300116 of `--features stage2` (`V2d { k_u32, a1[i] }
 + o4[i]` with `k_u32` 0 and the `x` of `o4[i]` -0.0; its fields are f64).
 `msvc_add_zero.c` and `MSVC_REPORT_add_zero.md` are the reproducer and the
-draft report: from 19.14 to 19.51, cl at /O1 and /O2 compiles
+draft report: from 19.14 through the 19.52 preview, cl at /O1 and /O2 compiles
 `_mm_add_pd(_mm_setzero_pd(), x)`, and every width and float type of it, as
 `x`, which is -0.0 where the sum is +0.0. No `/d2` switch stops it. Of the
 other identities tried on the same intrinsics, cl folds none.
 
-The lane layer's float splats and zeros broadcast the value as an integer
-(`Reg.fzero_hidden` in scripts/gen_spmd_intrin.py), which cl does not see
-as a zero; a variable costs the one broadcast set1 costs, and a constant
-the broadcast of its memory operand where cl does not take it out of the
-loop. The fixture `test/codegen/spmd_add_zero.goose` fails without it (at
-AVX2), and test/spmd_layer.py's `vis_*` tests give the layer's float
-operations operands the compiler sees: constants of both zeros, ones,
-infinities and NaN, and the same vector twice.
+Under MSVC the lane layer's float splats and zeros broadcast the value as
+an integer (`GS_XFSPLAT_*` in runtime_lanes.h; gcc and clang keep set1),
+which cl does not see as a zero. A variable costs the one broadcast set1
+costs. A constant costs a
+register or a stack slot filled ahead of the loop, where set1's is a memory
+operand of each use, so a literal that is not zero goes as `gs_vconst`, a
+plain set1 (ToVec in src/codegen_spmd.h): only a splat whose value Goose
+does not know, or knows to be zero, is spelled the other way. Timed in
+alternation with the layer as it was, bench/spmd's kernels run within 1%
+of it under MSVC but for volume at AVX-512, 47 ms against 37: with fifteen
+splats of a `const` struct's fields no longer constants to it, cl emits a
+block of the lookup's index arithmetic four times. The fixture
+`test/codegen/spmd_add_zero.goose` fails without it (at AVX2), and
+test/spmd_layer.py's `vis_*` tests give the layer's float operations
+operands the compiler sees: constants of both zeros, ones, infinities and
+NaN, and the same vector twice. On the layer as it was they fail under cl
+at four of the twelve level and unit pairs; at the others cl does not make
+the fold in the test's functions, though it makes it at every width in a
+function of one add.
 
 Not worked around: cl's own vectorizer makes the same fold in a scalar loop
-it vectorizes, as in `fmod(0 + sqrt(x), 7.5)` at /arch:AVX2 (the report has
-the C); with GS_SPMD=0 such a Goose loop gives -0.0 too.
+it vectorizes with a call of its vector math library, as in `fmod(0.0 +
+sqrt(x), 7.5)` at /arch:AVX2 (the report has the C); `0.0 + x` and `0.0 +
+sqrt(x)` alone it computes. With GS_SPMD=0 such a Goose loop gives -0.0
+too.
 
-## MSVC 19.51 takes most of an hour over one lowered loop at /arch:AVX2
+## MSVC 19.51 with `/d2ssa-patterns-cmp-` takes most of an hour over one lowered loop at /arch:AVX2
 
-Seed 8100135 of `--features all`: cl 19.51 /O2 /arch:AVX2 builds the C with
-the lane layer on (`v145-spmd-avx2`) in over 40 minutes, where SSE2 and
-AVX-512 take a second. Its `simd for` holds nested loops with breaks and
-continues, lowered to many mask tests. Of cl's SSA switches,
-`/d2ssa-loop-iv-multi-exit-` (induction variables of loops with several
-exits, a pass 19.38 does not have) and `/d2ssa-cfg-jt-` (jump threading)
-each bring it to a second. Goose passes the first to cl 19.51 beside the
-other two (src/toolchain.h, scripts/toolchain.py); over bench/spmd's
-kernels at three levels it changes 96 of 46782 instructions in innermost
-loops. Not reduced to C of its own, and not reported.
+Seed 8100135 of `--features all`: cl 19.51 /O2 /arch:AVX2 with the switch
+Goose passes for the shift's sign builds the C with the lane layer on
+(`v145-spmd-avx2`) in over 30 minutes. SSE2 and AVX-512 take a second, and
+so does AVX2 without that switch, or under 19.44 or the 19.52 preview. Its
+`simd for` holds nested loops with breaks and continues, lowered to many
+mask tests. Of cl's SSA switches, `/d2ssa-loop-iv-multi-exit-` (induction
+variables of loops with several exits, a pass 19.38 does not have) and
+`/d2ssa-cfg-jt-` (jump threading) each bring it back to a second. Goose
+passes the first to cl 19.51 beside the other two (src/toolchain.h,
+scripts/toolchain.py). Over bench/spmd's kernels at three levels, timed in
+alternation with and without it, no lowered loop's time changes and one
+scalar loop's does (particles at AVX-512, 5% longer). Not reduced to C of
+its own, and not reported.
 
 ## Not a bug: std's generics take the `&x` binder at its reference type
 
