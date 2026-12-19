@@ -151,8 +151,8 @@ four sentences that the plan follows:
    array that is not a global, for indices, links and stored handles
    alike; facts guarded by a boolean; proven disjointness for marked
    loops; termination as a claim; SIMD types and GPU kernels. One item
-   left this list in December: masked lanes for `simd for`, which is
-   being settled first ([4.4](#44-explicit-simd)).
+   left this list in December: masked lanes for `simd for`, which were
+   built first and work ([4.4](#44-explicit-simd)).
 
 Built since October, and now documented elsewhere: `par for` and
 `simd for` ([4.3](#43-par-for-shared-memory-iteration-proven-race-free),
@@ -1905,16 +1905,25 @@ feature.
    payoff is that one construct, "these iterations are independent", gets
    three lowerings chosen by the compiler: threads across chunks, lanes
    within a chunk, both; and later a GPU
-   ([4.5](#45-the-same-bodies-on-a-gpu)). *This option is being settled
-   first, ahead of the plan of section 7 (December 2026, branch `spmd`,
-   whose child_threads.md has the design as its sections 4.11 to 4.13 and
-   the plan as 7.1):* `simd for` as a keyword is the right design only if
-   the compiler can make lanes of a body with control flow in it, and
-   otherwise the lane level would be option 1's types. Lowered by hand, a
-   Mandelbrot row runs 3.5x faster under clang with AVX2, 6.6x with
-   AVX-512 and 4.3x under MSVC with AVX2, level with ISPC's own code for
-   the kernel (4.1x and 6.3x) and with the scalar loop's results bit for
-   bit, where the assertion lowering changes nothing. ISPC is the
+   ([4.5](#45-the-same-bodies-on-a-gpu)). *This option was taken up
+   first, ahead of the plan of section 7, and it works (December 2026,
+   branch `spmd`, whose child_threads.md has the design and the
+   measurements as its sections 4.11 to 4.15 and the stages as 7.1):*
+   `simd for` as a keyword is the right design only if the compiler can
+   make lanes of a body with control flow in it, and otherwise the lane
+   level would be option 1's types. The compiler now lowers eleven
+   kernels to lanes and masks, six of them ISPC's own examples ported as
+   a Goose programmer writes them, each leaving the scalar loop's results
+   bit for bit, where the assertion lowering changes nothing on any body
+   with a data-dependent loop in it. Under clang with AVX2 they run at
+   96% or more of ISPC's speed on eight of the ten that have an ISPC
+   version, and at 1.7 to 2 times its speed where the body has short
+   branches or the data is an array of structs. Goose's 64-bit integers,
+   the one cost ISPC's 32-bit `int` does not have, are computed in 32-bit
+   lanes wherever bounds-check elimination's ranges prove, or one test at
+   the loop's entry shows, that they fit; the same ranges removed every
+   bounds check of a table-driven noise kernel, from its scalar loop too,
+   which is this note's kind of work paying twice. ISPC is the
    reference to measure against, not a backend: the generated code would
    have to reach Goose's runtime from ISPC, and the lowering has to be
    Goose's own in the end.
@@ -2396,10 +2405,10 @@ Together about 1,350 lines.
 15. **`terminating` and `decreases`**, when a program asks for the claim.
 16. **SIMD types and GPU kernels**, after experience with `simd for`.
     Masked lanes, the lowering of a `simd for` body to lanes by Goose
-    itself, are no longer waiting here: they are being settled before
-    version 1 starts and before `rfc-par-for` lands
-    ([4.4](#44-explicit-simd)), since the branch's design stands on the
-    answer.
+    itself, are no longer waiting here: they were built before version 1
+    starts and before `rfc-par-for` lands ([4.4](#44-explicit-simd)),
+    since the branch's design stood on the answer, which is that the
+    keyword is enough.
 
 ### 7.4 Not on the plan
 
