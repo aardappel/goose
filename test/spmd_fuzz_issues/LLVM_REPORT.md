@@ -1,9 +1,9 @@
 # Draft: LLVM issue (not filed)
 
 Searched December 18 2026: no open or closed issue matches (closest are
-#244178, fixed by #244181, where the divided value differs between lanes, and
-#142957, fixed by #143204, which is about speculated loads). Labels to ask
-for: `llvm:loopvectorize`, `miscompilation`.
+#244178, fixed by #244181, and #250108, open, where the divided value differs
+between lanes, and #142957, fixed by #143204, which is about speculated
+loads). Labels to ask for: `llvm:loopvectorize`, `miscompilation`.
 
 ---
 
@@ -140,6 +140,11 @@ active" rather than lane 0's mask. A plausible origin, not bisected:
 8098f2577efa ([LV] Use Legal::isUniform to detect uniform pointers, D150991,
 May 2023), which is in 17.0 and makes `collectLoopUniforms` classify
 pointers by SCEV invariance.
+
+**Related, not the same.** #244178 (fixed on main by #244181) and #250108
+are about a predicated division whose value differs between lanes. Here the
+operands are loop-invariant, 17.x already has it, and trunk of December 18,
+with #244181 in, still miscompiles it.
 
 **What it takes**, from 24 variants of the kernel under clang 20.1.8 at the
 default VF and forced VF 1 to 16, IC 1 to 4:
