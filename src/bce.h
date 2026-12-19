@@ -981,6 +981,15 @@ struct BCE {
                 auto li = idx(LenBase(pid));
                 if (li >= 0) edges.push_back({ (int)i, li, slack });
             }
+        // What a simd loop may assume of the values it tests on entry.
+        if (assuming)
+            for (size_t k = 0; k < assuming->abases.size(); k++) {
+                auto i = assumemask >> k & 1 ? idx(assuming->abases[k]) : -1;
+                if (i < 0) continue;
+                auto &as = assuming->facts->assumes[k];
+                edges.push_back({ 0, i, SatSub(0, as.lo) });
+                edges.push_back({ i, 0, as.hi });
+            }
         small_vector<int64_t, 16> dist;
         dist.resize(nodes.size(), INF);
         dist[idx(l)] = 0;
@@ -1023,6 +1032,148 @@ struct BCE {
         if (hi == INF || lo == INF || hi > CCAP || lo < -CCAP) return {};
         if (lo > hi) return {};   // Contradictory facts prove nothing usable.
         return Ival { true, lo, hi };
+    }
+
+    // ------------------------------------------------------------------
+    // Lane ranges (Ast::lanefacts): the intervals the lowering of a `simd
+    // for` reads. Recording one only observes: the flow is put back and a
+    // term derived to answer it is forgotten, so the walk goes on to judge
+    // exactly what it would have judged.
+
+    // What a loop assumes of a value it tests on entry: 2^30 either way, so
+    // that a sum of two such values still fits 32 bits.
+    static constexpr int64_t LANEMAX = int64_t(1) << 30;
+    struct LaneRec {
+        Ast::LaneFacts *facts;
+        vector<Base> abases;             // The base each of facts->assumes bounds.
+        unordered_set<const void *> noted;
+    };
+    vector<LaneRec> lanerecs;            // The simd loops around the walk, outermost first.
+    vector<Node *> *lanelog = nullptr;   // What Derived memoizes while one is answered.
+    const LaneRec *assuming = nullptr;   // Whose assumptions DistsFrom adds...
+    uint32_t assumemask = 0;             // ...and which of them.
+
+    static bool Fits32(const Ival &iv) {
+        return iv.ok && iv.lo >= INT32_MIN && iv.hi <= INT32_MAX;
+    }
+    static bool Wide(TypeExpr *t) {
+        return t && t->kind == TY_INT && t->intstorage != IS_VARINT && IntBits(t->intstorage) == 64;
+    }
+
+    // The interval of n's value, or of `given`, in the state the walk is in.
+    void NoteLaneTerm(const void *key, Node *n, const Term *given = nullptr) {
+        auto savedflow = flow;
+        vector<Node *> log;
+        lanelog = &log;
+        auto t = given ? *given : TermOf(n);
+        if (!NoWrap(t, IS_I64)) t = Term {};
+        auto iv = BoundsOf(t);
+        for (auto &rec : lanerecs) {
+            // Under the loop's assumptions, where the facts alone do not
+            // fit it in 32 bits: the fewest of them that do.
+            Ival av;
+            uint32_t needs = 0;
+            if (t.ok && !Fits32(iv) && !rec.abases.empty()) {
+                assuming = &rec;
+                assumemask = (uint32_t)((uint64_t(1) << rec.abases.size()) - 1);
+                if (Fits32(BoundsOf(t))) {
+                    for (size_t k = 0; k < rec.abases.size(); k++) {
+                        assumemask &= ~(1u << k);
+                        if (!Fits32(BoundsOf(t))) assumemask |= 1u << k;
+                    }
+                    av = BoundsOf(t);
+                    needs = assumemask;
+                }
+                assuming = nullptr;
+            }
+            // A node the walk reaches twice holds what both visits prove.
+            auto &held = rec.facts->held, &assumed = rec.facts->assumed;
+            auto hull = [](Ast::LaneRange &r, const Ival &x) {
+                r.lo = std::min(r.lo, x.lo);
+                r.hi = std::max(r.hi, x.hi);
+            };
+            if (rec.noted.insert(key).second) {
+                if (iv.ok) held[key] = { iv.lo, iv.hi, 0 };
+                if (av.ok) assumed[key] = { av.lo, av.hi, needs };
+                continue;
+            }
+            auto hit = held.find(key);
+            auto ait = assumed.find(key);
+            auto fit = (hit != held.end() && hit->second.lo >= INT32_MIN &&
+                        hit->second.hi <= INT32_MAX) || ait != assumed.end();
+            auto was = ait != assumed.end() ? ait->second
+                                            : hit != held.end() ? hit->second : Ast::LaneRange {};
+            if (ait != assumed.end()) assumed.erase(ait);
+            if (hit != held.end()) {
+                if (iv.ok) hull(hit->second, iv);
+                else held.erase(hit);
+            }
+            if (fit && (Fits32(iv) || av.ok)) {
+                hull(was, av.ok ? av : iv);
+                was.needs |= needs;
+                if (was.needs) assumed[key] = was;
+            }
+        }
+        lanelog = nullptr;
+        for (auto x : log) derived.erase(x);
+        flow = std::move(savedflow);
+    }
+
+    // After n was walked inside a simd loop: its value, or the variable it
+    // wrote.
+    void NoteLane(Node *n) {
+        auto var = [&](const void *key, VarDef *v) {
+            if (!v || !IntBaseVar(v) || !Wide(v->type)) return;
+            Term t { true, VarBase(v), 0 };
+            NoteLaneTerm(key, nullptr, &t);
+        };
+        if (auto a = Is<Assign>(n)) {
+            auto id = Is<Ident>(a->lval);
+            if (id && !a->pointee && a->op != T_DOTASSIGN) var(a, id->vdef);
+        } else if (auto inc = Is<IncDec>(n)) {
+            auto id = Is<Ident>(inc->lval);
+            auto lt = inc->lval->exprtype;
+            if (id && !(lt && lt->kind == TY_REF)) var(inc, id->vdef);
+        } else if (auto vd = Is<VarDecl>(n)) {
+            for (auto d : vd->defs) var(d, d);
+        } else if (Wide(n->exprtype) && !Is<IntLit>(n)) {
+            NoteLaneTerm(n, n);
+        }
+    }
+
+    // The 64-bit integer variables a simd loop's body or bounds name, each
+    // with the base it has now.
+    void LaneCandidates(Node *n, vector<pair<Node *, Base>> &out, set<VarDef *> &seen) {
+        if (!n) return;
+        if (auto id = Is<Ident>(n)) {
+            auto v = id->vdef;
+            if (v && IntBaseVar(v) && Wide(v->type) && seen.insert(v).second)
+                out.push_back({ n, VarBase(v) });
+        }
+        n->Children([&](Node *ch) { LaneCandidates(ch, out, seen); });
+    }
+
+    // Opens the record of simd loop f, whose body is about to be walked with
+    // the loop's own facts in place: the variables in `cands` the body left
+    // alone, and the loop's counter, become what it may assume where the
+    // facts do not bound them already.
+    void OpenLanes(ForLoop *f, const vector<pair<Node *, Base>> &cands, VarDef *counter) {
+        auto &facts = ast.lanefacts[f];
+        facts = Ast::LaneFacts {};
+        LaneRec rec { &facts, {} };
+        auto assume = [&](Node *expr, const Base &b) {
+            if (rec.abases.size() >= 32) return;
+            auto iv = BoundsOf(Term { true, b, 0 });
+            if (iv.ok && iv.lo >= -LANEMAX && iv.hi <= LANEMAX) return;
+            facts.assumes.push_back({ expr, -LANEMAX, LANEMAX });
+            rec.abases.push_back(b);
+        };
+        if (counter && IntBaseVar(counter) && Wide(counter->type)) assume(nullptr, VarBase(counter));
+        for (auto &[id, b] : cands) {
+            auto v = Is<Ident>(id)->vdef;
+            if (v != f->vdef && v != f->idxdef && VarBase(v) == b) assume(id, b);
+        }
+        lanerecs.push_back(std::move(rec));
     }
 
     // Exact i64 product, refused when the result would leave the fact range.
@@ -1513,6 +1664,7 @@ struct BCE {
         }
         auto t = f();
         derived[n] = { t, nextgen };
+        if (lanelog) lanelog->push_back(n);
         return t;
     }
 
@@ -3319,7 +3471,12 @@ struct BCE {
     // Analyzes `n` in its program position; false when control provably does
     // not continue past it. Value positions discard that (an expression only
     // fails to complete by diverging, which the enclosing statement sees).
-    bool Walk(Node *n) { return n ? n->BceWalk(*this) : true; }
+    bool Walk(Node *n) {
+        if (!n) return true;
+        auto fell = n->BceWalk(*this);
+        if (!lanerecs.empty() && mode == M_JUDGE && !probing) NoteLane(n);
+        return fell;
+    }
 
     void Mark(Node *n) { if (n) n->BceMark(*this); }
 
@@ -4785,6 +4942,13 @@ inline bool ForLoop::BceWalk(BCE &b) {
                 if (BCE::SmallOff(c)) stepped.push_back({ v, c });
             }
     }
+    vector<pair<Node *, BCE::Base>> lanecands;
+    auto lanes = (par & PF_SIMD) && b.mode == BCE::M_JUDGE && !b.probing;
+    if (lanes) {
+        set<VarDef *> seen;
+        b.LaneCandidates(iter, lanecands, seen);
+        b.LaneCandidates(body, lanecands, seen);
+    }
     b.loopdepth++;
     // Codegen reads the views ahead of the whole loop, the iteration
     // expression included, so what that expression changes counts too.
@@ -4821,7 +4985,9 @@ inline bool ForLoop::BceWalk(BCE &b) {
     }
     if ((iterkind == IK_RANGE || iterkind == IK_COUNT) && idxdef)
         b.AddFactB(BCE::Zero(), b.VarBase(idxdef), 0);
+    if (lanes) b.OpenLanes(this, lanecands, iv);
     b.Walk(body);
+    if (lanes) b.lanerecs.pop_back();
     b.flow = std::move(exitf);
     b.loopdepth--;
     if (!pushpids.empty()) {

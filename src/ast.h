@@ -3042,6 +3042,22 @@ struct Ast {
     vector<Node *> topdecls;                        // In source/import order.
     vector<VarDecl *> globals;                      // Initialization order.
 
+    // What bounds-check elimination proves of the 64-bit integer values a
+    // `simd for` body computes, for its lowering to lanes (codegen_spmd.h):
+    // the constant interval of an expression's value, by its node, and of a
+    // variable's value after a write, by the Assign or IncDec that wrote it
+    // or the VarDef that declared it. `assumed` holds intervals that follow
+    // only where each value in `assumes` lies in its own (bit k of `needs`
+    // for assumes[k]), which the loop can test once on entry; a null `expr`
+    // stands for the loop's own counter.
+    struct LaneRange { int64_t lo = 0, hi = 0; uint32_t needs = 0; };
+    struct LaneAssume { Node *expr = nullptr; int64_t lo = 0, hi = 0; };
+    struct LaneFacts {
+        unordered_map<const void *, LaneRange> held, assumed;
+        vector<LaneAssume> assumes;
+    };
+    unordered_map<const ForLoop *, LaneFacts> lanefacts;
+
     // embed_shader's compiled blobs, compiled once by the checker and emitted
     // by codegen: a shader file's by its path as resolved from the file
     // calling it, a shader given as source by that file, stage and source.
