@@ -1172,6 +1172,26 @@ struct BCE {
         return x;
     }
 
+    // An interval of a u64's value holds only where it is at or above zero:
+    // one that reaches below is of a difference that wrapped instead.
+    static LaneIv LaneUnsigned(LaneIv x, TypeExpr *t) {
+        if (!t || t->kind != TY_INT || t->intstorage != IS_U64) return x;
+        if (x.held.ok && x.held.lo < 0) x.held = Ival {};
+        if (x.fit.ok && x.fit.lo < 0) {
+            x.fit = Ival {};
+            x.needs = 0;
+        }
+        return x;
+    }
+    // The type n computes at, where it is a 64-bit integer (LaneWide).
+    static TypeExpr *LaneType(Node *n) {
+        if (auto id = Is<Ident>(n)) return id->vdef ? id->vdef->type : n->exprtype;
+        if (auto c = Is<AsCast>(n)) return c->totype;
+        if (auto b = Is<Binary>(n); b && !Wide(n->exprtype)) return OpType(b);
+        if (auto b = Is<Binary>(n); b && Wide(OpType(b))) return OpType(b);
+        return n->exprtype;
+    }
+
     // Records x for `key`. A node the walk reaches twice holds what both
     // visits prove.
     void LaneStore(LaneRec &rec, const void *key, const LaneIv &x) {
@@ -1285,7 +1305,7 @@ struct BCE {
                     auto x = LaneOf(rec, t);
                     if (vd->defs.size() == 1 && vd->inits.size() == 1)
                         x = LaneMeet(x, LaneOperand(rec, vd->inits[0]));
-                    LaneStore(rec, d, x);
+                    LaneStore(rec, d, LaneUnsigned(x, d->type));
                 }
             }
             return;
@@ -1315,7 +1335,7 @@ struct BCE {
                 // A `let` holds what its declaration gave it.
                 x = LaneMeet(x, LaneRecorded(rec, id->vdef));
             }
-            LaneStore(rec, key, x);
+            LaneStore(rec, key, LaneUnsigned(x, wrote ? wrote->type : LaneType(n)));
         }
     }
 
