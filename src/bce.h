@@ -1040,7 +1040,7 @@ struct BCE {
     // term derived to answer it is forgotten, so the walk goes on to judge
     // exactly what it would have judged.
 
-    // What a loop assumes of a value it tests on entry: 2^30 either way, so
+    // What a loop assumes of a value it tests on entry: [-2^30, 2^30), so
     // that a sum of two such values still fits 32 bits.
     static constexpr int64_t LANEMAX = int64_t(1) << 30;
     struct LaneRec {
@@ -1060,84 +1060,262 @@ struct BCE {
         return t && t->kind == TY_INT && t->intstorage != IS_VARINT && IntBits(t->intstorage) == 64;
     }
 
-    // The interval of n's value, or of `given`, in the state the walk is in.
-    void NoteLaneTerm(const void *key, Node *n, const Term *given = nullptr) {
-        auto savedflow = flow;
-        vector<Node *> log;
-        lanelog = &log;
-        auto t = given ? *given : TermOf(n);
-        if (!NoWrap(t, IS_I64)) t = Term {};
-        auto iv = BoundsOf(t);
-        for (auto &rec : lanerecs) {
-            // Under the loop's assumptions, where the facts alone do not
-            // fit it in 32 bits: the fewest of them that do.
-            Ival av;
-            uint32_t needs = 0;
-            if (t.ok && !Fits32(iv) && !rec.abases.empty()) {
-                assuming = &rec;
-                assumemask = (uint32_t)((uint64_t(1) << rec.abases.size()) - 1);
-                if (Fits32(BoundsOf(t))) {
-                    for (size_t k = 0; k < rec.abases.size(); k++) {
-                        assumemask &= ~(1u << k);
-                        if (!Fits32(BoundsOf(t))) assumemask |= 1u << k;
-                    }
-                    av = BoundsOf(t);
-                    needs = assumemask;
-                }
-                assuming = nullptr;
+    // What is known of one value for one loop: the interval the facts
+    // bound it by, and where that does not fit 32 bits, one that does once
+    // the assumptions `needs` hold.
+    struct LaneIv {
+        Ival held, fit;
+        uint32_t needs = 0;
+    };
+
+    // From the facts, for a term in the state the walk is in. A term that
+    // may have wrapped is not the value (NoWrap).
+    LaneIv LaneOf(const LaneRec &rec, const Term &t) {
+        LaneIv x;
+        if (!t.ok) return x;
+        auto bounds = [&] { return NoWrap(t, IS_I64) ? BoundsOf(t) : Ival {}; };
+        x.held = bounds();
+        if (Fits32(x.held) || rec.abases.empty()) return x;
+        assuming = &rec;
+        assumemask = (uint32_t)((uint64_t(1) << rec.abases.size()) - 1);
+        if (Fits32(bounds())) {
+            // The fewest of the assumptions that fit it.
+            for (size_t k = 0; k < rec.abases.size(); k++) {
+                assumemask &= ~(1u << k);
+                if (!Fits32(bounds())) assumemask |= 1u << k;
             }
-            // A node the walk reaches twice holds what both visits prove.
-            auto &held = rec.facts->held, &assumed = rec.facts->assumed;
-            auto hull = [](Ast::LaneRange &r, const Ival &x) {
-                r.lo = std::min(r.lo, x.lo);
-                r.hi = std::max(r.hi, x.hi);
-            };
-            if (rec.noted.insert(key).second) {
-                if (iv.ok) held[key] = { iv.lo, iv.hi, 0 };
-                if (av.ok) assumed[key] = { av.lo, av.hi, needs };
-                continue;
-            }
-            auto hit = held.find(key);
-            auto ait = assumed.find(key);
-            auto fit = (hit != held.end() && hit->second.lo >= INT32_MIN &&
-                        hit->second.hi <= INT32_MAX) || ait != assumed.end();
-            auto was = ait != assumed.end() ? ait->second
-                                            : hit != held.end() ? hit->second : Ast::LaneRange {};
-            if (ait != assumed.end()) assumed.erase(ait);
-            if (hit != held.end()) {
-                if (iv.ok) hull(hit->second, iv);
-                else held.erase(hit);
-            }
-            if (fit && (Fits32(iv) || av.ok)) {
-                hull(was, av.ok ? av : iv);
-                was.needs |= needs;
-                if (was.needs) assumed[key] = was;
-            }
+            x.fit = bounds();
+            x.needs = assumemask;
         }
-        lanelog = nullptr;
-        for (auto x : log) derived.erase(x);
-        flow = std::move(savedflow);
+        assuming = nullptr;
+        return x;
+    }
+
+    // What the loop's record holds under `key`.
+    static LaneIv LaneRecorded(const LaneRec &rec, const void *key) {
+        LaneIv x;
+        auto hit = rec.facts->held.find(key);
+        if (hit != rec.facts->held.end()) x.held = { true, hit->second.lo, hit->second.hi };
+        auto ait = rec.facts->assumed.find(key);
+        if (ait != rec.facts->assumed.end()) {
+            x.fit = { true, ait->second.lo, ait->second.hi };
+            x.needs = ait->second.needs;
+        }
+        return x;
+    }
+
+    // Of an operand, from what was recorded when it was walked: its value
+    // then, whatever has changed since.
+    LaneIv LaneOperand(const LaneRec &rec, Node *n) {
+        LaneIv x;
+        if (!n) return x;
+        if (auto lit = Is<IntLit>(n)) {
+            if (!lit->uns && lit->val > -CCAP && lit->val < CCAP) x.held = { true, lit->val, lit->val };
+            return x;
+        }
+        x = LaneRecorded(rec, n);
+        auto t = n->exprtype;
+        if (!x.held.ok && t && t->kind == TY_INT && t->intstorage != IS_VARINT && !IsIndexT(t) &&
+            IntBits(t->intstorage) < 64) {
+            auto [lo, hi] = IntRange(t->intstorage);
+            x.held = { true, lo, hi };
+        }
+        return x;
+    }
+
+    // a + b, a - b or a * b of 64-bit integers from the operands' intervals:
+    // inside CCAP no step of it can wrap.
+    static Ival LaneArith(TType op, const Ival &a, const Ival &b) {
+        if (!a.ok || !b.ok) return {};
+        int64_t lo, hi;
+        if (op == T_PLUS) {
+            lo = SatAdd(a.lo, b.lo);
+            hi = SatAdd(a.hi, b.hi);
+        } else if (op == T_MINUS) {
+            lo = SatSub(a.lo, b.hi);
+            hi = SatSub(a.hi, b.lo);
+        } else {
+            int64_t p[4];
+            if (!MulIn(a.lo, b.lo, p[0]) || !MulIn(a.lo, b.hi, p[1]) || !MulIn(a.hi, b.lo, p[2]) ||
+                !MulIn(a.hi, b.hi, p[3]))
+                return {};
+            lo = std::min(std::min(p[0], p[1]), std::min(p[2], p[3]));
+            hi = std::max(std::max(p[0], p[1]), std::max(p[2], p[3]));
+        }
+        if (lo <= -CCAP || hi >= CCAP || lo > hi) return {};
+        return { true, lo, hi };
+    }
+    static LaneIv LaneEval(TType op, const LaneIv &a, const LaneIv &b) {
+        LaneIv x;
+        x.held = LaneArith(op, a.held, b.held);
+        if (Fits32(x.held) || (!a.fit.ok && !b.fit.ok)) return x;
+        auto f = LaneArith(op, a.fit.ok ? a.fit : a.held, b.fit.ok ? b.fit : b.held);
+        if (Fits32(f)) {
+            x.fit = f;
+            x.needs = (a.fit.ok ? a.needs : 0) | (b.fit.ok ? b.needs : 0);
+        }
+        return x;
+    }
+    // Two accounts of the same value: both hold.
+    static LaneIv LaneMeet(const LaneIv &a, const LaneIv &b) {
+        LaneIv x;
+        if (a.held.ok && b.held.ok)
+            x.held = { true, std::max(a.held.lo, b.held.lo), std::min(a.held.hi, b.held.hi) };
+        else x.held = a.held.ok ? a.held : b.held;
+        if (x.held.ok && x.held.lo > x.held.hi) x.held = a.held.ok ? a.held : b.held;
+        if (Fits32(x.held)) return x;
+        // The one that needs the fewer assumptions.
+        auto bits = [](uint32_t m) { int n = 0; for (; m; m &= m - 1) n++; return n; };
+        auto &f = !b.fit.ok || (a.fit.ok && bits(a.needs) <= bits(b.needs)) ? a : b;
+        x.fit = f.fit;
+        x.needs = f.needs;
+        return x;
+    }
+
+    // Records x for `key`. A node the walk reaches twice holds what both
+    // visits prove.
+    void LaneStore(LaneRec &rec, const void *key, const LaneIv &x) {
+        auto &held = rec.facts->held, &assumed = rec.facts->assumed;
+        auto hull = [](Ast::LaneRange &r, const Ival &v) {
+            r.lo = std::min(r.lo, v.lo);
+            r.hi = std::max(r.hi, v.hi);
+        };
+        if (rec.noted.insert(key).second) {
+            if (x.held.ok) held[key] = { x.held.lo, x.held.hi, 0 };
+            if (x.fit.ok && !Fits32(x.held)) assumed[key] = { x.fit.lo, x.fit.hi, x.needs };
+            return;
+        }
+        auto hit = held.find(key);
+        auto ait = assumed.find(key);
+        auto fit = (hit != held.end() && hit->second.lo >= INT32_MIN && hit->second.hi <= INT32_MAX) ||
+                   ait != assumed.end();
+        auto was = ait != assumed.end() ? ait->second
+                                        : hit != held.end() ? hit->second : Ast::LaneRange {};
+        if (ait != assumed.end()) assumed.erase(ait);
+        if (hit != held.end()) {
+            if (x.held.ok) hull(hit->second, x.held);
+            else held.erase(hit);
+        }
+        auto now = Fits32(x.held) ? x.held : x.fit;
+        if (fit && now.ok) {
+            hull(was, now);
+            was.needs |= Fits32(x.held) ? 0 : x.needs;
+            if (was.needs) assumed[key] = was;
+        }
+    }
+
+    // A walk-time query that leaves the flow and the memo as they were.
+    struct LanePure {
+        BCE &b;
+        Flow flow;
+        vector<Node *> log;
+        LanePure(BCE &b) : b(b), flow(b.flow) { b.lanelog = &log; }
+        ~LanePure() {
+            b.lanelog = nullptr;
+            for (auto x : log) b.derived.erase(x);
+            b.flow = std::move(flow);
+        }
+    };
+
+    // The variable a compound assignment or an increment is about to read
+    // and write, where the lanes follow it; its intervals before the write,
+    // one per loop around.
+    VarDef *LaneStepVar(Node *n) {
+        Node *lval = nullptr;
+        if (auto a = Is<Assign>(n)) {
+            if (a->op != T_ASSIGN && a->op != T_DOTASSIGN && !a->pointee) lval = a->lval;
+        } else if (auto inc = Is<IncDec>(n)) {
+            auto lt = inc->lval->exprtype;
+            if (!(lt && lt->kind == TY_REF)) lval = inc->lval;
+        }
+        auto id = lval ? Is<Ident>(lval) : nullptr;
+        auto v = id ? id->vdef : nullptr;
+        return v && IntBaseVar(v) && Wide(v->type) ? v : nullptr;
+    }
+    vector<LaneIv> LaneBefore(Node *n) {
+        vector<LaneIv> pre;
+        auto v = LaneStepVar(n);
+        if (!v) return pre;
+        LanePure pure(*this);
+        Term t { true, VarBase(v), 0 };
+        for (auto &rec : lanerecs) pre.push_back(LaneOf(rec, t));
+        return pre;
+    }
+
+    // Whether n computes a 64-bit integer, whatever its value converts to
+    // where it is used (a node's own type is that of the slot it lands in).
+    static bool LaneWide(Node *n) {
+        if (Wide(n->exprtype)) return true;
+        if (auto id = Is<Ident>(n)) return id->vdef && Wide(id->vdef->type);
+        if (auto c = Is<AsCast>(n)) return Wide(c->totype);
+        auto b = Is<Binary>(n);
+        if (!b) return false;
+        switch (b->op) {
+            case T_PLUS: case T_MINUS: case T_MUL: case T_DIV: case T_MOD: case T_BITAND:
+            case T_BITOR: case T_XOR: case T_SHL: case T_SHR:
+                return Wide(OpType(b));
+            default: return false;
+        }
     }
 
     // After n was walked inside a simd loop: its value, or the variable it
-    // wrote.
-    void NoteLane(Node *n) {
-        auto var = [&](const void *key, VarDef *v) {
-            if (!v || !IntBaseVar(v) || !Wide(v->type)) return;
-            Term t { true, VarBase(v), 0 };
-            NoteLaneTerm(key, nullptr, &t);
-        };
+    // wrote. What the facts say is met with what the operands' intervals
+    // give, which no wrap the facts could not rule out takes away.
+    void NoteLane(Node *n, const vector<LaneIv> &pre) {
+        VarDef *wrote = nullptr;
+        const void *key = n;
+        Node *value = nullptr;      // What a plain write wrote.
         if (auto a = Is<Assign>(n)) {
             auto id = Is<Ident>(a->lval);
-            if (id && !a->pointee && a->op != T_DOTASSIGN) var(a, id->vdef);
+            if (!id || a->pointee || a->op == T_DOTASSIGN) return;
+            wrote = id->vdef;
+            if (a->op == T_ASSIGN) value = a->rhs;
         } else if (auto inc = Is<IncDec>(n)) {
             auto id = Is<Ident>(inc->lval);
             auto lt = inc->lval->exprtype;
-            if (id && !(lt && lt->kind == TY_REF)) var(inc, id->vdef);
+            if (!id || (lt && lt->kind == TY_REF)) return;
+            wrote = id->vdef;
         } else if (auto vd = Is<VarDecl>(n)) {
-            for (auto d : vd->defs) var(d, d);
-        } else if (Wide(n->exprtype) && !Is<IntLit>(n)) {
-            NoteLaneTerm(n, n);
+            for (size_t i = 0; i < vd->defs.size(); i++) {
+                auto d = vd->defs[i];
+                if (!d || !IntBaseVar(d) || !Wide(d->type)) continue;
+                LanePure pure(*this);
+                Term t { true, VarBase(d), 0 };
+                for (auto &rec : lanerecs) {
+                    auto x = LaneOf(rec, t);
+                    if (vd->defs.size() == 1 && vd->inits.size() == 1)
+                        x = LaneMeet(x, LaneOperand(rec, vd->inits[0]));
+                    LaneStore(rec, d, x);
+                }
+            }
+            return;
+        } else if (!LaneWide(n) || Is<IntLit>(n)) {
+            return;
+        }
+        if ((Is<Assign>(n) || Is<IncDec>(n)) && !(wrote && IntBaseVar(wrote) && Wide(wrote->type))) return;
+        LanePure pure(*this);
+        auto t = wrote ? Term { true, VarBase(wrote), 0 } : TermOf(n);
+        for (size_t r = 0; r < lanerecs.size(); r++) {
+            auto &rec = lanerecs[r];
+            auto x = LaneOf(rec, t);
+            if (value) {
+                x = LaneMeet(x, LaneOperand(rec, value));
+            } else if (wrote && r < pre.size()) {
+                // v op= rhs and v++: from v before it and the operand.
+                auto a = Is<Assign>(n);
+                auto op = !a ? (static_cast<IncDec *>(n)->op == T_INC ? T_PLUS : T_MINUS) : CompoundOp(a->op);
+                LaneIv one;
+                one.held = { true, 1, 1 };
+                if ((op == T_PLUS || op == T_MINUS || op == T_MUL) && !(a && WritesVar(a->rhs, wrote)))
+                    x = LaneMeet(x, LaneEval(op, pre[r], a ? LaneOperand(rec, a->rhs) : one));
+            } else if (auto b = Is<Binary>(n); b && (b->op == T_PLUS || b->op == T_MINUS || b->op == T_MUL) &&
+                                               Wide(OpType(b))) {
+                x = LaneMeet(x, LaneEval(b->op, LaneOperand(rec, b->left), LaneOperand(rec, b->right)));
+            } else if (auto id = Is<Ident>(n); id && id->vdef && !id->vdef->isvar) {
+                // A `let` holds what its declaration gave it.
+                x = LaneMeet(x, LaneRecorded(rec, id->vdef));
+            }
+            LaneStore(rec, key, x);
         }
     }
 
@@ -1164,8 +1342,8 @@ struct BCE {
         auto assume = [&](Node *expr, const Base &b) {
             if (rec.abases.size() >= 32) return;
             auto iv = BoundsOf(Term { true, b, 0 });
-            if (iv.ok && iv.lo >= -LANEMAX && iv.hi <= LANEMAX) return;
-            facts.assumes.push_back({ expr, -LANEMAX, LANEMAX });
+            if (iv.ok && iv.lo >= -LANEMAX && iv.hi < LANEMAX) return;
+            facts.assumes.push_back({ expr, -LANEMAX, LANEMAX - 1 });
             rec.abases.push_back(b);
         };
         if (counter && IntBaseVar(counter) && Wide(counter->type)) assume(nullptr, VarBase(counter));
@@ -2636,15 +2814,16 @@ struct BCE {
         if (!cp) return;
         auto &st = *cp;
         auto [lo, hi] = IntRange(v->type->intstorage);
+        auto room = v->type->intstorage == IS_I64 && RoomBeside(VarBase(v), c);
         if (c > 0) {
-            auto nowrap = Query(VarBase(v), Zero(), SatSub(hi, c));   // v <= hi - c.
+            auto nowrap = room || Query(VarBase(v), Zero(), SatSub(hi, c));   // v <= hi - c.
             st.wrapfree = st.wrapfree && nowrap;
             st.ge0 = st.ge0 && nowrap;
             for (auto pit = st.le.begin(); pit != st.le.end();)
                 if (Query(VarBase(v), LenBase(pit->first), SatSub(pit->second, c))) ++pit;
                 else pit = st.le.erase(pit);
         } else if (c < 0) {
-            auto nowrap = Query(Zero(), VarBase(v), SatSub(c, lo));   // v >= lo - c.
+            auto nowrap = room || Query(Zero(), VarBase(v), SatSub(c, lo));   // v >= lo - c.
             st.wrapfree = st.wrapfree && nowrap;
             st.ge0 = st.ge0 && Query(Zero(), VarBase(v), c);          // v >= -c.
             if (!nowrap) st.le.clear();
@@ -2724,8 +2903,29 @@ struct BCE {
         auto [lo, hi] = IntRange(s);
         hi = std::min(hi, CCAP - 1);
         lo = std::max(lo, 1 - CCAP);
-        return t.off > 0 ? Query(t.b, Zero(), SatSub(hi, t.off))
-                         : Query(Zero(), t.b, SatSub(t.off, lo));
+        if (t.off > 0 ? Query(t.b, Zero(), SatSub(hi, t.off)) : Query(Zero(), t.b, SatSub(t.off, lo)))
+            return true;
+        return s == IS_I64 && RoomBeside(t.b, t.off);
+    }
+
+    // Whether the facts place b at least c below the value of a variable or
+    // a length (c > 0), or at least -c above one (c < 0). Such a value is an
+    // i64 itself, so an i64 b can take the step c without wrapping: `k < n`
+    // leaves room for `k + 1` whatever n is, which no constant bound says of
+    // a 64-bit value (facts are clamped to CCAP).
+    bool RoomBeside(const Base &b, int64_t c) {
+        if (!c) return true;
+        small_vector<Base, 8> to;
+        for (auto &f : flow.facts)
+            for (auto x : { f.l, f.r }) {
+                if ((x.kind != BK_VAR && x.kind != BK_LEN) || x == b) continue;
+                if (std::find(to.begin(), to.end(), x) == to.end()) to.push_back(x);
+            }
+        if (to.empty()) return false;
+        auto d = DistsFrom(b, span<const Base>(to.data(), to.size()), c < 0);
+        for (auto x : d)
+            if (x != INF && x <= (c > 0 ? -c : c)) return true;
+        return false;
     }
 
     void ShiftCore(VarDef *v, int64_t c) {
@@ -2733,6 +2933,7 @@ struct BCE {
         auto [lo, hi] = IntRange(v->type->intstorage);
         auto ok = c > 0 ? Query(VarBase(v), Zero(), SatSub(hi, c))
                         : Query(Zero(), VarBase(v), SatSub(c, lo));
+        if (!ok && v->type->intstorage == IS_I64) ok = RoomBeside(VarBase(v), c);
         if (!ok) { BumpVar(v); return; }
         Materialize(v);
         // The base keeps its generation and is reinterpreted as the new value
@@ -2914,7 +3115,8 @@ struct BCE {
         if (mode == M_RECORD) RecordShift(v, 1);
         if (mode == M_KILLS) { BumpVar(v); return; }
         auto hi = IntRange(v->type->intstorage).second;
-        auto nowrap = Query(VarBase(v), Zero(), SatSub(hi, 1));
+        auto nowrap = Query(VarBase(v), Zero(), SatSub(hi, 1)) ||
+                      (v->type->intstorage == IS_I64 && RoomBeside(VarBase(v), 1));
         auto old = VarBase(v);
         BumpVar(v, false);
         if (!nowrap) return;
@@ -3473,8 +3675,10 @@ struct BCE {
     // fails to complete by diverging, which the enclosing statement sees).
     bool Walk(Node *n) {
         if (!n) return true;
+        if (lanerecs.empty() || mode != M_JUDGE || probing) return n->BceWalk(*this);
+        auto pre = LaneBefore(n);
         auto fell = n->BceWalk(*this);
-        if (!lanerecs.empty() && mode == M_JUDGE && !probing) NoteLane(n);
+        NoteLane(n, pre);
         return fell;
     }
 
