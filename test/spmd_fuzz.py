@@ -1474,7 +1474,7 @@ def make_configs(ccs, names, intrin=False):
         for suffix, extra in levels:
             configs.append(Config(f"{pre}spmd{suffix}", cc, [], extra))
         if intrin and cc.name == "clang":
-            for suffix, extra in LEVELS:
+            for suffix, extra in levels:
                 configs.append(Config(f"{pre}spmdx{suffix}", cc, ["GS_SPMD_INTRIN=1"], extra))
     configs.append(Config("scalar-Od", configs[0].cc, ["GS_SPMD=0"], [], opt=0))
     return configs

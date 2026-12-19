@@ -129,12 +129,22 @@ class Level:
         self.sse41 = V >= 256          # SSSE3, SSE4.1, SSE4.2, AVX, AVX2
         self.k = V == 512              # AVX-512 F, BW, DQ, VL: masks in mask registers
         self.p = f"gs_x{V}_"
-        self.out = []
+        # The functions of each unit apart (a program compiles only its
+        # units'), and the register helpers every unit shares (None).
+        self.unit = None
+        self.buckets = {None: []}
         self.done = {}
+
+    @property
+    def out(self):
+        return [f for k in [None] + UNITS for f in self.buckets.get(k, [])]
+
+    def put(self, text, common):
+        self.buckets.setdefault(None if common else self.unit, []).append(text)
 
     # -- functions --------------------------------------------------------
 
-    def fn(self, name, ret, params, body, slow=False):
+    def fn(self, name, ret, params, body, slow=False, common=False):
         """Writes one function once, and returns its name."""
         if name in self.done:
             return name
@@ -143,7 +153,7 @@ class Level:
         text = f"{attr} {ret} {name}({', '.join(params) or 'void'}) {{\n"
         text += "".join(f"    {l}\n" for l in lines)
         text += "}\n"
-        self.out.append(text)
+        self.put(text, common)
         self.done[name] = True
         return name
 
@@ -151,7 +161,7 @@ class Level:
         """name as a macro: another function's name, or with params an
         expression over them."""
         if name not in self.done:
-            self.out.append(f"#define {name}{'(' + ', '.join(params) + ')' if params else ''} {target}\n")
+            self.put(f"#define {name}{'(' + ', '.join(params) + ')' if params else ''} {target}\n", False)
             self.done[name] = True
         return name
 
@@ -253,9 +263,10 @@ class Reg:
 
     def lanes_const(self, vals):
         """A register of these lane values, from 32-bit pieces."""
-        if self.f:
-            return f"{self.p}_setr_{self.e}({', '.join(repr(float(v)) + ('f' if self.B == 32 else '') for v in vals)})"
         n = self.rb // self.B
+        if self.f:
+            vals = list(vals) + [0] * (n - len(vals))
+            return f"{self.p}_setr_{self.e}({', '.join(repr(float(v)) + ('f' if self.B == 32 else '') for v in vals)})"
         vals = list(vals) + [0] * (n - len(vals))
         data = bytearray()
         for v in vals:
@@ -293,7 +304,7 @@ class Reg:
             b(f"{r} c = {p}_add_epi64({p}_mul_epu32({p}_srli_epi64(a, 32), b), "
               f"{p}_mul_epu32(a, {p}_srli_epi64(b, 32)));")
             b(f"return {p}_add_epi64(lo, {p}_slli_epi64(c, 32));")
-        return lv.fn(name, r, [f"{r} a", f"{r} b"], b)
+        return lv.fn(name, r, [f"{r} a", f"{r} b"], b, common=True)
 
     # Compares: the lanes' mask at this width, an integer register (SSE2,
     # AVX2) or a mask register (AVX-512).
@@ -334,7 +345,7 @@ class Reg:
         bd = Body()
         bd("__m128i e = _mm_cmpeq_epi32(a, b);")
         bd("return _mm_and_si128(e, _mm_shuffle_epi32(e, 0xb1));")
-        return f"{self.lv.fn(name, '__m128i', ['__m128i a', '__m128i b'], bd)}({a}, {b})"
+        return f"{self.lv.fn(name, '__m128i', ['__m128i a', '__m128i b'], bd, common=True)}({a}, {b})"
 
     def gt(self, a, b):   # signed
         if self.B < 64 or self.lv.sse41:
@@ -346,7 +357,7 @@ class Reg:
         bd("__m128i g = _mm_cmpgt_epi32(x, y), e = _mm_cmpeq_epi32(x, y);")
         bd("return _mm_or_si128(_mm_shuffle_epi32(g, 0xf5), "
            "_mm_and_si128(_mm_shuffle_epi32(e, 0xf5), _mm_shuffle_epi32(g, 0xa0)));")
-        return f"{self.lv.fn(name, '__m128i', ['__m128i a', '__m128i b'], bd)}({a}, {b})"
+        return f"{self.lv.fn(name, '__m128i', ['__m128i a', '__m128i b'], bd, common=True)}({a}, {b})"
 
     def blend(self, m, a, b):
         """a where the lane's mask (at this width) is set, b elsewhere."""
@@ -706,6 +717,14 @@ def gen_bin(lv, op, T, U):
     return elementwise(lv, op, T, U, 2, f)
 
 
+def gen_div(lv, T, U):
+    """A float's quotient; an integer's (which the lowering divides with
+    gs_vdivk and gs_vdivl, whose checks this lacks) lane by lane."""
+    if isf(T):
+        return gen_bin(lv, "div", T, U)
+    return slow(lv, "div", T, U, {"a": (T, "v"), "b": (T, "v")}, f"ra[l] = ({CT[T]})(aa[l] / ba[l]);")
+
+
 def gen_neg(lv, T, U):
     ly = lv.lay(T, U)
     r = Reg(lv, ly.rb, T)
@@ -1052,7 +1071,7 @@ def i64_to_f64(lv, rb, x, signed):
         k = "0x4530000000000000ull"   # 2^84
     b(f"return {p}_add_pd({p}_sub_pd({p}_castsi{rb}_pd(hi), {p}_castsi{rb}_pd({r.set1(k)})), "
       f"{p}_sub_pd({p}_castsi{rb}_pd(lo), {p}_castsi{rb}_pd({r.set1('0x4330000000000000ull')})));")
-    return f"{lv.fn(name, f'__m{rb}d', [f'{ireg(rb)} x'], b)}({x})"
+    return f"{lv.fn(name, f'__m{rb}d', [f'{ireg(rb)} x'], b, common=True)}({x})"
 
 
 def u32_to_f32(lv, rb, x):
@@ -1064,7 +1083,7 @@ def u32_to_f32(lv, rb, x):
     b(f"__m{rb} hi = {p}_cvtepi32_ps({p}_srli_epi32(x, 16));")
     b(f"__m{rb} lo = {p}_cvtepi32_ps({p}_and_si{rb}(x, {r.set1(65535)}));")
     b(f"return {p}_add_ps({p}_mul_ps(hi, {p}_set1_ps(65536.0f)), lo);")
-    return f"{lv.fn(name, f'__m{rb}', [f'{ireg(rb)} x'], b)}({x})"
+    return f"{lv.fn(name, f'__m{rb}', [f'{ireg(rb)} x'], b, common=True)}({x})"
 
 
 def gen_conv(lv, F, T, U):
@@ -1189,6 +1208,274 @@ def gen_f2i(lv, F, T, U):
     return lv.fn(lv.name("f2i", F, T, U), lv.vt(T, U), [f"{lv.vt(F, U)} x"], b)
 
 
+# lanes one at a time
+
+def gen_get(lv, T, U):
+    L = lv.V // U
+    b = Body()
+    b(f"{CT[T]} a[{L}];")
+    b(f"{lv.need('store', T, U)}(a, v);")
+    b("return a[l];")
+    return lv.fn(lv.name("get", T, U), CT[T], [f"{lv.vt(T, U)} v", "int l"], b)
+
+
+def gen_set(lv, T, U):
+    L = lv.V // U
+    b = Body()
+    b(f"{CT[T]} a[{L}];")
+    b(f"{lv.need('store', T, U)}(a, v);")
+    b("a[l] = x;")
+    b(f"return {lv.need('load', T, U)}(a);")
+    return lv.fn(lv.name("set", T, U), lv.vt(T, U), [f"{lv.vt(T, U)} v", "int l", f"{CT[T]} x"], b)
+
+
+def gen_mget(lv, U):
+    return lv.fn(lv.name("mget", U), "int", [f"{lv.mt(U)} m", "int l"],
+                 [f"return (int)(({lv.need('mbits', U)}(m) >> l) & 1);"])
+
+
+def gen_mset(lv, U):
+    mt = lv.mt(U)
+    if lv.k:
+        body = [f"return ({mt})(((uint64_t)m & ~(1ull << l)) | ((uint64_t)(c != 0) << l));"]
+    else:
+        iu = f"i{U}"
+        body = [f"{mt} bit = {lv.need('eq', iu, U)}({lv.need('iota', iu, U)}(), {lv.need('splat', iu, U)}(({CT[iu]})l));",
+                f"return c ? {lv.need('mor', U)}(m, bit) : {lv.need('mandn', U)}(m, bit);"]
+    return lv.fn(lv.name("mset", U), mt, [f"{mt} m", "int l", "int c"], body)
+
+
+# math's sqrt, abs, floor, ceil and trunc
+
+def round_helper(lv, rb, F, mode):
+    """SSE2's floor, ceil and trunc of one register: the magnitude rounded
+    by adding and taking away 2^23 (2^52), which leaves an integer and is
+    exact, then stepped toward the mode; a magnitude past that is integral
+    already, and NaN goes through as it is."""
+    B = BITS[F]
+    e = fsuf(F)
+    name = lv.name(f"r{rb}{mode}", F)
+    sfx = "f" if B == 32 else ""
+    big = "8388608.0f" if B == 32 else "4503599627370496.0"
+    b = Body()
+    b(f"__m128{'' if B == 32 else 'd'} sb = _mm_set1_{e}(-0.0{sfx}), one = _mm_set1_{e}(1.0{sfx}), "
+      f"big = _mm_set1_{e}({big});")
+    rt = f"__m128{'' if B == 32 else 'd'}"
+    b(f"{rt} ax = _mm_andnot_{e}(sb, x);")
+    b(f"{rt} r = _mm_sub_{e}(_mm_add_{e}(ax, big), big);")
+    b(f"{rt} t = _mm_or_{e}(_mm_sub_{e}(r, _mm_and_{e}(_mm_cmpgt_{e}(r, ax), one)), _mm_and_{e}(x, sb));")
+    b(f"{rt} small = _mm_cmplt_{e}(ax, big);")
+    b(f"t = _mm_or_{e}(_mm_and_{e}(small, t), _mm_andnot_{e}(small, x));")
+    if mode == "floor":
+        b(f"{rt} s = _mm_cmplt_{e}(x, t);")
+        b(f"return _mm_or_{e}(_mm_and_{e}(s, _mm_sub_{e}(t, one)), _mm_andnot_{e}(s, t));")
+    elif mode == "ceil":
+        b(f"{rt} s = _mm_cmpgt_{e}(x, t);")
+        b(f"return _mm_or_{e}(_mm_and_{e}(s, _mm_add_{e}(t, one)), _mm_andnot_{e}(s, t));")
+    else:
+        b("return t;")
+    return lv.fn(name, rt, [f"{rt} x"], b, common=True)
+
+
+def gen_math(lv, op, T, U):
+    ly = lv.lay(T, U)
+    r = Reg(lv, ly.rb, T)
+    p, e = r.p, r.e
+    if op == "sqrt":
+        f = lambda a: f"{p}_sqrt_{e}({a})"
+    elif op == "abs":
+        z = "-0.0f" if BITS[T] == 32 else "-0.0"
+        f = lambda a: f"{p}_andnot_{e}({r.set1(z)}, {a})"
+    else:
+        rm = {"floor": "_MM_FROUND_TO_NEG_INF", "ceil": "_MM_FROUND_TO_POS_INF", "trunc": "_MM_FROUND_TO_ZERO"}[op]
+        if lv.k and ly.rb == 512:
+            f = lambda a: f"_mm512_roundscale_{e}({a}, {rm} | _MM_FROUND_NO_EXC)"
+        elif lv.sse41:
+            f = lambda a: f"{p}_round_{e}({a}, {rm} | _MM_FROUND_NO_EXC)"
+        else:
+            f = lambda a: f"{round_helper(lv, ly.rb, T, op)}({a})"
+    return elementwise(lv, op, T, U, 1, f)
+
+
+def gen_cast(lv, F, T, U):
+    """The bits of each lane of F as a T as wide."""
+    name = lv.name("cast", F, T, U)
+    if F == T or (not isf(F) and not isf(T)):
+        return lv.alias(name, "(x)", "x")
+    lf = lv.lay(F, U)
+    b = Body()
+    lv.ret(b, T, U, [Reg(lv, lf.rb, T).fromi(Reg(lv, lf.rb, F).toi(x)) for x in lv.regs(F, U, "x")])
+    return lv.fn(name, lv.vt(T, U), [f"{lv.vt(F, U)} x"], b)
+
+
+def gen_q2f(lv, T, U):
+    """An i64 vector as floats: by way of i32 where every lane is one."""
+    name = lv.name("q2f", T, U)
+    if lv.k:
+        return lv.alias(name, lv.need("conv", "i64", T, U))
+    b = Body()
+    b(f"{lv.vt('i32', U)} n = {lv.need('conv', 'i64', 'i32', U)}(x);")
+    b(f"if (!{lv.need('any', U)}({lv.need('ne', 'i64', U)}(x, {lv.need('conv', 'i32', 'i64', U)}(n))))")
+    b(f"    return {lv.need('conv', 'i32', T, U)}(n);")
+    b(f"return {lv.need('conv', 'i64', T, U)}(x);")
+    return lv.fn(name, lv.vt(T, U), [f"{lv.vt('i64', U)} x"], b)
+
+
+# struct fields and gathers
+
+def offsets(lv, rb, n):
+    """i32 byte offsets 0, s, 2s ... of n lanes, in the register a gather of
+    that many lanes takes."""
+    r = 512 if n == 16 else 256 if n == 8 else 128
+    io = Reg(lv, r, "i32").lanes_const(range(n))
+    return f"{pfx(r)}_mullo_epi32({io}, {pfx(r)}_set1_epi32((int)s))"
+
+
+def native_field(lv, T, U):
+    ly = lv.lay(T, U)
+    return lv.sse41 and BITS[T] in (32, 64) and not ly.partial
+
+
+def field_gather(lv, T, rb, a, offs, mask=None):
+    """One register of lanes of T at byte offsets offs from address a."""
+    B = BITS[T]
+    e = fsuf(T) if isf(T) else f"epi{B}"
+    base = f"(const void *)({a})"
+    if rb == 512:
+        return f"_mm512_i32gather_{e}({offs}, {base}, 1)"
+    ct = {32: "const int *", 64: "const long long *"}[B] if not isf(T) else f"const {CT[T]} *"
+    return f"{pfx(rb)}_i32gather_{e}(({ct})({a}), {offs}, 1)"
+
+
+def field_scatter(lv, T, rb, a, offs, v, k=None):
+    B = BITS[T]
+    e = fsuf(T) if isf(T) else f"epi{B}"
+    if k is None:
+        return f"{pfx(rb)}_i32scatter_{e}((void *)({a}), {offs}, {v}, 1);"
+    return f"{pfx(rb)}_mask_i32scatter_{e}((void *)({a}), {k}, {offs}, {v}, 1);"
+
+
+def gen_loadf(lv, T, U):
+    """The field of T, o bytes into elements of s bytes, of the GS_VW(U)
+    elements from b on."""
+    L = lv.V // U
+    ly = lv.lay(T, U)
+    b = Body()
+    b("uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;")
+    if native_field(lv, T, U):
+        b(f"if ((uint64_t)s <= 0x7fffffffu / {L}u) {{")
+        offs = b.tmp("__m512i" if ly.lpr == 16 else "__m256i" if ly.lpr == 8 else "__m128i",
+                     offsets(lv, ly.rb, ly.lpr))
+        body = Body()
+        lv.ret(body, T, U, [field_gather(lv, T, ly.rb, f"a + {k * ly.lpr}u * (uintptr_t)s", offs)
+                            for k in range(ly.n)])
+        for l in body.lines:
+            b("    " + l)
+        b("}")
+    b(f"{{ {CT[T]} ra[{L}];")
+    b(f"gs_xlanes_ldf(ra, a, s, ~0ull, {L}, sizeof(ra[0]));")
+    b(f"return {lv.need('load', T, U)}(ra); }}")
+    return lv.fn(lv.name("loadf", T, U), lv.vt(T, U), ["const void *p", "int64_t s", "int64_t o", "int64_t b"], b)
+
+
+def gen_loadf_m(lv, T, U):
+    L = lv.V // U
+    b = Body()
+    b(f"{CT[T]} ra[{L}];")
+    b(f"if ({inside(L)}) return {lv.need('loadf', T, U)}(p, s, o, b);")
+    b(f"gs_xlanes_ldf(ra, (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o, s, "
+      f"{lv.need('mbits', U)}(m), {L}, sizeof(ra[0]));")
+    b(f"return {lv.need('load', T, U)}(ra);")
+    return lv.fn(lv.name("loadf_m", T, U), lv.vt(T, U),
+                 ["const void *p", "int64_t s", "int64_t o", "int64_t b", "int64_t n", f"{lv.mt(U)} m"], b)
+
+
+def gen_storef(lv, T, U, masked):
+    L = lv.V // U
+    ly = lv.lay(T, U)
+    b = Body()
+    b("uintptr_t a = (uintptr_t)p + (uintptr_t)b * (uintptr_t)s + (uintptr_t)o;")
+    if lv.k and native_field(lv, T, U):
+        b(f"if ((uint64_t)s <= 0x7fffffffu / {L}u) {{")
+        offs = b.tmp("__m512i" if ly.lpr == 16 else "__m256i" if ly.lpr == 8 else "__m128i",
+                     offsets(lv, ly.rb, ly.lpr))
+        ks = m_to_t(lv, b, U, T, "m") if masked else [None] * ly.n
+        for k, (v, km) in enumerate(zip(lv.regs(T, U, "v"), ks)):
+            b("    " + field_scatter(lv, T, ly.rb, f"a + {k * ly.lpr}u * (uintptr_t)s", offs, v, km))
+        b("    return;")
+        b("}")
+    b(f"{{ {CT[T]} va[{L}];")
+    b(f"{lv.need('store', T, U)}(va, v);")
+    b(f"gs_xlanes_stf(a, s, va, {lv.need('mbits', U) + '(m)' if masked else '~0ull'}, {L}, sizeof(va[0])); }}")
+    params = ["void *p", "int64_t s", "int64_t o", "int64_t b"] + ([f"{lv.mt(U)} m"] if masked else []) + \
+        [f"{lv.vt(T, U)} v"]
+    return lv.fn(lv.name("storef_m" if masked else "storef", T, U), "void", params, b)
+
+
+def gen_idx(lv, IT, U):
+    """The bounds check of a gather's index i, for the lanes of m: the
+    lowest lane outside an array of n fails as the scalar check would."""
+    L = lv.V // U
+    UT = ut(IT)
+    b = Body()
+    if isu(IT):
+        mx = f"{CT[UT]}"
+        b(f"{lv.mt(U)} ok = {lv.need('mor', U)}({lv.need('lt', IT, U)}(i, {lv.need('splat', IT, U)}"
+          f"(({mx})((uint64_t)n > (uint64_t)({mx})~({mx})0 ? (uint64_t)({mx})~({mx})0 : (uint64_t)n))), "
+          f"{lv.need('msplat', U)}((uint64_t)n > (uint64_t)({mx})~({mx})0));")
+    else:
+        smax = {8: "0x7fu", 16: "0x7fffu", 32: "0x7fffffffu", 64: "0x7fffffffffffffffull"}[BITS[IT]]
+        b(f"{lv.mt(U)} ok = {lv.need('lt', UT, U)}(i, {lv.need('splat', UT, U)}"
+          f"(({CT[UT]})((uint64_t)n > (uint64_t){smax} ? (uint64_t){smax} + 1 : (uint64_t)n)));")
+    b(f"{lv.mt(U)} bad = {lv.need('mandn', U)}(m, ok);")
+    b(f"if ({lv.need('any', U)}(bad)) {{")
+    b(f"    {CT[IT]} ia[{L}];")
+    b(f"    uint64_t mb = {lv.need('mbits', U)}(bad);")
+    b(f"    {lv.need('store', IT, U)}(ia, i);")
+    b(f"    for (int l = 0; l < {L}; l++) if ((mb >> l) & 1) gs_idxfail((int64_t)ia[l], n, f, ln);")
+    b("}")
+    return lv.fn(lv.name("idx", IT, U), "void",
+                 [f"{lv.vt(IT, U)} i", "int64_t n", f"{lv.mt(U)} m", "const char *f", "int ln"], b)
+
+
+def gen_gather(lv, T, IT, U, field):
+    """Lane l the element (or its field) at index i[l] for the lanes of m;
+    no element is read for the others, whose lanes are zero."""
+    L = lv.V // U
+    ly = lv.lay(T, U)
+    B = BITS[T]
+    b = Body()
+    if not field and lv.sse41 and B == U and U in (32, 64):
+        e = fsuf(T) if isf(T) else f"epi{B}"
+        rb = ly.rb
+        ix = lv.need("conv", IT, "i32" if U == 32 else "i64", U)
+        cond = "(int64_t)n <= 0x7fffffff" if U == 32 else "1"
+        b(f"if ({cond}) {{")
+        b(f"    {ireg(rb)} ix = {ix}(i);")
+        sc = B // 8
+        z = Reg(lv, rb, T).zero()
+        w = "i32" if U == 32 else "i64"
+        if lv.k:
+            b(f"    return {pfx(rb)}_mask_{w}gather_{e}({z}, m, ix, p, {sc});")
+        else:
+            ct = {32: "const int *", 64: "const long long *"}[B] if not isf(T) else f"const {CT[T]} *"
+            mk = Reg(lv, rb, T).fromi("m")
+            b(f"    return {pfx(rb)}_mask_{w}gather_{e}({z}, ({ct})p, ix, {mk}, {sc});")
+        b("}")
+    b(f"{{ {CT[T]} ra[{L}];")
+    b(f"int64_t ia[{L}];")
+    b(f"{lv.need('store', 'i64', U)}(ia, {lv.need('conv', IT, 'i64', U)}(i));")
+    if field:
+        b(f"gs_xgather(ra, (uintptr_t)p + (uintptr_t)o, s, ia, {lv.need('mbits', U)}(m), {L}, sizeof(ra[0]));")
+    else:
+        b(f"gs_xgather(ra, (uintptr_t)p, sizeof(ra[0]), ia, {lv.need('mbits', U)}(m), {L}, sizeof(ra[0]));")
+    b(f"(void)n;")
+    b(f"return {lv.need('load', T, U)}(ra); }}")
+    params = ["const void *p", "int64_t n"] + (["int64_t s", "int64_t o"] if field else []) + \
+        [f"{lv.vt(IT, U)} i", f"{lv.mt(U)} m"]
+    return lv.fn(lv.name("gatherf" if field else "gather", T, IT, U), lv.vt(T, U), params, b)
+
+
 # --- the table ---------------------------------------------------------------
 
 def _ints(T):
@@ -1212,7 +1499,7 @@ OPS = {
     "add": (lambda lv, T, U: gen_bin(lv, "add", T, U), _any, True),
     "sub": (lambda lv, T, U: gen_bin(lv, "sub", T, U), _any, True),
     "mul": (lambda lv, T, U: gen_bin(lv, "mul", T, U), _any, True),
-    "div": (lambda lv, T, U: gen_bin(lv, "div", T, U), _floats, False),
+    "div": (gen_div, _any, False),
     "neg": (gen_neg, _any, True),
     "and": (lambda lv, T, U: gen_bin(lv, "and", T, U), _ints, True),
     "or": (lambda lv, T, U: gen_bin(lv, "or", T, U), _ints, True),
@@ -1233,21 +1520,36 @@ OPS = {
     "ne": (lambda lv, T, U: gen_cmp(lv, "ne", T, U), _any, True),
     "sel": (gen_sel, _any, True),
     "m2i": (gen_m2i, _ints, True),
-    "i2m": (gen_i2m, _ints, True),
+    "i2m": (gen_i2m, _any, True),
     "load": (gen_load, _any, True),
     "store": (gen_store, _any, True),
     "load_m": (gen_load_m, _any, True),
     "store_m": (gen_store_m, _any, True),
+    "get": (gen_get, _any, True),
+    "set": (gen_set, _any, True),
+    "sqrt": (lambda lv, T, U: gen_math(lv, "sqrt", T, U), _floats, False),
+    "abs": (lambda lv, T, U: gen_math(lv, "abs", T, U), _floats, False),
+    "floor": (lambda lv, T, U: gen_math(lv, "floor", T, U), _floats, False),
+    "ceil": (lambda lv, T, U: gen_math(lv, "ceil", T, U), _floats, False),
+    "trunc": (lambda lv, T, U: gen_math(lv, "trunc", T, U), _floats, False),
+    "loadf": (gen_loadf, _any, True),
+    "loadf_m": (gen_loadf_m, _any, True),
+    "storef": (lambda lv, T, U: gen_storef(lv, T, U, False), _any, True),
+    "storef_m": (lambda lv, T, U: gen_storef(lv, T, U, True), _any, True),
 }
-# Ops of a unit alone, and of two types and a unit.
+# Ops of a unit alone, of an element type and an index type and a unit, and
+# of two types and a unit.
 UOPS = {
     "mfalse": gen_mfalse, "mtrue": gen_mtrue, "msplat": gen_msplat,
     "mand": lambda lv, U: gen_mbin(lv, "mand", U), "mor": lambda lv, U: gen_mbin(lv, "mor", U),
     "mxor": lambda lv, U: gen_mbin(lv, "mxor", U), "mandn": lambda lv, U: gen_mbin(lv, "mandn", U),
     "mnot": gen_mnot, "msel": gen_msel, "any": gen_any, "mbits": gen_mbits, "idxlin_m": gen_idxlin_m,
+    "mget": gen_mget, "mset": gen_mset,
 }
-TOPS = {"conv": gen_conv, "f2i": gen_f2i}
-FOPS = {"lin2f": gen_lin2f, "cvtt": gen_cvtt}
+TOPS = {"conv": gen_conv, "f2i": gen_f2i, "cast": gen_cast,
+        "gather": lambda lv, T, IT, U: gen_gather(lv, T, IT, U, False),
+        "gatherf": lambda lv, T, IT, U: gen_gather(lv, T, IT, U, True)}
+FOPS = {"lin2f": gen_lin2f, "cvtt": gen_cvtt, "q2f": gen_q2f, "idx": gen_idx}
 
 
 def need(self, op, *args):
@@ -1268,66 +1570,48 @@ def need(self, op, *args):
 Level.need = need
 
 
-def unit_types(U):
-    """The element types a loop of unit U can hold, by the lowering's rule
-    (codegen_spmd.h): the unit is the narrowest varying number's width but at
-    least a quarter of the widest's. Bools are masks in registers and u8 in
-    memory at any unit; a linear index converted to a float is a u64 or i64
-    vector first, and an i32 one (gs_vlin2f)."""
-    full = [T for T in TYPES if U // 2 <= BITS[T] <= 4 * U and not (isf(T) and BITS[T] < U)]
-    if U == 16:
-        full = TYPES[:]   # 8 bits at unit 16: the narrowest under a 64-bit widest
-    elif U < 16:
-        full = [T for T in full if BITS[T] >= U]
-    return full
+def domain(op):
+    """The (type, ...) combinations of an operation: every one runtime.h's
+    vector extensions take."""
+    if op in UOPS:
+        return [()]
+    if op in OPS:
+        return [(T,) for T in TYPES if OPS[op][1](T)]
+    if op == "conv":
+        return [(F, T) for F in TYPES for T in TYPES]
+    if op == "f2i":
+        return [(F, T) for F in TYPES if isf(F) for T in TYPES if not isf(T)]
+    if op == "cast":
+        return [(F, T) for F in TYPES for T in TYPES if BITS[F] == BITS[T]]
+    if op in ("gather", "gatherf"):
+        return [(T, IT) for T in TYPES for IT in INTS]
+    if op in ("lin2f", "q2f"):
+        return [(F,) for F in TYPES if isf(F)]
+    if op == "idx":
+        return [(IT,) for IT in INTS]
+    if op == "cvtt":
+        return []
+    raise KeyError(op)
 
 
-MEMOPS = ["splat", "zero", "load", "store", "load_m", "store_m", "sel", "m2i", "i2m", "eq", "ne"]
+ALLOPS = list(UOPS) + list(OPS) + list(TOPS) + list(FOPS)
 
 
 def fill_level(lv):
-    """Every function of level lv the lowering can name."""
+    """Every function of level lv: every operation at every type and unit."""
     for U in UNITS:
-        for op in UOPS:
-            lv.need(op, U)
-        full = unit_types(U)
-        for T in full:
-            for op, (gen, ok, shared) in OPS.items():
-                if ok(T):
-                    lv.need(op, T, U)
-        for T in ("u8", "i8"):
-            if T not in full:
-                for op in MEMOPS:
-                    if OPS[op][1](T):
-                        lv.need(op, T, U)
-        convs = set(full)
-        if U <= 8:
-            convs |= {"i64", "u64"}
-        convs |= {"i32"}
-        # Division's doubles, at any unit, for the fallbacks and tests.
-        lv.need("load", "f64", U)
-        lv.need("store", "f64", U)
-        for F in sorted(convs, key=TYPES.index):
-            lv.need("load", F, U)
-            lv.need("store", F, U)
-            for T in sorted(convs, key=TYPES.index):
-                if F not in full and T not in full:
-                    continue
-                if isf(F) and not isf(T):
-                    # The lowering casts a float to an integer only with gs_vf2i.
-                    if T in full and F in full:
-                        lv.need("f2i", F, T, U)
-                    continue
-                lv.need("conv", F, T, U)
-        for F in ("f32", "f64"):
-            if F in full:
-                lv.need("lin2f", F, U)
+        lv.unit = U
+        for op in ALLOPS:
+            for args in domain(op):
+                lv.need(op, *args, U)
+    lv.unit = None
 
 
 def level_text(V):
     lv = Level(V)
     fill_level(lv)
-    return lv.typedefs(), "".join(lv.out)
+    units = {U: "".join(lv.buckets.get(U, [])) for U in UNITS}
+    return lv.typedefs(), "".join(lv.buckets[None]), units
 
 
 HEADER = r"""/* Lanes (§11.3) in x86 intrinsics: the vocabulary of runtime.h's lane
@@ -1472,6 +1756,16 @@ static __inline int gs_simd_level(void) {
 #define GS_X512_SLOW GS_XSLOW
 #endif
 
+/* The units a program's lowered loops have, each a section below: the
+   compiler defines GS_LANES_UNITS and a GS_LANES_U<unit> for each of them;
+   without those, every unit's. */
+#ifndef GS_LANES_UNITS
+#define GS_LANES_U8 1
+#define GS_LANES_U16 1
+#define GS_LANES_U32 1
+#define GS_LANES_U64 1
+#endif
+
 #define GS_V(T, U) GS_XF(v_##T##_##U)
 #define GS_VM(U) GS_XF(m_##U)
 """
@@ -1525,6 +1819,24 @@ DISPATCH = r"""
 #define gs_vload_m(T, U, p, b, n, m) GS_XF(load_m_##T##_##U)(p, b, n, m)
 #define gs_vstore_m(T, U, p, b, n, m, v) GS_XF(store_m_##T##_##U)(p, b, n, m, v)
 #define gs_vidxlin_m(U, b, n, m, f, l) GS_XF(idxlin_m_##U)(b, n, m, f, l)
+#define gs_vq2f(T, U, x) GS_XF(q2f_##T##_##U)(x)
+#define gs_vget(T, U, v, l) GS_XF(get_##T##_##U)(v, l)
+#define gs_vset(T, U, v, l, x) ((void)((v) = GS_XF(set_##T##_##U)(v, l, x)))
+#define gs_vmget(U, m, l) GS_XF(mget_##U)(m, l)
+#define gs_vmset(U, m, l, c) ((void)((m) = GS_XF(mset_##U)(m, l, (c) != 0)))
+#define gs_vsqrt(T, U, a) GS_XF(sqrt_##T##_##U)(a)
+#define gs_vabs(T, U, a) GS_XF(abs_##T##_##U)(a)
+#define gs_vfloor(T, U, a) GS_XF(floor_##T##_##U)(a)
+#define gs_vceil(T, U, a) GS_XF(ceil_##T##_##U)(a)
+#define gs_vtrunc(T, U, a) GS_XF(trunc_##T##_##U)(a)
+#define gs_vcast(F, T, U, x) GS_XF(cast_##F##_##T##_##U)(x)
+#define gs_vloadf(T, U, p, s, o, b) GS_XF(loadf_##T##_##U)(p, s, o, b)
+#define gs_vloadf_m(T, U, p, s, o, b, n, m) GS_XF(loadf_m_##T##_##U)(p, s, o, b, n, m)
+#define gs_vstoref(T, U, p, s, o, b, v) GS_XF(storef_##T##_##U)(p, s, o, b, v)
+#define gs_vstoref_m(T, U, p, s, o, b, m, v) GS_XF(storef_m_##T##_##U)(p, s, o, b, m, v)
+#define gs_vidx(IT, U, i, n, m, f, l) GS_XF(idx_##IT##_##U)(i, n, m, f, l)
+#define gs_vgather(T, U, p, n, IT, i, m) GS_XF(gather_##T##_##IT##_##U)(p, n, i, m)
+#define gs_vgatherf(T, U, p, n, s, o, IT, i, m) GS_XF(gatherf_##T##_##IT##_##U)(p, n, s, o, i, m)
 
 /* Lane by lane, for the lanes whose bit is set in mb, of w elements of
    `size` bytes: element b + l of p into r[l], zero in the others; v[l] to
@@ -1538,6 +1850,23 @@ GS_XHELP void gs_xlanes_ld(void *r, const void *p, int64_t b, uint64_t mb, int w
 GS_XHELP void gs_xlanes_st(void *p, int64_t b, const void *v, uint64_t mb, int w, int size) {
     for (int l = 0; l < w; l++)
         if ((mb >> l) & 1) memcpy((char *)p + (b + l) * size, (const char *)v + l * size, (size_t)size);
+}
+/* The same for fields at a stride of s bytes from address a: lane l's at
+   a + l * s; and a gather, lane l's at a + ix[l] * s. */
+GS_XHELP void gs_xlanes_ldf(void *r, uintptr_t a, int64_t s, uint64_t mb, int w, int size) {
+    memset(r, 0, (size_t)w * (size_t)size);
+    for (int l = 0; l < w; l++)
+        if ((mb >> l) & 1) memcpy((char *)r + l * size, (const void *)(a + (uintptr_t)l * (uintptr_t)s), (size_t)size);
+}
+GS_XHELP void gs_xlanes_stf(uintptr_t a, int64_t s, const void *v, uint64_t mb, int w, int size) {
+    for (int l = 0; l < w; l++)
+        if ((mb >> l) & 1) memcpy((void *)(a + (uintptr_t)l * (uintptr_t)s), (const char *)v + l * size, (size_t)size);
+}
+GS_XHELP void gs_xgather(void *r, uintptr_t a, int64_t s, const int64_t *ix, uint64_t mb, int w, int size) {
+    memset(r, 0, (size_t)w * (size_t)size);
+    for (int l = 0; l < w; l++)
+        if ((mb >> l) & 1)
+            memcpy((char *)r + l * size, (const void *)(a + (uintptr_t)ix[l] * (uintptr_t)s), (size_t)size);
 }
 GS_XHELP void gs_xidx_m(int64_t b, int64_t n, uint64_t mb, int w, const char *f, int ln) {
     for (int l = 0; l < w; l++)
@@ -1569,22 +1898,66 @@ LEVEL_COND = {
 def generate():
     parts = [HEADER, DISPATCH]
     for V in LEVELS:
-        types, funcs = level_text(V)
+        types, common, units = level_text(V)
         parts.append(f"\n/* ---- {V} bits ---- */\n#if {LEVEL_COND[V]}\n")
         parts.append(types)
-        parts.append(funcs)
-        parts.append(f"#endif\n")
+        parts.append(common)
+        for U in UNITS:
+            parts.append(f"#if GS_LANES_U{U}\n{units[U]}#endif /* GS_LANES_U{U} */\n")
+        parts.append("#endif\n")
     parts.append("\n#endif\n")
     return "".join(parts)
+
+
+MACRO_ONLY = {"idxlin"}   # gs_vidxlin: a macro here as there
+
+
+def vocab_problems(text=None):
+    """What the header lacks of the vocabulary: every gs_v<op> the vector
+    extensions define in runtime.h, at every type and unit combination its
+    operation takes (domain) and at every level, must be a dispatch macro and
+    a function (or alias) of the header."""
+    import re
+    rt = (ROOT / "src" / "runtime" / "runtime.h").read_text(encoding="utf-8")
+    names = sorted(set(re.findall(r"#define gs_v([a-z0-9_]+)\(", rt)))
+    text = text if text is not None else OUT.read_text(encoding="utf-8")
+    have = set(re.findall(r"^(?:GS_X\d+_(?:F|SLOW) [^\n(]*? |#define )(gs_x\d+_[a-z0-9_]+)", text, re.M))
+    problems = []
+    for n in names:
+        if f"#define gs_v{n}(" not in text:
+            problems.append(f"gs_v{n}: no dispatch macro")
+        if n in MACRO_ONLY:
+            continue
+        op = n
+        if op not in UOPS and op not in OPS and op not in TOPS and op not in FOPS:
+            problems.append(f"gs_v{n}: an operation the generator has no entry for")
+            continue
+        for V in LEVELS:
+            for U in UNITS:
+                for args in domain(op):
+                    fn = f"gs_x{V}_" + "_".join([op] + list(args) + [str(U)])
+                    if fn not in have:
+                        problems.append(f"{fn}: missing")
+    return names, problems
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--check", action="store_true", help="fail if the header is not what this writes")
     ap.add_argument("--out", default=str(OUT))
+    ap.add_argument("--vocab", action="store_true",
+                    help="fail if the header lacks a gs_v operation of runtime.h at any type, unit or level")
     ap.add_argument("--stats", action="store_true",
                     help="print each level's function count and its lane-by-lane functions")
     args = ap.parse_args()
+    if args.vocab:
+        names, problems = vocab_problems()
+        for pr in problems[:50]:
+            print(pr)
+        if problems:
+            sys.exit(f"{len(problems)} missing of the vocabulary's {len(names)} operations")
+        print(f"all {len(names)} operations of runtime.h's lane layer at every type, unit and level")
+        return
     if args.stats:
         for V in LEVELS:
             lv = Level(V)

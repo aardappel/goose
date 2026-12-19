@@ -2646,6 +2646,20 @@ def main():
                     if out is not None and r.check_stdout(name, f"{who}-{label}", out):
                         r.ok(f"{label}-{who} {name}.goose")
 
+        # The lane layer's x86 intrinsics (src/runtime/runtime_lanes.h): the
+        # header is what scripts/gen_spmd_intrin.py writes, and it has every
+        # operation of runtime.h's lane layer at every type, unit and level,
+        # so that no program a lowering writes fails to build under MSVC.
+        def lanes_vocab():
+            gen = HERE.parent / "scripts" / "gen_spmd_intrin.py"
+            for flag in ("--check", "--vocab"):
+                code, out, err = tc.run_capture([sys.executable, str(gen), flag])
+                if code != 0:
+                    r.fail(f"lanes {flag}", (out + err)[-3000:])
+                    return
+            r.ok("lanes header and vocabulary")
+
+        r.show_task(lanes_vocab)
         if args.profile == "sanitize":
             pass  # The full generated-C suite already ran through Clang.
         elif not clang:

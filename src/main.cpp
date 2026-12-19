@@ -689,6 +689,28 @@ static string RuntimeSections(std::initializer_list<const char *> names) {
     return s;
 }
 
+// The lane layer's intrinsics (runtime_lanes.h) for a program whose C is
+// `code`: the sections of the units its lowered loops have, each of which
+// names GS_VW(<unit>) in its head, and the others cut, which spares the C
+// compiler their definitions.
+static string LanesFor(const string &code) {
+    auto text = RuntimeSections({ "runtime_lanes.h" });
+    string defs = "#define GS_LANES_UNITS 1\n";
+    for (int u : { 8, 16, 32, 64 }) {
+        if (code.find(cat("GS_VW(", u, ")")) != string::npos) {
+            Append(defs, "#define GS_LANES_U", u, " 1\n");
+            continue;
+        }
+        auto open = cat("#if GS_LANES_U", u, "\n"), close = cat("#endif /* GS_LANES_U", u, " */\n");
+        for (size_t b; (b = text.find(open)) != string::npos;) {
+            auto e = text.find(close, b);
+            if (e == string::npos) break;
+            text.erase(b, e + close.size() - b);
+        }
+    }
+    return defs + text;
+}
+
 // What a separately built program and its runtime object must agree on: a
 // hash of the runtime's text, which names the runtime's entry point.
 string RuntimeVersion() {
@@ -2128,7 +2150,7 @@ int Main(int argc, char **argv) {
             auto incsec = CodeGen::IncludeSection(embedded ? includes : file_includes);
             // The lane layer's intrinsics, for a program with a lowered loop
             // built by a C compiler that takes them (TinyCC does not).
-            auto lanes = cg.spmdlowered && !embedded ? RuntimeSections({ "runtime_lanes.h" }) : string();
+            auto lanes = cg.spmdlowered && !embedded ? LanesFor(cg.result) : string();
             if (separate)
                 Append(out, RuntimeSections({ "runtime.h" }), lanes, cg.head,
                        RuntimeSections({ "runtime_ext.h" }), incsec, cg.result);
