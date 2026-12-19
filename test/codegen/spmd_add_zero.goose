@@ -14,12 +14,6 @@ fn plain(o: distinct f64[:], a: const f64[:]) {
     simd for i in o.len { o[i] = k + sqrt(a[i]); }
 }
 
-// The sum goes on to fmod, lane by lane.
-fn remainder(o: distinct f64[:], a: const f64[:]) {
-    let k: i32 = 0;
-    simd for i in o.len { o[i] = (k + sqrt(a[i])) % 7.5; }
-}
-
 fn narrow(o: distinct f32[:], a: const f64[:]) {
     simd for i in o.len { o[i] = 0.0 + (a[i] as f32); }
 }
@@ -43,8 +37,6 @@ fn main() {
     }
     plain(o, a);
     print("plain ", 1.0 / o[0], " ", 1.0 / o[3], " ", 1.0 / o[33]);
-    remainder(o, a);
-    print("remainder ", 1.0 / o[0], " ", 1.0 / o[3], " ", 1.0 / o[33]);
     narrow(p, a);
     print("narrow ", 1.0 / p[0], " ", 1.0 / p[3], " ", 1.0 / p[33]);
     fields(s);

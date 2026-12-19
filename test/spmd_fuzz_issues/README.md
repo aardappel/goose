@@ -115,10 +115,14 @@ The lane layer's float splats and zeros broadcast the value as an integer
 (`Reg.fzero_hidden` in scripts/gen_spmd_intrin.py), which cl does not see
 as a zero; a variable costs the one broadcast set1 costs, and a constant
 the broadcast of its memory operand where cl does not take it out of the
-loop. The fixture `test/codegen/spmd_add_zero.goose` fails without it (at AVX2), and
-test/spmd_layer.py's `vis_*` tests give the layer's float operations
-operands the compiler sees: constants of both zeros, ones, infinities and
-NaN, and the same vector twice.
+loop. The fixture `test/codegen/spmd_add_zero.goose` fails without it (at
+AVX2), and test/spmd_layer.py's `vis_*` tests give the layer's float
+operations operands the compiler sees: constants of both zeros, ones,
+infinities and NaN, and the same vector twice.
+
+Not worked around: cl's own vectorizer makes the same fold in a scalar loop
+it vectorizes, as in `fmod(0 + sqrt(x), 7.5)` at /arch:AVX2 (the report has
+the C); with GS_SPMD=0 such a Goose loop gives -0.0 too.
 
 ## MSVC 19.51 takes most of an hour over one lowered loop at /arch:AVX2
 
