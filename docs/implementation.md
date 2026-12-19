@@ -6684,8 +6684,8 @@ A marked loop (spec §11.3, `ForLoop::par`) is checked by the rules in
 * **`simd for` lowered to lanes** (`codegen_spmd.h`,
   `docs/design/child_threads.md` §4.11). The pragma gets a loop vectorized
   only where its body is straight-line code, so for a `simd for` over a
-  range, a count or a sequence of numbers the compiler first tries to make
-  the lanes itself (`CodeGen::SpmdLoop`, from `ForLoop::CgStmt`): `GS_VW(U)`
+  range, a count or a sequence the compiler first tries to make the lanes
+  itself (`CodeGen::SpmdLoop`, from `ForLoop::CgStmt`): `GS_VW(U)`
   consecutive iterations at once, every value that differs between them a
   vector and every branch on one a mask, as C over the lane layer of
   `runtime.h`, under `#if GS_SPMD`, followed by the scalar loop for the
@@ -6706,25 +6706,65 @@ A marked loop (spec §11.3, `ForLoop::par`) is checked by the rules in
   a loop's own mask changes between its iterations only, so an assignment
   under the mask its variable was declared under is plain and under any
   other a blend. An arm of an `if` on a varying condition is run behind an
-  "any lane?" test only where it is worth skipping; an arm of a few
+  "any lane?" test only where it is worth skipping: an arm of a few
   assignments is blended, and where both arms only assign locals each
   computes its values from those before the `if` and every local takes one
-  select (`Merge`), which keeps the arms' operations side by side. An
-  element at the loop's index or a uniform away from it is `GS_VW(U)`
+  select (`Merge`), which keeps the arms' operations side by side; an arm
+  past `LIGHTCOST` operations (`Spmd::Cost`, a division or a square root
+  as several) is branched around, however short.
+
+  A lane holds a number or a bool. A value of a struct of them is a vector
+  per leaf, nested structs flattened (`Spmd::Leaves`): a constructor, a
+  field, a whole value assigned under a mask (a blend per leaf), an `if`
+  value, an argument or result of an inlined function, arithmetic member by
+  member and equality are all the leaves' operations, and GS_VEC (§6.14) is
+  off inside the vector loop (`spmdbody`). A struct that is uniform stays
+  the scalar emitter's C value, splatted leaf by leaf where a lane needs
+  it. A fixed array the body declares, of numbers, bools or such structs,
+  is a C array of vectors per leaf, indexed where the index is uniform. A
+  reference local bound to a variable of the body, to a field of one or to
+  another such reference (a reference parameter of an inlined function,
+  that is) is another name of that place, resolved at each use (`aliasof`,
+  `RootOf`, `Resolve`): nothing of it exists in the C.
+
+  An element at the loop's index or a uniform away from it is `GS_VW(U)`
   consecutive elements; a bounds check BCE kept is two scalar compares of
   the run where every lane is on and a check of the mask's lanes elsewhere
   (`gs_vidxlin`, `gs_vidxlin_m`), which abort as the scalar check would for
   the lowest lane outside; under a mask a run that leaves the array is read
-  and written lane by lane. The lane layer is GCC's vector extensions
-  (clang and gcc; `GS_SPMD` is 0 under MSVC and TinyCC, and in a debug
-  build, where the scalar loop checks overflow). Its lane count comes from
-  `GS_VBITS`, the translation unit's register width, which
-  `EmitSimdVersions` redefines around each version of a `simd fn`, so a
-  lowered loop in one has 4, 8 or 16 lanes of 32 bits with the version
-  that runs. Not lowered yet: gathers, struct and array values, calls that
-  stay calls with varying arguments (`sqrt` included), reductions, `par
-  simd for`. `test/codegen/spmd_*.goose` are built by clang with the layer
-  off and on at each level (`clang_spmd` in the runner), and
+  and written lane by lane. Elements that are structs keep their layout in
+  memory: a leaf is loaded and stored at the element's stride (`gs_vloadf`,
+  `gs_vstoref`). The element a `for &p in ps` binds is a variable of the
+  lanes for the length of a vector's iterations where the body reaches the
+  elements through the binder alone (`Promote`): its leaves are read once
+  and those the body can write stored once. An element at any other index
+  the body only reads is a gather (`gs_vgather`: the instruction under AVX2
+  and AVX-512 for elements as wide as the unit, a load per lane elsewhere)
+  behind a vector compare of the mask's lanes that reports the lowest one
+  outside (`gs_vidx`); a lane that is off reads nothing.
+
+  Of the calls the optimizer leaves in the body, a pure extern's is the
+  lowering's own: `sqrt`, a float's `abs`, `floor`, `ceil` and `trunc` are
+  lane operations, `binary`'s float bit casts are vector casts, and any
+  other is called once for each lane that is on (`LaneFnOf`). A statement
+  with no vector form (a call of a Goose function the optimizer could not
+  inline, one of several results say; a `match` on a varying value) runs
+  lane by lane through the scalar emitter, on C copies of the lanes'
+  variables it names, which are stored back where it can write them
+  (`PerLane`), provided no jump leaves it; `GOOSE_SPMD_REPORT=1` names each
+  such statement. A loop over a uniform sequence runs inside the body as
+  the scalar loop binds it.
+
+  The lane layer is GCC's vector extensions (clang and gcc; `GS_SPMD` is 0
+  under MSVC and TinyCC, and in a debug build, where the scalar loop checks
+  overflow). Its lane count comes from `GS_VBITS`, the translation unit's
+  register width, which `EmitSimdVersions` redefines around each version of
+  a `simd fn`, so a lowered loop in one has 4, 8 or 16 lanes of 32 bits
+  with the version that runs. Not lowered: reductions, `par simd for`, a
+  varying index into an array local or on the written side of an
+  assignment (a scatter), a `match` or a call that stays a call out of
+  which a jump leaves. `test/codegen/spmd_*.goose` are built by clang with
+  the layer off and on at each level (`clang_spmd` in the runner), and
   `test/spmd_fuzz.py` compares the two over random bodies.
 * **`par for` outlined.** `FindParLoops` makes a specialization per loop
   before `CollectSpecs`, with the loop's body as its body and the binders

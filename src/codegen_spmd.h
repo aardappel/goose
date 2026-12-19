@@ -292,6 +292,17 @@ struct Spmd {
         if (r.k != Root::LOCAL || r.d != id->vdef || !IsArr(r.d->type)) return false;
         return vars[r.d].shape != SU;
     }
+    // Whether a place in the storage of the body's variable d, reached by
+    // indexing, is one the lanes can address: the index is on the array
+    // local itself, whose elements become variables, not on a reference to
+    // it or on an array inside it.
+    bool OwnedIndex(Node *n, const VarDef *d) {
+        while (auto dot = Is<Dot>(n)) n = dot->obj;
+        auto ix = Is<Index>(n);
+        if (!ix) return true;
+        auto id = Is<Ident>(ix->obj);
+        return id && id->vdef == d && IsArr(d->type);
+    }
     // The marked loop's own counter or index: lane 0's value and a step,
     // never a variable in full.
     bool IsBinder(const VarDef *d) {
@@ -872,8 +883,16 @@ struct Spmd {
     }
 
     Shape CVarDecl(VarDecl *vd) {
+        // A uniform declaration the scalar emitter writes: under a mask it
+        // would be written inside the test for a lane (UniStmt) and what it
+        // declares gone with that block, unless nothing in it needs the test.
+        auto free = curmask == 0;
+        if (!free) {
+            free = true;
+            for (auto i : vd->inits) free = free && Spec(i);
+        }
         if (vd->defs.size() != 1 || vd->inits.size() > 1 || vd->byref) {
-            if (UniTree(vd)) {
+            if (free && UniTree(vd)) {
                 NoteUni(vd);
                 return SU;
             }
@@ -886,7 +905,7 @@ struct Spmd {
         Declare(d);
         if (d->type && d->type->kind == TY_REF) {
             if (BindAlias(vd)) return SU;
-            if (UniTree(vd)) {
+            if (free && UniTree(vd)) {
                 NoteUni(vd);
                 return SU;
             }
@@ -996,6 +1015,8 @@ struct Spmd {
             CVarWrite(a, r.owner, unil ? rs : SV, uni && unil);
             if (vars[r.owner].shape != SU) {
                 if (!t || !Low(t)) Decline(a, "an assignment of a value the lanes cannot hold");
+                else if (!OwnedIndex(a->lval, r.owner))
+                    Decline(a, "an element of an array local reached through a reference or a field");
                 else CompoundOk(a, a->op, t);
             }
             return SU;
@@ -1028,8 +1049,11 @@ struct Spmd {
             if (r.k == Root::LOCAL && !CPath(i->lval, true)) return SU;
             auto unil = UniTree(i->lval);
             CVarWrite(i, r.owner, unil ? SU : SV, unil);
-            if (vars[r.owner].shape != SU && !IsNum(t))
-                Decline(i, "an increment of a value that is no number");
+            if (vars[r.owner].shape != SU) {
+                if (!IsNum(t)) Decline(i, "an increment of a value that is no number");
+                else if (!OwnedIndex(i->lval, r.owner))
+                    Decline(i, "an element of an array local reached through a reference or a field");
+            }
             return SU;
         }
         if (r.k == Root::ELEM || (r.k == Root::MEM && !UniTree(i))) {
@@ -1970,9 +1994,11 @@ struct Spmd {
         if (RootOf(d).k != Root::VALUE) return Load(Resolve(d, m), m);
         auto o = Gen(d->obj, m);
         auto ot = cg.OperandT(d->obj->exprtype);
-        auto ft = cg.OperandT(d->exprtype);
+        auto si = cg.SI(ot);
+        // The field's own type: the node's may be one it converts to.
+        auto ft = si->ftypes[(size_t)d->fieldidx];
         if (o.sh == SU)
-            return { SU, cat(AggText(o), ".", cg.Sanitize(cg.SI(ot)->st->fields[(size_t)d->fieldidx].name)), ft };
+            return { SU, cat(AggText(o), ".", cg.Sanitize(si->st->fields[(size_t)d->fieldidx].name)), ft };
         auto fl = FieldLeaves(ot, d->fieldidx);
         return FromLV(ft, vector<string>(o.lv.begin() + fl.first, o.lv.begin() + fl.first + fl.second));
     }
@@ -2152,9 +2178,11 @@ struct Spmd {
             return pl;
         }
         // Any other index: a gather, each lane its own element.
+        // The index at the type its vector has: an i32's stays one register
+        // of a 32-bit unit, where the i64 the node widens it to would be two.
         pl.k = Pl::GATHER;
-        pl.it = cg.OperandT(ix->idx->exprtype);
         auto iv = Gen(ix->idx, m);
+        pl.it = iv.sh == SV && IsInt(iv.t) ? iv.t : cg.OperandT(ix->idx->exprtype);
         auto x = ToVec(iv, pl.it);
         pl.ix = NewV(pl.it, x);
         if (!ix->nobc)
@@ -3150,7 +3178,9 @@ inline bool CodeGen::SpmdLoop(ForLoop *f, TypeExpr *ct, const string &ctr, const
     }
     Spmd s(*this, f);
     if (seq) {
-        if (!s.Low(seq->elem) || !IsFix(seq->elem)) {
+        // A binder that is a copy is a value of the lanes; one that is a
+        // reference needs only the fields the body names to be.
+        if (!IsFix(seq->elem) || (!f->byref && !s.Low(seq->elem))) {
             SpmdNote(f, cat("not lowered: elements that are neither numbers, bools nor structs of "
                             "them (line ", f->line.line, ")"));
             return false;
@@ -3189,7 +3219,10 @@ inline bool CodeGen::SpmdLoop(ForLoop *f, TypeExpr *ct, const string &ctr, const
               ";");
             s.seqn = hi;
         }
+        auto outer = spmdbody;
+        spmdbody = true;
         s.Emit(ct, ctr, hi, fromzero);
+        spmdbody = outer;
     }
     L("#endif");
     // The iterations left over are fewer than a vector's: nothing for the C
