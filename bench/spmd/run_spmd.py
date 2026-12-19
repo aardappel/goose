@@ -12,9 +12,11 @@ extensions and again with its x86 intrinsics, MSVC's), and
   (c) ISPC's code for <name>.ispc at sse2-i32x4, avx2-i32x8 and
       avx512skx-x16, linked with the clang-built driver <name>_main.c, shown
       on the MSVC and clang rows of the same instruction-set level.
-Every program prints `time_ms <best of reps>` and `checksum <hex>`. The
-table gives milliseconds and the speedup over Goose scalar of the same C
-build, and flags each checksum that differs from that build's Goose scalar.
+Every program prints `time_ms <best of reps>` and `checksum <hex>`, and runs
+`--rounds` times, one program at a time and the rounds interleaved; the best
+is kept. The table gives milliseconds and the speedup over Goose scalar of
+the same C build, and flags each checksum that differs from that build's
+Goose scalar.
 
 The Goose compiler runs with GOOSE_SPMD_REPORT=1; the `simd for: ...` lines
 it prints on stderr are listed under each kernel.
@@ -22,7 +24,9 @@ it prints on stderr are listed under each kernel.
 Options:
   --exe <goose.exe>   the compiler under test (default: this tree's build)
   --kernels a,b       only these kernels
-  --reps N            runs per program, the best is kept (default 15)
+  --reps N            timed repetitions inside each program (default 15)
+  --rounds N          runs of each program, interleaved (default 2)
+  --cpu N             pin every run to this CPU
   --cc name           only C builds of this compiler: v145 or clang
   --ispc <ispc.exe>   (default C:/stuff/ispc-v1.32.0-windows/bin/ispc.exe)
   --no-ispc           leave ISPC out
@@ -102,6 +106,18 @@ def run_exe(exe, reps):
     return float(t.group(1)), c.group(1).lower(), None
 
 
+def pin(cpu):
+    """Keep this process, and the programs it starts from here on, on one CPU."""
+    if sys.platform == "win32":
+        import ctypes
+        k32 = ctypes.windll.kernel32
+        k32.GetCurrentProcess.restype = ctypes.c_void_p
+        k32.SetProcessAffinityMask.argtypes = [ctypes.c_void_p, ctypes.c_size_t]
+        k32.SetProcessAffinityMask(k32.GetCurrentProcess(), 1 << cpu)
+    else:
+        os.sched_setaffinity(0, {cpu})
+
+
 def simd_loop_lines(cfile):
     """The C line of each loop the compiler marked GS_SIMD_LOOP: the line
     after the marker."""
@@ -163,6 +179,8 @@ def main():
     ap.add_argument("--exe")
     ap.add_argument("--kernels")
     ap.add_argument("--reps", type=int, default=15)
+    ap.add_argument("--rounds", type=int, default=2)
+    ap.add_argument("--cpu", type=int)
     ap.add_argument("--cc")
     ap.add_argument("--ispc", default=str(DEFAULT_ISPC))
     ap.add_argument("--no-ispc", action="store_true")
@@ -249,17 +267,25 @@ def main():
     with ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
         built = list(pool.map(lambda j: j[3](), jobs))
 
+    if args.cpu is not None:
+        pin(args.cpu)
     results = {}        # (kernel, column, label) -> (ms, checksum)
-    for (k, col, label, _), (exe_path, err) in zip(jobs, built):
-        if err:
-            errors[(k, col, label)] = err
-            continue
-        print(f"running {k} {col} {label}", file=sys.stderr, flush=True)
-        ms, cs, err = run_exe(exe_path, args.reps)
-        if err:
-            errors[(k, col, label)] = err
-        else:
-            results[(k, col, label)] = (ms, cs)
+    for rnd in range(max(1, args.rounds)):
+        for (k, col, label, _), (exe_path, err) in zip(jobs, built):
+            key = (k, col, label)
+            if err:
+                errors[key] = err
+            if key in errors:
+                continue
+            print(f"running {k} {col} {label} (round {rnd + 1})", file=sys.stderr, flush=True)
+            ms, cs, err = run_exe(exe_path, args.reps)
+            if not err and key in results and results[key][1] != cs:
+                err = f"checksum {cs} after {results[key][1]} in an earlier round"
+            if err:
+                errors[key] = err
+                results.pop(key, None)
+            elif key not in results or ms < results[key][0]:
+                results[key] = (ms, cs)
 
     # The report.
     print(f"Goose: {exe}")
@@ -267,7 +293,8 @@ def main():
         print(f"{name}: {cc.desc}")
     if ispc:
         print(f"ISPC: {ispc} (-O2 --opt=disable-fma)")
-    print(f"best of {args.reps} runs; ms, and in parentheses the speedup over Goose scalar of the same C build")
+    print(f"best of {max(1, args.rounds)} runs of {args.reps} repetitions; ms, and in parentheses the speedup over "
+          "Goose scalar of the same C build")
     print()
     print("| kernel | build | Goose scalar | Goose `simd for` | ISPC |")
     print("|---|---|---|---|---|")

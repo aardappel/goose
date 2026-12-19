@@ -22,13 +22,17 @@ that the design started from.
 python bench/spmd/run_spmd.py                      # Windows: MSVC and clang at three levels, ISPC beside them
 python bench/spmd/run_spmd.py --kernels noise,volume --cc clang
 python bench/spmd/run_spmd.py --no-ispc --exe <another goose.exe>
+python bench/spmd/run_spmd.py --cpu 8 --rounds 3   # pinned, for numbers to keep
 python bench/spmd/run_wsl.py --no-fixtures         # the same kernels under gcc and clang in WSL
 ```
 
 `run_spmd.py` needs ISPC only for its last column (`--ispc <ispc.exe>`,
 or `--no-ispc`); ISPC is built with `-O2 --opt=disable-fma`, because Goose
-never fuses a multiply and an add. Timings are best of 15 runs and only as
-good as the machine is idle. Both scripts print the compiler's report
+never fuses a multiply and an add. Each program runs `--rounds` times (2),
+the rounds interleaved, with `--reps` timed repetitions inside (15), and the
+best is kept. Timings are only as good as the machine is idle: `--cpu N`
+pins the runs to one CPU, which keeps a table steady on a machine that is
+doing something else as well. Both scripts print the compiler's report
 (`GOOSE_SPMD_REPORT=1`) for each kernel: whether its loop was lowered, at
 which lane unit, which statements ran lane by lane and which values stayed
 64 bits wide.
