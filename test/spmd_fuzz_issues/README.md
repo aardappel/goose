@@ -49,14 +49,26 @@ docs/design/child_threads.md §4.11 does not depend on the C compiler's
 vectorizer for the lowered loop, but its scalar remainder loop and
 `-DGS_SPMD=0` still go through it.
 
+`LLVM_REPORT.md` is the report for LLVM's tracker, not filed yet: the
+versions (clang 17 through trunk; 4 to 11 crash on the same loop for a
+reason of their own; 12 to 16 are right), the IR before and after the
+vectorizer, and what the miscompile needs: a `/` or `%` whose operands are
+the same in every iteration, run only in some, whose result is part of an
+address. Seeds 80 (whose reduction is `clang22_uniform_urem_avx512.goose`)
+and 2207 of the `grammar1` preset are this miscompile too; seed 9457 no
+longer fails with today's compiler.
+
+Goose works around it in the C it writes: a division by a divisor that is
+not a literal goes through `GS_DIVQ` (runtime.h), an empty asm that clang's
+vectorizer cannot vectorize, under the affected clangs only. The fixture
+`test/codegen/spmd_uniform_divisor.goose` fails without it.
+
 For the fuzzer this means a build of the scalar loop is not a trustworthy
 reference on its own. It removes the pragma from the C by default (`--pragma
 keep` builds the C as emitted), builds the scalar loop at every level and
 unoptimized as well as the lowered loop, and blames a mismatch on the
 lowering only where the scalar build at the same level agrees with the
 reference.
-
-Not reported upstream yet.
 
 ## Not a bug: std's generics take the `&x` binder at its reference type
 
