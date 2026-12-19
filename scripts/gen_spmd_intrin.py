@@ -935,16 +935,18 @@ def gen_store(lv, T, U):
     return lv.fn(lv.name("store", T, U), "void", ["void *p", f"{lv.vt(T, U)} v"], b)
 
 
+def inside(L):
+    return f"(uint64_t)b < (uint64_t)n && (uint64_t)(n - b) >= {L}u"
+
+
 def gen_load_m(lv, T, U):
     L = lv.V // U
     b = Body()
-    b(f"if ((uint64_t)b < (uint64_t)n && (uint64_t)(n - b) >= {L}u) return {lv.need('load', T, U)}((const {CT[T]} *)p + b);")
-    b("{")
-    b(f"    {CT[T]} ra[{L}];")
-    b(f"    uint64_t mb = {lv.need('mbits', U)}(m);")
-    b(f"    for (int l = 0; l < {L}; l++) ra[l] = (mb >> l) & 1 ? ((const {CT[T]} *)p)[b + l] : 0;")
-    b(f"    return {lv.need('load', T, U)}(ra);")
-    b("}")
+    ld = lv.need("load", T, U)
+    b(f"{CT[T]} ra[{L}];")
+    b(f"if ({inside(L)}) return {ld}((const {CT[T]} *)p + b);")
+    b(f"gs_xlanes_ld(ra, p, b, {lv.need('mbits', U)}(m), {L}, sizeof(ra[0]));")
+    b(f"return {ld}(ra);")
     return lv.fn(lv.name("load_m", T, U), lv.vt(T, U), ["const void *p", "int64_t b", "int64_t n", f"{lv.mt(U)} m"], b)
 
 
@@ -952,15 +954,14 @@ def gen_store_m(lv, T, U):
     L = lv.V // U
     b = Body()
     ld, st = lv.need("load", T, U), lv.need("store", T, U)
-    b(f"{CT[T]} *q = ({CT[T]} *)p + b;")
-    b(f"if ((uint64_t)b < (uint64_t)n && (uint64_t)(n - b) >= {L}u) {{")
+    b(f"{CT[T]} va[{L}];")
+    b(f"if ({inside(L)}) {{")
+    b(f"    {CT[T]} *q = ({CT[T]} *)p + b;")
     b(f"    {st}(q, {lv.need('sel', T, U)}(m, v, {ld}(q)));")
-    b("} else {")
-    b(f"    {CT[T]} va[{L}];")
-    b(f"    uint64_t mb = {lv.need('mbits', U)}(m);")
-    b(f"    {st}(va, v);")
-    b(f"    for (int l = 0; l < {L}; l++) if ((mb >> l) & 1) q[l] = va[l];")
+    b("    return;")
     b("}")
+    b(f"{st}(va, v);")
+    b(f"gs_xlanes_st(p, b, va, {lv.need('mbits', U)}(m), {L}, sizeof(va[0]));")
     return lv.fn(lv.name("store_m", T, U), "void",
                  ["void *p", "int64_t b", "int64_t n", f"{lv.mt(U)} m", f"{lv.vt(T, U)} v"], b)
 
@@ -968,12 +969,7 @@ def gen_store_m(lv, T, U):
 def gen_idxlin_m(lv, U):
     L = lv.V // U
     b = Body()
-    b(f"if (!((uint64_t)b < (uint64_t)n && (uint64_t)(n - b) >= {L}u)) {{")
-    b(f"    uint64_t mb = {lv.need('mbits', U)}(m);")
-    b(f"    for (int l = 0; l < {L}; l++)")
-    b("        if (((mb >> l) & 1) && (uint64_t)b + (uint64_t)l >= (uint64_t)n)")
-    b("            gs_idxfail((int64_t)((uint64_t)b + (uint64_t)l), n, f, ln);")
-    b("}")
+    b(f"if (!({inside(L)})) gs_xidx_m(b, n, {lv.need('mbits', U)}(m), {L}, f, ln);")
     return lv.fn(lv.name("idxlin_m", U), "void", ["int64_t b", "int64_t n", f"{lv.mt(U)} m",
                                                   "const char *f", "int ln"], b)
 
@@ -1129,13 +1125,9 @@ def gen_f2i(lv, F, T, U):
             b(f"    y.r{k} = {y};")
     b(f"    return {lv.need('conv', 'i32', T, U)}(y);")
     b("}")
-    b("{")
-    b(f"    {CT[F]} xa[{L}];")
-    b(f"    {CT[T]} ra[{L}];")
-    b(f"    {lv.need('store', F, U)}(xa, x);")
-    b(f"    for (int l = 0; l < {L}; l++) ra[l] = ({CT[T]})gs_f2iwrap((double)xa[l]);")
-    b(f"    return {lv.need('load', T, U)}(ra);")
-    b("}")
+    sl = slow(lv, "f2il", F, U, {"x": (F, "v")}, f"ra[l] = ({CT[T]})gs_f2iwrap((double)xa[l]);",
+              ret=T, args=[F, T, U])
+    b(f"return {sl}(x);")
     return lv.fn(lv.name("f2i", F, T, U), lv.vt(T, U), [f"{lv.vt(F, U)} x"], b)
 
 
@@ -1298,6 +1290,59 @@ HEADER = r"""/* Lanes (§11.3) in x86 intrinsics: the vocabulary of runtime.h's 
 #if GS_SPMD && GS_SPMD_INTRIN
 #include <immintrin.h>
 
+/* MSVC takes these intrinsics in any function, whatever /arch says, so a
+   simd fn's AVX2 and AVX-512 versions (GS_SIMD, runtime.h) need no target
+   attribute there, and a program with a lowered loop gets them: each
+   version's lowered loops in its own registers, the rest of its code the
+   baseline's. The level is detected as runtime.h detects it under clang.
+   -DGS_SIMD_MSVC=0 or 1 lowers it. */
+#if defined(_MSC_VER) && !defined(__clang__)
+#ifndef GS_SIMD_MSVC
+#define GS_SIMD_MSVC 2
+#endif
+#if GS_SIMD_MSVC >= 1
+#undef GS_SIMD
+#define GS_SIMD GS_SIMD_MSVC
+#define GS_SIMD_TARGET1
+#define GS_SIMD_TARGET2
+static __inline int gs_simd_detect(void) {
+    int r[4];
+    unsigned b7;
+    unsigned long long xcr0;
+    __cpuidex(r, 0, 0);
+    if (r[0] < 7) return 0;
+    __cpuidex(r, 1, 0);
+    /* OSXSAVE, AVX, POPCNT, FMA. */
+    if (((unsigned)r[2] & (1u << 27 | 1u << 28 | 1u << 23 | 1u << 12)) !=
+        (1u << 27 | 1u << 28 | 1u << 23 | 1u << 12))
+        return 0;
+    xcr0 = _xgetbv(0);
+    if ((xcr0 & 0x6) != 0x6) return 0;                  /* XMM and YMM state. */
+    __cpuidex(r, 7, 0);
+    b7 = (unsigned)r[1];
+    if ((b7 & (1u << 5 | 1u << 3 | 1u << 8)) != (1u << 5 | 1u << 3 | 1u << 8))
+        return 0;                                       /* AVX2, BMI1, BMI2. */
+    __cpuidex(r, (int)0x80000000u, 0);
+    if ((unsigned)r[0] < 0x80000001u) return 0;
+    __cpuidex(r, (int)0x80000001u, 0);
+    if (!((unsigned)r[2] & (1u << 5))) return 0;        /* LZCNT. */
+    if (GS_SIMD < 2 || (xcr0 & 0xe0) != 0xe0) return 1; /* Opmask and ZMM state. */
+    /* AVX512F, DQ, CD, BW, VL. */
+    if ((b7 & (1u << 16 | 1u << 17 | 1u << 28 | 1u << 30 | 1u << 31)) !=
+        (1u << 16 | 1u << 17 | 1u << 28 | 1u << 30 | 1u << 31))
+        return 1;
+    return 2;
+}
+/* Detected at the first call and kept; every thread computes the same. */
+static __inline int gs_simd_level(void) {
+    static volatile int level = -1;
+    int l = level;
+    if (l < 0) level = l = gs_simd_detect();
+    return l;
+}
+#endif
+#endif
+
 #if defined(__AVX512F__) && defined(__AVX512BW__) && defined(__AVX512DQ__) && defined(__AVX512VL__)
 #define GS_VBITS_BASE 512
 #elif defined(__AVX2__)
@@ -1325,12 +1370,15 @@ HEADER = r"""/* Lanes (§11.3) in x86 intrinsics: the vocabulary of runtime.h's 
 #define GS_XF_(V, name) GS_XF__(V, name)
 #define GS_XF__(V, name) gs_x##V##_##name
 
+/* The vector code is inlined into the loop; what goes lane by lane is not,
+   which keeps a loop of 32 or 64 lanes from holding that many copies of each
+   (MSVC took minutes over one such function). */
 #if defined(_MSC_VER) && !defined(__clang__)
 #define GS_XINL static __forceinline
-#define GS_XSLOW static __inline
+#define GS_XSLOW static __declspec(noinline)
 #else
 #define GS_XINL static inline __attribute__((always_inline))
-#define GS_XSLOW static inline
+#define GS_XSLOW static __attribute__((noinline, unused))
 #endif
 /* A width above the translation unit's is built for a simd fn's version,
    under that version's target (clang; MSVC takes these intrinsics in any
@@ -1405,6 +1453,25 @@ DISPATCH = r"""
 #define gs_vload_m(T, U, p, b, n, m) GS_XF(load_m_##T##_##U)(p, b, n, m)
 #define gs_vstore_m(T, U, p, b, n, m, v) GS_XF(store_m_##T##_##U)(p, b, n, m, v)
 #define gs_vidxlin_m(U, b, n, m, f, l) GS_XF(idxlin_m_##U)(b, n, m, f, l)
+
+/* Lane by lane, for the lanes whose bit is set in mb, of w elements of
+   `size` bytes: element b + l of p into r[l], zero in the others; v[l] to
+   element b + l of p; and the bounds check of b + l in an array of n, the
+   lowest lane's failure first. */
+static GS_NOINLINE void gs_xlanes_ld(void *r, const void *p, int64_t b, uint64_t mb, int w, int size) {
+    memset(r, 0, (size_t)w * (size_t)size);
+    for (int l = 0; l < w; l++)
+        if ((mb >> l) & 1) memcpy((char *)r + l * size, (const char *)p + (b + l) * size, (size_t)size);
+}
+static GS_NOINLINE void gs_xlanes_st(void *p, int64_t b, const void *v, uint64_t mb, int w, int size) {
+    for (int l = 0; l < w; l++)
+        if ((mb >> l) & 1) memcpy((char *)p + (b + l) * size, (const char *)v + l * size, (size_t)size);
+}
+static GS_NOINLINE void gs_xidx_m(int64_t b, int64_t n, uint64_t mb, int w, const char *f, int ln) {
+    for (int l = 0; l < w; l++)
+        if (((mb >> l) & 1) && (uint64_t)b + (uint64_t)l >= (uint64_t)n)
+            gs_idxfail((int64_t)((uint64_t)b + (uint64_t)l), n, f, ln);
+}
 
 /* The bounds check of the elements b .. b + GS_VW(U) - 1 of an array of n,
    every lane on: the scalar check's failure for the lowest lane outside. */

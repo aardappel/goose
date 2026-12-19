@@ -17,8 +17,10 @@ lanes, so the vector loop, its masks and the scalar remainder all run.
 The C of each program is emitted once and built with clang at /O2 several
 ways: -DGS_SPMD=0 (the scalar loop alone) at the default level as the
 reference, the same at /arch:AVX2 and /arch:AVX512, GS_SPMD left on at the
-three levels, and the scalar loop at /Od. Every build must print the same
-checksums of the outputs' bits, and abort the same way: exactly, for a
+three levels, and the scalar loop at /Od. --intrin adds the lowered builds
+over the lane layer's x86 intrinsics (-DGS_SPMD_INTRIN=1), which are what
+MSVC's own lowered builds (--cc clang,v145) use. Every build must print the
+same checksums of the outputs' bits, and abort the same way: exactly, for a
 program tagged as having at most one aborting iteration; only in that it
 aborts and with which exit code, where several iterations may abort. A
 mismatch is the lowering's where only lowered builds disagree, and the

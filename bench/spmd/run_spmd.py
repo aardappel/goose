@@ -6,8 +6,9 @@ For each kernel <name>.goose it builds and runs
   (a) Goose scalar: the same source with every `simd for` made a `for`, a
       generated copy under the build directory;
   (b) Goose `simd for`, as the compiler under test lowers it;
-both under each C build (MSVC /O2, MSVC /O2 /arch:AVX2, clang /O2, clang /O2
-/arch:AVX2, clang /O2 /arch:AVX512), and
+both under each C build (MSVC /O2 at its default level, /arch:AVX2 and
+/arch:AVX512, and clang /O2 at the same three, with the lane layer's vector
+extensions and again with its x86 intrinsics, MSVC's), and
   (c) ISPC's code for <name>.ispc at sse2-i32x4, avx2-i32x8 and
       avx512skx-x16, linked with the clang-built driver <name>_main.c, shown
       on the clang row of the same instruction-set level.
@@ -51,12 +52,19 @@ KERNELS = ["mandelbrot", "mandelbrot_i64", "branchy", "stencil", "aobench", "vol
            "options", "noise", "particles", "rayhit"]
 
 # (label, C compiler, flags, ISPC target shown on that row)
+# The `simd for` column under MSVC is the lane layer's x86 intrinsics
+# (runtime_lanes.h); the clang rows marked "intrin" build it there too
+# (GS_SPMD_INTRIN), beside clang's own rows of its vector extensions.
 BUILDS = [
     ("MSVC /O2", "v145", [], None),
     ("MSVC /O2 /arch:AVX2", "v145", ["/arch:AVX2"], None),
+    ("MSVC /O2 /arch:AVX512", "v145", ["/arch:AVX512"], None),
     ("clang /O2", "clang", [], "sse2-i32x4"),
     ("clang /O2 /arch:AVX2", "clang", ["/arch:AVX2"], "avx2-i32x8"),
     ("clang /O2 /arch:AVX512", "clang", ["/arch:AVX512"], "avx512skx-x16"),
+    ("clang /O2 intrin", "clang", ["/DGS_SPMD_INTRIN=1"], None),
+    ("clang /O2 /arch:AVX2 intrin", "clang", ["/arch:AVX2", "/DGS_SPMD_INTRIN=1"], None),
+    ("clang /O2 /arch:AVX512 intrin", "clang", ["/arch:AVX512", "/DGS_SPMD_INTRIN=1"], None),
 ]
 ISPC_TARGETS = ["sse2-i32x4", "avx2-i32x8", "avx512skx-x16"]
 STACK_RESERVE = "GS_STACK_RESERVE=2147483648ull"

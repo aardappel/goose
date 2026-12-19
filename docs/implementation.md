@@ -6424,7 +6424,14 @@ baseline, so nothing else changes. The versions are under
 runtime (`runtime.h`) sets `GS_SIMD` to 2 under clang on x86-64 and to 0
 everywhere else, where the C compiler sees one ordinary function, so MSVC,
 TinyCC and other targets get no overhead from it. A build can lower it with
-`-DGS_SIMD=1` (no AVX-512 version) or `0`.
+`-DGS_SIMD=1` (no AVX-512 version) or `0`. The one exception is MSVC on x64
+in a program with a lowered `simd for` (§6.16): MSVC takes AVX2 and AVX-512
+intrinsics in any function, so the lane layer's intrinsics file
+(`runtime_lanes.h`) sets `GS_SIMD` to 2 there (`-DGS_SIMD_MSVC=1` or `0`
+lowers it), with empty target macros and the same detection through
+`__cpuidex` and `_xgetbv`. Each version's lowered loops then run in its own
+registers; the rest of its code is the baseline's, MSVC compiling it for
+`/arch`'s level.
 
 * **Levels.** 1 is AVX2 with FMA, BMI1, BMI2, LZCNT and POPCNT; 2 adds
   AVX-512 F, BW, CD, DQ and VL (x86-64-v4). Clang inlines a
@@ -6800,9 +6807,10 @@ A marked loop (spec §11.3, `ForLoop::par`) is checked by the rules in
   such statement. A loop over a uniform sequence runs inside the body as
   the scalar loop binds it.
 
-  The lane layer is GCC's vector extensions (clang and gcc; `GS_SPMD` is 0
-  under MSVC and TinyCC, and in a debug build, where the scalar loop checks
-  overflow), with gcc's own spelling of the compares (a register at a
+  The lane layer is GCC's vector extensions under clang and gcc, and x86
+  intrinsics under MSVC (`runtime_lanes.h`, below); `GS_SPMD` is 0 under
+  TinyCC and in a debug build, where the scalar loop checks overflow. The
+  vector extensions have gcc's own spelling of the compares (a register at a
   time), `gs_vany` and, on x86, `gs_vsel` (intrinsics), where gcc's code for
   the generic one fell far behind clang's (`bench/spmd/GCC.md`). Its lane
   count comes from `GS_VBITS`, the translation unit's
@@ -6812,8 +6820,29 @@ A marked loop (spec §11.3, `ForLoop::par`) is checked by the rules in
   varying index into an array local or on the written side of an
   assignment (a scatter), a `match` or a call that stays a call out of
   which a jump leaves. `test/codegen/spmd_*.goose` are built by clang with
-  the layer off and on at each level (`clang_spmd` in the runner), and
-  `test/spmd_fuzz.py` compares the two over random bodies.
+  the layer off and on at each level, and on again over the intrinsics, and
+  by MSVC at each level (`clang_spmd` in the runner), and
+  `test/spmd_fuzz.py` compares the scalar and lowered builds over random
+  bodies.
+* **The lane layer in intrinsics** (`src/runtime/runtime_lanes.h`, written
+  by `scripts/gen_spmd_intrin.py`, which has the details). MSVC has no
+  vector extensions, so there each operation is a static force-inlined
+  function per element type, unit and register width,
+  `gs_x<V>_<op>_<T>_<U>`, and the `gs_v<op>` macros pick the one of the
+  width `GS_VBITS` names. It is the default under MSVC on x64
+  (`GS_SPMD_INTRIN`, runtime.h) and `-DGS_SPMD_INTRIN=1` selects it under
+  clang and gcc, which is how the suite and the fuzzer compare the two
+  implementations on one program. A vector is the registers its lanes fill
+  (a struct of several, or the low part of a 128-bit one); a mask is a
+  register of the unit's lanes under SSE2 and AVX2 and a mask register
+  under AVX-512. The vector code is inlined into the loop and what goes lane
+  by lane is not: integer division, `fmod`, 64-bit integers to `f32` below
+  AVX-512, a shift whose count differs between lanes where the level has no
+  such shift, a masked access at a run that leaves the array, a float cast
+  with a lane outside i32. The driver appends the file to `runtime.h` only
+  in a program with a lowered loop (`CodeGen::spmdlowered`, set where
+  `SpmdLoop` lowers one), since MSVC spends 35-50 ms on its definitions.
+  The same file gives `simd fn`s their versions under MSVC (§6.13).
 * **`par for` outlined.** `FindParLoops` makes a specialization per loop
   before `CollectSpecs`, with the loop's body as its body and the binders
   and the body's declarations re-owned to it, so the free variables

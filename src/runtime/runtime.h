@@ -317,7 +317,8 @@ static GS_NOINLINE void gs_coro_scribble(void) {
    inline assembly for cpuid; the contraction pragma above keeps their float
    results the baseline's, though both have FMA: only math's mul_add uses
    it (GS_MUL_ADD_MODE, below). Elsewhere the versions are left out, and so
-   is the choice. -DGS_SIMD=0 or 1 lowers the level; nothing raises it. */
+   is the choice, but for MSVC in a program with a lowered simd for, where
+   runtime_lanes.h raises the level. -DGS_SIMD=0 or 1 lowers the level. */
 /* Whole-vector elementwise arithmetic (spec §6.1). Where the C compiler has
    GCC's vector extensions, an elementwise operation on a struct or fixed
    array of 2 to 16 floats of one width, 16, 32 or 64 bytes with no padding,
@@ -991,7 +992,7 @@ static uint64_t gs_f2uchk(double d, int f32, const char *file, int line) {
    all ones or zero per lane. Every operation computes in each lane what the
    scalar operation computes (§6.2, §6.3), so the lowered loop leaves what
    the scalar loop leaves, which is the loop under every compiler without
-   this vocabulary (GS_SPMD 0: MSVC, TinyCC), in a debug build, and for the
+   this vocabulary (GS_SPMD 0: TinyCC), in a debug build, and for the
    iterations a whole vector does not cover.
 
    This implementation is GCC's vector extensions, under clang and gcc: one

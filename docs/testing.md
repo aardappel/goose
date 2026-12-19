@@ -524,12 +524,14 @@ request, or stops responding. It prints the slowest files and requests.
 ## Differential fuzzing of `simd for`
 
 The suite's own check of the lane lowering is the `spmd_*.goose` fixtures of
-`test/codegen`: besides their runs under every backend, which run the scalar
-loop except under clang and gcc, `clang_spmd` builds each with `-DGS_SPMD=0`
-and with the lane layer on, at the default level and, where the machine runs
-them, at `/arch:AVX2` and `/arch:AVX512`, and holds every build to the one
-expected output or abort message. It fails a fixture in which no loop was
-lowered.
+`test/codegen`: besides their runs under every backend, which lower the loops
+except under TinyCC, `clang_spmd` builds each with `-DGS_SPMD=0`, with the
+lane layer's vector extensions and with its x86 intrinsics
+(`-DGS_SPMD_INTRIN=1`), at the default level and, where the machine runs
+them, at `/arch:AVX2` and `/arch:AVX512`, and where the native compiler is
+MSVC builds each again with cl at the three levels, whose lane layer is the
+intrinsics; it holds every build to the one expected output or abort
+message, and fails a fixture in which no loop was lowered.
 
 `test/spmd_fuzz.py` is not part of the suite. It checks the lane lowering
 of `simd for` (`docs/design/child_threads.md` §4.11), whose promise is that
@@ -578,7 +580,9 @@ python test/spmd_fuzz.py --reduce build/spmd_fuzz/failing/s17/p.goose
 `FEATURES` lists the names; `stage2`, like `all`, is the whole of it, and
 the old grammar under a new name keeps its programs seed for seed), `--exe`
 picks the compiler under test, `--cc
-clang,v145` adds MSVC's builds, and `--reduce` deletes statements and
+clang,v145` adds MSVC's builds (whose lowered loops are the x86 intrinsics
+of `runtime_lanes.h`), `--intrin` adds clang's builds over those intrinsics
+(`spmdx`), and `--reduce` deletes statements and
 simplifies expressions while the same mismatch persists. clang 22
 miscompiles some loop bodies under the `vectorize(assume_safety)` pragma
 that `simd for` emits, and at `/arch:AVX512` some without it
