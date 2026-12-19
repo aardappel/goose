@@ -227,8 +227,15 @@ inline string CodeGen::FixedDivX(const Division &dv, const string &l,
     // Failing outright leaves a test of the loop-invariant `more` that gcc
     // takes out of the loop; the plain division's own zero test would be a
     // loop exit after which the loop's stores might not run, which keeps gcc
-    // from holding them in registers (and from vectorizing the loop).
-    auto slow = mg.zeronone ? cat("(gs_divfail(", LocArgs(line), "), 0)") : plain();
+    // from holding them in registers (and from vectorizing the loop). A wide
+    // magic is missing only for a zero divisor too where the C compiler has
+    // 128-bit products, and there the plain division is dead code, which
+    // keeps its GS_DIVQ (C compiler bug workaround [clang-uniform-division])
+    // out of a loop that clang would otherwise leave scalar for it.
+    auto fail = cat("(gs_divfail(", LocArgs(line), "), 0)");
+    auto slow = mg.zeronone   ? fail
+                : mg.u128none ? cat("(GS_HAVE_U128 ? ", fail, " : ", plain(), ")")
+                              : plain();
     return cat("(", ct, ")(", mg.more, " != GS_DIVU_NONE ? ", fast, " : ", slow, ")");
 }
 
@@ -430,7 +437,7 @@ inline vector<string> CodeGen::HoistDivisors(Block *loopbody, Node *cond,
         if (ok == "1") L(w, " ", m, " = ", gen, v, ", &", more, ");");
         else L(w, " ", m, " = (", ok, ") ? ", gen, v, ", &", more, ") : (", more,
                " = GS_DIVU_NONE, 0);");
-        divmagic[key] = { v, m, more, narrow, narrow && ok == "1" };
+        divmagic[key] = { v, m, more, narrow, narrow && ok == "1", !narrow && ok == "1" };
         added.push_back(key);
     }
     return added;

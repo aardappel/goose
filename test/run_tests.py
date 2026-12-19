@@ -2514,6 +2514,11 @@ def main():
                                          "base64_encode_url", "base64_decode_url"))
             r.show_task(clang_mul_add)
             r.show_task(clang_vec)
+            # C compiler bug [clang-uniform-division] (test/cc_bugs/README.md):
+            # the AVX-512 versions are where clang vectorizes these loops.
+            r.show_task(clang_simd, "simd_uniform_divisor", HERE / "codegen" / "simd_uniform_divisor.goose",
+                        lambda ctext: [f for f in ("rem_under_if_g", "rem_after_continue_g", "quotient_g")
+                                       if f"{f}_simd1(" not in ctext or f"{f}_simd2(" not in ctext])
 
     r.section("driver, diagnostics and language server")
 

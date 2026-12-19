@@ -569,11 +569,30 @@ inline string CodeGen::DivX(bool div, IntStorage s, const string &l, const strin
         return t;
     };
     auto a = pure(l), b = pure(r);
-    if (div) return cat("gs_div_", IntSfx(s), "(", a, ", ", b, ", ", LocArgs(line), ")");
-    if (IsUnsigned(s)) return cat("gs_mod_", IntSfx(s), "(", a, ", ", b, ", ", LocArgs(line), ")");
+    auto ct = IntCT(s);
+    if (div) return DivQ(ct, cat("gs_div_", IntSfx(s), "(", a, ", ", b, ", ", LocArgs(line), ")"), r);
+    if (IsUnsigned(s))
+        return DivQ(ct, cat("gs_mod_", IntSfx(s), "(", a, ", ", b, ", ", LocArgs(line), ")"), r);
     auto t = T();
     L("int64_t ", t, ";");
-    return cat("gs_mod_", IntSfx(s), "(", t, ", ", a, ", ", b, ", ", LocArgs(line), ")");
+    return DivQ(ct, cat("gs_mod_", IntSfx(s), "(", t, ", ", a, ", ", b, ", ", LocArgs(line), ")"), r);
+}
+
+// C compiler bug workaround [clang-uniform-division] (test/cc_bugs/README.md).
+// The result q, of C type ct, of a division by the C expression `divisor`:
+// through runtime.h's GS_DIVQ, which keeps clang's loop vectorizer away from
+// a loop that divides inside, unless the divisor is an integer literal. Every
+// division and remainder the C has by anything else goes through here.
+inline string CodeGen::DivQ(const string &ct, const string &q, const string &divisor) {
+    auto core = divisor;
+    while (core.size() > 2 && core.front() == '(' && core.back() == ')' &&
+           core.find_first_of("()", 1) == core.size() - 1)
+        core = core.substr(1, core.size() - 2);
+    size_t i = !core.empty() && core[0] == '-' ? 1 : 0;
+    bool literal = i < core.size() && isdigit((uint8_t)core[i]);
+    for (; i < core.size(); i++)
+        if (!isdigit((uint8_t)core[i]) && !strchr("uUlL", core[i])) literal = false;
+    return literal ? q : cat("GS_DIVQ(", ct, ", ", q, ")");
 }
 
 // Scalar `l op r` at type t, an integer or a float type: the one table of
@@ -622,8 +641,8 @@ inline string CodeGen::ArithX(TType op, TypeExpr *t, const string &l, const stri
         case T_MUL:   return cat("gs_mul_", sfx, "(", l, ", ", r, OvfLocArgs(s, line), ")");
         case T_DIV: case T_MOD:
             if (!nonneg) return DivX(op == T_DIV, s, l, r, line);
-            return cat("(", ct, ")((uint64_t)(", lx, op == T_DIV ? ") / " : ") % ", "(uint64_t)(",
-                       rx, "))");
+            return DivQ(ct, cat("(", ct, ")((uint64_t)(", lx, op == T_DIV ? ") / " : ") % ",
+                                "(uint64_t)(", rx, "))"), r);
         case T_BITAND: return cat("(", ct, ")(", lx, " & ", rx, ")");
         case T_BITOR:  return cat("(", ct, ")(", lx, " | ", rx, ")");
         case T_XOR:    return cat("(", ct, ")(", lx, " ^ ", rx, ")");

@@ -1175,6 +1175,7 @@ struct CodeGen {
     };
     string GenPure(Node *n);
     string DivX(bool div, IntStorage s, const string &l, const string &r, Line line);
+    static string DivQ(const string &ct, const string &q, const string &divisor);
     string ArithX(TType op, TypeExpr *t, const string &l, const string &r, Line line,
                   bool nonneg = false, string lx = "", string rx = "");
     string IndexTypeCheck(const string &x, TypeExpr *t, Line ln);
@@ -1444,8 +1445,9 @@ struct CodeGen {
     // Divisors fixed for a loop being emitted, by DivisionKey: the C locals
     // holding the divisor's value as a u64, its gs_divu_gen magic and its
     // shift, or as a u32 and gs_divu32_gen's where `narrow` (HoistDivisors).
-    // `zeronone`: only a zero divisor leaves it without a magic.
-    struct DivMagic { string val, magic, more; bool narrow, zeronone; };
+    // `zeronone`: only a zero divisor leaves it without a magic; `u128none`:
+    // only a zero divisor or a C compiler without 128-bit products.
+    struct DivMagic { string val, magic, more; bool narrow, zeronone, u128none; };
     unordered_map<string, DivMagic> divmagic;
     // The variables of the specialization being emitted that a reference is
     // made to somewhere in it (RefdLocals), for refdspec.

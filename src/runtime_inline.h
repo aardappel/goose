@@ -644,6 +644,31 @@ R"GSRT(#define gs_div_u8(a, b, f, l)  GS_DIVU(uint8_t, a, b, f, l)
          : (t))
 
 )GSRT"
+R"GSRT(/* C compiler bug workaround [clang-uniform-division] (test/cc_bugs/README.md).
+   GS_DIVQ(T, q): the result q, of type T, of a division by a divisor that is
+   not a literal. LLVM's loop vectorizer, in clang 17 through at least 23 (and
+   differently in 4 through 11), miscompiles a division whose operands are the
+   same in every iteration but that only some iterations do, where the result
+   feeds an address: the vector loop uses lane 0's result for all lanes, and
+   computes it only when lane 0 does the division
+   (test/cc_bugs/clang_uniform_division_report.md). The empty asm is an
+   instruction it cannot vectorize, so it leaves alone a loop that still
+   divides inside;
+   where every iteration does the same division, LICM takes division and asm
+   out of the loop before the vectorizer runs, and the loop vectorizes as
+   before. A division by a literal does not need it, as the vectorizer
+   computes one in every lane; a divisor that becomes a constant only once
+   clang inlines a call keeps it, and the loop around it stays scalar. Apple's
+   clang numbers its versions its own way, so every one is taken to be
+   affected. */
+#if defined(__clang__) && !defined(__TINYC__) && \
+    (__clang_major__ < 12 || __clang_major__ > 16 || defined(__apple_build_version__))
+#define GS_DIVQ(T, q) (__extension__({ T gs_q_ = (q); __asm__("" : "+r"(gs_q_)); gs_q_; }))
+#else
+#define GS_DIVQ(T, q) (q)
+#endif
+
+)GSRT"
 R"GSRT(#if GS_DEBUG
 #define GS_DIVOPS_S(SFX, T, MIN, MAX) \
 static T gs_div_##SFX(T a, T b, const char *file, int line) { \
