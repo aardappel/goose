@@ -824,6 +824,11 @@ inline bool TypeCheck::SameMatch(MatchInfo &a, MatchInfo &b) {
 inline void TypeCheck::JudgeCallCasts(vector<SFunction *> &cands, MatchInfo &best,
                                       vector<Node *> &argnodes, vector<Val> &argvals,
                                       const function<bool(vector<Val> &)> &resolves) {
+    if (castalts.empty()) return;
+    auto any = false;
+    for (size_t i = 0; i < best.nwritten && i < argnodes.size(); i++)
+        if (castalts.count(argnodes[i])) { any = true; break; }
+    if (!any) return;
     auto without = [&](const vector<size_t> &deleted) {
         auto trial = argvals;
         for (auto i : deleted) {

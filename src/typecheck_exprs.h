@@ -2602,6 +2602,10 @@ inline void TypeCheck::FollowCast(Node *n, const CastAlt &a, const Val &tv, cons
 // keeping the type as the reader meets it first.
 inline void TypeCheck::JudgeBinaryCasts(Binary *b, Node *l, Node *r, const Val &lv,
                                         const Val &rv, const Val &v, TypeExpr *ct) {
+    if (castalts.empty()) return;
+    auto itl = castalts.find(l);
+    auto itr = castalts.find(r);
+    if (itl == castalts.end() && itr == castalts.end()) return;
     auto cmp = v.type->kind == TY_BOOL;
     auto same = [&](const Val &tv, TypeExpr *tct) {
         return tv.type && (cmp ? SameNum(tct, ct) : SameNumVal(tv, v));
@@ -2609,12 +2613,11 @@ inline void TypeCheck::JudgeBinaryCasts(Binary *b, Node *l, Node *r, const Val &
     CastAlt alts[2];
     Val tvs[2];
     TypeExpr *tcts[2] = { nullptr, nullptr };
-    bool has[2], alone[2] = { false, false };
+    bool has[2] = { itl != castalts.end(), itr != castalts.end() };
+    bool alone[2] = { false, false };
     for (auto s = 0; s < 2; s++) {
-        auto it = castalts.find(s ? r : l);
-        has[s] = it != castalts.end();
         if (!has[s]) continue;
-        alts[s] = it->second;
+        alts[s] = (s ? itr : itl)->second;
         tvs[s] = NumericBinary(b, s ? lv : alts[s].alt, s ? alts[s].alt : rv, tcts[s], true);
         alone[s] = same(tvs[s], tcts[s]) && Reaches(alts[s], tcts[s], false);
     }
@@ -2640,6 +2643,7 @@ inline void TypeCheck::JudgeBinaryCasts(Binary *b, Node *l, Node *r, const Val &
 // u's operand's followed cast, judged by u's value without it, as an
 // operator's are (JudgeBinaryCasts).
 inline void TypeCheck::JudgeUnaryCast(Unary *u, Node *c, const Val &r) {
+    if (castalts.empty()) return;
     auto it = castalts.find(c);
     if (it == castalts.end()) return;
     auto a = it->second;
@@ -2655,6 +2659,7 @@ inline void TypeCheck::JudgeUnaryCast(Unary *u, Node *c, const Val &r) {
 // want of a function of its name is not judged: a function might take it
 // without the cast.
 inline void TypeCheck::JudgeCastAt(Node *n, TypeExpr *dt, const Val &v) {
+    if (castalts.empty()) return;
     auto it = castalts.find(n);
     if (it == castalts.end()) return;
     auto a = it->second;

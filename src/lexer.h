@@ -168,6 +168,7 @@ struct Lexer {
     // The `{` scanned so far less the `}`, the current token's included
     // (DepthBefore).
     int curlies = 0;
+    bool silent = false;
 
     Lexer() = default;
     Lexer(string_view _filename, const char *_source, int _fileidx = 0,
@@ -195,6 +196,7 @@ struct Lexer {
         copy.end = end;
         copy.fileidx = fileidx;
         copy.curlies = curlies;
+        copy.silent = true;
         try {
             copy.Next();
         } catch (CompileError &) {
@@ -209,6 +211,7 @@ struct Lexer {
     // token where the caret is at one that lies on one line, else one byte.
     [[noreturn]] void ErrorAt(const string &msg, int errline, const char *errlinestart,
                               const char *caret = nullptr) {
+        if (silent) throw CompileError {};
         auto d = Diagnose(msg, errline, errlinestart, caret);
         throw CompileError { d.text, { d } };
     }

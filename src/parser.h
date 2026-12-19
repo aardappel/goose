@@ -95,8 +95,15 @@ struct Parser {
     int tentative = 0;
     struct Tentatively {
         Parser &p;
-        Tentatively(Parser &_p) : p(_p) { p.tentative++; }
-        ~Tentatively() { p.tentative--; }
+        bool prev;
+        Tentatively(Parser &_p) : p(_p), prev(_p.lex.silent) {
+            p.tentative++;
+            p.lex.silent = true;
+        }
+        ~Tentatively() {
+            p.tentative--;
+            p.lex.silent = prev;
+        }
     };
     // The incomplete `.` (Dot::incomplete) the statement being parsed holds,
     // if any: kept as a statement of its own where the rest of the
@@ -111,7 +118,10 @@ struct Parser {
         : ast(_ast), lex(filename, source.c_str(), _fileidx, source.c_str() + source.size()),
           fileidx(_fileidx) {}
 
-    [[noreturn]] void Error(const string &msg) { lex.Error(msg); }
+    [[noreturn]] void Error(const string &msg) {
+        if (tentative) throw CompileError {};
+        lex.Error(msg);
+    }
 
     // An error the parse goes on past, reported through the program as the
     // driver and the server read them. A parser's error carries its
@@ -2120,6 +2130,9 @@ struct Parser {
         Tentatively t(*this);
         Role(R_ANGLE_OPEN);
         lex.Next();  // The '<'.
+        if (lex.tok != T_IDENT && lex.tok != T_COLONCOLON && lex.tok != T_CONST &&
+            lex.tok != T_FN && lex.tok != T_LPAREN && !IsPrimTypeToken(lex.tok))
+            return backtrack();
         try {
             for (;;) {
                 tyargs.push_back(ParseType());
@@ -2421,7 +2434,10 @@ struct Parser {
                 if (!ok || !IsNext(T_FATARROW)) ok = false;
             } catch (CompileError &) { ok = false; }
             if (ok) {
-                if (dup) dup->Error(cat("duplicate parameter name: ", dup->attr));
+                if (dup) {
+                    dup->silent = lex.silent;
+                    dup->Error(cat("duplicate parameter name: ", dup->attr));
+                }
                 fv->params = std::move(params);
                 fv->explicit_params = true;
             } else {
