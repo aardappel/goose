@@ -3953,8 +3953,14 @@ inline Val TypeCheck::RetAltVal(FnSpec *spec, const RootAlt &alt, vector<Val> &a
         auto base = view ? ViewClassOf(spec, p) : ParamClass(spec, p);
         auto ar = ProjectClass(alt.root, base,
                                view ? a.held.AsRoots() : ClassArgRoots(spec->argtypes[p], a));
-        x.TakeAlts(alt.exact || alt.projected ? ar : Bounds(ar));
-        for (auto &xa : x.alts) xa.slotread = alt.slotread && xa.slotread;
+        x.TakeAlts(ar);
+        for (auto &xa : x.alts) {
+            if (!alt.exact) {
+                BoundProjection(xa, alt.projected);
+                xa.from = nullptr;
+            }
+            xa.slotread = alt.slotread && xa.slotread;
+        }
         if (alt.classread)
             for (size_t k = 0; k < x.alts.size(); k++)
                 x.alts[k].classread = ar.alts[k].exact && IsClassRoot(ar.alts[k].root);
