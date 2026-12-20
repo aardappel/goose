@@ -1,9 +1,12 @@
-# Draft: LLVM issue (not filed)
+# LLVM issue 254564
 
-Searched December 18 2026: no open or closed issue matches (closest are
-#244178, fixed by #244181, and #250108, open, where the divided value differs
-between lanes, and #142957, fixed by #143204, which is about speculated
-loads). Labels to ask for: `llvm:loopvectorize`, `miscompilation`.
+Filed December 19 2026 as
+[llvm/llvm-project#254564](https://github.com/llvm/llvm-project/issues/254564),
+with the text below. A search that day found no open or closed issue that
+matches (closest are #244178, fixed by #244181, and #250108, open, where the
+divided value differs between lanes, and #142957, fixed by #143204, which is
+about speculated loads), and the reproducer still printed 1066 under clang
+23.1.0 and trunk.
 
 ---
 

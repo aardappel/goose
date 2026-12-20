@@ -34,8 +34,9 @@ entry here, the comment at each site, and a fixture that fails without it.
   under a vectorization pragma.
 - **Reproducer:** `clang_uniform_division.c`. Built with `clang-cl /O2
   /arch:AVX512` and run with the argument 8 it prints 1066 where 0 is
-  right; built with `/O2 /DPRAGMA` it crashes. The report for LLVM's
-  tracker is drafted in `clang_uniform_division_report.md`, not filed.
+  right; built with `/O2 /DPRAGMA` it crashes. Reported as
+  [llvm/llvm-project#254564](https://github.com/llvm/llvm-project/issues/254564),
+  whose text is `clang_uniform_division_report.md`.
 - **Workaround:** `GS_DIVQ` in runtime.h. Under the clangs above, the
   result of a division by anything but a literal passes through an empty
   `asm`, which the vectorizer will not vectorize: a loop that still divides
@@ -50,9 +51,9 @@ entry here, the comment at each site, and a fixture that fails without it.
   builds with clang at each `simd fn` level. Without `GS_DIVQ` its AVX-512
   build crashes on a CPU that has AVX-512; on any other CPU it passes
   either way.
-- **Remove when:** a clang release has the vectorizer fixed. Then the `#if`
-  around `GS_DIVQ` gets that version as its upper bound; the macro stays
-  for the versions below it.
+- **Remove when:** a clang release has the vectorizer fixed, which the
+  issue will say. Then the `#if` around `GS_DIVQ` gets that version as its
+  upper bound; the macro stays for the versions below it.
 
 ## msvc-shift-sign
 
