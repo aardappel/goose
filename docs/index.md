@@ -75,6 +75,9 @@ and the reference describe what was built; these say why.
   build` and packages from git.
 * [The in-process backend](design/jit_backend.md): how TinyCC runs a
   program inside the compiler, and what it cannot do.
+* [Threads in the in-process backend](design/jit_threads.md): how a
+  threaded program runs under TinyCC, which cannot place thread-local
+  storage, and what it costs.
 * [String constants, writability and threads](design/string_constants.md):
   why read-only data cannot be laundered into writable data.
 * [Independently owned dynamic data](design/owning_dynamic_data.md): an

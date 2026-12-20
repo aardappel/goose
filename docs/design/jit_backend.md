@@ -118,26 +118,21 @@ functions or SDK headers needs an explicit interface.
 
 ### Threads
 
-A program that spawns a worker or uses a queue (§11.2) is refused under this
-backend. TinyCC's in-memory runner rejects any section with `SHF_TLS`
-(`tccrun.c`: *thread-local storage not supported with -run*), and the runtime
-puts each thread program's globals pointer in thread-local storage whenever
-`GS_NEED_THREADS` is set. The native runtime's TLS is supported by its host
-compiler, but the generated unit still needs TinyCC TLS support. The test
-runner reports the skipped fixtures and sample.
-
-Possible directions:
-
-* **Emulate thread-local storage in the runtime under `__TINYC__`**, over
-  `TlsAlloc`/`TlsGetValue` on Windows and `pthread_key_create`/
-  `pthread_getspecific` elsewhere. This is self-contained, perhaps thirty
-  lines, but it turns every access to the globals pointer into a call. Also,
-  the fault handler reads the region registry and the thread's stack bounds,
-  and `pthread_getspecific` is not formally async-signal-safe there. Measure
-  the cost on the benchmarks before committing to it.
-* **Teach TinyCC's runner to allocate a thread-local block.** This would address the limitation in
-  TinyCC itself and would require upstream work.
-* **Leave it refused.** The diagnostic already says to compile with `-o`.
+A program that spawns a worker or uses a queue (§11.2) runs under this
+backend. TinyCC's in-memory runner still rejects any section with `SHF_TLS`
+(`tccrun.c`: *thread-local storage not supported with -run*), so the
+generated unit declares none: its per-thread state lives in a thread-local
+area that Goose itself hosts, which the host compiler can place
+(`jit_runtime.c`). The runtime's `gs_stks`, `gs_nstks` and `gs_gl`, and the
+generated code's own thread-local state (one struct, `gs_unit_tls_t`, in
+every build), become fields of that area. On x86-64 Linux
+the unit reaches it inline, at a fixed offset from `%fs`; elsewhere through
+a call to `gs_jit_tls()`. A run that spawned a worker ends the process
+after `main` returns, as a built executable does, instead of freeing code
+a worker may still be running. See [jit_threads.md](jit_threads.md) for the
+design, the measurements and what is left: the inline access on other
+platforms, and included C that declares its own `__thread` variables, which
+TinyCC still rejects.
 
 ### Native math
 

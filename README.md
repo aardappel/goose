@@ -537,8 +537,8 @@ build/goose samples/01_tour.goose
 Or build an executable, which is written beside the source. The compiler
 finds a C compiler on the machine (`goose toolchain` shows which one) and
 links the generated C with the runtime and any native modules the program
-uses, including graphics. Programs that use threads must be built this way,
-since TinyCC cannot place thread-local storage.
+uses, including graphics. Programs that use threads also run in-process;
+build them when speed matters, since TinyCC does not optimize.
 
 ```bash
 build/goose build samples/01_tour.goose && samples/01_tour
