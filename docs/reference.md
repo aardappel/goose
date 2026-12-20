@@ -4500,53 +4500,54 @@ open. Spec §11.2.
 ### Parallel loops: `par for` and `simd for`
 
 A `for` whose iterations do not depend on one another can say so, and the
-compiler checks the claim and runs the iterations where the word says:
+compiler checks the claim and runs the iterations side by side:
 
-* `simd for i in n { ... }` runs the iterations on the calling thread, which
-  the C compiler may spread over SIMD lanes without proving the loop's
-  independence itself.
+* `simd for i in n { ... }` runs them on the calling thread, a vector
+  register of iterations at a time. The compiler turns the body into SIMD
+  code itself, its `if`s, inner loops and calls included.
 * `par for i in n { ... }` runs them on the program's thread pool, in
-  contiguous chunks, one per thread; the calling thread takes a chunk too.
-* `par simd for i in n { ... }` does both: chunks on threads, lanes within
-  each chunk.
+  contiguous runs, one per thread; the calling thread takes one too.
+* `par simd for i in n { ... }` does both: runs on threads, lanes within
+  each run.
 
 Every form of `for` takes the words. A marked loop computes what the plain
 loop computes, and the words are permissions: `goose run` and
 `GOOSE_THREADS=1` run every marked loop in place, and the output is the
-same bytes. What a body may do is what keeps that true:
+same bytes.
 
 ```goose
-import math;
 import std;
 
-let P = 4;                                  // partitions: one chunk per iteration
-
+// Element by element, on lanes within threads. y is ys[i]: this iteration's.
 fn saxpy(ys: distinct f32[:], xs: const f32[:], a: f32) {
     assert(xs.len == ys.len);
-    par simd for &y, i in ys { y = a * xs[i] + y; }   // y is ys[i]: this iteration's
+    par simd for &y, i in ys { y = a * xs[i] + y; }
+}
+
+// A body with a loop of its own, which runs a different number of times
+// for each element.
+fn collatz(steps: i32[:]) {
+    simd for &s, i in steps {
+        var n = i + 1;
+        var k: i32 = 0;
+        while n != 1 {
+            if n % 2 == 0 { n /= 2; } else { n = 3 * n + 1; }
+            k += 1;
+        }
+        s = k;
+    }
 }
 
 // Keep the values above a threshold: each iteration fills its own chunk of
 // the output and reports how many, and the caller compacts.
 fn filter(vals: const i64[:], keep: distinct i64[:], counts: distinct i64[:], threshold: i64) {
-    assert(keep.len == vals.len && counts.len == P);
-    par for k in P {
-        let src = vals.chunk(k, P);         // a read-only view
-        let dst = keep.chunk(k, P);         // this iteration's run of keep
+    assert(keep.len == vals.len);
+    par for k in counts.len {
+        let dst = keep.chunk(k, counts.len);     // this iteration's run of keep
         var n = 0;
-        for v in src { if v > threshold { dst[n] = v; n++; } }
-        counts[k] = n;                      // one element per iteration
+        for v in vals.chunk(k, counts.len) { if v > threshold { dst[n] = v; n++; } }
+        counts[k] = n;                           // one element per iteration
     }
-}
-
-fn count_and_sum(xs: const f64[:], partial: distinct f64[:]) -> i64 {
-    var nonzero = 0;                        // an integer reduction: exact in any order
-    par for k in P {
-        var acc = 0.0;
-        for x in xs.chunk(k, P) { acc += sqrt(x); if x != 0.0 { nonzero++; } }
-        partial[k] = acc;                   // the float sum comes back per chunk
-    }
-    return nonzero;
 }
 
 // A float reduction: `reduce var` accepts a fixed order of accumulation
@@ -4557,128 +4558,80 @@ fn mean(xs: const f64[:]) -> f64 {
     return total / xs.len;
 }
 
-// A min or max reduction: `x = min(x, e)`, the variable first, with std's
-// two-argument min and max.
-fn lowest(xs: const f64[:]) -> f64 {
-    reduce var lo = xs[0];
-    par simd for x in xs { lo = min(lo, x); }
-    return lo;
-}
-
 fn main() {
     var xs: f32[>..] = [1.0, 2.0, 3.0, 4.0];
     var ys: f32[>..] = [1.0, 1.0, 1.0, 1.0];
     saxpy(ys, xs, 2.0);
     print(ys);
 
+    var steps: i32[>..] = [];
+    steps.resize(10, 0);
+    collatz(steps);
+    print(steps);
+
     var vals: i64[>..] = [];
     for i in 12 { vals.push((i * 7) % 11); }
     var keep: i64[>..] = [];
     keep.resize(vals.len, 0);
-    var counts: i64[>..] = [];
-    counts.resize(P, 0);
+    var counts: i64[>..] = [0, 0, 0, 0];
     filter(vals, keep, counts, 5);
     var kept: i64[>..] = [];
-    for k in P { kept.append(keep.chunk(k, P)[..counts[k]]); }
+    for n, k in counts { kept.append(keep.chunk(k, counts.len)[..n]); }
     print(vals, " -> ", kept);
 
-    var fs: f64[>..] = [0.0, 1.0, 4.0, 9.0, 16.0, 25.0, 0.0, 36.0];
-    var partial: f64[>..] = [];
-    partial.resize(P, 0.0);
-    let n = count_and_sum(fs, partial);
-    var total = 0.0;
-    for p in partial { total += p; }       // in the order the program chose
-    print(n, " ", total);
-    print(mean(fs), " ", lowest(fs));
+    let fs: f64[] = [0.0, 1.0, 4.0, 9.0, 16.0, 25.0, 0.0, 36.0];
+    print(mean(fs));
 }
 ```
 ```
 [3.0, 5.0, 7.0, 9.0]
+[0, 1, 7, 2, 5, 8, 16, 3, 19, 6]
 [0, 7, 3, 10, 6, 2, 9, 5, 1, 8, 4, 0] -> [7, 10, 6, 9, 8]
-6 21.0
-11.375 0.0
+11.375
 ```
 
-Inside the body, with `i` the loop variable:
+What makes iterations independent, with `i` the loop variable:
 
 * Everything the body captures, the enclosing function's variables and the
-  globals, is read-only, as a by-value `for` binding is. A function called
-  from the body is handed such values read-only and is checked that way.
+  globals, is read-only in it, and in the functions it calls.
 * An iteration writes what it owns: the element a `for &x` binds, the
-  element `a[i]` of a captured array at the iteration's index `i` (the
-  index binder of a sequence loop, not its element), a chunk `a.chunk(i,
-  n)` or `a.chunk_at(bounds, i)` of one ([section 5](#5-the-array-family)),
-  paths into those that stay inside the element or chunk, and its own
-  locals. `a[i + 1]` and a slice `a[lo..hi]` taken in the body are not
-  owned; the compiler says so where you write to them.
-* What is owned is a place of one array's own storage. An array is owned
-  one way in a loop, by its elements or by the chunks of one partition,
-  whose count or bounds must not depend on `i` or on the body's variables.
-  Two arrays both owned at `i`, one of them written, must be two storages:
-  `a[1..]` and `a[..n]` are two views of one, and equal indices into them
-  are not one element, so two such parameters need `distinct` on one of
-  them, as `saxpy`'s `ys` above. And a reference or slice stored in the
-  owned element points wherever it was made to point: writing through it
-  is refused, and reading through it is reading that storage.
-* A captured integer `var` that the body only updates, with one of `+=`
-  `-=` `*=` `&=` `|=` `^=` `++` `--`, or only as `x = min(x, e)` or `x =
-  max(x, e)` with `std`'s `min` and `max` and the variable first, is a
-  reduction and comes out as the sequential loop would leave it. A float
-  `var` is one only if you declare it `reduce var` and update it with
-  `+=`, `-=`, `*=`, or the `min`/`max` form: the mark says you accept a
-  fixed order of accumulation that is not the loop's. The range is cut
-  into at most 256 blocks, each block is accumulated in 16 lanes, and the
-  lanes and then the blocks are folded in order, so the result is the same
-  on every machine and thread count, and the same from `simd for`, `par
-  for` and `par simd for`; with 256 iterations or fewer it is the
-  sequential result, and a `min` or `max` is the sequential result from
-  any range, up to the sign of a zero: `std`'s `min` and `max` keep their
-  first argument on a tie and skip a `NaN` second one, so with the
-  variable first every compare goes as the sequential loop's (`min(e, x)`,
-  the variable second, is refused). A float sum that must be the
-  sequential one goes through an element per iteration or chunk, added up
-  afterwards in your order.
+  element `a[i]` of a captured array at the iteration's own index, a chunk
+  `a.chunk(i, n)` or `a.chunk_at(bounds, i)` of one
+  ([section 5](#5-the-array-family)), what lies inside those, and its own
+  locals. `a[i + 1]` is not owned, and the compiler says so where you
+  write to it.
+* An array the iterations write is read only at the iteration's index.
+  Two parameters might be the same array, so a function that writes one
+  and reads another declares one of them `distinct`
+  ([Parameters](#parameters)), which every call is then checked for.
+* A captured `var` may be accumulated: an integer with `+=`, `-=`, `*=`,
+  `&=`, `|=`, `^=`, `++` or `--`, exactly; a float only if it is declared
+  `reduce var`, with `+=`, `-=` or `*=`, in a fixed order that is the same
+  everywhere but is not the loop's; and either as `x = min(x, e)` or
+  `x = max(x, e)`.
 * The body and what it calls do not print, use a queue, start or wait for
   a worker, exit, or call an `extern fn` that is not declared `pure`
   ([section 24](#24-calling-c-and-being-called-from-c)), and keep only
-  fixed-size locals: an iteration needs no data stack. `assert` and the
-  checks that abort are allowed; an abort ends the program as it would
-  from `main`.
+  fixed-size locals. `assert` and the checks that abort are allowed.
 * No `return`, and no `break` out of the marked loop; `continue` ends the
   iteration. Loops written inside the body break and continue as usual.
-* In a `simd for` body every call to a Goose function is inlined, whatever
-  its size, so the C compiler sees one loop to vectorize; a function it
-  cannot inline is rejected there: a `recursive` one, a `simd fn`, a call
-  dispatched over an enum's variants, or a function calling one of those.
-  An `extern fn` stays a call, and usually leaves the loop scalar.
-* An array the iterations write is read only at the iteration's index (and
-  for its length), and so is any array that might be the same storage.
-  Two parameters may be the same storage unless one of them is declared
-  `distinct` ([Parameters](#parameters)), which every call is then checked
-  for: a call that hands the same array to both is rejected at the call, and
-  the body reads the other one freely.
+* In a `simd for` body every call of a Goose function is inlined, and one
+  that cannot be is rejected: a `recursive` function, a `simd fn`, a call
+  dispatched over an enum's variants.
 
-A `par for` inside another's body, or in a function it calls, runs its
-iterations on the thread it is reached on, so a function with a `par for`
-is callable from anywhere. Nothing is copied: the children read the
-caller's arrays where they are and write the parts they own, and a fork
-costs a few microseconds. The pool is sized at the first fork to leave a
-logical CPU idle, and one more for every sixteen (29 of 32, say), since a
-machine with every CPU taken preempts the pool's threads and a tiny loop's
-fork then costs a millisecond instead of a few microseconds;
-`GOOSE_THREADS=n` gives it `n` threads in all, the calling one included,
-and `GOOSE_THREADS=1` runs every `par for` in place, which is the way to
-check that a program's output does not depend on the threads. A loop that
-is bandwidth-bound on one core gains nothing from more; one that computes
-gains the core count.
+`simd` costs nothing to enter and suits a loop of any size. It runs at the
+vector width the program was built for, and at the widest the CPU has
+where the loop is in a [`simd fn`](#17-functions). `par` hands work to
+other threads, which costs microseconds, so it is for a loop with a
+millisecond or more of work in it: the frame's worth of pixels, the scan
+of a million rows, the step of a simulation. The row, the inner loop and
+the loop of a few thousand additions are `simd` or plain, and lose nothing
+by it. A `par for` reached from inside another runs in place.
 
-Reach for `par` only where there is a great deal of work. A fork costs
-microseconds when the pool is warm and a millisecond when another process
-holds one of its threads, so a loop that runs in less than about a
-millisecond on one thread comes out slower under `par for` than in place.
-The frame's worth of pixels, the scan of a million rows and the step of a
-simulation are `par` loops; the inner pixel loop and the loop of a few
-thousand additions are `simd` or plain, and lose nothing by it. Spec §11.3.
+[Parallel loops](parallel_loops.md) is the guide to all of this: what the
+compiler makes of a `simd for` body, what is fast, what to expect from
+different CPUs and C compilers, `goose --simd-report`, the thread pool and
+partitions, and a dozen programs that show the range. Spec §11.3.
 
 ---
 

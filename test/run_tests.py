@@ -25,9 +25,10 @@ inside the compiler process. Those runs are compared with the same blessed
 outputs. A first-line `no-jit` marker leaves a test out of them, and a program
 the backend refuses outright is counted as a skip, not a failure.
 
-The language reference's examples (docs/reference.md) are checked by
+The examples of the language reference (docs/reference.md) and of the guide
+to parallel loops (docs/parallel_loops.md) are checked by
 scripts/check_doc_examples.py, a process of its own like the samples' runner:
-every code block of the document compiles, the blocks marked `// error` fail,
+every code block of a document compiles, the blocks marked `// error` fail,
 and where the JIT runs, each complete program's output is the one the
 document shows after it.
 
@@ -1606,24 +1607,26 @@ def main():
     r.gendir, r.dumpdir = gendir, dumpdir
     deepdir = gendir
 
-    # The language reference's examples, compiled and (through the JIT) run
-    # by their own checker, which reports a FAIL line per block that does not
-    # compile or print what the document shows, and a summary line last.
-    dargs = [sys.executable, str(tc.REPO_ROOT / "scripts" / "check_doc_examples.py"),
-             str(tc.REPO_ROOT / "docs" / "reference.md"), "--exe", str(exe),
-             "--jobs", str(args.jobs), "--out-dir", str(gendir / "doc_examples")]
-    if jit:
-        dargs.append("--run")
-
-    def doc_examples():
+    # The examples of the language reference and of the guide to parallel
+    # loops, compiled and (through the JIT) run by their own checker, which
+    # reports a FAIL line per block that does not compile or print what the
+    # document shows, and a summary line last.
+    def doc_examples(doc, outname):
+        dargs = [sys.executable, str(tc.REPO_ROOT / "scripts" / "check_doc_examples.py"),
+                 str(tc.REPO_ROOT / "docs" / f"{doc}.md"), "--exe", str(exe),
+                 "--jobs", str(args.jobs), "--out-dir", str(gendir / outname)]
+        if jit:
+            dargs.append("--run")
         result = subprocess.run(dargs, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         lines = tc.decode(result.stdout).splitlines()
         if result.returncode == 0 and lines:
-            r.ok("reference examples: " + lines[-1])
+            r.ok(f"{doc} examples: " + lines[-1])
         else:
             r.say("\n".join(lines) if lines else "the checker printed nothing")
             r.local.out.failures += max(1, sum(line.startswith("FAIL ") for line in lines))
-    doc_examples_future = r.task(doc_examples, alone=True)
+    doc_examples_futures = [r.task(doc_examples, "reference", "doc_examples", alone=True),
+                            r.task(doc_examples, "parallel_loops", "doc_examples_parallel_loops",
+                                   alone=True)]
 
     # One level of category directories; nested syntax helpers and the modules
     # of the goose_in_goose bootstrap are exercised through their entry points.
@@ -3518,8 +3521,9 @@ def main():
     for future in deep:
         r.show(future)
 
-    r.section("language reference examples (docs/reference.md)")
-    r.show(doc_examples_future)
+    r.section("documentation examples (docs/reference.md, docs/parallel_loops.md)")
+    for future in doc_examples_futures:
+        r.show(future)
 
     r.section("samples")
     r.show(samples_future)

@@ -1448,7 +1448,8 @@ lanes of one thread. `par` is for a loop with a massive amount of work: a
 fork costs microseconds, so a loop that takes less than a millisecond on
 one thread comes out slower under `par for`, while `simd for` costs nothing
 and is the usual gain for a small hot loop. The rules and an example are in
-[reference §22](reference.md#22-threads).
+[reference §22](reference.md#22-threads), and [Parallel loops](parallel_loops.md)
+is the guide.
 
 The standard library is thread-safe where it accesses stateful OS
 functionality.
