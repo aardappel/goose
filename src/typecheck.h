@@ -1544,17 +1544,16 @@ struct TypeCheck {
                    : ClassOf(t) != SC_FIXED;
     }
     Roots ProjectRoots(const Roots &parents, TypeExpr *t, int field);
+    // Two places known to lie within their roots, even where only a
+    // field is known and not whose: distinct fields never overlap, nor
+    // can a root struct's field lie in an ordinary variable (§3.4).
     bool DifferentComponents(VarDef *a, bool within_a, VarDef *b, bool within_b) {
-        return within_a && within_b && a && b && a->componentbase && b->componentbase &&
-               a->componentfield != b->componentfield && TypeEq(a->componentbase, b->componentbase);
-    }
-    // Whether the storage v names exactly is in no root struct of type t: a
-    // field of another root type, or a variable that is no root struct. A
-    // root struct is never part of another value (§3.4).
-    bool OutsideRootType(VarDef *v, TypeExpr *t) {
-        if (!t) return false;
-        if (v->componentbase) return !TypeEq(v->componentbase, t);
-        return v->type && !IsRefOrSlice(v->type) && ClassOf(LoadType(v->type)) != SC_ROOT;
+        if (!within_a || !within_b || !a || !b) return false;
+        if (a->componentbase && b->componentbase)
+            return a->componentfield != b->componentfield ||
+                   !TypeEq(a->componentbase, b->componentbase);
+        auto v = a->componentbase ? b : b->componentbase ? a : nullptr;
+        return v && v->type && !IsRefOrSlice(v->type) && ClassOf(LoadType(v->type)) != SC_ROOT;
     }
     bool ProjectedFrom(VarDef *root, VarDef *base) {
         for (auto r = root; r; r = r->componentowner) if (r == base) return true;
@@ -1569,6 +1568,12 @@ struct TypeCheck {
     }
     int ClassParam(FnSpec *spec, VarDef *root, bool &view);
     Roots ProjectClass(VarDef *root, VarDef *base, const Roots &args);
+    // What a callee's class only bounds, its argument does too. A
+    // projection still names a field, without naming its owner.
+    static void BoundProjection(RootAlt &a, bool projected) {
+        a.projected = projected && (a.projected || (a.exact && a.root && a.root->componentbase));
+        a.exact = a.classread = false;
+    }
     Roots MapClass(FnSpec *spec, VarDef *root, const vector<Val> &args);
     VarDef *NewVar(string_view name, TypeExpr *type, Line l, bool isvar,
                    VarDef *previous = nullptr);
@@ -2714,6 +2719,21 @@ struct TypeCheck {
     void CheckStmt(Node *n);
     void CheckStmtExpr(Node *n);
 
+    // An array a shrink may free (§5.1, §5.2): the one in root's own storage,
+    // or, where root cannot hold one, one its storage leads to through the
+    // references it holds (`bound`: root only bounds that array's lifetime).
+    // `viaclass`: only where the storage behind a parameter's class of the
+    // activation leads, which the class's own target, a bound, records for
+    // the call sites (`classbound`).
+    // `projected`: even a bound identifies the field (RootAlt::projected).
+    struct ShrinkTarget {
+        VarDef *root = nullptr;
+        bool bound = false;
+        bool viaclass = false;
+        bool projected = false;
+        bool operator==(const ShrinkTarget &) const = default;
+    };
+
     // `defer` (§6.6). The bodies being checked, as the count of SK_DEFER
     // scopes open in any frame, so that a program without one pays a test
     // per identifier; what each body names of the variables declared
@@ -2725,15 +2745,14 @@ struct TypeCheck {
     // grow-only array in scope at the defer, for each exit that runs the body
     // (DeferShrinksLeaving), with the GrowOnlyShrinkAt arguments that judge it.
     struct DeferShrink {
-        VarDef *root;
+        ShrinkTarget target;
         TypeExpr *bound;
         bool growonly;
         bool atexits = false;
         string op, what;
         TypeExpr *arr = nullptr;
-        bool viaclass = false;
         bool operator==(const DeferShrink &o) const {
-            return root == o.root && bound == o.bound && growonly == o.growonly;
+            return target == o.target && bound == o.bound && growonly == o.growonly;
         }
     };
     // Each body's, with the variables in scope at the defer and the store
@@ -2749,8 +2768,8 @@ struct TypeCheck {
     // follow the shrink as far as that judgment goes (StoredLater).
     int scanvarsend = INT_MAX;
     pair<size_t, size_t> laterevents { 0, 0 };
-    void NoteDeferShrink(VarDef *root, TypeExpr *bound, bool growonly, const string &op = {},
-                         const string &what = {}, TypeExpr *arr = nullptr, bool viaclass = false);
+    void NoteDeferShrink(const ShrinkTarget &target, TypeExpr *bound, bool growonly,
+                         const string &op = {}, const string &what = {}, TypeExpr *arr = nullptr);
     void DeferShrinksAtExit(Node *at, const Val &v, TypeExpr *t, int from, const char *exit);
     void DeferShrinksLeaving(Node *at, int from);
     void CheckDefer(Defer *d);
@@ -2927,14 +2946,10 @@ struct TypeCheck {
     static bool ShrinkRootsKnown(const Roots &roots) {
         return !roots.Any([](const RootAlt &a) { return !a.root || IsTemp(a.root); });
     }
-    // `what` names the array in the diagnostics; `bound` is its type where vd
-    // only bounds it (ShrinkTarget), and `arr` the type of the storage shrunk
-    // where known, which a parameter's class vd does not say itself.
-    // `viaclass`: judged here, recorded for the callers as a class's bound
-    // (ShrinkTarget::viaclass).
-    void GrowOnlyShrinkAt(Node *c, const string &op, VarDef *vd, const string &what,
-                          TypeExpr *bound = nullptr, TypeExpr *arr = nullptr,
-                          bool viaclass = false, UsedAfterCache *liveness = nullptr);
+    // `what` names the array in the diagnostics; `arr` is the type of the
+    // storage shrunk where known, which a parameter's class does not say.
+    void GrowOnlyShrinkAt(Node *c, const string &op, const ShrinkTarget &target,
+                          const string &what, TypeExpr *arr, UsedAfterCache *liveness = nullptr);
     // Kills (Kill): the part of a holder a checked location path names, a
     // whole assignment's of a value holding no references, and whether those
     // in force empty every slot of a `t` at `base` in container c that can
@@ -3009,11 +3024,11 @@ struct TypeCheck {
     // stored there refers to where it leads into arr only through what that
     // slot holds, and `incoming` the by-value holder parameter whose passed
     // contents, not one array exactly, say so (StoreEvent::incoming).
-    bool HolderMayPointInto(VarDef *holder, VarDef *arr, TypeExpr *arrtype, size_t from,
-                            Line *where, size_t *hit = nullptr, TypeExpr **via = nullptr,
-                            VarDef **incoming = nullptr);
-    bool HolderMayPointInto(VarDef *holder, VarDef *arr, TypeExpr *arrtype, size_t from,
-                            Line *where, set<VarDef *> &seen, size_t *hit,
+    bool HolderMayPointInto(VarDef *holder, VarDef *arr, TypeExpr *arrtype, bool within,
+                            size_t from, Line *where, size_t *hit = nullptr,
+                            TypeExpr **via = nullptr, VarDef **incoming = nullptr);
+    bool HolderMayPointInto(VarDef *holder, VarDef *arr, TypeExpr *arrtype, bool within,
+                            size_t from, Line *where, set<VarDef *> &seen, size_t *hit,
                             TypeExpr **via = nullptr, VarDef **incoming = nullptr);
     TypeExpr *StoredSlotMayPointInto(VarDef *holder, TypeExpr *pointee, bool sliceref, VarDef *r,
                                      bool exact, VarDef *arr, TypeExpr *arrtype, Line *where,
@@ -3053,6 +3068,19 @@ struct TypeCheck {
         vector<Diagnostic::Related> chain;
     };
     vector<GlobalShrink> globalshrinks;
+    // A holder named while a field is rebuilt (§4.4). Its links to the
+    // field's owner may go through globals or the caller's storage, whose
+    // stores are all known only once checking is over.
+    struct BuiltLink {
+        VarDef *holder = nullptr;
+        VarDef *built = nullptr;
+        FnSpec *spec = nullptr;
+        size_t end = 0;  // Stores into this activation's locals before the use.
+        Line at;
+        string msg;
+        vector<Diagnostic::Related> chain;
+    };
+    vector<BuiltLink> builtlinks;
     void NoteGlobalShrink(Node *at, const string &prefix, VarDef *vd, TypeExpr *bound);
     [[noreturn]] void ThreadIndexError(Node *at, TypeExpr *t);
     void CheckGlobalShrinks();
@@ -3061,6 +3089,8 @@ struct TypeCheck {
     // Whether what a store record leads to may point into the array `arr`
     // of type `arrtype`: its stores followed through the containers they
     // copied and the calls that passed the parameter classes they name.
+    // For a whole assignment (link), follow references to holders too,
+    // and count reaching the owner of the field as reaching the field.
     struct GlobalReach {
         TypeCheck &tc;
         VarDef *arr;
@@ -3068,6 +3098,7 @@ struct TypeCheck {
         const map<VarDef *, vector<size_t>> &bycontainer;
         set<VarDef *> held;
         set<tuple<VarDef *, bool, bool, bool>> rooted;
+        const BuiltLink *link = nullptr;
         bool Fits(TypeExpr *pointee, bool byteview);
         bool Root(VarDef *r, bool exact, VarDef *from, TypeExpr *pointee, bool byteview);
         bool Class(VarDef *cr, bool exact, TypeExpr *pointee, bool byteview);
@@ -3098,25 +3129,13 @@ struct TypeCheck {
     // external to), while a specialization's parameter roots map at calls
     // (`param` gets it and the parameter's index).
     template <typename P, typename X> void NoteRootEvent(VarDef *root, P param, X external);
-    void NoteShrink(VarDef *root, TypeExpr *bound = nullptr,
-                    ShrinkBalance balance = SB_UNBALANCED);
-    void ShrinkGrowShrink(Node *at, const string &op, VarDef *root, const string &what,
-                          TypeExpr *bound = nullptr, ShrinkBalance balance = SB_UNBALANCED,
+    void NoteShrink(VarDef *root, TypeExpr *bound, ShrinkBalance balance, bool projected);
+    void ShrinkGrowShrink(Node *at, const string &op, const ShrinkTarget &target,
+                          const string &what, TypeExpr *bound, ShrinkBalance balance,
                           UsedAfterCache *liveness = nullptr);
     bool ResizesToMark(Node *recv, Node *len);
     bool SamePath(Node *a, Node *b);
     void CheckCursorBound(SliceExpr *se, TypeExpr *seqtype);
-    // An array a shrink may free (§5.1, §5.2): the one in root's own storage,
-    // or, where root cannot hold one, one its storage leads to through the
-    // references it holds (`bound`: root only bounds that array's lifetime).
-    // `viaclass`: only where the storage behind a parameter's class of the
-    // activation leads, which the class's own target, a bound, records for
-    // the call sites (`classbound`).
-    struct ShrinkTarget {
-        VarDef *root = nullptr;
-        bool bound = false;
-        bool viaclass = false;
-    };
     vector<ShrinkTarget> ShrinkTargets(const Roots &roots, TypeExpr *arr, bool slots = false,
                                        bool classbound = false);
     string TargetStr(const ShrinkTarget &t);
@@ -3156,7 +3175,7 @@ struct TypeCheck {
     }
     bool CallersJudge(VarDef *r, VarDef *root);
     void NoteLiveViews(Node *at, const string &prefix, VarDef *root, const string &what,
-                       bool growonly, TypeExpr *bound, UsedAfterCache *liveness = nullptr);
+                       bool growonly, TypeExpr *bound, bool projected, UsedAfterCache *liveness);
     // A view still used after a shrink (NoteLiveViews), or one a callee's
     // pair leads to at a call (ApplyCalleeLiveShrinks): where it may point,
     // and at what.
@@ -3172,8 +3191,8 @@ struct TypeCheck {
     using TempHolds = vector<pair<VarDef *, Roots>>;
     void RecordedViews(VarDef *h, size_t from, TypeExpr *ht, vector<LiveView> &out,
                        set<VarDef *> &seen);
-    void StoredViews(VarDef *r, bool exact, TypeExpr *pointee, bool sliceref, bool byteview,
-                     TypeExpr *ht, vector<LiveView> &out, set<VarDef *> &seen);
+    void StoredViews(VarDef *r, bool exact, bool projected, TypeExpr *pointee, bool sliceref,
+                     bool byteview, TypeExpr *ht, vector<LiveView> &out, set<VarDef *> &seen);
     // `base`: the `let` reference or parameter p is the binding of, whose
     // kills of what it points at (Kill) leave what holds views into an
     // `arrtype` to the stores since.
@@ -3325,15 +3344,15 @@ struct TypeCheck {
                         TypeExpr *arr);
     Alias ReachesBuilt(VarDef *v, int field, const RootAlt &built, Node *lval, TypeExpr *target,
                        TypeExpr *arr, VarDef *&root);
-    Alias OwnsBuilt(const RootAlt &owner, TypeExpr *ot, int field, const RootAlt &built,
-                    Node *lval, TypeExpr *target);
+    VarDef *BuiltOwner(TypeExpr *ot, int field, const RootAlt &built, Node *lval, TypeExpr *target);
     bool MayHoldBuilt(TypeExpr *y, Node *lval, TypeExpr *target);
     template<typename F, typename G> void EachUse(Node *n, F named, G called);
     bool FieldsApart(Node *use, Node *lval, TypeExpr *target);
-    bool NamedOutside(FnSpec *spec, vector<VarDef *> &out);
+    using OutsideUse = pair<VarDef *, Dot *>;
+    bool NamedOutside(FnSpec *spec, vector<OutsideUse> &out);
     // Its results for callees whose bodies were all checked, which no
     // later check changes.
-    map<FnSpec *, vector<VarDef *>> namedoutside;
+    map<FnSpec *, vector<OutsideUse>> namedoutside;
     // `fill`: a resize's fill value (Dest::fill).
     void ElemArg(Node *&n, TypeExpr *elem, Val &rv, bool fill = false);
 

@@ -863,12 +863,20 @@ own region even when the owner instance is only lifetime-bounded. It permits
 excluding sibling fields without claiming exact owner identity. Joins keep the
 proof only when both alternatives have it, weakening removes it, and reading
 an ordinary reference out of the component loses it. Self-relative reads stay
-within the region. `LiveShrink` carries the same proof across calls, where an
-exact root at a component has it too. A pair whose live side has it is no
-pair where the array shrunk is exactly another field's, another root type's
-or a variable's that is no root struct (`OutsideRootType`), since a root struct
-is part of no other value. The root domain tests cover its join laws. Holders
-have per-component store records, including reference-valued fields, and a
+within the region. Both a return (`RetAltVal`) and a live view
+(`ApplyCalleeLiveShrinks`) keep the field when mapping a class that only
+bounds its owner back to an argument (`BoundProjection`). For example,
+a function may return `s.text` or follow `s.next` and return that
+owner's `text`. The caller knows the field in either case, even when
+it cannot tell whose `text` the function returned.
+`DifferentComponents` uses that fact in the shrink scans, in the pairs
+`LiveShrink` carries across calls and in whole assignments. A field lies
+apart from every other field, including another root type's, and from
+the storage of an ordinary variable, since a root struct is part of no
+other value. The root domain tests cover its join laws. A stored view
+keeps its projection in `StoreEvent`. This restricts where the view itself
+points, never where a reference it leads to may point. Holders have
+per-component store records, including reference-valued fields, and a
 whole-owner traversal visits those records. An alias of the descriptor must
 not conceal references stored in its components.
 
@@ -2295,7 +2303,9 @@ one (`CheckAssign`, or `PointeeAssign` through a reference, with
    have been taken through one: after `box.s = v.src[..]` in a callee, `box`
    holds a `u8` view that `v`, with only a `u8[>..]&` field, has no slot for.
    Wherever paths are followed, one to a root struct leads into the arrays of
-   its fields (`PathToOwner`);
+   its fields (`PathToOwner`). The filter on the types a stored reference
+   leads to (`StoredSlotMayPointInto`) admits the owner too, so the scan
+   follows the link through any number of holders.
 5. for a global receiver, the other globals are judged once every function
    has been checked (`NoteGlobalShrink` keeps the first shrink of each
    array, with its instantiation chain, for `CheckGlobalShrinks`). A global
@@ -2642,10 +2652,14 @@ result) only bounds the array. So the array may be any array of its type
 owned at the root's depth or outside it: every candidate `RootCandidates`
 finds for that type at the root's depth (locals, pointees of references in
 scope, parameter classes, globals, and the bounds standing for the caller's
-storage a parameter's references lead to). The root itself is scanned
-first. Where the root is such a bound, or its own storage cannot hold the
-array (a holder it was read out of), the scans filter pointees by the
-array's type rather than the root's type, and `NoteShrink` records it as
+storage a parameter's references lead to). A projection still restricts
+the candidates to storage that can be in that field. Both a bound
+(`BoundShrink`) and the shrunk side of a pair (`LiveShrink`) keep that
+restriction across calls, as long as every shrink joined into the entry
+has it. The root itself is scanned first. Where the root is such a bound,
+or its own storage cannot hold the array (a holder it was read out of),
+the scans filter pointees by the array's type rather than the root's
+type, and `NoteShrink` records it as
 `shrinkparambounds` or `shrinkexternalbounds` with that type. Diagnostics
 name the other arrays as arrays the receiver may point at.
 
@@ -2944,19 +2958,38 @@ walks it for anything that may use the array:
 * a reference to storage that may be or hold the location assigned
   (`ReachesBuilt`: `CanContain` of the array type for a variable, and
   `MayHoldBuilt` of the pointee for a reference, then `MayAliasRoots` as
-  for growth, with `AL_DEFER` going to `growconflicts`). `MayHoldBuilt`
-  accepts the location's type, a resizable on its tail path, or, for a
-  field path, storage holding its holder by value;
+  for growth, with `AL_DEFER` going to `growconflicts` where both roots
+  are exact). Two distinct arguments can lead to the same owner through
+  their links. `MayHoldBuilt` accepts the location's type, a resizable
+  on its tail path, or, for a field path, storage holding its holder by
+  value;
 * a root struct, or a reference to one, whose fields are storage of their
-  own (`OwnsBuilt`): a root that is one of its components names the field
+  own (`BuiltOwner`): a root that is one of its components names the field
   under construction, which the identifier's path may read or be apart
   from. Behind a root that names no storage, a parameter's class or a
-  bound, it may be any field that can be the location;
+  bound, it may be any field that can be the location. Even a returned
+  reference that only bounds the owner may still name the field
+  (`RootAlt::projected`), ruling out the owner's other fields;
+* a holder whose references may lead to the field or its owner, through
+  any number of other holders. A field path exposes what that field
+  holds. Naming a whole variable exposes all its fields.
 * for each call, and each specialization it may run (`spec`, `dispatch`,
   `fmtspecs`), what that callee's body and its callees' bodies name outside
   their own activations (`NamedOutside`, walking the checked bodies with
   `RunChildren`, so function value bodies are included): globals and
-  variables of lexical parents.
+  variables of lexical parents, each with the field path read there.
+
+A link to an owner survives a shrink, so the global shrink check alone
+does not rule it out. For each holder the right-hand side exposes and
+each field it may reach (`BuiltLink`), `CheckGlobalShrinks` follows the
+stores once all calls are known. It maps parameter classes back to their
+arguments on both sides (`classuses`). A store of a reference to the
+field or to its owner counts, and a reference to another holder leads
+on to that holder's stores (`GlobalReach`, visiting each holder once).
+All stores into globals count, even ones in functions checked later.
+For the activation's own locals the walk stops at the use, except in a
+defer, which may run after a later store. Where a root only bounds
+the holder or the field, the check takes the conservative answer (§9.2).
 
 A callee still being checked counts as naming every global and every
 variable in `vars`. A rebind's target (`r .= …`) is not a use. Nor is a
@@ -7541,8 +7574,8 @@ refuses outright:
   the arrays in storage that can hold what the reference points at, as a
   store through the reference does (§3.5). This is because the pairs of
   roots the shrink leaves its callers (`LiveShrink`) and its bound summaries
-  (`BoundShrink`) carry only the array's type, so narrowing the shrink by
-  what its path reached would only move the rejection to the call.
+  (`BoundShrink`) carry the array's type and any root field it lies in,
+  but no path through ordinary structs.
 * A shrink of a global array counts another global as holding a reference
   into it where the store record says it may (§3.10). The record is coarse
   in one place: a global holder passed to a by-value holder parameter gives
