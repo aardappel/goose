@@ -1766,6 +1766,38 @@ HEADER = r"""/* Lanes (§11.3) in x86 intrinsics: the vocabulary of runtime.h's 
    a function's version needs it (GS_SIMD_HAS, runtime.h), its functions
    then built for that version's target.
 
+   Who pays for this file, and what. It is 2.5 MB, 52,000 lines: every
+   operation at every element type, lane unit and register width, since C
+   under MSVC has neither vector types nor a way to write one definition
+   for all of them.
+
+   - A program with no lowered simd for gets none of it. The compiler
+     writes the file into a program's C, after runtime.h, only where it
+     lowered a loop (CodeGen::spmdlowered), and never for the JIT.
+   - A program with one gets the sections of the lane units its loops have
+     (LanesFor in main.cpp cuts each #if GS_LANES_U<unit> section it has no
+     use for): 0.6 MB for loops of unit 32, the usual case, on top of a C
+     file of 0.2 MB.
+   - Of that, the C compiler compiles the widths the build has: under
+     clang, whose lanes are runtime.h's vector extensions, none (the #if
+     below); elsewhere the translation unit's width and the versions'
+     (three by default, one with goose --simd <level>). Every function is
+     static and either inlined or unreferenced, so the program holds what
+     its loops call and nothing else. One width of unit 32 costs cl about
+     15 ms to read.
+   - What costs is the loop: its body is these functions inlined, once per
+     version. A small kernel (Mandelbrot) takes cl 0.46 s by default
+     against 0.34 s with the loop left scalar (-DGS_SPMD=0). A large one
+     takes far longer: bench/spmd's volume kernel builds in 6.1 s by
+     default, 2.5 s with --simd avx512 (one version) and 0.9 s scalar;
+     clang takes about 1 s each way.
+   - The compiler embeds the file (runtime_inline.h), which is 2.5 of its
+     executable's 8.7 MB.
+
+   Having the compiler emit only the operations a program's loops use
+   would remove the first three costs and move this generator into it;
+   docs/design/child_threads.md, section 8, has that as an open item.
+
    A vector is the registers its lanes fill, the low part of one 128-bit
    register where they fill less, and a struct of registers where they fill
    several. A mask is a register of the unit's lane width, all ones or zero

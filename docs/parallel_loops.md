@@ -34,6 +34,7 @@ measurements.
 7. [Examples](#7-examples)
 8. [A checklist](#8-a-checklist)
 9. [What is not there yet](#9-what-is-not-there-yet)
+10. [What it costs to build](#10-what-it-costs-to-build)
 
 ---
 
@@ -1219,3 +1220,31 @@ The independence of the iterations is checked, where a `foreach` that
 races is the programmer's bug. And the loop has no meaning beyond the
 plain loop's: there is no `programIndex`, no lane-level operation in the
 source, and no fast-math, so the results are the scalar loop's bits.
+
+---
+
+## 10. What it costs to build
+
+A program without these loops pays nothing for them. One that has them
+pays in a build, in three places; `goose check` and `goose run` make no
+lanes and are not affected.
+
+* **Code size.** A function with a `simd for` is in the executable once
+  per instruction set. The Mandelbrot program above is 6 KB larger for it
+  (189 KB against 183, under MSVC). A program whose marked loops are large
+  grows by more: the volume renderer of `bench/spmd` is 290 KB by default
+  and 215 KB built with `--simd avx512`, which leaves one copy.
+* **C compile time.** A lowered loop is vector code several times the size
+  of its scalar loop, compiled once per version. clang and gcc hardly
+  notice. MSVC does: that renderer takes it 6.1 s to build by default,
+  2.5 s with `--simd avx512`, and 0.9 s with its loops left scalar. Most
+  loops are far smaller, and Mandelbrot builds in 0.56 s against 0.47.
+* **The lane operations.** MSVC's C has no vector types, and gcc's are
+  slow at part of what lanes need, so for those two the operations are x86
+  intrinsics: a generated header of 2.5 MB that is part of the compiler,
+  where clang needs a few hundred lines of macros. A program gets none of
+  it unless it has a lowered `simd for`, and then only the sections for the
+  lane widths its loops use: about 0.6 MB of C for loops over 32-bit
+  values, which adds a tenth of a second to MSVC's compile by default and
+  15 ms where `--simd` names one level, and of which the executable holds
+  only what the loops call. Under clang the preprocessor skips it.

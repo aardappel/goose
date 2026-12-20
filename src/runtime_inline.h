@@ -253,7 +253,7 @@ R"GSRT(enum {
     GS_E_ARRAYSLICE,   /* a nonempty slice is not wholly inside the array */
     GS_E_SPANTREE,     /* a stdlib slice_pool's nodes and tree are no span tree */
     GS_E_CORODONE,     /* resume of a coroutine that has finished */
-    GS_E_COROSTATE,    /* resume of a coroutine that is running, or of a corrupt frame */
+    GS_E_COROSTATE,    /* resume of a corrupt coroutine frame */
     GS_E_COROANSWER,   /* a resume passed an answer the coroutine's yield does not accept */
     GS_E_CHUNK,        /* chunk(k, n) with k outside 0..n, or n not positive */
     GS_E_CHUNKBOUNDS,  /* chunk_at's bounds are not non-decreasing inside the array */
@@ -2426,7 +2426,8 @@ R"GSRT(/* Byte search behind std's find_any and find_pair (runtime_impl.h): the
    (i + d < n); -1 if there is none. A set is std's ByteSet. */
 GS_API int64_t gs_scan_any(const uint8_t *p, int64_t n, const void *set);
 GS_API int64_t gs_scan_pair(const uint8_t *p, int64_t n, const void *a, int64_t d,
-                            const void *b);)GSRT"
+                            const void *b);
+)GSRT"
     ) },
     { "runtime_impl.h", string_view(
 R"GSRT(/* Goose runtime — what runtime.h declares and leaves to the runtime: aborts,
@@ -2459,7 +2460,7 @@ R"GSRT(static const char *gs_errmsgs[] = {
     "slice not within this array",
     "slice pool span tree is corrupt",
     "resume of a coroutine that has finished",
-    "resume of a coroutine that is running, or whose frame is corrupt",
+    "resume of a corrupt coroutine frame",
     "a coroutine was resumed with an answer its yield does not accept",
     "chunk index out of range",
     "chunk_at bounds are not non-decreasing within the array",
@@ -3181,18 +3182,20 @@ R"GSRT(/* The smallest a region gets before a refusal is fatal. */
 #define GS_REGION_MIN (1u << 20)
 
 )GSRT"
+R"GSRT(static size_t gs_region_limit(size_t cap);  /* runtime_threads.h */
+
+)GSRT"
 R"GSRT(/* A region of the size new ones currently get. Where the platform refuses
    one, every region from then on is half as large, in whole pages, down to
    GS_REGION_MIN: a smaller region is always safe, since the checks the
    compiler leaves out assume no more than GS_STACK_RESERVE bytes in a
    stack, and the guard gap behind a smaller one aborts growth that much
-   sooner. Workers racing through a refusal may each halve the size once
-   more than needed, or restore a larger one for a moment; it only ever
-   settles downward. */
+   sooner. A worker retrying a reservation observes any smaller limit
+   another worker has found in the meantime. */
 GS_API uint8_t *gs_reserve_region(gs_stack *stack) {
     if (gs_nregions >= gs_regions_cap)
         gs_panic("too many data stack regions");
-    size_t usable = gs_region_usable;
+    size_t usable = gs_region_limit(gs_region_reserve);
     uint8_t *p;
     for (;;) {
         p = gs_os_reserve(usable, usable + gs_region_gap);
@@ -3200,7 +3203,7 @@ GS_API uint8_t *gs_reserve_region(gs_stack *stack) {
         if (usable <= GS_REGION_MIN) gs_panic("cannot reserve data stack address space");
         usable /= 2;
         usable -= usable % gs_region_page;
-        gs_region_usable = usable;
+        usable = gs_region_limit(usable);
     }
     long i = gs_nregions;
     gs_regions[i].base = p;
@@ -4473,6 +4476,8 @@ R"GSRT(GS_API void gs_rt_start(int argc, char **argv, uint64_t reserve, uint64_t
         int64_t spare = total > (uint64_t)INT64_MAX ? INT64_MAX : (int64_t)total;
         spare -= mainregions;
         gs_thread_cap = spare > workerregions ? spare / workerregions : 1;
+    } else {
+        gs_thread_cap = INT64_MAX;
     }
     // Unbuffered stdout: output is never lost to an abort or a killed run,
     // and interleaves correctly with stderr diagnostics. Revisit if print
@@ -4882,9 +4887,10 @@ R"GSRT(GS_API void gs_stack_stats(int64_t stacks) {
     char who[40], reserve[40], budget[40];
     if (gs_current_thread_id < 0) snprintf(who, sizeof who, "main");
     else snprintf(who, sizeof who, "worker %lld", (long long)gs_current_thread_id);
-    *gs_size(reserve, gs_region_usable) = 0;
+    size_t usable = gs_region_limit(gs_region_reserve);
+    *gs_size(reserve, usable) = 0;
     *gs_size(budget, gs_stack_budget) = 0;
-    uint64_t per = gs_region_usable + gs_region_gap;
+    uint64_t per = usable + gs_region_gap;
     char cap[64];
     if (gs_workerregions > 0)
         snprintf(cap, sizeof cap, "a worker %lld, thread cap %lld", (long long)gs_workerregions,
@@ -5324,6 +5330,22 @@ GS_API void gs_qfree(gs_queue *q) {
 
 )GSRT"
 R"GSRT(#endif  /* GS_NEED_THREADS */
+
+)GSRT"
+R"GSRT(/* The reservation limit only decreases during a program. No lock is held
+   while asking the OS for the region itself. */
+static size_t gs_region_limit(size_t cap) {
+    #if GS_NEED_THREADS
+        static gs_mutex mutex = GS_MUTEX_INIT;
+        gs_mutex_lock(&mutex);
+    #endif
+    if (cap < gs_region_usable) gs_region_usable = cap;
+    size_t usable = gs_region_usable;
+    #if GS_NEED_THREADS
+        gs_mutex_unlock(&mutex);
+    #endif
+    return usable;
+}
 
 )GSRT"
 R"GSRT(#if GS_PAR
@@ -7917,6 +7939,41 @@ R"GSRT(   The same operations as the vector-extension implementation in runtime.
    is compiled where it is the translation unit's (GS_VBITS_BASE) and where
    a function's version needs it (GS_SIMD_HAS, runtime.h), its functions
    then built for that version's target.
+
+)GSRT"
+R"GSRT(   Who pays for this file, and what. It is 2.5 MB, 52,000 lines: every
+   operation at every element type, lane unit and register width, since C
+   under MSVC has neither vector types nor a way to write one definition
+   for all of them.
+
+)GSRT"
+R"GSRT(   - A program with no lowered simd for gets none of it. The compiler
+     writes the file into a program's C, after runtime.h, only where it
+     lowered a loop (CodeGen::spmdlowered), and never for the JIT.
+   - A program with one gets the sections of the lane units its loops have
+     (LanesFor in main.cpp cuts each #if GS_LANES_U<unit> section it has no
+     use for): 0.6 MB for loops of unit 32, the usual case, on top of a C
+     file of 0.2 MB.
+   - Of that, the C compiler compiles the widths the build has: under
+     clang, whose lanes are runtime.h's vector extensions, none (the #if
+     below); elsewhere the translation unit's width and the versions'
+     (three by default, one with goose --simd <level>). Every function is
+     static and either inlined or unreferenced, so the program holds what
+     its loops call and nothing else. One width of unit 32 costs cl about
+     15 ms to read.
+   - What costs is the loop: its body is these functions inlined, once per
+     version. A small kernel (Mandelbrot) takes cl 0.46 s by default
+     against 0.34 s with the loop left scalar (-DGS_SPMD=0). A large one
+     takes far longer: bench/spmd's volume kernel builds in 6.1 s by
+     default, 2.5 s with --simd avx512 (one version) and 0.9 s scalar;
+     clang takes about 1 s each way.
+   - The compiler embeds the file (runtime_inline.h), which is 2.5 of its
+     executable's 8.7 MB.
+
+)GSRT"
+R"GSRT(   Having the compiler emit only the operations a program's loops use
+   would remove the first three costs and move this generator into it;
+   docs/design/child_threads.md, section 8, has that as an open item.
 
 )GSRT"
 R"GSRT(   A vector is the registers its lanes fill, the low part of one 128-bit
