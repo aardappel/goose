@@ -5232,20 +5232,35 @@ R"GSRT(#if GS_PAR
 )GSRT"
 R"GSRT(/* ---------------------------------------------------------------------------
    The pool par for forks onto (runtime.h). One fork at a time: the forking
-   thread writes the job, bumps the generation and wakes the pool, runs chunk
-   0 itself, then waits for the others' acknowledgements. A pool thread
-   waits for a new generation, spinning before it parks, takes the chunk of
-   its index, and counts itself done. The job is read after the generation
-   it belongs to, and the forker reads the chunks' writes after the count:
-   the generation is written with release and read with acquire, so is the
-   count, and the parking lock orders the rest. gs_inpar marks a thread
-   inside a fork, a pool thread for good and the forker for the fork's
-   duration: a par for reached there runs its loop in place. */
+   thread makes the generation odd, writes the job, makes the generation
+   even and wakes the pool, runs chunk 0 itself, then waits for the others'
+   acknowledgements. A pool thread waits for an even generation it has not
+   taken, spinning before it parks, copies the job, takes the chunk of its
+   index, and counts itself done.
+
+)GSRT"
+R"GSRT(   A thread takes the copy only if the generation is still the one it read
+   before copying (gs_pool_take). A fork with fewer chunks than threads ends
+   without the threads it has no chunk for, so one of those may still be
+   between reading the generation and reading the job when the next fork
+   writes its own: without the test it would run a chunk of that fork under
+   the generation before, and again once it saw the new one, and the
+   forker, counting to an exact number, would wait for ever or return while
+   a chunk still ran. The fences order the generation against the job on
+   machines that reorder plain reads and writes.
+
+)GSRT"
+R"GSRT(   The forker reads the chunks' writes after the count: the generation is
+   written with release and read with acquire, so is the count, and the
+   parking lock orders the rest. gs_inpar marks a thread inside a fork, a
+   pool thread for good and the forker for the fork's duration: a par for
+   reached there runs its loop in place. */
 
 )GSRT"
 R"GSRT(#ifdef _WIN32
 #define gs_atomic_inc(p)      InterlockedIncrement64((volatile LONGLONG *)(p))
 #define gs_atomic_store(p, v) InterlockedExchange64((volatile LONGLONG *)(p), (v))
+#define gs_atomic_fence()     MemoryBarrier()
 #define gs_cpu_relax()        YieldProcessor()
 /* The waits poll with plain loads: a locked read-modify-write in a spin
    loop writes the line, and thirty threads doing so to one word stall one
@@ -5265,6 +5280,7 @@ static int64_t gs_atomic_load(volatile int64_t *p) {
 #define gs_atomic_inc(p)      __atomic_add_fetch((p), 1, __ATOMIC_ACQ_REL)
 #define gs_atomic_load(p)     __atomic_load_n((p), __ATOMIC_ACQUIRE)
 #define gs_atomic_store(p, v) __atomic_store_n((p), (v), __ATOMIC_RELEASE)
+#define gs_atomic_fence()     __atomic_thread_fence(__ATOMIC_SEQ_CST)
 #if defined(__x86_64__) || defined(__i386__)
 #define gs_cpu_relax()        __asm__ __volatile__("pause")
 #elif defined(__aarch64__)
@@ -5283,7 +5299,7 @@ R"GSRT(typedef struct {
 
 )GSRT"
 R"GSRT(static struct {
-    int64_t generation;     /* bumped per fork; a pool thread waits for a change */
+    int64_t generation;     /* two per fork, odd while its job is written; a pool thread waits for a new even one */
     int64_t done;           /* pool threads done with the current fork */
     int64_t threads;        /* pool threads; -1 until the first fork sizes the pool */
     int64_t spin;           /* iterations a waiter spins before parking */
@@ -5303,6 +5319,36 @@ R"GSRT(static void gs_par_chunk(const gs_par_job *job, int64_t c, int64_t *lo, i
 }
 
 )GSRT"
+R"GSRT(/* Waits for a fork after generation `seen` and copies its job: the
+   generation, which is the job's as long as it has not moved on since it
+   was read. The copy reads through a volatile, so that it is made here and
+   not where a field is used. */
+static int64_t gs_pool_take(int64_t seen, gs_par_job *job) {
+    int64_t spun = 0;
+    for (;;) {
+        int64_t g;
+        while (((g = gs_atomic_load(&gs_pool.generation)) == seen || (g & 1)) && spun < gs_pool.spin) {
+            spun++;
+            gs_cpu_relax();
+        }
+        if (g == seen || (g & 1)) {
+            gs_mutex_lock(&gs_pool.mutex);
+            while ((g = gs_atomic_load(&gs_pool.generation)) == seen || (g & 1))
+                gs_cond_wait(&gs_pool.wake, &gs_pool.mutex);
+            gs_mutex_unlock(&gs_pool.mutex);
+        }
+        const volatile gs_par_job *src = &gs_pool.job;
+        job->body = src->body;
+        job->env = src->env;
+        job->lo = src->lo;
+        job->hi = src->hi;
+        job->chunks = src->chunks;
+        gs_atomic_fence();
+        if (gs_atomic_load(&gs_pool.generation) == g) return g;
+    }
+}
+
+)GSRT"
 R"GSRT(#ifdef _WIN32
 static DWORD WINAPI gs_pool_main(LPVOID p)
 #else
@@ -5313,19 +5359,8 @@ static void *gs_pool_main(void *p)
     int64_t seen = 0;
     gs_inpar = 1;
     for (;;) {
-        int64_t spun = 0;
-        while (gs_atomic_load(&gs_pool.generation) == seen && spun < gs_pool.spin) {
-            spun++;
-            gs_cpu_relax();
-        }
-        if (gs_atomic_load(&gs_pool.generation) == seen) {
-            gs_mutex_lock(&gs_pool.mutex);
-            while (gs_atomic_load(&gs_pool.generation) == seen)
-                gs_cond_wait(&gs_pool.wake, &gs_pool.mutex);
-            gs_mutex_unlock(&gs_pool.mutex);
-        }
-        seen = gs_atomic_load(&gs_pool.generation);
-        gs_par_job job = gs_pool.job;
+        gs_par_job job;
+        seen = gs_pool_take(seen, &job);
         int64_t c = index + 1;
         if (c >= job.chunks) continue;   /* A fork with fewer chunks than threads. */
         int64_t lo, hi;
@@ -5418,6 +5453,11 @@ R"GSRT(GS_API void gs_par_for(gs_par_fn body, void *env, int64_t lo, int64_t hi)
         return;
     }
     gs_inpar = 1;
+    /* Odd while the job is written: no pool thread takes a job then, and
+       one that read the generation before finds it changed. */
+    int64_t generation = gs_pool.generation;
+    gs_atomic_store(&gs_pool.generation, generation + 1);
+    gs_atomic_fence();
     gs_pool.job.body = body;
     gs_pool.job.env = env;
     gs_pool.job.lo = lo;
@@ -5425,7 +5465,7 @@ R"GSRT(GS_API void gs_par_for(gs_par_fn body, void *env, int64_t lo, int64_t hi)
     gs_pool.job.chunks = chunks;
     gs_atomic_store(&gs_pool.done, 0);
     gs_mutex_lock(&gs_pool.mutex);
-    gs_atomic_store(&gs_pool.generation, gs_pool.generation + 1);
+    gs_atomic_store(&gs_pool.generation, generation + 2);
     gs_cond_broadcast(&gs_pool.wake);
     gs_mutex_unlock(&gs_pool.mutex);
     int64_t clo, chi;
