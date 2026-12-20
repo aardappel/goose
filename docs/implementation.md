@@ -3580,7 +3580,9 @@ of a `return ... from` below the body, the target needs nothing of itself
 **`return ... from`** (`CheckReturn`, §7.9): the target resolves in the
 returning function's definition context (a nested function in scope, else
 the overload set) and is the innermost frame whose function is in that
-set. Every specialization in between records the target in `needs`, and
+set. The search stops at a `thread_fn` (`PathStart`): its body is checked at
+the spawn that reaches it, but the spawning program's calls do not enclose
+it. Every specialization in between records the target in `needs`, and
 every path by which a specialization was later reused (`neededges`) is
 re-validated against it (`ValidateNeeds`, `AddNeed`). A long-distance
 return from a named function may carry only references rooted at globals

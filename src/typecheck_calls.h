@@ -3036,6 +3036,14 @@ void TypeCheck::NeedOnPath(FnSpec *spec, FnSpec *t, Node *at, int n, F step) {
     for (auto i = found + 1; i < n; i++) AddNeed(step(i).second, t);
 }
 
+// The frame the current call path starts at: a thread_fn is checked at the
+// spawn that reaches it, but no call of the spawning program encloses it.
+inline size_t TypeCheck::PathStart() const {
+    for (auto i = frames.size(); i-- > 0;)
+        if (frames[i].sf && !frames[i].isfunval && frames[i].sf->isthread) return i;
+    return 0;
+}
+
 // `return from` targets recorded by a callee must be live on every
 // compile-time call path (§7.9); cached reuse re-validates here.
 inline void TypeCheck::ValidateNeeds(FnSpec *spec, Node *callnode) {
@@ -4246,7 +4254,8 @@ inline void TypeCheck::CheckReturn(Return *r) {
         auto targets = LookupLocalFns(r->from, env);
         if (targets.empty()) targets = ast.LookupFunctions(r->from, r->ns);
         if (targets.empty()) Error(r, cat("return from ", r->from, ": unknown function"));
-        for (auto i = (int)frames.size() - 1; i >= 1 && tf < 0; i--) {
+        auto start = max(1, (int)PathStart());
+        for (auto i = (int)frames.size() - 1; i >= start && tf < 0; i--) {
             if (frames[i].isfunval || !frames[i].sf) continue;
             for (auto t : targets) if (frames[i].sf == t) tf = i;
         }

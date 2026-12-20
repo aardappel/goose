@@ -4309,7 +4309,8 @@ error: line 1: bad age
 * **It is checked statically.** Every call of a function containing
   `return … from load` must lie within a call of `load`, which the
   whole-program compiler verifies in call-graph order, so no such return
-  goes uncaught at run time.
+  goes uncaught at run time. A worker is not within the calls around its
+  `thread_spawn`.
 * **Each frame checks a hidden discriminant** instead of unwinding the stack.
   After a call, each frame on the path checks a flag and returns immediately
   when propagating; normal epilogues run, so every data stack restores itself.

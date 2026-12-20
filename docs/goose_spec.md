@@ -3602,7 +3602,9 @@ lightweight "exception" mechanism (e.g. a deep parser/loader error doing
 Semantics and implementation:
 
 * Validity is checked statically in call-graph order: every call site of the
-  returning function must lie within the dynamic extent of an `f` call.
+  returning function must lie within the dynamic extent of an `f` call. A
+  `thread_fn` starts a call path of its own (§11.2): the calls around a spawn
+  do not enclose the worker.
 * Each function on a path between `f` and the `return from` gains a hidden
   return discriminant: "result is for my caller" vs "propagate for target
   `f`" (an enum when multiple targets are possible). Callers check it and
