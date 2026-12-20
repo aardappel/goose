@@ -4208,8 +4208,36 @@ inline void TypeCheck::CheckParBody(ForLoop *x, ParBody &pb) {
                 }
         }
     }
-    for (auto &[v, uses] : pb.freeuses) {
-        if (uses.empty()) continue;
+    // The first conflict found is the one reported: the captured variables
+    // are taken in the order of their first uses and the written roots in
+    // that of their declarations, parameters first, so that the report does
+    // not depend on where the checker's records lie in memory.
+    auto before = [](const Line &a, const Line &b) {
+        if (a.fileidx != b.fileidx) return a.fileidx < b.fileidx;
+        return a.line != b.line ? a.line < b.line : a.col < b.col;
+    };
+    vector<VarDef *> written(pb.written.begin(), pb.written.end());
+    std::stable_sort(written.begin(), written.end(), [&](VarDef *a, VarDef *b) {
+        auto ia = IsClassRoot(a) ? ClassParam(a) : 1 << 30;
+        auto ib = IsClassRoot(b) ? ClassParam(b) : 1 << 30;
+        if (ia != ib) return ia < ib;
+        if (before(a->line, b->line) || before(b->line, a->line)) return before(a->line, b->line);
+        return a->name < b->name;
+    });
+    using Uses = pair<VarDef *, const vector<Node *> *>;
+    auto inorder = [&](const map<VarDef *, vector<Node *>> &m) {
+        vector<Uses> out;
+        for (auto &[v, uses] : m)
+            if (!uses.empty()) out.push_back({ v, &uses });
+        std::stable_sort(out.begin(), out.end(), [&](const Uses &a, const Uses &b) {
+            auto la = (*a.second)[0]->line, lb = (*b.second)[0]->line;
+            if (before(la, lb) || before(lb, la)) return before(la, lb);
+            return a.first->name < b.first->name;
+        });
+        return out;
+    };
+    for (auto &[v, usesp] : inorder(pb.freeuses)) {
+        auto &uses = *usesp;
         if (auto op = pb.Reduction(v)) {
             for (auto u : uses)
                 if (!pb.reductionwrites.count(u))
@@ -4224,7 +4252,7 @@ inline void TypeCheck::CheckParBody(ForLoop *x, ParBody &pb) {
         } else {
             roots.push_back(v);
         }
-        for (auto w : pb.written)
+        for (auto w : written)
             for (auto r : roots) {
                 if (!MayAlias(r, w)) continue;
                 if (r == w)
@@ -4242,9 +4270,9 @@ inline void TypeCheck::CheckParBody(ForLoop *x, ParBody &pb) {
     }
     // A read through a reference or slice loaded out of storage reaches
     // what no iteration owns (ParLoaded): it must be nothing they write.
-    for (auto &[r, uses] : pb.loadeduses) {
-        if (uses.empty()) continue;
-        for (auto w : pb.written) {
+    for (auto &[r, usesp] : inorder(pb.loadeduses)) {
+        auto &uses = *usesp;
+        for (auto w : written) {
             if (!MayAlias(r, w)) continue;
             auto both = r != w && IsClassRoot(r) && IsClassRoot(w);
             Error(uses[0], cat("this reads through a reference or slice loaded out of storage, "
