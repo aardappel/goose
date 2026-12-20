@@ -6702,9 +6702,9 @@ A marked loop (spec §11.3, `ForLoop::par`) is checked by the rules in
   one (a varying condition or bound, a `break`, `continue` or `return` under
   one), and the lane unit `U`, the narrowest varying number's width but at
   least a quarter of the widest's. It admits the loop or names what it does
-  not lower, and a loop not lowered keeps the pragma;
-  `GOOSE_SPMD_REPORT=1` prints either per loop, and `GOOSE_SPMD=0` lowers
-  none. `Spmd::Emit` writes a subtree that is uniform throughout through
+  not lower, and a loop not lowered keeps the pragma; `--simd-report`
+  (`GOOSE_SPMD_REPORT=1` in the environment does the same) prints either
+  per loop, and `GOOSE_SPMD=0` lowers none. `Spmd::Emit` writes a subtree that is uniform throughout through
   the scalar emitter (`cg.GenStmt`, `cg.GenVal`; under a mask, behind an
   "any lane?" test where it could abort), and the rest itself, each vector
   operation into a C temporary. A statement runs under a mask, a C variable
@@ -6784,8 +6784,8 @@ A marked loop (spec §11.3, `ForLoop::par`) is checked by the rules in
   its narrowing relied on (`EntryTest`), and behind that as it is without
   them, which runs whatever the first left, all of it where the test
   fails. Nothing is limited: past 2^30 the same loop runs in 64-bit lanes.
-  `GOOSE_SPMD_REPORT=1` names each value that stays in 64-bit lanes with
-  its line and the reason, and what the entry test tests.
+  The report names each value that stays in 64-bit lanes with its line
+  and the reason, and what the entry test tests.
   `GOOSE_SPMD_RANGES=0` narrows nothing, `GOOSE_SPMD_ENTRY=0` fails every
   entry test, and `GOOSE_SPMD_RANGECHECK=1` tests each recorded interval
   where the lowered loop computes the value, under the mask the scalar
@@ -6803,8 +6803,8 @@ A marked loop (spec §11.3, `ForLoop::par`) is checked by the rules in
   inline, one of several results say; a `match` on a varying value) runs
   lane by lane through the scalar emitter, on C copies of the lanes'
   variables it names, which are stored back where it can write them
-  (`PerLane`), provided no jump leaves it; `GOOSE_SPMD_REPORT=1` names each
-  such statement. A loop over a uniform sequence runs inside the body as
+  (`PerLane`), provided no jump leaves it; the report names each such
+  statement, and each extern called once per lane. A loop over a uniform sequence runs inside the body as
   the scalar loop binds it.
 
   The lane layer is GCC's vector extensions under clang (and gcc off

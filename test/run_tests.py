@@ -2816,6 +2816,18 @@ def main():
         code, out, err = tc.run_capture([exe, "check", "--no-bce", nobce])
         checks.append(("check --no-bce, a checkfree fn", code == 0 and
                        "checkfree is not verified under --no-bce" in err, out + err))
+        # --simd-report says of each simd for whether it was lowered to lanes,
+        # and names a C function that is called once per lane.
+        simdrep = gendir / "verbs_simd_report.goose"
+        tc.write_text(simdrep, "import math;\n"
+                               "fn wave(out: f32[:], f: f32) {\n"
+                               "    simd for &y, i in out { y = sin(i * f); }\n"
+                               "}\n"
+                               "fn main() { var a: f32[>..] = [0.0, 0.0]; wave(a, 0.5); print(a[1]); }\n")
+        code, out, err = tc.run_capture([exe, "check", "--simd-report", simdrep])
+        checks.append(("check --simd-report", code == 0 and not out and
+                       ":3: simd for: lowered, unit 32" in err and
+                       "a call per lane (line 3): `sin`" in err, out + err))
         # The help: `goose --help` on the commands, `goose <command> --help`
         # and `goose help <topic>` on each, which between them name every
         # option the driver reads, but for the hidden shader ones.

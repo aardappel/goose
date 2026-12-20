@@ -831,6 +831,7 @@ R"(  --stats               Print what the compile did: the declarations parsed,
                         take, and the cap that puts on hardware_threads().
   --no-bce              Keep every bounds check.
   --bce-lines           Report the bounds checks elided and kept on each line.
+  --simd-report         Report how each simd for was lowered to lanes, or why not.
   --specs               Print the specializations of each function.
 )";
 
@@ -1627,6 +1628,7 @@ int Main(int argc, char **argv) {
     auto nocgen = false;
     auto roundtrip = false, multitest = false;
     auto nobce = false, bcetest = false, bcelines = false, norfcheck = false;
+    auto simdreport = false;
     auto noelide = false;
     auto stacks = false;
     auto stats = false;
@@ -1694,6 +1696,7 @@ int Main(int argc, char **argv) {
         else if (arg == "--no-bce") nobce = true;
         else if (arg == "--bce-test") bcetest = true;
         else if (arg == "--bce-lines") bcelines = true;
+        else if (arg == "--simd-report") simdreport = true;
         // Unsound; a measurement aid only (see CodeGen::norfcheck).
         else if (arg == "--unsafe-no-rf-check") norfcheck = true;
         // A reference for testing (see CodeGen::noelide).
@@ -2080,7 +2083,7 @@ int Main(int argc, char **argv) {
         }
         // --stacks needs the generated program's bounds, so --check runs
         // the backend for them and writes nothing.
-        if (nocgen && !stacks) return 0;
+        if (nocgen && !stacks && !simdreport) return 0;
         // Sidecar headers share --include's position after generated types.
         // They belong to every loaded package, not just those with a native
         // part: a header-only adapter needs no separate compilation or loading.
@@ -2109,7 +2112,7 @@ int Main(int argc, char **argv) {
             if (string_view(rf.name) == "runtime_ext.h") runtime_ext_text = rf.text;
         auto stackcfg = StackConfigOf(cdefines);
         CodeGen cg(ast, runtime_ext_text, norfcheck, library, shared,
-                   stackcfg.maxstacks, noelide, debuginfo, splitn > 1);
+                   stackcfg.maxstacks, noelide, debuginfo, splitn > 1, simdreport);
         if (stacks) cg.StackReport(msgs, stackcfg);
         // The packages whose native parts the program needs, which a JIT
         // run takes functions from and a build links: its own, when it has

@@ -2445,6 +2445,8 @@ struct Spmd {
         }
         if (std::find(cg.usedexterns.begin(), cg.usedexterns.end(), sp) == cg.usedexterns.end())
             cg.usedexterns.push_back(sp);
+        cg.SpmdNote(loop, cat("a call per lane (line ", c->line.line, "): `", sp->sf->name,
+                              "` is an extern fn the lanes have no operation for"));
         // Each argument's value as it is before a later one runs.
         vector<string> av;
         for (size_t i = 0; i < an.size(); i++) {
