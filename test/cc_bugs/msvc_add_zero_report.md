@@ -1,4 +1,9 @@
-# Draft: Developer Community report (not filed)
+# Developer Community 11197796
+
+Filed December 20 2026 as
+[Developer Community 11197796](https://developercommunity.visualstudio.com/t/O1-O2-fold-_mm_add_pd_mm_setzero_pd/11197796),
+with the text below. The site's search that day showed no report of the
+fold.
 
 Found December 18 2026 by differential fuzzing of generated C over the
 SSE2/AVX intrinsics lane layer: seed 8100254 of `--features all` (0 +

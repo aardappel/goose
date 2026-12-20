@@ -1,4 +1,10 @@
-# Draft: Developer Community report (not filed)
+# Developer Community 11197795
+
+Filed December 20 2026 as
+[Developer Community 11197795](https://developercommunity.visualstudio.com/t/MSVC-1950-to-1952-O2:-16-byte-reload/11197795),
+with the text below. The site's search that day showed one report of the
+same shape, 11191096, which is a regression of 19.52 under /arch:AVX2 and
+marked fixed pending release; the last paragraph says how this one differs.
 
 Found December 18 2026 in the SSE2 intrinsics layer of a code generator: a
 lane of a vector set by storing it to an array, writing one element and
@@ -86,3 +92,8 @@ cl 19.44.35229 right; 19.51.36260 and the 19.52.36725 preview wrong.
 
 **Workaround.** `/d2ssa-cse-` (or `/d2SSAOptimizer-`) restores the right
 result.
+
+**Possibly related.** 11191096 (lanes of a 256-bit vector set one by one
+through memcpy lost at /O2 /arch:AVX2, a regression in 19.52, fixed pending
+release) has the same shape. This one differs in what it needs: it is wrong
+without /arch as well, and in the released 19.50 and 19.51.

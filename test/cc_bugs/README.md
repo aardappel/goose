@@ -105,8 +105,9 @@ entry here, the comment at each site, and a fixture that fails without it.
   loop: the reload returns the lanes of the older, wider store. Only
   vector code has the shape.
 - **Reproducer:** `msvc_lane_store.c`. Built with `cl /O2` it prints
-  `0 2 0 4 0 6 0 8` where `1 2 3 4 5 6 7 8` is right. The report is
-  drafted in `msvc_lane_store_report.md`, not filed.
+  `0 2 0 4 0 6 0 8` where `1 2 3 4 5 6 7 8` is right. Reported as
+  [Developer Community 11197795](https://developercommunity.visualstudio.com/t/MSVC-1950-to-1952-O2:-16-byte-reload/11197795),
+  whose text is `msvc_lane_store_report.md`.
 - **Workaround:** the lane layer in intrinsics sets one lane of a vector by
   a blend under an index compare (`gen_set`), never by a store, a write
   and a load. `/d2ssa-cse-` also avoids the fault and is not passed.
@@ -129,7 +130,9 @@ entry here, the comment at each site, and a fixture that fails without it.
   `/d2` switch stops it.
 - **Reproducer:** `msvc_add_zero.c`. Built with `cl /O2` it prints
   `8000000000000000 80000000 0000000000000000` where all zeros is right.
-  The report is drafted in `msvc_add_zero_report.md`, not filed.
+  Reported as
+  [Developer Community 11197796](https://developercommunity.visualstudio.com/t/O1-O2-fold-_mm_add_pd_mm_setzero_pd/11197796),
+  whose text is `msvc_add_zero_report.md`.
 - **Workaround:** under MSVC the lane layer in intrinsics builds a float
   splat that may be zero, and a zero, as an integer broadcast of the scalar
   (`GS_XFSPLAT_*`), which cl does not take for a constant, so the add is
