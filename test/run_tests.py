@@ -3107,11 +3107,17 @@ def main():
                                (avx2 is None or has2 == (x86 and avx2)) and has512 == (x86 and avx512),
                                out + err))
             if x86:
+                # What a gcc or clang targets when no flag names a level is
+                # its builder's choice, and some are built to target AVX2:
+                # this compile leaves it out by name.
                 ok, log = cc.compile(gendir / "verbs_simd_avx2.c",
                                      gendir / ("verbs_simd_unflagged" + tc.EXE_SUFFIX), opt=0,
-                                     warn="off", log=gendir / "verbs_simd_unflagged.log")
+                                     warn="off", extra=[] if cc.style == "msvc" else ["-mno-avx2"],
+                                     log=gendir / "verbs_simd_unflagged.log")
                 checks.append(("--simd avx2 C built without AVX2 (refused)",
-                               not ok and "goose --simd" in log, log[:600]))
+                               not ok and "goose --simd" in log,
+                               log[:600] or ("compiled without an error" if ok else
+                                             "the C compiler failed without a message")))
             outs = []
             for level in ("native", "sse2+"):
                 built = gendir / (f"verbs_simd_{level.replace('+', 'p')}" + tc.EXE_SUFFIX)
