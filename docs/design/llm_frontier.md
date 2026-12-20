@@ -401,9 +401,10 @@ added:
 **Method.** A probe build of the compiler records, while the bounds-check
 pass judges a body, every runtime check that body will emit, whether the
 facts at that point discharge it, and a reason code where they do not.
-(It is the `rfc-par-for` tip with one patch to the pass, kept as the local
-branch `frontier-probe`, whose `bench/frontier_probe` has the scripts that
-ran it.) Records are merged by source position, and a site counts as
+(It was the `rfc-par-for` tip of December 2026 with one patch of some 740
+lines to the pass and the scripts that ran it, built to be thrown away and
+not kept: the report of [section 7](#7-order) is what measures this from
+now on.) Records are merged by source position, and a site counts as
 discharged only where it is in every specialization and every inlined
 copy. The probe ran at `-O2` over 1,069 programs: every test that is a
 program (not the error fixtures, and not those that need the graphics,
@@ -2344,7 +2345,7 @@ In this order, though only 6 depends on another (on 1):
 2. **The report** (item 2). The probe's records with a printer, a merge
    over specializations and a lens. *Done when* it reproduces the tables
    of [2.4](#24-what-is-left-at-run-time-measured) from the compiler
-   itself, which retires the probe.
+   itself, as the probe did.
 3. **Loop independence, inferred** (item 3). The rule of
    [4.1](#41-distinct-roots-as-restrict), as an assertion under MSVC and
    GCC and nothing under clang. *Done when* `blur` under MSVC is at the
