@@ -153,6 +153,36 @@ entry here, the comment at each site, and a fixture that fails without it.
 - **Remove when:** a cl release computes the add. Then the `#if` around
   `GS_XFSPLAT_*` gets that version as its bound.
 
+## msvc-vzeroupper-return
+
+- **Compilers:** MSVC 19.44 and 19.51 at /O1 and /O2, in a translation
+  unit built without /arch:AVX or above. The 19.52 preview is right.
+- **Fault:** a function that is not inlined returns a `__m256i` (or any
+  vector wider than 128 bits) and also calls something. cl loads the
+  result into `ymm0` and then emits `vzeroupper` before the `ret`, which
+  clears bits 128 and up of every vector register: the caller gets the low
+  128 bits and zeros. With /arch:AVX2 cl emits no `vzeroupper` and the
+  result arrives whole, so builds for one instruction set never showed it;
+  a version of a function (spec 7.12, 11.3) is AVX2 or AVX-512 code in a
+  unit built for SSE2, which is the case that has it.
+- **Reproducer:** `msvc_vzeroupper_return.c`. Built with `cl /O2` it
+  prints `6 3 2 1 0 0 0 0` where `6 3 2 1 1 1 0 0` is right. No report was
+  drafted: 19.52 no longer has the bug.
+- **Workaround:** in the lane layer's intrinsics, a function that is not
+  inlined (the lane-by-lane ones: a division by a divisor that differs
+  between lanes, a cast with a lane out of range) hands a vector of 256 or
+  512 bits back through a pointer, as `<name>_o`, and the function of the
+  operation's own name is a force-inlined one around it (`Level.fn`). For
+  every C compiler, so that the header is one text.
+- **Sites:** `scripts/gen_spmd_intrin.py`, `src/runtime/runtime_lanes.h`
+- **Test:** `test/codegen/spmd_abort_div.goose` and
+  `test/codegen/spmd_control.goose`, in the suite's default build of each
+  `spmd_*` fixture under cl (`spmd1-versions-msvc`): with the vector
+  returned by value both print other numbers on a CPU with AVX2.
+- **Not covered:** a force-inlined function of the layer that cl declines
+  to inline would return its vector by value.
+- **Remove when:** cl 19.44 and 19.51 no longer have to be supported.
+
 ## msvc-block-local-address
 
 Recorded from the comment at the site; no reproducer was kept.

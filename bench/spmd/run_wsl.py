@@ -21,13 +21,15 @@ runtime's pragma), and
     test/expected/<name>.stderr in its stderr.
 
 Levels: base (x86-64, SSE2), avx2 (-mavx2 -mfma), avx512 (-mavx512f
--mavx512bw -mavx512dq -mavx512vl -mfma).
+-mavx512bw -mavx512dq -mavx512vl -mfma), each with the versions of a function
+capped at it (-DGS_SIMD), and versions: no flags, the version picked at run
+time.
 
 Options:
   --exe <goose.exe>   the compiler under test
   --kernels a,b       only these kernels (default all of them)
   --cc gcc,clang      the C compilers (default both)
-  --levels a,b        the levels (default all three)
+  --levels a,b        the levels (default all four)
   --reps N            timed repetitions inside each program (default 15)
   --rounds N          runs of each program, interleaved (default 2)
   --cpu N             pin every run to this WSL CPU (taskset)
@@ -52,10 +54,15 @@ repo = here.parents[1]
 
 KERNELS = ["mandelbrot", "mandelbrot_i64", "mandelbrot_bound", "branchy", "stencil", "aobench",
            "volume", "options", "noise", "particles", "rayhit"]
+# A function with a `simd for` has a version for each level above the one its
+# C is built for and picks one at run time, so a level's build caps the
+# versions at that level (GS_SIMD): its loops then run that level's lanes on
+# any CPU. `versions` is the default build, where the function chooses.
 LEVELS = {
-    "base": [],
-    "avx2": ["-mavx2", "-mfma"],
+    "base": ["-DGS_SIMD=0"],
+    "avx2": ["-mavx2", "-mfma", "-DGS_SIMD=1"],
     "avx512": ["-mavx512f", "-mavx512bw", "-mavx512dq", "-mavx512vl", "-mfma"],
+    "versions": [],
 }
 CFLAGS = ["-O2"]
 LIBS = ["-lm", "-pthread", "-ldl"]
@@ -240,7 +247,7 @@ def main():
     ap.add_argument("--exe")
     ap.add_argument("--kernels")
     ap.add_argument("--cc", default="gcc,clang")
-    ap.add_argument("--levels", default="base,avx2,avx512")
+    ap.add_argument("--levels", default="base,avx2,avx512,versions")
     ap.add_argument("--reps", type=int, default=15)
     ap.add_argument("--rounds", type=int, default=2)
     ap.add_argument("--cpu", type=int)

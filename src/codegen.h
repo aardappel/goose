@@ -1598,6 +1598,7 @@ struct CodeGen {
     // `simd for` emitted in place (§11.3).
     string SimdHead(const ForLoop *f, const string &head) {
         if (!(f->par & PF_SIMD) || (f->par & PF_PAR)) return head;
+        fnsimd = std::max(fnsimd, SL_CC);
         return cat("GS_SIMD_LOOP\n", string((size_t)ind * 4, ' '), head);
     }
     string AtLeastLeft(TypeExpr *ct, const string &hi, const string &ctr, int k, bool fromzero);
@@ -1857,11 +1858,17 @@ struct CodeGen {
     void ResetFnState();
     string EnsureEr(FnSpec *sp);
     void EmitSpec(FnSpec *sp, bool er = false);
-    // The instruction-set levels above the baseline a simd function has a
+    // The instruction-set levels above the baseline a function may have a
     // version for; runtime.h names them (GS_SIMD_TARGET1, ...).
     static constexpr int SIMD_LEVELS = 2;
-    void EmitSimdVersions(FnSpec *sp, const string &name, const string &params,
-                          const string &fnbody, vector<string> &names);
+    // The `simd for` loops of the function being emitted, which give it
+    // versions (§11.3): none; some, each left to the C compiler's
+    // vectorizer; or at least one lowered to lanes.
+    enum SimdLoops { SL_NONE, SL_CC, SL_LANES };
+    SimdLoops fnsimd = SL_NONE;
+    void EmitSimdVersions(bool declared, bool lowered, const string &linkage, const string &ret,
+                          const string &name, const string &params, const string &fnbody,
+                          vector<string> *names);
 
     // ------------------------------------------------------------------
     // Globals (§11.1): C globals plus dedicated data stacks for nonfixed

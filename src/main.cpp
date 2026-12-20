@@ -831,6 +831,10 @@ R"(  --stats               Print what the compile did: the declarations parsed,
                         take, and the cap that puts on hardware_threads().
   --no-bce              Keep every bounds check.
   --bce-lines           Report the bounds checks elided and kept on each line.
+  --simd level[+]       The instruction set a build's simd for loops and simd
+                        fns are compiled for: sse2, avx2, avx512 or native
+                        (this machine's). With a + after it, that set and the
+                        ones above it, picked at run time (default sse2+).
   --simd-report         Report how each simd for was lowered to lanes, or why not.
   --specs               Print the specializations of each function.
 )";
@@ -1629,6 +1633,9 @@ int Main(int argc, char **argv) {
     auto roundtrip = false, multitest = false;
     auto nobce = false, bcetest = false, bcelines = false, norfcheck = false;
     auto simdreport = false;
+    // --simd: the instruction-set level the program is built for and the
+    // highest it has versions for (ParseSimdLevels).
+    auto simdmin = 0, simdmax = 2;
     auto noelide = false;
     auto stacks = false;
     auto stats = false;
@@ -1697,6 +1704,15 @@ int Main(int argc, char **argv) {
         else if (arg == "--bce-test") bcetest = true;
         else if (arg == "--bce-lines") bcelines = true;
         else if (arg == "--simd-report") simdreport = true;
+        else if (arg == "--simd") {
+            if (i + 1 >= argc || !ParseSimdLevels(argv[i + 1], simdmin, simdmax)) {
+                fprintf(stderr, "--simd takes sse2, avx2, avx512 or native, with a + after it for "
+                                "that instruction set and the ones above it%s%s\n",
+                        i + 1 < argc ? ": " : "", i + 1 < argc ? argv[i + 1] : "");
+                return 1;
+            }
+            i++;
+        }
         // Unsound; a measurement aid only (see CodeGen::norfcheck).
         else if (arg == "--unsafe-no-rf-check") norfcheck = true;
         // A reference for testing (see CodeGen::noelide).
@@ -1869,9 +1885,13 @@ int Main(int argc, char **argv) {
             return 1;
         }
         if (shared) standalone = true;
-        buildopts = BuildOptions { debug, verbose, dryrun, standalone, shared, outname };
+        buildopts = BuildOptions { debug, verbose, dryrun, standalone, shared, outname, simdmin };
         outname.clear();
     }
+    // --simd reaches the C as runtime.h's two macros, whoever compiles it:
+    // the highest level with versions, and the level its flags must give.
+    if (simdmax < 2) cdefines.push_back(cat("GS_SIMD=", simdmax));
+    if (simdmin > 0) cdefines.push_back(cat("GS_SIMD_MIN=", simdmin));
     if (splitn > 1 && (standalone || shared || forcejit ||
                        nocgen || multitest || parseonly || tokens || dump || dumpdocs)) {
         fprintf(stderr, "--split requires a goose build with a separate runtime\n");

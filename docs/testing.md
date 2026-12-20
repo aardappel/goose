@@ -531,7 +531,24 @@ lane layer's vector extensions and with its x86 intrinsics
 them, at `/arch:AVX2` and `/arch:AVX512`, and where the native compiler is
 MSVC builds each again with cl at the three levels, whose lane layer is the
 intrinsics; it holds every build to the one expected output or abort
-message, and fails a fixture in which no loop was lowered.
+message, and fails a fixture in which no loop was lowered. A function with
+a `simd for` has a version for each level above the one its C is built
+for, so each of those builds caps the versions at its own level
+(`-DGS_SIMD`), which keeps it on that level's lanes whatever the machine
+has, and one more build of each fixture is the default one, whose
+functions pick a version at run time. That build is where MSVC compiles
+AVX2 and AVX-512 code into a unit built for SSE2, which no other build
+does (`msvc-vzeroupper-return` in `test/cc_bugs/README.md` showed only
+there). `simd_for_versions` reads the C of `spmd_auto_versions.goose`
+for which functions have versions, and under which test of the runtime's.
+
+`par_for_fork_sizes.goose` alternates forks of two iterations with forks
+of several hundred, twenty thousand times: a pool thread with no chunk in
+the small fork is still on its way to sleep when the large one is
+written, which is the window in which it once took a chunk twice. A chunk
+run twice shows in the fixture's sum, and the count of finished chunks
+overshooting shows as a run that never ends; with the fault, most runs on
+a 32-thread machine did one or the other.
 
 `test/spmd_fuzz.py` is not part of the suite. It checks the lane lowering
 of `simd for` (`docs/design/child_threads.md` §4.11), whose promise is that

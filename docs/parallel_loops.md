@@ -1,9 +1,10 @@
 # Parallel loops: `simd for` and `par for`
 
 A `for` loop whose iterations do not depend on one another can say so with
-one word, and the compiler then runs the iterations side by side: `simd`
-on the lanes of the CPU's vector registers, eight or sixteen iterations at a
-time on one thread, and `par` on the program's threads. The compiler
+a qualifier in front of it, and the compiler then runs the iterations side
+by side: `simd` on the lanes of the CPU's vector registers, eight or sixteen
+iterations at a time on one thread, and `par` on the program's threads. The
+compiler
 checks the claim before it uses it, so a marked loop cannot race, and it
 computes what the plain loop computes, to the bit.
 
@@ -55,14 +56,14 @@ fn main() {
 [0.1875, 0.75, 1.0, 1.0]
 ```
 
-Without the word `simd` this is a loop over the pixels. With it, the
+Without `simd` this is a loop over the pixels. With it, the
 compiler has checked that no iteration reads what another writes, and
 emits the body for a whole register of pixels at a time: four under SSE2,
 eight under AVX2, sixteen under AVX-512. The `min` is a function of the
 standard library with an `if` in it; in the loop it is a compare and a
 select per register, with no branch.
 
-The words go in front of any form of `for`:
+The qualifiers go in front of any form of `for`:
 
 | Loop | Where the iterations run |
 |---|---|
@@ -75,14 +76,14 @@ from them.
 
 **The loop means what the plain loop means.** A marked loop has no
 behaviour of its own. Its results are those of the same loop without the
-word: the same integers, the same floats to the last bit, the same abort
-with the same message if an index is out of bounds. The one exception is a
-float accumulated across iterations, which has to be asked for
-([`reduce var`](#results-that-are-not-per-element)). So the words can be
-added to a working program and taken away again, and the way to debug a
+qualifier: the same integers, the same floats to the last bit, the same
+abort with the same message if an index is out of bounds. The one exception
+is a float accumulated across iterations, which has to be asked for
+([`reduce var`](#results-that-are-not-per-element)). So the qualifiers can
+be added to a working program and taken away again, and the way to debug a
 marked loop is to debug the loop.
 
-**The words are permissions.** Where lanes or threads are not available,
+**The qualifiers are permissions.** Where lanes or threads are not available,
 the loop runs as written: under `goose run`, whose in-process C compiler
 has neither; in a debug build, for the lanes; and with `GOOSE_THREADS=1`,
 for the threads. The program prints the same bytes.
@@ -93,7 +94,7 @@ a compile error that says which line reaches across iterations. Nothing a
 marked loop can do at run time is undefined: there is no race to find
 later and no second lane writing the same element.
 
-Which word to use is a matter of how much work the loop has:
+Which qualifier to use is a matter of how much work the loop has:
 
 * `simd` costs nothing to enter, so it suits a loop of any size: a
   thousand pixels, one row, a small array of particles.
@@ -450,11 +451,10 @@ A lowered loop is at its best when every lane does useful work in every
 instruction. What takes away from that, roughly from the largest effect
 to the smallest:
 
-**The register width.** A loop in an ordinary function runs at the width
-the program was built for, which is 128 bits unless you say otherwise:
-four `f32` lanes. A loop in a `simd fn` runs at the widest the CPU has.
-This is the largest single factor, and [section 5](#5-hardware-and-c-compilers)
-is about it.
+**The register width.** Four `f32` lanes under SSE2, eight under AVX2,
+sixteen under AVX-512. A `simd for` runs at the widest the CPU has unless
+the build says otherwise, and nothing else in this list moves the speed as
+much; [section 5](#5-hardware-and-c-compilers) is about it.
 
 **Calls into C.** `sin`, `cos`, `exp`, `log`, `pow` and the like are the C
 library's, one call per lane. A loop that spends its time there gains
@@ -543,47 +543,67 @@ all lowered.
 
 ### Which of them a loop gets
 
-A program is built for its target's baseline, SSE2 on x86-64, so that it
-runs on every CPU. A `simd for` in an ordinary function is compiled for
-that baseline and nothing more.
+The widest the CPU has. A function with a `simd for` in it is compiled
+once per instruction set, for SSE2, AVX2 and AVX-512 on x86-64, and every
+call of the function runs the widest version the CPU supports. The rest of
+the program is compiled for SSE2, so it runs on every x86-64 CPU. Nothing
+has to be asked for.
 
-A `simd for` in a [`simd fn`](reference.md#17-functions) is compiled once
-per instruction set, and each call of the function picks the widest
-version the CPU supports. So the rule for a hot loop is: **put it in a
-`simd fn`**. The Mandelbrot row loop of
+The function in question is the one the loop's code ends up in. Where the
+compiler inlines a small function with a `simd for` into its caller, the
+caller has the versions. The body of a `par for` is a function of its own
+here, so a `simd for` nested in a `par for` runs at full width on every
+thread. Choosing a version is one test per call of the function, which a
+loop does not notice. A [`simd fn`](reference.md#17-functions) asks for
+the same versions for a function without a `simd for`, whose plain loops
+the C compiler vectorizes.
+
+What this costs is code size: such a function is in the program three
+times. Where the machines a program will run on are known, `--simd` on
+`goose build` gives the choice up for a smaller program:
+
+| Option | The program is compiled for | Versions | It runs on |
+|---|---|---|---|
+| none (`--simd sse2+`) | SSE2 | AVX2 and AVX-512, picked at run time | every x86-64 CPU |
+| `--simd avx2+` | AVX2 | AVX-512, picked at run time | CPUs with AVX2 |
+| `--simd avx2` | AVX2 | none | CPUs with AVX2 |
+| `--simd avx512` | AVX-512 | none | CPUs with AVX-512 |
+| `--simd native` | the widest this machine has | none | this machine and ones like it |
+| `--simd sse2` | SSE2 | none | every x86-64 CPU |
+
+A level above SSE2 goes to the C compiler too (`/arch:AVX2`, `-mavx2`), so
+all of the program is compiled for it, not the marked loops alone, and the
+program stops at startup with a message on a CPU that lacks it. On arm64
+there is the one instruction set, NEON, and the option changes nothing.
+
+The Mandelbrot program of
 [section 7.1](#71-a-loop-inside-the-body-mandelbrot), on a 1021x768
 image, on a 16-core CPU with AVX-512 (a Ryzen 9 9950X3D):
 
 | | clang | MSVC |
 |---|---|---|
-| the plain `for` | 87 ms | 86 ms |
-| `simd for` in a `fn`: SSE2, 4 lanes | 50 ms | 49 ms |
-| `simd for` in a `simd fn`: AVX-512 picked at run time, 16 lanes | 12.9 ms | 17.9 ms |
-| a `par for` over the rows calling that `simd fn`, 29 threads | 1.0 ms | 1.4 ms |
-
-The versions belong to the function the loop is written in. A `simd for`
-inside the body of a `par for` is in a function of its own as far as the
-versions go, so a `simd fn` around the `par for` does not reach it; the
-loop the threads call goes in a `simd fn`, as in the last row above and
-in section 7.1.
+| the plain `for` over the pixels, one thread | 91 ms | 87 ms |
+| `simd for`, built with `--simd sse2`: 4 lanes | 48 ms | 48 ms |
+| `simd for`, built with `--simd avx2`: 8 lanes | 21 ms | 21 ms |
+| `simd for`, the default build: AVX-512 picked at run time, 16 lanes | 12.6 ms | 17.3 ms |
+| with the `par for` over the rows around it, 29 threads | 0.9 ms | 1.2 ms |
 
 ### By C compiler
 
-| C compiler | A lowered `simd for` | `simd fn` versions |
+| C compiler | A lowered `simd for` | Versions |
 |---|---|---|
-| clang, x86-64 | yes | AVX2 and AVX-512, picked at run time |
-| MSVC, x64 | yes | AVX2 and AVX-512, in a program with a lowered loop |
-| gcc, x86-64 | yes | no: the baseline only |
+| clang and gcc, x86-64 | yes | AVX2 and AVX-512, of every function with a `simd for` and every `simd fn` |
+| MSVC, x64 | yes | AVX2 and AVX-512, of every function with a lowered `simd for` |
 | clang and gcc, arm64 | yes, in NEON's 128 bits | none needed: NEON is the baseline |
 | MSVC, arm64 | no: the plain loop | no |
 | `goose run` (the in-process compiler) | no: the plain loop | no |
-| any, in a debug build (`--debug`, `-g`) | no: the plain loop | |
+| any, in a debug build (`--debug`, `-g`) | no: the plain loop | no |
 
-To build a whole program for a wider instruction set under any compiler,
-have `goose` write the C
-([command line §8](command_line.md#8-writing-the-c-yourself)) and compile
-that with `-mavx2` or `/arch:AVX2`. Every `simd for` in it then runs at
-that width, and the program needs a CPU that has it.
+MSVC cannot compile one function for a wider instruction set than the rest
+of its file, so a version there is wider only in the loops the compiler
+lowered itself. A `simd for` it [left to the C compiler](#when-a-loop-is-not-lowered),
+and a `simd fn`, run at the level the program is compiled for under MSVC,
+which `--simd avx2` raises.
 
 ### What to expect
 
@@ -610,8 +630,9 @@ How to read it:
   leaves scalar.
 * **At SSE2 the gain is small, and a branchy body can lose.** Four lanes,
   with selects and lookups done the long way, are not much ahead of a
-  good scalar loop with a branch predictor. This is the other reason for
-  `simd fn`.
+  good scalar loop with a branch predictor. This is why the versions are
+  there without being asked for, and why `--simd sse2` is for a small
+  program and not a fast one.
 * **Straight-line code gains nothing**, because the C compiler vectorizes
   such a loop itself. Nothing is lost either.
 * **A lowered loop never reaches the lane count.** Loads, stores and
@@ -729,8 +750,8 @@ such as `par simd for &y, i in ys { y = a * xs[i] + y; }`. Today the
 compiler leaves the lanes of a `par simd for` to the C compiler, as for
 [any loop it does not lower itself](#when-a-loop-is-not-lowered), which
 is enough for a body like that one. For a body with control flow in it,
-nest the two loops: a `par for` over rows or blocks calling a `simd fn`
-that holds the `simd for`.
+nest the two loops: a `par for` over rows or blocks with a `simd for`
+inside it, as in [Mandelbrot](#71-a-loop-inside-the-body-mandelbrot) below.
 
 ---
 
@@ -742,9 +763,9 @@ bodies are lowered to lanes as written unless the text says otherwise.
 ### 7.1 A loop inside the body: Mandelbrot
 
 Each pixel iterates until it escapes, a different number of steps for
-each. The row loop is a `simd for` in a `simd fn`, so it runs at the
-CPU's widest register, and the rows are spread over the threads; row `j`
-of the image is the `j`-th of `H` chunks of the output.
+each. The pixels of a row are a `simd for`, which runs at the CPU's widest
+register, and the rows are a `par for` around it, spread over the threads;
+row `j` of the image is the `j`-th of `H` chunks of the output.
 
 ```goose
 import std;
@@ -753,30 +774,27 @@ let W = 60;
 let H = 16;
 let MAXITER: i32 = 200;
 
-// One row: how many steps each pixel takes to leave the circle of radius 2.
-simd fn mandel_row(row: i32[:], cy: f32, dx: f32) {
-    simd for &count, i in row {
-        let cx = -2.2 + i * dx;
-        var zr = cx;
-        var zi = cy;
-        var k: i32 = 0;
-        while k < MAXITER && zr * zr + zi * zi <= 4.0 {
-            let t = zr * zr - zi * zi + cx;
-            zi = 2.0 * zr * zi + cy;
-            zr = t;
-            k += 1;
-        }
-        count = k;
-    }
-}
-
+// How many steps each pixel takes to leave the circle of radius 2.
 fn mandelbrot(counts: i32[:]) {
     assert(counts.len == W * H);
     let dx: f32 = 3.2 / W;
     let dy: f32 = 2.4 / H;
     par for j in H {
+        let cy: f32 = -1.2 + (j + 0.5) * dy;
         // Row j is this iteration's run of counts.
-        mandel_row(counts.chunk(j, H), -1.2 + (j + 0.5) * dy, dx);
+        simd for &count, i in counts.chunk(j, H) {
+            let cx = -2.2 + i * dx;
+            var zr = cx;
+            var zi = cy;
+            var k: i32 = 0;
+            while k < MAXITER && zr * zr + zi * zi <= 4.0 {
+                let t = zr * zr - zi * zi + cx;
+                zi = 2.0 * zr * zi + cy;
+                zr = t;
+                k += 1;
+            }
+            count = k;
+        }
     }
 }
 
@@ -1154,19 +1172,20 @@ Last
 
 ## 8. A checklist
 
-* Write the plain loop first and get it right. Then add the word.
+* Write the plain loop first and get it right. Then add the qualifier.
 * Bind what you write: `for &x in xs`, or `a[i]` at the loop's own index,
   or a chunk. Mark the written parameter `distinct` when you read another
   one at other indices.
-* Put a hot `simd for` in a `simd fn`.
 * Run `goose check --simd-report` and read every line that is not
   `lowered`.
 * Keep the numbers of a hot body one width: `f32` with `i32`, `f64` with
   `i64`. Write `as i32` where a float becomes an index or a counter.
 * Keep C's math functions out of hot bodies.
 * `par` only around a millisecond of work or more; `simd` anywhere.
-* For a large array: `par for` over partitions or rows, a `simd fn` with
-  the `simd for` inside.
+* For a large array: `par for` over partitions or rows, with a `simd for`
+  inside.
+* For a machine you know, `goose build --simd native`, or the level by
+  name: no versions, the smallest program.
 * Run with `GOOSE_THREADS=1`, and under `goose run`, when a result looks
   wrong: the loop is then the plain loop, and prints the same bytes.
 
@@ -1184,8 +1203,6 @@ table today.
   the straight-line ones; a branchy body with a sum in it runs scalar.
   Until then, such a body can write a per-element result in a lowered
   loop and add it up in a second, plain one.
-* **Versions without `simd fn`.** A `simd for` in an ordinary function
-  runs at the baseline width ([section 5](#which-of-them-a-loop-gets)).
 * **Fast `sin`, `exp`, `log` and `pow` in lanes.** They are C's, per lane
   ([section 4](#4-what-is-fast)).
 * **Scatters.** A write at a computed index is not the iteration's, in

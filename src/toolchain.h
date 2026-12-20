@@ -338,6 +338,70 @@ inline string NinjaPath() {
     return p;
 }
 
+// --- instruction-set levels ----------------------------------------------------
+
+// The level of the machine the compiler runs on, as a program's runtime
+// finds its own (runtime.h, gs_simd_detect): 0 the target's baseline, 1 AVX2
+// with FMA, BMI1, BMI2, LZCNT and POPCNT, 2 AVX-512 F, BW, CD, DQ and VL as
+// well, each with the operating system saving its registers.
+inline int HostSimdLevel() {
+    #if defined(_M_X64) || defined(__x86_64__)
+        auto cpuid = [](unsigned leaf, unsigned r[4]) {
+            #if defined(_MSC_VER) && !defined(__clang__)
+                int v[4];
+                __cpuidex(v, (int)leaf, 0);
+                for (int i = 0; i < 4; i++) r[i] = (unsigned)v[i];
+            #else
+                __asm__ volatile("cpuid" : "=a"(r[0]), "=b"(r[1]), "=c"(r[2]), "=d"(r[3])
+                                         : "a"(leaf), "c"(0));
+            #endif
+        };
+        unsigned r[4];
+        cpuid(0, r);
+        if (r[0] < 7) return 0;
+        cpuid(1, r);
+        auto need1 = 1u << 27 | 1u << 28 | 1u << 23 | 1u << 12;   // OSXSAVE, AVX, POPCNT, FMA.
+        if ((r[2] & need1) != need1) return 0;
+        #if defined(_MSC_VER) && !defined(__clang__)
+            auto xcr0 = (unsigned)_xgetbv(0);
+        #else
+            unsigned xcr0, xhi;
+            __asm__ volatile("xgetbv" : "=a"(xcr0), "=d"(xhi) : "c"(0));
+            (void)xhi;
+        #endif
+        if ((xcr0 & 0x6) != 0x6) return 0;                        // XMM and YMM state.
+        cpuid(7, r);
+        auto b7 = r[1];
+        auto need7 = 1u << 5 | 1u << 3 | 1u << 8;                 // AVX2, BMI1, BMI2.
+        if ((b7 & need7) != need7) return 0;
+        cpuid(0x80000000u, r);
+        if (r[0] < 0x80000001u) return 0;
+        cpuid(0x80000001u, r);
+        if (!(r[2] & (1u << 5))) return 0;                        // LZCNT.
+        if ((xcr0 & 0xe0) != 0xe0) return 1;                      // Opmask and ZMM state.
+        auto need512 = 1u << 16 | 1u << 17 | 1u << 28 | 1u << 30 | 1u << 31;   // F, DQ, CD, BW, VL.
+        return (b7 & need512) == need512 ? 2 : 1;
+    #else
+        return 0;
+    #endif
+}
+
+// --simd's argument: a level by its x86-64 name (sse2, avx2, avx512) or
+// `native`, this machine's, which a program is then built for and for
+// nothing else, or with a + after it for that level and the ones above it,
+// chosen at run time. `min` is the level the whole program is built for and
+// `max` the highest it has versions for (runtime.h's GS_SIMD).
+inline bool ParseSimdLevels(string_view s, int &min, int &max) {
+    auto up = !s.empty() && s.back() == '+';
+    if (up) s.remove_suffix(1);
+    auto lv = s == "sse2" ? 0 : s == "avx2" ? 1 : s == "avx512" ? 2
+              : s == "native" ? HostSimdLevel() : -1;
+    if (lv < 0) return false;
+    min = lv;
+    max = up ? 2 : lv;
+    return true;
+}
+
 // --- the C toolchain -----------------------------------------------------------
 
 // Fills in what the driver at `cc` says about itself: its version, the

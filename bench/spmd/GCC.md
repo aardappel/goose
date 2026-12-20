@@ -17,7 +17,9 @@ each level, with `-DGS_SPMD=0` (the scalar loop) and `-DGS_SPMD=1` (the
 lowered loop), with Goose's own flags for a Linux build (`cc -O2 <file> -lm
 -pthread -ldl`; contraction is off through the runtime's pragma). Levels:
 base (x86-64, SSE2), `-mavx2 -mfma`, and `-mavx512f -mavx512bw -mavx512dq
--mavx512vl -mfma`.
+-mavx512vl -mfma`, the first two with a function's versions capped at the
+level (`-DGS_SIMD=0` and `1`), which the numbers below predate: when they
+were taken gcc built no versions, and it builds them now, as clang does.
 
 Machine: Ryzen 9 9950X3D, Windows 11, WSL Ubuntu 24.04 with gcc 13.3.0 and
 clang 20.1.8; December 18 2026, branch `spmd-gcc` from 5ae03212. Other

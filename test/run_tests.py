@@ -2612,6 +2612,12 @@ def main():
         # and aborts with the same message. The layer is clang's vector
         # extensions and, with GS_SPMD_INTRIN=1, the x86 intrinsics that are
         # MSVC's, which cl builds at the same levels (ccx, a cl).
+        #
+        # A function with a `simd for` has a version per level above the one
+        # its C is built for and picks one at run time (spec 11.3), so each
+        # of those builds caps the versions at its own level (GS_SIMD) and
+        # runs that level's lanes whatever the machine has. The build after
+        # them is the default one, whose functions choose.
         def clang_spmd(f, ccx=None):
             ccx = ccx or clang
             who = "msvc" if ccx is not clang else "clang"
@@ -2626,21 +2632,27 @@ def main():
                 return
             x86 = platform.machine().lower() in ("x86_64", "amd64")
             msvc = ccx.style == "msvc"
-            levels = [("", [])]
+            levels = [("", [], ["GS_SIMD=0"])]
             if x86 and host_fma():
-                levels.append(("-avx2", ["/arch:AVX2"] if msvc else ["-mavx2", "-mfma"]))
+                levels.append(("-avx2", ["/arch:AVX2"] if msvc else ["-mavx2", "-mfma"],
+                               ["GS_SIMD=1"]))
             if x86 and host_avx512():
                 levels.append(("-avx512", ["/arch:AVX512"] if msvc else
-                               ["-mavx512f", "-mavx512bw", "-mavx512dq", "-mavx512vl", "-mfma"]))
+                               ["-mavx512f", "-mavx512bw", "-mavx512dq", "-mavx512vl", "-mfma"], []))
+            if x86:
+                levels.append(("-versions", [], []))
             layers = [("0", ["GS_SPMD=0"]), ("1", ["GS_SPMD=1"])]
             if x86 and who == "clang":
                 layers.append(("x", ["GS_SPMD_INTRIN=1"]))
-            for tag, flags in levels:
+            for tag, flags, cap in levels:
                 for on, defines in layers:
+                    # MSVC has versions of lowered loops alone.
+                    if tag == "-versions" and on == "0" and msvc:
+                        continue
                     label = f"spmd{on}{tag}"
                     out_exe = gendir / f"spmd{who}-{name}{tag}-{on}{tc.EXE_SUFFIX}"
                     ok, log = ccx.compile(src, out_exe, opt=2, warn="off", strict_decls=True,
-                                          defines=defines, extra=flags, runtime=r.runtime,
+                                          defines=defines + cap, extra=flags, runtime=r.runtime,
                                           log=gendir / f"spmd{who}-{name}{tag}-{on}.log")
                     if not ok:
                         r.fail(f"{label}-{who} {name}.goose", "\n".join(log.splitlines()[:8]))
@@ -2662,7 +2674,43 @@ def main():
                     return
             r.ok("lanes header and vocabulary")
 
+        # A function has a version per instruction set wherever its C holds
+        # a `simd for` (spec 11.3), with no `simd fn` in the program: a
+        # plain fn, a coro fn, a recursive fn and the body of a `par for`
+        # around the loop, each under the test that says which C compilers
+        # build it (GS_SIMD_VERSION, runtime.h, of whether the function is a
+        # simd fn and whether a loop of its was lowered to lanes): a lowered
+        # loop's for all of them, and those of a loop left to the C
+        # compiler's vectorizer for the ones with a target attribute. A
+        # function that only forks the `par for` has none. The fixture's
+        # runs are clang_spmd's, as for every spmd_* one.
+        def simd_for_versions():
+            name = "spmd_auto_versions"
+            src = gendir / f"{name}-shape.c"
+            code, out, err = r.goose("-O2", "-o", src, HERE / "codegen" / f"{name}.goose")
+            if code != 0:
+                r.fail(f"simd for versions {name}.goose", out + err)
+                return
+            ctext = src.read_text(encoding="utf-8")
+
+            def versions(lowered, fn):
+                return all(re.search(rf"^#if GS_SIMD_VERSION\({lv}, 0, {lowered}\)\n#undef GS_VBITS\n"
+                                     rf"#define GS_VBITS {bits}\n"
+                                     rf"#undef GS_MUL_ADD_MODE\n#define GS_MUL_ADD_MODE fused\n"
+                                     rf"GS_SIMD_TARGET{lv} static \w+ {fn}_simd{lv}\(", ctext, re.M)
+                           for lv, bits in ((1, 256), (2, 512)))
+            wrong = [fn for lowered, fn in ((1, "orbit_g"), (1, "grid_par_g"), (1, "scaled_g"),
+                                            (1, "halves_g"), (0, r"\w+_par_g\w*"))
+                     if not versions(lowered, fn)]
+            if not re.search(r"^static void grid_g\(", ctext, re.M) or "grid_g_simd" in ctext:
+                wrong.append("grid_g (one function, no versions)")
+            if wrong:
+                r.fail(f"simd for versions {name}.goose", f"not as expected: {', '.join(wrong)}")
+            else:
+                r.ok(f"simd for versions {name}.goose")
+
         r.show_task(lanes_vocab)
+        r.show_task(simd_for_versions)
         if args.profile == "sanitize":
             pass  # The full generated-C suite already ran through Clang.
         elif not clang:
@@ -2831,6 +2879,22 @@ def main():
         checks.append(("check --simd-report", code == 0 and not out and
                        ":3: simd for: lowered, unit 32" in err and
                        "a call per lane (line 3): `sin`" in err, out + err))
+        # --simd names the instruction set a program is built for, alone or
+        # with the ones above it. The C gets it as the runtime's two macros:
+        # the highest level with versions, where that is not the highest
+        # there is, and the level the C compiler's flags must give, where
+        # that is above the target's own.
+        code, out, err = tc.run_capture([exe, "check", "--simd", "avx3", simdrep])
+        checks.append(("check --simd avx3 (refused)",
+                       code == 1 and "--simd takes sse2, avx2, avx512 or native" in err, out + err))
+        for level, want in (("sse2", ["#define GS_SIMD 0"]), ("sse2+", []),
+                            ("avx2", ["#define GS_SIMD 1", "#define GS_SIMD_MIN 1"]),
+                            ("avx2+", ["#define GS_SIMD_MIN 1"]), ("avx512", ["#define GS_SIMD_MIN 2"])):
+            csrc = gendir / f"verbs_simd_{level.replace('+', 'p')}.c"
+            code, out, err = tc.run_capture([exe, "--simd", level, "--standalone", "-o", csrc, simdrep])
+            head = csrc.read_text(encoding="utf-8").split("/* ==== runtime.h", 1)[0] if code == 0 else ""
+            got = re.findall(r"^#define GS_SIMD(?:_MIN)? \d$", head, re.M)
+            checks.append((f"--simd {level} -o", code == 0 and got == want, out + err + repr(got)))
         # The help: `goose --help` on the commands, `goose <command> --help`
         # and `goose help <topic>` on each, which between them name every
         # option the driver reads, but for the hidden shader ones.
@@ -3027,6 +3091,36 @@ def main():
             code, out, err = tc.run_capture([exe, "build", "--dry-run", "-o", str(dry), probe])
             checks.append(("build --dry-run", code == 0 and not dry.exists() and
                            "verbs" in out and "goose_runtime" in out, out + err))
+
+            # --simd on a build: the C compiler is told the level, on x86-64
+            # and from AVX2 up. C written for AVX2 and compiled without that
+            # is an error of the C's own. A program built for this machine's
+            # level runs, and prints what the default build prints.
+            x86 = platform.machine().lower() in ("x86_64", "amd64")
+            for level, avx2, avx512 in (("sse2", False, False), ("avx2", True, False),
+                                        ("avx512+", None, True)):
+                code, out, err = tc.run_capture([exe, "build", "--dry-run", "--simd", level,
+                                                 "-o", str(dry), simdrep])
+                has2 = re.search(r"(/arch:AVX2|-mavx2)(?!\w)", out) is not None
+                has512 = re.search(r"(/arch:AVX512|-mavx512f)(?!\w)", out) is not None
+                checks.append((f"build --dry-run --simd {level}", code == 0 and
+                               (avx2 is None or has2 == (x86 and avx2)) and has512 == (x86 and avx512),
+                               out + err))
+            if x86:
+                ok, log = cc.compile(gendir / "verbs_simd_avx2.c",
+                                     gendir / ("verbs_simd_unflagged" + tc.EXE_SUFFIX), opt=0,
+                                     warn="off", log=gendir / "verbs_simd_unflagged.log")
+                checks.append(("--simd avx2 C built without AVX2 (refused)",
+                               not ok and "goose --simd" in log, log[:600]))
+            outs = []
+            for level in ("native", "sse2+"):
+                built = gendir / (f"verbs_simd_{level.replace('+', 'p')}" + tc.EXE_SUFFIX)
+                code, out, err = tc.run_capture([exe, "build", "--simd", level, "-o", str(built), simdrep])
+                if code == 0 and built.exists():
+                    code, out, err = tc.run_capture([built])
+                outs.append(out.strip() if code == 0 else f"failed: {out + err}")
+            checks.append(("build --simd native", outs[0] == outs[1] and outs[0].startswith("0.4"),
+                           "\n".join(outs)))
         for what, good, text in checks:
             if good:
                 r.ok(f"goose {what}")

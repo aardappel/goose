@@ -96,16 +96,13 @@ CPUs idle; the `simd for` assertion alone took the blur of `samples/22` from
 that follows, stated in spec §11.3, reference §22 and the tutorial: `par` is
 for a loop with milliseconds of work behind each fork and never for a small
 one, which `simd` serves at no cost. On the question this note left
-implicit, how `simd for` and `simd fn` go together: they are orthogonal.
-`simd fn` picks the instruction set a function's body is compiled for
-(versions per level, one dispatch per call); `simd for` tells the C compiler
-that one loop's iterations are independent, which is what lets it vectorize
-a loop over several slices of one element type at all, at whatever level the
-function is built for. A `simd for` without `simd fn` gets SSE2 lanes on
-x86-64 and is the common case, as `samples/22` is; a `simd fn` without `simd
-for` gains only where the loop vectorizes anyway and wants wider registers;
-a kernel that wants both writes a `simd fn` whose loop is a `simd for`,
-which is one line more than either.
+implicit, how `simd for` and `simd fn` go together: `simd fn` picks the
+instruction sets a function's body is compiled for (versions per level, one
+dispatch per call), and a `simd for` gives the function it is in the same
+versions without being asked ([4.12](#412-the-lane-layer-and-instruction-sets)): whoever writes `simd for` wants that
+loop fast, and at SSE2 the lanes pay least. `simd fn` remains for a
+function without one, whose plain loop the C compiler vectorizes and which
+wants wider registers for it.
 
 **Status (branch `spmd`, December 2026).** One question was put ahead of
 landing `rfc-par-for`, because the branch's design leans on its answer: can `simd for` be ISPC's model in full, a body written per element
@@ -144,8 +141,8 @@ structs ([4.13](#413-measured-a-lowered-body-against-ispc)). The lane layer exis
 clang and in generated intrinsics for MSVC and gcc ([4.12](#412-the-lane-layer-and-instruction-sets)). So the answer
 to the question is yes: `simd for` can be ISPC's model in full, with no
 qualifier and no vector type in the language. What is left is reach
-(reductions, `par simd for`), instruction-set versions for loops outside a
-`simd fn`, and MSVC's code for a few of the layer's operations ([7.1](#71-the-lane-lowering-in-stages)).
+(reductions, `par simd for`) and MSVC's code for a few of the layer's
+operations ([7.1](#71-the-lane-lowering-in-stages)).
 
 Three findings bear on the assertion lowering that exists. clang has no
 pragma that only asserts independence: `vectorize(assume_safety)` also
@@ -372,7 +369,7 @@ which three existing mechanisms give:
   outlines a worker's entry over a packet; a child thunk is the same with
   pointers in the packet instead of images.
 * `simd` versions already emit a body several times with a dispatch in
-  front ([implementation.md §6.13](../implementation.md#613-simd-functions)).
+  front ([implementation.md §6.13](../implementation.md#613-functions-with-versions-simd-fn-and-simd-for)).
   The chunk loop a child runs is the loop such a version vectorizes.
 
 Halide lowers its `parallel` dimension the same way: "The loop body is
@@ -1372,16 +1369,34 @@ and AVX-512. A `simd fn` already emits its body's text once per level under
 a target attribute, redefining a macro between the copies for `mul_add`
 (implementation.md §6.13); the lane count is one more macro redefined
 there (`GS_VBITS`, built in stage 1). So a `simd for` inside a `simd fn` gets the widest lanes the machine
-has for one dispatch per call, and a `simd for` elsewhere gets the
+has for one dispatch per call, where one in a plain `fn` at first got the
 translation unit's baseline: the Mandelbrot kernel built by clang with no
-instruction-set flag takes 51.0 ms as a plain `fn` and 12.8 ms as a
-`simd fn`, the AVX-512 version picked at run time. MSVC has no target
-attribute but accepts AVX2 and AVX-512 intrinsics in any function, so
-under it a program with a lowered loop gets the versions too, each
-version's lowered loops in its own registers and the rest of its code the
-baseline's. The baseline is where the lowering pays least ([4.13](#413-measured-a-lowered-body-against-ispc)), which
-makes versions for every function that holds a lowered loop the next
-thing to decide ([8](#8-open-questions)).
+instruction-set flag took 51.0 ms as a plain `fn` and 12.8 ms as a
+`simd fn`, the AVX-512 version picked at run time.
+
+**Versions for every function with a `simd for`** (decided December 20
+2026). The baseline is where the lowering pays least ([4.13](#413-measured-a-lowered-body-against-ispc)), and a
+`simd for` says the loop's speed matters, so the loop gives the function
+it is in its versions unasked: a language rule (spec §11.3), not an
+optimization a program has to know about. The function is the C function
+the loop's code ends up in, which is known as the body is emitted: the
+caller where the inliner moved the loop, and the outlined body of a
+`par for` around it, which is what closed the one case `simd fn` could not
+reach (a `simd for` nested in a `par for`: 4.0 ms before, 0.9 ms after, on
+the same Mandelbrot with its rows on threads). The price is code size, the
+function once per version, and it is the price a `simd fn` already had.
+What narrows it is a build option, `--simd`, whose levels are the
+runtime's: one level alone (`--simd avx2`, `--simd native`) builds the
+whole program for it with no versions and no dispatch, for a target that
+is known; a level with `+` (`--simd avx2+`) raises the baseline and keeps
+the versions above it; the C compiler gets the matching flags, and the
+program refuses to start on a CPU below its baseline. clang and gcc build
+the versions through target attributes. MSVC has none but accepts AVX2 and
+AVX-512 intrinsics in any function, so under it a version is wider only in
+its lowered loops, and only a function with a lowered loop has versions.
+Under MSVC this default is also what found the third of its miscompiles in
+the layer's path ([4.14](#414-what-the-fuzzer-found-in-the-c-compilers)), in code that builds for one instruction set
+never reach.
 
 Vectors appear only as locals of the function the loop is in and inside
 macro expansions, never as parameters or results, for the reason
@@ -1552,6 +1567,18 @@ simplified away by accident:
   vectorizer makes the same fold in a scalar loop that calls its vector
   math library, as in `fmod(0.0 + sqrt(x), 7.5)` at `/arch:AVX2`, which
   nothing in Goose's C prevents (`test/cc_bugs/msvc_add_zero_report.md`).
+* **MSVC clears the upper half of a returned vector.** Not the fuzzer's
+  find: it showed in two fixtures on the day every function with a
+  `simd for` got versions, which under MSVC are AVX2 and AVX-512 code in a
+  unit built for SSE2. There cl 19.44 and 19.51 end a function that is not
+  inlined, returns a 256-bit vector and calls something with a
+  `vzeroupper` after the result is in `ymm0`, and the caller gets four
+  lanes of eight; with `/arch:AVX2` they emit no `vzeroupper`, which is why
+  every build for one instruction set had passed. The 19.52 preview is
+  right. The layer's lane-by-lane functions now hand such a vector back
+  through a pointer (`test/cc_bugs/msvc_vzeroupper_return.c`), and the
+  suite builds every `spmd_*` fixture the default way as well as for each
+  instruction set.
 * **Which NaN.** clang changes a NaN's sign or payload between an
   unoptimized and an optimized build of plain scalar code (7 generated
   programs in 1,000). Neither IEEE 754 nor C fixes which NaN an operation
@@ -1860,7 +1887,8 @@ ends in kernels that run and in a number.
 | 2b | 64-bit integers ([4.15](#415-sixty-four-bit-integers-in-lanes)). A varying integer proven to fit 32 bits computed in 32-bit lanes, the proof from BCE's intervals, from what the program states and from a test at the loop's entry; gather checks the intervals make unnecessary removed; index types lowered as values | done: the Mandelbrot with an `i64` count, and with a bound read at run time, at the speed of the one with an `i32` count; the noise kernel as written at 87% of ISPC at AVX2 and 83% of it at AVX-512 ([4.13](#413-measured-a-lowered-body-against-ispc)). The emitter is 3,900 lines, and BCE gained 470 |
 | 3 | the layer in intrinsics, for MSVC and for gcc on x86-64 | done: generated, every operation at every type, unit and level, compared operation by operation with the vector extensions; MSVC's and gcc's rows are in `bench/spmd/RESULTS.md`. MSVC at AVX2 is level with clang on six kernels and far behind on volume and noise |
 | 4 | reach. Reductions in lanes (the reduce variable as a variable of the lanes, its 16 lanes per block already the spec's); `par simd for` and binders of index types (a binder as a function of the counter); a `match` that a jump leaves | kernels with a sum, a minimum, and threads |
-| 5 | versions for a function that holds a lowered loop, without `simd fn` ([8](#8-open-questions)); an operation that loads a whole struct element, for MSVC; a `const`'s value passed to the layer as a literal ([4.14](#414-what-the-fuzzer-found-in-the-c-compilers)); mask registers end to end at AVX-512; a masked last vector in place of the scalar remainder; varying slices; transcendental functions written in Goose | |
+| 3b | versions for every function that holds a `simd for`, without `simd fn`, and `--simd` to narrow them ([4.12](#412-the-lane-layer-and-instruction-sets)) | done: a plain `fn` with a `simd for` runs the Mandelbrot kernel in 12.4 ms under clang and 17.0 under MSVC where the SSE2 build takes 48, and nested in a `par for` in 0.9 and 1.2 ms |
+| 5 | an operation that loads a whole struct element, for MSVC; a `const`'s value passed to the layer as a literal ([4.14](#414-what-the-fuzzer-found-in-the-c-compilers)); mask registers end to end at AVX-512; a masked last vector in place of the scalar remainder; varying slices; transcendental functions written in Goose | |
 
 What would count against the direction, and send the lane level toward
 vector types (option I): a class of ordinary kernel bodies that stage 2
@@ -1920,14 +1948,11 @@ is that it is the loop.
   `binary::bits_of_f32` and its kind were not declared `pure`. The first
   is the ownership rule as designed; the second and third refuse programs
   that cannot go wrong, and whether to narrow them is open.
-* **Versions by default.** The baseline level is where the lowering pays
-  least: at SSE2 the kernels of [4.13](#413-measured-a-lowered-body-against-ispc) run at 0.6 to 2.5 times the scalar
-  loop under clang, and under MSVC below it on two, where AVX2 gives 1.4
-  to 5 times. A build without flags gets SSE2 unless the loop is in a
-  `simd fn`. Should a function that holds a lowered `simd for` get its AVX2
-  and AVX-512 versions without being asked, one dispatch per call as a
-  `simd fn` has, with `simd fn` staying the way to version code that has no
-  such loop?
+* **Versions by default: decided, yes** ([4.12](#412-the-lane-layer-and-instruction-sets)). What stays open
+  beside it is whether `--simd` should also be a declaration in the
+  program, for a program that knows its target, and whether a level
+  between the three (AVX2 without FMA, AVX-512 without VL) is ever worth a
+  name.
 * **Arrays of structs.** Built as a load and a store per leaf field
   ([4.11](#411-the-lane-lowering-a-body-compiled-to-lanes-and-masks)), and faster than ISPC's gathers and scatters. Under MSVC the
   particle update is slower than its scalar loop at every level (0.66 to
@@ -1939,10 +1964,13 @@ is that it is the loop.
   intrinsics in a function of a translation unit built for SSE2, which is
   how its versions work; scalar float code in such a function is encoded
   without VEX, and mixing the two has a cost on Intel cores that is not
-  measured. A generated header of 49,000 lines is the price of a compiler
+  measured. A generated header of 52,000 lines is the price of a compiler
   with neither vector types nor statement expressions; having the compiler
   emit only the operations a program uses is the alternative, and moves
-  the generator into the compiler.
+  the generator into the compiler. Kept as it is for now (December 20
+  2026): only a program with a lowered loop gets any of it, and of it only
+  its lane units' sections, which the header's own head and the guide's
+  last section account for.
 * **A masked remainder.** The iterations a whole vector does not cover run
   the scalar loop, which doubles the body's code. One last vector under a
   mask of the lanes that exist would do instead, as ISPC does; it needs
@@ -2000,7 +2028,7 @@ Spec and implementation sections referred to above:
 [implementation.md §6.3](../implementation.md#63-globals-and-program-instances),
 [§6.4](../implementation.md#64-the-calling-convention-c3),
 [§6.8](../implementation.md#68-threads-and-queues),
-[§6.13](../implementation.md#613-simd-functions),
+[§6.13](../implementation.md#613-functions-with-versions-simd-fn-and-simd-for),
 [§7](../implementation.md#7-the-runtime);
 [reference §22 threads](../reference.md#22-threads);
 [llm_frontier.md §3.4](llm_frontier.md#34-effects-pure-and-frames),

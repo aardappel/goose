@@ -59,15 +59,21 @@ KERNELS = ["mandelbrot", "mandelbrot_i64", "mandelbrot_bound", "branchy", "stenc
 # The `simd for` column under MSVC is the lane layer's x86 intrinsics
 # (runtime_lanes.h); the clang rows marked "intrin" build it there too
 # (GS_SPMD_INTRIN), beside clang's own rows of its vector extensions.
+#
+# A row is one instruction set. A function with a `simd for` would otherwise
+# pick the widest version the CPU has at run time, so each row below the
+# widest caps the versions at its own level (GS_SIMD), which is what
+# `goose build --simd sse2` and `--simd avx2` do.
+BASE, AVX2 = ["/DGS_SIMD=0"], ["/arch:AVX2", "/DGS_SIMD=1"]
 BUILDS = [
-    ("MSVC /O2", "v145", [], "sse2-i32x4"),
-    ("MSVC /O2 /arch:AVX2", "v145", ["/arch:AVX2"], "avx2-i32x8"),
+    ("MSVC /O2", "v145", BASE, "sse2-i32x4"),
+    ("MSVC /O2 /arch:AVX2", "v145", AVX2, "avx2-i32x8"),
     ("MSVC /O2 /arch:AVX512", "v145", ["/arch:AVX512"], "avx512skx-x16"),
-    ("clang /O2", "clang", [], "sse2-i32x4"),
-    ("clang /O2 /arch:AVX2", "clang", ["/arch:AVX2"], "avx2-i32x8"),
+    ("clang /O2", "clang", BASE, "sse2-i32x4"),
+    ("clang /O2 /arch:AVX2", "clang", AVX2, "avx2-i32x8"),
     ("clang /O2 /arch:AVX512", "clang", ["/arch:AVX512"], "avx512skx-x16"),
-    ("clang /O2 intrin", "clang", ["/DGS_SPMD_INTRIN=1"], None),
-    ("clang /O2 /arch:AVX2 intrin", "clang", ["/arch:AVX2", "/DGS_SPMD_INTRIN=1"], None),
+    ("clang /O2 intrin", "clang", BASE + ["/DGS_SPMD_INTRIN=1"], None),
+    ("clang /O2 /arch:AVX2 intrin", "clang", AVX2 + ["/DGS_SPMD_INTRIN=1"], None),
     ("clang /O2 /arch:AVX512 intrin", "clang", ["/arch:AVX512", "/DGS_SPMD_INTRIN=1"], None),
 ]
 ISPC_TARGETS = ["sse2-i32x4", "avx2-i32x8", "avx512skx-x16"]

@@ -46,7 +46,10 @@ which lane unit, which statements ran lane by lane and which values stayed
 | ISPC | `<name>.ispc`, the same algorithm in ISPC, at the target of the row's instruction set: `sse2-i32x4`, `avx2-i32x8`, `avx512skx-x16` |
 
 The levels are the C compiler's: its default (SSE2), `/arch:AVX2` and
-`/arch:AVX512`. Every program builds its input deterministically, times
+`/arch:AVX512`. A function with a `simd for` would otherwise pick the
+widest version the CPU has at run time, so the rows below the widest cap
+the versions at their own level (`/DGS_SIMD=0` and `1`), as
+`goose build --simd sse2` and `--simd avx2` do. Every program builds its input deterministically, times
 only the kernel, and prints `time_ms` and `checksum`, FNV-1a over the
 output's bytes. A lowered build whose checksum is not the scalar build's is
 flagged in the table, and ISPC's is printed beside them: on every kernel

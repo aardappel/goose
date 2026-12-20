@@ -28,6 +28,7 @@ expression over one lane, which any (T, U) the vector code does not cover
 can take.
 """
 import argparse
+import re
 import sys
 from pathlib import Path
 
@@ -145,14 +146,33 @@ class Level:
     # -- functions --------------------------------------------------------
 
     def fn(self, name, ret, params, body, slow=False, common=False):
-        """Writes one function once, and returns its name."""
+        """Writes one function once, and returns its name.
+
+        C compiler bug workaround [msvc-vzeroupper-return]
+        (test/cc_bugs/README.md): a function that is not inlined hands back
+        a vector wider than 128 bits through a pointer (<name>_o), and the
+        function of the operation's name is an inlined one around it. MSVC
+        19.44 and 19.51, building without /arch:AVX2, which is how a
+        version of a function is built there, end such a function with a
+        vzeroupper after its result is in ymm0 where the function also
+        calls something, and the caller gets the low 128 bits."""
         if name in self.done:
             return name
         attr = f"GS_X{self.V}_SLOW" if slow else f"GS_X{self.V}_F"
         lines = body.lines if isinstance(body, Body) else body
-        text = f"{attr} {ret} {name}({', '.join(params) or 'void'}) {{\n"
-        text += "".join(f"    {l}\n" for l in lines)
-        text += "}\n"
+        if slow and self.V >= 256 and ret != "void":
+            stored = [re.sub(r"\breturn (.+);$", r"{ *gs_o = \1; return; }", l) for l in lines]
+            assert all("return " not in l or "*gs_o = " in l for l in stored), name
+            text = f"{attr} void {name}_o({', '.join([f'{ret} *gs_o'] + list(params))}) {{\n"
+            text += "".join(f"    {l}\n" for l in stored)
+            text += "}\n"
+            args = ", ".join(["&gs_r"] + [re.search(r"(\w+)$", q).group(1) for q in params])
+            text += f"GS_X{self.V}_F {ret} {name}({', '.join(params) or 'void'}) {{\n"
+            text += f"    {ret} gs_r;\n    {name}_o({args});\n    return gs_r;\n}}\n"
+        else:
+            text = f"{attr} {ret} {name}({', '.join(params) or 'void'}) {{\n"
+            text += "".join(f"    {l}\n" for l in lines)
+            text += "}\n"
         self.put(text, common)
         self.done[name] = True
         return name
@@ -1742,9 +1762,9 @@ HEADER = r"""/* Lanes (§11.3) in x86 intrinsics: the vocabulary of runtime.h's 
    type T, lane unit U and register width, gs_x<V>_<op>_<T>_<U>, and the
    gs_v<op> macros pick the one of the width GS_VBITS names: 128 (SSE2, and
    nothing past it), 256 (AVX2) or 512 (AVX-512 F, BW, DQ and VL). A width
-   is compiled where it is the translation unit's (GS_VBITS_BASE) and, under
-   clang, where a simd fn's version needs it (GS_SIMD), its functions then
-   built for that version's target.
+   is compiled where it is the translation unit's (GS_VBITS_BASE) and where
+   a function's version needs it (GS_SIMD_HAS, runtime.h), its functions
+   then built for that version's target.
 
    A vector is the registers its lanes fill, the low part of one 128-bit
    register where they fill less, and a struct of registers where they fill
@@ -1761,11 +1781,11 @@ HEADER = r"""/* Lanes (§11.3) in x86 intrinsics: the vocabulary of runtime.h's 
 #include <immintrin.h>
 
 /* MSVC takes these intrinsics in any function, whatever /arch says, so a
-   simd fn's AVX2 and AVX-512 versions (GS_SIMD, runtime.h) need no target
-   attribute there, and a program with a lowered loop gets them: each
-   version's lowered loops in its own registers, the rest of its code the
-   baseline's. The level is detected as runtime.h detects it under clang.
-   -DGS_SIMD_MSVC=0 or 1 lowers it. */
+   function's AVX2 and AVX-512 versions (GS_SIMD, runtime.h) need no target
+   attribute there: a version's lowered loops are in its own registers, and
+   the rest of its code is the baseline's. A program that has this file has
+   a lowered loop, so here is where MSVC's versions are turned on, up to the
+   level -DGS_SIMD asked for (GS_SIMD_MSVC, where runtime.h kept it). */
 #if defined(_MSC_VER) && !defined(__clang__)
 #ifndef GS_SIMD_MSVC
 #define GS_SIMD_MSVC 2
@@ -1775,47 +1795,24 @@ HEADER = r"""/* Lanes (§11.3) in x86 intrinsics: the vocabulary of runtime.h's 
 #define GS_SIMD GS_SIMD_MSVC
 #define GS_SIMD_TARGET1
 #define GS_SIMD_TARGET2
-static __inline int gs_simd_detect(void) {
-    int r[4];
-    unsigned b7;
-    unsigned long long xcr0;
-    __cpuidex(r, 0, 0);
-    if (r[0] < 7) return 0;
-    __cpuidex(r, 1, 0);
-    /* OSXSAVE, AVX, POPCNT, FMA. */
-    if (((unsigned)r[2] & (1u << 27 | 1u << 28 | 1u << 23 | 1u << 12)) !=
-        (1u << 27 | 1u << 28 | 1u << 23 | 1u << 12))
-        return 0;
-    xcr0 = _xgetbv(0);
-    if ((xcr0 & 0x6) != 0x6) return 0;                  /* XMM and YMM state. */
-    __cpuidex(r, 7, 0);
-    b7 = (unsigned)r[1];
-    if ((b7 & (1u << 5 | 1u << 3 | 1u << 8)) != (1u << 5 | 1u << 3 | 1u << 8))
-        return 0;                                       /* AVX2, BMI1, BMI2. */
-    __cpuidex(r, (int)0x80000000u, 0);
-    if ((unsigned)r[0] < 0x80000001u) return 0;
-    __cpuidex(r, (int)0x80000001u, 0);
-    if (!((unsigned)r[2] & (1u << 5))) return 0;        /* LZCNT. */
-    if (GS_SIMD < 2 || (xcr0 & 0xe0) != 0xe0) return 1; /* Opmask and ZMM state. */
-    /* AVX512F, DQ, CD, BW, VL. */
-    if ((b7 & (1u << 16 | 1u << 17 | 1u << 28 | 1u << 30 | 1u << 31)) !=
-        (1u << 16 | 1u << 17 | 1u << 28 | 1u << 30 | 1u << 31))
-        return 1;
-    return 2;
-}
-/* Detected at the first call and kept; every thread computes the same. */
+/* The CPU's level capped at GS_SIMD, detected at the first call and kept;
+   every thread computes the same. */
 static __inline int gs_simd_level(void) {
     static volatile int level = -1;
     int l = level;
-    if (l < 0) level = l = gs_simd_detect();
+    if (l < 0) {
+        l = gs_simd_detect();
+        if (l > GS_SIMD) l = GS_SIMD;
+        level = l;
+    }
     return l;
 }
 #endif
 #endif
 
-#if defined(__AVX512F__) && defined(__AVX512BW__) && defined(__AVX512DQ__) && defined(__AVX512VL__)
+#if GS_SIMD_BASE >= 2
 #define GS_VBITS_BASE 512
-#elif defined(__AVX2__)
+#elif GS_SIMD_BASE >= 1
 #define GS_VBITS_BASE 256
 #else
 #define GS_VBITS_BASE 128
@@ -1842,7 +1839,15 @@ static __inline int gs_simd_level(void) {
 
 /* The vector code is inlined into the loop; what goes lane by lane is not,
    which keeps a loop of 32 or 64 lanes from holding that many copies of each
-   (MSVC took minutes over one such function). */
+   (MSVC took minutes over one such function).
+
+   C compiler bug workaround [msvc-vzeroupper-return]
+   (test/cc_bugs/README.md): such a function hands a vector of 256 or 512
+   bits back through its first parameter, as gs_x<V>_<op>_o, with an inlined
+   gs_x<V>_<op> around it that returns the vector. Returned by value from a
+   function that is not inlined, MSVC 19.44 and 19.51 clear all of it but
+   the low 128 bits where the unit is built without /arch:AVX2, as a
+   function's versions are. */
 #if defined(_MSC_VER) && !defined(__clang__)
 #define GS_XINL static __forceinline
 #define GS_XSLOW static __declspec(noinline)
@@ -1875,19 +1880,19 @@ static __inline int gs_simd_level(void) {
 #define GS_XFSPLAT_PS512(x) _mm512_set1_ps(x)
 #define GS_XFSPLAT_PD512(x) _mm512_set1_pd(x)
 #endif
-/* A width above the translation unit's is built for a simd fn's version,
-   under that version's target (clang; MSVC takes these intrinsics in any
-   function). */
+/* A width above the translation unit's is built for a function's version
+   at that level (GS_SIMD_HAS, runtime.h), under the version's target (clang
+   and gcc; MSVC takes these intrinsics in any function). */
 #define GS_X128_F GS_XINL
 #define GS_X128_SLOW GS_XSLOW
-#if GS_VBITS_BASE < 256 && GS_SIMD >= 1
+#if GS_SIMD_HAS(1)
 #define GS_X256_F GS_XINL GS_SIMD_TARGET1
 #define GS_X256_SLOW GS_XSLOW GS_SIMD_TARGET1
 #else
 #define GS_X256_F GS_XINL
 #define GS_X256_SLOW GS_XSLOW
 #endif
-#if GS_VBITS_BASE < 512 && GS_SIMD >= 2
+#if GS_SIMD_HAS(2)
 #define GS_X512_F GS_XINL GS_SIMD_TARGET2
 #define GS_X512_SLOW GS_XSLOW GS_SIMD_TARGET2
 #else
@@ -2038,8 +2043,8 @@ GS_XHELP GS_NORETURN void gs_vidxfail(int64_t b, int64_t w, int64_t n,
 
 LEVEL_COND = {
     128: "GS_VBITS_BASE == 128",
-    256: "GS_VBITS_BASE == 256 || GS_SIMD >= 1",
-    512: "GS_VBITS_BASE == 512 || GS_SIMD >= 2",
+    256: "GS_VBITS_BASE == 256 || GS_SIMD_HAS(1)",
+    512: "GS_VBITS_BASE == 512 || GS_SIMD_HAS(2)",
 }
 
 

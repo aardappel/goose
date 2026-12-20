@@ -3655,7 +3655,9 @@ AVX-512 on x86-64). At each call, the widest version the CPU has is
 chosen. It suits a function holding a hot loop the C compiler can
 vectorize: byte transforms, codecs, kernels over arrays. Every version computes the exact same result as the baseline without changing
 the program's output. A backend may ignore it, as the C backend does under
-compilers other than clang and under the in-process TinyCC backend.
+MSVC, on arm64 and under the in-process TinyCC backend. A function with a
+`simd for` in it has versions without being a `simd fn`
+([Parallel loops](#parallel-loops-par-for-and-simd-for)).
 The exception is `math`'s `mul_add(x, y, z)`: `x * y + z` rounded once
 where the code is built for FMA and twice where it is not. The AVX2 and
 AVX-512 versions round once, and the baseline rounds as its target does.
@@ -4510,8 +4512,8 @@ compiler checks the claim and runs the iterations side by side:
 * `par simd for i in n { ... }` does both: runs on threads, lanes within
   each run.
 
-Every form of `for` takes the words. A marked loop computes what the plain
-loop computes, and the words are permissions: `goose run` and
+Every form of `for` takes the qualifiers. A marked loop computes what the
+plain loop computes, and the qualifiers are permissions: `goose run` and
 `GOOSE_THREADS=1` run every marked loop in place, and the output is the
 same bytes.
 
@@ -4620,8 +4622,11 @@ What makes iterations independent, with `i` the loop variable:
   dispatched over an enum's variants.
 
 `simd` costs nothing to enter and suits a loop of any size. It runs at the
-vector width the program was built for, and at the widest the CPU has
-where the loop is in a [`simd fn`](#17-functions). `par` hands work to
+widest vector width the CPU has: a function with a `simd for` in it is
+built once per instruction set (SSE2, AVX2 and AVX-512 on x86-64), and
+each call picks, as for a [`simd fn`](#17-functions). `goose build --simd`
+narrows that to one instruction set, or to one and those above it
+([command line](command_line.md)). `par` hands work to
 other threads, which costs microseconds, so it is for a loop with a
 millisecond or more of work in it: the frame's worth of pixels, the scan
 of a million rows, the step of a simulation. The row, the inner loop and

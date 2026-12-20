@@ -6409,29 +6409,62 @@ the body, `v` holds the value the decrement would have left. After the
 loop, `v` holds `0`, or its value at entry when that was not positive. An
 up-counting induction variable is the form clang compiles best.
 
-### 6.13 `simd` functions
+### 6.13 Functions with versions: `simd fn` and `simd for`
 
-A `simd fn` (spec §7.12) is emitted by `EmitSimdVersions` from the finished
-body text of each of its specializations, including its element-run twin.
-It emits one copy per level above the baseline, named `<cname>_simd<level>`
-and marked `GS_SIMD_TARGET<level>`, and then the baseline under the
-function's own name. The baseline starts by switching on `gs_simd_level()`
-to the highest version that was built and is supported, forwarding its
-parameters (the names of `SigParams`' declarations). Every caller,
-prototype, function value, export wrapper and thread thunk names the
-baseline, so nothing else changes. The versions are under
-`#if GS_SIMD >= <level>` and the switch is under `#if GS_SIMD >= 1`. The
-runtime (`runtime.h`) sets `GS_SIMD` to 2 under clang on x86-64 and to 0
-everywhere else, where the C compiler sees one ordinary function, so MSVC,
-TinyCC and other targets get no overhead from it. A build can lower it with
-`-DGS_SIMD=1` (no AVX-512 version) or `0`. The one exception is MSVC on x64
-in a program with a lowered `simd for` (§6.16): MSVC takes AVX2 and AVX-512
-intrinsics in any function, so the lane layer's intrinsics file
-(`runtime_lanes.h`) sets `GS_SIMD` to 2 there (`-DGS_SIMD_MSVC=1` or `0`
-lowers it), with empty target macros and the same detection through
-`__cpuidex` and `_xgetbv`. Each version's lowered loops then run in its own
-registers; the rest of its code is the baseline's, MSVC compiling it for
-`/arch`'s level.
+A `simd fn` (spec §7.12), and every function whose C holds a `simd for`
+(§11.3), is emitted by `EmitSimdVersions` from the finished body text of
+each of its specializations, including its element-run twin. Which
+functions hold one is known only as the body is emitted (`CodeGen::fnsimd`,
+set where a loop is lowered and where one is left under `GS_SIMD_LOOP`),
+which is after the inliner: a loop in a function inlined into its caller is
+the caller's, and a loop in the body of a `par for` is the outlined body's
+(`EmitParBody`), not the forking function's. A coroutine's resume function
+is versioned like any other.
+
+`EmitSimdVersions` emits one copy per level above the baseline, named
+`<cname>_simd<level>` and marked `GS_SIMD_TARGET<level>`, and then the
+baseline under the function's own name. The baseline starts by switching
+on `gs_simd_level()` to the highest version that was built and is
+supported, forwarding its parameters (the names of `SigParams`'
+declarations); a level without a version falls out of the switch into the
+baseline's body. Every caller, prototype, function value, export wrapper
+and thread thunk names the baseline, so nothing else changes.
+
+Each version is under `#if GS_SIMD_VERSION(<level>, <declared>, <lowered>)`
+(`runtime.h`), where `declared` says the function is a `simd fn` and
+`lowered` that a loop of its was lowered to lanes:
+
+* A level has versions at all where it is above the one the translation
+  unit is built for and not above the highest asked for: `GS_SIMD_BASE` is
+  0, 1 or 2 by the unit's flags (`__AVX2__`, the AVX-512 macros), and
+  `GS_SIMD` is 2 unless `-DGS_SIMD` lowers it. So a unit built for AVX2
+  has only AVX-512 versions, and one built for its highest level has none
+  and no switch.
+* clang and gcc on x86-64 build a version through the target attribute,
+  which widens all of the function's code: a `simd fn` always has its
+  versions, and a function that has them for its loops has them outside a
+  debug build, which vectorizes nothing.
+* MSVC has no target attribute and takes the intrinsics of any level in
+  any function, so a version there differs from the baseline in its
+  lowered loops alone, and only a function with a lowered loop has
+  versions. `GS_SIMD` is 0 under MSVC until the lane layer's intrinsics
+  file (`runtime_lanes.h`, which a program with a lowered loop has) sets
+  it, with empty target macros and its own `gs_simd_level`.
+* Elsewhere (arm64, TinyCC) `GS_SIMD` is 0 and the C compiler sees one
+  ordinary function.
+
+`goose build --simd` (`ParseSimdLevels`, toolchain.h) sets the range: the
+level the program is built for and the highest with versions. The first
+reaches the C compiler as flags on the program's own C (`Builder::SimdFlags`:
+`/arch:AVX2` or `/arch:AVX512` for cl, and for the others the features
+`gs_simd_detect` asks a CPU for, which are also a version's target), and
+the C as `GS_SIMD_MIN`, which makes compiling it without those flags an
+`#error`; the second is `GS_SIMD`. The runtime object and the packages'
+native parts stay at the target's baseline. A program built for a level
+above the baseline asks at entry whether the CPU has it
+(`GS_SIMD_REQUIRE` in `main` and `goose_init`) and ends with a message
+where it does not. `--simd native` reads the level of the machine the
+compiler runs on (`HostSimdLevel`, the same tests as the runtime's).
 
 * **Levels.** 1 is AVX2 with FMA, BMI1, BMI2, LZCNT and POPCNT; 2 adds
   AVX-512 F, BW, CD, DQ and VL (x86-64-v4). Clang inlines a
@@ -6816,13 +6849,16 @@ A marked loop (spec §11.3, `ForLoop::par`) is checked by the rules in
   the generic one fell far behind clang's (`bench/spmd/GCC.md`). Its lane
   count comes from `GS_VBITS`, the translation unit's
   register width, which `EmitSimdVersions` redefines around each version of
-  a `simd fn`, so a lowered loop in one has 4, 8 or 16 lanes of 32 bits
-  with the version that runs. Not lowered: reductions, `par simd for`, a
+  the function the loop is in (§6.13), so a lowered loop has 4, 8 or 16
+  lanes of 32 bits with the version that runs. Not lowered: reductions, `par simd for`, a
   varying index into an array local or on the written side of an
   assignment (a scatter), a `match` or a call that stays a call out of
   which a jump leaves. `test/codegen/spmd_*.goose` are built by clang with
   the layer off and on at each level, and on again over the intrinsics, and
-  by MSVC at each level (`clang_spmd` in the runner), and
+  by MSVC at each level, each of those builds with its versions capped at
+  its own level (`GS_SIMD`) so that it runs that level's lanes, and once
+  more as the default build, whose functions choose (`clang_spmd` in the
+  runner), and
   `test/spmd_fuzz.py` compares the scalar and lowered builds over random
   bodies.
 * **The lane layer in intrinsics** (`src/runtime/runtime_lanes.h`, written
@@ -6854,13 +6890,17 @@ A marked loop (spec §11.3, `ForLoop::par`) is checked by the rules in
   (which has scatters), and a gather other than of elements as wide as the
   unit at AVX2 and up. A lane is set by a blend into the lane an index
   compare picks, not through memory, which MSVC 19.51 miscompiled in the
-  lowering's loops of lane-by-lane calls. The driver appends the file to
+  lowering's loops of lane-by-lane calls, and a function that is not
+  inlined hands a vector of 256 or 512 bits back through a pointer, which
+  MSVC 19.44 and 19.51 otherwise cut to 128 bits in a version
+  (`test/cc_bugs/README.md` has both). The driver appends the file to
   `runtime.h` only in a program with a lowered loop (`CodeGen::spmdlowered`,
   set where `SpmdLoop` lowers one), and of it only the sections of the
   units the program's loops have (`LanesFor`, main.cpp: each loop's head
   names `GS_VW(<unit>)`), which leaves MSVC 10-30 ms of definitions to
-  compile. The same file gives `simd fn`s their versions under MSVC
-  (§6.13), where `mul_add` fuses through the FMA instruction.
+  compile; the file's own head says what the rest costs. The same file
+  turns the versions on under MSVC (§6.13), where `mul_add` fuses in them
+  through the FMA instruction.
 * **`par for` outlined.** `FindParLoops` makes a specialization per loop
   before `CollectSpecs`, with the loop's body as its body and the binders
   and the body's declarations re-owned to it, so the free variables

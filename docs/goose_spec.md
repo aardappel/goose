@@ -3821,8 +3821,12 @@ already compute at their exact widths (§6.2), checks abort where they
 would, and float operations round as the baseline's do, one rounding per
 operation: no version fuses a multiply and an add into one rounding where
 the baseline would not. An implementation may ignore `simd` entirely, as
-the C backend does under compilers other than clang on x86-64 and under
-the JIT.
+the C backend does on targets with one instruction set, under MSVC and
+under the JIT.
+
+A function needs no `simd` to have versions where it holds a `simd for`:
+the loop gives them to it (§11.3). `simd fn` is for a function whose hot
+loop is a plain one that the C compiler vectorizes.
 
 The one exception is the standard library's `mul_add(x, y, z)` (`math`),
 which asks for `x * y + z` rounded once where the hardware can do so and
@@ -3832,9 +3836,10 @@ target, and between a function's versions. Because the product is not
 rounded on its own, the two can differ by much more than the last bit:
 where `x * y` and `z` nearly cancel, including a zero against a nonzero,
 and where `x * y` overflows but the sum does not. The C backend rounds once
-on arm64, in x86-64 code built for AVX2 or later, and in a `simd`
-function's AVX2 and AVX-512 versions. It rounds twice everywhere else,
-under MSVC and under the JIT. A `*` followed by a `+` is never fused, `mul_add` or not.
+on arm64, in x86-64 code built for AVX2 or later, and in a function's AVX2
+and AVX-512 versions, whether `simd` or a `simd for` gave them to it. It
+rounds twice everywhere else, in code MSVC builds outside those versions
+and under the JIT. A `*` followed by a `+` is never fused, `mul_add` or not.
 
 Versions are per function: each version contains everything the function
 contains, including the callees inlined into it. The function itself stays
@@ -5014,9 +5019,9 @@ par for i in n { ... }         // threads: contiguous chunks on child threads of
 par simd for i in n { ... }    // both: chunks on threads, lanes within each chunk
 ```
 
-Every form of `for` (§6.5) takes the words: a range, a count, an array or
+Every form of `for` (§6.5) takes the qualifiers: a range, a count, an array or
 slice by value or by `&x`, with or without an index binder. A marked loop
-computes what the `for` computes. Each word is a permission, never an
+computes what the `for` computes. Each qualifier is a permission, never an
 instruction: `simd` lets the implementation spread the iterations over the
 SIMD lanes of the calling thread, `par` lets it run them on any number of
 threads of the same program instance, in any order and interleaving, and
@@ -5124,7 +5129,21 @@ or count, the index binder of an array form):
 A `par for` reached while its thread is running an iteration of another,
 written in that body or reached through a call, runs its iterations on
 that thread; a `simd for` in a body is a lane loop on the thread running
-it; a plain `for` around a `par for` forks at every iteration. The threads
+it; a plain `for` around a `par for` forks at every iteration.
+
+A function that holds a `simd for` is built as a `simd fn` is (§7.12): once
+for the target's baseline instruction set and once more for each wider one,
+and each call of it runs the widest version the CPU has. The loop needs no
+`simd fn` around it. The function is the one the loop's code ends up in:
+the caller, where the function the loop is written in was inlined into it,
+and the body of a `par for` around the loop, which is what the threads
+call. As with `simd fn`, no result depends on which version runs,
+`mul_add`'s rounding excepted, and the cost is code size, the function once
+per version. An implementation's build options may fix the instruction set
+or raise the lowest one, which leaves fewer versions or none (`--simd` on
+this one).
+
+The threads
 a `par for` runs on are the process's, shared by every program instance in
 it, their count the implementation's (on this one, `hardware_threads()`
 less one and less one more per sixteen, settable from the environment); a
@@ -5139,8 +5158,8 @@ about a millisecond comes out slower than the plain loop, not faster (on
 this implementation a warm fork costs a few microseconds, and one whose
 thread another process holds a millisecond). `par` belongs on the loop
 over the whole image, the scan of a million rows or the step of a
-simulation; a small hot loop takes `simd`, which costs nothing, or no word
-at all.
+simulation; a small hot loop takes `simd`, which costs nothing, or no
+qualifier at all.
 
 ### 11.4 Dynamic stacks (future)
 

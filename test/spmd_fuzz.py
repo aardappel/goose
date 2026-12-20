@@ -17,7 +17,10 @@ lanes, so the vector loop, its masks and the scalar remainder all run.
 The C of each program is emitted once and built with clang at /O2 several
 ways: -DGS_SPMD=0 (the scalar loop alone) at the default level as the
 reference, the same at /arch:AVX2 and /arch:AVX512, GS_SPMD left on at the
-three levels, and the scalar loop at /Od. The lowered builds are over the
+three levels, and the scalar loop at /Od. Each level's builds cap the
+versions of a function with a `simd for` at that level (-DGS_SIMD), so that
+they run its lanes on any machine, and one more lowered build is the default
+one, whose functions choose a version at run time. The lowered builds are over the
 lane layer's vector extensions under clang and its x86 intrinsics under MSVC
 (--cc clang,v145) and gcc; --intrin adds clang's and gcc's over the other
 layer (-DGS_SPMD_INTRIN=1 and =0). Every build must print the
@@ -1449,10 +1452,13 @@ class Config:
         self.spmd = "GS_SPMD=0" not in defines
 
 
-# (suffix, flags in the msvc style, flags in the gcc style)
-LEVELS = [("", [], []),
-          ("-avx2", ["/arch:AVX2"], ["-mavx2", "-mfma"]),
-          ("-avx512", ["/arch:AVX512"], ["-mavx512f", "-mavx512bw", "-mavx512dq", "-mavx512vl", "-mfma"])]
+# (suffix, flags in the msvc style, flags in the gcc style, defines). A
+# function with a `simd for` has a version for each level above the one its
+# C is built for, and picks one at run time; GS_SIMD caps the versions at a
+# build's own level, so that it runs that level's lanes on any machine.
+LEVELS = [("", [], [], ["GS_SIMD=0"]),
+          ("-avx2", ["/arch:AVX2"], ["-mavx2", "-mfma"], ["GS_SIMD=1"]),
+          ("-avx512", ["/arch:AVX512"], ["-mavx512f", "-mavx512bw", "-mavx512dq", "-mavx512vl", "-mfma"], [])]
 
 
 def make_configs(ccs, names, intrin=False):
@@ -1463,24 +1469,26 @@ def make_configs(ccs, names, intrin=False):
     agrees is the lowering's. MSVC's and gcc's lowered builds are the lane
     layer's x86 intrinsics (runtime_lanes.h), clang's its vector extensions;
     with `intrin`, clang's and gcc's are built over the other as well
-    (spmdx)."""
+    (spmdx). The last lowered build of a compiler is the default one
+    (spmd-versions), whose functions pick a version at run time."""
     configs = []
     for name in names:
         cc = ccs.get(name)
         if not cc:
             sys.exit(f"C compiler {name} not found (have {', '.join(ccs)})")
         pre = "" if name == names[0] else f"{name}-"
-        levels = [(suffix, msvc if cc.style == "msvc" else gnu) for suffix, msvc, gnu in LEVELS]
-        for suffix, extra in levels:
-            configs.append(Config(f"{pre}ref{suffix}", cc, ["GS_SPMD=0"], extra))
-        for suffix, extra in levels:
-            configs.append(Config(f"{pre}spmd{suffix}", cc, [], extra))
+        levels = [(suffix, msvc if cc.style == "msvc" else gnu, cap) for suffix, msvc, gnu, cap in LEVELS]
+        for suffix, extra, cap in levels:
+            configs.append(Config(f"{pre}ref{suffix}", cc, ["GS_SPMD=0"] + cap, extra))
+        for suffix, extra, cap in levels:
+            configs.append(Config(f"{pre}spmd{suffix}", cc, cap, extra))
+        configs.append(Config(f"{pre}spmd-versions", cc, [], []))
         # The lane layer a compiler does not default to: the intrinsics for
         # clang, the vector extensions for gcc on x86-64.
         other = {"clang": "1", "gcc": "0"}.get(cc.name)
         if intrin and other:
-            for suffix, extra in levels:
-                configs.append(Config(f"{pre}spmdx{suffix}", cc, [f"GS_SPMD_INTRIN={other}"], extra))
+            for suffix, extra, cap in levels:
+                configs.append(Config(f"{pre}spmdx{suffix}", cc, [f"GS_SPMD_INTRIN={other}"] + cap, extra))
     configs.append(Config("scalar-Od", configs[0].cc, ["GS_SPMD=0"], [], opt=0))
     return configs
 

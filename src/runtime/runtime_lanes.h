@@ -11,9 +11,9 @@
    type T, lane unit U and register width, gs_x<V>_<op>_<T>_<U>, and the
    gs_v<op> macros pick the one of the width GS_VBITS names: 128 (SSE2, and
    nothing past it), 256 (AVX2) or 512 (AVX-512 F, BW, DQ and VL). A width
-   is compiled where it is the translation unit's (GS_VBITS_BASE) and, under
-   clang, where a simd fn's version needs it (GS_SIMD), its functions then
-   built for that version's target.
+   is compiled where it is the translation unit's (GS_VBITS_BASE) and where
+   a function's version needs it (GS_SIMD_HAS, runtime.h), its functions
+   then built for that version's target.
 
    A vector is the registers its lanes fill, the low part of one 128-bit
    register where they fill less, and a struct of registers where they fill
@@ -30,11 +30,11 @@
 #include <immintrin.h>
 
 /* MSVC takes these intrinsics in any function, whatever /arch says, so a
-   simd fn's AVX2 and AVX-512 versions (GS_SIMD, runtime.h) need no target
-   attribute there, and a program with a lowered loop gets them: each
-   version's lowered loops in its own registers, the rest of its code the
-   baseline's. The level is detected as runtime.h detects it under clang.
-   -DGS_SIMD_MSVC=0 or 1 lowers it. */
+   function's AVX2 and AVX-512 versions (GS_SIMD, runtime.h) need no target
+   attribute there: a version's lowered loops are in its own registers, and
+   the rest of its code is the baseline's. A program that has this file has
+   a lowered loop, so here is where MSVC's versions are turned on, up to the
+   level -DGS_SIMD asked for (GS_SIMD_MSVC, where runtime.h kept it). */
 #if defined(_MSC_VER) && !defined(__clang__)
 #ifndef GS_SIMD_MSVC
 #define GS_SIMD_MSVC 2
@@ -44,47 +44,24 @@
 #define GS_SIMD GS_SIMD_MSVC
 #define GS_SIMD_TARGET1
 #define GS_SIMD_TARGET2
-static __inline int gs_simd_detect(void) {
-    int r[4];
-    unsigned b7;
-    unsigned long long xcr0;
-    __cpuidex(r, 0, 0);
-    if (r[0] < 7) return 0;
-    __cpuidex(r, 1, 0);
-    /* OSXSAVE, AVX, POPCNT, FMA. */
-    if (((unsigned)r[2] & (1u << 27 | 1u << 28 | 1u << 23 | 1u << 12)) !=
-        (1u << 27 | 1u << 28 | 1u << 23 | 1u << 12))
-        return 0;
-    xcr0 = _xgetbv(0);
-    if ((xcr0 & 0x6) != 0x6) return 0;                  /* XMM and YMM state. */
-    __cpuidex(r, 7, 0);
-    b7 = (unsigned)r[1];
-    if ((b7 & (1u << 5 | 1u << 3 | 1u << 8)) != (1u << 5 | 1u << 3 | 1u << 8))
-        return 0;                                       /* AVX2, BMI1, BMI2. */
-    __cpuidex(r, (int)0x80000000u, 0);
-    if ((unsigned)r[0] < 0x80000001u) return 0;
-    __cpuidex(r, (int)0x80000001u, 0);
-    if (!((unsigned)r[2] & (1u << 5))) return 0;        /* LZCNT. */
-    if (GS_SIMD < 2 || (xcr0 & 0xe0) != 0xe0) return 1; /* Opmask and ZMM state. */
-    /* AVX512F, DQ, CD, BW, VL. */
-    if ((b7 & (1u << 16 | 1u << 17 | 1u << 28 | 1u << 30 | 1u << 31)) !=
-        (1u << 16 | 1u << 17 | 1u << 28 | 1u << 30 | 1u << 31))
-        return 1;
-    return 2;
-}
-/* Detected at the first call and kept; every thread computes the same. */
+/* The CPU's level capped at GS_SIMD, detected at the first call and kept;
+   every thread computes the same. */
 static __inline int gs_simd_level(void) {
     static volatile int level = -1;
     int l = level;
-    if (l < 0) level = l = gs_simd_detect();
+    if (l < 0) {
+        l = gs_simd_detect();
+        if (l > GS_SIMD) l = GS_SIMD;
+        level = l;
+    }
     return l;
 }
 #endif
 #endif
 
-#if defined(__AVX512F__) && defined(__AVX512BW__) && defined(__AVX512DQ__) && defined(__AVX512VL__)
+#if GS_SIMD_BASE >= 2
 #define GS_VBITS_BASE 512
-#elif defined(__AVX2__)
+#elif GS_SIMD_BASE >= 1
 #define GS_VBITS_BASE 256
 #else
 #define GS_VBITS_BASE 128
@@ -111,7 +88,15 @@ static __inline int gs_simd_level(void) {
 
 /* The vector code is inlined into the loop; what goes lane by lane is not,
    which keeps a loop of 32 or 64 lanes from holding that many copies of each
-   (MSVC took minutes over one such function). */
+   (MSVC took minutes over one such function).
+
+   C compiler bug workaround [msvc-vzeroupper-return]
+   (test/cc_bugs/README.md): such a function hands a vector of 256 or 512
+   bits back through its first parameter, as gs_x<V>_<op>_o, with an inlined
+   gs_x<V>_<op> around it that returns the vector. Returned by value from a
+   function that is not inlined, MSVC 19.44 and 19.51 clear all of it but
+   the low 128 bits where the unit is built without /arch:AVX2, as a
+   function's versions are. */
 #if defined(_MSC_VER) && !defined(__clang__)
 #define GS_XINL static __forceinline
 #define GS_XSLOW static __declspec(noinline)
@@ -144,19 +129,19 @@ static __inline int gs_simd_level(void) {
 #define GS_XFSPLAT_PS512(x) _mm512_set1_ps(x)
 #define GS_XFSPLAT_PD512(x) _mm512_set1_pd(x)
 #endif
-/* A width above the translation unit's is built for a simd fn's version,
-   under that version's target (clang; MSVC takes these intrinsics in any
-   function). */
+/* A width above the translation unit's is built for a function's version
+   at that level (GS_SIMD_HAS, runtime.h), under the version's target (clang
+   and gcc; MSVC takes these intrinsics in any function). */
 #define GS_X128_F GS_XINL
 #define GS_X128_SLOW GS_XSLOW
-#if GS_VBITS_BASE < 256 && GS_SIMD >= 1
+#if GS_SIMD_HAS(1)
 #define GS_X256_F GS_XINL GS_SIMD_TARGET1
 #define GS_X256_SLOW GS_XSLOW GS_SIMD_TARGET1
 #else
 #define GS_X256_F GS_XINL
 #define GS_X256_SLOW GS_XSLOW
 #endif
-#if GS_VBITS_BASE < 512 && GS_SIMD >= 2
+#if GS_SIMD_HAS(2)
 #define GS_X512_F GS_XINL GS_SIMD_TARGET2
 #define GS_X512_SLOW GS_XSLOW GS_SIMD_TARGET2
 #else
@@ -17941,7 +17926,7 @@ GS_X128_F void gs_x128_idx_u64_64(gs_x128_v_u64_64 i, int64_t n, gs_x128_m_64 m,
 #endif
 
 /* ---- 256 bits ---- */
-#if GS_VBITS_BASE == 256 || GS_SIMD >= 1
+#if GS_VBITS_BASE == 256 || GS_SIMD_HAS(1)
 typedef struct { __m256i r0, r1; } gs_x256_s256ix2;
 typedef struct { __m256i r0, r1, r2, r3; } gs_x256_s256ix4;
 typedef struct { __m256i r0, r1, r2, r3, r4, r5, r6, r7; } gs_x256_s256ix8;
@@ -18473,25 +18458,35 @@ GS_X256_F void gs_x256_store_i8_8(void *p, gs_x256_v_i8_8 v) {
 GS_X256_F gs_x256_v_i8_8 gs_x256_load_i8_8(const void *p) {
     return _mm256_loadu_si256((const __m256i *)(p));
 }
-GS_X256_SLOW gs_x256_v_i8_8 gs_x256_div_i8_8(gs_x256_v_i8_8 a, gs_x256_v_i8_8 b) {
+GS_X256_SLOW void gs_x256_div_i8_8_o(gs_x256_v_i8_8 *gs_o, gs_x256_v_i8_8 a, gs_x256_v_i8_8 b) {
     int8_t aa[32];
     int8_t ba[32];
     int8_t ra[32];
     gs_x256_store_i8_8(aa, a);
     gs_x256_store_i8_8(ba, b);
     for (int l = 0; l < 32; l++) ra[l] = (int8_t)(aa[l] / ba[l]);
-    return gs_x256_load_i8_8(ra);
+    { *gs_o = gs_x256_load_i8_8(ra); return; }
+}
+GS_X256_F gs_x256_v_i8_8 gs_x256_div_i8_8(gs_x256_v_i8_8 a, gs_x256_v_i8_8 b) {
+    gs_x256_v_i8_8 gs_r;
+    gs_x256_div_i8_8_o(&gs_r, a, b);
+    return gs_r;
 }
 #define gs_x256_store_u8_8 gs_x256_store_i8_8
 #define gs_x256_load_u8_8 gs_x256_load_i8_8
-GS_X256_SLOW gs_x256_v_u8_8 gs_x256_div_u8_8(gs_x256_v_u8_8 a, gs_x256_v_u8_8 b) {
+GS_X256_SLOW void gs_x256_div_u8_8_o(gs_x256_v_u8_8 *gs_o, gs_x256_v_u8_8 a, gs_x256_v_u8_8 b) {
     uint8_t aa[32];
     uint8_t ba[32];
     uint8_t ra[32];
     gs_x256_store_u8_8(aa, a);
     gs_x256_store_u8_8(ba, b);
     for (int l = 0; l < 32; l++) ra[l] = (uint8_t)(aa[l] / ba[l]);
-    return gs_x256_load_u8_8(ra);
+    { *gs_o = gs_x256_load_u8_8(ra); return; }
+}
+GS_X256_F gs_x256_v_u8_8 gs_x256_div_u8_8(gs_x256_v_u8_8 a, gs_x256_v_u8_8 b) {
+    gs_x256_v_u8_8 gs_r;
+    gs_x256_div_u8_8_o(&gs_r, a, b);
+    return gs_r;
 }
 GS_X256_F void gs_x256_store_i16_8(void *p, gs_x256_v_i16_8 v) {
     _mm256_storeu_si256((__m256i *)(p), v.r0);
@@ -18503,25 +18498,35 @@ GS_X256_F gs_x256_v_i16_8 gs_x256_load_i16_8(const void *p) {
     r.r1 = _mm256_loadu_si256((const __m256i *)((const char *)p + 32));
     return r;
 }
-GS_X256_SLOW gs_x256_v_i16_8 gs_x256_div_i16_8(gs_x256_v_i16_8 a, gs_x256_v_i16_8 b) {
+GS_X256_SLOW void gs_x256_div_i16_8_o(gs_x256_v_i16_8 *gs_o, gs_x256_v_i16_8 a, gs_x256_v_i16_8 b) {
     int16_t aa[32];
     int16_t ba[32];
     int16_t ra[32];
     gs_x256_store_i16_8(aa, a);
     gs_x256_store_i16_8(ba, b);
     for (int l = 0; l < 32; l++) ra[l] = (int16_t)(aa[l] / ba[l]);
-    return gs_x256_load_i16_8(ra);
+    { *gs_o = gs_x256_load_i16_8(ra); return; }
+}
+GS_X256_F gs_x256_v_i16_8 gs_x256_div_i16_8(gs_x256_v_i16_8 a, gs_x256_v_i16_8 b) {
+    gs_x256_v_i16_8 gs_r;
+    gs_x256_div_i16_8_o(&gs_r, a, b);
+    return gs_r;
 }
 #define gs_x256_store_u16_8 gs_x256_store_i16_8
 #define gs_x256_load_u16_8 gs_x256_load_i16_8
-GS_X256_SLOW gs_x256_v_u16_8 gs_x256_div_u16_8(gs_x256_v_u16_8 a, gs_x256_v_u16_8 b) {
+GS_X256_SLOW void gs_x256_div_u16_8_o(gs_x256_v_u16_8 *gs_o, gs_x256_v_u16_8 a, gs_x256_v_u16_8 b) {
     uint16_t aa[32];
     uint16_t ba[32];
     uint16_t ra[32];
     gs_x256_store_u16_8(aa, a);
     gs_x256_store_u16_8(ba, b);
     for (int l = 0; l < 32; l++) ra[l] = (uint16_t)(aa[l] / ba[l]);
-    return gs_x256_load_u16_8(ra);
+    { *gs_o = gs_x256_load_u16_8(ra); return; }
+}
+GS_X256_F gs_x256_v_u16_8 gs_x256_div_u16_8(gs_x256_v_u16_8 a, gs_x256_v_u16_8 b) {
+    gs_x256_v_u16_8 gs_r;
+    gs_x256_div_u16_8_o(&gs_r, a, b);
+    return gs_r;
 }
 GS_X256_F void gs_x256_store_i32_8(void *p, gs_x256_v_i32_8 v) {
     _mm256_storeu_si256((__m256i *)(p), v.r0);
@@ -18537,25 +18542,35 @@ GS_X256_F gs_x256_v_i32_8 gs_x256_load_i32_8(const void *p) {
     r.r3 = _mm256_loadu_si256((const __m256i *)((const char *)p + 96));
     return r;
 }
-GS_X256_SLOW gs_x256_v_i32_8 gs_x256_div_i32_8(gs_x256_v_i32_8 a, gs_x256_v_i32_8 b) {
+GS_X256_SLOW void gs_x256_div_i32_8_o(gs_x256_v_i32_8 *gs_o, gs_x256_v_i32_8 a, gs_x256_v_i32_8 b) {
     int32_t aa[32];
     int32_t ba[32];
     int32_t ra[32];
     gs_x256_store_i32_8(aa, a);
     gs_x256_store_i32_8(ba, b);
     for (int l = 0; l < 32; l++) ra[l] = (int32_t)(aa[l] / ba[l]);
-    return gs_x256_load_i32_8(ra);
+    { *gs_o = gs_x256_load_i32_8(ra); return; }
+}
+GS_X256_F gs_x256_v_i32_8 gs_x256_div_i32_8(gs_x256_v_i32_8 a, gs_x256_v_i32_8 b) {
+    gs_x256_v_i32_8 gs_r;
+    gs_x256_div_i32_8_o(&gs_r, a, b);
+    return gs_r;
 }
 #define gs_x256_store_u32_8 gs_x256_store_i32_8
 #define gs_x256_load_u32_8 gs_x256_load_i32_8
-GS_X256_SLOW gs_x256_v_u32_8 gs_x256_div_u32_8(gs_x256_v_u32_8 a, gs_x256_v_u32_8 b) {
+GS_X256_SLOW void gs_x256_div_u32_8_o(gs_x256_v_u32_8 *gs_o, gs_x256_v_u32_8 a, gs_x256_v_u32_8 b) {
     uint32_t aa[32];
     uint32_t ba[32];
     uint32_t ra[32];
     gs_x256_store_u32_8(aa, a);
     gs_x256_store_u32_8(ba, b);
     for (int l = 0; l < 32; l++) ra[l] = (uint32_t)(aa[l] / ba[l]);
-    return gs_x256_load_u32_8(ra);
+    { *gs_o = gs_x256_load_u32_8(ra); return; }
+}
+GS_X256_F gs_x256_v_u32_8 gs_x256_div_u32_8(gs_x256_v_u32_8 a, gs_x256_v_u32_8 b) {
+    gs_x256_v_u32_8 gs_r;
+    gs_x256_div_u32_8_o(&gs_r, a, b);
+    return gs_r;
 }
 GS_X256_F void gs_x256_store_i64_8(void *p, gs_x256_v_i64_8 v) {
     _mm256_storeu_si256((__m256i *)(p), v.r0);
@@ -18579,25 +18594,35 @@ GS_X256_F gs_x256_v_i64_8 gs_x256_load_i64_8(const void *p) {
     r.r7 = _mm256_loadu_si256((const __m256i *)((const char *)p + 224));
     return r;
 }
-GS_X256_SLOW gs_x256_v_i64_8 gs_x256_div_i64_8(gs_x256_v_i64_8 a, gs_x256_v_i64_8 b) {
+GS_X256_SLOW void gs_x256_div_i64_8_o(gs_x256_v_i64_8 *gs_o, gs_x256_v_i64_8 a, gs_x256_v_i64_8 b) {
     int64_t aa[32];
     int64_t ba[32];
     int64_t ra[32];
     gs_x256_store_i64_8(aa, a);
     gs_x256_store_i64_8(ba, b);
     for (int l = 0; l < 32; l++) ra[l] = (int64_t)(aa[l] / ba[l]);
-    return gs_x256_load_i64_8(ra);
+    { *gs_o = gs_x256_load_i64_8(ra); return; }
+}
+GS_X256_F gs_x256_v_i64_8 gs_x256_div_i64_8(gs_x256_v_i64_8 a, gs_x256_v_i64_8 b) {
+    gs_x256_v_i64_8 gs_r;
+    gs_x256_div_i64_8_o(&gs_r, a, b);
+    return gs_r;
 }
 #define gs_x256_store_u64_8 gs_x256_store_i64_8
 #define gs_x256_load_u64_8 gs_x256_load_i64_8
-GS_X256_SLOW gs_x256_v_u64_8 gs_x256_div_u64_8(gs_x256_v_u64_8 a, gs_x256_v_u64_8 b) {
+GS_X256_SLOW void gs_x256_div_u64_8_o(gs_x256_v_u64_8 *gs_o, gs_x256_v_u64_8 a, gs_x256_v_u64_8 b) {
     uint64_t aa[32];
     uint64_t ba[32];
     uint64_t ra[32];
     gs_x256_store_u64_8(aa, a);
     gs_x256_store_u64_8(ba, b);
     for (int l = 0; l < 32; l++) ra[l] = (uint64_t)(aa[l] / ba[l]);
-    return gs_x256_load_u64_8(ra);
+    { *gs_o = gs_x256_load_u64_8(ra); return; }
+}
+GS_X256_F gs_x256_v_u64_8 gs_x256_div_u64_8(gs_x256_v_u64_8 a, gs_x256_v_u64_8 b) {
+    gs_x256_v_u64_8 gs_r;
+    gs_x256_div_u64_8_o(&gs_r, a, b);
+    return gs_r;
 }
 GS_X256_F gs_x256_v_f32_8 gs_x256_div_f32_8(gs_x256_v_f32_8 a, gs_x256_v_f32_8 b) {
     gs_x256_v_f32_8 r;
@@ -18804,14 +18829,19 @@ GS_X256_F gs_x256_v_i64_8 gs_x256_not_i64_8(gs_x256_v_i64_8 a) {
     return r;
 }
 #define gs_x256_not_u64_8 gs_x256_not_i64_8
-GS_X256_SLOW gs_x256_v_i8_8 gs_x256_shll_i8_8(gs_x256_v_i8_8 a, gs_x256_v_i8_8 n) {
+GS_X256_SLOW void gs_x256_shll_i8_8_o(gs_x256_v_i8_8 *gs_o, gs_x256_v_i8_8 a, gs_x256_v_i8_8 n) {
     int8_t aa[32];
     int8_t na[32];
     int8_t ra[32];
     gs_x256_store_i8_8(aa, a);
     gs_x256_store_i8_8(na, n);
     for (int l = 0; l < 32; l++) ra[l] = (int8_t)((uint8_t)aa[l] << (na[l] & 7));
-    return gs_x256_load_i8_8(ra);
+    { *gs_o = gs_x256_load_i8_8(ra); return; }
+}
+GS_X256_F gs_x256_v_i8_8 gs_x256_shll_i8_8(gs_x256_v_i8_8 a, gs_x256_v_i8_8 n) {
+    gs_x256_v_i8_8 gs_r;
+    gs_x256_shll_i8_8_o(&gs_r, a, n);
+    return gs_r;
 }
 GS_X256_F gs_x256_v_i8_8 gs_x256_shl_i8_8(gs_x256_v_i8_8 a, gs_x256_v_i8_8 n) {
     int8_t c0 = (int8_t)_mm_cvtsi128_si32(_mm256_castsi256_si128(n));
@@ -18822,14 +18852,19 @@ GS_X256_F gs_x256_v_i8_8 gs_x256_shl_i8_8(gs_x256_v_i8_8 a, gs_x256_v_i8_8 n) {
     return _mm256_and_si256(_mm256_sll_epi16(a, c), t1);
 }
 #define gs_x256_shl_u8_8 gs_x256_shl_i8_8
-GS_X256_SLOW gs_x256_v_i16_8 gs_x256_shll_i16_8(gs_x256_v_i16_8 a, gs_x256_v_i16_8 n) {
+GS_X256_SLOW void gs_x256_shll_i16_8_o(gs_x256_v_i16_8 *gs_o, gs_x256_v_i16_8 a, gs_x256_v_i16_8 n) {
     int16_t aa[32];
     int16_t na[32];
     int16_t ra[32];
     gs_x256_store_i16_8(aa, a);
     gs_x256_store_i16_8(na, n);
     for (int l = 0; l < 32; l++) ra[l] = (int16_t)((uint16_t)aa[l] << (na[l] & 15));
-    return gs_x256_load_i16_8(ra);
+    { *gs_o = gs_x256_load_i16_8(ra); return; }
+}
+GS_X256_F gs_x256_v_i16_8 gs_x256_shll_i16_8(gs_x256_v_i16_8 a, gs_x256_v_i16_8 n) {
+    gs_x256_v_i16_8 gs_r;
+    gs_x256_shll_i16_8_o(&gs_r, a, n);
+    return gs_r;
 }
 GS_X256_F gs_x256_v_i16_8 gs_x256_shl_i16_8(gs_x256_v_i16_8 a, gs_x256_v_i16_8 n) {
     int16_t c0 = (int16_t)_mm_cvtsi128_si32(_mm256_castsi256_si128(n.r0));
@@ -18864,14 +18899,19 @@ GS_X256_F gs_x256_v_i64_8 gs_x256_shl_i64_8(gs_x256_v_i64_8 a, gs_x256_v_i64_8 b
     return r;
 }
 #define gs_x256_shl_u64_8 gs_x256_shl_i64_8
-GS_X256_SLOW gs_x256_v_i8_8 gs_x256_shrl_i8_8(gs_x256_v_i8_8 a, gs_x256_v_i8_8 n) {
+GS_X256_SLOW void gs_x256_shrl_i8_8_o(gs_x256_v_i8_8 *gs_o, gs_x256_v_i8_8 a, gs_x256_v_i8_8 n) {
     int8_t aa[32];
     int8_t na[32];
     int8_t ra[32];
     gs_x256_store_i8_8(aa, a);
     gs_x256_store_i8_8(na, n);
     for (int l = 0; l < 32; l++) ra[l] = (int8_t)(aa[l] >> (na[l] & 7));
-    return gs_x256_load_i8_8(ra);
+    { *gs_o = gs_x256_load_i8_8(ra); return; }
+}
+GS_X256_F gs_x256_v_i8_8 gs_x256_shrl_i8_8(gs_x256_v_i8_8 a, gs_x256_v_i8_8 n) {
+    gs_x256_v_i8_8 gs_r;
+    gs_x256_shrl_i8_8_o(&gs_r, a, n);
+    return gs_r;
 }
 GS_X256_F gs_x256_v_i8_8 gs_x256_shr_i8_8(gs_x256_v_i8_8 a, gs_x256_v_i8_8 n) {
     int8_t c0 = (int8_t)_mm_cvtsi128_si32(_mm256_castsi256_si128(n));
@@ -18882,14 +18922,19 @@ GS_X256_F gs_x256_v_i8_8 gs_x256_shr_i8_8(gs_x256_v_i8_8 a, gs_x256_v_i8_8 n) {
     __m256i t2 = _mm256_set1_epi8((char)((uint8_t)(0x80 >> (c0 & 7))));
     return _mm256_sub_epi8(_mm256_xor_si256(_mm256_and_si256(_mm256_srl_epi16(a, c), t1), t2), t2);
 }
-GS_X256_SLOW gs_x256_v_u8_8 gs_x256_shrl_u8_8(gs_x256_v_u8_8 a, gs_x256_v_u8_8 n) {
+GS_X256_SLOW void gs_x256_shrl_u8_8_o(gs_x256_v_u8_8 *gs_o, gs_x256_v_u8_8 a, gs_x256_v_u8_8 n) {
     uint8_t aa[32];
     uint8_t na[32];
     uint8_t ra[32];
     gs_x256_store_u8_8(aa, a);
     gs_x256_store_u8_8(na, n);
     for (int l = 0; l < 32; l++) ra[l] = (uint8_t)(aa[l] >> (na[l] & 7));
-    return gs_x256_load_u8_8(ra);
+    { *gs_o = gs_x256_load_u8_8(ra); return; }
+}
+GS_X256_F gs_x256_v_u8_8 gs_x256_shrl_u8_8(gs_x256_v_u8_8 a, gs_x256_v_u8_8 n) {
+    gs_x256_v_u8_8 gs_r;
+    gs_x256_shrl_u8_8_o(&gs_r, a, n);
+    return gs_r;
 }
 GS_X256_F gs_x256_v_u8_8 gs_x256_shr_u8_8(gs_x256_v_u8_8 a, gs_x256_v_u8_8 n) {
     uint8_t c0 = (uint8_t)_mm_cvtsi128_si32(_mm256_castsi256_si128(n));
@@ -18899,14 +18944,19 @@ GS_X256_F gs_x256_v_u8_8 gs_x256_shr_u8_8(gs_x256_v_u8_8 a, gs_x256_v_u8_8 n) {
     __m256i t1 = _mm256_set1_epi8((char)((uint8_t)(0xff >> (c0 & 7))));
     return _mm256_and_si256(_mm256_srl_epi16(a, c), t1);
 }
-GS_X256_SLOW gs_x256_v_i16_8 gs_x256_shrl_i16_8(gs_x256_v_i16_8 a, gs_x256_v_i16_8 n) {
+GS_X256_SLOW void gs_x256_shrl_i16_8_o(gs_x256_v_i16_8 *gs_o, gs_x256_v_i16_8 a, gs_x256_v_i16_8 n) {
     int16_t aa[32];
     int16_t na[32];
     int16_t ra[32];
     gs_x256_store_i16_8(aa, a);
     gs_x256_store_i16_8(na, n);
     for (int l = 0; l < 32; l++) ra[l] = (int16_t)(aa[l] >> (na[l] & 15));
-    return gs_x256_load_i16_8(ra);
+    { *gs_o = gs_x256_load_i16_8(ra); return; }
+}
+GS_X256_F gs_x256_v_i16_8 gs_x256_shrl_i16_8(gs_x256_v_i16_8 a, gs_x256_v_i16_8 n) {
+    gs_x256_v_i16_8 gs_r;
+    gs_x256_shrl_i16_8_o(&gs_r, a, n);
+    return gs_r;
 }
 GS_X256_F gs_x256_v_i16_8 gs_x256_shr_i16_8(gs_x256_v_i16_8 a, gs_x256_v_i16_8 n) {
     int16_t c0 = (int16_t)_mm_cvtsi128_si32(_mm256_castsi256_si128(n.r0));
@@ -18918,14 +18968,19 @@ GS_X256_F gs_x256_v_i16_8 gs_x256_shr_i16_8(gs_x256_v_i16_8 a, gs_x256_v_i16_8 n
     r.r1 = _mm256_sra_epi16(a.r1, c);
     return r;
 }
-GS_X256_SLOW gs_x256_v_u16_8 gs_x256_shrl_u16_8(gs_x256_v_u16_8 a, gs_x256_v_u16_8 n) {
+GS_X256_SLOW void gs_x256_shrl_u16_8_o(gs_x256_v_u16_8 *gs_o, gs_x256_v_u16_8 a, gs_x256_v_u16_8 n) {
     uint16_t aa[32];
     uint16_t na[32];
     uint16_t ra[32];
     gs_x256_store_u16_8(aa, a);
     gs_x256_store_u16_8(na, n);
     for (int l = 0; l < 32; l++) ra[l] = (uint16_t)(aa[l] >> (na[l] & 15));
-    return gs_x256_load_u16_8(ra);
+    { *gs_o = gs_x256_load_u16_8(ra); return; }
+}
+GS_X256_F gs_x256_v_u16_8 gs_x256_shrl_u16_8(gs_x256_v_u16_8 a, gs_x256_v_u16_8 n) {
+    gs_x256_v_u16_8 gs_r;
+    gs_x256_shrl_u16_8_o(&gs_r, a, n);
+    return gs_r;
 }
 GS_X256_F gs_x256_v_u16_8 gs_x256_shr_u16_8(gs_x256_v_u16_8 a, gs_x256_v_u16_8 n) {
     uint16_t c0 = (uint16_t)_mm_cvtsi128_si32(_mm256_castsi256_si128(n.r0));
@@ -18953,14 +19008,19 @@ GS_X256_F gs_x256_v_u32_8 gs_x256_shr_u32_8(gs_x256_v_u32_8 a, gs_x256_v_u32_8 b
     r.r3 = _mm256_srlv_epi32(a.r3, _mm256_and_si256(b.r3, _mm256_set1_epi32((int)(31))));
     return r;
 }
-GS_X256_SLOW gs_x256_v_i64_8 gs_x256_shrl_i64_8(gs_x256_v_i64_8 a, gs_x256_v_i64_8 n) {
+GS_X256_SLOW void gs_x256_shrl_i64_8_o(gs_x256_v_i64_8 *gs_o, gs_x256_v_i64_8 a, gs_x256_v_i64_8 n) {
     int64_t aa[32];
     int64_t na[32];
     int64_t ra[32];
     gs_x256_store_i64_8(aa, a);
     gs_x256_store_i64_8(na, n);
     for (int l = 0; l < 32; l++) ra[l] = (int64_t)(aa[l] >> (na[l] & 63));
-    return gs_x256_load_i64_8(ra);
+    { *gs_o = gs_x256_load_i64_8(ra); return; }
+}
+GS_X256_F gs_x256_v_i64_8 gs_x256_shrl_i64_8(gs_x256_v_i64_8 a, gs_x256_v_i64_8 n) {
+    gs_x256_v_i64_8 gs_r;
+    gs_x256_shrl_i64_8_o(&gs_r, a, n);
+    return gs_r;
 }
 GS_X256_F gs_x256_v_i64_8 gs_x256_shr_i64_8(gs_x256_v_i64_8 a, gs_x256_v_i64_8 n) {
     int64_t c0 = (int64_t)_mm_cvtsi128_si64(_mm256_castsi256_si128(n.r0));
@@ -19225,12 +19285,17 @@ GS_X256_F gs_x256_v_u32_8 gs_x256_divk_u32_8(gs_x256_v_u32_8 a, uint32_t d) {
     gs_x256_v_f64_8 q = gs_x256_div_f64_8(gs_x256_conv_u32_f64_8(a), gs_x256_splat_f64_8((double)d));
     return gs_x256_conv_i32_u32_8(gs_x256_cvtt_f64_8(q));
 }
-GS_X256_SLOW gs_x256_v_i64_8 gs_x256_divkl_i64_8(gs_x256_v_i64_8 a, int64_t d) {
+GS_X256_SLOW void gs_x256_divkl_i64_8_o(gs_x256_v_i64_8 *gs_o, gs_x256_v_i64_8 a, int64_t d) {
     int64_t aa[32];
     int64_t ra[32];
     gs_x256_store_i64_8(aa, a);
     for (int l = 0; l < 32; l++) ra[l] = (int64_t)(aa[l] / d);
-    return gs_x256_load_i64_8(ra);
+    { *gs_o = gs_x256_load_i64_8(ra); return; }
+}
+GS_X256_F gs_x256_v_i64_8 gs_x256_divkl_i64_8(gs_x256_v_i64_8 a, int64_t d) {
+    gs_x256_v_i64_8 gs_r;
+    gs_x256_divkl_i64_8_o(&gs_r, a, d);
+    return gs_r;
 }
 GS_X256_F gs_x256_v_i64_8 gs_x256_divk_i64_8(gs_x256_v_i64_8 a, int64_t d) {
     if (d > 0 && (d & (d - 1)) == 0) {
@@ -19269,12 +19334,17 @@ GS_X256_F gs_x256_v_i64_8 gs_x256_divk_i64_8(gs_x256_v_i64_8 a, int64_t d) {
     }
     return gs_x256_divkl_i64_8(a, d);
 }
-GS_X256_SLOW gs_x256_v_u64_8 gs_x256_divkl_u64_8(gs_x256_v_u64_8 a, uint64_t d) {
+GS_X256_SLOW void gs_x256_divkl_u64_8_o(gs_x256_v_u64_8 *gs_o, gs_x256_v_u64_8 a, uint64_t d) {
     uint64_t aa[32];
     uint64_t ra[32];
     gs_x256_store_u64_8(aa, a);
     for (int l = 0; l < 32; l++) ra[l] = (uint64_t)(aa[l] / d);
-    return gs_x256_load_u64_8(ra);
+    { *gs_o = gs_x256_load_u64_8(ra); return; }
+}
+GS_X256_F gs_x256_v_u64_8 gs_x256_divkl_u64_8(gs_x256_v_u64_8 a, uint64_t d) {
+    gs_x256_v_u64_8 gs_r;
+    gs_x256_divkl_u64_8_o(&gs_r, a, d);
+    return gs_r;
 }
 GS_X256_F gs_x256_v_u64_8 gs_x256_divk_u64_8(gs_x256_v_u64_8 a, uint64_t d) {
     if (d > 0 && (d & (d - 1)) == 0) {
@@ -19419,71 +19489,111 @@ GS_X256_F gs_x256_v_i64_8 gs_x256_modk_i64_8(gs_x256_v_i64_8 a, int64_t d) {
 GS_X256_F gs_x256_v_u64_8 gs_x256_modk_u64_8(gs_x256_v_u64_8 a, uint64_t d) {
     return gs_x256_sub_u64_8(a, gs_x256_mul_u64_8(gs_x256_divk_u64_8(a, d), gs_x256_splat_u64_8(d)));
 }
-GS_X256_SLOW gs_x256_v_i8_8 gs_x256_divl_i8_8(gs_x256_v_i8_8 a, gs_x256_v_i8_8 b, gs_x256_m_8 m, const char *f, int ln) {
+GS_X256_SLOW void gs_x256_divl_i8_8_o(gs_x256_v_i8_8 *gs_o, gs_x256_v_i8_8 a, gs_x256_v_i8_8 b, gs_x256_m_8 m, const char *f, int ln) {
     int8_t aa[32], ba[32], ra[32];
     uint64_t mb = gs_x256_mbits_8(m);
     gs_x256_store_i8_8(aa, a);
     gs_x256_store_i8_8(ba, b);
     for (int l = 0; l < 32; l++) ra[l] = (mb >> l) & 1 ? (int8_t)gs_div_i8(aa[l], ba[l], f, ln) : 0;
-    return gs_x256_load_i8_8(ra);
+    { *gs_o = gs_x256_load_i8_8(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_u8_8 gs_x256_divl_u8_8(gs_x256_v_u8_8 a, gs_x256_v_u8_8 b, gs_x256_m_8 m, const char *f, int ln) {
+GS_X256_F gs_x256_v_i8_8 gs_x256_divl_i8_8(gs_x256_v_i8_8 a, gs_x256_v_i8_8 b, gs_x256_m_8 m, const char *f, int ln) {
+    gs_x256_v_i8_8 gs_r;
+    gs_x256_divl_i8_8_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_divl_u8_8_o(gs_x256_v_u8_8 *gs_o, gs_x256_v_u8_8 a, gs_x256_v_u8_8 b, gs_x256_m_8 m, const char *f, int ln) {
     uint8_t aa[32], ba[32], ra[32];
     uint64_t mb = gs_x256_mbits_8(m);
     gs_x256_store_u8_8(aa, a);
     gs_x256_store_u8_8(ba, b);
     for (int l = 0; l < 32; l++) ra[l] = (mb >> l) & 1 ? (uint8_t)gs_div_u8(aa[l], ba[l], f, ln) : 0;
-    return gs_x256_load_u8_8(ra);
+    { *gs_o = gs_x256_load_u8_8(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_i16_8 gs_x256_divl_i16_8(gs_x256_v_i16_8 a, gs_x256_v_i16_8 b, gs_x256_m_8 m, const char *f, int ln) {
+GS_X256_F gs_x256_v_u8_8 gs_x256_divl_u8_8(gs_x256_v_u8_8 a, gs_x256_v_u8_8 b, gs_x256_m_8 m, const char *f, int ln) {
+    gs_x256_v_u8_8 gs_r;
+    gs_x256_divl_u8_8_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_divl_i16_8_o(gs_x256_v_i16_8 *gs_o, gs_x256_v_i16_8 a, gs_x256_v_i16_8 b, gs_x256_m_8 m, const char *f, int ln) {
     int16_t aa[32], ba[32], ra[32];
     uint64_t mb = gs_x256_mbits_8(m);
     gs_x256_store_i16_8(aa, a);
     gs_x256_store_i16_8(ba, b);
     for (int l = 0; l < 32; l++) ra[l] = (mb >> l) & 1 ? (int16_t)gs_div_i16(aa[l], ba[l], f, ln) : 0;
-    return gs_x256_load_i16_8(ra);
+    { *gs_o = gs_x256_load_i16_8(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_u16_8 gs_x256_divl_u16_8(gs_x256_v_u16_8 a, gs_x256_v_u16_8 b, gs_x256_m_8 m, const char *f, int ln) {
+GS_X256_F gs_x256_v_i16_8 gs_x256_divl_i16_8(gs_x256_v_i16_8 a, gs_x256_v_i16_8 b, gs_x256_m_8 m, const char *f, int ln) {
+    gs_x256_v_i16_8 gs_r;
+    gs_x256_divl_i16_8_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_divl_u16_8_o(gs_x256_v_u16_8 *gs_o, gs_x256_v_u16_8 a, gs_x256_v_u16_8 b, gs_x256_m_8 m, const char *f, int ln) {
     uint16_t aa[32], ba[32], ra[32];
     uint64_t mb = gs_x256_mbits_8(m);
     gs_x256_store_u16_8(aa, a);
     gs_x256_store_u16_8(ba, b);
     for (int l = 0; l < 32; l++) ra[l] = (mb >> l) & 1 ? (uint16_t)gs_div_u16(aa[l], ba[l], f, ln) : 0;
-    return gs_x256_load_u16_8(ra);
+    { *gs_o = gs_x256_load_u16_8(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_i32_8 gs_x256_divl_i32_8(gs_x256_v_i32_8 a, gs_x256_v_i32_8 b, gs_x256_m_8 m, const char *f, int ln) {
+GS_X256_F gs_x256_v_u16_8 gs_x256_divl_u16_8(gs_x256_v_u16_8 a, gs_x256_v_u16_8 b, gs_x256_m_8 m, const char *f, int ln) {
+    gs_x256_v_u16_8 gs_r;
+    gs_x256_divl_u16_8_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_divl_i32_8_o(gs_x256_v_i32_8 *gs_o, gs_x256_v_i32_8 a, gs_x256_v_i32_8 b, gs_x256_m_8 m, const char *f, int ln) {
     int32_t aa[32], ba[32], ra[32];
     uint64_t mb = gs_x256_mbits_8(m);
     gs_x256_store_i32_8(aa, a);
     gs_x256_store_i32_8(ba, b);
     for (int l = 0; l < 32; l++) ra[l] = (mb >> l) & 1 ? (int32_t)gs_div_i32(aa[l], ba[l], f, ln) : 0;
-    return gs_x256_load_i32_8(ra);
+    { *gs_o = gs_x256_load_i32_8(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_u32_8 gs_x256_divl_u32_8(gs_x256_v_u32_8 a, gs_x256_v_u32_8 b, gs_x256_m_8 m, const char *f, int ln) {
+GS_X256_F gs_x256_v_i32_8 gs_x256_divl_i32_8(gs_x256_v_i32_8 a, gs_x256_v_i32_8 b, gs_x256_m_8 m, const char *f, int ln) {
+    gs_x256_v_i32_8 gs_r;
+    gs_x256_divl_i32_8_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_divl_u32_8_o(gs_x256_v_u32_8 *gs_o, gs_x256_v_u32_8 a, gs_x256_v_u32_8 b, gs_x256_m_8 m, const char *f, int ln) {
     uint32_t aa[32], ba[32], ra[32];
     uint64_t mb = gs_x256_mbits_8(m);
     gs_x256_store_u32_8(aa, a);
     gs_x256_store_u32_8(ba, b);
     for (int l = 0; l < 32; l++) ra[l] = (mb >> l) & 1 ? (uint32_t)gs_div_u32(aa[l], ba[l], f, ln) : 0;
-    return gs_x256_load_u32_8(ra);
+    { *gs_o = gs_x256_load_u32_8(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_i64_8 gs_x256_divl_i64_8(gs_x256_v_i64_8 a, gs_x256_v_i64_8 b, gs_x256_m_8 m, const char *f, int ln) {
+GS_X256_F gs_x256_v_u32_8 gs_x256_divl_u32_8(gs_x256_v_u32_8 a, gs_x256_v_u32_8 b, gs_x256_m_8 m, const char *f, int ln) {
+    gs_x256_v_u32_8 gs_r;
+    gs_x256_divl_u32_8_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_divl_i64_8_o(gs_x256_v_i64_8 *gs_o, gs_x256_v_i64_8 a, gs_x256_v_i64_8 b, gs_x256_m_8 m, const char *f, int ln) {
     int64_t aa[32], ba[32], ra[32];
     uint64_t mb = gs_x256_mbits_8(m);
     gs_x256_store_i64_8(aa, a);
     gs_x256_store_i64_8(ba, b);
     for (int l = 0; l < 32; l++) ra[l] = (mb >> l) & 1 ? (int64_t)gs_div_i64(aa[l], ba[l], f, ln) : 0;
-    return gs_x256_load_i64_8(ra);
+    { *gs_o = gs_x256_load_i64_8(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_u64_8 gs_x256_divl_u64_8(gs_x256_v_u64_8 a, gs_x256_v_u64_8 b, gs_x256_m_8 m, const char *f, int ln) {
+GS_X256_F gs_x256_v_i64_8 gs_x256_divl_i64_8(gs_x256_v_i64_8 a, gs_x256_v_i64_8 b, gs_x256_m_8 m, const char *f, int ln) {
+    gs_x256_v_i64_8 gs_r;
+    gs_x256_divl_i64_8_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_divl_u64_8_o(gs_x256_v_u64_8 *gs_o, gs_x256_v_u64_8 a, gs_x256_v_u64_8 b, gs_x256_m_8 m, const char *f, int ln) {
     uint64_t aa[32], ba[32], ra[32];
     uint64_t mb = gs_x256_mbits_8(m);
     gs_x256_store_u64_8(aa, a);
     gs_x256_store_u64_8(ba, b);
     for (int l = 0; l < 32; l++) ra[l] = (mb >> l) & 1 ? (uint64_t)gs_div_u64(aa[l], ba[l], f, ln) : 0;
-    return gs_x256_load_u64_8(ra);
+    { *gs_o = gs_x256_load_u64_8(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_i8_8 gs_x256_modl_i8_8(gs_x256_v_i8_8 a, gs_x256_v_i8_8 b, gs_x256_m_8 m, const char *f, int ln) {
+GS_X256_F gs_x256_v_u64_8 gs_x256_divl_u64_8(gs_x256_v_u64_8 a, gs_x256_v_u64_8 b, gs_x256_m_8 m, const char *f, int ln) {
+    gs_x256_v_u64_8 gs_r;
+    gs_x256_divl_u64_8_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_modl_i8_8_o(gs_x256_v_i8_8 *gs_o, gs_x256_v_i8_8 a, gs_x256_v_i8_8 b, gs_x256_m_8 m, const char *f, int ln) {
     int8_t aa[32], ba[32], ra[32];
     uint64_t mb = gs_x256_mbits_8(m);
     gs_x256_store_i8_8(aa, a);
@@ -19491,17 +19601,27 @@ GS_X256_SLOW gs_x256_v_i8_8 gs_x256_modl_i8_8(gs_x256_v_i8_8 a, gs_x256_v_i8_8 b
     int64_t t = 0;
     (void)t;
     for (int l = 0; l < 32; l++) ra[l] = (mb >> l) & 1 ? (int8_t)gs_mod_i8(t, aa[l], ba[l], f, ln) : 0;
-    return gs_x256_load_i8_8(ra);
+    { *gs_o = gs_x256_load_i8_8(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_u8_8 gs_x256_modl_u8_8(gs_x256_v_u8_8 a, gs_x256_v_u8_8 b, gs_x256_m_8 m, const char *f, int ln) {
+GS_X256_F gs_x256_v_i8_8 gs_x256_modl_i8_8(gs_x256_v_i8_8 a, gs_x256_v_i8_8 b, gs_x256_m_8 m, const char *f, int ln) {
+    gs_x256_v_i8_8 gs_r;
+    gs_x256_modl_i8_8_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_modl_u8_8_o(gs_x256_v_u8_8 *gs_o, gs_x256_v_u8_8 a, gs_x256_v_u8_8 b, gs_x256_m_8 m, const char *f, int ln) {
     uint8_t aa[32], ba[32], ra[32];
     uint64_t mb = gs_x256_mbits_8(m);
     gs_x256_store_u8_8(aa, a);
     gs_x256_store_u8_8(ba, b);
     for (int l = 0; l < 32; l++) ra[l] = (mb >> l) & 1 ? (uint8_t)gs_mod_u8(aa[l], ba[l], f, ln) : 0;
-    return gs_x256_load_u8_8(ra);
+    { *gs_o = gs_x256_load_u8_8(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_i16_8 gs_x256_modl_i16_8(gs_x256_v_i16_8 a, gs_x256_v_i16_8 b, gs_x256_m_8 m, const char *f, int ln) {
+GS_X256_F gs_x256_v_u8_8 gs_x256_modl_u8_8(gs_x256_v_u8_8 a, gs_x256_v_u8_8 b, gs_x256_m_8 m, const char *f, int ln) {
+    gs_x256_v_u8_8 gs_r;
+    gs_x256_modl_u8_8_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_modl_i16_8_o(gs_x256_v_i16_8 *gs_o, gs_x256_v_i16_8 a, gs_x256_v_i16_8 b, gs_x256_m_8 m, const char *f, int ln) {
     int16_t aa[32], ba[32], ra[32];
     uint64_t mb = gs_x256_mbits_8(m);
     gs_x256_store_i16_8(aa, a);
@@ -19509,17 +19629,27 @@ GS_X256_SLOW gs_x256_v_i16_8 gs_x256_modl_i16_8(gs_x256_v_i16_8 a, gs_x256_v_i16
     int64_t t = 0;
     (void)t;
     for (int l = 0; l < 32; l++) ra[l] = (mb >> l) & 1 ? (int16_t)gs_mod_i16(t, aa[l], ba[l], f, ln) : 0;
-    return gs_x256_load_i16_8(ra);
+    { *gs_o = gs_x256_load_i16_8(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_u16_8 gs_x256_modl_u16_8(gs_x256_v_u16_8 a, gs_x256_v_u16_8 b, gs_x256_m_8 m, const char *f, int ln) {
+GS_X256_F gs_x256_v_i16_8 gs_x256_modl_i16_8(gs_x256_v_i16_8 a, gs_x256_v_i16_8 b, gs_x256_m_8 m, const char *f, int ln) {
+    gs_x256_v_i16_8 gs_r;
+    gs_x256_modl_i16_8_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_modl_u16_8_o(gs_x256_v_u16_8 *gs_o, gs_x256_v_u16_8 a, gs_x256_v_u16_8 b, gs_x256_m_8 m, const char *f, int ln) {
     uint16_t aa[32], ba[32], ra[32];
     uint64_t mb = gs_x256_mbits_8(m);
     gs_x256_store_u16_8(aa, a);
     gs_x256_store_u16_8(ba, b);
     for (int l = 0; l < 32; l++) ra[l] = (mb >> l) & 1 ? (uint16_t)gs_mod_u16(aa[l], ba[l], f, ln) : 0;
-    return gs_x256_load_u16_8(ra);
+    { *gs_o = gs_x256_load_u16_8(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_i32_8 gs_x256_modl_i32_8(gs_x256_v_i32_8 a, gs_x256_v_i32_8 b, gs_x256_m_8 m, const char *f, int ln) {
+GS_X256_F gs_x256_v_u16_8 gs_x256_modl_u16_8(gs_x256_v_u16_8 a, gs_x256_v_u16_8 b, gs_x256_m_8 m, const char *f, int ln) {
+    gs_x256_v_u16_8 gs_r;
+    gs_x256_modl_u16_8_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_modl_i32_8_o(gs_x256_v_i32_8 *gs_o, gs_x256_v_i32_8 a, gs_x256_v_i32_8 b, gs_x256_m_8 m, const char *f, int ln) {
     int32_t aa[32], ba[32], ra[32];
     uint64_t mb = gs_x256_mbits_8(m);
     gs_x256_store_i32_8(aa, a);
@@ -19527,17 +19657,27 @@ GS_X256_SLOW gs_x256_v_i32_8 gs_x256_modl_i32_8(gs_x256_v_i32_8 a, gs_x256_v_i32
     int64_t t = 0;
     (void)t;
     for (int l = 0; l < 32; l++) ra[l] = (mb >> l) & 1 ? (int32_t)gs_mod_i32(t, aa[l], ba[l], f, ln) : 0;
-    return gs_x256_load_i32_8(ra);
+    { *gs_o = gs_x256_load_i32_8(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_u32_8 gs_x256_modl_u32_8(gs_x256_v_u32_8 a, gs_x256_v_u32_8 b, gs_x256_m_8 m, const char *f, int ln) {
+GS_X256_F gs_x256_v_i32_8 gs_x256_modl_i32_8(gs_x256_v_i32_8 a, gs_x256_v_i32_8 b, gs_x256_m_8 m, const char *f, int ln) {
+    gs_x256_v_i32_8 gs_r;
+    gs_x256_modl_i32_8_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_modl_u32_8_o(gs_x256_v_u32_8 *gs_o, gs_x256_v_u32_8 a, gs_x256_v_u32_8 b, gs_x256_m_8 m, const char *f, int ln) {
     uint32_t aa[32], ba[32], ra[32];
     uint64_t mb = gs_x256_mbits_8(m);
     gs_x256_store_u32_8(aa, a);
     gs_x256_store_u32_8(ba, b);
     for (int l = 0; l < 32; l++) ra[l] = (mb >> l) & 1 ? (uint32_t)gs_mod_u32(aa[l], ba[l], f, ln) : 0;
-    return gs_x256_load_u32_8(ra);
+    { *gs_o = gs_x256_load_u32_8(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_i64_8 gs_x256_modl_i64_8(gs_x256_v_i64_8 a, gs_x256_v_i64_8 b, gs_x256_m_8 m, const char *f, int ln) {
+GS_X256_F gs_x256_v_u32_8 gs_x256_modl_u32_8(gs_x256_v_u32_8 a, gs_x256_v_u32_8 b, gs_x256_m_8 m, const char *f, int ln) {
+    gs_x256_v_u32_8 gs_r;
+    gs_x256_modl_u32_8_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_modl_i64_8_o(gs_x256_v_i64_8 *gs_o, gs_x256_v_i64_8 a, gs_x256_v_i64_8 b, gs_x256_m_8 m, const char *f, int ln) {
     int64_t aa[32], ba[32], ra[32];
     uint64_t mb = gs_x256_mbits_8(m);
     gs_x256_store_i64_8(aa, a);
@@ -19545,15 +19685,25 @@ GS_X256_SLOW gs_x256_v_i64_8 gs_x256_modl_i64_8(gs_x256_v_i64_8 a, gs_x256_v_i64
     int64_t t = 0;
     (void)t;
     for (int l = 0; l < 32; l++) ra[l] = (mb >> l) & 1 ? (int64_t)gs_mod_i64(t, aa[l], ba[l], f, ln) : 0;
-    return gs_x256_load_i64_8(ra);
+    { *gs_o = gs_x256_load_i64_8(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_u64_8 gs_x256_modl_u64_8(gs_x256_v_u64_8 a, gs_x256_v_u64_8 b, gs_x256_m_8 m, const char *f, int ln) {
+GS_X256_F gs_x256_v_i64_8 gs_x256_modl_i64_8(gs_x256_v_i64_8 a, gs_x256_v_i64_8 b, gs_x256_m_8 m, const char *f, int ln) {
+    gs_x256_v_i64_8 gs_r;
+    gs_x256_modl_i64_8_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_modl_u64_8_o(gs_x256_v_u64_8 *gs_o, gs_x256_v_u64_8 a, gs_x256_v_u64_8 b, gs_x256_m_8 m, const char *f, int ln) {
     uint64_t aa[32], ba[32], ra[32];
     uint64_t mb = gs_x256_mbits_8(m);
     gs_x256_store_u64_8(aa, a);
     gs_x256_store_u64_8(ba, b);
     for (int l = 0; l < 32; l++) ra[l] = (mb >> l) & 1 ? (uint64_t)gs_mod_u64(aa[l], ba[l], f, ln) : 0;
-    return gs_x256_load_u64_8(ra);
+    { *gs_o = gs_x256_load_u64_8(ra); return; }
+}
+GS_X256_F gs_x256_v_u64_8 gs_x256_modl_u64_8(gs_x256_v_u64_8 a, gs_x256_v_u64_8 b, gs_x256_m_8 m, const char *f, int ln) {
+    gs_x256_v_u64_8 gs_r;
+    gs_x256_modl_u64_8_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
 }
 GS_X256_F void gs_x256_store_f32_8(void *p, gs_x256_v_f32_8 v) {
     _mm256_storeu_ps((float *)(p), v.r0);
@@ -19569,14 +19719,19 @@ GS_X256_F gs_x256_v_f32_8 gs_x256_load_f32_8(const void *p) {
     r.r3 = _mm256_loadu_ps((const float *)((const char *)p + 96));
     return r;
 }
-GS_X256_SLOW gs_x256_v_f32_8 gs_x256_fmod_f32_8(gs_x256_v_f32_8 a, gs_x256_v_f32_8 b) {
+GS_X256_SLOW void gs_x256_fmod_f32_8_o(gs_x256_v_f32_8 *gs_o, gs_x256_v_f32_8 a, gs_x256_v_f32_8 b) {
     float aa[32];
     float ba[32];
     float ra[32];
     gs_x256_store_f32_8(aa, a);
     gs_x256_store_f32_8(ba, b);
     for (int l = 0; l < 32; l++) ra[l] = fmodf(aa[l], ba[l]);
-    return gs_x256_load_f32_8(ra);
+    { *gs_o = gs_x256_load_f32_8(ra); return; }
+}
+GS_X256_F gs_x256_v_f32_8 gs_x256_fmod_f32_8(gs_x256_v_f32_8 a, gs_x256_v_f32_8 b) {
+    gs_x256_v_f32_8 gs_r;
+    gs_x256_fmod_f32_8_o(&gs_r, a, b);
+    return gs_r;
 }
 GS_X256_F void gs_x256_store_f64_8(void *p, gs_x256_v_f64_8 v) {
     _mm256_storeu_pd((double *)(p), v.r0);
@@ -19600,14 +19755,19 @@ GS_X256_F gs_x256_v_f64_8 gs_x256_load_f64_8(const void *p) {
     r.r7 = _mm256_loadu_pd((const double *)((const char *)p + 224));
     return r;
 }
-GS_X256_SLOW gs_x256_v_f64_8 gs_x256_fmod_f64_8(gs_x256_v_f64_8 a, gs_x256_v_f64_8 b) {
+GS_X256_SLOW void gs_x256_fmod_f64_8_o(gs_x256_v_f64_8 *gs_o, gs_x256_v_f64_8 a, gs_x256_v_f64_8 b) {
     double aa[32];
     double ba[32];
     double ra[32];
     gs_x256_store_f64_8(aa, a);
     gs_x256_store_f64_8(ba, b);
     for (int l = 0; l < 32; l++) ra[l] = fmod(aa[l], ba[l]);
-    return gs_x256_load_f64_8(ra);
+    { *gs_o = gs_x256_load_f64_8(ra); return; }
+}
+GS_X256_F gs_x256_v_f64_8 gs_x256_fmod_f64_8(gs_x256_v_f64_8 a, gs_x256_v_f64_8 b) {
+    gs_x256_v_f64_8 gs_r;
+    gs_x256_fmod_f64_8_o(&gs_r, a, b);
+    return gs_r;
 }
 #define gs_x256_lt_i8_8(a, b) gs_x256_gt_i8_8(b, a)
 GS_X256_F gs_x256_m_8 gs_x256_gt_u8_8(gs_x256_v_u8_8 a, gs_x256_v_u8_8 b) {
@@ -20767,12 +20927,17 @@ GS_X256_F gs_x256_v_i32_8 gs_x256_conv_i64_i32_8(gs_x256_v_i64_8 x) {
 #define gs_x256_conv_i64_u32_8 gs_x256_conv_i64_i32_8
 #define gs_x256_conv_i64_i64_8(x) (x)
 #define gs_x256_conv_i64_u64_8(x) (x)
-GS_X256_SLOW gs_x256_v_f32_8 gs_x256_conv_i64_f32_8(gs_x256_v_i64_8 x) {
+GS_X256_SLOW void gs_x256_conv_i64_f32_8_o(gs_x256_v_f32_8 *gs_o, gs_x256_v_i64_8 x) {
     int64_t xa[32];
     float ra[32];
     gs_x256_store_i64_8(xa, x);
     for (int l = 0; l < 32; l++) ra[l] = (float)xa[l];
-    return gs_x256_load_f32_8(ra);
+    { *gs_o = gs_x256_load_f32_8(ra); return; }
+}
+GS_X256_F gs_x256_v_f32_8 gs_x256_conv_i64_f32_8(gs_x256_v_i64_8 x) {
+    gs_x256_v_f32_8 gs_r;
+    gs_x256_conv_i64_f32_8_o(&gs_r, x);
+    return gs_r;
 }
 GS_X256_F gs_x256_v_f64_8 gs_x256_conv_i64_f64_8(gs_x256_v_i64_8 x) {
     gs_x256_v_f64_8 r;
@@ -20857,12 +21022,17 @@ GS_X256_F gs_x256_v_i32_8 gs_x256_conv_u64_i32_8(gs_x256_v_u64_8 x) {
 #define gs_x256_conv_u64_u32_8 gs_x256_conv_u64_i32_8
 #define gs_x256_conv_u64_i64_8(x) (x)
 #define gs_x256_conv_u64_u64_8(x) (x)
-GS_X256_SLOW gs_x256_v_f32_8 gs_x256_conv_u64_f32_8(gs_x256_v_u64_8 x) {
+GS_X256_SLOW void gs_x256_conv_u64_f32_8_o(gs_x256_v_f32_8 *gs_o, gs_x256_v_u64_8 x) {
     uint64_t xa[32];
     float ra[32];
     gs_x256_store_u64_8(xa, x);
     for (int l = 0; l < 32; l++) ra[l] = (float)xa[l];
-    return gs_x256_load_f32_8(ra);
+    { *gs_o = gs_x256_load_f32_8(ra); return; }
+}
+GS_X256_F gs_x256_v_f32_8 gs_x256_conv_u64_f32_8(gs_x256_v_u64_8 x) {
+    gs_x256_v_f32_8 gs_r;
+    gs_x256_conv_u64_f32_8_o(&gs_r, x);
+    return gs_r;
 }
 GS_X256_F gs_x256_v_f64_8 gs_x256_conv_u64_f64_8(gs_x256_v_u64_8 x) {
     gs_x256_v_f64_8 r;
@@ -20876,61 +21046,101 @@ GS_X256_F gs_x256_v_f64_8 gs_x256_conv_u64_f64_8(gs_x256_v_u64_8 x) {
     r.r7 = gs_x256_r256u64f64(x.r7);
     return r;
 }
-GS_X256_SLOW gs_x256_v_i8_8 gs_x256_conv_f32_i8_8(gs_x256_v_f32_8 x) {
+GS_X256_SLOW void gs_x256_conv_f32_i8_8_o(gs_x256_v_i8_8 *gs_o, gs_x256_v_f32_8 x) {
     float xa[32];
     int8_t ra[32];
     gs_x256_store_f32_8(xa, x);
     for (int l = 0; l < 32; l++) ra[l] = (int8_t)xa[l];
-    return gs_x256_load_i8_8(ra);
+    { *gs_o = gs_x256_load_i8_8(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_u8_8 gs_x256_conv_f32_u8_8(gs_x256_v_f32_8 x) {
+GS_X256_F gs_x256_v_i8_8 gs_x256_conv_f32_i8_8(gs_x256_v_f32_8 x) {
+    gs_x256_v_i8_8 gs_r;
+    gs_x256_conv_f32_i8_8_o(&gs_r, x);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_conv_f32_u8_8_o(gs_x256_v_u8_8 *gs_o, gs_x256_v_f32_8 x) {
     float xa[32];
     uint8_t ra[32];
     gs_x256_store_f32_8(xa, x);
     for (int l = 0; l < 32; l++) ra[l] = (uint8_t)xa[l];
-    return gs_x256_load_u8_8(ra);
+    { *gs_o = gs_x256_load_u8_8(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_i16_8 gs_x256_conv_f32_i16_8(gs_x256_v_f32_8 x) {
+GS_X256_F gs_x256_v_u8_8 gs_x256_conv_f32_u8_8(gs_x256_v_f32_8 x) {
+    gs_x256_v_u8_8 gs_r;
+    gs_x256_conv_f32_u8_8_o(&gs_r, x);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_conv_f32_i16_8_o(gs_x256_v_i16_8 *gs_o, gs_x256_v_f32_8 x) {
     float xa[32];
     int16_t ra[32];
     gs_x256_store_f32_8(xa, x);
     for (int l = 0; l < 32; l++) ra[l] = (int16_t)xa[l];
-    return gs_x256_load_i16_8(ra);
+    { *gs_o = gs_x256_load_i16_8(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_u16_8 gs_x256_conv_f32_u16_8(gs_x256_v_f32_8 x) {
+GS_X256_F gs_x256_v_i16_8 gs_x256_conv_f32_i16_8(gs_x256_v_f32_8 x) {
+    gs_x256_v_i16_8 gs_r;
+    gs_x256_conv_f32_i16_8_o(&gs_r, x);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_conv_f32_u16_8_o(gs_x256_v_u16_8 *gs_o, gs_x256_v_f32_8 x) {
     float xa[32];
     uint16_t ra[32];
     gs_x256_store_f32_8(xa, x);
     for (int l = 0; l < 32; l++) ra[l] = (uint16_t)xa[l];
-    return gs_x256_load_u16_8(ra);
+    { *gs_o = gs_x256_load_u16_8(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_i32_8 gs_x256_conv_f32_i32_8(gs_x256_v_f32_8 x) {
+GS_X256_F gs_x256_v_u16_8 gs_x256_conv_f32_u16_8(gs_x256_v_f32_8 x) {
+    gs_x256_v_u16_8 gs_r;
+    gs_x256_conv_f32_u16_8_o(&gs_r, x);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_conv_f32_i32_8_o(gs_x256_v_i32_8 *gs_o, gs_x256_v_f32_8 x) {
     float xa[32];
     int32_t ra[32];
     gs_x256_store_f32_8(xa, x);
     for (int l = 0; l < 32; l++) ra[l] = (int32_t)xa[l];
-    return gs_x256_load_i32_8(ra);
+    { *gs_o = gs_x256_load_i32_8(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_u32_8 gs_x256_conv_f32_u32_8(gs_x256_v_f32_8 x) {
+GS_X256_F gs_x256_v_i32_8 gs_x256_conv_f32_i32_8(gs_x256_v_f32_8 x) {
+    gs_x256_v_i32_8 gs_r;
+    gs_x256_conv_f32_i32_8_o(&gs_r, x);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_conv_f32_u32_8_o(gs_x256_v_u32_8 *gs_o, gs_x256_v_f32_8 x) {
     float xa[32];
     uint32_t ra[32];
     gs_x256_store_f32_8(xa, x);
     for (int l = 0; l < 32; l++) ra[l] = (uint32_t)xa[l];
-    return gs_x256_load_u32_8(ra);
+    { *gs_o = gs_x256_load_u32_8(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_i64_8 gs_x256_conv_f32_i64_8(gs_x256_v_f32_8 x) {
+GS_X256_F gs_x256_v_u32_8 gs_x256_conv_f32_u32_8(gs_x256_v_f32_8 x) {
+    gs_x256_v_u32_8 gs_r;
+    gs_x256_conv_f32_u32_8_o(&gs_r, x);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_conv_f32_i64_8_o(gs_x256_v_i64_8 *gs_o, gs_x256_v_f32_8 x) {
     float xa[32];
     int64_t ra[32];
     gs_x256_store_f32_8(xa, x);
     for (int l = 0; l < 32; l++) ra[l] = (int64_t)xa[l];
-    return gs_x256_load_i64_8(ra);
+    { *gs_o = gs_x256_load_i64_8(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_u64_8 gs_x256_conv_f32_u64_8(gs_x256_v_f32_8 x) {
+GS_X256_F gs_x256_v_i64_8 gs_x256_conv_f32_i64_8(gs_x256_v_f32_8 x) {
+    gs_x256_v_i64_8 gs_r;
+    gs_x256_conv_f32_i64_8_o(&gs_r, x);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_conv_f32_u64_8_o(gs_x256_v_u64_8 *gs_o, gs_x256_v_f32_8 x) {
     float xa[32];
     uint64_t ra[32];
     gs_x256_store_f32_8(xa, x);
     for (int l = 0; l < 32; l++) ra[l] = (uint64_t)xa[l];
-    return gs_x256_load_u64_8(ra);
+    { *gs_o = gs_x256_load_u64_8(ra); return; }
+}
+GS_X256_F gs_x256_v_u64_8 gs_x256_conv_f32_u64_8(gs_x256_v_f32_8 x) {
+    gs_x256_v_u64_8 gs_r;
+    gs_x256_conv_f32_u64_8_o(&gs_r, x);
+    return gs_r;
 }
 #define gs_x256_conv_f32_f32_8(x) (x)
 GS_X256_F gs_x256_v_f64_8 gs_x256_conv_f32_f64_8(gs_x256_v_f32_8 x) {
@@ -20945,61 +21155,101 @@ GS_X256_F gs_x256_v_f64_8 gs_x256_conv_f32_f64_8(gs_x256_v_f32_8 x) {
     r.r7 = _mm256_cvtps_pd(_mm_castsi128_ps(_mm256_extracti128_si256(_mm256_castps_si256(x.r3), 1)));
     return r;
 }
-GS_X256_SLOW gs_x256_v_i8_8 gs_x256_conv_f64_i8_8(gs_x256_v_f64_8 x) {
+GS_X256_SLOW void gs_x256_conv_f64_i8_8_o(gs_x256_v_i8_8 *gs_o, gs_x256_v_f64_8 x) {
     double xa[32];
     int8_t ra[32];
     gs_x256_store_f64_8(xa, x);
     for (int l = 0; l < 32; l++) ra[l] = (int8_t)xa[l];
-    return gs_x256_load_i8_8(ra);
+    { *gs_o = gs_x256_load_i8_8(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_u8_8 gs_x256_conv_f64_u8_8(gs_x256_v_f64_8 x) {
+GS_X256_F gs_x256_v_i8_8 gs_x256_conv_f64_i8_8(gs_x256_v_f64_8 x) {
+    gs_x256_v_i8_8 gs_r;
+    gs_x256_conv_f64_i8_8_o(&gs_r, x);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_conv_f64_u8_8_o(gs_x256_v_u8_8 *gs_o, gs_x256_v_f64_8 x) {
     double xa[32];
     uint8_t ra[32];
     gs_x256_store_f64_8(xa, x);
     for (int l = 0; l < 32; l++) ra[l] = (uint8_t)xa[l];
-    return gs_x256_load_u8_8(ra);
+    { *gs_o = gs_x256_load_u8_8(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_i16_8 gs_x256_conv_f64_i16_8(gs_x256_v_f64_8 x) {
+GS_X256_F gs_x256_v_u8_8 gs_x256_conv_f64_u8_8(gs_x256_v_f64_8 x) {
+    gs_x256_v_u8_8 gs_r;
+    gs_x256_conv_f64_u8_8_o(&gs_r, x);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_conv_f64_i16_8_o(gs_x256_v_i16_8 *gs_o, gs_x256_v_f64_8 x) {
     double xa[32];
     int16_t ra[32];
     gs_x256_store_f64_8(xa, x);
     for (int l = 0; l < 32; l++) ra[l] = (int16_t)xa[l];
-    return gs_x256_load_i16_8(ra);
+    { *gs_o = gs_x256_load_i16_8(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_u16_8 gs_x256_conv_f64_u16_8(gs_x256_v_f64_8 x) {
+GS_X256_F gs_x256_v_i16_8 gs_x256_conv_f64_i16_8(gs_x256_v_f64_8 x) {
+    gs_x256_v_i16_8 gs_r;
+    gs_x256_conv_f64_i16_8_o(&gs_r, x);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_conv_f64_u16_8_o(gs_x256_v_u16_8 *gs_o, gs_x256_v_f64_8 x) {
     double xa[32];
     uint16_t ra[32];
     gs_x256_store_f64_8(xa, x);
     for (int l = 0; l < 32; l++) ra[l] = (uint16_t)xa[l];
-    return gs_x256_load_u16_8(ra);
+    { *gs_o = gs_x256_load_u16_8(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_i32_8 gs_x256_conv_f64_i32_8(gs_x256_v_f64_8 x) {
+GS_X256_F gs_x256_v_u16_8 gs_x256_conv_f64_u16_8(gs_x256_v_f64_8 x) {
+    gs_x256_v_u16_8 gs_r;
+    gs_x256_conv_f64_u16_8_o(&gs_r, x);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_conv_f64_i32_8_o(gs_x256_v_i32_8 *gs_o, gs_x256_v_f64_8 x) {
     double xa[32];
     int32_t ra[32];
     gs_x256_store_f64_8(xa, x);
     for (int l = 0; l < 32; l++) ra[l] = (int32_t)xa[l];
-    return gs_x256_load_i32_8(ra);
+    { *gs_o = gs_x256_load_i32_8(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_u32_8 gs_x256_conv_f64_u32_8(gs_x256_v_f64_8 x) {
+GS_X256_F gs_x256_v_i32_8 gs_x256_conv_f64_i32_8(gs_x256_v_f64_8 x) {
+    gs_x256_v_i32_8 gs_r;
+    gs_x256_conv_f64_i32_8_o(&gs_r, x);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_conv_f64_u32_8_o(gs_x256_v_u32_8 *gs_o, gs_x256_v_f64_8 x) {
     double xa[32];
     uint32_t ra[32];
     gs_x256_store_f64_8(xa, x);
     for (int l = 0; l < 32; l++) ra[l] = (uint32_t)xa[l];
-    return gs_x256_load_u32_8(ra);
+    { *gs_o = gs_x256_load_u32_8(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_i64_8 gs_x256_conv_f64_i64_8(gs_x256_v_f64_8 x) {
+GS_X256_F gs_x256_v_u32_8 gs_x256_conv_f64_u32_8(gs_x256_v_f64_8 x) {
+    gs_x256_v_u32_8 gs_r;
+    gs_x256_conv_f64_u32_8_o(&gs_r, x);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_conv_f64_i64_8_o(gs_x256_v_i64_8 *gs_o, gs_x256_v_f64_8 x) {
     double xa[32];
     int64_t ra[32];
     gs_x256_store_f64_8(xa, x);
     for (int l = 0; l < 32; l++) ra[l] = (int64_t)xa[l];
-    return gs_x256_load_i64_8(ra);
+    { *gs_o = gs_x256_load_i64_8(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_u64_8 gs_x256_conv_f64_u64_8(gs_x256_v_f64_8 x) {
+GS_X256_F gs_x256_v_i64_8 gs_x256_conv_f64_i64_8(gs_x256_v_f64_8 x) {
+    gs_x256_v_i64_8 gs_r;
+    gs_x256_conv_f64_i64_8_o(&gs_r, x);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_conv_f64_u64_8_o(gs_x256_v_u64_8 *gs_o, gs_x256_v_f64_8 x) {
     double xa[32];
     uint64_t ra[32];
     gs_x256_store_f64_8(xa, x);
     for (int l = 0; l < 32; l++) ra[l] = (uint64_t)xa[l];
-    return gs_x256_load_u64_8(ra);
+    { *gs_o = gs_x256_load_u64_8(ra); return; }
+}
+GS_X256_F gs_x256_v_u64_8 gs_x256_conv_f64_u64_8(gs_x256_v_f64_8 x) {
+    gs_x256_v_u64_8 gs_r;
+    gs_x256_conv_f64_u64_8_o(&gs_r, x);
+    return gs_r;
 }
 GS_X256_F gs_x256_v_f32_8 gs_x256_conv_f64_f32_8(gs_x256_v_f64_8 x) {
     __m128i t1 = _mm_castps_si128(_mm256_cvtpd_ps(x.r0));
@@ -21030,12 +21280,17 @@ GS_X256_F gs_x256_v_i32_8 gs_x256_cvtt_f32_8(gs_x256_v_f32_8 x) {
     r.r3 = _mm256_cvttps_epi32(x.r3);
     return r;
 }
-GS_X256_SLOW gs_x256_v_i8_8 gs_x256_f2il_f32_i8_8(gs_x256_v_f32_8 x) {
+GS_X256_SLOW void gs_x256_f2il_f32_i8_8_o(gs_x256_v_i8_8 *gs_o, gs_x256_v_f32_8 x) {
     float xa[32];
     int8_t ra[32];
     gs_x256_store_f32_8(xa, x);
     for (int l = 0; l < 32; l++) ra[l] = (int8_t)gs_f2iwrap((double)xa[l]);
-    return gs_x256_load_i8_8(ra);
+    { *gs_o = gs_x256_load_i8_8(ra); return; }
+}
+GS_X256_F gs_x256_v_i8_8 gs_x256_f2il_f32_i8_8(gs_x256_v_f32_8 x) {
+    gs_x256_v_i8_8 gs_r;
+    gs_x256_f2il_f32_i8_8_o(&gs_r, x);
+    return gs_r;
 }
 GS_X256_F gs_x256_v_i8_8 gs_x256_f2i_f32_i8_8(gs_x256_v_f32_8 x) {
     __m256 lo = _mm256_set1_ps(-2147483648.0f), hi = _mm256_set1_ps(2147483648.0f);
@@ -21043,12 +21298,17 @@ GS_X256_F gs_x256_v_i8_8 gs_x256_f2i_f32_i8_8(gs_x256_v_f32_8 x) {
     return gs_x256_f2il_f32_i8_8(x);
 }
 #define gs_x256_f2i_f32_u8_8 gs_x256_f2i_f32_i8_8
-GS_X256_SLOW gs_x256_v_i16_8 gs_x256_f2il_f32_i16_8(gs_x256_v_f32_8 x) {
+GS_X256_SLOW void gs_x256_f2il_f32_i16_8_o(gs_x256_v_i16_8 *gs_o, gs_x256_v_f32_8 x) {
     float xa[32];
     int16_t ra[32];
     gs_x256_store_f32_8(xa, x);
     for (int l = 0; l < 32; l++) ra[l] = (int16_t)gs_f2iwrap((double)xa[l]);
-    return gs_x256_load_i16_8(ra);
+    { *gs_o = gs_x256_load_i16_8(ra); return; }
+}
+GS_X256_F gs_x256_v_i16_8 gs_x256_f2il_f32_i16_8(gs_x256_v_f32_8 x) {
+    gs_x256_v_i16_8 gs_r;
+    gs_x256_f2il_f32_i16_8_o(&gs_r, x);
+    return gs_r;
 }
 GS_X256_F gs_x256_v_i16_8 gs_x256_f2i_f32_i16_8(gs_x256_v_f32_8 x) {
     __m256 lo = _mm256_set1_ps(-2147483648.0f), hi = _mm256_set1_ps(2147483648.0f);
@@ -21056,12 +21316,17 @@ GS_X256_F gs_x256_v_i16_8 gs_x256_f2i_f32_i16_8(gs_x256_v_f32_8 x) {
     return gs_x256_f2il_f32_i16_8(x);
 }
 #define gs_x256_f2i_f32_u16_8 gs_x256_f2i_f32_i16_8
-GS_X256_SLOW gs_x256_v_i32_8 gs_x256_f2il_f32_i32_8(gs_x256_v_f32_8 x) {
+GS_X256_SLOW void gs_x256_f2il_f32_i32_8_o(gs_x256_v_i32_8 *gs_o, gs_x256_v_f32_8 x) {
     float xa[32];
     int32_t ra[32];
     gs_x256_store_f32_8(xa, x);
     for (int l = 0; l < 32; l++) ra[l] = (int32_t)gs_f2iwrap((double)xa[l]);
-    return gs_x256_load_i32_8(ra);
+    { *gs_o = gs_x256_load_i32_8(ra); return; }
+}
+GS_X256_F gs_x256_v_i32_8 gs_x256_f2il_f32_i32_8(gs_x256_v_f32_8 x) {
+    gs_x256_v_i32_8 gs_r;
+    gs_x256_f2il_f32_i32_8_o(&gs_r, x);
+    return gs_r;
 }
 GS_X256_F gs_x256_v_i32_8 gs_x256_f2i_f32_i32_8(gs_x256_v_f32_8 x) {
     __m256 lo = _mm256_set1_ps(-2147483648.0f), hi = _mm256_set1_ps(2147483648.0f);
@@ -21069,12 +21334,17 @@ GS_X256_F gs_x256_v_i32_8 gs_x256_f2i_f32_i32_8(gs_x256_v_f32_8 x) {
     return gs_x256_f2il_f32_i32_8(x);
 }
 #define gs_x256_f2i_f32_u32_8 gs_x256_f2i_f32_i32_8
-GS_X256_SLOW gs_x256_v_i64_8 gs_x256_f2il_f32_i64_8(gs_x256_v_f32_8 x) {
+GS_X256_SLOW void gs_x256_f2il_f32_i64_8_o(gs_x256_v_i64_8 *gs_o, gs_x256_v_f32_8 x) {
     float xa[32];
     int64_t ra[32];
     gs_x256_store_f32_8(xa, x);
     for (int l = 0; l < 32; l++) ra[l] = (int64_t)gs_f2iwrap((double)xa[l]);
-    return gs_x256_load_i64_8(ra);
+    { *gs_o = gs_x256_load_i64_8(ra); return; }
+}
+GS_X256_F gs_x256_v_i64_8 gs_x256_f2il_f32_i64_8(gs_x256_v_f32_8 x) {
+    gs_x256_v_i64_8 gs_r;
+    gs_x256_f2il_f32_i64_8_o(&gs_r, x);
+    return gs_r;
 }
 GS_X256_F gs_x256_v_i64_8 gs_x256_f2i_f32_i64_8(gs_x256_v_f32_8 x) {
     __m256 lo = _mm256_set1_ps(-2147483648.0f), hi = _mm256_set1_ps(2147483648.0f);
@@ -21082,12 +21352,17 @@ GS_X256_F gs_x256_v_i64_8 gs_x256_f2i_f32_i64_8(gs_x256_v_f32_8 x) {
     return gs_x256_f2il_f32_i64_8(x);
 }
 #define gs_x256_f2i_f32_u64_8 gs_x256_f2i_f32_i64_8
-GS_X256_SLOW gs_x256_v_i8_8 gs_x256_f2il_f64_i8_8(gs_x256_v_f64_8 x) {
+GS_X256_SLOW void gs_x256_f2il_f64_i8_8_o(gs_x256_v_i8_8 *gs_o, gs_x256_v_f64_8 x) {
     double xa[32];
     int8_t ra[32];
     gs_x256_store_f64_8(xa, x);
     for (int l = 0; l < 32; l++) ra[l] = (int8_t)gs_f2iwrap((double)xa[l]);
-    return gs_x256_load_i8_8(ra);
+    { *gs_o = gs_x256_load_i8_8(ra); return; }
+}
+GS_X256_F gs_x256_v_i8_8 gs_x256_f2il_f64_i8_8(gs_x256_v_f64_8 x) {
+    gs_x256_v_i8_8 gs_r;
+    gs_x256_f2il_f64_i8_8_o(&gs_r, x);
+    return gs_r;
 }
 GS_X256_F gs_x256_v_i8_8 gs_x256_f2i_f64_i8_8(gs_x256_v_f64_8 x) {
     __m256d lo = _mm256_set1_pd(-2147483648.0), hi = _mm256_set1_pd(2147483648.0);
@@ -21095,12 +21370,17 @@ GS_X256_F gs_x256_v_i8_8 gs_x256_f2i_f64_i8_8(gs_x256_v_f64_8 x) {
     return gs_x256_f2il_f64_i8_8(x);
 }
 #define gs_x256_f2i_f64_u8_8 gs_x256_f2i_f64_i8_8
-GS_X256_SLOW gs_x256_v_i16_8 gs_x256_f2il_f64_i16_8(gs_x256_v_f64_8 x) {
+GS_X256_SLOW void gs_x256_f2il_f64_i16_8_o(gs_x256_v_i16_8 *gs_o, gs_x256_v_f64_8 x) {
     double xa[32];
     int16_t ra[32];
     gs_x256_store_f64_8(xa, x);
     for (int l = 0; l < 32; l++) ra[l] = (int16_t)gs_f2iwrap((double)xa[l]);
-    return gs_x256_load_i16_8(ra);
+    { *gs_o = gs_x256_load_i16_8(ra); return; }
+}
+GS_X256_F gs_x256_v_i16_8 gs_x256_f2il_f64_i16_8(gs_x256_v_f64_8 x) {
+    gs_x256_v_i16_8 gs_r;
+    gs_x256_f2il_f64_i16_8_o(&gs_r, x);
+    return gs_r;
 }
 GS_X256_F gs_x256_v_i16_8 gs_x256_f2i_f64_i16_8(gs_x256_v_f64_8 x) {
     __m256d lo = _mm256_set1_pd(-2147483648.0), hi = _mm256_set1_pd(2147483648.0);
@@ -21108,12 +21388,17 @@ GS_X256_F gs_x256_v_i16_8 gs_x256_f2i_f64_i16_8(gs_x256_v_f64_8 x) {
     return gs_x256_f2il_f64_i16_8(x);
 }
 #define gs_x256_f2i_f64_u16_8 gs_x256_f2i_f64_i16_8
-GS_X256_SLOW gs_x256_v_i32_8 gs_x256_f2il_f64_i32_8(gs_x256_v_f64_8 x) {
+GS_X256_SLOW void gs_x256_f2il_f64_i32_8_o(gs_x256_v_i32_8 *gs_o, gs_x256_v_f64_8 x) {
     double xa[32];
     int32_t ra[32];
     gs_x256_store_f64_8(xa, x);
     for (int l = 0; l < 32; l++) ra[l] = (int32_t)gs_f2iwrap((double)xa[l]);
-    return gs_x256_load_i32_8(ra);
+    { *gs_o = gs_x256_load_i32_8(ra); return; }
+}
+GS_X256_F gs_x256_v_i32_8 gs_x256_f2il_f64_i32_8(gs_x256_v_f64_8 x) {
+    gs_x256_v_i32_8 gs_r;
+    gs_x256_f2il_f64_i32_8_o(&gs_r, x);
+    return gs_r;
 }
 GS_X256_F gs_x256_v_i32_8 gs_x256_f2i_f64_i32_8(gs_x256_v_f64_8 x) {
     __m256d lo = _mm256_set1_pd(-2147483648.0), hi = _mm256_set1_pd(2147483648.0);
@@ -21121,12 +21406,17 @@ GS_X256_F gs_x256_v_i32_8 gs_x256_f2i_f64_i32_8(gs_x256_v_f64_8 x) {
     return gs_x256_f2il_f64_i32_8(x);
 }
 #define gs_x256_f2i_f64_u32_8 gs_x256_f2i_f64_i32_8
-GS_X256_SLOW gs_x256_v_i64_8 gs_x256_f2il_f64_i64_8(gs_x256_v_f64_8 x) {
+GS_X256_SLOW void gs_x256_f2il_f64_i64_8_o(gs_x256_v_i64_8 *gs_o, gs_x256_v_f64_8 x) {
     double xa[32];
     int64_t ra[32];
     gs_x256_store_f64_8(xa, x);
     for (int l = 0; l < 32; l++) ra[l] = (int64_t)gs_f2iwrap((double)xa[l]);
-    return gs_x256_load_i64_8(ra);
+    { *gs_o = gs_x256_load_i64_8(ra); return; }
+}
+GS_X256_F gs_x256_v_i64_8 gs_x256_f2il_f64_i64_8(gs_x256_v_f64_8 x) {
+    gs_x256_v_i64_8 gs_r;
+    gs_x256_f2il_f64_i64_8_o(&gs_r, x);
+    return gs_r;
 }
 GS_X256_F gs_x256_v_i64_8 gs_x256_f2i_f64_i64_8(gs_x256_v_f64_8 x) {
     __m256d lo = _mm256_set1_pd(-2147483648.0), hi = _mm256_set1_pd(2147483648.0);
@@ -22953,25 +23243,35 @@ GS_X256_F void gs_x256_store_i8_16(void *p, gs_x256_v_i8_16 v) {
 GS_X256_F gs_x256_v_i8_16 gs_x256_load_i8_16(const void *p) {
     return _mm_loadu_si128((const __m128i *)(p));
 }
-GS_X256_SLOW gs_x256_v_i8_16 gs_x256_div_i8_16(gs_x256_v_i8_16 a, gs_x256_v_i8_16 b) {
+GS_X256_SLOW void gs_x256_div_i8_16_o(gs_x256_v_i8_16 *gs_o, gs_x256_v_i8_16 a, gs_x256_v_i8_16 b) {
     int8_t aa[16];
     int8_t ba[16];
     int8_t ra[16];
     gs_x256_store_i8_16(aa, a);
     gs_x256_store_i8_16(ba, b);
     for (int l = 0; l < 16; l++) ra[l] = (int8_t)(aa[l] / ba[l]);
-    return gs_x256_load_i8_16(ra);
+    { *gs_o = gs_x256_load_i8_16(ra); return; }
+}
+GS_X256_F gs_x256_v_i8_16 gs_x256_div_i8_16(gs_x256_v_i8_16 a, gs_x256_v_i8_16 b) {
+    gs_x256_v_i8_16 gs_r;
+    gs_x256_div_i8_16_o(&gs_r, a, b);
+    return gs_r;
 }
 #define gs_x256_store_u8_16 gs_x256_store_i8_16
 #define gs_x256_load_u8_16 gs_x256_load_i8_16
-GS_X256_SLOW gs_x256_v_u8_16 gs_x256_div_u8_16(gs_x256_v_u8_16 a, gs_x256_v_u8_16 b) {
+GS_X256_SLOW void gs_x256_div_u8_16_o(gs_x256_v_u8_16 *gs_o, gs_x256_v_u8_16 a, gs_x256_v_u8_16 b) {
     uint8_t aa[16];
     uint8_t ba[16];
     uint8_t ra[16];
     gs_x256_store_u8_16(aa, a);
     gs_x256_store_u8_16(ba, b);
     for (int l = 0; l < 16; l++) ra[l] = (uint8_t)(aa[l] / ba[l]);
-    return gs_x256_load_u8_16(ra);
+    { *gs_o = gs_x256_load_u8_16(ra); return; }
+}
+GS_X256_F gs_x256_v_u8_16 gs_x256_div_u8_16(gs_x256_v_u8_16 a, gs_x256_v_u8_16 b) {
+    gs_x256_v_u8_16 gs_r;
+    gs_x256_div_u8_16_o(&gs_r, a, b);
+    return gs_r;
 }
 GS_X256_F void gs_x256_store_i16_16(void *p, gs_x256_v_i16_16 v) {
     _mm256_storeu_si256((__m256i *)(p), v);
@@ -22979,25 +23279,35 @@ GS_X256_F void gs_x256_store_i16_16(void *p, gs_x256_v_i16_16 v) {
 GS_X256_F gs_x256_v_i16_16 gs_x256_load_i16_16(const void *p) {
     return _mm256_loadu_si256((const __m256i *)(p));
 }
-GS_X256_SLOW gs_x256_v_i16_16 gs_x256_div_i16_16(gs_x256_v_i16_16 a, gs_x256_v_i16_16 b) {
+GS_X256_SLOW void gs_x256_div_i16_16_o(gs_x256_v_i16_16 *gs_o, gs_x256_v_i16_16 a, gs_x256_v_i16_16 b) {
     int16_t aa[16];
     int16_t ba[16];
     int16_t ra[16];
     gs_x256_store_i16_16(aa, a);
     gs_x256_store_i16_16(ba, b);
     for (int l = 0; l < 16; l++) ra[l] = (int16_t)(aa[l] / ba[l]);
-    return gs_x256_load_i16_16(ra);
+    { *gs_o = gs_x256_load_i16_16(ra); return; }
+}
+GS_X256_F gs_x256_v_i16_16 gs_x256_div_i16_16(gs_x256_v_i16_16 a, gs_x256_v_i16_16 b) {
+    gs_x256_v_i16_16 gs_r;
+    gs_x256_div_i16_16_o(&gs_r, a, b);
+    return gs_r;
 }
 #define gs_x256_store_u16_16 gs_x256_store_i16_16
 #define gs_x256_load_u16_16 gs_x256_load_i16_16
-GS_X256_SLOW gs_x256_v_u16_16 gs_x256_div_u16_16(gs_x256_v_u16_16 a, gs_x256_v_u16_16 b) {
+GS_X256_SLOW void gs_x256_div_u16_16_o(gs_x256_v_u16_16 *gs_o, gs_x256_v_u16_16 a, gs_x256_v_u16_16 b) {
     uint16_t aa[16];
     uint16_t ba[16];
     uint16_t ra[16];
     gs_x256_store_u16_16(aa, a);
     gs_x256_store_u16_16(ba, b);
     for (int l = 0; l < 16; l++) ra[l] = (uint16_t)(aa[l] / ba[l]);
-    return gs_x256_load_u16_16(ra);
+    { *gs_o = gs_x256_load_u16_16(ra); return; }
+}
+GS_X256_F gs_x256_v_u16_16 gs_x256_div_u16_16(gs_x256_v_u16_16 a, gs_x256_v_u16_16 b) {
+    gs_x256_v_u16_16 gs_r;
+    gs_x256_div_u16_16_o(&gs_r, a, b);
+    return gs_r;
 }
 GS_X256_F void gs_x256_store_i32_16(void *p, gs_x256_v_i32_16 v) {
     _mm256_storeu_si256((__m256i *)(p), v.r0);
@@ -23009,25 +23319,35 @@ GS_X256_F gs_x256_v_i32_16 gs_x256_load_i32_16(const void *p) {
     r.r1 = _mm256_loadu_si256((const __m256i *)((const char *)p + 32));
     return r;
 }
-GS_X256_SLOW gs_x256_v_i32_16 gs_x256_div_i32_16(gs_x256_v_i32_16 a, gs_x256_v_i32_16 b) {
+GS_X256_SLOW void gs_x256_div_i32_16_o(gs_x256_v_i32_16 *gs_o, gs_x256_v_i32_16 a, gs_x256_v_i32_16 b) {
     int32_t aa[16];
     int32_t ba[16];
     int32_t ra[16];
     gs_x256_store_i32_16(aa, a);
     gs_x256_store_i32_16(ba, b);
     for (int l = 0; l < 16; l++) ra[l] = (int32_t)(aa[l] / ba[l]);
-    return gs_x256_load_i32_16(ra);
+    { *gs_o = gs_x256_load_i32_16(ra); return; }
+}
+GS_X256_F gs_x256_v_i32_16 gs_x256_div_i32_16(gs_x256_v_i32_16 a, gs_x256_v_i32_16 b) {
+    gs_x256_v_i32_16 gs_r;
+    gs_x256_div_i32_16_o(&gs_r, a, b);
+    return gs_r;
 }
 #define gs_x256_store_u32_16 gs_x256_store_i32_16
 #define gs_x256_load_u32_16 gs_x256_load_i32_16
-GS_X256_SLOW gs_x256_v_u32_16 gs_x256_div_u32_16(gs_x256_v_u32_16 a, gs_x256_v_u32_16 b) {
+GS_X256_SLOW void gs_x256_div_u32_16_o(gs_x256_v_u32_16 *gs_o, gs_x256_v_u32_16 a, gs_x256_v_u32_16 b) {
     uint32_t aa[16];
     uint32_t ba[16];
     uint32_t ra[16];
     gs_x256_store_u32_16(aa, a);
     gs_x256_store_u32_16(ba, b);
     for (int l = 0; l < 16; l++) ra[l] = (uint32_t)(aa[l] / ba[l]);
-    return gs_x256_load_u32_16(ra);
+    { *gs_o = gs_x256_load_u32_16(ra); return; }
+}
+GS_X256_F gs_x256_v_u32_16 gs_x256_div_u32_16(gs_x256_v_u32_16 a, gs_x256_v_u32_16 b) {
+    gs_x256_v_u32_16 gs_r;
+    gs_x256_div_u32_16_o(&gs_r, a, b);
+    return gs_r;
 }
 GS_X256_F void gs_x256_store_i64_16(void *p, gs_x256_v_i64_16 v) {
     _mm256_storeu_si256((__m256i *)(p), v.r0);
@@ -23043,25 +23363,35 @@ GS_X256_F gs_x256_v_i64_16 gs_x256_load_i64_16(const void *p) {
     r.r3 = _mm256_loadu_si256((const __m256i *)((const char *)p + 96));
     return r;
 }
-GS_X256_SLOW gs_x256_v_i64_16 gs_x256_div_i64_16(gs_x256_v_i64_16 a, gs_x256_v_i64_16 b) {
+GS_X256_SLOW void gs_x256_div_i64_16_o(gs_x256_v_i64_16 *gs_o, gs_x256_v_i64_16 a, gs_x256_v_i64_16 b) {
     int64_t aa[16];
     int64_t ba[16];
     int64_t ra[16];
     gs_x256_store_i64_16(aa, a);
     gs_x256_store_i64_16(ba, b);
     for (int l = 0; l < 16; l++) ra[l] = (int64_t)(aa[l] / ba[l]);
-    return gs_x256_load_i64_16(ra);
+    { *gs_o = gs_x256_load_i64_16(ra); return; }
+}
+GS_X256_F gs_x256_v_i64_16 gs_x256_div_i64_16(gs_x256_v_i64_16 a, gs_x256_v_i64_16 b) {
+    gs_x256_v_i64_16 gs_r;
+    gs_x256_div_i64_16_o(&gs_r, a, b);
+    return gs_r;
 }
 #define gs_x256_store_u64_16 gs_x256_store_i64_16
 #define gs_x256_load_u64_16 gs_x256_load_i64_16
-GS_X256_SLOW gs_x256_v_u64_16 gs_x256_div_u64_16(gs_x256_v_u64_16 a, gs_x256_v_u64_16 b) {
+GS_X256_SLOW void gs_x256_div_u64_16_o(gs_x256_v_u64_16 *gs_o, gs_x256_v_u64_16 a, gs_x256_v_u64_16 b) {
     uint64_t aa[16];
     uint64_t ba[16];
     uint64_t ra[16];
     gs_x256_store_u64_16(aa, a);
     gs_x256_store_u64_16(ba, b);
     for (int l = 0; l < 16; l++) ra[l] = (uint64_t)(aa[l] / ba[l]);
-    return gs_x256_load_u64_16(ra);
+    { *gs_o = gs_x256_load_u64_16(ra); return; }
+}
+GS_X256_F gs_x256_v_u64_16 gs_x256_div_u64_16(gs_x256_v_u64_16 a, gs_x256_v_u64_16 b) {
+    gs_x256_v_u64_16 gs_r;
+    gs_x256_div_u64_16_o(&gs_r, a, b);
+    return gs_r;
 }
 GS_X256_F gs_x256_v_f32_16 gs_x256_div_f32_16(gs_x256_v_f32_16 a, gs_x256_v_f32_16 b) {
     gs_x256_v_f32_16 r;
@@ -23211,14 +23541,19 @@ GS_X256_F gs_x256_v_i64_16 gs_x256_not_i64_16(gs_x256_v_i64_16 a) {
     return r;
 }
 #define gs_x256_not_u64_16 gs_x256_not_i64_16
-GS_X256_SLOW gs_x256_v_i8_16 gs_x256_shll_i8_16(gs_x256_v_i8_16 a, gs_x256_v_i8_16 n) {
+GS_X256_SLOW void gs_x256_shll_i8_16_o(gs_x256_v_i8_16 *gs_o, gs_x256_v_i8_16 a, gs_x256_v_i8_16 n) {
     int8_t aa[16];
     int8_t na[16];
     int8_t ra[16];
     gs_x256_store_i8_16(aa, a);
     gs_x256_store_i8_16(na, n);
     for (int l = 0; l < 16; l++) ra[l] = (int8_t)((uint8_t)aa[l] << (na[l] & 7));
-    return gs_x256_load_i8_16(ra);
+    { *gs_o = gs_x256_load_i8_16(ra); return; }
+}
+GS_X256_F gs_x256_v_i8_16 gs_x256_shll_i8_16(gs_x256_v_i8_16 a, gs_x256_v_i8_16 n) {
+    gs_x256_v_i8_16 gs_r;
+    gs_x256_shll_i8_16_o(&gs_r, a, n);
+    return gs_r;
 }
 GS_X256_F gs_x256_v_i8_16 gs_x256_shl_i8_16(gs_x256_v_i8_16 a, gs_x256_v_i8_16 n) {
     int8_t c0 = (int8_t)_mm_cvtsi128_si32(n);
@@ -23229,14 +23564,19 @@ GS_X256_F gs_x256_v_i8_16 gs_x256_shl_i8_16(gs_x256_v_i8_16 a, gs_x256_v_i8_16 n
     return _mm_and_si128(_mm_sll_epi16(a, c), t1);
 }
 #define gs_x256_shl_u8_16 gs_x256_shl_i8_16
-GS_X256_SLOW gs_x256_v_i16_16 gs_x256_shll_i16_16(gs_x256_v_i16_16 a, gs_x256_v_i16_16 n) {
+GS_X256_SLOW void gs_x256_shll_i16_16_o(gs_x256_v_i16_16 *gs_o, gs_x256_v_i16_16 a, gs_x256_v_i16_16 n) {
     int16_t aa[16];
     int16_t na[16];
     int16_t ra[16];
     gs_x256_store_i16_16(aa, a);
     gs_x256_store_i16_16(na, n);
     for (int l = 0; l < 16; l++) ra[l] = (int16_t)((uint16_t)aa[l] << (na[l] & 15));
-    return gs_x256_load_i16_16(ra);
+    { *gs_o = gs_x256_load_i16_16(ra); return; }
+}
+GS_X256_F gs_x256_v_i16_16 gs_x256_shll_i16_16(gs_x256_v_i16_16 a, gs_x256_v_i16_16 n) {
+    gs_x256_v_i16_16 gs_r;
+    gs_x256_shll_i16_16_o(&gs_r, a, n);
+    return gs_r;
 }
 GS_X256_F gs_x256_v_i16_16 gs_x256_shl_i16_16(gs_x256_v_i16_16 a, gs_x256_v_i16_16 n) {
     int16_t c0 = (int16_t)_mm_cvtsi128_si32(_mm256_castsi256_si128(n));
@@ -23262,14 +23602,19 @@ GS_X256_F gs_x256_v_i64_16 gs_x256_shl_i64_16(gs_x256_v_i64_16 a, gs_x256_v_i64_
     return r;
 }
 #define gs_x256_shl_u64_16 gs_x256_shl_i64_16
-GS_X256_SLOW gs_x256_v_i8_16 gs_x256_shrl_i8_16(gs_x256_v_i8_16 a, gs_x256_v_i8_16 n) {
+GS_X256_SLOW void gs_x256_shrl_i8_16_o(gs_x256_v_i8_16 *gs_o, gs_x256_v_i8_16 a, gs_x256_v_i8_16 n) {
     int8_t aa[16];
     int8_t na[16];
     int8_t ra[16];
     gs_x256_store_i8_16(aa, a);
     gs_x256_store_i8_16(na, n);
     for (int l = 0; l < 16; l++) ra[l] = (int8_t)(aa[l] >> (na[l] & 7));
-    return gs_x256_load_i8_16(ra);
+    { *gs_o = gs_x256_load_i8_16(ra); return; }
+}
+GS_X256_F gs_x256_v_i8_16 gs_x256_shrl_i8_16(gs_x256_v_i8_16 a, gs_x256_v_i8_16 n) {
+    gs_x256_v_i8_16 gs_r;
+    gs_x256_shrl_i8_16_o(&gs_r, a, n);
+    return gs_r;
 }
 GS_X256_F gs_x256_v_i8_16 gs_x256_shr_i8_16(gs_x256_v_i8_16 a, gs_x256_v_i8_16 n) {
     int8_t c0 = (int8_t)_mm_cvtsi128_si32(n);
@@ -23280,14 +23625,19 @@ GS_X256_F gs_x256_v_i8_16 gs_x256_shr_i8_16(gs_x256_v_i8_16 a, gs_x256_v_i8_16 n
     __m128i t2 = _mm_set1_epi8((char)((uint8_t)(0x80 >> (c0 & 7))));
     return _mm_sub_epi8(_mm_xor_si128(_mm_and_si128(_mm_srl_epi16(a, c), t1), t2), t2);
 }
-GS_X256_SLOW gs_x256_v_u8_16 gs_x256_shrl_u8_16(gs_x256_v_u8_16 a, gs_x256_v_u8_16 n) {
+GS_X256_SLOW void gs_x256_shrl_u8_16_o(gs_x256_v_u8_16 *gs_o, gs_x256_v_u8_16 a, gs_x256_v_u8_16 n) {
     uint8_t aa[16];
     uint8_t na[16];
     uint8_t ra[16];
     gs_x256_store_u8_16(aa, a);
     gs_x256_store_u8_16(na, n);
     for (int l = 0; l < 16; l++) ra[l] = (uint8_t)(aa[l] >> (na[l] & 7));
-    return gs_x256_load_u8_16(ra);
+    { *gs_o = gs_x256_load_u8_16(ra); return; }
+}
+GS_X256_F gs_x256_v_u8_16 gs_x256_shrl_u8_16(gs_x256_v_u8_16 a, gs_x256_v_u8_16 n) {
+    gs_x256_v_u8_16 gs_r;
+    gs_x256_shrl_u8_16_o(&gs_r, a, n);
+    return gs_r;
 }
 GS_X256_F gs_x256_v_u8_16 gs_x256_shr_u8_16(gs_x256_v_u8_16 a, gs_x256_v_u8_16 n) {
     uint8_t c0 = (uint8_t)_mm_cvtsi128_si32(n);
@@ -23297,14 +23647,19 @@ GS_X256_F gs_x256_v_u8_16 gs_x256_shr_u8_16(gs_x256_v_u8_16 a, gs_x256_v_u8_16 n
     __m128i t1 = _mm_set1_epi8((char)((uint8_t)(0xff >> (c0 & 7))));
     return _mm_and_si128(_mm_srl_epi16(a, c), t1);
 }
-GS_X256_SLOW gs_x256_v_i16_16 gs_x256_shrl_i16_16(gs_x256_v_i16_16 a, gs_x256_v_i16_16 n) {
+GS_X256_SLOW void gs_x256_shrl_i16_16_o(gs_x256_v_i16_16 *gs_o, gs_x256_v_i16_16 a, gs_x256_v_i16_16 n) {
     int16_t aa[16];
     int16_t na[16];
     int16_t ra[16];
     gs_x256_store_i16_16(aa, a);
     gs_x256_store_i16_16(na, n);
     for (int l = 0; l < 16; l++) ra[l] = (int16_t)(aa[l] >> (na[l] & 15));
-    return gs_x256_load_i16_16(ra);
+    { *gs_o = gs_x256_load_i16_16(ra); return; }
+}
+GS_X256_F gs_x256_v_i16_16 gs_x256_shrl_i16_16(gs_x256_v_i16_16 a, gs_x256_v_i16_16 n) {
+    gs_x256_v_i16_16 gs_r;
+    gs_x256_shrl_i16_16_o(&gs_r, a, n);
+    return gs_r;
 }
 GS_X256_F gs_x256_v_i16_16 gs_x256_shr_i16_16(gs_x256_v_i16_16 a, gs_x256_v_i16_16 n) {
     int16_t c0 = (int16_t)_mm_cvtsi128_si32(_mm256_castsi256_si128(n));
@@ -23313,14 +23668,19 @@ GS_X256_F gs_x256_v_i16_16 gs_x256_shr_i16_16(gs_x256_v_i16_16 a, gs_x256_v_i16_
     __m128i c = _mm_cvtsi32_si128((int)(c0 & 15));
     return _mm256_sra_epi16(a, c);
 }
-GS_X256_SLOW gs_x256_v_u16_16 gs_x256_shrl_u16_16(gs_x256_v_u16_16 a, gs_x256_v_u16_16 n) {
+GS_X256_SLOW void gs_x256_shrl_u16_16_o(gs_x256_v_u16_16 *gs_o, gs_x256_v_u16_16 a, gs_x256_v_u16_16 n) {
     uint16_t aa[16];
     uint16_t na[16];
     uint16_t ra[16];
     gs_x256_store_u16_16(aa, a);
     gs_x256_store_u16_16(na, n);
     for (int l = 0; l < 16; l++) ra[l] = (uint16_t)(aa[l] >> (na[l] & 15));
-    return gs_x256_load_u16_16(ra);
+    { *gs_o = gs_x256_load_u16_16(ra); return; }
+}
+GS_X256_F gs_x256_v_u16_16 gs_x256_shrl_u16_16(gs_x256_v_u16_16 a, gs_x256_v_u16_16 n) {
+    gs_x256_v_u16_16 gs_r;
+    gs_x256_shrl_u16_16_o(&gs_r, a, n);
+    return gs_r;
 }
 GS_X256_F gs_x256_v_u16_16 gs_x256_shr_u16_16(gs_x256_v_u16_16 a, gs_x256_v_u16_16 n) {
     uint16_t c0 = (uint16_t)_mm_cvtsi128_si32(_mm256_castsi256_si128(n));
@@ -23341,14 +23701,19 @@ GS_X256_F gs_x256_v_u32_16 gs_x256_shr_u32_16(gs_x256_v_u32_16 a, gs_x256_v_u32_
     r.r1 = _mm256_srlv_epi32(a.r1, _mm256_and_si256(b.r1, _mm256_set1_epi32((int)(31))));
     return r;
 }
-GS_X256_SLOW gs_x256_v_i64_16 gs_x256_shrl_i64_16(gs_x256_v_i64_16 a, gs_x256_v_i64_16 n) {
+GS_X256_SLOW void gs_x256_shrl_i64_16_o(gs_x256_v_i64_16 *gs_o, gs_x256_v_i64_16 a, gs_x256_v_i64_16 n) {
     int64_t aa[16];
     int64_t na[16];
     int64_t ra[16];
     gs_x256_store_i64_16(aa, a);
     gs_x256_store_i64_16(na, n);
     for (int l = 0; l < 16; l++) ra[l] = (int64_t)(aa[l] >> (na[l] & 63));
-    return gs_x256_load_i64_16(ra);
+    { *gs_o = gs_x256_load_i64_16(ra); return; }
+}
+GS_X256_F gs_x256_v_i64_16 gs_x256_shrl_i64_16(gs_x256_v_i64_16 a, gs_x256_v_i64_16 n) {
+    gs_x256_v_i64_16 gs_r;
+    gs_x256_shrl_i64_16_o(&gs_r, a, n);
+    return gs_r;
 }
 GS_X256_F gs_x256_v_i64_16 gs_x256_shr_i64_16(gs_x256_v_i64_16 a, gs_x256_v_i64_16 n) {
     int64_t c0 = (int64_t)_mm_cvtsi128_si64(_mm256_castsi256_si128(n.r0));
@@ -23542,12 +23907,17 @@ GS_X256_F gs_x256_v_u32_16 gs_x256_divk_u32_16(gs_x256_v_u32_16 a, uint32_t d) {
     gs_x256_v_f64_16 q = gs_x256_div_f64_16(gs_x256_conv_u32_f64_16(a), gs_x256_splat_f64_16((double)d));
     return gs_x256_conv_i32_u32_16(gs_x256_cvtt_f64_16(q));
 }
-GS_X256_SLOW gs_x256_v_i64_16 gs_x256_divkl_i64_16(gs_x256_v_i64_16 a, int64_t d) {
+GS_X256_SLOW void gs_x256_divkl_i64_16_o(gs_x256_v_i64_16 *gs_o, gs_x256_v_i64_16 a, int64_t d) {
     int64_t aa[16];
     int64_t ra[16];
     gs_x256_store_i64_16(aa, a);
     for (int l = 0; l < 16; l++) ra[l] = (int64_t)(aa[l] / d);
-    return gs_x256_load_i64_16(ra);
+    { *gs_o = gs_x256_load_i64_16(ra); return; }
+}
+GS_X256_F gs_x256_v_i64_16 gs_x256_divkl_i64_16(gs_x256_v_i64_16 a, int64_t d) {
+    gs_x256_v_i64_16 gs_r;
+    gs_x256_divkl_i64_16_o(&gs_r, a, d);
+    return gs_r;
 }
 GS_X256_F gs_x256_v_i64_16 gs_x256_divk_i64_16(gs_x256_v_i64_16 a, int64_t d) {
     if (d > 0 && (d & (d - 1)) == 0) {
@@ -23574,12 +23944,17 @@ GS_X256_F gs_x256_v_i64_16 gs_x256_divk_i64_16(gs_x256_v_i64_16 a, int64_t d) {
     }
     return gs_x256_divkl_i64_16(a, d);
 }
-GS_X256_SLOW gs_x256_v_u64_16 gs_x256_divkl_u64_16(gs_x256_v_u64_16 a, uint64_t d) {
+GS_X256_SLOW void gs_x256_divkl_u64_16_o(gs_x256_v_u64_16 *gs_o, gs_x256_v_u64_16 a, uint64_t d) {
     uint64_t aa[16];
     uint64_t ra[16];
     gs_x256_store_u64_16(aa, a);
     for (int l = 0; l < 16; l++) ra[l] = (uint64_t)(aa[l] / d);
-    return gs_x256_load_u64_16(ra);
+    { *gs_o = gs_x256_load_u64_16(ra); return; }
+}
+GS_X256_F gs_x256_v_u64_16 gs_x256_divkl_u64_16(gs_x256_v_u64_16 a, uint64_t d) {
+    gs_x256_v_u64_16 gs_r;
+    gs_x256_divkl_u64_16_o(&gs_r, a, d);
+    return gs_r;
 }
 GS_X256_F gs_x256_v_u64_16 gs_x256_divk_u64_16(gs_x256_v_u64_16 a, uint64_t d) {
     if (d > 0 && (d & (d - 1)) == 0) {
@@ -23683,71 +24058,111 @@ GS_X256_F gs_x256_v_i64_16 gs_x256_modk_i64_16(gs_x256_v_i64_16 a, int64_t d) {
 GS_X256_F gs_x256_v_u64_16 gs_x256_modk_u64_16(gs_x256_v_u64_16 a, uint64_t d) {
     return gs_x256_sub_u64_16(a, gs_x256_mul_u64_16(gs_x256_divk_u64_16(a, d), gs_x256_splat_u64_16(d)));
 }
-GS_X256_SLOW gs_x256_v_i8_16 gs_x256_divl_i8_16(gs_x256_v_i8_16 a, gs_x256_v_i8_16 b, gs_x256_m_16 m, const char *f, int ln) {
+GS_X256_SLOW void gs_x256_divl_i8_16_o(gs_x256_v_i8_16 *gs_o, gs_x256_v_i8_16 a, gs_x256_v_i8_16 b, gs_x256_m_16 m, const char *f, int ln) {
     int8_t aa[16], ba[16], ra[16];
     uint64_t mb = gs_x256_mbits_16(m);
     gs_x256_store_i8_16(aa, a);
     gs_x256_store_i8_16(ba, b);
     for (int l = 0; l < 16; l++) ra[l] = (mb >> l) & 1 ? (int8_t)gs_div_i8(aa[l], ba[l], f, ln) : 0;
-    return gs_x256_load_i8_16(ra);
+    { *gs_o = gs_x256_load_i8_16(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_u8_16 gs_x256_divl_u8_16(gs_x256_v_u8_16 a, gs_x256_v_u8_16 b, gs_x256_m_16 m, const char *f, int ln) {
+GS_X256_F gs_x256_v_i8_16 gs_x256_divl_i8_16(gs_x256_v_i8_16 a, gs_x256_v_i8_16 b, gs_x256_m_16 m, const char *f, int ln) {
+    gs_x256_v_i8_16 gs_r;
+    gs_x256_divl_i8_16_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_divl_u8_16_o(gs_x256_v_u8_16 *gs_o, gs_x256_v_u8_16 a, gs_x256_v_u8_16 b, gs_x256_m_16 m, const char *f, int ln) {
     uint8_t aa[16], ba[16], ra[16];
     uint64_t mb = gs_x256_mbits_16(m);
     gs_x256_store_u8_16(aa, a);
     gs_x256_store_u8_16(ba, b);
     for (int l = 0; l < 16; l++) ra[l] = (mb >> l) & 1 ? (uint8_t)gs_div_u8(aa[l], ba[l], f, ln) : 0;
-    return gs_x256_load_u8_16(ra);
+    { *gs_o = gs_x256_load_u8_16(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_i16_16 gs_x256_divl_i16_16(gs_x256_v_i16_16 a, gs_x256_v_i16_16 b, gs_x256_m_16 m, const char *f, int ln) {
+GS_X256_F gs_x256_v_u8_16 gs_x256_divl_u8_16(gs_x256_v_u8_16 a, gs_x256_v_u8_16 b, gs_x256_m_16 m, const char *f, int ln) {
+    gs_x256_v_u8_16 gs_r;
+    gs_x256_divl_u8_16_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_divl_i16_16_o(gs_x256_v_i16_16 *gs_o, gs_x256_v_i16_16 a, gs_x256_v_i16_16 b, gs_x256_m_16 m, const char *f, int ln) {
     int16_t aa[16], ba[16], ra[16];
     uint64_t mb = gs_x256_mbits_16(m);
     gs_x256_store_i16_16(aa, a);
     gs_x256_store_i16_16(ba, b);
     for (int l = 0; l < 16; l++) ra[l] = (mb >> l) & 1 ? (int16_t)gs_div_i16(aa[l], ba[l], f, ln) : 0;
-    return gs_x256_load_i16_16(ra);
+    { *gs_o = gs_x256_load_i16_16(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_u16_16 gs_x256_divl_u16_16(gs_x256_v_u16_16 a, gs_x256_v_u16_16 b, gs_x256_m_16 m, const char *f, int ln) {
+GS_X256_F gs_x256_v_i16_16 gs_x256_divl_i16_16(gs_x256_v_i16_16 a, gs_x256_v_i16_16 b, gs_x256_m_16 m, const char *f, int ln) {
+    gs_x256_v_i16_16 gs_r;
+    gs_x256_divl_i16_16_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_divl_u16_16_o(gs_x256_v_u16_16 *gs_o, gs_x256_v_u16_16 a, gs_x256_v_u16_16 b, gs_x256_m_16 m, const char *f, int ln) {
     uint16_t aa[16], ba[16], ra[16];
     uint64_t mb = gs_x256_mbits_16(m);
     gs_x256_store_u16_16(aa, a);
     gs_x256_store_u16_16(ba, b);
     for (int l = 0; l < 16; l++) ra[l] = (mb >> l) & 1 ? (uint16_t)gs_div_u16(aa[l], ba[l], f, ln) : 0;
-    return gs_x256_load_u16_16(ra);
+    { *gs_o = gs_x256_load_u16_16(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_i32_16 gs_x256_divl_i32_16(gs_x256_v_i32_16 a, gs_x256_v_i32_16 b, gs_x256_m_16 m, const char *f, int ln) {
+GS_X256_F gs_x256_v_u16_16 gs_x256_divl_u16_16(gs_x256_v_u16_16 a, gs_x256_v_u16_16 b, gs_x256_m_16 m, const char *f, int ln) {
+    gs_x256_v_u16_16 gs_r;
+    gs_x256_divl_u16_16_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_divl_i32_16_o(gs_x256_v_i32_16 *gs_o, gs_x256_v_i32_16 a, gs_x256_v_i32_16 b, gs_x256_m_16 m, const char *f, int ln) {
     int32_t aa[16], ba[16], ra[16];
     uint64_t mb = gs_x256_mbits_16(m);
     gs_x256_store_i32_16(aa, a);
     gs_x256_store_i32_16(ba, b);
     for (int l = 0; l < 16; l++) ra[l] = (mb >> l) & 1 ? (int32_t)gs_div_i32(aa[l], ba[l], f, ln) : 0;
-    return gs_x256_load_i32_16(ra);
+    { *gs_o = gs_x256_load_i32_16(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_u32_16 gs_x256_divl_u32_16(gs_x256_v_u32_16 a, gs_x256_v_u32_16 b, gs_x256_m_16 m, const char *f, int ln) {
+GS_X256_F gs_x256_v_i32_16 gs_x256_divl_i32_16(gs_x256_v_i32_16 a, gs_x256_v_i32_16 b, gs_x256_m_16 m, const char *f, int ln) {
+    gs_x256_v_i32_16 gs_r;
+    gs_x256_divl_i32_16_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_divl_u32_16_o(gs_x256_v_u32_16 *gs_o, gs_x256_v_u32_16 a, gs_x256_v_u32_16 b, gs_x256_m_16 m, const char *f, int ln) {
     uint32_t aa[16], ba[16], ra[16];
     uint64_t mb = gs_x256_mbits_16(m);
     gs_x256_store_u32_16(aa, a);
     gs_x256_store_u32_16(ba, b);
     for (int l = 0; l < 16; l++) ra[l] = (mb >> l) & 1 ? (uint32_t)gs_div_u32(aa[l], ba[l], f, ln) : 0;
-    return gs_x256_load_u32_16(ra);
+    { *gs_o = gs_x256_load_u32_16(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_i64_16 gs_x256_divl_i64_16(gs_x256_v_i64_16 a, gs_x256_v_i64_16 b, gs_x256_m_16 m, const char *f, int ln) {
+GS_X256_F gs_x256_v_u32_16 gs_x256_divl_u32_16(gs_x256_v_u32_16 a, gs_x256_v_u32_16 b, gs_x256_m_16 m, const char *f, int ln) {
+    gs_x256_v_u32_16 gs_r;
+    gs_x256_divl_u32_16_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_divl_i64_16_o(gs_x256_v_i64_16 *gs_o, gs_x256_v_i64_16 a, gs_x256_v_i64_16 b, gs_x256_m_16 m, const char *f, int ln) {
     int64_t aa[16], ba[16], ra[16];
     uint64_t mb = gs_x256_mbits_16(m);
     gs_x256_store_i64_16(aa, a);
     gs_x256_store_i64_16(ba, b);
     for (int l = 0; l < 16; l++) ra[l] = (mb >> l) & 1 ? (int64_t)gs_div_i64(aa[l], ba[l], f, ln) : 0;
-    return gs_x256_load_i64_16(ra);
+    { *gs_o = gs_x256_load_i64_16(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_u64_16 gs_x256_divl_u64_16(gs_x256_v_u64_16 a, gs_x256_v_u64_16 b, gs_x256_m_16 m, const char *f, int ln) {
+GS_X256_F gs_x256_v_i64_16 gs_x256_divl_i64_16(gs_x256_v_i64_16 a, gs_x256_v_i64_16 b, gs_x256_m_16 m, const char *f, int ln) {
+    gs_x256_v_i64_16 gs_r;
+    gs_x256_divl_i64_16_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_divl_u64_16_o(gs_x256_v_u64_16 *gs_o, gs_x256_v_u64_16 a, gs_x256_v_u64_16 b, gs_x256_m_16 m, const char *f, int ln) {
     uint64_t aa[16], ba[16], ra[16];
     uint64_t mb = gs_x256_mbits_16(m);
     gs_x256_store_u64_16(aa, a);
     gs_x256_store_u64_16(ba, b);
     for (int l = 0; l < 16; l++) ra[l] = (mb >> l) & 1 ? (uint64_t)gs_div_u64(aa[l], ba[l], f, ln) : 0;
-    return gs_x256_load_u64_16(ra);
+    { *gs_o = gs_x256_load_u64_16(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_i8_16 gs_x256_modl_i8_16(gs_x256_v_i8_16 a, gs_x256_v_i8_16 b, gs_x256_m_16 m, const char *f, int ln) {
+GS_X256_F gs_x256_v_u64_16 gs_x256_divl_u64_16(gs_x256_v_u64_16 a, gs_x256_v_u64_16 b, gs_x256_m_16 m, const char *f, int ln) {
+    gs_x256_v_u64_16 gs_r;
+    gs_x256_divl_u64_16_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_modl_i8_16_o(gs_x256_v_i8_16 *gs_o, gs_x256_v_i8_16 a, gs_x256_v_i8_16 b, gs_x256_m_16 m, const char *f, int ln) {
     int8_t aa[16], ba[16], ra[16];
     uint64_t mb = gs_x256_mbits_16(m);
     gs_x256_store_i8_16(aa, a);
@@ -23755,17 +24170,27 @@ GS_X256_SLOW gs_x256_v_i8_16 gs_x256_modl_i8_16(gs_x256_v_i8_16 a, gs_x256_v_i8_
     int64_t t = 0;
     (void)t;
     for (int l = 0; l < 16; l++) ra[l] = (mb >> l) & 1 ? (int8_t)gs_mod_i8(t, aa[l], ba[l], f, ln) : 0;
-    return gs_x256_load_i8_16(ra);
+    { *gs_o = gs_x256_load_i8_16(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_u8_16 gs_x256_modl_u8_16(gs_x256_v_u8_16 a, gs_x256_v_u8_16 b, gs_x256_m_16 m, const char *f, int ln) {
+GS_X256_F gs_x256_v_i8_16 gs_x256_modl_i8_16(gs_x256_v_i8_16 a, gs_x256_v_i8_16 b, gs_x256_m_16 m, const char *f, int ln) {
+    gs_x256_v_i8_16 gs_r;
+    gs_x256_modl_i8_16_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_modl_u8_16_o(gs_x256_v_u8_16 *gs_o, gs_x256_v_u8_16 a, gs_x256_v_u8_16 b, gs_x256_m_16 m, const char *f, int ln) {
     uint8_t aa[16], ba[16], ra[16];
     uint64_t mb = gs_x256_mbits_16(m);
     gs_x256_store_u8_16(aa, a);
     gs_x256_store_u8_16(ba, b);
     for (int l = 0; l < 16; l++) ra[l] = (mb >> l) & 1 ? (uint8_t)gs_mod_u8(aa[l], ba[l], f, ln) : 0;
-    return gs_x256_load_u8_16(ra);
+    { *gs_o = gs_x256_load_u8_16(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_i16_16 gs_x256_modl_i16_16(gs_x256_v_i16_16 a, gs_x256_v_i16_16 b, gs_x256_m_16 m, const char *f, int ln) {
+GS_X256_F gs_x256_v_u8_16 gs_x256_modl_u8_16(gs_x256_v_u8_16 a, gs_x256_v_u8_16 b, gs_x256_m_16 m, const char *f, int ln) {
+    gs_x256_v_u8_16 gs_r;
+    gs_x256_modl_u8_16_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_modl_i16_16_o(gs_x256_v_i16_16 *gs_o, gs_x256_v_i16_16 a, gs_x256_v_i16_16 b, gs_x256_m_16 m, const char *f, int ln) {
     int16_t aa[16], ba[16], ra[16];
     uint64_t mb = gs_x256_mbits_16(m);
     gs_x256_store_i16_16(aa, a);
@@ -23773,17 +24198,27 @@ GS_X256_SLOW gs_x256_v_i16_16 gs_x256_modl_i16_16(gs_x256_v_i16_16 a, gs_x256_v_
     int64_t t = 0;
     (void)t;
     for (int l = 0; l < 16; l++) ra[l] = (mb >> l) & 1 ? (int16_t)gs_mod_i16(t, aa[l], ba[l], f, ln) : 0;
-    return gs_x256_load_i16_16(ra);
+    { *gs_o = gs_x256_load_i16_16(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_u16_16 gs_x256_modl_u16_16(gs_x256_v_u16_16 a, gs_x256_v_u16_16 b, gs_x256_m_16 m, const char *f, int ln) {
+GS_X256_F gs_x256_v_i16_16 gs_x256_modl_i16_16(gs_x256_v_i16_16 a, gs_x256_v_i16_16 b, gs_x256_m_16 m, const char *f, int ln) {
+    gs_x256_v_i16_16 gs_r;
+    gs_x256_modl_i16_16_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_modl_u16_16_o(gs_x256_v_u16_16 *gs_o, gs_x256_v_u16_16 a, gs_x256_v_u16_16 b, gs_x256_m_16 m, const char *f, int ln) {
     uint16_t aa[16], ba[16], ra[16];
     uint64_t mb = gs_x256_mbits_16(m);
     gs_x256_store_u16_16(aa, a);
     gs_x256_store_u16_16(ba, b);
     for (int l = 0; l < 16; l++) ra[l] = (mb >> l) & 1 ? (uint16_t)gs_mod_u16(aa[l], ba[l], f, ln) : 0;
-    return gs_x256_load_u16_16(ra);
+    { *gs_o = gs_x256_load_u16_16(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_i32_16 gs_x256_modl_i32_16(gs_x256_v_i32_16 a, gs_x256_v_i32_16 b, gs_x256_m_16 m, const char *f, int ln) {
+GS_X256_F gs_x256_v_u16_16 gs_x256_modl_u16_16(gs_x256_v_u16_16 a, gs_x256_v_u16_16 b, gs_x256_m_16 m, const char *f, int ln) {
+    gs_x256_v_u16_16 gs_r;
+    gs_x256_modl_u16_16_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_modl_i32_16_o(gs_x256_v_i32_16 *gs_o, gs_x256_v_i32_16 a, gs_x256_v_i32_16 b, gs_x256_m_16 m, const char *f, int ln) {
     int32_t aa[16], ba[16], ra[16];
     uint64_t mb = gs_x256_mbits_16(m);
     gs_x256_store_i32_16(aa, a);
@@ -23791,17 +24226,27 @@ GS_X256_SLOW gs_x256_v_i32_16 gs_x256_modl_i32_16(gs_x256_v_i32_16 a, gs_x256_v_
     int64_t t = 0;
     (void)t;
     for (int l = 0; l < 16; l++) ra[l] = (mb >> l) & 1 ? (int32_t)gs_mod_i32(t, aa[l], ba[l], f, ln) : 0;
-    return gs_x256_load_i32_16(ra);
+    { *gs_o = gs_x256_load_i32_16(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_u32_16 gs_x256_modl_u32_16(gs_x256_v_u32_16 a, gs_x256_v_u32_16 b, gs_x256_m_16 m, const char *f, int ln) {
+GS_X256_F gs_x256_v_i32_16 gs_x256_modl_i32_16(gs_x256_v_i32_16 a, gs_x256_v_i32_16 b, gs_x256_m_16 m, const char *f, int ln) {
+    gs_x256_v_i32_16 gs_r;
+    gs_x256_modl_i32_16_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_modl_u32_16_o(gs_x256_v_u32_16 *gs_o, gs_x256_v_u32_16 a, gs_x256_v_u32_16 b, gs_x256_m_16 m, const char *f, int ln) {
     uint32_t aa[16], ba[16], ra[16];
     uint64_t mb = gs_x256_mbits_16(m);
     gs_x256_store_u32_16(aa, a);
     gs_x256_store_u32_16(ba, b);
     for (int l = 0; l < 16; l++) ra[l] = (mb >> l) & 1 ? (uint32_t)gs_mod_u32(aa[l], ba[l], f, ln) : 0;
-    return gs_x256_load_u32_16(ra);
+    { *gs_o = gs_x256_load_u32_16(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_i64_16 gs_x256_modl_i64_16(gs_x256_v_i64_16 a, gs_x256_v_i64_16 b, gs_x256_m_16 m, const char *f, int ln) {
+GS_X256_F gs_x256_v_u32_16 gs_x256_modl_u32_16(gs_x256_v_u32_16 a, gs_x256_v_u32_16 b, gs_x256_m_16 m, const char *f, int ln) {
+    gs_x256_v_u32_16 gs_r;
+    gs_x256_modl_u32_16_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_modl_i64_16_o(gs_x256_v_i64_16 *gs_o, gs_x256_v_i64_16 a, gs_x256_v_i64_16 b, gs_x256_m_16 m, const char *f, int ln) {
     int64_t aa[16], ba[16], ra[16];
     uint64_t mb = gs_x256_mbits_16(m);
     gs_x256_store_i64_16(aa, a);
@@ -23809,15 +24254,25 @@ GS_X256_SLOW gs_x256_v_i64_16 gs_x256_modl_i64_16(gs_x256_v_i64_16 a, gs_x256_v_
     int64_t t = 0;
     (void)t;
     for (int l = 0; l < 16; l++) ra[l] = (mb >> l) & 1 ? (int64_t)gs_mod_i64(t, aa[l], ba[l], f, ln) : 0;
-    return gs_x256_load_i64_16(ra);
+    { *gs_o = gs_x256_load_i64_16(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_u64_16 gs_x256_modl_u64_16(gs_x256_v_u64_16 a, gs_x256_v_u64_16 b, gs_x256_m_16 m, const char *f, int ln) {
+GS_X256_F gs_x256_v_i64_16 gs_x256_modl_i64_16(gs_x256_v_i64_16 a, gs_x256_v_i64_16 b, gs_x256_m_16 m, const char *f, int ln) {
+    gs_x256_v_i64_16 gs_r;
+    gs_x256_modl_i64_16_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_modl_u64_16_o(gs_x256_v_u64_16 *gs_o, gs_x256_v_u64_16 a, gs_x256_v_u64_16 b, gs_x256_m_16 m, const char *f, int ln) {
     uint64_t aa[16], ba[16], ra[16];
     uint64_t mb = gs_x256_mbits_16(m);
     gs_x256_store_u64_16(aa, a);
     gs_x256_store_u64_16(ba, b);
     for (int l = 0; l < 16; l++) ra[l] = (mb >> l) & 1 ? (uint64_t)gs_mod_u64(aa[l], ba[l], f, ln) : 0;
-    return gs_x256_load_u64_16(ra);
+    { *gs_o = gs_x256_load_u64_16(ra); return; }
+}
+GS_X256_F gs_x256_v_u64_16 gs_x256_modl_u64_16(gs_x256_v_u64_16 a, gs_x256_v_u64_16 b, gs_x256_m_16 m, const char *f, int ln) {
+    gs_x256_v_u64_16 gs_r;
+    gs_x256_modl_u64_16_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
 }
 GS_X256_F void gs_x256_store_f32_16(void *p, gs_x256_v_f32_16 v) {
     _mm256_storeu_ps((float *)(p), v.r0);
@@ -23829,14 +24284,19 @@ GS_X256_F gs_x256_v_f32_16 gs_x256_load_f32_16(const void *p) {
     r.r1 = _mm256_loadu_ps((const float *)((const char *)p + 32));
     return r;
 }
-GS_X256_SLOW gs_x256_v_f32_16 gs_x256_fmod_f32_16(gs_x256_v_f32_16 a, gs_x256_v_f32_16 b) {
+GS_X256_SLOW void gs_x256_fmod_f32_16_o(gs_x256_v_f32_16 *gs_o, gs_x256_v_f32_16 a, gs_x256_v_f32_16 b) {
     float aa[16];
     float ba[16];
     float ra[16];
     gs_x256_store_f32_16(aa, a);
     gs_x256_store_f32_16(ba, b);
     for (int l = 0; l < 16; l++) ra[l] = fmodf(aa[l], ba[l]);
-    return gs_x256_load_f32_16(ra);
+    { *gs_o = gs_x256_load_f32_16(ra); return; }
+}
+GS_X256_F gs_x256_v_f32_16 gs_x256_fmod_f32_16(gs_x256_v_f32_16 a, gs_x256_v_f32_16 b) {
+    gs_x256_v_f32_16 gs_r;
+    gs_x256_fmod_f32_16_o(&gs_r, a, b);
+    return gs_r;
 }
 GS_X256_F void gs_x256_store_f64_16(void *p, gs_x256_v_f64_16 v) {
     _mm256_storeu_pd((double *)(p), v.r0);
@@ -23852,14 +24312,19 @@ GS_X256_F gs_x256_v_f64_16 gs_x256_load_f64_16(const void *p) {
     r.r3 = _mm256_loadu_pd((const double *)((const char *)p + 96));
     return r;
 }
-GS_X256_SLOW gs_x256_v_f64_16 gs_x256_fmod_f64_16(gs_x256_v_f64_16 a, gs_x256_v_f64_16 b) {
+GS_X256_SLOW void gs_x256_fmod_f64_16_o(gs_x256_v_f64_16 *gs_o, gs_x256_v_f64_16 a, gs_x256_v_f64_16 b) {
     double aa[16];
     double ba[16];
     double ra[16];
     gs_x256_store_f64_16(aa, a);
     gs_x256_store_f64_16(ba, b);
     for (int l = 0; l < 16; l++) ra[l] = fmod(aa[l], ba[l]);
-    return gs_x256_load_f64_16(ra);
+    { *gs_o = gs_x256_load_f64_16(ra); return; }
+}
+GS_X256_F gs_x256_v_f64_16 gs_x256_fmod_f64_16(gs_x256_v_f64_16 a, gs_x256_v_f64_16 b) {
+    gs_x256_v_f64_16 gs_r;
+    gs_x256_fmod_f64_16_o(&gs_r, a, b);
+    return gs_r;
 }
 #define gs_x256_lt_i8_16(a, b) gs_x256_gt_i8_16(b, a)
 GS_X256_F gs_x256_m_16 gs_x256_gt_u8_16(gs_x256_v_u8_16 a, gs_x256_v_u8_16 b) {
@@ -24906,12 +25371,17 @@ GS_X256_F gs_x256_v_i32_16 gs_x256_conv_i64_i32_16(gs_x256_v_i64_16 x) {
 #define gs_x256_conv_i64_u32_16 gs_x256_conv_i64_i32_16
 #define gs_x256_conv_i64_i64_16(x) (x)
 #define gs_x256_conv_i64_u64_16(x) (x)
-GS_X256_SLOW gs_x256_v_f32_16 gs_x256_conv_i64_f32_16(gs_x256_v_i64_16 x) {
+GS_X256_SLOW void gs_x256_conv_i64_f32_16_o(gs_x256_v_f32_16 *gs_o, gs_x256_v_i64_16 x) {
     int64_t xa[16];
     float ra[16];
     gs_x256_store_i64_16(xa, x);
     for (int l = 0; l < 16; l++) ra[l] = (float)xa[l];
-    return gs_x256_load_f32_16(ra);
+    { *gs_o = gs_x256_load_f32_16(ra); return; }
+}
+GS_X256_F gs_x256_v_f32_16 gs_x256_conv_i64_f32_16(gs_x256_v_i64_16 x) {
+    gs_x256_v_f32_16 gs_r;
+    gs_x256_conv_i64_f32_16_o(&gs_r, x);
+    return gs_r;
 }
 GS_X256_F gs_x256_v_f64_16 gs_x256_conv_i64_f64_16(gs_x256_v_i64_16 x) {
     gs_x256_v_f64_16 r;
@@ -24962,12 +25432,17 @@ GS_X256_F gs_x256_v_i32_16 gs_x256_conv_u64_i32_16(gs_x256_v_u64_16 x) {
 #define gs_x256_conv_u64_u32_16 gs_x256_conv_u64_i32_16
 #define gs_x256_conv_u64_i64_16(x) (x)
 #define gs_x256_conv_u64_u64_16(x) (x)
-GS_X256_SLOW gs_x256_v_f32_16 gs_x256_conv_u64_f32_16(gs_x256_v_u64_16 x) {
+GS_X256_SLOW void gs_x256_conv_u64_f32_16_o(gs_x256_v_f32_16 *gs_o, gs_x256_v_u64_16 x) {
     uint64_t xa[16];
     float ra[16];
     gs_x256_store_u64_16(xa, x);
     for (int l = 0; l < 16; l++) ra[l] = (float)xa[l];
-    return gs_x256_load_f32_16(ra);
+    { *gs_o = gs_x256_load_f32_16(ra); return; }
+}
+GS_X256_F gs_x256_v_f32_16 gs_x256_conv_u64_f32_16(gs_x256_v_u64_16 x) {
+    gs_x256_v_f32_16 gs_r;
+    gs_x256_conv_u64_f32_16_o(&gs_r, x);
+    return gs_r;
 }
 GS_X256_F gs_x256_v_f64_16 gs_x256_conv_u64_f64_16(gs_x256_v_u64_16 x) {
     gs_x256_v_f64_16 r;
@@ -24977,61 +25452,101 @@ GS_X256_F gs_x256_v_f64_16 gs_x256_conv_u64_f64_16(gs_x256_v_u64_16 x) {
     r.r3 = gs_x256_r256u64f64(x.r3);
     return r;
 }
-GS_X256_SLOW gs_x256_v_i8_16 gs_x256_conv_f32_i8_16(gs_x256_v_f32_16 x) {
+GS_X256_SLOW void gs_x256_conv_f32_i8_16_o(gs_x256_v_i8_16 *gs_o, gs_x256_v_f32_16 x) {
     float xa[16];
     int8_t ra[16];
     gs_x256_store_f32_16(xa, x);
     for (int l = 0; l < 16; l++) ra[l] = (int8_t)xa[l];
-    return gs_x256_load_i8_16(ra);
+    { *gs_o = gs_x256_load_i8_16(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_u8_16 gs_x256_conv_f32_u8_16(gs_x256_v_f32_16 x) {
+GS_X256_F gs_x256_v_i8_16 gs_x256_conv_f32_i8_16(gs_x256_v_f32_16 x) {
+    gs_x256_v_i8_16 gs_r;
+    gs_x256_conv_f32_i8_16_o(&gs_r, x);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_conv_f32_u8_16_o(gs_x256_v_u8_16 *gs_o, gs_x256_v_f32_16 x) {
     float xa[16];
     uint8_t ra[16];
     gs_x256_store_f32_16(xa, x);
     for (int l = 0; l < 16; l++) ra[l] = (uint8_t)xa[l];
-    return gs_x256_load_u8_16(ra);
+    { *gs_o = gs_x256_load_u8_16(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_i16_16 gs_x256_conv_f32_i16_16(gs_x256_v_f32_16 x) {
+GS_X256_F gs_x256_v_u8_16 gs_x256_conv_f32_u8_16(gs_x256_v_f32_16 x) {
+    gs_x256_v_u8_16 gs_r;
+    gs_x256_conv_f32_u8_16_o(&gs_r, x);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_conv_f32_i16_16_o(gs_x256_v_i16_16 *gs_o, gs_x256_v_f32_16 x) {
     float xa[16];
     int16_t ra[16];
     gs_x256_store_f32_16(xa, x);
     for (int l = 0; l < 16; l++) ra[l] = (int16_t)xa[l];
-    return gs_x256_load_i16_16(ra);
+    { *gs_o = gs_x256_load_i16_16(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_u16_16 gs_x256_conv_f32_u16_16(gs_x256_v_f32_16 x) {
+GS_X256_F gs_x256_v_i16_16 gs_x256_conv_f32_i16_16(gs_x256_v_f32_16 x) {
+    gs_x256_v_i16_16 gs_r;
+    gs_x256_conv_f32_i16_16_o(&gs_r, x);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_conv_f32_u16_16_o(gs_x256_v_u16_16 *gs_o, gs_x256_v_f32_16 x) {
     float xa[16];
     uint16_t ra[16];
     gs_x256_store_f32_16(xa, x);
     for (int l = 0; l < 16; l++) ra[l] = (uint16_t)xa[l];
-    return gs_x256_load_u16_16(ra);
+    { *gs_o = gs_x256_load_u16_16(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_i32_16 gs_x256_conv_f32_i32_16(gs_x256_v_f32_16 x) {
+GS_X256_F gs_x256_v_u16_16 gs_x256_conv_f32_u16_16(gs_x256_v_f32_16 x) {
+    gs_x256_v_u16_16 gs_r;
+    gs_x256_conv_f32_u16_16_o(&gs_r, x);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_conv_f32_i32_16_o(gs_x256_v_i32_16 *gs_o, gs_x256_v_f32_16 x) {
     float xa[16];
     int32_t ra[16];
     gs_x256_store_f32_16(xa, x);
     for (int l = 0; l < 16; l++) ra[l] = (int32_t)xa[l];
-    return gs_x256_load_i32_16(ra);
+    { *gs_o = gs_x256_load_i32_16(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_u32_16 gs_x256_conv_f32_u32_16(gs_x256_v_f32_16 x) {
+GS_X256_F gs_x256_v_i32_16 gs_x256_conv_f32_i32_16(gs_x256_v_f32_16 x) {
+    gs_x256_v_i32_16 gs_r;
+    gs_x256_conv_f32_i32_16_o(&gs_r, x);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_conv_f32_u32_16_o(gs_x256_v_u32_16 *gs_o, gs_x256_v_f32_16 x) {
     float xa[16];
     uint32_t ra[16];
     gs_x256_store_f32_16(xa, x);
     for (int l = 0; l < 16; l++) ra[l] = (uint32_t)xa[l];
-    return gs_x256_load_u32_16(ra);
+    { *gs_o = gs_x256_load_u32_16(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_i64_16 gs_x256_conv_f32_i64_16(gs_x256_v_f32_16 x) {
+GS_X256_F gs_x256_v_u32_16 gs_x256_conv_f32_u32_16(gs_x256_v_f32_16 x) {
+    gs_x256_v_u32_16 gs_r;
+    gs_x256_conv_f32_u32_16_o(&gs_r, x);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_conv_f32_i64_16_o(gs_x256_v_i64_16 *gs_o, gs_x256_v_f32_16 x) {
     float xa[16];
     int64_t ra[16];
     gs_x256_store_f32_16(xa, x);
     for (int l = 0; l < 16; l++) ra[l] = (int64_t)xa[l];
-    return gs_x256_load_i64_16(ra);
+    { *gs_o = gs_x256_load_i64_16(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_u64_16 gs_x256_conv_f32_u64_16(gs_x256_v_f32_16 x) {
+GS_X256_F gs_x256_v_i64_16 gs_x256_conv_f32_i64_16(gs_x256_v_f32_16 x) {
+    gs_x256_v_i64_16 gs_r;
+    gs_x256_conv_f32_i64_16_o(&gs_r, x);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_conv_f32_u64_16_o(gs_x256_v_u64_16 *gs_o, gs_x256_v_f32_16 x) {
     float xa[16];
     uint64_t ra[16];
     gs_x256_store_f32_16(xa, x);
     for (int l = 0; l < 16; l++) ra[l] = (uint64_t)xa[l];
-    return gs_x256_load_u64_16(ra);
+    { *gs_o = gs_x256_load_u64_16(ra); return; }
+}
+GS_X256_F gs_x256_v_u64_16 gs_x256_conv_f32_u64_16(gs_x256_v_f32_16 x) {
+    gs_x256_v_u64_16 gs_r;
+    gs_x256_conv_f32_u64_16_o(&gs_r, x);
+    return gs_r;
 }
 #define gs_x256_conv_f32_f32_16(x) (x)
 GS_X256_F gs_x256_v_f64_16 gs_x256_conv_f32_f64_16(gs_x256_v_f32_16 x) {
@@ -25042,61 +25557,101 @@ GS_X256_F gs_x256_v_f64_16 gs_x256_conv_f32_f64_16(gs_x256_v_f32_16 x) {
     r.r3 = _mm256_cvtps_pd(_mm_castsi128_ps(_mm256_extracti128_si256(_mm256_castps_si256(x.r1), 1)));
     return r;
 }
-GS_X256_SLOW gs_x256_v_i8_16 gs_x256_conv_f64_i8_16(gs_x256_v_f64_16 x) {
+GS_X256_SLOW void gs_x256_conv_f64_i8_16_o(gs_x256_v_i8_16 *gs_o, gs_x256_v_f64_16 x) {
     double xa[16];
     int8_t ra[16];
     gs_x256_store_f64_16(xa, x);
     for (int l = 0; l < 16; l++) ra[l] = (int8_t)xa[l];
-    return gs_x256_load_i8_16(ra);
+    { *gs_o = gs_x256_load_i8_16(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_u8_16 gs_x256_conv_f64_u8_16(gs_x256_v_f64_16 x) {
+GS_X256_F gs_x256_v_i8_16 gs_x256_conv_f64_i8_16(gs_x256_v_f64_16 x) {
+    gs_x256_v_i8_16 gs_r;
+    gs_x256_conv_f64_i8_16_o(&gs_r, x);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_conv_f64_u8_16_o(gs_x256_v_u8_16 *gs_o, gs_x256_v_f64_16 x) {
     double xa[16];
     uint8_t ra[16];
     gs_x256_store_f64_16(xa, x);
     for (int l = 0; l < 16; l++) ra[l] = (uint8_t)xa[l];
-    return gs_x256_load_u8_16(ra);
+    { *gs_o = gs_x256_load_u8_16(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_i16_16 gs_x256_conv_f64_i16_16(gs_x256_v_f64_16 x) {
+GS_X256_F gs_x256_v_u8_16 gs_x256_conv_f64_u8_16(gs_x256_v_f64_16 x) {
+    gs_x256_v_u8_16 gs_r;
+    gs_x256_conv_f64_u8_16_o(&gs_r, x);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_conv_f64_i16_16_o(gs_x256_v_i16_16 *gs_o, gs_x256_v_f64_16 x) {
     double xa[16];
     int16_t ra[16];
     gs_x256_store_f64_16(xa, x);
     for (int l = 0; l < 16; l++) ra[l] = (int16_t)xa[l];
-    return gs_x256_load_i16_16(ra);
+    { *gs_o = gs_x256_load_i16_16(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_u16_16 gs_x256_conv_f64_u16_16(gs_x256_v_f64_16 x) {
+GS_X256_F gs_x256_v_i16_16 gs_x256_conv_f64_i16_16(gs_x256_v_f64_16 x) {
+    gs_x256_v_i16_16 gs_r;
+    gs_x256_conv_f64_i16_16_o(&gs_r, x);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_conv_f64_u16_16_o(gs_x256_v_u16_16 *gs_o, gs_x256_v_f64_16 x) {
     double xa[16];
     uint16_t ra[16];
     gs_x256_store_f64_16(xa, x);
     for (int l = 0; l < 16; l++) ra[l] = (uint16_t)xa[l];
-    return gs_x256_load_u16_16(ra);
+    { *gs_o = gs_x256_load_u16_16(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_i32_16 gs_x256_conv_f64_i32_16(gs_x256_v_f64_16 x) {
+GS_X256_F gs_x256_v_u16_16 gs_x256_conv_f64_u16_16(gs_x256_v_f64_16 x) {
+    gs_x256_v_u16_16 gs_r;
+    gs_x256_conv_f64_u16_16_o(&gs_r, x);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_conv_f64_i32_16_o(gs_x256_v_i32_16 *gs_o, gs_x256_v_f64_16 x) {
     double xa[16];
     int32_t ra[16];
     gs_x256_store_f64_16(xa, x);
     for (int l = 0; l < 16; l++) ra[l] = (int32_t)xa[l];
-    return gs_x256_load_i32_16(ra);
+    { *gs_o = gs_x256_load_i32_16(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_u32_16 gs_x256_conv_f64_u32_16(gs_x256_v_f64_16 x) {
+GS_X256_F gs_x256_v_i32_16 gs_x256_conv_f64_i32_16(gs_x256_v_f64_16 x) {
+    gs_x256_v_i32_16 gs_r;
+    gs_x256_conv_f64_i32_16_o(&gs_r, x);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_conv_f64_u32_16_o(gs_x256_v_u32_16 *gs_o, gs_x256_v_f64_16 x) {
     double xa[16];
     uint32_t ra[16];
     gs_x256_store_f64_16(xa, x);
     for (int l = 0; l < 16; l++) ra[l] = (uint32_t)xa[l];
-    return gs_x256_load_u32_16(ra);
+    { *gs_o = gs_x256_load_u32_16(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_i64_16 gs_x256_conv_f64_i64_16(gs_x256_v_f64_16 x) {
+GS_X256_F gs_x256_v_u32_16 gs_x256_conv_f64_u32_16(gs_x256_v_f64_16 x) {
+    gs_x256_v_u32_16 gs_r;
+    gs_x256_conv_f64_u32_16_o(&gs_r, x);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_conv_f64_i64_16_o(gs_x256_v_i64_16 *gs_o, gs_x256_v_f64_16 x) {
     double xa[16];
     int64_t ra[16];
     gs_x256_store_f64_16(xa, x);
     for (int l = 0; l < 16; l++) ra[l] = (int64_t)xa[l];
-    return gs_x256_load_i64_16(ra);
+    { *gs_o = gs_x256_load_i64_16(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_u64_16 gs_x256_conv_f64_u64_16(gs_x256_v_f64_16 x) {
+GS_X256_F gs_x256_v_i64_16 gs_x256_conv_f64_i64_16(gs_x256_v_f64_16 x) {
+    gs_x256_v_i64_16 gs_r;
+    gs_x256_conv_f64_i64_16_o(&gs_r, x);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_conv_f64_u64_16_o(gs_x256_v_u64_16 *gs_o, gs_x256_v_f64_16 x) {
     double xa[16];
     uint64_t ra[16];
     gs_x256_store_f64_16(xa, x);
     for (int l = 0; l < 16; l++) ra[l] = (uint64_t)xa[l];
-    return gs_x256_load_u64_16(ra);
+    { *gs_o = gs_x256_load_u64_16(ra); return; }
+}
+GS_X256_F gs_x256_v_u64_16 gs_x256_conv_f64_u64_16(gs_x256_v_f64_16 x) {
+    gs_x256_v_u64_16 gs_r;
+    gs_x256_conv_f64_u64_16_o(&gs_r, x);
+    return gs_r;
 }
 GS_X256_F gs_x256_v_f32_16 gs_x256_conv_f64_f32_16(gs_x256_v_f64_16 x) {
     __m128i t1 = _mm_castps_si128(_mm256_cvtpd_ps(x.r0));
@@ -25117,12 +25672,17 @@ GS_X256_F gs_x256_v_i32_16 gs_x256_cvtt_f32_16(gs_x256_v_f32_16 x) {
     r.r1 = _mm256_cvttps_epi32(x.r1);
     return r;
 }
-GS_X256_SLOW gs_x256_v_i8_16 gs_x256_f2il_f32_i8_16(gs_x256_v_f32_16 x) {
+GS_X256_SLOW void gs_x256_f2il_f32_i8_16_o(gs_x256_v_i8_16 *gs_o, gs_x256_v_f32_16 x) {
     float xa[16];
     int8_t ra[16];
     gs_x256_store_f32_16(xa, x);
     for (int l = 0; l < 16; l++) ra[l] = (int8_t)gs_f2iwrap((double)xa[l]);
-    return gs_x256_load_i8_16(ra);
+    { *gs_o = gs_x256_load_i8_16(ra); return; }
+}
+GS_X256_F gs_x256_v_i8_16 gs_x256_f2il_f32_i8_16(gs_x256_v_f32_16 x) {
+    gs_x256_v_i8_16 gs_r;
+    gs_x256_f2il_f32_i8_16_o(&gs_r, x);
+    return gs_r;
 }
 GS_X256_F gs_x256_v_i8_16 gs_x256_f2i_f32_i8_16(gs_x256_v_f32_16 x) {
     __m256 lo = _mm256_set1_ps(-2147483648.0f), hi = _mm256_set1_ps(2147483648.0f);
@@ -25130,12 +25690,17 @@ GS_X256_F gs_x256_v_i8_16 gs_x256_f2i_f32_i8_16(gs_x256_v_f32_16 x) {
     return gs_x256_f2il_f32_i8_16(x);
 }
 #define gs_x256_f2i_f32_u8_16 gs_x256_f2i_f32_i8_16
-GS_X256_SLOW gs_x256_v_i16_16 gs_x256_f2il_f32_i16_16(gs_x256_v_f32_16 x) {
+GS_X256_SLOW void gs_x256_f2il_f32_i16_16_o(gs_x256_v_i16_16 *gs_o, gs_x256_v_f32_16 x) {
     float xa[16];
     int16_t ra[16];
     gs_x256_store_f32_16(xa, x);
     for (int l = 0; l < 16; l++) ra[l] = (int16_t)gs_f2iwrap((double)xa[l]);
-    return gs_x256_load_i16_16(ra);
+    { *gs_o = gs_x256_load_i16_16(ra); return; }
+}
+GS_X256_F gs_x256_v_i16_16 gs_x256_f2il_f32_i16_16(gs_x256_v_f32_16 x) {
+    gs_x256_v_i16_16 gs_r;
+    gs_x256_f2il_f32_i16_16_o(&gs_r, x);
+    return gs_r;
 }
 GS_X256_F gs_x256_v_i16_16 gs_x256_f2i_f32_i16_16(gs_x256_v_f32_16 x) {
     __m256 lo = _mm256_set1_ps(-2147483648.0f), hi = _mm256_set1_ps(2147483648.0f);
@@ -25143,12 +25708,17 @@ GS_X256_F gs_x256_v_i16_16 gs_x256_f2i_f32_i16_16(gs_x256_v_f32_16 x) {
     return gs_x256_f2il_f32_i16_16(x);
 }
 #define gs_x256_f2i_f32_u16_16 gs_x256_f2i_f32_i16_16
-GS_X256_SLOW gs_x256_v_i32_16 gs_x256_f2il_f32_i32_16(gs_x256_v_f32_16 x) {
+GS_X256_SLOW void gs_x256_f2il_f32_i32_16_o(gs_x256_v_i32_16 *gs_o, gs_x256_v_f32_16 x) {
     float xa[16];
     int32_t ra[16];
     gs_x256_store_f32_16(xa, x);
     for (int l = 0; l < 16; l++) ra[l] = (int32_t)gs_f2iwrap((double)xa[l]);
-    return gs_x256_load_i32_16(ra);
+    { *gs_o = gs_x256_load_i32_16(ra); return; }
+}
+GS_X256_F gs_x256_v_i32_16 gs_x256_f2il_f32_i32_16(gs_x256_v_f32_16 x) {
+    gs_x256_v_i32_16 gs_r;
+    gs_x256_f2il_f32_i32_16_o(&gs_r, x);
+    return gs_r;
 }
 GS_X256_F gs_x256_v_i32_16 gs_x256_f2i_f32_i32_16(gs_x256_v_f32_16 x) {
     __m256 lo = _mm256_set1_ps(-2147483648.0f), hi = _mm256_set1_ps(2147483648.0f);
@@ -25156,12 +25726,17 @@ GS_X256_F gs_x256_v_i32_16 gs_x256_f2i_f32_i32_16(gs_x256_v_f32_16 x) {
     return gs_x256_f2il_f32_i32_16(x);
 }
 #define gs_x256_f2i_f32_u32_16 gs_x256_f2i_f32_i32_16
-GS_X256_SLOW gs_x256_v_i64_16 gs_x256_f2il_f32_i64_16(gs_x256_v_f32_16 x) {
+GS_X256_SLOW void gs_x256_f2il_f32_i64_16_o(gs_x256_v_i64_16 *gs_o, gs_x256_v_f32_16 x) {
     float xa[16];
     int64_t ra[16];
     gs_x256_store_f32_16(xa, x);
     for (int l = 0; l < 16; l++) ra[l] = (int64_t)gs_f2iwrap((double)xa[l]);
-    return gs_x256_load_i64_16(ra);
+    { *gs_o = gs_x256_load_i64_16(ra); return; }
+}
+GS_X256_F gs_x256_v_i64_16 gs_x256_f2il_f32_i64_16(gs_x256_v_f32_16 x) {
+    gs_x256_v_i64_16 gs_r;
+    gs_x256_f2il_f32_i64_16_o(&gs_r, x);
+    return gs_r;
 }
 GS_X256_F gs_x256_v_i64_16 gs_x256_f2i_f32_i64_16(gs_x256_v_f32_16 x) {
     __m256 lo = _mm256_set1_ps(-2147483648.0f), hi = _mm256_set1_ps(2147483648.0f);
@@ -25169,12 +25744,17 @@ GS_X256_F gs_x256_v_i64_16 gs_x256_f2i_f32_i64_16(gs_x256_v_f32_16 x) {
     return gs_x256_f2il_f32_i64_16(x);
 }
 #define gs_x256_f2i_f32_u64_16 gs_x256_f2i_f32_i64_16
-GS_X256_SLOW gs_x256_v_i8_16 gs_x256_f2il_f64_i8_16(gs_x256_v_f64_16 x) {
+GS_X256_SLOW void gs_x256_f2il_f64_i8_16_o(gs_x256_v_i8_16 *gs_o, gs_x256_v_f64_16 x) {
     double xa[16];
     int8_t ra[16];
     gs_x256_store_f64_16(xa, x);
     for (int l = 0; l < 16; l++) ra[l] = (int8_t)gs_f2iwrap((double)xa[l]);
-    return gs_x256_load_i8_16(ra);
+    { *gs_o = gs_x256_load_i8_16(ra); return; }
+}
+GS_X256_F gs_x256_v_i8_16 gs_x256_f2il_f64_i8_16(gs_x256_v_f64_16 x) {
+    gs_x256_v_i8_16 gs_r;
+    gs_x256_f2il_f64_i8_16_o(&gs_r, x);
+    return gs_r;
 }
 GS_X256_F gs_x256_v_i8_16 gs_x256_f2i_f64_i8_16(gs_x256_v_f64_16 x) {
     __m256d lo = _mm256_set1_pd(-2147483648.0), hi = _mm256_set1_pd(2147483648.0);
@@ -25182,12 +25762,17 @@ GS_X256_F gs_x256_v_i8_16 gs_x256_f2i_f64_i8_16(gs_x256_v_f64_16 x) {
     return gs_x256_f2il_f64_i8_16(x);
 }
 #define gs_x256_f2i_f64_u8_16 gs_x256_f2i_f64_i8_16
-GS_X256_SLOW gs_x256_v_i16_16 gs_x256_f2il_f64_i16_16(gs_x256_v_f64_16 x) {
+GS_X256_SLOW void gs_x256_f2il_f64_i16_16_o(gs_x256_v_i16_16 *gs_o, gs_x256_v_f64_16 x) {
     double xa[16];
     int16_t ra[16];
     gs_x256_store_f64_16(xa, x);
     for (int l = 0; l < 16; l++) ra[l] = (int16_t)gs_f2iwrap((double)xa[l]);
-    return gs_x256_load_i16_16(ra);
+    { *gs_o = gs_x256_load_i16_16(ra); return; }
+}
+GS_X256_F gs_x256_v_i16_16 gs_x256_f2il_f64_i16_16(gs_x256_v_f64_16 x) {
+    gs_x256_v_i16_16 gs_r;
+    gs_x256_f2il_f64_i16_16_o(&gs_r, x);
+    return gs_r;
 }
 GS_X256_F gs_x256_v_i16_16 gs_x256_f2i_f64_i16_16(gs_x256_v_f64_16 x) {
     __m256d lo = _mm256_set1_pd(-2147483648.0), hi = _mm256_set1_pd(2147483648.0);
@@ -25195,12 +25780,17 @@ GS_X256_F gs_x256_v_i16_16 gs_x256_f2i_f64_i16_16(gs_x256_v_f64_16 x) {
     return gs_x256_f2il_f64_i16_16(x);
 }
 #define gs_x256_f2i_f64_u16_16 gs_x256_f2i_f64_i16_16
-GS_X256_SLOW gs_x256_v_i32_16 gs_x256_f2il_f64_i32_16(gs_x256_v_f64_16 x) {
+GS_X256_SLOW void gs_x256_f2il_f64_i32_16_o(gs_x256_v_i32_16 *gs_o, gs_x256_v_f64_16 x) {
     double xa[16];
     int32_t ra[16];
     gs_x256_store_f64_16(xa, x);
     for (int l = 0; l < 16; l++) ra[l] = (int32_t)gs_f2iwrap((double)xa[l]);
-    return gs_x256_load_i32_16(ra);
+    { *gs_o = gs_x256_load_i32_16(ra); return; }
+}
+GS_X256_F gs_x256_v_i32_16 gs_x256_f2il_f64_i32_16(gs_x256_v_f64_16 x) {
+    gs_x256_v_i32_16 gs_r;
+    gs_x256_f2il_f64_i32_16_o(&gs_r, x);
+    return gs_r;
 }
 GS_X256_F gs_x256_v_i32_16 gs_x256_f2i_f64_i32_16(gs_x256_v_f64_16 x) {
     __m256d lo = _mm256_set1_pd(-2147483648.0), hi = _mm256_set1_pd(2147483648.0);
@@ -25208,12 +25798,17 @@ GS_X256_F gs_x256_v_i32_16 gs_x256_f2i_f64_i32_16(gs_x256_v_f64_16 x) {
     return gs_x256_f2il_f64_i32_16(x);
 }
 #define gs_x256_f2i_f64_u32_16 gs_x256_f2i_f64_i32_16
-GS_X256_SLOW gs_x256_v_i64_16 gs_x256_f2il_f64_i64_16(gs_x256_v_f64_16 x) {
+GS_X256_SLOW void gs_x256_f2il_f64_i64_16_o(gs_x256_v_i64_16 *gs_o, gs_x256_v_f64_16 x) {
     double xa[16];
     int64_t ra[16];
     gs_x256_store_f64_16(xa, x);
     for (int l = 0; l < 16; l++) ra[l] = (int64_t)gs_f2iwrap((double)xa[l]);
-    return gs_x256_load_i64_16(ra);
+    { *gs_o = gs_x256_load_i64_16(ra); return; }
+}
+GS_X256_F gs_x256_v_i64_16 gs_x256_f2il_f64_i64_16(gs_x256_v_f64_16 x) {
+    gs_x256_v_i64_16 gs_r;
+    gs_x256_f2il_f64_i64_16_o(&gs_r, x);
+    return gs_r;
 }
 GS_X256_F gs_x256_v_i64_16 gs_x256_f2i_f64_i64_16(gs_x256_v_f64_16 x) {
     __m256d lo = _mm256_set1_pd(-2147483648.0), hi = _mm256_set1_pd(2147483648.0);
@@ -27103,25 +27698,35 @@ GS_X256_F void gs_x256_store_i8_32(void *p, gs_x256_v_i8_32 v) {
 GS_X256_F gs_x256_v_i8_32 gs_x256_load_i8_32(const void *p) {
     return _mm_loadl_epi64((const __m128i *)p);
 }
-GS_X256_SLOW gs_x256_v_i8_32 gs_x256_div_i8_32(gs_x256_v_i8_32 a, gs_x256_v_i8_32 b) {
+GS_X256_SLOW void gs_x256_div_i8_32_o(gs_x256_v_i8_32 *gs_o, gs_x256_v_i8_32 a, gs_x256_v_i8_32 b) {
     int8_t aa[8];
     int8_t ba[8];
     int8_t ra[8];
     gs_x256_store_i8_32(aa, a);
     gs_x256_store_i8_32(ba, b);
     for (int l = 0; l < 8; l++) ra[l] = (int8_t)(aa[l] / ba[l]);
-    return gs_x256_load_i8_32(ra);
+    { *gs_o = gs_x256_load_i8_32(ra); return; }
+}
+GS_X256_F gs_x256_v_i8_32 gs_x256_div_i8_32(gs_x256_v_i8_32 a, gs_x256_v_i8_32 b) {
+    gs_x256_v_i8_32 gs_r;
+    gs_x256_div_i8_32_o(&gs_r, a, b);
+    return gs_r;
 }
 #define gs_x256_store_u8_32 gs_x256_store_i8_32
 #define gs_x256_load_u8_32 gs_x256_load_i8_32
-GS_X256_SLOW gs_x256_v_u8_32 gs_x256_div_u8_32(gs_x256_v_u8_32 a, gs_x256_v_u8_32 b) {
+GS_X256_SLOW void gs_x256_div_u8_32_o(gs_x256_v_u8_32 *gs_o, gs_x256_v_u8_32 a, gs_x256_v_u8_32 b) {
     uint8_t aa[8];
     uint8_t ba[8];
     uint8_t ra[8];
     gs_x256_store_u8_32(aa, a);
     gs_x256_store_u8_32(ba, b);
     for (int l = 0; l < 8; l++) ra[l] = (uint8_t)(aa[l] / ba[l]);
-    return gs_x256_load_u8_32(ra);
+    { *gs_o = gs_x256_load_u8_32(ra); return; }
+}
+GS_X256_F gs_x256_v_u8_32 gs_x256_div_u8_32(gs_x256_v_u8_32 a, gs_x256_v_u8_32 b) {
+    gs_x256_v_u8_32 gs_r;
+    gs_x256_div_u8_32_o(&gs_r, a, b);
+    return gs_r;
 }
 GS_X256_F void gs_x256_store_i16_32(void *p, gs_x256_v_i16_32 v) {
     _mm_storeu_si128((__m128i *)(p), v);
@@ -27129,25 +27734,35 @@ GS_X256_F void gs_x256_store_i16_32(void *p, gs_x256_v_i16_32 v) {
 GS_X256_F gs_x256_v_i16_32 gs_x256_load_i16_32(const void *p) {
     return _mm_loadu_si128((const __m128i *)(p));
 }
-GS_X256_SLOW gs_x256_v_i16_32 gs_x256_div_i16_32(gs_x256_v_i16_32 a, gs_x256_v_i16_32 b) {
+GS_X256_SLOW void gs_x256_div_i16_32_o(gs_x256_v_i16_32 *gs_o, gs_x256_v_i16_32 a, gs_x256_v_i16_32 b) {
     int16_t aa[8];
     int16_t ba[8];
     int16_t ra[8];
     gs_x256_store_i16_32(aa, a);
     gs_x256_store_i16_32(ba, b);
     for (int l = 0; l < 8; l++) ra[l] = (int16_t)(aa[l] / ba[l]);
-    return gs_x256_load_i16_32(ra);
+    { *gs_o = gs_x256_load_i16_32(ra); return; }
+}
+GS_X256_F gs_x256_v_i16_32 gs_x256_div_i16_32(gs_x256_v_i16_32 a, gs_x256_v_i16_32 b) {
+    gs_x256_v_i16_32 gs_r;
+    gs_x256_div_i16_32_o(&gs_r, a, b);
+    return gs_r;
 }
 #define gs_x256_store_u16_32 gs_x256_store_i16_32
 #define gs_x256_load_u16_32 gs_x256_load_i16_32
-GS_X256_SLOW gs_x256_v_u16_32 gs_x256_div_u16_32(gs_x256_v_u16_32 a, gs_x256_v_u16_32 b) {
+GS_X256_SLOW void gs_x256_div_u16_32_o(gs_x256_v_u16_32 *gs_o, gs_x256_v_u16_32 a, gs_x256_v_u16_32 b) {
     uint16_t aa[8];
     uint16_t ba[8];
     uint16_t ra[8];
     gs_x256_store_u16_32(aa, a);
     gs_x256_store_u16_32(ba, b);
     for (int l = 0; l < 8; l++) ra[l] = (uint16_t)(aa[l] / ba[l]);
-    return gs_x256_load_u16_32(ra);
+    { *gs_o = gs_x256_load_u16_32(ra); return; }
+}
+GS_X256_F gs_x256_v_u16_32 gs_x256_div_u16_32(gs_x256_v_u16_32 a, gs_x256_v_u16_32 b) {
+    gs_x256_v_u16_32 gs_r;
+    gs_x256_div_u16_32_o(&gs_r, a, b);
+    return gs_r;
 }
 GS_X256_F void gs_x256_store_i32_32(void *p, gs_x256_v_i32_32 v) {
     _mm256_storeu_si256((__m256i *)(p), v);
@@ -27155,25 +27770,35 @@ GS_X256_F void gs_x256_store_i32_32(void *p, gs_x256_v_i32_32 v) {
 GS_X256_F gs_x256_v_i32_32 gs_x256_load_i32_32(const void *p) {
     return _mm256_loadu_si256((const __m256i *)(p));
 }
-GS_X256_SLOW gs_x256_v_i32_32 gs_x256_div_i32_32(gs_x256_v_i32_32 a, gs_x256_v_i32_32 b) {
+GS_X256_SLOW void gs_x256_div_i32_32_o(gs_x256_v_i32_32 *gs_o, gs_x256_v_i32_32 a, gs_x256_v_i32_32 b) {
     int32_t aa[8];
     int32_t ba[8];
     int32_t ra[8];
     gs_x256_store_i32_32(aa, a);
     gs_x256_store_i32_32(ba, b);
     for (int l = 0; l < 8; l++) ra[l] = (int32_t)(aa[l] / ba[l]);
-    return gs_x256_load_i32_32(ra);
+    { *gs_o = gs_x256_load_i32_32(ra); return; }
+}
+GS_X256_F gs_x256_v_i32_32 gs_x256_div_i32_32(gs_x256_v_i32_32 a, gs_x256_v_i32_32 b) {
+    gs_x256_v_i32_32 gs_r;
+    gs_x256_div_i32_32_o(&gs_r, a, b);
+    return gs_r;
 }
 #define gs_x256_store_u32_32 gs_x256_store_i32_32
 #define gs_x256_load_u32_32 gs_x256_load_i32_32
-GS_X256_SLOW gs_x256_v_u32_32 gs_x256_div_u32_32(gs_x256_v_u32_32 a, gs_x256_v_u32_32 b) {
+GS_X256_SLOW void gs_x256_div_u32_32_o(gs_x256_v_u32_32 *gs_o, gs_x256_v_u32_32 a, gs_x256_v_u32_32 b) {
     uint32_t aa[8];
     uint32_t ba[8];
     uint32_t ra[8];
     gs_x256_store_u32_32(aa, a);
     gs_x256_store_u32_32(ba, b);
     for (int l = 0; l < 8; l++) ra[l] = (uint32_t)(aa[l] / ba[l]);
-    return gs_x256_load_u32_32(ra);
+    { *gs_o = gs_x256_load_u32_32(ra); return; }
+}
+GS_X256_F gs_x256_v_u32_32 gs_x256_div_u32_32(gs_x256_v_u32_32 a, gs_x256_v_u32_32 b) {
+    gs_x256_v_u32_32 gs_r;
+    gs_x256_div_u32_32_o(&gs_r, a, b);
+    return gs_r;
 }
 GS_X256_F void gs_x256_store_i64_32(void *p, gs_x256_v_i64_32 v) {
     _mm256_storeu_si256((__m256i *)(p), v.r0);
@@ -27185,25 +27810,35 @@ GS_X256_F gs_x256_v_i64_32 gs_x256_load_i64_32(const void *p) {
     r.r1 = _mm256_loadu_si256((const __m256i *)((const char *)p + 32));
     return r;
 }
-GS_X256_SLOW gs_x256_v_i64_32 gs_x256_div_i64_32(gs_x256_v_i64_32 a, gs_x256_v_i64_32 b) {
+GS_X256_SLOW void gs_x256_div_i64_32_o(gs_x256_v_i64_32 *gs_o, gs_x256_v_i64_32 a, gs_x256_v_i64_32 b) {
     int64_t aa[8];
     int64_t ba[8];
     int64_t ra[8];
     gs_x256_store_i64_32(aa, a);
     gs_x256_store_i64_32(ba, b);
     for (int l = 0; l < 8; l++) ra[l] = (int64_t)(aa[l] / ba[l]);
-    return gs_x256_load_i64_32(ra);
+    { *gs_o = gs_x256_load_i64_32(ra); return; }
+}
+GS_X256_F gs_x256_v_i64_32 gs_x256_div_i64_32(gs_x256_v_i64_32 a, gs_x256_v_i64_32 b) {
+    gs_x256_v_i64_32 gs_r;
+    gs_x256_div_i64_32_o(&gs_r, a, b);
+    return gs_r;
 }
 #define gs_x256_store_u64_32 gs_x256_store_i64_32
 #define gs_x256_load_u64_32 gs_x256_load_i64_32
-GS_X256_SLOW gs_x256_v_u64_32 gs_x256_div_u64_32(gs_x256_v_u64_32 a, gs_x256_v_u64_32 b) {
+GS_X256_SLOW void gs_x256_div_u64_32_o(gs_x256_v_u64_32 *gs_o, gs_x256_v_u64_32 a, gs_x256_v_u64_32 b) {
     uint64_t aa[8];
     uint64_t ba[8];
     uint64_t ra[8];
     gs_x256_store_u64_32(aa, a);
     gs_x256_store_u64_32(ba, b);
     for (int l = 0; l < 8; l++) ra[l] = (uint64_t)(aa[l] / ba[l]);
-    return gs_x256_load_u64_32(ra);
+    { *gs_o = gs_x256_load_u64_32(ra); return; }
+}
+GS_X256_F gs_x256_v_u64_32 gs_x256_div_u64_32(gs_x256_v_u64_32 a, gs_x256_v_u64_32 b) {
+    gs_x256_v_u64_32 gs_r;
+    gs_x256_div_u64_32_o(&gs_r, a, b);
+    return gs_r;
 }
 GS_X256_F gs_x256_v_f32_32 gs_x256_div_f32_32(gs_x256_v_f32_32 a, gs_x256_v_f32_32 b) {
     return _mm256_div_ps(a, b);
@@ -27318,14 +27953,19 @@ GS_X256_F gs_x256_v_i64_32 gs_x256_not_i64_32(gs_x256_v_i64_32 a) {
     return r;
 }
 #define gs_x256_not_u64_32 gs_x256_not_i64_32
-GS_X256_SLOW gs_x256_v_i8_32 gs_x256_shll_i8_32(gs_x256_v_i8_32 a, gs_x256_v_i8_32 n) {
+GS_X256_SLOW void gs_x256_shll_i8_32_o(gs_x256_v_i8_32 *gs_o, gs_x256_v_i8_32 a, gs_x256_v_i8_32 n) {
     int8_t aa[8];
     int8_t na[8];
     int8_t ra[8];
     gs_x256_store_i8_32(aa, a);
     gs_x256_store_i8_32(na, n);
     for (int l = 0; l < 8; l++) ra[l] = (int8_t)((uint8_t)aa[l] << (na[l] & 7));
-    return gs_x256_load_i8_32(ra);
+    { *gs_o = gs_x256_load_i8_32(ra); return; }
+}
+GS_X256_F gs_x256_v_i8_32 gs_x256_shll_i8_32(gs_x256_v_i8_32 a, gs_x256_v_i8_32 n) {
+    gs_x256_v_i8_32 gs_r;
+    gs_x256_shll_i8_32_o(&gs_r, a, n);
+    return gs_r;
 }
 GS_X256_F gs_x256_v_i8_32 gs_x256_shl_i8_32(gs_x256_v_i8_32 a, gs_x256_v_i8_32 n) {
     int8_t c0 = (int8_t)_mm_cvtsi128_si32(n);
@@ -27336,14 +27976,19 @@ GS_X256_F gs_x256_v_i8_32 gs_x256_shl_i8_32(gs_x256_v_i8_32 a, gs_x256_v_i8_32 n
     return _mm_and_si128(_mm_sll_epi16(a, c), t1);
 }
 #define gs_x256_shl_u8_32 gs_x256_shl_i8_32
-GS_X256_SLOW gs_x256_v_i16_32 gs_x256_shll_i16_32(gs_x256_v_i16_32 a, gs_x256_v_i16_32 n) {
+GS_X256_SLOW void gs_x256_shll_i16_32_o(gs_x256_v_i16_32 *gs_o, gs_x256_v_i16_32 a, gs_x256_v_i16_32 n) {
     int16_t aa[8];
     int16_t na[8];
     int16_t ra[8];
     gs_x256_store_i16_32(aa, a);
     gs_x256_store_i16_32(na, n);
     for (int l = 0; l < 8; l++) ra[l] = (int16_t)((uint16_t)aa[l] << (na[l] & 15));
-    return gs_x256_load_i16_32(ra);
+    { *gs_o = gs_x256_load_i16_32(ra); return; }
+}
+GS_X256_F gs_x256_v_i16_32 gs_x256_shll_i16_32(gs_x256_v_i16_32 a, gs_x256_v_i16_32 n) {
+    gs_x256_v_i16_32 gs_r;
+    gs_x256_shll_i16_32_o(&gs_r, a, n);
+    return gs_r;
 }
 GS_X256_F gs_x256_v_i16_32 gs_x256_shl_i16_32(gs_x256_v_i16_32 a, gs_x256_v_i16_32 n) {
     int16_t c0 = (int16_t)_mm_cvtsi128_si32(n);
@@ -27364,14 +28009,19 @@ GS_X256_F gs_x256_v_i64_32 gs_x256_shl_i64_32(gs_x256_v_i64_32 a, gs_x256_v_i64_
     return r;
 }
 #define gs_x256_shl_u64_32 gs_x256_shl_i64_32
-GS_X256_SLOW gs_x256_v_i8_32 gs_x256_shrl_i8_32(gs_x256_v_i8_32 a, gs_x256_v_i8_32 n) {
+GS_X256_SLOW void gs_x256_shrl_i8_32_o(gs_x256_v_i8_32 *gs_o, gs_x256_v_i8_32 a, gs_x256_v_i8_32 n) {
     int8_t aa[8];
     int8_t na[8];
     int8_t ra[8];
     gs_x256_store_i8_32(aa, a);
     gs_x256_store_i8_32(na, n);
     for (int l = 0; l < 8; l++) ra[l] = (int8_t)(aa[l] >> (na[l] & 7));
-    return gs_x256_load_i8_32(ra);
+    { *gs_o = gs_x256_load_i8_32(ra); return; }
+}
+GS_X256_F gs_x256_v_i8_32 gs_x256_shrl_i8_32(gs_x256_v_i8_32 a, gs_x256_v_i8_32 n) {
+    gs_x256_v_i8_32 gs_r;
+    gs_x256_shrl_i8_32_o(&gs_r, a, n);
+    return gs_r;
 }
 GS_X256_F gs_x256_v_i8_32 gs_x256_shr_i8_32(gs_x256_v_i8_32 a, gs_x256_v_i8_32 n) {
     int8_t c0 = (int8_t)_mm_cvtsi128_si32(n);
@@ -27382,14 +28032,19 @@ GS_X256_F gs_x256_v_i8_32 gs_x256_shr_i8_32(gs_x256_v_i8_32 a, gs_x256_v_i8_32 n
     __m128i t2 = _mm_set1_epi8((char)((uint8_t)(0x80 >> (c0 & 7))));
     return _mm_sub_epi8(_mm_xor_si128(_mm_and_si128(_mm_srl_epi16(a, c), t1), t2), t2);
 }
-GS_X256_SLOW gs_x256_v_u8_32 gs_x256_shrl_u8_32(gs_x256_v_u8_32 a, gs_x256_v_u8_32 n) {
+GS_X256_SLOW void gs_x256_shrl_u8_32_o(gs_x256_v_u8_32 *gs_o, gs_x256_v_u8_32 a, gs_x256_v_u8_32 n) {
     uint8_t aa[8];
     uint8_t na[8];
     uint8_t ra[8];
     gs_x256_store_u8_32(aa, a);
     gs_x256_store_u8_32(na, n);
     for (int l = 0; l < 8; l++) ra[l] = (uint8_t)(aa[l] >> (na[l] & 7));
-    return gs_x256_load_u8_32(ra);
+    { *gs_o = gs_x256_load_u8_32(ra); return; }
+}
+GS_X256_F gs_x256_v_u8_32 gs_x256_shrl_u8_32(gs_x256_v_u8_32 a, gs_x256_v_u8_32 n) {
+    gs_x256_v_u8_32 gs_r;
+    gs_x256_shrl_u8_32_o(&gs_r, a, n);
+    return gs_r;
 }
 GS_X256_F gs_x256_v_u8_32 gs_x256_shr_u8_32(gs_x256_v_u8_32 a, gs_x256_v_u8_32 n) {
     uint8_t c0 = (uint8_t)_mm_cvtsi128_si32(n);
@@ -27399,14 +28054,19 @@ GS_X256_F gs_x256_v_u8_32 gs_x256_shr_u8_32(gs_x256_v_u8_32 a, gs_x256_v_u8_32 n
     __m128i t1 = _mm_set1_epi8((char)((uint8_t)(0xff >> (c0 & 7))));
     return _mm_and_si128(_mm_srl_epi16(a, c), t1);
 }
-GS_X256_SLOW gs_x256_v_i16_32 gs_x256_shrl_i16_32(gs_x256_v_i16_32 a, gs_x256_v_i16_32 n) {
+GS_X256_SLOW void gs_x256_shrl_i16_32_o(gs_x256_v_i16_32 *gs_o, gs_x256_v_i16_32 a, gs_x256_v_i16_32 n) {
     int16_t aa[8];
     int16_t na[8];
     int16_t ra[8];
     gs_x256_store_i16_32(aa, a);
     gs_x256_store_i16_32(na, n);
     for (int l = 0; l < 8; l++) ra[l] = (int16_t)(aa[l] >> (na[l] & 15));
-    return gs_x256_load_i16_32(ra);
+    { *gs_o = gs_x256_load_i16_32(ra); return; }
+}
+GS_X256_F gs_x256_v_i16_32 gs_x256_shrl_i16_32(gs_x256_v_i16_32 a, gs_x256_v_i16_32 n) {
+    gs_x256_v_i16_32 gs_r;
+    gs_x256_shrl_i16_32_o(&gs_r, a, n);
+    return gs_r;
 }
 GS_X256_F gs_x256_v_i16_32 gs_x256_shr_i16_32(gs_x256_v_i16_32 a, gs_x256_v_i16_32 n) {
     int16_t c0 = (int16_t)_mm_cvtsi128_si32(n);
@@ -27415,14 +28075,19 @@ GS_X256_F gs_x256_v_i16_32 gs_x256_shr_i16_32(gs_x256_v_i16_32 a, gs_x256_v_i16_
     __m128i c = _mm_cvtsi32_si128((int)(c0 & 15));
     return _mm_sra_epi16(a, c);
 }
-GS_X256_SLOW gs_x256_v_u16_32 gs_x256_shrl_u16_32(gs_x256_v_u16_32 a, gs_x256_v_u16_32 n) {
+GS_X256_SLOW void gs_x256_shrl_u16_32_o(gs_x256_v_u16_32 *gs_o, gs_x256_v_u16_32 a, gs_x256_v_u16_32 n) {
     uint16_t aa[8];
     uint16_t na[8];
     uint16_t ra[8];
     gs_x256_store_u16_32(aa, a);
     gs_x256_store_u16_32(na, n);
     for (int l = 0; l < 8; l++) ra[l] = (uint16_t)(aa[l] >> (na[l] & 15));
-    return gs_x256_load_u16_32(ra);
+    { *gs_o = gs_x256_load_u16_32(ra); return; }
+}
+GS_X256_F gs_x256_v_u16_32 gs_x256_shrl_u16_32(gs_x256_v_u16_32 a, gs_x256_v_u16_32 n) {
+    gs_x256_v_u16_32 gs_r;
+    gs_x256_shrl_u16_32_o(&gs_r, a, n);
+    return gs_r;
 }
 GS_X256_F gs_x256_v_u16_32 gs_x256_shr_u16_32(gs_x256_v_u16_32 a, gs_x256_v_u16_32 n) {
     uint16_t c0 = (uint16_t)_mm_cvtsi128_si32(n);
@@ -27437,14 +28102,19 @@ GS_X256_F gs_x256_v_i32_32 gs_x256_shr_i32_32(gs_x256_v_i32_32 a, gs_x256_v_i32_
 GS_X256_F gs_x256_v_u32_32 gs_x256_shr_u32_32(gs_x256_v_u32_32 a, gs_x256_v_u32_32 b) {
     return _mm256_srlv_epi32(a, _mm256_and_si256(b, _mm256_set1_epi32((int)(31))));
 }
-GS_X256_SLOW gs_x256_v_i64_32 gs_x256_shrl_i64_32(gs_x256_v_i64_32 a, gs_x256_v_i64_32 n) {
+GS_X256_SLOW void gs_x256_shrl_i64_32_o(gs_x256_v_i64_32 *gs_o, gs_x256_v_i64_32 a, gs_x256_v_i64_32 n) {
     int64_t aa[8];
     int64_t na[8];
     int64_t ra[8];
     gs_x256_store_i64_32(aa, a);
     gs_x256_store_i64_32(na, n);
     for (int l = 0; l < 8; l++) ra[l] = (int64_t)(aa[l] >> (na[l] & 63));
-    return gs_x256_load_i64_32(ra);
+    { *gs_o = gs_x256_load_i64_32(ra); return; }
+}
+GS_X256_F gs_x256_v_i64_32 gs_x256_shrl_i64_32(gs_x256_v_i64_32 a, gs_x256_v_i64_32 n) {
+    gs_x256_v_i64_32 gs_r;
+    gs_x256_shrl_i64_32_o(&gs_r, a, n);
+    return gs_r;
 }
 GS_X256_F gs_x256_v_i64_32 gs_x256_shr_i64_32(gs_x256_v_i64_32 a, gs_x256_v_i64_32 n) {
     int64_t c0 = (int64_t)_mm_cvtsi128_si64(_mm256_castsi256_si128(n.r0));
@@ -27595,12 +28265,17 @@ GS_X256_F gs_x256_v_u32_32 gs_x256_divk_u32_32(gs_x256_v_u32_32 a, uint32_t d) {
     gs_x256_v_f64_32 q = gs_x256_div_f64_32(gs_x256_conv_u32_f64_32(a), gs_x256_splat_f64_32((double)d));
     return gs_x256_conv_i32_u32_32(gs_x256_cvtt_f64_32(q));
 }
-GS_X256_SLOW gs_x256_v_i64_32 gs_x256_divkl_i64_32(gs_x256_v_i64_32 a, int64_t d) {
+GS_X256_SLOW void gs_x256_divkl_i64_32_o(gs_x256_v_i64_32 *gs_o, gs_x256_v_i64_32 a, int64_t d) {
     int64_t aa[8];
     int64_t ra[8];
     gs_x256_store_i64_32(aa, a);
     for (int l = 0; l < 8; l++) ra[l] = (int64_t)(aa[l] / d);
-    return gs_x256_load_i64_32(ra);
+    { *gs_o = gs_x256_load_i64_32(ra); return; }
+}
+GS_X256_F gs_x256_v_i64_32 gs_x256_divkl_i64_32(gs_x256_v_i64_32 a, int64_t d) {
+    gs_x256_v_i64_32 gs_r;
+    gs_x256_divkl_i64_32_o(&gs_r, a, d);
+    return gs_r;
 }
 GS_X256_F gs_x256_v_i64_32 gs_x256_divk_i64_32(gs_x256_v_i64_32 a, int64_t d) {
     if (d > 0 && (d & (d - 1)) == 0) {
@@ -27621,12 +28296,17 @@ GS_X256_F gs_x256_v_i64_32 gs_x256_divk_i64_32(gs_x256_v_i64_32 a, int64_t d) {
     }
     return gs_x256_divkl_i64_32(a, d);
 }
-GS_X256_SLOW gs_x256_v_u64_32 gs_x256_divkl_u64_32(gs_x256_v_u64_32 a, uint64_t d) {
+GS_X256_SLOW void gs_x256_divkl_u64_32_o(gs_x256_v_u64_32 *gs_o, gs_x256_v_u64_32 a, uint64_t d) {
     uint64_t aa[8];
     uint64_t ra[8];
     gs_x256_store_u64_32(aa, a);
     for (int l = 0; l < 8; l++) ra[l] = (uint64_t)(aa[l] / d);
-    return gs_x256_load_u64_32(ra);
+    { *gs_o = gs_x256_load_u64_32(ra); return; }
+}
+GS_X256_F gs_x256_v_u64_32 gs_x256_divkl_u64_32(gs_x256_v_u64_32 a, uint64_t d) {
+    gs_x256_v_u64_32 gs_r;
+    gs_x256_divkl_u64_32_o(&gs_r, a, d);
+    return gs_r;
 }
 GS_X256_F gs_x256_v_u64_32 gs_x256_divk_u64_32(gs_x256_v_u64_32 a, uint64_t d) {
     if (d > 0 && (d & (d - 1)) == 0) {
@@ -27711,71 +28391,111 @@ GS_X256_F gs_x256_v_i64_32 gs_x256_modk_i64_32(gs_x256_v_i64_32 a, int64_t d) {
 GS_X256_F gs_x256_v_u64_32 gs_x256_modk_u64_32(gs_x256_v_u64_32 a, uint64_t d) {
     return gs_x256_sub_u64_32(a, gs_x256_mul_u64_32(gs_x256_divk_u64_32(a, d), gs_x256_splat_u64_32(d)));
 }
-GS_X256_SLOW gs_x256_v_i8_32 gs_x256_divl_i8_32(gs_x256_v_i8_32 a, gs_x256_v_i8_32 b, gs_x256_m_32 m, const char *f, int ln) {
+GS_X256_SLOW void gs_x256_divl_i8_32_o(gs_x256_v_i8_32 *gs_o, gs_x256_v_i8_32 a, gs_x256_v_i8_32 b, gs_x256_m_32 m, const char *f, int ln) {
     int8_t aa[8], ba[8], ra[8];
     uint64_t mb = gs_x256_mbits_32(m);
     gs_x256_store_i8_32(aa, a);
     gs_x256_store_i8_32(ba, b);
     for (int l = 0; l < 8; l++) ra[l] = (mb >> l) & 1 ? (int8_t)gs_div_i8(aa[l], ba[l], f, ln) : 0;
-    return gs_x256_load_i8_32(ra);
+    { *gs_o = gs_x256_load_i8_32(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_u8_32 gs_x256_divl_u8_32(gs_x256_v_u8_32 a, gs_x256_v_u8_32 b, gs_x256_m_32 m, const char *f, int ln) {
+GS_X256_F gs_x256_v_i8_32 gs_x256_divl_i8_32(gs_x256_v_i8_32 a, gs_x256_v_i8_32 b, gs_x256_m_32 m, const char *f, int ln) {
+    gs_x256_v_i8_32 gs_r;
+    gs_x256_divl_i8_32_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_divl_u8_32_o(gs_x256_v_u8_32 *gs_o, gs_x256_v_u8_32 a, gs_x256_v_u8_32 b, gs_x256_m_32 m, const char *f, int ln) {
     uint8_t aa[8], ba[8], ra[8];
     uint64_t mb = gs_x256_mbits_32(m);
     gs_x256_store_u8_32(aa, a);
     gs_x256_store_u8_32(ba, b);
     for (int l = 0; l < 8; l++) ra[l] = (mb >> l) & 1 ? (uint8_t)gs_div_u8(aa[l], ba[l], f, ln) : 0;
-    return gs_x256_load_u8_32(ra);
+    { *gs_o = gs_x256_load_u8_32(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_i16_32 gs_x256_divl_i16_32(gs_x256_v_i16_32 a, gs_x256_v_i16_32 b, gs_x256_m_32 m, const char *f, int ln) {
+GS_X256_F gs_x256_v_u8_32 gs_x256_divl_u8_32(gs_x256_v_u8_32 a, gs_x256_v_u8_32 b, gs_x256_m_32 m, const char *f, int ln) {
+    gs_x256_v_u8_32 gs_r;
+    gs_x256_divl_u8_32_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_divl_i16_32_o(gs_x256_v_i16_32 *gs_o, gs_x256_v_i16_32 a, gs_x256_v_i16_32 b, gs_x256_m_32 m, const char *f, int ln) {
     int16_t aa[8], ba[8], ra[8];
     uint64_t mb = gs_x256_mbits_32(m);
     gs_x256_store_i16_32(aa, a);
     gs_x256_store_i16_32(ba, b);
     for (int l = 0; l < 8; l++) ra[l] = (mb >> l) & 1 ? (int16_t)gs_div_i16(aa[l], ba[l], f, ln) : 0;
-    return gs_x256_load_i16_32(ra);
+    { *gs_o = gs_x256_load_i16_32(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_u16_32 gs_x256_divl_u16_32(gs_x256_v_u16_32 a, gs_x256_v_u16_32 b, gs_x256_m_32 m, const char *f, int ln) {
+GS_X256_F gs_x256_v_i16_32 gs_x256_divl_i16_32(gs_x256_v_i16_32 a, gs_x256_v_i16_32 b, gs_x256_m_32 m, const char *f, int ln) {
+    gs_x256_v_i16_32 gs_r;
+    gs_x256_divl_i16_32_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_divl_u16_32_o(gs_x256_v_u16_32 *gs_o, gs_x256_v_u16_32 a, gs_x256_v_u16_32 b, gs_x256_m_32 m, const char *f, int ln) {
     uint16_t aa[8], ba[8], ra[8];
     uint64_t mb = gs_x256_mbits_32(m);
     gs_x256_store_u16_32(aa, a);
     gs_x256_store_u16_32(ba, b);
     for (int l = 0; l < 8; l++) ra[l] = (mb >> l) & 1 ? (uint16_t)gs_div_u16(aa[l], ba[l], f, ln) : 0;
-    return gs_x256_load_u16_32(ra);
+    { *gs_o = gs_x256_load_u16_32(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_i32_32 gs_x256_divl_i32_32(gs_x256_v_i32_32 a, gs_x256_v_i32_32 b, gs_x256_m_32 m, const char *f, int ln) {
+GS_X256_F gs_x256_v_u16_32 gs_x256_divl_u16_32(gs_x256_v_u16_32 a, gs_x256_v_u16_32 b, gs_x256_m_32 m, const char *f, int ln) {
+    gs_x256_v_u16_32 gs_r;
+    gs_x256_divl_u16_32_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_divl_i32_32_o(gs_x256_v_i32_32 *gs_o, gs_x256_v_i32_32 a, gs_x256_v_i32_32 b, gs_x256_m_32 m, const char *f, int ln) {
     int32_t aa[8], ba[8], ra[8];
     uint64_t mb = gs_x256_mbits_32(m);
     gs_x256_store_i32_32(aa, a);
     gs_x256_store_i32_32(ba, b);
     for (int l = 0; l < 8; l++) ra[l] = (mb >> l) & 1 ? (int32_t)gs_div_i32(aa[l], ba[l], f, ln) : 0;
-    return gs_x256_load_i32_32(ra);
+    { *gs_o = gs_x256_load_i32_32(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_u32_32 gs_x256_divl_u32_32(gs_x256_v_u32_32 a, gs_x256_v_u32_32 b, gs_x256_m_32 m, const char *f, int ln) {
+GS_X256_F gs_x256_v_i32_32 gs_x256_divl_i32_32(gs_x256_v_i32_32 a, gs_x256_v_i32_32 b, gs_x256_m_32 m, const char *f, int ln) {
+    gs_x256_v_i32_32 gs_r;
+    gs_x256_divl_i32_32_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_divl_u32_32_o(gs_x256_v_u32_32 *gs_o, gs_x256_v_u32_32 a, gs_x256_v_u32_32 b, gs_x256_m_32 m, const char *f, int ln) {
     uint32_t aa[8], ba[8], ra[8];
     uint64_t mb = gs_x256_mbits_32(m);
     gs_x256_store_u32_32(aa, a);
     gs_x256_store_u32_32(ba, b);
     for (int l = 0; l < 8; l++) ra[l] = (mb >> l) & 1 ? (uint32_t)gs_div_u32(aa[l], ba[l], f, ln) : 0;
-    return gs_x256_load_u32_32(ra);
+    { *gs_o = gs_x256_load_u32_32(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_i64_32 gs_x256_divl_i64_32(gs_x256_v_i64_32 a, gs_x256_v_i64_32 b, gs_x256_m_32 m, const char *f, int ln) {
+GS_X256_F gs_x256_v_u32_32 gs_x256_divl_u32_32(gs_x256_v_u32_32 a, gs_x256_v_u32_32 b, gs_x256_m_32 m, const char *f, int ln) {
+    gs_x256_v_u32_32 gs_r;
+    gs_x256_divl_u32_32_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_divl_i64_32_o(gs_x256_v_i64_32 *gs_o, gs_x256_v_i64_32 a, gs_x256_v_i64_32 b, gs_x256_m_32 m, const char *f, int ln) {
     int64_t aa[8], ba[8], ra[8];
     uint64_t mb = gs_x256_mbits_32(m);
     gs_x256_store_i64_32(aa, a);
     gs_x256_store_i64_32(ba, b);
     for (int l = 0; l < 8; l++) ra[l] = (mb >> l) & 1 ? (int64_t)gs_div_i64(aa[l], ba[l], f, ln) : 0;
-    return gs_x256_load_i64_32(ra);
+    { *gs_o = gs_x256_load_i64_32(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_u64_32 gs_x256_divl_u64_32(gs_x256_v_u64_32 a, gs_x256_v_u64_32 b, gs_x256_m_32 m, const char *f, int ln) {
+GS_X256_F gs_x256_v_i64_32 gs_x256_divl_i64_32(gs_x256_v_i64_32 a, gs_x256_v_i64_32 b, gs_x256_m_32 m, const char *f, int ln) {
+    gs_x256_v_i64_32 gs_r;
+    gs_x256_divl_i64_32_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_divl_u64_32_o(gs_x256_v_u64_32 *gs_o, gs_x256_v_u64_32 a, gs_x256_v_u64_32 b, gs_x256_m_32 m, const char *f, int ln) {
     uint64_t aa[8], ba[8], ra[8];
     uint64_t mb = gs_x256_mbits_32(m);
     gs_x256_store_u64_32(aa, a);
     gs_x256_store_u64_32(ba, b);
     for (int l = 0; l < 8; l++) ra[l] = (mb >> l) & 1 ? (uint64_t)gs_div_u64(aa[l], ba[l], f, ln) : 0;
-    return gs_x256_load_u64_32(ra);
+    { *gs_o = gs_x256_load_u64_32(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_i8_32 gs_x256_modl_i8_32(gs_x256_v_i8_32 a, gs_x256_v_i8_32 b, gs_x256_m_32 m, const char *f, int ln) {
+GS_X256_F gs_x256_v_u64_32 gs_x256_divl_u64_32(gs_x256_v_u64_32 a, gs_x256_v_u64_32 b, gs_x256_m_32 m, const char *f, int ln) {
+    gs_x256_v_u64_32 gs_r;
+    gs_x256_divl_u64_32_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_modl_i8_32_o(gs_x256_v_i8_32 *gs_o, gs_x256_v_i8_32 a, gs_x256_v_i8_32 b, gs_x256_m_32 m, const char *f, int ln) {
     int8_t aa[8], ba[8], ra[8];
     uint64_t mb = gs_x256_mbits_32(m);
     gs_x256_store_i8_32(aa, a);
@@ -27783,17 +28503,27 @@ GS_X256_SLOW gs_x256_v_i8_32 gs_x256_modl_i8_32(gs_x256_v_i8_32 a, gs_x256_v_i8_
     int64_t t = 0;
     (void)t;
     for (int l = 0; l < 8; l++) ra[l] = (mb >> l) & 1 ? (int8_t)gs_mod_i8(t, aa[l], ba[l], f, ln) : 0;
-    return gs_x256_load_i8_32(ra);
+    { *gs_o = gs_x256_load_i8_32(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_u8_32 gs_x256_modl_u8_32(gs_x256_v_u8_32 a, gs_x256_v_u8_32 b, gs_x256_m_32 m, const char *f, int ln) {
+GS_X256_F gs_x256_v_i8_32 gs_x256_modl_i8_32(gs_x256_v_i8_32 a, gs_x256_v_i8_32 b, gs_x256_m_32 m, const char *f, int ln) {
+    gs_x256_v_i8_32 gs_r;
+    gs_x256_modl_i8_32_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_modl_u8_32_o(gs_x256_v_u8_32 *gs_o, gs_x256_v_u8_32 a, gs_x256_v_u8_32 b, gs_x256_m_32 m, const char *f, int ln) {
     uint8_t aa[8], ba[8], ra[8];
     uint64_t mb = gs_x256_mbits_32(m);
     gs_x256_store_u8_32(aa, a);
     gs_x256_store_u8_32(ba, b);
     for (int l = 0; l < 8; l++) ra[l] = (mb >> l) & 1 ? (uint8_t)gs_mod_u8(aa[l], ba[l], f, ln) : 0;
-    return gs_x256_load_u8_32(ra);
+    { *gs_o = gs_x256_load_u8_32(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_i16_32 gs_x256_modl_i16_32(gs_x256_v_i16_32 a, gs_x256_v_i16_32 b, gs_x256_m_32 m, const char *f, int ln) {
+GS_X256_F gs_x256_v_u8_32 gs_x256_modl_u8_32(gs_x256_v_u8_32 a, gs_x256_v_u8_32 b, gs_x256_m_32 m, const char *f, int ln) {
+    gs_x256_v_u8_32 gs_r;
+    gs_x256_modl_u8_32_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_modl_i16_32_o(gs_x256_v_i16_32 *gs_o, gs_x256_v_i16_32 a, gs_x256_v_i16_32 b, gs_x256_m_32 m, const char *f, int ln) {
     int16_t aa[8], ba[8], ra[8];
     uint64_t mb = gs_x256_mbits_32(m);
     gs_x256_store_i16_32(aa, a);
@@ -27801,17 +28531,27 @@ GS_X256_SLOW gs_x256_v_i16_32 gs_x256_modl_i16_32(gs_x256_v_i16_32 a, gs_x256_v_
     int64_t t = 0;
     (void)t;
     for (int l = 0; l < 8; l++) ra[l] = (mb >> l) & 1 ? (int16_t)gs_mod_i16(t, aa[l], ba[l], f, ln) : 0;
-    return gs_x256_load_i16_32(ra);
+    { *gs_o = gs_x256_load_i16_32(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_u16_32 gs_x256_modl_u16_32(gs_x256_v_u16_32 a, gs_x256_v_u16_32 b, gs_x256_m_32 m, const char *f, int ln) {
+GS_X256_F gs_x256_v_i16_32 gs_x256_modl_i16_32(gs_x256_v_i16_32 a, gs_x256_v_i16_32 b, gs_x256_m_32 m, const char *f, int ln) {
+    gs_x256_v_i16_32 gs_r;
+    gs_x256_modl_i16_32_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_modl_u16_32_o(gs_x256_v_u16_32 *gs_o, gs_x256_v_u16_32 a, gs_x256_v_u16_32 b, gs_x256_m_32 m, const char *f, int ln) {
     uint16_t aa[8], ba[8], ra[8];
     uint64_t mb = gs_x256_mbits_32(m);
     gs_x256_store_u16_32(aa, a);
     gs_x256_store_u16_32(ba, b);
     for (int l = 0; l < 8; l++) ra[l] = (mb >> l) & 1 ? (uint16_t)gs_mod_u16(aa[l], ba[l], f, ln) : 0;
-    return gs_x256_load_u16_32(ra);
+    { *gs_o = gs_x256_load_u16_32(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_i32_32 gs_x256_modl_i32_32(gs_x256_v_i32_32 a, gs_x256_v_i32_32 b, gs_x256_m_32 m, const char *f, int ln) {
+GS_X256_F gs_x256_v_u16_32 gs_x256_modl_u16_32(gs_x256_v_u16_32 a, gs_x256_v_u16_32 b, gs_x256_m_32 m, const char *f, int ln) {
+    gs_x256_v_u16_32 gs_r;
+    gs_x256_modl_u16_32_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_modl_i32_32_o(gs_x256_v_i32_32 *gs_o, gs_x256_v_i32_32 a, gs_x256_v_i32_32 b, gs_x256_m_32 m, const char *f, int ln) {
     int32_t aa[8], ba[8], ra[8];
     uint64_t mb = gs_x256_mbits_32(m);
     gs_x256_store_i32_32(aa, a);
@@ -27819,17 +28559,27 @@ GS_X256_SLOW gs_x256_v_i32_32 gs_x256_modl_i32_32(gs_x256_v_i32_32 a, gs_x256_v_
     int64_t t = 0;
     (void)t;
     for (int l = 0; l < 8; l++) ra[l] = (mb >> l) & 1 ? (int32_t)gs_mod_i32(t, aa[l], ba[l], f, ln) : 0;
-    return gs_x256_load_i32_32(ra);
+    { *gs_o = gs_x256_load_i32_32(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_u32_32 gs_x256_modl_u32_32(gs_x256_v_u32_32 a, gs_x256_v_u32_32 b, gs_x256_m_32 m, const char *f, int ln) {
+GS_X256_F gs_x256_v_i32_32 gs_x256_modl_i32_32(gs_x256_v_i32_32 a, gs_x256_v_i32_32 b, gs_x256_m_32 m, const char *f, int ln) {
+    gs_x256_v_i32_32 gs_r;
+    gs_x256_modl_i32_32_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_modl_u32_32_o(gs_x256_v_u32_32 *gs_o, gs_x256_v_u32_32 a, gs_x256_v_u32_32 b, gs_x256_m_32 m, const char *f, int ln) {
     uint32_t aa[8], ba[8], ra[8];
     uint64_t mb = gs_x256_mbits_32(m);
     gs_x256_store_u32_32(aa, a);
     gs_x256_store_u32_32(ba, b);
     for (int l = 0; l < 8; l++) ra[l] = (mb >> l) & 1 ? (uint32_t)gs_mod_u32(aa[l], ba[l], f, ln) : 0;
-    return gs_x256_load_u32_32(ra);
+    { *gs_o = gs_x256_load_u32_32(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_i64_32 gs_x256_modl_i64_32(gs_x256_v_i64_32 a, gs_x256_v_i64_32 b, gs_x256_m_32 m, const char *f, int ln) {
+GS_X256_F gs_x256_v_u32_32 gs_x256_modl_u32_32(gs_x256_v_u32_32 a, gs_x256_v_u32_32 b, gs_x256_m_32 m, const char *f, int ln) {
+    gs_x256_v_u32_32 gs_r;
+    gs_x256_modl_u32_32_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_modl_i64_32_o(gs_x256_v_i64_32 *gs_o, gs_x256_v_i64_32 a, gs_x256_v_i64_32 b, gs_x256_m_32 m, const char *f, int ln) {
     int64_t aa[8], ba[8], ra[8];
     uint64_t mb = gs_x256_mbits_32(m);
     gs_x256_store_i64_32(aa, a);
@@ -27837,15 +28587,25 @@ GS_X256_SLOW gs_x256_v_i64_32 gs_x256_modl_i64_32(gs_x256_v_i64_32 a, gs_x256_v_
     int64_t t = 0;
     (void)t;
     for (int l = 0; l < 8; l++) ra[l] = (mb >> l) & 1 ? (int64_t)gs_mod_i64(t, aa[l], ba[l], f, ln) : 0;
-    return gs_x256_load_i64_32(ra);
+    { *gs_o = gs_x256_load_i64_32(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_u64_32 gs_x256_modl_u64_32(gs_x256_v_u64_32 a, gs_x256_v_u64_32 b, gs_x256_m_32 m, const char *f, int ln) {
+GS_X256_F gs_x256_v_i64_32 gs_x256_modl_i64_32(gs_x256_v_i64_32 a, gs_x256_v_i64_32 b, gs_x256_m_32 m, const char *f, int ln) {
+    gs_x256_v_i64_32 gs_r;
+    gs_x256_modl_i64_32_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_modl_u64_32_o(gs_x256_v_u64_32 *gs_o, gs_x256_v_u64_32 a, gs_x256_v_u64_32 b, gs_x256_m_32 m, const char *f, int ln) {
     uint64_t aa[8], ba[8], ra[8];
     uint64_t mb = gs_x256_mbits_32(m);
     gs_x256_store_u64_32(aa, a);
     gs_x256_store_u64_32(ba, b);
     for (int l = 0; l < 8; l++) ra[l] = (mb >> l) & 1 ? (uint64_t)gs_mod_u64(aa[l], ba[l], f, ln) : 0;
-    return gs_x256_load_u64_32(ra);
+    { *gs_o = gs_x256_load_u64_32(ra); return; }
+}
+GS_X256_F gs_x256_v_u64_32 gs_x256_modl_u64_32(gs_x256_v_u64_32 a, gs_x256_v_u64_32 b, gs_x256_m_32 m, const char *f, int ln) {
+    gs_x256_v_u64_32 gs_r;
+    gs_x256_modl_u64_32_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
 }
 GS_X256_F void gs_x256_store_f32_32(void *p, gs_x256_v_f32_32 v) {
     _mm256_storeu_ps((float *)(p), v);
@@ -27853,14 +28613,19 @@ GS_X256_F void gs_x256_store_f32_32(void *p, gs_x256_v_f32_32 v) {
 GS_X256_F gs_x256_v_f32_32 gs_x256_load_f32_32(const void *p) {
     return _mm256_loadu_ps((const float *)(p));
 }
-GS_X256_SLOW gs_x256_v_f32_32 gs_x256_fmod_f32_32(gs_x256_v_f32_32 a, gs_x256_v_f32_32 b) {
+GS_X256_SLOW void gs_x256_fmod_f32_32_o(gs_x256_v_f32_32 *gs_o, gs_x256_v_f32_32 a, gs_x256_v_f32_32 b) {
     float aa[8];
     float ba[8];
     float ra[8];
     gs_x256_store_f32_32(aa, a);
     gs_x256_store_f32_32(ba, b);
     for (int l = 0; l < 8; l++) ra[l] = fmodf(aa[l], ba[l]);
-    return gs_x256_load_f32_32(ra);
+    { *gs_o = gs_x256_load_f32_32(ra); return; }
+}
+GS_X256_F gs_x256_v_f32_32 gs_x256_fmod_f32_32(gs_x256_v_f32_32 a, gs_x256_v_f32_32 b) {
+    gs_x256_v_f32_32 gs_r;
+    gs_x256_fmod_f32_32_o(&gs_r, a, b);
+    return gs_r;
 }
 GS_X256_F void gs_x256_store_f64_32(void *p, gs_x256_v_f64_32 v) {
     _mm256_storeu_pd((double *)(p), v.r0);
@@ -27872,14 +28637,19 @@ GS_X256_F gs_x256_v_f64_32 gs_x256_load_f64_32(const void *p) {
     r.r1 = _mm256_loadu_pd((const double *)((const char *)p + 32));
     return r;
 }
-GS_X256_SLOW gs_x256_v_f64_32 gs_x256_fmod_f64_32(gs_x256_v_f64_32 a, gs_x256_v_f64_32 b) {
+GS_X256_SLOW void gs_x256_fmod_f64_32_o(gs_x256_v_f64_32 *gs_o, gs_x256_v_f64_32 a, gs_x256_v_f64_32 b) {
     double aa[8];
     double ba[8];
     double ra[8];
     gs_x256_store_f64_32(aa, a);
     gs_x256_store_f64_32(ba, b);
     for (int l = 0; l < 8; l++) ra[l] = fmod(aa[l], ba[l]);
-    return gs_x256_load_f64_32(ra);
+    { *gs_o = gs_x256_load_f64_32(ra); return; }
+}
+GS_X256_F gs_x256_v_f64_32 gs_x256_fmod_f64_32(gs_x256_v_f64_32 a, gs_x256_v_f64_32 b) {
+    gs_x256_v_f64_32 gs_r;
+    gs_x256_fmod_f64_32_o(&gs_r, a, b);
+    return gs_r;
 }
 #define gs_x256_lt_i8_32(a, b) gs_x256_gt_i8_32(b, a)
 GS_X256_F gs_x256_m_32 gs_x256_gt_u8_32(gs_x256_v_u8_32 a, gs_x256_v_u8_32 b) {
@@ -28649,12 +29419,17 @@ GS_X256_F gs_x256_v_i32_32 gs_x256_conv_i64_i32_32(gs_x256_v_i64_32 x) {
 #define gs_x256_conv_i64_u32_32 gs_x256_conv_i64_i32_32
 #define gs_x256_conv_i64_i64_32(x) (x)
 #define gs_x256_conv_i64_u64_32(x) (x)
-GS_X256_SLOW gs_x256_v_f32_32 gs_x256_conv_i64_f32_32(gs_x256_v_i64_32 x) {
+GS_X256_SLOW void gs_x256_conv_i64_f32_32_o(gs_x256_v_f32_32 *gs_o, gs_x256_v_i64_32 x) {
     int64_t xa[8];
     float ra[8];
     gs_x256_store_i64_32(xa, x);
     for (int l = 0; l < 8; l++) ra[l] = (float)xa[l];
-    return gs_x256_load_f32_32(ra);
+    { *gs_o = gs_x256_load_f32_32(ra); return; }
+}
+GS_X256_F gs_x256_v_f32_32 gs_x256_conv_i64_f32_32(gs_x256_v_i64_32 x) {
+    gs_x256_v_f32_32 gs_r;
+    gs_x256_conv_i64_f32_32_o(&gs_r, x);
+    return gs_r;
 }
 GS_X256_F gs_x256_v_f64_32 gs_x256_conv_i64_f64_32(gs_x256_v_i64_32 x) {
     gs_x256_v_f64_32 r;
@@ -28687,12 +29462,17 @@ GS_X256_F gs_x256_v_i32_32 gs_x256_conv_u64_i32_32(gs_x256_v_u64_32 x) {
 #define gs_x256_conv_u64_u32_32 gs_x256_conv_u64_i32_32
 #define gs_x256_conv_u64_i64_32(x) (x)
 #define gs_x256_conv_u64_u64_32(x) (x)
-GS_X256_SLOW gs_x256_v_f32_32 gs_x256_conv_u64_f32_32(gs_x256_v_u64_32 x) {
+GS_X256_SLOW void gs_x256_conv_u64_f32_32_o(gs_x256_v_f32_32 *gs_o, gs_x256_v_u64_32 x) {
     uint64_t xa[8];
     float ra[8];
     gs_x256_store_u64_32(xa, x);
     for (int l = 0; l < 8; l++) ra[l] = (float)xa[l];
-    return gs_x256_load_f32_32(ra);
+    { *gs_o = gs_x256_load_f32_32(ra); return; }
+}
+GS_X256_F gs_x256_v_f32_32 gs_x256_conv_u64_f32_32(gs_x256_v_u64_32 x) {
+    gs_x256_v_f32_32 gs_r;
+    gs_x256_conv_u64_f32_32_o(&gs_r, x);
+    return gs_r;
 }
 GS_X256_F gs_x256_v_f64_32 gs_x256_conv_u64_f64_32(gs_x256_v_u64_32 x) {
     gs_x256_v_f64_32 r;
@@ -28700,61 +29480,101 @@ GS_X256_F gs_x256_v_f64_32 gs_x256_conv_u64_f64_32(gs_x256_v_u64_32 x) {
     r.r1 = gs_x256_r256u64f64(x.r1);
     return r;
 }
-GS_X256_SLOW gs_x256_v_i8_32 gs_x256_conv_f32_i8_32(gs_x256_v_f32_32 x) {
+GS_X256_SLOW void gs_x256_conv_f32_i8_32_o(gs_x256_v_i8_32 *gs_o, gs_x256_v_f32_32 x) {
     float xa[8];
     int8_t ra[8];
     gs_x256_store_f32_32(xa, x);
     for (int l = 0; l < 8; l++) ra[l] = (int8_t)xa[l];
-    return gs_x256_load_i8_32(ra);
+    { *gs_o = gs_x256_load_i8_32(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_u8_32 gs_x256_conv_f32_u8_32(gs_x256_v_f32_32 x) {
+GS_X256_F gs_x256_v_i8_32 gs_x256_conv_f32_i8_32(gs_x256_v_f32_32 x) {
+    gs_x256_v_i8_32 gs_r;
+    gs_x256_conv_f32_i8_32_o(&gs_r, x);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_conv_f32_u8_32_o(gs_x256_v_u8_32 *gs_o, gs_x256_v_f32_32 x) {
     float xa[8];
     uint8_t ra[8];
     gs_x256_store_f32_32(xa, x);
     for (int l = 0; l < 8; l++) ra[l] = (uint8_t)xa[l];
-    return gs_x256_load_u8_32(ra);
+    { *gs_o = gs_x256_load_u8_32(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_i16_32 gs_x256_conv_f32_i16_32(gs_x256_v_f32_32 x) {
+GS_X256_F gs_x256_v_u8_32 gs_x256_conv_f32_u8_32(gs_x256_v_f32_32 x) {
+    gs_x256_v_u8_32 gs_r;
+    gs_x256_conv_f32_u8_32_o(&gs_r, x);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_conv_f32_i16_32_o(gs_x256_v_i16_32 *gs_o, gs_x256_v_f32_32 x) {
     float xa[8];
     int16_t ra[8];
     gs_x256_store_f32_32(xa, x);
     for (int l = 0; l < 8; l++) ra[l] = (int16_t)xa[l];
-    return gs_x256_load_i16_32(ra);
+    { *gs_o = gs_x256_load_i16_32(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_u16_32 gs_x256_conv_f32_u16_32(gs_x256_v_f32_32 x) {
+GS_X256_F gs_x256_v_i16_32 gs_x256_conv_f32_i16_32(gs_x256_v_f32_32 x) {
+    gs_x256_v_i16_32 gs_r;
+    gs_x256_conv_f32_i16_32_o(&gs_r, x);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_conv_f32_u16_32_o(gs_x256_v_u16_32 *gs_o, gs_x256_v_f32_32 x) {
     float xa[8];
     uint16_t ra[8];
     gs_x256_store_f32_32(xa, x);
     for (int l = 0; l < 8; l++) ra[l] = (uint16_t)xa[l];
-    return gs_x256_load_u16_32(ra);
+    { *gs_o = gs_x256_load_u16_32(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_i32_32 gs_x256_conv_f32_i32_32(gs_x256_v_f32_32 x) {
+GS_X256_F gs_x256_v_u16_32 gs_x256_conv_f32_u16_32(gs_x256_v_f32_32 x) {
+    gs_x256_v_u16_32 gs_r;
+    gs_x256_conv_f32_u16_32_o(&gs_r, x);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_conv_f32_i32_32_o(gs_x256_v_i32_32 *gs_o, gs_x256_v_f32_32 x) {
     float xa[8];
     int32_t ra[8];
     gs_x256_store_f32_32(xa, x);
     for (int l = 0; l < 8; l++) ra[l] = (int32_t)xa[l];
-    return gs_x256_load_i32_32(ra);
+    { *gs_o = gs_x256_load_i32_32(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_u32_32 gs_x256_conv_f32_u32_32(gs_x256_v_f32_32 x) {
+GS_X256_F gs_x256_v_i32_32 gs_x256_conv_f32_i32_32(gs_x256_v_f32_32 x) {
+    gs_x256_v_i32_32 gs_r;
+    gs_x256_conv_f32_i32_32_o(&gs_r, x);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_conv_f32_u32_32_o(gs_x256_v_u32_32 *gs_o, gs_x256_v_f32_32 x) {
     float xa[8];
     uint32_t ra[8];
     gs_x256_store_f32_32(xa, x);
     for (int l = 0; l < 8; l++) ra[l] = (uint32_t)xa[l];
-    return gs_x256_load_u32_32(ra);
+    { *gs_o = gs_x256_load_u32_32(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_i64_32 gs_x256_conv_f32_i64_32(gs_x256_v_f32_32 x) {
+GS_X256_F gs_x256_v_u32_32 gs_x256_conv_f32_u32_32(gs_x256_v_f32_32 x) {
+    gs_x256_v_u32_32 gs_r;
+    gs_x256_conv_f32_u32_32_o(&gs_r, x);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_conv_f32_i64_32_o(gs_x256_v_i64_32 *gs_o, gs_x256_v_f32_32 x) {
     float xa[8];
     int64_t ra[8];
     gs_x256_store_f32_32(xa, x);
     for (int l = 0; l < 8; l++) ra[l] = (int64_t)xa[l];
-    return gs_x256_load_i64_32(ra);
+    { *gs_o = gs_x256_load_i64_32(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_u64_32 gs_x256_conv_f32_u64_32(gs_x256_v_f32_32 x) {
+GS_X256_F gs_x256_v_i64_32 gs_x256_conv_f32_i64_32(gs_x256_v_f32_32 x) {
+    gs_x256_v_i64_32 gs_r;
+    gs_x256_conv_f32_i64_32_o(&gs_r, x);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_conv_f32_u64_32_o(gs_x256_v_u64_32 *gs_o, gs_x256_v_f32_32 x) {
     float xa[8];
     uint64_t ra[8];
     gs_x256_store_f32_32(xa, x);
     for (int l = 0; l < 8; l++) ra[l] = (uint64_t)xa[l];
-    return gs_x256_load_u64_32(ra);
+    { *gs_o = gs_x256_load_u64_32(ra); return; }
+}
+GS_X256_F gs_x256_v_u64_32 gs_x256_conv_f32_u64_32(gs_x256_v_f32_32 x) {
+    gs_x256_v_u64_32 gs_r;
+    gs_x256_conv_f32_u64_32_o(&gs_r, x);
+    return gs_r;
 }
 #define gs_x256_conv_f32_f32_32(x) (x)
 GS_X256_F gs_x256_v_f64_32 gs_x256_conv_f32_f64_32(gs_x256_v_f32_32 x) {
@@ -28763,61 +29583,101 @@ GS_X256_F gs_x256_v_f64_32 gs_x256_conv_f32_f64_32(gs_x256_v_f32_32 x) {
     r.r1 = _mm256_cvtps_pd(_mm_castsi128_ps(_mm256_extracti128_si256(_mm256_castps_si256(x), 1)));
     return r;
 }
-GS_X256_SLOW gs_x256_v_i8_32 gs_x256_conv_f64_i8_32(gs_x256_v_f64_32 x) {
+GS_X256_SLOW void gs_x256_conv_f64_i8_32_o(gs_x256_v_i8_32 *gs_o, gs_x256_v_f64_32 x) {
     double xa[8];
     int8_t ra[8];
     gs_x256_store_f64_32(xa, x);
     for (int l = 0; l < 8; l++) ra[l] = (int8_t)xa[l];
-    return gs_x256_load_i8_32(ra);
+    { *gs_o = gs_x256_load_i8_32(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_u8_32 gs_x256_conv_f64_u8_32(gs_x256_v_f64_32 x) {
+GS_X256_F gs_x256_v_i8_32 gs_x256_conv_f64_i8_32(gs_x256_v_f64_32 x) {
+    gs_x256_v_i8_32 gs_r;
+    gs_x256_conv_f64_i8_32_o(&gs_r, x);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_conv_f64_u8_32_o(gs_x256_v_u8_32 *gs_o, gs_x256_v_f64_32 x) {
     double xa[8];
     uint8_t ra[8];
     gs_x256_store_f64_32(xa, x);
     for (int l = 0; l < 8; l++) ra[l] = (uint8_t)xa[l];
-    return gs_x256_load_u8_32(ra);
+    { *gs_o = gs_x256_load_u8_32(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_i16_32 gs_x256_conv_f64_i16_32(gs_x256_v_f64_32 x) {
+GS_X256_F gs_x256_v_u8_32 gs_x256_conv_f64_u8_32(gs_x256_v_f64_32 x) {
+    gs_x256_v_u8_32 gs_r;
+    gs_x256_conv_f64_u8_32_o(&gs_r, x);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_conv_f64_i16_32_o(gs_x256_v_i16_32 *gs_o, gs_x256_v_f64_32 x) {
     double xa[8];
     int16_t ra[8];
     gs_x256_store_f64_32(xa, x);
     for (int l = 0; l < 8; l++) ra[l] = (int16_t)xa[l];
-    return gs_x256_load_i16_32(ra);
+    { *gs_o = gs_x256_load_i16_32(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_u16_32 gs_x256_conv_f64_u16_32(gs_x256_v_f64_32 x) {
+GS_X256_F gs_x256_v_i16_32 gs_x256_conv_f64_i16_32(gs_x256_v_f64_32 x) {
+    gs_x256_v_i16_32 gs_r;
+    gs_x256_conv_f64_i16_32_o(&gs_r, x);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_conv_f64_u16_32_o(gs_x256_v_u16_32 *gs_o, gs_x256_v_f64_32 x) {
     double xa[8];
     uint16_t ra[8];
     gs_x256_store_f64_32(xa, x);
     for (int l = 0; l < 8; l++) ra[l] = (uint16_t)xa[l];
-    return gs_x256_load_u16_32(ra);
+    { *gs_o = gs_x256_load_u16_32(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_i32_32 gs_x256_conv_f64_i32_32(gs_x256_v_f64_32 x) {
+GS_X256_F gs_x256_v_u16_32 gs_x256_conv_f64_u16_32(gs_x256_v_f64_32 x) {
+    gs_x256_v_u16_32 gs_r;
+    gs_x256_conv_f64_u16_32_o(&gs_r, x);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_conv_f64_i32_32_o(gs_x256_v_i32_32 *gs_o, gs_x256_v_f64_32 x) {
     double xa[8];
     int32_t ra[8];
     gs_x256_store_f64_32(xa, x);
     for (int l = 0; l < 8; l++) ra[l] = (int32_t)xa[l];
-    return gs_x256_load_i32_32(ra);
+    { *gs_o = gs_x256_load_i32_32(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_u32_32 gs_x256_conv_f64_u32_32(gs_x256_v_f64_32 x) {
+GS_X256_F gs_x256_v_i32_32 gs_x256_conv_f64_i32_32(gs_x256_v_f64_32 x) {
+    gs_x256_v_i32_32 gs_r;
+    gs_x256_conv_f64_i32_32_o(&gs_r, x);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_conv_f64_u32_32_o(gs_x256_v_u32_32 *gs_o, gs_x256_v_f64_32 x) {
     double xa[8];
     uint32_t ra[8];
     gs_x256_store_f64_32(xa, x);
     for (int l = 0; l < 8; l++) ra[l] = (uint32_t)xa[l];
-    return gs_x256_load_u32_32(ra);
+    { *gs_o = gs_x256_load_u32_32(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_i64_32 gs_x256_conv_f64_i64_32(gs_x256_v_f64_32 x) {
+GS_X256_F gs_x256_v_u32_32 gs_x256_conv_f64_u32_32(gs_x256_v_f64_32 x) {
+    gs_x256_v_u32_32 gs_r;
+    gs_x256_conv_f64_u32_32_o(&gs_r, x);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_conv_f64_i64_32_o(gs_x256_v_i64_32 *gs_o, gs_x256_v_f64_32 x) {
     double xa[8];
     int64_t ra[8];
     gs_x256_store_f64_32(xa, x);
     for (int l = 0; l < 8; l++) ra[l] = (int64_t)xa[l];
-    return gs_x256_load_i64_32(ra);
+    { *gs_o = gs_x256_load_i64_32(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_u64_32 gs_x256_conv_f64_u64_32(gs_x256_v_f64_32 x) {
+GS_X256_F gs_x256_v_i64_32 gs_x256_conv_f64_i64_32(gs_x256_v_f64_32 x) {
+    gs_x256_v_i64_32 gs_r;
+    gs_x256_conv_f64_i64_32_o(&gs_r, x);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_conv_f64_u64_32_o(gs_x256_v_u64_32 *gs_o, gs_x256_v_f64_32 x) {
     double xa[8];
     uint64_t ra[8];
     gs_x256_store_f64_32(xa, x);
     for (int l = 0; l < 8; l++) ra[l] = (uint64_t)xa[l];
-    return gs_x256_load_u64_32(ra);
+    { *gs_o = gs_x256_load_u64_32(ra); return; }
+}
+GS_X256_F gs_x256_v_u64_32 gs_x256_conv_f64_u64_32(gs_x256_v_f64_32 x) {
+    gs_x256_v_u64_32 gs_r;
+    gs_x256_conv_f64_u64_32_o(&gs_r, x);
+    return gs_r;
 }
 GS_X256_F gs_x256_v_f32_32 gs_x256_conv_f64_f32_32(gs_x256_v_f64_32 x) {
     __m128i t1 = _mm_castps_si128(_mm256_cvtpd_ps(x.r0));
@@ -28829,12 +29689,17 @@ GS_X256_F gs_x256_v_f32_32 gs_x256_conv_f64_f32_32(gs_x256_v_f64_32 x) {
 GS_X256_F gs_x256_v_i32_32 gs_x256_cvtt_f32_32(gs_x256_v_f32_32 x) {
     return _mm256_cvttps_epi32(x);
 }
-GS_X256_SLOW gs_x256_v_i8_32 gs_x256_f2il_f32_i8_32(gs_x256_v_f32_32 x) {
+GS_X256_SLOW void gs_x256_f2il_f32_i8_32_o(gs_x256_v_i8_32 *gs_o, gs_x256_v_f32_32 x) {
     float xa[8];
     int8_t ra[8];
     gs_x256_store_f32_32(xa, x);
     for (int l = 0; l < 8; l++) ra[l] = (int8_t)gs_f2iwrap((double)xa[l]);
-    return gs_x256_load_i8_32(ra);
+    { *gs_o = gs_x256_load_i8_32(ra); return; }
+}
+GS_X256_F gs_x256_v_i8_32 gs_x256_f2il_f32_i8_32(gs_x256_v_f32_32 x) {
+    gs_x256_v_i8_32 gs_r;
+    gs_x256_f2il_f32_i8_32_o(&gs_r, x);
+    return gs_r;
 }
 GS_X256_F gs_x256_v_i8_32 gs_x256_f2i_f32_i8_32(gs_x256_v_f32_32 x) {
     __m256 lo = _mm256_set1_ps(-2147483648.0f), hi = _mm256_set1_ps(2147483648.0f);
@@ -28842,12 +29707,17 @@ GS_X256_F gs_x256_v_i8_32 gs_x256_f2i_f32_i8_32(gs_x256_v_f32_32 x) {
     return gs_x256_f2il_f32_i8_32(x);
 }
 #define gs_x256_f2i_f32_u8_32 gs_x256_f2i_f32_i8_32
-GS_X256_SLOW gs_x256_v_i16_32 gs_x256_f2il_f32_i16_32(gs_x256_v_f32_32 x) {
+GS_X256_SLOW void gs_x256_f2il_f32_i16_32_o(gs_x256_v_i16_32 *gs_o, gs_x256_v_f32_32 x) {
     float xa[8];
     int16_t ra[8];
     gs_x256_store_f32_32(xa, x);
     for (int l = 0; l < 8; l++) ra[l] = (int16_t)gs_f2iwrap((double)xa[l]);
-    return gs_x256_load_i16_32(ra);
+    { *gs_o = gs_x256_load_i16_32(ra); return; }
+}
+GS_X256_F gs_x256_v_i16_32 gs_x256_f2il_f32_i16_32(gs_x256_v_f32_32 x) {
+    gs_x256_v_i16_32 gs_r;
+    gs_x256_f2il_f32_i16_32_o(&gs_r, x);
+    return gs_r;
 }
 GS_X256_F gs_x256_v_i16_32 gs_x256_f2i_f32_i16_32(gs_x256_v_f32_32 x) {
     __m256 lo = _mm256_set1_ps(-2147483648.0f), hi = _mm256_set1_ps(2147483648.0f);
@@ -28855,12 +29725,17 @@ GS_X256_F gs_x256_v_i16_32 gs_x256_f2i_f32_i16_32(gs_x256_v_f32_32 x) {
     return gs_x256_f2il_f32_i16_32(x);
 }
 #define gs_x256_f2i_f32_u16_32 gs_x256_f2i_f32_i16_32
-GS_X256_SLOW gs_x256_v_i32_32 gs_x256_f2il_f32_i32_32(gs_x256_v_f32_32 x) {
+GS_X256_SLOW void gs_x256_f2il_f32_i32_32_o(gs_x256_v_i32_32 *gs_o, gs_x256_v_f32_32 x) {
     float xa[8];
     int32_t ra[8];
     gs_x256_store_f32_32(xa, x);
     for (int l = 0; l < 8; l++) ra[l] = (int32_t)gs_f2iwrap((double)xa[l]);
-    return gs_x256_load_i32_32(ra);
+    { *gs_o = gs_x256_load_i32_32(ra); return; }
+}
+GS_X256_F gs_x256_v_i32_32 gs_x256_f2il_f32_i32_32(gs_x256_v_f32_32 x) {
+    gs_x256_v_i32_32 gs_r;
+    gs_x256_f2il_f32_i32_32_o(&gs_r, x);
+    return gs_r;
 }
 GS_X256_F gs_x256_v_i32_32 gs_x256_f2i_f32_i32_32(gs_x256_v_f32_32 x) {
     __m256 lo = _mm256_set1_ps(-2147483648.0f), hi = _mm256_set1_ps(2147483648.0f);
@@ -28868,12 +29743,17 @@ GS_X256_F gs_x256_v_i32_32 gs_x256_f2i_f32_i32_32(gs_x256_v_f32_32 x) {
     return gs_x256_f2il_f32_i32_32(x);
 }
 #define gs_x256_f2i_f32_u32_32 gs_x256_f2i_f32_i32_32
-GS_X256_SLOW gs_x256_v_i64_32 gs_x256_f2il_f32_i64_32(gs_x256_v_f32_32 x) {
+GS_X256_SLOW void gs_x256_f2il_f32_i64_32_o(gs_x256_v_i64_32 *gs_o, gs_x256_v_f32_32 x) {
     float xa[8];
     int64_t ra[8];
     gs_x256_store_f32_32(xa, x);
     for (int l = 0; l < 8; l++) ra[l] = (int64_t)gs_f2iwrap((double)xa[l]);
-    return gs_x256_load_i64_32(ra);
+    { *gs_o = gs_x256_load_i64_32(ra); return; }
+}
+GS_X256_F gs_x256_v_i64_32 gs_x256_f2il_f32_i64_32(gs_x256_v_f32_32 x) {
+    gs_x256_v_i64_32 gs_r;
+    gs_x256_f2il_f32_i64_32_o(&gs_r, x);
+    return gs_r;
 }
 GS_X256_F gs_x256_v_i64_32 gs_x256_f2i_f32_i64_32(gs_x256_v_f32_32 x) {
     __m256 lo = _mm256_set1_ps(-2147483648.0f), hi = _mm256_set1_ps(2147483648.0f);
@@ -28881,12 +29761,17 @@ GS_X256_F gs_x256_v_i64_32 gs_x256_f2i_f32_i64_32(gs_x256_v_f32_32 x) {
     return gs_x256_f2il_f32_i64_32(x);
 }
 #define gs_x256_f2i_f32_u64_32 gs_x256_f2i_f32_i64_32
-GS_X256_SLOW gs_x256_v_i8_32 gs_x256_f2il_f64_i8_32(gs_x256_v_f64_32 x) {
+GS_X256_SLOW void gs_x256_f2il_f64_i8_32_o(gs_x256_v_i8_32 *gs_o, gs_x256_v_f64_32 x) {
     double xa[8];
     int8_t ra[8];
     gs_x256_store_f64_32(xa, x);
     for (int l = 0; l < 8; l++) ra[l] = (int8_t)gs_f2iwrap((double)xa[l]);
-    return gs_x256_load_i8_32(ra);
+    { *gs_o = gs_x256_load_i8_32(ra); return; }
+}
+GS_X256_F gs_x256_v_i8_32 gs_x256_f2il_f64_i8_32(gs_x256_v_f64_32 x) {
+    gs_x256_v_i8_32 gs_r;
+    gs_x256_f2il_f64_i8_32_o(&gs_r, x);
+    return gs_r;
 }
 GS_X256_F gs_x256_v_i8_32 gs_x256_f2i_f64_i8_32(gs_x256_v_f64_32 x) {
     __m256d lo = _mm256_set1_pd(-2147483648.0), hi = _mm256_set1_pd(2147483648.0);
@@ -28894,12 +29779,17 @@ GS_X256_F gs_x256_v_i8_32 gs_x256_f2i_f64_i8_32(gs_x256_v_f64_32 x) {
     return gs_x256_f2il_f64_i8_32(x);
 }
 #define gs_x256_f2i_f64_u8_32 gs_x256_f2i_f64_i8_32
-GS_X256_SLOW gs_x256_v_i16_32 gs_x256_f2il_f64_i16_32(gs_x256_v_f64_32 x) {
+GS_X256_SLOW void gs_x256_f2il_f64_i16_32_o(gs_x256_v_i16_32 *gs_o, gs_x256_v_f64_32 x) {
     double xa[8];
     int16_t ra[8];
     gs_x256_store_f64_32(xa, x);
     for (int l = 0; l < 8; l++) ra[l] = (int16_t)gs_f2iwrap((double)xa[l]);
-    return gs_x256_load_i16_32(ra);
+    { *gs_o = gs_x256_load_i16_32(ra); return; }
+}
+GS_X256_F gs_x256_v_i16_32 gs_x256_f2il_f64_i16_32(gs_x256_v_f64_32 x) {
+    gs_x256_v_i16_32 gs_r;
+    gs_x256_f2il_f64_i16_32_o(&gs_r, x);
+    return gs_r;
 }
 GS_X256_F gs_x256_v_i16_32 gs_x256_f2i_f64_i16_32(gs_x256_v_f64_32 x) {
     __m256d lo = _mm256_set1_pd(-2147483648.0), hi = _mm256_set1_pd(2147483648.0);
@@ -28907,12 +29797,17 @@ GS_X256_F gs_x256_v_i16_32 gs_x256_f2i_f64_i16_32(gs_x256_v_f64_32 x) {
     return gs_x256_f2il_f64_i16_32(x);
 }
 #define gs_x256_f2i_f64_u16_32 gs_x256_f2i_f64_i16_32
-GS_X256_SLOW gs_x256_v_i32_32 gs_x256_f2il_f64_i32_32(gs_x256_v_f64_32 x) {
+GS_X256_SLOW void gs_x256_f2il_f64_i32_32_o(gs_x256_v_i32_32 *gs_o, gs_x256_v_f64_32 x) {
     double xa[8];
     int32_t ra[8];
     gs_x256_store_f64_32(xa, x);
     for (int l = 0; l < 8; l++) ra[l] = (int32_t)gs_f2iwrap((double)xa[l]);
-    return gs_x256_load_i32_32(ra);
+    { *gs_o = gs_x256_load_i32_32(ra); return; }
+}
+GS_X256_F gs_x256_v_i32_32 gs_x256_f2il_f64_i32_32(gs_x256_v_f64_32 x) {
+    gs_x256_v_i32_32 gs_r;
+    gs_x256_f2il_f64_i32_32_o(&gs_r, x);
+    return gs_r;
 }
 GS_X256_F gs_x256_v_i32_32 gs_x256_f2i_f64_i32_32(gs_x256_v_f64_32 x) {
     __m256d lo = _mm256_set1_pd(-2147483648.0), hi = _mm256_set1_pd(2147483648.0);
@@ -28920,12 +29815,17 @@ GS_X256_F gs_x256_v_i32_32 gs_x256_f2i_f64_i32_32(gs_x256_v_f64_32 x) {
     return gs_x256_f2il_f64_i32_32(x);
 }
 #define gs_x256_f2i_f64_u32_32 gs_x256_f2i_f64_i32_32
-GS_X256_SLOW gs_x256_v_i64_32 gs_x256_f2il_f64_i64_32(gs_x256_v_f64_32 x) {
+GS_X256_SLOW void gs_x256_f2il_f64_i64_32_o(gs_x256_v_i64_32 *gs_o, gs_x256_v_f64_32 x) {
     double xa[8];
     int64_t ra[8];
     gs_x256_store_f64_32(xa, x);
     for (int l = 0; l < 8; l++) ra[l] = (int64_t)gs_f2iwrap((double)xa[l]);
-    return gs_x256_load_i64_32(ra);
+    { *gs_o = gs_x256_load_i64_32(ra); return; }
+}
+GS_X256_F gs_x256_v_i64_32 gs_x256_f2il_f64_i64_32(gs_x256_v_f64_32 x) {
+    gs_x256_v_i64_32 gs_r;
+    gs_x256_f2il_f64_i64_32_o(&gs_r, x);
+    return gs_r;
 }
 GS_X256_F gs_x256_v_i64_32 gs_x256_f2i_f64_i64_32(gs_x256_v_f64_32 x) {
     __m256d lo = _mm256_set1_pd(-2147483648.0), hi = _mm256_set1_pd(2147483648.0);
@@ -30849,25 +31749,35 @@ GS_X256_F gs_x256_v_i8_64 gs_x256_load_i8_64(const void *p) {
     memcpy(&w, p, 4);
     return _mm_cvtsi32_si128((int)w);
 }
-GS_X256_SLOW gs_x256_v_i8_64 gs_x256_div_i8_64(gs_x256_v_i8_64 a, gs_x256_v_i8_64 b) {
+GS_X256_SLOW void gs_x256_div_i8_64_o(gs_x256_v_i8_64 *gs_o, gs_x256_v_i8_64 a, gs_x256_v_i8_64 b) {
     int8_t aa[4];
     int8_t ba[4];
     int8_t ra[4];
     gs_x256_store_i8_64(aa, a);
     gs_x256_store_i8_64(ba, b);
     for (int l = 0; l < 4; l++) ra[l] = (int8_t)(aa[l] / ba[l]);
-    return gs_x256_load_i8_64(ra);
+    { *gs_o = gs_x256_load_i8_64(ra); return; }
+}
+GS_X256_F gs_x256_v_i8_64 gs_x256_div_i8_64(gs_x256_v_i8_64 a, gs_x256_v_i8_64 b) {
+    gs_x256_v_i8_64 gs_r;
+    gs_x256_div_i8_64_o(&gs_r, a, b);
+    return gs_r;
 }
 #define gs_x256_store_u8_64 gs_x256_store_i8_64
 #define gs_x256_load_u8_64 gs_x256_load_i8_64
-GS_X256_SLOW gs_x256_v_u8_64 gs_x256_div_u8_64(gs_x256_v_u8_64 a, gs_x256_v_u8_64 b) {
+GS_X256_SLOW void gs_x256_div_u8_64_o(gs_x256_v_u8_64 *gs_o, gs_x256_v_u8_64 a, gs_x256_v_u8_64 b) {
     uint8_t aa[4];
     uint8_t ba[4];
     uint8_t ra[4];
     gs_x256_store_u8_64(aa, a);
     gs_x256_store_u8_64(ba, b);
     for (int l = 0; l < 4; l++) ra[l] = (uint8_t)(aa[l] / ba[l]);
-    return gs_x256_load_u8_64(ra);
+    { *gs_o = gs_x256_load_u8_64(ra); return; }
+}
+GS_X256_F gs_x256_v_u8_64 gs_x256_div_u8_64(gs_x256_v_u8_64 a, gs_x256_v_u8_64 b) {
+    gs_x256_v_u8_64 gs_r;
+    gs_x256_div_u8_64_o(&gs_r, a, b);
+    return gs_r;
 }
 GS_X256_F void gs_x256_store_i16_64(void *p, gs_x256_v_i16_64 v) {
     _mm_storel_epi64((__m128i *)p, v);
@@ -30875,25 +31785,35 @@ GS_X256_F void gs_x256_store_i16_64(void *p, gs_x256_v_i16_64 v) {
 GS_X256_F gs_x256_v_i16_64 gs_x256_load_i16_64(const void *p) {
     return _mm_loadl_epi64((const __m128i *)p);
 }
-GS_X256_SLOW gs_x256_v_i16_64 gs_x256_div_i16_64(gs_x256_v_i16_64 a, gs_x256_v_i16_64 b) {
+GS_X256_SLOW void gs_x256_div_i16_64_o(gs_x256_v_i16_64 *gs_o, gs_x256_v_i16_64 a, gs_x256_v_i16_64 b) {
     int16_t aa[4];
     int16_t ba[4];
     int16_t ra[4];
     gs_x256_store_i16_64(aa, a);
     gs_x256_store_i16_64(ba, b);
     for (int l = 0; l < 4; l++) ra[l] = (int16_t)(aa[l] / ba[l]);
-    return gs_x256_load_i16_64(ra);
+    { *gs_o = gs_x256_load_i16_64(ra); return; }
+}
+GS_X256_F gs_x256_v_i16_64 gs_x256_div_i16_64(gs_x256_v_i16_64 a, gs_x256_v_i16_64 b) {
+    gs_x256_v_i16_64 gs_r;
+    gs_x256_div_i16_64_o(&gs_r, a, b);
+    return gs_r;
 }
 #define gs_x256_store_u16_64 gs_x256_store_i16_64
 #define gs_x256_load_u16_64 gs_x256_load_i16_64
-GS_X256_SLOW gs_x256_v_u16_64 gs_x256_div_u16_64(gs_x256_v_u16_64 a, gs_x256_v_u16_64 b) {
+GS_X256_SLOW void gs_x256_div_u16_64_o(gs_x256_v_u16_64 *gs_o, gs_x256_v_u16_64 a, gs_x256_v_u16_64 b) {
     uint16_t aa[4];
     uint16_t ba[4];
     uint16_t ra[4];
     gs_x256_store_u16_64(aa, a);
     gs_x256_store_u16_64(ba, b);
     for (int l = 0; l < 4; l++) ra[l] = (uint16_t)(aa[l] / ba[l]);
-    return gs_x256_load_u16_64(ra);
+    { *gs_o = gs_x256_load_u16_64(ra); return; }
+}
+GS_X256_F gs_x256_v_u16_64 gs_x256_div_u16_64(gs_x256_v_u16_64 a, gs_x256_v_u16_64 b) {
+    gs_x256_v_u16_64 gs_r;
+    gs_x256_div_u16_64_o(&gs_r, a, b);
+    return gs_r;
 }
 GS_X256_F void gs_x256_store_i32_64(void *p, gs_x256_v_i32_64 v) {
     _mm_storeu_si128((__m128i *)(p), v);
@@ -30901,25 +31821,35 @@ GS_X256_F void gs_x256_store_i32_64(void *p, gs_x256_v_i32_64 v) {
 GS_X256_F gs_x256_v_i32_64 gs_x256_load_i32_64(const void *p) {
     return _mm_loadu_si128((const __m128i *)(p));
 }
-GS_X256_SLOW gs_x256_v_i32_64 gs_x256_div_i32_64(gs_x256_v_i32_64 a, gs_x256_v_i32_64 b) {
+GS_X256_SLOW void gs_x256_div_i32_64_o(gs_x256_v_i32_64 *gs_o, gs_x256_v_i32_64 a, gs_x256_v_i32_64 b) {
     int32_t aa[4];
     int32_t ba[4];
     int32_t ra[4];
     gs_x256_store_i32_64(aa, a);
     gs_x256_store_i32_64(ba, b);
     for (int l = 0; l < 4; l++) ra[l] = (int32_t)(aa[l] / ba[l]);
-    return gs_x256_load_i32_64(ra);
+    { *gs_o = gs_x256_load_i32_64(ra); return; }
+}
+GS_X256_F gs_x256_v_i32_64 gs_x256_div_i32_64(gs_x256_v_i32_64 a, gs_x256_v_i32_64 b) {
+    gs_x256_v_i32_64 gs_r;
+    gs_x256_div_i32_64_o(&gs_r, a, b);
+    return gs_r;
 }
 #define gs_x256_store_u32_64 gs_x256_store_i32_64
 #define gs_x256_load_u32_64 gs_x256_load_i32_64
-GS_X256_SLOW gs_x256_v_u32_64 gs_x256_div_u32_64(gs_x256_v_u32_64 a, gs_x256_v_u32_64 b) {
+GS_X256_SLOW void gs_x256_div_u32_64_o(gs_x256_v_u32_64 *gs_o, gs_x256_v_u32_64 a, gs_x256_v_u32_64 b) {
     uint32_t aa[4];
     uint32_t ba[4];
     uint32_t ra[4];
     gs_x256_store_u32_64(aa, a);
     gs_x256_store_u32_64(ba, b);
     for (int l = 0; l < 4; l++) ra[l] = (uint32_t)(aa[l] / ba[l]);
-    return gs_x256_load_u32_64(ra);
+    { *gs_o = gs_x256_load_u32_64(ra); return; }
+}
+GS_X256_F gs_x256_v_u32_64 gs_x256_div_u32_64(gs_x256_v_u32_64 a, gs_x256_v_u32_64 b) {
+    gs_x256_v_u32_64 gs_r;
+    gs_x256_div_u32_64_o(&gs_r, a, b);
+    return gs_r;
 }
 GS_X256_F void gs_x256_store_i64_64(void *p, gs_x256_v_i64_64 v) {
     _mm256_storeu_si256((__m256i *)(p), v);
@@ -30927,25 +31857,35 @@ GS_X256_F void gs_x256_store_i64_64(void *p, gs_x256_v_i64_64 v) {
 GS_X256_F gs_x256_v_i64_64 gs_x256_load_i64_64(const void *p) {
     return _mm256_loadu_si256((const __m256i *)(p));
 }
-GS_X256_SLOW gs_x256_v_i64_64 gs_x256_div_i64_64(gs_x256_v_i64_64 a, gs_x256_v_i64_64 b) {
+GS_X256_SLOW void gs_x256_div_i64_64_o(gs_x256_v_i64_64 *gs_o, gs_x256_v_i64_64 a, gs_x256_v_i64_64 b) {
     int64_t aa[4];
     int64_t ba[4];
     int64_t ra[4];
     gs_x256_store_i64_64(aa, a);
     gs_x256_store_i64_64(ba, b);
     for (int l = 0; l < 4; l++) ra[l] = (int64_t)(aa[l] / ba[l]);
-    return gs_x256_load_i64_64(ra);
+    { *gs_o = gs_x256_load_i64_64(ra); return; }
+}
+GS_X256_F gs_x256_v_i64_64 gs_x256_div_i64_64(gs_x256_v_i64_64 a, gs_x256_v_i64_64 b) {
+    gs_x256_v_i64_64 gs_r;
+    gs_x256_div_i64_64_o(&gs_r, a, b);
+    return gs_r;
 }
 #define gs_x256_store_u64_64 gs_x256_store_i64_64
 #define gs_x256_load_u64_64 gs_x256_load_i64_64
-GS_X256_SLOW gs_x256_v_u64_64 gs_x256_div_u64_64(gs_x256_v_u64_64 a, gs_x256_v_u64_64 b) {
+GS_X256_SLOW void gs_x256_div_u64_64_o(gs_x256_v_u64_64 *gs_o, gs_x256_v_u64_64 a, gs_x256_v_u64_64 b) {
     uint64_t aa[4];
     uint64_t ba[4];
     uint64_t ra[4];
     gs_x256_store_u64_64(aa, a);
     gs_x256_store_u64_64(ba, b);
     for (int l = 0; l < 4; l++) ra[l] = (uint64_t)(aa[l] / ba[l]);
-    return gs_x256_load_u64_64(ra);
+    { *gs_o = gs_x256_load_u64_64(ra); return; }
+}
+GS_X256_F gs_x256_v_u64_64 gs_x256_div_u64_64(gs_x256_v_u64_64 a, gs_x256_v_u64_64 b) {
+    gs_x256_v_u64_64 gs_r;
+    gs_x256_div_u64_64_o(&gs_r, a, b);
+    return gs_r;
 }
 GS_X256_F gs_x256_v_f32_64 gs_x256_div_f32_64(gs_x256_v_f32_64 a, gs_x256_v_f32_64 b) {
     return _mm_div_ps(a, b);
@@ -31039,14 +31979,19 @@ GS_X256_F gs_x256_v_i64_64 gs_x256_not_i64_64(gs_x256_v_i64_64 a) {
     return _mm256_xor_si256(a, _mm256_set1_epi32(-1));
 }
 #define gs_x256_not_u64_64 gs_x256_not_i64_64
-GS_X256_SLOW gs_x256_v_i8_64 gs_x256_shll_i8_64(gs_x256_v_i8_64 a, gs_x256_v_i8_64 n) {
+GS_X256_SLOW void gs_x256_shll_i8_64_o(gs_x256_v_i8_64 *gs_o, gs_x256_v_i8_64 a, gs_x256_v_i8_64 n) {
     int8_t aa[4];
     int8_t na[4];
     int8_t ra[4];
     gs_x256_store_i8_64(aa, a);
     gs_x256_store_i8_64(na, n);
     for (int l = 0; l < 4; l++) ra[l] = (int8_t)((uint8_t)aa[l] << (na[l] & 7));
-    return gs_x256_load_i8_64(ra);
+    { *gs_o = gs_x256_load_i8_64(ra); return; }
+}
+GS_X256_F gs_x256_v_i8_64 gs_x256_shll_i8_64(gs_x256_v_i8_64 a, gs_x256_v_i8_64 n) {
+    gs_x256_v_i8_64 gs_r;
+    gs_x256_shll_i8_64_o(&gs_r, a, n);
+    return gs_r;
 }
 GS_X256_F gs_x256_v_i8_64 gs_x256_shl_i8_64(gs_x256_v_i8_64 a, gs_x256_v_i8_64 n) {
     int8_t c0 = (int8_t)_mm_cvtsi128_si32(n);
@@ -31057,14 +32002,19 @@ GS_X256_F gs_x256_v_i8_64 gs_x256_shl_i8_64(gs_x256_v_i8_64 a, gs_x256_v_i8_64 n
     return _mm_and_si128(_mm_sll_epi16(a, c), t1);
 }
 #define gs_x256_shl_u8_64 gs_x256_shl_i8_64
-GS_X256_SLOW gs_x256_v_i16_64 gs_x256_shll_i16_64(gs_x256_v_i16_64 a, gs_x256_v_i16_64 n) {
+GS_X256_SLOW void gs_x256_shll_i16_64_o(gs_x256_v_i16_64 *gs_o, gs_x256_v_i16_64 a, gs_x256_v_i16_64 n) {
     int16_t aa[4];
     int16_t na[4];
     int16_t ra[4];
     gs_x256_store_i16_64(aa, a);
     gs_x256_store_i16_64(na, n);
     for (int l = 0; l < 4; l++) ra[l] = (int16_t)((uint16_t)aa[l] << (na[l] & 15));
-    return gs_x256_load_i16_64(ra);
+    { *gs_o = gs_x256_load_i16_64(ra); return; }
+}
+GS_X256_F gs_x256_v_i16_64 gs_x256_shll_i16_64(gs_x256_v_i16_64 a, gs_x256_v_i16_64 n) {
+    gs_x256_v_i16_64 gs_r;
+    gs_x256_shll_i16_64_o(&gs_r, a, n);
+    return gs_r;
 }
 GS_X256_F gs_x256_v_i16_64 gs_x256_shl_i16_64(gs_x256_v_i16_64 a, gs_x256_v_i16_64 n) {
     int16_t c0 = (int16_t)_mm_cvtsi128_si32(n);
@@ -31082,14 +32032,19 @@ GS_X256_F gs_x256_v_i64_64 gs_x256_shl_i64_64(gs_x256_v_i64_64 a, gs_x256_v_i64_
     return _mm256_sllv_epi64(a, _mm256_and_si256(b, _mm256_set1_epi64x((long long)(63))));
 }
 #define gs_x256_shl_u64_64 gs_x256_shl_i64_64
-GS_X256_SLOW gs_x256_v_i8_64 gs_x256_shrl_i8_64(gs_x256_v_i8_64 a, gs_x256_v_i8_64 n) {
+GS_X256_SLOW void gs_x256_shrl_i8_64_o(gs_x256_v_i8_64 *gs_o, gs_x256_v_i8_64 a, gs_x256_v_i8_64 n) {
     int8_t aa[4];
     int8_t na[4];
     int8_t ra[4];
     gs_x256_store_i8_64(aa, a);
     gs_x256_store_i8_64(na, n);
     for (int l = 0; l < 4; l++) ra[l] = (int8_t)(aa[l] >> (na[l] & 7));
-    return gs_x256_load_i8_64(ra);
+    { *gs_o = gs_x256_load_i8_64(ra); return; }
+}
+GS_X256_F gs_x256_v_i8_64 gs_x256_shrl_i8_64(gs_x256_v_i8_64 a, gs_x256_v_i8_64 n) {
+    gs_x256_v_i8_64 gs_r;
+    gs_x256_shrl_i8_64_o(&gs_r, a, n);
+    return gs_r;
 }
 GS_X256_F gs_x256_v_i8_64 gs_x256_shr_i8_64(gs_x256_v_i8_64 a, gs_x256_v_i8_64 n) {
     int8_t c0 = (int8_t)_mm_cvtsi128_si32(n);
@@ -31100,14 +32055,19 @@ GS_X256_F gs_x256_v_i8_64 gs_x256_shr_i8_64(gs_x256_v_i8_64 a, gs_x256_v_i8_64 n
     __m128i t2 = _mm_set1_epi8((char)((uint8_t)(0x80 >> (c0 & 7))));
     return _mm_sub_epi8(_mm_xor_si128(_mm_and_si128(_mm_srl_epi16(a, c), t1), t2), t2);
 }
-GS_X256_SLOW gs_x256_v_u8_64 gs_x256_shrl_u8_64(gs_x256_v_u8_64 a, gs_x256_v_u8_64 n) {
+GS_X256_SLOW void gs_x256_shrl_u8_64_o(gs_x256_v_u8_64 *gs_o, gs_x256_v_u8_64 a, gs_x256_v_u8_64 n) {
     uint8_t aa[4];
     uint8_t na[4];
     uint8_t ra[4];
     gs_x256_store_u8_64(aa, a);
     gs_x256_store_u8_64(na, n);
     for (int l = 0; l < 4; l++) ra[l] = (uint8_t)(aa[l] >> (na[l] & 7));
-    return gs_x256_load_u8_64(ra);
+    { *gs_o = gs_x256_load_u8_64(ra); return; }
+}
+GS_X256_F gs_x256_v_u8_64 gs_x256_shrl_u8_64(gs_x256_v_u8_64 a, gs_x256_v_u8_64 n) {
+    gs_x256_v_u8_64 gs_r;
+    gs_x256_shrl_u8_64_o(&gs_r, a, n);
+    return gs_r;
 }
 GS_X256_F gs_x256_v_u8_64 gs_x256_shr_u8_64(gs_x256_v_u8_64 a, gs_x256_v_u8_64 n) {
     uint8_t c0 = (uint8_t)_mm_cvtsi128_si32(n);
@@ -31117,14 +32077,19 @@ GS_X256_F gs_x256_v_u8_64 gs_x256_shr_u8_64(gs_x256_v_u8_64 a, gs_x256_v_u8_64 n
     __m128i t1 = _mm_set1_epi8((char)((uint8_t)(0xff >> (c0 & 7))));
     return _mm_and_si128(_mm_srl_epi16(a, c), t1);
 }
-GS_X256_SLOW gs_x256_v_i16_64 gs_x256_shrl_i16_64(gs_x256_v_i16_64 a, gs_x256_v_i16_64 n) {
+GS_X256_SLOW void gs_x256_shrl_i16_64_o(gs_x256_v_i16_64 *gs_o, gs_x256_v_i16_64 a, gs_x256_v_i16_64 n) {
     int16_t aa[4];
     int16_t na[4];
     int16_t ra[4];
     gs_x256_store_i16_64(aa, a);
     gs_x256_store_i16_64(na, n);
     for (int l = 0; l < 4; l++) ra[l] = (int16_t)(aa[l] >> (na[l] & 15));
-    return gs_x256_load_i16_64(ra);
+    { *gs_o = gs_x256_load_i16_64(ra); return; }
+}
+GS_X256_F gs_x256_v_i16_64 gs_x256_shrl_i16_64(gs_x256_v_i16_64 a, gs_x256_v_i16_64 n) {
+    gs_x256_v_i16_64 gs_r;
+    gs_x256_shrl_i16_64_o(&gs_r, a, n);
+    return gs_r;
 }
 GS_X256_F gs_x256_v_i16_64 gs_x256_shr_i16_64(gs_x256_v_i16_64 a, gs_x256_v_i16_64 n) {
     int16_t c0 = (int16_t)_mm_cvtsi128_si32(n);
@@ -31133,14 +32098,19 @@ GS_X256_F gs_x256_v_i16_64 gs_x256_shr_i16_64(gs_x256_v_i16_64 a, gs_x256_v_i16_
     __m128i c = _mm_cvtsi32_si128((int)(c0 & 15));
     return _mm_sra_epi16(a, c);
 }
-GS_X256_SLOW gs_x256_v_u16_64 gs_x256_shrl_u16_64(gs_x256_v_u16_64 a, gs_x256_v_u16_64 n) {
+GS_X256_SLOW void gs_x256_shrl_u16_64_o(gs_x256_v_u16_64 *gs_o, gs_x256_v_u16_64 a, gs_x256_v_u16_64 n) {
     uint16_t aa[4];
     uint16_t na[4];
     uint16_t ra[4];
     gs_x256_store_u16_64(aa, a);
     gs_x256_store_u16_64(na, n);
     for (int l = 0; l < 4; l++) ra[l] = (uint16_t)(aa[l] >> (na[l] & 15));
-    return gs_x256_load_u16_64(ra);
+    { *gs_o = gs_x256_load_u16_64(ra); return; }
+}
+GS_X256_F gs_x256_v_u16_64 gs_x256_shrl_u16_64(gs_x256_v_u16_64 a, gs_x256_v_u16_64 n) {
+    gs_x256_v_u16_64 gs_r;
+    gs_x256_shrl_u16_64_o(&gs_r, a, n);
+    return gs_r;
 }
 GS_X256_F gs_x256_v_u16_64 gs_x256_shr_u16_64(gs_x256_v_u16_64 a, gs_x256_v_u16_64 n) {
     uint16_t c0 = (uint16_t)_mm_cvtsi128_si32(n);
@@ -31155,14 +32125,19 @@ GS_X256_F gs_x256_v_i32_64 gs_x256_shr_i32_64(gs_x256_v_i32_64 a, gs_x256_v_i32_
 GS_X256_F gs_x256_v_u32_64 gs_x256_shr_u32_64(gs_x256_v_u32_64 a, gs_x256_v_u32_64 b) {
     return _mm_srlv_epi32(a, _mm_and_si128(b, _mm_set1_epi32((int)(31))));
 }
-GS_X256_SLOW gs_x256_v_i64_64 gs_x256_shrl_i64_64(gs_x256_v_i64_64 a, gs_x256_v_i64_64 n) {
+GS_X256_SLOW void gs_x256_shrl_i64_64_o(gs_x256_v_i64_64 *gs_o, gs_x256_v_i64_64 a, gs_x256_v_i64_64 n) {
     int64_t aa[4];
     int64_t na[4];
     int64_t ra[4];
     gs_x256_store_i64_64(aa, a);
     gs_x256_store_i64_64(na, n);
     for (int l = 0; l < 4; l++) ra[l] = (int64_t)(aa[l] >> (na[l] & 63));
-    return gs_x256_load_i64_64(ra);
+    { *gs_o = gs_x256_load_i64_64(ra); return; }
+}
+GS_X256_F gs_x256_v_i64_64 gs_x256_shrl_i64_64(gs_x256_v_i64_64 a, gs_x256_v_i64_64 n) {
+    gs_x256_v_i64_64 gs_r;
+    gs_x256_shrl_i64_64_o(&gs_r, a, n);
+    return gs_r;
 }
 GS_X256_F gs_x256_v_i64_64 gs_x256_shr_i64_64(gs_x256_v_i64_64 a, gs_x256_v_i64_64 n) {
     int64_t c0 = (int64_t)_mm_cvtsi128_si64(_mm256_castsi256_si128(n));
@@ -31285,12 +32260,17 @@ GS_X256_F gs_x256_v_u32_64 gs_x256_divk_u32_64(gs_x256_v_u32_64 a, uint32_t d) {
     gs_x256_v_f64_64 q = gs_x256_div_f64_64(gs_x256_conv_u32_f64_64(a), gs_x256_splat_f64_64((double)d));
     return gs_x256_conv_i32_u32_64(gs_x256_cvtt_f64_64(q));
 }
-GS_X256_SLOW gs_x256_v_i64_64 gs_x256_divkl_i64_64(gs_x256_v_i64_64 a, int64_t d) {
+GS_X256_SLOW void gs_x256_divkl_i64_64_o(gs_x256_v_i64_64 *gs_o, gs_x256_v_i64_64 a, int64_t d) {
     int64_t aa[4];
     int64_t ra[4];
     gs_x256_store_i64_64(aa, a);
     for (int l = 0; l < 4; l++) ra[l] = (int64_t)(aa[l] / d);
-    return gs_x256_load_i64_64(ra);
+    { *gs_o = gs_x256_load_i64_64(ra); return; }
+}
+GS_X256_F gs_x256_v_i64_64 gs_x256_divkl_i64_64(gs_x256_v_i64_64 a, int64_t d) {
+    gs_x256_v_i64_64 gs_r;
+    gs_x256_divkl_i64_64_o(&gs_r, a, d);
+    return gs_r;
 }
 GS_X256_F gs_x256_v_i64_64 gs_x256_divk_i64_64(gs_x256_v_i64_64 a, int64_t d) {
     if (d > 0 && (d & (d - 1)) == 0) {
@@ -31306,12 +32286,17 @@ GS_X256_F gs_x256_v_i64_64 gs_x256_divk_i64_64(gs_x256_v_i64_64 a, int64_t d) {
     }
     return gs_x256_divkl_i64_64(a, d);
 }
-GS_X256_SLOW gs_x256_v_u64_64 gs_x256_divkl_u64_64(gs_x256_v_u64_64 a, uint64_t d) {
+GS_X256_SLOW void gs_x256_divkl_u64_64_o(gs_x256_v_u64_64 *gs_o, gs_x256_v_u64_64 a, uint64_t d) {
     uint64_t aa[4];
     uint64_t ra[4];
     gs_x256_store_u64_64(aa, a);
     for (int l = 0; l < 4; l++) ra[l] = (uint64_t)(aa[l] / d);
-    return gs_x256_load_u64_64(ra);
+    { *gs_o = gs_x256_load_u64_64(ra); return; }
+}
+GS_X256_F gs_x256_v_u64_64 gs_x256_divkl_u64_64(gs_x256_v_u64_64 a, uint64_t d) {
+    gs_x256_v_u64_64 gs_r;
+    gs_x256_divkl_u64_64_o(&gs_r, a, d);
+    return gs_r;
 }
 GS_X256_F gs_x256_v_u64_64 gs_x256_divk_u64_64(gs_x256_v_u64_64 a, uint64_t d) {
     if (d > 0 && (d & (d - 1)) == 0) {
@@ -31390,71 +32375,111 @@ GS_X256_F gs_x256_v_i64_64 gs_x256_modk_i64_64(gs_x256_v_i64_64 a, int64_t d) {
 GS_X256_F gs_x256_v_u64_64 gs_x256_modk_u64_64(gs_x256_v_u64_64 a, uint64_t d) {
     return gs_x256_sub_u64_64(a, gs_x256_mul_u64_64(gs_x256_divk_u64_64(a, d), gs_x256_splat_u64_64(d)));
 }
-GS_X256_SLOW gs_x256_v_i8_64 gs_x256_divl_i8_64(gs_x256_v_i8_64 a, gs_x256_v_i8_64 b, gs_x256_m_64 m, const char *f, int ln) {
+GS_X256_SLOW void gs_x256_divl_i8_64_o(gs_x256_v_i8_64 *gs_o, gs_x256_v_i8_64 a, gs_x256_v_i8_64 b, gs_x256_m_64 m, const char *f, int ln) {
     int8_t aa[4], ba[4], ra[4];
     uint64_t mb = gs_x256_mbits_64(m);
     gs_x256_store_i8_64(aa, a);
     gs_x256_store_i8_64(ba, b);
     for (int l = 0; l < 4; l++) ra[l] = (mb >> l) & 1 ? (int8_t)gs_div_i8(aa[l], ba[l], f, ln) : 0;
-    return gs_x256_load_i8_64(ra);
+    { *gs_o = gs_x256_load_i8_64(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_u8_64 gs_x256_divl_u8_64(gs_x256_v_u8_64 a, gs_x256_v_u8_64 b, gs_x256_m_64 m, const char *f, int ln) {
+GS_X256_F gs_x256_v_i8_64 gs_x256_divl_i8_64(gs_x256_v_i8_64 a, gs_x256_v_i8_64 b, gs_x256_m_64 m, const char *f, int ln) {
+    gs_x256_v_i8_64 gs_r;
+    gs_x256_divl_i8_64_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_divl_u8_64_o(gs_x256_v_u8_64 *gs_o, gs_x256_v_u8_64 a, gs_x256_v_u8_64 b, gs_x256_m_64 m, const char *f, int ln) {
     uint8_t aa[4], ba[4], ra[4];
     uint64_t mb = gs_x256_mbits_64(m);
     gs_x256_store_u8_64(aa, a);
     gs_x256_store_u8_64(ba, b);
     for (int l = 0; l < 4; l++) ra[l] = (mb >> l) & 1 ? (uint8_t)gs_div_u8(aa[l], ba[l], f, ln) : 0;
-    return gs_x256_load_u8_64(ra);
+    { *gs_o = gs_x256_load_u8_64(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_i16_64 gs_x256_divl_i16_64(gs_x256_v_i16_64 a, gs_x256_v_i16_64 b, gs_x256_m_64 m, const char *f, int ln) {
+GS_X256_F gs_x256_v_u8_64 gs_x256_divl_u8_64(gs_x256_v_u8_64 a, gs_x256_v_u8_64 b, gs_x256_m_64 m, const char *f, int ln) {
+    gs_x256_v_u8_64 gs_r;
+    gs_x256_divl_u8_64_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_divl_i16_64_o(gs_x256_v_i16_64 *gs_o, gs_x256_v_i16_64 a, gs_x256_v_i16_64 b, gs_x256_m_64 m, const char *f, int ln) {
     int16_t aa[4], ba[4], ra[4];
     uint64_t mb = gs_x256_mbits_64(m);
     gs_x256_store_i16_64(aa, a);
     gs_x256_store_i16_64(ba, b);
     for (int l = 0; l < 4; l++) ra[l] = (mb >> l) & 1 ? (int16_t)gs_div_i16(aa[l], ba[l], f, ln) : 0;
-    return gs_x256_load_i16_64(ra);
+    { *gs_o = gs_x256_load_i16_64(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_u16_64 gs_x256_divl_u16_64(gs_x256_v_u16_64 a, gs_x256_v_u16_64 b, gs_x256_m_64 m, const char *f, int ln) {
+GS_X256_F gs_x256_v_i16_64 gs_x256_divl_i16_64(gs_x256_v_i16_64 a, gs_x256_v_i16_64 b, gs_x256_m_64 m, const char *f, int ln) {
+    gs_x256_v_i16_64 gs_r;
+    gs_x256_divl_i16_64_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_divl_u16_64_o(gs_x256_v_u16_64 *gs_o, gs_x256_v_u16_64 a, gs_x256_v_u16_64 b, gs_x256_m_64 m, const char *f, int ln) {
     uint16_t aa[4], ba[4], ra[4];
     uint64_t mb = gs_x256_mbits_64(m);
     gs_x256_store_u16_64(aa, a);
     gs_x256_store_u16_64(ba, b);
     for (int l = 0; l < 4; l++) ra[l] = (mb >> l) & 1 ? (uint16_t)gs_div_u16(aa[l], ba[l], f, ln) : 0;
-    return gs_x256_load_u16_64(ra);
+    { *gs_o = gs_x256_load_u16_64(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_i32_64 gs_x256_divl_i32_64(gs_x256_v_i32_64 a, gs_x256_v_i32_64 b, gs_x256_m_64 m, const char *f, int ln) {
+GS_X256_F gs_x256_v_u16_64 gs_x256_divl_u16_64(gs_x256_v_u16_64 a, gs_x256_v_u16_64 b, gs_x256_m_64 m, const char *f, int ln) {
+    gs_x256_v_u16_64 gs_r;
+    gs_x256_divl_u16_64_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_divl_i32_64_o(gs_x256_v_i32_64 *gs_o, gs_x256_v_i32_64 a, gs_x256_v_i32_64 b, gs_x256_m_64 m, const char *f, int ln) {
     int32_t aa[4], ba[4], ra[4];
     uint64_t mb = gs_x256_mbits_64(m);
     gs_x256_store_i32_64(aa, a);
     gs_x256_store_i32_64(ba, b);
     for (int l = 0; l < 4; l++) ra[l] = (mb >> l) & 1 ? (int32_t)gs_div_i32(aa[l], ba[l], f, ln) : 0;
-    return gs_x256_load_i32_64(ra);
+    { *gs_o = gs_x256_load_i32_64(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_u32_64 gs_x256_divl_u32_64(gs_x256_v_u32_64 a, gs_x256_v_u32_64 b, gs_x256_m_64 m, const char *f, int ln) {
+GS_X256_F gs_x256_v_i32_64 gs_x256_divl_i32_64(gs_x256_v_i32_64 a, gs_x256_v_i32_64 b, gs_x256_m_64 m, const char *f, int ln) {
+    gs_x256_v_i32_64 gs_r;
+    gs_x256_divl_i32_64_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_divl_u32_64_o(gs_x256_v_u32_64 *gs_o, gs_x256_v_u32_64 a, gs_x256_v_u32_64 b, gs_x256_m_64 m, const char *f, int ln) {
     uint32_t aa[4], ba[4], ra[4];
     uint64_t mb = gs_x256_mbits_64(m);
     gs_x256_store_u32_64(aa, a);
     gs_x256_store_u32_64(ba, b);
     for (int l = 0; l < 4; l++) ra[l] = (mb >> l) & 1 ? (uint32_t)gs_div_u32(aa[l], ba[l], f, ln) : 0;
-    return gs_x256_load_u32_64(ra);
+    { *gs_o = gs_x256_load_u32_64(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_i64_64 gs_x256_divl_i64_64(gs_x256_v_i64_64 a, gs_x256_v_i64_64 b, gs_x256_m_64 m, const char *f, int ln) {
+GS_X256_F gs_x256_v_u32_64 gs_x256_divl_u32_64(gs_x256_v_u32_64 a, gs_x256_v_u32_64 b, gs_x256_m_64 m, const char *f, int ln) {
+    gs_x256_v_u32_64 gs_r;
+    gs_x256_divl_u32_64_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_divl_i64_64_o(gs_x256_v_i64_64 *gs_o, gs_x256_v_i64_64 a, gs_x256_v_i64_64 b, gs_x256_m_64 m, const char *f, int ln) {
     int64_t aa[4], ba[4], ra[4];
     uint64_t mb = gs_x256_mbits_64(m);
     gs_x256_store_i64_64(aa, a);
     gs_x256_store_i64_64(ba, b);
     for (int l = 0; l < 4; l++) ra[l] = (mb >> l) & 1 ? (int64_t)gs_div_i64(aa[l], ba[l], f, ln) : 0;
-    return gs_x256_load_i64_64(ra);
+    { *gs_o = gs_x256_load_i64_64(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_u64_64 gs_x256_divl_u64_64(gs_x256_v_u64_64 a, gs_x256_v_u64_64 b, gs_x256_m_64 m, const char *f, int ln) {
+GS_X256_F gs_x256_v_i64_64 gs_x256_divl_i64_64(gs_x256_v_i64_64 a, gs_x256_v_i64_64 b, gs_x256_m_64 m, const char *f, int ln) {
+    gs_x256_v_i64_64 gs_r;
+    gs_x256_divl_i64_64_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_divl_u64_64_o(gs_x256_v_u64_64 *gs_o, gs_x256_v_u64_64 a, gs_x256_v_u64_64 b, gs_x256_m_64 m, const char *f, int ln) {
     uint64_t aa[4], ba[4], ra[4];
     uint64_t mb = gs_x256_mbits_64(m);
     gs_x256_store_u64_64(aa, a);
     gs_x256_store_u64_64(ba, b);
     for (int l = 0; l < 4; l++) ra[l] = (mb >> l) & 1 ? (uint64_t)gs_div_u64(aa[l], ba[l], f, ln) : 0;
-    return gs_x256_load_u64_64(ra);
+    { *gs_o = gs_x256_load_u64_64(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_i8_64 gs_x256_modl_i8_64(gs_x256_v_i8_64 a, gs_x256_v_i8_64 b, gs_x256_m_64 m, const char *f, int ln) {
+GS_X256_F gs_x256_v_u64_64 gs_x256_divl_u64_64(gs_x256_v_u64_64 a, gs_x256_v_u64_64 b, gs_x256_m_64 m, const char *f, int ln) {
+    gs_x256_v_u64_64 gs_r;
+    gs_x256_divl_u64_64_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_modl_i8_64_o(gs_x256_v_i8_64 *gs_o, gs_x256_v_i8_64 a, gs_x256_v_i8_64 b, gs_x256_m_64 m, const char *f, int ln) {
     int8_t aa[4], ba[4], ra[4];
     uint64_t mb = gs_x256_mbits_64(m);
     gs_x256_store_i8_64(aa, a);
@@ -31462,17 +32487,27 @@ GS_X256_SLOW gs_x256_v_i8_64 gs_x256_modl_i8_64(gs_x256_v_i8_64 a, gs_x256_v_i8_
     int64_t t = 0;
     (void)t;
     for (int l = 0; l < 4; l++) ra[l] = (mb >> l) & 1 ? (int8_t)gs_mod_i8(t, aa[l], ba[l], f, ln) : 0;
-    return gs_x256_load_i8_64(ra);
+    { *gs_o = gs_x256_load_i8_64(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_u8_64 gs_x256_modl_u8_64(gs_x256_v_u8_64 a, gs_x256_v_u8_64 b, gs_x256_m_64 m, const char *f, int ln) {
+GS_X256_F gs_x256_v_i8_64 gs_x256_modl_i8_64(gs_x256_v_i8_64 a, gs_x256_v_i8_64 b, gs_x256_m_64 m, const char *f, int ln) {
+    gs_x256_v_i8_64 gs_r;
+    gs_x256_modl_i8_64_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_modl_u8_64_o(gs_x256_v_u8_64 *gs_o, gs_x256_v_u8_64 a, gs_x256_v_u8_64 b, gs_x256_m_64 m, const char *f, int ln) {
     uint8_t aa[4], ba[4], ra[4];
     uint64_t mb = gs_x256_mbits_64(m);
     gs_x256_store_u8_64(aa, a);
     gs_x256_store_u8_64(ba, b);
     for (int l = 0; l < 4; l++) ra[l] = (mb >> l) & 1 ? (uint8_t)gs_mod_u8(aa[l], ba[l], f, ln) : 0;
-    return gs_x256_load_u8_64(ra);
+    { *gs_o = gs_x256_load_u8_64(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_i16_64 gs_x256_modl_i16_64(gs_x256_v_i16_64 a, gs_x256_v_i16_64 b, gs_x256_m_64 m, const char *f, int ln) {
+GS_X256_F gs_x256_v_u8_64 gs_x256_modl_u8_64(gs_x256_v_u8_64 a, gs_x256_v_u8_64 b, gs_x256_m_64 m, const char *f, int ln) {
+    gs_x256_v_u8_64 gs_r;
+    gs_x256_modl_u8_64_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_modl_i16_64_o(gs_x256_v_i16_64 *gs_o, gs_x256_v_i16_64 a, gs_x256_v_i16_64 b, gs_x256_m_64 m, const char *f, int ln) {
     int16_t aa[4], ba[4], ra[4];
     uint64_t mb = gs_x256_mbits_64(m);
     gs_x256_store_i16_64(aa, a);
@@ -31480,17 +32515,27 @@ GS_X256_SLOW gs_x256_v_i16_64 gs_x256_modl_i16_64(gs_x256_v_i16_64 a, gs_x256_v_
     int64_t t = 0;
     (void)t;
     for (int l = 0; l < 4; l++) ra[l] = (mb >> l) & 1 ? (int16_t)gs_mod_i16(t, aa[l], ba[l], f, ln) : 0;
-    return gs_x256_load_i16_64(ra);
+    { *gs_o = gs_x256_load_i16_64(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_u16_64 gs_x256_modl_u16_64(gs_x256_v_u16_64 a, gs_x256_v_u16_64 b, gs_x256_m_64 m, const char *f, int ln) {
+GS_X256_F gs_x256_v_i16_64 gs_x256_modl_i16_64(gs_x256_v_i16_64 a, gs_x256_v_i16_64 b, gs_x256_m_64 m, const char *f, int ln) {
+    gs_x256_v_i16_64 gs_r;
+    gs_x256_modl_i16_64_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_modl_u16_64_o(gs_x256_v_u16_64 *gs_o, gs_x256_v_u16_64 a, gs_x256_v_u16_64 b, gs_x256_m_64 m, const char *f, int ln) {
     uint16_t aa[4], ba[4], ra[4];
     uint64_t mb = gs_x256_mbits_64(m);
     gs_x256_store_u16_64(aa, a);
     gs_x256_store_u16_64(ba, b);
     for (int l = 0; l < 4; l++) ra[l] = (mb >> l) & 1 ? (uint16_t)gs_mod_u16(aa[l], ba[l], f, ln) : 0;
-    return gs_x256_load_u16_64(ra);
+    { *gs_o = gs_x256_load_u16_64(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_i32_64 gs_x256_modl_i32_64(gs_x256_v_i32_64 a, gs_x256_v_i32_64 b, gs_x256_m_64 m, const char *f, int ln) {
+GS_X256_F gs_x256_v_u16_64 gs_x256_modl_u16_64(gs_x256_v_u16_64 a, gs_x256_v_u16_64 b, gs_x256_m_64 m, const char *f, int ln) {
+    gs_x256_v_u16_64 gs_r;
+    gs_x256_modl_u16_64_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_modl_i32_64_o(gs_x256_v_i32_64 *gs_o, gs_x256_v_i32_64 a, gs_x256_v_i32_64 b, gs_x256_m_64 m, const char *f, int ln) {
     int32_t aa[4], ba[4], ra[4];
     uint64_t mb = gs_x256_mbits_64(m);
     gs_x256_store_i32_64(aa, a);
@@ -31498,17 +32543,27 @@ GS_X256_SLOW gs_x256_v_i32_64 gs_x256_modl_i32_64(gs_x256_v_i32_64 a, gs_x256_v_
     int64_t t = 0;
     (void)t;
     for (int l = 0; l < 4; l++) ra[l] = (mb >> l) & 1 ? (int32_t)gs_mod_i32(t, aa[l], ba[l], f, ln) : 0;
-    return gs_x256_load_i32_64(ra);
+    { *gs_o = gs_x256_load_i32_64(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_u32_64 gs_x256_modl_u32_64(gs_x256_v_u32_64 a, gs_x256_v_u32_64 b, gs_x256_m_64 m, const char *f, int ln) {
+GS_X256_F gs_x256_v_i32_64 gs_x256_modl_i32_64(gs_x256_v_i32_64 a, gs_x256_v_i32_64 b, gs_x256_m_64 m, const char *f, int ln) {
+    gs_x256_v_i32_64 gs_r;
+    gs_x256_modl_i32_64_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_modl_u32_64_o(gs_x256_v_u32_64 *gs_o, gs_x256_v_u32_64 a, gs_x256_v_u32_64 b, gs_x256_m_64 m, const char *f, int ln) {
     uint32_t aa[4], ba[4], ra[4];
     uint64_t mb = gs_x256_mbits_64(m);
     gs_x256_store_u32_64(aa, a);
     gs_x256_store_u32_64(ba, b);
     for (int l = 0; l < 4; l++) ra[l] = (mb >> l) & 1 ? (uint32_t)gs_mod_u32(aa[l], ba[l], f, ln) : 0;
-    return gs_x256_load_u32_64(ra);
+    { *gs_o = gs_x256_load_u32_64(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_i64_64 gs_x256_modl_i64_64(gs_x256_v_i64_64 a, gs_x256_v_i64_64 b, gs_x256_m_64 m, const char *f, int ln) {
+GS_X256_F gs_x256_v_u32_64 gs_x256_modl_u32_64(gs_x256_v_u32_64 a, gs_x256_v_u32_64 b, gs_x256_m_64 m, const char *f, int ln) {
+    gs_x256_v_u32_64 gs_r;
+    gs_x256_modl_u32_64_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_modl_i64_64_o(gs_x256_v_i64_64 *gs_o, gs_x256_v_i64_64 a, gs_x256_v_i64_64 b, gs_x256_m_64 m, const char *f, int ln) {
     int64_t aa[4], ba[4], ra[4];
     uint64_t mb = gs_x256_mbits_64(m);
     gs_x256_store_i64_64(aa, a);
@@ -31516,15 +32571,25 @@ GS_X256_SLOW gs_x256_v_i64_64 gs_x256_modl_i64_64(gs_x256_v_i64_64 a, gs_x256_v_
     int64_t t = 0;
     (void)t;
     for (int l = 0; l < 4; l++) ra[l] = (mb >> l) & 1 ? (int64_t)gs_mod_i64(t, aa[l], ba[l], f, ln) : 0;
-    return gs_x256_load_i64_64(ra);
+    { *gs_o = gs_x256_load_i64_64(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_u64_64 gs_x256_modl_u64_64(gs_x256_v_u64_64 a, gs_x256_v_u64_64 b, gs_x256_m_64 m, const char *f, int ln) {
+GS_X256_F gs_x256_v_i64_64 gs_x256_modl_i64_64(gs_x256_v_i64_64 a, gs_x256_v_i64_64 b, gs_x256_m_64 m, const char *f, int ln) {
+    gs_x256_v_i64_64 gs_r;
+    gs_x256_modl_i64_64_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_modl_u64_64_o(gs_x256_v_u64_64 *gs_o, gs_x256_v_u64_64 a, gs_x256_v_u64_64 b, gs_x256_m_64 m, const char *f, int ln) {
     uint64_t aa[4], ba[4], ra[4];
     uint64_t mb = gs_x256_mbits_64(m);
     gs_x256_store_u64_64(aa, a);
     gs_x256_store_u64_64(ba, b);
     for (int l = 0; l < 4; l++) ra[l] = (mb >> l) & 1 ? (uint64_t)gs_mod_u64(aa[l], ba[l], f, ln) : 0;
-    return gs_x256_load_u64_64(ra);
+    { *gs_o = gs_x256_load_u64_64(ra); return; }
+}
+GS_X256_F gs_x256_v_u64_64 gs_x256_modl_u64_64(gs_x256_v_u64_64 a, gs_x256_v_u64_64 b, gs_x256_m_64 m, const char *f, int ln) {
+    gs_x256_v_u64_64 gs_r;
+    gs_x256_modl_u64_64_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
 }
 GS_X256_F void gs_x256_store_f32_64(void *p, gs_x256_v_f32_64 v) {
     _mm_storeu_ps((float *)(p), v);
@@ -31532,14 +32597,19 @@ GS_X256_F void gs_x256_store_f32_64(void *p, gs_x256_v_f32_64 v) {
 GS_X256_F gs_x256_v_f32_64 gs_x256_load_f32_64(const void *p) {
     return _mm_loadu_ps((const float *)(p));
 }
-GS_X256_SLOW gs_x256_v_f32_64 gs_x256_fmod_f32_64(gs_x256_v_f32_64 a, gs_x256_v_f32_64 b) {
+GS_X256_SLOW void gs_x256_fmod_f32_64_o(gs_x256_v_f32_64 *gs_o, gs_x256_v_f32_64 a, gs_x256_v_f32_64 b) {
     float aa[4];
     float ba[4];
     float ra[4];
     gs_x256_store_f32_64(aa, a);
     gs_x256_store_f32_64(ba, b);
     for (int l = 0; l < 4; l++) ra[l] = fmodf(aa[l], ba[l]);
-    return gs_x256_load_f32_64(ra);
+    { *gs_o = gs_x256_load_f32_64(ra); return; }
+}
+GS_X256_F gs_x256_v_f32_64 gs_x256_fmod_f32_64(gs_x256_v_f32_64 a, gs_x256_v_f32_64 b) {
+    gs_x256_v_f32_64 gs_r;
+    gs_x256_fmod_f32_64_o(&gs_r, a, b);
+    return gs_r;
 }
 GS_X256_F void gs_x256_store_f64_64(void *p, gs_x256_v_f64_64 v) {
     _mm256_storeu_pd((double *)(p), v);
@@ -31547,14 +32617,19 @@ GS_X256_F void gs_x256_store_f64_64(void *p, gs_x256_v_f64_64 v) {
 GS_X256_F gs_x256_v_f64_64 gs_x256_load_f64_64(const void *p) {
     return _mm256_loadu_pd((const double *)(p));
 }
-GS_X256_SLOW gs_x256_v_f64_64 gs_x256_fmod_f64_64(gs_x256_v_f64_64 a, gs_x256_v_f64_64 b) {
+GS_X256_SLOW void gs_x256_fmod_f64_64_o(gs_x256_v_f64_64 *gs_o, gs_x256_v_f64_64 a, gs_x256_v_f64_64 b) {
     double aa[4];
     double ba[4];
     double ra[4];
     gs_x256_store_f64_64(aa, a);
     gs_x256_store_f64_64(ba, b);
     for (int l = 0; l < 4; l++) ra[l] = fmod(aa[l], ba[l]);
-    return gs_x256_load_f64_64(ra);
+    { *gs_o = gs_x256_load_f64_64(ra); return; }
+}
+GS_X256_F gs_x256_v_f64_64 gs_x256_fmod_f64_64(gs_x256_v_f64_64 a, gs_x256_v_f64_64 b) {
+    gs_x256_v_f64_64 gs_r;
+    gs_x256_fmod_f64_64_o(&gs_r, a, b);
+    return gs_r;
 }
 #define gs_x256_lt_i8_64(a, b) gs_x256_gt_i8_64(b, a)
 GS_X256_F gs_x256_m_64 gs_x256_gt_u8_64(gs_x256_v_u8_64 a, gs_x256_v_u8_64 b) {
@@ -32216,12 +33291,17 @@ GS_X256_F gs_x256_v_i32_64 gs_x256_conv_i64_i32_64(gs_x256_v_i64_64 x) {
 #define gs_x256_conv_i64_u32_64 gs_x256_conv_i64_i32_64
 #define gs_x256_conv_i64_i64_64(x) (x)
 #define gs_x256_conv_i64_u64_64(x) (x)
-GS_X256_SLOW gs_x256_v_f32_64 gs_x256_conv_i64_f32_64(gs_x256_v_i64_64 x) {
+GS_X256_SLOW void gs_x256_conv_i64_f32_64_o(gs_x256_v_f32_64 *gs_o, gs_x256_v_i64_64 x) {
     int64_t xa[4];
     float ra[4];
     gs_x256_store_i64_64(xa, x);
     for (int l = 0; l < 4; l++) ra[l] = (float)xa[l];
-    return gs_x256_load_f32_64(ra);
+    { *gs_o = gs_x256_load_f32_64(ra); return; }
+}
+GS_X256_F gs_x256_v_f32_64 gs_x256_conv_i64_f32_64(gs_x256_v_i64_64 x) {
+    gs_x256_v_f32_64 gs_r;
+    gs_x256_conv_i64_f32_64_o(&gs_r, x);
+    return gs_r;
 }
 GS_X256_F gs_x256_v_f64_64 gs_x256_conv_i64_f64_64(gs_x256_v_i64_64 x) {
     return gs_x256_r256i64f64(x);
@@ -32246,131 +33326,216 @@ GS_X256_F gs_x256_v_i32_64 gs_x256_conv_u64_i32_64(gs_x256_v_u64_64 x) {
 #define gs_x256_conv_u64_u32_64 gs_x256_conv_u64_i32_64
 #define gs_x256_conv_u64_i64_64(x) (x)
 #define gs_x256_conv_u64_u64_64(x) (x)
-GS_X256_SLOW gs_x256_v_f32_64 gs_x256_conv_u64_f32_64(gs_x256_v_u64_64 x) {
+GS_X256_SLOW void gs_x256_conv_u64_f32_64_o(gs_x256_v_f32_64 *gs_o, gs_x256_v_u64_64 x) {
     uint64_t xa[4];
     float ra[4];
     gs_x256_store_u64_64(xa, x);
     for (int l = 0; l < 4; l++) ra[l] = (float)xa[l];
-    return gs_x256_load_f32_64(ra);
+    { *gs_o = gs_x256_load_f32_64(ra); return; }
+}
+GS_X256_F gs_x256_v_f32_64 gs_x256_conv_u64_f32_64(gs_x256_v_u64_64 x) {
+    gs_x256_v_f32_64 gs_r;
+    gs_x256_conv_u64_f32_64_o(&gs_r, x);
+    return gs_r;
 }
 GS_X256_F gs_x256_v_f64_64 gs_x256_conv_u64_f64_64(gs_x256_v_u64_64 x) {
     return gs_x256_r256u64f64(x);
 }
-GS_X256_SLOW gs_x256_v_i8_64 gs_x256_conv_f32_i8_64(gs_x256_v_f32_64 x) {
+GS_X256_SLOW void gs_x256_conv_f32_i8_64_o(gs_x256_v_i8_64 *gs_o, gs_x256_v_f32_64 x) {
     float xa[4];
     int8_t ra[4];
     gs_x256_store_f32_64(xa, x);
     for (int l = 0; l < 4; l++) ra[l] = (int8_t)xa[l];
-    return gs_x256_load_i8_64(ra);
+    { *gs_o = gs_x256_load_i8_64(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_u8_64 gs_x256_conv_f32_u8_64(gs_x256_v_f32_64 x) {
+GS_X256_F gs_x256_v_i8_64 gs_x256_conv_f32_i8_64(gs_x256_v_f32_64 x) {
+    gs_x256_v_i8_64 gs_r;
+    gs_x256_conv_f32_i8_64_o(&gs_r, x);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_conv_f32_u8_64_o(gs_x256_v_u8_64 *gs_o, gs_x256_v_f32_64 x) {
     float xa[4];
     uint8_t ra[4];
     gs_x256_store_f32_64(xa, x);
     for (int l = 0; l < 4; l++) ra[l] = (uint8_t)xa[l];
-    return gs_x256_load_u8_64(ra);
+    { *gs_o = gs_x256_load_u8_64(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_i16_64 gs_x256_conv_f32_i16_64(gs_x256_v_f32_64 x) {
+GS_X256_F gs_x256_v_u8_64 gs_x256_conv_f32_u8_64(gs_x256_v_f32_64 x) {
+    gs_x256_v_u8_64 gs_r;
+    gs_x256_conv_f32_u8_64_o(&gs_r, x);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_conv_f32_i16_64_o(gs_x256_v_i16_64 *gs_o, gs_x256_v_f32_64 x) {
     float xa[4];
     int16_t ra[4];
     gs_x256_store_f32_64(xa, x);
     for (int l = 0; l < 4; l++) ra[l] = (int16_t)xa[l];
-    return gs_x256_load_i16_64(ra);
+    { *gs_o = gs_x256_load_i16_64(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_u16_64 gs_x256_conv_f32_u16_64(gs_x256_v_f32_64 x) {
+GS_X256_F gs_x256_v_i16_64 gs_x256_conv_f32_i16_64(gs_x256_v_f32_64 x) {
+    gs_x256_v_i16_64 gs_r;
+    gs_x256_conv_f32_i16_64_o(&gs_r, x);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_conv_f32_u16_64_o(gs_x256_v_u16_64 *gs_o, gs_x256_v_f32_64 x) {
     float xa[4];
     uint16_t ra[4];
     gs_x256_store_f32_64(xa, x);
     for (int l = 0; l < 4; l++) ra[l] = (uint16_t)xa[l];
-    return gs_x256_load_u16_64(ra);
+    { *gs_o = gs_x256_load_u16_64(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_i32_64 gs_x256_conv_f32_i32_64(gs_x256_v_f32_64 x) {
+GS_X256_F gs_x256_v_u16_64 gs_x256_conv_f32_u16_64(gs_x256_v_f32_64 x) {
+    gs_x256_v_u16_64 gs_r;
+    gs_x256_conv_f32_u16_64_o(&gs_r, x);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_conv_f32_i32_64_o(gs_x256_v_i32_64 *gs_o, gs_x256_v_f32_64 x) {
     float xa[4];
     int32_t ra[4];
     gs_x256_store_f32_64(xa, x);
     for (int l = 0; l < 4; l++) ra[l] = (int32_t)xa[l];
-    return gs_x256_load_i32_64(ra);
+    { *gs_o = gs_x256_load_i32_64(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_u32_64 gs_x256_conv_f32_u32_64(gs_x256_v_f32_64 x) {
+GS_X256_F gs_x256_v_i32_64 gs_x256_conv_f32_i32_64(gs_x256_v_f32_64 x) {
+    gs_x256_v_i32_64 gs_r;
+    gs_x256_conv_f32_i32_64_o(&gs_r, x);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_conv_f32_u32_64_o(gs_x256_v_u32_64 *gs_o, gs_x256_v_f32_64 x) {
     float xa[4];
     uint32_t ra[4];
     gs_x256_store_f32_64(xa, x);
     for (int l = 0; l < 4; l++) ra[l] = (uint32_t)xa[l];
-    return gs_x256_load_u32_64(ra);
+    { *gs_o = gs_x256_load_u32_64(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_i64_64 gs_x256_conv_f32_i64_64(gs_x256_v_f32_64 x) {
+GS_X256_F gs_x256_v_u32_64 gs_x256_conv_f32_u32_64(gs_x256_v_f32_64 x) {
+    gs_x256_v_u32_64 gs_r;
+    gs_x256_conv_f32_u32_64_o(&gs_r, x);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_conv_f32_i64_64_o(gs_x256_v_i64_64 *gs_o, gs_x256_v_f32_64 x) {
     float xa[4];
     int64_t ra[4];
     gs_x256_store_f32_64(xa, x);
     for (int l = 0; l < 4; l++) ra[l] = (int64_t)xa[l];
-    return gs_x256_load_i64_64(ra);
+    { *gs_o = gs_x256_load_i64_64(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_u64_64 gs_x256_conv_f32_u64_64(gs_x256_v_f32_64 x) {
+GS_X256_F gs_x256_v_i64_64 gs_x256_conv_f32_i64_64(gs_x256_v_f32_64 x) {
+    gs_x256_v_i64_64 gs_r;
+    gs_x256_conv_f32_i64_64_o(&gs_r, x);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_conv_f32_u64_64_o(gs_x256_v_u64_64 *gs_o, gs_x256_v_f32_64 x) {
     float xa[4];
     uint64_t ra[4];
     gs_x256_store_f32_64(xa, x);
     for (int l = 0; l < 4; l++) ra[l] = (uint64_t)xa[l];
-    return gs_x256_load_u64_64(ra);
+    { *gs_o = gs_x256_load_u64_64(ra); return; }
+}
+GS_X256_F gs_x256_v_u64_64 gs_x256_conv_f32_u64_64(gs_x256_v_f32_64 x) {
+    gs_x256_v_u64_64 gs_r;
+    gs_x256_conv_f32_u64_64_o(&gs_r, x);
+    return gs_r;
 }
 #define gs_x256_conv_f32_f32_64(x) (x)
 GS_X256_F gs_x256_v_f64_64 gs_x256_conv_f32_f64_64(gs_x256_v_f32_64 x) {
     return _mm256_cvtps_pd(_mm_castsi128_ps(_mm_castps_si128(x)));
 }
-GS_X256_SLOW gs_x256_v_i8_64 gs_x256_conv_f64_i8_64(gs_x256_v_f64_64 x) {
+GS_X256_SLOW void gs_x256_conv_f64_i8_64_o(gs_x256_v_i8_64 *gs_o, gs_x256_v_f64_64 x) {
     double xa[4];
     int8_t ra[4];
     gs_x256_store_f64_64(xa, x);
     for (int l = 0; l < 4; l++) ra[l] = (int8_t)xa[l];
-    return gs_x256_load_i8_64(ra);
+    { *gs_o = gs_x256_load_i8_64(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_u8_64 gs_x256_conv_f64_u8_64(gs_x256_v_f64_64 x) {
+GS_X256_F gs_x256_v_i8_64 gs_x256_conv_f64_i8_64(gs_x256_v_f64_64 x) {
+    gs_x256_v_i8_64 gs_r;
+    gs_x256_conv_f64_i8_64_o(&gs_r, x);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_conv_f64_u8_64_o(gs_x256_v_u8_64 *gs_o, gs_x256_v_f64_64 x) {
     double xa[4];
     uint8_t ra[4];
     gs_x256_store_f64_64(xa, x);
     for (int l = 0; l < 4; l++) ra[l] = (uint8_t)xa[l];
-    return gs_x256_load_u8_64(ra);
+    { *gs_o = gs_x256_load_u8_64(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_i16_64 gs_x256_conv_f64_i16_64(gs_x256_v_f64_64 x) {
+GS_X256_F gs_x256_v_u8_64 gs_x256_conv_f64_u8_64(gs_x256_v_f64_64 x) {
+    gs_x256_v_u8_64 gs_r;
+    gs_x256_conv_f64_u8_64_o(&gs_r, x);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_conv_f64_i16_64_o(gs_x256_v_i16_64 *gs_o, gs_x256_v_f64_64 x) {
     double xa[4];
     int16_t ra[4];
     gs_x256_store_f64_64(xa, x);
     for (int l = 0; l < 4; l++) ra[l] = (int16_t)xa[l];
-    return gs_x256_load_i16_64(ra);
+    { *gs_o = gs_x256_load_i16_64(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_u16_64 gs_x256_conv_f64_u16_64(gs_x256_v_f64_64 x) {
+GS_X256_F gs_x256_v_i16_64 gs_x256_conv_f64_i16_64(gs_x256_v_f64_64 x) {
+    gs_x256_v_i16_64 gs_r;
+    gs_x256_conv_f64_i16_64_o(&gs_r, x);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_conv_f64_u16_64_o(gs_x256_v_u16_64 *gs_o, gs_x256_v_f64_64 x) {
     double xa[4];
     uint16_t ra[4];
     gs_x256_store_f64_64(xa, x);
     for (int l = 0; l < 4; l++) ra[l] = (uint16_t)xa[l];
-    return gs_x256_load_u16_64(ra);
+    { *gs_o = gs_x256_load_u16_64(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_i32_64 gs_x256_conv_f64_i32_64(gs_x256_v_f64_64 x) {
+GS_X256_F gs_x256_v_u16_64 gs_x256_conv_f64_u16_64(gs_x256_v_f64_64 x) {
+    gs_x256_v_u16_64 gs_r;
+    gs_x256_conv_f64_u16_64_o(&gs_r, x);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_conv_f64_i32_64_o(gs_x256_v_i32_64 *gs_o, gs_x256_v_f64_64 x) {
     double xa[4];
     int32_t ra[4];
     gs_x256_store_f64_64(xa, x);
     for (int l = 0; l < 4; l++) ra[l] = (int32_t)xa[l];
-    return gs_x256_load_i32_64(ra);
+    { *gs_o = gs_x256_load_i32_64(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_u32_64 gs_x256_conv_f64_u32_64(gs_x256_v_f64_64 x) {
+GS_X256_F gs_x256_v_i32_64 gs_x256_conv_f64_i32_64(gs_x256_v_f64_64 x) {
+    gs_x256_v_i32_64 gs_r;
+    gs_x256_conv_f64_i32_64_o(&gs_r, x);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_conv_f64_u32_64_o(gs_x256_v_u32_64 *gs_o, gs_x256_v_f64_64 x) {
     double xa[4];
     uint32_t ra[4];
     gs_x256_store_f64_64(xa, x);
     for (int l = 0; l < 4; l++) ra[l] = (uint32_t)xa[l];
-    return gs_x256_load_u32_64(ra);
+    { *gs_o = gs_x256_load_u32_64(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_i64_64 gs_x256_conv_f64_i64_64(gs_x256_v_f64_64 x) {
+GS_X256_F gs_x256_v_u32_64 gs_x256_conv_f64_u32_64(gs_x256_v_f64_64 x) {
+    gs_x256_v_u32_64 gs_r;
+    gs_x256_conv_f64_u32_64_o(&gs_r, x);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_conv_f64_i64_64_o(gs_x256_v_i64_64 *gs_o, gs_x256_v_f64_64 x) {
     double xa[4];
     int64_t ra[4];
     gs_x256_store_f64_64(xa, x);
     for (int l = 0; l < 4; l++) ra[l] = (int64_t)xa[l];
-    return gs_x256_load_i64_64(ra);
+    { *gs_o = gs_x256_load_i64_64(ra); return; }
 }
-GS_X256_SLOW gs_x256_v_u64_64 gs_x256_conv_f64_u64_64(gs_x256_v_f64_64 x) {
+GS_X256_F gs_x256_v_i64_64 gs_x256_conv_f64_i64_64(gs_x256_v_f64_64 x) {
+    gs_x256_v_i64_64 gs_r;
+    gs_x256_conv_f64_i64_64_o(&gs_r, x);
+    return gs_r;
+}
+GS_X256_SLOW void gs_x256_conv_f64_u64_64_o(gs_x256_v_u64_64 *gs_o, gs_x256_v_f64_64 x) {
     double xa[4];
     uint64_t ra[4];
     gs_x256_store_f64_64(xa, x);
     for (int l = 0; l < 4; l++) ra[l] = (uint64_t)xa[l];
-    return gs_x256_load_u64_64(ra);
+    { *gs_o = gs_x256_load_u64_64(ra); return; }
+}
+GS_X256_F gs_x256_v_u64_64 gs_x256_conv_f64_u64_64(gs_x256_v_f64_64 x) {
+    gs_x256_v_u64_64 gs_r;
+    gs_x256_conv_f64_u64_64_o(&gs_r, x);
+    return gs_r;
 }
 GS_X256_F gs_x256_v_f32_64 gs_x256_conv_f64_f32_64(gs_x256_v_f64_64 x) {
     __m128i t1 = _mm_castps_si128(_mm256_cvtpd_ps(x));
@@ -32380,12 +33545,17 @@ GS_X256_F gs_x256_v_f32_64 gs_x256_conv_f64_f32_64(gs_x256_v_f64_64 x) {
 GS_X256_F gs_x256_v_i32_64 gs_x256_cvtt_f32_64(gs_x256_v_f32_64 x) {
     return _mm_cvttps_epi32(x);
 }
-GS_X256_SLOW gs_x256_v_i8_64 gs_x256_f2il_f32_i8_64(gs_x256_v_f32_64 x) {
+GS_X256_SLOW void gs_x256_f2il_f32_i8_64_o(gs_x256_v_i8_64 *gs_o, gs_x256_v_f32_64 x) {
     float xa[4];
     int8_t ra[4];
     gs_x256_store_f32_64(xa, x);
     for (int l = 0; l < 4; l++) ra[l] = (int8_t)gs_f2iwrap((double)xa[l]);
-    return gs_x256_load_i8_64(ra);
+    { *gs_o = gs_x256_load_i8_64(ra); return; }
+}
+GS_X256_F gs_x256_v_i8_64 gs_x256_f2il_f32_i8_64(gs_x256_v_f32_64 x) {
+    gs_x256_v_i8_64 gs_r;
+    gs_x256_f2il_f32_i8_64_o(&gs_r, x);
+    return gs_r;
 }
 GS_X256_F gs_x256_v_i8_64 gs_x256_f2i_f32_i8_64(gs_x256_v_f32_64 x) {
     __m128 lo = _mm_set1_ps(-2147483648.0f), hi = _mm_set1_ps(2147483648.0f);
@@ -32393,12 +33563,17 @@ GS_X256_F gs_x256_v_i8_64 gs_x256_f2i_f32_i8_64(gs_x256_v_f32_64 x) {
     return gs_x256_f2il_f32_i8_64(x);
 }
 #define gs_x256_f2i_f32_u8_64 gs_x256_f2i_f32_i8_64
-GS_X256_SLOW gs_x256_v_i16_64 gs_x256_f2il_f32_i16_64(gs_x256_v_f32_64 x) {
+GS_X256_SLOW void gs_x256_f2il_f32_i16_64_o(gs_x256_v_i16_64 *gs_o, gs_x256_v_f32_64 x) {
     float xa[4];
     int16_t ra[4];
     gs_x256_store_f32_64(xa, x);
     for (int l = 0; l < 4; l++) ra[l] = (int16_t)gs_f2iwrap((double)xa[l]);
-    return gs_x256_load_i16_64(ra);
+    { *gs_o = gs_x256_load_i16_64(ra); return; }
+}
+GS_X256_F gs_x256_v_i16_64 gs_x256_f2il_f32_i16_64(gs_x256_v_f32_64 x) {
+    gs_x256_v_i16_64 gs_r;
+    gs_x256_f2il_f32_i16_64_o(&gs_r, x);
+    return gs_r;
 }
 GS_X256_F gs_x256_v_i16_64 gs_x256_f2i_f32_i16_64(gs_x256_v_f32_64 x) {
     __m128 lo = _mm_set1_ps(-2147483648.0f), hi = _mm_set1_ps(2147483648.0f);
@@ -32406,12 +33581,17 @@ GS_X256_F gs_x256_v_i16_64 gs_x256_f2i_f32_i16_64(gs_x256_v_f32_64 x) {
     return gs_x256_f2il_f32_i16_64(x);
 }
 #define gs_x256_f2i_f32_u16_64 gs_x256_f2i_f32_i16_64
-GS_X256_SLOW gs_x256_v_i32_64 gs_x256_f2il_f32_i32_64(gs_x256_v_f32_64 x) {
+GS_X256_SLOW void gs_x256_f2il_f32_i32_64_o(gs_x256_v_i32_64 *gs_o, gs_x256_v_f32_64 x) {
     float xa[4];
     int32_t ra[4];
     gs_x256_store_f32_64(xa, x);
     for (int l = 0; l < 4; l++) ra[l] = (int32_t)gs_f2iwrap((double)xa[l]);
-    return gs_x256_load_i32_64(ra);
+    { *gs_o = gs_x256_load_i32_64(ra); return; }
+}
+GS_X256_F gs_x256_v_i32_64 gs_x256_f2il_f32_i32_64(gs_x256_v_f32_64 x) {
+    gs_x256_v_i32_64 gs_r;
+    gs_x256_f2il_f32_i32_64_o(&gs_r, x);
+    return gs_r;
 }
 GS_X256_F gs_x256_v_i32_64 gs_x256_f2i_f32_i32_64(gs_x256_v_f32_64 x) {
     __m128 lo = _mm_set1_ps(-2147483648.0f), hi = _mm_set1_ps(2147483648.0f);
@@ -32419,12 +33599,17 @@ GS_X256_F gs_x256_v_i32_64 gs_x256_f2i_f32_i32_64(gs_x256_v_f32_64 x) {
     return gs_x256_f2il_f32_i32_64(x);
 }
 #define gs_x256_f2i_f32_u32_64 gs_x256_f2i_f32_i32_64
-GS_X256_SLOW gs_x256_v_i64_64 gs_x256_f2il_f32_i64_64(gs_x256_v_f32_64 x) {
+GS_X256_SLOW void gs_x256_f2il_f32_i64_64_o(gs_x256_v_i64_64 *gs_o, gs_x256_v_f32_64 x) {
     float xa[4];
     int64_t ra[4];
     gs_x256_store_f32_64(xa, x);
     for (int l = 0; l < 4; l++) ra[l] = (int64_t)gs_f2iwrap((double)xa[l]);
-    return gs_x256_load_i64_64(ra);
+    { *gs_o = gs_x256_load_i64_64(ra); return; }
+}
+GS_X256_F gs_x256_v_i64_64 gs_x256_f2il_f32_i64_64(gs_x256_v_f32_64 x) {
+    gs_x256_v_i64_64 gs_r;
+    gs_x256_f2il_f32_i64_64_o(&gs_r, x);
+    return gs_r;
 }
 GS_X256_F gs_x256_v_i64_64 gs_x256_f2i_f32_i64_64(gs_x256_v_f32_64 x) {
     __m128 lo = _mm_set1_ps(-2147483648.0f), hi = _mm_set1_ps(2147483648.0f);
@@ -32432,12 +33617,17 @@ GS_X256_F gs_x256_v_i64_64 gs_x256_f2i_f32_i64_64(gs_x256_v_f32_64 x) {
     return gs_x256_f2il_f32_i64_64(x);
 }
 #define gs_x256_f2i_f32_u64_64 gs_x256_f2i_f32_i64_64
-GS_X256_SLOW gs_x256_v_i8_64 gs_x256_f2il_f64_i8_64(gs_x256_v_f64_64 x) {
+GS_X256_SLOW void gs_x256_f2il_f64_i8_64_o(gs_x256_v_i8_64 *gs_o, gs_x256_v_f64_64 x) {
     double xa[4];
     int8_t ra[4];
     gs_x256_store_f64_64(xa, x);
     for (int l = 0; l < 4; l++) ra[l] = (int8_t)gs_f2iwrap((double)xa[l]);
-    return gs_x256_load_i8_64(ra);
+    { *gs_o = gs_x256_load_i8_64(ra); return; }
+}
+GS_X256_F gs_x256_v_i8_64 gs_x256_f2il_f64_i8_64(gs_x256_v_f64_64 x) {
+    gs_x256_v_i8_64 gs_r;
+    gs_x256_f2il_f64_i8_64_o(&gs_r, x);
+    return gs_r;
 }
 GS_X256_F gs_x256_v_i8_64 gs_x256_f2i_f64_i8_64(gs_x256_v_f64_64 x) {
     __m256d lo = _mm256_set1_pd(-2147483648.0), hi = _mm256_set1_pd(2147483648.0);
@@ -32445,12 +33635,17 @@ GS_X256_F gs_x256_v_i8_64 gs_x256_f2i_f64_i8_64(gs_x256_v_f64_64 x) {
     return gs_x256_f2il_f64_i8_64(x);
 }
 #define gs_x256_f2i_f64_u8_64 gs_x256_f2i_f64_i8_64
-GS_X256_SLOW gs_x256_v_i16_64 gs_x256_f2il_f64_i16_64(gs_x256_v_f64_64 x) {
+GS_X256_SLOW void gs_x256_f2il_f64_i16_64_o(gs_x256_v_i16_64 *gs_o, gs_x256_v_f64_64 x) {
     double xa[4];
     int16_t ra[4];
     gs_x256_store_f64_64(xa, x);
     for (int l = 0; l < 4; l++) ra[l] = (int16_t)gs_f2iwrap((double)xa[l]);
-    return gs_x256_load_i16_64(ra);
+    { *gs_o = gs_x256_load_i16_64(ra); return; }
+}
+GS_X256_F gs_x256_v_i16_64 gs_x256_f2il_f64_i16_64(gs_x256_v_f64_64 x) {
+    gs_x256_v_i16_64 gs_r;
+    gs_x256_f2il_f64_i16_64_o(&gs_r, x);
+    return gs_r;
 }
 GS_X256_F gs_x256_v_i16_64 gs_x256_f2i_f64_i16_64(gs_x256_v_f64_64 x) {
     __m256d lo = _mm256_set1_pd(-2147483648.0), hi = _mm256_set1_pd(2147483648.0);
@@ -32458,12 +33653,17 @@ GS_X256_F gs_x256_v_i16_64 gs_x256_f2i_f64_i16_64(gs_x256_v_f64_64 x) {
     return gs_x256_f2il_f64_i16_64(x);
 }
 #define gs_x256_f2i_f64_u16_64 gs_x256_f2i_f64_i16_64
-GS_X256_SLOW gs_x256_v_i32_64 gs_x256_f2il_f64_i32_64(gs_x256_v_f64_64 x) {
+GS_X256_SLOW void gs_x256_f2il_f64_i32_64_o(gs_x256_v_i32_64 *gs_o, gs_x256_v_f64_64 x) {
     double xa[4];
     int32_t ra[4];
     gs_x256_store_f64_64(xa, x);
     for (int l = 0; l < 4; l++) ra[l] = (int32_t)gs_f2iwrap((double)xa[l]);
-    return gs_x256_load_i32_64(ra);
+    { *gs_o = gs_x256_load_i32_64(ra); return; }
+}
+GS_X256_F gs_x256_v_i32_64 gs_x256_f2il_f64_i32_64(gs_x256_v_f64_64 x) {
+    gs_x256_v_i32_64 gs_r;
+    gs_x256_f2il_f64_i32_64_o(&gs_r, x);
+    return gs_r;
 }
 GS_X256_F gs_x256_v_i32_64 gs_x256_f2i_f64_i32_64(gs_x256_v_f64_64 x) {
     __m256d lo = _mm256_set1_pd(-2147483648.0), hi = _mm256_set1_pd(2147483648.0);
@@ -32471,12 +33671,17 @@ GS_X256_F gs_x256_v_i32_64 gs_x256_f2i_f64_i32_64(gs_x256_v_f64_64 x) {
     return gs_x256_f2il_f64_i32_64(x);
 }
 #define gs_x256_f2i_f64_u32_64 gs_x256_f2i_f64_i32_64
-GS_X256_SLOW gs_x256_v_i64_64 gs_x256_f2il_f64_i64_64(gs_x256_v_f64_64 x) {
+GS_X256_SLOW void gs_x256_f2il_f64_i64_64_o(gs_x256_v_i64_64 *gs_o, gs_x256_v_f64_64 x) {
     double xa[4];
     int64_t ra[4];
     gs_x256_store_f64_64(xa, x);
     for (int l = 0; l < 4; l++) ra[l] = (int64_t)gs_f2iwrap((double)xa[l]);
-    return gs_x256_load_i64_64(ra);
+    { *gs_o = gs_x256_load_i64_64(ra); return; }
+}
+GS_X256_F gs_x256_v_i64_64 gs_x256_f2il_f64_i64_64(gs_x256_v_f64_64 x) {
+    gs_x256_v_i64_64 gs_r;
+    gs_x256_f2il_f64_i64_64_o(&gs_r, x);
+    return gs_r;
 }
 GS_X256_F gs_x256_v_i64_64 gs_x256_f2i_f64_i64_64(gs_x256_v_f64_64 x) {
     __m256d lo = _mm256_set1_pd(-2147483648.0), hi = _mm256_set1_pd(2147483648.0);
@@ -34168,7 +35373,7 @@ GS_X256_F void gs_x256_idx_u64_64(gs_x256_v_u64_64 i, int64_t n, gs_x256_m_64 m,
 #endif
 
 /* ---- 512 bits ---- */
-#if GS_VBITS_BASE == 512 || GS_SIMD >= 2
+#if GS_VBITS_BASE == 512 || GS_SIMD_HAS(2)
 typedef struct { __m512i r0, r1; } gs_x512_s512ix2;
 typedef struct { __m512i r0, r1, r2, r3; } gs_x512_s512ix4;
 typedef struct { __m512i r0, r1, r2, r3, r4, r5, r6, r7; } gs_x512_s512ix8;
@@ -34675,25 +35880,35 @@ GS_X512_F void gs_x512_store_i8_8(void *p, gs_x512_v_i8_8 v) {
 GS_X512_F gs_x512_v_i8_8 gs_x512_load_i8_8(const void *p) {
     return _mm512_loadu_si512((const void *)(p));
 }
-GS_X512_SLOW gs_x512_v_i8_8 gs_x512_div_i8_8(gs_x512_v_i8_8 a, gs_x512_v_i8_8 b) {
+GS_X512_SLOW void gs_x512_div_i8_8_o(gs_x512_v_i8_8 *gs_o, gs_x512_v_i8_8 a, gs_x512_v_i8_8 b) {
     int8_t aa[64];
     int8_t ba[64];
     int8_t ra[64];
     gs_x512_store_i8_8(aa, a);
     gs_x512_store_i8_8(ba, b);
     for (int l = 0; l < 64; l++) ra[l] = (int8_t)(aa[l] / ba[l]);
-    return gs_x512_load_i8_8(ra);
+    { *gs_o = gs_x512_load_i8_8(ra); return; }
+}
+GS_X512_F gs_x512_v_i8_8 gs_x512_div_i8_8(gs_x512_v_i8_8 a, gs_x512_v_i8_8 b) {
+    gs_x512_v_i8_8 gs_r;
+    gs_x512_div_i8_8_o(&gs_r, a, b);
+    return gs_r;
 }
 #define gs_x512_store_u8_8 gs_x512_store_i8_8
 #define gs_x512_load_u8_8 gs_x512_load_i8_8
-GS_X512_SLOW gs_x512_v_u8_8 gs_x512_div_u8_8(gs_x512_v_u8_8 a, gs_x512_v_u8_8 b) {
+GS_X512_SLOW void gs_x512_div_u8_8_o(gs_x512_v_u8_8 *gs_o, gs_x512_v_u8_8 a, gs_x512_v_u8_8 b) {
     uint8_t aa[64];
     uint8_t ba[64];
     uint8_t ra[64];
     gs_x512_store_u8_8(aa, a);
     gs_x512_store_u8_8(ba, b);
     for (int l = 0; l < 64; l++) ra[l] = (uint8_t)(aa[l] / ba[l]);
-    return gs_x512_load_u8_8(ra);
+    { *gs_o = gs_x512_load_u8_8(ra); return; }
+}
+GS_X512_F gs_x512_v_u8_8 gs_x512_div_u8_8(gs_x512_v_u8_8 a, gs_x512_v_u8_8 b) {
+    gs_x512_v_u8_8 gs_r;
+    gs_x512_div_u8_8_o(&gs_r, a, b);
+    return gs_r;
 }
 GS_X512_F void gs_x512_store_i16_8(void *p, gs_x512_v_i16_8 v) {
     _mm512_storeu_si512((void *)(p), v.r0);
@@ -34705,25 +35920,35 @@ GS_X512_F gs_x512_v_i16_8 gs_x512_load_i16_8(const void *p) {
     r.r1 = _mm512_loadu_si512((const void *)((const char *)p + 64));
     return r;
 }
-GS_X512_SLOW gs_x512_v_i16_8 gs_x512_div_i16_8(gs_x512_v_i16_8 a, gs_x512_v_i16_8 b) {
+GS_X512_SLOW void gs_x512_div_i16_8_o(gs_x512_v_i16_8 *gs_o, gs_x512_v_i16_8 a, gs_x512_v_i16_8 b) {
     int16_t aa[64];
     int16_t ba[64];
     int16_t ra[64];
     gs_x512_store_i16_8(aa, a);
     gs_x512_store_i16_8(ba, b);
     for (int l = 0; l < 64; l++) ra[l] = (int16_t)(aa[l] / ba[l]);
-    return gs_x512_load_i16_8(ra);
+    { *gs_o = gs_x512_load_i16_8(ra); return; }
+}
+GS_X512_F gs_x512_v_i16_8 gs_x512_div_i16_8(gs_x512_v_i16_8 a, gs_x512_v_i16_8 b) {
+    gs_x512_v_i16_8 gs_r;
+    gs_x512_div_i16_8_o(&gs_r, a, b);
+    return gs_r;
 }
 #define gs_x512_store_u16_8 gs_x512_store_i16_8
 #define gs_x512_load_u16_8 gs_x512_load_i16_8
-GS_X512_SLOW gs_x512_v_u16_8 gs_x512_div_u16_8(gs_x512_v_u16_8 a, gs_x512_v_u16_8 b) {
+GS_X512_SLOW void gs_x512_div_u16_8_o(gs_x512_v_u16_8 *gs_o, gs_x512_v_u16_8 a, gs_x512_v_u16_8 b) {
     uint16_t aa[64];
     uint16_t ba[64];
     uint16_t ra[64];
     gs_x512_store_u16_8(aa, a);
     gs_x512_store_u16_8(ba, b);
     for (int l = 0; l < 64; l++) ra[l] = (uint16_t)(aa[l] / ba[l]);
-    return gs_x512_load_u16_8(ra);
+    { *gs_o = gs_x512_load_u16_8(ra); return; }
+}
+GS_X512_F gs_x512_v_u16_8 gs_x512_div_u16_8(gs_x512_v_u16_8 a, gs_x512_v_u16_8 b) {
+    gs_x512_v_u16_8 gs_r;
+    gs_x512_div_u16_8_o(&gs_r, a, b);
+    return gs_r;
 }
 GS_X512_F void gs_x512_store_i32_8(void *p, gs_x512_v_i32_8 v) {
     _mm512_storeu_si512((void *)(p), v.r0);
@@ -34739,25 +35964,35 @@ GS_X512_F gs_x512_v_i32_8 gs_x512_load_i32_8(const void *p) {
     r.r3 = _mm512_loadu_si512((const void *)((const char *)p + 192));
     return r;
 }
-GS_X512_SLOW gs_x512_v_i32_8 gs_x512_div_i32_8(gs_x512_v_i32_8 a, gs_x512_v_i32_8 b) {
+GS_X512_SLOW void gs_x512_div_i32_8_o(gs_x512_v_i32_8 *gs_o, gs_x512_v_i32_8 a, gs_x512_v_i32_8 b) {
     int32_t aa[64];
     int32_t ba[64];
     int32_t ra[64];
     gs_x512_store_i32_8(aa, a);
     gs_x512_store_i32_8(ba, b);
     for (int l = 0; l < 64; l++) ra[l] = (int32_t)(aa[l] / ba[l]);
-    return gs_x512_load_i32_8(ra);
+    { *gs_o = gs_x512_load_i32_8(ra); return; }
+}
+GS_X512_F gs_x512_v_i32_8 gs_x512_div_i32_8(gs_x512_v_i32_8 a, gs_x512_v_i32_8 b) {
+    gs_x512_v_i32_8 gs_r;
+    gs_x512_div_i32_8_o(&gs_r, a, b);
+    return gs_r;
 }
 #define gs_x512_store_u32_8 gs_x512_store_i32_8
 #define gs_x512_load_u32_8 gs_x512_load_i32_8
-GS_X512_SLOW gs_x512_v_u32_8 gs_x512_div_u32_8(gs_x512_v_u32_8 a, gs_x512_v_u32_8 b) {
+GS_X512_SLOW void gs_x512_div_u32_8_o(gs_x512_v_u32_8 *gs_o, gs_x512_v_u32_8 a, gs_x512_v_u32_8 b) {
     uint32_t aa[64];
     uint32_t ba[64];
     uint32_t ra[64];
     gs_x512_store_u32_8(aa, a);
     gs_x512_store_u32_8(ba, b);
     for (int l = 0; l < 64; l++) ra[l] = (uint32_t)(aa[l] / ba[l]);
-    return gs_x512_load_u32_8(ra);
+    { *gs_o = gs_x512_load_u32_8(ra); return; }
+}
+GS_X512_F gs_x512_v_u32_8 gs_x512_div_u32_8(gs_x512_v_u32_8 a, gs_x512_v_u32_8 b) {
+    gs_x512_v_u32_8 gs_r;
+    gs_x512_div_u32_8_o(&gs_r, a, b);
+    return gs_r;
 }
 GS_X512_F void gs_x512_store_i64_8(void *p, gs_x512_v_i64_8 v) {
     _mm512_storeu_si512((void *)(p), v.r0);
@@ -34781,25 +36016,35 @@ GS_X512_F gs_x512_v_i64_8 gs_x512_load_i64_8(const void *p) {
     r.r7 = _mm512_loadu_si512((const void *)((const char *)p + 448));
     return r;
 }
-GS_X512_SLOW gs_x512_v_i64_8 gs_x512_div_i64_8(gs_x512_v_i64_8 a, gs_x512_v_i64_8 b) {
+GS_X512_SLOW void gs_x512_div_i64_8_o(gs_x512_v_i64_8 *gs_o, gs_x512_v_i64_8 a, gs_x512_v_i64_8 b) {
     int64_t aa[64];
     int64_t ba[64];
     int64_t ra[64];
     gs_x512_store_i64_8(aa, a);
     gs_x512_store_i64_8(ba, b);
     for (int l = 0; l < 64; l++) ra[l] = (int64_t)(aa[l] / ba[l]);
-    return gs_x512_load_i64_8(ra);
+    { *gs_o = gs_x512_load_i64_8(ra); return; }
+}
+GS_X512_F gs_x512_v_i64_8 gs_x512_div_i64_8(gs_x512_v_i64_8 a, gs_x512_v_i64_8 b) {
+    gs_x512_v_i64_8 gs_r;
+    gs_x512_div_i64_8_o(&gs_r, a, b);
+    return gs_r;
 }
 #define gs_x512_store_u64_8 gs_x512_store_i64_8
 #define gs_x512_load_u64_8 gs_x512_load_i64_8
-GS_X512_SLOW gs_x512_v_u64_8 gs_x512_div_u64_8(gs_x512_v_u64_8 a, gs_x512_v_u64_8 b) {
+GS_X512_SLOW void gs_x512_div_u64_8_o(gs_x512_v_u64_8 *gs_o, gs_x512_v_u64_8 a, gs_x512_v_u64_8 b) {
     uint64_t aa[64];
     uint64_t ba[64];
     uint64_t ra[64];
     gs_x512_store_u64_8(aa, a);
     gs_x512_store_u64_8(ba, b);
     for (int l = 0; l < 64; l++) ra[l] = (uint64_t)(aa[l] / ba[l]);
-    return gs_x512_load_u64_8(ra);
+    { *gs_o = gs_x512_load_u64_8(ra); return; }
+}
+GS_X512_F gs_x512_v_u64_8 gs_x512_div_u64_8(gs_x512_v_u64_8 a, gs_x512_v_u64_8 b) {
+    gs_x512_v_u64_8 gs_r;
+    gs_x512_div_u64_8_o(&gs_r, a, b);
+    return gs_r;
 }
 GS_X512_F gs_x512_v_f32_8 gs_x512_div_f32_8(gs_x512_v_f32_8 a, gs_x512_v_f32_8 b) {
     gs_x512_v_f32_8 r;
@@ -35006,14 +36251,19 @@ GS_X512_F gs_x512_v_i64_8 gs_x512_not_i64_8(gs_x512_v_i64_8 a) {
     return r;
 }
 #define gs_x512_not_u64_8 gs_x512_not_i64_8
-GS_X512_SLOW gs_x512_v_i8_8 gs_x512_shll_i8_8(gs_x512_v_i8_8 a, gs_x512_v_i8_8 n) {
+GS_X512_SLOW void gs_x512_shll_i8_8_o(gs_x512_v_i8_8 *gs_o, gs_x512_v_i8_8 a, gs_x512_v_i8_8 n) {
     int8_t aa[64];
     int8_t na[64];
     int8_t ra[64];
     gs_x512_store_i8_8(aa, a);
     gs_x512_store_i8_8(na, n);
     for (int l = 0; l < 64; l++) ra[l] = (int8_t)((uint8_t)aa[l] << (na[l] & 7));
-    return gs_x512_load_i8_8(ra);
+    { *gs_o = gs_x512_load_i8_8(ra); return; }
+}
+GS_X512_F gs_x512_v_i8_8 gs_x512_shll_i8_8(gs_x512_v_i8_8 a, gs_x512_v_i8_8 n) {
+    gs_x512_v_i8_8 gs_r;
+    gs_x512_shll_i8_8_o(&gs_r, a, n);
+    return gs_r;
 }
 GS_X512_F gs_x512_v_i8_8 gs_x512_shl_i8_8(gs_x512_v_i8_8 a, gs_x512_v_i8_8 n) {
     int8_t c0 = (int8_t)_mm_cvtsi128_si32(_mm512_castsi512_si128(n));
@@ -35053,14 +36303,19 @@ GS_X512_F gs_x512_v_i64_8 gs_x512_shl_i64_8(gs_x512_v_i64_8 a, gs_x512_v_i64_8 b
     return r;
 }
 #define gs_x512_shl_u64_8 gs_x512_shl_i64_8
-GS_X512_SLOW gs_x512_v_i8_8 gs_x512_shrl_i8_8(gs_x512_v_i8_8 a, gs_x512_v_i8_8 n) {
+GS_X512_SLOW void gs_x512_shrl_i8_8_o(gs_x512_v_i8_8 *gs_o, gs_x512_v_i8_8 a, gs_x512_v_i8_8 n) {
     int8_t aa[64];
     int8_t na[64];
     int8_t ra[64];
     gs_x512_store_i8_8(aa, a);
     gs_x512_store_i8_8(na, n);
     for (int l = 0; l < 64; l++) ra[l] = (int8_t)(aa[l] >> (na[l] & 7));
-    return gs_x512_load_i8_8(ra);
+    { *gs_o = gs_x512_load_i8_8(ra); return; }
+}
+GS_X512_F gs_x512_v_i8_8 gs_x512_shrl_i8_8(gs_x512_v_i8_8 a, gs_x512_v_i8_8 n) {
+    gs_x512_v_i8_8 gs_r;
+    gs_x512_shrl_i8_8_o(&gs_r, a, n);
+    return gs_r;
 }
 GS_X512_F gs_x512_v_i8_8 gs_x512_shr_i8_8(gs_x512_v_i8_8 a, gs_x512_v_i8_8 n) {
     int8_t c0 = (int8_t)_mm_cvtsi128_si32(_mm512_castsi512_si128(n));
@@ -35071,14 +36326,19 @@ GS_X512_F gs_x512_v_i8_8 gs_x512_shr_i8_8(gs_x512_v_i8_8 a, gs_x512_v_i8_8 n) {
     __m512i t2 = _mm512_set1_epi8((char)((uint8_t)(0x80 >> (c0 & 7))));
     return _mm512_sub_epi8(_mm512_xor_si512(_mm512_and_si512(_mm512_srl_epi16(a, c), t1), t2), t2);
 }
-GS_X512_SLOW gs_x512_v_u8_8 gs_x512_shrl_u8_8(gs_x512_v_u8_8 a, gs_x512_v_u8_8 n) {
+GS_X512_SLOW void gs_x512_shrl_u8_8_o(gs_x512_v_u8_8 *gs_o, gs_x512_v_u8_8 a, gs_x512_v_u8_8 n) {
     uint8_t aa[64];
     uint8_t na[64];
     uint8_t ra[64];
     gs_x512_store_u8_8(aa, a);
     gs_x512_store_u8_8(na, n);
     for (int l = 0; l < 64; l++) ra[l] = (uint8_t)(aa[l] >> (na[l] & 7));
-    return gs_x512_load_u8_8(ra);
+    { *gs_o = gs_x512_load_u8_8(ra); return; }
+}
+GS_X512_F gs_x512_v_u8_8 gs_x512_shrl_u8_8(gs_x512_v_u8_8 a, gs_x512_v_u8_8 n) {
+    gs_x512_v_u8_8 gs_r;
+    gs_x512_shrl_u8_8_o(&gs_r, a, n);
+    return gs_r;
 }
 GS_X512_F gs_x512_v_u8_8 gs_x512_shr_u8_8(gs_x512_v_u8_8 a, gs_x512_v_u8_8 n) {
     uint8_t c0 = (uint8_t)_mm_cvtsi128_si32(_mm512_castsi512_si128(n));
@@ -35374,12 +36634,17 @@ GS_X512_F gs_x512_v_u32_8 gs_x512_divk_u32_8(gs_x512_v_u32_8 a, uint32_t d) {
     gs_x512_v_f64_8 q = gs_x512_div_f64_8(gs_x512_conv_u32_f64_8(a), gs_x512_splat_f64_8((double)d));
     return gs_x512_conv_i32_u32_8(gs_x512_cvtt_f64_8(q));
 }
-GS_X512_SLOW gs_x512_v_i64_8 gs_x512_divkl_i64_8(gs_x512_v_i64_8 a, int64_t d) {
+GS_X512_SLOW void gs_x512_divkl_i64_8_o(gs_x512_v_i64_8 *gs_o, gs_x512_v_i64_8 a, int64_t d) {
     int64_t aa[64];
     int64_t ra[64];
     gs_x512_store_i64_8(aa, a);
     for (int l = 0; l < 64; l++) ra[l] = (int64_t)(aa[l] / d);
-    return gs_x512_load_i64_8(ra);
+    { *gs_o = gs_x512_load_i64_8(ra); return; }
+}
+GS_X512_F gs_x512_v_i64_8 gs_x512_divkl_i64_8(gs_x512_v_i64_8 a, int64_t d) {
+    gs_x512_v_i64_8 gs_r;
+    gs_x512_divkl_i64_8_o(&gs_r, a, d);
+    return gs_r;
 }
 GS_X512_F gs_x512_v_i64_8 gs_x512_divk_i64_8(gs_x512_v_i64_8 a, int64_t d) {
     if (d > 0 && (d & (d - 1)) == 0) {
@@ -35410,12 +36675,17 @@ GS_X512_F gs_x512_v_i64_8 gs_x512_divk_i64_8(gs_x512_v_i64_8 a, int64_t d) {
     }
     return gs_x512_divkl_i64_8(a, d);
 }
-GS_X512_SLOW gs_x512_v_u64_8 gs_x512_divkl_u64_8(gs_x512_v_u64_8 a, uint64_t d) {
+GS_X512_SLOW void gs_x512_divkl_u64_8_o(gs_x512_v_u64_8 *gs_o, gs_x512_v_u64_8 a, uint64_t d) {
     uint64_t aa[64];
     uint64_t ra[64];
     gs_x512_store_u64_8(aa, a);
     for (int l = 0; l < 64; l++) ra[l] = (uint64_t)(aa[l] / d);
-    return gs_x512_load_u64_8(ra);
+    { *gs_o = gs_x512_load_u64_8(ra); return; }
+}
+GS_X512_F gs_x512_v_u64_8 gs_x512_divkl_u64_8(gs_x512_v_u64_8 a, uint64_t d) {
+    gs_x512_v_u64_8 gs_r;
+    gs_x512_divkl_u64_8_o(&gs_r, a, d);
+    return gs_r;
 }
 GS_X512_F gs_x512_v_u64_8 gs_x512_divk_u64_8(gs_x512_v_u64_8 a, uint64_t d) {
     if (d > 0 && (d & (d - 1)) == 0) {
@@ -35510,71 +36780,111 @@ GS_X512_F gs_x512_v_i64_8 gs_x512_modk_i64_8(gs_x512_v_i64_8 a, int64_t d) {
 GS_X512_F gs_x512_v_u64_8 gs_x512_modk_u64_8(gs_x512_v_u64_8 a, uint64_t d) {
     return gs_x512_sub_u64_8(a, gs_x512_mul_u64_8(gs_x512_divk_u64_8(a, d), gs_x512_splat_u64_8(d)));
 }
-GS_X512_SLOW gs_x512_v_i8_8 gs_x512_divl_i8_8(gs_x512_v_i8_8 a, gs_x512_v_i8_8 b, gs_x512_m_8 m, const char *f, int ln) {
+GS_X512_SLOW void gs_x512_divl_i8_8_o(gs_x512_v_i8_8 *gs_o, gs_x512_v_i8_8 a, gs_x512_v_i8_8 b, gs_x512_m_8 m, const char *f, int ln) {
     int8_t aa[64], ba[64], ra[64];
     uint64_t mb = gs_x512_mbits_8(m);
     gs_x512_store_i8_8(aa, a);
     gs_x512_store_i8_8(ba, b);
     for (int l = 0; l < 64; l++) ra[l] = (mb >> l) & 1 ? (int8_t)gs_div_i8(aa[l], ba[l], f, ln) : 0;
-    return gs_x512_load_i8_8(ra);
+    { *gs_o = gs_x512_load_i8_8(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_u8_8 gs_x512_divl_u8_8(gs_x512_v_u8_8 a, gs_x512_v_u8_8 b, gs_x512_m_8 m, const char *f, int ln) {
+GS_X512_F gs_x512_v_i8_8 gs_x512_divl_i8_8(gs_x512_v_i8_8 a, gs_x512_v_i8_8 b, gs_x512_m_8 m, const char *f, int ln) {
+    gs_x512_v_i8_8 gs_r;
+    gs_x512_divl_i8_8_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_divl_u8_8_o(gs_x512_v_u8_8 *gs_o, gs_x512_v_u8_8 a, gs_x512_v_u8_8 b, gs_x512_m_8 m, const char *f, int ln) {
     uint8_t aa[64], ba[64], ra[64];
     uint64_t mb = gs_x512_mbits_8(m);
     gs_x512_store_u8_8(aa, a);
     gs_x512_store_u8_8(ba, b);
     for (int l = 0; l < 64; l++) ra[l] = (mb >> l) & 1 ? (uint8_t)gs_div_u8(aa[l], ba[l], f, ln) : 0;
-    return gs_x512_load_u8_8(ra);
+    { *gs_o = gs_x512_load_u8_8(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_i16_8 gs_x512_divl_i16_8(gs_x512_v_i16_8 a, gs_x512_v_i16_8 b, gs_x512_m_8 m, const char *f, int ln) {
+GS_X512_F gs_x512_v_u8_8 gs_x512_divl_u8_8(gs_x512_v_u8_8 a, gs_x512_v_u8_8 b, gs_x512_m_8 m, const char *f, int ln) {
+    gs_x512_v_u8_8 gs_r;
+    gs_x512_divl_u8_8_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_divl_i16_8_o(gs_x512_v_i16_8 *gs_o, gs_x512_v_i16_8 a, gs_x512_v_i16_8 b, gs_x512_m_8 m, const char *f, int ln) {
     int16_t aa[64], ba[64], ra[64];
     uint64_t mb = gs_x512_mbits_8(m);
     gs_x512_store_i16_8(aa, a);
     gs_x512_store_i16_8(ba, b);
     for (int l = 0; l < 64; l++) ra[l] = (mb >> l) & 1 ? (int16_t)gs_div_i16(aa[l], ba[l], f, ln) : 0;
-    return gs_x512_load_i16_8(ra);
+    { *gs_o = gs_x512_load_i16_8(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_u16_8 gs_x512_divl_u16_8(gs_x512_v_u16_8 a, gs_x512_v_u16_8 b, gs_x512_m_8 m, const char *f, int ln) {
+GS_X512_F gs_x512_v_i16_8 gs_x512_divl_i16_8(gs_x512_v_i16_8 a, gs_x512_v_i16_8 b, gs_x512_m_8 m, const char *f, int ln) {
+    gs_x512_v_i16_8 gs_r;
+    gs_x512_divl_i16_8_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_divl_u16_8_o(gs_x512_v_u16_8 *gs_o, gs_x512_v_u16_8 a, gs_x512_v_u16_8 b, gs_x512_m_8 m, const char *f, int ln) {
     uint16_t aa[64], ba[64], ra[64];
     uint64_t mb = gs_x512_mbits_8(m);
     gs_x512_store_u16_8(aa, a);
     gs_x512_store_u16_8(ba, b);
     for (int l = 0; l < 64; l++) ra[l] = (mb >> l) & 1 ? (uint16_t)gs_div_u16(aa[l], ba[l], f, ln) : 0;
-    return gs_x512_load_u16_8(ra);
+    { *gs_o = gs_x512_load_u16_8(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_i32_8 gs_x512_divl_i32_8(gs_x512_v_i32_8 a, gs_x512_v_i32_8 b, gs_x512_m_8 m, const char *f, int ln) {
+GS_X512_F gs_x512_v_u16_8 gs_x512_divl_u16_8(gs_x512_v_u16_8 a, gs_x512_v_u16_8 b, gs_x512_m_8 m, const char *f, int ln) {
+    gs_x512_v_u16_8 gs_r;
+    gs_x512_divl_u16_8_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_divl_i32_8_o(gs_x512_v_i32_8 *gs_o, gs_x512_v_i32_8 a, gs_x512_v_i32_8 b, gs_x512_m_8 m, const char *f, int ln) {
     int32_t aa[64], ba[64], ra[64];
     uint64_t mb = gs_x512_mbits_8(m);
     gs_x512_store_i32_8(aa, a);
     gs_x512_store_i32_8(ba, b);
     for (int l = 0; l < 64; l++) ra[l] = (mb >> l) & 1 ? (int32_t)gs_div_i32(aa[l], ba[l], f, ln) : 0;
-    return gs_x512_load_i32_8(ra);
+    { *gs_o = gs_x512_load_i32_8(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_u32_8 gs_x512_divl_u32_8(gs_x512_v_u32_8 a, gs_x512_v_u32_8 b, gs_x512_m_8 m, const char *f, int ln) {
+GS_X512_F gs_x512_v_i32_8 gs_x512_divl_i32_8(gs_x512_v_i32_8 a, gs_x512_v_i32_8 b, gs_x512_m_8 m, const char *f, int ln) {
+    gs_x512_v_i32_8 gs_r;
+    gs_x512_divl_i32_8_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_divl_u32_8_o(gs_x512_v_u32_8 *gs_o, gs_x512_v_u32_8 a, gs_x512_v_u32_8 b, gs_x512_m_8 m, const char *f, int ln) {
     uint32_t aa[64], ba[64], ra[64];
     uint64_t mb = gs_x512_mbits_8(m);
     gs_x512_store_u32_8(aa, a);
     gs_x512_store_u32_8(ba, b);
     for (int l = 0; l < 64; l++) ra[l] = (mb >> l) & 1 ? (uint32_t)gs_div_u32(aa[l], ba[l], f, ln) : 0;
-    return gs_x512_load_u32_8(ra);
+    { *gs_o = gs_x512_load_u32_8(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_i64_8 gs_x512_divl_i64_8(gs_x512_v_i64_8 a, gs_x512_v_i64_8 b, gs_x512_m_8 m, const char *f, int ln) {
+GS_X512_F gs_x512_v_u32_8 gs_x512_divl_u32_8(gs_x512_v_u32_8 a, gs_x512_v_u32_8 b, gs_x512_m_8 m, const char *f, int ln) {
+    gs_x512_v_u32_8 gs_r;
+    gs_x512_divl_u32_8_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_divl_i64_8_o(gs_x512_v_i64_8 *gs_o, gs_x512_v_i64_8 a, gs_x512_v_i64_8 b, gs_x512_m_8 m, const char *f, int ln) {
     int64_t aa[64], ba[64], ra[64];
     uint64_t mb = gs_x512_mbits_8(m);
     gs_x512_store_i64_8(aa, a);
     gs_x512_store_i64_8(ba, b);
     for (int l = 0; l < 64; l++) ra[l] = (mb >> l) & 1 ? (int64_t)gs_div_i64(aa[l], ba[l], f, ln) : 0;
-    return gs_x512_load_i64_8(ra);
+    { *gs_o = gs_x512_load_i64_8(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_u64_8 gs_x512_divl_u64_8(gs_x512_v_u64_8 a, gs_x512_v_u64_8 b, gs_x512_m_8 m, const char *f, int ln) {
+GS_X512_F gs_x512_v_i64_8 gs_x512_divl_i64_8(gs_x512_v_i64_8 a, gs_x512_v_i64_8 b, gs_x512_m_8 m, const char *f, int ln) {
+    gs_x512_v_i64_8 gs_r;
+    gs_x512_divl_i64_8_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_divl_u64_8_o(gs_x512_v_u64_8 *gs_o, gs_x512_v_u64_8 a, gs_x512_v_u64_8 b, gs_x512_m_8 m, const char *f, int ln) {
     uint64_t aa[64], ba[64], ra[64];
     uint64_t mb = gs_x512_mbits_8(m);
     gs_x512_store_u64_8(aa, a);
     gs_x512_store_u64_8(ba, b);
     for (int l = 0; l < 64; l++) ra[l] = (mb >> l) & 1 ? (uint64_t)gs_div_u64(aa[l], ba[l], f, ln) : 0;
-    return gs_x512_load_u64_8(ra);
+    { *gs_o = gs_x512_load_u64_8(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_i8_8 gs_x512_modl_i8_8(gs_x512_v_i8_8 a, gs_x512_v_i8_8 b, gs_x512_m_8 m, const char *f, int ln) {
+GS_X512_F gs_x512_v_u64_8 gs_x512_divl_u64_8(gs_x512_v_u64_8 a, gs_x512_v_u64_8 b, gs_x512_m_8 m, const char *f, int ln) {
+    gs_x512_v_u64_8 gs_r;
+    gs_x512_divl_u64_8_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_modl_i8_8_o(gs_x512_v_i8_8 *gs_o, gs_x512_v_i8_8 a, gs_x512_v_i8_8 b, gs_x512_m_8 m, const char *f, int ln) {
     int8_t aa[64], ba[64], ra[64];
     uint64_t mb = gs_x512_mbits_8(m);
     gs_x512_store_i8_8(aa, a);
@@ -35582,17 +36892,27 @@ GS_X512_SLOW gs_x512_v_i8_8 gs_x512_modl_i8_8(gs_x512_v_i8_8 a, gs_x512_v_i8_8 b
     int64_t t = 0;
     (void)t;
     for (int l = 0; l < 64; l++) ra[l] = (mb >> l) & 1 ? (int8_t)gs_mod_i8(t, aa[l], ba[l], f, ln) : 0;
-    return gs_x512_load_i8_8(ra);
+    { *gs_o = gs_x512_load_i8_8(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_u8_8 gs_x512_modl_u8_8(gs_x512_v_u8_8 a, gs_x512_v_u8_8 b, gs_x512_m_8 m, const char *f, int ln) {
+GS_X512_F gs_x512_v_i8_8 gs_x512_modl_i8_8(gs_x512_v_i8_8 a, gs_x512_v_i8_8 b, gs_x512_m_8 m, const char *f, int ln) {
+    gs_x512_v_i8_8 gs_r;
+    gs_x512_modl_i8_8_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_modl_u8_8_o(gs_x512_v_u8_8 *gs_o, gs_x512_v_u8_8 a, gs_x512_v_u8_8 b, gs_x512_m_8 m, const char *f, int ln) {
     uint8_t aa[64], ba[64], ra[64];
     uint64_t mb = gs_x512_mbits_8(m);
     gs_x512_store_u8_8(aa, a);
     gs_x512_store_u8_8(ba, b);
     for (int l = 0; l < 64; l++) ra[l] = (mb >> l) & 1 ? (uint8_t)gs_mod_u8(aa[l], ba[l], f, ln) : 0;
-    return gs_x512_load_u8_8(ra);
+    { *gs_o = gs_x512_load_u8_8(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_i16_8 gs_x512_modl_i16_8(gs_x512_v_i16_8 a, gs_x512_v_i16_8 b, gs_x512_m_8 m, const char *f, int ln) {
+GS_X512_F gs_x512_v_u8_8 gs_x512_modl_u8_8(gs_x512_v_u8_8 a, gs_x512_v_u8_8 b, gs_x512_m_8 m, const char *f, int ln) {
+    gs_x512_v_u8_8 gs_r;
+    gs_x512_modl_u8_8_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_modl_i16_8_o(gs_x512_v_i16_8 *gs_o, gs_x512_v_i16_8 a, gs_x512_v_i16_8 b, gs_x512_m_8 m, const char *f, int ln) {
     int16_t aa[64], ba[64], ra[64];
     uint64_t mb = gs_x512_mbits_8(m);
     gs_x512_store_i16_8(aa, a);
@@ -35600,17 +36920,27 @@ GS_X512_SLOW gs_x512_v_i16_8 gs_x512_modl_i16_8(gs_x512_v_i16_8 a, gs_x512_v_i16
     int64_t t = 0;
     (void)t;
     for (int l = 0; l < 64; l++) ra[l] = (mb >> l) & 1 ? (int16_t)gs_mod_i16(t, aa[l], ba[l], f, ln) : 0;
-    return gs_x512_load_i16_8(ra);
+    { *gs_o = gs_x512_load_i16_8(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_u16_8 gs_x512_modl_u16_8(gs_x512_v_u16_8 a, gs_x512_v_u16_8 b, gs_x512_m_8 m, const char *f, int ln) {
+GS_X512_F gs_x512_v_i16_8 gs_x512_modl_i16_8(gs_x512_v_i16_8 a, gs_x512_v_i16_8 b, gs_x512_m_8 m, const char *f, int ln) {
+    gs_x512_v_i16_8 gs_r;
+    gs_x512_modl_i16_8_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_modl_u16_8_o(gs_x512_v_u16_8 *gs_o, gs_x512_v_u16_8 a, gs_x512_v_u16_8 b, gs_x512_m_8 m, const char *f, int ln) {
     uint16_t aa[64], ba[64], ra[64];
     uint64_t mb = gs_x512_mbits_8(m);
     gs_x512_store_u16_8(aa, a);
     gs_x512_store_u16_8(ba, b);
     for (int l = 0; l < 64; l++) ra[l] = (mb >> l) & 1 ? (uint16_t)gs_mod_u16(aa[l], ba[l], f, ln) : 0;
-    return gs_x512_load_u16_8(ra);
+    { *gs_o = gs_x512_load_u16_8(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_i32_8 gs_x512_modl_i32_8(gs_x512_v_i32_8 a, gs_x512_v_i32_8 b, gs_x512_m_8 m, const char *f, int ln) {
+GS_X512_F gs_x512_v_u16_8 gs_x512_modl_u16_8(gs_x512_v_u16_8 a, gs_x512_v_u16_8 b, gs_x512_m_8 m, const char *f, int ln) {
+    gs_x512_v_u16_8 gs_r;
+    gs_x512_modl_u16_8_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_modl_i32_8_o(gs_x512_v_i32_8 *gs_o, gs_x512_v_i32_8 a, gs_x512_v_i32_8 b, gs_x512_m_8 m, const char *f, int ln) {
     int32_t aa[64], ba[64], ra[64];
     uint64_t mb = gs_x512_mbits_8(m);
     gs_x512_store_i32_8(aa, a);
@@ -35618,17 +36948,27 @@ GS_X512_SLOW gs_x512_v_i32_8 gs_x512_modl_i32_8(gs_x512_v_i32_8 a, gs_x512_v_i32
     int64_t t = 0;
     (void)t;
     for (int l = 0; l < 64; l++) ra[l] = (mb >> l) & 1 ? (int32_t)gs_mod_i32(t, aa[l], ba[l], f, ln) : 0;
-    return gs_x512_load_i32_8(ra);
+    { *gs_o = gs_x512_load_i32_8(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_u32_8 gs_x512_modl_u32_8(gs_x512_v_u32_8 a, gs_x512_v_u32_8 b, gs_x512_m_8 m, const char *f, int ln) {
+GS_X512_F gs_x512_v_i32_8 gs_x512_modl_i32_8(gs_x512_v_i32_8 a, gs_x512_v_i32_8 b, gs_x512_m_8 m, const char *f, int ln) {
+    gs_x512_v_i32_8 gs_r;
+    gs_x512_modl_i32_8_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_modl_u32_8_o(gs_x512_v_u32_8 *gs_o, gs_x512_v_u32_8 a, gs_x512_v_u32_8 b, gs_x512_m_8 m, const char *f, int ln) {
     uint32_t aa[64], ba[64], ra[64];
     uint64_t mb = gs_x512_mbits_8(m);
     gs_x512_store_u32_8(aa, a);
     gs_x512_store_u32_8(ba, b);
     for (int l = 0; l < 64; l++) ra[l] = (mb >> l) & 1 ? (uint32_t)gs_mod_u32(aa[l], ba[l], f, ln) : 0;
-    return gs_x512_load_u32_8(ra);
+    { *gs_o = gs_x512_load_u32_8(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_i64_8 gs_x512_modl_i64_8(gs_x512_v_i64_8 a, gs_x512_v_i64_8 b, gs_x512_m_8 m, const char *f, int ln) {
+GS_X512_F gs_x512_v_u32_8 gs_x512_modl_u32_8(gs_x512_v_u32_8 a, gs_x512_v_u32_8 b, gs_x512_m_8 m, const char *f, int ln) {
+    gs_x512_v_u32_8 gs_r;
+    gs_x512_modl_u32_8_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_modl_i64_8_o(gs_x512_v_i64_8 *gs_o, gs_x512_v_i64_8 a, gs_x512_v_i64_8 b, gs_x512_m_8 m, const char *f, int ln) {
     int64_t aa[64], ba[64], ra[64];
     uint64_t mb = gs_x512_mbits_8(m);
     gs_x512_store_i64_8(aa, a);
@@ -35636,15 +36976,25 @@ GS_X512_SLOW gs_x512_v_i64_8 gs_x512_modl_i64_8(gs_x512_v_i64_8 a, gs_x512_v_i64
     int64_t t = 0;
     (void)t;
     for (int l = 0; l < 64; l++) ra[l] = (mb >> l) & 1 ? (int64_t)gs_mod_i64(t, aa[l], ba[l], f, ln) : 0;
-    return gs_x512_load_i64_8(ra);
+    { *gs_o = gs_x512_load_i64_8(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_u64_8 gs_x512_modl_u64_8(gs_x512_v_u64_8 a, gs_x512_v_u64_8 b, gs_x512_m_8 m, const char *f, int ln) {
+GS_X512_F gs_x512_v_i64_8 gs_x512_modl_i64_8(gs_x512_v_i64_8 a, gs_x512_v_i64_8 b, gs_x512_m_8 m, const char *f, int ln) {
+    gs_x512_v_i64_8 gs_r;
+    gs_x512_modl_i64_8_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_modl_u64_8_o(gs_x512_v_u64_8 *gs_o, gs_x512_v_u64_8 a, gs_x512_v_u64_8 b, gs_x512_m_8 m, const char *f, int ln) {
     uint64_t aa[64], ba[64], ra[64];
     uint64_t mb = gs_x512_mbits_8(m);
     gs_x512_store_u64_8(aa, a);
     gs_x512_store_u64_8(ba, b);
     for (int l = 0; l < 64; l++) ra[l] = (mb >> l) & 1 ? (uint64_t)gs_mod_u64(aa[l], ba[l], f, ln) : 0;
-    return gs_x512_load_u64_8(ra);
+    { *gs_o = gs_x512_load_u64_8(ra); return; }
+}
+GS_X512_F gs_x512_v_u64_8 gs_x512_modl_u64_8(gs_x512_v_u64_8 a, gs_x512_v_u64_8 b, gs_x512_m_8 m, const char *f, int ln) {
+    gs_x512_v_u64_8 gs_r;
+    gs_x512_modl_u64_8_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
 }
 GS_X512_F void gs_x512_store_f32_8(void *p, gs_x512_v_f32_8 v) {
     _mm512_storeu_ps((float *)(p), v.r0);
@@ -35660,14 +37010,19 @@ GS_X512_F gs_x512_v_f32_8 gs_x512_load_f32_8(const void *p) {
     r.r3 = _mm512_loadu_ps((const float *)((const char *)p + 192));
     return r;
 }
-GS_X512_SLOW gs_x512_v_f32_8 gs_x512_fmod_f32_8(gs_x512_v_f32_8 a, gs_x512_v_f32_8 b) {
+GS_X512_SLOW void gs_x512_fmod_f32_8_o(gs_x512_v_f32_8 *gs_o, gs_x512_v_f32_8 a, gs_x512_v_f32_8 b) {
     float aa[64];
     float ba[64];
     float ra[64];
     gs_x512_store_f32_8(aa, a);
     gs_x512_store_f32_8(ba, b);
     for (int l = 0; l < 64; l++) ra[l] = fmodf(aa[l], ba[l]);
-    return gs_x512_load_f32_8(ra);
+    { *gs_o = gs_x512_load_f32_8(ra); return; }
+}
+GS_X512_F gs_x512_v_f32_8 gs_x512_fmod_f32_8(gs_x512_v_f32_8 a, gs_x512_v_f32_8 b) {
+    gs_x512_v_f32_8 gs_r;
+    gs_x512_fmod_f32_8_o(&gs_r, a, b);
+    return gs_r;
 }
 GS_X512_F void gs_x512_store_f64_8(void *p, gs_x512_v_f64_8 v) {
     _mm512_storeu_pd((double *)(p), v.r0);
@@ -35691,14 +37046,19 @@ GS_X512_F gs_x512_v_f64_8 gs_x512_load_f64_8(const void *p) {
     r.r7 = _mm512_loadu_pd((const double *)((const char *)p + 448));
     return r;
 }
-GS_X512_SLOW gs_x512_v_f64_8 gs_x512_fmod_f64_8(gs_x512_v_f64_8 a, gs_x512_v_f64_8 b) {
+GS_X512_SLOW void gs_x512_fmod_f64_8_o(gs_x512_v_f64_8 *gs_o, gs_x512_v_f64_8 a, gs_x512_v_f64_8 b) {
     double aa[64];
     double ba[64];
     double ra[64];
     gs_x512_store_f64_8(aa, a);
     gs_x512_store_f64_8(ba, b);
     for (int l = 0; l < 64; l++) ra[l] = fmod(aa[l], ba[l]);
-    return gs_x512_load_f64_8(ra);
+    { *gs_o = gs_x512_load_f64_8(ra); return; }
+}
+GS_X512_F gs_x512_v_f64_8 gs_x512_fmod_f64_8(gs_x512_v_f64_8 a, gs_x512_v_f64_8 b) {
+    gs_x512_v_f64_8 gs_r;
+    gs_x512_fmod_f64_8_o(&gs_r, a, b);
+    return gs_r;
 }
 #define gs_x512_lt_i8_8(a, b) gs_x512_gt_i8_8(b, a)
 GS_X512_F gs_x512_m_8 gs_x512_gt_u8_8(gs_x512_v_u8_8 a, gs_x512_v_u8_8 b) {
@@ -36725,61 +38085,101 @@ GS_X512_F gs_x512_v_f64_8 gs_x512_conv_u64_f64_8(gs_x512_v_u64_8 x) {
     r.r7 = _mm512_cvtepu64_pd(x.r7);
     return r;
 }
-GS_X512_SLOW gs_x512_v_i8_8 gs_x512_conv_f32_i8_8(gs_x512_v_f32_8 x) {
+GS_X512_SLOW void gs_x512_conv_f32_i8_8_o(gs_x512_v_i8_8 *gs_o, gs_x512_v_f32_8 x) {
     float xa[64];
     int8_t ra[64];
     gs_x512_store_f32_8(xa, x);
     for (int l = 0; l < 64; l++) ra[l] = (int8_t)xa[l];
-    return gs_x512_load_i8_8(ra);
+    { *gs_o = gs_x512_load_i8_8(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_u8_8 gs_x512_conv_f32_u8_8(gs_x512_v_f32_8 x) {
+GS_X512_F gs_x512_v_i8_8 gs_x512_conv_f32_i8_8(gs_x512_v_f32_8 x) {
+    gs_x512_v_i8_8 gs_r;
+    gs_x512_conv_f32_i8_8_o(&gs_r, x);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_conv_f32_u8_8_o(gs_x512_v_u8_8 *gs_o, gs_x512_v_f32_8 x) {
     float xa[64];
     uint8_t ra[64];
     gs_x512_store_f32_8(xa, x);
     for (int l = 0; l < 64; l++) ra[l] = (uint8_t)xa[l];
-    return gs_x512_load_u8_8(ra);
+    { *gs_o = gs_x512_load_u8_8(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_i16_8 gs_x512_conv_f32_i16_8(gs_x512_v_f32_8 x) {
+GS_X512_F gs_x512_v_u8_8 gs_x512_conv_f32_u8_8(gs_x512_v_f32_8 x) {
+    gs_x512_v_u8_8 gs_r;
+    gs_x512_conv_f32_u8_8_o(&gs_r, x);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_conv_f32_i16_8_o(gs_x512_v_i16_8 *gs_o, gs_x512_v_f32_8 x) {
     float xa[64];
     int16_t ra[64];
     gs_x512_store_f32_8(xa, x);
     for (int l = 0; l < 64; l++) ra[l] = (int16_t)xa[l];
-    return gs_x512_load_i16_8(ra);
+    { *gs_o = gs_x512_load_i16_8(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_u16_8 gs_x512_conv_f32_u16_8(gs_x512_v_f32_8 x) {
+GS_X512_F gs_x512_v_i16_8 gs_x512_conv_f32_i16_8(gs_x512_v_f32_8 x) {
+    gs_x512_v_i16_8 gs_r;
+    gs_x512_conv_f32_i16_8_o(&gs_r, x);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_conv_f32_u16_8_o(gs_x512_v_u16_8 *gs_o, gs_x512_v_f32_8 x) {
     float xa[64];
     uint16_t ra[64];
     gs_x512_store_f32_8(xa, x);
     for (int l = 0; l < 64; l++) ra[l] = (uint16_t)xa[l];
-    return gs_x512_load_u16_8(ra);
+    { *gs_o = gs_x512_load_u16_8(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_i32_8 gs_x512_conv_f32_i32_8(gs_x512_v_f32_8 x) {
+GS_X512_F gs_x512_v_u16_8 gs_x512_conv_f32_u16_8(gs_x512_v_f32_8 x) {
+    gs_x512_v_u16_8 gs_r;
+    gs_x512_conv_f32_u16_8_o(&gs_r, x);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_conv_f32_i32_8_o(gs_x512_v_i32_8 *gs_o, gs_x512_v_f32_8 x) {
     float xa[64];
     int32_t ra[64];
     gs_x512_store_f32_8(xa, x);
     for (int l = 0; l < 64; l++) ra[l] = (int32_t)xa[l];
-    return gs_x512_load_i32_8(ra);
+    { *gs_o = gs_x512_load_i32_8(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_u32_8 gs_x512_conv_f32_u32_8(gs_x512_v_f32_8 x) {
+GS_X512_F gs_x512_v_i32_8 gs_x512_conv_f32_i32_8(gs_x512_v_f32_8 x) {
+    gs_x512_v_i32_8 gs_r;
+    gs_x512_conv_f32_i32_8_o(&gs_r, x);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_conv_f32_u32_8_o(gs_x512_v_u32_8 *gs_o, gs_x512_v_f32_8 x) {
     float xa[64];
     uint32_t ra[64];
     gs_x512_store_f32_8(xa, x);
     for (int l = 0; l < 64; l++) ra[l] = (uint32_t)xa[l];
-    return gs_x512_load_u32_8(ra);
+    { *gs_o = gs_x512_load_u32_8(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_i64_8 gs_x512_conv_f32_i64_8(gs_x512_v_f32_8 x) {
+GS_X512_F gs_x512_v_u32_8 gs_x512_conv_f32_u32_8(gs_x512_v_f32_8 x) {
+    gs_x512_v_u32_8 gs_r;
+    gs_x512_conv_f32_u32_8_o(&gs_r, x);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_conv_f32_i64_8_o(gs_x512_v_i64_8 *gs_o, gs_x512_v_f32_8 x) {
     float xa[64];
     int64_t ra[64];
     gs_x512_store_f32_8(xa, x);
     for (int l = 0; l < 64; l++) ra[l] = (int64_t)xa[l];
-    return gs_x512_load_i64_8(ra);
+    { *gs_o = gs_x512_load_i64_8(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_u64_8 gs_x512_conv_f32_u64_8(gs_x512_v_f32_8 x) {
+GS_X512_F gs_x512_v_i64_8 gs_x512_conv_f32_i64_8(gs_x512_v_f32_8 x) {
+    gs_x512_v_i64_8 gs_r;
+    gs_x512_conv_f32_i64_8_o(&gs_r, x);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_conv_f32_u64_8_o(gs_x512_v_u64_8 *gs_o, gs_x512_v_f32_8 x) {
     float xa[64];
     uint64_t ra[64];
     gs_x512_store_f32_8(xa, x);
     for (int l = 0; l < 64; l++) ra[l] = (uint64_t)xa[l];
-    return gs_x512_load_u64_8(ra);
+    { *gs_o = gs_x512_load_u64_8(ra); return; }
+}
+GS_X512_F gs_x512_v_u64_8 gs_x512_conv_f32_u64_8(gs_x512_v_f32_8 x) {
+    gs_x512_v_u64_8 gs_r;
+    gs_x512_conv_f32_u64_8_o(&gs_r, x);
+    return gs_r;
 }
 #define gs_x512_conv_f32_f32_8(x) (x)
 GS_X512_F gs_x512_v_f64_8 gs_x512_conv_f32_f64_8(gs_x512_v_f32_8 x) {
@@ -36794,61 +38194,101 @@ GS_X512_F gs_x512_v_f64_8 gs_x512_conv_f32_f64_8(gs_x512_v_f32_8 x) {
     r.r7 = _mm512_cvtps_pd(_mm256_castsi256_ps(_mm512_extracti64x4_epi64(_mm512_castps_si512(x.r3), 1)));
     return r;
 }
-GS_X512_SLOW gs_x512_v_i8_8 gs_x512_conv_f64_i8_8(gs_x512_v_f64_8 x) {
+GS_X512_SLOW void gs_x512_conv_f64_i8_8_o(gs_x512_v_i8_8 *gs_o, gs_x512_v_f64_8 x) {
     double xa[64];
     int8_t ra[64];
     gs_x512_store_f64_8(xa, x);
     for (int l = 0; l < 64; l++) ra[l] = (int8_t)xa[l];
-    return gs_x512_load_i8_8(ra);
+    { *gs_o = gs_x512_load_i8_8(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_u8_8 gs_x512_conv_f64_u8_8(gs_x512_v_f64_8 x) {
+GS_X512_F gs_x512_v_i8_8 gs_x512_conv_f64_i8_8(gs_x512_v_f64_8 x) {
+    gs_x512_v_i8_8 gs_r;
+    gs_x512_conv_f64_i8_8_o(&gs_r, x);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_conv_f64_u8_8_o(gs_x512_v_u8_8 *gs_o, gs_x512_v_f64_8 x) {
     double xa[64];
     uint8_t ra[64];
     gs_x512_store_f64_8(xa, x);
     for (int l = 0; l < 64; l++) ra[l] = (uint8_t)xa[l];
-    return gs_x512_load_u8_8(ra);
+    { *gs_o = gs_x512_load_u8_8(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_i16_8 gs_x512_conv_f64_i16_8(gs_x512_v_f64_8 x) {
+GS_X512_F gs_x512_v_u8_8 gs_x512_conv_f64_u8_8(gs_x512_v_f64_8 x) {
+    gs_x512_v_u8_8 gs_r;
+    gs_x512_conv_f64_u8_8_o(&gs_r, x);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_conv_f64_i16_8_o(gs_x512_v_i16_8 *gs_o, gs_x512_v_f64_8 x) {
     double xa[64];
     int16_t ra[64];
     gs_x512_store_f64_8(xa, x);
     for (int l = 0; l < 64; l++) ra[l] = (int16_t)xa[l];
-    return gs_x512_load_i16_8(ra);
+    { *gs_o = gs_x512_load_i16_8(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_u16_8 gs_x512_conv_f64_u16_8(gs_x512_v_f64_8 x) {
+GS_X512_F gs_x512_v_i16_8 gs_x512_conv_f64_i16_8(gs_x512_v_f64_8 x) {
+    gs_x512_v_i16_8 gs_r;
+    gs_x512_conv_f64_i16_8_o(&gs_r, x);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_conv_f64_u16_8_o(gs_x512_v_u16_8 *gs_o, gs_x512_v_f64_8 x) {
     double xa[64];
     uint16_t ra[64];
     gs_x512_store_f64_8(xa, x);
     for (int l = 0; l < 64; l++) ra[l] = (uint16_t)xa[l];
-    return gs_x512_load_u16_8(ra);
+    { *gs_o = gs_x512_load_u16_8(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_i32_8 gs_x512_conv_f64_i32_8(gs_x512_v_f64_8 x) {
+GS_X512_F gs_x512_v_u16_8 gs_x512_conv_f64_u16_8(gs_x512_v_f64_8 x) {
+    gs_x512_v_u16_8 gs_r;
+    gs_x512_conv_f64_u16_8_o(&gs_r, x);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_conv_f64_i32_8_o(gs_x512_v_i32_8 *gs_o, gs_x512_v_f64_8 x) {
     double xa[64];
     int32_t ra[64];
     gs_x512_store_f64_8(xa, x);
     for (int l = 0; l < 64; l++) ra[l] = (int32_t)xa[l];
-    return gs_x512_load_i32_8(ra);
+    { *gs_o = gs_x512_load_i32_8(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_u32_8 gs_x512_conv_f64_u32_8(gs_x512_v_f64_8 x) {
+GS_X512_F gs_x512_v_i32_8 gs_x512_conv_f64_i32_8(gs_x512_v_f64_8 x) {
+    gs_x512_v_i32_8 gs_r;
+    gs_x512_conv_f64_i32_8_o(&gs_r, x);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_conv_f64_u32_8_o(gs_x512_v_u32_8 *gs_o, gs_x512_v_f64_8 x) {
     double xa[64];
     uint32_t ra[64];
     gs_x512_store_f64_8(xa, x);
     for (int l = 0; l < 64; l++) ra[l] = (uint32_t)xa[l];
-    return gs_x512_load_u32_8(ra);
+    { *gs_o = gs_x512_load_u32_8(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_i64_8 gs_x512_conv_f64_i64_8(gs_x512_v_f64_8 x) {
+GS_X512_F gs_x512_v_u32_8 gs_x512_conv_f64_u32_8(gs_x512_v_f64_8 x) {
+    gs_x512_v_u32_8 gs_r;
+    gs_x512_conv_f64_u32_8_o(&gs_r, x);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_conv_f64_i64_8_o(gs_x512_v_i64_8 *gs_o, gs_x512_v_f64_8 x) {
     double xa[64];
     int64_t ra[64];
     gs_x512_store_f64_8(xa, x);
     for (int l = 0; l < 64; l++) ra[l] = (int64_t)xa[l];
-    return gs_x512_load_i64_8(ra);
+    { *gs_o = gs_x512_load_i64_8(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_u64_8 gs_x512_conv_f64_u64_8(gs_x512_v_f64_8 x) {
+GS_X512_F gs_x512_v_i64_8 gs_x512_conv_f64_i64_8(gs_x512_v_f64_8 x) {
+    gs_x512_v_i64_8 gs_r;
+    gs_x512_conv_f64_i64_8_o(&gs_r, x);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_conv_f64_u64_8_o(gs_x512_v_u64_8 *gs_o, gs_x512_v_f64_8 x) {
     double xa[64];
     uint64_t ra[64];
     gs_x512_store_f64_8(xa, x);
     for (int l = 0; l < 64; l++) ra[l] = (uint64_t)xa[l];
-    return gs_x512_load_u64_8(ra);
+    { *gs_o = gs_x512_load_u64_8(ra); return; }
+}
+GS_X512_F gs_x512_v_u64_8 gs_x512_conv_f64_u64_8(gs_x512_v_f64_8 x) {
+    gs_x512_v_u64_8 gs_r;
+    gs_x512_conv_f64_u64_8_o(&gs_r, x);
+    return gs_r;
 }
 GS_X512_F gs_x512_v_f32_8 gs_x512_conv_f64_f32_8(gs_x512_v_f64_8 x) {
     __m256i t1 = _mm256_castps_si256(_mm512_cvtpd_ps(x.r0));
@@ -36879,12 +38319,17 @@ GS_X512_F gs_x512_v_i32_8 gs_x512_cvtt_f32_8(gs_x512_v_f32_8 x) {
     r.r3 = _mm512_cvttps_epi32(x.r3);
     return r;
 }
-GS_X512_SLOW gs_x512_v_i8_8 gs_x512_f2il_f32_i8_8(gs_x512_v_f32_8 x) {
+GS_X512_SLOW void gs_x512_f2il_f32_i8_8_o(gs_x512_v_i8_8 *gs_o, gs_x512_v_f32_8 x) {
     float xa[64];
     int8_t ra[64];
     gs_x512_store_f32_8(xa, x);
     for (int l = 0; l < 64; l++) ra[l] = (int8_t)gs_f2iwrap((double)xa[l]);
-    return gs_x512_load_i8_8(ra);
+    { *gs_o = gs_x512_load_i8_8(ra); return; }
+}
+GS_X512_F gs_x512_v_i8_8 gs_x512_f2il_f32_i8_8(gs_x512_v_f32_8 x) {
+    gs_x512_v_i8_8 gs_r;
+    gs_x512_f2il_f32_i8_8_o(&gs_r, x);
+    return gs_r;
 }
 GS_X512_F gs_x512_v_i8_8 gs_x512_f2i_f32_i8_8(gs_x512_v_f32_8 x) {
     __m512 lo = _mm512_set1_ps(-2147483648.0f), hi = _mm512_set1_ps(2147483648.0f);
@@ -36892,12 +38337,17 @@ GS_X512_F gs_x512_v_i8_8 gs_x512_f2i_f32_i8_8(gs_x512_v_f32_8 x) {
     return gs_x512_f2il_f32_i8_8(x);
 }
 #define gs_x512_f2i_f32_u8_8 gs_x512_f2i_f32_i8_8
-GS_X512_SLOW gs_x512_v_i16_8 gs_x512_f2il_f32_i16_8(gs_x512_v_f32_8 x) {
+GS_X512_SLOW void gs_x512_f2il_f32_i16_8_o(gs_x512_v_i16_8 *gs_o, gs_x512_v_f32_8 x) {
     float xa[64];
     int16_t ra[64];
     gs_x512_store_f32_8(xa, x);
     for (int l = 0; l < 64; l++) ra[l] = (int16_t)gs_f2iwrap((double)xa[l]);
-    return gs_x512_load_i16_8(ra);
+    { *gs_o = gs_x512_load_i16_8(ra); return; }
+}
+GS_X512_F gs_x512_v_i16_8 gs_x512_f2il_f32_i16_8(gs_x512_v_f32_8 x) {
+    gs_x512_v_i16_8 gs_r;
+    gs_x512_f2il_f32_i16_8_o(&gs_r, x);
+    return gs_r;
 }
 GS_X512_F gs_x512_v_i16_8 gs_x512_f2i_f32_i16_8(gs_x512_v_f32_8 x) {
     __m512 lo = _mm512_set1_ps(-2147483648.0f), hi = _mm512_set1_ps(2147483648.0f);
@@ -36905,12 +38355,17 @@ GS_X512_F gs_x512_v_i16_8 gs_x512_f2i_f32_i16_8(gs_x512_v_f32_8 x) {
     return gs_x512_f2il_f32_i16_8(x);
 }
 #define gs_x512_f2i_f32_u16_8 gs_x512_f2i_f32_i16_8
-GS_X512_SLOW gs_x512_v_i32_8 gs_x512_f2il_f32_i32_8(gs_x512_v_f32_8 x) {
+GS_X512_SLOW void gs_x512_f2il_f32_i32_8_o(gs_x512_v_i32_8 *gs_o, gs_x512_v_f32_8 x) {
     float xa[64];
     int32_t ra[64];
     gs_x512_store_f32_8(xa, x);
     for (int l = 0; l < 64; l++) ra[l] = (int32_t)gs_f2iwrap((double)xa[l]);
-    return gs_x512_load_i32_8(ra);
+    { *gs_o = gs_x512_load_i32_8(ra); return; }
+}
+GS_X512_F gs_x512_v_i32_8 gs_x512_f2il_f32_i32_8(gs_x512_v_f32_8 x) {
+    gs_x512_v_i32_8 gs_r;
+    gs_x512_f2il_f32_i32_8_o(&gs_r, x);
+    return gs_r;
 }
 GS_X512_F gs_x512_v_i32_8 gs_x512_f2i_f32_i32_8(gs_x512_v_f32_8 x) {
     __m512 lo = _mm512_set1_ps(-2147483648.0f), hi = _mm512_set1_ps(2147483648.0f);
@@ -36918,12 +38373,17 @@ GS_X512_F gs_x512_v_i32_8 gs_x512_f2i_f32_i32_8(gs_x512_v_f32_8 x) {
     return gs_x512_f2il_f32_i32_8(x);
 }
 #define gs_x512_f2i_f32_u32_8 gs_x512_f2i_f32_i32_8
-GS_X512_SLOW gs_x512_v_i64_8 gs_x512_f2il_f32_i64_8(gs_x512_v_f32_8 x) {
+GS_X512_SLOW void gs_x512_f2il_f32_i64_8_o(gs_x512_v_i64_8 *gs_o, gs_x512_v_f32_8 x) {
     float xa[64];
     int64_t ra[64];
     gs_x512_store_f32_8(xa, x);
     for (int l = 0; l < 64; l++) ra[l] = (int64_t)gs_f2iwrap((double)xa[l]);
-    return gs_x512_load_i64_8(ra);
+    { *gs_o = gs_x512_load_i64_8(ra); return; }
+}
+GS_X512_F gs_x512_v_i64_8 gs_x512_f2il_f32_i64_8(gs_x512_v_f32_8 x) {
+    gs_x512_v_i64_8 gs_r;
+    gs_x512_f2il_f32_i64_8_o(&gs_r, x);
+    return gs_r;
 }
 GS_X512_F gs_x512_v_i64_8 gs_x512_f2i_f32_i64_8(gs_x512_v_f32_8 x) {
     __m512 lo = _mm512_set1_ps(-2147483648.0f), hi = _mm512_set1_ps(2147483648.0f);
@@ -36931,12 +38391,17 @@ GS_X512_F gs_x512_v_i64_8 gs_x512_f2i_f32_i64_8(gs_x512_v_f32_8 x) {
     return gs_x512_f2il_f32_i64_8(x);
 }
 #define gs_x512_f2i_f32_u64_8 gs_x512_f2i_f32_i64_8
-GS_X512_SLOW gs_x512_v_i8_8 gs_x512_f2il_f64_i8_8(gs_x512_v_f64_8 x) {
+GS_X512_SLOW void gs_x512_f2il_f64_i8_8_o(gs_x512_v_i8_8 *gs_o, gs_x512_v_f64_8 x) {
     double xa[64];
     int8_t ra[64];
     gs_x512_store_f64_8(xa, x);
     for (int l = 0; l < 64; l++) ra[l] = (int8_t)gs_f2iwrap((double)xa[l]);
-    return gs_x512_load_i8_8(ra);
+    { *gs_o = gs_x512_load_i8_8(ra); return; }
+}
+GS_X512_F gs_x512_v_i8_8 gs_x512_f2il_f64_i8_8(gs_x512_v_f64_8 x) {
+    gs_x512_v_i8_8 gs_r;
+    gs_x512_f2il_f64_i8_8_o(&gs_r, x);
+    return gs_r;
 }
 GS_X512_F gs_x512_v_i8_8 gs_x512_f2i_f64_i8_8(gs_x512_v_f64_8 x) {
     __m512d lo = _mm512_set1_pd(-2147483648.0), hi = _mm512_set1_pd(2147483648.0);
@@ -36944,12 +38409,17 @@ GS_X512_F gs_x512_v_i8_8 gs_x512_f2i_f64_i8_8(gs_x512_v_f64_8 x) {
     return gs_x512_f2il_f64_i8_8(x);
 }
 #define gs_x512_f2i_f64_u8_8 gs_x512_f2i_f64_i8_8
-GS_X512_SLOW gs_x512_v_i16_8 gs_x512_f2il_f64_i16_8(gs_x512_v_f64_8 x) {
+GS_X512_SLOW void gs_x512_f2il_f64_i16_8_o(gs_x512_v_i16_8 *gs_o, gs_x512_v_f64_8 x) {
     double xa[64];
     int16_t ra[64];
     gs_x512_store_f64_8(xa, x);
     for (int l = 0; l < 64; l++) ra[l] = (int16_t)gs_f2iwrap((double)xa[l]);
-    return gs_x512_load_i16_8(ra);
+    { *gs_o = gs_x512_load_i16_8(ra); return; }
+}
+GS_X512_F gs_x512_v_i16_8 gs_x512_f2il_f64_i16_8(gs_x512_v_f64_8 x) {
+    gs_x512_v_i16_8 gs_r;
+    gs_x512_f2il_f64_i16_8_o(&gs_r, x);
+    return gs_r;
 }
 GS_X512_F gs_x512_v_i16_8 gs_x512_f2i_f64_i16_8(gs_x512_v_f64_8 x) {
     __m512d lo = _mm512_set1_pd(-2147483648.0), hi = _mm512_set1_pd(2147483648.0);
@@ -36957,12 +38427,17 @@ GS_X512_F gs_x512_v_i16_8 gs_x512_f2i_f64_i16_8(gs_x512_v_f64_8 x) {
     return gs_x512_f2il_f64_i16_8(x);
 }
 #define gs_x512_f2i_f64_u16_8 gs_x512_f2i_f64_i16_8
-GS_X512_SLOW gs_x512_v_i32_8 gs_x512_f2il_f64_i32_8(gs_x512_v_f64_8 x) {
+GS_X512_SLOW void gs_x512_f2il_f64_i32_8_o(gs_x512_v_i32_8 *gs_o, gs_x512_v_f64_8 x) {
     double xa[64];
     int32_t ra[64];
     gs_x512_store_f64_8(xa, x);
     for (int l = 0; l < 64; l++) ra[l] = (int32_t)gs_f2iwrap((double)xa[l]);
-    return gs_x512_load_i32_8(ra);
+    { *gs_o = gs_x512_load_i32_8(ra); return; }
+}
+GS_X512_F gs_x512_v_i32_8 gs_x512_f2il_f64_i32_8(gs_x512_v_f64_8 x) {
+    gs_x512_v_i32_8 gs_r;
+    gs_x512_f2il_f64_i32_8_o(&gs_r, x);
+    return gs_r;
 }
 GS_X512_F gs_x512_v_i32_8 gs_x512_f2i_f64_i32_8(gs_x512_v_f64_8 x) {
     __m512d lo = _mm512_set1_pd(-2147483648.0), hi = _mm512_set1_pd(2147483648.0);
@@ -36970,12 +38445,17 @@ GS_X512_F gs_x512_v_i32_8 gs_x512_f2i_f64_i32_8(gs_x512_v_f64_8 x) {
     return gs_x512_f2il_f64_i32_8(x);
 }
 #define gs_x512_f2i_f64_u32_8 gs_x512_f2i_f64_i32_8
-GS_X512_SLOW gs_x512_v_i64_8 gs_x512_f2il_f64_i64_8(gs_x512_v_f64_8 x) {
+GS_X512_SLOW void gs_x512_f2il_f64_i64_8_o(gs_x512_v_i64_8 *gs_o, gs_x512_v_f64_8 x) {
     double xa[64];
     int64_t ra[64];
     gs_x512_store_f64_8(xa, x);
     for (int l = 0; l < 64; l++) ra[l] = (int64_t)gs_f2iwrap((double)xa[l]);
-    return gs_x512_load_i64_8(ra);
+    { *gs_o = gs_x512_load_i64_8(ra); return; }
+}
+GS_X512_F gs_x512_v_i64_8 gs_x512_f2il_f64_i64_8(gs_x512_v_f64_8 x) {
+    gs_x512_v_i64_8 gs_r;
+    gs_x512_f2il_f64_i64_8_o(&gs_r, x);
+    return gs_r;
 }
 GS_X512_F gs_x512_v_i64_8 gs_x512_f2i_f64_i64_8(gs_x512_v_f64_8 x) {
     __m512d lo = _mm512_set1_pd(-2147483648.0), hi = _mm512_set1_pd(2147483648.0);
@@ -38787,25 +40267,35 @@ GS_X512_F void gs_x512_store_i8_16(void *p, gs_x512_v_i8_16 v) {
 GS_X512_F gs_x512_v_i8_16 gs_x512_load_i8_16(const void *p) {
     return _mm256_loadu_si256((const __m256i *)(p));
 }
-GS_X512_SLOW gs_x512_v_i8_16 gs_x512_div_i8_16(gs_x512_v_i8_16 a, gs_x512_v_i8_16 b) {
+GS_X512_SLOW void gs_x512_div_i8_16_o(gs_x512_v_i8_16 *gs_o, gs_x512_v_i8_16 a, gs_x512_v_i8_16 b) {
     int8_t aa[32];
     int8_t ba[32];
     int8_t ra[32];
     gs_x512_store_i8_16(aa, a);
     gs_x512_store_i8_16(ba, b);
     for (int l = 0; l < 32; l++) ra[l] = (int8_t)(aa[l] / ba[l]);
-    return gs_x512_load_i8_16(ra);
+    { *gs_o = gs_x512_load_i8_16(ra); return; }
+}
+GS_X512_F gs_x512_v_i8_16 gs_x512_div_i8_16(gs_x512_v_i8_16 a, gs_x512_v_i8_16 b) {
+    gs_x512_v_i8_16 gs_r;
+    gs_x512_div_i8_16_o(&gs_r, a, b);
+    return gs_r;
 }
 #define gs_x512_store_u8_16 gs_x512_store_i8_16
 #define gs_x512_load_u8_16 gs_x512_load_i8_16
-GS_X512_SLOW gs_x512_v_u8_16 gs_x512_div_u8_16(gs_x512_v_u8_16 a, gs_x512_v_u8_16 b) {
+GS_X512_SLOW void gs_x512_div_u8_16_o(gs_x512_v_u8_16 *gs_o, gs_x512_v_u8_16 a, gs_x512_v_u8_16 b) {
     uint8_t aa[32];
     uint8_t ba[32];
     uint8_t ra[32];
     gs_x512_store_u8_16(aa, a);
     gs_x512_store_u8_16(ba, b);
     for (int l = 0; l < 32; l++) ra[l] = (uint8_t)(aa[l] / ba[l]);
-    return gs_x512_load_u8_16(ra);
+    { *gs_o = gs_x512_load_u8_16(ra); return; }
+}
+GS_X512_F gs_x512_v_u8_16 gs_x512_div_u8_16(gs_x512_v_u8_16 a, gs_x512_v_u8_16 b) {
+    gs_x512_v_u8_16 gs_r;
+    gs_x512_div_u8_16_o(&gs_r, a, b);
+    return gs_r;
 }
 GS_X512_F void gs_x512_store_i16_16(void *p, gs_x512_v_i16_16 v) {
     _mm512_storeu_si512((void *)(p), v);
@@ -38813,25 +40303,35 @@ GS_X512_F void gs_x512_store_i16_16(void *p, gs_x512_v_i16_16 v) {
 GS_X512_F gs_x512_v_i16_16 gs_x512_load_i16_16(const void *p) {
     return _mm512_loadu_si512((const void *)(p));
 }
-GS_X512_SLOW gs_x512_v_i16_16 gs_x512_div_i16_16(gs_x512_v_i16_16 a, gs_x512_v_i16_16 b) {
+GS_X512_SLOW void gs_x512_div_i16_16_o(gs_x512_v_i16_16 *gs_o, gs_x512_v_i16_16 a, gs_x512_v_i16_16 b) {
     int16_t aa[32];
     int16_t ba[32];
     int16_t ra[32];
     gs_x512_store_i16_16(aa, a);
     gs_x512_store_i16_16(ba, b);
     for (int l = 0; l < 32; l++) ra[l] = (int16_t)(aa[l] / ba[l]);
-    return gs_x512_load_i16_16(ra);
+    { *gs_o = gs_x512_load_i16_16(ra); return; }
+}
+GS_X512_F gs_x512_v_i16_16 gs_x512_div_i16_16(gs_x512_v_i16_16 a, gs_x512_v_i16_16 b) {
+    gs_x512_v_i16_16 gs_r;
+    gs_x512_div_i16_16_o(&gs_r, a, b);
+    return gs_r;
 }
 #define gs_x512_store_u16_16 gs_x512_store_i16_16
 #define gs_x512_load_u16_16 gs_x512_load_i16_16
-GS_X512_SLOW gs_x512_v_u16_16 gs_x512_div_u16_16(gs_x512_v_u16_16 a, gs_x512_v_u16_16 b) {
+GS_X512_SLOW void gs_x512_div_u16_16_o(gs_x512_v_u16_16 *gs_o, gs_x512_v_u16_16 a, gs_x512_v_u16_16 b) {
     uint16_t aa[32];
     uint16_t ba[32];
     uint16_t ra[32];
     gs_x512_store_u16_16(aa, a);
     gs_x512_store_u16_16(ba, b);
     for (int l = 0; l < 32; l++) ra[l] = (uint16_t)(aa[l] / ba[l]);
-    return gs_x512_load_u16_16(ra);
+    { *gs_o = gs_x512_load_u16_16(ra); return; }
+}
+GS_X512_F gs_x512_v_u16_16 gs_x512_div_u16_16(gs_x512_v_u16_16 a, gs_x512_v_u16_16 b) {
+    gs_x512_v_u16_16 gs_r;
+    gs_x512_div_u16_16_o(&gs_r, a, b);
+    return gs_r;
 }
 GS_X512_F void gs_x512_store_i32_16(void *p, gs_x512_v_i32_16 v) {
     _mm512_storeu_si512((void *)(p), v.r0);
@@ -38843,25 +40343,35 @@ GS_X512_F gs_x512_v_i32_16 gs_x512_load_i32_16(const void *p) {
     r.r1 = _mm512_loadu_si512((const void *)((const char *)p + 64));
     return r;
 }
-GS_X512_SLOW gs_x512_v_i32_16 gs_x512_div_i32_16(gs_x512_v_i32_16 a, gs_x512_v_i32_16 b) {
+GS_X512_SLOW void gs_x512_div_i32_16_o(gs_x512_v_i32_16 *gs_o, gs_x512_v_i32_16 a, gs_x512_v_i32_16 b) {
     int32_t aa[32];
     int32_t ba[32];
     int32_t ra[32];
     gs_x512_store_i32_16(aa, a);
     gs_x512_store_i32_16(ba, b);
     for (int l = 0; l < 32; l++) ra[l] = (int32_t)(aa[l] / ba[l]);
-    return gs_x512_load_i32_16(ra);
+    { *gs_o = gs_x512_load_i32_16(ra); return; }
+}
+GS_X512_F gs_x512_v_i32_16 gs_x512_div_i32_16(gs_x512_v_i32_16 a, gs_x512_v_i32_16 b) {
+    gs_x512_v_i32_16 gs_r;
+    gs_x512_div_i32_16_o(&gs_r, a, b);
+    return gs_r;
 }
 #define gs_x512_store_u32_16 gs_x512_store_i32_16
 #define gs_x512_load_u32_16 gs_x512_load_i32_16
-GS_X512_SLOW gs_x512_v_u32_16 gs_x512_div_u32_16(gs_x512_v_u32_16 a, gs_x512_v_u32_16 b) {
+GS_X512_SLOW void gs_x512_div_u32_16_o(gs_x512_v_u32_16 *gs_o, gs_x512_v_u32_16 a, gs_x512_v_u32_16 b) {
     uint32_t aa[32];
     uint32_t ba[32];
     uint32_t ra[32];
     gs_x512_store_u32_16(aa, a);
     gs_x512_store_u32_16(ba, b);
     for (int l = 0; l < 32; l++) ra[l] = (uint32_t)(aa[l] / ba[l]);
-    return gs_x512_load_u32_16(ra);
+    { *gs_o = gs_x512_load_u32_16(ra); return; }
+}
+GS_X512_F gs_x512_v_u32_16 gs_x512_div_u32_16(gs_x512_v_u32_16 a, gs_x512_v_u32_16 b) {
+    gs_x512_v_u32_16 gs_r;
+    gs_x512_div_u32_16_o(&gs_r, a, b);
+    return gs_r;
 }
 GS_X512_F void gs_x512_store_i64_16(void *p, gs_x512_v_i64_16 v) {
     _mm512_storeu_si512((void *)(p), v.r0);
@@ -38877,25 +40387,35 @@ GS_X512_F gs_x512_v_i64_16 gs_x512_load_i64_16(const void *p) {
     r.r3 = _mm512_loadu_si512((const void *)((const char *)p + 192));
     return r;
 }
-GS_X512_SLOW gs_x512_v_i64_16 gs_x512_div_i64_16(gs_x512_v_i64_16 a, gs_x512_v_i64_16 b) {
+GS_X512_SLOW void gs_x512_div_i64_16_o(gs_x512_v_i64_16 *gs_o, gs_x512_v_i64_16 a, gs_x512_v_i64_16 b) {
     int64_t aa[32];
     int64_t ba[32];
     int64_t ra[32];
     gs_x512_store_i64_16(aa, a);
     gs_x512_store_i64_16(ba, b);
     for (int l = 0; l < 32; l++) ra[l] = (int64_t)(aa[l] / ba[l]);
-    return gs_x512_load_i64_16(ra);
+    { *gs_o = gs_x512_load_i64_16(ra); return; }
+}
+GS_X512_F gs_x512_v_i64_16 gs_x512_div_i64_16(gs_x512_v_i64_16 a, gs_x512_v_i64_16 b) {
+    gs_x512_v_i64_16 gs_r;
+    gs_x512_div_i64_16_o(&gs_r, a, b);
+    return gs_r;
 }
 #define gs_x512_store_u64_16 gs_x512_store_i64_16
 #define gs_x512_load_u64_16 gs_x512_load_i64_16
-GS_X512_SLOW gs_x512_v_u64_16 gs_x512_div_u64_16(gs_x512_v_u64_16 a, gs_x512_v_u64_16 b) {
+GS_X512_SLOW void gs_x512_div_u64_16_o(gs_x512_v_u64_16 *gs_o, gs_x512_v_u64_16 a, gs_x512_v_u64_16 b) {
     uint64_t aa[32];
     uint64_t ba[32];
     uint64_t ra[32];
     gs_x512_store_u64_16(aa, a);
     gs_x512_store_u64_16(ba, b);
     for (int l = 0; l < 32; l++) ra[l] = (uint64_t)(aa[l] / ba[l]);
-    return gs_x512_load_u64_16(ra);
+    { *gs_o = gs_x512_load_u64_16(ra); return; }
+}
+GS_X512_F gs_x512_v_u64_16 gs_x512_div_u64_16(gs_x512_v_u64_16 a, gs_x512_v_u64_16 b) {
+    gs_x512_v_u64_16 gs_r;
+    gs_x512_div_u64_16_o(&gs_r, a, b);
+    return gs_r;
 }
 GS_X512_F gs_x512_v_f32_16 gs_x512_div_f32_16(gs_x512_v_f32_16 a, gs_x512_v_f32_16 b) {
     gs_x512_v_f32_16 r;
@@ -39045,14 +40565,19 @@ GS_X512_F gs_x512_v_i64_16 gs_x512_not_i64_16(gs_x512_v_i64_16 a) {
     return r;
 }
 #define gs_x512_not_u64_16 gs_x512_not_i64_16
-GS_X512_SLOW gs_x512_v_i8_16 gs_x512_shll_i8_16(gs_x512_v_i8_16 a, gs_x512_v_i8_16 n) {
+GS_X512_SLOW void gs_x512_shll_i8_16_o(gs_x512_v_i8_16 *gs_o, gs_x512_v_i8_16 a, gs_x512_v_i8_16 n) {
     int8_t aa[32];
     int8_t na[32];
     int8_t ra[32];
     gs_x512_store_i8_16(aa, a);
     gs_x512_store_i8_16(na, n);
     for (int l = 0; l < 32; l++) ra[l] = (int8_t)((uint8_t)aa[l] << (na[l] & 7));
-    return gs_x512_load_i8_16(ra);
+    { *gs_o = gs_x512_load_i8_16(ra); return; }
+}
+GS_X512_F gs_x512_v_i8_16 gs_x512_shll_i8_16(gs_x512_v_i8_16 a, gs_x512_v_i8_16 n) {
+    gs_x512_v_i8_16 gs_r;
+    gs_x512_shll_i8_16_o(&gs_r, a, n);
+    return gs_r;
 }
 GS_X512_F gs_x512_v_i8_16 gs_x512_shl_i8_16(gs_x512_v_i8_16 a, gs_x512_v_i8_16 n) {
     int8_t c0 = (int8_t)_mm_cvtsi128_si32(_mm256_castsi256_si128(n));
@@ -39083,14 +40608,19 @@ GS_X512_F gs_x512_v_i64_16 gs_x512_shl_i64_16(gs_x512_v_i64_16 a, gs_x512_v_i64_
     return r;
 }
 #define gs_x512_shl_u64_16 gs_x512_shl_i64_16
-GS_X512_SLOW gs_x512_v_i8_16 gs_x512_shrl_i8_16(gs_x512_v_i8_16 a, gs_x512_v_i8_16 n) {
+GS_X512_SLOW void gs_x512_shrl_i8_16_o(gs_x512_v_i8_16 *gs_o, gs_x512_v_i8_16 a, gs_x512_v_i8_16 n) {
     int8_t aa[32];
     int8_t na[32];
     int8_t ra[32];
     gs_x512_store_i8_16(aa, a);
     gs_x512_store_i8_16(na, n);
     for (int l = 0; l < 32; l++) ra[l] = (int8_t)(aa[l] >> (na[l] & 7));
-    return gs_x512_load_i8_16(ra);
+    { *gs_o = gs_x512_load_i8_16(ra); return; }
+}
+GS_X512_F gs_x512_v_i8_16 gs_x512_shrl_i8_16(gs_x512_v_i8_16 a, gs_x512_v_i8_16 n) {
+    gs_x512_v_i8_16 gs_r;
+    gs_x512_shrl_i8_16_o(&gs_r, a, n);
+    return gs_r;
 }
 GS_X512_F gs_x512_v_i8_16 gs_x512_shr_i8_16(gs_x512_v_i8_16 a, gs_x512_v_i8_16 n) {
     int8_t c0 = (int8_t)_mm_cvtsi128_si32(_mm256_castsi256_si128(n));
@@ -39101,14 +40631,19 @@ GS_X512_F gs_x512_v_i8_16 gs_x512_shr_i8_16(gs_x512_v_i8_16 a, gs_x512_v_i8_16 n
     __m256i t2 = _mm256_set1_epi8((char)((uint8_t)(0x80 >> (c0 & 7))));
     return _mm256_sub_epi8(_mm256_xor_si256(_mm256_and_si256(_mm256_srl_epi16(a, c), t1), t2), t2);
 }
-GS_X512_SLOW gs_x512_v_u8_16 gs_x512_shrl_u8_16(gs_x512_v_u8_16 a, gs_x512_v_u8_16 n) {
+GS_X512_SLOW void gs_x512_shrl_u8_16_o(gs_x512_v_u8_16 *gs_o, gs_x512_v_u8_16 a, gs_x512_v_u8_16 n) {
     uint8_t aa[32];
     uint8_t na[32];
     uint8_t ra[32];
     gs_x512_store_u8_16(aa, a);
     gs_x512_store_u8_16(na, n);
     for (int l = 0; l < 32; l++) ra[l] = (uint8_t)(aa[l] >> (na[l] & 7));
-    return gs_x512_load_u8_16(ra);
+    { *gs_o = gs_x512_load_u8_16(ra); return; }
+}
+GS_X512_F gs_x512_v_u8_16 gs_x512_shrl_u8_16(gs_x512_v_u8_16 a, gs_x512_v_u8_16 n) {
+    gs_x512_v_u8_16 gs_r;
+    gs_x512_shrl_u8_16_o(&gs_r, a, n);
+    return gs_r;
 }
 GS_X512_F gs_x512_v_u8_16 gs_x512_shr_u8_16(gs_x512_v_u8_16 a, gs_x512_v_u8_16 n) {
     uint8_t c0 = (uint8_t)_mm_cvtsi128_si32(_mm256_castsi256_si128(n));
@@ -39323,12 +40858,17 @@ GS_X512_F gs_x512_v_u32_16 gs_x512_divk_u32_16(gs_x512_v_u32_16 a, uint32_t d) {
     gs_x512_v_f64_16 q = gs_x512_div_f64_16(gs_x512_conv_u32_f64_16(a), gs_x512_splat_f64_16((double)d));
     return gs_x512_conv_i32_u32_16(gs_x512_cvtt_f64_16(q));
 }
-GS_X512_SLOW gs_x512_v_i64_16 gs_x512_divkl_i64_16(gs_x512_v_i64_16 a, int64_t d) {
+GS_X512_SLOW void gs_x512_divkl_i64_16_o(gs_x512_v_i64_16 *gs_o, gs_x512_v_i64_16 a, int64_t d) {
     int64_t aa[32];
     int64_t ra[32];
     gs_x512_store_i64_16(aa, a);
     for (int l = 0; l < 32; l++) ra[l] = (int64_t)(aa[l] / d);
-    return gs_x512_load_i64_16(ra);
+    { *gs_o = gs_x512_load_i64_16(ra); return; }
+}
+GS_X512_F gs_x512_v_i64_16 gs_x512_divkl_i64_16(gs_x512_v_i64_16 a, int64_t d) {
+    gs_x512_v_i64_16 gs_r;
+    gs_x512_divkl_i64_16_o(&gs_r, a, d);
+    return gs_r;
 }
 GS_X512_F gs_x512_v_i64_16 gs_x512_divk_i64_16(gs_x512_v_i64_16 a, int64_t d) {
     if (d > 0 && (d & (d - 1)) == 0) {
@@ -39351,12 +40891,17 @@ GS_X512_F gs_x512_v_i64_16 gs_x512_divk_i64_16(gs_x512_v_i64_16 a, int64_t d) {
     }
     return gs_x512_divkl_i64_16(a, d);
 }
-GS_X512_SLOW gs_x512_v_u64_16 gs_x512_divkl_u64_16(gs_x512_v_u64_16 a, uint64_t d) {
+GS_X512_SLOW void gs_x512_divkl_u64_16_o(gs_x512_v_u64_16 *gs_o, gs_x512_v_u64_16 a, uint64_t d) {
     uint64_t aa[32];
     uint64_t ra[32];
     gs_x512_store_u64_16(aa, a);
     for (int l = 0; l < 32; l++) ra[l] = (uint64_t)(aa[l] / d);
-    return gs_x512_load_u64_16(ra);
+    { *gs_o = gs_x512_load_u64_16(ra); return; }
+}
+GS_X512_F gs_x512_v_u64_16 gs_x512_divkl_u64_16(gs_x512_v_u64_16 a, uint64_t d) {
+    gs_x512_v_u64_16 gs_r;
+    gs_x512_divkl_u64_16_o(&gs_r, a, d);
+    return gs_r;
 }
 GS_X512_F gs_x512_v_u64_16 gs_x512_divk_u64_16(gs_x512_v_u64_16 a, uint64_t d) {
     if (d > 0 && (d & (d - 1)) == 0) {
@@ -39438,71 +40983,111 @@ GS_X512_F gs_x512_v_i64_16 gs_x512_modk_i64_16(gs_x512_v_i64_16 a, int64_t d) {
 GS_X512_F gs_x512_v_u64_16 gs_x512_modk_u64_16(gs_x512_v_u64_16 a, uint64_t d) {
     return gs_x512_sub_u64_16(a, gs_x512_mul_u64_16(gs_x512_divk_u64_16(a, d), gs_x512_splat_u64_16(d)));
 }
-GS_X512_SLOW gs_x512_v_i8_16 gs_x512_divl_i8_16(gs_x512_v_i8_16 a, gs_x512_v_i8_16 b, gs_x512_m_16 m, const char *f, int ln) {
+GS_X512_SLOW void gs_x512_divl_i8_16_o(gs_x512_v_i8_16 *gs_o, gs_x512_v_i8_16 a, gs_x512_v_i8_16 b, gs_x512_m_16 m, const char *f, int ln) {
     int8_t aa[32], ba[32], ra[32];
     uint64_t mb = gs_x512_mbits_16(m);
     gs_x512_store_i8_16(aa, a);
     gs_x512_store_i8_16(ba, b);
     for (int l = 0; l < 32; l++) ra[l] = (mb >> l) & 1 ? (int8_t)gs_div_i8(aa[l], ba[l], f, ln) : 0;
-    return gs_x512_load_i8_16(ra);
+    { *gs_o = gs_x512_load_i8_16(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_u8_16 gs_x512_divl_u8_16(gs_x512_v_u8_16 a, gs_x512_v_u8_16 b, gs_x512_m_16 m, const char *f, int ln) {
+GS_X512_F gs_x512_v_i8_16 gs_x512_divl_i8_16(gs_x512_v_i8_16 a, gs_x512_v_i8_16 b, gs_x512_m_16 m, const char *f, int ln) {
+    gs_x512_v_i8_16 gs_r;
+    gs_x512_divl_i8_16_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_divl_u8_16_o(gs_x512_v_u8_16 *gs_o, gs_x512_v_u8_16 a, gs_x512_v_u8_16 b, gs_x512_m_16 m, const char *f, int ln) {
     uint8_t aa[32], ba[32], ra[32];
     uint64_t mb = gs_x512_mbits_16(m);
     gs_x512_store_u8_16(aa, a);
     gs_x512_store_u8_16(ba, b);
     for (int l = 0; l < 32; l++) ra[l] = (mb >> l) & 1 ? (uint8_t)gs_div_u8(aa[l], ba[l], f, ln) : 0;
-    return gs_x512_load_u8_16(ra);
+    { *gs_o = gs_x512_load_u8_16(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_i16_16 gs_x512_divl_i16_16(gs_x512_v_i16_16 a, gs_x512_v_i16_16 b, gs_x512_m_16 m, const char *f, int ln) {
+GS_X512_F gs_x512_v_u8_16 gs_x512_divl_u8_16(gs_x512_v_u8_16 a, gs_x512_v_u8_16 b, gs_x512_m_16 m, const char *f, int ln) {
+    gs_x512_v_u8_16 gs_r;
+    gs_x512_divl_u8_16_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_divl_i16_16_o(gs_x512_v_i16_16 *gs_o, gs_x512_v_i16_16 a, gs_x512_v_i16_16 b, gs_x512_m_16 m, const char *f, int ln) {
     int16_t aa[32], ba[32], ra[32];
     uint64_t mb = gs_x512_mbits_16(m);
     gs_x512_store_i16_16(aa, a);
     gs_x512_store_i16_16(ba, b);
     for (int l = 0; l < 32; l++) ra[l] = (mb >> l) & 1 ? (int16_t)gs_div_i16(aa[l], ba[l], f, ln) : 0;
-    return gs_x512_load_i16_16(ra);
+    { *gs_o = gs_x512_load_i16_16(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_u16_16 gs_x512_divl_u16_16(gs_x512_v_u16_16 a, gs_x512_v_u16_16 b, gs_x512_m_16 m, const char *f, int ln) {
+GS_X512_F gs_x512_v_i16_16 gs_x512_divl_i16_16(gs_x512_v_i16_16 a, gs_x512_v_i16_16 b, gs_x512_m_16 m, const char *f, int ln) {
+    gs_x512_v_i16_16 gs_r;
+    gs_x512_divl_i16_16_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_divl_u16_16_o(gs_x512_v_u16_16 *gs_o, gs_x512_v_u16_16 a, gs_x512_v_u16_16 b, gs_x512_m_16 m, const char *f, int ln) {
     uint16_t aa[32], ba[32], ra[32];
     uint64_t mb = gs_x512_mbits_16(m);
     gs_x512_store_u16_16(aa, a);
     gs_x512_store_u16_16(ba, b);
     for (int l = 0; l < 32; l++) ra[l] = (mb >> l) & 1 ? (uint16_t)gs_div_u16(aa[l], ba[l], f, ln) : 0;
-    return gs_x512_load_u16_16(ra);
+    { *gs_o = gs_x512_load_u16_16(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_i32_16 gs_x512_divl_i32_16(gs_x512_v_i32_16 a, gs_x512_v_i32_16 b, gs_x512_m_16 m, const char *f, int ln) {
+GS_X512_F gs_x512_v_u16_16 gs_x512_divl_u16_16(gs_x512_v_u16_16 a, gs_x512_v_u16_16 b, gs_x512_m_16 m, const char *f, int ln) {
+    gs_x512_v_u16_16 gs_r;
+    gs_x512_divl_u16_16_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_divl_i32_16_o(gs_x512_v_i32_16 *gs_o, gs_x512_v_i32_16 a, gs_x512_v_i32_16 b, gs_x512_m_16 m, const char *f, int ln) {
     int32_t aa[32], ba[32], ra[32];
     uint64_t mb = gs_x512_mbits_16(m);
     gs_x512_store_i32_16(aa, a);
     gs_x512_store_i32_16(ba, b);
     for (int l = 0; l < 32; l++) ra[l] = (mb >> l) & 1 ? (int32_t)gs_div_i32(aa[l], ba[l], f, ln) : 0;
-    return gs_x512_load_i32_16(ra);
+    { *gs_o = gs_x512_load_i32_16(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_u32_16 gs_x512_divl_u32_16(gs_x512_v_u32_16 a, gs_x512_v_u32_16 b, gs_x512_m_16 m, const char *f, int ln) {
+GS_X512_F gs_x512_v_i32_16 gs_x512_divl_i32_16(gs_x512_v_i32_16 a, gs_x512_v_i32_16 b, gs_x512_m_16 m, const char *f, int ln) {
+    gs_x512_v_i32_16 gs_r;
+    gs_x512_divl_i32_16_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_divl_u32_16_o(gs_x512_v_u32_16 *gs_o, gs_x512_v_u32_16 a, gs_x512_v_u32_16 b, gs_x512_m_16 m, const char *f, int ln) {
     uint32_t aa[32], ba[32], ra[32];
     uint64_t mb = gs_x512_mbits_16(m);
     gs_x512_store_u32_16(aa, a);
     gs_x512_store_u32_16(ba, b);
     for (int l = 0; l < 32; l++) ra[l] = (mb >> l) & 1 ? (uint32_t)gs_div_u32(aa[l], ba[l], f, ln) : 0;
-    return gs_x512_load_u32_16(ra);
+    { *gs_o = gs_x512_load_u32_16(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_i64_16 gs_x512_divl_i64_16(gs_x512_v_i64_16 a, gs_x512_v_i64_16 b, gs_x512_m_16 m, const char *f, int ln) {
+GS_X512_F gs_x512_v_u32_16 gs_x512_divl_u32_16(gs_x512_v_u32_16 a, gs_x512_v_u32_16 b, gs_x512_m_16 m, const char *f, int ln) {
+    gs_x512_v_u32_16 gs_r;
+    gs_x512_divl_u32_16_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_divl_i64_16_o(gs_x512_v_i64_16 *gs_o, gs_x512_v_i64_16 a, gs_x512_v_i64_16 b, gs_x512_m_16 m, const char *f, int ln) {
     int64_t aa[32], ba[32], ra[32];
     uint64_t mb = gs_x512_mbits_16(m);
     gs_x512_store_i64_16(aa, a);
     gs_x512_store_i64_16(ba, b);
     for (int l = 0; l < 32; l++) ra[l] = (mb >> l) & 1 ? (int64_t)gs_div_i64(aa[l], ba[l], f, ln) : 0;
-    return gs_x512_load_i64_16(ra);
+    { *gs_o = gs_x512_load_i64_16(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_u64_16 gs_x512_divl_u64_16(gs_x512_v_u64_16 a, gs_x512_v_u64_16 b, gs_x512_m_16 m, const char *f, int ln) {
+GS_X512_F gs_x512_v_i64_16 gs_x512_divl_i64_16(gs_x512_v_i64_16 a, gs_x512_v_i64_16 b, gs_x512_m_16 m, const char *f, int ln) {
+    gs_x512_v_i64_16 gs_r;
+    gs_x512_divl_i64_16_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_divl_u64_16_o(gs_x512_v_u64_16 *gs_o, gs_x512_v_u64_16 a, gs_x512_v_u64_16 b, gs_x512_m_16 m, const char *f, int ln) {
     uint64_t aa[32], ba[32], ra[32];
     uint64_t mb = gs_x512_mbits_16(m);
     gs_x512_store_u64_16(aa, a);
     gs_x512_store_u64_16(ba, b);
     for (int l = 0; l < 32; l++) ra[l] = (mb >> l) & 1 ? (uint64_t)gs_div_u64(aa[l], ba[l], f, ln) : 0;
-    return gs_x512_load_u64_16(ra);
+    { *gs_o = gs_x512_load_u64_16(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_i8_16 gs_x512_modl_i8_16(gs_x512_v_i8_16 a, gs_x512_v_i8_16 b, gs_x512_m_16 m, const char *f, int ln) {
+GS_X512_F gs_x512_v_u64_16 gs_x512_divl_u64_16(gs_x512_v_u64_16 a, gs_x512_v_u64_16 b, gs_x512_m_16 m, const char *f, int ln) {
+    gs_x512_v_u64_16 gs_r;
+    gs_x512_divl_u64_16_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_modl_i8_16_o(gs_x512_v_i8_16 *gs_o, gs_x512_v_i8_16 a, gs_x512_v_i8_16 b, gs_x512_m_16 m, const char *f, int ln) {
     int8_t aa[32], ba[32], ra[32];
     uint64_t mb = gs_x512_mbits_16(m);
     gs_x512_store_i8_16(aa, a);
@@ -39510,17 +41095,27 @@ GS_X512_SLOW gs_x512_v_i8_16 gs_x512_modl_i8_16(gs_x512_v_i8_16 a, gs_x512_v_i8_
     int64_t t = 0;
     (void)t;
     for (int l = 0; l < 32; l++) ra[l] = (mb >> l) & 1 ? (int8_t)gs_mod_i8(t, aa[l], ba[l], f, ln) : 0;
-    return gs_x512_load_i8_16(ra);
+    { *gs_o = gs_x512_load_i8_16(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_u8_16 gs_x512_modl_u8_16(gs_x512_v_u8_16 a, gs_x512_v_u8_16 b, gs_x512_m_16 m, const char *f, int ln) {
+GS_X512_F gs_x512_v_i8_16 gs_x512_modl_i8_16(gs_x512_v_i8_16 a, gs_x512_v_i8_16 b, gs_x512_m_16 m, const char *f, int ln) {
+    gs_x512_v_i8_16 gs_r;
+    gs_x512_modl_i8_16_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_modl_u8_16_o(gs_x512_v_u8_16 *gs_o, gs_x512_v_u8_16 a, gs_x512_v_u8_16 b, gs_x512_m_16 m, const char *f, int ln) {
     uint8_t aa[32], ba[32], ra[32];
     uint64_t mb = gs_x512_mbits_16(m);
     gs_x512_store_u8_16(aa, a);
     gs_x512_store_u8_16(ba, b);
     for (int l = 0; l < 32; l++) ra[l] = (mb >> l) & 1 ? (uint8_t)gs_mod_u8(aa[l], ba[l], f, ln) : 0;
-    return gs_x512_load_u8_16(ra);
+    { *gs_o = gs_x512_load_u8_16(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_i16_16 gs_x512_modl_i16_16(gs_x512_v_i16_16 a, gs_x512_v_i16_16 b, gs_x512_m_16 m, const char *f, int ln) {
+GS_X512_F gs_x512_v_u8_16 gs_x512_modl_u8_16(gs_x512_v_u8_16 a, gs_x512_v_u8_16 b, gs_x512_m_16 m, const char *f, int ln) {
+    gs_x512_v_u8_16 gs_r;
+    gs_x512_modl_u8_16_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_modl_i16_16_o(gs_x512_v_i16_16 *gs_o, gs_x512_v_i16_16 a, gs_x512_v_i16_16 b, gs_x512_m_16 m, const char *f, int ln) {
     int16_t aa[32], ba[32], ra[32];
     uint64_t mb = gs_x512_mbits_16(m);
     gs_x512_store_i16_16(aa, a);
@@ -39528,17 +41123,27 @@ GS_X512_SLOW gs_x512_v_i16_16 gs_x512_modl_i16_16(gs_x512_v_i16_16 a, gs_x512_v_
     int64_t t = 0;
     (void)t;
     for (int l = 0; l < 32; l++) ra[l] = (mb >> l) & 1 ? (int16_t)gs_mod_i16(t, aa[l], ba[l], f, ln) : 0;
-    return gs_x512_load_i16_16(ra);
+    { *gs_o = gs_x512_load_i16_16(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_u16_16 gs_x512_modl_u16_16(gs_x512_v_u16_16 a, gs_x512_v_u16_16 b, gs_x512_m_16 m, const char *f, int ln) {
+GS_X512_F gs_x512_v_i16_16 gs_x512_modl_i16_16(gs_x512_v_i16_16 a, gs_x512_v_i16_16 b, gs_x512_m_16 m, const char *f, int ln) {
+    gs_x512_v_i16_16 gs_r;
+    gs_x512_modl_i16_16_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_modl_u16_16_o(gs_x512_v_u16_16 *gs_o, gs_x512_v_u16_16 a, gs_x512_v_u16_16 b, gs_x512_m_16 m, const char *f, int ln) {
     uint16_t aa[32], ba[32], ra[32];
     uint64_t mb = gs_x512_mbits_16(m);
     gs_x512_store_u16_16(aa, a);
     gs_x512_store_u16_16(ba, b);
     for (int l = 0; l < 32; l++) ra[l] = (mb >> l) & 1 ? (uint16_t)gs_mod_u16(aa[l], ba[l], f, ln) : 0;
-    return gs_x512_load_u16_16(ra);
+    { *gs_o = gs_x512_load_u16_16(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_i32_16 gs_x512_modl_i32_16(gs_x512_v_i32_16 a, gs_x512_v_i32_16 b, gs_x512_m_16 m, const char *f, int ln) {
+GS_X512_F gs_x512_v_u16_16 gs_x512_modl_u16_16(gs_x512_v_u16_16 a, gs_x512_v_u16_16 b, gs_x512_m_16 m, const char *f, int ln) {
+    gs_x512_v_u16_16 gs_r;
+    gs_x512_modl_u16_16_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_modl_i32_16_o(gs_x512_v_i32_16 *gs_o, gs_x512_v_i32_16 a, gs_x512_v_i32_16 b, gs_x512_m_16 m, const char *f, int ln) {
     int32_t aa[32], ba[32], ra[32];
     uint64_t mb = gs_x512_mbits_16(m);
     gs_x512_store_i32_16(aa, a);
@@ -39546,17 +41151,27 @@ GS_X512_SLOW gs_x512_v_i32_16 gs_x512_modl_i32_16(gs_x512_v_i32_16 a, gs_x512_v_
     int64_t t = 0;
     (void)t;
     for (int l = 0; l < 32; l++) ra[l] = (mb >> l) & 1 ? (int32_t)gs_mod_i32(t, aa[l], ba[l], f, ln) : 0;
-    return gs_x512_load_i32_16(ra);
+    { *gs_o = gs_x512_load_i32_16(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_u32_16 gs_x512_modl_u32_16(gs_x512_v_u32_16 a, gs_x512_v_u32_16 b, gs_x512_m_16 m, const char *f, int ln) {
+GS_X512_F gs_x512_v_i32_16 gs_x512_modl_i32_16(gs_x512_v_i32_16 a, gs_x512_v_i32_16 b, gs_x512_m_16 m, const char *f, int ln) {
+    gs_x512_v_i32_16 gs_r;
+    gs_x512_modl_i32_16_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_modl_u32_16_o(gs_x512_v_u32_16 *gs_o, gs_x512_v_u32_16 a, gs_x512_v_u32_16 b, gs_x512_m_16 m, const char *f, int ln) {
     uint32_t aa[32], ba[32], ra[32];
     uint64_t mb = gs_x512_mbits_16(m);
     gs_x512_store_u32_16(aa, a);
     gs_x512_store_u32_16(ba, b);
     for (int l = 0; l < 32; l++) ra[l] = (mb >> l) & 1 ? (uint32_t)gs_mod_u32(aa[l], ba[l], f, ln) : 0;
-    return gs_x512_load_u32_16(ra);
+    { *gs_o = gs_x512_load_u32_16(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_i64_16 gs_x512_modl_i64_16(gs_x512_v_i64_16 a, gs_x512_v_i64_16 b, gs_x512_m_16 m, const char *f, int ln) {
+GS_X512_F gs_x512_v_u32_16 gs_x512_modl_u32_16(gs_x512_v_u32_16 a, gs_x512_v_u32_16 b, gs_x512_m_16 m, const char *f, int ln) {
+    gs_x512_v_u32_16 gs_r;
+    gs_x512_modl_u32_16_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_modl_i64_16_o(gs_x512_v_i64_16 *gs_o, gs_x512_v_i64_16 a, gs_x512_v_i64_16 b, gs_x512_m_16 m, const char *f, int ln) {
     int64_t aa[32], ba[32], ra[32];
     uint64_t mb = gs_x512_mbits_16(m);
     gs_x512_store_i64_16(aa, a);
@@ -39564,15 +41179,25 @@ GS_X512_SLOW gs_x512_v_i64_16 gs_x512_modl_i64_16(gs_x512_v_i64_16 a, gs_x512_v_
     int64_t t = 0;
     (void)t;
     for (int l = 0; l < 32; l++) ra[l] = (mb >> l) & 1 ? (int64_t)gs_mod_i64(t, aa[l], ba[l], f, ln) : 0;
-    return gs_x512_load_i64_16(ra);
+    { *gs_o = gs_x512_load_i64_16(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_u64_16 gs_x512_modl_u64_16(gs_x512_v_u64_16 a, gs_x512_v_u64_16 b, gs_x512_m_16 m, const char *f, int ln) {
+GS_X512_F gs_x512_v_i64_16 gs_x512_modl_i64_16(gs_x512_v_i64_16 a, gs_x512_v_i64_16 b, gs_x512_m_16 m, const char *f, int ln) {
+    gs_x512_v_i64_16 gs_r;
+    gs_x512_modl_i64_16_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_modl_u64_16_o(gs_x512_v_u64_16 *gs_o, gs_x512_v_u64_16 a, gs_x512_v_u64_16 b, gs_x512_m_16 m, const char *f, int ln) {
     uint64_t aa[32], ba[32], ra[32];
     uint64_t mb = gs_x512_mbits_16(m);
     gs_x512_store_u64_16(aa, a);
     gs_x512_store_u64_16(ba, b);
     for (int l = 0; l < 32; l++) ra[l] = (mb >> l) & 1 ? (uint64_t)gs_mod_u64(aa[l], ba[l], f, ln) : 0;
-    return gs_x512_load_u64_16(ra);
+    { *gs_o = gs_x512_load_u64_16(ra); return; }
+}
+GS_X512_F gs_x512_v_u64_16 gs_x512_modl_u64_16(gs_x512_v_u64_16 a, gs_x512_v_u64_16 b, gs_x512_m_16 m, const char *f, int ln) {
+    gs_x512_v_u64_16 gs_r;
+    gs_x512_modl_u64_16_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
 }
 GS_X512_F void gs_x512_store_f32_16(void *p, gs_x512_v_f32_16 v) {
     _mm512_storeu_ps((float *)(p), v.r0);
@@ -39584,14 +41209,19 @@ GS_X512_F gs_x512_v_f32_16 gs_x512_load_f32_16(const void *p) {
     r.r1 = _mm512_loadu_ps((const float *)((const char *)p + 64));
     return r;
 }
-GS_X512_SLOW gs_x512_v_f32_16 gs_x512_fmod_f32_16(gs_x512_v_f32_16 a, gs_x512_v_f32_16 b) {
+GS_X512_SLOW void gs_x512_fmod_f32_16_o(gs_x512_v_f32_16 *gs_o, gs_x512_v_f32_16 a, gs_x512_v_f32_16 b) {
     float aa[32];
     float ba[32];
     float ra[32];
     gs_x512_store_f32_16(aa, a);
     gs_x512_store_f32_16(ba, b);
     for (int l = 0; l < 32; l++) ra[l] = fmodf(aa[l], ba[l]);
-    return gs_x512_load_f32_16(ra);
+    { *gs_o = gs_x512_load_f32_16(ra); return; }
+}
+GS_X512_F gs_x512_v_f32_16 gs_x512_fmod_f32_16(gs_x512_v_f32_16 a, gs_x512_v_f32_16 b) {
+    gs_x512_v_f32_16 gs_r;
+    gs_x512_fmod_f32_16_o(&gs_r, a, b);
+    return gs_r;
 }
 GS_X512_F void gs_x512_store_f64_16(void *p, gs_x512_v_f64_16 v) {
     _mm512_storeu_pd((double *)(p), v.r0);
@@ -39607,14 +41237,19 @@ GS_X512_F gs_x512_v_f64_16 gs_x512_load_f64_16(const void *p) {
     r.r3 = _mm512_loadu_pd((const double *)((const char *)p + 192));
     return r;
 }
-GS_X512_SLOW gs_x512_v_f64_16 gs_x512_fmod_f64_16(gs_x512_v_f64_16 a, gs_x512_v_f64_16 b) {
+GS_X512_SLOW void gs_x512_fmod_f64_16_o(gs_x512_v_f64_16 *gs_o, gs_x512_v_f64_16 a, gs_x512_v_f64_16 b) {
     double aa[32];
     double ba[32];
     double ra[32];
     gs_x512_store_f64_16(aa, a);
     gs_x512_store_f64_16(ba, b);
     for (int l = 0; l < 32; l++) ra[l] = fmod(aa[l], ba[l]);
-    return gs_x512_load_f64_16(ra);
+    { *gs_o = gs_x512_load_f64_16(ra); return; }
+}
+GS_X512_F gs_x512_v_f64_16 gs_x512_fmod_f64_16(gs_x512_v_f64_16 a, gs_x512_v_f64_16 b) {
+    gs_x512_v_f64_16 gs_r;
+    gs_x512_fmod_f64_16_o(&gs_r, a, b);
+    return gs_r;
 }
 #define gs_x512_lt_i8_16(a, b) gs_x512_gt_i8_16(b, a)
 GS_X512_F gs_x512_m_16 gs_x512_gt_u8_16(gs_x512_v_u8_16 a, gs_x512_v_u8_16 b) {
@@ -40464,61 +42099,101 @@ GS_X512_F gs_x512_v_f64_16 gs_x512_conv_u64_f64_16(gs_x512_v_u64_16 x) {
     r.r3 = _mm512_cvtepu64_pd(x.r3);
     return r;
 }
-GS_X512_SLOW gs_x512_v_i8_16 gs_x512_conv_f32_i8_16(gs_x512_v_f32_16 x) {
+GS_X512_SLOW void gs_x512_conv_f32_i8_16_o(gs_x512_v_i8_16 *gs_o, gs_x512_v_f32_16 x) {
     float xa[32];
     int8_t ra[32];
     gs_x512_store_f32_16(xa, x);
     for (int l = 0; l < 32; l++) ra[l] = (int8_t)xa[l];
-    return gs_x512_load_i8_16(ra);
+    { *gs_o = gs_x512_load_i8_16(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_u8_16 gs_x512_conv_f32_u8_16(gs_x512_v_f32_16 x) {
+GS_X512_F gs_x512_v_i8_16 gs_x512_conv_f32_i8_16(gs_x512_v_f32_16 x) {
+    gs_x512_v_i8_16 gs_r;
+    gs_x512_conv_f32_i8_16_o(&gs_r, x);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_conv_f32_u8_16_o(gs_x512_v_u8_16 *gs_o, gs_x512_v_f32_16 x) {
     float xa[32];
     uint8_t ra[32];
     gs_x512_store_f32_16(xa, x);
     for (int l = 0; l < 32; l++) ra[l] = (uint8_t)xa[l];
-    return gs_x512_load_u8_16(ra);
+    { *gs_o = gs_x512_load_u8_16(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_i16_16 gs_x512_conv_f32_i16_16(gs_x512_v_f32_16 x) {
+GS_X512_F gs_x512_v_u8_16 gs_x512_conv_f32_u8_16(gs_x512_v_f32_16 x) {
+    gs_x512_v_u8_16 gs_r;
+    gs_x512_conv_f32_u8_16_o(&gs_r, x);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_conv_f32_i16_16_o(gs_x512_v_i16_16 *gs_o, gs_x512_v_f32_16 x) {
     float xa[32];
     int16_t ra[32];
     gs_x512_store_f32_16(xa, x);
     for (int l = 0; l < 32; l++) ra[l] = (int16_t)xa[l];
-    return gs_x512_load_i16_16(ra);
+    { *gs_o = gs_x512_load_i16_16(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_u16_16 gs_x512_conv_f32_u16_16(gs_x512_v_f32_16 x) {
+GS_X512_F gs_x512_v_i16_16 gs_x512_conv_f32_i16_16(gs_x512_v_f32_16 x) {
+    gs_x512_v_i16_16 gs_r;
+    gs_x512_conv_f32_i16_16_o(&gs_r, x);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_conv_f32_u16_16_o(gs_x512_v_u16_16 *gs_o, gs_x512_v_f32_16 x) {
     float xa[32];
     uint16_t ra[32];
     gs_x512_store_f32_16(xa, x);
     for (int l = 0; l < 32; l++) ra[l] = (uint16_t)xa[l];
-    return gs_x512_load_u16_16(ra);
+    { *gs_o = gs_x512_load_u16_16(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_i32_16 gs_x512_conv_f32_i32_16(gs_x512_v_f32_16 x) {
+GS_X512_F gs_x512_v_u16_16 gs_x512_conv_f32_u16_16(gs_x512_v_f32_16 x) {
+    gs_x512_v_u16_16 gs_r;
+    gs_x512_conv_f32_u16_16_o(&gs_r, x);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_conv_f32_i32_16_o(gs_x512_v_i32_16 *gs_o, gs_x512_v_f32_16 x) {
     float xa[32];
     int32_t ra[32];
     gs_x512_store_f32_16(xa, x);
     for (int l = 0; l < 32; l++) ra[l] = (int32_t)xa[l];
-    return gs_x512_load_i32_16(ra);
+    { *gs_o = gs_x512_load_i32_16(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_u32_16 gs_x512_conv_f32_u32_16(gs_x512_v_f32_16 x) {
+GS_X512_F gs_x512_v_i32_16 gs_x512_conv_f32_i32_16(gs_x512_v_f32_16 x) {
+    gs_x512_v_i32_16 gs_r;
+    gs_x512_conv_f32_i32_16_o(&gs_r, x);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_conv_f32_u32_16_o(gs_x512_v_u32_16 *gs_o, gs_x512_v_f32_16 x) {
     float xa[32];
     uint32_t ra[32];
     gs_x512_store_f32_16(xa, x);
     for (int l = 0; l < 32; l++) ra[l] = (uint32_t)xa[l];
-    return gs_x512_load_u32_16(ra);
+    { *gs_o = gs_x512_load_u32_16(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_i64_16 gs_x512_conv_f32_i64_16(gs_x512_v_f32_16 x) {
+GS_X512_F gs_x512_v_u32_16 gs_x512_conv_f32_u32_16(gs_x512_v_f32_16 x) {
+    gs_x512_v_u32_16 gs_r;
+    gs_x512_conv_f32_u32_16_o(&gs_r, x);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_conv_f32_i64_16_o(gs_x512_v_i64_16 *gs_o, gs_x512_v_f32_16 x) {
     float xa[32];
     int64_t ra[32];
     gs_x512_store_f32_16(xa, x);
     for (int l = 0; l < 32; l++) ra[l] = (int64_t)xa[l];
-    return gs_x512_load_i64_16(ra);
+    { *gs_o = gs_x512_load_i64_16(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_u64_16 gs_x512_conv_f32_u64_16(gs_x512_v_f32_16 x) {
+GS_X512_F gs_x512_v_i64_16 gs_x512_conv_f32_i64_16(gs_x512_v_f32_16 x) {
+    gs_x512_v_i64_16 gs_r;
+    gs_x512_conv_f32_i64_16_o(&gs_r, x);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_conv_f32_u64_16_o(gs_x512_v_u64_16 *gs_o, gs_x512_v_f32_16 x) {
     float xa[32];
     uint64_t ra[32];
     gs_x512_store_f32_16(xa, x);
     for (int l = 0; l < 32; l++) ra[l] = (uint64_t)xa[l];
-    return gs_x512_load_u64_16(ra);
+    { *gs_o = gs_x512_load_u64_16(ra); return; }
+}
+GS_X512_F gs_x512_v_u64_16 gs_x512_conv_f32_u64_16(gs_x512_v_f32_16 x) {
+    gs_x512_v_u64_16 gs_r;
+    gs_x512_conv_f32_u64_16_o(&gs_r, x);
+    return gs_r;
 }
 #define gs_x512_conv_f32_f32_16(x) (x)
 GS_X512_F gs_x512_v_f64_16 gs_x512_conv_f32_f64_16(gs_x512_v_f32_16 x) {
@@ -40529,61 +42204,101 @@ GS_X512_F gs_x512_v_f64_16 gs_x512_conv_f32_f64_16(gs_x512_v_f32_16 x) {
     r.r3 = _mm512_cvtps_pd(_mm256_castsi256_ps(_mm512_extracti64x4_epi64(_mm512_castps_si512(x.r1), 1)));
     return r;
 }
-GS_X512_SLOW gs_x512_v_i8_16 gs_x512_conv_f64_i8_16(gs_x512_v_f64_16 x) {
+GS_X512_SLOW void gs_x512_conv_f64_i8_16_o(gs_x512_v_i8_16 *gs_o, gs_x512_v_f64_16 x) {
     double xa[32];
     int8_t ra[32];
     gs_x512_store_f64_16(xa, x);
     for (int l = 0; l < 32; l++) ra[l] = (int8_t)xa[l];
-    return gs_x512_load_i8_16(ra);
+    { *gs_o = gs_x512_load_i8_16(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_u8_16 gs_x512_conv_f64_u8_16(gs_x512_v_f64_16 x) {
+GS_X512_F gs_x512_v_i8_16 gs_x512_conv_f64_i8_16(gs_x512_v_f64_16 x) {
+    gs_x512_v_i8_16 gs_r;
+    gs_x512_conv_f64_i8_16_o(&gs_r, x);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_conv_f64_u8_16_o(gs_x512_v_u8_16 *gs_o, gs_x512_v_f64_16 x) {
     double xa[32];
     uint8_t ra[32];
     gs_x512_store_f64_16(xa, x);
     for (int l = 0; l < 32; l++) ra[l] = (uint8_t)xa[l];
-    return gs_x512_load_u8_16(ra);
+    { *gs_o = gs_x512_load_u8_16(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_i16_16 gs_x512_conv_f64_i16_16(gs_x512_v_f64_16 x) {
+GS_X512_F gs_x512_v_u8_16 gs_x512_conv_f64_u8_16(gs_x512_v_f64_16 x) {
+    gs_x512_v_u8_16 gs_r;
+    gs_x512_conv_f64_u8_16_o(&gs_r, x);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_conv_f64_i16_16_o(gs_x512_v_i16_16 *gs_o, gs_x512_v_f64_16 x) {
     double xa[32];
     int16_t ra[32];
     gs_x512_store_f64_16(xa, x);
     for (int l = 0; l < 32; l++) ra[l] = (int16_t)xa[l];
-    return gs_x512_load_i16_16(ra);
+    { *gs_o = gs_x512_load_i16_16(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_u16_16 gs_x512_conv_f64_u16_16(gs_x512_v_f64_16 x) {
+GS_X512_F gs_x512_v_i16_16 gs_x512_conv_f64_i16_16(gs_x512_v_f64_16 x) {
+    gs_x512_v_i16_16 gs_r;
+    gs_x512_conv_f64_i16_16_o(&gs_r, x);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_conv_f64_u16_16_o(gs_x512_v_u16_16 *gs_o, gs_x512_v_f64_16 x) {
     double xa[32];
     uint16_t ra[32];
     gs_x512_store_f64_16(xa, x);
     for (int l = 0; l < 32; l++) ra[l] = (uint16_t)xa[l];
-    return gs_x512_load_u16_16(ra);
+    { *gs_o = gs_x512_load_u16_16(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_i32_16 gs_x512_conv_f64_i32_16(gs_x512_v_f64_16 x) {
+GS_X512_F gs_x512_v_u16_16 gs_x512_conv_f64_u16_16(gs_x512_v_f64_16 x) {
+    gs_x512_v_u16_16 gs_r;
+    gs_x512_conv_f64_u16_16_o(&gs_r, x);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_conv_f64_i32_16_o(gs_x512_v_i32_16 *gs_o, gs_x512_v_f64_16 x) {
     double xa[32];
     int32_t ra[32];
     gs_x512_store_f64_16(xa, x);
     for (int l = 0; l < 32; l++) ra[l] = (int32_t)xa[l];
-    return gs_x512_load_i32_16(ra);
+    { *gs_o = gs_x512_load_i32_16(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_u32_16 gs_x512_conv_f64_u32_16(gs_x512_v_f64_16 x) {
+GS_X512_F gs_x512_v_i32_16 gs_x512_conv_f64_i32_16(gs_x512_v_f64_16 x) {
+    gs_x512_v_i32_16 gs_r;
+    gs_x512_conv_f64_i32_16_o(&gs_r, x);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_conv_f64_u32_16_o(gs_x512_v_u32_16 *gs_o, gs_x512_v_f64_16 x) {
     double xa[32];
     uint32_t ra[32];
     gs_x512_store_f64_16(xa, x);
     for (int l = 0; l < 32; l++) ra[l] = (uint32_t)xa[l];
-    return gs_x512_load_u32_16(ra);
+    { *gs_o = gs_x512_load_u32_16(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_i64_16 gs_x512_conv_f64_i64_16(gs_x512_v_f64_16 x) {
+GS_X512_F gs_x512_v_u32_16 gs_x512_conv_f64_u32_16(gs_x512_v_f64_16 x) {
+    gs_x512_v_u32_16 gs_r;
+    gs_x512_conv_f64_u32_16_o(&gs_r, x);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_conv_f64_i64_16_o(gs_x512_v_i64_16 *gs_o, gs_x512_v_f64_16 x) {
     double xa[32];
     int64_t ra[32];
     gs_x512_store_f64_16(xa, x);
     for (int l = 0; l < 32; l++) ra[l] = (int64_t)xa[l];
-    return gs_x512_load_i64_16(ra);
+    { *gs_o = gs_x512_load_i64_16(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_u64_16 gs_x512_conv_f64_u64_16(gs_x512_v_f64_16 x) {
+GS_X512_F gs_x512_v_i64_16 gs_x512_conv_f64_i64_16(gs_x512_v_f64_16 x) {
+    gs_x512_v_i64_16 gs_r;
+    gs_x512_conv_f64_i64_16_o(&gs_r, x);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_conv_f64_u64_16_o(gs_x512_v_u64_16 *gs_o, gs_x512_v_f64_16 x) {
     double xa[32];
     uint64_t ra[32];
     gs_x512_store_f64_16(xa, x);
     for (int l = 0; l < 32; l++) ra[l] = (uint64_t)xa[l];
-    return gs_x512_load_u64_16(ra);
+    { *gs_o = gs_x512_load_u64_16(ra); return; }
+}
+GS_X512_F gs_x512_v_u64_16 gs_x512_conv_f64_u64_16(gs_x512_v_f64_16 x) {
+    gs_x512_v_u64_16 gs_r;
+    gs_x512_conv_f64_u64_16_o(&gs_r, x);
+    return gs_r;
 }
 GS_X512_F gs_x512_v_f32_16 gs_x512_conv_f64_f32_16(gs_x512_v_f64_16 x) {
     __m256i t1 = _mm256_castps_si256(_mm512_cvtpd_ps(x.r0));
@@ -40604,12 +42319,17 @@ GS_X512_F gs_x512_v_i32_16 gs_x512_cvtt_f32_16(gs_x512_v_f32_16 x) {
     r.r1 = _mm512_cvttps_epi32(x.r1);
     return r;
 }
-GS_X512_SLOW gs_x512_v_i8_16 gs_x512_f2il_f32_i8_16(gs_x512_v_f32_16 x) {
+GS_X512_SLOW void gs_x512_f2il_f32_i8_16_o(gs_x512_v_i8_16 *gs_o, gs_x512_v_f32_16 x) {
     float xa[32];
     int8_t ra[32];
     gs_x512_store_f32_16(xa, x);
     for (int l = 0; l < 32; l++) ra[l] = (int8_t)gs_f2iwrap((double)xa[l]);
-    return gs_x512_load_i8_16(ra);
+    { *gs_o = gs_x512_load_i8_16(ra); return; }
+}
+GS_X512_F gs_x512_v_i8_16 gs_x512_f2il_f32_i8_16(gs_x512_v_f32_16 x) {
+    gs_x512_v_i8_16 gs_r;
+    gs_x512_f2il_f32_i8_16_o(&gs_r, x);
+    return gs_r;
 }
 GS_X512_F gs_x512_v_i8_16 gs_x512_f2i_f32_i8_16(gs_x512_v_f32_16 x) {
     __m512 lo = _mm512_set1_ps(-2147483648.0f), hi = _mm512_set1_ps(2147483648.0f);
@@ -40617,12 +42337,17 @@ GS_X512_F gs_x512_v_i8_16 gs_x512_f2i_f32_i8_16(gs_x512_v_f32_16 x) {
     return gs_x512_f2il_f32_i8_16(x);
 }
 #define gs_x512_f2i_f32_u8_16 gs_x512_f2i_f32_i8_16
-GS_X512_SLOW gs_x512_v_i16_16 gs_x512_f2il_f32_i16_16(gs_x512_v_f32_16 x) {
+GS_X512_SLOW void gs_x512_f2il_f32_i16_16_o(gs_x512_v_i16_16 *gs_o, gs_x512_v_f32_16 x) {
     float xa[32];
     int16_t ra[32];
     gs_x512_store_f32_16(xa, x);
     for (int l = 0; l < 32; l++) ra[l] = (int16_t)gs_f2iwrap((double)xa[l]);
-    return gs_x512_load_i16_16(ra);
+    { *gs_o = gs_x512_load_i16_16(ra); return; }
+}
+GS_X512_F gs_x512_v_i16_16 gs_x512_f2il_f32_i16_16(gs_x512_v_f32_16 x) {
+    gs_x512_v_i16_16 gs_r;
+    gs_x512_f2il_f32_i16_16_o(&gs_r, x);
+    return gs_r;
 }
 GS_X512_F gs_x512_v_i16_16 gs_x512_f2i_f32_i16_16(gs_x512_v_f32_16 x) {
     __m512 lo = _mm512_set1_ps(-2147483648.0f), hi = _mm512_set1_ps(2147483648.0f);
@@ -40630,12 +42355,17 @@ GS_X512_F gs_x512_v_i16_16 gs_x512_f2i_f32_i16_16(gs_x512_v_f32_16 x) {
     return gs_x512_f2il_f32_i16_16(x);
 }
 #define gs_x512_f2i_f32_u16_16 gs_x512_f2i_f32_i16_16
-GS_X512_SLOW gs_x512_v_i32_16 gs_x512_f2il_f32_i32_16(gs_x512_v_f32_16 x) {
+GS_X512_SLOW void gs_x512_f2il_f32_i32_16_o(gs_x512_v_i32_16 *gs_o, gs_x512_v_f32_16 x) {
     float xa[32];
     int32_t ra[32];
     gs_x512_store_f32_16(xa, x);
     for (int l = 0; l < 32; l++) ra[l] = (int32_t)gs_f2iwrap((double)xa[l]);
-    return gs_x512_load_i32_16(ra);
+    { *gs_o = gs_x512_load_i32_16(ra); return; }
+}
+GS_X512_F gs_x512_v_i32_16 gs_x512_f2il_f32_i32_16(gs_x512_v_f32_16 x) {
+    gs_x512_v_i32_16 gs_r;
+    gs_x512_f2il_f32_i32_16_o(&gs_r, x);
+    return gs_r;
 }
 GS_X512_F gs_x512_v_i32_16 gs_x512_f2i_f32_i32_16(gs_x512_v_f32_16 x) {
     __m512 lo = _mm512_set1_ps(-2147483648.0f), hi = _mm512_set1_ps(2147483648.0f);
@@ -40643,12 +42373,17 @@ GS_X512_F gs_x512_v_i32_16 gs_x512_f2i_f32_i32_16(gs_x512_v_f32_16 x) {
     return gs_x512_f2il_f32_i32_16(x);
 }
 #define gs_x512_f2i_f32_u32_16 gs_x512_f2i_f32_i32_16
-GS_X512_SLOW gs_x512_v_i64_16 gs_x512_f2il_f32_i64_16(gs_x512_v_f32_16 x) {
+GS_X512_SLOW void gs_x512_f2il_f32_i64_16_o(gs_x512_v_i64_16 *gs_o, gs_x512_v_f32_16 x) {
     float xa[32];
     int64_t ra[32];
     gs_x512_store_f32_16(xa, x);
     for (int l = 0; l < 32; l++) ra[l] = (int64_t)gs_f2iwrap((double)xa[l]);
-    return gs_x512_load_i64_16(ra);
+    { *gs_o = gs_x512_load_i64_16(ra); return; }
+}
+GS_X512_F gs_x512_v_i64_16 gs_x512_f2il_f32_i64_16(gs_x512_v_f32_16 x) {
+    gs_x512_v_i64_16 gs_r;
+    gs_x512_f2il_f32_i64_16_o(&gs_r, x);
+    return gs_r;
 }
 GS_X512_F gs_x512_v_i64_16 gs_x512_f2i_f32_i64_16(gs_x512_v_f32_16 x) {
     __m512 lo = _mm512_set1_ps(-2147483648.0f), hi = _mm512_set1_ps(2147483648.0f);
@@ -40656,12 +42391,17 @@ GS_X512_F gs_x512_v_i64_16 gs_x512_f2i_f32_i64_16(gs_x512_v_f32_16 x) {
     return gs_x512_f2il_f32_i64_16(x);
 }
 #define gs_x512_f2i_f32_u64_16 gs_x512_f2i_f32_i64_16
-GS_X512_SLOW gs_x512_v_i8_16 gs_x512_f2il_f64_i8_16(gs_x512_v_f64_16 x) {
+GS_X512_SLOW void gs_x512_f2il_f64_i8_16_o(gs_x512_v_i8_16 *gs_o, gs_x512_v_f64_16 x) {
     double xa[32];
     int8_t ra[32];
     gs_x512_store_f64_16(xa, x);
     for (int l = 0; l < 32; l++) ra[l] = (int8_t)gs_f2iwrap((double)xa[l]);
-    return gs_x512_load_i8_16(ra);
+    { *gs_o = gs_x512_load_i8_16(ra); return; }
+}
+GS_X512_F gs_x512_v_i8_16 gs_x512_f2il_f64_i8_16(gs_x512_v_f64_16 x) {
+    gs_x512_v_i8_16 gs_r;
+    gs_x512_f2il_f64_i8_16_o(&gs_r, x);
+    return gs_r;
 }
 GS_X512_F gs_x512_v_i8_16 gs_x512_f2i_f64_i8_16(gs_x512_v_f64_16 x) {
     __m512d lo = _mm512_set1_pd(-2147483648.0), hi = _mm512_set1_pd(2147483648.0);
@@ -40669,12 +42409,17 @@ GS_X512_F gs_x512_v_i8_16 gs_x512_f2i_f64_i8_16(gs_x512_v_f64_16 x) {
     return gs_x512_f2il_f64_i8_16(x);
 }
 #define gs_x512_f2i_f64_u8_16 gs_x512_f2i_f64_i8_16
-GS_X512_SLOW gs_x512_v_i16_16 gs_x512_f2il_f64_i16_16(gs_x512_v_f64_16 x) {
+GS_X512_SLOW void gs_x512_f2il_f64_i16_16_o(gs_x512_v_i16_16 *gs_o, gs_x512_v_f64_16 x) {
     double xa[32];
     int16_t ra[32];
     gs_x512_store_f64_16(xa, x);
     for (int l = 0; l < 32; l++) ra[l] = (int16_t)gs_f2iwrap((double)xa[l]);
-    return gs_x512_load_i16_16(ra);
+    { *gs_o = gs_x512_load_i16_16(ra); return; }
+}
+GS_X512_F gs_x512_v_i16_16 gs_x512_f2il_f64_i16_16(gs_x512_v_f64_16 x) {
+    gs_x512_v_i16_16 gs_r;
+    gs_x512_f2il_f64_i16_16_o(&gs_r, x);
+    return gs_r;
 }
 GS_X512_F gs_x512_v_i16_16 gs_x512_f2i_f64_i16_16(gs_x512_v_f64_16 x) {
     __m512d lo = _mm512_set1_pd(-2147483648.0), hi = _mm512_set1_pd(2147483648.0);
@@ -40682,12 +42427,17 @@ GS_X512_F gs_x512_v_i16_16 gs_x512_f2i_f64_i16_16(gs_x512_v_f64_16 x) {
     return gs_x512_f2il_f64_i16_16(x);
 }
 #define gs_x512_f2i_f64_u16_16 gs_x512_f2i_f64_i16_16
-GS_X512_SLOW gs_x512_v_i32_16 gs_x512_f2il_f64_i32_16(gs_x512_v_f64_16 x) {
+GS_X512_SLOW void gs_x512_f2il_f64_i32_16_o(gs_x512_v_i32_16 *gs_o, gs_x512_v_f64_16 x) {
     double xa[32];
     int32_t ra[32];
     gs_x512_store_f64_16(xa, x);
     for (int l = 0; l < 32; l++) ra[l] = (int32_t)gs_f2iwrap((double)xa[l]);
-    return gs_x512_load_i32_16(ra);
+    { *gs_o = gs_x512_load_i32_16(ra); return; }
+}
+GS_X512_F gs_x512_v_i32_16 gs_x512_f2il_f64_i32_16(gs_x512_v_f64_16 x) {
+    gs_x512_v_i32_16 gs_r;
+    gs_x512_f2il_f64_i32_16_o(&gs_r, x);
+    return gs_r;
 }
 GS_X512_F gs_x512_v_i32_16 gs_x512_f2i_f64_i32_16(gs_x512_v_f64_16 x) {
     __m512d lo = _mm512_set1_pd(-2147483648.0), hi = _mm512_set1_pd(2147483648.0);
@@ -40695,12 +42445,17 @@ GS_X512_F gs_x512_v_i32_16 gs_x512_f2i_f64_i32_16(gs_x512_v_f64_16 x) {
     return gs_x512_f2il_f64_i32_16(x);
 }
 #define gs_x512_f2i_f64_u32_16 gs_x512_f2i_f64_i32_16
-GS_X512_SLOW gs_x512_v_i64_16 gs_x512_f2il_f64_i64_16(gs_x512_v_f64_16 x) {
+GS_X512_SLOW void gs_x512_f2il_f64_i64_16_o(gs_x512_v_i64_16 *gs_o, gs_x512_v_f64_16 x) {
     double xa[32];
     int64_t ra[32];
     gs_x512_store_f64_16(xa, x);
     for (int l = 0; l < 32; l++) ra[l] = (int64_t)gs_f2iwrap((double)xa[l]);
-    return gs_x512_load_i64_16(ra);
+    { *gs_o = gs_x512_load_i64_16(ra); return; }
+}
+GS_X512_F gs_x512_v_i64_16 gs_x512_f2il_f64_i64_16(gs_x512_v_f64_16 x) {
+    gs_x512_v_i64_16 gs_r;
+    gs_x512_f2il_f64_i64_16_o(&gs_r, x);
+    return gs_r;
 }
 GS_X512_F gs_x512_v_i64_16 gs_x512_f2i_f64_i64_16(gs_x512_v_f64_16 x) {
     __m512d lo = _mm512_set1_pd(-2147483648.0), hi = _mm512_set1_pd(2147483648.0);
@@ -42415,25 +44170,35 @@ GS_X512_F void gs_x512_store_i8_32(void *p, gs_x512_v_i8_32 v) {
 GS_X512_F gs_x512_v_i8_32 gs_x512_load_i8_32(const void *p) {
     return _mm_loadu_si128((const __m128i *)(p));
 }
-GS_X512_SLOW gs_x512_v_i8_32 gs_x512_div_i8_32(gs_x512_v_i8_32 a, gs_x512_v_i8_32 b) {
+GS_X512_SLOW void gs_x512_div_i8_32_o(gs_x512_v_i8_32 *gs_o, gs_x512_v_i8_32 a, gs_x512_v_i8_32 b) {
     int8_t aa[16];
     int8_t ba[16];
     int8_t ra[16];
     gs_x512_store_i8_32(aa, a);
     gs_x512_store_i8_32(ba, b);
     for (int l = 0; l < 16; l++) ra[l] = (int8_t)(aa[l] / ba[l]);
-    return gs_x512_load_i8_32(ra);
+    { *gs_o = gs_x512_load_i8_32(ra); return; }
+}
+GS_X512_F gs_x512_v_i8_32 gs_x512_div_i8_32(gs_x512_v_i8_32 a, gs_x512_v_i8_32 b) {
+    gs_x512_v_i8_32 gs_r;
+    gs_x512_div_i8_32_o(&gs_r, a, b);
+    return gs_r;
 }
 #define gs_x512_store_u8_32 gs_x512_store_i8_32
 #define gs_x512_load_u8_32 gs_x512_load_i8_32
-GS_X512_SLOW gs_x512_v_u8_32 gs_x512_div_u8_32(gs_x512_v_u8_32 a, gs_x512_v_u8_32 b) {
+GS_X512_SLOW void gs_x512_div_u8_32_o(gs_x512_v_u8_32 *gs_o, gs_x512_v_u8_32 a, gs_x512_v_u8_32 b) {
     uint8_t aa[16];
     uint8_t ba[16];
     uint8_t ra[16];
     gs_x512_store_u8_32(aa, a);
     gs_x512_store_u8_32(ba, b);
     for (int l = 0; l < 16; l++) ra[l] = (uint8_t)(aa[l] / ba[l]);
-    return gs_x512_load_u8_32(ra);
+    { *gs_o = gs_x512_load_u8_32(ra); return; }
+}
+GS_X512_F gs_x512_v_u8_32 gs_x512_div_u8_32(gs_x512_v_u8_32 a, gs_x512_v_u8_32 b) {
+    gs_x512_v_u8_32 gs_r;
+    gs_x512_div_u8_32_o(&gs_r, a, b);
+    return gs_r;
 }
 GS_X512_F void gs_x512_store_i16_32(void *p, gs_x512_v_i16_32 v) {
     _mm256_storeu_si256((__m256i *)(p), v);
@@ -42441,25 +44206,35 @@ GS_X512_F void gs_x512_store_i16_32(void *p, gs_x512_v_i16_32 v) {
 GS_X512_F gs_x512_v_i16_32 gs_x512_load_i16_32(const void *p) {
     return _mm256_loadu_si256((const __m256i *)(p));
 }
-GS_X512_SLOW gs_x512_v_i16_32 gs_x512_div_i16_32(gs_x512_v_i16_32 a, gs_x512_v_i16_32 b) {
+GS_X512_SLOW void gs_x512_div_i16_32_o(gs_x512_v_i16_32 *gs_o, gs_x512_v_i16_32 a, gs_x512_v_i16_32 b) {
     int16_t aa[16];
     int16_t ba[16];
     int16_t ra[16];
     gs_x512_store_i16_32(aa, a);
     gs_x512_store_i16_32(ba, b);
     for (int l = 0; l < 16; l++) ra[l] = (int16_t)(aa[l] / ba[l]);
-    return gs_x512_load_i16_32(ra);
+    { *gs_o = gs_x512_load_i16_32(ra); return; }
+}
+GS_X512_F gs_x512_v_i16_32 gs_x512_div_i16_32(gs_x512_v_i16_32 a, gs_x512_v_i16_32 b) {
+    gs_x512_v_i16_32 gs_r;
+    gs_x512_div_i16_32_o(&gs_r, a, b);
+    return gs_r;
 }
 #define gs_x512_store_u16_32 gs_x512_store_i16_32
 #define gs_x512_load_u16_32 gs_x512_load_i16_32
-GS_X512_SLOW gs_x512_v_u16_32 gs_x512_div_u16_32(gs_x512_v_u16_32 a, gs_x512_v_u16_32 b) {
+GS_X512_SLOW void gs_x512_div_u16_32_o(gs_x512_v_u16_32 *gs_o, gs_x512_v_u16_32 a, gs_x512_v_u16_32 b) {
     uint16_t aa[16];
     uint16_t ba[16];
     uint16_t ra[16];
     gs_x512_store_u16_32(aa, a);
     gs_x512_store_u16_32(ba, b);
     for (int l = 0; l < 16; l++) ra[l] = (uint16_t)(aa[l] / ba[l]);
-    return gs_x512_load_u16_32(ra);
+    { *gs_o = gs_x512_load_u16_32(ra); return; }
+}
+GS_X512_F gs_x512_v_u16_32 gs_x512_div_u16_32(gs_x512_v_u16_32 a, gs_x512_v_u16_32 b) {
+    gs_x512_v_u16_32 gs_r;
+    gs_x512_div_u16_32_o(&gs_r, a, b);
+    return gs_r;
 }
 GS_X512_F void gs_x512_store_i32_32(void *p, gs_x512_v_i32_32 v) {
     _mm512_storeu_si512((void *)(p), v);
@@ -42467,25 +44242,35 @@ GS_X512_F void gs_x512_store_i32_32(void *p, gs_x512_v_i32_32 v) {
 GS_X512_F gs_x512_v_i32_32 gs_x512_load_i32_32(const void *p) {
     return _mm512_loadu_si512((const void *)(p));
 }
-GS_X512_SLOW gs_x512_v_i32_32 gs_x512_div_i32_32(gs_x512_v_i32_32 a, gs_x512_v_i32_32 b) {
+GS_X512_SLOW void gs_x512_div_i32_32_o(gs_x512_v_i32_32 *gs_o, gs_x512_v_i32_32 a, gs_x512_v_i32_32 b) {
     int32_t aa[16];
     int32_t ba[16];
     int32_t ra[16];
     gs_x512_store_i32_32(aa, a);
     gs_x512_store_i32_32(ba, b);
     for (int l = 0; l < 16; l++) ra[l] = (int32_t)(aa[l] / ba[l]);
-    return gs_x512_load_i32_32(ra);
+    { *gs_o = gs_x512_load_i32_32(ra); return; }
+}
+GS_X512_F gs_x512_v_i32_32 gs_x512_div_i32_32(gs_x512_v_i32_32 a, gs_x512_v_i32_32 b) {
+    gs_x512_v_i32_32 gs_r;
+    gs_x512_div_i32_32_o(&gs_r, a, b);
+    return gs_r;
 }
 #define gs_x512_store_u32_32 gs_x512_store_i32_32
 #define gs_x512_load_u32_32 gs_x512_load_i32_32
-GS_X512_SLOW gs_x512_v_u32_32 gs_x512_div_u32_32(gs_x512_v_u32_32 a, gs_x512_v_u32_32 b) {
+GS_X512_SLOW void gs_x512_div_u32_32_o(gs_x512_v_u32_32 *gs_o, gs_x512_v_u32_32 a, gs_x512_v_u32_32 b) {
     uint32_t aa[16];
     uint32_t ba[16];
     uint32_t ra[16];
     gs_x512_store_u32_32(aa, a);
     gs_x512_store_u32_32(ba, b);
     for (int l = 0; l < 16; l++) ra[l] = (uint32_t)(aa[l] / ba[l]);
-    return gs_x512_load_u32_32(ra);
+    { *gs_o = gs_x512_load_u32_32(ra); return; }
+}
+GS_X512_F gs_x512_v_u32_32 gs_x512_div_u32_32(gs_x512_v_u32_32 a, gs_x512_v_u32_32 b) {
+    gs_x512_v_u32_32 gs_r;
+    gs_x512_div_u32_32_o(&gs_r, a, b);
+    return gs_r;
 }
 GS_X512_F void gs_x512_store_i64_32(void *p, gs_x512_v_i64_32 v) {
     _mm512_storeu_si512((void *)(p), v.r0);
@@ -42497,25 +44282,35 @@ GS_X512_F gs_x512_v_i64_32 gs_x512_load_i64_32(const void *p) {
     r.r1 = _mm512_loadu_si512((const void *)((const char *)p + 64));
     return r;
 }
-GS_X512_SLOW gs_x512_v_i64_32 gs_x512_div_i64_32(gs_x512_v_i64_32 a, gs_x512_v_i64_32 b) {
+GS_X512_SLOW void gs_x512_div_i64_32_o(gs_x512_v_i64_32 *gs_o, gs_x512_v_i64_32 a, gs_x512_v_i64_32 b) {
     int64_t aa[16];
     int64_t ba[16];
     int64_t ra[16];
     gs_x512_store_i64_32(aa, a);
     gs_x512_store_i64_32(ba, b);
     for (int l = 0; l < 16; l++) ra[l] = (int64_t)(aa[l] / ba[l]);
-    return gs_x512_load_i64_32(ra);
+    { *gs_o = gs_x512_load_i64_32(ra); return; }
+}
+GS_X512_F gs_x512_v_i64_32 gs_x512_div_i64_32(gs_x512_v_i64_32 a, gs_x512_v_i64_32 b) {
+    gs_x512_v_i64_32 gs_r;
+    gs_x512_div_i64_32_o(&gs_r, a, b);
+    return gs_r;
 }
 #define gs_x512_store_u64_32 gs_x512_store_i64_32
 #define gs_x512_load_u64_32 gs_x512_load_i64_32
-GS_X512_SLOW gs_x512_v_u64_32 gs_x512_div_u64_32(gs_x512_v_u64_32 a, gs_x512_v_u64_32 b) {
+GS_X512_SLOW void gs_x512_div_u64_32_o(gs_x512_v_u64_32 *gs_o, gs_x512_v_u64_32 a, gs_x512_v_u64_32 b) {
     uint64_t aa[16];
     uint64_t ba[16];
     uint64_t ra[16];
     gs_x512_store_u64_32(aa, a);
     gs_x512_store_u64_32(ba, b);
     for (int l = 0; l < 16; l++) ra[l] = (uint64_t)(aa[l] / ba[l]);
-    return gs_x512_load_u64_32(ra);
+    { *gs_o = gs_x512_load_u64_32(ra); return; }
+}
+GS_X512_F gs_x512_v_u64_32 gs_x512_div_u64_32(gs_x512_v_u64_32 a, gs_x512_v_u64_32 b) {
+    gs_x512_v_u64_32 gs_r;
+    gs_x512_div_u64_32_o(&gs_r, a, b);
+    return gs_r;
 }
 GS_X512_F gs_x512_v_f32_32 gs_x512_div_f32_32(gs_x512_v_f32_32 a, gs_x512_v_f32_32 b) {
     return _mm512_div_ps(a, b);
@@ -42630,14 +44425,19 @@ GS_X512_F gs_x512_v_i64_32 gs_x512_not_i64_32(gs_x512_v_i64_32 a) {
     return r;
 }
 #define gs_x512_not_u64_32 gs_x512_not_i64_32
-GS_X512_SLOW gs_x512_v_i8_32 gs_x512_shll_i8_32(gs_x512_v_i8_32 a, gs_x512_v_i8_32 n) {
+GS_X512_SLOW void gs_x512_shll_i8_32_o(gs_x512_v_i8_32 *gs_o, gs_x512_v_i8_32 a, gs_x512_v_i8_32 n) {
     int8_t aa[16];
     int8_t na[16];
     int8_t ra[16];
     gs_x512_store_i8_32(aa, a);
     gs_x512_store_i8_32(na, n);
     for (int l = 0; l < 16; l++) ra[l] = (int8_t)((uint8_t)aa[l] << (na[l] & 7));
-    return gs_x512_load_i8_32(ra);
+    { *gs_o = gs_x512_load_i8_32(ra); return; }
+}
+GS_X512_F gs_x512_v_i8_32 gs_x512_shll_i8_32(gs_x512_v_i8_32 a, gs_x512_v_i8_32 n) {
+    gs_x512_v_i8_32 gs_r;
+    gs_x512_shll_i8_32_o(&gs_r, a, n);
+    return gs_r;
 }
 GS_X512_F gs_x512_v_i8_32 gs_x512_shl_i8_32(gs_x512_v_i8_32 a, gs_x512_v_i8_32 n) {
     int8_t c0 = (int8_t)_mm_cvtsi128_si32(n);
@@ -42663,14 +44463,19 @@ GS_X512_F gs_x512_v_i64_32 gs_x512_shl_i64_32(gs_x512_v_i64_32 a, gs_x512_v_i64_
     return r;
 }
 #define gs_x512_shl_u64_32 gs_x512_shl_i64_32
-GS_X512_SLOW gs_x512_v_i8_32 gs_x512_shrl_i8_32(gs_x512_v_i8_32 a, gs_x512_v_i8_32 n) {
+GS_X512_SLOW void gs_x512_shrl_i8_32_o(gs_x512_v_i8_32 *gs_o, gs_x512_v_i8_32 a, gs_x512_v_i8_32 n) {
     int8_t aa[16];
     int8_t na[16];
     int8_t ra[16];
     gs_x512_store_i8_32(aa, a);
     gs_x512_store_i8_32(na, n);
     for (int l = 0; l < 16; l++) ra[l] = (int8_t)(aa[l] >> (na[l] & 7));
-    return gs_x512_load_i8_32(ra);
+    { *gs_o = gs_x512_load_i8_32(ra); return; }
+}
+GS_X512_F gs_x512_v_i8_32 gs_x512_shrl_i8_32(gs_x512_v_i8_32 a, gs_x512_v_i8_32 n) {
+    gs_x512_v_i8_32 gs_r;
+    gs_x512_shrl_i8_32_o(&gs_r, a, n);
+    return gs_r;
 }
 GS_X512_F gs_x512_v_i8_32 gs_x512_shr_i8_32(gs_x512_v_i8_32 a, gs_x512_v_i8_32 n) {
     int8_t c0 = (int8_t)_mm_cvtsi128_si32(n);
@@ -42681,14 +44486,19 @@ GS_X512_F gs_x512_v_i8_32 gs_x512_shr_i8_32(gs_x512_v_i8_32 a, gs_x512_v_i8_32 n
     __m128i t2 = _mm_set1_epi8((char)((uint8_t)(0x80 >> (c0 & 7))));
     return _mm_sub_epi8(_mm_xor_si128(_mm_and_si128(_mm_srl_epi16(a, c), t1), t2), t2);
 }
-GS_X512_SLOW gs_x512_v_u8_32 gs_x512_shrl_u8_32(gs_x512_v_u8_32 a, gs_x512_v_u8_32 n) {
+GS_X512_SLOW void gs_x512_shrl_u8_32_o(gs_x512_v_u8_32 *gs_o, gs_x512_v_u8_32 a, gs_x512_v_u8_32 n) {
     uint8_t aa[16];
     uint8_t na[16];
     uint8_t ra[16];
     gs_x512_store_u8_32(aa, a);
     gs_x512_store_u8_32(na, n);
     for (int l = 0; l < 16; l++) ra[l] = (uint8_t)(aa[l] >> (na[l] & 7));
-    return gs_x512_load_u8_32(ra);
+    { *gs_o = gs_x512_load_u8_32(ra); return; }
+}
+GS_X512_F gs_x512_v_u8_32 gs_x512_shrl_u8_32(gs_x512_v_u8_32 a, gs_x512_v_u8_32 n) {
+    gs_x512_v_u8_32 gs_r;
+    gs_x512_shrl_u8_32_o(&gs_r, a, n);
+    return gs_r;
 }
 GS_X512_F gs_x512_v_u8_32 gs_x512_shr_u8_32(gs_x512_v_u8_32 a, gs_x512_v_u8_32 n) {
     uint8_t c0 = (uint8_t)_mm_cvtsi128_si32(n);
@@ -42852,12 +44662,17 @@ GS_X512_F gs_x512_v_u32_32 gs_x512_divk_u32_32(gs_x512_v_u32_32 a, uint32_t d) {
     gs_x512_v_f64_32 q = gs_x512_div_f64_32(gs_x512_conv_u32_f64_32(a), gs_x512_splat_f64_32((double)d));
     return gs_x512_conv_i32_u32_32(gs_x512_cvtt_f64_32(q));
 }
-GS_X512_SLOW gs_x512_v_i64_32 gs_x512_divkl_i64_32(gs_x512_v_i64_32 a, int64_t d) {
+GS_X512_SLOW void gs_x512_divkl_i64_32_o(gs_x512_v_i64_32 *gs_o, gs_x512_v_i64_32 a, int64_t d) {
     int64_t aa[16];
     int64_t ra[16];
     gs_x512_store_i64_32(aa, a);
     for (int l = 0; l < 16; l++) ra[l] = (int64_t)(aa[l] / d);
-    return gs_x512_load_i64_32(ra);
+    { *gs_o = gs_x512_load_i64_32(ra); return; }
+}
+GS_X512_F gs_x512_v_i64_32 gs_x512_divkl_i64_32(gs_x512_v_i64_32 a, int64_t d) {
+    gs_x512_v_i64_32 gs_r;
+    gs_x512_divkl_i64_32_o(&gs_r, a, d);
+    return gs_r;
 }
 GS_X512_F gs_x512_v_i64_32 gs_x512_divk_i64_32(gs_x512_v_i64_32 a, int64_t d) {
     if (d > 0 && (d & (d - 1)) == 0) {
@@ -42876,12 +44691,17 @@ GS_X512_F gs_x512_v_i64_32 gs_x512_divk_i64_32(gs_x512_v_i64_32 a, int64_t d) {
     }
     return gs_x512_divkl_i64_32(a, d);
 }
-GS_X512_SLOW gs_x512_v_u64_32 gs_x512_divkl_u64_32(gs_x512_v_u64_32 a, uint64_t d) {
+GS_X512_SLOW void gs_x512_divkl_u64_32_o(gs_x512_v_u64_32 *gs_o, gs_x512_v_u64_32 a, uint64_t d) {
     uint64_t aa[16];
     uint64_t ra[16];
     gs_x512_store_u64_32(aa, a);
     for (int l = 0; l < 16; l++) ra[l] = (uint64_t)(aa[l] / d);
-    return gs_x512_load_u64_32(ra);
+    { *gs_o = gs_x512_load_u64_32(ra); return; }
+}
+GS_X512_F gs_x512_v_u64_32 gs_x512_divkl_u64_32(gs_x512_v_u64_32 a, uint64_t d) {
+    gs_x512_v_u64_32 gs_r;
+    gs_x512_divkl_u64_32_o(&gs_r, a, d);
+    return gs_r;
 }
 GS_X512_F gs_x512_v_u64_32 gs_x512_divk_u64_32(gs_x512_v_u64_32 a, uint64_t d) {
     if (d > 0 && (d & (d - 1)) == 0) {
@@ -42956,71 +44776,111 @@ GS_X512_F gs_x512_v_i64_32 gs_x512_modk_i64_32(gs_x512_v_i64_32 a, int64_t d) {
 GS_X512_F gs_x512_v_u64_32 gs_x512_modk_u64_32(gs_x512_v_u64_32 a, uint64_t d) {
     return gs_x512_sub_u64_32(a, gs_x512_mul_u64_32(gs_x512_divk_u64_32(a, d), gs_x512_splat_u64_32(d)));
 }
-GS_X512_SLOW gs_x512_v_i8_32 gs_x512_divl_i8_32(gs_x512_v_i8_32 a, gs_x512_v_i8_32 b, gs_x512_m_32 m, const char *f, int ln) {
+GS_X512_SLOW void gs_x512_divl_i8_32_o(gs_x512_v_i8_32 *gs_o, gs_x512_v_i8_32 a, gs_x512_v_i8_32 b, gs_x512_m_32 m, const char *f, int ln) {
     int8_t aa[16], ba[16], ra[16];
     uint64_t mb = gs_x512_mbits_32(m);
     gs_x512_store_i8_32(aa, a);
     gs_x512_store_i8_32(ba, b);
     for (int l = 0; l < 16; l++) ra[l] = (mb >> l) & 1 ? (int8_t)gs_div_i8(aa[l], ba[l], f, ln) : 0;
-    return gs_x512_load_i8_32(ra);
+    { *gs_o = gs_x512_load_i8_32(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_u8_32 gs_x512_divl_u8_32(gs_x512_v_u8_32 a, gs_x512_v_u8_32 b, gs_x512_m_32 m, const char *f, int ln) {
+GS_X512_F gs_x512_v_i8_32 gs_x512_divl_i8_32(gs_x512_v_i8_32 a, gs_x512_v_i8_32 b, gs_x512_m_32 m, const char *f, int ln) {
+    gs_x512_v_i8_32 gs_r;
+    gs_x512_divl_i8_32_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_divl_u8_32_o(gs_x512_v_u8_32 *gs_o, gs_x512_v_u8_32 a, gs_x512_v_u8_32 b, gs_x512_m_32 m, const char *f, int ln) {
     uint8_t aa[16], ba[16], ra[16];
     uint64_t mb = gs_x512_mbits_32(m);
     gs_x512_store_u8_32(aa, a);
     gs_x512_store_u8_32(ba, b);
     for (int l = 0; l < 16; l++) ra[l] = (mb >> l) & 1 ? (uint8_t)gs_div_u8(aa[l], ba[l], f, ln) : 0;
-    return gs_x512_load_u8_32(ra);
+    { *gs_o = gs_x512_load_u8_32(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_i16_32 gs_x512_divl_i16_32(gs_x512_v_i16_32 a, gs_x512_v_i16_32 b, gs_x512_m_32 m, const char *f, int ln) {
+GS_X512_F gs_x512_v_u8_32 gs_x512_divl_u8_32(gs_x512_v_u8_32 a, gs_x512_v_u8_32 b, gs_x512_m_32 m, const char *f, int ln) {
+    gs_x512_v_u8_32 gs_r;
+    gs_x512_divl_u8_32_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_divl_i16_32_o(gs_x512_v_i16_32 *gs_o, gs_x512_v_i16_32 a, gs_x512_v_i16_32 b, gs_x512_m_32 m, const char *f, int ln) {
     int16_t aa[16], ba[16], ra[16];
     uint64_t mb = gs_x512_mbits_32(m);
     gs_x512_store_i16_32(aa, a);
     gs_x512_store_i16_32(ba, b);
     for (int l = 0; l < 16; l++) ra[l] = (mb >> l) & 1 ? (int16_t)gs_div_i16(aa[l], ba[l], f, ln) : 0;
-    return gs_x512_load_i16_32(ra);
+    { *gs_o = gs_x512_load_i16_32(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_u16_32 gs_x512_divl_u16_32(gs_x512_v_u16_32 a, gs_x512_v_u16_32 b, gs_x512_m_32 m, const char *f, int ln) {
+GS_X512_F gs_x512_v_i16_32 gs_x512_divl_i16_32(gs_x512_v_i16_32 a, gs_x512_v_i16_32 b, gs_x512_m_32 m, const char *f, int ln) {
+    gs_x512_v_i16_32 gs_r;
+    gs_x512_divl_i16_32_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_divl_u16_32_o(gs_x512_v_u16_32 *gs_o, gs_x512_v_u16_32 a, gs_x512_v_u16_32 b, gs_x512_m_32 m, const char *f, int ln) {
     uint16_t aa[16], ba[16], ra[16];
     uint64_t mb = gs_x512_mbits_32(m);
     gs_x512_store_u16_32(aa, a);
     gs_x512_store_u16_32(ba, b);
     for (int l = 0; l < 16; l++) ra[l] = (mb >> l) & 1 ? (uint16_t)gs_div_u16(aa[l], ba[l], f, ln) : 0;
-    return gs_x512_load_u16_32(ra);
+    { *gs_o = gs_x512_load_u16_32(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_i32_32 gs_x512_divl_i32_32(gs_x512_v_i32_32 a, gs_x512_v_i32_32 b, gs_x512_m_32 m, const char *f, int ln) {
+GS_X512_F gs_x512_v_u16_32 gs_x512_divl_u16_32(gs_x512_v_u16_32 a, gs_x512_v_u16_32 b, gs_x512_m_32 m, const char *f, int ln) {
+    gs_x512_v_u16_32 gs_r;
+    gs_x512_divl_u16_32_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_divl_i32_32_o(gs_x512_v_i32_32 *gs_o, gs_x512_v_i32_32 a, gs_x512_v_i32_32 b, gs_x512_m_32 m, const char *f, int ln) {
     int32_t aa[16], ba[16], ra[16];
     uint64_t mb = gs_x512_mbits_32(m);
     gs_x512_store_i32_32(aa, a);
     gs_x512_store_i32_32(ba, b);
     for (int l = 0; l < 16; l++) ra[l] = (mb >> l) & 1 ? (int32_t)gs_div_i32(aa[l], ba[l], f, ln) : 0;
-    return gs_x512_load_i32_32(ra);
+    { *gs_o = gs_x512_load_i32_32(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_u32_32 gs_x512_divl_u32_32(gs_x512_v_u32_32 a, gs_x512_v_u32_32 b, gs_x512_m_32 m, const char *f, int ln) {
+GS_X512_F gs_x512_v_i32_32 gs_x512_divl_i32_32(gs_x512_v_i32_32 a, gs_x512_v_i32_32 b, gs_x512_m_32 m, const char *f, int ln) {
+    gs_x512_v_i32_32 gs_r;
+    gs_x512_divl_i32_32_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_divl_u32_32_o(gs_x512_v_u32_32 *gs_o, gs_x512_v_u32_32 a, gs_x512_v_u32_32 b, gs_x512_m_32 m, const char *f, int ln) {
     uint32_t aa[16], ba[16], ra[16];
     uint64_t mb = gs_x512_mbits_32(m);
     gs_x512_store_u32_32(aa, a);
     gs_x512_store_u32_32(ba, b);
     for (int l = 0; l < 16; l++) ra[l] = (mb >> l) & 1 ? (uint32_t)gs_div_u32(aa[l], ba[l], f, ln) : 0;
-    return gs_x512_load_u32_32(ra);
+    { *gs_o = gs_x512_load_u32_32(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_i64_32 gs_x512_divl_i64_32(gs_x512_v_i64_32 a, gs_x512_v_i64_32 b, gs_x512_m_32 m, const char *f, int ln) {
+GS_X512_F gs_x512_v_u32_32 gs_x512_divl_u32_32(gs_x512_v_u32_32 a, gs_x512_v_u32_32 b, gs_x512_m_32 m, const char *f, int ln) {
+    gs_x512_v_u32_32 gs_r;
+    gs_x512_divl_u32_32_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_divl_i64_32_o(gs_x512_v_i64_32 *gs_o, gs_x512_v_i64_32 a, gs_x512_v_i64_32 b, gs_x512_m_32 m, const char *f, int ln) {
     int64_t aa[16], ba[16], ra[16];
     uint64_t mb = gs_x512_mbits_32(m);
     gs_x512_store_i64_32(aa, a);
     gs_x512_store_i64_32(ba, b);
     for (int l = 0; l < 16; l++) ra[l] = (mb >> l) & 1 ? (int64_t)gs_div_i64(aa[l], ba[l], f, ln) : 0;
-    return gs_x512_load_i64_32(ra);
+    { *gs_o = gs_x512_load_i64_32(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_u64_32 gs_x512_divl_u64_32(gs_x512_v_u64_32 a, gs_x512_v_u64_32 b, gs_x512_m_32 m, const char *f, int ln) {
+GS_X512_F gs_x512_v_i64_32 gs_x512_divl_i64_32(gs_x512_v_i64_32 a, gs_x512_v_i64_32 b, gs_x512_m_32 m, const char *f, int ln) {
+    gs_x512_v_i64_32 gs_r;
+    gs_x512_divl_i64_32_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_divl_u64_32_o(gs_x512_v_u64_32 *gs_o, gs_x512_v_u64_32 a, gs_x512_v_u64_32 b, gs_x512_m_32 m, const char *f, int ln) {
     uint64_t aa[16], ba[16], ra[16];
     uint64_t mb = gs_x512_mbits_32(m);
     gs_x512_store_u64_32(aa, a);
     gs_x512_store_u64_32(ba, b);
     for (int l = 0; l < 16; l++) ra[l] = (mb >> l) & 1 ? (uint64_t)gs_div_u64(aa[l], ba[l], f, ln) : 0;
-    return gs_x512_load_u64_32(ra);
+    { *gs_o = gs_x512_load_u64_32(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_i8_32 gs_x512_modl_i8_32(gs_x512_v_i8_32 a, gs_x512_v_i8_32 b, gs_x512_m_32 m, const char *f, int ln) {
+GS_X512_F gs_x512_v_u64_32 gs_x512_divl_u64_32(gs_x512_v_u64_32 a, gs_x512_v_u64_32 b, gs_x512_m_32 m, const char *f, int ln) {
+    gs_x512_v_u64_32 gs_r;
+    gs_x512_divl_u64_32_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_modl_i8_32_o(gs_x512_v_i8_32 *gs_o, gs_x512_v_i8_32 a, gs_x512_v_i8_32 b, gs_x512_m_32 m, const char *f, int ln) {
     int8_t aa[16], ba[16], ra[16];
     uint64_t mb = gs_x512_mbits_32(m);
     gs_x512_store_i8_32(aa, a);
@@ -43028,17 +44888,27 @@ GS_X512_SLOW gs_x512_v_i8_32 gs_x512_modl_i8_32(gs_x512_v_i8_32 a, gs_x512_v_i8_
     int64_t t = 0;
     (void)t;
     for (int l = 0; l < 16; l++) ra[l] = (mb >> l) & 1 ? (int8_t)gs_mod_i8(t, aa[l], ba[l], f, ln) : 0;
-    return gs_x512_load_i8_32(ra);
+    { *gs_o = gs_x512_load_i8_32(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_u8_32 gs_x512_modl_u8_32(gs_x512_v_u8_32 a, gs_x512_v_u8_32 b, gs_x512_m_32 m, const char *f, int ln) {
+GS_X512_F gs_x512_v_i8_32 gs_x512_modl_i8_32(gs_x512_v_i8_32 a, gs_x512_v_i8_32 b, gs_x512_m_32 m, const char *f, int ln) {
+    gs_x512_v_i8_32 gs_r;
+    gs_x512_modl_i8_32_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_modl_u8_32_o(gs_x512_v_u8_32 *gs_o, gs_x512_v_u8_32 a, gs_x512_v_u8_32 b, gs_x512_m_32 m, const char *f, int ln) {
     uint8_t aa[16], ba[16], ra[16];
     uint64_t mb = gs_x512_mbits_32(m);
     gs_x512_store_u8_32(aa, a);
     gs_x512_store_u8_32(ba, b);
     for (int l = 0; l < 16; l++) ra[l] = (mb >> l) & 1 ? (uint8_t)gs_mod_u8(aa[l], ba[l], f, ln) : 0;
-    return gs_x512_load_u8_32(ra);
+    { *gs_o = gs_x512_load_u8_32(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_i16_32 gs_x512_modl_i16_32(gs_x512_v_i16_32 a, gs_x512_v_i16_32 b, gs_x512_m_32 m, const char *f, int ln) {
+GS_X512_F gs_x512_v_u8_32 gs_x512_modl_u8_32(gs_x512_v_u8_32 a, gs_x512_v_u8_32 b, gs_x512_m_32 m, const char *f, int ln) {
+    gs_x512_v_u8_32 gs_r;
+    gs_x512_modl_u8_32_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_modl_i16_32_o(gs_x512_v_i16_32 *gs_o, gs_x512_v_i16_32 a, gs_x512_v_i16_32 b, gs_x512_m_32 m, const char *f, int ln) {
     int16_t aa[16], ba[16], ra[16];
     uint64_t mb = gs_x512_mbits_32(m);
     gs_x512_store_i16_32(aa, a);
@@ -43046,17 +44916,27 @@ GS_X512_SLOW gs_x512_v_i16_32 gs_x512_modl_i16_32(gs_x512_v_i16_32 a, gs_x512_v_
     int64_t t = 0;
     (void)t;
     for (int l = 0; l < 16; l++) ra[l] = (mb >> l) & 1 ? (int16_t)gs_mod_i16(t, aa[l], ba[l], f, ln) : 0;
-    return gs_x512_load_i16_32(ra);
+    { *gs_o = gs_x512_load_i16_32(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_u16_32 gs_x512_modl_u16_32(gs_x512_v_u16_32 a, gs_x512_v_u16_32 b, gs_x512_m_32 m, const char *f, int ln) {
+GS_X512_F gs_x512_v_i16_32 gs_x512_modl_i16_32(gs_x512_v_i16_32 a, gs_x512_v_i16_32 b, gs_x512_m_32 m, const char *f, int ln) {
+    gs_x512_v_i16_32 gs_r;
+    gs_x512_modl_i16_32_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_modl_u16_32_o(gs_x512_v_u16_32 *gs_o, gs_x512_v_u16_32 a, gs_x512_v_u16_32 b, gs_x512_m_32 m, const char *f, int ln) {
     uint16_t aa[16], ba[16], ra[16];
     uint64_t mb = gs_x512_mbits_32(m);
     gs_x512_store_u16_32(aa, a);
     gs_x512_store_u16_32(ba, b);
     for (int l = 0; l < 16; l++) ra[l] = (mb >> l) & 1 ? (uint16_t)gs_mod_u16(aa[l], ba[l], f, ln) : 0;
-    return gs_x512_load_u16_32(ra);
+    { *gs_o = gs_x512_load_u16_32(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_i32_32 gs_x512_modl_i32_32(gs_x512_v_i32_32 a, gs_x512_v_i32_32 b, gs_x512_m_32 m, const char *f, int ln) {
+GS_X512_F gs_x512_v_u16_32 gs_x512_modl_u16_32(gs_x512_v_u16_32 a, gs_x512_v_u16_32 b, gs_x512_m_32 m, const char *f, int ln) {
+    gs_x512_v_u16_32 gs_r;
+    gs_x512_modl_u16_32_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_modl_i32_32_o(gs_x512_v_i32_32 *gs_o, gs_x512_v_i32_32 a, gs_x512_v_i32_32 b, gs_x512_m_32 m, const char *f, int ln) {
     int32_t aa[16], ba[16], ra[16];
     uint64_t mb = gs_x512_mbits_32(m);
     gs_x512_store_i32_32(aa, a);
@@ -43064,17 +44944,27 @@ GS_X512_SLOW gs_x512_v_i32_32 gs_x512_modl_i32_32(gs_x512_v_i32_32 a, gs_x512_v_
     int64_t t = 0;
     (void)t;
     for (int l = 0; l < 16; l++) ra[l] = (mb >> l) & 1 ? (int32_t)gs_mod_i32(t, aa[l], ba[l], f, ln) : 0;
-    return gs_x512_load_i32_32(ra);
+    { *gs_o = gs_x512_load_i32_32(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_u32_32 gs_x512_modl_u32_32(gs_x512_v_u32_32 a, gs_x512_v_u32_32 b, gs_x512_m_32 m, const char *f, int ln) {
+GS_X512_F gs_x512_v_i32_32 gs_x512_modl_i32_32(gs_x512_v_i32_32 a, gs_x512_v_i32_32 b, gs_x512_m_32 m, const char *f, int ln) {
+    gs_x512_v_i32_32 gs_r;
+    gs_x512_modl_i32_32_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_modl_u32_32_o(gs_x512_v_u32_32 *gs_o, gs_x512_v_u32_32 a, gs_x512_v_u32_32 b, gs_x512_m_32 m, const char *f, int ln) {
     uint32_t aa[16], ba[16], ra[16];
     uint64_t mb = gs_x512_mbits_32(m);
     gs_x512_store_u32_32(aa, a);
     gs_x512_store_u32_32(ba, b);
     for (int l = 0; l < 16; l++) ra[l] = (mb >> l) & 1 ? (uint32_t)gs_mod_u32(aa[l], ba[l], f, ln) : 0;
-    return gs_x512_load_u32_32(ra);
+    { *gs_o = gs_x512_load_u32_32(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_i64_32 gs_x512_modl_i64_32(gs_x512_v_i64_32 a, gs_x512_v_i64_32 b, gs_x512_m_32 m, const char *f, int ln) {
+GS_X512_F gs_x512_v_u32_32 gs_x512_modl_u32_32(gs_x512_v_u32_32 a, gs_x512_v_u32_32 b, gs_x512_m_32 m, const char *f, int ln) {
+    gs_x512_v_u32_32 gs_r;
+    gs_x512_modl_u32_32_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_modl_i64_32_o(gs_x512_v_i64_32 *gs_o, gs_x512_v_i64_32 a, gs_x512_v_i64_32 b, gs_x512_m_32 m, const char *f, int ln) {
     int64_t aa[16], ba[16], ra[16];
     uint64_t mb = gs_x512_mbits_32(m);
     gs_x512_store_i64_32(aa, a);
@@ -43082,15 +44972,25 @@ GS_X512_SLOW gs_x512_v_i64_32 gs_x512_modl_i64_32(gs_x512_v_i64_32 a, gs_x512_v_
     int64_t t = 0;
     (void)t;
     for (int l = 0; l < 16; l++) ra[l] = (mb >> l) & 1 ? (int64_t)gs_mod_i64(t, aa[l], ba[l], f, ln) : 0;
-    return gs_x512_load_i64_32(ra);
+    { *gs_o = gs_x512_load_i64_32(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_u64_32 gs_x512_modl_u64_32(gs_x512_v_u64_32 a, gs_x512_v_u64_32 b, gs_x512_m_32 m, const char *f, int ln) {
+GS_X512_F gs_x512_v_i64_32 gs_x512_modl_i64_32(gs_x512_v_i64_32 a, gs_x512_v_i64_32 b, gs_x512_m_32 m, const char *f, int ln) {
+    gs_x512_v_i64_32 gs_r;
+    gs_x512_modl_i64_32_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_modl_u64_32_o(gs_x512_v_u64_32 *gs_o, gs_x512_v_u64_32 a, gs_x512_v_u64_32 b, gs_x512_m_32 m, const char *f, int ln) {
     uint64_t aa[16], ba[16], ra[16];
     uint64_t mb = gs_x512_mbits_32(m);
     gs_x512_store_u64_32(aa, a);
     gs_x512_store_u64_32(ba, b);
     for (int l = 0; l < 16; l++) ra[l] = (mb >> l) & 1 ? (uint64_t)gs_mod_u64(aa[l], ba[l], f, ln) : 0;
-    return gs_x512_load_u64_32(ra);
+    { *gs_o = gs_x512_load_u64_32(ra); return; }
+}
+GS_X512_F gs_x512_v_u64_32 gs_x512_modl_u64_32(gs_x512_v_u64_32 a, gs_x512_v_u64_32 b, gs_x512_m_32 m, const char *f, int ln) {
+    gs_x512_v_u64_32 gs_r;
+    gs_x512_modl_u64_32_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
 }
 GS_X512_F void gs_x512_store_f32_32(void *p, gs_x512_v_f32_32 v) {
     _mm512_storeu_ps((float *)(p), v);
@@ -43098,14 +44998,19 @@ GS_X512_F void gs_x512_store_f32_32(void *p, gs_x512_v_f32_32 v) {
 GS_X512_F gs_x512_v_f32_32 gs_x512_load_f32_32(const void *p) {
     return _mm512_loadu_ps((const float *)(p));
 }
-GS_X512_SLOW gs_x512_v_f32_32 gs_x512_fmod_f32_32(gs_x512_v_f32_32 a, gs_x512_v_f32_32 b) {
+GS_X512_SLOW void gs_x512_fmod_f32_32_o(gs_x512_v_f32_32 *gs_o, gs_x512_v_f32_32 a, gs_x512_v_f32_32 b) {
     float aa[16];
     float ba[16];
     float ra[16];
     gs_x512_store_f32_32(aa, a);
     gs_x512_store_f32_32(ba, b);
     for (int l = 0; l < 16; l++) ra[l] = fmodf(aa[l], ba[l]);
-    return gs_x512_load_f32_32(ra);
+    { *gs_o = gs_x512_load_f32_32(ra); return; }
+}
+GS_X512_F gs_x512_v_f32_32 gs_x512_fmod_f32_32(gs_x512_v_f32_32 a, gs_x512_v_f32_32 b) {
+    gs_x512_v_f32_32 gs_r;
+    gs_x512_fmod_f32_32_o(&gs_r, a, b);
+    return gs_r;
 }
 GS_X512_F void gs_x512_store_f64_32(void *p, gs_x512_v_f64_32 v) {
     _mm512_storeu_pd((double *)(p), v.r0);
@@ -43117,14 +45022,19 @@ GS_X512_F gs_x512_v_f64_32 gs_x512_load_f64_32(const void *p) {
     r.r1 = _mm512_loadu_pd((const double *)((const char *)p + 64));
     return r;
 }
-GS_X512_SLOW gs_x512_v_f64_32 gs_x512_fmod_f64_32(gs_x512_v_f64_32 a, gs_x512_v_f64_32 b) {
+GS_X512_SLOW void gs_x512_fmod_f64_32_o(gs_x512_v_f64_32 *gs_o, gs_x512_v_f64_32 a, gs_x512_v_f64_32 b) {
     double aa[16];
     double ba[16];
     double ra[16];
     gs_x512_store_f64_32(aa, a);
     gs_x512_store_f64_32(ba, b);
     for (int l = 0; l < 16; l++) ra[l] = fmod(aa[l], ba[l]);
-    return gs_x512_load_f64_32(ra);
+    { *gs_o = gs_x512_load_f64_32(ra); return; }
+}
+GS_X512_F gs_x512_v_f64_32 gs_x512_fmod_f64_32(gs_x512_v_f64_32 a, gs_x512_v_f64_32 b) {
+    gs_x512_v_f64_32 gs_r;
+    gs_x512_fmod_f64_32_o(&gs_r, a, b);
+    return gs_r;
 }
 #define gs_x512_lt_i8_32(a, b) gs_x512_gt_i8_32(b, a)
 GS_X512_F gs_x512_m_32 gs_x512_gt_u8_32(gs_x512_v_u8_32 a, gs_x512_v_u8_32 b) {
@@ -44021,61 +45931,101 @@ GS_X512_F gs_x512_v_f64_32 gs_x512_conv_u64_f64_32(gs_x512_v_u64_32 x) {
     r.r1 = _mm512_cvtepu64_pd(x.r1);
     return r;
 }
-GS_X512_SLOW gs_x512_v_i8_32 gs_x512_conv_f32_i8_32(gs_x512_v_f32_32 x) {
+GS_X512_SLOW void gs_x512_conv_f32_i8_32_o(gs_x512_v_i8_32 *gs_o, gs_x512_v_f32_32 x) {
     float xa[16];
     int8_t ra[16];
     gs_x512_store_f32_32(xa, x);
     for (int l = 0; l < 16; l++) ra[l] = (int8_t)xa[l];
-    return gs_x512_load_i8_32(ra);
+    { *gs_o = gs_x512_load_i8_32(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_u8_32 gs_x512_conv_f32_u8_32(gs_x512_v_f32_32 x) {
+GS_X512_F gs_x512_v_i8_32 gs_x512_conv_f32_i8_32(gs_x512_v_f32_32 x) {
+    gs_x512_v_i8_32 gs_r;
+    gs_x512_conv_f32_i8_32_o(&gs_r, x);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_conv_f32_u8_32_o(gs_x512_v_u8_32 *gs_o, gs_x512_v_f32_32 x) {
     float xa[16];
     uint8_t ra[16];
     gs_x512_store_f32_32(xa, x);
     for (int l = 0; l < 16; l++) ra[l] = (uint8_t)xa[l];
-    return gs_x512_load_u8_32(ra);
+    { *gs_o = gs_x512_load_u8_32(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_i16_32 gs_x512_conv_f32_i16_32(gs_x512_v_f32_32 x) {
+GS_X512_F gs_x512_v_u8_32 gs_x512_conv_f32_u8_32(gs_x512_v_f32_32 x) {
+    gs_x512_v_u8_32 gs_r;
+    gs_x512_conv_f32_u8_32_o(&gs_r, x);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_conv_f32_i16_32_o(gs_x512_v_i16_32 *gs_o, gs_x512_v_f32_32 x) {
     float xa[16];
     int16_t ra[16];
     gs_x512_store_f32_32(xa, x);
     for (int l = 0; l < 16; l++) ra[l] = (int16_t)xa[l];
-    return gs_x512_load_i16_32(ra);
+    { *gs_o = gs_x512_load_i16_32(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_u16_32 gs_x512_conv_f32_u16_32(gs_x512_v_f32_32 x) {
+GS_X512_F gs_x512_v_i16_32 gs_x512_conv_f32_i16_32(gs_x512_v_f32_32 x) {
+    gs_x512_v_i16_32 gs_r;
+    gs_x512_conv_f32_i16_32_o(&gs_r, x);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_conv_f32_u16_32_o(gs_x512_v_u16_32 *gs_o, gs_x512_v_f32_32 x) {
     float xa[16];
     uint16_t ra[16];
     gs_x512_store_f32_32(xa, x);
     for (int l = 0; l < 16; l++) ra[l] = (uint16_t)xa[l];
-    return gs_x512_load_u16_32(ra);
+    { *gs_o = gs_x512_load_u16_32(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_i32_32 gs_x512_conv_f32_i32_32(gs_x512_v_f32_32 x) {
+GS_X512_F gs_x512_v_u16_32 gs_x512_conv_f32_u16_32(gs_x512_v_f32_32 x) {
+    gs_x512_v_u16_32 gs_r;
+    gs_x512_conv_f32_u16_32_o(&gs_r, x);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_conv_f32_i32_32_o(gs_x512_v_i32_32 *gs_o, gs_x512_v_f32_32 x) {
     float xa[16];
     int32_t ra[16];
     gs_x512_store_f32_32(xa, x);
     for (int l = 0; l < 16; l++) ra[l] = (int32_t)xa[l];
-    return gs_x512_load_i32_32(ra);
+    { *gs_o = gs_x512_load_i32_32(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_u32_32 gs_x512_conv_f32_u32_32(gs_x512_v_f32_32 x) {
+GS_X512_F gs_x512_v_i32_32 gs_x512_conv_f32_i32_32(gs_x512_v_f32_32 x) {
+    gs_x512_v_i32_32 gs_r;
+    gs_x512_conv_f32_i32_32_o(&gs_r, x);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_conv_f32_u32_32_o(gs_x512_v_u32_32 *gs_o, gs_x512_v_f32_32 x) {
     float xa[16];
     uint32_t ra[16];
     gs_x512_store_f32_32(xa, x);
     for (int l = 0; l < 16; l++) ra[l] = (uint32_t)xa[l];
-    return gs_x512_load_u32_32(ra);
+    { *gs_o = gs_x512_load_u32_32(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_i64_32 gs_x512_conv_f32_i64_32(gs_x512_v_f32_32 x) {
+GS_X512_F gs_x512_v_u32_32 gs_x512_conv_f32_u32_32(gs_x512_v_f32_32 x) {
+    gs_x512_v_u32_32 gs_r;
+    gs_x512_conv_f32_u32_32_o(&gs_r, x);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_conv_f32_i64_32_o(gs_x512_v_i64_32 *gs_o, gs_x512_v_f32_32 x) {
     float xa[16];
     int64_t ra[16];
     gs_x512_store_f32_32(xa, x);
     for (int l = 0; l < 16; l++) ra[l] = (int64_t)xa[l];
-    return gs_x512_load_i64_32(ra);
+    { *gs_o = gs_x512_load_i64_32(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_u64_32 gs_x512_conv_f32_u64_32(gs_x512_v_f32_32 x) {
+GS_X512_F gs_x512_v_i64_32 gs_x512_conv_f32_i64_32(gs_x512_v_f32_32 x) {
+    gs_x512_v_i64_32 gs_r;
+    gs_x512_conv_f32_i64_32_o(&gs_r, x);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_conv_f32_u64_32_o(gs_x512_v_u64_32 *gs_o, gs_x512_v_f32_32 x) {
     float xa[16];
     uint64_t ra[16];
     gs_x512_store_f32_32(xa, x);
     for (int l = 0; l < 16; l++) ra[l] = (uint64_t)xa[l];
-    return gs_x512_load_u64_32(ra);
+    { *gs_o = gs_x512_load_u64_32(ra); return; }
+}
+GS_X512_F gs_x512_v_u64_32 gs_x512_conv_f32_u64_32(gs_x512_v_f32_32 x) {
+    gs_x512_v_u64_32 gs_r;
+    gs_x512_conv_f32_u64_32_o(&gs_r, x);
+    return gs_r;
 }
 #define gs_x512_conv_f32_f32_32(x) (x)
 GS_X512_F gs_x512_v_f64_32 gs_x512_conv_f32_f64_32(gs_x512_v_f32_32 x) {
@@ -44084,61 +46034,101 @@ GS_X512_F gs_x512_v_f64_32 gs_x512_conv_f32_f64_32(gs_x512_v_f32_32 x) {
     r.r1 = _mm512_cvtps_pd(_mm256_castsi256_ps(_mm512_extracti64x4_epi64(_mm512_castps_si512(x), 1)));
     return r;
 }
-GS_X512_SLOW gs_x512_v_i8_32 gs_x512_conv_f64_i8_32(gs_x512_v_f64_32 x) {
+GS_X512_SLOW void gs_x512_conv_f64_i8_32_o(gs_x512_v_i8_32 *gs_o, gs_x512_v_f64_32 x) {
     double xa[16];
     int8_t ra[16];
     gs_x512_store_f64_32(xa, x);
     for (int l = 0; l < 16; l++) ra[l] = (int8_t)xa[l];
-    return gs_x512_load_i8_32(ra);
+    { *gs_o = gs_x512_load_i8_32(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_u8_32 gs_x512_conv_f64_u8_32(gs_x512_v_f64_32 x) {
+GS_X512_F gs_x512_v_i8_32 gs_x512_conv_f64_i8_32(gs_x512_v_f64_32 x) {
+    gs_x512_v_i8_32 gs_r;
+    gs_x512_conv_f64_i8_32_o(&gs_r, x);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_conv_f64_u8_32_o(gs_x512_v_u8_32 *gs_o, gs_x512_v_f64_32 x) {
     double xa[16];
     uint8_t ra[16];
     gs_x512_store_f64_32(xa, x);
     for (int l = 0; l < 16; l++) ra[l] = (uint8_t)xa[l];
-    return gs_x512_load_u8_32(ra);
+    { *gs_o = gs_x512_load_u8_32(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_i16_32 gs_x512_conv_f64_i16_32(gs_x512_v_f64_32 x) {
+GS_X512_F gs_x512_v_u8_32 gs_x512_conv_f64_u8_32(gs_x512_v_f64_32 x) {
+    gs_x512_v_u8_32 gs_r;
+    gs_x512_conv_f64_u8_32_o(&gs_r, x);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_conv_f64_i16_32_o(gs_x512_v_i16_32 *gs_o, gs_x512_v_f64_32 x) {
     double xa[16];
     int16_t ra[16];
     gs_x512_store_f64_32(xa, x);
     for (int l = 0; l < 16; l++) ra[l] = (int16_t)xa[l];
-    return gs_x512_load_i16_32(ra);
+    { *gs_o = gs_x512_load_i16_32(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_u16_32 gs_x512_conv_f64_u16_32(gs_x512_v_f64_32 x) {
+GS_X512_F gs_x512_v_i16_32 gs_x512_conv_f64_i16_32(gs_x512_v_f64_32 x) {
+    gs_x512_v_i16_32 gs_r;
+    gs_x512_conv_f64_i16_32_o(&gs_r, x);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_conv_f64_u16_32_o(gs_x512_v_u16_32 *gs_o, gs_x512_v_f64_32 x) {
     double xa[16];
     uint16_t ra[16];
     gs_x512_store_f64_32(xa, x);
     for (int l = 0; l < 16; l++) ra[l] = (uint16_t)xa[l];
-    return gs_x512_load_u16_32(ra);
+    { *gs_o = gs_x512_load_u16_32(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_i32_32 gs_x512_conv_f64_i32_32(gs_x512_v_f64_32 x) {
+GS_X512_F gs_x512_v_u16_32 gs_x512_conv_f64_u16_32(gs_x512_v_f64_32 x) {
+    gs_x512_v_u16_32 gs_r;
+    gs_x512_conv_f64_u16_32_o(&gs_r, x);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_conv_f64_i32_32_o(gs_x512_v_i32_32 *gs_o, gs_x512_v_f64_32 x) {
     double xa[16];
     int32_t ra[16];
     gs_x512_store_f64_32(xa, x);
     for (int l = 0; l < 16; l++) ra[l] = (int32_t)xa[l];
-    return gs_x512_load_i32_32(ra);
+    { *gs_o = gs_x512_load_i32_32(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_u32_32 gs_x512_conv_f64_u32_32(gs_x512_v_f64_32 x) {
+GS_X512_F gs_x512_v_i32_32 gs_x512_conv_f64_i32_32(gs_x512_v_f64_32 x) {
+    gs_x512_v_i32_32 gs_r;
+    gs_x512_conv_f64_i32_32_o(&gs_r, x);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_conv_f64_u32_32_o(gs_x512_v_u32_32 *gs_o, gs_x512_v_f64_32 x) {
     double xa[16];
     uint32_t ra[16];
     gs_x512_store_f64_32(xa, x);
     for (int l = 0; l < 16; l++) ra[l] = (uint32_t)xa[l];
-    return gs_x512_load_u32_32(ra);
+    { *gs_o = gs_x512_load_u32_32(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_i64_32 gs_x512_conv_f64_i64_32(gs_x512_v_f64_32 x) {
+GS_X512_F gs_x512_v_u32_32 gs_x512_conv_f64_u32_32(gs_x512_v_f64_32 x) {
+    gs_x512_v_u32_32 gs_r;
+    gs_x512_conv_f64_u32_32_o(&gs_r, x);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_conv_f64_i64_32_o(gs_x512_v_i64_32 *gs_o, gs_x512_v_f64_32 x) {
     double xa[16];
     int64_t ra[16];
     gs_x512_store_f64_32(xa, x);
     for (int l = 0; l < 16; l++) ra[l] = (int64_t)xa[l];
-    return gs_x512_load_i64_32(ra);
+    { *gs_o = gs_x512_load_i64_32(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_u64_32 gs_x512_conv_f64_u64_32(gs_x512_v_f64_32 x) {
+GS_X512_F gs_x512_v_i64_32 gs_x512_conv_f64_i64_32(gs_x512_v_f64_32 x) {
+    gs_x512_v_i64_32 gs_r;
+    gs_x512_conv_f64_i64_32_o(&gs_r, x);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_conv_f64_u64_32_o(gs_x512_v_u64_32 *gs_o, gs_x512_v_f64_32 x) {
     double xa[16];
     uint64_t ra[16];
     gs_x512_store_f64_32(xa, x);
     for (int l = 0; l < 16; l++) ra[l] = (uint64_t)xa[l];
-    return gs_x512_load_u64_32(ra);
+    { *gs_o = gs_x512_load_u64_32(ra); return; }
+}
+GS_X512_F gs_x512_v_u64_32 gs_x512_conv_f64_u64_32(gs_x512_v_f64_32 x) {
+    gs_x512_v_u64_32 gs_r;
+    gs_x512_conv_f64_u64_32_o(&gs_r, x);
+    return gs_r;
 }
 GS_X512_F gs_x512_v_f32_32 gs_x512_conv_f64_f32_32(gs_x512_v_f64_32 x) {
     __m256i t1 = _mm256_castps_si256(_mm512_cvtpd_ps(x.r0));
@@ -44150,12 +46140,17 @@ GS_X512_F gs_x512_v_f32_32 gs_x512_conv_f64_f32_32(gs_x512_v_f64_32 x) {
 GS_X512_F gs_x512_v_i32_32 gs_x512_cvtt_f32_32(gs_x512_v_f32_32 x) {
     return _mm512_cvttps_epi32(x);
 }
-GS_X512_SLOW gs_x512_v_i8_32 gs_x512_f2il_f32_i8_32(gs_x512_v_f32_32 x) {
+GS_X512_SLOW void gs_x512_f2il_f32_i8_32_o(gs_x512_v_i8_32 *gs_o, gs_x512_v_f32_32 x) {
     float xa[16];
     int8_t ra[16];
     gs_x512_store_f32_32(xa, x);
     for (int l = 0; l < 16; l++) ra[l] = (int8_t)gs_f2iwrap((double)xa[l]);
-    return gs_x512_load_i8_32(ra);
+    { *gs_o = gs_x512_load_i8_32(ra); return; }
+}
+GS_X512_F gs_x512_v_i8_32 gs_x512_f2il_f32_i8_32(gs_x512_v_f32_32 x) {
+    gs_x512_v_i8_32 gs_r;
+    gs_x512_f2il_f32_i8_32_o(&gs_r, x);
+    return gs_r;
 }
 GS_X512_F gs_x512_v_i8_32 gs_x512_f2i_f32_i8_32(gs_x512_v_f32_32 x) {
     __m512 lo = _mm512_set1_ps(-2147483648.0f), hi = _mm512_set1_ps(2147483648.0f);
@@ -44163,12 +46158,17 @@ GS_X512_F gs_x512_v_i8_32 gs_x512_f2i_f32_i8_32(gs_x512_v_f32_32 x) {
     return gs_x512_f2il_f32_i8_32(x);
 }
 #define gs_x512_f2i_f32_u8_32 gs_x512_f2i_f32_i8_32
-GS_X512_SLOW gs_x512_v_i16_32 gs_x512_f2il_f32_i16_32(gs_x512_v_f32_32 x) {
+GS_X512_SLOW void gs_x512_f2il_f32_i16_32_o(gs_x512_v_i16_32 *gs_o, gs_x512_v_f32_32 x) {
     float xa[16];
     int16_t ra[16];
     gs_x512_store_f32_32(xa, x);
     for (int l = 0; l < 16; l++) ra[l] = (int16_t)gs_f2iwrap((double)xa[l]);
-    return gs_x512_load_i16_32(ra);
+    { *gs_o = gs_x512_load_i16_32(ra); return; }
+}
+GS_X512_F gs_x512_v_i16_32 gs_x512_f2il_f32_i16_32(gs_x512_v_f32_32 x) {
+    gs_x512_v_i16_32 gs_r;
+    gs_x512_f2il_f32_i16_32_o(&gs_r, x);
+    return gs_r;
 }
 GS_X512_F gs_x512_v_i16_32 gs_x512_f2i_f32_i16_32(gs_x512_v_f32_32 x) {
     __m512 lo = _mm512_set1_ps(-2147483648.0f), hi = _mm512_set1_ps(2147483648.0f);
@@ -44176,12 +46176,17 @@ GS_X512_F gs_x512_v_i16_32 gs_x512_f2i_f32_i16_32(gs_x512_v_f32_32 x) {
     return gs_x512_f2il_f32_i16_32(x);
 }
 #define gs_x512_f2i_f32_u16_32 gs_x512_f2i_f32_i16_32
-GS_X512_SLOW gs_x512_v_i32_32 gs_x512_f2il_f32_i32_32(gs_x512_v_f32_32 x) {
+GS_X512_SLOW void gs_x512_f2il_f32_i32_32_o(gs_x512_v_i32_32 *gs_o, gs_x512_v_f32_32 x) {
     float xa[16];
     int32_t ra[16];
     gs_x512_store_f32_32(xa, x);
     for (int l = 0; l < 16; l++) ra[l] = (int32_t)gs_f2iwrap((double)xa[l]);
-    return gs_x512_load_i32_32(ra);
+    { *gs_o = gs_x512_load_i32_32(ra); return; }
+}
+GS_X512_F gs_x512_v_i32_32 gs_x512_f2il_f32_i32_32(gs_x512_v_f32_32 x) {
+    gs_x512_v_i32_32 gs_r;
+    gs_x512_f2il_f32_i32_32_o(&gs_r, x);
+    return gs_r;
 }
 GS_X512_F gs_x512_v_i32_32 gs_x512_f2i_f32_i32_32(gs_x512_v_f32_32 x) {
     __m512 lo = _mm512_set1_ps(-2147483648.0f), hi = _mm512_set1_ps(2147483648.0f);
@@ -44189,12 +46194,17 @@ GS_X512_F gs_x512_v_i32_32 gs_x512_f2i_f32_i32_32(gs_x512_v_f32_32 x) {
     return gs_x512_f2il_f32_i32_32(x);
 }
 #define gs_x512_f2i_f32_u32_32 gs_x512_f2i_f32_i32_32
-GS_X512_SLOW gs_x512_v_i64_32 gs_x512_f2il_f32_i64_32(gs_x512_v_f32_32 x) {
+GS_X512_SLOW void gs_x512_f2il_f32_i64_32_o(gs_x512_v_i64_32 *gs_o, gs_x512_v_f32_32 x) {
     float xa[16];
     int64_t ra[16];
     gs_x512_store_f32_32(xa, x);
     for (int l = 0; l < 16; l++) ra[l] = (int64_t)gs_f2iwrap((double)xa[l]);
-    return gs_x512_load_i64_32(ra);
+    { *gs_o = gs_x512_load_i64_32(ra); return; }
+}
+GS_X512_F gs_x512_v_i64_32 gs_x512_f2il_f32_i64_32(gs_x512_v_f32_32 x) {
+    gs_x512_v_i64_32 gs_r;
+    gs_x512_f2il_f32_i64_32_o(&gs_r, x);
+    return gs_r;
 }
 GS_X512_F gs_x512_v_i64_32 gs_x512_f2i_f32_i64_32(gs_x512_v_f32_32 x) {
     __m512 lo = _mm512_set1_ps(-2147483648.0f), hi = _mm512_set1_ps(2147483648.0f);
@@ -44202,12 +46212,17 @@ GS_X512_F gs_x512_v_i64_32 gs_x512_f2i_f32_i64_32(gs_x512_v_f32_32 x) {
     return gs_x512_f2il_f32_i64_32(x);
 }
 #define gs_x512_f2i_f32_u64_32 gs_x512_f2i_f32_i64_32
-GS_X512_SLOW gs_x512_v_i8_32 gs_x512_f2il_f64_i8_32(gs_x512_v_f64_32 x) {
+GS_X512_SLOW void gs_x512_f2il_f64_i8_32_o(gs_x512_v_i8_32 *gs_o, gs_x512_v_f64_32 x) {
     double xa[16];
     int8_t ra[16];
     gs_x512_store_f64_32(xa, x);
     for (int l = 0; l < 16; l++) ra[l] = (int8_t)gs_f2iwrap((double)xa[l]);
-    return gs_x512_load_i8_32(ra);
+    { *gs_o = gs_x512_load_i8_32(ra); return; }
+}
+GS_X512_F gs_x512_v_i8_32 gs_x512_f2il_f64_i8_32(gs_x512_v_f64_32 x) {
+    gs_x512_v_i8_32 gs_r;
+    gs_x512_f2il_f64_i8_32_o(&gs_r, x);
+    return gs_r;
 }
 GS_X512_F gs_x512_v_i8_32 gs_x512_f2i_f64_i8_32(gs_x512_v_f64_32 x) {
     __m512d lo = _mm512_set1_pd(-2147483648.0), hi = _mm512_set1_pd(2147483648.0);
@@ -44215,12 +46230,17 @@ GS_X512_F gs_x512_v_i8_32 gs_x512_f2i_f64_i8_32(gs_x512_v_f64_32 x) {
     return gs_x512_f2il_f64_i8_32(x);
 }
 #define gs_x512_f2i_f64_u8_32 gs_x512_f2i_f64_i8_32
-GS_X512_SLOW gs_x512_v_i16_32 gs_x512_f2il_f64_i16_32(gs_x512_v_f64_32 x) {
+GS_X512_SLOW void gs_x512_f2il_f64_i16_32_o(gs_x512_v_i16_32 *gs_o, gs_x512_v_f64_32 x) {
     double xa[16];
     int16_t ra[16];
     gs_x512_store_f64_32(xa, x);
     for (int l = 0; l < 16; l++) ra[l] = (int16_t)gs_f2iwrap((double)xa[l]);
-    return gs_x512_load_i16_32(ra);
+    { *gs_o = gs_x512_load_i16_32(ra); return; }
+}
+GS_X512_F gs_x512_v_i16_32 gs_x512_f2il_f64_i16_32(gs_x512_v_f64_32 x) {
+    gs_x512_v_i16_32 gs_r;
+    gs_x512_f2il_f64_i16_32_o(&gs_r, x);
+    return gs_r;
 }
 GS_X512_F gs_x512_v_i16_32 gs_x512_f2i_f64_i16_32(gs_x512_v_f64_32 x) {
     __m512d lo = _mm512_set1_pd(-2147483648.0), hi = _mm512_set1_pd(2147483648.0);
@@ -44228,12 +46248,17 @@ GS_X512_F gs_x512_v_i16_32 gs_x512_f2i_f64_i16_32(gs_x512_v_f64_32 x) {
     return gs_x512_f2il_f64_i16_32(x);
 }
 #define gs_x512_f2i_f64_u16_32 gs_x512_f2i_f64_i16_32
-GS_X512_SLOW gs_x512_v_i32_32 gs_x512_f2il_f64_i32_32(gs_x512_v_f64_32 x) {
+GS_X512_SLOW void gs_x512_f2il_f64_i32_32_o(gs_x512_v_i32_32 *gs_o, gs_x512_v_f64_32 x) {
     double xa[16];
     int32_t ra[16];
     gs_x512_store_f64_32(xa, x);
     for (int l = 0; l < 16; l++) ra[l] = (int32_t)gs_f2iwrap((double)xa[l]);
-    return gs_x512_load_i32_32(ra);
+    { *gs_o = gs_x512_load_i32_32(ra); return; }
+}
+GS_X512_F gs_x512_v_i32_32 gs_x512_f2il_f64_i32_32(gs_x512_v_f64_32 x) {
+    gs_x512_v_i32_32 gs_r;
+    gs_x512_f2il_f64_i32_32_o(&gs_r, x);
+    return gs_r;
 }
 GS_X512_F gs_x512_v_i32_32 gs_x512_f2i_f64_i32_32(gs_x512_v_f64_32 x) {
     __m512d lo = _mm512_set1_pd(-2147483648.0), hi = _mm512_set1_pd(2147483648.0);
@@ -44241,12 +46266,17 @@ GS_X512_F gs_x512_v_i32_32 gs_x512_f2i_f64_i32_32(gs_x512_v_f64_32 x) {
     return gs_x512_f2il_f64_i32_32(x);
 }
 #define gs_x512_f2i_f64_u32_32 gs_x512_f2i_f64_i32_32
-GS_X512_SLOW gs_x512_v_i64_32 gs_x512_f2il_f64_i64_32(gs_x512_v_f64_32 x) {
+GS_X512_SLOW void gs_x512_f2il_f64_i64_32_o(gs_x512_v_i64_32 *gs_o, gs_x512_v_f64_32 x) {
     double xa[16];
     int64_t ra[16];
     gs_x512_store_f64_32(xa, x);
     for (int l = 0; l < 16; l++) ra[l] = (int64_t)gs_f2iwrap((double)xa[l]);
-    return gs_x512_load_i64_32(ra);
+    { *gs_o = gs_x512_load_i64_32(ra); return; }
+}
+GS_X512_F gs_x512_v_i64_32 gs_x512_f2il_f64_i64_32(gs_x512_v_f64_32 x) {
+    gs_x512_v_i64_32 gs_r;
+    gs_x512_f2il_f64_i64_32_o(&gs_r, x);
+    return gs_r;
 }
 GS_X512_F gs_x512_v_i64_32 gs_x512_f2i_f64_i64_32(gs_x512_v_f64_32 x) {
     __m512d lo = _mm512_set1_pd(-2147483648.0), hi = _mm512_set1_pd(2147483648.0);
@@ -46152,25 +48182,35 @@ GS_X512_F void gs_x512_store_i8_64(void *p, gs_x512_v_i8_64 v) {
 GS_X512_F gs_x512_v_i8_64 gs_x512_load_i8_64(const void *p) {
     return _mm_loadl_epi64((const __m128i *)p);
 }
-GS_X512_SLOW gs_x512_v_i8_64 gs_x512_div_i8_64(gs_x512_v_i8_64 a, gs_x512_v_i8_64 b) {
+GS_X512_SLOW void gs_x512_div_i8_64_o(gs_x512_v_i8_64 *gs_o, gs_x512_v_i8_64 a, gs_x512_v_i8_64 b) {
     int8_t aa[8];
     int8_t ba[8];
     int8_t ra[8];
     gs_x512_store_i8_64(aa, a);
     gs_x512_store_i8_64(ba, b);
     for (int l = 0; l < 8; l++) ra[l] = (int8_t)(aa[l] / ba[l]);
-    return gs_x512_load_i8_64(ra);
+    { *gs_o = gs_x512_load_i8_64(ra); return; }
+}
+GS_X512_F gs_x512_v_i8_64 gs_x512_div_i8_64(gs_x512_v_i8_64 a, gs_x512_v_i8_64 b) {
+    gs_x512_v_i8_64 gs_r;
+    gs_x512_div_i8_64_o(&gs_r, a, b);
+    return gs_r;
 }
 #define gs_x512_store_u8_64 gs_x512_store_i8_64
 #define gs_x512_load_u8_64 gs_x512_load_i8_64
-GS_X512_SLOW gs_x512_v_u8_64 gs_x512_div_u8_64(gs_x512_v_u8_64 a, gs_x512_v_u8_64 b) {
+GS_X512_SLOW void gs_x512_div_u8_64_o(gs_x512_v_u8_64 *gs_o, gs_x512_v_u8_64 a, gs_x512_v_u8_64 b) {
     uint8_t aa[8];
     uint8_t ba[8];
     uint8_t ra[8];
     gs_x512_store_u8_64(aa, a);
     gs_x512_store_u8_64(ba, b);
     for (int l = 0; l < 8; l++) ra[l] = (uint8_t)(aa[l] / ba[l]);
-    return gs_x512_load_u8_64(ra);
+    { *gs_o = gs_x512_load_u8_64(ra); return; }
+}
+GS_X512_F gs_x512_v_u8_64 gs_x512_div_u8_64(gs_x512_v_u8_64 a, gs_x512_v_u8_64 b) {
+    gs_x512_v_u8_64 gs_r;
+    gs_x512_div_u8_64_o(&gs_r, a, b);
+    return gs_r;
 }
 GS_X512_F void gs_x512_store_i16_64(void *p, gs_x512_v_i16_64 v) {
     _mm_storeu_si128((__m128i *)(p), v);
@@ -46178,25 +48218,35 @@ GS_X512_F void gs_x512_store_i16_64(void *p, gs_x512_v_i16_64 v) {
 GS_X512_F gs_x512_v_i16_64 gs_x512_load_i16_64(const void *p) {
     return _mm_loadu_si128((const __m128i *)(p));
 }
-GS_X512_SLOW gs_x512_v_i16_64 gs_x512_div_i16_64(gs_x512_v_i16_64 a, gs_x512_v_i16_64 b) {
+GS_X512_SLOW void gs_x512_div_i16_64_o(gs_x512_v_i16_64 *gs_o, gs_x512_v_i16_64 a, gs_x512_v_i16_64 b) {
     int16_t aa[8];
     int16_t ba[8];
     int16_t ra[8];
     gs_x512_store_i16_64(aa, a);
     gs_x512_store_i16_64(ba, b);
     for (int l = 0; l < 8; l++) ra[l] = (int16_t)(aa[l] / ba[l]);
-    return gs_x512_load_i16_64(ra);
+    { *gs_o = gs_x512_load_i16_64(ra); return; }
+}
+GS_X512_F gs_x512_v_i16_64 gs_x512_div_i16_64(gs_x512_v_i16_64 a, gs_x512_v_i16_64 b) {
+    gs_x512_v_i16_64 gs_r;
+    gs_x512_div_i16_64_o(&gs_r, a, b);
+    return gs_r;
 }
 #define gs_x512_store_u16_64 gs_x512_store_i16_64
 #define gs_x512_load_u16_64 gs_x512_load_i16_64
-GS_X512_SLOW gs_x512_v_u16_64 gs_x512_div_u16_64(gs_x512_v_u16_64 a, gs_x512_v_u16_64 b) {
+GS_X512_SLOW void gs_x512_div_u16_64_o(gs_x512_v_u16_64 *gs_o, gs_x512_v_u16_64 a, gs_x512_v_u16_64 b) {
     uint16_t aa[8];
     uint16_t ba[8];
     uint16_t ra[8];
     gs_x512_store_u16_64(aa, a);
     gs_x512_store_u16_64(ba, b);
     for (int l = 0; l < 8; l++) ra[l] = (uint16_t)(aa[l] / ba[l]);
-    return gs_x512_load_u16_64(ra);
+    { *gs_o = gs_x512_load_u16_64(ra); return; }
+}
+GS_X512_F gs_x512_v_u16_64 gs_x512_div_u16_64(gs_x512_v_u16_64 a, gs_x512_v_u16_64 b) {
+    gs_x512_v_u16_64 gs_r;
+    gs_x512_div_u16_64_o(&gs_r, a, b);
+    return gs_r;
 }
 GS_X512_F void gs_x512_store_i32_64(void *p, gs_x512_v_i32_64 v) {
     _mm256_storeu_si256((__m256i *)(p), v);
@@ -46204,25 +48254,35 @@ GS_X512_F void gs_x512_store_i32_64(void *p, gs_x512_v_i32_64 v) {
 GS_X512_F gs_x512_v_i32_64 gs_x512_load_i32_64(const void *p) {
     return _mm256_loadu_si256((const __m256i *)(p));
 }
-GS_X512_SLOW gs_x512_v_i32_64 gs_x512_div_i32_64(gs_x512_v_i32_64 a, gs_x512_v_i32_64 b) {
+GS_X512_SLOW void gs_x512_div_i32_64_o(gs_x512_v_i32_64 *gs_o, gs_x512_v_i32_64 a, gs_x512_v_i32_64 b) {
     int32_t aa[8];
     int32_t ba[8];
     int32_t ra[8];
     gs_x512_store_i32_64(aa, a);
     gs_x512_store_i32_64(ba, b);
     for (int l = 0; l < 8; l++) ra[l] = (int32_t)(aa[l] / ba[l]);
-    return gs_x512_load_i32_64(ra);
+    { *gs_o = gs_x512_load_i32_64(ra); return; }
+}
+GS_X512_F gs_x512_v_i32_64 gs_x512_div_i32_64(gs_x512_v_i32_64 a, gs_x512_v_i32_64 b) {
+    gs_x512_v_i32_64 gs_r;
+    gs_x512_div_i32_64_o(&gs_r, a, b);
+    return gs_r;
 }
 #define gs_x512_store_u32_64 gs_x512_store_i32_64
 #define gs_x512_load_u32_64 gs_x512_load_i32_64
-GS_X512_SLOW gs_x512_v_u32_64 gs_x512_div_u32_64(gs_x512_v_u32_64 a, gs_x512_v_u32_64 b) {
+GS_X512_SLOW void gs_x512_div_u32_64_o(gs_x512_v_u32_64 *gs_o, gs_x512_v_u32_64 a, gs_x512_v_u32_64 b) {
     uint32_t aa[8];
     uint32_t ba[8];
     uint32_t ra[8];
     gs_x512_store_u32_64(aa, a);
     gs_x512_store_u32_64(ba, b);
     for (int l = 0; l < 8; l++) ra[l] = (uint32_t)(aa[l] / ba[l]);
-    return gs_x512_load_u32_64(ra);
+    { *gs_o = gs_x512_load_u32_64(ra); return; }
+}
+GS_X512_F gs_x512_v_u32_64 gs_x512_div_u32_64(gs_x512_v_u32_64 a, gs_x512_v_u32_64 b) {
+    gs_x512_v_u32_64 gs_r;
+    gs_x512_div_u32_64_o(&gs_r, a, b);
+    return gs_r;
 }
 GS_X512_F void gs_x512_store_i64_64(void *p, gs_x512_v_i64_64 v) {
     _mm512_storeu_si512((void *)(p), v);
@@ -46230,25 +48290,35 @@ GS_X512_F void gs_x512_store_i64_64(void *p, gs_x512_v_i64_64 v) {
 GS_X512_F gs_x512_v_i64_64 gs_x512_load_i64_64(const void *p) {
     return _mm512_loadu_si512((const void *)(p));
 }
-GS_X512_SLOW gs_x512_v_i64_64 gs_x512_div_i64_64(gs_x512_v_i64_64 a, gs_x512_v_i64_64 b) {
+GS_X512_SLOW void gs_x512_div_i64_64_o(gs_x512_v_i64_64 *gs_o, gs_x512_v_i64_64 a, gs_x512_v_i64_64 b) {
     int64_t aa[8];
     int64_t ba[8];
     int64_t ra[8];
     gs_x512_store_i64_64(aa, a);
     gs_x512_store_i64_64(ba, b);
     for (int l = 0; l < 8; l++) ra[l] = (int64_t)(aa[l] / ba[l]);
-    return gs_x512_load_i64_64(ra);
+    { *gs_o = gs_x512_load_i64_64(ra); return; }
+}
+GS_X512_F gs_x512_v_i64_64 gs_x512_div_i64_64(gs_x512_v_i64_64 a, gs_x512_v_i64_64 b) {
+    gs_x512_v_i64_64 gs_r;
+    gs_x512_div_i64_64_o(&gs_r, a, b);
+    return gs_r;
 }
 #define gs_x512_store_u64_64 gs_x512_store_i64_64
 #define gs_x512_load_u64_64 gs_x512_load_i64_64
-GS_X512_SLOW gs_x512_v_u64_64 gs_x512_div_u64_64(gs_x512_v_u64_64 a, gs_x512_v_u64_64 b) {
+GS_X512_SLOW void gs_x512_div_u64_64_o(gs_x512_v_u64_64 *gs_o, gs_x512_v_u64_64 a, gs_x512_v_u64_64 b) {
     uint64_t aa[8];
     uint64_t ba[8];
     uint64_t ra[8];
     gs_x512_store_u64_64(aa, a);
     gs_x512_store_u64_64(ba, b);
     for (int l = 0; l < 8; l++) ra[l] = (uint64_t)(aa[l] / ba[l]);
-    return gs_x512_load_u64_64(ra);
+    { *gs_o = gs_x512_load_u64_64(ra); return; }
+}
+GS_X512_F gs_x512_v_u64_64 gs_x512_div_u64_64(gs_x512_v_u64_64 a, gs_x512_v_u64_64 b) {
+    gs_x512_v_u64_64 gs_r;
+    gs_x512_div_u64_64_o(&gs_r, a, b);
+    return gs_r;
 }
 GS_X512_F gs_x512_v_f32_64 gs_x512_div_f32_64(gs_x512_v_f32_64 a, gs_x512_v_f32_64 b) {
     return _mm256_div_ps(a, b);
@@ -46342,14 +48412,19 @@ GS_X512_F gs_x512_v_i64_64 gs_x512_not_i64_64(gs_x512_v_i64_64 a) {
     return _mm512_xor_si512(a, _mm512_set1_epi32(-1));
 }
 #define gs_x512_not_u64_64 gs_x512_not_i64_64
-GS_X512_SLOW gs_x512_v_i8_64 gs_x512_shll_i8_64(gs_x512_v_i8_64 a, gs_x512_v_i8_64 n) {
+GS_X512_SLOW void gs_x512_shll_i8_64_o(gs_x512_v_i8_64 *gs_o, gs_x512_v_i8_64 a, gs_x512_v_i8_64 n) {
     int8_t aa[8];
     int8_t na[8];
     int8_t ra[8];
     gs_x512_store_i8_64(aa, a);
     gs_x512_store_i8_64(na, n);
     for (int l = 0; l < 8; l++) ra[l] = (int8_t)((uint8_t)aa[l] << (na[l] & 7));
-    return gs_x512_load_i8_64(ra);
+    { *gs_o = gs_x512_load_i8_64(ra); return; }
+}
+GS_X512_F gs_x512_v_i8_64 gs_x512_shll_i8_64(gs_x512_v_i8_64 a, gs_x512_v_i8_64 n) {
+    gs_x512_v_i8_64 gs_r;
+    gs_x512_shll_i8_64_o(&gs_r, a, n);
+    return gs_r;
 }
 GS_X512_F gs_x512_v_i8_64 gs_x512_shl_i8_64(gs_x512_v_i8_64 a, gs_x512_v_i8_64 n) {
     int8_t c0 = (int8_t)_mm_cvtsi128_si32(n);
@@ -46372,14 +48447,19 @@ GS_X512_F gs_x512_v_i64_64 gs_x512_shl_i64_64(gs_x512_v_i64_64 a, gs_x512_v_i64_
     return _mm512_sllv_epi64(a, _mm512_and_si512(b, _mm512_set1_epi64((long long)(63))));
 }
 #define gs_x512_shl_u64_64 gs_x512_shl_i64_64
-GS_X512_SLOW gs_x512_v_i8_64 gs_x512_shrl_i8_64(gs_x512_v_i8_64 a, gs_x512_v_i8_64 n) {
+GS_X512_SLOW void gs_x512_shrl_i8_64_o(gs_x512_v_i8_64 *gs_o, gs_x512_v_i8_64 a, gs_x512_v_i8_64 n) {
     int8_t aa[8];
     int8_t na[8];
     int8_t ra[8];
     gs_x512_store_i8_64(aa, a);
     gs_x512_store_i8_64(na, n);
     for (int l = 0; l < 8; l++) ra[l] = (int8_t)(aa[l] >> (na[l] & 7));
-    return gs_x512_load_i8_64(ra);
+    { *gs_o = gs_x512_load_i8_64(ra); return; }
+}
+GS_X512_F gs_x512_v_i8_64 gs_x512_shrl_i8_64(gs_x512_v_i8_64 a, gs_x512_v_i8_64 n) {
+    gs_x512_v_i8_64 gs_r;
+    gs_x512_shrl_i8_64_o(&gs_r, a, n);
+    return gs_r;
 }
 GS_X512_F gs_x512_v_i8_64 gs_x512_shr_i8_64(gs_x512_v_i8_64 a, gs_x512_v_i8_64 n) {
     int8_t c0 = (int8_t)_mm_cvtsi128_si32(n);
@@ -46390,14 +48470,19 @@ GS_X512_F gs_x512_v_i8_64 gs_x512_shr_i8_64(gs_x512_v_i8_64 a, gs_x512_v_i8_64 n
     __m128i t2 = _mm_set1_epi8((char)((uint8_t)(0x80 >> (c0 & 7))));
     return _mm_sub_epi8(_mm_xor_si128(_mm_and_si128(_mm_srl_epi16(a, c), t1), t2), t2);
 }
-GS_X512_SLOW gs_x512_v_u8_64 gs_x512_shrl_u8_64(gs_x512_v_u8_64 a, gs_x512_v_u8_64 n) {
+GS_X512_SLOW void gs_x512_shrl_u8_64_o(gs_x512_v_u8_64 *gs_o, gs_x512_v_u8_64 a, gs_x512_v_u8_64 n) {
     uint8_t aa[8];
     uint8_t na[8];
     uint8_t ra[8];
     gs_x512_store_u8_64(aa, a);
     gs_x512_store_u8_64(na, n);
     for (int l = 0; l < 8; l++) ra[l] = (uint8_t)(aa[l] >> (na[l] & 7));
-    return gs_x512_load_u8_64(ra);
+    { *gs_o = gs_x512_load_u8_64(ra); return; }
+}
+GS_X512_F gs_x512_v_u8_64 gs_x512_shrl_u8_64(gs_x512_v_u8_64 a, gs_x512_v_u8_64 n) {
+    gs_x512_v_u8_64 gs_r;
+    gs_x512_shrl_u8_64_o(&gs_r, a, n);
+    return gs_r;
 }
 GS_X512_F gs_x512_v_u8_64 gs_x512_shr_u8_64(gs_x512_v_u8_64 a, gs_x512_v_u8_64 n) {
     uint8_t c0 = (uint8_t)_mm_cvtsi128_si32(n);
@@ -46535,12 +48620,17 @@ GS_X512_F gs_x512_v_u32_64 gs_x512_divk_u32_64(gs_x512_v_u32_64 a, uint32_t d) {
     gs_x512_v_f64_64 q = gs_x512_div_f64_64(gs_x512_conv_u32_f64_64(a), gs_x512_splat_f64_64((double)d));
     return gs_x512_conv_i32_u32_64(gs_x512_cvtt_f64_64(q));
 }
-GS_X512_SLOW gs_x512_v_i64_64 gs_x512_divkl_i64_64(gs_x512_v_i64_64 a, int64_t d) {
+GS_X512_SLOW void gs_x512_divkl_i64_64_o(gs_x512_v_i64_64 *gs_o, gs_x512_v_i64_64 a, int64_t d) {
     int64_t aa[8];
     int64_t ra[8];
     gs_x512_store_i64_64(aa, a);
     for (int l = 0; l < 8; l++) ra[l] = (int64_t)(aa[l] / d);
-    return gs_x512_load_i64_64(ra);
+    { *gs_o = gs_x512_load_i64_64(ra); return; }
+}
+GS_X512_F gs_x512_v_i64_64 gs_x512_divkl_i64_64(gs_x512_v_i64_64 a, int64_t d) {
+    gs_x512_v_i64_64 gs_r;
+    gs_x512_divkl_i64_64_o(&gs_r, a, d);
+    return gs_r;
 }
 GS_X512_F gs_x512_v_i64_64 gs_x512_divk_i64_64(gs_x512_v_i64_64 a, int64_t d) {
     if (d > 0 && (d & (d - 1)) == 0) {
@@ -46555,12 +48645,17 @@ GS_X512_F gs_x512_v_i64_64 gs_x512_divk_i64_64(gs_x512_v_i64_64 a, int64_t d) {
     }
     return gs_x512_divkl_i64_64(a, d);
 }
-GS_X512_SLOW gs_x512_v_u64_64 gs_x512_divkl_u64_64(gs_x512_v_u64_64 a, uint64_t d) {
+GS_X512_SLOW void gs_x512_divkl_u64_64_o(gs_x512_v_u64_64 *gs_o, gs_x512_v_u64_64 a, uint64_t d) {
     uint64_t aa[8];
     uint64_t ra[8];
     gs_x512_store_u64_64(aa, a);
     for (int l = 0; l < 8; l++) ra[l] = (uint64_t)(aa[l] / d);
-    return gs_x512_load_u64_64(ra);
+    { *gs_o = gs_x512_load_u64_64(ra); return; }
+}
+GS_X512_F gs_x512_v_u64_64 gs_x512_divkl_u64_64(gs_x512_v_u64_64 a, uint64_t d) {
+    gs_x512_v_u64_64 gs_r;
+    gs_x512_divkl_u64_64_o(&gs_r, a, d);
+    return gs_r;
 }
 GS_X512_F gs_x512_v_u64_64 gs_x512_divk_u64_64(gs_x512_v_u64_64 a, uint64_t d) {
     if (d > 0 && (d & (d - 1)) == 0) {
@@ -46629,71 +48724,111 @@ GS_X512_F gs_x512_v_i64_64 gs_x512_modk_i64_64(gs_x512_v_i64_64 a, int64_t d) {
 GS_X512_F gs_x512_v_u64_64 gs_x512_modk_u64_64(gs_x512_v_u64_64 a, uint64_t d) {
     return gs_x512_sub_u64_64(a, gs_x512_mul_u64_64(gs_x512_divk_u64_64(a, d), gs_x512_splat_u64_64(d)));
 }
-GS_X512_SLOW gs_x512_v_i8_64 gs_x512_divl_i8_64(gs_x512_v_i8_64 a, gs_x512_v_i8_64 b, gs_x512_m_64 m, const char *f, int ln) {
+GS_X512_SLOW void gs_x512_divl_i8_64_o(gs_x512_v_i8_64 *gs_o, gs_x512_v_i8_64 a, gs_x512_v_i8_64 b, gs_x512_m_64 m, const char *f, int ln) {
     int8_t aa[8], ba[8], ra[8];
     uint64_t mb = gs_x512_mbits_64(m);
     gs_x512_store_i8_64(aa, a);
     gs_x512_store_i8_64(ba, b);
     for (int l = 0; l < 8; l++) ra[l] = (mb >> l) & 1 ? (int8_t)gs_div_i8(aa[l], ba[l], f, ln) : 0;
-    return gs_x512_load_i8_64(ra);
+    { *gs_o = gs_x512_load_i8_64(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_u8_64 gs_x512_divl_u8_64(gs_x512_v_u8_64 a, gs_x512_v_u8_64 b, gs_x512_m_64 m, const char *f, int ln) {
+GS_X512_F gs_x512_v_i8_64 gs_x512_divl_i8_64(gs_x512_v_i8_64 a, gs_x512_v_i8_64 b, gs_x512_m_64 m, const char *f, int ln) {
+    gs_x512_v_i8_64 gs_r;
+    gs_x512_divl_i8_64_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_divl_u8_64_o(gs_x512_v_u8_64 *gs_o, gs_x512_v_u8_64 a, gs_x512_v_u8_64 b, gs_x512_m_64 m, const char *f, int ln) {
     uint8_t aa[8], ba[8], ra[8];
     uint64_t mb = gs_x512_mbits_64(m);
     gs_x512_store_u8_64(aa, a);
     gs_x512_store_u8_64(ba, b);
     for (int l = 0; l < 8; l++) ra[l] = (mb >> l) & 1 ? (uint8_t)gs_div_u8(aa[l], ba[l], f, ln) : 0;
-    return gs_x512_load_u8_64(ra);
+    { *gs_o = gs_x512_load_u8_64(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_i16_64 gs_x512_divl_i16_64(gs_x512_v_i16_64 a, gs_x512_v_i16_64 b, gs_x512_m_64 m, const char *f, int ln) {
+GS_X512_F gs_x512_v_u8_64 gs_x512_divl_u8_64(gs_x512_v_u8_64 a, gs_x512_v_u8_64 b, gs_x512_m_64 m, const char *f, int ln) {
+    gs_x512_v_u8_64 gs_r;
+    gs_x512_divl_u8_64_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_divl_i16_64_o(gs_x512_v_i16_64 *gs_o, gs_x512_v_i16_64 a, gs_x512_v_i16_64 b, gs_x512_m_64 m, const char *f, int ln) {
     int16_t aa[8], ba[8], ra[8];
     uint64_t mb = gs_x512_mbits_64(m);
     gs_x512_store_i16_64(aa, a);
     gs_x512_store_i16_64(ba, b);
     for (int l = 0; l < 8; l++) ra[l] = (mb >> l) & 1 ? (int16_t)gs_div_i16(aa[l], ba[l], f, ln) : 0;
-    return gs_x512_load_i16_64(ra);
+    { *gs_o = gs_x512_load_i16_64(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_u16_64 gs_x512_divl_u16_64(gs_x512_v_u16_64 a, gs_x512_v_u16_64 b, gs_x512_m_64 m, const char *f, int ln) {
+GS_X512_F gs_x512_v_i16_64 gs_x512_divl_i16_64(gs_x512_v_i16_64 a, gs_x512_v_i16_64 b, gs_x512_m_64 m, const char *f, int ln) {
+    gs_x512_v_i16_64 gs_r;
+    gs_x512_divl_i16_64_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_divl_u16_64_o(gs_x512_v_u16_64 *gs_o, gs_x512_v_u16_64 a, gs_x512_v_u16_64 b, gs_x512_m_64 m, const char *f, int ln) {
     uint16_t aa[8], ba[8], ra[8];
     uint64_t mb = gs_x512_mbits_64(m);
     gs_x512_store_u16_64(aa, a);
     gs_x512_store_u16_64(ba, b);
     for (int l = 0; l < 8; l++) ra[l] = (mb >> l) & 1 ? (uint16_t)gs_div_u16(aa[l], ba[l], f, ln) : 0;
-    return gs_x512_load_u16_64(ra);
+    { *gs_o = gs_x512_load_u16_64(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_i32_64 gs_x512_divl_i32_64(gs_x512_v_i32_64 a, gs_x512_v_i32_64 b, gs_x512_m_64 m, const char *f, int ln) {
+GS_X512_F gs_x512_v_u16_64 gs_x512_divl_u16_64(gs_x512_v_u16_64 a, gs_x512_v_u16_64 b, gs_x512_m_64 m, const char *f, int ln) {
+    gs_x512_v_u16_64 gs_r;
+    gs_x512_divl_u16_64_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_divl_i32_64_o(gs_x512_v_i32_64 *gs_o, gs_x512_v_i32_64 a, gs_x512_v_i32_64 b, gs_x512_m_64 m, const char *f, int ln) {
     int32_t aa[8], ba[8], ra[8];
     uint64_t mb = gs_x512_mbits_64(m);
     gs_x512_store_i32_64(aa, a);
     gs_x512_store_i32_64(ba, b);
     for (int l = 0; l < 8; l++) ra[l] = (mb >> l) & 1 ? (int32_t)gs_div_i32(aa[l], ba[l], f, ln) : 0;
-    return gs_x512_load_i32_64(ra);
+    { *gs_o = gs_x512_load_i32_64(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_u32_64 gs_x512_divl_u32_64(gs_x512_v_u32_64 a, gs_x512_v_u32_64 b, gs_x512_m_64 m, const char *f, int ln) {
+GS_X512_F gs_x512_v_i32_64 gs_x512_divl_i32_64(gs_x512_v_i32_64 a, gs_x512_v_i32_64 b, gs_x512_m_64 m, const char *f, int ln) {
+    gs_x512_v_i32_64 gs_r;
+    gs_x512_divl_i32_64_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_divl_u32_64_o(gs_x512_v_u32_64 *gs_o, gs_x512_v_u32_64 a, gs_x512_v_u32_64 b, gs_x512_m_64 m, const char *f, int ln) {
     uint32_t aa[8], ba[8], ra[8];
     uint64_t mb = gs_x512_mbits_64(m);
     gs_x512_store_u32_64(aa, a);
     gs_x512_store_u32_64(ba, b);
     for (int l = 0; l < 8; l++) ra[l] = (mb >> l) & 1 ? (uint32_t)gs_div_u32(aa[l], ba[l], f, ln) : 0;
-    return gs_x512_load_u32_64(ra);
+    { *gs_o = gs_x512_load_u32_64(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_i64_64 gs_x512_divl_i64_64(gs_x512_v_i64_64 a, gs_x512_v_i64_64 b, gs_x512_m_64 m, const char *f, int ln) {
+GS_X512_F gs_x512_v_u32_64 gs_x512_divl_u32_64(gs_x512_v_u32_64 a, gs_x512_v_u32_64 b, gs_x512_m_64 m, const char *f, int ln) {
+    gs_x512_v_u32_64 gs_r;
+    gs_x512_divl_u32_64_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_divl_i64_64_o(gs_x512_v_i64_64 *gs_o, gs_x512_v_i64_64 a, gs_x512_v_i64_64 b, gs_x512_m_64 m, const char *f, int ln) {
     int64_t aa[8], ba[8], ra[8];
     uint64_t mb = gs_x512_mbits_64(m);
     gs_x512_store_i64_64(aa, a);
     gs_x512_store_i64_64(ba, b);
     for (int l = 0; l < 8; l++) ra[l] = (mb >> l) & 1 ? (int64_t)gs_div_i64(aa[l], ba[l], f, ln) : 0;
-    return gs_x512_load_i64_64(ra);
+    { *gs_o = gs_x512_load_i64_64(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_u64_64 gs_x512_divl_u64_64(gs_x512_v_u64_64 a, gs_x512_v_u64_64 b, gs_x512_m_64 m, const char *f, int ln) {
+GS_X512_F gs_x512_v_i64_64 gs_x512_divl_i64_64(gs_x512_v_i64_64 a, gs_x512_v_i64_64 b, gs_x512_m_64 m, const char *f, int ln) {
+    gs_x512_v_i64_64 gs_r;
+    gs_x512_divl_i64_64_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_divl_u64_64_o(gs_x512_v_u64_64 *gs_o, gs_x512_v_u64_64 a, gs_x512_v_u64_64 b, gs_x512_m_64 m, const char *f, int ln) {
     uint64_t aa[8], ba[8], ra[8];
     uint64_t mb = gs_x512_mbits_64(m);
     gs_x512_store_u64_64(aa, a);
     gs_x512_store_u64_64(ba, b);
     for (int l = 0; l < 8; l++) ra[l] = (mb >> l) & 1 ? (uint64_t)gs_div_u64(aa[l], ba[l], f, ln) : 0;
-    return gs_x512_load_u64_64(ra);
+    { *gs_o = gs_x512_load_u64_64(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_i8_64 gs_x512_modl_i8_64(gs_x512_v_i8_64 a, gs_x512_v_i8_64 b, gs_x512_m_64 m, const char *f, int ln) {
+GS_X512_F gs_x512_v_u64_64 gs_x512_divl_u64_64(gs_x512_v_u64_64 a, gs_x512_v_u64_64 b, gs_x512_m_64 m, const char *f, int ln) {
+    gs_x512_v_u64_64 gs_r;
+    gs_x512_divl_u64_64_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_modl_i8_64_o(gs_x512_v_i8_64 *gs_o, gs_x512_v_i8_64 a, gs_x512_v_i8_64 b, gs_x512_m_64 m, const char *f, int ln) {
     int8_t aa[8], ba[8], ra[8];
     uint64_t mb = gs_x512_mbits_64(m);
     gs_x512_store_i8_64(aa, a);
@@ -46701,17 +48836,27 @@ GS_X512_SLOW gs_x512_v_i8_64 gs_x512_modl_i8_64(gs_x512_v_i8_64 a, gs_x512_v_i8_
     int64_t t = 0;
     (void)t;
     for (int l = 0; l < 8; l++) ra[l] = (mb >> l) & 1 ? (int8_t)gs_mod_i8(t, aa[l], ba[l], f, ln) : 0;
-    return gs_x512_load_i8_64(ra);
+    { *gs_o = gs_x512_load_i8_64(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_u8_64 gs_x512_modl_u8_64(gs_x512_v_u8_64 a, gs_x512_v_u8_64 b, gs_x512_m_64 m, const char *f, int ln) {
+GS_X512_F gs_x512_v_i8_64 gs_x512_modl_i8_64(gs_x512_v_i8_64 a, gs_x512_v_i8_64 b, gs_x512_m_64 m, const char *f, int ln) {
+    gs_x512_v_i8_64 gs_r;
+    gs_x512_modl_i8_64_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_modl_u8_64_o(gs_x512_v_u8_64 *gs_o, gs_x512_v_u8_64 a, gs_x512_v_u8_64 b, gs_x512_m_64 m, const char *f, int ln) {
     uint8_t aa[8], ba[8], ra[8];
     uint64_t mb = gs_x512_mbits_64(m);
     gs_x512_store_u8_64(aa, a);
     gs_x512_store_u8_64(ba, b);
     for (int l = 0; l < 8; l++) ra[l] = (mb >> l) & 1 ? (uint8_t)gs_mod_u8(aa[l], ba[l], f, ln) : 0;
-    return gs_x512_load_u8_64(ra);
+    { *gs_o = gs_x512_load_u8_64(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_i16_64 gs_x512_modl_i16_64(gs_x512_v_i16_64 a, gs_x512_v_i16_64 b, gs_x512_m_64 m, const char *f, int ln) {
+GS_X512_F gs_x512_v_u8_64 gs_x512_modl_u8_64(gs_x512_v_u8_64 a, gs_x512_v_u8_64 b, gs_x512_m_64 m, const char *f, int ln) {
+    gs_x512_v_u8_64 gs_r;
+    gs_x512_modl_u8_64_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_modl_i16_64_o(gs_x512_v_i16_64 *gs_o, gs_x512_v_i16_64 a, gs_x512_v_i16_64 b, gs_x512_m_64 m, const char *f, int ln) {
     int16_t aa[8], ba[8], ra[8];
     uint64_t mb = gs_x512_mbits_64(m);
     gs_x512_store_i16_64(aa, a);
@@ -46719,17 +48864,27 @@ GS_X512_SLOW gs_x512_v_i16_64 gs_x512_modl_i16_64(gs_x512_v_i16_64 a, gs_x512_v_
     int64_t t = 0;
     (void)t;
     for (int l = 0; l < 8; l++) ra[l] = (mb >> l) & 1 ? (int16_t)gs_mod_i16(t, aa[l], ba[l], f, ln) : 0;
-    return gs_x512_load_i16_64(ra);
+    { *gs_o = gs_x512_load_i16_64(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_u16_64 gs_x512_modl_u16_64(gs_x512_v_u16_64 a, gs_x512_v_u16_64 b, gs_x512_m_64 m, const char *f, int ln) {
+GS_X512_F gs_x512_v_i16_64 gs_x512_modl_i16_64(gs_x512_v_i16_64 a, gs_x512_v_i16_64 b, gs_x512_m_64 m, const char *f, int ln) {
+    gs_x512_v_i16_64 gs_r;
+    gs_x512_modl_i16_64_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_modl_u16_64_o(gs_x512_v_u16_64 *gs_o, gs_x512_v_u16_64 a, gs_x512_v_u16_64 b, gs_x512_m_64 m, const char *f, int ln) {
     uint16_t aa[8], ba[8], ra[8];
     uint64_t mb = gs_x512_mbits_64(m);
     gs_x512_store_u16_64(aa, a);
     gs_x512_store_u16_64(ba, b);
     for (int l = 0; l < 8; l++) ra[l] = (mb >> l) & 1 ? (uint16_t)gs_mod_u16(aa[l], ba[l], f, ln) : 0;
-    return gs_x512_load_u16_64(ra);
+    { *gs_o = gs_x512_load_u16_64(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_i32_64 gs_x512_modl_i32_64(gs_x512_v_i32_64 a, gs_x512_v_i32_64 b, gs_x512_m_64 m, const char *f, int ln) {
+GS_X512_F gs_x512_v_u16_64 gs_x512_modl_u16_64(gs_x512_v_u16_64 a, gs_x512_v_u16_64 b, gs_x512_m_64 m, const char *f, int ln) {
+    gs_x512_v_u16_64 gs_r;
+    gs_x512_modl_u16_64_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_modl_i32_64_o(gs_x512_v_i32_64 *gs_o, gs_x512_v_i32_64 a, gs_x512_v_i32_64 b, gs_x512_m_64 m, const char *f, int ln) {
     int32_t aa[8], ba[8], ra[8];
     uint64_t mb = gs_x512_mbits_64(m);
     gs_x512_store_i32_64(aa, a);
@@ -46737,17 +48892,27 @@ GS_X512_SLOW gs_x512_v_i32_64 gs_x512_modl_i32_64(gs_x512_v_i32_64 a, gs_x512_v_
     int64_t t = 0;
     (void)t;
     for (int l = 0; l < 8; l++) ra[l] = (mb >> l) & 1 ? (int32_t)gs_mod_i32(t, aa[l], ba[l], f, ln) : 0;
-    return gs_x512_load_i32_64(ra);
+    { *gs_o = gs_x512_load_i32_64(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_u32_64 gs_x512_modl_u32_64(gs_x512_v_u32_64 a, gs_x512_v_u32_64 b, gs_x512_m_64 m, const char *f, int ln) {
+GS_X512_F gs_x512_v_i32_64 gs_x512_modl_i32_64(gs_x512_v_i32_64 a, gs_x512_v_i32_64 b, gs_x512_m_64 m, const char *f, int ln) {
+    gs_x512_v_i32_64 gs_r;
+    gs_x512_modl_i32_64_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_modl_u32_64_o(gs_x512_v_u32_64 *gs_o, gs_x512_v_u32_64 a, gs_x512_v_u32_64 b, gs_x512_m_64 m, const char *f, int ln) {
     uint32_t aa[8], ba[8], ra[8];
     uint64_t mb = gs_x512_mbits_64(m);
     gs_x512_store_u32_64(aa, a);
     gs_x512_store_u32_64(ba, b);
     for (int l = 0; l < 8; l++) ra[l] = (mb >> l) & 1 ? (uint32_t)gs_mod_u32(aa[l], ba[l], f, ln) : 0;
-    return gs_x512_load_u32_64(ra);
+    { *gs_o = gs_x512_load_u32_64(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_i64_64 gs_x512_modl_i64_64(gs_x512_v_i64_64 a, gs_x512_v_i64_64 b, gs_x512_m_64 m, const char *f, int ln) {
+GS_X512_F gs_x512_v_u32_64 gs_x512_modl_u32_64(gs_x512_v_u32_64 a, gs_x512_v_u32_64 b, gs_x512_m_64 m, const char *f, int ln) {
+    gs_x512_v_u32_64 gs_r;
+    gs_x512_modl_u32_64_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_modl_i64_64_o(gs_x512_v_i64_64 *gs_o, gs_x512_v_i64_64 a, gs_x512_v_i64_64 b, gs_x512_m_64 m, const char *f, int ln) {
     int64_t aa[8], ba[8], ra[8];
     uint64_t mb = gs_x512_mbits_64(m);
     gs_x512_store_i64_64(aa, a);
@@ -46755,15 +48920,25 @@ GS_X512_SLOW gs_x512_v_i64_64 gs_x512_modl_i64_64(gs_x512_v_i64_64 a, gs_x512_v_
     int64_t t = 0;
     (void)t;
     for (int l = 0; l < 8; l++) ra[l] = (mb >> l) & 1 ? (int64_t)gs_mod_i64(t, aa[l], ba[l], f, ln) : 0;
-    return gs_x512_load_i64_64(ra);
+    { *gs_o = gs_x512_load_i64_64(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_u64_64 gs_x512_modl_u64_64(gs_x512_v_u64_64 a, gs_x512_v_u64_64 b, gs_x512_m_64 m, const char *f, int ln) {
+GS_X512_F gs_x512_v_i64_64 gs_x512_modl_i64_64(gs_x512_v_i64_64 a, gs_x512_v_i64_64 b, gs_x512_m_64 m, const char *f, int ln) {
+    gs_x512_v_i64_64 gs_r;
+    gs_x512_modl_i64_64_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_modl_u64_64_o(gs_x512_v_u64_64 *gs_o, gs_x512_v_u64_64 a, gs_x512_v_u64_64 b, gs_x512_m_64 m, const char *f, int ln) {
     uint64_t aa[8], ba[8], ra[8];
     uint64_t mb = gs_x512_mbits_64(m);
     gs_x512_store_u64_64(aa, a);
     gs_x512_store_u64_64(ba, b);
     for (int l = 0; l < 8; l++) ra[l] = (mb >> l) & 1 ? (uint64_t)gs_mod_u64(aa[l], ba[l], f, ln) : 0;
-    return gs_x512_load_u64_64(ra);
+    { *gs_o = gs_x512_load_u64_64(ra); return; }
+}
+GS_X512_F gs_x512_v_u64_64 gs_x512_modl_u64_64(gs_x512_v_u64_64 a, gs_x512_v_u64_64 b, gs_x512_m_64 m, const char *f, int ln) {
+    gs_x512_v_u64_64 gs_r;
+    gs_x512_modl_u64_64_o(&gs_r, a, b, m, f, ln);
+    return gs_r;
 }
 GS_X512_F void gs_x512_store_f32_64(void *p, gs_x512_v_f32_64 v) {
     _mm256_storeu_ps((float *)(p), v);
@@ -46771,14 +48946,19 @@ GS_X512_F void gs_x512_store_f32_64(void *p, gs_x512_v_f32_64 v) {
 GS_X512_F gs_x512_v_f32_64 gs_x512_load_f32_64(const void *p) {
     return _mm256_loadu_ps((const float *)(p));
 }
-GS_X512_SLOW gs_x512_v_f32_64 gs_x512_fmod_f32_64(gs_x512_v_f32_64 a, gs_x512_v_f32_64 b) {
+GS_X512_SLOW void gs_x512_fmod_f32_64_o(gs_x512_v_f32_64 *gs_o, gs_x512_v_f32_64 a, gs_x512_v_f32_64 b) {
     float aa[8];
     float ba[8];
     float ra[8];
     gs_x512_store_f32_64(aa, a);
     gs_x512_store_f32_64(ba, b);
     for (int l = 0; l < 8; l++) ra[l] = fmodf(aa[l], ba[l]);
-    return gs_x512_load_f32_64(ra);
+    { *gs_o = gs_x512_load_f32_64(ra); return; }
+}
+GS_X512_F gs_x512_v_f32_64 gs_x512_fmod_f32_64(gs_x512_v_f32_64 a, gs_x512_v_f32_64 b) {
+    gs_x512_v_f32_64 gs_r;
+    gs_x512_fmod_f32_64_o(&gs_r, a, b);
+    return gs_r;
 }
 GS_X512_F void gs_x512_store_f64_64(void *p, gs_x512_v_f64_64 v) {
     _mm512_storeu_pd((double *)(p), v);
@@ -46786,14 +48966,19 @@ GS_X512_F void gs_x512_store_f64_64(void *p, gs_x512_v_f64_64 v) {
 GS_X512_F gs_x512_v_f64_64 gs_x512_load_f64_64(const void *p) {
     return _mm512_loadu_pd((const double *)(p));
 }
-GS_X512_SLOW gs_x512_v_f64_64 gs_x512_fmod_f64_64(gs_x512_v_f64_64 a, gs_x512_v_f64_64 b) {
+GS_X512_SLOW void gs_x512_fmod_f64_64_o(gs_x512_v_f64_64 *gs_o, gs_x512_v_f64_64 a, gs_x512_v_f64_64 b) {
     double aa[8];
     double ba[8];
     double ra[8];
     gs_x512_store_f64_64(aa, a);
     gs_x512_store_f64_64(ba, b);
     for (int l = 0; l < 8; l++) ra[l] = fmod(aa[l], ba[l]);
-    return gs_x512_load_f64_64(ra);
+    { *gs_o = gs_x512_load_f64_64(ra); return; }
+}
+GS_X512_F gs_x512_v_f64_64 gs_x512_fmod_f64_64(gs_x512_v_f64_64 a, gs_x512_v_f64_64 b) {
+    gs_x512_v_f64_64 gs_r;
+    gs_x512_fmod_f64_64_o(&gs_r, a, b);
+    return gs_r;
 }
 #define gs_x512_lt_i8_64(a, b) gs_x512_gt_i8_64(b, a)
 GS_X512_F gs_x512_m_64 gs_x512_gt_u8_64(gs_x512_v_u8_64 a, gs_x512_v_u8_64 b) {
@@ -47531,121 +49716,201 @@ GS_X512_F gs_x512_v_f32_64 gs_x512_conv_u64_f32_64(gs_x512_v_u64_64 x) {
 GS_X512_F gs_x512_v_f64_64 gs_x512_conv_u64_f64_64(gs_x512_v_u64_64 x) {
     return _mm512_cvtepu64_pd(x);
 }
-GS_X512_SLOW gs_x512_v_i8_64 gs_x512_conv_f32_i8_64(gs_x512_v_f32_64 x) {
+GS_X512_SLOW void gs_x512_conv_f32_i8_64_o(gs_x512_v_i8_64 *gs_o, gs_x512_v_f32_64 x) {
     float xa[8];
     int8_t ra[8];
     gs_x512_store_f32_64(xa, x);
     for (int l = 0; l < 8; l++) ra[l] = (int8_t)xa[l];
-    return gs_x512_load_i8_64(ra);
+    { *gs_o = gs_x512_load_i8_64(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_u8_64 gs_x512_conv_f32_u8_64(gs_x512_v_f32_64 x) {
+GS_X512_F gs_x512_v_i8_64 gs_x512_conv_f32_i8_64(gs_x512_v_f32_64 x) {
+    gs_x512_v_i8_64 gs_r;
+    gs_x512_conv_f32_i8_64_o(&gs_r, x);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_conv_f32_u8_64_o(gs_x512_v_u8_64 *gs_o, gs_x512_v_f32_64 x) {
     float xa[8];
     uint8_t ra[8];
     gs_x512_store_f32_64(xa, x);
     for (int l = 0; l < 8; l++) ra[l] = (uint8_t)xa[l];
-    return gs_x512_load_u8_64(ra);
+    { *gs_o = gs_x512_load_u8_64(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_i16_64 gs_x512_conv_f32_i16_64(gs_x512_v_f32_64 x) {
+GS_X512_F gs_x512_v_u8_64 gs_x512_conv_f32_u8_64(gs_x512_v_f32_64 x) {
+    gs_x512_v_u8_64 gs_r;
+    gs_x512_conv_f32_u8_64_o(&gs_r, x);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_conv_f32_i16_64_o(gs_x512_v_i16_64 *gs_o, gs_x512_v_f32_64 x) {
     float xa[8];
     int16_t ra[8];
     gs_x512_store_f32_64(xa, x);
     for (int l = 0; l < 8; l++) ra[l] = (int16_t)xa[l];
-    return gs_x512_load_i16_64(ra);
+    { *gs_o = gs_x512_load_i16_64(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_u16_64 gs_x512_conv_f32_u16_64(gs_x512_v_f32_64 x) {
+GS_X512_F gs_x512_v_i16_64 gs_x512_conv_f32_i16_64(gs_x512_v_f32_64 x) {
+    gs_x512_v_i16_64 gs_r;
+    gs_x512_conv_f32_i16_64_o(&gs_r, x);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_conv_f32_u16_64_o(gs_x512_v_u16_64 *gs_o, gs_x512_v_f32_64 x) {
     float xa[8];
     uint16_t ra[8];
     gs_x512_store_f32_64(xa, x);
     for (int l = 0; l < 8; l++) ra[l] = (uint16_t)xa[l];
-    return gs_x512_load_u16_64(ra);
+    { *gs_o = gs_x512_load_u16_64(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_i32_64 gs_x512_conv_f32_i32_64(gs_x512_v_f32_64 x) {
+GS_X512_F gs_x512_v_u16_64 gs_x512_conv_f32_u16_64(gs_x512_v_f32_64 x) {
+    gs_x512_v_u16_64 gs_r;
+    gs_x512_conv_f32_u16_64_o(&gs_r, x);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_conv_f32_i32_64_o(gs_x512_v_i32_64 *gs_o, gs_x512_v_f32_64 x) {
     float xa[8];
     int32_t ra[8];
     gs_x512_store_f32_64(xa, x);
     for (int l = 0; l < 8; l++) ra[l] = (int32_t)xa[l];
-    return gs_x512_load_i32_64(ra);
+    { *gs_o = gs_x512_load_i32_64(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_u32_64 gs_x512_conv_f32_u32_64(gs_x512_v_f32_64 x) {
+GS_X512_F gs_x512_v_i32_64 gs_x512_conv_f32_i32_64(gs_x512_v_f32_64 x) {
+    gs_x512_v_i32_64 gs_r;
+    gs_x512_conv_f32_i32_64_o(&gs_r, x);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_conv_f32_u32_64_o(gs_x512_v_u32_64 *gs_o, gs_x512_v_f32_64 x) {
     float xa[8];
     uint32_t ra[8];
     gs_x512_store_f32_64(xa, x);
     for (int l = 0; l < 8; l++) ra[l] = (uint32_t)xa[l];
-    return gs_x512_load_u32_64(ra);
+    { *gs_o = gs_x512_load_u32_64(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_i64_64 gs_x512_conv_f32_i64_64(gs_x512_v_f32_64 x) {
+GS_X512_F gs_x512_v_u32_64 gs_x512_conv_f32_u32_64(gs_x512_v_f32_64 x) {
+    gs_x512_v_u32_64 gs_r;
+    gs_x512_conv_f32_u32_64_o(&gs_r, x);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_conv_f32_i64_64_o(gs_x512_v_i64_64 *gs_o, gs_x512_v_f32_64 x) {
     float xa[8];
     int64_t ra[8];
     gs_x512_store_f32_64(xa, x);
     for (int l = 0; l < 8; l++) ra[l] = (int64_t)xa[l];
-    return gs_x512_load_i64_64(ra);
+    { *gs_o = gs_x512_load_i64_64(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_u64_64 gs_x512_conv_f32_u64_64(gs_x512_v_f32_64 x) {
+GS_X512_F gs_x512_v_i64_64 gs_x512_conv_f32_i64_64(gs_x512_v_f32_64 x) {
+    gs_x512_v_i64_64 gs_r;
+    gs_x512_conv_f32_i64_64_o(&gs_r, x);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_conv_f32_u64_64_o(gs_x512_v_u64_64 *gs_o, gs_x512_v_f32_64 x) {
     float xa[8];
     uint64_t ra[8];
     gs_x512_store_f32_64(xa, x);
     for (int l = 0; l < 8; l++) ra[l] = (uint64_t)xa[l];
-    return gs_x512_load_u64_64(ra);
+    { *gs_o = gs_x512_load_u64_64(ra); return; }
+}
+GS_X512_F gs_x512_v_u64_64 gs_x512_conv_f32_u64_64(gs_x512_v_f32_64 x) {
+    gs_x512_v_u64_64 gs_r;
+    gs_x512_conv_f32_u64_64_o(&gs_r, x);
+    return gs_r;
 }
 #define gs_x512_conv_f32_f32_64(x) (x)
 GS_X512_F gs_x512_v_f64_64 gs_x512_conv_f32_f64_64(gs_x512_v_f32_64 x) {
     return _mm512_cvtps_pd(_mm256_castsi256_ps(_mm256_castps_si256(x)));
 }
-GS_X512_SLOW gs_x512_v_i8_64 gs_x512_conv_f64_i8_64(gs_x512_v_f64_64 x) {
+GS_X512_SLOW void gs_x512_conv_f64_i8_64_o(gs_x512_v_i8_64 *gs_o, gs_x512_v_f64_64 x) {
     double xa[8];
     int8_t ra[8];
     gs_x512_store_f64_64(xa, x);
     for (int l = 0; l < 8; l++) ra[l] = (int8_t)xa[l];
-    return gs_x512_load_i8_64(ra);
+    { *gs_o = gs_x512_load_i8_64(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_u8_64 gs_x512_conv_f64_u8_64(gs_x512_v_f64_64 x) {
+GS_X512_F gs_x512_v_i8_64 gs_x512_conv_f64_i8_64(gs_x512_v_f64_64 x) {
+    gs_x512_v_i8_64 gs_r;
+    gs_x512_conv_f64_i8_64_o(&gs_r, x);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_conv_f64_u8_64_o(gs_x512_v_u8_64 *gs_o, gs_x512_v_f64_64 x) {
     double xa[8];
     uint8_t ra[8];
     gs_x512_store_f64_64(xa, x);
     for (int l = 0; l < 8; l++) ra[l] = (uint8_t)xa[l];
-    return gs_x512_load_u8_64(ra);
+    { *gs_o = gs_x512_load_u8_64(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_i16_64 gs_x512_conv_f64_i16_64(gs_x512_v_f64_64 x) {
+GS_X512_F gs_x512_v_u8_64 gs_x512_conv_f64_u8_64(gs_x512_v_f64_64 x) {
+    gs_x512_v_u8_64 gs_r;
+    gs_x512_conv_f64_u8_64_o(&gs_r, x);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_conv_f64_i16_64_o(gs_x512_v_i16_64 *gs_o, gs_x512_v_f64_64 x) {
     double xa[8];
     int16_t ra[8];
     gs_x512_store_f64_64(xa, x);
     for (int l = 0; l < 8; l++) ra[l] = (int16_t)xa[l];
-    return gs_x512_load_i16_64(ra);
+    { *gs_o = gs_x512_load_i16_64(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_u16_64 gs_x512_conv_f64_u16_64(gs_x512_v_f64_64 x) {
+GS_X512_F gs_x512_v_i16_64 gs_x512_conv_f64_i16_64(gs_x512_v_f64_64 x) {
+    gs_x512_v_i16_64 gs_r;
+    gs_x512_conv_f64_i16_64_o(&gs_r, x);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_conv_f64_u16_64_o(gs_x512_v_u16_64 *gs_o, gs_x512_v_f64_64 x) {
     double xa[8];
     uint16_t ra[8];
     gs_x512_store_f64_64(xa, x);
     for (int l = 0; l < 8; l++) ra[l] = (uint16_t)xa[l];
-    return gs_x512_load_u16_64(ra);
+    { *gs_o = gs_x512_load_u16_64(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_i32_64 gs_x512_conv_f64_i32_64(gs_x512_v_f64_64 x) {
+GS_X512_F gs_x512_v_u16_64 gs_x512_conv_f64_u16_64(gs_x512_v_f64_64 x) {
+    gs_x512_v_u16_64 gs_r;
+    gs_x512_conv_f64_u16_64_o(&gs_r, x);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_conv_f64_i32_64_o(gs_x512_v_i32_64 *gs_o, gs_x512_v_f64_64 x) {
     double xa[8];
     int32_t ra[8];
     gs_x512_store_f64_64(xa, x);
     for (int l = 0; l < 8; l++) ra[l] = (int32_t)xa[l];
-    return gs_x512_load_i32_64(ra);
+    { *gs_o = gs_x512_load_i32_64(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_u32_64 gs_x512_conv_f64_u32_64(gs_x512_v_f64_64 x) {
+GS_X512_F gs_x512_v_i32_64 gs_x512_conv_f64_i32_64(gs_x512_v_f64_64 x) {
+    gs_x512_v_i32_64 gs_r;
+    gs_x512_conv_f64_i32_64_o(&gs_r, x);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_conv_f64_u32_64_o(gs_x512_v_u32_64 *gs_o, gs_x512_v_f64_64 x) {
     double xa[8];
     uint32_t ra[8];
     gs_x512_store_f64_64(xa, x);
     for (int l = 0; l < 8; l++) ra[l] = (uint32_t)xa[l];
-    return gs_x512_load_u32_64(ra);
+    { *gs_o = gs_x512_load_u32_64(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_i64_64 gs_x512_conv_f64_i64_64(gs_x512_v_f64_64 x) {
+GS_X512_F gs_x512_v_u32_64 gs_x512_conv_f64_u32_64(gs_x512_v_f64_64 x) {
+    gs_x512_v_u32_64 gs_r;
+    gs_x512_conv_f64_u32_64_o(&gs_r, x);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_conv_f64_i64_64_o(gs_x512_v_i64_64 *gs_o, gs_x512_v_f64_64 x) {
     double xa[8];
     int64_t ra[8];
     gs_x512_store_f64_64(xa, x);
     for (int l = 0; l < 8; l++) ra[l] = (int64_t)xa[l];
-    return gs_x512_load_i64_64(ra);
+    { *gs_o = gs_x512_load_i64_64(ra); return; }
 }
-GS_X512_SLOW gs_x512_v_u64_64 gs_x512_conv_f64_u64_64(gs_x512_v_f64_64 x) {
+GS_X512_F gs_x512_v_i64_64 gs_x512_conv_f64_i64_64(gs_x512_v_f64_64 x) {
+    gs_x512_v_i64_64 gs_r;
+    gs_x512_conv_f64_i64_64_o(&gs_r, x);
+    return gs_r;
+}
+GS_X512_SLOW void gs_x512_conv_f64_u64_64_o(gs_x512_v_u64_64 *gs_o, gs_x512_v_f64_64 x) {
     double xa[8];
     uint64_t ra[8];
     gs_x512_store_f64_64(xa, x);
     for (int l = 0; l < 8; l++) ra[l] = (uint64_t)xa[l];
-    return gs_x512_load_u64_64(ra);
+    { *gs_o = gs_x512_load_u64_64(ra); return; }
+}
+GS_X512_F gs_x512_v_u64_64 gs_x512_conv_f64_u64_64(gs_x512_v_f64_64 x) {
+    gs_x512_v_u64_64 gs_r;
+    gs_x512_conv_f64_u64_64_o(&gs_r, x);
+    return gs_r;
 }
 GS_X512_F gs_x512_v_f32_64 gs_x512_conv_f64_f32_64(gs_x512_v_f64_64 x) {
     __m256i t1 = _mm256_castps_si256(_mm512_cvtpd_ps(x));
@@ -47655,12 +49920,17 @@ GS_X512_F gs_x512_v_f32_64 gs_x512_conv_f64_f32_64(gs_x512_v_f64_64 x) {
 GS_X512_F gs_x512_v_i32_64 gs_x512_cvtt_f32_64(gs_x512_v_f32_64 x) {
     return _mm256_cvttps_epi32(x);
 }
-GS_X512_SLOW gs_x512_v_i8_64 gs_x512_f2il_f32_i8_64(gs_x512_v_f32_64 x) {
+GS_X512_SLOW void gs_x512_f2il_f32_i8_64_o(gs_x512_v_i8_64 *gs_o, gs_x512_v_f32_64 x) {
     float xa[8];
     int8_t ra[8];
     gs_x512_store_f32_64(xa, x);
     for (int l = 0; l < 8; l++) ra[l] = (int8_t)gs_f2iwrap((double)xa[l]);
-    return gs_x512_load_i8_64(ra);
+    { *gs_o = gs_x512_load_i8_64(ra); return; }
+}
+GS_X512_F gs_x512_v_i8_64 gs_x512_f2il_f32_i8_64(gs_x512_v_f32_64 x) {
+    gs_x512_v_i8_64 gs_r;
+    gs_x512_f2il_f32_i8_64_o(&gs_r, x);
+    return gs_r;
 }
 GS_X512_F gs_x512_v_i8_64 gs_x512_f2i_f32_i8_64(gs_x512_v_f32_64 x) {
     __m256 lo = _mm256_set1_ps(-2147483648.0f), hi = _mm256_set1_ps(2147483648.0f);
@@ -47668,12 +49938,17 @@ GS_X512_F gs_x512_v_i8_64 gs_x512_f2i_f32_i8_64(gs_x512_v_f32_64 x) {
     return gs_x512_f2il_f32_i8_64(x);
 }
 #define gs_x512_f2i_f32_u8_64 gs_x512_f2i_f32_i8_64
-GS_X512_SLOW gs_x512_v_i16_64 gs_x512_f2il_f32_i16_64(gs_x512_v_f32_64 x) {
+GS_X512_SLOW void gs_x512_f2il_f32_i16_64_o(gs_x512_v_i16_64 *gs_o, gs_x512_v_f32_64 x) {
     float xa[8];
     int16_t ra[8];
     gs_x512_store_f32_64(xa, x);
     for (int l = 0; l < 8; l++) ra[l] = (int16_t)gs_f2iwrap((double)xa[l]);
-    return gs_x512_load_i16_64(ra);
+    { *gs_o = gs_x512_load_i16_64(ra); return; }
+}
+GS_X512_F gs_x512_v_i16_64 gs_x512_f2il_f32_i16_64(gs_x512_v_f32_64 x) {
+    gs_x512_v_i16_64 gs_r;
+    gs_x512_f2il_f32_i16_64_o(&gs_r, x);
+    return gs_r;
 }
 GS_X512_F gs_x512_v_i16_64 gs_x512_f2i_f32_i16_64(gs_x512_v_f32_64 x) {
     __m256 lo = _mm256_set1_ps(-2147483648.0f), hi = _mm256_set1_ps(2147483648.0f);
@@ -47681,12 +49956,17 @@ GS_X512_F gs_x512_v_i16_64 gs_x512_f2i_f32_i16_64(gs_x512_v_f32_64 x) {
     return gs_x512_f2il_f32_i16_64(x);
 }
 #define gs_x512_f2i_f32_u16_64 gs_x512_f2i_f32_i16_64
-GS_X512_SLOW gs_x512_v_i32_64 gs_x512_f2il_f32_i32_64(gs_x512_v_f32_64 x) {
+GS_X512_SLOW void gs_x512_f2il_f32_i32_64_o(gs_x512_v_i32_64 *gs_o, gs_x512_v_f32_64 x) {
     float xa[8];
     int32_t ra[8];
     gs_x512_store_f32_64(xa, x);
     for (int l = 0; l < 8; l++) ra[l] = (int32_t)gs_f2iwrap((double)xa[l]);
-    return gs_x512_load_i32_64(ra);
+    { *gs_o = gs_x512_load_i32_64(ra); return; }
+}
+GS_X512_F gs_x512_v_i32_64 gs_x512_f2il_f32_i32_64(gs_x512_v_f32_64 x) {
+    gs_x512_v_i32_64 gs_r;
+    gs_x512_f2il_f32_i32_64_o(&gs_r, x);
+    return gs_r;
 }
 GS_X512_F gs_x512_v_i32_64 gs_x512_f2i_f32_i32_64(gs_x512_v_f32_64 x) {
     __m256 lo = _mm256_set1_ps(-2147483648.0f), hi = _mm256_set1_ps(2147483648.0f);
@@ -47694,12 +49974,17 @@ GS_X512_F gs_x512_v_i32_64 gs_x512_f2i_f32_i32_64(gs_x512_v_f32_64 x) {
     return gs_x512_f2il_f32_i32_64(x);
 }
 #define gs_x512_f2i_f32_u32_64 gs_x512_f2i_f32_i32_64
-GS_X512_SLOW gs_x512_v_i64_64 gs_x512_f2il_f32_i64_64(gs_x512_v_f32_64 x) {
+GS_X512_SLOW void gs_x512_f2il_f32_i64_64_o(gs_x512_v_i64_64 *gs_o, gs_x512_v_f32_64 x) {
     float xa[8];
     int64_t ra[8];
     gs_x512_store_f32_64(xa, x);
     for (int l = 0; l < 8; l++) ra[l] = (int64_t)gs_f2iwrap((double)xa[l]);
-    return gs_x512_load_i64_64(ra);
+    { *gs_o = gs_x512_load_i64_64(ra); return; }
+}
+GS_X512_F gs_x512_v_i64_64 gs_x512_f2il_f32_i64_64(gs_x512_v_f32_64 x) {
+    gs_x512_v_i64_64 gs_r;
+    gs_x512_f2il_f32_i64_64_o(&gs_r, x);
+    return gs_r;
 }
 GS_X512_F gs_x512_v_i64_64 gs_x512_f2i_f32_i64_64(gs_x512_v_f32_64 x) {
     __m256 lo = _mm256_set1_ps(-2147483648.0f), hi = _mm256_set1_ps(2147483648.0f);
@@ -47707,12 +49992,17 @@ GS_X512_F gs_x512_v_i64_64 gs_x512_f2i_f32_i64_64(gs_x512_v_f32_64 x) {
     return gs_x512_f2il_f32_i64_64(x);
 }
 #define gs_x512_f2i_f32_u64_64 gs_x512_f2i_f32_i64_64
-GS_X512_SLOW gs_x512_v_i8_64 gs_x512_f2il_f64_i8_64(gs_x512_v_f64_64 x) {
+GS_X512_SLOW void gs_x512_f2il_f64_i8_64_o(gs_x512_v_i8_64 *gs_o, gs_x512_v_f64_64 x) {
     double xa[8];
     int8_t ra[8];
     gs_x512_store_f64_64(xa, x);
     for (int l = 0; l < 8; l++) ra[l] = (int8_t)gs_f2iwrap((double)xa[l]);
-    return gs_x512_load_i8_64(ra);
+    { *gs_o = gs_x512_load_i8_64(ra); return; }
+}
+GS_X512_F gs_x512_v_i8_64 gs_x512_f2il_f64_i8_64(gs_x512_v_f64_64 x) {
+    gs_x512_v_i8_64 gs_r;
+    gs_x512_f2il_f64_i8_64_o(&gs_r, x);
+    return gs_r;
 }
 GS_X512_F gs_x512_v_i8_64 gs_x512_f2i_f64_i8_64(gs_x512_v_f64_64 x) {
     __m512d lo = _mm512_set1_pd(-2147483648.0), hi = _mm512_set1_pd(2147483648.0);
@@ -47720,12 +50010,17 @@ GS_X512_F gs_x512_v_i8_64 gs_x512_f2i_f64_i8_64(gs_x512_v_f64_64 x) {
     return gs_x512_f2il_f64_i8_64(x);
 }
 #define gs_x512_f2i_f64_u8_64 gs_x512_f2i_f64_i8_64
-GS_X512_SLOW gs_x512_v_i16_64 gs_x512_f2il_f64_i16_64(gs_x512_v_f64_64 x) {
+GS_X512_SLOW void gs_x512_f2il_f64_i16_64_o(gs_x512_v_i16_64 *gs_o, gs_x512_v_f64_64 x) {
     double xa[8];
     int16_t ra[8];
     gs_x512_store_f64_64(xa, x);
     for (int l = 0; l < 8; l++) ra[l] = (int16_t)gs_f2iwrap((double)xa[l]);
-    return gs_x512_load_i16_64(ra);
+    { *gs_o = gs_x512_load_i16_64(ra); return; }
+}
+GS_X512_F gs_x512_v_i16_64 gs_x512_f2il_f64_i16_64(gs_x512_v_f64_64 x) {
+    gs_x512_v_i16_64 gs_r;
+    gs_x512_f2il_f64_i16_64_o(&gs_r, x);
+    return gs_r;
 }
 GS_X512_F gs_x512_v_i16_64 gs_x512_f2i_f64_i16_64(gs_x512_v_f64_64 x) {
     __m512d lo = _mm512_set1_pd(-2147483648.0), hi = _mm512_set1_pd(2147483648.0);
@@ -47733,12 +50028,17 @@ GS_X512_F gs_x512_v_i16_64 gs_x512_f2i_f64_i16_64(gs_x512_v_f64_64 x) {
     return gs_x512_f2il_f64_i16_64(x);
 }
 #define gs_x512_f2i_f64_u16_64 gs_x512_f2i_f64_i16_64
-GS_X512_SLOW gs_x512_v_i32_64 gs_x512_f2il_f64_i32_64(gs_x512_v_f64_64 x) {
+GS_X512_SLOW void gs_x512_f2il_f64_i32_64_o(gs_x512_v_i32_64 *gs_o, gs_x512_v_f64_64 x) {
     double xa[8];
     int32_t ra[8];
     gs_x512_store_f64_64(xa, x);
     for (int l = 0; l < 8; l++) ra[l] = (int32_t)gs_f2iwrap((double)xa[l]);
-    return gs_x512_load_i32_64(ra);
+    { *gs_o = gs_x512_load_i32_64(ra); return; }
+}
+GS_X512_F gs_x512_v_i32_64 gs_x512_f2il_f64_i32_64(gs_x512_v_f64_64 x) {
+    gs_x512_v_i32_64 gs_r;
+    gs_x512_f2il_f64_i32_64_o(&gs_r, x);
+    return gs_r;
 }
 GS_X512_F gs_x512_v_i32_64 gs_x512_f2i_f64_i32_64(gs_x512_v_f64_64 x) {
     __m512d lo = _mm512_set1_pd(-2147483648.0), hi = _mm512_set1_pd(2147483648.0);
@@ -47746,12 +50046,17 @@ GS_X512_F gs_x512_v_i32_64 gs_x512_f2i_f64_i32_64(gs_x512_v_f64_64 x) {
     return gs_x512_f2il_f64_i32_64(x);
 }
 #define gs_x512_f2i_f64_u32_64 gs_x512_f2i_f64_i32_64
-GS_X512_SLOW gs_x512_v_i64_64 gs_x512_f2il_f64_i64_64(gs_x512_v_f64_64 x) {
+GS_X512_SLOW void gs_x512_f2il_f64_i64_64_o(gs_x512_v_i64_64 *gs_o, gs_x512_v_f64_64 x) {
     double xa[8];
     int64_t ra[8];
     gs_x512_store_f64_64(xa, x);
     for (int l = 0; l < 8; l++) ra[l] = (int64_t)gs_f2iwrap((double)xa[l]);
-    return gs_x512_load_i64_64(ra);
+    { *gs_o = gs_x512_load_i64_64(ra); return; }
+}
+GS_X512_F gs_x512_v_i64_64 gs_x512_f2il_f64_i64_64(gs_x512_v_f64_64 x) {
+    gs_x512_v_i64_64 gs_r;
+    gs_x512_f2il_f64_i64_64_o(&gs_r, x);
+    return gs_r;
 }
 GS_X512_F gs_x512_v_i64_64 gs_x512_f2i_f64_i64_64(gs_x512_v_f64_64 x) {
     __m512d lo = _mm512_set1_pd(-2147483648.0), hi = _mm512_set1_pd(2147483648.0);

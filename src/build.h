@@ -21,6 +21,7 @@ struct BuildOptions {
     bool standalone = false;  // --standalone: no runtime object
     bool shared = false;      // --shared: build a self-contained shared library
     string exe;               // -o: the executable/library; "" puts it beside the root source
+    int simdmin = 0;          // --simd: the instruction-set level the program's C is built for
 };
 
 inline string AbsolutePath(const string &path) {
@@ -61,6 +62,27 @@ struct Builder {
             f = { "-O2" };
         }
         for (auto &c : tc.cflags) f.push_back(c);
+        return f;
+    }
+
+    // What builds the program's own C for --simd's level, where that is
+    // above the target's: the features the runtime asks a CPU for at that
+    // level (runtime.h, gs_simd_detect), which are also what a version of a
+    // function at that level is compiled with. MSVC has one switch for
+    // them. The runtime object and the packages' native parts stay at the
+    // target's baseline, which links with any level.
+    vector<string> SimdFlags() const {
+        vector<string> f;
+        #if defined(_M_X64) || defined(__x86_64__)
+            if (opts.simdmin < 1) return f;
+            if (tc.name == "msvc") return { opts.simdmin >= 2 ? "/arch:AVX512" : "/arch:AVX2" };
+            vector<const char *> features = { "avx2", "fma", "bmi", "bmi2", "lzcnt", "popcnt" };
+            if (opts.simdmin >= 2)
+                features.insert(features.end(),
+                                { "avx512f", "avx512bw", "avx512cd", "avx512dq", "avx512vl" });
+            // clang-cl takes clang's own options behind /clang:.
+            for (auto x : features) f.push_back(cat(tc.style == "msvc" ? "/clang:-m" : "-m", x));
+        #endif
         return f;
     }
 
@@ -196,6 +218,7 @@ struct Builder {
               const string &exe, const string &builddir, const string &logfile) const {
         vector<string> argv = { tc.cc };
         for (auto &f : CFlags()) argv.push_back(f);
+        if (!src.empty()) for (auto &f : SimdFlags()) argv.push_back(f);
         if (tc.style == "msvc") {
             if (opts.shared) argv.push_back("/LD");
             // clang-cl ignores cl's /F.
@@ -343,7 +366,7 @@ inline int BuildExecutable(const string &rootfile, const string &cfile,
             try {
                 ok[i] = b.CompileObject(cfiles[i], unitobjects[i],
                                         cat("compiling ", cfiles[i]), cat(unitobjects[i], ".log"),
-                                        {}, "", true);
+                                        b.SimdFlags(), "", true);
             } catch (...) {
                 errors[i] = current_exception();
             }

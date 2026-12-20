@@ -415,6 +415,7 @@ inline void CodeGen::ResetFnState() {
     stkmax = 0;
     ind = 1;
     termjump = false;
+    fnsimd = SL_NONE;
 }
 
 // The element-run twin of a spec (C.3): same body compiled to emit raw
@@ -602,17 +603,26 @@ inline string CodeGen::HoistAggregateDecls(string &b) {
     return decls;
 }
 
-// A simd function (§7.12): its body once per instruction-set level above
-// the baseline, each under that level's target attribute and compiled where
-// the C compiler supports the level (GS_SIMD, runtime.h), then the baseline
-// under the function's own name, which starts by calling the highest
-// version the CPU supports. Callers, prototypes and function values see one
-// function. Every version computes what the baseline does: the C is the
-// same text, its integer semantics are spelled out, and runtime.h keeps the
-// C compiler from fusing a multiply and an add into one rounding in any of
-// them, which the wider instruction sets would otherwise let it do.
-inline void CodeGen::EmitSimdVersions(FnSpec *sp, const string &name, const string &params,
-                                      const string &fnbody, vector<string> &names) {
+// A function with versions (§7.12, §11.3): a simd fn, and any function
+// whose C holds a `simd for`, which is the function the loop was inlined
+// into or the body of the `par for` around it. Its body is written once per
+// instruction-set level above the baseline, each under that level's target
+// attribute and compiled where the level is above what the program is built
+// for and the C compiler gains from it (GS_SIMD_VERSION, runtime.h, of
+// whether the function is a simd fn and whether a loop of its was lowered
+// to lanes), then the baseline under the function's own name, which starts
+// by calling the highest version the CPU supports. Callers, prototypes and
+// function values see one function. Every version computes what the
+// baseline does: the C is the same text, its integer semantics are spelled
+// out, and runtime.h keeps the C compiler from fusing a multiply and an add
+// into one rounding in any of them, which the wider instruction sets would
+// otherwise let it do.
+inline void CodeGen::EmitSimdVersions(bool declared, bool lowered, const string &linkage,
+                                      const string &ret, const string &name, const string &params,
+                                      const string &fnbody, vector<string> *names) {
+    auto test = [&](int lv) {
+        return cat("GS_SIMD_VERSION(", lv, ", ", declared ? 1 : 0, ", ", lowered ? 1 : 0, ")");
+    };
     // The parameter list is `type name` declarations whose types are
     // typedef names or pointers to them; the names forward the call.
     string args;
@@ -627,32 +637,35 @@ inline void CodeGen::EmitSimdVersions(FnSpec *sp, const string &name, const stri
             b = e + 1;
         }
     }
-    auto ret = SigRet(sp);
     vector<string> versions(SIMD_LEVELS + 1);
+    string any;
     // Every version above the baseline has FMA, so math's mul_add fuses in
     // it whatever the target's mode (runtime.h).
     for (int lv = SIMD_LEVELS; lv >= 1; lv--) {
         versions[lv] = Unique(cat(name, "_simd", lv));
-        names.push_back(versions[lv]);
+        if (names) names->push_back(versions[lv]);
+        Append(any, any.empty() ? "" : " || ", test(lv));
         // A lowered simd for in it (codegen_spmd.h) counts its lanes in the
         // version's registers: 256 bits at level 1, 512 at level 2.
-        Append(code, "#if GS_SIMD >= ", lv, "\n#undef GS_VBITS\n#define GS_VBITS ",
+        Append(code, "#if ", test(lv), "\n#undef GS_VBITS\n#define GS_VBITS ",
                lv == 1 ? 256 : 512,
                "\n#undef GS_MUL_ADD_MODE\n#define GS_MUL_ADD_MODE fused\nGS_SIMD_TARGET", lv,
                " static ", ret, " ", versions[lv], "(", params, ") {\n", fnbody,
                "}\n#undef GS_MUL_ADD_MODE\n#define GS_MUL_ADD_MODE GS_MUL_ADD_BASE\n#undef GS_VBITS\n"
                "#define GS_VBITS GS_VBITS_BASE\n#endif\n");
     }
-    Append(code, FnLinkage(), ret, " ", name, "(", params, ") {\n",
-           "#if GS_SIMD >= 1\n    switch (gs_simd_level()) {\n");
+    // A level without a version, the program's own among them, falls out of
+    // the switch into the baseline.
+    Append(code, linkage, ret, " ", name, "(", params, ") {\n",
+           "#if ", any, "\n    switch (gs_simd_level()) {\n");
     for (int lv = SIMD_LEVELS; lv >= 1; lv--) {
-        if (lv > 1) Append(code, "#if GS_SIMD >= ", lv, "\n");
         auto call = cat(versions[lv], "(", args, ")");
+        Append(code, "#if ", test(lv), "\n");
         if (ret == "void") Append(code, "    case ", lv, ": ", call, "; return;\n");
         else Append(code, "    case ", lv, ": return ", call, ";\n");
-        if (lv > 1) Append(code, "#endif\n");
+        Append(code, "#endif\n");
     }
-    Append(code, "    }\n#endif\n", fnbody, "}\n\n");
+    Append(code, "    default: break;\n    }\n#endif\n", fnbody, "}\n\n");
 }
 
 inline void CodeGen::EmitSpec(FnSpec *sp, bool er) {
@@ -795,7 +808,9 @@ inline void CodeGen::EmitSpec(FnSpec *sp, bool er) {
     if (linedirs) MapFunction(sp, name);
     SpecText st { sp, er, code.size(), 0, { name } };
     LineDir(code, sp->sf->line);
-    if (sp->sf->issimd) EmitSimdVersions(sp, name, params, fnbody, st.names);
+    if (sp->sf->issimd || fnsimd)
+        EmitSimdVersions(sp->sf->issimd, fnsimd == SL_LANES, FnLinkage(), ret, name, params, fnbody,
+                         &st.names);
     else Append(code, FnLinkage(), FnAttrs(sp), ret, " ", name, "(", params, ") {\n", fnbody,
                 "}\n\n");
     if (linedirs) Append(code, LINE_RESET, "\n");
@@ -1136,7 +1151,7 @@ inline void CodeGen::EmitProgramInit() {
             ? "#ifdef _WIN32\n__declspec(dllexport)\n#endif\n" : "";
         Append(code, hostexport, "void goose_init(int argc, char **argv) {\n"
                      "    if (gs_program_initialized) return;\n"
-                     "    gs_program_init(argc, argv);\n",
+                     "    GS_SIMD_REQUIRE();\n    gs_program_init(argc, argv);\n",
                      MainCall(), "    gs_entry_state = 1;\n}\n\n");
         Append(code, hostexport, "void goose_exit(void) {\n"
                      "    if (!gs_program_initialized) return;\n"
@@ -1268,8 +1283,8 @@ inline void CodeGen::EmitMain() {
     // The raise is the runtime's, before gs_program_init records the stack
     // bounds. On Linux the generated main is what a built executable runs;
     // a JIT run of this same main does it again, after goose's own main.
-    Append(code, "int main(int argc, char **argv) {\n    gs_raise_main_stack();\n"
-                 "    gs_program_init(argc, argv);\n",
+    Append(code, "int main(int argc, char **argv) {\n    GS_SIMD_REQUIRE();\n"
+                 "    gs_raise_main_stack();\n    gs_program_init(argc, argv);\n",
            MainCall(), "    gs_rt_stats();\n    return 0;\n}\n");
 }
 
@@ -1612,6 +1627,7 @@ inline void CodeGen::EmitParBody(ParLoop &pl) {
     if (x->par & PF_SIMD) {
         SpmdNote(x, cat("not lowered: ", x->par & PF_PAR ? "a par simd for" : "a float reduction",
                         " (line ", x->line.line, ")"));
+        fnsimd = std::max(fnsimd, SL_CC);
         head = cat("GS_SIMD_LOOP\n", string((size_t)ind * 4, ' '), head);
     }
     auto bind = [&]() {
@@ -1681,7 +1697,10 @@ inline void CodeGen::EmitParBody(ParLoop &pl) {
         Append(fnbody, "    uint8_t *", p.second, " = ", gnames[p.first], ".base;\n");
     fnbody += bodyout;
     LineDir(code, x->line);
-    Append(code, "static void ", curinfo->cname, "(", params, ") {\n", fnbody, "}\n\n");
+    if (fnsimd)
+        EmitSimdVersions(false, fnsimd == SL_LANES, "static ", "void", curinfo->cname, params, fnbody,
+                         nullptr);
+    else Append(code, "static void ", curinfo->cname, "(", params, ") {\n", fnbody, "}\n\n");
     // As after any function: the body's statements were written under their
     // Goose lines, and what follows (a thunk, gs_init_globals) is not.
     if (linedirs) Append(code, LINE_RESET, "\n");

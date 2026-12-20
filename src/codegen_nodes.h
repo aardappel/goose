@@ -1220,6 +1220,7 @@ inline void ForLoop::CgStmt(CodeGen &cg) {
                     cg.GenLoopBody(bind, body, d, head, nullptr, 0, { vdef, idxdef });
                 })) {
                 cg.spmdlowered = true;
+                cg.fnsimd = CodeGen::SL_LANES;
                 return;
             }
         } else if (par & PF_SIMD) {
@@ -1393,6 +1394,7 @@ inline void ForLoop::CgStmt(CodeGen &cg) {
                 cg.GenLoopBody(bind, body, d, head, nullptr, 0, { vdef, idxdef });
             }, &v)) {
             cg.spmdlowered = true;
+            cg.fnsimd = CodeGen::SL_LANES;
             return;
         }
     } else if (par & PF_SIMD) {
