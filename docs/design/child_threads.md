@@ -1277,7 +1277,7 @@ lanes compute it.
 
 **What is not lowered.** Where a body holds something the lowering does not
 cover, the whole loop keeps today's lowering, the scalar loop under the
-pragma, and stays correct; `GOOSE_SPMD_REPORT=1` says which construct and
+pragma, and stays correct; `--simd-report` says which construct and
 line. After stage 2 that is: a reduction and a `par simd for` (stage 3); a
 statement with no vector form that a jump leaves, in practice a `match` on
 a varying value with a `break`, `continue` or `return` in an arm (7 to 9%
@@ -1505,10 +1505,11 @@ simplified away by accident:
   in sight. A lowered loop is not: its vectors are written out, and the
   scalar loop after it is marked not to be vectorized. The fault is in
   clang 17 through 23 and trunk (12 to 16 are right; 4 to 11 crash on the
-  same loop from an older one), and LLVM has no report of it:
-  `test/cc_bugs/clang_uniform_division_report.md` is one, with the cause (the
-  division is placed per lane under that lane's mask, and the address made
-  from it reads lane 0's copy). Goose's remedy is `GS_DIVQ`: under those
+  same loop from an older one), and LLVM had no report of it:
+  [llvm/llvm-project#254564](https://github.com/llvm/llvm-project/issues/254564)
+  is one now (its text is `test/cc_bugs/clang_uniform_division_report.md`),
+  with the cause (the division is placed per lane under that lane's mask,
+  and the address made from it reads lane 0's copy). Goose's remedy is `GS_DIVQ`: under those
   clangs the result of a division by a divisor that is not a literal
   passes an empty `asm`, which the vectorizer will not vectorize, so a
   loop that still divides inside stays scalar (11 of the corpus's 395
