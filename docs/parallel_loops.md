@@ -248,6 +248,7 @@ program's own order.
 |---|---|---|
 | `this path writes into a, which the enclosing function owns` | a write to a captured array at something other than the iteration's own index: `a[i + 1]`, `out[j * w + i]`, `bins[x >> 6]` | to bind the element with `for &x`, or take the iteration's chunk (`out.chunk(j, h)` is row `j` of an image); for writes that really collide, such as a histogram's, a chunk of private counters per iteration |
 | `src may alias parameter dst, which the iterations of this simd for write`, or `dst and src are both owned at the iteration's index ..., but may view the same storage` | one parameter is written and another is read, and the two might be one array | `distinct` on one of the two |
+| `TABLE may alias parameter dst ...: a parameter may view a global's storage whatever is distinct` | a global is read and a parameter written, and the parameter might be a view of the global. `distinct` tells parameters apart from one another only, and a `let` global is no safer than a `var`: `let` fixes what the name stands for, not the contents | `const` on the global if nothing writes it; otherwise the global passed as a parameter, or what the loop needs of it copied into a local before the loop |
 | `sum is a float variable of the enclosing function, which the iterations ... may accumulate only if it is declared reduce var` | a float sum in a marked loop | `reduce var sum = 0.0;` if a fixed order that is not the loop's will do |
 | `total is a variable of the enclosing function: the iterations ... may not assign it` | a captured variable assigned outright | a per-iteration element, or a reduction |
 | `return cannot leave the body`, `break cannot leave the body` | an early exit from the marked loop | a per-element result, or a plain loop |
@@ -255,10 +256,10 @@ program's own order.
 | `extern fn clock_ns is not declared pure` | a C function with effects, or one not yet declared `pure` | `extern pure fn` where the function is one |
 | `depth is recursive, which no inliner removes` | a call in a `simd for` body that cannot be inlined | a `par for`, or the recursion turned into a loop |
 
-Two of these refuse programs that could not go wrong, and may be relaxed:
-two parameters of different element types still count as possibly the
-same array, and so does a `let` global beside a parameter. `distinct`
-settles both.
+The first of these is stricter than it has to be in one case, which may
+be relaxed: two parameters of different element types, a `u8[:]` beside
+an `i64[:]`, count as possibly the same array like any other two.
+`distinct` settles it.
 
 ---
 

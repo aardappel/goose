@@ -1275,7 +1275,7 @@ lanes compute it.
 **What is not lowered.** Where a body holds something the lowering does not
 cover, the whole loop keeps today's lowering, the scalar loop under the
 pragma, and stays correct; `--simd-report` says which construct and
-line. After stage 2 that is: a reduction and a `par simd for` (stage 3); a
+line. After stage 2 that is: a reduction and a `par simd for` (stage 4); a
 statement with no vector form that a jump leaves, in practice a `match` on
 a varying value with a `break`, `continue` or `return` in an arm (7 to 9%
 of the fuzzer's loops, and no kernel's); a varying slice or chunk
@@ -1946,8 +1946,18 @@ is that it is the loop.
   unless one is `distinct`. A `let` global read in the body counts as
   possibly aliasing a parameter, where a `const` does not. And
   `binary::bits_of_f32` and its kind were not declared `pure`. The first
-  is the ownership rule as designed; the second and third refuse programs
-  that cannot go wrong, and whether to narrow them is open.
+  is the ownership rule as designed. So is the third: `let` fixes what a
+  name stands for and not its contents, so `f(TABLE)` hands a writable
+  view of a `let` global to a parameter, and `distinct`, checked between
+  the arguments of a call, says nothing of a global the body names; the
+  message says to make the global `const` or a parameter. The second
+  refuses programs that go wrong only where one slice is a `bytes_of` view
+  of the other's storage, or one element type holds the other. The checker
+  knows both: a byte view is part of a value's provenance and of a
+  specialization's key (`Prov::byteview`, kept for the shrink rules of
+  §5.1 and §5.2, which make the same argument from types), and
+  `MayHoldValueOf` answers the second. Narrowing `MayAlias` by them is
+  open.
 * **Versions by default: decided, yes** ([4.12](#412-the-lane-layer-and-instruction-sets)). What stays open
   beside it is whether `--simd` should also be a declaration in the
   program, for a program that knows its target, and whether a level

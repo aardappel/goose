@@ -4155,6 +4155,20 @@ inline void TypeCheck::CheckParBody(ForLoop *x, ParBody &pb) {
     walk(x->body);
     x->reductions = pb.reductions;
     x->parwritten.assign(pb.written.begin(), pb.written.end());
+    // What to do where one of two roots that may be one storage is a global
+    // and the other a parameter: `distinct` is checked between the arguments
+    // of a call and says nothing of a global the body names, and a `let`
+    // global's contents are as writable through a view as a `var`'s.
+    // `written`: the body writes the global.
+    auto globalfix = [&](VarDef *a, VarDef *b, bool written) -> string {
+        if (IsClassRoot(a) == IsClassRoot(b)) return "";
+        auto g = IsClassRoot(a) ? b : a;
+        if (!g->isglobal) return "";
+        auto asconst = g->isvar || written
+                           ? string() : cat("declare ", g->name, " const if nothing writes it, ");
+        return cat("a parameter may view a global's storage whatever is distinct (§7.1), so ",
+                   asconst, "pass ", g->name, " as a parameter, ");
+    };
     // What the iterations own is of one array's own storage: an array is
     // owned one way, and two arrays owned at the index, either of them
     // written, must be two storages, since equal indices into two views of
@@ -4187,7 +4201,9 @@ inline void TypeCheck::CheckParBody(ForLoop *x, ParBody &pb) {
                                                      : "may view the same storage",
                                     ": equal indices into two views need not be one element "
                                     "(§11.3); ",
-                                    both ? "declare one of the two parameters distinct (§7.1), " : "",
+                                    both ? "declare one of the two parameters distinct (§7.1), "
+                                         : globalfix(a.root, b.root,
+                                                     IsClassRoot(a.root) ? q.written : p.written),
                                     "index one array for both, or view two arrays"));
                 }
         }
@@ -4218,7 +4234,8 @@ inline void TypeCheck::CheckParBody(ForLoop *x, ParBody &pb) {
                 auto both = IsClassRoot(r) && IsClassRoot(w);
                 Error(uses[0], cat(v->name, " may alias ", ClassParamName(w),
                                    ", which the iterations of this ", what, " write (§11.3): ",
-                                   both ? "declare one of the two parameters distinct (§7.1), " : "",
+                                   both ? "declare one of the two parameters distinct (§7.1), "
+                                        : globalfix(r, w, IsClassRoot(r)),
                                    "read it only at the iteration's index, or take what you "
                                    "need from it before the loop"));
             }
@@ -4236,7 +4253,8 @@ inline void TypeCheck::CheckParBody(ForLoop *x, ParBody &pb) {
                                ", which the iterations of this ", what, " write (§11.3): owning "
                                "an element or chunk does not extend to what the references and "
                                "slices stored in it point at; ",
-                               both ? "declare one of the two parameters distinct (§7.1), or " : "",
+                               both ? "declare one of the two parameters distinct (§7.1), or "
+                                    : r == w ? "" : cat(globalfix(r, w, IsClassRoot(r)), "or "),
                                "take what you need from it before the loop"));
         }
     }
