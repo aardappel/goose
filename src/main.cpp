@@ -2427,10 +2427,12 @@ string ExePath(const char *argv0) {
 }
 
 // The compile's native stack: address space reserved up front, of which only
-// what a program's depth reaches is ever committed. The typechecker stops at
+// what a program's depth reaches is ever committed. A call on the compile-time
+// call path takes about 30 KB of it in an MSVC Debug build, whose frames are
+// the largest, and a third of that in a clang -O3 one. The typechecker stops at
 // stackfloor, STACKHEADROOM short of the end, which leaves room for the frames
 // a body nests below its last check and for reporting the error.
-constexpr size_t COMPILERSTACK = (size_t)64 << 20;
+constexpr size_t COMPILERSTACK = (size_t)128 << 20;
 constexpr size_t STACKHEADROOM = (size_t)4 << 20;
 
 struct CompilerThread {

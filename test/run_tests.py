@@ -1649,7 +1649,7 @@ def main():
     # cost time and memory quadratic in its length, and C that MSVC rejects
     # past 128 levels and clang past 256. A chain of 6000 that calls each next
     # function from 32 blocks deep takes more stack than any build of the
-    # compiler has, a clang -O3 one holding about 2500 of those calls, and is
+    # compiler has, a clang -O3 one holding about 1100 of those calls, and is
     # an error rather than a crash.
     def call_chain_checks():
         f = call_chain_file

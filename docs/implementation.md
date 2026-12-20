@@ -95,7 +95,7 @@ optimizer's inliner copies with `Cp1`, which preserves annotations and
 remaps the callee's `VarDef`s to fresh ones.
 
 **The compile thread.** `Main` runs the phases up to the finished C on a
-thread of its own with a 64 MB stack (`RunOnCompilerStack`, `COMPILERSTACK`
+thread of its own with a 128 MB stack (`RunOnCompilerStack`, `COMPILERSTACK`
 in `main.cpp`). The typechecker recurses as deep as the program's
 compile-time call path (§3.1 below), and the platforms' main threads get
 anything from 1 MB (Windows) to 8 MB (Linux and macOS by default). The stack
@@ -678,7 +678,7 @@ never repeat stops at `MAXNESTEDSPECS`, §3.11 below), but a chain of
 distinct functions can be as long as a program makes it, especially in a
 generated program. `CheckSpecBody` first compares the stack pointer with
 `stackfloor` (`utils.h`), which the driver sets `STACKHEADROOM` (4 MB)
-before the end of the compile thread's 64 MB stack (§1 above). Below that
+before the end of the compile thread's 128 MB stack (§1 above). Below that
 point, it reports "compile-time call path too deep for the compiler's
 stack" with the number of nested calls. The headroom leaves room for
 whatever a body nests below the check, and for unwinding the error. How
