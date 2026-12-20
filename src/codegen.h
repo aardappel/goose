@@ -108,6 +108,17 @@ struct CodeGen {
     // stacks of the resizable ones. Accessed through GS_GL, main's static
     // instance directly or a worker's through the thread-local gs_gl.
     string gblock;
+    // The members of gs_unit_tls_t, the generated code's thread-local state
+    // (gs_entry_state, gs_rf, the long-distance return channels), and the
+    // macro that names each through GS_UNIT_TLS. The runtime places the one
+    // block: a GS_TLS variable in a C compiler's build, an area goose hosts
+    // in a threaded TinyCC run, which cannot place thread-local storage
+    // (docs/design/jit_threads.md). Code uses the plain names either way.
+    string tblock, tmacros;
+    void AddTls(const string &type, const string &name) {
+        Append(tblock, "    ", type, type.ends_with('*') ? "" : " ", name, ";\n");
+        Append(tmacros, "#define ", name, " (GS_UNIT_TLS->", name, ")\n");
+    }
     // The globals a thread program uses, in declaration order: what a spawn
     // copies into the worker's instance (EmitThreadSpawn, EnsureThreadThunk).
     unordered_map<FnSpec *, vector<VarDef *>> threadglobals;
@@ -1547,7 +1558,7 @@ struct CodeGen {
     void GenFromReturn(Return *r);
 
     void EnsureFromChannels(FnSpec *t);
-    string FromChannels(FnSpec *t, const string &tid);
+    vector<pair<string, string>> FromChannels(FnSpec *t, const string &tid);
 
     // ------------------------------------------------------------------
     // Calls. Returns one entry per return value: a C expression for fixed
@@ -1834,7 +1845,7 @@ struct CodeGen {
         FindSplitRootParams();
         // Zero means "no long-distance return in flight", which is also the
         // state every propagating function's ordinary exit leaves behind.
-        if (!fromids.empty()) Append(data, DataLinkage(), "GS_TLS int32_t gs_rf;\n");
+        if (!fromids.empty()) AddTls("int32_t", "gs_rf");
         EmitGlobalDecls();
         // Prototypes for every live specialization, then their bodies.
         for (auto sp : livespecs) {
@@ -1861,6 +1872,8 @@ struct CodeGen {
                "} gs_globals_t;\n", DataLinkage(), "gs_globals_t gs_globals_main;\n",
                usesthreads ? "#define GS_GL ((gs_globals_t *)gs_gl)\n"
                            : "#define GS_GL (&gs_globals_main)\n");
+        Append(data, "typedef struct {\n", tblock.empty() ? "    uint8_t gs_none;\n" : tblock,
+               "} gs_unit_tls_t;\nGS_UNIT_TLS_INSTANCE(", DataLinkage(), ")\n", tmacros);
         // Extern fns: the runtime's own C follows the types it is written
         // against, then user headers, then prototypes for whatever neither
         // declares.

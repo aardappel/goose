@@ -2075,8 +2075,15 @@ int Main(int argc, char **argv) {
                 Append(out, "#ifdef GS_SPLIT_OWNER\n#define GS_PROGRAM_SHARED\n"
                             "#else\n#define GS_PROGRAM_SHARED extern\n#endif\n");
             if (embedded)
-                Append(out, "#define GS_EMBEDDED_JIT 1\n",
-                       RuntimeSections({ "jit_c.h" }));
+            {
+                Append(out, "#define GS_EMBEDDED_JIT 1\n");
+                // Threads: reach the hosted per-thread block inline where
+                // the platform allows (GOOSE_JIT_TLS_CALL=1 forces the call).
+                auto off = goose_jit_tls_offset();
+                if (off != -1 && !getenv("GOOSE_JIT_TLS_CALL"))
+                    Append(out, "#define GS_JIT_TLS_OFF (", std::to_string(off), "L)\n");
+                Append(out, RuntimeSections({ "jit_c.h" }));
+            }
             auto incsec = CodeGen::IncludeSection(embedded ? includes : file_includes);
             if (separate)
                 Append(out, RuntimeSections({ "runtime.h" }), cg.head,
@@ -2195,12 +2202,8 @@ int Main(int argc, char **argv) {
             if (stats) fprintf(msgs, "wrote %s (%d bytes)\n", headername.c_str(), (int)header.size());
         }
         if (jit && !nocgen) {
-            // TinyCC's in-memory runner rejects a thread-local section, and
-            // the runtime keeps each worker's data stacks in one.
-            if (cg.usesthreads)
-                throw CompileError { "JIT mode does not support threads yet (TinyCC cannot "
-                                     "place thread-local storage in an in-memory run); "
-                                     "compile with -o and a C compiler instead" };
+            // TinyCC's in-memory runner rejects a thread-local section: a
+            // threaded program's per-thread state is hosted (GS_JIT_TLS).
             program = assemble(true, true);
         }
         return 0;

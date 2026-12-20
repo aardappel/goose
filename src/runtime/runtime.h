@@ -1066,6 +1066,26 @@ GS_API void gs_qfree(gs_queue *q);
 /* The current thread program's stack block: every stack the compiler
    counted for it, reserved as the program starts (gs_stack_block).
    gs_sp-relative indices resolve through it. */
+#if defined(GS_EMBEDDED_JIT) && GS_NEED_THREADS
+/* TinyCC cannot place thread-local storage in an in-memory run, so these
+   three live in a per-thread block the compiler hosts (jit_runtime.c). */
+typedef struct { gs_stack *stks; int64_t nstks; void *gl; } gs_jit_tls_t;
+#define GS_JIT_TLS_SIZE 65536
+#define GS_JIT_TLS_UNIT 64
+#ifdef GS_JIT_TLS_OFF
+/* A macro rather than an inline function: TinyCC never inlines. On
+   x86-64 Linux %fs:0 is the thread pointer, and the hosted block sits at a
+   fixed offset from it, so this is two instructions at the use. */
+#define GS_JIT_TLS() ({ char *gs_tp_; __asm__("mov %%fs:0, %0" : "=r"(gs_tp_)); \
+                        (gs_jit_tls_t *)(gs_tp_ + GS_JIT_TLS_OFF); })
+#else
+gs_jit_tls_t *gs_jit_tls(void);
+#define GS_JIT_TLS() gs_jit_tls()
+#endif
+#define gs_stks (GS_JIT_TLS()->stks)
+#define gs_nstks (GS_JIT_TLS()->nstks)
+#define gs_gl (GS_JIT_TLS()->gl)
+#else
 GS_PROGRAM_SHARED GS_TLS gs_stack *gs_stks;
 GS_PROGRAM_SHARED GS_TLS int64_t gs_nstks;
 /* The current program instance's globals (goose_spec.md 11.1), a struct the
@@ -1074,6 +1094,20 @@ GS_PROGRAM_SHARED GS_TLS int64_t gs_nstks;
    at spawn like the arguments (11.2). No global is shared between program
    instances; the only C statics a program shares are read-only ones. */
 GS_PROGRAM_SHARED GS_TLS void *gs_gl;
+#endif
+/* The generated code's own thread-local state, which the compiler gathers
+   into one struct, gs_unit_tls_t, and names through GS_UNIT_TLS. A threaded
+   TinyCC run keeps it in the hosted block, past the three above; any other
+   build declares it (static in one unit, GS_PROGRAM_SHARED split). */
+#if defined(GS_EMBEDDED_JIT) && GS_NEED_THREADS
+#define GS_UNIT_TLS_INSTANCE(linkage) \
+    _Static_assert(sizeof(gs_unit_tls_t) <= GS_JIT_TLS_SIZE - GS_JIT_TLS_UNIT, \
+                   "the program's thread-local state exceeds the JIT's per-thread area");
+#define GS_UNIT_TLS ((gs_unit_tls_t *)((char *)GS_JIT_TLS() + GS_JIT_TLS_UNIT))
+#else
+#define GS_UNIT_TLS_INSTANCE(linkage) linkage GS_TLS gs_unit_tls_t gs_unit_tls;
+#define GS_UNIT_TLS (&gs_unit_tls)
+#endif
 
 /* The aligned allocators the chunks come from. Windows: the CRT's
    _aligned_malloc, whose base _aligned_free takes back -- msvcrt exports

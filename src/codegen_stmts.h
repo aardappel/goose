@@ -1186,26 +1186,27 @@ inline void CodeGen::GenFromReturn(Return *r) {
 inline void CodeGen::EnsureFromChannels(FnSpec *t) {
     if (fromemitted.count(t)) return;
     fromemitted.insert(t);
-    data += FromChannels(t, cat(fromids[t]));
+    for (auto &[type, name] : FromChannels(t, cat(fromids[t]))) AddTls(type, name);
 }
 
-// The declarations of target t's channels, its number spelled tid.
-inline string CodeGen::FromChannels(FnSpec *t, const string &tid) {
-    string decls;
+// Target t's channels, its number spelled tid: each one's C type and name,
+// thread-local state (AddTls).
+inline vector<pair<string, string>> CodeGen::FromChannels(FnSpec *t, const string &tid) {
+    vector<pair<string, string>> chans;
     auto &rets = t->rets;
     for (size_t i = 0; i < rets.size(); i++) {
         if (IsFix(rets[i])) {
-            Append(decls, DataLinkage(), "GS_TLS ", CT(rets[i]), NeedsResultLocation(rets[i]) ? " *" : " ",
-                   "gs_lret_", tid, "_", i, ";\n");
+            chans.emplace_back(NeedsResultLocation(rets[i]) ? cat(CT(rets[i]), " *") : CT(rets[i]),
+                               cat("gs_lret_", tid, "_", i));
             continue;
         }
-        Append(decls, DataLinkage(), "GS_TLS gs_stack *gs_fdst_", tid, "_", i, ";\n");
-        Append(decls, DataLinkage(), "GS_TLS uint8_t *gs_fval_", tid, "_", i, ";\n");
+        chans.emplace_back("gs_stack *", cat("gs_fdst_", tid, "_", i));
+        chans.emplace_back("uint8_t *", cat("gs_fval_", tid, "_", i));
         if (IsResz(rets[i]))
-            Append(decls, DataLinkage(), "GS_TLS ", IsFrameObj(rets[i]) ? CT(rets[i]) : string("int64_t"),
-                   " gs_lret_", tid, "_", i, ";\n");
+            chans.emplace_back(IsFrameObj(rets[i]) ? CT(rets[i]) : string("int64_t"),
+                               cat("gs_lret_", tid, "_", i));
     }
-    return decls;
+    return chans;
 }
 
 // ------------------------------------------------------------------
