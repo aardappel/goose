@@ -2618,6 +2618,10 @@ def main():
                        "verbs" not in out, out + err))
         code, out, err = tc.run_capture([exe, "run", "-o", str(gendir / "verbs.c"), probe])
         checks.append(("run -o (refused)", code != 0 and "takes no -o" in err, out + err))
+        for prefix in ([], ["run"]):
+            code, out, err = tc.run_capture([exe, *prefix, "--dry-run", probe])
+            checks.append((" ".join([*prefix, "--dry-run (refused)"]),
+                           code == 1 and not out and "option of goose build" in err, out + err))
         version = re.compile(r"goose \S+ \(runtime [0-9a-f]{12}\)\s*$")
         code, out, err = tc.run_capture([exe, "version"])
         checks.append(("version", code == 0 and version.match(out) is not None, out + err))

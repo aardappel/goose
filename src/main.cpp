@@ -1772,6 +1772,10 @@ int Main(int argc, char **argv) {
         }
         else files.push_back(arg);
     }
+    if (dryrun && verb != "build") {
+        fprintf(stderr, "--dry-run is an option of goose build\n");
+        return 1;
+    }
     if (splitoption && verb != "build") {
         fprintf(stderr, "--split is an option of goose build\n");
         return 1;
