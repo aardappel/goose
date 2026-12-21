@@ -63,7 +63,7 @@ inline string NativeBuildDir(const Ast &ast, int pkg, const string &rootfile, co
 // blocks name go into `libs`, where it is given.
 inline void ExternNamesIn(const string &path, const string &text, set<string> &names,
                           set<string> *libs = nullptr) {
-    Lexer lex(path, text.c_str());
+    Lexer lex(path, text);
     while (lex.tok != T_EOF) {
         if (lex.tok != T_EXTERN) {
             lex.Next();

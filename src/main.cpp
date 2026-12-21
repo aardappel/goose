@@ -640,7 +640,7 @@ static string DependencyRule(const Ast &ast, const string &depfile, const string
 void DumpTokens(const string &path) {
     string contents;
     if (!LoadSource(path, contents)) throw CompileError { cat("cannot open file: ", path) };
-    Lexer lex(path, contents.c_str());
+    Lexer lex(path, contents);
     string s;
     while (lex.tok != T_EOF) {
         Append(s, TName(lex.tok));

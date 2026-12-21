@@ -149,6 +149,13 @@ def check_diagnostics_json(exe, base):
         require([d["line"] for d in diags] == [1, 2] and
                 diags[0]["message"] == "NUL character in source" and diags[0]["col"] == 13,
                 "a NUL byte", err + "\n" + json.dumps(diags))
+        code, out, err = tc.run_capture([exe, "--tokens", "nul_byte.goose"], cwd=root)
+        require(code == 1 and "NUL character in source" in err,
+                "a NUL byte in the token dump's input", out + err)
+        tc.write_text(root / "side.build", '// settings\0\noutput = "side";\n')
+        diags, err = both("side.goose", "fn main() {}\n")
+        require(len(diags) == 1 and "side.build:1: error: NUL character in source" in err,
+                "a NUL byte in a sidecar", err)
         for name, source, lines, col in (
             ("nul_in_string.goose", 'fn main() {\n    let s = "a\0b";\n}\nfn f() { let x: i64 = ; }\n', [2, 4], 15),
             ("nul_in_raw.goose", 'fn main() {\n    let s = """\n        a\0b\n        """;\n    let x: i64 = ;\n}\n', [3, 5], 10),
