@@ -3538,8 +3538,10 @@ struct TypeCheck {
         CheckRoot([&] { SettlePending(); });
         ValidateNamedComponents();
         // Concrete ones only; a pointee still spelled with a type parameter
-        // gets here again once a specialization substitutes it.
-        for (auto t : ast.alltypes) {
+        // gets here again once a specialization substitutes it. Checking a
+        // pool can allocate loaded types and reallocate ast.alltypes.
+        for (size_t i = 0, n = ast.alltypes.size(); i < n; i++) {
+            auto t = ast.alltypes[i];
             if (t->kind == TY_REF && t->ref->pool && !HasGenerics(t->ref->sub)) ValidatePool(t);
             if (IsIndexT(t)) ValidateIndexType(t);
         }
