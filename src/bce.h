@@ -1312,6 +1312,11 @@ struct BCE {
         }
         if (auto id = Is<Ident>(n)) {
             if (!IntBaseVar(id->vdef)) return {};
+            // A named ~c reads as a nonnegative mask at an unsigned
+            // use, while the variable itself holds a negative i64.
+            if (id->vdef->constnot && n->exprtype && n->exprtype->kind == TY_INT &&
+                IsUnsigned(n->exprtype->intstorage))
+                return Derived(n, [&] { return TypeRangeTerm(n); });
             return Term { true, VarBase(id->vdef), 0 };
         }
         if (auto d = Is<Dot>(n); d && d->member == B_LEN) return LenTermOf(d->obj);
