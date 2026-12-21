@@ -1974,7 +1974,7 @@ int Main(int argc, char **argv) {
             }
             outputs = { { "C output", outfile }, { "--header", headername },
                         { "debug map", mapfile }, { "--depfile", depfile } };
-            if (verb == "build" && !dryrun)
+            if (verb == "build")
                 outputs.emplace_back("build output", BuildOutput(filename, buildopts, ast.packages[0].output));
         }
         // The dump as --dump prints it, taken before resolution. The checker
@@ -2007,7 +2007,9 @@ int Main(int argc, char **argv) {
             return 0;
         }
         TypeCheckProgram(ast, library, nocgen);
-        prepareoutputs();
+        // A split build knows its full set of output paths only after
+        // code generation has grouped the specializations into units.
+        if (splitn == 1 || !ast.errors.empty()) prepareoutputs();
         // The checker reported the errors it went on past, root by root.
         if (!ast.errors.empty()) return 1;
         if (optlevel < 0) optlevel = debuginfo ? 0 : DEFAULTOPTLEVEL;
@@ -2144,11 +2146,22 @@ int Main(int argc, char **argv) {
             return out;
         };
         if (!outfile.empty() && !nocgen) {
-            auto n = min(splitn, max((size_t)1, cg.splitranges.size()));
             cfiles.push_back(outfile);
-            // Derive siblings from the full owner name: a root named
-            // goose_split_1.goose must not collide with unit 1.
-            for (size_t u = 1; u < n; u++) cfiles.push_back(cat(outfile, ".part.", u, ".c"));
+            constexpr auto headerfile = "goose_split_decls.h";
+            string splitheader;
+            if (splitn > 1) {
+                // Derive siblings from the full owner name: a root named
+                // goose_split_1.goose must not collide with unit 1.
+                for (size_t u = 1; u < min(splitn, cg.splitranges.size()); u++) {
+                    cfiles.push_back(cat(outfile, ".part.", u, ".c"));
+                    outputs.emplace_back("split C output", cfiles.back());
+                }
+                if (cfiles.size() > 1) {
+                    splitheader = cat(builddir, "/", headerfile);
+                    outputs.emplace_back("split C header", splitheader);
+                }
+                prepareoutputs();
+            }
             if (dryrun) return 0;
             auto out = assemble(!standalone, false, !cg.splitbuild);
             // A failed depfile must not leave the build target looking fresh.
@@ -2175,6 +2188,7 @@ int Main(int argc, char **argv) {
                 // specializations, including each SIMD group. All other
                 // code (helper definitions and entry points) stays together
                 // in the owner file. The common part declares shared data.
+                auto n = cfiles.size();
                 if (n == 1) {
                     write(outfile, resetunit(outfile, cat("#define GS_SPLIT_OWNER 1\n", out)));
                 } else {
@@ -2204,8 +2218,7 @@ int Main(int argc, char **argv) {
                         units[last].emplace_back(begin, end);
                         done += end - begin;
                     }
-                    const string headerfile = "goose_split_decls.h";
-                    write(cat(builddir, "/", headerfile), out.substr(0, codeat));
+                    write(splitheader, out.substr(0, codeat));
                     for (size_t u = 0; u < n; u++) {
                         string unit = cat(u == 0 ? "#define GS_SPLIT_OWNER 1\n" : "",
                                           "#include \"", headerfile, "\"\n");

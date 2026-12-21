@@ -114,6 +114,12 @@ def check_split_build(exe, base, cc=None):
         if not Path(str(cfile) + ".part.1.c").is_file() or run([app]) != "2 7\n":
             raise RuntimeError("split build: dynamic extern binding or unit filenames differ")
 
+        for path in (Path(str(cfile) + ".part.1.c"), cfile.parent / "goose_split_decls.h"):
+            tc.write_text(path, "keep this file\n")
+            reject(build + ["--split", "2", "--dump-file", path], "would overwrite")
+            if path.read_text() != "keep this file\n":
+                raise RuntimeError(f"split build overwrote {path} before rejecting the collision")
+
         reject(build + ["--split", "0"], "--split takes a number")
         reject(build + ["--split", "33"], "--split takes a number")
         reject(build + ["--split"], "--split takes a number")
