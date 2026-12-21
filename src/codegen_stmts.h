@@ -252,6 +252,10 @@ inline string CodeGen::DivisorKey(Node *n, const VarDef **root, bool *path) {
         if (!isint(vd->type) && (vd->type->kind != TY_STRUCT || !IsFix(vd->type))) return "";
         if (root) *root = vd;
         if (path) *path = false;
+        // A named constant such as ~3 has a different value at each
+        // unsigned width, even where both divisions use a 32-bit magic.
+        if ((vd->constlit || vd->unsized) && isint(id->exprtype))
+            return cat("v", (uintptr_t)vd, " ", IntStorageName(id->exprtype->intstorage));
         return cat("v", (uintptr_t)vd);
     }
     if (auto d = Is<Dot>(n)) {
