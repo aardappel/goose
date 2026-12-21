@@ -1021,6 +1021,10 @@ struct TypeCheck {
             case TY_STRUCT: for (auto a : t->struc->args) SizeNames(a, f); return;
             case TY_ENUM: for (auto a : t->enu->args) SizeNames(a, f); return;
             case TY_VARIANT: SizeNames(t->var->adt, f); return;
+            case TY_FN:
+                for (auto a : t->fn->args) SizeNames(a, f);
+                for (auto r : t->fn->rets) SizeNames(r, f);
+                return;
             default: return;
         }
     }
@@ -1035,7 +1039,10 @@ struct TypeCheck {
             case TY_INT:  return a->intstorage == b->intstorage && SameIndex(a, b);
             case TY_FLT:  return a->fltstorage == b->fltstorage;
             case TY_CONSTARG: return a->constarg == b->constarg;
-            case TY_BOOL: case TY_VOID: case TY_FN: return true;
+            case TY_BOOL: case TY_VOID: return true;
+            case TY_FN:
+                return a->fn->has_sig == b->fn->has_sig &&
+                       TypeArgsEq(a->fn->args, b->fn->args) && TypeArgsEq(a->fn->rets, b->fn->rets);
             case TY_STRUCT: {
                 if (a->struc->st != b->struc->st) return false;
                 return TypeArgsEq(a->struc->args, b->struc->args);
