@@ -257,6 +257,15 @@ def check_diagnostics_json(exe, base):
                 diags[0]["text"] == diags[0]["message"],
                 "an error with no place", err + "\n" + json.dumps(diags))
 
+        for split in ([], ["--split", "2"]):
+            cmd = [exe, "build", *split, "--cc", "goose-missing-c-compiler", "ok.goose"]
+            code, out, err = tc.run_capture(cmd, cwd=root)
+            jcode, jout, jerr = tc.run_capture([*cmd, "--diagnostics", "json"], cwd=root)
+            require(code == jcode == 1 and "goose-missing-c-compiler" in err and
+                    json.loads(jout) == [{"severity": "error", "message": err.strip(),
+                                          "text": err.strip()}],
+                    "compiler selection in build diagnostics", err + jout + jerr)
+
         # Source bytes that are no UTF-8 (U+D800's encoding): the message names
         # the byte, and the source line has U+FFFD for each, so stdout is
         # strict UTF-8 still.

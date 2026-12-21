@@ -2244,8 +2244,7 @@ int Main(int argc, char **argv) {
     auto findtc = [&] {
         if (!tclooked) havetc = FindToolchain(ccrequest, tc, tcwhy);
         tclooked = true;
-        if (!havetc) fprintf(stderr, "%s\n", tcwhy.c_str());
-        return havetc;
+        if (!havetc) throw CompileError { tcwhy };
     };
     auto run = [&](const string &file) -> int {
         filename = file;
@@ -2260,12 +2259,6 @@ int Main(int argc, char **argv) {
         includes = includenames;
         if (verb == "build") {
             builddir = ProgramBuildDir(file);
-            std::error_code ec;
-            filesystem::create_directories(filesystem::path(builddir), ec);
-            if (ec) {
-                fprintf(stderr, "cannot create the build directory %s\n", builddir.c_str());
-                return 1;
-            }
             outfile = cat(builddir, "/", PathStem(file), ".c");
             // The C is written far from where the command was given, so a
             // header named relative to here is named relative to nowhere
@@ -2275,16 +2268,18 @@ int Main(int argc, char **argv) {
         }
         cfiles.clear();
         auto measure = splitoption && stats && !nocgen && !dryrun;
-        if (measure && !findtc()) return 1;
-        if (splitn > 1) {
-            if (!findtc()) return 1;
-            splitn = min(splitn, (size_t)max(1u, thread::hardware_concurrency()));
-        }
         program.clear();
         astp.reset();
         nativepkgs.clear();
         found.clear();
         auto attempt = [&]() -> int {
+            if (verb == "build") {
+                std::error_code ec;
+                filesystem::create_directories(filesystem::path(builddir), ec);
+                if (ec) throw CompileError { cat("cannot create the build directory ", builddir) };
+            }
+            if (measure || splitn > 1) findtc();
+            if (splitn > 1) splitn = min(splitn, (size_t)max(1u, thread::hardware_concurrency()));
             // The compile has a thread of its own. The program a JIT run
             // starts runs back on this one, the main thread, which a window
             // on macOS has to be made on, and whose stack the link reserves
@@ -2300,7 +2295,7 @@ int Main(int argc, char **argv) {
                 // The native parts first, so that the link can take their
                 // response files: a builtin package's from the compiler's
                 // build, the others' built now.
-                if (!findtc()) return 1;
+                findtc();
                 Builder b { tc, buildopts, msgs };
                 vector<string> rsps;
                 for (auto pkg : nativepkgs) {
@@ -2338,7 +2333,7 @@ int Main(int argc, char **argv) {
                         for (auto e = table(); e->name; e++) symbols.emplace_back(e->name, e->addr);
                     continue;
                 }
-                if (!findtc()) return 1;
+                findtc();
                 Builder b { tc, jitopts, msgs };
                 NativeBuild nb;
                 if (!BuildNativePart(*astp, pkg, filename, b, true, nb)) return 1;
