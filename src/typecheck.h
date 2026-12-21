@@ -1998,7 +1998,7 @@ struct TypeCheck {
     // ------------------------------------------------------------------
     // Lvalue paths: names, fields, elements, optionally through references.
 
-    LVal CheckLValue(Node *n);
+    LVal CheckLValue(Node *n, const Assign *assign = nullptr);
     LVal LValueBase(Node *n, bool cmpview = false);
     void NoTemporaryLiteral(Node *n, TypeExpr *t);
     [[noreturn]] void OptionalDerefError(Node *receiver, Node *at);
@@ -2798,9 +2798,6 @@ struct TypeCheck {
     bool LinearPath(Node *n, VarDef *&base, uint32_t &bits, bool &whole);
     int DeferDepth();
     void GuardLinearArrays(VarDecl *decl, VarDef *d);
-    // The variable a whole assignment is about to give a value, which may
-    // hold none (CheckAssign, CheckLValue).
-    Node *linearassigning = nullptr;
     bool LinearAssign(Node *at, const LVal &lv, TypeExpr *target);
     void CallMayPropagate(Node *at, FnSpec *spec, string_view name);
     Val CheckTake(Call *c, vector<Node *> &args);

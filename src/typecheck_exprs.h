@@ -10,7 +10,7 @@ namespace goose {
 // ------------------------------------------------------------------
 // Lvalue paths: names, fields, elements, optionally through references.
 
-inline TypeCheck::LVal TypeCheck::CheckLValue(Node *n) {
+inline TypeCheck::LVal TypeCheck::CheckLValue(Node *n, const Assign *assign) {
     DestScope ds(*this, Dest {});
     NodeScope ns(*this, n);
     // The value the path denotes, recorded as its Check would (Ident::Check,
@@ -37,7 +37,13 @@ inline TypeCheck::LVal TypeCheck::CheckLValue(Node *n) {
         if (deferbodies) NoteDeferMention(vd);
         id->vdef = vd;
         id->linearmove = false;
-        if (vd->linear && vd->assigned && linearassigning != n) UseLinear(vd, n);
+        // Only a whole assignment may give a consumed variable a new value.
+        // A compound update and a write through a reference read its old one.
+        if (vd->linear && vd->assigned) {
+            auto whole = assign && (assign->op == T_DOTASSIGN ||
+                                    (assign->op == T_ASSIGN && vd->type->kind != TY_REF));
+            if (!whole) UseLinear(vd, n);
+        }
         LVal lv;
         lv.type = vd->narrowed ? vd->narrowed : vd->type;
         lv.var = vd;

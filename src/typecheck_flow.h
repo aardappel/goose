@@ -3233,9 +3233,7 @@ inline void TypeCheck::CheckAssign(Assign *a) {
             }
         }
     }
-    // The variable assigned as a whole may hold nothing yet (UseLinear).
-    Saved<Node *> oa(linearassigning, a->lval);
-    auto lv = CheckLValue(a->lval);
+    auto lv = CheckLValue(a->lval, a);
     // Generic code stores a whole value of a type parameter's type with `.=`
     // (§3.8): it rebinds where the type is a reference, and assigns as `=`
     // does where it is not, so moving elements never writes through them.
