@@ -1265,18 +1265,15 @@ struct TypeCheck {
         }
     }
 
-    // Returns nullopt-style: null when unchanged.
-    unique_ptr<vector<TypeExpr *>> SubstArgs(vector<TypeExpr *> &args) {
-        auto changed = false;
-        vector<TypeExpr *> out;
-        out.reserve(args.size());
-        for (auto a : args) {
-            auto s = Subst(a);
-            changed |= s != a;
-            out.push_back(s);
+    optional<vector<TypeExpr *>> SubstArgs(const vector<TypeExpr *> &args) {
+        optional<vector<TypeExpr *>> out;
+        for (size_t i = 0; i < args.size(); i++) {
+            auto s = Subst(args[i]);
+            if (s == args[i]) continue;
+            if (!out) out.emplace(args);
+            (*out)[i] = s;
         }
-        if (!changed) return nullptr;
-        return make_unique<vector<TypeExpr *>>(std::move(out));
+        return out;
     }
 
     // ------------------------------------------------------------------
