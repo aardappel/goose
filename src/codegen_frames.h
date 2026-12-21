@@ -207,7 +207,9 @@ inline void CodeGen::FindKnownRootParams() {
 // export, a worker, a dispatched or formatting overload) keeps the
 // descriptor's address, as does every parameter it is forwarded to from such
 // a one. A parameter FindKnownRootParams resolved to a global is not read at
-// all, and keeps the one pointer.
+// all, and keeps the one pointer. So does one of a root with more members than
+// maxsplitmembers: past the registers, each is stored and loaded at every call,
+// which costs a small function more than the descriptor's loads do.
 inline void CodeGen::FindSplitRootParams() {
     auto rootref = [&](const VarDef *v) {
         return v && v->type && v->type->kind == TY_REF && !v->type->ref->optional &&
@@ -278,8 +280,17 @@ inline void CodeGen::FindSplitRootParams() {
                 }
         }
     }
+    // As many as PushRootMembers passes. The type decides, so a parameter and
+    // those it is forwarded to agree.
+    auto members = [&](TypeExpr *root) {
+        size_t n = 0;
+        for (auto ft : SI(root)->ftypes)
+            if (ft) n += std::max<size_t>(1, ParamFields(ast.RefTo(ft, root->line), false).size());
+        return n;
+    };
     for (auto [v, p] : standsfor)
-        if (v == p && !fixed.count(p)) splitroots.insert(p);
+        if (v == p && !fixed.count(p) && members(p->type->ref->sub) <= maxsplitmembers)
+            splitroots.insert(p);
 }
 
 // The descriptor that v, a root reference, points at, where v is the address

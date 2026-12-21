@@ -1073,6 +1073,9 @@ struct CodeGen {
     // Root parameters passed as their descriptor's members (SigParams), whose
     // body rebuilds the descriptor in a local of its own.
     set<const VarDef *> splitroots;
+    // The most members a root is passed as (docs/design/root_structs.md has
+    // the measurements).
+    static constexpr size_t maxsplitmembers = 8;
     void FindSplitRootParams();
     static string NamedRootDesc(const string &v);
     void PushRootMembers(vector<string> &args, TypeExpr *t, string v);

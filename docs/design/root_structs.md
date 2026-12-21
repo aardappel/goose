@@ -492,9 +492,37 @@ runs. A parameter that its function returns, stores, captures, hands to a
 builtin or to an entry point with a fixed interface (exports, workers,
 formatting and tag dispatch), or forwards to a parameter that keeps its
 descriptor, keeps the descriptor's address (`FindSplitRootParams` in
-`src/codegen_frames.h`). A parameter proven to name one global owner keeps the
+`src/codegen_frames.h`). So does a parameter of a root with more than 8 members
+(`maxsplitmembers`), a resizable component being two. A parameter proven to name one global owner keeps the
 one pointer, which its body does not read. `test/codegen/root_split_params.goose`
 covers both kinds.
+
+The limit is there because members past the registers go through memory, and the
+callee's copy stores every one, whichever it uses. C compilers drop the members
+no function reads, but one function that reads them all, however rarely it runs,
+keeps them in every caller above it. Two workloads, over roots of 1 to 48
+growable arrays of which the body uses two: a recursive `fib` that reads one
+element, and a recursive function around a 32-step loop. Time split over time
+with the descriptor's address (minimum of 5 runs, Windows and WSL x64, December
+2026):
+
+| Members | `fib` MSVC | `fib` clang-cl | `fib` gcc | loop, all three |
+|---|---|---|---|---|
+| 2 | 0.87 | 1.09 | 0.88 | 0.96-1.29 |
+| 4 | 1.10 | 0.83 | 0.90 | 0.90-1.06 |
+| 6 | 1.44 | 1.12 | 1.01 | 0.87-1.06 |
+| 8 | 1.07 | 1.38 | 1.12 | 0.95-1.06 |
+| 12 | 1.37 | 1.28 | 1.57 | 0.99-1.17 |
+| 16 | 1.58 | 1.62 | 1.47 | 1.02-1.10 |
+| 24 | 1.99 | 2.18 | 1.88 | 0.97-1.09 |
+| 48 | 3.22 | 2.03 | 2.18 | 0.97-1.22 |
+| 96 | 3.84 | 3.28 | 3.94 | 0.93-1.02 |
+
+These are noisy: the times with the descriptor's address, which should not
+depend on the size, differ by up to 1.6x between sizes. Up to 8 members neither
+interface wins consistently; past that `fib` loses at every size with every
+compiler, and the loop gains nothing that repeats. The limit keeps the standard library's pools (4 and 5
+members) as they were.
 
 Against the descriptor-pointer interface, on the slot and slice pool
 microbenchmarks at Goose O1/O2 (October 2026), this is a few percent faster on
