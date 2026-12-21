@@ -559,8 +559,8 @@ inline vector<string> CodeGen::EmitBuiltin(Call *c, Dst d0) {
             // computing it takes out of the place is not read out again.
             auto t = c->rettypes[0];
             if (auto st = an[0]->exprtype; st && IsRelRef(st)) {
-                auto nv = Snapshot(t, GenX(an[1]));
                 auto slot = RelSlotNow(an[0]);
+                auto nv = Snapshot(t, GenX(an[1]));
                 auto old = Snapshot(t, LoadLoc(slot, t, ln));
                 EmitRelStoreAt(slot.s, st, nv, ln, false, RelFacts {});
                 return { old };
