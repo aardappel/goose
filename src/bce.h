@@ -154,45 +154,37 @@ struct BCE {
     // checkfree function does. A check belongs to the text it was written in,
     // as for --bce-test, so a checkfree function's own text, nested functions
     // and blocks included, is judged in every specialization, every inlined
-    // copy and whatever the optimizer restated a check as: checkfreespans are
-    // the lines it spans. What it calls is judged where it runs inside one:
+    // copy and whatever the optimizer restated a check as. What it calls is
+    // judged where it runs inside one:
     // the standalone body of each specialization that code inside one calls
     // (`verified`, each with the chain of calls to it from a checkfree one),
     // and a copy inlined into such code, but not one inlined elsewhere. Every
     // check kept is recorded with why, once per line and reason.
-    struct Span { SFunction *sf; int file, lo, hi; };
-    vector<Span> checkfreespans;
+    vector<SFunction *> checkfreespans;
     map<FnSpec *, vector<FnSpec *>> verified;
     FnSpec *judging = nullptr;       // Whose body the judging walk is in; null for a global's.
     vector<InlineBlock *> inlined;   // The inlined bodies the walk is in, outermost first.
-    vector<Span> fnspans;            // Every function's lines, for naming a check's writer.
+    vector<SFunction *> fnspans;     // All function bodies, for naming a check's writer.
     struct KeptCheck { Line line; string why, msg; };
     vector<KeptCheck> checkfreefails;
 
-    static Span SpanOf(SFunction *sf) {
-        auto hi = sf->line.line;
-        function<void(Node *)> last = [&](Node *n) {
-            if (!n) return;
-            if (n->line.fileidx == sf->line.fileidx) hi = std::max(hi, n->line.line);
-            n->Children(last);
-        };
-        last(sf->body);
-        return { sf, sf->line.fileidx, sf->line.line, hi };
-    }
-
-    // The innermost function among spans whose text holds line l.
-    static const Span *InnermostSpan(const vector<Span> &spans, Line l) {
-        const Span *in = nullptr;
-        for (auto &sp : spans)
-            if (sp.file == l.fileidx && l.line >= sp.lo && l.line <= sp.hi &&
-                (!in || sp.hi - sp.lo < in->hi - in->lo))
-                in = &sp;
+    // Declarations may share a line. Of the ones enclosing the check, the
+    // innermost starts last. The parser's end is one past the closing brace.
+    static SFunction *InnermostSpan(const vector<SFunction *> &spans, Line l) {
+        auto pos = [](Line p) { return pair { p.line, p.col }; };
+        SFunction *in = nullptr;
+        for (auto sf : spans) {
+            if (sf->line.fileidx != l.fileidx || l.line < sf->line.line || l.line > sf->end.line)
+                continue;
+            if (l.col && (pos(l) < pos(sf->line) || pos(l) >= pos(sf->end))) continue;
+            if (!in || pos(in->line) < pos(sf->line)) in = sf;
+        }
         return in;
     }
 
     void CheckfreeSpans() {
         for (auto sf : ast.functions)
-            if (sf->checkfree && sf->body) checkfreespans.push_back(SpanOf(sf));
+            if (sf->checkfree && sf->body) checkfreespans.push_back(sf);
     }
 
     // Code in body in[0] (null for a global's), inside the bodies inlined
@@ -2917,7 +2909,7 @@ struct BCE {
             if (f.line.fileidx == l.fileidx && f.line.line == l.line && f.why == why) return;
         string msg;
         if (auto own = InnermostSpan(checkfreespans, l)) {
-            msg = cat("checkfree fn ", own->sf->qname, " keeps a bounds check: ", why);
+            msg = cat("checkfree fn ", own->qname, " keeps a bounds check: ", why);
         } else {
             // The calls from a checkfree function to the check, then whose
             // text it is when that is another's: a block the body was passed,
@@ -2932,11 +2924,11 @@ struct BCE {
             if (path.size() > 1) msg += ", which";
             msg += " keeps a bounds check";
             if (fnspans.empty())
-                for (auto sf : ast.functions) if (sf->body) fnspans.push_back(SpanOf(sf));
+                for (auto sf : ast.functions) if (sf->body) fnspans.push_back(sf);
             auto writer = InnermostSpan(fnspans, l);
             if (!writer) msg += " in code written in a global initializer";
-            else if (writer->sf != path.back()->sf)
-                msg += cat(" in code written in fn ", writer->sf->qname);
+            else if (writer != path.back()->sf)
+                msg += cat(" in code written in fn ", writer->qname);
             msg += cat(": ", why);
         }
         checkfreefails.push_back({ l, why, msg });
