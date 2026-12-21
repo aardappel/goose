@@ -2265,7 +2265,7 @@ int Main(int argc, char **argv) {
             auto code = RunOnCompilerStack(compile);
             if (code) return code;
             if (verb == "build") {
-                if (nocgen) return 0;
+                if (cfiles.empty()) return 0;
                 auto nativebegin = measure ? BuildClock::now() : BuildClock::time_point {};
                 // The native parts first, so that the link can take their
                 // response files: a builtin package's from the compiler's

@@ -2591,6 +2591,10 @@ def main():
             checks.append(("run", code == 0 and out.strip() == "verbs", out + err))
         code, out, err = tc.run_capture([exe, "check", probe])
         checks.append(("check", code == 0 and not out and not err, out + err))
+        # A mode that stops before C emission has no native build to run.
+        for flag in ("--tokens", "--parse", "--dump", "--dump-docs", "--check"):
+            code, out, err = tc.run_capture([exe, "build", "--cc", "no-such-compiler", flag, probe])
+            checks.append((f"build {flag}", code == 0 and not err, out + err))
         # A large write can fail immediately; a short dump may fail only on close.
         for flag, tail, marker in [("--emit-runtime", [], "GS_RUNTIME_OBJECT"),
                                    ("--dump-file", [probe], 'print("verbs")')]:
