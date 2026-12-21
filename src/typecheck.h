@@ -517,21 +517,14 @@ struct TypeCheck {
     // and loops inside it are no part of that value; a valued block or loop
     // keeps the flag for its breaks' values (Scope::inreturn).
     bool inreturn = false;
-    // Sets a flag for a scope; the value in force outside returns on exit,
-    // an error's throw included.
-    struct FlagScope {
-        bool &flag;
-        bool saved;
-        FlagScope(bool &f, bool v) : flag(f), saved(f) { f = v; }
-        ~FlagScope() { flag = saved; }
-    };
-    // The same for a variable of any type.
+    // Restore the enclosing value on scope exit, including error recovery.
     template<typename T> struct Saved {
         T &var;
         T saved;
         Saved(T &v, T val) : var(v), saved(std::move(v)) { var = std::move(val); }
         ~Saved() { var = std::move(saved); }
     };
+    using FlagScope = Saved<bool>;
     Dest curdst;
     vector<Dest> callresultdsts;
     bool callforwarding = false;
@@ -1305,17 +1298,8 @@ struct TypeCheck {
     // Runs f with only the given bindings visible to Subst; an error in f
     // leaves them as they were too, for the root checked next (CheckRoot).
     template<typename F> void WithBindings(vector<pair<string_view, TypeExpr *>> &b, F f) {
-        struct Restore {
-            TypeCheck &tc;
-            vector<pair<string_view, TypeExpr *>> *saveb;
-            bool saveo;
-            ~Restore() {
-                tc.extrabindings = saveb;
-                tc.bindonly = saveo;
-            }
-        } restore { *this, extrabindings, bindonly };
-        extrabindings = &b;
-        bindonly = true;
+        Saved<decltype(extrabindings)> bindings(extrabindings, &b);
+        FlagScope only(bindonly, true);
         f();
     }
 

@@ -1118,10 +1118,8 @@ inline void TypeCheck::NarrowCond(Node *cond, bool sense, bool linearonly) {
 // value's, and the binding is a store like any other for the shrink rules,
 // made where the initializer is.
 inline void TypeCheck::NoteHolderBinding(VarDef *d, const Val &v, Node *at) {
-    auto saved = fitnode;
-    fitnode = at;
+    Saved<Node *> fit(fitnode, at);
     RecordStore(d, ContentsOf(v), v.byteview, nullptr, v.holderfrom);
-    fitnode = saved;
 }
 
 // ------------------------------------------------------------------
@@ -1752,11 +1750,9 @@ inline Val TypeCheck::CheckMatch(MatchExpr *m, TypeExpr *expected, bool wantvalu
                         Roots held = intemp ? contents.roots : HeldAt(sv, true);
                         if (!intemp)
                             for (auto &a : held.alts) a.slotread = true;
-                        auto saved = fitnode;
-                        fitnode = m;
+                        Saved<Node *> fit(fitnode, m);
                         RecordStore(binder, held, sv.byteview, nullptr,
                                     intemp ? contents.from : HolderSource(sv));
-                        fitnode = saved;
                     }
                 }
                 arm.binder = binder;
@@ -2269,11 +2265,9 @@ inline void TypeCheck::CheckFor(ForLoop *x) {
             Roots held = intemp ? contents.roots : HeldAt(iterprov, true);
             if (!intemp)
                 for (auto &a : held.alts) a.slotread = true;
-            auto saved = fitnode;
-            fitnode = x;
+            Saved<Node *> fit(fitnode, x);
             RecordStore(vd, held, iterprov.byteview, nullptr,
                         intemp ? contents.from : HolderSource(iterprov));
-            fitnode = saved;
         }
         if (IsRefOrSlice(bindtype)) BindProv(vd, iterprov);
         x->vdef = vd;
@@ -3175,11 +3169,7 @@ inline Val TypeCheck::CheckAssignedValue(Assign *a, TypeExpr *target, TypeExpr *
                                          const Roots &built, Dest dest) {
     if (arr) {
         {
-            struct Restore {
-                bool &flag, saved;
-                ~Restore() { flag = saved; }
-            } restore { rebuilding, rebuilding };
-            rebuilding = true;
+            FlagScope restore(rebuilding, true);
             ShrinkThrough(a, "assign", ExprStr(a->lval), built, target);
         }
         NoteGrow(a, built, cat("assign ", ExprStr(a->lval)), target);

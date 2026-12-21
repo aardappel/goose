@@ -426,12 +426,10 @@ inline void TypeCheck::ExpandConstFor(ConstFor *cf, const function<void(Expansio
         ctx.error = [&](Line line, const string &msg) {
             ErrorIn(LocOf(line), msg, Chain(ctx.trace));
         };
-        auto saved = ast.expansionclone;
-        ast.expansionclone = &ctx;
         // Cloning is the only operation using this context. Recursive
         // expansion and ordinary checking take place after it is restored.
-        try { emit(ctx); } catch (...) { ast.expansionclone = saved; throw; }
-        ast.expansionclone = saved;
+        Saved<ExpansionClone *> clone(ast.expansionclone, &ctx);
+        emit(ctx);
     }
 }
 

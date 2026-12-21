@@ -903,22 +903,10 @@ inline void TypeCheck::CheckPrintable(Call *c, const char *what, vector<Node *> 
         av = tv;
     }
     // Rendered now (HeldOperands).
-    auto saverender = tuple(cur.renderarg, cur.renderwhere, cur.rendering,
-                            std::move(cur.renderwalks));
-    cur.renderarg = a;
-    cur.renderwhere = nullptr;
-    cur.rendering = what;
-    cur.renderwalks.clear();
-    struct Restore {
-        TypeCheck &tc;
-        tuple<Node *, Node *, const char *, vector<Val>> saved;
-        ~Restore() {
-            tc.cur.renderarg = get<0>(saved);
-            tc.cur.renderwhere = get<1>(saved);
-            tc.cur.rendering = get<2>(saved);
-            tc.cur.renderwalks = std::move(get<3>(saved));
-        }
-    } restore { *this, std::move(saverender) };
+    Saved<Node *> arg(cur.renderarg, a);
+    Saved<Node *> where(cur.renderwhere, nullptr);
+    Saved<const char *> rendering(cur.rendering, what);
+    Saved<vector<Val>> walks(cur.renderwalks, {});
     // The buffer print and str render into is a string of its own.
     auto buffer = TempRoot();
     buffer->onearray = { ast.inttypes[IS_U8] };
@@ -3987,12 +3975,7 @@ inline void TypeCheck::ApplyCalleeShrinks(Node *at, FnSpec *spec, vector<Val> &a
                              order, t.viaclass, t.projected });
     };
     {
-        struct Restore {
-            Replay &r;
-            Replay saved;
-            ~Restore() { r = saved; }
-        } restore { replay, replay };
-        replay = { -1, &classorigins, classbase };
+        Saved<Replay> restore(replay, { -1, &classorigins, classbase });
         ApplyCalleeStores(spec, argvals, at, &origins);
     }
     // The record read: none in a cycle's first round (RecordOf), whose back
