@@ -240,7 +240,7 @@ R"GSRT(enum {
     GS_E_ARRAYSLICE,   /* a nonempty slice is not wholly inside the array */
     GS_E_SPANTREE,     /* a stdlib slice_pool's nodes and tree are no span tree */
     GS_E_CORODONE,     /* resume of a coroutine that has finished */
-    GS_E_COROSTATE,    /* resume of a coroutine that is running, or of a corrupt frame */
+    GS_E_COROSTATE,    /* resume of a corrupt coroutine frame */
     GS_E_COROANSWER,   /* a resume passed an answer the coroutine's yield does not accept */
 };
 
@@ -1482,7 +1482,8 @@ R"GSRT(/* Byte search behind std's find_any and find_pair (runtime_impl.h): the
    (i + d < n); -1 if there is none. A set is std's ByteSet. */
 GS_API int64_t gs_scan_any(const uint8_t *p, int64_t n, const void *set);
 GS_API int64_t gs_scan_pair(const uint8_t *p, int64_t n, const void *a, int64_t d,
-                            const void *b);)GSRT"
+                            const void *b);
+)GSRT"
     ) },
     { "runtime_impl.h", string_view(
 R"GSRT(/* Goose runtime — what runtime.h declares and leaves to the runtime: aborts,
@@ -1515,7 +1516,7 @@ R"GSRT(static const char *gs_errmsgs[] = {
     "slice not within this array",
     "slice pool span tree is corrupt",
     "resume of a coroutine that has finished",
-    "resume of a coroutine that is running, or whose frame is corrupt",
+    "resume of a corrupt coroutine frame",
     "a coroutine was resumed with an answer its yield does not accept",
 };
 

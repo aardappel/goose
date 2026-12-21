@@ -27,7 +27,7 @@ static const char *gs_errmsgs[] = {
     "slice not within this array",
     "slice pool span tree is corrupt",
     "resume of a coroutine that has finished",
-    "resume of a coroutine that is running, or whose frame is corrupt",
+    "resume of a corrupt coroutine frame",
     "a coroutine was resumed with an answer its yield does not accept",
 };
 

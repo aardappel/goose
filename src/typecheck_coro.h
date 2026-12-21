@@ -23,10 +23,8 @@
 // A yield stores the locals live after it into their slots, returns to the
 // resumer, and loads them back as the next resume continues: between two
 // yields the locals are the resume function's own, which is what makes a
-// frame a plain value (4.9), and a resume of a frame that is running, or
-// that something overwrote, no more than a logic error (4.10). The stores
-// are assignments the checker makes and checks (Yield::kept), which is how
-// R4 is the store rule.
+// frame a plain value (4.9). The stores are assignments the checker makes
+// and checks (Yield::kept), which is how R4 is the store rule.
 #pragma once
 
 namespace goose {
@@ -228,8 +226,7 @@ inline void TypeCheck::SettleFrame(CoroInst *ci, Line at) {
         if (ci->resumetype) spec->argtypes.push_back(ci->resumetype);
         CheckStandalone(spec, ci->needed);
     }
-    // The tag holds 0 for a frame not started, 1 for a finished one, 2 for
-    // one running (a debug build), then one value per yield.
+    // Each yield has its own tag starting at CORO_TAG_YIELD.
     auto si = ci->stateinst;
     if (ci->yields + CORO_TAG_YIELD > 255) {
         ci->state->fields[0].type = si->ftypes[0] = ast.inttypes[IS_U16];

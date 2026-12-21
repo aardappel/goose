@@ -2122,11 +2122,10 @@ struct StructInst {
     bool hasframe = false;
 };
 
-// What a frame's tag holds (CoroInst::state's first field): a frame that has
-// not run, one whose body has returned, one whose body is running (stored
-// by a debug build only, to catch a resume from inside it), and from
-// CORO_TAG_YIELD on, the yield the body is suspended at.
-enum { CORO_TAG_NEW = 0, CORO_TAG_DONE = 1, CORO_TAG_RUNNING = 2, CORO_TAG_YIELD = 3 };
+// The frame tag (CoroInst::state's first field) identifies a new frame, a
+// finished frame or the yield it is suspended at. Tag 2 is reserved to
+// keep the numbering of yields in frame images stable.
+enum { CORO_TAG_NEW = 0, CORO_TAG_DONE = 1, CORO_TAG_YIELD = 3 };
 
 // One instance of a coroutine's frame type (docs/design/coroutines.md 4.11).
 // What a frame holds beside its parameters follows from the body, so it is

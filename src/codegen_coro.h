@@ -58,9 +58,8 @@ inline string CodeGen::CoroEntry(FnSpec *sp) {
         Append(s, "        case ", (int)CORO_TAG_YIELD + (int)i, ": goto ", corolabels[i], ";\n");
     Append(s, "        case ", (int)CORO_TAG_DONE, ": gs_abort(GS_E_CORODONE, ", loc, ");\n");
     Append(s, "        default: gs_abort(GS_E_COROSTATE, ", loc, ");\n    }\n");
-    // A debug build marks the frame as running, which a resume from inside
-    // its own body then finds (4.10).
-    Append(s, "#if GS_DEBUG\n    ", corotag, " = ", (int)CORO_TAG_RUNNING, ";\n#endif\n");
+    // Re-entry is ruled out by the recursion check. Leave the stored state
+    // intact so a copy made during this activation can itself be resumed.
     return s;
 }
 
