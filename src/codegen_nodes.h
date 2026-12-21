@@ -1157,6 +1157,7 @@ inline void ForLoop::CgStmt(CodeGen &cg) {
     if (suspends) return cg.GenCoroFor(this);
     if (cg.BulkDefaultLoop(this)) return;
     auto d = Dst {};
+    CodeGen::ReduceLocals accs(cg, this);
     CodeGen::ViewScope vs(cg, hoistrefs, hoistfields);
     auto iv = cg.LocalName(vdef);
     auto ix = idxdef ? cg.LocalName(idxdef) : "";

@@ -1601,6 +1601,37 @@ struct CodeGen {
         fnsimd = std::max(fnsimd, SL_CC);
         return cat("GS_SIMD_LOOP\n", string((size_t)ind * 4, ' '), head);
     }
+    // The integer reductions of a marked loop (§11.3) whose variables this
+    // function reaches through a pointer, a captured variable of a nested
+    // function or a chunk's accumulator (GenParFork): each is accumulated in
+    // a local over the loop, loaded ahead of it and stored once behind it.
+    // Through the pointer every iteration would read and write one address,
+    // which is a dependence between iterations in memory, the one thing the
+    // loop's pragma tells the C compiler there is none of (GS_SIMD_LOOP):
+    // clang then vectorizes an accumulation under a condition into sums that
+    // lose most of it.
+    struct ReduceLocals {
+        CodeGen &cg;
+        vector<pair<VarDef *, string>> held;    // The variable, and its pointer's name.
+        ReduceLocals(CodeGen &_cg, const ForLoop *f) : cg(_cg) {
+            for (auto &[vd, op] : f->reductions) {
+                if (vd->type->kind == TY_FLT || !cg.fvptr.count(vd)) continue;
+                auto ptr = cg.VName(vd);
+                auto acc = cg.Unique2(cat(ptr, "_acc"));
+                cg.L(cg.CT(vd->type), " ", acc, " = *", ptr, ";");
+                cg.vnames[vd] = acc;
+                cg.fvptr.erase(vd);
+                held.push_back({ vd, ptr });
+            }
+        }
+        ~ReduceLocals() {
+            for (auto &[vd, ptr] : held) {
+                cg.L("*", ptr, " = ", cg.vnames[vd], ";");
+                cg.vnames[vd] = ptr;
+                cg.fvptr.insert(vd);
+            }
+        }
+    };
     string AtLeastLeft(TypeExpr *ct, const string &hi, const string &ctr, int k, bool fromzero);
     // A `simd for` lowered to lanes and masks (codegen_spmd.h). GOOSE_SPMD=0
     // in the environment leaves every marked loop to the C compiler,

@@ -1525,6 +1525,11 @@ inline void CodeGen::GenParFork(ForLoop *x) {
         L("for (int64_t ", c, " = 0; ", c, " < ", flt ? blocks : chunks, "; ", c, "++) ", env,
           flt ? ".gs_blk" : ".gs_red", r, "[", c, "] = ", ReduceIdentity(op, vd->type), ";");
     }
+    // The body is another C function, which reads an array's count and its
+    // stack's top from memory: what this function holds of them in locals
+    // is written back ahead of the fork, as ahead of a call (EmitSpecInvoke),
+    // whichever of them the body reaches.
+    MarkFlush();
     if (parloop) {
         L("#if GS_PAR");
         L("gs_par_for(", pl.thunk, ", &", env, ", ", flo, ", ", fhi, ");");
@@ -1535,6 +1540,7 @@ inline void CodeGen::GenParFork(ForLoop *x) {
         // A `simd for` with a float reduction: the same shape, on this thread.
         L(pl.thunk, "(", flo, ", ", fhi, ", 0, &", env, ");");
     }
+    MarkReload();
     for (size_t r = 0; r < x->reductions.size(); r++) {
         auto [vd, op] = x->reductions[r];
         auto flt = vd->type->kind == TY_FLT;
@@ -1599,6 +1605,9 @@ inline void CodeGen::EmitParBody(ParLoop &pl) {
     auto ix = x->idxdef ? LocalName(x->idxdef) : "";
     auto et = x->vdef->type;
     ViewScope vs(*this, x->hoistrefs, x->hoistfields);
+    // A chunk's integer reductions, each in a local until its loop is done.
+    std::optional<ReduceLocals> accs;
+    accs.emplace(*this, x);
     auto head = cat("for (int64_t gs_i = gs_lo; gs_i < gs_hi; gs_i++) {");
     if (blocked) {
         // Over the blocks [gs_lo, gs_hi): block b is its equal share
@@ -1683,6 +1692,7 @@ inline void CodeGen::EmitParBody(ParLoop &pl) {
         ind--;
         L("}");
     }
+    accs.reset();
     if (!termjump) Epilogue("");
     cscopes.clear();
     if (stkmax > 0)

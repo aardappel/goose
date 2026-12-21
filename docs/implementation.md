@@ -6925,7 +6925,10 @@ A marked loop (spec §11.3, `ForLoop::par`) is checked by the rules in
   the range or the sequence view once, fills `struct gs_par_env_<fn>` with
   it, the program instance (`gs_gl`) and the capture arguments in
   `SigParams` order, and calls `gs_par_for(thunk, &env, lo, hi)` under `#if
-  GS_PAR`, else the thunk once over the whole range. The thunk sets
+  GS_PAR`, else the thunk once over the whole range, between a flush and a
+  reload of every stack top and array count the forking function caches in
+  locals (`MarkFlush`, `MarkReload`, §6.10's marks): the body reads them from
+  memory as a callee does. The thunk sets
   `gs_gl` and calls the body with the environment's members; for a
   reduction it passes `&env.gs_red<k>[chunk]`, an accumulator per chunk
   (`GS_PAR_MAXCHUNKS` of them) that the fork site sets to the operation's
