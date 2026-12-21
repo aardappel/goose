@@ -778,26 +778,6 @@ inline void InlineBlock::CgAny(CodeGen &cg, const Dst &d) {
             return;
         }
     }
-    // A return builds its value at d before the body's defer bodies run
-    // (§6.6), and they may read what d names. Unless d is fresh, it gets the
-    // value once the body is done, as from a call that is not inlined (§7.3).
-    if (d.k == DK_LVALUE && !d.fresh && !d.pool) {
-        auto defers = false;
-        function<void(Node *)> walk = [&](Node *n) {
-            if (!n || defers || Is<FnDecl>(n)) return;
-            defers = Is<Defer>(n) != nullptr;
-            RunChildren(n, walk);
-        };
-        walk(body);
-        if (defers) {
-            auto t = d.t ? d.t : exprtype;
-            auto tmp = cg.T();
-            cg.FixedLocal(t, tmp);
-            EmitBody(cg, cg.FreshLv(tmp, t));
-            cg.L(d.s, " = ", tmp, ";");
-            return;
-        }
-    }
     EmitBody(cg, d);
 }
 
@@ -987,6 +967,14 @@ inline void VarDecl::CgStmt(CodeGen &cg) {
         cg.BindLocal(defs[i], i < inits.size() ? inits[i] : nullptr, !inline_arg);
 }
 
+static bool HasDefer(Node *n) {
+    if (!n || Is<FnDecl>(n)) return false;
+    if (Is<Defer>(n)) return true;
+    auto found = false;
+    RunChildren(n, [&](Node *c) { found = found || HasDefer(c); });
+    return found;
+}
+
 inline void Assign::CgStmt(CodeGen &cg) {
     // A plain store of a value that runs nothing (QuietValue) uses its
     // destination as soon as it is resolved.
@@ -1112,7 +1100,16 @@ inline void Assign::CgStmt(CodeGen &cg) {
         else cg.L(lv.s, " = ", x, ";");
         return;
     }
-    cg.GenAny(rhs, Dst { DK_LVALUE, lv.s, lv.t });
+    // A block's exit value is complete before its defers run (§6.6), but
+    // the assignment happens after them. They can read or write the target.
+    if ((cg.IsCtl(rhs) || Is<Call>(rhs)) && HasDefer(rhs)) {
+        auto tmp = cg.T();
+        cg.FixedLocal(t, tmp);
+        cg.GenAny(rhs, cg.FreshLv(tmp, t));
+        cg.L(lv.s, " = ", tmp, ";");
+    } else {
+        cg.GenAny(rhs, Dst { DK_LVALUE, lv.s, lv.t });
+    }
 }
 
 inline void IncDec::CgStmt(CodeGen &cg) {
