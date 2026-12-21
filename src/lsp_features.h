@@ -1608,6 +1608,12 @@ inline bool SignatureHelp(Workspace &ws, const Json &params, JsonOut &j) {
         } else if (c == ')' || c == ']' || c == '}') {
             depth--;
         } else if (c == ',' && depth == 0) {
+            // A type argument list such as Pair<A, B> also has commas at
+            // this depth. Only a comma past the argument can separate it.
+            auto &args = span->call->args;
+            if ((size_t)active < args.size() &&
+                NodeExtent(*loc.fi, args[(size_t)active]).second > (int64_t)i)
+                continue;
             active++;
         }
     }

@@ -35,7 +35,11 @@ fn main() {
     print(doubled + y + v + n + pick(',', 2) + pick('\'', /* , */ 3) + pick(
         // commas, as here, in a comment
         '"', 4));
+    fpair(Pair<i64, i64> { 1, 2 }, 3);
 }
+
+struct Pair<A, B> { a: A, b: B }
+fn fpair(a: Pair<i64, i64>, k: i64) { print(a, k); }
 
 // lsp: hover 11:15 "g(i64)"
 // lsp: hints 7 0
@@ -58,3 +62,5 @@ fn main() {
 // lsp: signature 35:43 "fn pick(c: u8, i: i64) -> i64" 1
 // lsp: signature 35:67 "fn pick(c: u8, i: i64) -> i64" 1
 // lsp: signature 37:14 "fn pick(c: u8, i: i64) -> i64" 1
+// lsp: signature 38:28 "fn fpair(a: Pair<i64, i64>, k: i64)" 0
+// lsp: signature 38:36 "fn fpair(a: Pair<i64, i64>, k: i64)" 1
