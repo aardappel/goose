@@ -3621,6 +3621,7 @@ inline bool TypeCheck::NoteLiveShrink(LiveShrink ls, FnSpec *current) {
     // An exact root at a root struct's field lies within it, which merging
     // the pair with one the field only bounds keeps.
     ls.liveprojected = ls.liveprojected || (ls.liveexact && l->componentbase);
+    ls.shrunkprojected = ls.shrunkprojected || (ls.shrunkexact && s->componentbase);
     auto outside = [&](VarDef *v) {
         return IsClassRoot(v) || (v->type && (v->isglobal || v->ownerspec != current));
     };
@@ -3632,8 +3633,10 @@ inline bool TypeCheck::NoteLiveShrink(LiveShrink ls, FnSpec *current) {
         if (!current) return false;
         if (!outside(s)) return true;
     } else {
-        if (DifferentComponents(l, ls.liveprojected, s, ls.shrunkexact) ||
-            (ls.liveprojected && ls.shrunkexact && OutsideRootType(s, l->componentbase)))
+        if (DifferentComponents(l, ls.liveprojected, s, ls.shrunkprojected) ||
+            (ls.liveprojected && (ls.shrunkexact || ls.shrunkprojected) &&
+             OutsideRootType(s, l->componentbase)) ||
+            (ls.shrunkprojected && ls.liveexact && OutsideRootType(l, s->componentbase)))
             return true;
         // What a rendering walks in place goes with the storage it lies in,
         // a shrink of either kind relaying it out; its fixed-size parts, and
@@ -3673,6 +3676,7 @@ inline bool TypeCheck::NoteLiveShrink(LiveShrink ls, FnSpec *current) {
         if (e.bound && !TypeEq(e.bound, ls.bound)) continue;
         if (e.contents && !TypeEq(e.pointee, ls.pointee)) continue;
         e.shrunkexact = e.shrunkexact && ls.shrunkexact;
+        e.shrunkprojected = e.shrunkprojected && ls.shrunkprojected;
         e.liveexact = e.liveexact && ls.liveexact;
         e.liveprojected = e.liveprojected && ls.liveprojected;
         if (e.pointee && (!ls.pointee || !TypeEq(e.pointee, ls.pointee))) e.pointee = nullptr;
@@ -3750,7 +3754,7 @@ inline void TypeCheck::ApplyCalleeLiveShrinks(Node *at, FnSpec *spec, vector<Val
     for (size_t k = 0; k < record->liveshrinks.size(); k++) {
         auto orig = record->liveshrinks[k];
         auto livename = orig.name;
-        auto shrunk = mapped(orig.shrunk, orig.shrunkexact);
+        auto shrunk = mapped(orig.shrunk, orig.shrunkexact, orig.shrunkprojected);
         auto live = mapped(orig.live, orig.liveexact, orig.liveprojected);
         auto shrunkat = orig.shrunkexact && !orig.bound ? storage(orig.shrunk) : nullptr;
         // What is still used is the argument passed for a parameter, itself:
@@ -3766,6 +3770,7 @@ inline void TypeCheck::ApplyCalleeLiveShrinks(Node *at, FnSpec *spec, vector<Val
                 auto ls = orig;
                 ls.shrunk = sa.root;
                 ls.shrunkexact = sa.exact;
+                ls.shrunkprojected = sa.projected;
                 if (!sa.exact && shrunkat) ls.bound = shrunkat;
                 ls.live = la.root;
                 ls.liveexact = la.exact;
