@@ -212,7 +212,8 @@ targets. Making them equal took:
 
 ## Checker refusals of the natural version
 
-Each refused version is kept as `kernels/<name>.rejected.goose`.
+Each refused version is kept as `kernels/<name>.rejected.goose`, but for
+rayhit's, which the checker has accepted since refusal 3 went.
 
 **1. Writing the output at a computed index** (mandelbrot; and the stencil
 written the same way). ISPC's form, `out[j * w + i] = k` inside a `simd for i
@@ -266,6 +267,10 @@ reinterpreting view), so this looks like a false positive of a rule that
 does not look at element types. A reduced check refuses `xs: i32[:]` read
 beside `out: f32[:]` written as well. Changed to `hits: distinct Hit[:]`.
 
+Since December 21 2026 the checker tells two parameters apart by their
+element types where neither can hold a value of the other, a `bytes_of`
+view excepted (spec §11.3), and `rayhit.goose` is the natural version.
+
 **4. `let` globals read in the body** (aobench). The scene as `let SPHERES:
 Sphere[3] = [...]` and `let PLANE = Plane { ... }`, with the image an `f32[:]`
 parameter:
@@ -285,6 +290,12 @@ against f32 elements) rather than what a slice can view. Spelling a
 constant `const` is reasonable, but std and the tutorial spell their
 constants `let`, so a programmer meets this on the first `simd for` that
 uses one.
+
+The refusal stands: `let` fixes what a name stands for and not its
+contents, so `render(PLANE.n, w, h)` hands the loop a writable view of the
+global it reads. Since December 21 2026 the rule looks at types (a global
+is told apart from a parameter whose element type it cannot hold), and
+the message names `const`.
 
 **5. ISPC-style transcendental functions** (options, volume, aobench). The
 float-bits conversions that exp and log are built from (exponent in, exponent

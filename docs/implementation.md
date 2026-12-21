@@ -6713,13 +6713,35 @@ A marked loop (spec §11.3, `ForLoop::par`) is checked by the rules in
   check keeps every mention of a captured variable that is not at the loop
   variable's index, a chunk at it, or a length (`freeuses`), and after the
   body compares their roots with the roots the body wrote (`MayAlias`): two
-  parameter classes may be one storage unless either parameter is
-  `distinct` (`ClassDistinct`), a claim `GetOrCreateSpec` checks at every
-  call against the arguments' roots (`MayAliasRoots`), handing it up to the
-  caller's own calls where both arguments are the caller's parameters; a
-  class may be a global's storage and never a local's. The rules apply to the code of the frame the
-  loop is in; a nested function called from the body is judged by its
-  summary, so a specialization is never checked twice.
+  parameter classes may be one storage unless their types keep them apart
+  or either parameter is `distinct` (`ClassDistinct`), a claim
+  `GetOrCreateSpec` checks at every call against the arguments' roots
+  (`MayAliasRoots`), handing it up to the caller's own calls where both
+  arguments are the caller's parameters; a class may be a global's storage,
+  where the global's type holds what the class's parameters lead to, and
+  never a local's. Types keep two classes apart where no pointee type of
+  the one's parameters may hold a value of the other's, either way
+  (`ClassPointees`, `TypesOverlap` over `MayHoldValueOf`, which the shrink
+  rules of §5.1 and §5.2 use the same way), each parameter a reference or
+  slice to a type holding no reference (`FlatPointee`) and none a
+  `bytes_of` view: `RootArg::byteview` is part of a specialization's key,
+  so the answer holds for every call that reaches it. `ApartByType` is the
+  same test on two arguments, which the `distinct` check at a call makes
+  before it asks about roots. The conflicts are walked in the order of the
+  source (first uses, then the written roots by declaration), since
+  `Error` does not return and the records are keyed by address. The rules
+  apply to the code of the frame the loop is in; a nested function called
+  from the body is judged by its summary, so a specialization is never
+  checked twice. A marked loop inside another in one frame is judged by
+  both bodies (`EachParBody`): a declaration is a local of every body
+  around it, a mention of a captured variable a free use in each that
+  captures it, a write a written root of each, a reduction one of each
+  (`NoteReduction`). An index step at an outer loop's index
+  (`ParIndexOwner`) makes the element that loop's iteration's and leaves
+  the path captured for the loops inside, with the fact kept on the path
+  (`LVal::parouter`) and on what an inner loop then comes to own
+  (`Owned::outer`); `CheckParBody` refuses an inner loop's written record
+  whose variable an outer body captures with no such step.
 * **`simd for` in place.** `ForLoop::CgStmt` emits the one plain C loop
   under `GS_SIMD_LOOP` (`SimdHead`), each compiler's "ignore vector
   dependencies" pragma, and skips the blocked forms. The optimizer inlines

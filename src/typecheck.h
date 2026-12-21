@@ -493,6 +493,10 @@ struct TypeCheck {
     void NoteOpaque();
     void CheckParBody(ForLoop *x, ParBody &pb);
     bool MayAlias(VarDef *a, VarDef *b);
+    TypeExpr *FlatPointee(TypeExpr *pt);
+    bool TypesOverlap(TypeExpr *a, TypeExpr *b);
+    bool ApartByType(TypeExpr *pa, bool byteviewa, TypeExpr *pb, bool byteviewb);
+    bool ClassPointees(VarDef *cls, vector<TypeExpr *> &out);
     int ClassParam(VarDef *cls);
     string ClassParamName(VarDef *w);
     bool ClassDistinct(VarDef *cls);

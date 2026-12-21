@@ -550,6 +550,29 @@ run twice shows in the fixture's sum, and the count of finished chunks
 overshooting shows as a run that never ends; with the fault, most runs on
 a 32-thread machine did one or the other.
 
+`spmd_par.goose` is the `par simd for` among the `spmd_*` fixtures: chunks
+lowered to lanes over ranges and sequences, the forms left to the scalar
+loop, and the reductions, a chunk's and a nested function's, each
+accumulated through a pointer once, which under clang's independence
+pragma lost most of a count made under a condition. `spmd_abort_par.goose`
+is its bounds check. The rules of a marked loop inside another have
+`par_for_nested.goose` for what is accepted (a chunk per outer iteration,
+`g[j][i]`, the outer loop's `for &row`, an array of the outer body,
+reductions of both loops) and `errors_tc/par_for_nested_*.goose` for what
+is refused. `par_for_types_apart.goose` holds the pairs of parameters that
+their element types keep apart; against it stand
+`errors_tc/par_for_byte_view_*.goose`, twenty routes by which a `bytes_of`
+view of the array a kernel writes reaches it (a local, a field, an element,
+a result, a global, a branch, a recursion, a generic function, a caller's
+parameters and so on), each refused, and `par_for_alias_held_type`,
+`_enum_payload` and `_string_element`, where one element type holds the
+other. `errors_tc/par_for_readonly_slice` and `_ref` write through a
+read-only argument at a marked loop's index, and
+`par_for_array_counts.goose` forks loops whose bodies read the count of an
+array the forking function has just pushed to, and
+`errors_tc/par_for_callee_reads_written` and `_global` call, from a body, a
+function that reads what the iterations write.
+
 `test/spmd_fuzz.py` is not part of the suite. It checks the lane lowering
 of `simd for` (`docs/design/child_threads.md` §4.11), whose promise is that
 the vector loop leaves the bits the scalar loop leaves and aborts where it

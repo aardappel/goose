@@ -4080,17 +4080,78 @@ inline void TypeCheck::PropagateEffects(FnSpec *callee) {
         if (v->isglobal || v->ownerspec != sp) sp->outerreads.insert(v);
 }
 
+// Storage is typed: a reference or slice leads to values of its pointee
+// type, laid down as that type, and nothing reads them as another, but for
+// a bytes_of view, which is the bytes of an array of any type (§12). So
+// what two references or slices lead to can be one storage only where one
+// pointee type is, or holds by value, a value of the other's: a `u8[:]` and
+// an `i64[:]` never are, a `Rec[:]` and a `u8[:]` are where a Rec holds u8s.
+// The shrink rules rest on the same (CanContain, ShrinkMayFree), with the
+// same exception.
+
+// The type whose values a reference or slice parameter of type pt leads to,
+// where that bounds the storage reached through the parameter: its pointee,
+// if no reference of any kind is held in one, since where such a reference
+// leads is storage of its own. Null otherwise.
+inline TypeExpr *TypeCheck::FlatPointee(TypeExpr *pt) {
+    if (!pt || !IsRefOrSlice(pt)) return nullptr;
+    auto to = PointeeOf(pt);
+    return to && !HoldsPlainRef(to) && !HoldsRelRef(to) ? to : nullptr;
+}
+
+inline bool TypeCheck::TypesOverlap(TypeExpr *a, TypeExpr *b) {
+    return MayHoldValueOf(a, b) || MayHoldValueOf(b, a);
+}
+
+// Whether two arguments, by the types of their parameters alone, are two
+// storages; neither may be a byte view.
+inline bool TypeCheck::ApartByType(TypeExpr *pa, bool byteviewa, TypeExpr *pb, bool byteviewb) {
+    if (byteviewa || byteviewb) return false;
+    auto a = FlatPointee(pa), b = FlatPointee(pb);
+    return a && b && !TypesOverlap(a, b);
+}
+
+// What the parameters of class cls lead to, where their types bound the
+// storage this function reaches through the class (FlatPointee): false
+// where one of them is a byte view or holds its references by value, whose
+// storage is of any type. A byte view is part of the specialization's key
+// (RootArg::byteview), so the answer holds for every call that reaches it.
+inline bool TypeCheck::ClassPointees(VarDef *cls, vector<TypeExpr *> &out) {
+    auto sp = CurRealFrame().spec;
+    if (!sp || cls->contentbyteview) return false;
+    for (size_t k = 1; k < sp->classroots.size(); k++) {
+        if (sp->classroots[k] != cls) continue;
+        for (size_t i = 0; i < sp->roots.size(); i++) {
+            if (i < sp->views.size() && sp->views[i].cls == (int)k) return false;
+            if (sp->roots[i].cls != (int)k) continue;
+            auto to = sp->roots[i].byteview ? nullptr : FlatPointee(sp->argtypes[i]);
+            if (!to) return false;
+            out.push_back(to);
+        }
+    }
+    return !out.empty();
+}
+
 // Whether the storage rooted at a and at b can be one: two parameter
 // classes are two call-site roots, which some call may hand one storage
-// unless either parameter is `distinct`, a claim every call site is checked
-// for (GetOrCreateSpec); a class may stand for a global's storage, never
-// for a local's (§9.2).
+// unless their types rule it out (ClassPointees) or either parameter is
+// `distinct`, a claim every call site is checked for (GetOrCreateSpec); a
+// class may stand for a global's storage, where the global's type holds
+// what the class's parameters lead to, never for a local's (§9.2).
 inline bool TypeCheck::MayAlias(VarDef *a, VarDef *b) {
     if (!a || !b) return false;   // Static data is never written.
     if (a == b) return true;
     if (IsTemp(a) || IsTemp(b)) return false;
     auto ca = IsClassRoot(a), cb = IsClassRoot(b);
-    if (ca && cb) return !ClassDistinct(a) && !ClassDistinct(b);
+    if (ca && cb) {
+        if (ClassDistinct(a) || ClassDistinct(b)) return false;
+        vector<TypeExpr *> pa, pb;
+        if (!ClassPointees(a, pa) || !ClassPointees(b, pb)) return true;
+        for (auto x : pa)
+            for (auto y : pb)
+                if (TypesOverlap(x, y)) return true;
+        return false;
+    }
     if (ca || cb) {
         // A class is written here, so it is not read-only storage; a scalar
         // global is reached only through a reference parameter.
@@ -4098,13 +4159,28 @@ inline bool TypeCheck::MayAlias(VarDef *a, VarDef *b) {
         if (!g->isglobal || (g->type && g->type->cq)) return false;
         auto scalar = g->type && (g->type->kind == TY_INT || g->type->kind == TY_FLT ||
                                   g->type->kind == TY_BOOL);
-        if (!scalar) return true;
+        if (!scalar) {
+            // A global that holds references is read through them into
+            // storage its own type says nothing of.
+            vector<TypeExpr *> pc;
+            if (!g->type || HoldsPlainRef(g->type) || HoldsRelRef(g->type) ||
+                !ClassPointees(ca ? a : b, pc))
+                return true;
+            for (auto x : pc)
+                if (TypesOverlap(x, LoadType(g->type))) return true;
+            return false;
+        }
         auto sp = CurRealFrame().spec;
         auto cls = ca ? a : b;
+        // And then only where what the reference leads to can be, or hold,
+        // a value of the global's type.
         for (size_t k = 1; sp && k < sp->classroots.size(); k++)
             if (sp->classroots[k] == cls)
-                for (size_t i = 0; i < sp->roots.size(); i++)
-                    if (sp->roots[i].cls == (int)k && sp->argtypes[i]->kind == TY_REF) return true;
+                for (size_t i = 0; i < sp->roots.size(); i++) {
+                    if (sp->roots[i].cls != (int)k || sp->argtypes[i]->kind != TY_REF) continue;
+                    auto to = FlatPointee(sp->argtypes[i]);
+                    if (!to || TypesOverlap(to, g->type)) return true;
+                }
         return false;
     }
     return false;

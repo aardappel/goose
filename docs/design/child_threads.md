@@ -811,6 +811,23 @@ held the count in a local; and a function called from the body could read,
 as a captured variable or a global, the array the iterations write, a
 callee's summary having held its writes and not its reads.
 
+**Typed storage** (decided December 21 2026). Goose is a safe language, so
+a reference or slice leads to values of its pointee type, written as that
+type and never read as another: two parameters neither of whose pointee
+types is, or holds by value, a value of the other's are two storages, and
+need no `distinct`, in the body and at a call that hands them to a
+`distinct` parameter. `u8[:]` beside `i64[:]`, `Ray[:]` beside `Hit[:]`.
+The one view that crosses types is `bytes_of`'s, read-only, and the
+checker had it isolated already, for the shrink rules of §5.1 and §5.2,
+which argue from types the same way: it is part of a value's provenance,
+through variables, fields, globals, calls and results, and part of a
+specialization's key, so a function is checked apart for a call that hands
+it one. A parameter that may be a byte view, or whose pointee holds
+references, is told apart from nothing by its type and keeps the first
+version's answer. Twenty routes by which a view of the written array can
+reach a kernel are fixtures (`test/errors_tc/par_for_byte_view_*.goose`),
+each refused.
+
 R1 and R2 are one rule: a write is accepted if its place is owned by the
 iteration. R3 is the effect summary of
 [2.7](#27-what-the-checker-knows-about-effects-today). R4 is what `return
@@ -1980,8 +1997,8 @@ is that it is the loop.
   knows both: a byte view is part of a value's provenance and of a
   specialization's key (`Prov::byteview`, kept for the shrink rules of
   §5.1 and §5.2, which make the same argument from types), and
-  `MayHoldValueOf` answers the second. Narrowing `MayAlias` by them is
-  open.
+  `MayHoldValueOf` answers the second. Decided December 21 2026: types
+  keep two parameters apart ([4.3](#43-what-a-body-may-touch)).
 * **Versions by default: decided, yes** ([4.12](#412-the-lane-layer-and-instruction-sets)). What stays open
   beside it is whether `--simd` should also be a declaration in the
   program, for a program that knows its target, and whether a level

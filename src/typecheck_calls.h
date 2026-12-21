@@ -1838,6 +1838,10 @@ inline FnSpec *TypeCheck::GetOrCreateSpec(MatchInfo &mi, vector<Val> &argvals, N
         if (!r) continue;
         for (size_t j = 0; j < mi.paramtypes.size(); j++) {
             if (j == i || !argroots[j]) continue;
+            // Two arguments whose types keep them apart are two storages
+            // whatever the caller knows of their roots (MayAlias).
+            if (ApartByType(mi.paramtypes[i], roots[i].byteview, mi.paramtypes[j], roots[j].byteview))
+                continue;
             auto al = MayAliasRoots(r, roots[i].exact, argroots[j], roots[j].exact);
             if (al == AL_DEFER && (ClassDistinct(r) || ClassDistinct(argroots[j]))) al = AL_NO;
             if (al != AL_NO)

@@ -22,7 +22,7 @@ struct Ray { org: float3, dir: float3 }
 struct Sphere { center: float3, radius: f32 }
 struct Hit { t: f32, id: i32 }
 
-fn trace(rays: Ray[:], spheres: Sphere[:], hits: distinct Hit[:]) {
+fn trace(rays: Ray[:], spheres: Sphere[:], hits: Hit[:]) {
     assert(rays.len == hits.len);
     simd for &h, i in hits {
         let r = rays[i];

@@ -3466,7 +3466,9 @@ order-independent. Spec §7.1.
   arguments are the caller's own parameters, the caller must declare one of
   them `distinct` as well. A `par for` or `simd for` body may then read
   `src` beside the iteration's index while writing `out`
-  ([section 22](#22-threads)). The type must hold a reference or slice.
+  ([section 22](#22-threads)). Two parameters of different element types,
+  a `u8[:]` and an `i64[:]`, are two storages without it. The type must
+  hold a reference or slice.
 * A reference parameter, `n: i64&`, binds an lvalue of the pointee type
   without `&`. A slice parameter takes every array kind. A by-value
   non-fixed parameter, `xs: u8[>..]`, is constructed in the argument slot
@@ -4603,9 +4605,19 @@ What makes iterations independent, with `i` the loop variable:
   locals. `a[i + 1]` is not owned, and the compiler says so where you
   write to it.
 * An array the iterations write is read only at the iteration's index.
-  Two parameters might be the same array, so a function that writes one
-  and reads another declares one of them `distinct`
-  ([Parameters](#parameters)), which every call is then checked for.
+  Two parameters of one element type might be the same array, so a
+  function that writes one and reads the other declares one of them
+  `distinct` ([Parameters](#parameters)), which every call is then
+  checked for. Two of different element types are two arrays, unless one
+  type holds values of the other (a `Rec[:]` beside an `i64[:]`, where a
+  `Rec` has an `i64` array in it) or one of them may be a `bytes_of` view,
+  which is the bytes of an array of any type.
+* A marked loop inside another is checked with its own index and as part
+  of the outer loop's body: it writes at its index only into what an
+  iteration of the outer loop owns, such as a chunk taken ahead of it
+  (`let row = out.chunk(j, h);`), the outer loop's `for &row` element or
+  `grid[j][i]`, and a reduction of its own on a variable from outside both
+  is the outer loop's too.
 * A captured `var` may be accumulated: an integer with `+=`, `-=`, `*=`,
   `&=`, `|=`, `^=`, `++` or `--`, exactly; a float only if it is declared
   `reduce var`, with `+=`, `-=` or `*=`, in a fixed order that is the same

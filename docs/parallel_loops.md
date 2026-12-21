@@ -163,9 +163,11 @@ by the body and by any function it calls: a helper that reads a captured
 array or a global is that read, made where the helper is called.
 Any other array may be read anywhere, at `src[i - 1]` or `table[k]`, as
 long as it is a different array. Two local arrays are known to be
-different. Two parameters are not: they may be the same array, or two
-views of one that start at different elements, so a function that writes
-one parameter in a marked loop and reads another marks one of them
+different. So are two parameters of different element types, a `u8[:]`
+and an `i64[:]`: an array of the one is never an array of the other. Two
+parameters of one element type are not: they may be the same array, or
+two views of one that start at different elements, so a function that
+writes one of them in a marked loop and reads the other marks one of them
 `distinct`:
 
 ```goose
@@ -193,6 +195,17 @@ fn main() {
 
 `distinct` is a promise the compiler holds callers to: `blur(a, a)` and
 `blur(a[1..], a)` are errors at the call.
+
+Types keep two parameters apart where neither element type can hold a
+value of the other. A `Particle[:]` beside an `f32[:]` may be one array if
+a `Particle` has an `f32[3]` in it, the second being a slice of one
+particle's field, so that pair needs `distinct` as two `f32[:]` do. A
+global read in the body counts as a parameter would: one of a type the
+written parameter could be a view of may be the same array, and `const`
+on a global nothing writes settles that. And one slice is not told apart
+by its type at all: a `bytes_of` view is the bytes of an array of any
+type, so a `u8[:]` that may be one, which the compiler keeps track of, is
+taken to be possibly the same array as any other.
 
 ### A loop inside another
 
@@ -290,7 +303,8 @@ program's own order.
 | The compiler says | It means | Usually you want |
 |---|---|---|
 | `this path writes into a, which the enclosing function owns` | a write to a captured array at something other than the iteration's own index: `a[i + 1]`, `out[j * w + i]`, `bins[x >> 6]` | to bind the element with `for &x`, or take the iteration's chunk (`out.chunk(j, h)` is row `j` of an image); for writes that really collide, such as a histogram's, a chunk of private counters per iteration |
-| `src may alias parameter dst, which the iterations of this simd for write`, or `dst and src are both owned at the iteration's index ..., but may view the same storage` | one parameter is written and another is read, and the two might be one array | `distinct` on one of the two |
+| `src may alias parameter dst, which the iterations of this simd for write`, or `dst and src are both owned at the iteration's index ..., but may view the same storage` | one parameter is written and another is read, and the two might be one array: they have one element type, or one's elements hold the other's, or one may be a `bytes_of` view | `distinct` on one of the two |
+| `out is written at the index of this simd for, which is inside a par for` | the inner loop writes an array that both loops capture, so every iteration of the outer loop would write the same elements | the outer iteration's own part of the array, taken ahead of the inner loop: `let row = out.chunk(j, h);` |
 | `TABLE may alias parameter dst ...: a parameter may view a global's storage whatever is distinct` | a global is read and a parameter written, and the parameter might be a view of the global. `distinct` tells parameters apart from one another only, and a `let` global is no safer than a `var`: `let` fixes what the name stands for, not the contents | `const` on the global if nothing writes it; otherwise the global passed as a parameter, or what the loop needs of it copied into a local before the loop |
 | `sum is a float variable of the enclosing function, which the iterations ... may accumulate only if it is declared reduce var` | a float sum in a marked loop | `reduce var sum = 0.0;` if a fixed order that is not the loop's will do |
 | `total is a variable of the enclosing function: the iterations ... may not assign it` | a captured variable assigned outright | a per-iteration element, or a reduction |
@@ -298,11 +312,6 @@ program's own order.
 | `cannot .push through a non-writable value` | an iteration growing a captured array | a preallocated output, written by chunk |
 | `extern fn clock_ns is not declared pure` | a C function with effects, or one not yet declared `pure` | `extern pure fn` where the function is one |
 | `depth is recursive, which no inliner removes` | a call in a `simd for` body that cannot be inlined | a `par for`, or the recursion turned into a loop |
-
-The first of these is stricter than it has to be in one case, which may
-be relaxed: two parameters of different element types, a `u8[:]` beside
-an `i64[:]`, count as possibly the same array like any other two.
-`distinct` settles it.
 
 ---
 
@@ -330,7 +339,7 @@ import std;
 
 // A tone curve with a different rule per range, and a cube root by Newton's
 // method, which takes a different number of steps for each element.
-fn shape(xs: f32[:], roots: distinct f32[:], steps: distinct i32[:]) {
+fn shape(xs: f32[:], roots: distinct f32[:], steps: i32[:]) {
     assert(roots.len == xs.len && steps.len == xs.len);
     simd for &x, i in xs {
         var g = x;
@@ -1200,7 +1209,7 @@ runs cannot overlap.
 ```goose
 import std;
 
-fn capitalize_lines(text: distinct u8[:], bounds: const i64[:]) {
+fn capitalize_lines(text: u8[:], bounds: const i64[:]) {
     par for k in bounds.len - 1 {
         let line = text.chunk_at(bounds, k);     // this iteration's line
         if line.len > 0 && line[0] >= 'a' && line[0] <= 'z' { line[0] -= 32; }
@@ -1230,7 +1239,7 @@ Last
 * Write the plain loop first and get it right. Then add the qualifier.
 * Bind what you write: `for &x in xs`, or `a[i]` at the loop's own index,
   or a chunk. Mark the written parameter `distinct` when you read another
-  one at other indices.
+  one of its element type at other indices.
 * Run `goose check --simd-report` and read every line that is not
   `lowered`.
 * Keep the numbers of a hot body one width: `f32` with `i32`, `f64` with

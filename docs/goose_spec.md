@@ -2795,8 +2795,10 @@ fn scaled(a: i32, b: i32 = 0, c: f32 = 1.0) -> f32 { ... }   // scaled(2) is sca
   `distinct` too, so the obligation moves to the caller's calls. Inside the
   function a `distinct` parameter aliases no other parameter, which is what
   lets the body of a marked loop read one array beside the loop variable's
-  index while writing another (§11.3). The type must hold a reference or
-  slice: a value has no storage to tell apart.
+  index while writing another (§11.3). Two parameters whose types keep
+  their storage apart (§11.3) are apart without it, in the function and at
+  a call that hands them to a `distinct` parameter. The type must hold a
+  reference or slice: a value has no storage to tell apart.
 * A parameter with no type annotation is generic (Lobster-style). Explicit
   `<T>` parameters express same-type constraints and let signatures name
   types. Return types may be omitted where they can be inferred (they are
@@ -5058,8 +5060,12 @@ or count, the index binder of an array form):
   or of the body's variables. Two arrays both owned at `i`, either of them
   written, must be two storages: two views such as `a[1..]` and `a[..n]`
   index one storage at an offset, so equal indices into them are not one
-  element, and two parameters are known apart only by `distinct` (§7.1);
-  two fields of one value are two storages. And ownership stops at a
+  element, and two parameters are known apart by their types or by
+  `distinct` (the rule on racing reads below);
+  two fields of one value are two storages. What an iteration owns is its
+  to write as far as the array is writable where the loop stands: the
+  elements of a read-only argument, of a `const` value or of a `bytes_of`
+  view stay read-only (§9.5). And ownership stops at a
   reference or slice stored in the owned place: where it points is storage
   the element's ownership says nothing about, so a write through it is
   refused, and a read through it is a read of whatever it may point into,
@@ -5120,11 +5126,25 @@ or count, the index binder of an array form):
   through `for &x`, `a[i]` or a chunk, is read in the body only at the
   iteration's index or for its length, and so is any captured array or slice
   that may be the same storage, and so is what a reference or slice loaded
-  out of storage in the body may point into. Two parameters of the function may be the
-  same storage unless one of them is `distinct` (§7.1), which every call of
-  the function is checked for; a parameter and a global of a type a slice
-  can view may be the same storage; a local of the function is never
-  another's.
+  out of storage in the body may point into. What a function called from
+  the body names of the captured variables and of the globals, the body
+  reads at the call, at any index: a nested function that sums an array
+  the iterations write is refused where it is called. Two parameters of the function may be the
+  same storage unless their types keep them apart or one of them is
+  `distinct` (§7.1), which every call of the function is checked for.
+  Storage is typed: a reference or slice leads to values of its pointee
+  type, written as that type and never read as another, so two of them
+  are apart where neither pointee type is, or holds by value at any
+  depth, a value of the other's. A `u8[:]` and an `i64[:]` are apart, as
+  are a `Ray[:]` of `f32`s and a `Hit[:]` of an `f64` and an `i32`; a `Rec[:]`
+  and an `i64[:]` are not where a `Rec` holds an `i64[4]`, which the
+  slice may be. Two things a type does not tell apart: a `bytes_of` view
+  (§12), the bytes of an array of any type, which is followed through
+  every variable, field, call and result that carries one; and a pointee
+  that holds references or slices, each leading to storage of its own. A
+  parameter and a global may be the same storage where the global's type
+  holds a value of the parameter's pointee type, whatever is `distinct`;
+  a local of the function is never another's.
 
 A `par for` reached while its thread is running an iteration of another,
 written in that body or reached through a call, runs its iterations on
