@@ -606,13 +606,14 @@ inline bool BuildNativePart(const Ast &ast, int pkg, const string &rootfile,
         return complete(have) && (!wantjit || (have == jitstamp && PathExists(out.jitlib)));
     };
     if (!b.opts.dryrun && serves(ReadStamp(stampfile))) return true;
-    std::error_code ec;
-    filesystem::create_directories(filesystem::path(dir), ec);
     // One build at a time, and one that waited finds what the one before it
     // built. A dry run builds nothing, and needs no lock.
     optional<FileLock> lock;
     string have;
     if (!b.opts.dryrun) {
+        std::error_code ec;
+        filesystem::create_directories(filesystem::path(dir), ec);
+        if (ec) throw CompileError { cat("cannot create the native build directory ", dir) };
         lock.emplace(cat(dir, "/build.lock"),
                      cat("waiting for another goose building the package ", p.name, "'s C"));
         // The build that held the lock may have listed other files.

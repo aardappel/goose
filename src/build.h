@@ -86,12 +86,12 @@ struct Builder {
     // its output kept in `logfile`. False when it failed, after saying so.
     bool Run(const vector<string> &argv, const string &what, const string &logfile,
              bool parallel = false) const {
+        if (opts.dryrun) {
+            fprintf(msgs, "%s\n", CommandLineText(argv).c_str());
+            return true;
+        }
         ProcessResult r;
         if (parallel) {
-            if (opts.dryrun) {
-                fprintf(msgs, "%s\n", CommandLineText(argv).c_str());
-                return true;
-            }
             if (opts.verbose) ProgressPrint(CommandLineText(argv));
             // ProgressStep is a stack, not a collection of independent jobs.
             // Keep one parent step and print each worker's verbose output
@@ -100,8 +100,7 @@ struct Builder {
             if (opts.verbose && !r.output.empty())
                 ProgressPrint(cat(what, ":\n", r.output));
         } else {
-            if (opts.dryrun || opts.verbose) fprintf(msgs, "%s\n", CommandLineText(argv).c_str());
-            if (opts.dryrun) return true;
+            if (opts.verbose) fprintf(msgs, "%s\n", CommandLineText(argv).c_str());
             fflush(msgs);
             ProgressStep step(what);
             r = RunProcess(argv, "", opts.verbose);

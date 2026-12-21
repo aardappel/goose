@@ -910,7 +910,8 @@ R"(  --cc name|path        The C compiler: msvc, clang-cl, clang, gcc, cc or a
   --header out.h        With --shared: also write the host's header, declaring
                         the export fns and goose_init/goose_exit.
   -v                    Print each command the build runs and what it prints.
-  --dry-run             Print the commands the build would run, and run none.
+  --dry-run             Print the build commands without fetching packages,
+                        writing build outputs or running the commands.
 )");
     if (topic == "check") return cat(
 R"(usage: goose check file.goose [options]
@@ -1834,6 +1835,7 @@ int Main(int argc, char **argv) {
         // fetched as its entry is reached.
         parseonly = true;
     } else if (verb == "build") {
+        if (dryrun) package_nofetch = true;
         if (multitest || (!headername.empty() && !shared)) {
             fprintf(stderr, "goose build takes one program, and --header only with --shared; "
                             "the flag form (-o out.c) writes the C for a C host\n");
@@ -1982,7 +1984,7 @@ int Main(int argc, char **argv) {
         if (!dumpfile.empty()) outputs.emplace_back("--dump-file", dumpfile);
         auto prepareoutputs = [&] {
             CheckOutputs(ast, includes, outputs);
-            if (!dumpfile.empty() && !WriteFileChecked(dumpfile, dumped))
+            if (!dryrun && !dumpfile.empty() && !WriteFileChecked(dumpfile, dumped))
                 throw CompileError { cat("cannot write dump file: ", dumpfile) };
         };
         ResolveTypeNames(ast);
@@ -2142,6 +2144,12 @@ int Main(int argc, char **argv) {
             return out;
         };
         if (!outfile.empty() && !nocgen) {
+            auto n = min(splitn, max((size_t)1, cg.splitranges.size()));
+            cfiles.push_back(outfile);
+            // Derive siblings from the full owner name: a root named
+            // goose_split_1.goose must not collide with unit 1.
+            for (size_t u = 1; u < n; u++) cfiles.push_back(cat(outfile, ".part.", u, ".c"));
+            if (dryrun) return 0;
             auto out = assemble(!standalone, false, !cg.splitbuild);
             // A failed depfile must not leave the build target looking fresh.
             if (!depfile.empty()) {
@@ -2162,16 +2170,13 @@ int Main(int argc, char **argv) {
             };
             if (!cg.splitbuild) {
                 write(outfile, out);
-                cfiles.push_back(outfile);
             } else {
                 // MergeSpecs has recorded the final ranges of complete
                 // specializations, including each SIMD group. All other
                 // code (helper definitions and entry points) stays together
                 // in the owner file. The common part declares shared data.
-                auto n = min(splitn, max((size_t)1, cg.splitranges.size()));
                 if (n == 1) {
                     write(outfile, resetunit(outfile, cat("#define GS_SPLIT_OWNER 1\n", out)));
-                    cfiles.push_back(outfile);
                 } else {
                     auto codeat = out.size() - cg.code.size();
                     using Range = pair<size_t, size_t>;
@@ -2207,11 +2212,7 @@ int Main(int argc, char **argv) {
                         sort(units[u].begin(), units[u].end());
                         for (auto [begin, end] : units[u])
                             unit.append(cg.code, begin, end - begin);
-                        // Derive siblings from the full owner name: a root named
-                        // goose_split_1.goose must not collide with unit 1.
-                        auto path = u == 0 ? outfile : cat(outfile, ".part.", u, ".c");
-                        write(path, resetunit(path, std::move(unit)));
-                        cfiles.push_back(path);
+                        write(cfiles[u], resetunit(cfiles[u], std::move(unit)));
                     }
                     if (stats) fprintf(msgs, "split generated C into %zu units\n", n);
                 }
@@ -2277,7 +2278,7 @@ int Main(int argc, char **argv) {
         nativepkgs.clear();
         found.clear();
         auto attempt = [&]() -> int {
-            if (verb == "build") {
+            if (verb == "build" && !dryrun) {
                 std::error_code ec;
                 filesystem::create_directories(filesystem::path(builddir), ec);
                 if (ec) throw CompileError { cat("cannot create the build directory ", builddir) };

@@ -46,11 +46,11 @@ def _check_case(exe, compiler, base):
     tc.write_text(pkg / "shared.c", "/* What the controlled compiler compiles. */\n")
     tc.write_text(pkg / "shared.build", 'c_sources = ["shared.c"];\n')
 
-    def start(name):
+    def start(name, *flags):
         source = base / f"{name}.goose"
         tc.write_text(source, 'import std;\nimport shared from "./pkgs/shared";\n'
                               "fn main() { print(shared::one()); }\n")
-        argv = [str(a) for a in (exe, "build", "--cc", compiler, "-o",
+        argv = [str(a) for a in (exe, "build", *flags, "--cc", compiler, "-o",
                                  base / (name + tc.EXE_SUFFIX), source)]
         p = subprocess.Popen(argv, cwd=base, env=env, stdout=subprocess.PIPE,
                              stderr=subprocess.STDOUT)
@@ -80,6 +80,12 @@ def _check_case(exe, compiler, base):
         while not predicate():
             require(time.monotonic() < deadline, message)
             time.sleep(0.01)
+
+    dry = start("dry", "--dry-run")
+    dry.wait(timeout=30)
+    dry.reader.join(timeout=30)
+    require(dry.returncode == 0 and "shared.c" in "".join(dry.text), "".join(dry.text))
+    require(not (home / "build").exists(), "dry run wrote native build files")
 
     workers = []
     try:

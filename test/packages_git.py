@@ -166,6 +166,11 @@ def check_git_packages(exe, base, *, jit):
                            f"(exit {offline.returncode}):\n{err}")
     if list((Path(home) / "pkg").glob("gitpkg-*")):
         raise RuntimeError("--offline fetched the package")
+    dry = subprocess.run([exe, "build", "--dry-run", use_tag], cwd=base, env=env,
+                         capture_output=True, timeout=60)
+    if (dry.returncode != 1 or "is not fetched" not in tc.decode(dry.stderr) or
+            any((Path(home) / "pkg").glob("gitpkg-*"))):
+        raise RuntimeError(f"dry run of an unfetched package: {tc.decode(dry.stderr)}")
     concurrent_fetch(use_tag)
     expect(use_tag, "5")
     goose("check", "--offline", use_tag)

@@ -173,7 +173,7 @@ beyond those in [§5](#5-options-for-run-build-and-check):
 | `--split N` | Compile up to N (1–32) generated C units in parallel before linking, using the selected native C compiler (`--cc`). `1` is the ordinary single-file build. Not supported with `--standalone`, `--shared`, `--include`, or sidecar `c_headers`. Use this for large builds; the actual count is limited by available logical CPUs and emitted function groups. Cross-unit C inlining may be reduced, so measure executable performance as well as build time. With `--stats`, an explicit `--split` also reports Goose and native build phase times. The default stays one unit. |
 | `--shared` | Build a self-contained shared library (`lib<stem>.so`, `lib<stem>.dylib` or `<stem>.dll`) instead of an executable. The library has no C `main`; `goose_init`, `goose_exit` and the program's `export fn` symbols are its host API ([reference §24](reference.md#24-calling-c-and-being-called-from-c)). This implies `--standalone`; `--header out.h` ([§8](#8-writing-the-c-yourself)) writes the host's header too. On macOS the library's install name is `@rpath/` and its file name, so a host linked with `-Wl,-rpath,@executable_path` finds it beside itself. |
 | `-v` | Print each command the build runs, and what it prints. |
-| `--dry-run` | Print the commands the build would run, with their paths, and run none of them. A Makefile or CMake project can take them from here. |
+| `--dry-run` | Print the build commands and their paths without running them or writing build outputs. Fetch any missing packages first with `goose fetch`. |
 
 Everything a build makes along the way goes under `GOOSE_HOME`. The program's
 C, objects and logs go in `build/prog/<name>-<hash>/`, one directory per
