@@ -3505,6 +3505,8 @@ R"GSRT(GS_API void gs_rt_start(int argc, char **argv, uint64_t reserve, uint64_t
         int64_t spare = total > (uint64_t)INT64_MAX ? INT64_MAX : (int64_t)total;
         spare -= mainregions;
         gs_thread_cap = spare > workerregions ? spare / workerregions : 1;
+    } else {
+        gs_thread_cap = INT64_MAX;
     }
     // Unbuffered stdout: output is never lost to an abort or a killed run,
     // and interleaves correctly with stderr diagnostics. Revisit if print

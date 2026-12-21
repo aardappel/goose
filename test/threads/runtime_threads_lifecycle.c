@@ -343,6 +343,14 @@ int main(void) {
     gs_rt_stop();
     check(counter_add(&live_allocations, 0) == 0 && counter_add(&live_regions, 0) == 0,
           "the program started again ends as cleanly");
+    /* A shared runtime may next serve a program without worker regions. */
+    gs_rt_start(0, NULL, GS_STACK_RESERVE, GS_STACK_GAP, 1, 0, 1, 0);
+    check(gs_hardware_threads() == 1, "a small stack budget caps the worker count");
+    gs_rt_stop();
+    gs_rt_start(0, NULL, GS_STACK_RESERVE, GS_STACK_GAP, 1, 0, 0, 0);
+    check(gs_thread_cap == INT64_MAX && gs_hardware_threads() == gs_os_threads(),
+          "a program without worker regions has no worker cap");
+    gs_rt_stop();
     puts("runtime thread cleanup ok");
     return 0;
 }
