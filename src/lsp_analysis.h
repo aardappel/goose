@@ -45,6 +45,7 @@ struct Occurrence {
                                     // of it that is the array (`u32 in world.items`).
     bool callee = false;            // IDENT, DOT: a call's callee.
     bool isvar = false;             // A declaration that can be assigned.
+    bool assigned = false;          // The target of an assignment or increment.
 
     // Whether it declares what it names rather than using it.
     bool IsDeclaration() const { return kind >= FN; }
@@ -380,12 +381,17 @@ struct Analysis {
         // and the extent of every node, from the earliest token in it to
         // its end: a visit gives where its node's tokens start, -1 for
         // none known.
-        function<int64_t(Node *, const Call *)> visit = [&](Node *n, const Call *call) -> int64_t {
+        function<int64_t(Node *, const Node *)> visit = [&](Node *n, const Node *parent) -> int64_t {
             if (!n) return -1;
             auto fileidx = n->line.fileidx;
+            auto call = Is<Call>(parent);
+            if (call && call->callee != n) call = nullptr;
+            auto assign = Is<Assign>(parent);
+            auto assigned = (assign && assign->lval == n) || Is<IncDec>(parent);
             if (auto id = Is<Ident>(n)) {
                 Occurrence o;
                 o.kind = Occurrence::IDENT;
+                o.assigned = assigned;
                 o.node = n;
                 o.call = call;
                 o.callee = call != nullptr;
@@ -412,6 +418,7 @@ struct Analysis {
             } else if (auto d = Is<Dot>(n)) {
                 Occurrence o;
                 o.kind = Occurrence::DOT;
+                o.assigned = assigned;
                 o.node = n;
                 o.call = call;
                 o.callee = call != nullptr;
@@ -491,10 +498,6 @@ struct Analysis {
             }
             int64_t start = infile(fileidx) && n->line.line > 0
                 ? files[(size_t)fileidx].text.OffsetOf(n->line.line, n->line.col) : -1;
-            auto child = [&](Node *ch, const Call *cc) {
-                auto s = visit(ch, cc);
-                if (s >= 0 && ch->line.fileidx == fileidx && (start < 0 || s < start)) start = s;
-            };
             if (auto c = Is<Call>(n)) {
                 if (start >= 0 && n->end.line > 0) {
                     auto &f = files[(size_t)fileidx];
@@ -505,12 +508,11 @@ struct Analysis {
                 auto b = id ? LookupBuiltin(id->name) : nullptr;
                 if (b && (b->kind == B_EMBED_SHADER || b->kind == B_EMBED_FILE))
                     for (auto arg : c->args) constant(arg);
-                child(c->callee, c);
-                for (auto arg : c->args) child(arg, nullptr);
-                if (c->trailing) child(c->trailing, nullptr);
-            } else {
-                n->Children([&](Node *ch) { child(ch, nullptr); });
             }
+            n->Children([&](Node *ch) {
+                auto s = visit(ch, n);
+                if (s >= 0 && ch->line.fileidx == fileidx && (start < 0 || s < start)) start = s;
+            });
             if (start >= 0 && n->end.line > 0 && n->end.fileidx == fileidx) {
                 auto &f = files[(size_t)fileidx];
                 auto end = f.text.OffsetOf(n->end.line, n->end.col);

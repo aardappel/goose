@@ -30,24 +30,6 @@ inline bool PrepareRename(Workspace &ws, const Json &params, JsonOut &j, string 
     return true;
 }
 
-// Whether the occurrence of a name at [start, end) is assigned there: an
-// `=` (not `==` or `=>`), a compound assignment (`+=`, `<<=`...) or an
-// `++`/`--` after it, or an `++`/`--` before it. From the text: a field or
-// element assigned through the name (`x.f = 1`, `x[i] = 1`) is a read of
-// the name.
-inline bool AssignedAt(string_view text, size_t start, size_t end) {
-    auto i = end;
-    while (i < text.size() && (text[i] == ' ' || text[i] == '\t')) i++;
-    auto rest = text.substr(i);
-    if (rest.substr(0, 2) == "++" || rest.substr(0, 2) == "--") return true;
-    if (!rest.empty() && rest[0] == '=') return rest.size() < 2 || (rest[1] != '=' && rest[1] != '>');
-    for (auto op : { "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=" })
-        if (rest.substr(0, strlen(op)) == op) return true;
-    auto j = start;
-    while (j > 0 && (text[j - 1] == ' ' || text[j - 1] == '\t')) j--;
-    return j >= 2 && (text.substr(j - 2, 2) == "++" || text.substr(j - 2, 2) == "--");
-}
-
 // `textDocument/documentHighlight`: every occurrence in the document of
 // what the name at the position declares or uses, as references finds them
 // but in this file of this analysis only: the declaration, a field's
@@ -69,8 +51,7 @@ inline bool DocumentHighlights(Workspace &ws, const Json &params, JsonOut &j) {
                 j.BeginObject();
                 j.Key("range");
                 WriteRange(j, loc.fi->text, o.start, o.start + o.len);
-                auto write = o.IsDeclaration() || o.kind == Occurrence::INIT ||
-                             AssignedAt(loc.fi->text.text, o.start, o.start + o.len);
+                auto write = o.IsDeclaration() || o.kind == Occurrence::INIT || o.assigned;
                 j.Member("kind", (int64_t)(write ? 3 : 2));   // Write, Read.
                 j.EndObject();
             }
