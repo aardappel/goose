@@ -1073,6 +1073,7 @@ class Runner:
         optimized = level != "-O0"
         shapes = {
             "tre_add": (optimized, not optimized),
+            "tre_condition": (optimized, not optimized),
             "tre_rev": (optimized, not optimized),
             "tre_plain": (optimized, not optimized),
             "tre_mixed": (optimized, True),

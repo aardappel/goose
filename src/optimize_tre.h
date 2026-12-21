@@ -363,6 +363,7 @@ struct TailRecursion {
             return;
         }
         if (auto fi = Is<IfExpr>(n)) {
+            RwWalk(fi->cond);
             RwWalk(fi->thenb);
             if (fi->elseb) RwSlot(fi->elseb);
             return;

@@ -341,6 +341,16 @@ recursive fn tre_add(n: i64) -> i64 {
     return (n * 2) + tre_add(n - 1);
 }
 
+recursive fn tre_condition(n: i64) -> i64 {
+    if {
+        if n > 0 { return 1 + tre_condition(n - 1); }
+        true
+    } {
+        return 0;
+    }
+    return 2;
+}
+
 // `self(x) ^ E` with an inert operand, which may move ahead of the call.
 recursive fn tre_rev(n: i64) -> i64 {
     let before_basecase = 0;
@@ -440,6 +450,7 @@ fn u64_fold() -> u64 {
 }
 
 fn tailrec_op() {
+    assert(tre_condition(3) == 3);
     print(tre_add(6) + tre_rev(5) + tre_mod(4));      // 42 + 3 + 29 = 74
     print(tre_mixed(5) + tre_plain(4, 0));            // 51 + 10 = 61
     print(tre_flt(3, 0.125));                         // 1.625
