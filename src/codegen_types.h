@@ -750,9 +750,9 @@ inline string CodeGen::SizeX(TypeExpr *t, const string &ptr) {
 
 inline string CodeGen::SizeFn(TypeExpr *t) {
     auto m = Mangle(t);
-    auto name = cat("gs_size_", m);
-    if (sizefns.count(m)) return name;
-    sizefns.insert(m);
+    if (auto it = sizefns.find(m); it != sizefns.end()) return it->second;
+    auto name = Unique(cat("gs_size_", m));
+    sizefns[m] = name;
     Append(protos, FnLinkage(), "int64_t ", name, "(const uint8_t *p);\n");
     string b;
     Append(b, FnLinkage(), "int64_t ", name, "(const uint8_t *p) {\n");
@@ -921,9 +921,9 @@ inline void CodeGen::VNeed(string &b, const string &q, const string &bytes) {
 // `bm` before a second pass can check a link against them.
 inline string CodeGen::VerifyFn(TypeExpr *elem) {
     auto m = Mangle(elem);
-    auto name = cat("gs_verify_", m);
-    if (verifyfns.count(m)) return name;
-    verifyfns.insert(m);
+    if (auto it = verifyfns.find(m); it != verifyfns.end()) return it->second;
+    auto name = Unique(cat("gs_verify_", m));
+    verifyfns[m] = name;
     Append(protos, FnLinkage(), "int64_t ", name, "(const uint8_t *p, int64_t n, uint8_t *bm);\n");
     vtmpn = 0;
     string b;
@@ -1370,9 +1370,9 @@ inline string CodeGen::EqX(TypeExpr *t, const string &a, const string &b) {
 
 inline string CodeGen::EqFn(TypeExpr *t) {
     auto m = Mangle(t);
-    auto name = cat("gs_eq_", m);
-    if (eqfns.count(m)) return name;
-    eqfns.insert(m);
+    if (auto it = eqfns.find(m); it != eqfns.end()) return it->second;
+    auto name = Unique(cat("gs_eq_", m));
+    eqfns[m] = name;
     auto bytes = IsBytesT(t);
     auto sig = bytes ? cat(FnLinkage(), "uint8_t ", name, "(const uint8_t *a, const uint8_t *b)")
                      : cat(FnLinkage(), "uint8_t ", name, "(const ", CT(t), " *a, const ", CT(t),

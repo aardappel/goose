@@ -543,7 +543,7 @@ struct CodeGen {
     // Runtime size of a bytes-class value: a generated per-type walker,
     // gs_size_<mangle>(p). Static-size subruns collapse into constants.
 
-    set<string> sizefns, eqfns;
+    unordered_map<string, string> sizefns, eqfns;
 
     string SizeX(TypeExpr *t, const string &ptr);
     string SizeFn(TypeExpr *t);
@@ -557,7 +557,7 @@ struct CodeGen {
     // gs_verify_<mangle>(p, n, bm), the same walker shape as the size and
     // equality functions, returning the element count or -1.
 
-    set<string> verifyfns;
+    unordered_map<string, string> verifyfns;
     int vtmpn = 0;
 
     string VTmp() { return cat("v", vtmpn++); }
