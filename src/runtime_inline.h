@@ -2213,18 +2213,20 @@ R"GSRT(/* The smallest a region gets before a refusal is fatal. */
 #define GS_REGION_MIN (1u << 20)
 
 )GSRT"
+R"GSRT(static size_t gs_region_limit(size_t cap);  /* runtime_threads.h */
+
+)GSRT"
 R"GSRT(/* A region of the size new ones currently get. Where the platform refuses
    one, every region from then on is half as large, in whole pages, down to
    GS_REGION_MIN: a smaller region is always safe, since the checks the
    compiler leaves out assume no more than GS_STACK_RESERVE bytes in a
    stack, and the guard gap behind a smaller one aborts growth that much
-   sooner. Workers racing through a refusal may each halve the size once
-   more than needed, or restore a larger one for a moment; it only ever
-   settles downward. */
+   sooner. A worker retrying a reservation observes any smaller limit
+   another worker has found in the meantime. */
 GS_API uint8_t *gs_reserve_region(gs_stack *stack) {
     if (gs_nregions >= gs_regions_cap)
         gs_panic("too many data stack regions");
-    size_t usable = gs_region_usable;
+    size_t usable = gs_region_limit(gs_region_reserve);
     uint8_t *p;
     for (;;) {
         p = gs_os_reserve(usable, usable + gs_region_gap);
@@ -2232,7 +2234,7 @@ GS_API uint8_t *gs_reserve_region(gs_stack *stack) {
         if (usable <= GS_REGION_MIN) gs_panic("cannot reserve data stack address space");
         usable /= 2;
         usable -= usable % gs_region_page;
-        gs_region_usable = usable;
+        usable = gs_region_limit(usable);
     }
     long i = gs_nregions;
     gs_regions[i].base = p;
@@ -3916,9 +3918,10 @@ R"GSRT(GS_API void gs_stack_stats(int64_t stacks) {
     char who[40], reserve[40], budget[40];
     if (gs_current_thread_id < 0) snprintf(who, sizeof who, "main");
     else snprintf(who, sizeof who, "worker %lld", (long long)gs_current_thread_id);
-    *gs_size(reserve, gs_region_usable) = 0;
+    size_t usable = gs_region_limit(gs_region_reserve);
+    *gs_size(reserve, usable) = 0;
     *gs_size(budget, gs_stack_budget) = 0;
-    uint64_t per = gs_region_usable + gs_region_gap;
+    uint64_t per = usable + gs_region_gap;
     char cap[64];
     if (gs_workerregions > 0)
         snprintf(cap, sizeof cap, "a worker %lld, thread cap %lld", (long long)gs_workerregions,
@@ -4352,6 +4355,22 @@ GS_API void gs_qfree(gs_queue *q) {
 
 )GSRT"
 R"GSRT(#endif  /* GS_NEED_THREADS */
+
+)GSRT"
+R"GSRT(/* The reservation limit only decreases during a program. No lock is held
+   while asking the OS for the region itself. */
+static size_t gs_region_limit(size_t cap) {
+    #if GS_NEED_THREADS
+        static gs_mutex mutex = GS_MUTEX_INIT;
+        gs_mutex_lock(&mutex);
+    #endif
+    if (cap < gs_region_usable) gs_region_usable = cap;
+    size_t usable = gs_region_usable;
+    #if GS_NEED_THREADS
+        gs_mutex_unlock(&mutex);
+    #endif
+    return usable;
+}
 
 )GSRT"
 R"GSRT(/* The records of the thread programs that aborted go with the program

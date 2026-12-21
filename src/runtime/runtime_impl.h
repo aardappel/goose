@@ -665,18 +665,19 @@ static GS_NORETURN void gs_end_fail(void) {
 /* The smallest a region gets before a refusal is fatal. */
 #define GS_REGION_MIN (1u << 20)
 
+static size_t gs_region_limit(size_t cap);  /* runtime_threads.h */
+
 /* A region of the size new ones currently get. Where the platform refuses
    one, every region from then on is half as large, in whole pages, down to
    GS_REGION_MIN: a smaller region is always safe, since the checks the
    compiler leaves out assume no more than GS_STACK_RESERVE bytes in a
    stack, and the guard gap behind a smaller one aborts growth that much
-   sooner. Workers racing through a refusal may each halve the size once
-   more than needed, or restore a larger one for a moment; it only ever
-   settles downward. */
+   sooner. A worker retrying a reservation observes any smaller limit
+   another worker has found in the meantime. */
 GS_API uint8_t *gs_reserve_region(gs_stack *stack) {
     if (gs_nregions >= gs_regions_cap)
         gs_panic("too many data stack regions");
-    size_t usable = gs_region_usable;
+    size_t usable = gs_region_limit(gs_region_reserve);
     uint8_t *p;
     for (;;) {
         p = gs_os_reserve(usable, usable + gs_region_gap);
@@ -684,7 +685,7 @@ GS_API uint8_t *gs_reserve_region(gs_stack *stack) {
         if (usable <= GS_REGION_MIN) gs_panic("cannot reserve data stack address space");
         usable /= 2;
         usable -= usable % gs_region_page;
-        gs_region_usable = usable;
+        usable = gs_region_limit(usable);
     }
     long i = gs_nregions;
     gs_regions[i].base = p;

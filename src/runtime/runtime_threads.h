@@ -58,9 +58,10 @@ GS_API void gs_stack_stats(int64_t stacks) {
     char who[40], reserve[40], budget[40];
     if (gs_current_thread_id < 0) snprintf(who, sizeof who, "main");
     else snprintf(who, sizeof who, "worker %lld", (long long)gs_current_thread_id);
-    *gs_size(reserve, gs_region_usable) = 0;
+    size_t usable = gs_region_limit(gs_region_reserve);
+    *gs_size(reserve, usable) = 0;
     *gs_size(budget, gs_stack_budget) = 0;
-    uint64_t per = gs_region_usable + gs_region_gap;
+    uint64_t per = usable + gs_region_gap;
     char cap[64];
     if (gs_workerregions > 0)
         snprintf(cap, sizeof cap, "a worker %lld, thread cap %lld", (long long)gs_workerregions,
@@ -462,6 +463,21 @@ GS_API void gs_qfree(gs_queue *q) {
 }
 
 #endif  /* GS_NEED_THREADS */
+
+/* The reservation limit only decreases during a program. No lock is held
+   while asking the OS for the region itself. */
+static size_t gs_region_limit(size_t cap) {
+    #if GS_NEED_THREADS
+        static gs_mutex mutex = GS_MUTEX_INIT;
+        gs_mutex_lock(&mutex);
+    #endif
+    if (cap < gs_region_usable) gs_region_usable = cap;
+    size_t usable = gs_region_usable;
+    #if GS_NEED_THREADS
+        gs_mutex_unlock(&mutex);
+    #endif
+    return usable;
+}
 
 /* The records of the thread programs that aborted go with the program
    whose workers they were, so that a program started next in the process

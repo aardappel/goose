@@ -17,6 +17,7 @@
 #endif
 
 static volatile long live_allocations, live_regions;
+static int refuse_reservation(size_t size);
 
 static long counter_add(volatile long *p, long n) {
 #ifdef _WIN32
@@ -80,6 +81,7 @@ static void *counted_aligned_alloc(size_t align, size_t size) {
 
 #ifdef _WIN32
 static void *counted_virtual_alloc(void *base, SIZE_T size, DWORD kind, DWORD prot) {
+    if ((kind & MEM_RESERVE) && refuse_reservation(size)) return NULL;
     void *p = VirtualAlloc(base, size, kind, prot);
     if (p && (kind & MEM_RESERVE)) counter_add(&live_regions, 1);
     return p;
@@ -94,6 +96,7 @@ static BOOL counted_virtual_free(void *base, SIZE_T size, DWORD kind) {
 #define VirtualFree counted_virtual_free
 #else
 static void *counted_mmap(void *base, size_t size, int prot, int flags, int fd, off_t off) {
+    if (refuse_reservation(size)) return MAP_FAILED;
     void *p = mmap(base, size, prot, flags, fd, off);
     if (p != MAP_FAILED) counter_add(&live_regions, 1);
     return p;
@@ -130,6 +133,44 @@ static gs_mutex test_mutex = GS_MUTEX_INIT;
 static gs_cond test_cond = GS_COND_INIT;
 static int gate_open, waiters_ready;
 static int64_t descendant_id;
+
+/* One reservation stalls while a second worker finds out that only 1 MB
+   fits. A late refusal of the original 4 MB must respect that limit. */
+static int waiting, reduced;
+static int refuse_reservation(size_t size) {
+    if (size <= GS_REGION_MIN + GS_STACK_GAP) return 0;
+    gs_mutex_lock(&test_mutex);
+    int refuse = !reduced;
+    if (!waiting) {
+        waiting = 1;
+        gs_cond_broadcast(&test_cond);
+        while (!reduced) gs_cond_wait(&test_cond, &test_mutex);
+    }
+    gs_mutex_unlock(&test_mutex);
+    return refuse;
+}
+
+static void reserve_one(uint8_t *args) {
+    (void)args;
+    gs_stack_block(1);
+    check(gs_regions[0].usable == GS_REGION_MIN, "workers share the reduced reservation");
+}
+
+static void check_reservation_limit(void) {
+    gs_rt_start(0, NULL, 4 * GS_REGION_MIN, GS_STACK_GAP, GS_STACK_BUDGET, 0, 1, 0);
+    int64_t first = gs_thread_spawn(reserve_one, NULL, 0, 0);
+    gs_mutex_lock(&test_mutex);
+    while (!waiting) gs_cond_wait(&test_cond, &test_mutex);
+    gs_mutex_unlock(&test_mutex);
+    int64_t second = gs_thread_spawn(reserve_one, NULL, 0, 0);
+    gs_thread_wait(second, NULL, NULL, __FILE__, __LINE__);
+    gs_mutex_lock(&test_mutex);
+    reduced = 1;
+    gs_cond_broadcast(&test_cond);
+    gs_mutex_unlock(&test_mutex);
+    gs_thread_wait(first, NULL, NULL, __FILE__, __LINE__);
+    gs_rt_stop();
+}
 
 /* A stack's region: the one its init reserved, whose page-aligned base the
    stack's top starts colored from. */
@@ -224,6 +265,7 @@ int main(void) {
     struct sigaction before;
     check(!sigaction(SIGSEGV, NULL, &before), "read the fault handling the runtime will find");
 #endif
+    check_reservation_limit();
     /* Main's one stack, in its one region; a worker's GS_MAX_STACKS. */
     gs_rt_init(0, NULL, 1, 1, GS_MAX_STACKS);
     check(gs_hardware_threads() >= 1, "hardware_threads() reports at least one worker");
