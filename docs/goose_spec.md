@@ -5131,6 +5131,23 @@ written in that body or reached through a call, runs its iterations on
 that thread; a `simd for` in a body is a lane loop on the thread running
 it; a plain `for` around a `par for` forks at every iteration.
 
+A marked loop written in the body of another is held to these rules
+twice: with its own loop variable, and as a part of the outer loop's
+body. What it reads of the places the outer loop captures, the outer
+body reads, at whatever index. A reduction of its own on a variable from
+outside both loops is the outer loop's as well, under the one operator,
+an inner total being a term of the outer one. And what its iterations
+write at their index is one array for all of them, which has to be an
+outer iteration's own: declared in the outer body, the outer loop's
+`for &x` element, or reached through the element or chunk at the outer
+loop's index, as `g[j][i]` is, or `row[i]` of a `row` that is
+`out.chunk(j, h)`. An array both loops capture, written as `a[i]` at the
+inner loop's index, would be written whole by every iteration of the
+outer loop, and is an error. A function called from a body, at any depth
+of loops, is judged by what it does: a write of a captured variable is
+refused, and what it names of the captured variables is read by the body
+at the call.
+
 A function that holds a `simd for` is built as a `simd fn` is (§7.12): once
 for the target's baseline instruction set and once more for each wider one,
 and each call of it runs the widest version the CPU has. The loop needs no

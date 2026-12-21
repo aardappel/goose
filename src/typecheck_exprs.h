@@ -110,11 +110,30 @@ inline TypeCheck::LVal TypeCheck::CheckLValue(Node *n, const Assign *assign) {
         // captured array is the iteration's own, writable as the array is
         // outside the body (§11.3); the path on from it is ordinary until it
         // crosses a reference or slice stored there (ReadBackLVal).
-        if (lv.parcapt && IsParIndex(ix->idx)) {
-            ParOwned(lv.parcapt, ix->obj, lv, lv.type->kind == TY_SLICE || lv.throughload, ix);
-            lv.writable = lv.parwritable && !lv.type->cq;
-            ParOwnedUse(lv.parcapt, ix->obj);
-            lv.parcapt = nullptr;
+        // At the index of a loop around the innermost, the element is an
+        // iteration of that loop's own: to the loops inside it, storage
+        // they capture still, a part of which a later step of the path may
+        // hand to an iteration of theirs.
+        size_t k = 0;
+        if (auto owner = lv.parcapt ? ParIndexOwner(lv.parcapt, ix->idx, k) : nullptr) {
+            auto o = ParOwned(*owner, lv.parcapt, ix->obj, lv,
+                              lv.type->kind == TY_SLICE || lv.throughload, ix);
+            // The mention that is owned is the path's variable; below the
+            // element of an outer loop's iteration it lies under that step.
+            auto base = ix->obj;
+            while (lv.parouter) {
+                if (auto d = Is<Dot>(base)) base = d->obj;
+                else if (auto bi = Is<Index>(base)) base = bi->obj;
+                else break;
+            }
+            ParOwnedUseIn(*owner, lv.parcapt, base);
+            if (owner == CurParBody()) {
+                o->outer = lv.parouter;
+                lv.writable = lv.parwritable && !lv.type->cq;
+                lv.parcapt = nullptr;
+            } else if (k < 32) {
+                lv.parouter |= 1u << k;
+            }
         }
         lv.letbound = false;
         lv.type = elem;

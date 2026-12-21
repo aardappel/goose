@@ -598,14 +598,21 @@ inline Val TypeCheck::CheckBuiltin(Call *c, const BuiltinDef &d, vector<Node *> 
         // iteration's own, writable as the receiver is outside it (§11.3),
         // the runs being disjoint only within one partition: the count or
         // the bounds are the same in every iteration.
-        if (rv.parcapt && IsParIndex(args[d.kind == B_CHUNK ? 1 : 2])) {
+        // A chunk at the index of a loop around the innermost is that
+        // loop's iteration's, and read-only to the loops inside it.
+        size_t k = 0;
+        auto owner = rv.parcapt ? ParIndexOwner(rv.parcapt, args[d.kind == B_CHUNK ? 1 : 2], k) : nullptr;
+        if (owner) {
             auto part = args[d.kind == B_CHUNK ? 2 : 1];
-            ParInvariant(part, d.kind == B_CHUNK ? "the count of a chunk" : "the bounds of a chunk_at");
-            ParOwned(rv.parcapt, args[0], rv, rt->kind == TY_SLICE || rv.throughload, c,
+            ParInvariant(*owner, part,
+                         d.kind == B_CHUNK ? "the count of a chunk" : "the bounds of a chunk_at");
+            ParOwned(*owner, rv.parcapt, args[0], rv, rt->kind == TY_SLICE || rv.throughload, c,
                      cat(d.name, "(", ExprStr(part), ")"));
-            v.writable = rv.parwritable && !rt->cq;
-            v.type->cq = !v.writable;
-            ParOwnedUse(rv.parcapt, args[0]);
+            ParOwnedUseIn(*owner, rv.parcapt, args[0]);
+            if (owner == CurParBody()) {
+                v.writable = rv.parwritable && !rt->cq;
+                v.type->cq = !v.writable;
+            }
         }
         return v;
     }

@@ -753,7 +753,7 @@ inline VarDef *TypeCheck::NewVar(string_view name, TypeExpr *type, Line l, bool 
     vd->depth = CurDepth();
     vd->ownerspec = frames.back().spec;
     vars.push_back(vd);
-    if (auto pb = CurParBody()) pb->locals.insert(vd);
+    EachParBody([&](ParBody &pb, size_t) { pb.locals.insert(vd); });
     return vd;
 }
 
@@ -2307,11 +2307,24 @@ inline void TypeCheck::CheckFor(ForLoop *x) {
                 else break;
             }
             auto id = Is<Ident>(p);
-            auto o = ParOwned(id ? id->vdef : nullptr, x->iter, seqprov, seqview, x->iter);
+            auto o = ParOwned(*ps.pb, id ? id->vdef : nullptr, x->iter, seqprov, seqview, x->iter);
+            o->seq = true;
             if (byref) {
                 o->written = true;
-                for (auto &a : seqprov.alts)
-                    if (a.root && !IsTemp(a.root)) ps.pb->written.insert(a.root);
+                // What a marked loop around this one has captured is written
+                // through the binder only where the sequence was writable
+                // there, which is where an iteration of that loop owns it.
+                EachParBody([&](ParBody &b, size_t) {
+                    if (&b != ps.pb && !seqprov.writable) return;
+                    for (auto &a : seqprov.alts) {
+                        if (!a.root || IsTemp(a.root) || (&b != ps.pb && b.locals.count(a.root)))
+                            continue;
+                        b.written.insert(a.root);
+                        if (&b == ps.pb) continue;
+                        for (auto &bo : b.owned)
+                            for (auto &ob : bo.roots.alts) bo.written = bo.written || ob.root == a.root;
+                    }
+                });
             }
         }
         CheckLoopBody(x->body);
@@ -2892,7 +2905,7 @@ inline void TypeCheck::CheckVarDecl(VarDecl *vd, bool global) {
         d->depth = CurDepth();
         d->ownerspec = frames.back().spec;
         d->coroparam = vd->coroparam;
-        if (auto pb = CurParBody()) pb->locals.insert(d);
+        EachParBody([&](ParBody &pb, size_t) { pb.locals.insert(d); });
         return d;
     };
     // The calls into a recursive cycle this frame has been inside before the
@@ -3727,21 +3740,30 @@ inline TypeCheck::ParBody *TypeCheck::CurParBody() {
 // sees it: anything in scope that the body did not declare.
 inline bool TypeCheck::ParCaptured(VarDef *vd) {
     auto pb = CurParBody();
-    if (!pb || !vd) return false;
+    return pb && ParCapturedIn(*pb, vd);
+}
+
+inline bool TypeCheck::ParCapturedIn(ParBody &pb, VarDef *vd) {
+    if (!vd) return false;
     if (vd->isglobal) return true;
-    if (pb->locals.count(vd)) return false;
+    if (pb.locals.count(vd)) return false;
     for (auto i = (int)vars.size() - 1; i >= 0; i--)
-        if (vars[i] == vd) return i < pb->varbase;
+        if (vars[i] == vd) return i < pb.varbase;
     return true;
 }
 
+// A mention of a captured variable: read-only from here, as the innermost
+// loop sees it, and a free use in every loop around that captures it too,
+// until one of them turns out to own what the mention reaches (ParOwnedUse).
 inline void TypeCheck::ParCapture(VarDef *vd, Val &v, Node *at) {
     if (!ParCaptured(vd)) return;
     v.parcapt = vd;
     v.parwritable = v.writable;
     v.writable = false;
     if (v.hasslot) v.slot.writable = false;
-    CurParBody()->freeuses[vd].push_back(at);
+    EachParBody([&](ParBody &pb, size_t) {
+        if (ParCapturedIn(pb, vd)) pb.freeuses[vd].push_back(at);
+    });
 }
 
 inline void TypeCheck::ParCaptureLV(VarDef *vd, LVal &lv, Node *at) {
@@ -3749,7 +3771,9 @@ inline void TypeCheck::ParCaptureLV(VarDef *vd, LVal &lv, Node *at) {
     lv.parcapt = vd;
     lv.parwritable = lv.writable;
     lv.writable = false;
-    CurParBody()->freeuses[vd].push_back(at);
+    EachParBody([&](ParBody &pb, size_t) {
+        if (ParCapturedIn(pb, vd)) pb.freeuses[vd].push_back(at);
+    });
 }
 
 // A step through a reference or into a slice takes the path's writability
@@ -3769,21 +3793,39 @@ inline void TypeCheck::ReapplyParCapture(LVal &lv, bool crossed) {
 // iterations may share.
 inline bool TypeCheck::IsParIndex(Node *idx) {
     auto pb = CurParBody();
+    return pb && IsParIndexOf(*pb, idx);
+}
+
+inline bool TypeCheck::IsParIndexOf(ParBody &pb, Node *idx) {
     auto id = Is<Ident>(idx);
-    if (!pb || !id || !id->vdef) return false;
-    auto l = pb->loop;
+    if (!id || !id->vdef) return false;
+    auto l = pb.loop;
     auto seq = l->iterkind == IK_ARRAY || l->iterkind == IK_SLICE;
     return id->vdef == (seq ? l->idxdef : l->vdef);
+}
+
+// The marked loop whose index `idx` is, among those around here that
+// capture vd: an iteration of it owns vd's element or chunk at that index.
+// `k` is its place in parbodies; the innermost is the last.
+inline TypeCheck::ParBody *TypeCheck::ParIndexOwner(VarDef *vd, Node *idx, size_t &k) {
+    auto frame = RealFrameIndex();
+    for (k = parbodies.size(); k-- > 0 && parbodies[k].frame == frame;) {
+        if (!ParCapturedIn(parbodies[k], vd)) break;
+        if (IsParIndexOf(parbodies[k], idx)) return &parbodies[k];
+    }
+    return nullptr;
 }
 
 // A mention of a captured variable that no other iteration's writes can
 // reach: the one its path's base made is not a free use after all.
 inline void TypeCheck::ParOwnedUse(VarDef *vd, Node *at) {
-    auto pb = CurParBody();
-    if (!pb) return;
+    if (auto pb = CurParBody()) ParOwnedUseIn(*pb, vd, at);
+}
+
+inline void TypeCheck::ParOwnedUseIn(ParBody &pb, VarDef *vd, Node *at) {
     while (auto d = Is<Dot>(at)) at = d->obj;
-    auto it = pb->freeuses.find(vd);
-    if (it == pb->freeuses.end()) return;
+    auto it = pb.freeuses.find(vd);
+    if (it == pb.freeuses.end()) return;
     auto &uses = it->second;
     for (size_t i = uses.size(); i-- > 0;)
         if (uses[i] == at) {
@@ -3794,10 +3836,9 @@ inline void TypeCheck::ParOwnedUse(VarDef *vd, Node *at) {
 
 // An element or chunk the iteration owns, of the array `path` names
 // (ParBody::Owned); `shape` is a chunk's partition as written.
-inline TypeCheck::ParBody::Owned *TypeCheck::ParOwned(VarDef *var, Node *path, const Roots &roots,
-                                                      bool view, Node *at, const string &shape) {
-    auto pb = CurParBody();
-    if (!pb) return nullptr;
+inline TypeCheck::ParBody::Owned *TypeCheck::ParOwned(ParBody &pb, VarDef *var, Node *path,
+                                                      const Roots &roots, bool view, Node *at,
+                                                      const string &shape) {
     ParBody::Owned o;
     o.var = var;
     o.path = ExprStr(path);
@@ -3806,20 +3847,18 @@ inline TypeCheck::ParBody::Owned *TypeCheck::ParOwned(VarDef *var, Node *path, c
     o.chunk = !shape.empty();
     o.shape = shape;
     o.at = at;
-    pb->owned.push_back(o);
-    return &pb->owned.back();
+    pb.owned.push_back(o);
+    return &pb.owned.back();
 }
 
 // The partition a chunk at the iteration's index is owned within is the
 // loop's, the same in every iteration: an expression of the binders or
 // of the body's own variables is refused.
-inline void TypeCheck::ParInvariant(Node *e, const char *what) {
-    auto pb = CurParBody();
-    if (!pb) return;
+inline void TypeCheck::ParInvariant(ParBody &pb, Node *e, const char *what) {
     function<void(Node *)> walk = [&](Node *n) {
         if (!n) return;
-        if (auto id = Is<Ident>(n); id && id->vdef && pb->locals.count(id->vdef))
-            Error(n, cat(what, " must be the same in every iteration of a ", ParName(pb->loop),
+        if (auto id = Is<Ident>(n); id && id->vdef && pb.locals.count(id->vdef))
+            Error(n, cat(what, " must be the same in every iteration of a ", ParName(pb.loop),
                          ", whose chunks are disjoint only within one partition (§11.3): ",
                          id->name, " is the iteration's own"));
         n->Children(walk);
@@ -3838,7 +3877,9 @@ inline void TypeCheck::ParLoaded(Prov &p, Node *at) {
     auto loaded = false;
     for (auto &a : p.alts) {
         if (!a.root || IsTemp(a.root) || !ParCaptured(a.root)) continue;
-        pb->loadeduses[a.root].push_back(at ? at : pb->loop);
+        EachParBody([&](ParBody &b, size_t) {
+            if (ParCapturedIn(b, a.root)) b.loadeduses[a.root].push_back(at ? at : pb->loop);
+        });
         loaded = true;
     }
     if (!loaded) return;
@@ -3848,19 +3889,20 @@ inline void TypeCheck::ParLoaded(Prov &p, Node *at) {
 
 // A length or capacity: nothing the body may do changes it.
 inline void TypeCheck::ParLengthRead(const Val &recv, Node *at) {
-    if (recv.parcapt) ParOwnedUse(recv.parcapt, at);
-    auto pb = CurParBody();
-    if (!recv.parloaded || !pb) return;
-    for (auto &a : recv.alts) {
-        auto it = pb->loadeduses.find(a.root);
-        if (it == pb->loadeduses.end()) continue;
-        auto &uses = it->second;
-        for (size_t i = uses.size(); i-- > 0;)
-            if (uses[i] == at) {
-                uses.erase(uses.begin() + i);
-                break;
-            }
-    }
+    EachParBody([&](ParBody &pb, size_t) {
+        if (recv.parcapt) ParOwnedUseIn(pb, recv.parcapt, at);
+        if (!recv.parloaded) return;
+        for (auto &a : recv.alts) {
+            auto it = pb.loadeduses.find(a.root);
+            if (it == pb.loadeduses.end()) continue;
+            auto &uses = it->second;
+            for (size_t i = uses.size(); i-- > 0;)
+                if (uses[i] == at) {
+                    uses.erase(uses.begin() + i);
+                    break;
+                }
+        }
+    });
 }
 
 // A captured variable of a type a reduction may have: a local var of the
@@ -3900,7 +3942,7 @@ inline void TypeCheck::ParCapturedWrite(Node *at, Node *target, LVal &lv, TType 
                      op == T_DEC;
         auto isflt = vd->type->kind == TY_FLT;
         if (reducible && (isflt ? vd->isreduce && arith : intop)) {
-            NoteReduction(pb, vd, ReduceOpOf(op), at, target);
+            NoteReduction(vd, ReduceOpOf(op), at, target);
             return;
         }
         ParAssignRefused(at, vd, reducible && isflt && arith);
@@ -3934,8 +3976,7 @@ inline void TypeCheck::ParCapturedAssign(Assign *a, LVal &lv) {
     };
     if (minmax && isvar(0)) {
         if (vd->type->kind == TY_FLT && !vd->isreduce) ParAssignRefused(a, vd, true);
-        NoteReduction(pb, vd, sf->name == "min" ? RO_MIN : RO_MAX, a, a->lval);
-        pb->reductionwrites.insert(args[0]);
+        NoteReduction(vd, sf->name == "min" ? RO_MIN : RO_MAX, a, a->lval, args[0]);
         return;
     }
     if (minmax && isvar(1))
@@ -3947,17 +3988,24 @@ inline void TypeCheck::ParCapturedAssign(Assign *a, LVal &lv) {
 }
 
 // A captured var the body accumulates (§11.3): its operation, one throughout
-// the body, and the mention of it that the write is.
-inline void TypeCheck::NoteReduction(ParBody *pb, VarDef *vd, ReduceOp op, Node *at, Node *target) {
-    if (auto prev = pb->Reduction(vd)) {
-        if (*prev != op)
-            Error(at, cat(vd->name, " is accumulated with ", ReduceOpName(*prev),
-                          " elsewhere in this ", ParName(pb->loop),
-                          " body: a reduction uses one operator throughout (§11.3)"));
-    } else {
-        pb->reductions.push_back({ vd, op });
-    }
-    pb->reductionwrites.insert(target);
+// the body, and the mentions of it that the write is (`also`: the variable
+// as a min's or max's argument). It is a reduction of every marked loop
+// around the write that captures it, an inner loop's total being one term
+// of the outer loop's.
+inline void TypeCheck::NoteReduction(VarDef *vd, ReduceOp op, Node *at, Node *target, Node *also) {
+    EachParBody([&](ParBody &pb, size_t) {
+        if (!ParCapturedIn(pb, vd)) return;
+        if (auto prev = pb.Reduction(vd)) {
+            if (*prev != op)
+                Error(at, cat(vd->name, " is accumulated with ", ReduceOpName(*prev),
+                              " elsewhere in this ", ParName(pb.loop),
+                              " body: a reduction uses one operator throughout (§11.3)"));
+        } else {
+            pb.reductions.push_back({ vd, op });
+        }
+        pb.reductionwrites.insert(target);
+        if (also) pb.reductionwrites.insert(also);
+    });
 }
 
 // A whole write to a captured var that is not a reduction. One that would be
@@ -3983,7 +4031,6 @@ inline void TypeCheck::ParAssignRefused(Node *at, VarDef *vd, bool floatshape) {
 // outside its own activation, through which a par body judges a call.
 inline void TypeCheck::NoteWrite(const Roots &r, VarDef *basevar) {
     auto sp = CurRealFrame().spec;
-    auto pb = CurParBody();
     auto outer = [&](VarDef *v) {
         if (sp && v && !IsTemp(v) && !IsClassRoot(v) && (v->isglobal || v->ownerspec != sp))
             sp->outerwrites.insert(v);
@@ -3991,11 +4038,12 @@ inline void TypeCheck::NoteWrite(const Roots &r, VarDef *basevar) {
     for (auto &a : r.alts) {
         auto root = a.root;
         if (!root || IsTemp(root)) continue;
-        if (pb && !pb->locals.count(root)) {
-            pb->written.insert(root);
-            for (auto &o : pb->owned)
-                for (auto &b : o.roots.alts) o.written = o.written || b.root == root;
-        }
+        EachParBody([&](ParBody &b, size_t) {
+            if (b.locals.count(root)) return;
+            b.written.insert(root);
+            for (auto &o : b.owned)
+                for (auto &ob : o.roots.alts) o.written = o.written || ob.root == root;
+        });
         outer(root);
     }
     outer(basevar);
@@ -4158,6 +4206,25 @@ inline void TypeCheck::CheckParBody(ForLoop *x, ParBody &pb) {
     walk(x->body);
     x->reductions = pb.reductions;
     x->parwritten.assign(pb.written.begin(), pb.written.end());
+    // This loop inside another marked loop: what its iterations write at
+    // their index is one array for all of them, so it has to be the own of
+    // an iteration of the outer loop, something declared in that loop's
+    // body or reached through its element or chunk. Written into what the
+    // outer loop only captures, every iteration of that loop would write the
+    // same elements.
+    for (auto k = parbodies.size() - 1; k-- > 0 && parbodies[k].frame == pb.frame;) {
+        auto &e = parbodies[k];
+        for (auto &o : pb.owned) {
+            if (!o.written || o.seq || !o.var || !ParCapturedIn(e, o.var)) continue;
+            if (k < 32 && (o.outer >> k & 1)) continue;
+            Error(o.at, cat(o.path, " is written at the index of this ", what, ", which is inside a ",
+                            ParName(e.loop), ": every iteration of that loop would write those "
+                            "same elements. An iteration of the outer loop owns the element at "
+                            "its own index, a chunk at it, and what its body declares (§11.3), so "
+                            "take ", o.var->name, "'s element or chunk for it ahead of this loop "
+                            "and write into that"));
+        }
+    }
     // What to do where one of two roots that may be one storage is a global
     // and the other a parameter: `distinct` is checked between the arguments
     // of a call and says nothing of a global the body names, and a `let`

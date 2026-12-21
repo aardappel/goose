@@ -192,6 +192,47 @@ fn main() {
 `distinct` is a promise the compiler holds callers to: `blur(a, a)` and
 `blur(a[1..], a)` are errors at the call.
 
+### A loop inside another
+
+A marked loop may be written in the body of another, most often a
+`simd for` over a row inside a `par for` over the rows. Each is checked
+with its own index, and the inner loop is also a part of the outer loop's
+body, so what it reads and writes counts for the outer loop too:
+
+* The inner loop writes at its index only into what an iteration of the
+  outer loop owns: a chunk that iteration took, the outer loop's `for
+  &row` element, the element at the outer index (`grid[j][i]`), an array
+  the outer body declares. `out[i]` in the inner loop, with `out` captured
+  by both loops, is an error: every iteration of the outer loop would
+  write those same elements.
+* What the inner loop reads of a captured array, the outer loop's body
+  reads. If the outer loop's iterations write that array, the read has to
+  be of the iteration's own part of it.
+* A reduction of the inner loop on a variable from outside both loops is
+  the outer loop's reduction too.
+
+```goose
+import std;
+
+fn ramp(out: i32[:], w: i64, h: i64) {
+    assert(out.len == w * h);
+    par for j in h {
+        let row = out.chunk(j, h);          // this row is iteration j's
+        simd for i in w { row[i] = (j * 10 + i) as! i32; }
+    }
+}
+
+fn main() {
+    var out: i32[>..] = [];
+    out.resize(12, 0);
+    ramp(out, 4, 3);
+    print(out);
+}
+```
+```
+[0, 1, 2, 3, 10, 11, 12, 13, 20, 21, 22, 23]
+```
+
 ### Results that are not per-element
 
 A loop that adds up, counts, or finds a smallest value writes one variable

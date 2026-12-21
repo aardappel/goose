@@ -156,6 +156,10 @@ struct TypeCheck {
         VarDef *basevar = nullptr;   // As Val::basevar.
         VarDef *parcapt = nullptr;   // As Val::parcapt, Val::parwritable (§11.3).
         bool parwritable = false;
+        // The marked loops around the innermost whose index a step of this
+        // path was at: an iteration of each owns what the path has reached
+        // (ParBody::Owned::outer).
+        uint32_t parouter = 0;
     };
 
     // What a nested function's body can name outside its own scopes (§7.5),
@@ -418,6 +422,11 @@ struct TypeCheck {
             bool chunk = false;
             string shape;           // chunk: the partition as written, `chunk(n)` or `chunk_at(b)`.
             bool written = false;   // Its elements are written (NoteWrite).
+            bool seq = false;       // The loop's own sequence.
+            // The marked loops around this one an iteration of which owns the
+            // array, by the index of an earlier step of the path: bit k for
+            // parbodies[k] (LVal::parouter).
+            uint32_t outer = 0;
             Node *at = nullptr;
         };
         vector<Owned> owned;
@@ -447,20 +456,31 @@ struct TypeCheck {
         ~ParScope() { if (pb) tc.parbodies.pop_back(); }
     };
     ParBody *CurParBody();
+    // The bodies of the marked loops around what is being checked, innermost
+    // first: those of the frame it is in. A loop inside another is judged by
+    // its own rules and, as a part of the outer loop's body, by that loop's.
+    template<typename F> void EachParBody(F f) {
+        auto frame = RealFrameIndex();
+        for (auto k = parbodies.size(); k-- > 0 && parbodies[k].frame == frame;) f(parbodies[k], k);
+    }
+    bool ParCapturedIn(ParBody &pb, VarDef *vd);
+    bool IsParIndexOf(ParBody &pb, Node *idx);
+    void ParOwnedUseIn(ParBody &pb, VarDef *vd, Node *at);
+    ParBody *ParIndexOwner(VarDef *vd, Node *idx, size_t &k);
     bool ParCaptured(VarDef *vd);
     void ParCapture(VarDef *vd, Val &v, Node *at);
     void ParCaptureLV(VarDef *vd, LVal &lv, Node *at);
     void ReapplyParCapture(LVal &lv, bool crossed);
     bool IsParIndex(Node *idx);
     void ParOwnedUse(VarDef *vd, Node *at);
-    ParBody::Owned *ParOwned(VarDef *var, Node *path, const Roots &roots, bool view, Node *at,
-                             const string &shape = "");
-    void ParInvariant(Node *e, const char *what);
+    ParBody::Owned *ParOwned(ParBody &pb, VarDef *var, Node *path, const Roots &roots, bool view,
+                             Node *at, const string &shape = "");
+    void ParInvariant(ParBody &pb, Node *e, const char *what);
     void ParLoaded(Prov &p, Node *at);
     void ParLengthRead(const Val &recv, Node *at);
     void ParCapturedWrite(Node *at, Node *target, LVal &lv, TType op, Node *rhs);
     void ParCapturedAssign(Assign *a, LVal &lv);
-    void NoteReduction(ParBody *pb, VarDef *vd, ReduceOp op, Node *at, Node *target);
+    void NoteReduction(VarDef *vd, ReduceOp op, Node *at, Node *target, Node *also = nullptr);
     [[noreturn]] void ParAssignRefused(Node *at, VarDef *vd, bool floatshape);
     static bool ReducibleVar(const VarDef *vd);
     void NoteWrite(const Roots &r, VarDef *basevar);

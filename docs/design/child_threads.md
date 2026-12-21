@@ -790,6 +790,27 @@ variable:
   exists per iteration, on the thread's native stack or, for a nonfixed
   one, on the child program's stacks ([4.5](#45-stackless-and-stackful-bodies)).
 
+**A loop inside another** (as built, December 21 2026). A marked loop in
+the body of another, in one function, is held to R1 to R5 twice: with its
+own index, and as a part of the outer body. Its mentions of what the outer
+loop captures are the outer body's reads; a reduction of its own on a
+variable from outside both is the outer loop's as well; and what its
+iterations write at their index is one array for all of them, which must
+be an outer iteration's own: declared in the outer body, the outer loop's
+`for &x` element, or reached through the element or chunk at the outer
+index (`g[j][i]`, or `row[i]` of a `row` that is `out.chunk(j, h)`). The
+first version judged a statement by the innermost loop alone, so `par for
+j in h { simd for i in out.len { out[i] = j; } }` passed with every thread
+writing all of `out`, and a count accumulated in the inner loop came back
+0, the outer loop having captured the variable by value. Found when the
+`par simd for` lowering got a fixture of its own, with two more of the same
+age: an element at the index was handed back writable through a read-only
+argument (a `bytes_of` view, a `const` global through a reference); a
+fork read an array's count from its header while the forking function
+held the count in a local; and a function called from the body could read,
+as a captured variable or a global, the array the iterations write, a
+callee's summary having held its writes and not its reads.
+
 R1 and R2 are one rule: a write is accepted if its place is owned by the
 iteration. R3 is the effect summary of
 [2.7](#27-what-the-checker-knows-about-effects-today). R4 is what `return
