@@ -574,6 +574,8 @@ struct Parser {
                         Error("a sourced import names one package: import name from \"source\";");
                     lex.Next();
                     if (lex.tok != T_STRLIT) Error("expected the package's source, a string, after from");
+                    if (lex.sval.empty()) Error("a package source is a path or a git repository");
+                    if (lex.sval.find('\0') != string::npos) Error("NUL character in package source");
                     imp.source = lex.sval;
                     lex.Next();
                 }
