@@ -1528,7 +1528,7 @@ inline Node *AsCast::Opt(Optimizer &o) {
         }
         return this;
     }
-    if (!tt->ix && Optimizer::SameType(child->exprtype, tt) && Optimizer::SameType(exprtype, tt)) {
+    if (Optimizer::SameType(child->exprtype, tt) && Optimizer::SameType(exprtype, tt)) {
         o.folded++;
         return child;
     }
