@@ -2646,7 +2646,7 @@ struct BCE {
             for (auto d : vd->defs) if (d == v) return true;
         }
         auto found = false;
-        n->Children([&](Node *ch) { found = found || WritesVar(ch, v); });
+        RunChildren(n, [&](Node *ch) { found = found || WritesVar(ch, v); });
         return found;
     }
 
@@ -2677,8 +2677,13 @@ struct BCE {
             for (auto &arm : me->arms) arms = std::max(arms, StepsOf(arm.body, v));
             return SatAdd(StepsOf(me->scrutinee, v), arms);
         }
+        // A checked callback body can write a surrounding counter even when
+        // its enclosing function was inlined. A fill can run its default
+        // initializer repeatedly (Call::BceWalk).
+        if (auto c = Is<Call>(n); c && (WritesVar(c->fvbody, v) || WritesVar(c->defaultinit, v)))
+            return INF;
         int64_t s = 0;
-        n->Children([&](Node *ch) { s = SatAdd(s, StepsOf(ch, v)); });
+        RunChildren(n, [&](Node *ch) { s = SatAdd(s, StepsOf(ch, v)); });
         return s;
     }
 
@@ -2710,7 +2715,7 @@ struct BCE {
             else if (auto inc = Is<IncDec>(n)) id = Is<Ident>(inc->lval);
             if (id && id->vdef && std::find(written.begin(), written.end(), id->vdef) == written.end())
                 written.push_back(id->vdef);
-            n->Children(scan);
+            RunChildren(n, scan);
         };
         scan(body);
         vector<VarDef *> out;
