@@ -431,7 +431,8 @@ inline vector<string> CodeGen::EmitBuiltin(Call *c, Dst d0) {
             auto ak = lv.t->arr->akind;
             auto relref = IsRelRef(elem);
             if (ak != A_LIMITED) NoteLen(lv.stk, v.lenlv, lv.lenroot);
-            auto nn = GenPure(an[1]);
+            auto nn = T();
+            L("int64_t ", nn, " = (int64_t)(", GenX(an[1]), ");");
             string fv;
             if (an.size() > 2) {
                 if (relref) {
@@ -444,8 +445,7 @@ inline vector<string> CodeGen::EmitBuiltin(Call *c, Dst d0) {
             // A negative target length shrinks past empty: the same
             // corruption as a pop on an empty array. An unsigned `n` above
             // INT64_MAX casts negative and is rejected here as well.
-            L("if ((int64_t)(", nn, ") < 0) gs_abort(GS_E_RESIZENEG, ", LocArgs(ln),
-              ");");
+            L("if (", nn, " < 0) gs_abort(GS_E_RESIZENEG, ", LocArgs(ln), ");");
             L("if (", nn, " < ", ol, ") {");
             ind++;
             L(v.lenlv, " = (", LenCast(lv), ")", nn, ";");
