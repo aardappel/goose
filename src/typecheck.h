@@ -356,6 +356,14 @@ struct TypeCheck {
         // Variables whose narrowing a `defer` written in it may undo: its
         // body runs as the scope is left, before the code after it.
         vector<VarDef *> deferkills;
+        // A var initialized with [] learns its element type later in this scope.
+        struct PendingGuard {
+            VarDecl *decl;
+            VarDef *var;
+            Block *block;
+            size_t idx;
+        };
+        vector<PendingGuard> pendingguards;
     };
 
     vector<Frame> frames;

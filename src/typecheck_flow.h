@@ -21,6 +21,24 @@ inline void TypeCheck::PushScope(int kind, Node *node) {
 }
 
 inline void TypeCheck::PopScope() {
+    // Insert guards from the last declaration back, keeping the earlier
+    // statement positions valid. Checking a guard opens scopes of its own.
+    while (!scopes.back().pendingguards.empty()) {
+        auto p = scopes.back().pendingguards.back();
+        scopes.back().pendingguards.pop_back();
+        if (!HoldsLinear(p.var->type)) continue;
+        BlockScope bs(*this, p.block);
+        blockpos.back().idx = p.idx;
+        auto count = p.block->stmts.size();
+        GuardLinearArrays(p.decl, p.var);
+        if (p.block->stmts.size() != count) {
+            // The statement pass has gone by, possibly ending in a return.
+            // The guard runs on that exit too.
+            FlagScope live(reachable, true);
+            blockpos.back().idx++;
+            CheckStmt(p.block->stmts[p.idx + 1]);
+        }
+    }
     auto &s = scopes.back();
     LinearScopeEnd(s, (int)scopes.size() - 1);
     RunDeferKills((int)scopes.size() - 1);

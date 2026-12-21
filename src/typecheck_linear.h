@@ -284,6 +284,11 @@ inline void TypeCheck::ConsumeLinear(Node *n, bool pointee) {
 inline void TypeCheck::GuardLinearArrays(VarDecl *decl, VarDef *d) {
     auto t = d->type;
     if (!t) return;
+    if (IsPendingArray(t) && !blockpos.empty()) {
+        auto &p = blockpos.back();
+        scopes.back().pendingguards.push_back({ decl, d, p.block, p.idx });
+        return;
+    }
     vector<string_view> fields;
     auto whole = t->kind == TY_ARRAY && HoldsLinear(t->arr->sub);
     if (t->kind == TY_STRUCT && t->struc->st->isroot) {
@@ -306,7 +311,9 @@ inline void TypeCheck::GuardLinearArrays(VarDecl *decl, VarDef *d) {
     auto line = decl->line;
     auto body = ast.New<Block>(line);
     auto check = [&](string_view field) {
-        Node *place = ast.New<Ident>(line, d->name);
+        auto id = ast.New<Ident>(line, d->name);
+        id->bound = d;
+        Node *place = id;
         if (!field.empty()) place = ast.New<Dot>(line, place, field);
         auto len = ast.New<Dot>(line, place, "len");
         auto cond = ast.New<Binary>(line, T_NEQ, len, ast.New<IntLit>(line, 0));
