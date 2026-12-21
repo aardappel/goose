@@ -119,6 +119,7 @@ struct Analysis {
     vector<Diagnostic> diags;       // Warnings as they came, then the error's.
     map<string, int> fileof;        // PathKey -> index in ast->sources.
     vector<FileIndex> files;        // Per source.
+    vector<SFunction *> sourcefunctions;  // The declarations, including nested functions.
     unordered_map<const Node *, const FunVal *> funvals;  // A block's body -> the block.
     unordered_map<const Node *, vector<Node *>> clones;   // Source node -> its clones.
     // The clones an exemplar check made (FnSpec::exemplar), which follow
@@ -263,7 +264,12 @@ struct Analysis {
                 at(o, f.line, f.name);
             }
         };
-        for (auto sf : a.functions) {
+        // A coroutine has one declaration. Its generated resume and result
+        // functions share its location, and resume shares its body too.
+        for (auto d : a.topdecls)
+            if (auto fd = Is<FnDecl>(d)) sourcefunctions.push_back(fd->sf);
+        for (auto sf : a.functions) if (sf->isnested) sourcefunctions.push_back(sf);
+        for (auto sf : sourcefunctions) {
             auto o = decl(Occurrence::FN);
             o.sf = sf;
             view(o, sf->line.fileidx, sf->name);
@@ -277,6 +283,7 @@ struct Analysis {
             }
         }
         for (auto st : a.structs) {
+            if (st->coro) continue;  // Its public fields are the coroutine's parameters.
             auto o = decl(Occurrence::STRUCT);
             o.st = st;
             view(o, st->line.fileidx, st->name);
@@ -520,11 +527,11 @@ struct Analysis {
             }
             return start;
         };
-        for (auto sf : a.functions) {
+        for (auto sf : sourcefunctions) {
             if (sf->body) visit(sf->body, nullptr);
             for (auto &p : sf->params) if (p.defaultval) visit(p.defaultval, nullptr);
         }
-        for (auto st : a.structs)
+        for (auto st : a.structs) if (!st->coro)
             for (auto &f : st->fields) if (f.defaultval) visit(f.defaultval, nullptr);
         for (auto en : a.enums)
             for (auto &v : en->variants)

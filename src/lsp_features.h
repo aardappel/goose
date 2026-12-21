@@ -529,7 +529,7 @@ inline int64_t StartAround(const FileIndex &f, Line start, Line end, size_t offs
 // first.
 inline vector<SFunction *> FunctionsAround(const Analysis &an, const FileIndex &f, size_t offset) {
     vector<pair<int64_t, SFunction *>> around;
-    for (auto sf : an.ast->functions)
+    for (auto sf : an.sourcefunctions)
         if (auto s = StartAround(f, sf->line, sf->end, offset); s >= 0) around.push_back({ s, sf });
     sort(around.begin(), around.end(), [](auto &x, auto &y) { return x.first > y.first; });
     vector<SFunction *> fns;
@@ -2532,7 +2532,7 @@ inline void MemberCompletions(const Located &loc, size_t dotpos, Completions &ou
     auto fields = [&](const vector<Field> &fs, const vector<TypeExpr *> *ftypes = nullptr) {
         for (size_t i = 0; i < fs.size(); i++) {
             auto &fld = fs[i];
-            if (fld.ispad) continue;
+            if (fld.ispad || fld.hidden) continue;
             auto ft = ftypes && i < ftypes->size() && (*ftypes)[i] ? (*ftypes)[i] : fld.type;
             out.Add(fld.name, CK_FIELD, 0, cat(fld.isconst ? "let " : "", fld.name, ": ", TypeText(ft)), fld.doc);
         }
@@ -2553,7 +2553,7 @@ inline void MemberCompletions(const Located &loc, size_t dotpos, Completions &ou
     if (!type) {
         for (auto st : ast.structs) fields(st->fields);
         for (auto en : ast.enums) for (auto &v : en->variants) fields(v.fields);
-        for (auto sf : ast.functions)
+        for (auto sf : an.sourcefunctions)
             if (!sf->isnested && !sf->params.empty()) out.Add(sf->name, CK_METHOD, 1, FnHeader(sf), sf->doc);
         builtins(BR_ANY);
         return;
@@ -2578,7 +2578,7 @@ inline void MemberCompletions(const Located &loc, size_t dotpos, Completions &ou
         auto enclosing = FunctionsAround(an, f, dotpos);
         auto usens = enclosing.empty() ? NamespaceOfFile(ast, f.fileidx) : enclosing[0]->ns;
         auto tns = NominalNs(type);
-        for (auto sf : ast.functions)
+        for (auto sf : an.sourcefunctions)
             if (!sf->isnested && !sf->params.empty() && (sf->ns.empty() || sf->ns == usens || sf->ns == tns) &&
                 FirstParamTakes(sf->params[0].type, type))
                 out.Add(sf->name, CK_METHOD, 1, FnHeader(sf), sf->doc);
