@@ -50,6 +50,7 @@ fn main() {
     }
     for i in (block { break 19; })..(block { break 21; }) { print(i); }
     if (Box { 22 }).value == 22 { print(22); }
+    if match 1 { 1 => Box { 23 }.value == 23, _ => apply(0) { it != 0 } } { print(23); }
     print(early(1), " ", early(2), " ", (0x10).double());
     var k = 0;
     loop {

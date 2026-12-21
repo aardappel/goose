@@ -1732,7 +1732,7 @@ struct Parser {
     // `const if` whose fragments are arms, separated by commas, a last comma
     // optional.
     void ParseArms(vector<MatchArm> &arms) {
-        auto sub = Sub(no_struct_lit);
+        auto sub = Sub();
         YieldValue yv(*this, false);
         while (lex.tok != T_RCURLY) {
             MatchArm arm;
