@@ -639,17 +639,14 @@ inline Val TypeCheck::CheckTake(Call *c, vector<Node *> &args) {
         base->lin.state = LS_EMPTY;
         base->lin.at = args[0];
         base->lin.empty = LinearLeafMask(base->type);
-    } else if (tracked) {
-        if (deferbodies && Depth(base) <= DeferDepth())
+    } else {
+        if (tracked && deferbodies && Depth(base) <= DeferDepth())
             Error(c, cat("a defer claims a whole linear variable, not a field of one: take ",
                          ExprStr(args[0]), " into a variable of its own, and release that"));
-        if (!base->linear && !lv.writable)
+        if (!lv.writable)
             Error(c, cat("cannot take ", ExprStr(args[0]), " through a non-writable value (const, "
                          "or a read-only instantiation, §9.5): take writes the empty value back"));
-        base->lin.empty |= bits;
-    } else if (!lv.writable) {
-        Error(c, cat("cannot take ", ExprStr(args[0]), " through a non-writable value (const, "
-                     "or a read-only instantiation, §9.5): take writes the empty value back"));
+        if (tracked) base->lin.empty |= bits;
     }
     if (lv.var && IsOptional(lv.var->type)) {
         lv.var->narrowed = nullptr;
