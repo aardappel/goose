@@ -1126,6 +1126,10 @@ inline FnSpec *TypeCheck::UserFormatIn(Call *c, TypeExpr *t, string_view ns,
         }
         if (sf->isextern && IsRefOrSlice(pt1) && !pt1->cq && !argvals[1].writable)
             Error(c, "extern format hook needs a writable value or a const parameter");
+        for (auto pt : mi.paramtypes)
+            if (HoldsLinear(pt))
+                Error(c, cat("the format overload would consume a ", TypeStr(pt),
+                             ": rendering borrows both arguments, so take a non-linear reference"));
         // Given a variable argument by a writable reference, the overload may
         // write it as a reference parameter may, a `let` included (§4.4).
         if (auto id = Is<Ident>(arg); id && id->vdef && value.lvalue && IsPlainRef(pt1) &&
@@ -1147,6 +1151,10 @@ inline FnSpec *TypeCheck::UserFormatIn(Call *c, TypeExpr *t, string_view ns,
                          "it is nested in a variable-size prefix or an ADT payload and has no "
                          "header of its own"));
         auto sp = GetOrCreateSpec(mi, argvals, c);
+        for (auto rt : sp->rets)
+            if (HoldsLinear(rt))
+                Error(c, cat("rendering would drop the linear result ", TypeStr(rt),
+                             " of the format overload"));
         // A kill in the value empties the argument's part, where it is all
         // of the value; the builder has no node here, and holds no references.
         ApplyCalleeShrinks(c, sp, argvals, "format", { nullptr, arg });
