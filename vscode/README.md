@@ -19,7 +19,10 @@ has the configuration for Neovim, Helix and Emacs.
   - find all references and rename across the program's files;
   - the outline and Go to Symbol in the file and the workspace;
   - semantic highlighting of names that resolve to a function, type,
-    parameter, field or variant;
+    parameter, field or variant, and of the GLSL in the string arguments of
+    `embed_shader` calls, direct or through a string variable (enabled for
+    Goose files by default);
+
   - signature help while typing a call's arguments;
   - inlay hints for the types of `let`s and `var`s and the parameter names
     at calls;

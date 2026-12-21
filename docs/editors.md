@@ -31,8 +31,15 @@ where these options go.
 
 The server's semantic tokens color names by what they resolve to
 (functions, types, fields, variants, parameters, variables). They do not
-cover keywords, strings or comments, and the TextMate grammar is only part
-of the VS Code extension.
+cover Goose keywords, strings or comments, and the TextMate grammar is only
+part of the VS Code extension. Inside the string arguments of an
+`embed_shader` call — written there, or held in a local or global variable
+initialized with a string literal — they also color the GLSL source: keywords, types,
+builtins, functions, variables, numbers, comments, strings, preprocessor
+lines and operators. The VS Code extension turns semantic highlighting on
+for `goose` files by default; a client whose theme disables semantic
+highlighting needs `"editor.semanticHighlighting.enabled": true` (or the
+same setting under `"[goose]"`) to show these tokens.
 
 ## Neovim
 

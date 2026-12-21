@@ -513,7 +513,8 @@ def check_lsp_protocol(exe, base):
                 pos, want = rest.split()
                 got = client.request("textDocument/semanticTokens/full", doc)
                 legend = ["namespace", "type", "struct", "enum", "enumMember", "typeParameter",
-                          "parameter", "variable", "property", "function", "method"]
+                          "parameter", "variable", "property", "function", "method",
+                          "keyword", "comment", "string", "number", "macro", "operator"]
                 mod_legend = ["declaration", "readonly", "defaultLibrary"]
                 data = got["data"]
                 tokens = {}
@@ -838,6 +839,13 @@ def check_lsp_protocol(exe, base):
     builtins = fixtures / "builtins.goose"
     buitext = builtins.read_text(encoding="utf-8")
     queries(builtins, buitext, open_fixture(builtins, buitext))
+    # GLSL tokens inside the direct string arguments of embed_shader calls.
+    shader_source = fixtures / "shader_source.goose"
+    sstext = shader_source.read_text(encoding="utf-8")
+    queries(shader_source, sstext, open_fixture(shader_source, sstext))
+    shader_local = fixtures / "shader_local.goose"
+    sltext = shader_local.read_text(encoding="utf-8")
+    queries(shader_local, sltext, open_fixture(shader_local, sltext))
     check_editor_features(client, fixtures, open_fixture, queries, fail)
     # Constant initializer hover values: checker-folded numbers, bool/string
     # literals, let/const keywords, refwrite suppression, and clone agreement.
