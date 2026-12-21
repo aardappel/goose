@@ -342,7 +342,7 @@ inline const set<const VarDef *> &CodeGen::RefdLocals() {
         if (auto me = Is<MatchExpr>(n))
             for (auto &arm : me->arms) if (arm.pat.byref) mark(me->scrutinee);
         if (auto c = Is<Call>(n)) {
-            if (!c->fmtspecs.empty()) for (auto a : c->args) all(a);
+            if (!c->fmtspecs.empty()) for (auto a : c->ArgNodes()) all(a);
             for (size_t i = 0; i < c->fvparams.size() && i < c->args.size(); i++) {
                 auto pt = c->fvparams[i]->type;
                 if (pt && (pt->kind == TY_REF || pt->kind == TY_SLICE)) mark(c->args[i]);
