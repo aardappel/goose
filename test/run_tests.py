@@ -2607,6 +2607,11 @@ def main():
                 code, out, err = tc.run_capture([*command, "/dev/full", *tail])
                 checks.append((f"{flag} write failure", code == 1 and "cannot write" in err
                                and "/dev/full" in err and "wrote " not in out, out + err))
+        byteprobe = gendir / "dump_bytes.goose"
+        literal = r'"\xffé\x80\xe2\x82"'
+        tc.write_text(byteprobe, 'fn main() { print(' + literal + '); }\n')
+        code, out, err = tc.run_capture([exe, "--dump", byteprobe])
+        checks.append(("--dump byte escapes", code == 0 and literal in out, out + err))
         code, out, err = tc.run_capture([exe, "check", "--stats", probe])
         checks.append(("check --stats", code == 0 and "typechecked ok" in out + err and
                        "verbs" not in out, out + err))

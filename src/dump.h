@@ -15,7 +15,8 @@ inline void NL(string &s, int ind) { s += '\n'; Indent(s, ind); }
 
 inline void EscapeString(string &s, string_view v, char quote) {
     s += quote;
-    for (auto c : v) {
+    for (size_t i = 0; i < v.size(); i++) {
+        auto c = v[i];
         switch (c) {
             case '\n': s += "\\n"; break;
             case '\t': s += "\\t"; break;
@@ -25,9 +26,17 @@ inline void EscapeString(string &s, string_view v, char quote) {
             case '"':  s += "\\\""; break;
             case '\'': s += "\\\'"; break;
             default:
-                // Other control bytes as \xNN so dumps stay lexable; high bytes
-                // (e.g. UTF-8) pass through raw.
-                if ((uint8_t)c < 32 || c == 127) {
+                // A literal can contain arbitrary bytes, but its dumped
+                // source must be UTF-8. Keep complete characters readable.
+                if ((uint8_t)c >= 0x80) {
+                    auto seq = Utf8CharAt(v.data() + i, v.data() + v.size());
+                    if (!seq.empty()) {
+                        s += seq;
+                        i += seq.size() - 1;
+                        break;
+                    }
+                }
+                if ((uint8_t)c < 32 || (uint8_t)c >= 127) {
                     char buf[8];
                     snprintf(buf, sizeof(buf), "\\x%02x", (uint8_t)c);
                     s += buf;
