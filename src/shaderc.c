@@ -262,11 +262,11 @@ static unsigned char *write_blob(int stage, const CSPV_Result *r, size_t *size) 
 }
 
 static char *check_inputs(const char *path, const CSPV_Reflection *rf) {
-    unsigned char used[256] = { 0 };
+    unsigned char used[16] = { 0 };
     for (int i = 0; i < (int)asize(rf->inputs); i++) {
         const CSPV_ReflectionInput *in = &rf->inputs[i];
         int span = in->type == CSPV_TYPE_MAT4 ? 4 : 1;
-        if (in->location < 0 || in->location + span > 16)
+        if (in->location < 0 || in->location > 16 - span)
             return shaderc_printf("%s: vertex input '%s' needs a location from 0 to 15 "
                                   "(layout(location = N))", path, in->name);
         if (in->type == CSPV_TYPE_UNKNOWN)
