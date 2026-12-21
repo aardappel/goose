@@ -132,11 +132,14 @@ inline BuildFile ParseBuildFile(const string &path, const string &source) {
 }
 
 // The build file at `path`, or none (an empty one) when there is no such
-// file. A file that does not parse is a CompileError.
+// file. A file that cannot be read or parsed is a CompileError.
 inline BuildFile LoadBuildFile(const string &path, bool &found) {
     string source;
     found = LoadSource(path, source);
     if (!found) {
+        std::error_code ec;
+        if (filesystem::exists(path, ec) || ec)
+            throw CompileError { cat("cannot read build file: ", path) };
         BuildFile bf;
         bf.path = path;
         return bf;
