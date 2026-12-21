@@ -450,7 +450,7 @@ struct TypeCheck {
     bool ParCaptured(VarDef *vd);
     void ParCapture(VarDef *vd, Val &v, Node *at);
     void ParCaptureLV(VarDef *vd, LVal &lv, Node *at);
-    void ReapplyParCapture(LVal &lv);
+    void ReapplyParCapture(LVal &lv, bool crossed);
     bool IsParIndex(Node *idx);
     void ParOwnedUse(VarDef *vd, Node *at);
     ParBody::Owned *ParOwned(VarDef *var, Node *path, const Roots &roots, bool view, Node *at,

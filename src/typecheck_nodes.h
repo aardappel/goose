@@ -556,9 +556,11 @@ inline Val Index::Check(TypeCheck &tc, TypeExpr *) {
 inline Val SliceExpr::Check(TypeCheck &tc, TypeExpr *) {
     TypeCheck::DestScope ds(tc, TypeCheck::Dest {});
     auto lv = tc.LValueBase(obj, cmpview);
+    auto crossed = lv.type->kind == TY_REF;
     tc.DerefLValue(lv, obj);
+    crossed = crossed || lv.type->kind == TY_SLICE;
     tc.SliceProvenance(lv, obj);
-    tc.ReapplyParCapture(lv);
+    tc.ReapplyParCapture(lv, crossed);
     TypeExpr *elem;
     if (lv.type->kind == TY_SLICE) elem = lv.type->sub;
     else if (lv.type->kind == TY_ARRAY) elem = lv.type->arr->sub;

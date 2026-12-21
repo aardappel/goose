@@ -3754,10 +3754,13 @@ inline void TypeCheck::ParCaptureLV(VarDef *vd, LVal &lv, Node *at) {
 
 // A step through a reference or into a slice takes the path's writability
 // from the binding again (DerefLValue, SliceProvenance); inside a par body
-// the pointee and the elements are the parent's storage still.
-inline void TypeCheck::ReapplyParCapture(LVal &lv) {
+// the pointee and the elements are the parent's storage still. Where the
+// step was one (`crossed`), what the iteration may come to own is as
+// writable as the pointee or the elements are, whatever the variable that
+// holds the reference or slice was: a read-only argument's stay read-only.
+inline void TypeCheck::ReapplyParCapture(LVal &lv, bool crossed) {
     if (!lv.parcapt) return;
-    lv.parwritable = lv.parwritable || lv.writable;
+    if (crossed) lv.parwritable = lv.writable;
     lv.writable = false;
 }
 

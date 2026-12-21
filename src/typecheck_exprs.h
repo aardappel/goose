@@ -76,7 +76,7 @@ inline TypeCheck::LVal TypeCheck::CheckLValue(Node *n, const Assign *assign) {
         auto lv = LValueBase(d->obj);
         auto base = lv.type;
         DerefLValue(lv, d->obj);
-        ReapplyParCapture(lv);
+        ReapplyParCapture(lv, base->kind == TY_REF);
         CheckAccessorOwner(d, d->accessorowner, lv.type);
         ResolveMemberLValue(lv, d);
         if (lv.intemp) NoRelRefTempRead(d->obj, base, lv.type);
@@ -86,9 +86,11 @@ inline TypeCheck::LVal TypeCheck::CheckLValue(Node *n, const Assign *assign) {
     }
     if (auto ix = Is<Index>(n)) {
         auto lv = LValueBase(ix->obj);
+        auto crossed = lv.type->kind == TY_REF;
         DerefLValue(lv, ix->obj);
+        crossed = crossed || lv.type->kind == TY_SLICE;
         SliceProvenance(lv, ix->obj);
-        ReapplyParCapture(lv);
+        ReapplyParCapture(lv, crossed);
         TypeExpr *elem;
         if (lv.type->kind == TY_SLICE) {
             elem = lv.type->sub;

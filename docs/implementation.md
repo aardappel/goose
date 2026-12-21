@@ -6674,7 +6674,11 @@ A marked loop (spec §11.3, `ForLoop::par`) is checked by the rules in
 * **Checking.** `CheckFor` opens a `ParBody` for the loop's scope: every
   variable in scope below its `varbase`, and every global, is captured, and
   `Ident::Check` and `CheckLValue` mark a value read from one `parcapt` and
-  read-only, remembering how writable it was (`parwritable`). The element
+  read-only, remembering how writable it was (`parwritable`): the
+  variable's own writability, replaced by the pointee's or the elements'
+  where the path steps through a reference or into a slice
+  (`ReapplyParCapture`), so that a read-only argument's elements are not
+  handed back writable. The element
   at the iteration's index (`CheckLValue`'s index case; `IsParIndex`: a
   range's binder or a sequence loop's index binder), a chunk at it
   (`CheckBuiltin`) and the `for &x` binder get that writability back, each
