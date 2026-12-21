@@ -1149,6 +1149,7 @@ inline FnSpec *TypeCheck::UserFormatIn(Call *c, TypeExpr *t, string_view ns,
         ApplyCalleeRebinds(sp);
         ApplyCalleeGrows(c, sp, argvals, "format");
         if (linearused && (sp->fillslinear || sp->inprogress)) NoteLinearFill(c);
+        CallMayPropagate(c, sp, "format");
         c->fmtspecs.push_back({ t, sp });
         return sp;
     }

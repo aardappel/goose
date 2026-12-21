@@ -1483,6 +1483,7 @@ inline Val TypeCheck::TryDispatch(Call *c, vector<SFunction *> &cands, FnSpec *e
         if (linearused && (spec->fillslinear || spec->inprogress)) NoteLinearFill(c);
         ApplyCalleeShrinks(c, spec, armvals, name, argnodes);
         ApplyCalleeGrows(c, spec, armvals, name);
+        if (!phase2waits.count(c)) CallMayPropagate(c, spec, name);
         auto flow = SaveFlow();
         auto rec = RecordOf(spec);
         flow.reachable = flow.reachable && (!rec || rec->mayreturn);
