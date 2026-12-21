@@ -554,6 +554,7 @@ struct Optimizer {
                 };
                 if (c->builtin < 0) callee(c->spec);
                 for (auto k : c->dispatch) callee(k);
+                for (auto &fs : c->fmtspecs) callee(fs.second);
             }
             RunChildren(n, [&](Node *ch) { rec(ch, d + Around(n, ch)); });
         };
