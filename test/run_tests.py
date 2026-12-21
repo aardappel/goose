@@ -2771,6 +2771,9 @@ def main():
             good = False
         checks.append(("toolchain --json with a directory named git on PATH", good,
                        found.stdout + found.stderr))
+        code, out, err = tc.run_capture([exe, "toolchain", "--cc", str(fakebin)])
+        checks.append(("toolchain --cc <directory> (refused)",
+                       code == 1 and "expected an executable file" in out + err, out + err))
         # With no C compiler anywhere, every one looked for is named.
         nowhere = gendir / "nowhere"
         nowhere.mkdir(exist_ok=True)

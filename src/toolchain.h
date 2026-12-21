@@ -177,7 +177,7 @@ inline ToolInfo FindTool(const string &name, const vector<string> &extradirs = {
         #ifdef _WIN32
             cand += ".exe";
         #endif
-        if (PathExists(cand)) t.path = cand;
+        if (IsProgramFile(cand)) t.path = cand;
     }
     if (!t.path.empty()) t.version = ToolVersion(t.path, { "--version" });
     return t;
@@ -208,7 +208,7 @@ inline string VsInstallDir() {
     auto pf = getenv("ProgramFiles(x86)");
     auto vswhere = cat(pf ? pf : "C:\\Program Files (x86)",
                        "\\Microsoft Visual Studio\\Installer\\vswhere.exe");
-    if (!PathExists(vswhere)) return found;
+    if (!IsProgramFile(vswhere)) return found;
     auto r = RunProcess({ vswhere, "-latest", "-prerelease", "-products", "*",
                           "-property", "installationPath" });
     if (r.started && r.code == 0) found = FirstLine(r.output);
@@ -243,7 +243,7 @@ inline bool ImportVcvars(bool refresh) {
     auto vs = VsInstallDir();
     if (vs.empty()) return false;
     auto vcvars = cat(vs, "\\VC\\Auxiliary\\Build\\vcvars64.bat");
-    if (!PathExists(vcvars)) return false;
+    if (!IsProgramFile(vcvars)) return false;
     std::error_code ec;
     auto mtime = filesystem::last_write_time(filesystem::path(vcvars), ec).time_since_epoch().count();
     auto header = cat("# vcvars additions ", vcvars, " ", (long long)mtime, "\n");
@@ -304,7 +304,7 @@ inline string VsLlvmTool(const string &name) {
     auto vs = VsInstallDir();
     if (vs.empty()) return "";
     auto path = cat(vs, "\\VC\\Tools\\Llvm\\x64\\bin\\", name, ".exe");
-    return PathExists(path) ? path : "";
+    return IsProgramFile(path) ? path : "";
 }
 
 inline vector<string> VsCmakeDirs() {
@@ -331,7 +331,7 @@ inline string NinjaPath() {
             auto vs = VsInstallDir();
             if (!vs.empty()) {
                 auto cand = cat(vs, "\\Common7\\IDE\\CommonExtensions\\Microsoft\\CMake\\Ninja\\ninja.exe");
-                if (PathExists(cand)) p = cand;
+                if (IsProgramFile(cand)) p = cand;
             }
         }
     #endif
@@ -411,7 +411,7 @@ inline string CxxBeside(const string &kind, const string &cc) {
     auto dir = cc.substr(0, cc.find_last_of("/\\") + 1);
     for (auto ext : { "", ".exe" }) {
         auto cand = cat(dir, plus, ext);
-        if (!dir.empty() && PathExists(cand)) return cand;
+        if (!dir.empty() && IsProgramFile(cand)) return cand;
     }
     return FindOnPath(plus, InheritedPath());
 }
@@ -455,8 +455,10 @@ inline bool FindToolchain(string request, Toolchain &out, string &why,
     auto bypath = request.find_first_of("/\\") != string::npos ||
                   (lowered.size() > 4 && lowered.compare(lowered.size() - 4, 4, ".exe") == 0);
     if (!request.empty() && bypath) {
-        if (!PathExists(request)) {
-            why = cat("the C compiler ", request, " (", how, ") is not there");
+        if (!IsProgramFile(request)) {
+            why = PathExists(request)
+                ? cat("cannot start the C compiler ", request, " (", how, "): expected an executable file")
+                : cat("the C compiler ", request, " (", how, ") is not there");
             return false;
         }
         auto base = LowerNoExe(BaseName(request));
@@ -502,7 +504,7 @@ inline bool FindToolchain(string request, Toolchain &out, string &why,
             // Where the LLVM installer puts it, which it leaves off PATH unless asked to.
             if (auto pf = getenv("ProgramFiles")) {
                 auto p = cat(pf, "\\LLVM\\bin\\clang.exe");
-                if (PathExists(p)) {
+                if (IsProgramFile(p)) {
                     out = GccStyle(p, "in Program Files\\LLVM", "clang");
                     return true;
                 }
