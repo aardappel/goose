@@ -418,6 +418,7 @@ struct TailRecursion {
             // (§7.9); folding frames away would move where it lands.
             if (c->builtin < 0 && c->spec && c->spec->needs.count(sp)) return false;
             for (auto d : c->dispatch) if (d->needs.count(sp)) return false;
+            for (auto &fs : c->fmtspecs) if (fs.second->needs.count(sp)) return false;
         }
         RunChildren(n, [&](Node *ch) { ok = ok && Applicable(ch, selfcalls); });
         return ok;
