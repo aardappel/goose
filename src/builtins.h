@@ -31,7 +31,7 @@ enum BuiltinFlags {
     BF_MEMBER    = 1 << 0,  // First argument is an array receiver.
     BF_PROPERTY  = 1 << 1,  // .name access, not a call.
     BF_TYARGS    = 1 << 2,  // Takes an explicit <T> list.
-    BF_WRITE     = 1 << 3,  // Receiver needs writable provenance (§9.5).
+    BF_WRITE     = 1 << 3,  // Writes its first argument. Member receivers need writable provenance (§9.5).
     BF_REUSABLE  = 1 << 4,  // Receiver must be a reusable pool of slots (§5.4).
     BF_SHRINKS   = 1 << 5,  // May shrink its receiver (§5.1, §5.2).
     BF_SLICEPOOL = 1 << 6,  // Receiver must be a reusable[] pool of slices (§5.4).
@@ -111,8 +111,8 @@ inline int RecvKindOf(TypeExpr *t) {
     F(B_ALLOC_SLICE,      "alloc_slice",      2,  2,   "",   "s", BR_GROW,        "allocate in", BF_MEMBER | BF_WRITE | BF_SLICEPOOL) \
     F(B_REALLOC_SLICE,    "realloc_slice",    3,  3,   "",   "s", BR_GROW,        "allocate in", BF_MEMBER | BF_WRITE | BF_SLICEPOOL) \
     F(B_FREE_SLICE,       "free_slice",       2,  2,   "",   "",  BR_GROW,        "",            BF_MEMBER | BF_WRITE | BF_SLICEPOOL) \
-    F(B_TAKE,             "take",             1,  1,   "",   "",  0,              "",            0) \
-    F(B_REPLACE,          "replace",          2,  2,   "",   "",  0,              "",            0) \
+    F(B_TAKE,             "take",             1,  1,   "",   "",  0,              "",            BF_WRITE) \
+    F(B_REPLACE,          "replace",          2,  2,   "",   "",  0,              "",            BF_WRITE) \
     F(B_RESUME,           "resume",           1,  2,   "",   "",  0,              "",            0) \
     F(B_RESULT,           "result",           1,  1,   "",   "",  0,              "",            0)
 
