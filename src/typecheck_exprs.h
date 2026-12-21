@@ -3082,6 +3082,7 @@ inline bool TypeCheck::ConstExtent(Ident *id, bool cap, int64_t &extent,
 // leaf is of an index or bound type: arithmetic on one computes a plain
 // integer (§3.11), which the result's leaf of that type could not hold.
 inline bool TypeCheck::ElementwiseOK(TypeExpr *t) {
+    if (t->kind == TY_STRUCT && t->struc->st->isroot) return false;
     int isint = -1;
     function<bool(TypeExpr *)> rec = [&](TypeExpr *t2) -> bool {
         switch (t2->kind) {
