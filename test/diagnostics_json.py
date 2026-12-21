@@ -172,6 +172,12 @@ def check_diagnostics_json(exe, base):
                     diags[0]["message"] == "NUL character in source" and diags[0]["col"] == col,
                     f"{name}: NUL recovery", err + "\n" + json.dumps(diags))
 
+        diags, err = both("qualified.goose", "fn main() { let x: ns\r\n    ::Missing = 0; }\r\n")
+        require(len(diags) == 1 and diags[0]["message"] == "unknown type: ns::Missing" and
+                (diags[0]["line"], diags[0]["col"]) == (1, 20) and
+                (diags[0]["endLine"], diags[0]["endCol"]) == (2, 14),
+                "a qualified type name split across lines", err + "\n" + json.dumps(diags))
+
         # A typecheck error, over the node it is at, reached through a call:
         # the chain's entries are at the calls that made the instantiations.
         chain = ("fn get<T>(a: T) -> i64 { a.nope }\n"
