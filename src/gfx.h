@@ -53,6 +53,8 @@ inline string CompileShader(const string &source, const string &path, int stage,
     if (!inputs) {
         if (auto it = compiled.find(key); it != compiled.end()) return it->second;
     }
+    if (source.find('\0') != string::npos)
+        throw CompileError { cat(path, ": NUL character in shader source") };
     auto r = gs_shaderc_compile(source.c_str(), path.c_str(), stage);
     if (!r.blob) {
         auto msg = string(r.error ? r.error : "shader compilation failed");

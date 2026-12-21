@@ -68,6 +68,16 @@ def check_depfile(exe, base):
         require(shader.count("probe.frag") == shader.count("probe_common.glsl") == 2,
                 f"expected the shader includes on the target and empty rule: {shader}")
 
+        # The shader compiler takes C strings, whereas embed_file reads binary data.
+        for src in ("probe.frag", "probe_common.glsl"):
+            for name in ("probe.frag", "probe_common.glsl"):
+                data = (gfx / name).read_bytes()
+                (root / name).write_bytes(data + (b"\0ignored" if name == src else b""))
+            code, _, err = tc.run_capture([exe, "--compile-shader", "probe.frag"], cwd=root, env=env)
+            require(code == 1 and f"{src}: NUL character in shader source" in err, err)
+        tc.write_text(root / "binary.goose", 'fn main() { print(embed_file("probe_common.glsl").len); }\n')
+        run(exe, "-o", "binary.c", "--depfile", "binary.d", "binary.goose")
+
         # Check directory aliases even before either output exists.
         if os.name != "posix":
             return

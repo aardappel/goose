@@ -1191,6 +1191,8 @@ inline const string *TypeCheck::EmbedFile(Call *c, vector<Node *> &args) {
     if (!lit)
         Error(args[0], "embed_file takes a string literal, or a let or const global initialized "
                        "with one");
+    if (lit->val.find('\0') != string::npos)
+        Error(args[0], "embed_file: NUL character in file path");
     if (lit != args[0]) args[0] = ast.New<StrLit>(lit->line, lit->val, lit->multiline);
     args[0]->exprtype = cu8slice;
     auto path = EmbeddedShaderPath(callfile, lit->val);
@@ -1228,6 +1230,8 @@ inline const string *TypeCheck::EmbedShader(Call *c, vector<Node *> &args) {
         lits.push_back(lit);
     }
     if (lits.size() == 1) {
+        if (lits[0]->val.find('\0') != string::npos)
+            Error(args[0], "embed_shader: NUL character in file path");
         if (lits[0]->multiline || lits[0]->val.find('\n') != string::npos)
             Error(c, "embed_shader(\"x.frag\") takes a shader file's path; shader source "
                      "follows its stage: embed_shader(\"frag\", source)");
