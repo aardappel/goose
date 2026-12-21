@@ -3268,7 +3268,10 @@ struct BCE {
     bool HasJumps(Node *n, bool breaks, bool continues) {
         if (!n) return false;
         if ((breaks && Is<Break>(n)) || (continues && Is<Continue>(n))) return true;
-        if (Is<While>(n) || Is<LoopExpr>(n) || Is<ForLoop>(n)) return false;
+        // A for loop binds jumps only in its body. Its input runs in the
+        // enclosing scope, before the new loop starts.
+        if (auto fl = Is<ForLoop>(n)) return HasJumps(fl->iter, breaks, continues);
+        if (Is<While>(n) || Is<LoopExpr>(n)) return false;
         if (Is<EarlyBlock>(n)) breaks = false;
         if (!breaks && !continues) return false;
         auto found = false;
