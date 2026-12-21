@@ -42,13 +42,7 @@ inline void TypeCheck::PopScope() {
     auto &s = scopes.back();
     LinearScopeEnd(s, (int)scopes.size() - 1);
     RunDeferKills((int)scopes.size() - 1);
-    // A `var x = []` that nothing ever pushed into has no type to give
-    // codegen; the scope ending is the last chance to say so.
-    for (auto i = s.varbase; i < (int)vars.size(); i++)
-        if (IsPendingArray(vars[i]->type))
-            Error(vars[i]->line, cat("the element type of ", vars[i]->name,
-                                     " was never determined: nothing was pushed or "
-                                     "appended into it, and no array was assigned to it"));
+    for (auto i = s.varbase; i < (int)vars.size(); i++) CheckArrayInferred(vars[i]);
     vars.resize(s.varbase);
     localfns.resize(s.fnbase);
     scopes.pop_back();

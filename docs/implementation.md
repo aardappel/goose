@@ -926,8 +926,9 @@ storage viewed.
 private void element type (`PendingArray`). The first `push`, `append`,
 `format`, or whole assignment replaces that element type *in place*
 (`CompletePending`). The `VarDef`, previously checked `Ident`s, and literal
-all share this type object, so the update completes all of them. A pending array
-that reaches a scope exit uncompleted is an error.
+all share this type object, so the update completes all of them. A local needs
+its element type by scope exit. A function can supply a global's first element,
+so the checker diagnoses unresolved globals after checking all the roots.
 The pending array of a `reusable` declaration (`pendingpools`) takes only a
 fixed-size element from whatever completes it, as `CheckVarDecl` requires of
 an annotated pool (§5.4).

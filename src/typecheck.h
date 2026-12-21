@@ -1406,6 +1406,11 @@ struct TypeCheck {
     // type of: whatever completes one gives a pool its element (§5.4).
     map<TypeExpr *, VarDef *> pendingpools;
     void RequireComplete(TypeExpr *t, Line l);
+    void CheckArrayInferred(VarDef *v) {
+        if (IsPendingArray(v->type))
+            Error(v->line, cat("the element type of ", v->name, " was never determined: "
+                               "nothing was pushed or appended into it, and no array was assigned to it"));
+    }
     void ValidateType(TypeExpr *t, Line l, int pos);
 
     // A reference or slice only refers to its pointee, so building a struct
@@ -3599,6 +3604,11 @@ struct TypeCheck {
         if (library && !exportcount)
             throw CompileError { "--header and --shared require at least one export fn" };
         FinishFrames();
+        // A function can supply a global array's first element. Globals
+        // have no block exit, so check them once all roots have been seen.
+        if (ast.errors.empty())
+            for (auto g : ast.globals)
+                for (auto d : g->defs) CheckItem([&] { CheckArrayInferred(d); });
         CheckRoot([&] { CheckGlobalShrinks(); });
         CheckRoot([&] { CheckLinkReuse(); });
         CheckRoot([&] { SettleParamRootExactness(); });
