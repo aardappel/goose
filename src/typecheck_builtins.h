@@ -344,7 +344,7 @@ inline Val TypeCheck::CheckBuiltin(Call *c, const BuiltinDef &d, vector<Node *> 
         if (precv) {
             rv = *precv;
         } else {
-            rv = CheckV(args[0], nullptr);
+            rv = CheckV(args[0], nullptr, true);
             args[0]->exprtype = rv.type;
         }
         NoUntypedEmptyArray(rv, args[0], d.name);

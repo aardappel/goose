@@ -2127,10 +2127,13 @@ struct TypeCheck {
     // The raw per-node check: virtual dispatch; the value may still denote a
     // reference. Consumers go through CheckValue/CheckArg/Operand, which
     // apply reference transparency.
-    Val CheckV(Node *n, TypeExpr *expected) {
+    Val CheckV(Node *n, TypeExpr *expected, bool allowpending = false) {
         NodeScope ns(*this, n);
         auto cyclecalls = frames.back().cyclecalls;
         auto v = n->Check(*this, expected);
+        // Only a builtin receiver can supply the element type of a pending
+        // array. A read of it in a receiver's arguments is still a read.
+        if (!allowpending) RequireComplete(v.type, n->line);
         if (v.type == fntype && !Is<Ident>(n) && !Is<FunVal>(n))
             Error(n, "a function value must be a function name or block literal (§7.6); "
                      "evaluate runtime expressions separately");

@@ -215,12 +215,13 @@ inline FnValBind TypeCheck::LocalFnValue(const vector<SFunction *> &fns, FnSpec 
 
 inline Val TypeCheck::CheckUfcsCall(Call *c, Dot *d, TypeExpr *expected) {
     if (d->accessorowner) Error(d, "const for field accessor is not callable");
+    auto bd = LookupBuiltin(d->name);
     auto entry = MarkFlow();
     Val ov;
     {
         PathScope ps(*this, d->obj);
         Discovering discovering(*this, c);
-        ov = CheckV(d->obj, nullptr);
+        ov = CheckV(d->obj, nullptr, bd && (bd->flags & BF_MEMBER));
     }
     d->obj->exprtype = ov.type;
     auto rt = ov.type;
@@ -230,7 +231,6 @@ inline Val TypeCheck::CheckUfcsCall(Call *c, Dot *d, TypeExpr *expected) {
     // remaining builtins (a.f(b) is exactly f(a, b)). Only a member needs
     // an optional receiver narrowed first: the others take it as f(a, b)
     // takes a, so r.assert() is what narrows r (§3.8).
-    auto bd = LookupBuiltin(d->name);
     if (bd && (bd->flags & BF_MEMBER) && !(bd->flags & BF_PROPERTY) &&
         rt->kind == TY_ARRAY) {
         CheckWaitingArg(c, d->obj, &entry);
@@ -368,7 +368,6 @@ inline void TypeCheck::AddParamDefaults(Call *c, MatchInfo &best, vector<Node *>
                 PathScope ps(*this, d);
                 v = CheckV(argnodes[i], nullptr);
             }
-            RequireComplete(v.type, d->line);
             RefArg(argnodes[i], v);
             argnodes[i]->exprtype = v.type;
             vector<pair<string_view, TypeExpr *>> nobindings;
@@ -416,7 +415,7 @@ inline Val TypeCheck::ResolveCall(Call *c, vector<SFunction *> &cands, FnSpec *e
             Val v;
             {
                 PathScope ps(*this, a);
-                v = CheckV(a, nullptr);
+                v = CheckV(a, nullptr, nomatch != nullptr);
             }
             // A pending array (`var out = []`) is completed by the builtin
             // sharing this name (push, append, alloc_index, alloc_ref,
@@ -425,7 +424,6 @@ inline Val TypeCheck::ResolveCall(Call *c, vector<SFunction *> &cands, FnSpec *e
                 *nomatch = true;
                 return Val {};
             }
-            RequireComplete(v.type, a->line);
             RefArg(a, v);
             argnodes.push_back(a);
             a->exprtype = v.type;

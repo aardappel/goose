@@ -34,6 +34,7 @@ inline TypeCheck::LVal TypeCheck::CheckLValue(Node *n, const Assign *assign) {
         // constructed only by its own initializer (§11.1): before that has
         // run, no path may start at it, whether it reads or writes.
         if (vd->isglobal) RequireAssigned(vd, n);
+        if (!assign || assign->op != T_ASSIGN) RequireComplete(vd->type, n->line);
         if (deferbodies) NoteDeferMention(vd);
         id->vdef = vd;
         id->linearmove = false;
@@ -90,7 +91,6 @@ inline TypeCheck::LVal TypeCheck::CheckLValue(Node *n, const Assign *assign) {
         } else {
             if (lv.type->kind != TY_ARRAY)
                 Error(n, cat("cannot index a value of type ", TypeStr(lv.type)));
-            RequireComplete(lv.type, n->line);
             elem = lv.type->arr->sub;
         }
         if (ClassOf(elem) != SC_FIXED)
