@@ -96,6 +96,21 @@ int main(int argc, char **argv) {
         const string before = "fn a() -> i64 { 1 }\nfn b() -> i64 { 2 }\nfn caller() -> i64 { a() }\n";
         const string after = "fn a() -> i64 { 1 }\nfn b() -> i64 { 2 }\nfn caller() -> i64 { b() }\n";
         int failures = 0;
+        // Completed members of a broken extern block remain callable.
+        for (const string source : {
+                 "fn main() { foo(); }\nextern \"lib\" { fn foo();\n",
+                 "extern \"lib\" { fn foo(); } @\nfn main() { foo(); }\n" }) {
+            Server server(ExePath(argv[0]), argv[1]);
+            server.ws.Open(uri, source);
+            server.ws.Settle();
+            auto root = server.ws.FindRoot(PathKey(argv[2]));
+            Require(root && root->analysis && root->analysis->diags.size() == 1,
+                    "expected only the extern block's syntax error");
+            auto &ast = *root->analysis->ast;
+            auto &fns = ast.LookupFunctions("foo", "");
+            Require(fns.size() == 1 && find(ast.functions.begin(), ast.functions.end(), fns[0]) != ast.functions.end()
+                    && fns[0]->isextern && fns[0]->dylib == "lib", "lost the extern member");
+        }
         // Each query must settle on its own, including a newly added caller.
         for (int first = 0; first < 3; first++) {
             Server server(ExePath(argv[0]), argv[1]);

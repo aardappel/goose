@@ -862,8 +862,12 @@ struct Parser {
             // `extern` of its own, say): past it, or the error repeats.
             if (lex.attr.data() == memberp) NextSkipping();
         }
-        // Unless the skip of a lost member consumed the block's `}`.
-        if (lex.DepthBefore() > depth) Expect(T_RCURLY, "extern block");
+        // The completed members already stand in the namespace. Keep them
+        // through a missing closing brace or a lexer error just past it.
+        if (lex.DepthBefore() > depth)
+            ParseMembers(broken, depth, startp, [&](Ast::DeclMark &) {
+                Expect(T_RCURLY, "extern block");
+            });
     }
 
     FnDecl *ParseFnDecl(bool nested, const ExternPrefix *pre = nullptr) {
