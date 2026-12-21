@@ -204,6 +204,11 @@ static void FlatMap() {
     rm.reserve(1);
     auto rkept = &rm[key(0)];
     *rkept = 42;
+    try {
+        rm.reserve(SIZE_MAX / 2 + 1);
+        assert(false);
+    } catch (const length_error &) {}
+    assert(rm.size() == 1 && rm.find(key(0)) == rkept && *rkept == 42);
     rm.reserve(600);
     assert(rm.find(key(0)) == rkept && *rkept == 42);
     for (int i = 1; i < 600; i++) rm[key(i)] = i * 3;
