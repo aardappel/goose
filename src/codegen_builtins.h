@@ -576,50 +576,46 @@ inline vector<string> CodeGen::EmitBuiltin(Call *c, Dst d0) {
     }
 }
 
-// The bytes a literal of fixed type t stores, value-bearing ones only (pads
-// are skipped), when the literal and every part of it is a constant whose
-// image is known here; false otherwise.
-inline bool CodeGen::LiteralBytes(Node *n, TypeExpr *t, vector<uint8_t> &out) {
+// Check every value-bearing byte against the first one. A nested repeat
+// contributes the same bytes no matter how many times it is repeated.
+inline bool CodeGen::CheckFillBytes(Node *n, TypeExpr *t, int &byte) {
     if (!n || !t || !IsFix(t)) return false;
     auto put = [&](uint64_t v, int64_t size) {
-        for (int64_t i = 0; i < size; i++) out.push_back((uint8_t)(v >> (8 * i)));
+        for (int64_t i = 0; i < size; i++, v >>= 8) {
+            if (byte < 0) byte = (uint8_t)v;
+            if (byte != (uint8_t)v) return false;
+        }
+        return true;
     };
     if (Is<NullLit>(n)) {
         // The null of every optional reference is all zero bytes: a null
         // pointer, a fat reference's { 0, 0 }, a relative offset of 0.
         if (t->kind != TY_REF || !t->ref->optional) return false;
-        put(0, FixedSize(t));
-        return true;
+        return put(0, 1);
     }
     if (n->exprtype && !TEq(n->exprtype, t)) return false;
     switch (t->kind) {
         case TY_INT: {
             auto i = Is<IntLit>(n);
             if (!i || t->intstorage == IS_VARINT) return false;
-            put((uint64_t)i->val, IntSize(t->intstorage));
-            return true;
+            return put((uint64_t)i->val, IntSize(t->intstorage));
         }
         case TY_BOOL: {
             auto b = Is<BoolLit>(n);
-            if (!b) return false;
-            put(b->val ? 1 : 0, 1);
-            return true;
+            return b && put(b->val ? 1 : 0, 1);
         }
         case TY_FLT: {
             auto f = Is<FltLit>(n);
             if (!f) return false;
-            uint64_t bits = 0;
             if (t->fltstorage == FS_F32) {
                 auto v = (float)f->val;
                 uint32_t b32;
                 memcpy(&b32, &v, 4);
-                bits = b32;
-                put(bits, 4);
-            } else {
-                memcpy(&bits, &f->val, 8);
-                put(bits, 8);
+                return put(b32, 4);
             }
-            return true;
+            uint64_t bits;
+            memcpy(&bits, &f->val, 8);
+            return put(bits, 8);
         }
         case TY_STRUCT: {
             auto sl = Is<StructLit>(n);
@@ -632,8 +628,8 @@ inline bool CodeGen::LiteralBytes(Node *n, TypeExpr *t, vector<uint8_t> &out) {
                 // An omitted field is an optional reference left null.
                 if (!init) {
                     if (ft->kind != TY_REF || !ft->ref->optional) return false;
-                    put(0, FixedSize(ft));
-                } else if (!LiteralBytes(init, ft, out)) {
+                    if (!put(0, 1)) return false;
+                } else if (!CheckFillBytes(init, ft, byte)) {
                     return false;
                 }
             }
@@ -642,15 +638,10 @@ inline bool CodeGen::LiteralBytes(Node *n, TypeExpr *t, vector<uint8_t> &out) {
         case TY_ARRAY: {
             auto al = Is<ArrayLit>(n);
             if (!al || t->arr->akind != A_FIXED) return false;
-            auto k = ArrSize(t->arr);
-            if (al->fillval) {
-                for (int64_t e = 0; e < k; e++)
-                    if (!LiteralBytes(al->fillval, t->arr->sub, out)) return false;
-                return true;
-            }
-            if ((int64_t)al->elems.size() != k) return false;
+            if (al->fillval) return CheckFillBytes(al->fillval, t->arr->sub, byte);
+            if ((int64_t)al->elems.size() != ArrSize(t->arr)) return false;
             for (auto e : al->elems)
-                if (!LiteralBytes(e, t->arr->sub, out)) return false;
+                if (!CheckFillBytes(e, t->arr->sub, byte)) return false;
             return true;
         }
         default: return false;
@@ -660,11 +651,8 @@ inline bool CodeGen::LiteralBytes(Node *n, TypeExpr *t, vector<uint8_t> &out) {
 // Whether every value-bearing byte a fill of literal n stores into slots of
 // type t is the same byte, which a memset can then write.
 inline bool CodeGen::UniformFillByte(Node *n, TypeExpr *t, int &byte) {
-    vector<uint8_t> img;
-    if (!LiteralBytes(n, t, img) || img.empty()) return false;
-    for (auto b : img) if (b != img[0]) return false;
-    byte = img[0];
-    return true;
+    byte = -1;
+    return CheckFillBytes(n, t, byte) && byte >= 0;
 }
 
 // The element `n` a push or an alloc adds to an array of `elem`, as far as
