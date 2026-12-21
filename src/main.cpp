@@ -277,7 +277,8 @@ void ParseProgram(Ast &ast, const string &rootpath, const vector<string> &stdlib
         return (int)ast.packages.size() - 1;
     };
     vector<pair<string, int>> queue = { { rootpath, 0 } };   // (path, its package).
-    set<string> loaded = { rootpath };
+    // Keep the first spelling for diagnostics and for every edge to the file.
+    map<string, string> loaded = { { PathKey(rootpath), rootpath } };
     map<string, int> fileof;                 // Resolved path -> index in ast.sources.
     vector<vector<string>> importsof;        // Per source, the paths it imports.
     // An imported file's first import, where an error opening it is.
@@ -447,9 +448,10 @@ void ParseProgram(Ast &ast, const string &rootpath, const vector<string> &stdlib
                         }
                     }
                 }
-                importsof[fileidx].push_back(imppath);
-                ast.imports.push_back({ imp.line, imp.end, imppath });
-                if (loaded.insert(imppath).second) {
+                auto [entry, first] = loaded.try_emplace(PathKey(imppath), imppath);
+                importsof[fileidx].push_back(entry->second);
+                ast.imports.push_back({ imp.line, imp.end, entry->second });
+                if (first) {
                     queue.push_back({ imppath, imppkg });
                     importedat.emplace(imppath, make_pair(filename, imp));
                 }

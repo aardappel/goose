@@ -222,21 +222,6 @@ inline string UriOfPath(const string &path) {
     return s;
 }
 
-// A path as the compiler names a file, absolute with forward slashes and
-// no `.` or `..` components, and the key two spellings of one file share:
-// the same, in lower case on Windows, whose file names are not case
-// sensitive.
-inline string CanonicalPath(const string &path) {
-    return ForwardSlashes(AbsolutePath(path));
-}
-inline string PathKey(const string &path) {
-    auto key = CanonicalPath(path);
-    #ifdef _WIN32
-        for (auto &c : key) c = (char)tolower((uint8_t)c);
-    #endif
-    return key;
-}
-
 // --- text positions -----------------------------------------------------------
 
 // A UTF-8 sequence's length from its lead byte; a stray continuation byte

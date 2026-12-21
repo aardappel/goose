@@ -22,6 +22,21 @@ inline string ForwardSlashes(string path) {
 }
 
 // `dir` absolute, with forward slashes and one trailing slash.
+// A path as the compiler names a file, absolute with forward slashes and
+// no `.` or `..` components, and the key two spellings of one file share:
+// the same, in lower case on Windows, whose file names are not case
+// sensitive.
+inline string CanonicalPath(const string &path) {
+    return ForwardSlashes(AbsolutePath(path));
+}
+inline string PathKey(const string &path) {
+    auto key = CanonicalPath(path);
+    #ifdef _WIN32
+        for (auto &c : key) c = (char)tolower((uint8_t)c);
+    #endif
+    return key;
+}
+
 inline string PackageDir(const string &dir) {
     auto abs = ForwardSlashes(AbsolutePath(dir));
     while (abs.size() > 1 && abs.back() == '/') abs.pop_back();
