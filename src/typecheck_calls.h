@@ -1482,6 +1482,7 @@ inline Val TypeCheck::TryDispatch(Call *c, vector<SFunction *> &cands, FnSpec *e
             armvals[found] = DecayRef(armvals[found]);
         RestoreFlow(argsflow);
         auto spec = GetOrCreateSpec(mi, armvals, c);
+        if (linearused && (spec->fillslinear || spec->inprogress)) NoteLinearFill(c);
         ApplyCalleeShrinks(c, spec, armvals, name, argnodes);
         ApplyCalleeGrows(c, spec, armvals, name);
         auto flow = SaveFlow();
