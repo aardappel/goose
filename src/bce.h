@@ -2360,24 +2360,21 @@ struct BCE {
                 terms[k] = islen ? (moved ? Term {} : ArgLenTerm(an[j], slens[j])) : ints[j];
             }
             auto anyfinite = false;
+            vector<Base> to;
+            to.reserve(n - 1);
             for (auto x = 0; x < n; x++) {
-                vector<Base> to;
-                vector<int> ys;
+                to.clear();
                 if (terms[x].ok)
                     for (auto y = 0; y < n; y++)
-                        if (y != x && terms[y].ok) {
-                            to.push_back(terms[y].b);
-                            ys.push_back(y);
-                        }
+                        if (y != x && terms[y].ok) to.push_back(terms[y].b);
                 auto d = to.empty() ? small_vector<int64_t, 4> {} : DistsFrom(terms[x].b, to);
+                size_t next = 0;
                 for (auto y = 0; y < n; y++) {
                     if (y == x) continue;
                     auto &cell = S.c[x * n + y];
-                    auto cv = INF;
-                    auto yit = std::find(ys.begin(), ys.end(), y);
+                    auto cv = terms[x].ok && terms[y].ok ? d[next++] : INF;
                     // `bx <= by + d` for the bases is `X - offx <= Y - offy + d`.
-                    if (yit != ys.end() && d[yit - ys.begin()] != INF)
-                        cv = SatAdd(d[yit - ys.begin()], terms[x].off - terms[y].off);
+                    if (cv != INF) cv = SatAdd(cv, SatSub(terms[x].off, terms[y].off));
                     if (cv > cell) cell = cv;
                     if (cell != INF) anyfinite = true;
                 }
