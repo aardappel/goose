@@ -254,6 +254,11 @@ inline Val ArrayLit::Check(TypeCheck &tc, TypeExpr *expected) {
             tc.NoUntypedEmptyArray(ev, fillval, "the array literal around it");
             elem = ev.type;
         }
+        // A fill evaluates its operand once even at count zero (§4.2).
+        if (cnt != 1 && tc.HoldsLinear(elem) && !tc.HoldsNothing(fillval))
+            tc.Error(fillval, cat("an array fill of ", cnt, " elements would ",
+                                  cnt ? "copy" : "drop", " a linear value of type ",
+                                  tc.TypeStr(elem), " (§5.5): supply each element separately"));
         if (cnt) tc.NoteLitElem(deep, fillval, ev, elem);
         noteelem(ev);
         if (wantcount >= 0 && cnt != wantcount)
