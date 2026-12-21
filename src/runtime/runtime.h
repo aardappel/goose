@@ -289,8 +289,8 @@ static GS_NOINLINE void gs_coro_scribble(void) {
    highest level built: 0 just the baseline, 1 adds an AVX2 version (with
    FMA, BMI1, BMI2, LZCNT and POPCNT, which the check below asks for one by
    one), 2 an AVX-512 one as well (F, BW, CD, DQ and VL: x86-64-v4). The
-   versions are built by clang on x86-64, through its target attribute and
-   inline assembly for cpuid; the contraction pragma above keeps their float
+   versions are built by clang and gcc on x86-64, through their target attribute
+   and inline assembly for cpuid; the contraction pragma above keeps their float
    results the baseline's, though both have FMA: only math's mul_add uses
    it (GS_MUL_ADD_MODE, below). Elsewhere the versions are left out, and so
    is the choice. -DGS_SIMD=0 or 1 lowers the level; nothing raises it. */
@@ -326,7 +326,8 @@ typedef float gs_vf32_16 __attribute__((vector_size(64), aligned(1), may_alias))
 #define GS_VEC 0
 #endif
 
-#if defined(__clang__) && (defined(__x86_64__) || defined(_M_X64)) && !defined(__TINYC__)
+#if (defined(__clang__) || (defined(__GNUC__) && __GNUC__ >= 9)) && \
+    (defined(__x86_64__) || defined(_M_X64)) && !defined(__TINYC__)
 #ifndef GS_SIMD
 #define GS_SIMD 2
 #endif

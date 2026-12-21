@@ -324,8 +324,8 @@ R"GSRT(/* simd functions (§7.12): the compiler writes each one's body once per
    highest level built: 0 just the baseline, 1 adds an AVX2 version (with
    FMA, BMI1, BMI2, LZCNT and POPCNT, which the check below asks for one by
    one), 2 an AVX-512 one as well (F, BW, CD, DQ and VL: x86-64-v4). The
-   versions are built by clang on x86-64, through its target attribute and
-   inline assembly for cpuid; the contraction pragma above keeps their float
+   versions are built by clang and gcc on x86-64, through their target attribute
+   and inline assembly for cpuid; the contraction pragma above keeps their float
    results the baseline's, though both have FMA: only math's mul_add uses
    it (GS_MUL_ADD_MODE, below). Elsewhere the versions are left out, and so
    is the choice. -DGS_SIMD=0 or 1 lowers the level; nothing raises it. */
@@ -363,7 +363,8 @@ typedef float gs_vf32_16 __attribute__((vector_size(64), aligned(1), may_alias))
 #endif
 
 )GSRT"
-R"GSRT(#if defined(__clang__) && (defined(__x86_64__) || defined(_M_X64)) && !defined(__TINYC__)
+R"GSRT(#if (defined(__clang__) || (defined(__GNUC__) && __GNUC__ >= 9)) && \
+    (defined(__x86_64__) || defined(_M_X64)) && !defined(__TINYC__)
 #ifndef GS_SIMD
 #define GS_SIMD 2
 #endif
@@ -4462,6 +4463,11 @@ R"GSRT(/* math's sqrt (stdlib/math.goose). Goose has no errno, and C's sqrt has 
 #ifdef GS_SQRT_NO_ERRNO
 static double gs_sqrt(double x) { return __builtin_elementwise_sqrt(x); }
 static float gs_sqrtf(float x) { return __builtin_elementwise_sqrt(x); }
+#elif defined(__GNUC__) && !defined(__TINYC__)
+__attribute__((const)) double sqrt(double);
+__attribute__((const)) float sqrtf(float);
+static inline double gs_sqrt(double x) { return sqrt(x); }
+static inline float gs_sqrtf(float x) { return sqrtf(x); }
 #else
 static double gs_sqrt(double x) { return sqrt(x); }
 static float gs_sqrtf(float x) { return sqrtf(x); }

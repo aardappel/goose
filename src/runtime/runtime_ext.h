@@ -57,6 +57,11 @@ static uint8_t gs_ffi_bytes(uint64_t p, int64_t n, gs_rref out) {
 #ifdef GS_SQRT_NO_ERRNO
 static double gs_sqrt(double x) { return __builtin_elementwise_sqrt(x); }
 static float gs_sqrtf(float x) { return __builtin_elementwise_sqrt(x); }
+#elif defined(__GNUC__) && !defined(__TINYC__)
+__attribute__((const)) double sqrt(double);
+__attribute__((const)) float sqrtf(float);
+static inline double gs_sqrt(double x) { return sqrt(x); }
+static inline float gs_sqrtf(float x) { return sqrtf(x); }
 #else
 static double gs_sqrt(double x) { return sqrt(x); }
 static float gs_sqrtf(float x) { return sqrtf(x); }
