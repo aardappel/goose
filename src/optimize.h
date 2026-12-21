@@ -311,6 +311,18 @@ struct Optimizer {
     Node *RestoreType(Node *v, TypeExpr *to);
     Node *TryInline(Call *c);   // Defined after Inliner below.
 
+    // A check in an inlined helper can have a source location outside the
+    // checkfree function. BCE follows the enclosing InlineBlocks for these
+    // checks and for calls that still have their own bodies (§7.14).
+    static bool NeedsCheckfreeScope(Node *n) {
+        if (!n) return false;
+        if (Is<Call>(n) || Is<Index>(n) || Is<SliceExpr>(n)) return true;
+        if (auto ac = Is<AsCast>(n); ac && ac->totype->ix) return true;
+        auto found = false;
+        RunChildren(n, [&](Node *ch) { found = found || NeedsCheckfreeScope(ch); });
+        return found;
+    }
+
     // C nesting. Codegen opens a C block for every Block -- a function or
     // inlined body, an arm, a loop body -- but the then-block of a flat if
     // (IfExpr::flat), whose contents go in the block the if is in, which
@@ -973,14 +985,18 @@ inline Node *Optimizer::TryInline(Call *c) {
     // its other mode. Unwrapping a numeric tail without that conversion would
     // lose it: codegen takes an operator's type from the operand's exprtype,
     // so `narrow_u8() + wide` would compute at u8 after inlining.
+    auto unwrap = [&](Node *v) -> Node * {
+        if (K->sf->checkfree && NeedsCheckfreeScope(v)) return ib;
+        return RestoreType(v, c->exprtype);
+    };
     if (body->stmts.empty() && body->tail && !ReturnsTo(body->tail, K->sf))
-        if (auto v = RestoreType(body->tail, c->exprtype)) return v;
+        if (auto v = unwrap(body->tail)) return v;
     if (body->stmts.empty() && !body->tail) return EmptyBlock(c);
     if (body->stmts.size() == 1 && !body->tail) {
         if (auto r = Is<Return>(body->stmts[0]); r && r->target == K->sf) {
             if (r->vals.empty()) return EmptyBlock(c);
             if (r->vals.size() == 1 && !ReturnsTo(r->vals[0], K->sf))
-                if (auto v = RestoreType(r->vals[0], c->exprtype)) return v;
+                if (auto v = unwrap(r->vals[0])) return v;
         }
     }
     return ib;
