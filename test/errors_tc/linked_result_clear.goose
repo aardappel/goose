@@ -1,4 +1,3 @@
-// xfail: accepts-invalid
 // error: cannot clear second.text while s is still used
 // next_text returns a slice of the buffer its argument links to, so s views second.text across the clear (§5.1).
 root struct Buffer { next: Buffer&?, text: u8[>..] }
