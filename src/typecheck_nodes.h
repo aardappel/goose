@@ -144,6 +144,7 @@ inline Val Ident::Check(TypeCheck &tc, TypeExpr *) {
             }
         }
         v.basevar = vd;
+        tc.NoteOuterRead(vd);
         tc.ParCapture(vd, v, this);
         return v;
     }

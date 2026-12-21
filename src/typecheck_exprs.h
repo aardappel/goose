@@ -59,6 +59,7 @@ inline TypeCheck::LVal TypeCheck::CheckLValue(Node *n, const Assign *assign) {
         lv.copyof = vd->copybind ? vd : nullptr;
         lv.reusable = vd->reusable;
         lv.basevar = vd;
+        NoteOuterRead(vd);
         ParCaptureLV(vd, lv, n);
         n->exprtype = vd->type;
         if (IsRefOrSlice(lv.type)) {

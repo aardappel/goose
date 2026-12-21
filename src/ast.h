@@ -2776,6 +2776,11 @@ struct FnSpec {
     // recursive cycle in progress sees the member's effects so far.
     int effects = 0;
     set<VarDef *> outerwrites;
+    // The variables outside its own activation that the body or a callee
+    // names at all (TypeCheck::NoteOuterRead), a global of `const` type
+    // left out: what a par for body reads through a call, which may be
+    // nothing its iterations write.
+    set<VarDef *> outerreads;
     // The body, or a callee's, holds a call no inliner removes: to a
     // recursive fn, to a simd fn's dispatch, or one dispatched over an
     // enum's variants (TypeCheck::NoteOpaque). The body of a simd for is

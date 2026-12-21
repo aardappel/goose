@@ -158,7 +158,9 @@ below).
 
 ### Two arrays
 
-An array the iterations write is read only at the iteration's own index.
+An array the iterations write is read only at the iteration's own index,
+by the body and by any function it calls: a helper that reads a captured
+array or a global is that read, made where the helper is called.
 Any other array may be read anywhere, at `src[i - 1]` or `table[k]`, as
 long as it is a different array. Two local arrays are known to be
 different. Two parameters are not: they may be the same array, or two

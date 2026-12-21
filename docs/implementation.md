@@ -6704,8 +6704,12 @@ A marked loop (spec §11.3, `ForLoop::par`) is checked by the rules in
   specialization as the bodies are checked (`FnSpec::effects`, the builtins
   and externs called, variable-size locals and temporaries; and
   `FnSpec::outerwrites`, the free variables and globals a body or its
-  callees write, from `NoteWrite` at every write site), and `CheckParBody`
-  walks the body for its own effects and its callees' summaries. The race
+  callees write, from `NoteWrite` at every write site; `FnSpec::outerreads`,
+  those they name at all, from `NoteOuterRead` at every identifier, a
+  `const` global left out), and `CheckParBody` walks the body for its own
+  effects and its callees' summaries, a callee's outer reads becoming free
+  uses of the body at the call (`ParBody::readvia` keeps the callee for the
+  message). The race
   check keeps every mention of a captured variable that is not at the loop
   variable's index, a chunk at it, or a length (`freeuses`), and after the
   body compares their roots with the roots the body wrote (`MayAlias`): two

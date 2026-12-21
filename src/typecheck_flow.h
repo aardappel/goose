@@ -4049,6 +4049,15 @@ inline void TypeCheck::NoteWrite(const Roots &r, VarDef *basevar) {
     outer(basevar);
 }
 
+// A mention of a variable that is not the specialization's own: a free
+// variable of a nested function, or a global whose contents can change. A
+// marked loop's body that calls the function reads it there (CheckParBody).
+inline void TypeCheck::NoteOuterRead(VarDef *vd) {
+    auto sp = CurRealFrame().spec;
+    if (!sp || !vd || IsTemp(vd)) return;
+    if (vd->isglobal ? !(vd->type && vd->type->cq) : vd->ownerspec != sp) sp->outerreads.insert(vd);
+}
+
 inline void TypeCheck::NoteEffect(int bits) {
     if (!bits) return;
     if (auto sp = CurRealFrame().spec) sp->effects |= bits;
@@ -4067,6 +4076,8 @@ inline void TypeCheck::PropagateEffects(FnSpec *callee) {
     sp->opaque = sp->opaque || callee->opaque;
     for (auto v : callee->outerwrites)
         if (v->isglobal || v->ownerspec != sp) sp->outerwrites.insert(v);
+    for (auto v : callee->outerreads)
+        if (v->isglobal || v->ownerspec != sp) sp->outerreads.insert(v);
 }
 
 // Whether the storage rooted at a and at b can be one: two parameter
@@ -4196,6 +4207,13 @@ inline void TypeCheck::CheckParBody(ForLoop *x, ParBody &pb) {
                         Error(n, cat(k->sf->name, " writes ", v->name, ", which the enclosing ",
                                      owner(v), " owns: the iterations of a ", what,
                                      " write only what they own (§11.3)"));
+                // What the callee names of the captured variables and the
+                // globals, the body reads at the call, at any index.
+                for (auto v : k->outerreads)
+                    if (ParCaptured(v)) {
+                        pb.freeuses[v].push_back(n);
+                        pb.readvia[n] = k;
+                    }
             };
             callee(c->spec);
             for (auto d : c->dispatch) callee(d);
@@ -4322,20 +4340,26 @@ inline void TypeCheck::CheckParBody(ForLoop *x, ParBody &pb) {
         } else {
             roots.push_back(v);
         }
+        // A use that is a call: the function called names the variable.
+        auto via = pb.readvia.find(uses[0]);
+        auto subject = via == pb.readvia.end()
+                           ? string(v->name) : cat(via->second->sf->name, " reads ", v->name, ", which");
+        auto remedy = via == pb.readvia.end()
+                          ? "read it only at the iteration's index, or take what you need from it "
+                            "before the loop"
+                          : "hand it what the iteration owns, or take what it needs before the loop";
         for (auto w : written)
             for (auto r : roots) {
                 if (!MayAlias(r, w)) continue;
                 if (r == w)
-                    Error(uses[0], cat(v->name, " is storage the iterations of this ", what,
-                                       " write (§11.3): read it only at the iteration's index, "
-                                       "or take what you need from it before the loop"));
+                    Error(uses[0], cat(subject, " is storage the iterations of this ", what,
+                                       " write (§11.3): ", remedy));
                 auto both = IsClassRoot(r) && IsClassRoot(w);
-                Error(uses[0], cat(v->name, " may alias ", ClassParamName(w),
+                Error(uses[0], cat(subject, " may alias ", ClassParamName(w),
                                    ", which the iterations of this ", what, " write (§11.3): ",
                                    both ? "declare one of the two parameters distinct (§7.1), "
                                         : globalfix(r, w, IsClassRoot(r)),
-                                   "read it only at the iteration's index, or take what you "
-                                   "need from it before the loop"));
+                                   remedy));
             }
     }
     // A read through a reference or slice loaded out of storage reaches

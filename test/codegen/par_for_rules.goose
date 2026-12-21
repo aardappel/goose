@@ -113,6 +113,17 @@ fn smooth_twice(out: distinct f32[:], tmp: distinct f32[:], src: const f32[:]) {
     smooth(out, tmp);
 }
 
+// What a function called from the body names of the captured variables,
+// the body reads: here an array no iteration writes.
+fn offsets(out: distinct i64[:], xs: const i64[:]) {
+    fn total() -> i64 {
+        var s = 0;
+        for x in xs { s += x; }
+        return s;
+    }
+    par for i in out.len { out[i] = total() + i; }
+}
+
 fn main() {
     var fs: f32[>..] = [1.0, 2.0, 3.0, 4.0];
     scale(fs, 0.5);
@@ -160,4 +171,8 @@ fn main() {
     var tmp: f32[>..] = [0.0, 0.0, 0.0, 0.0];
     smooth_twice(sm, tmp, fs);
     print(tmp, " ", sm);
+
+    var offs: i64[>..] = [0, 0, 0];
+    offsets(offs, xs);
+    print(offs);
 }

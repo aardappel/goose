@@ -406,6 +406,9 @@ struct TypeCheck {
         // function's or the program's storage (ParLoaded), by the roots they
         // may point into: free uses of those roots.
         map<VarDef *, vector<Node *>> loadeduses;
+        // The free uses that are calls, by the function that names the
+        // variable (FnSpec::outerreads), for the diagnostics.
+        map<Node *, FnSpec *> readvia;
         // What the iterations own of the captured arrays (§11.3): the
         // element at the iteration's index (`a[i]`, the loop's own `for &x`)
         // or the chunk at it. Ownership is of one array's own storage, so
@@ -484,6 +487,7 @@ struct TypeCheck {
     [[noreturn]] void ParAssignRefused(Node *at, VarDef *vd, bool floatshape);
     static bool ReducibleVar(const VarDef *vd);
     void NoteWrite(const Roots &r, VarDef *basevar);
+    void NoteOuterRead(VarDef *vd);
     void NoteEffect(int bits);
     void PropagateEffects(FnSpec *callee);
     void NoteOpaque();
