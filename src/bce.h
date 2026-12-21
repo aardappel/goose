@@ -3972,6 +3972,12 @@ inline void Dot::BceMark(BCE &b) {
 
 inline void Call::BceMark(BCE &b) {
     for (auto p : fvparams) b.NoteOwn(p);
+    if (builtin == B_REPLACE) {
+        // An exchanged integer can change independently of the explicit
+        // assignments the loop and unsigned-range prescans recognize.
+        auto place = ArgNodes()[0];
+        if (Is<Ident>(place) && place->exprtype && place->exprtype->kind == TY_INT) b.MarkAddr(place);
+    }
     if (!fmtspecs.empty()) {
         auto writesref = false;
         for (auto &fs : fmtspecs) {
@@ -4191,8 +4197,9 @@ inline void BceUnknownWrite(BCE &b, Node *lval) {
         auto v = id->vdef;
         if (!v) return;
         auto t = v->type;
-        if (t && t->kind == TY_SLICE) b.SlotWriteKill(BCE::UK_OWNED, v);
-        else if (t && t->kind != TY_FLT && t->kind != TY_BOOL && t->kind != TY_INT)
+        if (t && t->kind == TY_INT) b.VarKillWrite(v);
+        else if (t && t->kind == TY_SLICE) b.SlotWriteKill(BCE::UK_OWNED, v);
+        else if (t && t->kind != TY_FLT && t->kind != TY_BOOL)
             b.StorageWriteKill(BCE::UK_OWNED, v, v);
         return;
     }
