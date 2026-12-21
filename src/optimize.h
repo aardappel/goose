@@ -277,7 +277,7 @@ struct Optimizer {
     // ------------------------------------------------------------------
     // Write/address analysis. Writes through references and member growth ops
     // don't need tracking here: only scalar variables are ever propagated,
-    // and a reference to a scalar requires an explicit &x (counted below).
+    // and a scalar passed by address is counted below.
 
     void Analyze(Node *n) {
         if (!n) return;
@@ -289,9 +289,13 @@ struct Optimizer {
             if (u->op == T_BITAND)
                 if (auto id = Is<Ident>(u->child)) if (id->vdef) facts[id->vdef].addrof++;
         } else if (auto c = Is<Call>(n)) {
+            auto an = c->ArgNodes();
+            // replace takes the address of its first argument, even for
+            // a scalar handle, without an explicit & in the source.
+            if (c->builtin == B_REPLACE)
+                if (auto id = Is<Ident>(an[0]); id && id->vdef) facts[id->vdef].addrof++;
             // A format overload taking by reference a variable print, str or
             // format renders is handed the variable (§3.7), as `&x` would be.
-            auto an = c->ArgNodes();
             for (size_t k = 0; k < an.size(); k++)
                 if (auto id = Is<Ident>(an[k]); id && id->vdef && HookedByRef(c, k))
                     facts[id->vdef].addrof++;
