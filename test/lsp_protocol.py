@@ -1761,10 +1761,13 @@ def check_buffer_imports(exe, base):
         try:
             client.request("initialize", {"capabilities": {}, "initializationOptions": options})
             client.send("initialized", {}, request=False)
-            for path, body in ((module, declaration), (root, text)):
+            doc = {"textDocument": {"uri": uri_of(root)}}
+            for path, body in ((root, text), (module, declaration)):
                 client.send("textDocument/didOpen", {"textDocument": {
                     "uri": uri_of(path), "languageId": "goose", "version": 1, "text": body}}, request=False)
-            doc = {"textDocument": {"uri": uri_of(root)}}
+                # Settle the import before the unsaved module appears.
+                if path == root:
+                    client.request("textDocument/documentSymbol", doc)
             target = client.request("textDocument/definition", {**doc, "position": {"line": 0, "character": 7}})
             errors = [d for d in client.published.get(uri_of(root).lower(), []) if d.get("severity") == 1]
             if case == "package":
@@ -1772,6 +1775,13 @@ def check_buffer_imports(exe, base):
                     raise RuntimeError(f"unsaved package conflict was not diagnosed: {errors}")
             elif errors or not target or target["uri"].lower() != uri_of(module).lower():
                 raise RuntimeError(f"{case} buffer import: errors={errors}, definition={target}")
+            client.send("textDocument/didClose", {"textDocument": {"uri": uri_of(module)}}, request=False)
+            target = client.request("textDocument/definition", {**doc, "position": {"line": 0, "character": 7}})
+            if target and target["uri"].lower() == uri_of(module).lower():
+                raise RuntimeError(f"{case} import still resolves to the closed buffer")
+            if case == "package" and any("is both a file" in d["message"]
+                                         for d in client.published.get(uri_of(root).lower(), [])):
+                raise RuntimeError("unsaved package conflict persisted after closing the buffer")
         finally:
             client.request("shutdown", None)
             client.send("exit", request=False)
