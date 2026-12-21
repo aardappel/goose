@@ -1029,12 +1029,12 @@ inline void Assign::CgStmt(CodeGen &cg) {
     // where the RHS runs statements that could change it. Aggregates use
     // the ordinary elementwise lowering, with both operands evaluated
     // before writing any member of the destination.
-    // A yield in the RHS leaves no C local behind it, and its target is a
-    // local of the coroutine (TypeCheck::CheckSuspension), which nothing
-    // changes while it is suspended and the resume loads again.
+    // A yielding RHS keeps this snapshot in the frame at each suspension
+    // (TypeCheck::CheckSuspension), independently of the target itself.
     if (op != T_ASSIGN) {
         assert(lv.val);
-        auto old = cg.HasStmts(rhs) && !yields ? cg.Snapshot(lv.t, lv.s) : lv.s;
+        auto old = cg.HasStmts(rhs) ? cg.Snapshot(lv.t, lv.s) : lv.s;
+        if (coroold) cg.vnames[coroold] = old;
         if (lv.t->kind == TY_STRUCT || lv.t->kind == TY_ARRAY) {
             auto r = cg.GenPureVal(rhs);
             cg.GenElemwiseInto(lv.t, op, line, old, r, lv.s, false,

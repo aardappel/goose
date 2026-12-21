@@ -1244,6 +1244,7 @@ inline Node *VarDecl::Cp1(Inliner &inl) const {
 inline Node *Assign::Cp1(Inliner &inl) const {
     auto c = inl.ast.New<Assign>(line, op, inl.Cp(lval), inl.Cp(rhs));
     c->pointee = pointee;
+    c->coroold = inl.Remap(coroold);
     return c;
 }
 

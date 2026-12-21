@@ -436,9 +436,9 @@ inline void TypeCheck::CheckSuspension(Yield *y) {
     // R2 and R8: what the statement evaluated before this point and has
     // not used yet would have to be kept across the suspension.
     auto &path = cur.nodepath;
-    // Locals a statement around this point reads once the coroutine is
-    // resumed, without naming them after it: `acc += yield x`.
-    vector<VarDef *> readafter;
+    // A compound assignment reads its target before the right operand,
+    // which can itself write the target on either side of the suspension.
+    vector<VarDef *> olds;
     for (size_t k = 0; k + 1 < path.size(); k++) {
         auto &e = path[k];
         if (e.frame != fi) continue;
@@ -481,12 +481,18 @@ inline void TypeCheck::CheckSuspension(Yield *y) {
             auto id = Is<Ident>(a->lval);
             ok = idx == 1 && id && id->vdef && !id->vdef->isglobal && id->vdef->type &&
                  id->vdef->type->kind != TY_REF;
-            // A compound one reads its target once the coroutine is resumed
-            // (Assign::CgStmt), which is its value from before for a local,
-            // and not for a parameter, which the frame's owner may write.
             if (ok && a->op != T_ASSIGN) {
                 ok = id->vdef->coroparam < 0;
-                readafter.push_back(id->vdef);
+                if (ok && !a->coroold) {
+                    auto v = a->coroold = ast.NewVarDef();
+                    v->name = "assign#old";
+                    v->line = a->line;
+                    v->type = id->vdef->type;
+                    v->ownerspec = spec;
+                    v->depth = id->vdef->depth;
+                    v->assigned = v->maybeassigned = true;
+                }
+                if (ok) olds.push_back(a->coroold);
             }
             // A return's value on its way into the frame (CheckCoroReturn):
             // the slot is a path from the frame every resume is given.
@@ -540,8 +546,7 @@ inline void TypeCheck::CheckSuspension(Yield *y) {
             continue;
         }
         if (!v->assigned) continue;
-        if (!UsedAfter(v) && find(readafter.begin(), readafter.end(), v) == readafter.end())
-            continue;
+        if (!UsedAfter(v)) continue;
         if (ZeroSizeKind(v->type)) continue;
         auto t = v->type;
         // A frame keeps no linear value, and so no slot that could hold
@@ -582,6 +587,10 @@ inline void TypeCheck::CheckSuspension(Yield *y) {
                                  "it in by reference"));
             }
         }
+        CoroSlot(spec, v, y);
+        keep(v, false);
+    }
+    for (auto v : olds) {
         CoroSlot(spec, v, y);
         keep(v, false);
     }
