@@ -425,12 +425,19 @@ inline DeclarationEdit EditOfFix(const Analysis &an, const Diagnostic::Fix &fix)
     auto decl = file.At(at.start);
     auto vd = decl ? Is<VarDecl>(decl->node) : nullptr;
     if (!vd || vd->isvar || vd->isconst || vd->names.empty()) return {};
-    auto off = an.OffsetOfView(at.fileidx, vd->names[0]);
-    if (off < 0) return {};
-    // Only blanks and comments lie between the `let` and the first name.
-    at.start = file.text.text.rfind("let", (size_t)off);
-    if (at.start == string_view::npos) return {};
-    return { at, 3, "var", "Change `let` to `var`" };
+    auto start = file.text.OffsetOf(vd->line.line, vd->line.col);
+    auto end = an.OffsetOfView(at.fileidx, vd->names[0]);
+    if (start < 0 || end < start) return {};
+    // The declaration may start with reusable[] and comments can contain "let".
+    string_view text = file.text.text;
+    for (auto i = (size_t)start; i + 3 <= (size_t)end;) {
+        if (text.substr(i, 3) == "let") {
+            at.start = i;
+            return { at, 3, "var", "Change `let` to `var`" };
+        }
+        i = max(i + 1, SkipCommentOrLiteral(text, i));
+    }
+    return {};
 }
 
 // One text edit, as the protocol has it.

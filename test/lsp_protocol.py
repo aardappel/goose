@@ -1366,7 +1366,7 @@ def check_editor_features(client, fixtures, open_fixture, queries, fail):
     with tempfile.TemporaryDirectory() as qdir:
         qroot = Path(qdir)
         lib_p, app_p = qroot / "qf_lib.goose", qroot / "qf_app.goose"
-        lib_src = "let shared_count = 1;\n"
+        lib_src = "let /* let this be shared */ shared_count = 1;\n"
         app_src = "import qf_lib;\nfn main() {\n    shared_count = 2;\n    print(shared_count);\n}\n"
         lib_p.write_text(lib_src, encoding="utf-8")
         app_p.write_text(app_src, encoding="utf-8")
