@@ -244,7 +244,11 @@ inline void DumpBlockBody(string &s, const Block *b, int ind) {
     for (auto st : b->stmts) {
         NL(s, ind + 1);
         st->Dump(s, ind + 1);
-        if (!EndsInBlock(st)) s += ";";
+        // A final expression statement needs its semicolon even after a
+        // closing brace: without it the expression supplies the block's value.
+        if (!EndsInBlock(st) || (!b->tail && st == b->stmts.back() && !Is<FnDecl>(st) &&
+                                 !Is<ConstFor>(st) && !Is<ConstIf>(st) && !Is<Defer>(st)))
+            s += ";";
     }
     if (b->tail) {
         NL(s, ind + 1);
