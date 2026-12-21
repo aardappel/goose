@@ -239,6 +239,11 @@ def check_diagnostics_json(exe, base):
         # Nothing to report, and an error with no place in the program.
         diags, err = both("ok.goose", "fn main() { print(1); }\n")
         require(diags == [] and err == "", "a program with nothing to report", err)
+        tc.write_text(root / "setting.build", r'c_headers = ["a.h\0extra"];')
+        diags, err = both("setting.goose", "fn main() {}\n")
+        require(len(diags) == 1 and "setting.build" in err and
+                "a build setting cannot contain a NUL character" in err,
+                "a NUL in a build setting", err)
         diags, err = both("missing.goose")
         require(len(diags) == 1 and "line" not in diags[0] and "file" not in diags[0] and
                 diags[0]["message"].startswith("cannot open file") and

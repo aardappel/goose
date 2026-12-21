@@ -77,6 +77,8 @@ inline BuildValue ParseBuildValue(Lexer &lex) {
     BuildValue v;
     switch (lex.tok) {
         case T_STRLIT:
+            if (lex.sval.find('\0') != string::npos)
+                lex.Error("a build setting cannot contain a NUL character");
             v.kind = BuildValue::STR;
             v.s = lex.sval;
             lex.Next();
