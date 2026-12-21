@@ -215,36 +215,63 @@ inline string VsInstallDir() {
     return found;
 }
 
-// Imports the environment vcvars64.bat sets up (PATH, INCLUDE, LIB, ...)
-// into this process, so that cl and link work from here on. Running the
-// batch file costs a second or two, so what it printed is kept under
-// GOOSE_HOME against the file's path and modification time; `refresh`
-// ignores that. False when there is no Visual Studio with a C++ toolset.
+// Keep only the search directories added by vcvars. The rest belong to
+// the invoking shell and can be different on the next build.
+inline string VcvarsAdditions(const string &paths, const string &inherited) {
+    auto each = [](const string &s, auto f) {
+        for (size_t i = 0; i < s.size();) {
+            auto e = s.find(';', i);
+            if (e == string::npos) e = s.size();
+            if (e > i) f(s.substr(i, e - i));
+            i = e + 1;
+        }
+    };
+    set<string> seen;
+    each(inherited, [&](const string &p) { seen.insert(p); });
+    string added;
+    each(paths, [&](const string &p) {
+        if (seen.insert(p).second) Append(added, added.empty() ? "" : ";", p);
+    });
+    return added;
+}
+
+// Running vcvars64.bat costs a second or two. Cache only the toolchain
+// settings, since the inherited environment can include credentials.
 inline bool ImportVcvars(bool refresh) {
+    static bool imported = false;
+    if (imported && !refresh) return true;
     auto vs = VsInstallDir();
     if (vs.empty()) return false;
     auto vcvars = cat(vs, "\\VC\\Auxiliary\\Build\\vcvars64.bat");
     if (!PathExists(vcvars)) return false;
     std::error_code ec;
     auto mtime = filesystem::last_write_time(filesystem::path(vcvars), ec).time_since_epoch().count();
-    auto header = cat("# ", vcvars, " ", (long long)mtime, "\n");
+    auto header = cat("# vcvars additions ", vcvars, " ", (long long)mtime, "\n");
     auto cachedir = cat(GooseHome(), "/toolchain");
     auto cachefile = cat(cachedir, "/vcvars64-", Hex8(vcvars), ".env");
+    const set<string> paths = { "PATH", "INCLUDE", "LIB", "LIBPATH" };
+    const set<string> settings = { "VCINSTALLDIR", "VCTOOLSVERSION", "VCTOOLSINSTALLDIR",
+        "VSINSTALLDIR", "VISUALSTUDIOVERSION", "WINDOWSSDKDIR", "WINDOWSSDKVERSION",
+        "UNIVERSALCRTSDKDIR", "UCRTVERSION", "WINDOWSSDKBINPATH", "WINDOWSSDKVERBINPATH",
+        "VSCMD_ARG_HOST_ARCH", "VSCMD_ARG_TGT_ARCH" };
     string env;
-    if (!refresh && LoadFile(cachefile, env) && env.compare(0, header.size(), header) == 0) {
+    auto cached = !refresh && LoadFile(cachefile, env) && env.starts_with(header);
+    if (cached) {
         env.erase(0, header.size());
     } else {
         // Through a batch file of our own: cmd's own quoting would otherwise
         // have to agree with the runner's.
         auto bat = cat(cachedir, "/vcvars64-probe.bat");
-        if (!WriteFileMakingDirs(bat, cat("@echo off\r\ncall \"", vcvars, "\" >nul 2>&1\r\nset\r\n")))
-            return false;
-        auto r = RunProcess({ "cmd.exe", "/c", bat });
+        auto probe = cat("@echo off\r\ncall \"", vcvars, "\" >nul 2>&1\r\nif errorlevel 1 exit /b 1\r\n");
+        for (auto &key : paths) Append(probe, "set ", key, " 2>nul\r\n");
+        for (auto &key : settings) Append(probe, "set ", key, " 2>nul\r\n");
+        if (!WriteFileMakingDirs(bat, probe + "exit /b 0\r\n")) return false;
+        auto r = RunProcess({ "cmd.exe", "/d", "/c", bat }, "", false, false);
         if (!r.started || r.code != 0) return false;
         env = r.output;
-        WriteFileMakingDirs(cachefile, cat(header, env));
     }
     InheritedPath();   // Taken before the PATH below replaces it.
+    map<string, string> selected;
     for (size_t i = 0; i < env.size();) {
         auto end = env.find('\n', i);
         if (end == string::npos) end = env.size();
@@ -252,10 +279,24 @@ inline bool ImportVcvars(bool refresh) {
         i = end + 1;
         while (!line.empty() && line.back() == '\r') line.pop_back();
         auto eq = line.find('=');
-        // cmd's hidden variables start with "=" and are not for a child.
         if (eq == string::npos || eq == 0) continue;
-        SetEnvVar(line.substr(0, eq), line.substr(eq + 1));
+        // cmd's set matches prefixes, including unrelated variables.
+        auto key = line.substr(0, eq);
+        for (auto &c : key) c = (char)toupper((unsigned char)c);
+        if (paths.count(key) || settings.count(key)) selected[key] = line.substr(eq + 1);
     }
+    string data = header;
+    for (auto &[key, value] : selected) {
+        string inherited;
+        if (paths.count(key))
+            if (auto prior = getenv(key.c_str())) inherited = prior;
+        if (!cached && !inherited.empty()) value = VcvarsAdditions(value, inherited);
+        if (value.empty()) continue;
+        Append(data, key, "=", value, "\n");
+        SetEnvVar(key, inherited.empty() ? value : cat(value, ";", inherited));
+    }
+    if (!cached) WriteFileMakingDirs(cachefile, data);
+    imported = true;
     return true;
 }
 
