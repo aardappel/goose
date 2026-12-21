@@ -1438,6 +1438,12 @@ inline bool TypeCheck::FitsPlain(Val &v, TypeExpr *dt) {
             }
             if (dt->arr->akind == A_FIXED) return false;
             if (!TypeEq(selem, dt->arr->sub)) return false;
+            if (t->kind == TY_SLICE && HoldsLinear(selem)) {
+                fitfail = cat("constructing ", TypeStr(dt), " from a slice copies elements, "
+                              "and a ", TypeStr(selem), " holds a linear value: keep the slice "
+                              "to borrow the elements, or move each one with pop and push");
+                return false;
+            }
             v.type = dt;
             return true;
         }
