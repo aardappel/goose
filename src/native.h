@@ -563,6 +563,14 @@ inline bool BuildNativePart(const Ast &ast, int pkg, const string &rootfile,
     // The files are hashed before anything compiles, so that one edited
     // while it compiles builds again.
     auto inputshash = FilesHash(inputs);
+    // CMake tracks its own sources. A fetch --update can replace the
+    // checkout at the same path without changing the sidecar.
+    string revision;
+    if (!p.cmake_target.empty() && !p.cachekey.empty()) {
+        revision = FirstLine(ReadStamp(cat(p.root, ".git/HEAD")));
+        if (!IsCommitHash(revision)) revision.clear();
+        if (!revision.empty()) Append(inputshash, " ", revision);
+    }
     vector<string> listed;
     string listedhash, aotstamp, jitstamp;
     auto stamps = [&](const string &depshash) {
@@ -598,11 +606,10 @@ inline bool BuildNativePart(const Ast &ast, int pkg, const string &rootfile,
                 if (!PathExists(cat(objectbase(src), objectext))) return false;
         return true;
     };
-    // Whether the build there serves this one. A CMake package from a path
-    // is handed to CMake every time, whose own build is incremental and
-    // sees the sources this stamp does not; a checkout never changes.
+    // Without a detached revision (a path package or a branch checkout)
+    // let CMake's incremental build decide which sources changed.
     auto serves = [&](const string &have) {
-        if (!p.cmake_target.empty() && p.cachekey.empty()) return false;
+        if (!p.cmake_target.empty() && revision.empty()) return false;
         return complete(have) && (!wantjit || (have == jitstamp && PathExists(out.jitlib)));
     };
     if (!b.opts.dryrun && serves(ReadStamp(stampfile))) return true;
