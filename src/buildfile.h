@@ -1,8 +1,8 @@
 // Goose compiler — build files: the compiler's settings file (GOOSE_HOME/
-// config) and, later, the sidecar beside a program or a package's entry
+// config) and the sidecar beside a program or a package's entry
 // (docs/design/packages.md §4.7). Read with the Goose lexer, so they look
 // like Goose: `//` comments, `key = value;`, strings, integers, true and
-// false, and `[a, b, c]` lists.
+// false, and lists of strings.
 #pragma once
 
 namespace goose {
@@ -12,7 +12,7 @@ struct BuildValue {
     string s;
     int64_t i = 0;
     bool b = false;
-    vector<BuildValue> list;
+    vector<string> list;
 };
 
 struct BuildFile {
@@ -45,21 +45,12 @@ struct BuildFile {
 
     // A list of strings; a single string counts as a list of one.
     vector<string> Strings(const string &key) const {
-        vector<string> out;
         auto v = Get(key);
-        if (!v) return out;
-        if (v->kind == BuildValue::STR) {
-            out.push_back(v->s);
-            return out;
-        }
+        if (!v) return {};
+        if (v->kind == BuildValue::STR) return { v->s };
         if (v->kind != BuildValue::LIST)
             throw CompileError { cat(path, ": ", key, " must be a list of strings") };
-        for (auto &e : v->list) {
-            if (e.kind != BuildValue::STR)
-                throw CompileError { cat(path, ": ", key, " must be a list of strings") };
-            out.push_back(e.s);
-        }
-        return out;
+        return v->list;
     }
 
     // Rejects a key outside `known`, naming the known ones.
@@ -73,15 +64,19 @@ struct BuildFile {
     }
 };
 
-inline BuildValue ParseBuildValue(Lexer &lex) {
+inline BuildValue ParseBuildValue(Lexer &lex, const string &key) {
+    auto readstring = [&] {
+        if (lex.sval.find('\0') != string::npos)
+            lex.Error("a build setting cannot contain a NUL character");
+        auto s = std::move(lex.sval);
+        lex.Next();
+        return s;
+    };
     BuildValue v;
     switch (lex.tok) {
         case T_STRLIT:
-            if (lex.sval.find('\0') != string::npos)
-                lex.Error("a build setting cannot contain a NUL character");
             v.kind = BuildValue::STR;
-            v.s = lex.sval;
-            lex.Next();
+            v.s = readstring();
             return v;
         case T_INTLIT:
             v.kind = BuildValue::INT;
@@ -98,7 +93,8 @@ inline BuildValue ParseBuildValue(Lexer &lex) {
             v.kind = BuildValue::LIST;
             lex.Next();
             while (lex.tok != T_RBRACKET) {
-                v.list.push_back(ParseBuildValue(lex));
+                if (lex.tok != T_STRLIT) lex.Error(cat(key, " must be a list of strings"));
+                v.list.push_back(readstring());
                 if (lex.tok == T_COMMA) lex.Next();
                 else if (lex.tok != T_RBRACKET) lex.Error("expected , or ] in a list");
             }
@@ -122,7 +118,7 @@ inline BuildFile ParseBuildFile(const string &path, const string &source) {
         lex.Next();
         if (lex.tok != T_ASSIGN) lex.Error(cat("expected = after the key ", key));
         lex.Next();
-        auto value = ParseBuildValue(lex);
+        auto value = ParseBuildValue(lex, key);
         if (lex.tok != T_SEMI) lex.Error(cat("expected ; after the value of ", key));
         lex.Next();
         bf.entries.emplace(key, std::move(value));

@@ -170,6 +170,10 @@ def check_diagnostics_json(exe, base):
         diags, err = both("blocked.goose", "fn main() {}\n")
         require(len(diags) == 1 and "cannot read build file: blocked.build" in err,
                 "an unreadable sidecar", err)
+        tc.write_text(root / "side.build", 'c_sources = [\n    ["nested.c"],\n];\n')
+        diags, err = both("side.goose")
+        require(len(diags) == 1 and "side.build:2: error: c_sources must be a list of strings" in err,
+                "a nested list in a sidecar", err)
         for name, source, lines, col in (
             ("nul_in_string.goose", 'fn main() {\n    let s = "a\0b";\n}\nfn f() { let x: i64 = ; }\n', [2, 4], 15),
             ("nul_in_raw.goose", 'fn main() {\n    let s = """\n        a\0b\n        """;\n    let x: i64 = ;\n}\n', [3, 5], 10),
