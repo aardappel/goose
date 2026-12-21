@@ -210,7 +210,9 @@ def msvc_root():
                          capture_output=True, text=True, errors="replace")
     for line in env.stdout.splitlines():
         key, sep, val = line.partition("=")
-        if sep:
+        # On Windows assigning "" removes a variable from the environment
+        # inherited by child processes. Git distinguishes empty from absent.
+        if sep and os.environ.get(key) != val:
             os.environ[key] = val
     _vs_root = root
     return root
