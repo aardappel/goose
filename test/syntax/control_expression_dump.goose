@@ -22,6 +22,11 @@ fn skip(x: i64) {
     }
     print(2);
 }
+fn leave_void() {
+    loop {
+        match 1 { _ => break return }
+    }
+}
 fn leave(x: i64) -> i64 {
     var n = 0;
     loop {
@@ -63,5 +68,6 @@ fn main() {
     print(k);
     skip(1);
     skip(3);
+    leave_void();
     print(leave(5));
 }

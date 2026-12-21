@@ -289,11 +289,11 @@ inline void Ident::Dump(string &s, int) const { s += name; }
 
 // Dumps an expression immediately followed by `,` (a match arm, or a non-final
 // list element): `return` would read the comma as another return value, and a
-// valueless `break` or `return` gets a block.
+// valueless `return` needs a terminator. A `break` can itself end in a
+// valueless jump, as in `break return`.
 inline void DumpBeforeComma(const Node *n, string &s, int ind) {
-    auto brk = Is<Break>(n);
     auto ret = Is<Return>(n);
-    if ((brk && !brk->val) || (ret && ret->vals.empty() && ret->from.empty())) {
+    if (Is<Break>(n) || (ret && ret->vals.empty() && ret->from.empty())) {
         s += "{";
         NL(s, ind + 1);
         n->Dump(s, ind + 1);
