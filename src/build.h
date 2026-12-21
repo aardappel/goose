@@ -287,6 +287,25 @@ inline string RuntimeObject(const Builder &b) {
     return obj;
 }
 
+inline string BuildOutput(const string &rootfile, const BuildOptions &opts, const string &output) {
+    if (!opts.exe.empty()) return opts.exe;
+    auto stem = output.empty() ? PathStem(rootfile) : output;
+    if (opts.shared) {
+        #ifdef _WIN32
+            return cat(DirOf(rootfile), stem, ".dll");
+        #elif defined(__APPLE__)
+            return cat(DirOf(rootfile), "lib", stem, ".dylib");
+        #else
+            return cat(DirOf(rootfile), "lib", stem, ".so");
+        #endif
+    }
+    auto exe = cat(DirOf(rootfile), stem);
+    #ifdef _WIN32
+        if (!exe.ends_with(".exe")) exe += ".exe";
+    #endif
+    return exe;
+}
+
 // What `goose build` does once the compiler has written the program's C to
 // `cfiles` in `builddir`: finds the runtime object for the toolchain `tc`,
 // which built the native parts whose response files are `nativersps`
@@ -306,24 +325,7 @@ inline int BuildExecutable(const string &rootfile, const string &cfile,
         if (obj.empty()) return 1;
         objects.push_back(obj);
     }
-    auto exe = opts.exe;
-    if (exe.empty()) {
-        auto stem = output.empty() ? PathStem(rootfile) : output;
-        if (opts.shared) {
-            #ifdef _WIN32
-                exe = cat(DirOf(rootfile), stem, ".dll");
-            #elif defined(__APPLE__)
-                exe = cat(DirOf(rootfile), "lib", stem, ".dylib");
-            #else
-                exe = cat(DirOf(rootfile), "lib", stem, ".so");
-            #endif
-        } else {
-            exe = cat(DirOf(rootfile), stem);
-            #ifdef _WIN32
-                if (exe.size() < 4 || exe.compare(exe.size() - 4, 4, ".exe") != 0) exe += ".exe";
-            #endif
-        }
-    }
+    auto exe = BuildOutput(rootfile, opts, output);
     if (!opts.dryrun) {
         std::error_code ec;
         auto exedirpath = filesystem::path(exe).parent_path();

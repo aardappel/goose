@@ -592,39 +592,50 @@ static string DepWord(const string &path) {
     return s;
 }
 
+// New outputs need not exist yet. Resolve their existing prefix, and
+// also use equivalent below to catch hard links between existing files.
+static string FileKey(const string &path) {
+    std::error_code ec;
+    auto abs = filesystem::absolute(path, ec);
+    auto resolved = filesystem::weakly_canonical(abs, ec);
+    auto name = ec ? AbsolutePath(path) : resolved.generic_string();
+    #ifdef _WIN32
+        for (auto &c : name) c = (char)tolower((unsigned char)c);
+    #endif
+    return name;
+}
+
+static void CheckOutputs(const Ast &ast, const vector<string> &includes,
+                         const vector<pair<string, string>> &outputs) {
+    vector<string> prior;
+    for (auto &[what, dest] : outputs) {
+        if (dest.empty()) continue;
+        auto key = FileKey(dest);
+        auto exists = PathExists(dest);
+        auto distinct = [&](const string &path) {
+            if (path.empty()) return;
+            std::error_code ec;
+            if (FileKey(path) == key || (exists && filesystem::equivalent(path, dest, ec)))
+                throw CompileError { cat(what, " would overwrite ", path) };
+        };
+        for (auto &path : prior) distinct(path);
+        prior.push_back(dest);
+        for (auto &source : ast.sources) distinct(source.first);
+        if (ast.embeddedinputs) for (auto &path : *ast.embeddedinputs) distinct(path);
+        for (auto &path : includes) distinct(path);
+        for (auto &pkg : ast.packages) {
+            if (pkg.hassidecar) distinct(pkg.sidecar);
+            for (auto &path : pkg.csources) distinct(path);
+            for (auto &path : pkg.cheaders) distinct(path);
+        }
+    }
+}
+
 // Only the sources the compiler read, never everything under a package
 // directory. The C compiler tracks the headers included by the generated C.
-static string DependencyRule(const Ast &ast, const string &depfile, const string &output,
-                             const string &header, const string &debugmap,
-                             const vector<string> &includes) {
-    // New outputs need not exist yet. Resolve their existing prefix, and
-    // also use equivalent below to catch hard links between existing files.
-    auto key = [](const string &path) {
-        std::error_code ec;
-        auto abs = filesystem::absolute(path, ec);
-        auto resolved = filesystem::weakly_canonical(abs, ec);
-        auto name = ec ? AbsolutePath(path) : resolved.generic_string();
-        #ifdef _WIN32
-            for (auto &c : name) c = (char)tolower((unsigned char)c);
-        #endif
-        return name;
-    };
-    auto dest = key(depfile);
-    auto distinct = [&](const string &path) {
-        if (path.empty()) return;
-        std::error_code ec;
-        if (key(path) == dest || filesystem::equivalent(path, depfile, ec))
-            throw CompileError { cat("--depfile would overwrite ", path) };
-    };
-    distinct(output);
-    distinct(header);
-    distinct(debugmap);
-    for (auto &path : includes) distinct(path);
+static string DependencyRule(const Ast &ast, const string &output) {
     map<string, string> paths;
-    auto add = [&](const string &path) {
-        distinct(path);
-        paths.emplace(key(path), path);
-    };
+    auto add = [&](const string &path) { paths.emplace(FileKey(path), path); };
     for (auto &source : ast.sources) add(source.first);
     for (auto &pkg : ast.packages) if (pkg.hassidecar) add(pkg.sidecar);
     for (auto &path : *ast.embeddedinputs) add(path);
@@ -1905,7 +1916,7 @@ int Main(int argc, char **argv) {
         }
         astp = make_unique<Ast>();
         auto &ast = *astp;
-        if (!depfile.empty()) ast.embeddedinputs = make_unique<set<string>>();
+        if ((!outfile.empty() && !nocgen) || !dumpfile.empty()) ast.embeddedinputs = make_unique<set<string>>();
         if (jsondiag) ast.sink = [&](const Diagnostic &d) { found.push_back(d); };
         auto stdlibdirs = StdlibDirs(stdlibdir, exe);
         SourceProvider sources;
@@ -1942,13 +1953,30 @@ int Main(int argc, char **argv) {
             fputs(s.c_str(), stdout);
             return 0;
         }
-        // The dump as --dump prints it, taken before resolution.
+        // Check all destinations together before writing any of them.
+        string mapfile;
+        vector<pair<string, string>> outputs;
+        if (!outfile.empty() && !parseonly && !nocgen) {
+            if (debuginfo) {
+                mapfile = outfile.size() > 2 && outfile.ends_with(".c")
+                              ? outfile.substr(0, outfile.size() - 2) : outfile;
+                mapfile += ".debug.json";
+            }
+            outputs = { { "C output", outfile }, { "--header", headername },
+                        { "debug map", mapfile }, { "--depfile", depfile } };
+            if (verb == "build" && !dryrun)
+                outputs.emplace_back("build output", BuildOutput(filename, buildopts, ast.packages[0].output));
+        }
+        // The dump as --dump prints it, taken before resolution. The checker
+        // discovers embedded inputs that the dump must leave intact.
         string dumped;
         if (roundtrip || !dumpfile.empty()) ast.Dump(dumped);
-        if (!dumpfile.empty()) {
-            if (!WriteFileChecked(dumpfile, dumped))
+        if (!dumpfile.empty()) outputs.emplace_back("--dump-file", dumpfile);
+        auto prepareoutputs = [&] {
+            CheckOutputs(ast, includes, outputs);
+            if (!dumpfile.empty() && !WriteFileChecked(dumpfile, dumped))
                 throw CompileError { cat("cannot write dump file: ", dumpfile) };
-        }
+        };
         ResolveTypeNames(ast);
         // As after the parse, which an unknown type name is part of.
         if (!ast.errors.empty()) return 1;
@@ -1964,8 +1992,12 @@ int Main(int argc, char **argv) {
                            stdlibdirs, DirOf(exe));
             if (stats) fprintf(msgs, "roundtrip ok: %d bytes of dump\n", (int)dumped.size());
         }
-        if (parseonly) return 0;
+        if (parseonly) {
+            prepareoutputs();
+            return 0;
+        }
         TypeCheckProgram(ast, library, nocgen);
+        prepareoutputs();
         // The checker reported the errors it went on past, root by root.
         if (!ast.errors.empty()) return 1;
         if (optlevel < 0) optlevel = debuginfo ? 0 : DEFAULTOPTLEVEL;
@@ -2103,17 +2135,9 @@ int Main(int argc, char **argv) {
         };
         if (!outfile.empty() && !nocgen) {
             auto out = assemble(!standalone, false, !cg.splitbuild);
-            // -g's map, beside the C a debugger finds through its
-            // debug information (codegen_debugmap.h).
-            string mapfile;
-            if (debuginfo) {
-                mapfile = outfile.size() > 2 && outfile.compare(outfile.size() - 2, 2, ".c") == 0
-                              ? outfile.substr(0, outfile.size() - 2) : outfile;
-                mapfile += ".debug.json";
-            }
             // A failed depfile must not leave the build target looking fresh.
             if (!depfile.empty()) {
-                auto rule = DependencyRule(ast, depfile, outfile, headername, mapfile, includes);
+                auto rule = DependencyRule(ast, outfile);
                 if (!WriteFileMakingDirs(depfile, rule))
                     throw CompileError { cat("cannot write dependency file: ", depfile) };
             }
@@ -2190,7 +2214,7 @@ int Main(int argc, char **argv) {
             }
             if (stats) fprintf(msgs, "wrote %s (%d bytes)\n", outfile.c_str(), (int)out.size());
         }
-        if (!headername.empty()) {
+        if (!headername.empty() && !nocgen) {
             auto header = cg.ExportHeader();
             if (!WriteFileMakingDirs(headername, header))
                 throw CompileError { cat("cannot write export header: ", headername) };
