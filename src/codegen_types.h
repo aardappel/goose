@@ -692,8 +692,7 @@ inline void CodeGen::EmitCFields(string &d, const vector<Field> &fields,
     for (size_t i = 0; i < n; i++) {
         auto &f = fields[i];
         if (f.ispad) {
-            auto next = i + 1 < n ? lo.offs[i + 1] : lo.size;
-            auto sz = next - lo.offs[i];
+            auto sz = lo.FieldSize(i);
             if (sz > 0) Append(d, "    uint8_t gs_pad", npad++, "[", sz, "];\n");
             continue;
         }

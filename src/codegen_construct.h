@@ -1358,10 +1358,11 @@ inline void CodeGen::GenStructLit(StructLit *sl, const string &stk, const string
         auto ei = EIOf(et);
         auto vi = ei->en->VariantIndex(sl->variant);
         EmitValStoreTag(stk, TagStore(ei->en), TagConst(ei, vi));
-        // A resizable-class ADT: variants without a resizable tail leave
-        // the receiving header length zero.
-        if (!lenlv.empty() && IsFix(VariantType(et, vi))) L(lenlv, " = 0;");
-        GenFieldInits(sl, ei->en->variants[vi].fields, ei->vftypes[vi], stk, lenlv, selfbase);
+        auto fixed = IsFix(VariantType(et, vi));
+        if (!lenlv.empty() && fixed) L(lenlv, " = 0;");
+        // A fixed payload keeps its own alignment pads behind a variable-mode tag.
+        GenFieldInits(sl, ei->en->variants[vi].fields, ei->vftypes[vi], stk, lenlv, selfbase,
+                      fixed ? &VariantLayout(ei, vi) : nullptr);
         return;
     }
     if (et->kind == TY_VARIANT) {
@@ -1421,11 +1422,11 @@ inline void CodeGen::GenFrameObjLit(StructLit *sl, StructInst *si, const string 
 
 inline void CodeGen::GenFieldInits(StructLit *sl, const vector<Field> &fields,
                                    const vector<TypeExpr *> &ftypes, const string &stk,
-                                   const string &lenlv, const string &selfbase) {
+                                   const string &lenlv, const string &selfbase, const Layout *layout) {
     for (size_t i = 0; i < fields.size(); i++) {
         if (fields[i].ispad) {
-            auto n = fields[i].padsize > 0 ? fields[i].padsize : 0;
-            if (n) { L("GS_MEMZERO(", Top(stk), ", ", n, ");"); Bump(stk, cat(n)); }
+            auto n = layout ? layout->FieldSize(i) : fields[i].padsize;
+            if (n > 0) { L("GS_MEMZERO(", Top(stk), ", ", n, ");"); Bump(stk, cat(n)); }
             continue;
         }
         auto init = sl->InitFor((int)i);

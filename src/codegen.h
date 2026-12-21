@@ -479,6 +479,9 @@ struct CodeGen {
     struct Layout {
         vector<int64_t> offs;
         int64_t size = 0;
+        int64_t FieldSize(size_t i) const {
+            return (i + 1 < offs.size() ? offs[i + 1] : size) - offs[i];
+        }
     };
     map<pair<const void *, int>, Layout> layouts;   // StructInst / (EnumInst, variant).
 
@@ -1404,7 +1407,8 @@ struct CodeGen {
     void GenStructLit(StructLit *sl, const string &stk, const string &lenlv = "");
     void GenFrameObjLit(StructLit *sl, StructInst *si, const string &stk, const string &obj);
     void GenFieldInits(StructLit *sl, const vector<Field> &fields, const vector<TypeExpr *> &ftypes,
-                       const string &stk, const string &lenlv = "", const string &selfbase = "");
+                       const string &stk, const string &lenlv = "", const string &selfbase = "",
+                       const Layout *layout = nullptr);
 
     // ------------------------------------------------------------------
     // Statements and control flow. GenAny routes a node's value to a Dst;
