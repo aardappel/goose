@@ -2320,7 +2320,12 @@ inline Val TypeCheck::NumericUnary(Unary *u, const Val &cv, bool trial) {
                     r.ck = CK_INT;
                     r.ival = v.uns ? INT64_MIN : -v.ival;
                     r.constfrom = v.constfrom;
-                    if (!trial) u->child->exprtype = r.type;
+                    if (!trial) {
+                        // Keep 2^63 distinct from a signed i64.min, whose
+                        // negation must still check for overflow.
+                        if (v.uns) RelyOnNamed(v, u);
+                        u->child->exprtype = v.uns ? ast.inttypes[IS_U64] : r.type;
+                    }
                     return r;
                 }
                 if (IsUnsigned(t->intstorage))
