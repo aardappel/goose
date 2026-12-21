@@ -668,6 +668,7 @@ inline void TypeCheck::CoroForVars(ForLoop *fl, TypeExpr *ctr, TypeExpr *end) {
     };
     mk(fl->coroctr, "for#i", ctr);
     mk(fl->coroend, "for#end", end);
+    if (end && fl->idxdef) mk(fl->coroindex, "for#index", ast.inttypes[IS_I64]);
 }
 
 // ------------------------------------------------------------------

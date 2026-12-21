@@ -1205,6 +1205,7 @@ inline Node *ForLoop::Cp1(Inliner &inl) const {
     c->iterkind = iterkind;
     c->coroctr = inl.Remap(coroctr);
     c->coroend = inl.Remap(coroend);
+    c->coroindex = inl.Remap(coroindex);
     c->suspends = suspends;
     return c;
 }

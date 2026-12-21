@@ -3674,7 +3674,8 @@ inline bool TypeCheck::UsedAfter(VarDef *v) {
         // A `for` binding is rebound by the loop itself at every iteration,
         // from what it counts with in a coroutine's body.
         if (auto fl = Is<ForLoop>(scopes[i].node);
-            fl && (fl->vdef == v || fl->idxdef == v || fl->coroctr == v || fl->coroend == v))
+            fl && (fl->vdef == v || fl->idxdef == v || fl->coroctr == v || fl->coroend == v ||
+                   fl->coroindex == v))
             return true;
         if (Depth(v) <= i && scopes[i].node && mentions(scopes[i].node, FrameOfScope(i)))
             return true;

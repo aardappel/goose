@@ -1409,9 +1409,10 @@ NODE(ForLoop)
     // In a coroutine's body: variables of the loop's own, which a yield in
     // its body keeps in the frame with the binders (R3), where codegen would
     // otherwise keep C temporaries: the counter of a range or count, or the
-    // index into a sequence, and the end of a range or count.
+    // index into a sequence, and the end and iteration index of a range or count.
     VarDef *coroctr = nullptr;
     VarDef *coroend = nullptr;
+    VarDef *coroindex = nullptr;
     // A yield in the body was checked: the loop runs on those variables
     // (ForLoop::CgStmt).
     bool suspends = false;

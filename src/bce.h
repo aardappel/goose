@@ -4019,8 +4019,10 @@ inline void ForLoop::BceMark(BCE &b) {
     if (suspends) {
         b.NoteVar(coroctr);
         b.NoteVar(coroend);
+        b.NoteVar(coroindex);
         b.NoteOwn(coroctr);
         b.NoteOwn(coroend);
+        b.NoteOwn(coroindex);
     }
     Node::BceMark(b);
 }
