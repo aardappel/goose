@@ -782,8 +782,7 @@ inline void CodeGen::EmitSizeWalk(string &b, TypeExpr *t, const string &q) {
                 case A_VAR: {
                     auto ls = LenStore(t->arr);
                     if (ls == IS_VARINT)
-                        Append(b, "    { int64_t n = GS_ULEB_READ(", q, "); ", q,
-                               " += GS_ULEB_SIZE(", q, ");\n");
+                        Append(b, "    { int64_t n; ", q, " = gs_uleb_step(", q, ", &n);\n");
                     else
                         Append(b, "    { int64_t n = (int64_t)*(", IntCT(ls), " *)", q,
                                "; ", q, " += ", IntSize(ls), ";\n");
@@ -826,6 +825,7 @@ inline void CodeGen::EmitSizeWalk(string &b, TypeExpr *t, const string &q) {
                 b += inner;
                 Append(b, "    } break;\n");
             }
+            Append(b, "    default: GS_UNREACHABLE(", LocArgs(ei->en->line), "); break;\n");
             Append(b, "    }\n");
             return;
         }
