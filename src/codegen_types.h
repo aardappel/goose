@@ -706,26 +706,23 @@ inline void CodeGen::EmitCFields(string &d, const vector<Field> &fields,
 }
 
 inline void CodeGen::EnsureTagEnum(EnumInst *ei) {
-    if (tagenums.count(ei)) return;
-    tagenums.insert(ei);
-    // Use the base (mode-less) mangle as the constant prefix, told apart
-    // from another instance's as a mangle is (Mangle).
-    string raw = Sanitize(ei->en->ns, ei->en->name);
-    for (auto a : ei->args) Append(raw, "_", Mangle(a));
-    auto base = raw;
-    for (auto n = 1; !tagbases.insert(base).second; n++) base = cat(raw, "_m", n);
-    tagprefix[ei] = base;
+    auto [it, fresh] = tagconstants.try_emplace(ei);
+    if (!fresh) return;
+    auto &names = it->second;
+    auto base = Sanitize(ei->en->ns, ei->en->name);
+    for (auto a : ei->args) Append(base, "_", Mangle(a));
     string d = "enum {\n";
-    for (size_t vi = 0; vi < ei->en->variants.size(); vi++)
-        Append(d, "    ", base, "_", Sanitize(ei->en->variants[vi].name), "_k = ", vi,
-               ",\n");
+    for (size_t vi = 0; vi < ei->en->variants.size(); vi++) {
+        names.push_back(Unique(cat(base, "_", Sanitize(ei->en->variants[vi].name), "_k")));
+        Append(d, "    ", names.back(), " = ", vi, ",\n");
+    }
     d += "};\n\n";
     tdecls += d;
 }
 
 inline string CodeGen::TagConst(EnumInst *ei, int vi) {
     EnsureTagEnum(ei);
-    return cat(tagprefix[ei], "_", Sanitize(ei->en->variants[vi].name), "_k");
+    return tagconstants.at(ei)[vi];
 }
 
 inline TypeExpr *CodeGen::VariantType(TypeExpr *enumtype, int vi) {

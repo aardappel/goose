@@ -528,10 +528,8 @@ struct CodeGen {
 
     void EmitCFields(string &d, const vector<Field> &fields, const vector<TypeExpr *> &ftypes);
 
-    // Tag constants, one enum per EnumInst: <Mangle>_<Variant>_k.
-    set<EnumInst *> tagenums;
-    unordered_map<EnumInst *, string> tagprefix;
-    unordered_set<string> tagbases;   // The prefixes taken.
+    // One C enum per EnumInst, shared by both storage modes.
+    unordered_map<EnumInst *, vector<string>> tagconstants;
 
     void EnsureTagEnum(EnumInst *ei);
     string TagConst(EnumInst *ei, int vi);
