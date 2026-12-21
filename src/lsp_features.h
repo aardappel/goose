@@ -474,11 +474,7 @@ inline const VarDef *ConstantNamed(const Analysis &an, const Node *n) {
     auto id = Is<Ident>(n);
     if (!id || !an.constants.count(n) || n->expansionbinding || an.patternvariants.count(n)) return nullptr;
     auto g = an.ast->LookupGlobal(id->name, id->ns);
-    if (!g) return nullptr;
-    auto leaf = GlobalLeaf(id->name);
-    for (size_t i = 0; i < g->defs.size() && i < g->names.size(); i++)
-        if (g->names[i] == leaf) return g->defs[i];
-    return nullptr;
+    return g && !g->defs.empty() ? g->defs[0] : nullptr;
 }
 
 // What a STORAGE occurrence names: a global array, or the root struct with
