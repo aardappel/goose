@@ -297,7 +297,10 @@ inline string Binary::CgX(CodeGen &cg) {
         r = value(right);
     } else {
         // Copyable fixed operands are read before later statements (§2).
-        l = cg.GenOperandVal(left, cg.HasStmts(right));
+        // A hoisted divisor can select the failure arm of FixedDivX
+        // without using the dividend. Its own checks must run first.
+        auto loopdiv = (op == T_DIV || op == T_MOD) && lt->kind == TY_INT && !cg.divmagic.empty();
+        l = cg.GenOperandVal(left, loopdiv || cg.HasStmts(right));
         r = cg.GenVal(right);
     }
     if (exprtype && (exprtype->kind == TY_STRUCT || exprtype->kind == TY_ARRAY))
