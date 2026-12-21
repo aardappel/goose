@@ -1048,6 +1048,31 @@ def check_lsp_protocol(exe, base):
     check_import_completion(exe, base / "import_completion")
     check_position_encodings(exe, fixtures, fail)
     check_unchanged_and_checkfree(exe, base / "unchanged_and_checkfree", fail)
+    check_shader_includes(exe, base / "shader_includes", fail)
+
+
+def check_shader_includes(exe, base, fail):
+    """A fresh analysis reads shader includes even when the shader itself is unchanged."""
+    base.mkdir(parents=True, exist_ok=True)
+    uri = uri_of(base / "main.goose")
+    text = 'fn main() { print(embed_shader("probe.frag").len); }\n'
+    include = base / "probe_common.glsl"
+    for path in (base / "probe.frag", include):
+        shutil.copyfile(HERE / "gfx" / path.name, path)
+    client = Client(exe, base)
+    client.request("initialize", {"processId": None, "rootUri": uri_of(base), "capabilities": {}})
+    client.send("initialized", {}, request=False)
+    client.send("textDocument/didOpen", {"textDocument": {
+        "uri": uri, "languageId": "goose", "version": 1, "text": text}}, request=False)
+    initial = client.diagnostics_for(uri)
+    include.write_text("float doubled(float x) { return missing; }\n", encoding="utf-8")
+    client.send("textDocument/didChange", {"textDocument": {"uri": uri, "version": 2},
+                                           "contentChanges": [{"text": text + "// edit\n"}]}, request=False)
+    changed = client.diagnostics_for(uri)
+    client.request("shutdown", None)
+    client.send("exit", request=False)
+    if client.p.wait(timeout=30) or initial or not any("missing" in d["message"] for d in changed):
+        fail("changed shader include", [initial, changed])
 
 
 def check_unchanged_and_checkfree(exe, base, fail):
