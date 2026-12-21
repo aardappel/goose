@@ -308,6 +308,29 @@ void ParseProgram(Ast &ast, const string &rootpath, const vector<string> &stdlib
         auto &[filename, source] = ast.sources.back();
         Parser parser(ast, filename, *source, fileidx);
         parser.ParseTop();
+        // The root's package declarations are visible throughout the file.
+        // Visit the imports in source order for diagnostics and global initialization.
+        map<const Import *, string> declarationerrors;
+        if (fileidx == 0) {
+            for (auto &imp : parser.imports) {
+                if (imp.source.empty() || failedpkgs.count(imp.path)) continue;
+                try {
+                    if (declared.count(imp.path))
+                        throw CompileError { cat("the package ", imp.path, " is declared twice") };
+                    auto src = ParsePackageSource(imp.source, rootdir);
+                    auto root = PackageRoot(src, imp.path);
+                    checkroot(imp.path, root);
+                    ast.packages.push_back(Package { imp.path, root, false });
+                    if (!src.ispath) ast.packages.back().cachekey = GitCacheKey(src);
+                    LoadSidecar(ast.packages.back(), false);
+                    declared.emplace(imp.path, DeclaredPackage { src, (int)ast.packages.size() - 1,
+                                                                 imp.line.line });
+                } catch (CompileError &e) {
+                    declarationerrors.emplace(&imp, e.msg);
+                    if (!declared.count(imp.path)) failedpkgs.insert(imp.path);
+                }
+            }
+        }
         for (auto &imp : parser.imports) {
             // The package this import declares or loads, where it does.
             string pkgname;
@@ -315,68 +338,48 @@ void ParseProgram(Ast &ast, const string &rootpath, const vector<string> &stdlib
                 auto imppkg = pkg;
                 string imppath;
                 if (!imp.source.empty()) {
+                    if (auto problem = declarationerrors.find(&imp); problem != declarationerrors.end())
+                        ImportError(filename, imp, problem->second);
                     if (failedpkgs.count(imp.path)) continue;
                     pkgname = imp.path;
-                    PackageSource src;
-                    try {
-                        src = ParsePackageSource(imp.source, DirOf(path));
-                    } catch (CompileError &e) {
-                        ImportError(filename, imp, e.msg);
-                    }
                     auto it = declared.find(imp.path);
                     if (fileidx == 0) {
-                        // The root declares the package, and imports its entry.
-                        if (it != declared.end())
-                            ImportError(filename, imp, cat("the package ", imp.path,
-                                                                " is declared twice"));
-                        string root;
-                        try {
-                            root = PackageRoot(src, imp.path);
-                            checkroot(imp.path, root);
-                        } catch (CompileError &e) {
-                            ImportError(filename, imp, e.msg);
-                        }
-                        ast.packages.push_back(Package { imp.path, root, false });
-                        if (!src.ispath) ast.packages.back().cachekey = GitCacheKey(src);
-                        LoadSidecar(ast.packages.back(), false);
-                        auto dp = DeclaredPackage { src, (int)ast.packages.size() - 1,
-                                                    imp.line.line };
-                        it = declared.emplace(imp.path, dp).first;
+                        imppkg = it->second.pkg;
                     } else {
-                        // A requirement: satisfied by the root's declaration, or
-                        // by the blessed table where the root declared nothing.
+                        auto src = ParsePackageSource(imp.source, DirOf(path));
+                        // A requirement may also be satisfied by the blessed table.
                         if (it == declared.end())
                             if (auto be = BlessedLookup(imp.path); be && be->package == imp.path) {
                                 loadblessed(*be);
                                 it = declared.find(imp.path);
                             }
-                    }
-                    if (it == declared.end()) {
-                        // A requirement the root does not satisfy: the error is
-                        // the line to add there.
-                        ImportError(filename, imp,
-                                    cat(ast.packages[pkg].name, " needs the package ", imp.path,
-                                        ": add\n    import ", imp.path, " from \"",
-                                        SourceForRoot(src, rootdir), "\";\nto ", rootpath,
-                                        " (packages are declared by the root file only)"));
-                    } else if (fileidx != 0 && !SameSource(it->second.source, src)) {
-                        ImportError(filename, imp,
-                                    cat(ast.packages[pkg].name, " needs the package ", imp.path,
-                                        " from ", src.text, ", which ", rootpath, ":",
-                                        it->second.line, " declared from a different source, ",
-                                        it->second.source.text));
-                    } else if (fileidx != 0 && it->second.source.ref != src.ref) {
-                        ast.Warn(LocOf(imp.line),
-                                 cat(ast.packages[pkg].name, " needs the package ", imp.path,
-                                     " at ", src.ref, ", which ", rootpath, ":", it->second.line,
-                                     " declares at ", it->second.source.ref));
-                    }
-                    imppkg = it->second.pkg;
-                    // What a package requires links after it (§5.5).
-                    if (fileidx != 0 && pkg != imppkg) {
-                        auto &req = ast.packages[pkg].required;
-                        if (std::find(req.begin(), req.end(), imppkg) == req.end())
-                            req.push_back(imppkg);
+                        if (it == declared.end()) {
+                            // A requirement the root does not satisfy: the error is
+                            // the line to add there.
+                            ImportError(filename, imp,
+                                        cat(ast.packages[pkg].name, " needs the package ", imp.path,
+                                            ": add\n    import ", imp.path, " from \"",
+                                            SourceForRoot(src, rootdir), "\";\nto ", rootpath,
+                                            " (packages are declared by the root file only)"));
+                        } else if (!SameSource(it->second.source, src)) {
+                            ImportError(filename, imp,
+                                        cat(ast.packages[pkg].name, " needs the package ", imp.path,
+                                            " from ", src.text, ", which ", rootpath, ":",
+                                            it->second.line, " declared from a different source, ",
+                                            it->second.source.text));
+                        } else if (it->second.source.ref != src.ref) {
+                            ast.Warn(LocOf(imp.line),
+                                     cat(ast.packages[pkg].name, " needs the package ", imp.path,
+                                         " at ", src.ref, ", which ", rootpath, ":", it->second.line,
+                                         " declares at ", it->second.source.ref));
+                        }
+                        imppkg = it->second.pkg;
+                        // What a package requires links after it (§5.5).
+                        if (pkg != imppkg) {
+                            auto &req = ast.packages[pkg].required;
+                            if (std::find(req.begin(), req.end(), imppkg) == req.end())
+                                req.push_back(imppkg);
+                        }
                     }
                     imppath = cat(ast.packages[imppkg].root, imp.path, ".goose");
                 } else if (imp.relative) {
@@ -396,6 +399,7 @@ void ParseProgram(Ast &ast, const string &rootpath, const vector<string> &stdlib
                     if (it == declared.end() && failedpkgs.count(first)) continue;
                     auto blessed = it == declared.end() && !available(local) ? BlessedLookup(first)
                                                                                : nullptr;
+                    if (blessed && failedpkgs.count(blessed->package)) continue;
                     if (blessed) pkgname = blessed->package;
                     if (it != declared.end()) {
                         if (available(local))
