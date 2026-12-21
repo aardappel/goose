@@ -164,7 +164,11 @@ inline vector<string> CodeGen::EmitBuiltin(Call *c, Dst d0) {
             }
             // thread_wait(id, msg): the abort's message, which this wait takes
             // if no wait has, appended to msg.
-            auto id = GenX(an[0]);
+            // Resolve both arguments before waiting, even when there is no
+            // message. Computing the output location may change the id.
+            auto id = GenPure(an[0]);
+            auto out = RecvLoc(an[1]);
+            PinLoc(out);
             auto m = T(), n = T();
             L("uint8_t *", m, ";");
             L("int64_t ", n, ";");
@@ -172,7 +176,7 @@ inline vector<string> CodeGen::EmitBuiltin(Call *c, Dst d0) {
               ");");
             L("if (", m, ") {");
             ind++;
-            AppendBytes(RecvLoc(an[1]), m, n, ln);
+            AppendBytes(out, m, n, ln);
             L("gs_free_msg(", m, ");");
             ind--;
             L("}");
