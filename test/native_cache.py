@@ -113,3 +113,19 @@ def _check_case(exe, compiler, base):
     warm.reader.join(timeout=60)
     require(warm.returncode == 0, "".join(warm.text))
     require(len(compiles()) == before, "a warm build compiled again")
+
+    # The stamp and response file can outlive an object. A failed attempt
+    # at replacing it leaves a partial object at the same path.
+    obj = Path(built[0])
+    obj.unlink()
+    (base / "fail").touch()
+    failed = start("failed")
+    failed.wait(timeout=60)
+    failed.reader.join(timeout=60)
+    require(failed.returncode != 0 and obj.is_file() and obj.read_text() == "partial",
+            f"missing object did not trigger a compile: {''.join(failed.text)}")
+    (base / "fail").unlink()
+    retry = start("retry")
+    retry.wait(timeout=60)
+    retry.reader.join(timeout=60)
+    require(retry.returncode == 0 and obj.read_text() == "complete", "".join(retry.text))
