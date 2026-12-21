@@ -54,8 +54,8 @@ integer literal 42 (42)
 integer literal 1234567890 (1234567890)
 integer literal 0 (0x0)
 integer literal 3735928559 (0xDEADbeef)
-integer literal -1 (0xffffffffffffffff)
-integer literal -1 (18446744073709551615)
+integer literal 18446744073709551615 (0xffffffffffffffff)
+integer literal 18446744073709551615 (18446744073709551615)
 float literal 1.5
 float literal 0.25
 float literal 3.14159

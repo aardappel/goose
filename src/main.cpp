@@ -661,7 +661,7 @@ void DumpTokens(const string &path) {
         Append(s, TName(lex.tok));
         switch (lex.tok) {
             case T_IDENT:  Append(s, " ", lex.attr); break;
-            case T_INTLIT: Append(s, " ", lex.ival, " (", lex.attr, ")"); break;
+            case T_INTLIT: Append(s, " ", (uint64_t)lex.ival, " (", lex.attr, ")"); break;
             case T_FLTLIT: Append(s, " ", lex.fval); break;
             case T_STRLIT: s += " "; EscapeString(s, lex.sval, '"'); break;
             default: break;
