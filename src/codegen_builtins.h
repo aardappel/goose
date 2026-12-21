@@ -471,6 +471,8 @@ inline vector<string> CodeGen::EmitBuiltin(Call *c, Dst d0) {
                 }
                 int fillbyte = 0;
                 if (!cur.empty() && !relref && UniformFillByte(an[2], elem, fillbyte)) {
+                    L("if ((uint64_t)(", nn, ") > GS_STACK_RESERVE / ", esz,
+                      ") gs_stack_overflow(", cur, ");");
                     auto bytes = cat("(", nn, " - ", ol, ") * ", esz);
                     L("memset(", cur, ", ", fillbyte, ", (size_t)(", bytes, "));");
                     L(cur, " += ", bytes, ";");
