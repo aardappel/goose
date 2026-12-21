@@ -142,6 +142,12 @@ def check_diagnostics_json(exe, base):
         require([d["line"] for d in diags] == [4, 6, 9, 10, 11, 13],
                 "the lines of the errors after a rejected \"\"\" string", err)
 
+        diags, err = both("unclosed_raw.goose", 'fn main() {\n    let s = """\n    let x = 1;\n/* open')
+        require([d["line"] for d in diags] == [2, 4] and
+                diags[0]["message"] == 'unterminated """ string' and
+                diags[1]["message"] == "unterminated /* comment",
+                "recovery after an unterminated raw string keeps source line numbers", err)
+
         # A NUL byte is an error at it rather than the end of the text, and
         # the parse goes on past it. Not nul.goose: NUL is a device name on
         # Windows, whatever the extension.

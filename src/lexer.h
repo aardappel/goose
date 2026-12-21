@@ -619,10 +619,12 @@ struct Lexer {
         auto scanlinestart = first;
         for (; !(close[0] == '"' && close[1] == '"' && close[2] == '"'); close++) {
             if (!*close) {
+                // At EOF recovery resumes after the opening line. Keep
+                // its cursor and line number together.
+                if (AtEnd(close)) Error("unterminated \"\"\" string");
                 line = scanline;
                 linestart = scanlinestart;
-                if (!AtEnd(close)) EmbeddedNul(close);
-                ErrorAt("unterminated \"\"\" string", tokline, toklinestart);
+                EmbeddedNul(close);
             }
             if (*close == '\r' && close[1] != '\n') {
                 line = scanline;
