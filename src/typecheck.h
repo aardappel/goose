@@ -2794,7 +2794,7 @@ struct TypeCheck {
     void RunLinearClaims(int fromscope);
     void LinearAgree(Node *at, const char *construct);
     void NoteLinearFill(Node *at);
-    void ClearLinearEmpties();
+    void ClearLinearEmpties(Node *at);
     bool LinearPath(Node *n, VarDef *&base, uint32_t &bits, bool &whole);
     int DeferDepth();
     void GuardLinearArrays(VarDecl *decl, VarDef *d);

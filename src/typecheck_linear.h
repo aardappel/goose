@@ -455,16 +455,25 @@ inline void TypeCheck::LinearAgree(Node *at, const char *construct) {
     }
 }
 
-inline void TypeCheck::ClearLinearEmpties() {
-    for (auto v : vars) if (v->linear || v->linearborrow) v->lin.empty = 0;
+inline void TypeCheck::ClearLinearEmpties(Node *at) {
+    for (auto v : vars) {
+        if (!v->linear && !v->linearborrow) continue;
+        v->lin.empty = 0;
+        // A struct emptied whole by take() can acquire a value again
+        // through a field, including through a borrow in a callee.
+        if (reachable && v->lin.state == LS_EMPTY && v->type->kind == TY_STRUCT) {
+            v->lin.state = LS_HELD;
+            v->lin.at = at;
+        }
+    }
 }
 
 // Code here, or a callee, may store a linear value into storage: nothing the
 // checker took for empty is known to be any more, and the body's callers
 // learn the same (FnSpec::fillslinear).
-inline void TypeCheck::NoteLinearFill(Node *) {
+inline void TypeCheck::NoteLinearFill(Node *at) {
     if (auto spec = CurRealFrame().spec) spec->fillslinear = true;
-    ClearLinearEmpties();
+    ClearLinearEmpties(at);
 }
 
 inline TypeCheck::LinearSnapshot TypeCheck::SaveLinear() {
@@ -758,11 +767,6 @@ inline Val TypeCheck::CheckReplace(Call *c, vector<Node *> &args) {
         auto keep = tracked ? base->lin.empty & ~bits : 0;
         NoteLinearFill(c);
         if (tracked) base->lin.empty = keep;
-        // A variable emptied whole holds what the field now does.
-        if (reachable && tracked && base->linear && base->lin.state == LS_EMPTY) {
-            base->lin.state = LS_HELD;
-            base->lin.at = c;
-        }
     }
     c->rettypes.push_back(vt);
     return old;

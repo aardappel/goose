@@ -612,7 +612,7 @@ inline void TypeCheck::CheckSuspension(Yield *y) {
     cur.kills.clear();
     // Nor is a linear field in storage that the body emptied known to be
     // empty still: whoever runs meanwhile may have filled it.
-    ClearLinearEmpties();
+    ClearLinearEmpties(y);
 }
 
 inline Node *TypeCheck::FrameIdent(Line line, VarDef *frame) {
