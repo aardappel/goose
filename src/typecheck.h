@@ -2931,7 +2931,8 @@ struct TypeCheck {
     // (ShrinkTarget::viaclass).
     void GrowOnlyShrinkAt(Node *c, const string &op, VarDef *vd, const string &what,
                           TypeExpr *bound = nullptr, TypeExpr *arr = nullptr,
-                          bool viaclass = false, UsedAfterCache *liveness = nullptr);
+                          bool viaclass = false, UsedAfterCache *liveness = nullptr,
+                          bool projected = false);
     // Kills (Kill): the part of a holder a checked location path names, a
     // whole assignment's of a value holding no references, and whether those
     // in force empty every slot of a `t` at `base` in container c that can
@@ -3096,7 +3097,7 @@ struct TypeCheck {
     // (`param` gets it and the parameter's index).
     template <typename P, typename X> void NoteRootEvent(VarDef *root, P param, X external);
     void NoteShrink(VarDef *root, TypeExpr *bound = nullptr,
-                    ShrinkBalance balance = SB_UNBALANCED);
+                    ShrinkBalance balance = SB_UNBALANCED, bool projected = false);
     void ShrinkGrowShrink(Node *at, const string &op, VarDef *root, const string &what,
                           TypeExpr *bound = nullptr, ShrinkBalance balance = SB_UNBALANCED,
                           UsedAfterCache *liveness = nullptr);
@@ -3113,6 +3114,7 @@ struct TypeCheck {
         VarDef *root = nullptr;
         bool bound = false;
         bool viaclass = false;
+        bool projected = false;
     };
     vector<ShrinkTarget> ShrinkTargets(const Roots &roots, TypeExpr *arr, bool slots = false,
                                        bool classbound = false);

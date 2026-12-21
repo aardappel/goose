@@ -2373,6 +2373,7 @@ template<typename K> struct BoundShrink {
     K key;
     TypeExpr *type = nullptr;
     ShrinkBalance balance = SB_UNBALANCED;
+    bool projected = false;   // The field is known even where the owner is not.
 };
 
 // A reference, slice or holder value stored into a container (§9.2): what

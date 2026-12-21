@@ -3322,6 +3322,7 @@ inline bool TypeCheck::SameRecord(const FnRecord &a, const FnRecord &b, const Fn
         if (x.size() != y.size()) return false;
         for (size_t i = 0; i < x.size(); i++)
             if (x[i].key != y[i].key || x[i].balance != y[i].balance ||
+                x[i].projected != y[i].projected ||
                 !sametype(x[i].type, y[i].type))
                 return false;
         return true;
