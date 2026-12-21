@@ -760,7 +760,7 @@ inline void CodeGen::EmitSpec(FnSpec *sp, bool er) {
     // grows, and where it grows it, is known.
     auto plan = PlanTopCaches();
     auto bodyout = ExpandTopMarkers(body, plan);
-    assert(bodyout.find("@@gs") == string::npos);
+    assert(bodyout.find("\037gs") == string::npos);
     auto decls = HoistAggregateDecls(bodyout);
     if (sp->sf->coro) {
         auto at = bodyout.find(COROMARK);

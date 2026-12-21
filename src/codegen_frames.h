@@ -683,7 +683,7 @@ inline bool CodeGen::InConsOf(const string &stk) {
 // construction at its top.
 inline string CodeGen::Top(const string &stk) {
     if (!markers || (!CacheableStk(stk) && !InConsOf(stk))) return cat(stk, "->top");
-    return cat(TOPMARK, TopIdx(stk), "@@");
+    return cat(TOPMARK, TopIdx(stk), "\037");
 }
 
 // The same, at a point that grows or shrinks the stack -- which is what
@@ -1002,12 +1002,12 @@ inline string CodeGen::ExpandTopMarkers1(const string &b, TopCachePlan &plan,
             if (m == string_view::npos) { line.append(rest.substr(p)); break; }
             line.append(rest.substr(p, m - p));
             auto ds = m + strlen(TOPMARK);
-            auto e = rest.find("@@", ds);
+            auto e = rest.find('\037', ds);
             assert(e != string_view::npos);
             auto k = atoi(string(rest.substr(ds, e - ds)).c_str());
             if (active[k].empty()) Append(line, toporder[k], "->top");
             else line.append(active[k]);
-            p = e + 2;
+            p = e + 1;
         }
         for (size_t j = 0; j < lenslots.size(); j++) {
             if (lenlocal[j].empty()) continue;

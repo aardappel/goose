@@ -833,7 +833,8 @@ struct CodeGen {
     // label after each of its yields, in the order emitted, which is also
     // the order of their tag values, and one line standing for the switch
     // on the frame's tag, replaced once they are all known.
-    static constexpr const char *COROMARK = "@@coroentry@@";
+    // CStr escapes control bytes, so a #line path cannot contain an emission marker.
+    static constexpr const char *COROMARK = "\037coroentry\037";
     string corotag;
     vector<string> corolabels;
     string CoroTagLv();
@@ -922,11 +923,11 @@ struct CodeGen {
     set<string> refstkexprs;            // Their `<param>.stk` / `.flstk` spellings.
     set<string> capstkexprs;            // The captured resizables' `<fv>_stk` spellings.
 
-    static constexpr const char *FLUSHMARK = "@@gsflush@@";
-    static constexpr const char *EXITFLUSHMARK = "@@gsexitflush@@";
-    static constexpr const char *RELOADMARK = "@@gsreload@@";
-    static constexpr const char *LOOPMARK = "@@gsloop@@";
-    static constexpr const char *TOPMARK = "@@gstop";
+    static constexpr const char *FLUSHMARK = "\037gsflush\037";
+    static constexpr const char *EXITFLUSHMARK = "\037gsexitflush\037";
+    static constexpr const char *RELOADMARK = "\037gsreload\037";
+    static constexpr const char *LOOPMARK = "\037gsloop\037";
+    static constexpr const char *TOPMARK = "\037gstop";
 
     set<string> gstkexprs;   // Every global's dedicated stack expression.
 
