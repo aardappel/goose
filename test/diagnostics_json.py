@@ -162,6 +162,10 @@ def check_diagnostics_json(exe, base):
         diags, err = both("side.goose", "fn main() {}\n")
         require(len(diags) == 1 and "side.build:1: error: NUL character in source" in err,
                 "a NUL byte in a sidecar", err)
+        tc.write_text(root / "side.build", 'output = "side";\noutput = "other";\n\n')
+        diags, err = both("side.goose")
+        require(len(diags) == 1 and "side.build:2: error: the key output is given twice" in err and
+                'output = "other";\n^' in err, "a duplicate sidecar key", err)
         for name, source, lines, col in (
             ("nul_in_string.goose", 'fn main() {\n    let s = "a\0b";\n}\nfn f() { let x: i64 = ; }\n', [2, 4], 15),
             ("nul_in_raw.goose", 'fn main() {\n    let s = """\n        a\0b\n        """;\n    let x: i64 = ;\n}\n', [3, 5], 10),

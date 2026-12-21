@@ -118,15 +118,15 @@ inline BuildFile ParseBuildFile(const string &path, const string &source) {
     while (lex.tok != T_EOF) {
         if (lex.tok != T_IDENT) lex.Error("expected a key (an identifier) at the start of an entry");
         string key(lex.attr);
+        if (bf.entries.count(key)) lex.Error(cat("the key ", key, " is given twice"));
         lex.Next();
         if (lex.tok != T_ASSIGN) lex.Error(cat("expected = after the key ", key));
         lex.Next();
         auto value = ParseBuildValue(lex);
         if (lex.tok != T_SEMI) lex.Error(cat("expected ; after the value of ", key));
         lex.Next();
-        if (bf.entries.count(key)) lex.Error(cat("the key ", key, " is given twice"));
-        bf.entries[key] = std::move(value);
-        bf.order.push_back(key);
+        bf.entries.emplace(key, std::move(value));
+        bf.order.push_back(std::move(key));
     }
     return bf;
 }
