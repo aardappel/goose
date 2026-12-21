@@ -2854,7 +2854,7 @@ struct BCE {
             auto ok = proven();
             if (ok) { ix->nobc = true; idxelided++; }
             RecordLine(ix->line, ok);
-            if (!ok) KeptInCheckfree(ix->line, KeptWhy(ix->idx, ix->obj, it, lent, -1));
+            if (!ok) KeptInCheckfree(ix->line, [&] { return KeptWhy(ix->idx, ix->obj, it, lent, -1); });
         }
         CheckedFacts(it, lent, -1);
     }
@@ -2888,7 +2888,7 @@ struct BCE {
             auto ok = proven();
             if (ok) { ac->nobc = true; idxelided++; }
             RecordLine(ac->line, ok);
-            if (!ok) KeptInCheckfree(ac->line, KeptWhy(ac->child, nullptr, xt, lent, slack, t));
+            if (!ok) KeptInCheckfree(ac->line, [&] { return KeptWhy(ac->child, nullptr, xt, lent, slack, t); });
         }
         CheckedFacts(xt, lent, slack);
     }
@@ -2905,21 +2905,27 @@ struct BCE {
         return s;
     }
 
-    void KeptInCheckfree(Line l, const string &why) {
+    template<typename Explain> void KeptInCheckfree(Line l, Explain explain) {
+        if (checkfreespans.empty()) return;
+        auto own = InnermostSpan(checkfreespans, l);
+        vector<FnSpec *> path;
+        if (!own) {
+            vector<FnSpec *> in { judging };
+            for (auto ib : inlined) in.push_back(ib->spec);
+            path = ChainOf(in);
+            if (path.empty()) return;
+        }
+        auto why = explain();
         // One error per check, however many checkfree functions reach it.
         for (auto &f : checkfreefails)
             if (f.line.fileidx == l.fileidx && f.line.line == l.line && f.why == why) return;
         string msg;
-        if (auto own = InnermostSpan(checkfreespans, l)) {
+        if (own) {
             msg = cat("checkfree fn ", own->qname, " keeps a bounds check: ", why);
         } else {
             // The calls from a checkfree function to the check, then whose
             // text it is when that is another's: a block the body was passed,
             // or a check the optimizer placed at its caller's line.
-            vector<FnSpec *> in { judging };
-            for (auto ib : inlined) in.push_back(ib->spec);
-            auto path = ChainOf(in);
-            if (path.empty()) return;
             msg = cat("checkfree fn ", path[0]->sf->qname);
             for (size_t i = 1; i < path.size(); i++)
                 msg += cat(i == 1 ? " calls " : ", which calls ", path[i]->sf->qname);
@@ -3066,7 +3072,7 @@ struct BCE {
                   Query(hit.b, lent.b, SatSub(lent.off, hit.off));
         if (ok) { se->nobc = true; slelided++; }
         RecordLine(se->line, ok);
-        if (!ok) {
+        if (!ok) KeptInCheckfree(se->line, [&] {
             string why;
             if (!lent.ok)
                 why = cat("the length of ", ExprText(se->obj),
@@ -3079,8 +3085,8 @@ struct BCE {
                 why = "nothing shows the lower bound <= the upper bound";
             else
                 why = cat("nothing shows the upper bound <= ", ExprText(se->obj), ".len");
-            KeptInCheckfree(se->line, cat("slice ", ExprText(se), ": ", why));
-        }
+            return cat("slice ", ExprText(se), ": ", why);
+        });
     }
 
     // ------------------------------------------------------------------
@@ -3895,7 +3901,7 @@ struct BCE {
             if (IsIndexT(t) && t->ix->arr) indexarrays.insert(t->ix->arr);
         CheckfreeSpans();
         BuildCallGraph();
-        VerifiedSpecs();
+        if (!checkfreespans.empty()) VerifiedSpecs();
         ComputeEffects();
         ValidateGlobalInvariants();
         // Callers first: a specialization's entry facts come from its call
