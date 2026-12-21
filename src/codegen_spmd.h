@@ -4,7 +4,9 @@
 // code. Here the compiler makes the lanes itself: the loop runs GS_VW(U)
 // consecutive iterations at once over the lane layer of runtime.h, every
 // value that differs between them a vector and every branch on one a mask,
-// and the scalar loop runs the iterations a whole vector does not cover.
+// and the scalar loop runs the iterations a whole vector does not cover. A
+// chunk of a `par simd for` is such a loop too, in the function a thread
+// runs it in (CodeGen::EmitParBody).
 //
 // Two passes over the body, as the optimizer and BCE left it. Classify
 // finds the shape of every value (uniform, linear, varying) and which

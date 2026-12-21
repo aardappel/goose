@@ -1633,12 +1633,6 @@ inline void CodeGen::EmitParBody(ParLoop &pl) {
         L("int64_t gs_cnt = gs_e - gs_i0 < GS_RED_LANES ? gs_e - gs_i0 : GS_RED_LANES;");
         head = "for (int64_t gs_k = 0; gs_k < gs_cnt; gs_k++) {";
     }
-    if (x->par & PF_SIMD) {
-        SpmdNote(x, cat("not lowered: ", x->par & PF_PAR ? "a par simd for" : "a float reduction",
-                        " (line ", x->line.line, ")"));
-        fnsimd = std::max(fnsimd, SL_CC);
-        head = cat("GS_SIMD_LOOP\n", string((size_t)ind * 4, ' '), head);
-    }
     auto bind = [&]() {
         if (blocked) {
             L("int64_t gs_i = gs_i0 + gs_k;");
@@ -1677,7 +1671,57 @@ inline void CodeGen::EmitParBody(ParLoop &pl) {
             vnames[x->vdef] = iv;
         }
     };
-    GenLoopBody(bind, x->body, Dst {}, head, nullptr, 0, { x->vdef, x->idxdef });
+    // A `par simd for`: the chunk's iterations in lanes where the body allows
+    // (codegen_spmd.h), as a `simd for`'s are in the function that holds it
+    // (ForLoop::CgStmt). Over a range the counter is the binder, at the
+    // range's own type, which a chunk's bounds fit as the range's do; over a
+    // sequence it is the index into gs_seq. A chunk starts where the fork cut
+    // it, so neither counter starts at zero.
+    auto lowered = false;
+    if ((x->par & PF_SIMD) && !blocked) {
+        if (range) {
+            auto r = Is<RangeExpr>(x->iter);
+            auto ct = r ? r->exprtype : x->iter->exprtype;
+            if (!x->idxdef && ct->intstorage == et->intstorage && !x->vdef->refwrite) {
+                auto ict = CT(ct);
+                auto lov = T(), hiv = T();
+                L(ict, " ", lov, " = (", ict, ")gs_lo;");
+                L(ict, " ", hiv, " = (", ict, ")gs_hi;");
+                lowered = SpmdLoop(x, ct, iv, lov, hiv, false, [&](const string &rest) {
+                    GenLoopBody([]() {}, x->body, Dst {}, rest, nullptr, 0, { x->vdef, x->idxdef });
+                });
+            } else {
+                SpmdNote(x, cat("not lowered: a binder of a type of its own, or an index binder "
+                                "(line ", x->line.line, ")"));
+            }
+        } else if (elem->kind != TY_REF &&
+                   !(x->idxdef && (x->idxdef->type->intstorage != IS_I64 || x->idxdef->refwrite))) {
+            ArrView v;
+            v.elems = "gs_seq";
+            v.len = "gs_hi";
+            v.elem = elem;
+            v.typedelems = typedelems;
+            lowered = SpmdLoop(x, ast.inttypes[IS_I64], "gs_i", "gs_lo", v.len, false,
+                               [&](const string &rest) {
+                GenLoopBody(bind, x->body, Dst {}, rest, nullptr, 0, { x->vdef, x->idxdef });
+            }, &v);
+        } else {
+            SpmdNote(x, cat("not lowered: elements that are references, or an index binder of a "
+                            "type of its own (line ", x->line.line, ")"));
+        }
+    }
+    if (lowered) {
+        spmdlowered = true;
+        fnsimd = SL_LANES;
+    } else {
+        if (x->par & PF_SIMD) {
+            if (blocked)
+                SpmdNote(x, cat("not lowered: a float reduction (line ", x->line.line, ")"));
+            fnsimd = std::max(fnsimd, SL_CC);
+            head = cat("GS_SIMD_LOOP\n", string((size_t)ind * 4, ' '), head);
+        }
+        GenLoopBody(bind, x->body, Dst {}, head, nullptr, 0, { x->vdef, x->idxdef });
+    }
     if (blocked) {
         ind--;
         L("}");

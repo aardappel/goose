@@ -12,7 +12,11 @@ gathers at `x % a.len`, writes to several outputs, inlined helpers with early
 returns, std's min, max and abs, math's sqrt, and float structs used as
 values. Inputs mix ordinary and edge values (NaN, infinities, denormals, -0.0,
 type minima and maxima) and the kernel runs at lengths around 4, 8 and 16
-lanes, so the vector loop, its masks and the scalar remainder all run.
+lanes, so the vector loop, its masks and the scalar remainder all run. Three
+programs in ten have the loop as a `par simd for`, whose chunks are lowered
+the same way: those run on the pool's threads, and for three in four of
+them on 2, 3 or 7 threads (GOOSE_THREADS), so that a chunk is long enough
+for its vector loop.
 
 The C of each program is emitted once and built with clang at /O2 several
 ways: -DGS_SPMD=0 (the scalar loop alone) at the default level as the
@@ -112,6 +116,8 @@ FEATURES = {
     "match": "match on an integer of the lanes (which runs lane by lane)",
     "narrow": "64-bit integers of known ranges around 2^31 and 2^32: masks, remainders, shifts, const "
               "tables, clamps, counters under guards, bounds and loop ranges known only at run time",
+    "par": "the loop as a `par simd for`, in three programs of ten",
+    "parall": "the loop as a `par simd for` in every program (in no preset)",
 }
 FORMS = ["count", "range", "elemfor", "valfor"]
 # What stage 2 of the lowering added to the grammar (docs/design/
@@ -120,19 +126,21 @@ STAGE2 = {"ref", "array", "aos", "istruct", "structeq", "lanemath", "bitcast", "
 # What the 64-bit stage added: the ranges bounds-check elimination proves,
 # which decide the lanes a 64-bit integer is computed in.
 STAGE3 = {"narrow"}
+# What followed it: the chunks of a `par simd for` lowered as a `simd for` is.
+STAGE4 = {"par", "parall"}
 # Values at and around the edges of 32 bits, for 64-bit integers.
 EDGE32 = [2147483647, 2147483648, 2147483649, -2147483647, -2147483648, -2147483649, 4294967295,
           4294967296, 4294967297, -4294967296, 1073741824, 1073741823, 2147483646]
 PRESETS = {
-    "all": set(FEATURES) | set(NUMS),
+    "all": (set(FEATURES) | set(NUMS)) - {"parall"},
     # docs/design/child_threads.md §7.1 stage 1: no calls, structs, gathers,
     # integer division or sequence forms of the loop.
     "stage1": (set(FEATURES) | set(NUMS)) - STAGE2 - {"call", "std", "sqrt", "fmod", "struct", "gather",
-                                                      "div", "elemfor", "valfor"} - STAGE3,
+                                                      "div", "elemfor", "valfor"} - STAGE3 - STAGE4,
     # Everything stage 2 lowers, which is the whole grammar.
-    "stage2": set(FEATURES) | set(NUMS),
+    "stage2": (set(FEATURES) | set(NUMS)) - {"parall"},
     # The grammar as it was before stage 2's additions.
-    "grammar1": (set(FEATURES) | set(NUMS)) - STAGE2 - STAGE3,
+    "grammar1": (set(FEATURES) | set(NUMS)) - STAGE2 - STAGE3 - STAGE4,
 }
 
 
@@ -272,6 +280,8 @@ class Gen:
         self.seed = seed
         self.r = random.Random(seed)
         self.f = feats
+        # Drawn apart from the program's own stream, which a seed keeps.
+        self.par = "parall" in feats or ("par" in feats and random.Random(seed * 7919 + 13).random() < 0.3)
         self.n = 0
         self.types = [t for t in NUMS if t in feats]
         self.ints = [t for t in self.types if is_int(t)]
@@ -1264,6 +1274,8 @@ class Gen:
             a, et = r.choice(self.inputs)
             self.elem = ("x", et, a)
             head = f"simd for x, i in {a} {{"
+        if self.par:
+            head = "par " + head
         kctx.push()
         kctx.add(Var("i", "i64", False))
         if self.elem:
@@ -1534,9 +1546,9 @@ class Outcome:
         self.nan_diffs = []     # configurations differing only in NaN bits
 
 
-def run_exe(exe, timeout):
+def run_exe(exe, timeout, env=None):
     try:
-        p = subprocess.run([str(exe)], capture_output=True, timeout=timeout, cwd=str(exe.parent))
+        p = subprocess.run([str(exe)], capture_output=True, timeout=timeout, cwd=str(exe.parent), env=env)
         return p.returncode, tc.decode(p.stdout), tc.decode(p.stderr)
     except subprocess.TimeoutExpired:
         return "timeout", "", ""
@@ -1639,8 +1651,15 @@ def check(args, configs, src, abort, work):
         o.status = "cfail"
         o.message = "C build failed: " + ", ".join(cfg.name for cfg in configs if cfg.name not in built)
         return o
+    # A `par simd for` on few threads has chunks of several vectors; the
+    # count is the program's own, from its text.
+    runenv = None
+    if "par simd for" in src:
+        threads = ("", "2", "3", "7")[len(src) % 4]
+        if threads:
+            runenv = dict(os.environ, GOOSE_THREADS=threads)
     for cfg in configs:
-        o.results[cfg.name] = run_exe(built[cfg.name], args.timeout)
+        o.results[cfg.name] = run_exe(built[cfg.name], args.timeout, runenv)
     o.ref = o.results[configs[0].name]
     o.aborted = o.ref[0] != 0
     for cfg in configs[1:]:

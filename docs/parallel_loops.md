@@ -478,8 +478,7 @@ for a straight-line body (arithmetic on `a[i]`, no data-dependent `while`)
 is often all there is to do. The program is correct either way. Today
 that is the case for:
 
-* a loop with a reduction, and a `par simd for`
-  ([section 9](#9-what-is-not-there-yet));
+* a loop with a reduction ([section 9](#9-what-is-not-there-yet));
 * a `match` on a value that differs between iterations, with a `break`,
   `continue` or `return` in an arm;
 * a slice or chunk that differs between iterations (`a.chunk(i, n)` in a
@@ -791,12 +790,23 @@ That is the usual form of a `par for` over a large array.
 
 `par simd for` asks for both: runs on threads, and lanes within each run.
 It is the short way to write an element-wise loop over a large array,
-such as `par simd for &y, i in ys { y = a * xs[i] + y; }`. Today the
-compiler leaves the lanes of a `par simd for` to the C compiler, as for
-[any loop it does not lower itself](#when-a-loop-is-not-lowered), which
-is enough for a body like that one. For a body with control flow in it,
-nest the two loops: a `par for` over rows or blocks with a `simd for`
-inside it, as in [Mandelbrot](#71-a-loop-inside-the-body-mandelbrot) below.
+such as `par simd for &y, i in ys { y = a * xs[i] + y; }`. The run a
+thread takes is lowered as a `simd for` is, its `if`s and inner loops
+included, and `--simd-report` says so in the same words. Over a million
+elements, with an inner `while` of up to 256 steps for each, the best of
+several runs on 32 logical CPUs:
+
+| | clang | MSVC |
+|---|---|---|
+| `simd for` | 32.9 ms | 42.9 ms |
+| `par simd for` | 2.5 ms | 3.2 ms |
+| `par for` over 64 chunks, a `simd for` in each | 2.3 ms | 3.8 ms |
+
+Nest the two loops yourself where an iteration of the outer one is a unit
+of its own, a row of an image or a block with scratch space, as in
+[Mandelbrot](#71-a-loop-inside-the-body-mandelbrot) below. A `par simd
+for` with a reduction is left to the C compiler for its lanes, as [any
+loop with one](#when-a-loop-is-not-lowered) is.
 
 ---
 
@@ -1242,10 +1252,10 @@ The feature is new, and some of what it will do is not built. None of the
 following changes what a program computes; each is speed left on the
 table today.
 
-* **Reductions and `par simd for` in lanes.** A loop with a reduction, and
-  a `par simd for`, are not lowered by the compiler itself yet
-  ([section 3](#when-a-loop-is-not-lowered)). The C compiler vectorizes
-  the straight-line ones; a branchy body with a sum in it runs scalar.
+* **Reductions in lanes.** A loop with a reduction is not lowered by the
+  compiler itself yet ([section 3](#when-a-loop-is-not-lowered)). The C
+  compiler vectorizes the straight-line ones; a branchy body with a sum
+  in it runs scalar.
   Until then, such a body can write a per-element result in a lowered
   loop and add it up in a second, plain one.
 * **Fast `sin`, `exp`, `log` and `pow` in lanes.** They are C's, per lane

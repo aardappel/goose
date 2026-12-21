@@ -6733,7 +6733,8 @@ A marked loop (spec §11.3, `ForLoop::par`) is checked by the rules in
   `docs/design/child_threads.md` §4.11). The pragma gets a loop vectorized
   only where its body is straight-line code, so for a `simd for` over a
   range, a count or a sequence the compiler first tries to make the lanes
-  itself (`CodeGen::SpmdLoop`, from `ForLoop::CgStmt`): `GS_VW(U)`
+  itself (`CodeGen::SpmdLoop`, from `ForLoop::CgStmt`, and from
+  `EmitParBody` for the chunk of a `par simd for`): `GS_VW(U)`
   consecutive iterations at once, every value that differs between them a
   vector and every branch on one a mask, as C over the lane layer of
   `runtime.h`, under `#if GS_SPMD`, followed by the scalar loop for the
@@ -6858,7 +6859,7 @@ A marked loop (spec §11.3, `ForLoop::par`) is checked by the rules in
   count comes from `GS_VBITS`, the translation unit's
   register width, which `EmitSimdVersions` redefines around each version of
   the function the loop is in (§6.13), so a lowered loop has 4, 8 or 16
-  lanes of 32 bits with the version that runs. Not lowered: reductions, `par simd for`, a
+  lanes of 32 bits with the version that runs. Not lowered: reductions, a
   varying index into an array local or on the written side of an
   assignment (a scatter), a `match` or a call that stays a call out of
   which a jump leaves. `test/codegen/spmd_*.goose` are built by clang with
@@ -6918,8 +6919,18 @@ A marked loop (spec §11.3, `ForLoop::par`) is checked by the rules in
   gs_base, [T *gs_seq,] <captures>)`: the chunk loop over `gs_lo..gs_hi`,
   binding the loop variable from `gs_i` (an index binder as `gs_i -
   gs_base` for a range) or the element `gs_seq[gs_i]`, then the body as any
-  function's, through `GenLoopBody`; a `par simd for` puts the pragma on
-  this loop. Fixed-size captures the body only reads come by value
+  function's, through `GenLoopBody`. A `par simd for` is lowered here as a
+  `simd for` is in place (`SpmdLoop`): over a range with a counter of the
+  range's own type that is the binder, set from `gs_lo` and run to
+  `gs_hi`, over a sequence with `gs_i` as the counter and `gs_seq` as the
+  elements; where the body is not lowered, the pragma goes on the chunk
+  loop. An integer reduction's accumulator arrives as a pointer, and the
+  chunk accumulates in a local it stores once at the end (`ReduceLocals`,
+  which `ForLoop::CgStmt` applies as well to a `simd for` whose reduction
+  is a captured variable of a nested function): through the pointer each
+  iteration reads and writes one address, the dependence the pragma tells
+  the C compiler is not there, and clang then vectorizes an accumulation
+  under a condition into wrong sums. Fixed-size captures the body only reads come by value
   (`ParByValue`), so the loop reads locals where a nested function would
   reload through pointers a store could alias; those whose elements or
   chunks the body writes (`ForLoop::parwritten`, the checker's written

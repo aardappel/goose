@@ -141,7 +141,7 @@ structs ([4.13](#413-measured-a-lowered-body-against-ispc)). The lane layer exis
 clang and in generated intrinsics for MSVC and gcc ([4.12](#412-the-lane-layer-and-instruction-sets)). So the answer
 to the question is yes: `simd for` can be ISPC's model in full, with no
 qualifier and no vector type in the language. What is left is reach
-(reductions, `par simd for`) and MSVC's code for a few of the layer's
+(reductions in lanes) and MSVC's code for a few of the layer's
 operations ([7.1](#71-the-lane-lowering-in-stages)).
 
 Three findings bear on the assertion lowering that exists. clang has no
@@ -1296,7 +1296,7 @@ lanes compute it.
 **What is not lowered.** Where a body holds something the lowering does not
 cover, the whole loop keeps today's lowering, the scalar loop under the
 pragma, and stays correct; `--simd-report` says which construct and
-line. After stage 2 that is: a reduction and a `par simd for` (stage 4); a
+line. After stage 2 that is: a reduction (stage 4); a
 statement with no vector form that a jump leaves, in practice a `match` on
 a varying value with a `break`, `continue` or `return` in an arm (7 to 9%
 of the fuzzer's loops, and no kernel's); a varying slice or chunk
@@ -1310,7 +1310,9 @@ emitter has not been taught, and the scalar loop is always there
 
 **Where it sits.** After the checker, the optimizer and BCE, in codegen: a
 second emitter for one construct (`codegen_spmd.h`), entered from
-`ForLoop::CgStmt` for a `simd for`. It classifies the body first, and
+`ForLoop::CgStmt` for a `simd for` and from the outlined chunk function
+(`EmitParBody`) for a `par simd for`, whose counter starts at the chunk's
+first iteration. It classifies the body first, and
 either emits the vector loop followed by the scalar loop for the
 iterations left over, or declines. Uniform subexpressions go through the
 existing emitter. No pass before codegen changes, and no rule of the
@@ -1691,7 +1693,7 @@ programs has 24 checks more removed and none fewer. What is left of the
 64-bit cost: a float cast to `i64` used at its full width (the volume
 kernel, 76% of ISPC until its three casts say `i32`), 64-bit elements
 read from memory, values that need all 32 bits unsigned, and binders of an
-index type, which wait for the binder work of `par simd for`.
+index type.
 
 ## 5. The query engine's phases, written out
 
@@ -1907,7 +1909,8 @@ ends in kernels that run and in a number.
 | 2 | what kernels are made of. Struct values and body-local arrays; `sqrt` and its kind as lane operations, other pure externs per lane; gathers; elements that are structs, and their fields (`for &p in ps`); references to body locals; a statement with no vector form lane by lane | done: ISPC's own example kernels, ported as a Goose programmer would write them (an ambient-occlusion renderer, a ray marcher through a volume, option pricing, a noise function), and a particle update and a ray test over arrays of structs, are lowered as written, leave the scalar loop's bits and ISPC's, and at AVX2 run at ISPC's speed or better but for the volume and noise kernels, three of the six well ahead of it ([4.13](#413-measured-a-lowered-body-against-ispc)). The emitter is 3,700 lines and the layer 740, with 18 fixtures and a fuzzer grammar of which 92% is lowered |
 | 2b | 64-bit integers ([4.15](#415-sixty-four-bit-integers-in-lanes)). A varying integer proven to fit 32 bits computed in 32-bit lanes, the proof from BCE's intervals, from what the program states and from a test at the loop's entry; gather checks the intervals make unnecessary removed; index types lowered as values | done: the Mandelbrot with an `i64` count, and with a bound read at run time, at the speed of the one with an `i32` count; the noise kernel as written at 87% of ISPC at AVX2 and 83% of it at AVX-512 ([4.13](#413-measured-a-lowered-body-against-ispc)). The emitter is 3,900 lines, and BCE gained 470 |
 | 3 | the layer in intrinsics, for MSVC and for gcc on x86-64 | done: generated, every operation at every type, unit and level, compared operation by operation with the vector extensions; MSVC's and gcc's rows are in `bench/spmd/RESULTS.md`. MSVC at AVX2 is level with clang on six kernels and far behind on volume and noise |
-| 4 | reach. Reductions in lanes (the reduce variable as a variable of the lanes, its 16 lanes per block already the spec's); `par simd for` and binders of index types (a binder as a function of the counter); a `match` that a jump leaves | kernels with a sum, a minimum, and threads |
+| 4 | reach. Reductions in lanes (the reduce variable as a variable of the lanes, its 16 lanes per block already the spec's); binders of index types (a binder as a function of the counter); a `match` that a jump leaves | kernels with a sum and a minimum |
+| 4a | `par simd for`: the chunk a thread runs lowered as a `simd for` is, over a range at the range's own type and over a sequence, with the entry test and the scalar remainder per chunk | done: a kernel with a data-dependent `while` over 2^20 elements runs in 2.5 ms under clang and 3.2 under MSVC as a `par simd for`, where it took 14 and 15 with the lanes left to the C compiler and takes 33 and 43 as a `simd for`; eight lowered loops and an aborting one in fixtures, and the fuzzer's grammar in three programs of ten |
 | 3b | versions for every function that holds a `simd for`, without `simd fn`, and `--simd` to narrow them ([4.12](#412-the-lane-layer-and-instruction-sets)) | done: a plain `fn` with a `simd for` runs the Mandelbrot kernel in 12.4 ms under clang and 17.0 under MSVC where the SSE2 build takes 48, and nested in a `par for` in 0.9 and 1.2 ms |
 | 5 | an operation that loads a whole struct element, for MSVC; a `const`'s value passed to the layer as a literal ([4.14](#414-what-the-fuzzer-found-in-the-c-compilers)); mask registers end to end at AVX-512; a masked last vector in place of the scalar remainder; varying slices; transcendental functions written in Goose | |
 

@@ -554,7 +554,8 @@ a 32-thread machine did one or the other.
 of `simd for` (`docs/design/child_threads.md` §4.11), whose promise is that
 the vector loop leaves the bits the scalar loop leaves and aborts where it
 aborts. It generates random programs that pass the checker by construction,
-each with a kernel holding one `simd for` over a body of locals of every
+each with a kernel holding one `simd for`, in three programs of ten a
+`par simd for` run on a few threads, over a body of locals of every
 number type, if/else nests and if-values, counter-bounded `while` loops,
 inner `for` loops, `loop` with `break`, `break` and `continue`, `&&` and
 `||`, arithmetic, bit operations, shifts and casts, integer division, reads
