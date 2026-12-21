@@ -4137,6 +4137,7 @@ inline bool Index::BceWalk(BCE &b) {
     auto lent = b.mode == BCE::M_KILLS ? BCE::Term {}
                 : Is<SliceExpr>(obj)   ? b.slicelen
                                        : b.LenTermOf(obj);
+    auto gen = b.nextgen;
     b.Walk(idx);
     // The receiver is evaluated before its index. A rebind or growth in
     // the index must not replace that earlier receiver's length proof:
@@ -4144,6 +4145,9 @@ inline bool Index::BceWalk(BCE &b) {
     // one compared only while that generation is still current. Other
     // kills in the index (an inlined call's own locals) leave it alone.
     if (lent.b.kind == BCE::BK_LEN && !(lent.b == b.LenBase(lent.b.id))) lent = BCE::Term {};
+    // A slice such as a[..n] can have n itself as its length term.
+    // ShiftCore reinterprets that base in place when the index steps n.
+    if (lent.b.kind == BCE::BK_VAR && b.nextgen != gen) lent = BCE::Term {};
     b.JudgeIndex(this, lent);
     return true;
 }
