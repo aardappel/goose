@@ -1576,11 +1576,13 @@ struct Spmd {
             auto first = 0, count = 0;
             TypeExpr *t = nullptr;
             if (!path(n, first, count, t)) return false;
-            // A reference to it is a way to write it.
+            // Only a writable binder can write through a reference. A read-only
+            // one may point at a string literal, where even a store of the
+            // original value would fault.
             write = write || (n->exprtype && n->exprtype->kind == TY_REF);
             for (auto i = first; i < first + count; i++) {
                 used[(size_t)i] = 1;
-                if (write) written[(size_t)i] = 1;
+                if (write && elemref->ref.writable && !seqelem->cq) written[(size_t)i] = 1;
             }
             return true;
         };

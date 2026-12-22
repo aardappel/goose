@@ -121,7 +121,17 @@ fn tagged(ts: Tagged[:], k: f32) {
     }
 }
 
+// Binding a byte by reference for a read keeps the string read-only.
+fn successor(x: const u8&) -> i64 { x + 1 }
+fn successors(src: const u8[:], out: distinct i64[:]) {
+    simd for &x, i in src { out[i] = successor(x); }
+}
+
 fn main() {
+    let text = "1234567890abcdefghijklmnopqrstuvw";
+    var bytes: i64[33] = [0; 33];
+    successors(text, bytes);
+    for x, i in bytes { assert(x == text[i] + 1); }
     var seed: u64 = 4242;
     for n in [0, 1, 7, 8, 9, 16, 33, 64, 71] {
         var ps: Particle[>..] = [];
