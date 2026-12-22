@@ -7012,10 +7012,13 @@ A marked loop (spec §11.3, `ForLoop::par`) is checked by the rules in
   under a condition into wrong sums. Captures come as a nested function's
   free variables do. Even a read-only array must stay at its original
   address because a slice of it can outlive the chunk.
-  The body is stackless: a `needssp` body is
-  refused with a diagnostic, the checker having admitted no variable-size
-  local; naming a captured resizable only addresses it, so an `Ident` in a
-  par body does not make it `needssp`.
+  The body is stackless. The checker excludes variable-size locals.
+  `GenParFork` also rejects a `needssp` body before building its environment,
+  since the C backend stores fixed values above `NATIVE_VALUE_LIMIT` on a
+  data stack too. Naming a captured resizable only addresses it, so an
+  `Ident` in a par body does not make it `needssp`. A loop that needs
+  outlining must be in a function body. In a global initializer, call a
+  function that contains the loop.
   `GenParFork`, at the loop's place in the enclosing function, evaluates
   the range or the sequence view once, fills `struct gs_par_env_<fn>` with
   it, the program instance (`gs_gl`) and the capture arguments in
@@ -7053,7 +7056,10 @@ A marked loop (spec §11.3, `ForLoop::par`) is checked by the rules in
   waits for `done` to reach `chunks - 1`, spinning `GOOSE_SPIN` (10,000)
   iterations before parking on a condition variable; a pool thread spins
   and parks the same way for a new generation, takes the chunk of its
-  index, and counts itself done. Chunks are static and contiguous, their
+  index, and counts itself done. The generation includes the number of
+  participating pool threads. A thread without a chunk can skip the fork
+  without reading a job the caller may already be replacing.
+  Chunks are static and contiguous, their
   lengths differing by at most one (`gs_par_chunk`), one per thread and no
   more than there are iterations. A thread-local `gs_inpar` marks a thread
   inside a fork; a fork there, from a contained worker (`gs_contain`), or
