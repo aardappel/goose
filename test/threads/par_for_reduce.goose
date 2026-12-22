@@ -3,8 +3,6 @@
 // of blocks and lanes, so a range gives the same bits under every chunk
 // count, which the runner checks by running the program again with
 // GOOSE_THREADS=1, and the same from simd for, par for and par simd for.
-// A range of no more iterations than blocks comes out as the sequential
-// loop's.
 
 import std;
 
@@ -109,6 +107,11 @@ fn highest_seq(xs: const f64[:]) -> f64 {
 fn close(a: f64, b: f64) -> bool { let d = a - b; return d < 0.000001 && d > -0.000001; }
 
 fn main() {
+    // The two terms round together in one lane before reaching the initial value.
+    reduce var grouped = 10000000000000000.0;
+    par for i in 1 { grouped += -10000000000000000.0; grouped += 1.0; }
+    assert(grouped == 0.0);
+
     var xs:   f64[>..] = [];
     var fac:  f64[>..] = [];
     var xs32: f32[>..] = [];

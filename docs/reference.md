@@ -4514,10 +4514,10 @@ compiler checks the claim and runs the iterations side by side:
 * `par simd for i in n { ... }` does both: runs on threads, lanes within
   each run.
 
-Every form of `for` takes the qualifiers. A marked loop computes what the
-plain loop computes, and the qualifiers are permissions: `goose run` and
-`GOOSE_THREADS=1` run every marked loop in place, and the output is the
-same bytes.
+Every form of `for` takes the qualifiers. The qualifiers are permissions.
+`goose run` runs iterations on the calling thread without vectorization.
+`GOOSE_THREADS=1` keeps native loops on the calling thread and still
+allows SIMD. Float reductions keep their fixed grouping in either case.
 
 ```goose
 import std;

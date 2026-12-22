@@ -1309,8 +1309,8 @@ inline void CodeGen::EmitMain() {
 // position in it, folding the lanes in order into the block's value; the
 // fork folds the blocks' values in order into the variable. The shape
 // depends on the range alone, so the result is the same whatever the chunk
-// count, the same for `simd for` as for `par for`, and the sequential loop's
-// up to the sign of zero where the range has no more iterations than blocks.
+// count and the same for `simd for` as for `par for`. Multiple updates in
+// one iteration accumulate in a lane before reaching the initial value.
 
 inline void CodeGen::FindParLoops(FnSpec *owner, Node *n) {
     if (!n) return;

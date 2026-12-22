@@ -5034,10 +5034,11 @@ computes what the `for` computes. Each qualifier is a permission, never an
 instruction: `simd` lets the implementation spread the iterations over the
 SIMD lanes of the calling thread, `par` lets it run them on any number of
 threads of the same program instance, in any order and interleaving, and
-either may be ignored: the in-process backend runs every marked loop as
-the plain loop. The program's output, its aborts and its exit status do
-not depend on which, which the rules below ensure; a marked loop writes no
-thread count, chunk size or lane width. The body is a block of the
+either may be ignored. The in-process backend runs the iterations in
+order, retaining the grouping of float reductions. A marked loop exposes
+no thread count, chunk size or lane width. The rules below cover the
+order of reductions, debug overflow and which abort is reported when
+several iterations fail. The body is a block of the
 enclosing function, as a `for` body is: it sees the function's locals and
 parameters and the program's globals, declares its own locals, and calls
 what it likes within the rules.
@@ -5114,9 +5115,10 @@ or count, the index binder of an array form):
   block's value, and the blocks' values in order into the variable. The
   shape depends on the range alone, so the result is the same under every
   thread count and chunking, on every machine, and the same from `simd
-  for`, `par for` and `par simd for`; a range of 256 iterations or fewer
-  has one iteration per block and comes out as the sequential loop's, up
-  to the sign of a zero. A `min` or `max` compares as `std`'s does, the
+  for`, `par for` and `par simd for`. A range of 256 iterations or fewer
+  has one iteration per block. Even then, multiple updates in one iteration
+  combine with one another before they combine with the initial value,
+  which can change rounding. A `min` or `max` compares as `std`'s does, the
   accumulated value first: a tie keeps it, a `NaN` element is skipped and
   an accumulated `NaN` stays, as in the sequential loop; and since the
   result is a value the loop compared, a float `min` or `max` is the

@@ -574,8 +574,8 @@ folded in order (spec §11.3). That is a deterministic reduction in the
 sense of `KMP_DETERMINISTIC_REDUCTION`, but with the shape fixed by the
 range alone rather than by the thread count, so the bits are the same on
 every machine and from `simd for` and `par for` alike; the price is that
-the sum is not the sequential loop's past 256 iterations, which the mark
-makes the program's stated choice.
+the sum may differ from the sequential loop's. Even within one iteration,
+multiple updates accumulate together before reaching the initial value.
 
 Every system names `min` and `max` among its reductions: OpenMP's
 `reduction(min: x)` clause, Fortran 2023's `DO CONCURRENT ... REDUCE(MIN:

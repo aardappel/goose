@@ -4,9 +4,9 @@ A `for` loop whose iterations do not depend on one another can say so with
 a qualifier in front of it, and the compiler then runs the iterations side
 by side: `simd` on the lanes of the CPU's vector registers, eight or sixteen
 iterations at a time on one thread, and `par` on the program's threads. The
-compiler
-checks the claim before it uses it, so a marked loop cannot race, and it
-computes what the plain loop computes, to the bit.
+compiler checks independence before it uses it. The rules for
+[reductions](#results-that-are-not-per-element) and
+[exactness](#exactness) describe when results can differ from a plain loop.
 
 This is most of a language inside a loop. The body of a `simd for` is
 ordinary Goose, with `if`, `while`, `break`, structs and calls, and the
@@ -75,19 +75,16 @@ The qualifiers go in front of any form of `for`:
 Three things hold for all of them, and the rest of this document follows
 from them.
 
-**The loop means what the plain loop means.** A marked loop has no
-behaviour of its own. Its results are those of the same loop without the
-qualifier: the same integers, the same floats to the last bit, the same
-abort with the same message if an index is out of bounds. The one exception
-is a float accumulated across iterations, which has to be asked for
-([`reduce var`](#results-that-are-not-per-element)). So the qualifiers can
-be added to a working program and taken away again, and the way to debug a
-marked loop is to debug the loop.
+**Each iteration computes what the plain loop computes.** The usual
+arithmetic and bounds checks still apply. If several iterations fail,
+any one of them may report the error. A reduction can group operations
+differently, which can change float rounding or trigger a debug integer
+overflow at a different partial sum.
 
 **The qualifiers are permissions.** Where lanes or threads are not available,
 the loop runs as written: under `goose run`, whose in-process C compiler
 has neither; in a debug build, for the lanes; and with `GOOSE_THREADS=1`,
-for the threads. The program prints the same bytes.
+for the threads.
 
 **The claim is checked.** "Independent" has a precise meaning
 ([section 2](#2-what-a-body-may-do)), and a body that does not meet it is
@@ -294,13 +291,14 @@ combine afterwards, called reductions:
 
 * An integer `var` of the enclosing function that the body only updates
   with `+=`, `-=`, `*=`, `&=`, `|=`, `^=`, `++` or `--`. The result is
-  exact, since integer addition does not care about order.
+  exact under wrapping arithmetic. In a debug build a partial result may
+  overflow in one order and stay in range in another.
 * A float declared `reduce var` and updated with `+=`, `-=` or `*=`. Float
   addition does care about order, and the mark says you accept an order
   that is not the loop's. It is a fixed order, the same on every machine,
   at every thread count and for all three kinds of loop, so the result is
-  reproducible; it is only not the sum a plain loop gives, unless the loop
-  has 256 iterations or fewer.
+  reproducible. Even with one iteration per block, two updates in one
+  iteration combine before they reach the initial value.
 * Either kind as `x = min(x, e)` or `x = max(x, e)`, with the variable
   first and `std`'s `min` and `max`. A smallest or largest value is the
   same in any order.
