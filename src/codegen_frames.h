@@ -319,7 +319,15 @@ inline void CodeGen::PushRootMembers(vector<string> &args, TypeExpr *t, string v
 inline void CodeGen::CollectSpecs() {
     for (auto sp : ast.fnspecs)
         if (sp->live && sp->body) livespecs.push_back(sp);
-    for (auto &pl : parloops) livespecs.push_back(pl.spec);
+    // A by-value sequence binder copies the element even if the body never
+    // names it. For an outlined loop the binder belongs to the chunk.
+    auto copieslarge = [&](ForLoop *fl) {
+        return fl->vdef->copybind && IsLargeFixed(fl->vdef->type);
+    };
+    for (auto &pl : parloops) {
+        livespecs.push_back(pl.spec);
+        sinfo[pl.spec].needssp = copieslarge(pl.loop);
+    }
     // Names: suffix whenever the goose name maps to more than one live
     // spec (overloads or multiple specializations).
     map<string_view, int> namecount;
@@ -366,12 +374,15 @@ inline void CodeGen::CollectSpecs() {
             // A par for body is a specialization of its own (EmitParBody),
             // reached by an edge: what it captures, this body passes it.
             // Its range is this body's.
-            if (auto fl = Is<ForLoop>(n); fl && fl->parspec) {
-                pair<FnSpec *, const Call *> e { fl->parspec, nullptr };
-                if (fl->parspec != sp && sinfo.count(fl->parspec) && seencalls.insert(e).second)
-                    calls.push_back(e);
-                walk(fl->iter);
-                return;
+            if (auto fl = Is<ForLoop>(n)) {
+                if (fl->parspec) {
+                    pair<FnSpec *, const Call *> e { fl->parspec, nullptr };
+                    if (fl->parspec != sp && sinfo.count(fl->parspec) && seencalls.insert(e).second)
+                        calls.push_back(e);
+                    walk(fl->iter);
+                    return;
+                }
+                si.needssp |= copieslarge(fl);
             }
             NodeNamedArrays(n, namedtypes, [&](VarDef *a, bool length) {
                 if (length) si.globals.insert(a);

@@ -15,7 +15,23 @@ fn squares() -> i64[4] {
     return a;
 }
 
+fn large_rows() {
+    var rows: i64[513][4] = [[1; 513]; 4];
+    // The row stays in the caller. Only the 4096-byte scratch array is local.
+    par for &row, i in rows {
+        var tmp: i64[512] = [1; 512];
+        row[i] = tmp[i] + 1;
+    }
+    // An unblocked simd for can use its enclosing function's data stack.
+    simd for i in 4 {
+        var tmp: i64[513] = [3; 513];
+        rows[i][4] = tmp[i];
+    }
+    for row, i in rows { assert(row[i] == 2 && row[4] == 3); }
+}
+
 fn main() {
+    large_rows();
     var a: i64[4] = [0, 0, 0, 0];
     par for k in 4 { a[k] = k + 1; }
     print(a);
