@@ -541,6 +541,9 @@ that is the case for:
 * a loop with a reduction ([section 9](#9-what-is-not-there-yet));
 * a `match` on a value that differs between iterations, with a `break`,
   `continue` or `return` in an arm;
+* a jump that skips part of an expression, as in
+  `out[i] = if skip[i] { continue; } else { i };`, where some lanes
+  skip the store;
 * a slice or chunk that differs between iterations (`a.chunk(i, n)` in a
   `simd for`);
 * a loop variable of an index type;

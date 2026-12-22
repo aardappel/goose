@@ -382,7 +382,17 @@ fn conditions() {
     for x, i in a { assert(x == 5 - i % 2); }
 }
 
+// A jump during the evaluation of the right side skips the store too.
+fn jump_in_value() {
+    var a: i64[9] = [7, 7, 7, 7, 7, 7, 7, 7, 7];
+    simd for i in a.len {
+        a[i] = if i % 2 == 0 { continue; } else { i };
+    }
+    for x, i in a { assert(x == (if i % 2 == 0 { 7 } else { i })); }
+}
+
 fn main() {
     conditions();
+    jump_in_value();
     for n in [0, 1, 3, 4, 5, 8, 9, 16, 17, 33, 64, 67, 200] { run(n); }
 }

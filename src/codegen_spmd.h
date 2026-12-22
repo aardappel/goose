@@ -686,6 +686,18 @@ struct Spmd {
         return true;
     }
 
+    // Only statement boundaries thin the mask after a jump. If evaluating
+    // a value can take lanes out of its consumer, the consumer would run
+    // for those lanes too (for example the store in x = if c { continue; } else { y }).
+    Shape CValue(Node *n) {
+        set<const Node *> outer;
+        outer.swap(pend);
+        auto s = C(n);
+        if (!pend.empty()) Decline(n, "a jump out of an expression that computes a value");
+        pend.insert(outer.begin(), outer.end());
+        return s;
+    }
+
     // A value the lanes hold: a number, a bool or a struct of them, read
     // through a reference where it is one.
     void NeedLow(Node *n) {
@@ -695,7 +707,7 @@ struct Spmd {
                        "between iterations");
     }
     Shape CV(Node *n) {
-        auto s = C(n);
+        auto s = CValue(n);
         if (s != SU || !UniTree(n)) NeedLow(n);
         return s;
     }
@@ -907,7 +919,7 @@ struct Spmd {
         auto ix = Is<Index>(n);
         if (!ix) return true;
         if (ArrLocal(ix)) {
-            auto is = C(ix->idx);
+            auto is = CValue(ix->idx);
             if (is != SU || !UniTree(ix->idx)) {
                 Decline(ix, "an element of an array local at an index that differs between "
                             "iterations");
@@ -1022,7 +1034,7 @@ struct Spmd {
                 Decline(lit, "an array value that differs between iterations");
             s = SV;
         } else if (init) {
-            s = C(init);
+            s = CValue(init);
             // A uniform value of statements that are not: it has no scalar form.
             if (s == SU && !UniTree(init)) s = SV;
             // Under a mask a value that can abort runs for the lanes on only,
@@ -1110,7 +1122,7 @@ struct Spmd {
             // about the assignment is uniform, and makes the array vectors
             // where it is not.
             if (r.k == Root::LOCAL && !CPath(a->lval, true)) return SU;
-            auto rs = C(a->rhs);
+            auto rs = CValue(a->rhs);
             auto uni = UniTree(a->rhs);
             if (rs != SU || !uni) NeedLow(a->rhs);
             auto unil = UniTree(a->lval);
@@ -1360,7 +1372,7 @@ struct Spmd {
             CStmt(b->tail);
             return SU;
         }
-        return C(b->tail);
+        return CValue(b->tail);
     }
 
     Shape CInline(InlineBlock *ib) {
@@ -1497,7 +1509,7 @@ struct Spmd {
         }
         auto node = t->node;
         if (!r->vals.empty()) {
-            C(r->vals[0]);
+            CValue(r->vals[0]);
             NeedLow(r->vals[0]);
         }
         Mark(retto, node);
