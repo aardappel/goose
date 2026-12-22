@@ -571,7 +571,35 @@ read-only argument at a marked loop's index, and
 `par_for_array_counts.goose` forks loops whose bodies read the count of an
 array the forking function has just pushed to, and
 `errors_tc/par_for_callee_reads_written` and `_global` call, from a body, a
-function that reads what the iterations write.
+function that reads what the iterations write. What a body reaches one
+step further away, each refused: through references a called function
+loads (`par_for_holder_*`, `par_for_slices_argument_write`,
+`par_for_link_argument_write`, `par_for_callee_reads_global_*`), through
+what a call returns (`par_for_call_result_*`), through a variable of the
+function around a nested one or of a block's caller
+(`par_for_alias_enclosing_*`, `par_for_nested_fn_writes_parameter`,
+`par_for_block_writes_parameter`, `par_for_reduction_through_parameter`),
+through what another argument of a call holds (`par_for_distinct_held_*`),
+and by way of the index (`par_for_index_by_reference`,
+`par_for_chunk_count_*`, `par_for_nested_row_column`, `par_for_const_field`,
+`par_for_slot_reference_read`, `par_for_root_*`,
+`par_for_global_declared_later`), and by a write or a load of another
+kind (`par_for_stored_reference_*`, `par_for_replace_*`,
+`par_for_out_argument_callee`, `par_for_length_*`,
+`par_for_callee_loop_reads_held`, `par_for_callee_passes_holder`,
+`par_for_callee_result_read`, `par_for_callee_nested_write`,
+`par_for_callee_block_write`, `par_for_holder_two_loads`,
+`par_for_call_result_bound*`, `par_for_root_field_view`,
+`par_for_reduction_through_held`, `par_for_chunk_count_shadowed`,
+`par_for_cycle_*`, `par_for_format_*`). `par_for_summaries.goose` is what the
+same rules accept through calls and structures, run on every backend and
+thread count: two fields of a root struct, three marked loops, a nested
+kernel over a `distinct` parameter, a function that writes the iteration's
+element and reads through its `const` field, a reference returned into
+the argument, a holder of the iteration's own storage, an array the outer
+body declares indexed at both loops' indices, a holder a nested function
+passes on to be read through, and a function that forks called for a
+global's initializer.
 
 `test/spmd_fuzz.py` is not part of the suite. It checks the lane lowering
 of `simd for` (`docs/design/child_threads.md` §4.11), whose promise is that

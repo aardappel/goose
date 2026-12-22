@@ -134,9 +134,12 @@ With `i` the loop's index, an iteration owns:
 `a[i + 1]` and `a[j]` are not the iteration's, even where the program can
 see that no two iterations would collide, and neither is a slice taken in
 the body. The compiler does not try to prove such writes apart: the rule
-is by form, which is what makes it predictable. A reference or slice
+is by form, which is what makes it predictable. The index is read-only in
+the body, through a reference too, since it says which element is the
+iteration's. A reference or slice
 stored in an owned element points wherever it was made to point, so
-writing through it is refused as well.
+writing through it is refused as well, by `=`, by `++` and by anything
+else that writes.
 
 ```goose
 import std;
@@ -206,6 +209,41 @@ on a global nothing writes settles that. And one slice is not told apart
 by its type at all: a `bytes_of` view is the bytes of an array of any
 type, so a `u8[:]` that may be one, which the compiler keeps track of, is
 taken to be possibly the same array as any other.
+
+### Functions the body calls
+
+A function called from the body is held to the same rule, by what the
+compiler knows of it:
+
+* What the iteration owns it may hand on to be written: `update(ps[i])`,
+  `fill(out.chunk(i, n))`. Anything captured arrives read-only.
+* What the function reads counts as read where it is called, at any
+  index: the captured variables and globals it names, and what it reaches
+  through references, those held in what it is handed and those it finds
+  in a global. A helper that sums an array the iterations write is an
+  error at the call.
+* It does not write through a reference or slice held in what it is
+  handed, even when the argument is the iteration's own element: the
+  element is the iteration's, the array its `buf: u8[:]` field views is
+  not. Declare such a field `const` where the function only reads it;
+  nothing can then be written through it, and the function may write the
+  element's other fields.
+* A reference or slice the function returns is the iteration's to write
+  only where it lies inside an argument that was: `first(out.chunk(i, n))`
+  is, a slice the function found in a global or loaded out of a field is
+  not.
+* A `recursive` function is taken to do what any function of its cycle
+  does, and to write through whatever references it is handed.
+
+A nested function, or a block passed to a function, may name variables of
+the function around it. Those count as the variables they are: a nested
+function that writes one is an error where the body calls it, and a
+parameter of the function with the loop may be the same array as such a
+variable whatever is `distinct`, which only compares the arguments of one
+call. Pass the variable as a parameter too.
+
+The fields of a root struct are arrays of their own: a loop may write
+`w.pos[i]` and read all of `w.vel` and `w.dt`.
 
 ### A loop inside another
 
@@ -286,6 +324,10 @@ program's own order.
   starting or waiting for workers, no `exit`, and no `extern fn` that is
   not declared `pure`. `assert` and the checks that abort are allowed, and
   an abort ends the program as it would anywhere.
+* **Render a structure.** `format` into a local `u8[..n]` takes numbers
+  and strings. A struct, an array of anything else, or a value with a
+  `format` overload is rendered in a builder on a data stack, which a
+  body does not have; format its fields one by one.
 * **Grow anything.** Captured arrays cannot be pushed to (they are
   read-only), and the body's own locals are of fixed size: numbers,
   structs, fixed arrays. An iteration that produces a variable number of
@@ -306,6 +348,15 @@ program's own order.
 | `src may alias parameter dst, which the iterations of this simd for write`, or `dst and src are both owned at the iteration's index ..., but may view the same storage` | one parameter is written and another is read, and the two might be one array: they have one element type, or one's elements hold the other's, or one may be a `bytes_of` view | `distinct` on one of the two |
 | `out is written at the index of this simd for, which is inside a par for` | the inner loop writes an array that both loops capture, so every iteration of the outer loop would write the same elements | the outer iteration's own part of the array, taken ahead of the inner loop: `let row = out.chunk(j, h);` |
 | `TABLE may alias parameter dst ...: a parameter may view a global's storage whatever is distinct` | a global is read and a parameter written, and the parameter might be a view of the global. `distinct` tells parameters apart from one another only, and a `let` global is no safer than a `var`: `let` fixes what the name stands for, not the contents | `const` on the global if nothing writes it; otherwise the global passed as a parameter, or what the loop needs of it copied into a local before the loop |
+| `a may alias parameter out ...: a parameter may view a variable of the function around this one, or of the caller of a block, whatever is distinct` | a nested function or a block reads a variable of the function around it while a parameter that could be that variable's array is written | the variable passed as a parameter, `distinct` on one of the two |
+| `poke writes through a reference or slice held in what its parameter h is handed, into a` | a function writes through a slice or reference stored in its argument; the argument may be the iteration's, what it points at is not | the storage itself handed to the function as the iteration's chunk or element; `const` on the field if the function only reads through it |
+| `peek reads through a reference or slice loaded out of storage, into a, which the iterations ... write` | a function reads an array the iterations write, through a reference in its argument or in a global | what the function needs taken before the loop, or the iteration's own part handed to it |
+| `parameter out of f is distinct, but this call may hand it storage that v holds a reference or slice into` | the call passes an array as a `distinct` parameter and, as another argument, something that holds a view of the same array | two arrays, or a function that takes the view apart itself |
+| `r is storage the iterations ... write`, at `r.len` | the length is read through a reference, of an array with a length of its own (`T[..k]`) that an iteration pushes to, or of a slice an iteration assigns | the length taken before the loop, or read at the iteration's own index |
+| `a is chunked as chunk(n()) in two places ..., and the count or the bounds are a call's result` | one array is chunked at two places of the body with a count that a call computes, which need not be the same twice | `let n = ...;` before the loop, and `a.chunk(i, n)` in both places |
+| `format renders a P in a builder of its own, which needs a data stack` | `format` of a struct, or of a value with a format overload, in the body or in a function it calls | the fields formatted one by one, or the text made after the loop |
+| `the count of a chunk must be the same in every iteration` | the count or bounds of a chunk depend on the index or on a variable of the body, directly or through a function or block that reads one | a count computed before the loop |
+| `cannot write through this reference: non-writable provenance`, at a use of the loop's index | the body writes the index through a reference | a copy: `var k = i;` |
 | `sum is a float variable of the enclosing function, which the iterations ... may accumulate only if it is declared reduce var` | a float sum in a marked loop | `reduce var sum = 0.0;` if a fixed order that is not the loop's will do |
 | `total is a variable of the enclosing function: the iterations ... may not assign it` | a captured variable assigned outright | a per-iteration element, or a reduction |
 | `return cannot leave the body`, `break cannot leave the body` | an early exit from the marked loop | a per-element result, or a plain loop |

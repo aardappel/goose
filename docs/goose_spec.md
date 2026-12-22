@@ -2789,8 +2789,10 @@ fn scaled(a: i32, b: i32 = 0, c: f32 = 1.0) -> f32 { ... }   // scaled(2) is sca
   (by-value) parameter a reassignable local.
 * `distinct` before a parameter's type, `out: distinct i64[:]`, states that
   the storage the parameter views is handed out by no other parameter of
-  the same call. Every call is checked: an argument that may be the same
-  storage as another argument is an error at the call, and where two
+  the same call, nor reached through a reference or slice another argument
+  holds. Every call is checked: an argument that may be the same
+  storage as another argument, or as what another argument holds a
+  reference or slice into, is an error at the call, and where two
   arguments are parameters of the calling function, one of them must be
   `distinct` too, so the obligation moves to the caller's calls. Inside the
   function a `distinct` parameter aliases no other parameter, which is what
@@ -5040,7 +5042,8 @@ or count, the index binder of an array form):
 
 * **Captured places are read-only.** Every variable of the enclosing
   function and every global is `const` inside the body, as a by-value
-  `for` binding is: no assignment, no growth or shrink, no write through a
+  `for` binding is: no assignment, no growth or shrink, no `take` or
+  `replace`, no write through a
   reference or slice read out of one, and a reference made to one is a
   `const` reference (§9.5). A call made from the body hands such a value
   on read-only, and the callee is checked in that instantiation.
@@ -5052,24 +5055,40 @@ or count, the index binder of an array form):
   and any such path into it; and the body's own locals, which exist once
   per iteration. Runs and elements of distinct `i` are disjoint, which is a
   fact of the builtins, not something the implementation proves; `a[i + 1]`
-  is not owned, and neither is a slice `a[lo..hi]` taken in the body.
+  is not owned, and neither is a slice `a[lo..hi]` taken in the body. The
+  loop variable `i` is read-only in the body, through a reference as well:
+  what the iteration owns lies at its value.
   What is owned is a place of one array's own storage, which bounds the
   rule three ways. An array is owned one way in a loop: by its elements,
   or by the chunks of one partition, whose count or bounds is the same
   expression in every iteration, of what the loop captures and not of `i`
-  or of the body's variables. Two arrays both owned at `i`, either of them
+  or of the body's variables, nor a call of a function or block that reads
+  one of those; where the array is chunked in two places of the body, the
+  expression is of names alone, a call's result not being the same twice
+  for being written the same. Two arrays both owned at `i`, either of them
   written, must be two storages: two views such as `a[1..]` and `a[..n]`
   index one storage at an offset, so equal indices into them are not one
   element, and two parameters are known apart by their types or by
   `distinct` (the rule on racing reads below);
   two fields of one value are two storages. What an iteration owns is its
   to write as far as the array is writable where the loop stands: the
-  elements of a read-only argument, of a `const` value or of a `bytes_of`
-  view stay read-only (§9.5). And ownership stops at a
+  elements of a read-only argument, of a `const` value or field, or of a
+  `bytes_of` view stay read-only (§9.5). And ownership stops at a
   reference or slice stored in the owned place: where it points is storage
   the element's ownership says nothing about, so a write through it is
   refused, and a read through it is a read of whatever it may point into,
-  under the rule below.
+  under the rule below. A function the body calls is bound by the same:
+  handed something that holds a reference or slice into what the loop
+  captures (a holder by value, a reference to a slice variable or to a
+  holder, a slice or reference whose pointee holds one, the iteration's own
+  element included), it writes through none of them, and what it could
+  read through them the body reads at the call. A reference or slice in a
+  `const` slot loads read-only (§9.5), so a function that only reads
+  through its argument's fields takes them as `const` fields. And a
+  reference, slice or holder that a call returns is the iteration's own
+  only where every `return` gives a place inside a writable argument, not
+  one loaded out of it; any other result is read-only, and a read through
+  it is a read of where it points.
 * **Reductions.** A captured `var` that the body updates with one compound
   operator, always the same one, and does not otherwise mention, is a
   reduction; so is one the body updates only as `x = min(x, e)` or `x =
@@ -5077,7 +5096,9 @@ or count, the index binder of an array form):
   the first argument. An integer `var` is one under any of `+=`, `-=`,
   `*=`, `&=`, `|=`, `^=`, `++`, `--`, `min` and `max`: the loop leaves in
   it what the sequential loop would, integers being exact in any order of
-  accumulation. A float `var` is one only if it is declared `reduce var`,
+  accumulation; the one thing that depends on the order is a debug build's
+  overflow abort (§6.2), which a partial sum trips in one order and not in
+  another. A float `var` is one only if it is declared `reduce var`,
   under `+=`, `-=`, `*=`, `min` or `max`: the declaration states that the
   program accepts a fixed order of accumulation that is not the sequential
   loop's. The range is cut into at
@@ -5105,8 +5126,9 @@ or count, the index binder of an array form):
 * **No other effect.** The body, and everything it calls, does not `print`,
   use a queue or thread builtin (§11.2), `exit`, or call an `extern fn`
   not declared `pure` (§7.10), and declares no variable-size local or
-  temporary (§3.4), so an iteration needs no data stack and runs on any
-  thread's native stack. An abort in an iteration (§9.3) ends the program as
+  temporary (§3.4), nor has `format` render a structure or run a format
+  overload, which builds one, so an iteration needs no data stack and runs
+  on any thread's native stack. An abort in an iteration (§9.3) ends the program as
   one on main's thread does; where two iterations would abort, which is
   reported is unspecified. A contained worker (§11.2) runs its marked loops
   on its own thread, and an abort in one ends that worker as elsewhere in it.
@@ -5126,12 +5148,21 @@ or count, the index binder of an array form):
   through `for &x`, `a[i]` or a chunk, is read in the body only at the
   iteration's index or for its length, and so is any captured array or slice
   that may be the same storage, and so is what a reference or slice loaded
-  out of storage in the body may point into. What a function called from
-  the body names of the captured variables and of the globals, the body
+  out of storage in the body may point into. A length is exempt where no
+  iteration can change it: that of a fixed or a variable-size array, and
+  any in a captured variable's own storage. Reached through a reference it
+  may be the length of an array an iteration grows within its own element
+  (a `T[..k]`), or of a slice in a slot it assigns, and is read as any
+  other value there. What a function called from
+  the body names of the captured variables and of the globals, and what it
+  reaches through the references it loads out of them, the body
   reads at the call, at any index: a nested function that sums an array
-  the iterations write is refused where it is called. Two parameters of the function may be the
+  the iterations write is refused where it is called. A global of a
+  `const` reference or slice type is a view of other storage, and is read
+  as that. Two parameters of the function may be the
   same storage unless their types keep them apart or one of them is
-  `distinct` (§7.1), which every call of the function is checked for.
+  `distinct` (§7.1), which every call of the function is checked for,
+  against the other arguments and against what they hold references into.
   Storage is typed: a reference or slice leads to values of its pointee
   type, written as that type and never read as another, so two of them
   are apart where neither pointee type is, or holds by value at any
@@ -5143,8 +5174,18 @@ or count, the index binder of an array form):
   every variable, field, call and result that carries one; and a pointee
   that holds references or slices, each leading to storage of its own. A
   parameter and a global may be the same storage where the global's type
-  holds a value of the parameter's pointee type, whatever is `distinct`;
-  a local of the function is never another's.
+  holds a value of the parameter's pointee type, whatever is `distinct`,
+  and so may a parameter and a variable of an activation around the
+  function's, which a nested function (§7.5) or a block passed along
+  (§7.6) names beside its parameters, or a parameter of such a function;
+  a local of the function is never another's. The members of a recursive
+  cycle (§7.8) reach one another, so each is taken to do what any of them
+  does, and to write through whatever references it is handed. The fields of a root struct
+  (§3.4) are storages of their own: one is read beside the index while
+  another is written, and the struct named whole is all of them. A
+  function first checked for the initializer of a global is checked
+  against the globals declared after it as well: a reference it loads out
+  of a global may lead into any of them.
 
 A `par for` reached while its thread is running an iteration of another,
 written in that body or reached through a call, runs its iterations on

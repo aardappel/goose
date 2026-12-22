@@ -1776,7 +1776,9 @@ inline FnSpec *TypeCheck::GetOrCreateSpec(MatchInfo &mi, vector<Val> &argvals, N
         ra.unknown = isrs ? ar.None() : ar.Unknown();
         // A `const` parameter is read-only whatever the argument (§9.5).
         ra.writable = argvals[i].writable && !pt->cq;
-        if (ra.writable) NoteWrite(argvals[i], argvals[i].basevar);
+        // A holder passed by value is a copy: what the callee writes through
+        // the references in it is NoteHeldArgs'.
+        if (ra.writable && isrs) NoteWrite(argvals[i], argvals[i].basevar);
         // A pool reference only where the parameter can carry the freelist (§5.4).
         ra.reusable = CarriesPool(pt) ? argvals[i].reusable : 0;
         ra.exact = ar.Exact();
@@ -1900,6 +1902,35 @@ inline FnSpec *TypeCheck::GetOrCreateSpec(MatchInfo &mi, vector<Val> &argvals, N
         va.byteview = hp.byteview;
         if (va.exact) va.pool = PoolOf(hr);
         classify(va, hr);
+    }
+    // Nor is a `distinct` parameter's storage anything another argument
+    // leads to through the references it holds, which the callee reaches by
+    // loading them: what a holder holds, the slice or holder a reference
+    // names, the references in the elements a slice views, and on through
+    // whatever those hold in turn.
+    for (size_t i = 0; i < mi.paramtypes.size() && i < sf->params.size(); i++) {
+        auto r = argroots[i];
+        if (!sf->params[i].isdistinct || !r) continue;
+        auto to = IsRefOrSlice(mi.paramtypes[i]) && !roots[i].byteview ? PointeeOf(mi.paramtypes[i])
+                                                                      : nullptr;
+        for (size_t j = 0; j < mi.paramtypes.size(); j++) {
+            auto pt = mi.paramtypes[j];
+            if (j == i || (!IsRefOrSlice(pt) && !HoldsPlainRef(pt))) continue;
+            if (to && !ReachesThroughRefs(pt, to)) continue;
+            Roots held = views[j].cls >= 0 ? argvals[j].held.AsRoots()
+                         : IsRefOrSlice(pt) ? HeldAt(argvals[j]) : ContentsOf(argvals[j]);
+            for (auto &a : ReachHeld(held).alts) {
+                // The argument's own root is the rule above's.
+                if (!a.root || (a.root == argroots[j] && a.exact)) continue;
+                auto al = MayAliasRoots(r, roots[i].exact, a.root, a.exact);
+                if (al == AL_DEFER && (ClassDistinct(r) || ClassDistinct(a.root))) al = AL_NO;
+                if (al != AL_NO)
+                    Error(callnode, cat("parameter ", sf->params[i].name, " of ", sf->name,
+                                        " is distinct, but this call may hand it storage that ",
+                                        sf->params[j].name, " holds a reference or slice into "
+                                        "(§7.1)"));
+            }
+        }
     }
     // The element types a class's parameters reach arrays of that its storage
     // holds only as one array's elements (RootArg::onearray); a class passed
@@ -2104,6 +2135,7 @@ inline FnSpec *TypeCheck::GetOrCreateSpec(MatchInfo &mi, vector<Val> &argvals, N
             ReplayEnvExits(spec);
         }
         NoteCalleeEnvReads(spec);
+        NoteHeldArgs(spec, argvals, callnode);
         return spec;
     }
     // The specializations in progress are the ones this call path is
@@ -2133,6 +2165,7 @@ inline FnSpec *TypeCheck::GetOrCreateSpec(MatchInfo &mi, vector<Val> &argvals, N
     SpecsOf(sf).push_back(spec);
     CheckSpecBody(spec, &argvals, callnode->line, Is<Call>(callnode));
     NoteCalleeEnvReads(spec);
+    NoteHeldArgs(spec, argvals, callnode);
     return spec;
 }
 
@@ -3272,6 +3305,7 @@ inline void TypeCheck::CheckSpecBody(FnSpec *spec, vector<Val> *argvals, Line ca
         ~RoundScope() { tc.cyclerounds.pop_back(); }
     } roundscope(*this);
     CheckSpecBodyOnce(spec, argvals, callline, call);
+    if (spec->incycle && CycleHead(spec) == spec) ShareCycleEffects(spec);
     while (spec->incycle && CycleHead(spec) == spec) {
         // Bound cycles that do not settle. Completion proofs accumulate, but
         // pruning a newly unreachable continuation can remove other effects.
@@ -3298,6 +3332,9 @@ inline void TypeCheck::CheckSpecBody(FnSpec *spec, vector<Val> *argvals, Line ca
             fprintf(stderr, "round %d of %.*s: a variable outside it changed\n", spec->rounds,
                     (int)spec->sf->name.size(), spec->sf->name.data());
         auto settled = broken == 0 && bounds == threadbounds && !outer;
+        // What a marked loop's body judged a member by holds only once no
+        // member's summary grows.
+        settled = !ShareCycleEffects(spec) && settled;
         for (auto m : members)
             if (!m->stale) settled = settled && SameRecord(m->record, *m->prev, m);
         for (auto m : members) m->prev = nullptr;
@@ -4052,7 +4089,9 @@ inline Val TypeCheck::CallResult(Call *c, FnSpec *spec, vector<Val> &argvals) {
                     v.writable = true;
                 }
                 v.writable = v.writable && ri.writable;
+                ParCallResult(spec, ri.alts, argvals, v, c);
             }
+            NoteOuterLoads(v);
             v.writable = v.writable && !v.type->cq;
             // A back edge's returns are not all known yet: any u8 view the
             // result holds, directly or inside a holder, may be a byte view.

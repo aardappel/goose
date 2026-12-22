@@ -53,7 +53,7 @@ inline TypeCheck::LVal TypeCheck::CheckLValue(Node *n, const Assign *assign) {
         // Contents are writable unless the type says const or the binding
         // is a copy (§9.5). Whether the variable itself is assigned is up
         // to its binding alone (`let`, a copy: WholeWritable, §4.4).
-        lv.writable = !vd->copybind && !(vd->type && vd->type->cq);
+        lv.writable = !vd->copybind && !vd->parindex && !(vd->type && vd->type->cq);
         lv.letbound = !vd->isvar;
         lv.letname = vd->name;
         lv.copyof = vd->copybind ? vd : nullptr;
@@ -79,7 +79,9 @@ inline TypeCheck::LVal TypeCheck::CheckLValue(Node *n, const Assign *assign) {
         DerefLValue(lv, d->obj);
         ReapplyParCapture(lv, base->kind == TY_REF);
         CheckAccessorOwner(d, d->accessorowner, lv.type);
+        auto rootfield = lv.type->kind == TY_STRUCT && GetStructInst(lv.type)->st->isroot;
         ResolveMemberLValue(lv, d);
+        if (rootfield) ParUseRoots(lv);
         if (lv.intemp) NoRelRefTempRead(d->obj, base, lv.type);
         n->exprtype = lv.type;
         RecordVal(n, ContainerRead(lv));
@@ -106,7 +108,7 @@ inline TypeCheck::LVal TypeCheck::CheckLValue(Node *n, const Assign *assign) {
                          "random access, keep your own array of references to them (§3.3)"));
         if (lv.intemp) NoRelRefTempRead(ix->obj, lv.type, elem);
         CheckIntAny(ix->idx);
-        if (lv.type->cq) lv.writable = false;   // An element of a const value.
+        if (lv.type->cq) lv.writable = lv.parwritable = false;   // An element of a const value.
         // Inside a par for body, the element at the iteration's index of a
         // captured array is the iteration's own, writable as the array is
         // outside the body (§11.3); the path on from it is ordinary until it
@@ -119,23 +121,36 @@ inline TypeCheck::LVal TypeCheck::CheckLValue(Node *n, const Assign *assign) {
         if (auto owner = lv.parcapt ? ParIndexOwner(lv.parcapt, ix->idx, k) : nullptr) {
             auto o = ParOwned(*owner, lv.parcapt, ix->obj, lv,
                               lv.type->kind == TY_SLICE || lv.throughload, ix);
+            o->outer = lv.parouter;
             // The mention that is owned is the path's variable; below the
             // element of an outer loop's iteration it lies under that step.
             auto base = ix->obj;
-            while (lv.parouter) {
+            while (lv.parouter && !lv.parplain) {
                 if (auto d = Is<Dot>(base)) base = d->obj;
                 else if (auto bi = Is<Index>(base)) base = bi->obj;
                 else break;
             }
             ParOwnedUseIn(*owner, lv.parcapt, base);
             if (owner == CurParBody()) {
-                o->outer = lv.parouter;
                 lv.writable = lv.parwritable && !lv.type->cq;
                 lv.parcapt = nullptr;
             } else if (k < 32) {
                 lv.parouter |= 1u << k;
             }
+        } else if (lv.parcapt) {
+            // At the index of a marked loop around the innermost, of an array
+            // that loop's body declares: one element for every iteration of
+            // the loops inside, as its own element at that index is.
+            auto outer = false;
+            auto frame = RealFrameIndex();
+            for (auto j = parbodies.size(); j-- > 0 && parbodies[j].frame == frame && !outer;)
+                if (IsParIndexOf(parbodies[j], ix->idx)) {
+                    outer = true;
+                    if (j < 32) lv.parouter |= 1u << j;
+                }
+            if (!outer) lv.parplain = true;
         }
+        lv.paruse = nullptr;
         lv.letbound = false;
         lv.type = elem;
         lv.var = nullptr;
@@ -278,8 +293,13 @@ inline void TypeCheck::RequireIndexArray(TypeExpr *t, Node *at, string_view what
 inline void TypeCheck::SliceProvenance(LVal &lv, Node *at) {
     if (lv.type->kind != TY_SLICE) return;
     if (!lv.var) {
-        if (lv.fromstorage) ReadBackLVal(lv, at);
-        else if (lv.throughref) lv.SetProv(SlotView(lv, lv.type));
+        if (lv.fromstorage) {
+            ReadBackLVal(lv, at);
+        } else if (lv.throughref) {
+            Roots slot = lv;
+            lv.SetProv(SlotView(lv, lv.type));
+            ParSlotLoaded(slot, lv, at);
+        }
         lv.reached = lv.type->sub;
         return;
     }
@@ -319,7 +339,7 @@ inline void TypeCheck::ReadBackLVal(LVal &lv, Node *at) {
     lv.writable = lv.isslot ? SlotLoadWritable(lv.type, lv.writable)
                             : lv.writable && !lv.type->cq;
     lv.throughload = true;
-    ParLoaded(lv, at);
+    NoteLoaded(lv, at);
 }
 
 // How writable a reference or slice loaded out of a field or an element of
@@ -753,7 +773,7 @@ inline void TypeCheck::ResolveMemberLValue(LVal &lv, Dot *d) {
             auto &f = fields[i];
             if (f.ispad || f.name != d->name) continue;
             d->fieldidx = i;
-            if (lv.type->cq) lv.writable = false;   // A field of a const value.
+            if (lv.type->cq) lv.writable = lv.parwritable = false;   // A field of a const value.
             lv.letbound = f.isconst;
             lv.letname = f.name;
             lv.type = ftypes[i];
@@ -788,7 +808,7 @@ inline void TypeCheck::ResolveMemberLValue(LVal &lv, Dot *d) {
     // A member of an exemplar's opaque value (CheckExemplars) is one more,
     // of a type that all of them share: what it is, only a call could say.
     if (IsOpaque(t)) {
-        if (t->cq) lv.writable = false;
+        if (t->cq) lv.writable = lv.parwritable = false;
         lv.letbound = lv.fotail = lv.isvarint = false;
         lv.type = OpaqueMember();
         lv.var = nullptr;
@@ -821,8 +841,11 @@ inline Val TypeCheck::DecayRef(const Val &v) {
     // read out of (RootAlt::slotread, classread). A holder holds what was
     // stored where the reference points, as one read out of a container
     // does (ContainerRead).
+    auto slotloaded = false;
     if (r.type->kind == TY_SLICE) {
         auto sv = SlotView(v, r.type);
+        ParSlotLoaded(v, sv, nullptr);
+        slotloaded = sv.parloaded;
         r.TakeAlts(sv);
         r.writable = sv.writable;
         r.byteview = sv.byteview;
@@ -852,7 +875,7 @@ inline Val TypeCheck::DecayRef(const Val &v) {
         r.writable = false;
         if (r.hasslot) r.slot.writable = false;
     }
-    if (v.parloaded) {
+    if (v.parloaded || slotloaded) {
         r.parloaded = true;
         r.writable = false;
         if (r.hasslot) r.slot.writable = false;

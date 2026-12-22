@@ -483,6 +483,21 @@ inline Val TypeCheck::CheckBuiltin(Call *c, const BuiltinDef &d, vector<Node *> 
         if (!IsU8(elem))
             Error(c, cat(".format appends text to u8 arrays, not ", TypeStr(rv.type)));
         for (size_t i = 1; i < args.size(); i++) CheckPrintable(c, d.name, args, i, &rv);
+        // Into anything but a grow-only array, a structure, or what a format
+        // overload takes, is rendered in a builder of its own on a data
+        // stack (CodeGen::SimpleText), which a marked loop's body has not.
+        if (ak != A_GROW)
+            for (size_t i = 1; i < args.size(); i++) {
+                auto t = args[i]->exprtype;
+                if (!t) continue;
+                if (t->kind == TY_REF) t = t->ref->sub;
+                auto text = t->kind == TY_INT || t->kind == TY_FLT || t->kind == TY_BOOL ||
+                            (t->kind == TY_ARRAY && IsU8(t->arr->sub)) ||
+                            (t->kind == TY_SLICE && IsU8(t->sub));
+                auto overloaded = false;
+                for (auto &fs : c->fmtspecs) overloaded = overloaded || TypeEq(fs.first, t);
+                if (!text || overloaded) NoteEffect(E_STACK);
+            }
         return VoidVal();
     }
     // A grow-only array shrinks only where nothing can still be rooted in
@@ -604,10 +619,16 @@ inline Val TypeCheck::CheckBuiltin(Call *c, const BuiltinDef &d, vector<Node *> 
         auto owner = rv.parcapt ? ParIndexOwner(rv.parcapt, args[d.kind == B_CHUNK ? 1 : 2], k) : nullptr;
         if (owner) {
             auto part = args[d.kind == B_CHUNK ? 2 : 1];
-            ParInvariant(*owner, part,
-                         d.kind == B_CHUNK ? "the count of a chunk" : "the bounds of a chunk_at");
-            ParOwned(*owner, rv.parcapt, args[0], rv, rt->kind == TY_SLICE || rv.throughload, c,
-                     cat(d.name, "(", ExprStr(part), ")"));
+            auto o = ParOwned(*owner, rv.parcapt, args[0], rv,
+                              rt->kind == TY_SLICE || rv.throughload, c,
+                              cat(d.name, "(", ExprStr(part), ")"));
+            o->part = part;
+            function<void(Node *)> calls = [&](Node *n) {
+                if (!n) return;
+                o->partcalls = o->partcalls || Is<Call>(n);
+                n->Children(calls);
+            };
+            calls(part);
             ParOwnedUseIn(*owner, rv.parcapt, args[0]);
             if (owner == CurParBody()) {
                 v.writable = rv.parwritable && !rt->cq;
@@ -891,6 +912,7 @@ inline void TypeCheck::CheckByteOut(Call *c, Node *out, const string &form) {
     if (!ov.writable)
         CopyError(c, "cannot append through a non-writable value (let, or "
                      "non-writable provenance, §9.5)", ov.Root());
+    NoteWrite(ov, ov.basevar);
     NoteGrow(c, ov, cat(BuiltinByKind(c->builtin).grows, " ", ExprStr(out)), ot);
 }
 
@@ -1054,6 +1076,11 @@ inline void TypeCheck::CheckRenderable(Call *c, const char *what, TypeExpr *t, N
             auto hascontents = TempContents(value, contents);
             v.TakeAlts(ReadBackRoot(ft, v, value.byteview, hascontents ? &contents : nullptr));
             v.writable = SlotLoadWritable(ft, value.writable);
+            // A load out of storage as any other (ReadBackLVal): rendering
+            // reads where it points, and an overload handed it writes there
+            // only where a path of the program's own could.
+            v.parcapt = nullptr;
+            NoteLoaded(v, at);
         }
         CheckRenderable(c, what, ft, at, seen, v, out, childhdr);
     };

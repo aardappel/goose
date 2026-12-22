@@ -612,6 +612,10 @@ inline void TypeCheck::CallMayPropagate(Node *at, FnSpec *spec, string_view name
 inline Val TypeCheck::CheckTake(Call *c, vector<Node *> &args) {
     linearused = true;
     auto lv = CheckLValue(args[0]);
+    // It writes the place: one a marked loop's iteration owns (§11.3).
+    ParCapturedWrite(c, args[0], lv, T_ASSIGN, nullptr);
+    NoteWrite(lv.var && IsPlainRef(lv.var->type) ? RefProvOf(lv.var).AsRoots() : lv.AsRoots(),
+              lv.basevar);
     // Emptied or refilled where a defer body runs (RunDeferKills).
     if (lv.var && IsOptional(lv.var->type)) NoteDeferUnnarrow(lv.var);
     auto t = lv.var ? lv.var->type : lv.type;
@@ -687,6 +691,10 @@ inline Val TypeCheck::CheckTake(Call *c, vector<Node *> &args) {
 inline Val TypeCheck::CheckReplace(Call *c, vector<Node *> &args) {
     linearused = true;
     auto lv = CheckLValue(args[0]);
+    // It writes the place: one a marked loop's iteration owns (§11.3).
+    ParCapturedWrite(c, args[0], lv, T_ASSIGN, nullptr);
+    NoteWrite(lv.var && IsPlainRef(lv.var->type) ? RefProvOf(lv.var).AsRoots() : lv.AsRoots(),
+              lv.basevar);
     // Emptied or refilled where a defer body runs (RunDeferKills).
     if (lv.var && IsOptional(lv.var->type)) NoteDeferUnnarrow(lv.var);
     auto t = lv.var ? lv.var->type : lv.type;

@@ -828,6 +828,69 @@ version's answer. Twenty routes by which a view of the written array can
 reach a kernel are fixtures (`test/errors_tc/par_for_byte_view_*.goose`),
 each refused.
 
+**What the review found** (December 21 2026). An independent pass over the
+checker, told only to get a racy loop accepted, found fourteen ways, all
+but one as old as the feature. They come down to four omissions:
+
+* *The index was an ordinary binder.* Written through a reference
+  (`zero(i)`), every iteration came to own `a[0]`. A marked loop's index is
+  read-only now, by any path. In the same vein, a `const` field above the
+  indexed array was forgotten when the element was handed back writable,
+  and a chunk's count could vary through a function or block that read the
+  index.
+* *A callee was judged by what it names.* What it reaches through
+  references was nobody's: a slice in a holder it is handed, a link out of
+  the iteration's own element, a slice it loads out of a global, a
+  reference it returns. The summary of a specialization now has the roots
+  it reaches by loading (`outerloads`) and the parameter classes it writes
+  (`classwrites`), and the call is where what the arguments hold is read
+  and, where the callee writes there, refused. A field that is only read
+  through is declared `const`, which is what makes "this function cannot
+  write through it" a fact of the type; without it the checker would have
+  to follow references through every binding and merge in the callee.
+* *A parameter was never a variable of another activation.* A nested
+  function and a block see variables of the function around them beside
+  their own parameters, and the two can be one array, `distinct` being a
+  claim about one call's arguments. Nor was `distinct` checked against
+  what another argument holds a reference into, which the callee then took
+  for told apart.
+* *A root that only bounds was read as a storage.* A null root that only
+  bounds, which is what a load out of a global gives while later globals
+  are unchecked, counted as static data, and a root struct's fields, roots
+  of their own, were not parts of the struct. A bound is now anything at
+  least as outer, as the lifetime rules already read it (`MayAliasRoots`).
+
+The one the day's own work had added: under two marked loops, a path that
+indexed at the outer index, then at anything, then at the inner index
+passed as owned, so `g[j][k][i]` and `g[j][i][k]` crossed.
+
+A second pass, against the fixed checker and told what the first had
+found, came back with fourteen more, one a mistake of the first round's
+fixes (two fields of a root struct kept apart even where a root only
+bounded, so a slice held in one field and viewing another passed). The
+rest sit one step past the first round's: a nested function inside the
+callee doing the write; a write by `++`, by `take` or `replace`, by
+`to_bytes(a, out)`; a load by a `for` over slices, or by `format`
+following a reference; a holder two loads away; a holder passed on by a
+function that is not in the loop; a slice coming back from a callee that
+loaded it out of the iteration's copy of a holder; a length read through
+a reference while the owning iteration grows the array; a recursive cycle
+of three functions, whose summaries need a round more than its lifetimes;
+and a chunk count that two different functions of one name compute. The
+pattern in both passes is that every rule had been written for the
+construct at hand and held there, and failed for the same thing reached
+another way. What closes a class rather than a case is where the fixes
+ended up: one place that says what a load reaches (`NoteLoaded`), one
+that reads an alternative that only bounds (`ParAlts`), one summary per
+kind of effect that every producer feeds. A third pass is the way to find
+out whether that is enough.
+
+Each is a fixture in `test/errors_tc/par_for_*.goose`, and what the rules
+still accept through calls is `test/codegen/par_for_summaries.goose`. Two
+programs the checker accepted and the code generator did not are fixed
+with them: a root struct's field in an outlined body, and a function with
+a `par for` inlined into a global's initializer.
+
 R1 and R2 are one rule: a write is accepted if its place is owned by the
 iteration. R3 is the effect summary of
 [2.7](#27-what-the-checker-knows-about-effects-today). R4 is what `return

@@ -109,7 +109,7 @@ inline Val Ident::Check(TypeCheck &tc, TypeExpr *) {
         } else {
             v.Set(vd, true);
             v.byteview = vd->contentbyteview;
-            v.writable = !vd->copybind && !(vd->type && vd->type->cq);
+            v.writable = !vd->copybind && !vd->parindex && !(vd->type && vd->type->cq);
             v.reusable = vd->reusable;
             v.nonneg = vd->nonneg;
             if (vd->nonneg) v.nonnegfrom = vd;
@@ -528,7 +528,7 @@ inline Val Dot::Check(TypeCheck &tc, TypeExpr *) {
     if (auto bd = LookupBuiltin(name); bd && (bd->flags & BF_PROPERTY)) {
         if (RecvKindOf(t) & bd->recv) {
             member = bd->kind;
-            tc.ParLengthRead(ov, obj);
+            tc.ParLengthRead(ov, obj, t);
             Val v;
             assert(bd->rets[0] == 'i');
             v.type = tc.ast.inttypes[IS_I64];
@@ -542,9 +542,15 @@ inline Val Dot::Check(TypeCheck &tc, TypeExpr *) {
     lv.type = t;
     lv.SetProv(ov);
     lv.intemp = tc.TempContents(ov, lv.contents);
+    lv.paruse = ov.paruse;
+    auto rootfield = t->kind == TY_STRUCT && tc.GetStructInst(t)->st->isroot;
     tc.ResolveMemberLValue(lv, this);
+    if (rootfield) tc.ParUseRoots(lv);
     if (lv.intemp) tc.NoRelRefTempRead(obj, t, lv.type);
-    return tc.ContainerRead(lv, this);
+    auto v = tc.ContainerRead(lv, this);
+    v.paruse = lv.paruse;
+    v.parown = ov.parown && ov.type->kind != TY_REF;
+    return v;
 }
 
 inline Val Call::Check(TypeCheck &tc, TypeExpr *expected) { return tc.CheckCall(this, expected); }

@@ -855,6 +855,13 @@ struct Val : Prov {
     // variable and a chunk at it get back (TypeCheck::ParCapture).
     VarDef *parcapt = nullptr;
     bool parwritable = false;
+    // The mention of the captured variable the value was read from by
+    // field steps alone, a free use until something says what of the
+    // variable it reaches (TypeCheck::ParUseRoots, ParLengthRead).
+    Node *paruse = nullptr;
+    // The value lies in that variable's own storage: the variable is no
+    // reference, and no step of the path to the value crossed one.
+    bool parown = false;
 };
 
 // ---------------------------------------------------------------------------
@@ -1967,6 +1974,9 @@ struct VarDef {
     // allowed (§6.5, §8.1).
     bool copybind = false;
     bool copywritable = false;  // Bound by reference instead, it could be written.
+    // The index of a marked loop (§11.3): what an iteration owns lies at its
+    // value, so nothing in the body writes it, through a reference either.
+    bool parindex = false;
     bool isglobal = false;
     // A global's position in ast.globals' definitions (TypeCheck::NoteNarrowed).
     int globalindex = 0;
@@ -2759,6 +2769,9 @@ struct FnSpec {
     FnRecord record;
     unique_ptr<FnRecord> prev;
     int rounds = 0;
+    // The size of the effect summaries below when the cycle's last round
+    // ended (TypeCheck::ShareCycleEffects).
+    size_t summarysize = 0;
     bool stale = false;
     vector<VarDef *> classroots;
     Line joinedat;                 // The call that joined it to its cycle.
@@ -2777,10 +2790,26 @@ struct FnSpec {
     int effects = 0;
     set<VarDef *> outerwrites;
     // The variables outside its own activation that the body or a callee
-    // names at all (TypeCheck::NoteOuterRead), a global of `const` type
-    // left out: what a par for body reads through a call, which may be
-    // nothing its iterations write.
+    // names at all (TypeCheck::NoteOuterRead), a `const` global that holds
+    // no reference left out: what a par for body reads through a call,
+    // which may be nothing its iterations write.
     set<VarDef *> outerreads;
+    // The roots outside its own activation that the body or a callee reaches
+    // through a reference or slice loaded out of storage (TypeCheck::
+    // ReadBackLVal): what a par for body reads through a call beside what the
+    // function names. `outerbounds`: those of the outer roots reached or
+    // written only as bounds (RootAlt::exact).
+    set<VarDef *> outerloads;
+    set<VarDef *> outerbounds;
+    // The parameter classes the body or a callee writes into (TypeCheck::
+    // NoteWrite). A write into the class of what an argument holds, or of an
+    // argument handed read-only, went through a reference loaded out of the
+    // argument: storage a par for body's iteration does not own for owning
+    // the argument (TypeCheck::NoteHeldArgs). `classloadwrites`: those
+    // written where the class only bounds the place (RootAlt::exact), which
+    // is through a reference loaded out of its storage.
+    set<VarDef *> classwrites;
+    set<VarDef *> classloadwrites;
     // The body, or a callee's, holds a call no inliner removes: to a
     // recursive fn, to a simd fn's dispatch, or one dispatched over an
     // enum's variants (TypeCheck::NoteOpaque). The body of a simd for is

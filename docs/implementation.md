@@ -6684,14 +6684,32 @@ A marked loop (spec §11.3, `ForLoop::par`) is checked by the rules in
   (`CheckBuiltin`) and the `for &x` binder get that writability back, each
   recorded as a `ParBody::Owned` with the array's path, roots, whether it
   is a view and the chunk's partition expression, which `ParInvariant`
-  refuses when it names a binder or body local; after the body the records
+  refuses once the body is checked when it names a binder or body local,
+  or calls a function whose `outerreads` hold one; two chunk sites of one
+  array with one text are one partition only where the text calls nothing
+  (`Owned::partcalls`). The index binder itself
+  is `VarDef::parindex`, read-only by any path. A write through a
+  reference stored in the place written, `=`, a compound operator or `++`
+  alike, is judged at the pointee (`CheckAssign` and `CheckIncDec` deref
+  first), and `take` and `replace` are writes of their place. After the body the records
   are checked pairwise, one array (one path) owned one way, two paths that
   may alias (`MayAlias`, with two inline paths from one variable disjoint)
   refused where either is written (`NoteWrite` marks the record). A
   reference or slice loaded out of storage (`ReadBackLVal`, the for
   binder's read-back) whose roots are not the iteration's own is
   `Prov::parloaded`: not writable, and its roots are `loadeduses` the race
-  check tests against the written roots. A
+  check tests against the written roots. So is the slice a reference to a
+  captured slice variable reads (`ParSlotLoaded`, after `SlotView`), and a
+  reference, slice or holder a call returns, unless every root its returns
+  give is the class of a writable argument, exactly (`ParCallResult`: an
+  exact alternative lies in the argument, one that only bounds was loaded
+  out of it). An alternative that only bounds at a variable of the
+  activation stands for that variable and what it holds, to any depth
+  (`ParAlts`, `ReachHeld`), which is what a callee's result is when it
+  loaded it out of a holder the body copied. A length read drops its free
+  use only where no iteration can change the length (`ParLengthRead`: a
+  fixed or variable-size array, or a value in the captured variable's own
+  storage, `Val::parown`). A
   whole write to a captured `var` with one compound operator registers a
   reduction (`ParCapturedWrite`, a `ReduceOp`): an integer under any of
   them, a float declared `reduce var` (`VarDecl::isreduce`, carried to the
@@ -6706,10 +6724,37 @@ A marked loop (spec §11.3, `ForLoop::par`) is checked by the rules in
   `FnSpec::outerwrites`, the free variables and globals a body or its
   callees write, from `NoteWrite` at every write site; `FnSpec::outerreads`,
   those they name at all, from `NoteOuterRead` at every identifier, a
-  `const` global left out), and `CheckParBody` walks the body for its own
+  `const` global that holds no reference left out; `FnSpec::outerloads`,
+  the outer roots they reach through a load out of storage, from
+  `ReadBackLVal`; and `FnSpec::classwrites`, the parameter classes they
+  write, with `classloadwrites` those written where the class only bounds
+  the place, which is through a reference loaded out of its storage), and
+  `CheckParBody` walks the body for its own
   effects and its callees' summaries, a callee's outer reads becoming free
   uses of the body at the call (`ParBody::readvia` keeps the callee for the
-  message). The race
+  message) and its outer loads loaded uses. "Outer" is `OutsideActivation`:
+  a global, a variable of another activation on the stack, or a class of
+  one (`ClassSpecOf`), so a nested function's write through a binder of
+  its own into a parameter of the function around it is one. What a call's
+  arguments hold is judged where the call is checked (`NoteHeldArgs`, from
+  `GetOrCreateSpec`): a holder's contents, a view's (`Val::held`), and for
+  a reference or slice whose pointee holds references what lies there
+  (`HeldAt`) are read at the call where captured, and where the callee
+  writes that class (any write for a holder or a view, a `classloadwrites`
+  one for a reference it may also write directly) the call is refused once
+  the body is checked (`ParBody::heldargs`), unless every slot the
+  argument's type leads to is `const` (`LeadsToWritableSlot`); outside a
+  marked loop the same mapping carries the write up into the caller's own
+  summary, and what the arguments hold outside the activation into its
+  `outerloads`, as a call's result rooted outside it is (`NoteOuterLoads`),
+  and a nested callee's write into a class of the caller becomes the
+  caller's `classwrites` (`PropagateEffects`). The members of a recursive
+  cycle share one outer summary, made after every round, and the rounds
+  go on until it stops growing (`ShareCycleEffects`, counted in what
+  outlasts a round); a recursive callee is taken to write through whatever
+  it is handed. Formatting follows the references a value holds as loads
+  (`CheckRenderable`), and a `format` that builds a structure is the
+  `E_STACK` effect. The race
   check keeps every mention of a captured variable that is not at the loop
   variable's index, a chunk at it, or a length (`freeuses`), and after the
   body compares their roots with the roots the body wrote (`MayAlias`): two
@@ -6717,9 +6762,21 @@ A marked loop (spec §11.3, `ForLoop::par`) is checked by the rules in
   or either parameter is `distinct` (`ClassDistinct`), a claim
   `GetOrCreateSpec` checks at every call against the arguments' roots
   (`MayAliasRoots`), handing it up to the caller's own calls where both
-  arguments are the caller's parameters; a class may be a global's storage,
-  where the global's type holds what the class's parameters lead to, and
-  never a local's. Types keep two classes apart where no pointee type of
+  arguments are the caller's parameters, and against what the other
+  arguments hold, to any depth of loads (`HeldAt` again); a class may be a
+  global's storage, or that of a variable or a class of an activation
+  below its own on the stack (`ActivationOf`), where the type holds what
+  the class's parameters lead to, and never a local's of its own function
+  (`MayAliasOwners`). A root struct's fields are roots of their own
+  (`VarDef::componentowner`): `MayAlias` keeps two fields of one struct
+  apart and takes a field for a part of its owner, and a free use whose
+  path steps from the variable into such a field is a use of that field
+  alone (`ParBody::useroots`, set by `ParUseRoots` on both the lvalue and
+  the value path of a member access). A root that a use or a write reached
+  only as a bound (`RootAlt::exact`; `ParBody::bounded`) may be any storage
+  at least as outer (`MayAliasAlts`), and a null one that only bounds, the
+  globals whose declarations are not checked yet (`RootCandidates`), is
+  `AnyGlobal`. Types keep two classes apart where no pointee type of
   the one's parameters may hold a value of the other's, either way
   (`ClassPointees`, `TypesOverlap` over `MayHoldValueOf`, which the shrink
   rules of §5.1 and §5.2 use the same way), each parameter a reference or

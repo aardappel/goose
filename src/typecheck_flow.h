@@ -2124,7 +2124,10 @@ inline void TypeCheck::CheckFor(ForLoop *x) {
         if (t->kind == TY_REF && !t->ref->optional) {
             t = t->ref->sub;  // Iterate through refs.
             iterprov.ClearReads();   // As DerefLValue.
-            if (t->kind == TY_SLICE) iterprov = SlotView(iv, t);
+            if (t->kind == TY_SLICE) {
+                iterprov = SlotView(iv, t);
+                ParSlotLoaded(iv, iterprov, x->iter);
+            }
         }
         t = LoadType(t);
         RequireComplete(t, x->line);
@@ -2265,12 +2268,13 @@ inline void TypeCheck::CheckFor(ForLoop *x) {
             iterprov.TakeAlts(rb);
             for (auto &a : iterprov.alts) a.slotread = slotread;
             iterprov.throughload = true;
-            ParLoaded(iterprov, x->iter);
+            NoteLoaded(iterprov, x->iter);
         }
         auto vd = NewVar(x->var, bindtype, x->line, false, x->vdef);
         vd->assigned = vd->maybeassigned = true;
         vd->copybind = (x->iterkind == IK_ARRAY || x->iterkind == IK_SLICE) && !byref;
         vd->copywritable = vd->copybind && iterprov.writable && !elemtype->cq;
+        vd->parindex = x->par && (x->iterkind == IK_RANGE || x->iterkind == IK_COUNT);
         if (!IsRefOrSlice(bindtype) && HoldsPlainRef(bindtype)) {
             // A holder element copied out: its contents are the array's, and
             // its source the one container it lies in, as a holder read out
@@ -2289,6 +2293,7 @@ inline void TypeCheck::CheckFor(ForLoop *x) {
             auto idx = NewVar(x->idxvar, idxtype ? idxtype : ast.inttypes[IS_I64], x->line,
                               false, x->idxdef);
             idx->assigned = idx->maybeassigned = true;
+            idx->parindex = x->par != 0;
             x->idxdef = idx;
         }
         // In a coroutine's body, what the loop counts with is variables of
@@ -3304,7 +3309,12 @@ inline void TypeCheck::CheckAssign(Assign *a) {
         a->op = T_ASSIGN;
     auto held = lv;
     auto throughref = a->op != T_DOTASSIGN && IsPlainRef(held.type);
-    if (throughref) DerefLValue(held, a->lval);
+    if (throughref) {
+        DerefLValue(held, a->lval);
+        // Out of a place the iteration owns, the reference leads to storage
+        // it does not (§11.3).
+        if (!lv.var) ParCapturedWrite(a, a->lval, held, a->op, a->rhs);
+    }
     NoteWrite(throughref ? held : lv, lv.basevar);
     RecordLocation(a->lval, held, throughref, a->line);
     if (a->op == T_DOTASSIGN) { CheckRebind(a, lv); return; }
@@ -3701,8 +3711,18 @@ inline void TypeCheck::CheckIncDec(IncDec *x) {
     auto lv = CheckLValue(x->lval);
     auto st = lv.type;
     ParCapturedWrite(x, x->lval, lv, x->op, nullptr);
-    if (IsPlainRef(lv.type) && lv.var) NoteWrite(RefProvOf(lv.var), lv.basevar);
-    else NoteWrite(lv, lv.basevar);
+    if (IsPlainRef(lv.type) && lv.var) {
+        NoteWrite(RefProvOf(lv.var), lv.basevar);
+    } else if (IsPlainRef(lv.type)) {
+        // Through a reference stored in the place: a write of where it
+        // points, as an assignment's is (CheckAssign).
+        auto held = lv;
+        DerefLValue(held, x->lval);
+        ParCapturedWrite(x, x->lval, held, x->op, nullptr);
+        NoteWrite(held, lv.basevar);
+    } else {
+        NoteWrite(lv, lv.basevar);
+    }
     auto writable = WholeWritable(lv);
     if (IsPlainRef(lv.type)) {
         st = lv.type->ref->sub;
@@ -3745,6 +3765,7 @@ inline bool TypeCheck::ParCaptured(VarDef *vd) {
 
 inline bool TypeCheck::ParCapturedIn(ParBody &pb, VarDef *vd) {
     if (!vd) return false;
+    while (vd->componentowner) vd = vd->componentowner;
     if (vd->isglobal) return true;
     if (pb.locals.count(vd)) return false;
     for (auto i = (int)vars.size() - 1; i >= 0; i--)
@@ -3760,6 +3781,8 @@ inline void TypeCheck::ParCapture(VarDef *vd, Val &v, Node *at) {
     v.parcapt = vd;
     v.parwritable = v.writable;
     v.writable = false;
+    v.paruse = at;
+    v.parown = vd->type && vd->type->kind != TY_REF;
     if (v.hasslot) v.slot.writable = false;
     EachParBody([&](ParBody &pb, size_t) {
         if (ParCapturedIn(pb, vd)) pb.freeuses[vd].push_back(at);
@@ -3771,6 +3794,7 @@ inline void TypeCheck::ParCaptureLV(VarDef *vd, LVal &lv, Node *at) {
     lv.parcapt = vd;
     lv.parwritable = lv.writable;
     lv.writable = false;
+    lv.paruse = at;
     EachParBody([&](ParBody &pb, size_t) {
         if (ParCapturedIn(pb, vd)) pb.freeuses[vd].push_back(at);
     });
@@ -3853,14 +3877,28 @@ inline TypeCheck::ParBody::Owned *TypeCheck::ParOwned(ParBody &pb, VarDef *var, 
 
 // The partition a chunk at the iteration's index is owned within is the
 // loop's, the same in every iteration: an expression of the binders or
-// of the body's own variables is refused.
+// of the body's own variables is refused, and so is a call of a function
+// that names one, a nested function's or a block's free variable
+// (FnSpec::outerreads, final once the body is checked).
 inline void TypeCheck::ParInvariant(ParBody &pb, Node *e, const char *what) {
+    auto refuse = [&](Node *n, const string &why) {
+        Error(n, cat(what, " must be the same in every iteration of a ", ParName(pb.loop),
+                     ", whose chunks are disjoint only within one partition (§11.3): ", why));
+    };
     function<void(Node *)> walk = [&](Node *n) {
         if (!n) return;
         if (auto id = Is<Ident>(n); id && id->vdef && pb.locals.count(id->vdef))
-            Error(n, cat(what, " must be the same in every iteration of a ", ParName(pb.loop),
-                         ", whose chunks are disjoint only within one partition (§11.3): ",
-                         id->name, " is the iteration's own"));
+            refuse(n, cat(id->name, " is the iteration's own"));
+        if (auto c = Is<Call>(n)) {
+            auto callee = [&](FnSpec *k) {
+                if (!k) return;
+                for (auto v : k->outerreads)
+                    if (pb.locals.count(v))
+                        refuse(n, cat(k->sf->name, " reads ", v->name, ", the iteration's own"));
+            };
+            callee(c->spec);
+            for (auto d : c->dispatch) callee(d);
+        }
         n->Children(walk);
     };
     walk(e);
@@ -3875,10 +3913,13 @@ inline void TypeCheck::ParLoaded(Prov &p, Node *at) {
     auto pb = CurParBody();
     if (!pb) return;
     auto loaded = false;
-    for (auto &a : p.alts) {
-        if (!a.root || IsTemp(a.root) || !ParCaptured(a.root)) continue;
+    for (auto &a : ParAlts(p)) {
+        auto root = a.root;
+        if (IsTemp(root) || !ParCaptured(root)) continue;
         EachParBody([&](ParBody &b, size_t) {
-            if (ParCapturedIn(b, a.root)) b.loadeduses[a.root].push_back(at ? at : pb->loop);
+            if (!ParCapturedIn(b, root)) return;
+            b.loadeduses[root].push_back(at ? at : pb->loop);
+            if (!a.exact) b.bounded.insert(root);
         });
         loaded = true;
     }
@@ -3887,10 +3928,20 @@ inline void TypeCheck::ParLoaded(Prov &p, Node *at) {
     p.writable = false;
 }
 
-// A length or capacity: nothing the body may do changes it.
-inline void TypeCheck::ParLengthRead(const Val &recv, Node *at) {
+// A length or capacity of an array of type t, which nothing the body may do
+// changes: of a fixed array; of a variable-size one, which no iteration
+// owns or declares; and of anything in a captured variable's own storage,
+// which is read-only. Through a reference the array may be one an
+// iteration grows within its own element (a `T[..k]`), or a slice in a
+// slot it assigns: that length is read like any other value there.
+inline void TypeCheck::ParLengthRead(const Val &recv, Node *at, TypeExpr *t) {
+    auto constant = t->kind == TY_ARRAY && (t->arr->akind == A_FIXED || ClassOf(t) != SC_FIXED);
+    if (!constant && !recv.parown) return;
+    // The receiver is a captured variable, or a field of one.
+    auto id = Is<Ident>(recv.paruse);
+    auto vd = recv.parcapt ? recv.parcapt : id ? id->vdef : nullptr;
     EachParBody([&](ParBody &pb, size_t) {
-        if (recv.parcapt) ParOwnedUseIn(pb, recv.parcapt, at);
+        if (vd) ParOwnedUseIn(pb, vd, recv.paruse ? recv.paruse : at);
         if (!recv.parloaded) return;
         for (auto &a : recv.alts) {
             auto it = pb.loadeduses.find(a.root);
@@ -3921,11 +3972,18 @@ inline void TypeCheck::ParCapturedWrite(Node *at, Node *target, LVal &lv, TType 
     if (!pb) return;
     if (!lv.parcapt) {
         if (!lv.parloaded || lv.writable) return;
+        // One of the places it may lead, the program's own before std's.
         VarDef *into = nullptr;
-        for (auto &a : lv.alts)
-            if (a.root && !IsTemp(a.root) && ParCaptured(a.root) && !into) into = a.root;
+        auto later = false;
+        for (auto &a : ParAlts(lv)) {
+            if (a.root == anyglobal) later = true;
+            else if (!IsTemp(a.root) && ParCaptured(a.root) && (!into || NamedBefore(a.root, into)))
+                into = a.root;
+        }
         Error(at, cat("this path writes through a reference or slice loaded out of storage, into ",
-                      into ? ClassParamName(into) : "the enclosing function's storage",
+                      into ? ClassParamName(into)
+                      : later ? "a global declared after this function is first called"
+                              : "the enclosing function's storage",
                       ", which no iteration of this ", ParName(pb->loop), " owns: owning an "
                       "element or chunk does not extend to what the references and slices "
                       "stored in it point at (§11.3)"));
@@ -4031,22 +4089,33 @@ inline void TypeCheck::ParAssignRefused(Node *at, VarDef *vd, bool floatshape) {
 // outside its own activation, through which a par body judges a call.
 inline void TypeCheck::NoteWrite(const Roots &r, VarDef *basevar) {
     auto sp = CurRealFrame().spec;
-    auto outer = [&](VarDef *v) {
-        if (sp && v && !IsTemp(v) && !IsClassRoot(v) && (v->isglobal || v->ownerspec != sp))
-            sp->outerwrites.insert(v);
+    auto owner = [](VarDef *v) {
+        while (v->componentowner) v = v->componentowner;
+        return v;
     };
-    for (auto &a : r.alts) {
+    auto outer = [&](VarDef *v, bool exact) {
+        if (!sp || !v) return;
+        if (OutsideActivation(v)) {
+            sp->outerwrites.insert(v);
+            if (!exact) sp->outerbounds.insert(v);
+        } else if (auto o = owner(v); IsClassRoot(o) && ClassSpecOf(o) == sp) {
+            sp->classwrites.insert(v);
+            if (!exact) sp->classloadwrites.insert(v);
+        }
+    };
+    for (auto &a : ParAlts(r)) {
         auto root = a.root;
-        if (!root || IsTemp(root)) continue;
+        if (IsTemp(root)) continue;
         EachParBody([&](ParBody &b, size_t) {
-            if (b.locals.count(root)) return;
+            if (b.locals.count(owner(root))) return;
             b.written.insert(root);
+            if (!a.exact) b.bounded.insert(root);
             for (auto &o : b.owned)
                 for (auto &ob : o.roots.alts) o.written = o.written || ob.root == root;
         });
-        outer(root);
+        outer(root, a.exact);
     }
-    outer(basevar);
+    if (basevar) outer(basevar, true);
 }
 
 // A mention of a variable that is not the specialization's own: a free
@@ -4055,7 +4124,9 @@ inline void TypeCheck::NoteWrite(const Roots &r, VarDef *basevar) {
 inline void TypeCheck::NoteOuterRead(VarDef *vd) {
     auto sp = CurRealFrame().spec;
     if (!sp || !vd || IsTemp(vd)) return;
-    if (vd->isglobal ? !(vd->type && vd->type->cq) : vd->ownerspec != sp) sp->outerreads.insert(vd);
+    // A const global that neither is nor holds a reference is static data.
+    auto fixed = vd->type && vd->type->cq && !IsRefOrSlice(vd->type) && !HoldsPlainRef(vd->type);
+    if (vd->isglobal ? !fixed : vd->ownerspec != sp) sp->outerreads.insert(vd);
 }
 
 inline void TypeCheck::NoteEffect(int bits) {
@@ -4074,10 +4145,367 @@ inline void TypeCheck::PropagateEffects(FnSpec *callee) {
     if (!sp || !callee || callee == sp) return;
     sp->effects |= callee->effects;
     sp->opaque = sp->opaque || callee->opaque;
-    for (auto v : callee->outerwrites)
-        if (v->isglobal || v->ownerspec != sp) sp->outerwrites.insert(v);
+    for (auto v : callee->outerwrites) {
+        if (OutsideActivation(v)) {
+            sp->outerwrites.insert(v);
+            continue;
+        }
+        // A nested function's or a block's write into what a parameter of
+        // this function stands for: a class this function writes, through
+        // a load where the callee reached it only as a bound.
+        auto o = v;
+        while (o->componentowner) o = o->componentowner;
+        if (!IsClassRoot(o) || ClassSpecOf(o) != sp) continue;
+        sp->classwrites.insert(v);
+        if (callee->outerbounds.count(v)) sp->classloadwrites.insert(v);
+    }
     for (auto v : callee->outerreads)
         if (v->isglobal || v->ownerspec != sp) sp->outerreads.insert(v);
+    for (auto v : callee->outerloads)
+        if (OutsideActivation(v)) sp->outerloads.insert(v);
+    for (auto v : callee->outerbounds)
+        if (OutsideActivation(v)) sp->outerbounds.insert(v);
+}
+
+// The members of a recursive cycle reach one another, so what one does
+// outside its activation, each of them does: their summaries are made one
+// after every round, and the rounds go on until that one summary no longer
+// grows (CheckSpecBody). True if it grew. The classes a member writes are
+// its own parameters', not shared: a recursive callee is taken to write
+// through whatever it is handed (NoteHeldArgs).
+inline bool TypeCheck::ShareCycleEffects(FnSpec *head) {
+    auto effects = 0;
+    auto opaque = false;
+    set<VarDef *> writes, reads, loads, bounds;
+    for (auto m : head->cyclemembers) {
+        effects |= m->effects;
+        opaque = opaque || m->opaque;
+        writes.insert(m->outerwrites.begin(), m->outerwrites.end());
+        reads.insert(m->outerreads.begin(), m->outerreads.end());
+        loads.insert(m->outerloads.begin(), m->outerloads.end());
+        bounds.insert(m->outerbounds.begin(), m->outerbounds.end());
+    }
+    for (auto m : head->cyclemembers) {
+        // Outside m's own activation, as OutsideActivation has it for the
+        // body being checked.
+        auto outside = [&](VarDef *v) {
+            while (v->componentowner) v = v->componentowner;
+            if (v->isglobal) return true;
+            if (v->type) return v->ownerspec != m;
+            return find(m->classroots.begin(), m->classroots.end(), v) == m->classroots.end();
+        };
+        m->effects |= effects;
+        m->opaque = m->opaque || opaque;
+        for (auto v : writes) if (outside(v)) m->outerwrites.insert(v);
+        for (auto v : reads) if (outside(v)) m->outerreads.insert(v);
+        for (auto v : loads) if (outside(v)) m->outerloads.insert(v);
+        for (auto v : bounds) if (outside(v)) m->outerbounds.insert(v);
+    }
+    // What grows is counted in what the cycle's callers can name: a round
+    // may make members anew, with variables and classes of their own.
+    auto lasting = [&](VarDef *v) {
+        while (v->componentowner) v = v->componentowner;
+        if (v->isglobal) return true;
+        for (auto m : head->cyclemembers) {
+            if (v->type ? v->ownerspec == m
+                        : find(m->classroots.begin(), m->classroots.end(), v) != m->classroots.end())
+                return false;
+        }
+        return true;
+    };
+    auto size = (size_t)effects + (size_t)opaque;
+    for (auto set : { &writes, &reads, &loads, &bounds })
+        for (auto v : *set) size += lasting(v);
+    auto grew = size != head->summarysize;
+    head->summarysize = size;
+    return grew;
+}
+
+// The specialization on the stack one of whose parameter classes cls is:
+// the one being checked, that of a function around a nested one, or that of
+// the caller a block's body is checked for.
+inline FnSpec *TypeCheck::ClassSpecOf(VarDef *cls) {
+    for (auto i = frames.size(); i-- > 0;) {
+        auto s = frames[i].spec;
+        if (s && find(s->classroots.begin(), s->classroots.end(), cls) != s->classroots.end())
+            return s;
+    }
+    return nullptr;
+}
+
+// The frame of sp's own activation, not one of a function value written in
+// its body (FrameOfSpec), which runs on top of the function it is passed to.
+inline int TypeCheck::ActivationOf(FnSpec *sp) {
+    for (auto i = (int)frames.size() - 1; i >= 0; i--)
+        if (frames[i].spec == sp && !frames[i].isfunval) return i;
+    return -1;
+}
+
+// Whether v roots storage outside the activation being checked, which its
+// callers judge what it does to (FnSpec::outerwrites): a global, a variable
+// of a function around a nested one or of the caller a block's body runs
+// for, or what a parameter of one of those stands for.
+inline bool TypeCheck::OutsideActivation(VarDef *v) {
+    auto sp = CurRealFrame().spec;
+    while (v->componentowner) v = v->componentowner;
+    if (v->isglobal) return true;
+    if (IsTemp(v)) return false;
+    if (v->type) return v->ownerspec != sp;
+    auto cs = ClassSpecOf(v);
+    return cs && cs != sp;
+}
+
+inline VarDef *TypeCheck::AnyGlobal() {
+    if (!anyglobal) {
+        anyglobal = ast.NewVarDef();
+        anyglobal->name = ast.Intern("a global declared later");
+        anyglobal->isglobal = true;
+    }
+    return anyglobal;
+}
+
+// Whether a value of type t holds, by value, a reference or slice that
+// loads writable (SlotLoadWritable): one in a slot not `const`.
+inline bool TypeCheck::HoldsWritableSlot(TypeExpr *t) {
+    switch (t->kind) {
+        case TY_REF:
+        case TY_SLICE: return !t->cq;
+        case TY_ARRAY: return HoldsWritableSlot(t->arr->sub);
+        default: return AnyField(t, [&](TypeExpr *ft) { return HoldsWritableSlot(ft); });
+    }
+}
+
+// Whether a function handed a value of type t can come by a writable
+// reference or slice loaded out of storage: one t holds, or one held in
+// what t's references lead to, `const` being shallow (§9.5).
+inline bool TypeCheck::LeadsToWritableSlot(TypeExpr *t) {
+    if (HoldsWritableSlot(t)) return true;
+    vector<TypeExpr *> reached;
+    ReachedThroughRefs(t, reached);
+    for (auto p : reached)
+        if (HoldsWritableSlot(p)) return true;
+    return false;
+}
+
+// The slice `view` that the slot a reference names holds, read through the
+// reference (SlotView): a load out of storage, which the function's callers
+// read through a call of it where the slot is outside its activation
+// (FnSpec::outerloads), and which a marked loop's body does not own where
+// the slot is storage it captures (ParLoaded).
+inline void TypeCheck::ParSlotLoaded(const Roots &slot, Prov &view, Node *at) {
+    if (slot.Any([&](const RootAlt &a) {
+            return a.root && !IsTemp(a.root) && OutsideActivation(a.root);
+        }))
+        NoteOuterLoads(view);
+    if (!CurParBody()) return;
+    if (slot.Any([&](const RootAlt &a) {
+            return a.root && !IsTemp(a.root) && ParCaptured(a.root);
+        }))
+        ParLoaded(view, at);
+}
+
+// The roots of r that lie outside the activation being checked, reached
+// by other means than naming a variable there (a load out of storage, a
+// call's result, what an argument holds): what a caller's marked loop
+// reads through a call of this function (FnSpec::outerloads).
+inline void TypeCheck::NoteOuterLoads(const Roots &r) {
+    auto sp = CurRealFrame().spec;
+    if (!sp) return;
+    for (auto &a : ParAlts(r)) {
+        if (IsTemp(a.root) || !OutsideActivation(a.root)) continue;
+        sp->outerloads.insert(a.root);
+        if (!a.exact) sp->outerbounds.insert(a.root);
+    }
+}
+
+// Everything a function comes to by loading references out of what `held`
+// names, and out of what those hold in turn: a holder's contents, the
+// slice a slice variable is bound to, on to where no record says more and
+// the root stands as a bound (HeldAt).
+inline Roots TypeCheck::ReachHeld(const Roots &held) {
+    vector<RootAlt> work(held.alts.begin(), held.alts.end());
+    set<VarDef *> seen;
+    Roots reach;
+    reach.unknown = held.unknown;
+    while (!work.empty()) {
+        auto a = work.back();
+        work.pop_back();
+        reach.Add(a);
+        auto r = a.root;
+        if (!r || !a.exact || IsTemp(r) || !seen.insert(r).second) continue;
+        if (r->type && IsRefOrSlice(r->type)) {
+            if (r->refrootknown)
+                for (auto &n : RefProvOf(r).alts) work.push_back(n);
+            continue;
+        }
+        if (r->type && !HoldsPlainRef(r->type)) continue;
+        Roots at;
+        at.Set(r, true);
+        for (auto &n : HeldAt(at).alts) work.push_back(n);
+    }
+    return reach;
+}
+
+// Which of two roots a diagnostic names, where it names one of several: a
+// variable before the stand-in for an unknown global, the program's own
+// before std's, then the first in the source, so that the choice does not
+// depend on the order the checker's sets hold them in.
+inline bool TypeCheck::NamedBefore(VarDef *x, VarDef *y) {
+    if ((x == anyglobal) != (y == anyglobal)) return y == anyglobal;
+    auto sx = ast.StdlibFile(x->line.fileidx), sy = ast.StdlibFile(y->line.fileidx);
+    if (sx != sy) return sy;
+    if (x->line.fileidx != y->line.fileidx) return x->line.fileidx < y->line.fileidx;
+    if (x->line.line != y->line.line) return x->line.line < y->line.line;
+    return x->name < y->name;
+}
+
+// The alternatives of r as a marked loop's rules read them. A null one that
+// only bounds is the globals (RootCandidates). One that only bounds at a
+// variable of the activation being checked stands for what outlives that
+// variable, which a call's result is where the callee loaded it out of an
+// argument (RetAltVal): the variable, and what it holds, to any depth.
+inline vector<RootAlt> TypeCheck::ParAlts(const Roots &r) {
+    vector<RootAlt> out;
+    auto sp = CurRealFrame().spec;
+    for (auto &a : r.alts) {
+        if (!a.root) {
+            if (a.exact) continue;   // Static data.
+            out.push_back({ AnyGlobal(), false });
+            continue;
+        }
+        out.push_back(a);
+        if (a.exact || IsTemp(a.root) || !a.root->type || a.root->isglobal ||
+            a.root->ownerspec != sp)
+            continue;
+        Roots at;
+        at.Set(a.root, true);
+        for (auto &n : ReachHeld(at).alts) {
+            if (n.root == a.root) continue;
+            if (n.root) out.push_back({ n.root, false });
+            else if (!n.exact) out.push_back({ AnyGlobal(), false });   // Else static data.
+        }
+    }
+    return out;
+}
+
+// A reference or slice loaded out of storage, pointing where p says.
+inline void TypeCheck::NoteLoaded(Prov &p, Node *at) {
+    NoteOuterLoads(p);
+    ParLoaded(p, at);
+}
+
+// The path stepped from a captured variable into a field of a root struct:
+// that field's storage is what the mention reaches (ParBody::useroots).
+inline void TypeCheck::ParUseRoots(LVal &lv) {
+    if (!lv.paruse || lv.throughload) return;
+    vector<VarDef *> roots;
+    for (auto &a : lv.alts) {
+        if (!a.root || !a.exact || !a.root->componentowner) return;
+        roots.push_back(a.root);
+    }
+    if (roots.empty()) return;
+    EachParBody([&](ParBody &b, size_t) { b.useroots[lv.paruse] = roots; });
+}
+
+// What a call does through the references and slices its arguments hold.
+// The callee reaches them by loads out of what it is handed: out of a holder
+// passed by value, out of the slot or holder a reference parameter names
+// (its view), and out of the storage a reference or slice leads to where
+// that holds references. Where it writes through one (FnSpec::classwrites),
+// the caller's write is of what the argument holds, which its own callers
+// judge in turn. Inside a marked loop's body, what an argument holds in
+// storage the body captures is no iteration's own, whoever owns the
+// argument: the callee reads it there, at any index (ParLoaded), and may
+// not write it, which is judged once the body is checked
+// (ParBody::heldargs).
+inline void TypeCheck::NoteHeldArgs(FnSpec *spec, vector<Val> &argvals, Node *callnode) {
+    if (spec->sf->isextern) return;
+    auto pb = CurParBody();
+    auto writes = [&](VarDef *cls, bool loadonly) {
+        // A member of a recursive cycle reads its callees' summaries while
+        // they are being made: it is taken to write.
+        if (spec->sf->isrec || spec->incycle) return true;
+        for (auto w : loadonly ? spec->classloadwrites : spec->classwrites)
+            for (auto o = w; o; o = o->componentowner)
+                if (o == cls) return true;
+        return false;
+    };
+    for (size_t p = 0; p < spec->argtypes.size() && p < argvals.size() && p < spec->params.size();
+         p++) {
+        auto pt = spec->argtypes[p];
+        auto isrs = IsRefOrSlice(pt);
+        Roots held;
+        VarDef *cls = nullptr;
+        TypeExpr *of = nullptr;
+        // Whether only a write the class merely bounds is one through a
+        // load: a reference or slice the body may also write directly.
+        auto loadonly = false;
+        if (!isrs) {
+            if (!HoldsPlainRef(pt)) continue;
+            held = ContentsOf(argvals[p]);
+            cls = ParamClass(spec, p);
+            of = pt;
+        } else if (auto vc = ViewClassOf(spec, p)) {
+            held = argvals[p].held;
+            cls = vc;
+            of = PointeeOf(pt);
+        } else {
+            of = PointeeOf(pt);
+            if (!of || (!HoldsPlainRef(of) && !HoldsRelRef(of))) continue;
+            held = HeldAt(argvals[p]);
+            // A self-relative reference leads into the storage it lies in.
+            if (HoldsRelRef(of)) held.Add(Bounds(argvals[p]));
+            else loadonly = true;
+            cls = ParamClass(spec, p);
+        }
+        if (held.None()) continue;
+        held = ReachHeld(held);
+        NoteOuterLoads(held);
+        auto canwrite = cls && LeadsToWritableSlot(of);
+        if (canwrite && writes(cls, loadonly)) NoteWrite(Bounds(held), nullptr);
+        if (!pb) continue;
+        Prov loaded;
+        loaded.TakeAlts(held);
+        ParLoaded(loaded, callnode);
+        if (!loaded.parloaded) continue;
+        pb->readvia.insert({ callnode, spec });
+        if (!canwrite) continue;
+        VarDef *into = nullptr;
+        for (auto &a : ParAlts(held))
+            if (!IsTemp(a.root) && ParCaptured(a.root) && (!into || NamedBefore(a.root, into)))
+                into = a.root;
+        pb->heldargs.push_back({ callnode, spec, cls, loadonly, into,
+                                 string(spec->sf->params[p].name) });
+    }
+}
+
+// A reference, slice or holder that a call inside a marked loop's body
+// returns. It is the iteration's own only where every return gives a place
+// inside what a writable argument names, exactly: not one the callee loaded
+// out of the argument, nor a global's or an enclosing function's. Anything
+// else is storage the body captures where its roots are, reached as a
+// reference loaded out of storage is (ParLoaded).
+inline void TypeCheck::ParCallResult(FnSpec *spec, const Roots &ret, vector<Val> &argvals, Val &v,
+                                     Node *at) {
+    if (!CurParBody()) return;
+    auto own = [&](const RootAlt &alt) {
+        if (!alt.root) return alt.exact;   // Static data.
+        if (!alt.exact || alt.root->isglobal || alt.root->ownerspec) return false;
+        auto found = false;
+        for (size_t p = 0; p < spec->params.size() && p < argvals.size(); p++) {
+            if (ProjectedFrom(alt.root, ViewClassOf(spec, p))) return false;
+            if (!ProjectedFrom(alt.root, ParamClass(spec, p))) continue;
+            auto pt = spec->argtypes[p];
+            auto &a = argvals[p];
+            if (!IsRefOrSlice(pt) || HoldsRelRef(PointeeOf(pt)) || !a.writable || a.parcapt ||
+                a.parloaded)
+                return false;
+            found = true;
+        }
+        return found;
+    };
+    if (!ret.unknown && ret.All(own)) return;
+    ParLoaded(v, at);
 }
 
 // Storage is typed: a reference or slice leads to values of its pointee
@@ -4112,12 +4540,13 @@ inline bool TypeCheck::ApartByType(TypeExpr *pa, bool byteviewa, TypeExpr *pb, b
 }
 
 // What the parameters of class cls lead to, where their types bound the
-// storage this function reaches through the class (FlatPointee): false
+// storage its function reaches through the class (FlatPointee): false
 // where one of them is a byte view or holds its references by value, whose
 // storage is of any type. A byte view is part of the specialization's key
 // (RootArg::byteview), so the answer holds for every call that reaches it.
-inline bool TypeCheck::ClassPointees(VarDef *cls, vector<TypeExpr *> &out) {
-    auto sp = CurRealFrame().spec;
+// `sp`: the specialization whose class it is, the one being checked if null.
+inline bool TypeCheck::ClassPointees(VarDef *cls, vector<TypeExpr *> &out, FnSpec *sp) {
+    if (!sp) sp = CurRealFrame().spec;
     if (!sp || cls->contentbyteview) return false;
     for (size_t k = 1; k < sp->classroots.size(); k++) {
         if (sp->classroots[k] != cls) continue;
@@ -4132,64 +4561,135 @@ inline bool TypeCheck::ClassPointees(VarDef *cls, vector<TypeExpr *> &out) {
     return !out.empty();
 }
 
-// Whether the storage rooted at a and at b can be one: two parameter
-// classes are two call-site roots, which some call may hand one storage
-// unless their types rule it out (ClassPointees) or either parameter is
-// `distinct`, a claim every call site is checked for (GetOrCreateSpec); a
-// class may stand for a global's storage, where the global's type holds
-// what the class's parameters lead to, never for a local's (§9.2).
+// Whether the storage rooted at a and at b can be one. The fields of a
+// root struct are storages of their own (RootComponent): two fields of one
+// struct are apart, and a field is part of what its owner names whole;
+// beyond that the owners decide (MayAliasOwners).
 inline bool TypeCheck::MayAlias(VarDef *a, VarDef *b) {
     if (!a || !b) return false;   // Static data is never written.
     if (a == b) return true;
     if (IsTemp(a) || IsTemp(b)) return false;
+    vector<VarDef *> pa, pb;
+    for (auto v = a; v; v = v->componentowner) pa.insert(pa.begin(), v);
+    for (auto v = b; v; v = v->componentowner) pb.insert(pb.begin(), v);
+    for (size_t i = 1; i < pa.size() && i < pb.size(); i++)
+        if (pa[i]->componentfield != pb[i]->componentfield &&
+            TypeEq(pa[i]->componentbase, pb[i]->componentbase))
+            return false;
+    return MayAliasOwners(pa[0], pb[0]);
+}
+
+// Two parameter classes of one function are two call-site roots, which
+// some call may hand one storage unless their types rule it out
+// (ClassPointees) or either parameter is `distinct`, a claim every call
+// site is checked for (GetOrCreateSpec). A class may stand for storage of
+// any activation outside its function's, where the types allow it: a
+// global's, a variable's of a function around a nested one or of the caller
+// of a block, or what a parameter of one of those stands for, whatever is
+// distinct, which is a claim about one call's arguments (§7.1). It never
+// stands for a variable of its own function or of one inside it (§9.2).
+inline bool TypeCheck::MayAliasOwners(VarDef *a, VarDef *b) {
+    if (a == b) return true;
+    // Any global's storage (AnyGlobal): what a global or a parameter may be.
+    if (a == anyglobal || b == anyglobal) {
+        auto o = a == anyglobal ? b : a;
+        return o->isglobal || IsClassRoot(o);
+    }
     auto ca = IsClassRoot(a), cb = IsClassRoot(b);
-    if (ca && cb) {
-        if (ClassDistinct(a) || ClassDistinct(b)) return false;
-        vector<TypeExpr *> pa, pb;
-        if (!ClassPointees(a, pa) || !ClassPointees(b, pb)) return true;
-        for (auto x : pa)
-            for (auto y : pb)
+    auto overlap = [&](const vector<TypeExpr *> &xs, const vector<TypeExpr *> &ys) {
+        for (auto x : xs)
+            for (auto y : ys)
                 if (TypesOverlap(x, y)) return true;
         return false;
+    };
+    if (ca && cb) {
+        auto sa = ClassSpecOf(a), sb = ClassSpecOf(b);
+        if (!sa || !sb) return true;
+        if (sa == sb && (ClassDistinct(a, sa) || ClassDistinct(b, sb))) return false;
+        vector<TypeExpr *> ta, tb;
+        if (!ClassPointees(a, ta, sa) || !ClassPointees(b, tb, sb)) return true;
+        return overlap(ta, tb);
     }
     if (ca || cb) {
-        // A class is written here, so it is not read-only storage; a scalar
-        // global is reached only through a reference parameter.
-        auto g = ca ? b : a;
-        if (!g->isglobal || (g->type && g->type->cq)) return false;
+        auto cls = ca ? a : b, g = ca ? b : a;
+        auto sc = ClassSpecOf(cls);
+        if (!sc) return true;
+        if (g->isglobal) {
+            // A class is written here, so it is not read-only storage.
+            if (g->type && g->type->cq) return false;
+        } else {
+            // A variable of the class's own function, or of one inside it.
+            auto fc = ActivationOf(sc), fg = g->ownerspec ? ActivationOf(g->ownerspec) : -1;
+            if (g->ownerspec == sc || (fc >= 0 && fg > fc)) return false;
+        }
+        // A scalar is reached only through a reference parameter.
         auto scalar = g->type && (g->type->kind == TY_INT || g->type->kind == TY_FLT ||
                                   g->type->kind == TY_BOOL);
         if (!scalar) {
-            // A global that holds references is read through them into
+            // A variable that holds references is read through them into
             // storage its own type says nothing of.
             vector<TypeExpr *> pc;
             if (!g->type || HoldsPlainRef(g->type) || HoldsRelRef(g->type) ||
-                !ClassPointees(ca ? a : b, pc))
+                !ClassPointees(cls, pc, sc))
                 return true;
-            for (auto x : pc)
-                if (TypesOverlap(x, LoadType(g->type))) return true;
-            return false;
+            return overlap(pc, { LoadType(g->type) });
         }
-        auto sp = CurRealFrame().spec;
-        auto cls = ca ? a : b;
         // And then only where what the reference leads to can be, or hold,
-        // a value of the global's type.
-        for (size_t k = 1; sp && k < sp->classroots.size(); k++)
-            if (sp->classroots[k] == cls)
-                for (size_t i = 0; i < sp->roots.size(); i++) {
-                    if (sp->roots[i].cls != (int)k || sp->argtypes[i]->kind != TY_REF) continue;
-                    auto to = FlatPointee(sp->argtypes[i]);
-                    if (!to || TypesOverlap(to, g->type)) return true;
+        // a value of the variable's type; or through a reference that what
+        // a parameter holds or leads to holds in turn, wherever that leads.
+        for (size_t k = 1; k < sc->classroots.size(); k++)
+            if (sc->classroots[k] == cls)
+                for (size_t i = 0; i < sc->roots.size(); i++) {
+                    if (i < sc->views.size() && sc->views[i].cls == (int)k) return true;
+                    if (sc->roots[i].cls != (int)k) continue;
+                    auto to = FlatPointee(sc->argtypes[i]);
+                    if (!to) return true;
+                    if (sc->argtypes[i]->kind == TY_REF && TypesOverlap(to, g->type)) return true;
                 }
         return false;
     }
     return false;
 }
 
-// The parameter of the current specialization whose class root is cls, or
-// -1 (the first of them, where a call handed one storage to several).
-inline int TypeCheck::ClassParam(VarDef *cls) {
-    auto sp = CurRealFrame().spec;
+// Two alternatives of where a use or a write may reach. One that only
+// bounds names a scope, not storage: what it stands for outlives its root,
+// so it may be anything at least as outer, a global's storage for a null
+// one. A parameter's class bounds what its callers hold in any case, which
+// MayAliasOwners judges.
+inline bool TypeCheck::MayAliasAlts(const RootAlt &a, const RootAlt &b) {
+    auto ra = !a.root && !a.exact ? AnyGlobal() : a.root;
+    auto rb = !b.root && !b.exact ? AnyGlobal() : b.root;
+    if (!ra || !rb) return false;
+    auto owner = [](VarDef *v) {
+        while (v->componentowner) v = v->componentowner;
+        return v;
+    };
+    // A field of a root struct that only bounds stands for what outlives
+    // the field, the other fields of its struct among it.
+    if (!a.exact) ra = owner(ra);
+    if (!b.exact) rb = owner(rb);
+    if (MayAlias(ra, rb)) return true;
+    auto reaches = [&](VarDef *bound, VarDef *o) {
+        if (IsTemp(bound) || IsTemp(o)) return false;
+        bound = owner(bound);
+        o = owner(o);
+        if (IsClassRoot(bound) || bound == anyglobal) return false;
+        if (IsClassRoot(o)) return true;
+        return Depth(bound) >= Depth(o);
+    };
+    return (!a.exact && reaches(ra, rb)) || (!b.exact && reaches(rb, ra));
+}
+
+// As the marked loop's body pb reached the two roots (ParBody::bounded).
+inline bool TypeCheck::MayAliasIn(ParBody &pb, VarDef *a, VarDef *b) {
+    return MayAliasAlts({ a, !pb.bounded.count(a) }, { b, !pb.bounded.count(b) });
+}
+
+// The parameter of specialization sp, the one being checked if null, whose
+// class root is cls, or -1 (the first of them, where a call handed one
+// storage to several).
+inline int TypeCheck::ClassParam(VarDef *cls, FnSpec *sp) {
+    if (!sp) sp = CurRealFrame().spec;
     if (!sp) return -1;
     for (size_t k = 1; k < sp->classroots.size(); k++)
         if (sp->classroots[k] == cls)
@@ -4198,20 +4698,25 @@ inline int TypeCheck::ClassParam(VarDef *cls) {
     return -1;
 }
 
-inline bool TypeCheck::ClassDistinct(VarDef *cls) {
-    auto i = ClassParam(cls);
-    auto sf = CurRealFrame().spec->sf;
-    return i >= 0 && (size_t)i < sf->params.size() && sf->params[(size_t)i].isdistinct;
+inline bool TypeCheck::ClassDistinct(VarDef *cls, FnSpec *sp) {
+    if (!sp) sp = CurRealFrame().spec;
+    if (!sp) return false;
+    auto i = ClassParam(cls, sp);
+    return i >= 0 && (size_t)i < sp->sf->params.size() && sp->sf->params[(size_t)i].isdistinct;
 }
 
-// A written root as a diagnostic names it: the parameter it is the class of,
-// or the variable.
+// A root as a diagnostic names it: the parameter it is the class of, with
+// its function where that is not the one being checked, or the variable.
 inline string TypeCheck::ClassParamName(VarDef *w) {
-    if (!IsClassRoot(w)) return string(w->name);
-    auto i = ClassParam(w);
-    auto sp = CurRealFrame().spec;
+    auto base = w;
+    while (base->componentowner) base = base->componentowner;
+    if (!IsClassRoot(base)) return string(w->name);
+    auto sp = ClassSpecOf(base);
+    auto i = sp ? ClassParam(base, sp) : -1;
     if (i < 0 || (size_t)i >= sp->params.size()) return "a parameter";
-    return cat("parameter ", sp->params[(size_t)i]->name);
+    auto name = cat("parameter ", sp->params[(size_t)i]->name);
+    if (sp != CurRealFrame().spec) name = cat(name, " of ", sp->sf->name);
+    return w == base ? name : cat(w->name, " (", name, ")");
 }
 
 // The body once checked: what it and its callees do beside writing what
@@ -4239,6 +4744,27 @@ inline void TypeCheck::CheckParBody(ForLoop *x, ParBody &pb) {
                     Error(n, cat(builtindefs[c->builtin].name, " ", EffectName(e),
                                  ": the iterations of a ", what,
                                  " have no effect but their writes (§11.3)"));
+            // Into anything but a grow-only array, format renders a
+            // structure, or what a format overload takes, in a builder of
+            // its own on a data stack, which the body has none of.
+            if (c->builtin == B_FORMAT) {
+                auto an = c->ArgNodes();
+                for (size_t i = 1; i < an.size(); i++) {
+                    auto t = an[i]->exprtype;
+                    if (!t) continue;
+                    if (t->kind == TY_REF) t = t->ref->sub;
+                    auto text = t->kind == TY_INT || t->kind == TY_FLT || t->kind == TY_BOOL ||
+                                (t->kind == TY_ARRAY && IsU8(t->arr->sub)) ||
+                                (t->kind == TY_SLICE && IsU8(t->sub));
+                    auto overloaded = false;
+                    for (auto &fs : c->fmtspecs) overloaded = overloaded || TypeEq(fs.first, t);
+                    if (!text || overloaded)
+                        Error(an[i], cat("format renders a ", TypeStr(t), " in a builder of its "
+                                         "own, which needs a data stack: the body of a ", what,
+                                         " is stackless (§11.3), so format its numbers and "
+                                         "strings one by one"));
+                }
+            }
             // The body of a simd for is inlined whole, so that the C compiler
             // sees one loop (§11.3): no call in it may be one no inliner
             // removes.
@@ -4278,16 +4804,28 @@ inline void TypeCheck::CheckParBody(ForLoop *x, ParBody &pb) {
                     Error(n, cat(k->sf->name, " returns from a function outside the loop "
                                  "(return ... from), which no iteration of a ", what,
                                  " may do (§11.3)"));
+                // One of them is named: the program's own before std's, the
+                // first in the source, whatever order the set holds them in.
+                VarDef *wv = nullptr;
                 for (auto v : k->outerwrites)
-                    if (ParCaptured(v))
-                        Error(n, cat(k->sf->name, " writes ", v->name, ", which the enclosing ",
-                                     owner(v), " owns: the iterations of a ", what,
-                                     " write only what they own (§11.3)"));
+                    if (ParCaptured(v) && (!wv || NamedBefore(v, wv))) wv = v;
+                if (wv)
+                    Error(n, cat(k->sf->name, " writes ", ClassParamName(wv),
+                                 ", which the enclosing ", owner(wv), " owns: the iterations "
+                                 "of a ", what, " write only what they own (§11.3)"));
                 // What the callee names of the captured variables and the
-                // globals, the body reads at the call, at any index.
+                // globals, the body reads at the call, at any index, and so
+                // what it reaches there through references loaded out of
+                // storage.
                 for (auto v : k->outerreads)
                     if (ParCaptured(v)) {
                         pb.freeuses[v].push_back(n);
+                        pb.readvia[n] = k;
+                    }
+                for (auto v : k->outerloads)
+                    if (ParCaptured(v)) {
+                        pb.loadeduses[v].push_back(n);
+                        if (k->outerbounds.count(v)) pb.bounded.insert(v);
                         pb.readvia[n] = k;
                     }
             };
@@ -4300,6 +4838,28 @@ inline void TypeCheck::CheckParBody(ForLoop *x, ParBody &pb) {
     walk(x->body);
     x->reductions = pb.reductions;
     x->parwritten.assign(pb.written.begin(), pb.written.end());
+    for (auto &o : pb.owned)
+        if (o.part)
+            ParInvariant(pb, o.part, o.shape.starts_with("chunk_at") ? "the bounds of a chunk_at"
+                                                                     : "the count of a chunk");
+    // A callee handed what holds a reference or slice into captured storage
+    // writes through none of them: the argument is the iteration's, what it
+    // holds is not.
+    for (auto &h : pb.heldargs) {
+        auto writes = h.callee->sf->isrec || h.callee->incycle;
+        for (auto w : h.loadonly ? h.callee->classloadwrites : h.callee->classwrites)
+            for (auto o = w; o; o = o->componentowner) writes = writes || o == h.cls;
+        if (!writes) continue;
+        // A coroutine's resume is handed its frame.
+        auto where = h.param.ends_with("#") ? string("its frame")
+                                            : cat("what its parameter ", h.param, " is handed");
+        Error(h.call, cat(h.callee->sf->name, " writes through a reference or slice held in ",
+                          where, ", into ",
+                          h.into ? ClassParamName(h.into) : "the enclosing function's storage",
+                          ", which no iteration of this ", what, " owns: owning an element or "
+                          "chunk does not extend to what the references and slices stored in it "
+                          "point at (§11.3); declare the field const where it is only read"));
+    }
     // This loop inside another marked loop: what its iterations write at
     // their index is one array for all of them, so it has to be the own of
     // an iteration of the outer loop, something declared in that loop's
@@ -4319,15 +4879,39 @@ inline void TypeCheck::CheckParBody(ForLoop *x, ParBody &pb) {
                             "and write into that"));
         }
     }
-    // What to do where one of two roots that may be one storage is a global
-    // and the other a parameter: `distinct` is checked between the arguments
-    // of a call and says nothing of a global the body names, and a `let`
-    // global's contents are as writable through a view as a `var`'s.
-    // `written`: the body writes the global.
-    auto globalfix = [&](VarDef *a, VarDef *b, bool written) -> string {
-        if (IsClassRoot(a) == IsClassRoot(b)) return "";
-        auto g = IsClassRoot(a) ? b : a;
-        if (!g->isglobal) return "";
+    // What to do where two roots that may be one storage are not two
+    // parameters of this function, which `distinct` tells apart: `distinct`
+    // is checked between the arguments of one call (§7.1), and says nothing
+    // of a global the body names, of a variable of the function around a
+    // nested one or of the caller of a block, or of another function's
+    // parameter; and a `let` global's contents are as writable through a
+    // view as a `var`'s. `written`: the body writes the root that is no
+    // parameter.
+    auto base = [](VarDef *v) {
+        while (v->componentowner) v = v->componentowner;
+        return v;
+    };
+    auto cur = CurRealFrame().spec;
+    auto ownclass = [&](VarDef *v) { return IsClassRoot(base(v)) && ClassSpecOf(base(v)) == cur; };
+    auto fix = [&](VarDef *a, VarDef *b, bool written) -> string {
+        if (ownclass(a) && ownclass(b)) return "declare one of the two parameters distinct (§7.1), ";
+        if (!ownclass(a) && !ownclass(b)) {
+            // Two parameters of one function around this one.
+            auto sa = IsClassRoot(base(a)) ? ClassSpecOf(base(a)) : nullptr;
+            auto sb = IsClassRoot(base(b)) ? ClassSpecOf(base(b)) : nullptr;
+            return sa && sa == sb ? cat("declare one of the two parameters of ", sa->sf->name,
+                                        " distinct (§7.1), ")
+                                  : string();
+        }
+        auto g = base(ownclass(a) ? b : a);
+        if (g == anyglobal) return "";
+        if (IsClassRoot(g))
+            return "a parameter may view what another function's parameter does whatever is "
+                   "distinct (§7.1), ";
+        if (!g->isglobal)
+            return cat("a parameter may view a variable of the function around this one, or of "
+                       "the caller of a block, whatever is distinct (§7.1), so pass ", g->name,
+                       " as a parameter, ");
         auto asconst = g->isvar || written
                            ? string() : cat("declare ", g->name, " const if nothing writes it, ");
         return cat("a parameter may view a global's storage whatever is distinct (§7.1), so ",
@@ -4351,23 +4935,31 @@ inline void TypeCheck::CheckParBody(ForLoop *x, ParBody &pb) {
                     Error(p.at, cat(p.path, " is chunked as ", q.shape, " and as ", p.shape,
                                     " in this ", what, ": the chunks of one array are disjoint "
                                     "only within one partition (§11.3)"));
+                // The same text is the same partition where it is of names
+                // alone; two calls may give two counts.
+                if (p.chunk && p.at != q.at && (p.partcalls || q.partcalls))
+                    Error(p.at, cat(p.path, " is chunked as ", p.shape, " in two places of this ",
+                                    what, ", and the count or the bounds are a call's result, "
+                                    "which need not be the same twice: the chunks of one array "
+                                    "are disjoint only within one partition (§11.3), so compute "
+                                    "it once, before the loop"));
                 continue;
             }
             if (!p.view && !q.view && p.var && p.var == q.var) continue;
             if (!p.written && !q.written) continue;
             for (auto &a : p.roots.alts)
                 for (auto &b : q.roots.alts) {
-                    if (!MayAlias(a.root, b.root)) continue;
-                    auto both = IsClassRoot(a.root) && IsClassRoot(b.root);
+                    if (!MayAliasAlts(a, b)) continue;
                     Error(p.at, cat(q.path, " and ", p.path, " are both owned at the iteration's "
                                     "index in this ", what, ", but ",
-                                    a.root == b.root ? cat("both view ", ClassParamName(a.root))
-                                                     : "may view the same storage",
+                                    a.root && a.root == b.root
+                                        ? cat("both view ", ClassParamName(a.root))
+                                        : "may view the same storage",
                                     ": equal indices into two views need not be one element "
                                     "(§11.3); ",
-                                    both ? "declare one of the two parameters distinct (§7.1), "
-                                         : globalfix(a.root, b.root,
-                                                     IsClassRoot(a.root) ? q.written : p.written),
+                                    a.root && b.root
+                                        ? fix(a.root, b.root, ownclass(a.root) ? q.written : p.written)
+                                        : string(),
                                     "index one array for both, or view two arrays"));
                 }
         }
@@ -4375,15 +4967,18 @@ inline void TypeCheck::CheckParBody(ForLoop *x, ParBody &pb) {
     // The first conflict found is the one reported: the captured variables
     // are taken in the order of their first uses and the written roots in
     // that of their declarations, parameters first, so that the report does
-    // not depend on where the checker's records lie in memory.
+    // not depend on where the checker's records lie in memory. A reduction
+    // is written by every iteration, whatever else reaches it.
     auto before = [](const Line &a, const Line &b) {
         if (a.fileidx != b.fileidx) return a.fileidx < b.fileidx;
         return a.line != b.line ? a.line < b.line : a.col < b.col;
     };
     vector<VarDef *> written(pb.written.begin(), pb.written.end());
+    for (auto &r : pb.reductions)
+        if (!pb.written.count(r.first)) written.push_back(r.first);
     std::stable_sort(written.begin(), written.end(), [&](VarDef *a, VarDef *b) {
-        auto ia = IsClassRoot(a) ? ClassParam(a) : 1 << 30;
-        auto ib = IsClassRoot(b) ? ClassParam(b) : 1 << 30;
+        auto ia = ownclass(a) ? ClassParam(base(a)) : 1 << 30;
+        auto ib = ownclass(b) ? ClassParam(base(b)) : 1 << 30;
         if (ia != ib) return ia < ib;
         if (before(a->line, b->line) || before(b->line, a->line)) return before(a->line, b->line);
         return a->name < b->name;
@@ -4410,49 +5005,64 @@ inline void TypeCheck::CheckParBody(ForLoop *x, ParBody &pb) {
                                  "may not read it (§11.3)"));
             continue;
         }
-        vector<VarDef *> roots;
+        vector<RootAlt> whole;
         if (IsRefOrSlice(v->type)) {
-            for (auto &a : RefProvOf(v).alts) roots.push_back(a.root);
+            for (auto &a : RefProvOf(v).alts) whole.push_back(a);
         } else {
-            roots.push_back(v);
+            whole.push_back({ v, true });
         }
-        // A use that is a call: the function called names the variable.
-        auto via = pb.readvia.find(uses[0]);
-        auto subject = via == pb.readvia.end()
-                           ? string(v->name) : cat(via->second->sf->name, " reads ", v->name, ", which");
-        auto remedy = via == pb.readvia.end()
-                          ? "read it only at the iteration's index, or take what you need from it "
-                            "before the loop"
-                          : "hand it what the iteration owns, or take what it needs before the loop";
-        for (auto w : written)
-            for (auto r : roots) {
-                if (!MayAlias(r, w)) continue;
-                if (r == w)
-                    Error(uses[0], cat(subject, " is storage the iterations of this ", what,
-                                       " write (§11.3): ", remedy));
-                auto both = IsClassRoot(r) && IsClassRoot(w);
-                Error(uses[0], cat(subject, " may alias ", ClassParamName(w),
-                                   ", which the iterations of this ", what, " write (§11.3): ",
-                                   both ? "declare one of the two parameters distinct (§7.1), "
-                                        : globalfix(r, w, IsClassRoot(r)),
-                                   remedy));
+        for (auto u : uses) {
+            // The field of a root struct a use steps into is all it reaches.
+            auto roots = whole;
+            auto field = pb.useroots.find(u);
+            if (field != pb.useroots.end()) {
+                roots.clear();
+                for (auto r : field->second) roots.push_back({ r, true });
             }
+            // A use that is a call: the function called names the variable.
+            auto via = pb.readvia.find(u);
+            auto name = field != pb.useroots.end() && field->second.size() == 1
+                            ? string(field->second[0]->name) : string(v->name);
+            auto subject = via == pb.readvia.end()
+                               ? name : cat(via->second->sf->name, " reads ", name, ", which");
+            auto remedy = via == pb.readvia.end()
+                              ? "read it only at the iteration's index, or take what you need from "
+                                "it before the loop"
+                              : "hand it what the iteration owns, or take what it needs before the "
+                                "loop";
+            for (auto w : written)
+                for (auto &ra : roots) {
+                    auto r = !ra.root && !ra.exact ? AnyGlobal() : ra.root;
+                    if (!r) continue;
+                    if (!MayAliasAlts({ r, ra.exact && !pb.bounded.count(r) },
+                                      { w, !pb.bounded.count(w) }))
+                        continue;
+                    if (r == w)
+                        Error(u, cat(subject, " is storage the iterations of this ", what,
+                                     " write (§11.3): ", remedy));
+                    Error(u, cat(subject, " may alias ", ClassParamName(w),
+                                 ", which the iterations of this ", what, " write (§11.3): ",
+                                 fix(r, w, ownclass(r)), remedy));
+                }
+        }
     }
     // A read through a reference or slice loaded out of storage reaches
     // what no iteration owns (ParLoaded): it must be nothing they write.
     for (auto &[r, usesp] : inorder(pb.loadeduses)) {
         auto &uses = *usesp;
+        auto via = pb.readvia.find(uses[0]);
+        auto subject = via == pb.readvia.end() ? string("this reads")
+                                               : cat(via->second->sf->name, " reads");
         for (auto w : written) {
-            if (!MayAlias(r, w)) continue;
-            auto both = r != w && IsClassRoot(r) && IsClassRoot(w);
-            Error(uses[0], cat("this reads through a reference or slice loaded out of storage, "
+            if (!MayAliasIn(pb, r, w)) continue;
+            auto f = r == w ? string() : fix(r, w, ownclass(r));
+            Error(uses[0], cat(subject, " through a reference or slice loaded out of storage, "
                                "into ", ClassParamName(r),
                                r == w ? "" : cat(", which may alias ", ClassParamName(w)),
                                ", which the iterations of this ", what, " write (§11.3): owning "
                                "an element or chunk does not extend to what the references and "
                                "slices stored in it point at; ",
-                               both ? "declare one of the two parameters distinct (§7.1), or "
-                                    : r == w ? "" : cat(globalfix(r, w, IsClassRoot(r)), "or "),
+                               r == w ? "" : cat(f, "or "),
                                "take what you need from it before the loop"));
         }
     }

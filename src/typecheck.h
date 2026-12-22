@@ -160,6 +160,14 @@ struct TypeCheck {
         // path was at: an iteration of each owns what the path has reached
         // (ParBody::Owned::outer).
         uint32_t parouter = 0;
+        // A step of this path indexed a captured array at something other
+        // than a marked loop's index: what lies beyond is any element's, so
+        // the mention of the variable stays a free use whatever a later step
+        // is at.
+        bool parplain = false;
+        // The mention of the captured variable this path starts at, while
+        // the path has only stepped into fields from it (ParBody::useroots).
+        Node *paruse = nullptr;
     };
 
     // What a nested function's body can name outside its own scopes (§7.5),
@@ -406,9 +414,17 @@ struct TypeCheck {
         // function's or the program's storage (ParLoaded), by the roots they
         // may point into: free uses of those roots.
         map<VarDef *, vector<Node *>> loadeduses;
+        // The roots among the written and the used that some write or use
+        // reached only as a bound (RootAlt::exact): storage that may be any
+        // that outlives the root (MayAliasAlts).
+        set<VarDef *> bounded;
         // The free uses that are calls, by the function that names the
         // variable (FnSpec::outerreads), for the diagnostics.
         map<Node *, FnSpec *> readvia;
+        // The free uses whose path steps from the variable into a field of a
+        // root struct, a storage of its own (RootComponent): that field is
+        // what the use reaches, not the whole of the variable.
+        map<Node *, vector<VarDef *>> useroots;
         // What the iterations own of the captured arrays (§11.3): the
         // element at the iteration's index (`a[i]`, the loop's own `for &x`)
         // or the chunk at it. Ownership is of one array's own storage, so
@@ -430,6 +446,8 @@ struct TypeCheck {
             // array, by the index of an earlier step of the path: bit k for
             // parbodies[k] (LVal::parouter).
             uint32_t outer = 0;
+            Node *part = nullptr;   // chunk: the count or the bounds.
+            bool partcalls = false; // That expression calls something.
             Node *at = nullptr;
         };
         vector<Owned> owned;
@@ -438,6 +456,19 @@ struct TypeCheck {
         // and the variable as a min's or max's first argument.
         vector<pair<VarDef *, ReduceOp>> reductions;
         set<Node *> reductionwrites;
+        // The calls handed something that holds a reference or slice into
+        // what the body captures, one the callee could write through: it
+        // may not (NoteHeldArgs), which its summary says once the body is
+        // checked.
+        struct HeldArg {
+            Node *call = nullptr;
+            FnSpec *callee = nullptr;
+            VarDef *cls = nullptr;      // The callee's class of what is held.
+            bool loadonly = false;      // Only a write through a load counts.
+            VarDef *into = nullptr;     // A captured root it leads into.
+            string param;
+        };
+        vector<HeldArg> heldargs;
         ReduceOp *Reduction(VarDef *v) {
             for (auto &r : reductions) if (r.first == v) return &r.second;
             return nullptr;
@@ -480,7 +511,7 @@ struct TypeCheck {
                              Node *at, const string &shape = "");
     void ParInvariant(ParBody &pb, Node *e, const char *what);
     void ParLoaded(Prov &p, Node *at);
-    void ParLengthRead(const Val &recv, Node *at);
+    void ParLengthRead(const Val &recv, Node *at, TypeExpr *t);
     void ParCapturedWrite(Node *at, Node *target, LVal &lv, TType op, Node *rhs);
     void ParCapturedAssign(Assign *a, LVal &lv);
     void NoteReduction(VarDef *vd, ReduceOp op, Node *at, Node *target, Node *also = nullptr);
@@ -493,13 +524,31 @@ struct TypeCheck {
     void NoteOpaque();
     void CheckParBody(ForLoop *x, ParBody &pb);
     bool MayAlias(VarDef *a, VarDef *b);
+    bool MayAliasOwners(VarDef *a, VarDef *b);
+    bool MayAliasAlts(const RootAlt &a, const RootAlt &b);
+    bool MayAliasIn(ParBody &pb, VarDef *a, VarDef *b);
+    bool HoldsWritableSlot(TypeExpr *t);
+    bool LeadsToWritableSlot(TypeExpr *t);
+    void ParSlotLoaded(const Roots &slot, Prov &view, Node *at);
+    void NoteOuterLoads(const Roots &r);
+    Roots ReachHeld(const Roots &held);
+    vector<RootAlt> ParAlts(const Roots &r);
+    bool NamedBefore(VarDef *x, VarDef *y);
+    void NoteLoaded(Prov &p, Node *at);
+    void ParUseRoots(LVal &lv);
+    void NoteHeldArgs(FnSpec *spec, vector<Val> &argvals, Node *callnode);
+    void ParCallResult(FnSpec *spec, const Roots &ret, vector<Val> &argvals, Val &v, Node *at);
     TypeExpr *FlatPointee(TypeExpr *pt);
     bool TypesOverlap(TypeExpr *a, TypeExpr *b);
     bool ApartByType(TypeExpr *pa, bool byteviewa, TypeExpr *pb, bool byteviewb);
-    bool ClassPointees(VarDef *cls, vector<TypeExpr *> &out);
-    int ClassParam(VarDef *cls);
+    FnSpec *ClassSpecOf(VarDef *cls);
+    int ActivationOf(FnSpec *sp);
+    bool OutsideActivation(VarDef *v);
+    VarDef *AnyGlobal();
+    bool ClassPointees(VarDef *cls, vector<TypeExpr *> &out, FnSpec *sp = nullptr);
+    int ClassParam(VarDef *cls, FnSpec *sp = nullptr);
     string ClassParamName(VarDef *w);
-    bool ClassDistinct(VarDef *cls);
+    bool ClassDistinct(VarDef *cls, FnSpec *sp = nullptr);
     static const char *ParName(const ForLoop *x) {
         return x->par & PF_PAR ? (x->par & PF_SIMD ? "par simd for" : "par for") : "simd for";
     }
@@ -732,6 +781,10 @@ struct TypeCheck {
     // bound yet points at (RefRootOf). A temporary has a root of its own
     // (TempRoot).
     VarDef *temproot = nullptr;
+    // Stands for the storage of any global among a marked loop's roots: what
+    // a null root that only bounds names (RootCandidates), the globals whose
+    // declarations are not checked yet.
+    VarDef *anyglobal = nullptr;
     TypeExpr *fntype = nullptr;  // Shared type of function values.
     TypeExpr *u8slice = nullptr; // A slice of u8.
     TypeExpr *cu8slice = nullptr; // `const u8[:]`: the type of a string literal (§3.7).
@@ -1914,6 +1967,7 @@ struct TypeCheck {
     void NoteCalleeEnvReads(FnSpec *callee);
     bool EnvUnchanged(const FnSpec *spec);
     void ShareCycleEnvReads(FnSpec *head);
+    bool ShareCycleEffects(FnSpec *head);
     void RecordEnvExits(FnSpec *spec);
     void ReplayEnvExits(FnSpec *spec);
     // A body's caller finds the variables outside it assigned as all of the
