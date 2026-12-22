@@ -260,6 +260,21 @@ static void check_baseline(long allocations, long regions) {
     check(gs_nregions == 1 && GS(0)->top[0] == 99, "main storage survives worker exit");
 }
 
+static void mark_chunk(int64_t lo, int64_t hi, int64_t chunk, void *env) {
+    int *visits = (int *)env;
+    check(gs_par_chunks(0, 8) == 1, "a nested fork runs in place");
+    check(chunk >= 0 && chunk < 8, "valid pool chunk");
+    for (int64_t i = lo; i < hi; i++) visits[i]++;
+}
+
+static void exercise_pool(void) {
+    int visits[8] = {0};
+    gs_par_for(mark_chunk, visits, 0, 1);
+    gs_par_for(mark_chunk, visits, 0, 8);
+    for (int i = 0; i < 8; i++)
+        check(visits[i] == 1 + (i == 0), "each iteration runs once");
+}
+
 int main(void) {
 #ifndef _WIN32
     struct sigaction before;
@@ -362,6 +377,7 @@ int main(void) {
        gs_rt_stop, which takes the aborted workers' records (the message
        above among them), main's regions and the fault handling, so that a
        program can start again in the process and end as cleanly. */
+    exercise_pool();
     gs_thread_release();
     gs_rt_stop();
     check(counter_add(&live_allocations, 0) == 0,

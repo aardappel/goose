@@ -663,18 +663,16 @@ GS_API int64_t gs_par_chunks(int64_t lo, int64_t hi) {
 GS_API void gs_par_for(gs_par_fn body, void *env, int64_t lo, int64_t hi) {
     if (hi <= lo) return;
     int64_t chunks = gs_par_chunks(lo, hi);
-    if (chunks <= 1) {
-        body(lo, hi, 0, env);
-        return;
-    }
     #ifdef _WIN32
-        int held = !TryAcquireSRWLockExclusive(&gs_pool.lock);
+        int held = chunks <= 1 || !TryAcquireSRWLockExclusive(&gs_pool.lock);
     #else
-        int held = pthread_mutex_trylock(&gs_pool.lock) != 0;
+        int held = chunks <= 1 || pthread_mutex_trylock(&gs_pool.lock) != 0;
     #endif
     if (held) {
-        /* Another program thread's fork has the pool. */
+        int outer = gs_inpar;
+        gs_inpar = 1;
         body(lo, hi, 0, env);
+        gs_inpar = outer;
         return;
     }
     gs_inpar = 1;
