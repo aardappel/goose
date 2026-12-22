@@ -391,8 +391,24 @@ fn jump_in_value() {
     for x, i in a { assert(x == (if i % 2 == 0 { 7 } else { i })); }
 }
 
+// The guard may leave no lane in which the optional has a value.
+struct Sample { x: i64 }
+fn guarded_value(opt: const Sample?, out: distinct i64[:]) {
+    simd for i in out.len {
+        if i % 2 == 0 && opt != null { out[i] = opt.x; }
+    }
+}
+
 fn main() {
     conditions();
     jump_in_value();
+    var a: i64[9] = [0; 9];
+    var absent: Sample? = null;
+    guarded_value(absent, a);
+    for x in a { assert(x == 0); }
+    var sample = Sample { 3 };
+    var present: Sample? = sample;
+    guarded_value(present, a);
+    for x, i in a { assert(x == (if i % 2 == 0 { 3 } else { 0 })); }
     for n in [0, 1, 3, 4, 5, 8, 9, 16, 17, 33, 64, 67, 200] { run(n); }
 }

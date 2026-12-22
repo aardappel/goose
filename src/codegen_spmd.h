@@ -330,9 +330,11 @@ struct Spmd {
         return nullptr;
     }
     // A variable, or a field of one: a place whose address takes no check
-    // and runs nothing.
+    // and runs nothing. A narrowed optional is present only where the
+    // scalar loop reaches the use, which may be no lane of the vector.
     static bool PlainPath(Node *n) {
-        if (auto id = Is<Ident>(n)) return id->vdef != nullptr;
+        if (auto id = Is<Ident>(n))
+            return id->vdef && id->vdef->type && !IsOptional(id->vdef->type);
         if (auto d = Is<Dot>(n)) return d->IsField() && PlainPath(d->obj);
         return false;
     }
@@ -509,7 +511,8 @@ struct Spmd {
     bool Spec(Node *n) {
         if (!n) return true;
         switch (n->nkind) {
-            case NK_IntLit: case NK_FltLit: case NK_BoolLit: case NK_Ident: return true;
+            case NK_IntLit: case NK_FltLit: case NK_BoolLit: return true;
+            case NK_Ident: return PlainPath(n);
             case NK_Unary: {
                 auto u = static_cast<Unary *>(n);
                 if (u->op == T_BITAND)
