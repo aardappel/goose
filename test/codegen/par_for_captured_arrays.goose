@@ -21,6 +21,17 @@ fn main() {
     print(a);
     print(squares());
 
+    let first = &a[0];
+    let scalar = 17;
+    let r = &scalar;
+    var views: const i64[:][4] = [a[..]; 4];
+    par for i in 4 {
+        assert(first .== a[0] && r .== scalar);
+        views[i] = a[i..];
+    }
+    a[2] = 42;
+    assert(views[2][0] == 42);
+
     var g: i64[>..] = [0, 0, 0, 0, 0, 0];
     par for k in g.len { g[k] = 10 * k; }
     print(g);

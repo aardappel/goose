@@ -4840,7 +4840,6 @@ inline void TypeCheck::CheckParBody(ForLoop *x, ParBody &pb) {
     };
     walk(x->body);
     x->reductions = pb.reductions;
-    x->parwritten.assign(pb.written.begin(), pb.written.end());
     for (auto &o : pb.owned)
         if (o.part)
             ParInvariant(pb, o.part, o.shape.starts_with("chunk_at") ? "the bounds of a chunk_at"

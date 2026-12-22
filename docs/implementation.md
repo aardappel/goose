@@ -7009,13 +7009,10 @@ A marked loop (spec §11.3, `ForLoop::par`) is checked by the rules in
   is a captured variable of a nested function): through the pointer each
   iteration reads and writes one address, the dependence the pragma tells
   the C compiler is not there, and clang then vectorizes an accumulation
-  under a condition into wrong sums. Fixed-size captures the body only reads come by value
-  (`ParByValue`), so the loop reads locals where a nested function would
-  reload through pointers a store could alias; those whose elements or
-  chunks the body writes (`ForLoop::parwritten`, the checker's written
-  roots, remapped by the inliner's `ForLoop::Cp1`), resizables, pools,
-  bytes, large fixed values and reduction variables come as a nested
-  function's free variables do. The body is stackless: a `needssp` body is
+  under a condition into wrong sums. Captures come as a nested function's
+  free variables do. Even a read-only array must stay at its original
+  address because a slice of it can outlive the chunk.
+  The body is stackless: a `needssp` body is
   refused with a diagnostic, the checker having admitted no variable-size
   local; naming a captured resizable only addresses it, so an `Ident` in a
   par body does not make it `needssp`.
@@ -7073,9 +7070,7 @@ A marked loop (spec §11.3, `ForLoop::par`) is checked by the rules in
   the queue workers. The 16 passes of `bench/goose/blur_par.goose` at 2048
   take 1.2-3.2 ms against 8.6 ms in place (MSVC: 3.4 against 10.6), the
   spread being the memory system's: a sum or saxpy over 64M elements gains
-  nothing at all, bound by bandwidth on one thread already. The outlined
-  body costs nothing against the loop in place once captures are by value
-  (`GOOSE_THREADS=1` runs at the plain loop's time). Two pool lessons: an
+  nothing at all, bound by bandwidth on one thread already. Two pool lessons: an
   atomic load spelled as a locked read-modify-write (`InterlockedOr64`) in
   the spin loops made 31 spinners stall one another and the forker, 20x
   under MSVC, so the waits poll with plain loads; and a pool of every

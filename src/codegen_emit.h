@@ -1492,11 +1492,10 @@ inline void CodeGen::GenParFork(ForLoop *x) {
         L(env, ".gs_nb = ", blocks, ";");
     }
     vector<string> args;
-    for (auto fv : bi.freevars) {
-        if (FloatReduction(x, fv)) continue;
-        if (ParByValue(bs, fv)) args.push_back(fvptr.count(fv) ? cat("(*", VName(fv), ")") : VName(fv));
-        else EmitFvArg(fv, args);
-    }
+    // Even a read-only capture has an observable address: a slice the body
+    // stores in an output element can outlive the chunk's call frame.
+    for (auto fv : bi.freevars)
+        if (!FloatReduction(x, fv)) EmitFvArg(fv, args);
     if (args.size() != frees.size())
         Fail(x->line, "internal: a par for's environment and its body's parameters disagree");
     for (size_t i = 0; i < args.size(); i++) L(env, ".", frees[i].second, " = ", args[i], ";");
