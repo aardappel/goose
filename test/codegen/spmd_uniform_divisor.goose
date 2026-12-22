@@ -49,7 +49,26 @@ fn quotient(out: distinct u32[:], c: const u16[:], a: const u32[:], d: u64) {
     }
 }
 
+// The divisor is positive in the lanes that reach the division. Where no
+// lane reaches it, the common divisor may be zero. A varying divisor may
+// also be zero in just the lanes that take the other arm.
+fn guarded(out: i64[:], d: i64) {
+    simd for i in out.len {
+        if i % 2 == 0 && d > 0 { out[i] = i / d; }
+        let k = i % 3;
+        let base = out[i];
+        out[i] = if k > 0 { i % k } else { base };
+    }
+}
+
 fn main() {
+    var out: i64[19] = [42; 19];
+    for d in [3, 0, 4, 0] { guarded(out, d); }
+    for x, i in out {
+        let base = if i % 2 == 0 { i / 4 } else { 42 };
+        let k = i % 3;
+        assert(x == (if k > 0 { i % k } else { base }));
+    }
     for n in [5, 8, 16, 37, 64, 100] {
         for p in [2, 4, 8, 16, 32, 64] {
             var c: u16[>..] = [];

@@ -522,7 +522,7 @@ struct Spmd {
                 if (b->op == T_DIV || b->op == T_MOD) {
                     auto lt = cg.OperandT(b->left->exprtype), rt = cg.OperandT(b->right->exprtype);
                     if (!lt || !rt) return false;
-                    if (AllFlt(lt) && AllFlt(rt) ? b->op == T_MOD : !SafeDivisor(b)) return false;
+                    if (AllFlt(lt) && AllFlt(rt) ? b->op == T_MOD : !SafeLit(b->right)) return false;
                 }
                 return Spec(b->left) && Spec(b->right);
             }
@@ -558,8 +558,8 @@ struct Spmd {
             default: return false;
         }
     }
-    // An integer division that needs no test: BCE found its operands
-    // positive, or it divides by a constant that is neither 0 nor -1.
+    // A literal divisor is safe to speculate. BCE's proof of positivity
+    // (nonneg) holds only in lanes that reach the division.
     static bool SafeLit(Node *divisor) {
         auto lit = Is<IntLit>(divisor);
         return lit && lit->val != 0 && (lit->uns || lit->val != -1);
@@ -2704,7 +2704,7 @@ struct Spmd {
         L(ct, " ", d, " = (", ct, ")(", r.s, ");");
         auto a = NewV(lt, ax);
         auto kx = cat(div ? "gs_vdivk(" : "gs_vmodk(", tn, ", ", U, ", ", a, ", ", d, ")");
-        if (safe) return NewV(lt, kx);
+        if (safe && (m.empty() || SafeLit(divisor))) return NewV(lt, kx);
         L("if (", m.empty() ? string() : cat(Any(m), " && "), d, " == 0) gs_divfail(", loc, ");");
         auto res = NewV(lt, cat("gs_vzero(", tn, ", ", U, ")"));
         if (IsUnsigned(lt->intstorage)) {
