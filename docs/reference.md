@@ -3461,10 +3461,12 @@ order-independent. Spec §7.1.
   contents are as writable as its type allows. `var b: f64` makes a by-value
   parameter a reassignable local.
 * A parameter with no type is generic ([section 18](#18-generics-and-function-values)).
-* **`distinct`.** `out: distinct i64[:]` promises that no other argument of a
-  call views the same storage. The compiler checks each call, and where two
-  arguments are the caller's own parameters, the caller must declare one of
-  them `distinct` as well. A `par for` or `simd for` body may then read
+* **`distinct`.** `out: distinct i64[:]` promises that no other argument
+  reaches any of the same storage for the duration of the call, even through
+  nested references or slices. Storing `out` into another argument's array
+  breaks this promise even temporarily. The compiler checks each call.
+  Where two arguments are the caller's own parameters, the caller must
+  declare one of them `distinct` as well. A `par for` or `simd for` body may then read
   `src` beside the iteration's index while writing `out`
   ([section 22](#22-threads)). Two parameters of different element types,
   a `u8[:]` and an `i64[:]`, are two storages without it. The type must

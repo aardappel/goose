@@ -6759,11 +6759,14 @@ A marked loop (spec §11.3, `ForLoop::par`) is checked by the rules in
   variable's index, a chunk at it, or a length (`freeuses`), and after the
   body compares their roots with the roots the body wrote (`MayAlias`): two
   parameter classes may be one storage unless their types keep them apart
-  or either parameter is `distinct` (`ClassDistinct`), a claim
-  `GetOrCreateSpec` checks at every call against the arguments' roots
-  (`MayAliasRoots`), handing it up to the caller's own calls where both
-  arguments are the caller's parameters, and against what the other
-  arguments hold, to any depth of loads (`HeldAt` again); a class may be a
+  or either parameter is `distinct` (`ClassDistinct`). `AddStoreEvent`
+  rejects a store connecting such parameter classes. `CheckDistinctArgs`
+  compares the arguments' roots and the references they hold at any
+  depth (`ReachHeld`, `MayAliasAlts`) both at entry and after
+  `ApplyCalleeStores` maps the stores back to the caller. This catches
+  aliases created through captures and other names for the same storage.
+  Contents and bindings grow monotonically, so restoring a field cannot
+  hide a temporary alias. A class may be a
   global's storage, or that of a variable or a class of an activation
   below its own on the stack (`ActivationOf`), where the type holds what
   the class's parameters lead to, and never a local's of its own function

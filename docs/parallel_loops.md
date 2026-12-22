@@ -193,8 +193,13 @@ fn main() {
 [0.0, 1.0, 2.0, 1.0, 2.0, 6.0, 8.0, 8.0]
 ```
 
-`distinct` is a promise the compiler holds callers to: `blur(a, a)` and
-`blur(a[1..], a)` are errors at the call.
+`distinct` keeps the arguments separate throughout the call. Both
+`blur(a, a)` and `blur(a[1..], a)` are errors at the call. If another
+argument is an array of tables, storing `out` into `tables[0].values`
+would let the loop read through that field while writing `out`. The
+compiler rejects the store even if a helper or callback makes it, even
+if the field is restored, and even outside the loop. Setting the field
+on a local copy of the table is fine.
 
 Types keep two parameters apart where neither element type can hold a
 value of the other. A `Particle[:]` beside an `f32[:]` may be one array if

@@ -1714,32 +1714,39 @@ inline void TypeCheck::CheckDistinctParam(const SFunction *sf, size_t i, TypeExp
 // storage, including through the references either of them holds (§7.1).
 // Keep all alternatives here: the single root used for specialization
 // bounds the argument's lifetime, not the set of places it may point.
-inline void TypeCheck::CheckDistinctArgs(const MatchInfo &mi, const vector<Val> &argvals,
-                                         const vector<RootArg> &roots, const vector<RootArg> &views,
-                                         Node *callnode) {
-    auto sf = mi.sf;
+inline void TypeCheck::CheckDistinctArgs(SFunction *sf, const vector<TypeExpr *> &types,
+                                         const vector<Val> &argvals, const vector<RootArg> &roots,
+                                         Node *callnode, bool after) {
     if (none_of(sf->params.begin(), sf->params.end(), [](const Param &p) { return p.isdistinct; }))
         return;
-    auto n = min(mi.paramtypes.size(), sf->params.size());
+    auto n = min(types.size(), sf->params.size());
     vector<Roots> direct(n), held(n);
     for (size_t i = 0; i < n; i++) {
-        auto pt = mi.paramtypes[i];
+        auto pt = types[i];
         if (!IsRefOrSlice(pt) && !HoldsPlainRef(pt)) continue;
         direct[i] = ClassArgRoots(pt, argvals[i]);
-        if (views[i].cls >= 0) held[i] = ReachHeld(argvals[i].held);
-        else if (!IsRefOrSlice(pt)) held[i] = ReachHeld(direct[i]);
-        else if (HoldsPlainRef(PointeeOf(pt))) held[i] = ReachHeld(HeldAt(argvals[i]));
+        // A view on the argument describes the slot at entry. Its binding
+        // and the contents of every holder it reaches can grow during the call.
+        if (!IsRefOrSlice(pt) || HoldsPlainRef(PointeeOf(pt))) {
+            auto start = direct[i];
+            if (argvals[i].hasheld) start.Add(argvals[i].held);
+            held[i] = ReachHeld(start, true);
+        }
     }
     for (size_t i = 0; i < n; i++) {
         if (!sf->params[i].isdistinct) continue;
         for (size_t j = 0; j < n; j++) {
             if (j == i || (j < i && sf->params[j].isdistinct)) continue;
-            if (ApartByType(mi.paramtypes[i], roots[i].byteview, mi.paramtypes[j], roots[j].byteview))
+            if (ApartByType(types[i], roots[i].byteview, types[j], roots[j].byteview))
                 continue;
             auto conflict = [&](const Roots &xs, const Roots &ys, bool indirect) {
                 for (auto &a : xs.alts) for (auto &b : ys.alts) {
                     if (!MayAliasAlts(a, b)) continue;
                     auto name = sf->params[j].name;
+                    if (after)
+                        Error(callnode, cat("parameter ", sf->params[i].name, " of ", sf->name,
+                                            " is distinct, but a store during this call may make it "
+                                            "share storage with ", name, " (§7.1)"));
                     auto msg = cat("parameter ", sf->params[i].name, " of ", sf->name,
                                    " is distinct, but this call may hand it ");
                     if (indirect)
@@ -1931,7 +1938,7 @@ inline FnSpec *TypeCheck::GetOrCreateSpec(MatchInfo &mi, vector<Val> &argvals, N
         if (va.exact) va.pool = PoolOf(hr);
         classify(va, hr);
     }
-    CheckDistinctArgs(mi, argvals, roots, views, callnode);
+    CheckDistinctArgs(sf, mi.paramtypes, argvals, roots, callnode, false);
     // The element types a class's parameters reach arrays of that its storage
     // holds only as one array's elements (RootArg::onearray); a class passed
     // on knows that only of what its own key fixed (OneArrayOf).

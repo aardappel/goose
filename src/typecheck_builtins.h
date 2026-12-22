@@ -1859,6 +1859,19 @@ inline void TypeCheck::AddStoreEvent(const StoreEvent &e) {
     if (e.container->type || e.container->isglobal) return;
     auto spec = CurRealFrame().spec;
     if (!spec) return;
+    // A store between two of this function's parameter classes crosses
+    // their boundary even in a body checked without a caller (§7.1).
+    if (e.root && e.root != e.container && IsClassRoot(e.root)) {
+        bool view = false;
+        auto p = ClassParam(spec, e.container, view), q = ClassParam(spec, e.root, view);
+        if (p >= 0 && q >= 0 && p != q) {
+            auto &params = spec->sf->params;
+            if (params[p].isdistinct || params[q].isdistinct)
+                Error(e.at, cat("this store connects parameters ", params[p].name, " and ",
+                                params[q].name, " of ", spec->sf->name, ", which must stay "
+                                "distinct for the entire call (§7.1)"));
+        }
+    }
     // The callee's class event a replayed store came from, for the entry it
     // lands in: the earliest of those, where any is (Replay).
     auto origin = [&](size_t m) {
@@ -4054,6 +4067,10 @@ inline void TypeCheck::ApplyCalleeShrinks(Node *at, FnSpec *spec, vector<Val> &a
         Saved<Replay> restore(replay, { -1, &classorigins, classbase });
         ApplyCalleeStores(spec, argvals, at, &origins);
     }
+    // The caller can also see stores through captures, globals and other
+    // names for the arguments. Contents and bindings include every store,
+    // even when a later assignment restores the original value.
+    CheckDistinctArgs(spec->sf, spec->argtypes, argvals, spec->roots, at, true);
     // The record read: none in a cycle's first round (RecordOf), whose back
     // edge shrinks nothing yet.
     auto rec = RecordOf(spec);

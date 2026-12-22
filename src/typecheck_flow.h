@@ -4322,7 +4322,7 @@ inline void TypeCheck::NoteOuterLoads(const Roots &r) {
 // names, and out of what those hold in turn: a holder's contents, the
 // slice a slice variable is bound to, on to where no record says more and
 // the root stands as a bound (HeldAt).
-inline Roots TypeCheck::ReachHeld(const Roots &held) {
+inline Roots TypeCheck::ReachHeld(const Roots &held, bool distinct) {
     vector<RootAlt> work(held.alts.begin(), held.alts.end());
     set<VarDef *> seen;
     Roots reach;
@@ -4332,7 +4332,23 @@ inline Roots TypeCheck::ReachHeld(const Roots &held) {
         work.pop_back();
         reach.Add(a);
         auto r = a.root;
-        if (!r || !a.exact || IsTemp(r) || !seen.insert(r).second) continue;
+        if (!r || IsTemp(r) || (!a.exact && !distinct) || !seen.insert(r).second) continue;
+        // A parameter's class bounds its caller's contents. Stores through
+        // the class in this activation can add new paths beyond that bound.
+        if (distinct) {
+            for (auto c : r->components) if (c) work.push_back({ c, true });
+            if (IsClassRoot(r)) {
+                if (auto stores = containerstores.find(r))
+                    for (auto k : *stores) {
+                        auto &e = storeevents[k];
+                        work.push_back({ e.root, e.exact });
+                    }
+                if (r->heldslice)
+                    for (auto &n : r->heldslice->ref.alts) work.push_back(n);
+            } else if (r->componentowner) {
+                for (auto &n : r->contents.alts) work.push_back(n);
+            }
+        }
         if (r->type && IsRefOrSlice(r->type)) {
             if (r->refrootknown)
                 for (auto &n : RefProvOf(r).alts) work.push_back(n);

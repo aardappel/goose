@@ -531,7 +531,7 @@ struct TypeCheck {
     bool LeadsToWritableSlot(TypeExpr *t);
     void ParSlotLoaded(const Roots &slot, Prov &view, Node *at);
     void NoteOuterLoads(const Roots &r);
-    Roots ReachHeld(const Roots &held);
+    Roots ReachHeld(const Roots &held, bool distinct = false);
     vector<RootAlt> ParAlts(const Roots &r);
     bool NamedBefore(VarDef *x, VarDef *y);
     void NoteLoaded(Prov &p, Node *at);
@@ -2807,8 +2807,8 @@ struct TypeCheck {
     static constexpr int MAXNESTEDSPECS = 16;
     FnSpec *GetOrCreateSpec(MatchInfo &mi, vector<Val> &argvals, Node *callnode);
     void CheckDistinctParam(const SFunction *sf, size_t i, TypeExpr *pt);
-    void CheckDistinctArgs(const MatchInfo &mi, const vector<Val> &argvals,
-                           const vector<RootArg> &roots, const vector<RootArg> &views, Node *callnode);
+    void CheckDistinctArgs(SFunction *sf, const vector<TypeExpr *> &types, const vector<Val> &argvals,
+                           const vector<RootArg> &roots, Node *callnode, bool after);
     void LoadSliceArgs(vector<Val> &argvals, const vector<TypeExpr *> &ptypes);
     void RefSliceArgs(vector<Val> &argvals, const vector<TypeExpr *> &ptypes, Line at);
     void NoteHeld(Val &av, TypeExpr *slice);

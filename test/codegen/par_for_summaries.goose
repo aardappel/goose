@@ -110,6 +110,15 @@ fn tiles() -> i64 {
 
 struct Table { s: const i64[:] }
 
+// Only the copy points into out. The two ordinary arguments may share.
+fn copy_table(out: distinct i64[:], tables: Table[:], src: const i64[:]) {
+    var tmp = tables[0];
+    tmp.s = out;
+    tables[0].s = src;
+    par for &x, i in out { x = tables[0].s[(i + 1) % src.len]; }
+    assert(tmp.s[0] == src[1]);
+}
+
 fn at(tb: Table, k: i64) -> i64 { return tb.s[k]; }
 
 // A nested function hands a holder of the function around it on, to be
@@ -158,6 +167,9 @@ fn main() {
     let b: i64[>..] = [10, 20, 30, 40, 50, 60, 70, 80];
     outer(a, b);
     print(a);
+    var tables: Table[>..] = [];
+    tables.push(Table { s: b });
+    copy_table(a, tables, b);
     var jobs: Job[>..] = [];
     for i in 6 { jobs.push(Job { input: b[i..], result: 0 }); }
     par for i in jobs.len { run(jobs[i]); }

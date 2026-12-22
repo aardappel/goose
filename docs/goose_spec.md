@@ -2788,9 +2788,13 @@ fn scaled(a: i32, b: i32 = 0, c: f32 = 1.0) -> f32 { ... }   // scaled(2) is sca
   their contents are as writable as their type says (§4.4). `var` makes the
   (by-value) parameter a reassignable local.
 * `distinct` before a parameter's type, `out: distinct i64[:]`, states that
-  no other argument of the same call reaches the storage the parameter
-  views. This includes storage reached through references or slices
-  either argument holds, at any depth. Every Goose call is checked. Where two
+  throughout the call no other argument reaches any storage that argument
+  reaches. This includes references or slices either argument holds, at
+  any depth. Storing `out` in a field of another argument's array is an
+  error even if the field is later restored. Changing a field of a local
+  copy alone leaves the arguments separate. The compiler checks stores
+  and calls conservatively, including stores through helpers and callbacks.
+  It may combine stores from mutually exclusive branches. Where two
   arguments are parameters of the calling function, one of them must be
   `distinct` too, so the obligation moves to the caller's calls. Inside the
   function a `distinct` parameter aliases no other parameter, which is what
@@ -3757,10 +3761,10 @@ same fixed-size C shapes as §7.10.
 
 A C caller must respect the storage types and the `distinct` promises of
 §7.1. In particular, it must not pass a byte view of another argument's
-typed storage as an ordinary `u8[:]`. No other argument may reach storage
-that a `distinct` argument reaches, even through nested references or
-slices. The header identifies these parameters. The wrapper does not check
-aliasing at run time, and a violation can cause a data race (§11.3).
+typed storage as an ordinary `u8[:]`. Throughout the call, no other argument
+may reach storage that a `distinct` argument reaches, even through nested
+references or slices. The header identifies these parameters. The wrapper
+does not check aliasing at run time, and a violation can cause a data race (§11.3).
 
 Scalars and flat fixed-size returns are returned by value. A read-only
 `const u8[:]` return is exposed as `const uint8_t *` and an additional
