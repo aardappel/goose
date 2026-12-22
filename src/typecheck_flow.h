@@ -4893,8 +4893,8 @@ inline void TypeCheck::CheckParBody(ForLoop *x, ParBody &pb) {
         while (v->componentowner) v = v->componentowner;
         return v;
     };
-    auto cur = CurRealFrame().spec;
-    auto ownclass = [&](VarDef *v) { return IsClassRoot(base(v)) && ClassSpecOf(base(v)) == cur; };
+    auto current = CurRealFrame().spec;
+    auto ownclass = [&](VarDef *v) { return IsClassRoot(base(v)) && ClassSpecOf(base(v)) == current; };
     auto fix = [&](VarDef *a, VarDef *b, bool written) -> string {
         if (ownclass(a) && ownclass(b)) return "declare one of the two parameters distinct (§7.1), ";
         if (!ownclass(a) && !ownclass(b)) {

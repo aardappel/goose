@@ -1361,10 +1361,10 @@ struct BCE {
     }
 
     // Opens the record of simd loop f, whose body is about to be walked with
-    // the loop's own facts in place: the variables in `cands` the body left
+    // the loop's own facts in place: the variables in `candidates` the body left
     // alone, and the loop's counter, become what it may assume where the
     // facts do not bound them already.
-    void OpenLanes(ForLoop *f, const vector<pair<Node *, Base>> &cands, const set<VarDef *> &inside,
+    void OpenLanes(ForLoop *f, const vector<pair<Node *, Base>> &candidates, const set<VarDef *> &inside,
                    VarDef *counter) {
         auto &facts = ast.lanefacts[f];
         facts = Ast::LaneFacts {};
@@ -1377,7 +1377,7 @@ struct BCE {
             rec.abases.push_back(b);
         };
         if (counter && IntBaseVar(counter) && Wide(counter->type)) assume(nullptr, VarBase(counter));
-        for (auto &[id, b] : cands) {
+        for (auto &[id, b] : candidates) {
             auto v = Is<Ident>(id)->vdef;
             if (v != f->vdef && v != f->idxdef && !inside.count(v) && VarBase(v) == b) assume(id, b);
         }

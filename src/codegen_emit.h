@@ -1363,9 +1363,6 @@ inline void CodeGen::FindParLoops(FnSpec *owner, Node *n) {
     RunChildren(n, [&](Node *ch) { FindParLoops(owner, ch); });
 }
 
-// The checker relied on these parameter classes being distinct storage,
-// which held at every call site it had seen (RootArg::exact); one seen
-// since may have handed the same storage to both.
 // The declarations of a C parameter list, each as (type, name).
 static vector<pair<string, string>> SplitParams(const string &params) {
     vector<pair<string, string>> out;
@@ -1619,7 +1616,7 @@ inline void CodeGen::EmitParBody(ParLoop &pl) {
     // A chunk's integer reductions, each in a local until its loop is done.
     std::optional<ReduceLocals> accs;
     accs.emplace(*this, x);
-    auto head = cat("for (int64_t gs_i = gs_lo; gs_i < gs_hi; gs_i++) {");
+    auto header = string("for (int64_t gs_i = gs_lo; gs_i < gs_hi; gs_i++) {");
     if (blocked) {
         // Over the blocks [gs_lo, gs_hi): block b is its equal share
         // [gs_s, gs_e) of the range, the first gs_n % gs_nb blocks one
@@ -1643,7 +1640,7 @@ inline void CodeGen::EmitParBody(ParLoop &pl) {
         L("for (int64_t gs_i0 = gs_s; gs_i0 < gs_e;) {");
         ind++;
         L("int64_t gs_cnt = gs_e - gs_i0 < GS_RED_LANES ? gs_e - gs_i0 : GS_RED_LANES;");
-        head = "for (int64_t gs_k = 0; gs_k < gs_cnt; gs_k++) {";
+        header = "for (int64_t gs_k = 0; gs_k < gs_cnt; gs_k++) {";
     }
     auto unbias = [&](const char *s) {
         return range && x->iter->exprtype->intstorage == IS_U64
@@ -1734,9 +1731,9 @@ inline void CodeGen::EmitParBody(ParLoop &pl) {
             if (blocked)
                 SpmdNote(x, cat("not lowered: a float reduction (line ", x->line.line, ")"));
             fnsimd = std::max(fnsimd, SL_CC);
-            head = cat("GS_SIMD_LOOP\n", string((size_t)ind * 4, ' '), head);
+            header = cat("GS_SIMD_LOOP\n", string((size_t)ind * 4, ' '), header);
         }
-        GenLoopBody(bind, x->body, Dst {}, head, nullptr, 0, { x->vdef, x->idxdef });
+        GenLoopBody(bind, x->body, Dst {}, header, nullptr, 0, { x->vdef, x->idxdef });
     }
     if (blocked) {
         L("gs_i0 += gs_cnt;");

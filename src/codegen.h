@@ -1577,10 +1577,10 @@ struct CodeGen {
     int BlockSize(ForLoop *f);
     // A loop's C header, under the independence pragma where the loop is a
     // `simd for` emitted in place (§11.3).
-    string SimdHead(const ForLoop *f, const string &head) {
-        if (!(f->par & PF_SIMD) || (f->par & PF_PAR)) return head;
+    string SimdHead(const ForLoop *f, const string &header) {
+        if (!(f->par & PF_SIMD) || (f->par & PF_PAR)) return header;
         fnsimd = std::max(fnsimd, SL_CC);
-        return cat("GS_SIMD_LOOP\n", string((size_t)ind * 4, ' '), head);
+        return cat("GS_SIMD_LOOP\n", string((size_t)ind * 4, ' '), header);
     }
     // The integer reductions of a marked loop (§11.3) whose variables this
     // function reaches through a pointer, a captured variable of a nested
