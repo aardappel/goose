@@ -551,7 +551,6 @@ inline Val TypeCheck::ResolveCall(Call *c, vector<SFunction *> &cands, FnSpec *e
     // A C function's parameters are what they say (§7.10): a read-only
     // reference or slice needs the parameter declared const.
     if (best.sf->isextern) {
-        if (!best.sf->ispure) NoteEffect(E_EXTERN);
         for (size_t i = 0; i < best.paramtypes.size() && i < argvals.size(); i++) {
             auto pt = best.paramtypes[i];
             if (!IsRefOrSlice(pt) || pt->cq || argvals[i].writable)
@@ -3119,6 +3118,7 @@ inline bool IsCKeyword(string_view n) {
 // shapes, at most one fixed-size return, and no body to check.
 inline void TypeCheck::CheckExternSpec(FnSpec *spec) {
     auto sf = spec->sf;
+    if (!sf->ispure) spec->effects |= E_EXTERN;
     if (!sf->generics.empty())
         Error(sf->line, cat("extern fn ", sf->name, " cannot be generic"));
     // The symbol is written into the C as a name, the prototype's or the
