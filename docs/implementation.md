@@ -7051,7 +7051,9 @@ A marked loop (spec §11.3, `ForLoop::par`) is checked by the rules in
   under TinyCC): `hardware_threads() - 2 - hardware_threads() / 16`
   threads (the forker makes one more; a logical CPU and one per sixteen
   stay idle, see below), or `GOOSE_THREADS - 1`, capped at
-  `GS_PAR_MAXCHUNKS - 1`, started at the first fork and never stopped. One fork at a time under `gs_pool.lock`: the forker writes the
+  `GS_PAR_MAXCHUNKS - 1`, started at the first fork and joined at
+  `goose_exit` so the host can unload the library. One fork at a time
+  under `gs_pool.lock`: the forker writes the
   job, bumps the generation with release, wakes the pool, runs chunk 0 and
   waits for `done` to reach `chunks - 1`, spinning `GOOSE_SPIN` (10,000)
   iterations before parking on a condition variable; a pool thread spins

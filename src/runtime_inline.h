@@ -5418,6 +5418,11 @@ R"GSRT(static struct {
     gs_cond finished;       /* the count reached, for the forker */
 } gs_pool = { 0, 0, -1, 0, { 0 }, GS_MUTEX_INIT, GS_MUTEX_INIT, GS_COND_INIT, GS_COND_INIT };
 static GS_TLS int gs_inpar;
+#ifdef _WIN32
+static HANDLE gs_pool_handles[GS_PAR_MAXCHUNKS - 1];
+#else
+static pthread_t gs_pool_handles[GS_PAR_MAXCHUNKS - 1];
+#endif
 
 )GSRT"
 R"GSRT(static void gs_par_chunk(const gs_par_job *job, int64_t c, int64_t *lo, int64_t *hi) {
@@ -5501,16 +5506,9 @@ static void gs_pool_start(void) {
         #ifdef _WIN32
             HANDLE h = CreateThread(NULL, 0, gs_pool_main, (LPVOID)(intptr_t)i, 0, NULL);
             failed = h == NULL;
-            if (h) CloseHandle(h);
+            gs_pool_handles[i] = h;
         #else
-            pthread_t h;
-            pthread_attr_t attr;
-            failed = pthread_attr_init(&attr);
-            if (!failed) {
-                failed = pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
-                if (!failed) failed = pthread_create(&h, &attr, gs_pool_main, (void *)(intptr_t)i);
-                pthread_attr_destroy(&attr);
-            }
+            failed = pthread_create(&gs_pool_handles[i], NULL, gs_pool_main, (void *)(intptr_t)i);
         #endif
         if (failed) {
             threads = i;   /* As many as the system gave. */
@@ -5518,6 +5516,25 @@ static void gs_pool_start(void) {
         }
     }
     gs_atomic_store(&gs_pool.threads, threads);
+}
+
+)GSRT"
+R"GSRT(/* A host may unload the program's library as soon as goose_exit returns. */
+static void gs_pool_stop(void) {
+    int64_t threads = gs_atomic_load(&gs_pool.threads);
+    if (threads < 0) return;
+    gs_pool_publish(-1);
+    for (int64_t i = 0; i < threads; i++) {
+        #ifdef _WIN32
+            if (WaitForSingleObject(gs_pool_handles[i], INFINITE) != WAIT_OBJECT_0)
+                gs_panic("cannot join pool thread");
+            CloseHandle(gs_pool_handles[i]);
+        #else
+            if (pthread_join(gs_pool_handles[i], NULL)) gs_panic("cannot join pool thread");
+        #endif
+    }
+    gs_atomic_store(&gs_pool.generation, 0);
+    gs_atomic_store(&gs_pool.threads, -1);
 }
 
 )GSRT"
@@ -5604,6 +5621,9 @@ GS_API void gs_rt_stop(void) {
     gs_abortbytes = 0;
     gs_numthreads = 0;
     gs_mutex_unlock(&gs_threads_mutex);
+#endif
+#if GS_PAR
+    gs_pool_stop();
 #endif
     gs_rt_release();
 }

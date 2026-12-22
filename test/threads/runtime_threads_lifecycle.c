@@ -380,6 +380,7 @@ int main(void) {
     exercise_pool();
     gs_thread_release();
     gs_rt_stop();
+    check(gs_pool.threads == -1, "stopping joins the pool");
     check(counter_add(&live_allocations, 0) == 0,
           "stopping releases main's stack block and the abort records");
     check(counter_add(&live_regions, 0) == 0, "stopping releases main's reservation");
@@ -397,6 +398,7 @@ int main(void) {
     check(!gs_thread_wait(again, NULL, NULL, __FILE__, __LINE__),
           "a worker of the program started again runs, and its abort is recorded");
     check_baseline(allocations + 3, regions);
+    exercise_pool();
     gs_thread_release();
     gs_rt_stop();
     check(counter_add(&live_allocations, 0) == 0 && counter_add(&live_regions, 0) == 0,
