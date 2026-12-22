@@ -2807,6 +2807,8 @@ struct TypeCheck {
     static constexpr int MAXNESTEDSPECS = 16;
     FnSpec *GetOrCreateSpec(MatchInfo &mi, vector<Val> &argvals, Node *callnode);
     void CheckDistinctParam(const SFunction *sf, size_t i, TypeExpr *pt);
+    void CheckDistinctArgs(const MatchInfo &mi, const vector<Val> &argvals,
+                           const vector<RootArg> &roots, const vector<RootArg> &views, Node *callnode);
     void LoadSliceArgs(vector<Val> &argvals, const vector<TypeExpr *> &ptypes);
     void RefSliceArgs(vector<Val> &argvals, const vector<TypeExpr *> &ptypes, Line at);
     void NoteHeld(Val &av, TypeExpr *slice);

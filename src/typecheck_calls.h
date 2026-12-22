@@ -1711,6 +1711,56 @@ inline void TypeCheck::CheckDistinctParam(const SFunction *sf, size_t i, TypeExp
                           "there is no storage to tell apart (§7.1)"));
 }
 
+// A distinct argument and every other argument must lead to separate
+// storage, including through the references either of them holds (§7.1).
+// Keep all alternatives here: the single root used for specialization
+// bounds the argument's lifetime, not the set of places it may point.
+inline void TypeCheck::CheckDistinctArgs(const MatchInfo &mi, const vector<Val> &argvals,
+                                         const vector<RootArg> &roots, const vector<RootArg> &views,
+                                         Node *callnode) {
+    auto sf = mi.sf;
+    if (none_of(sf->params.begin(), sf->params.end(), [](const Param &p) { return p.isdistinct; }))
+        return;
+    auto n = min(mi.paramtypes.size(), sf->params.size());
+    vector<Roots> direct(n), held(n);
+    for (size_t i = 0; i < n; i++) {
+        auto pt = mi.paramtypes[i];
+        if (!IsRefOrSlice(pt) && !HoldsPlainRef(pt)) continue;
+        direct[i] = ClassArgRoots(pt, argvals[i]);
+        if (views[i].cls >= 0) held[i] = ReachHeld(argvals[i].held);
+        else if (!IsRefOrSlice(pt)) held[i] = ReachHeld(direct[i]);
+        else if (HoldsPlainRef(PointeeOf(pt))) held[i] = ReachHeld(HeldAt(argvals[i]));
+    }
+    for (size_t i = 0; i < n; i++) {
+        if (!sf->params[i].isdistinct) continue;
+        for (size_t j = 0; j < n; j++) {
+            if (j == i || (j < i && sf->params[j].isdistinct)) continue;
+            if (ApartByType(mi.paramtypes[i], roots[i].byteview, mi.paramtypes[j], roots[j].byteview))
+                continue;
+            auto conflict = [&](const Roots &xs, const Roots &ys, bool indirect) {
+                for (auto &a : xs.alts) for (auto &b : ys.alts) {
+                    if (!MayAliasAlts(a, b)) continue;
+                    auto name = sf->params[j].name;
+                    auto msg = cat("parameter ", sf->params[i].name, " of ", sf->name,
+                                   " is distinct, but this call may hand it ");
+                    if (indirect)
+                        Error(callnode, cat(msg, "storage that ", name,
+                                            " holds a reference or slice into (§7.1)"));
+                    auto params = a.root != b.root && ClassParam(a.root) >= 0 && ClassParam(b.root) >= 0;
+                    Error(callnode, cat(msg, "the storage of ", name, " too",
+                                        params ? ": both arguments are parameters of the calling "
+                                                 "function, and neither is distinct" : "",
+                                        " (§7.1)"));
+                }
+            };
+            conflict(direct[i], direct[j], false);
+            conflict(direct[i], held[j], true);
+            conflict(held[i], direct[j], false);
+            conflict(held[i], held[j], true);
+        }
+    }
+}
+
 inline FnSpec *TypeCheck::GetOrCreateSpec(MatchInfo &mi, vector<Val> &argvals, Node *callnode) {
     auto sf = mi.sf;
     if (sf->brokensig) throw Abandoned {};
@@ -1833,31 +1883,6 @@ inline FnSpec *TypeCheck::GetOrCreateSpec(MatchInfo &mi, vector<Val> &argvals, N
         if (ra.exact) ra.pool = PoolOf(r);
         classify(ra, r);
     }
-    // A `distinct` parameter's storage is handed out by no other parameter
-    // of the call (§7.1). Two roots that are classes of the calling function
-    // may be one storage, unless one of them is a distinct parameter of the
-    // caller's, whose own calls are checked the same way.
-    for (size_t i = 0; i < mi.paramtypes.size() && i < sf->params.size(); i++) {
-        if (!sf->params[i].isdistinct) continue;
-        auto &pn = sf->params[i].name;
-        auto r = argroots[i];
-        if (!r) continue;
-        for (size_t j = 0; j < mi.paramtypes.size(); j++) {
-            if (j == i || !argroots[j]) continue;
-            // Two arguments whose types keep them apart are two storages
-            // whatever the caller knows of their roots (MayAlias).
-            if (ApartByType(mi.paramtypes[i], roots[i].byteview, mi.paramtypes[j], roots[j].byteview))
-                continue;
-            auto al = MayAliasRoots(r, roots[i].exact, argroots[j], roots[j].exact);
-            if (al == AL_DEFER && (ClassDistinct(r) || ClassDistinct(argroots[j]))) al = AL_NO;
-            if (al != AL_NO)
-                Error(callnode, cat("parameter ", pn, " of ", sf->name, " is distinct, but this "
-                                    "call may hand it the storage of ", sf->params[j].name,
-                                    " too", al == AL_DEFER ? ": both arguments are parameters "
-                                    "of the calling function, and neither is distinct" : "",
-                                    " (§7.1)"));
-        }
-    }
     // Preserve an owner's relationship to a separately supplied component.
     // This is a storage path, not a uniqueness assumption about the owner type.
     for (size_t i = 0; i < roots.size(); i++) {
@@ -1907,35 +1932,7 @@ inline FnSpec *TypeCheck::GetOrCreateSpec(MatchInfo &mi, vector<Val> &argvals, N
         if (va.exact) va.pool = PoolOf(hr);
         classify(va, hr);
     }
-    // Nor is a `distinct` parameter's storage anything another argument
-    // leads to through the references it holds, which the callee reaches by
-    // loading them: what a holder holds, the slice or holder a reference
-    // names, the references in the elements a slice views, and on through
-    // whatever those hold in turn.
-    for (size_t i = 0; i < mi.paramtypes.size() && i < sf->params.size(); i++) {
-        auto r = argroots[i];
-        if (!sf->params[i].isdistinct || !r) continue;
-        auto to = IsRefOrSlice(mi.paramtypes[i]) && !roots[i].byteview ? PointeeOf(mi.paramtypes[i])
-                                                                      : nullptr;
-        for (size_t j = 0; j < mi.paramtypes.size(); j++) {
-            auto pt = mi.paramtypes[j];
-            if (j == i || (!IsRefOrSlice(pt) && !HoldsPlainRef(pt))) continue;
-            if (to && !ReachesThroughRefs(pt, to)) continue;
-            Roots held = views[j].cls >= 0 ? argvals[j].held.AsRoots()
-                         : IsRefOrSlice(pt) ? HeldAt(argvals[j]) : ContentsOf(argvals[j]);
-            for (auto &a : ReachHeld(held).alts) {
-                // The argument's own root is the rule above's.
-                if (!a.root || (a.root == argroots[j] && a.exact)) continue;
-                auto al = MayAliasRoots(r, roots[i].exact, a.root, a.exact);
-                if (al == AL_DEFER && (ClassDistinct(r) || ClassDistinct(a.root))) al = AL_NO;
-                if (al != AL_NO)
-                    Error(callnode, cat("parameter ", sf->params[i].name, " of ", sf->name,
-                                        " is distinct, but this call may hand it storage that ",
-                                        sf->params[j].name, " holds a reference or slice into "
-                                        "(§7.1)"));
-            }
-        }
-    }
+    CheckDistinctArgs(mi, argvals, roots, views, callnode);
     // The element types a class's parameters reach arrays of that its storage
     // holds only as one array's elements (RootArg::onearray); a class passed
     // on knows that only of what its own key fixed (OneArrayOf).

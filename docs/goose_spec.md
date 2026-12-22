@@ -2788,11 +2788,9 @@ fn scaled(a: i32, b: i32 = 0, c: f32 = 1.0) -> f32 { ... }   // scaled(2) is sca
   their contents are as writable as their type says (§4.4). `var` makes the
   (by-value) parameter a reassignable local.
 * `distinct` before a parameter's type, `out: distinct i64[:]`, states that
-  the storage the parameter views is handed out by no other parameter of
-  the same call, nor reached through a reference or slice another argument
-  holds. Every call is checked: an argument that may be the same
-  storage as another argument, or as what another argument holds a
-  reference or slice into, is an error at the call, and where two
+  no other argument of the same call reaches the storage the parameter
+  views. This includes storage reached through references or slices
+  either argument holds, at any depth. Every Goose call is checked. Where two
   arguments are parameters of the calling function, one of them must be
   `distinct` too, so the obligation moves to the caller's calls. Inside the
   function a `distinct` parameter aliases no other parameter, which is what
