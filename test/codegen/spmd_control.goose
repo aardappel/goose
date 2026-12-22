@@ -342,6 +342,47 @@ fn run(n: i64) {
     print("  ", fnv(bytes_of(oi)));
 }
 
+fn flip(on: bool&) -> bool {
+    let before = on;
+    on = !on;
+    return before;
+}
+
+// An arm and a right operand each run under the condition as it was
+// when tested, even when the first thing they do is change it.
+fn conditions() {
+    var a: i64[9] = [0, 0, 0, 0, 0, 0, 0, 0, 0];
+    simd for i in a.len {
+        var on = i % 2 == 0;
+        if on {
+            on = false;
+            a[i] = 1;
+        }
+        if on { a[i] = 9; }
+    }
+    for x, i in a { assert(x == 1 - i % 2); }
+    simd for i in a.len {
+        var on = i % 2 == 0;
+        var x = 0;
+        if on {
+            on = false;
+            x = 1;
+        }
+        if on { x = 9; }
+        a[i] = x;
+    }
+    for x, i in a { assert(x == 1 - i % 2); }
+    simd for i in a.len {
+        var on = i % 2 == 0;
+        let first = on && flip(on);
+        let second = on || flip(on);
+        a[i] = (if first { 1 } else { 0 }) + (if second { 2 } else { 0 }) +
+               (if on { 4 } else { 0 });
+    }
+    for x, i in a { assert(x == 5 - i % 2); }
+}
+
 fn main() {
+    conditions();
     for n in [0, 1, 3, 4, 5, 8, 9, 16, 17, 33, 64, 67, 200] { run(n); }
 }

@@ -2211,7 +2211,8 @@ struct Spmd {
             L("}");
             return { SV, res, bt };
         }
-        auto lm = ToMask(l);
+        // The right operand may write the bool the left operand names.
+        auto lm = NewM(ToMask(l));
         if (spec) {
             Ahead ahead(*this, m, cg.spmdcheck ? (isand ? lm : NewM(MOp1("not", lm))) : string());
             auto r = Gen(b->right, m);
@@ -3292,7 +3293,8 @@ struct Spmd {
             if (out) *out = res;
             return;
         }
-        auto cm = ToMask(c);
+        // The condition may name a bool that either arm assigns.
+        auto cm = NewM(ToMask(c));
         if (out && LightValue(f->thenb) && LightValue(f->elseb)) {
             // Two values and nothing else: a select.
             Val tv, ev;
