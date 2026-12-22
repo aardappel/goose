@@ -1,27 +1,27 @@
 # Parallel loops: `simd for` and `par for`
 
-A `for` loop whose iterations do not depend on one another can say so with
-a qualifier in front of it, and the compiler then runs the iterations side
-by side: `simd` on the lanes of the CPU's vector registers, eight or sixteen
-iterations at a time on one thread, and `par` on the program's threads. The
-compiler checks independence before it uses it. The rules for
+When the iterations of a `for` loop do not depend on one another, you can
+put a qualifier in front of it to run them in parallel: `simd` uses the
+lanes of the CPU's vector registers (running four, eight, or sixteen
+iterations at a time on one thread), and `par` distributes iterations across
+the program's thread pool. The compiler verifies independence before
+parallelizing the loop. The rules for
 [reductions](#results-that-are-not-per-element) and
 [exactness](#exactness) describe when results can differ from a plain loop.
 
-This is most of a language inside a loop. The body of a `simd for` is
-ordinary Goose, with `if`, `while`, `break`, structs and calls, and the
-compiler turns it into vector code itself: there are no vector types to
-learn, no intrinsics, and no annotation saying which values differ between
-iterations. This document says what such a body may do, what the compiler
-makes of it, what is fast and what is not, and what to expect from
-different CPUs and C compilers, and then shows the range of loops it
-covers by example.
+The body of a `simd for` is ordinary Goose code with `if`, `while`,
+`break`, structs, and function calls. The compiler vectorizes it
+automatically without special vector types, intrinsics, or annotations
+marking which values vary across iterations. This document explains what a
+parallel loop body may do, how the compiler lowers it, what affects
+performance, and what to expect across CPUs and C compilers, followed by
+examples.
 
-[Reference §22](reference.md#parallel-loops-par-for-and-simd-for) is the
-short version, [spec §11.3](goose_spec.md#113-parallel-loops-simd-for-par-for-par-simd-for)
-has the rules as the compiler applies them, and
-[design/child_threads.md](design/child_threads.md) has the reasons and the
-measurements.
+[Reference §22](reference.md#parallel-loops-par-for-and-simd-for) gives a
+short summary, [spec §11.3](goose_spec.md#113-parallel-loops-simd-for-par-for-par-simd-for)
+gives the exact compiler rules, and
+[design/child_threads.md](design/child_threads.md) covers the design
+rationale and measurements.
 
 **Contents**
 
@@ -57,12 +57,12 @@ fn main() {
 [0.1875, 0.75, 1.0, 1.0]
 ```
 
-Without `simd` this is a loop over the pixels. With it, the
-compiler has checked that no iteration reads what another writes, and
-emits the body for a whole register of pixels at a time: four under SSE2,
-eight under AVX2, sixteen under AVX-512. The `min` is a function of the
-standard library with an `if` in it; in the loop it is a compare and a
-select per register, with no branch.
+Without `simd`, this is an ordinary loop over the pixels. With `simd`, the
+compiler checks that no iteration reads what another writes and compiles
+the body to process a full vector register of pixels at a time: four under
+SSE2, eight under AVX2, and sixteen under AVX-512. Even though `min` is a
+standard library function containing an `if`, it compiles to a per-register
+compare and select with no branch.
 
 The qualifiers go in front of any form of `for`:
 
@@ -72,44 +72,42 @@ The qualifiers go in front of any form of `for`:
 | `par for` | on the program's thread pool, in contiguous runs, one per thread; the calling thread takes one too |
 | `par simd for` | both: runs on threads, lanes within each run |
 
-Three things hold for all of them, and the rest of this document follows
-from them.
+Three rules apply to all three forms:
 
-**Each iteration computes what the plain loop computes.** The usual
+**Each iteration computes the same result as the plain loop.** The usual
 arithmetic and bounds checks still apply. If several iterations fail,
 any one of them may report the error. A reduction can group operations
 differently, which can change float rounding or trigger a debug integer
 overflow at a different partial sum.
 
-**The qualifiers are permissions.** Where lanes or threads are not available,
-the loop runs as written: under `goose run`, whose in-process C compiler
-has neither; in a debug build, for the lanes; and with `GOOSE_THREADS=1`,
-for the threads.
+**The qualifiers allow parallel execution rather than requiring it.** When
+lanes or threads are unavailable, the loop runs sequentially: `goose run`
+uses an in-process C compiler with neither, debug builds do not lower SIMD
+lanes, and `GOOSE_THREADS=1` disables worker threads.
 
-**The claim is checked.** "Independent" has a precise meaning
-([section 2](#2-what-a-body-may-do)), and a body that does not meet it is
-a compile error that says which line reaches across iterations. Nothing a
-marked loop can do at run time is undefined: there is no race to find
-later and no second lane writing the same element.
+**Independence is checked at compile time.** "Independent" has a precise
+definition ([section 2](#2-what-a-body-may-do)), and violating it produces
+a compile error naming the offending line. A marked loop cannot introduce
+undefined behavior, data races, or conflicting lane writes at run time.
 
-Which qualifier to use is a matter of how much work the loop has:
+Choosing a qualifier depends on how much work the loop does:
 
-* `simd` costs nothing to enter, so it suits a loop of any size: a
-  thousand pixels, one row, a small array of particles.
-* `par` hands the work to other threads, which costs microseconds, so it
-  suits a loop with at least about a millisecond of work in it: a frame, a
-  million rows, a simulation step. On a smaller loop it is slower than the
-  plain loop ([section 6](#6-par-for-threads)).
-* The usual shape of a large computation is both, nested: `par for` over
-  rows or blocks, and a `simd for` over the elements of each
+* `simd` has no startup overhead, so it works for loops of any size: a
+  thousand pixels, a single row, or a small array of particles.
+* `par` dispatches work to other threads, which takes microseconds, so it
+  only pays off when the loop has at least about a millisecond of work: a
+  full frame, a million rows, or a simulation step. On smaller loops it is
+  slower than a plain loop ([section 6](#6-par-for-threads)).
+* Large computations usually nest both: a `par for` over rows or blocks,
+  with a `simd for` over the elements inside each
   ([Mandelbrot](#71-a-loop-inside-the-body-mandelbrot) below).
 
 ---
 
 ## 2. What a body may do
 
-An iteration may read anything and may write only what is its own. That
-is the whole rule; the details say what "its own" is.
+An iteration may read any accessible value, but may only write to data it
+owns. The rest of this section defines what an iteration owns.
 
 ### Reads
 
@@ -128,15 +126,14 @@ With `i` the loop's index, an iteration owns:
   bounds array ([section 6](#6-par-for-threads));
 * anything inside those: a field of the element, an element of the chunk.
 
-`a[i + 1]` and `a[j]` are not the iteration's, even where the program can
-see that no two iterations would collide, and neither is a slice taken in
-the body. The compiler does not try to prove such writes apart: the rule
-is by form, which is what makes it predictable. The index is read-only in
-the body, through a reference too, since it says which element is the
-iteration's. A reference or slice
-stored in an owned element points wherever it was made to point, so
-writing through it is refused as well, by `=`, by `++` and by anything
-else that writes.
+`a[i + 1]` and `a[j]` are not owned by the iteration, even when you know
+no two iterations would collide, and neither is a slice created inside the
+body. The compiler does not try to prove index disjointness; ownership is
+checked purely by syntactic form so the rule stays predictable. The loop
+index is read-only in the body (including through a reference), since it
+identifies the owned element. A reference or slice stored inside an owned
+element could point anywhere, so any write through it (such as `=` or
+`++`) is also rejected.
 
 ```goose
 import std;
@@ -151,24 +148,23 @@ fn main() {
 }
 ```
 
-This loop is not independent at all: each iteration reads what the one
-before it wrote. A loop like this stays a plain `for`, or is rearranged
+This loop is not independent because each iteration reads what the previous
+one wrote. It must stay a plain `for` or be restructured
 ([a running sum](#710-a-loop-that-is-not-independent-a-running-sum)
 below).
 
 ### Two arrays
 
-An array the iterations write is read only at the iteration's own index,
-by the body and by any function it calls: a helper that reads a captured
-array or a global is that read, made where the helper is called.
-Any other array may be read anywhere, at `src[i - 1]` or `table[k]`, as
-long as it is a different array. Two local arrays are known to be
-different. So are two parameters of different element types, a `u8[:]`
-and an `i64[:]`: an array of the one is never an array of the other. Two
-parameters of one element type are not: they may be the same array, or
-two views of one that start at different elements, so a function that
-writes one of them in a marked loop and reads the other marks one of them
-`distinct`:
+An array written by the loop can only be read at the iteration's own index,
+both directly in the body and in any helper function it calls (reads of
+captured arrays or globals inside a helper count as reads at the call
+site). Any other array can be read at arbitrary indices such as
+`src[i - 1]` or `table[k]`, as long as it is a different array. Two local
+arrays are known to be distinct, as are two parameters with different
+element types like `u8[:]` and `i64[:]`. Two parameters with the same
+element type might be the same array or overlapping slices, so if a
+function writes one in a marked loop and reads the other, one of them must
+be marked `distinct`:
 
 ```goose
 import std;
@@ -193,78 +189,75 @@ fn main() {
 [0.0, 1.0, 2.0, 1.0, 2.0, 6.0, 8.0, 8.0]
 ```
 
-`distinct` keeps the arguments separate throughout the call. Both
-`blur(a, a)` and `blur(a[1..], a)` are errors at the call. If another
-argument is an array of tables, storing `out` into `tables[0].values`
-would let the loop read through that field while writing `out`. The
-compiler rejects the store even if a helper or callback makes it, even
-if the field is restored, and even outside the loop. Setting the field
-on a local copy of the table is fine.
+`distinct` enforces that the arguments do not alias for the duration of the
+call. Both `blur(a, a)` and `blur(a[1..], a)` are rejected at the call
+site. If another argument is an array of tables, storing `out` into
+`tables[0].values` would let the loop read through that field while writing
+`out`. The compiler rejects that store even outside the loop, inside a
+helper or callback, or if the field is later restored. Setting the field on
+a local copy of the table is fine.
 
-Types keep two parameters apart where neither element type can hold a
-value of the other. A `Particle[:]` beside an `f32[:]` may be one array if
-a `Particle` has an `f32[3]` in it, the second being a slice of one
-particle's field, so that pair needs `distinct` as two `f32[:]` do. A
-global read in the body counts as a parameter would: one of a type the
-written parameter could be a view of may be the same array, and `const`
-on a global nothing writes settles that. And one slice is not told apart
-by its type at all: a `bytes_of` view is the bytes of an array of any
-type, so a `u8[:]` that may be one, which the compiler keeps track of, is
-taken to be possibly the same array as any other.
+Two parameters are known not to alias by type only when neither element
+type can contain the other. If `Particle` has an `f32[3]` field, an
+`f32[:]` parameter could be a slice of one particle's field inside a
+`Particle[:]` parameter, so that pair needs `distinct` just like two
+`f32[:]` parameters. A global read in the body is checked the same way as a
+parameter: if the written parameter could view the global's storage, they
+may alias, unless the global is marked `const`. Finally, `bytes_of` returns
+a `u8[:]` view over any array type; the compiler tracks which `u8[:]`
+slices may come from `bytes_of` and treats them as potentially aliasing any
+array.
 
 ### Functions the body calls
 
-A function called from the body is held to the same rule, by what the
-compiler knows of it:
+Functions called from the loop body follow the same rules:
 
-* What the iteration owns it may hand on to be written: `update(ps[i])`,
-  `fill(out.chunk(i, n))`. Anything captured arrives read-only.
-* What the function reads counts as read where it is called, at any
-  index: the captured variables and globals it names, and what it reaches
-  through references, those held in what it is handed and those it finds
-  in a global. A helper that sums an array the iterations write is an
-  error at the call.
-* It does not write through a reference or slice held in what it is
-  handed, even when the argument is the iteration's own element: the
-  element is the iteration's, the array its `buf: u8[:]` field views is
-  not. Declare such a field `const` where the function only reads it;
-  nothing can then be written through it, and the function may write the
-  element's other fields.
-* A reference or slice the function returns is the iteration's to write
-  only where it lies inside an argument that was: `first(out.chunk(i, n))`
-  is, a slice the function found in a global or loaded out of a field is
-  not.
-* A `recursive` function is taken to do what any function of its cycle
-  does, and to write through whatever references it is handed.
+* An iteration may pass data it owns to be modified (`update(ps[i])`,
+  `fill(out.chunk(i, n))`). Captured values are passed read-only.
+* Any read inside the function counts as an arbitrary-index read at the
+  call site. This includes captured variables, globals, and data reached
+  through references stored in arguments or globals. Calling a helper that
+  sums an array being written by the loop is an error at the call site.
+* The function may not write through a reference or slice stored inside an
+  argument, even if the iteration owns the argument: owning an element does
+  not give ownership of the backing array behind a `buf: u8[:]` field.
+  Mark such a field `const` if the function only reads it, so the function
+  can still write the element's other fields.
+* A returned reference or slice is writable only if it points inside a
+  writable argument: `first(out.chunk(i, n))` is writable, whereas a slice
+  taken from a global or loaded from a field is not.
+* For a `recursive` function, the compiler combines the effects of every
+  function in its recursion cycle and assumes it may write through any
+  references passed to it.
 
-A nested function, or a block passed to a function, may name variables of
-the function around it. Those count as the variables they are: a nested
-function that writes one is an error where the body calls it, and a
-parameter of the function with the loop may be the same array as such a
-variable whatever is `distinct`, which only compares the arguments of one
-call. Pass the variable as a parameter too.
+A nested function or a block argument may access variables from the
+enclosing function, and those accesses are checked directly: writing to one
+is an error at the call site. Because `distinct` only compares parameters
+of the same call, a parameter of the function containing the loop can still
+alias an outer variable; pass that variable as a parameter too if you need
+`distinct`.
 
-The fields of a root struct are arrays of their own: a loop may write
-`w.pos[i]` and read all of `w.vel` and `w.dt`.
+Each field of a `root struct` has its own storage: a loop may write
+`w.pos[i]` while reading all of `w.vel` and `w.dt`.
 
 ### A loop inside another
 
-A marked loop may be written in the body of another, most often a
-`simd for` over a row inside a `par for` over the rows. Each is checked
-with its own index, and the inner loop is also a part of the outer loop's
-body, so what it reads and writes counts for the outer loop too:
+A marked loop may be nested inside another, most commonly a `simd for` over
+a row inside a `par for` over the rows. Each loop is checked against its
+own index, and the inner loop's reads and writes also count toward the
+outer loop's body:
 
-* The inner loop writes at its index only into what an iteration of the
-  outer loop owns: a chunk that iteration took, the outer loop's `for
-  &row` element, the element at the outer index (`grid[j][i]`), an array
-  the outer body declares. `out[i]` in the inner loop, with `out` captured
-  by both loops, is an error: every iteration of the outer loop would
-  write those same elements.
-* What the inner loop reads of a captured array, the outer loop's body
-  reads. If the outer loop's iterations write that array, the read has to
-  be of the iteration's own part of it.
-* A reduction of the inner loop on a variable from outside both loops is
-  the outer loop's reduction too.
+* The inner loop may only write into storage owned by the outer iteration:
+  a chunk taken by the outer iteration, the outer loop's `for &row`
+  element, an element at the outer index (`grid[j][i]`), or a local array
+  declared in the outer body. Writing `out[i]` in the inner loop when `out`
+  is captured by both loops is an error, because every outer iteration
+  would write the same elements.
+* Reads of a captured array in the inner loop count as reads in the outer
+  loop. If the outer loop writes to that array, the inner loop can only
+  read from the outer iteration's owned portion.
+* A reduction in the inner loop on a variable declared outside both loops
+  also acts as a reduction for the outer loop.
 
 ```goose
 import std;
@@ -298,78 +291,78 @@ combine afterwards, called reductions:
   with `+=`, `-=`, `*=`, `&=`, `|=`, `^=`, `++` or `--`. The result is
   exact under wrapping arithmetic. In a debug build a partial result may
   overflow in one order and stay in range in another.
-* A float declared `reduce var` and updated with `+=`, `-=` or `*=`. Float
-  addition does care about order, and the mark says you accept an order
-  that is not the loop's. It is a fixed order, the same on every machine,
-  at every thread count and for all three kinds of loop, so the result is
-  reproducible. Even with one iteration per block, two updates in one
-  iteration combine before they reach the initial value.
-* Either kind as `x = min(x, e)` or `x = max(x, e)`, with the variable
-  first and `std`'s `min` and `max`. A smallest or largest value is the
-  same in any order.
+* A float declared `reduce var` and updated with `+=`, `-=` or `*=`.
+  Because floating-point addition depends on evaluation order, `reduce`
+  explicitly opts in to a non-sequential accumulation order. That order is
+  fixed across machines, thread counts, and all three loop qualifiers, so
+  the result is reproducible. Even with one iteration per block, multiple
+  updates within a single iteration are combined before being folded into
+  the initial value.
+* Either type updated as `x = min(x, e)` or `x = max(x, e)`, with the
+  variable first and using `std`'s `min` and `max`, since minimum and
+  maximum do not depend on order.
 
-The order of a `reduce var` is this: the range is cut into at most 256
-blocks, each block is accumulated in 16 lanes, and the lanes and then the
-blocks are folded in order. The body may not read a reduction variable:
-its value is final only after the loop. [Sums, extremes and counts](#78-sums-extremes-and-counts) below
-has an example. A float sum that must be the sequential one goes through
-an element per iteration or per chunk, added up afterwards in the
-program's own order.
+A `reduce var` uses this fixed order: the range is split into at most 256
+blocks, each block accumulates across 16 lanes, and then the lanes and
+blocks are folded in order. The body cannot read a reduction variable,
+since its value is only finalized after the loop.
+[Sums, extremes and counts](#78-sums-extremes-and-counts) below shows an
+example. If a float sum must match sequential order, write per-iteration or
+per-chunk partial sums to an array and sum them afterward.
 
 ### What a body may not do
 
-* **Leave the loop.** No `return`, and no `break` out of the marked loop;
-  `continue` ends an iteration. Loops written inside the body break and
-  continue as usual. A search for the first match is therefore not a
-  marked loop; write the per-element result and scan it, or reduce with
+* **Leave the loop.** No `return` or `break` out of the marked loop
+  (`continue` still ends the current iteration, and inner loops can `break`
+  and `continue` normally). A search for the first match cannot be a marked
+  loop; write per-element results and scan them afterward, or reduce with
   `min` over the matching indices.
-* **Have effects besides its writes.** No `print`, no queue operations, no
-  starting or waiting for workers, no `exit`, and no `extern fn` that is
-  not declared `pure`. A `par` loop also excludes calls into a
-  `main_thread_only` package's externs, even through a helper. `assert` and
-  the checks that abort are allowed, and an abort ends the program as it
-  would anywhere.
-* **Render a structure.** `format` into a local `u8[..n]` takes numbers
-  and strings. A struct, an array of anything else, or a value with a
-  `format` overload is rendered in a builder on a data stack, which a
-  body does not have; format its fields one by one.
-* **Grow anything.** Captured arrays cannot be pushed to (they are
-  read-only), and the body's own locals are of fixed size: numbers,
-  structs, fixed arrays. The C backend puts fixed values larger than
-  4096 bytes on a data stack, so keep large scratch arrays outside a
-  `par` loop or a loop with a float reduction and give each iteration
-  its own chunk. An iteration that produces a variable number of
-  results writes them into its own chunk of a preallocated array and
-  reports how many ([a histogram by partition](#79-a-histogram-by-partition)
-  does the like).
-* In a `simd for`, **call what cannot be inlined.** Every Goose function
-  called from the body is inlined into it, whatever its size, so that the
-  body is one piece of code for the lanes. A `recursive` function, a
-  `simd fn`, and a call dispatched over an enum's variants cannot be, and
-  are rejected there. A `par for` body may call all three.
+* **Perform side effects.** No `print`, queue operations, starting or
+  waiting for workers, `exit`, or `extern fn` calls not declared `pure`. A
+  `par` loop also forbids calling externs from a `main_thread_only`
+  package, even through a helper. `assert` and runtime abort checks are
+  allowed and terminate the program as usual.
+* **Format composite types.** `format` into a local `u8[..n]` supports
+  numbers and strings, but formatting a struct, another array type, or a
+  type with a `format` overload requires a builder on a data stack, which a
+  parallel loop body does not have; format the fields individually instead.
+* **Grow allocations.** Captured arrays are read-only, and locals in the
+  body must have fixed size (numbers, structs, fixed arrays). Because the C
+  backend places fixed values larger than 4096 bytes on a data stack, keep
+  large scratch arrays outside `par` loops and loops with float reductions,
+  and give each iteration its own chunk. An iteration that produces a
+  variable number of results can write them into its own chunk of a
+  preallocated array and record the count (see
+  [a histogram by partition](#79-a-histogram-by-partition) for a similar
+  pattern).
+* **Call non-inlinable functions (in `simd for`).** Every Goose function
+  called from a `simd for` body is inlined regardless of size so the body
+  can be vectorized as a single block. `recursive` functions, `simd fn`s,
+  and calls dispatched over enum variants cannot be inlined and are
+  rejected in `simd for`. A `par for` body may call all three.
 
 ### The messages, and what to do about them
 
 | The compiler says | It means | Usually you want |
 |---|---|---|
 | `this path writes into a, which the enclosing function owns` | a write to a captured array at something other than the iteration's own index: `a[i + 1]`, `out[j * w + i]`, `bins[x >> 6]` | to bind the element with `for &x`, or take the iteration's chunk (`out.chunk(j, h)` is row `j` of an image); for writes that really collide, such as a histogram's, a chunk of private counters per iteration |
-| `src may alias parameter dst, which the iterations of this simd for write`, or `dst and src are both owned at the iteration's index ..., but may view the same storage` | one parameter is written and another is read, and the two might be one array: they have one element type, or one's elements hold the other's, or one may be a `bytes_of` view | `distinct` on one of the two |
+| `src may alias parameter dst, which the iterations of this simd for write`, or `dst and src are both owned at the iteration's index ..., but may view the same storage` | one parameter is written and another is read, and the two might be one array: they have the same element type, or one's elements hold the other's, or one may be a `bytes_of` view | `distinct` on one of the two |
 | `out is written at the index of this simd for, which is inside a par for` | the inner loop writes an array that both loops capture, so every iteration of the outer loop would write the same elements | the outer iteration's own part of the array, taken ahead of the inner loop: `let row = out.chunk(j, h);` |
 | `TABLE may alias parameter dst ...: a parameter may view a global's storage whatever is distinct` | a global is read and a parameter written, and the parameter might be a view of the global. `distinct` tells parameters apart from one another only, and a `let` global is no safer than a `var`: `let` fixes what the name stands for, not the contents | `const` on the global if nothing writes it; otherwise the global passed as a parameter, or what the loop needs of it copied into a local before the loop |
 | `a may alias parameter out ...: a parameter may view a variable of the function around this one, or of the caller of a block, whatever is distinct` | a nested function or a block reads a variable of the function around it while a parameter that could be that variable's array is written | the variable passed as a parameter, `distinct` on one of the two |
-| `poke writes through a reference or slice held in what its parameter h is handed, into a` | a function writes through a slice or reference stored in its argument; the argument may be the iteration's, what it points at is not | the storage itself handed to the function as the iteration's chunk or element; `const` on the field if the function only reads through it |
+| `poke writes through a reference or slice held in what its parameter h is handed, into a` | a function writes through a slice or reference stored in its argument; the iteration owns the argument, not what it points to | the storage itself handed to the function as the iteration's chunk or element; `const` on the field if the function only reads through it |
 | `peek reads through a reference or slice loaded out of storage, into a, which the iterations ... write` | a function reads an array the iterations write, through a reference in its argument or in a global | what the function needs taken before the loop, or the iteration's own part handed to it |
 | `parameter out of f is distinct, but this call may hand it storage that v holds a reference or slice into` | the call passes an array as a `distinct` parameter and, as another argument, something that holds a view of the same array | two arrays, or a function that takes the view apart itself |
 | `r is storage the iterations ... write`, at `r.len` | the length is read through a reference, of an array with a length of its own (`T[..k]`) that an iteration pushes to, or of a slice an iteration assigns | the length taken before the loop, or read at the iteration's own index |
-| `a is chunked as chunk(n()) in two places ..., and the count or the bounds are a call's result` | one array is chunked at two places of the body with a count that a call computes, which need not be the same twice | `let n = ...;` before the loop, and `a.chunk(i, n)` in both places |
+| `a is chunked as chunk(n()) in two places ..., and the count or the bounds are a call's result` | one array is chunked in two places using a function call for the count, which could return different values | `let n = ...;` before the loop, and `a.chunk(i, n)` in both places |
 | `format renders a P in a builder of its own, which needs a data stack` | `format` of a struct, or of a value with a format overload, in the body or in a function it calls | the fields formatted one by one, or the text made after the loop |
 | `the count of a chunk must be the same in every iteration` | the count or bounds of a chunk depend on the index or on a variable of the body, directly or through a function or block that reads one | a count computed before the loop |
 | `cannot write through this reference: non-writable provenance`, at a use of the loop's index | the body writes the index through a reference | a copy: `var k = i;` |
-| `sum is a float variable of the enclosing function, which the iterations ... may accumulate only if it is declared reduce var` | a float sum in a marked loop | `reduce var sum = 0.0;` if a fixed order that is not the loop's will do |
+| `sum is a float variable of the enclosing function, which the iterations ... may accumulate only if it is declared reduce var` | a float sum in a marked loop | `reduce var sum = 0.0;` if a fixed non-sequential accumulation order is acceptable |
 | `total is a variable of the enclosing function: the iterations ... may not assign it` | a captured variable assigned outright | a per-iteration element, or a reduction |
 | `return cannot leave the body`, `break cannot leave the body` | an early exit from the marked loop | a per-element result, or a plain loop |
 | `cannot .push through a non-writable value` | an iteration growing a captured array | a preallocated output, written by chunk |
-| `extern fn clock_ns is not declared pure` | a C function with effects, or one not yet declared `pure` | `extern pure fn` where the function is one |
+| `extern fn clock_ns is not declared pure` | a C function with effects, or one not yet declared `pure` | `extern pure fn` if the function is pure |
 | `depth is recursive, which no inliner removes` | a call in a `simd for` body that cannot be inlined | a `par for`, or the recursion turned into a loop |
 
 ---
@@ -380,18 +373,17 @@ The compiler rewrites the body to run `W` consecutive iterations at once,
 each in a *lane* of a vector register. `W` is the register's width divided
 by the width of the numbers in the loop: 8 for `f32` under AVX2.
 
-Every value in the body is one of two kinds, and the compiler finds out
-which. A value that is the same in every iteration, such as `gain` in the
-first example or anything computed from captured values alone, stays a
-single number. A
-value that differs between iterations becomes a vector with a lane for
-each. The loop's own index is special: lane `k` holds the first lane's
-index plus `k`, so `a[i]` and `a[i + 1]` are runs of consecutive elements,
-loaded and stored whole.
+The compiler classifies every value in the body into one of two kinds. A
+value that is identical across all iterations, such as `gain` in the first
+example or anything computed solely from captured values, stays a scalar. A
+value that varies across iterations becomes a vector with one lane per
+iteration. The loop index is a special case: lane `k` holds the base index
+plus `k`, so `a[i]` and `a[i + 1]` access contiguous elements that are
+loaded and stored as full vectors.
 
-Control flow on a value that differs between lanes cannot branch, because
-the lanes may disagree. It becomes a *mask*, the set of lanes for which
-the plain loop would be executing the statement at hand:
+Control flow driven by a varying value cannot use a regular branch because
+different lanes may take different paths. Instead, it becomes a *mask*
+tracking which lanes are active for the current statement:
 
 ```goose
 import std;
@@ -441,28 +433,29 @@ fn main() {
 
 What happens to each construct:
 
-* **`if` / `else`.** Short arms are computed for every lane and the
-  results selected per lane, with no branch at all, as for the three-way
-  `if` at the end of this body. A long arm runs under its mask and is
-  skipped when no lane wants it. A store under a mask writes only the
-  lanes that are on.
-* **`while` and `loop`.** The loop runs until no lane is left in it. A
-  lane whose condition has failed waits, keeping the values it left with,
-  while the others go on. A register that holds the element 1000.0 goes
-  round the Newton loop above until that lane is done, and the lanes that
-  converged after five steps sit out the rest.
-* **`break`, `continue`, and `return` in an inlined function** take their
-  lanes out of the mask until the construct they leave has ended.
-* **`&&` and `||`** evaluate both sides where the right one is harmless,
-  and otherwise run the right side under the left's mask.
-* **Checks.** A bounds check the compiler could not remove is one vector
-  compare under the mask and one branch to the abort. A lane that is off
-  never faults: a lookup or a division in a branch a lane did not take
-  does not happen for that lane.
+* **`if` / `else`.** Short branches are evaluated for every lane and
+  combined with a per-lane select and no branch instruction, as in the
+  three-way `if` at the end of the body above. Longer branches run under a
+  mask and are skipped entirely when no lane is active. Masked stores write
+  only the active lanes.
+* **`while` and `loop`.** The loop continues until all lanes exit. Once a
+  lane's condition becomes false, that lane becomes inactive and keeps its
+  values while the remaining lanes continue. In the Newton loop above, a
+  vector containing `1000.0` iterates until that lane finishes, while lanes
+  that converged in five steps remain masked off.
+* **`break`, `continue`, and `return` in an inlined function** clear those
+  lanes from the active mask until the enclosing construct finishes.
+* **`&&` and `||`** evaluate both sides when the right-hand side has no
+  trapping operations, and otherwise evaluate the right-hand side under the
+  left-hand side's mask.
+* **Checks.** Any bounds check the compiler cannot eliminate becomes a
+  masked vector compare and a single branch to the abort path. Inactive
+  lanes never fault: out-of-bounds lookups or divisions in untaken branches
+  do not execute for masked-off lanes.
 
-The iterations a whole register does not cover, at most `W - 1` at the end
-of the loop, run the plain loop. So does everything where lanes are not
-available.
+Any trailing iterations that do not fill a full register (at most `W - 1`)
+run in a scalar tail loop. The entire loop also runs scalar when SIMD
+lowering is unavailable.
 
 ### What the lanes can hold
 
@@ -487,17 +480,16 @@ all ([below](#when-a-loop-is-not-lowered)).
 
 ### Exactness
 
-Each lane computes the scalar operation. Floating-point addition,
-subtraction, multiplication, division and square root round the same at
-any vector width, and Goose never fuses a multiply with an add behind the
-program's back; integers wrap at their own width; a conversion from float
-to integer gives what the scalar conversion gives. So the lowered loop
-leaves the bits the plain loop leaves, which is what allows the leftover
-iterations, debug builds and `goose run` to run the plain loop instead
-without anything changing. The exceptions are the two the language has
-anyway, `math`'s `mul_add` and a `reduce var`, and the sign and payload of
-a NaN, which C compilers do not keep stable even between two builds of a
-plain loop.
+Each lane computes the same result as the scalar operation. Floating-point
+addition, subtraction, multiplication, division, and square root round
+identically at every vector width, and Goose never implicitly fuses a
+multiply and add. Integers wrap at their declared width, and
+float-to-integer conversions match scalar conversions. Because the lowered
+loop produces the exact same bits as the plain loop, tail iterations, debug
+builds, and `goose run` can fall back to scalar execution without changing
+results. The only exceptions are `math.mul_add`, `reduce var`
+accumulations, and NaN signs and payloads (which C compilers do not
+guarantee to preserve even across builds of a plain loop).
 
 An invalid `chunk_at` partition can abort at the start of a nonempty
 marked loop, before any iteration runs, even if a guard would skip every
@@ -526,27 +518,27 @@ render.goose:88: simd for: not lowered: a float reduction (line 88)
   `register width / 32` iterations at a time. The unit is the width of the
   narrowest number that differs between iterations, but not less than a
   quarter of the widest.
-* **`entry test`**: something the compiler would like to keep in 32-bit
-  lanes has a bound known only at run time (here the loop's length). It
-  tests the bound once before the loop and has a second copy of the loop
-  for the case that fails. Nothing to do.
-* **`a call per lane`**: a C function with no vector form, called for each
-  iteration in turn. Correct, and usually the slowest thing in the loop
-  ([section 4](#4-what-is-fast)).
-* **`64-bit lanes`**: an integer that needs two registers where the rest
-  of the loop needs one, with the reason and the line.
-* **`lane by lane`**: a statement the lanes have no form for, run once per
-  lane through ordinary code. The loop is still lowered around it.
-* **`not lowered`**: the loop runs as a plain loop, with the reason.
+* **`entry test`**: a value the compiler wants to narrow to 32-bit lanes
+  has a bound known only at run time (here, the loop length). It checks the
+  bound once before entering the loop and emits a fallback copy for larger
+  values. No action is needed.
+* **`a call per lane`**: a C function with no vector form, called once per
+  lane. This preserves correctness, but is usually the slowest operation in
+  the loop ([section 4](#4-what-is-fast)).
+* **`64-bit lanes`**: an integer that requires two registers while the rest
+  of the loop uses one, along with the reason and line number.
+* **`lane by lane`**: a statement without a vector lowering, executed one
+  lane at a time as scalar code while the rest of the loop stays lowered.
+* **`not lowered`**: the loop runs as a plain loop, along with the reason.
 
 ### When a loop is not lowered
 
-A `simd for` that the compiler does not lower itself is emitted as the
-plain loop, with a note to the C compiler that its iterations are
-independent. The C compiler's own vectorizer then does what it can, which
-for a straight-line body (arithmetic on `a[i]`, no data-dependent `while`)
-is often all there is to do. The program is correct either way. Today
-that is the case for:
+When Goose does not lower a `simd for` itself, it emits a plain loop
+annotated to tell the C compiler that iterations are independent. The C
+compiler's auto-vectorizer can then optimize it, which is often enough for
+straight-line arithmetic on `a[i]` without data-dependent loops. The
+program remains correct either way. Currently, Goose falls back to the C
+compiler for:
 
 * a loop with a reduction ([section 9](#9-what-is-not-there-yet));
 * a `match` on a value that differs between iterations, with a `break`,
@@ -564,20 +556,20 @@ that is the case for:
 
 ## 4. What is fast
 
-A lowered loop is at its best when every lane does useful work in every
-instruction. What takes away from that, roughly from the largest effect
-to the smallest:
+A lowered loop is fastest when every lane does useful work on every
+instruction. The main factors that reduce throughput, roughly from largest
+to smallest effect, are:
 
-**The register width.** Four `f32` lanes under SSE2, eight under AVX2,
-sixteen under AVX-512. A `simd for` runs at the widest the CPU has unless
-the build says otherwise, and nothing else in this list moves the speed as
-much; [section 5](#5-hardware-and-c-compilers) is about it.
+**Register width.** SSE2 provides four `f32` lanes, AVX2 eight, and AVX-512
+sixteen. By default, a `simd for` uses the widest instruction set the CPU
+supports, and register width has the largest impact on speed
+([section 5](#5-hardware-and-c-compilers)).
 
-**Calls into C.** `sin`, `cos`, `exp`, `log`, `pow` and the like are the C
-library's, one call per lane. A loop that spends its time there gains
-little. Write the function in Goose, as a polynomial or a table with
-interpolation: it is inlined and runs in lanes, and it gives the same
-digits in every build
+**Calls into C.** `sin`, `cos`, `exp`, `log`, `pow`, and similar functions
+come from the C math library and are called once per lane, so loops
+dominated by them gain little. Writing the function in Goose (for example,
+as a polynomial or an interpolated lookup table) allows it to be inlined
+and vectorized, and produces identical results across platforms
 ([a math function written in Goose](#77-a-math-function-written-in-goose)).
 
 **Wide integers.** Goose's integer is 64 bits, and a loop of `f32`s has
@@ -597,53 +589,52 @@ let ix = floor(x) as i32;      // one register
 The report names each such line. Declaring counters and coordinates of a
 hot loop `i32` in the first place has the same effect.
 
-**Lanes that wait.** In a `while` whose trip count depends on the data,
-a register runs until its slowest lane is done. The speedup of such a
-loop is below the lane count, by how much the trip counts within a
-register differ: neighbouring pixels of a Mandelbrot image mostly agree,
-random Collatz walks do not. Sorting or bucketing the input by expected
-cost helps where that is possible.
+**Divergent loops.** In a `while` loop whose trip count depends on the
+data, the entire vector runs until its slowest lane finishes. The speedup
+therefore falls below the lane count depending on how much trip counts vary
+within a register: neighbouring Mandelbrot pixels usually take similar
+iteration counts, while random Collatz sequences do not. Sorting or
+bucketing inputs by expected cost helps when feasible.
 
-**Lookups.** `table[k]` at a computed index is a gather: one instruction
-under AVX2 and AVX-512, which costs about what `W` separate loads cost,
-and a load per lane under SSE2 and NEON, which have no such instruction.
-Each lookup also carries a bounds check unless the compiler can see that
-`k` is in range, and it can see more than one might expect: an `assert`
-on the table's length before the loop, an index clamped or masked in the
-loop, the contents of a `const` table used as an index into another.
-`goose --bce-lines` shows which checks remain
-([a lookup table](#74-a-lookup-table-with-interpolation)).
+**Lookups.** `table[k]` at a computed index compiles to a gather: a single
+instruction on AVX2 and AVX-512 (still roughly the cost of `W` separate
+loads), and one scalar load per lane on SSE2 and NEON. Each lookup also
+needs a bounds check unless the compiler can prove `k` is in range. Bounds
+checks are eliminated for an `assert` on the table length before the loop,
+an index clamped or masked inside the loop, or values read from a `const`
+table used to index another table. `goose --bce-lines` shows which checks
+remain ([a lookup table](#74-a-lookup-table-with-interpolation)).
 
-**Arrays of structs.** Reading and writing the fields of `ps[i]` through
-`for &p in ps` is cheap: each field is loaded once and stored once per
-register, and everything in between is in registers. It is still more
-work than a contiguous load, since the fields of consecutive elements are
-not adjacent in memory. Data that is hot by field is faster as separate
+**Arrays of structs.** Accessing fields of `ps[i]` through `for &p in ps`
+loads each touched field once and stores it once per vector register,
+keeping intermediate work in registers. Because the same field across
+consecutive structs is not contiguous in memory, this is still slower than
+a contiguous load. Hot per-field data is faster when stored as separate
 arrays, one per field.
 
-**Mixed widths.** The narrowest number that differs between iterations
-sets the lane count, and a wider one takes several registers: in a loop
-over bytes with `f32` temporaries each float is four registers, and every
-float operation four instructions. That is right for a body that mostly
-moves bytes and wrong for one that mostly computes in floats, which is
-better off with its input converted to `f32` by an earlier loop.
+**Mixed widths.** The narrowest varying numeric type determines the lane
+count, so wider types span multiple registers: in a loop over bytes with
+`f32` temporaries, each float occupies four registers and every float
+operation takes four instructions. This works well for loops that mostly
+move bytes, but hurts loops that mostly compute in floats; in that case,
+convert the input to `f32` in a prior pass.
 
-**Statements that run lane by lane.** The report names them. The usual one
-is a call of a function with several results (`let a, b = f(x);`); two
-functions of one result each are lowered.
+**Statements that run lane by lane.** `--simd-report` lists these. The most
+common cause is calling a function with multiple return values
+(`let a, b = f(x);`); splitting it into two single-result functions allows
+both to be lowered.
 
-**Short arms and long arms.** Both arms of a short `if` are computed for
-every lane, which is the fast form when lanes disagree often. A long arm
-is skipped when no lane needs it, at the price of a branch, which is the
-fast form when whole registers agree. The compiler picks by the arm's
-cost. Where a long arm is taken by one lane in every register, all lanes
-pay for it; moving the rare case to a second pass over the elements that
-need it is the remedy.
+**Short and long branches.** For a short `if`, both branches execute for
+every lane, which avoids branch mispredictions when lanes frequently
+diverge. A long branch is skipped when no lane is active, at the cost of a
+branch test, which is faster when entire registers take the same path. The
+compiler chooses based on the branch's size. If a long branch is triggered
+by just one lane in almost every register, all lanes pay for it; moving the
+rare path to a separate pass over only the affected elements avoids this.
 
-And what a `simd for` does not need: the loop does not have to be
-"vectorizable" in the sense C programmers know. Data-dependent loops,
-early `continue`s, nested `if`s with stores in them and function calls are
-all lowered.
+Unlike C auto-vectorization, `simd for` does not require straight-line
+code. Data-dependent loops, early `continue`s, nested `if`s with stores,
+and function calls are all lowered.
 
 ---
 
@@ -660,24 +651,25 @@ all lowered.
 
 ### Which of them a loop gets
 
-The widest the CPU has. A function with a `simd for` in it is compiled
-once per instruction set, for SSE2, AVX2 and AVX-512 on x86-64, and every
-call of the function runs the widest version the CPU supports. The rest of
-the program is compiled for SSE2, so it runs on every x86-64 CPU. Nothing
-has to be asked for.
+By default, a loop runs at the widest instruction set the CPU supports,
+with no extra build flags required. On x86-64, any function containing a
+`simd for` is compiled for SSE2, AVX2, and AVX-512, and each call
+dispatches to the widest version available at run time. The rest of the
+program targets SSE2 so the binary runs on any x86-64 CPU.
 
-The function in question is the one the loop's code ends up in. Where the
-compiler inlines a small function with a `simd for` into its caller, the
-caller has the versions. The body of a `par for` is a function of its own
-here, so a `simd for` nested in a `par for` runs at full width on every
-thread. Choosing a version is one test per call of the function, which a
-loop does not notice. A [`simd fn`](reference.md#17-functions) asks for
-the same versions for a function without a `simd for`, whose plain loops
-the C compiler vectorizes.
+Versioning applies to whichever function holds the loop after inlining: if
+a small function with a `simd for` is inlined into its caller, the caller
+is versioned instead. A `par for` body is compiled as its own function, so
+a `simd for` nested inside a `par for` runs at full width on every thread.
+Dispatching to the right version takes a single check per call, which is
+negligible compared to the loop itself. A
+[`simd fn`](reference.md#17-functions) enables the same multiversioning for
+a function without a `simd for` whose plain loops are vectorized by the C
+compiler.
 
-What this costs is code size: such a function is in the program three
-times. Where the machines a program will run on are known, `--simd` on
-`goose build` gives the choice up for a smaller program:
+The cost is code size, since each versioned function is included three
+times. If you know the target machines, pass `--simd` to `goose build` to
+disable runtime dispatch and shrink the binary:
 
 | Option | The program is compiled for | Versions | It runs on |
 |---|---|---|---|
@@ -688,10 +680,10 @@ times. Where the machines a program will run on are known, `--simd` on
 | `--simd native` | the widest this machine has | none | this machine and ones like it |
 | `--simd sse2` | SSE2 | none | every x86-64 CPU |
 
-A level above SSE2 goes to the C compiler too (`/arch:AVX2`, `-mavx2`), so
-all of the program is compiled for it, not the marked loops alone, and the
-program stops at startup with a message on a CPU that lacks it. On arm64
-there is the one instruction set, NEON, and the option changes nothing.
+Specifying a level above SSE2 also passes the corresponding flag to the C
+compiler (`/arch:AVX2`, `-mavx2`), compiling the entire program for that
+target; on a CPU that lacks it, the program exits at startup with an error
+message. On arm64, NEON is the only target and `--simd` has no effect.
 
 The Mandelbrot program of
 [section 7.1](#71-a-loop-inside-the-body-mandelbrot), on a 1021x768
@@ -740,26 +732,25 @@ machine), built by clang:
 | particles | an array of structs updated in place | 1.0 | 1.2 | 2.1 |
 | stencil | straight-line arithmetic on neighbours | 1.0 | 1.0 | 0.95 |
 
-How to read it:
+Summary of the numbers:
 
-* **AVX2 is where it starts to pay**, and AVX-512 pays again: 1.2 to 4.5
-  times at eight lanes and up to 7 at sixteen, on bodies the C compiler
+* **AVX2 gives clear speedups, and AVX-512 scales further:** 1.2x to
+  4.5x at 8 lanes and up to 7x at 16 lanes on loop bodies the C compiler
   leaves scalar.
-* **At SSE2 the gain is small, and a branchy body can lose.** Four lanes,
-  with selects and lookups done the long way, are not much ahead of a
-  good scalar loop with a branch predictor. This is why the versions are
-  there without being asked for, and why `--simd sse2` is for a small
-  program and not a fast one.
-* **Straight-line code gains nothing**, because the C compiler vectorizes
-  such a loop itself. Nothing is lost either.
-* **A lowered loop never reaches the lane count.** Loads, stores and
-  lanes that wait take their share.
-* **The C compilers differ.** MSVC's lowered loops are level with clang's
-  on most of these and well behind on volume, noise and particles; on
-  particles they are slower than its own plain loop. gcc is within a
-  fifth of clang on most. The same kernels written for ISPC, a
-  compiler built for this model alone, run at about the speed clang gives
-  here: at AVX2, Goose is level with it or ahead on seven of ten.
+* **SSE2 gains are modest, and branchy code can regress.** Four lanes
+  without native blend or gather instructions have little advantage over a
+  scalar loop helped by branch prediction. This is why runtime versioning
+  is on by default, and why `--simd sse2` trades speed for binary size.
+* **Straight-line code shows little change,** because the C compiler
+  already auto-vectorizes the plain loop.
+* **Speedups stay below the raw lane count** due to memory overhead and
+  idle lanes in divergent branches.
+* **C compilers vary.** MSVC matches clang on most of these
+  kernels, trails significantly on volume, noise, and particles, and is
+  slower than its own scalar loop on particles. gcc is within 20% of clang
+  on most kernels. Against the same kernels written in ISPC (a dedicated
+  SPMD compiler), Goose with clang is comparable, matching or beating ISPC
+  on 7 of 10 kernels at AVX2.
 
 ---
 
@@ -803,37 +794,36 @@ threads of the program's pool run them while the calling thread runs one
 itself and then waits for the rest. Nothing is copied: the threads read
 the caller's arrays where they are and write the parts they own.
 
-**What it costs.** Handing a loop to the pool takes a few microseconds
-when the pool's threads are awake, and up to a millisecond when the
-machine is busy and one of them has to be scheduled first. A loop with
-less than about a millisecond of work on one thread therefore comes out
-slower under `par for`, sometimes much slower. The frame's worth of
-pixels, the scan over a million rows and the simulation step are `par`
-loops; the row, the inner loop and the loop of a few thousand additions
-are `simd` or plain.
+**Overhead.** Dispatching a loop to the thread pool takes a few
+microseconds when worker threads are awake, and up to a millisecond on a
+busy machine when threads need to be scheduled. Loops with less than about
+a millisecond of single-threaded work therefore run slower under `par for`,
+sometimes much slower. Use `par for` for coarse work like rendering a
+frame, scanning a million rows, or running a simulation step; use
+`simd for` or a plain `for` for a single row, an inner loop, or a few
+thousand additions.
 
-**What it gains.** A loop that computes gains about the number of cores.
-A loop that mostly moves memory, a copy or a sum over a large array, is
-limited by memory bandwidth and may gain little from more threads.
+**Scaling.** Compute-bound loops scale roughly with the number of cores.
+Memory-bound loops, such as copying or summing a large array, are limited
+by memory bandwidth and may gain little from extra threads.
 
-**The pool.** It is created at the first `par for` that runs, with one
-thread per logical CPU less one, and less one more for every sixteen (29
-on a machine of 32), since a pool that takes every CPU gets preempted by
-everything else the machine does. `GOOSE_THREADS=n` in the environment
-sets the number, the calling thread included. `GOOSE_THREADS=1` runs every
-`par for` in place, which is how to confirm that a program's output does
-not depend on the threads; it never should.
+**The thread pool.** The pool is initialized on the first `par for` with
+one fewer thread than logical CPUs, minus one more for every 16 logical
+CPUs (29 on a 32-CPU machine), leaving headroom so OS tasks do not preempt
+workers. Setting `GOOSE_THREADS=n` overrides the total thread count,
+including the calling thread. `GOOSE_THREADS=1` runs every `par for` on the
+calling thread, which lets you verify that threading does not affect
+program output.
 
-**Nesting.** A `par for` reached from inside another one's body, directly
-or through a call, runs its iterations on the thread it is on. A function
-with a `par for` in it can be called from anywhere, and only the outermost
-loop forks.
+**Nesting.** A `par for` reached from inside another `par for` (directly or
+through a function call) runs sequentially on the current thread. A
+function containing a `par for` can be called from anywhere, and only the
+outermost loop spawns parallel work.
 
-**Iterations are whole.** The body of a `par for` is ordinary code, run
-by one thread per run of iterations. It may hold any loop and call
-functions, recursive ones and `simd fn`s included, as long as they keep
-to fixed-size locals and have no effects, as the body itself must
-([section 2](#2-what-a-body-may-do)).
+**Full scalar body.** Unlike `simd for`, a `par for` body runs as ordinary
+scalar code on each thread. It can contain any loops and call recursive
+functions or `simd fn`s, as long as it uses fixed-size locals and has no
+side effects ([section 2](#2-what-a-body-may-do)).
 
 ### Partitions
 
@@ -868,13 +858,13 @@ That is the usual form of a `par for` over a large array.
 
 ### `par simd for`
 
-`par simd for` asks for both: runs on threads, and lanes within each run.
-It is the short way to write an element-wise loop over a large array,
-such as `par simd for &y, i in ys { y = a * xs[i] + y; }`. The run a
-thread takes is lowered as a `simd for` is, its `if`s and inner loops
-included, and `--simd-report` says so in the same words. Over a million
-elements, with an inner `while` of up to 256 steps for each, the best of
-several runs on 32 logical CPUs:
+`par simd for` combines both: it splits the range across threads and
+vectorizes each thread's chunk with SIMD lanes. It is a shorthand for
+element-wise loops over large arrays, such as
+`par simd for &y, i in ys { y = a * xs[i] + y; }`. Each thread's range is
+lowered like a `simd for` (including `if`s and inner loops) and appears the
+same way in `--simd-report`. For one million elements with an inner `while`
+of up to 256 steps each (best of several runs on 32 logical CPUs):
 
 | | clang | MSVC |
 |---|---|---|
@@ -882,11 +872,11 @@ several runs on 32 logical CPUs:
 | `par simd for` | 2.5 ms | 3.2 ms |
 | `par for` over 64 chunks, a `simd for` in each | 2.3 ms | 3.8 ms |
 
-Nest the two loops yourself where an iteration of the outer one is a unit
-of its own, a row of an image or a block with scratch space, as in
+Nest the two loops explicitly when each outer iteration is a natural unit
+of work, such as an image row or a block with its own scratch space, as in
 [Mandelbrot](#71-a-loop-inside-the-body-mandelbrot) below. A `par simd
-for` with a reduction is left to the C compiler for its lanes, as [any
-loop with one](#when-a-loop-is-not-lowered) is.
+for` with a reduction leaves SIMD vectorization to the C compiler, like
+[any loop with a reduction](#when-a-loop-is-not-lowered).
 
 ---
 
@@ -967,9 +957,9 @@ fn main() {
                                  ..........                 
 ```
 
-A 60 by 16 image is far too little work for `par`; the structure is what
-a real image wants, and at 1021 by 768 it is the last row of the table in
-[section 5](#which-of-them-a-loop-gets).
+A 60x16 image is far too small to benefit from `par`, but this is the right
+layout for larger images; timings at 1021x768 appear in the last row of the
+table in [section 5](#which-of-them-a-loop-gets).
 
 ### 7.2 Branches and an iterative solve
 
@@ -1059,20 +1049,20 @@ fn main() {
 
 ### 7.5 Neighbours: a stencil
 
-`blur` in [section 2](#two-arrays): each output element from three input
-elements, with `distinct` to say that the two arrays are two. This is
-straight-line code, which a C compiler vectorizes from the plain loop too
-once it knows what `distinct` and `simd` tell it. For an image, the same
-loop runs per row, with the rows above and below as two more read-only
-slices.
+`blur` in [section 2](#two-arrays) computes each output element from three
+input elements, using `distinct` to guarantee the two slices do not alias.
+Because this is straight-line code, the C compiler can vectorize the plain
+loop as well once `distinct` and `simd` establish independence. For a 2D
+image, the same loop runs per row with the rows above and below passed as
+additional read-only slices.
 
 ### 7.6 A loop over shared data: rays against spheres
 
-Every iteration walks the same small array. The spheres are the same for
-all lanes, so reading one is an ordinary load and the inner `for` is an
-ordinary loop around vector code; only the ray, the distances and the
-`if`s differ per lane. The `continue` takes the lanes that miss out of
-the rest of that pass.
+Every iteration scans the same small array. Because all lanes read the same
+sphere on each step, loading a sphere is a scalar load and the inner `for`
+is an ordinary loop around vector operations; only the ray, distances, and
+`if`s vary per lane. The `continue` masks off lanes that miss for the rest
+of that inner iteration.
 
 ```goose
 import std;
@@ -1121,11 +1111,11 @@ fn main() {
 
 ### 7.7 A math function written in Goose
 
-`wave_libm` calls C's `sin` once per element, and the report says so.
-`wave` calls a sine written in Goose, which is inlined into the loop and
-computed for all lanes at once: a `floor`, two selects and a polynomial.
-It is also the same function on every platform, where C libraries differ
-in the last digit.
+`wave_libm` calls C's `sin` once per lane, as flagged by `--simd-report`.
+`wave` calls a Goose implementation that is inlined and vectorized across
+all lanes as a `floor`, two selects, and a polynomial. It also produces
+identical results on every platform, whereas C math libraries can differ in
+the last bit.
 
 ```goose
 import std;
@@ -1170,10 +1160,10 @@ within 0.00001 of sin: true
 
 ### 7.8 Sums, extremes and counts
 
-Reductions, in all their forms: a float sum and two extremes as
-`reduce var`, and an integer count as a plain `var`. The mean is the same
-on every machine and at every thread count, and is not bit for bit what a
-plain loop over the thousand values would give.
+This example uses all reduction forms: a float sum and min/max bounds
+declared `reduce var`, plus an integer count in a plain `var`. The
+resulting mean is identical across machines and thread counts, though it
+may differ slightly from a sequential loop over the same values.
 
 ```goose
 import std;
@@ -1223,16 +1213,18 @@ simple ones.
 
 ### 7.9 A histogram by partition
 
-The program at the top of [section 6](#6-par-for-threads). Writes that
-can collide, two elements in one bin, are made per partition into
-counters the partition owns, and combined after the loop.
+See the program at the top of [section 6](#6-par-for-threads). Because
+multiple elements can land in the same bin, each partition accumulates into
+its own private array of counters, and the per-partition totals are summed
+after the loop.
 
 ### 7.10 A loop that is not independent: a running sum
 
-Every element of a running sum needs the one before it, so the loop
-cannot be marked. Three loops that can be do the same work: sum each
-partition, run over the `P` sums to find where each partition starts,
-and let each partition add up its own elements from there.
+Each element of a running sum depends on the previous one, so the loop
+cannot be parallelized directly. Instead, split it into three passes: sum
+each partition in parallel, compute the starting offsets from those `P`
+totals sequentially, and compute each partition's running sum in parallel
+from its offset.
 
 ```goose
 import std;
@@ -1266,9 +1258,9 @@ fn main() {
 [1, 3, 6, 10, 15, 21, 28, 36, 45, 55]
 ```
 
-Many "sequential" loops come apart this way: a pass that computes
-something small per partition, a short sequential step over the
-partitions, and a pass that uses it.
+Many seemingly sequential loops can be split this way: a parallel pass
+computing a small summary per partition, a short sequential step over those
+summaries, and a final parallel pass applying them.
 
 ### 7.11 Uneven partitions
 
@@ -1308,53 +1300,53 @@ Last
 
 ## 8. A checklist
 
-* Write the plain loop first and get it right. Then add the qualifier.
-* Bind what you write: `for &x in xs`, or `a[i]` at the loop's own index,
-  or a chunk. Mark the written parameter `distinct` when you read another
-  one of its element type at other indices.
-* Run `goose check --simd-report` and read every line that is not
+* Write the plain loop first and verify it, then add the qualifier.
+* Bind what you write: `for &x in xs`, `a[i]` at the loop index, or a
+  chunk. Mark the written parameter `distinct` when reading another
+  parameter of the same element type at arbitrary indices.
+* Run `goose check --simd-report` and check every line that is not
   `lowered`.
-* Keep the numbers of a hot body one width: `f32` with `i32`, `f64` with
-  `i64`. Write `as i32` where a float becomes an index or a counter.
-* Keep C's math functions out of hot bodies.
-* `par` only around a millisecond of work or more; `simd` anywhere.
-* For a large array: `par for` over partitions or rows, with a `simd for`
-  inside.
-* For a machine you know, `goose build --simd native`, or the level by
-  name: no versions, the smallest program.
-* Run with `GOOSE_THREADS=1`, and under `goose run`, when a result looks
-  wrong: the loop is then the plain loop, and prints the same bytes.
+* Match numeric widths in hot loops: `f32` with `i32`, `f64` with `i64`.
+  Use `as i32` when converting a float to an index or counter.
+* Avoid C math library calls in hot `simd for` bodies.
+* Use `par` only for loops with at least ~1 ms of work; use `simd` on
+  loops of any size.
+* For large arrays, nest a `simd for` inside a `par for` over partitions or
+  rows.
+* When targeting known hardware, build with `goose build --simd native` (or
+  a specific ISA level) to skip multiversioning and minimize binary size.
+* When debugging a suspect result, run with `GOOSE_THREADS=1` or under
+  `goose run`: both execute the loop sequentially and should produce
+  identical output.
 
 ---
 
 ## 9. What is not there yet
 
-The feature is new, and some of what it will do is not built. None of the
-following changes what a program computes; each is speed left on the
-table today.
+Parallel loops are still being developed. None of the limitations below
+affect correctness, only performance:
 
-* **Reductions in lanes.** A loop with a reduction is not lowered by the
-  compiler itself yet ([section 3](#when-a-loop-is-not-lowered)). The C
-  compiler vectorizes the straight-line ones; a branchy body with a sum
-  in it runs scalar.
-  Until then, such a body can write a per-element result in a lowered
-  loop and add it up in a second, plain one.
-* **Fast `sin`, `exp`, `log` and `pow` in lanes.** They are C's, per lane
-  ([section 4](#4-what-is-fast)).
-* **Scatters.** A write at a computed index is not the iteration's, in
-  either kind of loop, and that is by design: it is what makes a marked
-  loop safe. Partitions cover the cases met so far.
-* **MSVC on arm64, and `goose run`,** run the plain loop.
-* **A few constructs** keep a loop from being lowered: a `match` with a
-  jump in an arm on a value that differs between iterations, a slice that
-  differs between iterations, a loop variable of an index type, a `defer`.
+* **SIMD reductions.** Loops with reductions are not lowered by Goose yet
+  ([section 3](#when-a-loop-is-not-lowered)). The C compiler vectorizes
+  straight-line reductions, while branchy bodies with reductions run
+  scalar. As a workaround, write per-element results in a lowered loop and
+  reduce them in a second plain loop.
+* **Vectorized `sin`, `exp`, `log`, and `pow`.** These currently call the C
+  math library once per lane ([section 4](#4-what-is-fast)).
+* **Scatters.** Writes at computed indices are disallowed in both
+  `simd for` and `par for` by design to prevent data races. Partitioning
+  handles the common cases.
+* **MSVC on arm64 and `goose run`** fall back to plain loops.
+* **Unsupported constructs** that prevent lowering: a `match` on a varying
+  value with a jump in an arm, a slice that varies across iterations, a
+  loop variable of an index type, and `defer`.
 
-For readers who know ISPC: this is that model, with three differences.
-Which values are `uniform` and which `varying` is inferred, not declared.
-The independence of the iterations is checked, where a `foreach` that
-races is the programmer's bug. And the loop has no meaning beyond the
-plain loop's: there is no `programIndex`, no lane-level operation in the
-source, and no fast-math, so the results are the scalar loop's bits.
+If you are familiar with ISPC, `simd for` uses the same SPMD execution
+model with three differences: `uniform` versus `varying` values are
+inferred rather than annotated, iteration independence is checked at
+compile time rather than left to the programmer, and the loop has no
+lane-level semantics (no `programIndex`, no cross-lane operations, and no
+fast-math), so it matches the scalar loop's exact bit results.
 
 ---
 
@@ -1365,22 +1357,24 @@ The three costs below apply to native builds with SIMD lanes. Neither
 `par` loops or float reductions, `goose check` also analyzes stack use
 after optimization to ensure that each loop body can run on a worker.
 
-* **Code size.** A function with a `simd for` is in the executable once
-  per instruction set. The Mandelbrot program above is 6 KB larger for it
-  (189 KB against 183, under MSVC). A program whose marked loops are large
-  grows by more: the volume renderer of `bench/spmd` is 290 KB by default
-  and 215 KB built with `--simd avx512`, which leaves one copy.
-* **C compile time.** A lowered loop is vector code several times the size
-  of its scalar loop, compiled once per version. clang and gcc hardly
-  notice. MSVC does: that renderer takes it 6.1 s to build by default,
-  2.5 s with `--simd avx512`, and 0.9 s with its loops left scalar. Most
-  loops are far smaller, and Mandelbrot builds in 0.56 s against 0.47.
-* **The lane operations.** MSVC's C has no vector types, and gcc's are
-  slow at part of what lanes need, so for those two the operations are x86
-  intrinsics: a generated header of 2.5 MB that is part of the compiler,
-  where clang needs a few hundred lines of macros. A program gets none of
-  it unless it has a lowered `simd for`, and then only the sections for the
-  lane widths its loops use: about 0.6 MB of C for loops over 32-bit
-  values, which adds a tenth of a second to MSVC's compile by default and
-  15 ms where `--simd` names one level, and of which the executable holds
-  only what the loops call. Under clang the preprocessor skips it.
+* **Code size.** Each versioned function with a `simd for` is emitted once
+  per instruction set. The Mandelbrot program above grows by 6 KB under
+  MSVC (189 KB versus 183 KB). Larger loops add more: the volume renderer
+  in `bench/spmd` is 290 KB by default and 215 KB when built with
+  `--simd avx512` (a single version).
+* **C compile time.** Lowered SIMD code is several times larger than the
+  equivalent scalar loop and is compiled once per version. The effect on
+  clang and gcc is minimal, while MSVC is noticeably slower: the volume
+  renderer takes 6.1 s to build by default, 2.5 s with `--simd avx512`, and
+  0.9 s with scalar loops. Smaller loops have much less overhead;
+  Mandelbrot builds in 0.56 s versus 0.47 s.
+* **Lane-operation headers.** Because MSVC C lacks vector extensions and
+  gcc's vector extensions are slow for some lane operations, those two
+  compilers use x86 intrinsics from a 2.5 MB generated header shipped with
+  the compiler (whereas clang only needs a few hundred lines of macros).
+  Programs without a lowered `simd for` omit this header completely, and
+  programs with lowered loops only include the sections for the lane widths
+  they use: about 0.6 MB of C for 32-bit lanes, adding around 100 ms to a
+  default MSVC build (15 ms with a single `--simd` level). Only the
+  functions actually called end up in the final executable, and clang skips
+  the header in the preprocessor.
