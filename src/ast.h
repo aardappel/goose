@@ -3073,6 +3073,7 @@ struct Ast {
     vector<StructInst *> structinsts;
     vector<EnumInst *> enuminsts;
     vector<FnSpec *> fnspecs;
+    bool hasoutlinedloops = false;
     vector<FnSpec *> fvenvs;     // FnSpec::isfunval environments, which only the checker reads.
     // The specializations exemplar checks made (FnSpec::exemplar), which
     // only the language server reads.

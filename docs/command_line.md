@@ -194,7 +194,10 @@ runs nothing. It prints nothing when the program is correct, and its errors
 and exit code 1 when it is not. It takes the options in
 [§5](#5-options-for-run-build-and-check). `--diagnostics json` gives an
 editor or another tool the errors as data ([§6](#6-what-goose-prints)), and
-with `--stacks` a check also reports the program's data stacks.
+with `--stacks` a check also reports the program's data stacks. For a
+`par` loop or a `simd for` with a float reduction, even a plain check
+verifies that the optimized body and its callees can run without a data
+stack. Use the same optimization level as the build.
 
 ### 4.1. Browsing a library
 

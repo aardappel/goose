@@ -2101,9 +2101,10 @@ int Main(int argc, char **argv) {
             }
             fprintf(msgs, "bce-test: all annotations verified\n");
         }
-        // --stacks needs the generated program's bounds, so --check runs
-        // the backend for them and writes nothing.
-        if (nocgen && !stacks && !simdreport) return 0;
+        // The C backend decides which fixed values live on data stacks.
+        // A check of an outlined loop needs its frame analysis but no C.
+        auto checkonly = nocgen && !stacks && !simdreport;
+        if (checkonly && !ast.hasoutlinedloops) return 0;
         // Sidecar headers share --include's position after generated types.
         // They belong to every loaded package, not just those with a native
         // part: a header-only adapter needs no separate compilation or loading.
@@ -2132,7 +2133,8 @@ int Main(int argc, char **argv) {
             if (string_view(rf.name) == "runtime_ext.h") runtime_ext_text = rf.text;
         auto stackcfg = StackConfigOf(cdefines);
         CodeGen cg(ast, runtime_ext_text, norfcheck, library, shared,
-                   stackcfg.maxstacks, noelide, debuginfo, splitn > 1, simdreport);
+                   stackcfg.maxstacks, noelide, debuginfo, splitn > 1, simdreport, checkonly);
+        if (checkonly) return 0;
         if (stacks) cg.StackReport(msgs, stackcfg);
         // The packages whose native parts the program needs, which a JIT
         // run takes functions from and a build links: its own, when it has

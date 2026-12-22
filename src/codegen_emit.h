@@ -1386,10 +1386,6 @@ inline void CodeGen::GenParFork(ForLoop *x) {
     auto &pl = parloops[it->second];
     auto bs = pl.spec;
     auto &bi = sinfo[bs];
-    if (bi.needssp)
-        Fail(x->line, cat("the body of this ", TypeCheck::ParName(x), " needs a data stack (§11.3): "
-                          "a variable-size value or a fixed value larger than ", NATIVE_VALUE_LIMIT,
-                          " bytes, directly or in a function it calls"));
     auto parloop = (x->par & PF_PAR) != 0;
     auto blocked = x->HasFloatReduction();
     if (parloop) usespar = true;

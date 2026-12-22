@@ -1960,7 +1960,7 @@ struct CodeGen {
     CodeGen(Ast &_ast, string_view runtime_ext_text,
             bool _norfcheck = false, bool _library = false, bool _sharedlibrary = false,
             int64_t _maxstacks = 0, bool _noelide = false, bool _linedirs = false,
-            bool _splitbuild = false, bool _spmdreport = false)
+            bool _splitbuild = false, bool _spmdreport = false, bool checkonly = false)
         : ast(_ast), library(_library), sharedlibrary(_sharedlibrary),
           norfcheck(_norfcheck), noelide(_noelide), splitbuild(_splitbuild),
           linedirs(_linedirs), maxstacks(_maxstacks) {
@@ -1977,6 +1977,18 @@ struct CodeGen {
         for (auto sp : ast.fnspecs)
             if (sp->live && sp->body) FindParLoops(sp, sp->body);
         CollectSpecs();
+        for (auto &pl : parloops) {
+            if (!sinfo[pl.spec].needssp) continue;
+            Diagnostic d;
+            d.where = LocOf(pl.loop->line);
+            d.message = cat("the body of this ", TypeCheck::ParName(pl.loop),
+                            " needs a data stack (§11.3): a variable-size value or a fixed value "
+                            "larger than ", NATIVE_VALUE_LIMIT, " bytes, directly or in a function "
+                            "it calls");
+            d.text = ast.DiagnosticText(d);
+            throw CompileError { d.text, { d } };
+        }
+        if (checkonly) return;
         for (auto sp : livespecs)
             for (auto fv : sinfo[sp].freevars) capturedvars.insert(fv);
         FindKnownRootParams();

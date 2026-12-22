@@ -1347,9 +1347,10 @@ source, and no fast-math, so the results are the scalar loop's bits.
 
 ## 10. What it costs to build
 
-A program without these loops pays nothing for them. One that has them
-pays in a build, in three places; `goose check` and `goose run` make no
-lanes and are not affected.
+The three costs below apply to native builds with SIMD lanes. Neither
+`goose check` nor `goose run` builds those lanes. For programs with
+`par` loops or float reductions, `goose check` also analyzes stack use
+after optimization to ensure that each loop body can run on a worker.
 
 * **Code size.** A function with a `simd for` is in the executable once
   per instruction set. The Mandelbrot program above is 6 KB larger for it

@@ -7013,9 +7013,10 @@ A marked loop (spec §11.3, `ForLoop::par`) is checked by the rules in
   free variables do. Even a read-only array must stay at its original
   address because a slice of it can outlive the chunk.
   The body is stackless. The checker excludes variable-size locals.
-  `GenParFork` also rejects a `needssp` body before building its environment,
-  since the C backend stores fixed values above `NATIVE_VALUE_LIMIT` on a
-  data stack too. Naming a captured resizable only addresses it, so an
+  Both `goose check` and a build reject a `needssp` body after
+  `CollectSpecs` propagates stack requirements through the optimized call
+  graph. These include by-value loop binders and fixed locals larger than
+  `NATIVE_VALUE_LIMIT`. Naming a captured resizable only addresses it, so an
   `Ident` in a par body does not make it `needssp`. A loop that needs
   outlining must be in a function body. In a global initializer, call a
   function that contains the loop.

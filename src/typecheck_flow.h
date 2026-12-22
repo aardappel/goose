@@ -4840,9 +4840,12 @@ inline void TypeCheck::CheckParBody(ForLoop *x, ParBody &pb) {
     };
     walk(x->body);
     x->reductions = pb.reductions;
-    if (x->Outlined() && !CurRealFrame().spec)
-        Error(x, cat("this ", what, " needs an enclosing function (§11.3): put the loop in a "
-                     "function and call it from the global initializer"));
+    if (x->Outlined()) {
+        if (!CurRealFrame().spec)
+            Error(x, cat("this ", what, " needs an enclosing function (§11.3): put the loop in a "
+                         "function and call it from the global initializer"));
+        ast.hasoutlinedloops = true;
+    }
     for (auto &o : pb.owned)
         if (o.part)
             ParInvariant(pb, o.part, o.shape.starts_with("chunk_at") ? "the bounds of a chunk_at"
