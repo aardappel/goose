@@ -449,9 +449,15 @@ def main():
         exe_path = work / f"layer{V}_{U}-{label}{tc.EXE_SUFFIX}"
         ok, log = cc.compile(srcs[(V, U)][0], exe_path, opt=2, defines=defines, extra=flags, warn="off")
         if not ok:
-            return b, None, log
+            return b, None, f"build failed\n{log[-3000:]}"
         r = subprocess.run([str(exe_path)], capture_output=True, text=True)
-        return b, r.stdout, r.stderr if r.returncode else ""
+        if r.returncode:
+            return b, None, f"exit {r.returncode}: {(r.stdout + r.stderr)[-500:]}"
+        expected = len(srcs[(V, U)][1].tests)
+        actual = len(r.stdout.splitlines())
+        if actual != expected:
+            return b, None, f"got {actual} test results, expected {expected}"
+        return b, r.stdout, ""
 
     with ThreadPoolExecutor(max_workers=args.jobs) as pool:
         results = list(pool.map(one, builds))
@@ -459,12 +465,9 @@ def main():
     bad = 0
     for (V, U, label, cc, defines, flags), out, err in results:
         if out is None:
-            print(f"FAIL {V}/{U} {label}: build failed\n{err[-3000:]}")
+            print(f"FAIL {V}/{U} {label}: {err}")
             bad += 1
             continue
-        if err:
-            print(f"FAIL {V}/{U} {label}: {err[-500:]}")
-            bad += 1
         if label == "ref":
             continue
         ref = refs.get((V, U))
@@ -474,8 +477,6 @@ def main():
             continue
         rl, ol = ref.splitlines(), out.splitlines()
         diffs = [x.split()[0] for x, y in zip(rl, ol) if x != y]
-        if len(rl) != len(ol):
-            diffs.append(f"{len(ol)} lines against {len(rl)}")
         if diffs:
             bad += 1
             print(f"FAIL {V}/{U} {label}: {len(diffs)} of {len(rl)} differ: {' '.join(diffs[:40])}")
