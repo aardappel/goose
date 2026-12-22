@@ -45,7 +45,7 @@ def check_split_build(exe, base, cc=None):
         # and packed embedded data with no need for SDL or a GPU.
         fixtures = ["codegen/merged_specs.goose", "codegen/root_split_params.goose",
                     "lifetimes/shrink_liveness_replayed.goose", "threads/zero_size_messages.goose",
-                    "gfx/gfx_shader_sources.goose"]
+                    "gfx/gfx_shader_sources.goose", "threads/par_for_threads.goose"]
         # Also exercise Goose's own optimizer, --debug, and -g; the recursive
         # and multi-result helpers in root_split_params remain out of line at -O2.
         cases = ([(name, ["-O0"]) for name in fixtures]

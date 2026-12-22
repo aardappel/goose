@@ -1473,11 +1473,12 @@ inline void CodeGen::GenParFork(ForLoop *x) {
             }
         }
         Append(data, "struct ", pl.env, " {\n", members, "};\n");
-        Append(protos, "static void ", bi.cname, "(", params, ");\n");
+        Append(protos, FnLinkage(), "void ", bi.cname, "(", params, ");\n");
+        Append(protos, FnLinkage(), "void ", pl.thunk, "(int64_t, int64_t, int64_t, void *);\n");
         // The thunk runs on a pool thread: the program instance is the
         // forker's (§11.2; gs_gl is thread-local where the program has
         // workers, and main's one instance otherwise).
-        Append(code, "static void ", pl.thunk, "(int64_t lo, int64_t hi, int64_t chunk, void *p) {\n"
+        Append(code, FnLinkage(), "void ", pl.thunk, "(int64_t lo, int64_t hi, int64_t chunk, void *p) {\n"
                      "    struct ", pl.env, " *e = (struct ", pl.env, " *)p;\n"
                      "    (void)chunk;\n    gs_gl = e->gs_gl;\n    ", bi.cname, "(", call, ");\n}\n\n");
     }
@@ -1755,9 +1756,9 @@ inline void CodeGen::EmitParBody(ParLoop &pl) {
     fnbody += bodyout;
     LineDir(code, x->line);
     if (fnsimd)
-        EmitSimdVersions(false, fnsimd == SL_LANES, "static ", "void", curinfo->cname, params, fnbody,
+        EmitSimdVersions(false, fnsimd == SL_LANES, FnLinkage(), "void", curinfo->cname, params, fnbody,
                          nullptr);
-    else Append(code, "static void ", curinfo->cname, "(", params, ") {\n", fnbody, "}\n\n");
+    else Append(code, FnLinkage(), "void ", curinfo->cname, "(", params, ") {\n", fnbody, "}\n\n");
     // As after any function: the body's statements were written under their
     // Goose lines, and what follows (a thunk, gs_init_globals) is not.
     if (linedirs) Append(code, LINE_RESET, "\n");
