@@ -1394,17 +1394,24 @@ inline void CodeGen::GenParFork(ForLoop *x) {
     if (parloop) usespar = true;
     auto range = x->iterkind == IK_RANGE || x->iterkind == IK_COUNT;
     // The range or the sequence, evaluated once, here (§6.5).
-    string lo = "0", hi, seq, seqct;
+    // The pool orders its endpoints as i64. Flipping the sign bit maps
+    // the full u64 domain to that order without changing any distance.
+    auto bias = range && x->iter->exprtype->intstorage == IS_U64;
+    string lo = bias ? "INT64_MIN" : "0", hi, seq, seqct;
     if (range) {
+        auto endpoint = [&](const string &s) {
+            return bias ? cat("(int64_t)((uint64_t)(", s, ") ^ (1ULL << 63))")
+                        : cat("(int64_t)(", s, ")");
+        };
         auto r = Is<RangeExpr>(x->iter);
         if (r) {
             auto lx = GenX(r->lo);
             lo = T();
-            L("int64_t ", lo, " = (int64_t)(", lx, ");");
+            L("int64_t ", lo, " = ", endpoint(lx), ";");
         }
         auto hx = GenX(r ? r->hi : x->iter);
         hi = T();
-        L("int64_t ", hi, " = (int64_t)(", hx, ");");
+        L("int64_t ", hi, " = ", endpoint(hx), ";");
     } else {
         auto lv = GenLoc(x->iter);
         if (lv.t->kind == TY_REF) DerefLoc(lv);
@@ -1420,7 +1427,7 @@ inline void CodeGen::GenParFork(ForLoop *x) {
     string len, blocks;
     if (blocked) {
         len = T();
-        L("int64_t ", len, " = ", hi, " > ", lo, " ? ", hi, " - ", lo, " : 0;");
+        L("uint64_t ", len, " = ", hi, " > ", lo, " ? (uint64_t)", hi, " - (uint64_t)", lo, " : 0;");
         blocks = T();
         L("int64_t ", blocks, " = ", len, " < GS_RED_BLOCKS ? ", len, " : GS_RED_BLOCKS;");
     }
@@ -1441,9 +1448,9 @@ inline void CodeGen::GenParFork(ForLoop *x) {
         string members = "    int64_t gs_base;\n    void *gs_gl;\n", call = "lo, hi, e->gs_base";
         string params = "int64_t gs_lo, int64_t gs_hi, int64_t gs_base";
         if (blocked) {
-            Append(members, "    int64_t gs_n;\n    int64_t gs_nb;\n");
+            Append(members, "    uint64_t gs_n;\n    int64_t gs_nb;\n");
             call += ", e->gs_n, e->gs_nb";
-            params += ", int64_t gs_n, int64_t gs_nb";
+            params += ", uint64_t gs_n, int64_t gs_nb";
         }
         if (!range) {
             Append(members, "    ", seqct, "gs_seq;\n");
@@ -1597,7 +1604,7 @@ inline void CodeGen::EmitParBody(ParLoop &pl) {
     if (elem) elem = elem->kind == TY_ARRAY ? elem->arr->sub : elem->sub;
     auto typedelems = elem && !IsBytesT(elem) && IsFix(elem);
     string params = "int64_t gs_lo, int64_t gs_hi, int64_t gs_base";
-    if (blocked) Append(params, ", int64_t gs_n, int64_t gs_nb");
+    if (blocked) Append(params, ", uint64_t gs_n, int64_t gs_nb");
     if (!range) Append(params, ", ", typedelems ? cat(CT(elem), " *") : string("uint8_t *"), "gs_seq");
     if (frees != "void") Append(params, ", ", frees);
     if (blocked)
@@ -1621,8 +1628,9 @@ inline void CodeGen::EmitParBody(ParLoop &pl) {
         // block, so gs_nb is not zero.
         L("for (int64_t gs_b = gs_lo; gs_b < gs_hi; gs_b++) {");
         ind++;
-        L("int64_t gs_q = gs_n / gs_nb, gs_r = gs_n % gs_nb;");
-        L("int64_t gs_s = gs_base + gs_b * gs_q + (gs_b < gs_r ? gs_b : gs_r);");
+        L("uint64_t gs_q = gs_n / gs_nb;");
+        L("int64_t gs_r = (int64_t)(gs_n % gs_nb);");
+        L("int64_t gs_s = (int64_t)(gs_base + gs_b * gs_q + (gs_b < gs_r ? gs_b : gs_r));");
         L("int64_t gs_e = gs_s + gs_q + (gs_b < gs_r ? 1 : 0);");
         for (size_t r = 0; r < x->reductions.size(); r++) {
             auto [vd, op] = x->reductions[r];
@@ -1631,11 +1639,15 @@ inline void CodeGen::EmitParBody(ParLoop &pl) {
             L("for (int gs_j = 0; gs_j < GS_RED_LANES; gs_j++) gs_lane", r, "[gs_j] = ",
               ReduceIdentity(op, vd->type), ";");
         }
-        L("for (int64_t gs_i0 = gs_s; gs_i0 < gs_e; gs_i0 += GS_RED_LANES) {");
+        L("for (int64_t gs_i0 = gs_s; gs_i0 < gs_e;) {");
         ind++;
         L("int64_t gs_cnt = gs_e - gs_i0 < GS_RED_LANES ? gs_e - gs_i0 : GS_RED_LANES;");
         head = "for (int64_t gs_k = 0; gs_k < gs_cnt; gs_k++) {";
     }
+    auto unbias = [&](const char *s) {
+        return range && x->iter->exprtype->intstorage == IS_U64
+                   ? cat("((uint64_t)", s, " ^ (1ULL << 63))") : string(s);
+    };
     auto bind = [&]() {
         if (blocked) {
             L("int64_t gs_i = gs_i0 + gs_k;");
@@ -1647,8 +1659,8 @@ inline void CodeGen::EmitParBody(ParLoop &pl) {
         }
         if (range) {
             // The counter is the chunk's; the binder has the range's type.
-            L(CT(et), " ", iv, " = (", CT(et), ")gs_i;");
-            if (!ix.empty()) L("int64_t ", ix, " = gs_i - gs_base;");
+            L(CT(et), " ", iv, " = (", CT(et), ")", unbias("gs_i"), ";");
+            if (!ix.empty()) L("int64_t ", ix, " = (int64_t)((uint64_t)gs_i - (uint64_t)gs_base);");
             return;
         }
         if (!ix.empty()) {
@@ -1688,8 +1700,8 @@ inline void CodeGen::EmitParBody(ParLoop &pl) {
             if (!x->idxdef && ct->intstorage == et->intstorage && !x->vdef->refwrite) {
                 auto ict = CT(ct);
                 auto lov = T(), hiv = T();
-                L(ict, " ", lov, " = (", ict, ")gs_lo;");
-                L(ict, " ", hiv, " = (", ict, ")gs_hi;");
+                L(ict, " ", lov, " = (", ict, ")", unbias("gs_lo"), ";");
+                L(ict, " ", hiv, " = (", ict, ")", unbias("gs_hi"), ";");
                 lowered = SpmdLoop(x, ct, iv, lov, hiv, false, [&](const string &rest) {
                     GenLoopBody([]() {}, x->body, Dst {}, rest, nullptr, 0, { x->vdef, x->idxdef });
                 });
@@ -1726,6 +1738,7 @@ inline void CodeGen::EmitParBody(ParLoop &pl) {
         GenLoopBody(bind, x->body, Dst {}, head, nullptr, 0, { x->vdef, x->idxdef });
     }
     if (blocked) {
+        L("gs_i0 += gs_cnt;");
         ind--;
         L("}");
         for (size_t r = 0; r < x->reductions.size(); r++) {

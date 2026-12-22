@@ -5434,9 +5434,10 @@ static GS_TLS int gs_inpar;
 
 )GSRT"
 R"GSRT(static void gs_par_chunk(const gs_par_job *job, int64_t c, int64_t *lo, int64_t *hi) {
-    int64_t n = job->hi - job->lo, base = n / job->chunks, rem = n % job->chunks;
-    *lo = job->lo + c * base + (c < rem ? c : rem);
-    *hi = *lo + base + (c < rem ? 1 : 0);
+    uint64_t n = (uint64_t)job->hi - (uint64_t)job->lo, base = n / job->chunks;
+    int64_t rem = (int64_t)(n % job->chunks);
+    *lo = (int64_t)(job->lo + c * base + (c < rem ? c : rem));
+    *hi = (int64_t)(*lo + base + (c < rem ? 1 : 0));
 }
 
 )GSRT"
@@ -5542,7 +5543,8 @@ static void gs_pool_start(void) {
 
 )GSRT"
 R"GSRT(GS_API int64_t gs_par_chunks(int64_t lo, int64_t hi) {
-    if (gs_inpar || gs_contain || hi - lo <= 1) return 1;
+    uint64_t n = (uint64_t)hi - (uint64_t)lo;
+    if (gs_inpar || gs_contain || hi <= lo || n <= 1) return 1;
     int64_t threads = gs_atomic_load(&gs_pool.threads);
     if (threads < 0) {
         /* Two program threads forking for the first time at once would each
@@ -5552,9 +5554,7 @@ R"GSRT(GS_API int64_t gs_par_chunks(int64_t lo, int64_t hi) {
         threads = gs_atomic_load(&gs_pool.threads);
         gs_mutex_unlock(&gs_pool.mutex);
     }
-    int64_t chunks = threads + 1;
-    if (chunks > hi - lo) chunks = hi - lo;
-    return chunks;
+    return n < (uint64_t)(threads + 1) ? (int64_t)n : threads + 1;
 }
 
 )GSRT"
