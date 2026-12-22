@@ -5133,7 +5133,9 @@ or count, the index binder of an array form):
   not declared `pure` (§7.10), and declares no variable-size local or
   temporary (§3.4), nor has `format` render a structure or run a format
   overload, which builds one, so an iteration needs no data stack and runs
-  on any thread's native stack. An abort in an iteration (§9.3) ends the program as
+  on any thread's native stack. A `par for` or `par simd for` cannot call
+  an extern of a `main_thread_only` package, even one declared `pure`.
+  An abort in an iteration (§9.3) ends the program as
   one on main's thread does; where two iterations would abort, which is
   reported is unspecified. A contained worker (§11.2) runs its marked loops
   on its own thread, and an abort in one ends that worker as elsewhere in it.

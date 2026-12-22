@@ -2677,9 +2677,6 @@ struct FnRecord {
     vector<BodyEvent> bodyevents;
 };
 
-// One monomorphic specialization of a function: the unit of typechecking and
-// of later codegen. The body is an Ast-owned clone with annotations filled;
-// only a recursive round's previous analysis record is owned here.
 // What running a body does beside computing (§11.3): the effects a par for
 // body and everything it calls may not have, since an iteration's only
 // effect on the world is its writes to the places it owns.
@@ -2690,8 +2687,12 @@ enum Effect {
     E_EXIT = 8,      // exit
     E_EXTERN = 16,   // a call of an extern fn not declared pure
     E_STACK = 32,    // a variable-size local or temporary, which needs a data stack
+    E_MAIN_THREAD = 64, // a native call restricted to the main thread by its package
 };
 
+// One monomorphic specialization of a function: the unit of typechecking and
+// of later codegen. The body is an Ast-owned clone with annotations filled;
+// only a recursive round's previous analysis record is owned here.
 struct FnSpec {
     SFunction *sf = nullptr;
     FnSpec *lexparent = nullptr;   // Defining specialization (or body), for nested fns.

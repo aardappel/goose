@@ -4775,6 +4775,9 @@ inline void TypeCheck::CheckParBody(ForLoop *x, ParBody &pb) {
                              " is inlined whole (§11.3)"));
             auto callee = [&](FnSpec *k) {
                 if (!k) return;
+                if ((x->par & PF_PAR) && (k->effects & E_MAIN_THREAD))
+                    Error(n, cat(k->sf->name, " requires the main thread, but an iteration of a ",
+                                 what, " may run on another thread (§11.3)"));
                 if (k->sf->isextern) {
                     if (!k->sf->ispure)
                         Error(n, cat("extern fn ", k->sf->name, " is not declared pure: the "
@@ -4797,8 +4800,8 @@ inline void TypeCheck::CheckParBody(ForLoop *x, ParBody &pb) {
                                      "recursive fn, a simd fn or one dispatched over variants: "
                                      "the body of a ", what, " is inlined whole (§11.3)"));
                 }
-                if (k->effects)
-                    Error(n, cat(k->sf->name, " ", EffectName(k->effects), ": the iterations of a ",
+                if (auto effects = k->effects & ~E_MAIN_THREAD)
+                    Error(n, cat(k->sf->name, " ", EffectName(effects), ": the iterations of a ",
                                  what, " have no effect but their writes (§11.3)"));
                 if (!k->needs.empty())
                     Error(n, cat(k->sf->name, " returns from a function outside the loop "

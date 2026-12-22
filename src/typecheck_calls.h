@@ -3119,6 +3119,8 @@ inline bool IsCKeyword(string_view n) {
 inline void TypeCheck::CheckExternSpec(FnSpec *spec) {
     auto sf = spec->sf;
     if (!sf->ispure) spec->effects |= E_EXTERN;
+    if (ast.packages[ast.filepkg[sf->line.fileidx]].main_thread_only)
+        spec->effects |= E_MAIN_THREAD;
     if (!sf->generics.empty())
         Error(sf->line, cat("extern fn ", sf->name, " cannot be generic"));
     // The symbol is written into the C as a name, the prototype's or the

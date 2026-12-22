@@ -322,8 +322,10 @@ program's own order.
   `min` over the matching indices.
 * **Have effects besides its writes.** No `print`, no queue operations, no
   starting or waiting for workers, no `exit`, and no `extern fn` that is
-  not declared `pure`. `assert` and the checks that abort are allowed, and
-  an abort ends the program as it would anywhere.
+  not declared `pure`. A `par` loop also excludes calls into a
+  `main_thread_only` package's externs, even through a helper. `assert` and
+  the checks that abort are allowed, and an abort ends the program as it
+  would anywhere.
 * **Render a structure.** `format` into a local `u8[..n]` takes numbers
   and strings. A struct, an array of anything else, or a value with a
   `format` overload is rendered in a builder on a data stack, which a
