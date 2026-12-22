@@ -1959,6 +1959,50 @@ def main():
         else:
             r.ok("inline fn C")
     r.show_task(inline_fn_c)
+    # A body with a remaining bound-function-value call is inlined via fvremap,
+    # keeping cold callees GS_NOINLINE while unwind targets and global
+    # initializer helpers stay out of line.
+    def inline_bound_fv_shapes():
+        f = HERE / "optimizer" / "inline_bound_fv.goose"
+        for level in ("-O1", "-O2"):
+            code, out, err = r.goose(level, "--check", "--specs", f)
+            if code != 0:
+                r.fail(f"inline bound fv specs {level}", out + err)
+                return
+            live = set(re.findall(r"^(?:inline )?fn (\w+)\(", out, re.MULTILINE))
+            want = {
+                "cold_write_line": True,
+                "log_debug": False,
+                "helper_with_log": False,
+                "multi_site_helper": False,
+                "deep_inner": False,
+                "deep_mid": False,
+                "named_fv_host": False,
+                "defer_with_fv": False,
+                "unwind_target": True,
+                "unwind_mid": False,
+                "init_with_fv": True,
+                "cf_helper": False,
+                "simd_step": False,
+            }
+            bad = [f"{k}: got {k in live}, want {v}" for k, v in want.items() if (k in live) != v]
+            if bad:
+                r.fail(f"inline bound fv specs {level}", "; ".join(bad))
+                return
+        cfile = gendir / "inline-bound-fv.c"
+        code, out, err = r.goose("-O1", "-o", cfile, f)
+        if code != 0:
+            r.fail("inline bound fv C", out + err)
+            return
+        text = cfile.read_text()
+        cold = re.search(r"^static GS_NOINLINE [^\n;]*\bcold_write_line_g\d*\(", text, re.MULTILINE)
+        inlined = re.search(r"\b(?:helper_with_log|log_debug)_g\d*\(", text)
+        if not cold or inlined:
+            r.fail("inline bound fv C",
+                   f"cold GS_NOINLINE: {bool(cold)}, unexpected call: {bool(inlined)}")
+        else:
+            r.ok("inline bound fv shapes")
+    r.show_task(inline_bound_fv_shapes)
     # A slice and a builder parameter are two C parameters each (spec C.3),
     # the slice's data pointer as `void *` (ParamFields).
     def member_params():

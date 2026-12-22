@@ -22,15 +22,14 @@
 // through any nesting of inlined bodies.
 //
 // A body must not be inlined while a *separate* tree still references its
-// locals in a way the copy cannot follow: a remaining (non-inlined) call to a
-// spec with bound function values means those bodies reach our locals as
-// free variables, so splicing us elsewhere (which remaps our VarDefs) would
-// strand them. Ditto a remaining callee that does `return ... from` us. A
-// remaining call to a nested function reaches them too, but only through
-// what the call passes: the copy of such a call records the copies of our
-// variables it passes in their place (Call::fvremap). Once such calls are
-// themselves inlined the references live inside our own tree, get remapped
-// with everything else, and the restrictions lift.
+// frame in a way the copy cannot follow: a remaining (non-inlined) callee
+// that does `return ... from` us needs our frame to stay real. A remaining
+// call to a nested function or to a specialization with bound function values
+// reaches our locals too, but only through the pointers the call passes: the
+// copy of such a call records the copies of our variables it passes in their
+// place (Call::fvremap). Once such calls are themselves inlined the
+// references live inside our own tree, get remapped with everything else, and
+// the restrictions lift.
 //
 // Thresholds per call site of callee K: inline if K is used once anywhere
 // and nodecount(K) <= ONCEMAX, or nodecount(K) < NC, or nodecount(K) *
@@ -85,8 +84,9 @@ struct Optimizer {
 
     // Inlining decisions use only this optimizer's classification of a body.
     // Keep it here rather than as annotations exposed to subsequent passes.
-    // nestedcalls: a remaining call to a nested function, which reaches the
-    // body's captured variables through pointers the call passes.
+    // nestedcalls: a remaining call to a nested function or a specialization
+    // with bound function values, which reaches the body's captured variables
+    // through pointers the call passes.
     struct InlineInfo {
         int nodecount = 0;
         int nest = 0;
@@ -98,6 +98,13 @@ struct Optimizer {
         bool nestedcalls = false;
     };
     unordered_map<FnSpec *, InlineInfo> inlineinfo;
+
+    // Whether k can reach variables of an enclosing frame as free variables:
+    // a nested function or a specialization with bound function values. Both
+    // receive those variables through pointer parameters (Call::fvremap).
+    static bool CapturesOuter(const FnSpec *k) {
+        return k && (k->lexparent || !k->fnvals.empty());
+    }
 
     // The C blocks around the node being optimized (Around).
     int depth = 0;
@@ -549,13 +556,13 @@ struct Optimizer {
             if (auto c = Is<Call>(n)) {
                 auto callee = [&](FnSpec *k) {
                     if (!k) return;
-                    // A separate body referencing our locals that a copy
-                    // of the call cannot point elsewhere (bound function
-                    // values), or unwinding to us: our body must stay a
-                    // real frame.
-                    if (!k->fnvals.empty()) noin = true;
+                    // A remaining callee unwinding to us needs our frame to
+                    // stay real. A nested function or a specialization with
+                    // bound function values reaches our locals through
+                    // pointers the call passes (Call::fvremap), so our body
+                    // remains inlinable.
                     if (k->needs.count(sp)) noin = true;
-                    if (k->lexparent) info.nestedcalls = true;
+                    if (CapturesOuter(k)) info.nestedcalls = true;
                 };
                 if (c->builtin < 0) callee(c->spec);
                 for (auto k : c->dispatch) callee(k);
@@ -705,15 +712,17 @@ struct Inliner {
     FnSpec *dst;             // The spec receiving the copy (null: a global init).
     unordered_map<VarDef *, VarDef *> vmap;
     unordered_map<VarDef *, Node *> subst;   // Param -> constant argument.
-    // The body still calls a nested function, which reaches the captured
-    // variables of the copy through pointers (Call::fvremap): they stay
-    // captured, and none is substituted away.
+    // The body still calls a nested function or a specialization with bound
+    // function values, which reaches the captured variables of the copy
+    // through pointers (Call::fvremap): they stay captured, and none is
+    // substituted away.
     bool keepcaptured = false;
     // Variables src does not own that the copy names under another one: the
     // copies the call being inlined passes for them (Call::fvremap).
     unordered_map<VarDef *, VarDef *> outer;
-    // The calls to nested functions the copy under way has made, each with
-    // the call it copied, for Finish; and how deep in Cp that copy is.
+    // The calls that capture outer variables (nested functions or bound
+    // function values) the copy under way has made, each with the call it
+    // copied, for Finish; and how deep in Cp that copy is.
     vector<pair<const Call *, Call *>> nestedcopies;
     int cpdepth = 0;
     // Set where a standard library body is copied into the program's own
@@ -761,17 +770,35 @@ struct Inliner {
         return nv;
     }
 
-    // The free variables a copied call to a nested function passes: what the
-    // original call passed, as copied, and every captured variable of the
-    // body this copy replaced.
+    // The free variables a copied call passes: what the original call passed
+    // as copied, every captured variable of the body this copy replaced, and
+    // any variable of that body reached through their provenance (BCE's
+    // CallKills reports effects on a captured reference's ultimate owner,
+    // which need not be captured directly).
     void RemapFreeVars(const Call *from, Call *to) {
         auto add = [&](VarDef *v, VarDef *nv) {
             if (v == nv) return;
             for (auto &p : to->fvremap) if (p.first == v) return;
             to->fvremap.push_back({ v, nv });
         };
-        for (auto &p : from->fvremap) add(p.first, Remap(p.second));
-        for (auto &kv : vmap) if (kv.first->captured) add(kv.first, kv.second);
+        vector<VarDef *> work;
+        set<VarDef *> seen;
+        auto queue = [&](VarDef *v) {
+            if (v && vmap.count(v) && seen.insert(v).second) work.push_back(v);
+        };
+        for (auto &p : from->fvremap) {
+            add(p.first, Remap(p.second));
+            queue(p.second);
+        }
+        for (auto &kv : vmap) if (kv.first->captured) queue(kv.first);
+        for (size_t i = 0; i < work.size(); i++) {
+            auto v = work[i];
+            add(v, vmap[v]);
+            queue(v->componentowner);
+            for (auto c : v->components) queue(c);
+            for (auto &a : v->ref.alts) { queue(a.root); queue(a.from); }
+            for (auto &a : v->contents.alts) { queue(a.root); queue(a.from); }
+        }
         for (auto &kv : outer) add(kv.first, kv.second);
     }
 
@@ -820,14 +847,16 @@ struct Inliner {
     }
 
     // A copied variable's provenance still names the variables of the body
-    // it was copied from; point it at their copies, so that an analysis
+    // it was copied from (or outer variables the call being inlined remapped
+    // via Call::fvremap); point it at their copies, so that an analysis
     // following a copied reference to its root (BCE's aliasing) lands on the
-    // variable the copied body declares. A root the copy does not own -- an
-    // outer local, a parameter's class root -- stays as it is.
+    // variable the copied body declares. A root neither map rewrites (an
+    // unremapped outer local, a parameter's class root) stays as it is.
     void RemapProvenance() {
         auto remap = [&](VarDef *&r) {
-            auto it = r ? vmap.find(r) : vmap.end();
-            if (it != vmap.end()) r = it->second;
+            if (!r) return;
+            if (auto it = vmap.find(r); it != vmap.end()) r = it->second;
+            else if (auto it = outer.find(r); it != outer.end()) r = it->second;
         };
         for (auto &kv : vmap) {
             auto nv = kv.second;
@@ -1148,11 +1177,12 @@ inline Node *Call::Cp1(Inliner &inl) const {
     c->fmtcontexts = fmtcontexts;
     for (auto p : fvparams) c->fvparams.push_back(inl.Remap(p));
     c->fvbody = fvbody ? inl.CpBlock(fvbody) : nullptr;
-    // What a call to a nested function passes for the variables it reaches
-    // is filled in once the copy is whole (Inliner::Finish). Case functions
-    // nested in one scope are dispatch targets too.
-    auto nested = spec && spec->lexparent;
-    for (auto d : dispatch) nested = nested || d->lexparent;
+    // What a call to a nested function or a specialization with bound
+    // function values passes for the variables it reaches is filled in once
+    // the copy is whole (Inliner::Finish). Case functions nested in one scope
+    // or taking bound function values are dispatch targets too.
+    auto nested = Optimizer::CapturesOuter(spec);
+    for (auto d : dispatch) nested = nested || Optimizer::CapturesOuter(d);
     if (nested) inl.nestedcopies.push_back({ this, c });
     c->defaultinit = defaultinit ? inl.Cp(defaultinit) : nullptr;
     return c;

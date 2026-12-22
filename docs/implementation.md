@@ -4372,20 +4372,23 @@ saves nothing.
   the C compiler inlines it: always_inline under gcc and clang,
   `__forceinline` under MSVC;
 * a body that a *separate* live tree still references in a way a copy
-  cannot follow. A remaining call to a specialization with bound function
-  values reaches the body's locals as free variables, and a remaining
-  callee that does `return ... from` the body needs its frame.
+  cannot follow: a remaining callee that does `return ... from` the body
+  (or a plain `return` inside a bound function value) needs its frame.
 
-A remaining call to a nested function also reaches the body's locals, but
-only through the pointers the call passes (§6.4), so such a body is
-inlined like any other (`InlineInfo::nestedcalls`):
+A remaining call to a nested function or to a specialization with bound
+function values also reaches the body's locals, but only through the
+pointers the call passes (§6.4), so such a body is inlined like any other
+(`InlineInfo::nestedcalls`):
 
 * the copies of its captured variables stay captured;
 * a captured parameter is bound rather than substituted;
-* each copied call to a nested function records the copies it passes in
-  place of the variables the callee names (`Call::fvremap`,
-  `Inliner::RemapFreeVars`, composed through further copies; a nested
-  function inlined from such a call names those copies, `Inliner::outer`).
+* each copied call records the copies it passes in place of the variables
+  the callee names, together with any local variables and root-struct
+  components of the copied body reached through their provenance
+  (`Call::fvremap`, `Inliner::RemapFreeVars`, composed through further
+  copies; a callee inlined from such a call names those copies,
+  `Inliner::outer`, and remaps copied provenance through both `vmap` and
+  `outer`).
 
 Codegen passes `Call::FreeVarArg` for each of the callee's free variables,
 and follows those edges when it collects a body's free variables
