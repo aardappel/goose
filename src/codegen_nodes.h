@@ -1230,8 +1230,12 @@ inline void ForLoop::CgStmt(CodeGen &cg) {
                                   "(line ", line.line, ")"));
         }
         cg.GenLoopBody(bind, body, d,
-            cg.SimdHead(this, cat("for (", ict, " ", ctr, " = ", lov, "; ", ctr, " < ", hiv, "; ",
-                                  step, ") {")),
+            backwards
+                ? cat("for (", ict, " ", ctr, " = ",
+                      gi.empty() ? hiv : cat("(", gi, " = (int64_t)", hiv, " - ", lov, ", ", hiv, ")"),
+                      "; ", gi.empty() ? "" : cat(gi, "--, "), ctr, "-- > ", lov, "; ) {")
+                : cg.SimdHead(this, cat("for (", ict, " ", ctr, " = ", lov, "; ", ctr, " < ", hiv,
+                                        "; ", step, ") {")),
             nullptr, 0, { vdef, idxdef });
         return;
     }
@@ -1450,7 +1454,10 @@ inline void ForLoop::CgStmt(CodeGen &cg) {
     cg.GenLoopBody([&]() {
         testlen();
         bind();
-    }, body, d, cg.SimdHead(this, cat("for (int64_t ", gi, " = 0; ", gi, " < ", bound, "; ", gi, "++) {")),
+    }, body, d,
+       backwards ? cat("for (int64_t ", gi, " = ", v.len, "; ", gi, "-- > 0; ) {")
+                 : cg.SimdHead(this, cat("for (int64_t ", gi, " = 0; ", gi, " < ", bound, "; ", gi,
+                                         "++) {")),
        nullptr, 0, { vdef, idxdef });
 }
 

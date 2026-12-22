@@ -69,15 +69,19 @@ inline vector<string> CodeGen::EmitBuiltin(Call *c, Dst d0) {
             return {};
         }
         case B_ASSERT: {
+            // A condition proven to hold (Call::nobc) is still evaluated,
+            // for the checks and effects of its own, which leaves nothing in
+            // the C of one that has none.
             if (BranchChain(an[0])) {
                 auto ok = Lbl();
                 GenBranch(an[0], true, ok);
-                L("gs_abort(GS_E_ASSERT, ", LocArgs(ln), ");");
+                if (!c->nobc) L("gs_abort(GS_E_ASSERT, ", LocArgs(ln), ");");
                 L(ok, ":;");
                 return {};
             }
             auto x = GenTruth(an[0]);
-            L("if (!(", x, ")) gs_abort(GS_E_ASSERT, ", LocArgs(ln), ");");
+            if (c->nobc) L("(void)(", x, ");");
+            else L("if (!(", x, ")) gs_abort(GS_E_ASSERT, ", LocArgs(ln), ");");
             return {};
         }
         case B_ABORT: {
@@ -314,8 +318,8 @@ inline vector<string> CodeGen::EmitBuiltin(Call *c, Dst d0) {
             }
             return poll ? vector<string> { tv, got } : vector<string> { tv };
         }
-        case B_PUSH: return EmitPush(an, ln);
-        case B_APPEND: EmitAppend(an, ln); return {};
+        case B_PUSH: return EmitPush(an, ln, c->nobc);
+        case B_APPEND: EmitAppend(an, ln, c->nobc); return {};
         case B_INDEX_OF: {
             // The checker proved the reference is an element of this very
             // array (§3.3), so the distance is a whole number of elements
@@ -445,8 +449,9 @@ inline vector<string> CodeGen::EmitBuiltin(Call *c, Dst d0) {
             L("int64_t ", ol, " = ", v.len, ";");
             // One unsigned compare rejects both a count past the length and
             // a negative one, which wraps to above any length.
-            L("if ((uint64_t)(", nn, ") > (uint64_t)", ol, ") gs_abort(GS_E_POPN, ",
-              LocArgs(ln), ");");
+            if (!c->nobc)
+                L("if ((uint64_t)(", nn, ") > (uint64_t)", ol, ") gs_abort(GS_E_POPN, ",
+                  LocArgs(ln), ");");
             L(v.lenlv, " = (", LenCast(lv), ")(", ol, " - (int64_t)(", nn, "));");
             if (ak == A_GROWSHRINK || ak == A_GROW)
                 L(TopW(lv.stk), " -= (int64_t)(", nn, ") * ", FixedSize(v.elem), ";");
@@ -474,19 +479,23 @@ inline vector<string> CodeGen::EmitBuiltin(Call *c, Dst d0) {
             // A negative target length shrinks past empty: the same
             // corruption as a pop on an empty array. An unsigned `n` above
             // INT64_MAX casts negative and is rejected here as well.
-            L("if (", nn, " < 0) gs_abort(GS_E_RESIZENEG, ", LocArgs(ln), ");");
+            if (!c->nobc) L("if (", nn, " < 0) gs_abort(GS_E_RESIZENEG, ", LocArgs(ln), ");");
             L("if (", nn, " < ", ol, ") {");
             ind++;
             L(v.lenlv, " = (", LenCast(lv), ")", nn, ";");
             if (ak == A_GROWSHRINK || ak == A_GROW)
                 L(TopW(lv.stk), " = (uint8_t *)(", v.elems, ") + ", nn, " * ", esz, ";");
             ind--;
+            if (fv.empty() && c->nobc) {
+                L("}");
+                return {};
+            }
             L("} else if (", nn, " > ", ol, ") {");
             ind++;
             if (fv.empty()) {
                 L("gs_abort(GS_E_RESIZEFILL, ", LocArgs(ln), ");");
             } else {
-                if (ak == A_LIMITED)
+                if (ak == A_LIMITED && !c->nobc)
                     L("if (", nn, " > ", LimitedCap(lv), ") gs_abort(GS_E_CAPACITY, ",
                       LocArgs(ln), ");");
                 // The new slots of a resizable are filled through a cursor of
@@ -723,7 +732,7 @@ inline void CodeGen::StoreElemAt(Node *n, TypeExpr *elem, const string &e, const
     else StoreWhole(e, elem, ev);
 }
 
-inline vector<string> CodeGen::EmitPush(vector<Node *> &an, Line ln) {
+inline vector<string> CodeGen::EmitPush(vector<Node *> &an, Line ln, bool nobc) {
     auto lv = RecvLoc(an[0]);
     auto v = ArrayView(lv);
     auto elem = v.elem;
@@ -733,7 +742,8 @@ inline vector<string> CodeGen::EmitPush(vector<Node *> &an, Line ln) {
     if (ak == A_LIMITED) {
         auto nl = T();
         L("int64_t ", nl, " = ", v.len, ";");
-        L("if (", nl, " >= ", LimitedCap(lv), ") gs_abort(GS_E_CAPACITY, ", LocArgs(ln), ");");
+        if (!nobc)
+            L("if (", nl, " >= ", LimitedCap(lv), ") gs_abort(GS_E_CAPACITY, ", LocArgs(ln), ");");
         auto e = T();
         L(CT(elem), " *", e, " = (", CT(elem), " *)(", ElemAddr(v, nl), ");");
         StoreElemAt(an[1], elem, e, ev, ln);
@@ -781,7 +791,7 @@ inline string CodeGen::NewElemResult(const string &e, TypeExpr *elem, const Loc 
     return Snapshot(elem, cat("*", e));
 }
 
-inline void CodeGen::EmitAppend(vector<Node *> &an, Line ln) {
+inline void CodeGen::EmitAppend(vector<Node *> &an, Line ln, bool nobc) {
     auto lv = RecvLoc(an[0]);
     auto v = ArrayView(lv);
     auto elem = v.elem;
@@ -841,8 +851,9 @@ inline void CodeGen::EmitAppend(vector<Node *> &an, Line ln) {
         if (ak == A_LIMITED) {
             ol = T();
             L("int64_t ", ol, " = ", v.len, ";");
-            L("if (", ol, " + ", count, " > ", LimitedCap(lv), ") gs_abort(GS_E_CAPACITY, ",
-              LocArgs(ln), ");");
+            if (!nobc)
+                L("if (", ol, " + ", count, " > ", LimitedCap(lv), ") gs_abort(GS_E_CAPACITY, ",
+                  LocArgs(ln), ");");
             at = ElemAddr(v, ol);
         }
         // The run is a fixed array of the literal's type laid over the slots.
@@ -864,8 +875,9 @@ inline void CodeGen::EmitAppend(vector<Node *> &an, Line ln) {
     if (ak == A_LIMITED) {
         auto ol = T();
         L("int64_t ", ol, " = ", v.len, ";");
-        L("if (", ol, " + ", nn, " > ", LimitedCap(lv), ") gs_abort(GS_E_CAPACITY, ",
-          LocArgs(ln), ");");
+        if (!nobc)
+            L("if (", ol, " + ", nn, " > ", LimitedCap(lv), ") gs_abort(GS_E_CAPACITY, ",
+              LocArgs(ln), ");");
         L(CopyFn(), "(", ElemAddr(v, ol), ", ", se.elems, ", (size_t)(", nn, " * ",
           FixedSize(elem), "));");
         L(v.lenlv, " = (", LenCast(lv), ")(", ol, " + ", nn, ");");

@@ -62,6 +62,7 @@ add_executable(goose
     src/optimize_loops.h
     src/optimize_reassoc.h
     src/bce.h
+    src/loopdep.h
     src/codegen.h
     src/codegen_types.h
     src/codegen_frames.h

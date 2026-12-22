@@ -149,6 +149,9 @@ struct BCE {
     // Reporting: totals plus per-source-line outcomes for --bce-test.
     int idxelided = 0, idxtotal = 0, slelided = 0, sltotal = 0;
     map<pair<int, int>, pair<int, int>> lineout;   // (file, line) -> (elided, kept).
+    // The same for the other checks an operation makes (JudgeAbort).
+    int abelided = 0, abtotal = 0;
+    map<pair<int, int>, pair<int, int>> abortout;
 
     // checkfree (docs/design/index_types.md): no bounds check runs while a
     // checkfree function does. A check belongs to the text it was written in,
@@ -700,6 +703,7 @@ struct BCE {
     set<VarDef *> intvars;    // Integer variables seen (call-kill candidates).
     set<VarDef *> u64ok;      // Local u64 variables proven to stay within [0, i64.max].
     unordered_map<VarDef *, VarDef *> boundarr;   // Immutable array ref -> target var.
+    unordered_map<VarDef *, Node *> boundviews;   // Immutable ref or slice -> its initializer.
     set<VarDef *> wdecl;      // Single-name, initialized declarations.
     set<VarDef *> wbad;       // A write shape that defeats invariant tracking.
     struct WKinds { bool inc = false, dec = false, setw = false; };
@@ -828,8 +832,82 @@ struct BCE {
         int seen = 0;
         bool viable = true;
         vector<int64_t> c;
+        // The pairs of parameters, the lower index first, that some site may
+        // have handed one storage (ArgsApart).
+        set<pair<int, int>> overlap;
     };
     map<FnSpec *, Sites> sites;
+
+    // Whether every call of sp has been analyzed, and nothing reaches it any
+    // other way.
+    bool SitesKnown(FnSpec *sp) {
+        if (!sp || opaquesites.count(sp)) return false;
+        auto sit = sites.find(sp);
+        auto nit = nsites.find(sp);
+        return sit != sites.end() && nit != nsites.end() && sit->second.seen > 0 &&
+               sit->second.seen == nit->second;
+    }
+
+    // Whether the storage of two of this body's parameter classes is never
+    // one: by a `distinct` parameter, a claim every call is checked for
+    // (§7.1), or by what each call passes.
+    bool ClassesApart(VarDef *x, VarDef *y) {
+        auto xi = classparams.find(x), yi = classparams.find(y);
+        if (x == y || !judging || xi == classparams.end() || yi == classparams.end()) return false;
+        auto &ps = judging->sf->params;
+        for (auto &is : { xi->second, yi->second })
+            for (auto i : is) if (i < (int)ps.size() && ps[i].isdistinct) return true;
+        if (!SitesKnown(judging)) return false;
+        auto &over = sites[judging].overlap;
+        for (auto i : xi->second)
+            for (auto j : yi->second)
+                if (over.count({ std::min(i, j), std::max(i, j) })) return false;
+        return true;
+    }
+
+    // The storage v owns or leads to, as UltOf classifies it. An immutable
+    // view is followed through its initializer where UltOf knows it only by
+    // a class of another body, which an inlined parameter keeps.
+    pair<int, VarDef *> StorageOf(VarDef *v) {
+        auto r = UltOf(v);
+        if (r.first != UK_OPAQUE || (r.second && ownclasses.count(r.second))) return r;
+        auto it = boundviews.find(v);
+        if (it == boundviews.end()) return r;
+        auto n = it->second;
+        if (Is<ArrayLit>(n) || Is<StrLit>(n)) return r;
+        return StorageAt(n);
+    }
+
+    // The same for the storage a reference or slice expression leads to.
+    pair<int, VarDef *> StorageAt(Node *n) {
+        if (auto u = Is<Unary>(n); u && u->op == T_BITAND) n = u->child;
+        else if (auto se = Is<SliceExpr>(n)) n = se->obj;
+        for (;;) {
+            if (auto id = Is<Ident>(n))
+                return id->vdef ? StorageOf(id->vdef) : pair<int, VarDef *>(UK_OPAQUE, nullptr);
+            auto d = Is<Dot>(n);
+            auto ix = Is<Index>(n);
+            if ((!d && !ix) || ReadsStoredRef(n)) return { UK_OPAQUE, nullptr };
+            n = d ? d->obj : ix->obj;
+        }
+    }
+
+    // Whether two arguments, references or slices whose evaluation changed
+    // nothing tracked, lead to storage that is never one.
+    bool ArgsApart(Node *x, Node *y) {
+        auto target = [&](Node *n) {
+            if (Is<ArrayLit>(n) || Is<StrLit>(n)) return Target { TG_NONE };
+            auto [k, u] = StorageAt(n);
+            return UltTarget(k, u);
+        };
+        auto a = target(x), b = target(y);
+        if (a.kind == TG_NONE || b.kind == TG_NONE) return true;
+        if (a.kind == TG_OPAQUE || b.kind == TG_OPAQUE) return false;
+        if (a.kind == TG_CLASS && b.kind == TG_CLASS) return ClassesApart(a.v, b.v);
+        if (a.kind == TG_CLASS) std::swap(a, b);
+        if (b.kind == TG_CLASS) return a.kind == TG_OWN && ownclasses.count(b.v);
+        return a.v != b.v;
+    }
 
     // ------------------------------------------------------------------
     // Index and bound types (§3.11). A value of one is below its array's
@@ -1988,13 +2066,16 @@ struct BCE {
         return q;
     }
 
+    bool NonNegTerm(const Term &t) {
+        return t.ok && CmpAdmissible(t) && Query(Zero(), t.b, t.off);
+    }
+
     // Whether an integer expression is provably nonnegative: its term, or a
     // difference `a - b` the facts order (`b <= a`) with `b >= 0`, which
     // then lies in [0, a] and cannot have wrapped. Every term must be the
     // value the machine computed, not one a release build wrapped (§6.2).
     bool NonNeg(Node *n) {
-        auto t = TermOf(n);
-        if (t.ok && CmpAdmissible(t) && Query(Zero(), t.b, t.off)) return true;
+        if (NonNegTerm(TermOf(n))) return true;
         auto b = Is<Binary>(n);
         if (!b || b->op != T_MINUS || effectfulterms.count(b)) return false;
         if (!MachineInt(OpType(b))) return false;
@@ -2007,17 +2088,23 @@ struct BCE {
     // divisor of at least 1, computes the same unsigned and can neither
     // divide by zero nor overflow: codegen emits it so (Binary::nonneg), and
     // the C compiler need not prove the sign itself.
+    // An unsigned `/` or `%` needs only the divisor's half.
     void JudgeUnsigned(Binary *b) {
         if (mode != M_JUDGE || effectfulterms.count(b)) return;
         auto t = OpType(b);
-        if (!t || t->kind != TY_INT || t->intstorage == IS_VARINT || IsUnsigned(t->intstorage))
-            return;
-        if (!NonNeg(b->left)) return;
+        if (!t || t->kind != TY_INT || t->intstorage == IS_VARINT) return;
+        auto uns = IsUnsigned(t->intstorage);
         if (b->op != T_SHR) {
-            auto rt = TermOf(b->right);
-            if (!rt.ok || !CmpAdmissible(rt) || !Query(Zero(), rt.b, SatSub(rt.off, 1))) return;
-        }
-        b->nonneg = true;
+            b->posdiv = PosDivisor(b->right);
+            if (!b->posdiv) return;
+        } else if (uns) return;
+        b->nonneg = uns || NonNeg(b->left);
+    }
+
+    // Whether the divisor n is at least 1.
+    bool PosDivisor(Node *n) {
+        auto rt = TermOf(n);
+        return rt.ok && CmpAdmissible(rt) && Query(Zero(), rt.b, SatSub(rt.off, 1));
     }
 
     // A numeric cast whose value is inside the target's range is the
@@ -2765,6 +2852,16 @@ struct BCE {
         auto record = [&](FnSpec *sp) {
             auto &S = sites[sp];
             S.seen++;
+            // A coroutine's own variables lie in its frame, which an argument
+            // may name whole.
+            auto unknown = moved || !judging || judging->sf->iscoro;
+            for (size_t j = 1; j < sp->params.size(); j++)
+                for (size_t i = 0; i < j; i++) {
+                    auto it = sp->params[i]->type, jt = sp->params[j]->type;
+                    if (!it || !jt || !IsRefOrSlice(it) || !IsRefOrSlice(jt)) continue;
+                    if (unknown || j >= an.size() || !ArgsApart(an[i], an[j]))
+                        S.overlap.insert({ (int)i, (int)j });
+                }
             if (!S.viable) return;
             auto &bases = InterfaceOf(sp).bases;
             auto n = (int)bases.size();
@@ -2806,12 +2903,9 @@ struct BCE {
     // about its parameters -- once every site has been analyzed, and only
     // when nothing reaches it any other way.
     void SeedEntryFacts(FnSpec *sp) {
-        if (opaquesites.count(sp)) return;
-        auto sit = sites.find(sp);
-        auto nit = nsites.find(sp);
-        if (sit == sites.end() || nit == nsites.end()) return;
-        auto &S = sit->second;
-        if (!S.viable || S.seen == 0 || S.seen != nit->second) return;
+        if (!SitesKnown(sp)) return;
+        auto &S = sites[sp];
+        if (!S.viable) return;
         auto &bases = InterfaceOf(sp).bases;
         auto n = (int)bases.size();
         vector<Base> bs(n);
@@ -3350,6 +3444,39 @@ struct BCE {
         CheckedFacts(xt, lent, slack);
     }
 
+    // The outcome for the other checks of an operation: `ok`, that none of
+    // them can fail (Call::nobc).
+    void JudgeAbort(Call *c, bool ok) {
+        if (mode != M_JUDGE || probing) return;
+        abtotal++;
+        if (ok) { c->nobc = true; abelided++; }
+        auto &e = abortout[{ c->line.fileidx, c->line.line }];
+        if (ok) e.first++;
+        else e.second++;
+    }
+
+    // Whether t lies in [0, the capacity of the limited array at rn].
+    bool WithinCap(Node *rn, const Term &t) {
+        auto pid = PlaceOf(rn);
+        auto cap = pid >= 0 ? places[pid].cap : -1;
+        return cap >= 0 && t.ok && CmpAdmissible(t) && Query(t.b, Zero(), SatSub(cap, t.off));
+    }
+
+    // Whether the limited array at rn, of length len, has room for n more.
+    bool RoomFor(Node *rn, const Term &len, const Term &n) {
+        auto pid = PlaceOf(rn);
+        auto cap = pid >= 0 ? places[pid].cap : -1;
+        if (cap < 0 || !len.ok || !n.ok) return false;
+        auto li = BoundsOf(len), ni = BoundsOf(n);
+        return li.ok && ni.ok && SatAdd(li.hi, ni.hi) <= cap;
+    }
+
+    static bool IsLimited(Node *rn) {
+        auto t = rn->exprtype;
+        if (t && t->kind == TY_REF) t = t->ref->sub;
+        return t && t->kind == TY_ARRAY && t->arr->akind == A_LIMITED;
+    }
+
     // ------------------------------------------------------------------
     // checkfree: why a check stayed, in the terms of the analysis's known
     // limits (docs/implementation.md §9.1).
@@ -3551,31 +3678,26 @@ struct BCE {
     // have changed tracked state (the caller checks HasKillEffects), since
     // the comparisons ran against pre-kill values otherwise.
 
-    void CondFacts(Node *c, bool truth) {
-        if (mode == M_KILLS) return;
-        if (auto u = Is<Unary>(c); u && u->op == T_NOT) { CondFacts(u->child, !truth); return; }
-        auto b = Is<Binary>(c);
-        if (!b) return;
-        if ((b->op == T_ANDAND && truth) || (b->op == T_OROR && !truth)) {
-            CondFacts(b->left, truth);
-            CondFacts(b->right, truth);
-            return;
-        }
-        auto op = b->op;
+    // The comparison b makes where its outcome is `truth`, as an operator
+    // between the terms of its operands; false where it is none, or compares
+    // values the terms may not equal.
+    bool CmpTerms(Binary *b, bool truth, TType &op, Term &lt, Term &rt) {
+        op = b->op;
         if (op != T_LT && op != T_GT && op != T_LTEQ && op != T_GTEQ && op != T_EQ &&
             op != T_NEQ)
-            return;
+            return false;
         auto ltype = b->left->exprtype, rtype = b->right->exprtype;
         auto u64cmp = ltype && rtype && ltype->kind == TY_INT && rtype->kind == TY_INT &&
                       ltype->intstorage == IS_U64 && rtype->intstorage == IS_U64;
-        if (!u64cmp && (!MachineInt(ltype) || !MachineInt(rtype))) return;
+        if (!u64cmp && (!MachineInt(ltype) || !MachineInt(rtype))) return false;
         readingcond = true;
-        auto lt = TermOf(b->left), rt = TermOf(b->right);
+        lt = TermOf(b->left);
+        rt = TermOf(b->right);
         readingcond = false;
-        if (!lt.ok || !rt.ok || !CmpAdmissible(lt) || !CmpAdmissible(rt)) return;
+        if (!lt.ok || !rt.ok || !CmpAdmissible(lt) || !CmpAdmissible(rt)) return false;
         if (u64cmp && (!NoWrap(lt, IS_U64) || !NoWrap(rt, IS_U64) ||
                        !Query(Zero(), lt.b, lt.off) || !Query(Zero(), rt.b, rt.off)))
-            return;
+            return false;
         if (!truth) {
             switch (op) {
                 case T_LT:   op = T_GTEQ; break;
@@ -3586,6 +3708,50 @@ struct BCE {
                 default:     op = T_EQ; break;
             }
         }
+        return true;
+    }
+
+    // Whether the condition c, which changes nothing tracked, comes out as
+    // `truth` in this state.
+    bool CondProven(Node *c, bool truth) {
+        if (auto bl = Is<BoolLit>(c)) return bl->val == truth;
+        if (auto u = Is<Unary>(c); u && u->op == T_NOT) return CondProven(u->child, !truth);
+        auto b = Is<Binary>(c);
+        if (!b) return false;
+        if (b->op == T_ANDAND || b->op == T_OROR) {
+            auto both = (b->op == T_ANDAND) == truth;
+            auto l = CondProven(b->left, truth);
+            return both ? l && CondProven(b->right, truth) : l || CondProven(b->right, truth);
+        }
+        TType op;
+        Term lt, rt;
+        if (!CmpTerms(b, truth, op, lt, rt)) return false;
+        auto le = [&](const Term &x, const Term &y, int64_t d) {   // x <= y + d.
+            return Query(x.b, y.b, SatAdd(SatSub(y.off, x.off), d));
+        };
+        switch (op) {
+            case T_LT:   return le(lt, rt, -1);
+            case T_LTEQ: return le(lt, rt, 0);
+            case T_GT:   return le(rt, lt, -1);
+            case T_GTEQ: return le(rt, lt, 0);
+            case T_EQ:   return le(lt, rt, 0) && le(rt, lt, 0);
+            default:     return le(lt, rt, -1) || le(rt, lt, -1);
+        }
+    }
+
+    void CondFacts(Node *c, bool truth) {
+        if (mode == M_KILLS) return;
+        if (auto u = Is<Unary>(c); u && u->op == T_NOT) { CondFacts(u->child, !truth); return; }
+        auto b = Is<Binary>(c);
+        if (!b) return;
+        if ((b->op == T_ANDAND && truth) || (b->op == T_OROR && !truth)) {
+            CondFacts(b->left, truth);
+            CondFacts(b->right, truth);
+            return;
+        }
+        TType op;
+        Term lt, rt;
+        if (!CmpTerms(b, truth, op, lt, rt)) return;
         auto le = [&](const Term &x, const Term &y, int64_t d) {   // x <= y + d.
             AddFactB(x.b, y.b, SatAdd(SatSub(y.off, x.off), d));
         };
@@ -4074,6 +4240,7 @@ struct BCE {
         intvars.clear();
         u64ok.clear();
         boundarr.clear();
+        boundviews.clear();
         wdecl.clear();
         wbad.clear();
         wkinds.clear();
@@ -4388,6 +4555,13 @@ struct BCE {
     // --bce-test: verify `// bce:elide` and `// bce:keep` source annotations
     // (every check on such a line must have the annotated outcome).
 
+    // The loops judged for independent iterations (LoopDeps), with what refused
+    // each that is not: `sp` null in a global initializer.
+    struct LoopVerdict { FnSpec *sp; ForLoop *f; string why; };
+    vector<LoopVerdict> loops;
+    map<pair<int, int>, pair<int, int>> loopout;   // (file, line) -> (independent, not).
+    void JudgeLoop(ForLoop *f);
+
     int VerifyAnnotations() {
         auto fails = 0;
         for (size_t fi = 0; fi < ast.sources.size(); fi++) {
@@ -4398,22 +4572,22 @@ struct BCE {
                 auto eol = src.find('\n', pos);
                 auto len = (eol == string::npos ? src.size() : eol) - pos;
                 auto sv = string_view(src).substr(pos, len);
-                auto want = 0;
-                if (sv.find("bce:elide") != string_view::npos) want = 1;
-                else if (sv.find("bce:keep") != string_view::npos) want = 2;
-                if (want) {
-                    auto it = lineout.find({ (int)fi, line });
-                    auto el = it == lineout.end() ? 0 : it->second.first;
-                    auto kp = it == lineout.end() ? 0 : it->second.second;
-                    auto ok = want == 1 ? el > 0 && kp == 0 : kp > 0 && el == 0;
-                    if (!ok) {
-                        fprintf(stderr,
-                                "bce-test: %s:%d: annotated %s, but %d elided / %d kept\n",
-                                ast.sources[fi].first.c_str(), line,
-                                want == 1 ? "bce:elide" : "bce:keep", el, kp);
-                        fails++;
-                    }
-                }
+                auto verify = [&](const char *elide, const char *keep, const auto &out) {
+                    auto want = sv.find(elide) != string_view::npos  ? elide
+                                : sv.find(keep) != string_view::npos ? keep
+                                                                     : nullptr;
+                    if (!want) return;
+                    auto it = out.find({ (int)fi, line });
+                    auto el = it == out.end() ? 0 : it->second.first;
+                    auto kp = it == out.end() ? 0 : it->second.second;
+                    if (want == elide ? el > 0 && kp == 0 : kp > 0 && el == 0) return;
+                    fprintf(stderr, "bce-test: %s:%d: annotated %s, but %d elided / %d kept\n",
+                            ast.sources[fi].first.c_str(), line, want, el, kp);
+                    fails++;
+                };
+                verify("bce:elide", "bce:keep", lineout);
+                verify("abort:elide", "abort:keep", abortout);
+                verify("indep:yes", "indep:no", loopout);
                 if (eol == string::npos) break;
                 pos = eol + 1;
                 line++;
@@ -4514,6 +4688,8 @@ inline void VarDecl::BceMark(BCE &b) {
         auto d = defs[0];
         b.wdecl.insert(d);
         auto init = inits[0];
+        if (!d->isvar && !d->componentowner && d->type && IsRefOrSlice(d->type))
+            b.boundviews[d] = init;
         if (auto u = Is<Unary>(init); u && u->op == T_BITAND) init = u->child;
         if (auto id = Is<Ident>(init); id && id->vdef && id->vdef != d &&
             !id->vdef->componentowner && d->type && !d->isvar && d->type->kind == TY_REF &&
@@ -4779,11 +4955,20 @@ inline bool Call::BceWalk(BCE &b) {
                 else b.KillArgStorage(rn);
                 break;
             case B_PUSH:
+                if (b.mode == BCE::M_JUDGE && BCE::IsLimited(rn)) {
+                    auto lt = recvmoved ? BCE::Term {} : b.LenTermOf(rn);
+                    if (lt.ok) lt.off++;
+                    b.JudgeAbort(this, b.WithinCap(rn, lt));
+                }
                 if (recvmoved) b.GrowShrinkKill(rn, 0);
                 else b.GrowShrinkKill(rn, 1, 1);
                 break;
             case B_APPEND: {
                 auto st = arg0 ? b.LenTermOf(arg0) : BCE::Term {};
+                if (b.mode == BCE::M_JUDGE && BCE::IsLimited(rn)) {
+                    auto lt = recvmoved ? BCE::Term {} : b.LenTermOf(rn);
+                    b.JudgeAbort(this, b.RoomFor(rn, lt, st));
+                }
                 if (recvmoved) b.GrowShrinkKill(rn, 0);
                 else b.GrowShrinkKill(rn, 1, st.ok && st.b.kind == BCE::BK_ZERO ? st.off
                                                                                : INT64_MIN);
@@ -4811,9 +4996,9 @@ inline bool Call::BceWalk(BCE &b) {
                 // and the new one is exactly one less. Where the facts already
                 // put the length at one or more, that check cannot fire.
                 auto lt = b.mode == BCE::M_KILLS || !rn ? BCE::Term {} : b.LenTermOf(rn);
-                if (b.mode == BCE::M_JUDGE && lt.ok &&
-                    b.Query(BCE::Zero(), lt.b, BCE::SatSub(lt.off, 1)))
-                    nobc = true;
+                if (b.mode == BCE::M_JUDGE)
+                    b.JudgeAbort(this, lt.ok &&
+                                       b.Query(BCE::Zero(), lt.b, BCE::SatSub(lt.off, 1)));
                 b.GrowShrinkKill(rn, -1, -1);
                 if (lt.ok && lt.b.kind != BCE::BK_ZERO)
                     b.AddFactB(BCE::Zero(), lt.b, lt.off - 1);
@@ -4828,6 +5013,9 @@ inline bool Call::BceWalk(BCE &b) {
                 auto lt = fresh ? b.LenTermOf(rn) : BCE::Term {};
                 auto nt = fresh ? b.TermOf(arg0) : BCE::Term {};
                 auto k = nt.ok && nt.b.kind == BCE::BK_ZERO && nt.off >= 0 ? nt.off : -1;
+                if (b.mode == BCE::M_JUDGE)
+                    b.JudgeAbort(this, lt.ok && b.NonNegTerm(nt) &&
+                                       b.Query(nt.b, lt.b, BCE::SatSub(lt.off, nt.off)));
                 b.GrowShrinkKill(rn, -1, k >= 0 ? -k : INT64_MIN);
                 b.CheckedFacts(nt, lt, 0);
                 break;
@@ -4843,13 +5031,24 @@ inline bool Call::BceWalk(BCE &b) {
                 auto countmoved = ai < argsgen.size() && argsgen[ai] != b.nextgen;
                 auto nt = b.mode == BCE::M_KILLS || countmoved || recvmoved ? BCE::Term {}
                                                                             : b.TermOf(arg0);
+                if (b.mode == BCE::M_JUDGE) {
+                    // Without a fill value it only shrinks.
+                    auto lt = recvmoved || countmoved ? BCE::Term {} : b.LenTermOf(rn);
+                    auto fill = args.size() > ai + 1;
+                    b.JudgeAbort(this, b.NonNegTerm(nt) &&
+                                       (fill || (lt.ok && b.Query(nt.b, lt.b,
+                                                                  BCE::SatSub(lt.off, nt.off)))) &&
+                                       (!fill || !BCE::IsLimited(rn) || b.WithinCap(rn, nt)));
+                }
                 auto pid = b.GrowShrinkKill(rn, 0);
                 if (pid >= 0) b.ExactLenIs(pid, nt);
                 break;
             }
             case B_ASSERT: {
                 auto cond = FirstArg();
-                if (b.mode != BCE::M_KILLS && !b.HasKillEffects(cond)) b.CondFacts(cond, true);
+                auto killfree = b.mode != BCE::M_KILLS && !b.HasKillEffects(cond);
+                b.JudgeAbort(this, killfree && b.mode == BCE::M_JUDGE && b.CondProven(cond, true));
+                if (killfree) b.CondFacts(cond, true);
                 // A statically false assertion ends the path.
                 if (auto bl = Is<BoolLit>(cond); bl && !bl->val) return false;
                 break;
@@ -5223,6 +5422,7 @@ inline bool ForLoop::BceWalk(BCE &b) {
     if (lanes) b.OpenLanes(this, lanecands, laneinside, iv);
     b.Walk(body);
     if (lanes) b.lanerecs.pop_back();
+    b.JudgeLoop(this);
     b.flow = std::move(exitf);
     b.loopdepth--;
     if (!pushpids.empty()) {

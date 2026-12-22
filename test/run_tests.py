@@ -1913,6 +1913,24 @@ def main():
         elif r.check_loop_shapes(cfile.read_text()):
             r.ok(f"loop shapes {f.name}")
     r.show_task(loop_shapes)
+    # The loops found independent give the same run backwards, and are told to
+    # the C compiler.
+    def independent_loops():
+        f = HERE / "optimizer" / "loop_indep.goose"
+        want = (HERE / "expected" / "loop_indep.out").read_text()
+        cfile = gendir / "loop_indep-shapes.c"
+        for level in ("-O0", "-O1", "-O2"):
+            code, out, err = r.goose(level, "--jit", "--reverse-independent", f)
+            if code != 0 or out != want:
+                r.fail(f"independent loops {level} reversed", out + err)
+            else:
+                r.ok(f"independent loops {level} reversed")
+        code, out, err = r.goose("-O1", "-o", cfile, f)
+        if code != 0 or not re.search(r"^ *GS_INDEP_LOOP$", cfile.read_text(), re.M):
+            r.fail("independent loops in C", out + err)
+        else:
+            r.ok("independent loops in C")
+    r.show_task(independent_loops)
     # A shared partition is checked once before the fork or lane loop.
     # The worker uses that check at both calls and still checks each k.
     def chunk_at_checks():

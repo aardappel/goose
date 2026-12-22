@@ -3594,6 +3594,7 @@ struct Spmd {
     void Assert(Call *c, const string &m) {
         auto an = c->ArgNodes();
         auto ok = ToMask(Gen(an[0], m));
+        if (c->nobc && !cg.spmdcheck) return;
         auto bad = AndNot(m, ok);
         L("if (", Any(bad), ") gs_abort(GS_E_ASSERT, ", cg.LocArgs(c->line), ");");
     }

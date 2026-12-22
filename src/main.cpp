@@ -29,6 +29,7 @@
 #include "optimize_loops.h"
 #include "optimize_reassoc.h"
 #include "bce.h"
+#include "loopdep.h"
 #include "codegen.h"
 #include "codegen_types.h"
 #include "codegen_frames.h"
@@ -1094,6 +1095,10 @@ Options:
   --bce-test            Verify the `// bce:elide` and `// bce:keep` annotations.
   --unsafe-no-rf-check  Leave out the checks after calls that a `return ...
                         from` can pass through: unsound, for pricing them only.
+  --reverse-independent
+                        Run each loop whose iterations the compiler found
+                        independent from the last to the first, which gives the
+                        same output where it was right.
   --no-copy-elision     Copy every argument and result of a fixed struct over
                         256 bytes, which the C otherwise often shares: a
                         reference the same program must print the same with.
@@ -1632,6 +1637,7 @@ int Main(int argc, char **argv) {
     auto nocgen = false;
     auto roundtrip = false, multitest = false;
     auto nobce = false, bcetest = false, bcelines = false, norfcheck = false;
+    auto reverseindep = false;
     auto simdreport = false;
     // --simd: the instruction-set level the program is built for and the
     // highest it has versions for (ParseSimdLevels).
@@ -1701,6 +1707,7 @@ int Main(int argc, char **argv) {
             jsondiag = how == "json";
         }
         else if (arg == "--no-bce") nobce = true;
+        else if (arg == "--reverse-independent") reverseindep = true;
         else if (arg == "--bce-test") bcetest = true;
         else if (arg == "--bce-lines") bcelines = true;
         else if (arg == "--simd-report") simdreport = true;
@@ -2075,8 +2082,10 @@ int Main(int argc, char **argv) {
         BCE bce(ast);
         if (!nobce) {
             bce.RunAll();
-            if (stats) fprintf(msgs, "bce: elided %d/%d index and %d/%d slice checks\n",
-                    bce.idxelided, bce.idxtotal, bce.slelided, bce.sltotal);
+            if (stats) fprintf(msgs, "bce: elided %d/%d index and %d/%d slice checks, "
+                    "%d/%d other checks\n",
+                    bce.idxelided, bce.idxtotal, bce.slelided, bce.sltotal,
+                    bce.abelided, bce.abtotal);
             if (!bce.checkfreefails.empty()) throw bce.CheckfreeError();
         } else {
             for (auto sf : ast.functions)
@@ -2093,6 +2102,13 @@ int Main(int argc, char **argv) {
                 fprintf(msgs, "bce-line: %s:%d: %d elided, %d kept\n",
                         ast.sources[where.first].first.c_str(), where.second,
                         counts.first, counts.second);
+        if (bcelines)
+            for (auto &l : bce.loops)
+                fprintf(msgs, "loop-line: %s:%d: %s\n",
+                        ast.sources[l.f->line.fileidx].first.c_str(), l.f->line.line,
+                        l.why.empty() ? "independent" : l.why.c_str());
+        if (reverseindep)
+            for (auto &l : bce.loops) l.f->backwards = l.f->indep;
         if (bcetest) {
             auto fails = bce.VerifyAnnotations();
             if (fails) {

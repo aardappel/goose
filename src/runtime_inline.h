@@ -470,6 +470,20 @@ R"GSRT(/* Whether level lv is built above the baseline, and whether a function h
 #else
 #define GS_SIMD_LOOP
 #endif
+/* The same of a loop nobody marked, whose iterations the compiler found
+   independent: a statement of it, and no request to vectorize. Clang's
+   pragma is both, and overrides a cost model that is often right about a
+   loop nobody asked lanes of, so there the loop is as any other; it tests
+   for overlap at run time instead. */
+#if defined(__clang__) || defined(__TINYC__)
+#define GS_INDEP_LOOP
+#elif defined(__GNUC__)
+#define GS_INDEP_LOOP _Pragma("GCC ivdep")
+#elif defined(_MSC_VER)
+#define GS_INDEP_LOOP __pragma(loop(ivdep))
+#else
+#define GS_INDEP_LOOP
+#endif
 
 )GSRT"
 R"GSRT(#if GS_SIMD >= 1

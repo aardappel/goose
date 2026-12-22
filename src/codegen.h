@@ -1583,11 +1583,14 @@ struct CodeGen {
     bool Dupable(Node *n);
     int BlockSize(ForLoop *f);
     // A loop's C header, under the independence pragma where the loop is a
-    // `simd for` emitted in place (§11.3).
+    // `simd for` emitted in place (§11.3), and under the assertion alone
+    // where nobody asked for lanes (ForLoop::indep).
     string SimdHead(const ForLoop *f, const string &header) {
-        if (!(f->par & PF_SIMD) || (f->par & PF_PAR)) return header;
-        fnsimd = std::max(fnsimd, SL_CC);
-        return cat("GS_SIMD_LOOP\n", string((size_t)ind * 4, ' '), header);
+        auto marked = (f->par & PF_SIMD) && !(f->par & PF_PAR);
+        if (!marked && !f->indep) return header;
+        if (marked) fnsimd = std::max(fnsimd, SL_CC);
+        return cat(marked ? "GS_SIMD_LOOP\n" : "GS_INDEP_LOOP\n",
+                   string((size_t)ind * 4, ' '), header);
     }
     // The integer reductions of a marked loop (§11.3) whose variables this
     // function reaches through a pointer, a captured variable of a nested
@@ -1834,12 +1837,12 @@ struct CodeGen {
     RzDest OpenRzDest(TypeExpr *t, Dst d0, Line ln, const char *what);
     void CloseRzDest(RzDest &rd, const string &count);
     string NewElemResult(const string &e, TypeExpr *elem, const Loc &lv, Line ln);
-    vector<string> EmitPush(vector<Node *> &an, Line ln);
+    vector<string> EmitPush(vector<Node *> &an, Line ln, bool nobc);
     string ElemValue(Node *n, TypeExpr *elem);
     void StoreElemAt(Node *n, TypeExpr *elem, const string &e, const string &ev, Line ln);
     bool CheckFillBytes(Node *n, TypeExpr *t, int &byte);
     bool UniformFillByte(Node *n, TypeExpr *t, int &byte);
-    void EmitAppend(vector<Node *> &an, Line ln);
+    void EmitAppend(vector<Node *> &an, Line ln, bool nobc);
     vector<string> EmitAlloc(Call *c, vector<Node *> &an, Line ln);
     vector<string> EmitSlicePool(Call *c, vector<Node *> &an, Line ln);
     string SpanArgs(const Loc &lv);

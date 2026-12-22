@@ -1134,10 +1134,13 @@ NODE(Binary)
     int8_t specidx = 0;
     bool litfloat = false;      // Filled by typecheck: its value is a Val::litfloat.
     bool flexint = false;       // Filled by typecheck: its value is a Val::flexint.
-    // Filled by BCE (bce.h) for a signed `/`, `%` or `>>`: the left operand
-    // is provably nonnegative and a divisor provably positive, so codegen
+    // Filled by BCE (bce.h) for a `/`, `%` or `>>`: the left operand is
+    // provably nonnegative and a divisor provably positive, so codegen
     // computes it unsigned, with no zero or overflow check to make.
     bool nonneg = false;
+    // Filled by BCE for a `/` or `%`: the divisor is provably positive, so
+    // the operation cannot abort.
+    bool posdiv = false;
     Binary(Line l, TType _op, Node *_l, Node *_r) : Node(l, NKind), op(_op), left(_l), right(_r) {}
 NODE_END
 
@@ -1210,8 +1213,10 @@ NODE(Call)
     // chunk_at at the index of a marked loop, on a captured array, with
     // the same partition in every iteration (§11.3).
     bool ownedchunk = false;
-    // pop: the array is provably non-empty here (bce.h); codegen omits the
-    // emptiness check.
+    // An operation that may abort, where BCE proved that it does not: pop and
+    // pop_n of no more than the array holds, resize to a length it can take,
+    // push and append within a limited array's capacity, an assert that
+    // holds. Codegen omits the check.
     bool nobc = false;
     TypeExpr *qtype = nullptr;  // qlimit<T>: T, which names the queue (§11.2).
     const string *shaderblob = nullptr;  // embed_shader's compiled blob or embed_file's bytes, in Ast::shaders.
@@ -1444,6 +1449,11 @@ NODE(ForLoop)
     // always equals it.
     int64_t lenbound = -1;
     bool lenexact = false;
+    // Set by BCE for an unmarked loop whose iterations it found independent
+    // in memory (LoopDeps), which codegen tells the C compiler. `backwards`:
+    // it runs from its last iteration to its first instead, which gives the
+    // same where that is true (--reverse-independent).
+    bool indep = false, backwards = false;
     // Set by the optimizer's loop shaping (optimize_loops.h); codegen uses
     // them where the iteration count is fixed at entry and the body can be
     // emitted twice (CodeGen::Dupable). `stripk`: the counter starts at 0

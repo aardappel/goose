@@ -602,7 +602,7 @@ inline string CodeGen::DivQ(const string &ct, const string &q, const string &div
 // are, converted by its parameters; an infix operator takes lx and rx, by
 // default l and r cast to t, which realizes the implicit widening of
 // operands the typechecker unified without converting them. `nonneg`: a
-// signed `/`, `%` or `>>` computed unsigned (Binary::nonneg).
+// `/`, `%` or `>>` computed unsigned and unchecked (Binary::nonneg).
 inline string CodeGen::ArithX(TType op, TypeExpr *t, const string &l, const string &r, Line line,
                               bool nonneg, string lx, string rx) {
     assert(t->kind == TY_FLT || (t->kind == TY_INT && t->intstorage != IS_VARINT));
@@ -641,6 +641,8 @@ inline string CodeGen::ArithX(TType op, TypeExpr *t, const string &l, const stri
         case T_MUL:   return cat("gs_mul_", sfx, "(", l, ", ", r, OvfLocArgs(s, line), ")");
         case T_DIV: case T_MOD:
             if (!nonneg) return DivX(op == T_DIV, s, l, r, line);
+            if (IsUnsigned(s))
+                return DivQ(ct, cat("(", ct, ")(", lx, op == T_DIV ? " / " : " % ", rx, ")"), r);
             return DivQ(ct, cat("(", ct, ")((uint64_t)(", lx, op == T_DIV ? ") / " : ") % ",
                                 "(uint64_t)(", rx, "))"), r);
         case T_BITAND: return cat("(", ct, ")(", lx, " & ", rx, ")");
