@@ -1703,6 +1703,14 @@ inline bool TypeCheck::KeepsClasses(FnSpec *spec, vector<RootArg> &args,
 // Specialization: find or create the FnSpec for a resolved call and
 // check its body (once) in call-graph order.
 
+inline void TypeCheck::CheckDistinctParam(const SFunction *sf, size_t i, TypeExpr *pt) {
+    auto &p = sf->params[i];
+    if (p.isdistinct && !IsRefOrSlice(pt) && !HoldsPlainRef(pt))
+        Error(p.line, cat("parameter ", p.name, " of ", sf->name,
+                          " is distinct, but its type holds no reference or slice: "
+                          "there is no storage to tell apart (§7.1)"));
+}
+
 inline FnSpec *TypeCheck::GetOrCreateSpec(MatchInfo &mi, vector<Val> &argvals, Node *callnode) {
     auto sf = mi.sf;
     if (sf->brokensig) throw Abandoned {};
@@ -1832,10 +1840,6 @@ inline FnSpec *TypeCheck::GetOrCreateSpec(MatchInfo &mi, vector<Val> &argvals, N
     for (size_t i = 0; i < mi.paramtypes.size() && i < sf->params.size(); i++) {
         if (!sf->params[i].isdistinct) continue;
         auto &pn = sf->params[i].name;
-        if (!IsRefOrSlice(mi.paramtypes[i]) && !HoldsPlainRef(mi.paramtypes[i]))
-            Error(callnode, cat("parameter ", pn, " of ", sf->name, " is distinct, but its type "
-                                "holds no reference or slice: there is no storage to tell "
-                                "apart (§7.1)"));
         auto r = argroots[i];
         if (!r) continue;
         for (size_t j = 0; j < mi.paramtypes.size(); j++) {
@@ -3139,6 +3143,7 @@ inline void TypeCheck::CheckExternSpec(FnSpec *spec) {
                                          " needs a type"));
         auto pt = spec->argtypes[i];
         ValidateType(pt, sf->line, VT_PARAM);
+        CheckDistinctParam(sf, i, pt);
         string why;
         // A linear value crosses as its bits: the obligation is C's from there.
         auto shape = ast.BorrowedOf(pt);
@@ -3525,6 +3530,7 @@ inline void TypeCheck::CheckSpecBodyOnce(FnSpec *spec, vector<Val> *argvals, Lin
         auto &p = sf->params[i];
         auto pt = spec->argtypes[i];
         ValidateType(pt, sf->line, VT_PARAM);
+        CheckDistinctParam(sf, i, pt);
         auto vd = NewVar(p.name, pt, p.line.line ? p.line : sf->line, p.isvar,
                          i < oldparams.size() ? oldparams[i] : nullptr);
         vd->isparam = true;
