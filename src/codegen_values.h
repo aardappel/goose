@@ -570,12 +570,16 @@ inline string CodeGen::DivX(bool div, IntStorage s, const string &l, const strin
     };
     auto a = pure(l), b = pure(r);
     auto ct = IntCT(s);
-    if (div) return DivQ(ct, cat("gs_div_", IntSfx(s), "(", a, ", ", b, ", ", LocArgs(line), ")"), r);
+    // A literal divisor other than zero fails no check.
+    auto literal = !b.empty() && b.find_first_not_of("0123456789uUlL") == string::npos &&
+                   b.find_first_of("123456789") != string::npos;
+    auto loc = literal ? DebugLocArgs(line) : LocArgs(line, AB_DIVISION);
+    if (div) return DivQ(ct, cat("gs_div_", IntSfx(s), "(", a, ", ", b, ", ", loc, ")"), r);
     if (IsUnsigned(s))
-        return DivQ(ct, cat("gs_mod_", IntSfx(s), "(", a, ", ", b, ", ", LocArgs(line), ")"), r);
+        return DivQ(ct, cat("gs_mod_", IntSfx(s), "(", a, ", ", b, ", ", loc, ")"), r);
     auto t = T();
     L("int64_t ", t, ";");
-    return DivQ(ct, cat("gs_mod_", IntSfx(s), "(", t, ", ", a, ", ", b, ", ", LocArgs(line), ")"), r);
+    return DivQ(ct, cat("gs_mod_", IntSfx(s), "(", t, ", ", a, ", ", b, ", ", loc, ")"), r);
 }
 
 // C compiler bug workaround [clang-uniform-division] (test/cc_bugs/README.md).
@@ -718,7 +722,7 @@ inline CodeGen::Loc CodeGen::IndexLoc(Loc lv, Node *idxnode, Line ln, bool nobc)
     auto statlen = lv.t->kind == TY_ARRAY && lv.t->arr->akind == A_FIXED
                        ? ArrSize(lv.t->arr) : -1;
     if (nobc || (il && statlen >= 0 && il->val >= 0 && il->val < statlen)) ix = idx;
-    else ix = cat("GS_IDX((int64_t)(", idx, "), ", v.len, ", ", LocArgs(ln), ")");
+    else ix = cat("GS_IDX((int64_t)(", idx, "), ", v.len, ", ", LocArgs(ln, AB_INDEX), ")");
     if (v.typedelems) {
         Loc r;
         r.t = v.elem;
@@ -1185,7 +1189,7 @@ inline void CodeGen::CopyIntoLimited(Loc lv, TypeExpr *et, Line ln, const string
     auto nn = T();
     L("int64_t ", nn, " = ", v.len, ";");
     L("if (", nn, " > ", ArrSize(et->arr),
-      ") gs_abort(GS_E_CAPACITY, ", LocArgs(ln), ");");
+      ") gs_abort(GS_E_CAPACITY, ", LocArgs(ln, AB_CAPACITY), ");");
     L(overlap ? "gs_memmove" : CopyFn(), "(", dst, ".e, ", v.elems, ", (size_t)(", nn, " * ",
       FixedSize(et->arr->sub), "));");
     L(dst, ".len = (", IntCT(LenStore(et->arr)), ")", nn, ";");
@@ -2145,7 +2149,7 @@ inline string CodeGen::GenSlice(SliceExpr *se, const string &into) {
     L("int64_t ", hiv, " = ", hi, ";");
     if (!se->nobc)
         L("if (", lov, " < 0 || ", hiv, " < ", lov, " || ", hiv, " > ", lenv,
-          ") gs_abort(GS_E_SLICE, ", LocArgs(se->line), ");");
+          ") gs_abort(GS_E_SLICE, ", LocArgs(se->line, AB_SLICE), ");");
     // Adapted contexts (slice constructing an array) leave an array
     // exprtype on the node; the slice value's own type comes from the
     // source element.

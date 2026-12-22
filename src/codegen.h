@@ -351,7 +351,17 @@ struct CodeGen {
     bool AtCaller(Line l) { return curinfo && curinfo->located && ast.StdlibFile(l.fileidx); }
     string LocFile(Line l) { return AtCaller(l) ? string("gs_at->file") : FileRef(l); }
     string LocLine(Line l) { return AtCaller(l) ? string("gs_at->line") : cat(l.line); }
-    string LocArgs(Line l) { return cat(LocFile(l), ", ", LocLine(l)); }
+    string LocArgs(Line l, const char *kind = AB_OTHER) {
+        MayAbort(l, kind);
+        return DebugLocArgs(l);
+    }
+    // The same where a release build has no check to fail.
+    string DebugLocArgs(Line l) { return cat(LocFile(l), ", ", LocLine(l)); }
+    // Where a release build may abort, for the report on each function (Claims).
+    set<tuple<int, int, int, string_view>> abortlines;
+    void MayAbort(Line l, const char *kind = AB_OTHER) {
+        abortlines.insert({ l.fileidx, l.line, l.col, kind });
+    }
     // What a call at l hands a callee that takes its caller's location.
     string CallerLoc(Line l) {
         if (AtCaller(l)) return "gs_at";
@@ -370,7 +380,7 @@ struct CodeGen {
     // type's operation takes its location, for the debug build's overflow
     // message (§6.2); unsigned arithmetic wraps and takes none.
     string OvfLocArgs(IntStorage s, Line l) {
-        return IsUnsigned(s) ? string() : cat(", ", LocArgs(l));
+        return IsUnsigned(s) ? string() : cat(", ", DebugLocArgs(l));
     }
 
     // ------------------------------------------------------------------

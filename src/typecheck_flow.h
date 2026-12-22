@@ -4143,6 +4143,7 @@ inline void TypeCheck::NoteOpaque() {
 inline void TypeCheck::PropagateEffects(FnSpec *callee) {
     auto sp = CurRealFrame().spec;
     if (!sp || !callee || callee == sp) return;
+    sp->callees.insert(callee);
     sp->effects |= callee->effects;
     sp->opaque = sp->opaque || callee->opaque;
     for (auto v : callee->outerwrites) {

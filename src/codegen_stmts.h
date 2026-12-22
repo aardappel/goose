@@ -232,7 +232,7 @@ inline string CodeGen::FixedDivX(const Division &dv, const string &l,
     // 128-bit products, and there the plain division is dead code, which
     // keeps its GS_DIVQ (C compiler bug workaround [clang-uniform-division])
     // out of a loop that clang would otherwise leave scalar for it.
-    auto fail = cat("(gs_divfail(", LocArgs(line), "), 0)");
+    auto fail = cat("(gs_divfail(", LocArgs(line, AB_DIVISION), "), 0)");
     auto slow = mg.zeronone   ? fail
                 : mg.u128none ? cat("(GS_HAVE_U128 ? ", fail, " : ", plain(), ")")
                               : plain();

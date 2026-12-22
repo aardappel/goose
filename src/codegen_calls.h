@@ -114,7 +114,10 @@ inline vector<string> CodeGen::EmitExternCall(Call *c, FnSpec *sp) {
         argstr += Snapshot(pt, x);
         if (HoldsFatRef(pt)) grows = true;
     }
-    if (sp->sf->takesloc) Append(argstr, an.empty() ? "" : ", ", CallerLoc(c->line));
+    if (sp->sf->takesloc) {
+        Append(argstr, an.empty() ? "" : ", ", CallerLoc(c->line));
+        MayAbort(c->line);
+    }
     if (grows) MarkFlush();
     vector<string> rets;
     if (sp->rets.empty()) {
@@ -1137,7 +1140,7 @@ inline vector<string> CodeGen::EmitDispatch(Call *c, Dst d0, vector<Dst> *alldst
         ind--;
         L("} break;");
     }
-    L("default: GS_UNREACHABLE(", LocArgs(c->line), ");");
+    L("default: GS_UNREACHABLE(", DebugLocArgs(c->line), ");");
     L("}");
     if (reprefix.t) EmitReprefix(sp0, reprefix, retex[0], "");
     return retex;

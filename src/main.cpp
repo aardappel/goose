@@ -51,6 +51,7 @@
 #include "progress.h"
 #include "buildfile.h"
 #include "json.h"
+#include "claims.h"
 #include "codegen_debugmap.h"
 #include "toolchain.h"
 #include "builtin.h"
@@ -836,6 +837,11 @@ R"(  --stats               Print what the compile did: the declarations parsed,
                         fns are compiled for: sse2, avx2, avx512 or native
                         (this machine's). With a + after it, that set and the
                         ones above it, picked at run time (default sse2+).
+  --claims              Report what is known of each function of the program:
+                        the checks proven and those kept, and why, what may
+                        abort, its effects, and which loops have independent
+                        iterations.
+  --claims-json         The same as JSON.
   --simd-report         Report how each simd for was lowered to lanes, or why not.
   --specs               Print the specializations of each function.
 )";
@@ -1639,6 +1645,7 @@ int Main(int argc, char **argv) {
     auto nobce = false, bcetest = false, bcelines = false, norfcheck = false;
     auto reverseindep = false;
     auto simdreport = false;
+    auto claims = false, claimsjson = false;
     // --simd: the instruction-set level the program is built for and the
     // highest it has versions for (ParseSimdLevels).
     auto simdmin = 0, simdmax = 2;
@@ -1711,6 +1718,8 @@ int Main(int argc, char **argv) {
         else if (arg == "--bce-test") bcetest = true;
         else if (arg == "--bce-lines") bcelines = true;
         else if (arg == "--simd-report") simdreport = true;
+        else if (arg == "--claims") claims = true;
+        else if (arg == "--claims-json") claims = claimsjson = true;
         else if (arg == "--simd") {
             if (i + 1 >= argc || !ParseSimdLevels(argv[i + 1], simdmin, simdmax)) {
                 fprintf(stderr, "--simd takes sse2, avx2, avx512 or native, with a + after it for "
@@ -2080,6 +2089,7 @@ int Main(int argc, char **argv) {
                 (int)ast.enuminsts.size(), optlevel, opt.inlined, opt.basecases,
                 opt.folded, opt.propagated, opt.tailloops, opt.reassociated);
         BCE bce(ast);
+        bce.explain = claims;
         if (!nobce) {
             bce.RunAll();
             if (stats) fprintf(msgs, "bce: elided %d/%d index and %d/%d slice checks, "
@@ -2119,7 +2129,7 @@ int Main(int argc, char **argv) {
         }
         // The C backend decides which fixed values live on data stacks.
         // A check of an outlined loop needs its frame analysis but no C.
-        auto checkonly = nocgen && !stacks && !simdreport;
+        auto checkonly = nocgen && !stacks && !simdreport && !claims;
         if (checkonly && !ast.hasoutlinedloops) return 0;
         // Sidecar headers share --include's position after generated types.
         // They belong to every loaded package, not just those with a native
@@ -2151,6 +2161,10 @@ int Main(int argc, char **argv) {
         CodeGen cg(ast, runtime_ext_text, norfcheck, library, shared,
                    stackcfg.maxstacks, noelide, debuginfo, splitn > 1, simdreport, checkonly);
         if (checkonly) return 0;
+        if (claims) {
+            Claims report(ast, bce, cg.abortlines);
+            fputs((claimsjson ? report.JsonText() : report.Text()).c_str(), stdout);
+        }
         if (stacks) cg.StackReport(msgs, stackcfg);
         // The packages whose native parts the program needs, which a JIT
         // run takes functions from and a build links: its own, when it has

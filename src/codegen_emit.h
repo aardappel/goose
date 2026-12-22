@@ -757,7 +757,7 @@ inline void CodeGen::EmitSpec(FnSpec *sp, bool er) {
     }
     if (!termjump) {
         if (curinfo->cret >= 0) {
-            L("GS_UNREACHABLE(", LocArgs(sp->sf->line), ");");
+            L("GS_UNREACHABLE(", DebugLocArgs(sp->sf->line), ");");
             auto d = T();
             L(CT(sp->rets[curinfo->cret]), " ", d, " = {0};");
             L("return ", d, ";");
@@ -1063,9 +1063,9 @@ inline void CodeGen::EmitGlobalInit() {
 // (at most, for a bound) the length of the array t names (§3.11).
 inline string CodeGen::IndexTypeCheck(const string &x, TypeExpr *t, Line ln) {
     auto n = GlobalLenLv(t->ix->arr);
-    if (!t->ix->upto) return cat("GS_IDX(", x, ", ", n, ", ", LocArgs(ln), ")");
+    if (!t->ix->upto) return cat("GS_IDX(", x, ", ", n, ", ", LocArgs(ln, AB_CONVERSION), ")");
     return cat("((uint64_t)(", x, ") <= (uint64_t)(", n, ") ? (", x, ") : (gs_idxfail((int64_t)(",
-               x, "), (", n, "), ", LocArgs(ln), "), (int64_t)0))");
+               x, "), (", n, "), ", LocArgs(ln, AB_CONVERSION), "), (int64_t)0))");
 }
 
 // A resizable global's receiving lvalue: its header's count, or the
@@ -1424,7 +1424,7 @@ inline CodeGen::ChunkScope::ChunkScope(CodeGen &_cg, ForLoop *x, const string &l
                 auto av = cg.ArrayView(cg.RecvLoc(an[0]));
                 auto bv = cg.ArrayView(cg.RecvLoc(an[1]));
                 cg.L("gs_chunk_bounds(", av.len, ", (const gs_i64 *)(", bv.elems, "), ", bv.len,
-                     ", ", cg.LocArgs(c->line), ");");
+                     ", ", cg.LocArgs(c->line, AB_CHUNK), ");");
                 return;
             }
         }

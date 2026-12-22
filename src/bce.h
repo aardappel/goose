@@ -3431,7 +3431,7 @@ struct BCE {
             auto ok = proven();
             if (ok) { ix->nobc = true; idxelided++; }
             RecordLine(ix->line, ok);
-            if (!ok) KeptInCheckfree(ix->line, [&] { return KeptWhy(ix->idx, ix->obj, it, lent, -1); });
+            if (!ok) KeptWhere(ix, [&] { return KeptWhy(ix->idx, ix->obj, it, lent, -1); });
         }
         CheckedFacts(it, lent, -1);
     }
@@ -3465,7 +3465,7 @@ struct BCE {
             auto ok = proven();
             if (ok) { ac->nobc = true; idxelided++; }
             RecordLine(ac->line, ok);
-            if (!ok) KeptInCheckfree(ac->line, [&] { return KeptWhy(ac->child, nullptr, xt, lent, slack, t); });
+            if (!ok) KeptWhere(ac, [&] { return KeptWhy(ac->child, nullptr, xt, lent, slack, t); });
         }
         CheckedFacts(xt, lent, slack);
     }
@@ -3513,6 +3513,16 @@ struct BCE {
         n->Dump(s, 0);
         dumpwritten = false;
         return s;
+    }
+
+    // Why each check kept was, where asked for (`explain`): for a report on
+    // every function (Claims).
+    bool explain = false;
+    unordered_map<Node *, string> whys;
+
+    template<typename Explain> void KeptWhere(Node *n, Explain why) {
+        if (explain) whys[n] = why();
+        KeptInCheckfree(n->line, why);
     }
 
     template<typename Explain> void KeptInCheckfree(Line l, Explain explain) {
@@ -3682,7 +3692,7 @@ struct BCE {
                   Query(hit.b, lent.b, SatSub(lent.off, hit.off));
         if (ok) { se->nobc = true; slelided++; }
         RecordLine(se->line, ok);
-        if (!ok) KeptInCheckfree(se->line, [&] {
+        if (!ok) KeptWhere(se, [&] {
             string why;
             if (!lent.ok)
                 why = cat("the length of ", ExprText(se->obj),

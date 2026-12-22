@@ -1719,6 +1719,27 @@ NODE(InlineBlock)
 NODE_END
 
 // ---------------------------------------------------------------------------
+// What each run-time check is called in the report on each function (Claims):
+// the kind of a check a node makes, and of one only codegen knows
+// (CodeGen::LocArgs).
+constexpr const char *AB_INDEX = "index";
+constexpr const char *AB_SLICE = "slice";
+constexpr const char *AB_CONVERSION = "index conversion";
+constexpr const char *AB_ASSERT = "assert";
+constexpr const char *AB_ABORT = "abort";
+constexpr const char *AB_CAPACITY = "capacity";
+constexpr const char *AB_LENGTH = "length";
+constexpr const char *AB_POP = "pop";
+constexpr const char *AB_POPN = "pop_n";
+constexpr const char *AB_RESIZE = "resize";
+constexpr const char *AB_DIVISION = "division by zero";
+constexpr const char *AB_RELATIVE = "relative reference";
+constexpr const char *AB_CHUNK = "chunk_at";
+constexpr const char *AB_POOL = "pool";
+constexpr const char *AB_RESUME = "coroutine resume";
+constexpr const char *AB_THREAD = "thread";
+constexpr const char *AB_OTHER = "other";
+
 // Symbols (top-level declarations). Wrapped in decl nodes so a module's
 // top-level items keep source order for dumping.
 
@@ -2806,6 +2827,7 @@ struct FnSpec {
     // (§11.3). Accumulated while the body is checked, so a call into a
     // recursive cycle in progress sees the member's effects so far.
     int effects = 0;
+    set<FnSpec *> callees;      // Whose effects those include, for reports (Claims).
     set<VarDef *> outerwrites;
     // The variables outside its own activation that the body or a callee
     // names at all (TypeCheck::NoteOuterRead), a `const` global that holds

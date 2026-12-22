@@ -126,7 +126,8 @@ four sentences that the plan follows:
   of the functions may not abort at all and 37% keep no bounds check,
   through everything they call; 2 of 760 declare it.
 
-**The plan** ([section 7](#7-order)) is three versions.
+**The plan** ([section 7](#7-order)) is three versions, the first of them
+built but for what [7.1](#71-version-1-spend-what-is-proven-and-say-it) lists as left.
 
 1. **Version 1 spends what is proven and says it, with no new syntax.**
    A condition the facts prove, and the `assert` it removes. The report:
@@ -2329,46 +2330,55 @@ not on the ladder at all: it is 7 now, and 12 if 7 is not enough.
 Three versions. The first spends what is proven and says it, with no new
 syntax, and every item in it is measurable the day it lands. The second
 puts claims in signatures. The third is designs that need a note of their
-own before any code. Nothing here starts before `rfc-par-for` is on
-master, since items 3 to 5 are built on what it adds.
+own before any code. Version 1 is built, but for what its items name as
+left.
 
 ### 7.1 Version 1: spend what is proven, and say it
 
-In this order, though only 6 depends on another (on 1):
+Built in December 2026, in this order. How each works is in
+[implementation.md §5](../implementation.md#5-bounds-check-elimination);
+this says what was built, what it measured, and what was left out.
 
-1. **A proven condition, and the `assert` it removes** (item 1). The dual
-   of `CondFacts` in the pass, and a flag on the `assert` that codegen
-   honours, for a condition made of comparisons of integers and lengths;
-   one that calls or indexes keeps its evaluation. *Done when* the
-   `--bce-test` annotations cover it, the differential fuzz has `assert`
-   shapes, and the report shows the 7% and 29%.
-2. **The report** (item 2). The probe's records with a printer, a merge
-   over specializations and a lens. *Done when* it reproduces the tables
-   of [2.4](#24-what-is-left-at-run-time-measured) from the compiler
-   itself, as the probe did.
-3. **Loop independence, inferred** (item 3). The rule of
-   [4.1](#41-distinct-roots-as-restrict), as an assertion under MSVC and
-   GCC and nothing under clang. *Done when* `blur` under MSVC is at the
-   clang row with no annotation, no clang row moves, and fixtures pin
-   which loops qualify. *Then* measure `__builtin_assume_separate_storage`
-   for clang, and extend the rule to stores through an element's array,
-   which is where the probe gives up on 94 of 217 loops.
-4. **Summaries by field and direction** (item 4). `Effects` keyed by
-   parameter and field path, with growth told apart from the rest;
-   `ApplyEffects` bridges a growth as a `push` in the caller is bridged.
-   *Done when* the report says how much of the bound it reached: kept
-   index and slice checks, and loops that read a length or a view again.
-5. **`restrict` and `pure` where C cannot see** (item 5). *Done when* the
-   kernel of [3.4](#34-effects-pure-and-frames) hoists under clang with
-   `distinct` written in the Goose and nothing edited in the C.
-6. **The remaining aborts** (item 6), one flag per operation.
-7. **The context idiom** (item 7). A section in the reference's "writing
-   fast Goose", the hint in the report, and `test/goose_in_goose` moved
-   to a global root with index types for its ids. *Done when* its 908
-   kept index checks are counted again. That count decides how urgent
-   item 12 is.
-
-Together about 1,500 lines, less than `linear` took.
+1. **A proven condition, and the `assert` it removes** (item 1): built, for
+   conditions of comparisons between terms. One that calls or indexes keeps
+   its evaluation.
+2. **The report** (item 2): built as `goose check --claims` and
+   `--claims-json` ([command_line.md §4](../command_line.md#4-checking-a-program)).
+   Over the programs with real work it gives the table of
+   [2.4](#24-what-is-left-at-run-time-measured) again: 56% of 3,501 index
+   checks proven, 43% of 593 slice checks, and 908 index checks kept in
+   `goose_in_goose`. Over 1,164 programs of the corpus, each of the 949
+   functions it says would hold `checkfree` compiles with it, and no
+   program whose `main` it says cannot abort does, but for two that run out
+   of stack and one whose C host breaks the rules of an export. *Left*: the
+   code lens, and the variables outside a function that it writes.
+3. **Loop independence, inferred** (item 3): built. `blur` under MSVC went
+   from 60.8 to 29.0 ms with no annotation, and `blur_rows`,
+   `particles_scalar` and `scene` stayed within a percent. 181 of 3,897 loops in the corpus qualify, 84 of
+   1,054 in programs with real work. *Left*: stores through an element's
+   array, and `__builtin_assume_separate_storage` for clang.
+4. **Summaries by field and direction** (item 4): direction only. A callee
+   that only grows an array leaves the bounds on its indices standing. With
+   an inlined body's references followed to the caller's storage, that
+   proved 167 more index and 62 more slice checks over the corpus. *Field
+   paths were dropped* on a measurement: a build that wrongly took calls to
+   touch no array at all, which bounds what they could give, proved only
+   about 100 more index and 140 more slice checks, of 6,400 and 1,900 kept.
+   The bound in the table of [section 6](#6-the-cost-picture) came from a
+   run that ignored more than calls.
+5. **`pure` where C cannot see** (item 5): half built. An `extern pure fn`
+   of the program's own has `__attribute__((pure))` on its prototype under
+   GCC and clang, and resizes nothing it is handed. *Left*: `restrict` from
+   a `distinct` slice, which is what the constructed case of
+   [3.4](#34-effects-pure-and-frames) needs.
+6. **The remaining aborts** (item 6): built. `pop_n`, `resize`, the capacity
+   of a `push`, `append` or `resize`, and a divisor known to be positive.
+7. **The context idiom** (item 7): a section in the reference
+   ([a context whose ids need no checks](../reference.md#a-context-whose-ids-need-no-checks))
+   and a hint in the report, which 1,052 of the 1,545 index checks kept in
+   programs with real work get, and 896 of the 908 in `goose_in_goose`.
+   *Left*: moving `goose_in_goose` to it and counting again, which decides
+   how urgent item 12 is.
 
 ### 7.2 Version 2: claims in the signature
 

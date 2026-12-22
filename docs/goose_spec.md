@@ -3616,8 +3616,10 @@ neither a pointee of its parameters nor a global, and performs no input or
 output. The implementation trusts the declaration and uses it where an
 effect would be observable, in the body of a `par for` (§11.3); `pure` is
 an error on a function with a body, whose effects the implementation
-infers. It is a contextual keyword, a name anywhere but directly before
-an extern's `fn`. A call compiles to a direct C call with no
+infers. It may also make one call of two with the same arguments and no
+write between them, and none of one whose result is unused, as a C compiler
+does that is told the function is pure. It is a contextual keyword, a name
+anywhere but directly before an extern's `fn`. A call compiles to a direct C call with no
 calling-convention extras, and a prototype is emitted from the declaration
 unless the runtime declares the symbol (the `os` library's `gs_os_*`
 functions, declared in `src/runtime/runtime_ext.h` and defined in
@@ -4728,9 +4730,12 @@ convention: Appendix C.
 
 ### 10.5 Bounds-check elimination
 
-The index and slice checks of §9.3 are the only abort that the compiler
-routinely proves unnecessary, so the analysis that removes them is part of
-the compilation model rather than an implementation detail. It runs over
+The index and slice checks of §9.3 are the abort that a program meets
+most, so the analysis that removes them is part of
+the compilation model rather than an implementation detail. It removes the
+other checks of §9.3 where the same facts decide them: an `assert` whose
+condition they prove, a `pop`, `pop_n` or `resize` in range, a `push` or
+`append` that fits a limited array, a division by a positive divisor. It runs over
 each specialization after optimization, and it is required only to be
 *sound*: every check it removes is one that could not have aborted, and a
 check it fails to prove unnecessary stays in the program. Nothing about a

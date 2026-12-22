@@ -1930,13 +1930,44 @@ def main():
             r.fail("independent loops in C", out + err)
         else:
             r.ok("independent loops in C")
-        cfile = gendir / "pure_extern-shapes.c"
-        code, out, err = r.goose("-O1", "-o", cfile, HERE / "codegen" / "pure_extern.goose")
-        if code != 0 or "\nGS_PURE double sqrt(double);" not in cfile.read_text():
+        # A function of the program's own: one the runtime names gets no prototype.
+        f = gendir / "pure_extern_shapes.goose"
+        f.write_text('extern pure fn weigh(x: f64) -> f64;\n'
+                     'fn main() { print(weigh(8.0)); }\n')
+        cfile = gendir / "pure_extern_shapes.c"
+        code, out, err = r.goose("-O1", "-o", cfile, f)
+        if code != 0 or "\nGS_PURE gs_f64 weigh(gs_f64);" not in cfile.read_text():
             r.fail("pure extern in C", out + err)
         else:
             r.ok("pure extern in C")
     r.show_task(independent_loops)
+    # What the report on each function says, as text and as JSON.
+    def claims_report():
+        f = HERE / "optimizer" / "claims_report.goose"
+        want = (HERE / "expected" / "claims_report.txt").read_text()
+        code, out, err = r.goose("check", "--claims", f)
+        text = re.sub(r"  \S*claims_report\.goose:", "  claims_report.goose:", out)
+        if code != 0 or text != want:
+            r.fail("claims report", text + err)
+        else:
+            r.ok("claims report")
+        code, out, err = r.goose("check", "--claims-json", f)
+        try:
+            report = json.loads(out)
+            fns = {fn["name"]: fn for fn in report["functions"]}
+            good = (code == 0 and fns["total"]["wouldHold"] == ["checkfree"]
+                    and fns["pick"]["checks"][0]["text"] == "items[at]"
+                    and not fns["pick"]["checks"][0]["proven"]
+                    and fns["mean"]["abortsInCalls"] == ["division by zero"]
+                    and fns["gather"]["grows"] == ["out"]
+                    and report["totals"]["independentLoops"] == 1)
+        except (ValueError, KeyError, IndexError):
+            good = False
+        if good:
+            r.ok("claims report as JSON")
+        else:
+            r.fail("claims report as JSON", out + err)
+    r.show_task(claims_report)
     # A shared partition is checked once before the fork or lane loop.
     # The worker uses that check at both calls and still checks each k.
     def chunk_at_checks():
