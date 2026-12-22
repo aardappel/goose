@@ -186,6 +186,13 @@ R"GSRT(#ifdef _MSC_VER
 #define GS_NORETURN __attribute__((noreturn))
 #define GS_NOINLINE __attribute__((noinline))
 #endif
+/* Of an `extern pure fn` (§7.10): two calls with nothing written between
+   them give one result. */
+#if defined(__GNUC__) || defined(__clang__)
+#define GS_PURE __attribute__((pure))
+#else
+#define GS_PURE
+#endif
 /* Inlined at every call: the byte search's helpers (runtime_impl.h), and a
    function Goose wanted to inline but could not (FnSpec::cinline). */
 #if defined(__GNUC__) || defined(__clang__)

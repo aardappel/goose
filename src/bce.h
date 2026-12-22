@@ -4450,12 +4450,13 @@ struct BCE {
     // body's summary only grows as its callees' do, so a round that changes
     // nothing is the answer, and recursion converges the same way from
     // empty. An extern fn (§7.10) has no body to walk: it may resize or
-    // write whatever it is handed by reference, and reaches nothing else.
+    // write whatever it is handed by reference, unless it is declared pure,
+    // and reaches nothing else.
     void ComputeEffects() {
         for (auto sp : ast.fnspecs) {
             if (!sp->live) continue;
             auto &e = effects[sp];
-            if (sp->body) continue;
+            if (sp->body || sp->sf->ispure) continue;
             for (size_t j = 0; j < sp->argtypes.size(); j++)
                 if (sp->argtypes[j]->kind == TY_REF) {
                     e.params.insert((int)j);

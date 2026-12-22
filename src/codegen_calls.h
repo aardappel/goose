@@ -137,6 +137,7 @@ inline string CodeGen::ExternProto(FnSpec *sp) {
     auto dynamic = !sp->sf->dylib.empty();
     auto ret = sp->rets.empty() ? string("void") : CT(sp->rets[0]);
     string s = dynamic ? DataLinkage() : "";
+    if (!dynamic && sp->sf->ispure && !sp->rets.empty()) s += "GS_PURE ";
     s += ret;
     if (dynamic) Append(s, " (*", DlSlot(sp), ")(");
     else Append(s, " ", sp->sf->cname, "(");

@@ -1930,6 +1930,12 @@ def main():
             r.fail("independent loops in C", out + err)
         else:
             r.ok("independent loops in C")
+        cfile = gendir / "pure_extern-shapes.c"
+        code, out, err = r.goose("-O1", "-o", cfile, HERE / "codegen" / "pure_extern.goose")
+        if code != 0 or "\nGS_PURE double sqrt(double);" not in cfile.read_text():
+            r.fail("pure extern in C", out + err)
+        else:
+            r.ok("pure extern in C")
     r.show_task(independent_loops)
     # A shared partition is checked once before the fork or lane loop.
     # The worker uses that check at both calls and still checks each k.
