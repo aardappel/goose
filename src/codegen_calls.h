@@ -239,12 +239,42 @@ inline bool CodeGen::EmitArg(FnSpec *sp, const vector<Node *> &an, size_t i,
     // the expression's value into the parameter at the call (GenOperandVal).
     // A root descriptor never changes once made, so one named outright
     // passes the members it holds now.
+    auto sit = splitroots.find(sp->params[i]);
+    if (sit != splitroots.end()) {
+        const VarDef *splitsrc = nullptr;
+        if (auto id = Is<Ident>(node); id && id->vdef && !id->linearmove) {
+            auto root = FieldRoot(id->vdef);
+            if (splitroots.count(root)) splitsrc = root;
+        }
+        if (sit->second.empty()) {
+            // No field of this root parameter is read or forwarded; evaluate
+            // and discard the reference value unless it is already a split
+            // parameter with no descriptor variable.
+            if (!splitsrc) {
+                auto x = GenXD(node, pt);
+                L("(void)(", x, ");");
+            }
+            return false;
+        }
+        if (splitsrc) {
+            auto si = SI(pt->ref->sub);
+            for (auto f : sit->second) {
+                auto it = splitfieldnames.find({ splitsrc, f });
+                assert(it != splitfieldnames.end());
+                auto &m = it->second;
+                auto fs = ParamFields(ast.RefTo(si->ftypes[f], pt->line), false);
+                if (fs.empty()) args.push_back(m);
+                for (auto &fm : fs) args.push_back(cat(m, ".", fm.second));
+            }
+            return false;
+        }
+    }
     auto x = GenXD(node, pt);
-    auto named = splitroots.count(sp->params[i]) && !NamedRootDesc(x).empty();
+    auto named = sit != splitroots.end() && !NamedRootDesc(x).empty();
     auto value = !named && (later || PtrAbi(pt) || (HasStmts(node) && !IsCName(x)))
                  ? Snapshot(pt, x) : x;
     if (PtrAbi(pt)) args.push_back(cat("&", value));
-    else if (splitroots.count(sp->params[i])) PushRootMembers(args, pt, value);
+    else if (sit != splitroots.end()) PushRootMembers(args, pt, value, sit->second);
     else PushArg(args, pt, false, value);
     return false;
 }

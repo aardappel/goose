@@ -391,6 +391,7 @@ inline void CodeGen::ResetFnState() {
     reftops = false;
     topown = topglob = topcap = topdst = false;
     vnames.clear();
+    splitfieldnames.clear();
     scopeends.clear();
     refalias.clear();
     aliaspath.clear();
@@ -693,12 +694,20 @@ inline void CodeGen::EmitSpec(FnSpec *sp, bool er) {
         for (size_t i = 0; i < sp->params.size(); i++) {
             auto pt = sp->argtypes[i];
             if (pt->kind == TY_REF && IsRoot(pt->ref->sub)) {
+                auto sit = splitroots.find(sp->params[i]);
+                if (sit != splitroots.end() && sit->second.empty()) continue;
                 auto owner = VarLoc(sp->params[i]);
                 DerefLoc(owner);
                 auto si = SI(owner.t);
-                for (size_t f = 0; f < si->ftypes.size(); f++)
-                    if (si->ftypes[f] && IsResz(si->ftypes[f]))
-                        refstkexprs.insert(FieldLocAt(owner, (int)f).stk);
+                if (sit != splitroots.end()) {
+                    for (auto f : sit->second)
+                        if (si->ftypes[f] && IsResz(si->ftypes[f]))
+                            refstkexprs.insert(FieldLocAt(owner, (int)f).stk);
+                } else {
+                    for (size_t f = 0; f < si->ftypes.size(); f++)
+                        if (si->ftypes[f] && IsResz(si->ftypes[f]))
+                            refstkexprs.insert(FieldLocAt(owner, (int)f).stk);
+                }
                 continue;
             }
             if (!IsFatRef(sp->argtypes[i])) continue;

@@ -117,6 +117,16 @@ inline void CodeGen::DerefLoc(Loc &lv) {
         return;
     }
     auto &r = *lv.t->ref;
+    if (lv.splitroot) {
+        Loc nl;
+        nl.t = r.sub;
+        nl.val = true;
+        nl.splitroot = lv.splitroot;
+        nl.hlen = lv.hlen;
+        nl.viaref = lv.viaref;
+        lv = nl;
+        return;
+    }
     if (r.lenstorage >= 0) {
         string faddr, off;
         RelParts(lv, faddr, off);
@@ -307,8 +317,13 @@ inline CodeGen::Loc CodeGen::VarLoc(VarDef *vd) {
         return l;
     }
     l.val = true;
-    // A split root parameter's name is the body's copy of the descriptor.
-    l.s = splitroots.count(vd) ? cat("(&", name, ")") : fvptr.count(vd) ? cat("(*", name, ")") : name;
+    // A split root parameter has no descriptor local; projections and
+    // forwarding read its live C parameters directly via splitfieldnames.
+    if (splitroots.count(vd)) {
+        l.splitroot = vd;
+    } else {
+        l.s = fvptr.count(vd) ? cat("(*", name, ")") : name;
+    }
     l.viaref = vd->isvar && vd->type->kind == TY_REF;
     if (PrefVar(vd)) {
         l.ispref = true;
@@ -1002,7 +1017,13 @@ inline CodeGen::Loc CodeGen::FieldLocAt(Loc lv, int fieldidx) {
             Loc r;
             r.t = ast.RefTo(ft, lv.t->line);
             r.val = true;
-            r.s = cat(lv.s, ".", Sanitize(si->st->fields[fieldidx].name));
+            if (lv.splitroot) {
+                auto it = splitfieldnames.find({ lv.splitroot, (size_t)fieldidx });
+                assert(it != splitfieldnames.end());
+                r.s = it->second;
+            } else {
+                r.s = cat(lv.s, ".", Sanitize(si->st->fields[fieldidx].name));
+            }
             if (ft->kind == TY_ARRAY && IsResz(ft)) r.lenroot = cat(r.s, ".hdr");
             r.viaref = lv.viaref || ft->kind == TY_REF;
             DerefLoc(r);

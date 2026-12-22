@@ -198,17 +198,22 @@ inline void CodeGen::FindKnownRootParams() {
 }
 
 // A root owner's descriptor holds its components' references and addresses,
-// none of which change once the owner is made, so a callee can take those
-// members instead of the descriptor's address and rebuild it in a local of
-// its own. That copy lasts as long as the call: every use of the parameter,
-// or of an alias standing for it, must project a field or hand the reference
-// to another parameter passed the same way. One that is stored, returned,
-// captured, or given to a builtin or to a callee whose signature is fixed (an
-// export, a worker, a dispatched or formatting overload) keeps the
-// descriptor's address, as does every parameter it is forwarded to from such
-// a one. A parameter FindKnownRootParams resolved to a global is not read at
-// all, and keeps the one pointer.
+// none of which change once the owner is made, so a callee can take only the
+// members it or its forward targets use instead of the descriptor's address,
+// binding each live component directly without reconstructing the full root
+// descriptor on the native stack. Every use of the parameter, or of an alias
+// standing for it, must project a field or hand the reference to another
+// parameter passed the same way. One that is stored, returned, captured, or
+// given to a builtin or to a callee whose signature is fixed (an export, a
+// worker, a coroutine, a dispatched or formatting overload) keeps the
+// descriptor's address, as does every parameter forwarded to such a one. So
+// does a parameter whose live fields expand to more than maxsplitmembers C
+// parameters (a heuristic cap per parameter). A parameter FindKnownRootParams
+// resolved to a global is not read at all, and keeps the one pointer. Under
+// -g, keep the descriptor's address so a debugger sees the whole root
+// parameter intact.
 inline void CodeGen::FindSplitRootParams() {
+    if (linedirs) return;
     auto rootref = [&](const VarDef *v) {
         return v && v->type && v->type->kind == TY_REF && !v->type->ref->optional &&
                IsRoot(v->type->ref->sub) && !v->isvar && !v->isglobal && !v->captured &&
@@ -216,7 +221,9 @@ inline void CodeGen::FindSplitRootParams() {
     };
     unordered_map<const VarDef *, const VarDef *> standsfor;
     set<const VarDef *> fixed;
-    unordered_map<const VarDef *, vector<const VarDef *>> forwards;
+    unordered_map<const VarDef *, vector<const VarDef *>> forwards, rev;
+    unordered_map<const VarDef *, set<size_t>> used;
+    unordered_map<const VarDef *, size_t> membercount;
     for (auto sp : livespecs)
         for (auto p : sp->params)
             if (rootref(p) && !knownrootparams.count(p)) standsfor[p] = p;
@@ -224,7 +231,21 @@ inline void CodeGen::FindSplitRootParams() {
         if (k) for (auto p : k->params) fixed.insert(p);
     };
     for (auto sp : livespecs)
-        if (sp->sf->isexport || sp->sf->isthread) opaque(sp);
+        if (sp->sf->isexport || sp->sf->isthread || sp->sf->coro) opaque(sp);
+    auto add_field = [&](const VarDef *p, size_t f) -> bool {
+        if (fixed.count(p)) return false;
+        auto si = SI(p->type->ref->sub);
+        if (f >= si->ftypes.size() || !si->ftypes[f]) return false;
+        if (!used[p].insert(f).second) return false;
+        // Matches ParamFields(ast.RefTo(ft, ...), false): resizable fields
+        // pass (hdr, stk), all other fields pass one pointer.
+        membercount[p] += IsResz(si->ftypes[f]) ? 2 : 1;
+        if (membercount[p] > maxsplitmembers) {
+            fixed.insert(p);
+            used[p].clear();
+        }
+        return true;
+    };
     auto scan = [&](Node *body) {
         set<const Node *> handled;
         auto group = [&](Node *x) -> const VarDef * {
@@ -238,27 +259,42 @@ inline void CodeGen::FindSplitRootParams() {
             standsfor[d] = p;
             handled.insert(init);
         };
+        auto note_hoists = [&](const vector<FieldPath> &hfs) {
+            for (auto &fp : hfs)
+                if (!fp.second.empty())
+                    if (auto it = standsfor.find(fp.first); it != standsfor.end())
+                        add_field(it->second, (size_t)fp.second[0]);
+        };
         function<void(Node *)> walk = [&](Node *n) {
             if (!n) return;
+            if (auto w = Is<While>(n)) note_hoists(w->hoistfields);
+            else if (auto lp = Is<LoopExpr>(n)) note_hoists(lp->hoistfields);
+            else if (auto fl = Is<ForLoop>(n)) note_hoists(fl->hoistfields);
             if (auto vd = Is<VarDecl>(n); vd && vd->defs.size() == vd->inits.size())
                 for (size_t i = 0; i < vd->defs.size(); i++) bind(vd->defs[i], vd->inits[i]);
             if (auto c = Is<Call>(n)) {
                 if (c->fvbody)
                     for (size_t i = 0; i < c->fvparams.size() && i < c->args.size(); i++)
                         bind(c->fvparams[i], c->args[i]);
-                if (c->spec && c->builtin < 0 && c->dispatch.empty()) {
+                if (c->spec && c->builtin < 0 && !c->fvbody && c->dispatch.empty()) {
                     auto an = CallArgNodes(c, c->spec->params.size());
                     for (size_t i = 0; i < an.size(); i++)
-                        if (auto p = group(an[i]); p && handled.insert(an[i]).second)
+                        if (auto p = group(an[i])) {
+                            handled.insert(an[i]);
                             forwards[p].push_back(c->spec->params[i]);
+                        }
                 } else opaque(c->spec);
                 for (auto k : c->dispatch) opaque(k);
                 for (auto [t, k] : c->fmtspecs) opaque(k);
                 for (auto [fv, v] : c->fvremap)
                     if (auto it = standsfor.find(v); it != standsfor.end()) fixed.insert(it->second);
             }
-            if (auto d = Is<Dot>(n); d && d->IsField() && d->fieldidx >= 0 && group(d->obj))
-                handled.insert(d->obj);
+            if (auto d = Is<Dot>(n); d && d->IsField() && d->fieldidx >= 0) {
+                if (auto p = group(d->obj)) {
+                    handled.insert(d->obj);
+                    add_field(p, (size_t)d->fieldidx);
+                }
+            }
             if (auto p = group(n); p && !handled.count(n)) fixed.insert(p);
             RunChildren(n, walk);
         };
@@ -266,20 +302,69 @@ inline void CodeGen::FindSplitRootParams() {
     };
     for (auto sp : livespecs) scan(sp->body);
     for (auto g : ast.globals) scan(g);
-    for (auto changed = true; changed;) {
-        changed = false;
-        for (auto &[p, ks] : forwards) {
-            if (fixed.count(p)) continue;
-            for (auto k : ks)
-                if (!standsfor.count(k) || standsfor[k] != k || fixed.count(k)) {
-                    fixed.insert(p);
-                    changed = true;
-                    break;
+    // Build reverse forwarding edges and drain fixed-interface constraints
+    // with a linear-time worklist.
+    vector<const VarDef *> fixed_wl;
+    auto drain_fixed = [&]() {
+        while (!fixed_wl.empty()) {
+            auto k = fixed_wl.back();
+            fixed_wl.pop_back();
+            auto it = rev.find(k);
+            if (it == rev.end()) continue;
+            for (auto p : it->second)
+                if (fixed.insert(p).second) {
+                    used[p].clear();
+                    fixed_wl.push_back(p);
                 }
         }
+    };
+    for (auto &[p, ks] : forwards) {
+        for (auto k : ks) {
+            if (!standsfor.count(k) || standsfor[k] != k || fixed.count(k)) {
+                if (fixed.insert(p).second) used[p].clear();
+            } else {
+                rev[k].push_back(p);
+            }
+        }
     }
-    for (auto [v, p] : standsfor)
-        if (v == p && !fixed.count(p)) splitroots.insert(p);
+    for (auto p : fixed) fixed_wl.push_back(p);
+    drain_fixed();
+    // Propagate live fields backwards along reverse edges with a worklist.
+    // Once any parameter exceeds maxsplitmembers, mark it fixed immediately
+    // and propagate that decision backwards so oversized sets are never copied.
+    vector<const VarDef *> live_wl;
+    unordered_set<const VarDef *> in_live_wl;
+    for (auto &[p, fs] : used)
+        if (!fixed.count(p) && !fs.empty() && in_live_wl.insert(p).second) live_wl.push_back(p);
+    while (!live_wl.empty()) {
+        auto k = live_wl.back();
+        live_wl.pop_back();
+        in_live_wl.erase(k);
+        if (fixed.count(k)) continue;
+        auto rit = rev.find(k);
+        if (rit == rev.end()) continue;
+        auto &uk = used[k];
+        for (auto p : rit->second) {
+            if (fixed.count(p)) continue;
+            auto grew = false;
+            for (auto f : uk) {
+                grew |= add_field(p, f);
+                if (fixed.count(p)) break;
+            }
+            if (fixed.count(p)) {
+                fixed_wl.push_back(p);
+                drain_fixed();
+            } else if (grew && in_live_wl.insert(p).second) {
+                live_wl.push_back(p);
+            }
+        }
+    }
+    for (auto [v, p] : standsfor) {
+        if (v != p || fixed.count(p)) continue;
+        auto &fields = splitroots[p];
+        if (auto it = used.find(p); it != used.end())
+            fields.assign(it->second.begin(), it->second.end());
+    }
 }
 
 // The descriptor that v, a root reference, points at, where v is the address
@@ -294,9 +379,12 @@ inline string CodeGen::NamedRootDesc(const string &v) {
     return IsCName(global ? inner.substr(7) : inner) ? inner : string();
 }
 
-// The members of the root descriptor that v, a reference to it, points at,
-// in the order SigParams takes a split root parameter's (FindSplitRootParams).
-inline void CodeGen::PushRootMembers(vector<string> &args, TypeExpr *t, string v) {
+// The live members of the root descriptor that v, a reference to it, points
+// at, in the order SigParams takes a split root parameter's
+// (FindSplitRootParams).
+inline void CodeGen::PushRootMembers(vector<string> &args, TypeExpr *t, string v,
+                                     const vector<size_t> &fields) {
+    if (fields.empty()) return;
     auto desc = NamedRootDesc(v);
     if (desc.empty()) {
         if (!IsCName(v)) {
@@ -307,8 +395,7 @@ inline void CodeGen::PushRootMembers(vector<string> &args, TypeExpr *t, string v
         desc = cat("(*", v, ")");
     }
     auto si = SI(t->ref->sub);
-    for (size_t f = 0; f < si->ftypes.size(); f++) {
-        if (!si->ftypes[f]) continue;
+    for (auto f : fields) {
         auto m = cat(desc, ".", Sanitize(si->st->fields[f].name));
         auto fs = ParamFields(ast.RefTo(si->ftypes[f], t->line), false);
         if (fs.empty()) args.push_back(m);
@@ -573,30 +660,39 @@ inline string CodeGen::SigParams(FnSpec *sp, bool decls, bool er) {
     for (size_t i = 0; i < sp->params.size(); i++) {
         auto vd = sp->params[i];
         auto pt = sp->argtypes[i];
+        auto sit = splitroots.find(vd);
+        if (sit != splitroots.end() && sit->second.empty()) continue;
         auto pn = decls ? LocalName(vd) : cat("p", i);
         if (IsPoolParam(sp, i)) {
             EmitCoreTypes();
             addval(pt, true, "gs_pref", pn);
-        } else if (splitroots.count(vd)) {
-            // The descriptor's members, each as ParamFields passes its type
-            // (PushRootMembers), assigned to a local descriptor at entry.
+        } else if (sit != splitroots.end()) {
+            // Only the live descriptor members, each as ParamFields passes its
+            // type (PushRootMembers). Scalar/pointer components stay directly
+            // in their C parameters; resizable components reassemble into a
+            // small gs_rref local so no full root descriptor is allocated on
+            // the native stack.
             auto ri = SI(pt->ref->sub);
-            string sets;
-            for (size_t f = 0; f < ri->ftypes.size(); f++) {
-                if (!ri->ftypes[f]) continue;
+            for (auto f : sit->second) {
                 auto rt = ast.RefTo(ri->ftypes[f], pt->line);
                 auto fn = Sanitize(ri->st->fields[f].name);
                 auto fs = ParamFields(rt, false);
-                if (fs.empty()) fs = { { cat(CT(rt), " "), "" } };
-                for (auto &[ct, member] : fs) {
-                    auto path = member.empty() ? fn : cat(fn, ".", member);
-                    auto base = member.empty() ? cat(pn, "_", fn) : cat(pn, "_", fn, "_", member);
-                    auto m = decls ? Unique2(base) : base;
-                    add(cat(ct, m));
-                    Append(sets, " ", pn, ".", path, " = ", m, ";");
+                auto fieldname = decls ? Unique2(cat(pn, "_", fn)) : cat(pn, "_", fn);
+                if (fs.empty()) {
+                    add(cat(CT(rt), " ", fieldname));
+                } else {
+                    EmitCoreTypes();
+                    string sets;
+                    for (auto &[ct, member] : fs) {
+                        auto base = cat(fieldname, "_", member);
+                        auto m = decls ? Unique2(base) : base;
+                        add(cat(ct, m));
+                        Append(sets, " ", fieldname, ".", member, " = ", m, ";");
+                    }
+                    if (decls) Append(paramcopies, "    ", CT(rt), " ", fieldname, ";", sets, "\n");
                 }
+                if (decls) splitfieldnames[{ vd, f }] = fieldname;
             }
-            if (decls) Append(paramcopies, "    ", CT(pt->ref->sub), " ", pn, ";", sets, "\n");
         } else if (IsResz(pt)) {
             // By-value resizable: the header (or frame object) by value
             // plus its stack (C.3).

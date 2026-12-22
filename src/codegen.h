@@ -1128,7 +1128,8 @@ struct CodeGen {
         // frame object's tail (refalias): its pointee is that location.
         const VarDef *aliasof = nullptr;
         Node *aliaspath = nullptr;
-        VarDef *rootowner = nullptr; // Direct owner: project to its component's normal Loc.
+        VarDef *rootowner = nullptr;       // Direct owner: project to its component's normal Loc.
+        const VarDef *splitroot = nullptr; // Split root param: project directly to splitfieldnames.
     };
 
     bool PrefVar(const VarDef *vd);
@@ -1151,12 +1152,21 @@ struct CodeGen {
     // mutable/captured references and merged owners retain their descriptors.
     unordered_map<const VarDef *, VarDef *> knownrootparams;
     void FindKnownRootParams();
-    // Root parameters passed as their descriptor's members (SigParams), whose
-    // body rebuilds the descriptor in a local of its own.
-    set<const VarDef *> splitroots;
+    // Root parameters passed as only their descriptor's live members
+    // (SigParams), without allocating a descriptor struct on the native stack.
+    // The value is the sorted list of live field indices (empty when unused).
+    unordered_map<const VarDef *, vector<size_t>> splitroots;
+    // Per-function mapping from (split root param, field index) to its C
+    // parameter or gs_rref local name (populated by SigParams).
+    map<pair<const VarDef *, size_t>, string> splitfieldnames;
+    // Heuristic per-parameter cap on expanded C arguments (matching typical
+    // integer argument registers and keeping slot_pool/slice_pool split).
+    // Beyond this, the parameter keeps its single descriptor pointer.
+    static constexpr size_t maxsplitmembers = 8;
     void FindSplitRootParams();
     static string NamedRootDesc(const string &v);
-    void PushRootMembers(vector<string> &args, TypeExpr *t, string v);
+    void PushRootMembers(vector<string> &args, TypeExpr *t, string v,
+                         const vector<size_t> &fields);
     void FindRefAliases(FnSpec *sp);
     const VarDef *AliasTarget(VarDef *d, Node *init, Node *&path);
     static bool HandedRef(Node *n);

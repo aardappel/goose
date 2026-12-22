@@ -483,18 +483,33 @@ inlining into recursive functions remains unchanged.
 ### Field-by-field root parameters
 
 A root reference parameter that its function only projects, aliases or
-forwards to another such parameter is passed as its descriptor's members: each
-resizable component's header and stack, as a fat reference parameter is
-(`ParamFields`), and each other component's address. The body rebuilds the
-descriptor in a local that its projections read. An owner's descriptor never
-changes once the owner is made, so the copy stands for it while the call
-runs. A parameter that its function returns, stores, captures, hands to a
-builtin or to an entry point with a fixed interface (exports, workers,
-formatting and tag dispatch), or forwards to a parameter that keeps its
-descriptor, keeps the descriptor's address (`FindSplitRootParams` in
-`src/codegen_frames.h`). A parameter proven to name one global owner keeps the
-one pointer, which its body does not read. `test/codegen/root_split_params.goose`
-covers both kinds.
+forwards to another such parameter is passed as only the descriptor members
+that the function or its forward targets actually use (propagated with a
+reverse-edge worklist over recursive cycles): each live resizable component's
+header and stack, as a fat reference parameter is (`ParamFields`), and each
+other live component's address. Scalar and pointer components stay directly in
+their C parameters, and live resizable components reassemble into small
+`gs_rref` locals; no full root descriptor struct is allocated on the native
+stack, and an unused root parameter passes no C arguments at all. An owner's
+descriptor never changes once the owner is made, so these live members stand
+for it while the call runs. A parameter that its function returns, stores,
+captures, hands to a builtin or to an entry point with a fixed interface
+(exports, workers, coroutines, formatting and tag dispatch), or whose live
+fields expand to more than 8 C parameters (`maxsplitmembers`, a per-parameter
+heuristic matching typical argument register counts and keeping `slot_pool`
+and `slice_pool` split; other parameters and return channels still share the
+ABI registers), or that forwards to a parameter keeping its descriptor, keeps
+the descriptor's address (`FindSplitRootParams` in `src/codegen_frames.h`).
+Under `-g`, root parameters keep the descriptor's address so a debugger sees
+every field intact. A parameter proven to name one global owner keeps the one
+pointer, which its body does not read. `test/codegen/root_split_params.goose`
+and `test/codegen/root_split_live_fields.goose` cover these cases.
+
+Pruning dead fields lets small helpers on large root structs stay in registers
+without reloading component pointers through the descriptor across byte stores
+and without allocating the full descriptor on the native stack, while the
+`maxsplitmembers` cap keeps functions that genuinely touch many fields on a
+single descriptor pointer instead of spilling arguments onto the stack.
 
 Against the descriptor-pointer interface, on the slot and slice pool
 microbenchmarks at Goose O1/O2 (October 2026), this is a few percent faster on

@@ -2090,8 +2090,8 @@ def main():
             return match[1] if match else ""
         grow, summation = body("grow"), body("sum")
         prefix, _, loop = grow.partition("for (")
-        cached = all(re.search(rf"uint8_t \*\w+ = .*\.{f}_g\.stk->top;", prefix)
-                     and re.search(rf"int64_t \w+ = .*\.{f}_g\.hdr->len;", prefix)
+        cached = all(re.search(rf"uint8_t \*\w+ = .*[._]{f}_g\.stk->top;", prefix)
+                     and re.search(rf"int64_t \w+ = .*[._]{f}_g\.hdr->len;", prefix)
                      for f in ("first", "second"))
         hoisted = all(s in summation.partition("for (")[0] for s in ("hdr->base", "hdr->len"))
         # All header reads/writes in grow's loop use the caches, and sum's
@@ -2132,8 +2132,8 @@ def main():
                           text, re.MULTILINE | re.DOTALL)
         body = match[1] if match else ""
         prefix, _, loop = body.partition("for (")
-        cached = all(re.search(rf"uint8_t \*\w+ = .*\.{f}_g\.stk->top;", prefix)
-                     and re.search(rf"int64_t \w+ = .*\.{f}_g\.hdr->len;", prefix)
+        cached = all(re.search(rf"uint8_t \*\w+ = .*[._]{f}_g\.stk->top;", prefix)
+                     and re.search(rf"int64_t \w+ = .*[._]{f}_g\.hdr->len;", prefix)
                      for f in ("first", "second"))
         # No aliases or metadata traffic in the inlined loop; bounds/runtime
         # checks elsewhere are unaffected by this representation change.
@@ -2196,9 +2196,11 @@ def main():
         else:
             r.fail("root call caches", "\n".join(body(n) for n in ("pair", "outer", "mixed", "direct")))
     r.show_task(root_call_caches)
-    # A root reference the callee only projects or forwards arrives as its
-    # descriptor's members; one it returns, stores or captures, or that is
-    # forwarded to such a callee, as the descriptor's address.
+    # A root reference the callee only projects or forwards arrives as only the
+    # descriptor members it or its forward targets use (up to maxsplitmembers);
+    # one it returns, stores or captures, or that exceeds maxsplitmembers or is
+    # forwarded to such a callee, keeps the descriptor's address. Under -g, all
+    # root parameters keep the descriptor's address.
     def root_split_params():
         for opt in (0, 2):
             cfile = gendir / f"root_split_params-O{opt}-shapes.c"
@@ -2209,15 +2211,134 @@ def main():
             text = cfile.read_text()
             sigs = {m[1]: m[2] for m in re.finditer(r"^static [^\n;(]*\b(\w+?)_g(?:_\d+)?\(([^\n]*)\) \{$",
                                                     text, re.MULTILINE)}
-            split = ("fill", "forward", "aliased", "deep")
             whole = ("via_same", "stored", "captured")
-            ok = all(n in sigs and "_first_g_hdr" in sigs[n] and "r_S_g" not in sigs[n] for n in split)
+            ok = all(n in sigs and "_first_g_hdr" in sigs[n] and "_second_g_hdr" in sigs[n]
+                     and "_count_g" in sigs[n] and "r_S_g" not in sigs[n]
+                     for n in ("fill", "forward"))
+            ok &= ("aliased" in sigs and "_first_g_hdr" in sigs["aliased"]
+                   and "_count_g" in sigs["aliased"] and "_second_g_hdr" not in sigs["aliased"]
+                   and "r_S_g" not in sigs["aliased"])
+            ok &= ("deep" in sigs and "_second_g_hdr" in sigs["deep"]
+                   and "_first_g_hdr" not in sigs["deep"] and "_count_g" not in sigs["deep"]
+                   and "r_S_g" not in sigs["deep"])
             ok &= all(n in sigs and "r_S_g s_g" in sigs[n] and "_first_g_hdr" not in sigs[n] for n in whole)
             if ok:
                 r.ok(f"root split params O{opt}")
             else:
                 r.fail(f"root split params O{opt}", "\n".join(f"{n}: {s}" for n, s in sigs.items()))
     r.show_task(root_split_params)
+    def root_split_live_fields():
+        def root_fields(sig, prefix):
+            return set(re.findall(rf"\b{prefix}_([a-z0-9]+)_g(?:_hdr|_stk)?\b", sig))
+        for opt in (0, 2):
+            cfile = gendir / f"root_split_live_fields-O{opt}-shapes.c"
+            code, out, err = r.goose(f"-O{opt}", "-o", cfile, HERE / "codegen" / "root_split_live_fields.goose")
+            if code != 0:
+                r.fail(f"root split live fields O{opt}", out + err)
+                continue
+            text = cfile.read_text()
+            sigs = {}
+            bodies = {}
+            all_sigs = []
+            for m in re.finditer(r"^static [^\n;(]*\b(\w+?)_g(?:_\d+)?\(([^\n]*)\) \{\n(.*?)^\}\n",
+                                 text, re.MULTILINE | re.DOTALL):
+                sigs[m[1]] = m[2]
+                bodies[m[1]] = m[3]
+                all_sigs.append((m[1], m[2]))
+            ok = True
+            for fn, expected in [
+                ("touch_only_x", {"x"}),
+                ("forward_partial", {"b", "x"}),
+                ("touch_eight", {"a", "b", "c", "d"}),
+                ("rec_a", {"c", "d"}),
+                ("rec_b", {"c", "d"}),
+                ("const_for_x", {"x"}),
+                ("apply_big", {"a", "b", "x"}),
+                ("sum_a", {"a"}),
+            ]:
+                s = sigs.get(fn, "")
+                ok &= (bool(s) and root_fields(s, "big_g") == expected and "r_Big_g" not in s
+                       and "Big_g " not in bodies.get(fn, ""))
+            for fn in ("touch_nine", "forward_to_nine", "caller_of_both"):
+                s = sigs.get(fn, "")
+                ok &= "r_Big_g big_g" in s and not root_fields(s, "big_g")
+            for fn in ("unused_root", "unused_alias_fwd"):
+                s = sigs.get(fn, "")
+                ok &= bool(s) and "big_g" not in s and "r_Big_g" not in s
+            ok &= sigs.get("unused_only", "") == "void"
+            sr = sigs.get("swap_rec", "")
+            ok &= (root_fields(sr, "p_g") == {"a", "x"} and root_fields(sr, "q_g") == {"a", "x"}
+                   and "r_Big_g" not in sr and "Big_g " not in bodies.get("swap_rec", ""))
+            pd = sigs.get("pair_diff", "")
+            ok &= (root_fields(pd, "p_g") == {"a"} and root_fields(pd, "q_g") == {"x"}
+                   and "r_Big_g" not in pd and "Big_g " not in bodies.get("pair_diff", ""))
+            picks = [s for n, s in all_sigs if n == "pick_field"]
+            ok &= (len(picks) == 2
+                   and {frozenset(root_fields(s, "big_g")) for s in picks} == {frozenset({"a"}), frozenset({"b"})}
+                   and all("r_Big_g" not in s for s in picks))
+            if ok:
+                r.ok(f"root split live fields O{opt}")
+            else:
+                r.fail(f"root split live fields O{opt}",
+                       "\n".join(f"{n}: {s}" for n, s in all_sigs))
+        cfile_g = gendir / "root_split_live_fields-g-shapes.c"
+        code, out, err = r.goose("-g", "-o", cfile_g, HERE / "codegen" / "root_split_live_fields.goose")
+        if code != 0:
+            r.fail("root split live fields -g", out + err)
+        else:
+            text_g = cfile_g.read_text()
+            dmap = json.loads(cfile_g.with_suffix(".debug.json").read_text())
+            fns_g = {fn["name"]: fn for fn in dmap["functions"]}
+            ok_g = True
+            for name in ("touch_only_x", "unused_root", "unused_only"):
+                m = re.search(rf"^static [^\n;(]*\b{name}_g(?:_\d+)?\(([^\n]*)\) \{{$",
+                              text_g, re.MULTILINE)
+                ok_g &= bool(m and "r_Big_g big_g" in m[1] and "_x_g" not in m[1])
+                fn_entry = fns_g.get(name)
+                ok_g &= bool(fn_entry and any(l["name"] == "big" and l["c"] == "big_g"
+                                              for l in fn_entry["locals"]))
+            if ok_g:
+                r.ok("root split live fields -g")
+            else:
+                r.fail("root split live fields -g", "missing descriptor param or debug.json entry")
+        # Sparse huge root (1024 fields, 1 live) must not allocate the whole
+        # descriptor on the native stack (tested under deep recursion in JIT).
+        huge = gendir / "root_split_huge_sparse.goose"
+        fields = ", ".join(f"a{i}: i64 = 0" for i in range(1024))
+        huge.write_text(
+            f"root struct Huge {{ {fields} }}\n"
+            "recursive fn go(s: Huge&, n: i64) -> i64 {\n"
+            "    if n > 0 { return go(s, n - 1) + s.a0; }\n"
+            "    return s.a0;\n"
+            "}\n"
+            "fn main() { var x = Huge { .. }; x.a0 = 1; print(go(x, 8500)); }\n"
+        )
+        code, out, err = r.goose("run", "-O0", huge)
+        if code == 0 and out.strip() == "8501":
+            r.ok("root split sparse huge root stack frame")
+        else:
+            r.fail("root split sparse huge root stack frame", out + err)
+        # Evaluating an indexed unused root argument must still run its bounds check.
+        oob = gendir / "root_split_unused_oob.goose"
+        oob.write_text(
+            "root struct S { a: i64 = 0 }\n"
+            "struct H { s: S& }\n"
+            "fn ignore(s: S&) -> i64, i64 { return 1, 2; }\n"
+            "fn main() {\n"
+            "    var s = S { .. };\n"
+            "    var hs: H[>..] = [];\n"
+            "    hs.push(H { s });\n"
+            "    var idx = 1;\n"
+            "    let a, b = ignore(hs[idx].s);\n"
+            "    print(a, b);\n"
+            "}\n"
+        )
+        code, out, err = r.goose("run", "-O0", oob)
+        if code != 0 and "out of bounds" in (out + err).lower():
+            r.ok("root split unused arg bounds check")
+        else:
+            r.fail("root split unused arg bounds check", f"code={code}\n{out}{err}")
+    r.show_task(root_split_live_fields)
     # Fields nothing can move are member stores, not stores through a
     # pointer taken first (StableDest).
     def member_stores():
