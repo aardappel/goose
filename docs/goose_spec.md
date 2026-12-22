@@ -3881,9 +3881,13 @@ places.
 
 `inline` has no meaning of its own: a program computes the same with or
 without it. It is a request the implementation may not be able to grant
-at every call. Where Goose cannot inline a function itself (one returning
-several values, §7.3), the C backend asks the C compiler to inline it
-instead. Where inlining is off (`-O0`), every call stays a call.
+at every call. Where Goose cannot inline a function itself (for example,
+one returning several values, §7.3, one holding an out-of-line call with
+bound function values or a long-distance return target, a call past the
+nesting limit, or a dispatched or `format` overload), the C backend asks
+the C compiler to inline it instead (except where a function carries
+SIMD versions or is built with `--split`). Where inlining is off (`-O0`),
+every call stays a call.
 
 `inline` is a keyword only directly before `fn`, `recursive` or
 `thread_fn`, so it stays usable as a name. It is an error together with

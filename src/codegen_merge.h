@@ -24,7 +24,9 @@ namespace goose {
 // minimizing an automaton does, so that copies calling themselves or each
 // other (a recursive descent parser's) merge as well.
 //
-// The kept function of a group is its first; in the kept functions and in
+// One function of each group is kept (the first plain copy when a single-use
+// GS_INLINE or GS_NOINLINE copy collapses into one, else the first strong
+// GS_INLINE copy, else the first copy); in the kept functions and in
 // the rest of the program's C, a reference to any function of a group names
 // the kept one, and a target's number becomes the number of the kept copy of
 // its target. That is sound because merging changes no control flow, and
@@ -137,7 +139,21 @@ inline void CodeGen::MergeSpecs() {
     // Each candidate's text with its references blanked, and what they refer
     // to, in order. The text leads with the candidate's function, so that a
     // group holds copies of one, and a target only ever stands with
-    // targets, whose numbers its blanks may become.
+    // targets, whose numbers its blanks may become. Leading GS_INLINE and
+    // GS_NOINLINE qualifiers are stripped from the blanked text and
+    // reconciled per equivalent group below so single-use GS_INLINE
+    // (FnSpec::cinline_once) and single-use cold GS_NOINLINE copies can
+    // still merge with compatible siblings without blocking unrelated groups.
+    enum AttrKind { AK_STRONG_INLINE, AK_ONCE_INLINE, AK_PLAIN, AK_OUTOFLINE };
+    vector<AttrKind> attr(n, AK_PLAIN);
+    for (auto u : cands) {
+        auto sp = spectexts[u].sp;
+        if (sp->outofline) attr[u] = AK_OUTOFLINE;
+        else if (sp->cinline && !splitbuild)
+            attr[u] = sp->cinline_once ? AK_ONCE_INLINE : AK_STRONG_INLINE;
+        else attr[u] = AK_PLAIN;
+    }
+    auto link = string_view(FnLinkage());
     auto text = [&](int u) {
         return string_view(code).substr(spectexts[u].begin, spectexts[u].end - spectexts[u].begin);
     };
@@ -148,14 +164,29 @@ inline void CodeGen::MergeSpecs() {
         auto &bl = blanked[u];
         bl = cat(fn[u], !spectexts[u].er && fromids.count(spectexts[u].sp) ? "T" : "F");
         size_t p = 0;
-        scan(s, [&](size_t at, size_t len, int v, int k, bool num) {
-            bl.append(s.substr(p, at - p));
+        if (attr[u] != AK_PLAIN) {
+            size_t sig = 0;
+            while (sig < s.size() && s[sig] == '#') {
+                auto nl = s.find('\n', sig);
+                sig = nl == string_view::npos ? s.size() : nl + 1;
+            }
+            string_view qual = attr[u] == AK_OUTOFLINE ? "GS_NOINLINE " : "GS_INLINE ";
+            if (s.substr(sig).starts_with(link) &&
+                s.substr(sig + link.size()).starts_with(qual)) {
+                bl.append(s.substr(0, sig + link.size()));
+                p = sig + link.size() + qual.size();
+            }
+        }
+        auto tail = s.substr(p);
+        size_t tp = 0;
+        scan(tail, [&](size_t at, size_t len, int v, int k, bool num) {
+            bl.append(tail.substr(tp, at - tp));
             bl += num ? '\x02' : '\x01';
             bl += (char)('0' + k);
             refs[u].push_back(v);
-            p = at + len;
+            tp = at + len;
         });
-        bl.append(s.substr(p));
+        bl.append(tail.substr(tp));
     }
     // A function that is no candidate is in no group, and kept.
     vector<int> group(n, -1);
@@ -168,18 +199,71 @@ inline void CodeGen::MergeSpecs() {
             group[u] = it->second;
         }
     }
+    auto split_by_refs = [&]() {
+        for (;;) {
+            map<vector<int>, int> ids;
+            vector<int> next(n, -1);
+            for (auto u : cands) {
+                vector<int> key { group[u] };
+                for (auto r : refs[u]) key.push_back(group[r]);
+                auto id = (int)ids.size();
+                next[u] = ids.try_emplace(std::move(key), id).first->second;
+            }
+            if ((int)ids.size() == ngroups) break;
+            group = std::move(next);
+            ngroups = (int)ids.size();
+        }
+    };
+    split_by_refs();
+    // Separate groups whose hard attributes already conflict (without a
+    // flexible cinline_once copy) before reconciling flexible copies, so
+    // callers split by their callees' final groups first.
     for (;;) {
-        map<vector<int>, int> ids;
+        vector<bool> has_strong(ngroups, false), has_once(ngroups, false);
+        for (auto u : cands) {
+            if (attr[u] == AK_STRONG_INLINE) has_strong[group[u]] = true;
+            else if (attr[u] == AK_ONCE_INLINE) has_once[group[u]] = true;
+        }
+        map<pair<int, int>, int> ids;
         vector<int> next(n, -1);
         for (auto u : cands) {
-            vector<int> key { group[u] };
-            for (auto r : refs[u]) key.push_back(group[r]);
+            auto g = group[u];
+            int bucket = has_strong[g] && !has_once[g] && attr[u] != AK_STRONG_INLINE ? 1 : 0;
             auto id = (int)ids.size();
-            next[u] = ids.try_emplace(std::move(key), id).first->second;
+            next[u] = ids.try_emplace({ g, bucket }, id).first->second;
         }
         if ((int)ids.size() == ngroups) break;
         group = std::move(next);
         ngroups = (int)ids.size();
+        split_by_refs();
+    }
+    // Reconcile attributes per equivalent group: strong GS_INLINE stays
+    // GS_INLINE, plain stays plain, cinline_once merges into plain when the
+    // group has a plain copy (else stays GS_INLINE), and cold GS_NOINLINE
+    // merges into plain when the group has a plain copy (else stays
+    // GS_NOINLINE).
+    for (;;) {
+        vector<bool> has_plain(ngroups, false);
+        for (auto u : cands)
+            if (attr[u] == AK_PLAIN) has_plain[group[u]] = true;
+        map<pair<int, int>, int> ids;
+        vector<int> next(n, -1);
+        for (auto u : cands) {
+            auto g = group[u];
+            int bucket = 0;
+            switch (attr[u]) {
+                case AK_STRONG_INLINE: bucket = 0; break;
+                case AK_PLAIN:         bucket = 1; break;
+                case AK_ONCE_INLINE:   bucket = has_plain[g] ? 1 : 0; break;
+                case AK_OUTOFLINE:     bucket = has_plain[g] ? 1 : 2; break;
+            }
+            auto id = (int)ids.size();
+            next[u] = ids.try_emplace({ g, bucket }, id).first->second;
+        }
+        if ((int)ids.size() == ngroups) break;
+        group = std::move(next);
+        ngroups = (int)ids.size();
+        split_by_refs();
     }
     // A frame a return to t passes compares gs_rf with its own number where
     // it catches returns too, and would catch t's once t's number is its
@@ -197,9 +281,18 @@ inline void CodeGen::MergeSpecs() {
     vector<string>().swap(blanked);
     vector<vector<int>>().swap(refs);
     if (ngroups == (int)cands.size()) return;
+    auto rank = [&](int u) {
+        switch (attr[u]) {
+            case AK_PLAIN:         return 0;
+            case AK_STRONG_INLINE: return 1;
+            default:               return 2;
+        }
+    };
     vector<int> kept(ngroups, -1);
-    for (auto u : cands)
-        if (kept[group[u]] < 0) kept[group[u]] = u;
+    for (auto u : cands) {
+        auto g = group[u];
+        if (kept[g] < 0 || rank(u) < rank(kept[g])) kept[g] = u;
+    }
     auto keep = [&](int u) { return group[u] < 0 || kept[group[u]] == u; };
     // A merged target's channels are the kept one's: the same C, as the
     // functions writing and reading them are.

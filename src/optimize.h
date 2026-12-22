@@ -91,10 +91,12 @@ struct Optimizer {
         int nodecount = 0;
         int nest = 0;
         bool noinline = false;
-        // Goose's inliner cannot paste this body into a caller, but the C
-        // compiler could inline the function: TryInline asks it to
-        // (FnSpec::cinline).
+        // Whether the C compiler can safely inline the generated C function
+        // via GS_INLINE (FnSpec::cinline), independent of whether Goose's IR
+        // inliner can splice its body.
         bool c_inlinable = false;
+        // Contains a non-outlined `simd for` loop emitted via EmitSimdVersions.
+        bool has_simd_loop = false;
         bool nestedcalls = false;
     };
     unordered_map<FnSpec *, InlineInfo> inlineinfo;
@@ -537,35 +539,52 @@ struct Optimizer {
         info.nodecount = 0;
         info.nest = 0;
         info.nestedcalls = false;
-        // A simd body inlined into a caller would lose its versions (§7.12).
-        // A coroutine's resume function is entered at its yields.
-        auto noin = sp->sf->isrec || sp->incycle || sp->sf->isthread || sp->sf->isexport ||
-                    sp->sf->issimd || sp->relnamedresult || sp->sf->coro;
-        auto multiret = sp->rets.size() > 1;
+        // Never inlined, in Goose or in C: recursion/cycles, entry points,
+        // simd functions (whose callers would run the baseline only, §7.12),
+        // and coroutine resume bodies (entered at their yields).
+        auto hardnoin = sp->sf->isrec || sp->incycle || sp->sf->isthread || sp->sf->isexport ||
+                        sp->sf->issimd || sp->sf->coro;
+        // Not spliced by Goose's IR inliner, though the C compiler can still
+        // inline the generated C function via GS_INLINE.
+        auto irnoin = sp->relnamedresult || sp->rets.size() > 1;
+        info.has_simd_loop = false;
+        int outdepth = 0;
         function<void(Node *, int)> rec = [&](Node *n, int d) {
             if (!n) return;
             info.nodecount++;
             if (Is<Block>(n)) info.nest = max(info.nest, ++d);   // Its children sit inside it.
+            auto fl = Is<ForLoop>(n);
+            auto outlined = fl && fl->Outlined();
+            // A non-outlined simd for gives this C function runtime-dispatched
+            // versions (EmitSimdVersions), so keep it out of GS_INLINE.
+            if (fl && !outlined && !outdepth && (fl->par & PF_SIMD)) info.has_simd_loop = true;
             if (auto c = Is<Call>(n)) {
                 auto callee = [&](FnSpec *k) {
                     if (!k) return;
                     // A separate body referencing our locals that a copy
                     // of the call cannot point elsewhere (bound function
                     // values), or unwinding to us: our body must stay a
-                    // real frame.
-                    if (!k->fnvals.empty()) noin = true;
-                    if (k->needs.count(sp)) noin = true;
+                    // real frame in Goose's IR, though C can still inline it.
+                    if (!k->fnvals.empty()) irnoin = true;
+                    if (k->needs.count(sp)) irnoin = true;
                     if (k->lexparent) info.nestedcalls = true;
                 };
                 if (c->builtin < 0) callee(c->spec);
                 for (auto k : c->dispatch) callee(k);
                 for (auto &fs : c->fmtspecs) callee(fs.second);
             }
-            RunChildren(n, [&](Node *ch) { rec(ch, d + Around(n, ch)); });
+            // GenParFork evaluates an outlined loop's iterator in the enclosing
+            // function; only its body runs in the outlined function.
+            RunChildren(n, [&](Node *ch) {
+                auto enter_outlined = outlined && ch == fl->body;
+                if (enter_outlined) outdepth++;
+                rec(ch, d + Around(n, ch));
+                if (enter_outlined) outdepth--;
+            });
         };
         rec(sp->body, 0);
-        info.noinline = noin || multiret;
-        info.c_inlinable = multiret && !noin;
+        info.noinline = hardnoin || irnoin;
+        info.c_inlinable = !hardnoin && !info.has_simd_loop;
     }
 
     // Optimizes the body of sp. A callee K used once that only the used-once
@@ -667,6 +686,18 @@ struct Optimizer {
         for (auto sp : ast.fnspecs) { sp->live = false; sp->uses = 0; }
         postorder.clear();
         ReachRoots();
+        // Surviving explicit `inline fn` specializations (including enum
+        // dispatch arms and format overloads, which bypass TryInline) still
+        // ask the C compiler to inline them where eligible.
+        if (caninline) {
+            for (auto sp : postorder) {
+                auto &info = inlineinfo[sp];
+                if (sp->sf->isinline && sp->uses > 0 && info.c_inlinable && !sp->outofline) {
+                    sp->cinline = true;
+                    sp->cinline_once = false;
+                }
+            }
+        }
         ShapeLoops();
     }
 
@@ -887,20 +918,43 @@ inline Node *Optimizer::TryInline(Call *c) {
     auto forced = simddepth > 0;
     auto small = forced || (K->sf->isinline && nc > 0) || info.nodecount < nc ||
                  info.nodecount * K->uses < ncuhere;
+    auto incycle = curspec && (curspec->incycle || curspec->sf->isrec);
+    auto set_cinline = [&](bool strong) {
+        if (strong) {
+            K->cinline = true;
+            K->cinline_once = false;
+        } else if (!K->cinline) {
+            K->cinline = true;
+            K->cinline_once = true;
+        }
+    };
     auto leave = [&]() {
-        if (forced) K->cinline = true;
+        if (forced) {
+            if (!info.has_simd_loop && !K->outofline) set_cinline(true);
+        } else if (K->sf->isinline && info.c_inlinable && !K->outofline) {
+            set_cinline(true);
+        }
         return nullptr;
     };
     if (info.noinline) {
+        if (info.c_inlinable && !small && !incycle && K->uses == 1 && colddepth > 0) {
+            K->outofline = true;
+            return nullptr;
+        }
+        auto once = !incycle && K->uses == 1 && info.nodecount <= ONCEMAX && !colddepth &&
+                    !(curspec && curspec->uses > 1 && branchdepth > 0 && loopnodes.empty());
         // Goose would inline it here but cannot: let the C compiler do it.
-        if (info.c_inlinable && small && !K->outofline) K->cinline = true;
+        if (info.c_inlinable && !K->outofline) {
+            if (small && !incycle) set_cinline(true);
+            else if (once) set_cinline(false);
+        }
         return leave();
     }
     // Never into a recursive cycle: the inlined body's locals would become
     // the cycle function's own, upsetting the §7.8 stack-assignment rule.
-    if (curspec && (curspec->incycle || curspec->sf->isrec)) return leave();
+    if (incycle) return leave();
     if (!small && K->uses == 1 && colddepth > 0) {
-        K->outofline = true;
+        if (!info.has_simd_loop) K->outofline = true;
         return nullptr;
     }
     if (!((K->uses == 1 && info.nodecount <= ONCEMAX) || small)) return nullptr;
