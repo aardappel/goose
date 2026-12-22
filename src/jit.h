@@ -104,7 +104,8 @@ inline int JitFrame(void *, void *, const char *file, int line, const char *func
         name = func;
     }
     string_view path = file;
-    auto goose = path.size() > 6 && path.substr(path.size() - 6) == ".goose";
+    auto goose = (path.size() > 6 && path.ends_with(".goose")) ||
+                 (path.size() > 3 && path.ends_with(".gs") && GooseConfig().allow_gs);
     if (!goose && !msg) return 1;
     auto slash = path.find_last_of("/\\");
     if (slash != string_view::npos) path = path.substr(slash + 1);

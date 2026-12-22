@@ -2783,6 +2783,27 @@ def main():
         for flag in ("--tokens", "--parse", "--dump", "--dump-docs", "--check"):
             code, out, err = tc.run_capture([exe, "build", "--cc", "no-such-compiler", flag, probe])
             checks.append((f"build {flag}", code == 0 and not err, out + err))
+        # A private config for both explicit .gs files and extensionless imports.
+        gs = gendir / "gs_extension"
+        gs.mkdir(exist_ok=True)
+        env = dict(os.environ, GOOSE_HOME=str(gs))
+        tc.write_text(gs / "entry.gs", "fn main() {}\n")
+        tc.write_text(gs / "main.goose", "import helper;\nfn main() { print(value()); }\n")
+        tc.write_text(gs / "helper.gs", "import .detail;\n")
+        tc.write_text(gs / "detail.gs", "fn value() -> i64 { 42 }\n")
+        (gs / "helper.goose").unlink(missing_ok=True)
+        (gs / "config").unlink(missing_ok=True)
+        for setting in (None, "false", "true"):
+            if setting:
+                tc.write_text(gs / "config", f"allow_gs = {setting};\n")
+            for source, error in (("entry.gs", "allow_gs"), ("main.goose", "cannot find the module helper")):
+                code, out, err = tc.run_capture([exe, "check", gs / source], env=env)
+                good = code == 0 if setting == "true" else code == 1 and error in err
+                checks.append((f"{source} with allow_gs={setting}", good, out + err))
+        tc.write_text(gs / "helper.goose", "fn value() -> i64 { 1 }\n")
+        tc.write_text(gs / "helper.gs", "invalid syntax\n")
+        code, out, err = tc.run_capture([exe, "check", gs / "main.goose"], env=env)
+        checks.append(("prefer .goose over .gs", code == 0, out + err))
         # A large write can fail immediately; a short dump may fail only on close.
         for flag, tail, marker in [("--emit-runtime", [], "GS_RUNTIME_OBJECT"),
                                    ("--dump-file", [probe], 'print("verbs")')]:

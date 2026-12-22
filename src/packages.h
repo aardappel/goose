@@ -350,7 +350,7 @@ inline string FetchPackage(const PackageSource &s, const string &name) {
 
 // The root directory of the package `name` from `source`: the directory
 // itself for a path, the checkout in the cache for a git source; either
-// must hold `<name>.goose`.
+// must hold the package's entry file.
 inline string PackageRoot(const PackageSource &source, const string &name) {
     string dir;
     if (source.ispath) {
@@ -362,8 +362,9 @@ inline string PackageRoot(const PackageSource &source, const string &name) {
     } else {
         dir = FetchPackage(source, name);
     }
-    if (!PathExists(cat(dir, name, ".goose")))
-        throw CompileError { cat("the package ", name, " at ", dir, " has no ", name, ".goose") };
+    if (ResolveGoosePath(dir + name, PathExists).empty())
+        throw CompileError { cat("the package ", name, " at ", dir, " has no ", name, ".goose",
+                                 GooseConfig().allow_gs ? cat(" or ", name, ".gs") : "") };
     return dir;
 }
 
