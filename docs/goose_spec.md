@@ -5043,6 +5043,10 @@ enclosing function, as a `for` body is: it sees the function's locals and
 parameters and the program's globals, declares its own locals, and calls
 what it likes within the rules.
 
+A `par for`, a `par simd for` or a `simd for` with a floating-point reduction
+needs an enclosing function. A global initializer may call a function
+containing such a loop.
+
 What the body may touch, with `i` the loop variable (the binder of a range
 or count, the index binder of an array form):
 

@@ -1314,7 +1314,7 @@ inline void CodeGen::EmitMain() {
 
 inline void CodeGen::FindParLoops(FnSpec *owner, Node *n) {
     if (!n) return;
-    if (auto fl = Is<ForLoop>(n); fl && ((fl->par & PF_PAR) || BlockedLoop(fl)) && !fl->parspec) {
+    if (auto fl = Is<ForLoop>(n); fl && fl->Outlined() && !fl->parspec) {
         ParLoop pl;
         pl.loop = fl;
         pl.owner = owner;
@@ -1391,7 +1391,7 @@ inline void CodeGen::GenParFork(ForLoop *x) {
                           "a variable-size value or a fixed value larger than ", NATIVE_VALUE_LIMIT,
                           " bytes, directly or in a function it calls"));
     auto parloop = (x->par & PF_PAR) != 0;
-    auto blocked = BlockedLoop(x);
+    auto blocked = x->HasFloatReduction();
     if (parloop) usespar = true;
     auto range = x->iterkind == IK_RANGE || x->iterkind == IK_COUNT;
     // The range or the sequence, evaluated once, here (§6.5).
@@ -1581,7 +1581,7 @@ inline void CodeGen::EmitParBody(ParLoop &pl) {
     FindRefAliases(sp);
     markers = true;
     PushSc(SC_FN);
-    auto blocked = BlockedLoop(x);
+    auto blocked = x->HasFloatReduction();
     auto frees = SigParams(sp, true);
     if (blocked) {
         // A float reduction's variable is the lane the body accumulates, not

@@ -134,7 +134,14 @@ fn squares() -> i64 {
 
 var SQUARES = squares();
 
+let SUM = {
+    var sum = 0;
+    simd for i in 4 { sum += i; }
+    sum
+};
+
 fn main() {
+    assert(SUM == 6);
     var w = World { .. };
     for i in 64 {
         w.pos.push(i);

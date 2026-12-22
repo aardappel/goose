@@ -715,11 +715,6 @@ struct CodeGen {
             if (r == v) return r->type->kind == TY_FLT;
         return false;
     }
-    static bool BlockedLoop(const ForLoop *x) {
-        for (auto &[r, op] : x->reductions)
-            if (r->type->kind == TY_FLT) return true;
-        return false;
-    }
     // A reduction's identity, and its fold of an accumulated value a with a
     // value b (§11.3). `-=` and `--` accumulate a negated sum, which `+`
     // folds. min and max compare as std's two-argument min and max do, the

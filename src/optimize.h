@@ -917,10 +917,7 @@ inline Node *Optimizer::TryInline(Call *c) {
         auto forks = false;
         function<void(Node *)> find = [&](Node *n) {
             if (!n || forks) return;
-            if (auto fl = Is<ForLoop>(n)) {
-                forks = (fl->par & PF_PAR) != 0;
-                for (auto &[r, op] : fl->reductions) forks = forks || r->type->kind == TY_FLT;
-            }
+            if (auto fl = Is<ForLoop>(n)) forks = fl->Outlined();
             RunChildren(n, find);
         };
         find(K->body);

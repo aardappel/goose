@@ -1258,7 +1258,7 @@ struct Spmd {
             }
             case NK_ForLoop: {
                 auto fl = static_cast<ForLoop *>(n);
-                if ((fl->par & PF_PAR) || CodeGen::BlockedLoop(fl) || fl->suspends) return false;
+                if (fl->Outlined() || fl->suspends) return false;
                 break;
             }
             case NK_Yield: case NK_FnDecl: case NK_FunVal: return false;
@@ -1417,7 +1417,7 @@ struct Spmd {
         if (fl) {
             // A fork, and a float reduction's blocks and lanes (§11.3),
             // are outlined bodies with an order of their own.
-            if ((fl->par & PF_PAR) || CodeGen::BlockedLoop(fl) || fl->parspec) {
+            if (fl->Outlined() || fl->parspec) {
                 Decline(n, "a par for, or a loop with a float reduction, in the body");
                 return SU;
             }

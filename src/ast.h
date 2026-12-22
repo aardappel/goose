@@ -1482,6 +1482,8 @@ NODE(ForLoop)
     // order at the join; a float's (a `reduce var`) is accumulated in a
     // fixed shape of blocks and lanes (CodeGen::GenParFork, EmitParBody).
     vector<pair<VarDef *, ReduceOp>> reductions;
+    bool HasFloatReduction() const;
+    bool Outlined() const { return (par & PF_PAR) || HasFloatReduction(); }
     // Filled by codegen for a `par for`: the specialization its body is
     // outlined as, a function of a chunk of the range over the captured
     // variables as free variables (CodeGen::EmitParBody).
@@ -2144,6 +2146,12 @@ struct VarDef {
     // it (TypeCheck::RootCandidates, StoreIntoSlot). Kept as the marks are.
     bool slotref = false;
 };
+
+inline bool ForLoop::HasFloatReduction() const {
+    for (auto &[r, op] : reductions)
+        if (r->type->kind == TY_FLT) return true;
+    return false;
+}
 
 // Lifetime depth of a root (§9.2): a global's or static data's is 0.
 inline int RootDepth(const VarDef *v) { return v ? v->depth : 0; }
