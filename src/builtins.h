@@ -198,7 +198,7 @@ inline constexpr BuiltinDoc builtindocs[] = {
     { B_RANGE_INDEX, "range_index(a, s: T[:]) -> i64\nrange_index(a, s: T[:], msg: const u8[:]) -> i64", "Returns the start index in fixed-stride array `a` of contained slice `s` (0 when empty), aborting with `msg` if out of range." },
     { B_CHECK_LENGTH, "check_length(a, n: i64) -> i64\ncheck_length(a, n: i64, msg: const u8[:]) -> i64", "Validates `n` against a data-stack reservation without changing `a`, returning `n` or aborting with `msg`." },
     { B_CHUNK, "chunk(a, k: i64, n: i64) -> T[:]", "Returns the `k`-th of `n` contiguous runs that together cover `a`, their lengths differing by at most one, as a slice of `a`; aborts for `k` outside `0..n`. Runs of distinct `k` never overlap, which a `par for` iteration owns its chunk by." },
-    { B_CHUNK_AT, "chunk_at(a, bounds: const i64[:], k: i64) -> T[:]", "Returns `a[bounds[k]..bounds[k + 1]]` as a slice of `a`, for a non-decreasing `bounds` within `a`, checked whole on every call; aborts for `k` outside `0..bounds.len - 1`." },
+    { B_CHUNK_AT, "chunk_at(a, bounds: const i64[:], k: i64) -> T[:]", "Returns `a[bounds[k]..bounds[k + 1]]` as a slice of `a`. Checks that all bounds are non-decreasing and between zero and `a.len` inclusive, possibly once at entry to a nonempty marked loop. Aborts for `k` outside `0..bounds.len - 1`." },
     { B_PUSH, "push(a, v: T) -> T&", "Constructs element `v` in place at the end of growable array `a` and returns a reference to it." },
     { B_APPEND, "append(a, src)", "Appends the elements of array, slice, or array literal `src` into growable array `a`." },
     { B_POP, "pop(a) -> T", "Removes and returns the last element of `a`, aborting if empty." },

@@ -748,6 +748,18 @@ struct CodeGen {
         }
     }
     void FindParLoops(FnSpec *owner, Node *n);
+    // A check is good for this copy of the loop body only: a nested
+    // simd for can have a different range in the vector and scalar copies.
+    // An outlined body has a single entry check at its fork and is emitted
+    // separately, so its calls stay marked.
+    unordered_set<const Call *> checkedchunks;
+    struct ChunkScope {
+        CodeGen &cg;
+        vector<const Call *> local;
+        ChunkScope(CodeGen &cg, ForLoop *x, const string &lo, const string &hi,
+                   const function<bool(Node *)> &uniform = {});
+        ~ChunkScope() { for (auto c : local) cg.checkedchunks.erase(c); }
+    };
     void GenParFork(ForLoop *x);
     void EmitParBody(ParLoop &pl);
     static int FreeVarIndex(const SpecInfo &si, const VarDef *v);

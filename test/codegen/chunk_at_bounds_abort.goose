@@ -1,6 +1,5 @@
-// chunk_at(bounds, k) checks the whole bounds array on every call: it must
-// be non-decreasing and inside the array, so that runs never overlap even
-// where another k would have found the fault.
+// Outside a marked loop, chunk_at checks the whole bounds array on each
+// call, including pairs of endpoints beyond the requested run.
 fn main() {
     var a: i64[>..] = [1, 2, 3, 4, 5, 6];
     let good: i64[] = [0, 2, 6];

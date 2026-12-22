@@ -282,12 +282,14 @@ GS_API GS_NORETURN void gs_idxfail(int64_t i, int64_t n, const char *file, int l
 /* chunk(k, n) and chunk_at(bounds, k) (§3.3): the k-th run's bounds, lo
    and one past its end. chunk cuts len into n runs whose lengths differ by
    at most one, the longer ones first; chunk_at takes the k-th pair of a
-   non-decreasing bounds array that stays inside the length, which it
-   checks whole on every call, so that runs of distinct k never overlap. */
+   non-decreasing bounds array that stays inside the length. For a marked
+   loop, gs_chunk_bounds can check the partition once ahead of the loop. */
 GS_API void gs_chunk(int64_t len, int64_t k, int64_t n, int64_t *lo, int64_t *hi,
                      const char *file, int line);
+GS_API void gs_chunk_bounds(int64_t len, const gs_i64 *bounds, int64_t nbounds,
+                            const char *file, int line);
 GS_API void gs_chunk_at(int64_t len, const gs_i64 *bounds, int64_t nbounds, int64_t k,
-                        int64_t *lo, int64_t *hi, const char *file, int line);
+                        int checked, int64_t *lo, int64_t *hi, const char *file, int line);
 GS_API GS_NORETURN void gs_divfail(const char *file, int line);
 GS_API GS_NORETURN void gs_divovf(const char *file, int line);
 /* The debug build's failing overflow and `as` checks. */
@@ -2591,12 +2593,19 @@ R"GSRT(GS_API void gs_chunk(int64_t len, int64_t k, int64_t n, int64_t *lo, int6
 }
 
 )GSRT"
-R"GSRT(GS_API void gs_chunk_at(int64_t len, const gs_i64 *bounds, int64_t nbounds, int64_t k,
-                        int64_t *lo, int64_t *hi, const char *file, int line) {
-    if (k < 0 || k >= nbounds - 1) gs_abort(GS_E_CHUNK, file, line);
+R"GSRT(GS_API void gs_chunk_bounds(int64_t len, const gs_i64 *bounds, int64_t nbounds,
+                            const char *file, int line) {
+    if (nbounds < 2) return;  /* No valid k: the call itself checks that. */
     if (bounds[0] < 0 || bounds[nbounds - 1] > len) gs_abort(GS_E_CHUNKBOUNDS, file, line);
     for (int64_t i = 1; i < nbounds; i++)
         if (bounds[i] < bounds[i - 1]) gs_abort(GS_E_CHUNKBOUNDS, file, line);
+}
+
+)GSRT"
+R"GSRT(GS_API void gs_chunk_at(int64_t len, const gs_i64 *bounds, int64_t nbounds, int64_t k,
+                        int checked, int64_t *lo, int64_t *hi, const char *file, int line) {
+    if (k < 0 || k >= nbounds - 1) gs_abort(GS_E_CHUNK, file, line);
+    if (!checked) gs_chunk_bounds(len, bounds, nbounds, file, line);
     *lo = bounds[k];
     *hi = bounds[k + 1];
 }

@@ -1913,6 +1913,35 @@ def main():
         elif r.check_loop_shapes(cfile.read_text()):
             r.ok(f"loop shapes {f.name}")
     r.show_task(loop_shapes)
+    # A shared partition is checked once before the fork or lane loop.
+    # The worker uses that check at both calls and still checks each k.
+    def chunk_at_checks():
+        cfile = gendir / "chunk_at_loops-shapes.c"
+        code, out, err = r.goose("-O0", "-o", cfile, HERE / "codegen" / "chunk_at_loops.goose")
+        if code != 0:
+            r.fail("chunk_at checks", out + err)
+            return
+        text = cfile.read_text()
+        def body(name):
+            match = re.search(rf"^static [^\n;]*\b{name}_g\([^\n]*\) \{{\n(.*?)^\}}\n",
+                              text, re.MULTILINE | re.DOTALL)
+            return match[1] if match else ""
+        def checked_calls(body):
+            return len(re.findall(r"\bgs_chunk_at\([^\n]*, 1, &", body))
+        caller, worker, simd = body("fill_runs"), body("fill_runs_par"), body("run_size")
+        nested = body("nested_size")
+        scan = "gs_chunk_bounds("
+        if (caller.count(scan) != 1 or caller.find(scan) > caller.find("gs_par_for(")
+                or scan in worker or checked_calls(worker) != 2
+                or simd.count(scan) != 1 or simd.find(scan) > simd.find("for (")
+                or checked_calls(simd) != 1
+                or not checked_calls(nested)
+                or nested.count(scan) != checked_calls(nested)
+                or nested.count("gs_chunk_at(") != checked_calls(nested)):
+            r.fail("chunk_at checks", caller + worker + simd + nested)
+        else:
+            r.ok("chunk_at checks")
+    r.show_task(chunk_at_checks)
     # An inline fn returning two values stays a call in Goose and is declared
     # GS_INLINE in the C, for the C compiler to inline (§7.13).
     def inline_fn_c():

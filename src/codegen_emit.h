@@ -1379,6 +1379,64 @@ static vector<pair<string, string>> SplitParams(const string &params) {
     return out;
 }
 
+// An owned partition is invariant (§11.3), but evaluating its expression
+// may itself abort. Read only captured variables and struct fields, never
+// a reference narrowed by a guard in the body. The partition check may
+// then run even if a branch skips the call. The index check stays there.
+inline CodeGen::ChunkScope::ChunkScope(CodeGen &_cg, ForLoop *x, const string &lo, const string &hi,
+                                       const function<bool(Node *)> &uniform) : cg(_cg) {
+    if (!x->par) return;
+    auto index = x->iterkind == IK_ARRAY || x->iterkind == IK_SLICE ? x->idxdef : x->vdef;
+    if (!index) return;
+    auto path = [&](Node *n, FieldPath &p) {
+        while (auto d = Is<Dot>(n)) {
+            if (!d->IsField()) return false;
+            p.second.push_back(d->fieldidx);
+            n = d->obj;
+        }
+        auto id = Is<Ident>(n);
+        if (!id || !id->vdef) return false;
+        p.first = id->vdef;
+        auto t = p.first->type;
+        for (auto i = p.second.rbegin(); i != p.second.rend(); ++i) {
+            if (IsPlainRef(t)) t = t->ref->sub;
+            if (t->kind != TY_STRUCT) return false;
+            t = cg.SI(t)->ftypes[(size_t)*i];
+        }
+        if (IsPlainRef(t)) t = t->ref->sub;
+        return t->kind == TY_ARRAY || t->kind == TY_SLICE;
+    };
+    set<pair<FieldPath, FieldPath>> seen;
+    function<void(Node *)> walk = [&](Node *n) {
+        if (!n) return;
+        if (auto c = Is<Call>(n); c && c->ownedchunk) {
+            auto an = c->ArgNodes();
+            auto k = Is<Ident>(an[2]);
+            FieldPath a, b;
+            if (k && k->vdef == index && path(an[0], a) && path(an[1], b) &&
+                (!uniform || uniform(c))) {
+                if (cg.checkedchunks.insert(c).second && !x->Outlined()) local.push_back(c);
+                if (!seen.emplace(a, b).second) return;
+                if (seen.size() == 1) {
+                    cg.L("if (", lo, " < (", hi, ")) {");
+                    cg.ind++;
+                }
+                auto av = cg.ArrayView(cg.RecvLoc(an[0]));
+                auto bv = cg.ArrayView(cg.RecvLoc(an[1]));
+                cg.L("gs_chunk_bounds(", av.len, ", (const gs_i64 *)(", bv.elems, "), ", bv.len,
+                     ", ", cg.LocArgs(c->line), ");");
+                return;
+            }
+        }
+        RunChildren(n, walk);
+    };
+    walk(x->body);
+    if (!seen.empty()) {
+        cg.ind--;
+        cg.L("}");
+    }
+}
+
 inline void CodeGen::GenParFork(ForLoop *x) {
     auto it = parloopof.find(x);
     if (it == parloopof.end())
@@ -1419,6 +1477,7 @@ inline void CodeGen::GenParFork(ForLoop *x) {
         hi = T();
         L("int64_t ", hi, " = ", v.len, ";");
     }
+    ChunkScope checks(*this, x, lo, hi);
     // A float reduction's loop runs over blocks: the range's length and the
     // block count cut it in the body (EmitParBody).
     string len, blocks;

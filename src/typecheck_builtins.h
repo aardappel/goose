@@ -617,6 +617,7 @@ inline Val TypeCheck::CheckBuiltin(Call *c, const BuiltinDef &d, vector<Node *> 
         // loop's iteration's, and read-only to the loops inside it.
         size_t k = 0;
         auto owner = rv.parcapt ? ParIndexOwner(rv.parcapt, args[d.kind == B_CHUNK ? 1 : 2], k) : nullptr;
+        c->ownedchunk = owner && d.kind == B_CHUNK_AT;
         if (owner) {
             auto part = args[d.kind == B_CHUNK ? 2 : 1];
             auto o = ParOwned(*owner, rv.parcapt, args[0], rv,

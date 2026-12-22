@@ -935,10 +935,14 @@ array, writable where the array is; `k` outside `0..n` aborts. Runs of
 distinct `k` never overlap and together cover the array, which is what makes
 them the unit of work of a `par for` ([section 22](#22-threads)). `a.chunk_at(bounds, k)`
 takes the partition from an `i64` array instead, as
-`a[bounds[k]..bounds[k + 1]]`; the whole bounds array is checked on every
-call to be non-decreasing and inside the array, so that two runs it hands
-out never overlap even where the fault is between other entries. Both are
-ordinary slicing outside a `par for`: `for k in n { let part = a.chunk(k, n); ... }`
+`a[bounds[k]..bounds[k + 1]]`. The whole bounds array must be non-decreasing
+with entries between zero and `a.len` inclusive, so distinct runs never
+overlap. Each call checks `k` and normally scans the entire partition.
+For a captured `a` and the loop index `k`, a nonempty `par for`, `simd for`
+or `par simd for` can scan the partition once at entry when `bounds` is
+a captured name or a simple struct field. Bad bounds can then abort even
+if a guard skips every call. Outside a marked loop, both methods are
+ordinary slicing. `for k in n { let part = a.chunk(k, n); ... }`
 walks an array in `n` pieces.
 `dst.move_from(src)` requires equal lengths and aborts before writing if they
 differ. It copies the original source values even when the slices overlap;

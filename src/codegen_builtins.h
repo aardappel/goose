@@ -364,7 +364,7 @@ inline vector<string> CodeGen::EmitBuiltin(Call *c, Dst d0) {
                 auto b = GenPure(an[1]);
                 auto k = GenPure(an[2]);
                 L("gs_chunk_at(", lenv, ", (const gs_i64 *)", b, ".data, ", b, ".len, ", k,
-                  ", &", lo, ", &", hi, ", ", LocArgs(ln), ");");
+                  ", ", checkedchunks.count(c), ", &", lo, ", &", hi, ", ", LocArgs(ln), ");");
             }
             auto et = ast.SliceOf(v.elem, ln);
             auto dp = v.typedelems ? elems : cat("(", CT(v.elem), " *)(", elems, ")");

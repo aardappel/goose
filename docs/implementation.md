@@ -7023,6 +7023,14 @@ A marked loop (spec §11.3, `ForLoop::par`) is checked by the rules in
   `Ident` in a par body does not make it `needssp`. A loop that needs
   outlining must be in a function body. In a global initializer, call a
   function that contains the loop.
+  For an owned `chunk_at` with a captured array and a simple path to the
+  bounds, `ChunkScope` emits one `gs_chunk_bounds` scan per array and
+  partition before a nonempty loop. Checking only adjacent pairs as each
+  iteration runs would miss a decrease at an index skipped by a branch.
+  The scan can abort before the first iteration (§11.3). `gs_chunk_at`
+  still checks the index at the call, and checks the whole partition
+  where evaluating the path early could itself trap. A nested SIMD loop
+  can have separate checks in the vector body and scalar tail.
   `GenParFork`, at the loop's place in the enclosing function, evaluates
   the range or the sequence view once, fills `struct gs_par_env_<fn>` with
   it, the program instance (`gs_gl`) and the capture arguments in

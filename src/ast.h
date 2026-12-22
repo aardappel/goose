@@ -1207,6 +1207,9 @@ NODE(Call)
     // range_index/free_slice/realloc_slice: the slice is not provably the receiver's,
     // so codegen checks at run time that it lies inside the pool (§5.4).
     bool poolcheck = false;
+    // chunk_at at the index of a marked loop, on a captured array, with
+    // the same partition in every iteration (§11.3).
+    bool ownedchunk = false;
     // pop: the array is provably non-empty here (bce.h); codegen omits the
     // emptiness check.
     bool nobc = false;

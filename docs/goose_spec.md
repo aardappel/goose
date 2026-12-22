@@ -472,9 +472,11 @@ library say what went wrong in its own terms. These operations do not weaken
 elements, is the `k`-th of `n` contiguous runs that together cover `a`,
 their lengths differing by at most one, the longer runs first; `k` outside
 `0..n`, or `n` not positive, aborts. `a.chunk_at(bounds, k) -> T[:]` is
-`a[bounds[k]..bounds[k + 1]]` for a `bounds: const i64[:]` that is
-non-decreasing and within `0..a.len`, which is checked whole at every
-call; `k` outside `0..bounds.len - 1` aborts. Either is a slice of `a`,
+`a[bounds[k]..bounds[k + 1]]` for a `bounds: const i64[:]` whose entries
+are non-decreasing and between zero and `a.len` inclusive. Equal adjacent
+entries give an empty run. Each call checks that `0 <= k < bounds.len - 1`
+and checks the whole partition, except that a marked loop may check the
+partition once at entry (§11.3). A failed check aborts. Either is a slice of `a`,
 rooted and writable as `a[lo..hi]` is (§9.5). Runs of distinct `k` are
 disjoint, a fact the implementation knows of the builtins themselves and
 that §11.3 relies on.
@@ -5041,11 +5043,11 @@ threads of the same program instance, in any order and interleaving, and
 either may be ignored. The in-process backend runs the iterations in
 order, retaining the grouping of float reductions. A marked loop exposes
 no thread count, chunk size or lane width. The rules below cover the
-order of reductions, debug overflow and which abort is reported when
-several iterations fail. The body is a block of the
-enclosing function, as a `for` body is: it sees the function's locals and
-parameters and the program's globals, declares its own locals, and calls
-what it likes within the rules.
+order of reductions, debug overflow, early validation of `chunk_at`
+partitions and which abort is reported when several iterations fail.
+Like a `for` body, the body is a block of the enclosing function. It sees
+the function's locals and parameters and the program's globals, declares
+its own locals, and calls what it likes within the rules.
 
 A `par for`, a `par simd for` or a `simd for` with a floating-point reduction
 needs an enclosing function. A global initializer may call a function
@@ -5203,6 +5205,17 @@ or count, the index binder of an array form):
   function first checked for the initializer of a global is checked
   against the globals declared after it as well: a reference it loads out
   of a global may lead into any of them.
+
+For a run `a.chunk_at(bounds, i)` owned at the loop index `i`, a nonempty
+marked loop may check the whole partition once before the first iteration.
+This applies when `a` is a captured name and `bounds` is a captured name
+or a struct field of one, without indexing or following optional or
+relative references. An invalid partition of two or more bounds can
+therefore abort at loop entry even if a branch would skip every call.
+An empty loop skips the partition check. The index is checked only when
+the call is reached.
+With fewer than two bounds there is no run, so only that index check
+can fail.
 
 A `par for` reached while its thread is running an iteration of another,
 written in that body or reached through a call, runs its iterations on

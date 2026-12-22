@@ -1178,6 +1178,7 @@ inline void ForLoop::CgStmt(CodeGen &cg) {
         auto hi = cg.GenX(r ? r->hi : iter);
         auto hiv = cg.T();
         cg.L(ict, " ", hiv, " = ", hi, ";");
+        CodeGen::ChunkScope checks(cg, this, lov, hiv);
         auto sepix = idxdef && idxdef->refwrite;
         auto gi = sepix ? cg.T() : ix;
         if (!gi.empty()) cg.L("int64_t ", gi, " = 0;");
@@ -1243,6 +1244,7 @@ inline void ForLoop::CgStmt(CodeGen &cg) {
     auto lv = cg.GenLoc(iter);
     if (lv.t->kind == TY_REF) cg.DerefLoc(lv);
     auto v = cg.ArrayView(lv);
+    CodeGen::ChunkScope checks(cg, this, "0", v.len);
     // Where BCE proved the body cannot resize it, both halves of the view are
     // loop-invariant. Only a length that is an actual memory load is worth
     // spelling as a local: that is the one the C backend cannot hoist for

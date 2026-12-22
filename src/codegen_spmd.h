@@ -3427,6 +3427,11 @@ struct Spmd {
                 hv = { SV, NewV(ct, ToVec(hv, ct)), ct };
             }
         }
+        // A nested marked loop can share the partition check where the
+        // lanes enter it together and read the same arrays.
+        std::optional<CodeGen::ChunkScope> checks;
+        if (fl && fl->par && m.empty() && !kvary && hv.sh == SU)
+            checks.emplace(cg, fl, k, hi, [&](Node *call) { return UniTree(call); });
         // A sequence's binder, as the scalar loop binds it: a copy of the
         // iteration's element, or a pointer to it.
         auto bind = [&]() {

@@ -499,8 +499,10 @@ anyway, `math`'s `mul_add` and a `reduce var`, and the sign and payload of
 a NaN, which C compilers do not keep stable even between two builds of a
 plain loop.
 
-If two iterations would abort, which of them is reported is unspecified,
-for lanes and for threads alike. That one of them is reported is not.
+An invalid `chunk_at` partition can abort at the start of a nonempty
+marked loop, before any iteration runs, even if a guard would skip every
+call. If several iterations would abort, the program aborts and which
+failure it reports is unspecified, for lanes and for threads alike.
 
 ### Asking the compiler what it did
 
@@ -852,6 +854,13 @@ An array is owned one way within a loop, by its elements or by the chunks
 of one partition, and the count or the bounds must be the same for every
 iteration. Read-only chunks of the same array at the iteration's index
 must also use the same partition.
+
+For `a.chunk_at(bounds, k)` with the loop index `k`, bind `a` and `bounds`
+outside the loop. Goose can then check the whole partition once before a
+nonempty marked loop, even if a guard skips every call. A struct field
+such as `p.bounds` works too. A slice expression or a function call in
+place of `bounds` can cost a full scan each time. Each call still checks
+that `k` names a run.
 
 The iterations of the histogram above are the partitions, not the
 elements: `P` iterations, each a plain loop over its share of the input.
@@ -1263,12 +1272,11 @@ partitions, and a pass that uses it.
 
 ### 7.11 Uneven partitions
 
-Lines differ in length, so the partition is the program's: `bounds` holds
-where each line starts, and one past the last. `chunk_at` checks on every
-call that the bounds do not decrease and stay inside the array, so the
-runs cannot overlap. With one call per line, the checks alone take
-quadratic time in the number of lines. For a large input, partition it
-into a modest number of runs and process several lines per run.
+Lines differ in length, so `bounds` holds the start of each line and one
+past the last. Before splitting the work, `capitalize_lines` checks once
+that the bounds never decrease and lie between zero and `text.len`
+inclusive. Each iteration then checks its own index in constant time.
+Together the checks take linear time in the number of lines.
 
 ```goose
 import std;
