@@ -845,8 +845,8 @@ a block, a set of counters. `chunk` and `chunk_at` give it one:
 
 An array is owned one way within a loop, by its elements or by the chunks
 of one partition, and the count or the bounds must be the same for every
-iteration. A chunk of an array that is only read is a read-only view, and
-there may be any number of those.
+iteration. Read-only chunks of the same array at the iteration's index
+must also use the same partition.
 
 The iterations of the histogram above are the partitions, not the
 elements: `P` iterations, each a plain loop over its share of the input.
