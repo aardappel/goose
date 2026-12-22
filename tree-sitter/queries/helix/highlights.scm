@@ -70,6 +70,9 @@
 (function_modifier) @keyword.storage.modifier
 "root" @keyword.storage.modifier
 (extern_block "extern" @keyword.storage.modifier)
+(extern_member "pure" @keyword.storage.modifier)
+(parameter "distinct" @keyword.storage.modifier)
+(for_expression "simd" @keyword.storage.modifier)
 
 ; The queries of a const if condition, keywords there only.
 (const_query name: (identifier) @keyword)
@@ -123,6 +126,7 @@
 
 [
   "while"
+  "par"
   "for"
   "loop"
   "break"
