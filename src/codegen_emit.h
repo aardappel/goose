@@ -1188,6 +1188,9 @@ inline void CodeGen::EmitExports() {
         vector<string> argv;
         for (size_t i = 0; i < sp->argtypes.size(); i++) {
             auto arg = Unique(cat("gs_export_arg", i));
+            if (sf->params[i].isdistinct)
+                Append(exportprotos, "/* distinct: no other argument may reach storage reachable from ",
+                       arg, ", even indirectly. */\n");
             Append(params, params.empty() ? "" : ", ", CT(sp->argtypes[i]), " ", arg);
             // The host passes by C value; a parameter the callee takes by
             // pointer gets the wrapper's own copy (PtrAbi).

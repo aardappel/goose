@@ -3005,7 +3005,8 @@ def main():
 
             shared_src = gendir / "verbs_shared.goose"
             tc.write_text(shared_src,
-                          'export "goose_add" fn add(a: i32, b: i32) -> i32 { a + b }\n')
+                          'export "goose_add" fn add(a: i32, b: i32) -> i32 { a + b }\n'
+                          'export fn copy_one(dst: distinct i64[:], src: const i64[:]) { dst[0] = src[0]; }\n')
             shared_suffix = ".dll" if tc.IS_WINDOWS else ".dylib" if tc.IS_MACOS else ".so"
             shared_out = gendir / ("verbs_shared" + shared_suffix)
             code, out, err = tc.run_capture(
@@ -3052,7 +3053,8 @@ def main():
             if good:
                 header_text = shared_header.read_text(encoding="utf-8", errors="replace")
                 good = all(name in header_text
-                           for name in ("goose_init", "goose_exit", "goose_add"))
+                           for name in ("goose_init", "goose_exit", "goose_add", "copy_one",
+                                        "distinct: no other argument may reach storage reachable from gs_export_arg0"))
             checks.append(("build --shared --header", good, detail))
 
             # Without -o, the platform's normal shared-library spelling is used.

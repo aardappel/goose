@@ -3755,6 +3755,13 @@ arguments, `return ... from`, reusable-pool parameters, and string-builder
 parameters are not supported at the C boundary. Parameters otherwise use the
 same fixed-size C shapes as §7.10.
 
+A C caller must respect the storage types and the `distinct` promises of
+§7.1. In particular, it must not pass a byte view of another argument's
+typed storage as an ordinary `u8[:]`. No other argument may reach storage
+that a `distinct` argument reaches, even through nested references or
+slices. The header identifies these parameters. The wrapper does not check
+aliasing at run time, and a violation can cause a data race (§11.3).
+
 Scalars and flat fixed-size returns are returned by value. A read-only
 `const u8[:]` return is exposed as `const uint8_t *` and an additional
 `int64_t *out_len` parameter; the returned bytes are not NUL-terminated, and
@@ -5159,7 +5166,7 @@ or count, the index binder of an array form):
   `const` reference or slice type is a view of other storage, and is read
   as that. Two parameters of the function may be the
   same storage unless their types keep them apart or one of them is
-  `distinct` (§7.1), which every call of the function is checked for,
+  `distinct` (§7.1), which every Goose call of the function is checked for,
   against the other arguments and against what they hold references into.
   Storage is typed: a reference or slice leads to values of its pointee
   type, written as that type and never read as another, so two of them
