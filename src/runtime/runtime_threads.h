@@ -590,6 +590,7 @@ static void *gs_pool_main(void *p)
 {
     int64_t c = (int64_t)(intptr_t)p + 1;
     int64_t seen = 0;
+    gs_native_stack_init();
     gs_inpar = 1;
     while ((seen = gs_pool_wait(seen)) >= 0) {
         int64_t active = seen % GS_PAR_MAXCHUNKS;
@@ -603,6 +604,7 @@ static void *gs_pool_main(void *p)
             gs_mutex_unlock(&gs_pool.mutex);
         }
     }
+    gs_native_stack_free();
     return 0;
 }
 
