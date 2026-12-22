@@ -142,6 +142,7 @@ inline string FnHeader(const SFunction *sf) {
     if (sf->issimd) s += "simd ";
     if (sf->isrec) s += "recursive ";
     if (sf->iscoro) s += "coro ";
+    if (sf->ispure) s += "pure ";
     s += sf->isthread ? "thread_fn " : "fn ";
     Append(s, sf->qname, GenericsText(sf->generics), "(");
     for (size_t i = 0; i < sf->params.size(); i++) {
