@@ -15,4 +15,8 @@ fn main() {
     let end = 9223372036854775807;
     simd for i in end - 3..end { sum += end - i; }
     print(sum);
+
+    var prod: u16 = 65535;
+    par for i in 1 { prod *= 65535; }
+    print(prod);
 }

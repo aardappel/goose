@@ -741,15 +741,15 @@ struct CodeGen {
             default: return "0";
         }
     }
-    static string ReduceFold(ReduceOp op, const string &a, const string &b) {
+    string ReduceFold(ReduceOp op, TypeExpr *t, const string &a, const string &b, Line line) {
         switch (op) {
-            case RO_MUL: return cat(a, " * ", b);
+            case RO_MUL: return ArithX(T_MUL, t, a, b, line);
             case RO_AND: return cat(a, " & ", b);
             case RO_OR:  return cat(a, " | ", b);
             case RO_XOR: return cat(a, " ^ ", b);
             case RO_MIN: return cat(b, " < ", a, " ? ", b, " : ", a);
             case RO_MAX: return cat(a, " < ", b, " ? ", b, " : ", a);
-            default:     return cat(a, " + ", b);
+            default:     return ArithX(T_PLUS, t, a, b, line);
         }
     }
     void FindParLoops(FnSpec *owner, Node *n);

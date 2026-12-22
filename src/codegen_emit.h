@@ -1556,9 +1556,10 @@ inline void CodeGen::GenParFork(ForLoop *x) {
         auto flt = vd->type->kind == TY_FLT;
         auto loc = VarLoc(vd).s;
         auto c = T();
+        auto fold = ReduceFold(op, vd->type, loc, cat(env, flt ? ".gs_blk" : ".gs_red", r, "[", c, "]"),
+                               x->line);
         L("for (int64_t ", c, " = 0; ", c, " < ", flt ? blocks : chunks, "; ", c, "++) ", loc, " = (",
-          CT(vd->type), ")(",
-          ReduceFold(op, loc, cat(env, flt ? ".gs_blk" : ".gs_red", r, "[", c, "]")), ");");
+          CT(vd->type), ")(", fold, ");");
     }
 }
 
@@ -1745,9 +1746,10 @@ inline void CodeGen::EmitParBody(ParLoop &pl) {
             auto [vd, op] = x->reductions[r];
             if (vd->type->kind != TY_FLT) continue;
             // The lanes fold in lane order.
+            auto fold = ReduceFold(op, vd->type, cat("gs_blk", r, "[gs_b]"), cat("gs_lane", r, "[gs_j]"),
+                                   x->line);
             L("for (int gs_j = 0; gs_j < GS_RED_LANES; gs_j++) gs_blk", r, "[gs_b] = (",
-              CT(vd->type), ")(",
-              ReduceFold(op, cat("gs_blk", r, "[gs_b]"), cat("gs_lane", r, "[gs_j]")), ");");
+              CT(vd->type), ")(", fold, ");");
         }
         ind--;
         L("}");
