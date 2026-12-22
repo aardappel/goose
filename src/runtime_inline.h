@@ -2593,7 +2593,7 @@ R"GSRT(GS_API void gs_chunk(int64_t len, int64_t k, int64_t n, int64_t *lo, int6
 )GSRT"
 R"GSRT(GS_API void gs_chunk_at(int64_t len, const gs_i64 *bounds, int64_t nbounds, int64_t k,
                         int64_t *lo, int64_t *hi, const char *file, int line) {
-    if (k < 0 || k + 1 >= nbounds) gs_abort(GS_E_CHUNK, file, line);
+    if (k < 0 || k >= nbounds - 1) gs_abort(GS_E_CHUNK, file, line);
     if (bounds[0] < 0 || bounds[nbounds - 1] > len) gs_abort(GS_E_CHUNKBOUNDS, file, line);
     for (int64_t i = 1; i < nbounds; i++)
         if (bounds[i] < bounds[i - 1]) gs_abort(GS_E_CHUNKBOUNDS, file, line);
