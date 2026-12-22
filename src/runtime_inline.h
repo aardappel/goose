@@ -5388,7 +5388,7 @@ R"GSRT(#ifdef _WIN32
    another and the forker. x86-64 loads are acquire loads; the barrier keeps
    the compiler from hoisting them out of the loop. Elsewhere on Windows the
    locked form stands in. */
-#if defined(_M_X64) || defined(_M_IX86)
+#if defined(_M_X64)
 static int64_t gs_atomic_load(volatile int64_t *p) {
     int64_t v = *p;
     _ReadWriteBarrier();
@@ -5537,20 +5537,22 @@ static void gs_pool_start(void) {
             break;
         }
     }
-    gs_pool.threads = threads;
+    gs_atomic_store(&gs_pool.threads, threads);
 }
 
 )GSRT"
 R"GSRT(GS_API int64_t gs_par_chunks(int64_t lo, int64_t hi) {
     if (gs_inpar || gs_contain || hi - lo <= 1) return 1;
-    if (gs_pool.threads < 0) {
+    int64_t threads = gs_atomic_load(&gs_pool.threads);
+    if (threads < 0) {
         /* Two program threads forking for the first time at once would each
            start a pool, with two threads to an index. */
         gs_mutex_lock(&gs_pool.mutex);
-        if (gs_pool.threads < 0) gs_pool_start();
+        if (gs_atomic_load(&gs_pool.threads) < 0) gs_pool_start();
+        threads = gs_atomic_load(&gs_pool.threads);
         gs_mutex_unlock(&gs_pool.mutex);
     }
-    int64_t chunks = gs_pool.threads + 1;
+    int64_t chunks = threads + 1;
     if (chunks > hi - lo) chunks = hi - lo;
     return chunks;
 }
