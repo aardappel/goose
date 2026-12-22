@@ -127,7 +127,22 @@ fn successors(src: const u8[:], out: distinct i64[:]) {
     simd for &x, i in src { out[i] = successor(x); }
 }
 
+// Reading the number behind a reference loads a pointer from the
+// element or field before it loads the number.
+struct Holder { p: const i64& }
+fn held() {
+    var xs: i64[4] = [1, 2, 3, 4];
+    var refs: i64&[4] = [xs[3], xs[2], xs[1], xs[0]];
+    var holders: Holder[4] = [Holder { xs[1] }, Holder { xs[2] }, Holder { xs[3] }, Holder { xs[0] }];
+    var ys: i32[4] = [0; 4];
+    simd for i in refs.len { ys[i] = refs[i] as! i32; }
+    for y, i in ys { assert(y == xs[3 - i]); }
+    simd for i in holders.len { ys[i] = holders[i].p as! i32; }
+    for y, i in ys { assert(y == xs[(i + 1) % 4]); }
+}
+
 fn main() {
+    held();
     let text = "1234567890abcdefghijklmnopqrstuvw";
     var bytes: i64[33] = [0; 33];
     successors(text, bytes);

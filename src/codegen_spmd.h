@@ -897,6 +897,12 @@ struct Spmd {
                         "between iterations");
             return false;
         }
+        // Resolve addresses the stored value. The expression type alone
+        // may describe what a reference in that storage points at.
+        if (elem->kind == TY_REF) {
+            Decline(ix, "a reference loaded from an array at an index that differs between iterations");
+            return false;
+        }
         auto is = CV(ix->idx);
         auto it = cg.OperandT(ix->idx->exprtype);
         if (!IsInt(it)) {
@@ -918,7 +924,15 @@ struct Spmd {
     // The indices on the path of a place: an array local's is the same in
     // every lane, an array's in memory as CPlace has it.
     bool CPath(Node *n, bool write) {
-        if (auto d = Is<Dot>(n)) return CPath(d->obj, write);
+        if (auto d = Is<Dot>(n)) {
+            auto ot = cg.OperandT(d->obj->exprtype);
+            if (!d->IsField() || !ot || ot->kind != TY_STRUCT ||
+                cg.SI(ot)->ftypes[(size_t)d->fieldidx]->kind == TY_REF) {
+                Decline(d, "a field that is not stored directly in a struct");
+                return false;
+            }
+            return CPath(d->obj, write);
+        }
         auto ix = Is<Index>(n);
         if (!ix) return true;
         if (ArrLocal(ix)) {
