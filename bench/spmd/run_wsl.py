@@ -88,6 +88,7 @@ def windows_side(args):
     for f in [] if args.no_fixtures else fixtures:
         units.append(("fixture", f.stem, f, out / "fix" / f"{f.stem}.c"))
     plan = {"kernels": [], "fixtures": []}
+    failed = False
     for kind, name, src, cfile in units:
         r = subprocess.run([str(exe), "-O2", "--standalone", "-o", str(cfile), str(src)],
                            capture_output=True, text=True, errors="replace", env=env)
@@ -95,6 +96,7 @@ def windows_side(args):
         report += lines
         if r.returncode != 0:
             print(f"goose failed on {src}:\n{r.stdout}{r.stderr}")
+            failed = True
             continue
         if not re.search(r"^\s+#if GS_SPMD$", cfile.read_text(encoding="utf-8"), re.M):
             print(f"{name}: no simd for was lowered")
@@ -117,7 +119,7 @@ def windows_side(args):
     print(flush=True)
     r = subprocess.run(["wsl.exe", "-e", "python3", wsl_path(Path(__file__)), "--linux",
                         wsl_path(planfile)])
-    sys.exit(r.returncode)
+    sys.exit(r.returncode or int(failed))
 
 
 def sh(argv, **kw):
@@ -183,6 +185,7 @@ def linux_side(planfile):
                 why.append("stdout differs")
             if why:
                 bad += 1
+                failed += 1
                 print(f"  FAIL {label}: {'; '.join(why)}\n    stderr: {r.stderr.strip()[:300]}")
         print(f"  {len(fixbuilds) - bad} of {len(fixbuilds)} fixture runs pass")
 
@@ -200,6 +203,7 @@ def linux_side(planfile):
             c = re.search(r"^checksum\s+([0-9a-fA-F]+)", r.stdout, re.M)
             if r.returncode or not t or not c:
                 print(f"run failed: {key}: exit {r.returncode} {r.stdout[:200]} {r.stderr[:200]}")
+                failed += 1
                 continue
             ms = float(t.group(1))
             print(f"round {rnd + 1}: {' '.join(map(str, key))}: {ms}", file=sys.stderr, flush=True)
@@ -232,7 +236,7 @@ def linux_side(planfile):
     for k in names:
         s = sums.get(k, {})
         if len(s) == 1:
-            print(f"- {k}: {next(iter(s))} in every build")
+            print(f"- {k}: {next(iter(s))} in every successful run")
         else:
             ok = False
             for c, keys in s.items():
