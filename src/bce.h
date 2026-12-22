@@ -1766,13 +1766,13 @@ struct BCE {
 
     // What an element of a `const` global array of integer literals can
     // hold: the hull of its elements, and of zero, which is what a global
-    // holds until its initializer has run. Nothing writes such an array
-    // (§9.5), so every load from it reads a value in that range.
+    // holds until its initializer has run. The binding must be immutable
+    // too: a var of const array type can be reassigned whole (§4.4).
     map<VarDef *, Ival> tableivals;
     Ival TableBounds(Node *obj) {
         auto id = Is<Ident>(obj);
         auto v = id ? id->vdef : nullptr;
-        if (!v || !v->isglobal || !v->type || !v->type->cq) return {};
+        if (!v || !v->isglobal || v->isvar || !v->type || !v->type->cq) return {};
         auto memo = tableivals.find(v);
         if (memo != tableivals.end()) return memo->second;
         Ival r { true, 0, 0 };
