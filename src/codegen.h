@@ -767,7 +767,10 @@ struct CodeGen {
         for (auto &pl : parloops)
             if (pl.spec == sp) {
                 for (auto &[v, op] : pl.loop->reductions) if (v == fv) return false;
-                for (auto v : pl.loop->parwritten) if (v == fv) return false;
+                // A root struct's field is a root of its own (VarDef::componentowner).
+                for (auto v : pl.loop->parwritten)
+                    for (auto o = v; o; o = o->componentowner)
+                        if (o == fv) return false;
             }
         return true;
     }

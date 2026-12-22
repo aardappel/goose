@@ -909,8 +909,23 @@ inline Node *Optimizer::TryInline(Call *c) {
     // MAXNEST levels rather than one as deep as the chain.
     if (depth + info.nest > MAXNEST) return leave();
     // A global initializer's locals belong to no specialization, so its
-    // copies could not be told from the variables they replace.
-    if (info.nestedcalls && !curspec) return leave();
+    // copies could not be told from the variables they replace. Nor is
+    // there a function there for the chunks of a fork to be a part of: a
+    // par for's, or those of a loop with a float reduction, in the body as
+    // it is now, with what was inlined into it.
+    if (!curspec) {
+        auto forks = false;
+        function<void(Node *)> find = [&](Node *n) {
+            if (!n || forks) return;
+            if (auto fl = Is<ForLoop>(n)) {
+                forks = (fl->par & PF_PAR) != 0;
+                for (auto &[r, op] : fl->reductions) forks = forks || r->type->kind == TY_FLT;
+            }
+            RunChildren(n, find);
+        };
+        find(K->body);
+        if (info.nestedcalls || forks) return leave();
+    }
     auto argnodes = c->ValueArgNodes();
     if (argnodes.size() != K->params.size()) return leave();
     if (!small && deferonce && branchdepth > 0 && loopnodes.empty()) {
