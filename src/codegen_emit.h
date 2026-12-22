@@ -1389,6 +1389,10 @@ inline void CodeGen::GenParFork(ForLoop *x) {
     auto &pl = parloops[it->second];
     auto bs = pl.spec;
     auto &bi = sinfo[bs];
+    if (bi.needssp)
+        Fail(x->line, cat("the body of this ", TypeCheck::ParName(x), " needs a data stack (§11.3): "
+                          "a variable-size value or a fixed value larger than ", NATIVE_VALUE_LIMIT,
+                          " bytes, directly or in a function it calls"));
     auto parloop = (x->par & PF_PAR) != 0;
     auto blocked = BlockedLoop(x);
     if (parloop) usespar = true;
@@ -1577,10 +1581,6 @@ inline void CodeGen::EmitParBody(ParLoop &pl) {
     emiter = false;
     ResetFnState();
     spexpr = "0";
-    if (curinfo->needssp)
-        Fail(x->line, cat("the body of this ", TypeCheck::ParName(x), " needs a data stack, which "
-                          "an iteration on another thread has none of (§11.3): a variable-size "
-                          "local or temporary, directly or in a function it calls"));
     FindRefAliases(sp);
     markers = true;
     PushSc(SC_FN);

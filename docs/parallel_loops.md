@@ -332,7 +332,10 @@ program's own order.
   body does not have; format its fields one by one.
 * **Grow anything.** Captured arrays cannot be pushed to (they are
   read-only), and the body's own locals are of fixed size: numbers,
-  structs, fixed arrays. An iteration that produces a variable number of
+  structs, fixed arrays. The C backend puts fixed values larger than
+  4096 bytes on a data stack, so keep large scratch arrays outside a
+  `par` loop or a loop with a float reduction and give each iteration
+  its own chunk. An iteration that produces a variable number of
   results writes them into its own chunk of a preallocated array and
   reports how many ([a histogram by partition](#79-a-histogram-by-partition)
   does the like).
