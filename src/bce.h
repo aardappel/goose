@@ -466,8 +466,22 @@ struct BCE {
     // (§9.5), so it says nothing about which storage this is. With `slot`,
     // what is sought is the slot a slice's length lives in, which a
     // reference to a slice is rooted at (§9.2): the chain stops at a slice
-    // variable rather than following it on to the array it views.
+    // variable rather than following it on to the array it views. An
+    // immutable reference or slice is followed through its initializer where
+    // its provenance is a class of another body, which an inlined body's
+    // parameter keeps.
     pair<int, VarDef *> UltOf(VarDef *v, bool slot = false) {
+        auto r = ProvenanceOf(v, slot);
+        if (r.first != UK_OPAQUE || (r.second && ownclasses.count(r.second))) return r;
+        auto it = boundviews.find(v);
+        if (it == boundviews.end()) return r;
+        auto n = it->second;
+        if (Is<ArrayLit>(n) || Is<StrLit>(n)) return r;
+        auto s = StorageAt(n, slot);
+        return s.first == UK_OPAQUE && !s.second ? r : s;
+    }
+
+    pair<int, VarDef *> ProvenanceOf(VarDef *v, bool slot) {
         auto top = [](VarDef *x) {
             while (x && x->componentowner) x = x->componentowner;
             return x;
@@ -772,17 +786,21 @@ struct BCE {
     // parameter stands for its root class -- every argument bound to a
     // member of the class -- and a write the analysis cannot attribute to
     // any of these makes the summary opaque, which a caller treats as the
-    // blanket kill.
+    // blanket kill. `grown` and `grownvars` are storage whose arrays it may
+    // only make longer, which keeps what bounds an index below their lengths.
     struct Effects {
-        set<int> params, intparams;
-        set<VarDef *> vars, intvars;
+        set<int> params, grown, intparams;
+        set<VarDef *> vars, grownvars, intvars;
         bool opaque = false, intopaque = false;
         bool operator==(const Effects &o) const {
             return params == o.params && intparams == o.intparams && vars == o.vars &&
-                   intvars == o.intvars && opaque == o.opaque && intopaque == o.intopaque;
+                   intvars == o.intvars && opaque == o.opaque && intopaque == o.intopaque &&
+                   grown == o.grown && grownvars == o.grownvars;
         }
         void Merge(const Effects &o) {
             params.insert(o.params.begin(), o.params.end());
+            grown.insert(o.grown.begin(), o.grown.end());
+            grownvars.insert(o.grownvars.begin(), o.grownvars.end());
             intparams.insert(o.intparams.begin(), o.intparams.end());
             vars.insert(o.vars.begin(), o.vars.end());
             intvars.insert(o.intvars.begin(), o.intvars.end());
@@ -865,26 +883,14 @@ struct BCE {
         return true;
     }
 
-    // The storage v owns or leads to, as UltOf classifies it. An immutable
-    // view is followed through its initializer where UltOf knows it only by
-    // a class of another body, which an inlined parameter keeps.
-    pair<int, VarDef *> StorageOf(VarDef *v) {
-        auto r = UltOf(v);
-        if (r.first != UK_OPAQUE || (r.second && ownclasses.count(r.second))) return r;
-        auto it = boundviews.find(v);
-        if (it == boundviews.end()) return r;
-        auto n = it->second;
-        if (Is<ArrayLit>(n) || Is<StrLit>(n)) return r;
-        return StorageAt(n);
-    }
-
-    // The same for the storage a reference or slice expression leads to.
-    pair<int, VarDef *> StorageAt(Node *n) {
+    // The storage a reference or slice expression leads to, as UltOf
+    // classifies it.
+    pair<int, VarDef *> StorageAt(Node *n, bool slot = false) {
         if (auto u = Is<Unary>(n); u && u->op == T_BITAND) n = u->child;
         else if (auto se = Is<SliceExpr>(n)) n = se->obj;
         for (;;) {
             if (auto id = Is<Ident>(n))
-                return id->vdef ? StorageOf(id->vdef) : pair<int, VarDef *>(UK_OPAQUE, nullptr);
+                return id->vdef ? UltOf(id->vdef, slot) : pair<int, VarDef *>(UK_OPAQUE, nullptr);
             auto d = Is<Dot>(n);
             auto ix = Is<Index>(n);
             if ((!d && !ix) || ReadsStoredRef(n)) return { UK_OPAQUE, nullptr };
@@ -2310,7 +2316,7 @@ struct BCE {
     // delta when one is known, possible aliases the directional bump. `alloc`
     // is a pool's allocation. Returns the receiver's place id (or -1).
     int GrowShrinkKill(Node *recv, int dir, int64_t exact = INT64_MIN, bool alloc = false) {
-        if (recv) NoteStorage(ExprTarget(recv));
+        if (recv) NoteStorage(ExprTarget(recv), dir > 0);
         auto failidx = false, crossed = false;
         auto pid = recv ? PlaceOf(recv, &failidx, &crossed) : -1;
         auto upid = exact > 0 ? BoundArrPlace(pid) : -1;
@@ -2344,11 +2350,20 @@ struct BCE {
         return pid;
     }
 
-    void StorageWriteKill(int tk, VarDef *tu, VarDef *chainroot, TypeExpr *only = nullptr) {
-        NoteStorage(UltTarget(tk, tu));
+    // `grow`: the write only makes arrays there longer.
+    void StorageWriteKill(int tk, VarDef *tu, VarDef *chainroot, TypeExpr *only = nullptr,
+                          bool grow = false) {
+        NoteStorage(UltTarget(tk, tu), grow);
         for (size_t i = 0; i < places.size(); i++)
             if (!OtherArray((int)i, only) && AffectedByWrite((int)i, -1, tk, tu, chainroot))
-                BumpPlace((int)i, 0);
+                WriteBump((int)i, grow);
+    }
+
+    // Place i lies in storage written, or in which arrays only grow, which
+    // no slice's length does.
+    void WriteBump(int i, bool grow) {
+        if (!grow) BumpPlace(i, 0);
+        else if (places[i].lenmut) BumpPlace(i, 1);
     }
 
     // Whether place i is surely not an array of type `only`, the one a write
@@ -2492,11 +2507,13 @@ struct BCE {
         into.insert(it->second.begin(), it->second.end());
     }
 
-    void NoteStorage(const Target &t) {
+    void NoteStorage(const Target &t, bool grow = false) {
         if (!effsum) return;
         switch (t.kind) {
-            case TG_VAR:    effsum->vars.insert(t.v); break;
-            case TG_CLASS:  NoteClass(effsum->params, effsum->opaque, t.v); break;
+            case TG_VAR:    (grow ? effsum->grownvars : effsum->vars).insert(t.v); break;
+            case TG_CLASS:
+                NoteClass(grow ? effsum->grown : effsum->params, effsum->opaque, t.v);
+                break;
             case TG_OPAQUE: effsum->opaque = true; break;
             default:        break;
         }
@@ -2517,11 +2534,11 @@ struct BCE {
 
     // A write into the storage place recvpid names, by the aliasing rules of
     // a direct write to it.
-    void KillPlaceWrite(int recvpid, TypeExpr *only = nullptr) {
+    void KillPlaceWrite(int recvpid, TypeExpr *only = nullptr, bool grow = false) {
         for (size_t i = 0; i < places.size(); i++)
             if (!OtherArray((int)i, only) &&
                 AffectedByWrite((int)i, recvpid, UK_OPAQUE, nullptr, nullptr))
-                BumpPlace((int)i, 0);
+                WriteBump((int)i, grow);
     }
 
     // A write into storage a parameter root class names. None of this
@@ -2531,7 +2548,7 @@ struct BCE {
     // local may be hit. Any other class -- the one an inlined body's
     // parameter kept, which stands for this body's arguments to it -- may
     // name whatever is reachable.
-    void KillClassWrite(VarDef *cls, TypeExpr *only = nullptr) {
+    void KillClassWrite(VarDef *cls, TypeExpr *only = nullptr, bool grow = false) {
         auto own = ownclasses.count(cls) != 0;
         for (size_t i = 0; i < places.size(); i++) {
             if (OtherArray((int)i, only)) continue;
@@ -2539,7 +2556,7 @@ struct BCE {
             auto hit = own ? P.ultkind == UK_OPAQUE ||
                                  (P.ultkind == UK_OWNED && OwnerTarget(P.ultv).kind == TG_VAR)
                            : AffectedByWrite((int)i, -1, UK_OPAQUE, nullptr, nullptr);
-            if (hit) BumpPlace((int)i, 0);
+            if (hit) WriteBump((int)i, grow);
         }
     }
 
@@ -2649,13 +2666,14 @@ struct BCE {
     }
 
     // A callee's resize or overwrite of the storage behind one of its
-    // reference parameters, at the argument bound to it.
-    void KillArgStorage(Node *a) {
+    // reference parameters, at the argument bound to it; with `grow`, which
+    // only lengthens arrays there.
+    void KillArgStorage(Node *a, bool grow = false) {
         auto lv = a;
         if (auto u = Is<Unary>(a); u && u->op == T_BITAND) lv = u->child;
         if (!Is<SliceExpr>(lv) && KillSliceArg(a, lv)) return;
         auto t = ArgTarget(a);
-        NoteStorage(t);
+        NoteStorage(t, grow);
         // An array whose elements hold no length and no reference (scalars,
         // a struct of scalars) holds no other array and leads to none, so a
         // write through it changes the length of an array of its own type only.
@@ -2670,15 +2688,15 @@ struct BCE {
                 // The argument's own place is the precise target; a struct
                 // or a slice expression has none, so all of the variable goes.
                 auto pid = Is<SliceExpr>(lv) ? -1 : PlaceOf(lv);
-                if (pid >= 0) KillPlaceWrite(pid, only);
-                else StorageWriteKill(UK_OWNED, t.v, t.v, only);
+                if (pid >= 0) KillPlaceWrite(pid, only, grow);
+                else StorageWriteKill(UK_OWNED, t.v, t.v, only, grow);
                 return;
             }
             case TG_CLASS:
-                KillClassWrite(t.v, only);
+                KillClassWrite(t.v, only, grow);
                 return;
             default:
-                StorageWriteKill(UK_OPAQUE, nullptr, nullptr, only);
+                StorageWriteKill(UK_OPAQUE, nullptr, nullptr, only, grow);
                 return;
         }
     }
@@ -2730,7 +2748,14 @@ struct BCE {
             if (j >= (int)an.size()) { KillByCall(); return; }
             KillArgStorage(an[j]);
         }
+        for (auto j : e.grown) {
+            if (e.params.count(j)) continue;
+            if (j >= (int)an.size()) { KillByCall(); return; }
+            KillArgStorage(an[j], true);
+        }
         for (auto v : e.vars) StorageWriteKill(UK_OWNED, v, v);
+        for (auto v : e.grownvars)
+            if (!e.vars.count(v)) StorageWriteKill(UK_OWNED, v, v, nullptr, true);
         if (e.intopaque) {
             OpaqueIntWriteKill();
             return;
@@ -2771,6 +2796,7 @@ struct BCE {
                 vs = std::move(out);
             };
             passed(e.vars);
+            passed(e.grownvars);
             passed(e.intvars);
         }
         ApplyEffects(e, c->ArgNodes());
@@ -5325,10 +5351,17 @@ inline bool ForLoop::BceWalk(BCE &b) {
             if (auto pc = Is<Call>(st); pc && pc->builtin == B_PUSH) {
                 auto pan = pc->ArgNodes();
                 pid = pan.size() == 2 ? b.PlaceOf(pan[0]) : -1;
-                if (pid >= 0 && b.HasKillEffects(pan[1])) pid = -1;
+            }
+            auto upid = b.BoundArrPlace(pid);
+            if (pid >= 0) {
+                // The value pushed is evaluated first, and may itself change
+                // the receiver's length or what the receiver names.
+                set<int> argbumps;
+                b.SummarizeInto(Is<Call>(st)->ArgNodes()[1], argbumps);
+                if (argbumps.count(pid) || argbumps.count(upid)) pid = upid = -1;
             }
             pushed.push_back(pid);
-            upushed.push_back(b.BoundArrPlace(pid));
+            upushed.push_back(upid);
         }
         map<int, int64_t> counts;
         set<int> otherbumps;

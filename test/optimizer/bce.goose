@@ -604,7 +604,7 @@ fn callee_effects(extra: i64) -> i64 {
     scale_shift(v, 2, 0);
     var s = v[7];                                 // bce:elide (scale_shift cannot resize v)
     grow_by(v, extra);
-    s += v[7];                                    // bce:keep (grow_by resizes v; the summary has no direction)
+    s += v[7];                                    // bce:elide (grow_by only grows v)
     var w: i64[>..] = [];
     for i in 4 { w.push(i); }
     scale_shift(w, 1, 1);
@@ -615,7 +615,7 @@ fn callee_effects(extra: i64) -> i64 {
     }
     for i in w.len {
         grow_by(w, 1);
-        s += w[i];                                // bce:keep (the body's call may resize w)
+        s += w[i];                                // bce:elide (the body's call only grows w)
     }
     gcount.push(5);
     gcount.push(6);
@@ -625,7 +625,7 @@ fn callee_effects(extra: i64) -> i64 {
     }
     for i in gcount.len {
         count_one(i);
-        s += gcount[i];                           // bce:keep (count_one resizes gcount)
+        s += gcount[i];                           // bce:elide (count_one only grows gcount)
     }
     return s;
 }
@@ -662,7 +662,7 @@ fn nested_effects() -> i64 {
     for i in v.len {
         grow_v(1);
         grow_v(2);
-        s += v[i];                                // bce:keep (grow_v resizes v)
+        s += v[i];                                // bce:elide (grow_v only grows v)
     }
     return s;
 }

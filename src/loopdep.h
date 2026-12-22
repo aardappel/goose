@@ -13,7 +13,7 @@
 //    indices, each a multiple of the loop's counter plus what the loop leaves
 //    alone (Lin);
 //  * two variables are told apart by the storage they own or were handed
-//    (BCE::StorageOf, BCE::ClassesApart), or by the scalars accessed being of
+//    (BCE::UltOf, BCE::ClassesApart), or by the scalars accessed being of
 //    different types.
 //
 // Everything the body may hold is listed: a node of any other kind refuses, as
@@ -499,8 +499,8 @@ struct LoopDeps {
     }
 
     bool StorageApart(VarDef *x, VarDef *y) {
-        auto [kx, ux] = b.StorageOf(x);
-        auto [ky, uy] = b.StorageOf(y);
+        auto [kx, ux] = b.UltOf(x);
+        auto [ky, uy] = b.UltOf(y);
         // Static and const data is never written, and one of the two is a store.
         if (kx == BCE::UK_STATIC || ky == BCE::UK_STATIC) return true;
         if (!ux || !uy) return false;
