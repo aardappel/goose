@@ -1261,7 +1261,9 @@ partitions, and a pass that uses it.
 Lines differ in length, so the partition is the program's: `bounds` holds
 where each line starts, and one past the last. `chunk_at` checks on every
 call that the bounds do not decrease and stay inside the array, so the
-runs cannot overlap.
+runs cannot overlap. With one call per line, the checks alone take
+quadratic time in the number of lines. For a large input, partition it
+into a modest number of runs and process several lines per run.
 
 ```goose
 import std;
