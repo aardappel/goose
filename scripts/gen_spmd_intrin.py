@@ -1587,10 +1587,9 @@ def gen_gather(lv, T, IT, U, field):
         b(f"{CT[IT]} ia[{L}];")
         b(f"if (!{lv.need('any', U)}(m)) return {lv.need('zero', T, U)}();")
         b(f"{lv.need('store', IT, U)}(ia, {lv.need('sel', IT, U)}(m, i, {lv.need('zero', IT, U)}()));")
-        if field:
-            b(f"for (int l = 0; l < {L}; l++) memcpy(&ra[l], (const char *)p + o + (int64_t)ia[l] * s, sizeof(ra[0]));")
-        else:
-            b(f"for (int l = 0; l < {L}; l++) ra[l] = ((const {CT[T]} *)p)[(int64_t)ia[l]];")
+        # A slice of a packed array field can start at any byte.
+        offset = "o + (int64_t)ia[l] * s" if field else "(int64_t)ia[l] * sizeof(ra[0])"
+        b(f"for (int l = 0; l < {L}; l++) memcpy(&ra[l], (const char *)p + {offset}, sizeof(ra[0]));")
         b("(void)n;")
         b(f"return {lv.need('load', T, U)}(ra); }}")
         params = ["const void *p", "int64_t n"] + (["int64_t s", "int64_t o"] if field else []) + \

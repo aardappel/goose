@@ -4554,7 +4554,7 @@ GS_X128_F gs_x128_v_i8_8 gs_x128_gather_i8_i8_8(const void *p, int64_t n, gs_x12
     int8_t ia[16];
     if (!gs_x128_any_8(m)) return gs_x128_zero_i8_8();
     gs_x128_store_i8_8(ia, gs_x128_sel_i8_8(m, i, gs_x128_zero_i8_8()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i8_8(ra); }
 }
@@ -4563,7 +4563,7 @@ GS_X128_F gs_x128_v_i8_8 gs_x128_gather_i8_u8_8(const void *p, int64_t n, gs_x12
     uint8_t ia[16];
     if (!gs_x128_any_8(m)) return gs_x128_zero_i8_8();
     gs_x128_store_u8_8(ia, gs_x128_sel_u8_8(m, i, gs_x128_zero_u8_8()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i8_8(ra); }
 }
@@ -4572,7 +4572,7 @@ GS_X128_F gs_x128_v_i8_8 gs_x128_gather_i8_i16_8(const void *p, int64_t n, gs_x1
     int16_t ia[16];
     if (!gs_x128_any_8(m)) return gs_x128_zero_i8_8();
     gs_x128_store_i16_8(ia, gs_x128_sel_i16_8(m, i, gs_x128_zero_i16_8()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i8_8(ra); }
 }
@@ -4581,7 +4581,7 @@ GS_X128_F gs_x128_v_i8_8 gs_x128_gather_i8_u16_8(const void *p, int64_t n, gs_x1
     uint16_t ia[16];
     if (!gs_x128_any_8(m)) return gs_x128_zero_i8_8();
     gs_x128_store_u16_8(ia, gs_x128_sel_u16_8(m, i, gs_x128_zero_u16_8()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i8_8(ra); }
 }
@@ -4590,7 +4590,7 @@ GS_X128_F gs_x128_v_i8_8 gs_x128_gather_i8_i32_8(const void *p, int64_t n, gs_x1
     int32_t ia[16];
     if (!gs_x128_any_8(m)) return gs_x128_zero_i8_8();
     gs_x128_store_i32_8(ia, gs_x128_sel_i32_8(m, i, gs_x128_zero_i32_8()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i8_8(ra); }
 }
@@ -4599,7 +4599,7 @@ GS_X128_F gs_x128_v_i8_8 gs_x128_gather_i8_u32_8(const void *p, int64_t n, gs_x1
     uint32_t ia[16];
     if (!gs_x128_any_8(m)) return gs_x128_zero_i8_8();
     gs_x128_store_u32_8(ia, gs_x128_sel_u32_8(m, i, gs_x128_zero_u32_8()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i8_8(ra); }
 }
@@ -4608,7 +4608,7 @@ GS_X128_F gs_x128_v_i8_8 gs_x128_gather_i8_i64_8(const void *p, int64_t n, gs_x1
     int64_t ia[16];
     if (!gs_x128_any_8(m)) return gs_x128_zero_i8_8();
     gs_x128_store_i64_8(ia, gs_x128_sel_i64_8(m, i, gs_x128_zero_i64_8()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i8_8(ra); }
 }
@@ -4617,7 +4617,7 @@ GS_X128_F gs_x128_v_i8_8 gs_x128_gather_i8_u64_8(const void *p, int64_t n, gs_x1
     uint64_t ia[16];
     if (!gs_x128_any_8(m)) return gs_x128_zero_i8_8();
     gs_x128_store_u64_8(ia, gs_x128_sel_u64_8(m, i, gs_x128_zero_u64_8()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i8_8(ra); }
 }
@@ -4626,7 +4626,7 @@ GS_X128_F gs_x128_v_u8_8 gs_x128_gather_u8_i8_8(const void *p, int64_t n, gs_x12
     int8_t ia[16];
     if (!gs_x128_any_8(m)) return gs_x128_zero_u8_8();
     gs_x128_store_i8_8(ia, gs_x128_sel_i8_8(m, i, gs_x128_zero_i8_8()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u8_8(ra); }
 }
@@ -4635,7 +4635,7 @@ GS_X128_F gs_x128_v_u8_8 gs_x128_gather_u8_u8_8(const void *p, int64_t n, gs_x12
     uint8_t ia[16];
     if (!gs_x128_any_8(m)) return gs_x128_zero_u8_8();
     gs_x128_store_u8_8(ia, gs_x128_sel_u8_8(m, i, gs_x128_zero_u8_8()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u8_8(ra); }
 }
@@ -4644,7 +4644,7 @@ GS_X128_F gs_x128_v_u8_8 gs_x128_gather_u8_i16_8(const void *p, int64_t n, gs_x1
     int16_t ia[16];
     if (!gs_x128_any_8(m)) return gs_x128_zero_u8_8();
     gs_x128_store_i16_8(ia, gs_x128_sel_i16_8(m, i, gs_x128_zero_i16_8()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u8_8(ra); }
 }
@@ -4653,7 +4653,7 @@ GS_X128_F gs_x128_v_u8_8 gs_x128_gather_u8_u16_8(const void *p, int64_t n, gs_x1
     uint16_t ia[16];
     if (!gs_x128_any_8(m)) return gs_x128_zero_u8_8();
     gs_x128_store_u16_8(ia, gs_x128_sel_u16_8(m, i, gs_x128_zero_u16_8()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u8_8(ra); }
 }
@@ -4662,7 +4662,7 @@ GS_X128_F gs_x128_v_u8_8 gs_x128_gather_u8_i32_8(const void *p, int64_t n, gs_x1
     int32_t ia[16];
     if (!gs_x128_any_8(m)) return gs_x128_zero_u8_8();
     gs_x128_store_i32_8(ia, gs_x128_sel_i32_8(m, i, gs_x128_zero_i32_8()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u8_8(ra); }
 }
@@ -4671,7 +4671,7 @@ GS_X128_F gs_x128_v_u8_8 gs_x128_gather_u8_u32_8(const void *p, int64_t n, gs_x1
     uint32_t ia[16];
     if (!gs_x128_any_8(m)) return gs_x128_zero_u8_8();
     gs_x128_store_u32_8(ia, gs_x128_sel_u32_8(m, i, gs_x128_zero_u32_8()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u8_8(ra); }
 }
@@ -4680,7 +4680,7 @@ GS_X128_F gs_x128_v_u8_8 gs_x128_gather_u8_i64_8(const void *p, int64_t n, gs_x1
     int64_t ia[16];
     if (!gs_x128_any_8(m)) return gs_x128_zero_u8_8();
     gs_x128_store_i64_8(ia, gs_x128_sel_i64_8(m, i, gs_x128_zero_i64_8()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u8_8(ra); }
 }
@@ -4689,7 +4689,7 @@ GS_X128_F gs_x128_v_u8_8 gs_x128_gather_u8_u64_8(const void *p, int64_t n, gs_x1
     uint64_t ia[16];
     if (!gs_x128_any_8(m)) return gs_x128_zero_u8_8();
     gs_x128_store_u64_8(ia, gs_x128_sel_u64_8(m, i, gs_x128_zero_u64_8()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u8_8(ra); }
 }
@@ -4698,7 +4698,7 @@ GS_X128_F gs_x128_v_i16_8 gs_x128_gather_i16_i8_8(const void *p, int64_t n, gs_x
     int8_t ia[16];
     if (!gs_x128_any_8(m)) return gs_x128_zero_i16_8();
     gs_x128_store_i8_8(ia, gs_x128_sel_i8_8(m, i, gs_x128_zero_i8_8()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i16_8(ra); }
 }
@@ -4707,7 +4707,7 @@ GS_X128_F gs_x128_v_i16_8 gs_x128_gather_i16_u8_8(const void *p, int64_t n, gs_x
     uint8_t ia[16];
     if (!gs_x128_any_8(m)) return gs_x128_zero_i16_8();
     gs_x128_store_u8_8(ia, gs_x128_sel_u8_8(m, i, gs_x128_zero_u8_8()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i16_8(ra); }
 }
@@ -4716,7 +4716,7 @@ GS_X128_F gs_x128_v_i16_8 gs_x128_gather_i16_i16_8(const void *p, int64_t n, gs_
     int16_t ia[16];
     if (!gs_x128_any_8(m)) return gs_x128_zero_i16_8();
     gs_x128_store_i16_8(ia, gs_x128_sel_i16_8(m, i, gs_x128_zero_i16_8()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i16_8(ra); }
 }
@@ -4725,7 +4725,7 @@ GS_X128_F gs_x128_v_i16_8 gs_x128_gather_i16_u16_8(const void *p, int64_t n, gs_
     uint16_t ia[16];
     if (!gs_x128_any_8(m)) return gs_x128_zero_i16_8();
     gs_x128_store_u16_8(ia, gs_x128_sel_u16_8(m, i, gs_x128_zero_u16_8()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i16_8(ra); }
 }
@@ -4734,7 +4734,7 @@ GS_X128_F gs_x128_v_i16_8 gs_x128_gather_i16_i32_8(const void *p, int64_t n, gs_
     int32_t ia[16];
     if (!gs_x128_any_8(m)) return gs_x128_zero_i16_8();
     gs_x128_store_i32_8(ia, gs_x128_sel_i32_8(m, i, gs_x128_zero_i32_8()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i16_8(ra); }
 }
@@ -4743,7 +4743,7 @@ GS_X128_F gs_x128_v_i16_8 gs_x128_gather_i16_u32_8(const void *p, int64_t n, gs_
     uint32_t ia[16];
     if (!gs_x128_any_8(m)) return gs_x128_zero_i16_8();
     gs_x128_store_u32_8(ia, gs_x128_sel_u32_8(m, i, gs_x128_zero_u32_8()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i16_8(ra); }
 }
@@ -4752,7 +4752,7 @@ GS_X128_F gs_x128_v_i16_8 gs_x128_gather_i16_i64_8(const void *p, int64_t n, gs_
     int64_t ia[16];
     if (!gs_x128_any_8(m)) return gs_x128_zero_i16_8();
     gs_x128_store_i64_8(ia, gs_x128_sel_i64_8(m, i, gs_x128_zero_i64_8()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i16_8(ra); }
 }
@@ -4761,7 +4761,7 @@ GS_X128_F gs_x128_v_i16_8 gs_x128_gather_i16_u64_8(const void *p, int64_t n, gs_
     uint64_t ia[16];
     if (!gs_x128_any_8(m)) return gs_x128_zero_i16_8();
     gs_x128_store_u64_8(ia, gs_x128_sel_u64_8(m, i, gs_x128_zero_u64_8()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i16_8(ra); }
 }
@@ -4770,7 +4770,7 @@ GS_X128_F gs_x128_v_u16_8 gs_x128_gather_u16_i8_8(const void *p, int64_t n, gs_x
     int8_t ia[16];
     if (!gs_x128_any_8(m)) return gs_x128_zero_u16_8();
     gs_x128_store_i8_8(ia, gs_x128_sel_i8_8(m, i, gs_x128_zero_i8_8()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u16_8(ra); }
 }
@@ -4779,7 +4779,7 @@ GS_X128_F gs_x128_v_u16_8 gs_x128_gather_u16_u8_8(const void *p, int64_t n, gs_x
     uint8_t ia[16];
     if (!gs_x128_any_8(m)) return gs_x128_zero_u16_8();
     gs_x128_store_u8_8(ia, gs_x128_sel_u8_8(m, i, gs_x128_zero_u8_8()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u16_8(ra); }
 }
@@ -4788,7 +4788,7 @@ GS_X128_F gs_x128_v_u16_8 gs_x128_gather_u16_i16_8(const void *p, int64_t n, gs_
     int16_t ia[16];
     if (!gs_x128_any_8(m)) return gs_x128_zero_u16_8();
     gs_x128_store_i16_8(ia, gs_x128_sel_i16_8(m, i, gs_x128_zero_i16_8()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u16_8(ra); }
 }
@@ -4797,7 +4797,7 @@ GS_X128_F gs_x128_v_u16_8 gs_x128_gather_u16_u16_8(const void *p, int64_t n, gs_
     uint16_t ia[16];
     if (!gs_x128_any_8(m)) return gs_x128_zero_u16_8();
     gs_x128_store_u16_8(ia, gs_x128_sel_u16_8(m, i, gs_x128_zero_u16_8()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u16_8(ra); }
 }
@@ -4806,7 +4806,7 @@ GS_X128_F gs_x128_v_u16_8 gs_x128_gather_u16_i32_8(const void *p, int64_t n, gs_
     int32_t ia[16];
     if (!gs_x128_any_8(m)) return gs_x128_zero_u16_8();
     gs_x128_store_i32_8(ia, gs_x128_sel_i32_8(m, i, gs_x128_zero_i32_8()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u16_8(ra); }
 }
@@ -4815,7 +4815,7 @@ GS_X128_F gs_x128_v_u16_8 gs_x128_gather_u16_u32_8(const void *p, int64_t n, gs_
     uint32_t ia[16];
     if (!gs_x128_any_8(m)) return gs_x128_zero_u16_8();
     gs_x128_store_u32_8(ia, gs_x128_sel_u32_8(m, i, gs_x128_zero_u32_8()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u16_8(ra); }
 }
@@ -4824,7 +4824,7 @@ GS_X128_F gs_x128_v_u16_8 gs_x128_gather_u16_i64_8(const void *p, int64_t n, gs_
     int64_t ia[16];
     if (!gs_x128_any_8(m)) return gs_x128_zero_u16_8();
     gs_x128_store_i64_8(ia, gs_x128_sel_i64_8(m, i, gs_x128_zero_i64_8()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u16_8(ra); }
 }
@@ -4833,7 +4833,7 @@ GS_X128_F gs_x128_v_u16_8 gs_x128_gather_u16_u64_8(const void *p, int64_t n, gs_
     uint64_t ia[16];
     if (!gs_x128_any_8(m)) return gs_x128_zero_u16_8();
     gs_x128_store_u64_8(ia, gs_x128_sel_u64_8(m, i, gs_x128_zero_u64_8()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u16_8(ra); }
 }
@@ -4842,7 +4842,7 @@ GS_X128_F gs_x128_v_i32_8 gs_x128_gather_i32_i8_8(const void *p, int64_t n, gs_x
     int8_t ia[16];
     if (!gs_x128_any_8(m)) return gs_x128_zero_i32_8();
     gs_x128_store_i8_8(ia, gs_x128_sel_i8_8(m, i, gs_x128_zero_i8_8()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i32_8(ra); }
 }
@@ -4851,7 +4851,7 @@ GS_X128_F gs_x128_v_i32_8 gs_x128_gather_i32_u8_8(const void *p, int64_t n, gs_x
     uint8_t ia[16];
     if (!gs_x128_any_8(m)) return gs_x128_zero_i32_8();
     gs_x128_store_u8_8(ia, gs_x128_sel_u8_8(m, i, gs_x128_zero_u8_8()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i32_8(ra); }
 }
@@ -4860,7 +4860,7 @@ GS_X128_F gs_x128_v_i32_8 gs_x128_gather_i32_i16_8(const void *p, int64_t n, gs_
     int16_t ia[16];
     if (!gs_x128_any_8(m)) return gs_x128_zero_i32_8();
     gs_x128_store_i16_8(ia, gs_x128_sel_i16_8(m, i, gs_x128_zero_i16_8()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i32_8(ra); }
 }
@@ -4869,7 +4869,7 @@ GS_X128_F gs_x128_v_i32_8 gs_x128_gather_i32_u16_8(const void *p, int64_t n, gs_
     uint16_t ia[16];
     if (!gs_x128_any_8(m)) return gs_x128_zero_i32_8();
     gs_x128_store_u16_8(ia, gs_x128_sel_u16_8(m, i, gs_x128_zero_u16_8()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i32_8(ra); }
 }
@@ -4878,7 +4878,7 @@ GS_X128_F gs_x128_v_i32_8 gs_x128_gather_i32_i32_8(const void *p, int64_t n, gs_
     int32_t ia[16];
     if (!gs_x128_any_8(m)) return gs_x128_zero_i32_8();
     gs_x128_store_i32_8(ia, gs_x128_sel_i32_8(m, i, gs_x128_zero_i32_8()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i32_8(ra); }
 }
@@ -4887,7 +4887,7 @@ GS_X128_F gs_x128_v_i32_8 gs_x128_gather_i32_u32_8(const void *p, int64_t n, gs_
     uint32_t ia[16];
     if (!gs_x128_any_8(m)) return gs_x128_zero_i32_8();
     gs_x128_store_u32_8(ia, gs_x128_sel_u32_8(m, i, gs_x128_zero_u32_8()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i32_8(ra); }
 }
@@ -4896,7 +4896,7 @@ GS_X128_F gs_x128_v_i32_8 gs_x128_gather_i32_i64_8(const void *p, int64_t n, gs_
     int64_t ia[16];
     if (!gs_x128_any_8(m)) return gs_x128_zero_i32_8();
     gs_x128_store_i64_8(ia, gs_x128_sel_i64_8(m, i, gs_x128_zero_i64_8()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i32_8(ra); }
 }
@@ -4905,7 +4905,7 @@ GS_X128_F gs_x128_v_i32_8 gs_x128_gather_i32_u64_8(const void *p, int64_t n, gs_
     uint64_t ia[16];
     if (!gs_x128_any_8(m)) return gs_x128_zero_i32_8();
     gs_x128_store_u64_8(ia, gs_x128_sel_u64_8(m, i, gs_x128_zero_u64_8()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i32_8(ra); }
 }
@@ -4914,7 +4914,7 @@ GS_X128_F gs_x128_v_u32_8 gs_x128_gather_u32_i8_8(const void *p, int64_t n, gs_x
     int8_t ia[16];
     if (!gs_x128_any_8(m)) return gs_x128_zero_u32_8();
     gs_x128_store_i8_8(ia, gs_x128_sel_i8_8(m, i, gs_x128_zero_i8_8()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u32_8(ra); }
 }
@@ -4923,7 +4923,7 @@ GS_X128_F gs_x128_v_u32_8 gs_x128_gather_u32_u8_8(const void *p, int64_t n, gs_x
     uint8_t ia[16];
     if (!gs_x128_any_8(m)) return gs_x128_zero_u32_8();
     gs_x128_store_u8_8(ia, gs_x128_sel_u8_8(m, i, gs_x128_zero_u8_8()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u32_8(ra); }
 }
@@ -4932,7 +4932,7 @@ GS_X128_F gs_x128_v_u32_8 gs_x128_gather_u32_i16_8(const void *p, int64_t n, gs_
     int16_t ia[16];
     if (!gs_x128_any_8(m)) return gs_x128_zero_u32_8();
     gs_x128_store_i16_8(ia, gs_x128_sel_i16_8(m, i, gs_x128_zero_i16_8()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u32_8(ra); }
 }
@@ -4941,7 +4941,7 @@ GS_X128_F gs_x128_v_u32_8 gs_x128_gather_u32_u16_8(const void *p, int64_t n, gs_
     uint16_t ia[16];
     if (!gs_x128_any_8(m)) return gs_x128_zero_u32_8();
     gs_x128_store_u16_8(ia, gs_x128_sel_u16_8(m, i, gs_x128_zero_u16_8()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u32_8(ra); }
 }
@@ -4950,7 +4950,7 @@ GS_X128_F gs_x128_v_u32_8 gs_x128_gather_u32_i32_8(const void *p, int64_t n, gs_
     int32_t ia[16];
     if (!gs_x128_any_8(m)) return gs_x128_zero_u32_8();
     gs_x128_store_i32_8(ia, gs_x128_sel_i32_8(m, i, gs_x128_zero_i32_8()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u32_8(ra); }
 }
@@ -4959,7 +4959,7 @@ GS_X128_F gs_x128_v_u32_8 gs_x128_gather_u32_u32_8(const void *p, int64_t n, gs_
     uint32_t ia[16];
     if (!gs_x128_any_8(m)) return gs_x128_zero_u32_8();
     gs_x128_store_u32_8(ia, gs_x128_sel_u32_8(m, i, gs_x128_zero_u32_8()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u32_8(ra); }
 }
@@ -4968,7 +4968,7 @@ GS_X128_F gs_x128_v_u32_8 gs_x128_gather_u32_i64_8(const void *p, int64_t n, gs_
     int64_t ia[16];
     if (!gs_x128_any_8(m)) return gs_x128_zero_u32_8();
     gs_x128_store_i64_8(ia, gs_x128_sel_i64_8(m, i, gs_x128_zero_i64_8()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u32_8(ra); }
 }
@@ -4977,7 +4977,7 @@ GS_X128_F gs_x128_v_u32_8 gs_x128_gather_u32_u64_8(const void *p, int64_t n, gs_
     uint64_t ia[16];
     if (!gs_x128_any_8(m)) return gs_x128_zero_u32_8();
     gs_x128_store_u64_8(ia, gs_x128_sel_u64_8(m, i, gs_x128_zero_u64_8()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u32_8(ra); }
 }
@@ -4986,7 +4986,7 @@ GS_X128_F gs_x128_v_i64_8 gs_x128_gather_i64_i8_8(const void *p, int64_t n, gs_x
     int8_t ia[16];
     if (!gs_x128_any_8(m)) return gs_x128_zero_i64_8();
     gs_x128_store_i8_8(ia, gs_x128_sel_i8_8(m, i, gs_x128_zero_i8_8()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i64_8(ra); }
 }
@@ -4995,7 +4995,7 @@ GS_X128_F gs_x128_v_i64_8 gs_x128_gather_i64_u8_8(const void *p, int64_t n, gs_x
     uint8_t ia[16];
     if (!gs_x128_any_8(m)) return gs_x128_zero_i64_8();
     gs_x128_store_u8_8(ia, gs_x128_sel_u8_8(m, i, gs_x128_zero_u8_8()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i64_8(ra); }
 }
@@ -5004,7 +5004,7 @@ GS_X128_F gs_x128_v_i64_8 gs_x128_gather_i64_i16_8(const void *p, int64_t n, gs_
     int16_t ia[16];
     if (!gs_x128_any_8(m)) return gs_x128_zero_i64_8();
     gs_x128_store_i16_8(ia, gs_x128_sel_i16_8(m, i, gs_x128_zero_i16_8()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i64_8(ra); }
 }
@@ -5013,7 +5013,7 @@ GS_X128_F gs_x128_v_i64_8 gs_x128_gather_i64_u16_8(const void *p, int64_t n, gs_
     uint16_t ia[16];
     if (!gs_x128_any_8(m)) return gs_x128_zero_i64_8();
     gs_x128_store_u16_8(ia, gs_x128_sel_u16_8(m, i, gs_x128_zero_u16_8()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i64_8(ra); }
 }
@@ -5022,7 +5022,7 @@ GS_X128_F gs_x128_v_i64_8 gs_x128_gather_i64_i32_8(const void *p, int64_t n, gs_
     int32_t ia[16];
     if (!gs_x128_any_8(m)) return gs_x128_zero_i64_8();
     gs_x128_store_i32_8(ia, gs_x128_sel_i32_8(m, i, gs_x128_zero_i32_8()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i64_8(ra); }
 }
@@ -5031,7 +5031,7 @@ GS_X128_F gs_x128_v_i64_8 gs_x128_gather_i64_u32_8(const void *p, int64_t n, gs_
     uint32_t ia[16];
     if (!gs_x128_any_8(m)) return gs_x128_zero_i64_8();
     gs_x128_store_u32_8(ia, gs_x128_sel_u32_8(m, i, gs_x128_zero_u32_8()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i64_8(ra); }
 }
@@ -5040,7 +5040,7 @@ GS_X128_F gs_x128_v_i64_8 gs_x128_gather_i64_i64_8(const void *p, int64_t n, gs_
     int64_t ia[16];
     if (!gs_x128_any_8(m)) return gs_x128_zero_i64_8();
     gs_x128_store_i64_8(ia, gs_x128_sel_i64_8(m, i, gs_x128_zero_i64_8()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i64_8(ra); }
 }
@@ -5049,7 +5049,7 @@ GS_X128_F gs_x128_v_i64_8 gs_x128_gather_i64_u64_8(const void *p, int64_t n, gs_
     uint64_t ia[16];
     if (!gs_x128_any_8(m)) return gs_x128_zero_i64_8();
     gs_x128_store_u64_8(ia, gs_x128_sel_u64_8(m, i, gs_x128_zero_u64_8()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i64_8(ra); }
 }
@@ -5058,7 +5058,7 @@ GS_X128_F gs_x128_v_u64_8 gs_x128_gather_u64_i8_8(const void *p, int64_t n, gs_x
     int8_t ia[16];
     if (!gs_x128_any_8(m)) return gs_x128_zero_u64_8();
     gs_x128_store_i8_8(ia, gs_x128_sel_i8_8(m, i, gs_x128_zero_i8_8()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u64_8(ra); }
 }
@@ -5067,7 +5067,7 @@ GS_X128_F gs_x128_v_u64_8 gs_x128_gather_u64_u8_8(const void *p, int64_t n, gs_x
     uint8_t ia[16];
     if (!gs_x128_any_8(m)) return gs_x128_zero_u64_8();
     gs_x128_store_u8_8(ia, gs_x128_sel_u8_8(m, i, gs_x128_zero_u8_8()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u64_8(ra); }
 }
@@ -5076,7 +5076,7 @@ GS_X128_F gs_x128_v_u64_8 gs_x128_gather_u64_i16_8(const void *p, int64_t n, gs_
     int16_t ia[16];
     if (!gs_x128_any_8(m)) return gs_x128_zero_u64_8();
     gs_x128_store_i16_8(ia, gs_x128_sel_i16_8(m, i, gs_x128_zero_i16_8()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u64_8(ra); }
 }
@@ -5085,7 +5085,7 @@ GS_X128_F gs_x128_v_u64_8 gs_x128_gather_u64_u16_8(const void *p, int64_t n, gs_
     uint16_t ia[16];
     if (!gs_x128_any_8(m)) return gs_x128_zero_u64_8();
     gs_x128_store_u16_8(ia, gs_x128_sel_u16_8(m, i, gs_x128_zero_u16_8()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u64_8(ra); }
 }
@@ -5094,7 +5094,7 @@ GS_X128_F gs_x128_v_u64_8 gs_x128_gather_u64_i32_8(const void *p, int64_t n, gs_
     int32_t ia[16];
     if (!gs_x128_any_8(m)) return gs_x128_zero_u64_8();
     gs_x128_store_i32_8(ia, gs_x128_sel_i32_8(m, i, gs_x128_zero_i32_8()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u64_8(ra); }
 }
@@ -5103,7 +5103,7 @@ GS_X128_F gs_x128_v_u64_8 gs_x128_gather_u64_u32_8(const void *p, int64_t n, gs_
     uint32_t ia[16];
     if (!gs_x128_any_8(m)) return gs_x128_zero_u64_8();
     gs_x128_store_u32_8(ia, gs_x128_sel_u32_8(m, i, gs_x128_zero_u32_8()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u64_8(ra); }
 }
@@ -5112,7 +5112,7 @@ GS_X128_F gs_x128_v_u64_8 gs_x128_gather_u64_i64_8(const void *p, int64_t n, gs_
     int64_t ia[16];
     if (!gs_x128_any_8(m)) return gs_x128_zero_u64_8();
     gs_x128_store_i64_8(ia, gs_x128_sel_i64_8(m, i, gs_x128_zero_i64_8()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u64_8(ra); }
 }
@@ -5121,7 +5121,7 @@ GS_X128_F gs_x128_v_u64_8 gs_x128_gather_u64_u64_8(const void *p, int64_t n, gs_
     uint64_t ia[16];
     if (!gs_x128_any_8(m)) return gs_x128_zero_u64_8();
     gs_x128_store_u64_8(ia, gs_x128_sel_u64_8(m, i, gs_x128_zero_u64_8()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u64_8(ra); }
 }
@@ -5130,7 +5130,7 @@ GS_X128_F gs_x128_v_f32_8 gs_x128_gather_f32_i8_8(const void *p, int64_t n, gs_x
     int8_t ia[16];
     if (!gs_x128_any_8(m)) return gs_x128_zero_f32_8();
     gs_x128_store_i8_8(ia, gs_x128_sel_i8_8(m, i, gs_x128_zero_i8_8()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const float *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_f32_8(ra); }
 }
@@ -5139,7 +5139,7 @@ GS_X128_F gs_x128_v_f32_8 gs_x128_gather_f32_u8_8(const void *p, int64_t n, gs_x
     uint8_t ia[16];
     if (!gs_x128_any_8(m)) return gs_x128_zero_f32_8();
     gs_x128_store_u8_8(ia, gs_x128_sel_u8_8(m, i, gs_x128_zero_u8_8()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const float *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_f32_8(ra); }
 }
@@ -5148,7 +5148,7 @@ GS_X128_F gs_x128_v_f32_8 gs_x128_gather_f32_i16_8(const void *p, int64_t n, gs_
     int16_t ia[16];
     if (!gs_x128_any_8(m)) return gs_x128_zero_f32_8();
     gs_x128_store_i16_8(ia, gs_x128_sel_i16_8(m, i, gs_x128_zero_i16_8()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const float *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_f32_8(ra); }
 }
@@ -5157,7 +5157,7 @@ GS_X128_F gs_x128_v_f32_8 gs_x128_gather_f32_u16_8(const void *p, int64_t n, gs_
     uint16_t ia[16];
     if (!gs_x128_any_8(m)) return gs_x128_zero_f32_8();
     gs_x128_store_u16_8(ia, gs_x128_sel_u16_8(m, i, gs_x128_zero_u16_8()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const float *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_f32_8(ra); }
 }
@@ -5166,7 +5166,7 @@ GS_X128_F gs_x128_v_f32_8 gs_x128_gather_f32_i32_8(const void *p, int64_t n, gs_
     int32_t ia[16];
     if (!gs_x128_any_8(m)) return gs_x128_zero_f32_8();
     gs_x128_store_i32_8(ia, gs_x128_sel_i32_8(m, i, gs_x128_zero_i32_8()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const float *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_f32_8(ra); }
 }
@@ -5175,7 +5175,7 @@ GS_X128_F gs_x128_v_f32_8 gs_x128_gather_f32_u32_8(const void *p, int64_t n, gs_
     uint32_t ia[16];
     if (!gs_x128_any_8(m)) return gs_x128_zero_f32_8();
     gs_x128_store_u32_8(ia, gs_x128_sel_u32_8(m, i, gs_x128_zero_u32_8()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const float *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_f32_8(ra); }
 }
@@ -5184,7 +5184,7 @@ GS_X128_F gs_x128_v_f32_8 gs_x128_gather_f32_i64_8(const void *p, int64_t n, gs_
     int64_t ia[16];
     if (!gs_x128_any_8(m)) return gs_x128_zero_f32_8();
     gs_x128_store_i64_8(ia, gs_x128_sel_i64_8(m, i, gs_x128_zero_i64_8()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const float *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_f32_8(ra); }
 }
@@ -5193,7 +5193,7 @@ GS_X128_F gs_x128_v_f32_8 gs_x128_gather_f32_u64_8(const void *p, int64_t n, gs_
     uint64_t ia[16];
     if (!gs_x128_any_8(m)) return gs_x128_zero_f32_8();
     gs_x128_store_u64_8(ia, gs_x128_sel_u64_8(m, i, gs_x128_zero_u64_8()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const float *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_f32_8(ra); }
 }
@@ -5202,7 +5202,7 @@ GS_X128_F gs_x128_v_f64_8 gs_x128_gather_f64_i8_8(const void *p, int64_t n, gs_x
     int8_t ia[16];
     if (!gs_x128_any_8(m)) return gs_x128_zero_f64_8();
     gs_x128_store_i8_8(ia, gs_x128_sel_i8_8(m, i, gs_x128_zero_i8_8()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const double *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_f64_8(ra); }
 }
@@ -5211,7 +5211,7 @@ GS_X128_F gs_x128_v_f64_8 gs_x128_gather_f64_u8_8(const void *p, int64_t n, gs_x
     uint8_t ia[16];
     if (!gs_x128_any_8(m)) return gs_x128_zero_f64_8();
     gs_x128_store_u8_8(ia, gs_x128_sel_u8_8(m, i, gs_x128_zero_u8_8()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const double *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_f64_8(ra); }
 }
@@ -5220,7 +5220,7 @@ GS_X128_F gs_x128_v_f64_8 gs_x128_gather_f64_i16_8(const void *p, int64_t n, gs_
     int16_t ia[16];
     if (!gs_x128_any_8(m)) return gs_x128_zero_f64_8();
     gs_x128_store_i16_8(ia, gs_x128_sel_i16_8(m, i, gs_x128_zero_i16_8()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const double *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_f64_8(ra); }
 }
@@ -5229,7 +5229,7 @@ GS_X128_F gs_x128_v_f64_8 gs_x128_gather_f64_u16_8(const void *p, int64_t n, gs_
     uint16_t ia[16];
     if (!gs_x128_any_8(m)) return gs_x128_zero_f64_8();
     gs_x128_store_u16_8(ia, gs_x128_sel_u16_8(m, i, gs_x128_zero_u16_8()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const double *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_f64_8(ra); }
 }
@@ -5238,7 +5238,7 @@ GS_X128_F gs_x128_v_f64_8 gs_x128_gather_f64_i32_8(const void *p, int64_t n, gs_
     int32_t ia[16];
     if (!gs_x128_any_8(m)) return gs_x128_zero_f64_8();
     gs_x128_store_i32_8(ia, gs_x128_sel_i32_8(m, i, gs_x128_zero_i32_8()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const double *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_f64_8(ra); }
 }
@@ -5247,7 +5247,7 @@ GS_X128_F gs_x128_v_f64_8 gs_x128_gather_f64_u32_8(const void *p, int64_t n, gs_
     uint32_t ia[16];
     if (!gs_x128_any_8(m)) return gs_x128_zero_f64_8();
     gs_x128_store_u32_8(ia, gs_x128_sel_u32_8(m, i, gs_x128_zero_u32_8()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const double *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_f64_8(ra); }
 }
@@ -5256,7 +5256,7 @@ GS_X128_F gs_x128_v_f64_8 gs_x128_gather_f64_i64_8(const void *p, int64_t n, gs_
     int64_t ia[16];
     if (!gs_x128_any_8(m)) return gs_x128_zero_f64_8();
     gs_x128_store_i64_8(ia, gs_x128_sel_i64_8(m, i, gs_x128_zero_i64_8()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const double *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_f64_8(ra); }
 }
@@ -5265,7 +5265,7 @@ GS_X128_F gs_x128_v_f64_8 gs_x128_gather_f64_u64_8(const void *p, int64_t n, gs_
     uint64_t ia[16];
     if (!gs_x128_any_8(m)) return gs_x128_zero_f64_8();
     gs_x128_store_u64_8(ia, gs_x128_sel_u64_8(m, i, gs_x128_zero_u64_8()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const double *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_f64_8(ra); }
 }
@@ -8994,7 +8994,7 @@ GS_X128_F gs_x128_v_i8_16 gs_x128_gather_i8_i8_16(const void *p, int64_t n, gs_x
     int8_t ia[8];
     if (!gs_x128_any_16(m)) return gs_x128_zero_i8_16();
     gs_x128_store_i8_16(ia, gs_x128_sel_i8_16(m, i, gs_x128_zero_i8_16()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i8_16(ra); }
 }
@@ -9003,7 +9003,7 @@ GS_X128_F gs_x128_v_i8_16 gs_x128_gather_i8_u8_16(const void *p, int64_t n, gs_x
     uint8_t ia[8];
     if (!gs_x128_any_16(m)) return gs_x128_zero_i8_16();
     gs_x128_store_u8_16(ia, gs_x128_sel_u8_16(m, i, gs_x128_zero_u8_16()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i8_16(ra); }
 }
@@ -9012,7 +9012,7 @@ GS_X128_F gs_x128_v_i8_16 gs_x128_gather_i8_i16_16(const void *p, int64_t n, gs_
     int16_t ia[8];
     if (!gs_x128_any_16(m)) return gs_x128_zero_i8_16();
     gs_x128_store_i16_16(ia, gs_x128_sel_i16_16(m, i, gs_x128_zero_i16_16()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i8_16(ra); }
 }
@@ -9021,7 +9021,7 @@ GS_X128_F gs_x128_v_i8_16 gs_x128_gather_i8_u16_16(const void *p, int64_t n, gs_
     uint16_t ia[8];
     if (!gs_x128_any_16(m)) return gs_x128_zero_i8_16();
     gs_x128_store_u16_16(ia, gs_x128_sel_u16_16(m, i, gs_x128_zero_u16_16()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i8_16(ra); }
 }
@@ -9030,7 +9030,7 @@ GS_X128_F gs_x128_v_i8_16 gs_x128_gather_i8_i32_16(const void *p, int64_t n, gs_
     int32_t ia[8];
     if (!gs_x128_any_16(m)) return gs_x128_zero_i8_16();
     gs_x128_store_i32_16(ia, gs_x128_sel_i32_16(m, i, gs_x128_zero_i32_16()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i8_16(ra); }
 }
@@ -9039,7 +9039,7 @@ GS_X128_F gs_x128_v_i8_16 gs_x128_gather_i8_u32_16(const void *p, int64_t n, gs_
     uint32_t ia[8];
     if (!gs_x128_any_16(m)) return gs_x128_zero_i8_16();
     gs_x128_store_u32_16(ia, gs_x128_sel_u32_16(m, i, gs_x128_zero_u32_16()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i8_16(ra); }
 }
@@ -9048,7 +9048,7 @@ GS_X128_F gs_x128_v_i8_16 gs_x128_gather_i8_i64_16(const void *p, int64_t n, gs_
     int64_t ia[8];
     if (!gs_x128_any_16(m)) return gs_x128_zero_i8_16();
     gs_x128_store_i64_16(ia, gs_x128_sel_i64_16(m, i, gs_x128_zero_i64_16()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i8_16(ra); }
 }
@@ -9057,7 +9057,7 @@ GS_X128_F gs_x128_v_i8_16 gs_x128_gather_i8_u64_16(const void *p, int64_t n, gs_
     uint64_t ia[8];
     if (!gs_x128_any_16(m)) return gs_x128_zero_i8_16();
     gs_x128_store_u64_16(ia, gs_x128_sel_u64_16(m, i, gs_x128_zero_u64_16()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i8_16(ra); }
 }
@@ -9066,7 +9066,7 @@ GS_X128_F gs_x128_v_u8_16 gs_x128_gather_u8_i8_16(const void *p, int64_t n, gs_x
     int8_t ia[8];
     if (!gs_x128_any_16(m)) return gs_x128_zero_u8_16();
     gs_x128_store_i8_16(ia, gs_x128_sel_i8_16(m, i, gs_x128_zero_i8_16()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u8_16(ra); }
 }
@@ -9075,7 +9075,7 @@ GS_X128_F gs_x128_v_u8_16 gs_x128_gather_u8_u8_16(const void *p, int64_t n, gs_x
     uint8_t ia[8];
     if (!gs_x128_any_16(m)) return gs_x128_zero_u8_16();
     gs_x128_store_u8_16(ia, gs_x128_sel_u8_16(m, i, gs_x128_zero_u8_16()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u8_16(ra); }
 }
@@ -9084,7 +9084,7 @@ GS_X128_F gs_x128_v_u8_16 gs_x128_gather_u8_i16_16(const void *p, int64_t n, gs_
     int16_t ia[8];
     if (!gs_x128_any_16(m)) return gs_x128_zero_u8_16();
     gs_x128_store_i16_16(ia, gs_x128_sel_i16_16(m, i, gs_x128_zero_i16_16()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u8_16(ra); }
 }
@@ -9093,7 +9093,7 @@ GS_X128_F gs_x128_v_u8_16 gs_x128_gather_u8_u16_16(const void *p, int64_t n, gs_
     uint16_t ia[8];
     if (!gs_x128_any_16(m)) return gs_x128_zero_u8_16();
     gs_x128_store_u16_16(ia, gs_x128_sel_u16_16(m, i, gs_x128_zero_u16_16()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u8_16(ra); }
 }
@@ -9102,7 +9102,7 @@ GS_X128_F gs_x128_v_u8_16 gs_x128_gather_u8_i32_16(const void *p, int64_t n, gs_
     int32_t ia[8];
     if (!gs_x128_any_16(m)) return gs_x128_zero_u8_16();
     gs_x128_store_i32_16(ia, gs_x128_sel_i32_16(m, i, gs_x128_zero_i32_16()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u8_16(ra); }
 }
@@ -9111,7 +9111,7 @@ GS_X128_F gs_x128_v_u8_16 gs_x128_gather_u8_u32_16(const void *p, int64_t n, gs_
     uint32_t ia[8];
     if (!gs_x128_any_16(m)) return gs_x128_zero_u8_16();
     gs_x128_store_u32_16(ia, gs_x128_sel_u32_16(m, i, gs_x128_zero_u32_16()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u8_16(ra); }
 }
@@ -9120,7 +9120,7 @@ GS_X128_F gs_x128_v_u8_16 gs_x128_gather_u8_i64_16(const void *p, int64_t n, gs_
     int64_t ia[8];
     if (!gs_x128_any_16(m)) return gs_x128_zero_u8_16();
     gs_x128_store_i64_16(ia, gs_x128_sel_i64_16(m, i, gs_x128_zero_i64_16()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u8_16(ra); }
 }
@@ -9129,7 +9129,7 @@ GS_X128_F gs_x128_v_u8_16 gs_x128_gather_u8_u64_16(const void *p, int64_t n, gs_
     uint64_t ia[8];
     if (!gs_x128_any_16(m)) return gs_x128_zero_u8_16();
     gs_x128_store_u64_16(ia, gs_x128_sel_u64_16(m, i, gs_x128_zero_u64_16()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u8_16(ra); }
 }
@@ -9138,7 +9138,7 @@ GS_X128_F gs_x128_v_i16_16 gs_x128_gather_i16_i8_16(const void *p, int64_t n, gs
     int8_t ia[8];
     if (!gs_x128_any_16(m)) return gs_x128_zero_i16_16();
     gs_x128_store_i8_16(ia, gs_x128_sel_i8_16(m, i, gs_x128_zero_i8_16()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i16_16(ra); }
 }
@@ -9147,7 +9147,7 @@ GS_X128_F gs_x128_v_i16_16 gs_x128_gather_i16_u8_16(const void *p, int64_t n, gs
     uint8_t ia[8];
     if (!gs_x128_any_16(m)) return gs_x128_zero_i16_16();
     gs_x128_store_u8_16(ia, gs_x128_sel_u8_16(m, i, gs_x128_zero_u8_16()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i16_16(ra); }
 }
@@ -9156,7 +9156,7 @@ GS_X128_F gs_x128_v_i16_16 gs_x128_gather_i16_i16_16(const void *p, int64_t n, g
     int16_t ia[8];
     if (!gs_x128_any_16(m)) return gs_x128_zero_i16_16();
     gs_x128_store_i16_16(ia, gs_x128_sel_i16_16(m, i, gs_x128_zero_i16_16()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i16_16(ra); }
 }
@@ -9165,7 +9165,7 @@ GS_X128_F gs_x128_v_i16_16 gs_x128_gather_i16_u16_16(const void *p, int64_t n, g
     uint16_t ia[8];
     if (!gs_x128_any_16(m)) return gs_x128_zero_i16_16();
     gs_x128_store_u16_16(ia, gs_x128_sel_u16_16(m, i, gs_x128_zero_u16_16()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i16_16(ra); }
 }
@@ -9174,7 +9174,7 @@ GS_X128_F gs_x128_v_i16_16 gs_x128_gather_i16_i32_16(const void *p, int64_t n, g
     int32_t ia[8];
     if (!gs_x128_any_16(m)) return gs_x128_zero_i16_16();
     gs_x128_store_i32_16(ia, gs_x128_sel_i32_16(m, i, gs_x128_zero_i32_16()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i16_16(ra); }
 }
@@ -9183,7 +9183,7 @@ GS_X128_F gs_x128_v_i16_16 gs_x128_gather_i16_u32_16(const void *p, int64_t n, g
     uint32_t ia[8];
     if (!gs_x128_any_16(m)) return gs_x128_zero_i16_16();
     gs_x128_store_u32_16(ia, gs_x128_sel_u32_16(m, i, gs_x128_zero_u32_16()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i16_16(ra); }
 }
@@ -9192,7 +9192,7 @@ GS_X128_F gs_x128_v_i16_16 gs_x128_gather_i16_i64_16(const void *p, int64_t n, g
     int64_t ia[8];
     if (!gs_x128_any_16(m)) return gs_x128_zero_i16_16();
     gs_x128_store_i64_16(ia, gs_x128_sel_i64_16(m, i, gs_x128_zero_i64_16()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i16_16(ra); }
 }
@@ -9201,7 +9201,7 @@ GS_X128_F gs_x128_v_i16_16 gs_x128_gather_i16_u64_16(const void *p, int64_t n, g
     uint64_t ia[8];
     if (!gs_x128_any_16(m)) return gs_x128_zero_i16_16();
     gs_x128_store_u64_16(ia, gs_x128_sel_u64_16(m, i, gs_x128_zero_u64_16()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i16_16(ra); }
 }
@@ -9210,7 +9210,7 @@ GS_X128_F gs_x128_v_u16_16 gs_x128_gather_u16_i8_16(const void *p, int64_t n, gs
     int8_t ia[8];
     if (!gs_x128_any_16(m)) return gs_x128_zero_u16_16();
     gs_x128_store_i8_16(ia, gs_x128_sel_i8_16(m, i, gs_x128_zero_i8_16()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u16_16(ra); }
 }
@@ -9219,7 +9219,7 @@ GS_X128_F gs_x128_v_u16_16 gs_x128_gather_u16_u8_16(const void *p, int64_t n, gs
     uint8_t ia[8];
     if (!gs_x128_any_16(m)) return gs_x128_zero_u16_16();
     gs_x128_store_u8_16(ia, gs_x128_sel_u8_16(m, i, gs_x128_zero_u8_16()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u16_16(ra); }
 }
@@ -9228,7 +9228,7 @@ GS_X128_F gs_x128_v_u16_16 gs_x128_gather_u16_i16_16(const void *p, int64_t n, g
     int16_t ia[8];
     if (!gs_x128_any_16(m)) return gs_x128_zero_u16_16();
     gs_x128_store_i16_16(ia, gs_x128_sel_i16_16(m, i, gs_x128_zero_i16_16()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u16_16(ra); }
 }
@@ -9237,7 +9237,7 @@ GS_X128_F gs_x128_v_u16_16 gs_x128_gather_u16_u16_16(const void *p, int64_t n, g
     uint16_t ia[8];
     if (!gs_x128_any_16(m)) return gs_x128_zero_u16_16();
     gs_x128_store_u16_16(ia, gs_x128_sel_u16_16(m, i, gs_x128_zero_u16_16()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u16_16(ra); }
 }
@@ -9246,7 +9246,7 @@ GS_X128_F gs_x128_v_u16_16 gs_x128_gather_u16_i32_16(const void *p, int64_t n, g
     int32_t ia[8];
     if (!gs_x128_any_16(m)) return gs_x128_zero_u16_16();
     gs_x128_store_i32_16(ia, gs_x128_sel_i32_16(m, i, gs_x128_zero_i32_16()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u16_16(ra); }
 }
@@ -9255,7 +9255,7 @@ GS_X128_F gs_x128_v_u16_16 gs_x128_gather_u16_u32_16(const void *p, int64_t n, g
     uint32_t ia[8];
     if (!gs_x128_any_16(m)) return gs_x128_zero_u16_16();
     gs_x128_store_u32_16(ia, gs_x128_sel_u32_16(m, i, gs_x128_zero_u32_16()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u16_16(ra); }
 }
@@ -9264,7 +9264,7 @@ GS_X128_F gs_x128_v_u16_16 gs_x128_gather_u16_i64_16(const void *p, int64_t n, g
     int64_t ia[8];
     if (!gs_x128_any_16(m)) return gs_x128_zero_u16_16();
     gs_x128_store_i64_16(ia, gs_x128_sel_i64_16(m, i, gs_x128_zero_i64_16()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u16_16(ra); }
 }
@@ -9273,7 +9273,7 @@ GS_X128_F gs_x128_v_u16_16 gs_x128_gather_u16_u64_16(const void *p, int64_t n, g
     uint64_t ia[8];
     if (!gs_x128_any_16(m)) return gs_x128_zero_u16_16();
     gs_x128_store_u64_16(ia, gs_x128_sel_u64_16(m, i, gs_x128_zero_u64_16()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u16_16(ra); }
 }
@@ -9282,7 +9282,7 @@ GS_X128_F gs_x128_v_i32_16 gs_x128_gather_i32_i8_16(const void *p, int64_t n, gs
     int8_t ia[8];
     if (!gs_x128_any_16(m)) return gs_x128_zero_i32_16();
     gs_x128_store_i8_16(ia, gs_x128_sel_i8_16(m, i, gs_x128_zero_i8_16()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i32_16(ra); }
 }
@@ -9291,7 +9291,7 @@ GS_X128_F gs_x128_v_i32_16 gs_x128_gather_i32_u8_16(const void *p, int64_t n, gs
     uint8_t ia[8];
     if (!gs_x128_any_16(m)) return gs_x128_zero_i32_16();
     gs_x128_store_u8_16(ia, gs_x128_sel_u8_16(m, i, gs_x128_zero_u8_16()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i32_16(ra); }
 }
@@ -9300,7 +9300,7 @@ GS_X128_F gs_x128_v_i32_16 gs_x128_gather_i32_i16_16(const void *p, int64_t n, g
     int16_t ia[8];
     if (!gs_x128_any_16(m)) return gs_x128_zero_i32_16();
     gs_x128_store_i16_16(ia, gs_x128_sel_i16_16(m, i, gs_x128_zero_i16_16()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i32_16(ra); }
 }
@@ -9309,7 +9309,7 @@ GS_X128_F gs_x128_v_i32_16 gs_x128_gather_i32_u16_16(const void *p, int64_t n, g
     uint16_t ia[8];
     if (!gs_x128_any_16(m)) return gs_x128_zero_i32_16();
     gs_x128_store_u16_16(ia, gs_x128_sel_u16_16(m, i, gs_x128_zero_u16_16()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i32_16(ra); }
 }
@@ -9318,7 +9318,7 @@ GS_X128_F gs_x128_v_i32_16 gs_x128_gather_i32_i32_16(const void *p, int64_t n, g
     int32_t ia[8];
     if (!gs_x128_any_16(m)) return gs_x128_zero_i32_16();
     gs_x128_store_i32_16(ia, gs_x128_sel_i32_16(m, i, gs_x128_zero_i32_16()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i32_16(ra); }
 }
@@ -9327,7 +9327,7 @@ GS_X128_F gs_x128_v_i32_16 gs_x128_gather_i32_u32_16(const void *p, int64_t n, g
     uint32_t ia[8];
     if (!gs_x128_any_16(m)) return gs_x128_zero_i32_16();
     gs_x128_store_u32_16(ia, gs_x128_sel_u32_16(m, i, gs_x128_zero_u32_16()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i32_16(ra); }
 }
@@ -9336,7 +9336,7 @@ GS_X128_F gs_x128_v_i32_16 gs_x128_gather_i32_i64_16(const void *p, int64_t n, g
     int64_t ia[8];
     if (!gs_x128_any_16(m)) return gs_x128_zero_i32_16();
     gs_x128_store_i64_16(ia, gs_x128_sel_i64_16(m, i, gs_x128_zero_i64_16()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i32_16(ra); }
 }
@@ -9345,7 +9345,7 @@ GS_X128_F gs_x128_v_i32_16 gs_x128_gather_i32_u64_16(const void *p, int64_t n, g
     uint64_t ia[8];
     if (!gs_x128_any_16(m)) return gs_x128_zero_i32_16();
     gs_x128_store_u64_16(ia, gs_x128_sel_u64_16(m, i, gs_x128_zero_u64_16()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i32_16(ra); }
 }
@@ -9354,7 +9354,7 @@ GS_X128_F gs_x128_v_u32_16 gs_x128_gather_u32_i8_16(const void *p, int64_t n, gs
     int8_t ia[8];
     if (!gs_x128_any_16(m)) return gs_x128_zero_u32_16();
     gs_x128_store_i8_16(ia, gs_x128_sel_i8_16(m, i, gs_x128_zero_i8_16()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u32_16(ra); }
 }
@@ -9363,7 +9363,7 @@ GS_X128_F gs_x128_v_u32_16 gs_x128_gather_u32_u8_16(const void *p, int64_t n, gs
     uint8_t ia[8];
     if (!gs_x128_any_16(m)) return gs_x128_zero_u32_16();
     gs_x128_store_u8_16(ia, gs_x128_sel_u8_16(m, i, gs_x128_zero_u8_16()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u32_16(ra); }
 }
@@ -9372,7 +9372,7 @@ GS_X128_F gs_x128_v_u32_16 gs_x128_gather_u32_i16_16(const void *p, int64_t n, g
     int16_t ia[8];
     if (!gs_x128_any_16(m)) return gs_x128_zero_u32_16();
     gs_x128_store_i16_16(ia, gs_x128_sel_i16_16(m, i, gs_x128_zero_i16_16()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u32_16(ra); }
 }
@@ -9381,7 +9381,7 @@ GS_X128_F gs_x128_v_u32_16 gs_x128_gather_u32_u16_16(const void *p, int64_t n, g
     uint16_t ia[8];
     if (!gs_x128_any_16(m)) return gs_x128_zero_u32_16();
     gs_x128_store_u16_16(ia, gs_x128_sel_u16_16(m, i, gs_x128_zero_u16_16()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u32_16(ra); }
 }
@@ -9390,7 +9390,7 @@ GS_X128_F gs_x128_v_u32_16 gs_x128_gather_u32_i32_16(const void *p, int64_t n, g
     int32_t ia[8];
     if (!gs_x128_any_16(m)) return gs_x128_zero_u32_16();
     gs_x128_store_i32_16(ia, gs_x128_sel_i32_16(m, i, gs_x128_zero_i32_16()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u32_16(ra); }
 }
@@ -9399,7 +9399,7 @@ GS_X128_F gs_x128_v_u32_16 gs_x128_gather_u32_u32_16(const void *p, int64_t n, g
     uint32_t ia[8];
     if (!gs_x128_any_16(m)) return gs_x128_zero_u32_16();
     gs_x128_store_u32_16(ia, gs_x128_sel_u32_16(m, i, gs_x128_zero_u32_16()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u32_16(ra); }
 }
@@ -9408,7 +9408,7 @@ GS_X128_F gs_x128_v_u32_16 gs_x128_gather_u32_i64_16(const void *p, int64_t n, g
     int64_t ia[8];
     if (!gs_x128_any_16(m)) return gs_x128_zero_u32_16();
     gs_x128_store_i64_16(ia, gs_x128_sel_i64_16(m, i, gs_x128_zero_i64_16()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u32_16(ra); }
 }
@@ -9417,7 +9417,7 @@ GS_X128_F gs_x128_v_u32_16 gs_x128_gather_u32_u64_16(const void *p, int64_t n, g
     uint64_t ia[8];
     if (!gs_x128_any_16(m)) return gs_x128_zero_u32_16();
     gs_x128_store_u64_16(ia, gs_x128_sel_u64_16(m, i, gs_x128_zero_u64_16()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u32_16(ra); }
 }
@@ -9426,7 +9426,7 @@ GS_X128_F gs_x128_v_i64_16 gs_x128_gather_i64_i8_16(const void *p, int64_t n, gs
     int8_t ia[8];
     if (!gs_x128_any_16(m)) return gs_x128_zero_i64_16();
     gs_x128_store_i8_16(ia, gs_x128_sel_i8_16(m, i, gs_x128_zero_i8_16()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i64_16(ra); }
 }
@@ -9435,7 +9435,7 @@ GS_X128_F gs_x128_v_i64_16 gs_x128_gather_i64_u8_16(const void *p, int64_t n, gs
     uint8_t ia[8];
     if (!gs_x128_any_16(m)) return gs_x128_zero_i64_16();
     gs_x128_store_u8_16(ia, gs_x128_sel_u8_16(m, i, gs_x128_zero_u8_16()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i64_16(ra); }
 }
@@ -9444,7 +9444,7 @@ GS_X128_F gs_x128_v_i64_16 gs_x128_gather_i64_i16_16(const void *p, int64_t n, g
     int16_t ia[8];
     if (!gs_x128_any_16(m)) return gs_x128_zero_i64_16();
     gs_x128_store_i16_16(ia, gs_x128_sel_i16_16(m, i, gs_x128_zero_i16_16()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i64_16(ra); }
 }
@@ -9453,7 +9453,7 @@ GS_X128_F gs_x128_v_i64_16 gs_x128_gather_i64_u16_16(const void *p, int64_t n, g
     uint16_t ia[8];
     if (!gs_x128_any_16(m)) return gs_x128_zero_i64_16();
     gs_x128_store_u16_16(ia, gs_x128_sel_u16_16(m, i, gs_x128_zero_u16_16()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i64_16(ra); }
 }
@@ -9462,7 +9462,7 @@ GS_X128_F gs_x128_v_i64_16 gs_x128_gather_i64_i32_16(const void *p, int64_t n, g
     int32_t ia[8];
     if (!gs_x128_any_16(m)) return gs_x128_zero_i64_16();
     gs_x128_store_i32_16(ia, gs_x128_sel_i32_16(m, i, gs_x128_zero_i32_16()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i64_16(ra); }
 }
@@ -9471,7 +9471,7 @@ GS_X128_F gs_x128_v_i64_16 gs_x128_gather_i64_u32_16(const void *p, int64_t n, g
     uint32_t ia[8];
     if (!gs_x128_any_16(m)) return gs_x128_zero_i64_16();
     gs_x128_store_u32_16(ia, gs_x128_sel_u32_16(m, i, gs_x128_zero_u32_16()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i64_16(ra); }
 }
@@ -9480,7 +9480,7 @@ GS_X128_F gs_x128_v_i64_16 gs_x128_gather_i64_i64_16(const void *p, int64_t n, g
     int64_t ia[8];
     if (!gs_x128_any_16(m)) return gs_x128_zero_i64_16();
     gs_x128_store_i64_16(ia, gs_x128_sel_i64_16(m, i, gs_x128_zero_i64_16()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i64_16(ra); }
 }
@@ -9489,7 +9489,7 @@ GS_X128_F gs_x128_v_i64_16 gs_x128_gather_i64_u64_16(const void *p, int64_t n, g
     uint64_t ia[8];
     if (!gs_x128_any_16(m)) return gs_x128_zero_i64_16();
     gs_x128_store_u64_16(ia, gs_x128_sel_u64_16(m, i, gs_x128_zero_u64_16()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i64_16(ra); }
 }
@@ -9498,7 +9498,7 @@ GS_X128_F gs_x128_v_u64_16 gs_x128_gather_u64_i8_16(const void *p, int64_t n, gs
     int8_t ia[8];
     if (!gs_x128_any_16(m)) return gs_x128_zero_u64_16();
     gs_x128_store_i8_16(ia, gs_x128_sel_i8_16(m, i, gs_x128_zero_i8_16()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u64_16(ra); }
 }
@@ -9507,7 +9507,7 @@ GS_X128_F gs_x128_v_u64_16 gs_x128_gather_u64_u8_16(const void *p, int64_t n, gs
     uint8_t ia[8];
     if (!gs_x128_any_16(m)) return gs_x128_zero_u64_16();
     gs_x128_store_u8_16(ia, gs_x128_sel_u8_16(m, i, gs_x128_zero_u8_16()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u64_16(ra); }
 }
@@ -9516,7 +9516,7 @@ GS_X128_F gs_x128_v_u64_16 gs_x128_gather_u64_i16_16(const void *p, int64_t n, g
     int16_t ia[8];
     if (!gs_x128_any_16(m)) return gs_x128_zero_u64_16();
     gs_x128_store_i16_16(ia, gs_x128_sel_i16_16(m, i, gs_x128_zero_i16_16()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u64_16(ra); }
 }
@@ -9525,7 +9525,7 @@ GS_X128_F gs_x128_v_u64_16 gs_x128_gather_u64_u16_16(const void *p, int64_t n, g
     uint16_t ia[8];
     if (!gs_x128_any_16(m)) return gs_x128_zero_u64_16();
     gs_x128_store_u16_16(ia, gs_x128_sel_u16_16(m, i, gs_x128_zero_u16_16()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u64_16(ra); }
 }
@@ -9534,7 +9534,7 @@ GS_X128_F gs_x128_v_u64_16 gs_x128_gather_u64_i32_16(const void *p, int64_t n, g
     int32_t ia[8];
     if (!gs_x128_any_16(m)) return gs_x128_zero_u64_16();
     gs_x128_store_i32_16(ia, gs_x128_sel_i32_16(m, i, gs_x128_zero_i32_16()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u64_16(ra); }
 }
@@ -9543,7 +9543,7 @@ GS_X128_F gs_x128_v_u64_16 gs_x128_gather_u64_u32_16(const void *p, int64_t n, g
     uint32_t ia[8];
     if (!gs_x128_any_16(m)) return gs_x128_zero_u64_16();
     gs_x128_store_u32_16(ia, gs_x128_sel_u32_16(m, i, gs_x128_zero_u32_16()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u64_16(ra); }
 }
@@ -9552,7 +9552,7 @@ GS_X128_F gs_x128_v_u64_16 gs_x128_gather_u64_i64_16(const void *p, int64_t n, g
     int64_t ia[8];
     if (!gs_x128_any_16(m)) return gs_x128_zero_u64_16();
     gs_x128_store_i64_16(ia, gs_x128_sel_i64_16(m, i, gs_x128_zero_i64_16()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u64_16(ra); }
 }
@@ -9561,7 +9561,7 @@ GS_X128_F gs_x128_v_u64_16 gs_x128_gather_u64_u64_16(const void *p, int64_t n, g
     uint64_t ia[8];
     if (!gs_x128_any_16(m)) return gs_x128_zero_u64_16();
     gs_x128_store_u64_16(ia, gs_x128_sel_u64_16(m, i, gs_x128_zero_u64_16()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u64_16(ra); }
 }
@@ -9570,7 +9570,7 @@ GS_X128_F gs_x128_v_f32_16 gs_x128_gather_f32_i8_16(const void *p, int64_t n, gs
     int8_t ia[8];
     if (!gs_x128_any_16(m)) return gs_x128_zero_f32_16();
     gs_x128_store_i8_16(ia, gs_x128_sel_i8_16(m, i, gs_x128_zero_i8_16()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const float *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_f32_16(ra); }
 }
@@ -9579,7 +9579,7 @@ GS_X128_F gs_x128_v_f32_16 gs_x128_gather_f32_u8_16(const void *p, int64_t n, gs
     uint8_t ia[8];
     if (!gs_x128_any_16(m)) return gs_x128_zero_f32_16();
     gs_x128_store_u8_16(ia, gs_x128_sel_u8_16(m, i, gs_x128_zero_u8_16()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const float *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_f32_16(ra); }
 }
@@ -9588,7 +9588,7 @@ GS_X128_F gs_x128_v_f32_16 gs_x128_gather_f32_i16_16(const void *p, int64_t n, g
     int16_t ia[8];
     if (!gs_x128_any_16(m)) return gs_x128_zero_f32_16();
     gs_x128_store_i16_16(ia, gs_x128_sel_i16_16(m, i, gs_x128_zero_i16_16()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const float *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_f32_16(ra); }
 }
@@ -9597,7 +9597,7 @@ GS_X128_F gs_x128_v_f32_16 gs_x128_gather_f32_u16_16(const void *p, int64_t n, g
     uint16_t ia[8];
     if (!gs_x128_any_16(m)) return gs_x128_zero_f32_16();
     gs_x128_store_u16_16(ia, gs_x128_sel_u16_16(m, i, gs_x128_zero_u16_16()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const float *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_f32_16(ra); }
 }
@@ -9606,7 +9606,7 @@ GS_X128_F gs_x128_v_f32_16 gs_x128_gather_f32_i32_16(const void *p, int64_t n, g
     int32_t ia[8];
     if (!gs_x128_any_16(m)) return gs_x128_zero_f32_16();
     gs_x128_store_i32_16(ia, gs_x128_sel_i32_16(m, i, gs_x128_zero_i32_16()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const float *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_f32_16(ra); }
 }
@@ -9615,7 +9615,7 @@ GS_X128_F gs_x128_v_f32_16 gs_x128_gather_f32_u32_16(const void *p, int64_t n, g
     uint32_t ia[8];
     if (!gs_x128_any_16(m)) return gs_x128_zero_f32_16();
     gs_x128_store_u32_16(ia, gs_x128_sel_u32_16(m, i, gs_x128_zero_u32_16()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const float *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_f32_16(ra); }
 }
@@ -9624,7 +9624,7 @@ GS_X128_F gs_x128_v_f32_16 gs_x128_gather_f32_i64_16(const void *p, int64_t n, g
     int64_t ia[8];
     if (!gs_x128_any_16(m)) return gs_x128_zero_f32_16();
     gs_x128_store_i64_16(ia, gs_x128_sel_i64_16(m, i, gs_x128_zero_i64_16()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const float *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_f32_16(ra); }
 }
@@ -9633,7 +9633,7 @@ GS_X128_F gs_x128_v_f32_16 gs_x128_gather_f32_u64_16(const void *p, int64_t n, g
     uint64_t ia[8];
     if (!gs_x128_any_16(m)) return gs_x128_zero_f32_16();
     gs_x128_store_u64_16(ia, gs_x128_sel_u64_16(m, i, gs_x128_zero_u64_16()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const float *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_f32_16(ra); }
 }
@@ -9642,7 +9642,7 @@ GS_X128_F gs_x128_v_f64_16 gs_x128_gather_f64_i8_16(const void *p, int64_t n, gs
     int8_t ia[8];
     if (!gs_x128_any_16(m)) return gs_x128_zero_f64_16();
     gs_x128_store_i8_16(ia, gs_x128_sel_i8_16(m, i, gs_x128_zero_i8_16()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const double *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_f64_16(ra); }
 }
@@ -9651,7 +9651,7 @@ GS_X128_F gs_x128_v_f64_16 gs_x128_gather_f64_u8_16(const void *p, int64_t n, gs
     uint8_t ia[8];
     if (!gs_x128_any_16(m)) return gs_x128_zero_f64_16();
     gs_x128_store_u8_16(ia, gs_x128_sel_u8_16(m, i, gs_x128_zero_u8_16()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const double *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_f64_16(ra); }
 }
@@ -9660,7 +9660,7 @@ GS_X128_F gs_x128_v_f64_16 gs_x128_gather_f64_i16_16(const void *p, int64_t n, g
     int16_t ia[8];
     if (!gs_x128_any_16(m)) return gs_x128_zero_f64_16();
     gs_x128_store_i16_16(ia, gs_x128_sel_i16_16(m, i, gs_x128_zero_i16_16()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const double *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_f64_16(ra); }
 }
@@ -9669,7 +9669,7 @@ GS_X128_F gs_x128_v_f64_16 gs_x128_gather_f64_u16_16(const void *p, int64_t n, g
     uint16_t ia[8];
     if (!gs_x128_any_16(m)) return gs_x128_zero_f64_16();
     gs_x128_store_u16_16(ia, gs_x128_sel_u16_16(m, i, gs_x128_zero_u16_16()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const double *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_f64_16(ra); }
 }
@@ -9678,7 +9678,7 @@ GS_X128_F gs_x128_v_f64_16 gs_x128_gather_f64_i32_16(const void *p, int64_t n, g
     int32_t ia[8];
     if (!gs_x128_any_16(m)) return gs_x128_zero_f64_16();
     gs_x128_store_i32_16(ia, gs_x128_sel_i32_16(m, i, gs_x128_zero_i32_16()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const double *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_f64_16(ra); }
 }
@@ -9687,7 +9687,7 @@ GS_X128_F gs_x128_v_f64_16 gs_x128_gather_f64_u32_16(const void *p, int64_t n, g
     uint32_t ia[8];
     if (!gs_x128_any_16(m)) return gs_x128_zero_f64_16();
     gs_x128_store_u32_16(ia, gs_x128_sel_u32_16(m, i, gs_x128_zero_u32_16()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const double *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_f64_16(ra); }
 }
@@ -9696,7 +9696,7 @@ GS_X128_F gs_x128_v_f64_16 gs_x128_gather_f64_i64_16(const void *p, int64_t n, g
     int64_t ia[8];
     if (!gs_x128_any_16(m)) return gs_x128_zero_f64_16();
     gs_x128_store_i64_16(ia, gs_x128_sel_i64_16(m, i, gs_x128_zero_i64_16()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const double *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_f64_16(ra); }
 }
@@ -9705,7 +9705,7 @@ GS_X128_F gs_x128_v_f64_16 gs_x128_gather_f64_u64_16(const void *p, int64_t n, g
     uint64_t ia[8];
     if (!gs_x128_any_16(m)) return gs_x128_zero_f64_16();
     gs_x128_store_u64_16(ia, gs_x128_sel_u64_16(m, i, gs_x128_zero_u64_16()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const double *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_f64_16(ra); }
 }
@@ -12825,7 +12825,7 @@ GS_X128_F gs_x128_v_i8_32 gs_x128_gather_i8_i8_32(const void *p, int64_t n, gs_x
     int8_t ia[4];
     if (!gs_x128_any_32(m)) return gs_x128_zero_i8_32();
     gs_x128_store_i8_32(ia, gs_x128_sel_i8_32(m, i, gs_x128_zero_i8_32()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const int8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i8_32(ra); }
 }
@@ -12834,7 +12834,7 @@ GS_X128_F gs_x128_v_i8_32 gs_x128_gather_i8_u8_32(const void *p, int64_t n, gs_x
     uint8_t ia[4];
     if (!gs_x128_any_32(m)) return gs_x128_zero_i8_32();
     gs_x128_store_u8_32(ia, gs_x128_sel_u8_32(m, i, gs_x128_zero_u8_32()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const int8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i8_32(ra); }
 }
@@ -12843,7 +12843,7 @@ GS_X128_F gs_x128_v_i8_32 gs_x128_gather_i8_i16_32(const void *p, int64_t n, gs_
     int16_t ia[4];
     if (!gs_x128_any_32(m)) return gs_x128_zero_i8_32();
     gs_x128_store_i16_32(ia, gs_x128_sel_i16_32(m, i, gs_x128_zero_i16_32()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const int8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i8_32(ra); }
 }
@@ -12852,7 +12852,7 @@ GS_X128_F gs_x128_v_i8_32 gs_x128_gather_i8_u16_32(const void *p, int64_t n, gs_
     uint16_t ia[4];
     if (!gs_x128_any_32(m)) return gs_x128_zero_i8_32();
     gs_x128_store_u16_32(ia, gs_x128_sel_u16_32(m, i, gs_x128_zero_u16_32()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const int8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i8_32(ra); }
 }
@@ -12861,7 +12861,7 @@ GS_X128_F gs_x128_v_i8_32 gs_x128_gather_i8_i32_32(const void *p, int64_t n, gs_
     int32_t ia[4];
     if (!gs_x128_any_32(m)) return gs_x128_zero_i8_32();
     gs_x128_store_i32_32(ia, gs_x128_sel_i32_32(m, i, gs_x128_zero_i32_32()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const int8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i8_32(ra); }
 }
@@ -12870,7 +12870,7 @@ GS_X128_F gs_x128_v_i8_32 gs_x128_gather_i8_u32_32(const void *p, int64_t n, gs_
     uint32_t ia[4];
     if (!gs_x128_any_32(m)) return gs_x128_zero_i8_32();
     gs_x128_store_u32_32(ia, gs_x128_sel_u32_32(m, i, gs_x128_zero_u32_32()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const int8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i8_32(ra); }
 }
@@ -12879,7 +12879,7 @@ GS_X128_F gs_x128_v_i8_32 gs_x128_gather_i8_i64_32(const void *p, int64_t n, gs_
     int64_t ia[4];
     if (!gs_x128_any_32(m)) return gs_x128_zero_i8_32();
     gs_x128_store_i64_32(ia, gs_x128_sel_i64_32(m, i, gs_x128_zero_i64_32()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const int8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i8_32(ra); }
 }
@@ -12888,7 +12888,7 @@ GS_X128_F gs_x128_v_i8_32 gs_x128_gather_i8_u64_32(const void *p, int64_t n, gs_
     uint64_t ia[4];
     if (!gs_x128_any_32(m)) return gs_x128_zero_i8_32();
     gs_x128_store_u64_32(ia, gs_x128_sel_u64_32(m, i, gs_x128_zero_u64_32()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const int8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i8_32(ra); }
 }
@@ -12897,7 +12897,7 @@ GS_X128_F gs_x128_v_u8_32 gs_x128_gather_u8_i8_32(const void *p, int64_t n, gs_x
     int8_t ia[4];
     if (!gs_x128_any_32(m)) return gs_x128_zero_u8_32();
     gs_x128_store_i8_32(ia, gs_x128_sel_i8_32(m, i, gs_x128_zero_i8_32()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const uint8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u8_32(ra); }
 }
@@ -12906,7 +12906,7 @@ GS_X128_F gs_x128_v_u8_32 gs_x128_gather_u8_u8_32(const void *p, int64_t n, gs_x
     uint8_t ia[4];
     if (!gs_x128_any_32(m)) return gs_x128_zero_u8_32();
     gs_x128_store_u8_32(ia, gs_x128_sel_u8_32(m, i, gs_x128_zero_u8_32()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const uint8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u8_32(ra); }
 }
@@ -12915,7 +12915,7 @@ GS_X128_F gs_x128_v_u8_32 gs_x128_gather_u8_i16_32(const void *p, int64_t n, gs_
     int16_t ia[4];
     if (!gs_x128_any_32(m)) return gs_x128_zero_u8_32();
     gs_x128_store_i16_32(ia, gs_x128_sel_i16_32(m, i, gs_x128_zero_i16_32()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const uint8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u8_32(ra); }
 }
@@ -12924,7 +12924,7 @@ GS_X128_F gs_x128_v_u8_32 gs_x128_gather_u8_u16_32(const void *p, int64_t n, gs_
     uint16_t ia[4];
     if (!gs_x128_any_32(m)) return gs_x128_zero_u8_32();
     gs_x128_store_u16_32(ia, gs_x128_sel_u16_32(m, i, gs_x128_zero_u16_32()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const uint8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u8_32(ra); }
 }
@@ -12933,7 +12933,7 @@ GS_X128_F gs_x128_v_u8_32 gs_x128_gather_u8_i32_32(const void *p, int64_t n, gs_
     int32_t ia[4];
     if (!gs_x128_any_32(m)) return gs_x128_zero_u8_32();
     gs_x128_store_i32_32(ia, gs_x128_sel_i32_32(m, i, gs_x128_zero_i32_32()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const uint8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u8_32(ra); }
 }
@@ -12942,7 +12942,7 @@ GS_X128_F gs_x128_v_u8_32 gs_x128_gather_u8_u32_32(const void *p, int64_t n, gs_
     uint32_t ia[4];
     if (!gs_x128_any_32(m)) return gs_x128_zero_u8_32();
     gs_x128_store_u32_32(ia, gs_x128_sel_u32_32(m, i, gs_x128_zero_u32_32()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const uint8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u8_32(ra); }
 }
@@ -12951,7 +12951,7 @@ GS_X128_F gs_x128_v_u8_32 gs_x128_gather_u8_i64_32(const void *p, int64_t n, gs_
     int64_t ia[4];
     if (!gs_x128_any_32(m)) return gs_x128_zero_u8_32();
     gs_x128_store_i64_32(ia, gs_x128_sel_i64_32(m, i, gs_x128_zero_i64_32()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const uint8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u8_32(ra); }
 }
@@ -12960,7 +12960,7 @@ GS_X128_F gs_x128_v_u8_32 gs_x128_gather_u8_u64_32(const void *p, int64_t n, gs_
     uint64_t ia[4];
     if (!gs_x128_any_32(m)) return gs_x128_zero_u8_32();
     gs_x128_store_u64_32(ia, gs_x128_sel_u64_32(m, i, gs_x128_zero_u64_32()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const uint8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u8_32(ra); }
 }
@@ -12969,7 +12969,7 @@ GS_X128_F gs_x128_v_i16_32 gs_x128_gather_i16_i8_32(const void *p, int64_t n, gs
     int8_t ia[4];
     if (!gs_x128_any_32(m)) return gs_x128_zero_i16_32();
     gs_x128_store_i8_32(ia, gs_x128_sel_i8_32(m, i, gs_x128_zero_i8_32()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const int16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i16_32(ra); }
 }
@@ -12978,7 +12978,7 @@ GS_X128_F gs_x128_v_i16_32 gs_x128_gather_i16_u8_32(const void *p, int64_t n, gs
     uint8_t ia[4];
     if (!gs_x128_any_32(m)) return gs_x128_zero_i16_32();
     gs_x128_store_u8_32(ia, gs_x128_sel_u8_32(m, i, gs_x128_zero_u8_32()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const int16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i16_32(ra); }
 }
@@ -12987,7 +12987,7 @@ GS_X128_F gs_x128_v_i16_32 gs_x128_gather_i16_i16_32(const void *p, int64_t n, g
     int16_t ia[4];
     if (!gs_x128_any_32(m)) return gs_x128_zero_i16_32();
     gs_x128_store_i16_32(ia, gs_x128_sel_i16_32(m, i, gs_x128_zero_i16_32()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const int16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i16_32(ra); }
 }
@@ -12996,7 +12996,7 @@ GS_X128_F gs_x128_v_i16_32 gs_x128_gather_i16_u16_32(const void *p, int64_t n, g
     uint16_t ia[4];
     if (!gs_x128_any_32(m)) return gs_x128_zero_i16_32();
     gs_x128_store_u16_32(ia, gs_x128_sel_u16_32(m, i, gs_x128_zero_u16_32()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const int16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i16_32(ra); }
 }
@@ -13005,7 +13005,7 @@ GS_X128_F gs_x128_v_i16_32 gs_x128_gather_i16_i32_32(const void *p, int64_t n, g
     int32_t ia[4];
     if (!gs_x128_any_32(m)) return gs_x128_zero_i16_32();
     gs_x128_store_i32_32(ia, gs_x128_sel_i32_32(m, i, gs_x128_zero_i32_32()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const int16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i16_32(ra); }
 }
@@ -13014,7 +13014,7 @@ GS_X128_F gs_x128_v_i16_32 gs_x128_gather_i16_u32_32(const void *p, int64_t n, g
     uint32_t ia[4];
     if (!gs_x128_any_32(m)) return gs_x128_zero_i16_32();
     gs_x128_store_u32_32(ia, gs_x128_sel_u32_32(m, i, gs_x128_zero_u32_32()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const int16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i16_32(ra); }
 }
@@ -13023,7 +13023,7 @@ GS_X128_F gs_x128_v_i16_32 gs_x128_gather_i16_i64_32(const void *p, int64_t n, g
     int64_t ia[4];
     if (!gs_x128_any_32(m)) return gs_x128_zero_i16_32();
     gs_x128_store_i64_32(ia, gs_x128_sel_i64_32(m, i, gs_x128_zero_i64_32()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const int16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i16_32(ra); }
 }
@@ -13032,7 +13032,7 @@ GS_X128_F gs_x128_v_i16_32 gs_x128_gather_i16_u64_32(const void *p, int64_t n, g
     uint64_t ia[4];
     if (!gs_x128_any_32(m)) return gs_x128_zero_i16_32();
     gs_x128_store_u64_32(ia, gs_x128_sel_u64_32(m, i, gs_x128_zero_u64_32()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const int16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i16_32(ra); }
 }
@@ -13041,7 +13041,7 @@ GS_X128_F gs_x128_v_u16_32 gs_x128_gather_u16_i8_32(const void *p, int64_t n, gs
     int8_t ia[4];
     if (!gs_x128_any_32(m)) return gs_x128_zero_u16_32();
     gs_x128_store_i8_32(ia, gs_x128_sel_i8_32(m, i, gs_x128_zero_i8_32()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const uint16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u16_32(ra); }
 }
@@ -13050,7 +13050,7 @@ GS_X128_F gs_x128_v_u16_32 gs_x128_gather_u16_u8_32(const void *p, int64_t n, gs
     uint8_t ia[4];
     if (!gs_x128_any_32(m)) return gs_x128_zero_u16_32();
     gs_x128_store_u8_32(ia, gs_x128_sel_u8_32(m, i, gs_x128_zero_u8_32()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const uint16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u16_32(ra); }
 }
@@ -13059,7 +13059,7 @@ GS_X128_F gs_x128_v_u16_32 gs_x128_gather_u16_i16_32(const void *p, int64_t n, g
     int16_t ia[4];
     if (!gs_x128_any_32(m)) return gs_x128_zero_u16_32();
     gs_x128_store_i16_32(ia, gs_x128_sel_i16_32(m, i, gs_x128_zero_i16_32()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const uint16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u16_32(ra); }
 }
@@ -13068,7 +13068,7 @@ GS_X128_F gs_x128_v_u16_32 gs_x128_gather_u16_u16_32(const void *p, int64_t n, g
     uint16_t ia[4];
     if (!gs_x128_any_32(m)) return gs_x128_zero_u16_32();
     gs_x128_store_u16_32(ia, gs_x128_sel_u16_32(m, i, gs_x128_zero_u16_32()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const uint16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u16_32(ra); }
 }
@@ -13077,7 +13077,7 @@ GS_X128_F gs_x128_v_u16_32 gs_x128_gather_u16_i32_32(const void *p, int64_t n, g
     int32_t ia[4];
     if (!gs_x128_any_32(m)) return gs_x128_zero_u16_32();
     gs_x128_store_i32_32(ia, gs_x128_sel_i32_32(m, i, gs_x128_zero_i32_32()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const uint16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u16_32(ra); }
 }
@@ -13086,7 +13086,7 @@ GS_X128_F gs_x128_v_u16_32 gs_x128_gather_u16_u32_32(const void *p, int64_t n, g
     uint32_t ia[4];
     if (!gs_x128_any_32(m)) return gs_x128_zero_u16_32();
     gs_x128_store_u32_32(ia, gs_x128_sel_u32_32(m, i, gs_x128_zero_u32_32()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const uint16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u16_32(ra); }
 }
@@ -13095,7 +13095,7 @@ GS_X128_F gs_x128_v_u16_32 gs_x128_gather_u16_i64_32(const void *p, int64_t n, g
     int64_t ia[4];
     if (!gs_x128_any_32(m)) return gs_x128_zero_u16_32();
     gs_x128_store_i64_32(ia, gs_x128_sel_i64_32(m, i, gs_x128_zero_i64_32()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const uint16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u16_32(ra); }
 }
@@ -13104,7 +13104,7 @@ GS_X128_F gs_x128_v_u16_32 gs_x128_gather_u16_u64_32(const void *p, int64_t n, g
     uint64_t ia[4];
     if (!gs_x128_any_32(m)) return gs_x128_zero_u16_32();
     gs_x128_store_u64_32(ia, gs_x128_sel_u64_32(m, i, gs_x128_zero_u64_32()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const uint16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u16_32(ra); }
 }
@@ -13113,7 +13113,7 @@ GS_X128_F gs_x128_v_i32_32 gs_x128_gather_i32_i8_32(const void *p, int64_t n, gs
     int8_t ia[4];
     if (!gs_x128_any_32(m)) return gs_x128_zero_i32_32();
     gs_x128_store_i8_32(ia, gs_x128_sel_i8_32(m, i, gs_x128_zero_i8_32()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const int32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i32_32(ra); }
 }
@@ -13122,7 +13122,7 @@ GS_X128_F gs_x128_v_i32_32 gs_x128_gather_i32_u8_32(const void *p, int64_t n, gs
     uint8_t ia[4];
     if (!gs_x128_any_32(m)) return gs_x128_zero_i32_32();
     gs_x128_store_u8_32(ia, gs_x128_sel_u8_32(m, i, gs_x128_zero_u8_32()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const int32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i32_32(ra); }
 }
@@ -13131,7 +13131,7 @@ GS_X128_F gs_x128_v_i32_32 gs_x128_gather_i32_i16_32(const void *p, int64_t n, g
     int16_t ia[4];
     if (!gs_x128_any_32(m)) return gs_x128_zero_i32_32();
     gs_x128_store_i16_32(ia, gs_x128_sel_i16_32(m, i, gs_x128_zero_i16_32()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const int32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i32_32(ra); }
 }
@@ -13140,7 +13140,7 @@ GS_X128_F gs_x128_v_i32_32 gs_x128_gather_i32_u16_32(const void *p, int64_t n, g
     uint16_t ia[4];
     if (!gs_x128_any_32(m)) return gs_x128_zero_i32_32();
     gs_x128_store_u16_32(ia, gs_x128_sel_u16_32(m, i, gs_x128_zero_u16_32()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const int32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i32_32(ra); }
 }
@@ -13149,7 +13149,7 @@ GS_X128_F gs_x128_v_i32_32 gs_x128_gather_i32_i32_32(const void *p, int64_t n, g
     int32_t ia[4];
     if (!gs_x128_any_32(m)) return gs_x128_zero_i32_32();
     gs_x128_store_i32_32(ia, gs_x128_sel_i32_32(m, i, gs_x128_zero_i32_32()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const int32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i32_32(ra); }
 }
@@ -13158,7 +13158,7 @@ GS_X128_F gs_x128_v_i32_32 gs_x128_gather_i32_u32_32(const void *p, int64_t n, g
     uint32_t ia[4];
     if (!gs_x128_any_32(m)) return gs_x128_zero_i32_32();
     gs_x128_store_u32_32(ia, gs_x128_sel_u32_32(m, i, gs_x128_zero_u32_32()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const int32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i32_32(ra); }
 }
@@ -13167,7 +13167,7 @@ GS_X128_F gs_x128_v_i32_32 gs_x128_gather_i32_i64_32(const void *p, int64_t n, g
     int64_t ia[4];
     if (!gs_x128_any_32(m)) return gs_x128_zero_i32_32();
     gs_x128_store_i64_32(ia, gs_x128_sel_i64_32(m, i, gs_x128_zero_i64_32()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const int32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i32_32(ra); }
 }
@@ -13176,7 +13176,7 @@ GS_X128_F gs_x128_v_i32_32 gs_x128_gather_i32_u64_32(const void *p, int64_t n, g
     uint64_t ia[4];
     if (!gs_x128_any_32(m)) return gs_x128_zero_i32_32();
     gs_x128_store_u64_32(ia, gs_x128_sel_u64_32(m, i, gs_x128_zero_u64_32()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const int32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i32_32(ra); }
 }
@@ -13185,7 +13185,7 @@ GS_X128_F gs_x128_v_u32_32 gs_x128_gather_u32_i8_32(const void *p, int64_t n, gs
     int8_t ia[4];
     if (!gs_x128_any_32(m)) return gs_x128_zero_u32_32();
     gs_x128_store_i8_32(ia, gs_x128_sel_i8_32(m, i, gs_x128_zero_i8_32()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const uint32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u32_32(ra); }
 }
@@ -13194,7 +13194,7 @@ GS_X128_F gs_x128_v_u32_32 gs_x128_gather_u32_u8_32(const void *p, int64_t n, gs
     uint8_t ia[4];
     if (!gs_x128_any_32(m)) return gs_x128_zero_u32_32();
     gs_x128_store_u8_32(ia, gs_x128_sel_u8_32(m, i, gs_x128_zero_u8_32()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const uint32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u32_32(ra); }
 }
@@ -13203,7 +13203,7 @@ GS_X128_F gs_x128_v_u32_32 gs_x128_gather_u32_i16_32(const void *p, int64_t n, g
     int16_t ia[4];
     if (!gs_x128_any_32(m)) return gs_x128_zero_u32_32();
     gs_x128_store_i16_32(ia, gs_x128_sel_i16_32(m, i, gs_x128_zero_i16_32()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const uint32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u32_32(ra); }
 }
@@ -13212,7 +13212,7 @@ GS_X128_F gs_x128_v_u32_32 gs_x128_gather_u32_u16_32(const void *p, int64_t n, g
     uint16_t ia[4];
     if (!gs_x128_any_32(m)) return gs_x128_zero_u32_32();
     gs_x128_store_u16_32(ia, gs_x128_sel_u16_32(m, i, gs_x128_zero_u16_32()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const uint32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u32_32(ra); }
 }
@@ -13221,7 +13221,7 @@ GS_X128_F gs_x128_v_u32_32 gs_x128_gather_u32_i32_32(const void *p, int64_t n, g
     int32_t ia[4];
     if (!gs_x128_any_32(m)) return gs_x128_zero_u32_32();
     gs_x128_store_i32_32(ia, gs_x128_sel_i32_32(m, i, gs_x128_zero_i32_32()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const uint32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u32_32(ra); }
 }
@@ -13230,7 +13230,7 @@ GS_X128_F gs_x128_v_u32_32 gs_x128_gather_u32_u32_32(const void *p, int64_t n, g
     uint32_t ia[4];
     if (!gs_x128_any_32(m)) return gs_x128_zero_u32_32();
     gs_x128_store_u32_32(ia, gs_x128_sel_u32_32(m, i, gs_x128_zero_u32_32()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const uint32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u32_32(ra); }
 }
@@ -13239,7 +13239,7 @@ GS_X128_F gs_x128_v_u32_32 gs_x128_gather_u32_i64_32(const void *p, int64_t n, g
     int64_t ia[4];
     if (!gs_x128_any_32(m)) return gs_x128_zero_u32_32();
     gs_x128_store_i64_32(ia, gs_x128_sel_i64_32(m, i, gs_x128_zero_i64_32()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const uint32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u32_32(ra); }
 }
@@ -13248,7 +13248,7 @@ GS_X128_F gs_x128_v_u32_32 gs_x128_gather_u32_u64_32(const void *p, int64_t n, g
     uint64_t ia[4];
     if (!gs_x128_any_32(m)) return gs_x128_zero_u32_32();
     gs_x128_store_u64_32(ia, gs_x128_sel_u64_32(m, i, gs_x128_zero_u64_32()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const uint32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u32_32(ra); }
 }
@@ -13257,7 +13257,7 @@ GS_X128_F gs_x128_v_i64_32 gs_x128_gather_i64_i8_32(const void *p, int64_t n, gs
     int8_t ia[4];
     if (!gs_x128_any_32(m)) return gs_x128_zero_i64_32();
     gs_x128_store_i8_32(ia, gs_x128_sel_i8_32(m, i, gs_x128_zero_i8_32()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const int64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i64_32(ra); }
 }
@@ -13266,7 +13266,7 @@ GS_X128_F gs_x128_v_i64_32 gs_x128_gather_i64_u8_32(const void *p, int64_t n, gs
     uint8_t ia[4];
     if (!gs_x128_any_32(m)) return gs_x128_zero_i64_32();
     gs_x128_store_u8_32(ia, gs_x128_sel_u8_32(m, i, gs_x128_zero_u8_32()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const int64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i64_32(ra); }
 }
@@ -13275,7 +13275,7 @@ GS_X128_F gs_x128_v_i64_32 gs_x128_gather_i64_i16_32(const void *p, int64_t n, g
     int16_t ia[4];
     if (!gs_x128_any_32(m)) return gs_x128_zero_i64_32();
     gs_x128_store_i16_32(ia, gs_x128_sel_i16_32(m, i, gs_x128_zero_i16_32()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const int64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i64_32(ra); }
 }
@@ -13284,7 +13284,7 @@ GS_X128_F gs_x128_v_i64_32 gs_x128_gather_i64_u16_32(const void *p, int64_t n, g
     uint16_t ia[4];
     if (!gs_x128_any_32(m)) return gs_x128_zero_i64_32();
     gs_x128_store_u16_32(ia, gs_x128_sel_u16_32(m, i, gs_x128_zero_u16_32()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const int64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i64_32(ra); }
 }
@@ -13293,7 +13293,7 @@ GS_X128_F gs_x128_v_i64_32 gs_x128_gather_i64_i32_32(const void *p, int64_t n, g
     int32_t ia[4];
     if (!gs_x128_any_32(m)) return gs_x128_zero_i64_32();
     gs_x128_store_i32_32(ia, gs_x128_sel_i32_32(m, i, gs_x128_zero_i32_32()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const int64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i64_32(ra); }
 }
@@ -13302,7 +13302,7 @@ GS_X128_F gs_x128_v_i64_32 gs_x128_gather_i64_u32_32(const void *p, int64_t n, g
     uint32_t ia[4];
     if (!gs_x128_any_32(m)) return gs_x128_zero_i64_32();
     gs_x128_store_u32_32(ia, gs_x128_sel_u32_32(m, i, gs_x128_zero_u32_32()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const int64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i64_32(ra); }
 }
@@ -13311,7 +13311,7 @@ GS_X128_F gs_x128_v_i64_32 gs_x128_gather_i64_i64_32(const void *p, int64_t n, g
     int64_t ia[4];
     if (!gs_x128_any_32(m)) return gs_x128_zero_i64_32();
     gs_x128_store_i64_32(ia, gs_x128_sel_i64_32(m, i, gs_x128_zero_i64_32()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const int64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i64_32(ra); }
 }
@@ -13320,7 +13320,7 @@ GS_X128_F gs_x128_v_i64_32 gs_x128_gather_i64_u64_32(const void *p, int64_t n, g
     uint64_t ia[4];
     if (!gs_x128_any_32(m)) return gs_x128_zero_i64_32();
     gs_x128_store_u64_32(ia, gs_x128_sel_u64_32(m, i, gs_x128_zero_u64_32()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const int64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i64_32(ra); }
 }
@@ -13329,7 +13329,7 @@ GS_X128_F gs_x128_v_u64_32 gs_x128_gather_u64_i8_32(const void *p, int64_t n, gs
     int8_t ia[4];
     if (!gs_x128_any_32(m)) return gs_x128_zero_u64_32();
     gs_x128_store_i8_32(ia, gs_x128_sel_i8_32(m, i, gs_x128_zero_i8_32()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const uint64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u64_32(ra); }
 }
@@ -13338,7 +13338,7 @@ GS_X128_F gs_x128_v_u64_32 gs_x128_gather_u64_u8_32(const void *p, int64_t n, gs
     uint8_t ia[4];
     if (!gs_x128_any_32(m)) return gs_x128_zero_u64_32();
     gs_x128_store_u8_32(ia, gs_x128_sel_u8_32(m, i, gs_x128_zero_u8_32()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const uint64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u64_32(ra); }
 }
@@ -13347,7 +13347,7 @@ GS_X128_F gs_x128_v_u64_32 gs_x128_gather_u64_i16_32(const void *p, int64_t n, g
     int16_t ia[4];
     if (!gs_x128_any_32(m)) return gs_x128_zero_u64_32();
     gs_x128_store_i16_32(ia, gs_x128_sel_i16_32(m, i, gs_x128_zero_i16_32()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const uint64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u64_32(ra); }
 }
@@ -13356,7 +13356,7 @@ GS_X128_F gs_x128_v_u64_32 gs_x128_gather_u64_u16_32(const void *p, int64_t n, g
     uint16_t ia[4];
     if (!gs_x128_any_32(m)) return gs_x128_zero_u64_32();
     gs_x128_store_u16_32(ia, gs_x128_sel_u16_32(m, i, gs_x128_zero_u16_32()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const uint64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u64_32(ra); }
 }
@@ -13365,7 +13365,7 @@ GS_X128_F gs_x128_v_u64_32 gs_x128_gather_u64_i32_32(const void *p, int64_t n, g
     int32_t ia[4];
     if (!gs_x128_any_32(m)) return gs_x128_zero_u64_32();
     gs_x128_store_i32_32(ia, gs_x128_sel_i32_32(m, i, gs_x128_zero_i32_32()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const uint64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u64_32(ra); }
 }
@@ -13374,7 +13374,7 @@ GS_X128_F gs_x128_v_u64_32 gs_x128_gather_u64_u32_32(const void *p, int64_t n, g
     uint32_t ia[4];
     if (!gs_x128_any_32(m)) return gs_x128_zero_u64_32();
     gs_x128_store_u32_32(ia, gs_x128_sel_u32_32(m, i, gs_x128_zero_u32_32()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const uint64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u64_32(ra); }
 }
@@ -13383,7 +13383,7 @@ GS_X128_F gs_x128_v_u64_32 gs_x128_gather_u64_i64_32(const void *p, int64_t n, g
     int64_t ia[4];
     if (!gs_x128_any_32(m)) return gs_x128_zero_u64_32();
     gs_x128_store_i64_32(ia, gs_x128_sel_i64_32(m, i, gs_x128_zero_i64_32()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const uint64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u64_32(ra); }
 }
@@ -13392,7 +13392,7 @@ GS_X128_F gs_x128_v_u64_32 gs_x128_gather_u64_u64_32(const void *p, int64_t n, g
     uint64_t ia[4];
     if (!gs_x128_any_32(m)) return gs_x128_zero_u64_32();
     gs_x128_store_u64_32(ia, gs_x128_sel_u64_32(m, i, gs_x128_zero_u64_32()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const uint64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u64_32(ra); }
 }
@@ -13401,7 +13401,7 @@ GS_X128_F gs_x128_v_f32_32 gs_x128_gather_f32_i8_32(const void *p, int64_t n, gs
     int8_t ia[4];
     if (!gs_x128_any_32(m)) return gs_x128_zero_f32_32();
     gs_x128_store_i8_32(ia, gs_x128_sel_i8_32(m, i, gs_x128_zero_i8_32()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const float *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_f32_32(ra); }
 }
@@ -13410,7 +13410,7 @@ GS_X128_F gs_x128_v_f32_32 gs_x128_gather_f32_u8_32(const void *p, int64_t n, gs
     uint8_t ia[4];
     if (!gs_x128_any_32(m)) return gs_x128_zero_f32_32();
     gs_x128_store_u8_32(ia, gs_x128_sel_u8_32(m, i, gs_x128_zero_u8_32()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const float *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_f32_32(ra); }
 }
@@ -13419,7 +13419,7 @@ GS_X128_F gs_x128_v_f32_32 gs_x128_gather_f32_i16_32(const void *p, int64_t n, g
     int16_t ia[4];
     if (!gs_x128_any_32(m)) return gs_x128_zero_f32_32();
     gs_x128_store_i16_32(ia, gs_x128_sel_i16_32(m, i, gs_x128_zero_i16_32()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const float *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_f32_32(ra); }
 }
@@ -13428,7 +13428,7 @@ GS_X128_F gs_x128_v_f32_32 gs_x128_gather_f32_u16_32(const void *p, int64_t n, g
     uint16_t ia[4];
     if (!gs_x128_any_32(m)) return gs_x128_zero_f32_32();
     gs_x128_store_u16_32(ia, gs_x128_sel_u16_32(m, i, gs_x128_zero_u16_32()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const float *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_f32_32(ra); }
 }
@@ -13437,7 +13437,7 @@ GS_X128_F gs_x128_v_f32_32 gs_x128_gather_f32_i32_32(const void *p, int64_t n, g
     int32_t ia[4];
     if (!gs_x128_any_32(m)) return gs_x128_zero_f32_32();
     gs_x128_store_i32_32(ia, gs_x128_sel_i32_32(m, i, gs_x128_zero_i32_32()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const float *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_f32_32(ra); }
 }
@@ -13446,7 +13446,7 @@ GS_X128_F gs_x128_v_f32_32 gs_x128_gather_f32_u32_32(const void *p, int64_t n, g
     uint32_t ia[4];
     if (!gs_x128_any_32(m)) return gs_x128_zero_f32_32();
     gs_x128_store_u32_32(ia, gs_x128_sel_u32_32(m, i, gs_x128_zero_u32_32()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const float *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_f32_32(ra); }
 }
@@ -13455,7 +13455,7 @@ GS_X128_F gs_x128_v_f32_32 gs_x128_gather_f32_i64_32(const void *p, int64_t n, g
     int64_t ia[4];
     if (!gs_x128_any_32(m)) return gs_x128_zero_f32_32();
     gs_x128_store_i64_32(ia, gs_x128_sel_i64_32(m, i, gs_x128_zero_i64_32()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const float *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_f32_32(ra); }
 }
@@ -13464,7 +13464,7 @@ GS_X128_F gs_x128_v_f32_32 gs_x128_gather_f32_u64_32(const void *p, int64_t n, g
     uint64_t ia[4];
     if (!gs_x128_any_32(m)) return gs_x128_zero_f32_32();
     gs_x128_store_u64_32(ia, gs_x128_sel_u64_32(m, i, gs_x128_zero_u64_32()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const float *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_f32_32(ra); }
 }
@@ -13473,7 +13473,7 @@ GS_X128_F gs_x128_v_f64_32 gs_x128_gather_f64_i8_32(const void *p, int64_t n, gs
     int8_t ia[4];
     if (!gs_x128_any_32(m)) return gs_x128_zero_f64_32();
     gs_x128_store_i8_32(ia, gs_x128_sel_i8_32(m, i, gs_x128_zero_i8_32()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const double *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_f64_32(ra); }
 }
@@ -13482,7 +13482,7 @@ GS_X128_F gs_x128_v_f64_32 gs_x128_gather_f64_u8_32(const void *p, int64_t n, gs
     uint8_t ia[4];
     if (!gs_x128_any_32(m)) return gs_x128_zero_f64_32();
     gs_x128_store_u8_32(ia, gs_x128_sel_u8_32(m, i, gs_x128_zero_u8_32()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const double *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_f64_32(ra); }
 }
@@ -13491,7 +13491,7 @@ GS_X128_F gs_x128_v_f64_32 gs_x128_gather_f64_i16_32(const void *p, int64_t n, g
     int16_t ia[4];
     if (!gs_x128_any_32(m)) return gs_x128_zero_f64_32();
     gs_x128_store_i16_32(ia, gs_x128_sel_i16_32(m, i, gs_x128_zero_i16_32()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const double *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_f64_32(ra); }
 }
@@ -13500,7 +13500,7 @@ GS_X128_F gs_x128_v_f64_32 gs_x128_gather_f64_u16_32(const void *p, int64_t n, g
     uint16_t ia[4];
     if (!gs_x128_any_32(m)) return gs_x128_zero_f64_32();
     gs_x128_store_u16_32(ia, gs_x128_sel_u16_32(m, i, gs_x128_zero_u16_32()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const double *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_f64_32(ra); }
 }
@@ -13509,7 +13509,7 @@ GS_X128_F gs_x128_v_f64_32 gs_x128_gather_f64_i32_32(const void *p, int64_t n, g
     int32_t ia[4];
     if (!gs_x128_any_32(m)) return gs_x128_zero_f64_32();
     gs_x128_store_i32_32(ia, gs_x128_sel_i32_32(m, i, gs_x128_zero_i32_32()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const double *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_f64_32(ra); }
 }
@@ -13518,7 +13518,7 @@ GS_X128_F gs_x128_v_f64_32 gs_x128_gather_f64_u32_32(const void *p, int64_t n, g
     uint32_t ia[4];
     if (!gs_x128_any_32(m)) return gs_x128_zero_f64_32();
     gs_x128_store_u32_32(ia, gs_x128_sel_u32_32(m, i, gs_x128_zero_u32_32()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const double *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_f64_32(ra); }
 }
@@ -13527,7 +13527,7 @@ GS_X128_F gs_x128_v_f64_32 gs_x128_gather_f64_i64_32(const void *p, int64_t n, g
     int64_t ia[4];
     if (!gs_x128_any_32(m)) return gs_x128_zero_f64_32();
     gs_x128_store_i64_32(ia, gs_x128_sel_i64_32(m, i, gs_x128_zero_i64_32()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const double *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_f64_32(ra); }
 }
@@ -13536,7 +13536,7 @@ GS_X128_F gs_x128_v_f64_32 gs_x128_gather_f64_u64_32(const void *p, int64_t n, g
     uint64_t ia[4];
     if (!gs_x128_any_32(m)) return gs_x128_zero_f64_32();
     gs_x128_store_u64_32(ia, gs_x128_sel_u64_32(m, i, gs_x128_zero_u64_32()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const double *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_f64_32(ra); }
 }
@@ -16417,7 +16417,7 @@ GS_X128_F gs_x128_v_i8_64 gs_x128_gather_i8_i8_64(const void *p, int64_t n, gs_x
     int8_t ia[2];
     if (!gs_x128_any_64(m)) return gs_x128_zero_i8_64();
     gs_x128_store_i8_64(ia, gs_x128_sel_i8_64(m, i, gs_x128_zero_i8_64()));
-    for (int l = 0; l < 2; l++) ra[l] = ((const int8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 2; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i8_64(ra); }
 }
@@ -16426,7 +16426,7 @@ GS_X128_F gs_x128_v_i8_64 gs_x128_gather_i8_u8_64(const void *p, int64_t n, gs_x
     uint8_t ia[2];
     if (!gs_x128_any_64(m)) return gs_x128_zero_i8_64();
     gs_x128_store_u8_64(ia, gs_x128_sel_u8_64(m, i, gs_x128_zero_u8_64()));
-    for (int l = 0; l < 2; l++) ra[l] = ((const int8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 2; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i8_64(ra); }
 }
@@ -16435,7 +16435,7 @@ GS_X128_F gs_x128_v_i8_64 gs_x128_gather_i8_i16_64(const void *p, int64_t n, gs_
     int16_t ia[2];
     if (!gs_x128_any_64(m)) return gs_x128_zero_i8_64();
     gs_x128_store_i16_64(ia, gs_x128_sel_i16_64(m, i, gs_x128_zero_i16_64()));
-    for (int l = 0; l < 2; l++) ra[l] = ((const int8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 2; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i8_64(ra); }
 }
@@ -16444,7 +16444,7 @@ GS_X128_F gs_x128_v_i8_64 gs_x128_gather_i8_u16_64(const void *p, int64_t n, gs_
     uint16_t ia[2];
     if (!gs_x128_any_64(m)) return gs_x128_zero_i8_64();
     gs_x128_store_u16_64(ia, gs_x128_sel_u16_64(m, i, gs_x128_zero_u16_64()));
-    for (int l = 0; l < 2; l++) ra[l] = ((const int8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 2; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i8_64(ra); }
 }
@@ -16453,7 +16453,7 @@ GS_X128_F gs_x128_v_i8_64 gs_x128_gather_i8_i32_64(const void *p, int64_t n, gs_
     int32_t ia[2];
     if (!gs_x128_any_64(m)) return gs_x128_zero_i8_64();
     gs_x128_store_i32_64(ia, gs_x128_sel_i32_64(m, i, gs_x128_zero_i32_64()));
-    for (int l = 0; l < 2; l++) ra[l] = ((const int8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 2; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i8_64(ra); }
 }
@@ -16462,7 +16462,7 @@ GS_X128_F gs_x128_v_i8_64 gs_x128_gather_i8_u32_64(const void *p, int64_t n, gs_
     uint32_t ia[2];
     if (!gs_x128_any_64(m)) return gs_x128_zero_i8_64();
     gs_x128_store_u32_64(ia, gs_x128_sel_u32_64(m, i, gs_x128_zero_u32_64()));
-    for (int l = 0; l < 2; l++) ra[l] = ((const int8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 2; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i8_64(ra); }
 }
@@ -16471,7 +16471,7 @@ GS_X128_F gs_x128_v_i8_64 gs_x128_gather_i8_i64_64(const void *p, int64_t n, gs_
     int64_t ia[2];
     if (!gs_x128_any_64(m)) return gs_x128_zero_i8_64();
     gs_x128_store_i64_64(ia, gs_x128_sel_i64_64(m, i, gs_x128_zero_i64_64()));
-    for (int l = 0; l < 2; l++) ra[l] = ((const int8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 2; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i8_64(ra); }
 }
@@ -16480,7 +16480,7 @@ GS_X128_F gs_x128_v_i8_64 gs_x128_gather_i8_u64_64(const void *p, int64_t n, gs_
     uint64_t ia[2];
     if (!gs_x128_any_64(m)) return gs_x128_zero_i8_64();
     gs_x128_store_u64_64(ia, gs_x128_sel_u64_64(m, i, gs_x128_zero_u64_64()));
-    for (int l = 0; l < 2; l++) ra[l] = ((const int8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 2; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i8_64(ra); }
 }
@@ -16489,7 +16489,7 @@ GS_X128_F gs_x128_v_u8_64 gs_x128_gather_u8_i8_64(const void *p, int64_t n, gs_x
     int8_t ia[2];
     if (!gs_x128_any_64(m)) return gs_x128_zero_u8_64();
     gs_x128_store_i8_64(ia, gs_x128_sel_i8_64(m, i, gs_x128_zero_i8_64()));
-    for (int l = 0; l < 2; l++) ra[l] = ((const uint8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 2; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u8_64(ra); }
 }
@@ -16498,7 +16498,7 @@ GS_X128_F gs_x128_v_u8_64 gs_x128_gather_u8_u8_64(const void *p, int64_t n, gs_x
     uint8_t ia[2];
     if (!gs_x128_any_64(m)) return gs_x128_zero_u8_64();
     gs_x128_store_u8_64(ia, gs_x128_sel_u8_64(m, i, gs_x128_zero_u8_64()));
-    for (int l = 0; l < 2; l++) ra[l] = ((const uint8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 2; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u8_64(ra); }
 }
@@ -16507,7 +16507,7 @@ GS_X128_F gs_x128_v_u8_64 gs_x128_gather_u8_i16_64(const void *p, int64_t n, gs_
     int16_t ia[2];
     if (!gs_x128_any_64(m)) return gs_x128_zero_u8_64();
     gs_x128_store_i16_64(ia, gs_x128_sel_i16_64(m, i, gs_x128_zero_i16_64()));
-    for (int l = 0; l < 2; l++) ra[l] = ((const uint8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 2; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u8_64(ra); }
 }
@@ -16516,7 +16516,7 @@ GS_X128_F gs_x128_v_u8_64 gs_x128_gather_u8_u16_64(const void *p, int64_t n, gs_
     uint16_t ia[2];
     if (!gs_x128_any_64(m)) return gs_x128_zero_u8_64();
     gs_x128_store_u16_64(ia, gs_x128_sel_u16_64(m, i, gs_x128_zero_u16_64()));
-    for (int l = 0; l < 2; l++) ra[l] = ((const uint8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 2; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u8_64(ra); }
 }
@@ -16525,7 +16525,7 @@ GS_X128_F gs_x128_v_u8_64 gs_x128_gather_u8_i32_64(const void *p, int64_t n, gs_
     int32_t ia[2];
     if (!gs_x128_any_64(m)) return gs_x128_zero_u8_64();
     gs_x128_store_i32_64(ia, gs_x128_sel_i32_64(m, i, gs_x128_zero_i32_64()));
-    for (int l = 0; l < 2; l++) ra[l] = ((const uint8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 2; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u8_64(ra); }
 }
@@ -16534,7 +16534,7 @@ GS_X128_F gs_x128_v_u8_64 gs_x128_gather_u8_u32_64(const void *p, int64_t n, gs_
     uint32_t ia[2];
     if (!gs_x128_any_64(m)) return gs_x128_zero_u8_64();
     gs_x128_store_u32_64(ia, gs_x128_sel_u32_64(m, i, gs_x128_zero_u32_64()));
-    for (int l = 0; l < 2; l++) ra[l] = ((const uint8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 2; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u8_64(ra); }
 }
@@ -16543,7 +16543,7 @@ GS_X128_F gs_x128_v_u8_64 gs_x128_gather_u8_i64_64(const void *p, int64_t n, gs_
     int64_t ia[2];
     if (!gs_x128_any_64(m)) return gs_x128_zero_u8_64();
     gs_x128_store_i64_64(ia, gs_x128_sel_i64_64(m, i, gs_x128_zero_i64_64()));
-    for (int l = 0; l < 2; l++) ra[l] = ((const uint8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 2; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u8_64(ra); }
 }
@@ -16552,7 +16552,7 @@ GS_X128_F gs_x128_v_u8_64 gs_x128_gather_u8_u64_64(const void *p, int64_t n, gs_
     uint64_t ia[2];
     if (!gs_x128_any_64(m)) return gs_x128_zero_u8_64();
     gs_x128_store_u64_64(ia, gs_x128_sel_u64_64(m, i, gs_x128_zero_u64_64()));
-    for (int l = 0; l < 2; l++) ra[l] = ((const uint8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 2; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u8_64(ra); }
 }
@@ -16561,7 +16561,7 @@ GS_X128_F gs_x128_v_i16_64 gs_x128_gather_i16_i8_64(const void *p, int64_t n, gs
     int8_t ia[2];
     if (!gs_x128_any_64(m)) return gs_x128_zero_i16_64();
     gs_x128_store_i8_64(ia, gs_x128_sel_i8_64(m, i, gs_x128_zero_i8_64()));
-    for (int l = 0; l < 2; l++) ra[l] = ((const int16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 2; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i16_64(ra); }
 }
@@ -16570,7 +16570,7 @@ GS_X128_F gs_x128_v_i16_64 gs_x128_gather_i16_u8_64(const void *p, int64_t n, gs
     uint8_t ia[2];
     if (!gs_x128_any_64(m)) return gs_x128_zero_i16_64();
     gs_x128_store_u8_64(ia, gs_x128_sel_u8_64(m, i, gs_x128_zero_u8_64()));
-    for (int l = 0; l < 2; l++) ra[l] = ((const int16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 2; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i16_64(ra); }
 }
@@ -16579,7 +16579,7 @@ GS_X128_F gs_x128_v_i16_64 gs_x128_gather_i16_i16_64(const void *p, int64_t n, g
     int16_t ia[2];
     if (!gs_x128_any_64(m)) return gs_x128_zero_i16_64();
     gs_x128_store_i16_64(ia, gs_x128_sel_i16_64(m, i, gs_x128_zero_i16_64()));
-    for (int l = 0; l < 2; l++) ra[l] = ((const int16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 2; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i16_64(ra); }
 }
@@ -16588,7 +16588,7 @@ GS_X128_F gs_x128_v_i16_64 gs_x128_gather_i16_u16_64(const void *p, int64_t n, g
     uint16_t ia[2];
     if (!gs_x128_any_64(m)) return gs_x128_zero_i16_64();
     gs_x128_store_u16_64(ia, gs_x128_sel_u16_64(m, i, gs_x128_zero_u16_64()));
-    for (int l = 0; l < 2; l++) ra[l] = ((const int16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 2; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i16_64(ra); }
 }
@@ -16597,7 +16597,7 @@ GS_X128_F gs_x128_v_i16_64 gs_x128_gather_i16_i32_64(const void *p, int64_t n, g
     int32_t ia[2];
     if (!gs_x128_any_64(m)) return gs_x128_zero_i16_64();
     gs_x128_store_i32_64(ia, gs_x128_sel_i32_64(m, i, gs_x128_zero_i32_64()));
-    for (int l = 0; l < 2; l++) ra[l] = ((const int16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 2; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i16_64(ra); }
 }
@@ -16606,7 +16606,7 @@ GS_X128_F gs_x128_v_i16_64 gs_x128_gather_i16_u32_64(const void *p, int64_t n, g
     uint32_t ia[2];
     if (!gs_x128_any_64(m)) return gs_x128_zero_i16_64();
     gs_x128_store_u32_64(ia, gs_x128_sel_u32_64(m, i, gs_x128_zero_u32_64()));
-    for (int l = 0; l < 2; l++) ra[l] = ((const int16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 2; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i16_64(ra); }
 }
@@ -16615,7 +16615,7 @@ GS_X128_F gs_x128_v_i16_64 gs_x128_gather_i16_i64_64(const void *p, int64_t n, g
     int64_t ia[2];
     if (!gs_x128_any_64(m)) return gs_x128_zero_i16_64();
     gs_x128_store_i64_64(ia, gs_x128_sel_i64_64(m, i, gs_x128_zero_i64_64()));
-    for (int l = 0; l < 2; l++) ra[l] = ((const int16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 2; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i16_64(ra); }
 }
@@ -16624,7 +16624,7 @@ GS_X128_F gs_x128_v_i16_64 gs_x128_gather_i16_u64_64(const void *p, int64_t n, g
     uint64_t ia[2];
     if (!gs_x128_any_64(m)) return gs_x128_zero_i16_64();
     gs_x128_store_u64_64(ia, gs_x128_sel_u64_64(m, i, gs_x128_zero_u64_64()));
-    for (int l = 0; l < 2; l++) ra[l] = ((const int16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 2; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i16_64(ra); }
 }
@@ -16633,7 +16633,7 @@ GS_X128_F gs_x128_v_u16_64 gs_x128_gather_u16_i8_64(const void *p, int64_t n, gs
     int8_t ia[2];
     if (!gs_x128_any_64(m)) return gs_x128_zero_u16_64();
     gs_x128_store_i8_64(ia, gs_x128_sel_i8_64(m, i, gs_x128_zero_i8_64()));
-    for (int l = 0; l < 2; l++) ra[l] = ((const uint16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 2; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u16_64(ra); }
 }
@@ -16642,7 +16642,7 @@ GS_X128_F gs_x128_v_u16_64 gs_x128_gather_u16_u8_64(const void *p, int64_t n, gs
     uint8_t ia[2];
     if (!gs_x128_any_64(m)) return gs_x128_zero_u16_64();
     gs_x128_store_u8_64(ia, gs_x128_sel_u8_64(m, i, gs_x128_zero_u8_64()));
-    for (int l = 0; l < 2; l++) ra[l] = ((const uint16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 2; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u16_64(ra); }
 }
@@ -16651,7 +16651,7 @@ GS_X128_F gs_x128_v_u16_64 gs_x128_gather_u16_i16_64(const void *p, int64_t n, g
     int16_t ia[2];
     if (!gs_x128_any_64(m)) return gs_x128_zero_u16_64();
     gs_x128_store_i16_64(ia, gs_x128_sel_i16_64(m, i, gs_x128_zero_i16_64()));
-    for (int l = 0; l < 2; l++) ra[l] = ((const uint16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 2; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u16_64(ra); }
 }
@@ -16660,7 +16660,7 @@ GS_X128_F gs_x128_v_u16_64 gs_x128_gather_u16_u16_64(const void *p, int64_t n, g
     uint16_t ia[2];
     if (!gs_x128_any_64(m)) return gs_x128_zero_u16_64();
     gs_x128_store_u16_64(ia, gs_x128_sel_u16_64(m, i, gs_x128_zero_u16_64()));
-    for (int l = 0; l < 2; l++) ra[l] = ((const uint16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 2; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u16_64(ra); }
 }
@@ -16669,7 +16669,7 @@ GS_X128_F gs_x128_v_u16_64 gs_x128_gather_u16_i32_64(const void *p, int64_t n, g
     int32_t ia[2];
     if (!gs_x128_any_64(m)) return gs_x128_zero_u16_64();
     gs_x128_store_i32_64(ia, gs_x128_sel_i32_64(m, i, gs_x128_zero_i32_64()));
-    for (int l = 0; l < 2; l++) ra[l] = ((const uint16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 2; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u16_64(ra); }
 }
@@ -16678,7 +16678,7 @@ GS_X128_F gs_x128_v_u16_64 gs_x128_gather_u16_u32_64(const void *p, int64_t n, g
     uint32_t ia[2];
     if (!gs_x128_any_64(m)) return gs_x128_zero_u16_64();
     gs_x128_store_u32_64(ia, gs_x128_sel_u32_64(m, i, gs_x128_zero_u32_64()));
-    for (int l = 0; l < 2; l++) ra[l] = ((const uint16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 2; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u16_64(ra); }
 }
@@ -16687,7 +16687,7 @@ GS_X128_F gs_x128_v_u16_64 gs_x128_gather_u16_i64_64(const void *p, int64_t n, g
     int64_t ia[2];
     if (!gs_x128_any_64(m)) return gs_x128_zero_u16_64();
     gs_x128_store_i64_64(ia, gs_x128_sel_i64_64(m, i, gs_x128_zero_i64_64()));
-    for (int l = 0; l < 2; l++) ra[l] = ((const uint16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 2; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u16_64(ra); }
 }
@@ -16696,7 +16696,7 @@ GS_X128_F gs_x128_v_u16_64 gs_x128_gather_u16_u64_64(const void *p, int64_t n, g
     uint64_t ia[2];
     if (!gs_x128_any_64(m)) return gs_x128_zero_u16_64();
     gs_x128_store_u64_64(ia, gs_x128_sel_u64_64(m, i, gs_x128_zero_u64_64()));
-    for (int l = 0; l < 2; l++) ra[l] = ((const uint16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 2; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u16_64(ra); }
 }
@@ -16705,7 +16705,7 @@ GS_X128_F gs_x128_v_i32_64 gs_x128_gather_i32_i8_64(const void *p, int64_t n, gs
     int8_t ia[2];
     if (!gs_x128_any_64(m)) return gs_x128_zero_i32_64();
     gs_x128_store_i8_64(ia, gs_x128_sel_i8_64(m, i, gs_x128_zero_i8_64()));
-    for (int l = 0; l < 2; l++) ra[l] = ((const int32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 2; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i32_64(ra); }
 }
@@ -16714,7 +16714,7 @@ GS_X128_F gs_x128_v_i32_64 gs_x128_gather_i32_u8_64(const void *p, int64_t n, gs
     uint8_t ia[2];
     if (!gs_x128_any_64(m)) return gs_x128_zero_i32_64();
     gs_x128_store_u8_64(ia, gs_x128_sel_u8_64(m, i, gs_x128_zero_u8_64()));
-    for (int l = 0; l < 2; l++) ra[l] = ((const int32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 2; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i32_64(ra); }
 }
@@ -16723,7 +16723,7 @@ GS_X128_F gs_x128_v_i32_64 gs_x128_gather_i32_i16_64(const void *p, int64_t n, g
     int16_t ia[2];
     if (!gs_x128_any_64(m)) return gs_x128_zero_i32_64();
     gs_x128_store_i16_64(ia, gs_x128_sel_i16_64(m, i, gs_x128_zero_i16_64()));
-    for (int l = 0; l < 2; l++) ra[l] = ((const int32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 2; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i32_64(ra); }
 }
@@ -16732,7 +16732,7 @@ GS_X128_F gs_x128_v_i32_64 gs_x128_gather_i32_u16_64(const void *p, int64_t n, g
     uint16_t ia[2];
     if (!gs_x128_any_64(m)) return gs_x128_zero_i32_64();
     gs_x128_store_u16_64(ia, gs_x128_sel_u16_64(m, i, gs_x128_zero_u16_64()));
-    for (int l = 0; l < 2; l++) ra[l] = ((const int32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 2; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i32_64(ra); }
 }
@@ -16741,7 +16741,7 @@ GS_X128_F gs_x128_v_i32_64 gs_x128_gather_i32_i32_64(const void *p, int64_t n, g
     int32_t ia[2];
     if (!gs_x128_any_64(m)) return gs_x128_zero_i32_64();
     gs_x128_store_i32_64(ia, gs_x128_sel_i32_64(m, i, gs_x128_zero_i32_64()));
-    for (int l = 0; l < 2; l++) ra[l] = ((const int32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 2; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i32_64(ra); }
 }
@@ -16750,7 +16750,7 @@ GS_X128_F gs_x128_v_i32_64 gs_x128_gather_i32_u32_64(const void *p, int64_t n, g
     uint32_t ia[2];
     if (!gs_x128_any_64(m)) return gs_x128_zero_i32_64();
     gs_x128_store_u32_64(ia, gs_x128_sel_u32_64(m, i, gs_x128_zero_u32_64()));
-    for (int l = 0; l < 2; l++) ra[l] = ((const int32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 2; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i32_64(ra); }
 }
@@ -16759,7 +16759,7 @@ GS_X128_F gs_x128_v_i32_64 gs_x128_gather_i32_i64_64(const void *p, int64_t n, g
     int64_t ia[2];
     if (!gs_x128_any_64(m)) return gs_x128_zero_i32_64();
     gs_x128_store_i64_64(ia, gs_x128_sel_i64_64(m, i, gs_x128_zero_i64_64()));
-    for (int l = 0; l < 2; l++) ra[l] = ((const int32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 2; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i32_64(ra); }
 }
@@ -16768,7 +16768,7 @@ GS_X128_F gs_x128_v_i32_64 gs_x128_gather_i32_u64_64(const void *p, int64_t n, g
     uint64_t ia[2];
     if (!gs_x128_any_64(m)) return gs_x128_zero_i32_64();
     gs_x128_store_u64_64(ia, gs_x128_sel_u64_64(m, i, gs_x128_zero_u64_64()));
-    for (int l = 0; l < 2; l++) ra[l] = ((const int32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 2; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i32_64(ra); }
 }
@@ -16777,7 +16777,7 @@ GS_X128_F gs_x128_v_u32_64 gs_x128_gather_u32_i8_64(const void *p, int64_t n, gs
     int8_t ia[2];
     if (!gs_x128_any_64(m)) return gs_x128_zero_u32_64();
     gs_x128_store_i8_64(ia, gs_x128_sel_i8_64(m, i, gs_x128_zero_i8_64()));
-    for (int l = 0; l < 2; l++) ra[l] = ((const uint32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 2; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u32_64(ra); }
 }
@@ -16786,7 +16786,7 @@ GS_X128_F gs_x128_v_u32_64 gs_x128_gather_u32_u8_64(const void *p, int64_t n, gs
     uint8_t ia[2];
     if (!gs_x128_any_64(m)) return gs_x128_zero_u32_64();
     gs_x128_store_u8_64(ia, gs_x128_sel_u8_64(m, i, gs_x128_zero_u8_64()));
-    for (int l = 0; l < 2; l++) ra[l] = ((const uint32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 2; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u32_64(ra); }
 }
@@ -16795,7 +16795,7 @@ GS_X128_F gs_x128_v_u32_64 gs_x128_gather_u32_i16_64(const void *p, int64_t n, g
     int16_t ia[2];
     if (!gs_x128_any_64(m)) return gs_x128_zero_u32_64();
     gs_x128_store_i16_64(ia, gs_x128_sel_i16_64(m, i, gs_x128_zero_i16_64()));
-    for (int l = 0; l < 2; l++) ra[l] = ((const uint32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 2; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u32_64(ra); }
 }
@@ -16804,7 +16804,7 @@ GS_X128_F gs_x128_v_u32_64 gs_x128_gather_u32_u16_64(const void *p, int64_t n, g
     uint16_t ia[2];
     if (!gs_x128_any_64(m)) return gs_x128_zero_u32_64();
     gs_x128_store_u16_64(ia, gs_x128_sel_u16_64(m, i, gs_x128_zero_u16_64()));
-    for (int l = 0; l < 2; l++) ra[l] = ((const uint32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 2; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u32_64(ra); }
 }
@@ -16813,7 +16813,7 @@ GS_X128_F gs_x128_v_u32_64 gs_x128_gather_u32_i32_64(const void *p, int64_t n, g
     int32_t ia[2];
     if (!gs_x128_any_64(m)) return gs_x128_zero_u32_64();
     gs_x128_store_i32_64(ia, gs_x128_sel_i32_64(m, i, gs_x128_zero_i32_64()));
-    for (int l = 0; l < 2; l++) ra[l] = ((const uint32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 2; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u32_64(ra); }
 }
@@ -16822,7 +16822,7 @@ GS_X128_F gs_x128_v_u32_64 gs_x128_gather_u32_u32_64(const void *p, int64_t n, g
     uint32_t ia[2];
     if (!gs_x128_any_64(m)) return gs_x128_zero_u32_64();
     gs_x128_store_u32_64(ia, gs_x128_sel_u32_64(m, i, gs_x128_zero_u32_64()));
-    for (int l = 0; l < 2; l++) ra[l] = ((const uint32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 2; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u32_64(ra); }
 }
@@ -16831,7 +16831,7 @@ GS_X128_F gs_x128_v_u32_64 gs_x128_gather_u32_i64_64(const void *p, int64_t n, g
     int64_t ia[2];
     if (!gs_x128_any_64(m)) return gs_x128_zero_u32_64();
     gs_x128_store_i64_64(ia, gs_x128_sel_i64_64(m, i, gs_x128_zero_i64_64()));
-    for (int l = 0; l < 2; l++) ra[l] = ((const uint32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 2; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u32_64(ra); }
 }
@@ -16840,7 +16840,7 @@ GS_X128_F gs_x128_v_u32_64 gs_x128_gather_u32_u64_64(const void *p, int64_t n, g
     uint64_t ia[2];
     if (!gs_x128_any_64(m)) return gs_x128_zero_u32_64();
     gs_x128_store_u64_64(ia, gs_x128_sel_u64_64(m, i, gs_x128_zero_u64_64()));
-    for (int l = 0; l < 2; l++) ra[l] = ((const uint32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 2; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u32_64(ra); }
 }
@@ -16849,7 +16849,7 @@ GS_X128_F gs_x128_v_i64_64 gs_x128_gather_i64_i8_64(const void *p, int64_t n, gs
     int8_t ia[2];
     if (!gs_x128_any_64(m)) return gs_x128_zero_i64_64();
     gs_x128_store_i8_64(ia, gs_x128_sel_i8_64(m, i, gs_x128_zero_i8_64()));
-    for (int l = 0; l < 2; l++) ra[l] = ((const int64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 2; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i64_64(ra); }
 }
@@ -16858,7 +16858,7 @@ GS_X128_F gs_x128_v_i64_64 gs_x128_gather_i64_u8_64(const void *p, int64_t n, gs
     uint8_t ia[2];
     if (!gs_x128_any_64(m)) return gs_x128_zero_i64_64();
     gs_x128_store_u8_64(ia, gs_x128_sel_u8_64(m, i, gs_x128_zero_u8_64()));
-    for (int l = 0; l < 2; l++) ra[l] = ((const int64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 2; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i64_64(ra); }
 }
@@ -16867,7 +16867,7 @@ GS_X128_F gs_x128_v_i64_64 gs_x128_gather_i64_i16_64(const void *p, int64_t n, g
     int16_t ia[2];
     if (!gs_x128_any_64(m)) return gs_x128_zero_i64_64();
     gs_x128_store_i16_64(ia, gs_x128_sel_i16_64(m, i, gs_x128_zero_i16_64()));
-    for (int l = 0; l < 2; l++) ra[l] = ((const int64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 2; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i64_64(ra); }
 }
@@ -16876,7 +16876,7 @@ GS_X128_F gs_x128_v_i64_64 gs_x128_gather_i64_u16_64(const void *p, int64_t n, g
     uint16_t ia[2];
     if (!gs_x128_any_64(m)) return gs_x128_zero_i64_64();
     gs_x128_store_u16_64(ia, gs_x128_sel_u16_64(m, i, gs_x128_zero_u16_64()));
-    for (int l = 0; l < 2; l++) ra[l] = ((const int64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 2; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i64_64(ra); }
 }
@@ -16885,7 +16885,7 @@ GS_X128_F gs_x128_v_i64_64 gs_x128_gather_i64_i32_64(const void *p, int64_t n, g
     int32_t ia[2];
     if (!gs_x128_any_64(m)) return gs_x128_zero_i64_64();
     gs_x128_store_i32_64(ia, gs_x128_sel_i32_64(m, i, gs_x128_zero_i32_64()));
-    for (int l = 0; l < 2; l++) ra[l] = ((const int64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 2; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i64_64(ra); }
 }
@@ -16894,7 +16894,7 @@ GS_X128_F gs_x128_v_i64_64 gs_x128_gather_i64_u32_64(const void *p, int64_t n, g
     uint32_t ia[2];
     if (!gs_x128_any_64(m)) return gs_x128_zero_i64_64();
     gs_x128_store_u32_64(ia, gs_x128_sel_u32_64(m, i, gs_x128_zero_u32_64()));
-    for (int l = 0; l < 2; l++) ra[l] = ((const int64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 2; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i64_64(ra); }
 }
@@ -16903,7 +16903,7 @@ GS_X128_F gs_x128_v_i64_64 gs_x128_gather_i64_i64_64(const void *p, int64_t n, g
     int64_t ia[2];
     if (!gs_x128_any_64(m)) return gs_x128_zero_i64_64();
     gs_x128_store_i64_64(ia, gs_x128_sel_i64_64(m, i, gs_x128_zero_i64_64()));
-    for (int l = 0; l < 2; l++) ra[l] = ((const int64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 2; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i64_64(ra); }
 }
@@ -16912,7 +16912,7 @@ GS_X128_F gs_x128_v_i64_64 gs_x128_gather_i64_u64_64(const void *p, int64_t n, g
     uint64_t ia[2];
     if (!gs_x128_any_64(m)) return gs_x128_zero_i64_64();
     gs_x128_store_u64_64(ia, gs_x128_sel_u64_64(m, i, gs_x128_zero_u64_64()));
-    for (int l = 0; l < 2; l++) ra[l] = ((const int64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 2; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_i64_64(ra); }
 }
@@ -16921,7 +16921,7 @@ GS_X128_F gs_x128_v_u64_64 gs_x128_gather_u64_i8_64(const void *p, int64_t n, gs
     int8_t ia[2];
     if (!gs_x128_any_64(m)) return gs_x128_zero_u64_64();
     gs_x128_store_i8_64(ia, gs_x128_sel_i8_64(m, i, gs_x128_zero_i8_64()));
-    for (int l = 0; l < 2; l++) ra[l] = ((const uint64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 2; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u64_64(ra); }
 }
@@ -16930,7 +16930,7 @@ GS_X128_F gs_x128_v_u64_64 gs_x128_gather_u64_u8_64(const void *p, int64_t n, gs
     uint8_t ia[2];
     if (!gs_x128_any_64(m)) return gs_x128_zero_u64_64();
     gs_x128_store_u8_64(ia, gs_x128_sel_u8_64(m, i, gs_x128_zero_u8_64()));
-    for (int l = 0; l < 2; l++) ra[l] = ((const uint64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 2; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u64_64(ra); }
 }
@@ -16939,7 +16939,7 @@ GS_X128_F gs_x128_v_u64_64 gs_x128_gather_u64_i16_64(const void *p, int64_t n, g
     int16_t ia[2];
     if (!gs_x128_any_64(m)) return gs_x128_zero_u64_64();
     gs_x128_store_i16_64(ia, gs_x128_sel_i16_64(m, i, gs_x128_zero_i16_64()));
-    for (int l = 0; l < 2; l++) ra[l] = ((const uint64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 2; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u64_64(ra); }
 }
@@ -16948,7 +16948,7 @@ GS_X128_F gs_x128_v_u64_64 gs_x128_gather_u64_u16_64(const void *p, int64_t n, g
     uint16_t ia[2];
     if (!gs_x128_any_64(m)) return gs_x128_zero_u64_64();
     gs_x128_store_u16_64(ia, gs_x128_sel_u16_64(m, i, gs_x128_zero_u16_64()));
-    for (int l = 0; l < 2; l++) ra[l] = ((const uint64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 2; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u64_64(ra); }
 }
@@ -16957,7 +16957,7 @@ GS_X128_F gs_x128_v_u64_64 gs_x128_gather_u64_i32_64(const void *p, int64_t n, g
     int32_t ia[2];
     if (!gs_x128_any_64(m)) return gs_x128_zero_u64_64();
     gs_x128_store_i32_64(ia, gs_x128_sel_i32_64(m, i, gs_x128_zero_i32_64()));
-    for (int l = 0; l < 2; l++) ra[l] = ((const uint64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 2; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u64_64(ra); }
 }
@@ -16966,7 +16966,7 @@ GS_X128_F gs_x128_v_u64_64 gs_x128_gather_u64_u32_64(const void *p, int64_t n, g
     uint32_t ia[2];
     if (!gs_x128_any_64(m)) return gs_x128_zero_u64_64();
     gs_x128_store_u32_64(ia, gs_x128_sel_u32_64(m, i, gs_x128_zero_u32_64()));
-    for (int l = 0; l < 2; l++) ra[l] = ((const uint64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 2; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u64_64(ra); }
 }
@@ -16975,7 +16975,7 @@ GS_X128_F gs_x128_v_u64_64 gs_x128_gather_u64_i64_64(const void *p, int64_t n, g
     int64_t ia[2];
     if (!gs_x128_any_64(m)) return gs_x128_zero_u64_64();
     gs_x128_store_i64_64(ia, gs_x128_sel_i64_64(m, i, gs_x128_zero_i64_64()));
-    for (int l = 0; l < 2; l++) ra[l] = ((const uint64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 2; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u64_64(ra); }
 }
@@ -16984,7 +16984,7 @@ GS_X128_F gs_x128_v_u64_64 gs_x128_gather_u64_u64_64(const void *p, int64_t n, g
     uint64_t ia[2];
     if (!gs_x128_any_64(m)) return gs_x128_zero_u64_64();
     gs_x128_store_u64_64(ia, gs_x128_sel_u64_64(m, i, gs_x128_zero_u64_64()));
-    for (int l = 0; l < 2; l++) ra[l] = ((const uint64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 2; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_u64_64(ra); }
 }
@@ -16993,7 +16993,7 @@ GS_X128_F gs_x128_v_f32_64 gs_x128_gather_f32_i8_64(const void *p, int64_t n, gs
     int8_t ia[2];
     if (!gs_x128_any_64(m)) return gs_x128_zero_f32_64();
     gs_x128_store_i8_64(ia, gs_x128_sel_i8_64(m, i, gs_x128_zero_i8_64()));
-    for (int l = 0; l < 2; l++) ra[l] = ((const float *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 2; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_f32_64(ra); }
 }
@@ -17002,7 +17002,7 @@ GS_X128_F gs_x128_v_f32_64 gs_x128_gather_f32_u8_64(const void *p, int64_t n, gs
     uint8_t ia[2];
     if (!gs_x128_any_64(m)) return gs_x128_zero_f32_64();
     gs_x128_store_u8_64(ia, gs_x128_sel_u8_64(m, i, gs_x128_zero_u8_64()));
-    for (int l = 0; l < 2; l++) ra[l] = ((const float *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 2; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_f32_64(ra); }
 }
@@ -17011,7 +17011,7 @@ GS_X128_F gs_x128_v_f32_64 gs_x128_gather_f32_i16_64(const void *p, int64_t n, g
     int16_t ia[2];
     if (!gs_x128_any_64(m)) return gs_x128_zero_f32_64();
     gs_x128_store_i16_64(ia, gs_x128_sel_i16_64(m, i, gs_x128_zero_i16_64()));
-    for (int l = 0; l < 2; l++) ra[l] = ((const float *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 2; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_f32_64(ra); }
 }
@@ -17020,7 +17020,7 @@ GS_X128_F gs_x128_v_f32_64 gs_x128_gather_f32_u16_64(const void *p, int64_t n, g
     uint16_t ia[2];
     if (!gs_x128_any_64(m)) return gs_x128_zero_f32_64();
     gs_x128_store_u16_64(ia, gs_x128_sel_u16_64(m, i, gs_x128_zero_u16_64()));
-    for (int l = 0; l < 2; l++) ra[l] = ((const float *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 2; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_f32_64(ra); }
 }
@@ -17029,7 +17029,7 @@ GS_X128_F gs_x128_v_f32_64 gs_x128_gather_f32_i32_64(const void *p, int64_t n, g
     int32_t ia[2];
     if (!gs_x128_any_64(m)) return gs_x128_zero_f32_64();
     gs_x128_store_i32_64(ia, gs_x128_sel_i32_64(m, i, gs_x128_zero_i32_64()));
-    for (int l = 0; l < 2; l++) ra[l] = ((const float *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 2; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_f32_64(ra); }
 }
@@ -17038,7 +17038,7 @@ GS_X128_F gs_x128_v_f32_64 gs_x128_gather_f32_u32_64(const void *p, int64_t n, g
     uint32_t ia[2];
     if (!gs_x128_any_64(m)) return gs_x128_zero_f32_64();
     gs_x128_store_u32_64(ia, gs_x128_sel_u32_64(m, i, gs_x128_zero_u32_64()));
-    for (int l = 0; l < 2; l++) ra[l] = ((const float *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 2; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_f32_64(ra); }
 }
@@ -17047,7 +17047,7 @@ GS_X128_F gs_x128_v_f32_64 gs_x128_gather_f32_i64_64(const void *p, int64_t n, g
     int64_t ia[2];
     if (!gs_x128_any_64(m)) return gs_x128_zero_f32_64();
     gs_x128_store_i64_64(ia, gs_x128_sel_i64_64(m, i, gs_x128_zero_i64_64()));
-    for (int l = 0; l < 2; l++) ra[l] = ((const float *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 2; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_f32_64(ra); }
 }
@@ -17056,7 +17056,7 @@ GS_X128_F gs_x128_v_f32_64 gs_x128_gather_f32_u64_64(const void *p, int64_t n, g
     uint64_t ia[2];
     if (!gs_x128_any_64(m)) return gs_x128_zero_f32_64();
     gs_x128_store_u64_64(ia, gs_x128_sel_u64_64(m, i, gs_x128_zero_u64_64()));
-    for (int l = 0; l < 2; l++) ra[l] = ((const float *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 2; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_f32_64(ra); }
 }
@@ -17065,7 +17065,7 @@ GS_X128_F gs_x128_v_f64_64 gs_x128_gather_f64_i8_64(const void *p, int64_t n, gs
     int8_t ia[2];
     if (!gs_x128_any_64(m)) return gs_x128_zero_f64_64();
     gs_x128_store_i8_64(ia, gs_x128_sel_i8_64(m, i, gs_x128_zero_i8_64()));
-    for (int l = 0; l < 2; l++) ra[l] = ((const double *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 2; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_f64_64(ra); }
 }
@@ -17074,7 +17074,7 @@ GS_X128_F gs_x128_v_f64_64 gs_x128_gather_f64_u8_64(const void *p, int64_t n, gs
     uint8_t ia[2];
     if (!gs_x128_any_64(m)) return gs_x128_zero_f64_64();
     gs_x128_store_u8_64(ia, gs_x128_sel_u8_64(m, i, gs_x128_zero_u8_64()));
-    for (int l = 0; l < 2; l++) ra[l] = ((const double *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 2; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_f64_64(ra); }
 }
@@ -17083,7 +17083,7 @@ GS_X128_F gs_x128_v_f64_64 gs_x128_gather_f64_i16_64(const void *p, int64_t n, g
     int16_t ia[2];
     if (!gs_x128_any_64(m)) return gs_x128_zero_f64_64();
     gs_x128_store_i16_64(ia, gs_x128_sel_i16_64(m, i, gs_x128_zero_i16_64()));
-    for (int l = 0; l < 2; l++) ra[l] = ((const double *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 2; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_f64_64(ra); }
 }
@@ -17092,7 +17092,7 @@ GS_X128_F gs_x128_v_f64_64 gs_x128_gather_f64_u16_64(const void *p, int64_t n, g
     uint16_t ia[2];
     if (!gs_x128_any_64(m)) return gs_x128_zero_f64_64();
     gs_x128_store_u16_64(ia, gs_x128_sel_u16_64(m, i, gs_x128_zero_u16_64()));
-    for (int l = 0; l < 2; l++) ra[l] = ((const double *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 2; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_f64_64(ra); }
 }
@@ -17101,7 +17101,7 @@ GS_X128_F gs_x128_v_f64_64 gs_x128_gather_f64_i32_64(const void *p, int64_t n, g
     int32_t ia[2];
     if (!gs_x128_any_64(m)) return gs_x128_zero_f64_64();
     gs_x128_store_i32_64(ia, gs_x128_sel_i32_64(m, i, gs_x128_zero_i32_64()));
-    for (int l = 0; l < 2; l++) ra[l] = ((const double *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 2; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_f64_64(ra); }
 }
@@ -17110,7 +17110,7 @@ GS_X128_F gs_x128_v_f64_64 gs_x128_gather_f64_u32_64(const void *p, int64_t n, g
     uint32_t ia[2];
     if (!gs_x128_any_64(m)) return gs_x128_zero_f64_64();
     gs_x128_store_u32_64(ia, gs_x128_sel_u32_64(m, i, gs_x128_zero_u32_64()));
-    for (int l = 0; l < 2; l++) ra[l] = ((const double *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 2; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_f64_64(ra); }
 }
@@ -17119,7 +17119,7 @@ GS_X128_F gs_x128_v_f64_64 gs_x128_gather_f64_i64_64(const void *p, int64_t n, g
     int64_t ia[2];
     if (!gs_x128_any_64(m)) return gs_x128_zero_f64_64();
     gs_x128_store_i64_64(ia, gs_x128_sel_i64_64(m, i, gs_x128_zero_i64_64()));
-    for (int l = 0; l < 2; l++) ra[l] = ((const double *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 2; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_f64_64(ra); }
 }
@@ -17128,7 +17128,7 @@ GS_X128_F gs_x128_v_f64_64 gs_x128_gather_f64_u64_64(const void *p, int64_t n, g
     uint64_t ia[2];
     if (!gs_x128_any_64(m)) return gs_x128_zero_f64_64();
     gs_x128_store_u64_64(ia, gs_x128_sel_u64_64(m, i, gs_x128_zero_u64_64()));
-    for (int l = 0; l < 2; l++) ra[l] = ((const double *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 2; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x128_load_f64_64(ra); }
 }
@@ -25927,7 +25927,7 @@ GS_X256_F gs_x256_v_i8_16 gs_x256_gather_i8_i8_16(const void *p, int64_t n, gs_x
     int8_t ia[16];
     if (!gs_x256_any_16(m)) return gs_x256_zero_i8_16();
     gs_x256_store_i8_16(ia, gs_x256_sel_i8_16(m, i, gs_x256_zero_i8_16()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i8_16(ra); }
 }
@@ -25936,7 +25936,7 @@ GS_X256_F gs_x256_v_i8_16 gs_x256_gather_i8_u8_16(const void *p, int64_t n, gs_x
     uint8_t ia[16];
     if (!gs_x256_any_16(m)) return gs_x256_zero_i8_16();
     gs_x256_store_u8_16(ia, gs_x256_sel_u8_16(m, i, gs_x256_zero_u8_16()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i8_16(ra); }
 }
@@ -25945,7 +25945,7 @@ GS_X256_F gs_x256_v_i8_16 gs_x256_gather_i8_i16_16(const void *p, int64_t n, gs_
     int16_t ia[16];
     if (!gs_x256_any_16(m)) return gs_x256_zero_i8_16();
     gs_x256_store_i16_16(ia, gs_x256_sel_i16_16(m, i, gs_x256_zero_i16_16()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i8_16(ra); }
 }
@@ -25954,7 +25954,7 @@ GS_X256_F gs_x256_v_i8_16 gs_x256_gather_i8_u16_16(const void *p, int64_t n, gs_
     uint16_t ia[16];
     if (!gs_x256_any_16(m)) return gs_x256_zero_i8_16();
     gs_x256_store_u16_16(ia, gs_x256_sel_u16_16(m, i, gs_x256_zero_u16_16()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i8_16(ra); }
 }
@@ -25963,7 +25963,7 @@ GS_X256_F gs_x256_v_i8_16 gs_x256_gather_i8_i32_16(const void *p, int64_t n, gs_
     int32_t ia[16];
     if (!gs_x256_any_16(m)) return gs_x256_zero_i8_16();
     gs_x256_store_i32_16(ia, gs_x256_sel_i32_16(m, i, gs_x256_zero_i32_16()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i8_16(ra); }
 }
@@ -25972,7 +25972,7 @@ GS_X256_F gs_x256_v_i8_16 gs_x256_gather_i8_u32_16(const void *p, int64_t n, gs_
     uint32_t ia[16];
     if (!gs_x256_any_16(m)) return gs_x256_zero_i8_16();
     gs_x256_store_u32_16(ia, gs_x256_sel_u32_16(m, i, gs_x256_zero_u32_16()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i8_16(ra); }
 }
@@ -25981,7 +25981,7 @@ GS_X256_F gs_x256_v_i8_16 gs_x256_gather_i8_i64_16(const void *p, int64_t n, gs_
     int64_t ia[16];
     if (!gs_x256_any_16(m)) return gs_x256_zero_i8_16();
     gs_x256_store_i64_16(ia, gs_x256_sel_i64_16(m, i, gs_x256_zero_i64_16()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i8_16(ra); }
 }
@@ -25990,7 +25990,7 @@ GS_X256_F gs_x256_v_i8_16 gs_x256_gather_i8_u64_16(const void *p, int64_t n, gs_
     uint64_t ia[16];
     if (!gs_x256_any_16(m)) return gs_x256_zero_i8_16();
     gs_x256_store_u64_16(ia, gs_x256_sel_u64_16(m, i, gs_x256_zero_u64_16()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i8_16(ra); }
 }
@@ -25999,7 +25999,7 @@ GS_X256_F gs_x256_v_u8_16 gs_x256_gather_u8_i8_16(const void *p, int64_t n, gs_x
     int8_t ia[16];
     if (!gs_x256_any_16(m)) return gs_x256_zero_u8_16();
     gs_x256_store_i8_16(ia, gs_x256_sel_i8_16(m, i, gs_x256_zero_i8_16()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u8_16(ra); }
 }
@@ -26008,7 +26008,7 @@ GS_X256_F gs_x256_v_u8_16 gs_x256_gather_u8_u8_16(const void *p, int64_t n, gs_x
     uint8_t ia[16];
     if (!gs_x256_any_16(m)) return gs_x256_zero_u8_16();
     gs_x256_store_u8_16(ia, gs_x256_sel_u8_16(m, i, gs_x256_zero_u8_16()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u8_16(ra); }
 }
@@ -26017,7 +26017,7 @@ GS_X256_F gs_x256_v_u8_16 gs_x256_gather_u8_i16_16(const void *p, int64_t n, gs_
     int16_t ia[16];
     if (!gs_x256_any_16(m)) return gs_x256_zero_u8_16();
     gs_x256_store_i16_16(ia, gs_x256_sel_i16_16(m, i, gs_x256_zero_i16_16()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u8_16(ra); }
 }
@@ -26026,7 +26026,7 @@ GS_X256_F gs_x256_v_u8_16 gs_x256_gather_u8_u16_16(const void *p, int64_t n, gs_
     uint16_t ia[16];
     if (!gs_x256_any_16(m)) return gs_x256_zero_u8_16();
     gs_x256_store_u16_16(ia, gs_x256_sel_u16_16(m, i, gs_x256_zero_u16_16()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u8_16(ra); }
 }
@@ -26035,7 +26035,7 @@ GS_X256_F gs_x256_v_u8_16 gs_x256_gather_u8_i32_16(const void *p, int64_t n, gs_
     int32_t ia[16];
     if (!gs_x256_any_16(m)) return gs_x256_zero_u8_16();
     gs_x256_store_i32_16(ia, gs_x256_sel_i32_16(m, i, gs_x256_zero_i32_16()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u8_16(ra); }
 }
@@ -26044,7 +26044,7 @@ GS_X256_F gs_x256_v_u8_16 gs_x256_gather_u8_u32_16(const void *p, int64_t n, gs_
     uint32_t ia[16];
     if (!gs_x256_any_16(m)) return gs_x256_zero_u8_16();
     gs_x256_store_u32_16(ia, gs_x256_sel_u32_16(m, i, gs_x256_zero_u32_16()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u8_16(ra); }
 }
@@ -26053,7 +26053,7 @@ GS_X256_F gs_x256_v_u8_16 gs_x256_gather_u8_i64_16(const void *p, int64_t n, gs_
     int64_t ia[16];
     if (!gs_x256_any_16(m)) return gs_x256_zero_u8_16();
     gs_x256_store_i64_16(ia, gs_x256_sel_i64_16(m, i, gs_x256_zero_i64_16()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u8_16(ra); }
 }
@@ -26062,7 +26062,7 @@ GS_X256_F gs_x256_v_u8_16 gs_x256_gather_u8_u64_16(const void *p, int64_t n, gs_
     uint64_t ia[16];
     if (!gs_x256_any_16(m)) return gs_x256_zero_u8_16();
     gs_x256_store_u64_16(ia, gs_x256_sel_u64_16(m, i, gs_x256_zero_u64_16()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u8_16(ra); }
 }
@@ -26071,7 +26071,7 @@ GS_X256_F gs_x256_v_i16_16 gs_x256_gather_i16_i8_16(const void *p, int64_t n, gs
     int8_t ia[16];
     if (!gs_x256_any_16(m)) return gs_x256_zero_i16_16();
     gs_x256_store_i8_16(ia, gs_x256_sel_i8_16(m, i, gs_x256_zero_i8_16()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i16_16(ra); }
 }
@@ -26080,7 +26080,7 @@ GS_X256_F gs_x256_v_i16_16 gs_x256_gather_i16_u8_16(const void *p, int64_t n, gs
     uint8_t ia[16];
     if (!gs_x256_any_16(m)) return gs_x256_zero_i16_16();
     gs_x256_store_u8_16(ia, gs_x256_sel_u8_16(m, i, gs_x256_zero_u8_16()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i16_16(ra); }
 }
@@ -26089,7 +26089,7 @@ GS_X256_F gs_x256_v_i16_16 gs_x256_gather_i16_i16_16(const void *p, int64_t n, g
     int16_t ia[16];
     if (!gs_x256_any_16(m)) return gs_x256_zero_i16_16();
     gs_x256_store_i16_16(ia, gs_x256_sel_i16_16(m, i, gs_x256_zero_i16_16()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i16_16(ra); }
 }
@@ -26098,7 +26098,7 @@ GS_X256_F gs_x256_v_i16_16 gs_x256_gather_i16_u16_16(const void *p, int64_t n, g
     uint16_t ia[16];
     if (!gs_x256_any_16(m)) return gs_x256_zero_i16_16();
     gs_x256_store_u16_16(ia, gs_x256_sel_u16_16(m, i, gs_x256_zero_u16_16()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i16_16(ra); }
 }
@@ -26107,7 +26107,7 @@ GS_X256_F gs_x256_v_i16_16 gs_x256_gather_i16_i32_16(const void *p, int64_t n, g
     int32_t ia[16];
     if (!gs_x256_any_16(m)) return gs_x256_zero_i16_16();
     gs_x256_store_i32_16(ia, gs_x256_sel_i32_16(m, i, gs_x256_zero_i32_16()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i16_16(ra); }
 }
@@ -26116,7 +26116,7 @@ GS_X256_F gs_x256_v_i16_16 gs_x256_gather_i16_u32_16(const void *p, int64_t n, g
     uint32_t ia[16];
     if (!gs_x256_any_16(m)) return gs_x256_zero_i16_16();
     gs_x256_store_u32_16(ia, gs_x256_sel_u32_16(m, i, gs_x256_zero_u32_16()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i16_16(ra); }
 }
@@ -26125,7 +26125,7 @@ GS_X256_F gs_x256_v_i16_16 gs_x256_gather_i16_i64_16(const void *p, int64_t n, g
     int64_t ia[16];
     if (!gs_x256_any_16(m)) return gs_x256_zero_i16_16();
     gs_x256_store_i64_16(ia, gs_x256_sel_i64_16(m, i, gs_x256_zero_i64_16()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i16_16(ra); }
 }
@@ -26134,7 +26134,7 @@ GS_X256_F gs_x256_v_i16_16 gs_x256_gather_i16_u64_16(const void *p, int64_t n, g
     uint64_t ia[16];
     if (!gs_x256_any_16(m)) return gs_x256_zero_i16_16();
     gs_x256_store_u64_16(ia, gs_x256_sel_u64_16(m, i, gs_x256_zero_u64_16()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i16_16(ra); }
 }
@@ -26143,7 +26143,7 @@ GS_X256_F gs_x256_v_u16_16 gs_x256_gather_u16_i8_16(const void *p, int64_t n, gs
     int8_t ia[16];
     if (!gs_x256_any_16(m)) return gs_x256_zero_u16_16();
     gs_x256_store_i8_16(ia, gs_x256_sel_i8_16(m, i, gs_x256_zero_i8_16()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u16_16(ra); }
 }
@@ -26152,7 +26152,7 @@ GS_X256_F gs_x256_v_u16_16 gs_x256_gather_u16_u8_16(const void *p, int64_t n, gs
     uint8_t ia[16];
     if (!gs_x256_any_16(m)) return gs_x256_zero_u16_16();
     gs_x256_store_u8_16(ia, gs_x256_sel_u8_16(m, i, gs_x256_zero_u8_16()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u16_16(ra); }
 }
@@ -26161,7 +26161,7 @@ GS_X256_F gs_x256_v_u16_16 gs_x256_gather_u16_i16_16(const void *p, int64_t n, g
     int16_t ia[16];
     if (!gs_x256_any_16(m)) return gs_x256_zero_u16_16();
     gs_x256_store_i16_16(ia, gs_x256_sel_i16_16(m, i, gs_x256_zero_i16_16()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u16_16(ra); }
 }
@@ -26170,7 +26170,7 @@ GS_X256_F gs_x256_v_u16_16 gs_x256_gather_u16_u16_16(const void *p, int64_t n, g
     uint16_t ia[16];
     if (!gs_x256_any_16(m)) return gs_x256_zero_u16_16();
     gs_x256_store_u16_16(ia, gs_x256_sel_u16_16(m, i, gs_x256_zero_u16_16()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u16_16(ra); }
 }
@@ -26179,7 +26179,7 @@ GS_X256_F gs_x256_v_u16_16 gs_x256_gather_u16_i32_16(const void *p, int64_t n, g
     int32_t ia[16];
     if (!gs_x256_any_16(m)) return gs_x256_zero_u16_16();
     gs_x256_store_i32_16(ia, gs_x256_sel_i32_16(m, i, gs_x256_zero_i32_16()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u16_16(ra); }
 }
@@ -26188,7 +26188,7 @@ GS_X256_F gs_x256_v_u16_16 gs_x256_gather_u16_u32_16(const void *p, int64_t n, g
     uint32_t ia[16];
     if (!gs_x256_any_16(m)) return gs_x256_zero_u16_16();
     gs_x256_store_u32_16(ia, gs_x256_sel_u32_16(m, i, gs_x256_zero_u32_16()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u16_16(ra); }
 }
@@ -26197,7 +26197,7 @@ GS_X256_F gs_x256_v_u16_16 gs_x256_gather_u16_i64_16(const void *p, int64_t n, g
     int64_t ia[16];
     if (!gs_x256_any_16(m)) return gs_x256_zero_u16_16();
     gs_x256_store_i64_16(ia, gs_x256_sel_i64_16(m, i, gs_x256_zero_i64_16()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u16_16(ra); }
 }
@@ -26206,7 +26206,7 @@ GS_X256_F gs_x256_v_u16_16 gs_x256_gather_u16_u64_16(const void *p, int64_t n, g
     uint64_t ia[16];
     if (!gs_x256_any_16(m)) return gs_x256_zero_u16_16();
     gs_x256_store_u64_16(ia, gs_x256_sel_u64_16(m, i, gs_x256_zero_u64_16()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u16_16(ra); }
 }
@@ -26215,7 +26215,7 @@ GS_X256_F gs_x256_v_i32_16 gs_x256_gather_i32_i8_16(const void *p, int64_t n, gs
     int8_t ia[16];
     if (!gs_x256_any_16(m)) return gs_x256_zero_i32_16();
     gs_x256_store_i8_16(ia, gs_x256_sel_i8_16(m, i, gs_x256_zero_i8_16()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i32_16(ra); }
 }
@@ -26224,7 +26224,7 @@ GS_X256_F gs_x256_v_i32_16 gs_x256_gather_i32_u8_16(const void *p, int64_t n, gs
     uint8_t ia[16];
     if (!gs_x256_any_16(m)) return gs_x256_zero_i32_16();
     gs_x256_store_u8_16(ia, gs_x256_sel_u8_16(m, i, gs_x256_zero_u8_16()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i32_16(ra); }
 }
@@ -26233,7 +26233,7 @@ GS_X256_F gs_x256_v_i32_16 gs_x256_gather_i32_i16_16(const void *p, int64_t n, g
     int16_t ia[16];
     if (!gs_x256_any_16(m)) return gs_x256_zero_i32_16();
     gs_x256_store_i16_16(ia, gs_x256_sel_i16_16(m, i, gs_x256_zero_i16_16()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i32_16(ra); }
 }
@@ -26242,7 +26242,7 @@ GS_X256_F gs_x256_v_i32_16 gs_x256_gather_i32_u16_16(const void *p, int64_t n, g
     uint16_t ia[16];
     if (!gs_x256_any_16(m)) return gs_x256_zero_i32_16();
     gs_x256_store_u16_16(ia, gs_x256_sel_u16_16(m, i, gs_x256_zero_u16_16()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i32_16(ra); }
 }
@@ -26251,7 +26251,7 @@ GS_X256_F gs_x256_v_i32_16 gs_x256_gather_i32_i32_16(const void *p, int64_t n, g
     int32_t ia[16];
     if (!gs_x256_any_16(m)) return gs_x256_zero_i32_16();
     gs_x256_store_i32_16(ia, gs_x256_sel_i32_16(m, i, gs_x256_zero_i32_16()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i32_16(ra); }
 }
@@ -26260,7 +26260,7 @@ GS_X256_F gs_x256_v_i32_16 gs_x256_gather_i32_u32_16(const void *p, int64_t n, g
     uint32_t ia[16];
     if (!gs_x256_any_16(m)) return gs_x256_zero_i32_16();
     gs_x256_store_u32_16(ia, gs_x256_sel_u32_16(m, i, gs_x256_zero_u32_16()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i32_16(ra); }
 }
@@ -26269,7 +26269,7 @@ GS_X256_F gs_x256_v_i32_16 gs_x256_gather_i32_i64_16(const void *p, int64_t n, g
     int64_t ia[16];
     if (!gs_x256_any_16(m)) return gs_x256_zero_i32_16();
     gs_x256_store_i64_16(ia, gs_x256_sel_i64_16(m, i, gs_x256_zero_i64_16()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i32_16(ra); }
 }
@@ -26278,7 +26278,7 @@ GS_X256_F gs_x256_v_i32_16 gs_x256_gather_i32_u64_16(const void *p, int64_t n, g
     uint64_t ia[16];
     if (!gs_x256_any_16(m)) return gs_x256_zero_i32_16();
     gs_x256_store_u64_16(ia, gs_x256_sel_u64_16(m, i, gs_x256_zero_u64_16()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i32_16(ra); }
 }
@@ -26287,7 +26287,7 @@ GS_X256_F gs_x256_v_u32_16 gs_x256_gather_u32_i8_16(const void *p, int64_t n, gs
     int8_t ia[16];
     if (!gs_x256_any_16(m)) return gs_x256_zero_u32_16();
     gs_x256_store_i8_16(ia, gs_x256_sel_i8_16(m, i, gs_x256_zero_i8_16()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u32_16(ra); }
 }
@@ -26296,7 +26296,7 @@ GS_X256_F gs_x256_v_u32_16 gs_x256_gather_u32_u8_16(const void *p, int64_t n, gs
     uint8_t ia[16];
     if (!gs_x256_any_16(m)) return gs_x256_zero_u32_16();
     gs_x256_store_u8_16(ia, gs_x256_sel_u8_16(m, i, gs_x256_zero_u8_16()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u32_16(ra); }
 }
@@ -26305,7 +26305,7 @@ GS_X256_F gs_x256_v_u32_16 gs_x256_gather_u32_i16_16(const void *p, int64_t n, g
     int16_t ia[16];
     if (!gs_x256_any_16(m)) return gs_x256_zero_u32_16();
     gs_x256_store_i16_16(ia, gs_x256_sel_i16_16(m, i, gs_x256_zero_i16_16()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u32_16(ra); }
 }
@@ -26314,7 +26314,7 @@ GS_X256_F gs_x256_v_u32_16 gs_x256_gather_u32_u16_16(const void *p, int64_t n, g
     uint16_t ia[16];
     if (!gs_x256_any_16(m)) return gs_x256_zero_u32_16();
     gs_x256_store_u16_16(ia, gs_x256_sel_u16_16(m, i, gs_x256_zero_u16_16()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u32_16(ra); }
 }
@@ -26323,7 +26323,7 @@ GS_X256_F gs_x256_v_u32_16 gs_x256_gather_u32_i32_16(const void *p, int64_t n, g
     int32_t ia[16];
     if (!gs_x256_any_16(m)) return gs_x256_zero_u32_16();
     gs_x256_store_i32_16(ia, gs_x256_sel_i32_16(m, i, gs_x256_zero_i32_16()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u32_16(ra); }
 }
@@ -26332,7 +26332,7 @@ GS_X256_F gs_x256_v_u32_16 gs_x256_gather_u32_u32_16(const void *p, int64_t n, g
     uint32_t ia[16];
     if (!gs_x256_any_16(m)) return gs_x256_zero_u32_16();
     gs_x256_store_u32_16(ia, gs_x256_sel_u32_16(m, i, gs_x256_zero_u32_16()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u32_16(ra); }
 }
@@ -26341,7 +26341,7 @@ GS_X256_F gs_x256_v_u32_16 gs_x256_gather_u32_i64_16(const void *p, int64_t n, g
     int64_t ia[16];
     if (!gs_x256_any_16(m)) return gs_x256_zero_u32_16();
     gs_x256_store_i64_16(ia, gs_x256_sel_i64_16(m, i, gs_x256_zero_i64_16()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u32_16(ra); }
 }
@@ -26350,7 +26350,7 @@ GS_X256_F gs_x256_v_u32_16 gs_x256_gather_u32_u64_16(const void *p, int64_t n, g
     uint64_t ia[16];
     if (!gs_x256_any_16(m)) return gs_x256_zero_u32_16();
     gs_x256_store_u64_16(ia, gs_x256_sel_u64_16(m, i, gs_x256_zero_u64_16()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u32_16(ra); }
 }
@@ -26359,7 +26359,7 @@ GS_X256_F gs_x256_v_i64_16 gs_x256_gather_i64_i8_16(const void *p, int64_t n, gs
     int8_t ia[16];
     if (!gs_x256_any_16(m)) return gs_x256_zero_i64_16();
     gs_x256_store_i8_16(ia, gs_x256_sel_i8_16(m, i, gs_x256_zero_i8_16()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i64_16(ra); }
 }
@@ -26368,7 +26368,7 @@ GS_X256_F gs_x256_v_i64_16 gs_x256_gather_i64_u8_16(const void *p, int64_t n, gs
     uint8_t ia[16];
     if (!gs_x256_any_16(m)) return gs_x256_zero_i64_16();
     gs_x256_store_u8_16(ia, gs_x256_sel_u8_16(m, i, gs_x256_zero_u8_16()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i64_16(ra); }
 }
@@ -26377,7 +26377,7 @@ GS_X256_F gs_x256_v_i64_16 gs_x256_gather_i64_i16_16(const void *p, int64_t n, g
     int16_t ia[16];
     if (!gs_x256_any_16(m)) return gs_x256_zero_i64_16();
     gs_x256_store_i16_16(ia, gs_x256_sel_i16_16(m, i, gs_x256_zero_i16_16()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i64_16(ra); }
 }
@@ -26386,7 +26386,7 @@ GS_X256_F gs_x256_v_i64_16 gs_x256_gather_i64_u16_16(const void *p, int64_t n, g
     uint16_t ia[16];
     if (!gs_x256_any_16(m)) return gs_x256_zero_i64_16();
     gs_x256_store_u16_16(ia, gs_x256_sel_u16_16(m, i, gs_x256_zero_u16_16()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i64_16(ra); }
 }
@@ -26395,7 +26395,7 @@ GS_X256_F gs_x256_v_i64_16 gs_x256_gather_i64_i32_16(const void *p, int64_t n, g
     int32_t ia[16];
     if (!gs_x256_any_16(m)) return gs_x256_zero_i64_16();
     gs_x256_store_i32_16(ia, gs_x256_sel_i32_16(m, i, gs_x256_zero_i32_16()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i64_16(ra); }
 }
@@ -26404,7 +26404,7 @@ GS_X256_F gs_x256_v_i64_16 gs_x256_gather_i64_u32_16(const void *p, int64_t n, g
     uint32_t ia[16];
     if (!gs_x256_any_16(m)) return gs_x256_zero_i64_16();
     gs_x256_store_u32_16(ia, gs_x256_sel_u32_16(m, i, gs_x256_zero_u32_16()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i64_16(ra); }
 }
@@ -26413,7 +26413,7 @@ GS_X256_F gs_x256_v_i64_16 gs_x256_gather_i64_i64_16(const void *p, int64_t n, g
     int64_t ia[16];
     if (!gs_x256_any_16(m)) return gs_x256_zero_i64_16();
     gs_x256_store_i64_16(ia, gs_x256_sel_i64_16(m, i, gs_x256_zero_i64_16()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i64_16(ra); }
 }
@@ -26422,7 +26422,7 @@ GS_X256_F gs_x256_v_i64_16 gs_x256_gather_i64_u64_16(const void *p, int64_t n, g
     uint64_t ia[16];
     if (!gs_x256_any_16(m)) return gs_x256_zero_i64_16();
     gs_x256_store_u64_16(ia, gs_x256_sel_u64_16(m, i, gs_x256_zero_u64_16()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i64_16(ra); }
 }
@@ -26431,7 +26431,7 @@ GS_X256_F gs_x256_v_u64_16 gs_x256_gather_u64_i8_16(const void *p, int64_t n, gs
     int8_t ia[16];
     if (!gs_x256_any_16(m)) return gs_x256_zero_u64_16();
     gs_x256_store_i8_16(ia, gs_x256_sel_i8_16(m, i, gs_x256_zero_i8_16()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u64_16(ra); }
 }
@@ -26440,7 +26440,7 @@ GS_X256_F gs_x256_v_u64_16 gs_x256_gather_u64_u8_16(const void *p, int64_t n, gs
     uint8_t ia[16];
     if (!gs_x256_any_16(m)) return gs_x256_zero_u64_16();
     gs_x256_store_u8_16(ia, gs_x256_sel_u8_16(m, i, gs_x256_zero_u8_16()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u64_16(ra); }
 }
@@ -26449,7 +26449,7 @@ GS_X256_F gs_x256_v_u64_16 gs_x256_gather_u64_i16_16(const void *p, int64_t n, g
     int16_t ia[16];
     if (!gs_x256_any_16(m)) return gs_x256_zero_u64_16();
     gs_x256_store_i16_16(ia, gs_x256_sel_i16_16(m, i, gs_x256_zero_i16_16()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u64_16(ra); }
 }
@@ -26458,7 +26458,7 @@ GS_X256_F gs_x256_v_u64_16 gs_x256_gather_u64_u16_16(const void *p, int64_t n, g
     uint16_t ia[16];
     if (!gs_x256_any_16(m)) return gs_x256_zero_u64_16();
     gs_x256_store_u16_16(ia, gs_x256_sel_u16_16(m, i, gs_x256_zero_u16_16()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u64_16(ra); }
 }
@@ -26467,7 +26467,7 @@ GS_X256_F gs_x256_v_u64_16 gs_x256_gather_u64_i32_16(const void *p, int64_t n, g
     int32_t ia[16];
     if (!gs_x256_any_16(m)) return gs_x256_zero_u64_16();
     gs_x256_store_i32_16(ia, gs_x256_sel_i32_16(m, i, gs_x256_zero_i32_16()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u64_16(ra); }
 }
@@ -26476,7 +26476,7 @@ GS_X256_F gs_x256_v_u64_16 gs_x256_gather_u64_u32_16(const void *p, int64_t n, g
     uint32_t ia[16];
     if (!gs_x256_any_16(m)) return gs_x256_zero_u64_16();
     gs_x256_store_u32_16(ia, gs_x256_sel_u32_16(m, i, gs_x256_zero_u32_16()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u64_16(ra); }
 }
@@ -26485,7 +26485,7 @@ GS_X256_F gs_x256_v_u64_16 gs_x256_gather_u64_i64_16(const void *p, int64_t n, g
     int64_t ia[16];
     if (!gs_x256_any_16(m)) return gs_x256_zero_u64_16();
     gs_x256_store_i64_16(ia, gs_x256_sel_i64_16(m, i, gs_x256_zero_i64_16()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u64_16(ra); }
 }
@@ -26494,7 +26494,7 @@ GS_X256_F gs_x256_v_u64_16 gs_x256_gather_u64_u64_16(const void *p, int64_t n, g
     uint64_t ia[16];
     if (!gs_x256_any_16(m)) return gs_x256_zero_u64_16();
     gs_x256_store_u64_16(ia, gs_x256_sel_u64_16(m, i, gs_x256_zero_u64_16()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u64_16(ra); }
 }
@@ -26503,7 +26503,7 @@ GS_X256_F gs_x256_v_f32_16 gs_x256_gather_f32_i8_16(const void *p, int64_t n, gs
     int8_t ia[16];
     if (!gs_x256_any_16(m)) return gs_x256_zero_f32_16();
     gs_x256_store_i8_16(ia, gs_x256_sel_i8_16(m, i, gs_x256_zero_i8_16()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const float *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_f32_16(ra); }
 }
@@ -26512,7 +26512,7 @@ GS_X256_F gs_x256_v_f32_16 gs_x256_gather_f32_u8_16(const void *p, int64_t n, gs
     uint8_t ia[16];
     if (!gs_x256_any_16(m)) return gs_x256_zero_f32_16();
     gs_x256_store_u8_16(ia, gs_x256_sel_u8_16(m, i, gs_x256_zero_u8_16()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const float *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_f32_16(ra); }
 }
@@ -26521,7 +26521,7 @@ GS_X256_F gs_x256_v_f32_16 gs_x256_gather_f32_i16_16(const void *p, int64_t n, g
     int16_t ia[16];
     if (!gs_x256_any_16(m)) return gs_x256_zero_f32_16();
     gs_x256_store_i16_16(ia, gs_x256_sel_i16_16(m, i, gs_x256_zero_i16_16()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const float *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_f32_16(ra); }
 }
@@ -26530,7 +26530,7 @@ GS_X256_F gs_x256_v_f32_16 gs_x256_gather_f32_u16_16(const void *p, int64_t n, g
     uint16_t ia[16];
     if (!gs_x256_any_16(m)) return gs_x256_zero_f32_16();
     gs_x256_store_u16_16(ia, gs_x256_sel_u16_16(m, i, gs_x256_zero_u16_16()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const float *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_f32_16(ra); }
 }
@@ -26539,7 +26539,7 @@ GS_X256_F gs_x256_v_f32_16 gs_x256_gather_f32_i32_16(const void *p, int64_t n, g
     int32_t ia[16];
     if (!gs_x256_any_16(m)) return gs_x256_zero_f32_16();
     gs_x256_store_i32_16(ia, gs_x256_sel_i32_16(m, i, gs_x256_zero_i32_16()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const float *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_f32_16(ra); }
 }
@@ -26548,7 +26548,7 @@ GS_X256_F gs_x256_v_f32_16 gs_x256_gather_f32_u32_16(const void *p, int64_t n, g
     uint32_t ia[16];
     if (!gs_x256_any_16(m)) return gs_x256_zero_f32_16();
     gs_x256_store_u32_16(ia, gs_x256_sel_u32_16(m, i, gs_x256_zero_u32_16()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const float *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_f32_16(ra); }
 }
@@ -26557,7 +26557,7 @@ GS_X256_F gs_x256_v_f32_16 gs_x256_gather_f32_i64_16(const void *p, int64_t n, g
     int64_t ia[16];
     if (!gs_x256_any_16(m)) return gs_x256_zero_f32_16();
     gs_x256_store_i64_16(ia, gs_x256_sel_i64_16(m, i, gs_x256_zero_i64_16()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const float *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_f32_16(ra); }
 }
@@ -26566,7 +26566,7 @@ GS_X256_F gs_x256_v_f32_16 gs_x256_gather_f32_u64_16(const void *p, int64_t n, g
     uint64_t ia[16];
     if (!gs_x256_any_16(m)) return gs_x256_zero_f32_16();
     gs_x256_store_u64_16(ia, gs_x256_sel_u64_16(m, i, gs_x256_zero_u64_16()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const float *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_f32_16(ra); }
 }
@@ -26575,7 +26575,7 @@ GS_X256_F gs_x256_v_f64_16 gs_x256_gather_f64_i8_16(const void *p, int64_t n, gs
     int8_t ia[16];
     if (!gs_x256_any_16(m)) return gs_x256_zero_f64_16();
     gs_x256_store_i8_16(ia, gs_x256_sel_i8_16(m, i, gs_x256_zero_i8_16()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const double *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_f64_16(ra); }
 }
@@ -26584,7 +26584,7 @@ GS_X256_F gs_x256_v_f64_16 gs_x256_gather_f64_u8_16(const void *p, int64_t n, gs
     uint8_t ia[16];
     if (!gs_x256_any_16(m)) return gs_x256_zero_f64_16();
     gs_x256_store_u8_16(ia, gs_x256_sel_u8_16(m, i, gs_x256_zero_u8_16()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const double *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_f64_16(ra); }
 }
@@ -26593,7 +26593,7 @@ GS_X256_F gs_x256_v_f64_16 gs_x256_gather_f64_i16_16(const void *p, int64_t n, g
     int16_t ia[16];
     if (!gs_x256_any_16(m)) return gs_x256_zero_f64_16();
     gs_x256_store_i16_16(ia, gs_x256_sel_i16_16(m, i, gs_x256_zero_i16_16()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const double *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_f64_16(ra); }
 }
@@ -26602,7 +26602,7 @@ GS_X256_F gs_x256_v_f64_16 gs_x256_gather_f64_u16_16(const void *p, int64_t n, g
     uint16_t ia[16];
     if (!gs_x256_any_16(m)) return gs_x256_zero_f64_16();
     gs_x256_store_u16_16(ia, gs_x256_sel_u16_16(m, i, gs_x256_zero_u16_16()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const double *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_f64_16(ra); }
 }
@@ -26611,7 +26611,7 @@ GS_X256_F gs_x256_v_f64_16 gs_x256_gather_f64_i32_16(const void *p, int64_t n, g
     int32_t ia[16];
     if (!gs_x256_any_16(m)) return gs_x256_zero_f64_16();
     gs_x256_store_i32_16(ia, gs_x256_sel_i32_16(m, i, gs_x256_zero_i32_16()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const double *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_f64_16(ra); }
 }
@@ -26620,7 +26620,7 @@ GS_X256_F gs_x256_v_f64_16 gs_x256_gather_f64_u32_16(const void *p, int64_t n, g
     uint32_t ia[16];
     if (!gs_x256_any_16(m)) return gs_x256_zero_f64_16();
     gs_x256_store_u32_16(ia, gs_x256_sel_u32_16(m, i, gs_x256_zero_u32_16()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const double *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_f64_16(ra); }
 }
@@ -26629,7 +26629,7 @@ GS_X256_F gs_x256_v_f64_16 gs_x256_gather_f64_i64_16(const void *p, int64_t n, g
     int64_t ia[16];
     if (!gs_x256_any_16(m)) return gs_x256_zero_f64_16();
     gs_x256_store_i64_16(ia, gs_x256_sel_i64_16(m, i, gs_x256_zero_i64_16()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const double *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_f64_16(ra); }
 }
@@ -26638,7 +26638,7 @@ GS_X256_F gs_x256_v_f64_16 gs_x256_gather_f64_u64_16(const void *p, int64_t n, g
     uint64_t ia[16];
     if (!gs_x256_any_16(m)) return gs_x256_zero_f64_16();
     gs_x256_store_u64_16(ia, gs_x256_sel_u64_16(m, i, gs_x256_zero_u64_16()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const double *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_f64_16(ra); }
 }
@@ -29924,7 +29924,7 @@ GS_X256_F gs_x256_v_i8_32 gs_x256_gather_i8_i8_32(const void *p, int64_t n, gs_x
     int8_t ia[8];
     if (!gs_x256_any_32(m)) return gs_x256_zero_i8_32();
     gs_x256_store_i8_32(ia, gs_x256_sel_i8_32(m, i, gs_x256_zero_i8_32()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i8_32(ra); }
 }
@@ -29933,7 +29933,7 @@ GS_X256_F gs_x256_v_i8_32 gs_x256_gather_i8_u8_32(const void *p, int64_t n, gs_x
     uint8_t ia[8];
     if (!gs_x256_any_32(m)) return gs_x256_zero_i8_32();
     gs_x256_store_u8_32(ia, gs_x256_sel_u8_32(m, i, gs_x256_zero_u8_32()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i8_32(ra); }
 }
@@ -29942,7 +29942,7 @@ GS_X256_F gs_x256_v_i8_32 gs_x256_gather_i8_i16_32(const void *p, int64_t n, gs_
     int16_t ia[8];
     if (!gs_x256_any_32(m)) return gs_x256_zero_i8_32();
     gs_x256_store_i16_32(ia, gs_x256_sel_i16_32(m, i, gs_x256_zero_i16_32()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i8_32(ra); }
 }
@@ -29951,7 +29951,7 @@ GS_X256_F gs_x256_v_i8_32 gs_x256_gather_i8_u16_32(const void *p, int64_t n, gs_
     uint16_t ia[8];
     if (!gs_x256_any_32(m)) return gs_x256_zero_i8_32();
     gs_x256_store_u16_32(ia, gs_x256_sel_u16_32(m, i, gs_x256_zero_u16_32()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i8_32(ra); }
 }
@@ -29960,7 +29960,7 @@ GS_X256_F gs_x256_v_i8_32 gs_x256_gather_i8_i32_32(const void *p, int64_t n, gs_
     int32_t ia[8];
     if (!gs_x256_any_32(m)) return gs_x256_zero_i8_32();
     gs_x256_store_i32_32(ia, gs_x256_sel_i32_32(m, i, gs_x256_zero_i32_32()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i8_32(ra); }
 }
@@ -29969,7 +29969,7 @@ GS_X256_F gs_x256_v_i8_32 gs_x256_gather_i8_u32_32(const void *p, int64_t n, gs_
     uint32_t ia[8];
     if (!gs_x256_any_32(m)) return gs_x256_zero_i8_32();
     gs_x256_store_u32_32(ia, gs_x256_sel_u32_32(m, i, gs_x256_zero_u32_32()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i8_32(ra); }
 }
@@ -29978,7 +29978,7 @@ GS_X256_F gs_x256_v_i8_32 gs_x256_gather_i8_i64_32(const void *p, int64_t n, gs_
     int64_t ia[8];
     if (!gs_x256_any_32(m)) return gs_x256_zero_i8_32();
     gs_x256_store_i64_32(ia, gs_x256_sel_i64_32(m, i, gs_x256_zero_i64_32()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i8_32(ra); }
 }
@@ -29987,7 +29987,7 @@ GS_X256_F gs_x256_v_i8_32 gs_x256_gather_i8_u64_32(const void *p, int64_t n, gs_
     uint64_t ia[8];
     if (!gs_x256_any_32(m)) return gs_x256_zero_i8_32();
     gs_x256_store_u64_32(ia, gs_x256_sel_u64_32(m, i, gs_x256_zero_u64_32()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i8_32(ra); }
 }
@@ -29996,7 +29996,7 @@ GS_X256_F gs_x256_v_u8_32 gs_x256_gather_u8_i8_32(const void *p, int64_t n, gs_x
     int8_t ia[8];
     if (!gs_x256_any_32(m)) return gs_x256_zero_u8_32();
     gs_x256_store_i8_32(ia, gs_x256_sel_i8_32(m, i, gs_x256_zero_i8_32()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u8_32(ra); }
 }
@@ -30005,7 +30005,7 @@ GS_X256_F gs_x256_v_u8_32 gs_x256_gather_u8_u8_32(const void *p, int64_t n, gs_x
     uint8_t ia[8];
     if (!gs_x256_any_32(m)) return gs_x256_zero_u8_32();
     gs_x256_store_u8_32(ia, gs_x256_sel_u8_32(m, i, gs_x256_zero_u8_32()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u8_32(ra); }
 }
@@ -30014,7 +30014,7 @@ GS_X256_F gs_x256_v_u8_32 gs_x256_gather_u8_i16_32(const void *p, int64_t n, gs_
     int16_t ia[8];
     if (!gs_x256_any_32(m)) return gs_x256_zero_u8_32();
     gs_x256_store_i16_32(ia, gs_x256_sel_i16_32(m, i, gs_x256_zero_i16_32()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u8_32(ra); }
 }
@@ -30023,7 +30023,7 @@ GS_X256_F gs_x256_v_u8_32 gs_x256_gather_u8_u16_32(const void *p, int64_t n, gs_
     uint16_t ia[8];
     if (!gs_x256_any_32(m)) return gs_x256_zero_u8_32();
     gs_x256_store_u16_32(ia, gs_x256_sel_u16_32(m, i, gs_x256_zero_u16_32()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u8_32(ra); }
 }
@@ -30032,7 +30032,7 @@ GS_X256_F gs_x256_v_u8_32 gs_x256_gather_u8_i32_32(const void *p, int64_t n, gs_
     int32_t ia[8];
     if (!gs_x256_any_32(m)) return gs_x256_zero_u8_32();
     gs_x256_store_i32_32(ia, gs_x256_sel_i32_32(m, i, gs_x256_zero_i32_32()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u8_32(ra); }
 }
@@ -30041,7 +30041,7 @@ GS_X256_F gs_x256_v_u8_32 gs_x256_gather_u8_u32_32(const void *p, int64_t n, gs_
     uint32_t ia[8];
     if (!gs_x256_any_32(m)) return gs_x256_zero_u8_32();
     gs_x256_store_u32_32(ia, gs_x256_sel_u32_32(m, i, gs_x256_zero_u32_32()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u8_32(ra); }
 }
@@ -30050,7 +30050,7 @@ GS_X256_F gs_x256_v_u8_32 gs_x256_gather_u8_i64_32(const void *p, int64_t n, gs_
     int64_t ia[8];
     if (!gs_x256_any_32(m)) return gs_x256_zero_u8_32();
     gs_x256_store_i64_32(ia, gs_x256_sel_i64_32(m, i, gs_x256_zero_i64_32()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u8_32(ra); }
 }
@@ -30059,7 +30059,7 @@ GS_X256_F gs_x256_v_u8_32 gs_x256_gather_u8_u64_32(const void *p, int64_t n, gs_
     uint64_t ia[8];
     if (!gs_x256_any_32(m)) return gs_x256_zero_u8_32();
     gs_x256_store_u64_32(ia, gs_x256_sel_u64_32(m, i, gs_x256_zero_u64_32()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u8_32(ra); }
 }
@@ -30068,7 +30068,7 @@ GS_X256_F gs_x256_v_i16_32 gs_x256_gather_i16_i8_32(const void *p, int64_t n, gs
     int8_t ia[8];
     if (!gs_x256_any_32(m)) return gs_x256_zero_i16_32();
     gs_x256_store_i8_32(ia, gs_x256_sel_i8_32(m, i, gs_x256_zero_i8_32()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i16_32(ra); }
 }
@@ -30077,7 +30077,7 @@ GS_X256_F gs_x256_v_i16_32 gs_x256_gather_i16_u8_32(const void *p, int64_t n, gs
     uint8_t ia[8];
     if (!gs_x256_any_32(m)) return gs_x256_zero_i16_32();
     gs_x256_store_u8_32(ia, gs_x256_sel_u8_32(m, i, gs_x256_zero_u8_32()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i16_32(ra); }
 }
@@ -30086,7 +30086,7 @@ GS_X256_F gs_x256_v_i16_32 gs_x256_gather_i16_i16_32(const void *p, int64_t n, g
     int16_t ia[8];
     if (!gs_x256_any_32(m)) return gs_x256_zero_i16_32();
     gs_x256_store_i16_32(ia, gs_x256_sel_i16_32(m, i, gs_x256_zero_i16_32()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i16_32(ra); }
 }
@@ -30095,7 +30095,7 @@ GS_X256_F gs_x256_v_i16_32 gs_x256_gather_i16_u16_32(const void *p, int64_t n, g
     uint16_t ia[8];
     if (!gs_x256_any_32(m)) return gs_x256_zero_i16_32();
     gs_x256_store_u16_32(ia, gs_x256_sel_u16_32(m, i, gs_x256_zero_u16_32()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i16_32(ra); }
 }
@@ -30104,7 +30104,7 @@ GS_X256_F gs_x256_v_i16_32 gs_x256_gather_i16_i32_32(const void *p, int64_t n, g
     int32_t ia[8];
     if (!gs_x256_any_32(m)) return gs_x256_zero_i16_32();
     gs_x256_store_i32_32(ia, gs_x256_sel_i32_32(m, i, gs_x256_zero_i32_32()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i16_32(ra); }
 }
@@ -30113,7 +30113,7 @@ GS_X256_F gs_x256_v_i16_32 gs_x256_gather_i16_u32_32(const void *p, int64_t n, g
     uint32_t ia[8];
     if (!gs_x256_any_32(m)) return gs_x256_zero_i16_32();
     gs_x256_store_u32_32(ia, gs_x256_sel_u32_32(m, i, gs_x256_zero_u32_32()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i16_32(ra); }
 }
@@ -30122,7 +30122,7 @@ GS_X256_F gs_x256_v_i16_32 gs_x256_gather_i16_i64_32(const void *p, int64_t n, g
     int64_t ia[8];
     if (!gs_x256_any_32(m)) return gs_x256_zero_i16_32();
     gs_x256_store_i64_32(ia, gs_x256_sel_i64_32(m, i, gs_x256_zero_i64_32()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i16_32(ra); }
 }
@@ -30131,7 +30131,7 @@ GS_X256_F gs_x256_v_i16_32 gs_x256_gather_i16_u64_32(const void *p, int64_t n, g
     uint64_t ia[8];
     if (!gs_x256_any_32(m)) return gs_x256_zero_i16_32();
     gs_x256_store_u64_32(ia, gs_x256_sel_u64_32(m, i, gs_x256_zero_u64_32()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i16_32(ra); }
 }
@@ -30140,7 +30140,7 @@ GS_X256_F gs_x256_v_u16_32 gs_x256_gather_u16_i8_32(const void *p, int64_t n, gs
     int8_t ia[8];
     if (!gs_x256_any_32(m)) return gs_x256_zero_u16_32();
     gs_x256_store_i8_32(ia, gs_x256_sel_i8_32(m, i, gs_x256_zero_i8_32()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u16_32(ra); }
 }
@@ -30149,7 +30149,7 @@ GS_X256_F gs_x256_v_u16_32 gs_x256_gather_u16_u8_32(const void *p, int64_t n, gs
     uint8_t ia[8];
     if (!gs_x256_any_32(m)) return gs_x256_zero_u16_32();
     gs_x256_store_u8_32(ia, gs_x256_sel_u8_32(m, i, gs_x256_zero_u8_32()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u16_32(ra); }
 }
@@ -30158,7 +30158,7 @@ GS_X256_F gs_x256_v_u16_32 gs_x256_gather_u16_i16_32(const void *p, int64_t n, g
     int16_t ia[8];
     if (!gs_x256_any_32(m)) return gs_x256_zero_u16_32();
     gs_x256_store_i16_32(ia, gs_x256_sel_i16_32(m, i, gs_x256_zero_i16_32()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u16_32(ra); }
 }
@@ -30167,7 +30167,7 @@ GS_X256_F gs_x256_v_u16_32 gs_x256_gather_u16_u16_32(const void *p, int64_t n, g
     uint16_t ia[8];
     if (!gs_x256_any_32(m)) return gs_x256_zero_u16_32();
     gs_x256_store_u16_32(ia, gs_x256_sel_u16_32(m, i, gs_x256_zero_u16_32()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u16_32(ra); }
 }
@@ -30176,7 +30176,7 @@ GS_X256_F gs_x256_v_u16_32 gs_x256_gather_u16_i32_32(const void *p, int64_t n, g
     int32_t ia[8];
     if (!gs_x256_any_32(m)) return gs_x256_zero_u16_32();
     gs_x256_store_i32_32(ia, gs_x256_sel_i32_32(m, i, gs_x256_zero_i32_32()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u16_32(ra); }
 }
@@ -30185,7 +30185,7 @@ GS_X256_F gs_x256_v_u16_32 gs_x256_gather_u16_u32_32(const void *p, int64_t n, g
     uint32_t ia[8];
     if (!gs_x256_any_32(m)) return gs_x256_zero_u16_32();
     gs_x256_store_u32_32(ia, gs_x256_sel_u32_32(m, i, gs_x256_zero_u32_32()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u16_32(ra); }
 }
@@ -30194,7 +30194,7 @@ GS_X256_F gs_x256_v_u16_32 gs_x256_gather_u16_i64_32(const void *p, int64_t n, g
     int64_t ia[8];
     if (!gs_x256_any_32(m)) return gs_x256_zero_u16_32();
     gs_x256_store_i64_32(ia, gs_x256_sel_i64_32(m, i, gs_x256_zero_i64_32()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u16_32(ra); }
 }
@@ -30203,7 +30203,7 @@ GS_X256_F gs_x256_v_u16_32 gs_x256_gather_u16_u64_32(const void *p, int64_t n, g
     uint64_t ia[8];
     if (!gs_x256_any_32(m)) return gs_x256_zero_u16_32();
     gs_x256_store_u64_32(ia, gs_x256_sel_u64_32(m, i, gs_x256_zero_u64_32()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u16_32(ra); }
 }
@@ -30216,7 +30216,7 @@ GS_X256_F gs_x256_v_i32_32 gs_x256_gather_i32_i8_32(const void *p, int64_t n, gs
     int8_t ia[8];
     if (!gs_x256_any_32(m)) return gs_x256_zero_i32_32();
     gs_x256_store_i8_32(ia, gs_x256_sel_i8_32(m, i, gs_x256_zero_i8_32()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i32_32(ra); }
 }
@@ -30229,7 +30229,7 @@ GS_X256_F gs_x256_v_i32_32 gs_x256_gather_i32_u8_32(const void *p, int64_t n, gs
     uint8_t ia[8];
     if (!gs_x256_any_32(m)) return gs_x256_zero_i32_32();
     gs_x256_store_u8_32(ia, gs_x256_sel_u8_32(m, i, gs_x256_zero_u8_32()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i32_32(ra); }
 }
@@ -30242,7 +30242,7 @@ GS_X256_F gs_x256_v_i32_32 gs_x256_gather_i32_i16_32(const void *p, int64_t n, g
     int16_t ia[8];
     if (!gs_x256_any_32(m)) return gs_x256_zero_i32_32();
     gs_x256_store_i16_32(ia, gs_x256_sel_i16_32(m, i, gs_x256_zero_i16_32()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i32_32(ra); }
 }
@@ -30255,7 +30255,7 @@ GS_X256_F gs_x256_v_i32_32 gs_x256_gather_i32_u16_32(const void *p, int64_t n, g
     uint16_t ia[8];
     if (!gs_x256_any_32(m)) return gs_x256_zero_i32_32();
     gs_x256_store_u16_32(ia, gs_x256_sel_u16_32(m, i, gs_x256_zero_u16_32()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i32_32(ra); }
 }
@@ -30268,7 +30268,7 @@ GS_X256_F gs_x256_v_i32_32 gs_x256_gather_i32_i32_32(const void *p, int64_t n, g
     int32_t ia[8];
     if (!gs_x256_any_32(m)) return gs_x256_zero_i32_32();
     gs_x256_store_i32_32(ia, gs_x256_sel_i32_32(m, i, gs_x256_zero_i32_32()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i32_32(ra); }
 }
@@ -30281,7 +30281,7 @@ GS_X256_F gs_x256_v_i32_32 gs_x256_gather_i32_u32_32(const void *p, int64_t n, g
     uint32_t ia[8];
     if (!gs_x256_any_32(m)) return gs_x256_zero_i32_32();
     gs_x256_store_u32_32(ia, gs_x256_sel_u32_32(m, i, gs_x256_zero_u32_32()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i32_32(ra); }
 }
@@ -30294,7 +30294,7 @@ GS_X256_F gs_x256_v_i32_32 gs_x256_gather_i32_i64_32(const void *p, int64_t n, g
     int64_t ia[8];
     if (!gs_x256_any_32(m)) return gs_x256_zero_i32_32();
     gs_x256_store_i64_32(ia, gs_x256_sel_i64_32(m, i, gs_x256_zero_i64_32()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i32_32(ra); }
 }
@@ -30307,7 +30307,7 @@ GS_X256_F gs_x256_v_i32_32 gs_x256_gather_i32_u64_32(const void *p, int64_t n, g
     uint64_t ia[8];
     if (!gs_x256_any_32(m)) return gs_x256_zero_i32_32();
     gs_x256_store_u64_32(ia, gs_x256_sel_u64_32(m, i, gs_x256_zero_u64_32()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i32_32(ra); }
 }
@@ -30320,7 +30320,7 @@ GS_X256_F gs_x256_v_u32_32 gs_x256_gather_u32_i8_32(const void *p, int64_t n, gs
     int8_t ia[8];
     if (!gs_x256_any_32(m)) return gs_x256_zero_u32_32();
     gs_x256_store_i8_32(ia, gs_x256_sel_i8_32(m, i, gs_x256_zero_i8_32()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u32_32(ra); }
 }
@@ -30333,7 +30333,7 @@ GS_X256_F gs_x256_v_u32_32 gs_x256_gather_u32_u8_32(const void *p, int64_t n, gs
     uint8_t ia[8];
     if (!gs_x256_any_32(m)) return gs_x256_zero_u32_32();
     gs_x256_store_u8_32(ia, gs_x256_sel_u8_32(m, i, gs_x256_zero_u8_32()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u32_32(ra); }
 }
@@ -30346,7 +30346,7 @@ GS_X256_F gs_x256_v_u32_32 gs_x256_gather_u32_i16_32(const void *p, int64_t n, g
     int16_t ia[8];
     if (!gs_x256_any_32(m)) return gs_x256_zero_u32_32();
     gs_x256_store_i16_32(ia, gs_x256_sel_i16_32(m, i, gs_x256_zero_i16_32()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u32_32(ra); }
 }
@@ -30359,7 +30359,7 @@ GS_X256_F gs_x256_v_u32_32 gs_x256_gather_u32_u16_32(const void *p, int64_t n, g
     uint16_t ia[8];
     if (!gs_x256_any_32(m)) return gs_x256_zero_u32_32();
     gs_x256_store_u16_32(ia, gs_x256_sel_u16_32(m, i, gs_x256_zero_u16_32()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u32_32(ra); }
 }
@@ -30372,7 +30372,7 @@ GS_X256_F gs_x256_v_u32_32 gs_x256_gather_u32_i32_32(const void *p, int64_t n, g
     int32_t ia[8];
     if (!gs_x256_any_32(m)) return gs_x256_zero_u32_32();
     gs_x256_store_i32_32(ia, gs_x256_sel_i32_32(m, i, gs_x256_zero_i32_32()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u32_32(ra); }
 }
@@ -30385,7 +30385,7 @@ GS_X256_F gs_x256_v_u32_32 gs_x256_gather_u32_u32_32(const void *p, int64_t n, g
     uint32_t ia[8];
     if (!gs_x256_any_32(m)) return gs_x256_zero_u32_32();
     gs_x256_store_u32_32(ia, gs_x256_sel_u32_32(m, i, gs_x256_zero_u32_32()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u32_32(ra); }
 }
@@ -30398,7 +30398,7 @@ GS_X256_F gs_x256_v_u32_32 gs_x256_gather_u32_i64_32(const void *p, int64_t n, g
     int64_t ia[8];
     if (!gs_x256_any_32(m)) return gs_x256_zero_u32_32();
     gs_x256_store_i64_32(ia, gs_x256_sel_i64_32(m, i, gs_x256_zero_i64_32()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u32_32(ra); }
 }
@@ -30411,7 +30411,7 @@ GS_X256_F gs_x256_v_u32_32 gs_x256_gather_u32_u64_32(const void *p, int64_t n, g
     uint64_t ia[8];
     if (!gs_x256_any_32(m)) return gs_x256_zero_u32_32();
     gs_x256_store_u64_32(ia, gs_x256_sel_u64_32(m, i, gs_x256_zero_u64_32()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u32_32(ra); }
 }
@@ -30420,7 +30420,7 @@ GS_X256_F gs_x256_v_i64_32 gs_x256_gather_i64_i8_32(const void *p, int64_t n, gs
     int8_t ia[8];
     if (!gs_x256_any_32(m)) return gs_x256_zero_i64_32();
     gs_x256_store_i8_32(ia, gs_x256_sel_i8_32(m, i, gs_x256_zero_i8_32()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i64_32(ra); }
 }
@@ -30429,7 +30429,7 @@ GS_X256_F gs_x256_v_i64_32 gs_x256_gather_i64_u8_32(const void *p, int64_t n, gs
     uint8_t ia[8];
     if (!gs_x256_any_32(m)) return gs_x256_zero_i64_32();
     gs_x256_store_u8_32(ia, gs_x256_sel_u8_32(m, i, gs_x256_zero_u8_32()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i64_32(ra); }
 }
@@ -30438,7 +30438,7 @@ GS_X256_F gs_x256_v_i64_32 gs_x256_gather_i64_i16_32(const void *p, int64_t n, g
     int16_t ia[8];
     if (!gs_x256_any_32(m)) return gs_x256_zero_i64_32();
     gs_x256_store_i16_32(ia, gs_x256_sel_i16_32(m, i, gs_x256_zero_i16_32()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i64_32(ra); }
 }
@@ -30447,7 +30447,7 @@ GS_X256_F gs_x256_v_i64_32 gs_x256_gather_i64_u16_32(const void *p, int64_t n, g
     uint16_t ia[8];
     if (!gs_x256_any_32(m)) return gs_x256_zero_i64_32();
     gs_x256_store_u16_32(ia, gs_x256_sel_u16_32(m, i, gs_x256_zero_u16_32()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i64_32(ra); }
 }
@@ -30456,7 +30456,7 @@ GS_X256_F gs_x256_v_i64_32 gs_x256_gather_i64_i32_32(const void *p, int64_t n, g
     int32_t ia[8];
     if (!gs_x256_any_32(m)) return gs_x256_zero_i64_32();
     gs_x256_store_i32_32(ia, gs_x256_sel_i32_32(m, i, gs_x256_zero_i32_32()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i64_32(ra); }
 }
@@ -30465,7 +30465,7 @@ GS_X256_F gs_x256_v_i64_32 gs_x256_gather_i64_u32_32(const void *p, int64_t n, g
     uint32_t ia[8];
     if (!gs_x256_any_32(m)) return gs_x256_zero_i64_32();
     gs_x256_store_u32_32(ia, gs_x256_sel_u32_32(m, i, gs_x256_zero_u32_32()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i64_32(ra); }
 }
@@ -30474,7 +30474,7 @@ GS_X256_F gs_x256_v_i64_32 gs_x256_gather_i64_i64_32(const void *p, int64_t n, g
     int64_t ia[8];
     if (!gs_x256_any_32(m)) return gs_x256_zero_i64_32();
     gs_x256_store_i64_32(ia, gs_x256_sel_i64_32(m, i, gs_x256_zero_i64_32()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i64_32(ra); }
 }
@@ -30483,7 +30483,7 @@ GS_X256_F gs_x256_v_i64_32 gs_x256_gather_i64_u64_32(const void *p, int64_t n, g
     uint64_t ia[8];
     if (!gs_x256_any_32(m)) return gs_x256_zero_i64_32();
     gs_x256_store_u64_32(ia, gs_x256_sel_u64_32(m, i, gs_x256_zero_u64_32()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i64_32(ra); }
 }
@@ -30492,7 +30492,7 @@ GS_X256_F gs_x256_v_u64_32 gs_x256_gather_u64_i8_32(const void *p, int64_t n, gs
     int8_t ia[8];
     if (!gs_x256_any_32(m)) return gs_x256_zero_u64_32();
     gs_x256_store_i8_32(ia, gs_x256_sel_i8_32(m, i, gs_x256_zero_i8_32()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u64_32(ra); }
 }
@@ -30501,7 +30501,7 @@ GS_X256_F gs_x256_v_u64_32 gs_x256_gather_u64_u8_32(const void *p, int64_t n, gs
     uint8_t ia[8];
     if (!gs_x256_any_32(m)) return gs_x256_zero_u64_32();
     gs_x256_store_u8_32(ia, gs_x256_sel_u8_32(m, i, gs_x256_zero_u8_32()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u64_32(ra); }
 }
@@ -30510,7 +30510,7 @@ GS_X256_F gs_x256_v_u64_32 gs_x256_gather_u64_i16_32(const void *p, int64_t n, g
     int16_t ia[8];
     if (!gs_x256_any_32(m)) return gs_x256_zero_u64_32();
     gs_x256_store_i16_32(ia, gs_x256_sel_i16_32(m, i, gs_x256_zero_i16_32()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u64_32(ra); }
 }
@@ -30519,7 +30519,7 @@ GS_X256_F gs_x256_v_u64_32 gs_x256_gather_u64_u16_32(const void *p, int64_t n, g
     uint16_t ia[8];
     if (!gs_x256_any_32(m)) return gs_x256_zero_u64_32();
     gs_x256_store_u16_32(ia, gs_x256_sel_u16_32(m, i, gs_x256_zero_u16_32()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u64_32(ra); }
 }
@@ -30528,7 +30528,7 @@ GS_X256_F gs_x256_v_u64_32 gs_x256_gather_u64_i32_32(const void *p, int64_t n, g
     int32_t ia[8];
     if (!gs_x256_any_32(m)) return gs_x256_zero_u64_32();
     gs_x256_store_i32_32(ia, gs_x256_sel_i32_32(m, i, gs_x256_zero_i32_32()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u64_32(ra); }
 }
@@ -30537,7 +30537,7 @@ GS_X256_F gs_x256_v_u64_32 gs_x256_gather_u64_u32_32(const void *p, int64_t n, g
     uint32_t ia[8];
     if (!gs_x256_any_32(m)) return gs_x256_zero_u64_32();
     gs_x256_store_u32_32(ia, gs_x256_sel_u32_32(m, i, gs_x256_zero_u32_32()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u64_32(ra); }
 }
@@ -30546,7 +30546,7 @@ GS_X256_F gs_x256_v_u64_32 gs_x256_gather_u64_i64_32(const void *p, int64_t n, g
     int64_t ia[8];
     if (!gs_x256_any_32(m)) return gs_x256_zero_u64_32();
     gs_x256_store_i64_32(ia, gs_x256_sel_i64_32(m, i, gs_x256_zero_i64_32()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u64_32(ra); }
 }
@@ -30555,7 +30555,7 @@ GS_X256_F gs_x256_v_u64_32 gs_x256_gather_u64_u64_32(const void *p, int64_t n, g
     uint64_t ia[8];
     if (!gs_x256_any_32(m)) return gs_x256_zero_u64_32();
     gs_x256_store_u64_32(ia, gs_x256_sel_u64_32(m, i, gs_x256_zero_u64_32()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u64_32(ra); }
 }
@@ -30568,7 +30568,7 @@ GS_X256_F gs_x256_v_f32_32 gs_x256_gather_f32_i8_32(const void *p, int64_t n, gs
     int8_t ia[8];
     if (!gs_x256_any_32(m)) return gs_x256_zero_f32_32();
     gs_x256_store_i8_32(ia, gs_x256_sel_i8_32(m, i, gs_x256_zero_i8_32()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const float *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_f32_32(ra); }
 }
@@ -30581,7 +30581,7 @@ GS_X256_F gs_x256_v_f32_32 gs_x256_gather_f32_u8_32(const void *p, int64_t n, gs
     uint8_t ia[8];
     if (!gs_x256_any_32(m)) return gs_x256_zero_f32_32();
     gs_x256_store_u8_32(ia, gs_x256_sel_u8_32(m, i, gs_x256_zero_u8_32()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const float *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_f32_32(ra); }
 }
@@ -30594,7 +30594,7 @@ GS_X256_F gs_x256_v_f32_32 gs_x256_gather_f32_i16_32(const void *p, int64_t n, g
     int16_t ia[8];
     if (!gs_x256_any_32(m)) return gs_x256_zero_f32_32();
     gs_x256_store_i16_32(ia, gs_x256_sel_i16_32(m, i, gs_x256_zero_i16_32()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const float *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_f32_32(ra); }
 }
@@ -30607,7 +30607,7 @@ GS_X256_F gs_x256_v_f32_32 gs_x256_gather_f32_u16_32(const void *p, int64_t n, g
     uint16_t ia[8];
     if (!gs_x256_any_32(m)) return gs_x256_zero_f32_32();
     gs_x256_store_u16_32(ia, gs_x256_sel_u16_32(m, i, gs_x256_zero_u16_32()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const float *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_f32_32(ra); }
 }
@@ -30620,7 +30620,7 @@ GS_X256_F gs_x256_v_f32_32 gs_x256_gather_f32_i32_32(const void *p, int64_t n, g
     int32_t ia[8];
     if (!gs_x256_any_32(m)) return gs_x256_zero_f32_32();
     gs_x256_store_i32_32(ia, gs_x256_sel_i32_32(m, i, gs_x256_zero_i32_32()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const float *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_f32_32(ra); }
 }
@@ -30633,7 +30633,7 @@ GS_X256_F gs_x256_v_f32_32 gs_x256_gather_f32_u32_32(const void *p, int64_t n, g
     uint32_t ia[8];
     if (!gs_x256_any_32(m)) return gs_x256_zero_f32_32();
     gs_x256_store_u32_32(ia, gs_x256_sel_u32_32(m, i, gs_x256_zero_u32_32()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const float *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_f32_32(ra); }
 }
@@ -30646,7 +30646,7 @@ GS_X256_F gs_x256_v_f32_32 gs_x256_gather_f32_i64_32(const void *p, int64_t n, g
     int64_t ia[8];
     if (!gs_x256_any_32(m)) return gs_x256_zero_f32_32();
     gs_x256_store_i64_32(ia, gs_x256_sel_i64_32(m, i, gs_x256_zero_i64_32()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const float *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_f32_32(ra); }
 }
@@ -30659,7 +30659,7 @@ GS_X256_F gs_x256_v_f32_32 gs_x256_gather_f32_u64_32(const void *p, int64_t n, g
     uint64_t ia[8];
     if (!gs_x256_any_32(m)) return gs_x256_zero_f32_32();
     gs_x256_store_u64_32(ia, gs_x256_sel_u64_32(m, i, gs_x256_zero_u64_32()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const float *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_f32_32(ra); }
 }
@@ -30668,7 +30668,7 @@ GS_X256_F gs_x256_v_f64_32 gs_x256_gather_f64_i8_32(const void *p, int64_t n, gs
     int8_t ia[8];
     if (!gs_x256_any_32(m)) return gs_x256_zero_f64_32();
     gs_x256_store_i8_32(ia, gs_x256_sel_i8_32(m, i, gs_x256_zero_i8_32()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const double *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_f64_32(ra); }
 }
@@ -30677,7 +30677,7 @@ GS_X256_F gs_x256_v_f64_32 gs_x256_gather_f64_u8_32(const void *p, int64_t n, gs
     uint8_t ia[8];
     if (!gs_x256_any_32(m)) return gs_x256_zero_f64_32();
     gs_x256_store_u8_32(ia, gs_x256_sel_u8_32(m, i, gs_x256_zero_u8_32()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const double *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_f64_32(ra); }
 }
@@ -30686,7 +30686,7 @@ GS_X256_F gs_x256_v_f64_32 gs_x256_gather_f64_i16_32(const void *p, int64_t n, g
     int16_t ia[8];
     if (!gs_x256_any_32(m)) return gs_x256_zero_f64_32();
     gs_x256_store_i16_32(ia, gs_x256_sel_i16_32(m, i, gs_x256_zero_i16_32()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const double *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_f64_32(ra); }
 }
@@ -30695,7 +30695,7 @@ GS_X256_F gs_x256_v_f64_32 gs_x256_gather_f64_u16_32(const void *p, int64_t n, g
     uint16_t ia[8];
     if (!gs_x256_any_32(m)) return gs_x256_zero_f64_32();
     gs_x256_store_u16_32(ia, gs_x256_sel_u16_32(m, i, gs_x256_zero_u16_32()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const double *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_f64_32(ra); }
 }
@@ -30704,7 +30704,7 @@ GS_X256_F gs_x256_v_f64_32 gs_x256_gather_f64_i32_32(const void *p, int64_t n, g
     int32_t ia[8];
     if (!gs_x256_any_32(m)) return gs_x256_zero_f64_32();
     gs_x256_store_i32_32(ia, gs_x256_sel_i32_32(m, i, gs_x256_zero_i32_32()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const double *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_f64_32(ra); }
 }
@@ -30713,7 +30713,7 @@ GS_X256_F gs_x256_v_f64_32 gs_x256_gather_f64_u32_32(const void *p, int64_t n, g
     uint32_t ia[8];
     if (!gs_x256_any_32(m)) return gs_x256_zero_f64_32();
     gs_x256_store_u32_32(ia, gs_x256_sel_u32_32(m, i, gs_x256_zero_u32_32()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const double *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_f64_32(ra); }
 }
@@ -30722,7 +30722,7 @@ GS_X256_F gs_x256_v_f64_32 gs_x256_gather_f64_i64_32(const void *p, int64_t n, g
     int64_t ia[8];
     if (!gs_x256_any_32(m)) return gs_x256_zero_f64_32();
     gs_x256_store_i64_32(ia, gs_x256_sel_i64_32(m, i, gs_x256_zero_i64_32()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const double *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_f64_32(ra); }
 }
@@ -30731,7 +30731,7 @@ GS_X256_F gs_x256_v_f64_32 gs_x256_gather_f64_u64_32(const void *p, int64_t n, g
     uint64_t ia[8];
     if (!gs_x256_any_32(m)) return gs_x256_zero_f64_32();
     gs_x256_store_u64_32(ia, gs_x256_sel_u64_32(m, i, gs_x256_zero_u64_32()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const double *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_f64_32(ra); }
 }
@@ -33768,7 +33768,7 @@ GS_X256_F gs_x256_v_i8_64 gs_x256_gather_i8_i8_64(const void *p, int64_t n, gs_x
     int8_t ia[4];
     if (!gs_x256_any_64(m)) return gs_x256_zero_i8_64();
     gs_x256_store_i8_64(ia, gs_x256_sel_i8_64(m, i, gs_x256_zero_i8_64()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const int8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i8_64(ra); }
 }
@@ -33777,7 +33777,7 @@ GS_X256_F gs_x256_v_i8_64 gs_x256_gather_i8_u8_64(const void *p, int64_t n, gs_x
     uint8_t ia[4];
     if (!gs_x256_any_64(m)) return gs_x256_zero_i8_64();
     gs_x256_store_u8_64(ia, gs_x256_sel_u8_64(m, i, gs_x256_zero_u8_64()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const int8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i8_64(ra); }
 }
@@ -33786,7 +33786,7 @@ GS_X256_F gs_x256_v_i8_64 gs_x256_gather_i8_i16_64(const void *p, int64_t n, gs_
     int16_t ia[4];
     if (!gs_x256_any_64(m)) return gs_x256_zero_i8_64();
     gs_x256_store_i16_64(ia, gs_x256_sel_i16_64(m, i, gs_x256_zero_i16_64()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const int8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i8_64(ra); }
 }
@@ -33795,7 +33795,7 @@ GS_X256_F gs_x256_v_i8_64 gs_x256_gather_i8_u16_64(const void *p, int64_t n, gs_
     uint16_t ia[4];
     if (!gs_x256_any_64(m)) return gs_x256_zero_i8_64();
     gs_x256_store_u16_64(ia, gs_x256_sel_u16_64(m, i, gs_x256_zero_u16_64()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const int8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i8_64(ra); }
 }
@@ -33804,7 +33804,7 @@ GS_X256_F gs_x256_v_i8_64 gs_x256_gather_i8_i32_64(const void *p, int64_t n, gs_
     int32_t ia[4];
     if (!gs_x256_any_64(m)) return gs_x256_zero_i8_64();
     gs_x256_store_i32_64(ia, gs_x256_sel_i32_64(m, i, gs_x256_zero_i32_64()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const int8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i8_64(ra); }
 }
@@ -33813,7 +33813,7 @@ GS_X256_F gs_x256_v_i8_64 gs_x256_gather_i8_u32_64(const void *p, int64_t n, gs_
     uint32_t ia[4];
     if (!gs_x256_any_64(m)) return gs_x256_zero_i8_64();
     gs_x256_store_u32_64(ia, gs_x256_sel_u32_64(m, i, gs_x256_zero_u32_64()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const int8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i8_64(ra); }
 }
@@ -33822,7 +33822,7 @@ GS_X256_F gs_x256_v_i8_64 gs_x256_gather_i8_i64_64(const void *p, int64_t n, gs_
     int64_t ia[4];
     if (!gs_x256_any_64(m)) return gs_x256_zero_i8_64();
     gs_x256_store_i64_64(ia, gs_x256_sel_i64_64(m, i, gs_x256_zero_i64_64()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const int8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i8_64(ra); }
 }
@@ -33831,7 +33831,7 @@ GS_X256_F gs_x256_v_i8_64 gs_x256_gather_i8_u64_64(const void *p, int64_t n, gs_
     uint64_t ia[4];
     if (!gs_x256_any_64(m)) return gs_x256_zero_i8_64();
     gs_x256_store_u64_64(ia, gs_x256_sel_u64_64(m, i, gs_x256_zero_u64_64()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const int8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i8_64(ra); }
 }
@@ -33840,7 +33840,7 @@ GS_X256_F gs_x256_v_u8_64 gs_x256_gather_u8_i8_64(const void *p, int64_t n, gs_x
     int8_t ia[4];
     if (!gs_x256_any_64(m)) return gs_x256_zero_u8_64();
     gs_x256_store_i8_64(ia, gs_x256_sel_i8_64(m, i, gs_x256_zero_i8_64()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const uint8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u8_64(ra); }
 }
@@ -33849,7 +33849,7 @@ GS_X256_F gs_x256_v_u8_64 gs_x256_gather_u8_u8_64(const void *p, int64_t n, gs_x
     uint8_t ia[4];
     if (!gs_x256_any_64(m)) return gs_x256_zero_u8_64();
     gs_x256_store_u8_64(ia, gs_x256_sel_u8_64(m, i, gs_x256_zero_u8_64()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const uint8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u8_64(ra); }
 }
@@ -33858,7 +33858,7 @@ GS_X256_F gs_x256_v_u8_64 gs_x256_gather_u8_i16_64(const void *p, int64_t n, gs_
     int16_t ia[4];
     if (!gs_x256_any_64(m)) return gs_x256_zero_u8_64();
     gs_x256_store_i16_64(ia, gs_x256_sel_i16_64(m, i, gs_x256_zero_i16_64()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const uint8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u8_64(ra); }
 }
@@ -33867,7 +33867,7 @@ GS_X256_F gs_x256_v_u8_64 gs_x256_gather_u8_u16_64(const void *p, int64_t n, gs_
     uint16_t ia[4];
     if (!gs_x256_any_64(m)) return gs_x256_zero_u8_64();
     gs_x256_store_u16_64(ia, gs_x256_sel_u16_64(m, i, gs_x256_zero_u16_64()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const uint8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u8_64(ra); }
 }
@@ -33876,7 +33876,7 @@ GS_X256_F gs_x256_v_u8_64 gs_x256_gather_u8_i32_64(const void *p, int64_t n, gs_
     int32_t ia[4];
     if (!gs_x256_any_64(m)) return gs_x256_zero_u8_64();
     gs_x256_store_i32_64(ia, gs_x256_sel_i32_64(m, i, gs_x256_zero_i32_64()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const uint8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u8_64(ra); }
 }
@@ -33885,7 +33885,7 @@ GS_X256_F gs_x256_v_u8_64 gs_x256_gather_u8_u32_64(const void *p, int64_t n, gs_
     uint32_t ia[4];
     if (!gs_x256_any_64(m)) return gs_x256_zero_u8_64();
     gs_x256_store_u32_64(ia, gs_x256_sel_u32_64(m, i, gs_x256_zero_u32_64()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const uint8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u8_64(ra); }
 }
@@ -33894,7 +33894,7 @@ GS_X256_F gs_x256_v_u8_64 gs_x256_gather_u8_i64_64(const void *p, int64_t n, gs_
     int64_t ia[4];
     if (!gs_x256_any_64(m)) return gs_x256_zero_u8_64();
     gs_x256_store_i64_64(ia, gs_x256_sel_i64_64(m, i, gs_x256_zero_i64_64()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const uint8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u8_64(ra); }
 }
@@ -33903,7 +33903,7 @@ GS_X256_F gs_x256_v_u8_64 gs_x256_gather_u8_u64_64(const void *p, int64_t n, gs_
     uint64_t ia[4];
     if (!gs_x256_any_64(m)) return gs_x256_zero_u8_64();
     gs_x256_store_u64_64(ia, gs_x256_sel_u64_64(m, i, gs_x256_zero_u64_64()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const uint8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u8_64(ra); }
 }
@@ -33912,7 +33912,7 @@ GS_X256_F gs_x256_v_i16_64 gs_x256_gather_i16_i8_64(const void *p, int64_t n, gs
     int8_t ia[4];
     if (!gs_x256_any_64(m)) return gs_x256_zero_i16_64();
     gs_x256_store_i8_64(ia, gs_x256_sel_i8_64(m, i, gs_x256_zero_i8_64()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const int16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i16_64(ra); }
 }
@@ -33921,7 +33921,7 @@ GS_X256_F gs_x256_v_i16_64 gs_x256_gather_i16_u8_64(const void *p, int64_t n, gs
     uint8_t ia[4];
     if (!gs_x256_any_64(m)) return gs_x256_zero_i16_64();
     gs_x256_store_u8_64(ia, gs_x256_sel_u8_64(m, i, gs_x256_zero_u8_64()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const int16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i16_64(ra); }
 }
@@ -33930,7 +33930,7 @@ GS_X256_F gs_x256_v_i16_64 gs_x256_gather_i16_i16_64(const void *p, int64_t n, g
     int16_t ia[4];
     if (!gs_x256_any_64(m)) return gs_x256_zero_i16_64();
     gs_x256_store_i16_64(ia, gs_x256_sel_i16_64(m, i, gs_x256_zero_i16_64()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const int16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i16_64(ra); }
 }
@@ -33939,7 +33939,7 @@ GS_X256_F gs_x256_v_i16_64 gs_x256_gather_i16_u16_64(const void *p, int64_t n, g
     uint16_t ia[4];
     if (!gs_x256_any_64(m)) return gs_x256_zero_i16_64();
     gs_x256_store_u16_64(ia, gs_x256_sel_u16_64(m, i, gs_x256_zero_u16_64()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const int16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i16_64(ra); }
 }
@@ -33948,7 +33948,7 @@ GS_X256_F gs_x256_v_i16_64 gs_x256_gather_i16_i32_64(const void *p, int64_t n, g
     int32_t ia[4];
     if (!gs_x256_any_64(m)) return gs_x256_zero_i16_64();
     gs_x256_store_i32_64(ia, gs_x256_sel_i32_64(m, i, gs_x256_zero_i32_64()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const int16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i16_64(ra); }
 }
@@ -33957,7 +33957,7 @@ GS_X256_F gs_x256_v_i16_64 gs_x256_gather_i16_u32_64(const void *p, int64_t n, g
     uint32_t ia[4];
     if (!gs_x256_any_64(m)) return gs_x256_zero_i16_64();
     gs_x256_store_u32_64(ia, gs_x256_sel_u32_64(m, i, gs_x256_zero_u32_64()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const int16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i16_64(ra); }
 }
@@ -33966,7 +33966,7 @@ GS_X256_F gs_x256_v_i16_64 gs_x256_gather_i16_i64_64(const void *p, int64_t n, g
     int64_t ia[4];
     if (!gs_x256_any_64(m)) return gs_x256_zero_i16_64();
     gs_x256_store_i64_64(ia, gs_x256_sel_i64_64(m, i, gs_x256_zero_i64_64()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const int16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i16_64(ra); }
 }
@@ -33975,7 +33975,7 @@ GS_X256_F gs_x256_v_i16_64 gs_x256_gather_i16_u64_64(const void *p, int64_t n, g
     uint64_t ia[4];
     if (!gs_x256_any_64(m)) return gs_x256_zero_i16_64();
     gs_x256_store_u64_64(ia, gs_x256_sel_u64_64(m, i, gs_x256_zero_u64_64()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const int16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i16_64(ra); }
 }
@@ -33984,7 +33984,7 @@ GS_X256_F gs_x256_v_u16_64 gs_x256_gather_u16_i8_64(const void *p, int64_t n, gs
     int8_t ia[4];
     if (!gs_x256_any_64(m)) return gs_x256_zero_u16_64();
     gs_x256_store_i8_64(ia, gs_x256_sel_i8_64(m, i, gs_x256_zero_i8_64()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const uint16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u16_64(ra); }
 }
@@ -33993,7 +33993,7 @@ GS_X256_F gs_x256_v_u16_64 gs_x256_gather_u16_u8_64(const void *p, int64_t n, gs
     uint8_t ia[4];
     if (!gs_x256_any_64(m)) return gs_x256_zero_u16_64();
     gs_x256_store_u8_64(ia, gs_x256_sel_u8_64(m, i, gs_x256_zero_u8_64()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const uint16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u16_64(ra); }
 }
@@ -34002,7 +34002,7 @@ GS_X256_F gs_x256_v_u16_64 gs_x256_gather_u16_i16_64(const void *p, int64_t n, g
     int16_t ia[4];
     if (!gs_x256_any_64(m)) return gs_x256_zero_u16_64();
     gs_x256_store_i16_64(ia, gs_x256_sel_i16_64(m, i, gs_x256_zero_i16_64()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const uint16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u16_64(ra); }
 }
@@ -34011,7 +34011,7 @@ GS_X256_F gs_x256_v_u16_64 gs_x256_gather_u16_u16_64(const void *p, int64_t n, g
     uint16_t ia[4];
     if (!gs_x256_any_64(m)) return gs_x256_zero_u16_64();
     gs_x256_store_u16_64(ia, gs_x256_sel_u16_64(m, i, gs_x256_zero_u16_64()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const uint16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u16_64(ra); }
 }
@@ -34020,7 +34020,7 @@ GS_X256_F gs_x256_v_u16_64 gs_x256_gather_u16_i32_64(const void *p, int64_t n, g
     int32_t ia[4];
     if (!gs_x256_any_64(m)) return gs_x256_zero_u16_64();
     gs_x256_store_i32_64(ia, gs_x256_sel_i32_64(m, i, gs_x256_zero_i32_64()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const uint16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u16_64(ra); }
 }
@@ -34029,7 +34029,7 @@ GS_X256_F gs_x256_v_u16_64 gs_x256_gather_u16_u32_64(const void *p, int64_t n, g
     uint32_t ia[4];
     if (!gs_x256_any_64(m)) return gs_x256_zero_u16_64();
     gs_x256_store_u32_64(ia, gs_x256_sel_u32_64(m, i, gs_x256_zero_u32_64()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const uint16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u16_64(ra); }
 }
@@ -34038,7 +34038,7 @@ GS_X256_F gs_x256_v_u16_64 gs_x256_gather_u16_i64_64(const void *p, int64_t n, g
     int64_t ia[4];
     if (!gs_x256_any_64(m)) return gs_x256_zero_u16_64();
     gs_x256_store_i64_64(ia, gs_x256_sel_i64_64(m, i, gs_x256_zero_i64_64()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const uint16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u16_64(ra); }
 }
@@ -34047,7 +34047,7 @@ GS_X256_F gs_x256_v_u16_64 gs_x256_gather_u16_u64_64(const void *p, int64_t n, g
     uint64_t ia[4];
     if (!gs_x256_any_64(m)) return gs_x256_zero_u16_64();
     gs_x256_store_u64_64(ia, gs_x256_sel_u64_64(m, i, gs_x256_zero_u64_64()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const uint16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u16_64(ra); }
 }
@@ -34056,7 +34056,7 @@ GS_X256_F gs_x256_v_i32_64 gs_x256_gather_i32_i8_64(const void *p, int64_t n, gs
     int8_t ia[4];
     if (!gs_x256_any_64(m)) return gs_x256_zero_i32_64();
     gs_x256_store_i8_64(ia, gs_x256_sel_i8_64(m, i, gs_x256_zero_i8_64()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const int32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i32_64(ra); }
 }
@@ -34065,7 +34065,7 @@ GS_X256_F gs_x256_v_i32_64 gs_x256_gather_i32_u8_64(const void *p, int64_t n, gs
     uint8_t ia[4];
     if (!gs_x256_any_64(m)) return gs_x256_zero_i32_64();
     gs_x256_store_u8_64(ia, gs_x256_sel_u8_64(m, i, gs_x256_zero_u8_64()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const int32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i32_64(ra); }
 }
@@ -34074,7 +34074,7 @@ GS_X256_F gs_x256_v_i32_64 gs_x256_gather_i32_i16_64(const void *p, int64_t n, g
     int16_t ia[4];
     if (!gs_x256_any_64(m)) return gs_x256_zero_i32_64();
     gs_x256_store_i16_64(ia, gs_x256_sel_i16_64(m, i, gs_x256_zero_i16_64()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const int32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i32_64(ra); }
 }
@@ -34083,7 +34083,7 @@ GS_X256_F gs_x256_v_i32_64 gs_x256_gather_i32_u16_64(const void *p, int64_t n, g
     uint16_t ia[4];
     if (!gs_x256_any_64(m)) return gs_x256_zero_i32_64();
     gs_x256_store_u16_64(ia, gs_x256_sel_u16_64(m, i, gs_x256_zero_u16_64()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const int32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i32_64(ra); }
 }
@@ -34092,7 +34092,7 @@ GS_X256_F gs_x256_v_i32_64 gs_x256_gather_i32_i32_64(const void *p, int64_t n, g
     int32_t ia[4];
     if (!gs_x256_any_64(m)) return gs_x256_zero_i32_64();
     gs_x256_store_i32_64(ia, gs_x256_sel_i32_64(m, i, gs_x256_zero_i32_64()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const int32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i32_64(ra); }
 }
@@ -34101,7 +34101,7 @@ GS_X256_F gs_x256_v_i32_64 gs_x256_gather_i32_u32_64(const void *p, int64_t n, g
     uint32_t ia[4];
     if (!gs_x256_any_64(m)) return gs_x256_zero_i32_64();
     gs_x256_store_u32_64(ia, gs_x256_sel_u32_64(m, i, gs_x256_zero_u32_64()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const int32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i32_64(ra); }
 }
@@ -34110,7 +34110,7 @@ GS_X256_F gs_x256_v_i32_64 gs_x256_gather_i32_i64_64(const void *p, int64_t n, g
     int64_t ia[4];
     if (!gs_x256_any_64(m)) return gs_x256_zero_i32_64();
     gs_x256_store_i64_64(ia, gs_x256_sel_i64_64(m, i, gs_x256_zero_i64_64()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const int32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i32_64(ra); }
 }
@@ -34119,7 +34119,7 @@ GS_X256_F gs_x256_v_i32_64 gs_x256_gather_i32_u64_64(const void *p, int64_t n, g
     uint64_t ia[4];
     if (!gs_x256_any_64(m)) return gs_x256_zero_i32_64();
     gs_x256_store_u64_64(ia, gs_x256_sel_u64_64(m, i, gs_x256_zero_u64_64()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const int32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i32_64(ra); }
 }
@@ -34128,7 +34128,7 @@ GS_X256_F gs_x256_v_u32_64 gs_x256_gather_u32_i8_64(const void *p, int64_t n, gs
     int8_t ia[4];
     if (!gs_x256_any_64(m)) return gs_x256_zero_u32_64();
     gs_x256_store_i8_64(ia, gs_x256_sel_i8_64(m, i, gs_x256_zero_i8_64()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const uint32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u32_64(ra); }
 }
@@ -34137,7 +34137,7 @@ GS_X256_F gs_x256_v_u32_64 gs_x256_gather_u32_u8_64(const void *p, int64_t n, gs
     uint8_t ia[4];
     if (!gs_x256_any_64(m)) return gs_x256_zero_u32_64();
     gs_x256_store_u8_64(ia, gs_x256_sel_u8_64(m, i, gs_x256_zero_u8_64()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const uint32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u32_64(ra); }
 }
@@ -34146,7 +34146,7 @@ GS_X256_F gs_x256_v_u32_64 gs_x256_gather_u32_i16_64(const void *p, int64_t n, g
     int16_t ia[4];
     if (!gs_x256_any_64(m)) return gs_x256_zero_u32_64();
     gs_x256_store_i16_64(ia, gs_x256_sel_i16_64(m, i, gs_x256_zero_i16_64()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const uint32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u32_64(ra); }
 }
@@ -34155,7 +34155,7 @@ GS_X256_F gs_x256_v_u32_64 gs_x256_gather_u32_u16_64(const void *p, int64_t n, g
     uint16_t ia[4];
     if (!gs_x256_any_64(m)) return gs_x256_zero_u32_64();
     gs_x256_store_u16_64(ia, gs_x256_sel_u16_64(m, i, gs_x256_zero_u16_64()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const uint32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u32_64(ra); }
 }
@@ -34164,7 +34164,7 @@ GS_X256_F gs_x256_v_u32_64 gs_x256_gather_u32_i32_64(const void *p, int64_t n, g
     int32_t ia[4];
     if (!gs_x256_any_64(m)) return gs_x256_zero_u32_64();
     gs_x256_store_i32_64(ia, gs_x256_sel_i32_64(m, i, gs_x256_zero_i32_64()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const uint32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u32_64(ra); }
 }
@@ -34173,7 +34173,7 @@ GS_X256_F gs_x256_v_u32_64 gs_x256_gather_u32_u32_64(const void *p, int64_t n, g
     uint32_t ia[4];
     if (!gs_x256_any_64(m)) return gs_x256_zero_u32_64();
     gs_x256_store_u32_64(ia, gs_x256_sel_u32_64(m, i, gs_x256_zero_u32_64()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const uint32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u32_64(ra); }
 }
@@ -34182,7 +34182,7 @@ GS_X256_F gs_x256_v_u32_64 gs_x256_gather_u32_i64_64(const void *p, int64_t n, g
     int64_t ia[4];
     if (!gs_x256_any_64(m)) return gs_x256_zero_u32_64();
     gs_x256_store_i64_64(ia, gs_x256_sel_i64_64(m, i, gs_x256_zero_i64_64()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const uint32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u32_64(ra); }
 }
@@ -34191,7 +34191,7 @@ GS_X256_F gs_x256_v_u32_64 gs_x256_gather_u32_u64_64(const void *p, int64_t n, g
     uint64_t ia[4];
     if (!gs_x256_any_64(m)) return gs_x256_zero_u32_64();
     gs_x256_store_u64_64(ia, gs_x256_sel_u64_64(m, i, gs_x256_zero_u64_64()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const uint32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u32_64(ra); }
 }
@@ -34204,7 +34204,7 @@ GS_X256_F gs_x256_v_i64_64 gs_x256_gather_i64_i8_64(const void *p, int64_t n, gs
     int8_t ia[4];
     if (!gs_x256_any_64(m)) return gs_x256_zero_i64_64();
     gs_x256_store_i8_64(ia, gs_x256_sel_i8_64(m, i, gs_x256_zero_i8_64()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const int64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i64_64(ra); }
 }
@@ -34217,7 +34217,7 @@ GS_X256_F gs_x256_v_i64_64 gs_x256_gather_i64_u8_64(const void *p, int64_t n, gs
     uint8_t ia[4];
     if (!gs_x256_any_64(m)) return gs_x256_zero_i64_64();
     gs_x256_store_u8_64(ia, gs_x256_sel_u8_64(m, i, gs_x256_zero_u8_64()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const int64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i64_64(ra); }
 }
@@ -34230,7 +34230,7 @@ GS_X256_F gs_x256_v_i64_64 gs_x256_gather_i64_i16_64(const void *p, int64_t n, g
     int16_t ia[4];
     if (!gs_x256_any_64(m)) return gs_x256_zero_i64_64();
     gs_x256_store_i16_64(ia, gs_x256_sel_i16_64(m, i, gs_x256_zero_i16_64()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const int64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i64_64(ra); }
 }
@@ -34243,7 +34243,7 @@ GS_X256_F gs_x256_v_i64_64 gs_x256_gather_i64_u16_64(const void *p, int64_t n, g
     uint16_t ia[4];
     if (!gs_x256_any_64(m)) return gs_x256_zero_i64_64();
     gs_x256_store_u16_64(ia, gs_x256_sel_u16_64(m, i, gs_x256_zero_u16_64()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const int64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i64_64(ra); }
 }
@@ -34256,7 +34256,7 @@ GS_X256_F gs_x256_v_i64_64 gs_x256_gather_i64_i32_64(const void *p, int64_t n, g
     int32_t ia[4];
     if (!gs_x256_any_64(m)) return gs_x256_zero_i64_64();
     gs_x256_store_i32_64(ia, gs_x256_sel_i32_64(m, i, gs_x256_zero_i32_64()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const int64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i64_64(ra); }
 }
@@ -34269,7 +34269,7 @@ GS_X256_F gs_x256_v_i64_64 gs_x256_gather_i64_u32_64(const void *p, int64_t n, g
     uint32_t ia[4];
     if (!gs_x256_any_64(m)) return gs_x256_zero_i64_64();
     gs_x256_store_u32_64(ia, gs_x256_sel_u32_64(m, i, gs_x256_zero_u32_64()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const int64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i64_64(ra); }
 }
@@ -34282,7 +34282,7 @@ GS_X256_F gs_x256_v_i64_64 gs_x256_gather_i64_i64_64(const void *p, int64_t n, g
     int64_t ia[4];
     if (!gs_x256_any_64(m)) return gs_x256_zero_i64_64();
     gs_x256_store_i64_64(ia, gs_x256_sel_i64_64(m, i, gs_x256_zero_i64_64()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const int64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i64_64(ra); }
 }
@@ -34295,7 +34295,7 @@ GS_X256_F gs_x256_v_i64_64 gs_x256_gather_i64_u64_64(const void *p, int64_t n, g
     uint64_t ia[4];
     if (!gs_x256_any_64(m)) return gs_x256_zero_i64_64();
     gs_x256_store_u64_64(ia, gs_x256_sel_u64_64(m, i, gs_x256_zero_u64_64()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const int64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_i64_64(ra); }
 }
@@ -34308,7 +34308,7 @@ GS_X256_F gs_x256_v_u64_64 gs_x256_gather_u64_i8_64(const void *p, int64_t n, gs
     int8_t ia[4];
     if (!gs_x256_any_64(m)) return gs_x256_zero_u64_64();
     gs_x256_store_i8_64(ia, gs_x256_sel_i8_64(m, i, gs_x256_zero_i8_64()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const uint64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u64_64(ra); }
 }
@@ -34321,7 +34321,7 @@ GS_X256_F gs_x256_v_u64_64 gs_x256_gather_u64_u8_64(const void *p, int64_t n, gs
     uint8_t ia[4];
     if (!gs_x256_any_64(m)) return gs_x256_zero_u64_64();
     gs_x256_store_u8_64(ia, gs_x256_sel_u8_64(m, i, gs_x256_zero_u8_64()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const uint64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u64_64(ra); }
 }
@@ -34334,7 +34334,7 @@ GS_X256_F gs_x256_v_u64_64 gs_x256_gather_u64_i16_64(const void *p, int64_t n, g
     int16_t ia[4];
     if (!gs_x256_any_64(m)) return gs_x256_zero_u64_64();
     gs_x256_store_i16_64(ia, gs_x256_sel_i16_64(m, i, gs_x256_zero_i16_64()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const uint64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u64_64(ra); }
 }
@@ -34347,7 +34347,7 @@ GS_X256_F gs_x256_v_u64_64 gs_x256_gather_u64_u16_64(const void *p, int64_t n, g
     uint16_t ia[4];
     if (!gs_x256_any_64(m)) return gs_x256_zero_u64_64();
     gs_x256_store_u16_64(ia, gs_x256_sel_u16_64(m, i, gs_x256_zero_u16_64()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const uint64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u64_64(ra); }
 }
@@ -34360,7 +34360,7 @@ GS_X256_F gs_x256_v_u64_64 gs_x256_gather_u64_i32_64(const void *p, int64_t n, g
     int32_t ia[4];
     if (!gs_x256_any_64(m)) return gs_x256_zero_u64_64();
     gs_x256_store_i32_64(ia, gs_x256_sel_i32_64(m, i, gs_x256_zero_i32_64()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const uint64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u64_64(ra); }
 }
@@ -34373,7 +34373,7 @@ GS_X256_F gs_x256_v_u64_64 gs_x256_gather_u64_u32_64(const void *p, int64_t n, g
     uint32_t ia[4];
     if (!gs_x256_any_64(m)) return gs_x256_zero_u64_64();
     gs_x256_store_u32_64(ia, gs_x256_sel_u32_64(m, i, gs_x256_zero_u32_64()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const uint64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u64_64(ra); }
 }
@@ -34386,7 +34386,7 @@ GS_X256_F gs_x256_v_u64_64 gs_x256_gather_u64_i64_64(const void *p, int64_t n, g
     int64_t ia[4];
     if (!gs_x256_any_64(m)) return gs_x256_zero_u64_64();
     gs_x256_store_i64_64(ia, gs_x256_sel_i64_64(m, i, gs_x256_zero_i64_64()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const uint64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u64_64(ra); }
 }
@@ -34399,7 +34399,7 @@ GS_X256_F gs_x256_v_u64_64 gs_x256_gather_u64_u64_64(const void *p, int64_t n, g
     uint64_t ia[4];
     if (!gs_x256_any_64(m)) return gs_x256_zero_u64_64();
     gs_x256_store_u64_64(ia, gs_x256_sel_u64_64(m, i, gs_x256_zero_u64_64()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const uint64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_u64_64(ra); }
 }
@@ -34408,7 +34408,7 @@ GS_X256_F gs_x256_v_f32_64 gs_x256_gather_f32_i8_64(const void *p, int64_t n, gs
     int8_t ia[4];
     if (!gs_x256_any_64(m)) return gs_x256_zero_f32_64();
     gs_x256_store_i8_64(ia, gs_x256_sel_i8_64(m, i, gs_x256_zero_i8_64()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const float *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_f32_64(ra); }
 }
@@ -34417,7 +34417,7 @@ GS_X256_F gs_x256_v_f32_64 gs_x256_gather_f32_u8_64(const void *p, int64_t n, gs
     uint8_t ia[4];
     if (!gs_x256_any_64(m)) return gs_x256_zero_f32_64();
     gs_x256_store_u8_64(ia, gs_x256_sel_u8_64(m, i, gs_x256_zero_u8_64()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const float *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_f32_64(ra); }
 }
@@ -34426,7 +34426,7 @@ GS_X256_F gs_x256_v_f32_64 gs_x256_gather_f32_i16_64(const void *p, int64_t n, g
     int16_t ia[4];
     if (!gs_x256_any_64(m)) return gs_x256_zero_f32_64();
     gs_x256_store_i16_64(ia, gs_x256_sel_i16_64(m, i, gs_x256_zero_i16_64()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const float *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_f32_64(ra); }
 }
@@ -34435,7 +34435,7 @@ GS_X256_F gs_x256_v_f32_64 gs_x256_gather_f32_u16_64(const void *p, int64_t n, g
     uint16_t ia[4];
     if (!gs_x256_any_64(m)) return gs_x256_zero_f32_64();
     gs_x256_store_u16_64(ia, gs_x256_sel_u16_64(m, i, gs_x256_zero_u16_64()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const float *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_f32_64(ra); }
 }
@@ -34444,7 +34444,7 @@ GS_X256_F gs_x256_v_f32_64 gs_x256_gather_f32_i32_64(const void *p, int64_t n, g
     int32_t ia[4];
     if (!gs_x256_any_64(m)) return gs_x256_zero_f32_64();
     gs_x256_store_i32_64(ia, gs_x256_sel_i32_64(m, i, gs_x256_zero_i32_64()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const float *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_f32_64(ra); }
 }
@@ -34453,7 +34453,7 @@ GS_X256_F gs_x256_v_f32_64 gs_x256_gather_f32_u32_64(const void *p, int64_t n, g
     uint32_t ia[4];
     if (!gs_x256_any_64(m)) return gs_x256_zero_f32_64();
     gs_x256_store_u32_64(ia, gs_x256_sel_u32_64(m, i, gs_x256_zero_u32_64()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const float *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_f32_64(ra); }
 }
@@ -34462,7 +34462,7 @@ GS_X256_F gs_x256_v_f32_64 gs_x256_gather_f32_i64_64(const void *p, int64_t n, g
     int64_t ia[4];
     if (!gs_x256_any_64(m)) return gs_x256_zero_f32_64();
     gs_x256_store_i64_64(ia, gs_x256_sel_i64_64(m, i, gs_x256_zero_i64_64()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const float *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_f32_64(ra); }
 }
@@ -34471,7 +34471,7 @@ GS_X256_F gs_x256_v_f32_64 gs_x256_gather_f32_u64_64(const void *p, int64_t n, g
     uint64_t ia[4];
     if (!gs_x256_any_64(m)) return gs_x256_zero_f32_64();
     gs_x256_store_u64_64(ia, gs_x256_sel_u64_64(m, i, gs_x256_zero_u64_64()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const float *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_f32_64(ra); }
 }
@@ -34484,7 +34484,7 @@ GS_X256_F gs_x256_v_f64_64 gs_x256_gather_f64_i8_64(const void *p, int64_t n, gs
     int8_t ia[4];
     if (!gs_x256_any_64(m)) return gs_x256_zero_f64_64();
     gs_x256_store_i8_64(ia, gs_x256_sel_i8_64(m, i, gs_x256_zero_i8_64()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const double *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_f64_64(ra); }
 }
@@ -34497,7 +34497,7 @@ GS_X256_F gs_x256_v_f64_64 gs_x256_gather_f64_u8_64(const void *p, int64_t n, gs
     uint8_t ia[4];
     if (!gs_x256_any_64(m)) return gs_x256_zero_f64_64();
     gs_x256_store_u8_64(ia, gs_x256_sel_u8_64(m, i, gs_x256_zero_u8_64()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const double *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_f64_64(ra); }
 }
@@ -34510,7 +34510,7 @@ GS_X256_F gs_x256_v_f64_64 gs_x256_gather_f64_i16_64(const void *p, int64_t n, g
     int16_t ia[4];
     if (!gs_x256_any_64(m)) return gs_x256_zero_f64_64();
     gs_x256_store_i16_64(ia, gs_x256_sel_i16_64(m, i, gs_x256_zero_i16_64()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const double *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_f64_64(ra); }
 }
@@ -34523,7 +34523,7 @@ GS_X256_F gs_x256_v_f64_64 gs_x256_gather_f64_u16_64(const void *p, int64_t n, g
     uint16_t ia[4];
     if (!gs_x256_any_64(m)) return gs_x256_zero_f64_64();
     gs_x256_store_u16_64(ia, gs_x256_sel_u16_64(m, i, gs_x256_zero_u16_64()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const double *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_f64_64(ra); }
 }
@@ -34536,7 +34536,7 @@ GS_X256_F gs_x256_v_f64_64 gs_x256_gather_f64_i32_64(const void *p, int64_t n, g
     int32_t ia[4];
     if (!gs_x256_any_64(m)) return gs_x256_zero_f64_64();
     gs_x256_store_i32_64(ia, gs_x256_sel_i32_64(m, i, gs_x256_zero_i32_64()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const double *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_f64_64(ra); }
 }
@@ -34549,7 +34549,7 @@ GS_X256_F gs_x256_v_f64_64 gs_x256_gather_f64_u32_64(const void *p, int64_t n, g
     uint32_t ia[4];
     if (!gs_x256_any_64(m)) return gs_x256_zero_f64_64();
     gs_x256_store_u32_64(ia, gs_x256_sel_u32_64(m, i, gs_x256_zero_u32_64()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const double *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_f64_64(ra); }
 }
@@ -34562,7 +34562,7 @@ GS_X256_F gs_x256_v_f64_64 gs_x256_gather_f64_i64_64(const void *p, int64_t n, g
     int64_t ia[4];
     if (!gs_x256_any_64(m)) return gs_x256_zero_f64_64();
     gs_x256_store_i64_64(ia, gs_x256_sel_i64_64(m, i, gs_x256_zero_i64_64()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const double *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_f64_64(ra); }
 }
@@ -34575,7 +34575,7 @@ GS_X256_F gs_x256_v_f64_64 gs_x256_gather_f64_u64_64(const void *p, int64_t n, g
     uint64_t ia[4];
     if (!gs_x256_any_64(m)) return gs_x256_zero_f64_64();
     gs_x256_store_u64_64(ia, gs_x256_sel_u64_64(m, i, gs_x256_zero_u64_64()));
-    for (int l = 0; l < 4; l++) ra[l] = ((const double *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 4; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x256_load_f64_64(ra); }
 }
@@ -46375,7 +46375,7 @@ GS_X512_F gs_x512_v_i8_32 gs_x512_gather_i8_i8_32(const void *p, int64_t n, gs_x
     int8_t ia[16];
     if (!gs_x512_any_32(m)) return gs_x512_zero_i8_32();
     gs_x512_store_i8_32(ia, gs_x512_sel_i8_32(m, i, gs_x512_zero_i8_32()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_i8_32(ra); }
 }
@@ -46384,7 +46384,7 @@ GS_X512_F gs_x512_v_i8_32 gs_x512_gather_i8_u8_32(const void *p, int64_t n, gs_x
     uint8_t ia[16];
     if (!gs_x512_any_32(m)) return gs_x512_zero_i8_32();
     gs_x512_store_u8_32(ia, gs_x512_sel_u8_32(m, i, gs_x512_zero_u8_32()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_i8_32(ra); }
 }
@@ -46393,7 +46393,7 @@ GS_X512_F gs_x512_v_i8_32 gs_x512_gather_i8_i16_32(const void *p, int64_t n, gs_
     int16_t ia[16];
     if (!gs_x512_any_32(m)) return gs_x512_zero_i8_32();
     gs_x512_store_i16_32(ia, gs_x512_sel_i16_32(m, i, gs_x512_zero_i16_32()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_i8_32(ra); }
 }
@@ -46402,7 +46402,7 @@ GS_X512_F gs_x512_v_i8_32 gs_x512_gather_i8_u16_32(const void *p, int64_t n, gs_
     uint16_t ia[16];
     if (!gs_x512_any_32(m)) return gs_x512_zero_i8_32();
     gs_x512_store_u16_32(ia, gs_x512_sel_u16_32(m, i, gs_x512_zero_u16_32()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_i8_32(ra); }
 }
@@ -46411,7 +46411,7 @@ GS_X512_F gs_x512_v_i8_32 gs_x512_gather_i8_i32_32(const void *p, int64_t n, gs_
     int32_t ia[16];
     if (!gs_x512_any_32(m)) return gs_x512_zero_i8_32();
     gs_x512_store_i32_32(ia, gs_x512_sel_i32_32(m, i, gs_x512_zero_i32_32()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_i8_32(ra); }
 }
@@ -46420,7 +46420,7 @@ GS_X512_F gs_x512_v_i8_32 gs_x512_gather_i8_u32_32(const void *p, int64_t n, gs_
     uint32_t ia[16];
     if (!gs_x512_any_32(m)) return gs_x512_zero_i8_32();
     gs_x512_store_u32_32(ia, gs_x512_sel_u32_32(m, i, gs_x512_zero_u32_32()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_i8_32(ra); }
 }
@@ -46429,7 +46429,7 @@ GS_X512_F gs_x512_v_i8_32 gs_x512_gather_i8_i64_32(const void *p, int64_t n, gs_
     int64_t ia[16];
     if (!gs_x512_any_32(m)) return gs_x512_zero_i8_32();
     gs_x512_store_i64_32(ia, gs_x512_sel_i64_32(m, i, gs_x512_zero_i64_32()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_i8_32(ra); }
 }
@@ -46438,7 +46438,7 @@ GS_X512_F gs_x512_v_i8_32 gs_x512_gather_i8_u64_32(const void *p, int64_t n, gs_
     uint64_t ia[16];
     if (!gs_x512_any_32(m)) return gs_x512_zero_i8_32();
     gs_x512_store_u64_32(ia, gs_x512_sel_u64_32(m, i, gs_x512_zero_u64_32()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_i8_32(ra); }
 }
@@ -46447,7 +46447,7 @@ GS_X512_F gs_x512_v_u8_32 gs_x512_gather_u8_i8_32(const void *p, int64_t n, gs_x
     int8_t ia[16];
     if (!gs_x512_any_32(m)) return gs_x512_zero_u8_32();
     gs_x512_store_i8_32(ia, gs_x512_sel_i8_32(m, i, gs_x512_zero_i8_32()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_u8_32(ra); }
 }
@@ -46456,7 +46456,7 @@ GS_X512_F gs_x512_v_u8_32 gs_x512_gather_u8_u8_32(const void *p, int64_t n, gs_x
     uint8_t ia[16];
     if (!gs_x512_any_32(m)) return gs_x512_zero_u8_32();
     gs_x512_store_u8_32(ia, gs_x512_sel_u8_32(m, i, gs_x512_zero_u8_32()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_u8_32(ra); }
 }
@@ -46465,7 +46465,7 @@ GS_X512_F gs_x512_v_u8_32 gs_x512_gather_u8_i16_32(const void *p, int64_t n, gs_
     int16_t ia[16];
     if (!gs_x512_any_32(m)) return gs_x512_zero_u8_32();
     gs_x512_store_i16_32(ia, gs_x512_sel_i16_32(m, i, gs_x512_zero_i16_32()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_u8_32(ra); }
 }
@@ -46474,7 +46474,7 @@ GS_X512_F gs_x512_v_u8_32 gs_x512_gather_u8_u16_32(const void *p, int64_t n, gs_
     uint16_t ia[16];
     if (!gs_x512_any_32(m)) return gs_x512_zero_u8_32();
     gs_x512_store_u16_32(ia, gs_x512_sel_u16_32(m, i, gs_x512_zero_u16_32()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_u8_32(ra); }
 }
@@ -46483,7 +46483,7 @@ GS_X512_F gs_x512_v_u8_32 gs_x512_gather_u8_i32_32(const void *p, int64_t n, gs_
     int32_t ia[16];
     if (!gs_x512_any_32(m)) return gs_x512_zero_u8_32();
     gs_x512_store_i32_32(ia, gs_x512_sel_i32_32(m, i, gs_x512_zero_i32_32()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_u8_32(ra); }
 }
@@ -46492,7 +46492,7 @@ GS_X512_F gs_x512_v_u8_32 gs_x512_gather_u8_u32_32(const void *p, int64_t n, gs_
     uint32_t ia[16];
     if (!gs_x512_any_32(m)) return gs_x512_zero_u8_32();
     gs_x512_store_u32_32(ia, gs_x512_sel_u32_32(m, i, gs_x512_zero_u32_32()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_u8_32(ra); }
 }
@@ -46501,7 +46501,7 @@ GS_X512_F gs_x512_v_u8_32 gs_x512_gather_u8_i64_32(const void *p, int64_t n, gs_
     int64_t ia[16];
     if (!gs_x512_any_32(m)) return gs_x512_zero_u8_32();
     gs_x512_store_i64_32(ia, gs_x512_sel_i64_32(m, i, gs_x512_zero_i64_32()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_u8_32(ra); }
 }
@@ -46510,7 +46510,7 @@ GS_X512_F gs_x512_v_u8_32 gs_x512_gather_u8_u64_32(const void *p, int64_t n, gs_
     uint64_t ia[16];
     if (!gs_x512_any_32(m)) return gs_x512_zero_u8_32();
     gs_x512_store_u64_32(ia, gs_x512_sel_u64_32(m, i, gs_x512_zero_u64_32()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_u8_32(ra); }
 }
@@ -46519,7 +46519,7 @@ GS_X512_F gs_x512_v_i16_32 gs_x512_gather_i16_i8_32(const void *p, int64_t n, gs
     int8_t ia[16];
     if (!gs_x512_any_32(m)) return gs_x512_zero_i16_32();
     gs_x512_store_i8_32(ia, gs_x512_sel_i8_32(m, i, gs_x512_zero_i8_32()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_i16_32(ra); }
 }
@@ -46528,7 +46528,7 @@ GS_X512_F gs_x512_v_i16_32 gs_x512_gather_i16_u8_32(const void *p, int64_t n, gs
     uint8_t ia[16];
     if (!gs_x512_any_32(m)) return gs_x512_zero_i16_32();
     gs_x512_store_u8_32(ia, gs_x512_sel_u8_32(m, i, gs_x512_zero_u8_32()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_i16_32(ra); }
 }
@@ -46537,7 +46537,7 @@ GS_X512_F gs_x512_v_i16_32 gs_x512_gather_i16_i16_32(const void *p, int64_t n, g
     int16_t ia[16];
     if (!gs_x512_any_32(m)) return gs_x512_zero_i16_32();
     gs_x512_store_i16_32(ia, gs_x512_sel_i16_32(m, i, gs_x512_zero_i16_32()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_i16_32(ra); }
 }
@@ -46546,7 +46546,7 @@ GS_X512_F gs_x512_v_i16_32 gs_x512_gather_i16_u16_32(const void *p, int64_t n, g
     uint16_t ia[16];
     if (!gs_x512_any_32(m)) return gs_x512_zero_i16_32();
     gs_x512_store_u16_32(ia, gs_x512_sel_u16_32(m, i, gs_x512_zero_u16_32()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_i16_32(ra); }
 }
@@ -46555,7 +46555,7 @@ GS_X512_F gs_x512_v_i16_32 gs_x512_gather_i16_i32_32(const void *p, int64_t n, g
     int32_t ia[16];
     if (!gs_x512_any_32(m)) return gs_x512_zero_i16_32();
     gs_x512_store_i32_32(ia, gs_x512_sel_i32_32(m, i, gs_x512_zero_i32_32()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_i16_32(ra); }
 }
@@ -46564,7 +46564,7 @@ GS_X512_F gs_x512_v_i16_32 gs_x512_gather_i16_u32_32(const void *p, int64_t n, g
     uint32_t ia[16];
     if (!gs_x512_any_32(m)) return gs_x512_zero_i16_32();
     gs_x512_store_u32_32(ia, gs_x512_sel_u32_32(m, i, gs_x512_zero_u32_32()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_i16_32(ra); }
 }
@@ -46573,7 +46573,7 @@ GS_X512_F gs_x512_v_i16_32 gs_x512_gather_i16_i64_32(const void *p, int64_t n, g
     int64_t ia[16];
     if (!gs_x512_any_32(m)) return gs_x512_zero_i16_32();
     gs_x512_store_i64_32(ia, gs_x512_sel_i64_32(m, i, gs_x512_zero_i64_32()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_i16_32(ra); }
 }
@@ -46582,7 +46582,7 @@ GS_X512_F gs_x512_v_i16_32 gs_x512_gather_i16_u64_32(const void *p, int64_t n, g
     uint64_t ia[16];
     if (!gs_x512_any_32(m)) return gs_x512_zero_i16_32();
     gs_x512_store_u64_32(ia, gs_x512_sel_u64_32(m, i, gs_x512_zero_u64_32()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_i16_32(ra); }
 }
@@ -46591,7 +46591,7 @@ GS_X512_F gs_x512_v_u16_32 gs_x512_gather_u16_i8_32(const void *p, int64_t n, gs
     int8_t ia[16];
     if (!gs_x512_any_32(m)) return gs_x512_zero_u16_32();
     gs_x512_store_i8_32(ia, gs_x512_sel_i8_32(m, i, gs_x512_zero_i8_32()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_u16_32(ra); }
 }
@@ -46600,7 +46600,7 @@ GS_X512_F gs_x512_v_u16_32 gs_x512_gather_u16_u8_32(const void *p, int64_t n, gs
     uint8_t ia[16];
     if (!gs_x512_any_32(m)) return gs_x512_zero_u16_32();
     gs_x512_store_u8_32(ia, gs_x512_sel_u8_32(m, i, gs_x512_zero_u8_32()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_u16_32(ra); }
 }
@@ -46609,7 +46609,7 @@ GS_X512_F gs_x512_v_u16_32 gs_x512_gather_u16_i16_32(const void *p, int64_t n, g
     int16_t ia[16];
     if (!gs_x512_any_32(m)) return gs_x512_zero_u16_32();
     gs_x512_store_i16_32(ia, gs_x512_sel_i16_32(m, i, gs_x512_zero_i16_32()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_u16_32(ra); }
 }
@@ -46618,7 +46618,7 @@ GS_X512_F gs_x512_v_u16_32 gs_x512_gather_u16_u16_32(const void *p, int64_t n, g
     uint16_t ia[16];
     if (!gs_x512_any_32(m)) return gs_x512_zero_u16_32();
     gs_x512_store_u16_32(ia, gs_x512_sel_u16_32(m, i, gs_x512_zero_u16_32()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_u16_32(ra); }
 }
@@ -46627,7 +46627,7 @@ GS_X512_F gs_x512_v_u16_32 gs_x512_gather_u16_i32_32(const void *p, int64_t n, g
     int32_t ia[16];
     if (!gs_x512_any_32(m)) return gs_x512_zero_u16_32();
     gs_x512_store_i32_32(ia, gs_x512_sel_i32_32(m, i, gs_x512_zero_i32_32()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_u16_32(ra); }
 }
@@ -46636,7 +46636,7 @@ GS_X512_F gs_x512_v_u16_32 gs_x512_gather_u16_u32_32(const void *p, int64_t n, g
     uint32_t ia[16];
     if (!gs_x512_any_32(m)) return gs_x512_zero_u16_32();
     gs_x512_store_u32_32(ia, gs_x512_sel_u32_32(m, i, gs_x512_zero_u32_32()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_u16_32(ra); }
 }
@@ -46645,7 +46645,7 @@ GS_X512_F gs_x512_v_u16_32 gs_x512_gather_u16_i64_32(const void *p, int64_t n, g
     int64_t ia[16];
     if (!gs_x512_any_32(m)) return gs_x512_zero_u16_32();
     gs_x512_store_i64_32(ia, gs_x512_sel_i64_32(m, i, gs_x512_zero_i64_32()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_u16_32(ra); }
 }
@@ -46654,7 +46654,7 @@ GS_X512_F gs_x512_v_u16_32 gs_x512_gather_u16_u64_32(const void *p, int64_t n, g
     uint64_t ia[16];
     if (!gs_x512_any_32(m)) return gs_x512_zero_u16_32();
     gs_x512_store_u64_32(ia, gs_x512_sel_u64_32(m, i, gs_x512_zero_u64_32()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_u16_32(ra); }
 }
@@ -46667,7 +46667,7 @@ GS_X512_F gs_x512_v_i32_32 gs_x512_gather_i32_i8_32(const void *p, int64_t n, gs
     int8_t ia[16];
     if (!gs_x512_any_32(m)) return gs_x512_zero_i32_32();
     gs_x512_store_i8_32(ia, gs_x512_sel_i8_32(m, i, gs_x512_zero_i8_32()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_i32_32(ra); }
 }
@@ -46680,7 +46680,7 @@ GS_X512_F gs_x512_v_i32_32 gs_x512_gather_i32_u8_32(const void *p, int64_t n, gs
     uint8_t ia[16];
     if (!gs_x512_any_32(m)) return gs_x512_zero_i32_32();
     gs_x512_store_u8_32(ia, gs_x512_sel_u8_32(m, i, gs_x512_zero_u8_32()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_i32_32(ra); }
 }
@@ -46693,7 +46693,7 @@ GS_X512_F gs_x512_v_i32_32 gs_x512_gather_i32_i16_32(const void *p, int64_t n, g
     int16_t ia[16];
     if (!gs_x512_any_32(m)) return gs_x512_zero_i32_32();
     gs_x512_store_i16_32(ia, gs_x512_sel_i16_32(m, i, gs_x512_zero_i16_32()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_i32_32(ra); }
 }
@@ -46706,7 +46706,7 @@ GS_X512_F gs_x512_v_i32_32 gs_x512_gather_i32_u16_32(const void *p, int64_t n, g
     uint16_t ia[16];
     if (!gs_x512_any_32(m)) return gs_x512_zero_i32_32();
     gs_x512_store_u16_32(ia, gs_x512_sel_u16_32(m, i, gs_x512_zero_u16_32()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_i32_32(ra); }
 }
@@ -46719,7 +46719,7 @@ GS_X512_F gs_x512_v_i32_32 gs_x512_gather_i32_i32_32(const void *p, int64_t n, g
     int32_t ia[16];
     if (!gs_x512_any_32(m)) return gs_x512_zero_i32_32();
     gs_x512_store_i32_32(ia, gs_x512_sel_i32_32(m, i, gs_x512_zero_i32_32()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_i32_32(ra); }
 }
@@ -46732,7 +46732,7 @@ GS_X512_F gs_x512_v_i32_32 gs_x512_gather_i32_u32_32(const void *p, int64_t n, g
     uint32_t ia[16];
     if (!gs_x512_any_32(m)) return gs_x512_zero_i32_32();
     gs_x512_store_u32_32(ia, gs_x512_sel_u32_32(m, i, gs_x512_zero_u32_32()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_i32_32(ra); }
 }
@@ -46745,7 +46745,7 @@ GS_X512_F gs_x512_v_i32_32 gs_x512_gather_i32_i64_32(const void *p, int64_t n, g
     int64_t ia[16];
     if (!gs_x512_any_32(m)) return gs_x512_zero_i32_32();
     gs_x512_store_i64_32(ia, gs_x512_sel_i64_32(m, i, gs_x512_zero_i64_32()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_i32_32(ra); }
 }
@@ -46758,7 +46758,7 @@ GS_X512_F gs_x512_v_i32_32 gs_x512_gather_i32_u64_32(const void *p, int64_t n, g
     uint64_t ia[16];
     if (!gs_x512_any_32(m)) return gs_x512_zero_i32_32();
     gs_x512_store_u64_32(ia, gs_x512_sel_u64_32(m, i, gs_x512_zero_u64_32()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_i32_32(ra); }
 }
@@ -46771,7 +46771,7 @@ GS_X512_F gs_x512_v_u32_32 gs_x512_gather_u32_i8_32(const void *p, int64_t n, gs
     int8_t ia[16];
     if (!gs_x512_any_32(m)) return gs_x512_zero_u32_32();
     gs_x512_store_i8_32(ia, gs_x512_sel_i8_32(m, i, gs_x512_zero_i8_32()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_u32_32(ra); }
 }
@@ -46784,7 +46784,7 @@ GS_X512_F gs_x512_v_u32_32 gs_x512_gather_u32_u8_32(const void *p, int64_t n, gs
     uint8_t ia[16];
     if (!gs_x512_any_32(m)) return gs_x512_zero_u32_32();
     gs_x512_store_u8_32(ia, gs_x512_sel_u8_32(m, i, gs_x512_zero_u8_32()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_u32_32(ra); }
 }
@@ -46797,7 +46797,7 @@ GS_X512_F gs_x512_v_u32_32 gs_x512_gather_u32_i16_32(const void *p, int64_t n, g
     int16_t ia[16];
     if (!gs_x512_any_32(m)) return gs_x512_zero_u32_32();
     gs_x512_store_i16_32(ia, gs_x512_sel_i16_32(m, i, gs_x512_zero_i16_32()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_u32_32(ra); }
 }
@@ -46810,7 +46810,7 @@ GS_X512_F gs_x512_v_u32_32 gs_x512_gather_u32_u16_32(const void *p, int64_t n, g
     uint16_t ia[16];
     if (!gs_x512_any_32(m)) return gs_x512_zero_u32_32();
     gs_x512_store_u16_32(ia, gs_x512_sel_u16_32(m, i, gs_x512_zero_u16_32()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_u32_32(ra); }
 }
@@ -46823,7 +46823,7 @@ GS_X512_F gs_x512_v_u32_32 gs_x512_gather_u32_i32_32(const void *p, int64_t n, g
     int32_t ia[16];
     if (!gs_x512_any_32(m)) return gs_x512_zero_u32_32();
     gs_x512_store_i32_32(ia, gs_x512_sel_i32_32(m, i, gs_x512_zero_i32_32()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_u32_32(ra); }
 }
@@ -46836,7 +46836,7 @@ GS_X512_F gs_x512_v_u32_32 gs_x512_gather_u32_u32_32(const void *p, int64_t n, g
     uint32_t ia[16];
     if (!gs_x512_any_32(m)) return gs_x512_zero_u32_32();
     gs_x512_store_u32_32(ia, gs_x512_sel_u32_32(m, i, gs_x512_zero_u32_32()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_u32_32(ra); }
 }
@@ -46849,7 +46849,7 @@ GS_X512_F gs_x512_v_u32_32 gs_x512_gather_u32_i64_32(const void *p, int64_t n, g
     int64_t ia[16];
     if (!gs_x512_any_32(m)) return gs_x512_zero_u32_32();
     gs_x512_store_i64_32(ia, gs_x512_sel_i64_32(m, i, gs_x512_zero_i64_32()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_u32_32(ra); }
 }
@@ -46862,7 +46862,7 @@ GS_X512_F gs_x512_v_u32_32 gs_x512_gather_u32_u64_32(const void *p, int64_t n, g
     uint64_t ia[16];
     if (!gs_x512_any_32(m)) return gs_x512_zero_u32_32();
     gs_x512_store_u64_32(ia, gs_x512_sel_u64_32(m, i, gs_x512_zero_u64_32()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_u32_32(ra); }
 }
@@ -46871,7 +46871,7 @@ GS_X512_F gs_x512_v_i64_32 gs_x512_gather_i64_i8_32(const void *p, int64_t n, gs
     int8_t ia[16];
     if (!gs_x512_any_32(m)) return gs_x512_zero_i64_32();
     gs_x512_store_i8_32(ia, gs_x512_sel_i8_32(m, i, gs_x512_zero_i8_32()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_i64_32(ra); }
 }
@@ -46880,7 +46880,7 @@ GS_X512_F gs_x512_v_i64_32 gs_x512_gather_i64_u8_32(const void *p, int64_t n, gs
     uint8_t ia[16];
     if (!gs_x512_any_32(m)) return gs_x512_zero_i64_32();
     gs_x512_store_u8_32(ia, gs_x512_sel_u8_32(m, i, gs_x512_zero_u8_32()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_i64_32(ra); }
 }
@@ -46889,7 +46889,7 @@ GS_X512_F gs_x512_v_i64_32 gs_x512_gather_i64_i16_32(const void *p, int64_t n, g
     int16_t ia[16];
     if (!gs_x512_any_32(m)) return gs_x512_zero_i64_32();
     gs_x512_store_i16_32(ia, gs_x512_sel_i16_32(m, i, gs_x512_zero_i16_32()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_i64_32(ra); }
 }
@@ -46898,7 +46898,7 @@ GS_X512_F gs_x512_v_i64_32 gs_x512_gather_i64_u16_32(const void *p, int64_t n, g
     uint16_t ia[16];
     if (!gs_x512_any_32(m)) return gs_x512_zero_i64_32();
     gs_x512_store_u16_32(ia, gs_x512_sel_u16_32(m, i, gs_x512_zero_u16_32()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_i64_32(ra); }
 }
@@ -46907,7 +46907,7 @@ GS_X512_F gs_x512_v_i64_32 gs_x512_gather_i64_i32_32(const void *p, int64_t n, g
     int32_t ia[16];
     if (!gs_x512_any_32(m)) return gs_x512_zero_i64_32();
     gs_x512_store_i32_32(ia, gs_x512_sel_i32_32(m, i, gs_x512_zero_i32_32()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_i64_32(ra); }
 }
@@ -46916,7 +46916,7 @@ GS_X512_F gs_x512_v_i64_32 gs_x512_gather_i64_u32_32(const void *p, int64_t n, g
     uint32_t ia[16];
     if (!gs_x512_any_32(m)) return gs_x512_zero_i64_32();
     gs_x512_store_u32_32(ia, gs_x512_sel_u32_32(m, i, gs_x512_zero_u32_32()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_i64_32(ra); }
 }
@@ -46925,7 +46925,7 @@ GS_X512_F gs_x512_v_i64_32 gs_x512_gather_i64_i64_32(const void *p, int64_t n, g
     int64_t ia[16];
     if (!gs_x512_any_32(m)) return gs_x512_zero_i64_32();
     gs_x512_store_i64_32(ia, gs_x512_sel_i64_32(m, i, gs_x512_zero_i64_32()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_i64_32(ra); }
 }
@@ -46934,7 +46934,7 @@ GS_X512_F gs_x512_v_i64_32 gs_x512_gather_i64_u64_32(const void *p, int64_t n, g
     uint64_t ia[16];
     if (!gs_x512_any_32(m)) return gs_x512_zero_i64_32();
     gs_x512_store_u64_32(ia, gs_x512_sel_u64_32(m, i, gs_x512_zero_u64_32()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const int64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_i64_32(ra); }
 }
@@ -46943,7 +46943,7 @@ GS_X512_F gs_x512_v_u64_32 gs_x512_gather_u64_i8_32(const void *p, int64_t n, gs
     int8_t ia[16];
     if (!gs_x512_any_32(m)) return gs_x512_zero_u64_32();
     gs_x512_store_i8_32(ia, gs_x512_sel_i8_32(m, i, gs_x512_zero_i8_32()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_u64_32(ra); }
 }
@@ -46952,7 +46952,7 @@ GS_X512_F gs_x512_v_u64_32 gs_x512_gather_u64_u8_32(const void *p, int64_t n, gs
     uint8_t ia[16];
     if (!gs_x512_any_32(m)) return gs_x512_zero_u64_32();
     gs_x512_store_u8_32(ia, gs_x512_sel_u8_32(m, i, gs_x512_zero_u8_32()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_u64_32(ra); }
 }
@@ -46961,7 +46961,7 @@ GS_X512_F gs_x512_v_u64_32 gs_x512_gather_u64_i16_32(const void *p, int64_t n, g
     int16_t ia[16];
     if (!gs_x512_any_32(m)) return gs_x512_zero_u64_32();
     gs_x512_store_i16_32(ia, gs_x512_sel_i16_32(m, i, gs_x512_zero_i16_32()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_u64_32(ra); }
 }
@@ -46970,7 +46970,7 @@ GS_X512_F gs_x512_v_u64_32 gs_x512_gather_u64_u16_32(const void *p, int64_t n, g
     uint16_t ia[16];
     if (!gs_x512_any_32(m)) return gs_x512_zero_u64_32();
     gs_x512_store_u16_32(ia, gs_x512_sel_u16_32(m, i, gs_x512_zero_u16_32()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_u64_32(ra); }
 }
@@ -46979,7 +46979,7 @@ GS_X512_F gs_x512_v_u64_32 gs_x512_gather_u64_i32_32(const void *p, int64_t n, g
     int32_t ia[16];
     if (!gs_x512_any_32(m)) return gs_x512_zero_u64_32();
     gs_x512_store_i32_32(ia, gs_x512_sel_i32_32(m, i, gs_x512_zero_i32_32()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_u64_32(ra); }
 }
@@ -46988,7 +46988,7 @@ GS_X512_F gs_x512_v_u64_32 gs_x512_gather_u64_u32_32(const void *p, int64_t n, g
     uint32_t ia[16];
     if (!gs_x512_any_32(m)) return gs_x512_zero_u64_32();
     gs_x512_store_u32_32(ia, gs_x512_sel_u32_32(m, i, gs_x512_zero_u32_32()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_u64_32(ra); }
 }
@@ -46997,7 +46997,7 @@ GS_X512_F gs_x512_v_u64_32 gs_x512_gather_u64_i64_32(const void *p, int64_t n, g
     int64_t ia[16];
     if (!gs_x512_any_32(m)) return gs_x512_zero_u64_32();
     gs_x512_store_i64_32(ia, gs_x512_sel_i64_32(m, i, gs_x512_zero_i64_32()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_u64_32(ra); }
 }
@@ -47006,7 +47006,7 @@ GS_X512_F gs_x512_v_u64_32 gs_x512_gather_u64_u64_32(const void *p, int64_t n, g
     uint64_t ia[16];
     if (!gs_x512_any_32(m)) return gs_x512_zero_u64_32();
     gs_x512_store_u64_32(ia, gs_x512_sel_u64_32(m, i, gs_x512_zero_u64_32()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const uint64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_u64_32(ra); }
 }
@@ -47019,7 +47019,7 @@ GS_X512_F gs_x512_v_f32_32 gs_x512_gather_f32_i8_32(const void *p, int64_t n, gs
     int8_t ia[16];
     if (!gs_x512_any_32(m)) return gs_x512_zero_f32_32();
     gs_x512_store_i8_32(ia, gs_x512_sel_i8_32(m, i, gs_x512_zero_i8_32()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const float *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_f32_32(ra); }
 }
@@ -47032,7 +47032,7 @@ GS_X512_F gs_x512_v_f32_32 gs_x512_gather_f32_u8_32(const void *p, int64_t n, gs
     uint8_t ia[16];
     if (!gs_x512_any_32(m)) return gs_x512_zero_f32_32();
     gs_x512_store_u8_32(ia, gs_x512_sel_u8_32(m, i, gs_x512_zero_u8_32()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const float *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_f32_32(ra); }
 }
@@ -47045,7 +47045,7 @@ GS_X512_F gs_x512_v_f32_32 gs_x512_gather_f32_i16_32(const void *p, int64_t n, g
     int16_t ia[16];
     if (!gs_x512_any_32(m)) return gs_x512_zero_f32_32();
     gs_x512_store_i16_32(ia, gs_x512_sel_i16_32(m, i, gs_x512_zero_i16_32()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const float *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_f32_32(ra); }
 }
@@ -47058,7 +47058,7 @@ GS_X512_F gs_x512_v_f32_32 gs_x512_gather_f32_u16_32(const void *p, int64_t n, g
     uint16_t ia[16];
     if (!gs_x512_any_32(m)) return gs_x512_zero_f32_32();
     gs_x512_store_u16_32(ia, gs_x512_sel_u16_32(m, i, gs_x512_zero_u16_32()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const float *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_f32_32(ra); }
 }
@@ -47071,7 +47071,7 @@ GS_X512_F gs_x512_v_f32_32 gs_x512_gather_f32_i32_32(const void *p, int64_t n, g
     int32_t ia[16];
     if (!gs_x512_any_32(m)) return gs_x512_zero_f32_32();
     gs_x512_store_i32_32(ia, gs_x512_sel_i32_32(m, i, gs_x512_zero_i32_32()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const float *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_f32_32(ra); }
 }
@@ -47084,7 +47084,7 @@ GS_X512_F gs_x512_v_f32_32 gs_x512_gather_f32_u32_32(const void *p, int64_t n, g
     uint32_t ia[16];
     if (!gs_x512_any_32(m)) return gs_x512_zero_f32_32();
     gs_x512_store_u32_32(ia, gs_x512_sel_u32_32(m, i, gs_x512_zero_u32_32()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const float *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_f32_32(ra); }
 }
@@ -47097,7 +47097,7 @@ GS_X512_F gs_x512_v_f32_32 gs_x512_gather_f32_i64_32(const void *p, int64_t n, g
     int64_t ia[16];
     if (!gs_x512_any_32(m)) return gs_x512_zero_f32_32();
     gs_x512_store_i64_32(ia, gs_x512_sel_i64_32(m, i, gs_x512_zero_i64_32()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const float *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_f32_32(ra); }
 }
@@ -47110,7 +47110,7 @@ GS_X512_F gs_x512_v_f32_32 gs_x512_gather_f32_u64_32(const void *p, int64_t n, g
     uint64_t ia[16];
     if (!gs_x512_any_32(m)) return gs_x512_zero_f32_32();
     gs_x512_store_u64_32(ia, gs_x512_sel_u64_32(m, i, gs_x512_zero_u64_32()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const float *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_f32_32(ra); }
 }
@@ -47119,7 +47119,7 @@ GS_X512_F gs_x512_v_f64_32 gs_x512_gather_f64_i8_32(const void *p, int64_t n, gs
     int8_t ia[16];
     if (!gs_x512_any_32(m)) return gs_x512_zero_f64_32();
     gs_x512_store_i8_32(ia, gs_x512_sel_i8_32(m, i, gs_x512_zero_i8_32()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const double *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_f64_32(ra); }
 }
@@ -47128,7 +47128,7 @@ GS_X512_F gs_x512_v_f64_32 gs_x512_gather_f64_u8_32(const void *p, int64_t n, gs
     uint8_t ia[16];
     if (!gs_x512_any_32(m)) return gs_x512_zero_f64_32();
     gs_x512_store_u8_32(ia, gs_x512_sel_u8_32(m, i, gs_x512_zero_u8_32()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const double *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_f64_32(ra); }
 }
@@ -47137,7 +47137,7 @@ GS_X512_F gs_x512_v_f64_32 gs_x512_gather_f64_i16_32(const void *p, int64_t n, g
     int16_t ia[16];
     if (!gs_x512_any_32(m)) return gs_x512_zero_f64_32();
     gs_x512_store_i16_32(ia, gs_x512_sel_i16_32(m, i, gs_x512_zero_i16_32()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const double *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_f64_32(ra); }
 }
@@ -47146,7 +47146,7 @@ GS_X512_F gs_x512_v_f64_32 gs_x512_gather_f64_u16_32(const void *p, int64_t n, g
     uint16_t ia[16];
     if (!gs_x512_any_32(m)) return gs_x512_zero_f64_32();
     gs_x512_store_u16_32(ia, gs_x512_sel_u16_32(m, i, gs_x512_zero_u16_32()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const double *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_f64_32(ra); }
 }
@@ -47155,7 +47155,7 @@ GS_X512_F gs_x512_v_f64_32 gs_x512_gather_f64_i32_32(const void *p, int64_t n, g
     int32_t ia[16];
     if (!gs_x512_any_32(m)) return gs_x512_zero_f64_32();
     gs_x512_store_i32_32(ia, gs_x512_sel_i32_32(m, i, gs_x512_zero_i32_32()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const double *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_f64_32(ra); }
 }
@@ -47164,7 +47164,7 @@ GS_X512_F gs_x512_v_f64_32 gs_x512_gather_f64_u32_32(const void *p, int64_t n, g
     uint32_t ia[16];
     if (!gs_x512_any_32(m)) return gs_x512_zero_f64_32();
     gs_x512_store_u32_32(ia, gs_x512_sel_u32_32(m, i, gs_x512_zero_u32_32()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const double *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_f64_32(ra); }
 }
@@ -47173,7 +47173,7 @@ GS_X512_F gs_x512_v_f64_32 gs_x512_gather_f64_i64_32(const void *p, int64_t n, g
     int64_t ia[16];
     if (!gs_x512_any_32(m)) return gs_x512_zero_f64_32();
     gs_x512_store_i64_32(ia, gs_x512_sel_i64_32(m, i, gs_x512_zero_i64_32()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const double *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_f64_32(ra); }
 }
@@ -47182,7 +47182,7 @@ GS_X512_F gs_x512_v_f64_32 gs_x512_gather_f64_u64_32(const void *p, int64_t n, g
     uint64_t ia[16];
     if (!gs_x512_any_32(m)) return gs_x512_zero_f64_32();
     gs_x512_store_u64_32(ia, gs_x512_sel_u64_32(m, i, gs_x512_zero_u64_32()));
-    for (int l = 0; l < 16; l++) ra[l] = ((const double *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 16; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_f64_32(ra); }
 }
@@ -50143,7 +50143,7 @@ GS_X512_F gs_x512_v_i8_64 gs_x512_gather_i8_i8_64(const void *p, int64_t n, gs_x
     int8_t ia[8];
     if (!gs_x512_any_64(m)) return gs_x512_zero_i8_64();
     gs_x512_store_i8_64(ia, gs_x512_sel_i8_64(m, i, gs_x512_zero_i8_64()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_i8_64(ra); }
 }
@@ -50152,7 +50152,7 @@ GS_X512_F gs_x512_v_i8_64 gs_x512_gather_i8_u8_64(const void *p, int64_t n, gs_x
     uint8_t ia[8];
     if (!gs_x512_any_64(m)) return gs_x512_zero_i8_64();
     gs_x512_store_u8_64(ia, gs_x512_sel_u8_64(m, i, gs_x512_zero_u8_64()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_i8_64(ra); }
 }
@@ -50161,7 +50161,7 @@ GS_X512_F gs_x512_v_i8_64 gs_x512_gather_i8_i16_64(const void *p, int64_t n, gs_
     int16_t ia[8];
     if (!gs_x512_any_64(m)) return gs_x512_zero_i8_64();
     gs_x512_store_i16_64(ia, gs_x512_sel_i16_64(m, i, gs_x512_zero_i16_64()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_i8_64(ra); }
 }
@@ -50170,7 +50170,7 @@ GS_X512_F gs_x512_v_i8_64 gs_x512_gather_i8_u16_64(const void *p, int64_t n, gs_
     uint16_t ia[8];
     if (!gs_x512_any_64(m)) return gs_x512_zero_i8_64();
     gs_x512_store_u16_64(ia, gs_x512_sel_u16_64(m, i, gs_x512_zero_u16_64()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_i8_64(ra); }
 }
@@ -50179,7 +50179,7 @@ GS_X512_F gs_x512_v_i8_64 gs_x512_gather_i8_i32_64(const void *p, int64_t n, gs_
     int32_t ia[8];
     if (!gs_x512_any_64(m)) return gs_x512_zero_i8_64();
     gs_x512_store_i32_64(ia, gs_x512_sel_i32_64(m, i, gs_x512_zero_i32_64()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_i8_64(ra); }
 }
@@ -50188,7 +50188,7 @@ GS_X512_F gs_x512_v_i8_64 gs_x512_gather_i8_u32_64(const void *p, int64_t n, gs_
     uint32_t ia[8];
     if (!gs_x512_any_64(m)) return gs_x512_zero_i8_64();
     gs_x512_store_u32_64(ia, gs_x512_sel_u32_64(m, i, gs_x512_zero_u32_64()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_i8_64(ra); }
 }
@@ -50197,7 +50197,7 @@ GS_X512_F gs_x512_v_i8_64 gs_x512_gather_i8_i64_64(const void *p, int64_t n, gs_
     int64_t ia[8];
     if (!gs_x512_any_64(m)) return gs_x512_zero_i8_64();
     gs_x512_store_i64_64(ia, gs_x512_sel_i64_64(m, i, gs_x512_zero_i64_64()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_i8_64(ra); }
 }
@@ -50206,7 +50206,7 @@ GS_X512_F gs_x512_v_i8_64 gs_x512_gather_i8_u64_64(const void *p, int64_t n, gs_
     uint64_t ia[8];
     if (!gs_x512_any_64(m)) return gs_x512_zero_i8_64();
     gs_x512_store_u64_64(ia, gs_x512_sel_u64_64(m, i, gs_x512_zero_u64_64()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_i8_64(ra); }
 }
@@ -50215,7 +50215,7 @@ GS_X512_F gs_x512_v_u8_64 gs_x512_gather_u8_i8_64(const void *p, int64_t n, gs_x
     int8_t ia[8];
     if (!gs_x512_any_64(m)) return gs_x512_zero_u8_64();
     gs_x512_store_i8_64(ia, gs_x512_sel_i8_64(m, i, gs_x512_zero_i8_64()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_u8_64(ra); }
 }
@@ -50224,7 +50224,7 @@ GS_X512_F gs_x512_v_u8_64 gs_x512_gather_u8_u8_64(const void *p, int64_t n, gs_x
     uint8_t ia[8];
     if (!gs_x512_any_64(m)) return gs_x512_zero_u8_64();
     gs_x512_store_u8_64(ia, gs_x512_sel_u8_64(m, i, gs_x512_zero_u8_64()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_u8_64(ra); }
 }
@@ -50233,7 +50233,7 @@ GS_X512_F gs_x512_v_u8_64 gs_x512_gather_u8_i16_64(const void *p, int64_t n, gs_
     int16_t ia[8];
     if (!gs_x512_any_64(m)) return gs_x512_zero_u8_64();
     gs_x512_store_i16_64(ia, gs_x512_sel_i16_64(m, i, gs_x512_zero_i16_64()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_u8_64(ra); }
 }
@@ -50242,7 +50242,7 @@ GS_X512_F gs_x512_v_u8_64 gs_x512_gather_u8_u16_64(const void *p, int64_t n, gs_
     uint16_t ia[8];
     if (!gs_x512_any_64(m)) return gs_x512_zero_u8_64();
     gs_x512_store_u16_64(ia, gs_x512_sel_u16_64(m, i, gs_x512_zero_u16_64()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_u8_64(ra); }
 }
@@ -50251,7 +50251,7 @@ GS_X512_F gs_x512_v_u8_64 gs_x512_gather_u8_i32_64(const void *p, int64_t n, gs_
     int32_t ia[8];
     if (!gs_x512_any_64(m)) return gs_x512_zero_u8_64();
     gs_x512_store_i32_64(ia, gs_x512_sel_i32_64(m, i, gs_x512_zero_i32_64()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_u8_64(ra); }
 }
@@ -50260,7 +50260,7 @@ GS_X512_F gs_x512_v_u8_64 gs_x512_gather_u8_u32_64(const void *p, int64_t n, gs_
     uint32_t ia[8];
     if (!gs_x512_any_64(m)) return gs_x512_zero_u8_64();
     gs_x512_store_u32_64(ia, gs_x512_sel_u32_64(m, i, gs_x512_zero_u32_64()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_u8_64(ra); }
 }
@@ -50269,7 +50269,7 @@ GS_X512_F gs_x512_v_u8_64 gs_x512_gather_u8_i64_64(const void *p, int64_t n, gs_
     int64_t ia[8];
     if (!gs_x512_any_64(m)) return gs_x512_zero_u8_64();
     gs_x512_store_i64_64(ia, gs_x512_sel_i64_64(m, i, gs_x512_zero_i64_64()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_u8_64(ra); }
 }
@@ -50278,7 +50278,7 @@ GS_X512_F gs_x512_v_u8_64 gs_x512_gather_u8_u64_64(const void *p, int64_t n, gs_
     uint64_t ia[8];
     if (!gs_x512_any_64(m)) return gs_x512_zero_u8_64();
     gs_x512_store_u64_64(ia, gs_x512_sel_u64_64(m, i, gs_x512_zero_u64_64()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint8_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_u8_64(ra); }
 }
@@ -50287,7 +50287,7 @@ GS_X512_F gs_x512_v_i16_64 gs_x512_gather_i16_i8_64(const void *p, int64_t n, gs
     int8_t ia[8];
     if (!gs_x512_any_64(m)) return gs_x512_zero_i16_64();
     gs_x512_store_i8_64(ia, gs_x512_sel_i8_64(m, i, gs_x512_zero_i8_64()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_i16_64(ra); }
 }
@@ -50296,7 +50296,7 @@ GS_X512_F gs_x512_v_i16_64 gs_x512_gather_i16_u8_64(const void *p, int64_t n, gs
     uint8_t ia[8];
     if (!gs_x512_any_64(m)) return gs_x512_zero_i16_64();
     gs_x512_store_u8_64(ia, gs_x512_sel_u8_64(m, i, gs_x512_zero_u8_64()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_i16_64(ra); }
 }
@@ -50305,7 +50305,7 @@ GS_X512_F gs_x512_v_i16_64 gs_x512_gather_i16_i16_64(const void *p, int64_t n, g
     int16_t ia[8];
     if (!gs_x512_any_64(m)) return gs_x512_zero_i16_64();
     gs_x512_store_i16_64(ia, gs_x512_sel_i16_64(m, i, gs_x512_zero_i16_64()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_i16_64(ra); }
 }
@@ -50314,7 +50314,7 @@ GS_X512_F gs_x512_v_i16_64 gs_x512_gather_i16_u16_64(const void *p, int64_t n, g
     uint16_t ia[8];
     if (!gs_x512_any_64(m)) return gs_x512_zero_i16_64();
     gs_x512_store_u16_64(ia, gs_x512_sel_u16_64(m, i, gs_x512_zero_u16_64()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_i16_64(ra); }
 }
@@ -50323,7 +50323,7 @@ GS_X512_F gs_x512_v_i16_64 gs_x512_gather_i16_i32_64(const void *p, int64_t n, g
     int32_t ia[8];
     if (!gs_x512_any_64(m)) return gs_x512_zero_i16_64();
     gs_x512_store_i32_64(ia, gs_x512_sel_i32_64(m, i, gs_x512_zero_i32_64()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_i16_64(ra); }
 }
@@ -50332,7 +50332,7 @@ GS_X512_F gs_x512_v_i16_64 gs_x512_gather_i16_u32_64(const void *p, int64_t n, g
     uint32_t ia[8];
     if (!gs_x512_any_64(m)) return gs_x512_zero_i16_64();
     gs_x512_store_u32_64(ia, gs_x512_sel_u32_64(m, i, gs_x512_zero_u32_64()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_i16_64(ra); }
 }
@@ -50341,7 +50341,7 @@ GS_X512_F gs_x512_v_i16_64 gs_x512_gather_i16_i64_64(const void *p, int64_t n, g
     int64_t ia[8];
     if (!gs_x512_any_64(m)) return gs_x512_zero_i16_64();
     gs_x512_store_i64_64(ia, gs_x512_sel_i64_64(m, i, gs_x512_zero_i64_64()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_i16_64(ra); }
 }
@@ -50350,7 +50350,7 @@ GS_X512_F gs_x512_v_i16_64 gs_x512_gather_i16_u64_64(const void *p, int64_t n, g
     uint64_t ia[8];
     if (!gs_x512_any_64(m)) return gs_x512_zero_i16_64();
     gs_x512_store_u64_64(ia, gs_x512_sel_u64_64(m, i, gs_x512_zero_u64_64()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_i16_64(ra); }
 }
@@ -50359,7 +50359,7 @@ GS_X512_F gs_x512_v_u16_64 gs_x512_gather_u16_i8_64(const void *p, int64_t n, gs
     int8_t ia[8];
     if (!gs_x512_any_64(m)) return gs_x512_zero_u16_64();
     gs_x512_store_i8_64(ia, gs_x512_sel_i8_64(m, i, gs_x512_zero_i8_64()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_u16_64(ra); }
 }
@@ -50368,7 +50368,7 @@ GS_X512_F gs_x512_v_u16_64 gs_x512_gather_u16_u8_64(const void *p, int64_t n, gs
     uint8_t ia[8];
     if (!gs_x512_any_64(m)) return gs_x512_zero_u16_64();
     gs_x512_store_u8_64(ia, gs_x512_sel_u8_64(m, i, gs_x512_zero_u8_64()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_u16_64(ra); }
 }
@@ -50377,7 +50377,7 @@ GS_X512_F gs_x512_v_u16_64 gs_x512_gather_u16_i16_64(const void *p, int64_t n, g
     int16_t ia[8];
     if (!gs_x512_any_64(m)) return gs_x512_zero_u16_64();
     gs_x512_store_i16_64(ia, gs_x512_sel_i16_64(m, i, gs_x512_zero_i16_64()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_u16_64(ra); }
 }
@@ -50386,7 +50386,7 @@ GS_X512_F gs_x512_v_u16_64 gs_x512_gather_u16_u16_64(const void *p, int64_t n, g
     uint16_t ia[8];
     if (!gs_x512_any_64(m)) return gs_x512_zero_u16_64();
     gs_x512_store_u16_64(ia, gs_x512_sel_u16_64(m, i, gs_x512_zero_u16_64()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_u16_64(ra); }
 }
@@ -50395,7 +50395,7 @@ GS_X512_F gs_x512_v_u16_64 gs_x512_gather_u16_i32_64(const void *p, int64_t n, g
     int32_t ia[8];
     if (!gs_x512_any_64(m)) return gs_x512_zero_u16_64();
     gs_x512_store_i32_64(ia, gs_x512_sel_i32_64(m, i, gs_x512_zero_i32_64()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_u16_64(ra); }
 }
@@ -50404,7 +50404,7 @@ GS_X512_F gs_x512_v_u16_64 gs_x512_gather_u16_u32_64(const void *p, int64_t n, g
     uint32_t ia[8];
     if (!gs_x512_any_64(m)) return gs_x512_zero_u16_64();
     gs_x512_store_u32_64(ia, gs_x512_sel_u32_64(m, i, gs_x512_zero_u32_64()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_u16_64(ra); }
 }
@@ -50413,7 +50413,7 @@ GS_X512_F gs_x512_v_u16_64 gs_x512_gather_u16_i64_64(const void *p, int64_t n, g
     int64_t ia[8];
     if (!gs_x512_any_64(m)) return gs_x512_zero_u16_64();
     gs_x512_store_i64_64(ia, gs_x512_sel_i64_64(m, i, gs_x512_zero_i64_64()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_u16_64(ra); }
 }
@@ -50422,7 +50422,7 @@ GS_X512_F gs_x512_v_u16_64 gs_x512_gather_u16_u64_64(const void *p, int64_t n, g
     uint64_t ia[8];
     if (!gs_x512_any_64(m)) return gs_x512_zero_u16_64();
     gs_x512_store_u64_64(ia, gs_x512_sel_u64_64(m, i, gs_x512_zero_u64_64()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint16_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_u16_64(ra); }
 }
@@ -50431,7 +50431,7 @@ GS_X512_F gs_x512_v_i32_64 gs_x512_gather_i32_i8_64(const void *p, int64_t n, gs
     int8_t ia[8];
     if (!gs_x512_any_64(m)) return gs_x512_zero_i32_64();
     gs_x512_store_i8_64(ia, gs_x512_sel_i8_64(m, i, gs_x512_zero_i8_64()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_i32_64(ra); }
 }
@@ -50440,7 +50440,7 @@ GS_X512_F gs_x512_v_i32_64 gs_x512_gather_i32_u8_64(const void *p, int64_t n, gs
     uint8_t ia[8];
     if (!gs_x512_any_64(m)) return gs_x512_zero_i32_64();
     gs_x512_store_u8_64(ia, gs_x512_sel_u8_64(m, i, gs_x512_zero_u8_64()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_i32_64(ra); }
 }
@@ -50449,7 +50449,7 @@ GS_X512_F gs_x512_v_i32_64 gs_x512_gather_i32_i16_64(const void *p, int64_t n, g
     int16_t ia[8];
     if (!gs_x512_any_64(m)) return gs_x512_zero_i32_64();
     gs_x512_store_i16_64(ia, gs_x512_sel_i16_64(m, i, gs_x512_zero_i16_64()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_i32_64(ra); }
 }
@@ -50458,7 +50458,7 @@ GS_X512_F gs_x512_v_i32_64 gs_x512_gather_i32_u16_64(const void *p, int64_t n, g
     uint16_t ia[8];
     if (!gs_x512_any_64(m)) return gs_x512_zero_i32_64();
     gs_x512_store_u16_64(ia, gs_x512_sel_u16_64(m, i, gs_x512_zero_u16_64()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_i32_64(ra); }
 }
@@ -50467,7 +50467,7 @@ GS_X512_F gs_x512_v_i32_64 gs_x512_gather_i32_i32_64(const void *p, int64_t n, g
     int32_t ia[8];
     if (!gs_x512_any_64(m)) return gs_x512_zero_i32_64();
     gs_x512_store_i32_64(ia, gs_x512_sel_i32_64(m, i, gs_x512_zero_i32_64()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_i32_64(ra); }
 }
@@ -50476,7 +50476,7 @@ GS_X512_F gs_x512_v_i32_64 gs_x512_gather_i32_u32_64(const void *p, int64_t n, g
     uint32_t ia[8];
     if (!gs_x512_any_64(m)) return gs_x512_zero_i32_64();
     gs_x512_store_u32_64(ia, gs_x512_sel_u32_64(m, i, gs_x512_zero_u32_64()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_i32_64(ra); }
 }
@@ -50485,7 +50485,7 @@ GS_X512_F gs_x512_v_i32_64 gs_x512_gather_i32_i64_64(const void *p, int64_t n, g
     int64_t ia[8];
     if (!gs_x512_any_64(m)) return gs_x512_zero_i32_64();
     gs_x512_store_i64_64(ia, gs_x512_sel_i64_64(m, i, gs_x512_zero_i64_64()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_i32_64(ra); }
 }
@@ -50494,7 +50494,7 @@ GS_X512_F gs_x512_v_i32_64 gs_x512_gather_i32_u64_64(const void *p, int64_t n, g
     uint64_t ia[8];
     if (!gs_x512_any_64(m)) return gs_x512_zero_i32_64();
     gs_x512_store_u64_64(ia, gs_x512_sel_u64_64(m, i, gs_x512_zero_u64_64()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_i32_64(ra); }
 }
@@ -50503,7 +50503,7 @@ GS_X512_F gs_x512_v_u32_64 gs_x512_gather_u32_i8_64(const void *p, int64_t n, gs
     int8_t ia[8];
     if (!gs_x512_any_64(m)) return gs_x512_zero_u32_64();
     gs_x512_store_i8_64(ia, gs_x512_sel_i8_64(m, i, gs_x512_zero_i8_64()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_u32_64(ra); }
 }
@@ -50512,7 +50512,7 @@ GS_X512_F gs_x512_v_u32_64 gs_x512_gather_u32_u8_64(const void *p, int64_t n, gs
     uint8_t ia[8];
     if (!gs_x512_any_64(m)) return gs_x512_zero_u32_64();
     gs_x512_store_u8_64(ia, gs_x512_sel_u8_64(m, i, gs_x512_zero_u8_64()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_u32_64(ra); }
 }
@@ -50521,7 +50521,7 @@ GS_X512_F gs_x512_v_u32_64 gs_x512_gather_u32_i16_64(const void *p, int64_t n, g
     int16_t ia[8];
     if (!gs_x512_any_64(m)) return gs_x512_zero_u32_64();
     gs_x512_store_i16_64(ia, gs_x512_sel_i16_64(m, i, gs_x512_zero_i16_64()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_u32_64(ra); }
 }
@@ -50530,7 +50530,7 @@ GS_X512_F gs_x512_v_u32_64 gs_x512_gather_u32_u16_64(const void *p, int64_t n, g
     uint16_t ia[8];
     if (!gs_x512_any_64(m)) return gs_x512_zero_u32_64();
     gs_x512_store_u16_64(ia, gs_x512_sel_u16_64(m, i, gs_x512_zero_u16_64()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_u32_64(ra); }
 }
@@ -50539,7 +50539,7 @@ GS_X512_F gs_x512_v_u32_64 gs_x512_gather_u32_i32_64(const void *p, int64_t n, g
     int32_t ia[8];
     if (!gs_x512_any_64(m)) return gs_x512_zero_u32_64();
     gs_x512_store_i32_64(ia, gs_x512_sel_i32_64(m, i, gs_x512_zero_i32_64()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_u32_64(ra); }
 }
@@ -50548,7 +50548,7 @@ GS_X512_F gs_x512_v_u32_64 gs_x512_gather_u32_u32_64(const void *p, int64_t n, g
     uint32_t ia[8];
     if (!gs_x512_any_64(m)) return gs_x512_zero_u32_64();
     gs_x512_store_u32_64(ia, gs_x512_sel_u32_64(m, i, gs_x512_zero_u32_64()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_u32_64(ra); }
 }
@@ -50557,7 +50557,7 @@ GS_X512_F gs_x512_v_u32_64 gs_x512_gather_u32_i64_64(const void *p, int64_t n, g
     int64_t ia[8];
     if (!gs_x512_any_64(m)) return gs_x512_zero_u32_64();
     gs_x512_store_i64_64(ia, gs_x512_sel_i64_64(m, i, gs_x512_zero_i64_64()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_u32_64(ra); }
 }
@@ -50566,7 +50566,7 @@ GS_X512_F gs_x512_v_u32_64 gs_x512_gather_u32_u64_64(const void *p, int64_t n, g
     uint64_t ia[8];
     if (!gs_x512_any_64(m)) return gs_x512_zero_u32_64();
     gs_x512_store_u64_64(ia, gs_x512_sel_u64_64(m, i, gs_x512_zero_u64_64()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint32_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_u32_64(ra); }
 }
@@ -50579,7 +50579,7 @@ GS_X512_F gs_x512_v_i64_64 gs_x512_gather_i64_i8_64(const void *p, int64_t n, gs
     int8_t ia[8];
     if (!gs_x512_any_64(m)) return gs_x512_zero_i64_64();
     gs_x512_store_i8_64(ia, gs_x512_sel_i8_64(m, i, gs_x512_zero_i8_64()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_i64_64(ra); }
 }
@@ -50592,7 +50592,7 @@ GS_X512_F gs_x512_v_i64_64 gs_x512_gather_i64_u8_64(const void *p, int64_t n, gs
     uint8_t ia[8];
     if (!gs_x512_any_64(m)) return gs_x512_zero_i64_64();
     gs_x512_store_u8_64(ia, gs_x512_sel_u8_64(m, i, gs_x512_zero_u8_64()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_i64_64(ra); }
 }
@@ -50605,7 +50605,7 @@ GS_X512_F gs_x512_v_i64_64 gs_x512_gather_i64_i16_64(const void *p, int64_t n, g
     int16_t ia[8];
     if (!gs_x512_any_64(m)) return gs_x512_zero_i64_64();
     gs_x512_store_i16_64(ia, gs_x512_sel_i16_64(m, i, gs_x512_zero_i16_64()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_i64_64(ra); }
 }
@@ -50618,7 +50618,7 @@ GS_X512_F gs_x512_v_i64_64 gs_x512_gather_i64_u16_64(const void *p, int64_t n, g
     uint16_t ia[8];
     if (!gs_x512_any_64(m)) return gs_x512_zero_i64_64();
     gs_x512_store_u16_64(ia, gs_x512_sel_u16_64(m, i, gs_x512_zero_u16_64()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_i64_64(ra); }
 }
@@ -50631,7 +50631,7 @@ GS_X512_F gs_x512_v_i64_64 gs_x512_gather_i64_i32_64(const void *p, int64_t n, g
     int32_t ia[8];
     if (!gs_x512_any_64(m)) return gs_x512_zero_i64_64();
     gs_x512_store_i32_64(ia, gs_x512_sel_i32_64(m, i, gs_x512_zero_i32_64()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_i64_64(ra); }
 }
@@ -50644,7 +50644,7 @@ GS_X512_F gs_x512_v_i64_64 gs_x512_gather_i64_u32_64(const void *p, int64_t n, g
     uint32_t ia[8];
     if (!gs_x512_any_64(m)) return gs_x512_zero_i64_64();
     gs_x512_store_u32_64(ia, gs_x512_sel_u32_64(m, i, gs_x512_zero_u32_64()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_i64_64(ra); }
 }
@@ -50657,7 +50657,7 @@ GS_X512_F gs_x512_v_i64_64 gs_x512_gather_i64_i64_64(const void *p, int64_t n, g
     int64_t ia[8];
     if (!gs_x512_any_64(m)) return gs_x512_zero_i64_64();
     gs_x512_store_i64_64(ia, gs_x512_sel_i64_64(m, i, gs_x512_zero_i64_64()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_i64_64(ra); }
 }
@@ -50670,7 +50670,7 @@ GS_X512_F gs_x512_v_i64_64 gs_x512_gather_i64_u64_64(const void *p, int64_t n, g
     uint64_t ia[8];
     if (!gs_x512_any_64(m)) return gs_x512_zero_i64_64();
     gs_x512_store_u64_64(ia, gs_x512_sel_u64_64(m, i, gs_x512_zero_u64_64()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const int64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_i64_64(ra); }
 }
@@ -50683,7 +50683,7 @@ GS_X512_F gs_x512_v_u64_64 gs_x512_gather_u64_i8_64(const void *p, int64_t n, gs
     int8_t ia[8];
     if (!gs_x512_any_64(m)) return gs_x512_zero_u64_64();
     gs_x512_store_i8_64(ia, gs_x512_sel_i8_64(m, i, gs_x512_zero_i8_64()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_u64_64(ra); }
 }
@@ -50696,7 +50696,7 @@ GS_X512_F gs_x512_v_u64_64 gs_x512_gather_u64_u8_64(const void *p, int64_t n, gs
     uint8_t ia[8];
     if (!gs_x512_any_64(m)) return gs_x512_zero_u64_64();
     gs_x512_store_u8_64(ia, gs_x512_sel_u8_64(m, i, gs_x512_zero_u8_64()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_u64_64(ra); }
 }
@@ -50709,7 +50709,7 @@ GS_X512_F gs_x512_v_u64_64 gs_x512_gather_u64_i16_64(const void *p, int64_t n, g
     int16_t ia[8];
     if (!gs_x512_any_64(m)) return gs_x512_zero_u64_64();
     gs_x512_store_i16_64(ia, gs_x512_sel_i16_64(m, i, gs_x512_zero_i16_64()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_u64_64(ra); }
 }
@@ -50722,7 +50722,7 @@ GS_X512_F gs_x512_v_u64_64 gs_x512_gather_u64_u16_64(const void *p, int64_t n, g
     uint16_t ia[8];
     if (!gs_x512_any_64(m)) return gs_x512_zero_u64_64();
     gs_x512_store_u16_64(ia, gs_x512_sel_u16_64(m, i, gs_x512_zero_u16_64()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_u64_64(ra); }
 }
@@ -50735,7 +50735,7 @@ GS_X512_F gs_x512_v_u64_64 gs_x512_gather_u64_i32_64(const void *p, int64_t n, g
     int32_t ia[8];
     if (!gs_x512_any_64(m)) return gs_x512_zero_u64_64();
     gs_x512_store_i32_64(ia, gs_x512_sel_i32_64(m, i, gs_x512_zero_i32_64()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_u64_64(ra); }
 }
@@ -50748,7 +50748,7 @@ GS_X512_F gs_x512_v_u64_64 gs_x512_gather_u64_u32_64(const void *p, int64_t n, g
     uint32_t ia[8];
     if (!gs_x512_any_64(m)) return gs_x512_zero_u64_64();
     gs_x512_store_u32_64(ia, gs_x512_sel_u32_64(m, i, gs_x512_zero_u32_64()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_u64_64(ra); }
 }
@@ -50761,7 +50761,7 @@ GS_X512_F gs_x512_v_u64_64 gs_x512_gather_u64_i64_64(const void *p, int64_t n, g
     int64_t ia[8];
     if (!gs_x512_any_64(m)) return gs_x512_zero_u64_64();
     gs_x512_store_i64_64(ia, gs_x512_sel_i64_64(m, i, gs_x512_zero_i64_64()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_u64_64(ra); }
 }
@@ -50774,7 +50774,7 @@ GS_X512_F gs_x512_v_u64_64 gs_x512_gather_u64_u64_64(const void *p, int64_t n, g
     uint64_t ia[8];
     if (!gs_x512_any_64(m)) return gs_x512_zero_u64_64();
     gs_x512_store_u64_64(ia, gs_x512_sel_u64_64(m, i, gs_x512_zero_u64_64()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const uint64_t *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_u64_64(ra); }
 }
@@ -50783,7 +50783,7 @@ GS_X512_F gs_x512_v_f32_64 gs_x512_gather_f32_i8_64(const void *p, int64_t n, gs
     int8_t ia[8];
     if (!gs_x512_any_64(m)) return gs_x512_zero_f32_64();
     gs_x512_store_i8_64(ia, gs_x512_sel_i8_64(m, i, gs_x512_zero_i8_64()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const float *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_f32_64(ra); }
 }
@@ -50792,7 +50792,7 @@ GS_X512_F gs_x512_v_f32_64 gs_x512_gather_f32_u8_64(const void *p, int64_t n, gs
     uint8_t ia[8];
     if (!gs_x512_any_64(m)) return gs_x512_zero_f32_64();
     gs_x512_store_u8_64(ia, gs_x512_sel_u8_64(m, i, gs_x512_zero_u8_64()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const float *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_f32_64(ra); }
 }
@@ -50801,7 +50801,7 @@ GS_X512_F gs_x512_v_f32_64 gs_x512_gather_f32_i16_64(const void *p, int64_t n, g
     int16_t ia[8];
     if (!gs_x512_any_64(m)) return gs_x512_zero_f32_64();
     gs_x512_store_i16_64(ia, gs_x512_sel_i16_64(m, i, gs_x512_zero_i16_64()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const float *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_f32_64(ra); }
 }
@@ -50810,7 +50810,7 @@ GS_X512_F gs_x512_v_f32_64 gs_x512_gather_f32_u16_64(const void *p, int64_t n, g
     uint16_t ia[8];
     if (!gs_x512_any_64(m)) return gs_x512_zero_f32_64();
     gs_x512_store_u16_64(ia, gs_x512_sel_u16_64(m, i, gs_x512_zero_u16_64()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const float *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_f32_64(ra); }
 }
@@ -50819,7 +50819,7 @@ GS_X512_F gs_x512_v_f32_64 gs_x512_gather_f32_i32_64(const void *p, int64_t n, g
     int32_t ia[8];
     if (!gs_x512_any_64(m)) return gs_x512_zero_f32_64();
     gs_x512_store_i32_64(ia, gs_x512_sel_i32_64(m, i, gs_x512_zero_i32_64()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const float *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_f32_64(ra); }
 }
@@ -50828,7 +50828,7 @@ GS_X512_F gs_x512_v_f32_64 gs_x512_gather_f32_u32_64(const void *p, int64_t n, g
     uint32_t ia[8];
     if (!gs_x512_any_64(m)) return gs_x512_zero_f32_64();
     gs_x512_store_u32_64(ia, gs_x512_sel_u32_64(m, i, gs_x512_zero_u32_64()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const float *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_f32_64(ra); }
 }
@@ -50837,7 +50837,7 @@ GS_X512_F gs_x512_v_f32_64 gs_x512_gather_f32_i64_64(const void *p, int64_t n, g
     int64_t ia[8];
     if (!gs_x512_any_64(m)) return gs_x512_zero_f32_64();
     gs_x512_store_i64_64(ia, gs_x512_sel_i64_64(m, i, gs_x512_zero_i64_64()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const float *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_f32_64(ra); }
 }
@@ -50846,7 +50846,7 @@ GS_X512_F gs_x512_v_f32_64 gs_x512_gather_f32_u64_64(const void *p, int64_t n, g
     uint64_t ia[8];
     if (!gs_x512_any_64(m)) return gs_x512_zero_f32_64();
     gs_x512_store_u64_64(ia, gs_x512_sel_u64_64(m, i, gs_x512_zero_u64_64()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const float *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_f32_64(ra); }
 }
@@ -50859,7 +50859,7 @@ GS_X512_F gs_x512_v_f64_64 gs_x512_gather_f64_i8_64(const void *p, int64_t n, gs
     int8_t ia[8];
     if (!gs_x512_any_64(m)) return gs_x512_zero_f64_64();
     gs_x512_store_i8_64(ia, gs_x512_sel_i8_64(m, i, gs_x512_zero_i8_64()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const double *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_f64_64(ra); }
 }
@@ -50872,7 +50872,7 @@ GS_X512_F gs_x512_v_f64_64 gs_x512_gather_f64_u8_64(const void *p, int64_t n, gs
     uint8_t ia[8];
     if (!gs_x512_any_64(m)) return gs_x512_zero_f64_64();
     gs_x512_store_u8_64(ia, gs_x512_sel_u8_64(m, i, gs_x512_zero_u8_64()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const double *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_f64_64(ra); }
 }
@@ -50885,7 +50885,7 @@ GS_X512_F gs_x512_v_f64_64 gs_x512_gather_f64_i16_64(const void *p, int64_t n, g
     int16_t ia[8];
     if (!gs_x512_any_64(m)) return gs_x512_zero_f64_64();
     gs_x512_store_i16_64(ia, gs_x512_sel_i16_64(m, i, gs_x512_zero_i16_64()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const double *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_f64_64(ra); }
 }
@@ -50898,7 +50898,7 @@ GS_X512_F gs_x512_v_f64_64 gs_x512_gather_f64_u16_64(const void *p, int64_t n, g
     uint16_t ia[8];
     if (!gs_x512_any_64(m)) return gs_x512_zero_f64_64();
     gs_x512_store_u16_64(ia, gs_x512_sel_u16_64(m, i, gs_x512_zero_u16_64()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const double *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_f64_64(ra); }
 }
@@ -50911,7 +50911,7 @@ GS_X512_F gs_x512_v_f64_64 gs_x512_gather_f64_i32_64(const void *p, int64_t n, g
     int32_t ia[8];
     if (!gs_x512_any_64(m)) return gs_x512_zero_f64_64();
     gs_x512_store_i32_64(ia, gs_x512_sel_i32_64(m, i, gs_x512_zero_i32_64()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const double *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_f64_64(ra); }
 }
@@ -50924,7 +50924,7 @@ GS_X512_F gs_x512_v_f64_64 gs_x512_gather_f64_u32_64(const void *p, int64_t n, g
     uint32_t ia[8];
     if (!gs_x512_any_64(m)) return gs_x512_zero_f64_64();
     gs_x512_store_u32_64(ia, gs_x512_sel_u32_64(m, i, gs_x512_zero_u32_64()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const double *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_f64_64(ra); }
 }
@@ -50937,7 +50937,7 @@ GS_X512_F gs_x512_v_f64_64 gs_x512_gather_f64_i64_64(const void *p, int64_t n, g
     int64_t ia[8];
     if (!gs_x512_any_64(m)) return gs_x512_zero_f64_64();
     gs_x512_store_i64_64(ia, gs_x512_sel_i64_64(m, i, gs_x512_zero_i64_64()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const double *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_f64_64(ra); }
 }
@@ -50950,7 +50950,7 @@ GS_X512_F gs_x512_v_f64_64 gs_x512_gather_f64_u64_64(const void *p, int64_t n, g
     uint64_t ia[8];
     if (!gs_x512_any_64(m)) return gs_x512_zero_f64_64();
     gs_x512_store_u64_64(ia, gs_x512_sel_u64_64(m, i, gs_x512_zero_u64_64()));
-    for (int l = 0; l < 8; l++) ra[l] = ((const double *)p)[(int64_t)ia[l]];
+    for (int l = 0; l < 8; l++) memcpy(&ra[l], (const char *)p + (int64_t)ia[l] * sizeof(ra[0]), sizeof(ra[0]));
     (void)n;
     return gs_x512_load_f64_64(ra); }
 }

@@ -329,6 +329,7 @@ def build_tests(V, U):
                  f"const {ct} *gp = in_{T};", "const unsigned char *gsb = sb;",
                  f"gs_vidx({IT}, {U}, ix, {nmax}, mm, \"f\", 1);"]
             lines += put(T, U, f"gs_vsel({T}, {U}, mm, gs_vgather({T}, {U}, gp, {nmax}, {IT}, ix, mm), gs_vzero({T}, {U}))")
+            lines += put(T, U, f"gs_vsel({T}, {U}, mm, gs_vgather({T}, {U}, gsb + 1, {nmax}, {IT}, ix, mm), gs_vzero({T}, {U}))")
             lines += put(T, U, f"gs_vsel({T}, {U}, mm, gs_vgatherf({T}, {U}, gsb, {nmax}, 24, 8, {IT}, ix, mm), gs_vzero({T}, {U}))")
             P.test(f"gather_{T}_{IT}_{U}", lines)
     # Conversions, casts and float casts.
