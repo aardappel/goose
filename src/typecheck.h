@@ -63,6 +63,8 @@
 // are typecheck_nodes.h.
 #pragma once
 
+#include <climits>
+
 #include "type_queries.h"
 
 namespace goose {
