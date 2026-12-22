@@ -46,12 +46,12 @@
 #include "codegen_nodes.h"
 #include "runtime_inline.h"
 #include "process.h"
-#include "jit.h"
 #include "progress.h"
 #include "buildfile.h"
 #include "json.h"
 #include "codegen_debugmap.h"
 #include "toolchain.h"
+#include "jit.h"
 #include "builtin.h"
 #include "build.h"
 #include "packages.h"
@@ -193,6 +193,12 @@ static Diagnostic ImportDiagnostic(const string &file, const Import &imp, const 
     throw CompileError { d.text, { d } };
 }
 
+static void CheckSourcePath(const string &path) {
+    if (!GooseConfig().allow_gs && path.ends_with(".gs"))
+        throw CompileError { cat(path, ": .gs files require allow_gs = true; in ",
+                                 GooseHome(), "/config") };
+}
+
 // Parses a root file and, transitively, everything it imports (each file once).
 // `import a.b;` resolves relative to the importing file's package root (§11.1):
 // the root file's directory for the program's own files, a library's
@@ -209,8 +215,17 @@ static Diagnostic ImportDiagnostic(const string &file, const Import &imp, const 
 // they are used.
 void ParseProgram(Ast &ast, const string &rootpath, const vector<string> &stdlibdirs,
                   const string &exedir, const SourceProvider &sources = {}) {
+    CheckSourcePath(rootpath);
     auto available = [&](const string &path) {
         return (sources && sources(path)) || FileExists(path);
+    };
+    // For a required file, keep the usual path for the open error if neither exists.
+    auto required = [&](const string &base) {
+        if (GooseConfig().allow_gs) {
+            auto path = ResolveGoosePath(base, available);
+            if (!path.empty()) return path;
+        }
+        return base + ".goose";
     };
     // The program is package 0; a standard library directory becomes a
     // package the first time a module in it is reached.
@@ -247,14 +262,14 @@ void ParseProgram(Ast &ast, const string &rootpath, const vector<string> &stdlib
         PackageSource src;
         src.text = be.source;
         string root;
-        if (builtin && PathExists(cat(builtindir, be.package, ".goose"))) {
+        if (builtin && !ResolveGoosePath(builtindir + be.package, PathExists).empty()) {
             src.ispath = true;
             src.dir = root = builtindir;
         } else if (IsPathSource(be.source)) {
             auto rel = be.source.rfind("./", 0) == 0 ? be.source.substr(2) : be.source;
             for (auto &dir : stdlibdirs) {
                 auto cand = cat(dir, "../", rel);
-                if (PathExists(cat(cand, "/", be.package, ".goose"))) {
+                if (!ResolveGoosePath(cat(cand, "/", be.package), PathExists).empty()) {
                     src.ispath = true;
                     src.dir = PackageDir(cand);
                     break;
@@ -382,15 +397,16 @@ void ParseProgram(Ast &ast, const string &rootpath, const vector<string> &stdlib
                                 req.push_back(imppkg);
                         }
                     }
-                    imppath = cat(ast.packages[imppkg].root, imp.path, ".goose");
+                    imppath = required(ast.packages[imppkg].root + imp.path);
                 } else if (imp.relative) {
-                    imppath = cat(DirOf(path), imp.path, ".goose");
+                    imppath = required(DirOf(path) + imp.path);
                 } else {
                     // A file under this package's root; a module of a package the
                     // root declared (`import pkg;` is its entry, `import pkg.sub;`
                     // its sub.goose); a blessed name, its package loaded as if
                     // the root had declared it (§4.5); the standard library.
-                    auto local = cat(ast.packages[pkg].root, imp.path, ".goose");
+                    auto base = ast.packages[pkg].root + imp.path;
+                    auto local = ResolveGoosePath(base, available);
                     auto first = imp.path.substr(0, imp.path.find('/'));
                     auto rest = imp.path.size() > first.size() ? imp.path.substr(first.size() + 1)
                                                                : first;
@@ -398,30 +414,30 @@ void ParseProgram(Ast &ast, const string &rootpath, const vector<string> &stdlib
                     // A package's own name, from inside it, is its own file.
                     if (it != declared.end() && it->second.pkg == pkg) it = declared.end();
                     if (it == declared.end() && failedpkgs.count(first)) continue;
-                    auto blessed = it == declared.end() && !available(local) ? BlessedLookup(first)
-                                                                               : nullptr;
+                    auto blessed = it == declared.end() && local.empty() ? BlessedLookup(first)
+                                                                          : nullptr;
                     if (blessed && failedpkgs.count(blessed->package)) continue;
                     if (blessed) pkgname = blessed->package;
                     if (it != declared.end()) {
-                        if (available(local))
+                        if (!local.empty())
                             ImportError(filename, imp,
                                         cat(imp.path, " is both a file of this package (", local,
                                             ") and the declared package ", first, "'s module"));
                         imppkg = it->second.pkg;
-                        imppath = cat(ast.packages[imppkg].root, rest, ".goose");
+                        imppath = required(ast.packages[imppkg].root + rest);
                     } else if (blessed) {
                         try {
                             imppkg = loadblessed(*blessed);
                         } catch (CompileError &e) {
                             ImportError(filename, imp, e.msg);
                         }
-                        imppath = cat(ast.packages[imppkg].root, rest, ".goose");
+                        imppath = required(ast.packages[imppkg].root + rest);
                     } else {
                         imppath = local;
-                        if (!available(local)) {
+                        if (local.empty()) {
                             for (auto &dir : stdlibdirs) {
-                                auto cand = cat(dir, imp.path, ".goose");
-                                if (available(cand)) {
+                                auto cand = ResolveGoosePath(dir + imp.path, available);
+                                if (!cand.empty()) {
                                     imppath = cand;
                                     imppkg = stdlibpkg(dir);
                                     break;
@@ -429,18 +445,21 @@ void ParseProgram(Ast &ast, const string &rootpath, const vector<string> &stdlib
                             }
                             // Not found: where it was looked for, the standard
                             // library being the directories that hold std.goose.
-                            if (imppath == local) {
+                            if (imppath.empty()) {
                                 auto name = imp.path;
                                 for (auto &c : name) if (c == '/') c = '.';
-                                auto msg = cat("cannot find the module ", name,
-                                               ", looked for\n    ",
-                                               ForwardSlashes(AbsolutePath(local)));
+                                auto msg = cat("cannot find the module ", name, ", looked for");
+                                auto searched = [&](const string &stem) {
+                                    Append(msg, "\n    ", ForwardSlashes(AbsolutePath(stem + ".goose")));
+                                    if (GooseConfig().allow_gs)
+                                        Append(msg, "\n    ", ForwardSlashes(AbsolutePath(stem + ".gs")));
+                                };
+                                searched(base);
                                 auto havestd = false;
                                 for (auto &dir : stdlibdirs)
-                                    if (FileExists(cat(dir, "std.goose"))) {
+                                    if (!ResolveGoosePath(dir + "std", FileExists).empty()) {
                                         havestd = true;
-                                        auto cand = cat(dir, imp.path, ".goose");
-                                        Append(msg, "\n    ", ForwardSlashes(AbsolutePath(cand)));
+                                        searched(dir + imp.path);
                                     }
                                 if (!havestd) {
                                     Append(msg, "\nand found no standard library, looking in");
@@ -1926,7 +1945,8 @@ int Main(int argc, char **argv) {
                              : cat("goose ", verb, " --help lists its options.").c_str());
         return 1;
     }
-    if (verb == "doc" && !FileExists(files[0]) && !files[0].ends_with(".goose")) {
+    if (verb == "doc" && !FileExists(files[0]) && !files[0].ends_with(".goose") &&
+        !files[0].ends_with(".gs")) {
         docmodule = files[0];
         docsource = cat("import ", docmodule, ";\n");
     }
@@ -1968,6 +1988,7 @@ int Main(int argc, char **argv) {
     vector<Diagnostic> found;
     auto compile = [&]() -> int {
         if (tokens) {
+            CheckSourcePath(filename);
             DumpTokens(filename);
             return 0;
         }

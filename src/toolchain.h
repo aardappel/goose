@@ -29,6 +29,21 @@ inline string GooseHome() {
     return home;
 }
 
+struct CompilerConfig {
+    string cc;
+    bool allow_gs;
+};
+
+inline const CompilerConfig &GooseConfig() {
+    static const auto config = [] {
+        bool found;
+        auto cfg = LoadBuildFile(cat(GooseHome(), "/config"), found);
+        cfg.CheckKeys({ "cc", "allow_gs" });
+        return CompilerConfig { cfg.Str("cc"), cfg.Bool("allow_gs") };
+    }();
+    return config;
+}
+
 struct Toolchain {
     string name;      // msvc, clang-cl, clang, gcc or cc.
     string style;     // msvc or cc: how flags and response files are spelled.
@@ -107,6 +122,17 @@ inline string LowerNoExe(string name) {
 inline bool PathExists(const string &path) {
     std::error_code ec;
     return filesystem::exists(filesystem::path(path), ec);
+}
+
+// Search one location at a time, including any in-memory sources the caller sees.
+inline string ResolveGoosePath(const string &base, const auto &exists) {
+    auto path = base + ".goose";
+    if (exists(path)) return path;
+    if (GooseConfig().allow_gs) {
+        path = base + ".gs";
+        if (exists(path)) return path;
+    }
+    return {};
 }
 
 // Renames `from` to `to`. On Windows a scanner (Defender, the indexer) may
@@ -506,13 +532,8 @@ inline bool FindToolchain(string request, Toolchain &out, string &why,
         }
     }
     if (request.empty()) {
-        bool found;
-        auto cfg = LoadBuildFile(cat(GooseHome(), "/config"), found);
-        if (found) {
-            cfg.CheckKeys({ "cc" });
-            request = cfg.Str("cc");
-            how = "GOOSE_HOME/config";
-        }
+        request = GooseConfig().cc;
+        if (!request.empty()) how = "GOOSE_HOME/config";
     }
     auto lowered = request;
     for (auto &c : lowered) c = (char)tolower((unsigned char)c);

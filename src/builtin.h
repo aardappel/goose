@@ -80,7 +80,7 @@ inline int BuiltinIndex(const BuiltinPackage *b) {
 // compiler's build put it, else pkg/<name>/ beside the compiler, where a
 // release (scripts/package_release.py) keeps it.
 inline string BuiltinSrcDir(const BuiltinPackage &b, const string &exedir) {
-    if (PathExists(cat(b.srcdir, b.name, ".goose"))) return b.srcdir;
+    if (!ResolveGoosePath(cat(b.srcdir, b.name), PathExists).empty()) return b.srcdir;
     auto beside = cat(exedir, "pkg/", b.name, "/");
     for (auto &c : beside) if (c == '\\') c = '/';
     return beside;
