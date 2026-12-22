@@ -2304,15 +2304,15 @@ inline void TypeCheck::CheckFor(ForLoop *x) {
         // The loop's own sequence: iteration i owns its element, which a
         // `for &x` hands out to write.
         if (ps.pb && (x->iterkind == IK_ARRAY || x->iterkind == IK_SLICE)) {
-            auto p = x->iter;
-            for (;;) {
-                if (auto u = Is<Unary>(p); u && u->op == T_BITAND) p = u->child;
-                else if (auto d = Is<Dot>(p)) p = d->obj;
-                else if (auto ix = Is<Index>(p)) p = ix->obj;
-                else break;
-            }
+            // &a walks a itself. Only a path of fields from one variable
+            // is known apart from its sibling fields: a[0] as a sequence
+            // and a[i] in the body may reach the same row.
+            auto path = x->iter;
+            if (auto u = Is<Unary>(path); u && u->op == T_BITAND) path = u->child;
+            auto p = path;
+            while (auto d = Is<Dot>(p)) p = d->obj;
             auto id = Is<Ident>(p);
-            auto o = ParOwned(*ps.pb, id ? id->vdef : nullptr, x->iter, seqprov, seqview, x->iter);
+            auto o = ParOwned(*ps.pb, id ? id->vdef : nullptr, path, seqprov, seqview, x->iter);
             o->seq = true;
             if (byref) {
                 o->written = true;
