@@ -254,7 +254,7 @@ def main():
             for target in ISPC_TARGETS:
                 tdir = kdir / f"ispc_{target}"
 
-                def build(target=target, tdir=tdir, ispc_src=ispc_src, driver=driver):
+                def build(k=k, target=target, tdir=tdir, ispc_src=ispc_src, driver=driver):
                     tdir.mkdir(parents=True, exist_ok=True)
                     obj = tdir / f"{k}_ispc.obj"
                     r = subprocess.run([str(ispc), str(ispc_src), "-O2", f"--target={target}",
