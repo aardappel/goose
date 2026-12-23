@@ -6,7 +6,8 @@
 // `fn hash(k: key) -> u64` (and `==`), in its own namespace or the global
 // one: `key.hash()` looks in the key type's namespace first (spec §11.1).
 // A reference value is an optional one, plain or `in pool`: new slots hold
-// default<V>(), which a non-optional reference has none of.
+// default<V>(), which a non-optional reference has none of. An enum value's is
+// its first variant, so one like `None` goes before `Some { v: T }`.
 //
 // Each slot keeps a tag: 0 when the slot is unused, else the low 31 bits of
 // the key's hash with bit 31 set. A probe compares keys only where the tags

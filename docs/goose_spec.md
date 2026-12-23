@@ -1418,10 +1418,10 @@ Literal forms usable in any construction context:
   them, so an invariant that a declaration encodes as a default survives
   being filled in by generic code (a `sum`'s accumulator, a hash table's
   empty slots). A type that contains a non-optional reference without a
-  declared default has no default value, and `default<T>()` for it is a
-  compile error. (The zero value a missed `qpoll` or `qget<T>(ms)` yields,
-  §11.2, is all zeros; the two agree except where a field declares a
-  non-zero default.) A type that is not fixed-size has a default value too.
+  declared default, an ADT in its variant 0, has no default value, and
+  `default<T>()` for it is a compile error. (The zero value a missed
+  `qpoll` or `qget<T>(ms)` yields, §11.2, is all zeros; the two agree
+  except where a field declares a non-zero default.) A type that is not fixed-size has a default value too.
   A literal's `..` gives that default value to a field, but `default<T>()`
   does not provide it. An array other than a fixed one is empty (`[]`; a
   `T[..]` then has no capacity), a `varint` is 0, and a struct, a variant or
