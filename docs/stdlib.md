@@ -1664,10 +1664,12 @@ var name: u8[>..] = [];
 base64::encode_url(name, pair);              // "-_8"
 ```
 
-The codec computes the alphabet rather than looking it up, so the C
-compiler can vectorize the loops. All four functions are `simd fn`s (spec §7.12): when
-clang builds for x86-64, they run as AVX2 or AVX-512 code on a CPU that
-supports it, several times faster than with the baseline SSE2.
+The encoder and portable decoder compute the alphabet by range so the C
+compiler can vectorize their arithmetic. All four functions are `simd fn`s
+(spec §7.12). On x86-64 builds with GCC or Clang and AVX2 runtime support, a
+standard decode body of at least 32 characters uses an AVX2 shuffle decoder
+when runtime detection finds AVX2. Short input, `decode_url`, and unsupported
+targets keep the Goose implementation.
 
 ## csv
 

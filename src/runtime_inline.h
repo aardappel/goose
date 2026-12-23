@@ -5673,6 +5673,133 @@ static void gs_bld_append(gs_rref b, const void *p, int64_t n) {
 }
 
 )GSRT"
+R"GSRT(/* The AVX2 Base64 decode transform follows aklomp/base64's AVX2 decoder
+   (https://github.com/aklomp/base64), under its BSD 2-Clause license:
+
+)GSRT"
+R"GSRT(   Copyright (c) 2005-2007, Nick Galbreath
+   Copyright (c) 2015-2018, Wojciech Muła
+   Copyright (c) 2016-2017, Matthieu Darbois
+   Copyright (c) 2013-2022, Alfred Klomp
+   All rights reserved.
+
+)GSRT"
+R"GSRT(   Redistribution and use in source and binary forms, with or without
+   modification, are permitted provided that the following conditions are
+   met:
+
+)GSRT"
+R"GSRT(   - Redistributions of source code must retain the above copyright notice,
+     this list of conditions and the following disclaimer.
+   - Redistributions in binary form must reproduce the above copyright
+     notice, this list of conditions and the following disclaimer in the
+     documentation and/or other materials provided with the distribution.
+
+)GSRT"
+R"GSRT(   THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS
+   IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED
+   TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A
+   PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+   HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+   SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED
+   TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
+   PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
+   LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
+   NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+   SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE. */
+#if (defined(__x86_64__) || defined(_M_X64)) && !defined(_M_ARM64EC) && \
+    (defined(__GNUC__) || defined(__clang__)) && !defined(__TINYC__) && GS_SIMD >= 1
+#include <immintrin.h>
+
+)GSRT"
+R"GSRT(#define GS_B64_AVX2 __attribute__((target("avx2")))
+
+)GSRT"
+R"GSRT(static GS_INLINE uint8_t gs_b64_value(uint8_t c) {
+    if (c >= 'A' && c <= 'Z') return (uint8_t)(c - 'A');
+    if (c >= 'a' && c <= 'z') return (uint8_t)(c - 'a' + 26);
+    if (c >= '0' && c <= '9') return (uint8_t)(c - '0' + 52);
+    if (c == '+') return 62;
+    if (c == '/') return 63;
+    return 255;
+}
+
+)GSRT"
+R"GSRT(static GS_B64_AVX2 int64_t gs_base64_decode_avx2(sl_u8 dst, sl_u8 src) {
+    if (src.len < 32 || (src.len & 3) != 0 || dst.len != src.len / 4 * 3) return -1;
+    if (gs_simd_level() < 1) return -1;
+
+)GSRT"
+R"GSRT(    const __m256i lut_lo = _mm256_setr_epi8(
+        0x15, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11,
+        0x11, 0x11, 0x13, 0x1A, 0x1B, 0x1B, 0x1B, 0x1A,
+        0x15, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11,
+        0x11, 0x11, 0x13, 0x1A, 0x1B, 0x1B, 0x1B, 0x1A);
+    const __m256i lut_hi = _mm256_setr_epi8(
+        0x10, 0x10, 0x01, 0x02, 0x04, 0x08, 0x04, 0x08,
+        0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10,
+        0x10, 0x10, 0x01, 0x02, 0x04, 0x08, 0x04, 0x08,
+        0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10);
+    const __m256i lut_roll = _mm256_setr_epi8(
+        0, 16, 19, 4, -65, -65, -71, -71,
+        0, 0, 0, 0, 0, 0, 0, 0,
+        0, 16, 19, 4, -65, -65, -71, -71,
+        0, 0, 0, 0, 0, 0, 0, 0);
+    const __m256i mask_2f = _mm256_set1_epi8(0x2f);
+
+)GSRT"
+R"GSRT(    size_t i = 0;
+    size_t o = 0;
+    const size_t n = (size_t)src.len;
+    for (; i + 32 <= n; i += 32, o += 24) {
+        __m256i str = _mm256_loadu_si256((const __m256i *)(const void *)(src.data + i));
+        const __m256i hi_nibbles = _mm256_and_si256(_mm256_srli_epi32(str, 4), mask_2f);
+        const __m256i lo_nibbles = _mm256_and_si256(str, mask_2f);
+        const __m256i hi = _mm256_shuffle_epi8(lut_hi, hi_nibbles);
+        const __m256i lo = _mm256_shuffle_epi8(lut_lo, lo_nibbles);
+        if (!_mm256_testz_si256(lo, hi)) return 0;
+
+)GSRT"
+R"GSRT(        const __m256i eq_2f = _mm256_cmpeq_epi8(str, mask_2f);
+        const __m256i roll = _mm256_shuffle_epi8(lut_roll, _mm256_add_epi8(eq_2f, hi_nibbles));
+        str = _mm256_add_epi8(str, roll);
+
+)GSRT"
+R"GSRT(        const __m256i merge = _mm256_maddubs_epi16(str, _mm256_set1_epi32(0x01400140));
+        __m256i out = _mm256_madd_epi16(merge, _mm256_set1_epi32(0x00011000));
+        out = _mm256_shuffle_epi8(out, _mm256_setr_epi8(
+            2, 1, 0, 6, 5, 4, 10, 9, 8, 14, 13, 12, -1, -1, -1, -1,
+            2, 1, 0, 6, 5, 4, 10, 9, 8, 14, 13, 12, -1, -1, -1, -1));
+        out = _mm256_permutevar8x32_epi32(out, _mm256_setr_epi32(0, 1, 2, 4, 5, 6, -1, -1));
+
+)GSRT"
+R"GSRT(        _mm_storeu_si128((__m128i *)(void *)(dst.data + o), _mm256_castsi256_si128(out));
+        _mm_storel_epi64((__m128i *)(void *)(dst.data + o + 16), _mm256_extracti128_si256(out, 1));
+    }
+
+)GSRT"
+R"GSRT(    for (; i < n; i += 4, o += 3) {
+        const uint8_t c0 = src.data[i], c1 = src.data[i + 1];
+        const uint8_t c2 = src.data[i + 2], c3 = src.data[i + 3];
+        const uint8_t a = gs_b64_value(c0), b = gs_b64_value(c1);
+        const uint8_t c = gs_b64_value(c2), d = gs_b64_value(c3);
+        if ((a | b | c | d) == 255) return 0;
+        dst.data[o] = (uint8_t)(a << 2 | b >> 4);
+        dst.data[o + 1] = (uint8_t)(b << 4 | c >> 2);
+        dst.data[o + 2] = (uint8_t)(c << 6 | d);
+    }
+    return 1;
+}
+#undef GS_B64_AVX2
+#else
+static int64_t gs_base64_decode_avx2(sl_u8 dst, sl_u8 src) {
+    (void)dst;
+    (void)src;
+    return -1;
+}
+#endif
+
+)GSRT"
 R"GSRT(/* ffi's cstr and bytes (stdlib/ffi.goose): the bytes at a pointer a C
    library handed back as a u64, copied into a builder, so nothing foreign
    is a Goose value without a copy. The pointer is trusted as every extern

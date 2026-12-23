@@ -7890,9 +7890,19 @@ versions under clang, chosen at run time. This helps a loop when:
   compares and blends;
 * the function runs the loop, rather than being called from inside one.
 
-`stdlib/base64.goose` is written to these rules: its arithmetic codec
-encodes and decodes a test input in 0.58/0.55 s at SSE2 (a table codec
-0.64/0.57), 0.15/0.20 with AVX2 and 0.10/0.09 with AVX-512. For floats,
+`stdlib/base64.goose` keeps that arithmetic codec for encoding, base64url and
+the portable decode fallback. Long standard-base64 bodies use the AVX2
+shuffle decoder in `runtime_ext.h` on x86-64 where runtime dispatch confirms
+AVX2; the C code follows aklomp/base64's BSD-2-Clause decoder. On an AMD Ryzen
+9 5950X with Clang 18, `bench/kostya2/base64/test.goose` (8,192 decodes of
+131,072 bytes per run, `-O3 -march=native -flto=auto`) fell from 0.158288 s to
+0.075063 s median across seven runs, 52.6% faster. A separate profile matching
+LangArena's Base64::Decode workload (500,000-byte input, 800 warmups and 4,000
+measured decodes) built with `cc -O2` fell from 1.551640 s to 0.136066 s
+median in seven alternating runs, 91.2% faster; the baseline used the original
+`stdlib/base64.goose`. Earlier measurements of the arithmetic codec for
+encode/decode were 0.58/0.55 s at SSE2 (a table codec 0.64/0.57), 0.15/0.20
+with AVX2 and 0.10/0.09 with AVX-512. For floats,
 which clang may not reassociate, a loop has to be vectorizable as written.
 A dot product's running sum is not, while the same sums computed as row
 updates (`c_row[j] += aik * b_row[j]` for k in order) are, and they round
