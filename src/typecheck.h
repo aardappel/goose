@@ -64,6 +64,7 @@
 #pragma once
 
 #include "type_queries.h"
+#include <climits>
 
 namespace goose {
 
