@@ -312,6 +312,8 @@ fn byte_set(members: bool[256]) -> ByteSet
 fn byte_set(bytes: u8[:]) -> ByteSet            // the bytes listed: byte_set(",\"\n")
 fn find_any(s: const u8[:], set: const ByteSet&) -> i64
                                                 // first i with s[i] in the set, -1 if none
+fn find_any_mask32(s: const u8[:], set: const ByteSet&) -> u64
+                                                // bit i marks a matching byte in the first 32 positions
 fn find_pair(s: u8[:], a: const ByteSet&, d: i64, b: const ByteSet&) -> i64
                                                 // first i with s[i] in a and s[i + d] in b
                                                 // (i + d < s.len), -1 if none; d >= 0

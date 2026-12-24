@@ -215,6 +215,9 @@ GS_LIBM float gs_tanhf(float x) GS_LIBM1(tanhf)
 /* std's find_any and find_pair over a slice (gs_scan_any, gs_scan_pair); a
    set is a pointer to std's ByteSet. */
 static int64_t gs_find_any(sl_u8 s, const void *set) { return gs_scan_any(s.data, s.len, set); }
+static uint64_t gs_find_any_mask32(sl_u8 s, const void *set) {
+    return gs_scan_any_mask32(s.data, s.len, set);
+}
 static int64_t gs_find_pair(sl_u8 s, const void *a, int64_t d, const void *b) {
     return gs_scan_pair(s.data, s.len, a, d, b);
 }

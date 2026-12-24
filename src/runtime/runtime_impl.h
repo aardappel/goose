@@ -1775,6 +1775,13 @@ static GS_AVX2 int64_t gs_scan_any_blocks32(const uint8_t *p, int64_t n, const g
     }
 }
 
+static GS_AVX2 uint64_t gs_scan_any_mask32_avx2(const uint8_t *p, const gs_byteset *s) {
+    gs_bsm32 m;
+    gs_bsm32_init(&m, s, s->kind == 5);
+    return s->kind == 5 ? GS_BMASK32(gs_bsm32_tables(&m, GS_LOAD32(p)))
+                        : GS_BMASK32(gs_bsm32_test(&m, s->kind, GS_LOAD32(p)));
+}
+
 #define GS_PAIR_K gs_scan_pair_k32
 static GS_AVX2 int64_t gs_scan_pair_blocks32(const uint8_t *p, int64_t np, const gs_byteset *a,
                                              int64_t d, const gs_byteset *b) {
@@ -1808,6 +1815,35 @@ GS_API int64_t gs_scan_any(const uint8_t *p, int64_t n, const void *set) {
     if (n >= 16) return s->kind != 5 ? gs_scan_any_blocks(p, n, s) : gs_scan_any_tables(p, n, s);
 #endif
     return gs_scan_any_bytes(p, n, s);
+}
+
+/* Return a bit for each matching byte among the first min(n, 32) bytes. */
+GS_API uint64_t gs_scan_any_mask32(const uint8_t *p, int64_t n, const void *set) {
+    const gs_byteset *s = (const gs_byteset *)set;
+    if (n <= 0) return 0;
+    if (n > 32) n = 32;
+    if (s->kind == 0) return s->invert ? ((UINT64_C(1) << n) - 1) : 0;
+#ifdef GS_SCAN_AVX2
+    if (n == 32 && gs_cpu_avx2) {
+        uint64_t mask = gs_scan_any_mask32_avx2(p, s);
+        GS_AVX2_END();
+        return mask;
+    }
+#endif
+#ifdef GS_SCAN_SSE2
+    if (n >= 16 && s->kind != 5) {
+        gs_bsm m;
+        gs_bsm_init(&m, s, 0);
+        uint64_t mask = GS_BMASK(gs_bsm_test(&m, s->kind, GS_LOAD(p)));
+        for (int64_t i = 16; i < n; i++)
+            if (s->members[p[i]]) mask |= UINT64_C(1) << i;
+        return mask;
+    }
+#endif
+    uint64_t mask = 0;
+    for (int64_t i = 0; i < n; i++)
+        if (s->members[p[i]]) mask |= UINT64_C(1) << i;
+    return mask;
 }
 
 GS_API int64_t gs_scan_pair(const uint8_t *p, int64_t n, const void *a, int64_t d,
