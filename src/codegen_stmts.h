@@ -1115,7 +1115,7 @@ inline void CodeGen::EmitNrvoFinish(const NrvoDest &nd) {
 
 inline void CodeGen::Epilogue(const string &retv) {
     EmitExitRestores(0);
-    MarkExitFlush();   // The caller and every later callee read stack tops from memory.
+    MarkStore();   // The caller and every later callee read stack tops from memory.
     for (auto &s : fdstsaves) L(s);
     L(retv.empty() ? "return;" : cat("return ", retv, ";"));
     termjump = true;
@@ -1128,7 +1128,7 @@ inline void CodeGen::PropagateReturn(const string &rfval) {
     propagating = true;
     EmitExitRestores(0);
     propagating = false;
-    MarkExitFlush();
+    MarkStore();
     for (auto &s : fdstsaves) L(s);
     if (!rfval.empty()) L("gs_rf = ", rfval, ";");
     if (curinfo->cret >= 0) {

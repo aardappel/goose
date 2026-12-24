@@ -6064,7 +6064,11 @@ memory load.
 **Tops.** Where the function grows a stack that it can name, it keeps that
 stack's top in a local. The local is synchronized with memory only where
 something else can observe it: it is flushed before and reloaded after
-calls that can reach the stack, and flushed at every exit. What a call
+calls that can reach the stack, and stored at every exit and before a
+`from_bytes` verifier that reads a named array's count. A flush makes
+memory the truth until its reload, so the two always come in pairs; a store
+(`MarkStore`) leaves the local in force, for code that changes nothing it
+reads there or that does not come back. What a call
 reaches (`SyncReach`) is the argument text, the callee's globals' stacks,
 and the stack each reference argument carries, where the argument's
 expression says which stack that is (`HandedStacks`). That is the case for

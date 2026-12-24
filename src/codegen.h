@@ -1004,7 +1004,7 @@ struct CodeGen {
     set<string> capstkexprs;            // The captured resizables' `<fv>_stk` spellings.
 
     static constexpr const char *FLUSHMARK = "\037gsflush\037";
-    static constexpr const char *EXITFLUSHMARK = "\037gsexitflush\037";
+    static constexpr const char *STOREMARK = "\037gsstore\037";
     static constexpr const char *RELOADMARK = "\037gsreload\037";
     static constexpr const char *LOOPMARK = "\037gsloop\037";
     static constexpr const char *TOPMARK = "\037gstop";
@@ -1021,9 +1021,14 @@ struct CodeGen {
     // the whole body is emitted and every cached stack is known. The mark
     // carries what the call can reach, so expansion can sync just those --
     // "*" means everything, which is what a function exit needs.
+    //
+    // A flush opens an extent, up to its reload, in which memory is the truth
+    // and the locals are stale: every flush needs its reload. MarkStore is for
+    // what only reads memory, or never comes back (an exit): it writes the
+    // locals out and leaves them in force, with nothing to reload.
     void MarkFlush(const string &reach = "*")  { if (markers) L(FLUSHMARK, reach); }
-    void MarkExitFlush()                       { if (markers) L(EXITFLUSHMARK); }
     void MarkReload(const string &reach = "*") { if (markers) L(RELOADMARK, reach); }
+    void MarkStore(const string &reach = "*")  { if (markers) L(STOREMARK, reach); }
 
     bool markers = false;                // A specialization's body: markers are expanded.
     // Region -> "" for a loop, BLOCKREGION for a block, the stack for a
