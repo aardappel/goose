@@ -514,11 +514,40 @@ struct LoopDeps {
         return b.ClassesApart(ux, uy);
     }
 
+    uint64_t MaxDistance() const {
+        if (f->iterkind == IK_ARRAY || f->iterkind == IK_SLICE) return BCE::LENMAX - 1;
+        auto bits = IntBits(f->vdef->type->intstorage);
+        if (bits < 64) return (uint64_t(1) << bits) - 1;
+        auto r = Is<RangeExpr>(f->iter);
+        int64_t lo = 0;
+        if (r) {
+            auto lit = Is<IntLit>(r->lo);
+            if (!lit || lit->uns) return UINT64_MAX;
+            lo = lit->val;
+        }
+        auto end = r ? r->hi : f->iter;
+        if (auto hi = Is<IntLit>(end); hi && !hi->uns)
+            return hi->val > lo ? (uint64_t)hi->val - (uint64_t)lo - 1 : 0;
+        if (auto d = Is<Dot>(end); d && (d->member == B_LEN || d->member == B_CAP) && lo >= 0)
+            return BCE::LENMAX - 1;
+        return UINT64_MAX;
+    }
+
+    // Two indices can coincide when k * (i - j) + d is zero modulo 2^64
+    // (§6.2). An odd k is invertible. Otherwise use ordinary divisibility
+    // only where the difference cannot span a full wrap.
+    bool IndicesApart(int64_t k, int64_t d) const {
+        if (!k) return d != 0;
+        if (!d && (k & 1)) return true;
+        if (d && d % k == 0) return false;
+        return MaxDistance() <= (UINT64_MAX - (uint64_t)std::abs(d)) / (uint64_t)std::abs(k);
+    }
+
     // Two paths from one variable, compared a step at a time from there. Once
     // a stored reference is followed they are the same storage only where the
     // paths up to it were one slot in every iteration: two slots may hold one
     // reference.
-    static bool PathsApart(const Access &x, const Access &y) {
+    bool PathsApart(const Access &x, const Access &y) const {
         auto oneslot = true;
         for (size_t i = 0; i < x.steps.size() && i < y.steps.size(); i++) {
             auto &p = x.steps[i], &q = y.steps[i];
@@ -535,19 +564,18 @@ struct LoopDeps {
                 oneslot = false;
             } else {
                 auto d = p.at.c - q.at.c;
-                // Elements a constant apart, or the counter's step never makes up.
-                if (last && (p.at.k ? !d || d % p.at.k : d != 0)) return true;
+                if (last && IndicesApart(p.at.k, d)) return true;
                 if (p.at.k || d) oneslot = false;
             }
         }
         return false;
     }
 
-    static bool Apart(LoopDeps &ld, const Access &x, const Access &y) {
+    bool Apart(const Access &x, const Access &y) {
         if (TypesApart(x.leaf, y.leaf)) return true;
         if (!x.root || !y.root) return false;
         if (x.root == y.root) return PathsApart(x, y);
-        return !x.Derefs() && !y.Derefs() && ld.StorageApart(x.root, y.root);
+        return !x.Derefs() && !y.Derefs() && StorageApart(x.root, y.root);
     }
 
     bool Judge() {
@@ -582,7 +610,7 @@ struct LoopDeps {
         for (auto &s : accesses) {
             if (!s.store) continue;
             for (auto &x : accesses) {
-                if (Apart(*this, s, x)) continue;
+                if (Apart(s, x)) continue;
                 if (&s == &x)
                     return No(cat("two iterations may store into one ", Quote(s.n)));
                 return No(cat("its store into ", Quote(s.n), " may reach what another iteration ",

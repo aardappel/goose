@@ -50,6 +50,12 @@ fn slice_slot() {
     print(a[12]);
     from_slot(a, r);
     print(a[12]);
+
+    var b: i64[4] = [0; 4];
+    // The step is 2^39, so indices 2^25 iterations apart can coincide.
+    for i in a[0] {                            // indep:no
+        if i == 0 || i == 33554432 { b[i * 549755813888] = i; }
+    }
 }
 
 // `distinct` is a claim every call is checked for.

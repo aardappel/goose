@@ -5252,7 +5252,8 @@ variable , each index in it `k * counter + invariant terms + c`
 
 * the paths come from one variable and are told apart by a field or by an
   index (`PathsApart`): equal `k` and invariant terms, with a difference in
-  `c` that no two iterations bridge, or none;
+  `c` that no two iterations bridge, or none. `IndicesApart` also rules
+  out collisions when multiplication wraps modulo 2^64.
 * the variables own or were handed distinct storage (`StorageApart`), by
   their exact roots (`UltOf`) or by parameter classes that no call binds to
   one array (`ClassesApart`);
