@@ -2530,6 +2530,7 @@ struct Spmd {
         // The marked loop's own elements: every lane's is in the sequence,
         // and no other iteration's code reads or writes it.
         bool own = false;
+        bool lut16 = false;  // A masked byte index into an immutable 16-byte table.
     };
 
     string LeafName(const Pl &pl, size_t i) {
@@ -2588,6 +2589,51 @@ struct Spmd {
         return pl;
     }
 
+    // A direct const global of 16 bytes can be read as a whole even where
+    // no lane is on. A byte AND a literal 0..15 cannot select another byte.
+    // Only recognize this form, not a slice, a writable alias or an index
+    // whose range would depend on an assumption of the loop's entry test.
+    bool ByteLookup16(Index *ix) {
+        if (unit != 8) return false;
+        auto id = Is<Ident>(ix->obj);
+        if (!id || !id->vdef || !id->vdef->isglobal) return false;
+        auto t = id->vdef->type;
+        if (!t || !t->cq || t->kind != TY_ARRAY || t->arr->akind != A_FIXED ||
+            cg.ArrSize(t->arr) != 16 || !SameT(t->arr->sub, cg.ast.inttypes[IS_U8])) return false;
+        auto b = Is<Binary>(ix->idx);
+        if (!b || b->op != T_BITAND) return false;
+        auto it = cg.OperandT(ix->idx->exprtype);
+        if (!it || !SameT(it, cg.ast.inttypes[IS_U8])) return false;
+        auto mask = Is<IntLit>(b->right);
+        if (!mask) mask = Is<IntLit>(b->left);
+        return mask && mask->val >= 0 && mask->val <= 15;
+    }
+
+    // Register-width-specific instructions. The generated C already runs
+    // at the corresponding SIMD target inside each dispatched version.
+    // The 128-bit baseline and non-x86 targets retain the ordinary gather.
+    void EmitByteLookup16() {
+        if (cg.spmdlut16) return;
+        cg.spmdlut16 = true;
+        Append(cg.protos, R"GS(
+#if GS_SPMD
+#if defined(__x86_64__) || defined(_M_X64)
+#include <immintrin.h>
+#define GS_VLUT16_256(p, n, i, m) \
+    ((GS_V(u8, 8))_mm256_shuffle_epi8(_mm256_broadcastsi128_si256( \
+        _mm_loadu_si128((const __m128i *)(const void *)(p))), (__m256i)(i)))
+#define GS_VLUT16_512(p, n, i, m) \
+    ((GS_V(u8, 8))_mm512_shuffle_epi8(_mm512_broadcast_i32x4( \
+        _mm_loadu_si128((const __m128i *)(const void *)(p))), (__m512i)(i)))
+#define GS_VLUT16_128(p, n, i, m) gs_vgather(u8, 8, p, n, u8, i, m)
+#define gs_vlut16(p, n, i, m) GS_CAT(GS_VLUT16_, GS_VBITS)(p, n, i, m)
+#else
+#define gs_vlut16(p, n, i, m) gs_vgather(u8, 8, p, n, u8, i, m)
+#endif
+#endif
+)GS");
+    }
+
     // Elements of an array in memory: a pointer to element 0 and the length,
     // then the index and the bounds check BCE kept, as the scalar code
     // orders them.
@@ -2627,6 +2673,8 @@ struct Spmd {
                 Wider(ix->idx->line, "an index with no 32-bit bound");
         }
         pl.ix = NewV(pl.it, ToVec(iv, pl.it));
+        pl.lut16 = SameT(pl.it, cg.ast.inttypes[IS_U8]) && ByteLookup16(ix);
+        if (pl.lut16) EmitByteLookup16();
         // The check BCE kept; under GOOSE_SPMD_RANGECHECK, every one.
         if (!ix->nobc || cg.spmdcheck)
             L("gs_vidx(", TN(pl.it), ", ", U, ", ", pl.ix, ", ", pl.n, ", ", All(m), ", ", cg.LocArgs(ix->line), ");");
@@ -2653,7 +2701,9 @@ struct Spmd {
             auto so = path.empty() ? string()
                                    : cat("sizeof(", ect, "), offsetof(", ect, ", ", path.substr(1), ")");
             string x;
-            if (pl.k == Pl::GATHER)
+            if (pl.k == Pl::GATHER && pl.lut16)
+                x = cat("gs_vlut16(", pl.p, ", ", pl.n, ", ", pl.ix, ", ", All(m), ")");
+            else if (pl.k == Pl::GATHER)
                 x = path.empty() ? cat("gs_vgather(", TN(mt), ", ", U, ", ", pl.p, ", ", pl.n, ", ", TN(pl.it),
                                        ", ", pl.ix, ", ", All(m), ")")
                                  : cat("gs_vgatherf(", TN(mt), ", ", U, ", ", pl.p, ", ", pl.n, ", ", so, ", ",
