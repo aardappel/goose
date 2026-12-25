@@ -3173,11 +3173,21 @@ def main():
         if result.testsRun and result.wasSuccessful():
             r.ok("compiler discovery: --exe as given, else build/'s Release, RelWithDebInfo, "
                  "single-configuration and Debug compilers in that order; a missing --exe, "
-                 "or no compiler, refused")
+                 "or no compiler, refused; C toolchain banner versions")
         else:
             r.fail("compiler discovery", "".join(trace for _, trace in result.errors +
                                                  result.failures) or "no tests ran")
     r.show_task(compiler_discovery)
+
+    def native_toolchain_banners():
+        from toolchain_selection import check_native_banners
+        try:
+            check_native_banners(exe, cc, gendir)
+            r.ok("native toolchain: localized cl banners preserve version, cache ID and workarounds")
+        except (RuntimeError, OSError, ValueError, subprocess.TimeoutExpired) as e:
+            r.fail("native toolchain banners", str(e))
+    if cc:
+        r.show_task(native_toolchain_banners)
 
     def cli_paths():
         from cli_paths import check_cli_paths
