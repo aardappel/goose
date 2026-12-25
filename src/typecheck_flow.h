@@ -2230,6 +2230,10 @@ inline void TypeCheck::CheckFor(ForLoop *x) {
                              len == MAX_VALUE_SIZE ? string("2^48 - 1") : cat(len - 1),
                              ", which ", TypeStr(idxtype), " does not hold; bind the index as "
                              "an i64 and convert it with `as` (§6.5)"));
+            if (IsIndexT(idxtype) && !covers(idxtype, len) &&
+                !(IsArrayKind(t, A_GROW) && iterprov.Exact() && iterprov.Root() == idxtype->ix->arr))
+                Error(x, cat("the loop's index is not known to be a ", TypeStr(idxtype),
+                             "; bind it as an i64 and convert it with `as` (§3.11)"));
         }
     }
     if (idxtype && x->iterkind != IK_ARRAY && x->iterkind != IK_SLICE)

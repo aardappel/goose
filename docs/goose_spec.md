@@ -1191,7 +1191,11 @@ var edges: NodeId[>..] = [];
 * **Loops.** `for i in lo..hi` whose bounds are both of index or bound types
   of one array `a` gives `i` the index type of `a` at their joined width,
   since `lo <= i < hi <= a.len`. A count loop `for i in n` with n of an
-  index or bound type does the same.
+  index or bound type does the same. A counter declared with an index or
+  bound type must fit both its width and the domain of its array, even
+  when the exclusive end is one past the largest integer of that width.
+  The same holds for the index binder in an element loop. Neither counter
+  can have an optional index type.
 * **As a number.** A value converts implicitly to its plain integer type,
   and from there as that type does (§6.3). Operators compute with the plain
   value, so `w + 1`, `w << 3`, `-w` and `w & m` are plain integers.
