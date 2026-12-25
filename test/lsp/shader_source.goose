@@ -7,7 +7,7 @@ let shared_shader = """
 
 fn main() {
     let a = embed_shader("frag", """
-        #include "probe.glsl"
+        #include "../gfx/probe_common.glsl"
         #define SCALE 2.0
         layout(location = 0) out vec4 result;
         // a line comment
