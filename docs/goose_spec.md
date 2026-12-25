@@ -2992,6 +2992,13 @@ copied as well. The compiler warns where a return keeps a returned local
 out of its destination in this way. This is in addition to §4.3's layout
 relocation.
 
+The values of one `return` are evaluated left to right (§2), and a later one
+does not change an earlier one. For an array `a` returned by value,
+`return a, block { a[0] = 3; 5 };` returns `a` as it was before the block, and
+`return a, bump(a)` as it was before the call. Where that takes a copy, it
+must be one that §3.9 allows, and the compiler warns if it prevents NRVO. A
+returned reference or slice still shows what is written to its target.
+
 **Exits.** A `return` or `break` may be taken while its destination already
 holds part of a value: for example inside an element of a literal being
 built there, or, for a `return from` (§7.9), below a named result built in
