@@ -497,7 +497,7 @@ inline bool CodeGen::Dupable(Node *n) {
 // them one at a time. The caller has checked that the iteration count is
 // fixed at entry.
 inline int CodeGen::BlockSize(ForLoop *f) {
-    if (f->par) return 0;   // One plain for, which the pragma precedes (SimdHead).
+    if (f->par || f->backwards) return 0;   // Marked and reversed loops need one plain for.
     if (!f->stripk && !f->sumred) return 0;
     if (!DupLocal(f->vdef) || !DupLocal(f->idxdef) || !Dupable(f->body)) return 0;
     return f->stripk ? f->stripk : SUMBLOCK;
