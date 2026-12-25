@@ -1237,8 +1237,9 @@ var edges: NodeId[>..] = [];
     is above every length, as on an index past the end. The message gives
     null's number. Any other use of a value that may be null, as a number,
     an index, a bound or an operand, is an error.
-  * `==` and `!=` compare two of one array and width, or one with an index
-    of that array; null equals only null. `.==` does not take one.
+  * `==` and `!=` compare two optional indices of one array and width,
+    or one with an index of that array of any width. Null equals only
+    null. `.==` does not take one.
   * It prints as the index, or as `null`. `from_bytes` accepts a null or an
     index in range. What this section says of an index type's array never
     shrinking, of references and slices, of generics, and of what stays out

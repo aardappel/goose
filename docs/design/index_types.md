@@ -862,8 +862,9 @@ that shows it pays.
   literal's `..` and the elements of a default array. An element type of
   `uN in? a` therefore makes a table that `uN in a` cannot, one with nothing in
   it yet.
-* **Equality.** `==` and `!=` compare two of one array and width, or one with
-  an index of that array. Null equals only null. Comparing with a number is an
+* **Equality.** `==` and `!=` compare two optional indices of one array and
+  width, or one with an index of that array at either width, comparing at
+  the wider width. Null equals only null. Comparing with a number is an
   error, and so is `.==`, which compares addresses.
 * **Printing.** The index, or `null`.
 * **Images.** `from_bytes` accepts the null or an index below the length.

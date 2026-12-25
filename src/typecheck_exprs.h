@@ -2208,10 +2208,17 @@ inline Val TypeCheck::CheckBinaryResult(Binary *b, Val &lv, Val &rv, const FlowM
         // optional one: null equals only null (§3.11).
         if (IsIndexOpt(lt) || IsIndexOpt(rt)) {
             auto l = LoadType(b->left->exprtype), r = LoadType(b->right->exprtype);
-            if (!TypeEq(l, r) && !IndexFits(l, r) && !IndexFits(r, l))
+            if (!IsIndexT(l) || !IsIndexT(r) || l->ix->arr != r->ix->arr ||
+                l->ix->upto || r->ix->upto ||
+                (l->ix->opt && r->ix->opt && l->intstorage != r->intstorage))
                 Error(b, cat("cannot compare ", TypeStr(l), " with ", TypeStr(r),
                              ": an optional index equals only null, or an index of the same "
                              "array (§3.11)"));
+            // Comparison runs at the operands' common width. Even a wider
+            // index of this array cannot equal the optional's null.
+            if (l->intstorage != r->intstorage)
+                RetypeOperands(b->left, b->right, lv, rv,
+                               ast.NoIndex(ImplicitInt(l->intstorage, r->intstorage) ? r : l));
             return v;
         }
         if (!numeric(lt) || !numeric(rt)) {
