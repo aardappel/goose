@@ -347,6 +347,7 @@ recursive fn check_expression(n: NodeId, scope: ScopeId, expected: MaybeType) ->
         if ctx.types[a.ty].kind == T_FLOAT && ctx.types[v.ty].kind == T_INTEGER { error_at(x.token, "not implemented yet: defined wrapping float-to-integer conversion"); }
         if is_index(v.ty) {
             if ctx.types[a.ty].kind != T_INTEGER || x.flags & 1 != 0 { error_at(x.token, "an index type takes an integer, checked"); }
+            if ctx.symbols[the_symbol(ctx.types[v.ty].owner)].state != 2 { error_at(x.token, "index conversion reads an uninitialized global"); }
         } else { v.known = a.known; v.bits = a.bits; }
     } else if tag == N_MEMBER {
         let a = decay(check_expression(the_node(x.a), scope, MaybeType {}));

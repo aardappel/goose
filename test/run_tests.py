@@ -1365,6 +1365,22 @@ class Runner:
             out = run([compiler, "--check", source], f"self-check {label} stage 2", log)
             if out is not None and not re.fullmatch(r"checked \d+ specializations, \d+ types", out.strip()):
                 self.fail(f"self-check output {label}", out)
+            # Exercise the bootstrap compiler's own index checks, including
+            # global initialization, which runs outside any function.
+            owner = "var a: i64[>..] = [1];\n"
+            index = "type Id = u32 in a;\nlet id = 0 as Id;\n"
+            main = "fn main() { print(a[id]); }\n"
+            for case, program, error in [
+                ("index", owner + index + main, ""),
+                ("early", index + owner + main, "uninitialized global"),
+            ]:
+                probe = log.parent / f"{case}.goose"
+                tc.write_text(probe, program)
+                code, out, err = tc.run_capture([*stack_prefix, compiler, "--check", probe], timeout=30)
+                if code != int(bool(error)) or error not in err or tc.sanitizer_failure(err):
+                    self.fail(f"index {case} {label} stage 2", out + err)
+                else:
+                    self.ok(f"index {case} {label} stage 2")
 
         def chain(ol):
             """The native stages at one level; the stage-2 C, when they all
