@@ -2062,7 +2062,7 @@ inline void TypeCheck::CheckFor(ForLoop *x) {
         if (!te) return nullptr;
         auto t = Subst(te);
         ValidateType(t, x->line, VT_LOCAL);
-        if (!IsIntT(t))
+        if (!IsIntT(t) || IsIndexOpt(t))
             Error(x, cat("a for loop's ", what, " takes an integer type, not ", TypeStr(t)));
         return t;
     };
