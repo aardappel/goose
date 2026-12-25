@@ -3003,6 +3003,53 @@ by mistake, and the one check left is where an id is made. The cost is that
 the program has one context. In a program that hands its context around,
 `goose check --claims` gives each check that this would remove a hint.
 
+An id that may be absent needs another type: every value of `NodeId` is an
+element's, so none is left for "none", and the first node could not be given
+a link to a node at all. The bound type has one value more. Store one past
+the element, with 0 for none, in a struct of its own, because an id converts
+to a bare bound type by itself and would then mean the element before it:
+
+```goose
+struct Node { value: i32, next: MaybeNode }
+root struct Context { nodes: Node[>..] = [] }
+var ctx = Context {};
+type NodeId = u32 in ctx.nodes;
+type NodeEnd = u32 upto ctx.nodes;
+struct MaybeNode { past: NodeEnd }
+
+fn some_node(id: NodeId) -> MaybeNode { MaybeNode { (id + 1) as NodeEnd } }
+
+fn prepend(value: i32, next: MaybeNode) -> NodeId {
+    ctx.nodes.push(Node { value, next });
+    return (ctx.nodes.len - 1) as NodeId;
+}
+
+checkfree fn total(list: MaybeNode) -> i64 {
+    var sum = 0;
+    var past = list.past;
+    while past > 0 {
+        sum += ctx.nodes[past - 1].value;
+        past = ctx.nodes[past - 1].next.past;
+    }
+    return sum;
+}
+
+fn main() {
+    let last = prepend(3, MaybeNode { 0 as NodeEnd });
+    let first = prepend(4, some_node(last));
+    print(total(some_node(first)));
+}
+```
+
+```
+7
+```
+
+Take `past` into a local before testing it, as `total` does: what a test
+says is remembered of a local, and not of a field. An index that adds the
+element it names, as in `ctx.nodes[add_node(…)]`, aborts, because the length
+is read before the index is worked out; give the new id a name first.
+
 ---
 
 ## 16. Expressions and control flow

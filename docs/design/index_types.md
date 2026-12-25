@@ -730,7 +730,10 @@ sets with gather instructions.
   nothing writes through it. That needs a subtyping rule `TypeEq` does not
   have.
 * **An optional form** biased by one, as `in pool` is, would give a null
-  that needs no extra storage.
+  that needs no extra storage. `test/goose_in_goose` writes that form by
+  hand for ten tables, from a bound type in a struct
+  ([llm_frontier.md §7.1](llm_frontier.md#71-version-1-spend-what-is-proven-and-say-it),
+  item 7).
 * **Thread spawn arguments** are probably safe, since the worker's copy of
   `a` is taken at the spawn, provided the worker uses `a`. v1 rejects them.
 * **`index_of` and `alloc_index`** could return index types instead of

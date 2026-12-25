@@ -44,6 +44,21 @@ recursive fn drain(out: Item[>..]&, n: i64) {
 // The block's checks are its writer's, and so are those of what it calls.
 fn each<F>(n: i64) { for i in n { F(i); } }
 
+// An id is checked where it is made, and not where it is used, unless the
+// use reads the array's length before the call that adds the element.
+type LogId = u32 in log;
+recursive fn logged(weight: i32) -> LogId {
+    if weight < 0 { return logged(-weight); }
+    log.push(weight);
+    return (log.len - 1) as LogId;
+}
+fn relog(weight: i32) -> i64 {
+    let id = logged(weight);
+    if log.len > 9 { return log[logged(weight)]; }
+    let before = (id - 1) as LogId;
+    return log[id] - log[before];
+}
+
 coro fn count(n: i64) yield i64 { for i in n { yield i; } }
 
 fn main() {
@@ -56,9 +71,9 @@ fn main() {
     scale(b, a, 3);
     each(3) { print(pick(items, it * 2).weight, " ", b[it]); };
     drain(items, 2);
-    print(items.len, " ", log.len);
+    print(items.len, " ", log.len, " ", relog(5));
     var c = count { 2 };
     let first, more = resume(c);
     print(first, " ", more);
-    assert(log.len == 2);
+    assert(log.len == 3);
 }

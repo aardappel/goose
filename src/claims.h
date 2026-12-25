@@ -221,6 +221,12 @@ struct Claims {
         auto id = Is<Ident>(root);
         if (!id || !id->vdef) return "";
         auto array = bce.ExprText(ix->obj);
+        // It has the type: what is left is that working it out may grow the
+        // array, whose length an Index reads before it does.
+        auto it = ix->idx->exprtype;
+        if (IsIndexT(it) && it->ix->arr && !it->ix->upto && it->ix->arr->name == array)
+            return "the length is read before the index is worked out: name the index in a "
+                   "`let` ahead of it";
         if (id->vdef->isglobal) return cat("an index of type `u32 in ", array, "` needs no check");
         if (root == ix->obj || !id->vdef->type || id->vdef->type->kind != TY_REF) return "";
         return cat("were `", id->name, "` a global, an index of type `u32 in ", array,
@@ -271,9 +277,17 @@ struct Claims {
         auto l = n->line, e = n->end;
         l.col = LocOf(n).col;
         if (l.fileidx >= 0 && l.fileidx < (int)ast.sources.size() && l.col > 0 && e.col > 0) {
+            string_view text = *ast.sources[l.fileidx].second;
             auto from = Offset(l.fileidx, l.line, l.col), to = Offset(l.fileidx, e.line, e.col);
-            if (to > from)
-                return OneLine(string_view(*ast.sources[l.fileidx].second).substr(from, to - from));
+            // A node that starts with a parenthesized operand is at the operand.
+            auto open = 0, need = 0;
+            for (auto i = from; i < to; i++) {
+                open += (text[i] == '(') - (text[i] == ')');
+                need = std::max(need, -open);
+            }
+            for (; need && from && (text[from - 1] == '(' || text[from - 1] == ' '); from--)
+                need -= text[from - 1] == '(';
+            if (to > from) return OneLine(text.substr(from, to - from));
         }
         return OneLine(bce.ExprText(n));
     }
@@ -394,7 +408,10 @@ struct Claims {
             }
             for (auto &[at, c] : f->checks) {
                 if (c.proven) continue;
-                Append(s, "    ", c.at.line, ": ", c.text, "\n");
+                // A field's default is checked where a literal leaves it out.
+                auto other = c.at.fileidx != f->sf->line.fileidx;
+                Append(s, "    ", other ? cat(ast.sources[c.at.fileidx].first, ":") : string(),
+                       c.at.line, ": ", c.text, "\n");
                 for (auto &w : c.whys) Append(s, "        ", w, "\n");
                 if (!c.hint.empty()) Append(s, "        hint: ", c.hint, "\n");
             }

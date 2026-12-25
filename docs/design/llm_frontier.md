@@ -445,8 +445,9 @@ In the programs with real work, 1,541 kept sites:
 The first row is one program shape: a context struct that owns the arrays
 (`ctx.nodes`, `ctx.tokens`, `ctx.types`, `ctx.symbols`), passed by
 reference to every function, with ids into those arrays stored in each
-other's elements. In `goose_in_goose` it is 93% of the 908 checks that
-remain. It is how a compiler, an editor, a scene graph or an entity
+other's elements. In `goose_in_goose` it was 93% of the 908 checks that
+remained, before its context became a global
+([7.1](#71-version-1-spend-what-is-proven-and-say-it), item 7). It is how a compiler, an editor, a scene graph or an entity
 system is written, and it is how a model writes one. Nothing in the
 ladder of section 3 reaches it. A `requires n < ctx.nodes.len` moves the
 check to a caller that read `n` out of a field; an `ensures` on the
@@ -462,7 +463,9 @@ global ([section 7](#7-order), versions 1 and 3).
 unreachable, the median benchmark changes by 0% under MSVC and gets 2%
 slower under clang, and the rows that move more move in opposite
 directions under the two compilers ([4.2](#42-abort-free-loops)). The
-checks that remain are not where the time is.
+checks that remain are not where the time is. The exception found since is
+the shape above: with an id read from memory at every step,
+`goose_in_goose` spent 12% of its time on its index checks.
 
 **Where time is.** In a loop the C compiler leaves scalar for want of an
 aliasing fact Goose holds: 1.8 to 1.9 times on a stencil under MSVC,
@@ -2304,7 +2307,7 @@ about 1,850). Items already built are in the last rows, for the record.
 | 4 | Summaries by field and direction ([4.2](#42-abort-free-loops)) | per parameter: read, written, resized or only grown | bound, from an unsound run: 13% of kept index checks, 17% of kept slice checks, three in four of the re-read lengths | 250 | nothing |
 | 5 | `restrict` on `distinct` slices; `pure` on extern prototypes ([4.1](#41-distinct-roots-as-restrict), [3.4](#34-effects-pure-and-frames)) | nothing new | a call or load hoisted under clang: 58x on the constructed case | 120 | nothing |
 | 6 | The remaining aborts judged: capacity, `pop_n`, `resize`, a divisor ([3.3](#33-abortfree-no-runtime-check-of-any-kind)) | a complete abort set | three in four `pop_n` and `resize` checks, one in five capacity checks, 4% more divisions; time only under TinyCC | 150 | 1 |
-| 7 | The context idiom: a global root and index types, documented, hinted by the report, and tried on `goose_in_goose` ([2.4](#24-what-is-left-at-run-time-measured)) | the remedy, next to each kept check that has it | reaches the class that is 56% of the kept index checks in programs with real work | docs, one conversion | 2 |
+| 7 | The context idiom: a global root and index types, documented, hinted by the report, and tried on `goose_in_goose` ([2.4](#24-what-is-left-at-run-time-measured)) | the remedy, next to each kept check that has it | reaches the class that is 56% of the kept index checks in programs with real work; in `goose_in_goose`, 908 kept checks became 16 | docs, one conversion | 2 |
 | 8 | `requires` ([3.2](#32-contracts-in-the-fact-language-requires-and-ensures)) | the precondition in the signature, and at which calls it holds | entry facts in cycles; the check at the calls that prove it, two in three today, placed in the callee or at the calls as the compiler finds cheaper | 350 | 1 |
 | 9 | `ensures`, with named results ([3.2](#32-contracts-in-the-fact-language-requires-and-ensures)) | what a result and a length satisfy on return | bound: the 13% of kept index checks indexed by a call's result, and what 4 leaves of its bound | 500 | 8 |
 | 10 | `abortfree fn` ([3.3](#33-abortfree-no-runtime-check-of-any-kind)) | "nothing in here can fail", pinned | nothing measurable under an optimizing C compiler; the admission rule of masked lanes and GPU kernels | 300, and the library pass | 6, 8 |
@@ -2347,7 +2350,7 @@ this says what was built, what it measured, and what was left out.
    Over the programs with real work it gives the table of
    [2.4](#24-what-is-left-at-run-time-measured) again: 56% of 3,501 index
    checks proven, 43% of 593 slice checks, and 908 index checks kept in
-   `goose_in_goose`. Over 1,164 programs of the corpus, each of the 949
+   `goose_in_goose`, which item 7 has since left with 16. Over 1,164 programs of the corpus, each of the 949
    functions it says would hold `checkfree` compiles with it, and no
    program whose `main` it says cannot abort does, but for two that run out
    of stack and one whose C host breaks the rules of an export. *Left*: the
@@ -2377,8 +2380,57 @@ this says what was built, what it measured, and what was left out.
    ([a context whose ids need no checks](../reference.md#a-context-whose-ids-need-no-checks))
    and a hint in the report, which 1,052 of the 1,545 index checks kept in
    programs with real work get, and 896 of the 908 in `goose_in_goose`.
-   *Left*: moving `goose_in_goose` to it and counting again, which decides
-   how urgent item 12 is.
+   That program was then moved to it, whole:
+
+   | `goose_in_goose` | context passed by reference, ids `i64` | global root, index types |
+   |---|---:|---:|
+   | index checks proven | 339 of 1,247 | 1,077 of 1,093 |
+   | conversions into an index type proven | | 190 of 217 |
+   | functions that cannot abort | 23 of 152 | 58 of 200 |
+   | checks executed, compiling the older sources | 174.2 million | 2.7 million |
+   | time for that, built by Goose and MSVC | 224 ms | 189 ms |
+   | the same with every index check left out | 195 ms | 183 ms |
+
+   Compiling itself went from 213 to 83 ms, for another reason: that
+   compiler specializes a function for each owner its references may have,
+   and with no context handed around it makes 506 specializations of its
+   own sources where it made 957, and half the C.
+
+   The kept conversions are few in the source and are where what remains
+   runs: the parser's token cursor, and the eight functions that take an
+   id out of a link the kind of node says is there. What stays a plain
+   integer is what is no id of a table (counts, stack slots, labels, and
+   offsets into text), the parser's cursor, which moves by `++`, and
+   indices into the two arrays that shrink.
+
+   What it cost, which is what an author would meet:
+
+   * *An id that may be absent.* No index type has a "none", and an element
+     cannot link to one of its own table before the table has one. Ten
+     structs hold a bound type instead, one past the element, with 0 for
+     none ([how](../reference.md#a-context-whose-ids-need-no-checks)). A
+     bare bound type would do but for the implicit conversion of an id to
+     it, which is off by one.
+   * *Links must be read into a local first.* The analysis follows no
+     struct field, so `while e.past > 0 { edges[e.past - 1] }` keeps its
+     check and `var p = e.past; while p > 0 { edges[p - 1] }` does not.
+   * *One field, one table.* A field that held a symbol, a type or a
+     builtin's number by the kind of its node became three, and one list of
+     edges shared by nodes, types and fields became one for each.
+   * *One compilation per process.* The context cannot be made again, so
+     compiling twice in one process, which the fixture did as a test, is
+     gone.
+   * *`ctx.types[make_type()]`* reads the length before `make_type` adds the
+     element, and aborts, whatever the type of the id. The report's hint for
+     that check was the type the index already had; it now says to name the
+     index first.
+
+   *What this says of item 12*: not urgent for programs. One of 3,300 lines
+   could be moved, and nothing in it wanted an array that is not a global's
+   but the second compilation. What needs item 12 is libraries, and programs
+   with two contexts. Closer at hand are an optional index type, the form
+   biased by one in [index_types.md](index_types.md), for the first two
+   points, and facts about a struct's fields for the second.
 
 ### 7.2 Version 2: claims in the signature
 
@@ -2408,7 +2460,8 @@ Together about 1,350 lines.
     reference-like value for the lifetime rules; or by a root type of
     which one instance is live at a time. Version 1's item 7 says how
     much of the need is left once programs keep their context global:
-    what remains is libraries, which cannot name their user's global.
+    what remains is libraries, which cannot name their user's global, and
+    programs that want two contexts at once or one after another.
 13. **Facts guarded by a boolean**, when `ensures` has been used enough to
     show the idiom is wanted.
 14. **Proven disjointness** for `simd for` and `par for`, when a loop that

@@ -37,29 +37,45 @@ fn each  claims_report.goose:45
   effects   prints
   loop      45: it calls a function
 
-fn count  claims_report.goose:47
+fn logged  claims_report.goose:50  recursive
+  proven    index conversion 1 of 1
+  may abort no
+  arrays    only grows log
+  would hold: checkfree
+
+fn relog  claims_report.goose:55
+  proven    index 2 of 3, index conversion 0 of 1
+    57: log[logged(weight)]
+        the length of log is not one the analysis tracks here
+        hint: the length is read before the index is worked out: name the index in a `let` ahead of it
+    58: (id - 1) as LogId
+        nothing shows (id - 1) < log.len
+  may abort index, index conversion
+
+fn count  claims_report.goose:62
   proven    coroutine resume 0 of 1
-    47: coro fn count
+    62: coro fn count
   may abort coroutine resume
   arrays    may resize arrays the analysis cannot name
 
-fn main  claims_report.goose:49
+fn main  claims_report.goose:64
   proven    assert 0 of 1, capacity 0 of 2, index 0 of 1
-    55: a.push(it.weight)
-    55: b.push(0)
-    57: b[it]
+    70: a.push(it.weight)
+    70: b.push(0)
+    72: b[it]
         nothing shows it >= 0
-    63: assert(log.len == 2)
-  may abort assert, capacity, index; in what it calls: coroutine resume, division by zero, index
+    78: assert(log.len == 3)
+  may abort assert, capacity, index; in what it calls: coroutine resume, division by zero, index, index conversion
   effects   prints
   arrays    may resize arrays the analysis cannot name; only grows log
-  loop      55: it copies each element into it
+  loop      70: it copies each element into it
 
-10 functions: 4 cannot abort, 1 could be declared checkfree
+12 functions: 5 cannot abort, 2 could be declared checkfree
   assert: 0 of 1 proven
   capacity: 0 of 2 proven
   coroutine resume: 0 of 1 proven
   division by zero: 0 of 1 proven
-  index: 3 of 5 proven
+  index: 5 of 8 proven
+  index conversion: 1 of 2 proven
   pop: 1 of 1 proven
   loops: 1 of 4 independent

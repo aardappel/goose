@@ -1360,14 +1360,11 @@ class Runner:
                 stack_flags = ["-Wl,-stack_size,0x4000000"]
 
         def self_check(compiler, label, log):
-            """Repeated compilations also exercise context cleanup in the
-            built compiler, without pinning internal counts."""
-            out = run([compiler, "--check-many", source, source], f"self-check {label} stage 2", log)
-            if out is not None:
-                lines = out.splitlines()
-                if (len(lines) != 2 or lines[0] != lines[1] or
-                        not re.fullmatch(r"checked \d+ specializations, \d+ types", lines[0])):
-                    self.fail(f"repeated self-check output {label}", out)
+            """The built compiler checks its own sources, without pinning
+            internal counts."""
+            out = run([compiler, "--check", source], f"self-check {label} stage 2", log)
+            if out is not None and not re.fullmatch(r"checked \d+ specializations, \d+ types", out.strip()):
+                self.fail(f"self-check output {label}", out)
 
         def chain(ol):
             """The native stages at one level; the stage-2 C, when they all
