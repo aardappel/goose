@@ -471,6 +471,9 @@ struct BCE {
     // its provenance is a class of another body, which an inlined body's
     // parameter keeps.
     pair<int, VarDef *> UltOf(VarDef *v, bool slot = false) {
+        // A T[:]& can point to a field of a holder. Its root owns the
+        // slice slot, but the slice in that slot can view any array.
+        if (!slot && v && IsSliceRef(v->type)) return { UK_OPAQUE, nullptr };
         auto r = ProvenanceOf(v, slot);
         if (r.first != UK_OPAQUE || (r.second && ownclasses.count(r.second))) return r;
         auto it = boundviews.find(v);

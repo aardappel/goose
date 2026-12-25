@@ -5262,6 +5262,9 @@ variable , each index in it `k * counter + invariant terms + c`
 
 A slice or reference local of an inlined body stands for what it was
 initialized with (`boundviews`), so `UltOf` reaches the caller's array.
+A reference to a slice slot (`T[:]&`) identifies the holder of that
+slot. The slice stored there can view an unrelated array, so `UltOf`
+leaves the underlying storage unknown.
 
 `bench/indep_fuzz.py` tests this: random kernels run as they are, reversed
 (`--reverse-independent`) and with `--no-bce`, and with `--cc msvc` through a

@@ -38,6 +38,20 @@ fn from_held(dst: i64[:], h: Held) {
     for i in 20 { dst[i + 1] = h.s[i] + 1; }   // indep:no
 }
 
+fn from_slot(dst: i64[:], src: i64[:]&) {
+    for i in 12 { dst[i + 1] = src[i] + 1; }   // indep:no
+}
+
+fn slice_slot() {
+    var a: i64[16] = [1; 16];
+    var h = Held { a[..] };
+    let r = &h.s;
+    for i in 12 { a[i + 1] = r[i] + 2; }      // indep:no
+    print(a[12]);
+    from_slot(a, r);
+    print(a[12]);
+}
+
 // `distinct` is a claim every call is checked for.
 fn claimed(dst: distinct i64[:], src: i64[:]) {
     for i in 20 { dst[i + 1] = src[i] + 1; }   // indep:yes
@@ -134,4 +148,5 @@ fn main() {
     print(hash(g.cells), " ", g.marks[13]);
     print(bytes(a, bytes_of(a)));
     print(locals(3));
+    slice_slot();
 }
