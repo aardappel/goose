@@ -30,8 +30,8 @@ struct Claims {
     };
     struct Fn {
         SFunction *sf;
-        map<tuple<int, int, int, int, string_view>, Check> checks;   // By extent and kind.
-        map<pair<int, int>, Loop> loops;
+        map<tuple<int, int, int, int, int, string_view>, Check> checks;   // By file, extent and kind.
+        map<tuple<int, int, int>, Loop> loops;
         set<string> aborts;       // The kinds of check kept in its own text.
         set<string> below;        // And in that of the functions its copies reach.
         bool compiled = false;    // Some copy of it is in the program.
@@ -69,7 +69,7 @@ struct Claims {
         for (auto &l : bce.loops) {
             auto f = At(l.f->line, l.sp ? l.sp->sf : nullptr);
             if (!f) continue;
-            auto &e = f->loops[{ l.f->line.line, l.f->line.col }];
+            auto &e = f->loops[{ l.f->line.fileidx, l.f->line.line, l.f->line.col }];
             e.at = l.f->line;
             if (l.why.empty()) continue;
             e.independent = false;
@@ -196,7 +196,7 @@ struct Claims {
     void Note(Node *n, SFunction *within, const char *kind, bool proven) {
         auto f = At(n->line, within);
         if (!f) return;
-        auto &c = f->checks[{ n->line.line, n->line.col, n->end.line, n->end.col, kind }];
+        auto &c = f->checks[{ n->line.fileidx, n->line.line, n->line.col, n->end.line, n->end.col, kind }];
         c.kind = kind;
         c.at = n->line;
         // A copy whose operands were substituted has less of the text.
@@ -233,13 +233,14 @@ struct Claims {
                    "` would need no check");
     }
 
-    // A check codegen emitted at l, unless the nodes on its line say more of
-    // that kind: they were judged, and may be proven where the C still tests.
+    // A check codegen emitted at l, unless the node there was judged. A
+    // judged check may be proven where the C still tests.
     void Other(Fn &f, Line l, const char *kind) {
         for (auto &[at, c] : f.checks)
-            if (c.at.line == l.line && string_view(c.kind) == kind) return;
+            if (c.at.fileidx == l.fileidx && c.at.line == l.line && c.at.col == l.col &&
+                string_view(c.kind) == kind) return;
         auto resumed = f.sf->iscoro && l.line == f.sf->line.line;
-        auto &c = f.checks[{ l.line, l.col, 0, 0, kind }];
+        auto &c = f.checks[{ l.fileidx, l.line, l.col, 0, 0, kind }];
         c.kind = kind;
         c.at = l;
         c.proven = false;
@@ -477,6 +478,10 @@ struct Claims {
                        c.at.col, ", \"text\": ");
                 csep = ", ";
                 JsonQuote(s, c.text);
+                if (c.at.fileidx != f->sf->line.fileidx) {
+                    s += ", \"file\": ";
+                    JsonQuote(s, ast.sources[c.at.fileidx].first);
+                }
                 Append(s, ", \"proven\": ", c.proven ? "true" : "false");
                 if (!c.whys.empty()) {
                     s += ", \"why\": ";

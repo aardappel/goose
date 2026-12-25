@@ -1970,6 +1970,27 @@ def main():
             r.fail("claims with JSON diagnostics", out + err)
         else:
             r.ok("claims with JSON diagnostics")
+
+        # A proven push and a checked assignment share a source line.
+        probe = gendir / "claims_extra.goose"
+        tc.write_text(probe, """var larger: i64[..3] = [1, 2, 3];
+fn main() {
+    var a: i64[..2] = [];
+    a.push(3); a = larger;
+    print(a.len);
+}
+""")
+        code, out, err = r.goose("check", "--claims-json", probe)
+        try:
+            report = json.loads(out)
+            fns = {fn["name"]: fn for fn in report["functions"]}
+            good = (code == 0 and report["totals"]["checks"]["capacity"] == {"proven": 1, "total": 2})
+        except (ValueError, KeyError):
+            good = False
+        if good:
+            r.ok("claims across defaults and calls")
+        else:
+            r.fail("claims across defaults and calls", out + err)
     r.show_task(claims_report)
     # A shared partition is checked once before the fork or lane loop.
     # The worker uses that check at both calls and still checks each k.
