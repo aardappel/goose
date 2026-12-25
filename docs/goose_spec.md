@@ -3172,6 +3172,8 @@ when the remaining parameters have defaults: `each_step(5, show)` for
 
 Function values capture enclosing locals per §7.5, and cannot escape:
 storing them, returning them, or putting them in data is a compile error.
+So is naming one where nothing calls it or takes it as an argument, as in the
+statement `f;`, which would do nothing.
 Every call is direct and inlinable; HOFs compile to hardcoded loops
 (Lobster-style guarantee). There are no closures-as-objects and no runtime
 function pointers in v1.
