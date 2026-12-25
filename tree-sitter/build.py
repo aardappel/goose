@@ -19,6 +19,7 @@ each file that did not, and the exit status is nonzero where any failed.
 """
 
 import argparse
+import json
 import os
 import re
 import shutil
@@ -93,24 +94,68 @@ def check_helix_queries(ts):
                        cwd=HERE, check=True)
 
 
+def parse_failures(result, files):
+    """Trust only a complete report from the pinned CLI, not arbitrary stdout."""
+    def fail(detail):
+        stderr = result.stderr.strip()
+        raise RuntimeError(f"tree-sitter parse (exit {result.returncode}): {detail}"
+                           + (f"\n{stderr}" if stderr else ""))
+
+    if result.returncode not in (0, 1):
+        fail("parser invocation failed")
+    # --json appends a pretty-printed report after any human-readable parse
+    # errors. The report covers every input, including successful parses.
+    start = re.search(r"(?m)^\{", result.stdout)
+    if not start:
+        fail("missing JSON parse report")
+    try:
+        report = json.loads(result.stdout[start.start():])
+    except json.JSONDecodeError as e:
+        fail(f"invalid JSON parse report: {e}")
+    if not isinstance(report, dict) or not isinstance(report.get("parse_summaries"), list):
+        fail("invalid parse summaries")
+
+    remaining = {p: p.relative_to(ROOT).as_posix() for p in files}
+    failed = []
+    for row in report["parse_summaries"]:
+        if (not isinstance(row, dict) or not isinstance(row.get("file"), str)
+                or not isinstance(row.get("successful"), bool)):
+            fail("invalid per-file parse summary")
+        path = Path(row["file"])
+        if path not in remaining:
+            fail(f"unexpected or duplicate file in parse report: {path}")
+        rel = remaining.pop(path)
+        # An interrupted parse has no tree positions or duration. Even if it
+        # happened to a malformed fixture, that is not a reported parse error.
+        if any(row.get(key) is None for key in ("start", "end", "duration")):
+            fail(f"parse did not complete: {rel}")
+        if not row["successful"]:
+            failed.append(rel)
+    if remaining:
+        fail(f"incomplete parse report ({len(remaining)} input files missing)")
+    if result.returncode != int(bool(failed)):
+        fail("exit status disagrees with parse summaries")
+    return sorted(rel for rel in failed if not malformed(rel))
+
+
 def parse_repository(ts):
     """Parses every .goose file; returns the ones that should have parsed but did not."""
     files = sorted(p for p in ROOT.rglob("*.goose")
                    if not any(part.startswith(".") or part.startswith("build") or part == "node_modules"
                               for part in p.relative_to(ROOT).parts))
-    with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as f:
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".txt", delete=False) as f:
         f.write("\n".join(str(p) for p in files))
         listing = f.name
     try:
-        # Exits nonzero when any file fails; the failures are read from the output.
-        r = subprocess.run([ts, "parse", "--quiet", "--paths", listing], cwd=HERE,
-                           capture_output=True, text=True, errors="replace")
+        # The CLI exits 1 for ordinary parse errors as well as invocation
+        # failures; the complete JSON report distinguishes the two.
+        r = subprocess.run([ts, "parse", "--quiet", "--json", "--paths", listing], cwd=HERE,
+                           capture_output=True, encoding="utf-8", errors="replace")
     finally:
         os.unlink(listing)
-    failed = {Path(line.split("\t")[0].strip()).resolve() for line in r.stdout.splitlines() if "\t" in line}
-    rels = [p.relative_to(ROOT).as_posix() for p in failed]
+    failed = parse_failures(r, files)
     print(f"parsed {len(files)} files")
-    return sorted(rel for rel in rels if not malformed(rel))
+    return failed
 
 
 def main():
@@ -127,7 +172,12 @@ def main():
 
     ok = subprocess.run([ts, "test"], cwd=HERE).returncode == 0
     check_helix_queries(ts)
-    for rel in parse_repository(ts):
+    try:
+        failures = parse_repository(ts)
+    except (RuntimeError, OSError) as e:
+        print(f"FAIL repository parse: {e}", file=sys.stderr)
+        return 1
+    for rel in failures:
         print(f"FAIL {rel}")
         ok = False
     return 0 if ok else 1

@@ -31,6 +31,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Test repository parse driver
+        run: python tree-sitter/test_build.py
       - name: Check grammar and queries
         run: python tree-sitter/build.py --check
       - name: Check generated parser and Helix highlights are current
