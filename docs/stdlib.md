@@ -921,6 +921,50 @@ extension). Otherwise it frees the old run and selects the first fit, copying
 with overlap-safe ordering. Default expressions must not mutate or reenter the
 same pool. Every published backing-array element is initialized.
 
+A run of non-defaultable but copyable elements can be assembled in a temporary
+grow-only array and then copied into the pool once its length is known.
+For example, a checked index into a global array has no default
+([spec §3.10](goose_spec.md#311-index-and-bound-types)):
+
+```goose
+import slice_pool;
+
+let nodes = [10, 20, 30];
+type NodeId = u32 in nodes;                 // checked index, no default value
+
+fn collect_children(pool: slice_pool<NodeId>&, limit: i64) -> NodeId[:] {
+    var scratch: NodeId[>..] = [];
+    for i in nodes.len {
+        if nodes[i] >= limit { scratch.push(i as NodeId); }
+    }
+    return pool.alloc_copy(scratch[..]);
+}
+
+fn main() {
+    var pool = slice_pool<NodeId> {};
+    let limit = 20;
+    let children = collect_children(pool, limit);
+    assert(children.len == 2 && nodes[children[0]] == 20);
+    print(nodes[children[0]], " ", nodes[children[1]]);  // 20 30
+    pool.free_slice(children);
+}
+```
+
+The local builder is gone when `collect_children` returns. The copied run
+belongs to `pool`, and each `NodeId` remains an index into the global
+`nodes` array, not into the builder. If the elements hold references instead
+of indices, those references must also have roots that outlive their
+destination; copying an element does not copy or extend the lifetime of its
+referents. Do not use a run after freeing it.
+
+A slice `T[:]` represents a range with a length, not a growable array with
+separate capacity. The pool does not reserve extra elements for an individual
+run. The builder can grow as needed without resizing a run on every append.
+The pool's `realloc_slice` supports growing an existing run, but it requires
+a default value for `T` because it must initialize every additional element.
+For a type without a default, build the initialized values before allocation
+instead.
+
 `free_slice` and `realloc_slice` accept subranges of a pool run. They check that
 a nonempty slice is aligned and wholly within `items`, even when its origin is
 only known at runtime. Empty/default slices can be freed harmlessly; growing an
