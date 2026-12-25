@@ -21,6 +21,7 @@ struct BuildOptions {
     bool standalone = false;  // --standalone: no runtime object
     bool shared = false;      // --shared: build a self-contained shared library
     string exe;               // -o: the executable/library; "" puts it beside the root source
+    int simdmin = 0;          // --simd: the instruction-set level the program's C is built for
 };
 
 inline string AbsolutePath(const string &path) {
@@ -64,6 +65,27 @@ struct Builder {
         return f;
     }
 
+    // What builds the program's own C for --simd's level, where that is
+    // above the target's: the features the runtime asks a CPU for at that
+    // level (runtime.h, gs_simd_detect), which are also what a version of a
+    // function at that level is compiled with. MSVC has one switch for
+    // them. The runtime object and the packages' native parts stay at the
+    // target's baseline, which links with any level.
+    vector<string> SimdFlags() const {
+        vector<string> f;
+        #if defined(_M_X64) || defined(__x86_64__)
+            if (opts.simdmin < 1) return f;
+            if (tc.name == "msvc") return { opts.simdmin >= 2 ? "/arch:AVX512" : "/arch:AVX2" };
+            vector<const char *> features = { "avx2", "fma", "bmi", "bmi2", "lzcnt", "popcnt" };
+            if (opts.simdmin >= 2)
+                features.insert(features.end(),
+                                { "avx512f", "avx512bw", "avx512cd", "avx512dq", "avx512vl" });
+            // clang-cl takes clang's own options behind /clang:.
+            for (auto x : features) f.push_back(cat(tc.style == "msvc" ? "/clang:-m" : "-m", x));
+        #endif
+        return f;
+    }
+
     // The system libraries a program links beyond the C library, in the cc
     // style: none on Windows, where they live in the C runtime.
     vector<string> SystemLibs() const {
@@ -86,12 +108,12 @@ struct Builder {
     // its output kept in `logfile`. False when it failed, after saying so.
     bool Run(const vector<string> &argv, const string &what, const string &logfile,
              bool parallel = false) const {
+        if (opts.dryrun) {
+            fprintf(msgs, "%s\n", CommandLineText(argv).c_str());
+            return true;
+        }
         ProcessResult r;
         if (parallel) {
-            if (opts.dryrun) {
-                fprintf(msgs, "%s\n", CommandLineText(argv).c_str());
-                return true;
-            }
             if (opts.verbose) ProgressPrint(CommandLineText(argv));
             // ProgressStep is a stack, not a collection of independent jobs.
             // Keep one parent step and print each worker's verbose output
@@ -100,8 +122,7 @@ struct Builder {
             if (opts.verbose && !r.output.empty())
                 ProgressPrint(cat(what, ":\n", r.output));
         } else {
-            if (opts.dryrun || opts.verbose) fprintf(msgs, "%s\n", CommandLineText(argv).c_str());
-            if (opts.dryrun) return true;
+            if (opts.verbose) fprintf(msgs, "%s\n", CommandLineText(argv).c_str());
             fflush(msgs);
             ProgressStep step(what);
             r = RunProcess(argv, "", opts.verbose);
@@ -197,6 +218,7 @@ struct Builder {
               const string &exe, const string &builddir, const string &logfile) const {
         vector<string> argv = { tc.cc };
         for (auto &f : CFlags()) argv.push_back(f);
+        if (!src.empty()) for (auto &f : SimdFlags()) argv.push_back(f);
         if (tc.style == "msvc") {
             if (opts.shared) argv.push_back("/LD");
             // clang-cl ignores cl's /F.
@@ -287,6 +309,25 @@ inline string RuntimeObject(const Builder &b) {
     return obj;
 }
 
+inline string BuildOutput(const string &rootfile, const BuildOptions &opts, const string &output) {
+    if (!opts.exe.empty()) return opts.exe;
+    auto stem = output.empty() ? PathStem(rootfile) : output;
+    if (opts.shared) {
+        #ifdef _WIN32
+            return cat(DirOf(rootfile), stem, ".dll");
+        #elif defined(__APPLE__)
+            return cat(DirOf(rootfile), "lib", stem, ".dylib");
+        #else
+            return cat(DirOf(rootfile), "lib", stem, ".so");
+        #endif
+    }
+    auto exe = cat(DirOf(rootfile), stem);
+    #ifdef _WIN32
+        if (!exe.ends_with(".exe")) exe += ".exe";
+    #endif
+    return exe;
+}
+
 // What `goose build` does once the compiler has written the program's C to
 // `cfiles` in `builddir`: finds the runtime object for the toolchain `tc`,
 // which built the native parts whose response files are `nativersps`
@@ -306,24 +347,7 @@ inline int BuildExecutable(const string &rootfile, const string &cfile,
         if (obj.empty()) return 1;
         objects.push_back(obj);
     }
-    auto exe = opts.exe;
-    if (exe.empty()) {
-        auto stem = output.empty() ? PathStem(rootfile) : output;
-        if (opts.shared) {
-            #ifdef _WIN32
-                exe = cat(DirOf(rootfile), stem, ".dll");
-            #elif defined(__APPLE__)
-                exe = cat(DirOf(rootfile), "lib", stem, ".dylib");
-            #else
-                exe = cat(DirOf(rootfile), "lib", stem, ".so");
-            #endif
-        } else {
-            exe = cat(DirOf(rootfile), stem);
-            #ifdef _WIN32
-                if (exe.size() < 4 || exe.compare(exe.size() - 4, 4, ".exe") != 0) exe += ".exe";
-            #endif
-        }
-    }
+    auto exe = BuildOutput(rootfile, opts, output);
     if (!opts.dryrun) {
         std::error_code ec;
         auto exedirpath = filesystem::path(exe).parent_path();
@@ -342,7 +366,7 @@ inline int BuildExecutable(const string &rootfile, const string &cfile,
             try {
                 ok[i] = b.CompileObject(cfiles[i], unitobjects[i],
                                         cat("compiling ", cfiles[i]), cat(unitobjects[i], ".log"),
-                                        {}, "", true);
+                                        b.SimdFlags(), "", true);
             } catch (...) {
                 errors[i] = current_exception();
             }

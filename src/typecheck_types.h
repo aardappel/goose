@@ -722,12 +722,16 @@ inline void TypeCheck::ValidateLinear(TypeExpr *t, Line l, int pos) {
 // struct, the array of a container.
 inline void TypeCheck::ValidateLinearField(TypeExpr *ft, const Field &f, string_view owner, Line l,
                                            bool root) {
-    if (LinearEmptyable(ft)) return;
     if (ft->kind == TY_ARRAY) {
         if (root) return;
         Error(l, cat("field ", f.name, " of ", owner, " is an array of linear-holding elements (",
                      TypeStr(ft), "), which only a root struct's field or a variable can be"));
     }
+    if (root)
+        Error(l, cat("field ", f.name, " of root ", owner, " holds a linear value (",
+                     TypeStr(ft), "): only an array field of a root struct can hold linear "
+                     "values (§5.5)"));
+    if (LinearEmptyable(ft)) return;
     Error(l, cat("field ", f.name, " of ", owner, " has type ", TypeStr(ft), ", a linear value "
                  "with no empty state: a linear field is read with take(), which leaves it "
                  "empty, so declare it as an optional reference (linear T?) or a slice "

@@ -16,6 +16,10 @@ fn main() {
 // leaves out rather than edit the wrong text: a rename does not touch it.
 fn spaced(p: g::Pt) -> i64 { g :: norm(p) }
 
+const geo::Width = 4;
+type Row = i64[g::Width];
+type Column = i64[geo::Width];
+
 // lsp: hover 11:14 "fn geo::norm(p: geo::Pt) -> i64"
 // lsp: hover 11:11 "fn geo::norm(p: geo::Pt) -> i64"
 // lsp: definition 11:14 -> 7:9
@@ -28,3 +32,7 @@ fn spaced(p: g::Pt) -> i64 { g :: norm(p) }
 // lsp: token 10:13 struct
 // lsp: complete 11:14 has norm
 // lsp: complete 11:14 has Pt
+// lsp: definition 20:19 -> 19:12
+// lsp: references 19:12 3
+// lsp: rename 21:24 Size -> 3
+// lsp: token 20:16 variable+readonly

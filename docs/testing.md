@@ -14,6 +14,7 @@
 - [Configurations and backends](#configurations-and-backends)
 - [Expected output and diagnostics](#expected-output-and-diagnostics)
 - [Additional compiler checks](#additional-compiler-checks)
+- [Differential fuzzing of `simd for`](#differential-fuzzing-of-simd-for)
 - [Fixture audit](#fixture-audit)
 
 </details>
@@ -157,6 +158,7 @@ rejects duplicate names.
 |---|---|
 | Debug Goose compiler; Goose `-O0` / native C `-O0` versus Goose `-O2` / native C `-O2` | Compare actual unoptimized and optimized executables, including native optimizer effects; check output against the existing fixtures. |
 | Goose `-O2`, native C `-O2`, `GS_DEBUG=1`, selected fixtures | Exercise checked arithmetic/conversions and critical runtime paths with optimization enabled. Selection is `codegen_exec.goose` plus files with `runtime-debug` on their first line. |
+| Native C at each level, `GOOSE_THREADS=1`, fixtures marked `par-test` | A `par for` program's output does not depend on how many threads run it (spec §11.3): the built program runs once more with the pool off and must print the same bytes. |
 | Additional Clang C build of `codegen_exec.goose`, native `-O1`, release/debug runtime; Clang builds of `simd_versions.goose`, `stdlib_base64.goose` and `simd_mul_add.goose`, native `-O2`, with `GS_SIMD=2`, `1` and `0`; Clang builds of `vec_elemwise.goose` with `GS_VEC=1` and `0` | Keep a second C-front-end check on the central codegen coverage file without repeating the whole suite for every backend. The `simd` functions' versions (spec §7.12) exist only where clang builds for x86-64: their C must contain every version, and at each level the C may be built for, the program must print what the baseline prints. `mul_add` is the exception. Run with `modes`, `simd_mul_add` reports the rounding of each kind of call: a plain function (once on arm64, twice on x86-64), and in a `simd` function a direct call, an `inline fn` helper, a plain helper and a function value. A direct call and a function value round once in the AVX2 and AVX-512 versions on a CPU with AVX2 and FMA; the helpers do too where Goose inlines them, and at Goose `-O0`, which inlines nothing, they round as the plain function does. The C is generated at both levels. The runner asks the operating system whether the CPU has them, and accepts either rounding where it can't ask. |
 | Goose `-O0` and `-O2` through the in-process TinyCC backend, plus `GS_DEBUG=1` on the same selected fixtures, over every test and every sample | Check the generated C against a third, very different C implementation, and check that a program behaves the same whichever backend builds it. |
 | One Linux Clang ASan/UBSan job | Instrument the C++ compiler, generated C, selected debug-runtime cases, all samples and the direct runtime tests (`runtime_threads_lifecycle.c`, `runtime_trim_memory.c`). |
@@ -388,7 +390,7 @@ The runner checks more than exit status and runtime output:
 | `merged_specs.goose` at O0 | Read `--specs` and the generated C: each function but `main` and `triple` is specialized twice, for a slice rooted at a global and at a local, and has one C function (`docs/implementation.md` §6.15): a plain function calling `triple`, which is specialized once, two calling each other, a long-distance return target, a target inside another that passes the outer one's returns on, a `simd` function and an element-run twin; `mapped`, given two blocks whose C differs in a constant, keeps two, and `ignore` and `discard`, two functions whose C is the same (which it checks), keep one each. Three targets are caught, every number thrown is one of theirs, and only their channels are declared. Its runs check that the redirected calls and the renumbered returns land where they did. |
 | `optimize.goose` at O0/O1/O2 | Inspect named tail-recursion bodies in `--specs`: supported integer accumulator and plain recursion become loops, including a list walk that hands on a node read through its parameter. Modulo, floating-point reassociation, nonlocal-return frames, returns inside nested loops and a reference to a local passed down keep their self calls. Mixed operators retain the ineligible call. Leading locals prevent base-case inlining from consuming these cases first. The `gb_` functions count the copies of their first statement: guarded base-case inlining copies the body once per self-call site where the test compares unassigned parameters, including self-calls written with UFCS, but not where the test reads a global or a node, does arithmetic, or reads an assigned parameter. A u64 above i64.max that the optimizer creates (here, the starting accumulator of a fold and of `tre_and`) dumps as that unsigned value. |
 | `optimize.goose` at O1, its C | `il_pair`, an `inline fn` returning two values, stays a call in Goose but is declared `GS_INLINE` in the C, for the C compiler to inline (spec §7.13). `il_plain`, a copy of `il_big` without the keyword, is not. |
-| `docs/reference.md` | Every ```` ```goose ```` block of the language reference compiles (as written, or wrapped in a `main`), a block marked `// error` fails, no block warns, and where the JIT runs, each complete program prints what the block after it shows. `scripts/check_doc_examples.py` does the work in a process of its own, as the samples' runner does, writing the blocks under `build/gen/<profile>/doc_examples/`; its docstring has the markers a document uses for a block that is only a fragment or is compiled without being run. Run it by hand on any document: `python scripts/check_doc_examples.py docs/reference.md --run -v`. |
+| `docs/reference.md`, `docs/parallel_loops.md` | Every ```` ```goose ```` block of the language reference and of the guide to parallel loops compiles (as written, or wrapped in a `main`), a block marked `// error` fails, no block warns, and where the JIT runs, each complete program prints what the block after it shows. `scripts/check_doc_examples.py` does the work in a process of its own, as the samples' runner does, writing the blocks under `build/gen/<profile>/doc_examples/` and `doc_examples_parallel_loops/`; its docstring has the markers a document uses for a block that is only a fragment or is compiled without being run. Run it by hand on any document: `python scripts/check_doc_examples.py docs/reference.md --run -v`. |
 | The command line (`driver_verbs` in `run_tests.py`) | The verbs against the flags they stand for: `goose run` (where the JIT runs) prints what the program does, `goose check` only checks it, and `goose run -o` is refused; `goose version` and `goose --version` print the compiler's version and the runtime's 12 hex digits; a word that is not a command, an option or a file is an unknown command, named with the command it is close to; `--color always` and `CLICOLOR_FORCE` color an error and its caret, and output that is not a terminal, or `NO_COLOR`, has none; `goose check` prints nothing on success, and with `--stats` its `typechecked ok` line; every shell's completion script names the commands and their options, bash's (where there is bash) completes a command, an option and a `.goose` file, and zsh's parses (where there is zsh); `goose help --man` holds every command's help, and groff (where there is one) reads it without a warning; a `--stack-reserve` under 64 KB is refused. For the help: `goose --help` names the commands but not the hidden flags; together, `goose <command> --help` for run, build, check, fetch, format, toolchain, version, lsp and completion, `goose help c` and `goose help internals` name every option that `src/main.cpp` reads except the hidden shader ones; `goose help build` names `--dry-run`; an unknown topic is refused; and no file, or `goose build` with none, prints the usage. `goose toolchain --json` finds a C compiler wherever the runner found one, escapes a tab in `GOOSE_HOME`, and does not mistake a directory named `git` on PATH for git; with no C compiler anywhere, `goose toolchain` names every one it looked for; and `goose build --cc` naming a file that is not a program says why it cannot start it. Where there is a C compiler, `goose build` builds an executable that runs, and `--dry-run` prints what it would run without building one. |
 | `doc_comments.py` | `goose --dump-docs` prints the documentation comments of a program's declarations, fields and variants: the run of `//` lines directly above each one, without its indentation. A blank line, a block comment or any token ends a run, a comment after code does not start one, and a banner followed by a blank line belongs to nothing. `goose doc` lists a file or resolves a module through `--stdlib`, and a module short-name lookup returns every matching overload. The program still checks and roundtrips. |
 | `format.py` | `goose format`: each golden case, formatted through standard input, prints the layout it expects and is a fixed point. The cases cover the spaces the parser's token roles decide (unary against binary operators, generic lists against comparisons, type suffixes, `as!`, `[>..<]`, ranges), trailing commas added where a list's closing bracket starts a line and not after an initializer list's `..`, an array's fill form, parentheses or a last match arm ending in `return` or a bare `break`, a run of declarations lined up in columns, indentation (tabs, continuations keeping their offset from the line they continue and going no further left than it, so that a chain broken after its operators stays lined up under its first operand, bracket-aligned lines moving with their bracket, the body of a wrapped header or condition, `})`), blank lines, `\r\n` and a byte order mark, trailing comments moved with their line and aligned runs kept aligned, block comments and a multi-line string moved with their line, and a table of statements after semicolons kept. The command line: a file rewritten in place, a formatted one left with its modification time, `--check` listing what is not formatted (exit 1) and writing nothing, the directory walk (`.goose` files, sorted, no dot-directories or build trees unless named), a file that does not parse left as it is while the others are formatted (exit 2, which wins over `--check`'s 1), a read-only file refused, standard input with no files or `-`, wrong arguments, `--verify` and the help. A file's documentation comments come through as `--dump-docs` printed them. A second task, `format_sweep`, runs `goose format --verify` over `samples/`, `stdlib/`, `bench/` and `test/`: every file must format, pass the formatter's own checks (the same tokens and comments, a comma added only before a closing bracket, a parse to the same dump and documentation) and come out the same when formatted again; the only files skipped as not parsing must be under `errors/` or `errors_tc/`, or be the four fixtures broken on purpose. |
@@ -518,6 +520,175 @@ The sweep fails if the server exits, returns an error, takes over 2 s for a
 request, or stops responding. It prints the slowest files and requests.
 `--quick` checks a handful of files in a second or two. The baseline is in
 `docs/design/language_server.md` §12.
+
+## Differential fuzzing of `simd for`
+
+The suite's own check of the lane lowering is the `spmd_*.goose` fixtures of
+`test/codegen`: besides their runs under every backend, which lower the loops
+except under TinyCC, `clang_spmd` builds each with `-DGS_SPMD=0`, with the
+lane layer's vector extensions and with its x86 intrinsics
+(`-DGS_SPMD_INTRIN=1`), at the default level and, where the machine runs
+them, at `/arch:AVX2` and `/arch:AVX512`, and where the native compiler is
+MSVC builds each again with cl at the three levels, whose lane layer is the
+intrinsics; it holds every build to the one expected output or abort
+message, and fails a fixture in which no loop was lowered. A function with
+a `simd for` has a version for each level above the one its C is built
+for, so each of those builds caps the versions at its own level
+(`-DGS_SIMD`), which keeps it on that level's lanes whatever the machine
+has, and one more build of each fixture is the default one, whose
+functions pick a version at run time. That build is where MSVC compiles
+AVX2 and AVX-512 code into a unit built for SSE2, which no other build
+does (`msvc-vzeroupper-return` in `test/cc_bugs/README.md` showed only
+there). `simd_for_versions` reads the C of `spmd_auto_versions.goose`
+for which functions have versions, and under which test of the runtime's.
+
+`par_for_fork_sizes.goose` alternates forks of two iterations with forks
+of several hundred, twenty thousand times: a pool thread with no chunk in
+the small fork is still on its way to sleep when the large one is
+written, which is the window in which it once took a chunk twice. A chunk
+run twice shows in the fixture's sum, and the count of finished chunks
+overshooting shows as a run that never ends; with the fault, most runs on
+a 32-thread machine did one or the other.
+
+`spmd_par.goose` is the `par simd for` among the `spmd_*` fixtures: chunks
+lowered to lanes over ranges and sequences, the forms left to the scalar
+loop, and the reductions, a chunk's and a nested function's, each
+accumulated through a pointer once, which under clang's independence
+pragma lost most of a count made under a condition. `spmd_abort_par.goose`
+is its bounds check. The rules of a marked loop inside another have
+`par_for_nested.goose` for what is accepted (a chunk per outer iteration,
+`g[j][i]`, the outer loop's `for &row`, an array of the outer body,
+reductions of both loops) and `errors_tc/par_for_nested_*.goose` for what
+is refused. `par_for_types_apart.goose` holds the pairs of parameters that
+their element types keep apart; against it stand
+`errors_tc/par_for_byte_view_*.goose`, twenty routes by which a `bytes_of`
+view of the array a kernel writes reaches it (a local, a field, an element,
+a result, a global, a branch, a recursion, a generic function, a caller's
+parameters and so on), each refused, and `par_for_alias_held_type`,
+`_enum_payload` and `_string_element`, where one element type holds the
+other. `errors_tc/par_for_readonly_slice` and `_ref` write through a
+read-only argument at a marked loop's index, and
+`par_for_array_counts.goose` forks loops whose bodies read the count of an
+array the forking function has just pushed to, and
+`errors_tc/par_for_callee_reads_written` and `_global` call, from a body, a
+function that reads what the iterations write. What a body reaches one
+step further away, each refused: through references a called function
+loads (`par_for_holder_*`, `par_for_slices_argument_write`,
+`par_for_link_argument_write`, `par_for_callee_reads_global_*`), through
+what a call returns (`par_for_call_result_*`), through a variable of the
+function around a nested one or of a block's caller
+(`par_for_alias_enclosing_*`, `par_for_nested_fn_writes_parameter`,
+`par_for_block_writes_parameter`, `par_for_reduction_through_parameter`),
+through what another argument of a call holds (`par_for_distinct_held_*`),
+and by way of the index (`par_for_index_by_reference`,
+`par_for_chunk_count_*`, `par_for_nested_row_column`, `par_for_const_field`,
+`par_for_slot_reference_read`, `par_for_root_*`,
+`par_for_global_declared_later`), and by a write or a load of another
+kind (`par_for_stored_reference_*`, `par_for_replace_*`,
+`par_for_out_argument_callee`, `par_for_length_*`,
+`par_for_callee_loop_reads_held`, `par_for_callee_passes_holder`,
+`par_for_callee_result_read`, `par_for_callee_nested_write`,
+`par_for_callee_block_write`, `par_for_holder_two_loads`,
+`par_for_call_result_bound*`, `par_for_root_field_view`,
+`par_for_reduction_through_held`, `par_for_chunk_count_shadowed`,
+`par_for_cycle_*`, `par_for_format_*`). `par_for_summaries.goose` is what the
+same rules accept through calls and structures, run on every backend and
+thread count: two fields of a root struct, three marked loops, a nested
+kernel over a `distinct` parameter, a function that writes the iteration's
+element and reads through its `const` field, a reference returned into
+the argument, a holder of the iteration's own storage, an array the outer
+body declares indexed at both loops' indices, a holder a nested function
+passes on to be read through, and a function that forks called for a
+global's initializer.
+
+`test/spmd_fuzz.py` is not part of the suite. It checks the lane lowering
+of `simd for` (`docs/design/child_threads.md` §4.11), whose promise is that
+the vector loop leaves the bits the scalar loop leaves and aborts where it
+aborts. It generates random programs that pass the checker by construction,
+each with a kernel holding one `simd for`, in three programs of ten a
+`par simd for` run on a few threads, over a body of locals of every
+number type, if/else nests and if-values, counter-bounded `while` loops,
+inner `for` loops, `loop` with `break`, `break` and `continue`, `&&` and
+`||`, arithmetic, bit operations, shifts and casts, integer division, reads
+at `i`, `i + c`, `i - c`, past the margins under a guard and at `x % a.len`,
+writes to several outputs, inlined helpers with early returns, `min`, `max`,
+`abs`, `sqrt` and float structs; and, since stage 2 of the lowering,
+helpers that take a number by reference (bound to locals, fields, array
+elements and the loop's own element), fixed arrays as locals, inputs and
+outputs that are arrays of structs, a struct of integers, struct equality,
+`floor`, `ceil`, `trunc` and `round`, float bit casts, helpers of two
+results and `match` on an integer, the last two of which run lane by lane.
+Inputs hold edge values (NaN, infinities, denormals, `-0.0`, type minima and
+maxima), and the kernel runs at lengths on both sides of 4, 8 and 16 lanes.
+
+Each program's C is emitted once and built with clang-cl at `/O2` at the
+default level, `/arch:AVX2` and `/arch:AVX512`, each once with `-DGS_SPMD=0`
+(the scalar loop alone) and once without, and with `-DGS_SPMD=0` at `/Od`.
+The scalar loop at the default level is the reference. Every build must
+print the same checksums of the outputs' bits and abort with the same
+message; where the program is tagged as possibly aborting in several
+iterations, only that it aborts and its exit code are compared. A mismatch
+is blamed on the lowering where only builds with `GS_SPMD` on disagree, and
+on the scalar builds (the C compiler, or Goose's scalar code) where one of
+those does. Outputs that differ only in a NaN's sign or payload are counted
+apart and do not fail the run (`--strict-nan` makes them fail): C compilers
+do not keep those bits across optimization levels. With
+`GOOSE_SPMD_REPORT=1` the compiler reports whether it lowered each loop, and
+the summary counts how many it did and why not.
+
+```
+python test/spmd_fuzz.py --count 500 --keep-failing build/spmd_fuzz/failing
+python test/spmd_fuzz.py --features stage1 --count 500      # what stage 1 lowers
+python test/spmd_fuzz.py --features grammar1 --count 500    # the grammar before stage 2's additions
+python test/spmd_fuzz.py --print 17                         # one program
+python test/spmd_fuzz.py --check test/spmd_fuzz_issues/*.goose
+python test/spmd_fuzz.py --reduce build/spmd_fuzz/failing/s17/p.goose
+```
+
+`--features` restricts the grammar (`--features stage1,-loop`; the script's
+`FEATURES` lists the names; `stage2`, like `all`, is the whole of it, and
+the old grammar under a new name keeps its programs seed for seed), `--exe`
+picks the compiler under test, `--cc
+clang,v145` adds MSVC's builds (whose lowered loops are the x86 intrinsics
+of `runtime_lanes.h`), `--intrin` adds clang's builds over those intrinsics
+(`spmdx`), and `--reduce` deletes statements and
+simplifies expressions while the same mismatch persists. clang 22
+miscompiles some loop bodies under the `vectorize(assume_safety)` pragma
+that `simd for` emits, and at `/arch:AVX512` some without it
+(`test/spmd_fuzz_issues/README.md`), so the script removes that pragma from
+the C before building unless given `--pragma keep`, and the rest shows as
+mismatches of the scalar builds. 500 programs take about three minutes on 30 threads.
+The `narrow` feature (in `all`, not in `stage1` or `grammar1`) draws 64-bit
+integers whose ranges the compiler can know, on both sides of 2^31 and
+2^32: masks, remainders, shifts, const tables, clamps, sums of widened
+narrower integers, 64-bit counters under guards, and bounds passed by the
+caller that are known only at run time and at times past 32 bits, so that
+both the loop behind the entry test and the one past it run. Run with
+`GOOSE_SPMD_RANGECHECK=1` in the environment, the lowered loop tests every
+interval bounds-check elimination recorded for it and keeps the bounds
+checks the pass elided in it (`docs/implementation.md` §6.16): an interval
+or an elision that is wrong then shows as an abort of the lowered builds
+alone, reported as an index failure that names the interval. With
+`GOOSE_SPMD_ENTRY=0` every entry test fails, and the loop behind it runs
+for every program.
+
+`test/spmd_layer.py` checks the lane layer's two implementations against
+each other without the lowering in between: every operation at every
+type and unit combination, about 6,000 tests in a C file per level and
+unit, runs directly on inputs of edge values (lanes set in a loop around a
+call, gathers by every index type with the lanes that are off pointing
+outside the array, struct fields at three strides), built by clang over the
+vector extensions (the reference) and over the intrinsics, and by MSVC, at
+each of the three levels; every result must hash the same, a NaN lane as
+one value. It reaches the units and types a random body seldom does (the
+fuzzer's loops are mostly of unit 16), and takes about a minute. The suite
+itself runs `scripts/gen_spmd_intrin.py --check --vocab`: the header is
+what the script writes, and has every `gs_v` operation of `runtime.h` at
+every combination.
+
+```
+python test/spmd_layer.py [--levels 128,256,512] [--units 8,16,32,64] [--cc clang,v145]
+```
 
 ## Fixture audit
 

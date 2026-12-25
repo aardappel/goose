@@ -319,6 +319,15 @@ inline void CodeGen::PushRootMembers(vector<string> &args, TypeExpr *t, string v
 inline void CodeGen::CollectSpecs() {
     for (auto sp : ast.fnspecs)
         if (sp->live && sp->body) livespecs.push_back(sp);
+    // A by-value sequence binder copies the element even if the body never
+    // names it. For an outlined loop the binder belongs to the chunk.
+    auto copieslarge = [&](ForLoop *fl) {
+        return fl->vdef->copybind && IsLargeFixed(fl->vdef->type);
+    };
+    for (auto &pl : parloops) {
+        livespecs.push_back(pl.spec);
+        sinfo[pl.spec].needssp = copieslarge(pl.loop);
+    }
     // Names: suffix whenever the goose name maps to more than one live
     // spec (overloads or multiple specializations).
     map<string_view, int> namecount;
@@ -362,6 +371,19 @@ inline void CodeGen::CollectSpecs() {
         for (auto rt : sp->rets) si.needssp |= NeedsStack(rt);
         function<void(Node *)> walk = [&](Node *n) {
             if (!n) return;
+            // A par for body is a specialization of its own (EmitParBody),
+            // reached by an edge: what it captures, this body passes it.
+            // Its range is this body's.
+            if (auto fl = Is<ForLoop>(n)) {
+                if (fl->parspec) {
+                    pair<FnSpec *, const Call *> e { fl->parspec, nullptr };
+                    if (fl->parspec != sp && sinfo.count(fl->parspec) && seencalls.insert(e).second)
+                        calls.push_back(e);
+                    walk(fl->iter);
+                    return;
+                }
+                si.needssp |= copieslarge(fl);
+            }
             NodeNamedArrays(n, namedtypes, [&](VarDef *a, bool length) {
                 if (length) si.globals.insert(a);
             });
@@ -375,8 +397,13 @@ inline void CodeGen::CollectSpecs() {
                     (IsBytesT(v->type) || HoldsFatRef(v->type)))
                     si.globals.insert(v);
             }
+            // A par for body may not grow, copy or construct a variable-size
+            // value of the enclosing function's (§11.3): naming one, or a
+            // field of one, only addresses it, through the pointer and stack
+            // it arrives as.
             if (n->exprtype && n->exprtype->kind != TY_VOID && n->exprtype->kind != TY_FN &&
-                n->exprtype->kind != TY_GENERIC && NeedsStack(n->exprtype))
+                n->exprtype->kind != TY_GENERIC && NeedsStack(n->exprtype) &&
+                !(IsParBody(sp) && (Is<Ident>(n) || Is<Dot>(n))))
                 si.needssp = true;
             // A declared variable is held on a data stack (BindLocal) even
             // when no expression names it.
@@ -683,7 +710,7 @@ inline bool CodeGen::InConsOf(const string &stk) {
 // construction at its top.
 inline string CodeGen::Top(const string &stk) {
     if (!markers || (!CacheableStk(stk) && !InConsOf(stk))) return cat(stk, "->top");
-    return cat(TOPMARK, TopIdx(stk), "@@");
+    return cat(TOPMARK, TopIdx(stk), "\037");
 }
 
 // The same, at a point that grows or shrinks the stack -- which is what
@@ -1002,12 +1029,12 @@ inline string CodeGen::ExpandTopMarkers1(const string &b, TopCachePlan &plan,
             if (m == string_view::npos) { line.append(rest.substr(p)); break; }
             line.append(rest.substr(p, m - p));
             auto ds = m + strlen(TOPMARK);
-            auto e = rest.find("@@", ds);
+            auto e = rest.find('\037', ds);
             assert(e != string_view::npos);
             auto k = atoi(string(rest.substr(ds, e - ds)).c_str());
             if (active[k].empty()) Append(line, toporder[k], "->top");
             else line.append(active[k]);
-            p = e + 2;
+            p = e + 1;
         }
         for (size_t j = 0; j < lenslots.size(); j++) {
             if (lenlocal[j].empty()) continue;
@@ -1230,7 +1257,9 @@ inline string CodeGen::VName(const VarDef *vd) {
     auto it = vnames.find(vd);
     if (it != vnames.end()) return it->second;
     auto git = gnames.find(vd);
-    assert(git != gnames.end());
+    if (git == gnames.end())
+        Fail(vd->line, cat("internal: no C name for ", vd->name, " in ",
+                           curspec ? string(curspec->sf->name) : string("the global initializers")));
     return git->second;
 }
 

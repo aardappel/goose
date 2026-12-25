@@ -1939,9 +1939,10 @@ inline void CodeGen::GenElemwiseInto(TypeExpr *t, TType op, Line line, const str
                     : op == T_MUL || op == T_MULEQ   ? " * "
                     : op == T_DIV || op == T_DIVEQ   ? " / "
                                                      : nullptr;
-    bool vec = o && VecShape(t, fs, n);
     // Where the C compiler has vector extensions, one vector operation
-    // (GS_VEC, runtime.h); the members below otherwise.
+    // (GS_VEC, runtime.h); the members below otherwise, and in a `simd for`
+    // lowered to lanes, whose vectors run across iterations (spmdbody).
+    bool vec = o && !spmdbody && VecShape(t, fs, n);
     if (vec) {
         // The operands go to temps of their own type first, inside the test
         // so that the member-by-member form doesn't pay for them; both are
@@ -1968,7 +1969,7 @@ inline void CodeGen::GenElemwiseNegInto(TypeExpr *t, Line line, const string &x,
                                         const string &dst) {
     FltStorage fs = FS_F64;
     int64_t n = 0;
-    bool vec = VecShape(t, fs, n);
+    bool vec = !spmdbody && VecShape(t, fs, n);
     if (vec) {
         L("#if GS_VEC");
         auto a = VecOperand(t, fs, x, false);

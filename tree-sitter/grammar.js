@@ -251,6 +251,7 @@ module.exports = grammar({
     ),
 
     extern_member: $ => seq(
+      optional('pure'),
       'fn',
       field('name', $._qualified_name),
       optional(field('type_parameters', $.type_parameters)),
@@ -273,6 +274,7 @@ module.exports = grammar({
       'recursive',
       'coro',
       seq('deprecated', optional($.string_literal)),
+      'pure',
       seq('export', optional($.string_literal)),
       seq('extern', optional($.string_literal)),
     ),
@@ -282,14 +284,17 @@ module.exports = grammar({
     parameter: $ => seq(
       optional('var'),
       field('name', $.identifier),
-      optional(seq(':', field('type', $._type))),
+      // `distinct` before the type: no other parameter of a call views
+      // the same storage.
+      optional(seq(':', optional('distinct'), field('type', $._type))),
       optional(seq('=', field('default', $._expression))),
     ),
 
     // Globals and locals; `.=` binds a reference.
     variable_declaration: $ => seq(
       optional(seq('reusable', optional(seq('[', ']')))),
-      choice('let', 'var', 'const'),
+      // `reduce` is a name elsewhere, so it is the identifier before `var`.
+      choice('let', seq(optional(alias($.identifier, 'reduce')), 'var'), 'const'),
       // `assert` is a keyword after `const` (const_assert_statement), and
       // still a name a declaration there can give.
       sep1(field('name', choice($._qualified_name, alias('assert', $.identifier))), ','),
@@ -824,6 +829,9 @@ module.exports = grammar({
     loop_expression: $ => seq('loop', field('body', $.block)),
 
     for_expression: $ => seq(
+      // `par` is a name elsewhere, so it is the identifier before `simd` or `for`.
+      optional(alias($.identifier, 'par')),
+      optional('simd'),
       'for',
       optional('&'),
       field('name', $.identifier),

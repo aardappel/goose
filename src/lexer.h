@@ -136,8 +136,7 @@ struct Lexer {
     int line = 1;
     string_view filename;
     const char *source = nullptr;    // The whole text, for the line an error echoes.
-    // One past the text's last byte where the caller knows it: a NUL before
-    // it is a byte of the text rather than its end.
+    // The terminating NUL. A NUL before it is a byte of the input.
     const char *end = nullptr;
     int fileidx = 0;                 // The file's index in Ast::sources, for diagnostics.
 
@@ -170,9 +169,9 @@ struct Lexer {
     int curlies = 0;
 
     Lexer() = default;
-    Lexer(string_view _filename, const char *_source, int _fileidx = 0,
-          const char *_end = nullptr)
-        : p(_source), filename(_filename), source(_source), end(_end), fileidx(_fileidx) {
+    Lexer(string_view, string &&, int = -1) = delete;
+    Lexer(string_view _filename, const string &text, int _fileidx = -1)
+        : p(text.c_str()), filename(_filename), source(p), end(p + text.size()), fileidx(_fileidx) {
         linestart = p;
         Next();
     }
@@ -213,7 +212,7 @@ struct Lexer {
         throw CompileError { d.text, { d } };
     }
 
-    bool AtEnd(const char *q) const { return end ? q >= end : !*q; }
+    bool AtEnd(const char *q) const { return q >= end; }
 
     // The diagnostic ErrorAt would throw, for one the parser reports and
     // goes on past.
@@ -235,7 +234,7 @@ struct Lexer {
             }
         }
         auto src = errlinestart
-                       ? string_view(source, end ? (size_t)(end - source) : strlen(source))
+                       ? string_view(source, (size_t)(end - source))
                        : string_view();
         d.text = RenderDiagnostic(d, filename, src);
         return d;
@@ -250,15 +249,10 @@ struct Lexer {
         if (!scanning) return;
         auto start = attr.data();
         if (start[0] == '"' && start[1] == '"' && start[2] == '"') {
-            const char *close = nullptr;
-            if (end) {
-                auto rest = string_view(start + 3, (size_t)(end - (start + 3)));
-                auto pos = rest.find("\"\"\"");
-                if (pos != string_view::npos) close = start + 3 + pos;
-            } else {
-                close = strstr(start + 3, "\"\"\"");
-            }
-            if (close) {
+            auto rest = string_view(start + 3, (size_t)(end - (start + 3)));
+            auto pos = rest.find("\"\"\"");
+            if (pos != string_view::npos) {
+                auto close = start + 3 + pos;
                 // `line` counts the line breaks before linestart, which
                 // LexRawString moves past p through the lines it checked
                 // before the one it raised the error on.
@@ -293,7 +287,7 @@ struct Lexer {
     [[noreturn]] void BareCarriageReturn(const char *at) {
         // Past a lone CR, the lexer and the editor disagree on line numbers.
         // Mark EOF immediately so parser recovery does not read a stale token.
-        p = end ? end : at + strlen(at);
+        p = end;
         tok = T_EOF;
         scanning = false;
         ErrorAt("a carriage return without a line feed after it: line endings are LF "
@@ -347,7 +341,7 @@ struct Lexer {
             case 0:
                 // The scan stays past the NUL, where recovery goes on from
                 // (SkipBrokenToken).
-                if (end && p <= end) Error("NUL character in source");
+                if (p <= end) Error("NUL character in source");
                 p--;
                 Set(T_EOF);
                 return;
@@ -625,10 +619,12 @@ struct Lexer {
         auto scanlinestart = first;
         for (; !(close[0] == '"' && close[1] == '"' && close[2] == '"'); close++) {
             if (!*close) {
+                // At EOF recovery resumes after the opening line. Keep
+                // its cursor and line number together.
+                if (AtEnd(close)) Error("unterminated \"\"\" string");
                 line = scanline;
                 linestart = scanlinestart;
-                if (!AtEnd(close)) EmbeddedNul(close);
-                ErrorAt("unterminated \"\"\" string", tokline, toklinestart);
+                EmbeddedNul(close);
             }
             if (*close == '\r' && close[1] != '\n') {
                 line = scanline;

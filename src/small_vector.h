@@ -5,6 +5,8 @@
 // copying are memcpy. After lobster's small_vector.h.
 #pragma once
 
+#include <stdexcept>
+
 namespace goose {
 
 template<typename T, int N> class small_vector {
@@ -24,9 +26,13 @@ template<typename T, int N> class small_vector {
     static T *Alloc(uint32_t n) { return allocator<T>().allocate(n); }
     void Free() { if (OnHeap()) allocator<T>().deallocate(buf, cap); }
 
+    static uint32_t CheckedSize(uint64_t n) {
+        if (n > UINT32_MAX) throw length_error("small_vector too large");
+        return (uint32_t)n;
+    }
     // Room for at least n elements, the existing ones kept.
-    void Grow(uint32_t n) {
-        auto nc = std::max(n, cap * 2);
+    void Grow(uint64_t n) {
+        auto nc = std::max(CheckedSize(n), cap <= UINT32_MAX / 2 ? cap * 2 : UINT32_MAX);
         auto b = Alloc(nc);
         if (len) memcpy((void *)b, data(), len * sizeof(T));
         Free();
@@ -35,18 +41,11 @@ template<typename T, int N> class small_vector {
     }
     // Room for at least n elements, the existing ones dropped.
     void Reset(uint32_t n) {
-        len = 0;
         if (n <= cap) return;
+        auto b = Alloc(n);
         Free();
-        buf = Alloc(n);
+        buf = b;
         cap = n;
-    }
-    // Copies all N in-place slots of o's elements at once, which takes a few
-    // moves where a copy of len elements is a call to memcpy. o has room for
-    // N elements wherever they are, and those past its len are only bytes.
-    void CopyInPlace(const small_vector &o) {
-        if (o.len) memcpy(inl, (const void *)o.data(), o.len * sizeof(T));
-        len = o.len;
     }
     void CopyFrom(const T *from, uint32_t n) {
         Reset(n);
@@ -74,39 +73,21 @@ template<typename T, int N> class small_vector {
     using const_iterator = const T *;
 
     small_vector() {}
-    small_vector(initializer_list<T> l) { CopyFrom(l.begin(), (uint32_t)l.size()); }
-    small_vector(const small_vector &o) {
-        if (o.len <= N) CopyInPlace(o);
-        else CopyFrom(o.data(), o.len);
-    }
-    small_vector(small_vector &&o) noexcept {
-        if (o.OnHeap()) {
-            MoveFrom(o);
-        } else {
-            CopyInPlace(o);
-            o.len = 0;
-        }
-    }
+    small_vector(initializer_list<T> l) { CopyFrom(l.begin(), CheckedSize(l.size())); }
+    small_vector(const small_vector &o) { CopyFrom(o.data(), o.len); }
+    small_vector(small_vector &&o) noexcept { MoveFrom(o); }
     ~small_vector() { Free(); }
 
     small_vector &operator=(const small_vector &o) {
-        if (this == &o) return *this;
-        if (!OnHeap() && o.len <= N) CopyInPlace(o);
-        else CopyFrom(o.data(), o.len);
+        if (this != &o) CopyFrom(o.data(), o.len);
         return *this;
     }
     small_vector &operator=(small_vector &&o) noexcept {
-        if (this == &o) return *this;
-        if (!OnHeap() && !o.OnHeap()) {
-            CopyInPlace(o);
-            o.len = 0;
-        } else {
-            MoveFrom(o);
-        }
+        if (this != &o) MoveFrom(o);
         return *this;
     }
     small_vector &operator=(initializer_list<T> l) {
-        CopyFrom(l.begin(), (uint32_t)l.size());
+        CopyFrom(l.begin(), CheckedSize(l.size()));
         return *this;
     }
 
@@ -135,7 +116,7 @@ template<typename T, int N> class small_vector {
     const T &back() const { return (*this)[len - 1]; }
 
     void clear() { len = 0; }
-    void reserve(size_t n) { if (n > cap) Grow((uint32_t)n); }
+    void reserve(size_t n) { if (n > cap) Grow(n); }
     void resize(size_t n, const T &fill = T()) {
         auto f = fill;   // Which may be one of ours, which growing frees.
         reserve(n);
@@ -147,7 +128,7 @@ template<typename T, int N> class small_vector {
         if (len == cap) {
             // e may be one of ours, which growing frees.
             auto copy = e;
-            Grow(len + 1);
+            Grow((uint64_t)len + 1);
             new (data() + len++) T(copy);
         } else {
             new (data() + len++) T(e);

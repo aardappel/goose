@@ -177,7 +177,7 @@ inline ToolInfo FindTool(const string &name, const vector<string> &extradirs = {
         #ifdef _WIN32
             cand += ".exe";
         #endif
-        if (PathExists(cand)) t.path = cand;
+        if (IsProgramFile(cand)) t.path = cand;
     }
     if (!t.path.empty()) t.version = ToolVersion(t.path, { "--version" });
     return t;
@@ -208,43 +208,70 @@ inline string VsInstallDir() {
     auto pf = getenv("ProgramFiles(x86)");
     auto vswhere = cat(pf ? pf : "C:\\Program Files (x86)",
                        "\\Microsoft Visual Studio\\Installer\\vswhere.exe");
-    if (!PathExists(vswhere)) return found;
+    if (!IsProgramFile(vswhere)) return found;
     auto r = RunProcess({ vswhere, "-latest", "-prerelease", "-products", "*",
                           "-property", "installationPath" });
     if (r.started && r.code == 0) found = FirstLine(r.output);
     return found;
 }
 
-// Imports the environment vcvars64.bat sets up (PATH, INCLUDE, LIB, ...)
-// into this process, so that cl and link work from here on. Running the
-// batch file costs a second or two, so what it printed is kept under
-// GOOSE_HOME against the file's path and modification time; `refresh`
-// ignores that. False when there is no Visual Studio with a C++ toolset.
+// Keep only the search directories added by vcvars. The rest belong to
+// the invoking shell and can be different on the next build.
+inline string VcvarsAdditions(const string &paths, const string &inherited) {
+    auto each = [](const string &s, auto f) {
+        for (size_t i = 0; i < s.size();) {
+            auto e = s.find(';', i);
+            if (e == string::npos) e = s.size();
+            if (e > i) f(s.substr(i, e - i));
+            i = e + 1;
+        }
+    };
+    set<string> seen;
+    each(inherited, [&](const string &p) { seen.insert(p); });
+    string added;
+    each(paths, [&](const string &p) {
+        if (seen.insert(p).second) Append(added, added.empty() ? "" : ";", p);
+    });
+    return added;
+}
+
+// Running vcvars64.bat costs a second or two. Cache only the toolchain
+// settings, since the inherited environment can include credentials.
 inline bool ImportVcvars(bool refresh) {
+    static bool imported = false;
+    if (imported && !refresh) return true;
     auto vs = VsInstallDir();
     if (vs.empty()) return false;
     auto vcvars = cat(vs, "\\VC\\Auxiliary\\Build\\vcvars64.bat");
-    if (!PathExists(vcvars)) return false;
+    if (!IsProgramFile(vcvars)) return false;
     std::error_code ec;
     auto mtime = filesystem::last_write_time(filesystem::path(vcvars), ec).time_since_epoch().count();
-    auto header = cat("# ", vcvars, " ", (long long)mtime, "\n");
+    auto header = cat("# vcvars additions ", vcvars, " ", (long long)mtime, "\n");
     auto cachedir = cat(GooseHome(), "/toolchain");
     auto cachefile = cat(cachedir, "/vcvars64-", Hex8(vcvars), ".env");
+    const set<string> paths = { "PATH", "INCLUDE", "LIB", "LIBPATH" };
+    const set<string> settings = { "VCINSTALLDIR", "VCTOOLSVERSION", "VCTOOLSINSTALLDIR",
+        "VSINSTALLDIR", "VISUALSTUDIOVERSION", "WINDOWSSDKDIR", "WINDOWSSDKVERSION",
+        "UNIVERSALCRTSDKDIR", "UCRTVERSION", "WINDOWSSDKBINPATH", "WINDOWSSDKVERBINPATH",
+        "VSCMD_ARG_HOST_ARCH", "VSCMD_ARG_TGT_ARCH" };
     string env;
-    if (!refresh && LoadFile(cachefile, env) && env.compare(0, header.size(), header) == 0) {
+    auto cached = !refresh && LoadFile(cachefile, env) && env.starts_with(header);
+    if (cached) {
         env.erase(0, header.size());
     } else {
         // Through a batch file of our own: cmd's own quoting would otherwise
         // have to agree with the runner's.
         auto bat = cat(cachedir, "/vcvars64-probe.bat");
-        if (!WriteFileMakingDirs(bat, cat("@echo off\r\ncall \"", vcvars, "\" >nul 2>&1\r\nset\r\n")))
-            return false;
-        auto r = RunProcess({ "cmd.exe", "/c", bat });
+        auto probe = cat("@echo off\r\ncall \"", vcvars, "\" >nul 2>&1\r\nif errorlevel 1 exit /b 1\r\n");
+        for (auto &key : paths) Append(probe, "set ", key, " 2>nul\r\n");
+        for (auto &key : settings) Append(probe, "set ", key, " 2>nul\r\n");
+        if (!WriteFileMakingDirs(bat, probe + "exit /b 0\r\n")) return false;
+        auto r = RunProcess({ "cmd.exe", "/d", "/c", bat }, "", false, false);
         if (!r.started || r.code != 0) return false;
         env = r.output;
-        WriteFileMakingDirs(cachefile, cat(header, env));
     }
     InheritedPath();   // Taken before the PATH below replaces it.
+    map<string, string> selected;
     for (size_t i = 0; i < env.size();) {
         auto end = env.find('\n', i);
         if (end == string::npos) end = env.size();
@@ -252,10 +279,24 @@ inline bool ImportVcvars(bool refresh) {
         i = end + 1;
         while (!line.empty() && line.back() == '\r') line.pop_back();
         auto eq = line.find('=');
-        // cmd's hidden variables start with "=" and are not for a child.
         if (eq == string::npos || eq == 0) continue;
-        SetEnvVar(line.substr(0, eq), line.substr(eq + 1));
+        // cmd's set matches prefixes, including unrelated variables.
+        auto key = line.substr(0, eq);
+        for (auto &c : key) c = (char)toupper((unsigned char)c);
+        if (paths.count(key) || settings.count(key)) selected[key] = line.substr(eq + 1);
     }
+    string data = header;
+    for (auto &[key, value] : selected) {
+        string inherited;
+        if (paths.count(key))
+            if (auto prior = getenv(key.c_str())) inherited = prior;
+        if (!cached && !inherited.empty()) value = VcvarsAdditions(value, inherited);
+        if (value.empty()) continue;
+        Append(data, key, "=", value, "\n");
+        SetEnvVar(key, inherited.empty() ? value : cat(value, ";", inherited));
+    }
+    if (!cached) WriteFileMakingDirs(cachefile, data);
+    imported = true;
     return true;
 }
 
@@ -263,7 +304,7 @@ inline string VsLlvmTool(const string &name) {
     auto vs = VsInstallDir();
     if (vs.empty()) return "";
     auto path = cat(vs, "\\VC\\Tools\\Llvm\\x64\\bin\\", name, ".exe");
-    return PathExists(path) ? path : "";
+    return IsProgramFile(path) ? path : "";
 }
 
 inline vector<string> VsCmakeDirs() {
@@ -290,11 +331,75 @@ inline string NinjaPath() {
             auto vs = VsInstallDir();
             if (!vs.empty()) {
                 auto cand = cat(vs, "\\Common7\\IDE\\CommonExtensions\\Microsoft\\CMake\\Ninja\\ninja.exe");
-                if (PathExists(cand)) p = cand;
+                if (IsProgramFile(cand)) p = cand;
             }
         }
     #endif
     return p;
+}
+
+// --- instruction-set levels ----------------------------------------------------
+
+// The level of the machine the compiler runs on, as a program's runtime
+// finds its own (runtime.h, gs_simd_detect): 0 the target's baseline, 1 AVX2
+// with FMA, BMI1, BMI2, LZCNT and POPCNT, 2 AVX-512 F, BW, CD, DQ and VL as
+// well, each with the operating system saving its registers.
+inline int HostSimdLevel() {
+    #if defined(_M_X64) || defined(__x86_64__)
+        auto cpuid = [](unsigned leaf, unsigned r[4]) {
+            #if defined(_MSC_VER) && !defined(__clang__)
+                int v[4];
+                __cpuidex(v, (int)leaf, 0);
+                for (int i = 0; i < 4; i++) r[i] = (unsigned)v[i];
+            #else
+                __asm__ volatile("cpuid" : "=a"(r[0]), "=b"(r[1]), "=c"(r[2]), "=d"(r[3])
+                                         : "a"(leaf), "c"(0));
+            #endif
+        };
+        unsigned r[4];
+        cpuid(0, r);
+        if (r[0] < 7) return 0;
+        cpuid(1, r);
+        auto need1 = 1u << 27 | 1u << 28 | 1u << 23 | 1u << 12;   // OSXSAVE, AVX, POPCNT, FMA.
+        if ((r[2] & need1) != need1) return 0;
+        #if defined(_MSC_VER) && !defined(__clang__)
+            auto xcr0 = (unsigned)_xgetbv(0);
+        #else
+            unsigned xcr0, xhi;
+            __asm__ volatile("xgetbv" : "=a"(xcr0), "=d"(xhi) : "c"(0));
+            (void)xhi;
+        #endif
+        if ((xcr0 & 0x6) != 0x6) return 0;                        // XMM and YMM state.
+        cpuid(7, r);
+        auto b7 = r[1];
+        auto need7 = 1u << 5 | 1u << 3 | 1u << 8;                 // AVX2, BMI1, BMI2.
+        if ((b7 & need7) != need7) return 0;
+        cpuid(0x80000000u, r);
+        if (r[0] < 0x80000001u) return 0;
+        cpuid(0x80000001u, r);
+        if (!(r[2] & (1u << 5))) return 0;                        // LZCNT.
+        if ((xcr0 & 0xe0) != 0xe0) return 1;                      // Opmask and ZMM state.
+        auto need512 = 1u << 16 | 1u << 17 | 1u << 28 | 1u << 30 | 1u << 31;   // F, DQ, CD, BW, VL.
+        return (b7 & need512) == need512 ? 2 : 1;
+    #else
+        return 0;
+    #endif
+}
+
+// --simd's argument: a level by its x86-64 name (sse2, avx2, avx512) or
+// `native`, this machine's, which a program is then built for and for
+// nothing else, or with a + after it for that level and the ones above it,
+// chosen at run time. `min` is the level the whole program is built for and
+// `max` the highest it has versions for (runtime.h's GS_SIMD).
+inline bool ParseSimdLevels(string_view s, int &min, int &max) {
+    auto up = !s.empty() && s.back() == '+';
+    if (up) s.remove_suffix(1);
+    auto lv = s == "sse2" ? 0 : s == "avx2" ? 1 : s == "avx512" ? 2
+              : s == "native" ? HostSimdLevel() : -1;
+    if (lv < 0) return false;
+    min = lv;
+    max = up ? 2 : lv;
+    return true;
 }
 
 // --- the C toolchain -----------------------------------------------------------
@@ -370,7 +475,7 @@ inline string CxxBeside(const string &kind, const string &cc) {
     auto dir = cc.substr(0, cc.find_last_of("/\\") + 1);
     for (auto ext : { "", ".exe" }) {
         auto cand = cat(dir, plus, ext);
-        if (!dir.empty() && PathExists(cand)) return cand;
+        if (!dir.empty() && IsProgramFile(cand)) return cand;
     }
     return FindOnPath(plus, InheritedPath());
 }
@@ -414,8 +519,10 @@ inline bool FindToolchain(string request, Toolchain &out, string &why,
     auto bypath = request.find_first_of("/\\") != string::npos ||
                   (lowered.size() > 4 && lowered.compare(lowered.size() - 4, 4, ".exe") == 0);
     if (!request.empty() && bypath) {
-        if (!PathExists(request)) {
-            why = cat("the C compiler ", request, " (", how, ") is not there");
+        if (!IsProgramFile(request)) {
+            why = PathExists(request)
+                ? cat("cannot start the C compiler ", request, " (", how, "): expected an executable file")
+                : cat("the C compiler ", request, " (", how, ") is not there");
             return false;
         }
         auto base = LowerNoExe(BaseName(request));
@@ -461,7 +568,7 @@ inline bool FindToolchain(string request, Toolchain &out, string &why,
             // Where the LLVM installer puts it, which it leaves off PATH unless asked to.
             if (auto pf = getenv("ProgramFiles")) {
                 auto p = cat(pf, "\\LLVM\\bin\\clang.exe");
-                if (PathExists(p)) {
+                if (IsProgramFile(p)) {
                     out = GccStyle(p, "in Program Files\\LLVM", "clang");
                     return true;
                 }

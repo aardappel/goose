@@ -42,6 +42,7 @@
 #include "codegen_stacks.h"
 #include "codegen_merge.h"
 #include "codegen_coro.h"
+#include "codegen_spmd.h"
 #include "codegen_nodes.h"
 #include "runtime_inline.h"
 #include "process.h"
@@ -278,7 +279,8 @@ void ParseProgram(Ast &ast, const string &rootpath, const vector<string> &stdlib
         return (int)ast.packages.size() - 1;
     };
     vector<pair<string, int>> queue = { { rootpath, 0 } };   // (path, its package).
-    set<string> loaded = { rootpath };
+    // Keep the first spelling for diagnostics and for every edge to the file.
+    map<string, string> loaded = { { PathKey(rootpath), rootpath } };
     map<string, int> fileof;                 // Resolved path -> index in ast.sources.
     vector<vector<string>> importsof;        // Per source, the paths it imports.
     // An imported file's first import, where an error opening it is.
@@ -308,6 +310,29 @@ void ParseProgram(Ast &ast, const string &rootpath, const vector<string> &stdlib
         auto &[filename, source] = ast.sources.back();
         Parser parser(ast, filename, *source, fileidx);
         parser.ParseTop();
+        // The root's package declarations are visible throughout the file.
+        // Visit the imports in source order for diagnostics and global initialization.
+        map<const Import *, string> declarationerrors;
+        if (fileidx == 0) {
+            for (auto &imp : parser.imports) {
+                if (imp.source.empty() || failedpkgs.count(imp.path)) continue;
+                try {
+                    if (declared.count(imp.path))
+                        throw CompileError { cat("the package ", imp.path, " is declared twice") };
+                    auto src = ParsePackageSource(imp.source, rootdir);
+                    auto root = PackageRoot(src, imp.path);
+                    checkroot(imp.path, root);
+                    ast.packages.push_back(Package { imp.path, root, false });
+                    if (!src.ispath) ast.packages.back().cachekey = GitCacheKey(src);
+                    LoadSidecar(ast.packages.back(), false);
+                    declared.emplace(imp.path, DeclaredPackage { src, (int)ast.packages.size() - 1,
+                                                                 imp.line.line });
+                } catch (CompileError &e) {
+                    declarationerrors.emplace(&imp, e.msg);
+                    if (!declared.count(imp.path)) failedpkgs.insert(imp.path);
+                }
+            }
+        }
         for (auto &imp : parser.imports) {
             // The package this import declares or loads, where it does.
             string pkgname;
@@ -315,68 +340,48 @@ void ParseProgram(Ast &ast, const string &rootpath, const vector<string> &stdlib
                 auto imppkg = pkg;
                 string imppath;
                 if (!imp.source.empty()) {
+                    if (auto problem = declarationerrors.find(&imp); problem != declarationerrors.end())
+                        ImportError(filename, imp, problem->second);
                     if (failedpkgs.count(imp.path)) continue;
                     pkgname = imp.path;
-                    PackageSource src;
-                    try {
-                        src = ParsePackageSource(imp.source, DirOf(path));
-                    } catch (CompileError &e) {
-                        ImportError(filename, imp, e.msg);
-                    }
                     auto it = declared.find(imp.path);
                     if (fileidx == 0) {
-                        // The root declares the package, and imports its entry.
-                        if (it != declared.end())
-                            ImportError(filename, imp, cat("the package ", imp.path,
-                                                                " is declared twice"));
-                        string root;
-                        try {
-                            root = PackageRoot(src, imp.path);
-                            checkroot(imp.path, root);
-                        } catch (CompileError &e) {
-                            ImportError(filename, imp, e.msg);
-                        }
-                        ast.packages.push_back(Package { imp.path, root, false });
-                        if (!src.ispath) ast.packages.back().cachekey = GitCacheKey(src);
-                        LoadSidecar(ast.packages.back(), false);
-                        auto dp = DeclaredPackage { src, (int)ast.packages.size() - 1,
-                                                    imp.line.line };
-                        it = declared.emplace(imp.path, dp).first;
+                        imppkg = it->second.pkg;
                     } else {
-                        // A requirement: satisfied by the root's declaration, or
-                        // by the blessed table where the root declared nothing.
+                        auto src = ParsePackageSource(imp.source, DirOf(path));
+                        // A requirement may also be satisfied by the blessed table.
                         if (it == declared.end())
                             if (auto be = BlessedLookup(imp.path); be && be->package == imp.path) {
                                 loadblessed(*be);
                                 it = declared.find(imp.path);
                             }
-                    }
-                    if (it == declared.end()) {
-                        // A requirement the root does not satisfy: the error is
-                        // the line to add there.
-                        ImportError(filename, imp,
-                                    cat(ast.packages[pkg].name, " needs the package ", imp.path,
-                                        ": add\n    import ", imp.path, " from \"",
-                                        SourceForRoot(src, rootdir), "\";\nto ", rootpath,
-                                        " (packages are declared by the root file only)"));
-                    } else if (fileidx != 0 && !SameSource(it->second.source, src)) {
-                        ImportError(filename, imp,
-                                    cat(ast.packages[pkg].name, " needs the package ", imp.path,
-                                        " from ", src.text, ", which ", rootpath, ":",
-                                        it->second.line, " declared from a different source, ",
-                                        it->second.source.text));
-                    } else if (fileidx != 0 && it->second.source.ref != src.ref) {
-                        ast.Warn(LocOf(imp.line),
-                                 cat(ast.packages[pkg].name, " needs the package ", imp.path,
-                                     " at ", src.ref, ", which ", rootpath, ":", it->second.line,
-                                     " declares at ", it->second.source.ref));
-                    }
-                    imppkg = it->second.pkg;
-                    // What a package requires links after it (§5.5).
-                    if (fileidx != 0 && pkg != imppkg) {
-                        auto &req = ast.packages[pkg].required;
-                        if (std::find(req.begin(), req.end(), imppkg) == req.end())
-                            req.push_back(imppkg);
+                        if (it == declared.end()) {
+                            // A requirement the root does not satisfy: the error is
+                            // the line to add there.
+                            ImportError(filename, imp,
+                                        cat(ast.packages[pkg].name, " needs the package ", imp.path,
+                                            ": add\n    import ", imp.path, " from \"",
+                                            SourceForRoot(src, rootdir), "\";\nto ", rootpath,
+                                            " (packages are declared by the root file only)"));
+                        } else if (!SameSource(it->second.source, src)) {
+                            ImportError(filename, imp,
+                                        cat(ast.packages[pkg].name, " needs the package ", imp.path,
+                                            " from ", src.text, ", which ", rootpath, ":",
+                                            it->second.line, " declared from a different source, ",
+                                            it->second.source.text));
+                        } else if (it->second.source.ref != src.ref) {
+                            ast.Warn(LocOf(imp.line),
+                                     cat(ast.packages[pkg].name, " needs the package ", imp.path,
+                                         " at ", src.ref, ", which ", rootpath, ":", it->second.line,
+                                         " declares at ", it->second.source.ref));
+                        }
+                        imppkg = it->second.pkg;
+                        // What a package requires links after it (§5.5).
+                        if (pkg != imppkg) {
+                            auto &req = ast.packages[pkg].required;
+                            if (std::find(req.begin(), req.end(), imppkg) == req.end())
+                                req.push_back(imppkg);
+                        }
                     }
                     imppath = cat(ast.packages[imppkg].root, imp.path, ".goose");
                 } else if (imp.relative) {
@@ -396,6 +401,7 @@ void ParseProgram(Ast &ast, const string &rootpath, const vector<string> &stdlib
                     if (it == declared.end() && failedpkgs.count(first)) continue;
                     auto blessed = it == declared.end() && !available(local) ? BlessedLookup(first)
                                                                                : nullptr;
+                    if (blessed && failedpkgs.count(blessed->package)) continue;
                     if (blessed) pkgname = blessed->package;
                     if (it != declared.end()) {
                         if (available(local))
@@ -448,9 +454,10 @@ void ParseProgram(Ast &ast, const string &rootpath, const vector<string> &stdlib
                         }
                     }
                 }
-                importsof[fileidx].push_back(imppath);
-                ast.imports.push_back({ imp.line, imp.end, imppath });
-                if (loaded.insert(imppath).second) {
+                auto [entry, first] = loaded.try_emplace(PathKey(imppath), imppath);
+                importsof[fileidx].push_back(entry->second);
+                ast.imports.push_back({ imp.line, imp.end, entry->second });
+                if (first) {
                     queue.push_back({ imppath, imppkg });
                     importedat.emplace(imppath, make_pair(filename, imp));
                 }
@@ -591,39 +598,50 @@ static string DepWord(const string &path) {
     return s;
 }
 
+// New outputs need not exist yet. Resolve their existing prefix, and
+// also use equivalent below to catch hard links between existing files.
+static string FileKey(const string &path) {
+    std::error_code ec;
+    auto abs = filesystem::absolute(path, ec);
+    auto resolved = filesystem::weakly_canonical(abs, ec);
+    auto name = ec ? AbsolutePath(path) : resolved.generic_string();
+    #ifdef _WIN32
+        for (auto &c : name) c = (char)tolower((unsigned char)c);
+    #endif
+    return name;
+}
+
+static void CheckOutputs(const Ast &ast, const vector<string> &includes,
+                         const vector<pair<string, string>> &outputs) {
+    vector<string> prior;
+    for (auto &[what, dest] : outputs) {
+        if (dest.empty()) continue;
+        auto key = FileKey(dest);
+        auto exists = PathExists(dest);
+        auto distinct = [&](const string &path) {
+            if (path.empty()) return;
+            std::error_code ec;
+            if (FileKey(path) == key || (exists && filesystem::equivalent(path, dest, ec)))
+                throw CompileError { cat(what, " would overwrite ", path) };
+        };
+        for (auto &path : prior) distinct(path);
+        prior.push_back(dest);
+        for (auto &source : ast.sources) distinct(source.first);
+        if (ast.embeddedinputs) for (auto &path : *ast.embeddedinputs) distinct(path);
+        for (auto &path : includes) distinct(path);
+        for (auto &pkg : ast.packages) {
+            if (pkg.hassidecar) distinct(pkg.sidecar);
+            for (auto &path : pkg.csources) distinct(path);
+            for (auto &path : pkg.cheaders) distinct(path);
+        }
+    }
+}
+
 // Only the sources the compiler read, never everything under a package
 // directory. The C compiler tracks the headers included by the generated C.
-static string DependencyRule(const Ast &ast, const string &depfile, const string &output,
-                             const string &header, const string &debugmap,
-                             const vector<string> &includes) {
-    // New outputs need not exist yet. Resolve their existing prefix, and
-    // also use equivalent below to catch hard links between existing files.
-    auto key = [](const string &path) {
-        std::error_code ec;
-        auto abs = filesystem::absolute(path, ec);
-        auto resolved = filesystem::weakly_canonical(abs, ec);
-        auto name = ec ? AbsolutePath(path) : resolved.generic_string();
-        #ifdef _WIN32
-            for (auto &c : name) c = (char)tolower((unsigned char)c);
-        #endif
-        return name;
-    };
-    auto dest = key(depfile);
-    auto distinct = [&](const string &path) {
-        if (path.empty()) return;
-        std::error_code ec;
-        if (key(path) == dest || filesystem::equivalent(path, depfile, ec))
-            throw CompileError { cat("--depfile would overwrite ", path) };
-    };
-    distinct(output);
-    distinct(header);
-    distinct(debugmap);
-    for (auto &path : includes) distinct(path);
+static string DependencyRule(const Ast &ast, const string &output) {
     map<string, string> paths;
-    auto add = [&](const string &path) {
-        distinct(path);
-        paths.emplace(key(path), path);
-    };
+    auto add = [&](const string &path) { paths.emplace(FileKey(path), path); };
     for (auto &source : ast.sources) add(source.first);
     for (auto &pkg : ast.packages) if (pkg.hassidecar) add(pkg.sidecar);
     for (auto &path : *ast.embeddedinputs) add(path);
@@ -639,13 +657,13 @@ static string DependencyRule(const Ast &ast, const string &depfile, const string
 void DumpTokens(const string &path) {
     string contents;
     if (!LoadSource(path, contents)) throw CompileError { cat("cannot open file: ", path) };
-    Lexer lex(path, contents.c_str());
+    Lexer lex(path, contents);
     string s;
     while (lex.tok != T_EOF) {
         Append(s, TName(lex.tok));
         switch (lex.tok) {
             case T_IDENT:  Append(s, " ", lex.attr); break;
-            case T_INTLIT: Append(s, " ", lex.ival, " (", lex.attr, ")"); break;
+            case T_INTLIT: Append(s, " ", (uint64_t)lex.ival, " (", lex.attr, ")"); break;
             case T_FLTLIT: Append(s, " ", lex.fval); break;
             case T_STRLIT: s += " "; EscapeString(s, lex.sval, '"'); break;
             default: break;
@@ -660,7 +678,8 @@ void DumpTokens(const string &path) {
 // order a standalone program holds them (runtime.h has how they divide), and
 // goose.h, the header native parts compile against (native.h).
 static const char *runtimefiles[] = { "runtime.h", "runtime_impl.h", "runtime_threads.h",
-                                      "runtime_ext.h", "runtime_os.h", "goose.h", "jit_c.h" };
+                                      "runtime_ext.h", "runtime_os.h", "goose.h", "jit_c.h",
+                                      "runtime_lanes.h" };
 
 static string RuntimeSections(std::initializer_list<const char *> names) {
     string s;
@@ -669,6 +688,28 @@ static string RuntimeSections(std::initializer_list<const char *> names) {
             if (string_view(rf.name) == name)
                 Append(s, "/* ==== ", rf.name, " ==== */\n", rf.text, "\n");
     return s;
+}
+
+// The lane layer's intrinsics (runtime_lanes.h) for a program whose C is
+// `code`: the sections of the units its lowered loops have, each of which
+// names GS_VW(<unit>) in its head, and the others cut, which spares the C
+// compiler their definitions.
+static string LanesFor(const string &code) {
+    auto text = RuntimeSections({ "runtime_lanes.h" });
+    string defs = "#define GS_LANES_UNITS 1\n";
+    for (int u : { 8, 16, 32, 64 }) {
+        if (code.find(cat("GS_VW(", u, ")")) != string::npos) {
+            Append(defs, "#define GS_LANES_U", u, " 1\n");
+            continue;
+        }
+        auto open = cat("#if GS_LANES_U", u, "\n"), close = cat("#endif /* GS_LANES_U", u, " */\n");
+        for (size_t b; (b = text.find(open)) != string::npos;) {
+            auto e = text.find(close, b);
+            if (e == string::npos) break;
+            text.erase(b, e + close.size() - b);
+        }
+    }
+    return defs + text;
 }
 
 // What a separately built program and its runtime object must agree on: a
@@ -791,6 +832,11 @@ R"(  --stats               Print what the compile did: the declarations parsed,
                         take, and the cap that puts on hardware_threads().
   --no-bce              Keep every bounds check.
   --bce-lines           Report the bounds checks elided and kept on each line.
+  --simd level[+]       The instruction set a build's simd for loops and simd
+                        fns are compiled for: sse2, avx2, avx512 or native
+                        (this machine's). With a + after it, that set and the
+                        ones above it, picked at run time (default sse2+).
+  --simd-report         Report how each simd for was lowered to lanes, or why not.
   --specs               Print the specializations of each function.
 )";
 
@@ -894,7 +940,8 @@ R"(  --cc name|path        The C compiler: msvc, clang-cl, clang, gcc, cc or a
   --header out.h        With --shared: also write the host's header, declaring
                         the export fns and goose_init/goose_exit.
   -v                    Print each command the build runs and what it prints.
-  --dry-run             Print the commands the build would run, and run none.
+  --dry-run             Print the build commands without fetching packages,
+                        writing build outputs or running the commands.
 )");
     if (topic == "check") return cat(
 R"(usage: goose check file.goose [options]
@@ -1586,6 +1633,10 @@ int Main(int argc, char **argv) {
     auto nocgen = false;
     auto roundtrip = false, multitest = false;
     auto nobce = false, bcetest = false, bcelines = false, norfcheck = false;
+    auto simdreport = false;
+    // --simd: the instruction-set level the program is built for and the
+    // highest it has versions for (ParseSimdLevels).
+    auto simdmin = 0, simdmax = 2;
     auto noelide = false;
     auto stacks = false;
     auto stats = false;
@@ -1653,6 +1704,16 @@ int Main(int argc, char **argv) {
         else if (arg == "--no-bce") nobce = true;
         else if (arg == "--bce-test") bcetest = true;
         else if (arg == "--bce-lines") bcelines = true;
+        else if (arg == "--simd-report") simdreport = true;
+        else if (arg == "--simd") {
+            if (i + 1 >= argc || !ParseSimdLevels(argv[i + 1], simdmin, simdmax)) {
+                fprintf(stderr, "--simd takes sse2, avx2, avx512 or native, with a + after it for "
+                                "that instruction set and the ones above it%s%s\n",
+                        i + 1 < argc ? ": " : "", i + 1 < argc ? argv[i + 1] : "");
+                return 1;
+            }
+            i++;
+        }
         // Unsound; a measurement aid only (see CodeGen::norfcheck).
         else if (arg == "--unsafe-no-rf-check") norfcheck = true;
         // A reference for testing (see CodeGen::noelide).
@@ -1756,6 +1817,10 @@ int Main(int argc, char **argv) {
         }
         else files.push_back(arg);
     }
+    if (dryrun && verb != "build") {
+        fprintf(stderr, "--dry-run is an option of goose build\n");
+        return 1;
+    }
     if (splitoption && verb != "build") {
         fprintf(stderr, "--split is an option of goose build\n");
         return 1;
@@ -1814,15 +1879,20 @@ int Main(int argc, char **argv) {
         // fetched as its entry is reached.
         parseonly = true;
     } else if (verb == "build") {
+        if (dryrun) package_nofetch = true;
         if (multitest || (!headername.empty() && !shared)) {
             fprintf(stderr, "goose build takes one program, and --header only with --shared; "
                             "the flag form (-o out.c) writes the C for a C host\n");
             return 1;
         }
         if (shared) standalone = true;
-        buildopts = BuildOptions { debug, verbose, dryrun, standalone, shared, outname };
+        buildopts = BuildOptions { debug, verbose, dryrun, standalone, shared, outname, simdmin };
         outname.clear();
     }
+    // --simd reaches the C as runtime.h's two macros, whoever compiles it:
+    // the highest level with versions, and the level its flags must give.
+    if (simdmax < 2) cdefines.push_back(cat("GS_SIMD=", simdmax));
+    if (simdmin > 0) cdefines.push_back(cat("GS_SIMD_MIN=", simdmin));
     if (splitn > 1 && (standalone || shared || forcejit ||
                        nocgen || multitest || parseonly || tokens || dump || dumpdocs)) {
         fprintf(stderr, "--split requires a goose build with a separate runtime\n");
@@ -1904,7 +1974,7 @@ int Main(int argc, char **argv) {
         }
         astp = make_unique<Ast>();
         auto &ast = *astp;
-        if (!depfile.empty()) ast.embeddedinputs = make_unique<set<string>>();
+        if ((!outfile.empty() && !nocgen) || !dumpfile.empty()) ast.embeddedinputs = make_unique<set<string>>();
         if (jsondiag) ast.sink = [&](const Diagnostic &d) { found.push_back(d); };
         auto stdlibdirs = StdlibDirs(stdlibdir, exe);
         SourceProvider sources;
@@ -1941,13 +2011,30 @@ int Main(int argc, char **argv) {
             fputs(s.c_str(), stdout);
             return 0;
         }
-        // The dump as --dump prints it, taken before resolution.
+        // Check all destinations together before writing any of them.
+        string mapfile;
+        vector<pair<string, string>> outputs;
+        if (!outfile.empty() && !parseonly && !nocgen) {
+            if (debuginfo) {
+                mapfile = outfile.size() > 2 && outfile.ends_with(".c")
+                              ? outfile.substr(0, outfile.size() - 2) : outfile;
+                mapfile += ".debug.json";
+            }
+            outputs = { { "C output", outfile }, { "--header", headername },
+                        { "debug map", mapfile }, { "--depfile", depfile } };
+            if (verb == "build")
+                outputs.emplace_back("build output", BuildOutput(filename, buildopts, ast.packages[0].output));
+        }
+        // The dump as --dump prints it, taken before resolution. The checker
+        // discovers embedded inputs that the dump must leave intact.
         string dumped;
         if (roundtrip || !dumpfile.empty()) ast.Dump(dumped);
-        if (!dumpfile.empty()) {
-            if (!WriteFileChecked(dumpfile, dumped))
+        if (!dumpfile.empty()) outputs.emplace_back("--dump-file", dumpfile);
+        auto prepareoutputs = [&] {
+            CheckOutputs(ast, includes, outputs);
+            if (!dryrun && !dumpfile.empty() && !WriteFileChecked(dumpfile, dumped))
                 throw CompileError { cat("cannot write dump file: ", dumpfile) };
-        }
+        };
         ResolveTypeNames(ast);
         // As after the parse, which an unknown type name is part of.
         if (!ast.errors.empty()) return 1;
@@ -1963,8 +2050,14 @@ int Main(int argc, char **argv) {
                            stdlibdirs, DirOf(exe));
             if (stats) fprintf(msgs, "roundtrip ok: %d bytes of dump\n", (int)dumped.size());
         }
-        if (parseonly) return 0;
+        if (parseonly) {
+            prepareoutputs();
+            return 0;
+        }
         TypeCheckProgram(ast, library, nocgen);
+        // A split build knows its full set of output paths only after
+        // code generation has grouped the specializations into units.
+        if (splitn == 1 || !ast.errors.empty()) prepareoutputs();
         // The checker reported the errors it went on past, root by root.
         if (!ast.errors.empty()) return 1;
         if (optlevel < 0) optlevel = debuginfo ? 0 : DEFAULTOPTLEVEL;
@@ -2009,9 +2102,10 @@ int Main(int argc, char **argv) {
             }
             fprintf(msgs, "bce-test: all annotations verified\n");
         }
-        // --stacks needs the generated program's bounds, so --check runs
-        // the backend for them and writes nothing.
-        if (nocgen && !stacks) return 0;
+        // The C backend decides which fixed values live on data stacks.
+        // A check of an outlined loop needs its frame analysis but no C.
+        auto checkonly = nocgen && !stacks && !simdreport;
+        if (checkonly && !ast.hasoutlinedloops) return 0;
         // Sidecar headers share --include's position after generated types.
         // They belong to every loaded package, not just those with a native
         // part: a header-only adapter needs no separate compilation or loading.
@@ -2040,7 +2134,8 @@ int Main(int argc, char **argv) {
             if (string_view(rf.name) == "runtime_ext.h") runtime_ext_text = rf.text;
         auto stackcfg = StackConfigOf(cdefines);
         CodeGen cg(ast, runtime_ext_text, norfcheck, library, shared,
-                   stackcfg.maxstacks, noelide, debuginfo, splitn > 1);
+                   stackcfg.maxstacks, noelide, debuginfo, splitn > 1, simdreport, checkonly);
+        if (checkonly) return 0;
         if (stacks) cg.StackReport(msgs, stackcfg);
         // The packages whose native parts the program needs, which a JIT
         // run takes functions from and a build links: its own, when it has
@@ -2079,11 +2174,15 @@ int Main(int argc, char **argv) {
                 Append(out, "#define GS_EMBEDDED_JIT 1\n",
                        RuntimeSections({ "jit_c.h" }));
             auto incsec = CodeGen::IncludeSection(embedded ? includes : file_includes);
+            // The lane layer's intrinsics, for a program with a lowered loop
+            // built by a C compiler that takes them (TinyCC does not).
+            auto lanes = cg.spmdlowered && !embedded ? LanesFor(cg.result) : string();
             if (separate)
-                Append(out, RuntimeSections({ "runtime.h" }), cg.head,
+                Append(out, RuntimeSections({ "runtime.h" }), lanes, cg.head,
                        RuntimeSections({ "runtime_ext.h" }), incsec, cg.result);
             else
-                Append(out, RuntimeSections({ "runtime.h", "runtime_impl.h", "runtime_threads.h" }),
+                Append(out, RuntimeSections({ "runtime.h" }), lanes,
+                       RuntimeSections({ "runtime_impl.h", "runtime_threads.h" }),
                        cg.head, RuntimeSections({ "runtime_ext.h", "runtime_os.h" }), incsec,
                        cg.result);
             if (embedded)
@@ -2101,18 +2200,27 @@ int Main(int argc, char **argv) {
             return out;
         };
         if (!outfile.empty() && !nocgen) {
-            auto out = assemble(!standalone, false, !cg.splitbuild);
-            // -g's map, beside the C a debugger finds through its
-            // debug information (codegen_debugmap.h).
-            string mapfile;
-            if (debuginfo) {
-                mapfile = outfile.size() > 2 && outfile.compare(outfile.size() - 2, 2, ".c") == 0
-                              ? outfile.substr(0, outfile.size() - 2) : outfile;
-                mapfile += ".debug.json";
+            cfiles.push_back(outfile);
+            constexpr auto headerfile = "goose_split_decls.h";
+            string splitheader;
+            if (splitn > 1) {
+                // Derive siblings from the full owner name: a root named
+                // goose_split_1.goose must not collide with unit 1.
+                for (size_t u = 1; u < min(splitn, cg.splitranges.size()); u++) {
+                    cfiles.push_back(cat(outfile, ".part.", u, ".c"));
+                    outputs.emplace_back("split C output", cfiles.back());
+                }
+                if (cfiles.size() > 1) {
+                    splitheader = cat(builddir, "/", headerfile);
+                    outputs.emplace_back("split C header", splitheader);
+                }
+                prepareoutputs();
             }
+            if (dryrun) return 0;
+            auto out = assemble(!standalone, false, !cg.splitbuild);
             // A failed depfile must not leave the build target looking fresh.
             if (!depfile.empty()) {
-                auto rule = DependencyRule(ast, depfile, outfile, headername, mapfile, includes);
+                auto rule = DependencyRule(ast, outfile);
                 if (!WriteFileMakingDirs(depfile, rule))
                     throw CompileError { cat("cannot write dependency file: ", depfile) };
             }
@@ -2129,16 +2237,14 @@ int Main(int argc, char **argv) {
             };
             if (!cg.splitbuild) {
                 write(outfile, out);
-                cfiles.push_back(outfile);
             } else {
                 // MergeSpecs has recorded the final ranges of complete
                 // specializations, including each SIMD group. All other
                 // code (helper definitions and entry points) stays together
                 // in the owner file. The common part declares shared data.
-                auto n = min(splitn, max((size_t)1, cg.splitranges.size()));
+                auto n = cfiles.size();
                 if (n == 1) {
                     write(outfile, resetunit(outfile, cat("#define GS_SPLIT_OWNER 1\n", out)));
-                    cfiles.push_back(outfile);
                 } else {
                     auto codeat = out.size() - cg.code.size();
                     using Range = pair<size_t, size_t>;
@@ -2166,19 +2272,14 @@ int Main(int argc, char **argv) {
                         units[last].emplace_back(begin, end);
                         done += end - begin;
                     }
-                    const string headerfile = "goose_split_decls.h";
-                    write(cat(builddir, "/", headerfile), out.substr(0, codeat));
+                    write(splitheader, out.substr(0, codeat));
                     for (size_t u = 0; u < n; u++) {
                         string unit = cat(u == 0 ? "#define GS_SPLIT_OWNER 1\n" : "",
                                           "#include \"", headerfile, "\"\n");
                         sort(units[u].begin(), units[u].end());
                         for (auto [begin, end] : units[u])
                             unit.append(cg.code, begin, end - begin);
-                        // Derive siblings from the full owner name: a root named
-                        // goose_split_1.goose must not collide with unit 1.
-                        auto path = u == 0 ? outfile : cat(outfile, ".part.", u, ".c");
-                        write(path, resetunit(path, std::move(unit)));
-                        cfiles.push_back(path);
+                        write(cfiles[u], resetunit(cfiles[u], std::move(unit)));
                     }
                     if (stats) fprintf(msgs, "split generated C into %zu units\n", n);
                 }
@@ -2189,7 +2290,7 @@ int Main(int argc, char **argv) {
             }
             if (stats) fprintf(msgs, "wrote %s (%d bytes)\n", outfile.c_str(), (int)out.size());
         }
-        if (!headername.empty()) {
+        if (!headername.empty() && !nocgen) {
             auto header = cg.ExportHeader();
             if (!WriteFileMakingDirs(headername, header))
                 throw CompileError { cat("cannot write export header: ", headername) };
@@ -2215,8 +2316,7 @@ int Main(int argc, char **argv) {
     auto findtc = [&] {
         if (!tclooked) havetc = FindToolchain(ccrequest, tc, tcwhy);
         tclooked = true;
-        if (!havetc) fprintf(stderr, "%s\n", tcwhy.c_str());
-        return havetc;
+        if (!havetc) throw CompileError { tcwhy };
     };
     auto run = [&](const string &file) -> int {
         filename = file;
@@ -2231,12 +2331,6 @@ int Main(int argc, char **argv) {
         includes = includenames;
         if (verb == "build") {
             builddir = ProgramBuildDir(file);
-            std::error_code ec;
-            filesystem::create_directories(filesystem::path(builddir), ec);
-            if (ec) {
-                fprintf(stderr, "cannot create the build directory %s\n", builddir.c_str());
-                return 1;
-            }
             outfile = cat(builddir, "/", PathStem(file), ".c");
             // The C is written far from where the command was given, so a
             // header named relative to here is named relative to nowhere
@@ -2246,16 +2340,18 @@ int Main(int argc, char **argv) {
         }
         cfiles.clear();
         auto measure = splitoption && stats && !nocgen && !dryrun;
-        if (measure && !findtc()) return 1;
-        if (splitn > 1) {
-            if (!findtc()) return 1;
-            splitn = min(splitn, (size_t)max(1u, thread::hardware_concurrency()));
-        }
         program.clear();
         astp.reset();
         nativepkgs.clear();
         found.clear();
         auto attempt = [&]() -> int {
+            if (verb == "build" && !dryrun) {
+                std::error_code ec;
+                filesystem::create_directories(filesystem::path(builddir), ec);
+                if (ec) throw CompileError { cat("cannot create the build directory ", builddir) };
+            }
+            if (measure || splitn > 1) findtc();
+            if (splitn > 1) splitn = min(splitn, (size_t)max(1u, thread::hardware_concurrency()));
             // The compile has a thread of its own. The program a JIT run
             // starts runs back on this one, the main thread, which a window
             // on macOS has to be made on, and whose stack the link reserves
@@ -2266,12 +2362,12 @@ int Main(int argc, char **argv) {
             auto code = RunOnCompilerStack(compile);
             if (code) return code;
             if (verb == "build") {
-                if (nocgen) return 0;
+                if (cfiles.empty()) return 0;
                 auto nativebegin = measure ? BuildClock::now() : BuildClock::time_point {};
                 // The native parts first, so that the link can take their
                 // response files: a builtin package's from the compiler's
                 // build, the others' built now.
-                if (!findtc()) return 1;
+                findtc();
                 Builder b { tc, buildopts, msgs };
                 vector<string> rsps;
                 for (auto pkg : nativepkgs) {
@@ -2309,7 +2405,7 @@ int Main(int argc, char **argv) {
                         for (auto e = table(); e->name; e++) symbols.emplace_back(e->name, e->addr);
                     continue;
                 }
-                if (!findtc()) return 1;
+                findtc();
                 Builder b { tc, jitopts, msgs };
                 NativeBuild nb;
                 if (!BuildNativePart(*astp, pkg, filename, b, true, nb)) return 1;

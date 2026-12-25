@@ -23,10 +23,8 @@
 // A yield stores the locals live after it into their slots, returns to the
 // resumer, and loads them back as the next resume continues: between two
 // yields the locals are the resume function's own, which is what makes a
-// frame a plain value (4.9), and a resume of a frame that is running, or
-// that something overwrote, no more than a logic error (4.10). The stores
-// are assignments the checker makes and checks (Yield::kept), which is how
-// R4 is the store rule.
+// frame a plain value (4.9). The stores are assignments the checker makes
+// and checks (Yield::kept), which is how R4 is the store rule.
 #pragma once
 
 namespace goose {
@@ -228,8 +226,7 @@ inline void TypeCheck::SettleFrame(CoroInst *ci, Line at) {
         if (ci->resumetype) spec->argtypes.push_back(ci->resumetype);
         CheckStandalone(spec, ci->needed);
     }
-    // The tag holds 0 for a frame not started, 1 for a finished one, 2 for
-    // one running (a debug build), then one value per yield.
+    // Each yield has its own tag starting at CORO_TAG_YIELD.
     auto si = ci->stateinst;
     if (ci->yields + CORO_TAG_YIELD > 255) {
         ci->state->fields[0].type = si->ftypes[0] = ast.inttypes[IS_U16];
@@ -436,9 +433,9 @@ inline void TypeCheck::CheckSuspension(Yield *y) {
     // R2 and R8: what the statement evaluated before this point and has
     // not used yet would have to be kept across the suspension.
     auto &path = cur.nodepath;
-    // Locals a statement around this point reads once the coroutine is
-    // resumed, without naming them after it: `acc += yield x`.
-    vector<VarDef *> readafter;
+    // A compound assignment reads its target before the right operand,
+    // which can itself write the target on either side of the suspension.
+    vector<VarDef *> olds;
     for (size_t k = 0; k + 1 < path.size(); k++) {
         auto &e = path[k];
         if (e.frame != fi) continue;
@@ -481,12 +478,18 @@ inline void TypeCheck::CheckSuspension(Yield *y) {
             auto id = Is<Ident>(a->lval);
             ok = idx == 1 && id && id->vdef && !id->vdef->isglobal && id->vdef->type &&
                  id->vdef->type->kind != TY_REF;
-            // A compound one reads its target once the coroutine is resumed
-            // (Assign::CgStmt), which is its value from before for a local,
-            // and not for a parameter, which the frame's owner may write.
             if (ok && a->op != T_ASSIGN) {
                 ok = id->vdef->coroparam < 0;
-                readafter.push_back(id->vdef);
+                if (ok && !a->coroold) {
+                    auto v = a->coroold = ast.NewVarDef();
+                    v->name = "assign#old";
+                    v->line = a->line;
+                    v->type = id->vdef->type;
+                    v->ownerspec = spec;
+                    v->depth = id->vdef->depth;
+                    v->assigned = v->maybeassigned = true;
+                }
+                if (ok) olds.push_back(a->coroold);
             }
             // A return's value on its way into the frame (CheckCoroReturn):
             // the slot is a path from the frame every resume is given.
@@ -540,8 +543,7 @@ inline void TypeCheck::CheckSuspension(Yield *y) {
             continue;
         }
         if (!v->assigned) continue;
-        if (!UsedAfter(v) && find(readafter.begin(), readafter.end(), v) == readafter.end())
-            continue;
+        if (!UsedAfter(v)) continue;
         if (ZeroSizeKind(v->type)) continue;
         auto t = v->type;
         // A frame keeps no linear value, and so no slot that could hold
@@ -585,6 +587,10 @@ inline void TypeCheck::CheckSuspension(Yield *y) {
         CoroSlot(spec, v, y);
         keep(v, false);
     }
+    for (auto v : olds) {
+        CoroSlot(spec, v, y);
+        keep(v, false);
+    }
     y->kept = std::move(kept);
     for (auto &k : y->kept) {
         CheckStmt(k.store);
@@ -603,7 +609,7 @@ inline void TypeCheck::CheckSuspension(Yield *y) {
     cur.kills.clear();
     // Nor is a linear field in storage that the body emptied known to be
     // empty still: whoever runs meanwhile may have filled it.
-    ClearLinearEmpties();
+    ClearLinearEmpties(y);
 }
 
 inline Node *TypeCheck::FrameIdent(Line line, VarDef *frame) {
@@ -659,6 +665,7 @@ inline void TypeCheck::CoroForVars(ForLoop *fl, TypeExpr *ctr, TypeExpr *end) {
     };
     mk(fl->coroctr, "for#i", ctr);
     mk(fl->coroend, "for#end", end);
+    if (end && fl->idxdef) mk(fl->coroindex, "for#index", ast.inttypes[IS_I64]);
 }
 
 // ------------------------------------------------------------------
@@ -675,6 +682,12 @@ inline Val TypeCheck::CheckYield(Yield *y) {
                      fr.spec && fr.spec->sf ? cat(", ", fr.spec->sf->name, ",") : string(),
                      " would be suspended with it, and its variables are not the frame's "
                      "(coroutines.md 4.6); write the loop in the coro fn itself"));
+    // An iteration of a marked loop runs where and when the pool runs it,
+    // on a thread with no frame to suspend (§11.3).
+    if (auto pb = CurParBody())
+        Error(y, cat("yield cannot leave the body of a ", ParName(pb->loop),
+                     ": its iterations are independent of one another and of the coroutine's "
+                     "resumes (§11.3)"));
     auto ci = CurCoro();
     if (!ci)
         Error(y, cat("yield outside the body of a coro fn: fn ",

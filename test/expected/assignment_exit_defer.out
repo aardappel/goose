@@ -1,0 +1,5 @@
+if 7
+block 42
+loop 50
+call 60
+70

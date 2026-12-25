@@ -154,45 +154,37 @@ struct BCE {
     // checkfree function does. A check belongs to the text it was written in,
     // as for --bce-test, so a checkfree function's own text, nested functions
     // and blocks included, is judged in every specialization, every inlined
-    // copy and whatever the optimizer restated a check as: checkfreespans are
-    // the lines it spans. What it calls is judged where it runs inside one:
+    // copy and whatever the optimizer restated a check as. What it calls is
+    // judged where it runs inside one:
     // the standalone body of each specialization that code inside one calls
     // (`verified`, each with the chain of calls to it from a checkfree one),
     // and a copy inlined into such code, but not one inlined elsewhere. Every
     // check kept is recorded with why, once per line and reason.
-    struct Span { SFunction *sf; int file, lo, hi; };
-    vector<Span> checkfreespans;
+    vector<SFunction *> checkfreespans;
     map<FnSpec *, vector<FnSpec *>> verified;
     FnSpec *judging = nullptr;       // Whose body the judging walk is in; null for a global's.
     vector<InlineBlock *> inlined;   // The inlined bodies the walk is in, outermost first.
-    vector<Span> fnspans;            // Every function's lines, for naming a check's writer.
+    vector<SFunction *> fnspans;     // All function bodies, for naming a check's writer.
     struct KeptCheck { Line line; string why, msg; };
     vector<KeptCheck> checkfreefails;
 
-    static Span SpanOf(SFunction *sf) {
-        auto hi = sf->line.line;
-        function<void(Node *)> last = [&](Node *n) {
-            if (!n) return;
-            if (n->line.fileidx == sf->line.fileidx) hi = std::max(hi, n->line.line);
-            n->Children(last);
-        };
-        last(sf->body);
-        return { sf, sf->line.fileidx, sf->line.line, hi };
-    }
-
-    // The innermost function among spans whose text holds line l.
-    static const Span *InnermostSpan(const vector<Span> &spans, Line l) {
-        const Span *in = nullptr;
-        for (auto &sp : spans)
-            if (sp.file == l.fileidx && l.line >= sp.lo && l.line <= sp.hi &&
-                (!in || sp.hi - sp.lo < in->hi - in->lo))
-                in = &sp;
+    // Declarations may share a line. Of the ones enclosing the check, the
+    // innermost starts last. The parser's end is one past the closing brace.
+    static SFunction *InnermostSpan(const vector<SFunction *> &spans, Line l) {
+        auto pos = [](Line p) { return pair { p.line, p.col }; };
+        SFunction *in = nullptr;
+        for (auto sf : spans) {
+            if (sf->line.fileidx != l.fileidx || l.line < sf->line.line || l.line > sf->end.line)
+                continue;
+            if (l.col && (pos(l) < pos(sf->line) || pos(l) >= pos(sf->end))) continue;
+            if (!in || pos(in->line) < pos(sf->line)) in = sf;
+        }
         return in;
     }
 
     void CheckfreeSpans() {
         for (auto sf : ast.functions)
-            if (sf->checkfree && sf->body) checkfreespans.push_back(SpanOf(sf));
+            if (sf->checkfree && sf->body) checkfreespans.push_back(sf);
     }
 
     // Code in body in[0] (null for a global's), inside the bodies inlined
@@ -421,6 +413,15 @@ struct BCE {
         if (l == r) return;
         if (c >= CCAP) return;              // Too weak to matter.
         if (c < -CCAP) c = -CCAP;
+        // A bound that a one-shot base's own interval gives is an axiom
+        // already (DistsFrom), and would only take a place under the cap.
+        if (l.kind == BK_ZERO && r.kind == BK_TMP) {
+            auto it = tmpival.find(r.id);
+            if (it != tmpival.end() && SatSub(0, it->second.first) <= c) return;
+        } else if (r.kind == BK_ZERO && l.kind == BK_TMP) {
+            auto it = tmpival.find(l.id);
+            if (it != tmpival.end() && it->second.second <= c) return;
+        }
         for (auto &f : flow.facts)
             if (f.l == l && f.r == r) {
                 if (c < f.c) f.c = c;       // Keep the strongest.
@@ -980,6 +981,15 @@ struct BCE {
                 auto li = idx(LenBase(pid));
                 if (li >= 0) edges.push_back({ (int)i, li, slack });
             }
+        // What a simd loop may assume of the values it tests on entry.
+        if (assuming)
+            for (size_t k = 0; k < assuming->abases.size(); k++) {
+                auto i = assumemask >> k & 1 ? idx(assuming->abases[k]) : -1;
+                if (i < 0) continue;
+                auto &as = assuming->facts->assumes[k];
+                edges.push_back({ 0, i, SatSub(0, as.lo) });
+                edges.push_back({ i, 0, as.hi });
+            }
         small_vector<int64_t, 16> dist;
         dist.resize(nodes.size(), INF);
         dist[idx(l)] = 0;
@@ -1022,6 +1032,356 @@ struct BCE {
         if (hi == INF || lo == INF || hi > CCAP || lo < -CCAP) return {};
         if (lo > hi) return {};   // Contradictory facts prove nothing usable.
         return Ival { true, lo, hi };
+    }
+
+    // ------------------------------------------------------------------
+    // Lane ranges (Ast::lanefacts): the intervals the lowering of a `simd
+    // for` reads. Recording one only observes: the flow is put back and a
+    // term derived to answer it is forgotten, so the walk goes on to judge
+    // exactly what it would have judged.
+
+    // What a loop assumes of a value it tests on entry: [-2^30, 2^30), so
+    // that a sum of two such values still fits 32 bits.
+    static constexpr int64_t LANEMAX = int64_t(1) << 30;
+    struct LaneRec {
+        Ast::LaneFacts *facts;
+        vector<Base> abases;             // The base each of facts->assumes bounds.
+        unordered_set<const void *> noted;
+    };
+    vector<LaneRec> lanerecs;            // The simd loops around the walk, outermost first.
+    vector<Node *> *lanelog = nullptr;   // What Derived memoizes while one is answered.
+    const LaneRec *assuming = nullptr;   // Whose assumptions DistsFrom adds...
+    uint32_t assumemask = 0;             // ...and which of them.
+
+    static bool Fits32(const Ival &iv) {
+        return iv.ok && iv.lo >= INT32_MIN && iv.hi <= INT32_MAX;
+    }
+    static bool Wide(TypeExpr *t) {
+        return t && t->kind == TY_INT && t->intstorage != IS_VARINT && IntBits(t->intstorage) == 64;
+    }
+
+    // What is known of one value for one loop: the interval the facts
+    // bound it by, and where that does not fit 32 bits, one that does once
+    // the assumptions `needs` hold.
+    struct LaneIv {
+        Ival held, fit;
+        uint32_t needs = 0;
+    };
+
+    // From the facts, for a term in the state the walk is in. A term that
+    // may have wrapped is not the value (NoWrap).
+    LaneIv LaneOf(const LaneRec &rec, const Term &t) {
+        LaneIv x;
+        if (!t.ok) return x;
+        auto bounds = [&] { return NoWrap(t, IS_I64) ? BoundsOf(t) : Ival {}; };
+        x.held = bounds();
+        if (Fits32(x.held) || rec.abases.empty()) return x;
+        assuming = &rec;
+        assumemask = (uint32_t)((uint64_t(1) << rec.abases.size()) - 1);
+        if (Fits32(bounds())) {
+            // The fewest of the assumptions that fit it.
+            for (size_t k = 0; k < rec.abases.size(); k++) {
+                assumemask &= ~(1u << k);
+                if (!Fits32(bounds())) assumemask |= 1u << k;
+            }
+            x.fit = bounds();
+            x.needs = assumemask;
+        }
+        assuming = nullptr;
+        return x;
+    }
+
+    // What the loop's record holds under `key`.
+    static LaneIv LaneRecorded(const LaneRec &rec, const void *key) {
+        LaneIv x;
+        auto hit = rec.facts->held.find(key);
+        if (hit != rec.facts->held.end()) x.held = { true, hit->second.lo, hit->second.hi };
+        auto ait = rec.facts->assumed.find(key);
+        if (ait != rec.facts->assumed.end()) {
+            x.fit = { true, ait->second.lo, ait->second.hi };
+            x.needs = ait->second.needs;
+        }
+        return x;
+    }
+
+    // Of an operand, from what was recorded when it was walked: its value
+    // then, whatever has changed since.
+    LaneIv LaneOperand(const LaneRec &rec, Node *n) {
+        LaneIv x;
+        if (!n) return x;
+        if (auto lit = Is<IntLit>(n)) {
+            if (!lit->uns && lit->val > -CCAP && lit->val < CCAP) x.held = { true, lit->val, lit->val };
+            return x;
+        }
+        x = LaneRecorded(rec, n);
+        auto t = n->exprtype;
+        if (!x.held.ok && t && t->kind == TY_INT && t->intstorage != IS_VARINT && !IsIndexT(t) &&
+            IntBits(t->intstorage) < 64) {
+            auto [lo, hi] = IntRange(t->intstorage);
+            x.held = { true, lo, hi };
+        }
+        return x;
+    }
+
+    // a + b, a - b or a * b of 64-bit integers from the operands' intervals:
+    // inside CCAP no step of it can wrap.
+    static Ival LaneArith(TType op, const Ival &a, const Ival &b) {
+        if (!a.ok || !b.ok) return {};
+        int64_t lo, hi;
+        if (op == T_PLUS) {
+            lo = SatAdd(a.lo, b.lo);
+            hi = SatAdd(a.hi, b.hi);
+        } else if (op == T_MINUS) {
+            lo = SatSub(a.lo, b.hi);
+            hi = SatSub(a.hi, b.lo);
+        } else {
+            int64_t p[4];
+            if (!MulIn(a.lo, b.lo, p[0]) || !MulIn(a.lo, b.hi, p[1]) || !MulIn(a.hi, b.lo, p[2]) ||
+                !MulIn(a.hi, b.hi, p[3]))
+                return {};
+            lo = std::min(std::min(p[0], p[1]), std::min(p[2], p[3]));
+            hi = std::max(std::max(p[0], p[1]), std::max(p[2], p[3]));
+        }
+        if (lo <= -CCAP || hi >= CCAP || lo > hi) return {};
+        return { true, lo, hi };
+    }
+    static LaneIv LaneEval(TType op, const LaneIv &a, const LaneIv &b) {
+        LaneIv x;
+        x.held = LaneArith(op, a.held, b.held);
+        if (Fits32(x.held) || (!a.fit.ok && !b.fit.ok)) return x;
+        auto f = LaneArith(op, a.fit.ok ? a.fit : a.held, b.fit.ok ? b.fit : b.held);
+        if (Fits32(f)) {
+            x.fit = f;
+            x.needs = (a.fit.ok ? a.needs : 0) | (b.fit.ok ? b.needs : 0);
+        }
+        return x;
+    }
+    // Two accounts of the same value: both hold.
+    static LaneIv LaneMeet(const LaneIv &a, const LaneIv &b) {
+        LaneIv x;
+        if (a.held.ok && b.held.ok)
+            x.held = { true, std::max(a.held.lo, b.held.lo), std::min(a.held.hi, b.held.hi) };
+        else x.held = a.held.ok ? a.held : b.held;
+        if (x.held.ok && x.held.lo > x.held.hi) x.held = a.held.ok ? a.held : b.held;
+        if (Fits32(x.held)) return x;
+        // The one that needs the fewer assumptions.
+        auto bits = [](uint32_t m) { int n = 0; for (; m; m &= m - 1) n++; return n; };
+        auto &f = !b.fit.ok || (a.fit.ok && bits(a.needs) <= bits(b.needs)) ? a : b;
+        x.fit = f.fit;
+        x.needs = f.needs;
+        return x;
+    }
+
+    // An interval of a u64's value holds only where it is at or above zero:
+    // one that reaches below is of a difference that wrapped instead.
+    static LaneIv LaneUnsigned(LaneIv x, TypeExpr *t) {
+        if (!t || t->kind != TY_INT || t->intstorage != IS_U64) return x;
+        if (x.held.ok && x.held.lo < 0) x.held = Ival {};
+        if (x.fit.ok && x.fit.lo < 0) {
+            x.fit = Ival {};
+            x.needs = 0;
+        }
+        return x;
+    }
+    // The type n computes at, where it is a 64-bit integer (LaneWide).
+    static TypeExpr *LaneType(Node *n) {
+        if (auto id = Is<Ident>(n)) return id->vdef ? id->vdef->type : n->exprtype;
+        if (auto c = Is<AsCast>(n)) return c->totype;
+        if (auto b = Is<Binary>(n); b && !Wide(n->exprtype)) return OpType(b);
+        if (auto b = Is<Binary>(n); b && Wide(OpType(b))) return OpType(b);
+        return n->exprtype;
+    }
+
+    // Records x for `key`. A node the walk reaches twice holds what both
+    // visits prove.
+    void LaneStore(LaneRec &rec, const void *key, const LaneIv &x) {
+        auto &held = rec.facts->held, &assumed = rec.facts->assumed;
+        auto hull = [](Ast::LaneRange &r, const Ival &v) {
+            r.lo = std::min(r.lo, v.lo);
+            r.hi = std::max(r.hi, v.hi);
+        };
+        if (rec.noted.insert(key).second) {
+            if (x.held.ok) held[key] = { x.held.lo, x.held.hi, 0 };
+            if (x.fit.ok && !Fits32(x.held)) assumed[key] = { x.fit.lo, x.fit.hi, x.needs };
+            return;
+        }
+        auto hit = held.find(key);
+        auto ait = assumed.find(key);
+        auto fit = (hit != held.end() && hit->second.lo >= INT32_MIN && hit->second.hi <= INT32_MAX) ||
+                   ait != assumed.end();
+        auto was = ait != assumed.end() ? ait->second
+                                        : hit != held.end() ? hit->second : Ast::LaneRange {};
+        if (ait != assumed.end()) assumed.erase(ait);
+        if (hit != held.end()) {
+            if (x.held.ok) hull(hit->second, x.held);
+            else held.erase(hit);
+        }
+        auto now = Fits32(x.held) ? x.held : x.fit;
+        if (fit && now.ok) {
+            hull(was, now);
+            was.needs |= Fits32(x.held) ? 0 : x.needs;
+            if (was.needs) assumed[key] = was;
+        }
+    }
+
+    // A walk-time query that leaves the flow and the memo as they were.
+    struct LanePure {
+        BCE &b;
+        Flow flow;
+        vector<Node *> log;
+        LanePure(BCE &b) : b(b), flow(b.flow) { b.lanelog = &log; }
+        ~LanePure() {
+            b.lanelog = nullptr;
+            for (auto x : log) b.derived.erase(x);
+            b.flow = std::move(flow);
+        }
+    };
+
+    // The variable a compound assignment or an increment is about to read
+    // and write, where the lanes follow it; its intervals before the write,
+    // one per loop around.
+    VarDef *LaneStepVar(Node *n) {
+        Node *lval = nullptr;
+        if (auto a = Is<Assign>(n)) {
+            if (a->op != T_ASSIGN && a->op != T_DOTASSIGN && !a->pointee) lval = a->lval;
+        } else if (auto inc = Is<IncDec>(n)) {
+            auto lt = inc->lval->exprtype;
+            if (!(lt && lt->kind == TY_REF)) lval = inc->lval;
+        }
+        auto id = lval ? Is<Ident>(lval) : nullptr;
+        auto v = id ? id->vdef : nullptr;
+        return v && IntBaseVar(v) && Wide(v->type) ? v : nullptr;
+    }
+    vector<LaneIv> LaneBefore(Node *n) {
+        vector<LaneIv> pre;
+        auto v = LaneStepVar(n);
+        if (!v) return pre;
+        LanePure pure(*this);
+        Term t { true, VarBase(v), 0 };
+        for (auto &rec : lanerecs) pre.push_back(LaneOf(rec, t));
+        return pre;
+    }
+
+    // Whether n computes a 64-bit integer, whatever its value converts to
+    // where it is used (a node's own type is that of the slot it lands in).
+    static bool LaneWide(Node *n) {
+        if (Wide(n->exprtype)) return true;
+        if (auto id = Is<Ident>(n)) return id->vdef && Wide(id->vdef->type);
+        if (auto c = Is<AsCast>(n)) return Wide(c->totype);
+        auto b = Is<Binary>(n);
+        if (!b) return false;
+        switch (b->op) {
+            case T_PLUS: case T_MINUS: case T_MUL: case T_DIV: case T_MOD: case T_BITAND:
+            case T_BITOR: case T_XOR: case T_SHL: case T_SHR:
+                return Wide(OpType(b));
+            default: return false;
+        }
+    }
+
+    // After n was walked inside a simd loop: its value, or the variable it
+    // wrote. What the facts say is met with what the operands' intervals
+    // give, which no wrap the facts could not rule out takes away.
+    void NoteLane(Node *n, const vector<LaneIv> &pre) {
+        VarDef *wrote = nullptr;
+        const void *key = n;
+        Node *value = nullptr;      // What a plain write wrote.
+        if (auto a = Is<Assign>(n)) {
+            auto id = Is<Ident>(a->lval);
+            if (!id || a->pointee || a->op == T_DOTASSIGN) return;
+            wrote = id->vdef;
+            if (a->op == T_ASSIGN) value = a->rhs;
+        } else if (auto inc = Is<IncDec>(n)) {
+            auto id = Is<Ident>(inc->lval);
+            auto lt = inc->lval->exprtype;
+            if (!id || (lt && lt->kind == TY_REF)) return;
+            wrote = id->vdef;
+        } else if (auto vd = Is<VarDecl>(n)) {
+            for (size_t i = 0; i < vd->defs.size(); i++) {
+                auto d = vd->defs[i];
+                if (!d || !IntBaseVar(d) || !Wide(d->type)) continue;
+                LanePure pure(*this);
+                Term t { true, VarBase(d), 0 };
+                for (auto &rec : lanerecs) {
+                    auto x = LaneOf(rec, t);
+                    if (vd->defs.size() == 1 && vd->inits.size() == 1)
+                        x = LaneMeet(x, LaneOperand(rec, vd->inits[0]));
+                    LaneStore(rec, d, LaneUnsigned(x, d->type));
+                }
+            }
+            return;
+        } else if (!LaneWide(n) || Is<IntLit>(n)) {
+            return;
+        }
+        if ((Is<Assign>(n) || Is<IncDec>(n)) && !(wrote && IntBaseVar(wrote) && Wide(wrote->type))) return;
+        LanePure pure(*this);
+        auto t = wrote ? Term { true, VarBase(wrote), 0 } : TermOf(n);
+        for (size_t r = 0; r < lanerecs.size(); r++) {
+            auto &rec = lanerecs[r];
+            auto x = LaneOf(rec, t);
+            if (value) {
+                x = LaneMeet(x, LaneOperand(rec, value));
+            } else if (wrote && r < pre.size()) {
+                // v op= rhs and v++: from v before it and the operand.
+                auto a = Is<Assign>(n);
+                auto op = !a ? (static_cast<IncDec *>(n)->op == T_INC ? T_PLUS : T_MINUS) : CompoundOp(a->op);
+                LaneIv one;
+                one.held = { true, 1, 1 };
+                if ((op == T_PLUS || op == T_MINUS || op == T_MUL) && !(a && WritesVar(a->rhs, wrote)))
+                    x = LaneMeet(x, LaneEval(op, pre[r], a ? LaneOperand(rec, a->rhs) : one));
+            } else if (auto b = Is<Binary>(n); b && (b->op == T_PLUS || b->op == T_MINUS || b->op == T_MUL) &&
+                                               Wide(OpType(b))) {
+                x = LaneMeet(x, LaneEval(b->op, LaneOperand(rec, b->left), LaneOperand(rec, b->right)));
+            } else if (auto id = Is<Ident>(n); id && id->vdef && !id->vdef->isvar) {
+                // A `let` holds what its declaration gave it.
+                x = LaneMeet(x, LaneRecorded(rec, id->vdef));
+            }
+            LaneStore(rec, key, LaneUnsigned(x, wrote ? wrote->type : LaneType(n)));
+        }
+    }
+
+    // The 64-bit integer variables a simd loop's body or bounds name, each
+    // with the base it has now; `inside` takes those the body declares
+    // itself, which do not exist where the loop is entered.
+    void LaneCandidates(Node *n, vector<pair<Node *, Base>> &out, set<VarDef *> &seen,
+                        set<VarDef *> &inside) {
+        if (!n) return;
+        if (auto id = Is<Ident>(n)) {
+            auto v = id->vdef;
+            if (v && IntBaseVar(v) && Wide(v->type) && seen.insert(v).second)
+                out.push_back({ n, VarBase(v) });
+        } else if (auto vd = Is<VarDecl>(n)) {
+            for (auto d : vd->defs) inside.insert(d);
+        } else if (auto fl = Is<ForLoop>(n)) {
+            inside.insert(fl->vdef);
+            inside.insert(fl->idxdef);
+        } else if (auto me = Is<MatchExpr>(n)) {
+            for (auto &arm : me->arms) inside.insert(arm.binder);
+        }
+        n->Children([&](Node *ch) { LaneCandidates(ch, out, seen, inside); });
+    }
+
+    // Opens the record of simd loop f, whose body is about to be walked with
+    // the loop's own facts in place: the variables in `candidates` the body left
+    // alone, and the loop's counter, become what it may assume where the
+    // facts do not bound them already.
+    void OpenLanes(ForLoop *f, const vector<pair<Node *, Base>> &candidates, const set<VarDef *> &inside,
+                   VarDef *counter) {
+        auto &facts = ast.lanefacts[f];
+        facts = Ast::LaneFacts {};
+        LaneRec rec { &facts, {} };
+        auto assume = [&](Node *expr, const Base &b) {
+            if (rec.abases.size() >= 32) return;
+            auto iv = BoundsOf(Term { true, b, 0 });
+            if (iv.ok && iv.lo >= -LANEMAX && iv.hi < LANEMAX) return;
+            facts.assumes.push_back({ expr, -LANEMAX, LANEMAX - 1 });
+            rec.abases.push_back(b);
+        };
+        if (counter && IntBaseVar(counter) && Wide(counter->type)) assume(nullptr, VarBase(counter));
+        for (auto &[id, b] : candidates) {
+            auto v = Is<Ident>(id)->vdef;
+            if (v != f->vdef && v != f->idxdef && !inside.count(v) && VarBase(v) == b) assume(id, b);
+        }
+        lanerecs.push_back(std::move(rec));
     }
 
     // Exact i64 product, refused when the result would leave the fact range.
@@ -1320,6 +1680,11 @@ struct BCE {
         }
         if (auto id = Is<Ident>(n)) {
             if (!IntBaseVar(id->vdef)) return {};
+            // A named ~c reads as a nonnegative mask at an unsigned
+            // use, while the variable itself holds a negative i64.
+            if (id->vdef->constnot && n->exprtype && n->exprtype->kind == TY_INT &&
+                IsUnsigned(n->exprtype->intstorage))
+                return Derived(n, [&] { return TypeRangeTerm(n); });
             return Term { true, VarBase(id->vdef), 0 };
         }
         if (auto d = Is<Dot>(n); d && d->member == B_LEN) return LenTermOf(d->obj);
@@ -1380,8 +1745,14 @@ struct BCE {
         // A value read out of storage or returned by a call has no base, but
         // a narrow integer type still bounds it.
         if (Is<Index>(n) || Is<Dot>(n) || Is<Call>(n))
-            return Derived(n, [&] {
-                return IsIndexT(n->exprtype) ? IndexTypeTerm(n->exprtype) : TypeRangeTerm(n);
+            return Derived(n, [&]() -> Term {
+                if (IsIndexT(n->exprtype)) return IndexTypeTerm(n->exprtype);
+                if (auto ix = Is<Index>(n)) {
+                    auto iv = TableBounds(ix->obj);
+                    if (iv.ok && FitsType(n->exprtype, iv.lo, iv.hi))
+                        return IvalTerm(n->exprtype, iv.lo, iv.hi);
+                }
+                return TypeRangeTerm(n);
             });
         // An if's value, as the join named it (IfExpr::BceWalk).
         if (Is<IfExpr>(n) && !IsIndexT(n->exprtype)) {
@@ -1391,6 +1762,48 @@ struct BCE {
         // Any other value of an index or bound type: a branch's, a match's.
         if (IsIndexT(n->exprtype)) return Derived(n, [&] { return IndexTypeTerm(n->exprtype); });
         return {};
+    }
+
+    // What an element of a `const` global array of integer literals can
+    // hold: the hull of its elements, and of zero, which is what a global
+    // holds until its initializer has run. The binding must be immutable
+    // too: a var of const array type can be reassigned whole (§4.4).
+    map<VarDef *, Ival> tableivals;
+    Ival TableBounds(Node *obj) {
+        auto id = Is<Ident>(obj);
+        auto v = id ? id->vdef : nullptr;
+        if (!v || !v->isglobal || v->isvar || !v->type || !v->type->cq) return {};
+        auto memo = tableivals.find(v);
+        if (memo != tableivals.end()) return memo->second;
+        Ival r { true, 0, 0 };
+        auto add = [&](Node *e) {
+            auto neg = false;
+            if (auto u = Is<Unary>(e); u && u->op == T_MINUS) {
+                neg = true;
+                e = u->child;
+            }
+            auto lit = Is<IntLit>(e);
+            if (!lit || lit->val >= CCAP || lit->val <= -CCAP || (lit->uns && lit->val < 0)) {
+                r.ok = false;
+                return;
+            }
+            auto x = neg ? -lit->val : lit->val;
+            r.lo = std::min(r.lo, x);
+            r.hi = std::max(r.hi, x);
+        };
+        auto found = false;
+        for (auto g : ast.globals)
+            for (size_t k = 0; k < g->defs.size() && k < g->inits.size(); k++) {
+                if (g->defs[k] != v) continue;
+                found = true;
+                auto al = Is<ArrayLit>(g->inits[k]);
+                if (!al || al->capexpr) r.ok = false;
+                else if (al->fillval) add(al->fillval);
+                else for (auto e : al->elems) add(e);
+            }
+        if (!found) r.ok = false;
+        tableivals[v] = r;
+        return r;
     }
 
     // The storage range of a value of a sub-64-bit integer type (§6.2: every
@@ -1459,6 +1872,7 @@ struct BCE {
         }
         auto t = f();
         derived[n] = { t, nextgen };
+        if (lanelog) lanelog->push_back(n);
         return t;
     }
 
@@ -2363,24 +2777,21 @@ struct BCE {
                 terms[k] = islen ? (moved ? Term {} : ArgLenTerm(an[j], slens[j])) : ints[j];
             }
             auto anyfinite = false;
+            vector<Base> to;
+            to.reserve(n - 1);
             for (auto x = 0; x < n; x++) {
-                vector<Base> to;
-                vector<int> ys;
+                to.clear();
                 if (terms[x].ok)
                     for (auto y = 0; y < n; y++)
-                        if (y != x && terms[y].ok) {
-                            to.push_back(terms[y].b);
-                            ys.push_back(y);
-                        }
+                        if (y != x && terms[y].ok) to.push_back(terms[y].b);
                 auto d = to.empty() ? small_vector<int64_t, 4> {} : DistsFrom(terms[x].b, to);
+                size_t next = 0;
                 for (auto y = 0; y < n; y++) {
                     if (y == x) continue;
                     auto &cell = S.c[x * n + y];
-                    auto cv = INF;
-                    auto yit = std::find(ys.begin(), ys.end(), y);
+                    auto cv = terms[x].ok && terms[y].ok ? d[next++] : INF;
                     // `bx <= by + d` for the bases is `X - offx <= Y - offy + d`.
-                    if (yit != ys.end() && d[yit - ys.begin()] != INF)
-                        cv = SatAdd(d[yit - ys.begin()], terms[x].off - terms[y].off);
+                    if (cv != INF) cv = SatAdd(cv, SatSub(terms[x].off, terms[y].off));
                     if (cv > cell) cell = cv;
                     if (cell != INF) anyfinite = true;
                 }
@@ -2433,15 +2844,16 @@ struct BCE {
         if (!cp) return;
         auto &st = *cp;
         auto [lo, hi] = IntRange(v->type->intstorage);
+        auto room = v->type->intstorage == IS_I64 && RoomBeside(VarBase(v), c);
         if (c > 0) {
-            auto nowrap = Query(VarBase(v), Zero(), SatSub(hi, c));   // v <= hi - c.
+            auto nowrap = room || Query(VarBase(v), Zero(), SatSub(hi, c));   // v <= hi - c.
             st.wrapfree = st.wrapfree && nowrap;
             st.ge0 = st.ge0 && nowrap;
             for (auto pit = st.le.begin(); pit != st.le.end();)
                 if (Query(VarBase(v), LenBase(pit->first), SatSub(pit->second, c))) ++pit;
                 else pit = st.le.erase(pit);
         } else if (c < 0) {
-            auto nowrap = Query(Zero(), VarBase(v), SatSub(c, lo));   // v >= lo - c.
+            auto nowrap = room || Query(Zero(), VarBase(v), SatSub(c, lo));   // v >= lo - c.
             st.wrapfree = st.wrapfree && nowrap;
             st.ge0 = st.ge0 && Query(Zero(), VarBase(v), c);          // v >= -c.
             if (!nowrap) st.le.clear();
@@ -2521,8 +2933,29 @@ struct BCE {
         auto [lo, hi] = IntRange(s);
         hi = std::min(hi, CCAP - 1);
         lo = std::max(lo, 1 - CCAP);
-        return t.off > 0 ? Query(t.b, Zero(), SatSub(hi, t.off))
-                         : Query(Zero(), t.b, SatSub(t.off, lo));
+        if (t.off > 0 ? Query(t.b, Zero(), SatSub(hi, t.off)) : Query(Zero(), t.b, SatSub(t.off, lo)))
+            return true;
+        return s == IS_I64 && RoomBeside(t.b, t.off);
+    }
+
+    // Whether the facts place b at least c below the value of a variable or
+    // a length (c > 0), or at least -c above one (c < 0). Such a value is an
+    // i64 itself, so an i64 b can take the step c without wrapping: `k < n`
+    // leaves room for `k + 1` whatever n is, which no constant bound says of
+    // a 64-bit value (facts are clamped to CCAP).
+    bool RoomBeside(const Base &b, int64_t c) {
+        if (!c) return true;
+        small_vector<Base, 8> to;
+        for (auto &f : flow.facts)
+            for (auto x : { f.l, f.r }) {
+                if ((x.kind != BK_VAR && x.kind != BK_LEN) || x == b) continue;
+                if (std::find(to.begin(), to.end(), x) == to.end()) to.push_back(x);
+            }
+        if (to.empty()) return false;
+        auto d = DistsFrom(b, span<const Base>(to.data(), to.size()), c < 0);
+        for (auto x : d)
+            if (x != INF && x <= (c > 0 ? -c : c)) return true;
+        return false;
     }
 
     void ShiftCore(VarDef *v, int64_t c) {
@@ -2530,6 +2963,7 @@ struct BCE {
         auto [lo, hi] = IntRange(v->type->intstorage);
         auto ok = c > 0 ? Query(VarBase(v), Zero(), SatSub(hi, c))
                         : Query(Zero(), VarBase(v), SatSub(c, lo));
+        if (!ok && v->type->intstorage == IS_I64) ok = RoomBeside(VarBase(v), c);
         if (!ok) { BumpVar(v); return; }
         Materialize(v);
         // The base keeps its generation and is reinterpreted as the new value
@@ -2593,14 +3027,30 @@ struct BCE {
         st.insert(std::lower_bound(st.begin(), st.end(), id), id);
     }
 
-    // `v + rhs` for the compound assignment `v += rhs` (or `-=`), which a
-    // plain assignment's rules then read: one node per assignment, so that
-    // terms derived from it are memoized like any other operand's.
+    // The operator a compound assignment applies, for those whose result
+    // has a term (TermOf); T_ASSIGN for any other.
+    static TType CompoundOp(TType op) {
+        switch (op) {
+            case T_PLUSEQ:  return T_PLUS;
+            case T_MINUSEQ: return T_MINUS;
+            case T_MULEQ:   return T_MUL;
+            case T_DIVEQ:   return T_DIV;
+            case T_MODEQ:   return T_MOD;
+            case T_ANDEQ:   return T_BITAND;
+            case T_SHLEQ:   return T_SHL;
+            case T_SHREQ:   return T_SHR;
+            default:        return T_ASSIGN;
+        }
+    }
+
+    // `v op rhs` for the compound assignment `v op= rhs`, which a plain
+    // assignment's rules then read: one node per assignment, so that terms
+    // derived from it are memoized like any other operand's.
     map<Assign *, Binary *> compoundsums;
     Binary *CompoundSum(Assign *a) {
         auto &bin = compoundsums[a];
         if (!bin) {
-            bin = ast.New<Binary>(a->line, a->op == T_PLUSEQ ? T_PLUS : T_MINUS, a->lval, a->rhs);
+            bin = ast.New<Binary>(a->line, CompoundOp(a->op), a->lval, a->rhs);
             bin->exprtype = a->lval->exprtype;
         }
         return bin;
@@ -2646,7 +3096,7 @@ struct BCE {
             for (auto d : vd->defs) if (d == v) return true;
         }
         auto found = false;
-        n->Children([&](Node *ch) { found = found || WritesVar(ch, v); });
+        RunChildren(n, [&](Node *ch) { found = found || WritesVar(ch, v); });
         return found;
     }
 
@@ -2677,8 +3127,13 @@ struct BCE {
             for (auto &arm : me->arms) arms = std::max(arms, StepsOf(arm.body, v));
             return SatAdd(StepsOf(me->scrutinee, v), arms);
         }
+        // A checked callback body can write a surrounding counter even when
+        // its enclosing function was inlined. A fill can run its default
+        // initializer repeatedly (Call::BceWalk).
+        if (auto c = Is<Call>(n); c && (WritesVar(c->fvbody, v) || WritesVar(c->defaultinit, v)))
+            return INF;
         int64_t s = 0;
-        n->Children([&](Node *ch) { s = SatAdd(s, StepsOf(ch, v)); });
+        RunChildren(n, [&](Node *ch) { s = SatAdd(s, StepsOf(ch, v)); });
         return s;
     }
 
@@ -2690,7 +3145,8 @@ struct BCE {
         if (mode == M_RECORD) RecordShift(v, 1);
         if (mode == M_KILLS) { BumpVar(v); return; }
         auto hi = IntRange(v->type->intstorage).second;
-        auto nowrap = Query(VarBase(v), Zero(), SatSub(hi, 1));
+        auto nowrap = Query(VarBase(v), Zero(), SatSub(hi, 1)) ||
+                      (v->type->intstorage == IS_I64 && RoomBeside(VarBase(v), 1));
         auto old = VarBase(v);
         BumpVar(v, false);
         if (!nowrap) return;
@@ -2710,7 +3166,7 @@ struct BCE {
             else if (auto inc = Is<IncDec>(n)) id = Is<Ident>(inc->lval);
             if (id && id->vdef && std::find(written.begin(), written.end(), id->vdef) == written.end())
                 written.push_back(id->vdef);
-            n->Children(scan);
+            RunChildren(n, scan);
         };
         scan(body);
         vector<VarDef *> out;
@@ -2855,7 +3311,7 @@ struct BCE {
             auto ok = proven();
             if (ok) { ix->nobc = true; idxelided++; }
             RecordLine(ix->line, ok);
-            if (!ok) KeptInCheckfree(ix->line, KeptWhy(ix->idx, ix->obj, it, lent, -1));
+            if (!ok) KeptInCheckfree(ix->line, [&] { return KeptWhy(ix->idx, ix->obj, it, lent, -1); });
         }
         CheckedFacts(it, lent, -1);
     }
@@ -2889,7 +3345,7 @@ struct BCE {
             auto ok = proven();
             if (ok) { ac->nobc = true; idxelided++; }
             RecordLine(ac->line, ok);
-            if (!ok) KeptInCheckfree(ac->line, KeptWhy(ac->child, nullptr, xt, lent, slack, t));
+            if (!ok) KeptInCheckfree(ac->line, [&] { return KeptWhy(ac->child, nullptr, xt, lent, slack, t); });
         }
         CheckedFacts(xt, lent, slack);
     }
@@ -2906,32 +3362,38 @@ struct BCE {
         return s;
     }
 
-    void KeptInCheckfree(Line l, const string &why) {
+    template<typename Explain> void KeptInCheckfree(Line l, Explain explain) {
+        if (checkfreespans.empty()) return;
+        auto own = InnermostSpan(checkfreespans, l);
+        vector<FnSpec *> path;
+        if (!own) {
+            vector<FnSpec *> in { judging };
+            for (auto ib : inlined) in.push_back(ib->spec);
+            path = ChainOf(in);
+            if (path.empty()) return;
+        }
+        auto why = explain();
         // One error per check, however many checkfree functions reach it.
         for (auto &f : checkfreefails)
             if (f.line.fileidx == l.fileidx && f.line.line == l.line && f.why == why) return;
         string msg;
-        if (auto own = InnermostSpan(checkfreespans, l)) {
-            msg = cat("checkfree fn ", own->sf->qname, " keeps a bounds check: ", why);
+        if (own) {
+            msg = cat("checkfree fn ", own->qname, " keeps a bounds check: ", why);
         } else {
             // The calls from a checkfree function to the check, then whose
             // text it is when that is another's: a block the body was passed,
             // or a check the optimizer placed at its caller's line.
-            vector<FnSpec *> in { judging };
-            for (auto ib : inlined) in.push_back(ib->spec);
-            auto path = ChainOf(in);
-            if (path.empty()) return;
             msg = cat("checkfree fn ", path[0]->sf->qname);
             for (size_t i = 1; i < path.size(); i++)
                 msg += cat(i == 1 ? " calls " : ", which calls ", path[i]->sf->qname);
             if (path.size() > 1) msg += ", which";
             msg += " keeps a bounds check";
             if (fnspans.empty())
-                for (auto sf : ast.functions) if (sf->body) fnspans.push_back(SpanOf(sf));
+                for (auto sf : ast.functions) if (sf->body) fnspans.push_back(sf);
             auto writer = InnermostSpan(fnspans, l);
             if (!writer) msg += " in code written in a global initializer";
-            else if (writer->sf != path.back()->sf)
-                msg += cat(" in code written in fn ", writer->sf->qname);
+            else if (writer != path.back()->sf)
+                msg += cat(" in code written in fn ", writer->qname);
             msg += cat(": ", why);
         }
         checkfreefails.push_back({ l, why, msg });
@@ -3067,7 +3529,7 @@ struct BCE {
                   Query(hit.b, lent.b, SatSub(lent.off, hit.off));
         if (ok) { se->nobc = true; slelided++; }
         RecordLine(se->line, ok);
-        if (!ok) {
+        if (!ok) KeptInCheckfree(se->line, [&] {
             string why;
             if (!lent.ok)
                 why = cat("the length of ", ExprText(se->obj),
@@ -3080,8 +3542,8 @@ struct BCE {
                 why = "nothing shows the lower bound <= the upper bound";
             else
                 why = cat("nothing shows the upper bound <= ", ExprText(se->obj), ".len");
-            KeptInCheckfree(se->line, cat("slice ", ExprText(se), ": ", why));
-        }
+            return cat("slice ", ExprText(se), ": ", why);
+        });
     }
 
     // ------------------------------------------------------------------
@@ -3241,7 +3703,14 @@ struct BCE {
     // Analyzes `n` in its program position; false when control provably does
     // not continue past it. Value positions discard that (an expression only
     // fails to complete by diverging, which the enclosing statement sees).
-    bool Walk(Node *n) { return n ? n->BceWalk(*this) : true; }
+    bool Walk(Node *n) {
+        if (!n) return true;
+        if (lanerecs.empty() || mode != M_JUDGE || probing) return n->BceWalk(*this);
+        auto pre = LaneBefore(n);
+        auto fell = n->BceWalk(*this);
+        NoteLane(n, pre);
+        return fell;
+    }
 
     void Mark(Node *n) { if (n) n->BceMark(*this); }
 
@@ -3263,7 +3732,10 @@ struct BCE {
     bool HasJumps(Node *n, bool breaks, bool continues) {
         if (!n) return false;
         if ((breaks && Is<Break>(n)) || (continues && Is<Continue>(n))) return true;
-        if (Is<While>(n) || Is<LoopExpr>(n) || Is<ForLoop>(n)) return false;
+        // A for loop binds jumps only in its body. Its input runs in the
+        // enclosing scope, before the new loop starts.
+        if (auto fl = Is<ForLoop>(n)) return HasJumps(fl->iter, breaks, continues);
+        if (Is<While>(n) || Is<LoopExpr>(n)) return false;
         if (Is<EarlyBlock>(n)) breaks = false;
         if (!breaks && !continues) return false;
         auto found = false;
@@ -3893,7 +4365,7 @@ struct BCE {
             if (IsIndexT(t) && t->ix->arr) indexarrays.insert(t->ix->arr);
         CheckfreeSpans();
         BuildCallGraph();
-        VerifiedSpecs();
+        if (!checkfreespans.empty()) VerifiedSpecs();
         ComputeEffects();
         ValidateGlobalInvariants();
         // Callers first: a specialization's entry facts come from its call
@@ -3972,6 +4444,12 @@ inline void Dot::BceMark(BCE &b) {
 
 inline void Call::BceMark(BCE &b) {
     for (auto p : fvparams) b.NoteOwn(p);
+    if (builtin == B_REPLACE) {
+        // An exchanged integer can change independently of the explicit
+        // assignments the loop and unsigned-range prescans recognize.
+        auto place = ArgNodes()[0];
+        if (Is<Ident>(place) && place->exprtype && place->exprtype->kind == TY_INT) b.MarkAddr(place);
+    }
     if (!fmtspecs.empty()) {
         auto writesref = false;
         for (auto &fs : fmtspecs) {
@@ -4019,8 +4497,10 @@ inline void ForLoop::BceMark(BCE &b) {
     if (suspends) {
         b.NoteVar(coroctr);
         b.NoteVar(coroend);
+        b.NoteVar(coroindex);
         b.NoteOwn(coroctr);
         b.NoteOwn(coroend);
+        b.NoteOwn(coroindex);
     }
     Node::BceMark(b);
 }
@@ -4065,8 +4545,8 @@ inline void Assign::BceMark(BCE &b) {
             (c >= 0 ? b.wkinds[v].inc : b.wkinds[v].dec) = true;
         } else if (BCE::IsUnitStep(this, v)) {
             b.wkinds[v].inc = true;
-        } else if ((op == T_PLUSEQ || op == T_MINUSEQ) && !BCE::WritesVar(rhs, v)) {
-            b.wkinds[v].setw = true;   // v = v + rhs (Assign::BceWalk).
+        } else if (BCE::CompoundOp(op) != T_ASSIGN && !BCE::WritesVar(rhs, v)) {
+            b.wkinds[v].setw = true;   // v = v op rhs (Assign::BceWalk).
         } else {
             b.wbad.insert(v);
         }
@@ -4124,6 +4604,7 @@ inline bool Index::BceWalk(BCE &b) {
     auto lent = b.mode == BCE::M_KILLS ? BCE::Term {}
                 : Is<SliceExpr>(obj)   ? b.slicelen
                                        : b.LenTermOf(obj);
+    auto gen = b.nextgen;
     b.Walk(idx);
     // The receiver is evaluated before its index. A rebind or growth in
     // the index must not replace that earlier receiver's length proof:
@@ -4131,6 +4612,9 @@ inline bool Index::BceWalk(BCE &b) {
     // one compared only while that generation is still current. Other
     // kills in the index (an inlined call's own locals) leave it alone.
     if (lent.b.kind == BCE::BK_LEN && !(lent.b == b.LenBase(lent.b.id))) lent = BCE::Term {};
+    // A slice such as a[..n] can have n itself as its length term.
+    // ShiftCore reinterprets that base in place when the index steps n.
+    if (lent.b.kind == BCE::BK_VAR && b.nextgen != gen) lent = BCE::Term {};
     b.JudgeIndex(this, lent);
     return true;
 }
@@ -4189,8 +4673,9 @@ inline void BceUnknownWrite(BCE &b, Node *lval) {
         auto v = id->vdef;
         if (!v) return;
         auto t = v->type;
-        if (t && t->kind == TY_SLICE) b.SlotWriteKill(BCE::UK_OWNED, v);
-        else if (t && t->kind != TY_FLT && t->kind != TY_BOOL && t->kind != TY_INT)
+        if (t && t->kind == TY_INT) b.VarKillWrite(v);
+        else if (t && t->kind == TY_SLICE) b.SlotWriteKill(BCE::UK_OWNED, v);
+        else if (t && t->kind != TY_FLT && t->kind != TY_BOOL)
             b.StorageWriteKill(BCE::UK_OWNED, v, v);
         return;
     }
@@ -4691,6 +5176,14 @@ inline bool ForLoop::BceWalk(BCE &b) {
                 if (BCE::SmallOff(c)) stepped.push_back({ v, c });
             }
     }
+    vector<pair<Node *, BCE::Base>> lanecands;
+    set<VarDef *> laneinside;
+    auto lanes = (par & PF_SIMD) && b.mode == BCE::M_JUDGE && !b.probing;
+    if (lanes) {
+        set<VarDef *> seen;
+        b.LaneCandidates(iter, lanecands, seen, laneinside);
+        b.LaneCandidates(body, lanecands, seen, laneinside);
+    }
     b.loopdepth++;
     // Codegen reads the views ahead of the whole loop, the iteration
     // expression included, so what that expression changes counts too.
@@ -4727,7 +5220,9 @@ inline bool ForLoop::BceWalk(BCE &b) {
     }
     if ((iterkind == IK_RANGE || iterkind == IK_COUNT) && idxdef)
         b.AddFactB(BCE::Zero(), b.VarBase(idxdef), 0);
+    if (lanes) b.OpenLanes(this, lanecands, laneinside, iv);
     b.Walk(body);
+    if (lanes) b.lanerecs.pop_back();
     b.flow = std::move(exitf);
     b.loopdepth--;
     if (!pushpids.empty()) {
@@ -4928,6 +5423,9 @@ inline bool Assign::BceWalk(BCE &b) {
                 // As `v = v + rhs`, unless the rhs changed what v + rhs
                 // would read (Binary::BceWalk's effectful terms).
                 else b.SetWrite(v, b.nextgen == gen ? b.CompoundSum(this) : nullptr, false);
+            } else if (BCE::CompoundOp(op) != T_ASSIGN && !BCE::WritesVar(rhs, v)) {
+                // As `v = v op rhs`, on the same condition.
+                b.SetWrite(v, b.nextgen == gen ? b.CompoundSum(this) : nullptr, false);
             } else {
                 b.VarKillWrite(v);
             }

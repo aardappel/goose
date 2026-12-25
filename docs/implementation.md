@@ -926,8 +926,9 @@ storage viewed.
 private void element type (`PendingArray`). The first `push`, `append`,
 `format`, or whole assignment replaces that element type *in place*
 (`CompletePending`). The `VarDef`, previously checked `Ident`s, and literal
-all share this type object, so the update completes all of them. A pending array
-that reaches a scope exit uncompleted is an error.
+all share this type object, so the update completes all of them. A local needs
+its element type by scope exit. A function can supply a global's first element,
+so the checker diagnoses unresolved globals after checking all the roots.
 The pending array of a `reusable` declaration (`pendingpools`) takes only a
 fixed-size element from whatever completes it, as `CheckVarDecl` requires of
 an annotated pool (§5.4).
@@ -6408,22 +6409,62 @@ the body, `v` holds the value the decrement would have left. After the
 loop, `v` holds `0`, or its value at entry when that was not positive. An
 up-counting induction variable is the form clang compiles best.
 
-### 6.13 `simd` functions
+### 6.13 Functions with versions: `simd fn` and `simd for`
 
-A `simd fn` (spec §7.12) is emitted by `EmitSimdVersions` from the finished
-body text of each of its specializations, including its element-run twin.
-It emits one copy per level above the baseline, named `<cname>_simd<level>`
-and marked `GS_SIMD_TARGET<level>`, and then the baseline under the
-function's own name. The baseline starts by switching on `gs_simd_level()`
-to the highest version that was built and is supported, forwarding its
-parameters (the names of `SigParams`' declarations). Every caller,
-prototype, function value, export wrapper and thread thunk names the
-baseline, so nothing else changes. The versions are under
-`#if GS_SIMD >= <level>` and the switch is under `#if GS_SIMD >= 1`. The
-runtime (`runtime.h`) sets `GS_SIMD` to 2 under clang on x86-64 and to 0
-everywhere else, where the C compiler sees one ordinary function, so MSVC,
-TinyCC and other targets get no overhead from it. A build can lower it with
-`-DGS_SIMD=1` (no AVX-512 version) or `0`.
+A `simd fn` (spec §7.12), and every function whose C holds a `simd for`
+(§11.3), is emitted by `EmitSimdVersions` from the finished body text of
+each of its specializations, including its element-run twin. Which
+functions hold one is known only as the body is emitted (`CodeGen::fnsimd`,
+set where a loop is lowered and where one is left under `GS_SIMD_LOOP`),
+which is after the inliner: a loop in a function inlined into its caller is
+the caller's, and a loop in the body of a `par for` is the outlined body's
+(`EmitParBody`), not the forking function's. A coroutine's resume function
+is versioned like any other.
+
+`EmitSimdVersions` emits one copy per level above the baseline, named
+`<cname>_simd<level>` and marked `GS_SIMD_TARGET<level>`, and then the
+baseline under the function's own name. The baseline starts by switching
+on `gs_simd_level()` to the highest version that was built and is
+supported, forwarding its parameters (the names of `SigParams`'
+declarations); a level without a version falls out of the switch into the
+baseline's body. Every caller, prototype, function value, export wrapper
+and thread thunk names the baseline, so nothing else changes.
+
+Each version is under `#if GS_SIMD_VERSION(<level>, <declared>, <lowered>)`
+(`runtime.h`), where `declared` says the function is a `simd fn` and
+`lowered` that a loop of its was lowered to lanes:
+
+* A level has versions at all where it is above the one the translation
+  unit is built for and not above the highest asked for: `GS_SIMD_BASE` is
+  0, 1 or 2 by the unit's flags (`__AVX2__`, the AVX-512 macros), and
+  `GS_SIMD` is 2 unless `-DGS_SIMD` lowers it. So a unit built for AVX2
+  has only AVX-512 versions, and one built for its highest level has none
+  and no switch.
+* clang and gcc on x86-64 build a version through the target attribute,
+  which widens all of the function's code: a `simd fn` always has its
+  versions, and a function that has them for its loops has them outside a
+  debug build, which vectorizes nothing.
+* MSVC has no target attribute and takes the intrinsics of any level in
+  any function, so a version there differs from the baseline in its
+  lowered loops alone, and only a function with a lowered loop has
+  versions. `GS_SIMD` is 0 under MSVC until the lane layer's intrinsics
+  file (`runtime_lanes.h`, which a program with a lowered loop has) sets
+  it, with empty target macros and its own `gs_simd_level`.
+* Elsewhere (arm64, TinyCC) `GS_SIMD` is 0 and the C compiler sees one
+  ordinary function.
+
+`goose build --simd` (`ParseSimdLevels`, toolchain.h) sets the range: the
+level the program is built for and the highest with versions. The first
+reaches the C compiler as flags on the program's own C (`Builder::SimdFlags`:
+`/arch:AVX2` or `/arch:AVX512` for cl, and for the others the features
+`gs_simd_detect` asks a CPU for, which are also a version's target), and
+the C as `GS_SIMD_MIN`, which makes compiling it without those flags an
+`#error`; the second is `GS_SIMD`. The runtime object and the packages'
+native parts stay at the target's baseline. A program built for a level
+above the baseline asks at entry whether the CPU has it
+(`GS_SIMD_REQUIRE` in `main` and `goose_init`) and ends with a message
+where it does not. `--simd native` reads the level of the machine the
+compiler runs on (`HostSimdLevel`, the same tests as the runtime's).
 
 * **Levels.** 1 is AVX2 with FMA, BMI1, BMI2, LZCNT and POPCNT; 2 adds
   AVX-512 F, BW, CD, DQ and VL (x86-64-v4). Clang inlines a
@@ -6625,6 +6666,449 @@ written is.
   they now have one, and the program's C went from 6,811 lines to 5,212
   (23% less) at `-O2`.
 * **Tests.** `test/codegen/merged_specs.goose` (`docs/testing.md`).
+### 6.16 `par for` and `simd for`
+
+A marked loop (spec §11.3, `ForLoop::par`) is checked by the rules in
+`TypeCheck::ParBody` (typecheck_flow.h) and lowered two ways.
+
+* **Checking.** `CheckFor` opens a `ParBody` for the loop's scope: every
+  variable in scope below its `varbase`, and every global, is captured, and
+  `Ident::Check` and `CheckLValue` mark a value read from one `parcapt` and
+  read-only, remembering how writable it was (`parwritable`): the
+  variable's own writability, replaced by the pointee's or the elements'
+  where the path steps through a reference or into a slice
+  (`ReapplyParCapture`), so that a read-only argument's elements are not
+  handed back writable. The element
+  at the iteration's index (`CheckLValue`'s index case; `IsParIndex`: a
+  range's binder or a sequence loop's index binder), a chunk at it
+  (`CheckBuiltin`) and the `for &x` binder get that writability back, each
+  recorded as a `ParBody::Owned` with the array's path, roots, whether it
+  is a view and the chunk's partition expression, which `ParInvariant`
+  refuses once the body is checked when it names a binder or body local,
+  or calls a function whose `outerreads` hold one; two chunk sites of one
+  array with one text are one partition only where the text calls nothing
+  (`Owned::partcalls`). The index binder itself
+  is `VarDef::parindex`, read-only by any path. A write through a
+  reference stored in the place written, `=`, a compound operator or `++`
+  alike, is judged at the pointee (`CheckAssign` and `CheckIncDec` deref
+  first), and `take` and `replace` are writes of their place. After the body the records
+  are checked pairwise, one array (one path) owned one way, two paths that
+  may alias (`MayAlias`, with two inline paths from one variable disjoint)
+  refused where either is written (`NoteWrite` marks the record). A
+  reference or slice loaded out of storage (`ReadBackLVal`, the for
+  binder's read-back) whose roots are not the iteration's own is
+  `Prov::parloaded`: not writable, and its roots are `loadeduses` the race
+  check tests against the written roots. So is the slice a reference to a
+  captured slice variable reads (`ParSlotLoaded`, after `SlotView`), and a
+  reference, slice or holder a call returns, unless every root its returns
+  give is the class of a writable argument, exactly (`ParCallResult`: an
+  exact alternative lies in the argument, one that only bounds was loaded
+  out of it). An alternative that only bounds at a variable of the
+  activation stands for that variable and what it holds, to any depth
+  (`ParAlts`, `ReachHeld`), which is what a callee's result is when it
+  loaded it out of a holder the body copied. A length read drops its free
+  use only where no iteration can change the length (`ParLengthRead`: a
+  fixed or variable-size array, or a value in the captured variable's own
+  storage, `Val::parown`). A
+  whole write to a captured `var` with one compound operator registers a
+  reduction (`ParCapturedWrite`, a `ReduceOp`): an integer under any of
+  them, a float declared `reduce var` (`VarDecl::isreduce`, carried to the
+  `VarDef` and through `Clone1` and `Cp1`) under `+=`, `-=` or `*=`; `x =
+  min(x, e)` and `x = max(x, e)` with `std`'s two-argument `min` or `max`
+  are judged once the call is resolved (`ParCapturedAssign`), the
+  variable's mention as the first argument joining the reduction's own
+  (`reductionwrites`); any other write into captured storage is an error
+  naming the variable. Effects are summarized per
+  specialization as the bodies are checked (`FnSpec::effects`, the builtins
+  and externs called, variable-size locals and temporaries; and
+  `FnSpec::outerwrites`, the free variables and globals a body or its
+  callees write, from `NoteWrite` at every write site; `FnSpec::outerreads`,
+  those they name at all, from `NoteOuterRead` at every identifier, a
+  `const` global that holds no reference left out; `FnSpec::outerloads`,
+  the outer roots they reach through a load out of storage, from
+  `ReadBackLVal`; and `FnSpec::classwrites`, the parameter classes they
+  write, with `classloadwrites` those written where the class only bounds
+  the place, which is through a reference loaded out of its storage), and
+  `CheckParBody` walks the body for its own
+  effects and its callees' summaries, a callee's outer reads becoming free
+  uses of the body at the call (`ParBody::readvia` keeps the callee for the
+  message) and its outer loads loaded uses. "Outer" is `OutsideActivation`:
+  a global, a variable of another activation on the stack, or a class of
+  one (`ClassSpecOf`), so a nested function's write through a binder of
+  its own into a parameter of the function around it is one. What a call's
+  arguments hold is judged where the call is checked (`NoteHeldArgs`, from
+  `GetOrCreateSpec`): a holder's contents, a view's (`Val::held`), and for
+  a reference or slice whose pointee holds references what lies there
+  (`HeldAt`) are read at the call where captured, and where the callee
+  writes that class (any write for a holder or a view, a `classloadwrites`
+  one for a reference it may also write directly) the call is refused once
+  the body is checked (`ParBody::heldargs`), unless every slot the
+  argument's type leads to is `const` (`LeadsToWritableSlot`); outside a
+  marked loop the same mapping carries the write up into the caller's own
+  summary, and what the arguments hold outside the activation into its
+  `outerloads`, as a call's result rooted outside it is (`NoteOuterLoads`),
+  and a nested callee's write into a class of the caller becomes the
+  caller's `classwrites` (`PropagateEffects`). The members of a recursive
+  cycle share one outer summary, made after every round, and the rounds
+  go on until it stops growing (`ShareCycleEffects`, counted in what
+  outlasts a round); a recursive callee is taken to write through whatever
+  it is handed. Formatting follows the references a value holds as loads
+  (`CheckRenderable`), and a `format` that builds a structure is the
+  `E_STACK` effect. The race
+  check keeps every mention of a captured variable that is not at the loop
+  variable's index, a chunk at it, or a length (`freeuses`), and after the
+  body compares their roots with the roots the body wrote (`MayAlias`): two
+  parameter classes may be one storage unless their types keep them apart
+  or either parameter is `distinct` (`ClassDistinct`). `AddStoreEvent`
+  rejects a store connecting such parameter classes. `CheckDistinctArgs`
+  compares the arguments' roots and the references they hold at any
+  depth (`ReachHeld`, `MayAliasAlts`) both at entry and after
+  `ApplyCalleeStores` maps the stores back to the caller. This catches
+  aliases created through captures and other names for the same storage.
+  Contents and bindings grow monotonically, so restoring a field cannot
+  hide a temporary alias. A class may be a
+  global's storage, or that of a variable or a class of an activation
+  below its own on the stack (`ActivationOf`), where the type holds what
+  the class's parameters lead to, and never a local's of its own function
+  (`MayAliasOwners`). A root struct's fields are roots of their own
+  (`VarDef::componentowner`): `MayAlias` keeps two fields of one struct
+  apart and takes a field for a part of its owner, and a free use whose
+  path steps from the variable into such a field is a use of that field
+  alone (`ParBody::useroots`, set by `ParUseRoots` on both the lvalue and
+  the value path of a member access). A root that a use or a write reached
+  only as a bound (`RootAlt::exact`; `ParBody::bounded`) may be any storage
+  at least as outer (`MayAliasAlts`), and a null one that only bounds, the
+  globals whose declarations are not checked yet (`RootCandidates`), is
+  `AnyGlobal`. Types keep two classes apart where no pointee type of
+  the one's parameters may hold a value of the other's, either way
+  (`ClassPointees`, `TypesOverlap` over `MayHoldValueOf`, which the shrink
+  rules of §5.1 and §5.2 use the same way), each parameter a reference or
+  slice to a type holding no reference (`FlatPointee`) and none a
+  `bytes_of` view: `RootArg::byteview` is part of a specialization's key,
+  so the answer holds for every call that reaches it. `ApartByType` is the
+  same test on two arguments, which the `distinct` check at a call makes
+  before it asks about roots. The conflicts are walked in the order of the
+  source (first uses, then the written roots by declaration), since
+  `Error` does not return and the records are keyed by address. The rules
+  apply to the code of the frame the loop is in; a nested function called
+  from the body is judged by its summary, so a specialization is never
+  checked twice. A marked loop inside another in one frame is judged by
+  both bodies (`EachParBody`): a declaration is a local of every body
+  around it, a mention of a captured variable a free use in each that
+  captures it, a write a written root of each, a reduction one of each
+  (`NoteReduction`). An index step at an outer loop's index
+  (`ParIndexOwner`) makes the element that loop's iteration's and leaves
+  the path captured for the loops inside, with the fact kept on the path
+  (`LVal::parouter`) and on what an inner loop then comes to own
+  (`Owned::outer`); `CheckParBody` refuses an inner loop's written record
+  whose variable an outer body captures with no such step.
+* **`simd for` in place.** `ForLoop::CgStmt` emits the one plain C loop
+  under `GS_SIMD_LOOP` (`SimdHead`), each compiler's "ignore vector
+  dependencies" pragma, and skips the blocked forms. The optimizer inlines
+  every call in a `simd for` body whatever the size rules say
+  (`Optimizer::simddepth`, `TryInline`), and marks one Goose cannot inline
+  `cinline`, which the C gets as `GS_INLINE`; the checker rejects a callee
+  no inliner removes, a recursive fn, a `simd fn` or a dispatched call,
+  or one reaching those (`FnSpec::opaque`, set by `NoteOpaque` and joined
+  by `PropagateEffects`).
+* **`simd for` lowered to lanes** (`codegen_spmd.h`,
+  `docs/design/child_threads.md` §4.11). The pragma gets a loop vectorized
+  only where its body is straight-line code, so for a `simd for` over a
+  range, a count or a sequence the compiler first tries to make the lanes
+  itself (`CodeGen::SpmdLoop`, from `ForLoop::CgStmt`, and from
+  `EmitParBody` for the chunk of a `par simd for`): `GS_VW(U)`
+  consecutive iterations at once, every value that differs between them a
+  vector and every branch on one a mask, as C over the lane layer of
+  `runtime.h`, under `#if GS_SPMD`, followed by the scalar loop for the
+  iterations a whole vector does not cover. `Spmd::Classify` finds the shape
+  of every value as a least fixed point (uniform; linear, the loop's index
+  plus a uniform; varying), which loops and inlined bodies lose lanes one by
+  one (a varying condition or bound, a `break`, `continue` or `return` under
+  one), and the lane unit `U`, the narrowest varying number's width but at
+  least a quarter of the widest's. It admits the loop or names what it does
+  not lower, and a loop not lowered keeps the pragma; `--simd-report`
+  (`GOOSE_SPMD_REPORT=1` in the environment does the same) prints either
+  per loop, and `GOOSE_SPMD=0` lowers none. `Spmd::Emit` writes a subtree that is uniform throughout through
+  the scalar emitter (`cg.GenStmt`, `cg.GenVal`; under a mask, behind an
+  "any lane?" test where it could abort), and the rest itself, each vector
+  operation into a C temporary. A statement runs under a mask, a C variable
+  never changed while statements run under its name: a statement that can
+  take lanes away is followed by a new one (`Spmd::diverts`, `Narrow`), and
+  a loop's own mask changes between its iterations only, so an assignment
+  under the mask its variable was declared under is plain and under any
+  other a blend. An arm of an `if` on a varying condition is run behind an
+  "any lane?" test only where it is worth skipping: an arm of a few
+  assignments is blended, and where both arms only assign locals each
+  computes its values from those before the `if` and every local takes one
+  select (`Merge`), which keeps the arms' operations side by side; an arm
+  past `LIGHTCOST` operations (`Spmd::Cost`, a division or a square root
+  as several) is branched around, however short.
+
+  A lane holds a number or a bool. A value of a struct of them is a vector
+  per leaf, nested structs flattened (`Spmd::Leaves`): a constructor, a
+  field, a whole value assigned under a mask (a blend per leaf), an `if`
+  value, an argument or result of an inlined function, arithmetic member by
+  member and equality are all the leaves' operations, and GS_VEC (§6.14) is
+  off inside the vector loop (`spmdbody`). A struct that is uniform stays
+  the scalar emitter's C value, splatted leaf by leaf where a lane needs
+  it. A fixed array the body declares, of numbers, bools or such structs,
+  is a C array of vectors per leaf, indexed where the index is uniform. A
+  reference local bound to a variable of the body, to a field of one or to
+  another such reference (a reference parameter of an inlined function,
+  that is) is another name of that place, resolved at each use (`aliasof`,
+  `RootOf`, `Resolve`): nothing of it exists in the C.
+
+  An element at the loop's index or a uniform away from it is `GS_VW(U)`
+  consecutive elements; a bounds check BCE kept is two scalar compares of
+  the run where every lane is on and a check of the mask's lanes elsewhere
+  (`gs_vidxlin`, `gs_vidxlin_m`), which abort as the scalar check would for
+  the lowest lane outside; under a mask a run that leaves the array is read
+  and written lane by lane. Elements that are structs keep their layout in
+  memory: a leaf is loaded and stored at the element's stride (`gs_vloadf`,
+  `gs_vstoref`). The element a `for &p in ps` binds is a variable of the
+  lanes for the length of a vector's iterations where the body reaches the
+  elements through the binder alone (`Promote`): its leaves are read once
+  and those the body can write stored once. An element at any other index
+  the body only reads is a gather (`gs_vgather`: the instruction under AVX2
+  and AVX-512 for elements as wide as the unit, a load per lane elsewhere)
+  behind a vector compare of the mask's lanes that reports the lowest one
+  outside (`gs_vidx`); a lane that is off reads nothing.
+
+  Goose's own integer is 64 bits, two registers a value in a loop of 32-bit
+  floats, so the lanes compute a 64-bit integer as an i32 wherever its
+  values are known to fit one. The knowledge is bounds-check elimination's
+  (§9.1): while it walks a marked loop's body it records the constant
+  interval of every 64-bit integer the body computes and of every such
+  variable after each write (`Ast::lanefacts`, `BCE::NoteLane`), from its
+  facts and, for sums, differences and products, from the operands'
+  intervals. Recording only observes (the flow and the memo of derived
+  terms are put back), so the pass judges exactly what it would have, and
+  the same intervals are what removes a bounds check, in the scalar loop
+  too. In the emitter a value that fits says so (`Val::n32`), and an
+  operation whose result fits is computed in 32-bit lanes: a sum, a
+  difference, a product, a bit operation or a left shift from the low
+  halves of its operands whatever they hold, a comparison, a right shift, a
+  quotient or a remainder from operands that fit themselves
+  (`GenBinary64`, `Narrow32`); a comparison then gives the unit's mask
+  directly and a conversion to a float is the 32-bit one. A variable that
+  one declaration gives one value is stored as an i32 for each stretch of
+  its life whose writes all fit, a stretch running from the declaration or
+  from an assignment to every lane the variable exists for (under the mask
+  and at the nesting of the declaration) to the next such assignment, which
+  starts a vector of its own (`NoteWrite`, `EnterStretch`); a variable a
+  reference names or a statement run lane by lane writes stays as declared.
+  A loop whose unit is 64 bits narrows nothing.
+
+  A value bounded by something known only at run time (`while k < maxiter`,
+  an offset added to the loop's index) has no constant interval. For those
+  the pass records a second one, which holds where the loop's own counter
+  and each 64-bit variable the body leaves alone lie in [-2^30, 2^30), with
+  the assumptions each interval needs. The loop is then emitted twice: for
+  the values that test admits, behind the test of exactly the assumptions
+  its narrowing relied on (`EntryTest`), and behind that as it is without
+  them, which runs whatever the first left, all of it where the test
+  fails. Nothing is limited: past 2^30 the same loop runs in 64-bit lanes.
+  The report names each value that stays in 64-bit lanes with its line
+  and the reason, and what the entry test tests.
+  `GOOSE_SPMD_RANGES=0` narrows nothing, `GOOSE_SPMD_ENTRY=0` fails every
+  entry test, and `GOOSE_SPMD_RANGECHECK=1` tests each recorded interval
+  where the lowered loop computes the value, under the mask the scalar
+  loop would compute it for, and keeps the bounds checks BCE elided in the
+  loop: an interval or an elision that is wrong aborts the lowered loop
+  alone. A 64-bit integer with no bound that becomes a float goes by way
+  of i32 where every lane's value fits one (`gs_vq2f`), the one integer
+  conversion every instruction set has.
+
+  Of the calls the optimizer leaves in the body, a pure extern's is the
+  lowering's own: `sqrt`, a float's `abs`, `floor`, `ceil` and `trunc` are
+  lane operations, `binary`'s float bit casts are vector casts, and any
+  other is called once for each lane that is on (`LaneFnOf`). A statement
+  with no vector form (a call of a Goose function the optimizer could not
+  inline, one of several results say; a `match` on a varying value) runs
+  lane by lane through the scalar emitter, on C copies of the lanes'
+  variables it names, which are stored back where it can write them
+  (`PerLane`), provided no jump leaves it; the report names each such
+  statement, and each extern called once per lane. A loop over a uniform sequence runs inside the body as
+  the scalar loop binds it.
+
+  The lane layer is GCC's vector extensions under clang (and gcc off
+  x86-64), and x86 intrinsics under MSVC and gcc on x86-64
+  (`runtime_lanes.h`, below); `GS_SPMD` is 0 under
+  TinyCC and in a debug build, where the scalar loop checks overflow. The
+  vector extensions have gcc's own spelling of the compares (a register at a
+  time), `gs_vany` and, on x86, `gs_vsel` (intrinsics), where gcc's code for
+  the generic one fell far behind clang's (`bench/spmd/GCC.md`). Its lane
+  count comes from `GS_VBITS`, the translation unit's
+  register width, which `EmitSimdVersions` redefines around each version of
+  the function the loop is in (§6.13), so a lowered loop has 4, 8 or 16
+  lanes of 32 bits with the version that runs. Not lowered: reductions, a
+  varying index into an array local or on the written side of an
+  assignment (a scatter), a `match` or a call that stays a call out of
+  which a jump leaves. `test/codegen/spmd_*.goose` are built by clang with
+  the layer off and on at each level, and on again over the intrinsics, and
+  by MSVC at each level, each of those builds with its versions capped at
+  its own level (`GS_SIMD`) so that it runs that level's lanes, and once
+  more as the default build, whose functions choose (`clang_spmd` in the
+  runner), and
+  `test/spmd_fuzz.py` compares the scalar and lowered builds over random
+  bodies.
+* **The lane layer in intrinsics** (`src/runtime/runtime_lanes.h`, written
+  by `scripts/gen_spmd_intrin.py`, which has the details). MSVC has no
+  vector extensions, so there each operation is a static force-inlined
+  function per element type, unit and register width,
+  `gs_x<V>_<op>_<T>_<U>`, and the `gs_v<op>` macros pick the one of the
+  width `GS_VBITS` names. It is the default under MSVC and under gcc on
+  x86-64 (`GS_SPMD_INTRIN`, runtime.h), where gcc's code over the vector
+  extensions fell 2 to 16 times behind clang's on kernels with values wider
+  than the unit or struct elements and over the intrinsics is level with it;
+  `-DGS_SPMD_INTRIN=1` selects it under clang and `=0` the vector
+  extensions under gcc, which is how the suite and the fuzzer compare the
+  two implementations on one program. A vector is the registers its lanes fill
+  (a struct of several, or the low part of a 128-bit one); a mask is a
+  register of the unit's lanes under SSE2 and AVX2 and a mask register
+  under AVX-512. Every operation of the vector-extension block is there at
+  every type, unit and level, combinations the lane unit's rule excludes
+  included, so that whatever the lowering writes builds under MSVC:
+  `gen_spmd_intrin.py --vocab`, which the suite runs, fails for a name or
+  combination the header lacks, and `test/spmd_layer.py` runs each one
+  against the vector extensions. The vector code is inlined into the loop
+  and what goes lane by lane is not: integer division by a divisor that
+  differs between lanes (a uniform one is a shift for a power of two, else,
+  up to 32 bits, the exact quotient of the doubles), `fmod`, 64-bit integers
+  to `f32` below AVX-512, a shift whose count differs between lanes where
+  the level has no such shift, a masked access at a run that leaves the
+  array, a float cast with a lane outside i32, a field store below AVX-512
+  (which has scatters), and a gather other than of elements as wide as the
+  unit at AVX2 and up. A lane is set by a blend into the lane an index
+  compare picks, not through memory, which MSVC 19.51 miscompiled in the
+  lowering's loops of lane-by-lane calls, and a function that is not
+  inlined hands a vector of 256 or 512 bits back through a pointer, which
+  MSVC 19.44 and 19.51 otherwise cut to 128 bits in a version
+  (`test/cc_bugs/README.md` has both). The driver appends the file to
+  `runtime.h` only in a program with a lowered loop (`CodeGen::spmdlowered`,
+  set where `SpmdLoop` lowers one), and of it only the sections of the
+  units the program's loops have (`LanesFor`, main.cpp: each loop's head
+  names `GS_VW(<unit>)`), which leaves MSVC 10-30 ms of definitions to
+  compile; the file's own head says what the rest costs. The same file
+  turns the versions on under MSVC (§6.13), where `mul_add` fuses in them
+  through the FMA instruction.
+* **`par for` outlined.** `FindParLoops` makes a specialization per loop
+  before `CollectSpecs`, with the loop's body as its body and the binders
+  and the body's declarations re-owned to it, so the free variables
+  `CollectSpecs` finds are exactly the captures; the enclosing body reaches
+  it by an edge in place of the loop, walking only the range. `EmitParBody`
+  writes it as `static void <fn>_par(int64_t gs_lo, int64_t gs_hi, int64_t
+  gs_base, [T *gs_seq,] <captures>)`: the chunk loop over `gs_lo..gs_hi`,
+  binding the loop variable from `gs_i` (an index binder as `gs_i -
+  gs_base` for a range) or the element `gs_seq[gs_i]`, then the body as any
+  function's, through `GenLoopBody`. A `par simd for` is lowered here as a
+  `simd for` is in place (`SpmdLoop`): over a range with a counter of the
+  range's own type that is the binder, set from `gs_lo` and run to
+  `gs_hi`, over a sequence with `gs_i` as the counter and `gs_seq` as the
+  elements; where the body is not lowered, the pragma goes on the chunk
+  loop. An integer reduction's accumulator arrives as a pointer, and the
+  chunk accumulates in a local it stores once at the end (`ReduceLocals`,
+  which `ForLoop::CgStmt` applies as well to a `simd for` whose reduction
+  is a captured variable of a nested function): through the pointer each
+  iteration reads and writes one address, the dependence the pragma tells
+  the C compiler is not there, and clang then vectorizes an accumulation
+  under a condition into wrong sums. Captures come as a nested function's
+  free variables do. Even a read-only array must stay at its original
+  address because a slice of it can outlive the chunk.
+  The body is stackless. The checker excludes variable-size locals.
+  Both `goose check` and a build reject a `needssp` body after
+  `CollectSpecs` propagates stack requirements through the optimized call
+  graph. These include by-value loop binders and fixed locals larger than
+  `NATIVE_VALUE_LIMIT`. Naming a captured resizable only addresses it, so an
+  `Ident` in a par body does not make it `needssp`. A loop that needs
+  outlining must be in a function body. In a global initializer, call a
+  function that contains the loop.
+  For an owned `chunk_at` with a captured array and a simple path to the
+  bounds, `ChunkScope` emits one `gs_chunk_bounds` scan per array and
+  partition before a nonempty loop. Checking only adjacent pairs as each
+  iteration runs would miss a decrease at an index skipped by a branch.
+  The scan can abort before the first iteration (§11.3). `gs_chunk_at`
+  still checks the index at the call, and checks the whole partition
+  where evaluating the path early could itself trap. A nested SIMD loop
+  can have separate checks in the vector body and scalar tail.
+  `GenParFork`, at the loop's place in the enclosing function, evaluates
+  the range or the sequence view once, fills `struct gs_par_env_<fn>` with
+  it, the program instance (`gs_gl`) and the capture arguments in
+  `SigParams` order, and calls `gs_par_for(thunk, &env, lo, hi)` under `#if
+  GS_PAR`, else the thunk once over the whole range, between a flush and a
+  reload of every stack top and array count the forking function caches in
+  locals (`MarkFlush`, `MarkReload`, §6.10's marks): the body reads them from
+  memory as a callee does. The thunk sets
+  `gs_gl` and calls the body with the environment's members; for a
+  reduction it passes `&env.gs_red<k>[chunk]`, an accumulator per chunk
+  (`GS_PAR_MAXCHUNKS` of them) that the fork site sets to the operation's
+  identity for `gs_par_chunks(lo, hi)` chunks (`ReduceIdentity`: the
+  type's greatest or least value for `min` and `max`, an infinity for a
+  float's) and folds into the variable in chunk order after the join
+  (`ReduceFold`: `+` for the `-=` and `--` forms, whose chunks accumulate
+  the negated sum, and for `min` and `max` the compare `std`'s functions
+  make, the accumulated value first). A loop with a float reduction
+  (`CodeGen::BlockedLoop`) is outlined whether `par` or not: the fork cuts
+  the range into `min(n, GS_RED_BLOCKS)` blocks, the thunk's range is the
+  block indices, the environment carries the range's length and block
+  count and a `gs_blk<k>[GS_RED_BLOCKS]` array per float reduction set to
+  the identity, and the body walks each of its blocks' equal share in
+  `GS_RED_LANES` lanes, the variable's parameter replaced by a pointer at
+  the iteration's lane (`gs_lane<k>[gs_k]`), folding the lanes into the
+  block's value after the block, as the fork folds the blocks into the
+  variable after the join, in order. A `simd for` so outlined calls the
+  thunk on its own thread and needs no pool.
+* **The pool** (runtime_threads.h, `GS_PAR`, which is on in the runtime
+  object and in a standalone build of a program with a `par for`, and off
+  under TinyCC): `hardware_threads() - 2 - hardware_threads() / 16`
+  threads (the forker makes one more; a logical CPU and one per sixteen
+  stay idle, see below), or `GOOSE_THREADS - 1`, capped at
+  `GS_PAR_MAXCHUNKS - 1`, started at the first fork and joined at
+  `goose_exit` so the host can unload the library. One fork at a time
+  under `gs_pool.lock`: the forker writes the
+  job, bumps the generation with release, wakes the pool, runs chunk 0 and
+  waits for `done` to reach `chunks - 1`, spinning `GOOSE_SPIN` (10,000)
+  iterations before parking on a condition variable; a pool thread spins
+  and parks the same way for a new generation, takes the chunk of its
+  index, and counts itself done. The generation includes the number of
+  participating pool threads. A thread without a chunk can skip the fork
+  without reading a job the caller may already be replacing.
+  Chunks are static and contiguous, their
+  lengths differing by at most one (`gs_par_chunk`), one per thread and no
+  more than there are iterations. A thread-local `gs_inpar` marks a thread
+  inside a fork; a fork there, from a contained worker (`gs_contain`), or
+  while another program thread holds the lock, runs the whole range on the
+  caller, so there is no nested fork and nothing waits on the pool from
+  inside a task. Pool threads take the C runtime's default native stack
+  (the executable's reserve on Windows).
+* **Measured** on the development machine (16 cores, 32 logical CPUs,
+  clang-cl unless said). A fork and join of a 4096-element loop costs 3.4 µs
+  with the pool warm. A 1024x1024 Mandelbrot by rows (`par for y in H` with
+  `img.chunk(y, H)`) takes 8.5 ms against 95 ms in place, 15 ms with 16
+  threads and 27 ms with 8, the rows being uneven; `samples/23`'s 36 rows at
+  20,000 iterations take 2.9 ms against 19.5 ms in place and 3.5 ms through
+  the queue workers. The 16 passes of `bench/goose/blur_par.goose` at 2048
+  take 1.2-3.2 ms against 8.6 ms in place (MSVC: 3.4 against 10.6), the
+  spread being the memory system's: a sum or saxpy over 64M elements gains
+  nothing at all, bound by bandwidth on one thread already. Two pool lessons: an
+  atomic load spelled as a locked read-modify-write (`InterlockedOr64`) in
+  the spin loops made 31 spinners stall one another and the forker, 20x
+  under MSVC, so the waits poll with plain loads; and a pool of every
+  logical CPU made a tiny loop's fork cost a millisecond, since whatever
+  else the machine runs preempts a chunk's thread for a quantum, while 30
+  of 32 threads fork in 5 µs and lose nothing on the Mandelbrot, which is
+  why the default leaves CPUs idle. The `simd for` assertion alone took
+  `samples/22`'s eight blur passes from 10.8 ms to 0.2 ms: four `u8`
+  slices that clang would not otherwise vectorize across. The two numbers
+  set the rule the documentation gives: `par` for a loop with milliseconds
+  of work behind each fork, `simd` for a small hot loop.
+* **Tests.** `test/codegen/par_for_rules.goose` covers every owned form,
+  reductions, `simd` and nested loops; `test/threads/par_for_threads.goose`
+  forks over ranges large enough for every pool thread, and its `par-test`
+  marker has the runner run it again with `GOOSE_THREADS=1`;
+  `test/threads/par_for_reduce.goose` checks that a float reduction's bits
+  are the same from every loop kind and chunk count; the
+  `test/errors_tc/par_for_*.goose` fixtures hold one rejected rule each.
 
 ---
 
@@ -7041,7 +7525,10 @@ call sites*. In practice:
   a[i]; i++; }`, and the downward `while d > 0 { d--; a[d]; }`. The loop
   variable's `>= 0` and `<= len` invariants are inferred for a local counter
   whose every write is either an assignment of a provable value or a
-  `++`/`--`/`+= c`/`-= c` that cannot wrap;
+  `++`/`--`/`+= c`/`-= c` that cannot wrap. A step cannot wrap where a
+  constant bounds the counter, and where the facts place it below another
+  variable or a length by at least the step: `k < n` leaves room for `k +
+  1` whatever the `i64` `n` holds;
 * the same loops over an array that the body *grows*: a `push` never lowers a
   bound (`grow_during_loop` in `test/optimizer/bce.goose`);
 * a second index that a counted `for` loop steps by at most one per
@@ -7095,6 +7582,13 @@ call sites*. In practice:
 * a byte (or any value of a type narrower than 64 bits) read out of an
   array, a field or a call, used to index a table large enough for its
   type's range: `tab[s[i]]` into 256 entries, `tab[s[i] >> 2]` into 64;
+* a value read out of a `const` global array of integer literals, whose
+  contents bound it: `PERM[PERM[x & 255] + y]` into a table of 512 holding
+  0 to 255, for `y` in the same range. The bound is the hull of the
+  elements and zero;
+* a `var` bounded by a compound assignment, read as the assignment it
+  abbreviates: `i &= 255`, `i %= n`, `i >>= 3`, `i *= 2`, `i /= 4`, `i <<= 1`
+  bound `i` as `i = i & 255` and the rest do;
 * an index or slice bound that an earlier check on the same path already
   passed: `xs[k]` after `xs[k]`, `xs[i]` for `i in lo..hi` after
   `xs[lo..hi]`.

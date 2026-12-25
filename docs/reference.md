@@ -912,6 +912,8 @@ read the same way.
 | `.index_of(r, msg?) -> i64` | arrays of fixed-size elements | the index of the element `r` refers to; with a message, checked when provenance does not prove it |
 | `.range_index(s, msg?) -> i64` | the same | the start of a wholly contained slice; checked when provenance does not prove it |
 | `.check_length(n, msg?) -> i64` | grow-only, grow-shrink, fixed-size elements | validates a count against the data-stack reservation; returns it without changing the array |
+| `.chunk(k, n) -> T[:]` | every array kind and slices, fixed-size elements | the `k`-th of `n` contiguous runs covering the array, as a slice |
+| `.chunk_at(bounds, k) -> T[:]` | the same | the run `bounds[k]..bounds[k + 1]` of a non-decreasing `i64` bounds array, as a slice |
 
 Growth always supplies element values: there is no operation that exposes
 an uninitialized slot. Exceeding a limited array's capacity aborts; so does
@@ -927,6 +929,21 @@ allocates storage nor promises that an append fits the array's remaining space.
 Both checks apply in every build. A string literal as a last argument,
 `a.range_index(s, "msg")`, is the message a failed check aborts with instead
 of the runtime's own; the standard library's pools word theirs this way.
+`a.chunk(k, n)` cuts the array into `n` runs whose lengths differ by at
+most one, the longer ones first, and returns the `k`-th as a slice of the
+array, writable where the array is; `k` outside `0..n` aborts. Runs of
+distinct `k` never overlap and together cover the array, which is what makes
+them the unit of work of a `par for` ([section 22](#22-threads)). `a.chunk_at(bounds, k)`
+takes the partition from an `i64` array instead, as
+`a[bounds[k]..bounds[k + 1]]`. The whole bounds array must be non-decreasing
+with entries between zero and `a.len` inclusive, so distinct runs never
+overlap. Each call checks `k` and normally scans the entire partition.
+For a captured `a` and the loop index `k`, a nonempty `par for`, `simd for`
+or `par simd for` can scan the partition once at entry when `bounds` is
+a captured name or a simple struct field. Bad bounds can then abort even
+if a guard skips every call. Outside a marked loop, both methods are
+ordinary slicing. `for k in n { let part = a.chunk(k, n); ... }`
+walks an array in `n` pieces.
 `dst.move_from(src)` requires equal lengths and aborts before writing if they
 differ. It copies the original source values even when the slices overlap;
 the source is not cleared. Both operands are evaluated once, left to right.
@@ -3448,6 +3465,16 @@ order-independent. Spec §7.1.
   contents are as writable as its type allows. `var b: f64` makes a by-value
   parameter a reassignable local.
 * A parameter with no type is generic ([section 18](#18-generics-and-function-values)).
+* **`distinct`.** `out: distinct i64[:]` promises that no other argument
+  reaches any of the same storage for the duration of the call, even through
+  nested references or slices. Storing `out` into another argument's array
+  breaks this promise even temporarily. The compiler checks each call.
+  Where two arguments are the caller's own parameters, the caller must
+  declare one of them `distinct` as well. A `par for` or `simd for` body may then read
+  `src` beside the iteration's index while writing `out`
+  ([section 22](#22-threads)). Two parameters of different element types,
+  a `u8[:]` and an `i64[:]`, are two storages without it. The type must
+  hold a reference or slice.
 * A reference parameter, `n: i64&`, binds an lvalue of the pointee type
   without `&`. A slice parameter takes every array kind. A by-value
   non-fixed parameter, `xs: u8[>..]`, is constructed in the argument slot
@@ -3636,7 +3663,9 @@ AVX-512 on x86-64). At each call, the widest version the CPU has is
 chosen. It suits a function holding a hot loop the C compiler can
 vectorize: byte transforms, codecs, kernels over arrays. Every version computes the exact same result as the baseline without changing
 the program's output. A backend may ignore it, as the C backend does under
-compilers other than clang and under the in-process TinyCC backend.
+MSVC, on arm64 and under the in-process TinyCC backend. A function with a
+`simd for` in it has versions without being a `simd fn`
+([Parallel loops](#parallel-loops-par-for-and-simd-for)).
 The exception is `math`'s `mul_add(x, y, z)`: `x * y + z` rounded once
 where the code is built for FMA and twice where it is not. The AVX2 and
 AVX-512 versions round once, and the baseline rounds as its target does.
@@ -4368,7 +4397,10 @@ the builtin, as a local hides any function. Spec §12,
 
 ## 22. Threads
 
-There is no shared mutable memory. A worker is declared `thread_fn`, and
+Between programs there is no shared mutable memory; within one, a loop
+marked `par for` runs its independent iterations on a pool of threads over
+the program's own memory, under rules the compiler checks
+([Parallel loops](#parallel-loops-par-for-and-simd-for) below). A worker is declared `thread_fn`, and
 the compiler compiles it and everything it calls as a **separate program**
 with its own data stacks and its own copies of the globals it uses. Those
 copies are taken from the spawning program at the moment of the spawn. A
@@ -4474,6 +4506,155 @@ Stack overflow, `exit(code)`, and aborts on main's thread still end the
 program. A worker that a contained worker starts with `thread_spawn` is
 not contained. Files and other resources opened through `extern fn` stay
 open. Spec §11.2.
+
+### Parallel loops: `par for` and `simd for`
+
+A `for` whose iterations do not depend on one another can say so, and the
+compiler checks the claim and runs the iterations side by side:
+
+* `simd for i in n { ... }` runs them on the calling thread, a vector
+  register of iterations at a time. The compiler turns the body into SIMD
+  code itself, its `if`s, inner loops and calls included.
+* `par for i in n { ... }` runs them on the program's thread pool, in
+  contiguous runs, one per thread; the calling thread takes one too.
+* `par simd for i in n { ... }` does both: runs on threads, lanes within
+  each run.
+
+Every form of `for` takes the qualifiers. The qualifiers are permissions.
+`goose run` runs iterations on the calling thread without vectorization.
+`GOOSE_THREADS=1` keeps native loops on the calling thread and still
+allows SIMD. Float reductions keep their fixed grouping in either case.
+
+```goose
+import std;
+
+// Element by element, on lanes within threads. y is ys[i]: this iteration's.
+fn saxpy(ys: distinct f32[:], xs: const f32[:], a: f32) {
+    assert(xs.len == ys.len);
+    par simd for &y, i in ys { y = a * xs[i] + y; }
+}
+
+// A body with a loop of its own, which runs a different number of times
+// for each element.
+fn collatz(steps: i32[:]) {
+    simd for &s, i in steps {
+        var n = i + 1;
+        var k: i32 = 0;
+        while n != 1 {
+            if n % 2 == 0 { n /= 2; } else { n = 3 * n + 1; }
+            k += 1;
+        }
+        s = k;
+    }
+}
+
+// Keep the values above a threshold: each iteration fills its own chunk of
+// the output and reports how many, and the caller compacts.
+fn filter(vals: const i64[:], keep: distinct i64[:], counts: distinct i64[:], threshold: i64) {
+    assert(keep.len == vals.len);
+    par for k in counts.len {
+        let dst = keep.chunk(k, counts.len);     // this iteration's run of keep
+        var n = 0;
+        for v in vals.chunk(k, counts.len) { if v > threshold { dst[n] = v; n++; } }
+        counts[k] = n;                           // one element per iteration
+    }
+}
+
+// A float reduction: `reduce var` accepts a fixed order of accumulation
+// that is not the loop's, the same on every machine and thread count.
+fn mean(xs: const f64[:]) -> f64 {
+    reduce var total = 0.0;
+    par simd for x in xs { total += x; }
+    return total / xs.len;
+}
+
+fn main() {
+    var xs: f32[>..] = [1.0, 2.0, 3.0, 4.0];
+    var ys: f32[>..] = [1.0, 1.0, 1.0, 1.0];
+    saxpy(ys, xs, 2.0);
+    print(ys);
+
+    var steps: i32[>..] = [];
+    steps.resize(10, 0);
+    collatz(steps);
+    print(steps);
+
+    var vals: i64[>..] = [];
+    for i in 12 { vals.push((i * 7) % 11); }
+    var keep: i64[>..] = [];
+    keep.resize(vals.len, 0);
+    var counts: i64[>..] = [0, 0, 0, 0];
+    filter(vals, keep, counts, 5);
+    var kept: i64[>..] = [];
+    for n, k in counts { kept.append(keep.chunk(k, counts.len)[..n]); }
+    print(vals, " -> ", kept);
+
+    let fs: f64[] = [0.0, 1.0, 4.0, 9.0, 16.0, 25.0, 0.0, 36.0];
+    print(mean(fs));
+}
+```
+```
+[3.0, 5.0, 7.0, 9.0]
+[0, 1, 7, 2, 5, 8, 16, 3, 19, 6]
+[0, 7, 3, 10, 6, 2, 9, 5, 1, 8, 4, 0] -> [7, 10, 6, 9, 8]
+11.375
+```
+
+What makes iterations independent, with `i` the loop variable:
+
+* Everything the body captures, the enclosing function's variables and the
+  globals, is read-only in it, and in the functions it calls.
+* An iteration writes what it owns: the element a `for &x` binds, the
+  element `a[i]` of a captured array at the iteration's own index, a chunk
+  `a.chunk(i, n)` or `a.chunk_at(bounds, i)` of one
+  ([section 5](#5-the-array-family)), what lies inside those, and its own
+  locals. `a[i + 1]` is not owned, and the compiler says so where you
+  write to it.
+* An array the iterations write is read only at the iteration's index.
+  Two parameters of one element type might be the same array, so a
+  function that writes one and reads the other declares one of them
+  `distinct` ([Parameters](#parameters)), which every call is then
+  checked for. Two of different element types are two arrays, unless one
+  type holds values of the other (a `Rec[:]` beside an `i64[:]`, where a
+  `Rec` has an `i64` array in it) or one of them may be a `bytes_of` view,
+  which is the bytes of an array of any type.
+* A marked loop inside another is checked with its own index and as part
+  of the outer loop's body: it writes at its index only into what an
+  iteration of the outer loop owns, such as a chunk taken ahead of it
+  (`let row = out.chunk(j, h);`), the outer loop's `for &row` element or
+  `grid[j][i]`, and a reduction of its own on a variable from outside both
+  is the outer loop's too.
+* A captured `var` may be accumulated: an integer with `+=`, `-=`, `*=`,
+  `&=`, `|=`, `^=`, `++` or `--`, exactly; a float only if it is declared
+  `reduce var`, with `+=`, `-=` or `*=`, in a fixed order that is the same
+  everywhere but is not the loop's; and either as `x = min(x, e)` or
+  `x = max(x, e)`.
+* The body and what it calls do not print, use a queue, start or wait for
+  a worker, exit, or call an `extern fn` that is not declared `pure`
+  ([section 24](#24-calling-c-and-being-called-from-c)), and keep only
+  fixed-size locals. `assert` and the checks that abort are allowed.
+* No `return`, and no `break` out of the marked loop; `continue` ends the
+  iteration. Loops written inside the body break and continue as usual.
+* In a `simd for` body every call of a Goose function is inlined, and one
+  that cannot be is rejected: a `recursive` function, a `simd fn`, a call
+  dispatched over an enum's variants.
+
+`simd` costs nothing to enter and suits a loop of any size. It runs at the
+widest vector width the CPU has: a function with a `simd for` in it is
+built once per instruction set (SSE2, AVX2 and AVX-512 on x86-64), and
+each call picks, as for a [`simd fn`](#17-functions). `goose build --simd`
+narrows that to one instruction set, or to one and those above it
+([command line](command_line.md)). `par` hands work to
+other threads, which costs microseconds, so it is for a loop with a
+millisecond or more of work in it: the frame's worth of pixels, the scan
+of a million rows, the step of a simulation. The row, the inner loop and
+the loop of a few thousand additions are `simd` or plain, and lose nothing
+by it. A `par for` reached from inside another runs in place.
+
+[Parallel loops](parallel_loops.md) is the guide to all of this: what the
+compiler makes of a `simd for` body, what is fast, what to expect from
+different CPUs and C compilers, `goose --simd-report`, the thread pool and
+partitions, and a dozen programs that show the range. Spec §11.3.
 
 ---
 
@@ -4589,8 +4770,15 @@ Only types with a direct C representation may cross the boundary:
 
 Results are one scalar or flat fixed-size value, or nothing. Everything
 else (`varint`s, references inside structs, variable or resizable values
-by value, optionals) is rejected at the declaration. A parameter is as writable as its type allows, so a read-only argument needs
-it declared `const`. C must not keep a borrowed argument beyond the call. The
+by value, optionals) is rejected at the declaration. `extern pure fn`
+declares that the C function has no effect but its result: it writes
+nothing it is handed and nothing global, and does no input or output. The
+compiler takes the declarer's word for it, and that word is what lets the
+iterations of a `par for` call it ([section 22](#22-threads)); `math`'s
+functions are declared this way. `pure` goes directly before `fn` and is a
+name everywhere else. A parameter is as writable as its type allows, so a
+read-only argument needs it declared `const`. C must not keep a borrowed
+argument beyond the call. The
 program's own C goes in a sidecar `foo.build` beside `foo.goose`
 (`c_sources = ["impl.c"];`). A program run in-process (`goose run`) links
 only against the compiler itself, which supplies the C99 `<math.h>`
@@ -4756,8 +4944,8 @@ standard library, written in Goose under `stdlib/` and documented in
 | `src_file()`, `src_line()` | the call's file name and line; a default reports the call that omitted it | [21](#src_file-and-src_line) |
 
 The array members, `.len`, `.cap`, `.push`, `.append`, `.pop`, `.pop_n`,
-`.resize`, `.clear`, `.index_of`, `.range_index`, `.check_length`, `.move_from` are in
-[section 5](#members). The stdlib pool APIs and deprecated builtin operations
+`.resize`, `.clear`, `.index_of`, `.range_index`, `.check_length`, `.move_from`,
+`.chunk`, `.chunk_at` are in [section 5](#members). The stdlib pool APIs and deprecated builtin operations
 `.alloc_index`, `.alloc_ref`, `.free`, `.alloc_slice`, `.realloc_slice`,
 `.free_slice` are in [section 14](#14-reusable-pools).
 Spec §12.
@@ -4775,7 +4963,8 @@ varint i8 i16 i32 i64 u8 u16 u32 u64 f32 f64`.
 (after a `return` value), `upto` (after an unsigned type in a type),
 `inline`, `checkfree` and `trusted` (before `fn`, `recursive`, `simd` or
 `thread_fn`), `deprecated` (before the other function qualifiers, optionally
-followed by a string), `linear` (before a type), `fields`, `variants` and
+followed by a string), `linear` (before a type), `distinct` (before a
+parameter's type), `reduce` (before `var`), `fields`, `variants` and
 `types` (in a `const for` header),
 `has_default`, `same` and `holds_linear` (in a `const if` or `const assert`
 condition), `assert` (after `const`), `coro` (before `fn`), and in a

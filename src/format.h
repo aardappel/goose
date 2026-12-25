@@ -133,7 +133,7 @@ inline int Space(const Item &a, const Item &b) {
 inline bool Glues(string_view a, string_view b, string_view tail = {}) {
     auto s = cat(a, b, tail);
     try {
-        Lexer lx("", s.c_str());
+        Lexer lx("", s);
         if (lx.attr.data() != s.c_str() || lx.attr.size() != a.size()) return true;
         lx.Next();
         if (lx.attr.data() != s.c_str() + a.size() || lx.attr.size() != b.size()) return true;
@@ -222,7 +222,7 @@ inline vector<Item> Collect(const string &src, const vector<pair<const char *, u
             }
         }
     };
-    Lexer lex("", src.c_str());
+    Lexer lex("", src);
     for (;;) {
         gap(lex.prevend, lex.attr.data());
         if (lex.tok == T_EOF) break;
@@ -335,7 +335,7 @@ inline string Shift(string_view text, int delta, bool comment, int &applied) {
         // The value is the same, or the text stays as it was.
         try {
             auto before = string(text), after = s;
-            Lexer a("", before.c_str()), b("", after.c_str());
+            Lexer a("", before), b("", after);
             if (a.tok != T_STRLIT || b.tok != T_STRLIT || a.sval != b.sval ||
                 a.smultiline != b.smultiline || b.attr.size() != after.size())
                 return verbatim;
@@ -672,7 +672,7 @@ struct CheckTok {
 
 // The tokens of `src`, and its comments with each of their lines trimmed.
 inline void LexForCheck(const string &src, vector<CheckTok> &toks, vector<string> &comments) {
-    Lexer lex("", src.c_str());
+    Lexer lex("", src);
     auto scan = [&](const char *b, const char *e) {
         for (auto p = b; p < e;) {
             if (p[0] == '/' && (p[1] == '/' || p[1] == '*')) {

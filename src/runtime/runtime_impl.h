@@ -27,8 +27,10 @@ static const char *gs_errmsgs[] = {
     "slice not within this array",
     "slice pool span tree is corrupt",
     "resume of a coroutine that has finished",
-    "resume of a coroutine that is running, or whose frame is corrupt",
+    "resume of a corrupt coroutine frame",
     "a coroutine was resumed with an answer its yield does not accept",
+    "chunk index out of range",
+    "chunk_at bounds are not non-decreasing within the array",
 };
 
 /* Ends the process with `code`, its streams flushed: exit() and every
@@ -132,6 +134,32 @@ GS_API GS_NORETURN void gs_exit(int64_t code) {
 
 GS_API GS_NORETURN void gs_idxfail(int64_t i, int64_t n, const char *file, int line) {
     gs_failf(file, line, "index %lld out of bounds (length %lld)", (long long)i, (long long)n);
+}
+
+GS_API void gs_chunk(int64_t len, int64_t k, int64_t n, int64_t *lo, int64_t *hi,
+                     const char *file, int line) {
+    if (n <= 0 || k < 0 || k >= n) gs_abort(GS_E_CHUNK, file, line);
+    /* Run k starts after k runs of base elements and the first min(k, rem)
+       of the longer ones; no product of len and k, which could overflow. */
+    int64_t base = len / n, rem = len % n;
+    *lo = k * base + (k < rem ? k : rem);
+    *hi = *lo + base + (k < rem ? 1 : 0);
+}
+
+GS_API void gs_chunk_bounds(int64_t len, const gs_i64 *bounds, int64_t nbounds,
+                            const char *file, int line) {
+    if (nbounds < 2) return;  /* No valid k: the call itself checks that. */
+    if (bounds[0] < 0 || bounds[nbounds - 1] > len) gs_abort(GS_E_CHUNKBOUNDS, file, line);
+    for (int64_t i = 1; i < nbounds; i++)
+        if (bounds[i] < bounds[i - 1]) gs_abort(GS_E_CHUNKBOUNDS, file, line);
+}
+
+GS_API void gs_chunk_at(int64_t len, const gs_i64 *bounds, int64_t nbounds, int64_t k,
+                        int checked, int64_t *lo, int64_t *hi, const char *file, int line) {
+    if (k < 0 || k >= nbounds - 1) gs_abort(GS_E_CHUNK, file, line);
+    if (!checked) gs_chunk_bounds(len, bounds, nbounds, file, line);
+    *lo = bounds[k];
+    *hi = bounds[k + 1];
 }
 
 GS_API GS_NORETURN void gs_divfail(const char *file, int line) {
@@ -665,18 +693,19 @@ static GS_NORETURN void gs_end_fail(void) {
 /* The smallest a region gets before a refusal is fatal. */
 #define GS_REGION_MIN (1u << 20)
 
+static size_t gs_region_limit(size_t cap);  /* runtime_threads.h */
+
 /* A region of the size new ones currently get. Where the platform refuses
    one, every region from then on is half as large, in whole pages, down to
    GS_REGION_MIN: a smaller region is always safe, since the checks the
    compiler leaves out assume no more than GS_STACK_RESERVE bytes in a
    stack, and the guard gap behind a smaller one aborts growth that much
-   sooner. Workers racing through a refusal may each halve the size once
-   more than needed, or restore a larger one for a moment; it only ever
-   settles downward. */
+   sooner. A worker retrying a reservation observes any smaller limit
+   another worker has found in the meantime. */
 GS_API uint8_t *gs_reserve_region(gs_stack *stack) {
     if (gs_nregions >= gs_regions_cap)
         gs_panic("too many data stack regions");
-    size_t usable = gs_region_usable;
+    size_t usable = gs_region_limit(gs_region_reserve);
     uint8_t *p;
     for (;;) {
         p = gs_os_reserve(usable, usable + gs_region_gap);
@@ -684,7 +713,7 @@ GS_API uint8_t *gs_reserve_region(gs_stack *stack) {
         if (usable <= GS_REGION_MIN) gs_panic("cannot reserve data stack address space");
         usable /= 2;
         usable -= usable % gs_region_page;
-        gs_region_usable = usable;
+        usable = gs_region_limit(usable);
     }
     long i = gs_nregions;
     gs_regions[i].base = p;
@@ -1869,6 +1898,8 @@ GS_API void gs_rt_start(int argc, char **argv, uint64_t reserve, uint64_t gap,
         int64_t spare = total > (uint64_t)INT64_MAX ? INT64_MAX : (int64_t)total;
         spare -= mainregions;
         gs_thread_cap = spare > workerregions ? spare / workerregions : 1;
+    } else {
+        gs_thread_cap = INT64_MAX;
     }
     // Unbuffered stdout: output is never lost to an abort or a killed run,
     // and interleaves correctly with stderr diagnostics. Revisit if print

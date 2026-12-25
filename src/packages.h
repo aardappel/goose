@@ -22,6 +22,21 @@ inline string ForwardSlashes(string path) {
 }
 
 // `dir` absolute, with forward slashes and one trailing slash.
+// A path as the compiler names a file, absolute with forward slashes and
+// no `.` or `..` components, and the key two spellings of one file share:
+// the same, in lower case on Windows, whose file names are not case
+// sensitive.
+inline string CanonicalPath(const string &path) {
+    return ForwardSlashes(AbsolutePath(path));
+}
+inline string PathKey(const string &path) {
+    auto key = CanonicalPath(path);
+    #ifdef _WIN32
+        for (auto &c : key) c = (char)tolower((uint8_t)c);
+    #endif
+    return key;
+}
+
 inline string PackageDir(const string &dir) {
     auto abs = ForwardSlashes(AbsolutePath(dir));
     while (abs.size() > 1 && abs.back() == '/') abs.pop_back();
@@ -104,7 +119,7 @@ inline bool IsCommitHash(const string &ref) {
 // <ref> for the usual repository URL, and for any other URL (a file:// one,
 // a deeper path) GOOSE_HOME/pkg/<repo>-<hash of the URL>/<ref>, which keeps
 // the path short where Windows limits it. A commit is named by its first
-// twelve digits, a branch's slashes become underscores.
+// twelve digits.
 inline string GitCacheKey(const PackageSource &s) {
     auto key = s.url;
     if (auto p = key.find("://"); p != string::npos) key = key.substr(p + 3);
@@ -122,8 +137,24 @@ inline string GitCacheKey(const PackageSource &s) {
         for (auto &c : repo) if (!(isalnum((unsigned char)c) || c == '.' || c == '_' || c == '-')) c = '_';
         key = cat(repo.empty() ? "repo" : repo, "-", Hex8(s.url));
     }
-    auto ref = IsCommitHash(s.ref) ? s.ref.substr(0, 12) : s.ref;
-    for (auto &c : ref) if (c == '/' || c == '\\') c = '_';
+    if (IsCommitHash(s.ref)) return cat(key, "/", s.ref.substr(0, 12));
+    // Keep ordinary version tags readable. Escape separators, underscores
+    // (ambiguous in older caches), case distinctions and reserved suffixes
+    // so refs and the fetcher's own files never share a name.
+    string ref;
+    const char *hex = "0123456789abcdef";
+    for (size_t i = 0; i < s.ref.size(); i++) {
+        auto c = (unsigned char)s.ref[i];
+        if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' ||
+            (c == '.' && i + 1 < s.ref.size() && s.ref.compare(i, string::npos, ".tmp") &&
+             s.ref.compare(i, string::npos, ".lock"))) {
+            ref += (char)c;
+        } else {
+            ref += '~';
+            ref += hex[c >> 4];
+            ref += hex[c & 15];
+        }
+    }
     return cat(key, "/", ref);
 }
 

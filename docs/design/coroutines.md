@@ -247,7 +247,7 @@ Rust reached the same place: its 2014 runtime had green threads and
 [RFC 230][rfc230] removed them, for the cost of a stack per task and the
 mismatch with native code; `async`/`await` came five years later as a
 stackless design. The convenient model stays reachable *within* a bounded
-budget, as an opt-in "task with its own stacks" (§11.3's dynamic stacks),
+budget, as an opt-in "task with its own stacks" (§11.4's dynamic stacks),
 which is listed as future work in section 9, not as the feature.
 
 ### 2.4 Function values are inlined, so HOFs cost nothing to suspend through
@@ -870,13 +870,10 @@ fixed-size value:
   `result(f)` reads the results. Resuming a finished frame aborts
   ("resumed a finished coroutine"), as `pop` on an empty array does; the
   check is the tag's own `match`, so it costs nothing extra.
-* **Re-entry.** `resume` on a frame whose body is running (through an
-  alias, from inside its own body) is a logic error, not a safety error:
-  the inner resume reruns the segment after the last yield with the saved
-  locals, which are valid values of their types, and the outer run
-  overwrites them at its next yield. This is type-safe reuse in the sense
-  of §9.4. A debug build stores a "running" tag at entry and aborts on
-  re-entry; a release build does not pay the store.
+* **Re-entry.** A resume is a call. The recursion check rejects a
+  coroutine that resumes a frame of its own type, directly or through
+  what it calls (§7.16). A copy made while the body runs keeps the
+  frame's saved position, at the start or at its last yield.
 * **Abandonment.** A frame that is never resumed again costs nothing to
   drop: it owns no stack, there are no destructors (§4.1), and whatever it
   names in pools is the pools' to free. This is where Goose's lack of
@@ -1129,7 +1126,7 @@ Each part of section 4 had alternatives. The recommendation is marked.
 
 **6.1 Stackless (recommended) / stackful / dynamic stacks.** Stackless is
 forced (2.3). Stackful is ruled out by the data-stack model. *Dynamic
-stacks* (§11.3, a task owning a block of data stacks, switched by setting
+stacks* (§11.4, a task owning a block of data stacks, switched by setting
 `gs_stks`) would lift R1 for a bounded number of heavyweight tasks and is
 the community sketch's suggestion for later; it costs address space per
 task and a stack switch per resume, and it should be an opt-in on the
@@ -1359,10 +1356,10 @@ the relaxation of 6.4, by §3.9's values with self-relative references.
 5. **Tests.** A corpus entry per rule (each error message), the patrol and
    the echo loop as samples, a generator, a yielding block through std's
    HOFs, the R2 rejection of `exception::try` around a yield, a frame
-   through a queue, a
-   `from_bytes` of a frame pool, re-entry and finished-resume aborts in
-   debug, a wrong answer aborting at its resume with both locations, and a
-   `match` over a narrowed yield that needs no `_`.
+   through a queue, rejection of `from_bytes` of a frame pool and of
+   re-entry, an abort on resuming a finished frame, a wrong answer
+   aborting at its resume with both locations, and a `match` over a
+   narrowed yield that needs no `_`.
 6. **Networking track** (independent of 1 to 5, and a prerequisite for the
    server): sockets, nonblocking I/O and a readiness poll in `os` or a new
    `net` module as `extern fn`s over the runtime, portable (`poll`) first,
@@ -1553,9 +1550,6 @@ only those read before the next yield.
   that should accept read-only data is declared `const`, where a
   function's would be instantiated either way, and a `var` parameter is
   shared with the frame's owner, read back at every resume.
-* **Re-entry (4.10) cannot happen**: a body that could resume its own
-  frame is a recursion, which is rejected. The debug build's "running" tag
-  is unreachable.
 * **Step 2 of section 8** is still owed: the measurement against other
   languages' servers, which needs the networking track.
 
@@ -1575,7 +1569,7 @@ Spec and implementation sections referred to above:
 [§9.2 roots](../goose_spec.md#92-roots-and-the-depth-check),
 [§10.3 stack assignment](../goose_spec.md#103-stack-assignment-deterministic-recipe),
 [§11.2 concurrency](../goose_spec.md#112-concurrency),
-[§11.3 dynamic stacks](../goose_spec.md#113-dynamic-stacks-future);
+[§11.4 dynamic stacks](../goose_spec.md#114-dynamic-stacks-future);
 [implementation.md §3.11 recursion](../implementation.md#311-recursion),
 [§6.2 stack assignment](../implementation.md#62-stack-assignment),
 [§6.6 calls and `return from`](../implementation.md#66-calls-dispatch-function-values-return-from),

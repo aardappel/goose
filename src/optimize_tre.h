@@ -77,15 +77,16 @@ struct TailRecursion {
         return c && c->builtin < 0 && c->dispatch.empty() && c->spec == sp ? c : nullptr;
     }
 
-    // Enough of codegen's size classification to tell a reference that
-    // carries its stack (fat, §C.3) from a plain-pointer one.
-    static bool ReszType(TypeExpr *t) {
+    // Codegen caches fat references (§C.3) and root descriptors for the
+    // life of the frame. AliasTarget may even elide a copy of a parameter.
+    static bool CachedTarget(TypeExpr *t) {
         switch (t->kind) {
             case TY_ARRAY:   return t->arr->akind == A_GROW || t->arr->akind == A_GROWSHRINK;
-            case TY_STRUCT:  return !t->struc->inst || t->struc->inst->sclass == SC_RESIZABLE;
+            case TY_STRUCT:  return !t->struc->inst || t->struc->inst->sclass == SC_RESIZABLE ||
+                                    t->struc->inst->sclass == SC_ROOT;
             case TY_ENUM:    return t->enu->varmode &&
                                     (!t->enu->inst || t->enu->inst->varclass == SC_RESIZABLE);
-            case TY_VARIANT: return !t->var->adt || ReszType(t->var->adt);
+            case TY_VARIANT: return !t->var->adt || CachedTarget(t->var->adt);
             default:         return false;
         }
     }
@@ -98,7 +99,7 @@ struct TailRecursion {
         if (!t || p->captured) return false;
         if (Optimizer::ScalarType(t)) return true;
         return t->kind == TY_REF && t->ref->lenstorage < 0 && !p->reusable &&
-               !p->ref.reusable && !ReszType(t->ref->sub);
+               !p->ref.reusable && !CachedTarget(t->ref->sub);
     }
 
     // Safe to evaluate one step ahead of the call it followed: no abort, no
@@ -362,6 +363,7 @@ struct TailRecursion {
             return;
         }
         if (auto fi = Is<IfExpr>(n)) {
+            RwWalk(fi->cond);
             RwWalk(fi->thenb);
             if (fi->elseb) RwSlot(fi->elseb);
             return;
@@ -418,6 +420,7 @@ struct TailRecursion {
             // (§7.9); folding frames away would move where it lands.
             if (c->builtin < 0 && c->spec && c->spec->needs.count(sp)) return false;
             for (auto d : c->dispatch) if (d->needs.count(sp)) return false;
+            for (auto &fs : c->fmtspecs) if (fs.second->needs.count(sp)) return false;
         }
         RunChildren(n, [&](Node *ch) { ok = ok && Applicable(ch, selfcalls); });
         return ok;

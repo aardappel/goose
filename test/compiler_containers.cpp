@@ -117,6 +117,17 @@ template<int N> static void SmallVector() {
     assert(l.size() == 2 && l[1].a == 2 && l.back().a == 2);
     l = { { 3, nullptr } };
     assert(l.size() == 1 && l.front().a == 3);
+    if constexpr (SIZE_MAX > UINT32_MAX) {
+        auto large = (size_t)UINT32_MAX + 1;
+        for (bool resize : { false, true }) {
+            try {
+                if (resize) l.resize(large);
+                else l.reserve(large);
+                assert(false);
+            } catch (const length_error &) {}
+            assert(l.size() == 1 && l.front().a == 3);
+        }
+    }
 }
 
 static void FlatMap() {
@@ -204,6 +215,11 @@ static void FlatMap() {
     rm.reserve(1);
     auto rkept = &rm[key(0)];
     *rkept = 42;
+    try {
+        rm.reserve(SIZE_MAX / 2 + 1);
+        assert(false);
+    } catch (const length_error &) {}
+    assert(rm.size() == 1 && rm.find(key(0)) == rkept && *rkept == 42);
     rm.reserve(600);
     assert(rm.find(key(0)) == rkept && *rkept == 42);
     for (int i = 1; i < 600; i++) rm[key(i)] = i * 3;

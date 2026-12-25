@@ -58,6 +58,10 @@ fn optionals() {
     var slots: (linear Buf?)[>..<] = [];
     slots.push(buf_take(1));
     slots.push(null);
+    var one: (linear Buf?)[>..<] = [buf_take(2); 1];
+    var empty: (linear Buf?)[..2] = [null; 2];
+    slots.push(one.pop());
+    while empty.len > 0 { slots.push(empty.pop()); }
     buf_drop(take(slots[0]));
     while slots.len > 0 { buf_drop(slots.pop()); }
     print("optionals ", slots.len, " live ", live);

@@ -1,8 +1,8 @@
 // Goose compiler — build files: the compiler's settings file (GOOSE_HOME/
-// config) and, later, the sidecar beside a program or a package's entry
+// config) and the sidecar beside a program or a package's entry
 // (docs/design/packages.md §4.7). Read with the Goose lexer, so they look
 // like Goose: `//` comments, `key = value;`, strings, integers, true and
-// false, and `[a, b, c]` lists.
+// false, and lists of strings.
 #pragma once
 
 namespace goose {
@@ -12,7 +12,7 @@ struct BuildValue {
     string s;
     int64_t i = 0;
     bool b = false;
-    vector<BuildValue> list;
+    vector<string> list;
 };
 
 struct BuildFile {
@@ -45,21 +45,12 @@ struct BuildFile {
 
     // A list of strings; a single string counts as a list of one.
     vector<string> Strings(const string &key) const {
-        vector<string> out;
         auto v = Get(key);
-        if (!v) return out;
-        if (v->kind == BuildValue::STR) {
-            out.push_back(v->s);
-            return out;
-        }
+        if (!v) return {};
+        if (v->kind == BuildValue::STR) return { v->s };
         if (v->kind != BuildValue::LIST)
             throw CompileError { cat(path, ": ", key, " must be a list of strings") };
-        for (auto &e : v->list) {
-            if (e.kind != BuildValue::STR)
-                throw CompileError { cat(path, ": ", key, " must be a list of strings") };
-            out.push_back(e.s);
-        }
-        return out;
+        return v->list;
     }
 
     // Rejects a key outside `known`, naming the known ones.
@@ -73,13 +64,19 @@ struct BuildFile {
     }
 };
 
-inline BuildValue ParseBuildValue(Lexer &lex) {
+inline BuildValue ParseBuildValue(Lexer &lex, const string &key) {
+    auto readstring = [&] {
+        if (lex.sval.find('\0') != string::npos)
+            lex.Error("a build setting cannot contain a NUL character");
+        auto s = std::move(lex.sval);
+        lex.Next();
+        return s;
+    };
     BuildValue v;
     switch (lex.tok) {
         case T_STRLIT:
             v.kind = BuildValue::STR;
-            v.s = lex.sval;
-            lex.Next();
+            v.s = readstring();
             return v;
         case T_INTLIT:
             v.kind = BuildValue::INT;
@@ -96,7 +93,8 @@ inline BuildValue ParseBuildValue(Lexer &lex) {
             v.kind = BuildValue::LIST;
             lex.Next();
             while (lex.tok != T_RBRACKET) {
-                v.list.push_back(ParseBuildValue(lex));
+                if (lex.tok != T_STRLIT) lex.Error(cat(key, " must be a list of strings"));
+                v.list.push_back(readstring());
                 if (lex.tok == T_COMMA) lex.Next();
                 else if (lex.tok != T_RBRACKET) lex.Error("expected , or ] in a list");
             }
@@ -112,29 +110,32 @@ inline BuildValue ParseBuildValue(Lexer &lex) {
 inline BuildFile ParseBuildFile(const string &path, const string &source) {
     BuildFile bf;
     bf.path = path;
-    Lexer lex(path, source.c_str());
+    Lexer lex(path, source);
     while (lex.tok != T_EOF) {
         if (lex.tok != T_IDENT) lex.Error("expected a key (an identifier) at the start of an entry");
         string key(lex.attr);
+        if (bf.entries.count(key)) lex.Error(cat("the key ", key, " is given twice"));
         lex.Next();
         if (lex.tok != T_ASSIGN) lex.Error(cat("expected = after the key ", key));
         lex.Next();
-        auto value = ParseBuildValue(lex);
+        auto value = ParseBuildValue(lex, key);
         if (lex.tok != T_SEMI) lex.Error(cat("expected ; after the value of ", key));
         lex.Next();
-        if (bf.entries.count(key)) lex.Error(cat("the key ", key, " is given twice"));
-        bf.entries[key] = std::move(value);
-        bf.order.push_back(key);
+        bf.entries.emplace(key, std::move(value));
+        bf.order.push_back(std::move(key));
     }
     return bf;
 }
 
 // The build file at `path`, or none (an empty one) when there is no such
-// file. A file that does not parse is a CompileError.
+// file. A file that cannot be read or parsed is a CompileError.
 inline BuildFile LoadBuildFile(const string &path, bool &found) {
     string source;
     found = LoadSource(path, source);
     if (!found) {
+        std::error_code ec;
+        if (filesystem::exists(path, ec) || ec)
+            throw CompileError { cat("cannot read build file: ", path) };
         BuildFile bf;
         bf.path = path;
         return bf;

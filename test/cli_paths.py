@@ -91,6 +91,12 @@ def check_cli_paths(exe, cc, base, *, jit=False):
         code, text = run([exe, "check", root / "dots" / "here.goose"])
         require(code == 0, 'a package from "."', text)
 
+        # The same file by its relative path and by its absolute package path.
+        tc.write_text(root / "both.goose", 'import dots from "./dots";\nimport .dots.dots;\n'
+                      'fn main() { print(dots::seven()); }\n')
+        code, text = run([exe, "check", "both.goose"])
+        require(code == 0, "a module reached by two paths", text)
+
         # Rooted by its separator alone, as a path is on POSIX, or on Windows
         # on the current drive.
         header = root / "inc_probe.h"
