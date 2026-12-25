@@ -1315,7 +1315,7 @@ static string CompletionScript(const string &shell) {
         Append(s, "# goose completion bash: source this, or install it as\n"
                   "# ~/.local/share/bash-completion/completions/goose\n"
                   "_goose() {\n"
-                  "    local cur=${COMP_WORDS[COMP_CWORD]} verb= i opts\n"
+                  "    local cur=${COMP_WORDS[COMP_CWORD]} verb= i opts path\n"
                   "    for ((i = 1; i < COMP_CWORD; i++)); do\n"
                   "        case ${COMP_WORDS[i]} in -*) ;; *) verb=${COMP_WORDS[i]}; break ;; esac\n"
                   "    done\n"
@@ -1329,7 +1329,9 @@ static string CompletionScript(const string &shell) {
                   "    if [[ $cur == -* ]]; then COMPREPLY=($(compgen -W \"$opts\" -- \"$cur\")); return; fi\n"
                   "    COMPREPLY=()\n"
                   "    [[ -z $verb ]] && COMPREPLY=($(compgen -W \"", words(verbs), "\" -- \"$cur\"))\n"
-                  "    COMPREPLY+=($(compgen -f -X '!*.goose' -- \"$cur\") $(compgen -d -- \"$cur\"))\n"
+                  "    while IFS= read -r path; do COMPREPLY+=(\"$path\"); done < <(\n"
+                  "        compgen -f -X '!*.goose' -- \"$cur\"; compgen -d -- \"$cur\"\n"
+                  "    )\n"
                   "}\n"
                   "complete -o filenames -F _goose goose\n");
     } else if (shell == "zsh") {

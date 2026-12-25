@@ -2855,15 +2855,21 @@ def main():
                 if shell == "bash":
                     probe_dir = gendir / "completion_probe"
                     probe_dir.mkdir(parents=True, exist_ok=True)
-                    tc.write_text(probe_dir / "complete_me.goose", "fn main() {}\n")
-                    probe_sh = (f"source '{script}'; t() {{ COMP_WORDS=(\"$@\"); "
-                                "COMP_CWORD=$(( ${#COMP_WORDS[@]} - 1 )); COMPREPLY=(); _goose; "
-                                "echo \"${COMPREPLY[*]}\"; }; t goose bu; t goose build --dr; t goose complete_m")
-                    r2 = subprocess.run(["bash", "-c", probe_sh], capture_output=True, text=True,
-                                        cwd=probe_dir)
+                    for name in ("complete_me.goose", "spaced file.goose", "literal[ab].goose",
+                                 "literala.goose", "spaced file.txt"):
+                        (probe_dir / name).touch()
+                    (probe_dir / "spaced dir").mkdir(exist_ok=True)
+                    probe_sh = ('source "$1"; t() { COMP_WORDS=("$@"); '
+                                'COMP_CWORD=$(( ${#COMP_WORDS[@]} - 1 )); COMPREPLY=(); _goose; '
+                                'printf "%s\\n" "${COMPREPLY[@]}"; }; '
+                                't goose bu; t goose build --dr; t goose complete_m; '
+                                't goose run "spaced f"; t goose run "spaced d"; t goose run "literal["')
+                    r2 = subprocess.run(["bash", "-c", probe_sh, "_", str(script)], capture_output=True,
+                                        text=True, cwd=probe_dir)
                     lines = r2.stdout.splitlines()
-                    checks.append(("completion bash, run", lines == ["build", "--dry-run", "complete_me.goose"],
-                                   r2.stdout + r2.stderr))
+                    checks.append(("completion bash, run", r2.returncode == 0 and lines == [
+                        "build", "--dry-run", "complete_me.goose", "spaced file.goose", "spaced dir",
+                        "literal[ab].goose"], r2.stdout + r2.stderr))
                 else:
                     r2 = subprocess.run(["zsh", "-n", str(script)], capture_output=True, text=True)
                     checks.append(("completion zsh parses", r2.returncode == 0, r2.stderr))
