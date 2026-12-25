@@ -250,11 +250,16 @@ def check(args, out, seed):
     level = ["-O0", "-O1", "-O2"][seed % 3]
     base = run([args.exe, level, "--jit", "--no-bce", str(path)])
     if base is None:
-        return seed, "timeout", 0, 0
+        return seed, f"TIMEOUT {path}", 0, 0
     if base[0]:
-        return seed, "refused: " + next((l for l in base[2].splitlines() if "error" in l), ""), 0, 0
+        error = next((l for l in base[2].splitlines() if ": error:" in l), "")
+        if base[0] == 1 and error:
+            return seed, "refused: " + error, 0, 0
+        return seed, f"FAILED {path} without BCE (exit {base[0]}): {base[2]}", 0, 0
     lines = run([args.exe, level, "--check", "--bce-lines", str(path)])
-    loops = re.findall(r"^loop-line: .*?:\d+: (.*)$", lines[1] + lines[2], re.M) if lines else []
+    if lines is None or lines[0]:
+        return seed, f"FAILED {path} with --bce-lines: {lines and lines[2]}", 0, 0
+    loops = re.findall(r"^loop-line: .*?:\d+: (.*)$", lines[1] + lines[2], re.M)
     counts = sum(l == "independent" for l in loops), len(loops)
     runs = [("as it is", [args.exe, level, "--jit", str(path)]),
             ("reversed", [args.exe, level, "--jit", "--reverse-independent", str(path)])]

@@ -297,8 +297,10 @@ def main():
         results = list(pool.map(both, range(args.seed, args.seed + args.count)))
     for path, on, off in results:
         if on is None or off is None:
+            bad += 1
+            print(f"TIMEOUT {path}: with the pass {on}, without {off}")
             continue
-        if off[2] and not any("runtime error" in l for l in off[2]):
+        if on == off and off[0] == 1 and any(": error:" in l for l in off[2]):
             # A slice kept across a call that may shrink its array (§5.1).
             refused += 1
             if refused * 10 > args.count:
@@ -306,7 +308,7 @@ def main():
             continue
         ran += 1
         aborted += off[0] != 0
-        if on != off:
+        if on != off or (off[0] and not any("runtime error" in l for l in off[2])):
             bad += 1
             print(f"MISMATCH {path}: with the pass {on}, without {off}")
         else:
