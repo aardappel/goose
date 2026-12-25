@@ -1234,8 +1234,9 @@ var edges: NodeId[>..] = [];
     variable that a writable reference has been made to, and making one
     after a use that relied on a test is an error.
   * *Without a test*, `m as (uN in a)` converts, and aborts on null, which
-    is above every length, as on an index past the end. The message gives
-    null's number. Any other use of a value that may be null, as a number,
+    is at least the length, as on an index past the end. The message shows
+    the sentinel as an `i64` (`-1` for `u64`). Any other use of a value
+    that may be null, as a number,
     an index, a bound or an operand, is an error.
   * `==` and `!=` compare two optional indices of one array and width,
     or one with an index of that array of any width. Null equals only
