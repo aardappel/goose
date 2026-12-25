@@ -1613,19 +1613,21 @@ def main():
     # document shows, and a summary line last.
     def doc_examples(doc, outname):
         dargs = [sys.executable, str(tc.REPO_ROOT / "scripts" / "check_doc_examples.py"),
-                 str(tc.REPO_ROOT / "docs" / f"{doc}.md"), "--exe", str(exe),
+                 str(tc.REPO_ROOT / doc), "--exe", str(exe),
                  "--jobs", str(args.jobs), "--out-dir", str(gendir / outname)]
         if jit:
             dargs.append("--run")
         result = subprocess.run(dargs, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         lines = tc.decode(result.stdout).splitlines()
         if result.returncode == 0 and lines:
-            r.ok(f"{doc} examples: " + lines[-1])
+            r.ok(f"{Path(doc).stem} examples: " + lines[-1])
         else:
             r.say("\n".join(lines) if lines else "the checker printed nothing")
             r.local.out.failures += max(1, sum(line.startswith("FAIL ") for line in lines))
-    doc_examples_futures = [r.task(doc_examples, "reference", "doc_examples", alone=True),
-                            r.task(doc_examples, "parallel_loops", "doc_examples_parallel_loops",
+    doc_examples_futures = [r.task(doc_examples, "docs/reference.md", "doc_examples", alone=True),
+                            r.task(doc_examples, "docs/parallel_loops.md", "doc_examples_parallel_loops",
+                                   alone=True),
+                            r.task(doc_examples, "test/doc_example_annotations.md", "doc_example_annotations",
                                    alone=True)]
 
     # One level of category directories; nested syntax helpers and the modules

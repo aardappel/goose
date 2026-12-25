@@ -83,6 +83,49 @@ def read_blocks(path):
     return blocks
 
 
+def has_error_note(lines):
+    """A // error note must start a line comment after actual Goose code."""
+    depth = 0
+    raw = False
+    for line in lines:
+        code = False
+        i = 0
+        while i < len(line):
+            if depth:
+                if line.startswith("/*", i):
+                    depth += 1
+                    i += 2
+                elif line.startswith("*/", i):
+                    depth -= 1
+                    i += 2
+                else:
+                    i += 1
+            elif raw:
+                end = line.find('"""', i)
+                if end < 0:
+                    break
+                raw, code, i = False, True, end + 3
+            elif line.startswith("//", i):
+                if code and re.match(r"//\s*error\b", line[i:]):
+                    return True
+                break
+            elif line.startswith("/*", i):
+                depth, i = 1, i + 2
+            elif line.startswith('"""', i):
+                raw, code, i = True, True, i + 3
+            elif line[i] in ('"', "'"):
+                code = True
+                quote = line[i]
+                i += 1
+                while i < len(line) and line[i] != quote:
+                    i += 2 if line[i] == "\\" else 1
+                i += 1
+            else:
+                code = code or not line[i].isspace()
+                i += 1
+    return False
+
+
 class Checker:
     def __init__(self, goose, out_dir, run, verbose):
         self.goose, self.out_dir, self.run, self.verbose = goose, out_dir, run, verbose
@@ -101,7 +144,7 @@ class Checker:
         """One block's report: (lines to print, failures)."""
         start, body, expected, marker = block
         text = "\n".join(body) + "\n"
-        expect_error = any(not l.lstrip().startswith("//") and re.search(r"//\s*error", l) for l in body)
+        expect_error = has_error_note(body)
         has_main = re.search(r"^\s*fn main\(", text, re.M) is not None
         forms = [("as-is", text), ("std", "import std;\n" + text)]
         if not has_main:
