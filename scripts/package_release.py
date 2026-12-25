@@ -25,7 +25,9 @@ directory:
 Configure with -DGOOSE_BUILTIN_LIBS=all (or a subset) and build the configuration
 given here first. Files from this tree are the ones git tracks, so nothing a run
 left in samples/ or docs/ is shipped. If no packages are compiled in, the release
-will omit the pkg/ directory.
+will omit the pkg/ directory. The output is replaced on each run: choose a
+staging directory separate from the build and package sources and without
+any tracked checkout files.
 
   python scripts/package_release.py --build build --config Release --out dist/goose
 """
@@ -104,6 +106,19 @@ def under(path, root):
         return False
 
 
+def check_output(out, build, packages):
+    """Refuse to replace inputs, but allow an untracked staging tree in the checkout."""
+    if under(REPO_ROOT, out):
+        fail(f"--out {out} contains the source checkout")
+    for directory in (build, REPO_ROOT / ".git", REPO_ROOT / "third_party",
+                      *(srcdir for _, srcdir in packages)):
+        directory = directory.resolve()
+        if under(out, directory) or under(directory, out):
+            fail(f"--out {out} overlaps input directory {directory}")
+    if under(out, REPO_ROOT) and tracked(":(literal)" + out.relative_to(REPO_ROOT).as_posix()):
+        fail(f"--out {out} contains tracked source files")
+
+
 def package_libraries(name, rspdir, build, out):
     """Copies the libraries of the package's link closure that its build
     made into out/lib/ and writes its response files naming them there,
@@ -169,6 +184,8 @@ def main():
     exe = next((p for p in (build / args.config / exe_name, build / exe_name) if p.exists()), None)
     if not exe:
         fail(f"no {exe_name} under {build} for {args.config}")
+    packages = builtin_packages(build)
+    check_output(out, build, packages)
     if out.exists():
         shutil.rmtree(out)
     out.mkdir(parents=True)
@@ -179,7 +196,6 @@ def main():
         fail(f"{tcclib} is incomplete: build the compiler first")
     shutil.copytree(tcclib, out / "tcclib")
 
-    packages = builtin_packages(build)
     for name, srcdir in packages:
         pkgout = out / "pkg" / name
         package_sources(name, srcdir, pkgout)
