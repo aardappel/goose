@@ -539,8 +539,9 @@ fn make_heap<A>(xs: A&)                          // O(n) heapify
 
 Each instantiates only for array kinds that have the operations it uses
 (a grow-only array pops through the reference wherever nothing in the
-caller points into it, spec §5.1). A `[>..<]` is the expected heap and
-queue container; a limited `[..k]` inside a struct works too.
+caller points into it, spec §5.1). A `[>..<]` is the expected heap
+container; a limited `[..k]` inside a struct works too. For FIFO or
+double-ended queues the library now provides a [deque](../stdlib.md#deque).
 
 ### 4.8 Strings
 
