@@ -180,7 +180,8 @@ class Kernel:
         for name, kind, form, dist in self.params:
             anydist = any(p[3] for p in self.params)
             pool = [f"{kind.lower()}a", f"{kind.lower()}b", f"{kind.lower()}c"]
-            if kind == "i64" and not anydist:
+            # gi has SIZE + 4 elements. A fixed-size reference needs exactly SIZE.
+            if kind == "i64" and not anydist and "&" not in form:
                 pool.append("gi")
             free = [p for p in pool if p not in used]
             a = r.choice(free if anydist or r.random() < 0.6 else pool)
