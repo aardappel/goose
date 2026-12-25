@@ -1965,6 +1965,11 @@ def main():
             r.ok("claims report as JSON")
         else:
             r.fail("claims report as JSON", out + err)
+        code, out, err = r.goose("check", "--claims", "--diagnostics", "json", f)
+        if code != 0 or out.strip() != "[]" or "fn total  " not in err:
+            r.fail("claims with JSON diagnostics", out + err)
+        else:
+            r.ok("claims with JSON diagnostics")
     r.show_task(claims_report)
     # A shared partition is checked once before the fork or lane loop.
     # The worker uses that check at both calls and still checks each k.

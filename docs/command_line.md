@@ -236,8 +236,11 @@ standard library count through the calls to them and are not listed. "May
 abort no" does not cover running out of memory or stack, nor a C host that
 misuses an export, and an abort before `main`, in a global's initializer, is
 listed under no function. The report is about release builds; the overflow
-and range checks of `--debug` are not in it. `--claims-json` prints the same
-as JSON.
+and range checks of `--debug` are not in it.
+
+`--claims-json` prints the same report as JSON. Both forms go to stdout
+with `goose check`. When the program runs in the JIT or `--diagnostics json`
+reserves stdout for diagnostics, the report goes to stderr.
 
 ### 4.1. Browsing a library
 

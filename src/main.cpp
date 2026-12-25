@@ -1965,9 +1965,9 @@ int Main(int argc, char **argv) {
                         "--dump-file, --jit or program arguments\n");
         return 1;
     }
-    // The program shares stdout in JIT mode, and the diagnostics have it as
-    // JSON; progress goes to stderr then.
-    auto msgs = jit || jsondiag ? stderr : stdout;
+    // Reserve stdout for program output or JSON when either is requested.
+    auto msgs = jit || jsondiag || claimsjson ? stderr : stdout;
+    auto claimsout = (jit && !nocgen) || jsondiag ? stderr : stdout;
     // The file being compiled, the C file it goes to, if any, and the
     // --include headers as that C file names them.
     string filename, outfile;
@@ -2080,7 +2080,7 @@ int Main(int argc, char **argv) {
         if (specs) {
             string s;
             opt.DumpSpecs(s);
-            fputs(s.c_str(), stdout);
+            fputs(s.c_str(), claimsjson || jsondiag ? stderr : stdout);
         }
         if (stats) fprintf(msgs, "typechecked ok: %d specialization(s), %d struct/%d enum instance(s); "
                 "optimized -O%d: %d inlined, %d base case(s), %d folded, %d propagated, "
@@ -2163,7 +2163,7 @@ int Main(int argc, char **argv) {
         if (checkonly) return 0;
         if (claims) {
             Claims report(ast, bce, cg.abortlines);
-            fputs((claimsjson ? report.JsonText() : report.Text()).c_str(), stdout);
+            fputs((claimsjson ? report.JsonText() : report.Text()).c_str(), claimsout);
         }
         if (stacks) cg.StackReport(msgs, stackcfg);
         // The packages whose native parts the program needs, which a JIT
