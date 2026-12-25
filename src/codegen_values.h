@@ -1497,6 +1497,9 @@ inline bool CodeGen::Speculatable(Node *n, bool idxok, bool truth, int &budget) 
         auto vt = id->vdef ? id->vdef->type : nullptr;
         if (!vt) return false;
         if (truth && IsOptional(vt) && t && IsOptional(t)) return true;
+        // The index type of a narrowed read can itself be the proof of
+        // a subscript's bounds, and depend on the skipped null test.
+        if (IsIndexOpt(vt) && !IsIndexOpt(t)) return false;
         return scalar(t ? OperandT(t) : nullptr) &&
                (scalar(vt) || (IsPlainRef(vt) && scalar(vt->ref->sub)));
     }
