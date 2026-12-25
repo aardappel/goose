@@ -2845,6 +2845,7 @@ struct FnSpec {
     // recursive cycle in progress sees the member's effects so far.
     int effects = 0;
     set<FnSpec *> callees;      // Whose effects those include, for reports (Claims).
+    set<const FunVal *> blocks; // Blocks run in this body, including ones called by another block.
     set<VarDef *> outerwrites;
     // The variables outside its own activation that the body or a callee
     // names at all (TypeCheck::NoteOuterRead), a `const` global that holds

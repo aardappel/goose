@@ -4499,6 +4499,7 @@ inline Val TypeCheck::CheckFunValCall(Call *c, const FnValBind &fb, TypeExpr *ex
     Frame f;
     f.sf = writer;
     f.spec = CurRealFrame().spec;
+    if (f.spec) f.spec->blocks.insert(fv);
     f.lexspec = env;
     f.lexframe = fb.env ? LexFrame(fb.env) : 0;
     f.scopebase = (int)scopes.size();

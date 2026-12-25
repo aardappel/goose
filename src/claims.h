@@ -46,7 +46,7 @@ struct Claims {
     };
     map<SFunction *, Fn> fns;
     unordered_map<int, vector<SFunction *>> spans;   // Function bodies by file.
-    set<tuple<int, int, int>> keptbounds;            // The bounds checks kept, by position.
+    map<tuple<int, int, int>, set<string>> kept;     // Checks kept in blocks, by source position.
 
     // `abortlines`: where the C generated for a release build may abort
     // (CodeGen::LocArgs), which finds what no node here is known to check.
@@ -79,8 +79,12 @@ struct Claims {
             Line l { line, file, col };
             if (auto f = At(l, within)) Other(*f, l, kind.data());
         }
-        for (auto &[sf, f] : fns)
-            for (auto &[at, c] : f.checks) if (!c.proven) f.aborts.insert(c.kind);
+        for (auto &[sf, f] : fns) {
+            for (auto &[at, c] : f.checks) if (!c.proven) {
+                f.aborts.insert(c.kind);
+                kept[{ c.at.fileidx, c.at.line, c.at.col }].insert(c.kind);
+            }
+        }
         for (auto &[sf, f] : fns) Reach(f);
     }
 
@@ -119,13 +123,16 @@ struct Claims {
                 if (g && g != &f) f.below.insert(g->aborts.begin(), g->aborts.end());
             }
         }
-        for (auto sp : f.specs)
-            for (auto &[name, bind] : sp->fnvals) {
-                if (!bind.fv) continue;
-                auto l = bind.fv->line, e = bind.fv->end;
-                auto it = keptbounds.lower_bound({ l.fileidx, l.line, l.col });
-                f.boundsbelow = f.boundsbelow ||
-                                (it != keptbounds.end() && *it < tuple { e.fileidx, e.line, e.col });
+        // A block's checks belong to its writer, but each function that
+        // runs it can abort there too. The block may call another block
+        // from its lexical environment, outside the first block's span.
+        for (auto sp : seen)
+            for (auto block : sp->blocks) {
+                auto l = block->line, e = block->end;
+                if (At(l, nullptr) == &f) continue;
+                auto it = kept.lower_bound({ l.fileidx, l.line, l.col });
+                for (; it != kept.end() && it->first < tuple { e.fileidx, e.line, e.col }; ++it)
+                    f.below.insert(it->second.begin(), it->second.end());
             }
         for (auto &k : f.aborts) f.boundsbelow = f.boundsbelow || Bounds(k);
         for (auto &k : f.below) f.boundsbelow = f.boundsbelow || Bounds(k);
@@ -150,9 +157,8 @@ struct Claims {
             within = ib->sf;
         } else if (auto c = Is<Call>(n)) {
             Aborts(c, within);
-            Walk(c->fvbody, within);
         }
-        n->Children([&](Node *ch) { Walk(ch, within); });
+        RunChildren(n, [&](Node *ch) { Walk(ch, within); });
     }
 
     // An index of a compile-time constant that its array's size settles is
@@ -200,7 +206,6 @@ struct Claims {
         if (auto text = SourceText(n); text.size() > c.text.size()) c.text = text;
         if (proven) return;
         c.proven = false;
-        if (Bounds(kind)) keptbounds.insert({ n->line.fileidx, n->line.line, n->line.col });
         if (auto it = bce.whys.find(n); it != bce.whys.end()) c.whys.insert(it->second);
         if (auto ix = Is<Index>(n); ix && c.hint.empty()) c.hint = Hint(ix);
     }

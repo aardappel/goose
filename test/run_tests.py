@@ -1977,7 +1977,10 @@ def main():
                       "var larger: i64[..3] = [1, 2, 3];\nstruct Small { a: i64[..2] = larger }\n")
         probe = gendir / "claims_extra.goose"
         tc.write_text(probe, """import .claims_defaults;
+fn apply<F>(n: i64) { F(n); }
+fn forward<G>(n: i64) { apply(n) { G(it); }; }
 fn main() {
+    forward(3) { assert(it != 3); };
     var a: i64[..2] = [];
     a.push(3); a = larger;
     let b = Small {};
@@ -1990,7 +1993,9 @@ fn main() {
             fns = {fn["name"]: fn for fn in report["functions"]}
             good = (code == 0 and report["totals"]["checks"]["capacity"] == {"proven": 1, "total": 3}
                     and any(c.get("file", "").endswith("claims_defaults.goose")
-                            and c["line"] == 2 for c in fns["main"]["checks"]))
+                            and c["line"] == 2 for c in fns["main"]["checks"])
+                    and fns["apply"]["abortsInCalls"] == ["assert"]
+                    and fns["forward"]["abortsInCalls"] == ["assert"])
         except (ValueError, KeyError):
             good = False
         if good:
