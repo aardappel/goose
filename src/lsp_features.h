@@ -23,7 +23,7 @@ inline bool Locate(Workspace &ws, const Json &params, Located &loc, bool positio
     auto uri = JsonStr(td ? td->Get("uri") : nullptr);
     if (uri.empty()) return false;
     int fileidx;
-    if (!ws.Locate(PathKey(PathOfUri(uri)), loc.an, fileidx)) return false;
+    if (!ws.Locate(PathKeyOfUri(uri), loc.an, fileidx)) return false;
     loc.fi = &loc.an->files[(size_t)fileidx];
     if (position) {
         auto pos = params.Get("position");
@@ -2001,7 +2001,7 @@ inline const FnExtent *FnOfItem(Workspace &ws, const Json &params, Located &loc,
     auto uri = JsonStr(item ? item->Get("uri") : nullptr);
     if (!start || uri.empty()) return nullptr;
     int fileidx;
-    if (!ws.Locate(PathKey(PathOfUri(uri)), loc.an, fileidx)) return nullptr;
+    if (!ws.Locate(PathKeyOfUri(uri), loc.an, fileidx)) return nullptr;
     loc.fi = &loc.an->files[(size_t)fileidx];
     loc.offset = loc.fi->text.OffsetOfPosition(JsonInt(start->Get("line")), JsonInt(start->Get("character")));
     fns = FnExtents(*loc.an);
@@ -2827,7 +2827,7 @@ inline vector<TextChange> RangeChanges(string_view text, string_view formatted,
 inline int FormatDocument(Workspace &ws, const Json &params, JsonOut &j, string &error, bool ranged = false) {
     auto td = params.Get("textDocument");
     auto uri = JsonStr(td ? td->Get("uri") : nullptr);
-    auto it = ws.open.find(PathKey(PathOfUri(uri)));
+    auto it = ws.open.find(PathKeyOfUri(uri));
     if (uri.empty() || it == ws.open.end()) return 0;
     auto &text = it->second.text;
     vector<pair<size_t, size_t>> spans;

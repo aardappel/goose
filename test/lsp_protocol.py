@@ -20,6 +20,7 @@ encodings.goose and checks its columns are UTF-8 bytes where it offered
 those, else UTF-16 units. Each server is seen out. The row of
 docs/testing.md on this file has the details."""
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -1046,6 +1047,7 @@ def check_lsp_protocol(exe, base):
         raise RuntimeError(f"goose lsp exited with {code}:\n{tc.decode(two.p.stderr.read())}")
     check_buffer_imports(exe, base / "buffer_imports")
     check_import_completion(exe, base / "import_completion")
+    check_file_uris(exe, base / "file_uris", fail)
     check_position_encodings(exe, fixtures, fail)
     check_unchanged_and_checkfree(exe, base / "unchanged_and_checkfree", fail)
     check_shader_includes(exe, base / "shader_includes", fail)
@@ -1887,6 +1889,54 @@ def check_import_completion(exe, base):
         code = client.p.wait(timeout=30)
         if code != 0:
             raise RuntimeError(f"module completion server exited with {code}:\n{tc.decode(client.p.stderr.read())}")
+
+
+def check_file_uris(exe, base, fail):
+    """A localhost authority opens the real local workspace, and its URI
+    and the empty-authority URI name the same document."""
+    base.mkdir(parents=True, exist_ok=True)
+    main, helper = base / "main #%.goose", base / "helper.goose"
+    helper.write_text("namespace helper;\nfn twice(x: i64) -> i64 { x * 2 }\n", encoding="utf-8")
+    text = "import helper;\nfn main() { print(helper::twice(2)); }\n"
+    main.write_text(text, encoding="utf-8")
+    uri = uri_of(main)
+    local_uri = uri.replace("file://", "file://localhost", 1)
+    client = Client(exe, base)
+    try:
+        client.request("initialize", {"rootUri": uri_of(base).replace("file://", "file://localhost", 1),
+                                      "capabilities": {}})
+        client.send("initialized", {}, request=False)
+        client.send("textDocument/didOpen", {"textDocument": {
+            "uri": local_uri, "languageId": "goose", "version": 1, "text": text}}, request=False)
+        doc = {"textDocument": {"uri": local_uri}}
+        pos = {"line": 1, "character": text.splitlines()[1].index("twice")}
+        target = client.request("textDocument/definition", {**doc, "position": pos})
+        if not target or target["uri"].lower() != uri_of(helper).lower():
+            fail("localhost URI did not resolve the on-disk import", target)
+        errors = client.published.get(uri.lower())
+        if errors != []:
+            fail("localhost URI did not publish clean diagnostics for the local file", errors)
+        client.send("textDocument/didChange", {"textDocument": {"uri": uri, "version": 2},
+                    "contentChanges": [{"text": text.replace("twice", "missing")}]}, request=False)
+        changed = client.request("textDocument/definition", {**doc, "position": pos})
+        if changed:
+            fail("empty-authority URI did not update the localhost document", changed)
+        client.send("textDocument/didClose", doc, request=False)
+        if client.request("textDocument/documentSymbol", {"textDocument": {"uri": uri}}):
+            fail("localhost URI did not close the canonical document", uri)
+        if os.name != "nt":
+            remote_uri = uri.replace("file://", "file://remote.invalid", 1)
+            remote_doc = {"textDocument": {"uri": remote_uri}}
+            client.send("textDocument/didOpen", {"textDocument": {
+                "uri": remote_uri, "languageId": "goose", "version": 1, "text": "fn main() {}"}}, request=False)
+            if client.request("textDocument/documentSymbol", remote_doc):
+                fail("remote POSIX file URI unexpectedly opened as a local file", remote_uri)
+    finally:
+        client.request("shutdown", None)
+        client.send("exit", request=False)
+        code = client.p.wait(timeout=30)
+        if code != 0:
+            raise RuntimeError(f"file URI server exited with {code}:\n{tc.decode(client.p.stderr.read())}")
 
 
 def check_position_encodings(exe, fixtures, fail):
