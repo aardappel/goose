@@ -235,6 +235,26 @@ def check_git_packages(exe, base, *, jit):
         raise RuntimeError(f"goose fetch --update did not report the update:\n{out}{err}")
     expect(use_tag, "6")
 
+    # An initialized submodule's URL is cached in .git/config. Move its
+    # repo and record a commit only the new repo can serve.
+    moved_sub = base / "moved-subrepo"
+    run_git("clone", "-q", str(sub), str(moved_sub))
+    tc.write_text(moved_sub / "helper.goose", "namespace gitpkg;\nfn helper() -> i64 { 7 }\n")
+    run_git("commit", "-q", "-am", "new submodule revision", cwd=moved_sub)
+    moved_commit = run_git("rev-parse", "HEAD", cwd=moved_sub)
+    run_git("submodule", "set-url", "sub", moved_sub.as_uri())
+    run_git("-c", "protocol.file.allow=always", "submodule", "update", "-q", "--remote", "sub")
+    run_git("add", ".gitmodules", "sub")
+    run_git("commit", "-q", "-m", "move submodule")
+    run_git("tag", "-f", "v1", "HEAD")
+    run_git("fetch", "-q", "--tags", "--force", str(work), cwd=bare)
+    expect(use_tag, "6")
+    goose("fetch", "--update", use_tag)
+    if run_git("rev-parse", "HEAD", cwd=caches[0] / "sub") != moved_commit:
+        raise RuntimeError("the updated package did not check out the moved submodule commit")
+    expect(use_tag, "13")
+    goose("check", "--offline", use_tag)
+
     # A fetched package's deprecated calls are its authors' to change; a
     # pinned version builds without warnings the importing program cannot fix.
     mylib_source = base / "mylib-source"
