@@ -1977,9 +1977,14 @@ def main():
                       "var larger: i64[..3] = [1, 2, 3];\nstruct Small { a: i64[..2] = larger }\n")
         probe = gendir / "claims_extra.goose"
         tc.write_text(probe, """import .claims_defaults;
+recursive fn cycle(a: i32[>..<]&, add: bool) {
+    if add { a.push(2); cycle(a, false); } else { a.pop(); }
+}
 fn apply<F>(n: i64) { F(n); }
 fn forward<G>(n: i64) { apply(n) { G(it); }; }
 fn main() {
+    var t: i32[>..<] = [];
+    cycle(t, true);
     forward(3) { assert(it != 3); };
     var a: i64[..2] = [];
     a.push(3); a = larger;
@@ -1995,7 +2000,8 @@ fn main() {
                     and any(c.get("file", "").endswith("claims_defaults.goose")
                             and c["line"] == 2 for c in fns["main"]["checks"])
                     and fns["apply"]["abortsInCalls"] == ["assert"]
-                    and fns["forward"]["abortsInCalls"] == ["assert"])
+                    and fns["forward"]["abortsInCalls"] == ["assert"]
+                    and fns["cycle"]["resizes"] == ["a"] and not fns["cycle"]["grows"])
         except (ValueError, KeyError):
             good = False
         if good:

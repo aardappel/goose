@@ -80,6 +80,7 @@ struct Claims {
             if (auto f = At(l, within)) Other(*f, l, kind.data());
         }
         for (auto &[sf, f] : fns) {
+            for (auto &name : f.resizes) f.grows.erase(name);
             for (auto &[at, c] : f.checks) if (!c.proven) {
                 f.aborts.insert(c.kind);
                 kept[{ c.at.fileidx, c.at.line, c.at.col }].insert(c.kind);
@@ -431,9 +432,7 @@ struct Claims {
             vector<string> arrays;
             if (f->anyarray) arrays.push_back("may resize arrays the analysis cannot name");
             if (!f->resizes.empty()) arrays.push_back(cat("may resize ", Join(f->resizes)));
-            set<string> grows;
-            for (auto &g : f->grows) if (!f->resizes.count(g)) grows.insert(g);
-            if (!grows.empty()) arrays.push_back(cat("only grows ", Join(grows)));
+            if (!f->grows.empty()) arrays.push_back(cat("only grows ", Join(f->grows)));
             if (!f->compiled && f->takesref)
                 arrays.push_back("not summarized: every call of it is inlined");
             if (!arrays.empty()) Append(s, "  arrays    ", Join(arrays, "; "), "\n");
