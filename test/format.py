@@ -234,6 +234,29 @@ def check_cli(exe, root):
     expect("formats a dot-directory it is given", code == 1 and len(out.decode().splitlines()) == 1,
            f"exit {code}: {out}{err}")
 
+    # Failure to enter a nested directory is a walk error, not success.
+    if os.name == "posix":
+        nested = write("walk_error/nested/formatted.goose", tidy).parent
+        walk = nested.parent
+        code, out, err = run(exe, ["--check", walk])
+        expect("walks a readable nested directory", code == 0 and not out and not err,
+               f"exit {code}: {out}{err}")
+        perms = stat.S_IMODE(nested.stat().st_mode)
+        nested.chmod(0)
+        try:
+            # Privileged processes may still be able to list the directory.
+            # Only run the negative check if access really is denied.
+            try:
+                with os.scandir(nested) as entries:
+                    next(entries, None)
+            except PermissionError:
+                code, out, err = run(exe, ["--check", walk])
+                expect("walk with an unreadable nested directory",
+                       code == 2 and not out and f"cannot read the directory {walk}" in err,
+                       f"exit {code}: {out}{err}")
+        finally:
+            nested.chmod(perms)
+
     # A file that does not parse is left as it is, its errors printed, and
     # the others are formatted; an error wins over --check's 1.
     bad = write("errs/bad.goose", "fn f( {\n")
