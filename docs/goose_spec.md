@@ -1321,6 +1321,15 @@ but **uninitialized**. This is safe because no read path to uninitialized
 slots exists (§5.3), and cheap because the runtime commits skipped address
 ranges explicitly (Appendix C.4).
 
+An array or slice also constructs an array of another kind with the same
+element type: the destination gets its length and elements in a layout of
+its own. For a `b: i64[2]`, `let a: i64[>..] = b;` is valid, and so is
+`let a: i64[>..] = b + b;`, since an operator's result is a fixed array like
+any other (§6.1). Copying, moving and building in place follow the usual rules
+for the source and its destination (§§4.1, 4.3, 7.3), and relative references
+can rule out a change of kind (§§3.9, 5.2, 5.3). The length is checked as in
+§§3.3 and 5.3, and a `T[k]` is constructed this way only from a `T[k]`.
+
 While a value is being built in place in an array, nothing may grow that
 array, neither the expression being built nor a function it calls (§1.3(4)).
 Such a value is an element `push`ed into or allocated in the array that is
@@ -1473,8 +1482,8 @@ only by `.=`, §3.8):
 * whole resizable arrays (top of their stack), and values holding one as
   their tail (§3.4): assignable. Semantically this is clear-then-construct:
   the bump pointer resets to the array's element start and the new contents
-  are built in place (from an rvalue or `copy(x)`, §4.1), so the right-hand
-  side may not use the array (below);
+  are built in place (from an rvalue, `copy(x)` or a fixed-size value, §4.1),
+  so the right-hand side may not use the array (below);
 * limited arrays `[..k]`/`[..]`: assignable if the new length fits capacity;
 * fixed-mode ADT lvalues: assignable, including with a different variant;
 * **not** assignable: variable-class lvalues (`T[]` locals/fields/elements,
@@ -2856,10 +2865,11 @@ fn scaled(a: i32, b: i32 = 0, c: f32 = 1.0) -> f32 { ... }   // scaled(2) is sca
   function value of a function around it.
 * Overloading by parameter types is allowed, and resolution is static. The
   unique concrete exact match is chosen first, then a generic exact match,
-  then a match requiring coercion (array→slice §3.10; literal fit §3.1,
-  which includes an array literal's constants, §4.2; implicit widening
-  §6.3). A candidate's rank is its worst argument rank. Ties are errors;
-  there is no further tiebreaking by specificity or declaration order.
+  then a match requiring coercion (array→slice §3.10; an array constructed
+  from one of another kind or from a slice, §4.2; literal fit §3.1, which
+  includes an array literal's constants, §4.2; implicit widening §6.3). A
+  candidate's rank is its worst argument rank. Ties are errors; there is no
+  further tiebreaking by specificity or declaration order.
   A default does not count as an argument: when a call leaves some of a
   candidate's parameters to their defaults, the candidate ranks by the
   written arguments alone. So `f(a, b = 0)` beside `f(a)` makes every
@@ -2908,8 +2918,9 @@ one (`fn inc(n: i64&)` is called as `inc(n)`; `inc(&n)` means the same and
 draws a warning). A non-fixed lvalue argument binds by reference to a
 reference, slice or untyped parameter, and is an error for a by-value one.
 `f(copy(xs))` writes the copy out explicitly, and `f(make())` constructs
-the result in the parameter's slot (§4.3). Array→slice conversion at call
-sites (§3.10) is the only change of shape; it is cheap and never copies.
+the result in the parameter's slot (§4.3). An array of another kind, or a
+slice, constructs a by-value array parameter (§4.2). The only other change
+of shape is array→slice conversion (§3.10), which is cheap and never copies.
 For a by-value non-fixed parameter, the call site reserves the statically
 assigned stack region for the value and constructs the value there, and
 the callee owns it like any local. A parameter that the call leaves to its
