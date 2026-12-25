@@ -832,7 +832,7 @@ R"(  --stats               Print what the compile did: the declarations parsed,
   --stacks              Report the data stacks the program and each worker can
                         take, and the cap that puts on hardware_threads().
   --no-bce              Keep every bounds check.
-  --bce-lines           Report the bounds checks elided and kept on each line.
+  --bce-lines           Report bounds checks and loop independence by line.
   --simd level[+]       The instruction set a build's simd for loops and simd
                         fns are compiled for: sse2, avx2, avx512 or native
                         (this machine's). With a + after it, that set and the
