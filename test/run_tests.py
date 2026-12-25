@@ -1971,20 +1971,26 @@ def main():
         else:
             r.ok("claims with JSON diagnostics")
 
-        # A proven push and a checked assignment share a source line.
+        # Codegen checks an assignment even on a line with a proven push,
+        # and checks a field default in the function that uses it.
+        tc.write_text(gendir / "claims_defaults.goose",
+                      "var larger: i64[..3] = [1, 2, 3];\nstruct Small { a: i64[..2] = larger }\n")
         probe = gendir / "claims_extra.goose"
-        tc.write_text(probe, """var larger: i64[..3] = [1, 2, 3];
+        tc.write_text(probe, """import .claims_defaults;
 fn main() {
     var a: i64[..2] = [];
     a.push(3); a = larger;
-    print(a.len);
+    let b = Small {};
+    print(a.len, " ", b.a.len);
 }
 """)
         code, out, err = r.goose("check", "--claims-json", probe)
         try:
             report = json.loads(out)
             fns = {fn["name"]: fn for fn in report["functions"]}
-            good = (code == 0 and report["totals"]["checks"]["capacity"] == {"proven": 1, "total": 2})
+            good = (code == 0 and report["totals"]["checks"]["capacity"] == {"proven": 1, "total": 3}
+                    and any(c.get("file", "").endswith("claims_defaults.goose")
+                            and c["line"] == 2 for c in fns["main"]["checks"]))
         except (ValueError, KeyError):
             good = False
         if good:

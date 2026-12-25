@@ -75,12 +75,9 @@ struct Claims {
             e.independent = false;
             e.whys.insert(l.why);
         }
-        for (auto &[file, line, col, kind] : abortlines) {
-            Line l;
-            l.fileidx = file;
-            l.line = line;
-            l.col = col;
-            if (auto f = At(l, nullptr)) Other(*f, l, kind.data());
+        for (auto &[file, line, col, kind, within] : abortlines) {
+            Line l { line, file, col };
+            if (auto f = At(l, within)) Other(*f, l, kind.data());
         }
         for (auto &[sf, f] : fns)
             for (auto &[at, c] : f.checks) if (!c.proven) f.aborts.insert(c.kind);

@@ -358,9 +358,16 @@ struct CodeGen {
     // The same where a release build has no check to fail.
     string DebugLocArgs(Line l) { return cat(LocFile(l), ", ", LocLine(l)); }
     // Where a release build may abort, for the report on each function (Claims).
-    set<tuple<int, int, int, string_view>> abortlines;
+    bool reportaborts = false;
+    set<tuple<int, int, int, string_view, SFunction *>> abortlines;
     void MayAbort(Line l, const char *kind = AB_OTHER) {
-        abortlines.insert({ l.fileidx, l.line, l.col, kind });
+        if (!reportaborts || !l.line) return;
+        // A field default lies outside the function using it. Keep the
+        // enclosing body for checks with no function at their source position.
+        auto within = curspec ? curspec->sf : nullptr;
+        for (auto it = cscopes.rbegin(); it != cscopes.rend(); ++it)
+            if (it->ibsf) { within = it->ibsf; break; }
+        abortlines.insert({ l.fileidx, l.line, l.col, kind, within });
     }
     // What a call at l hands a callee that takes its caller's location.
     string CallerLoc(Line l) {
@@ -1987,12 +1994,14 @@ struct CodeGen {
     CodeGen(Ast &_ast, string_view runtime_ext_text,
             bool _norfcheck = false, bool _library = false, bool _sharedlibrary = false,
             int64_t _maxstacks = 0, bool _noelide = false, bool _linedirs = false,
-            bool _splitbuild = false, bool _spmdreport = false, bool checkonly = false)
+            bool _splitbuild = false, bool _spmdreport = false, bool checkonly = false,
+            bool _reportaborts = false)
         : ast(_ast), library(_library), sharedlibrary(_sharedlibrary),
           norfcheck(_norfcheck), noelide(_noelide), splitbuild(_splitbuild),
           linedirs(_linedirs), maxstacks(_maxstacks) {
         if (auto e = getenv("GOOSE_SPMD")) spmdon = *e != '0';
         spmdreport = _spmdreport;
+        reportaborts = _reportaborts;
         if (auto e = getenv("GOOSE_SPMD_REPORT")) spmdreport = spmdreport || (*e && *e != '0');
         if (auto e = getenv("GOOSE_SPMD_GUARD")) spmdguard = *e && *e != '0';
         if (auto e = getenv("GOOSE_SPMD_RANGES")) spmdranges = *e != '0';

@@ -238,6 +238,11 @@ misuses an export, and an abort before `main`, in a global's initializer, is
 listed under no function. The report is about release builds; the overflow
 and range checks of `--debug` are not in it.
 
+An inlined expression can lose the function that used a struct field
+default. Its check can then appear under the caller and the report can
+suggest `checkfree` for a function that fails verification. Declaring
+`checkfree` makes the compiler verify it.
+
 `--claims-json` prints the same report as JSON. Both forms go to stdout
 with `goose check`. When the program runs in the JIT or `--diagnostics json`
 reserves stdout for diagnostics, the report goes to stderr.

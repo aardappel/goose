@@ -5289,7 +5289,9 @@ others), and a new kind of abort therefore shows as `other` rather than not
 at all. The calls are those the typechecker propagated effects over
 (`FnSpec::callees`), since the optimizer leaves nothing of a call it
 unwrapped to an expression. They are followed by specialization: a function
-that takes a block reaches something else in each.
+that takes a block reaches something else in each. For a check outside
+any function's source span, `Claims::At` uses the enclosing function
+known to the walk or recorded by codegen.
 
 ---
 

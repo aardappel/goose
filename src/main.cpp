@@ -2159,7 +2159,7 @@ int Main(int argc, char **argv) {
             if (string_view(rf.name) == "runtime_ext.h") runtime_ext_text = rf.text;
         auto stackcfg = StackConfigOf(cdefines);
         CodeGen cg(ast, runtime_ext_text, norfcheck, library, shared,
-                   stackcfg.maxstacks, noelide, debuginfo, splitn > 1, simdreport, checkonly);
+                   stackcfg.maxstacks, noelide, debuginfo, splitn > 1, simdreport, checkonly, claims);
         if (checkonly) return 0;
         if (claims) {
             Claims report(ast, bce, cg.abortlines);
