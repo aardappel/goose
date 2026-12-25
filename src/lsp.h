@@ -310,10 +310,19 @@ inline int RunLsp(const string &exe, const vector<string> &args) {
             stdlib = args[++i];
             continue;
         }
+        if (args[i] == "--vendor-dir" && i + 1 < args.size() && package_vendor.dir.empty()) {
+            try {
+                package_vendor.Open(args[++i]);
+            } catch (CompileError &e) {
+                fprintf(stderr, "%s\n", e.msg.c_str());
+                return 1;
+            }
+            continue;
+        }
         // The one transport there is, which clients (vscode-languageclient
         // among them) name when they start a server on stdio.
         if (args[i] == "--stdio") continue;
-        fprintf(stderr, "goose lsp takes --probe, --stdio or --stdlib dir, not %s\n", args[i].c_str());
+        fprintf(stderr, "goose lsp takes --probe, --stdio, --stdlib dir or --vendor-dir dir, not %s\n", args[i].c_str());
         return 1;
     }
     SetBinaryStdio();

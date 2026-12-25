@@ -3384,6 +3384,18 @@ def main():
             r.fail("packages from git", str(e))
     r.show_task(git_packages)
 
+    def vendored_packages():
+        from packages_vendor import check_vendoring
+        try:
+            skipped = check_vendoring(exe, gendir, cc=cc, jit=jit)
+            if skipped:
+                r.say(f"skip vendored packages ({skipped})")
+            else:
+                r.ok("vendored packages: relocated offline build, submodule, source matching, failure cleanup")
+        except (RuntimeError, OSError, subprocess.TimeoutExpired) as e:
+            r.fail("vendored packages", str(e))
+    r.show_task(vendored_packages)
+
     def runtime_cache():
         from runtime_cache import check_runtime_cache
         try:

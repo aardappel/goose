@@ -93,6 +93,42 @@ missing, the error reports which one (`git` to fetch, `cmake` for CMake
 packages, or a C compiler for native code). A pure Goose program needs none of
 them.
 
+### Taking Git packages with the project
+
+`goose fetch` prepares one machine's cache. To build on **another machine**
+without Git, a network connection to the repositories, or a copy of that
+cache, export the resolved Git packages beside the program:
+
+```sh
+goose vendor app.goose -o vendor
+# Check in vendor/ or copy it along with the project, then on the other machine:
+goose build app.goose --vendor-dir vendor
+```
+
+No imports change. `--vendor-dir` resolves Git packages only from the
+specified directory, including blessed Git packages. A missing package or
+a URL/ref different from the root declaration is an error, even with a warm
+cache. The directory is never selected implicitly. The standard library,
+path packages, C compiler, native system libraries and anything a third-party
+CMake build itself downloads are not included.
+
+Each package directory contains its tracked files (including native sources
+and initialized, pinned submodules), not its Git metadata or untracked build
+products. A versioned `goose-vendor.json` records the normalized URL,
+declared ref and exact Git commit of each package. This is provenance, not
+a checksum of the copied files: review and version the bundle like other
+project sources. The export rejects dirty tracked files and paths containing backslashes or
+colons. A tracked symbolic link must be relative and resolve within its
+package. The exporting machine and the tool used to transport the bundle must
+support symbolic links if the packages contain them.
+
+The output directory must not exist; its parent must. By default it is
+`vendor` in the current working directory. For an update, generate a **new**
+directory with `goose vendor --update app.goose -o vendor-next`, review
+the diff, then replace the old copy yourself. `goose vendor --offline`
+exports already-fetched packages without fetching. Consuming a bundle
+never updates it.
+
 ## 3. A program with C of its own
 
 C that belongs to the program goes in a sidecar beside the root file,

@@ -23,6 +23,7 @@ add_executable(goose
     src/toolchain.h
     src/build.h
     src/packages.h
+    src/vendor.h
     src/json.h
     src/native.h
     src/lsp_rpc.h

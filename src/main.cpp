@@ -55,6 +55,7 @@
 #include "builtin.h"
 #include "build.h"
 #include "packages.h"
+#include "vendor.h"
 #include "native.h"
 #include "format.h"
 #include "lsp_rpc.h"
@@ -208,7 +209,7 @@ static Diagnostic ImportDiagnostic(const string &file, const Import &imp, const 
 // would have loaded: the names it would have declared are unknown where
 // they are used.
 void ParseProgram(Ast &ast, const string &rootpath, const vector<string> &stdlibdirs,
-                  const string &exedir, const SourceProvider &sources = {}) {
+                  const string &exedir, const SourceProvider &sources, VendorWriter *vendor) {
     auto available = [&](const string &path) {
         return (sources && sources(path)) || FileExists(path);
     };
@@ -224,6 +225,17 @@ void ParseProgram(Ast &ast, const string &rootpath, const vector<string> &stdlib
         return (int)ast.packages.size() - 1;
     };
     map<string, DeclaredPackage> declared;
+    map<string, string> originalroots;
+    auto rootof = [&](const PackageSource &src, const string &name) {
+        auto root = PackageRoot(src, name);
+        if (vendor) {
+            auto [it, first] = originalroots.emplace(PathKey(root), name);
+            if (!first) throw CompileError { cat("the packages ", it->second, " and ", name,
+                                                 " have the same root, ", root) };
+            if (!src.ispath) root = vendor->Add(src, name);
+        }
+        return root;
+    };
     // A package is its directory: every .goose file under its root is its
     // own, and its native part is built in a directory named by that root.
     // Two packages cannot share one; the program can share its root with one.
@@ -247,7 +259,8 @@ void ParseProgram(Ast &ast, const string &rootpath, const vector<string> &stdlib
         PackageSource src;
         src.text = be.source;
         string root;
-        if (builtin && PathExists(cat(builtindir, be.package, ".goose"))) {
+        if (builtin && ((!vendor && package_vendor.dir.empty()) || IsPathSource(be.source)) &&
+            PathExists(cat(builtindir, be.package, ".goose"))) {
             src.ispath = true;
             src.dir = root = builtindir;
         } else if (IsPathSource(be.source)) {
@@ -263,15 +276,15 @@ void ParseProgram(Ast &ast, const string &rootpath, const vector<string> &stdlib
             if (src.dir.empty())
                 throw CompileError { cat("cannot find the blessed package ", be.package,
                                          " at ", be.source, " of the source tree") };
-            root = PackageRoot(src, be.package);
+            root = rootof(src, be.package);
         } else {
             src = ParsePackageSource(cat(be.source, "@", be.ref), "");
-            root = PackageRoot(src, be.package);
+            root = rootof(src, be.package);
         }
         checkroot(be.package, root);
         ast.packages.push_back(Package { be.package, root, false });
         auto &p = ast.packages.back();
-        if (!src.ispath) p.cachekey = GitCacheKey(src);
+        if (!src.ispath) p.cachekey = package_vendor.CacheKey(src, be.package);
         if (builtin && root == builtindir) p.builtin = BuiltinIndex(builtin);
         LoadSidecar(p, false);
         declared.emplace(be.package, DeclaredPackage { src, (int)ast.packages.size() - 1, 0 });
@@ -319,10 +332,10 @@ void ParseProgram(Ast &ast, const string &rootpath, const vector<string> &stdlib
                     if (declared.count(imp.path))
                         throw CompileError { cat("the package ", imp.path, " is declared twice") };
                     auto src = ParsePackageSource(imp.source, rootdir);
-                    auto root = PackageRoot(src, imp.path);
+                    auto root = rootof(src, imp.path);
                     checkroot(imp.path, root);
                     ast.packages.push_back(Package { imp.path, root, false });
-                    if (!src.ispath) ast.packages.back().cachekey = GitCacheKey(src);
+                    if (!src.ispath) ast.packages.back().cachekey = package_vendor.CacheKey(src, imp.path);
                     LoadSidecar(ast.packages.back(), false);
                     declared.emplace(imp.path, DeclaredPackage { src, (int)ast.packages.size() - 1,
                                                                  imp.line.line });
@@ -820,6 +833,7 @@ R"(  --stats               Print what the compile did: the declarations parsed,
                         the --stats lines on stderr.
   --offline             Fetch nothing: a package that is not fetched is an
                         error at its import, which goose fetch resolves.
+  --vendor-dir dir      Read Git packages only from a goose vendor bundle.
   -D NAME[=VALUE]       Define a C macro in the generated program (or -DNAME).
   --stdlib dir          The standard library's directory (or GOOSE_STDLIB);
                         found from where goose is by default.
@@ -862,6 +876,7 @@ Commands:
   check      Parse and typecheck a program, and run nothing.
   doc        List a file's signatures or look up a declaration by name.
   fetch      Fetch the packages a program declares.
+  vendor     Copy the Git packages a program uses for offline builds.
   format     Rewrite Goose files in the standard layout.
   toolchain  Report the C compiler, cmake and git found, and GOOSE_HOME.
   version    Print the compiler's version (or --version).
@@ -962,17 +977,32 @@ main, fetches nothing and runs nothing.
 Options:
   --stdlib dir          The standard library's directory (or GOOSE_STDLIB).
   --offline             Already the default for doc.
+  --vendor-dir dir      Read Git packages only from this bundle.
   --color when          Color diagnostics: auto, always or never.
 )";
     if (topic == "fetch") return
-R"(usage: goose fetch [--update] file.goose
+R"(usage: goose fetch [--update | --vendor-dir dir] file.goose
 
 Fetches the packages the program declares from git into GOOSE_HOME, and
 compiles nothing. A run or a build fetches what is missing as well.
 
 Options:
+  --vendor-dir dir      Verify the imports against this bundle instead of fetching.
   --update              Fetch packages at a tag or branch again (a commit is
                         never fetched again).
+)";
+    if (topic == "vendor") return
+R"(usage: goose vendor file.goose [-o dir] [--offline | --update]
+
+Copy the resolved Git packages, including tracked native files and submodules,
+to a new directory. Copy it with the project and use --vendor-dir to build
+without Git or the original package cache. Path packages stay in place.
+
+Options:
+  -o dir                New output directory (default: vendor in the current directory).
+  --offline             Use only previously fetched checkouts.
+  --update              Refresh mutable refs before copying them.
+  --stdlib dir          The standard library to resolve imports against.
 )";
     if (topic == "format") return
 R"(usage: goose format [--check] file.goose|dir...
@@ -996,7 +1026,7 @@ Exit status:
                         or an option is wrong.
 )";
     if (topic == "lsp") return
-R"(usage: goose lsp [--stdio] [--stdlib dir]
+R"(usage: goose lsp [--stdio] [--stdlib dir] [--vendor-dir dir]
        goose lsp --probe
 
 Serves an editor over the Language Server Protocol, on stdin and stdout:
@@ -1014,6 +1044,7 @@ Options:
   --probe               Print the protocol version and exit.
   --stdio               Serve on stdin and stdout, as it does anyway.
   --stdlib dir          The standard library's directory (or GOOSE_STDLIB).
+  --vendor-dir dir      Read Git packages only from this bundle.
 )";
     if (topic == "toolchain") return
 R"(usage: goose toolchain [--cc name|path] [--json] [--refresh]
@@ -1231,7 +1262,7 @@ CodeGen::StackConfig StackConfigOf(const vector<string> &cdefines) {
 }
 
 // The commands, in the order the help lists them.
-static const char *const VERBS[] = { "run", "build", "check", "doc", "fetch", "format", "toolchain",
+static const char *const VERBS[] = { "run", "build", "check", "doc", "fetch", "vendor", "format", "toolchain",
                                      "version", "lsp", "completion", "help" };
 
 // The edit distance between two words, for the command a mistyped one meant.
@@ -1627,7 +1658,7 @@ int Main(int argc, char **argv) {
     if (verb == "lsp") return RunLsp(exe, vector<string>(argv + firstarg, argv + argc));
     if (verb == "format") return RunFormat(vector<string>(argv + firstarg, argv + argc));
     string outname, headername, stdlibdir, shaderfile, shadersource, dumpfile, depfile;
-    string docmodule, docsource;
+    string docmodule, docsource, vendordir, vendorout;
     auto dump = false, dumpdocs = false, tokens = false, parseonly = false, specs = false;
     auto nocgen = false;
     auto roundtrip = false, multitest = false;
@@ -1655,8 +1686,13 @@ int Main(int argc, char **argv) {
     vector<string> cdefines, progargs, includenames, files;
     for (int i = firstarg; i < argc; i++) {
         string arg = argv[i];
+        if (verb == "vendor" && !arg.empty() && arg[0] == '-' && arg != "-o" &&
+            arg != "--stdlib" && arg != "--update" && arg != "--offline") {
+            fprintf(stderr, "unknown option for goose vendor: %s (goose help vendor lists them)\n", arg.c_str());
+            return 1;
+        }
         if (verb == "doc" && !arg.empty() && arg[0] == '-' &&
-            arg != "--stdlib" && arg != "--offline" && arg != "--color") {
+            arg != "--stdlib" && arg != "--vendor-dir" && arg != "--offline" && arg != "--color") {
             fprintf(stderr, "unknown option for goose doc: %s (goose help doc lists them)\n", arg.c_str());
             return 1;
         }
@@ -1773,6 +1809,11 @@ int Main(int argc, char **argv) {
         else if (arg == "-O0") optlevel = 0;
         else if (arg == "-O1") optlevel = 1;
         else if (arg == "-O2") optlevel = 2;
+        else if (verb == "vendor" && arg == "-o" &&
+                 (!outname.empty() || i + 1 >= argc || !argv[i + 1][0] || argv[i + 1][0] == '-')) {
+            fprintf(stderr, "goose vendor -o takes one new directory, once\n");
+            return 1;
+        }
         else if (arg == "-o" && i + 1 < argc) outname = argv[++i];
         else if (arg == "--header" && i + 1 < argc) headername = argv[++i];
         else if (arg == "--depfile") {
@@ -1803,6 +1844,13 @@ int Main(int argc, char **argv) {
             stderrcolor = when == "always" ? StderrColor(true) : when == "auto" && StderrColor(false);
         }
         else if (arg == "--dry-run") dryrun = true;
+        else if (arg == "--vendor-dir") {
+            if (!vendordir.empty() || i + 1 >= argc || !argv[i + 1][0] || argv[i + 1][0] == '-') {
+                fprintf(stderr, "--vendor-dir takes one directory, once\n");
+                return 1;
+            }
+            vendordir = argv[++i];
+        }
         else if (arg == "--update") package_update = true;
         else if (arg == "--offline") package_nofetch = true;
         else if (arg == "--dump-docs") dumpdocs = true;
@@ -1815,6 +1863,10 @@ int Main(int argc, char **argv) {
             return 1;
         }
         else files.push_back(arg);
+    }
+    if (package_update && (!vendordir.empty() || (verb == "vendor" && package_nofetch))) {
+        fprintf(stderr, "--update cannot refresh packages in offline or vendored mode\n");
+        return 1;
     }
     if (dryrun && verb != "build") {
         fprintf(stderr, "--dry-run is an option of goose build\n");
@@ -1873,6 +1925,10 @@ int Main(int argc, char **argv) {
             docname = files.back();
             files.pop_back();
         }
+    } else if (verb == "vendor") {
+        vendorout = outname.empty() ? "vendor" : outname;
+        outname.clear();
+        parseonly = true;
     } else if (verb == "fetch") {
         // Parsing is what fetches: every package the root declares is
         // fetched as its entry is reached.
@@ -1981,10 +2037,24 @@ int Main(int argc, char **argv) {
             sources = [&](const string &path) -> const string * {
                 return path == filename ? &docsource : nullptr;
             };
-        ParseProgram(ast, filename, stdlibdirs, DirOf(exe), sources);
+        if (!vendordir.empty() && package_vendor.dir.empty()) package_vendor.Open(vendordir);
+        if (!package_vendor.dir.empty() && ast.embeddedinputs)
+            ast.embeddedinputs->insert(cat(package_vendor.dir, "goose-vendor.json"));
+        optional<VendorWriter> vendor;
+        if (verb == "vendor") {
+            auto dest = FileKey(vendorout), cache = FileKey(cat(GooseHome(), "/pkg"));
+            if (dest == cache || dest.starts_with(PackageDir(cache)))
+                throw CompileError { "the vendor directory must be outside the Git package cache" };
+            vendor.emplace(vendorout);
+        }
+        ParseProgram(ast, filename, stdlibdirs, DirOf(exe), sources, vendor ? &*vendor : nullptr);
         // The parser reported what it recovered from as it went; nothing
         // further is asked of a program with a syntax error.
         if (!ast.errors.empty()) return 1;
+        if (vendor) {
+            vendor->Finish();
+            return 0;
+        }
         if (verb == "doc") {
             auto s = DescribeApi(ast, docname, docmodule.empty() ? 0 : 1,
                                  !docmodule.empty());

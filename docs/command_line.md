@@ -38,6 +38,7 @@ goose file.goose [options] [-- program args...]
 | `goose build file.goose` | Build an executable, or with `--shared` a shared library, using a C compiler on this machine ([§3](#3-building-an-executable)). |
 | `goose check file.goose` | Parse and typecheck the program, and write and run nothing ([§4](#4-checking-a-program)). |
 | `goose doc file.goose [qualified-name]` | List signatures or read a declaration and its documentation ([§4.1](#41-browsing-a-library)). |
+| `goose vendor file.goose [-o dir]` | Export the Git packages to a new, portable directory ([§7](#7-packages)). |
 | `goose fetch file.goose` | Fetch the packages the program declares ([§7](#7-packages)). |
 | `goose format file.goose\|dir...` | Rewrite files in the standard layout ([§9](#9-formatting)). |
 | `goose toolchain` | Report the C compiler, cmake and git found, and `GOOSE_HOME` ([§11](#11-toolchain-version-help-and-completion)). |
@@ -263,6 +264,7 @@ These options have the same meaning for `goose run`, `goose build`,
 | `--color auto\|always\|never` | Whether errors and warnings are in color ([§6](#6-what-goose-prints)). |
 | `--diagnostics text\|json` | Print errors and warnings as text on stderr (the default), or as JSON on stdout ([§6](#6-what-goose-prints)). |
 | `--offline` | Fetch nothing: a package that is not fetched yet is an error at its import ([§7](#7-packages)). |
+| `--vendor-dir dir` | Resolve Git packages only from this directory; never fall back to fetching. Also accepted by `doc`, `fetch` and `lsp`. |
 | `--update` | Fetch the packages declared at a tag or branch again ([§7](#7-packages)). |
 | `--stdlib dir` | Where the standard library is ([§12](#12-environment-and-files)). |
 | `--cc name\|path` | The C compiler for anything that needs one ([§3](#3-building-an-executable)). |
@@ -354,6 +356,11 @@ goose fetch app.goose               # fetch what app.goose declares, and compile
 goose fetch --update app.goose      # fetch packages at a tag or a branch again
 goose run --offline app.goose       # fetch nothing; a package not fetched is an error
 ```
+
+To prepare a different machine, copy the project and a bundle created by
+`goose vendor app.goose -o vendor`, then use
+`goose check app.goose --vendor-dir vendor` (or `run` / `build`).
+See [taking Git packages with the project](packages.md#taking-git-packages-with-the-project).
 
 `goose fetch` makes a later session work without a network. A package
 pinned to a commit is never fetched again. One pinned to a tag or a branch

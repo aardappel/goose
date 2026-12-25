@@ -11,7 +11,7 @@ namespace goose {
 // In main.cpp.
 vector<string> StdlibDirs(const string &stdlibdir, const string &exe);
 void ParseProgram(Ast &ast, const string &rootpath, const vector<string> &stdlibdirs,
-                  const string &exedir, const SourceProvider &sources);
+                  const string &exedir, const SourceProvider &sources, VendorWriter *vendor = nullptr);
 int RunOnCompilerStack(const function<int()> &fn);
 
 struct Document {

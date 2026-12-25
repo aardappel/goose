@@ -313,6 +313,15 @@ CMake: code from the repository runs on the machine at build time, as with
 every language's build scripts. Pinning a commit hash protects against a
 tag being moved to a different commit.
 
+For a build that cannot rely on the same package cache, `goose vendor`
+exports Git sources and their pinned submodules into an explicitly selected
+source directory. The program's imports remain authoritative: resolution
+checks the original URL and ref against the bundle's manifest, without
+consulting the network or ordinary Git cache. Native products stay under
+`GOOSE_HOME/build/pkg/vendor/<root hash>/<commit>/<toolchain>`, separate
+from the fetched checkout and other bundles. See the
+[user guide](../packages.md#taking-git-packages-with-the-project).
+
 ### 4.7 Layout and the sidecar
 
 A library repository, minimally:
@@ -805,7 +814,7 @@ until the new one covers it.
   `goose version`; a build from a branch reports that it is a branch build.
   Nothing is hand-assigned and no tag is needed.
 * **Transitive dependencies** on request (§4.3), a lockfile if branch refs
-  turn out to be used in anger, `goose vendor`.
+  turn out to be used in anger.
 * **Fetching without git** (GitHub tarballs over HTTPS), and prebuilt
   package binaries, when building for three platforms times the
   configurations is worth the effort. `goose.h` repeats layouts codegen

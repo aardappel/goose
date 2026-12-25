@@ -348,6 +348,59 @@ inline string FetchPackage(const PackageSource &s, const string &name) {
     return dir + "/";
 }
 
+// An explicitly selected bundle replaces only Git checkouts. Keep comparing the
+// original URL and ref: an entry with the right name is not enough.
+struct VendoredPackage { string url, ref, commit; };
+struct VendorDirectory {
+    string dir;
+    map<string, VendoredPackage> packages;
+
+    void Open(const string &path) {
+        string text;
+        auto file = cat(PackageDir(path), "goose-vendor.json");
+        if (!LoadFile(file, text)) throw CompileError { cat("cannot read vendor manifest: ", file) };
+        try {
+            auto json = ParseJson(text);
+            auto version = json.Get("version"), rows = json.Get("packages");
+            if (!version || version->kind != Json::NUMBER || version->num != 1 ||
+                !rows || rows->kind != Json::ARRAY)
+                throw CompileError { "expected vendor manifest version 1 and a packages array" };
+            map<string, VendoredPackage> entries;
+            for (auto &r : rows->arr) {
+                auto name = r.Str("name");
+                VendoredPackage v { r.Str("url"), r.Str("ref"), r.Str("commit") };
+                if (name.empty() || !IsIdentStart(name[0]) ||
+                    !all_of(name.begin(), name.end(), IsIdentCont) || v.url.empty() || v.ref.empty() ||
+                    (v.commit.size() != 40 && v.commit.size() != 64) ||
+                    !all_of(v.commit.begin(), v.commit.end(), [](unsigned char c) { return isxdigit(c); }))
+                    throw CompileError { "invalid vendor package entry" };
+                if (!entries.emplace(name, std::move(v)).second)
+                    throw CompileError { cat("duplicate vendor package: ", name) };
+            }
+            packages = std::move(entries);
+            dir = PackageDir(path);
+        } catch (CompileError &e) {
+            throw CompileError { cat(file, ": ", e.msg) };
+        }
+    }
+
+    string Root(const PackageSource &s, const string &name) const {
+        auto it = packages.find(name);
+        if (it == packages.end())
+            throw CompileError { cat("package ", name, " is missing from vendor directory ", dir) };
+        if (it->second.url != s.url || it->second.ref != s.ref)
+            throw CompileError { cat("vendored ", name, " is from ", it->second.url, "@",
+                                     it->second.ref, ", not ", s.url, "@", s.ref) };
+        return cat(dir, name, "/");
+    }
+
+    string CacheKey(const PackageSource &s, const string &name) const {
+        return dir.empty() ? GitCacheKey(s)
+                           : cat("vendor/", Hex8(PathKey(cat(dir, name))), "/", packages.at(name).commit);
+    }
+};
+inline VendorDirectory package_vendor;
+
 // The root directory of the package `name` from `source`: the directory
 // itself for a path, the checkout in the cache for a git source; either
 // must hold `<name>.goose`.
@@ -360,7 +413,7 @@ inline string PackageRoot(const PackageSource &source, const string &name) {
                                      " is not a directory (", source.dir, ")") };
         dir = source.dir;
     } else {
-        dir = FetchPackage(source, name);
+        dir = package_vendor.dir.empty() ? FetchPackage(source, name) : package_vendor.Root(source, name);
     }
     if (!PathExists(cat(dir, name, ".goose")))
         throw CompileError { cat("the package ", name, " at ", dir, " has no ", name, ".goose") };
