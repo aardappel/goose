@@ -119,7 +119,7 @@ class Kernel:
         elif seq < 0.35:
             name, kind = r.choice([a for a in self.arrays if a[1] != "P"])
             head = f"for e{self.n}, {iv} in {name}[..12] {{"
-            scalars.append(f"e{self.n}")
+            scalars.append(f"e{self.n}" if kind == "i64" else f"(e{self.n} as i64)")
         for s in range(r.randint(1, 3)):
             what = r.randint(0, 9)
             if what <= 1:
