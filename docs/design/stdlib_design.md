@@ -1108,9 +1108,9 @@ These operations can be expressed using existing functions and short loops:
 * `lines`: `each_split(s, '\n')` plus `trim`. (`words` is in §4.8, because
   `each_split(s, ' ')` keeps the empty parts that repeated spaces leave, and
   a command line wants them dropped.)
-* Multiple-resizable containers (a deque, an owning string dictionary): the
-  language now supports their state through `root struct` (spec §3.4); the
-  library APIs remain to be designed. See §5.3.
+* An owning string dictionary: the language now supports multiple-resizable
+  state through `root struct` (spec §3.4); its API remains to be designed. See
+  §5.3. The [deque](../stdlib.md#deque) uses one grow-shrink array instead.
 * Binary serialization: Goose data is already its own serialized form
   (`bench/design.md`); `read_file` into a `u8[>..]` and spec TODO 16's
   whole-region copy are the way to do it, and typed `read_u32_le`-style

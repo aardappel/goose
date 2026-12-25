@@ -6,6 +6,7 @@
 - [std](#std)
 - [exception](#exception)
 - [dictionary](#dictionary)
+- [deque](#deque)
 - [slot_pool](#slot_pool)
 - [slice_pool](#slice_pool)
 - [vec](#vec)
@@ -28,8 +29,8 @@
 
 </details>
 
-The standard library has twenty-two modules under `stdlib/`: `std`,
-`dictionary`, `slot_pool`, `slice_pool`, `vec`, `mat`, `quat`, `math`, `os`, `path`, `time`, `ffi`, `binary`,
+The standard library has twenty-three modules under `stdlib/`: `std`,
+`dictionary`, `deque`, `slot_pool`, `slice_pool`, `vec`, `mat`, `quat`, `math`, `os`, `path`, `time`, `ffi`, `binary`,
 `base64`, `csv`, `json`, `regex`, `audio`, `gfx`, `physics`, `ui`, and `exception`.
 Import each module by name,
 for example `import std;`. The compiler locates the library in its source
@@ -110,7 +111,7 @@ reference is stored back into re-encodes it. For a
   `T` the reference type. `stable_sort` sorts an array of `in pool` links,
   but its temporary array cannot hold copies of self-relative links (spec
   §3.9).
-* The `std`, `dictionary`, `slot_pool`, `slice_pool`, `vec`, `mat`, `quat`, `math`, and `os` names are global;
+* The `std`, `dictionary`, `deque`, `slot_pool`, `slice_pool`, `vec`, `mat`, `quat`, `math`, and `os` names are global;
   `path`, `time`, `ffi`, `binary`, `base64`, `csv`, `json`, `regex`, `audio`, `gfx`,
   `physics`, `ui` and `exception` use their own namespaces, and so do the
   helpers `std` and `json` read and write float text with, in `float_text`,
@@ -419,8 +420,8 @@ fn heap_pop<A>(xs: A&) -> T
 fn make_heap<A>(xs: A&)                         // O(n)
 ```
 
-A `[>..<]` is the natural heap and queue container; a limited `[..k]` field
-works as well.
+A `[>..<]` is the natural heap container; a limited `[..k]` field works as
+well. For a FIFO or double-ended queue, use [`deque`](#deque).
 
 The heap is binary, with the children of `i` at `2i + 1` and `2i + 2`. Its
 sifts move a hole instead of swapping elements. The element being placed
@@ -687,6 +688,51 @@ let c = owner.get(7);
 owner.insert(7, cells[4]);       // cells[3] is unchanged, and c still refers to it
 if c { c.v += 1; }
 ```
+
+## deque
+
+`import deque;` provides a double-ended queue. Use it for a worklist, sliding
+window, or a breadth-first search where queued items should occupy space
+proportional to the peak frontier, not to the number ever enqueued.
+
+```goose
+import deque;
+
+fn main() {
+    var pending = deque<i64> {};
+    pending.push_back(10);     // ordinary work joins the back
+    pending.push_back(20);
+    pending.push_front(30);    // urgent work goes first
+    while pending.count != 0 { print(pending.pop_front()); }
+}
+// 30
+// 10
+// 20
+```
+
+| Operation | Behavior |
+|---|---|
+| `q.count` | Number of live elements (read-only). |
+| `q.push_front(v)`, `q.push_back(v)` | Copy a value onto the given end. |
+| `q.pop_front()`, `q.pop_back()` | Remove and return that end's value. Abort if empty. |
+| `q.at(i)` | Read the value at logical index `i` from the front. Abort unless `0 <= i < q.count`. |
+| `let a, b = q.as_slices();` | Two writable slices, in order; either can be empty. |
+| `q.clear()` | Empty the queue and shrink its backing array to length zero. |
+
+The backing array is a ring. Pops, indexed reads, and obtaining the slices
+take O(1); pushes take amortized O(1), copying the ring when it fills.
+Pops reuse slots without shrinking; the array length stays below twice the
+peak live count until cleared. A fixed-width stream therefore needs no more
+queue storage after the initial fill. Do not set `count` or use the
+implementation fields `head` and `slots` directly.
+
+Elements must be fixed-size and normally copyable; no default value is
+required. Popping a record copies the record; popping a reference returns
+the stored reference, not a copy of its pointee. For linear or self-relative
+values, queue a suitable index into a separately owned pool instead.
+Treat slices as views of the *current* elements: consume them before
+structurally changing or clearing the queue, because later operations can
+reuse their slots. To modify a value in place, write through these views.
 
 ## Migrating from reusable
 
