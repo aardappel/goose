@@ -2619,12 +2619,20 @@ struct Spmd {
 #if GS_SPMD
 #if defined(__x86_64__) || defined(_M_X64)
 #include <immintrin.h>
+/* The intrinsic backend's byte vectors already are __m256i / __m512i.
+   Native MSVC does not allow C casts to these aggregate types. Only
+   the vector-extension backend needs to reinterpret the register. */
+#if GS_SPMD_INTRIN
+#define GS_VLUT16_AS(T, x) (x)
+#else
+#define GS_VLUT16_AS(T, x) ((T)(x))
+#endif
 #define GS_VLUT16_256(p, n, i, m) \
-    ((GS_V(u8, 8))_mm256_shuffle_epi8(_mm256_broadcastsi128_si256( \
-        _mm_loadu_si128((const __m128i *)(const void *)(p))), (__m256i)(i)))
+    GS_VLUT16_AS(GS_V(u8, 8), _mm256_shuffle_epi8(_mm256_broadcastsi128_si256( \
+        _mm_loadu_si128((const __m128i *)(const void *)(p))), GS_VLUT16_AS(__m256i, i)))
 #define GS_VLUT16_512(p, n, i, m) \
-    ((GS_V(u8, 8))_mm512_shuffle_epi8(_mm512_broadcast_i32x4( \
-        _mm_loadu_si128((const __m128i *)(const void *)(p))), (__m512i)(i)))
+    GS_VLUT16_AS(GS_V(u8, 8), _mm512_shuffle_epi8(_mm512_broadcast_i32x4( \
+        _mm_loadu_si128((const __m128i *)(const void *)(p))), GS_VLUT16_AS(__m512i, i)))
 #define GS_VLUT16_128(p, n, i, m) gs_vgather(u8, 8, p, n, u8, i, m)
 #define gs_vlut16(p, n, i, m) GS_CAT(GS_VLUT16_, GS_VBITS)(p, n, i, m)
 #else
