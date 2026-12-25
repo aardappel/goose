@@ -675,7 +675,10 @@ different, well-typed slot. Bind such references in their own block, or use
   `dictionary<u8[:], V>` (two locals of one scope, or a global pool); keys
   are slices into the pool. A `root struct` can now own both components in
   one declaration (spec §3.4); an ordinary packed struct still cannot.
-  An interner built on this idiom is a candidate for a later module.
+  The dictionary module’s `string_interner` packages this idiom for byte
+  strings: its dictionary maps read-only arena slices to insertion IDs and an
+  array of end offsets maps each ID back to its spelling. Both arenas only grow;
+  callers never have to keep their input alive.
 * Insertion order: `dictionary` does not keep it. Where order matters, store
   values in the user's own `[>..]` and keep indices in the dictionary, which
   is what `lru.goose` does.

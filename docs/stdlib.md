@@ -668,6 +668,43 @@ require it (§9.5). A dictionary holding writable slices can use
 `dictionary<u8[:], V>`, whether the underlying buffer is bound with `let`
 or `var`.
 
+### Interning string keys
+
+When the caller reuses its input buffer, a borrowed slice is not a persistent
+key. In the same module (`import dictionary;`), `string_interner` owns one
+copy of each distinct byte string and assigns it a dense `i64` ID:
+
+```goose
+var names = string_interner {};
+var line: u8[>..] = [];
+line.append("depth");
+let id = names.intern(line);     // 0; does not retain line
+line.clear();
+line.append("width");
+names.intern(line);              // 1
+print(names.resolve(id));        // depth
+```
+
+| Operation | Result |
+|---|---|
+| `names.intern(s)` | Existing ID for equal bytes, or the next ID starting at zero. |
+| `names.lookup(s)` | ID, or `-1` without inserting. |
+| `names.resolve(id)` | Read-only `const u8[:]` view; aborts if `id` is negative or at least `names.count()`. |
+| `names.count()` | Number of distinct spellings. |
+
+The arena and its end offsets grow only; resolving an ID does not copy the
+string, and the view stays valid across further insertions. IDs are local to
+the owner: the same number can name another spelling in another interner.
+Neither IDs nor views should be used to recover a spelling after its owner
+goes out of scope. Empty strings, embedded zeros and non-UTF-8 bytes are
+ordinary keys; equality does not normalize text. There is no deletion or
+eviction. Scope the owner to the lifetime of the symbol table, and bound
+untrusted input if the set of distinct names may grow without limit. Treat
+its fields as implementation details. The [interactive calculator](../samples/17_calc.goose)
+uses these IDs to index a separate array of variable values.
+
+### Reference values
+
 A value can be a reference if it is optional: `Cell?`, or a link into a
 pool such as `Cell&<u32 in cells>?`. The unused slots hold `default<V>()`,
 which a non-optional reference does not have. `insert` over an existing key
