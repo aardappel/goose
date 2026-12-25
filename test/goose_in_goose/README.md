@@ -35,8 +35,10 @@ selected native C compiler and profile:
    that executable.
 3. Stage 2 compiles the sources into stage 3, which is also built and linked.
 4. Stage-2 and stage-3 C must be byte-identical. Stage 2 checks its own
-   sources while stage 3 is emitted and built. The fixed point makes stage 2
-   the same compiler as stage 3.
+   sources while stage 3 is emitted and built. It also accepts an index
+   into an initialized table and rejects a conversion before initialization,
+   a shrink in a global initializer and a zero-filled struct holding an id.
+   Each check runs in its own process.
 5. When TinyCC is available, the real compiler also executes the Goose-written
    compiler through its JIT. Its emitted C must match the native bootstrap.
 

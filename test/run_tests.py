@@ -1374,6 +1374,8 @@ class Runner:
                 ("index", owner + index + main, ""),
                 ("early", index + owner + main, "uninitialized global"),
                 ("shrink", owner + index + "let x = a.pop();\n" + main, "cannot shrink a grow-only array"),
+                ("default", owner + index + "struct S { id: Id }\nfn main() { let s = default<S>(); }\n",
+                 "cannot zero-fill an index type"),
             ]:
                 probe = log.parent / f"{case}.goose"
                 tc.write_text(probe, program)

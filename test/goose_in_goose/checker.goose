@@ -689,6 +689,19 @@ fn check_return(n: MaybeNode, raw: Value, spec: SpecId, token: TokenId) {
     ctx.specializations[spec].result_inexact = ctx.specializations[spec].result_inexact || v.inexact;
 }
 
+// The emitter zero-fills default<T>(). Zero need not name an element of
+// an index type's array, even when the index is part of a larger value.
+recursive fn contains_index(ty: TypeId) -> bool {
+    let t = ctx.types[ty];
+    if t.kind == T_ARRAY && t.flags == 0 && t.count > 0 { return contains_index(the_type(t.element)); }
+    var f = t.first.past;
+    while f > 0 {
+        if contains_index(ctx.fielddefs[f - 1].ty) { return true; }
+        f = ctx.fielddefs[f - 1].next.past;
+    }
+    return is_index(ty);
+}
+
 recursive fn check_call(n: NodeId, scope: ScopeId) -> Value {
     let callee = the_node(ctx.nodes[n].a);
     let token = ctx.nodes[n].token;
@@ -750,7 +763,8 @@ recursive fn check_call(n: NodeId, scope: ScopeId) -> Value {
     if !member && (name == "assert" || name == "abort" || name == "exit" || name == "copy" || name == "default") {
         if name == "default" {
             let t = first_child(callee); if t.past == 0 { error_at(token, "default requires a type argument"); }
-            let ty = resolve_type(the_node(t), scope); if is_index(ty) { error_at(token, "an index type has no default value"); }
+            let ty = resolve_type(the_node(t), scope);
+            if contains_index(ty) { error_at(token, "cannot zero-fill an index type"); }
             ctx.nodes[n].builtin = 27; return Value { ty: ty };
         }
         if child_count(n) != 1 { error_at(token, "builtin takes one argument"); }
