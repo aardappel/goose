@@ -818,6 +818,38 @@ The cost is that zeroed memory is not null. Defaults are built, with a fill of
   the stack reservation with the element size, and refuses to compile where
   there is room for more. The default of 2 GB has none for any element type.
 
+**Testing the sign instead.** The whole top bit could mean null, as an `i32`
+below 0 or as a sign test of the `u32`, for half of the indices. On x64 that
+buys nothing where the index is then used. `test eax, eax; js` replaces
+`cmp eax, -1; je`, two instructions either way. Small C loops were timed both
+ways with clang 20, gcc 13 and MSVC 14.44 on a Ryzen 9950X3D:
+
+| | Sign test, against `== 0xFFFFFFFF` |
+|---|---|
+| List walks, recursive tree sum | the same: up to 4% either way |
+| Search in a binary tree | no consistent difference (below) |
+| Counting the non-nulls, clang | 1.2x as fast |
+| Counting the non-nulls, gcc | 0.87x as fast |
+| Counting the non-nulls, MSVC | 3.5x as fast: it vectorizes only this form |
+
+gcc's tree search was up to a quarter faster with the sign test, but from the
+loop it laid out around it. Exchanging only the test instruction in the
+assembly moved the search by 3 to 15%, and not always in favor of the sign. Two
+copies of the same code differed by up to 29%. Counting is the one kind of loop
+where the test matters, and it never uses an index. Storing an `i32` gains
+nothing over the sign test, and in MSVC's loops that index it costs 10 to 20%.
+
+On ARM64 the sign test is one instruction, `tbnz`, where the comparison is
+`cmn` and `b.eq`. That is not timed.
+
+The test can change without the type changing. An array of at most 2^31
+elements has no index with the top bit set, so its null is the only negative
+value of a `u32 in? a`. This holds for every grow-only array in the default
+reservation of 2 GB. The generated C could test the sign for those arrays and
+compare for larger ones, with the same `#if` that checks the limit above. No
+index is lost and no stored value differs, so it can wait for an ARM64 timing
+that shows it pays.
+
 ### 11.4 Conversions, equality and the rest
 
 * **From `uN in a`**, of the same or a narrower width: implicit, no code.
@@ -960,6 +992,7 @@ Left out, in the order they seem worth adding:
 * `match m { null => ..., n => ... }`.
 * A `simd for` gets no special treatment: a null test is a comparison like any
   other. Its speed is not measured.
+* A sign test for null on ARM64 (§11.3), once it is timed.
 * `goose_in_goose` moved to it.
 
 ## 12. Open questions
