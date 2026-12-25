@@ -2045,6 +2045,8 @@ int Main(int argc, char **argv) {
             auto dest = FileKey(vendorout), cache = FileKey(cat(GooseHome(), "/pkg"));
             if (dest == cache || dest.starts_with(PackageDir(cache)))
                 throw CompileError { "the vendor directory must be outside the Git package cache" };
+            if (cache.starts_with(PackageDir(dest)))
+                throw CompileError { "the vendor directory must not contain the Git package cache" };
             vendor.emplace(vendorout);
         }
         ParseProgram(ast, filename, stdlibdirs, DirOf(exe), sources, vendor ? &*vendor : nullptr);

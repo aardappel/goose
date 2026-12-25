@@ -351,6 +351,19 @@ inline string FetchPackage(const PackageSource &s, const string &name) {
 // An explicitly selected bundle replaces only Git checkouts. Keep comparing the
 // original URL and ref: an entry with the right name is not enough.
 struct VendoredPackage { string url, ref, commit; };
+
+// A full commit pin and the exact revision recorded for it must agree.
+// Short refs may also be tag names. A 40-digit abbreviation in a SHA-256
+// checkout is consistent only if it is a prefix of the longer object ID.
+inline void CheckVendorPin(const string &name, const string &ref, const string &commit) {
+    if ((ref.size() != 40 && !(ref.size() == 64 && commit.size() == 64)) ||
+        !all_of(ref.begin(), ref.end(), [](unsigned char c) { return isxdigit(c); })) return;
+    if (ref.size() > commit.size() || !equal(ref.begin(), ref.end(), commit.begin(),
+            [](unsigned char a, unsigned char b) { return tolower(a) == tolower(b); }))
+        throw CompileError { cat("the vendored commit ", commit, " for ", name,
+                                 " does not match its commit pin ", ref) };
+}
+
 struct VendorDirectory {
     string dir;
     map<string, VendoredPackage> packages;
@@ -374,6 +387,7 @@ struct VendorDirectory {
                     (v.commit.size() != 40 && v.commit.size() != 64) ||
                     !all_of(v.commit.begin(), v.commit.end(), [](unsigned char c) { return isxdigit(c); }))
                     throw CompileError { "invalid vendor package entry" };
+                CheckVendorPin(name, v.ref, v.commit);
                 if (!entries.emplace(name, std::move(v)).second)
                     throw CompileError { cat("duplicate vendor package: ", name) };
             }

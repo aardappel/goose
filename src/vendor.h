@@ -105,6 +105,7 @@ struct VendorWriter {
         FileLock lock(dir + ".lock", cat("waiting for another goose fetching the package ", name));
         vector<filesystem::path> links;
         auto commit = VendorCheckout(git, dir, dest, links);
+        CheckVendorPin(name, source.ref, commit);
         CheckVendorLinks(dest, links);
         packages.emplace(name, VendoredPackage { source.url, source.ref, commit });
         return PackageDir(dest);

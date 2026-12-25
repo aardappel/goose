@@ -80,6 +80,13 @@ def check_vendoring(exe, base, *, cc, jit):
         if links and not (bundle / "dep/credit").is_symlink():
             raise RuntimeError("vendor silently replaced a symbolic link")
         goose("vendor", main, "-o", cached.parent / "export", error="outside the Git package cache")
+        # A first fetch must not populate an entire private Git cache inside
+        # what appears to be a portable export.
+        enclosing = project / "enclosing"
+        goose("vendor", main, "-o", enclosing,
+              env=dict(env, GOOSE_HOME=str(enclosing / "home")), error="must not contain")
+        if enclosing.exists():
+            raise RuntimeError("created a vendor directory enclosing the Git package cache")
         goose("vendor", main, "-o", bundle, error="cannot create new vendor directory")
         goose("vendor", main, "--update", "--offline", error="--update")
         # A dirty cached checkout is neither silently recorded nor left in a partial bundle.
@@ -89,6 +96,20 @@ def check_vendoring(exe, base, *, cc, jit):
             raise RuntimeError("failed export left a partial vendor directory")
 
         vcs(cached.parent, "restore", "dep.goose")
+
+        # A clean checkout can still be the wrong revision for an immutable
+        # pin. Do not claim that it satisfies the original declaration.
+        pinned = project / "pinned.goose"
+        pinned.write_text(f'import dep from "{url}@{commit}";\n')
+        goose("fetch", pinned)
+        pinfile, = (home / "pkg").rglob(commit[:12] + "/dep.goose")
+        vcs(source, "commit", "--allow-empty", "-qm", "Another clean revision")
+        second = vcs(source, "rev-parse", "HEAD")
+        vcs(pinfile.parent, "fetch", "-q", "--depth", "1", url, second)
+        vcs(pinfile.parent, "checkout", "-q", "--detach", "FETCH_HEAD")
+        goose("vendor", pinned, "--offline", "-o", "wrong-pin", error="does not match its commit pin")
+        if (project / "wrong-pin").exists():
+            raise RuntimeError("failed commit pin validation left a partial export")
         if links:
             (source / "credit").unlink()
             (source / "credit").symlink_to("../outside")
@@ -174,6 +195,12 @@ def check_vendoring(exe, base, *, cc, jit):
         # never fall back to it for a missing or differently sourced package.
         m = moved / "vendor/goose-vendor.json"
         rows = manifest["packages"]
+        high = dict(rows[0], ref=commit.upper())
+        (moved / "pinned.goose").write_text(f'import dep from "{url}@{commit.upper()}";\n')
+        m.write_text(json.dumps(dict(manifest, packages=[high])))
+        offline("check", "pinned.goose", "--vendor-dir", "vendor")
+        m.write_text(json.dumps(dict(manifest, packages=[dict(high, commit=second)])))
+        offline("check", "pinned.goose", "--vendor-dir", "vendor", error="does not match its commit pin")
         for changed, error in [([], "missing"), ([dict(rows[0], ref="v2")], "not"),
                                ([dict(rows[0], url=url + ".git")], "not"),
                                (rows * 2, "duplicate")]:

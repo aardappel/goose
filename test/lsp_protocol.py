@@ -1049,6 +1049,66 @@ def check_lsp_protocol(exe, base):
     check_position_encodings(exe, fixtures, fail)
     check_unchanged_and_checkfree(exe, base / "unchanged_and_checkfree", fail)
     check_shader_includes(exe, base / "shader_includes", fail)
+    check_vendor_manifest(exe, base / "vendor_manifest")
+
+
+def check_vendor_manifest(exe, base):
+    """Replacing a vendor manifest affects open programs without restarting the server."""
+    bundle = base / "vendor"
+    dep = bundle / "dep"
+    dep.mkdir(parents=True, exist_ok=True)
+    (dep / "dep.goose").write_text("namespace dep;\nfn answer() -> i64 { 42 }\n", encoding="utf-8")
+    path = base / "app.goose"
+    uri = uri_of(path)
+    url = "https://example.invalid/dep"
+    source = f'import dep from "{url}@v1";\nfn main() {{ print(dep::answer()); }}\n'
+    path.write_text(source, encoding="utf-8")
+    manifest = bundle / "goose-vendor.json"
+
+    def pin(ref):
+        row = {"name": "dep", "url": url, "ref": ref, "commit": "a" * 40}
+        manifest.write_text(json.dumps({"version": 1, "packages": [row]}), encoding="utf-8")
+
+    pin("v1")
+    client = Client(exe, base, args=["--vendor-dir", str(bundle)])
+    try:
+        client.request("initialize", {"capabilities": {}})
+        client.send("initialized", {}, request=False)
+        client.send("textDocument/didOpen", {"textDocument": {
+            "uri": uri, "languageId": "goose", "version": 1, "text": source}}, request=False)
+
+        def check(expected=None):
+            # A document request settles every dirty root and collects the diagnostics.
+            client.request("textDocument/documentSymbol", {"textDocument": {"uri": uri}})
+            diags = client.published.get(uri.lower())
+            if diags is None or (not expected and diags) or (
+                    expected and not any(expected in d["message"] for d in diags)):
+                raise RuntimeError(f"vendor manifest (expected {expected or 'no errors'}): {diags}")
+
+        def changed():
+            client.send("workspace/didChangeWatchedFiles", {"changes": [
+                {"uri": uri_of(manifest), "type": 2}]}, request=False)
+
+        check()
+        pin("v2")
+        changed()
+        check("@v2, not")
+        # A source edit alone must also see the new manifest.
+        pin("v3")
+        client.send("textDocument/didChange", {"textDocument": {"uri": uri, "version": 2},
+                    "contentChanges": [{"text": source.replace("@v1", "@v3")}]}, request=False)
+        check()
+        manifest.write_text("{", encoding="utf-8")
+        changed()
+        check("malformed JSON")
+        pin("v3")
+        changed()
+        check()
+    finally:
+        client.request("shutdown", None)
+        client.send("exit", request=False)
+        if client.p.wait(timeout=30):
+            raise RuntimeError(f"vendor manifest server exited with {client.p.returncode}")
 
 
 def check_shader_includes(exe, base, fail):

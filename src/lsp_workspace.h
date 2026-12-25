@@ -349,6 +349,12 @@ struct Workspace {
         auto complete = false;   // Every import was found, and every file parsed.
         try {
             RunOnCompilerStack([&]() -> int {
+                // A new bundle can replace the old one while the editor is open,
+                // even if neither the root nor a package source changed.
+                if (!package_vendor.dir.empty()) {
+                    searched.insert(PathKey(cat(package_vendor.dir, "goose-vendor.json")));
+                    package_vendor.Open(package_vendor.dir);
+                }
                 // The parser and the checker go on past the errors they
                 // recover from, which the sink collects; the passes after
                 // the check want a program without any.

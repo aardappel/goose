@@ -129,6 +129,12 @@ the diff, then replace the old copy yourself. `goose vendor --offline`
 exports already-fetched packages without fetching. Consuming a bundle
 never updates it.
 
+For an editor that lets you configure server arguments, start the language
+server with `goose lsp --vendor-dir vendor`. It rereads the bundle on
+analysis; to pick up a manifest-only edit immediately, the client must watch
+`goose-vendor.json`. The bundled VS Code extension does not expose this
+argument.
+
 ## 3. A program with C of its own
 
 C that belongs to the program goes in a sidecar beside the root file,
