@@ -3779,6 +3779,30 @@ bounds-check pass set `AsCast::nobc`. The optimizer folds no such
 conversion, and `DivisorKey` and `Speculatable` treat one as the check it
 is.
 
+An optional index type (`TypeIndex::opt`, `IsIndexOpt`) is a third kind of the
+same type, whose null is the storage's highest value (`IndexNull`), so an index
+is stored into one as it is. `ValidateIndexType` keeps that value from being an
+index: it bounds a fixed-size array's length and a grow-only array's width, and
+`EmitIndexOptLimits` compares `GS_STACK_RESERVE` with the element size in the C
+for a `u32`. In the checker:
+
+* `Operand` rejects one instead of stripping it, except for `==` and `!=`, and
+  `FitsPlain` and `Converts` give it no plain integer (`OptIndexError`).
+  `IndexFits` says which index types convert into which.
+* A place that asks for a truth value (`CheckCond`, `!`) rewrites `m` to
+  `m != null` (`TestOptIndex`), so that the passes after it see an ordinary
+  comparison. `NullLit`'s `exprtype` is the optional type where it adapts to one.
+* `NarrowIndex` sets `VarDef::narrowed` to the plain index type, and `Ident`
+  then gives a value of that type, not storage. `Val::someindex` marks an
+  index stored as an optional one, which narrows the variable assigned.
+* A wrong narrowing would be an unchecked access. `VarDef::refwrite`, the first
+  writable reference made to a variable, therefore turns narrowing off for it,
+  and `VarDef::narrowuse`, a read that relied on a test, makes such a
+  reference an error (`NoteWritableRef`), which covers a loop's later
+  iterations and closures. A nested function that assigns one is in
+  `reboundoptionals`, and one that reads it narrowed in its specialization's
+  `narrowedenv`, as for a `T?`.
+
 `checkfree` (spec §7.14) is a parse-time flag on `SFunction`, inherited by
 nested functions. The typechecker does nothing else with it: what runs
 inside a `checkfree` function, its callees and blocks included, is judged
@@ -5158,6 +5182,9 @@ A `u64` of an index type is a base, since it is below a length. So every
 write of one kills it, as it does any other integer variable
 (`IntBaseVar`): an assignment, a callee's write to it through a reference or
 as a global, or a write through a reference that may name it.
+An optional index type gives no fact of its own. Where its variable is read
+narrowed, the read has the index type, and `NarrowedIndexTerm` states what that
+says of the variable's own base.
 `JudgeIndexCast` judges a conversion into an index type as `a[x]` would be
 judged, sets `AsCast::nobc`, and states the completed check's facts.
 

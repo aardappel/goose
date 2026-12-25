@@ -1523,7 +1523,8 @@ inline bool CodeGen::Speculatable(Node *n, bool idxok, bool truth, int &budget) 
                     auto other = Is<NullLit>(b->left) ? b->right : b->left;
                     if (Is<NullLit>(other)) return true;
                     auto id = Is<Ident>(other);
-                    return id && id->vdef && id->vdef->type && IsOptional(id->vdef->type);
+                    return id && id->vdef && id->vdef->type &&
+                           (IsOptional(id->vdef->type) || IsIndexOpt(id->vdef->type));
                 }
                 return scalar(lt) && scalar(rt) && both(false);
             case T_LT: case T_GT: case T_LTEQ: case T_GTEQ:

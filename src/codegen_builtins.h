@@ -634,7 +634,9 @@ inline bool CodeGen::CheckFillBytes(Node *n, TypeExpr *t, int &byte) {
     };
     if (Is<NullLit>(n)) {
         // The null of every optional reference is all zero bytes: a null
-        // pointer, a fat reference's { 0, 0 }, a relative offset of 0.
+        // pointer, a fat reference's { 0, 0 }, a relative offset of 0. An
+        // optional index's is all ones.
+        if (IsIndexOpt(t)) return put(IndexNull(t->intstorage), IntSize(t->intstorage));
         if (t->kind != TY_REF || !t->ref->optional) return false;
         return put(0, 1);
     }

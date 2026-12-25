@@ -1269,6 +1269,8 @@ struct CodeGen {
     static string DivQ(const string &ct, const string &q, const string &divisor);
     string ArithX(TType op, TypeExpr *t, const string &l, const string &r, Line line,
                   bool nonneg = false, string lx = "", string rx = "");
+    string IndexNullX(TypeExpr *t);
+    void EmitIndexOptLimits(string &out);
     string IndexTypeCheck(const string &x, TypeExpr *t, Line ln);
     static string IntStr(int64_t v);
     static string FltStr(double v, bool f32);

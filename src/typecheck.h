@@ -1551,6 +1551,11 @@ struct TypeCheck {
     Val CheckDefaultInit(Node *&n, TypeExpr *ft, TypeExpr *owner, const StructLit *sl,
                          const Field &field);
     Call *DefaultCall(TypeExpr *t, Line line);
+    // The default of a fixed-size element, built per element.
+    Node *DefaultElem(TypeExpr *t, Line line) {
+        if (IsIndexOpt(t)) return ast.New<NullLit>(line);
+        return DefaultCall(t, line);
+    }
     Node *DefaultValue(TypeExpr *t, Line line);
     SizeClass ClassOf(TypeExpr *t);
     bool IsFlat(TypeExpr *t);
@@ -1915,6 +1920,14 @@ struct TypeCheck {
     }
     void MergeFlow(const FlowState &a, const FlowState &b);
     void NarrowCond(Node *cond, bool sense, bool linearonly = false);
+    // vd, an optional index known not to be null, is an index until it is
+    // assigned (§3.11). That holds of a local no writable reference names:
+    // a write through one, or by a call to a global, is not followed.
+    void NarrowIndex(VarDef *vd, Line at) {
+        auto t = vd->type;
+        if (!t || !IsIndexOpt(t) || vd->narrowed || vd->isglobal || vd->refwrite) return;
+        SetNarrowed(vd, ast.IndexTypeOf(t->intstorage, t->ix->arr, false, at));
+    }
 
     void KillNarrow(VarDef *vd) {
         vd->narrowed = nullptr;
@@ -2476,7 +2489,7 @@ struct TypeCheck {
     }
 
     Val CheckValueAt(Node *&n, TypeExpr *expected, Dest d, bool callsite = false);
-    Val Operand(Node *n);
+    Val Operand(Node *n, bool optindex = false);
 
     string fitfail;  // A specific reason from the last failing FitsAt, if any.
 
@@ -2495,7 +2508,10 @@ struct TypeCheck {
     bool FitsAt(Val &v, TypeExpr *dt);
     bool FitsPlain(Val &v, TypeExpr *dt);
     static string ConstStr(const Val &v);
-    Val CheckCond(Node *n);
+    Val CheckCond(Node *&n);
+    bool TestOptIndex(Node *&n, const Val &v);
+    string OptIndexWhy(Node *at, TypeExpr *t);
+    [[noreturn]] void OptIndexError(Node *at, TypeExpr *t) { Error(at, OptIndexWhy(at, t)); }
     TypeExpr *UnifyBranch(TypeExpr *a, TypeExpr *b, Node *at, bool wantvalue);
     Val VoidVal();
     // The branch-merging checkers below give a construct that diverges on
@@ -2609,9 +2625,15 @@ struct TypeCheck {
     bool Converts(const Val &v, TypeExpr *t);
     // Whether two integer types are alike in being an index or bound type:
     // both plain, or both of one array and kind (§3.11).
-    static bool SameIndex(const TypeExpr *a, const TypeExpr *b) {
-        if (!a->ix || !b->ix) return !a->ix && !b->ix;
-        return a->ix->arr == b->ix->arr && a->ix->upto == b->ix->upto;
+    static bool SameIndex(const TypeExpr *a, const TypeExpr *b) { return SameIndexT(a->ix, b->ix); }
+    // Whether a value of type `from` is implicitly one of index, bound or
+    // optional index type `to` (§3.11): of the same array, no wider, with
+    // nothing `to` cannot hold. Two widths of an optional index have
+    // different nulls, so one is not the other.
+    static bool IndexFits(const TypeExpr *from, const TypeExpr *to) {
+        if (!IsIndexT(from) || !IsIndexT(to) || from->ix->arr != to->ix->arr) return false;
+        if (from->ix->opt) return to->ix->opt && from->intstorage == to->intstorage;
+        return (to->ix->upto || !from->ix->upto) && ImplicitInt(from->intstorage, to->intstorage);
     }
     static bool SameNum(TypeExpr *a, TypeExpr *b) {
         if (!a || !b || a->kind != b->kind) return false;

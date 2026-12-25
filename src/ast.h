@@ -310,6 +310,10 @@ struct TypeIndex : TypeDetail {
     Line line;                       // Where it is written.
     VarDef *arr = nullptr;
     bool upto = false;
+    // `u32 in? a`: an index of a, or null, which is the width's highest
+    // value. No index a holds has that value (ValidateIndexType), so an
+    // index and an optional one are the same bits.
+    bool opt = false;
 };
 
 struct TypeExpr {
@@ -386,6 +390,14 @@ inline bool IsU8(const TypeExpr *t) {
 }
 // An index or bound type (`u32 in a`, `u32 upto a`).
 inline bool IsIndexT(const TypeExpr *t) { return t && t->kind == TY_INT && t->ix; }
+// An optional index type (`u32 in? a`), whose value is a number only once
+// it is known not to be null.
+inline bool IsIndexOpt(const TypeExpr *t) { return IsIndexT(t) && t->ix->opt; }
+inline bool SameIndexT(const TypeIndex *a, const TypeIndex *b) {
+    return a == b || (a && b && a->arr == b->arr && a->upto == b->upto && a->opt == b->opt);
+}
+// The null of an optional index type of this width.
+inline uint64_t IndexNull(IntStorage s) { return ~0ull >> (64 - IntBits(s)); }
 inline bool IsF32(const TypeExpr *t) { return t && t->kind == TY_FLT && t->fltstorage == FS_F32; }
 // The ADT a variant type is a variant of, and an enum type's own; else null.
 inline TypeExpr *AdtOf(TypeExpr *t) {
@@ -740,6 +752,8 @@ struct Val : Prov {
     bool strlit = false;         // String literal: adaptable to u8 array types.
     bool emptyarr = false;       // [] with as yet unknown element type.
     bool isnull = false;         // The null literal: adaptable to any optional.
+    // An index taken as an optional one (§3.11): of that type, and not null.
+    bool someindex = false;
     // A literal parameter read inside its specialization (§7.7): a constant
     // of unknown value at its nominal type, adapting to any type of its
     // kind; the parameter it came from is where the adaptation is recorded.
@@ -2168,6 +2182,9 @@ struct VarDef {
     Node *constuse = nullptr;
     const char *constwhat = nullptr;
     Node *refwrite = nullptr;
+    // An optional index read as the index a test showed it to be (§3.11),
+    // which a write through a reference to it would not undo.
+    Node *narrowuse = nullptr;
     // Globals only: the first compile-time size, capacity or fill count
     // taking the `.len` (`extentcap`: the `.cap`) its initializer gives
     // (§3.3), which a type not fixing it would let change
@@ -3288,13 +3305,14 @@ struct Ast {
         return t && t->kind == TY_INT && t->ix ? inttypes[t->intstorage] : t;
     }
     // An index (or, with upto, bound) type of the resolved global array `arr`.
-    TypeExpr *IndexTypeOf(IntStorage s, VarDef *arr, bool upto, Line line) {
+    TypeExpr *IndexTypeOf(IntStorage s, VarDef *arr, bool upto, Line line, bool opt = false) {
         auto t = NewType(TY_INT, line);
         t->intstorage = s;
         t->ix = NewDetail<TypeIndex>();
         t->ix->name = arr->name;
         t->ix->arr = arr;
         t->ix->upto = upto;
+        t->ix->opt = opt;
         return t;
     }
 

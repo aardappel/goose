@@ -546,7 +546,7 @@ inline void CodeGen::GenConstruct(Node *n, const string &stk, TypeExpr *want, co
         EmitValStore(stk, et, GenXD(n, et));
         return;
     }
-    if (Is<NullLit>(n)) {
+    if (Is<NullLit>(n) && !IsIndexOpt(et)) {
         // The zero value of an optional field.
         assert(et->kind == TY_REF);
         if (et->ref->lenstorage == IS_VARINT) {
@@ -1407,7 +1407,7 @@ inline void CodeGen::GenFrameObjLit(StructLit *sl, StructInst *si, const string 
             }
             continue;
         }
-        if (!init || Is<NullLit>(init)) {
+        if (!init || (Is<NullLit>(init) && !IsIndexOpt(ft))) {
             assert(ft->kind == TY_REF && ft->ref->optional);
             L("GS_MEMZERO(&", flv, ", sizeof(", flv, "));");
             continue;

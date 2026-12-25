@@ -942,7 +942,7 @@ struct BCE {
         }
         if (b.kind != BK_VAR) return { -1, 0 };
         auto t = varof[b.id]->type;
-        if (!IsIndexT(t)) return { -1, 0 };
+        if (!IsIndexT(t) || t->ix->opt) return { -1, 0 };
         auto it = ixpid.find(t->ix->arr);
         return { it == ixpid.end() ? -1 : it->second, t->ix->upto ? 0 : -1 };
     }
@@ -950,7 +950,7 @@ struct BCE {
     // A value of index or bound type t that no other term names: a fresh
     // base, non-negative, below the array's length.
     Term IndexTypeTerm(TypeExpr *t) {
-        if (mode == M_KILLS || !IsIndexT(t)) return {};
+        if (mode == M_KILLS || !IsIndexT(t) || t->ix->opt) return {};
         auto at = t->ix->arr ? t->ix->arr->type : nullptr;
         auto hi = t->intstorage == IS_U64 ? LENMAX
                                           : std::min(IntRange(t->intstorage).second, LENMAX);
@@ -967,6 +967,19 @@ struct BCE {
         tmpival[m.id] = { 0, hi };
         tmplen[m.id] = { it->second, t->ix->upto ? 0 : -1 };
         return Term { true, m, 0 };
+    }
+
+    // An optional index variable read where a test showed it holds an index:
+    // the variable's own term, with what the index type says of it.
+    Term NarrowedIndexTerm(Ident *id) {
+        auto t = IndexTypeTerm(id->exprtype);
+        if (!t.ok || !IntBaseVar(id->vdef)) return t;
+        auto v = Term { true, VarBase(id->vdef), 0 };
+        if (auto it = tmplen.find(t.b.id); it != tmplen.end() && it->second.first >= 0)
+            AddFactB(v.b, LenBase(it->second.first), it->second.second);
+        if (auto it = tmpival.find(t.b.id); it != tmpival.end())
+            AddFactB(v.b, Zero(), it->second.second);
+        return v;
     }
 
     // ------------------------------------------------------------------
@@ -1040,7 +1053,7 @@ struct BCE {
                     edges.push_back({ (int)i, 0, hi });
                 }
                 if (Ge0(v)) edges.push_back({ 0, (int)i, 0 });
-                if (IsIndexT(t)) {
+                if (IsIndexT(t) && !t->ix->opt) {
                     edges.push_back({ 0, (int)i, 0 });   // Unsigned, u64 too.
                     auto at = t->ix->arr ? t->ix->arr->type : nullptr;
                     if (at && IsArrayKind(at, A_FIXED) && at->arr->size >= 0) {
@@ -1763,6 +1776,9 @@ struct BCE {
             return Term { true, Zero(), i->val };
         }
         if (auto id = Is<Ident>(n)) {
+            if (IsIndexOpt(id->vdef ? id->vdef->type : nullptr) && IsIndexT(n->exprtype) &&
+                !IsIndexOpt(n->exprtype))
+                return Derived(n, [&] { return NarrowedIndexTerm(id); });
             if (!IntBaseVar(id->vdef)) return {};
             // A named ~c reads as a nonnegative mask at an unsigned
             // use, while the variable itself holds a negative i64.
@@ -2284,8 +2300,7 @@ struct BCE {
         if (a->kind != b->kind) return true;
         switch (a->kind) {
             case TY_INT:
-                if (a->intstorage != b->intstorage || !a->ix != !b->ix) return true;
-                return a->ix && (a->ix->arr != b->ix->arr || a->ix->upto != b->ix->upto);
+                return a->intstorage != b->intstorage || !SameIndexT(a->ix, b->ix);
             case TY_FLT: return a->fltstorage != b->fltstorage;
             case TY_STRUCT: return a->struc->st != b->struc->st;
             case TY_ENUM: return a->enu->en != b->enu->en;
@@ -3186,7 +3201,8 @@ struct BCE {
     // has to reach the facts: a machine integer, a u64 of an index type, or
     // a local u64 proven to stay within [0, i64.max].
     bool IntBaseVar(VarDef *v) const {
-        return v && (MachineInt(v->type) || IsIndexT(v->type) || u64ok.count(v));
+        return v && (MachineInt(v->type) || (IsIndexT(v->type) && !v->type->ix->opt) ||
+                     u64ok.count(v));
     }
 
     // ------------------------------------------------------------------
@@ -3578,6 +3594,9 @@ struct BCE {
             return cat(xs, " is read out of an element, a field or a call result, whose "
                        "value the analysis does not know; an index type (`u32 in a`) for "
                        "what is stored there carries it (§3.11)");
+        if (IsIndexOpt(t))
+            return cat(xs, " may be null: a test of it in a local (`if m`) gives an index "
+                       "without a check (§3.11)");
         if (!xt.ok) {
             if (Is<Ident>(x) && t && t->kind == TY_INT && t->intstorage == IS_U64)
                 return cat(xs, " is a u64 variable, which the analysis does not track; an i64 "

@@ -396,11 +396,11 @@ module.exports = grammar({
       field('variant', $.identifier),
     )),
 
-    // `u32 in nodes` / `u32 upto nodes`: takes no postfix.
+    // `u32 in nodes` / `u32 in? nodes` / `u32 upto nodes`: takes no postfix.
     index_type: $ => seq(
       optional('const'),
       alias(choice(...UNSIGNED_TYPES), $.primitive_type),
-      choice('in', 'upto'),
+      choice(seq('in', optional('?')), 'upto'),
       field('domain', $.storage_name),
     ),
 

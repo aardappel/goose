@@ -2865,6 +2865,9 @@ var edges: NodeId[>..] = [];
   anywhere, so a value once in range stays in range. An index type has no
   default value. `from_bytes` checks every index in an image against its
   array.
+* **An index or null.** `uN in? a` holds an index of `a` or `null`, for a link
+  that may be absent. A test narrows it to the index
+  ([an example](#a-context-whose-ids-need-no-checks)).
 
 An index type takes no postfix, so an array of them is
 `(u32 in nodes)[>..]` or, with the alias, `NodeId[>..]`. An index type
@@ -3003,21 +3006,16 @@ by mistake, and the one check left is where an id is made. The cost is that
 the program has one context. In a program that hands its context around,
 `goose check --claims` gives each check that this would remove a hint.
 
-An id that may be absent needs another type: every value of `NodeId` is an
-element's, so none is left for "none", and the first node could not be given
-a link to a node at all. The bound type has one value more. Store one past
-the element, with 0 for none, in a struct of its own, because an id converts
-to a bare bound type by itself and would then mean the element before it:
+An id that may be absent has the optional form, `u32 in? ctx.nodes`: an index
+or `null`. A test narrows it as it does a `T?` ([optionals](#optionals)), and what it
+narrows to is a `NodeId`, which needs no check:
 
 ```goose
 struct Node { value: i32, next: MaybeNode }
 root struct Context { nodes: Node[>..] = [] }
 var ctx = Context {};
 type NodeId = u32 in ctx.nodes;
-type NodeEnd = u32 upto ctx.nodes;
-struct MaybeNode { past: NodeEnd }
-
-fn some_node(id: NodeId) -> MaybeNode { MaybeNode { (id + 1) as NodeEnd } }
+type MaybeNode = u32 in? ctx.nodes;
 
 fn prepend(value: i32, next: MaybeNode) -> NodeId {
     ctx.nodes.push(Node { value, next });
@@ -3026,26 +3024,33 @@ fn prepend(value: i32, next: MaybeNode) -> NodeId {
 
 checkfree fn total(list: MaybeNode) -> i64 {
     var sum = 0;
-    var past = list.past;
-    while past > 0 {
-        sum += ctx.nodes[past - 1].value;
-        past = ctx.nodes[past - 1].next.past;
+    var at = list;
+    while at {
+        sum += ctx.nodes[at].value;
+        at = ctx.nodes[at].next;
     }
     return sum;
 }
 
 fn main() {
-    let last = prepend(3, MaybeNode { 0 as NodeEnd });
-    let first = prepend(4, some_node(last));
-    print(total(some_node(first)));
+    let last = prepend(3, null);
+    let first = prepend(4, last);
+    print(total(first), " ", ctx.nodes[first].next, " ", ctx.nodes[last].next);
 }
 ```
 
 ```
-7
+7 0 null
 ```
 
-Take `past` into a local before testing it, as `total` does: what a test
+An id converts to a `MaybeNode` by itself, and an optional field left out is
+null. Nothing else converts: `m + 1`, `nodes[m]` and `let n: i64 = m` are errors
+until a test has shown that `m` is not null. Where you know that it is not, and
+the compiler does not, `m as NodeId` converts it and aborts on null. A grow-only
+array takes `u32 in?` or `u64 in?`; a fixed-size one also takes the narrower
+widths, if one value is left for null.
+
+Read a link into a local before testing it, as `total` does: what a test
 says is remembered of a local, and not of a field. An index that adds the
 element it names, as in `ctx.nodes[add_node(…)]`, aborts, because the length
 is read before the index is worked out; give the new id a name first.

@@ -1085,6 +1085,7 @@ inline void TypeCheck::NarrowCond(Node *cond, bool sense, bool linearonly) {
         if (t && t->kind == TY_REF && t->ref->optional && sense && !id->vdef->narrowed &&
             !linearonly)
             SetNarrowed(id->vdef, NarrowedRef(t, cond->line));
+        if (sense && !linearonly) NarrowIndex(id->vdef, cond->line);
         // A linear optional found null holds nothing: there is no obligation
         // left on this path.
         if (t && IsOptional(t) && !sense && id->vdef->linear && id->vdef->lin.state == LS_HELD) {
@@ -1161,7 +1162,7 @@ inline Val TypeCheck::MergeVals(const Val &a, bool areach, const Val &b, bool br
     };
     auto fltlit = [&](const Val &x) { return LitFloat(x) || isint(x); };
     auto adapt = [&](const Val &c, const Val &o) {
-        if (!o.type || !c.type || TypeEq(c.type, o.type)) return false;
+        if (!o.type || !c.type || TypeEq(c.type, o.type) || IsIndexOpt(o.type)) return false;
         if (o.type->kind == TY_FLT) {
             if (!LitFloat(c) || LitFloat(o)) return false;
             if (IsF32(o.type)) RelyOnNamed(c, at);
@@ -1216,6 +1217,7 @@ inline Val TypeCheck::MergeVals(const Val &a, bool areach, const Val &b, bool br
         v.contents.Add(ContentsOf(b));
     }
     v.isnull = a.isnull && b.isnull;   // Both null: still a null, which names no root.
+    v.someindex = a.someindex && b.someindex;
     // Both []: still a [], which takes the array type it meets (§6.4).
     v.emptyarr = a.emptyarr && b.emptyarr;
     // Array literals of adaptable elements, of one type, adapt as one.
@@ -1607,6 +1609,7 @@ inline Val TypeCheck::CheckMatch(MatchExpr *m, TypeExpr *expected, bool wantvalu
     if (IsPlainRef(sv.type) && IsIntT(LoadType(sv.type->ref->sub))) sv = DecayRef(sv);
     m->scrutinee->exprtype = sv.type;
     auto st = sv.type;
+    if (IsIndexOpt(st)) OptIndexError(m->scrutinee, st);
     TypeExpr *enumtype = nullptr;
     if (st->kind == TY_REF) {
         if (st->ref->optional)
@@ -2131,6 +2134,7 @@ inline void TypeCheck::CheckFor(ForLoop *x) {
         }
         t = LoadType(t);
         RequireComplete(t, x->line);
+        if (IsIndexOpt(t)) OptIndexError(x->iter, t);
         if (IsIntT(t)) {
             x->iterkind = IK_COUNT;
             if (x->byref) Error(x, "cannot iterate an integer count by reference");
@@ -3386,6 +3390,12 @@ inline void TypeCheck::CheckAssign(Assign *a) {
         }
         lv.var->assigned = lv.var->maybeassigned = true;
         KillNarrow(lv.var);
+        if (IsIndexOpt(target)) {
+            if (auto spec = CurRealFrame().spec; spec && lv.var->ownerspec != spec)
+                spec->record.reboundoptionals.insert(lv.var);
+            // As a rebind to a plain reference narrows an optional one.
+            if (v.someindex) NarrowIndex(lv.var, a->line);
+        }
         if (linearstore && lv.var->linear) {
             lv.var->lin = LinearFlow {};
             if (lv.var->type->lq && LinearEmptyable(lv.var->type) && HoldsNothing(a->rhs))

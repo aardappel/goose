@@ -181,8 +181,7 @@ struct Optimizer {
         if (!a || !b || a->kind != b->kind) return false;
         switch (a->kind) {
             case TY_INT:
-                return a->intstorage == b->intstorage && !a->ix == !b->ix &&
-                       (!a->ix || (a->ix->arr == b->ix->arr && a->ix->upto == b->ix->upto));
+                return a->intstorage == b->intstorage && SameIndexT(a->ix, b->ix);
             case TY_FLT:  return a->fltstorage == b->fltstorage;
             case TY_BOOL: case TY_VOID: return true;
             default: return false;

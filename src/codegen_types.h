@@ -422,8 +422,7 @@ inline bool CodeGen::SameMangle(TypeExpr *a, TypeExpr *b) {
     };
     switch (a->kind) {
         case TY_INT:
-            return a->intstorage == b->intstorage && !a->ix == !b->ix &&
-                   (!a->ix || (a->ix->arr == b->ix->arr && a->ix->upto == b->ix->upto));
+            return a->intstorage == b->intstorage && SameIndexT(a->ix, b->ix);
         case TY_STRUCT:
             return a->struc->st == b->struc->st && sameargs(a->struc->args, b->struc->args);
         case TY_ENUM:
@@ -459,7 +458,8 @@ inline string CodeGen::RawMangle(TypeExpr *t) {
             // identity, which per-type artifacts such as a verifier depend on.
             auto [it, fresh] = ixmangles.try_emplace(t->ix->arr, (int)ixmangles.size());
             (void)fresh;
-            return cat(IntSfx(t->intstorage), t->ix->upto ? "b" : "x", it->second);
+            return cat(IntSfx(t->intstorage), t->ix->upto ? "b" : t->ix->opt ? "o" : "x",
+                       it->second);
         }
         case TY_FLT: return t->fltstorage == FS_F32 ? "f32" : "f64";
         case TY_BOOL: return "b";
@@ -1048,10 +1048,12 @@ inline void CodeGen::EmitVerifyWalk(string &b, TypeExpr *t, TypeExpr *elem, cons
                 auto sz = IntSize(t->intstorage);
                 auto v = VTmp();
                 VNeed(b, q, cat(sz));
+                auto notnull = t->ix->opt ? cat("(uint64_t)", v, " != ", IndexNull(t->intstorage),
+                                                "ull && ") : string();
                 Append(b, "    { ", IntCT(t->intstorage), " ", v, "; GS_MEMCPY(&", v, ", p + ", q,
-                       ", ", sz, "); if ((uint64_t)", v, t->ix->upto ? " > " : " >= ",
-                       "(uint64_t)", GlobalLenLv(t->ix->arr), ") return -1; ", q, " += ", sz,
-                       "; }\n");
+                       ", ", sz, "); if (", notnull, "(uint64_t)", v,
+                       t->ix->upto ? " > " : " >= ", "(uint64_t)", GlobalLenLv(t->ix->arr),
+                       ") return -1; ", q, " += ", sz, "; }\n");
                 return;
             }
             // A varint field: only its length matters to the walk.
@@ -1254,6 +1256,7 @@ inline bool CodeGen::HasFieldDefaults(TypeExpr *t) {
         case TY_ARRAY:
             return t->arr->akind == A_FIXED && ArrSize(t->arr) > 0 &&
                    HasFieldDefaults(t->arr->sub);
+        case TY_INT: return IsIndexOpt(t);   // Its null is not zero (§3.11).
         default: return false;
     }
 }

@@ -38,6 +38,7 @@ inline string FltLit::CgX(CodeGen &) {
 inline string BoolLit::CgX(CodeGen &) { return val ? "1" : "0"; }
 
 inline string NullLit::CgX(CodeGen &cg) {
+    if (exprtype && IsIndexOpt(exprtype)) return cg.IndexNullX(exprtype);
     if (exprtype && exprtype->kind == TY_REF && cg.IsResz(exprtype->ref->sub)) {
         auto t = cg.T();
         cg.L("gs_rref ", t, " = { 0, 0 };");
@@ -208,6 +209,12 @@ inline string Binary::CgX(CodeGen &cg) {
                 x = lv.s;
             } else {
                 x = cg.GenX(other);
+            }
+            if (ot->kind == TY_INT) {
+                // An optional index, or one narrowed: a null of its width.
+                auto null = lnull ? left : right;
+                if (IsIndexOpt(null->exprtype)) ot = null->exprtype;
+                return cat("(", x, op == T_EQ ? " == " : " != ", cg.IndexNullX(ot), ")");
             }
             auto addr = ot->kind == TY_REF && cg.IsResz(ot->ref->sub)
                             ? cat(x, ".hdr") : x;

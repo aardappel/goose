@@ -1078,7 +1078,7 @@ inline TypeExpr *TypeCheck::UnifyArgRaw(TypeExpr *pt, Val &av,
     };
     if (av.isnull) {
         auto ct = own();
-        if (!ct || HasGenerics(ct) || !IsOptional(ct)) return nullptr;
+        if (!ct || HasGenerics(ct) || (!IsOptional(ct) && !IsIndexOpt(ct))) return nullptr;
         tier = std::max(tier, 2);
         return ct;
     }
@@ -2183,7 +2183,7 @@ inline vector<VarDef *> TypeCheck::NarrowedOptionals(const MatchInfo &mi) {
     set<VarDef *> seenvars;
     set<FnSpec *> seenenvs;
     auto optional = [](VarDef *v) {
-        return v->narrowed && v->type && v->type->kind == TY_REF && v->type->ref->optional;
+        return v->narrowed && v->type && (IsOptional(v->type) || IsIndexOpt(v->type));
     };
     auto add = [&](VarDef *v) {
         if (optional(v) && seenvars.insert(v).second) out.push_back(v);

@@ -42,7 +42,8 @@ type SpecId = u32 in ctx.specializations;
 // the table has one. `past` is one past the element, and 0 for none: where
 // it is a local known to be above 0, `past - 1` indexes without a check.
 // The struct keeps an id from converting to a `past`, which would take
-// element n for element n - 1.
+// element n for element n - 1. An optional index type (`u32 in? ctx.nodes`)
+// is this without the struct, but this compiler does not compile one.
 type TokenEnd = u32 upto ctx.tokens;
 type NodeEnd = u32 upto ctx.nodes;
 type EdgeEnd = u32 upto ctx.edges;

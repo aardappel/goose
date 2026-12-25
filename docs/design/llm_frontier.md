@@ -2428,9 +2428,10 @@ this says what was built, what it measured, and what was left out.
    *What this says of item 12*: not urgent for programs. One of 3,300 lines
    could be moved, and nothing in it wanted an array that is not a global's
    but the second compilation. What needs item 12 is libraries, and programs
-   with two contexts. Closer at hand are an optional index type, the form
-   biased by one in [index_types.md](index_types.md), for the first two
-   points, and facts about a struct's fields for the second.
+   with two contexts. Closer at hand was an optional index type,
+   `u32 in? ctx.nodes`, for the first point. It is there now
+   ([index_types.md §11](index_types.md#11-an-optional-index-type)), which
+   also says why facts about a struct's fields, for the second, can wait.
 
 ### 7.2 Version 2: claims in the signature
 
