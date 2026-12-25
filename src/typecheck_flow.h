@@ -1442,7 +1442,8 @@ inline void TypeCheck::RetypeBranch(Node *&n, TypeExpr *t) {
     if (TypeEq(nt, t)) return;
     auto b = Is<Binary>(n);
     auto u = Is<Unary>(n);
-    if (IsIntT(nt) && t->kind == TY_FLT) ToFloat(n, nt, t);
+    if (Is<NullLit>(n) && IsIndexOpt(t)) n->exprtype = t;
+    else if (IsIntT(nt) && t->kind == TY_FLT) ToFloat(n, nt, t);
     else if (IsIntT(t) && ((b && b->flexint) || (u && u->flexint))) RetypeFlexInt(n, t);
     else if (IsIntT(nt) && IsIntT(t) && !ImplicitInt(nt->intstorage, t->intstorage))
         n->exprtype = t;

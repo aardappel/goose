@@ -512,6 +512,7 @@ struct Spmd {
         if (!n) return true;
         switch (n->nkind) {
             case NK_IntLit: case NK_FltLit: case NK_BoolLit: return true;
+            case NK_NullLit: return IsIndexOpt(n->exprtype);
             case NK_Ident: return PlainPath(n);
             case NK_Unary: {
                 auto u = static_cast<Unary *>(n);

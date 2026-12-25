@@ -1230,11 +1230,11 @@ inline string TypeCheck::OptIndexWhy(Node *at, TypeExpr *t) {
 // test already narrowed is still one (§3.8).
 inline bool TypeCheck::TestOptIndex(Node *&n, const Val &v) {
     auto id = Is<Ident>(n);
-    if (!IsIndexOpt(LoadType(DecayRef(v).type)) &&
-        !(id && id->vdef && IsIndexOpt(id->vdef->type)))
-        return false;
+    auto t = DecayedType(v);
+    if (id && id->vdef && IsIndexOpt(id->vdef->type)) t = id->vdef->type;
+    if (!IsIndexOpt(t)) return false;
     auto null = ast.New<NullLit>(n->line);
-    null->exprtype = nulltype;
+    null->exprtype = t;
     auto test = ast.New<Binary>(n->line, T_NEQ, n, null);
     test->exprtype = ast.booltype;
     n = test;
@@ -2194,6 +2194,14 @@ inline Val TypeCheck::CheckBinaryResult(Binary *b, Val &lv, Val &rv, const FlowM
                 !(lv.isnull && rv.isnull))
                 Error(b, cat("only optionals compare against null, not ",
                              TypeStr(other)));
+            // Lane comparisons use the operands' values directly, so the
+            // null must have its index width and all-ones representation.
+            auto t = narrowedopt ? oid->vdef->type : other;
+            if (IsIndexOpt(t)) {
+                auto null = lv.isnull ? b->left : b->right;
+                null->exprtype = t;
+                RetypeBranches(null, t);
+            }
             return v;
         }
         // An optional index equals an index of its array, or another
