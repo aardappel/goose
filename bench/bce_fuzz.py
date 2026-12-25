@@ -193,7 +193,8 @@ def helpers(r, a, n, k):
     def op():
         return pick(f"grow({ref}, {pick(0, 1, k)});", f"grow({ref}, 1);", f"grow_b({ref});",
                     f"shrink({ref});", f"shrink_b({ref});", f"grow_shrink({ref});",
-                    f"both({w}.a, {w}.b);", f"both({w}.b, {w}.a);", f"twice({w}.{f}, 1);",
+                    f"both({w}.a, {w}.b);", f"both({w}.b, {w}.a);", f"both({w}.{f}, {w}.{f});",
+                    f"twice({w}.{f}, 1);",
                     f"swap({ref});", f"gw_grow(); {w}.n += gw.a.len;", f"gw_shrink();")
 
     def value():

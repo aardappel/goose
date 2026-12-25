@@ -76,6 +76,29 @@ fn note(w: World&, v: i64) { w.log.push(v); }
 fn trim(w: World&) { if w.log.len > 1 { w.log.pop(); } }
 fn stamp(w: World&) -> i64 { w.log.push(w.n); return w.log.len; }
 
+// A push can redirect an array reference read through an old slot.
+struct Holder { a: i64[..4]& }
+
+recursive fn refill(s: Holder[..4]&, next: i64[..4]&) {
+    s.push(Holder { a: next });
+}
+
+fn through_slot() -> i64 {
+    var a: i64[..4] = [1, 2];
+    var b: i64[..4] = [3];
+    var s: Holder[..4] = [Holder { a }];
+    let h = &s[0];
+    s.clear();
+    if h.a.len > 0 {
+        refill(s, b);
+        assert(h.a.len > 0);             // abort:keep
+        s.pop();
+        s.push(Holder { a });
+        assert(h.a.len > 0);             // abort:keep
+    }
+    return h.a.len;
+}
+
 fn main() {
     var w = World { ents: [5, 6, 7, 8], log: [1, 2], n: 9 };
     let ks = [1, 3, 9];
@@ -97,4 +120,5 @@ fn main() {
     var stamps: i64[>..] = [];
     for i in 12 { stamps.push(stamp(w)); }
     print(stamps[11] - stamps[0]);   // bce:elide
+    print(through_slot());
 }

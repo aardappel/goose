@@ -2344,23 +2344,23 @@ struct BCE {
         // element, to whatever reachable array it points at.
         if (pid < 0 && failidx && !crossed) {
             ElementLvalKill(recv);
-            return -1;
-        }
-        for (size_t i = 0; i < places.size(); i++) {
-            if (!places[i].lenmut) continue;
-            if ((int)i != pid && DistinctTypes(places[i].arr, rt)) continue;
-            if (!AffectedByWrite((int)i, pid, UK_OPAQUE, nullptr, nullptr)) continue;
-            if (((int)i == pid || (int)i == upid) && exact != INT64_MIN) ExactLenStep((int)i, exact);
-            else BumpPlace((int)i, dir);
+        } else {
+            for (size_t i = 0; i < places.size(); i++) {
+                if (!places[i].lenmut) continue;
+                if ((int)i != pid && DistinctTypes(places[i].arr, rt)) continue;
+                if (!AffectedByWrite((int)i, pid, UK_OPAQUE, nullptr, nullptr)) continue;
+                if (((int)i == pid || (int)i == upid) && exact != INT64_MIN) ExactLenStep((int)i, exact);
+                else BumpPlace((int)i, dir);
+            }
         }
         // A limited array grows into slots that a reference kept across an
         // earlier shrink may still name (§5.3), and a pool allocates slots it
-        // freed (§5.4): such a reference, or a loop walking the element,
-        // measures what is stored there now, as after any element store.
-        if (rt && HoldsLen(rt->arr->sub) &&
-            (alloc || (dir >= 0 && rt->arr->akind == A_LIMITED))) {
+        // freed (§5.4). A length held there may change, and a reference
+        // held there may lead to a different array altogether.
+        if (rt && (alloc || (dir >= 0 && rt->arr->akind == A_LIMITED))) {
             auto [k, u] = ChainUlt(recv);
-            ElementWriteKill(k, u);
+            if (HoldsLen(rt->arr->sub)) ElementWriteKill(k, u);
+            if (HoldsRef(rt->arr->sub)) RefSlotWriteKill(k, u, nullptr);
         }
         return pid;
     }

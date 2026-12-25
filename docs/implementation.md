@@ -4848,7 +4848,9 @@ These invalidate facts:
   (`GrowShrinkKill`). A refill is a limited array's growth or a pool's
   allocation: both store elements into slots that a reference kept across
   a shrink or a free may still name, and such a slot stays a value of the
-  element type. A resizable array never shrinks while a reference into it
+  element type. Stored references can now lead to different arrays, so
+  `RefSlotWriteKill` discards facts reached through them. A resizable
+  array never shrinks while a reference into it
   lives, so its growth fills fresh slots only;
 * a repeated declaration inside a loop;
 * a call.
