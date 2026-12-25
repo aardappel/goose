@@ -51,7 +51,7 @@ class Kernel:
             self.arrays.append((f"l{l}", kind))
 
     def index(self, iv):
-        """An i64 index of at most SIZE - 1 for iv in 0..12."""
+        """An i64 index of at most SIZE - 1 for iv in 0..14."""
         r = self.r
         form = r.randint(0, 11)
         if form <= 3:
@@ -126,9 +126,10 @@ class Kernel:
                 scalars.append(f"t{self.n}{s}")
                 lines.append(f"    let t{self.n}{s} = {self.value(iv, scalars[:-1])};")
             elif what == 2:
-                lines.append(f"    let k{self.n}{s} = {self.index(iv)};")
+                # The next index can be 13 - k, or 3 * k + 2.
+                k = r.choice([iv, f"{iv} + 1", f"13 - {iv}", f"{iv} & 7", "n + 2"])
+                lines.append(f"    let k{self.n}{s} = {k};")
                 p, t = self.place(f"k{self.n}{s}" if r.random() < 0.7 else iv)
-                p = re.sub(r"\bk(\d+) (\*|\+)", r"k\1 \2", p)
                 lines.append(f"    {p} = (({self.value(iv, scalars)}) & 127) as! {t};" if t != "i64"
                              else f"    {p} = {self.value(iv, scalars)};")
             elif what == 3 and any(k == "P" for _, k in self.arrays):
