@@ -1373,6 +1373,7 @@ class Runner:
             for case, program, error in [
                 ("index", owner + index + main, ""),
                 ("early", index + owner + main, "uninitialized global"),
+                ("shrink", owner + index + "let x = a.pop();\n" + main, "cannot shrink a grow-only array"),
             ]:
                 probe = log.parent / f"{case}.goose"
                 tc.write_text(probe, program)

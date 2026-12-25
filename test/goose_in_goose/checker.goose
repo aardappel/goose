@@ -178,6 +178,7 @@ fn check_shrink(root: SymbolId, element: TypeId, scope: ScopeId, token: TokenId,
 }
 fn shrink_array(array: Value, scope: ScopeId, token: TokenId, balanced: bool) {
     if array.root.past == 0 { error_at(token, "not implemented yet: shrink through an unknown root"); }
+    if now.checking_function.past == 0 && ctx.types[array.ty].flags == 3 { error_at(token, "cannot shrink a grow-only array in a global initializer"); }
     let element = the_type(element_type(array.ty));
     check_shrink(the_symbol(array.root), element, scope, token, balanced, false);
     if array.inexact {
