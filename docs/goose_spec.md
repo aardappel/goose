@@ -3357,9 +3357,12 @@ forbids:
   takes of its argument (§4.1);
 * (b) the call nested inside a nonfixed value under construction: in an
   element or field initializer of an array or struct literal of nonfixed
-  class, or in an argument of `print` or `str`, whose text is being
-  rendered (`format` is not such a value: its text goes into the storage it
-  is given);
+  class, in the argument of a by-value nonfixed parameter, which is built in
+  the parameter's slot (§7.2) as a local's initializer is in the local
+  (`use(make(walk(n - 1)))` for `fn use(a: i64[>..])`, or an `if` one of whose
+  branches makes the call), or in an argument of `print` or `str`, whose text
+  is being rendered (`format` is not such a value: its text goes into the
+  storage it is given);
 * (c) a nonfixed temporary evaluated earlier in the same statement, whether
   or not something has consumed it since. A temporary lives to the end of
   its statement. So does a temporary built by the head of a construct the
