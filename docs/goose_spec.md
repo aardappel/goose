@@ -1333,11 +1333,19 @@ can rule out a change of kind (§§3.9, 5.2, 5.3). The length is checked as in
 While a value is being built in place in an array, nothing may grow that
 array, neither the expression being built nor a function it calls (§1.3(4)).
 Such a value is an element `push`ed into or allocated in the array that is
-variable-size or holds relative references, a call's array result `append`ed
-to it, an `append`ed array literal of such elements, or the new contents of
-a whole assignment (§4.4). The compiler rejects a growth it cannot show to
-be of a different array. A whole assignment builds its new contents over the
-old ones, so its right-hand side may not use the array at all (§4.4).
+variable-size or an aggregate holding relative references, an `append`ed array
+literal of such elements or of relative references, a call's non-fixed array
+result or a non-fixed `copy` `append`ed to it where it is a resizable, or the
+new contents of a whole assignment of a resizable (§4.4). The compiler rejects
+a growth it cannot show to be of a different array.
+
+For such an element or run this covers the whole argument, including what a
+block runs before the value or a `defer` after it, and a shrink or an
+assignment of the array as well as a growth. With `xs: i64[>..]` and
+`fn make() -> i64[>..]`, `xs.append({ xs.pop(); make() })` is an error.
+
+A whole assignment of a resizable builds its new contents over the old ones,
+so its right-hand side may not use the array at all (§4.4).
 
 Literal forms usable in any construction context:
 
@@ -1375,10 +1383,9 @@ Literal forms usable in any construction context:
   the array's element type `T`, or a `T[]` when `T` is not fixed-size, and
   its elements are constructed as the array's own (`bytes.append([1, 2])`
   for a `u8[>..]`; `[]` adds nothing; a `str()` among them is built in its
-  element). Elements that are variable-size or hold relative references are
-  built where they stay, so a relative reference among them may point into
-  the array. Other elements are evaluated before the run is added, as a
-  pushed fixed-size element is;
+  element). In the cases listed above the elements are built where they stay,
+  so a relative reference among them may point into the array. Otherwise the
+  elements are evaluated before the run is added;
 * struct literals `X { a: 1, b: 2 }` (named) or `X { 1, 2 }` (positional, in
   declaration order; no mixing). Named initializers may be written out of
   declaration order only when every pair reversed by that order is proven
@@ -1624,7 +1631,9 @@ indexing or slicing reads; the destination of an assignment. So
 `a[0] = a.pop()` are errors, while `a[0] + a.pop()` reads its left operand
 first and is not. Nor may a value be under construction in the array's
 storage (§1.3): an element that `push` builds in place (§4.3), a literal run
-that `append` builds, or a call's result being appended.
+that `append` builds, or a call's non-fixed result or a non-fixed `copy` being
+appended to a resizable. That holds for the whole argument that gives the
+value (§4.2).
 
 It also rules out any reference or slice variable rooted at the array. This
 includes a `var` reference that the same-depth rebinding rule (§9.2) could
