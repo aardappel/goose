@@ -3001,10 +3001,11 @@ fn main() {
 7
 ```
 
-The functions no longer take `ctx`, an id of one array cannot index another
-by mistake, and the one check left is where an id is made. The cost is that
-the program has one context. In a program that hands its context around,
-`goose check --claims` gives each check that this would remove a hint.
+The functions share one `ctx`. Passing a `TokenId` where a `NodeId` is
+expected is a compile error. An id can still index a different array as a
+plain integer, with the usual bounds check. Here the checks are where ids
+are made. In a program that hands its context around, `goose check --claims`
+can suggest where index types would remove checks.
 
 An id that may be absent has the optional form, `u32 in? ctx.nodes`: an index
 or `null`. A test narrows it as it does a `T?` ([optionals](#optionals)), and what it
