@@ -1970,6 +1970,17 @@ def main():
             r.fail("claims with JSON diagnostics", out + err)
         else:
             r.ok("claims with JSON diagnostics")
+        code, out, err = r.goose("check", "--claims-json", "--specs", "--no-bce", f)
+        try:
+            fns = {fn["name"]: fn for fn in json.loads(out)["functions"]}
+            good = (code == 0 and fns["gather"]["resizesUnknown"]
+                    and all("hint" not in c for c in fns["relog"]["checks"]))
+        except (ValueError, KeyError):
+            good = False
+        if good:
+            r.ok("claims without BCE")
+        else:
+            r.fail("claims without BCE", out + err)
 
         # Codegen checks an assignment even on a line with a proven push,
         # and checks a field default in the function that uses it.

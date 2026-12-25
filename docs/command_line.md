@@ -236,7 +236,8 @@ standard library count through the calls to them and are not listed. "May
 abort no" does not cover running out of memory or stack, nor a C host that
 misuses an export, and an abort before `main`, in a global's initializer, is
 listed under no function. The report is about release builds; the overflow
-and range checks of `--debug` are not in it.
+and range checks of `--debug` are not in it. With `--no-bce` the compiler
+does not summarize array effects or judge loop independence.
 
 An inlined expression can lose the function that used a struct field
 default. Its check can then appear under the caller and the report can

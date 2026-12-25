@@ -2089,7 +2089,7 @@ int Main(int argc, char **argv) {
                 (int)ast.enuminsts.size(), optlevel, opt.inlined, opt.basecases,
                 opt.folded, opt.propagated, opt.tailloops, opt.reassociated);
         BCE bce(ast);
-        bce.explain = claims;
+        bce.explain = claims && !nobce;
         if (!nobce) {
             bce.RunAll();
             if (stats) fprintf(msgs, "bce: elided %d/%d index and %d/%d slice checks, "

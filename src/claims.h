@@ -207,6 +207,10 @@ struct Claims {
         if (auto text = SourceText(n); text.size() > c.text.size()) c.text = text;
         if (proven) return;
         c.proven = false;
+        if (Bounds(kind) && !bce.explain) {
+            c.whys.insert("--no-bce keeps all bounds checks");
+            return;
+        }
         if (auto it = bce.whys.find(n); it != bce.whys.end()) c.whys.insert(it->second);
         if (auto ix = Is<Index>(n); ix && c.hint.empty()) c.hint = Hint(ix);
     }
@@ -433,7 +437,9 @@ struct Claims {
             if (f->anyarray) arrays.push_back("may resize arrays the analysis cannot name");
             if (!f->resizes.empty()) arrays.push_back(cat("may resize ", Join(f->resizes)));
             if (!f->grows.empty()) arrays.push_back(cat("only grows ", Join(f->grows)));
-            if (!f->compiled && f->takesref)
+            if (!bce.explain)
+                arrays.push_back("not summarized: --no-bce");
+            else if (!f->compiled && f->takesref)
                 arrays.push_back("not summarized: every call of it is inlined");
             if (!arrays.empty()) Append(s, "  arrays    ", Join(arrays, "; "), "\n");
             for (auto &[at, l] : f->loops)
@@ -505,7 +511,8 @@ struct Claims {
             s += ", \"grows\": ";
             quoted(f->grows);
             Append(s, ", \"resizesUnknown\": ",
-                   f->anyarray || (!f->compiled && f->takesref) ? "true" : "false", ", \"loops\": [");
+                   !bce.explain || f->anyarray || (!f->compiled && f->takesref) ? "true" : "false",
+                   ", \"loops\": [");
             csep = "";
             for (auto &[at, l] : f->loops) {
                 Append(s, csep, "{\"line\": ", l.at.line, ", \"independent\": ",
