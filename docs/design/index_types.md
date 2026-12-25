@@ -716,9 +716,8 @@ alternative, and §11.8 the recommendation.
 Every value of `u32 in nodes` is an element's, so a link that may be absent
 needs another type. `test/goose_in_goose` writes one: a bound type holding one
 past the element, with 0 for none, in a struct that keeps an id from
-converting into it by itself
-([`context.goose`](../../test/goose_in_goose/context.goose)). It
-works, and costs:
+converting into it by itself (`context.goose`,
+[described here](../../test/goose_in_goose/README.md)). It works, and costs:
 
 * **Declarations.** For ten tables: ten bound types, ten structs, six `some_*`
   and eight `the_*` functions.
