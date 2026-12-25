@@ -1944,7 +1944,7 @@ def main():
         f = HERE / "optimizer" / "claims_report.goose"
         want = (HERE / "expected" / "claims_report.txt").read_text()
         code, out, err = r.goose("check", "--claims", f)
-        text = re.sub(r"  \S*claims_report\.goose:", "  claims_report.goose:", out)
+        text = re.sub(r"^(fn \S+  ).*claims_report\.goose:", r"\1claims_report.goose:", out, flags=re.M)
         if code != 0 or text != want:
             r.fail("claims report", text + err)
         else:
