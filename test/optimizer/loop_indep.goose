@@ -56,6 +56,10 @@ fn slice_slot() {
     for i in a[0] {                            // indep:no
         if i == 0 || i == 33554432 { b[i * 549755813888] = i; }
     }
+    for i, k in -9223372036854775808..-9223372036854775804 {   // indep:yes
+        b[k] += (i - -9223372036854775808) * 2;
+    }
+    print(b);
 }
 
 // `distinct` is a claim every call is checked for.

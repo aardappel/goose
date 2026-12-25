@@ -220,8 +220,8 @@ their whitespace) and parses both (the same `Ast::Dump` and `DumpDocs`).
 | `--no-bce` | skip bounds-check elimination (this also loses the loop-view hoist, §6.10, and the restated array loops that need BCE's facts, §6.12) |
 | `--bce-test` | verify `// bce:elide` / `// bce:keep` annotations in the sources |
 | `--bce-lines` | print elided/kept counts per source line, and for each `for` loop whether its iterations are independent or why not |
-| `--reverse-independent` | generate each loop with `ForLoop::indep` set to run from the last iteration to the first (`ForLoop::backwards`): the check on §5.12 |
-| `--claims`, `--claims-json` | print the report of §5.13 on every function of the program; with `--check` it runs the backend for the aborts only codegen knows, and writes no C |
+| `--reverse-independent` | test §5.13 by reversing independent count, range and fixed-size element loops (`ForLoop::backwards`) |
+| `--claims`, `--claims-json` | print the report of §5.14 on every function of the program. With `--check` the backend still finds the aborts only codegen knows, and writes no C |
 | `--unsafe-no-rf-check` | omit the `return from` discriminant checks after calls: a measurement aid, unsound |
 | `--no-copy-elision` | give every PtrAbi argument and result a copy of its own: no fresh destinations, hand-overs or lending (`CodeGen::noelide`), the reference `test/copy_elision.py` compares against |
 | `-o out.c`, `--jit`, `--header`, `-D`, `--include`, `--stdlib`, `--` | output file, in-process run, a C API header for the exports (which builds the C without a `main`, for a C host), a define written into the generated C, a user header, the stdlib directory, program arguments |
@@ -5233,7 +5233,7 @@ variables and lengths are bases, though a narrow type still bounds such a
 value). So does a value through a call without a summary, and anything
 after a shrink.
 
-### 5.12 Loops with independent iterations
+### 5.13 Loops with independent iterations
 
 `LoopDeps` (`loopdep.h`) judges every `for` loop that is not marked `par` or
 `simd` in the judging walk, and sets `ForLoop::indep` where no iteration can
@@ -5247,7 +5247,7 @@ time by itself.
 The body is a whitelist: accesses to elements and fields, scalar locals,
 arithmetic, `if`. Any other node refuses the loop with a reason, as does a
 write to a variable that outlives an iteration. Each access is a path from a
-variable , each index in it `k * counter + invariant terms + c`
+variable, each index in it `k * counter + invariant terms + c`
 (`Lin`). For every store and every other access, one of these must hold:
 
 * the paths come from one variable and are told apart by a field or by an
@@ -5272,7 +5272,7 @@ leaves the underlying storage unknown.
 C compiler that acts on the pragma. The suite runs
 `test/optimizer/loop_indep.goose` reversed at each level.
 
-### 5.13 The report on each function
+### 5.14 The report on each function
 
 `goose check --claims` prints what the pass found (`claims.h`,
 `expected/claims_report.txt` for what it looks like). `Claims` walks every

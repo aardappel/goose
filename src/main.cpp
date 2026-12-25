@@ -1102,9 +1102,9 @@ Options:
   --unsafe-no-rf-check  Leave out the checks after calls that a `return ...
                         from` can pass through: unsound, for pricing them only.
   --reverse-independent
-                        Run each loop whose iterations the compiler found
-                        independent from the last to the first, which gives the
-                        same output where it was right.
+                        Reverse independent count, range and fixed-size element
+                        loops to compare successful runs. The first failing
+                        iteration can change when a program aborts.
   --no-copy-elision     Copy every argument and result of a fixed struct over
                         256 bytes, which the C otherwise often shares: a
                         reference the same program must print the same with.

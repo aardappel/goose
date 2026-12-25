@@ -1193,6 +1193,12 @@ inline void ForLoop::CgStmt(CodeGen &cg) {
         auto ctr = wide ? cg.T() : iv;
         auto nbinds = 0;
         auto bind = [&]() {
+            if (backwards) {
+                // Decrement only after the test: lov may be the type's minimum.
+                cg.L(ctr, "--;");
+                if (!gi.empty())
+                    cg.L(gi, " = (int64_t)((uint64_t)", ctr, " - (uint64_t)", lov, ");");
+            }
             auto rep = nbinds++ > 0;
             if (wide) {
                 if (rep) {
@@ -1238,9 +1244,7 @@ inline void ForLoop::CgStmt(CodeGen &cg) {
         }
         cg.GenLoopBody(bind, body, d,
             backwards
-                ? cat("for (", ict, " ", ctr, " = ",
-                      gi.empty() ? hiv : cat("(", gi, " = (int64_t)", hiv, " - ", lov, ", ", hiv, ")"),
-                      "; ", gi.empty() ? "" : cat(gi, "--, "), ctr, "-- > ", lov, "; ) {")
+                ? cat("for (", ict, " ", ctr, " = ", hiv, "; ", ctr, " > ", lov, "; ) {")
                 : cg.SimdHead(this, cat("for (", ict, " ", ctr, " = ", lov, "; ", ctr, " < ", hiv,
                                         "; ", step, ") {")),
             nullptr, 0, { vdef, idxdef });
