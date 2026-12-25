@@ -1162,7 +1162,7 @@ inline Val TypeCheck::MergeVals(const Val &a, bool areach, const Val &b, bool br
     };
     auto fltlit = [&](const Val &x) { return LitFloat(x) || isint(x); };
     auto adapt = [&](const Val &c, const Val &o) {
-        if (!o.type || !c.type || TypeEq(c.type, o.type) || IsIndexOpt(o.type)) return false;
+        if (!o.type || !c.type || TypeEq(c.type, o.type)) return false;
         if (o.type->kind == TY_FLT) {
             if (!LitFloat(c) || LitFloat(o)) return false;
             if (IsF32(o.type)) RelyOnNamed(c, at);
@@ -1187,7 +1187,9 @@ inline Val TypeCheck::MergeVals(const Val &a, bool areach, const Val &b, bool br
         Error(at, "cannot infer the element type of []: a [] branch takes none from the other "
                   "branches (§6.4)");
     int64_t alo, ahi, blo, bhi;
-    if (IntConsts(a, alo, ahi) && IntConsts(b, blo, bhi)) {
+    if (IsIndexOpt(a.type) || IsIndexOpt(b.type)) {
+        v.type = UnifyBranch(a.type, b.type, at, wantvalue);
+    } else if (IntConsts(a, alo, ahi) && IntConsts(b, blo, bhi)) {
         // The construct no longer says which named constants it holds.
         RelyOnNamed(a, at);
         RelyOnNamed(b, at);

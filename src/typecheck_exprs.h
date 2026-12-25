@@ -1695,17 +1695,16 @@ inline TypeExpr *TypeCheck::UnifyBranch(TypeExpr *a, TypeExpr *b, Node *at, bool
     if (!b) return a;
     if (TypeEq(a, b)) return a;
     if (TopConstEq(a, b)) return a->cq ? a : b;   // Read-only in one branch: in both.
+    if (IsIndexOpt(a) || IsIndexOpt(b)) {
+        if (IndexFits(a, b)) return b;
+        if (IndexFits(b, a)) return a;
+        if (!wantvalue) return ast.voidtype;
+        Error(at, cat("branches have mismatched types: ", TypeStr(a), " vs ", TypeStr(b)));
+    }
     if (a->kind == TY_INT && b->kind == TY_INT && (a->ix || b->ix)) {
         // Index or bound types of one array join at the wider width, as a
         // bound if either is one; anything else joins as the plain
-        // integers they are (§3.11). An index beside an optional one is
-        // one too, and an optional one is no plain integer.
-        if (IsIndexOpt(a) || IsIndexOpt(b)) {
-            if (IndexFits(a, b)) return b;
-            if (IndexFits(b, a)) return a;
-            if (!wantvalue) return ast.voidtype;
-            Error(at, cat("branches have mismatched types: ", TypeStr(a), " vs ", TypeStr(b)));
-        }
+        // integers they are (§3.11).
         if (a->ix && b->ix && a->ix->arr == b->ix->arr) {
             auto upto = a->ix->upto || b->ix->upto;
             if (ImplicitInt(a->intstorage, b->intstorage))
