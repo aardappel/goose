@@ -78,7 +78,7 @@ fn main() {
     fn drop() { m = null; }
     drop();
     print(m);
-    m = b;
+    m = block { break b; };
     var values: i32[32] = [0; 32];
     par for i in values.len { values[i] = nodes[m].value; }
     for v in values { assert(v == 20); }

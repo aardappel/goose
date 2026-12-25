@@ -2430,6 +2430,7 @@ inline void TypeCheck::CheckBreak(Break *b) {
         exit.litfloat = LitFloat(v);
         exit.constfrom = v.constfrom;
         exit.isnull = v.isnull;
+        exit.someindex = v.someindex;
         exit.contents = v.contents;
         exit.holderset = v.holderset;
         exit.holderfrom = v.holderfrom;
