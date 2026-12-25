@@ -10,9 +10,9 @@ if-values as indices, multiples and quotients of an index against those of a
 length, stride loops from a start above zero, masked probes, nonzero guards,
 whole-struct stores through element references, pops under a length
 guard, indices bounded by compound assignments, indices read out of const
-tables, guards kept across helpers that grow, shrink or replace an array of a
-struct or two arrays that may be one, counted pushes of values that change
-arrays themselves), each with random off-by-one
+tables, assertions with short-circuited divisors, guards kept across helpers
+that grow, shrink or replace an array of a struct or two arrays that may be
+one, counted pushes of values that change arrays themselves), each with random off-by-one
 mutations that make some of them unsafe. Every program runs through the JIT
 with the pass on and off; a check the pass wrongly elides turns an abort into
 a read past the end, so the two runs differ. Programs that differ are kept.
@@ -38,7 +38,7 @@ def shape(r, a, n):
     off = pick(0, 0, 0, 1, -1)
     off2 = pick(0, 0, 0, 1, -1, 2)
     k = r.randint(0, 4)
-    kind = r.randint(0, 25)
+    kind = r.randint(0, 26)
     if r.random() < 0.25:
         return helpers(r, a, n, k)
     if kind == 0:   # two indices towards each other
@@ -166,6 +166,11 @@ def shape(r, a, n):
                 f"    {t} *= {pick(2, 2, 3)};", f"    {t} {pick('+=', '-=')} {pick(0, 1, 1)};",
                 f"    if {a}[{i}] > 4 {{ {t} &= {pick(7, 15)}; }}",
                 f"    acc += CS[{t}];", "}"]
+    if kind == 26:  # a skipped remainder gives no lower bound on the divisor
+        d = f"d{n}"
+        return [f"let {d} = {a}.len / {k + 1};",
+                f"assert({d} == 0 || {k} % {d} < {d});",
+                f"assert({d} {pick('!=', '>=')} 0);", f"acc += {d};"]
     return [f"var {w} = 1;", f"while {w} < {a}.len {{", f"    var {i} = 0;",   # doubling passes
             f"    while {i} < {a}.len {{", f"        let {s} = min({i} + {w}, {a}.len);",
             f"        if {s} > {i} {{ acc += {a}[{s} - 1]; }}",

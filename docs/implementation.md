@@ -5103,6 +5103,11 @@ sets `Binary::nonneg` where the dividend allows it (below), and otherwise
 `Binary::posdiv`, which only the report reads. `--stats` counts these
 apart from the index and slice checks.
 
+When `CondProven` tries the right operand of a short-circuit expression
+that may have skipped it, `TemporaryFacts` restores the flow and discards
+the terms derived by that query. A successful remainder, for instance,
+only proves its divisor nonzero on paths that evaluated it.
+
 ### 5.10 What else the pass decides
 
 * `ForLoop::fixedlen`: for an array or slice loop, whether the body's kill

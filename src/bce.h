@@ -1131,6 +1131,20 @@ struct BCE {
         return Ival { true, lo, hi };
     }
 
+    // A walk-time query that leaves the flow and the memo as they were.
+    vector<Node *> *derivedlog = nullptr;
+    struct TemporaryFacts {
+        BCE &b;
+        Flow flow;
+        vector<Node *> log, *outer;
+        TemporaryFacts(BCE &b) : b(b), flow(b.flow), outer(b.derivedlog) { b.derivedlog = &log; }
+        ~TemporaryFacts() {
+            b.derivedlog = outer;
+            for (auto x : log) b.derived.erase(x);
+            b.flow = std::move(flow);
+        }
+    };
+
     // ------------------------------------------------------------------
     // Lane ranges (Ast::lanefacts): the intervals the lowering of a `simd
     // for` reads. Recording one only observes: the flow is put back and a
@@ -1146,7 +1160,6 @@ struct BCE {
         unordered_set<const void *> noted;
     };
     vector<LaneRec> lanerecs;            // The simd loops around the walk, outermost first.
-    vector<Node *> *lanelog = nullptr;   // What Derived memoizes while one is answered.
     const LaneRec *assuming = nullptr;   // Whose assumptions DistsFrom adds...
     uint32_t assumemask = 0;             // ...and which of them.
 
@@ -1321,19 +1334,6 @@ struct BCE {
         }
     }
 
-    // A walk-time query that leaves the flow and the memo as they were.
-    struct LanePure {
-        BCE &b;
-        Flow flow;
-        vector<Node *> log;
-        LanePure(BCE &b) : b(b), flow(b.flow) { b.lanelog = &log; }
-        ~LanePure() {
-            b.lanelog = nullptr;
-            for (auto x : log) b.derived.erase(x);
-            b.flow = std::move(flow);
-        }
-    };
-
     // The variable a compound assignment or an increment is about to read
     // and write, where the lanes follow it; its intervals before the write,
     // one per loop around.
@@ -1353,7 +1353,7 @@ struct BCE {
         vector<LaneIv> pre;
         auto v = LaneStepVar(n);
         if (!v) return pre;
-        LanePure pure(*this);
+        TemporaryFacts pure(*this);
         Term t { true, VarBase(v), 0 };
         for (auto &rec : lanerecs) pre.push_back(LaneOf(rec, t));
         return pre;
@@ -1396,7 +1396,7 @@ struct BCE {
             for (size_t i = 0; i < vd->defs.size(); i++) {
                 auto d = vd->defs[i];
                 if (!d || !IntBaseVar(d) || !Wide(d->type)) continue;
-                LanePure pure(*this);
+                TemporaryFacts pure(*this);
                 Term t { true, VarBase(d), 0 };
                 for (auto &rec : lanerecs) {
                     auto x = LaneOf(rec, t);
@@ -1410,7 +1410,7 @@ struct BCE {
             return;
         }
         if ((Is<Assign>(n) || Is<IncDec>(n)) && !(wrote && IntBaseVar(wrote) && Wide(wrote->type))) return;
-        LanePure pure(*this);
+        TemporaryFacts pure(*this);
         auto t = wrote ? Term { true, VarBase(wrote), 0 } : TermOf(n);
         for (size_t r = 0; r < lanerecs.size(); r++) {
             auto &rec = lanerecs[r];
@@ -1972,7 +1972,7 @@ struct BCE {
         }
         auto t = f();
         derived[n] = { t, nextgen };
-        if (lanelog) lanelog->push_back(n);
+        if (derivedlog) derivedlog->push_back(n);
         return t;
     }
 
@@ -3776,7 +3776,13 @@ struct BCE {
         if (b->op == T_ANDAND || b->op == T_OROR) {
             auto both = (b->op == T_ANDAND) == truth;
             auto l = CondProven(b->left, truth);
-            return both ? l && CondProven(b->right, truth) : l || CondProven(b->right, truth);
+            if (both) return l && CondProven(b->right, truth);
+            if (l) return true;
+            // The left may have short-circuited. Facts derived while proving
+            // the right (a completed remainder, a narrowed index) hold only
+            // on the path that evaluated it.
+            TemporaryFacts right(*this);
+            return CondProven(b->right, truth);
         }
         TType op;
         Term lt, rt;

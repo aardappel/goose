@@ -54,6 +54,24 @@ fn wrapped(x: u32) -> bool {
     return true;
 }
 
+// The right operand may never have run. Proving it must not give the
+// following code a nonzero divisor or a non-null index.
+fn short_count(a: i64, b: i64) -> i64 {
+    assert(b >= 0);
+    assert(b == 0 || a % b < b);              // abort:elide
+    assert((b == 0 || a % b < b) && b != 0);  // abort:keep
+    return b;
+}
+
+var items: i32[>..] = [];
+type Item = u32 in items;
+type MaybeItem = u32 in? items;
+
+fn short_index(m: MaybeItem, other: MaybeItem) -> Item {
+    assert(!m || m == other);
+    return m as Item;                         // bce:keep
+}
+
 fn fill_small(xs: i64[:]) -> i64 {
     var a: i64[..8] = [];
     for x in xs {
@@ -111,6 +129,9 @@ fn main() {
     print(after_write(k[5]), " ", after_write(k[9]));
     print(condition_effects(k[3] as u8), " ", condition_effects(k[19] as u8));
     print(wrapped(k[0] as u32), " ", wrapped(k[9] as u32));
+    items.push(1);
+    let ids: MaybeItem[2] = [0 as Item, null];
+    print(short_count(k[5], k[2]), " ", short_index(ids[k[0]], ids[k[0]]));
     print(fill_small(xs[..k[9]]), " ", fill_small(xs[..k[3]]));
     var a: i64[..4] = [];
     a.append(xs[..k[1]]);
