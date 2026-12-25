@@ -2068,6 +2068,12 @@ inline void TypeCheck::CheckFor(ForLoop *x) {
     };
     auto vartype = written(x->vartype, "binder");
     auto idxtype = written(x->idxtype, "index binder");
+    // A counter synthesized by the loop has no user-written conversion
+    // that establishes its index or bound type (§3.11).
+    auto covers = [&](TypeExpr *t, int64_t count) {
+        auto at = t->ix->arr->type;
+        return at && IsArrayKind(at, A_FIXED) && count <= ArraySize(at->arr) + t->ix->upto;
+    };
     // The end of a range, or a count, that is one past the binder's largest
     // value: a literal one, whose loop visits every value of a type narrower
     // than 64 bits with a counter of i64 (`for i: u8 in 0..256`). An end
@@ -2085,7 +2091,8 @@ inline void TypeCheck::CheckFor(ForLoop *x) {
         bool literal;
         set<VarDecl *> visiting;
         return !named && ConstIntValue(end, c, literal, visiting) && literal && !c.uns &&
-               c.ival == IntRange(vartype->intstorage).second + 1;
+               c.ival == IntRange(vartype->intstorage).second + 1 &&
+               (!IsIndexT(vartype) || covers(vartype, c.ival));
     };
     if (auto r = Is<RangeExpr>(x->iter)) {
         x->iterkind = IK_RANGE;
