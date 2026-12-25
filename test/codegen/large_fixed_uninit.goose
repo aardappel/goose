@@ -18,7 +18,7 @@ fn nested(c: bool) -> i64 {
 }
 
 fn used() -> i64 {
-    var buf: u8[8192];
+    var buf: u8[8192] = [0; 8192];
     buf[0] = 5;
     buf[8191] = 6;
     return buf[0] + buf[8191];

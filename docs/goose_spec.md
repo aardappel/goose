@@ -1560,7 +1560,9 @@ the way. Calls that compute the assigned value also count (§7.5). A
 recursive cycle (§7.8) cannot assign such a `let` declared outside the
 cycle, since all the cycle's activations share it. Fixed arrays require full
 initialization (every slot is indexable); the `[v; n]` fill literal makes
-large ones cheap.
+large ones cheap. A local array or struct declared without an initializer must
+be assigned as a whole before any use, including storing to an element
+or field and taking a reference or slice.
 
 ### 4.5 Equality and comparison
 
