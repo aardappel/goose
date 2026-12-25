@@ -239,10 +239,8 @@ listed under no function. The report is about release builds; the overflow
 and range checks of `--debug` are not in it. With `--no-bce` the compiler
 does not summarize array effects or judge loop independence.
 
-An inlined expression can lose the function that used a struct field
-default. Its check can then appear under the caller and the report can
-suggest `checkfree` for a function that fails verification. Declaring
-`checkfree` makes the compiler verify it.
+A check in a struct field default belongs to each function that uses the
+default, even when the compiler inlines that function into a caller.
 
 `--claims-json` prints the same report as JSON. Both forms go to stdout
 with `goose check`. When the program runs in the JIT or `--diagnostics json`

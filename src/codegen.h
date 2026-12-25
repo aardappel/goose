@@ -367,7 +367,7 @@ struct CodeGen {
         auto within = curspec ? curspec->sf : nullptr;
         for (auto it = cscopes.rbegin(); it != cscopes.rend(); ++it)
             if (it->ibsf) { within = it->ibsf; break; }
-        abortlines.insert({ l.fileidx, l.line, l.col, kind, within });
+        abortlines.insert({ l.fileidx, l.line, l.col, kind, ast.InlineOwner(l, within) });
     }
     // What a call at l hands a callee that takes its caller's location.
     string CallerLoc(Line l) {

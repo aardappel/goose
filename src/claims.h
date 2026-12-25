@@ -106,7 +106,7 @@ struct Claims {
     Fn *At(Line l, SFunction *within) {
         auto it = spans.find(l.fileidx);
         auto sf = it == spans.end() ? nullptr : BCE::InnermostSpan(it->second, l);
-        return Of(sf ? sf : within);
+        return Of(sf ? sf : ast.InlineOwner(l, within));
     }
 
     // What the functions called from f's specializations keep, directly or

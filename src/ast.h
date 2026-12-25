@@ -38,6 +38,7 @@ struct Line {
     int line = 0;
     int fileidx = 0;
     int col = 0;
+    int inlinedspec = -1;   // The first FnSpec copied from, even when its InlineBlock unwraps.
 };
 
 // Where a diagnostic at a place, or over a node's extent, is.
@@ -3394,6 +3395,9 @@ struct Ast {
         sp->id = (int)fnspecs.size();
         fnspecs.push_back(sp);
         return sp;
+    }
+    SFunction *InlineOwner(Line l, SFunction *within) const {
+        return l.inlinedspec >= 0 ? fnspecs[l.inlinedspec]->sf : within;
     }
     FnSpec *NewFunValEnv() {
         auto sp = new FnSpec();

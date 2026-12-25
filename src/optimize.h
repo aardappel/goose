@@ -795,6 +795,9 @@ struct Inliner {
         cpdepth++;
         auto r = n->Cp1(*this);
         r->end = n->end;
+        // A field default's source is outside its user. Keep the innermost
+        // user through successive copies, unless the call takes its place.
+        if (r->line.inlinedspec < 0) r->line.inlinedspec = src->id;
         if (atsite && ast.StdlibFile(r->line.fileidx)) {
             r->line = site;
             r->end = Line {};

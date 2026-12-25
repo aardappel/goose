@@ -5292,8 +5292,12 @@ unwrapped to an expression. They are followed by specialization: a function
 that takes a block reaches something else in each. `FnSpec::blocks` records
 the blocks a specialization runs, including forwarded ones. A check in a
 block counts at its source and as a possible abort for the functions that
-run it. For a check outside any function's source span, `Claims::At` uses
-the enclosing function known to the walk or recorded by codegen.
+run it. A field default's source span lies outside its user. When copying
+an expression, `Inliner::Cp` keeps the first specialization's id in
+`Line::inlinedspec`. This identifies the user even when the optimizer
+unwraps the entire call to a single expression. `Claims::At` and
+`CodeGen::MayAbort` use it for checks outside a function's source span,
+falling back to the enclosing body for code that was never inlined.
 
 ---
 

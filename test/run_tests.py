@@ -2038,6 +2038,38 @@ fn main() {
             r.ok("claims across defaults and calls")
         else:
             r.fail("claims across defaults and calls", out + err)
+
+        # Three users of the same defaults, including a nested call and a
+        # global initializer. The capacity check is visible only to codegen.
+        probe = gendir / "claims_inlined_defaults.goose"
+        tc.write_text(probe, """var a: i64[>..] = [1];
+var k = 0 as (u32 in a);
+var larger: i64[..3] = [1, 2, 3];
+struct A { b: i64 = a[3], c: i64, d: i64[..2] = larger }
+fn first() -> A { A { c: a[k] } }
+fn second() -> A { default<A>() }
+fn wrap() -> A { first() }
+fn make() -> A { A { c: 4 } }
+var start = make();
+fn main() { if k == 0 { print(wrap().b); } else { print(second().d.len, start.b); } }
+""")
+        for level in ("-O0", "-O1", "-O2"):
+            code, out, err = r.goose("check", level, "--claims-json", probe)
+            try:
+                report = json.loads(out)
+                fns = {fn["name"]: fn for fn in report["functions"]}
+                aborts = ["capacity", "index"]
+                good = (code == 0 and report["totals"]["checks"]["index"] == {"proven": 1, "total": 4}
+                        and all(fns[name]["aborts"] == aborts and not fns[name]["wouldHold"]
+                                for name in ("first", "second", "make"))
+                        and all(not fns[name]["checks"] and fns[name]["abortsInCalls"] == aborts
+                                for name in ("wrap", "main")))
+            except (ValueError, KeyError):
+                good = False
+            if good:
+                r.ok(f"claims for inlined defaults {level}")
+            else:
+                r.fail(f"claims for inlined defaults {level}", out + err)
     r.show_task(claims_report)
     # A shared partition is checked once before the fork or lane loop.
     # The worker uses that check at both calls and still checks each k.
