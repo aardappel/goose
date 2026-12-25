@@ -78,6 +78,10 @@ fn main() {
     fn drop() { m = null; }
     drop();
     print(m);
+    m = b;
+    var values: i32[32] = [0; 32];
+    par for i in values.len { values[i] = nodes[m].value; }
+    for v in values { assert(v == 20); }
     let w: Wide = b; if w { print(nodes[w].value, " ", w as u32); }
     let text = str(w, " ", e.w); print(text);
     var small: u8[..16] = []; small.format(e.w, "/", w); print(small);

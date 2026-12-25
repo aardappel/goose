@@ -99,9 +99,7 @@ inline Val Ident::Check(TypeCheck &tc, TypeExpr *) {
             // reference to the variable is one to storage that null fits.
             vd->narrowuse = this;
             v.writable = true;
-            return v;
-        }
-        if (IsRefOrSlice(t)) {
+        } else if (IsRefOrSlice(t)) {
             v.SetProv(tc.RefProvOf(vd));
             v.lvalue = t->kind == TY_SLICE;   // A slice variable is storage; a reference is the pointee's path.
             if (v.lvalue) {
