@@ -2408,7 +2408,7 @@ this says what was built, what it measured, and what was left out.
    * *An id that may be absent.* No index type has a "none", and an element
      cannot link to one of its own table before the table has one. Ten
      structs hold a bound type instead, one past the element, with 0 for
-     none ([how](../reference.md#a-context-whose-ids-need-no-checks)). A
+     none ([how](index_types.md#111-the-form-written-by-hand)). A
      bare bound type would do but for the implicit conversion of an id to
      it, which is off by one.
    * *Links must be read into a local first.* The analysis follows no
