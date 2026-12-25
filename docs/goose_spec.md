@@ -2957,10 +2957,21 @@ assigned or is returned to, and any branch's or body's value, whatever
 type it declares: `let n: i64 = stopped();` for a `stopped() -> Pair` that
 aborts. Its value never exists, and a specialization can make a call stop
 returning (a `const if`, §6.5) where another of the same function returns.
-Overload resolution still matches its declared type. A construct none of
-whose branches falls through has the type its branches' values declare,
-where they all declare the same one, as a lone such call has its own:
-`let p = if c { stopped() } else { stopped() };` makes `p` a `Pair`.
+Overload resolution still matches its declared type.
+
+An expression that cannot complete and has no type of its own (a `return`,
+`break` or `continue`, a call like `fail()`, or a construct with no way to its
+end, §6.4) may initialize, be assigned (also by compound assignment) or be an
+element where the required type is known: `let n: i64 = fail();`,
+`n += block { return; };`, `[1, fail()]`. As an argument it may only be the
+element for `push`, `alloc_index` or `alloc_ref`, or the fill value for
+`resize`. It gives no type itself, so it cannot initialize an un-annotated
+`let`, and it cannot be a condition, any other operand or the value of an
+explicit `return`.
+
+A construct none of whose branches falls through has the type its branches'
+values declare, where they all declare the same one, as a lone such call has
+its own: `let p = if c { stopped() } else { stopped() };` makes `p` a `Pair`.
 
 After a proven exit, the remaining statements and trailing expression in
 that block are neither typechecked nor emitted. They still must parse.
