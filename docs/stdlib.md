@@ -166,6 +166,9 @@ its carry come from one runtime call, `__builtin_addcll`/`__builtin_subcll`
 under clang and GCC 14 on or MSVC's `_addcarry_u64`/`_subborrow_u64` where
 there is one (unsigned comparisons elsewhere), so the C compiler chains
 them through the flags (`adc`, `sbb`; `adcs`, `sbcs`) rather than a branch.
+Under `goose run`, TinyCC's program calls the runtime's copies of these four,
+compiled with Goose itself, rather than its own four-product and comparison
+code.
 Any nonzero carry in counts as 1, the same under every C compiler. `rotl`,
 `rotr` and `byte_swap` are the runtime's as well, and one instruction each
 under GCC, clang and MSVC; the rest are Goose.
