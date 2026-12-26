@@ -1363,15 +1363,18 @@ diverge. Subprocesses and networking are not in v1; they arrive as
 
 ## path
 
-Path splitting, extension and joining over UTF-8 byte slices. `import path;`
-puts the functions in namespace `path`. Nothing touches the filesystem:
-`split` and `ext` return read-only slices into their input, and `join`
-appends to a caller-provided `u8[>..]&`.
+Path splitting, extension, joining and normalizing over UTF-8 byte slices.
+`import path;` puts the functions in namespace `path`. Nothing touches the
+filesystem: `split` and `ext` return read-only slices into their input, and
+`join`, `normalize` and `absolute` append to a caller-provided `u8[>..]&`.
 
 ```goose
 fn split(p: const u8[:]) -> const u8[:], const u8[:]
 fn ext(p: const u8[:]) -> const u8[:]
 fn join(out: u8[>..]&, a: const u8[:], b: const u8[:])
+fn is_abs(p: const u8[:]) -> bool
+fn normalize(out: u8[>..]&, p: const u8[:])
+fn absolute(out: u8[>..]&, cwd: const u8[:], p: const u8[:])
 ```
 
 Both `/` and `\` are treated as separators on every platform. A path's root
@@ -1392,6 +1395,21 @@ non-empty and does not end in a separator, followed by `b`. The bytes of `a`
 and `b` are left alone: `join` does not clean paths, resolve `..`, or rewrite
 `\` to `/`.
 
+`is_abs` tells whether a path names a place from a root rather than from a
+current directory: `/a` and `C:/a` do, `a`, `C:a` and `C:` do not.
+`normalize` appends a path with `.` and resolvable `..` components and
+repeated separators removed and `\` rewritten to `/`, so equal places spell
+alike: `a/./b/../c` gives `a/c`. A leading `../` of a relative path stays,
+`..` at a root is dropped, and a path with nothing left gives `.`, its root,
+or its drive. It is lexical only: a `..` after a symbolic link is resolved
+as written, not where the link points.
+
+`absolute` appends a path made absolute against a current directory `cwd`
+and normalized, so it can key a table of files: an absolute path is
+normalized as it is, a drive-relative `C:a` against a `cwd` on drive `C`,
+and any other path is joined onto `cwd` first. A relative `cwd`, or a drive
+the path has no `cwd` for, gives the normalized path as written.
+
 ```goose
 import std;
 import path;
@@ -1401,11 +1419,15 @@ fn main() {
     path::join(p, "assets/levels", "e1m1.wad");
     let dir, name = path::split(p);
     print(p, " | ", dir, " | ", name, " | ", path::ext(p));
+    var key: u8[>..] = [];
+    path::absolute(key, "/home/user/project", "src/../src/main.goose");
+    print(key, " | ", path::is_abs(key));
 }
 ```
 
 ```
 assets/levels/e1m1.wad | assets/levels | e1m1.wad | .wad
+/home/user/project/src/main.goose | true
 ```
 
 ## time
