@@ -377,7 +377,8 @@ inline int BuildExecutable(const string &rootfile, const string &cfile,
             ProgressStep step(cat("compiling ", cfiles.size(), " C units"));
             atomic<size_t> next { 0 };
             auto workers = min(cfiles.size(), (size_t)max(1u, thread::hardware_concurrency()));
-            vector<jthread> jobs;
+            vector<thread> jobs;
+            jobs.reserve(workers);
             for (size_t i = 0; i < workers; i++) jobs.emplace_back([&] {
                 for (;;) {
                     auto j = next.fetch_add(1);
