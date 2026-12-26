@@ -713,12 +713,64 @@ inline bool MayReachLocal(Node *n, const VarDef *v) {
     return found;
 }
 
+// Whether evaluating n may write local v or an array it holds: a store into v
+// itself, or, where anything in n may lead to v (MayReachLocal), one through a
+// reference, slice or holder, and a call that writes storage outside its own
+// activation. An inlined body's parameters do not say where they lead, so the
+// whole of n is asked. A pop or a clear leaves the elements in place, and a
+// value already returned has its count.
+inline bool MayWriteLocal(Node *n, const VarDef *v) {
+    auto writes = [](FnSpec *s) {
+        if (!s) return true;
+        if (s->sf->isextern) {
+            for (auto t : s->argtypes)
+                if ((t->kind == TY_REF || t->kind == TY_SLICE) && !t->cq) return true;
+            return false;
+        }
+        return s->incycle || !s->classwrites.empty() || !s->outerwrites.empty();
+    };
+    auto callwrites = [&](Call *c) {
+        for (auto &[t, s] : c->fmtspecs) if (writes(s)) return true;
+        for (auto s : c->dispatch) if (writes(s)) return true;
+        if (c->builtin >= 0) {
+            auto &d = BuiltinByKind(c->builtin);
+            return (d.flags & (BF_WRITE | BF_OUTARG)) &&
+                   (!(d.flags & BF_SHRINKS) || c->builtin == B_RESIZE);
+        }
+        return c->dispatch.empty() && !c->fvbody && writes(c->spec);
+    };
+    auto direct = false, indirect = false;
+    function<void(Node *)> walk = [&](Node *m) {
+        if (!m) return;
+        Node *into = nullptr;
+        if (auto a = Is<Assign>(m)) into = a->lval;
+        else if (auto i = Is<IncDec>(m)) into = i->lval;
+        else if (auto c = Is<Call>(m); c && !c->lowered) indirect = indirect || callwrites(c);
+        while (into) {
+            if (auto d = Is<Dot>(into)) into = d->obj;
+            else if (auto x = Is<Index>(into)) into = x->obj;
+            else break;
+        }
+        if (into) {
+            auto id = Is<Ident>(into);
+            auto d = id ? id->vdef : nullptr;
+            if (d && d == v) direct = true;
+            else if (!d || !d->type || d->type->kind == TY_REF || d->type->kind == TY_SLICE ||
+                     d->contents.unknown || !d->contents.alts.empty()) indirect = true;
+        }
+        RunChildren(m, walk);
+    };
+    walk(n);
+    return direct || (indirect && MayReachLocal(n, v));
+}
+
 // The local a function or inlined body builds at its result destination
 // (§7.3): the top-level local that a `return` to `target` hands back in
 // position `resultidx`, when no other return there hands back another one,
-// and an alternate value there neither reaches it nor is followed by a value
-// that does. An alternate is built behind the local's elements and moved
-// down over them, like any exit's value built at a partly used destination.
+// no later value of its return writes it, and an alternate value there
+// neither reaches it nor is followed by a value that does. An alternate is
+// built behind the local's elements and moved down over them, like any exit's
+// value built at a partly used destination.
 // Null when there is no such local; then `stop`, if given, names the local a
 // return hands back and says what stood in the way where there is one.
 struct NamedResultStop {
@@ -733,7 +785,7 @@ inline const VarDef *NamedResultOf(Block *fnbody, SFunction *target, size_t nret
     // channels into locals of its own, which are not at a return destination.
     set<const VarDef *> toplocals;
     for (auto st : fnbody->stmts)
-        if (auto vd = Is<VarDecl>(st); vd && vd->defs.size() == 1)
+        if (auto vd = Is<VarDecl>(st); vd && vd->defs.size() == 1 && !vd->defs[0]->neverresult)
             toplocals.insert(vd->defs[0]);
     const VarDef *cand = nullptr;
     vector<Node *> others;
@@ -759,8 +811,14 @@ inline const VarDef *NamedResultOf(Block *fnbody, SFunction *target, size_t nret
     function<void(Node *)> walk = [&](Node *n) {
         if (!n) return;
         if (auto r = Is<Return>(n); r && (r->target == target || (all_returns && !r->target))) {
-            if (r->vals.size() != nrets) stopped("a return forwards several results of a call", r);
-            else if (!consider(r->vals[resultidx]) && !all_returns) {
+            if (r->vals.size() != nrets) {
+                stopped("a return forwards several results of a call", r);
+            } else if (consider(r->vals[resultidx])) {
+                // A later value does not change one before it (§7.3).
+                for (size_t j = resultidx + 1; j < nrets; ++j)
+                    if (MayWriteLocal(r->vals[j], Is<Ident>(r->vals[resultidx])->vdef))
+                        stopped("a later value of the return may write it", r->vals[j]);
+            } else if (!all_returns) {
                 // Results are emitted in order. An alternate can overwrite
                 // the local's storage before the remaining values see it.
                 for (size_t j = resultidx + 1; j < nrets; ++j)

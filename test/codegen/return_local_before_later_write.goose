@@ -1,4 +1,4 @@
-// xfail: stdout-O0,O2 [3] 5
+// warning: `a` is copied on return rather than built where the result goes: a later value of the return may write it
 // A return's values are evaluated left to right (§2), so the first is a as it
 // was before the block wrote it (§7.3).
 fn f() -> i64[>..], i64 {

@@ -2045,6 +2045,7 @@ struct VarDef {
     // call's result, say, which lasts until the end of the statement that
     // made it.
     bool istemp = false;
+    bool neverresult = false;   // Kept from being a named result (TypeCheck::CheckDefers).
     int reusable = 0;           // A reusable pool (§5.4): RU_SLOTS or RU_SLICES.
     bool nonneg = false;        // A `let` whose initializer was non-negative (§6.1).
     VarDef *nonnegfrom = nullptr;   // The initializer's Val::nonnegfrom.

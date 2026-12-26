@@ -2818,6 +2818,13 @@ inline void TypeCheck::CheckDefers() {
             if (ClassOf(sp->rets[j]) != SC_FIXED)
                 if (auto v = goose::NamedResultOf(sp->body, sp->sf, sp->rets.size(), j))
                     named.push_back(v);
+        // The defers may change any other local once a return has copied it,
+        // so none becomes a named result by what the optimizer removes.
+        for (auto st : sp->body->stmts)
+            if (auto vd = Is<VarDecl>(st))
+                for (auto d : vd->defs)
+                    d->neverresult = d->type && ClassOf(d->type) != SC_FIXED &&
+                                     find(named.begin(), named.end(), d) == named.end();
         function<void(Node *)> walk = [&](Node *n) {
             if (!n) return;
             if (auto d = Is<Defer>(n)) {
