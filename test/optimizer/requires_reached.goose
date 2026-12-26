@@ -69,8 +69,7 @@ fn levels() {
     print(leaves(true), leaves(false));
 }
 
-// A generic's call is an error only where each instance that runs it fails:
-// what rules this one out for N == 0 is not a bound on N.
+// The first iteration breaks before the call for N == 0.
 fn stepped<i64 N>(xs: i64[N]&) -> i64 {
     var t = 0;
     var i = 0;
@@ -78,13 +77,25 @@ fn stepped<i64 N>(xs: i64[N]&) -> i64 {
     return t;
 }
 
+fn first_test() {
+    var i = 0;
+    while true { if i == 0 && i < 5 { break; } need(i); i++; }
+    var j = 0;
+    loop { if j == 0 { break; } need(0); j++; }
+}
+
 // The constants are a caller's: `passes` may be given others.
 fn passes(n: i64) { need(n); }
 
-// The same source call can also select an overload without a clause.
+// Only the specialization selecting the overload without a clause runs.
 fn choose(x: i64, n: i64) requires n > 0 { print(x); }
 fn choose(x: bool, n: i64) { print(x); }
 fn use<T>(x: T, act: bool) { if act { choose(x, 0); } }
+
+// A specialization reached only by a dead arm of a global initializer.
+fn first<i64 N>(xs: i64[N]&) -> i64 { at(xs[..], 0) }
+let empty: i64[0] = [];
+let initial = if TRACE { first(empty) } else { 0 };
 
 // Later operands do not run when an earlier one never returns.
 fn stop() -> i64 { exit(0); }
@@ -104,8 +115,10 @@ fn main() {
     print(last(none), " ", last(two), " ", second(none), " ", second(two));
     levels();
     print(stepped(none), " ", stepped(two));
+    first_test();
     use(false, true);
-    use(1, false);
+    if TRACE { use(1, true); }
+    if initial > 0 { print(initial); }
     if hardware_threads() < 1 { passes(-1); }
     var shapes: Shape[>..] = [];
     shapes.push(Shape.Sq { n: 2 });

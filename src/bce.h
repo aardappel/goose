@@ -168,7 +168,11 @@ struct BCE {
     FnSpec *judging = nullptr;       // Whose body the judging walk is in; null for a global's.
     vector<InlineBlock *> inlined;   // The inlined bodies the walk is in, outermost first.
     vector<SFunction *> fnspans;     // All function bodies, for naming a check's writer.
-    struct KeptCheck { Line line; string why, msg; };
+    struct KeptCheck {
+        Line line;
+        string why, msg;
+        vector<Diagnostic::Related> related = {};
+    };
     vector<KeptCheck> claimfails;
 
     // Declarations may share a line. Of the ones enclosing the check, the
@@ -3196,17 +3200,13 @@ struct BCE {
         for (size_t k = 0; k < cl.checks.size(); k++) {
             auto check = cl.checks[k];
             auto cond = check->FirstArg();
-            auto proven = [&](bool truth) {
-                TemporaryFacts pure(*this);
-                return CondProven(cond, truth);
-            };
             if (mode == M_JUDGE) {
-                auto ok = proven(true);
+                auto ok = ProbeCondition(cond, true);
                 if (!ok) cl.open[k] = true;
                 JudgeAtCall(c->line, check->req,
                             ok && !explain ? string() : RequirementText(*check->req, &an), ok,
                             inlined.size());
-            } else if (mode == M_REFUTE && !proven(true) && proven(false)) {
+            } else if (mode == M_REFUTE && !ProbeCondition(cond, true) && ProbeCondition(cond, false)) {
                 return check->req;
             }
             CondFacts(cond, true);
@@ -3255,54 +3255,54 @@ struct BCE {
         };
         if (c->spec) meets(c->spec);
         for (auto d : c->dispatch) meets(d);
-        if (mode != M_REFUTE) return;
-        auto [it, first] = refuted[SiteOf(c)].try_emplace(judging);
-        if (!never || !all) it->second.clear();
-        else if (first)
-            it->second = cat("this call can only fail: ", never->sf->qname, " requires ",
-                             Conjunct(never, RequirementText(*never, &an)),
-                             ", which is never so at this point");
+        if (mode == M_REFUTE && never && all)
+            refuted.push_back({ c, judging,
+                cat("this call can only fail: ", never->sf->qname, " requires ",
+                    Conjunct(never, RequirementText(*never, &an)),
+                    ", which is never so at this point") });
     }
 
-    // ScanCalls names each site where some specialization calls a function
-    // with a clause. Another may select an overload with no clause at all.
-    using Site = tuple<int, int, int>;
-    static Site SiteOf(Call *c) { return { c->line.fileidx, c->line.line, c->line.col }; }
-    // The error for each specialization that can run the call, empty where
-    // it may meet the clause.
-    map<Site, map<FnSpec *, string>> refuted;
+    // Different specializations of one body can make different calls at
+    // the same source position. Only the targets of one dispatch share a
+    // verdict.
+    struct Refutation { Call *call; FnSpec *caller; string msg; };
+    vector<Refutation> refuted;
 
-    // By body walked in M_REFUTE, the functions it calls where it can run.
-    map<FnSpec *, set<FnSpec *>> livecalls;
+    // By body walked in M_REFUTE, one feasible call of each function it
+    // reaches. The null caller denotes the global initializers.
+    map<FnSpec *, map<FnSpec *, Call *>> livecalls;
 
     void NoteLiveCall(Call *c) {
         auto &live = livecalls[judging];
         auto known = !c->spec || live.count(c->spec);
         for (auto d : c->dispatch) known = known && live.count(d);
         if (known || Infeasible()) return;
-        if (c->spec) live.insert(c->spec);
-        live.insert(c->dispatch.begin(), c->dispatch.end());
+        if (c->spec) live.emplace(c->spec, c);
+        for (auto d : c->dispatch) live.emplace(d, c);
     }
 
     // Whether a run may get to the body of sp: something other than a call
     // of it does, or a body that a run may get to calls it where it can run.
     // `callers` has the calls in bodies, one entry per call, and `seen` the
-    // functions this was asked of on the way here.
+    // functions this was asked of on the way here. On success `path` names
+    // a chain of feasible calls from the root to this specialization.
     bool Reached(FnSpec *sp, const map<FnSpec *, vector<FnSpec *>> &callers,
-                 set<FnSpec *> &seen) {
+                 set<FnSpec *> &seen, vector<pair<FnSpec *, Call *>> &path) {
         if (!sp) return true;   // A global's initializer.
         if (!seen.insert(sp).second) return false;
         auto it = callers.find(sp);
         if (it == callers.end() || opaquesites.count(sp) || sp->sf->isexport ||
-            (int)it->second.size() != nsites[sp])
+            sp->sf == ast.MainFunction())
             return true;
         for (auto from : it->second) {
             if (seen.count(from)) continue;
-            if (!livecalls.count(from)) {
-                livecalls[from];
-                RunSpec(from);
+            if (livecalls.try_emplace(from).second && from) RunSpec(from);
+            auto &live = livecalls[from];
+            auto call = live.find(sp);
+            if (call != live.end() && Reached(from, callers, seen, path)) {
+                path.emplace_back(sp, call->second);
+                return true;
             }
-            if (livecalls[from].count(sp) && Reached(from, callers, seen)) return true;
         }
         return false;
     }
@@ -3402,7 +3402,7 @@ struct BCE {
     }
 
     bool CallsClaused(Node *n) const {
-        if (auto c = Is<Call>(n); c && refuted.count(SiteOf(c))) return true;
+        if (auto c = Is<Call>(n); c && HasClause(c)) return true;
         auto any = false;
         RunChildren(n, [&](Node *ch) { any = any || CallsClaused(ch); });
         return any;
@@ -3411,9 +3411,8 @@ struct BCE {
     // Throws the calls that can only fail: each conjunct is judged as the
     // calling function's own text has it. This runs ahead of the optimizer,
     // which moves code between functions and drops what it finds dead, so
-    // that the verdicts are the same at every level. A call in code that the
-    // facts rule out is none, and one in a generic is only where it fails in
-    // each specialization that runs it.
+    // that the verdicts are the same at every level. Each specialization is
+    // judged where the facts allow the call to run.
     static void RefuteAll(Ast &ast) {
         if (none_of(ast.fnspecs.begin(), ast.fnspecs.end(),
                     [](FnSpec *sp) { return sp->body && sp->sf->clause; }))
@@ -3431,11 +3430,9 @@ struct BCE {
         vector<FnSpec *> callers;
         for (auto sp : ast.fnspecs)
             if (sp->body && b.CallsClaused(sp->body)) callers.push_back(sp);
-        vector<Node *> roots;
-        ast.ForEachRootTree([&](Node *n) { if (b.CallsClaused(n)) roots.push_back(n); });
         set<FnSpec *> visited;
-        if (roots.empty()) for (auto sp : callers) b.CalleesFirst(sp, visited);
-        else for (auto sp : ast.fnspecs) b.CalleesFirst(sp, visited);
+        for (auto sp : callers) b.CalleesFirst(sp, visited);
+        for (auto sp : b.callees[nullptr]) b.CalleesFirst(sp, visited);
         b.ComputeEffects();
         for (auto sp : callers) {
             ast.CheckCancel();
@@ -3445,36 +3442,38 @@ struct BCE {
         b.judging = nullptr;
         b.SetupRootTrees();
         b.mode = M_REFUTE;
-        for (auto n : roots) {
+        ast.ForEachRootTree([&](Node *n) {
             b.flow = Flow {};
             b.Walk(n);
-        }
+        });
         b.RefuseRefuted(visited);
         if (!b.claimfails.empty()) throw b.ClaimError();
     }
 
     void RefuseRefuted(set<FnSpec *> &visited) {
+        if (refuted.empty()) return;
         map<FnSpec *, vector<FnSpec *>> callersof;
-        auto ready = false;
-        for (auto &[at, bodies] : refuted) {
-            if (all_of(bodies.begin(), bodies.end(), [](auto &p) { return p.second.empty(); }))
-                continue;
-            if (!ready) {
-                ready = true;
-                for (auto &[from, to] : callees) for (auto sp : to) callersof[sp].push_back(from);
-                // Bodies that call no function with a clause are walked too.
-                for (auto sp : ast.fnspecs) CalleesFirst(sp, visited);
-                ComputeEffects();
+        for (auto sp : callees[nullptr]) callersof[sp].push_back(nullptr);
+        for (auto from : ast.fnspecs) {
+            for (auto sp : callees[from]) callersof[sp].push_back(from);
+            // Reached can also walk bodies that call no function with a clause.
+            CalleesFirst(from, visited);
+        }
+        ComputeEffects();
+        for (auto &[call, caller, msg] : refuted) {
+            set<FnSpec *> seen;
+            vector<pair<FnSpec *, Call *>> path;
+            if (!Reached(caller, callersof, seen, path)) continue;
+            claimfails.push_back({ call->line, {}, std::move(msg) });
+            auto &related = claimfails.back().related;
+            TypeCheck::AppendTrace(related, call->expansiontrace);
+            auto nth = 0;
+            for (auto it = path.rbegin(); it != path.rend(); ++it) {
+                if (!TypeCheck::ShowFrame(related, ++nth, (int)path.size())) continue;
+                auto [sp, at] = *it;
+                TypeCheck::AppendTrace(related, at->expansiontrace);
+                related.push_back(TypeCheck::Instantiation(ast, sp->sf, sp, at->line));
             }
-            auto line = Line { std::get<1>(at), std::get<0>(at), std::get<2>(at) };
-            vector<const string *> errors;
-            for (auto &[sp, msg] : bodies) {
-                set<FnSpec *> seen;
-                if (!Reached(sp, callersof, seen)) continue;
-                if (msg.empty()) { errors.clear(); break; }
-                errors.push_back(&msg);
-            }
-            for (auto msg : errors) Refuse(line, *msg);
         }
     }
 
@@ -4279,6 +4278,7 @@ struct BCE {
             Diagnostic d;
             d.where = LocOf(f.line);
             d.message = f.msg;
+            d.related = std::move(f.related);
             d.text = ast.DiagnosticText(d);
             if (!e.msg.empty()) e.msg += "\n";
             e.msg += d.text;
@@ -4424,6 +4424,12 @@ struct BCE {
         return true;
     }
 
+    // Deriving a term can state facts that hold only where it ran.
+    bool ProbeCondition(Node *c, bool truth) {
+        TemporaryFacts probe(*this);
+        return CondProven(c, truth);
+    }
+
     // Whether the condition c, which changes nothing tracked, comes out as
     // `truth` in this state.
     bool CondProven(Node *c, bool truth) {
@@ -4487,6 +4493,10 @@ struct BCE {
                 if ((b->op == T_ANDAND && yes) || (b->op == T_OROR && !yes)) {
                     todo.push_back({ b->right, yes });
                     todo.push_back({ b->left, yes });
+                } else if (mode == M_REFUTE && (b->op == T_ANDAND || b->op == T_OROR)) {
+                    // A false conjunction or a true disjunction gives no
+                    // individual facts, but both operands may rule it out.
+                    if (ProbeCondition(b, !yes)) Never();
                 } else StateComparison(b, yes);
                 continue;
             }
@@ -4688,6 +4698,20 @@ struct BCE {
     // unreliable; a return does not (it leaves the loop for good, and the
     // facts are stated after it).
     bool HasIterationJumps(Node *n) { return HasJumps(n, true, true); }
+
+    // A leading exit test can end a loop before any of the writes that
+    // would make its next iteration different. Test it with the entry
+    // facts, as for the condition of a while.
+    bool ExitsOnEntry(Block *body) {
+        if (mode != M_REFUTE) return false;
+        auto first = [](Block *p) { return p->stmts.empty() ? p->tail : p->stmts.front(); };
+        auto guard = Is<IfExpr>(first(body));
+        if (!guard) return false;
+        auto jump = first(guard->thenb);
+        if ((!Is<Break>(jump) && !Is<Return>(jump)) || HasJumps(jump, false, true) ||
+            HasIterationJumps(guard->cond) || HasKillEffects(guard->cond)) return false;
+        return ProbeCondition(guard->cond, true);
+    }
 
     // Collects the place ids `n` can invalidate into `out`.
     void SummarizeInto(Node *n, set<int> &out) {
@@ -5152,12 +5176,11 @@ struct BCE {
     void ScanCalls(Node *n, FnSpec *from, map<FnSpec *, int> &uses) {
         if (!n) return;
         if (auto c = Is<Call>(n)) {
-            if (unoptimized && HasClause(c)) refuted.try_emplace(SiteOf(c));
             if (c->spec) {
                 if (c->builtin < 0) {
                     nsites[c->spec]++;
                     uses[c->spec]++;
-                    if (from) callees[from].push_back(c->spec);
+                    if (from || unoptimized) callees[from].push_back(c->spec);
                 } else {
                     opaquesites.insert(c->spec);   // A thread's entry point (thread_spawn).
                 }
@@ -5169,7 +5192,7 @@ struct BCE {
             for (auto d : c->dispatch) {
                 nsites[d]++;
                 uses[d]++;
-                if (from) callees[from].push_back(d);
+                if (from || unoptimized) callees[from].push_back(d);
             }
         }
         RunChildren(n, [&](Node *ch) { ScanCalls(ch, from, uses); });
@@ -5729,10 +5752,6 @@ inline bool Call::BceWalk(BCE &b) {
         for (auto &t : ints) t = BCE::Term {};
         for (auto &t : slens) t = BCE::Term {};
     }
-    if (b.mode == BCE::M_REFUTE && !claused) {
-        auto it = b.refuted.find(BCE::SiteOf(this));
-        if (it != b.refuted.end() && !b.Infeasible()) it->second[b.judging].clear();
-    }
     if (builtin >= 0) {
         if (defaultinit) {
             // Array defaults and pool fills execute zero or many times.
@@ -6032,11 +6051,13 @@ inline bool While::BceWalk(BCE &b) {
         return true;
     }
     auto lv = b.PrepLoopViews(body, cond);
-    auto never = b.mode == BCE::M_REFUTE && !b.HasKillEffects(cond) && b.CondProven(cond, false);
+    auto stable = b.mode == BCE::M_REFUTE && !b.HasKillEffects(cond);
+    auto never = stable && b.ProbeCondition(cond, false);
+    auto once = stable && !never && !b.HasIterationJumps(cond) && b.ExitsOnEntry(body);
     set<int> kills;
     auto kptr = !lv.Empty() ? &kills : nullptr;
     b.StripKills(cond, kptr);
-    b.StripKills(body, kptr);
+    if (!once) b.StripKills(body, kptr);
     if (b.mode == BCE::M_JUDGE) BCE::FinishLoopViews(lv, kills, hoistrefs, hoistfields);
     // A break in the condition leaves with only part of it run, where what
     // its evaluation states need not hold yet: only the state at the top of
@@ -6078,10 +6099,13 @@ inline bool LoopExpr::BceWalk(BCE &b) {
         return true;
     }
     auto lv = b.PrepLoopViews(body, nullptr);
+    auto once = b.ExitsOnEntry(body);
+    auto entry = once ? b.flow : BCE::Flow {};
     set<int> kills;
     b.StripKills(body, !lv.Empty() ? &kills : nullptr);
     if (b.mode == BCE::M_JUDGE) BCE::FinishLoopViews(lv, kills, hoistrefs, hoistfields);
     auto exitf = b.flow;
+    if (once) b.flow = std::move(entry);
     b.Walk(body);
     b.flow = std::move(exitf);
     b.loopdepth--;

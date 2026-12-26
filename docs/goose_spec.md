@@ -4175,23 +4175,28 @@ what a call of it has to meet. It is an `assert` that runs first in the body
   specialization of the function, and takes no part in overload resolution.
 * **At a call.** The clause is read in the caller's state, each parameter
   standing for the argument passed. A call *establishes* a conjunct that
-  the analysis of §10.5 proves there, given the conjuncts before it. A call that does not establish one
-  has it checked, once, after the arguments are evaluated and before the
-  rest of the body, and aborts where it is false. An implementation leaves
-  out a check that no call needs. Which calls those are is
-  implementation-defined, except in `checkfree` code (§7.14), where every
-  call must establish the clause.
+  the analysis of §10.5 proves there, given the conjuncts before it. A call
+  that does not establish one has it checked, once, after the arguments
+  are evaluated and before the rest of the body, and aborts where it is
+  false. An implementation leaves out a check that no call needs. Which
+  calls establish a clause depends on the implementation. In `checkfree`
+  code (§7.14) every call must establish the clause.
 * **What it says.** The body may rely on the clause from its first
   statement. So may the caller after a call has returned, for what neither
-  has changed since.
+  has changed since. The analysis need not recognize every consequence of
+  a clause, even a repetition of the same arithmetic on unchanged values.
+  In particular, two evaluations of `n % 2` may each need their own proof.
 * **A call that can only fail** is an error, whatever the optimization
-  level: one at which the analysis, reading the text of the calling function
-  alone as written, finds a conjunct to be false. A call of an enum's case
-  functions is one only where that is so of every case, and a call in a
-  generic function only where it is so in each instance that runs it. Where
-  the analysis finds that the conditions around a call exclude each other (in
-  an instance for `N == 0`, the body of `if N > 0`), or that nothing calls the
-  function around it but such code, the call never runs and is no error.
+  level. The analysis reads the calling function as written, separately
+  for each specialization and each compile-time expansion. If it finds a
+  conjunct false in one of them, the call is an error there even if it
+  succeeds in another. The specialization supplies its generic arguments,
+  but the analysis assumes no particular values for ordinary parameters
+  from the calls of that function. A single call that dispatches to an
+  enum's case functions can only fail if every possible target fails.
+  Where the analysis rules out the path to the call (in an instance for
+  `N == 0`, the body of `if N > 0`), or finds that only such paths lead
+  to the enclosing specialization, the call is no error.
 * **Who checks.** A function called by more than the calls in the program
   (`main` at startup, an `export fn` from C, a `thread_fn` as a thread's entry
   point, a `format` overload by a `print`) checks its own clause.

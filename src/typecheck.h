@@ -804,10 +804,11 @@ struct TypeCheck {
     // ------------------------------------------------------------------
     // Errors, with the compile-time instantiation chain (§7.7).
 
-    string Where(Line l) {
+    static string Where(const Ast &ast, Line l) {
         if (l.fileidx < 0 || l.fileidx >= (int)ast.sources.size()) return "?";
         return cat(ast.sources[l.fileidx].first, ":", l.line);
     }
+    string Where(Line l) { return Where(ast, l); }
 
     // Whether declared type t names type variable `name` where Subst replaces
     // it, so that the substituted type shows what the variable is bound to.
@@ -909,6 +910,21 @@ struct TypeCheck {
         }
     }
 
+    static bool ShowFrame(vector<Diagnostic::Related> &out, int nth, int chain) {
+        if (chain <= MAXCHAIN || nth <= MAXCHAIN / 2 || nth > chain - MAXCHAIN / 2) return true;
+        if (nth == MAXCHAIN / 2 + 1)
+            out.push_back({ {}, cat("... ", chain - MAXCHAIN, " more instantiations") });
+        return false;
+    }
+
+    static Diagnostic::Related Instantiation(const Ast &ast, SFunction *sf, FnSpec *sp, Line call) {
+        string s = sf->isthread ? "in thread_fn " : "in fn ";
+        if (!sp) Append(s, sf->qname, "()");
+        else DumpInstance(ast, s, sf, sp->argtypes, sp->litparams, sp->bindings, sp->fnvals);
+        Append(s, " instantiated from ", Where(ast, call));
+        return { LocOf(call), std::move(s) };
+    }
+
     // The compile-time call path, innermost first: one entry per
     // instantiation, at the call that made it.
     void InstantiationChain(vector<Diagnostic::Related> &out, string_view lasttrace = {}) {
@@ -936,12 +952,7 @@ struct TypeCheck {
                 continue;
             }
             if (!f.sf || f.isfunval) continue;
-            nth++;
-            if (chain > MAXCHAIN && nth > MAXCHAIN / 2 && nth <= chain - MAXCHAIN / 2) {
-                if (nth == MAXCHAIN / 2 + 1)
-                    out.push_back({ {}, cat("... ", chain - MAXCHAIN, " more instantiations") });
-                continue;
-            }
+            if (!ShowFrame(out, ++nth, chain)) continue;
             if (f.sf->coro) {
                 // A coroutine's body, checked as its resume function: for a
                 // resume, or to lay out its frame for whatever first needed
@@ -966,12 +977,7 @@ struct TypeCheck {
                 if (layout) break;
                 continue;
             }
-            string s = f.sf->isthread ? "in thread_fn " : "in fn ";
-            if (!f.spec) Append(s, f.sf->qname, "()");
-            else DumpInstance(s, f.sf, f.spec->argtypes, f.spec->litparams, f.spec->bindings,
-                              f.spec->fnvals);
-            Append(s, " instantiated from ", Where(f.callline));
-            out.push_back({ LocOf(f.callline), std::move(s) });
+            out.push_back(Instantiation(ast, f.sf, f.spec, f.callline));
         }
     }
 
@@ -979,10 +985,10 @@ struct TypeCheck {
     // bindings of type variables a parameter type names; the others are
     // listed, and so are the bound function values (`size<T = f64>()`,
     // `apply<F = wide>(i64)`), or distinct specializations would print alike.
-    void DumpInstance(string &s, SFunction *sf, const vector<TypeExpr *> &argtypes,
-                      const vector<int> &litparams,
-                      const vector<pair<string_view, TypeExpr *>> &bindings,
-                      const vector<pair<string_view, FnValBind>> &fnvals) {
+    static void DumpInstance(const Ast &ast, string &s, SFunction *sf,
+                             const vector<TypeExpr *> &argtypes, const vector<int> &litparams,
+                             const vector<pair<string_view, TypeExpr *>> &bindings,
+                             const vector<pair<string_view, FnValBind>> &fnvals) {
         s += sf->qname;
         auto listed = false;
         auto item = [&](string_view n) {
@@ -995,7 +1001,7 @@ struct TypeCheck {
                 item(n);
                 auto fv = fb.fv;
                 if (fb.named) s += fb.named->qname;
-                else if (fv) Append(s, "{block at ", Where(fv->line), ":", fv->line.col, "}");
+                else if (fv) Append(s, "{block at ", Where(ast, fv->line), ":", fv->line.col, "}");
                 else s += "?";
             }
             auto named = false;
@@ -1018,7 +1024,7 @@ struct TypeCheck {
     }
 
     // A type as a diagnostic shows it: cut short past any useful length.
-    void DumpShort(string &s, const TypeExpr *t) {
+    static void DumpShort(string &s, const TypeExpr *t) {
         auto limit = s.size() + 200;
         t->Dump(s, limit);
         if (s.size() > limit) {

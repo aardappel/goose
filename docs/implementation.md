@@ -5359,7 +5359,19 @@ what the callee's clause reads in the prescan of the caller, whose text need
 not mention it: a kill reaches only the variables and places that have been
 named. Derived terms are remembered by node, and the
 clause's nodes are read at many calls, so the memo (`derived`) is set aside.
-After the call the clause is a fact of the caller's.
+After the call the caller retains the facts about what the call left
+unchanged.
+
+The analysis keeps the facts it can express about the terms of the
+clause. For example, two evaluations of `n % 2` have separate temporary
+bases, each in `[0, 1]`. Establishing that one is zero says nothing about
+the other in this representation. Reusing such a proof later would need
+to identify the same typed operation on the same values after argument
+substitution, including the widths of intermediate operations. A name
+alone can stand for a new value after a write through an alias, and a
+shift in place can change a value without changing its generation.
+The language leaves room to recognize more such equalities without
+changing clause syntax or how a remaining check runs.
 
 A call that was inlined has the conjuncts at the head of its copy.
 `Optimizer::RequireAt` gives each copy a `Requirement` of its own with the
@@ -5393,16 +5405,19 @@ join drops in favor of the other flow, and which the body of a `defer`, a
 function value or a fill starts from (`Afresh`), knowing nothing else. A
 condition that is a `let` bool states what its initializer does, where that
 reads only variables that never change (`fixedconds`). Each such binding is
-expanded once per condition, however many paths reach it.
+expanded once per condition, however many paths reach it. A leading
+`if` that already makes a loop break or return on entry is tested before
+the loop body's writes can invalidate the initial values (`ExitsOnEntry`).
 
-A disequality is a fact only next to a bound it sharpens, so the facts do not
-rule out all they might. The errors are therefore collected first
-(`refuted`), by where the call is written. `RefuseRefuted` considers only
-specializations that can run (`Reached`), then reports a call if each of
-those that makes it fails. One may select an overload with no clause at
-all, which `ScanCalls` finds by the shared source position. `Reached` walks
-the callers in `M_REFUTE` as well, which only a program with a refuted call
-pays for.
+`refuted` keeps the call and the specialization that made it. Each
+specialization and each compile-time expansion has its own verdict.
+Only a single dispatch needs every possible target to fail.
+`RefuseRefuted` reports each failure for which `Reached` finds a path
+through the callers. `livecalls` records one feasible call per target in
+each body, including the global initializers. Other callers are walked
+in `M_REFUTE` on demand. The path supplies the instantiation trace and
+the expanded nodes supply the expansion trace. The analysis uses no
+facts from the path about the values passed to ordinary parameters.
 
 The conjuncts a call leaves open in `checkfree` code are errors
 (`RefuseOpen`), with the chain of calls a kept check has. `siteverdicts` has

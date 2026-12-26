@@ -7,6 +7,8 @@
 // error: this call can only fail: negate requires `-n < 0` (here `-(-1) < 0`), which is never so at this point
 // error: this call can only fail: narrowed requires `(n as i32) < x` (here `(3 as i32) < 2`), which is never so at this point
 // error: this call can only fail: at requires `i < xs.len` (here `N < xs.len`), which is never so at this point
+// error: in fn beyond(i64[2]&)
+// error: in fn beyond(i64[3]&)
 // A call whose own function shows that it breaks the clause (§7.17) is a
 // mistake wherever it runs, in a body every call of was inlined as well.
 let table: i64[3] = [1, 2, 3];

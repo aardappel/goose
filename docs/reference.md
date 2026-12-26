@@ -3018,15 +3018,33 @@ fn last(xs: i64[:]) -> i64 { at(xs, xs.len) }     // error: `xs.len < xs.len`
 fn main() { let xs: i64[2] = [1, 2]; print(last(xs)); }
 ```
 
+Each specialization is checked separately. If `first<i64 N>` calls
+`at(xs, 0)` on an array of length `N`, an instance for `N == 0` gets an
+error even if all the others pass. A guard such as `if N == 0 { return 0; }`
+before the call rules it out for that instance. The error shows which
+calls led to the failing instance.
+
 The condition is integer comparisons joined by `&&`, over parameters,
 globals, constants, arithmetic on those, and the `.len` of an array or slice,
-reached through fields too (`g.cells.len`). What the compiler has no facts
-about is refused there: an integer stored in a field or an element, a call,
-a float, `||`. Write such a condition as an `assert` in the body. An
-`extern fn` and a `coro fn` take no clause. `main`, an `export fn`, a thread's entry
-point and a `format` overload check theirs on every call that comes from
-outside the program's own calls. Spec §7.17. `goose check --claims` lists the
-calls that leave a clause open.
+reached through fields too (`g.cells.len`). For an integer stored in a
+field or an element, a call, a float or `||`, write an `assert` in the body.
+
+Which conditions can the compiler prove? A guard such as
+`if n == 0 { return 0; }` establishes `n != 0` for a later call, even
+for a signed integer of unknown sign. Together, `n != 0` and `n >= 0`
+establish `n > 0` in either order. Writing to `n`, even through a reference,
+can lose the proof.
+
+More complex arithmetic can leave a check even when the arguments are
+unchanged. For example, a function requiring `n % 2 == 0` can pass `n` to
+another with the same clause. The compiler can bound each remainder but
+may fail to show that the two evaluations agree. The second call then
+keeps a run-time check, or gives an error in `checkfree` code.
+
+An `extern fn` and a `coro fn` take no clause. `main`, an `export fn`, a
+thread's entry point and a `format` overload check theirs on every call
+that comes from outside the program's own calls. Spec §7.17.
+`goose check --claims` lists the calls that leave a clause open.
 
 ### A context whose ids need no checks
 

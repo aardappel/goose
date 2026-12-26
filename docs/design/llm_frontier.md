@@ -548,10 +548,12 @@ differs from what follows in four ways:
   judged with the clause as a fact of the body that makes it, which is an
   induction over the calls: the first call to break the clause would need a
   body that was entered with it broken.
-* *A call that can only fail is a compile error* in any function, not only a
-  claiming one, where the text of the calling function alone shows it.
-* *It is refused what the analysis cannot read* (an integer field, an
-  element, `||`), so that no clause is one that no caller could establish.
+* *A call that can only fail is a compile error* in any function where the
+  text of the calling function shows it. Each specialization is judged
+  separately, with its own generic arguments.
+* *The clause has a restricted syntax* (no integer field or element reads,
+  no `||`). Accepted arithmetic can still be beyond the prover. For example,
+  two evaluations of a remainder can leave two checks (spec §7.17).
 
 The check sits in the callee or nowhere; the third and fourth placements
 below are not built.
