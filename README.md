@@ -447,9 +447,13 @@ library, TinyCC's runtime and the bundled packages next to the executable, and
 stores build output under `~/.goose` (`GOOSE_HOME`). The archive also includes
 these docs, the samples and the VS Code extension.
 
-Each release includes a `SHA256SUMS` file. From your download directory, verify
-the archive with `sha256sum -c --ignore-missing SHA256SUMS` (use `shasum -a 256`
-on macOS, or compare the output of `Get-FileHash` on Windows).
+Each release includes a `SHA256SUMS` file. Save it beside the archive for your
+platform and, in that directory, run:
+
+- Linux: `sha256sum -c --ignore-missing SHA256SUMS`
+- macOS: `shasum -a 256 -c --ignore-missing SHA256SUMS`
+- Windows (PowerShell), which prints `True` for a good archive:
+  `(Get-FileHash goose-*-windows-x64.zip).Hash -eq (-split (Select-String windows-x64 SHA256SUMS).Line)[0]`
 
 Running a program in-process (`goose file.goose`) needs nothing else on
 Windows. On Linux it needs the C library's headers (`libc6-dev`, or
