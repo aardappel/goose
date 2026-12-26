@@ -1737,7 +1737,9 @@ written in) is on that variable's own record. Where the value is rooted at
 a class of the body being called (the nested function's own, or that of
 the function a function value is handed to), the call maps the event onto
 its arguments in place (`ApplyCalleeStores`), and maps the variable's
-`contents` with it. The class means nothing once the activation has ended,
+`contents` with it, which is also where a root struct's field of a reference
+or slice type keeps what it points at (`VarDef::componentowner`), not in
+its `ref`. The class means nothing once the activation has ended,
 and a merge or a copy of the variable holds what the call passed. What the
 call passed is marked where it is one of the views that the storage of a
 class of the caller's holds (`AddContents`). No class of the callee's is

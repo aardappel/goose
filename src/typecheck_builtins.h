@@ -2196,7 +2196,8 @@ inline void TypeCheck::ApplyCalleeStores(FnSpec *spec, vector<Val> &argvals, Nod
         Roots own;
         auto x = e.container;
         if (!spec->inprogress && classat(e.root, own) >= 0 && x && x->type &&
-            !IsRefOrSlice(x->type) && !x->isglobal && !IsTemp(x) && lexical_container(x)) {
+            (!IsRefOrSlice(x->type) || x->componentowner) && !x->isglobal && !IsTemp(x) &&
+            lexical_container(x)) {
             spec->storesout = true;
             erase_if(x->contents.alts, [&](const RootAlt &c) { return c.root == e.root; });
             for (auto &a : r.alts) AddContents(x, a, e.classread, src);
