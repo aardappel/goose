@@ -1,4 +1,3 @@
-// xfail: accepts-invalid
 // error: cannot pop v while s is still used
 // The trailing block names s and runs after the argument has shrunk v, so s
 // is used later in the shrink's own statement (§5.1).

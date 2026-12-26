@@ -706,8 +706,9 @@ template<typename F> void TypeCheck::HeldOperands(F f) {
 
 // Every part of the statement that runs after the point being checked: the
 // operands each node on the path has not evaluated yet, the one being
-// checked excluded, and where the point is in the head of a construct, the
-// parts the head decides between. Each comes with the frame it is checked in.
+// checked excluded, where the point is in the head of a construct, the parts
+// the head decides between, and where it is in an argument, the call's
+// trailing block. Each comes with the frame it is checked in.
 template<typename F> void TypeCheck::LaterOperands(F f) {
     for (size_t k = 0; k < cur.nodepath.size(); k++) {
         auto &e = cur.nodepath[k];
@@ -717,7 +718,11 @@ template<typename F> void TypeCheck::LaterOperands(F f) {
             auto at = i++;
             if (at > e.pos || (last && at == e.pos)) f(ch, e.frame);
         });
-        if (!last) AfterHead(e.node, cur.nodepath[k + 1].node, [&](Node *p) { f(p, e.frame); });
+        if (last) continue;
+        // Not of the call the path ends at: the point is its callee's effects,
+        // and what the block reads after those the callee's own check judged.
+        if (auto c = Is<Call>(e.node); c && c->trailing) f(c->trailing, e.frame);
+        AfterHead(e.node, cur.nodepath[k + 1].node, [&](Node *p) { f(p, e.frame); });
     }
 }
 
