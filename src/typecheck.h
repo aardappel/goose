@@ -114,6 +114,14 @@ struct TypeCheck {
     // checks (CanHoldViewInto, HeldViews) ask of the same few types for
     // every holder in scope at every shrink they judge.
     unordered_map<TypeExpr *, vector<TypeExpr *>> reachedthrough;
+    // HoldsPlainRef's answers for complete type graphs: shrink scans ask it of
+    // every variable in scope on every shrink, and a nested value-struct DAG
+    // otherwise walks shared field types repeatedly.
+    flat_map<TypeExpr *, bool> holdsplainref;
+    // The globals RootCandidates has to ask about for a pointee of each type,
+    // once every one is checked: those whose storage can hold it, and those
+    // it may be reached through. In declaration order.
+    flat_map<TypeExpr *, vector<pair<VarDecl *, VarDef *>>> globalcands;
     bool library = false;   // Built for a C host (--header): fn main() is optional.
     bool nomain = false;    // Checking only: a file without fn main() is checked on its own.
 
@@ -1562,6 +1570,7 @@ struct TypeCheck {
     bool Reaches(TypeExpr *t, const function<bool(TypeExpr *)> &pred);
     bool HoldsIndexT(TypeExpr *t, bool growonly = false);
     bool HoldsPlainRef(TypeExpr *t);
+    bool HoldsPlainRefWalk(TypeExpr *t);
     bool HasDefault(TypeExpr *t, string &why);
 
     // Linear values (docs/design/ownership.md). A type holds an obligation
