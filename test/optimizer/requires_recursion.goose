@@ -4,11 +4,13 @@
 // clause its functions were entered with.
 
 // An accumulator's tail call: the check is made on the way in, and the step
-// establishes the clause again.
-recursive fn sum(xs: i64[:], i: i64, acc: i64) -> i64
+// establishes the clause again. A local before the guard keeps the base
+// case in the loop, so the tail call becomes a continue.
+recursive fn sum(xs: i64[6]&, i: i64, acc: i64) -> i64
     requires i >= 0 && i <= xs.len // abort:elide
 {
-    if i == xs.len { return acc; }
+    let end = xs.len;
+    if i == end { return acc; }
     return sum(xs, i + 1, acc + xs[i]); // requires:met bce:elide
 }
 
@@ -16,7 +18,8 @@ recursive fn sum(xs: i64[:], i: i64, acc: i64) -> i64
 recursive fn drop(n: i64, by: i64) -> i64
     requires n >= 0
 {
-    if n == 0 { return by; }
+    let done = n == 0;
+    if done { return by; }
     return drop(n - by, by); // requires:open
 }
 
@@ -49,7 +52,7 @@ recursive fn odd(xs: i64[:], i: i64) -> i64
 }
 
 fn main() {
-    let xs: i64[] = [3, 1, 4, 1, 5, 9];
+    let xs: i64[6] = [3, 1, 4, 1, 5, 9];
     print(sum(xs, 0, 0), " ", fib(15), " ", fact(6), " ", even(xs, 0)); // requires:met
     print(drop(xs[5], xs[0]));
     print(drop(xs[4], xs[0]));

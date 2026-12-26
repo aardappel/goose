@@ -1955,6 +1955,17 @@ def main():
     for lvl in ("-O0", "-O1", "-O2"):
         r.show_task(abandoned_accumulator, lvl)
 
+    def requires_loops():
+        code, out, err = r.goose("-O1", "--check", "--specs",
+                                 HERE / "optimizer" / "requires_recursion.goose")
+        loops = {m[1] for spec in out.split("// spec ")[1:]
+                 if (m := re.search(r"^fn (\w+)\(", spec, re.MULTILINE)) and "loop {" in spec}
+        if code or not {"sum", "drop"}.issubset(loops):
+            r.fail("requires in tail loops", out + err)
+        else:
+            r.ok("requires in tail loops")
+    r.show_task(requires_loops)
+
     # The data stack report (--stacks): a program with a worker, whose
     # first-line budget caps the workers at one, a recursive one whose
     # first-line GS_MAX_STACKS the compiler checks the count against, and one
