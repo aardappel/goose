@@ -1150,8 +1150,9 @@ inline Val TypeCheck::MergeVals(const Val &a, bool areach, const Val &b, bool br
                       ", which it only borrows"));
     Val v;
     // Branches that are all integer constants are one of them, a constant
-    // of no committed type yet (Val::litint); floats of literals and the
-    // integers beside them a float of literals (Val::litfloat). Either kind
+    // of no committed type yet (Val::litint, or Val::flexint where one is a
+    // `~c` or a shift of a constant); floats of literals and the integers
+    // beside them a float of literals (Val::litfloat). Either kind
     // of branch beside one of a type of its own adapts to that type, as it
     // would at any typed destination (§3.1, §6.3, §6.4): an integer constant
     // to an integer type it fits, a float of literals to a float's width.
@@ -1190,15 +1191,16 @@ inline Val TypeCheck::MergeVals(const Val &a, bool areach, const Val &b, bool br
     int64_t alo, ahi, blo, bhi;
     if (IsIndexOpt(a.type) || IsIndexOpt(b.type)) {
         v.type = UnifyBranch(a.type, b.type, at, wantvalue);
-    } else if (IntConsts(a, alo, ahi) && IntConsts(b, blo, bhi)) {
+    } else if (FlexConsts(a, alo, ahi) && FlexConsts(b, blo, bhi)) {
         // The construct no longer says which named constants it holds.
         RelyOnNamed(a, at);
         RelyOnNamed(b, at);
         v.type = TypeEq(a.type, b.type) ? a.type : ast.inttypes[IS_I64];
-        v.litint = true;
+        v.flexint = a.flexint || b.flexint;
+        v.litint = !v.flexint;
         v.litlo = std::min(alo, blo);
         v.lithi = std::max(ahi, bhi);
-        v.nonneg = v.litlo >= 0;
+        v.nonneg = v.litint && v.litlo >= 0;
     } else if (fltlit(a) && fltlit(b) && (LitFloat(a) || LitFloat(b))) {
         v.type = !LitFloat(a) ? b.type : !LitFloat(b) ? a.type
                                         : UnifyBranch(a.type, b.type, at, wantvalue);
@@ -1400,9 +1402,10 @@ inline Val TypeCheck::TempCopy(Val v) {
     return v;
 }
 
-// A construct whose value settled on the numeric type t (§6.3, §6.4): each
+// A construct whose value settled on the type t (§6.3, §6.4): each
 // branch's value takes it, and each break's that gives the construct one,
-// down through the constructs nested as branches.
+// down through the constructs nested as branches. So does the value of a
+// block that the call x runs (§7.6).
 inline void TypeCheck::RetypeBranches(Node *x, TypeExpr *t) {
     auto block = [&](Block *b) {
         if (!b || !b->tail || !b->exprtype || b->exprtype->kind == TY_VOID) return;
@@ -1422,6 +1425,8 @@ inline void TypeCheck::RetypeBranches(Node *x, TypeExpr *t) {
         if (i->elseb) RetypeBranch(i->elseb, t);
     } else if (auto m = Is<MatchExpr>(x)) {
         for (auto &arm : m->arms) RetypeBranch(arm.body, t);
+    } else if (auto c = Is<Call>(x)) {
+        block(c->fvbody);
     }
 }
 
@@ -1434,7 +1439,7 @@ inline void TypeCheck::RetypeBranches(Node *x, TypeExpr *t) {
 inline void TypeCheck::RetypeBranch(Node *&n, TypeExpr *t) {
     if (!n || !n->exprtype || n->exprtype->kind == TY_VOID) return;   // It diverges.
     if (Is<Block>(n) || Is<EarlyBlock>(n) || Is<IfExpr>(n) || Is<MatchExpr>(n) ||
-        Is<LoopExpr>(n)) {
+        Is<LoopExpr>(n) || (Is<Call>(n) && Is<Call>(n)->fvbody)) {
         n->exprtype = t;
         RetypeBranches(n, t);
         return;
@@ -1443,7 +1448,7 @@ inline void TypeCheck::RetypeBranch(Node *&n, TypeExpr *t) {
     if (TypeEq(nt, t)) return;
     auto b = Is<Binary>(n);
     auto u = Is<Unary>(n);
-    if (Is<NullLit>(n) && IsIndexOpt(t)) n->exprtype = t;
+    if (Is<NullLit>(n)) n->exprtype = t;
     else if (IsIntT(nt) && t->kind == TY_FLT) ToFloat(n, nt, t);
     else if (IsIntT(t) && ((b && b->flexint) || (u && u->flexint))) RetypeFlexInt(n, t);
     else if (IsIntT(nt) && IsIntT(t) && !ImplicitInt(nt->intstorage, t->intstorage))
@@ -2407,7 +2412,8 @@ inline void TypeCheck::CheckBreak(Break *b) {
         // construct's value judges it.
         auto be = scopes[si].breakexpected;
         auto prior = scopes[si].breakvalue;
-        auto agree = scopes[si].breaktype && !prior.joinslice && !prior.litint && !prior.litfloat;
+        auto agree = scopes[si].breaktype && !prior.joinslice && !prior.litint &&
+                     !prior.flexint && !prior.litfloat;
         auto expected = agree ? prior.type : be;
         auto unstored = agree && CopiesBranch(be) && IsRefOrSlice(expected);
         Val v;
@@ -2428,9 +2434,10 @@ inline void TypeCheck::CheckBreak(Break *b) {
         Val exit;
         exit.SetProv(v);
         exit.type = v.type;
-        if (IntConsts(v, exit.litlo, exit.lithi)) {
-            exit.litint = true;
-            exit.nonneg = exit.litlo >= 0;
+        if (FlexConsts(v, exit.litlo, exit.lithi)) {
+            exit.flexint = v.flexint;
+            exit.litint = !v.flexint;
+            exit.nonneg = exit.litint && exit.litlo >= 0;
         }
         exit.litfloat = LitFloat(v);
         exit.constfrom = v.constfrom;

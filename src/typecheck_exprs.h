@@ -1266,7 +1266,9 @@ inline void TypeCheck::MustFit(Val &v, Node *n, TypeExpr *dt) {
     fitnode = n;
     auto from = LoadType(v.type);
     if (FitsAt(v, dt)) {
-        if (IsIntT(dt) && !TypeEq(from, dt)) {
+        if (v.isnull) {
+            RetypeBranches(n, dt);
+        } else if (IsIntT(dt) && !TypeEq(from, dt)) {
             RelyOnNamed(v, n);
             if (v.flexint && dt->intstorage != IS_VARINT) RetypeFlexInt(n, dt);
         } else if (IsF32(dt) && from->kind == TY_FLT && !IsF32(from)) {
@@ -2210,10 +2212,11 @@ inline Val TypeCheck::CheckBinaryResult(Binary *b, Val &lv, Val &rv, const FlowM
                 Error(b, cat("only optionals compare against null, not ",
                              TypeStr(other)));
             // Lane comparisons use the operands' values directly, so the
-            // null must have its index width and all-ones representation.
-            auto t = narrowedopt ? oid->vdef->type : other;
-            if (IsIndexOpt(t)) {
-                auto null = lv.isnull ? b->left : b->right;
+            // null must have its index width and all-ones representation, and
+            // one a construct or a block gives the type it is compared as.
+            auto t = LoadType(narrowedopt ? oid->vdef->type : other);
+            auto null = lv.isnull ? b->left : b->right;
+            if (IsIndexOpt(t) || !Is<NullLit>(null)) {
                 null->exprtype = t;
                 RetypeBranches(null, t);
             }

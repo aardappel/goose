@@ -782,7 +782,8 @@ struct Val : Prov {
     // `~(1 << k)`; §6.1): like a constant it takes the integer type its
     // destination or other operand has, where the constants it is computed
     // from (litlo to lithi) all fit, and is an i64 where nothing gives it
-    // one. TypeCheck::RetypeFlexInt retypes the nodes computing it.
+    // one. So is a construct whose branches are such integers and integer
+    // constants (§6.4). TypeCheck::RetypeFlexInt retypes the nodes computing it.
     bool flexint = false;
     // A flexint that is `~c` of a constant c >= 0 (litlo == lithi == c): at
     // i64 it is the constant ~c, which `-` and named constants take it as.

@@ -3180,8 +3180,9 @@ is called as `F(a)`; a member call `a.F()` also names it, and is an error.
 A block's value is checked without the destination **type** that its
 call's value goes to, so it cannot be a `[]` (nor a construct whose
 branches are all `[]`), which would have no element type (§4.2). At each call,
-a block's uncommitted constant (§3.1, §6.3), `~c` (§6.1) or `null` adapts as if
-it were written there, also where a construct's branches all give one. With
+a block's uncommitted constant (§3.1), an expression that adapts as one does
+(`~c` and `1 << k`, §6.1; `n * 0.5`, §6.3) or `null` adapts as if it were
+written there, also where a construct's branches all give one. With
 `fn narrow<F>() -> u8 { F() }`, `narrow() { ~4 }` is 251 and `narrow() { 300 }`
 an error.
 
