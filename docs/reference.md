@@ -4309,7 +4309,8 @@ error: line 1: bad age
 * **It is checked statically.** Every call of a function containing
   `return … from load` must lie within a call of `load`, which the
   whole-program compiler verifies in call-graph order, so no such return
-  goes uncaught at run time.
+  goes uncaught at run time. A worker is not within the calls around its
+  `thread_spawn`.
 * **Each frame checks a hidden discriminant** instead of unwinding the stack.
   After a call, each frame on the path checks a flag and returns immediately
   when propagating; normal epilogues run, so every data stack restores itself.
@@ -4430,10 +4431,11 @@ declares. Errors and `--dump` name the target: `goose_gfx2d::Sprite`.
 Globals are initialized before `main`, in declaration order within a
 file, with imported files first. So an initializer may use a global from a
 module the file imports, and may call functions. It is an error to name a
-global before its initializer has run, whether in an earlier initializer
-or in a function that such an initializer calls. Converting into an index
-type of a global array, or a `from_bytes` verifying one, reads that
-array's length, so it counts as naming the array. The whole program runs
+global before its initializer has run, whether in an earlier initializer,
+in a function that such an initializer calls, or in a worker it spawns.
+Converting into an index type of a global array, or a `from_bytes`
+verifying one, reads that array's length, so it counts as naming the
+array. The whole program runs
 inside an implicit outermost scope that owns the globals: they are the
 outermost roots for the lifetime rules. A global growable array owns the
 bottom of a data stack for the program's life, which makes it a natural
@@ -4985,10 +4987,11 @@ runs under the in-process backend with no C toolchain installed. Spec
 C wrapper under the function's name, or the string given. The function
 must be top-level and non-generic, with explicit parameter types and at
 most one typed result. Defaults, `return … from`, pool parameters and
-builders are not supported at the boundary. Scalars and flat fixed-size
-values are returned by value, and a `const u8[:]` result comes back as a
-pointer plus an extra `int64_t *` length parameter (the bytes are not
-NUL-terminated).
+builders are not supported at the boundary, and neither is calling a
+function whose `return … from` would leave the export. Scalars and flat
+fixed-size values are returned by value, and a `const u8[:]` result comes
+back as a pointer plus an extra `int64_t *` length parameter (the bytes are
+not NUL-terminated).
 
 ```goose
 export fn hello_world() -> const u8[:] { return "Hello, world!" }

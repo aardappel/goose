@@ -3602,7 +3602,9 @@ lightweight "exception" mechanism (e.g. a deep parser/loader error doing
 Semantics and implementation:
 
 * Validity is checked statically in call-graph order: every call site of the
-  returning function must lie within the dynamic extent of an `f` call.
+  returning function must lie within the dynamic extent of an `f` call. A
+  `thread_fn` starts a call path of its own (§11.2): the calls around a spawn
+  do not enclose the worker.
 * Each function on a path between `f` and the `return from` gains a hidden
   return discriminant: "result is for my caller" vs "propagate for target
   `f`" (an enum when multiple targets are possible). Callers check it and
@@ -3796,8 +3798,9 @@ The optional string names its C symbol; otherwise the function's leaf name is
 used. Exported functions must be top-level, non-generic, have explicit
 parameter types, and have at most one explicitly typed return value. Default
 arguments, `return ... from`, reusable-pool parameters, and string-builder
-parameters are not supported at the C boundary. Parameters otherwise use the
-same fixed-size C shapes as §7.10.
+parameters are not supported at the C boundary. A function the export calls
+may use `return ... from` only where the target's call is within the export's
+own. Parameters otherwise use the same fixed-size C shapes as §7.10.
 
 A C caller must respect the storage types and the `distinct` promises of
 §7.1. In particular, it must not pass a byte view of another argument's
@@ -4926,11 +4929,13 @@ it leaves the caller's own facts about `src` intact.
   global has no value until its initializer has run, and nothing else can
   give it one. Naming it earlier is an error (§4.4), whether to read or to
   write it, and whether in an earlier global's initializer, in its own
-  initializer, or in a function that one of those calls. A conversion
-  into an index or bound type of a global array, and a `from_bytes` whose
-  elements hold one, read that array's length (§3.11), so they count as
-  naming it (or, for a root owner's component, its owner). A compile-time
-  size or match pattern may still name a later named constant (below).
+  initializer, in a function that one of those calls, or in a worker that
+  one of those spawns, which copies the globals as they are then (§11.2). A
+  conversion into an index or bound type of a global array, and a
+  `from_bytes` whose elements hold one, read that array's length (§3.11),
+  so they count as naming it (or, for a root owner's component, its owner).
+  A compile-time size or match pattern may still name a later named
+  constant (below).
   That outermost scope is a frame like any other: a global's storage
   belongs to the program instance running it and is never shared with
   another (§11.2).

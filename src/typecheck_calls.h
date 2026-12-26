@@ -3227,6 +3227,8 @@ inline void TypeCheck::CheckExport(SFunction *sf) {
     set<string_view> names = { sf->name };
     auto foreign = false;
     if (sf->body) ScanForeignFrom(sf->body, names, foreign);
+    // Or one in a function it calls, checked inside a Goose call of the target.
+    for (auto sp : sf->specs) foreign = foreign || !sp->needs.empty();
     if (foreign) fail("cannot use return ... from across the C boundary");
     if (sf->specs.size() != 1)
         fail("could not resolve one concrete function signature");
@@ -4373,9 +4375,9 @@ inline void TypeCheck::CheckReturn(Return *r) {
 }
 
 // ------------------------------------------------------------------
-// Thread entry points (§11.2): one specialization per thread_fn, whose
-// body is checked like any other, reached from a spawn or from the
-// driver rather than from a call.
+// Thread entry points (§11.2): one specialization per thread_fn, made by
+// a spawn or by the driver rather than by a call. A spawn needs only its
+// signature; the body is checked later, as a root (CheckSpawned).
 
 inline FnSpec *TypeCheck::EnsureThreadSpec(SFunction *sf, Line l) {
     if (sf->brokensig) throw Abandoned {};
@@ -4405,7 +4407,8 @@ inline FnSpec *TypeCheck::EnsureThreadSpec(SFunction *sf, Line l) {
     noview.cls = -1;
     spec->views.resize(spec->argtypes.size(), noview);
     SpecsOf(sf).push_back(spec);
-    CheckSpecBody(spec, nullptr, l);
+    // One a frame's layout check makes is not the program's (SpecsOf).
+    if (!layoutdepth) spawned.push_back({ spec, l });
     return spec;
 }
 
