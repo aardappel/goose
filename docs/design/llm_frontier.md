@@ -89,7 +89,10 @@ in.
   code it touches, a size calibrated against features of the same shape
   that have landed, and the measurement that says it is done.
 
-Syntax that is not built yet is still a placeholder.
+Syntax that is not built yet is still a placeholder. `requires` is built
+([spec §7.17](../goose_spec.md),
+[section 3.2](#32-contracts-in-the-fact-language-requires-and-ensures)); the
+rest of version 2 is not.
 
 ## 0. Summary
 
@@ -492,7 +495,9 @@ cycle ([3.5](#35-termination)).
 reference parameter as the caller names it, so that the callee's
 `c.nodes.len - 1` is the caller's, was prototyped because a three-line
 example needs it. Over the corpus it discharges 24 of 5,996 kept sites.
-It is not on the plan.
+It was not on the plan for that; it is built all the same, because without
+it a call established a `requires` when it stayed a call and not when it was
+inlined.
 
 **What the numbers change.** Three things, which sections 0 and 7 follow.
 Speed that a proof can still buy is in what the C compiler is not told,
@@ -533,6 +538,23 @@ unsaid, so the report that says them comes before any new word.
    order they pay.
 
 ### 3.2 Contracts in the fact language: `requires` and `ensures`
+
+**Status: `requires` is built, `ensures` is not.** As built, `requires`
+differs from what follows in four ways:
+
+* *Conjuncts are judged one at a time*, so a call that establishes one and
+  not the other leaves one check.
+* *A check inside a recursive cycle can go too.* A call in the cycle is
+  judged with the clause as a fact of the body that makes it, which is an
+  induction over the calls: the first call to break the clause would need a
+  body that was entered with it broken.
+* *A call that can only fail is a compile error* in any function, not only a
+  claiming one, where the text of the calling function alone shows it.
+* *It is refused what the analysis cannot read* (an integer field, an
+  element, `||`), so that no clause is one that no caller could establish.
+
+The check sits in the callee or nowhere; the third and fourth placements
+below are not built.
 
 **What they are.** A `requires` clause is a proposition in the prover's
 language that every call must establish; an `ensures` clause is one that
@@ -2435,9 +2457,9 @@ this says what was built, what it measured, and what was left out.
 
 ### 7.2 Version 2: claims in the signature
 
-8. **`requires`**, alone and first. Convert the leading `assert`s of
-   `bench/goose` and of the standard library, and check that the report
-   shows the same checks removed.
+8. **`requires`**, alone and first. *Built, December 2026.* Left: convert
+   the leading `assert`s of `bench/goose` and of the standard library, and
+   check that the report shows the same checks removed.
 9. **`ensures`**, with named results. *Done when*
    `samples/22_image_filters.goose` establishes its kernels'
    preconditions at all three calls through an `ensures` on `generate`,
@@ -2485,8 +2507,6 @@ Together about 1,350 lines.
 * `pure` and `const` attributes on Goose functions in the generated C:
   measured, nothing ([3.4](#34-effects-pure-and-frames)).
 * Frames as clauses (`reads`, `writes`): the report shows them.
-* Naming a place through an inlined reference parameter: 24 of 5,996
-  ([2.4](#24-what-is-left-at-run-time-measured)).
 * Everything [3.7](#37-what-stays-out) keeps out.
 
 ## 8. Open questions

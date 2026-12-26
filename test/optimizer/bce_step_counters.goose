@@ -176,7 +176,7 @@ fn main() {
     print(nested_step([1, 2, 3, 4, 5]));                  // 5
     print(reset_counter([1, 2, 3, 4, 5]));                // 11
     print(unknown_start([1, 2, 3, 4, 5], 1));             // 15
-    print(redeclared([1, 2, 3, 4]));                      // 10
+    print(redeclared(a[..m]));                            // 11
     print(self_writing_step([1, 2, 3, 4]));               // 7
     print(captured_counter([1, 2, 3, 4]));                // 10
     print(while_counter([1, 2, 3, 4]));                   // 10

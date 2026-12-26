@@ -83,16 +83,32 @@ inline vector<string> CodeGen::EmitBuiltin(Call *c, Dst d0) {
             // A condition proven to hold (Call::nobc) is still evaluated,
             // for the checks and effects of its own, which leaves nothing in
             // the C of one that has none.
+            // A `requires` clause's are those of its arithmetic, overflow in a
+            // debug build among them.
+            function<bool(Node *)> aborts = [&](Node *n) {
+                auto b = Is<Binary>(n);
+                auto any = Is<AsCast>(n) || Is<Unary>(n) ||
+                           (b && (b->op == T_PLUS || b->op == T_MINUS || b->op == T_MUL ||
+                                  b->op == T_DIV || b->op == T_MOD));
+                n->Children([&](Node *ch) { any = any || aborts(ch); });
+                return any;
+            };
+            if (c->req && c->nobc && !aborts(an[0])) return {};
+            auto fail = [&] {
+                // What the report says of a clause it says of the calls.
+                return c->req ? cat("gs_abort(GS_E_REQUIRES, ", DebugLocArgs(ln), ");")
+                              : cat("gs_abort(GS_E_ASSERT, ", LocArgs(ln, AB_ASSERT), ");");
+            };
             if (BranchChain(an[0])) {
                 auto ok = Lbl();
                 GenBranch(an[0], true, ok);
-                if (!c->nobc) L("gs_abort(GS_E_ASSERT, ", LocArgs(ln, AB_ASSERT), ");");
+                if (!c->nobc) L(fail());
                 L(ok, ":;");
                 return {};
             }
             auto x = GenTruth(an[0]);
             if (c->nobc) L("(void)(", x, ");");
-            else L("if (!(", x, ")) gs_abort(GS_E_ASSERT, ", LocArgs(ln, AB_ASSERT), ");");
+            else L("if (!(", x, ")) ", fail());
             return {};
         }
         case B_ABORT: {

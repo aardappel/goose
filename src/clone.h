@@ -162,6 +162,7 @@ inline Node *Call::Clone1(Ast &ast) const {
     for (size_t i = 0; i < args.size(); i++)
         if (!IsDefaultArg(i)) c->args.push_back(args[i]->Clone(ast));
     c->trailing = (FunVal *)CloneOrNull(ast, (Node *)trailing);
+    c->req = req;
     return c;
 }
 
@@ -657,6 +658,65 @@ inline void RunChildren(Node *n, const function<void(Node *)> &f) {
         return;
     }
     n->Children(f);
+}
+
+// A `requires` clause, or a conjunct of one, as a message shows it, without the
+// parentheses a dump adds. With the arguments of a call, they are in the
+// place of the parameters it names; empty then where that leaves it as it was
+// written, or where an argument takes more than a few words.
+inline string RequirementText(const Requirement &r, const vector<Node *> *args = nullptr) {
+    auto named = false, fits = true;
+    auto binds = [](const Node *n) {   // How tightly, among what a clause holds.
+        auto b = Is<Binary>(n);
+        if (!b) return Is<AsCast>(n) ? 3 : 4;
+        return b->op == T_MUL || b->op == T_DIV || b->op == T_MOD ? 2
+               : b->op == T_PLUS || b->op == T_MINUS              ? 1 : 0;
+    };
+    auto text = [&](const Node *n) {
+        string s;
+        if (auto u = Is<Unary>(n); u && u->op == T_MINUS && Is<IntLit>(u->child)) {
+            s = "-";
+            n = u->child;
+        }
+        n->Dump(s, 0);
+        return s;
+    };
+    function<string(const Node *, int)> show = [&](const Node *n, int least) {
+        string s;
+        if (auto id = Is<Ident>(n)) {
+            s = id->name;
+            for (size_t i = 0; args && i < r.sf->params.size() && i < args->size(); i++) {
+                if (r.sf->params[i].name != id->name) continue;
+                const Node *a = (*args)[i];
+                if (auto u = Is<Unary>(a); u && u->op == T_BITAND) a = u->child;
+                auto was = s;
+                s = text(a);
+                fits = fits && s.size() <= 40 && s.find('\n') == string::npos;
+                named = named || s != was;
+                // A dump encloses an operation in parentheses of its own.
+                if (Is<Binary>(a) && binds(a) >= least) s = s.substr(1, s.size() - 2);
+                else if (Is<AsCast>(a) && binds(a) < least) s = cat("(", s, ")");
+                break;
+            }
+            return s;
+        }
+        if (auto d = Is<Dot>(n)) return cat(show(d->obj, 4), ".", d->name);
+        if (auto u = Is<Unary>(n)) return cat(TName(u->op), show(u->child, 4));
+        auto b = Is<Binary>(n);
+        if (!b) return text(n);
+        // Only the operators every reader ranks alike go without.
+        auto own = binds(n);
+        auto cmp = b->op == T_LT || b->op == T_LTEQ || b->op == T_GT || b->op == T_GTEQ ||
+                   b->op == T_EQ || b->op == T_NEQ;
+        if (b->op == T_ANDAND) return cat(show(b->left, 0), " && ", show(b->right, 0));
+        s = cat(show(b->left, cmp ? 1 : own ? own : 4), " ", TName(b->op), " ",
+                show(b->right, cmp ? 1 : own ? own + 1 : 4));
+        return !cmp && own < least ? cat("(", s, ")") : s;
+    };
+    dumpwritten = true;
+    auto s = show(r.cond, 0);
+    dumpwritten = false;
+    return args && (!named || !fits) ? string() : s;
 }
 
 // The nodes of a checked tree that run, itself included.

@@ -235,6 +235,7 @@ enum {
     GS_E_COROANSWER,   /* a resume passed an answer the coroutine's yield does not accept */
     GS_E_CHUNK,        /* chunk(k, n) with k outside 0..n, or n not positive */
     GS_E_CHUNKBOUNDS,  /* chunk_at's bounds are not non-decreasing inside the array */
+    GS_E_REQUIRES,     /* a call that does not meet the function's requires clause */
 };
 
 /* A place in the program's source: where a standard library function

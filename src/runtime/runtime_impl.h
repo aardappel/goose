@@ -31,6 +31,7 @@ static const char *gs_errmsgs[] = {
     "a coroutine was resumed with an answer its yield does not accept",
     "chunk index out of range",
     "chunk_at bounds are not non-decreasing within the array",
+    "requires clause not met",
 };
 
 /* Ends the process with `code`, its streams flushed: exit() and every

@@ -543,6 +543,9 @@ struct Optimizer {
         auto multiret = sp->rets.size() > 1;
         function<void(Node *, int)> rec = [&](Node *n, int d) {
             if (!n) return;
+            // A `requires` clause does not count toward its function's size:
+            // declaring one leaves the calls inlined that were.
+            if (auto c = Is<Call>(n); c && c->req) return;
             info.nodecount++;
             if (Is<Block>(n)) info.nest = max(info.nest, ++d);   // Its children sit inside it.
             if (auto c = Is<Call>(n)) {
@@ -602,6 +605,26 @@ struct Optimizer {
         // Once more, where the callees still used once now inline: the walk
         // takes the same decisions as before for everything else.
         if (any) OptBlock(sp->body);
+    }
+
+    // How many of a body's first statements check its `requires` clause
+    // (Requirement).
+    static size_t Requires(const Block *b) {
+        size_t n = 0;
+        for (; n < b->stmts.size(); n++)
+            if (auto c = Is<Call>(b->stmts[n]); !c || !c->req) break;
+        return n;
+    }
+
+    // The checks among stmts that stand at the head of a function's body
+    // become those of one call of it, at `call`, passing args.
+    void RequireAt(span<Node *const> stmts, Line call, const vector<Node *> &args) {
+        for (auto st : stmts) {
+            auto c = Is<Call>(st);
+            if (!c || !c->req || c->req->call.line) continue;
+            auto &r = *c->req;
+            c->req = ast.NewRequirement({ r.sf, r.cond, call, RequirementText(r, &args) });
+        }
     }
 
     // Accumulator tail-recursion elimination, defined in optimize_tre.h.
@@ -946,6 +969,7 @@ inline Node *Optimizer::TryInline(Call *c) {
         }
     }
     auto body = inl.CpBlock(K->body);
+    RequireAt(body->stmts, c->line, argnodes);
     body->stmts.insert(body->stmts.begin(), decls.begin(), decls.end());
     auto ib = ast.New<InlineBlock>(c->line, K->sf, K, body);
     ib->exprtype = c->exprtype;
@@ -1146,6 +1170,8 @@ inline Node *Call::Cp1(Inliner &inl) const {
     c->builtin = builtin;
     c->poolcheck = poolcheck;
     c->ownedchunk = ownedchunk;
+    c->nobc = nobc;   // Of a clause's check a loop's head restates (TailRecursion).
+    c->req = req;
     c->qtype = qtype;
     c->shaderblob = shaderblob;
     c->rettypes = rettypes;
@@ -1499,6 +1525,7 @@ inline Node *Call::Opt(Optimizer &o) {
     if (builtin == B_ASSERT) {
         if (auto b = Is<BoolLit>(FirstArg()); b && b->val) {
             o.folded++;
+            if (req && req->call.line) o.ast.foldedreqs.push_back(req);
             return o.EmptyBlock(this);
         }
     }

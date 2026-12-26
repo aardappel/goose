@@ -1122,6 +1122,10 @@ struct Parser {
                 if (lex.tok == T_IDENT && lex.attr == "yield")
                     Error("a coro fn's yield type is written before its resume type");
             }
+            if (AtRequires()) {
+                ParseRequires(sf);
+                KeepMember(kept);
+            }
             if (sf->isextern) {
                 // The symbol where a body would go: `fn delay(ms: u32) = "SDL_Delay";`.
                 if (IsNext(T_ASSIGN)) {
@@ -1168,6 +1172,7 @@ struct Parser {
                 ~FnScope() { p.curfn = saved; }
             } fs(*this, sf);
             sf->body = ParseBlockExpr("function body");
+            if (sf->clause) RequireAtEntry(sf);
         }
         sf->end = PrevEnd();
         if (sf->iscoro && !sf->brokensig) DeclareFrame(sf);
@@ -1178,6 +1183,46 @@ struct Parser {
         if (!nested && !(sf->name == "main" && fileidx != 0))
             ast.NS(sf->ns).functionmap[sf->name].push_back(sf);
         return Finish(New<FnDecl>(line, sf));
+    }
+
+    // `requires cond` after a declaration's results (§7.17). A name anywhere
+    // else.
+    bool AtRequires() { return lex.tok == T_IDENT && lex.attr == "requires"; }
+    void ParseRequires(SFunction *sf) {
+        if (sf->isextern)
+            Error("extern fn cannot have a requires clause: it has no body to check it in (§7.17)");
+        if (sf->iscoro)
+            Error("coro fn cannot have a requires clause: no call runs its body (§7.17)");
+        Role(R_UNARY);
+        lex.Next();
+        if (lex.tok == T_LCURLY) Error("requires is followed by the condition every call meets (§7.17)");
+        // The body's `{` follows the clause, as it does an if's condition.
+        auto sub = Sub(true);
+        sf->clause = ParseExpr();
+        if (AtRequires())
+            Error("a function has one requires clause: join its conditions with && (§7.17)");
+        if (lex.tok == T_ASSIGN) Error("a requires clause compares with ==, not = (§7.17)");
+        if (lex.tok == T_ARROW) Error("a requires clause follows the function's results (§7.17)");
+    }
+
+    // The asserts that check sf's clause, ahead of its body's first statement.
+    void RequireAtEntry(SFunction *sf) {
+        vector<Node *> checks;
+        function<void(Node *)> conjunct = [&](Node *cond) {
+            if (auto b = Is<Binary>(cond); b && b->op == T_ANDAND) {
+                conjunct(b->left);
+                conjunct(b->right);
+                return;
+            }
+            auto c = New<Call>(cond->line, New<Ident>(cond->line, "::assert", curns));
+            c->args.push_back(cond);
+            c->req = ast.NewRequirement({ sf, cond });
+            checks.push_back(Finish(c, cond->end));
+        };
+        conjunct(sf->clause);
+        auto &stmts = sf->body->stmts;
+        stmts.insert(stmts.begin(), checks.begin(), checks.end());
+        if (sf->body->brokenat >= 0) sf->body->brokenat += (int)checks.size();
     }
 
     // What a `coro fn` declares beside the function (coroutines.md 4.1):

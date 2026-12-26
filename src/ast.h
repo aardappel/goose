@@ -1188,6 +1188,18 @@ NODE(Dot)
     bool IsField() const { return !variantconst && member < 0; }
 NODE_END
 
+// One conjunct of a function's `requires` clause (§7.17), which the parser
+// makes an assert of ahead of the body's first statement (Call::req). A copy
+// of that assert made for one call of the function, in a body inlined at the
+// call or beside a call the optimizer restated, has a Requirement of its own,
+// naming the call.
+struct Requirement {
+    SFunction *sf = nullptr;    // Whose clause.
+    Node *cond = nullptr;       // As written: unchecked, its names those of sf.
+    Line call;                  // Line 0 at the head of sf's own body.
+    string here;                // cond with that call's arguments for sf's parameters.
+};
+
 NODE(Call)
     BCE_WALK
     BCE_MARK
@@ -1234,6 +1246,8 @@ NODE(Call)
     // push and append within a limited array's capacity, an assert that
     // holds. Codegen omits the check.
     bool nobc = false;
+    // An assert that is a conjunct of a `requires` clause, which one.
+    Requirement *req = nullptr;
     TypeExpr *qtype = nullptr;  // qlimit<T>: T, which names the queue (§11.2).
     const string *shaderblob = nullptr;  // embed_shader's compiled blob or embed_file's bytes, in Ast::shaders.
     // A call of a coroutine from a coroutine's body (coroutines.md 4.4), as
@@ -1244,6 +1258,10 @@ NODE(Call)
     // unchecked, for what prints the call.
     Block *lowered = nullptr;
     Call(Line l, Node *_callee) : Node(l, NKind), callee(_callee) {}
+    // Whether a call of user code never resumes its caller
+    // (FnRecord::mayreturn): its callee, or every case of a dispatch, aborts,
+    // loops forever or returns from a function around the caller.
+    bool NeverReturns() const;
     // What the call passes for the callee's free variable v (fvremap).
     VarDef *FreeVarArg(VarDef *v) const {
         for (auto &p : fvremap) if (p.first == v) return p.second;
@@ -1742,6 +1760,7 @@ constexpr const char *AB_INDEX = "index";
 constexpr const char *AB_SLICE = "slice";
 constexpr const char *AB_CONVERSION = "index conversion";
 constexpr const char *AB_ASSERT = "assert";
+constexpr const char *AB_REQUIRES = "requires";
 constexpr const char *AB_ABORT = "abort";
 constexpr const char *AB_CAPACITY = "capacity";
 constexpr const char *AB_LENGTH = "length";
@@ -1782,6 +1801,10 @@ struct SFunction {
     // Declared with `checkfree`, or nested in such a function: a bounds
     // check left in any copy of the body is an error (bce.h).
     bool checkfree = false;
+    // Its `requires` clause (§7.17), as written; null for none. What checks it
+    // is in the body: one assert per conjunct, ahead of the first statement
+    // (Requirement).
+    Node *clause = nullptr;
     // Declared with `trusted`: where an obligation begins or ends without a
     // check (docs/design/ownership.md). Its `linear` parameters need no
     // consumer, a plain value meets a `linear` destination in it, and it may
@@ -2929,6 +2952,13 @@ struct FnSpec {
     bool cinline = false;
 };
 
+inline bool Call::NeverReturns() const {
+    if (builtin >= 0 || fvbody) return false;
+    auto never = [](const FnSpec *s) { return s && !s->record.mayreturn; };
+    if (!dispatch.empty()) return all_of(dispatch.begin(), dispatch.end(), never);
+    return never(spec);
+}
+
 // ---------------------------------------------------------------------------
 // Namespaces (docs/design/namespaces.md): one symbol-table scope each, the
 // global one named "". Within one, types (structs/enums/aliases) share a
@@ -3139,6 +3169,10 @@ struct Ast {
 
     // Typecheck products (owned here so later phases can rely on them).
     vector<VarDef *> vardefs;
+    vector<unique_ptr<Requirement>> requirements;
+    // The conjuncts that hold at some call by constants alone, whose checks
+    // there the optimizer folded away.
+    vector<const Requirement *> foldedreqs;
     vector<StructInst *> structinsts;
     vector<EnumInst *> enuminsts;
     vector<FnSpec *> fnspecs;
@@ -3403,6 +3437,10 @@ struct Ast {
     }
 
     VarDef *NewVarDef()       { auto v = new VarDef();     vardefs.push_back(v);     return v; }
+    Requirement *NewRequirement(Requirement r) {
+        requirements.push_back(make_unique<Requirement>(std::move(r)));
+        return requirements.back().get();
+    }
     StructInst *NewStructInst() { auto i = new StructInst(); structinsts.push_back(i); return i; }
     EnumInst *NewEnumInst()   { auto i = new EnumInst();   enuminsts.push_back(i);   return i; }
     FnSpec *NewFnSpec() {

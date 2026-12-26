@@ -518,6 +518,8 @@ struct Analysis {
             }
             n->Children([&](Node *ch) {
                 auto s = visit(ch, n);
+                // The check of a `requires` clause is written ahead of the body.
+                if (auto c = Is<Call>(ch); c && c->req) return;
                 if (s >= 0 && ch->line.fileidx == fileidx && (start < 0 || s < start)) start = s;
             });
             if (start >= 0 && n->end.line > 0 && n->end.fileidx == fileidx) {

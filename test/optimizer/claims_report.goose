@@ -59,6 +59,21 @@ fn relog(weight: i32) -> i64 {
     return log[id] - log[before];
 }
 
+// A `requires` clause is a check of each call: the one that leaves it open
+// lists it, and the function itself does not.
+fn weight(items: const Item[:], at: i64) -> i64
+    requires at >= 0 && at < items.len
+{
+    items[at].weight
+}
+fn both(items: const Item[:], n: i64) -> i64 {
+    var sum = weight(items, n);
+    for i in items.len { sum += weight(items, i); }
+    sum
+}
+// Kept for its callers in C.
+export fn claims_report_half(n: i64) -> i64 requires n > 0 { n / 2 }
+
 coro fn count(n: i64) yield i64 { for i in n { yield i; } }
 
 fn main() {
@@ -75,5 +90,6 @@ fn main() {
     var c = count { 2 };
     let first, more = resume(c);
     print(first, " ", more);
+    print(both(items, items[0].tag), " ", claims_report_half(8));
     assert(log.len == 3);
 }

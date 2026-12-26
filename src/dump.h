@@ -239,9 +239,11 @@ inline void DumpOperand(string &s, const Node *n, int ind, bool postfix = false)
 }
 
 // The statements and tail of a block, one per line, through the closing
-// brace; Block and FunVal share the shape.
-inline void DumpBlockBody(string &s, const Block *b, int ind) {
+// brace; Block and FunVal share the shape. The first `skip` statements are
+// left out.
+inline void DumpBlockBody(string &s, const Block *b, int ind, size_t skip = 0) {
     for (auto st : b->stmts) {
+        if (skip) { skip--; continue; }
         NL(s, ind + 1);
         st->Dump(s, ind + 1);
         // A final expression statement needs its semicolon even after a
@@ -819,13 +821,24 @@ inline void FnDecl::Dump(string &s, int ind) const {
         s += " resume ";
         sf->resumetype->Dump(s);
     }
+    if (sf->clause) {
+        s += " requires ";
+        DumpOperand(s, sf->clause, ind);
+    }
     if (sf->isextern) {
         if (sf->cname != sf->name) { s += " = "; EscapeString(s, sf->cname, '"'); }
         s += ";";
         return;
     }
-    s += " ";
-    sf->body->Dump(s, ind);
+    // The asserts that check the clause are not in the source.
+    size_t checks = 0;
+    for (auto st : sf->body->stmts) {
+        auto c = Is<Call>(st);
+        if (!c || !c->req) break;
+        checks++;
+    }
+    s += " {";
+    DumpBlockBody(s, sf->body, ind, checks);
 }
 
 inline void StructDecl::Dump(string &s, int ind) const {

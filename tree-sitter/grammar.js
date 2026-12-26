@@ -236,6 +236,8 @@ module.exports = grammar({
       // A coroutine's: what it yields, and what a resume passes it.
       optional(seq('yield', field('yields', $._type))),
       optional(seq('resume', field('resumes', $._type))),
+      // What every call must establish.
+      optional(seq('requires', field('requires', $._expression))),
       // An extern's C symbol goes where its body would.
       choice(field('body', $.block), seq(optional($._symbol), ';')),
     ),

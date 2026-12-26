@@ -2081,6 +2081,7 @@ int Main(int argc, char **argv) {
         // The checker reported the errors it went on past, root by root.
         if (!ast.errors.empty()) return 1;
         if (optlevel < 0) optlevel = debuginfo ? 0 : DEFAULTOPTLEVEL;
+        if (!nobce) BCE::RefuteAll(ast);
         Optimizer opt(ast, optlevel);
         if (specs) {
             string s;
@@ -2101,7 +2102,7 @@ int Main(int argc, char **argv) {
                     "%d/%d other checks\n",
                     bce.idxelided, bce.idxtotal, bce.slelided, bce.sltotal,
                     bce.abelided, bce.abtotal);
-            if (!bce.checkfreefails.empty()) throw bce.CheckfreeError();
+            if (!bce.claimfails.empty()) throw bce.ClaimError();
         } else {
             for (auto sf : ast.functions)
                 // Not for the standard library's checkfree helpers, or every

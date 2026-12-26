@@ -166,7 +166,8 @@ def fixture_levels(levels, line):
 
 
 def has_bce_annotations(f):
-    return bool(re.search(r"//\s*bce:(?:elide|keep)\b", f.read_text(encoding="utf-8")))
+    return bool(re.search(r"//\s*(?:bce:(?:elide|keep)|requires:(?:met|open))\b",
+                          f.read_text(encoding="utf-8")))
 
 
 def front_args(line, bce):

@@ -22,6 +22,7 @@ struct Claims {
         bool proven = true;       // In every copy.
         set<string> whys;         // For those where it is not.
         string hint;              // What would prove it, where that is known.
+        bool entry = false;       // Of its function's own clause, not of a call.
     };
     struct Loop {
         Line at;
@@ -33,6 +34,10 @@ struct Claims {
         map<tuple<int, int, int, int, int, string_view>, Check> checks;   // By file, extent and kind.
         map<tuple<int, int, int>, Loop> loops;
         set<string> aborts;       // The kinds of check kept in its own text.
+        // Those a caller can abort by. A `requires` clause is the caller's to
+        // meet, so one checked at entry is not among them: the calls that do
+        // not establish it are the callers' own checks.
+        set<string> passes;
         set<string> below;        // And in that of the functions its copies reach.
         bool compiled = false;    // Some copy of it is in the program.
         // A bounds check is kept in it, in a function it reaches or in a
@@ -75,6 +80,7 @@ struct Claims {
             e.independent = false;
             e.whys.insert(l.why);
         }
+        for (auto &v : bce.siteverdicts) Called(v);
         for (auto &[file, line, col, kind, within] : abortlines) {
             Line l { line, file, col };
             if (auto f = At(l, within)) Other(*f, l, kind.data());
@@ -83,14 +89,17 @@ struct Claims {
             for (auto &name : f.resizes) f.grows.erase(name);
             for (auto &[at, c] : f.checks) if (!c.proven) {
                 f.aborts.insert(c.kind);
+                if (c.entry) continue;
+                f.passes.insert(c.kind);
                 kept[{ c.at.fileidx, c.at.line, c.at.col }].insert(c.kind);
             }
         }
         for (auto &[sf, f] : fns) Reach(f);
     }
 
+    // The kinds `checkfree` refuses.
     static bool Bounds(string_view kind) {
-        return kind == AB_INDEX || kind == AB_SLICE || kind == AB_CONVERSION;
+        return kind == AB_INDEX || kind == AB_SLICE || kind == AB_CONVERSION || kind == AB_REQUIRES;
     }
 
     Fn *Of(SFunction *sf) {
@@ -121,7 +130,7 @@ struct Claims {
                 if (!seen.insert(c).second) continue;
                 todo.push_back(c);
                 auto g = Of(c->sf);
-                if (g && g != &f) f.below.insert(g->aborts.begin(), g->aborts.end());
+                if (g && g != &f) f.below.insert(g->passes.begin(), g->passes.end());
             }
         }
         // A block's checks belong to its writer, but each function that
@@ -185,7 +194,10 @@ struct Claims {
         auto recv = c->ArgNodes().empty() ? nullptr : c->ArgNodes()[0];
         switch (c->builtin) {
             case B_ABORT:  Note(c, within, AB_ABORT, false); break;
-            case B_ASSERT: Note(c, within, AB_ASSERT, c->nobc); break;
+            case B_ASSERT:
+                if (c->req) Required(c, within);
+                else Note(c, within, AB_ASSERT, c->nobc);
+                break;
             case B_PUSH: case B_APPEND:
                 // Any other array grows until its data stack is full.
                 if (recv && BCE::IsLimited(recv)) Note(c, within, AB_CAPACITY, c->nobc);
@@ -194,6 +206,40 @@ struct Claims {
             case B_POP:    Note(c, within, AB_POP, c->nobc); break;
             case B_POP_N:  Note(c, within, AB_POPN, c->nobc); break;
             default:       break;
+        }
+    }
+
+    // One conjunct of a clause at one call of its function, which is a check
+    // of the function that makes the call.
+    void Called(const BCE::SiteVerdict &v) {
+        auto f = At(v.call, v.caller);
+        if (!f) return;
+        auto at = v.req->cond->line;
+        auto &c = f->checks[{ v.call.fileidx, v.call.line, v.call.col, -at.line, at.col, AB_REQUIRES }];
+        c.kind = AB_REQUIRES;
+        c.at = v.call;
+        c.text = cat(v.req->sf->qname, " requires ", RequirementText(*v.req));
+        if (v.ok) return;
+        c.proven = false;
+        c.whys.insert(v.here.empty() ? "not established here" : cat("not established: ", v.here));
+    }
+
+    // One at the head of its function's body, which stays there for the calls
+    // that do not establish it. Those report it, but for the ones that no
+    // call in the program stands for.
+    void Required(Call *c, SFunction *within) {
+        if (c->nobc || c->req->call.line) return;
+        if (bce.explain && !bce.OpenEntry(c)) return;
+        Note(c, within, AB_REQUIRES, false);
+        auto f = At(c->line, within);
+        if (!f) return;
+        for (auto &[at, k] : f->checks) {
+            if (k.kind != AB_REQUIRES || k.at.line != c->line.line || k.at.col != c->line.col) continue;
+            k.entry = true;
+            k.text = cat("requires ", RequirementText(*c->req));
+            k.whys = { bce.explain ? "kept for calls this report does not list: from C, of a thread's "
+                                     "entry point, or a print's of a format overload"
+                                   : "--no-bce keeps every check" };
         }
     }
 

@@ -163,6 +163,12 @@ inline string FnHeader(const SFunction *sf) {
     }
     if (sf->yieldtype) Append(s, " yield ", TypeText(sf->yieldtype));
     if (sf->resumetype) Append(s, " resume ", TypeText(sf->resumetype));
+    if (sf->clause) {
+        Requirement whole;
+        whole.sf = const_cast<SFunction *>(sf);
+        whole.cond = sf->clause;
+        Append(s, " requires ", RequirementText(whole));
+    }
     return s;
 }
 

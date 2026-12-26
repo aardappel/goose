@@ -1482,7 +1482,6 @@ struct CodeGen {
     void ConstructCall(Call *c, TypeExpr *et, const string &stk, TypeExpr *want,
                        const string &lenlv);
     TypeExpr *AdtFrom(Node *n);
-    bool NeverReturns(Call *c);
     void GenAdtAdapted(TypeExpr *from, TypeExpr *to, const Dst &d, Line ln,
                        const function<void(const Dst &)> &gen);
     Dst VariantBehindTag(TypeExpr *from, TypeExpr *to, const Dst &d);

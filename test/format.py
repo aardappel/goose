@@ -56,6 +56,11 @@ GOLDEN = [
     ("closures and match arms",
      "fn f() { xs.each(){x=>print(x)}; let n = match k {1=>2,-1 .. 4=>3,_=>3}; }\n",
      "fn f() { xs.each() { x => print(x) }; let n = match k { 1 => 2, -1..4 => 3, _ => 3 }; }\n"),
+    ("a requires clause on the declaration's line and on its own",
+     "fn f(a:i64)requires a>0&&a<9{a}\n"
+     "  fn g(a:i64)->i64\n      requires a>- 1\n  {\n  a\n}\n",
+     "fn f(a: i64) requires a > 0 && a < 9 { a }\n"
+     "fn g(a: i64) -> i64\n    requires a > -1\n{\n    a\n}\n"),
     ("yield, an operator in a coroutine and a name outside one",
      "coro fn c(n:i64)->i64 yield i64 resume E{let a=yield(n+1)as(A,B);yield[n,2][0];yield -n;"
      "yield;(yield n)+1}\n"

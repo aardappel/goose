@@ -66,6 +66,7 @@ inline Val TypeCheck::CheckBuiltin(Call *c, const BuiltinDef &d, vector<Node *> 
         }
         case B_ASSERT:
             CheckCond(args[0]);
+            if (c->req) CheckRequirement(c->req, args[0]);
             NarrowCond(args[0], true);  // assert(r) narrows onwards (§3.8).
             return VoidVal();
         case B_ABORT: case B_EXIT:

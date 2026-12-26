@@ -52,30 +52,53 @@ fn relog  claims_report.goose:55
         nothing shows (id - 1) < log.len
   may abort index, index conversion
 
-fn count  claims_report.goose:62
+fn weight  claims_report.goose:64
+  proven    index 1 of 1
+  may abort no
+  would hold: checkfree
+
+fn both  claims_report.goose:69
+  proven    requires 2 of 4
+    70: weight requires at >= 0
+        not established: n >= 0
+    70: weight requires at < items.len
+        not established: n < items.len
+  may abort requires
+  loop      71: it writes sum, which outlives an iteration
+
+fn claims_report_half  claims_report.goose:75
+  proven    requires 0 of 1
+    75: requires n > 0
+        kept for calls this report does not list: from C, of a thread's entry point, or a print's of a format overload
+  may abort requires
+
+fn count  claims_report.goose:77
   proven    coroutine resume 0 of 1
-    62: coro fn count
+    77: coro fn count
   may abort coroutine resume
   arrays    may resize arrays the analysis cannot name
 
-fn main  claims_report.goose:64
-  proven    assert 0 of 1, capacity 0 of 2, index 0 of 1
-    70: a.push(it.weight)
-    70: b.push(0)
-    72: b[it]
+fn main  claims_report.goose:79
+  proven    assert 0 of 1, capacity 0 of 2, index 0 of 2, requires 1 of 1
+    85: a.push(it.weight)
+    85: b.push(0)
+    87: b[it]
         nothing shows it >= 0
-    78: assert(log.len == 3)
-  may abort assert, capacity, index; in what it calls: coroutine resume, division by zero, index, index conversion
+    93: items[0]
+        nothing shows 0 < items.len
+    94: assert(log.len == 3)
+  may abort assert, capacity, index; in what it calls: coroutine resume, division by zero, index, index conversion, requires
   effects   prints
   arrays    may resize arrays the analysis cannot name; only grows log
-  loop      70: it copies each element into it
+  loop      85: it copies each element into it
 
-12 functions: 5 cannot abort, 2 could be declared checkfree
+15 functions: 6 cannot abort, 3 could be declared checkfree
   assert: 0 of 1 proven
   capacity: 0 of 2 proven
   coroutine resume: 0 of 1 proven
   division by zero: 0 of 1 proven
-  index: 5 of 8 proven
+  index: 6 of 10 proven
   index conversion: 1 of 2 proven
   pop: 1 of 1 proven
-  loops: 1 of 4 independent
+  requires: 3 of 6 proven
+  loops: 1 of 5 independent

@@ -2546,6 +2546,7 @@ struct TypeCheck {
     bool FitsPlain(Val &v, TypeExpr *dt);
     static string ConstStr(const Val &v);
     Val CheckCond(Node *&n);
+    void CheckRequirement(const Requirement *req, Node *cond);
     bool TestOptIndex(Node *&n, const Val &v);
     string OptIndexWhy(Node *at, TypeExpr *t);
     [[noreturn]] void OptIndexError(Node *at, TypeExpr *t) { Error(at, OptIndexWhy(at, t)); }

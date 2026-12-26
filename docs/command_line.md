@@ -219,6 +219,11 @@ fn total  shop.goose:11
 * **proven**: of the runtime checks written in the function, how many the
   compiler removed, by kind, then each one that stays, with what the
   analysis lacked and, where an index type would supply it, a hint.
+  A `requires` clause counts at each call of its function, in the function
+  that makes the call: `at requires i < xs.len` stays at a call that does not
+  establish it, with the condition as that call states it. The function that
+  has the clause lists it only for the calls that are not in the program's
+  text: from C, of a thread's entry point, a print's of a `format` overload.
 * **may abort**: the kinds of check that stay in it and, after `in what it
   calls`, in the functions it reaches. `other` is a check inside a library or
   builtin operation, shown with the line that uses it.

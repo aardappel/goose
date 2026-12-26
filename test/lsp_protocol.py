@@ -1050,6 +1050,7 @@ def check_lsp_protocol(exe, base):
     check_file_uris(exe, base / "file_uris", fail)
     check_position_encodings(exe, fixtures, fail)
     check_unchanged_and_checkfree(exe, base / "unchanged_and_checkfree", fail)
+    check_requires(exe, base / "requires", fail)
     check_shader_includes(exe, base / "shader_includes", fail)
 
 
@@ -1075,6 +1076,40 @@ def check_shader_includes(exe, base, fail):
     client.send("exit", request=False)
     if client.p.wait(timeout=30) or initial or not any("missing" in d["message"] for d in changed):
         fail("changed shader include", [initial, changed])
+
+
+def check_requires(exe, base, fail):
+    """A call that breaks a `requires` clause is an error in the editor, in a
+    program without a checkfree function, a hover shows the clause, and a body
+    folds from its brace when the clause has a line of its own."""
+    base.mkdir(parents=True, exist_ok=True)
+    main = base / "main.goose"
+    main.write_text("fn at(xs: i64[:], i: i64) -> i64 requires i >= 0 && i < xs.len { xs[i] }\n"
+                    "fn main() { let xs = [1, 2]; print(at(xs[..], 2)); }\n"
+                    "fn half(n: i64) -> i64\n"
+                    "    requires n > 0\n"
+                    "{\n"
+                    "    n / 2\n"
+                    "}\n",
+                    encoding="utf-8", newline="\n")
+    client = Client(exe, base)
+    client.request("initialize", {"processId": None, "rootUri": uri_of(base), "capabilities": {},
+                                  "initializationOptions": {"entryFiles": [str(main)]}})
+    client.send("initialized", {}, request=False)
+    found = client.diagnostics_for(uri_of(main), lambda d: len(d) > 0)
+    if [d["range"]["start"]["line"] for d in found] != [1] or "can only fail" not in found[0]["message"]:
+        fail("requires diagnostic", found)
+    got = client.request("textDocument/hover", {
+        "textDocument": {"uri": uri_of(main)}, "position": {"line": 1, "character": 36}})
+    if not got or "-> i64 requires i >= 0 && i < xs.len" not in got["contents"]["value"]:
+        fail("hover shows a requires clause", got)
+    got = client.request("textDocument/foldingRange", {"textDocument": {"uri": uri_of(main)}})
+    folds = sorted((r["startLine"], r["endLine"]) for r in got or [])
+    if folds != [(2, 6), (4, 6)]:
+        fail("folding of a body behind a requires clause", folds)
+    client.request("shutdown", None)
+    client.send("exit", request=False)
+    client.p.wait(timeout=30)
 
 
 def check_unchanged_and_checkfree(exe, base, fail):

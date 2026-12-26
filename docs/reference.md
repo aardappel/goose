@@ -73,8 +73,8 @@ without a line feed after it is an error.
 **Identifiers** are `[A-Za-z_][A-Za-z0-9_]*`. The keywords are listed in
 [Appendix A](#appendix-a-keywords-and-operators). A few words are keywords
 only in one position and names everywhere else: `from` after a `return`
-value, `upto` after an unsigned type in a type, `inline` and `checkfree`
-before `fn`, `deprecated` before the other function qualifiers, `fields`,
+value, `upto` after an unsigned type in a type, `requires` after a
+function's results, `inline` and `checkfree` before `fn`, `deprecated` before the other function qualifiers, `fields`,
 `variants` and `types` in a `const for` header, `has_default`, `same` and
 `holds_linear` in a `const if` or `const assert` condition, and `assert` after
 `const`. `in` is a keyword throughout.
@@ -2956,10 +2956,77 @@ checks unnecessary:
 * `a[i]` after a condition established `0 <= i < a.len`;
 * a repeat of a check already passed.
 
-The error reports which check remained and why. `checkfree` goes after
+A call in such code also has to establish the `requires` clause of what it
+calls ([below](#requires)). The error reports which check remained and why.
+`checkfree` goes after
 `export` and before `inline`, `simd`, `recursive` or `fn`, and a nested
 function inherits it. Spec §7.14. `goose check --claims` lists the functions
 that could be declared so as they stand.
+
+### `requires`
+
+A function can say in its signature what every call of it must meet:
+
+```goose
+fn mid(xs: i64[:], lo: i64, hi: i64) -> i64
+    requires 0 <= lo && lo < hi && hi <= xs.len
+{
+    xs[(lo + hi) / 2]                          // no check: the clause says so
+}
+
+fn middle(xs: i64[:]) -> i64 {
+    if xs.len == 0 { return 0; }
+    mid(xs, 0, xs.len)                         // established here: nothing to check
+}
+
+fn main() {
+    let xs: i64[5] = [4, 8, 15, 16, 23];
+    print(middle(xs), " ", mid(xs, 1, 3));
+}
+```
+
+```
+15 15
+```
+
+The clause is an `assert` at the start of the body, with three things added.
+It is judged at every call, in the caller's state, and the check goes when
+all calls establish it. A call that cannot be shown to is checked when it
+runs, and aborts with `requires clause not met`. Inside a `checkfree`
+function such a call is a compile error, which names the part of the clause
+that is open:
+
+```goose
+fn at(xs: i64[:], i: i64) -> i64 requires i >= 0 && i < xs.len { xs[i] }
+
+checkfree fn next(xs: i64[:], i: i64) -> i64 {
+    if i < 0 || i >= xs.len { return 0; }
+    at(xs, i + 1)                  // error: open is `i < xs.len` (here `i + 1 < xs.len`)
+}
+
+fn main() {
+    let xs: i64[] = [2, 0, 1];
+    print(next(xs, xs[0]));
+}
+```
+
+A call that can only fail is a compile error in any function:
+
+```goose
+fn at(xs: i64[:], i: i64) -> i64 requires i >= 0 && i < xs.len { xs[i] }
+fn last(xs: i64[:]) -> i64 { at(xs, xs.len) }     // error: `xs.len < xs.len`
+fn main() { let xs: i64[2] = [1, 2]; print(last(xs)); }
+```
+
+The condition is integer comparisons joined by `&&`, over parameters,
+globals, constants, arithmetic on those, and the `.len` of an array or slice,
+reached through fields too (`g.cells.len`). What the compiler has no facts
+about is refused there: an integer stored in a field or an element, a call,
+a float, `||`. Write such a condition as an `assert` in the body. An
+`extern fn` and a `coro fn` take no clause. An `export fn`, a thread's entry
+point and a `format` overload check theirs on every call that comes from
+outside the program's own calls. Spec §7.17. `goose check --claims` lists the
+calls that leave a clause open.
 
 ### A context whose ids need no checks
 
@@ -3739,6 +3806,9 @@ Spec §7.5.
 | `simd fn` | built once per instruction-set level | below |
 | `deprecated fn` | a call or a use as a value warns | below |
 
+After the results, `requires` states what every call must meet
+([section 15](#requires)).
+
 The qualifiers come in a fixed order: `deprecated` and its optional
 message first, then `export` or `extern`, then `checkfree`, `simd`,
 `inline`, `recursive`, and `fn` or `thread_fn`; `coro` comes directly
@@ -4339,6 +4409,8 @@ as a `defer` ([stdlib.md](stdlib.md#exception)). Spec §7.9.
 `abort(msg)` aborts with a message; `exit(code)` ends the program with an
 exit code. The last two never return, which the checker uses
 ([section 16](#functions-that-never-return)). None of them is catchable.
+An `assert` on a function's arguments is better a `requires` clause
+([section 15](#requires)), which is judged at each call.
 Spec §9.3.
 
 ---
@@ -5069,7 +5141,8 @@ followed by a string), `linear` (before a type), `distinct` (before a
 parameter's type), `reduce` (before `var`), `fields`, `variants` and
 `types` (in a `const for` header),
 `has_default`, `same` and `holds_linear` (in a `const if` or `const assert`
-condition), `assert` (after `const`), `coro` (before `fn`), and in a
+condition), `assert` (after `const`), `requires` (after a function's
+results), `coro` (before `fn`), and in a
 `coro fn`: `yield` and `resume` (after the header's results), and `yield`
 (in the body).
 

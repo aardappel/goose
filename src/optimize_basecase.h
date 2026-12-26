@@ -53,6 +53,9 @@ struct BaseCaseInliner {
     // is these statements followed by baseexpr.
     bool guarded = false;
     vector<Node *> basestmts;
+    // The checks of the function's `requires` clause, which a leading base
+    // case runs ahead of its test, as the callee does.
+    vector<Node *> basereqs;
 
     BaseCaseInliner(Optimizer &_o) : o(_o), ast(_o.ast) {}
 
@@ -144,6 +147,7 @@ struct BaseCaseInliner {
         basecond = baseexpr = nullptr;
         basenot = guarded = false;
         basestmts.clear();
+        basereqs.clear();
         if (!o.caninline || !sp->sf->isrec || !sp->body) return;
         // Binding a non-fixed parameter to a temporary would give a cycle
         // member a non-fixed local in scope at the self-call, which §7.8
@@ -163,7 +167,8 @@ struct BaseCaseInliner {
     // The base case the body starts with.
     bool SetupLeading(FnSpec *sp) {
         auto &stmts = sp->body->stmts;
-        auto ife = Is<IfExpr>(stmts.empty() ? sp->body->tail : stmts[0]);
+        auto nreqs = Optimizer::Requires(sp->body);
+        auto ife = Is<IfExpr>(stmts.size() == nreqs ? sp->body->tail : stmts[nreqs]);
         if (!ife) return false;
         auto cond = ife->cond;
         auto neg = ife->elseb != nullptr;
@@ -179,6 +184,7 @@ struct BaseCaseInliner {
         if (!SizeOK(sp, CountNodes(cond) + CountNodes(expr))) return false;
         Inliner inl { o, ast, sp, sp, {}, {} };
         for (auto pv : sp->params) inl.vmap[pv] = pv;   // Parameters stay themselves.
+        for (size_t i = 0; i < nreqs; i++) basereqs.push_back(inl.Cp(stmts[i]));
         basecond = inl.Cp(cond);
         if (expr) baseexpr = inl.Cp(expr);
         basenot = neg;
@@ -248,7 +254,7 @@ struct BaseCaseInliner {
         for (auto part : { &pre, &post })
             for (auto st : *part) {
                 if (!BaseOK(st, bound, false)) return;
-                sz += CountNodes(st);
+                if (auto c = Is<Call>(st); !c || !c->req) sz += CountNodes(st);
             }
         if (!BaseOK(expr, bound, false) || !SizeOK(sp, sz)) return;
         Inliner inl { o, ast, sp, sp, {}, {} };
@@ -297,6 +303,10 @@ struct BaseCaseInliner {
             c->SetArgNode(i, id);
         }
         auto vt = c->exprtype ? c->exprtype : ast.voidtype;
+        auto blk = ast.New<Block>(c->line);
+        for (auto r : basereqs) blk->stmts.push_back(inl.Cp(r));
+        o.RequireAt(blk->stmts, c->line, argnodes);
+        o.OptBlock(blk);
         auto cond = o.Opt(inl.Cp(basecond));
         auto arm = [&](Node *v) {
             auto b = ast.New<Block>(c->line);
@@ -310,6 +320,7 @@ struct BaseCaseInliner {
             // the bindings if there are any.
             auto leaf = arm(nullptr);
             for (auto st : basestmts) leaf->stmts.push_back(inl.Cp(st));
+            o.RequireAt(leaf->stmts, c->line, argnodes);
             if (baseexpr) leaf->tail = inl.Cp(baseexpr);
             auto around = decls.empty() ? 0 : 1;
             o.depth += around;
@@ -319,7 +330,7 @@ struct BaseCaseInliner {
         } else {
             // The result lands in an arm of the `if` built below, inside the
             // block holding the bindings if there are any.
-            auto around = decls.empty() ? 1 : 2;
+            auto around = decls.empty() && blk->stmts.empty() ? 1 : 2;
             o.depth += around;
             auto val = baseexpr ? o.Opt(inl.Cp(baseexpr)) : nullptr;
             o.depth -= around;
@@ -330,9 +341,8 @@ struct BaseCaseInliner {
         }
         ife->exprtype = vt;
         o.basecases++;
-        if (decls.empty()) return ife;
-        auto blk = ast.New<Block>(c->line);
-        blk->stmts = std::move(decls);
+        if (decls.empty() && blk->stmts.empty()) return ife;
+        blk->stmts.insert(blk->stmts.begin(), decls.begin(), decls.end());
         blk->tail = ife;
         blk->exprtype = vt;
         return blk;

@@ -3599,7 +3599,8 @@ struct Spmd {
         auto ok = ToMask(Gen(an[0], m));
         if (c->nobc && !cg.spmdcheck) return;
         auto bad = AndNot(m, ok);
-        L("if (", Any(bad), ") gs_abort(GS_E_ASSERT, ", cg.LocArgs(c->line, AB_ASSERT), ");");
+        if (c->req) L("if (", Any(bad), ") gs_abort(GS_E_REQUIRES, ", cg.DebugLocArgs(c->line), ");");
+        else L("if (", Any(bad), ") gs_abort(GS_E_ASSERT, ", cg.LocArgs(c->line, AB_ASSERT), ");");
     }
 
     // A statement the lowering does not cover, a lane at a time: each lane

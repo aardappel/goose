@@ -365,3 +365,52 @@ coro fn serve<T>(c: T&, var n: i64 = 2) -> i64 yield Wait resume Event {
           (field_expression
             (identifier)
             (identifier)))))))
+
+========================================
+Requires clause
+========================================
+
+fn mid(a: i64[:], lo: i64) -> i64
+    requires 0 <= lo && lo < a.len
+{
+    a[lo]
+}
+fn requires(requires: i64) requires requires > 0 {}
+
+---
+
+(source_file
+  (function_declaration
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (slice_type
+          (primitive_type)))
+      (parameter
+        (identifier)
+        (primitive_type)))
+    (primitive_type)
+    (binary_expression
+      (binary_expression
+        (int_literal)
+        (identifier))
+      (binary_expression
+        (identifier)
+        (field_expression
+          (identifier)
+          (identifier))))
+    (block
+      (index_expression
+        (identifier)
+        (identifier))))
+  (function_declaration
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (primitive_type)))
+    (binary_expression
+      (identifier)
+      (int_literal))
+    (block)))

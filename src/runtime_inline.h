@@ -264,6 +264,7 @@ R"GSRT(enum {
     GS_E_COROANSWER,   /* a resume passed an answer the coroutine's yield does not accept */
     GS_E_CHUNK,        /* chunk(k, n) with k outside 0..n, or n not positive */
     GS_E_CHUNKBOUNDS,  /* chunk_at's bounds are not non-decreasing inside the array */
+    GS_E_REQUIRES,     /* a call that does not meet the function's requires clause */
 };
 
 )GSRT"
@@ -2487,6 +2488,7 @@ R"GSRT(static const char *gs_errmsgs[] = {
     "a coroutine was resumed with an answer its yield does not accept",
     "chunk index out of range",
     "chunk_at bounds are not non-decreasing within the array",
+    "requires clause not met",
 };
 
 )GSRT"

@@ -4007,6 +4007,9 @@ block written inside a `checkfree` function is checked as part of it.
   and `extern fn`s have no checks of Goose's, and a thread a `checkfree`
   function starts does not run inside it. The error names the calls from
   the `checkfree` function to the check.
+  Such code also establishes the `requires` clause (§7.17) of every
+  function it calls: a call that leaves one to be checked is an error at
+  the call.
 * **What it may rely on.** It may rely on the analysis's facts, including
   those from call sites (§10.5). So a new caller that does not establish
   what an entry relied on can make a `checkfree` function fail to compile;
@@ -4145,6 +4148,57 @@ reasons, and the parts of the design it leaves out (its section 10).
 * `yield` is a keyword in the body of a `coro fn`; `coro` before `fn`, and
   `yield` and `resume` after a `coro fn`'s results, are contextual. `resume`
   and `result` are builtins (§12).
+
+### 7.17 `requires`: what every call must establish
+
+```goose
+fn mid(xs: i64[:], lo: i64, hi: i64) -> i64
+    requires 0 <= lo && lo < hi && hi <= xs.len
+{
+    xs[(lo + hi) / 2]
+}
+```
+
+`requires cond`, after a function's results and before its body, declares
+what a call of it has to meet. It is an `assert` that runs first in the body
+(§9.3), and it is also judged at each call.
+
+* **The condition** is one or more integer comparisons (`<`, `<=`, `>`,
+  `>=`, `==`, `!=`) joined by `&&`. Their operands are integer literals,
+  constants, parameters, globals and generic integers; `.len` of a
+  variable, or of a field reached from one through fields alone; and `+`,
+  `-`, `*`, `/`, `%`, `&`, `<<`, `>>`, unary `-` and `as` between those.
+  Anything else (an integer read out of a field or an element, a call, a
+  float, a `bool`, `||`, `!`) is an error: it belongs in an `assert` in the
+  body. The clause is checked in the scope of the parameters, with each
+  specialization of the function, and takes no part in overload resolution.
+* **At a call.** The clause is read in the caller's state, each parameter
+  standing for the argument passed. A call *establishes* a conjunct that
+  the analysis of §10.5 proves there, given the conjuncts before it. A call that does not establish one
+  has it checked, once, after the arguments are evaluated and before the
+  rest of the body, and aborts where it is false. An implementation leaves
+  out a check that no call needs. Which calls those are is
+  implementation-defined, except in `checkfree` code (§7.14), where every
+  call must establish the clause.
+* **What it says.** The body may rely on the clause from its first
+  statement. So may the caller after a call has returned, for what neither
+  has changed since.
+* **A call that can only fail** is an error, whatever the optimization
+  level: one at which the analysis, reading the text of the calling function
+  alone as written, finds a conjunct to be false. A call of an enum's case
+  functions is one only where that is so of every case, and a call in a
+  generic function only where it is so in each instance that runs it. Where
+  the analysis finds that the conditions around a call exclude each other (in
+  an instance for `N == 0`, the body of `if N > 0`), or that nothing calls the
+  function around it but such code, the call never runs and is no error.
+* **Who checks.** A function called by more than the calls in the program
+  (an `export fn` from C, a `thread_fn` as a thread's entry point, a
+  `format` overload by a `print`) checks its own clause.
+* A function has at most one clause. `extern fn`, which has no body, and
+  `coro fn`, which no call runs, have none. `requires` is a keyword only in
+  this position and a name everywhere else.
+* Under `--no-bce` every clause is checked in the function, and no call is
+  an error.
 
 ## 8. ADTs in use
 
@@ -4453,6 +4507,8 @@ the last two ends only that worker:
   conversions that change the value (§6.3; conversions to a float
   excepted);
 * division by zero (always);
+* a `requires` clause that a call does not meet (§7.17), elided where every
+  call is proven to;
 * `assert` failures, and the program's own `abort(msg)` (`msg` any `u8`
   array or slice; printed as `goose runtime error: <msg>`);
 * guard-page hits (stack budget exceeded), which abort safely and never
@@ -5873,6 +5929,7 @@ fndecl      := "deprecated" strlit? "trusted"? "checkfree"? ("export" strlit? | 
                "checkfree"? "simd"? "inline"? "recursive"? ("coro"? "fn" | "thread_fn")
                declname generics? "(" params? ")" ("->" rettypes)?
                ("yield" type)? ("resume" type)?  // of a coro fn (§7.16)
+               ("requires" expr)?                // §7.17: not of an extern or a coro fn
                (blockexpr | ("=" strlit)? ";")
                                                  // "=" strlit: extern only, its C symbol
                                                  // "extern" strlit: deprecated, the same
