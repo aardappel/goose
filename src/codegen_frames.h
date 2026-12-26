@@ -998,14 +998,10 @@ inline string CodeGen::ExpandTopMarkers1(const string &b, TopCachePlan &plan,
             }
             continue;
         }
-        if (LineIs(rest, EXITFLUSHMARK)) {
-            for (size_t k = 0; k < toporder.size(); k++)
-                if (!active[k].empty()) store(out, ind0, (int)k);
-            continue;
-        }
+        auto isstore = LineIs(rest, STOREMARK);
         auto isflush = LineIs(rest, FLUSHMARK);
-        if (isflush || LineIs(rest, RELOADMARK)) {
-            auto reach = rest.substr(strlen(isflush ? FLUSHMARK : RELOADMARK));
+        if (isstore || isflush || LineIs(rest, RELOADMARK)) {
+            auto reach = rest.substr(strlen(isstore ? STOREMARK : isflush ? FLUSHMARK : RELOADMARK));
             for (size_t k = 0; k < toporder.size(); k++) {
                 if (active[k].empty()) continue;
                 // A stack cached only for a construction syncs at every call:
@@ -1013,9 +1009,10 @@ inline string CodeGen::ExpandTopMarkers1(const string &b, TopCachePlan &plan,
                 if (reach != "*" && CacheableStk(toporder[k]) &&
                     reach.find(toporder[k]) == string_view::npos)
                     continue;
-                if (isflush) store(out, ind0, (int)k);
+                if (isstore || isflush) store(out, ind0, (int)k);
                 else load(out, ind0, (int)k);
-                synced[k] = isflush;
+                // A store leaves the locals in force (MarkStore).
+                if (!isstore) synced[k] = isflush;
             }
             continue;
         }
@@ -1075,6 +1072,9 @@ inline string CodeGen::ExpandTopMarkers1(const string &b, TopCachePlan &plan,
         out += line;
         out += '\n';
     }
+    // A flush left open would have the rest of the body write counts to
+    // memory that the next store overwrites with the stale locals.
+    assert(std::find(synced.begin(), synced.end(), true) == synced.end());
     return out;
 }
 
