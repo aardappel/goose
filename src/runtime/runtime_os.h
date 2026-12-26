@@ -804,17 +804,8 @@ GS_API uint8_t gs_os_getenv(sl_u8 name, gs_rref out) {
 #endif
 }
 
-/* os.path_sep and os.list_sep: the separator of a path's parts, and of the
-   entries of a list such as PATH's, as the platform writes them (Windows
-   takes '/' in paths too, but ':' belongs to its drive letters). */
-GS_API uint8_t gs_os_path_sep(void) {
-#ifdef _WIN32
-    return '\\';
-#else
-    return '/';
-#endif
-}
-
+/* os.list_sep: the separator of the entries of a list of paths such as
+   PATH's (on Windows ':' follows a drive letter). */
 GS_API uint8_t gs_os_list_sep(void) {
 #ifdef _WIN32
     return ';';
@@ -826,7 +817,7 @@ GS_API uint8_t gs_os_list_sep(void) {
 /* os.temp_dir: the directory for temporary files, appended with no
    trailing separator unless it is a root: GetTempPathW's (TMP, TEMP,
    USERPROFILE, then the Windows directory) on Windows, else $TMPDIR, else
-   /tmp, as Go's os.TempDir. */
+   /tmp. */
 GS_API uint8_t gs_os_temp_dir(gs_rref out) {
 #ifdef _WIN32
     wchar_t buf[MAX_PATH + 2];
@@ -846,8 +837,7 @@ GS_API uint8_t gs_os_temp_dir(gs_rref out) {
 }
 
 /* os.home_dir: the user's home directory, $HOME, or %USERPROFILE% on
-   Windows, as Go's os.UserHomeDir; false, with nothing appended, where it
-   is not set or empty. */
+   Windows; false, with nothing appended, where it is not set or empty. */
 GS_API uint8_t gs_os_home_dir(gs_rref out) {
 #ifdef _WIN32
     static const char name[] = "USERPROFILE";

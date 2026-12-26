@@ -445,7 +445,6 @@ GS_API int64_t gs_os_arg_count(void);
 GS_API void gs_os_arg(int64_t i, gs_rref out);
 GS_API uint8_t gs_os_getenv(sl_u8 name, gs_rref out);
 GS_API uint8_t gs_os_resource_dir(gs_rref out);
-GS_API uint8_t gs_os_path_sep(void);
 GS_API uint8_t gs_os_list_sep(void);
 GS_API uint8_t gs_os_temp_dir(gs_rref out);
 GS_API uint8_t gs_os_home_dir(gs_rref out);

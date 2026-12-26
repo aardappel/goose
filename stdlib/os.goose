@@ -55,23 +55,9 @@ fn resource_dir() -> u8[>..] {
     return out;
 }
 
-// Paths as the platform writes them: the separator of a path's parts ('\\'
-// on Windows, which takes '/' too, else '/') and of the entries of a list
-// such as PATH's (';' on Windows, where ':' belongs to drive letters, else
-// ':'), as Go's os.PathSeparator and os.PathListSeparator.
-extern fn path_sep() -> u8 = "gs_os_path_sep";
+// The separator of the entries of a list of paths such as PATH's: ';' on
+// Windows, where ':' follows a drive letter, else ':'.
 extern fn list_sep() -> u8 = "gs_os_list_sep";
-
-// The entries of a list such as PATH's, split at list_sep(): none for an
-// empty list, an empty entry where two separators meet (Go's
-// filepath.SplitList, less its quoting on Windows).
-fn split_list(list: u8[:]) -> const u8[:][>..] {
-    if list.len == 0 {
-        var none: const u8[:][>..] = [];
-        return none;
-    }
-    return split(list, list_sep());
-}
 
 // The directory for temporary files, with no trailing separator unless it
 // is a root: $TMPDIR, else /tmp; on Windows GetTempPathW's (TMP, TEMP, ...).

@@ -1,27 +1,18 @@
-// stdlib/os.goose's paths: path_sep and list_sep agree (Windows' pair or the
-// other platforms'), split_list splits at list_sep and keeps drive letters
-// whole, and temp_dir and home_dir name directories with no trailing
+// stdlib/os.goose's paths: list_sep splits a list such as PATH's with drive
+// letters whole, and temp_dir and home_dir name directories with no trailing
 // separator, whatever the platform; the output is the same on each.
 import os;
 
 fn main() {
-    let win = path_sep() == '\\';
-    print(win == (list_sep() == ';'), " ", path_sep() == '/' || win);           // true true
+    // Windows' list separator where the temporary directory is written as
+    // Windows writes it (a drive or a share, never a leading '/').
+    let win = list_sep() == ';';
+    let t = temp_dir();
+    print(win || list_sep() == ':', " ", win == (t[0] != '/'));                 // true true
 
-    // A list written with the platform's separator splits back into its entries.
-    let sep = list_sep();
-    var list: u8[>..] = [];
-    list.append("a");
-    list.push(sep);
-    list.push(sep);
-    list.append("b c");
-    let parts = split_list(list);
-    print(parts.len, " [", parts[0], "] [", parts[1], "] [", parts[2], "]");    // 3 [a] [] [b c]
-    print(split_list("").len, " ", split_list("one").len);                       // 0 1
-    let paths = if win { split_list("C:\\x;D:\\y") } else { split_list("/x:/y") };
+    let paths = if win { split("C:\\x;D:\\y", list_sep()) } else { split("/x:/y", list_sep()) };
     print(paths.len, " ", paths[0] == (if win { "C:\\x" } else { "/x" }));         // 2 true
 
-    let t = temp_dir();
     let last = t[t.len - 1];
     print(t.len > 0, " ", is_dir(t), " ", (last != '/' && last != '\\') || t.len <= 3);   // true true true
     var b: u8[>..] = [];

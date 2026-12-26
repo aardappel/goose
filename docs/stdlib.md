@@ -1229,9 +1229,7 @@ fn env(name: const u8[:], out: u8[>..]&) -> bool
 fn trim_memory() -> bool                            // return unused data-stack pages to the OS
 fn resource_dir() -> u8[>..]                         // absolute directory, trailing separator
 fn resource_dir(out: u8[>..]&) -> bool               // appends; unchanged on failure
-fn path_sep() -> u8                                  // '\\' on Windows, else '/'
 fn list_sep() -> u8                                  // PATH's: ';' on Windows, else ':'
-fn split_list(list: u8[:]) -> const u8[:][>..]       // at list_sep(); none for ""
 fn temp_dir() -> u8[>..]                             // no trailing separator but a root's
 fn temp_dir(out: u8[>..]&) -> bool                   // appends; unchanged on failure
 fn home_dir(out: u8[>..]&) -> bool                   // $HOME, %USERPROFILE%; false if not set
@@ -1356,19 +1354,13 @@ supports Windows, Linux and macOS. This directory is for shipped assets;
 it is not guaranteed to be writable. User-supplied paths, outputs and saves
 can continue to use ordinary file operations and their chosen locations.
 
-`path_sep` and `list_sep` are what Go's `os.PathSeparator` and
-`os.PathListSeparator` are, for code that runs on every platform, since a
-program cannot test the platform as it compiles: `'\\'` and `';'` on
-Windows, `'/'` and `':'` elsewhere. Windows takes `'/'` in paths as well, but
-a list of paths split at `':'` would cut its drive letters, so a variable
-such as `PATH` is split with `split_list`, which keeps the empty entries
-between two separators and gives none for an empty list (Go's
-`filepath.SplitList` less its quoting on Windows). `temp_dir` is Go's
-`os.TempDir`: `$TMPDIR`, else `/tmp`, and on Windows `GetTempPathW`'s
-directory (`TMP`, `TEMP`, `USERPROFILE`, then the Windows directory), with
-no trailing separator unless it is a root. `home_dir` is Go's
-`os.UserHomeDir`: `$HOME`, or `%USERPROFILE%` on Windows, and false where
-it is not set or empty.
+`list_sep()` separates the entries of a list of paths such as `PATH`:
+`';'` on Windows, where `':'` follows a drive letter, and `':'` elsewhere;
+`split(list, list_sep())` gives the entries. `temp_dir` is `$TMPDIR`, else
+`/tmp`, and on Windows `GetTempPathW`'s directory; `home_dir` is `$HOME`, or
+`%USERPROFILE%` on Windows, and false where it is not set. `resource_dir()`
+ends in a separator and `temp_dir()` does not, so a name is concatenated to
+the first, as above, and joined to the second with `path::join`.
 
 `exit(code)` and `abort(msg)` are builtins, so that the checker knows they
 diverge. Subprocesses and networking are not in v1; they arrive as
