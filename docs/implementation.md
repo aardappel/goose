@@ -1066,7 +1066,11 @@ type, rebinding them where they are references.
 * retains `copy(x)` as a call, so repeated checking preserves copy intent;
 * binds a non-fixed lvalue to a reference destination by rewriting the node
   to a synthesized `&node` (`AutoRef`, `Unary::synth`), so every later pass
-  sees an ordinary reference argument, and warns on a redundant user `&`;
+  sees an ordinary reference argument, and warns on a redundant user `&`.
+  `Unary::writes` says whether anything may write through it: a call's
+  argument is bound before its callee is known (`RefArg`), and `CheckArg`
+  clears the flag at a `const` parameter, so passing it is no write
+  (`NoteWrite`);
 * keeps a reference to a non-fixed value undecayed where an un-annotated
   `let`/`var` takes it (`CheckValue`'s `inferred` flag, `IsNonFixedRef`).
   The pointee is a non-fixed lvalue, which such a binding takes by
@@ -7271,8 +7275,9 @@ A marked loop (spec §11.3, `ForLoop::par`) is checked by the rules in
   `NATIVE_VALUE_LIMIT`. Naming a captured resizable only addresses it, so an
   `Ident` in a par body does not make it `needssp`. Nor does an `Ident` or a
   `Dot` in any function where only a part of it is read (an index, a slice, a
-  field, a loop over it), so a par body can call a function that reads a
-  growable field. A loop that needs outlining must be in a function body.
+  field, a loop over it) or a reference to it is made, so a par body can call
+  a function that reads a growable field or hands one on by reference. A loop
+  that needs outlining must be in a function body.
   In a global initializer, call a function that contains the loop.
   For an owned `chunk_at` with a captured array and a simple path to the
   bounds, `ChunkScope` emits one `gs_chunk_bounds` scan per array and

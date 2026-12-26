@@ -2526,8 +2526,12 @@ struct TypeCheck {
     Val CheckValue(Node *&n, TypeExpr *expected, bool callsite = false, bool branchcopy = false,
                    bool inferred = false);
 
+    // RefArg binds an argument by reference before the callee is known; at a
+    // `const` parameter nothing writes through that reference.
     Val CheckArg(Node *&n, TypeExpr *expected) {
         SlotScope ss(*this, false);
+        if (auto u = Is<Unary>(n); u && u->synth && expected->kind == TY_REF && expected->cq)
+            u->writes = false;
         return CheckValue(n, expected, true);
     }
 

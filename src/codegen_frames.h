@@ -377,7 +377,7 @@ inline void CodeGen::CollectSpecs() {
         auto &calls = callees[sp];
         set<const VarDef *> seen;
         set<TypeExpr *> namedtypes;
-        set<Node *> partread;       // Named to read a part of it.
+        set<Node *> partread;       // Named to read a part of it, or for its address.
         set<pair<FnSpec *, const Call *>> seencalls;
         for (auto pt : sp->argtypes) si.needssp |= NeedsStack(pt);
         for (auto rt : sp->rets) si.needssp |= NeedsStack(rt);
@@ -411,14 +411,16 @@ inline void CodeGen::CollectSpecs() {
             }
             // Naming a variable-size value, or a field of one, only addresses
             // it, through the pointer and stack it is held in, where a part
-            // of it is read: a function that does no more can be called in a
-            // par for body, which has no data stack (§11.3). The body itself
-            // may not grow, copy or construct a variable-size value of the
-            // enclosing function's, so there naming one always does.
+            // of it is read or it is passed on by reference: a function that
+            // does no more can be called in a par for body, which has no data
+            // stack (§11.3). The body itself may not grow, copy or construct a
+            // variable-size value of the enclosing function's, so there naming
+            // one always does.
             if (auto ix = Is<Index>(n)) partread.insert(ix->obj);
             else if (auto sl = Is<SliceExpr>(n)) partread.insert(sl->obj);
             else if (auto dt = Is<Dot>(n)) partread.insert(dt->obj);
             else if (auto fl = Is<ForLoop>(n)) partread.insert(fl->iter);
+            else if (auto u = Is<Unary>(n); u && u->op == T_BITAND) partread.insert(u->child);
             if (n->exprtype && n->exprtype->kind != TY_VOID && n->exprtype->kind != TY_FN &&
                 n->exprtype->kind != TY_GENERIC && NeedsStack(n->exprtype) &&
                 !((IsParBody(sp) || partread.count(n)) && (Is<Ident>(n) || Is<Dot>(n))))
