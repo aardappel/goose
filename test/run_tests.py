@@ -1848,7 +1848,26 @@ def main():
         else:
             r.ok(f"cgen+run -O{ol} {f.name}")
 
-    deep = [r.task(call_chain_checks), r.task(call_chain_too_deep)]
+    # Each binding shares both operands. Expanding every path through
+    # them would visit the first comparison 2**64 times.
+    def shared_conditions():
+        f = deepdir / "shared_conditions.goose"
+        lets = "".join(f"    let b{i+1} = b{i} && b{i};\n" for i in range(64))
+        tc.write_text(f, "fn pos(n: i64) requires n > 0 { print(n); }\n"
+                         "fn main() {\n    let b0 = 1 > 2;\n" + lets +
+                         "    if b64 { pos(0); }\n}\n")
+        try:
+            argv = r.goose_argv(("-O0", "--check", f))
+            code, out, err = r.screened(f, tc.run_capture(argv, timeout=30))
+        except subprocess.TimeoutExpired:
+            r.fail(f"typecheck {f.name}", "timed out expanding shared conditions")
+            return
+        if code:
+            r.fail(f"typecheck {f.name}", out + err)
+        else:
+            r.ok(f"typecheck {f.name}")
+
+    deep = [r.task(call_chain_checks), r.task(call_chain_too_deep), r.task(shared_conditions)]
     deep += [r.task(guard_runs_level, ol) for ol in (r.levels if cc else ())]
 
     # The fixtures' parse, roundtrip and typecheck runs, in batches by their

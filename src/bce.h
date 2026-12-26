@@ -4443,22 +4443,39 @@ struct BCE {
 
     void CondFacts(Node *c, bool truth) {
         if (mode == M_KILLS) return;
-        if (auto u = Is<Unary>(c); u && u->op == T_NOT) { CondFacts(u->child, !truth); return; }
-        if (mode == M_REFUTE) {
-            if (auto bl = Is<BoolLit>(c); bl && bl->val != truth) Never();
-            if (auto id = Is<Ident>(c)) {
-                auto it = fixedconds.find(id->vdef);
-                if (it != fixedconds.end()) CondFacts(it->second, truth);
-                return;
+        // A condition can name the same let on many paths, and a chain
+        // of lets can be much deeper than any one expression.
+        struct Test { Node *node; bool truth; };
+        small_vector<Test, 4> todo = { { c, truth } };
+        optional<map<const VarDef *, bool>> expanded;
+        while (!todo.empty()) {
+            auto [n, yes] = todo.back();
+            todo.pop_back();
+            if (auto u = Is<Unary>(n); u && u->op == T_NOT) {
+                todo.push_back({ u->child, !yes });
+                continue;
             }
+            if (auto b = Is<Binary>(n)) {
+                if ((b->op == T_ANDAND && yes) || (b->op == T_OROR && !yes)) {
+                    todo.push_back({ b->right, yes });
+                    todo.push_back({ b->left, yes });
+                } else StateComparison(b, yes);
+                continue;
+            }
+            if (mode != M_REFUTE) continue;
+            if (auto bl = Is<BoolLit>(n); bl && bl->val != yes) Never();
+            auto id = Is<Ident>(n);
+            if (!id) continue;
+            auto it = fixedconds.find(id->vdef);
+            if (it == fixedconds.end()) continue;
+            if (!expanded) expanded.emplace();
+            auto [seen, first] = expanded->emplace(id->vdef, yes);
+            if (first) todo.push_back({ it->second, yes });
+            else if (seen->second != yes) Never();
         }
-        auto b = Is<Binary>(c);
-        if (!b) return;
-        if ((b->op == T_ANDAND && truth) || (b->op == T_OROR && !truth)) {
-            CondFacts(b->left, truth);
-            CondFacts(b->right, truth);
-            return;
-        }
+    }
+
+    void StateComparison(Binary *b, bool truth) {
         TType op;
         Term lt, rt;
         if (!CmpTerms(b, truth, op, lt, rt)) return;

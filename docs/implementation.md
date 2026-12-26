@@ -5380,7 +5380,8 @@ for. That sets `Flow::dead` too, which no evicted fact takes back, which a
 join drops in favor of the other flow, and which the body of a `defer`, a
 function value or a fill starts from (`Afresh`), knowing nothing else. A
 condition that is a `let` bool states what its initializer does, where that
-reads only variables that never change (`fixedconds`).
+reads only variables that never change (`fixedconds`). Each such binding is
+expanded once per condition, however many paths reach it.
 
 A disequality is a fact only next to a bound it sharpens, so the facts do not
 rule out all they might. The errors are therefore collected first
