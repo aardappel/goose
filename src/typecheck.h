@@ -587,6 +587,7 @@ struct TypeCheck {
         Block *block = nullptr;
         size_t idx = 0;             // The statement being checked; stmts.size() at the tail.
         int scopeidx = 0;           // The block's own scope.
+        size_t pending = SIZE_MAX;  // On exit, only defers before this index remain.
     };
     vector<BlockPos> blockpos;
     // Checks a block's statements, keeping blockpos current; the tail is
@@ -2983,11 +2984,15 @@ struct TypeCheck {
             return root == o.root && bound == o.bound && growonly == o.growonly;
         }
     };
-    // Each body's, with the variables in scope at the defer and the store
-    // events the body made.
+    // The declaration environment and the stores made by each body.
+    // Only a body that reads a reference or holder needs another check
+    // when those bindings change. Its original list serves other exits.
     struct DeferShrinks {
-        vector<DeferShrink> list;
-        int vars = 0;
+        vector<DeferShrink> list, original;
+        int vars = 0, fns = 0;
+        Block *body = nullptr;
+        FlowState entry;
+        vector<EnvRead> bindings;
         pair<size_t, size_t> events { 0, 0 };
     };
     unordered_map<Defer *, DeferShrinks> defershrinks;
@@ -3000,6 +3005,8 @@ struct TypeCheck {
                          const string &what = {}, TypeExpr *arr = nullptr, bool viaclass = false);
     void DeferShrinksAtExit(Node *at, const Val &v, TypeExpr *t, int from, const char *exit);
     void DeferShrinksLeaving(Node *at, int from);
+    void RecheckDefer(Defer *d, DeferShrinks &ds);
+    void CheckDeferBody(Defer *d, Block *body, const FlowState &entry);
     void CheckDefer(Defer *d);
     bool InDeferBody();
 
