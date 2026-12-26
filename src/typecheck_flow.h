@@ -2924,7 +2924,11 @@ inline void TypeCheck::CheckStmtExpr(Node *n) {
     if (auto x = Is<LoopExpr>(n)) { CheckLoop(x, nullptr, false); n->exprtype = ast.voidtype; return; }
     // A linear value the statement made and nothing took is dropped with it.
     auto fresh = cur.linearfresh.size();
-    NoUntypedEmptyArray(CheckValue(n, nullptr), n, "a statement");
+    auto v = CheckValue(n, nullptr);
+    if (v.type->kind == TY_FN)
+        Error(n, cat("the function value ", ExprStr(n), " is named here but not called: write ",
+                     ExprStr(n), "(...) to call it (§7.6)"));
+    NoUntypedEmptyArray(v, n, "a statement");
     NoLinearDropped(fresh);
 }
 
