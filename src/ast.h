@@ -2910,8 +2910,11 @@ struct FnSpec {
     bool outofline = false;
     // Goose wanted to inline this function at some call but could not
     // (Optimizer::TryInline), so it is declared GS_INLINE in C and the C
-    // compiler inlines it.
+    // compiler is asked to inline it. cinline_once is set when cinline came
+    // only from the single-use ONCEMAX rule, so MergeSpecs can still collapse
+    // it into an identical plain specialization.
     bool cinline = false;
+    bool cinline_once = false;
 };
 
 // ---------------------------------------------------------------------------

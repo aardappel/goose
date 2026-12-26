@@ -2321,6 +2321,118 @@ fn main() { if k == 0 { print(wrap().b); } else { print(second().d.len, start.b)
         else:
             r.ok(f"merged specs {f.name}")
     r.show_task(merged_specs)
+    # Functions that Goose's IR inliner cannot splice (bound function-value
+    # callees, long-distance return targets, self-relative named results,
+    # calls from recursive cycles, calls past MAXNEST, global initializers,
+    # and enum-dispatched overloads) emit GS_INLINE when declared `inline fn`,
+    # small outside a recursive cycle, or single-use up to ONCEMAX outside
+    # cold/deferred branches, while MergeSpecs still deduplicates identical
+    # GS_INLINE copies to one C function. Cold large callees (including
+    # IR-ineligible ones) stay GS_NOINLINE, large plain helpers and plain
+    # callees inside a recursive cycle stay plain static, functions with a
+    # non-outlined `simd for` (including one inlined into a `par for`
+    # iterator) keep their SIMD versions and dispatcher without GS_INLINE,
+    # and -O0 emits no GS_INLINE.
+    def merged_inline_specs():
+        f = HERE / "codegen" / "merged_inline_specs.goose"
+        cfile_o2 = gendir / "merged_inline_specs-o2.c"
+        cfile_o0 = gendir / "merged_inline_specs-o0.c"
+        code, out, err = r.goose("-O2", "--specs", "-o", cfile_o2, f)
+        if code != 0:
+            r.fail(f"merged inline specs {f.name}", out + err)
+            return
+        code0, out0, err0 = r.goose("-O0", "-o", cfile_o0, f)
+        if code0 != 0:
+            r.fail(f"merged inline specs {f.name} -O0", out0 + err0)
+            return
+        text = cfile_o2.read_text()
+        text0 = cfile_o0.read_text()
+        specs = re.findall(r"^// spec \d+:[^\n]*\nfn (\w+)\(", out, re.MULTILINE)
+        wrong = []
+        for n, want in [("big_inline", 2), ("big_plain", 2), ("once_inner", 2),
+                        ("log_debug", 6), ("write_line", 6), ("cold_pair", 1),
+                        ("mixed_pair", 2), ("cold_simd", 1), ("tri_pair", 3),
+                        ("cold_mixed", 2), ("cold_simd_loop", 1),
+                        ("host_cold_simd", 1), ("scan_inline", 2),
+                        ("reject_cold", 2), ("make_rel", 1), ("rec_inline", 1),
+                        ("rec_plain_pair", 1), ("nest_2", 1), ("init_inline", 1),
+                        ("simd_inline_pair", 1), ("fork_simd_iter", 1),
+                        ("disp_inline", 2)]:
+            if specs.count(n) != want:
+                wrong.append(f"{n}: {specs.count(n)} specializations, want {want}")
+        checks = [
+            ("big_inline", "GS_INLINE ", 1),
+            ("big_plain", "", 1),
+            ("once_inner", "GS_INLINE ", 1),
+            ("log_debug", "GS_INLINE ", 3),
+            ("write_line", "GS_NOINLINE ", 3),
+            ("cold_pair", "GS_NOINLINE ", 1),
+            ("mixed_pair", "", 1),
+            ("cold_simd", "", 1),
+            ("cold_mixed", "", 1),
+            ("cold_simd_loop", "", 1),
+            ("host_cold_simd", "", 1),
+            ("scan_inline", "GS_INLINE ", 1),
+            ("reject_cold", "GS_NOINLINE ", 1),
+            ("make_rel", "GS_INLINE ", 1),
+            ("rec_inline", "GS_INLINE ", 1),
+            ("rec_plain_pair", "", 1),
+            ("nest_2", "GS_INLINE ", 1),
+            ("init_inline", "GS_INLINE ", 1),
+            ("simd_inline_pair", "", 1),
+            ("fork_simd_iter", "", 1),
+            ("disp_inline", "GS_INLINE ", 2),
+        ]
+        for n, attr, want in checks:
+            defs = re.findall(rf"^static {attr}(?!GS_)[A-Za-z0-9_ *]+\b{n}_g(?:_\d+)?\([^\n]*\) \{{$",
+                              text, re.MULTILINE)
+            protos = re.findall(rf"^static {attr}(?!GS_)[A-Za-z0-9_ *]+\b{n}_g(?:_\d+)?\([^\n]*\);$",
+                                text, re.MULTILINE)
+            all_defs = re.findall(rf"^static [^\n;]*\b{n}_g(?:_\d+)?\([^\n]*\) \{{$",
+                                  text, re.MULTILINE)
+            all_protos = re.findall(rf"^static [^\n;]*\b{n}_g(?:_\d+)?\([^\n]*\);$",
+                                    text, re.MULTILINE)
+            if (len(defs) != want or len(protos) != want or
+                    len(all_defs) != want or len(all_protos) != want):
+                wrong.append(
+                    f"{n}: defs={len(defs)}/{len(all_defs)} protos={len(protos)}/{len(all_protos)} "
+                    f"want {want} ({attr.strip() or 'plain'})"
+                )
+        # tri_pair: identical <Off> (cinline_once) and <On> (loop-strong) merge
+        # into 1 GS_INLINE copy while unrelated <Other> keeps 1 plain copy.
+        tri_inl_defs = re.findall(r"^static GS_INLINE [^\n;]*\btri_pair_g(?:_\d+)?\([^\n]*\) \{$",
+                                  text, re.MULTILINE)
+        tri_pln_defs = re.findall(r"^static (?!GS_)[A-Za-z0-9_ *]+\btri_pair_g(?:_\d+)?\([^\n]*\) \{$",
+                                  text, re.MULTILINE)
+        tri_inl_protos = re.findall(r"^static GS_INLINE [^\n;]*\btri_pair_g(?:_\d+)?\([^\n]*\);$",
+                                    text, re.MULTILINE)
+        tri_pln_protos = re.findall(r"^static (?!GS_)[A-Za-z0-9_ *]+\btri_pair_g(?:_\d+)?\([^\n]*\);$",
+                                    text, re.MULTILINE)
+        if (len(tri_inl_defs) != 1 or len(tri_pln_defs) != 1 or
+                len(tri_inl_protos) != 1 or len(tri_pln_protos) != 1):
+            wrong.append(
+                f"tri_pair: inl={len(tri_inl_defs)}/{len(tri_inl_protos)} "
+                f"pln={len(tri_pln_defs)}/{len(tri_pln_protos)}, want 1/1 each"
+            )
+        for n in ("simd_inline_pair", "fork_simd_iter", "cold_simd", "cold_simd_loop"):
+            for lv in (1, 2):
+                if not re.search(rf"^GS_SIMD_TARGET{lv} static [^\n;]*\b{n}_g_simd{lv}\(",
+                                 text, re.MULTILINE):
+                    wrong.append(f"{n}: missing _simd{lv} version")
+            body = re.search(rf"^static [^\n;]*\b{n}_g\([^\n]*\) \{{\n(.*?)^\}}\n",
+                             text, re.MULTILINE | re.DOTALL)
+            if not body or "switch (gs_simd_level())" not in body[1]:
+                wrong.append(f"{n}: missing gs_simd_level() dispatcher")
+        if re.search(r"^GS_SIMD_TARGET\d+ static [^\n;]*\bhost_cold_simd_g_simd\d+\(",
+                     text, re.MULTILINE):
+            wrong.append("host_cold_simd unexpectedly got SIMD versions")
+        if re.search(r"^static GS_INLINE ", text0, re.MULTILINE):
+            wrong.append("-O0 unexpectedly emitted GS_INLINE")
+        if wrong:
+            r.fail(f"merged inline specs {f.name}", ", ".join(wrong))
+        else:
+            r.ok(f"merged inline specs {f.name}")
+    r.show_task(merged_inline_specs)
     # Root descriptors expose ordinary component metadata to top caching and
     # loop-view hoisting, even when Goose leaves the helper out of line.
     def root_owner_caches():

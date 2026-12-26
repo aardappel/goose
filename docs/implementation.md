@@ -4388,20 +4388,42 @@ call to F that inlining the callee would bring back. A callee that F calls
 on every run is inlined into F as before, since calling it instead of F
 saves nothing.
 
-`Scan` never inlines:
+`Scan` never inlines in Goose IR:
 
 * a `recursive` function or cycle member;
-* a `thread_fn`;
+* a `thread_fn` or `export fn`;
 * a `simd` function (its callers would run the baseline only, §6.13);
-* a function returning more than one value. Where that is the only reason
-  (`InlineInfo::c_inlinable`) and the thresholds pass at a call site, the
-  function is declared `GS_INLINE` in C instead (`FnSpec::cinline`), so
-  the C compiler inlines it: always_inline under gcc and clang,
-  `__forceinline` under MSVC;
-* a body that a *separate* live tree still references in a way a copy
-  cannot follow. A remaining call to a specialization with bound function
-  values reaches the body's locals as free variables, and a remaining
-  callee that does `return ... from` the body needs its frame.
+* a `coro` resume function (entered at its yields);
+* a function returning more than one value, a function with a self-relative
+  named result (`FnSpec::relnamedresult`), or a body that a *separate* live
+  tree still references in a way an AST copy cannot follow (a remaining call
+  to a specialization with bound function values, or a remaining callee that
+  does `return ... from` the body).
+
+For the last group, for an `inline fn` whose call Goose could not splice
+(because of `MAXNEST`, a recursive caller, a global initializer, enum
+dispatch, or a `format` overload), and for a `simd for` callee Goose could not
+splice, the C compiler can still be asked to inline the generated C function
+(`FnSpec::cinline`, unless `GS_NOINLINE` or `--split`). `InlineInfo::c_inlinable`
+excludes recursion/cycles, entry points, `simd`, `coro`, and functions
+containing a non-outlined `simd for` loop (which emit runtime-dispatched
+versions via `EmitSimdVersions`, including when a `simd for` inlines into an
+outlined loop's iterator). A `simd for` call's forced fallback still covers an
+`export fn`'s inner `static` function while keeping the non-outlined `simd for`
+and `GS_NOINLINE` exclusions. Outside a recursive cycle, an IR-ineligible
+`c_inlinable` callee also gets `GS_INLINE` when the ordinary size thresholds
+pass, or under the single-use rule (`uses == 1` up to `ONCEMAX`, outside cold
+branches and outside non-loop branches of a multi-use caller); a cold
+single-use `c_inlinable` IR-ineligible callee above the size thresholds gets
+`GS_NOINLINE` like an IR-inlinable one (excluding versioned SIMD functions).
+`GS_INLINE` expands to `always_inline` under gcc and
+clang, `__forceinline` under MSVC, and plain `inline` on fallback compilers
+(omitted under `--split`). Identical `GS_INLINE` specializations still merge in
+`MergeSpecs` (§6.15), keeping one C definition while preserving the C inline
+request at every call site; per equivalent group, a single-use `ONCEMAX`
+`GS_INLINE` copy (`FnSpec::cinline_once`) or a single-use cold `GS_NOINLINE`
+copy still collapses into an identical plain copy of the same function so
+mixed-use specializations do not lose deduplication.
 
 A remaining call to a nested function also reaches the body's locals, but
 only through the pointers the call passes (§6.4), so such a body is
@@ -6752,7 +6774,10 @@ written is.
   minimizing an automaton does. Starting from "all apart" and joining would
   never merge two copies of a recursion, each calling itself or its own
   copy of the other function. A target stands only with targets.
-* **Output.** The first function of a group is kept. In it, and in the rest
+* **Output.** One function of each group is kept: the first plain copy when
+  a flexible single-use `GS_INLINE` (`FnSpec::cinline_once`) or cold
+  `GS_NOINLINE` copy collapses into a plain one, otherwise the first strong
+  `GS_INLINE` copy, or the first copy. In it, and in the rest
   of the C (calls, thunks, exports, `gs_init_globals`), a reference to any
   function of a group names the kept one, and a target's number becomes the
   number of the kept copy of the target. The prototypes of the others go,
@@ -6777,8 +6802,12 @@ written is.
   an internal error if a specialization that records `t` in its `needs`
   shares `t`'s group.
 * **What stays apart.** Copies whose C differs in anything else: a loop
-  that BCE bounds in one copy and not the other (§6.12), say, or a
-  `GS_INLINE` on one (`FnSpec::cinline`, §4).
+  that BCE bounds in one copy and not the other (§6.12), say, or a strong
+  `GS_INLINE` on one (`FnSpec::cinline`, §4). Within each equivalent group,
+  a copy that received `GS_INLINE` only from the single-use `ONCEMAX` rule
+  (`FnSpec::cinline_once`) or a single-use cold `GS_NOINLINE` copy still
+  collapses into an identical plain copy without preventing unrelated
+  groups from merging.
 * **Effect.** `samples/18_json.goose` is a recursive descent parser whose
   nested functions report an error with `return ... from parse`. `parse`
   and the functions nested in it had two copies each, the target included;
