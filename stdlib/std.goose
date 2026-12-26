@@ -524,15 +524,21 @@ fn binary_search<T, F>(xs: T[:], v: T) -> i64, bool {
     return lo, lo < xs.len && !F(v, xs[lo]);
 }
 
-// The first / last occurrence of a subsequence, -1 if none.
+// The first / last occurrence of a subsequence, -1 if none. For bytes, `find`
+// is memchr and memcmp.
+extern fn find_bytes(xs: const u8[:], sub: const u8[:]) -> i64 = "gs_find_bytes";
 fn find<T>(xs: T[:], sub: T[:]) -> i64 {
-    if sub.len == 0 { return 0; }
-    var i = 0;
-    while i + sub.len <= xs.len {
-        if xs[i] == sub[0] && xs[i..i + sub.len] == sub { return i; }
-        i += 1;
+    const if same<T, u8> {
+        return find_bytes(xs, sub);
+    } else {
+        if sub.len == 0 { return 0; }
+        var i = 0;
+        while i + sub.len <= xs.len {
+            if xs[i] == sub[0] && xs[i..i + sub.len] == sub { return i; }
+            i += 1;
+        }
+        return -1;
     }
-    return -1;
 }
 fn rfind<T>(xs: T[:], sub: T[:]) -> i64 {
     if sub.len == 0 { return xs.len; }
