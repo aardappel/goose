@@ -2770,7 +2770,6 @@ struct TypeCheck {
     Val CheckCall(Call *c, TypeExpr *expected);
     Val CheckNamedCall(Call *c, Ident *id, TypeExpr *expected);
     vector<SFunction *> LookupLocalFns(string_view name, FnSpec *&env);
-    size_t PathStart() const;
     FnValBind LocalFnValue(const vector<SFunction *> &fns, FnSpec *env);
     Val CheckUfcsCall(Call *c, Dot *d, TypeExpr *expected);
     Val ResolveCall(Call *c, vector<SFunction *> &cands, FnSpec *env, string_view name, Val *preval,
@@ -2940,6 +2939,9 @@ struct TypeCheck {
     void ReturnThroughCalls(Val &v, int tf, Return *r);
     void CheckReturn(Return *r);
     FnSpec *EnsureThreadSpec(SFunction *sf, Line l);
+    // The thread entry points whose bodies are still to be checked, each with
+    // the line of the spawn that made it (EnsureThreadSpec, CheckSpawned).
+    vector<pair<FnSpec *, Line>> spawned;
 
     // ------------------------------------------------------------------
     // Struct and variant literals (§4.2). The per-node entry is
@@ -3761,6 +3763,19 @@ struct TypeCheck {
         CheckRoots();
     }
 
+    // The bodies of the thread entry points made since the last call. Each is
+    // a root of its own: a worker runs as a program of its own (§11.2), so no
+    // call around its spawn encloses it, whether as the target of a `return
+    // from` or as part of a recursive cycle. A body checked here may spawn
+    // further workers.
+    void CheckSpawned() {
+        for (size_t i = 0; i < spawned.size(); i++) {
+            auto entry = spawned[i];
+            CheckRoot([&] { CheckSpecBody(entry.first, nullptr, entry.second); });
+        }
+        spawned.clear();
+    }
+
     // The roots, each checked past the others' errors (CheckRoot): the
     // globals' initializers in order, main, the thread entry points, the
     // functions nothing reached, the exports, then the whole-program
@@ -3770,7 +3785,12 @@ struct TypeCheck {
     // root had completed.
     void CheckRoots() {
         for (auto g : ast.globals) {
-            if (CheckRoot([&] { CheckVarDecl(g, true); })) {
+            auto checked = CheckRoot([&] { CheckVarDecl(g, true); });
+            // A worker copies the globals when it is spawned (§11.2), so one
+            // this initializer spawns may read only those before g.
+            for (auto d : g->defs) d->assigned = d->maybeassigned = false;
+            CheckSpawned();
+            if (checked) {
                 for (auto d : g->defs) d->assigned = d->maybeassigned = true;
             } else {
                 for (auto d : g->defs) failedglobals.insert(d);
@@ -3803,12 +3823,12 @@ struct TypeCheck {
                 CheckSpecBody(mainspec, nullptr, mainsf->line);
             });
         }
-        // Thread entry points compile as separate programs (§11.2); check any
-        // that no spawn reached.
+        // The thread entry points main spawned, and any no spawn reached.
         for (size_t i = 0; i < ast.functions.size(); i++) {
             auto sf = ast.functions[i];
             if (sf->isthread) CheckRoot([&] { EnsureThreadSpec(sf, sf->line); });
         }
+        CheckSpawned();
         // NOTE: in this compilation model, code no call reaches would never be
         // typechecked at all. That is right for generic functions (they need a
         // caller's types), but silently skipping plain dead code makes for a

@@ -485,8 +485,11 @@ roots. The `TypeCheck` constructor:
 * validates every non-generic struct and enum declaration;
 * checks the global initializers in order (a `var` global declared with
   only a type gets its type's default value there, `DefaultValue`, which
-  the rest of the compiler sees as if it were written in the source);
-* then checks `main`, then every `thread_fn`, and finally the eligible
+  the rest of the compiler sees as if it were written in the source), and
+  after each one the `thread_fn`s it spawns (`CheckSpawned`): a worker
+  copies the globals at the spawn (spec §11.2), so it may read only those
+  initialized by then;
+* then checks `main`, then every other `thread_fn`, and finally the eligible
   functions that nothing reached (`CheckUnreached`).
 
 That last check covers only top-level functions with fully annotated
@@ -581,7 +584,7 @@ has, which are validated and laid out like those of any struct.
 
 **Roots and recovery.** Each root is checked by `CheckRoot`, which
 continues past an error in the root. The roots are a global's
-initializer, `main`, a thread entry (`EnsureThreadSpec`, then
+initializer, `main`, a thread entry (`CheckSpawned`, then
 `CheckThreadGlobals`), a function nothing reached, an export, and each
 whole-program fixup. A `CompileError` is reported through `Ast::Report`
 (§2), preceded by the pending warnings; an `Abandoned` is a consequence of
@@ -3580,11 +3583,10 @@ of a `return ... from` below the body, the target needs nothing of itself
 **`return ... from`** (`CheckReturn`, §7.9): the target resolves in the
 returning function's definition context (a nested function in scope, else
 the overload set) and is the innermost frame whose function is in that
-set. The search stops at a `thread_fn` (`PathStart`): its body is checked at
-the spawn that reaches it, but the spawning program's calls do not enclose
-it. Every specialization in between records the target in `needs`, and
+set. Every specialization in between records the target in `needs`, and
 every path by which a specialization was later reused (`neededges`) is
-re-validated against it (`ValidateNeeds`, `AddNeed`). A long-distance
+re-validated against it (`ValidateNeeds`, `AddNeed`). A `thread_fn`'s body
+is a root (`CheckSpawned`), so no path goes through a spawn. A long-distance
 return from a named function may carry only references rooted at globals
 or static data. This is more conservative than the spec's "rooted at or
 above the target's frame" (TODO 0d).
@@ -4040,7 +4042,10 @@ slices or `in pool` references), `from_bytes` the stricter `VerifiableElem`
 `bytes_of` result carries `byteview` provenance, which the shrink scans
 treat as able to point into any storage the root could image. Thread entry
 points get one specialization each (`EnsureThreadSpec`) with flat
-parameters, and `CheckThreadGlobals` walks a thread program's call graph,
+parameters. A spawn uses only its signature: the body is checked as a root
+of its own (`CheckSpawned`), outside the calls around the spawn. A worker
+may therefore call the function that spawned it without the two forming a
+recursive cycle. `CheckThreadGlobals` walks a thread program's call graph,
 rejecting non-flat globals. No call makes such a specialization:
 `GetOrCreateSpec` rejects every call that resolves to a `thread_fn` (by
 name, as a member, through a function value, as a dispatched case or as a
