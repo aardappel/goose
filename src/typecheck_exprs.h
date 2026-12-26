@@ -2279,6 +2279,7 @@ inline Val TypeCheck::CheckBinaryResult(Binary *b, Val &lv, Val &rv, const FlowM
         if (TypeEq(lt, rt) && ElementwiseOK(lt)) {
             Val v;
             v.type = lt;
+            v.Set(TempRoot(), false);
             return v;
         }
         if ((b->op == T_MUL || b->op == T_DIV) && numeric(lt) != numeric(rt)) {
@@ -2291,6 +2292,7 @@ inline Val TypeCheck::CheckBinaryResult(Binary *b, Val &lv, Val &rv, const FlowM
                 RetypeOperand(sn, sv, scalar);
                 Val v;
                 v.type = aggregate;
+                v.Set(TempRoot(), false);
                 return v;
             }
         }
@@ -2526,6 +2528,7 @@ inline Val TypeCheck::NumericUnary(Unary *u, const Val &cv, bool trial) {
                     return fail(cat("cannot negate a value of type ", TypeStr(t),
                                     ", which holds the unsigned type ", TypeStr(leaf)));
                 r.type = t;
+                r.Set(TempRoot(), false);
             } else {
                 return fail(cat("cannot negate a value of type ", TypeStr(t)));
             }
