@@ -186,6 +186,13 @@ R"GSRT(#ifdef _MSC_VER
 #define GS_NORETURN __attribute__((noreturn))
 #define GS_NOINLINE __attribute__((noinline))
 #endif
+/* Of an `extern pure fn` (§7.10): two calls with nothing written between
+   them give one result. */
+#if defined(__GNUC__) || defined(__clang__)
+#define GS_PURE __attribute__((pure))
+#else
+#define GS_PURE
+#endif
 /* Inlined at every call: the byte search's helpers (runtime_impl.h), and a
    function Goose wanted to inline but could not (FnSpec::cinline). */
 #if defined(__GNUC__) || defined(__clang__)
@@ -469,6 +476,20 @@ R"GSRT(/* Whether level lv is built above the baseline, and whether a function h
 #define GS_SIMD_LOOP __pragma(loop(ivdep))
 #else
 #define GS_SIMD_LOOP
+#endif
+/* The same of a loop nobody marked, whose iterations the compiler found
+   independent: a statement of it, and no request to vectorize. Clang's
+   pragma is both, and overrides a cost model that is often right about a
+   loop nobody asked lanes of, so there the loop is as any other; it tests
+   for overlap at run time instead. */
+#if defined(__clang__) || defined(__TINYC__)
+#define GS_INDEP_LOOP
+#elif defined(__GNUC__)
+#define GS_INDEP_LOOP _Pragma("GCC ivdep")
+#elif defined(_MSC_VER)
+#define GS_INDEP_LOOP __pragma(loop(ivdep))
+#else
+#define GS_INDEP_LOOP
 #endif
 
 )GSRT"

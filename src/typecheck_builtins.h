@@ -315,11 +315,14 @@ inline Val TypeCheck::CheckBuiltin(Call *c, const BuiltinDef &d, vector<Node *> 
                     sl->implicit = true;
                     c->defaultinit = sl;
                 } else if (t->kind == TY_ARRAY && t->arr->akind == A_FIXED && ArraySize(t->arr))
-                    c->defaultinit = DefaultCall(t->arr->sub, c->line);
+                    c->defaultinit = DefaultElem(t->arr->sub, c->line);
+                else if (IsIndexOpt(t))
+                    c->defaultinit = ast.New<NullLit>(c->line);
             }
             if (c->defaultinit) {
                 auto v = CheckValue(c->defaultinit, t->kind == TY_ARRAY ? t->arr->sub : t);
                 v.type = t;
+                v.isnull = false;   // The call has a type of its own, as no null literal does.
                 // An array is filled with its element's default in a
                 // temporary of its own, as a literal is built (§9.2).
                 if (t->kind == TY_ARRAY) v = TempCopy(v);
@@ -491,7 +494,8 @@ inline Val TypeCheck::CheckBuiltin(Call *c, const BuiltinDef &d, vector<Node *> 
                 auto t = args[i]->exprtype;
                 if (!t) continue;
                 if (t->kind == TY_REF) t = t->ref->sub;
-                auto text = t->kind == TY_INT || t->kind == TY_FLT || t->kind == TY_BOOL ||
+                auto text = (t->kind == TY_INT && !IsIndexOpt(t)) || t->kind == TY_FLT ||
+                            t->kind == TY_BOOL ||
                             (t->kind == TY_ARRAY && IsU8(t->arr->sub)) ||
                             (t->kind == TY_SLICE && IsU8(t->sub));
                 auto overloaded = false;
@@ -667,7 +671,7 @@ inline Val TypeCheck::CheckBuiltin(Call *c, const BuiltinDef &d, vector<Node *> 
             if (!HasDefault(elem, why))
                 Error(c, cat(".", d.name, " fills the elements it adds with default values, "
                              "and ", TypeStr(elem), " has none: ", why, " (§5.4)"));
-            if (!c->defaultinit) c->defaultinit = DefaultCall(elem, c->line);
+            if (!c->defaultinit) c->defaultinit = DefaultElem(elem, c->line);
             auto logbase = cur.growlog.size();
             // The default runs once for each element added, which may be
             // none: one that does not return leaves the call returning still.

@@ -98,7 +98,7 @@ inline void TypeExpr::Dump(string &s, size_t limit) const {
     switch (kind) {
         case TY_INT:
             s += IntStorageName(intstorage);
-            if (ix) Append(s, ix->upto ? " upto " : " in ", ix->name);
+            if (ix) Append(s, ix->upto ? " upto " : ix->opt ? " in? " : " in ", ix->name);
             break;
         case TY_CONSTARG: Append(s, constarg); break;
         case TY_FLT:  s += FltStorageName(fltstorage); break;

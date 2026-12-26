@@ -38,6 +38,7 @@ struct Line {
     int line = 0;
     int fileidx = 0;
     int col = 0;
+    int inlinedspec = -1;   // The first FnSpec copied from, even when its InlineBlock unwraps.
 };
 
 // Where a diagnostic at a place, or over a node's extent, is.
@@ -310,6 +311,10 @@ struct TypeIndex : TypeDetail {
     Line line;                       // Where it is written.
     VarDef *arr = nullptr;
     bool upto = false;
+    // `u32 in? a`: an index of a, or null, which is the width's highest
+    // value. No index a holds has that value (ValidateIndexType), so an
+    // index and an optional one are the same bits.
+    bool opt = false;
 };
 
 struct TypeExpr {
@@ -386,6 +391,14 @@ inline bool IsU8(const TypeExpr *t) {
 }
 // An index or bound type (`u32 in a`, `u32 upto a`).
 inline bool IsIndexT(const TypeExpr *t) { return t && t->kind == TY_INT && t->ix; }
+// An optional index type (`u32 in? a`), whose value is a number only once
+// it is known not to be null.
+inline bool IsIndexOpt(const TypeExpr *t) { return IsIndexT(t) && t->ix->opt; }
+inline bool SameIndexT(const TypeIndex *a, const TypeIndex *b) {
+    return a == b || (a && b && a->arr == b->arr && a->upto == b->upto && a->opt == b->opt);
+}
+// The null of an optional index type of this width.
+inline uint64_t IndexNull(IntStorage s) { return ~0ull >> (64 - IntBits(s)); }
 inline bool IsF32(const TypeExpr *t) { return t && t->kind == TY_FLT && t->fltstorage == FS_F32; }
 // The ADT a variant type is a variant of, and an enum type's own; else null.
 inline TypeExpr *AdtOf(TypeExpr *t) {
@@ -740,6 +753,8 @@ struct Val : Prov {
     bool strlit = false;         // String literal: adaptable to u8 array types.
     bool emptyarr = false;       // [] with as yet unknown element type.
     bool isnull = false;         // The null literal: adaptable to any optional.
+    // An index taken as an optional one (§3.11): of that type, and not null.
+    bool someindex = false;
     // A literal parameter read inside its specialization (§7.7): a constant
     // of unknown value at its nominal type, adapting to any type of its
     // kind; the parameter it came from is where the adaptation is recorded.
@@ -1134,10 +1149,13 @@ NODE(Binary)
     int8_t specidx = 0;
     bool litfloat = false;      // Filled by typecheck: its value is a Val::litfloat.
     bool flexint = false;       // Filled by typecheck: its value is a Val::flexint.
-    // Filled by BCE (bce.h) for a signed `/`, `%` or `>>`: the left operand
-    // is provably nonnegative and a divisor provably positive, so codegen
+    // Filled by BCE (bce.h) for a `/`, `%` or `>>`: the left operand is
+    // provably nonnegative and a divisor provably positive, so codegen
     // computes it unsigned, with no zero or overflow check to make.
     bool nonneg = false;
+    // Filled by BCE for a `/` or `%`: the divisor is provably positive, so
+    // the operation cannot abort.
+    bool posdiv = false;
     Binary(Line l, TType _op, Node *_l, Node *_r) : Node(l, NKind), op(_op), left(_l), right(_r) {}
 NODE_END
 
@@ -1210,8 +1228,10 @@ NODE(Call)
     // chunk_at at the index of a marked loop, on a captured array, with
     // the same partition in every iteration (§11.3).
     bool ownedchunk = false;
-    // pop: the array is provably non-empty here (bce.h); codegen omits the
-    // emptiness check.
+    // An operation that may abort, where BCE proved that it does not: pop and
+    // pop_n of no more than the array holds, resize to a length it can take,
+    // push and append within a limited array's capacity, an assert that
+    // holds. Codegen omits the check.
     bool nobc = false;
     TypeExpr *qtype = nullptr;  // qlimit<T>: T, which names the queue (§11.2).
     const string *shaderblob = nullptr;  // embed_shader's compiled blob or embed_file's bytes, in Ast::shaders.
@@ -1444,6 +1464,11 @@ NODE(ForLoop)
     // always equals it.
     int64_t lenbound = -1;
     bool lenexact = false;
+    // Set by BCE for an unmarked loop whose iterations it found independent
+    // in memory (LoopDeps), which codegen tells the C compiler. `backwards`:
+    // it runs from its last iteration to its first instead, which gives the
+    // same where that is true (--reverse-independent).
+    bool indep = false, backwards = false;
     // Set by the optimizer's loop shaping (optimize_loops.h); codegen uses
     // them where the iteration count is fixed at entry and the body can be
     // emitted twice (CodeGen::Dupable). `stripk`: the counter starts at 0
@@ -1709,6 +1734,27 @@ NODE(InlineBlock)
 NODE_END
 
 // ---------------------------------------------------------------------------
+// What each run-time check is called in the report on each function (Claims):
+// the kind of a check a node makes, and of one only codegen knows
+// (CodeGen::LocArgs).
+constexpr const char *AB_INDEX = "index";
+constexpr const char *AB_SLICE = "slice";
+constexpr const char *AB_CONVERSION = "index conversion";
+constexpr const char *AB_ASSERT = "assert";
+constexpr const char *AB_ABORT = "abort";
+constexpr const char *AB_CAPACITY = "capacity";
+constexpr const char *AB_LENGTH = "length";
+constexpr const char *AB_POP = "pop";
+constexpr const char *AB_POPN = "pop_n";
+constexpr const char *AB_RESIZE = "resize";
+constexpr const char *AB_DIVISION = "division by zero";
+constexpr const char *AB_RELATIVE = "relative reference";
+constexpr const char *AB_CHUNK = "chunk_at";
+constexpr const char *AB_POOL = "pool";
+constexpr const char *AB_RESUME = "coroutine resume";
+constexpr const char *AB_THREAD = "thread";
+constexpr const char *AB_OTHER = "other";
+
 // Symbols (top-level declarations). Wrapped in decl nodes so a module's
 // top-level items keep source order for dumping.
 
@@ -2137,6 +2183,9 @@ struct VarDef {
     Node *constuse = nullptr;
     const char *constwhat = nullptr;
     Node *refwrite = nullptr;
+    // An optional index read as the index a test showed it to be (§3.11),
+    // which a write through a reference to it would not undo.
+    Node *narrowuse = nullptr;
     // Globals only: the first compile-time size, capacity or fill count
     // taking the `.len` (`extentcap`: the `.cap`) its initializer gives
     // (§3.3), which a type not fixing it would let change
@@ -2796,6 +2845,8 @@ struct FnSpec {
     // (§11.3). Accumulated while the body is checked, so a call into a
     // recursive cycle in progress sees the member's effects so far.
     int effects = 0;
+    set<FnSpec *> callees;      // Whose effects those include, for reports (Claims).
+    set<const FunVal *> blocks; // Blocks run in this body, including ones called by another block.
     set<VarDef *> outerwrites;
     // The variables outside its own activation that the body or a callee
     // names at all (TypeCheck::NoteOuterRead), a `const` global that holds
@@ -3256,13 +3307,14 @@ struct Ast {
         return t && t->kind == TY_INT && t->ix ? inttypes[t->intstorage] : t;
     }
     // An index (or, with upto, bound) type of the resolved global array `arr`.
-    TypeExpr *IndexTypeOf(IntStorage s, VarDef *arr, bool upto, Line line) {
+    TypeExpr *IndexTypeOf(IntStorage s, VarDef *arr, bool upto, Line line, bool opt = false) {
         auto t = NewType(TY_INT, line);
         t->intstorage = s;
         t->ix = NewDetail<TypeIndex>();
         t->ix->name = arr->name;
         t->ix->arr = arr;
         t->ix->upto = upto;
+        t->ix->opt = opt;
         return t;
     }
 
@@ -3343,6 +3395,9 @@ struct Ast {
         sp->id = (int)fnspecs.size();
         fnspecs.push_back(sp);
         return sp;
+    }
+    SFunction *InlineOwner(Line l, SFunction *within) const {
+        return l.inlinedspec >= 0 ? fnspecs[l.inlinedspec]->sf : within;
     }
     FnSpec *NewFunValEnv() {
         auto sp = new FnSpec();

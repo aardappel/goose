@@ -3,11 +3,12 @@
 // argument holding scalars, leaves the lengths of other types' arrays alone
 // (§10.5). An array of structs of scalars counts as one holding scalars:
 // its elements hold no array and lead to none. Same-typed arrays may be one,
-// and keep their checks.
+// and keep their checks, but where a body is inlined into a caller that names
+// two variables (`recursive` keeps the calls here calls).
 
 import std;
 
-fn same_type(a: i32[>..<]&, b: i32[>..<]&) -> i32 {
+recursive fn same_type(a: i32[>..<]&, b: i32[>..<]&) -> i32 {
     guard b.len > 0 else { return 0; }
     a.clear();
     return b[0];                               // bce:keep (a may be b)
@@ -28,7 +29,7 @@ fn other_kind(a: i32[>..<]&, b: i32[>..]&) -> i32 {
 fn drain(a: i32[>..<]&) { a.clear(); }
 fn drain_u(a: u32[>..<]&) { a.clear(); }
 
-fn callee_same(a: i32[>..<]&, b: i32[>..<]&) -> i32 {
+recursive fn callee_same(a: i32[>..<]&, b: i32[>..<]&) -> i32 {
     guard b.len > 0 else { return 0; }
     drain(a);
     return b[0];                               // bce:keep (a may be b)
@@ -64,7 +65,7 @@ fn callee_records(t: Tax[..4]&, b: i32[>..<]&) -> i32 {
     return b[0];                               // bce:elide (a Tax array is not b)
 }
 
-fn callee_records_same(t: Tax[..4]&, u: Tax[..4]&) -> i64 {
+recursive fn callee_records_same(t: Tax[..4]&, u: Tax[..4]&) -> i64 {
     guard u.len > 0 else { return 0; }
     drop_taxes(t);
     return u[0].rate;                          // bce:keep (t may be u)
@@ -82,6 +83,12 @@ fn fresh(v: i32) -> i32[>..<] {
     return x;
 }
 
+fn inlined(a: i32[>..<]&, b: i32[>..<]&) -> i32 {
+    guard b.len > 0 else { return 0; }
+    a.clear();
+    return b[0];                               // bce:elide (a is o, b is q)
+}
+
 fn main() {
     var u: u32[>..<] = [];
     u.push(1);
@@ -95,6 +102,8 @@ fn main() {
     var q = fresh(2);
     var r = fresh(3);
     print(same_type(p, q), " ", callee_same(r, q));
+    var o = fresh(6);
+    print(inlined(o, q));
     var t: Tax[..4] = [];
     var t2: Tax[..4] = [Tax { rate: 4, amount: 0.0 }];
     var z = fresh(5);

@@ -38,8 +38,7 @@ inline Val NullLit::Check(TypeCheck &tc, TypeExpr *expected) {
     v.isnull = true;
     v.writable = true;   // Nothing to write: fits a writable slot or parameter.
     // Its own type only matters when nothing adapts it; FitsAt checks isnull.
-    v.type = expected && expected->kind == TY_REF && expected->ref->optional
-                 ? expected : tc.nulltype;
+    v.type = expected && (IsOptional(expected) || IsIndexOpt(expected)) ? expected : tc.nulltype;
     return v;
 }
 
@@ -90,9 +89,17 @@ inline Val Ident::Check(TypeCheck &tc, TypeExpr *) {
         tc.RequireAssigned(vd, this);
         if (vd->linear) tc.UseLinear(vd, this);
         Val v;
-        auto t = vd->narrowed ? vd->narrowed : vd->type;
+        // A writable reference to an optional index may make it null at any
+        // time, a region that had narrowed it before included (§3.11).
+        auto narrowed = vd->refwrite && IsIndexOpt(vd->type) ? nullptr : vd->narrowed;
+        auto t = narrowed ? narrowed : vd->type;
         v.type = tc.LoadType(t);
-        if (IsRefOrSlice(t)) {
+        if (IsIndexT(t) && IsIndexOpt(vd->type) && !IsIndexOpt(t)) {
+            // Known not to be null: the index it holds, as a value. A
+            // reference to the variable is one to storage that null fits.
+            vd->narrowuse = this;
+            v.writable = true;
+        } else if (IsRefOrSlice(t)) {
             v.SetProv(tc.RefProvOf(vd));
             v.lvalue = t->kind == TY_SLICE;   // A slice variable is storage; a reference is the pointee's path.
             if (v.lvalue) {
@@ -455,8 +462,13 @@ inline Val Unary::Check(TypeCheck &tc, TypeExpr *) {
     flexint = false;
     tc.ForgetCastAlt(this);
     if (op == T_BITAND) return tc.CheckRefOf(this);
-    auto v = tc.Operand(child);
+    auto v = tc.Operand(child, op == T_NOT);
     if (op == T_NOT) {
+        if (tc.TestOptIndex(child, v)) {
+            Val r;
+            r.type = tc.ast.booltype;
+            return r;
+        }
         // Optionals are testable like conditions (§3.8 truthiness).
         auto t = tc.LoadType(v.type);
         if (t->kind != TY_BOOL && !IsOptional(t))
@@ -489,8 +501,9 @@ inline Val Binary::Check(TypeCheck &tc, TypeExpr *) {
     auto marked = (op == T_EQ || op == T_NEQ) &&
                   (TypeCheck::MayAffectFlow(left) || TypeCheck::MayAffectFlow(right));
     if (marked) entry = tc.MarkFlow();
-    auto lv = tc.Operand(left);
-    auto rv = tc.Operand(right);
+    auto equality = op == T_EQ || op == T_NEQ;
+    auto lv = tc.Operand(left, equality);
+    auto rv = tc.Operand(right, equality);
     return tc.CheckBinaryResult(this, lv, rv, marked ? &entry : nullptr);
 }
 
@@ -608,6 +621,12 @@ inline Val AsCast::Check(TypeCheck &tc, TypeExpr *) {
     if (!IsIntT(st) && st->kind != TY_FLT)
         tc.Error(this, cat("as requires a numeric source, got ", tc.TypeStr(st)));
     auto tt = tc.Subst(type);
+    // An optional index converts to an index of its array alone, which a
+    // null fails as an index past the end does: the null is above every
+    // length (§3.11).
+    if (IsIndexOpt(st) &&
+        !(IsIndexT(tt) && tt->ix->arr == st->ix->arr && !tt->ix->upto && !tt->ix->opt))
+        tc.OptIndexError(child, st);
     if (IsOpaque(tt)) {
         totype = ov.type = tt;
         return ov;

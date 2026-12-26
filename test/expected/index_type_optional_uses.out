@@ -1,0 +1,26 @@
+null [null, 2, null, 0] [null, null, null, null, null, null]
+12
+Deep { Pair { null, 1 }, [0, null], 2 }
+true
+false
+Deep { Pair { null, 1 }, [0, 1], null }
+true 20
+Deep { Dot { null }, [null, null], null }
+2 2 1
+42 10 43
+[10, -1, 20, -1, 10]
+[10, -1, 20, -1, 10]
+[0, null, 1, null, 0]
+1
+null false
+true
+20
+0
+30
+null
+20 1
+1 null
+null/1
+true 10
+false 0
+true 10

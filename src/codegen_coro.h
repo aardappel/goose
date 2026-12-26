@@ -51,7 +51,7 @@ inline void CodeGen::MarkCoroEntry() {
 
 inline string CodeGen::CoroEntry(FnSpec *sp) {
     string s;
-    auto loc = LocArgs(sp->sf->line);
+    auto loc = LocArgs(sp->sf->line, AB_RESUME);
     Append(s, "    switch (", corotag, ") {\n");
     Append(s, "        case ", (int)CORO_TAG_NEW, ": break;\n");
     for (size_t i = 0; i < corolabels.size(); i++)
@@ -106,7 +106,7 @@ inline string CodeGen::GenYield(Yield *y) {
     for (auto v : y->accepts)
         Append(other, other.empty() ? "" : " && ", rx, ".tag != ",
                TagConst(ei, ei->en->VariantIndex(v)));
-    L("if (", other, ") gs_abort(GS_E_COROANSWER, ", LocArgs(y->line), ");");
+    L("if (", other, ") gs_abort(GS_E_COROANSWER, ", LocArgs(y->line, AB_RESUME), ");");
     if (y->accepts.size() != 1) return rx;
     // One variant: the value is its payload.
     auto v = y->accepts[0];

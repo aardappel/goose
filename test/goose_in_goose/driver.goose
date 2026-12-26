@@ -1,10 +1,10 @@
 // Files are loaded iteratively: import cycles do not recurse or reload files.
-fn directory(ctx: Compiler&, path: const u8[:]) -> const u8[:] {
+fn directory(path: const u8[:]) -> const u8[:] {
     var last = 0;
     for c, i in path { if c == '/' || c == '\\' { last = i + 1; } }
     return path[..last];
 }
-fn normalized(ctx: Compiler&, path: const u8[:]) -> u8[>..] {
+fn normalized(path: const u8[:]) -> u8[>..] {
     var result: u8[>..] = [];
     var components: i64[>..<] = [];
     var i = 0;
@@ -30,47 +30,50 @@ fn normalized(ctx: Compiler&, path: const u8[:]) -> u8[>..] {
     }
     return result;
 }
-fn load_file(ctx: Compiler&, path: const u8[:]) -> i64 {
-    let clean = normalized(ctx, path);
-    for s, i in ctx.sources { if s.path == clean { return i; } }
-    let name = own_text(ctx, clean);
+fn load_file(path: const u8[:]) -> SourceId {
+    let clean = normalized(path);
+    for s, i in ctx.sources { if s.path == clean { return i as SourceId; } }
+    let name = own_text(clean);
     let begin = ctx.text_storage.len;
     if !read_file(name, ctx.text_storage) { write_stderr(str("cannot read ", name, "\n")); exit(1); }
-    let id = ctx.sources.len;
     ctx.sources.push(Source { path: name, text: ctx.text_storage[begin..] });
-    lex(ctx, id);
+    let id = (ctx.sources.len - 1) as SourceId;
+    lex(id);
     return id;
 }
-fn import_file(ctx: Compiler&, n: i64, stdlib_path: const u8[:]) -> i64 {
+fn import_file(n: NodeId, stdlib_path: const u8[:]) -> SourceId {
     var relative: u8[>..] = [];
-    var e = ctx.nodes[n].first;
-    while e >= 0 {
+    let x = ctx.nodes[n];
+    var e = x.first.past;
+    while e > 0 {
         if relative.len > 0 { relative.push('/'); }
-        relative.append(ctx.tokens[ctx.nodes[ctx.edges[e].value].token].text);
-        e = ctx.edges[e].next;
+        relative.append(ctx.tokens[ctx.nodes[ctx.edges[e - 1].value].token].text);
+        e = ctx.edges[e - 1].next.past;
     }
     relative.append(".goose");
-    var base = 0;
-    if ctx.nodes[n].flags & 1 != 0 { base = ctx.tokens[ctx.nodes[n].token].file; }
-    let local = str(directory(ctx, ctx.sources[base].path), relative);
-    if file_exists(local) { return load_file(ctx, local); }
-    if ctx.nodes[n].flags & 1 == 0 {
+    // A path that starts with a dot is of the importing file, any other of
+    // the program's first.
+    var base = 0 as SourceId;
+    if x.flags & 1 != 0 { base = ctx.tokens[x.token].file; }
+    let local = str(directory(ctx.sources[base].path), relative);
+    if file_exists(local) { return load_file(local); }
+    if x.flags & 1 == 0 {
         let library = str(stdlib_path, "/", relative);
-        if file_exists(library) { return load_file(ctx, library); }
+        if file_exists(library) { return load_file(library); }
     }
-    error_at(ctx, ctx.nodes[n].token, str("cannot find import ", relative));
-    return -1;
+    error_at(x.token, str("cannot find import ", relative));
+    return base;
 }
-fn load_program(ctx: Compiler&, path: const u8[:], stdlib_path: const u8[:]) {
-    load_file(ctx, path);
+fn load_program(path: const u8[:], stdlib_path: const u8[:]) {
+    load_file(path);
     var file = 0;
     while file < ctx.sources.len {
         let start = ctx.declarations.len;
-        parse(ctx, file);
+        parse(file as SourceId);
         let limit = ctx.declarations.len;
         for i in start..limit {
             let n = ctx.declarations[i];
-            if ctx.nodes[n].tag == N_IMPORT { ctx.nodes[n].a = import_file(ctx, n, stdlib_path); }
+            if ctx.nodes[n].tag == N_IMPORT { let to = import_file(n, stdlib_path); ctx.imports.push(Import { from: file as SourceId, to: to }); }
         }
         file++;
     }

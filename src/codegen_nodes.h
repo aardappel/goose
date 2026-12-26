@@ -38,6 +38,7 @@ inline string FltLit::CgX(CodeGen &) {
 inline string BoolLit::CgX(CodeGen &) { return val ? "1" : "0"; }
 
 inline string NullLit::CgX(CodeGen &cg) {
+    if (exprtype && IsIndexOpt(exprtype)) return cg.IndexNullX(exprtype);
     if (exprtype && exprtype->kind == TY_REF && cg.IsResz(exprtype->ref->sub)) {
         auto t = cg.T();
         cg.L("gs_rref ", t, " = { 0, 0 };");
@@ -208,6 +209,12 @@ inline string Binary::CgX(CodeGen &cg) {
                 x = lv.s;
             } else {
                 x = cg.GenX(other);
+            }
+            if (ot->kind == TY_INT) {
+                // An optional index, or one narrowed: a null of its width.
+                auto null = lnull ? left : right;
+                if (IsIndexOpt(null->exprtype)) ot = null->exprtype;
+                return cat("(", x, op == T_EQ ? " == " : " != ", cg.IndexNullX(ot), ")");
             }
             auto addr = ot->kind == TY_REF && cg.IsResz(ot->ref->sub)
                             ? cat(x, ".hdr") : x;
@@ -401,12 +408,12 @@ inline string AsCast::CgX(CodeGen &cg) {
     if (tt->kind == TY_INT) {
         auto is = tt->intstorage;
         auto tct = cg.IntCT(is);
-        auto named = [&] { return cat("\"", IntStorageName(is), "\", ", cg.LocArgs(line)); };
+        auto named = [&] { return cat("\"", IntStorageName(is), "\", ", cg.DebugLocArgs(line)); };
         if (st->kind == TY_FLT) {
             if (unchecked) return cat("(", tct, ")gs_f2iwrap(", x, ")");
             auto f32 = IsF32(st) ? "1" : "0";
             if (is == IS_U64)
-                return cat("(uint64_t)GS_F2U(", x, ", ", f32, ", ", cg.LocArgs(line), ")");
+                return cat("(uint64_t)GS_F2U(", x, ", ", f32, ", ", cg.DebugLocArgs(line), ")");
             auto [lo, hi] = IntRange(is);
             return cat("(", tct, ")GS_F2I(", x, ", ", f32, ", ", cg.IntStr(lo), ", ",
                        cg.IntStr(hi), ", ", named(), ")");
@@ -699,7 +706,7 @@ inline void MatchExpr::CgAny(CodeGen &cg, const Dst &d) {
         cg.L("} break;");
     }
     if (!haswild)
-        cg.L("default: GS_UNREACHABLE(", cg.LocArgs(line), ");");
+        cg.L("default: GS_UNREACHABLE(", cg.DebugLocArgs(line), ");");
     cg.L("}");
     cg.termjump = false;
 }
@@ -1084,7 +1091,7 @@ inline void Assign::CgStmt(CodeGen &cg) {
         auto nn = cg.T();
         cg.L("int64_t ", nn, " = (int64_t)*(gs_u32 *)(", src, " + 4);");
         cg.L("if (", nn, " > ", cg.LimitedCap(lv), ") gs_abort(GS_E_CAPACITY, ",
-             cg.LocArgs(line), ");");
+             cg.LocArgs(line, AB_CAPACITY), ");");
         cg.L("*(gs_u32 *)((", lv.s, ") + 4) = (uint32_t)", nn, ";");
         cg.L("GS_MEMCPY((", lv.s, ") + 8, ", src, " + 8, (size_t)(", nn, " * ",
           cg.FixedSize(t->arr->sub), "));");
@@ -1186,6 +1193,12 @@ inline void ForLoop::CgStmt(CodeGen &cg) {
         auto ctr = wide ? cg.T() : iv;
         auto nbinds = 0;
         auto bind = [&]() {
+            if (backwards) {
+                // Decrement only after the test: lov may be the type's minimum.
+                cg.L(ctr, "--;");
+                if (!gi.empty())
+                    cg.L(gi, " = (int64_t)((uint64_t)", ctr, " - (uint64_t)", lov, ");");
+            }
             auto rep = nbinds++ > 0;
             if (wide) {
                 if (rep) {
@@ -1230,8 +1243,10 @@ inline void ForLoop::CgStmt(CodeGen &cg) {
                                   "(line ", line.line, ")"));
         }
         cg.GenLoopBody(bind, body, d,
-            cg.SimdHead(this, cat("for (", ict, " ", ctr, " = ", lov, "; ", ctr, " < ", hiv, "; ",
-                                  step, ") {")),
+            backwards
+                ? cat("for (", ict, " ", ctr, " = ", hiv, "; ", ctr, " > ", lov, "; ) {")
+                : cg.SimdHead(this, cat("for (", ict, " ", ctr, " = ", lov, "; ", ctr, " < ", hiv,
+                                        "; ", step, ") {")),
             nullptr, 0, { vdef, idxdef });
         return;
     }
@@ -1450,7 +1465,10 @@ inline void ForLoop::CgStmt(CodeGen &cg) {
     cg.GenLoopBody([&]() {
         testlen();
         bind();
-    }, body, d, cg.SimdHead(this, cat("for (int64_t ", gi, " = 0; ", gi, " < ", bound, "; ", gi, "++) {")),
+    }, body, d,
+       backwards ? cat("for (int64_t ", gi, " = ", v.len, "; ", gi, "-- > 0; ) {")
+                 : cg.SimdHead(this, cat("for (int64_t ", gi, " = 0; ", gi, " < ", bound, "; ", gi,
+                                         "++) {")),
        nullptr, 0, { vdef, idxdef });
 }
 

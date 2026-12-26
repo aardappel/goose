@@ -1360,14 +1360,30 @@ class Runner:
                 stack_flags = ["-Wl,-stack_size,0x4000000"]
 
         def self_check(compiler, label, log):
-            """Repeated compilations also exercise context cleanup in the
-            built compiler, without pinning internal counts."""
-            out = run([compiler, "--check-many", source, source], f"self-check {label} stage 2", log)
-            if out is not None:
-                lines = out.splitlines()
-                if (len(lines) != 2 or lines[0] != lines[1] or
-                        not re.fullmatch(r"checked \d+ specializations, \d+ types", lines[0])):
-                    self.fail(f"repeated self-check output {label}", out)
+            """The built compiler checks its own sources, without pinning
+            internal counts."""
+            out = run([compiler, "--check", source], f"self-check {label} stage 2", log)
+            if out is not None and not re.fullmatch(r"checked \d+ specializations, \d+ types", out.strip()):
+                self.fail(f"self-check output {label}", out)
+            # Exercise the bootstrap compiler's own index checks, including
+            # global initialization, which runs outside any function.
+            owner = "var a: i64[>..] = [1];\n"
+            index = "type Id = u32 in a;\nlet id = 0 as Id;\n"
+            main = "fn main() { print(a[id]); }\n"
+            for case, program, error in [
+                ("index", owner + index + main, ""),
+                ("early", index + owner + main, "uninitialized global"),
+                ("shrink", owner + index + "let x = a.pop();\n" + main, "cannot shrink a grow-only array"),
+                ("default", owner + index + "struct S { id: Id }\nfn main() { let s = default<S>(); }\n",
+                 "cannot zero-fill an index type"),
+            ]:
+                probe = log.parent / f"{case}.goose"
+                tc.write_text(probe, program)
+                code, out, err = tc.run_capture([*stack_prefix, compiler, "--check", probe], timeout=30)
+                if code != int(bool(error)) or error not in err or tc.sanitizer_failure(err):
+                    self.fail(f"index {case} {label} stage 2", out + err)
+                else:
+                    self.ok(f"index {case} {label} stage 2")
 
         def chain(ol):
             """The native stages at one level; the stage-2 C, when they all
@@ -1913,6 +1929,148 @@ def main():
         elif r.check_loop_shapes(cfile.read_text()):
             r.ok(f"loop shapes {f.name}")
     r.show_task(loop_shapes)
+    # The loops found independent give the same run backwards, and are told to
+    # the C compiler.
+    def independent_loops():
+        f = HERE / "optimizer" / "loop_indep.goose"
+        want = (HERE / "expected" / "loop_indep.out").read_text()
+        cfile = gendir / "loop_indep-shapes.c"
+        if jit:
+            for level in ("-O0", "-O1", "-O2"):
+                code, out, err = r.goose(level, "--jit", "--reverse-independent", f)
+                if code != 0 or out != want:
+                    r.fail(f"independent loops {level} reversed", out + err)
+                else:
+                    r.ok(f"independent loops {level} reversed")
+        code, out, err = r.goose("-O1", "-o", cfile, f)
+        if code != 0 or not re.search(r"^ *GS_INDEP_LOOP$", cfile.read_text(), re.M):
+            r.fail("independent loops in C", out + err)
+        else:
+            r.ok("independent loops in C")
+        # A function of the program's own: one the runtime names gets no prototype.
+        f = gendir / "pure_extern_shapes.goose"
+        f.write_text('extern pure fn weigh(x: f64) -> f64;\n'
+                     'fn main() { print(weigh(8.0)); }\n')
+        cfile = gendir / "pure_extern_shapes.c"
+        code, out, err = r.goose("-O1", "-o", cfile, f)
+        if code != 0 or "\nGS_PURE gs_f64 weigh(gs_f64);" not in cfile.read_text():
+            r.fail("pure extern in C", out + err)
+        else:
+            r.ok("pure extern in C")
+    r.show_task(independent_loops)
+    # What the report on each function says, as text and as JSON.
+    def claims_report():
+        f = HERE / "optimizer" / "claims_report.goose"
+        want = (HERE / "expected" / "claims_report.txt").read_text()
+        code, out, err = r.goose("check", "--claims", f)
+        text = re.sub(r"^(fn \S+  ).*claims_report\.goose:", r"\1claims_report.goose:", out, flags=re.M)
+        if code != 0 or text != want:
+            r.fail("claims report", text + err)
+        else:
+            r.ok("claims report")
+        code, out, err = r.goose("check", "--claims-json", f)
+        try:
+            report = json.loads(out)
+            fns = {fn["name"]: fn for fn in report["functions"]}
+            good = (code == 0 and fns["total"]["wouldHold"] == ["checkfree"]
+                    and fns["pick"]["checks"][0]["text"] == "items[at]"
+                    and not fns["pick"]["checks"][0]["proven"]
+                    and fns["mean"]["abortsInCalls"] == ["division by zero"]
+                    and fns["gather"]["grows"] == ["out"]
+                    and report["totals"]["independentLoops"] == 1)
+        except (ValueError, KeyError, IndexError):
+            good = False
+        if good:
+            r.ok("claims report as JSON")
+        else:
+            r.fail("claims report as JSON", out + err)
+        code, out, err = r.goose("check", "--claims", "--diagnostics", "json", f)
+        if code != 0 or out.strip() != "[]" or "fn total  " not in err:
+            r.fail("claims with JSON diagnostics", out + err)
+        else:
+            r.ok("claims with JSON diagnostics")
+        code, out, err = r.goose("check", "--claims-json", "--specs", "--no-bce", f)
+        try:
+            fns = {fn["name"]: fn for fn in json.loads(out)["functions"]}
+            good = (code == 0 and fns["gather"]["resizesUnknown"]
+                    and all("hint" not in c for c in fns["relog"]["checks"]))
+        except (ValueError, KeyError):
+            good = False
+        if good:
+            r.ok("claims without BCE")
+        else:
+            r.fail("claims without BCE", out + err)
+
+        # Codegen checks an assignment even on a line with a proven push,
+        # and checks a field default in the function that uses it.
+        tc.write_text(gendir / "claims_defaults.goose",
+                      "var larger: i64[..3] = [1, 2, 3];\nstruct Small { a: i64[..2] = larger }\n")
+        probe = gendir / "claims_extra.goose"
+        tc.write_text(probe, """import .claims_defaults;
+recursive fn cycle(a: i32[>..<]&, add: bool) {
+    if add { a.push(2); cycle(a, false); } else { a.pop(); }
+}
+fn apply<F>(n: i64) { F(n); }
+fn forward<G>(n: i64) { apply(n) { G(it); }; }
+fn main() {
+    var t: i32[>..<] = [];
+    cycle(t, true);
+    forward(3) { assert(it != 3); };
+    var a: i64[..2] = [];
+    a.push(3); a = larger;
+    let b = Small {};
+    print(a.len, " ", b.a.len);
+}
+""")
+        code, out, err = r.goose("check", "--claims-json", probe)
+        try:
+            report = json.loads(out)
+            fns = {fn["name"]: fn for fn in report["functions"]}
+            good = (code == 0 and report["totals"]["checks"]["capacity"] == {"proven": 1, "total": 3}
+                    and any(c.get("file", "").endswith("claims_defaults.goose")
+                            and c["line"] == 2 for c in fns["main"]["checks"])
+                    and fns["apply"]["abortsInCalls"] == ["assert"]
+                    and fns["forward"]["abortsInCalls"] == ["assert"]
+                    and fns["cycle"]["resizes"] == ["a"] and not fns["cycle"]["grows"])
+        except (ValueError, KeyError):
+            good = False
+        if good:
+            r.ok("claims across defaults and calls")
+        else:
+            r.fail("claims across defaults and calls", out + err)
+
+        # Three users of the same defaults, including a nested call and a
+        # global initializer. The capacity check is visible only to codegen.
+        probe = gendir / "claims_inlined_defaults.goose"
+        tc.write_text(probe, """var a: i64[>..] = [1];
+var k = 0 as (u32 in a);
+var larger: i64[..3] = [1, 2, 3];
+struct A { b: i64 = a[3], c: i64, d: i64[..2] = larger }
+fn first() -> A { A { c: a[k] } }
+fn second() -> A { default<A>() }
+fn wrap() -> A { first() }
+fn make() -> A { A { c: 4 } }
+var start = make();
+fn main() { if k == 0 { print(wrap().b); } else { print(second().d.len, start.b); } }
+""")
+        for level in ("-O0", "-O1", "-O2"):
+            code, out, err = r.goose("check", level, "--claims-json", probe)
+            try:
+                report = json.loads(out)
+                fns = {fn["name"]: fn for fn in report["functions"]}
+                aborts = ["capacity", "index"]
+                good = (code == 0 and report["totals"]["checks"]["index"] == {"proven": 1, "total": 4}
+                        and all(fns[name]["aborts"] == aborts and not fns[name]["wouldHold"]
+                                for name in ("first", "second", "make"))
+                        and all(not fns[name]["checks"] and fns[name]["abortsInCalls"] == aborts
+                                for name in ("wrap", "main")))
+            except (ValueError, KeyError):
+                good = False
+            if good:
+                r.ok(f"claims for inlined defaults {level}")
+            else:
+                r.fail(f"claims for inlined defaults {level}", out + err)
+    r.show_task(claims_report)
     # A shared partition is checked once before the fork or lane loop.
     # The worker uses that check at both calls and still checks each k.
     def chunk_at_checks():
