@@ -69,7 +69,7 @@ fn both  claims_report.goose:69
 fn claims_report_half  claims_report.goose:75
   proven    requires 0 of 1
     75: requires n > 0
-        kept for calls this report does not list: from C, of a thread's entry point, or a print's of a format overload
+        kept for calls this report does not list: at startup, from C, of a thread's entry point, or a print's of a format overload
   may abort requires
 
 fn count  claims_report.goose:77

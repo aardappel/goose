@@ -237,7 +237,7 @@ struct Claims {
             if (k.kind != AB_REQUIRES || k.at.line != c->line.line || k.at.col != c->line.col) continue;
             k.entry = true;
             k.text = cat("requires ", RequirementText(*c->req));
-            k.whys = { bce.explain ? "kept for calls this report does not list: from C, of a thread's "
+            k.whys = { bce.explain ? "kept for calls this report does not list: at startup, from C, of a thread's "
                                      "entry point, or a print's of a format overload"
                                    : "--no-bce keeps every check" };
         }

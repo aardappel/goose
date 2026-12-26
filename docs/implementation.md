@@ -5359,7 +5359,7 @@ inliner weighs, so declaring one changes no inlining.
 
 `SettleClauses` drops a check at the head of a body where the entry facts
 prove it, or where each call established it and no call is unknown
-(`CallsJudged`: an export, a thread, a print's overload). A call within a
+(`CallsJudged`: program startup, an export, a thread, a print's overload). A call within a
 recursive cycle counts like another. It was judged with the clause as a fact
 of the body that makes it. The first call to break the clause would need a
 body entered with the clause broken before it.

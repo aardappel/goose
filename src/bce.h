@@ -285,7 +285,10 @@ struct BCE {
         }
     }
 
-    BCE(Ast &_ast) : ast(_ast) {}
+    BCE(Ast &_ast) : ast(_ast) {
+        // Program startup enters main independently of any calls in Goose.
+        if (auto sf = ast.MainFunction(); sf && !sf->specs.empty()) opaquesites.insert(sf->specs[0]);
+    }
 
     // ------------------------------------------------------------------
     // Bases, facts, terms.

@@ -3023,7 +3023,7 @@ globals, constants, arithmetic on those, and the `.len` of an array or slice,
 reached through fields too (`g.cells.len`). What the compiler has no facts
 about is refused there: an integer stored in a field or an element, a call,
 a float, `||`. Write such a condition as an `assert` in the body. An
-`extern fn` and a `coro fn` take no clause. An `export fn`, a thread's entry
+`extern fn` and a `coro fn` take no clause. `main`, an `export fn`, a thread's entry
 point and a `format` overload check theirs on every call that comes from
 outside the program's own calls. Spec §7.17. `goose check --claims` lists the
 calls that leave a clause open.

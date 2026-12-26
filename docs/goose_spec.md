@@ -4192,8 +4192,8 @@ what a call of it has to meet. It is an `assert` that runs first in the body
   an instance for `N == 0`, the body of `if N > 0`), or that nothing calls the
   function around it but such code, the call never runs and is no error.
 * **Who checks.** A function called by more than the calls in the program
-  (an `export fn` from C, a `thread_fn` as a thread's entry point, a
-  `format` overload by a `print`) checks its own clause.
+  (`main` at startup, an `export fn` from C, a `thread_fn` as a thread's entry
+  point, a `format` overload by a `print`) checks its own clause.
 * A function has at most one clause. `extern fn`, which has no body, and
   `coro fn`, which no call runs, have none. `requires` is a keyword only in
   this position and a name everywhere else.
