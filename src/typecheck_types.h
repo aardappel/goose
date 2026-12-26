@@ -1699,6 +1699,9 @@ inline Roots TypeCheck::ReadBackRoot(TypeExpr *rt, const Roots &container, bool 
         // views that storage holds (RootAlt::classread).
         auto from = c.exact ? croot : nullptr;
         auto classread = from && IsClassRoot(croot);
+        // A variable of a function around the body, whose stores say what it
+        // holds: read by this as by its name.
+        if (croot && croot->type && OuterLocal(croot)) NoteEnvRead(croot);
         // A holder whose contents point nowhere yet (Roots::unknown).
         if (croot && !croot->isglobal && croot->contents.Unknown()) {
             out.unknown = true;

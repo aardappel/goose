@@ -461,6 +461,7 @@ inline Prov TypeCheck::SlotView(const Prov &p, TypeExpr *slice) {
         // which is never bound: what was stored in the field says where its
         // slice points, as it does for any other field.
         if (r->type && IsRefOrSlice(r->type) && !r->componentowner) {
+            NoteEnvRead(r);
             auto v = RefProvOf(r);
             out.Add(v);
             out.writable = out.writable && v.writable;

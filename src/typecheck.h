@@ -2274,12 +2274,17 @@ struct TypeCheck {
     // What a holder lying where `at` points holds: where it lies in one local
     // holder exactly, no more than what was stored into that local, which its
     // record says (§9.5); anywhere else, whatever outlives the storage there,
-    // with the containers it was read out of where `keepfrom` (Bounds).
-    static Roots HeldAt(const Roots &at, bool keepfrom = false) {
+    // with the containers it was read out of where `keepfrom` (Bounds). A
+    // body nested in the holder's function reads it by this as by its name
+    // (NoteEnvRead).
+    Roots HeldAt(const Roots &at, bool keepfrom = false) {
         auto src = HolderSource(at);
-        if (src && src->heldholder) return src->heldholder->contents;
-        if (src && src->type && !src->isglobal && !IsRefOrSlice(src->type))
+        if (src && src->heldholder) src = src->heldholder;
+        else if (!src || !src->type || src->isglobal || IsRefOrSlice(src->type)) src = nullptr;
+        if (src) {
+            NoteEnvRead(src);
             return src->contents;
+        }
         if (!keepfrom) return Bounds(at);
         Roots r = at;
         r.Weaken();
