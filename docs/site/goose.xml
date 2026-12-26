@@ -13,7 +13,7 @@
       <item>let</item> <item>var</item> <item>extern</item> <item>const</item>
       <item>pad</item> <item>reusable</item> <item>if</item> <item>else</item>
       <item>while</item> <item>for</item> <item>in</item> <item>upto</item> <item>loop</item>
-      <item>block</item> <item>guard</item> <item>match</item> <item>return</item> <item>yield</item>
+      <item>block</item> <item>guard</item> <item>defer</item> <item>match</item> <item>return</item> <item>yield</item>
       <item>break</item> <item>continue</item> <item>as</item> <item>from</item>
       <item>fields</item> <item>variants</item> <item>types</item>
     </list>
@@ -52,10 +52,12 @@
         <keyword String="types" attribute="DataType"/>
         <keyword String="constants" attribute="Constant"/>
         <keyword String="builtins" attribute="BuiltIn"/>
-        <RegExpr String="0[xX][0-9a-fA-F]+(\.[0-9a-fA-F]+)?[pP][+-]?[0-9]+" attribute="Float"/>
-        <RegExpr String="0[xX][0-9a-fA-F]+" attribute="BaseN"/>
-        <RegExpr String="[0-9]+(\.[0-9]+([eE][+-]?[0-9]+)?|[eE][+-]?[0-9]+)" attribute="Float"/>
-        <RegExpr String="[0-9]+" attribute="DecVal"/>
+        <!-- Separators are allowed between digits only, including exponents.
+             A fractional dot requires a following digit, leaving '..' alone. -->
+        <RegExpr String="0[xX][0-9a-fA-F](_?[0-9a-fA-F])*(\.[0-9a-fA-F](_?[0-9a-fA-F])*)?[pP][+-]?[0-9](_?[0-9])*" attribute="Float"/>
+        <RegExpr String="0[xX][0-9a-fA-F](_?[0-9a-fA-F])*" attribute="BaseN"/>
+        <RegExpr String="[0-9](_?[0-9])*(\.[0-9](_?[0-9])*([eE][+-]?[0-9](_?[0-9])*)?|[eE][+-]?[0-9](_?[0-9])*)" attribute="Float"/>
+        <RegExpr String="[0-9](_?[0-9])*" attribute="DecVal"/>
         <RegExpr String="[A-Za-z_][A-Za-z0-9_]*(?=\s*\()" attribute="Function"/>
         <RegExpr String="[A-Z][A-Za-z0-9_]*" attribute="TypeName"/>
         <AnyChar String="{}()[]" attribute="Normal Text"/>
