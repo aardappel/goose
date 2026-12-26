@@ -949,7 +949,8 @@ struct CodeGen {
     // costs a load, an add and a store each instead of register arithmetic.
     // So a stack the function owns keeps its top in a local, and memory is
     // synchronized only where something else can observe it: across calls
-    // (which may be handed the stack) and at every function exit.
+    // (which may be handed the stack), where rendering follows a reference
+    // held in a value (RenderLoc), and at every function exit.
     //
     // The local pays for itself only where the stack actually grows, and
     // elsewhere it is a live pointer holding a register for nothing, so it is

@@ -1,0 +1,14 @@
+Held { [7, 0], 0 }
+Held { [7, 0, 1], 0 }
+Held { [7, 0, 1, 0], 1 }
+Held { [7, 0, 1, 0, 1], 1 }
+[Maybe { [1, 0] }, Maybe { null }]
+[Maybe { [1, 0, 1] }, Maybe { null }]
+Leaf { "abc" }
+Popped { [1, 2] }0Popped { [1, 2, 9] }
+Leaf { "abcc" }
+Popped { [1, 2] }1Popped { [1, 2, 9] }
+Leaf { "abccc" }
+Popped { [1, 2] }0Popped { [1, 2, 9] }
+Leaf { "abcccc" }
+Popped { [1, 2] }1Popped { [1, 2, 9] }

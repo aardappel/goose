@@ -133,6 +133,14 @@ inline void CodeGen::RenderLoc(Loc &out, Loc lv, TypeExpr *t, bool nested, Call 
         case TY_REF: {
             if (lv.t->kind != TY_REF) Fail(ln, "internal: reference render of a value");
             auto x = LoadLoc(lv, lv.t, ln);
+            // Which array the reference leads to is not known here: it may be
+            // one whose count this body keeps in a local (LenSlot), so the
+            // counts are brought up to date in memory, where it is read.
+            auto sync = [&] {
+                if (!IsResz(t->ref->sub) && !IsRoot(t->ref->sub)) return;
+                MarkFlush();
+                MarkReload();
+            };
             if (t->ref->optional) {
                 auto isnull = IsResz(t->ref->sub) ? cat("(", x, ").hdr == 0")
                                                         : cat("(", x, ") == NULL");
@@ -142,6 +150,7 @@ inline void CodeGen::RenderLoc(Loc &out, Loc lv, TypeExpr *t, bool nested, Call 
                 ind--;
                 L("} else {");
                 ind++;
+                sync();
                 Loc pl = lv;
                 DerefLoc(pl);
                 RenderLoc(out, pl, t->ref->sub, nested, c, ln);
@@ -149,6 +158,7 @@ inline void CodeGen::RenderLoc(Loc &out, Loc lv, TypeExpr *t, bool nested, Call 
                 L("}");
                 return;
             }
+            sync();
             DerefLoc(lv);
             RenderLoc(out, lv, t->ref->sub, nested, c, ln);
             return;
