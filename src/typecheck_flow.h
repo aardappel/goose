@@ -1926,6 +1926,9 @@ inline Val TypeCheck::CheckEarlyBlock(EarlyBlock *x, TypeExpr *expected, bool wa
     if (!wantvalue) return VoidVal();
     CheckBranchRoot(v, CurDepth(), x->body->tail, "block");
     if (sc.breaktype) CheckBranchRoot(sc.breakvalue, CurDepth(), x, "block");
+    // The tail exits the block with a value as `break E` does (§6.4).
+    if (sc.valuelessbreak && v.type && v.type->kind != TY_VOID)
+        Error(x, "this construct mixes valueless and valued breaks");
     Val r = sc.breaktype ? JoinBranches(v, v.type != nullptr, sc.breakvalue, true, x, wantvalue,
                                         onjoin) : v;
     if (!r.type) r.type = ast.voidtype;
