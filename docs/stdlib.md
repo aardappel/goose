@@ -1419,8 +1419,11 @@ fn days_in_month(y: i64, m: i64) -> i64
 fn date_ok(y: i64, m: i64, d: i64) -> bool
 fn days_from_civil(y: i64, m: i64, d: i64) -> i64
 fn civil_from_days(z: i64) -> i64, i64, i64
+fn weekday(z: i64) -> i64
 fn format_time(out: u8[>..]&, t: i64)
+fn format_time_ns(out: u8[>..]&, ns: i64)
 fn parse_time(s: const u8[:]) -> i64, bool
+fn parse_time_ns(s: const u8[:]) -> i64, bool
 ```
 
 The day conversions use the proleptic Gregorian calendar, where day 0 is
@@ -1428,12 +1431,19 @@ The day conversions use the proleptic Gregorian calendar, where day 0 is
 and negative years. `days_in_month` returns the length of a month, or 0
 for a month outside 1 through 12; `date_ok` checks whether the three
 fields form a valid date. `days_from_civil` aborts for an invalid date,
-so call `date_ok` first for untrusted fields. Both day conversions use
-ordinary `i64` arithmetic, which can overflow for extreme inputs.
+so call `date_ok` first for untrusted fields. `weekday` returns the day
+of the week for day `z`, from `0` (Sunday) through `6` (Saturday; day 0,
+1970-01-01, is `4`, Thursday), and works across the full `i64` range.
+`days_from_civil` and `civil_from_days` use ordinary `i64` arithmetic,
+which can overflow for extreme inputs.
 
 `format_time` appends `YYYY-MM-DDTHH:MM:SSZ` to the caller's builder.
 Its input is whole Unix seconds, in UTC years 0000 through 9999
-(inclusive); a timestamp outside this range aborts.
+(inclusive); a timestamp outside this range aborts. `format_time_ns`
+appends `YYYY-MM-DDTHH:MM:SS.nnnnnnnnnZ` for Unix nanoseconds, as
+returned by `os`'s `time_ns()`. Every `i64` nanosecond count falls within
+UTC years 1677 through 2262 (`1677-09-21T00:12:43.145224192Z` through
+`2262-04-11T23:47:16.854775807Z`), so `format_time_ns` never aborts.
 
 `parse_time` reads a whole RFC 3339 timestamp with `Z` (or `z`) or a
 numeric offset `+HH:MM` / `-HH:MM`, accepting `T`, `t` or a single space
@@ -1442,8 +1452,13 @@ whole Unix seconds in UTC and a trailing success flag. The written year
 must have four digits (0000 through 9999); invalid dates or malformed
 text return `0, false`, as do offsets that put the UTC timestamp outside
 the range of `format_time`. Thus every successful parse can be formatted.
+`parse_time_ns` accepts the same RFC 3339 syntax, scales up to nine
+fractional digits into nanoseconds (validating and truncating any digits
+beyond nine), and returns Unix nanoseconds in UTC; instants outside the
+`i64` nanosecond range return `0, false`.
 A possible leap second at 23:59:60 UTC on June 30 or December 31 maps to
-the preceding second, :59. The parser does
+the preceding second, :59 (preserving any fractional digits in
+`parse_time_ns`). The parser does
 not keep a historical leap-second table. There is no local time or named
 time zone conversion.
 
@@ -1457,6 +1472,15 @@ fn main() {
     var text: u8[>..] = [];
     time::format_time(text, t);
     print(text);                           // 2026-10-24T12:00:00Z
+
+    let ns, ns_ok = time::parse_time_ns("2026-10-24T14:30:00.25+02:30");
+    if !ns_ok { abort("invalid timestamp"); }
+    var ns_text: u8[>..] = [];
+    time::format_time_ns(ns_text, ns);
+    print(ns_text);                        // 2026-10-24T12:00:00.250000000Z
+
+    let day = time::days_from_civil(2026, 10, 24);
+    print(time::weekday(day));             // 6
 }
 ```
 
