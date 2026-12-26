@@ -197,8 +197,8 @@ fn each<K, V, F>(d: dictionary<K, V>&) {
 // caller's input. ends[id] is the exclusive end of the corresponding spelling;
 // storing only ends also handles empty keys. Treat all fields as bookkeeping.
 root struct string_interner {
-    bytes: u8[>..] = [],
-    ends: i64[>..] = [],
+    bytes: u8[>..]                      = [],
+    ends:  i64[>..]                     = [],
     index: dictionary<const u8[:], i64> = dictionary<const u8[:], i64> {},
 }
 
