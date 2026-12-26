@@ -2,8 +2,8 @@
 // sequence starts at head and wraps within slots (whose nonzero length is a
 // power of two). Treat head and slots as bookkeeping and count as read-only.
 struct deque<T> {
-    head: i64 = 0,
-    count: i64 = 0,
+    head:  i64     = 0,
+    count: i64     = 0,
     slots: T[>..<] = [],
 }
 
