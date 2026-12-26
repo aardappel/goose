@@ -2530,7 +2530,7 @@ struct Spmd {
         // The marked loop's own elements: every lane's is in the sequence,
         // and no other iteration's code reads or writes it.
         bool own = false;
-        bool lut16 = false;  // A masked byte index into an immutable 16-byte table.
+        bool lut16 = false;  // Byte indices into a fixed array of 16 bytes.
     };
 
     string LeafName(const Pl &pl, size_t i) {
@@ -2587,26 +2587,6 @@ struct Spmd {
         // which a blend under an empty mask leaves as it is.
         if (!m.empty()) L("if ((uint64_t)", pl.at, " >= (uint64_t)", len, ") ", pl.at, " = 0;");
         return pl;
-    }
-
-    // A direct const global of 16 bytes can be read as a whole even where
-    // no lane is on. A byte AND a literal 0..15 cannot select another byte.
-    // Only recognize this form, not a slice, a writable alias or an index
-    // whose range would depend on an assumption of the loop's entry test.
-    bool ByteLookup16(Index *ix) {
-        if (unit != 8) return false;
-        auto id = Is<Ident>(ix->obj);
-        if (!id || !id->vdef || !id->vdef->isglobal) return false;
-        auto t = id->vdef->type;
-        if (!t || !t->cq || t->kind != TY_ARRAY || t->arr->akind != A_FIXED ||
-            cg.ArrSize(t->arr) != 16 || !SameT(t->arr->sub, cg.ast.inttypes[IS_U8])) return false;
-        auto b = Is<Binary>(ix->idx);
-        if (!b || b->op != T_BITAND) return false;
-        auto it = cg.OperandT(ix->idx->exprtype);
-        if (!it || !SameT(it, cg.ast.inttypes[IS_U8])) return false;
-        auto mask = Is<IntLit>(b->right);
-        if (!mask) mask = Is<IntLit>(b->left);
-        return mask && mask->val >= 0 && mask->val <= 15;
     }
 
     // Register-width-specific instructions. The generated C already runs
@@ -2681,7 +2661,11 @@ struct Spmd {
                 Wider(ix->idx->line, "an index with no 32-bit bound");
         }
         pl.ix = NewV(pl.it, ToVec(iv, pl.it));
-        pl.lut16 = SameT(pl.it, cg.ast.inttypes[IS_U8]) && ByteLookup16(ix);
+        // A shuffle reads only the 16 bytes of this fixed array. The check below,
+        // or the proof that removed it, keeps every active lane in range.
+        auto u8t = cg.ast.inttypes[IS_U8];
+        pl.lut16 = unit == 8 && SameT(pl.it, u8t) && SameT(v.elem, u8t) &&
+                   IsArrayKind(lv.t, A_FIXED) && cg.ArrSize(lv.t->arr) == 16;
         if (pl.lut16) EmitByteLookup16();
         // The check BCE kept; under GOOSE_SPMD_RANGECHECK, every one.
         if (!ix->nobc || cg.spmdcheck)
