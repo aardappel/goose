@@ -5,6 +5,7 @@
 namespace maze;
 
 import std;
+import deque;
 import slice_pool;
 import bench;
 import helper;
@@ -198,9 +199,7 @@ struct PathNode { cell: Cell&, parent: i32 }
 fn bfs(s: MazeBFS&, start: Cell&, target: Cell&) -> (Cell&)[>..] {
     if start .== target { return [start]; }
 
-    // The queue's front is `head`: std has no deque.
-    var queue: i32[>..] = [];
-    var head = 0;
+    var queue = deque<i32> {};
     var visited_rows = slice_pool<bool> {};
     var visited: (bool[:])[>..] = [];
     for y in s.maze.h { visited.push(visited_rows.alloc_slice(s.maze.w)); }
@@ -208,11 +207,10 @@ fn bfs(s: MazeBFS&, start: Cell&, target: Cell&) -> (Cell&)[>..] {
 
     visited[start.y][start.x] = true;
     path.push(PathNode { cell: start, parent: -1 });
-    queue.push(0);
+    queue.push_back(0);
 
-    while head < queue.len {
-        let path_id = queue[head];
-        head++;
+    while queue.count != 0 {
+        let path_id = queue.pop_front();
         let cell .= path[path_id].cell;
 
         for &neighbor in cell.neighbors {
@@ -231,7 +229,7 @@ fn bfs(s: MazeBFS&, start: Cell&, target: Cell&) -> (Cell&)[>..] {
             if neighbor.kind.is_walkable() && !visited[neighbor.y][neighbor.x] {
                 visited[neighbor.y][neighbor.x] = true;
                 path.push(PathNode { cell: neighbor, parent: path_id });
-                queue.push((path.len - 1) as i32);
+                queue.push_back((path.len - 1) as i32);
             }
         }
     }

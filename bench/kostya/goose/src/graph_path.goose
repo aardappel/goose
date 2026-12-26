@@ -5,6 +5,7 @@
 namespace graph_path;
 
 import std;
+import deque;
 import slice_pool;
 import bench;
 import helper;
@@ -90,20 +91,16 @@ fn bfs_shortest_path(s: GraphPathBFS&, start: i32, target: i32) -> i64 {
     if start == target { return 0; }
     var visited: bool[>..] = [];
     visited.resize(s.base.graph.vertices, false);
-    // The queue's front is `head`: std has no deque, and the steps it has
-    // handed out stay in place until the search returns.
-    var queue: Step[>..] = [];
-    var head = 0;
+    var queue = deque<Step> {};
     visited[start] = true;
-    queue.push(Step { v: start, dist: 0 });
-    while head < queue.len {
-        let cur = queue[head];
-        head++;
+    queue.push_back(Step { v: start, dist: 0 });
+    while queue.count != 0 {
+        let cur = queue.pop_front();
         for neighbor in s.base.graph.adj[cur.v] {
             if neighbor == target { return cur.dist + 1; }
             if !visited[neighbor] {
                 visited[neighbor] = true;
-                queue.push(Step { v: neighbor, dist: cur.dist + 1 });
+                queue.push_back(Step { v: neighbor, dist: cur.dist + 1 });
             }
         }
     }
