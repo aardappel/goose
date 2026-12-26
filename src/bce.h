@@ -1228,14 +1228,13 @@ struct BCE {
     // CCAP, so the arithmetic below cannot leave the range the facts and the
     // machine agree on.
     Ival BoundsOf(const Term &t) {
-        if (!t.ok) return {};
+        if (!t.ok || t.off < -CCAP || t.off > CCAP) return {};
         if (t.b.kind == BK_ZERO) return Ival { true, t.off, t.off };
         auto up = Dist(t.b, Zero());   // b <= up.
-        if (up == INF) return {};
+        if (up > CCAP - t.off) return {};
         auto dn = Dist(Zero(), t.b);   // 0 <= b + dn, i.e. b >= -dn.
-        if (dn == INF) return {};
-        auto hi = SatAdd(up, t.off), lo = SatAdd(SatSub(0, dn), t.off);
-        if (hi == INF || lo == INF || hi > CCAP || lo < -CCAP) return {};
+        if (dn > CCAP + t.off) return {};
+        auto hi = up + t.off, lo = t.off - dn;
         if (lo > hi) return {};   // Contradictory facts prove nothing usable.
         return Ival { true, lo, hi };
     }
@@ -1953,14 +1952,13 @@ struct BCE {
             // Two moving operands: no difference term, but the intervals add.
             if (rt.b.kind != BK_ZERO)
                 return Derived(n, [&] { return IvalSumTerm(b, lt, rt); });
-            if (auto k = FoldedTerm(b->op, t, lt, rt); k.ok) return k;
+            if (lt.b.kind == BK_ZERO) return FoldedTerm(b->op, t, lt, rt);
             if (t->intstorage != IS_I64)
                 return Derived(n, [&] {
                     return NarrowStepTerm(t, lt, b->op == T_PLUS ? rt.off : SatSub(0, rt.off));
                 });
             auto off = b->op == T_PLUS ? SatAdd(lt.off, rt.off) : SatSub(lt.off, rt.off);
-            if (off == INF) return {};
-            if (lt.b.kind != BK_ZERO && !SmallOff(off)) return {};
+            if (!SmallOff(off)) return {};
             return Term { true, lt.b, off };
         }
         if (auto b = Is<Binary>(n); b && b->op == T_MUL)
@@ -2256,7 +2254,7 @@ struct BCE {
         if (!MachineInt(OpType(b))) return false;
         auto lt = TermOf(b->left), rt = TermOf(b->right);
         return lt.ok && rt.ok && CmpAdmissible(lt) && CmpAdmissible(rt) &&
-               Query(Zero(), rt.b, rt.off) && Query(rt.b, lt.b, SatSub(lt.off, rt.off));
+               Query(Zero(), rt.b, rt.off) && Query(rt.b, lt.b, lt.off - rt.off);
     }
 
     // A signed `/`, `%` or `>>` whose left operand is nonnegative, by a
@@ -2307,7 +2305,7 @@ struct BCE {
     // facts show the i64 addition that formed it cannot have wrapped (offsets
     // on a moving base are only ever formed at i64, see TermOf).
     bool CmpAdmissible(const Term &t) {
-        if (!t.ok) return false;
+        if (!t.ok || t.off <= -CCAP || t.off >= CCAP) return false;
         if (t.b.kind == BK_ZERO || t.b.kind == BK_LEN || t.off == 0) return true;
         return NoWrap(t, IS_I64);
     }
@@ -4429,7 +4427,9 @@ struct BCE {
         Term lt, rt;
         if (!CmpTerms(b, truth, op, lt, rt)) return false;
         auto le = [&](const Term &x, const Term &y, int64_t d) {   // x <= y + d.
-            return Query(x.b, y.b, SatAdd(SatSub(y.off, x.off), d));
+            // Weakening a bound at -CCAP is sound when stating it, but
+            // not when asking for it. CmpTerms leaves room for the difference.
+            return Query(x.b, y.b, y.off - x.off + d);
         };
         switch (op) {
             case T_LT:   return le(lt, rt, -1);
