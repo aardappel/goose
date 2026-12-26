@@ -2853,8 +2853,10 @@ inline void TypeCheck::CheckDefers() {
                             work.pop_back();
                             for (auto c : x->components)
                                 if (c && seen.insert(c).second) work.push_back(c);
-                            auto &r = x->type && IsRefOrSlice(x->type) ? (const Roots &)x->ref
-                                                                       : x->contents;
+                            // A root struct's field is never bound: its
+                            // contents say where its own reference points.
+                            auto bound = x->type && IsRefOrSlice(x->type) && !x->componentowner;
+                            auto &r = bound ? (const Roots &)x->ref : x->contents;
                             for (auto &a : r.alts) {
                                 if (!a.root) continue;
                                 auto owner = a.root->componentowner ? a.root->componentowner
