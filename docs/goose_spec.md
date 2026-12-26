@@ -3798,8 +3798,9 @@ The optional string names its C symbol; otherwise the function's leaf name is
 used. Exported functions must be top-level, non-generic, have explicit
 parameter types, and have at most one explicitly typed return value. Default
 arguments, `return ... from`, reusable-pool parameters, and string-builder
-parameters are not supported at the C boundary. Parameters otherwise use the
-same fixed-size C shapes as §7.10.
+parameters are not supported at the C boundary. A function the export calls
+may use `return ... from` only where the target's call is within the export's
+own. Parameters otherwise use the same fixed-size C shapes as §7.10.
 
 A C caller must respect the storage types and the `distinct` promises of
 §7.1. In particular, it must not pass a byte view of another argument's

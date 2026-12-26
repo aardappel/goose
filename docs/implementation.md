@@ -3586,10 +3586,12 @@ the overload set) and is the innermost frame whose function is in that
 set. Every specialization in between records the target in `needs`, and
 every path by which a specialization was later reused (`neededges`) is
 re-validated against it (`ValidateNeeds`, `AddNeed`). A `thread_fn`'s body
-is a root (`CheckSpawned`), so no path goes through a spawn. A long-distance
-return from a named function may carry only references rooted at globals
-or static data. This is more conservative than the spec's "rooted at or
-above the target's frame" (TODO 0d).
+is a root (`CheckSpawned`), so no path goes through a spawn. An export
+whose specialization needs a target is refused (`CheckExport`), since a
+call from C has none. A long-distance return from a named function may
+carry only references rooted at globals or static data. This is more
+conservative than the spec's "rooted at or above the target's frame"
+(TODO 0d).
 
 A return from a function value's body, plain or `from`, gives the target
 what returning out of each call it leaves would give, in turn

@@ -4987,10 +4987,11 @@ runs under the in-process backend with no C toolchain installed. Spec
 C wrapper under the function's name, or the string given. The function
 must be top-level and non-generic, with explicit parameter types and at
 most one typed result. Defaults, `return … from`, pool parameters and
-builders are not supported at the boundary. Scalars and flat fixed-size
-values are returned by value, and a `const u8[:]` result comes back as a
-pointer plus an extra `int64_t *` length parameter (the bytes are not
-NUL-terminated).
+builders are not supported at the boundary, and neither is calling a
+function whose `return … from` would leave the export. Scalars and flat
+fixed-size values are returned by value, and a `const u8[:]` result comes
+back as a pointer plus an extra `int64_t *` length parameter (the bytes are
+not NUL-terminated).
 
 ```goose
 export fn hello_world() -> const u8[:] { return "Hello, world!" }

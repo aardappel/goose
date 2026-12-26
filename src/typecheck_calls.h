@@ -3227,6 +3227,8 @@ inline void TypeCheck::CheckExport(SFunction *sf) {
     set<string_view> names = { sf->name };
     auto foreign = false;
     if (sf->body) ScanForeignFrom(sf->body, names, foreign);
+    // Or one in a function it calls, checked inside a Goose call of the target.
+    for (auto sp : sf->specs) foreign = foreign || !sp->needs.empty();
     if (foreign) fail("cannot use return ... from across the C boundary");
     if (sf->specs.size() != 1)
         fail("could not resolve one concrete function signature");
