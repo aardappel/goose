@@ -62,6 +62,7 @@
 #include "lsp_rpc.h"
 #include "lsp_analysis.h"
 #include "lsp_workspace.h"
+#include "lsp_shader.h"
 #include "lsp_features.h"
 #include "lsp_editing.h"
 #include "lsp_hover_builtin.h"

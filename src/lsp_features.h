@@ -1369,11 +1369,12 @@ inline bool WorkspaceSymbols(Workspace &ws, const Json &params, JsonOut &j) {
 // The legend the server declares: token types by index, modifiers by bit.
 inline const char *const SEMANTIC_TYPES[] = {
     "namespace", "type", "struct", "enum", "enumMember", "typeParameter", "parameter", "variable",
-    "property", "function", "method"
+    "property", "function", "method", "keyword", "comment", "string", "number", "macro", "operator"
 };
 enum SemanticType {
     ST_NAMESPACE, ST_TYPE, ST_STRUCT, ST_ENUM, ST_ENUMMEMBER, ST_TYPEPARAMETER, ST_PARAMETER,
-    ST_VARIABLE, ST_PROPERTY, ST_FUNCTION, ST_METHOD
+    ST_VARIABLE, ST_PROPERTY, ST_FUNCTION, ST_METHOD, ST_KEYWORD, ST_COMMENT, ST_STRING,
+    ST_NUMBER, ST_MACRO, ST_OPERATOR
 };
 inline const char *const SEMANTIC_MODIFIERS[] = { "declaration", "readonly", "defaultLibrary" };
 enum SemanticModifier { SM_DECLARATION = 1, SM_READONLY = 2, SM_DEFAULTLIBRARY = 4 };
@@ -1463,28 +1464,251 @@ inline int SemanticTokenOf(const Located &loc, const Occurrence &occ, int &modif
     return -1;
 }
 
+// A semantic token in protocol coordinates, collected before the delta
+// encoding so the occurrence tokens and the GLSL ones can be sorted together.
+struct FileSemanticToken {
+    int64_t line = 0, character = 0, length = 0;
+    int type = 0, modifiers = 0;
+};
+
+inline void AddFileSemanticToken(vector<FileSemanticToken> &out, const TextIndex &text,
+                                 size_t start, size_t end, int type, int modifiers) {
+    if (start >= end || end > text.text.size()) return;
+    auto [line, character] = text.PositionOf(start);
+    auto ltext = text.LineText(line);
+    auto startbyte = start - text.linestarts[(size_t)line];
+    auto length = ProtocolCol(ltext, startbyte + (end - start)) - character;
+    if (length <= 0) return;
+    out.push_back({ line, character, length, type, modifiers });
+}
+
+// A token may cover several lines (a GLSL block comment); LSP semantic tokens
+// are single-line, so split it at the line ends.
+inline void AddShaderSemanticToken(vector<FileSemanticToken> &out, const TextIndex &text,
+                                   size_t start, size_t end, int type, int modifiers) {
+    while (start < end) {
+        auto line = text.LineOf(start);
+        auto lineend = text.linestarts[(size_t)line] + text.LineText(line).size();
+        if (start >= lineend) {
+            if (line + 1 >= text.Lines()) break;
+            start = text.linestarts[(size_t)line + 1];
+            continue;
+        }
+        auto segend = min(end, lineend);
+        AddFileSemanticToken(out, text, start, segend, type, modifiers);
+        if (segend >= end) break;
+        if (line + 1 >= text.Lines()) break;
+        start = text.linestarts[(size_t)line + 1];
+    }
+}
+
+// The source bytes of a normal Goose string, after its escapes, with the
+// source offset of each decoded byte boundary. Raw """ strings need no map.
+inline void DecodeGooseString(string_view raw, size_t base, string &out, vector<size_t> &bounds) {
+    out.clear();
+    out.reserve(raw.size());
+    bounds.clear();
+    bounds.reserve(raw.size() + 1);
+    bounds.push_back(base);
+    for (size_t i = 0; i < raw.size();) {
+        auto c = raw[i++];
+        if (c == '\\' && i < raw.size()) {
+            auto e = raw[i++];
+            auto hex = [](char h) { return h <= '9' ? h - '0' : (h | 0x20) - 'a' + 10; };
+            if (e == 'x' && i + 1 < raw.size() && isxdigit((uint8_t)raw[i]) &&
+                isxdigit((uint8_t)raw[i + 1])) {
+                out += (char)(hex(raw[i]) * 16 + hex(raw[i + 1]));
+                i += 2;
+            } else {
+                switch (e) {
+                    case 'n': out += '\n'; break;
+                    case 't': out += '\t'; break;
+                    case 'r': out += '\r'; break;
+                    case '0': out += '\0'; break;
+                    default: out += e; break;
+                }
+            }
+        } else {
+            out += c;
+        }
+        bounds.push_back(base + i);
+    }
+}
+
+inline bool ShaderSemanticType(ShaderTokenKind kind, int &type, int &modifiers) {
+    modifiers = 0;
+    switch (kind) {
+        case SH_KEYWORD: type = ST_KEYWORD; return true;
+        case SH_TYPE: type = ST_TYPE; return true;
+        case SH_TYPE_BUILTIN: type = ST_TYPE; modifiers = SM_DEFAULTLIBRARY; return true;
+        case SH_FUNCTION: type = ST_FUNCTION; return true;
+        case SH_FUNCTION_BUILTIN:
+            type = ST_FUNCTION;
+            modifiers = SM_DEFAULTLIBRARY;
+            return true;
+        case SH_VARIABLE: type = ST_VARIABLE; return true;
+        case SH_PROPERTY: type = ST_PROPERTY; return true;
+        case SH_NUMBER: type = ST_NUMBER; return true;
+        case SH_COMMENT: type = ST_COMMENT; return true;
+        case SH_STRING: type = ST_STRING; return true;
+        case SH_PREPROC: case SH_MACRO: type = ST_MACRO; return true;
+        case SH_OPERATOR: type = ST_OPERATOR; return true;
+        default: return false;
+    }
+}
+
+// The literal initializer of a string variable, when the declaration has one
+// directly. A chain through another name is not followed.
+inline const StrLit *ShaderStringInit(const VarDecl *decl, const VarDef *vd, string_view name) {
+    if (!decl || decl->isvar) return nullptr;
+    size_t index = decl->names.size();
+    if (vd)
+        for (size_t i = 0; i < decl->defs.size() && i < decl->names.size(); i++)
+            if (decl->defs[i] == vd) {
+                index = i;
+                break;
+            }
+    if (index >= decl->names.size())
+        for (size_t i = 0; i < decl->names.size(); i++)
+            if (decl->names[i] == name) {
+                index = i;
+                break;
+            }
+    if (index >= decl->names.size()) return nullptr;
+    if (decl->inits.size() == decl->names.size()) return Is<StrLit>(decl->inits[index]);
+    if (decl->names.size() == 1 && decl->inits.size() == 1) return Is<StrLit>(decl->inits[0]);
+    return nullptr;
+}
+
+// The string literal a variable passed to embed_shader names, when its
+// declaration initializes it with one directly. Both a global and a local
+// declaration count; the language's checker currently takes only globals,
+// but the local source is still colored while that error is reported.
+inline const StrLit *ShaderVariableLiteral(const Located &loc, const Ident *id, size_t offset) {
+    auto &an = *loc.an;
+    auto &ast = *an.ast;
+    if (auto resolved = an.Find(id, [](const Node *n) {
+            auto x = Is<Ident>(n);
+            return x && x->vdef;
+        })) {
+        auto vd = Is<Ident>(resolved)->vdef;
+        if (auto lit = ShaderStringInit(an.VarDeclOf(vd), vd, id->name)) return lit;
+    }
+    for (auto sf : FunctionsAround(an, *loc.fi, offset)) {
+        if (!sf->body) continue;
+        const StrLit *found = nullptr;
+        size_t best = 0;
+        function<void(Node *)> walk = [&](Node *n) {
+            if (!n) return;
+            if (auto decl = Is<VarDecl>(n); decl && !decl->isvar) {
+                auto [s, e] = ExtentIn(*loc.fi, decl->line, decl->end);
+                if (s >= 0 && (size_t)s < offset && (!found || (size_t)s > best))
+                    for (size_t i = 0; i < decl->names.size(); i++)
+                        if (decl->names[i] == id->name) {
+                            if (auto lit = ShaderStringInit(decl, nullptr, id->name)) {
+                                found = lit;
+                                best = (size_t)s;
+                            }
+                            break;
+                        }
+            }
+            n->Children(walk);
+        };
+        walk(sf->body);
+        if (found) return found;
+    }
+    if (auto decl = ast.LookupGlobal(id->name, id->ns))
+        if (auto lit = ShaderStringInit(decl, nullptr, id->name)) return lit;
+    return nullptr;
+}
+
+// The GLSL tokens inside the string arguments of the file's embed_shader
+// calls, whether written at the call or through a variable whose initializer
+// is a string literal. The one-argument file form is not source and is left
+// alone.
+inline void ShaderSemanticTokens(const Located &loc, vector<FileSemanticToken> &out) {
+    auto &an = *loc.an;
+    auto &f = *loc.fi;
+    auto &text = f.text.text;
+    set<size_t> seen_literals;
+    auto highlight = [&](const StrLit *lit) {
+        auto [s64, e64] = ExtentIn(f, lit->line, lit->end);
+        if (s64 < 0) return;
+        auto s = (size_t)s64, e = (size_t)e64;
+        if (e < s + 2 || e > text.size() || !seen_literals.insert(s).second) return;
+        auto raw = string_view(text).substr(s, e - s);
+        if (raw.front() != '"') return;
+        vector<ShaderToken> tokens;
+        if (raw.size() >= 6 && raw.substr(0, 3) == "\"\"\"" &&
+            raw.substr(raw.size() - 3) == "\"\"\"") {
+            TokenizeShader(raw.substr(3, raw.size() - 6), tokens);
+            for (auto &tok : tokens) {
+                int type, modifiers;
+                if (!ShaderSemanticType(tok.kind, type, modifiers)) continue;
+                AddShaderSemanticToken(out, f.text, s + 3 + tok.start, s + 3 + tok.end, type, modifiers);
+            }
+        } else if (raw.back() == '"') {
+            string decoded;
+            vector<size_t> bounds;
+            DecodeGooseString(raw.substr(1, raw.size() - 2), s + 1, decoded, bounds);
+            TokenizeShader(decoded, tokens);
+            for (auto &tok : tokens) {
+                int type, modifiers;
+                if (!ShaderSemanticType(tok.kind, type, modifiers)) continue;
+                AddShaderSemanticToken(out, f.text, bounds[tok.start], bounds[tok.end], type, modifiers);
+            }
+        }
+    };
+    for (auto &span : f.calls) {
+        if (!span.call) continue;
+        auto id = Is<Ident>(span.call->callee);
+        if (!id || LeafOf(id->name) != "embed_shader") continue;
+        auto resolved = an.Find(span.call, [](const Node *n) {
+            auto c = Is<Call>(n);
+            return c && c->builtin == B_EMBED_SHADER;
+        });
+        if (!resolved) continue;
+        auto &c = *span.call;
+        if (c.args.size() < 2) continue;
+        for (size_t i = 1; i < c.args.size(); i++) {
+            const StrLit *lit = Is<StrLit>(c.args[i]);
+            if (!lit)
+                if (auto var = Is<Ident>(c.args[i])) {
+                    auto [s, e] = ExtentIn(f, var->line, var->end);
+                    if (s >= 0) lit = ShaderVariableLiteral(loc, var, (size_t)s);
+                }
+            if (!lit) continue;
+            highlight(lit);
+        }
+    }
+}
+
 inline bool SemanticTokens(Workspace &ws, const Json &params, JsonOut &j) {
     Located loc;
     if (!Locate(ws, params, loc, false)) return false;
     auto &f = *loc.fi;
-    j.BeginObject();
-    j.Key("data");
-    j.BeginArray();
-    int64_t lastline = 0, lastchar = 0;
+    vector<FileSemanticToken> tokens;
     for (auto &occ : f.occs) {
         int modifiers;
         auto type = SemanticTokenOf(loc, occ, modifiers);
         if (type < 0) continue;
-        auto [line, character] = f.text.PositionOf(occ.start);
-        auto ltext = f.text.LineText(line);
-        auto startbyte = occ.start - f.text.linestarts[(size_t)line];
-        auto length = ProtocolCol(ltext, startbyte + occ.len) - character;
-        if (length <= 0) continue;
+        AddFileSemanticToken(tokens, f.text, occ.start, occ.start + occ.len, type, modifiers);
+    }
+    ShaderSemanticTokens(loc, tokens);
+    stable_sort(tokens.begin(), tokens.end(), [](const FileSemanticToken &a, const FileSemanticToken &b) {
+        return a.line != b.line ? a.line < b.line : a.character < b.character;
+    });
+    j.BeginObject();
+    j.Key("data");
+    j.BeginArray();
+    int64_t lastline = 0, lastchar = 0;
+    for (auto &t : tokens) {
+        auto line = t.line, character = t.character;
         j.Int(line - lastline);
         j.Int(line == lastline ? character - lastchar : character);
-        j.Int(length);
-        j.Int(type);
-        j.Int(modifiers);
+        j.Int(t.length);
+        j.Int(t.type);
+        j.Int(t.modifiers);
         lastline = line;
         lastchar = character;
     }

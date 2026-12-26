@@ -28,6 +28,7 @@ add_executable(goose
     src/lsp_rpc.h
     src/lsp_analysis.h
     src/lsp_workspace.h
+    src/lsp_shader.h
     src/lsp_features.h
     src/lsp_editing.h
     src/lsp_hover_builtin.h
