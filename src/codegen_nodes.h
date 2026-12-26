@@ -1031,6 +1031,10 @@ inline void Assign::CgStmt(CodeGen &cg) {
     // (TypeCheck::CheckSuspension), independently of the target itself.
     if (op != T_ASSIGN) {
         assert(lv.val);
+        if (cg.IsVoidT(rhs->exprtype)) {   // It cannot complete (§7.3).
+            cg.GenAny(rhs, Dst {});
+            return;
+        }
         auto old = cg.HasStmts(rhs) ? cg.Snapshot(lv.t, lv.s) : lv.s;
         if (coroold) cg.vnames[coroold] = old;
         if (lv.t->kind == TY_STRUCT || lv.t->kind == TY_ARRAY) {

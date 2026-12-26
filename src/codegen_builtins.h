@@ -51,6 +51,17 @@ inline string CodeGen::LenCast(const Loc &lv) {
 inline vector<string> CodeGen::EmitBuiltin(Call *c, Dst d0) {
     auto an = c->ArgNodes();
     auto ln = c->line;
+    // An element or fill value that cannot complete (§7.3) ends the call: a
+    // result something is written to use is a zero that nothing reads.
+    if (an.size() > 1 && IsVoidT(an.back()->exprtype)) {
+        RecvLoc(an[0]);
+        for (size_t i = 1; i + 1 < an.size(); i++) GenPure(an[i]);
+        GenAny(an.back(), Dst {});
+        if (c->rettypes.empty()) return {};
+        auto t = T();
+        FixedLocal(c->rettypes[0], t, "{0}");
+        return { t };
+    }
     switch ((BuiltinKind)c->builtin) {
         case B_PRINT: {
             // The whole line, newline included, is rendered before any of
