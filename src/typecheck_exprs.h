@@ -1681,9 +1681,6 @@ inline string TypeCheck::ConstStr(const Val &v) {
     return v.uns ? cat((uint64_t)v.ival) : cat(v.ival);
 }
 
-// Conditions: bool, or an optional (§3.8 truthiness + narrowing). Plain
-// references decay (a bool& condition reads its pointee); an already
-// narrowed optional stays a valid (trivially true) test.
 // A conjunct of a `requires` clause (§7.17), checked as the condition it is:
 // a comparison of what the bounds analysis reads at every call (BCE::TermOf,
 // BCE::LenTermOf), so that a caller that keeps to it can be shown to.
@@ -1744,6 +1741,9 @@ inline void TypeCheck::CheckRequirement(const Requirement *req, Node *cond) {
     }
 }
 
+// Conditions: bool, or an optional (§3.8 truthiness + narrowing). Plain
+// references decay (a bool& condition reads its pointee); an already
+// narrowed optional stays a valid (trivially true) test.
 inline Val TypeCheck::CheckCond(Node *&n) {
     DestScope ds(*this, Dest {});
     FlagScope rs(inreturn, false);

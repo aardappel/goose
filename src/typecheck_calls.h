@@ -76,6 +76,8 @@ inline Val TypeCheck::CheckCall(Call *c, TypeExpr *expected) {
     Saved<bool> forward(callforwarding, c == multidestnode);
     DestScope ds(*this, Dest {});
     SlotScope ss(*this, false);
+    // A clause is a built-in check even where the program overloads assert.
+    if (c->req) return CheckBuiltin(c, *LookupBuiltin("assert"), c->args, nullptr);
     // A coroutine's call, restated by an earlier check of it (CheckCoroCall).
     if (c->lowered) {
         auto lit = Is<StructLit>(Is<VarDecl>(c->lowered->stmts[0])->inits[0]);
