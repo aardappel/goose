@@ -108,8 +108,38 @@ static void gs_jit_walk_here(const char *fmt, ...) {
 static void gs_jit_trace(void) {
     if (gs_jit_walk) gs_jit_walk_here("");
 }
+/* TinyCC's in-memory runner cannot place thread-local storage, so a
+   threaded JIT unit keeps its thread-local state here, where the host
+   compiler does, and reaches it through gs_jit_tls() or, on x86-64 Linux,
+   inline at a fixed offset from %fs. The runtime's three (gs_jit_tls_t)
+   come first; the generated code's own (gs_unit_tls_t, which the code
+   generator gathers) start at GS_JIT_TLS_UNIT. Both sizes must match
+   src/runtime/runtime.h. */
+#define GS_JIT_TLS_SIZE 65536
+#ifdef _MSC_VER
+#define GS_JIT_TLS_ALIGN __declspec(align(64))
+#else
+#define GS_JIT_TLS_ALIGN __attribute__((aligned(64)))
+#endif
+static GS_TLS GS_JIT_TLS_ALIGN char gs_jit_tls_block[GS_JIT_TLS_SIZE];
+static void *gs_jit_tls(void) { return gs_jit_tls_block; }
+
+long goose_jit_tls_offset(void) {
+#if defined(__x86_64__) && defined(__linux__)
+    /* goose is the main executable, so its TLS is in the static block at
+       the same offset from the thread pointer in every thread. %fs:0 holds
+       the thread pointer itself (the TCB's self pointer). */
+    char *tp;
+    __asm__("mov %%fs:0, %0" : "=r"(tp));
+    return (long)(gs_jit_tls_block - tp);
+#else
+    return -1;
+#endif
+}
+
 #define GS_JIT_SYMBOL(f) { #f, (const void *)f },
 static const GooseJitSymbol gs_jit_symbols[] = {
+    GS_JIT_SYMBOL(gs_jit_tls)
 #include "jit_symbols.inc"
     GS_JIT_SYMBOL(memcpy)
     GS_JIT_SYMBOL(memmove)
@@ -193,6 +223,13 @@ static const GooseJitSymbol gs_jit_symbols[] = {
 #undef GS_JIT_SYMBOL
 
 const GooseJitSymbol *goose_jit_symbols(void) { return gs_jit_symbols; }
+
+int goose_jit_spawned(void) {
+    gs_mutex_lock(&gs_threads_mutex);
+    int spawned = gs_numthreads > 0;
+    gs_mutex_unlock(&gs_threads_mutex);
+    return spawned;
+}
 
 int goose_jit_run(int (*entry)(int, char **), void (*cleanup)(void),
                   int argc, char **argv, const char *resource_dir, void *walk) {

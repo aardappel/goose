@@ -605,8 +605,9 @@ the plumbing for the same purpose; `--<m>-link` becomes a thin alias for
 
 `goose run` does the same up to step 2; then the program is compiled
 in-process and the packages' JIT libraries are loaded (§5.3). A `thread_fn`
-program still needs `build` (TinyCC cannot place thread-local storage in
-memory; this is unchanged).
+program runs too: TinyCC cannot place thread-local storage in memory, so
+the compiler hosts the program's per-thread state
+([jit_threads.md](jit_threads.md)).
 
 ### 6.5 `embed_file`
 

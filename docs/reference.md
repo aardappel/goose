@@ -4571,8 +4571,9 @@ waits for it. Queued messages outlive their sender. Workers still running
 when `main` returns are killed. A global that is not flat is an error in
 any function a `thread_fn` reaches, unless it is a `let` whose references
 all lead to static data, as a string literal's do. Programs with threads
-need a real C compiler (`goose build`), since the in-process TinyCC
-backend cannot place thread-local storage. Spec §11.2.
+also run in-process: the TinyCC backend cannot place thread-local storage,
+so the compiler hosts each worker's per-thread state for it
+(`docs/design/jit_threads.md`). Spec §11.2.
 
 ### Contained workers
 

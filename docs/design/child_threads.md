@@ -421,9 +421,9 @@ already.
 
 ### 2.6 Backends without threads run the loop
 
-"Programs with threads need a real C compiler (`goose build`), since the
-in-process TinyCC backend cannot place thread-local storage"
-([reference §22](../reference.md#22-threads)). Neither `par` nor `simd`
+Workers run under the in-process TinyCC backend through a per-thread area
+the compiler hosts ([jit_threads.md](jit_threads.md)), but no pool is
+built there. Neither `par` nor `simd`
 has a meaning of its own, so under TinyCC and wasm a loop marked with
 either runs as the plain loop, iteration by iteration on the calling
 thread, and in any build `GOOSE_THREADS=1` does the same to every `par`;
@@ -2111,8 +2111,9 @@ is that it is the loop.
   default; Goose's workers are not nested but sibling programs, which is
   the harder case, and a measurement on a thread-per-core server that also
   forks is the way to decide.
-* **A pool under TinyCC.** The runtime object could own the pool and the
-  thread-local state the JIT cannot place, so that `goose run` also
+* **A pool under TinyCC.** The runtime object could own the pool, and the
+  JIT's hosted per-thread area ([jit_threads.md](jit_threads.md)) now holds
+  the thread-local state TinyCC cannot place, so that `goose run` also
   parallelizes. Sequential is correct and simpler; speed in the JIT is not
   what it is for.
 * **Float reductions** with a fixed tree over a fixed chunk count, as

@@ -2223,7 +2223,7 @@ fn main() { if k == 0 { print(wrap().b); } else { print(second().d.len, start.b)
             wrong.append("ignore and discard: not the same C, so keeping them apart tests nothing")
         caught = re.findall(r"\bgs_rf == (\d+)\)", text)
         thrown = set(re.findall(r"\bgs_rf = ([1-9]\d*);", text))
-        declared = set(re.findall(r"^static GS_TLS [^\n]*\bgs_lret_(\d+)_0;$", text, re.MULTILINE))
+        declared = set(re.findall(r"^#define gs_lret_(\d+)_0 \(GS_UNIT_TLS->", text, re.MULTILINE))
         if len(caught) != 3 or len(set(caught)) != 3:
             wrong.append(f"targets caught: {caught}, want 3 distinct")
         if not thrown or not thrown <= set(caught) or declared != set(caught):

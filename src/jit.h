@@ -188,6 +188,14 @@ inline int RunJit(TCCState *s, const string &progname, const vector<string> &pro
     auto walk = tcc_get_symbol(s, "_tcc_backtrace");
     auto code = goose_jit_run(entry, cleanup, (int)argv.size() - 1, argv.data(),
                               resource_dir.c_str(), walk);
+    // A worker the program never waited for may still be running the code
+    // tcc_delete would free, and touching what the compiler tears down next.
+    // A built executable's exit ends such workers with the process; do the
+    // same, without the compiler's own teardown.
+    if (goose_jit_spawned()) {
+        fflush(nullptr);
+        std::_Exit(code);
+    }
     tcc_delete(s);
     return code;
 }
