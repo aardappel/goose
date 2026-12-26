@@ -2531,6 +2531,7 @@ struct Spmd {
         // The marked loop's own elements: every lane's is in the sequence,
         // and no other iteration's code reads or writes it.
         bool own = false;
+        bool lut16 = false;  // Byte indices into a fixed array of 16 bytes.
     };
 
     string LeafName(const Pl &pl, size_t i) {
@@ -2589,6 +2590,39 @@ struct Spmd {
         return pl;
     }
 
+    // Register-width-specific instructions. The generated C already runs
+    // at the corresponding SIMD target inside each dispatched version.
+    // The 128-bit baseline and non-x86 targets retain the ordinary gather.
+    void EmitByteLookup16() {
+        if (cg.spmdlut16) return;
+        cg.spmdlut16 = true;
+        Append(cg.protos, R"GS(
+#if GS_SPMD
+#if defined(__x86_64__) || defined(_M_X64)
+#include <immintrin.h>
+/* The intrinsic backend's byte vectors already are __m256i / __m512i.
+   Native MSVC does not allow C casts to these aggregate types. Only
+   the vector-extension backend needs to reinterpret the register. */
+#if GS_SPMD_INTRIN
+#define GS_VLUT16_AS(T, x) (x)
+#else
+#define GS_VLUT16_AS(T, x) ((T)(x))
+#endif
+#define GS_VLUT16_256(p, n, i, m) \
+    GS_VLUT16_AS(GS_V(u8, 8), _mm256_shuffle_epi8(_mm256_broadcastsi128_si256( \
+        _mm_loadu_si128((const __m128i *)(const void *)(p))), GS_VLUT16_AS(__m256i, i)))
+#define GS_VLUT16_512(p, n, i, m) \
+    GS_VLUT16_AS(GS_V(u8, 8), _mm512_shuffle_epi8(_mm512_broadcast_i32x4( \
+        _mm_loadu_si128((const __m128i *)(const void *)(p))), GS_VLUT16_AS(__m512i, i)))
+#define GS_VLUT16_128(p, n, i, m) gs_vgather(u8, 8, p, n, u8, i, m)
+#define gs_vlut16(p, n, i, m) GS_CAT(GS_VLUT16_, GS_VBITS)(p, n, i, m)
+#else
+#define gs_vlut16(p, n, i, m) gs_vgather(u8, 8, p, n, u8, i, m)
+#endif
+#endif
+)GS");
+    }
+
     // Elements of an array in memory: a pointer to element 0 and the length,
     // then the index and the bounds check BCE kept, as the scalar code
     // orders them.
@@ -2628,6 +2662,12 @@ struct Spmd {
                 Wider(ix->idx->line, "an index with no 32-bit bound");
         }
         pl.ix = NewV(pl.it, ToVec(iv, pl.it));
+        // A shuffle reads only the 16 bytes of this fixed array. The check below,
+        // or the proof that removed it, keeps every active lane in range.
+        auto u8t = cg.ast.inttypes[IS_U8];
+        pl.lut16 = unit == 8 && SameT(pl.it, u8t) && SameT(v.elem, u8t) &&
+                   IsArrayKind(lv.t, A_FIXED) && cg.ArrSize(lv.t->arr) == 16;
+        if (pl.lut16) EmitByteLookup16();
         // The check BCE kept; under GOOSE_SPMD_RANGECHECK, every one.
         if (!ix->nobc || cg.spmdcheck)
             L("gs_vidx(", TN(pl.it), ", ", U, ", ", pl.ix, ", ", pl.n, ", ", All(m), ", ", cg.LocArgs(ix->line, AB_INDEX), ");");
@@ -2654,7 +2694,9 @@ struct Spmd {
             auto so = path.empty() ? string()
                                    : cat("sizeof(", ect, "), offsetof(", ect, ", ", path.substr(1), ")");
             string x;
-            if (pl.k == Pl::GATHER)
+            if (pl.k == Pl::GATHER && pl.lut16)
+                x = cat("gs_vlut16(", pl.p, ", ", pl.n, ", ", pl.ix, ", ", All(m), ")");
+            else if (pl.k == Pl::GATHER)
                 x = path.empty() ? cat("gs_vgather(", TN(mt), ", ", U, ", ", pl.p, ", ", pl.n, ", ", TN(pl.it),
                                        ", ", pl.ix, ", ", All(m), ")")
                                  : cat("gs_vgatherf(", TN(mt), ", ", U, ", ", pl.p, ", ", pl.n, ", ", so, ", ",

@@ -1657,7 +1657,7 @@ struct CodeGen {
     // lowered, and GOOSE_SPMD_GUARD=1 tests every arm of a varying `if` for a
     // lane before running it, the short ones included, to measure what that
     // costs.
-    bool spmdon = true, spmdreport = false, spmdguard = false, spmdgather = false;
+    bool spmdon = true, spmdreport = false, spmdguard = false, spmdgather = false, spmdlut16 = false;
     // GOOSE_SPMD_RANGES=0 computes every 64-bit integer of a lowered loop in
     // 64-bit lanes, whatever range bounds-check elimination recorded for it
     // (Ast::lanefacts). GOOSE_SPMD_RANGECHECK=1 tests those ranges while the
