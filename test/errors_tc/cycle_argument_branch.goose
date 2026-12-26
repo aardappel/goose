@@ -1,4 +1,3 @@
-// xfail: accepts-invalid
 // error: f calls into its recursive cycle
 // As cycle_argument_call, with the call in a branch of the argument (§7.8).
 fn use(a: i64[>..]) { print(a); }

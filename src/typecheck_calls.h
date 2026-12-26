@@ -603,9 +603,13 @@ inline void TypeCheck::RecheckArgs(Call *c, vector<SFunction *> &cands, MatchInf
             Warn(argnodes[i], cat("redundant &: ", ExprStr(Is<Unary>(argnodes[i])->child),
                                   " is passed by reference without it (§4.1)"));
         if (!waits) {
+            auto fi = (int)frames.size() - 1;
+            auto calls = frames[fi].cyclecalls;
             if (i < mi.nwritten) CheckArg(argnodes[i], mi.paramtypes[i]);
             else InParamDefault(c, mi, denv, i,
                                 [&]() { CheckArg(argnodes[i], mi.paramtypes[i]); });
+            CheckCycleInit(mi.paramtypes[i], cat("parameter ", p.name, " of ", mi.sf->name), fi,
+                           calls);
         }
         // A by-value non-fixed-size parameter takes a copy of its
         // argument (§4.1), a temporary of the statement whatever the
@@ -4496,7 +4500,10 @@ inline Val TypeCheck::CheckFunValCall(Call *c, const FnValBind &fb, TypeExpr *ex
             auto byref = argvals[i].storagebranches && ptypes[i]->kind == TY_REF;
             if (!byref) RefCopyWarnings(argvals[i]);
             auto viewed = ViewedWhole(c->args[i], argvals[i], ptypes[i]);
+            auto fi = (int)frames.size() - 1;
+            auto calls = frames[fi].cyclecalls;
             auto v = CheckArg(c->args[i], ptypes[i]);
+            CheckCycleInit(ptypes[i], cat("parameter ", params[i].name, " of a block"), fi, calls);
             // A control construct whose branches this bound by reference, or
             // viewed whole, is that reference or slice, rooted where its
             // branches are, and a [] a view of its temporary.

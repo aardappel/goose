@@ -3135,7 +3135,7 @@ struct TypeCheck {
     Val CheckLoweredCall(Call *c, SFunction *sf, TypeExpr *expected);
     void CheckVarDecl(VarDecl *vd, bool global);
     void CheckBindingRoot(VarDef *d, const Val &v, Node *at);
-    void CheckCycleInit(VarDef *d, int fi, int calls);
+    void CheckCycleInit(TypeExpr *t, const string &var, int fi, int calls);
     void AssignableClassCheck(TypeExpr *t, Node *at);
     void CheckAssign(Assign *a);
     void RecordLocation(Node *lval, const LVal &held, bool throughref, Line at);

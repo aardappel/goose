@@ -1,4 +1,3 @@
-// xfail: accepts-invalid
 // error: f calls into its recursive cycle
 // The slot of use's parameter is taken before its argument runs, as a local
 // is before its initializer (§7.8), so every activation would hold one.

@@ -3000,7 +3000,7 @@ inline void TypeCheck::CheckVarDecl(VarDecl *vd, bool global) {
             if (IsPendingArray(t)) pendingpools[t] = d;
         }
         if (!global) {
-            CheckCycleInit(d, fi, calls);
+            CheckCycleInit(d->type, cat("local ", d->name), fi, calls);
             vars.push_back(d);
             for (auto c : d->components) if (c) vars.push_back(c);
             GuardLinearArrays(vd, d);
@@ -3243,15 +3243,16 @@ inline void TypeCheck::CheckBindingRoot(VarDef *d, const Val &v, Node *at) {
     }
 }
 
-// A non-fixed-size local is built where it is stored (§4.3), so its data
-// stack is taken before its initializer runs: a call into the recursive
+// A non-fixed-size local is built where it is stored (§4.3), and a by-value
+// argument in its parameter's slot (§7.2), so `var`, one of type t, has its
+// data stack taken before its initializer runs: a call into the recursive
 // cycle of frame fi there (JoinCycle counts them) keeps that stack across
 // the call, as one in the local's scope does (§7.8).
-inline void TypeCheck::CheckCycleInit(VarDef *d, int fi, int calls) {
-    if (frames[fi].cyclecalls == calls || !NeedsCycleStack(d->type)) return;
+inline void TypeCheck::CheckCycleInit(TypeExpr *t, const string &var, int fi, int calls) {
+    if (frames[fi].cyclecalls == calls || !NeedsCycleStack(t)) return;
     Error(frames[fi].cyclecall,
           cat(FrameFnName(fi), " calls into its recursive cycle while initializing "
-              "non-fixed-size local ", d->name, ", which is built in place (§7.8)"));
+              "non-fixed-size ", var, ", which is built in place (§7.8)"));
 }
 
 // §4.4: which lvalues accept `=` after construction.
