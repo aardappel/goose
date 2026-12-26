@@ -402,7 +402,8 @@ standard-library search order in `StdlibDirs` is `--stdlib`,
 `GOOSE_STDLIB`, `stdlib/` beside the executable and up to three
 ancestors, then `stdlib/` in the working directory. The candidate relative
 to the root file is tried before all of these; after it, the first
-candidate that exists is used.
+candidate that exists is used. The list ends at the first directory that
+holds `std.goose`.
 
 **Positions and diagnostics.** Every node, type expression and declaration
 records where it starts (`Line`: the file, the 1-based line and the 1-based

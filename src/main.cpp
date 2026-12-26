@@ -140,7 +140,9 @@ string RelativeTo(const string &path, const string &dir) {
 // executable (a release's, or the source tree's for a build inside it), else
 // the one CMake was configured with (GOOSE_STDLIB_PATH: the source tree's, or
 // a package's install location). A directory more than one of those name is
-// in the list once, as the first named it.
+// in the list once, as the first named it. The list ends at the first that
+// holds std.goose: that is a whole standard library, and its modules import
+// one another, so taking one from another library would load that one too.
 vector<string> StdlibDirs(const string &stdlibdir, const string &exe) {
     vector<string> cands;
     if (!stdlibdir.empty()) cands.push_back(cat(stdlibdir, "/"));
@@ -165,6 +167,7 @@ vector<string> StdlibDirs(const string &stdlibdir, const string &exe) {
         // Normalized: its files' paths are what diagnostics and runtime errors print.
         if (seen.insert(ec ? dir : canon.string()).second)
             dirs.push_back(filesystem::path(dir).lexically_normal().generic_string());
+        if (filesystem::exists(cat(dir, "std.goose"), ec)) break;
     }
     return dirs;
 }

@@ -170,6 +170,24 @@ def check_cli_paths(exe, cc, base, *, jit=False):
                          cwd=stdlib.parent)
         require(code == 1 and text.count(f"{stdlib.as_posix()}/no_such_module.goose") == 1,
                 "an import resolving nowhere, with the standard library found three ways", text)
+        # One that holds std.goose is the whole of it: a module it lacks isn't
+        # taken from the compiler's own, whose std.goose would come along.
+        # A directory without std.goose adds its modules to the compiler's.
+        only = root / "onlystd"
+        only.mkdir()
+        shutil.copy2(stdlib / "std.goose", only)
+        tc.write_text(root / "usespath.goose",
+                      'import path;\nfn main() { print(path::ext("a.b")); }\n')
+        code, text = run([exe, "check", "--stdlib", only, root / "usespath.goose"])
+        require(code == 1 and "cannot find the module path" in text and
+                "already declared" not in text, "a --stdlib without the module imported", text)
+        extra = root / "extra"
+        extra.mkdir()
+        tc.write_text(extra / "toolbox.goose", "fn hammer() -> i64 { return 3; }\n")
+        tc.write_text(root / "usesboth.goose", "import path;\nimport toolbox;\n"
+                      'fn main() { print(path::ext("a.b"), hammer()); }\n')
+        code, text = run([exe, "check", "--stdlib", extra, root / "usesboth.goose"])
+        require(code == 0, "a --stdlib that adds a module", text)
 
         (root / "adir").mkdir()
         code, text = run([exe, "check", root / "adir"])

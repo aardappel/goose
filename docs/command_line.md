@@ -628,6 +628,9 @@ directories up to three levels above it, which finds a release's and a
 source tree's, then in the directory it was built to use (the `stdlib`
 of its source tree, wherever the build directory is, or where a package
 installs it, CMake's `GOOSE_STDLIB_PATH`), and last in `./stdlib`.
+The first of all these directories that holds `std.goose` is the whole
+standard library. One without it that comes before that one, such as a
+`--stdlib` directory with modules of your own, adds its modules to it.
 
 `GOOSE_HOME/config` holds settings that apply to every build. It is written
 like a sidecar, and its one setting is the C compiler:
