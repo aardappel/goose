@@ -1595,9 +1595,17 @@ already have given it a value. That includes a joining branch, an earlier
 iteration of a loop outside which it was declared, or a function called along
 the way. Calls that compute the assigned value also count (§7.5). A
 recursive cycle (§7.8) cannot assign such a `let` declared outside the
-cycle, since all the cycle's activations share it. Fixed arrays require full
-initialization (every slot is indexable); the `[v; n]` fill literal makes
-large ones cheap.
+cycle, since all the cycle's activations share it.
+
+Fixed arrays require full initialization (every slot is indexable); the
+`[v; n]` fill literal makes large ones cheap. A `var` local whose elements
+are plain numbers (integers other than index types, floats, and fixed arrays
+and structs of only these) may instead be filled in place, so that a loop
+need not write it twice: its elements may be assigned, indexed and sliced
+before the array is assigned as a whole. Reading an element that has not been
+written is still an error, but one the compiler does not find. Writing every
+element does not count as assigning the array, so `a[..]` may be used then,
+but not `a` itself, as in `a.len`, `for x in a` or `return a`.
 
 ### 4.5 Equality and comparison
 

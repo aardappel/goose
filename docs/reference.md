@@ -214,8 +214,10 @@ fn main() {
 
 Every local must be initialized before it is read, on every path. Fixed
 arrays must be fully initialized; the fill literal `[v; n]` makes this easy
-for a large array. An inner scope may redeclare a name, which shadows the
-outer one. Spec §4.4.
+for a large array. A `var` array of plain numbers may also be filled element
+by element, but the compiler does not check that an element is written before
+it is read. An inner scope may redeclare a name, which shadows the outer one.
+Spec §4.4.
 
 ### Globals
 
