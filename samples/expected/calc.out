@@ -17,4 +17,8 @@ calc: expressions, `name = expr`, `quit`
 > error: unexpected character '$'
 > error: unknown variable 'z'
 > 2.5
+> 4
+> 9
+> 5
+> 14
 > bye

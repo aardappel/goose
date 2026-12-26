@@ -192,3 +192,42 @@ fn reserve<K, V>(d: dictionary<K, V>&, n: i64) {
 fn each<K, V, F>(d: dictionary<K, V>&) {
     for &s in d.slots { if s.tag != 0 { F(s.key, &s.val); } }
 }
+
+// Own byte-string keys and assign each distinct spelling a dense integer ID.
+// The dictionary borrows keys only from this grow-only arena, never from the
+// caller's input. ends[id] is the exclusive end of the corresponding spelling;
+// storing only ends also handles empty keys. Treat all fields as bookkeeping.
+root struct string_interner {
+    bytes: u8[>..]                      = [],
+    ends:  i64[>..]                     = [],
+    index: dictionary<const u8[:], i64> = dictionary<const u8[:], i64> {},
+}
+
+// IDs are local to this owner and are never recycled in its lifetime.
+fn count(p: string_interner&) -> i64 { p.ends.len }
+
+// The ID for s, or -1 without inserting it.
+fn lookup(p: string_interner&, s: const u8[:]) -> i64 {
+    let id = p.index.get(s);
+    if id { return id; }
+    return -1;
+}
+
+// Assign an ID on the first insertion only; s need not outlive this call.
+fn intern(p: string_interner&, s: const u8[:]) -> i64 {
+    let old = p.lookup(s);
+    if old >= 0 { return old; }
+    let start = p.bytes.len;
+    p.bytes.append(s);
+    let id = p.ends.len;
+    p.ends.push(p.bytes.len);
+    p.index.insert(p.bytes[start..], id);
+    return id;
+}
+
+// A read-only spelling, valid across later calls to intern on this owner.
+fn resolve(p: string_interner&, id: i64) -> const u8[:] {
+    if id < 0 || id >= p.ends.len { abort("string_interner.resolve: invalid symbol ID"); }
+    let start = if id == 0 { 0 } else { p.ends[id - 1] };
+    return p.bytes[start..p.ends[id]];
+}

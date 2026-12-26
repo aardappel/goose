@@ -16,4 +16,8 @@ area
 2 $ 3
 z + 1
 10 / 4
+abcdefghijklmnopalpha = 4
+abcdefghijklmnopbeta = 9
+abcdefghijklmnopalpha = abcdefghijklmnopalpha + 1
+abcdefghijklmnopalpha + abcdefghijklmnopbeta
 quit
