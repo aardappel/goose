@@ -103,6 +103,28 @@ inline bool IsBranchConstruct(const Node *n) {
            Is<LoopExpr>(n);
 }
 
+// The calls whose results may be n's value: n itself, or what the branches of
+// a construct give (§6.4), down through the constructs nested as branches.
+template<typename F> void EachValueCall(Node *n, F f) {
+    if (!n) return;
+    auto breaks = [&](const vector<Break *> &bs) { for (auto b : bs) EachValueCall(b->val, f); };
+    if (auto c = Is<Call>(n)) {
+        f(c);
+    } else if (auto b = Is<Block>(n)) {
+        EachValueCall(b->tail, f);
+    } else if (auto e = Is<EarlyBlock>(n)) {
+        EachValueCall(e->body, f);
+        breaks(e->breaks);
+    } else if (auto l = Is<LoopExpr>(n)) {
+        breaks(l->breaks);
+    } else if (auto i = Is<IfExpr>(n)) {
+        EachValueCall(i->thenb, f);
+        EachValueCall(i->elseb, f);
+    } else if (auto m = Is<MatchExpr>(n)) {
+        for (auto &arm : m->arms) EachValueCall(arm.body, f);
+    }
+}
+
 struct TypeCheck {
     Ast &ast;
     StableTypeGraph stabletypes;
@@ -3532,7 +3554,8 @@ struct TypeCheck {
     void NoteGrow(Node *at, const Roots &roots, const string &what, TypeExpr *t);
     void NoteShrinkEvent(Node *at, VarDef *root, TypeExpr *bound, const string &what,
                          TypeExpr *t);
-    void CheckGrowsSince(size_t base, const Roots &built, const string &what, TypeExpr *t);
+    void CheckGrowsSince(size_t base, const Roots &built, const string &what, TypeExpr *t,
+                         Node *run = nullptr);
     // The type of the one resizable array a value of type t holds (§1.3,
     // §3.4), where every value of t holds one of the same type: null where
     // there is none, or a variable ADT's variants hold different ones.

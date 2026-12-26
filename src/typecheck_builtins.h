@@ -727,16 +727,16 @@ inline Val TypeCheck::CheckBuiltin(Call *c, const BuiltinDef &d, vector<Node *> 
                                  TypeStr(elem), ", got ", TypeStr(av.type)));
                 if (!al) AppendedCopies(an, av, elem, rv);
                 // A call's array result is built at the receiver's top
-                // (§7.3), and a literal's run is built in place where its
-                // elements are not fixed-size or hold relative references of
-                // either form (at the top, or in a limited array's free
-                // slots): under construction while the call or the elements
-                // run (§1.3(4)).
+                // (§7.3), also as the value of a block or branch (§4.3), and
+                // a literal's run is built in place where its elements are
+                // not fixed-size or hold relative references of either form
+                // (at the top, or in a limited array's free slots): under
+                // construction while the call or the elements run (§1.3(4)).
                 auto inplace = al ? ClassOf(elem) != SC_FIXED || HasRelRefT(elem, true)
-                                  : Is<Call>(an) && ak != A_LIMITED && ClassOf(t2) != SC_FIXED;
+                                  : ak != A_LIMITED && ClassOf(t2) != SC_FIXED;
                 if (inplace)
                     CheckGrowsSince(logbase, rv, cat("the run appended to ", ExprStr(args[0])),
-                                    recvarr);
+                                    recvarr, al ? nullptr : an);
                 break;
             }
             default: assert(false);
@@ -4348,12 +4348,22 @@ inline void TypeCheck::NoteShrinkEvent(Node *at, VarDef *root, TypeExpr *bound,
 // inside the value, and none of the shrinks. A resizable array of another
 // type is another array, whatever the roots, and lies outside the value, as
 // resizables are never elements and a stack holds one (§1.3, §3.4); any
-// other growable array may lie inside it.
+// other growable array may lie inside it. For an appended `run` the value is
+// what a call gives it, and construction starts with that call: what a block
+// around the call does ahead of it is over by then.
 inline void TypeCheck::CheckGrowsSince(size_t base, const Roots &built, const string &what,
-                                       TypeExpr *t) {
+                                       TypeExpr *t, Node *run) {
+    if (base == cur.growlog.size()) return;
+    unordered_set<Node *> incalls;
+    function<void(Node *)> collect = [&](Node *n) {
+        incalls.insert(n);
+        n->Children(collect);
+    };
+    EachValueCall(run, collect);
     auto arr = SoleResizableIn(t);
     for (auto i = base; i < cur.growlog.size(); i++) {
         auto e = cur.growlog[i];
+        if (run && !incalls.count(e.at)) continue;
         if (arr && e.arr && !TopConstEq(arr, e.arr)) continue;
         for (auto &b : built.alts) {
             auto may = MayAliasRoots(e.root, e.exact, b.root, b.exact);

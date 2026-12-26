@@ -1,4 +1,3 @@
-// xfail: accepts-invalid
 // error: cannot call g, which grows q
 // g builds its result in q, also as the value of a block (§4.3), and nothing
 // may grow q until it is complete (§4.2).
