@@ -1,5 +1,5 @@
 // runtime-debug: UTC times, calendar boundaries, numeric offsets,
-// fractional seconds, and malformed RFC 3339 input.
+// fractional seconds, format strings, and malformed timestamp input.
 import std;
 import time;
 import os;
@@ -28,6 +28,35 @@ fn check_parse(s: u8[:], want: i64) {
 fn bad(s: u8[:]) {
     let t, ok = time::parse_time(s);
     if ok || t != 0 { abort(str("accepted: ", s)); }
+}
+
+fn check_fmt(seconds: f64, fmt: u8[:], want: u8[:]) {
+    let got = time::format_time(seconds, fmt);
+    if got != want { abort(str("fmt: ", got, " want ", want)); }
+    var out: u8[>..] = [];
+    out.append("<");
+    time::format_time(out, seconds, fmt);
+    out.push('>');
+    if out != str("<", want, ">") { abort(str("fmt builder: ", out)); }
+}
+
+fn check_parts_floor(seconds: f64, t: i64) {
+    let y, m, d, h, minute, sec = time::time_to_parts(seconds);
+    let iy, im, id, ih, imin, is = time::time_to_parts(t);
+    if y != iy || m != im || d != id || h != ih || minute != imin || sec != is {
+        abort("floor");
+    }
+}
+
+fn check_parts(t: i64, y: i64, m: i64, d: i64, h: i64, minute: i64, sec: i64) {
+    let iy, im, id, ih, imin, is = time::time_to_parts(t);
+    if iy != y || im != m || id != d || ih != h || imin != minute || is != sec {
+        abort("time_to_parts");
+    }
+    let gy, gm, gd, gh, gmin, gs = time::time_to_parts(t as f64);
+    if gy != y || gm != m || gd != d || gh != h || gmin != minute || gs != sec {
+        abort("time_to_parts f64");
+    }
 }
 
 fn check_date(y: i64, m: i64, d: i64, want: i64) {
@@ -96,11 +125,19 @@ fn main() {
     bad("0000-01-01T00:59:60+01:00");
     check_parse("0001-01-01T00:00:00+00:01", -62135596860);
     check_parse("2016-12-31T23:59:60Z", 1483228799);
+    check_parse("2016-12-31 23:59:60", 1483228799);
     check_parse("2017-01-01T00:59:60.1+01:00", 1483228799);
     check_parse("2016-12-31T18:29:60-05:30", 1483228799);
     check_parse("2015-06-30T23:59:60Z", 1435708799);
+    // A missing zone is UTC, including a space between the date and the time.
+    check_parse("1970-01-01T00:00:00", 0);
+    check_parse("1970-01-01 00:00:00", 0);
+    check_parse("1970-01-01T00:00:00.1", 0);
+    check_parse("1969-12-31 23:59:59", -1);
+    check_parse("2000-02-29 00:00:00", 951782400);
+    check_parse("1900-02-28 12:34:56", time::days_from_civil(1900, 2, 28) * 86400 + 45296);
 
-    for s in ["", "1970-01-01", "1970-01-01T00:00:00", "1970-01-01  00:00:00Z",
+    for s in ["", "1970-01-01", "1970-01-01  00:00:00Z", "1970-01-01T00:00:00 ",
               "1970/01/01T00:00:00Z", "1970-01-01T00-00:00Z", "1970-01-01T00:00-00Z",
               "+970-01-01T00:00:00Z", "1970-+1-01T00:00:00Z", "1970-01- 1T00:00:00Z",
               "1970-01-01T-1:00:00Z", "1970-01-01T00:+1:00Z", "1970-01-01T00:00: 1Z",
@@ -109,9 +146,51 @@ fn main() {
               "2024-13-01T00:00:00Z", "2024-01-00T00:00:00Z", "2024-01-01T24:00:00Z",
               "2024-01-01T00:60:00Z", "2024-01-01T00:00:61Z",
               "2016-12-31T23:59:60+01:00", "2016-06-29T23:59:60Z", "2016-06-30T23:58:60Z",
-              "1970-01-01T00:00:00.Z", "1970-01-01T00:00:00.1", "1970-01-01T00:00:00.1xZ",
+              "1970-01-01T00:00:00.Z", "1970-01-01T00:00:00.1x", "1970-01-01T00:00:00.1xZ",
               "1970-01-01T00:00:00+24:00", "1970-01-01T00:00:00-01:60",
               "1970-01-01T00:00:00+0a:00", "1970-01-01T00:00:00+0100",
               "1970-01-01T00:00:00+01:00x", "1970-01-01T00:00:00Z "] { bad(s); }
+
+    check_parts(0, 1970, 1, 1, 0, 0, 0);
+    check_parts(-1, 1969, 12, 31, 23, 59, 59);
+    check_parts(-86401, 1969, 12, 30, 23, 59, 59);
+    check_parts(951782400, 2000, 2, 29, 0, 0, 0);
+    check_parts(4107542400, 2100, 3, 1, 0, 0, 0);
+    check_parts(-62167219201, -1, 12, 31, 23, 59, 59);
+    // A fraction before the epoch belongs to the previous second.
+    check_parts_floor(-0.2, -1);
+    check_parts_floor(0.9, 0);
+
+    check_fmt(-62167219200.0, "%Y-%m-%dT%H:%M:%SZ", "0000-01-01T00:00:00Z");
+    check_fmt(253402300799.0, "%Y-%m-%d %H:%M:%S", "9999-12-31 23:59:59");
+    check_fmt(0.0, "%Y-%m-%d %H:%M:%S", "1970-01-01 00:00:00");
+    check_fmt(-1.0, "%Y-%m-%d %H:%M:%S", "1969-12-31 23:59:59");
+    check_fmt(951782400.0, "%Y-%m-%d", "2000-02-29");
+    check_fmt(4107542400.0, "%Y-%m-%d %H:%M:%S", "2100-03-01 00:00:00");
+    let t1900 = time::days_from_civil(1900, 2, 28) * 86400 + 12 * 3600 + 34 * 60 + 56;
+    check_fmt(t1900, "%Y-%m-%d %H:%M:%S", "1900-02-28 12:34:56");
+    check_fmt(0.0, "%m%d%H%M%S", "0101000000");
+    check_fmt(0.0, "year %Y%%", "year 1970%");
+    check_fmt(0.9, "%S", "00");
+    check_fmt(-0.1, "%Y-%m-%d %H:%M:%S", "1969-12-31 23:59:59");
+    var iso: u8[>..] = [];
+    time::format_time(iso, 0);
+    if time::format_time(0.0) != iso || time::format_time(0.0, "iso") != iso ||
+       time::format_time(0.0, "rfc3339") != iso {
+        abort("default format");
+    }
+    var patterned: u8[>..] = [];
+    time::format_time(patterned, 951782400, "%Y-%m-%dT%H:%M:%SZ");
+    if patterned != "2000-02-29T00:00:00Z" { abort("i64 pattern"); }
+    // The f64 builder appends; it does not replace what is already there.
+    var prefixed: u8[>..] = [];
+    prefixed.append("t=");
+    time::format_time(prefixed, 0.0, "%Y");
+    if prefixed != "t=1970" { abort("prefix"); }
+    // The offset is the operating system's, so the test checks its range and
+    // that adding it still formats, rather than a particular hour.
+    let off = local_offset_s();
+    if off <= -86400 || off >= 86400 { abort(str("offset: ", off)); }
+    if time::format_time(time() + off, "%Y-%m-%d %H:%M:%S").len != 19 { abort("local"); }
     print("ok");
 }
