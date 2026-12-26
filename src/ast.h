@@ -2833,6 +2833,19 @@ struct FnSpec {
     vector<VarDef *> classroots;
     Line joinedat;                 // The call that joined it to its cycle.
     set<FnSpec *> needs;           // Concrete `return from` targets enclosing every call.
+    // The needs as call paths are judged by them (TypeCheck::NeedOnPath):
+    // `target` is the innermost call of any function in `named`, which holds
+    // the overloads a `from` names, or the target's function alone for a plain
+    // return in a function value (§7.6, §7.9).
+    struct Need {
+        FnSpec *target;
+        const vector<SFunction *> *named;   // One of TypeCheck::fnsets.
+        bool operator==(const Need &) const = default;
+        bool Names(const SFunction *sf) const {
+            return find(named->begin(), named->end(), sf) != named->end();
+        }
+    };
+    vector<Need> neednames;
     bool hasdefer = false;         // The body, a function value's run in it included, has a `defer`.
     // The body, a function value's run in it or a callee included, may store
     // a linear value into storage (a replace, a trusted fn's assignment): what

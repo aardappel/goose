@@ -1,4 +1,3 @@
-// xfail: stdout-O0,O2 7
 // `return ... from f` leaves the innermost call of any overload of f (§7.9):
 // here f(true), though f(i64) calls stop too.
 fn stop() { return 7 from f; }

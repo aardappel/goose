@@ -209,7 +209,7 @@ inline FnValBind TypeCheck::LocalFnValue(const vector<SFunction *> &fns, FnSpec 
     FnValBind fb;
     fb.named = fns[0];
     fb.env = env;
-    if (fns.size() > 1) fb.set = &*localfnsets.insert(fns).first;
+    if (fns.size() > 1) fb.set = &*fnsets.insert(fns).first;
     return fb;
 }
 
@@ -2090,10 +2090,10 @@ inline FnSpec *TypeCheck::GetOrCreateSpec(MatchInfo &mi, vector<Val> &argvals, N
         // its old return types and roots, even when its own arguments are
         // identical (a parameterless helper returning a literal, for example).
         auto needsok = true;
-        for (auto target : spec->needs) {
+        for (auto &need : spec->neednames) {
             for (auto i = (int)frames.size() - 1; i >= 0; i--) {
-                if (frames[i].sf != target->sf || frames[i].isfunval) continue;
-                needsok &= frames[i].spec == target;
+                if (frames[i].isfunval || !need.Names(frames[i].sf)) continue;
+                needsok &= frames[i].spec == need.target;
                 break;
             }
         }
@@ -3027,25 +3027,26 @@ inline string TypeCheck::CycleStoreError(VarDef *root, const string &more) {
 // spec's `return from` target t on one call path that reaches spec, of n
 // entries, outermost first: step(i) is a (function, specialization) pair,
 // with no function for a function value's body, which `from` cannot name.
-// The innermost call of t's function on it must be t (§7.9), and every
-// specialization after it lies between them, needing t as well.
+// The innermost call on it of a function the return names must be t (§7.9),
+// and every specialization after it lies between them, needing t as well.
 template<typename F>
-void TypeCheck::NeedOnPath(FnSpec *spec, FnSpec *t, Node *at, int n, F step) {
+void TypeCheck::NeedOnPath(FnSpec *spec, FnSpec::Need need, Node *at, int n, F step) {
+    auto t = need.target;
     auto found = n - 1;
-    while (found >= 0 && step(found).first != t->sf) found--;
+    while (found >= 0 && !need.Names(step(found).first)) found--;
     if (found < 0)
         Error(at, cat("call to ", spec->sf->name, " requires an enclosing call of ", t->sf->name,
                       " (it does `return ... from ", t->sf->name, "`)"));
     if (step(found).second != t)
         Error(at, "recursive call changes the enclosing specialization of a long-distance return");
-    for (auto i = found + 1; i < n; i++) AddNeed(step(i).second, t);
+    for (auto i = found + 1; i < n; i++) AddNeed(step(i).second, need);
 }
 
 // `return from` targets recorded by a callee must be live on every
 // compile-time call path (§7.9); cached reuse re-validates here.
 inline void TypeCheck::ValidateNeeds(FnSpec *spec, Node *callnode) {
-    for (auto t : spec->needs)
-        NeedOnPath(spec, t, callnode, (int)frames.size(), [&](int i) {
+    for (size_t k = 0; k < spec->neednames.size(); k++)
+        NeedOnPath(spec, spec->neednames[k], callnode, (int)frames.size(), [&](int i) {
             return pair<SFunction *, FnSpec *>(frames[i].isfunval ? nullptr : frames[i].sf,
                                                frames[i].spec);
         });
@@ -3055,10 +3056,13 @@ inline void TypeCheck::ValidateNeeds(FnSpec *spec, Node *callnode) {
 // it by before the target was known. The target needs nothing of itself: a
 // function value's body the target's own body calls stands on a path as the
 // target's specialization, which the return lands in.
-inline void TypeCheck::AddNeed(FnSpec *s, FnSpec *t) {
-    if (!s || s == t || !s->needs.insert(t).second) return;
+inline void TypeCheck::AddNeed(FnSpec *s, FnSpec::Need need) {
+    if (!s || s == need.target) return;
+    if (find(s->neednames.begin(), s->neednames.end(), need) != s->neednames.end()) return;
+    s->needs.insert(need.target);
+    s->neednames.push_back(need);
     for (auto &e : s->neededges)
-        NeedOnPath(s, t, e.first, (int)e.second.size(), [&](int i) { return e.second[i]; });
+        NeedOnPath(s, need, e.first, (int)e.second.size(), [&](int i) { return e.second[i]; });
 }
 
 // A fixed-size value C takes by value (§7.10): a scalar, bool, or a flat
@@ -4241,6 +4245,7 @@ inline void TypeCheck::CheckReturn(Return *r) {
     // compile-time path; a plain return inside a function value exits the
     // lexically enclosing named function (§7.6, §7.9).
     auto tf = -1;
+    vector<SFunction *> targets;
     if (!r->from.empty()) {
         // `f` resolves in this function's definition context: a nested
         // function in scope, else the overload set the name reaches from
@@ -4248,7 +4253,7 @@ inline void TypeCheck::CheckReturn(Return *r) {
         // enclosing call of any of those declarations, so an unrelated
         // function sharing the leaf name cannot catch the return.
         FnSpec *env = nullptr;
-        auto targets = LookupLocalFns(r->from, env);
+        targets = LookupLocalFns(r->from, env);
         if (targets.empty()) targets = ast.LookupFunctions(r->from, r->ns);
         if (targets.empty()) Error(r, cat("return from ", r->from, ": unknown function"));
         for (auto i = (int)frames.size() - 1; i >= 1 && tf < 0; i--) {
@@ -4282,7 +4287,9 @@ inline void TypeCheck::CheckReturn(Return *r) {
     auto tspec = frames[tf].spec;
     r->target = frames[tf].sf;
     r->targetspec = tspec;
-    for (auto i = tf + 1; i < (int)frames.size(); i++) AddNeed(frames[i].spec, tspec);
+    if (targets.empty()) targets.push_back(r->target);
+    FnSpec::Need need { tspec, &*fnsets.insert(targets).first };
+    for (auto i = tf + 1; i < (int)frames.size(); i++) AddNeed(frames[i].spec, need);
     // Values.
     vector<Val> vals;
     auto expectone = [&](size_t i) -> TypeExpr * {

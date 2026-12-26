@@ -1,4 +1,3 @@
-// xfail: typecheck call to stop requires an enclosing call of f
 // Each call of stop leaves the call of f around it, whichever overload that is
 // (§7.9).
 fn stop() { return 7 from f; }

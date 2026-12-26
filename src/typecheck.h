@@ -734,8 +734,9 @@ struct TypeCheck {
     vector<VarDef *> vars;                            // All in-scope variables, all frames.
     vector<pair<int, SFunction *>> localfns;          // Nested fns, with their scope index.
     // The overload sets of nested functions bound as function values
-    // (FnValBind::set): one copy of each, so that equal sets compare equal.
-    std::set<vector<SFunction *>> localfnsets;
+    // (FnValBind::set), and those `return ... from` names (FnSpec::Need): one
+    // copy of each, so that equal sets compare equal.
+    std::set<vector<SFunction *>> fnsets;
     int scopeserial = 0;
     deque<DeclSite> declsites;
     // The latest declaration site of each nested function, by the
@@ -2937,9 +2938,10 @@ struct TypeCheck {
     bool ThreadStorable(VarDef *r);
     void Unthread(VarDef *cls, const string &why);
     string CycleStoreError(VarDef *root, const string &more = {});
-    template<typename F> void NeedOnPath(FnSpec *spec, FnSpec *t, Node *at, int n, F step);
+    template<typename F>
+    void NeedOnPath(FnSpec *spec, FnSpec::Need need, Node *at, int n, F step);
     void ValidateNeeds(FnSpec *spec, Node *callnode);
-    void AddNeed(FnSpec *s, FnSpec *t);
+    void AddNeed(FnSpec *s, FnSpec::Need need);
     // The record of a callee a call reads: the callee's own once it is
     // checked, the round before's while it is in progress (a back edge), and
     // none in a cycle's first round.
