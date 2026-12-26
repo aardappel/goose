@@ -3666,34 +3666,70 @@ inline vector<SFunction *> TypeCheck::MentionSearchFunctions() {
     return functions;
 }
 
+inline void TypeCheck::BodyMentions::Collect(Node *n) {
+    if (!n) return;
+    if (auto id = Is<Ident>(n)) names[id->name] = true;
+    if (auto fd = Is<FnDecl>(n)) nested.push_back(fd->sf);
+    if (auto c = Is<Call>(n))
+        if (auto d = Is<Dot>(c->callee)) names.try_emplace(d->name, false);
+    n->Children([&](Node *ch) { Collect(ch); });
+}
+
 // Whether the code under n names `name`: a variable use, or a nested
 // function whose body does, called or passed as a static function argument
 // (§7.6). Syntactic, so a shadowing declaration counts too, which only errs
 // on the safe side.
 inline bool TypeCheck::MentionsName(Node *n, string_view name, set<SFunction *> &seen,
-                                    optional<vector<SFunction *>> &functions) {
+                                    optional<vector<SFunction *>> &functions, bool cached) {
     if (!n) return false;
+    // Type checking rewrites specialization clones, so the source body's
+    // syntactic names stay valid. Resolve them in the current walk's scope
+    // and visit nested declarations by identity even if shadowed.
+    auto search = [&](auto &&self, SFunction *sf) -> bool {
+        auto [it, fresh] = bodymentions.try_emplace(sf);
+        auto &body = it->second;
+        if (fresh) body.Collect(sf->body);
+        auto id = body.names.find(name);
+        if (id != body.names.end() && id->second) return true;
+        for (auto sub : body.nested)
+            if (sub->body && seen.insert(sub).second && self(self, sub)) return true;
+        if (body.names.empty()) return false;
+        if (!functions) functions = MentionSearchFunctions();
+        for (auto sub : *functions)
+            if (sub->body && body.names.count(sub->name) && seen.insert(sub).second &&
+                self(self, sub)) return true;
+        return false;
+    };
+    auto follow = [&](SFunction *sf) {
+        if (!sf->body || !seen.insert(sf).second) return false;
+        if (!cached) return MentionsName(sf->body, name, seen, functions, false);
+#ifndef NDEBUG
+        auto visited = seen;
+        auto expected = MentionsName(sf->body, name, visited, functions, false);
+        auto hit = search(search, sf);
+        assert(hit == expected);
+        // A miss leaves seen for later statements. A hit can stop anywhere.
+        assert(hit || seen == visited);
+        return hit;
+#else
+        return search(search, sf);
+#endif
+    };
     auto localfn = [&](string_view fname) {
         if (!functions) functions = MentionSearchFunctions();
         for (auto sf : *functions)
-            if (sf->name == fname && sf->body && seen.insert(sf).second &&
-                MentionsName(sf->body, name, seen, functions))
-                return true;
+            if (sf->name == fname && follow(sf)) return true;
         return false;
     };
     if (auto id = Is<Ident>(n)) {
         if (id->name == name || localfn(id->name)) return true;
     }
-    if (auto fd = Is<FnDecl>(n)) {
-        if (fd->sf->body && seen.insert(fd->sf).second &&
-            MentionsName(fd->sf->body, name, seen, functions))
-            return true;
-    }
+    if (auto fd = Is<FnDecl>(n); fd && follow(fd->sf)) return true;
     if (auto c = Is<Call>(n)) {
         if (auto d = Is<Dot>(c->callee); d && localfn(d->name)) return true;
     }
     auto hit = false;
-    n->Children([&](Node *ch) { hit = hit || MentionsName(ch, name, seen, functions); });
+    n->Children([&](Node *ch) { hit = hit || MentionsName(ch, name, seen, functions, cached); });
     return hit;
 }
 

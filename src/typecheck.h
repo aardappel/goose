@@ -606,8 +606,16 @@ struct TypeCheck {
     void ExpandArms(vector<MatchArm> &arms);
     bool IsValuelessTail(const Node *n);
     vector<SFunction *> MentionSearchFunctions();
+    // Syntax only. Identifiers can name a variable or a local function,
+    // while the f in x.f() is only a candidate for local function lookup.
+    struct BodyMentions {
+        unordered_map<string_view, bool> names;  // true if used as an Ident
+        vector<SFunction *> nested;
+        void Collect(Node *n);
+    };
+    unordered_map<SFunction *, BodyMentions> bodymentions;
     bool MentionsName(Node *n, string_view name, set<SFunction *> &seen,
-                      optional<vector<SFunction *>> &functions);
+                      optional<vector<SFunction *>> &functions, bool cached = true);
     bool EscapingContinue(Node *n);
     bool UsedAfter(VarDef *v);
     using UsedAfterCache = unordered_map<VarDef *, bool>;
