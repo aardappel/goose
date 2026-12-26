@@ -1602,10 +1602,10 @@ inline void CodeGen::GenParFork(ForLoop *x) {
     if (ints) {
         chunks = T();
         if (parloop) {
-            L("#if GS_PAR");
-            L("int64_t ", chunks, " = gs_par_chunks(", flo, ", ", fhi, ");");
-            L("#else");
+            // One declaration, as -g gathers those at the top of the function.
             L("int64_t ", chunks, " = 1;");
+            L("#if GS_PAR");
+            L(chunks, " = gs_par_chunks(", flo, ", ", fhi, ");");
             L("#endif");
         } else {
             L("int64_t ", chunks, " = 1;");
@@ -1712,11 +1712,12 @@ inline void CodeGen::EmitParBody(ParLoop &pl) {
         L("int64_t gs_r = (int64_t)(gs_n % gs_nb);");
         L("int64_t gs_s = (int64_t)(gs_base + gs_b * gs_q + (gs_b < gs_r ? gs_b : gs_r));");
         L("int64_t gs_e = gs_s + gs_q + (gs_b < gs_r ? 1 : 0);");
+        L("int gs_j;");
         for (size_t r = 0; r < x->reductions.size(); r++) {
             auto [vd, op] = x->reductions[r];
             if (vd->type->kind != TY_FLT) continue;
             L(CT(vd->type), " gs_lane", r, "[GS_RED_LANES];");
-            L("for (int gs_j = 0; gs_j < GS_RED_LANES; gs_j++) gs_lane", r, "[gs_j] = ",
+            L("for (gs_j = 0; gs_j < GS_RED_LANES; gs_j++) gs_lane", r, "[gs_j] = ",
               ReduceIdentity(op, vd->type), ";");
         }
         L("for (int64_t gs_i0 = gs_s; gs_i0 < gs_e;) {");
@@ -1827,7 +1828,7 @@ inline void CodeGen::EmitParBody(ParLoop &pl) {
             // The lanes fold in lane order.
             auto fold = ReduceFold(op, vd->type, cat("gs_blk", r, "[gs_b]"), cat("gs_lane", r, "[gs_j]"),
                                    x->line);
-            L("for (int gs_j = 0; gs_j < GS_RED_LANES; gs_j++) gs_blk", r, "[gs_b] = (",
+            L("for (gs_j = 0; gs_j < GS_RED_LANES; gs_j++) gs_blk", r, "[gs_b] = (",
               CT(vd->type), ")(", fold, ");");
         }
         ind--;
