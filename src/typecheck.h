@@ -2223,6 +2223,7 @@ struct TypeCheck {
                        const ReadBack *contents = nullptr, bool slotread = false,
                        bool inplace = false);
     bool ContentsReadBack(VarDef *h, TypeExpr *of, Roots &out);
+    bool HeldViewsAt(const RootAlt &at, TypeExpr *t, Roots &out);
     string ReadBackWhy(const Roots &r);
     bool HoldsByValue(TypeExpr *t, TypeExpr *of, vector<TypeExpr *> &open);
     int ElemArrayPlaces(TypeExpr *t, TypeExpr *of);
@@ -2971,7 +2972,8 @@ struct TypeCheck {
     void CheckSpecBody(FnSpec *spec, vector<Val> *argvals, Line callline, Call *call = nullptr);
     void RecordReturn(FnSpec *tspec, vector<Val> &vals, Node *at);
     void NamedResultCopyWarning(FnSpec *spec);
-    Val RetAltVal(FnSpec *spec, const RootAlt &alt, vector<Val> &argvals, TypeExpr *t, Node *at);
+    Val RetAltVal(FnSpec *spec, const RootAlt &alt, vector<Val> &argvals, TypeExpr *t, Node *at,
+                  bool stored = false);
     int HeldParam(FnSpec *spec, const Val &v);
     Val CallResult(Call *c, FnSpec *spec, vector<Val> &argvals);
     void ReturnThroughCalls(Val &v, int tf, Return *r);

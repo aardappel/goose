@@ -1328,7 +1328,7 @@ anywhere by that agreement, as a branch of an `if` would not be.
 | `a.push(v)`, `a.alloc_ref(v)`, `&a[i]` of an element that is no reference | `a`'s root | `a`'s exactness |
 | `a.alloc_slice(n)`, `a.realloc_slice(s, n)` | `a`'s root | `a`'s exactness |
 | `a[lo..hi]` (`SliceExpr::Check`) | `a`'s root | `a`'s exactness |
-| a call result (`CallResult`) | every root the callee's returns give (`RetRoot::alts`), mapped and then united as branches are (`MergeVals`). The mapping (`RetAltVal`) takes a parameter's class back to the argument's roots at this site (at a back edge, to every argument the class's parameters get), a global or captured local to itself, and null to static data | only where they all map to one root exactly |
+| a call result (`CallResult`) | every root the callee's returns give (`RetRoot::alts`), mapped and then united as branches are (`MergeVals`). The mapping (`RetAltVal`) takes a parameter's class back to the argument's roots at this site (at a back edge, to every argument the class's parameters get), a global or captured local to itself, and null to static data. A view the callee read out of an argument's storage maps to what that storage holds, by its record (`HeldViewsAt`, §3.6) | only where they all map to one root exactly |
 | an `if`, `match`, `block` or `loop` value of reference or slice type (`MergeVals`), array branches joined as a slice included (`CheckJoin`) | every one of its branches' roots, an array's where it is stored | only where they all name one root exactly |
 | an array, struct or variant literal, and a call's value result | a temporary (`TempRoot`): anything that views it, instead of being built from it, views a temporary | no |
 | any other `if`, `match`, `block`, `loop` or bare `{ }` value, a function value's call, and a `default<T>()` other than a null reference's or an empty slice's (`TempCopy`); `copy(x)` | a temporary (`TempRoot`), holding what the value it copied held | no; a copy's yes |
@@ -1897,7 +1897,20 @@ describes, once, at the read, with one alternative per candidate:
   a function value's body is written in (`OuterLocal`: a frame on the path
   the body names) is read the same way. Its stores are on record as the
   declaring body's are, and the body is checked again for a call that finds
-  the holder holding something else (`envreads`, §3.1);
+  the holder holding something else (`envreads`, §3.1).
+
+  A callee's result that it read out of a parameter's storage
+  (`RootAlt::classread`) is such a value where the argument names a holder of
+  the activation being checked exactly, in a root struct by the field's own
+  component (`HeldViewsAt`). `CallResult` maps it once the callee's stores
+  have joined the holder's `contents`, which then cover whatever the storage
+  held at any time in the call. The holder only bounds it
+  * where the callee is recursive: its stores are on record only once its
+    cycle's rounds settle;
+  * where the holder may hold a byte view (`contentbyteview`);
+  * in a nested function's or a function value's body: a function between it
+    and the holder's may have stored into the holder through a parameter,
+    which joins `contents` only once that call is checked;
 * a container reached through a caller's storage, or itself inexact: the
   candidate is the container's root, inexact, and the value counts as read
   out of that container (`RootAlt::from`) only where the root is the

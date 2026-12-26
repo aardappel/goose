@@ -1827,6 +1827,21 @@ inline bool TypeCheck::ContentsReadBack(VarDef *h, TypeExpr *of, Roots &out) {
     return true;
 }
 
+// Adds to out where a view of type t, or what a holder of type t holds,
+// points when it was read out of the storage `at` names, by the record of
+// that storage: a holder of the activation being checked, named exactly.
+// False, with nothing added, where there is none. A body nested in the
+// holder's function has none: a function on the path to it may have stored
+// into the holder through a parameter, which joins the record only once that
+// call is checked (ApplyCalleeStores).
+inline bool TypeCheck::HeldViewsAt(const RootAlt &at, TypeExpr *t, Roots &out) {
+    auto h = at.root;
+    if (!at.exact || !h || IsTemp(h) || !h->type || h->isglobal || h->contentbyteview)
+        return false;
+    if (!h->ownerspec || h->ownerspec != frames.back().spec || frames.back().isfunval) return false;
+    return ContentsReadBack(h, IsRefOrSlice(t) ? PointeeOf(t) : nullptr, out);
+}
+
 // "was read out of `slots` and may point into `pool` or `spare`": the
 // alternatives a read-back could not choose between, for the diagnostics of
 // the rules that need one (§3.9).

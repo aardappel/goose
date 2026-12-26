@@ -4041,8 +4041,11 @@ inline void TypeCheck::RecordReturn(FnSpec *tspec, vector<Val> &vals, Node *at) 
 // anything else is itself. A view the storage of the parameter's class held
 // is one the storage an argument names exactly holds, which for a class of
 // the caller's is a view that class's storage held (RootAlt::classread).
+// `stored`: the callee's stores are the caller's by now (ApplyCalleeStores),
+// so where that storage is a holder of the activation's, its record says
+// which views it held at any time in the call (HeldViewsAt).
 inline Val TypeCheck::RetAltVal(FnSpec *spec, const RootAlt &alt, vector<Val> &argvals,
-                                TypeExpr *t, Node *at) {
+                                TypeExpr *t, Node *at, bool stored) {
     Val m;
     m.type = t;
     m.Set(alt.root, alt.exact, alt.from, alt.slotread);
@@ -4072,6 +4075,13 @@ inline Val TypeCheck::RetAltVal(FnSpec *spec, const RootAlt &alt, vector<Val> &a
         if (alt.classread)
             for (size_t k = 0; k < x.alts.size(); k++)
                 x.alts[k].classread = ar.alts[k].exact && IsClassRoot(ar.alts[k].root);
+        if (stored && alt.classread) {
+            Roots views;
+            views.unknown = x.unknown;
+            for (size_t k = 0; k < x.alts.size(); k++)
+                if (!HeldViewsAt(ar.alts[k], t, views)) views.Add(x.alts[k]);
+            x.TakeAlts(views);
+        }
         // The argument itself, or a view of it, where the result is no load
         // out of a slot.
         x.freshview = (view ? a.held.freshview : IsRefOrSlice(spec->argtypes[p]) && a.freshview) &&
@@ -4099,6 +4109,9 @@ inline Val TypeCheck::CallResult(Call *c, FnSpec *spec, vector<Val> &argvals) {
             RetRoot none;
             auto &ri = rec && i < rec->retroots.size() ? rec->retroots[i] : none;
             auto backedge = spec->inprogress;
+            // The stores of a cycle's members are on record only once its
+            // rounds settle.
+            auto recursive = backedge || spec->incycle || spec->sf->isrec;
             if (holder && !backedge && ri.heldparam >= 0 &&
                        ri.heldparam < (int)argvals.size()) {
                 // The holder argument handed back: what it held, each where it
@@ -4109,7 +4122,7 @@ inline Val TypeCheck::CallResult(Call *c, FnSpec *spec, vector<Val> &argvals) {
                 // Each root a return gives, merged as branches are (§9.2).
                 auto first = true;
                 for (auto &alt : ri.alts.alts) {
-                    auto m = RetAltVal(spec, alt, argvals, v.type, c);
+                    auto m = RetAltVal(spec, alt, argvals, v.type, c, !recursive);
                     v = first ? m : MergeVals(v, true, m, true, c, true);
                     first = false;
                 }
