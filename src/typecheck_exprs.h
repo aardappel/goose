@@ -1100,9 +1100,11 @@ inline Val TypeCheck::CheckInferredResult(Node *&n, FnSpec *tspec) {
 }
 
 // The whole of array-valued n as a slice: `n[..]`, synthesized for an
-// equality between array kinds (§4.5).
+// equality between array kinds (§4.5), and for an operator's result where a
+// slice goes (CheckValue).
 inline Node *TypeCheck::WholeSlice(Node *n) {
     auto se = ast.New<SliceExpr>(n->line, n);
+    se->end = n->end;
     se->cmpview = true;
     return se;
 }
@@ -1173,6 +1175,13 @@ inline Val TypeCheck::CheckValue(Node *&n, TypeExpr *expected, bool callsite, bo
         NoRelRefCopy(n, expected);
         NoLimitedLinkDrop(n, from, expected);
         if (moved && reachable && HoldsLinear(expected)) ConsumeLinear(n, viaref);
+        // A slice of an operator's array result (§3.10): the operator node
+        // keeps the array type, which nothing else says it computes.
+        if (from->kind == TY_ARRAY && v.type->kind == TY_SLICE &&
+            (Is<Binary>(n) || Is<Unary>(n))) {
+            n->exprtype = from;
+            n = WholeSlice(n);
+        }
         if (reachable && expected->kind == TY_FLT) {
             if (IsIntT(from)) ToFloat(n, from, expected);
             else if (litfloat && !TypeEq(from, expected)) RetypeFlex(n, expected);
