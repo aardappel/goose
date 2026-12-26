@@ -305,6 +305,7 @@ struct BCE {
     };
 
     struct Fact { Base l, r; int64_t c; };   // l <= r + c.
+    struct Exclusion { Base l, r; int64_t c; };   // l != r + c.
     struct Term { bool ok = false; Base b; int64_t off = 0; };
 
     // A one-shot base that is an exact multiple of a term, tmp == x * m, or
@@ -358,6 +359,13 @@ struct BCE {
     // (ShiftCore), so the operands move with the facts, path by path.
     struct Flow {
         vector<Fact> facts;
+        small_vector<Exclusion, 2> excluded;
+        bool Excludes(Base l, Base r, int64_t c) const {
+            for (auto &e : excluded)
+                if ((e.l == l && e.r == r && e.c == c) ||
+                    (e.l == r && e.r == l && -e.c == c)) return true;
+            return false;
+        }
         Gens vgen, pgen;   // By var id / place id.
         small_vector<Lin, 4> lins;
         // Sorted var ids whose current value a write has placed against a
@@ -424,6 +432,7 @@ struct BCE {
 
     void AddFactB(Base l, Base r, int64_t c) {
         if (l == r) return;
+        while (flow.Excludes(l, r, c)) c--;
         if (c >= CCAP) return;              // Too weak to matter.
         if (c < -CCAP) c = -CCAP;
         // A bound that a one-shot base's own interval gives is an axiom
@@ -3350,7 +3359,11 @@ struct BCE {
         auto cycle = false;
         auto z = Zero();
         DistsFrom(z, span(&z, 1), false, &cycle);
-        return cycle;
+        if (cycle) return true;
+        // A chain of equalities may force a difference that != ruled out.
+        for (auto &e : flow.excluded)
+            if (Dist(e.l, e.r) == e.c && Dist(e.r, e.l) == -e.c) return true;
+        return false;
     }
 
     // Starts the walk of a body that runs at another time than the code
@@ -3749,6 +3762,12 @@ struct BCE {
             if (l == r) continue;
             f.c = SatAdd(f.c, l ? c : -c);
         }
+        // An excluded difference must stay exact: never clamp it.
+        for (auto &e : flow.excluded) {
+            if (e.l == vb) e.c += c;
+            if (e.r == vb) e.c -= c;
+        }
+        erase_if(flow.excluded, [](const Exclusion &e) { return e.c <= -CCAP || e.c >= CCAP; });
         for (auto &l : flow.lins)
             if (l.x.b == vb) l.x.off = SatSub(l.x.off, c);
         erase_if(flow.lins, [](const Lin &l) { return !SmallOff(l.x.off); });
@@ -4437,7 +4456,16 @@ struct BCE {
             case T_GT:   return le(rt, lt, -1);
             case T_GTEQ: return le(rt, lt, 0);
             case T_EQ:   return le(lt, rt, 0) && le(rt, lt, 0);
-            default:     return le(lt, rt, -1) || le(rt, lt, -1);
+            default:
+                if (flow.Excludes(lt.b, rt.b, rt.off - lt.off) ||
+                    le(lt, rt, -1) || le(rt, lt, -1)) return true;
+                if (flow.excluded.empty()) return false;
+                // An inlined argument may name a copy. Try equality against
+                // the whole graph, including the edges that define copies.
+                TemporaryFacts equal(*this);
+                StateLe(lt, rt, 0);
+                StateLe(rt, lt, 0);
+                return Infeasible();
         }
     }
 
@@ -4485,11 +4513,7 @@ struct BCE {
             case T_GT:   StateLe(rt, lt, -1); break;
             case T_GTEQ: StateLe(rt, lt, 0); break;
             case T_EQ:   StateLe(lt, rt, 0); StateLe(rt, lt, 0); break;
-            default:
-                // != alone bounds nothing, but against a side the facts
-                // already order it is strict: `len != 0` is `len >= 1`.
-                StateOutside(lt, rt, rt);
-                break;
+            default:     StateOutside(lt, rt, rt); break;
         }
     }
 
@@ -4500,11 +4524,18 @@ struct BCE {
         AddFactB(x.b, y.b, c);
     }
 
-    // x is not within lo..hi, which bounds it on the one side only that the
-    // facts place it.
+    // An excluded point survives even without an order. Either order of
+    // learning x != y and x <= y gives x < y (see AddFactB).
     void StateOutside(const Term &x, const Term &lo, const Term &hi) {
-        if (Query(lo.b, x.b, SatSub(x.off, lo.off))) StateLe(hi, x, -1);
-        else if (Query(x.b, hi.b, SatSub(hi.off, x.off))) StateLe(x, lo, -1);
+        // Match ranges can have endpoints outside the comparison domain.
+        if (lo.off <= -CCAP || hi.off >= CCAP || x.off <= -CCAP || x.off >= CCAP) return;
+        if (Query(lo.b, x.b, x.off - lo.off)) StateLe(hi, x, -1);
+        else if (Query(x.b, hi.b, hi.off - x.off)) StateLe(x, lo, -1);
+        if (!(lo.b == hi.b) || lo.off != hi.off || x.b == lo.b) return;
+        auto c = lo.off - x.off;
+        if (c <= -CCAP || c >= CCAP || flow.Excludes(x.b, lo.b, c)) return;
+        if (flow.excluded.size() >= MAXFACTS) flow.excluded.erase(flow.excluded.begin());
+        flow.excluded.push_back({ x.b, lo.b, c });
     }
 
     // ------------------------------------------------------------------
@@ -4873,6 +4904,8 @@ struct BCE {
         }
         Flow r;
         r.dead = a.dead;
+        for (auto &e : a.excluded)
+            if (b.Excludes(e.l, e.r, e.c)) r.excluded.push_back(e);
         for (auto &f : a.facts)
             for (auto &g : b.facts)
                 if (f.l == g.l && f.r == g.r) {

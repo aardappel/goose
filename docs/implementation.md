@@ -4918,12 +4918,24 @@ length is at least one.
 It also adds a `for` header's bounds, `0 <= i < n`: against the snapshots
 taken at loop entry for ranges and counts, and against the re-read length
 for arrays and slices. Without an index variable, `n` is still at least one
-in the body. A `!=` alone bounds nothing, but it is strict
-against a side that the facts already order: past
-`if xs.len == 0 { return; }` the length is at least one. A condition that
-itself changed tracked state (through a mutating call inside it) adds
-nothing (`HasKillEffects`), since the comparison ran against pre-kill
-values. Changes to locals that the condition declares itself, such as the
+in the body.
+
+`Flow::excluded` remembers `x != y + c` even when neither side is known
+to be the greater. `StateOutside` makes an existing bound strict and
+`AddFactB` does the same for one learned later. Thus `n != 0` and `n >= 0`
+give `n > 0` in either order. The bases carry their generations, as for
+bounds. `ShiftCore` moves an excluded difference exactly or drops it,
+`Meet` keeps the exclusions common to both paths, and the list has its own
+`MAXFACTS` limit. To prove a disequality through copies, such as the locals
+an inlined call binds, `CondProven` temporarily assumes equality.
+`Infeasible` checks for a negative cycle or a pair of paths forcing a
+difference that the flow excludes. A comparison query needs the exact
+offset difference. Rounding a negative edge up to the fact limit weakens
+what is stated, but doing that to a query could prove too much.
+
+A condition that itself changed tracked state (through a mutating call
+inside it) adds nothing (`HasKillEffects`), since the comparison ran against
+pre-kill values. Changes to locals that the condition declares itself, such as the
 parameter of a predicate inlined into it, do not count, since its
 comparisons cannot name them.
 

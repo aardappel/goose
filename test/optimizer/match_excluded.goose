@@ -18,8 +18,18 @@ fn middle(xs: i64[:], n: i64) -> i64 {
 }
 fn ranges(xs: i64[:], n: u8) -> i64 {
     if xs.len < 4 { return -1; }
+    // The caller passes at most 6. Excluding 6 also brings the earlier
+    // exclusions of 4 and 5 to the end of the range.
     match n {
         8..255 => 0,
+        4, 5 => 1,
+        6..7 => 2,
+        _ => xs[n],                          // bce:elide
+    }
+}
+fn gap(xs: i64[:], n: u8) -> i64 {
+    if xs.len < 4 || n > 7 { return -1; }
+    match n {
         4, 5 => 1,
         6..7 => 2,
         _ => xs[n],                          // bce:keep
@@ -36,5 +46,6 @@ fn falling(xs: i64[:], n: u8) -> i64 {
 }
 fn main() {
     let xs: i64[5] = [1, 2, 3, 4, 5];
+    assert(gap(xs, xs[0] as u8) == 2);
     for i in 7 { print(before(xs, i), " ", middle(xs, xs[i / 2] + 1), " ", ranges(xs, i as u8), " ", falling(xs, i as u8)); }
 }
