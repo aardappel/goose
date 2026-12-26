@@ -616,10 +616,6 @@ fn byte_set(bytes: u8[:]) -> ByteSet {
 // The first i with s[i] in the set, -1 if none.
 extern pure fn find_any(s: const u8[:], set: const ByteSet&) -> i64 = "gs_find_any";
 
-// The positions 0..min(s.len, 32) whose bytes are in the set, as a bit mask.
-// Bit i is set exactly when s[i] belongs to the set.
-extern pure fn find_any_mask32(s: const u8[:], set: const ByteSet&) -> u64 = "gs_find_any_mask32";
-
 // find_pair, but for its check of d.
 extern fn byte_set_pair(s: const u8[:], a: const ByteSet&, d: i64,
                           b: const ByteSet&) -> i64 = "gs_find_pair";
@@ -1687,47 +1683,37 @@ fn words(s: u8[:]) -> const u8[:][>..] {
 }
 
 // F(word) for each word, without building the array.
-fn next_word(s: u8[:], whitespace: ByteSet&, chunk_base: i64&, chunk_end: i64&,
-             word_start: i64&, mask: u64&) -> u8[:] {
-    while true {
-        if mask == 0 {
-            if chunk_end >= s.len {
-                if word_start < s.len {
-                    let word = s[word_start..];
-                    word_start = s.len;
-                    return word;
-                }
-                return s[s.len..s.len];
-            }
-            chunk_base = chunk_end;
-            let chunk_len = min(s.len - chunk_base, 32);
-            mask = find_any_mask32(s[chunk_base..chunk_base + chunk_len], whitespace);
-            chunk_end = chunk_base + chunk_len;
-            continue;
+fn each_word<F>(s: u8[:]) {
+    var start = 0;
+    var i = 0;
+    while i <= s.len {
+        var x: u64 = 0;
+        if i + 8 <= s.len {
+            x = hash_le64(s, i);
+        } else {
+            // The last bytes, and a space to end the last word.
+            for c, j in s[i..] { x |= (c as u64) << 8 * j; }
+            x |= (' ' as u64) << 8 * (s.len - i);
         }
-        let at = chunk_base + ctz(mask);
-        mask = mask & (mask - 1);
-        if at > word_start {
-            let word = s[word_start..at];
-            word_start = at + 1;
-            return word;
+        var spaces = words_detail::space_bits(x);
+        while spaces != 0 {
+            let end = i + (ctz(spaces) >> 3);
+            if end > start { F(s[start..end]); }
+            start = end + 1;
+            spaces &= spaces - 1;
         }
-        word_start = at + 1;
+        i += 8;
     }
-    return s[s.len..s.len];
 }
 
-fn each_word<F>(s: u8[:]) {
-    let whitespace = byte_set(" \t\n\r\x0b\x0c");
-    var chunk_base = 0;
-    var chunk_end = 0;
-    var word_start = 0;
-    var mask: u64 = 0;
-    while true {
-        let word = next_word(s, whitespace, chunk_base, chunk_end, word_start, mask);
-        if word.len == 0 { break; }
-        F(word);
-    }
+// Bit 7 of each byte in x that is ASCII whitespace. Each addition stays
+// within its byte lane, so carries cannot affect neighboring bytes.
+fn words_detail::space_bits(x: u64) -> u64 {
+    let low = x & 0x7f7f7f7f7f7f7f7f;
+    let not_blank = (low ^ 0x2020202020202020) + 0x7f7f7f7f7f7f7f7f;
+    let from_tab = low + 0x7777777777777777; // low >= 9
+    let past_cr = low + 0x7272727272727272; // low >= 14
+    return (~not_blank | (from_tab & ~past_cr)) & ~x & 0x8080808080808080;
 }
 
 // The parts with sep between them, appended to out; T any u8 array or slice type.
