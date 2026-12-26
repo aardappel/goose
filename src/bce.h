@@ -3249,17 +3249,21 @@ struct BCE {
         if (c->spec) meets(c->spec);
         for (auto d : c->dispatch) meets(d);
         if (mode != M_REFUTE) return;
-        auto &msg = refuted[{ c->line.fileidx, c->line.line, c->line.col }][judging];
-        if (never && all && msg.empty())
-            msg = cat("this call can only fail: ", never->sf->qname, " requires ",
-                      Conjunct(never, RequirementText(*never, &an)),
-                      ", which is never so at this point");
+        auto [it, first] = refuted[SiteOf(c)].try_emplace(judging);
+        if (!never || !all) it->second.clear();
+        else if (first)
+            it->second = cat("this call can only fail: ", never->sf->qname, " requires ",
+                             Conjunct(never, RequirementText(*never, &an)),
+                             ", which is never so at this point");
     }
 
-    // Of the calls judged in M_REFUTE, by where they are written: the error
-    // for each specialization that can run the call, empty where it may meet
-    // the clause.
-    map<tuple<int, int, int>, map<FnSpec *, string>> refuted;
+    // ScanCalls names each site where some specialization calls a function
+    // with a clause. Another may select an overload with no clause at all.
+    using Site = tuple<int, int, int>;
+    static Site SiteOf(Call *c) { return { c->line.fileidx, c->line.line, c->line.col }; }
+    // The error for each specialization that can run the call, empty where
+    // it may meet the clause.
+    map<Site, map<FnSpec *, string>> refuted;
 
     // By body walked in M_REFUTE, the functions it calls where it can run.
     map<FnSpec *, set<FnSpec *>> livecalls;
@@ -3378,11 +3382,14 @@ struct BCE {
         if (fixed(init)) fixedconds[v] = init;
     }
 
+    bool HasClause(Call *c) const {
+        return c->builtin < 0 && !c->fvbody && !clauses.empty() &&
+               (clauses.count(c->spec) ||
+                any_of(c->dispatch.begin(), c->dispatch.end(), [&](FnSpec *d) { return clauses.count(d); }));
+    }
+
     bool CallsClaused(Node *n) const {
-        if (auto c = Is<Call>(n)) {
-            if (clauses.count(c->spec)) return true;
-            for (auto d : c->dispatch) if (clauses.count(d)) return true;
-        }
+        if (auto c = Is<Call>(n); c && refuted.count(SiteOf(c))) return true;
         auto any = false;
         RunChildren(n, [&](Node *ch) { any = any || CallsClaused(ch); });
         return any;
@@ -3405,14 +3412,14 @@ struct BCE {
         b.FindClauses();
         for (auto g : ast.globals)
             if (g->defs.size() == 1 && g->inits.size() == 1) b.NoteFixedCond(g->defs[0], g->inits[0]);
+        map<FnSpec *, int> uses;
+        for (auto sp : ast.fnspecs) if (sp->body) b.ScanCalls(sp->body, sp, uses);
+        ast.ForEachRootTree([&](Node *n) { b.ScanCalls(n, nullptr, uses); });
         vector<FnSpec *> callers;
         for (auto sp : ast.fnspecs)
             if (sp->body && b.CallsClaused(sp->body)) callers.push_back(sp);
         vector<Node *> roots;
         ast.ForEachRootTree([&](Node *n) { if (b.CallsClaused(n)) roots.push_back(n); });
-        map<FnSpec *, int> uses;
-        for (auto sp : ast.fnspecs) if (sp->body) b.ScanCalls(sp->body, sp, uses);
-        ast.ForEachRootTree([&](Node *n) { b.ScanCalls(n, nullptr, uses); });
         set<FnSpec *> visited;
         if (roots.empty()) for (auto sp : callers) b.CalleesFirst(sp, visited);
         else for (auto sp : ast.fnspecs) b.CalleesFirst(sp, visited);
@@ -3435,20 +3442,26 @@ struct BCE {
 
     void RefuseRefuted(set<FnSpec *> &visited) {
         map<FnSpec *, vector<FnSpec *>> callersof;
+        auto ready = false;
         for (auto &[at, bodies] : refuted) {
-            if (any_of(bodies.begin(), bodies.end(), [](auto &p) { return p.second.empty(); }))
+            if (all_of(bodies.begin(), bodies.end(), [](auto &p) { return p.second.empty(); }))
                 continue;
-            if (callersof.empty()) {
+            if (!ready) {
+                ready = true;
                 for (auto &[from, to] : callees) for (auto sp : to) callersof[sp].push_back(from);
                 // Bodies that call no function with a clause are walked too.
                 for (auto sp : ast.fnspecs) CalleesFirst(sp, visited);
                 ComputeEffects();
             }
             auto line = Line { std::get<1>(at), std::get<0>(at), std::get<2>(at) };
+            vector<const string *> errors;
             for (auto &[sp, msg] : bodies) {
                 set<FnSpec *> seen;
-                if (Reached(sp, callersof, seen)) Refuse(line, msg);
+                if (!Reached(sp, callersof, seen)) continue;
+                if (msg.empty()) { errors.clear(); break; }
+                errors.push_back(&msg);
             }
+            for (auto msg : errors) Refuse(line, *msg);
         }
     }
 
@@ -4564,10 +4577,15 @@ struct BCE {
     // this file; a null child is simply nothing to analyze.
 
     // Analyzes `n` in its program position; false when control provably does
-    // not continue past it. Value positions discard that (an expression only
-    // fails to complete by diverging, which the enclosing statement sees).
+    // not continue past it. Value positions discard the return value, but in
+    // M_REFUTE later operands cannot run after one that diverges.
     bool Walk(Node *n) {
         if (!n) return true;
+        if (mode == M_REFUTE) {
+            auto fell = n->BceWalk(*this);
+            if (!fell) flow.dead = true;
+            return fell;
+        }
         if (lanerecs.empty() || mode != M_JUDGE || probing) return n->BceWalk(*this);
         auto pre = LaneBefore(n);
         auto fell = n->BceWalk(*this);
@@ -5074,6 +5092,7 @@ struct BCE {
     void ScanCalls(Node *n, FnSpec *from, map<FnSpec *, int> &uses) {
         if (!n) return;
         if (auto c = Is<Call>(n)) {
+            if (unoptimized && HasClause(c)) refuted.try_emplace(SiteOf(c));
             if (c->spec) {
                 if (c->builtin < 0) {
                     nsites[c->spec]++;
@@ -5596,9 +5615,7 @@ inline bool Call::BceWalk(BCE &b) {
     // moved nothing.
     auto site = b.mode == BCE::M_JUDGE && builtin < 0 && !fvbody && (spec || !dispatch.empty());
     // One that a clause is read at has the values it does.
-    auto claused = b.mode != BCE::M_KILLS && builtin < 0 && !fvbody && !b.clauses.empty() &&
-                   (b.clauses.count(spec) ||
-                    any_of(dispatch.begin(), dispatch.end(), [&](FnSpec *d) { return b.clauses.count(d); }));
+    auto claused = b.mode != BCE::M_KILLS && b.HasClause(this);
     vector<BCE::Term> ints, slens, vals;
     auto gen0 = b.nextgen;
     auto walkarg = [&](Node *a) {
@@ -5651,6 +5668,10 @@ inline bool Call::BceWalk(BCE &b) {
     if (moved) {
         for (auto &t : ints) t = BCE::Term {};
         for (auto &t : slens) t = BCE::Term {};
+    }
+    if (b.mode == BCE::M_REFUTE && !claused) {
+        auto it = b.refuted.find(BCE::SiteOf(this));
+        if (it != b.refuted.end() && !b.Infeasible()) it->second[b.judging].clear();
     }
     if (builtin >= 0) {
         if (defaultinit) {

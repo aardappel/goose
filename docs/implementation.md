@@ -5384,10 +5384,10 @@ reads only variables that never change (`fixedconds`).
 
 A disequality is a fact only next to a bound it sharpens, so the facts do not
 rule out all they might. The errors are therefore collected first
-(`refuted`), by where the call is written, and `RefuseRefuted` drops two
-kinds: a call that some other specialization of its function makes without a
-refuted conjunct, and one in a body that no run gets to, because each of its
-callers makes the call in code that never runs (`Reached`). The latter walks
+(`refuted`), by where the call is written. `RefuseRefuted` considers only
+specializations that can run (`Reached`), then reports a call if each of
+those that makes it fails. One may select an overload with no clause at
+all, which `ScanCalls` finds by the shared source position. `Reached` walks
 the callers in `M_REFUTE` as well, which only a program with a refuted call
 pays for.
 

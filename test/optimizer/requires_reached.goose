@@ -81,6 +81,16 @@ fn stepped<i64 N>(xs: i64[N]&) -> i64 {
 // The constants are a caller's: `passes` may be given others.
 fn passes(n: i64) { need(n); }
 
+// The same source call can also select an overload without a clause.
+fn choose(x: i64, n: i64) requires n > 0 { print(x); }
+fn choose(x: bool, n: i64) { print(x); }
+fn use<T>(x: T, act: bool) { if act { choose(x, 0); } }
+
+// Later operands do not run when an earlier one never returns.
+fn stop() -> i64 { exit(0); }
+fn unreachable_arg() { print(stop(), at([1][..], 1)); }
+fn unreachable_rhs() { print(stop() + at([1][..], 1)); }
+
 // One case function of two.
 enum Shape { Sq { n: i64 }, Bar { w: i64, h: i64 } }
 fn area(s: Shape.Sq, k: i64) -> i64 requires k > 0 { s.n * s.n * k }
@@ -94,6 +104,8 @@ fn main() {
     print(last(none), " ", last(two), " ", second(none), " ", second(two));
     levels();
     print(stepped(none), " ", stepped(two));
+    use(false, true);
+    use(1, false);
     if hardware_threads() < 1 { passes(-1); }
     var shapes: Shape[>..] = [];
     shapes.push(Shape.Sq { n: 2 });
