@@ -93,6 +93,9 @@ def find_goose(explicit=None):
 # returns by itself once the backend grows the feature.
 JIT_UNSUPPORTED = "JIT mode does not support"
 
+# What it says where TinyCC rejects the C it generated.
+JIT_BAD_C = "libtcc: compiling the generated C failed"
+
 # What the compiler says when a program needs a C compiler (a native part
 # to build) and the machine has none it can find: a skip, like a layer
 # that was not built in.
