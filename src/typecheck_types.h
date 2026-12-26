@@ -602,24 +602,39 @@ inline bool TypeCheck::HasDefault(TypeExpr *t, string &why) {
             return false;
         case TY_STRUCT: case TY_ENUM: case TY_VARIANT: {
             auto runs = FieldRuns(t);
-            if (t->kind == TY_ENUM) {
-                if (runs.empty()) {
-                    why = cat(TypeStr(t), " has no variants");
-                    return false;
-                }
-                runs = runs.first(1);   // Variant 0 is the default variant.
-            }
-            for (auto &run : runs) {
+            auto filled = [&](const FieldRun &run, string &reason) {
                 for (size_t i = 0; i < run.fields->size(); i++) {
                     auto &f = (*run.fields)[i];
                     if (f.ispad || f.defaultval) continue;
-                    if (!HasDefault((*run.ftypes)[i], why)) {
-                        why = cat("field ", f.name, " has no declared default and ", why);
+                    if (!HasDefault((*run.ftypes)[i], reason)) {
+                        reason = cat("field ", f.name, " has no declared default and ", reason);
                         return false;
                     }
                 }
+                return true;
+            };
+            if (t->kind != TY_ENUM) {
+                for (auto &run : runs) if (!filled(run, why)) return false;
+                return true;
             }
-            return true;
+            if (runs.empty()) {
+                why = cat(TypeStr(t), " has no variants");
+                return false;
+            }
+            // Variant 0 is the default variant.
+            if (filled(runs[0], why)) return true;
+            auto &variants = t->enu->en->variants;
+            why = cat("the default of ", TypeStr(t), " is its first variant, ", variants[0].name,
+                      ", whose ", why);
+            // Where only the order of the variants is in the way, say so.
+            string unused;
+            for (size_t i = 1; i < runs.size(); i++) {
+                if (!filled(runs[i], unused)) continue;
+                why += cat("; ", variants[i].name,
+                           " has a default, which would be used if it were declared first");
+                break;
+            }
+            return false;
         }
         case TY_ARRAY:
             if (t->arr->akind != A_FIXED) return true;   // Empty.
