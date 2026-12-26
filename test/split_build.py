@@ -45,7 +45,7 @@ def check_split_build(exe, base, cc=None):
         # and packed embedded data with no need for SDL or a GPU.
         fixtures = ["codegen/merged_specs.goose", "codegen/root_split_params.goose",
                     "lifetimes/shrink_liveness_replayed.goose", "threads/zero_size_messages.goose",
-                    "gfx/gfx_shader_sources.goose"]
+                    "gfx/gfx_shader_sources.goose", "threads/par_for_threads.goose"]
         # Also exercise Goose's own optimizer, --debug, and -g; the recursive
         # and multi-result helpers in root_split_params remain out of line at -O2.
         cases = ([(name, ["-O0"]) for name in fixtures]
@@ -113,6 +113,12 @@ def check_split_build(exe, base, cc=None):
             raise RuntimeError("dynamic extern test did not split or report phases")
         if not Path(str(cfile) + ".part.1.c").is_file() or run([app]) != "2 7\n":
             raise RuntimeError("split build: dynamic extern binding or unit filenames differ")
+
+        for path in (Path(str(cfile) + ".part.1.c"), cfile.parent / "goose_split_decls.h"):
+            tc.write_text(path, "keep this file\n")
+            reject(build + ["--split", "2", "--dump-file", path], "would overwrite")
+            if path.read_text() != "keep this file\n":
+                raise RuntimeError(f"split build overwrote {path} before rejecting the collision")
 
         reject(build + ["--split", "0"], "--split takes a number")
         reject(build + ["--split", "33"], "--split takes a number")

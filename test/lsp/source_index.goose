@@ -35,6 +35,17 @@ fn main() {
     print(doubled + y + v + n + pick(',', 2) + pick('\'', /* , */ 3) + pick(
         // commas, as here, in a comment
         '"', 4));
+    fpair(Pair<i64, i64> { 1, 2 }, 3);
+    var frame = step { 3 };
+    print(frame.amount);
+}
+
+struct Pair<A, B> { a: A, b: B }
+fn fpair(a: Pair<i64, i64>, k: i64) { print(a, k); }
+
+coro fn step(amount: i64) -> i64 yield i64 {
+    yield amount;
+    amount
 }
 
 // lsp: hover 11:15 "g(i64)"
@@ -58,3 +69,14 @@ fn main() {
 // lsp: signature 35:43 "fn pick(c: u8, i: i64) -> i64" 1
 // lsp: signature 35:67 "fn pick(c: u8, i: i64) -> i64" 1
 // lsp: signature 37:14 "fn pick(c: u8, i: i64) -> i64" 1
+// lsp: signature 38:28 "fn fpair(a: Pair<i64, i64>, k: i64)" 0
+// lsp: signature 38:36 "fn fpair(a: Pair<i64, i64>, k: i64)" 1
+// lsp: nohover 46:2
+// lsp: complete 47:11 has amount
+// lsp: complete 47:11 lacks frame#
+// lsp: complete 40:17 has amount
+// lsp: complete 40:17 lacks coro#
+// lsp: complete 40:17 lacks step
+// lsp: definition 40:17 -> 46:14
+// lsp: references 46:14 4
+// lsp: rename 40:17 counter -> 4

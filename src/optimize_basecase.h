@@ -128,6 +128,7 @@ struct BaseCaseInliner {
             };
             if (bad(c->spec)) return false;
             for (auto d : c->dispatch) if (bad(d)) return false;
+            for (auto &fs : c->fmtspecs) if (bad(fs.second)) return false;
             for (auto p : c->fvparams) bound.insert(p);
         }
         auto ok = true;

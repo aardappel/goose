@@ -58,10 +58,10 @@ def _check_case(exe, compiler, base, debug):
             require(time.monotonic() < deadline, message)
             time.sleep(0.01)
 
-    dry = run("dry", ["--dry-run"])
+    dry = run("dry", ["--dry-run", "-g", "--split", "2"])
     require(dry.returncode == 0 and "goose_runtime" in dry.stdout + dry.stderr,
             dry.stdout + dry.stderr)
-    require(not (home / "build/runtime").exists(), "dry run changed the runtime cache")
+    require(not (home / "build").exists(), "dry run wrote build files")
 
     (base / "fail").touch()
     failed = run("failed")

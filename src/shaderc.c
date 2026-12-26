@@ -18,6 +18,7 @@ typedef struct {
     char *dir;              /* the shader's directory, with its separator */
     char **loaded;          /* include contents, freed after the compile */
     char **names;           /* and the paths errors show for them */
+    char *error;
     int count, cap;
 } shaderc_includes;
 
@@ -40,7 +41,7 @@ static char *shaderc_printf(const char *fmt, ...) {
     return s;
 }
 
-static char *shaderc_read(const char *path) {
+static char *shaderc_read(const char *path, char **error) {
     FILE *f = fopen(path, "rb");
     if (!f) return NULL;
     size_t cap = 4096, n = 0;
@@ -51,7 +52,14 @@ static char *shaderc_read(const char *path) {
         if (!got) break;
         n += got;
     }
+    int failed = ferror(f);
     fclose(f);
+    if (failed || memchr(buf, 0, n)) {
+        *error = shaderc_printf("%s: %s", path, failed ? "cannot read shader include"
+                                                      : "NUL character in shader source");
+        free(buf);
+        return NULL;
+    }
     buf[n] = 0;
     return buf;
 }
@@ -70,7 +78,7 @@ static void shaderc_keep(shaderc_includes *inc, char *content, char *name) {
 static const char *shaderc_include(const char *path, void *user) {
     shaderc_includes *inc = (shaderc_includes *)user;
     char *full = shaderc_printf("%s%s", inc->dir, path);
-    char *content = shaderc_read(full);
+    char *content = shaderc_read(full, &inc->error);
     if (!content) {
         free(full);
         return NULL;
@@ -254,11 +262,11 @@ static unsigned char *write_blob(int stage, const CSPV_Result *r, size_t *size) 
 }
 
 static char *check_inputs(const char *path, const CSPV_Reflection *rf) {
-    unsigned char used[256] = { 0 };
+    unsigned char used[16] = { 0 };
     for (int i = 0; i < (int)asize(rf->inputs); i++) {
         const CSPV_ReflectionInput *in = &rf->inputs[i];
         int span = in->type == CSPV_TYPE_MAT4 ? 4 : 1;
-        if (in->location < 0 || in->location + span > 16)
+        if (in->location < 0 || in->location > 16 - span)
             return shaderc_printf("%s: vertex input '%s' needs a location from 0 to 15 "
                                   "(layout(location = N))", path, in->name);
         if (in->type == CSPV_TYPE_UNKNOWN)
@@ -296,7 +304,9 @@ gs_shaderc_result gs_shaderc_compile(const char *source, const char *path, int s
     CSPV_Stage cs = stage == GS_GFX_STAGE_VERTEX ? CSPV_STAGE_VERTEX
                   : stage == GS_GFX_STAGE_FRAGMENT ? CSPV_STAGE_FRAGMENT : CSPV_STAGE_COMPUTE;
     CSPV_Result r = cspv_compile_ex(source, cs, &opts);
-    if (!r.success) {
+    if (inc.error) {
+        res.error = inc.error;
+    } else if (!r.success) {
         /* cute_spirv calls the file it was handed "shader". */
         const char *msg = r.error_message ? r.error_message : "shader: error: compilation failed";
         if (!strncmp(msg, "shader:", 7)) res.error = shaderc_printf("%s:%s", path, msg + 7);

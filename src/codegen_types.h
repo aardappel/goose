@@ -422,8 +422,7 @@ inline bool CodeGen::SameMangle(TypeExpr *a, TypeExpr *b) {
     };
     switch (a->kind) {
         case TY_INT:
-            return a->intstorage == b->intstorage && !a->ix == !b->ix &&
-                   (!a->ix || (a->ix->arr == b->ix->arr && a->ix->upto == b->ix->upto));
+            return a->intstorage == b->intstorage && SameIndexT(a->ix, b->ix);
         case TY_STRUCT:
             return a->struc->st == b->struc->st && sameargs(a->struc->args, b->struc->args);
         case TY_ENUM:
@@ -459,7 +458,8 @@ inline string CodeGen::RawMangle(TypeExpr *t) {
             // identity, which per-type artifacts such as a verifier depend on.
             auto [it, fresh] = ixmangles.try_emplace(t->ix->arr, (int)ixmangles.size());
             (void)fresh;
-            return cat(IntSfx(t->intstorage), t->ix->upto ? "b" : "x", it->second);
+            return cat(IntSfx(t->intstorage), t->ix->upto ? "b" : t->ix->opt ? "o" : "x",
+                       it->second);
         }
         case TY_FLT: return t->fltstorage == FS_F32 ? "f32" : "f64";
         case TY_BOOL: return "b";
@@ -692,8 +692,7 @@ inline void CodeGen::EmitCFields(string &d, const vector<Field> &fields,
     for (size_t i = 0; i < n; i++) {
         auto &f = fields[i];
         if (f.ispad) {
-            auto next = i + 1 < n ? lo.offs[i + 1] : lo.size;
-            auto sz = next - lo.offs[i];
+            auto sz = lo.FieldSize(i);
             if (sz > 0) Append(d, "    uint8_t gs_pad", npad++, "[", sz, "];\n");
             continue;
         }
@@ -706,26 +705,23 @@ inline void CodeGen::EmitCFields(string &d, const vector<Field> &fields,
 }
 
 inline void CodeGen::EnsureTagEnum(EnumInst *ei) {
-    if (tagenums.count(ei)) return;
-    tagenums.insert(ei);
-    // Use the base (mode-less) mangle as the constant prefix, told apart
-    // from another instance's as a mangle is (Mangle).
-    string raw = Sanitize(ei->en->ns, ei->en->name);
-    for (auto a : ei->args) Append(raw, "_", Mangle(a));
-    auto base = raw;
-    for (auto n = 1; !tagbases.insert(base).second; n++) base = cat(raw, "_m", n);
-    tagprefix[ei] = base;
+    auto [it, fresh] = tagconstants.try_emplace(ei);
+    if (!fresh) return;
+    auto &names = it->second;
+    auto base = Sanitize(ei->en->ns, ei->en->name);
+    for (auto a : ei->args) Append(base, "_", Mangle(a));
     string d = "enum {\n";
-    for (size_t vi = 0; vi < ei->en->variants.size(); vi++)
-        Append(d, "    ", base, "_", Sanitize(ei->en->variants[vi].name), "_k = ", vi,
-               ",\n");
+    for (size_t vi = 0; vi < ei->en->variants.size(); vi++) {
+        names.push_back(Unique(cat(base, "_", Sanitize(ei->en->variants[vi].name), "_k")));
+        Append(d, "    ", names.back(), " = ", vi, ",\n");
+    }
     d += "};\n\n";
     tdecls += d;
 }
 
 inline string CodeGen::TagConst(EnumInst *ei, int vi) {
     EnsureTagEnum(ei);
-    return cat(tagprefix[ei], "_", Sanitize(ei->en->variants[vi].name), "_k");
+    return tagconstants.at(ei)[vi];
 }
 
 inline TypeExpr *CodeGen::VariantType(TypeExpr *enumtype, int vi) {
@@ -753,9 +749,9 @@ inline string CodeGen::SizeX(TypeExpr *t, const string &ptr) {
 
 inline string CodeGen::SizeFn(TypeExpr *t) {
     auto m = Mangle(t);
-    auto name = cat("gs_size_", m);
-    if (sizefns.count(m)) return name;
-    sizefns.insert(m);
+    if (auto it = sizefns.find(m); it != sizefns.end()) return it->second;
+    auto name = Unique(cat("gs_size_", m));
+    sizefns[m] = name;
     Append(protos, FnLinkage(), "int64_t ", name, "(const uint8_t *p);\n");
     string b;
     Append(b, FnLinkage(), "int64_t ", name, "(const uint8_t *p) {\n");
@@ -924,9 +920,9 @@ inline void CodeGen::VNeed(string &b, const string &q, const string &bytes) {
 // `bm` before a second pass can check a link against them.
 inline string CodeGen::VerifyFn(TypeExpr *elem) {
     auto m = Mangle(elem);
-    auto name = cat("gs_verify_", m);
-    if (verifyfns.count(m)) return name;
-    verifyfns.insert(m);
+    if (auto it = verifyfns.find(m); it != verifyfns.end()) return it->second;
+    auto name = Unique(cat("gs_verify_", m));
+    verifyfns[m] = name;
     Append(protos, FnLinkage(), "int64_t ", name, "(const uint8_t *p, int64_t n, uint8_t *bm);\n");
     vtmpn = 0;
     string b;
@@ -1052,10 +1048,12 @@ inline void CodeGen::EmitVerifyWalk(string &b, TypeExpr *t, TypeExpr *elem, cons
                 auto sz = IntSize(t->intstorage);
                 auto v = VTmp();
                 VNeed(b, q, cat(sz));
+                auto notnull = t->ix->opt ? cat("(uint64_t)", v, " != ", IndexNull(t->intstorage),
+                                                "ull && ") : string();
                 Append(b, "    { ", IntCT(t->intstorage), " ", v, "; GS_MEMCPY(&", v, ", p + ", q,
-                       ", ", sz, "); if ((uint64_t)", v, t->ix->upto ? " > " : " >= ",
-                       "(uint64_t)", GlobalLenLv(t->ix->arr), ") return -1; ", q, " += ", sz,
-                       "; }\n");
+                       ", ", sz, "); if (", notnull, "(uint64_t)", v,
+                       t->ix->upto ? " > " : " >= ", "(uint64_t)", GlobalLenLv(t->ix->arr),
+                       ") return -1; ", q, " += ", sz, "; }\n");
                 return;
             }
             // A varint field: only its length matters to the walk.
@@ -1258,6 +1256,7 @@ inline bool CodeGen::HasFieldDefaults(TypeExpr *t) {
         case TY_ARRAY:
             return t->arr->akind == A_FIXED && ArrSize(t->arr) > 0 &&
                    HasFieldDefaults(t->arr->sub);
+        case TY_INT: return IsIndexOpt(t);   // Its null is not zero (§3.11).
         default: return false;
     }
 }
@@ -1373,9 +1372,9 @@ inline string CodeGen::EqX(TypeExpr *t, const string &a, const string &b) {
 
 inline string CodeGen::EqFn(TypeExpr *t) {
     auto m = Mangle(t);
-    auto name = cat("gs_eq_", m);
-    if (eqfns.count(m)) return name;
-    eqfns.insert(m);
+    if (auto it = eqfns.find(m); it != eqfns.end()) return it->second;
+    auto name = Unique(cat("gs_eq_", m));
+    eqfns[m] = name;
     auto bytes = IsBytesT(t);
     auto sig = bytes ? cat(FnLinkage(), "uint8_t ", name, "(const uint8_t *a, const uint8_t *b)")
                      : cat(FnLinkage(), "uint8_t ", name, "(const ", CT(t), " *a, const ", CT(t),

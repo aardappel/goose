@@ -1,0 +1,544 @@
+// The report `goose check --claims` prints: what the compiler knows of each
+// function that its source does not say. Which checks are proven and which
+// stay in the program, and why; what may abort in it and in what it calls;
+// its effects; the arrays it may change the length of; and which of its
+// loops have independent iterations (LoopDeps).
+//
+// A function here is a declaration, not a specialization. The bounds-check
+// pass (BCE) judges every copy of a body, one per specialization and one per
+// place it was inlined; all of them are merged by where their nodes are in
+// the source, so that a check is proven where every copy of it is.
+
+namespace goose {
+
+struct Claims {
+    Ast &ast;
+    BCE &bce;
+
+    struct Check {
+        const char *kind;
+        Line at;
+        string text;
+        bool proven = true;       // In every copy.
+        set<string> whys;         // For those where it is not.
+        string hint;              // What would prove it, where that is known.
+    };
+    struct Loop {
+        Line at;
+        bool independent = true;
+        set<string> whys;
+    };
+    struct Fn {
+        SFunction *sf;
+        map<tuple<int, int, int, int, int, string_view>, Check> checks;   // By file, extent and kind.
+        map<tuple<int, int, int>, Loop> loops;
+        set<string> aborts;       // The kinds of check kept in its own text.
+        set<string> below;        // And in that of the functions its copies reach.
+        bool compiled = false;    // Some copy of it is in the program.
+        // A bounds check is kept in it, in a function it reaches or in a
+        // block handed to it, which `checkfree` answers for as well.
+        bool boundsbelow = false;
+        int effects = 0;
+        set<string> grows, resizes;
+        bool anyarray = false;    // May change arrays the analysis cannot name.
+        bool takesref = false;
+        vector<FnSpec *> specs;
+    };
+    map<SFunction *, Fn> fns;
+    unordered_map<int, vector<SFunction *>> spans;   // Function bodies by file.
+    map<tuple<int, int, int>, set<string>> kept;     // Checks kept in blocks, by source position.
+
+    // `abortlines`: where the C generated for a release build may abort
+    // (CodeGen::LocArgs), which finds what no node here is known to check.
+    Claims(Ast &ast, BCE &bce, const decltype(CodeGen::abortlines) &abortlines)
+        : ast(ast), bce(bce) {
+        for (auto sf : ast.functions)
+            if (sf->body && !sf->coro) spans[sf->line.fileidx].push_back(sf);
+        for (auto sp : ast.fnspecs) {
+            auto f = Of(sp->sf);
+            if (!f) continue;
+            f->specs.push_back(sp);
+            f->effects |= sp->effects;
+            for (auto t : sp->argtypes) f->takesref = f->takesref || t->kind == TY_REF;
+            if (!sp->live || !sp->body) continue;
+            f->compiled = true;
+            Lengths(*f, sp);
+            Walk(sp->body, sp->sf);
+        }
+        ast.ForEachRootTree([&](Node *n) { Walk(n, nullptr); });
+        for (auto &l : bce.loops) {
+            auto f = At(l.f->line, l.sp ? l.sp->sf : nullptr);
+            if (!f) continue;
+            auto &e = f->loops[{ l.f->line.fileidx, l.f->line.line, l.f->line.col }];
+            e.at = l.f->line;
+            if (l.why.empty()) continue;
+            e.independent = false;
+            e.whys.insert(l.why);
+        }
+        for (auto &[file, line, col, kind, within] : abortlines) {
+            Line l { line, file, col };
+            if (auto f = At(l, within)) Other(*f, l, kind.data());
+        }
+        for (auto &[sf, f] : fns) {
+            for (auto &name : f.resizes) f.grows.erase(name);
+            for (auto &[at, c] : f.checks) if (!c.proven) {
+                f.aborts.insert(c.kind);
+                kept[{ c.at.fileidx, c.at.line, c.at.col }].insert(c.kind);
+            }
+        }
+        for (auto &[sf, f] : fns) Reach(f);
+    }
+
+    static bool Bounds(string_view kind) {
+        return kind == AB_INDEX || kind == AB_SLICE || kind == AB_CONVERSION;
+    }
+
+    Fn *Of(SFunction *sf) {
+        if (!sf || !sf->body) return nullptr;
+        if (sf->coro) sf = sf->coro;
+        auto &f = fns[sf];
+        f.sf = sf;
+        return &f;
+    }
+
+    // The function whose text line l is in: an inlined copy keeps its own
+    // lines, and a block passed to a function those of whoever wrote it.
+    Fn *At(Line l, SFunction *within) {
+        auto it = spans.find(l.fileidx);
+        auto sf = it == spans.end() ? nullptr : BCE::InnermostSpan(it->second, l);
+        return Of(sf ? sf : ast.InlineOwner(l, within));
+    }
+
+    // What the functions called from f's specializations keep, directly or
+    // not. By specialization, since a function that takes a block calls
+    // something else in each.
+    void Reach(Fn &f) {
+        set<FnSpec *> seen(f.specs.begin(), f.specs.end());
+        for (auto todo = f.specs; !todo.empty();) {
+            auto sp = todo.back();
+            todo.pop_back();
+            for (auto c : sp->callees) {
+                if (!seen.insert(c).second) continue;
+                todo.push_back(c);
+                auto g = Of(c->sf);
+                if (g && g != &f) f.below.insert(g->aborts.begin(), g->aborts.end());
+            }
+        }
+        // A block's checks belong to its writer, but each function that
+        // runs it can abort there too. The block may call another block
+        // from its lexical environment, outside the first block's span.
+        for (auto sp : seen)
+            for (auto block : sp->blocks) {
+                auto l = block->line, e = block->end;
+                if (At(l, nullptr) == &f) continue;
+                auto it = kept.lower_bound({ l.fileidx, l.line, l.col });
+                for (; it != kept.end() && it->first < tuple { e.fileidx, e.line, e.col }; ++it)
+                    f.below.insert(it->second.begin(), it->second.end());
+            }
+        for (auto &k : f.aborts) f.boundsbelow = f.boundsbelow || Bounds(k);
+        for (auto &k : f.below) f.boundsbelow = f.boundsbelow || Bounds(k);
+    }
+
+    // ------------------------------------------------------------------
+    // One body.
+
+    void Walk(Node *n, SFunction *within) {
+        if (!n) return;
+        if (auto ix = Is<Index>(n)) {
+            if (Checked(ix)) Note(n, within, AB_INDEX, ix->nobc);
+        } else if (auto se = Is<SliceExpr>(n)) {
+            Note(n, within, AB_SLICE, se->nobc);
+        } else if (auto ac = Is<AsCast>(n)) {
+            if (IsIndexT(ac->totype)) Note(n, within, AB_CONVERSION, ac->nobc);
+        } else if (auto bn = Is<Binary>(n)) {
+            Divides(n, within, bn->op, bn->right, bn->nonneg || bn->posdiv);
+        } else if (auto a = Is<Assign>(n)) {
+            Divides(n, within, a->op, a->rhs, false);
+        } else if (auto ib = Is<InlineBlock>(n)) {
+            within = ib->sf;
+        } else if (auto c = Is<Call>(n)) {
+            Aborts(c, within);
+        }
+        RunChildren(n, [&](Node *ch) { Walk(ch, within); });
+    }
+
+    // An index of a compile-time constant that its array's size settles is
+    // no check at all (BCE::JudgeIndex counts neither).
+    static bool Checked(Index *ix) { return ix->nobc || !Is<IntLit>(ix->idx) || !Fixed(ix->obj); }
+    static bool Fixed(Node *n) {
+        auto t = n->exprtype;
+        if (t && t->kind == TY_REF) t = t->ref->sub;
+        return t && t->kind == TY_ARRAY && t->arr->akind == A_FIXED;
+    }
+
+    void Divides(Node *n, SFunction *within, TType op, Node *by, bool proven) {
+        if (op != T_DIV && op != T_MOD && op != T_DIVEQ && op != T_MODEQ) return;
+        auto t = by->exprtype;
+        if (!t || t->kind != TY_INT) return;
+        if (auto lit = Is<IntLit>(by); lit && lit->val) return;
+        if (auto id = Is<Ident>(by); id && (id->genericint ? *id->genericint : id->vdef && id->vdef->constlit))
+            return;
+        Note(n, within, AB_DIVISION, proven);
+    }
+
+    void Aborts(Call *c, SFunction *within) {
+        auto recv = c->ArgNodes().empty() ? nullptr : c->ArgNodes()[0];
+        switch (c->builtin) {
+            case B_ABORT:  Note(c, within, AB_ABORT, false); break;
+            case B_ASSERT: Note(c, within, AB_ASSERT, c->nobc); break;
+            case B_PUSH: case B_APPEND:
+                // Any other array grows until its data stack is full.
+                if (recv && BCE::IsLimited(recv)) Note(c, within, AB_CAPACITY, c->nobc);
+                break;
+            case B_RESIZE: Note(c, within, AB_RESIZE, c->nobc); break;
+            case B_POP:    Note(c, within, AB_POP, c->nobc); break;
+            case B_POP_N:  Note(c, within, AB_POPN, c->nobc); break;
+            default:       break;
+        }
+    }
+
+    void Note(Node *n, SFunction *within, const char *kind, bool proven) {
+        auto f = At(n->line, within);
+        if (!f) return;
+        auto &c = f->checks[{ n->line.fileidx, n->line.line, n->line.col, n->end.line, n->end.col, kind }];
+        c.kind = kind;
+        c.at = n->line;
+        // A copy whose operands were substituted has less of the text.
+        if (auto text = SourceText(n); text.size() > c.text.size()) c.text = text;
+        if (proven) return;
+        c.proven = false;
+        if (Bounds(kind) && !bce.explain) {
+            c.whys.insert("--no-bce keeps all bounds checks");
+            return;
+        }
+        if (auto it = bce.whys.find(n); it != bce.whys.end()) c.whys.insert(it->second);
+        if (auto ix = Is<Index>(n); ix && c.hint.empty()) c.hint = Hint(ix);
+    }
+
+    // An index stored in a field or an element carries no fact, but a type can:
+    // one that names the array (§3.11), which only a global can be, or a field
+    // of one. A program that hands the struct of its arrays to every function
+    // has the types once that struct is a global.
+    string Hint(Index *ix) {
+        auto t = ix->obj->exprtype;
+        if (t && t->kind == TY_REF) t = t->ref->sub;
+        if (!t || t->kind != TY_ARRAY || t->arr->akind != A_GROW || Is<IntLit>(ix->idx)) return "";
+        auto root = ix->obj;
+        while (auto d = Is<Dot>(root)) root = d->obj;
+        auto id = Is<Ident>(root);
+        if (!id || !id->vdef) return "";
+        auto array = bce.ExprText(ix->obj);
+        // It has the type: what is left is that working it out may grow the
+        // array, whose length an Index reads before it does.
+        auto it = ix->idx->exprtype;
+        if (IsIndexT(it) && it->ix->arr && !it->ix->upto && it->ix->arr->name == array)
+            return "the length is read before the index is worked out: name the index in a "
+                   "`let` ahead of it";
+        if (id->vdef->isglobal) return cat("an index of type `u32 in ", array, "` needs no check");
+        if (root == ix->obj || !id->vdef->type || id->vdef->type->kind != TY_REF) return "";
+        return cat("were `", id->name, "` a global, an index of type `u32 in ", array,
+                   "` would need no check");
+    }
+
+    // A check codegen emitted at l, unless the node there was judged. A
+    // judged check may be proven where the C still tests.
+    void Other(Fn &f, Line l, const char *kind) {
+        for (auto &[at, c] : f.checks)
+            if (c.at.fileidx == l.fileidx && c.at.line == l.line && c.at.col == l.col &&
+                string_view(c.kind) == kind) return;
+        auto resumed = f.sf->iscoro && l.line == f.sf->line.line;
+        auto &c = f.checks[{ l.fileidx, l.line, l.col, 0, 0, kind }];
+        c.kind = kind;
+        c.at = l;
+        c.proven = false;
+        auto from = Offset(l.fileidx, l.line, 1), to = Offset(l.fileidx, l.line + 1, 1);
+        c.text = resumed ? cat("coro fn ", f.sf->name)
+                         : OneLine(string_view(*ast.sources[l.fileidx].second).substr(from, to - from));
+    }
+
+    // Where a line and column are in the text of a file.
+    unordered_map<int, vector<size_t>> linestarts;
+    size_t Offset(int fileidx, int line, int col) {
+        auto &text = *ast.sources[fileidx].second;
+        auto &starts = linestarts[fileidx];
+        if (starts.empty()) {
+            starts.push_back(0);
+            for (size_t i = 0; i < text.size(); i++) if (text[i] == '\n') starts.push_back(i + 1);
+        }
+        if (line > (int)starts.size()) return text.size();
+        return std::min(starts[line - 1] + col - 1, text.size());
+    }
+
+    static string OneLine(string_view text) {
+        string s;
+        for (auto ch : text) {
+            if (ch == '\n' || ch == '\r' || ch == '\t') ch = ' ';
+            if (ch != ' ' || (!s.empty() && s.back() != ' ')) s += ch;
+        }
+        while (!s.empty() && (s.back() == ' ' || s.back() == ';')) s.pop_back();
+        if (s.size() > 60) s = s.substr(0, 57) + "...";
+        return s;
+    }
+
+    // The node as written, on one line and cut short where it is long.
+    string SourceText(Node *n) {
+        auto l = n->line, e = n->end;
+        l.col = LocOf(n).col;
+        if (l.fileidx >= 0 && l.fileidx < (int)ast.sources.size() && l.col > 0 && e.col > 0) {
+            string_view text = *ast.sources[l.fileidx].second;
+            auto from = Offset(l.fileidx, l.line, l.col), to = Offset(l.fileidx, e.line, e.col);
+            // A node that starts with a parenthesized operand is at the operand.
+            auto open = 0, need = 0;
+            for (auto i = from; i < to; i++) {
+                open += (text[i] == '(') - (text[i] == ')');
+                need = std::max(need, -open);
+            }
+            for (; need && from && (text[from - 1] == '(' || text[from - 1] == ' '); from--)
+                need -= text[from - 1] == '(';
+            if (to > from) return OneLine(text.substr(from, to - from));
+        }
+        return OneLine(bce.ExprText(n));
+    }
+
+    // The arrays reachable through its parameters, and in variables outside
+    // it, whose length running this body may change (BCE::Effects).
+    void Lengths(Fn &f, FnSpec *sp) {
+        auto it = bce.effects.find(sp);
+        if (it == bce.effects.end()) return;
+        auto &e = it->second;
+        auto names = [&](const set<int> &ps, const set<VarDef *> &vs, set<string> &to) {
+            for (auto i : ps)
+                if (i < (int)f.sf->params.size()) to.insert(string(f.sf->params[i].name));
+            for (auto v : vs) to.insert(string(v->name));
+        };
+        names(e.params, e.vars, f.resizes);
+        names(e.grown, e.grownvars, f.grows);
+        f.anyarray = f.anyarray || e.opaque;
+    }
+
+    // ------------------------------------------------------------------
+    // Printing. Only the program's own functions are listed, unless the
+    // program is itself a file of the standard library.
+
+    vector<const Fn *> Listed() {
+        vector<const Fn *> v;
+        auto own = !ast.StdlibFile(0);
+        for (auto &[sf, f] : fns) if (!own || !ast.StdlibFile(sf->line.fileidx)) v.push_back(&f);
+        std::sort(v.begin(), v.end(), [&](const Fn *a, const Fn *b) {
+            auto key = [](const Fn *f) {
+                return tuple { f->sf->line.fileidx, f->sf->line.line, f->sf->line.col };
+            };
+            return key(a) < key(b);
+        });
+        return v;
+    }
+
+    static vector<string> Declared(const SFunction *sf) {
+        vector<string> v;
+        if (sf->checkfree) v.push_back("checkfree");
+        if (sf->isinline) v.push_back("inline");
+        if (sf->issimd) v.push_back("simd");
+        if (sf->isrec) v.push_back("recursive");
+        if (sf->trusted) v.push_back("trusted");
+        for (auto &p : sf->params) if (p.isdistinct) v.push_back(cat("distinct ", p.name));
+        return v;
+    }
+
+    // `checkfree` holds where no copy of the function, or of one it reaches,
+    // keeps a bounds check; it is worth saying where there is one to keep.
+    static bool HoldsCheckfree(const Fn &f) {
+        if (f.sf->checkfree || f.boundsbelow) return false;
+        for (auto &[at, c] : f.checks)
+            if (Bounds(c.kind)) return true;
+        return false;
+    }
+
+    static vector<string> EffectNames(int e) {
+        vector<string> v;
+        if (e & E_IO) v.push_back("prints");
+        if (e & E_QUEUE) v.push_back("uses thread queues");
+        if (e & E_THREAD) v.push_back("spawns or awaits threads");
+        if (e & E_EXIT) v.push_back("exits");
+        if (e & E_EXTERN) v.push_back("calls C code");
+        return v;
+    }
+
+    template<typename C> static string Join(const C &c, const char *sep = ", ") {
+        string s;
+        for (auto &x : c) {
+            if (!s.empty()) s += sep;
+            s += x;
+        }
+        return s;
+    }
+
+    struct Totals {
+        int fns = 0, noabort = 0, checkfree = 0, loops = 0, independent = 0;
+        map<string, pair<int, int>> checks;   // Kind -> proven, of how many.
+    };
+    static Totals Sum(const vector<const Fn *> &listed) {
+        Totals t;
+        for (auto f : listed) {
+            t.fns++;
+            t.noabort += f->aborts.empty() && f->below.empty();
+            t.checkfree += HoldsCheckfree(*f);
+            for (auto &[at, c] : f->checks) {
+                auto &e = t.checks[c.kind];
+                e.first += c.proven;
+                e.second++;
+            }
+            for (auto &[at, l] : f->loops) {
+                t.loops++;
+                t.independent += l.independent;
+            }
+        }
+        return t;
+    }
+
+    string Text() {
+        string s;
+        auto listed = Listed();
+        for (auto f : listed) {
+            auto &src = ast.sources[f->sf->line.fileidx].first;
+            Append(s, "fn ", f->sf->qname, "  ", src, ":", f->sf->line.line);
+            if (auto d = Declared(f->sf); !d.empty()) Append(s, "  ", Join(d));
+            s += "\n";
+            map<string, pair<int, int>> counts;
+            for (auto &[at, c] : f->checks) {
+                auto &e = counts[c.kind];
+                e.first += c.proven;
+                e.second++;
+            }
+            if (!counts.empty()) {
+                vector<string> v;
+                for (auto &[k, n] : counts) v.push_back(cat(k, " ", n.first, " of ", n.second));
+                Append(s, "  proven    ", Join(v), "\n");
+            }
+            for (auto &[at, c] : f->checks) {
+                if (c.proven) continue;
+                // A field's default is checked where a literal leaves it out.
+                auto other = c.at.fileidx != f->sf->line.fileidx;
+                Append(s, "    ", other ? cat(ast.sources[c.at.fileidx].first, ":") : string(),
+                       c.at.line, ": ", c.text, "\n");
+                for (auto &w : c.whys) Append(s, "        ", w, "\n");
+                if (!c.hint.empty()) Append(s, "        hint: ", c.hint, "\n");
+            }
+            s += "  may abort ";
+            if (f->aborts.empty() && f->below.empty()) s += "no";
+            else {
+                s += f->aborts.empty() ? "" : Join(f->aborts);
+                if (!f->below.empty())
+                    Append(s, f->aborts.empty() ? "" : "; ", "in what it calls: ", Join(f->below));
+            }
+            s += "\n";
+            if (auto e = EffectNames(f->effects); !e.empty())
+                Append(s, "  effects   ", Join(e), "\n");
+            vector<string> arrays;
+            if (f->anyarray) arrays.push_back("may resize arrays the analysis cannot name");
+            if (!f->resizes.empty()) arrays.push_back(cat("may resize ", Join(f->resizes)));
+            if (!f->grows.empty()) arrays.push_back(cat("only grows ", Join(f->grows)));
+            if (!bce.explain)
+                arrays.push_back("not summarized: --no-bce");
+            else if (!f->compiled && f->takesref)
+                arrays.push_back("not summarized: every call of it is inlined");
+            if (!arrays.empty()) Append(s, "  arrays    ", Join(arrays, "; "), "\n");
+            for (auto &[at, l] : f->loops)
+                Append(s, "  loop      ", l.at.line, ": ",
+                       l.independent ? string("independent") : Join(l.whys, "; or "), "\n");
+            if (HoldsCheckfree(*f)) s += "  would hold: checkfree\n";
+            s += "\n";
+        }
+        auto t = Sum(listed);
+        Append(s, t.fns, " functions: ", t.noabort, " cannot abort, ", t.checkfree,
+               " could be declared checkfree\n");
+        for (auto &[k, n] : t.checks) Append(s, "  ", k, ": ", n.first, " of ", n.second, " proven\n");
+        if (t.loops) Append(s, "  loops: ", t.independent, " of ", t.loops, " independent\n");
+        return s;
+    }
+
+    string JsonText() {
+        string s = "{\n\"functions\": [";
+        auto quoted = [&](const auto &c) {
+            s += "[";
+            auto first = true;
+            for (auto &x : c) {
+                if (!first) s += ", ";
+                first = false;
+                JsonQuote(s, x);
+            }
+            s += "]";
+        };
+        auto listed = Listed();
+        auto sep = "\n";
+        for (auto f : listed) {
+            Append(s, sep, "{\"name\": ");
+            sep = ",\n";
+            JsonQuote(s, f->sf->qname);
+            s += ", \"file\": ";
+            JsonQuote(s, ast.sources[f->sf->line.fileidx].first);
+            Append(s, ", \"line\": ", f->sf->line.line, ", \"claims\": ");
+            quoted(Declared(f->sf));
+            s += ", \"checks\": [";
+            auto csep = "";
+            for (auto &[at, c] : f->checks) {
+                Append(s, csep, "{\"kind\": \"", c.kind, "\", \"line\": ", c.at.line, ", \"col\": ",
+                       c.at.col, ", \"text\": ");
+                csep = ", ";
+                JsonQuote(s, c.text);
+                if (c.at.fileidx != f->sf->line.fileidx) {
+                    s += ", \"file\": ";
+                    JsonQuote(s, ast.sources[c.at.fileidx].first);
+                }
+                Append(s, ", \"proven\": ", c.proven ? "true" : "false");
+                if (!c.whys.empty()) {
+                    s += ", \"why\": ";
+                    quoted(c.whys);
+                }
+                if (!c.hint.empty()) {
+                    s += ", \"hint\": ";
+                    JsonQuote(s, c.hint);
+                }
+                s += "}";
+            }
+            s += "], \"aborts\": ";
+            quoted(f->aborts);
+            s += ", \"abortsInCalls\": ";
+            quoted(f->below);
+            s += ", \"effects\": ";
+            quoted(EffectNames(f->effects));
+            s += ", \"resizes\": ";
+            quoted(f->resizes);
+            s += ", \"grows\": ";
+            quoted(f->grows);
+            Append(s, ", \"resizesUnknown\": ",
+                   !bce.explain || f->anyarray || (!f->compiled && f->takesref) ? "true" : "false",
+                   ", \"loops\": [");
+            csep = "";
+            for (auto &[at, l] : f->loops) {
+                Append(s, csep, "{\"line\": ", l.at.line, ", \"independent\": ",
+                       l.independent ? "true" : "false");
+                csep = ", ";
+                if (!l.whys.empty()) {
+                    s += ", \"why\": ";
+                    quoted(l.whys);
+                }
+                s += "}";
+            }
+            s += "], \"wouldHold\": ";
+            quoted(HoldsCheckfree(*f) ? vector<string> { "checkfree" } : vector<string> {});
+            s += "}";
+        }
+        auto t = Sum(listed);
+        Append(s, "\n],\n\"totals\": {\"functions\": ", t.fns, ", \"cannotAbort\": ", t.noabort,
+               ", \"couldBeCheckfree\": ", t.checkfree, ", \"loops\": ", t.loops,
+               ", \"independentLoops\": ", t.independent, ", \"checks\": {");
+        auto csep = "";
+        for (auto &[k, n] : t.checks) {
+            Append(s, csep, "\"", k, "\": {\"proven\": ", n.first, ", \"total\": ", n.second, "}");
+            csep = ", ";
+        }
+        return s + "}}\n}\n";
+    }
+};
+
+}  // namespace goose

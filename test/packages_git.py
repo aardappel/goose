@@ -75,6 +75,10 @@ def check_git_packages(exe, base, *, jit):
     entry(6)
     run_git("commit", "-q", "-am", "two")
     run_git("tag", "v2")
+    run_git("tag", "feature/x", "v1")
+    run_git("tag", "feature_x", "v2")
+    run_git("tag", "release.tmp", "v1")
+    run_git("tag", "release", "v2")
     second = run_git("rev-parse", "HEAD")
     bare = base / "gitpkg.git"
     run_git("clone", "-q", "--bare", str(work), str(bare))
@@ -162,6 +166,11 @@ def check_git_packages(exe, base, *, jit):
                            f"(exit {offline.returncode}):\n{err}")
     if list((Path(home) / "pkg").glob("gitpkg-*")):
         raise RuntimeError("--offline fetched the package")
+    dry = subprocess.run([exe, "build", "--dry-run", use_tag], cwd=base, env=env,
+                         capture_output=True, timeout=60)
+    if (dry.returncode != 1 or "is not fetched" not in tc.decode(dry.stderr) or
+            any((Path(home) / "pkg").glob("gitpkg-*"))):
+        raise RuntimeError(f"dry run of an unfetched package: {tc.decode(dry.stderr)}")
     concurrent_fetch(use_tag)
     expect(use_tag, "5")
     goose("check", "--offline", use_tag)
@@ -178,6 +187,17 @@ def check_git_packages(exe, base, *, jit):
         raise RuntimeError("commit fetch left its temporary checkout behind")
     expect(use_hash, "6")
     expect(use_lib, "5", warning="declares at v1")
+    # A checkout must be distinct from other refs and their temporary directories.
+    probes = []
+    for ref, want in (("feature/x", "5"), ("feature_x", "6"),
+                      ("release.tmp", "5"), ("release", "6")):
+        probe = program(f"ref_{len(probes)}", [f'import gitpkg from "{url}@{ref}";',
+                                               "fn main() { print(gitpkg::code()); }"])
+        probes.append(probe)
+        concurrent_fetch(probe)
+        expect(probe, want)
+    for probe in probes:
+        goose("check", "--offline", probe)
     # A failed clone must release the lock and leave the ref retryable.
     use_retry = program("use_retry", [f'import gitpkg from "{url}@retry";',
                                       "fn main() { print(gitpkg::code()); }"])

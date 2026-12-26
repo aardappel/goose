@@ -142,6 +142,7 @@ inline string FnHeader(const SFunction *sf) {
     if (sf->issimd) s += "simd ";
     if (sf->isrec) s += "recursive ";
     if (sf->iscoro) s += "coro ";
+    if (sf->ispure) s += "pure ";
     s += sf->isthread ? "thread_fn " : "fn ";
     Append(s, sf->qname, GenericsText(sf->generics), "(");
     for (size_t i = 0; i < sf->params.size(); i++) {
@@ -149,7 +150,7 @@ inline string FnHeader(const SFunction *sf) {
         if (i) s += ", ";
         if (p.isvar) s += "var ";
         s += p.name;
-        if (p.type) Append(s, ": ", TypeText(p.type));
+        if (p.type) Append(s, p.isdistinct ? ": distinct " : ": ", TypeText(p.type));
         if (p.defaultval) s += " = ...";
     }
     s += ")";
@@ -199,7 +200,9 @@ inline string SpecsText(const SFunction *sf, size_t most) {
 }
 
 // The keyword of a `let`, `var` or `const` declaration.
-inline const char *VarKeyword(const VarDecl *vd) { return vd->isconst ? "const " : vd->isvar ? "var " : "let "; }
+inline const char *VarKeyword(const VarDecl *vd) {
+    return vd->isreduce ? "reduce var " : vd->isconst ? "const " : vd->isvar ? "var " : "let ";
+}
 
 // Hover headers show at most this many bytes of a constant string initializer.
 inline constexpr size_t MAXCONSTSTR = 64;
@@ -316,7 +319,7 @@ inline string DeclConstValue(const Analysis &an, const VarDecl *src, size_t i) {
 inline string VarDefHeader(const Analysis &an, const VarDef *vd, const VarDecl *decl = nullptr, size_t idx = 0) {
     auto s = decl ? string(VarKeyword(decl))
                   : vd->isparam ? cat("parameter ", vd->isvar ? "var " : "")
-                                : string(vd->isvar ? "var " : "let ");
+                                : string(vd->isreduce ? "reduce var " : vd->isvar ? "var " : "let ");
     Append(s, vd->name, ": ", TypeText(vd->type));
     if (decl) Append(s, DeclConstValue(an, decl, idx));
     return s;
@@ -474,11 +477,7 @@ inline const VarDef *ConstantNamed(const Analysis &an, const Node *n) {
     auto id = Is<Ident>(n);
     if (!id || !an.constants.count(n) || n->expansionbinding || an.patternvariants.count(n)) return nullptr;
     auto g = an.ast->LookupGlobal(id->name, id->ns);
-    if (!g) return nullptr;
-    auto leaf = GlobalLeaf(id->name);
-    for (size_t i = 0; i < g->defs.size() && i < g->names.size(); i++)
-        if (g->names[i] == leaf) return g->defs[i];
-    return nullptr;
+    return g && !g->defs.empty() ? g->defs[0] : nullptr;
 }
 
 // What a STORAGE occurrence names: a global array, or the root struct with
@@ -533,7 +532,7 @@ inline int64_t StartAround(const FileIndex &f, Line start, Line end, size_t offs
 // first.
 inline vector<SFunction *> FunctionsAround(const Analysis &an, const FileIndex &f, size_t offset) {
     vector<pair<int64_t, SFunction *>> around;
-    for (auto sf : an.ast->functions)
+    for (auto sf : an.sourcefunctions)
         if (auto s = StartAround(f, sf->line, sf->end, offset); s >= 0) around.push_back({ s, sf });
     sort(around.begin(), around.end(), [](auto &x, auto &y) { return x.first > y.first; });
     vector<SFunction *> fns;
@@ -993,7 +992,7 @@ inline HoverText HoverOf(const Located &loc, const Occurrence &occ) {
             auto &p = *occ.param;
             h.header = cat("parameter ", p.isvar ? "var " : "", p.name);
             if (p.type) {
-                Append(h.header, ": ", TypeText(p.type));
+                Append(h.header, p.isdistinct ? ": distinct " : ": ", TypeText(p.type));
             } else {
                 // Untyped: what the specializations gave it.
                 auto idx = (size_t)(occ.param - occ.sf->params.data());
@@ -1612,6 +1611,12 @@ inline bool SignatureHelp(Workspace &ws, const Json &params, JsonOut &j) {
         } else if (c == ')' || c == ']' || c == '}') {
             depth--;
         } else if (c == ',' && depth == 0) {
+            // A type argument list such as Pair<A, B> also has commas at
+            // this depth. Only a comma past the argument can separate it.
+            auto &args = span->call->args;
+            if ((size_t)active < args.size() &&
+                NodeExtent(*loc.fi, args[(size_t)active]).second > (int64_t)i)
+                continue;
             active++;
         }
     }
@@ -2530,7 +2535,7 @@ inline void MemberCompletions(const Located &loc, size_t dotpos, Completions &ou
     auto fields = [&](const vector<Field> &fs, const vector<TypeExpr *> *ftypes = nullptr) {
         for (size_t i = 0; i < fs.size(); i++) {
             auto &fld = fs[i];
-            if (fld.ispad) continue;
+            if (fld.ispad || fld.hidden) continue;
             auto ft = ftypes && i < ftypes->size() && (*ftypes)[i] ? (*ftypes)[i] : fld.type;
             out.Add(fld.name, CK_FIELD, 0, cat(fld.isconst ? "let " : "", fld.name, ": ", TypeText(ft)), fld.doc);
         }
@@ -2551,7 +2556,7 @@ inline void MemberCompletions(const Located &loc, size_t dotpos, Completions &ou
     if (!type) {
         for (auto st : ast.structs) fields(st->fields);
         for (auto en : ast.enums) for (auto &v : en->variants) fields(v.fields);
-        for (auto sf : ast.functions)
+        for (auto sf : an.sourcefunctions)
             if (!sf->isnested && !sf->params.empty()) out.Add(sf->name, CK_METHOD, 1, FnHeader(sf), sf->doc);
         builtins(BR_ANY);
         return;
@@ -2576,7 +2581,7 @@ inline void MemberCompletions(const Located &loc, size_t dotpos, Completions &ou
         auto enclosing = FunctionsAround(an, f, dotpos);
         auto usens = enclosing.empty() ? NamespaceOfFile(ast, f.fileidx) : enclosing[0]->ns;
         auto tns = NominalNs(type);
-        for (auto sf : ast.functions)
+        for (auto sf : an.sourcefunctions)
             if (!sf->isnested && !sf->params.empty() && (sf->ns.empty() || sf->ns == usens || sf->ns == tns) &&
                 FirstParamTakes(sf->params[0].type, type))
                 out.Add(sf->name, CK_METHOD, 1, FnHeader(sf), sf->doc);

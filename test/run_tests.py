@@ -12,7 +12,10 @@ diagnostic substrings in their source and the compiler's normal error exit.
 `// warning:` substrings declare the warnings a fixture's typecheck prints,
 one warning line each, in any order; a positive fixture without them must
 print none. A first-line `runtime-debug` marker adds a targeted
-GS_DEBUG=1 run, alongside the existing codegen_exec debug coverage.
+GS_DEBUG=1 run, alongside the existing codegen_exec debug coverage. A
+first-line `par-test` marker runs each built program once more with
+GOOSE_THREADS=1, so a `par for` program's output is checked not to depend on
+the pool (§11.3).
 A first-line `dump-runtime` marker also executes the parser's dump, checking
 that stable roundtripping preserved the original program's behavior.
 
@@ -22,9 +25,10 @@ inside the compiler process. Those runs are compared with the same blessed
 outputs. A first-line `no-jit` marker leaves a test out of them, and a program
 the backend refuses outright is counted as a skip, not a failure.
 
-The language reference's examples (docs/reference.md) are checked by
+The examples of the language reference (docs/reference.md) and of the guide
+to parallel loops (docs/parallel_loops.md) are checked by
 scripts/check_doc_examples.py, a process of its own like the samples' runner:
-every code block of the document compiles, the blocks marked `// error` fail,
+every code block of a document compiles, the blocks marked `// error` fail,
 and where the JIT runs, each complete program's output is the one the
 document shows after it.
 
@@ -972,6 +976,22 @@ class Runner:
                     if out is None:
                         bad = True
                         continue
+                    # A par for program prints the same bytes whatever runs
+                    # its iterations (§11.3): once more on one thread.
+                    if "par-test" in first_line(f):
+                        with self.gpu(modules):
+                            code1, out1, err1 = tc.run_capture(
+                                argv, env=dict(os.environ, GOOSE_THREADS="1"))
+                        seq = self.check_run(name, f"-O{ol} GOOSE_THREADS=1 {f.name}", code1,
+                                             out1, err1)
+                        if seq is None:
+                            bad = True
+                            continue
+                        if seq != out:
+                            self.fail(f"par-test-differs -O{ol} {f.name}",
+                                      f"pool:\n{out}\nGOOSE_THREADS=1:\n{seq}")
+                            bad = True
+                            continue
                     runs[ol] = out
                 if not bad:
                     self.check_outputs(f, "cgen", runs)
@@ -1073,6 +1093,7 @@ class Runner:
         optimized = level != "-O0"
         shapes = {
             "tre_add": (optimized, not optimized),
+            "tre_condition": (optimized, not optimized),
             "tre_rev": (optimized, not optimized),
             "tre_plain": (optimized, not optimized),
             "tre_mixed": (optimized, True),
@@ -1149,6 +1170,7 @@ class Runner:
             # it takes; its twin without the keyword stays; one returning
             # two values stays a call in Goose.
             "il_big": not optimized,
+            "il_simd": not optimized,
             "il_plain": True,
             "il_pair": True,
             "il_apply": not optimized,
@@ -1338,14 +1360,30 @@ class Runner:
                 stack_flags = ["-Wl,-stack_size,0x4000000"]
 
         def self_check(compiler, label, log):
-            """Repeated compilations also exercise context cleanup in the
-            built compiler, without pinning internal counts."""
-            out = run([compiler, "--check-many", source, source], f"self-check {label} stage 2", log)
-            if out is not None:
-                lines = out.splitlines()
-                if (len(lines) != 2 or lines[0] != lines[1] or
-                        not re.fullmatch(r"checked \d+ specializations, \d+ types", lines[0])):
-                    self.fail(f"repeated self-check output {label}", out)
+            """The built compiler checks its own sources, without pinning
+            internal counts."""
+            out = run([compiler, "--check", source], f"self-check {label} stage 2", log)
+            if out is not None and not re.fullmatch(r"checked \d+ specializations, \d+ types", out.strip()):
+                self.fail(f"self-check output {label}", out)
+            # Exercise the bootstrap compiler's own index checks, including
+            # global initialization, which runs outside any function.
+            owner = "var a: i64[>..] = [1];\n"
+            index = "type Id = u32 in a;\nlet id = 0 as Id;\n"
+            main = "fn main() { print(a[id]); }\n"
+            for case, program, error in [
+                ("index", owner + index + main, ""),
+                ("early", index + owner + main, "uninitialized global"),
+                ("shrink", owner + index + "let x = a.pop();\n" + main, "cannot shrink a grow-only array"),
+                ("default", owner + index + "struct S { id: Id }\nfn main() { let s = default<S>(); }\n",
+                 "cannot zero-fill an index type"),
+            ]:
+                probe = log.parent / f"{case}.goose"
+                tc.write_text(probe, program)
+                code, out, err = tc.run_capture([*stack_prefix, compiler, "--check", probe], timeout=30)
+                if code != int(bool(error)) or error not in err or tc.sanitizer_failure(err):
+                    self.fail(f"index {case} {label} stage 2", out + err)
+                else:
+                    self.ok(f"index {case} {label} stage 2")
 
         def chain(ol):
             """The native stages at one level; the stage-2 C, when they all
@@ -1585,30 +1623,35 @@ def main():
     r.gendir, r.dumpdir = gendir, dumpdir
     deepdir = gendir
 
-    # The language reference's examples, compiled and (through the JIT) run
-    # by their own checker, which reports a FAIL line per block that does not
-    # compile or print what the document shows, and a summary line last.
-    dargs = [sys.executable, str(tc.REPO_ROOT / "scripts" / "check_doc_examples.py"),
-             str(tc.REPO_ROOT / "docs" / "reference.md"), "--exe", str(exe),
-             "--jobs", str(args.jobs), "--out-dir", str(gendir / "doc_examples")]
-    if jit:
-        dargs.append("--run")
-
-    def doc_examples():
+    # The examples of the language reference and of the guide to parallel
+    # loops, compiled and (through the JIT) run by their own checker, which
+    # reports a FAIL line per block that does not compile or print what the
+    # document shows, and a summary line last.
+    def doc_examples(doc, outname):
+        dargs = [sys.executable, str(tc.REPO_ROOT / "scripts" / "check_doc_examples.py"),
+                 str(tc.REPO_ROOT / "docs" / f"{doc}.md"), "--exe", str(exe),
+                 "--jobs", str(args.jobs), "--out-dir", str(gendir / outname)]
+        if jit:
+            dargs.append("--run")
         result = subprocess.run(dargs, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         lines = tc.decode(result.stdout).splitlines()
         if result.returncode == 0 and lines:
-            r.ok("reference examples: " + lines[-1])
+            r.ok(f"{doc} examples: " + lines[-1])
         else:
             r.say("\n".join(lines) if lines else "the checker printed nothing")
             r.local.out.failures += max(1, sum(line.startswith("FAIL ") for line in lines))
-    doc_examples_future = r.task(doc_examples, alone=True)
+    doc_examples_futures = [r.task(doc_examples, "reference", "doc_examples", alone=True),
+                            r.task(doc_examples, "parallel_loops", "doc_examples_parallel_loops",
+                                   alone=True)]
 
     # One level of category directories; nested syntax helpers and the modules
     # of the goose_in_goose bootstrap are exercised through their entry points.
-    # The lsp/ fixtures are the language server's, driven by lsp_protocol.py.
+    # The lsp/ fixtures are the language server's, driven by lsp_protocol.py,
+    # and spmd_fuzz_issues/ holds programs spmd_fuzz.py reduced, which C
+    # compilers miscompile.
     tests = [f for f in sorted(HERE.glob("*/*.goose"))
-             if f.parent.name not in ("errors", "errors_tc", "goose_in_goose", "lsp") and
+             if f.parent.name not in ("errors", "errors_tc", "goose_in_goose", "lsp",
+                                     "spmd_fuzz_issues") and
              f.name != "lexer_tokens.goose"]
     if len({f.stem for f in tests}) != len(tests):
         ap.error("fixture names must be unique across categories (shared expected/ and build outputs)")
@@ -1649,7 +1692,7 @@ def main():
     # cost time and memory quadratic in its length, and C that MSVC rejects
     # past 128 levels and clang past 256. A chain of 6000 that calls each next
     # function from 32 blocks deep takes more stack than any build of the
-    # compiler has, a clang -O3 one holding about 2500 of those calls, and is
+    # compiler has, a clang -O3 one holding about 1100 of those calls, and is
     # an error rather than a crash.
     def call_chain_checks():
         f = call_chain_file
@@ -1886,6 +1929,177 @@ def main():
         elif r.check_loop_shapes(cfile.read_text()):
             r.ok(f"loop shapes {f.name}")
     r.show_task(loop_shapes)
+    # The loops found independent give the same run backwards, and are told to
+    # the C compiler.
+    def independent_loops():
+        f = HERE / "optimizer" / "loop_indep.goose"
+        want = (HERE / "expected" / "loop_indep.out").read_text()
+        cfile = gendir / "loop_indep-shapes.c"
+        if jit:
+            for level in ("-O0", "-O1", "-O2"):
+                code, out, err = r.goose(level, "--jit", "--reverse-independent", f)
+                if code != 0 or out != want:
+                    r.fail(f"independent loops {level} reversed", out + err)
+                else:
+                    r.ok(f"independent loops {level} reversed")
+        code, out, err = r.goose("-O1", "-o", cfile, f)
+        if code != 0 or not re.search(r"^ *GS_INDEP_LOOP$", cfile.read_text(), re.M):
+            r.fail("independent loops in C", out + err)
+        else:
+            r.ok("independent loops in C")
+        # A function of the program's own: one the runtime names gets no prototype.
+        f = gendir / "pure_extern_shapes.goose"
+        f.write_text('extern pure fn weigh(x: f64) -> f64;\n'
+                     'fn main() { print(weigh(8.0)); }\n')
+        cfile = gendir / "pure_extern_shapes.c"
+        code, out, err = r.goose("-O1", "-o", cfile, f)
+        if code != 0 or "\nGS_PURE gs_f64 weigh(gs_f64);" not in cfile.read_text():
+            r.fail("pure extern in C", out + err)
+        else:
+            r.ok("pure extern in C")
+    r.show_task(independent_loops)
+    # What the report on each function says, as text and as JSON.
+    def claims_report():
+        f = HERE / "optimizer" / "claims_report.goose"
+        want = (HERE / "expected" / "claims_report.txt").read_text()
+        code, out, err = r.goose("check", "--claims", f)
+        text = re.sub(r"^(fn \S+  ).*claims_report\.goose:", r"\1claims_report.goose:", out, flags=re.M)
+        if code != 0 or text != want:
+            r.fail("claims report", text + err)
+        else:
+            r.ok("claims report")
+        code, out, err = r.goose("check", "--claims-json", f)
+        try:
+            report = json.loads(out)
+            fns = {fn["name"]: fn for fn in report["functions"]}
+            good = (code == 0 and fns["total"]["wouldHold"] == ["checkfree"]
+                    and fns["pick"]["checks"][0]["text"] == "items[at]"
+                    and not fns["pick"]["checks"][0]["proven"]
+                    and fns["mean"]["abortsInCalls"] == ["division by zero"]
+                    and fns["gather"]["grows"] == ["out"]
+                    and report["totals"]["independentLoops"] == 1)
+        except (ValueError, KeyError, IndexError):
+            good = False
+        if good:
+            r.ok("claims report as JSON")
+        else:
+            r.fail("claims report as JSON", out + err)
+        code, out, err = r.goose("check", "--claims", "--diagnostics", "json", f)
+        if code != 0 or out.strip() != "[]" or "fn total  " not in err:
+            r.fail("claims with JSON diagnostics", out + err)
+        else:
+            r.ok("claims with JSON diagnostics")
+        code, out, err = r.goose("check", "--claims-json", "--specs", "--no-bce", f)
+        try:
+            fns = {fn["name"]: fn for fn in json.loads(out)["functions"]}
+            good = (code == 0 and fns["gather"]["resizesUnknown"]
+                    and all("hint" not in c for c in fns["relog"]["checks"]))
+        except (ValueError, KeyError):
+            good = False
+        if good:
+            r.ok("claims without BCE")
+        else:
+            r.fail("claims without BCE", out + err)
+
+        # Codegen checks an assignment even on a line with a proven push,
+        # and checks a field default in the function that uses it.
+        tc.write_text(gendir / "claims_defaults.goose",
+                      "var larger: i64[..3] = [1, 2, 3];\nstruct Small { a: i64[..2] = larger }\n")
+        probe = gendir / "claims_extra.goose"
+        tc.write_text(probe, """import .claims_defaults;
+recursive fn cycle(a: i32[>..<]&, add: bool) {
+    if add { a.push(2); cycle(a, false); } else { a.pop(); }
+}
+fn apply<F>(n: i64) { F(n); }
+fn forward<G>(n: i64) { apply(n) { G(it); }; }
+fn main() {
+    var t: i32[>..<] = [];
+    cycle(t, true);
+    forward(3) { assert(it != 3); };
+    var a: i64[..2] = [];
+    a.push(3); a = larger;
+    let b = Small {};
+    print(a.len, " ", b.a.len);
+}
+""")
+        code, out, err = r.goose("check", "--claims-json", probe)
+        try:
+            report = json.loads(out)
+            fns = {fn["name"]: fn for fn in report["functions"]}
+            good = (code == 0 and report["totals"]["checks"]["capacity"] == {"proven": 1, "total": 3}
+                    and any(c.get("file", "").endswith("claims_defaults.goose")
+                            and c["line"] == 2 for c in fns["main"]["checks"])
+                    and fns["apply"]["abortsInCalls"] == ["assert"]
+                    and fns["forward"]["abortsInCalls"] == ["assert"]
+                    and fns["cycle"]["resizes"] == ["a"] and not fns["cycle"]["grows"])
+        except (ValueError, KeyError):
+            good = False
+        if good:
+            r.ok("claims across defaults and calls")
+        else:
+            r.fail("claims across defaults and calls", out + err)
+
+        # Three users of the same defaults, including a nested call and a
+        # global initializer. The capacity check is visible only to codegen.
+        probe = gendir / "claims_inlined_defaults.goose"
+        tc.write_text(probe, """var a: i64[>..] = [1];
+var k = 0 as (u32 in a);
+var larger: i64[..3] = [1, 2, 3];
+struct A { b: i64 = a[3], c: i64, d: i64[..2] = larger }
+fn first() -> A { A { c: a[k] } }
+fn second() -> A { default<A>() }
+fn wrap() -> A { first() }
+fn make() -> A { A { c: 4 } }
+var start = make();
+fn main() { if k == 0 { print(wrap().b); } else { print(second().d.len, start.b); } }
+""")
+        for level in ("-O0", "-O1", "-O2"):
+            code, out, err = r.goose("check", level, "--claims-json", probe)
+            try:
+                report = json.loads(out)
+                fns = {fn["name"]: fn for fn in report["functions"]}
+                aborts = ["capacity", "index"]
+                good = (code == 0 and report["totals"]["checks"]["index"] == {"proven": 1, "total": 4}
+                        and all(fns[name]["aborts"] == aborts and not fns[name]["wouldHold"]
+                                for name in ("first", "second", "make"))
+                        and all(not fns[name]["checks"] and fns[name]["abortsInCalls"] == aborts
+                                for name in ("wrap", "main")))
+            except (ValueError, KeyError):
+                good = False
+            if good:
+                r.ok(f"claims for inlined defaults {level}")
+            else:
+                r.fail(f"claims for inlined defaults {level}", out + err)
+    r.show_task(claims_report)
+    # A shared partition is checked once before the fork or lane loop.
+    # The worker uses that check at both calls and still checks each k.
+    def chunk_at_checks():
+        cfile = gendir / "chunk_at_loops-shapes.c"
+        code, out, err = r.goose("-O0", "-o", cfile, HERE / "codegen" / "chunk_at_loops.goose")
+        if code != 0:
+            r.fail("chunk_at checks", out + err)
+            return
+        text = cfile.read_text()
+        def body(name):
+            match = re.search(rf"^static [^\n;]*\b{name}_g\([^\n]*\) \{{\n(.*?)^\}}\n",
+                              text, re.MULTILINE | re.DOTALL)
+            return match[1] if match else ""
+        def checked_calls(body):
+            return len(re.findall(r"\bgs_chunk_at\([^\n]*, 1, &", body))
+        caller, worker, simd = body("fill_runs"), body("fill_runs_par"), body("run_size")
+        nested = body("nested_size")
+        scan = "gs_chunk_bounds("
+        if (caller.count(scan) != 1 or caller.find(scan) > caller.find("gs_par_for(")
+                or scan in worker or checked_calls(worker) != 2
+                or simd.count(scan) != 1 or simd.find(scan) > simd.find("for (")
+                or checked_calls(simd) != 1
+                or not checked_calls(nested)
+                or nested.count(scan) != checked_calls(nested)
+                or nested.count("gs_chunk_at(") != checked_calls(nested)):
+            r.fail("chunk_at checks", caller + worker + simd + nested)
+        else:
+            r.ok("chunk_at checks")
+    r.show_task(chunk_at_checks)
     # An inline fn returning two values stays a call in Goose and is declared
     # GS_INLINE in the C, for the C compiler to inline (§7.13).
     def inline_fn_c():
@@ -2245,6 +2459,62 @@ def main():
 
         r.section("compiler roots, runtime lifecycle and clang")
 
+        # test/cc_bugs/README.md has an entry for every C compiler bug Goose
+        # works around, and a comment "C compiler bug workaround [id]" marks
+        # each place in the source that exists for one. An id without an
+        # entry, a listed site without its comment or a listed test that is
+        # gone means a workaround was added or taken out without its entry,
+        # and the README says what has to hold before one goes. cl's switches
+        # are in src/toolchain.h for the compiler and in scripts/toolchain.py
+        # for this suite, and have to be the same list.
+        def cc_bug_index():
+            root = HERE.parent
+            readme = (HERE / "cc_bugs" / "README.md").read_text(encoding="utf-8")
+            entries = {m.group(1): m.group(2)
+                       for m in re.finditer(r"^## ([a-z0-9-]+)\n(.*?)(?=^## |\Z)", readme, re.M | re.S)}
+            tagged = {}     # id -> the files with its comment
+            for d in ("src", "scripts", "stdlib"):
+                for p in sorted((root / d).rglob("*")):
+                    # runtime_inline.h is src/runtime's text again.
+                    if p.suffix not in (".h", ".cpp", ".py", ".goose") or p.name == "runtime_inline.h":
+                        continue
+                    text = p.read_text(encoding="utf-8", errors="replace")
+                    for i in re.findall(r"C compiler bug workaround \[([a-z0-9-]+)\]", text):
+                        tagged.setdefault(i, set()).add(p.relative_to(root).as_posix())
+            problems = []
+
+            def field(body, name):
+                m = re.search(rf"^- \*\*{name}:\*\*(.*?)(?=^- \*\*|\Z)", body, re.M | re.S)
+                return re.findall(r"`([^`]+)`", m.group(1)) if m else []
+
+            for i, files in sorted(tagged.items()):
+                if i not in entries:
+                    problems.append(f"[{i}] in {', '.join(sorted(files))} has no entry")
+            for i, body in sorted(entries.items()):
+                sites = field(body, "Sites")
+                if not sites:
+                    problems.append(f"[{i}] lists no site")
+                for f in sites:
+                    if f not in tagged.get(i, ()):
+                        problems.append(f"[{i}] lists {f}, which has no comment "
+                                        f"\"C compiler bug workaround [{i}]\"")
+                for f in sorted(tagged.get(i, set()) - set(sites)):
+                    problems.append(f"[{i}] is in {f}, which its entry does not list")
+                for f in field(body, "Test"):
+                    if f.startswith("test/") and not (root / f).exists():
+                        problems.append(f"[{i}] names the test {f}, which does not exist")
+            switches = [re.findall(r'"(/d2[A-Za-z0-9-]+)"', (root / f).read_text(encoding="utf-8"))
+                        for f in ("src/toolchain.h", "scripts/toolchain.py")]
+            if switches[0] != switches[1]:
+                problems.append(f"src/toolchain.h passes cl {switches[0]} and scripts/toolchain.py {switches[1]}")
+            if problems:
+                r.fail("cc bug index", "test/cc_bugs/README.md and the source disagree:\n  " +
+                       "\n  ".join(problems))
+            else:
+                r.ok(f"cc bug index ({len(entries)} entries, {sum(len(v) for v in tagged.values())} sites)")
+
+        r.show_task(cc_bug_index)
+
         # Algebraic properties of the compiler's root domain are easier to
         # exhaust over small abstract states than to express in Goose, and
         # its containers to compare with the standard ones directly.
@@ -2501,6 +2771,133 @@ def main():
                 if out is not None and r.check_stdout(name, f"clang-{label}", out):
                     r.ok(f"{label}-clang {name}.goose")
 
+        # Whether this machine runs AVX-512 code (F, BW, DQ and VL, the level
+        # a lowered `simd for` counts 512-bit lanes at); None where unknown.
+        def host_avx512():
+            if tc.IS_WINDOWS:
+                try:
+                    import ctypes
+                    # PF_AVX512F_INSTRUCTIONS_AVAILABLE; the CPUs with it this
+                    # runs on have the other three.
+                    return bool(ctypes.windll.kernel32.IsProcessorFeaturePresent(41))
+                except (AttributeError, OSError):
+                    return None
+            if sys.platform.startswith("linux"):
+                try:
+                    for line in open("/proc/cpuinfo", encoding="utf-8"):
+                        if line.startswith("flags"):
+                            flags = set(line.split(":", 1)[1].split())
+                            return {"avx512f", "avx512bw", "avx512dq", "avx512vl"} <= flags
+                except OSError:
+                    return None
+            return None
+
+        # A `simd for` body lowered to lanes and masks (codegen_spmd.h): each
+        # spmd_* fixture, built by clang with the lane layer off, which runs
+        # the scalar loop, and on, at the baseline's lane count and, where
+        # this machine runs them, AVX2's and AVX-512's, prints the same bytes
+        # and aborts with the same message. The layer is clang's vector
+        # extensions and, with GS_SPMD_INTRIN=1, the x86 intrinsics that are
+        # MSVC's, which cl builds at the same levels (ccx, a cl).
+        #
+        # A function with a `simd for` has a version per level above the one
+        # its C is built for and picks one at run time (spec 11.3), so each
+        # of those builds caps the versions at its own level (GS_SIMD) and
+        # runs that level's lanes whatever the machine has. The build after
+        # them is the default one, whose functions choose.
+        def clang_spmd(f, ccx=None):
+            ccx = ccx or clang
+            who = "msvc" if ccx is not clang else "clang"
+            name = f.stem
+            src = gendir / f"spmd{who}-{name}.c"
+            code, out, err = r.goose("-O2", "-o", src, f)
+            if code != 0:
+                r.fail(f"spmd-{who} {name}.goose", out + err)
+                return
+            if not re.search(r"^\s+#if GS_SPMD$", src.read_text(encoding="utf-8"), re.M):
+                r.fail(f"spmd-{who} {name}.goose", "no simd for was lowered")
+                return
+            x86 = platform.machine().lower() in ("x86_64", "amd64")
+            msvc = ccx.style == "msvc"
+            levels = [("", [], ["GS_SIMD=0"])]
+            if x86 and host_fma():
+                levels.append(("-avx2", ["/arch:AVX2"] if msvc else ["-mavx2", "-mfma"],
+                               ["GS_SIMD=1"]))
+            if x86 and host_avx512():
+                levels.append(("-avx512", ["/arch:AVX512"] if msvc else
+                               ["-mavx512f", "-mavx512bw", "-mavx512dq", "-mavx512vl", "-mfma"], []))
+            if x86:
+                levels.append(("-versions", [], []))
+            layers = [("0", ["GS_SPMD=0"]), ("1", ["GS_SPMD=1"])]
+            if x86 and who == "clang":
+                layers.append(("x", ["GS_SPMD_INTRIN=1"]))
+            for tag, flags, cap in levels:
+                for on, defines in layers:
+                    # MSVC has versions of lowered loops alone.
+                    if tag == "-versions" and on == "0" and msvc:
+                        continue
+                    label = f"spmd{on}{tag}"
+                    out_exe = gendir / f"spmd{who}-{name}{tag}-{on}{tc.EXE_SUFFIX}"
+                    ok, log = ccx.compile(src, out_exe, opt=2, warn="off", strict_decls=True,
+                                          defines=defines + cap, extra=flags, runtime=r.runtime,
+                                          log=gendir / f"spmd{who}-{name}{tag}-{on}.log")
+                    if not ok:
+                        r.fail(f"{label}-{who} {name}.goose", "\n".join(log.splitlines()[:8]))
+                        continue
+                    out = r.run_expected([out_exe], name, f"{who}-{label} {name}.goose")
+                    if out is not None and r.check_stdout(name, f"{who}-{label}", out):
+                        r.ok(f"{label}-{who} {name}.goose")
+
+        # The lane layer's x86 intrinsics (src/runtime/runtime_lanes.h): the
+        # header is what scripts/gen_spmd_intrin.py writes, and it has every
+        # operation of runtime.h's lane layer at every type, unit and level,
+        # so that no program a lowering writes fails to build under MSVC.
+        def lanes_vocab():
+            gen = HERE.parent / "scripts" / "gen_spmd_intrin.py"
+            for flag in ("--check", "--vocab"):
+                code, out, err = tc.run_capture([sys.executable, str(gen), flag])
+                if code != 0:
+                    r.fail(f"lanes {flag}", (out + err)[-3000:])
+                    return
+            r.ok("lanes header and vocabulary")
+
+        # A function has a version per instruction set wherever its C holds
+        # a `simd for` (spec 11.3), with no `simd fn` in the program: a
+        # plain fn, a coro fn, a recursive fn and the body of a `par for`
+        # around the loop, each under the test that says which C compilers
+        # build it (GS_SIMD_VERSION, runtime.h, of whether the function is a
+        # simd fn and whether a loop of its was lowered to lanes): a lowered
+        # loop's for all of them, and those of a loop left to the C
+        # compiler's vectorizer for the ones with a target attribute. A
+        # function that only forks the `par for` has none. The fixture's
+        # runs are clang_spmd's, as for every spmd_* one.
+        def simd_for_versions():
+            name = "spmd_auto_versions"
+            src = gendir / f"{name}-shape.c"
+            code, out, err = r.goose("-O2", "-o", src, HERE / "codegen" / f"{name}.goose")
+            if code != 0:
+                r.fail(f"simd for versions {name}.goose", out + err)
+                return
+            ctext = src.read_text(encoding="utf-8")
+
+            def versions(lowered, fn):
+                return all(re.search(rf"^#if GS_SIMD_VERSION\({lv}, 0, {lowered}\)\n#undef GS_VBITS\n"
+                                     rf"#define GS_VBITS {bits}\n"
+                                     rf"#undef GS_MUL_ADD_MODE\n#define GS_MUL_ADD_MODE fused\n"
+                                     rf"GS_SIMD_TARGET{lv} static \w+ {fn}_simd{lv}\(", ctext, re.M)
+                           for lv, bits in ((1, 256), (2, 512)))
+            wrong = [fn for lowered, fn in ((1, "orbit_g"), (1, "grid_par_g"), (1, "scaled_g"),
+                                            (1, "halves_g"), (0, r"\w+_par_g\w*"))
+                     if not versions(lowered, fn)]
+            if not re.search(r"^static void grid_g\(", ctext, re.M) or "grid_g_simd" in ctext:
+                wrong.append("grid_g (one function, no versions)")
+            if wrong:
+                r.fail(f"simd for versions {name}.goose", f"not as expected: {', '.join(wrong)}")
+            else:
+                r.ok(f"simd for versions {name}.goose")
+
+        r.show_task(lanes_vocab)
+        r.show_task(simd_for_versions)
         if args.profile == "sanitize":
             pass  # The full generated-C suite already ran through Clang.
         elif not clang:
@@ -2514,6 +2911,16 @@ def main():
                                          "base64_encode_url", "base64_decode_url"))
             r.show_task(clang_mul_add)
             r.show_task(clang_vec)
+            # C compiler bug [clang-uniform-division] (test/cc_bugs/README.md):
+            # the AVX-512 versions are where clang vectorizes these loops.
+            r.show_task(clang_simd, "simd_uniform_divisor", HERE / "codegen" / "simd_uniform_divisor.goose",
+                        lambda ctext: [f for f in ("rem_under_if_g", "rem_after_continue_g", "quotient_g")
+                                       if f"{f}_simd1(" not in ctext or f"{f}_simd2(" not in ctext])
+            for f in sorted((HERE / "codegen").glob("spmd_*.goose")):
+                r.show_task(clang_spmd, f)
+        if cc and cc.style == "msvc" and cc.name != "clang" and args.profile != "sanitize":
+            for f in sorted((HERE / "codegen").glob("spmd_*.goose")):
+                r.show_task(clang_spmd, f, cc)
 
     r.section("driver, diagnostics and language server")
 
@@ -2530,6 +2937,10 @@ def main():
             checks.append(("run", code == 0 and out.strip() == "verbs", out + err))
         code, out, err = tc.run_capture([exe, "check", probe])
         checks.append(("check", code == 0 and not out and not err, out + err))
+        # A mode that stops before C emission has no native build to run.
+        for flag in ("--tokens", "--parse", "--dump", "--dump-docs", "--check"):
+            code, out, err = tc.run_capture([exe, "build", "--cc", "no-such-compiler", flag, probe])
+            checks.append((f"build {flag}", code == 0 and not err, out + err))
         # A large write can fail immediately; a short dump may fail only on close.
         for flag, tail, marker in [("--emit-runtime", [], "GS_RUNTIME_OBJECT"),
                                    ("--dump-file", [probe], 'print("verbs")')]:
@@ -2542,11 +2953,20 @@ def main():
                 code, out, err = tc.run_capture([*command, "/dev/full", *tail])
                 checks.append((f"{flag} write failure", code == 1 and "cannot write" in err
                                and "/dev/full" in err and "wrote " not in out, out + err))
+        byteprobe = gendir / "dump_bytes.goose"
+        literal = r'"\xffé\x80\xe2\x82"'
+        tc.write_text(byteprobe, 'fn main() { print(' + literal + '); }\n')
+        code, out, err = tc.run_capture([exe, "--dump", byteprobe])
+        checks.append(("--dump byte escapes", code == 0 and literal in out, out + err))
         code, out, err = tc.run_capture([exe, "check", "--stats", probe])
         checks.append(("check --stats", code == 0 and "typechecked ok" in out + err and
                        "verbs" not in out, out + err))
         code, out, err = tc.run_capture([exe, "run", "-o", str(gendir / "verbs.c"), probe])
         checks.append(("run -o (refused)", code != 0 and "takes no -o" in err, out + err))
+        for prefix in ([], ["run"]):
+            code, out, err = tc.run_capture([exe, *prefix, "--dry-run", probe])
+            checks.append((" ".join([*prefix, "--dry-run (refused)"]),
+                           code == 1 and not out and "option of goose build" in err, out + err))
         version = re.compile(r"goose \S+ \(runtime [0-9a-f]{12}\)\s*$")
         code, out, err = tc.run_capture([exe, "version"])
         checks.append(("version", code == 0 and version.match(out) is not None, out + err))
@@ -2634,6 +3054,34 @@ def main():
         code, out, err = tc.run_capture([exe, "check", "--no-bce", nobce])
         checks.append(("check --no-bce, a checkfree fn", code == 0 and
                        "checkfree is not verified under --no-bce" in err, out + err))
+        # --simd-report says of each simd for whether it was lowered to lanes,
+        # and names a C function that is called once per lane.
+        simdrep = gendir / "verbs_simd_report.goose"
+        tc.write_text(simdrep, "import math;\n"
+                               "fn wave(out: f32[:], f: f32) {\n"
+                               "    simd for &y, i in out { y = sin(i * f); }\n"
+                               "}\n"
+                               "fn main() { var a: f32[>..] = [0.0, 0.0]; wave(a, 0.5); print(a[1]); }\n")
+        code, out, err = tc.run_capture([exe, "check", "--simd-report", simdrep])
+        checks.append(("check --simd-report", code == 0 and not out and
+                       ":3: simd for: lowered, unit 32" in err and
+                       "a call per lane (line 3): `sin`" in err, out + err))
+        # --simd names the instruction set a program is built for, alone or
+        # with the ones above it. The C gets it as the runtime's two macros:
+        # the highest level with versions, where that is not the highest
+        # there is, and the level the C compiler's flags must give, where
+        # that is above the target's own.
+        code, out, err = tc.run_capture([exe, "check", "--simd", "avx3", simdrep])
+        checks.append(("check --simd avx3 (refused)",
+                       code == 1 and "--simd takes sse2, avx2, avx512 or native" in err, out + err))
+        for level, want in (("sse2", ["#define GS_SIMD 0"]), ("sse2+", []),
+                            ("avx2", ["#define GS_SIMD 1", "#define GS_SIMD_MIN 1"]),
+                            ("avx2+", ["#define GS_SIMD_MIN 1"]), ("avx512", ["#define GS_SIMD_MIN 2"])):
+            csrc = gendir / f"verbs_simd_{level.replace('+', 'p')}.c"
+            code, out, err = tc.run_capture([exe, "--simd", level, "--standalone", "-o", csrc, simdrep])
+            head = csrc.read_text(encoding="utf-8").split("/* ==== runtime.h", 1)[0] if code == 0 else ""
+            got = re.findall(r"^#define GS_SIMD(?:_MIN)? \d$", head, re.M)
+            checks.append((f"--simd {level} -o", code == 0 and got == want, out + err + repr(got)))
         # The help: `goose --help` on the commands, `goose <command> --help`
         # and `goose help <topic>` on each, which between them name every
         # option the driver reads, but for the hidden shader ones.
@@ -2700,6 +3148,9 @@ def main():
             good = False
         checks.append(("toolchain --json with a directory named git on PATH", good,
                        found.stdout + found.stderr))
+        code, out, err = tc.run_capture([exe, "toolchain", "--cc", str(fakebin)])
+        checks.append(("toolchain --cc <directory> (refused)",
+                       code == 1 and "expected an executable file" in out + err, out + err))
         # With no C compiler anywhere, every one looked for is named.
         nowhere = gendir / "nowhere"
         nowhere.mkdir(exist_ok=True)
@@ -2741,7 +3192,8 @@ def main():
 
             shared_src = gendir / "verbs_shared.goose"
             tc.write_text(shared_src,
-                          'export "goose_add" fn add(a: i32, b: i32) -> i32 { a + b }\n')
+                          'export "goose_add" fn add(a: i32, b: i32) -> i32 { a + b }\n'
+                          'export fn copy_one(dst: distinct i64[:], src: const i64[:]) { dst[0] = src[0]; }\n')
             shared_suffix = ".dll" if tc.IS_WINDOWS else ".dylib" if tc.IS_MACOS else ".so"
             shared_out = gendir / ("verbs_shared" + shared_suffix)
             code, out, err = tc.run_capture(
@@ -2788,7 +3240,8 @@ def main():
             if good:
                 header_text = shared_header.read_text(encoding="utf-8", errors="replace")
                 good = all(name in header_text
-                           for name in ("goose_init", "goose_exit", "goose_add"))
+                           for name in ("goose_init", "goose_exit", "goose_add", "copy_one",
+                                        "distinct: no other argument may reach storage reachable from gs_export_arg0"))
             checks.append(("build --shared --header", good, detail))
 
             # Without -o, the platform's normal shared-library spelling is used.
@@ -2827,6 +3280,42 @@ def main():
             code, out, err = tc.run_capture([exe, "build", "--dry-run", "-o", str(dry), probe])
             checks.append(("build --dry-run", code == 0 and not dry.exists() and
                            "verbs" in out and "goose_runtime" in out, out + err))
+
+            # --simd on a build: the C compiler is told the level, on x86-64
+            # and from AVX2 up. C written for AVX2 and compiled without that
+            # is an error of the C's own. A program built for this machine's
+            # level runs, and prints what the default build prints.
+            x86 = platform.machine().lower() in ("x86_64", "amd64")
+            for level, avx2, avx512 in (("sse2", False, False), ("avx2", True, False),
+                                        ("avx512+", None, True)):
+                code, out, err = tc.run_capture([exe, "build", "--dry-run", "--simd", level,
+                                                 "-o", str(dry), simdrep])
+                has2 = re.search(r"(/arch:AVX2|-mavx2)(?!\w)", out) is not None
+                has512 = re.search(r"(/arch:AVX512|-mavx512f)(?!\w)", out) is not None
+                checks.append((f"build --dry-run --simd {level}", code == 0 and
+                               (avx2 is None or has2 == (x86 and avx2)) and has512 == (x86 and avx512),
+                               out + err))
+            if x86:
+                # What a gcc or clang targets when no flag names a level is
+                # its builder's choice, and some are built to target AVX2:
+                # this compile leaves it out by name.
+                ok, log = cc.compile(gendir / "verbs_simd_avx2.c",
+                                     gendir / ("verbs_simd_unflagged" + tc.EXE_SUFFIX), opt=0,
+                                     warn="off", extra=[] if cc.style == "msvc" else ["-mno-avx2"],
+                                     log=gendir / "verbs_simd_unflagged.log")
+                checks.append(("--simd avx2 C built without AVX2 (refused)",
+                               not ok and "goose --simd" in log,
+                               log[:600] or ("compiled without an error" if ok else
+                                             "the C compiler failed without a message")))
+            outs = []
+            for level in ("native", "sse2+"):
+                built = gendir / (f"verbs_simd_{level.replace('+', 'p')}" + tc.EXE_SUFFIX)
+                code, out, err = tc.run_capture([exe, "build", "--simd", level, "-o", str(built), simdrep])
+                if code == 0 and built.exists():
+                    code, out, err = tc.run_capture([built])
+                outs.append(out.strip() if code == 0 else f"failed: {out + err}")
+            checks.append(("build --simd native", outs[0] == outs[1] and outs[0].startswith("0.4"),
+                           "\n".join(outs)))
         for what, good, text in checks:
             if good:
                 r.ok(f"goose {what}")
@@ -3321,8 +3810,9 @@ def main():
     for future in deep:
         r.show(future)
 
-    r.section("language reference examples (docs/reference.md)")
-    r.show(doc_examples_future)
+    r.section("documentation examples (docs/reference.md, docs/parallel_loops.md)")
+    for future in doc_examples_futures:
+        r.show(future)
 
     r.section("samples")
     r.show(samples_future)

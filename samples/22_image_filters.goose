@@ -4,10 +4,19 @@
 // as slices whose lengths are asserted once per row, so inside the pixel
 // loop every index is a loop counter plus a constant against a known
 // length: the compiler proves the pixel loops' bounds checks away and the
-// C backend sees the same loop it would see from C.
+// C backend sees the same loop it would see from C. The pixel loops are
+// `simd for` (spec 11.3): the compiler checks that their iterations are
+// independent, so the C compiler vectorizes them without having to prove
+// that the destination row is not one of the source rows, which it cannot
+// see from four byte slices. That alone makes the passes 50x faster here.
+// The row loops could be `par for` to put the rows on the machine's cores,
+// as 23_mandelbrot_threads.goose does with its rows; at this image size a
+// pass takes 25 microseconds, which the fork, the join and the rows moving
+// between the cores' caches would eat, so the rows stay on one thread: `par`
+// is for a loop with milliseconds of work behind it.
 //
 // Build and run (from this directory):
-//   goose -o image_filters.c 22_image_filters.goose && cl image_filters.c && image_filters
+//   goose build -o image_filters 22_image_filters.goose && image_filters
 
 import std;
 import math;
@@ -35,7 +44,7 @@ fn generate(img: u8[>..]&) {
 
 // A 3x3 box blur of the interior; the border is copied. The rows are
 // sliced once per output row, and the inner loop indexes those.
-fn blur(src: u8[:], dst: u8[:]) {
+fn blur(src: u8[:], dst: distinct u8[:]) {
     assert(src.len == W * H && dst.len == W * H);
     copy_from(dst[..W], src[..W]);
     copy_from(dst[(H - 1) * W..], src[(H - 1) * W..]);
@@ -47,7 +56,7 @@ fn blur(src: u8[:], dst: u8[:]) {
         assert(a.len == W && b.len == W && c.len == W && d.len == W);
         d[0] = b[0];
         d[W - 1] = b[W - 1];
-        for x in 1..W - 1 {
+        simd for x in 1..W - 1 {
             let s = a[x - 1] as u16 + a[x] + a[x + 1]
                   + b[x - 1] + b[x] + b[x + 1]
                   + c[x - 1] + c[x] + c[x + 1];
@@ -57,7 +66,7 @@ fn blur(src: u8[:], dst: u8[:]) {
 }
 
 // Sobel edge magnitude, same shape: two 3x3 kernels, one per axis.
-fn sobel(src: u8[:], dst: u8[:]) {
+fn sobel(src: u8[:], dst: distinct u8[:]) {
     assert(src.len == W * H && dst.len == W * H);
     fill(dst[..W], 0);
     fill(dst[(H - 1) * W..], 0);
@@ -69,7 +78,7 @@ fn sobel(src: u8[:], dst: u8[:]) {
         assert(a.len == W && b.len == W && c.len == W && d.len == W);
         d[0] = 0;
         d[W - 1] = 0;
-        for x in 1..W - 1 {
+        simd for x in 1..W - 1 {
             let gx = (a[x + 1] as i32 - a[x - 1]) + 2 * (b[x + 1] as i32 - b[x - 1])
                    + (c[x + 1] as i32 - c[x - 1]);
             let gy = (c[x - 1] as i32 - a[x - 1]) + 2 * (c[x] as i32 - a[x])

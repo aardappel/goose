@@ -42,6 +42,23 @@ def check_native_toolchain(exe, base, *, jit):
             if not good:
                 raise RuntimeError(f"native toolchain: {message}")
 
+        if tc.IS_WINDOWS:
+            # A caller's variables, including names matching a prefix that
+            # cmd's set command prints, stay out of the vcvars cache.
+            oldpath = env["PATH"]
+            marker = "goose-vcvars-test-marker"
+            env["PATH"] += os.pathsep + str(root / marker)
+            env["LIBRARY_GOOSE_TEST"] = marker
+            code, out, err = run([exe, "toolchain", "--cc", "msvc", "--refresh", "--json"])
+            env["PATH"] = oldpath
+            del env["LIBRARY_GOOSE_TEST"]
+            if code == 0:
+                caches = list((home / "toolchain").glob("vcvars64-*.env"))
+                require(caches and all(marker.encode() not in p.read_bytes() for p in caches),
+                        "vcvars must cache only the toolchain's own settings")
+                code, out, err = run([exe, "toolchain", "--cc", "msvc", "--json"])
+                require(code == 0, f"cached vcvars:\n{out}{err}")
+
         code, out, err = run([exe, "toolchain", "--json"])
         try:
             info = json.loads(out)

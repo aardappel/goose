@@ -1048,6 +1048,31 @@ def check_lsp_protocol(exe, base):
     check_import_completion(exe, base / "import_completion")
     check_position_encodings(exe, fixtures, fail)
     check_unchanged_and_checkfree(exe, base / "unchanged_and_checkfree", fail)
+    check_shader_includes(exe, base / "shader_includes", fail)
+
+
+def check_shader_includes(exe, base, fail):
+    """A fresh analysis reads shader includes even when the shader itself is unchanged."""
+    base.mkdir(parents=True, exist_ok=True)
+    uri = uri_of(base / "main.goose")
+    text = 'fn main() { print(embed_shader("probe.frag").len); }\n'
+    include = base / "probe_common.glsl"
+    for path in (base / "probe.frag", include):
+        shutil.copyfile(HERE / "gfx" / path.name, path)
+    client = Client(exe, base)
+    client.request("initialize", {"processId": None, "rootUri": uri_of(base), "capabilities": {}})
+    client.send("initialized", {}, request=False)
+    client.send("textDocument/didOpen", {"textDocument": {
+        "uri": uri, "languageId": "goose", "version": 1, "text": text}}, request=False)
+    initial = client.diagnostics_for(uri)
+    include.write_text("float doubled(float x) { return missing; }\n", encoding="utf-8")
+    client.send("textDocument/didChange", {"textDocument": {"uri": uri, "version": 2},
+                                           "contentChanges": [{"text": text + "// edit\n"}]}, request=False)
+    changed = client.diagnostics_for(uri)
+    client.request("shutdown", None)
+    client.send("exit", request=False)
+    if client.p.wait(timeout=30) or initial or not any("missing" in d["message"] for d in changed):
+        fail("changed shader include", [initial, changed])
 
 
 def check_unchanged_and_checkfree(exe, base, fail):
@@ -1366,7 +1391,7 @@ def check_editor_features(client, fixtures, open_fixture, queries, fail):
     with tempfile.TemporaryDirectory() as qdir:
         qroot = Path(qdir)
         lib_p, app_p = qroot / "qf_lib.goose", qroot / "qf_app.goose"
-        lib_src = "let shared_count = 1;\n"
+        lib_src = "let /* let this be shared */ shared_count = 1;\n"
         app_src = "import qf_lib;\nfn main() {\n    shared_count = 2;\n    print(shared_count);\n}\n"
         lib_p.write_text(lib_src, encoding="utf-8")
         app_p.write_text(app_src, encoding="utf-8")
@@ -1761,10 +1786,13 @@ def check_buffer_imports(exe, base):
         try:
             client.request("initialize", {"capabilities": {}, "initializationOptions": options})
             client.send("initialized", {}, request=False)
-            for path, body in ((module, declaration), (root, text)):
+            doc = {"textDocument": {"uri": uri_of(root)}}
+            for path, body in ((root, text), (module, declaration)):
                 client.send("textDocument/didOpen", {"textDocument": {
                     "uri": uri_of(path), "languageId": "goose", "version": 1, "text": body}}, request=False)
-            doc = {"textDocument": {"uri": uri_of(root)}}
+                # Settle the import before the unsaved module appears.
+                if path == root:
+                    client.request("textDocument/documentSymbol", doc)
             target = client.request("textDocument/definition", {**doc, "position": {"line": 0, "character": 7}})
             errors = [d for d in client.published.get(uri_of(root).lower(), []) if d.get("severity") == 1]
             if case == "package":
@@ -1772,6 +1800,13 @@ def check_buffer_imports(exe, base):
                     raise RuntimeError(f"unsaved package conflict was not diagnosed: {errors}")
             elif errors or not target or target["uri"].lower() != uri_of(module).lower():
                 raise RuntimeError(f"{case} buffer import: errors={errors}, definition={target}")
+            client.send("textDocument/didClose", {"textDocument": {"uri": uri_of(module)}}, request=False)
+            target = client.request("textDocument/definition", {**doc, "position": {"line": 0, "character": 7}})
+            if target and target["uri"].lower() == uri_of(module).lower():
+                raise RuntimeError(f"{case} import still resolves to the closed buffer")
+            if case == "package" and any("is both a file" in d["message"]
+                                         for d in client.published.get(uri_of(root).lower(), [])):
+                raise RuntimeError("unsaved package conflict persisted after closing the buffer")
         finally:
             client.request("shutdown", None)
             client.send("exit", request=False)

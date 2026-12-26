@@ -261,8 +261,9 @@ void mylib_name(gs_rref out, int64_t id) {   /* extern fn mylib_name(out: u8[>..
 
 A package's C is self-contained: two packages that must share C share a
 repository, as `gfx`, `audio` and `ui` do. A package that uses process-global state or can only be called from the main
-thread marks itself in its sidecar with `main_thread_only = true;`, making
-calls from a `thread_fn` a compile error.
+thread marks itself in its sidecar with `main_thread_only = true;`. A
+`thread_fn`, `par for` or `par simd for` may not call the package's
+externs, even through a helper or when declared `pure`.
 
 ### Using Goose types in a C header
 

@@ -95,7 +95,7 @@ ProcessResult RunProcess(const vector<string> &argv, const string &cwd, bool ech
     return r;
 }
 
-static bool IsFile(const string &path) {
+bool IsProgramFile(const string &path) {
     #ifdef _WIN32
         auto attr = GetFileAttributesA(path.c_str());
         return attr != INVALID_FILE_ATTRIBUTES && !(attr & FILE_ATTRIBUTE_DIRECTORY);
@@ -108,7 +108,7 @@ static bool IsFile(const string &path) {
 }
 
 string FindOnPath(const string &name, const char *path) {
-    if (name.find_first_of("/\\") != string::npos) return IsFile(name) ? name : "";
+    if (name.find_first_of("/\\") != string::npos) return IsProgramFile(name) ? name : "";
     vector<string> exts = { "" };
     #ifdef _WIN32
         constexpr char sep = ';';
@@ -143,7 +143,7 @@ string FindOnPath(const string &name, const char *path) {
                 const char *slash = "/";
             #endif
             auto cand = cat(dir, dir.back() == '/' || dir.back() == '\\' ? "" : slash, name, ext);
-            if (IsFile(cand)) return cand;
+            if (IsProgramFile(cand)) return cand;
         }
     }
     return "";

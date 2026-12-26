@@ -114,18 +114,6 @@ inline bool TypeCheck::IsValuelessTail(const Node *n) {
 // is, as a literal node: a typed or adaptable integer, a float, a bool or a
 // string (const_for.md §3.3, §11.2).
 inline Node *TypeCheck::ExpansionConstant(Node *n, set<VarDecl *> &visiting, const char *what) {
-    // Checking a named global may have inserted its ordinary integer-to-
-    // float conversion. This is not permission for a source-level cast.
-    if (auto a = Is<AsCast>(n); a && a->implicit) {
-        auto c = ExpansionConstant(a->child, visiting, what);
-        if (auto i = Is<IntLit>(c)) {
-            auto f = ast.New<FltLit>(n->line, i->uns ? (double)(uint64_t)i->val : (double)i->val);
-            f->fixedtype = a->type;
-            if (a->type->fltstorage == FS_F32) f->val = (float)f->val;
-            return f;
-        }
-        Error(n, cat("unsupported conversion in ", what));
-    }
     Val v;
     bool literal;
     set<VarDecl *> integers;
@@ -158,12 +146,25 @@ inline Node *TypeCheck::ExpansionConstant(Node *n, set<VarDecl *> &visiting, con
             if (!visiting.insert(g).second) Error(n, cat("cycle in ", what, " constant initializer"));
             use.named = g->defs[0];
             RelyOnConstant(use, g->defs[0]);
-            auto c = ExpansionConstant(g->inits[0], visiting, what);
-            visiting.erase(g);
             auto t = g->defs[0]->type ? g->defs[0]->type : g->type;
+            auto init = g->inits[0];
             if (t && t->kind == TY_FLT) {
-                if (auto i = Is<IntLit>(c))
-                    c = ast.New<FltLit>(n->line, i->uns ? (double)(uint64_t)i->val : (double)i->val);
+                // A checked global already has its implicit conversion node.
+                // Convert the integer value directly to the destination width:
+                // rounding to f64 first can change the nearest f32 (§6.3).
+                if (auto a = Is<AsCast>(init); a && a->implicit) init = a->child;
+                Val iv;
+                if (ConstIntValue(init, iv, literal, integers, &use)) {
+                    IntToFloat(iv, t);
+                    auto f = ast.New<FltLit>(n->line, iv.fval);
+                    f->fixedtype = ast.PlainOf(t);
+                    visiting.erase(g);
+                    return f;
+                }
+            }
+            auto c = ExpansionConstant(init, visiting, what);
+            visiting.erase(g);
+            if (t && t->kind == TY_FLT) {
                 auto f = Is<FltLit>(c);
                 if (!f) Error(n, cat("named floating constant in ", what,
                                      " requires a numeric constant initializer"));
@@ -238,19 +239,17 @@ inline bool TypeCheck::ConstComparison(Binary *b) {
     };
     auto lc = operand(b->left), rc = operand(b->right);
     if (Is<FltLit>(lc) || Is<FltLit>(rc)) {
-        auto value = [&](Node *c, bool isint, const Val &v) -> double {
-            if (auto f = Is<FltLit>(c)) return f->val;
-            if (isint) return v.uns ? (double)(uint64_t)v.ival : (double)v.ival;
-            Error(b, cat(what, " compares a float with ", AConstantKind(c)));
-        };
         auto lf = Is<FltLit>(lc), rf = Is<FltLit>(rc);
-        auto isf32 = [](FltLit *f) { return f && f->fixedtype && f->fixedtype->fltstorage == FS_F32; };
+        auto isf32 = [](FltLit *f) { return f && IsF32(f->fixedtype); };
         auto adapts = [](FltLit *f, bool isint) { return isint || (f && !f->fixedtype); };
+        auto narrow = (isf32(lf) && adapts(rf, rint)) || (isf32(rf) && adapts(lf, lint));
+        auto value = [&](Node *c, bool isint, Val &v) -> double {
+            if (auto f = Is<FltLit>(c)) return narrow ? (float)f->val : f->val;
+            if (!isint) Error(b, cat(what, " compares a float with ", AConstantKind(c)));
+            IntToFloat(v, ast.flttypes[narrow ? FS_F32 : FS_F64]);
+            return v.fval;
+        };
         auto lv = value(lc, lint, l), rv = value(rc, rint, r);
-        if ((isf32(lf) && adapts(rf, rint)) || (isf32(rf) && adapts(lf, lint))) {
-            lv = (float)lv;
-            rv = (float)rv;
-        }
         return CompareResult(b->op, (lv > rv) - (lv < rv));
     }
     auto lk = ConstantKind(lc), rk = ConstantKind(rc);
@@ -427,12 +426,10 @@ inline void TypeCheck::ExpandConstFor(ConstFor *cf, const function<void(Expansio
         ctx.error = [&](Line line, const string &msg) {
             ErrorIn(LocOf(line), msg, Chain(ctx.trace));
         };
-        auto saved = ast.expansionclone;
-        ast.expansionclone = &ctx;
         // Cloning is the only operation using this context. Recursive
         // expansion and ordinary checking take place after it is restored.
-        try { emit(ctx); } catch (...) { ast.expansionclone = saved; throw; }
-        ast.expansionclone = saved;
+        Saved<ExpansionClone *> clone(ast.expansionclone, &ctx);
+        emit(ctx);
     }
 }
 

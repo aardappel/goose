@@ -329,7 +329,7 @@ inline Call *TypeCheck::DefaultCall(TypeExpr *t, Line line) {
 // fixed-size type; otherwise `[]`, 0 for a varint, or a literal of the
 // struct, variant or first variant that fills in its own fields the same way.
 inline Node *TypeCheck::DefaultValue(TypeExpr *t, Line line) {
-    if (t->kind == TY_REF) return ast.New<NullLit>(line);
+    if (t->kind == TY_REF || IsIndexOpt(t)) return ast.New<NullLit>(line);
     if (ClassOf(t) == SC_FIXED) return DefaultCall(t, line);
     switch (t->kind) {
         case TY_ARRAY: return ast.New<ArrayLit>(line);
@@ -573,7 +573,7 @@ inline bool TypeCheck::HasDefault(TypeExpr *t, string &why) {
     switch (t->kind) {
         case TY_INT:
             // The array may be empty, so not even 0 is an index of it (§3.11).
-            if (t->ix) {
+            if (t->ix && !t->ix->opt) {
                 why = cat(TypeStr(t), " has no value every state of ", t->ix->arr->name,
                           " allows");
                 return false;
@@ -722,12 +722,16 @@ inline void TypeCheck::ValidateLinear(TypeExpr *t, Line l, int pos) {
 // struct, the array of a container.
 inline void TypeCheck::ValidateLinearField(TypeExpr *ft, const Field &f, string_view owner, Line l,
                                            bool root) {
-    if (LinearEmptyable(ft)) return;
     if (ft->kind == TY_ARRAY) {
         if (root) return;
         Error(l, cat("field ", f.name, " of ", owner, " is an array of linear-holding elements (",
                      TypeStr(ft), "), which only a root struct's field or a variable can be"));
     }
+    if (root)
+        Error(l, cat("field ", f.name, " of root ", owner, " holds a linear value (",
+                     TypeStr(ft), "): only an array field of a root struct can hold linear "
+                     "values (§5.5)"));
+    if (LinearEmptyable(ft)) return;
     Error(l, cat("field ", f.name, " of ", owner, " has type ", TypeStr(ft), ", a linear value "
                  "with no empty state: a linear field is read with take(), which leaves it "
                  "empty, so declare it as an optional reference (linear T?) or a slice "
@@ -1245,6 +1249,20 @@ inline void TypeCheck::ValidateIndexType(TypeExpr *t) {
     if (ClassOf(at->arr->sub) != SC_FIXED)
         Error(t->line, cat("in ", a->name, ": ", TypeStr(at), " holds variable-size elements, "
                            "which cannot be indexed, so nothing can be an index of it (§3.11)"));
+    if (!t->ix->opt) return;
+    // The width's highest value is the null, so no index may have it. A
+    // grow-only array holds as many elements as its stack's reservation has
+    // room for, which u32 is checked against where the C is compiled
+    // (CodeGen::EmitIndexOptLimits).
+    auto null = IndexNull(t->intstorage);
+    if (fixed && (uint64_t)ArraySize(at->arr) > null)
+        Error(t->line, cat(TypeStr(t), " has no value left for null: ", a->name, " has ",
+                           ArraySize(at->arr), " elements, and ", IntStorageName(t->intstorage),
+                           " names ", null, " beside it (§3.11)"));
+    if (grow && IntBits(t->intstorage) < 32)
+        Error(t->line, cat(TypeStr(t), " cannot name every element ", a->name, " may grow to "
+                           "and null: an optional index of a grow-only array is a u32 or a u64 "
+                           "(§3.11)"));
 }
 
 // The named pool or owner a reference rooted at `r` points into, or null.

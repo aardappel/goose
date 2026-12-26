@@ -63,7 +63,7 @@ inline string NativeBuildDir(const Ast &ast, int pkg, const string &rootfile, co
 // blocks name go into `libs`, where it is given.
 inline void ExternNamesIn(const string &path, const string &text, set<string> &names,
                           set<string> *libs = nullptr) {
-    Lexer lex(path, text.c_str());
+    Lexer lex(path, text);
     while (lex.tok != T_EOF) {
         if (lex.tok != T_EXTERN) {
             lex.Next();
@@ -563,6 +563,14 @@ inline bool BuildNativePart(const Ast &ast, int pkg, const string &rootfile,
     // The files are hashed before anything compiles, so that one edited
     // while it compiles builds again.
     auto inputshash = FilesHash(inputs);
+    // CMake tracks its own sources. A fetch --update can replace the
+    // checkout at the same path without changing the sidecar.
+    string revision;
+    if (!p.cmake_target.empty() && !p.cachekey.empty()) {
+        revision = FirstLine(ReadStamp(cat(p.root, ".git/HEAD")));
+        if (!IsCommitHash(revision)) revision.clear();
+        if (!revision.empty()) Append(inputshash, " ", revision);
+    }
     vector<string> listed;
     string listedhash, aotstamp, jitstamp;
     auto stamps = [&](const string &depshash) {
@@ -587,22 +595,32 @@ inline bool BuildNativePart(const Ast &ast, int pkg, const string &rootfile,
     };
     lastdeps();
     auto stampfile = cat(dir, "/stamp");
-    // Whether the build there serves this one. A CMake package from a path
-    // is handed to CMake every time, whose own build is incremental and
-    // sees the sources this stamp does not; a checkout never changes.
+    auto msvc = b.tc.style == "msvc";
+    // Two files in different directories may share a name.
+    auto objectbase = [&](const string &src) { return cat(dir, "/", PathStem(src), "-", Hex8(src)); };
+    auto objectext = msvc ? ".obj" : ".o";
+    auto complete = [&](const string &have) {
+        if ((have != jitstamp && have != aotstamp) || !PathExists(out.rsp)) return false;
+        if (p.cmake_target.empty())
+            for (auto &src : p.csources)
+                if (!PathExists(cat(objectbase(src), objectext))) return false;
+        return true;
+    };
+    // Without a detached revision (a path package or a branch checkout)
+    // let CMake's incremental build decide which sources changed.
     auto serves = [&](const string &have) {
-        if (!p.cmake_target.empty() && p.cachekey.empty()) return false;
-        return (have == jitstamp || (!wantjit && have == aotstamp)) && PathExists(out.rsp) &&
-               (!wantjit || PathExists(out.jitlib));
+        if (!p.cmake_target.empty() && revision.empty()) return false;
+        return complete(have) && (!wantjit || (have == jitstamp && PathExists(out.jitlib)));
     };
     if (!b.opts.dryrun && serves(ReadStamp(stampfile))) return true;
-    std::error_code ec;
-    filesystem::create_directories(filesystem::path(dir), ec);
     // One build at a time, and one that waited finds what the one before it
     // built. A dry run builds nothing, and needs no lock.
     optional<FileLock> lock;
     string have;
     if (!b.opts.dryrun) {
+        std::error_code ec;
+        filesystem::create_directories(filesystem::path(dir), ec);
+        if (ec) throw CompileError { cat("cannot create the native build directory ", dir) };
         lock.emplace(cat(dir, "/build.lock"),
                      cat("waiting for another goose building the package ", p.name, "'s C"));
         // The build that held the lock may have listed other files.
@@ -621,12 +639,16 @@ inline bool BuildNativePart(const Ast &ast, int pkg, const string &rootfile,
     // Where only the JIT library is missing, the objects already made from
     // these inputs serve as they are: a link in another process may be
     // reading them.
-    auto objectsbuilt = (have == aotstamp || have == jitstamp) && PathExists(out.rsp);
+    auto objectsbuilt = complete(have);
+    // Failed commands may leave partial objects or a partial JIT library.
+    // Mark only the files we reuse as complete before starting to write.
+    auto reuse = objectsbuilt ? aotstamp : "";
+    if (have != reuse && !WriteFileIfChanged(stampfile, reuse))
+        throw CompileError { cat("cannot invalidate ", stampfile) };
     // The flags the package's C compiles with: its includes, defines and
     // flags for this style; position independent where a shared library
     // needs it.
     vector<string> flags;
-    auto msvc = b.tc.style == "msvc";
     for (auto &i : p.cincludes) flags.push_back(cat(msvc ? "/I" : "-I", i));
     flags.push_back(cat(msvc ? "/I" : "-I", NativeIncludeDir(out)));
     for (auto &d : p.cdefines) flags.push_back(cat(msvc ? "/D" : "-D", d));
@@ -639,14 +661,12 @@ inline bool BuildNativePart(const Ast &ast, int pkg, const string &rootfile,
     // once, as an absolute path, in order.
     std::set<string> deps;
     for (auto &src : p.csources) {
-        // Named for the source's path too: two files in different
-        // directories may share a name.
-        auto name = cat(PathStem(src), "-", Hex8(src));
-        auto obj = cat(dir, "/", name, msvc ? ".obj" : ".o");
-        auto depfile = cat(dir, "/", name, b.DepFileIsJson() ? ".json" : ".d");
+        auto base = objectbase(src);
+        auto obj = cat(base, objectext);
+        auto depfile = cat(base, b.DepFileIsJson() ? ".json" : ".d");
         if (!objectsbuilt) {
             if (!b.CompileObject(src, obj, cat("compiling ", src, " for the package ", p.name),
-                                 cat(dir, "/", name, ".cc.log"), flags, depfile))
+                                 cat(base, ".cc.log"), flags, depfile))
                 return false;
             auto self = ForwardSlashes(AbsolutePath(src));
             for (auto &d : ReadDepFile(depfile, b.DepFileIsJson())) {

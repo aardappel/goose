@@ -227,8 +227,15 @@ inline string CodeGen::FixedDivX(const Division &dv, const string &l,
     // Failing outright leaves a test of the loop-invariant `more` that gcc
     // takes out of the loop; the plain division's own zero test would be a
     // loop exit after which the loop's stores might not run, which keeps gcc
-    // from holding them in registers (and from vectorizing the loop).
-    auto slow = mg.zeronone ? cat("(gs_divfail(", LocArgs(line), "), 0)") : plain();
+    // from holding them in registers (and from vectorizing the loop). A wide
+    // magic is missing only for a zero divisor too where the C compiler has
+    // 128-bit products, and there the plain division is dead code, which
+    // keeps its GS_DIVQ (C compiler bug workaround [clang-uniform-division])
+    // out of a loop that clang would otherwise leave scalar for it.
+    auto fail = cat("(gs_divfail(", LocArgs(line, AB_DIVISION), "), 0)");
+    auto slow = mg.zeronone   ? fail
+                : mg.u128none ? cat("(GS_HAVE_U128 ? ", fail, " : ", plain(), ")")
+                              : plain();
     return cat("(", ct, ")(", mg.more, " != GS_DIVU_NONE ? ", fast, " : ", slow, ")");
 }
 
@@ -245,6 +252,10 @@ inline string CodeGen::DivisorKey(Node *n, const VarDef **root, bool *path) {
         if (!isint(vd->type) && (vd->type->kind != TY_STRUCT || !IsFix(vd->type))) return "";
         if (root) *root = vd;
         if (path) *path = false;
+        // A named constant such as ~3 has a different value at each
+        // unsigned width, even where both divisions use a 32-bit magic.
+        if ((vd->constlit || vd->unsized) && isint(id->exprtype))
+            return cat("v", (uintptr_t)vd, " ", IntStorageName(id->exprtype->intstorage));
         return cat("v", (uintptr_t)vd);
     }
     if (auto d = Is<Dot>(n)) {
@@ -335,7 +346,7 @@ inline const set<const VarDef *> &CodeGen::RefdLocals() {
         if (auto me = Is<MatchExpr>(n))
             for (auto &arm : me->arms) if (arm.pat.byref) mark(me->scrutinee);
         if (auto c = Is<Call>(n)) {
-            if (!c->fmtspecs.empty()) for (auto a : c->args) all(a);
+            if (!c->fmtspecs.empty()) for (auto a : c->ArgNodes()) all(a);
             for (size_t i = 0; i < c->fvparams.size() && i < c->args.size(); i++) {
                 auto pt = c->fvparams[i]->type;
                 if (pt && (pt->kind == TY_REF || pt->kind == TY_SLICE)) mark(c->args[i]);
@@ -430,7 +441,7 @@ inline vector<string> CodeGen::HoistDivisors(Block *loopbody, Node *cond,
         if (ok == "1") L(w, " ", m, " = ", gen, v, ", &", more, ");");
         else L(w, " ", m, " = (", ok, ") ? ", gen, v, ", &", more, ") : (", more,
                " = GS_DIVU_NONE, 0);");
-        divmagic[key] = { v, m, more, narrow, narrow && ok == "1" };
+        divmagic[key] = { v, m, more, narrow, narrow && ok == "1", !narrow && ok == "1" };
         added.push_back(key);
     }
     return added;
@@ -486,6 +497,7 @@ inline bool CodeGen::Dupable(Node *n) {
 // them one at a time. The caller has checked that the iteration count is
 // fixed at entry.
 inline int CodeGen::BlockSize(ForLoop *f) {
+    if (f->par || f->backwards) return 0;   // Marked and reversed loops need one plain for.
     if (!f->stripk && !f->sumred) return 0;
     if (!DupLocal(f->vdef) || !DupLocal(f->idxdef) || !Dupable(f->body)) return 0;
     return f->stripk ? f->stripk : SUMBLOCK;

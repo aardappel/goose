@@ -142,6 +142,12 @@ def check_diagnostics_json(exe, base):
         require([d["line"] for d in diags] == [4, 6, 9, 10, 11, 13],
                 "the lines of the errors after a rejected \"\"\" string", err)
 
+        diags, err = both("unclosed_raw.goose", 'fn main() {\n    let s = """\n    let x = 1;\n/* open')
+        require([d["line"] for d in diags] == [2, 4] and
+                diags[0]["message"] == 'unterminated """ string' and
+                diags[1]["message"] == "unterminated /* comment",
+                "recovery after an unterminated raw string keeps source line numbers", err)
+
         # A NUL byte is an error at it rather than the end of the text, and
         # the parse goes on past it. Not nul.goose: NUL is a device name on
         # Windows, whatever the extension.
@@ -149,6 +155,25 @@ def check_diagnostics_json(exe, base):
         require([d["line"] for d in diags] == [1, 2] and
                 diags[0]["message"] == "NUL character in source" and diags[0]["col"] == 13,
                 "a NUL byte", err + "\n" + json.dumps(diags))
+        code, out, err = tc.run_capture([exe, "--tokens", "nul_byte.goose"], cwd=root)
+        require(code == 1 and "NUL character in source" in err,
+                "a NUL byte in the token dump's input", out + err)
+        tc.write_text(root / "side.build", '// settings\0\noutput = "side";\n')
+        diags, err = both("side.goose", "fn main() {}\n")
+        require(len(diags) == 1 and "side.build:1: error: NUL character in source" in err,
+                "a NUL byte in a sidecar", err)
+        tc.write_text(root / "side.build", 'output = "side";\noutput = "other";\n\n')
+        diags, err = both("side.goose")
+        require(len(diags) == 1 and "side.build:2: error: the key output is given twice" in err and
+                'output = "other";\n^' in err, "a duplicate sidecar key", err)
+        (root / "blocked.build").mkdir()
+        diags, err = both("blocked.goose", "fn main() {}\n")
+        require(len(diags) == 1 and "cannot read build file: blocked.build" in err,
+                "an unreadable sidecar", err)
+        tc.write_text(root / "side.build", 'c_sources = [\n    ["nested.c"],\n];\n')
+        diags, err = both("side.goose")
+        require(len(diags) == 1 and "side.build:2: error: c_sources must be a list of strings" in err,
+                "a nested list in a sidecar", err)
         for name, source, lines, col in (
             ("nul_in_string.goose", 'fn main() {\n    let s = "a\0b";\n}\nfn f() { let x: i64 = ; }\n', [2, 4], 15),
             ("nul_in_raw.goose", 'fn main() {\n    let s = """\n        a\0b\n        """;\n    let x: i64 = ;\n}\n', [3, 5], 10),
@@ -158,6 +183,12 @@ def check_diagnostics_json(exe, base):
             require([d["line"] for d in diags] == lines and
                     diags[0]["message"] == "NUL character in source" and diags[0]["col"] == col,
                     f"{name}: NUL recovery", err + "\n" + json.dumps(diags))
+
+        diags, err = both("qualified.goose", "fn main() { let x: ns\r\n    ::Missing = 0; }\r\n")
+        require(len(diags) == 1 and diags[0]["message"] == "unknown type: ns::Missing" and
+                (diags[0]["line"], diags[0]["col"]) == (1, 20) and
+                (diags[0]["endLine"], diags[0]["endCol"]) == (2, 14),
+                "a qualified type name split across lines", err + "\n" + json.dumps(diags))
 
         # A typecheck error, over the node it is at, reached through a call:
         # the chain's entries are at the calls that made the instantiations.
@@ -239,11 +270,25 @@ def check_diagnostics_json(exe, base):
         # Nothing to report, and an error with no place in the program.
         diags, err = both("ok.goose", "fn main() { print(1); }\n")
         require(diags == [] and err == "", "a program with nothing to report", err)
+        tc.write_text(root / "setting.build", r'c_headers = ["a.h\0extra"];')
+        diags, err = both("setting.goose", "fn main() {}\n")
+        require(len(diags) == 1 and "setting.build" in err and
+                "a build setting cannot contain a NUL character" in err,
+                "a NUL in a build setting", err)
         diags, err = both("missing.goose")
         require(len(diags) == 1 and "line" not in diags[0] and "file" not in diags[0] and
                 diags[0]["message"].startswith("cannot open file") and
                 diags[0]["text"] == diags[0]["message"],
                 "an error with no place", err + "\n" + json.dumps(diags))
+
+        for split in ([], ["--split", "2"]):
+            cmd = [exe, "build", *split, "--cc", "goose-missing-c-compiler", "ok.goose"]
+            code, out, err = tc.run_capture(cmd, cwd=root)
+            jcode, jout, jerr = tc.run_capture([*cmd, "--diagnostics", "json"], cwd=root)
+            require(code == jcode == 1 and "goose-missing-c-compiler" in err and
+                    json.loads(jout) == [{"severity": "error", "message": err.strip(),
+                                          "text": err.strip()}],
+                    "compiler selection in build diagnostics", err + jout + jerr)
 
         # Source bytes that are no UTF-8 (U+D800's encoding): the message names
         # the byte, and the source line has U+FFFD for each, so stdout is

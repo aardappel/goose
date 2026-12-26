@@ -2,6 +2,11 @@
 // kind, the connectives, and same<T1, T2>; the query names are identifiers
 // elsewhere.
 const SMALL: u8 = 7;
+// One above the midpoint of two consecutive f32 values at 2^53.
+const ABOVE_HALF = 9007199791611905;
+const LOWER: f32 = 9007199254740992;
+const ROUNDED: f32 = ABOVE_HALF;
+const INVERTED: f32 = ~4;
 let BIG = 1 << 40;
 let HALF = 0.5;
 let NAME = "goose";
@@ -17,6 +22,12 @@ fn kind<T>() -> const u8[:] {
 }
 fn same(a: i64, b: i64) -> bool { a == b }
 fn main() {
+    const assert ABOVE_HALF > LOWER && LOWER < ABOVE_HALF, "round the integer once";
+    const assert ROUNDED > LOWER && ROUNDED == ABOVE_HALF, "named f32 rounding";
+    const assert INVERTED == -5.0, "integer complement converted to float";
+    const for <C> in [ROUNDED, INVERTED] {
+        const assert C == ABOVE_HALF || C == -5.0, "expanded f32 constant";
+    }
     const for <C> in [1, 2, 4, 8, -3] {
         const if C >= 4 { print(C, " wide"); }
         else const if C % 2 == 0 { print(C, " even"); }
