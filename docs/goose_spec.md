@@ -4167,7 +4167,8 @@ what a call of it has to meet. It is an `assert` that runs first in the body
   `>=`, `==`, `!=`) joined by `&&`. Their operands are integer literals,
   constants, parameters, globals and generic integers; `.len` of a
   variable, or of a field reached from one through fields alone; and `+`,
-  `-`, `*`, `/`, `%`, `&`, `<<`, `>>`, unary `-` and `as` between those.
+  `-`, `*`, `/`, `%`, `&`, `<<`, `>>`, unary `-` and integer casts (`as`, `as!`)
+  between those.
   Anything else (an integer read out of a field or an element, a call, a
   float, a `bool`, `||`, `!`) is an error: it belongs in an `assert` in the
   body. The clause is checked in the scope of the parameters, with each

@@ -701,7 +701,16 @@ inline string RequirementText(const Requirement &r, const vector<Node *> *args =
             return s;
         }
         if (auto d = Is<Dot>(n)) return cat(show(d->obj, 4), ".", d->name);
-        if (auto u = Is<Unary>(n)) return cat(TName(u->op), show(u->child, 4));
+        if (auto u = Is<Unary>(n)) {
+            auto x = show(u->child, 4);
+            if (u->op == T_MINUS && x.starts_with("-")) return cat("-(", x, ")");
+            return cat(TName(u->op), x);
+        }
+        if (auto ac = Is<AsCast>(n)) {
+            string t;
+            ac->type->Dump(t);
+            return cat("(", show(ac->child, 4), ac->unchecked ? " as! " : " as ", t, ")");
+        }
         auto b = Is<Binary>(n);
         if (!b) return text(n);
         // Only the operators every reader ranks alike go without.
