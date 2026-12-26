@@ -1,4 +1,3 @@
-// xfail: stdout-O0 [0, 2]
 // p, which comes out of an array of references, and q refer to the same array,
 // as references may (§9.1), so each push lands behind the one before it.
 fn third(p: i64[>..]&, q: i64[>..]&) {

@@ -1997,10 +1997,15 @@ inline FnSpec *TypeCheck::GetOrCreateSpec(MatchInfo &mi, vector<Val> &argvals, N
         for (; s; s = s->lexparent) if (s == p) return true;
         return false;
     };
+    // Whether argument i brings a reference to a growable array, itself or in
+    // a holder, whose class stands for that array too.
     auto fat = [&](size_t i) {
-        auto pt = mi.paramtypes[i];
-        return argroots[i] && pt->kind == TY_REF && pt->ref->lenstorage < 0 &&
-               (ClassOf(pt->ref->sub) == SC_RESIZABLE || ClassOf(pt->ref->sub) == SC_ROOT);
+        if (!argroots[i]) return false;
+        vector<TypeExpr *> pointees;
+        RefPointees(mi.paramtypes[i], pointees);
+        return any_of(pointees.begin(), pointees.end(), [&](TypeExpr *t) {
+            return ClassOf(t) == SC_RESIZABLE || ClassOf(t) == SC_ROOT;
+        });
     };
     FnSpec *owner = nullptr;
     auto external = false;
