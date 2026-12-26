@@ -1,4 +1,3 @@
-// xfail: accepts-invalid
 // error: cannot clear xs
 // xs has not received the appended value when the defer runs, so the defer
 // may not shrink xs (§§4.2, 6.6).

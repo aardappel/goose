@@ -3408,6 +3408,11 @@ inline void TypeCheck::CheckAssign(Assign *a) {
     } else {
         arr = nullptr;
     }
+    if (IsArrayKind(target, A_LIMITED) && (!lv.var || lv.var->assigned)) {
+        Roots at = lv;
+        if (lv.var) at.Set(lv.var, true);
+        NoteGrow(a, at, cat("assign ", ExprStr(a->lval)), target);
+    }
     auto killat = storeevents.size();
     auto v = CheckAssignedValue(a, target, arr, built,
                                 Dest(lv, lv.var && IsRefOrSlice(target), lv.reached));
@@ -3543,6 +3548,7 @@ inline void TypeCheck::PointeeAssign(Assign *a, LVal &lv, const LVal &at) {
     if (arr && arr->arr->akind == A_GROW) GrowOnlyAssignKnown(a, built, arr == pt);
     Dest dest(at, false, at.reached);
     dest.slot = pt->kind == TY_SLICE;
+    if (IsArrayKind(pt, A_LIMITED)) NoteGrow(a, at, cat("assign ", ExprStr(a->lval)), pt);
     auto killat = storeevents.size();
     auto v = CheckAssignedValue(a, pt, arr, built, dest);
     LinearAssign(a, at, pt);

@@ -1,4 +1,3 @@
-// xfail: accepts-invalid
 // error: cannot pop s.l
 // An element that holds a relative reference is built in the array, also in a
 // limited one, so what it runs first may not shrink the array (§4.2).

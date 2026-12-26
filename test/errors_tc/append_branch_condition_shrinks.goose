@@ -1,4 +1,3 @@
-// xfail: accepts-invalid
 // error: cannot pop xs
 // As append_block_shrinks_before_call, with the shrink in the condition of
 // the `if` that gives the value (§4.2).

@@ -1,4 +1,3 @@
-// xfail: accepts-invalid
 // error: cannot push into xs
 // A non-fixed copy appended to xs is built in xs as a call's result is (§4.2).
 fn main() {

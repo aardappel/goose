@@ -1,4 +1,3 @@
-// xfail: accepts-invalid
 // error: cannot call drop, which shrinks xs
 // As append_block_shrinks_before_call, with the shrink in a function that the
 // earlier statement calls (§4.2).

@@ -445,6 +445,8 @@ inline Val TypeCheck::CheckBuiltin(Call *c, const BuiltinDef &d, vector<Node *> 
     // within it alone.
     if (*d.grows && !(d.flags & BF_OUTARG))
         NoteGrow(c, rv, cat(d.grows, " ", ExprStr(args[0])), recvarr);
+    else if (ak == A_LIMITED && (d.flags & BF_SHRINKS))
+        NoteGrow(c, rv, cat(d.name, " ", ExprStr(args[0])), recvarr);
     // The serialization pair (docs/design/serialization.md §4). to_bytes
     // builds the image -- a varint byte count then the element region --
     // either as a fresh u8[>..] or appended to a builder the caller owns, so
@@ -736,7 +738,7 @@ inline Val TypeCheck::CheckBuiltin(Call *c, const BuiltinDef &d, vector<Node *> 
                                   : ak != A_LIMITED && ClassOf(t2) != SC_FIXED;
                 if (inplace)
                     CheckGrowsSince(logbase, rv, cat("the run appended to ", ExprStr(args[0])),
-                                    recvarr, al ? nullptr : an);
+                                    recvarr);
                 break;
             }
             default: assert(false);
@@ -4318,7 +4320,7 @@ inline TypeExpr *TypeCheck::SoleResizableIn(TypeExpr *t) {
 }
 
 inline void TypeCheck::NoteGrow(Node *at, const Roots &roots, const string &what, TypeExpr *t) {
-    auto arr = SoleResizableIn(t);
+    auto arr = t && IsArrayKind(t, A_LIMITED) ? t : SoleResizableIn(t);
     auto note = [&](vector<TypeExpr *> &types) {
         for (auto u : types)
             if (!u == !arr && (!u || TypeEq(u, arr))) return;
@@ -4347,30 +4349,26 @@ inline void TypeCheck::NoteShrinkEvent(Node *at, VarDef *root, TypeExpr *bound,
 // logged meanwhile may have been of that array, or it would have landed
 // inside the value, and none of the shrinks. A resizable array of another
 // type is another array, whatever the roots, and lies outside the value, as
-// resizables are never elements and a stack holds one (§1.3, §3.4); any
-// other growable array may lie inside it. For an appended `run` the value is
-// what a call gives it, and construction starts with that call: what a block
-// around the call does ahead of it is over by then.
+// resizables are never elements and a stack holds one (§1.3, §3.4). A change
+// of a limited array's length moves nothing, so it only matters to a value
+// built in a slot of that array, one of its type, or over a struct holding it.
 inline void TypeCheck::CheckGrowsSince(size_t base, const Roots &built, const string &what,
-                                       TypeExpr *t, Node *run) {
-    if (base == cur.growlog.size()) return;
-    unordered_set<Node *> incalls;
-    function<void(Node *)> collect = [&](Node *n) {
-        incalls.insert(n);
-        n->Children(collect);
-    };
-    EachValueCall(run, collect);
+                                       TypeExpr *t) {
     auto arr = SoleResizableIn(t);
     for (auto i = base; i < cur.growlog.size(); i++) {
         auto e = cur.growlog[i];
-        if (run && !incalls.count(e.at)) continue;
-        if (arr && e.arr && !TopConstEq(arr, e.arr)) continue;
+        auto limited = e.arr && IsArrayKind(e.arr, A_LIMITED);
+        if (limited ? t->kind == TY_ARRAY && !TopConstEq(t, e.arr)
+                    : arr && e.arr && !TopConstEq(arr, e.arr)) continue;
         for (auto &b : built.alts) {
             auto may = MayAliasRoots(e.root, e.exact, b.root, b.exact);
             if (may == AL_NO) continue;
-            auto msg = cat("cannot ", e.what, ": ", what, " is still under construction, and "
-                           "the ", e.shrink ? "shrink would free the storage it is built in"
-                                            : "growth would land inside it", " (§1.3)");
+            auto msg = cat("cannot ", e.what, ": ", what, " is still under construction, and ",
+                           limited    ? t->kind == TY_ARRAY
+                                            ? "its slot would no longer be the next one"
+                                            : "the change would land inside it"
+                           : e.shrink ? "the shrink would free the storage it is built in"
+                                      : "the growth would land inside it", " (§1.3)");
             if (may == AL_YES) Error(e.at, msg);
             growconflicts.push_back({ e.at, CurRealFrame().spec, e.root, b.root, msg });
         }
@@ -4408,11 +4406,15 @@ inline void TypeCheck::ApplyCalleeGrows(Node *at, FnSpec *spec, vector<Val> &arg
     // edge grows nothing yet.
     auto rec = RecordOf(spec);
     if (!rec) return;
+    auto how = [](TypeExpr *arr) {
+        return arr && IsArrayKind(arr, A_LIMITED) ? "changes the length of" : "grows";
+    };
     for (auto &[pi, arrs] : rec->growparams)
-        for (auto arr : arrs) grows((size_t)pi, "grows", arr);
+        for (auto arr : arrs) grows((size_t)pi, how(arr), arr);
     for (auto &[vd, arrs] : rec->growexternals)
         for (auto arr : arrs)
-            NoteGrow(at, MapClass(spec, vd, argvals), cat("call ", name, ", which grows ", vd->name), arr);
+            NoteGrow(at, MapClass(spec, vd, argvals),
+                     cat("call ", name, ", which ", how(arr), " ", vd->name), arr);
 }
 
 // Whether storage of type y can be, or hold, the location `lval` assigned,
