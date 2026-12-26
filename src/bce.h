@@ -3300,11 +3300,13 @@ struct BCE {
         return false;
     }
 
-    // A `format` overload's clause, checked for each value that c renders.
+    // A print supplies no facts about the output buffer. Whether its format
+    // overload needs a check is known once the overload's body is judged.
+    struct Render { Line line; FnSpec *caller, *format; vector<InlineBlock *> within; };
+    vector<Render> renders;
     void RenderMeets(Call *c, FnSpec *sp) {
-        auto it = clauses.find(sp);
-        if (it == clauses.end() || mode != M_JUDGE) return;
-        for (auto check : it->second.checks) RefuseOpen(c->line, check->req, "", inlined.size());
+        if (mode == M_JUDGE && !checkfreespans.empty() && clauses.count(sp))
+            renders.push_back({ c->line, judging, sp, inlined });
     }
 
     // The check c of a conjunct where it stands: at the head of its own
@@ -3476,7 +3478,7 @@ struct BCE {
             Clause cl;
             for (auto st : sp->body->stmts) {
                 auto c = Is<Call>(st);
-                if (!c || !c->req) break;
+                if (!c || !c->req || c->req->call.line) break;
                 cl.checks.push_back(c);
             }
             if (cl.checks.empty()) continue;
@@ -3511,6 +3513,14 @@ struct BCE {
             for (size_t k = 0; k < cl.checks.size(); k++)
                 JudgeAbort(cl.checks[k], cl.atentry[k] || (known && !cl.open[k]));
         }
+        for (auto &r : renders) {
+            judging = r.caller;
+            inlined = std::move(r.within);
+            for (auto check : clauses.at(r.format).checks)
+                if (!check->nobc) RefuseOpen(r.line, check->req, "", inlined.size());
+        }
+        judging = nullptr;
+        inlined.clear();
     }
 
     // Records what this site proves about each target's interface bases,

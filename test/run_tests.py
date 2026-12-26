@@ -2090,6 +2090,47 @@ def main():
         else:
             r.fail("claims without BCE", out + err)
 
+        # A render can abort on the formatter's clause. A clause already
+        # proven at entry needs no check even in a checkfree render.
+        probe = gendir / "claims_render.goose"
+        tc.write_text(probe, """struct Item { n: i64 }
+struct Safe { n: i64 }
+fn format(out: u8[>..]&, x: Item) requires out.len > 0 { format(out, x.n); }
+fn format(out: u8[>..]&, x: Safe) requires out.len >= 0 { format(out, x.n); }
+checkfree fn safe(x: Safe) { print(x); }
+fn show(x: Item, xs: i64[:]) -> i64 { print(x); if xs.len == 0 { return 0; } xs[0] }
+fn main() { safe(Safe { n: 0 }); print(show(Item { n: 1 }, [1, 2])); }
+""")
+        code, out, err = r.goose("check", "--claims-json", probe)
+        try:
+            fns = {fn["name"]: fn for fn in json.loads(out)["functions"]}
+            good = (code == 0 and not fns["show"]["wouldHold"]
+                    and "requires" in fns["show"]["abortsInCalls"]
+                    and "requires" in fns["main"]["abortsInCalls"]
+                    and not fns["safe"]["abortsInCalls"])
+        except (ValueError, KeyError):
+            good = False
+        if good:
+            r.ok("claims across implicit format calls")
+        else:
+            r.fail("claims across implicit format calls", out + err)
+
+        probe = gendir / "claims_unchecked.goose"
+        tc.write_text(probe, """fn positive(n: i64) requires n > 0 { print(n); }
+fn main() { positive(-1); }
+""")
+        for level in ("-O0", "-O2"):
+            code, out, err = r.goose("check", level, "--claims-json", "--no-bce", probe)
+            try:
+                fns = {fn["name"]: fn for fn in json.loads(out)["functions"]}
+                good = code == 0 and "requires" in fns["main"]["abortsInCalls"]
+            except (ValueError, KeyError):
+                good = False
+            if good:
+                r.ok("requires without BCE " + level)
+            else:
+                r.fail("requires without BCE " + level, out + err)
+
         # Codegen checks an assignment even on a line with a proven push,
         # and checks a field default in the function that uses it.
         tc.write_text(gendir / "claims_defaults.goose",

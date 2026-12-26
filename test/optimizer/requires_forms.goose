@@ -9,6 +9,7 @@ fn area(s: Shape.Bar, k: i64) -> i64 requires k > 0 && k < 100 { s.w * s.h * k }
 
 // A generic's clause may name its constants.
 fn pick<i64 N>(xs: i64[N]&, i: i64) -> i64 requires i >= 0 && i < N { xs[i] } // bce:elide
+fn size<i64 N>(xs: i64[N]&) -> i64 requires N > 0 { N }
 
 var table: i64[>..] = [1, 2, 3];
 fn look(i: i64) -> i64 requires 0 <= i && i < table.len { table[i] } // bce:elide
@@ -50,7 +51,8 @@ fn main() {
     for s, i in shapes { print(area(s, i + 1)); } // requires:met
     let fixed: i64[3] = [4, 5, 6];
     var t = early;
-    for i in 3 { t += pick(fixed, i); } // requires:met
+    let n = size(fixed); // requires:met
+    for i in n { t += pick(fixed, i); } // requires:met
     // Nothing says what a block will be passed.
     each(table.len) { t += look(it); }; // requires:open
     print(t, " ", Name { text: "goose" });

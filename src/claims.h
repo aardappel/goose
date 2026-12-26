@@ -191,6 +191,21 @@ struct Claims {
     }
 
     void Aborts(Call *c, SFunction *within) {
+        // An implicit call's clause is listed on the formatter. The print
+        // and its callers can abort there too.
+        for (auto &[type, sp] : c->fmtspecs) {
+            auto it = bce.clauses.find(sp);
+            if (it == bce.clauses.end()) continue;
+            for (auto check : it->second.checks) {
+                if (check->nobc) continue;
+                if (auto f = At(c->line, within)) {
+                    f->below.insert(AB_REQUIRES);
+                    f->passes.insert(AB_REQUIRES);
+                    kept[{ c->line.fileidx, c->line.line, c->line.col }].insert(AB_REQUIRES);
+                }
+                break;
+            }
+        }
         auto recv = c->ArgNodes().empty() ? nullptr : c->ArgNodes()[0];
         switch (c->builtin) {
             case B_ABORT:  Note(c, within, AB_ABORT, false); break;
@@ -228,14 +243,15 @@ struct Claims {
     // that do not establish it. Those report it, but for the ones that no
     // call in the program stands for.
     void Required(Call *c, SFunction *within) {
-        if (c->nobc || c->req->call.line) return;
-        if (bce.explain && !bce.OpenEntry(c)) return;
+        if (c->nobc) return;
+        if (bce.explain && (c->req->call.line || !bce.OpenEntry(c))) return;
         Note(c, within, AB_REQUIRES, false);
         auto f = At(c->line, within);
         if (!f) return;
         for (auto &[at, k] : f->checks) {
             if (k.kind != AB_REQUIRES || k.at.line != c->line.line || k.at.col != c->line.col) continue;
-            k.entry = true;
+            // Without call-site verdicts the caller inherits the entry check.
+            k.entry = bce.explain;
             k.text = cat("requires ", RequirementText(*c->req));
             k.whys = { bce.explain ? "kept for calls this report does not list: at startup, from C, of a thread's "
                                      "entry point, or a print's of a format overload"

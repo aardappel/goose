@@ -612,7 +612,7 @@ struct Optimizer {
     static size_t Requires(const Block *b) {
         size_t n = 0;
         for (; n < b->stmts.size(); n++)
-            if (auto c = Is<Call>(b->stmts[n]); !c || !c->req) break;
+            if (auto c = Is<Call>(b->stmts[n]); !c || !c->req || c->req->call.line) break;
         return n;
     }
 
@@ -1524,8 +1524,10 @@ inline Node *Call::Opt(Optimizer &o) {
     if (defaultinit) defaultinit = o.Opt(defaultinit);
     if (builtin == B_ASSERT) {
         if (auto b = Is<BoolLit>(FirstArg()); b && b->val) {
+            // A constant clause still counts at each call of this specialization.
+            if (req && !req->call.line) return this;
             o.folded++;
-            if (req && req->call.line) o.ast.foldedreqs.push_back(req);
+            if (req) o.ast.foldedreqs.push_back(req);
             return o.EmptyBlock(this);
         }
     }
