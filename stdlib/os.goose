@@ -30,6 +30,10 @@ extern fn is_dir(path: const u8[:]) -> bool = "gs_os_is_dir";
 extern fn delete_dir(path: const u8[:]) -> bool = "gs_os_remove_dir";     // an empty one
 // Appends each entry's name and a '\n', sorted bytewise, "." and ".." left out.
 extern fn list_dir(path: const u8[:], out: u8[>..]&) -> bool = "gs_os_list_dir";
+// The same, with the kind of each entry as the first byte of its line: 'd' for
+// a directory (a link to one included), 'f' for anything else. One directory
+// read, no is_dir call per entry.
+extern fn list_dir_kinds(path: const u8[:], out: u8[>..]&) -> bool = "gs_os_list_dir_kinds";
 
 // Standard streams.
 extern fn read_line(out: u8[>..]&) -> bool = "gs_os_read_line";  // one line of stdin, no newline; false at end
