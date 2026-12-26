@@ -1910,7 +1910,17 @@ describes, once, at the read, with one alternative per candidate:
   * where the holder may hold a byte view (`contentbyteview`);
   * in a nested function's or a function value's body: a function between it
     and the holder's may have stored into the holder through a parameter,
-    which joins `contents` only once that call is checked;
+    which joins `contents` only once that call is checked.
+
+  Whether a result the callee loaded out of storage is a byte view is the
+  caller's to say as well as the callee's (`ResultByteView`). The callee's
+  key says it of an argument (`RootArg::byteview`), but not of a root
+  struct's field, whose component has a `contentbyteview` of its own, nor of
+  what the argument's references lead to. So `RetAltVal` asks the storage the
+  callee's class maps to, and where the class only bounds the result,
+  everything that storage leads to (`ReachHeld`). A global's storage may hold
+  one that a function not checked yet stores there, as for a direct read
+  (`HoldsByteView`);
 * a container reached through a caller's storage, or itself inexact: the
   candidate is the container's root, inexact, and the value counts as read
   out of that container (`RootAlt::from`) only where the root is the
@@ -2066,6 +2076,12 @@ reference. A self-relative reference is the exception: it points within the
 value or array holding its slot (spec §3.9), so it is no more writable than
 the path to the slot, or `inc(c.link.v)` would write a `const c` built with
 `link: self`.
+
+A call's result that the callee loaded out of storage follows the same rule:
+it is as writable as the callee's returns say (`RetRoot::writable`), whatever
+the path to the argument, so `a.s = gets(e)` agrees with `a.s = e.s` for a
+`e: const A&`. Any other result, which names the argument's own storage, is
+also no more writable than the argument (`RetAltVal`).
 
 `let` prevents whole-binding assignment (`NoLetAssign`, via
 `LVal::letbound`) but does not restrict writes to contents. By-value `for`

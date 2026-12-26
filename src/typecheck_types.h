@@ -1842,6 +1842,40 @@ inline bool TypeCheck::HeldViewsAt(const RootAlt &at, TypeExpr *t, Roots &out) {
     return ContentsReadBack(h, IsRefOrSlice(t) ? PointeeOf(t) : nullptr, out);
 }
 
+// Whether what is loaded out of the storage r owns as a value of type t may
+// be, or hold, a byte view: one is on record as stored there, or r is a
+// global, whose stores may come from functions not checked yet.
+inline bool TypeCheck::HoldsByteView(VarDef *r, TypeExpr *t) {
+    return r && (r->contentbyteview || (r->heldholder && r->heldholder->contentbyteview) ||
+                 (r->isglobal && IsRefOrSlice(t) && t->cq && IsU8(PointeeOf(t))));
+}
+
+// Whether a call's result of type t may be, hold or lead to a byte view that
+// the callee loaded out of the storage `at` names here: out of a slot lying
+// in it (`direct`), or out of anything the references there lead to. The
+// callee's record (RetRoot::byteview) knows what the callee stored and what
+// its key says of the argument itself (RootArg::byteview), but not what a
+// field of a root struct holds, which is on that field's own record
+// (RootComponent), nor what the argument's references lead to.
+inline bool TypeCheck::ResultByteView(const Roots &at, bool direct, TypeExpr *t) {
+    vector<TypeExpr *> ps;
+    ReachedThroughRefs(t, ps);
+    if (none_of(ps.begin(), ps.end(), [&](TypeExpr *pt) { return IsU8(pt); })) return false;
+    auto holds = [&](VarDef *r) {
+        if (!r || IsTemp(r)) return false;
+        // Read by a nested body as by the variable's name (FnSpec::envreads).
+        if (r->type && OuterLocal(r)) NoteEnvRead(r);
+        return HoldsByteView(r, t);
+    };
+    if (direct) return at.Any([&](const RootAlt &a) { return holds(a.root); });
+    auto from = at;
+    for (auto &a : from.alts) a.exact = true;
+    return ReachHeld(from).Any([&](const RootAlt &a) {
+        if (holds(a.root)) return true;
+        return a.root && any_of(a.root->components.begin(), a.root->components.end(), holds);
+    });
+}
+
 // "was read out of `slots` and may point into `pool` or `spare`": the
 // alternatives a read-back could not choose between, for the diagnostics of
 // the rules that need one (§3.9).

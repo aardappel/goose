@@ -2169,9 +2169,18 @@ inline void TypeCheck::ApplyCalleeStores(FnSpec *spec, vector<Val> &argvals, Nod
                 return;
             spec->storesout = true;
             Roots bound;
-            for (auto &a : x->ref.alts)
-                if (ofcallee(a)) bound.Add(RetAltVal(spec, a, argvals, x->type, at));
+            auto byteview = false;
+            for (auto &a : x->ref.alts) {
+                if (!ofcallee(a)) continue;
+                auto m = RetAltVal(spec, a, argvals, x->type, at);
+                bound.Add(m);
+                byteview = byteview || m.byteview;
+            }
             erase_if(x->ref.alts, ofcallee);
+            if (byteview && !x->ref.byteview) {
+                x->ref.byteview = true;
+                NoteFact(x);
+            }
             AddBinding(x, bound);
         });
     }

@@ -328,11 +328,8 @@ inline void TypeCheck::ReadBackLVal(LVal &lv, Node *at) {
     // matters to a grow-only array's shrink (§5.1), whose byte views are
     // stored like any other view; a grow-shrink array's shrink passes over
     // a slot read, byte view or not (§5.2).
-    lv.byteview = lv.byteview || lv.Any([&](const RootAlt &a) {
-        return a.root && (a.root->contentbyteview ||
-                          (a.root->heldholder && a.root->heldholder->contentbyteview) ||
-                          (a.root->isglobal && lv.type->cq && IsU8(PointeeOf(lv.type))));
-    });
+    lv.byteview = lv.byteview ||
+                  lv.Any([&](const RootAlt &a) { return HoldsByteView(a.root, lv.type); });
     // What was stored into a slot passed the store rule (§5.2) with its own
     // provenance; the container's says nothing about it.
     auto slotread = lv.isslot && SlotReadable(lv.type);

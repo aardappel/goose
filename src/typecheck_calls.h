@@ -4082,11 +4082,17 @@ inline Val TypeCheck::RetAltVal(FnSpec *spec, const RootAlt &alt, vector<Val> &a
                 if (!HeldViewsAt(ar.alts[k], t, views)) views.Add(x.alts[k]);
             x.TakeAlts(views);
         }
+        // A result the callee loaded out of storage is as writable as the
+        // slots it came out of, not as the path to the argument (§9.5), and
+        // the callee's record says how writable that is (RetRoot::writable).
+        // That it is a byte view may be on record only here.
+        auto loaded = !alt.exact;
+        x.byteview = loaded && ResultByteView(ar, alt.classread, t);
         // The argument itself, or a view of it, where the result is no load
         // out of a slot.
         x.freshview = (view ? a.held.freshview : IsRefOrSlice(spec->argtypes[p]) && a.freshview) &&
                       !alt.slotread;
-        x.writable = view ? a.held.writable : a.writable;
+        x.writable = loaded || (view ? a.held.writable : a.writable);
         v = first ? x : MergeVals(v, true, x, true, at, true);
         first = false;
         if (!spec->inprogress) break;

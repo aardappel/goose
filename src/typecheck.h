@@ -2280,6 +2280,8 @@ struct TypeCheck {
                        bool inplace = false);
     bool ContentsReadBack(VarDef *h, TypeExpr *of, Roots &out);
     bool HeldViewsAt(const RootAlt &at, TypeExpr *t, Roots &out);
+    bool HoldsByteView(VarDef *r, TypeExpr *t);
+    bool ResultByteView(const Roots &at, bool direct, TypeExpr *t);
     string ReadBackWhy(const Roots &r);
     bool HoldsByValue(TypeExpr *t, TypeExpr *of, vector<TypeExpr *> &open);
     int ElemArrayPlaces(TypeExpr *t, TypeExpr *of);
