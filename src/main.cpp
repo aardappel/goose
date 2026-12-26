@@ -140,7 +140,9 @@ string RelativeTo(const string &path, const string &dir) {
 // executable (a release's, or the source tree's for a build inside it), else
 // the one CMake was configured with (GOOSE_STDLIB_PATH: the source tree's, or
 // a package's install location). A directory more than one of those name is
-// in the list once, as the first named it.
+// in the list once, as the first named it. The list ends at the first that
+// holds std.goose: that is a whole standard library, and its modules import
+// one another, so taking one from another library would load that one too.
 vector<string> StdlibDirs(const string &stdlibdir, const string &exe) {
     vector<string> cands;
     if (!stdlibdir.empty()) cands.push_back(cat(stdlibdir, "/"));
@@ -165,6 +167,7 @@ vector<string> StdlibDirs(const string &stdlibdir, const string &exe) {
         // Normalized: its files' paths are what diagnostics and runtime errors print.
         if (seen.insert(ec ? dir : canon.string()).second)
             dirs.push_back(filesystem::path(dir).lexically_normal().generic_string());
+        if (filesystem::exists(cat(dir, "std.goose"), ec)) break;
     }
     return dirs;
 }
@@ -1326,7 +1329,7 @@ static string CompletionScript(const string &shell) {
         Append(s, "# goose completion bash: source this, or install it as\n"
                   "# ~/.local/share/bash-completion/completions/goose\n"
                   "_goose() {\n"
-                  "    local cur=${COMP_WORDS[COMP_CWORD]} verb= i opts\n"
+                  "    local cur=${COMP_WORDS[COMP_CWORD]} verb= i opts path\n"
                   "    for ((i = 1; i < COMP_CWORD; i++)); do\n"
                   "        case ${COMP_WORDS[i]} in -*) ;; *) verb=${COMP_WORDS[i]}; break ;; esac\n"
                   "    done\n"
@@ -1340,7 +1343,9 @@ static string CompletionScript(const string &shell) {
                   "    if [[ $cur == -* ]]; then COMPREPLY=($(compgen -W \"$opts\" -- \"$cur\")); return; fi\n"
                   "    COMPREPLY=()\n"
                   "    [[ -z $verb ]] && COMPREPLY=($(compgen -W \"", words(verbs), "\" -- \"$cur\"))\n"
-                  "    COMPREPLY+=($(compgen -f -X '!*.goose' -- \"$cur\") $(compgen -d -- \"$cur\"))\n"
+                  "    while IFS= read -r path; do COMPREPLY+=(\"$path\"); done < <(\n"
+                  "        compgen -f -X '!*.goose' -- \"$cur\"; compgen -d -- \"$cur\"\n"
+                  "    )\n"
                   "}\n"
                   "complete -o filenames -F _goose goose\n");
     } else if (shell == "zsh") {

@@ -271,10 +271,22 @@ static int64_t gs_ctz(uint64_t x) {
     return n;
 #endif
 }
+/* A program TinyCC compiles against the separate runtime (goose run) calls
+   the runtime's copies of std's mul_hi, mul_wide, add_carry and sub_borrow
+   (gs_rt_mul_hi and kin, below): TinyCC has neither the 128-bit product nor
+   add with carry, so its own code for them takes four multiplications or a
+   pair of comparisons, where the runtime, compiled with Goose itself, takes
+   one instruction. */
+#if defined(__TINYC__) && defined(GS_SEPARATE_RUNTIME) && !defined(GS_RUNTIME_OBJECT)
+#define gs_mul_hi gs_rt_mul_hi
+#define gs_mul_wide gs_rt_mul_wide
+#define gs_add_carry gs_rt_add_carry
+#define gs_sub_borrow gs_rt_sub_borrow
+#else
 /* std's mul_hi: the high 64 bits of a * b, one instruction (umulh on
    arm64, mul on x86-64) through the divisions' gs_mulhi_u64 where the C
    compiler has 128-bit products, and four 32-bit products elsewhere
-   (TinyCC). */
+   (TinyCC, which under goose run calls the runtime's copy instead, below). */
 static uint64_t gs_mul_hi(uint64_t a, uint64_t b) {
 #if GS_HAVE_U128
     return gs_mulhi_u64(a, b);
@@ -367,6 +379,23 @@ static uint64_t gs_sub_borrow(uint64_t a, uint64_t b, uint64_t c, uint64_t *k) {
     return d - c;
 #endif
 }
+#endif
+
+#ifdef GS_SEPARATE_RUNTIME
+GS_API uint64_t gs_rt_mul_hi(uint64_t a, uint64_t b);
+GS_API uint64_t gs_rt_mul_wide(uint64_t a, uint64_t b, uint64_t *lo);
+GS_API uint64_t gs_rt_add_carry(uint64_t a, uint64_t b, uint64_t c, uint64_t *k);
+GS_API uint64_t gs_rt_sub_borrow(uint64_t a, uint64_t b, uint64_t c, uint64_t *k);
+#ifdef GS_RUNTIME_OBJECT
+/* Their definitions, in the runtime object alone: extern by the
+   declarations above (no GS_API here, which the JIT's symbol table would
+   list a second time). */
+uint64_t gs_rt_mul_hi(uint64_t a, uint64_t b) { return gs_mul_hi(a, b); }
+uint64_t gs_rt_mul_wide(uint64_t a, uint64_t b, uint64_t *lo) { return gs_mul_wide(a, b, lo); }
+uint64_t gs_rt_add_carry(uint64_t a, uint64_t b, uint64_t c, uint64_t *k) { return gs_add_carry(a, b, c, k); }
+uint64_t gs_rt_sub_borrow(uint64_t a, uint64_t b, uint64_t c, uint64_t *k) { return gs_sub_borrow(a, b, c, k); }
+#endif
+#endif
 
 /* std's rotl, rotr and byte_swap, so each is one instruction rather than an
    idiom the C compiler may or may not recognize: MSVC's intrinsics, GCC's

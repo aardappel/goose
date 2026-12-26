@@ -434,6 +434,13 @@ def _version_of(line):
     return line.split()[-1] if line else "unknown"
 
 
+def _msvc_version_of(line):
+    # The dotted compiler version is independent of cl's banner language.
+    # Architecture names such as x64 and ARM64 are not versions.
+    m = re.search(r"[0-9]+(?:\.[0-9]+){2,}", line)
+    return m.group(0) if m else "unknown"
+
+
 def _toolset_name(version):
     """The MSVC toolset's platform name, which is what the benchmark notes and
     the saved measurements call that column. It does not track the toolset
@@ -473,7 +480,7 @@ def find_ccs():
         clpath = vc_tools / "bin" / "Hostx64" / "x64" / "cl.exe"
         cl = str(clpath) if clpath.exists() else shutil.which("cl")
         if cl:
-            ver = _version_of(_first_line([cl], stderr_too=True))
+            ver = _msvc_version_of(_first_line([cl], stderr_too=True))
             # C compiler bug workaround [msvc-fill-copy] (test/cc_bugs/README.md):
             # 19.51 copies a large one-value fill as a memset of the value's
             # low byte.

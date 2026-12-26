@@ -314,6 +314,8 @@ inline string FetchPackage(const PackageSource &s, const string &name) {
                 RunGit(git, { "-C", dir, "fetch", "-q", progress, "--depth", "1", "--", s.url,
                               s.ref });
                 RunGit(git, { "-C", dir, "checkout", "-q", "--detach", "FETCH_HEAD" });
+                // Initialized submodules keep their previous URLs in the cache's git config.
+                RunGit(git, { "-C", dir, "submodule", "sync", "-q", "--recursive" });
                 RunGit(git, { "-C", dir, "submodule", "update", "-q", "--init", "--recursive",
                               "--depth", "1" });
             } else {

@@ -402,7 +402,8 @@ standard-library search order in `StdlibDirs` is `--stdlib`,
 `GOOSE_STDLIB`, `stdlib/` beside the executable and up to three
 ancestors, then `stdlib/` in the working directory. The candidate relative
 to the root file is tried before all of these; after it, the first
-candidate that exists is used.
+candidate that exists is used. The list ends at the first directory that
+holds `std.goose`.
 
 **Positions and diagnostics.** Every node, type expression and declaration
 records where it starts (`Line`: the file, the 1-based line and the 1-based
@@ -6178,7 +6179,11 @@ memory load.
 **Tops.** Where the function grows a stack that it can name, it keeps that
 stack's top in a local. The local is synchronized with memory only where
 something else can observe it: it is flushed before and reloaded after
-calls that can reach the stack, and flushed at every exit. What a call
+calls that can reach the stack, and stored at every exit and before a
+`from_bytes` verifier that reads a named array's count. A flush makes
+memory the truth until its reload, so the two always come in pairs; a store
+(`MarkStore`) leaves the local in force, for code that changes nothing it
+reads there or that does not come back. What a call
 reaches (`SyncReach`) is the argument text, the callee's globals' stacks,
 and the stack each reference argument carries, where the argument's
 expression says which stack that is (`HandedStacks`). That is the case for
@@ -7134,9 +7139,11 @@ A marked loop (spec §11.3, `ForLoop::par`) is checked by the rules in
   `CollectSpecs` propagates stack requirements through the optimized call
   graph. These include by-value loop binders and fixed locals larger than
   `NATIVE_VALUE_LIMIT`. Naming a captured resizable only addresses it, so an
-  `Ident` in a par body does not make it `needssp`. A loop that needs
-  outlining must be in a function body. In a global initializer, call a
-  function that contains the loop.
+  `Ident` in a par body does not make it `needssp`. Nor does an `Ident` or a
+  `Dot` in any function where only a part of it is read (an index, a slice, a
+  field, a loop over it), so a par body can call a function that reads a
+  growable field. A loop that needs outlining must be in a function body.
+  In a global initializer, call a function that contains the loop.
   For an owned `chunk_at` with a captured array and a simple path to the
   bounds, `ChunkScope` emits one `gs_chunk_bounds` scan per array and
   partition before a nonempty loop. Checking only adjacent pairs as each

@@ -84,6 +84,28 @@ inline string VersionIn(const string &line) {
     return sp == string::npos ? line : line.substr(sp + 1);
 }
 
+// cl's version is a dotted number (at least three components), even when
+// the surrounding banner and architecture are localized. Do not put those
+// words in the toolchain's cache name or use them to select its workarounds.
+inline string MsvcVersionIn(const string &line) {
+    auto start = line.find_first_of("0123456789");
+    while (start != string::npos) {
+        auto end = start;
+        int dots = 0;
+        for (;;) {
+            end = line.find_first_not_of("0123456789", end);
+            if (end == string::npos || line[end] != '.' || end + 1 == line.size() ||
+                line[end + 1] < '0' || line[end + 1] > '9') break;
+            ++dots;
+            ++end;
+        }
+        if (dots >= 2) return line.substr(start, end - start);
+        if (end == string::npos) break;
+        start = line.find_first_of("0123456789", end);
+    }
+    return "";
+}
+
 inline string Hex8(const string &s) {
     uint64_t h = 14695981039346656037ull;
     for (auto c : s) h = (h ^ (uint8_t)c) * 1099511628211ull;
@@ -158,14 +180,23 @@ inline bool WriteFileIfChanged(const string &path, const string &text) {
     return WriteFileMakingDirs(tmp, text) && !RenamePath(tmp, path);
 }
 
+// A response file's contents for a compiler of `style`. cl reads one in the
+// ANSI code page unless a byte-order mark says it is UTF-8, which the paths
+// in it are (goose.manifest).
+inline string ResponseFileText(const string &text, const string &style) {
+    return style == "msvc" ? cat("\xEF\xBB\xBF", text) : text;
+}
+
 // The program `name`'s version line, from the arguments that make it print
 // one (`--version` for the gcc-style drivers and cmake and git; cl prints
 // its banner when given nothing).
-inline string ToolVersion(const string &path, const vector<string> &args) {
+inline string ToolVersion(const string &path, const vector<string> &args, bool msvc = false) {
     vector<string> argv = { path };
     for (auto &a : args) argv.push_back(a);
     auto r = RunProcess(argv);
-    return r.started ? VersionIn(FirstLine(r.output)) : "";
+    if (!r.started) return "";
+    auto line = FirstLine(r.output);
+    return msvc ? MsvcVersionIn(line) : VersionIn(line);
 }
 
 inline ToolInfo FindTool(const string &name, const vector<string> &extradirs = {}) {
@@ -415,7 +446,7 @@ inline Toolchain DescribeToolchain(const string &name, const string &style, cons
     t.cxx = cxx;
     t.how = how;
     if (name == "msvc") {
-        t.version = ToolVersion(cc, {});
+        t.version = ToolVersion(cc, {}, true);
         auto toolset = getenv("VCToolsVersion");
         t.desc = cat("MSVC ", t.version, toolset ? cat(" (toolset ", toolset, ")") : string());
         // Switches that only cl 19.51 gets, for two of its miscompiles

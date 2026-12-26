@@ -88,9 +88,37 @@ static bool Graph(Server &server, const string &caller, const string &a, const s
            calls(b, true, changed ? "caller" : "");
 }
 
+static void CheckFileUris() {
+    Require(PathOfUri("file://localhost/home/a%20b%23%25.goose", false) == "/home/a b#%.goose",
+            "localhost POSIX file URI");
+    Require(PathOfUri("file://LOCALHOST/c%3A/dir/a.goose", true) == "c:/dir/a.goose",
+            "localhost Windows drive URI");
+    Require(UriOfPath(R"(C:\dir\a b.goose)", true) == "file:///c%3A/dir/a%20b.goose",
+            "Windows drive URI encoding");
+    Require(PathOfUri("file:///c%3A/dir/a%20b.goose", true) == "c:/dir/a b.goose",
+            "Windows drive URI decoding");
+    Require(UriOfPath("/home/a b#%.goose", false) == "file:///home/a%20b%23%25.goose",
+            "POSIX URI encoding");
+    Require(PathOfUri("file://server/share/a.goose", false).empty(),
+            "remote authority must not name a relative POSIX file");
+    Require(UriOfPath("//server/share/a.goose", false) == "file:////server/share/a.goose",
+            "POSIX double slash must not become a remote authority");
+    auto unc = R"(\\server\share\a b#%.goose)";
+    auto uri = UriOfPath(unc, true);
+    Require(uri == "file://server/share/a%20b%23%25.goose", "UNC URI encoding");
+    Require(PathOfUri(uri, true) == ForwardSlashes(unc), "UNC URI round trip");
+    Require(PathOfUri("file:////server/share/a.goose", true) == "//server/share/a.goose",
+            "legacy empty-authority UNC URI");
+    Require(PathOfUri(UriOfPath("//localhost/share/a.goose", true), true) == "//localhost/share/a.goose",
+            "UNC path to a localhost share must retain both leading slashes");
+    Require(PathOfUri("file://server", true).empty(), "URI with authority but no absolute path");
+    Require(PathOfUri("file://bad%2Fhost/share/a.goose", true).empty(), "escaped separator in authority");
+}
+
 int main(int argc, char **argv) {
     try {
         Require(argc == 3, "usage: goose_lsp_test STDLIB FIXTURE");
+        CheckFileUris();
         package_nofetch = true;
         const auto uri = UriOfPath(CanonicalPath(argv[2]));
         const string before = "fn a() -> i64 { 1 }\nfn b() -> i64 { 2 }\nfn caller() -> i64 { a() }\n";

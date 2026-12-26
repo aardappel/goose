@@ -207,7 +207,9 @@ inline void CodeGen::FindKnownRootParams() {
 // export, a worker, a dispatched or formatting overload) keeps the
 // descriptor's address, as does every parameter it is forwarded to from such
 // a one. A parameter FindKnownRootParams resolved to a global is not read at
-// all, and keeps the one pointer.
+// all, and keeps the one pointer. So does one of a root with more members than
+// maxsplitmembers: past the registers, each is stored and loaded at every call,
+// which costs a small function more than the descriptor's loads do.
 inline void CodeGen::FindSplitRootParams() {
     auto rootref = [&](const VarDef *v) {
         return v && v->type && v->type->kind == TY_REF && !v->type->ref->optional &&
@@ -278,8 +280,17 @@ inline void CodeGen::FindSplitRootParams() {
                 }
         }
     }
+    // As many as PushRootMembers passes. The type decides, so a parameter and
+    // those it is forwarded to agree.
+    auto members = [&](TypeExpr *root) {
+        size_t n = 0;
+        for (auto ft : SI(root)->ftypes)
+            if (ft) n += std::max<size_t>(1, ParamFields(ast.RefTo(ft, root->line), false).size());
+        return n;
+    };
     for (auto [v, p] : standsfor)
-        if (v == p && !fixed.count(p)) splitroots.insert(p);
+        if (v == p && !fixed.count(p) && members(p->type->ref->sub) <= maxsplitmembers)
+            splitroots.insert(p);
 }
 
 // The descriptor that v, a root reference, points at, where v is the address
@@ -366,6 +377,7 @@ inline void CodeGen::CollectSpecs() {
         auto &calls = callees[sp];
         set<const VarDef *> seen;
         set<TypeExpr *> namedtypes;
+        set<Node *> partread;       // Named to read a part of it.
         set<pair<FnSpec *, const Call *>> seencalls;
         for (auto pt : sp->argtypes) si.needssp |= NeedsStack(pt);
         for (auto rt : sp->rets) si.needssp |= NeedsStack(rt);
@@ -397,13 +409,19 @@ inline void CodeGen::CollectSpecs() {
                     (IsBytesT(v->type) || HoldsFatRef(v->type)))
                     si.globals.insert(v);
             }
-            // A par for body may not grow, copy or construct a variable-size
-            // value of the enclosing function's (§11.3): naming one, or a
-            // field of one, only addresses it, through the pointer and stack
-            // it arrives as.
+            // Naming a variable-size value, or a field of one, only addresses
+            // it, through the pointer and stack it is held in, where a part
+            // of it is read: a function that does no more can be called in a
+            // par for body, which has no data stack (§11.3). The body itself
+            // may not grow, copy or construct a variable-size value of the
+            // enclosing function's, so there naming one always does.
+            if (auto ix = Is<Index>(n)) partread.insert(ix->obj);
+            else if (auto sl = Is<SliceExpr>(n)) partread.insert(sl->obj);
+            else if (auto dt = Is<Dot>(n)) partread.insert(dt->obj);
+            else if (auto fl = Is<ForLoop>(n)) partread.insert(fl->iter);
             if (n->exprtype && n->exprtype->kind != TY_VOID && n->exprtype->kind != TY_FN &&
                 n->exprtype->kind != TY_GENERIC && NeedsStack(n->exprtype) &&
-                !(IsParBody(sp) && (Is<Ident>(n) || Is<Dot>(n))))
+                !((IsParBody(sp) || partread.count(n)) && (Is<Ident>(n) || Is<Dot>(n))))
                 si.needssp = true;
             // A declared variable is held on a data stack (BindLocal) even
             // when no expression names it.
@@ -991,14 +1009,10 @@ inline string CodeGen::ExpandTopMarkers1(const string &b, TopCachePlan &plan,
             }
             continue;
         }
-        if (LineIs(rest, EXITFLUSHMARK)) {
-            for (size_t k = 0; k < toporder.size(); k++)
-                if (!active[k].empty()) store(out, ind0, (int)k);
-            continue;
-        }
+        auto isstore = LineIs(rest, STOREMARK);
         auto isflush = LineIs(rest, FLUSHMARK);
-        if (isflush || LineIs(rest, RELOADMARK)) {
-            auto reach = rest.substr(strlen(isflush ? FLUSHMARK : RELOADMARK));
+        if (isstore || isflush || LineIs(rest, RELOADMARK)) {
+            auto reach = rest.substr(strlen(isstore ? STOREMARK : isflush ? FLUSHMARK : RELOADMARK));
             for (size_t k = 0; k < toporder.size(); k++) {
                 if (active[k].empty()) continue;
                 // A stack cached only for a construction syncs at every call:
@@ -1006,9 +1020,10 @@ inline string CodeGen::ExpandTopMarkers1(const string &b, TopCachePlan &plan,
                 if (reach != "*" && CacheableStk(toporder[k]) &&
                     reach.find(toporder[k]) == string_view::npos)
                     continue;
-                if (isflush) store(out, ind0, (int)k);
+                if (isstore || isflush) store(out, ind0, (int)k);
                 else load(out, ind0, (int)k);
-                synced[k] = isflush;
+                // A store leaves the locals in force (MarkStore).
+                if (!isstore) synced[k] = isflush;
             }
             continue;
         }
@@ -1068,6 +1083,9 @@ inline string CodeGen::ExpandTopMarkers1(const string &b, TopCachePlan &plan,
         out += line;
         out += '\n';
     }
+    // A flush left open would have the rest of the body write counts to
+    // memory that the next store overwrites with the stale locals.
+    assert(std::find(synced.begin(), synced.end(), true) == synced.end());
     return out;
 }
 

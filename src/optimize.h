@@ -761,8 +761,9 @@ struct Inliner {
     }
 
     // The free variables a copied call to a nested function passes: what the
-    // original call passed, as copied, and every captured variable of the
-    // body this copy replaced.
+    // original call passed, as copied, and every variable of the body this
+    // copy replaced, since the callee's effects (BCE::CallKills) also name
+    // what a captured reference points at, which need not be captured.
     void RemapFreeVars(const Call *from, Call *to) {
         auto add = [&](VarDef *v, VarDef *nv) {
             if (v == nv) return;
@@ -770,7 +771,7 @@ struct Inliner {
             to->fvremap.push_back({ v, nv });
         };
         for (auto &p : from->fvremap) add(p.first, Remap(p.second));
-        for (auto &kv : vmap) if (kv.first->captured) add(kv.first, kv.second);
+        for (auto &kv : vmap) add(kv.first, kv.second);
         for (auto &kv : outer) add(kv.first, kv.second);
     }
 
@@ -824,12 +825,14 @@ struct Inliner {
     // A copied variable's provenance still names the variables of the body
     // it was copied from; point it at their copies, so that an analysis
     // following a copied reference to its root (BCE's aliasing) lands on the
-    // variable the copied body declares. A root the copy does not own -- an
-    // outer local, a parameter's class root -- stays as it is.
+    // variable the copied body declares, or the one the call being inlined
+    // passes for an outer local. Any other root, such as a parameter's class
+    // root, stays as it is.
     void RemapProvenance() {
         auto remap = [&](VarDef *&r) {
-            auto it = r ? vmap.find(r) : vmap.end();
-            if (it != vmap.end()) r = it->second;
+            if (!r) return;
+            if (auto it = vmap.find(r); it != vmap.end()) r = it->second;
+            else if (auto o = outer.find(r); o != outer.end()) r = o->second;
         };
         for (auto &kv : vmap) {
             auto nv = kv.second;

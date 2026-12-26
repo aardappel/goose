@@ -2356,7 +2356,8 @@ fn main() { if k == 0 { print(wrap().b); } else { print(second().d.len, start.b)
     r.show_task(root_call_caches)
     # A root reference the callee only projects or forwards arrives as its
     # descriptor's members; one it returns, stores or captures, or that is
-    # forwarded to such a callee, as the descriptor's address.
+    # forwarded to such a callee, as the descriptor's address. So does one to
+    # a root of more members than codegen's maxsplitmembers.
     def root_split_params():
         for opt in (0, 2):
             cfile = gendir / f"root_split_params-O{opt}-shapes.c"
@@ -2371,6 +2372,9 @@ fn main() { if k == 0 { print(wrap().b); } else { print(second().d.len, start.b)
             whole = ("via_same", "stored", "captured")
             ok = all(n in sigs and "_first_g_hdr" in sigs[n] and "r_S_g" not in sigs[n] for n in split)
             ok &= all(n in sigs and "r_S_g s_g" in sigs[n] and "_first_g_hdr" not in sigs[n] for n in whole)
+            ok &= "_d_g_hdr" in sigs.get("eight", "") and "r_Eight_g" not in sigs["eight"]
+            ok &= all("r_Nine_g w_g" in sigs.get(n, "") and "_a_g_hdr" not in sigs[n]
+                      for n in ("nine", "nine_forward"))
             if ok:
                 r.ok(f"root split params O{opt}")
             else:
@@ -3013,15 +3017,21 @@ fn main() { if k == 0 { print(wrap().b); } else { print(second().d.len, start.b)
                 if shell == "bash":
                     probe_dir = gendir / "completion_probe"
                     probe_dir.mkdir(parents=True, exist_ok=True)
-                    tc.write_text(probe_dir / "complete_me.goose", "fn main() {}\n")
-                    probe_sh = (f"source '{script}'; t() {{ COMP_WORDS=(\"$@\"); "
-                                "COMP_CWORD=$(( ${#COMP_WORDS[@]} - 1 )); COMPREPLY=(); _goose; "
-                                "echo \"${COMPREPLY[*]}\"; }; t goose bu; t goose build --dr; t goose complete_m")
-                    r2 = subprocess.run(["bash", "-c", probe_sh], capture_output=True, text=True,
-                                        cwd=probe_dir)
+                    for name in ("complete_me.goose", "spaced file.goose", "literal[ab].goose",
+                                 "literala.goose", "spaced file.txt"):
+                        (probe_dir / name).touch()
+                    (probe_dir / "spaced dir").mkdir(exist_ok=True)
+                    probe_sh = ('source "$1"; t() { COMP_WORDS=("$@"); '
+                                'COMP_CWORD=$(( ${#COMP_WORDS[@]} - 1 )); COMPREPLY=(); _goose; '
+                                'printf "%s\\n" "${COMPREPLY[@]}"; }; '
+                                't goose bu; t goose build --dr; t goose complete_m; '
+                                't goose run "spaced f"; t goose run "spaced d"; t goose run "literal["')
+                    r2 = subprocess.run(["bash", "-c", probe_sh, "_", str(script)], capture_output=True,
+                                        text=True, cwd=probe_dir)
                     lines = r2.stdout.splitlines()
-                    checks.append(("completion bash, run", lines == ["build", "--dry-run", "complete_me.goose"],
-                                   r2.stdout + r2.stderr))
+                    checks.append(("completion bash, run", r2.returncode == 0 and lines == [
+                        "build", "--dry-run", "complete_me.goose", "spaced file.goose", "spaced dir",
+                        "literal[ab].goose"], r2.stdout + r2.stderr))
                 else:
                     r2 = subprocess.run(["zsh", "-n", str(script)], capture_output=True, text=True)
                     checks.append(("completion zsh parses", r2.returncode == 0, r2.stderr))
@@ -3331,11 +3341,21 @@ fn main() { if k == 0 { print(wrap().b); } else { print(second().d.len, start.b)
         if result.testsRun and result.wasSuccessful():
             r.ok("compiler discovery: --exe as given, else build/'s Release, RelWithDebInfo, "
                  "single-configuration and Debug compilers in that order; a missing --exe, "
-                 "or no compiler, refused")
+                 "or no compiler, refused; C toolchain banner versions")
         else:
             r.fail("compiler discovery", "".join(trace for _, trace in result.errors +
                                                  result.failures) or "no tests ran")
     r.show_task(compiler_discovery)
+
+    def native_toolchain_banners():
+        from toolchain_selection import check_native_banners
+        try:
+            check_native_banners(exe, cc, gendir)
+            r.ok("native toolchain: localized cl banners preserve version, cache ID and workarounds")
+        except (RuntimeError, OSError, ValueError, subprocess.TimeoutExpired) as e:
+            r.fail("native toolchain banners", str(e))
+    if cc:
+        r.show_task(native_toolchain_banners)
 
     def cli_paths():
         from cli_paths import check_cli_paths

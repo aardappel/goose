@@ -110,6 +110,7 @@ inline string AbsoluteLinkFile(const string &rsp, const string &pkgname, const s
             item = (dir / path).lexically_normal().generic_string();
         Append(out, item.find(' ') != string::npos ? cat("\"", item, "\"") : item, "\n");
     }
+    out = ResponseFileText(out, style);
     auto dest = cat(GooseHome(), "/build/builtin/", pkgname, "-", Hex8(dir.generic_string()),
                     "/link-", style, ".rsp");
     string old;

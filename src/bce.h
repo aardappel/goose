@@ -4884,9 +4884,11 @@ inline bool SliceExpr::BceWalk(BCE &b) {
     // Evaluating the upper bound may have re-pinned what the lower one names,
     // in which case the captured term no longer denotes the value compared.
     if (b.nextgen != gen) lot = BCE::Term {};
-    if (!kills) b.slicelen = b.SliceLenTerm(lot, hit);
+    // Judged before anything a completed slice proves is stated: the facts of
+    // its length (0 <= hi - lo <= hi) hold only once this check has passed.
     if (b.mode == BCE::M_JUDGE) b.JudgeSlice(this, lent, lot, hit);
     if (!kills) {
+        b.slicelen = b.SliceLenTerm(lot, hit);
         // A completed slice has 0 <= lo <= hi <= len.
         b.CheckedFacts(lot, BCE::Term {}, 0);
         b.CheckedFacts(hit, lent, 0);
