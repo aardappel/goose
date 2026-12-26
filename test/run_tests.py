@@ -2356,7 +2356,8 @@ fn main() { if k == 0 { print(wrap().b); } else { print(second().d.len, start.b)
     r.show_task(root_call_caches)
     # A root reference the callee only projects or forwards arrives as its
     # descriptor's members; one it returns, stores or captures, or that is
-    # forwarded to such a callee, as the descriptor's address.
+    # forwarded to such a callee, as the descriptor's address. So does one to
+    # a root of more members than codegen's maxsplitmembers.
     def root_split_params():
         for opt in (0, 2):
             cfile = gendir / f"root_split_params-O{opt}-shapes.c"
@@ -2371,6 +2372,9 @@ fn main() { if k == 0 { print(wrap().b); } else { print(second().d.len, start.b)
             whole = ("via_same", "stored", "captured")
             ok = all(n in sigs and "_first_g_hdr" in sigs[n] and "r_S_g" not in sigs[n] for n in split)
             ok &= all(n in sigs and "r_S_g s_g" in sigs[n] and "_first_g_hdr" not in sigs[n] for n in whole)
+            ok &= "_d_g_hdr" in sigs.get("eight", "") and "r_Eight_g" not in sigs["eight"]
+            ok &= all("r_Nine_g w_g" in sigs.get(n, "") and "_a_g_hdr" not in sigs[n]
+                      for n in ("nine", "nine_forward"))
             if ok:
                 r.ok(f"root split params O{opt}")
             else:
