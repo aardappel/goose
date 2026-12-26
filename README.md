@@ -447,37 +447,13 @@ library, TinyCC's runtime and the bundled packages next to the executable, and
 stores build output under `~/.goose` (`GOOSE_HOME`). The archive also includes
 these docs, the samples and the VS Code extension.
 
-Each release includes a `SHA256SUMS` file. Save it alongside the archive
-for your platform and run the following commands from the download directory.
+Each release includes a `SHA256SUMS` file. Save it beside the archive for your
+platform and, in that directory, run:
 
-**Linux:** `sha256sum -c --ignore-missing SHA256SUMS`
-
-**macOS:** Substitute your downloaded archive's exact release filename. The
-manifest has one SHA-256 hash and two spaces before each filename; select
-only the line for your archive.
-
-```sh
-archive='goose-v2026.6-macos-arm64.tar.gz'
-awk -v file="$archive" 'substr($0, 67) == file' SHA256SUMS |
-    shasum -a 256 -c -
-```
-
-**Windows (PowerShell):** Substitute your downloaded archive's exact release
-filename.
-
-```powershell
-$archive = 'goose-v2026.6-windows-x64.zip'
-$entry = @(Get-Content -LiteralPath SHA256SUMS -ErrorAction Stop |
-    Where-Object { $_ -cmatch ('^[0-9a-fA-F]{64}  ' + [regex]::Escape($archive) + '$') })
-if ($entry.Count -ne 1) { throw "Expected one checksum for $archive" }
-$actual = (Get-FileHash -LiteralPath $archive -Algorithm SHA256 -ErrorAction Stop).Hash
-if ($actual -ne $entry[0].Substring(0, 64)) { throw "Checksum mismatch: $archive" }
-"Checksum OK: $archive"
-```
-
-On success the command reports `OK`. A changed file, a missing file or an
-absent checksum for the selected archive is an error; do not unpack the
-archive if verification fails.
+- Linux: `sha256sum -c --ignore-missing SHA256SUMS`
+- macOS: `shasum -a 256 -c --ignore-missing SHA256SUMS`
+- Windows (PowerShell), which prints `True` for a good archive:
+  `(Get-FileHash goose-*-windows-x64.zip).Hash -eq (-split (Select-String windows-x64 SHA256SUMS).Line)[0]`
 
 Running a program in-process (`goose file.goose`) needs nothing else on
 Windows. On Linux it needs the C library's headers (`libc6-dev`, or
