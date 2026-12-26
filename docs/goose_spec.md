@@ -1284,7 +1284,8 @@ depends on its size class (§1.1):
   parameter of a function or a block (§7.6, §7.7), an un-annotated
   `let`/`var`, a `for` binding, or a
   result whose type is inferred (§7.1). At a value-typed destination such an
-  lvalue is an error.
+  lvalue is an error, unless the destination is a fixed-size `T[..k]`, which
+  takes a copy of an array's elements that its capacity bounds (§§4.2, 5.3).
   A value-typed destination takes an **rvalue** (a literal, a call's result,
   a constructing expression, built in place per §4.3) or an explicit
   **`copy(x)`**, which is a fresh copy of the stored value, constructed at
