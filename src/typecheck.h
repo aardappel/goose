@@ -2313,6 +2313,26 @@ struct TypeCheck {
         r.Weaken();
         return r;
     }
+    // As HeldAt, for a function that reaches everything lying where `at`
+    // points: in a root struct each field, one of reference or slice type
+    // too, has a record of its own (RootComponent), which the struct's does
+    // not repeat, and which a nested body reads as it does the struct's.
+    Roots HeldInAll(const Roots &at) {
+        auto src = HolderSource(at);
+        if (!src || !src->type || src->isglobal ||
+            (IsRefOrSlice(src->type) && !src->componentowner))
+            return HeldAt(at);
+        Roots held;
+        vector<VarDef *> work { src };
+        while (!work.empty()) {
+            auto v = work.back();
+            work.pop_back();
+            NoteEnvRead(v);
+            held.Add(v->contents);
+            for (auto c : v->components) if (c) work.push_back(c);
+        }
+        return held;
+    }
     // A holder that lies in the storage a parameter's class stands for alone
     // (Val::holderfrom) holds views that storage holds: its contents there
     // are marked so (RootAlt::classread), which a merge, a literal and a

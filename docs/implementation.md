@@ -6860,7 +6860,8 @@ A marked loop (spec §11.3, `ForLoop::par`) is checked by the rules in
   arguments hold is judged where the call is checked (`NoteHeldArgs`, from
   `GetOrCreateSpec`): a holder's contents, a view's (`Val::held`), and for
   a reference or slice whose pointee holds references what lies there
-  (`HeldAt`) are read at the call where captured, and where the callee
+  (`HeldInAll`: `HeldAt`, and for a root struct what each of its fields'
+  own records say) are read at the call where captured, and where the callee
   writes that class (any write for a holder or a view, a `classloadwrites`
   one for a reference it may also write directly) the call is refused once
   the body is checked (`ParBody::heldargs`), unless every slot the

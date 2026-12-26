@@ -4351,9 +4351,9 @@ inline void TypeCheck::NoteOuterLoads(const Roots &r) {
 }
 
 // Everything a function comes to by loading references out of what `held`
-// names, and out of what those hold in turn: a holder's contents, the
-// slice a slice variable is bound to, on to where no record says more and
-// the root stands as a bound (HeldAt).
+// names, and out of what those hold in turn: a holder's contents, those of
+// a root struct's fields, the slice a slice variable is bound to, on to
+// where no record says more and the root stands as a bound (HeldInAll).
 inline Roots TypeCheck::ReachHeld(const Roots &held, bool distinct) {
     vector<RootAlt> work(held.alts.begin(), held.alts.end());
     set<VarDef *> seen;
@@ -4381,7 +4381,7 @@ inline Roots TypeCheck::ReachHeld(const Roots &held, bool distinct) {
                 for (auto &n : r->contents.alts) work.push_back(n);
             }
         }
-        if (r->type && IsRefOrSlice(r->type)) {
+        if (r->type && IsRefOrSlice(r->type) && !r->componentowner) {
             if (r->refrootknown)
                 for (auto &n : RefProvOf(r).alts) work.push_back(n);
             continue;
@@ -4389,7 +4389,7 @@ inline Roots TypeCheck::ReachHeld(const Roots &held, bool distinct) {
         if (r->type && !HoldsPlainRef(r->type)) continue;
         Roots at;
         at.Set(r, true);
-        for (auto &n : HeldAt(at).alts) work.push_back(n);
+        for (auto &n : HeldInAll(at).alts) work.push_back(n);
     }
     return reach;
 }
@@ -4500,7 +4500,7 @@ inline void TypeCheck::NoteHeldArgs(FnSpec *spec, vector<Val> &argvals, Node *ca
         } else {
             of = PointeeOf(pt);
             if (!of || (!HoldsPlainRef(of) && !HoldsRelRef(of))) continue;
-            held = HeldAt(argvals[p]);
+            held = HeldInAll(argvals[p]);
             // A self-relative reference leads into the storage it lies in.
             if (HoldsRelRef(of)) held.Add(Bounds(argvals[p]));
             else loadonly = true;
