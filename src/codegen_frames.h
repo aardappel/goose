@@ -366,6 +366,7 @@ inline void CodeGen::CollectSpecs() {
         auto &calls = callees[sp];
         set<const VarDef *> seen;
         set<TypeExpr *> namedtypes;
+        set<Node *> partread;       // Named to read a part of it.
         set<pair<FnSpec *, const Call *>> seencalls;
         for (auto pt : sp->argtypes) si.needssp |= NeedsStack(pt);
         for (auto rt : sp->rets) si.needssp |= NeedsStack(rt);
@@ -397,13 +398,19 @@ inline void CodeGen::CollectSpecs() {
                     (IsBytesT(v->type) || HoldsFatRef(v->type)))
                     si.globals.insert(v);
             }
-            // A par for body may not grow, copy or construct a variable-size
-            // value of the enclosing function's (§11.3): naming one, or a
-            // field of one, only addresses it, through the pointer and stack
-            // it arrives as.
+            // Naming a variable-size value, or a field of one, only addresses
+            // it, through the pointer and stack it is held in, where a part
+            // of it is read: a function that does no more can be called in a
+            // par for body, which has no data stack (§11.3). The body itself
+            // may not grow, copy or construct a variable-size value of the
+            // enclosing function's, so there naming one always does.
+            if (auto ix = Is<Index>(n)) partread.insert(ix->obj);
+            else if (auto sl = Is<SliceExpr>(n)) partread.insert(sl->obj);
+            else if (auto dt = Is<Dot>(n)) partread.insert(dt->obj);
+            else if (auto fl = Is<ForLoop>(n)) partread.insert(fl->iter);
             if (n->exprtype && n->exprtype->kind != TY_VOID && n->exprtype->kind != TY_FN &&
                 n->exprtype->kind != TY_GENERIC && NeedsStack(n->exprtype) &&
-                !(IsParBody(sp) && (Is<Ident>(n) || Is<Dot>(n))))
+                !((IsParBody(sp) || partread.count(n)) && (Is<Ident>(n) || Is<Dot>(n))))
                 si.needssp = true;
             // A declared variable is held on a data stack (BindLocal) even
             // when no expression names it.

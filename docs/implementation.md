@@ -7134,9 +7134,11 @@ A marked loop (spec §11.3, `ForLoop::par`) is checked by the rules in
   `CollectSpecs` propagates stack requirements through the optimized call
   graph. These include by-value loop binders and fixed locals larger than
   `NATIVE_VALUE_LIMIT`. Naming a captured resizable only addresses it, so an
-  `Ident` in a par body does not make it `needssp`. A loop that needs
-  outlining must be in a function body. In a global initializer, call a
-  function that contains the loop.
+  `Ident` in a par body does not make it `needssp`. Nor does an `Ident` or a
+  `Dot` in any function where only a part of it is read (an index, a slice, a
+  field, a loop over it), so a par body can call a function that reads a
+  growable field. A loop that needs outlining must be in a function body.
+  In a global initializer, call a function that contains the loop.
   For an owned `chunk_at` with a captured array and a simple path to the
   bounds, `ChunkScope` emits one `gs_chunk_bounds` scan per array and
   partition before a nonempty loop. Checking only adjacent pairs as each
