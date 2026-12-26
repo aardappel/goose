@@ -1910,13 +1910,14 @@ struct BCE {
         if (auto u = Is<Unary>(n); u && u->op == T_MINUS) {
             auto t = TermOf(u->child);
             if (!t.ok || t.b.kind != BK_ZERO || t.off <= -CCAP) return {};
-            return ConstTerm(n->exprtype, -t.off);
+            // Negation runs at the operand's width before any widening (§6.1).
+            return ConstTerm(u->child->exprtype, -t.off);
         }
         if (auto id = Is<Ident>(n)) {
             if (id->genericint) return ConstTerm(n->exprtype, *id->genericint);
             if (auto p = PassedFor(id->vdef)) return p->val;
             if (auto v = id->vdef; v && v->isglobal && v->constlit && !v->constflt && !v->constuns &&
-                                   !v->constnot && !gaddr.count(v))
+                                   !v->constnot && !gaddr.count(v) && ConstantHeld(v))
                 return ConstTerm(n->exprtype, v->constval);
             if (IsIndexOpt(id->vdef ? id->vdef->type : nullptr) && IsIndexT(n->exprtype) &&
                 !IsIndexOpt(n->exprtype))
@@ -2005,6 +2006,13 @@ struct BCE {
         // Any other value of an index or bound type: a branch's, a match's.
         if (IsIndexT(n->exprtype)) return Derived(n, [&] { return IndexTypeTerm(n->exprtype); });
         return {};
+    }
+
+    // A named constant may have read another after a write through a reference
+    // (§4.4). The checker sees even the bodies RefuteAll need not walk.
+    static bool ConstantHeld(VarDef *v) {
+        for (auto d = v; d; d = d->constfrom) if (d->refwrite) return false;
+        return true;
     }
 
     // What an element of a `const` global array of integer literals can
@@ -3357,9 +3365,11 @@ struct BCE {
     map<const VarDef *, Node *> fixedconds;
 
     void NoteFixedCond(const VarDef *v, Node *init) {
-        if (v->isvar || !v->type || v->type->kind != TY_BOOL) return;
+        if (v->isvar || v->refwrite || !v->type || v->type->kind != TY_BOOL) return;
         function<bool(Node *)> fixed = [&](Node *n) {
-            if (auto id = Is<Ident>(n)) return id->vdef && !id->vdef->isvar;
+            if (auto id = Is<Ident>(n))
+                return id->vdef && !id->vdef->isvar && !id->vdef->refwrite &&
+                       id->vdef->type && id->vdef->type->kind != TY_REF;
             if (!Is<Binary>(n) && !Is<Unary>(n) && !Is<IntLit>(n) && !Is<BoolLit>(n)) return false;
             auto ok = true;
             n->Children([&](Node *ch) { ok = ok && fixed(ch); });
