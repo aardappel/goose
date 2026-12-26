@@ -158,6 +158,13 @@ inline bool WriteFileIfChanged(const string &path, const string &text) {
     return WriteFileMakingDirs(tmp, text) && !RenamePath(tmp, path);
 }
 
+// A response file's contents for a compiler of `style`. cl reads one in the
+// ANSI code page unless a byte-order mark says it is UTF-8, which the paths
+// in it are (goose.manifest).
+inline string ResponseFileText(const string &text, const string &style) {
+    return style == "msvc" ? cat("\xEF\xBB\xBF", text) : text;
+}
+
 // The program `name`'s version line, from the arguments that make it print
 // one (`--version` for the gcc-style drivers and cmake and git; cl prints
 // its banner when given nothing).

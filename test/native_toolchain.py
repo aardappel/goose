@@ -59,6 +59,22 @@ def check_native_toolchain(exe, base, *, jit):
                 code, out, err = run([exe, "toolchain", "--cc", "msvc", "--json"])
                 require(code == 0, f"cached vcvars:\n{out}{err}")
 
+                # A program with C of its own links through a response file,
+                # which names paths under GOOSE_HOME: not all ASCII, as under
+                # many a user name.
+                tc.write_text(root / "accent.goose", "extern fn accent_c() -> i64;\n"
+                                                     "fn main() { print(accent_c()); }\n")
+                tc.write_text(root / "accent.build", 'c_sources = ["accent_c.c"];\n')
+                tc.write_text(root / "accent_c.c",
+                              "#include <stdint.h>\nint64_t accent_c(void) { return 42; }\n")
+                env["GOOSE_HOME"] = str(root / "home é 版")
+                code, out, err = run([exe, "build", "--cc", "msvc", "-o", "accent.exe",
+                                      "accent.goose"])
+                env["GOOSE_HOME"] = str(home)
+                require(code == 0, f"building with a GOOSE_HOME that isn't ASCII:\n{out}{err}")
+                code, out, err = run([root / "accent.exe"])
+                require(code == 0 and out.split() == ["42"], f"accent.exe: exit {code}:\n{out}{err}")
+
         code, out, err = run([exe, "toolchain", "--json"])
         try:
             info = json.loads(out)
