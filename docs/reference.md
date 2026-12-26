@@ -2865,6 +2865,9 @@ var edges: NodeId[>..] = [];
   anywhere, so a value once in range stays in range. An index type has no
   default value. `from_bytes` checks every index in an image against its
   array.
+* **An index or null.** `uN in? a` holds an index of `a` or `null`, for a link
+  that may be absent. A test narrows it to the index
+  ([an example](#a-context-whose-ids-need-no-checks)).
 
 An index type takes no postfix, so an array of them is
 `(u32 in nodes)[>..]` or, with the alias, `NodeId[>..]`. An index type
@@ -2955,7 +2958,103 @@ checks unnecessary:
 
 The error reports which check remained and why. `checkfree` goes after
 `export` and before `inline`, `simd`, `recursive` or `fn`, and a nested
-function inherits it. Spec §7.14.
+function inherits it. Spec §7.14. `goose check --claims` lists the functions
+that could be declared so as they stand.
+
+### A context whose ids need no checks
+
+A compiler, an editor or a game keeps its arrays in one struct and stores
+ids into those arrays in each other's elements. Handed to every function as
+`ctx: Context&`, that struct has no index types, since an index type names a
+global: each use of a stored id is then checked, and no `assert` helps,
+because the id was read out of an element. Make the struct a `root struct`
+and its one instance a global, and give each id its array's type:
+
+```goose
+struct Token { kind: u8, at: u32 }
+struct Node { token: TokenId, weight: i32 }
+root struct Context { tokens: Token[>..] = [], nodes: Node[>..] = [] }
+var ctx = Context {};
+type TokenId = u32 in ctx.tokens;
+type NodeId = u32 in ctx.nodes;
+
+fn add_token(kind: u8, at: u32) -> TokenId {
+    ctx.tokens.push(Token { kind, at });
+    return (ctx.tokens.len - 1) as TokenId;
+}
+
+fn add_node(token: TokenId, weight: i32) -> NodeId {
+    ctx.nodes.push(Node { token, weight });
+    return (ctx.nodes.len - 1) as NodeId;
+}
+
+checkfree fn start_of(n: NodeId) -> u32 { ctx.tokens[ctx.nodes[n].token].at }
+
+fn main() {
+    add_node(add_token(1, 0), 5);
+    let n = add_node(add_token(2, 7), 3);
+    print(start_of(n));
+}
+```
+
+```
+7
+```
+
+The functions share one `ctx`. Passing a `TokenId` where a `NodeId` is
+expected is a compile error. An id can still index a different array as a
+plain integer, with the usual bounds check. Here the checks are where ids
+are made. In a program that hands its context around, `goose check --claims`
+can suggest where index types would remove checks.
+
+An id that may be absent has the optional form, `u32 in? ctx.nodes`: an index
+or `null`. A test narrows it as it does a `T?` ([optionals](#optionals)), and what it
+narrows to is a `NodeId`, which needs no check:
+
+```goose
+struct Node { value: i32, next: MaybeNode }
+root struct Context { nodes: Node[>..] = [] }
+var ctx = Context {};
+type NodeId = u32 in ctx.nodes;
+type MaybeNode = u32 in? ctx.nodes;
+
+fn prepend(value: i32, next: MaybeNode) -> NodeId {
+    ctx.nodes.push(Node { value, next });
+    return (ctx.nodes.len - 1) as NodeId;
+}
+
+checkfree fn total(list: MaybeNode) -> i64 {
+    var sum = 0;
+    var at = list;
+    while at {
+        sum += ctx.nodes[at].value;
+        at = ctx.nodes[at].next;
+    }
+    return sum;
+}
+
+fn main() {
+    let last = prepend(3, null);
+    let first = prepend(4, last);
+    print(total(first), " ", ctx.nodes[first].next, " ", ctx.nodes[last].next);
+}
+```
+
+```
+7 0 null
+```
+
+An id converts to a `MaybeNode` by itself, and an optional field left out is
+null. Nothing else converts: `m + 1`, `nodes[m]` and `let n: i64 = m` are errors
+until a test has shown that `m` is not null. Where you know that it is not, and
+the compiler does not, `m as NodeId` converts it and aborts on null. A grow-only
+array takes `u32 in?` or `u64 in?`; a fixed-size one also takes the narrower
+widths, if one value is left for null.
+
+Read a link into a local before testing it, as `total` does: what a test
+says is remembered of a local, and not of a field. An index that adds the
+element it names, as in `ctx.nodes[add_node(…)]`, aborts, because the length
+is read before the index is worked out; give the new id a name first.
 
 ---
 
@@ -3432,7 +3531,8 @@ fn blur_row(above: u8[:], here: u8[:], below: u8[:], out: u8[:]) {
 }
 ```
 
-`goose --bce-lines` reports, per line, which checks survived. The other
+`goose check --claims` reports, per function, which checks stay and why
+([command line §4](command_line.md#4-checking-a-program)). The other
 aborts that remain in every build are division by zero, a limited
 array's capacity overflow, shrinking below empty, a relative-reference
 offset that does not fit its width, a failed `assert`, and data-stack
@@ -4773,9 +4873,11 @@ else (`varint`s, references inside structs, variable or resizable values
 by value, optionals) is rejected at the declaration. `extern pure fn`
 declares that the C function has no effect but its result: it writes
 nothing it is handed and nothing global, and does no input or output. The
-compiler takes the declarer's word for it, and that word is what lets the
-iterations of a `par for` call it ([section 22](#22-threads)); `math`'s
-functions are declared this way. `pure` goes directly before `fn` and is a
+compiler takes the declarer's word for it. That word lets the iterations of
+a `par for` call it ([section 22](#22-threads)), lets the C compiler merge
+two equal calls or move one out of a loop, and keeps what the compiler knows
+of the lengths of the arrays it is handed; `math`'s functions are declared
+this way. `pure` goes directly before `fn` and is a
 name everywhere else. A parameter is as writable as its type allows, so a
 read-only argument needs it declared `const`. C must not keep a borrowed
 argument beyond the call. The

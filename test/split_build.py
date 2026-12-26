@@ -51,7 +51,8 @@ def check_split_build(exe, base, cc=None):
         cases = ([(name, ["-O0"]) for name in fixtures]
                  + [("codegen/root_split_params.goose", ["-O2"]),
                     ("codegen/root_split_params.goose", ["-O0", "--debug"]),
-                    ("codegen/root_split_params.goose", ["-g"])])
+                    ("codegen/root_split_params.goose", ["-g"]),
+                    ("threads/par_for_reduce.goose", ["-g"])])
         for name, flags in cases:
             source = here / name
             expected = (here / "expected" / f"{source.stem}.out").read_text(encoding="utf-8")

@@ -178,12 +178,29 @@ struct Transport {
 
 // --- paths and URIs ---------------------------------------------------------
 
-// The path a `file:` URI names, with forward slashes and its escapes
-// decoded: `file:///c%3A/dir/a.goose` is `c:/dir/a.goose`, and
-// `file:///home/a.goose` is `/home/a.goose`.
-inline string PathOfUri(const string &uri) {
-    if (uri.rfind("file://", 0) != 0) return uri;
-    auto p = uri.substr(7);
+// File URI authorities denote UNC servers on Windows, not relative paths
+// on the filesystem of a POSIX host. Let the conversion tests exercise both
+// platform conventions without accessing a network share.
+#ifdef _WIN32
+inline constexpr bool windows_file_uris = true;
+#else
+inline constexpr bool windows_file_uris = false;
+#endif
+
+inline bool IsLocalhost(string_view host) {
+    string lower(host);
+    for (auto &c : lower) c = (char)tolower((uint8_t)c);
+    return lower == "localhost";
+}
+
+inline bool IsUncHost(string_view host) {
+    if (host.empty() || host == "." || host == "..") return false;
+    return none_of(host.begin(), host.end(), [](unsigned char c) {
+        return c <= ' ' || string_view("\\/:*?\"<>|@#%[]").find((char)c) != string_view::npos;
+    });
+}
+
+inline string DecodeUriBytes(string_view p) {
     auto hex = [](char c) {
         return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10
              : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
@@ -197,20 +214,62 @@ inline string PathOfUri(const string &uri) {
             out += p[i];
         }
     }
-    // An empty host, then a Windows drive: "/c:/..." is "c:/...".
+    return out;
+}
+
+// The path a `file:` URI names, with forward slashes and its escapes
+// decoded. An empty or localhost authority names a local path; on Windows
+// another authority may name a UNC path. An unsupported authority returns
+// an empty path, which callers must not turn into an absolute path.
+inline string PathOfUri(const string &uri, bool windows = windows_file_uris) {
+    if (uri.rfind("file://", 0) != 0) return uri;
+    string_view p(uri);
+    p.remove_prefix(7);
+    string host;
+    if (!p.empty() && p.front() != '/') {
+        auto slash = p.find('/');
+        if (slash == string_view::npos) return {};
+        host = DecodeUriBytes(p.substr(0, slash));
+        p.remove_prefix(slash);
+        if (!IsLocalhost(host)) {
+            if (!windows || !IsUncHost(host)) return {};
+            auto out = DecodeUriBytes(p);
+            if (out.size() < 2 || out[1] == '/' || out[1] == '\\') return {};
+            return "//" + host + out;
+        }
+    }
+    auto out = DecodeUriBytes(p);
+    // A local Windows drive: "/c:/..." is "c:/...".
     if (out.size() > 2 && out[0] == '/' && isalpha((uint8_t)out[1]) && out[2] == ':') out.erase(0, 1);
     return out;
 }
 
+inline string PathKeyOfUri(const string &uri) {
+    auto path = PathOfUri(uri);
+    return path.empty() ? string() : PathKey(path);
+}
+
 // The URI of a path, as VS Code spells one: `file:///c%3A/dir/a.goose` with
 // the drive letter in lower case on Windows, `file:///home/a.goose`
-// elsewhere, and everything but unreserved characters escaped.
-inline string UriOfPath(const string &path) {
+// elsewhere, and everything but unreserved characters escaped. A Windows
+// UNC path puts its server in the authority instead of doubling the slash.
+inline string UriOfPath(const string &path, bool windows = windows_file_uris) {
     auto p = ForwardSlashes(path);
     if (p.size() > 1 && p[1] == ':') p[0] = (char)tolower((uint8_t)p[0]);
     string s = "file://";
+    size_t start = 0;
+    if (windows && p.rfind("//", 0) == 0) {
+        auto slash = p.find('/', 2);
+        if (slash != string::npos && slash + 1 < p.size() && p[slash + 1] != '/') {
+            auto host = string_view(p).substr(2, slash - 2);
+            // localhost is reserved for local paths. Keep the old, empty-
+            // authority spelling for a UNC path to a localhost share.
+            if (IsUncHost(host) && !IsLocalhost(host)) start = 2;
+        }
+    }
     if (p.empty() || p[0] != '/') s += '/';
-    for (auto c : p) {
+    for (size_t i = start; i < p.size(); i++) {
+        auto c = p[i];
         if (isalnum((uint8_t)c) || c == '-' || c == '.' || c == '_' || c == '~' || c == '/') {
             s += c;
         } else {

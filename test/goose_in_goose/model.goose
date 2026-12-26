@@ -1,18 +1,20 @@
 // Clean-room compiler model. No compiler sources in src/ are used.
 // All long-lived storage is append-only. Indices keep nodes freely mutable
-// and let one node occur in several lists without intrusive sibling links.
+// and let one node occur in several lists.
 struct Source {
     path: const u8[:],
     text: const u8[:],
-    first: i64 = 0,
-    limit: i64 = 0,
-    visited: i64 = 0,
+    first: TokenEnd = 0 as TokenEnd,
+    limit: TokenEnd = 0 as TokenEnd,
+    visited: bool = false,
 }
+
+struct Import { from: SourceId, to: SourceId }
 
 struct Token {
     kind: i64,
     text: const u8[:],
-    file: i64,
+    file: SourceId,
     offset: i64,
     line: i64,
     column: i64,
@@ -73,55 +75,67 @@ const N_EXPR_STMT = 50;
 const N_RANGE = 51;
 const N_PAD = 52;
 const N_SELF = 53;
+const N_TYPE_INDEX = 54;
+
+// Flags of a struct declaration's node; 1 is a name written with `::`.
+const NODE_ROOT = 2;
 
 struct Node {
     tag: i64,
-    token: i64,
-    a: i64 = -1,
-    b: i64 = -1,
-    c: i64 = -1,
-    first: i64 = -1,
-    last: i64 = -1,
+    token: TokenId,
+    a: MaybeNode = MaybeNode {},
+    b: MaybeNode = MaybeNode {},
+    c: MaybeNode = MaybeNode {},
+    first: MaybeEdge = MaybeEdge {},
+    last: MaybeEdge = MaybeEdge {},
     flags: i64 = 0,
-    ty: i64 = -1,
-    symbol: i64 = -1,
-    ns: i64 = -1,
-    target: i64 = -1,
-    root: i64 = -1,
-    place: i64 = -1,
+    ns: MaybeToken = MaybeToken {},
+    foreign_name: MaybeToken = MaybeToken {},
+    ty: MaybeType = MaybeType {},
+    target: MaybeType = MaybeType {},
+    symbol: MaybeSymbol = MaybeSymbol {},
+    field: MaybeField = MaybeField {},
+    callee: MaybeSpec = MaybeSpec {},
+    builtin: i64 = 0,
+    root: MaybeSymbol = MaybeSymbol {},
+    place: MaybeSymbol = MaybeSymbol {},
     readonly: bool = false,
     growshrink: bool = false,
     inexact: bool = false,
     known: bool = false,
     bits: u64 = 0,
-    held: i64 = -1,
-    fields: i64 = -1,
+    held: MaybeSymbol = MaybeSymbol {},
+    fields: MaybeEdge = MaybeEdge {},
     standalone: bool = false,
 }
-struct Edge { value: i64, next: i64 = -1 }
+// A cell of a list of nodes, and one of a list of type arguments. A field
+// or a shrink is in one list only, and holds its own link.
+struct Edge { value: NodeId, next: MaybeEdge = MaybeEdge {} }
+struct TypeEdge { value: TypeId, next: MaybeTypeEdge = MaybeTypeEdge {} }
 
 
-fn node(ctx: Compiler&, tag: i64, token: i64) -> i64 {
+fn node(tag: i64, token: TokenId) -> NodeId {
     let id = ctx.nodes.len;
-    ctx.nodes.push(Node { tag: tag, token: token, ns: ctx.current_namespace });
-    return id;
+    ctx.nodes.push(Node { tag: tag, token: token, ns: now.current_namespace });
+    return id as NodeId;
 }
-fn child(ctx: Compiler&, parent: i64, value: i64) {
-    let e = ctx.edges.len;
+fn child(parent: NodeId, value: NodeId) {
     ctx.edges.push(Edge { value: value });
-    if ctx.nodes[parent].last >= 0 { ctx.edges[ctx.nodes[parent].last].next = e; }
-    else { ctx.nodes[parent].first = e; }
-    ctx.nodes[parent].last = e;
+    let added = MaybeEdge { ctx.edges.len as EdgeEnd };
+    let last = ctx.nodes[parent].last.past;
+    if last > 0 { ctx.edges[last - 1].next = added; }
+    else { ctx.nodes[parent].first = added; }
+    ctx.nodes[parent].last = added;
 }
-fn own_text(ctx: Compiler&, s: const u8[:]) -> const u8[:] {
+fn own_text(s: const u8[:]) -> const u8[:] {
     let begin = ctx.text_storage.len;
     ctx.text_storage.append(s);
     return ctx.text_storage[begin..];
 }
-fn diagnostic(ctx: Compiler&, file: i64, line: i64, column: i64, message: const u8[:]) {
+fn diagnostic(file: SourceId, line: i64, column: i64, message: const u8[:]) {
     write_stderr(str(ctx.sources[file].path, ":", line, ":", column, ": error: ", message, "\n"));
     exit(1);
 }
-fn error_at(ctx: Compiler&, t: i64, message: const u8[:]) {
-    diagnostic(ctx, ctx.tokens[t].file, ctx.tokens[t].line, ctx.tokens[t].column, message);
+fn error_at(t: TokenId, message: const u8[:]) {
+    diagnostic(ctx.tokens[t].file, ctx.tokens[t].line, ctx.tokens[t].column, message);
 }

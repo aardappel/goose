@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 const path = require('node:path');
 const fs = require('node:fs');
+const os = require('node:os');
 const { declarations, imports, importCandidates } = require('../src/language');
 const { argumentsFor, compilerPath, stdlibDirectories } = require('../src/config');
 
@@ -88,6 +89,61 @@ test('stdlib search preserves compiler precedence', () => {
         path.join(cwd, 'custom'), path.join(cwd, 'env-lib'),
         path.join(cwd, 'build', 'Release', 'stdlib'), path.join(cwd, 'build', 'stdlib'), path.join(cwd, 'stdlib')
     ]);
+});
+
+test('fallback import links find the standard library in a relocated install', t => {
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'goose vscode install ')));
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    const cwd = path.join(root, 'project');
+    const prefix = path.join(root, 'relocated prefix');
+    const bin = path.join(prefix, 'bin');
+    const executable = path.join(bin, process.platform === 'win32' ? 'goose.exe' : 'goose');
+    const installed = path.join(prefix, 'share', 'goose', 'stdlib');
+    const sourceTree = path.join(prefix, 'stdlib');
+    const alongside = path.join(bin, 'stdlib');
+    const custom = path.join(cwd, 'custom');
+    const fromEnv = path.join(cwd, 'env-lib');
+    const workspaceLib = path.join(cwd, 'stdlib');
+    fs.mkdirSync(bin, { recursive: true });
+    // A stub, deliberately not a real compiler: import links never run it.
+    fs.writeFileSync(executable, '', { mode: 0o755 });
+
+    const file = path.join(cwd, 'main.goose');
+    const item = imports('import math;')[0];
+    const moduleFile = dir => path.join(dir, 'math.goose');
+    function addModule(dir) {
+        fs.mkdirSync(dir, { recursive: true });
+        fs.writeFileSync(moduleFile(dir), '');
+    }
+    function resolve(config, env) {
+        return importCandidates(item, file, file, stdlibDirectories(config, env))
+            .find(candidate => fs.existsSync(candidate));
+    }
+    const config = { cwd, compiler: executable, stdlib: custom };
+    addModule(installed);
+    addModule(workspaceLib);
+    assert.equal(resolve(config, {}), moduleFile(installed));
+    const viaPath = { ...config, compiler: 'goose' };
+    assert.equal(resolve(viaPath, { PATH: bin }), moduleFile(installed));
+    assert.equal(resolve(viaPath, { PATH: path.relative(cwd, bin) }), moduleFile(installed));
+    const shadow = path.join(root, 'shadow');
+    fs.mkdirSync(path.join(shadow, path.basename(executable)), { recursive: true });
+    assert.equal(resolve(viaPath, { PATH: [shadow, bin].join(path.delimiter) }), moduleFile(installed));
+    if (process.platform !== 'win32') {
+        const link = path.join(root, 'path', 'goose');
+        fs.mkdirSync(path.dirname(link));
+        fs.symlinkSync(executable, link);
+        assert.equal(resolve(viaPath, { PATH: path.dirname(link) }), moduleFile(installed));
+        assert.equal(resolve({ ...config, compiler: link }, {}), moduleFile(installed));
+    }
+    addModule(sourceTree);
+    assert.equal(resolve(config, {}), moduleFile(sourceTree));
+    addModule(alongside);
+    assert.equal(resolve(config, {}), moduleFile(alongside));
+    addModule(fromEnv);
+    assert.equal(resolve(config, { GOOSE_STDLIB: 'env-lib' }), moduleFile(fromEnv));
+    addModule(custom);
+    assert.equal(resolve(config, { GOOSE_STDLIB: 'env-lib' }), moduleFile(custom));
 });
 
 test('all repository Goose sources can be scanned with valid ranges', () => {

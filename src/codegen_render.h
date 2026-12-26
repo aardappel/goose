@@ -43,7 +43,8 @@ inline FnSpec *CodeGen::FmtSpecFor(Call *c, TypeExpr *t) {
 // The scalar, bool, u8-array cases EmitFormatInto/EmitStr handle directly.
 inline bool CodeGen::SimpleText(Call *c, TypeExpr *t) {
     if (FmtSpecFor(c, t)) return false;
-    if (t->kind == TY_INT || t->kind == TY_FLT || t->kind == TY_BOOL) return true;
+    if (t->kind == TY_INT) return !IsIndexOpt(t);   // Its text may be `null`.
+    if (t->kind == TY_FLT || t->kind == TY_BOOL) return true;
     if (t->kind == TY_ARRAY) return IsU8(t->arr->sub);
     if (t->kind == TY_SLICE) return IsU8(t->sub);
     return false;
@@ -96,10 +97,26 @@ inline void CodeGen::RenderLoc(Loc &out, Loc lv, TypeExpr *t, bool nested, Call 
         case TY_INT: {
             auto vt = t->intstorage == IS_VARINT ? ast.inttypes[IS_I64] : t;
             auto x = LoadLoc(lv, vt, ln);
+            auto opt = IsIndexOpt(t);
+            if (opt) {
+                auto v = T();
+                L(CT(t), " ", v, " = ", x, ";");
+                x = v;
+                L("if (", x, " == ", IndexNullX(t), ") {");
+                ind++;
+                RenderLit(out, "null");
+                ind--;
+                L("} else {");
+                ind++;
+            }
             if (vt->intstorage == IS_U64)
                 RenderN(out, cat("gs_fmt_u64(", Top(out.stk), ", ", x, ")"));
             else
                 RenderN(out, cat("gs_fmt_i64(", Top(out.stk), ", (int64_t)(", x, "))"));
+            if (opt) {
+                ind--;
+                L("}");
+            }
             return;
         }
         case TY_FLT: {

@@ -1,20 +1,25 @@
 // Simple fuzzy search for Goose docs - no external dependencies
 (function() {
-  let searchIndex = [];
+  let searchIndex = null;
   let searchInput, searchResults, searchContainer;
   
   let loading = false;
-  function loadSearchIndex() {
-    if (loading) return;
+  async function loadSearchIndex() {
+    if (searchIndex !== null || loading) return;
     loading = true;
-    fetch(root + searchFile, { cache: 'force-cache' })
-      .then(r => r.json())
-      .then(data => {
-        data.forEach(d => { d.lower = d.content.toLowerCase(); });
-        searchIndex = data;
-        if (searchInput.value) search(searchInput.value);
-      })
-      .catch(err => console.error('Failed to load search index:', err));
+    try {
+      const response = await fetch(root + searchFile);
+      if (!response.ok) throw new Error('HTTP ' + response.status);
+      const data = await response.json();
+      data.forEach(d => { d.lower = d.content.toLowerCase(); });
+      searchIndex = data;
+    } catch (err) {
+      console.error('Failed to load search index:', err);
+    } finally {
+      loading = false;
+      // Refresh the current query, but leave dismissed or cleared results closed.
+      if (searchResults.style.display === 'block') search(searchInput.value);
+    }
   }
   
   // Every term must appear. Headings and whole-word hits rank higher.
@@ -57,6 +62,13 @@
       return;
     }
     
+    if (searchIndex === null) {
+      const message = loading ? 'Loading search index…' : 'Search unavailable. Type to retry.';
+      searchResults.innerHTML = `<div class="search-no-results">${message}</div>`;
+      searchResults.style.display = 'block';
+      return;
+    }
+
     const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
     currentResults = searchIndex
       .map(item => ({ item, score: scoreMatch(item, terms) }))

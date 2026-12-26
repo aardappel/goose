@@ -14,6 +14,12 @@ parsing, types and generics, semantic checking, specialization, and C emission.
 Lifetime analysis and many language features remain incomplete. Do not use its
 acceptance or rejection as the language's expected behavior.
 
+Its tables are the fields of one global `root struct`, and an id into a table
+has the table's index type, so that the host proves nearly all of its index
+checks (`goose check --claims main.goose`). `context.goose` has the types, and
+the form an id that may be absent takes. One process therefore runs one
+compilation.
+
 The normal suite runs this fixture automatically. To run just this regression:
 
 ```sh
@@ -28,10 +34,11 @@ selected native C compiler and profile:
 2. Stage 1 compiles the same sources into stage 2; native C compilation builds
    that executable.
 3. Stage 2 compiles the sources into stage 3, which is also built and linked.
-4. Stage-2 and stage-3 C must be byte-identical. Stage 2 checks its own sources
-   twice in one process, while stage 3 is emitted and built; both compilations
-   must succeed and agree. The fixed point makes stage 2 the same compiler as
-   stage 3.
+4. Stage-2 and stage-3 C must be byte-identical. Stage 2 checks its own
+   sources while stage 3 is emitted and built. It also accepts an index
+   into an initialized table and rejects a conversion before initialization,
+   a shrink in a global initializer and a zero-filled struct holding an id.
+   Each check runs in its own process.
 5. When TinyCC is available, the real compiler also executes the Goose-written
    compiler through its JIT. Its emitted C must match the native bootstrap.
 

@@ -52,6 +52,9 @@ inline bool CodeGen::WholeStore(TypeExpr *t) {
 inline void CodeGen::EmitLenCheck(IntStorage ls, const string &n) {
     if (ls == IS_VARINT || IntSize(ls) == 8) return;
     auto max = (1ull << (IntSize(ls) * 8)) - 1;
+    auto literal = !n.empty() && n.size() < 19 && n.find_first_not_of("0123456789") == string::npos;
+    if (literal && std::stoull(n) <= max) return;
+    MayAbort(srcline, AB_LENGTH);
     L("if ((uint64_t)(", n, ") > ", max,
       "ull) gs_panic(\"array length exceeds storage range\");");
 }
@@ -116,7 +119,7 @@ inline void CodeGen::EmitRelRangeCheck(TypeExpr *rt, const string &off, Line ln,
     if (rt->ref->pool) {
         L("#if GS_STACK_RESERVE >= (1ull << ", bits, ")");
         L("if ((uint64_t)", off, " > ", (1ull << bits) - 1, "ull) gs_abort(GS_E_RELOFF, ",
-          LocArgs(ln), ");");
+          LocArgs(ln, AB_RELATIVE), ");");
         L("#endif");
         return;
     }
@@ -124,7 +127,7 @@ inline void CodeGen::EmitRelRangeCheck(TypeExpr *rt, const string &off, Line ln,
     if (guarded) L("#if GS_STACK_RESERVE > (1ull << ", bits - 1, ")");
     L("if (", off, " < -(1LL << ", bits - 1, ") || ", off, " >= (1LL << ",
       bits - 1, ")) gs_abort(GS_E_RELOFF, ",
-      LocArgs(ln), ");");
+      LocArgs(ln, AB_RELATIVE), ");");
     if (guarded) L("#endif");
 }
 
@@ -180,7 +183,7 @@ inline string CodeGen::RelOffset(TypeExpr *rt, const string &org, const string &
         L("int64_t ", off, " = ", distance, ";");
     if (rt->ref->optional && !rt->ref->pool && !f.apart)
         L("if (", f.nonnull ? string() : cat(addr, " && "), "!", off, ") gs_abort(GS_E_RELNULL, ",
-          LocArgs(ln), ");");
+          LocArgs(ln, AB_RELATIVE), ");");
     return off;
 }
 
@@ -543,7 +546,7 @@ inline void CodeGen::GenConstruct(Node *n, const string &stk, TypeExpr *want, co
         EmitValStore(stk, et, GenXD(n, et));
         return;
     }
-    if (Is<NullLit>(n)) {
+    if (Is<NullLit>(n) && !IsIndexOpt(et)) {
         // The zero value of an optional field.
         assert(et->kind == TY_REF);
         if (et->ref->lenstorage == IS_VARINT) {
@@ -1291,7 +1294,7 @@ inline void CodeGen::GenArrayLit(ArrayLit *al, const string &stk, const string &
         auto t = T();
         L("int64_t ", t, " = ", cv, ";");
         L("if (", t, " < 0 || ", t, " > (int64_t)UINT32_MAX) "
-          "gs_abort(GS_E_CAPRANGE, ", LocArgs(al->line), ");");
+          "gs_abort(GS_E_CAPRANGE, ", LocArgs(al->line, AB_CAPACITY), ");");
         L("*(gs_u32 *)", Top(stk), " = (uint32_t)", t, ";");
         L("*(gs_u32 *)(", Top(stk), " + 4) = 0;");
         Bump(stk, cat("8 + ", t, " * ", FixedSize(elem)));
@@ -1404,7 +1407,7 @@ inline void CodeGen::GenFrameObjLit(StructLit *sl, StructInst *si, const string 
             }
             continue;
         }
-        if (!init || Is<NullLit>(init)) {
+        if (!init || (Is<NullLit>(init) && !IsIndexOpt(ft))) {
             assert(ft->kind == TY_REF && ft->ref->optional);
             L("GS_MEMZERO(&", flv, ", sizeof(", flv, "));");
             continue;

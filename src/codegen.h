@@ -351,7 +351,24 @@ struct CodeGen {
     bool AtCaller(Line l) { return curinfo && curinfo->located && ast.StdlibFile(l.fileidx); }
     string LocFile(Line l) { return AtCaller(l) ? string("gs_at->file") : FileRef(l); }
     string LocLine(Line l) { return AtCaller(l) ? string("gs_at->line") : cat(l.line); }
-    string LocArgs(Line l) { return cat(LocFile(l), ", ", LocLine(l)); }
+    string LocArgs(Line l, const char *kind = AB_OTHER) {
+        MayAbort(l, kind);
+        return DebugLocArgs(l);
+    }
+    // The same where a release build has no check to fail.
+    string DebugLocArgs(Line l) { return cat(LocFile(l), ", ", LocLine(l)); }
+    // Where a release build may abort, for the report on each function (Claims).
+    bool reportaborts = false;
+    set<tuple<int, int, int, string_view, SFunction *>> abortlines;
+    void MayAbort(Line l, const char *kind = AB_OTHER) {
+        if (!reportaborts || !l.line) return;
+        // A field default lies outside the function using it. Keep the
+        // enclosing body for checks with no function at their source position.
+        auto within = curspec ? curspec->sf : nullptr;
+        for (auto it = cscopes.rbegin(); it != cscopes.rend(); ++it)
+            if (it->ibsf) { within = it->ibsf; break; }
+        abortlines.insert({ l.fileidx, l.line, l.col, kind, ast.InlineOwner(l, within) });
+    }
     // What a call at l hands a callee that takes its caller's location.
     string CallerLoc(Line l) {
         if (AtCaller(l)) return "gs_at";
@@ -370,7 +387,7 @@ struct CodeGen {
     // type's operation takes its location, for the debug build's overflow
     // message (§6.2); unsigned arithmetic wraps and takes none.
     string OvfLocArgs(IntStorage s, Line l) {
-        return IsUnsigned(s) ? string() : cat(", ", LocArgs(l));
+        return IsUnsigned(s) ? string() : cat(", ", DebugLocArgs(l));
     }
 
     // ------------------------------------------------------------------
@@ -1004,7 +1021,7 @@ struct CodeGen {
     set<string> capstkexprs;            // The captured resizables' `<fv>_stk` spellings.
 
     static constexpr const char *FLUSHMARK = "\037gsflush\037";
-    static constexpr const char *EXITFLUSHMARK = "\037gsexitflush\037";
+    static constexpr const char *STOREMARK = "\037gsstore\037";
     static constexpr const char *RELOADMARK = "\037gsreload\037";
     static constexpr const char *LOOPMARK = "\037gsloop\037";
     static constexpr const char *TOPMARK = "\037gstop";
@@ -1021,9 +1038,14 @@ struct CodeGen {
     // the whole body is emitted and every cached stack is known. The mark
     // carries what the call can reach, so expansion can sync just those --
     // "*" means everything, which is what a function exit needs.
+    //
+    // A flush opens an extent, up to its reload, in which memory is the truth
+    // and the locals are stale: every flush needs its reload. MarkStore is for
+    // what only reads memory, or never comes back (an exit): it writes the
+    // locals out and leaves them in force, with nothing to reload.
     void MarkFlush(const string &reach = "*")  { if (markers) L(FLUSHMARK, reach); }
-    void MarkExitFlush()                       { if (markers) L(EXITFLUSHMARK); }
     void MarkReload(const string &reach = "*") { if (markers) L(RELOADMARK, reach); }
+    void MarkStore(const string &reach = "*")  { if (markers) L(STOREMARK, reach); }
 
     bool markers = false;                // A specialization's body: markers are expanded.
     // Region -> "" for a loop, BLOCKREGION for a block, the stack for a
@@ -1154,6 +1176,9 @@ struct CodeGen {
     // Root parameters passed as their descriptor's members (SigParams), whose
     // body rebuilds the descriptor in a local of its own.
     set<const VarDef *> splitroots;
+    // The most members a root is passed as (docs/design/root_structs.md has
+    // the measurements).
+    static constexpr size_t maxsplitmembers = 8;
     void FindSplitRootParams();
     static string NamedRootDesc(const string &v);
     void PushRootMembers(vector<string> &args, TypeExpr *t, string v);
@@ -1259,6 +1284,8 @@ struct CodeGen {
     static string DivQ(const string &ct, const string &q, const string &divisor);
     string ArithX(TType op, TypeExpr *t, const string &l, const string &r, Line line,
                   bool nonneg = false, string lx = "", string rx = "");
+    string IndexNullX(TypeExpr *t);
+    void EmitIndexOptLimits(string &out);
     string IndexTypeCheck(const string &x, TypeExpr *t, Line ln);
     static string IntStr(int64_t v);
     static string FltStr(double v, bool f32);
@@ -1583,11 +1610,14 @@ struct CodeGen {
     bool Dupable(Node *n);
     int BlockSize(ForLoop *f);
     // A loop's C header, under the independence pragma where the loop is a
-    // `simd for` emitted in place (§11.3).
+    // `simd for` emitted in place (§11.3), and under the assertion alone
+    // where nobody asked for lanes (ForLoop::indep).
     string SimdHead(const ForLoop *f, const string &header) {
-        if (!(f->par & PF_SIMD) || (f->par & PF_PAR)) return header;
-        fnsimd = std::max(fnsimd, SL_CC);
-        return cat("GS_SIMD_LOOP\n", string((size_t)ind * 4, ' '), header);
+        auto marked = (f->par & PF_SIMD) && !(f->par & PF_PAR);
+        if (!marked && !f->indep) return header;
+        if (marked) fnsimd = std::max(fnsimd, SL_CC);
+        return cat(marked ? "GS_SIMD_LOOP\n" : "GS_INDEP_LOOP\n",
+                   string((size_t)ind * 4, ' '), header);
     }
     // The integer reductions of a marked loop (§11.3) whose variables this
     // function reaches through a pointer, a captured variable of a nested
@@ -1834,12 +1864,12 @@ struct CodeGen {
     RzDest OpenRzDest(TypeExpr *t, Dst d0, Line ln, const char *what);
     void CloseRzDest(RzDest &rd, const string &count);
     string NewElemResult(const string &e, TypeExpr *elem, const Loc &lv, Line ln);
-    vector<string> EmitPush(vector<Node *> &an, Line ln);
+    vector<string> EmitPush(vector<Node *> &an, Line ln, bool nobc);
     string ElemValue(Node *n, TypeExpr *elem);
     void StoreElemAt(Node *n, TypeExpr *elem, const string &e, const string &ev, Line ln);
     bool CheckFillBytes(Node *n, TypeExpr *t, int &byte);
     bool UniformFillByte(Node *n, TypeExpr *t, int &byte);
-    void EmitAppend(vector<Node *> &an, Line ln);
+    void EmitAppend(vector<Node *> &an, Line ln, bool nobc);
     vector<string> EmitAlloc(Call *c, vector<Node *> &an, Line ln);
     vector<string> EmitSlicePool(Call *c, vector<Node *> &an, Line ln);
     string SpanArgs(const Loc &lv);
@@ -1972,12 +2002,14 @@ struct CodeGen {
     CodeGen(Ast &_ast, string_view runtime_ext_text,
             bool _norfcheck = false, bool _library = false, bool _sharedlibrary = false,
             int64_t _maxstacks = 0, bool _noelide = false, bool _linedirs = false,
-            bool _splitbuild = false, bool _spmdreport = false, bool checkonly = false)
+            bool _splitbuild = false, bool _spmdreport = false, bool checkonly = false,
+            bool _reportaborts = false)
         : ast(_ast), library(_library), sharedlibrary(_sharedlibrary),
           norfcheck(_norfcheck), noelide(_noelide), splitbuild(_splitbuild),
           linedirs(_linedirs), maxstacks(_maxstacks) {
         if (auto e = getenv("GOOSE_SPMD")) spmdon = *e != '0';
         spmdreport = _spmdreport;
+        reportaborts = _reportaborts;
         if (auto e = getenv("GOOSE_SPMD_REPORT")) spmdreport = spmdreport || (*e && *e != '0');
         if (auto e = getenv("GOOSE_SPMD_GUARD")) spmdguard = *e && *e != '0';
         if (auto e = getenv("GOOSE_SPMD_RANGES")) spmdranges = *e != '0';

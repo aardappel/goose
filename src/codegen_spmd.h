@@ -512,6 +512,7 @@ struct Spmd {
         if (!n) return true;
         switch (n->nkind) {
             case NK_IntLit: case NK_FltLit: case NK_BoolLit: return true;
+            case NK_NullLit: return IsIndexOpt(n->exprtype);
             case NK_Ident: return PlainPath(n);
             case NK_Unary: {
                 auto u = static_cast<Unary *>(n);
@@ -1987,7 +1988,7 @@ struct Spmd {
     void CheckRange(const Ast::LaneRange &r, const Val &v, const string &m, Line line) {
         if (v.sh == SL || v.s.empty()) return;
         needs |= r.needs;
-        auto loc = cg.LocArgs(line);
+        auto loc = cg.DebugLocArgs(line);
         auto lo = CodeGen::IntStr(r.lo), hi = CodeGen::IntStr(r.hi);
         auto on = specmask.empty() ? m : And(m, specmask.back());
         if (v.sh == SU) {
@@ -2581,7 +2582,7 @@ struct Spmd {
         L("int64_t ", pl.at, " = (int64_t)(", iv.s, ");");
         if (!ix->nobc || cg.spmdcheck)
             L("if (", m.empty() ? string() : cat(Any(m), " && "), "(uint64_t)", pl.at, " >= (uint64_t)", len,
-              ") gs_idxfail(", pl.at, ", ", len, ", ", cg.LocArgs(ix->line), ");");
+              ") gs_idxfail(", pl.at, ", ", len, ", ", cg.LocArgs(ix->line, AB_INDEX), ");");
         // Where no lane is on, the index may be anything: element 0 then,
         // which a blend under an empty mask leaves as it is.
         if (!m.empty()) L("if ((uint64_t)", pl.at, " >= (uint64_t)", len, ") ", pl.at, " = 0;");
@@ -2608,8 +2609,8 @@ struct Spmd {
             pl.b = cg.T();
             L("int64_t ", pl.b, " = (int64_t)(", iv.s, ");");
             if (!ix->nobc || cg.spmdcheck) {
-                if (m.empty()) L("gs_vidxlin(", U, ", ", pl.b, ", ", pl.n, ", ", cg.LocArgs(ix->line), ");");
-                else L("gs_vidxlin_m(", U, ", ", pl.b, ", ", pl.n, ", ", m, ", ", cg.LocArgs(ix->line), ");");
+                if (m.empty()) L("gs_vidxlin(", U, ", ", pl.b, ", ", pl.n, ", ", cg.LocArgs(ix->line, AB_INDEX), ");");
+                else L("gs_vidxlin_m(", U, ", ", pl.b, ", ", pl.n, ", ", m, ", ", cg.LocArgs(ix->line, AB_INDEX), ");");
             }
             return pl;
         }
@@ -2629,7 +2630,7 @@ struct Spmd {
         pl.ix = NewV(pl.it, ToVec(iv, pl.it));
         // The check BCE kept; under GOOSE_SPMD_RANGECHECK, every one.
         if (!ix->nobc || cg.spmdcheck)
-            L("gs_vidx(", TN(pl.it), ", ", U, ", ", pl.ix, ", ", pl.n, ", ", All(m), ", ", cg.LocArgs(ix->line), ");");
+            L("gs_vidx(", TN(pl.it), ", ", U, ", ", pl.ix, ", ", pl.n, ", ", All(m), ", ", cg.LocArgs(ix->line, AB_INDEX), ");");
         // The gather instructions' declarations, once per program.
         if (!cg.spmdgather) {
             cg.spmdgather = true;
@@ -2727,7 +2728,9 @@ struct Spmd {
         if (auto lit = Is<IntLit>(divisor); lit && !div && !lit->uns && lit->val > 0 &&
                                             (lit->val & (lit->val - 1)) == 0)
             return NewV(lt, Op2("and", lt, ax, cat("gs_vsplat(", tn, ", ", U, ", ", CodeGen::IntStr(lit->val - 1), ")")));
-        auto loc = cg.LocArgs(line);
+        auto lit = Is<IntLit>(divisor);
+        auto loc = lit && lit->val ? cg.DebugLocArgs(line)
+                                   : cg.LocArgs(line, AB_DIVISION);
         if (r.sh != SU)
             return NewV(lt, cat(div ? "gs_vdivl(" : "gs_vmodl(", tn, ", ", U, ", ", ax, ", ", ToVec(r, lt),
                                 ", ", All(m), ", ", loc, ")"));
@@ -3594,8 +3597,9 @@ struct Spmd {
     void Assert(Call *c, const string &m) {
         auto an = c->ArgNodes();
         auto ok = ToMask(Gen(an[0], m));
+        if (c->nobc && !cg.spmdcheck) return;
         auto bad = AndNot(m, ok);
-        L("if (", Any(bad), ") gs_abort(GS_E_ASSERT, ", cg.LocArgs(c->line), ");");
+        L("if (", Any(bad), ") gs_abort(GS_E_ASSERT, ", cg.LocArgs(c->line, AB_ASSERT), ");");
     }
 
     // A statement the lowering does not cover, a lane at a time: each lane

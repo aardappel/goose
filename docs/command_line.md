@@ -199,6 +199,53 @@ with `--stacks` a check also reports the program's data stacks. For a
 verifies that the optimized body and its callees can run without a data
 stack. Use the same optimization level as the build.
 
+`goose check --claims` prints what the compiler knows of each function of
+the program, which its source does not say:
+
+```
+fn pick  shop.goose:22
+  proven    index 0 of 1
+    22: items[at]
+        nothing shows at < items.len
+  may abort index
+
+fn total  shop.goose:11
+  proven    index 1 of 1
+  may abort no
+  loop      13: it writes sum, which outlives an iteration
+  would hold: checkfree
+```
+
+* **proven**: of the runtime checks written in the function, how many the
+  compiler removed, by kind, then each one that stays, with what the
+  analysis lacked and, where an index type would supply it, a hint.
+* **may abort**: the kinds of check that stay in it and, after `in what it
+  calls`, in the functions it reaches. `other` is a check inside a library or
+  builtin operation, shown with the line that uses it.
+* **effects**: whether it or what it calls prints, uses queues or threads,
+  exits, or calls C code (an `extern pure fn` does not count).
+* **arrays**: the arrays behind its parameters, and the global and captured
+  ones, whose length it may change, those it only grows apart.
+* **loop**: whether a `for` loop's iterations are independent in memory,
+  which the C compiler is then told, or the first thing that says no.
+* **would hold**: `checkfree`, where declaring it would compile.
+
+A function has one entry, whatever number of copies the program holds of
+it: a check counts as proven where it is in every copy. Functions of the
+standard library count through the calls to them and are not listed. "May
+abort no" does not cover running out of memory or stack, nor a C host that
+misuses an export, and an abort before `main`, in a global's initializer, is
+listed under no function. The report is about release builds; the overflow
+and range checks of `--debug` are not in it. With `--no-bce` the compiler
+does not summarize array effects or judge loop independence.
+
+A check in a struct field default belongs to each function that uses the
+default, even when the compiler inlines that function into a caller.
+
+`--claims-json` prints the same report as JSON. Both forms go to stdout
+with `goose check`. When the program runs in the JIT or `--diagnostics json`
+reserves stdout for diagnostics, the report goes to stderr.
+
 ### 4.1. Browsing a library
 
 From the source tree, try:
@@ -254,12 +301,14 @@ These options have the same meaning for `goose run`, `goose build`,
 | `-D NAME[=VALUE]` | Define a C macro in the generated program, as `-DNAME[=VALUE]` does too. The define is written into the C itself, so a run and a build see the same source. The value is 1 when none is given. |
 | `--stack-reserve size` | The address space reserved for each data stack, from 64K up to 256T with a `K`, `M`, `G` or `T` suffix. The default is 2G. The address space is committed as it is used, so a large reservation costs nothing until it is used. |
 | `--stacks` | Report how many data stacks the program and each of its workers use, what that adds up to, and the cap it puts on `hardware_threads()`. |
-| `--bce-lines` | Report, for each source line, how many bounds checks the compiler removed and how many it kept. |
+| `--bce-lines` | Report bounds checks removed and kept by source line, and loop independence or the reason it could not be shown. |
+| `--claims` | Report, for each function, the checks proven and those that stay, and why, what may abort, its effects, and which of its loops have independent iterations ([§4](#4-checking-a-program)). `--claims-json` prints it as JSON. |
+| `--reverse-independent` | Reverse independent count, range and fixed-size element loops to test the compiler. Compare successful runs. When more than one iteration can abort, the first failure may change. |
 | `--simd level[+]` | The instruction set that a build's `simd for` loops and `simd fn`s are compiled for: `sse2`, `avx2`, `avx512`, or `native` for the one this machine has. By default a function with a `simd for` in it, or a `simd fn`, is compiled once for each of the three, and every call picks the widest the CPU has; the rest of the program is SSE2 and runs anywhere. `--simd avx2` compiles the whole program for AVX2 and nothing else: no versions and no choice at run time, the smallest and fastest program for a machine known to have AVX2, and one that stops with a message at startup on a CPU without it. `--simd avx2+` compiles the program for AVX2 and keeps the AVX-512 versions and the choice. `--simd sse2` is the baseline alone, with no versions; `--simd sse2+` is the default. `goose build` passes the matching option to the C compiler (`/arch:AVX2`, or `-mavx2` and the features that go with it); C written with `-o` has to be compiled with it ([§8](#8-writing-the-c-yourself)). On arm64, which has the one instruction set, and under `goose run`, the option changes nothing ([parallel loops §5](parallel_loops.md#5-hardware-and-c-compilers)). |
 | `--simd-report` | Report, for each `simd for`, whether the compiler lowered its body to SIMD lanes and at which lane width, and what in it runs a lane at a time, stays 64 bits wide or kept it from being lowered ([parallel loops §3](parallel_loops.md#asking-the-compiler-what-it-did)). |
 | `--no-bce` | Keep every bounds check. The program's `checkfree` functions are then not verified, and the compiler warns about that. |
 | `--specs` | Print every specialization of each function, after optimization, as source. |
-| `--stats` | Print a few lines about what the compile did: the declarations parsed, the specializations and optimizations, the bounds checks removed, and the files written. |
+| `--stats` | Print a few lines about what the compile did: the declarations parsed, the specializations and optimizations, the bounds checks and other checks removed, and the files written. |
 | `--color auto\|always\|never` | Whether errors and warnings are in color ([§6](#6-what-goose-prints)). |
 | `--diagnostics text\|json` | Print errors and warnings as text on stderr (the default), or as JSON on stdout ([§6](#6-what-goose-prints)). |
 | `--offline` | Fetch nothing: a package that is not fetched yet is an error at its import ([§7](#7-packages)). |
@@ -579,6 +628,9 @@ directories up to three levels above it, which finds a release's and a
 source tree's, then in the directory it was built to use (the `stdlib`
 of its source tree, wherever the build directory is, or where a package
 installs it, CMake's `GOOSE_STDLIB_PATH`), and last in `./stdlib`.
+The first of all these directories that holds `std.goose` is the whole
+standard library. One without it that comes before that one, such as a
+`--stdlib` directory with modules of your own, adds its modules to it.
 
 `GOOSE_HOME/config` holds settings that apply to every build. It is written
 like a sidecar, and its one setting is the C compiler:

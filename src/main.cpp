@@ -29,6 +29,7 @@
 #include "optimize_loops.h"
 #include "optimize_reassoc.h"
 #include "bce.h"
+#include "loopdep.h"
 #include "codegen.h"
 #include "codegen_types.h"
 #include "codegen_frames.h"
@@ -50,6 +51,7 @@
 #include "progress.h"
 #include "buildfile.h"
 #include "json.h"
+#include "claims.h"
 #include "codegen_debugmap.h"
 #include "toolchain.h"
 #include "builtin.h"
@@ -138,7 +140,9 @@ string RelativeTo(const string &path, const string &dir) {
 // executable (a release's, or the source tree's for a build inside it), else
 // the one CMake was configured with (GOOSE_STDLIB_PATH: the source tree's, or
 // a package's install location). A directory more than one of those name is
-// in the list once, as the first named it.
+// in the list once, as the first named it. The list ends at the first that
+// holds std.goose: that is a whole standard library, and its modules import
+// one another, so taking one from another library would load that one too.
 vector<string> StdlibDirs(const string &stdlibdir, const string &exe) {
     vector<string> cands;
     if (!stdlibdir.empty()) cands.push_back(cat(stdlibdir, "/"));
@@ -163,6 +167,7 @@ vector<string> StdlibDirs(const string &stdlibdir, const string &exe) {
         // Normalized: its files' paths are what diagnostics and runtime errors print.
         if (seen.insert(ec ? dir : canon.string()).second)
             dirs.push_back(filesystem::path(dir).lexically_normal().generic_string());
+        if (filesystem::exists(cat(dir, "std.goose"), ec)) break;
     }
     return dirs;
 }
@@ -830,11 +835,16 @@ R"(  --stats               Print what the compile did: the declarations parsed,
   --stacks              Report the data stacks the program and each worker can
                         take, and the cap that puts on hardware_threads().
   --no-bce              Keep every bounds check.
-  --bce-lines           Report the bounds checks elided and kept on each line.
+  --bce-lines           Report bounds checks and loop independence by line.
   --simd level[+]       The instruction set a build's simd for loops and simd
                         fns are compiled for: sse2, avx2, avx512 or native
                         (this machine's). With a + after it, that set and the
                         ones above it, picked at run time (default sse2+).
+  --claims              Report what is known of each function of the program:
+                        the checks proven and those kept, and why, what may
+                        abort, its effects, and which loops have independent
+                        iterations.
+  --claims-json         The same as JSON.
   --simd-report         Report how each simd for was lowered to lanes, or why not.
   --specs               Print the specializations of each function.
 )";
@@ -1094,6 +1104,10 @@ Options:
   --bce-test            Verify the `// bce:elide` and `// bce:keep` annotations.
   --unsafe-no-rf-check  Leave out the checks after calls that a `return ...
                         from` can pass through: unsound, for pricing them only.
+  --reverse-independent
+                        Reverse independent count, range and fixed-size element
+                        loops to compare successful runs. The first failing
+                        iteration can change when a program aborts.
   --no-copy-elision     Copy every argument and result of a fixed struct over
                         256 bytes, which the C otherwise often shares: a
                         reference the same program must print the same with.
@@ -1315,7 +1329,7 @@ static string CompletionScript(const string &shell) {
         Append(s, "# goose completion bash: source this, or install it as\n"
                   "# ~/.local/share/bash-completion/completions/goose\n"
                   "_goose() {\n"
-                  "    local cur=${COMP_WORDS[COMP_CWORD]} verb= i opts\n"
+                  "    local cur=${COMP_WORDS[COMP_CWORD]} verb= i opts path\n"
                   "    for ((i = 1; i < COMP_CWORD; i++)); do\n"
                   "        case ${COMP_WORDS[i]} in -*) ;; *) verb=${COMP_WORDS[i]}; break ;; esac\n"
                   "    done\n"
@@ -1329,7 +1343,9 @@ static string CompletionScript(const string &shell) {
                   "    if [[ $cur == -* ]]; then COMPREPLY=($(compgen -W \"$opts\" -- \"$cur\")); return; fi\n"
                   "    COMPREPLY=()\n"
                   "    [[ -z $verb ]] && COMPREPLY=($(compgen -W \"", words(verbs), "\" -- \"$cur\"))\n"
-                  "    COMPREPLY+=($(compgen -f -X '!*.goose' -- \"$cur\") $(compgen -d -- \"$cur\"))\n"
+                  "    while IFS= read -r path; do COMPREPLY+=(\"$path\"); done < <(\n"
+                  "        compgen -f -X '!*.goose' -- \"$cur\"; compgen -d -- \"$cur\"\n"
+                  "    )\n"
                   "}\n"
                   "complete -o filenames -F _goose goose\n");
     } else if (shell == "zsh") {
@@ -1632,7 +1648,9 @@ int Main(int argc, char **argv) {
     auto nocgen = false;
     auto roundtrip = false, multitest = false;
     auto nobce = false, bcetest = false, bcelines = false, norfcheck = false;
+    auto reverseindep = false;
     auto simdreport = false;
+    auto claims = false, claimsjson = false;
     // --simd: the instruction-set level the program is built for and the
     // highest it has versions for (ParseSimdLevels).
     auto simdmin = 0, simdmax = 2;
@@ -1701,9 +1719,12 @@ int Main(int argc, char **argv) {
             jsondiag = how == "json";
         }
         else if (arg == "--no-bce") nobce = true;
+        else if (arg == "--reverse-independent") reverseindep = true;
         else if (arg == "--bce-test") bcetest = true;
         else if (arg == "--bce-lines") bcelines = true;
         else if (arg == "--simd-report") simdreport = true;
+        else if (arg == "--claims") claims = true;
+        else if (arg == "--claims-json") claims = claimsjson = true;
         else if (arg == "--simd") {
             if (i + 1 >= argc || !ParseSimdLevels(argv[i + 1], simdmin, simdmax)) {
                 fprintf(stderr, "--simd takes sse2, avx2, avx512 or native, with a + after it for "
@@ -1949,9 +1970,9 @@ int Main(int argc, char **argv) {
                         "--dump-file, --jit or program arguments\n");
         return 1;
     }
-    // The program shares stdout in JIT mode, and the diagnostics have it as
-    // JSON; progress goes to stderr then.
-    auto msgs = jit || jsondiag ? stderr : stdout;
+    // Reserve stdout for program output or JSON when either is requested.
+    auto msgs = jit || jsondiag || claimsjson ? stderr : stdout;
+    auto claimsout = (jit && !nocgen) || jsondiag ? stderr : stdout;
     // The file being compiled, the C file it goes to, if any, and the
     // --include headers as that C file names them.
     string filename, outfile;
@@ -2064,7 +2085,7 @@ int Main(int argc, char **argv) {
         if (specs) {
             string s;
             opt.DumpSpecs(s);
-            fputs(s.c_str(), stdout);
+            fputs(s.c_str(), claimsjson || jsondiag ? stderr : stdout);
         }
         if (stats) fprintf(msgs, "typechecked ok: %d specialization(s), %d struct/%d enum instance(s); "
                 "optimized -O%d: %d inlined, %d base case(s), %d folded, %d propagated, "
@@ -2073,10 +2094,13 @@ int Main(int argc, char **argv) {
                 (int)ast.enuminsts.size(), optlevel, opt.inlined, opt.basecases,
                 opt.folded, opt.propagated, opt.tailloops, opt.reassociated);
         BCE bce(ast);
+        bce.explain = claims && !nobce;
         if (!nobce) {
             bce.RunAll();
-            if (stats) fprintf(msgs, "bce: elided %d/%d index and %d/%d slice checks\n",
-                    bce.idxelided, bce.idxtotal, bce.slelided, bce.sltotal);
+            if (stats) fprintf(msgs, "bce: elided %d/%d index and %d/%d slice checks, "
+                    "%d/%d other checks\n",
+                    bce.idxelided, bce.idxtotal, bce.slelided, bce.sltotal,
+                    bce.abelided, bce.abtotal);
             if (!bce.checkfreefails.empty()) throw bce.CheckfreeError();
         } else {
             for (auto sf : ast.functions)
@@ -2093,6 +2117,13 @@ int Main(int argc, char **argv) {
                 fprintf(msgs, "bce-line: %s:%d: %d elided, %d kept\n",
                         ast.sources[where.first].first.c_str(), where.second,
                         counts.first, counts.second);
+        if (bcelines)
+            for (auto &l : bce.loops)
+                fprintf(msgs, "loop-line: %s:%d: %s\n",
+                        ast.sources[l.f->line.fileidx].first.c_str(), l.f->line.line,
+                        l.why.empty() ? "independent" : l.why.c_str());
+        if (reverseindep)
+            for (auto &l : bce.loops) l.f->backwards = l.f->indep;
         if (bcetest) {
             auto fails = bce.VerifyAnnotations();
             if (fails) {
@@ -2103,7 +2134,7 @@ int Main(int argc, char **argv) {
         }
         // The C backend decides which fixed values live on data stacks.
         // A check of an outlined loop needs its frame analysis but no C.
-        auto checkonly = nocgen && !stacks && !simdreport;
+        auto checkonly = nocgen && !stacks && !simdreport && !claims;
         if (checkonly && !ast.hasoutlinedloops) return 0;
         // Sidecar headers share --include's position after generated types.
         // They belong to every loaded package, not just those with a native
@@ -2133,8 +2164,12 @@ int Main(int argc, char **argv) {
             if (string_view(rf.name) == "runtime_ext.h") runtime_ext_text = rf.text;
         auto stackcfg = StackConfigOf(cdefines);
         CodeGen cg(ast, runtime_ext_text, norfcheck, library, shared,
-                   stackcfg.maxstacks, noelide, debuginfo, splitn > 1, simdreport, checkonly);
+                   stackcfg.maxstacks, noelide, debuginfo, splitn > 1, simdreport, checkonly, claims);
         if (checkonly) return 0;
+        if (claims) {
+            Claims report(ast, bce, cg.abortlines);
+            fputs((claimsjson ? report.JsonText() : report.Text()).c_str(), claimsout);
+        }
         if (stacks) cg.StackReport(msgs, stackcfg);
         // The packages whose native parts the program needs, which a JIT
         // run takes functions from and a build links: its own, when it has

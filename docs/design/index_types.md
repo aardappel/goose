@@ -19,7 +19,8 @@
 - [8. Implementation](#8-implementation)
 - [9. Testing](#9-testing)
 - [10. Measurements](#10-measurements)
-- [11. Open questions](#11-open-questions)
+- [11. An optional index type](#11-an-optional-index-type)
+- [12. Open questions](#12-open-questions)
 
 </details>
 
@@ -33,7 +34,7 @@ loop is left with none. This was TODO 0e of the spec, and it addresses the
 indirect-indexing gap listed in TODO 0f. Both features are implemented
 (spec §3.11 and §7.14). This note keeps the reasoning behind them; §8 to §10
 record how they were built, what building them turned up, and what was
-measured.
+measured. §11 adds the optional form `u32 in? nodes`, an index or null.
 
 ## 1. The check no analysis removes
 
@@ -207,9 +208,8 @@ the type does not appear in the generated C.
   values works (`swap_at`, `fill`, `sort`, `max`). A generic body that stores
   an arithmetic result into a `T` slot, or needs `default<T>()`, does not
   instantiate with an index type, and the error names the instantiation.
-* **No null.** Goose's optionals are references. A "no link" value is an ADT
-  (`enum Link { None, To { n: NodeId } }`) or a sentinel in plain storage
-  that is converted at use.
+* **No null.** Every value is an element's. A link that may be absent has the
+  optional form `uN in? a` (§11).
 
 ### 2.6 What may not hold or make one
 
@@ -228,7 +228,7 @@ the type does not appear in the generated C.
   meaningful. Load time is where data from outside the program should be
   checked.
 * **Threads.** Each thread program has its own copy of every global it uses
-  (§11.2), and after the spawn the copies of a grow-only `a` can grow to
+  (spec §11.2), and after the spawn the copies of a grow-only `a` can grow to
   different lengths. `qput`, `qget`, `qpoll`, `qlimit` and `thread_spawn`
   arguments reject types that hold index types of a grow-only array. Index
   types of a fixed-size array may cross, since every copy has the same
@@ -270,7 +270,7 @@ The invariant is that every live value of `uN in a` is less than `a.len`
   * images are verified, and values are not passed between threads and do
     not come from C.
 * **Global initialization.** A conversion reads `a.len`, so the
-  initialization order of globals (§11.1) treats it as a use of `a`.
+  initialization order of globals (spec §11.1) treats it as a use of `a`.
 
 Nothing here involves lifetimes. Rust needs generative lifetimes to keep a
 branded index from outliving its container (the `indexing` crate), and Ada's
@@ -326,7 +326,7 @@ into a reference without a check.
 |---|---|---|
 | Reaches | the one array it points into, or a field inside an element | `a` and any array the analysis knows is at least as long |
 | Load | `base + off - 1`, one addressing mode | `base + i * sizeof(T)`, one addressing mode only for element sizes 1, 2, 4 and 8 |
-| Null | the optional form, offset 0 | none: an ADT or a sentinel |
+| Null | the optional form, offset 0 | the optional form `u32 in? nodes`, the highest value (§11) |
 | Arithmetic, order, hashing | no (via `index_of`) | yes, as a plain number |
 | `u16` covers | 64 KB of pool bytes | 65,535 elements of any size |
 | Images | rejected by `from_bytes` | verified by `from_bytes` |
@@ -705,7 +705,297 @@ setups are untested: MSVC, where a kept check prevents vectorization
 outright (`blur` was 1.75x slower with nine checks), and wider instruction
 sets with gather instructions.
 
-## 11. Open questions
+## 11. An optional index type
+
+Status: a prototype of what §11.2 to §11.5 describe is in the compiler and
+passes the test suite (spec §3.11). §11.6 is the comparison with the
+alternative, and §11.8 the recommendation.
+
+### 11.1 The form written by hand
+
+Every value of `u32 in nodes` is an element's, so a link that may be absent
+needs another type. `test/goose_in_goose` writes one: a bound type holding one
+past the element, with 0 for none, in a struct that keeps an id from
+converting into it by itself (`context.goose`,
+[described here](../../test/goose_in_goose/README.md)). It works, and costs:
+
+* **Declarations.** For ten tables: ten bound types, ten structs, six `some_*`
+  and eight `the_*` functions.
+* **Every use.** `the_*` is called about 300 times and `some_*` about 200;
+  158 places write `[x - 1]` and 136 write `MaybeX {}`.
+* **A trap.** An id and a `past` differ by one and print alike. Without the
+  struct, `u32 in a` converts to `u32 upto a` by itself, and the link names
+  the element before.
+* **Checks.** The analysis follows no struct field, so 75 places first copy
+  `.past` into a local for its test to count.
+
+Elsewhere the same need is met with a sentinel in a plain integer, `-1` in
+`bench/goose/lru_indices.goose` and `samples/31_mini_doom.goose`, and most
+checks of such a link stay.
+
+### 11.2 `uN in? a`
+
+```goose
+struct Node { value: i32, next: u32 in? nodes }
+var nodes: Node[>..] = [];
+
+checkfree fn total(list: u32 in? nodes) -> i64 {
+    var sum = 0;
+    var at = list;
+    while at {                     // at is a `u32 in nodes` in here
+        sum += nodes[at].value;
+        at = nodes[at].next;
+    }
+    return sum;
+}
+```
+
+**Spelling.** The type is a third form beside `in` and `upto`. It is not
+`NodeId?`. `T?` is a reference to a `T` that may be null, for every `T`, and
+generic code relies on that: `find<T>(xs: T[:], ...) -> T?` and
+`dictionary.get -> V?` return a reference to the element found, and would
+return a copy of it for a `T` that is an index type. `NodeId?` therefore
+stays the optional reference to a stored `NodeId`. What the two share is the
+way they are used: the literal `null`, the same tests, and the same rule for
+which variables a test narrows.
+
+**Tests.** `if m`, `while m`, `guard m`, `assert(m)`, `!m`, `m == null`,
+`m != null` and `&&`/`||` over them narrow a local or parameter to `uN in a`,
+as they narrow a `T?` to a `T&` (spec §3.8). Assigning an index narrows it
+too, and any other assignment ends the narrowing. There is no other access:
+arithmetic, order, indexing, `match`, `for` and conversion to a number are
+errors on a value that may be null.
+
+**Unwrapping without a test.** `m as (uN in a)` is the checked conversion that
+an index type already has. A null is above every length, so the check `m <
+a.len` is also the null test, and the conversion aborts. It counts as a bounds
+check for `checkfree`.
+
+**Only locals narrow**, as for `T?`: a test says nothing lasting of a field,
+an element or a global, which a call may write. One rule is stricter. A
+rebind of a `T?` variable is always visible as `.=`, but a plain `r = null`
+through a `(uN in? a)&` is not, so a variable that a writable reference is
+made to is not narrowed at all. The error names the reference, and says to
+test a copy.
+
+### 11.3 Null is the highest value
+
+[in pool](relative_references.md) biases its offsets by one, with 0 for null.
+An earlier version of this note expected the same here. The type uses the
+width's highest value instead, all bits set:
+
+| | biased by one, 0 is null | highest value is null |
+|---|---|---|
+| Storing an index | `+ 1` | nothing |
+| Using a narrowed one | `- 1`, folded into the address | nothing |
+| `as (uN in a)` | null test, then the bounds check | the bounds check |
+| Bits shared with `uN in a` | no | yes |
+| Printed or read by other code | off by one | the index itself |
+| Null in zeroed memory | yes | no: 0 is the first element |
+| Widening `u8 in? a` to `u32 in? a` | as a number | null needs a test |
+| Values lost | the highest | the highest |
+
+The shared bits decide it. An implicit conversion that adds one hides an
+instruction and invites the off-by-one the type is there to remove, wherever
+the storage is looked at by something else: an image, `bytes_of`, a debugger, a
+GPU buffer. All ones is also the value such code already uses: `0xFFFFFFFF`
+restarts a primitive in an index buffer, and `0xFFFF` is a missing side in a
+Doom map.
+
+The cost is that zeroed memory is not null. Defaults are built, with a fill of
+`0xFF` bytes where an array is filled. And two widths have different nulls, so
+`u8 in? a` does not convert to `u32 in? a` by itself. Test it first.
+
+**No index may equal the null.**
+
+* A fixed-size array of `N` elements needs `N` to be at most the highest value,
+  so `u8 in? t` takes a table of 255, and one of 256 is an error at the type.
+* A grow-only array takes `u32 in?` and `u64 in?`. A `u8` or `u16` would need a
+  check that the array has not grown past its last free value, on every `push`
+  or every conversion. That can be added; the error says to use `u32`.
+* For `u32` the array must stay below 2^32 elements. The generated C compares
+  the stack reservation with the element size, and refuses to compile where
+  there is room for more. The default of 2 GB has none for any element type.
+
+**Testing the sign instead.** The whole top bit could mean null, as an `i32`
+below 0 or as a sign test of the `u32`, for half of the indices. On x64 that
+buys nothing where the index is then used. `test eax, eax; js` replaces
+`cmp eax, -1; je`, two instructions either way. Small C loops were timed both
+ways with clang 20, gcc 13 and MSVC 14.44 on a Ryzen 9950X3D:
+
+| | Sign test, against `== 0xFFFFFFFF` |
+|---|---|
+| List walks, recursive tree sum | the same: up to 4% either way |
+| Search in a binary tree | no consistent difference (below) |
+| Counting the non-nulls, clang | 1.2x as fast |
+| Counting the non-nulls, gcc | 0.87x as fast |
+| Counting the non-nulls, MSVC | 3.5x as fast: it vectorizes only this form |
+
+gcc's tree search was up to a quarter faster with the sign test, but from the
+loop it laid out around it. Exchanging only the test instruction in the
+assembly moved the search by 3 to 15%, and not always in favor of the sign. Two
+copies of the same code differed by up to 29%. Counting is the one kind of loop
+where the test matters, and it never uses an index. Storing an `i32` gains
+nothing over the sign test, and in MSVC's loops that index it costs 10 to 20%.
+
+On ARM64 the sign test is one instruction, `tbnz`, where the comparison is
+`cmn` and `b.eq`. That is not timed.
+
+The test can change without the type changing. An array of at most 2^31
+elements has no index with the top bit set, so its null is the only negative
+value of a `u32 in? a`. This holds for every grow-only array in the default
+reservation of 2 GB. The generated C could test the sign for those arrays and
+compare for larger ones, with the same `#if` that checks the limit above. No
+index is lost and no stored value differs, so it can wait for an ARM64 timing
+that shows it pays.
+
+### 11.4 Conversions, equality and the rest
+
+* **From `uN in a`**, of the same or a narrower width: implicit, no code.
+* **From a number**: `x as (uN in? a)` checks `x < a.len`. A constant
+  converts no more than it does to `uN in a`, so `m = 0` is an error.
+* **To `uN in a`**: by narrowing, or by `as` with its check. **To `uN upto a`
+  or a number**: only from the narrowed value. These are the conversions where
+  a null, or an off-by-one, would go unseen.
+* **Default.** `null`, for a struct field left out, `default<T>()`, a
+  literal's `..` and the elements of a default array. An element type of
+  `uN in? a` therefore makes a table that `uN in a` cannot, one with nothing in
+  it yet.
+* **Equality.** `==` and `!=` compare two optional indices of one array and
+  width, or one with an index of that array at either width, comparing at
+  the wider width. Null equals only null. Comparing with a number is an
+  error, and so is `.==`, which compares addresses.
+* **Printing.** The index, or `null`.
+* **Images.** `from_bytes` accepts the null or an index below the length.
+* **Generics.** A type argument like any other. A generic `==`, `swap_at`,
+  `fill`, `default<T>()` or a dictionary's value works; `sort` and `max` need
+  an order, and do not instantiate. A dictionary key would need a `hash`.
+* **Threads and C.** Kept out as index types are (§2.6), for the same reasons.
+* **Shrinking.** It names the array, so the array never shrinks (§2.7).
+
+### 11.5 What the bounds-check pass knows
+
+Nothing had to be proven. The narrowed read has the type `uN in a`, so §4
+applies as it stands: `a[at]` needs no check, `b[at]` needs one relation
+between two lengths, and `total` above is `checkfree`. An optional index that
+nothing has tested gives no fact, and `as` on it keeps its check.
+
+The type checker has to be right for that to hold, since a wrong narrowing is
+an unchecked access and no longer a crash on a null pointer. Testing found one
+such hole while the prototype was written: `&m` taken inside a region that had
+already narrowed `m` left it narrowed. A read now takes the declared type once
+a writable reference to the variable has been made, and making one after a read
+that relied on a test is an error. A generator of random programs over two such
+variables, their closures, references, loops and branches then ran 6,929 that
+the compiler accepted, with every check kept: none used a null.
+
+### 11.6 The alternative: facts about struct fields
+
+The analysis could instead learn that `e.past > 0` holds of a field, so that
+the hand-written form needs no copy into a local. It would have to say what
+kills such a fact: a write to any field that may be the same one, any call
+that may make one, and any growth of the array the struct lies in.
+
+It would remove few checks. These are the checks kept in each group of
+programs, with those whose index reads a field, which is the most that field
+facts could remove:
+
+| Programs | Kept checks | Index reads a field |
+|---|---|---|
+| `bench/goose` | 60 | 0 |
+| `samples` | 294 | 26 |
+| fixtures (`codegen`, `typing`, `optimizer`) | 836 | 4 |
+| `goose_in_goose` | 46 | 10 |
+
+Most of the 26 in `samples` read input data that no test precedes, so a fact
+about the field would not help them. Of goose_in_goose's, eight are the `the_*`
+conversions, which hold by the kind of a node and not by a test. No analysis
+of fields finds that.
+
+It also leaves the declarations, the 500 calls and the trap as they are. What
+it would give is `if x.b.past > 0 { ... x.b ... }` without a local, in a
+program that already pays for the rest. A field fact and an optional index
+would combine: narrowing `x.b` itself is the same question of what kills it.
+
+### 11.7 `context.goose` with it
+
+The tables and the ids stay. The ten bound types, ten structs and fourteen
+functions become ten lines:
+
+```goose
+type MaybeToken = u32 in? ctx.tokens;
+type MaybeNode = u32 in? ctx.nodes;
+type MaybeEdge = u32 in? ctx.edges;
+type MaybeType = u32 in? ctx.types;
+// ... and six more
+
+struct Progress {
+    current_namespace: MaybeToken,      // null, as an optional field is
+    checking_function: MaybeSpec,
+    // ...
+}
+```
+
+and from `checker.goose`, before and after:
+
+```goose
+fn first_child(n: NodeId) -> MaybeNode {
+    let e = ctx.nodes[n].first.past;
+    if e == 0 { return MaybeNode {}; }
+    return some_node(ctx.edges[e - 1].value);
+}
+fn child_count(n: NodeId) -> i64 {
+    var count = 0; var e = ctx.nodes[n].first.past;
+    while e > 0 { count++; e = ctx.edges[e - 1].next.past; }
+    return count;
+}
+```
+
+```goose
+fn first_child(n: NodeId) -> MaybeNode {
+    let e = ctx.nodes[n].first;
+    return if e { ctx.edges[e].value } else { null };
+}
+fn child_count(n: NodeId) -> i64 {
+    var count = 0; var e = ctx.nodes[n].first;
+    while e { count++; e = ctx.edges[e].next; }
+    return count;
+}
+```
+
+`some_node(id)` is written `id`, and `MaybeNode {}` is `null`. `the_node(x.a)`,
+for a child that the node's kind says is there, is `x.a as NodeId`, with the
+check it has today. A test of a field and a use of it, `if x.b.past > 0 {
+f(the_node(x.b)) }`, keeps a check until the field is copied into a local,
+also as today.
+
+The fixture itself still has the form written by hand. It compiles its own
+sources, so its compiler would have to learn `in?` and narrowing first.
+
+### 11.8 Recommendation and size
+
+**Take the optional index type first, and leave field facts** until a program
+is found whose kept checks need them. The type removes the code and the trap,
+gets its checks from rules the compiler already had, and helps programs that
+use a sentinel today. Field facts are a new kind of fact with kills of their
+own, for at most 10 of 46 checks in the program that prompted the question.
+
+The prototype is +307 −57 lines in 20 source files, against +685 for index
+types themselves. About 190 of them are in the type checker: narrowing, the
+conversions and their messages. With it come 24 rejection fixtures, two
+programs with blessed output, one of bounds-check annotations and one abort.
+
+Left out, in the order they seem worth adding:
+
+* `u16 in?` of a grow-only array, with the check that §11.3 describes. A link
+  of two bytes is what a compact node wants.
+* `match m { null => ..., n => ... }`.
+* A `simd for` gets no special treatment: a null test is a comparison like any
+  other. Its speed is not measured.
+* A sign test for null on ARM64 (§11.3), once it is timed.
+* `goose_in_goose` moved to it.
+
+## 12. Open questions
 
 * **Names.** `checkfree` overpromises slightly, since other aborts remain.
   `proven` and `boundsfree` are alternatives. Names that read as permission
@@ -729,8 +1019,9 @@ sets with gather instructions.
 * **Read-only views.** A `const u32[:]` could accept a `NodeId[:]`, since
   nothing writes through it. That needs a subtyping rule `TypeEq` does not
   have.
-* **An optional form** biased by one, as `in pool` is, would give a null
-  that needs no extra storage.
+* **Narrowing a field.** `if x.next { a[x.next] }` would save the local that
+  an optional index and a `T?` both need today. It takes the kills that §11.6
+  lists.
 * **Thread spawn arguments** are probably safe, since the worker's copy of
   `a` is taken at the spawn, provided the worker uses `a`. v1 rejects them.
 * **`index_of` and `alloc_index`** could return index types instead of

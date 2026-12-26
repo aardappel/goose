@@ -46,7 +46,8 @@ inline TypeCheck::LVal TypeCheck::CheckLValue(Node *n, const Assign *assign) {
             if (!whole) UseLinear(vd, n);
         }
         LVal lv;
-        lv.type = vd->narrowed ? vd->narrowed : vd->type;
+        // An optional index's storage takes null whatever a test showed.
+        lv.type = vd->narrowed && !IsIndexOpt(vd->type) ? vd->narrowed : vd->type;
         lv.var = vd;
         lv.Set(vd, true);
         lv.byteview = vd->contentbyteview;
@@ -1188,7 +1189,7 @@ inline Val TypeCheck::CheckValueAt(Node *&n, TypeExpr *expected, Dest d, bool ca
 }
 
 // An operand of an operator: always the pointee.
-inline Val TypeCheck::Operand(Node *n) {
+inline Val TypeCheck::Operand(Node *n, bool optindex) {
     DestScope ds(*this, Dest {});
     auto v = DecayRef(CheckV(n, nullptr));
     // An operator reads a linear value, which borrows it.
@@ -1197,8 +1198,47 @@ inline Val TypeCheck::Operand(Node *n) {
     // An operator computes with the number an index type holds (§3.11), so
     // nothing it computes is one. The operand keeps its type for the
     // bounds-check pass, which an index operand's is for.
-    if (IsIndexT(v.type)) v.type = ast.NoIndex(v.type);
+    if (IsIndexOpt(v.type)) {
+        // It may be null, which only == and != have a meaning for.
+        if (!optindex) OptIndexError(n, v.type);
+    } else if (IsIndexT(v.type)) {
+        v.type = ast.NoIndex(v.type);
+    }
     return v;
+}
+
+// What is wrong with an optional index used as a number, or as an index,
+// where nothing shows it is not null (§3.11).
+inline string TypeCheck::OptIndexWhy(Node *at, TypeExpr *t) {
+    string how = " must be known not to be null before use";
+    auto id = at ? Is<Ident>(at) : nullptr;
+    if (at && (Is<Dot>(at) || Is<Index>(at) || Is<Call>(at) ||
+               (id && id->vdef && (id->vdef->isglobal || !IsIndexOpt(id->vdef->type)))))
+        return cat("a ", TypeStr(t), how, ", and only a local is narrowed by a test: bind `",
+                   ExprStr(at), "` to a local and test that, or convert it with `as (",
+                   TypeStr(ast.IndexTypeOf(t->intstorage, t->ix->arr, false, t->line)),
+                   ")`, which aborts on null (§3.11)");
+    if (id && id->vdef && id->vdef->refwrite)
+        return cat("a ", TypeStr(t), how, ", which a test does not show of ", id->name,
+                   ": the writable reference bound to it at ",
+                   Where(id->vdef->refwrite->line), " may make it null; test a copy (§3.11)");
+    return cat("a ", TypeStr(t), how, " (if/while/guard/assert, §3.11)");
+}
+
+// n, whose value is v, in a place that asks for a truth value: an optional
+// index there is its null test, which is what the node becomes. A variable a
+// test already narrowed is still one (§3.8).
+inline bool TypeCheck::TestOptIndex(Node *&n, const Val &v) {
+    auto id = Is<Ident>(n);
+    auto t = DecayedType(v);
+    if (id && id->vdef && IsIndexOpt(id->vdef->type)) t = id->vdef->type;
+    if (!IsIndexOpt(t)) return false;
+    auto null = ast.New<NullLit>(n->line);
+    null->exprtype = t;
+    auto test = ast.New<Binary>(n->line, T_NEQ, n, null);
+    test->exprtype = ast.booltype;
+    n = test;
+    return true;
 }
 
 inline void TypeCheck::MustFit(Val &v, Node *n, TypeExpr *dt) {
@@ -1284,7 +1324,7 @@ inline bool TypeCheck::FitsPlain(Val &v, TypeExpr *dt) {
     }
     // The null literal fits any optional (plain or relative).
     if (v.isnull) {
-        if (dt->kind == TY_REF && dt->ref->optional) { v.type = dt; return true; }
+        if (IsOptional(dt) || IsIndexOpt(dt)) { v.type = dt; return true; }
         fitfail = cat("null is only a value of optional types, not ", TypeStr(dt));
         return false;
     }
@@ -1432,6 +1472,12 @@ inline bool TypeCheck::FitsPlain(Val &v, TypeExpr *dt) {
     // `const` is added implicitly, and a copy of a const value is a fresh
     // one. A reference's or slice's own qualifier is about its pointee.
     if (IsRefOrSlice(dt) ? TypeEq(t, dt) : TopConstEq(t, dt)) { v.type = dt; return true; }
+    // An optional index is no number, and an index only once it is known
+    // not to be null.
+    if (IsIndexOpt(t) && (IsIntT(dt) || dt->kind == TY_FLT) && !IsIndexOpt(dt)) {
+        fitfail = OptIndexWhy(fitnode, t);
+        return false;
+    }
     switch (dt->kind) {
         case TY_INT:
             if (t->kind != TY_INT) return false;
@@ -1440,8 +1486,8 @@ inline bool TypeCheck::FitsPlain(Val &v, TypeExpr *dt) {
             // constant, and no computed value, says anything about the
             // array's length (§3.11).
             if (dt->ix) {
-                if (t->ix && t->ix->arr == dt->ix->arr && (dt->ix->upto || !t->ix->upto) &&
-                    ImplicitInt(t->intstorage, dt->intstorage)) {
+                if (IndexFits(t, dt)) {
+                    v.someindex = IsIndexOpt(dt) && (v.someindex || !IsIndexOpt(t));
                     v.type = dt;
                     return true;
                 }
@@ -1621,10 +1667,17 @@ inline string TypeCheck::ConstStr(const Val &v) {
 // Conditions: bool, or an optional (§3.8 truthiness + narrowing). Plain
 // references decay (a bool& condition reads its pointee); an already
 // narrowed optional stays a valid (trivially true) test.
-inline Val TypeCheck::CheckCond(Node *n) {
+inline Val TypeCheck::CheckCond(Node *&n) {
     DestScope ds(*this, Dest {});
     FlagScope rs(inreturn, false);
     auto v = CheckV(n, nullptr);
+    // The test reads what a reference names, as an operand would.
+    if (IsIntT(DecayedType(v))) n->exprtype = DecayedType(v);
+    if (TestOptIndex(n, v)) {
+        v = Val {};
+        v.type = ast.booltype;
+        return v;
+    }
     auto id = Is<Ident>(n);
     auto narrowedopt = id && id->vdef && IsOptional(id->vdef->type) && id->vdef->narrowed;
     if (!narrowedopt) v = DecayRef(v);
@@ -1642,6 +1695,12 @@ inline TypeExpr *TypeCheck::UnifyBranch(TypeExpr *a, TypeExpr *b, Node *at, bool
     if (!b) return a;
     if (TypeEq(a, b)) return a;
     if (TopConstEq(a, b)) return a->cq ? a : b;   // Read-only in one branch: in both.
+    if (IsIndexOpt(a) || IsIndexOpt(b)) {
+        if (IndexFits(a, b)) return b;
+        if (IndexFits(b, a)) return a;
+        if (!wantvalue) return ast.voidtype;
+        Error(at, cat("branches have mismatched types: ", TypeStr(a), " vs ", TypeStr(b)));
+    }
     if (a->kind == TY_INT && b->kind == TY_INT && (a->ix || b->ix)) {
         // Index or bound types of one array join at the wider width, as a
         // bound if either is one; anything else joins as the plain
@@ -1725,6 +1784,11 @@ inline Val TypeCheck::CheckRefOf(Unary *x) {
 // reference).
 inline void TypeCheck::NoteWritableRef(VarDef *d, Node *at) {
     if (!d->refwrite) d->refwrite = at;
+    if (d->narrowuse)
+        Error(at, cat(d->name, " is bound to a writable reference here, through which it may "
+                      "become null, while its use at ", Where(d->narrowuse->line), " relies on "
+                      "the test that showed it is not (§3.11); bind the reference to a copy of "
+                      "it, or test a copy"));
     if (d->nonneguse)
         Error(at, cat(d->name, " is bound to a writable reference here, through which it may "
                       "become negative, while the comparison with a u64 at ",
@@ -2024,11 +2088,19 @@ inline Val TypeCheck::CheckRefIdentity(Binary *b) {
     // side is a reference (plain or optional) or null, or storage taken
     // by reference as a `.=` binding takes it; the pointee types agree.
     auto lv = CheckV(b->left, nullptr);
+    auto nooptindex = [&](const Val &v) {
+        if (IsIndexOpt(v.type))
+            Error(b, cat(TName(b->op), " compares references by address, and a ", TypeStr(v.type),
+                         " is a value: compare it with ", b->op == T_DOTEQ ? "==" : "!=",
+                         " (§3.11)"));
+    };
+    nooptindex(lv);
     if (lv.lvalue && !IsRefOrSlice(lv.type)) {
         b->left = AutoRef(b->left, lv, false);
         RecordVal(b->left, lv);
     }
     auto rv = CheckV(b->right, nullptr);
+    nooptindex(rv);
     if (rv.lvalue && !IsRefOrSlice(rv.type))
         b->right = AutoRef(b->right, rv, false);
     b->left->exprtype = lv.type;
@@ -2116,10 +2188,37 @@ inline Val TypeCheck::CheckBinaryResult(Binary *b, Val &lv, Val &rv, const FlowM
             auto othernode = lv.isnull ? b->right : b->left;
             auto &other = lv.isnull ? rt : lt;
             auto oid = Is<Ident>(othernode);
-            auto narrowedopt = oid && oid->vdef && IsOptional(oid->vdef->type);
-            if (!IsOptional(other) && !narrowedopt && !(lv.isnull && rv.isnull))
+            auto narrowedopt = oid && oid->vdef &&
+                               (IsOptional(oid->vdef->type) || IsIndexOpt(oid->vdef->type));
+            if (!IsOptional(other) && !IsIndexOpt(other) && !narrowedopt &&
+                !(lv.isnull && rv.isnull))
                 Error(b, cat("only optionals compare against null, not ",
                              TypeStr(other)));
+            // Lane comparisons use the operands' values directly, so the
+            // null must have its index width and all-ones representation.
+            auto t = narrowedopt ? oid->vdef->type : other;
+            if (IsIndexOpt(t)) {
+                auto null = lv.isnull ? b->left : b->right;
+                null->exprtype = t;
+                RetypeBranches(null, t);
+            }
+            return v;
+        }
+        // An optional index equals an index of its array, or another
+        // optional one: null equals only null (§3.11).
+        if (IsIndexOpt(lt) || IsIndexOpt(rt)) {
+            auto l = LoadType(b->left->exprtype), r = LoadType(b->right->exprtype);
+            if (!IsIndexT(l) || !IsIndexT(r) || l->ix->arr != r->ix->arr ||
+                l->ix->upto || r->ix->upto ||
+                (l->ix->opt && r->ix->opt && l->intstorage != r->intstorage))
+                Error(b, cat("cannot compare ", TypeStr(l), " with ", TypeStr(r),
+                             ": an optional index equals only null, or an index of the same "
+                             "array (§3.11)"));
+            // Comparison runs at the operands' common width. Even a wider
+            // index of this array cannot equal the optional's null.
+            if (l->intstorage != r->intstorage)
+                RetypeOperands(b->left, b->right, lv, rv,
+                               ast.NoIndex(ImplicitInt(l->intstorage, r->intstorage) ? r : l));
             return v;
         }
         if (!numeric(lt) || !numeric(rt)) {
@@ -2578,9 +2677,8 @@ inline bool TypeCheck::Converts(const Val &v, TypeExpr *t) {
     auto vt = LoadType(v.type);
     if (t->kind == TY_INT) {
         if (vt->kind != TY_INT) return false;
-        if (t->ix)
-            return vt->ix && vt->ix->arr == t->ix->arr && (t->ix->upto || !vt->ix->upto) &&
-                   ImplicitInt(vt->intstorage, t->intstorage);
+        if (t->ix) return IndexFits(vt, t);
+        if (IsIndexOpt(vt)) return false;
         if (vt->intstorage == t->intstorage) return true;
         if (v.ck == CK_INT || (v.litint && t->intstorage != IS_VARINT))
             return v.litint ? ConstsFit(v, t->intstorage)
@@ -2589,7 +2687,7 @@ inline bool TypeCheck::Converts(const Val &v, TypeExpr *t) {
         return ImplicitInt(vt->intstorage, t->intstorage);
     }
     if (t->kind != TY_FLT) return false;
-    if (vt->kind == TY_INT) return true;
+    if (vt->kind == TY_INT) return !IsIndexOpt(vt);
     if (vt->kind != TY_FLT) return false;
     return vt->fltstorage == t->fltstorage || (IsF32(t) ? LitFloat(v) : IsF32(vt));
 }
@@ -3414,6 +3512,7 @@ inline TypeCheck::LitDeep TypeCheck::CheckInits(StructLit *sl, vector<Field> &fi
                 fi.val = fields[i].defaultval->Clone(ast);
                 fi.fromdefault = true;
             } else if (IsOptional(ftypes[i])) continue;
+            else if (IsIndexOpt(ftypes[i])) fi.val = ast.New<NullLit>(sl->line);
             else if (sl->defaultall) {
                 string why;
                 if (!HasDefault(ftypes[i], why))

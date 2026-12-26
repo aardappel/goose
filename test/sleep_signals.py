@@ -2,8 +2,8 @@
 shared library sends the sleeping thread SIGUSR1 every 2 ms, with a handler
 installed, which ends a nanosleep early (EINTR) whatever SA_RESTART says, as
 a profiler's SIGPROF or a SIGCHLD handler does. The sleep must last the
-300 ms asked for, built and under the JIT, while the handler runs many times
-on the sleeping thread."""
+300 ms asked for, built and under the JIT, while the handler runs on
+the sleeping thread."""
 import os
 import subprocess
 import tempfile
@@ -112,7 +112,8 @@ def check_sleep_signals(exe, cc, base, *, jit):
             if code != 0 or len(words) != 2:
                 raise RuntimeError(f"sleep signals: the {how} program exit {code}:\n{out}{err}")
             slept, handled = int(words[0]), int(words[1])
-            # Over 300 ms the ticker sends about 150; a loaded machine fewer.
-            if slept < 300 or handled < 20:
+            # Over 300 ms the ticker sends about 150, a loaded machine far
+            # fewer. One is enough to end a sleep that isn't resumed.
+            if slept < 300 or handled < 1:
                 raise RuntimeError(f"sleep signals: the {how} program's sleep_ms(300) lasted "
                                    f"{slept} ms, through {handled} signals")

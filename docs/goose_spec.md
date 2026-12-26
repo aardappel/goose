@@ -1191,7 +1191,11 @@ var edges: NodeId[>..] = [];
 * **Loops.** `for i in lo..hi` whose bounds are both of index or bound types
   of one array `a` gives `i` the index type of `a` at their joined width,
   since `lo <= i < hi <= a.len`. A count loop `for i in n` with n of an
-  index or bound type does the same.
+  index or bound type does the same. A counter declared with an index or
+  bound type must fit both its width and the domain of its array, even
+  when the exclusive end is one past the largest integer of that width.
+  The same holds for the index binder in an element loop. Neither counter
+  can have an optional index type.
 * **As a number.** A value converts implicitly to its plain integer type,
   and from there as that type does (§6.3). Operators compute with the plain
   value, so `w + 1`, `w << 3`, `-w` and `w & m` are plain integers.
@@ -1206,9 +1210,41 @@ var edges: NodeId[>..] = [];
   or slice to index-typed storage is `(u32 in a)&` or `(u32 in a)[:]`,
   never a `u32&` or `u32[:]`, which could write any `u32`. A type argument
   may be an index type, and each instantiation is checked with it (§7.7).
-* **No default.** An index type has no default value: `default<T>()`, a
-  literal's `..`, a field default and a global without an initializer all
-  need one, and an empty array has no index at all.
+* **No default.** An index or bound type has no default value:
+  `default<T>()`, a literal's `..`, a field default and a global without an
+  initializer all need one, and an empty array has no index at all.
+* **An index or null.** An *optional index type* `uN in? a` holds an index of
+  `a` or `null`. It is a value, unlike `T?` (§3.8): `NodeId?` is still an
+  optional reference to a `NodeId`.
+  * *Null* is the highest value of `uN`, so an index has the same bits in
+    both types. No index may have that value: a fixed-size `a` has at most
+    2^N − 1 elements, and a grow-only `a` takes `u32` or `u64`. For `u32` it
+    is also an error, when the C is compiled, if `--stack-reserve` gives
+    `a` room for 2^32 elements.
+  * *Making one.* `uN in a` converts to it implicitly, at the same or a
+    wider width, and so does `null`. `x as (uN in? a)` checks `x < a.len`.
+    Two widths of `uN in? a` do not convert into each other. The default is
+    `null`, also for a struct field that a literal leaves out.
+  * *Tests.* `if m`, `while m`, `guard m`, `assert(m)`, `!m`, `m == null`
+    and `m != null` narrow a local or parameter `m` as they do a `T?`
+    (§3.8): where it is known not to be null, reading it gives a value of
+    `uN in a`. Assigning an index narrows it too, and any other assignment
+    ends the narrowing. A field, an element, a global and a variable behind
+    a reference are not narrowed; bind them to a local. Neither is a
+    variable that a writable reference has been made to, and making one
+    after a use that relied on a test is an error.
+  * *Without a test*, `m as (uN in a)` converts, and aborts on null, which
+    is at least the length, as on an index past the end. The message shows
+    the sentinel as an `i64` (`-1` for `u64`). Any other use of a value
+    that may be null, as a number,
+    an index, a bound or an operand, is an error.
+  * `==` and `!=` compare two optional indices of one array and width,
+    or one with an index of that array of any width. Null equals only
+    null. `.==` does not take one.
+  * It prints as the index, or as `null`. `from_bytes` accepts a null or an
+    index in range. What this section says of an index type's array never
+    shrinking, of references and slices, of generics, and of what stays out
+    holds for it too.
 * **Never shrunk.** An array an index or bound type names is never shrunk:
   `pop`, `pop_n`, `resize`, `clear` and a whole assignment of a resizable
   one are errors anywhere, directly or through a reference parameter, as is
@@ -1418,10 +1454,10 @@ Literal forms usable in any construction context:
   them, so an invariant that a declaration encodes as a default survives
   being filled in by generic code (a `sum`'s accumulator, a hash table's
   empty slots). A type that contains a non-optional reference without a
-  declared default has no default value, and `default<T>()` for it is a
-  compile error. (The zero value a missed `qpoll` or `qget<T>(ms)` yields,
-  §11.2, is all zeros; the two agree except where a field declares a
-  non-zero default.) A type that is not fixed-size has a default value too.
+  declared default, an ADT in its variant 0, has no default value, and
+  `default<T>()` for it is a compile error. (The zero value a missed
+  `qpoll` or `qget<T>(ms)` yields, §11.2, is all zeros; the two agree
+  except where a field declares a non-zero default.) A type that is not fixed-size has a default value too.
   A literal's `..` gives that default value to a field, but `default<T>()`
   does not provide it. An array other than a fixed one is empty (`[]`; a
   `T[..]` then has no capacity), a `varint` is 0, and a struct, a variant or
@@ -3616,8 +3652,10 @@ neither a pointee of its parameters nor a global, and performs no input or
 output. The implementation trusts the declaration and uses it where an
 effect would be observable, in the body of a `par for` (§11.3); `pure` is
 an error on a function with a body, whose effects the implementation
-infers. It is a contextual keyword, a name anywhere but directly before
-an extern's `fn`. A call compiles to a direct C call with no
+infers. It may also make one call of two with the same arguments and no
+write between them, and none of one whose result is unused, as a C compiler
+does that is told the function is pure. It is a contextual keyword, a name
+anywhere but directly before an extern's `fn`. A call compiles to a direct C call with no
 calling-convention extras, and a prototype is emitted from the declaration
 unless the runtime declares the symbol (the `os` library's `gs_os_*`
 functions, declared in `src/runtime/runtime_ext.h` and defined in
@@ -4728,9 +4766,12 @@ convention: Appendix C.
 
 ### 10.5 Bounds-check elimination
 
-The index and slice checks of §9.3 are the only abort that the compiler
-routinely proves unnecessary, so the analysis that removes them is part of
-the compilation model rather than an implementation detail. It runs over
+The index and slice checks of §9.3 are the abort that a program meets
+most, so the analysis that removes them is part of
+the compilation model rather than an implementation detail. It removes the
+other checks of §9.3 where the same facts decide them: an `assert` whose
+condition they prove, a `pop`, `pop_n` or `resize` in range, a `push` or
+`append` that fits a limited array, a division by a positive divisor. It runs over
 each specialization after optimization, and it is required only to be
 *sound*: every check it removes is one that could not have aborted, and a
 check it fails to prove unnecessary stays in the program. Nothing about a
@@ -5802,7 +5843,7 @@ globaldecl  := ("reusable" ("[" "]")?)? ("let" | "var" | "const") declname (":" 
 type        := "linear"? "const"? (prim | qname tyargs? | "(" type ")") postfix*   // linear: §5.5
              | "const"? indextype                // no postfix (§3.11)
                                                  // const: the first & or [:] (§9.5)
-indextype   := ("u8"|"u16"|"u32"|"u64") ("in" | "upto") qname
+indextype   := ("u8"|"u16"|"u32"|"u64") ("in" ["?"] | "upto") qname
                                                  // parenthesized as a for binder's type
 prim        := "bool"|"varint"|"i8"|…|"u64"|"f32"|"f64"
              | "fn" ( "(" types? ")" ("->" (type | "(" types ")"))? )?

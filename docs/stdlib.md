@@ -689,6 +689,10 @@ owner.insert(7, cells[4]);       // cells[3] is unchanged, and c still refers to
 if c { c.v += 1; }
 ```
 
+The default of an enum is its first variant, so an enum value declares one
+that has a default first: `enum Option<T> { None, Some { v: T } }` works for
+any fixed-size `T`, while with `Some` first `Option<Cell&>` has no default.
+
 ## deque
 
 `import deque;` provides a double-ended queue. Use it for a worklist, sliding

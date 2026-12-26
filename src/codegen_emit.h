@@ -757,7 +757,7 @@ inline void CodeGen::EmitSpec(FnSpec *sp, bool er) {
     }
     if (!termjump) {
         if (curinfo->cret >= 0) {
-            L("GS_UNREACHABLE(", LocArgs(sp->sf->line), ");");
+            L("GS_UNREACHABLE(", DebugLocArgs(sp->sf->line), ");");
             auto d = T();
             L(CT(sp->rets[curinfo->cret]), " ", d, " = {0};");
             L("return ", d, ";");
@@ -850,6 +850,10 @@ inline bool CodeGen::StaticInitX(Node *n, TypeExpr *t, string &out, int64_t budg
                 if (at && IsArrayKind(at, A_FIXED))
                     return StaticInitX(c->child, ast.NoIndex(c->totype), out, budget);
                 return false;
+            }
+            if (Is<NullLit>(n) && IsIndexOpt(t)) {
+                out = IndexNullX(t);
+                return true;
             }
             auto i = Is<IntLit>(n);
             if (!i || t->intstorage == IS_VARINT) return false;
@@ -1049,6 +1053,7 @@ inline void CodeGen::EmitGlobalInit() {
     cscopes.clear();
     stackown[nullptr] = std::max(stackown[nullptr], stkmax);
     auto decls = HoistAggregateDecls(body);
+    EmitIndexOptLimits(code);
     Append(code, "static void gs_init_globals(void) {\n");
     code += decls;
     code += body;
@@ -1063,9 +1068,31 @@ inline void CodeGen::EmitGlobalInit() {
 // (at most, for a bound) the length of the array t names (§3.11).
 inline string CodeGen::IndexTypeCheck(const string &x, TypeExpr *t, Line ln) {
     auto n = GlobalLenLv(t->ix->arr);
-    if (!t->ix->upto) return cat("GS_IDX(", x, ", ", n, ", ", LocArgs(ln), ")");
+    if (!t->ix->upto) return cat("GS_IDX(", x, ", ", n, ", ", LocArgs(ln, AB_CONVERSION), ")");
     return cat("((uint64_t)(", x, ") <= (uint64_t)(", n, ") ? (", x, ") : (gs_idxfail((int64_t)(",
-               x, "), (", n, "), ", LocArgs(ln), "), (int64_t)0))");
+               x, "), (", n, "), ", LocArgs(ln, AB_CONVERSION), "), (int64_t)0))");
+}
+
+// The null of optional index type t (§3.11).
+inline string CodeGen::IndexNullX(TypeExpr *t) {
+    return cat("((", IntCT(t->intstorage), ")", IndexNull(t->intstorage), "ull)");
+}
+
+// A `u32 in? a` of a grow-only array names every element a may have only
+// while a's stack has no room for 2^32 of them. The reservation is the C
+// preprocessor's to know (EmitRelRangeCheck).
+inline void CodeGen::EmitIndexOptLimits(string &out) {
+    set<VarDef *> seen;
+    for (auto t : ast.alltypes) {
+        if (!IsIndexOpt(t) || t->intstorage != IS_U32 || !t->ix->arr) continue;
+        auto at = t->ix->arr->type;
+        if (!at || !IsArrayKind(at, A_GROW) || !seen.insert(t->ix->arr).second) continue;
+        auto size = std::max<int64_t>(FixedSize(at->arr->sub), 1);
+        Append(out, "#if GS_STACK_RESERVE / ", size, " > 0xffffffffull\n#error \"u32 in? ",
+               t->ix->arr->name, " has no value left for null: ", t->ix->arr->name,
+               " may grow past 2^32 - 1 elements in a stack of GS_STACK_RESERVE bytes; make it "
+               "a u64 in? (goose_spec.md 3.11)\"\n#endif\n");
+    }
 }
 
 // A resizable global's receiving lvalue: its header's count, or the
@@ -1424,7 +1451,7 @@ inline CodeGen::ChunkScope::ChunkScope(CodeGen &_cg, ForLoop *x, const string &l
                 auto av = cg.ArrayView(cg.RecvLoc(an[0]));
                 auto bv = cg.ArrayView(cg.RecvLoc(an[1]));
                 cg.L("gs_chunk_bounds(", av.len, ", (const gs_i64 *)(", bv.elems, "), ", bv.len,
-                     ", ", cg.LocArgs(c->line), ");");
+                     ", ", cg.LocArgs(c->line, AB_CHUNK), ");");
                 return;
             }
         }
@@ -1575,10 +1602,10 @@ inline void CodeGen::GenParFork(ForLoop *x) {
     if (ints) {
         chunks = T();
         if (parloop) {
-            L("#if GS_PAR");
-            L("int64_t ", chunks, " = gs_par_chunks(", flo, ", ", fhi, ");");
-            L("#else");
+            // One declaration, as -g gathers those at the top of the function.
             L("int64_t ", chunks, " = 1;");
+            L("#if GS_PAR");
+            L(chunks, " = gs_par_chunks(", flo, ", ", fhi, ");");
             L("#endif");
         } else {
             L("int64_t ", chunks, " = 1;");
@@ -1685,11 +1712,12 @@ inline void CodeGen::EmitParBody(ParLoop &pl) {
         L("int64_t gs_r = (int64_t)(gs_n % gs_nb);");
         L("int64_t gs_s = (int64_t)(gs_base + gs_b * gs_q + (gs_b < gs_r ? gs_b : gs_r));");
         L("int64_t gs_e = gs_s + gs_q + (gs_b < gs_r ? 1 : 0);");
+        L("int gs_j;");
         for (size_t r = 0; r < x->reductions.size(); r++) {
             auto [vd, op] = x->reductions[r];
             if (vd->type->kind != TY_FLT) continue;
             L(CT(vd->type), " gs_lane", r, "[GS_RED_LANES];");
-            L("for (int gs_j = 0; gs_j < GS_RED_LANES; gs_j++) gs_lane", r, "[gs_j] = ",
+            L("for (gs_j = 0; gs_j < GS_RED_LANES; gs_j++) gs_lane", r, "[gs_j] = ",
               ReduceIdentity(op, vd->type), ";");
         }
         L("for (int64_t gs_i0 = gs_s; gs_i0 < gs_e;) {");
@@ -1800,7 +1828,7 @@ inline void CodeGen::EmitParBody(ParLoop &pl) {
             // The lanes fold in lane order.
             auto fold = ReduceFold(op, vd->type, cat("gs_blk", r, "[gs_b]"), cat("gs_lane", r, "[gs_j]"),
                                    x->line);
-            L("for (int gs_j = 0; gs_j < GS_RED_LANES; gs_j++) gs_blk", r, "[gs_b] = (",
+            L("for (gs_j = 0; gs_j < GS_RED_LANES; gs_j++) gs_blk", r, "[gs_b] = (",
               CT(vd->type), ")(", fold, ");");
         }
         ind--;

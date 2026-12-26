@@ -430,7 +430,8 @@ inline bool BuildCMakePart(const Ast &ast, int pkg, const Builder &b, bool wantj
             rsp += "\"\n";
         }
     }
-    if (!WriteFileIfChanged(out.rsp, rsp)) throw CompileError { cat("cannot write ", out.rsp) };
+    if (!WriteFileIfChanged(out.rsp, ResponseFileText(rsp, b.tc.style)))
+        throw CompileError { cat("cannot write ", out.rsp) };
     return true;
 }
 
@@ -689,7 +690,7 @@ inline bool BuildNativePart(const Ast &ast, int pkg, const string &rootfile,
     string rsp;
     for (auto &o : objects) Append(rsp, "\"", o, "\"\n");
     for (auto &l : libs) Append(rsp, l, "\n");
-    if (!b.opts.dryrun && !WriteFileIfChanged(out.rsp, rsp))
+    if (!b.opts.dryrun && !WriteFileIfChanged(out.rsp, ResponseFileText(rsp, b.tc.style)))
         throw CompileError { cat("cannot write ", out.rsp) };
     if (wantjit) {
         auto symsrc = cat(dir, "/goose_symbols.c");

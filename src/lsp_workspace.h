@@ -224,6 +224,7 @@ struct Workspace {
 
     void Open(const string &uri, const string &text) {
         auto path = PathOfUri(uri);
+        if (path.empty()) return;
         auto canon = CanonicalPath(path);
         auto key = PathKey(path);
         open[key] = Document { canon, text };
@@ -260,7 +261,7 @@ struct Workspace {
     // whole file.
     void ChangeEdits(const string &uri, const Json &changes) {
         if (changes.kind != Json::ARRAY || changes.arr.empty()) return;
-        auto key = PathKey(PathOfUri(uri));
+        auto key = PathKeyOfUri(uri);
         auto it = open.find(key);
         if (it == open.end()) return;
         auto changed = false;
@@ -281,6 +282,7 @@ struct Workspace {
 
     void Close(const string &uri) {
         auto path = PathOfUri(uri);
+        if (path.empty()) return;
         auto key = PathKey(path);
         open.erase(key);
         if (auto r = FindRoot(key); r && !r->configured) RemoveRoot(r);

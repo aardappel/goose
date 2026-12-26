@@ -72,7 +72,7 @@ single translation unit, included in the order the driver lists them.
 | Resolve | `resolve.h` (`ResolveTypeNames`) | type names as written | struct/enum/generic kinds, aliases substituted away |
 | Typecheck | `typecheck*.h` (`TypeCheckProgram`) | the `Ast` | one `FnSpec` per specialization with a cloned, annotated body; `StructInst`/`EnumInst`; `VarDef`s; the store record; every diagnostic of §3--§11; the shader blobs `embed_shader` compiles (`gfx.h`, `shaderc.c`) |
 | Optimize | `optimize.h`, `optimize_basecase.h`, `optimize_tre.h`, `optimize_loops.h`, `optimize_reassoc.h` (`Optimizer`) | live specializations | bodies rewritten in place (inlined, folded, loops), liveness and use counts, loop shapes (`ForLoop::stripk`, `sumred`, `While::countdown`) |
-| BCE | `bce.h` (`BCE::RunAll`) | live specializations | `Index::nobc`, `SliceExpr::nobc`, `Call::nobc` (a `pop`), `ForLoop::fixedlen` and `lenbound`, per-loop `hoistrefs` and `hoistfields` |
+| BCE | `bce.h` (`BCE::RunAll`) | live specializations | `Index::nobc`, `SliceExpr::nobc`, `Call::nobc` (the other checks a builtin makes), `ForLoop::fixedlen` and `lenbound`, per-loop `hoistrefs` and `hoistfields`, `ForLoop::indep` (`loopdep.h`) |
 | Codegen | `codegen*.h` (`CodeGen`) | live specializations, globals | one C file, with `src/runtime/` (or the part of it that a program's unit holds) around it, and one C function for each group of specializations whose C is the same (§6.15) |
 | JIT | `jit.h` | the C text | the program run in-process through libtcc, when no `-o` was given |
 
@@ -219,7 +219,9 @@ their whitespace) and parses both (the same `Ast::Dump` and `DumpDocs`).
 | `--stack-reserve size` | the address space reserved per data stack, written as `-DGS_STACK_RESERVE` (K/M/G/T suffixes; at least 64 KB, at most 2^48) |
 | `--no-bce` | skip bounds-check elimination (this also loses the loop-view hoist, §6.10, and the restated array loops that need BCE's facts, §6.12) |
 | `--bce-test` | verify `// bce:elide` / `// bce:keep` annotations in the sources |
-| `--bce-lines` | print elided/kept counts per source line |
+| `--bce-lines` | print elided/kept counts per source line, and for each `for` loop whether its iterations are independent or why not |
+| `--reverse-independent` | test §5.13 by reversing independent count, range and fixed-size element loops (`ForLoop::backwards`) |
+| `--claims`, `--claims-json` | print the report of §5.14 on every function of the program. With `--check` the backend still finds the aborts only codegen knows, and writes no C |
 | `--unsafe-no-rf-check` | omit the `return from` discriminant checks after calls: a measurement aid, unsound |
 | `--no-copy-elision` | give every PtrAbi argument and result a copy of its own: no fresh destinations, hand-overs or lending (`CodeGen::noelide`), the reference `test/copy_elision.py` compares against |
 | `-o out.c`, `--jit`, `--header`, `-D`, `--include`, `--stdlib`, `--` | output file, in-process run, a C API header for the exports (which builds the C without a `main`, for a C host), a define written into the generated C, a user header, the stdlib directory, program arguments |
@@ -400,7 +402,8 @@ standard-library search order in `StdlibDirs` is `--stdlib`,
 `GOOSE_STDLIB`, `stdlib/` beside the executable and up to three
 ancestors, then `stdlib/` in the working directory. The candidate relative
 to the root file is tried before all of these; after it, the first
-candidate that exists is used.
+candidate that exists is used. The list ends at the first directory that
+holds `std.goose`.
 
 **Positions and diagnostics.** Every node, type expression and declaration
 records where it starts (`Line`: the file, the 1-based line and the 1-based
@@ -3777,6 +3780,30 @@ bounds-check pass set `AsCast::nobc`. The optimizer folds no such
 conversion, and `DivisorKey` and `Speculatable` treat one as the check it
 is.
 
+An optional index type (`TypeIndex::opt`, `IsIndexOpt`) is a third kind of the
+same type, whose null is the storage's highest value (`IndexNull`), so an index
+is stored into one as it is. `ValidateIndexType` keeps that value from being an
+index: it bounds a fixed-size array's length and a grow-only array's width, and
+`EmitIndexOptLimits` compares `GS_STACK_RESERVE` with the element size in the C
+for a `u32`. In the checker:
+
+* `Operand` rejects one instead of stripping it, except for `==` and `!=`, and
+  `FitsPlain` and `Converts` give it no plain integer (`OptIndexError`).
+  `IndexFits` says which index types convert into which.
+* A place that asks for a truth value (`CheckCond`, `!`) rewrites `m` to
+  `m != null` (`TestOptIndex`), so that the passes after it see an ordinary
+  comparison. `NullLit`'s `exprtype` is the optional type where it adapts to one.
+* `NarrowIndex` sets `VarDef::narrowed` to the plain index type, and `Ident`
+  then gives a value of that type, not storage. `Val::someindex` marks an
+  index stored as an optional one, which narrows the variable assigned.
+* A wrong narrowing would be an unchecked access. `VarDef::refwrite`, the first
+  writable reference made to a variable, therefore turns narrowing off for it,
+  and `VarDef::narrowuse`, a read that relied on a test, makes such a
+  reference an error (`NoteWritableRef`), which covers a loop's later
+  iterations and closures. A nested function that assigns one is in
+  `reboundoptionals`, and one that reads it narrowed in its specialization's
+  `narrowedenv`, as for a `T?`.
+
 `checkfree` (spec §7.14) is a parse-time flag on `SFunction`, inherited by
 nested functions. The typechecker does nothing else with it: what runs
 inside a `checkfree` function, its callees and blocks included, is judged
@@ -4822,7 +4849,9 @@ These invalidate facts:
   (`GrowShrinkKill`). A refill is a limited array's growth or a pool's
   allocation: both store elements into slots that a reference kept across
   a shrink or a free may still name, and such a slot stays a value of the
-  element type. A resizable array never shrinks while a reference into it
+  element type. Stored references can now lead to different arrays, so
+  `RefSlotWriteKill` discards facts reached through them. A resizable
+  array never shrinks while a reference into it
   lives, so its growth fills fresh slots only;
 * a repeated declaration inside a loop;
 * a call.
@@ -4878,9 +4907,7 @@ side of `&&` for a true condition, of `||` for a false one. An `if` and a
 `while` read both outcomes before they walk a branch or a body, whose writes
 would advance the generation that the operands' terms are good for.
 
-A completed `pop` proves the old length was at least one, and a `pop` where the facts already put the length at one or
-more loses its emptiness check (`Call::nobc`), as after
-`if s.len != 0 { s.pop() }`. A completed `pop_n(n)` proves `0 <= n <= old length`
+A completed `pop` proves the old length was at least one. A completed `pop_n(n)` proves `0 <= n <= old length`
 (`CheckedFacts`), and a constant `n` steps the length down exactly. A
 `resize` states the new length when the count's term survived the
 evaluation of the fill value. Neither `pop_n` nor `resize` states anything
@@ -5003,11 +5030,14 @@ case both for wrapping and for `v <= len(P)`. Otherwise a unit step states
 **Effects.** `ComputeEffects` summarizes every live specialization, to a
 fixpoint over the call graph. The summary lists the storage that the body
 may resize or overwrite beyond its own locals, and the integers it may
-write. Storage reached through a reference parameter's class is listed by
+write. Storage that it can only grow (a `push` or `append`, or a call that
+only grows it) is in lists of its own (`grown`, `grownvars`): at the call
+it takes the bump a `push` there takes (`KillArgStorage` with `grow`), so a
+bound on an index outlasts it. Storage reached through a reference parameter's class is listed by
 parameter index, and globals and captured locals are listed by variable. A
 write that the walk cannot attribute makes the summary opaque. An
 `extern fn` may resize or write whatever it is handed by reference, and
-nothing else. `CallKills` then kills exactly the places those effects name,
+nothing else; an `extern pure fn` does neither. `CallKills` then kills exactly the places those effects name,
 at the arguments bound to them, so a length fact survives a call to a
 kernel that only reads and writes elements. No callee resizes a slice
 argument or a reference to one (`KillSliceArg`). Through the reference, the
@@ -5064,6 +5094,22 @@ where either arm's check would have. The arms' addresses are then
 unchecked, which lets the C compiler turn the two stores into one store of
 a select (the merge step
 `if a[i] <= b[j] { out[k] = a[i]; ... } else { out[k] = b[j]; ... }`).
+
+The other aborts are judged by the same facts where the operation is walked
+(`JudgeAbort`), and codegen leaves out the test of one that is proven
+(`Call::nobc`): an `assert` whose condition, made of comparisons of terms,
+holds already (`CondProven`; a condition with an effect or a call is still
+evaluated); a `pop` of an array with an element; a `pop_n` or `resize` whose
+count is in range; a `push`, `append` or `resize` that stays within a
+limited array's capacity (`RoomFor`, `WithinCap`). A divisor at least 1
+sets `Binary::nonneg` where the dividend allows it (below), and otherwise
+`Binary::posdiv`, which only the report reads. `--stats` counts these
+apart from the index and slice checks.
+
+When `CondProven` tries the right operand of a short-circuit expression
+that may have skipped it, `TemporaryFacts` restores the flow and discards
+the terms derived by that query. A successful remainder, for instance,
+only proves its divisor nonzero on paths that evaluated it.
 
 ### 5.10 What else the pass decides
 
@@ -5144,6 +5190,9 @@ A `u64` of an index type is a base, since it is below a length. So every
 write of one kills it, as it does any other integer variable
 (`IntBaseVar`): an assignment, a callee's write to it through a reference or
 as a global, or a write through a reference that may name it.
+An optional index type gives no fact of its own. Where its variable is read
+narrowed, the read has the index type, and `NarrowedIndexTerm` states what that
+says of the variable's own base.
 `JudgeIndexCast` judges a conversion into an index type as `a[x]` would be
 judged, sets `AsCast::nobc`, and states the completed check's facts.
 
@@ -5184,6 +5233,72 @@ read out of a field or element stays unproven until re-established (only
 variables and lengths are bases, though a narrow type still bounds such a
 value). So does a value through a call without a summary, and anything
 after a shrink.
+
+### 5.13 Loops with independent iterations
+
+`LoopDeps` (`loopdep.h`) judges every `for` loop that is not marked `par` or
+`simd` in the judging walk, and sets `ForLoop::indep` where no iteration can
+write what another reads or writes. Codegen then puts `GS_INDEP_LOOP` before
+the C loop: `ivdep` under MSVC and GCC, and nothing under clang, whose one
+pragma for it also overrides its cost model, and under TinyCC. MSVC
+vectorizes a loop over arrays behind pointers only when told this
+(`bench/goose/blur.goose` runs 2.1x faster); clang tests for overlap at run
+time by itself.
+
+The body is a whitelist: accesses to elements and fields, scalar locals,
+arithmetic, `if`. Any other node refuses the loop with a reason, as does a
+write to a variable that outlives an iteration. Each access is a path from a
+variable, each index in it `k * counter + invariant terms + c`
+(`Lin`). For every store and every other access, one of these must hold:
+
+* the paths come from one variable and are told apart by a field or by an
+  index (`PathsApart`): equal `k` and invariant terms, with a difference in
+  `c` that no two iterations bridge, or none. `IndicesApart` also rules
+  out collisions when multiplication wraps modulo 2^64.
+* the variables own or were handed distinct storage (`StorageApart`), by
+  their exact roots (`UltOf`) or by parameter classes that no call binds to
+  one array (`ClassesApart`);
+* the scalars accessed have different types. The type is that of the storage
+  (`StoredType`): a node's `exprtype` may already be the wider type the
+  value is used at.
+
+A slice or reference local of an inlined body stands for what it was
+initialized with (`boundviews`), so `UltOf` reaches the caller's array.
+A reference to a slice slot (`T[:]&`) identifies the holder of that
+slot. The slice stored there can view an unrelated array, so `UltOf`
+leaves the underlying storage unknown.
+
+`bench/indep_fuzz.py` tests this: random kernels run as they are, reversed
+(`--reverse-independent`) and with `--no-bce`, and with `--cc msvc` through a
+C compiler that acts on the pragma. The suite runs
+`test/optimizer/loop_indep.goose` reversed at each level.
+
+### 5.14 The report on each function
+
+`goose check --claims` prints what the pass found (`claims.h`,
+`expected/claims_report.txt` for what it looks like). `Claims` walks every
+live body after codegen and merges the copies of a function by source
+position, so a check is proven where it is in every specialization and every
+inlined copy. `BCE::explain` makes the pass keep the reason for each kept
+bounds check (`whys`), the text a `checkfree` error gives.
+
+Two parts come from elsewhere. The checks no node is known to make (a
+relative reference's offset, a coroutine resumed once too often, a builtin's
+own) are the places where codegen emitted an abort a release build has
+(`CodeGen::LocArgs` notes them in `abortlines`; `DebugLocArgs` is for the
+others), and a new kind of abort therefore shows as `other` rather than not
+at all. The calls are those the typechecker propagated effects over
+(`FnSpec::callees`), since the optimizer leaves nothing of a call it
+unwrapped to an expression. They are followed by specialization: a function
+that takes a block reaches something else in each. `FnSpec::blocks` records
+the blocks a specialization runs, including forwarded ones. A check in a
+block counts at its source and as a possible abort for the functions that
+run it. A field default's source span lies outside its user. When copying
+an expression, `Inliner::Cp` keeps the first specialization's id in
+`Line::inlinedspec`. This identifies the user even when the optimizer
+unwraps the entire call to a single expression. `Claims::At` and
+`CodeGen::MayAbort` use it for checks outside a function's source span,
+falling back to the enclosing body for code that was never inlined.
 
 ---
 
@@ -6064,7 +6179,11 @@ memory load.
 **Tops.** Where the function grows a stack that it can name, it keeps that
 stack's top in a local. The local is synchronized with memory only where
 something else can observe it: it is flushed before and reloaded after
-calls that can reach the stack, and flushed at every exit. What a call
+calls that can reach the stack, and stored at every exit and before a
+`from_bytes` verifier that reads a named array's count. A flush makes
+memory the truth until its reload, so the two always come in pairs; a store
+(`MarkStore`) leaves the local in force, for code that changes nothing it
+reads there or that does not come back. What a call
 reaches (`SyncReach`) is the argument text, the callee's globals' stacks,
 and the stack each reference argument carries, where the argument's
 expression says which stack that is (`HandedStacks`). That is the case for
@@ -7020,9 +7139,11 @@ A marked loop (spec §11.3, `ForLoop::par`) is checked by the rules in
   `CollectSpecs` propagates stack requirements through the optimized call
   graph. These include by-value loop binders and fixed locals larger than
   `NATIVE_VALUE_LIMIT`. Naming a captured resizable only addresses it, so an
-  `Ident` in a par body does not make it `needssp`. A loop that needs
-  outlining must be in a function body. In a global initializer, call a
-  function that contains the loop.
+  `Ident` in a par body does not make it `needssp`. Nor does an `Ident` or a
+  `Dot` in any function where only a part of it is read (an index, a slice, a
+  field, a loop over it), so a par body can call a function that reads a
+  growable field. A loop that needs outlining must be in a function body.
+  In a global initializer, call a function that contains the loop.
   For an owned `chunk_at` with a captured array and a simple path to the
   bounds, `ChunkScope` emits one `gs_chunk_bounds` scan per array and
   partition before a nonempty loop. Checking only adjacent pairs as each
@@ -7642,7 +7763,13 @@ To help the compiler remove bounds checks:
 * Write image and matrix kernels using row slices, or use `y * W + x` with a
   length stated by the caller.
 
-* Use `--bce-lines` to find lines that retain checks.
+* Use `goose check --claims` to find the checks that stay and what each
+  lacks, and `--bce-lines` to compare two versions line by line.
+
+* Give stored ids an index type, with the struct that holds the arrays as a
+  global root ([reference](reference.md#a-context-whose-ids-need-no-checks)).
+  An id read out of an element carries no fact, and no `assert` at the entry
+  of a function restores one.
 
 On MSVC, a retained check in a hot loop prevents vectorization entirely: `blur`
 is 1.75x slower with its nine checks. On clang, the checks cost little; the

@@ -986,7 +986,6 @@ inline bool FormatFilesUnder(const string &dir, vector<string> &files) {
     filesystem::recursive_directory_iterator it(filesystem::path(dir), filesystem::directory_options::none, ec), end;
     if (ec) return false;
     for (; it != end; it.increment(ec)) {
-        if (ec) return false;
         auto &e = *it;
         auto name = e.path().filename().string();
         std::error_code ec2;
@@ -998,6 +997,8 @@ inline bool FormatFilesUnder(const string &dir, vector<string> &files) {
         }
         if (e.path().extension() == ".goose" && e.is_regular_file(ec2)) found.push_back(e.path().string());
     }
+    // A failed increment reaches the end iterator as well.
+    if (ec) return false;
     sort(found.begin(), found.end());
     files.insert(files.end(), found.begin(), found.end());
     return true;

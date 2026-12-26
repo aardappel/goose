@@ -232,7 +232,7 @@ inline string CodeGen::FixedDivX(const Division &dv, const string &l,
     // 128-bit products, and there the plain division is dead code, which
     // keeps its GS_DIVQ (C compiler bug workaround [clang-uniform-division])
     // out of a loop that clang would otherwise leave scalar for it.
-    auto fail = cat("(gs_divfail(", LocArgs(line), "), 0)");
+    auto fail = cat("(gs_divfail(", LocArgs(line, AB_DIVISION), "), 0)");
     auto slow = mg.zeronone   ? fail
                 : mg.u128none ? cat("(GS_HAVE_U128 ? ", fail, " : ", plain(), ")")
                               : plain();
@@ -497,7 +497,7 @@ inline bool CodeGen::Dupable(Node *n) {
 // them one at a time. The caller has checked that the iteration count is
 // fixed at entry.
 inline int CodeGen::BlockSize(ForLoop *f) {
-    if (f->par) return 0;   // One plain for, which the pragma precedes (SimdHead).
+    if (f->par || f->backwards) return 0;   // Marked and reversed loops need one plain for.
     if (!f->stripk && !f->sumred) return 0;
     if (!DupLocal(f->vdef) || !DupLocal(f->idxdef) || !Dupable(f->body)) return 0;
     return f->stripk ? f->stripk : SUMBLOCK;
@@ -1115,7 +1115,7 @@ inline void CodeGen::EmitNrvoFinish(const NrvoDest &nd) {
 
 inline void CodeGen::Epilogue(const string &retv) {
     EmitExitRestores(0);
-    MarkExitFlush();   // The caller and every later callee read stack tops from memory.
+    MarkStore();   // The caller and every later callee read stack tops from memory.
     for (auto &s : fdstsaves) L(s);
     L(retv.empty() ? "return;" : cat("return ", retv, ";"));
     termjump = true;
@@ -1128,7 +1128,7 @@ inline void CodeGen::PropagateReturn(const string &rfval) {
     propagating = true;
     EmitExitRestores(0);
     propagating = false;
-    MarkExitFlush();
+    MarkStore();
     for (auto &s : fdstsaves) L(s);
     if (!rfval.empty()) L("gs_rf = ", rfval, ";");
     if (curinfo->cret >= 0) {

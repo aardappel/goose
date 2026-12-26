@@ -1085,6 +1085,7 @@ inline void TypeCheck::NarrowCond(Node *cond, bool sense, bool linearonly) {
         if (t && t->kind == TY_REF && t->ref->optional && sense && !id->vdef->narrowed &&
             !linearonly)
             SetNarrowed(id->vdef, NarrowedRef(t, cond->line));
+        if (sense && !linearonly) NarrowIndex(id->vdef, cond->line);
         // A linear optional found null holds nothing: there is no obligation
         // left on this path.
         if (t && IsOptional(t) && !sense && id->vdef->linear && id->vdef->lin.state == LS_HELD) {
@@ -1186,7 +1187,9 @@ inline Val TypeCheck::MergeVals(const Val &a, bool areach, const Val &b, bool br
         Error(at, "cannot infer the element type of []: a [] branch takes none from the other "
                   "branches (§6.4)");
     int64_t alo, ahi, blo, bhi;
-    if (IntConsts(a, alo, ahi) && IntConsts(b, blo, bhi)) {
+    if (IsIndexOpt(a.type) || IsIndexOpt(b.type)) {
+        v.type = UnifyBranch(a.type, b.type, at, wantvalue);
+    } else if (IntConsts(a, alo, ahi) && IntConsts(b, blo, bhi)) {
         // The construct no longer says which named constants it holds.
         RelyOnNamed(a, at);
         RelyOnNamed(b, at);
@@ -1216,6 +1219,7 @@ inline Val TypeCheck::MergeVals(const Val &a, bool areach, const Val &b, bool br
         v.contents.Add(ContentsOf(b));
     }
     v.isnull = a.isnull && b.isnull;   // Both null: still a null, which names no root.
+    v.someindex = a.someindex && b.someindex;
     // Both []: still a [], which takes the array type it meets (§6.4).
     v.emptyarr = a.emptyarr && b.emptyarr;
     // Array literals of adaptable elements, of one type, adapt as one.
@@ -1438,7 +1442,8 @@ inline void TypeCheck::RetypeBranch(Node *&n, TypeExpr *t) {
     if (TypeEq(nt, t)) return;
     auto b = Is<Binary>(n);
     auto u = Is<Unary>(n);
-    if (IsIntT(nt) && t->kind == TY_FLT) ToFloat(n, nt, t);
+    if (Is<NullLit>(n) && IsIndexOpt(t)) n->exprtype = t;
+    else if (IsIntT(nt) && t->kind == TY_FLT) ToFloat(n, nt, t);
     else if (IsIntT(t) && ((b && b->flexint) || (u && u->flexint))) RetypeFlexInt(n, t);
     else if (IsIntT(nt) && IsIntT(t) && !ImplicitInt(nt->intstorage, t->intstorage))
         n->exprtype = t;
@@ -1607,6 +1612,7 @@ inline Val TypeCheck::CheckMatch(MatchExpr *m, TypeExpr *expected, bool wantvalu
     if (IsPlainRef(sv.type) && IsIntT(LoadType(sv.type->ref->sub))) sv = DecayRef(sv);
     m->scrutinee->exprtype = sv.type;
     auto st = sv.type;
+    if (IsIndexOpt(st)) OptIndexError(m->scrutinee, st);
     TypeExpr *enumtype = nullptr;
     if (st->kind == TY_REF) {
         if (st->ref->optional)
@@ -2057,12 +2063,18 @@ inline void TypeCheck::CheckFor(ForLoop *x) {
         if (!te) return nullptr;
         auto t = Subst(te);
         ValidateType(t, x->line, VT_LOCAL);
-        if (!IsIntT(t))
+        if (!IsIntT(t) || IsIndexOpt(t))
             Error(x, cat("a for loop's ", what, " takes an integer type, not ", TypeStr(t)));
         return t;
     };
     auto vartype = written(x->vartype, "binder");
     auto idxtype = written(x->idxtype, "index binder");
+    // A counter synthesized by the loop has no user-written conversion
+    // that establishes its index or bound type (§3.11).
+    auto covers = [&](TypeExpr *t, int64_t count) {
+        auto at = t->ix->arr->type;
+        return at && IsArrayKind(at, A_FIXED) && count <= ArraySize(at->arr) + t->ix->upto;
+    };
     // The end of a range, or a count, that is one past the binder's largest
     // value: a literal one, whose loop visits every value of a type narrower
     // than 64 bits with a counter of i64 (`for i: u8 in 0..256`). An end
@@ -2080,7 +2092,8 @@ inline void TypeCheck::CheckFor(ForLoop *x) {
         bool literal;
         set<VarDecl *> visiting;
         return !named && ConstIntValue(end, c, literal, visiting) && literal && !c.uns &&
-               c.ival == IntRange(vartype->intstorage).second + 1;
+               c.ival == IntRange(vartype->intstorage).second + 1 &&
+               (!IsIndexT(vartype) || covers(vartype, c.ival));
     };
     if (auto r = Is<RangeExpr>(x->iter)) {
         x->iterkind = IK_RANGE;
@@ -2131,6 +2144,7 @@ inline void TypeCheck::CheckFor(ForLoop *x) {
         }
         t = LoadType(t);
         RequireComplete(t, x->line);
+        if (IsIndexOpt(t)) OptIndexError(x->iter, t);
         if (IsIntT(t)) {
             x->iterkind = IK_COUNT;
             if (x->byref) Error(x, "cannot iterate an integer count by reference");
@@ -2217,6 +2231,10 @@ inline void TypeCheck::CheckFor(ForLoop *x) {
                              len == MAX_VALUE_SIZE ? string("2^48 - 1") : cat(len - 1),
                              ", which ", TypeStr(idxtype), " does not hold; bind the index as "
                              "an i64 and convert it with `as` (§6.5)"));
+            if (IsIndexT(idxtype) && !covers(idxtype, len) &&
+                !(IsArrayKind(t, A_GROW) && iterprov.Exact() && iterprov.Root() == idxtype->ix->arr))
+                Error(x, cat("the loop's index is not known to be a ", TypeStr(idxtype),
+                             "; bind it as an i64 and convert it with `as` (§3.11)"));
         }
     }
     if (idxtype && x->iterkind != IK_ARRAY && x->iterkind != IK_SLICE)
@@ -2413,6 +2431,7 @@ inline void TypeCheck::CheckBreak(Break *b) {
         exit.litfloat = LitFloat(v);
         exit.constfrom = v.constfrom;
         exit.isnull = v.isnull;
+        exit.someindex = v.someindex;
         exit.contents = v.contents;
         exit.holderset = v.holderset;
         exit.holderfrom = v.holderfrom;
@@ -3386,6 +3405,12 @@ inline void TypeCheck::CheckAssign(Assign *a) {
         }
         lv.var->assigned = lv.var->maybeassigned = true;
         KillNarrow(lv.var);
+        if (IsIndexOpt(target)) {
+            if (auto spec = CurRealFrame().spec; spec && lv.var->ownerspec != spec)
+                spec->record.reboundoptionals.insert(lv.var);
+            // As a rebind to a plain reference narrows an optional one.
+            if (v.someindex) NarrowIndex(lv.var, a->line);
+        }
         if (linearstore && lv.var->linear) {
             lv.var->lin = LinearFlow {};
             if (lv.var->type->lq && LinearEmptyable(lv.var->type) && HoldsNothing(a->rhs))
@@ -4143,6 +4168,7 @@ inline void TypeCheck::NoteOpaque() {
 inline void TypeCheck::PropagateEffects(FnSpec *callee) {
     auto sp = CurRealFrame().spec;
     if (!sp || !callee || callee == sp) return;
+    sp->callees.insert(callee);
     sp->effects |= callee->effects;
     sp->opaque = sp->opaque || callee->opaque;
     for (auto v : callee->outerwrites) {
