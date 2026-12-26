@@ -144,7 +144,7 @@ fn random() {
 // (or in a few lines of Python with 64-bit masks).
 fn random_helpers() {
     var r = rng { 1 };
-    var a: i64[8];
+    var a: i64[8] = [0; 8];
     for i in 8 { a[i] = r.rand_range(-10, 21); }
     // -8 -3 5 4 2 -8 -10 -7
     print(a[0], " ", a[1], " ", a[2], " ", a[3], " ", a[4], " ", a[5], " ", a[6], " ", a[7]);

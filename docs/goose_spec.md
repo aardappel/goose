@@ -1357,14 +1357,31 @@ but **uninitialized**. This is safe because no read path to uninitialized
 slots exists (§5.3), and cheap because the runtime commits skipped address
 ranges explicitly (Appendix C.4).
 
+An array or slice also constructs an array of another kind with the same
+element type: the destination gets its length and elements in a layout of
+its own. For a `b: i64[2]`, `let a: i64[>..] = b;` is valid, and so is
+`let a: i64[>..] = b + b;`, since an operator's result is a fixed array like
+any other (§6.1). Copying, moving and building in place follow the usual rules
+for the source and its destination (§§4.1, 4.3, 7.3), and relative references
+can rule out a change of kind (§§3.9, 5.2, 5.3). The length is checked as in
+§§3.3 and 5.3, and a `T[k]` is constructed this way only from a `T[k]`.
+
 While a value is being built in place in an array, nothing may grow that
 array, neither the expression being built nor a function it calls (§1.3(4)).
 Such a value is an element `push`ed into or allocated in the array that is
-variable-size or holds relative references, a call's array result `append`ed
-to it, an `append`ed array literal of such elements, or the new contents of
-a whole assignment (§4.4). The compiler rejects a growth it cannot show to
-be of a different array. A whole assignment builds its new contents over the
-old ones, so its right-hand side may not use the array at all (§4.4).
+variable-size or an aggregate holding relative references, an `append`ed array
+literal of such elements or of relative references, a call's non-fixed array
+result or a non-fixed `copy` `append`ed to it where it is a resizable, or the
+new contents of a whole assignment of a resizable (§4.4). The compiler rejects
+a growth it cannot show to be of a different array.
+
+For such an element or run this covers the whole argument, including what a
+block runs before the value or a `defer` after it, and a shrink or an
+assignment of the array as well as a growth. With `xs: i64[>..]` and
+`fn make() -> i64[>..]`, `xs.append({ xs.pop(); make() })` is an error.
+
+A whole assignment of a resizable builds its new contents over the old ones,
+so its right-hand side may not use the array at all (§4.4).
 
 Literal forms usable in any construction context:
 
@@ -1402,10 +1419,9 @@ Literal forms usable in any construction context:
   the array's element type `T`, or a `T[]` when `T` is not fixed-size, and
   its elements are constructed as the array's own (`bytes.append([1, 2])`
   for a `u8[>..]`; `[]` adds nothing; a `str()` among them is built in its
-  element). Elements that are variable-size or hold relative references are
-  built where they stay, so a relative reference among them may point into
-  the array. Other elements are evaluated before the run is added, as a
-  pushed fixed-size element is;
+  element). In the cases listed above the elements are built where they stay,
+  so a relative reference among them may point into the array. Otherwise the
+  elements are evaluated before the run is added;
 * struct literals `X { a: 1, b: 2 }` (named) or `X { 1, 2 }` (positional, in
   declaration order; no mixing). Named initializers may be written out of
   declaration order only when every pair reversed by that order is proven
@@ -1509,8 +1525,8 @@ only by `.=`, §3.8):
 * whole resizable arrays (top of their stack), and values holding one as
   their tail (§3.4): assignable. Semantically this is clear-then-construct:
   the bump pointer resets to the array's element start and the new contents
-  are built in place (from an rvalue or `copy(x)`, §4.1), so the right-hand
-  side may not use the array (below);
+  are built in place (from an rvalue, `copy(x)` or a fixed-size value, §4.1),
+  so the right-hand side may not use the array (below);
 * limited arrays `[..k]`/`[..]`: assignable if the new length fits capacity;
 * fixed-mode ADT lvalues: assignable, including with a different variant;
 * **not** assignable: variable-class lvalues (`T[]` locals/fields/elements,
@@ -1580,7 +1596,9 @@ the way. Calls that compute the assigned value also count (§7.5). A
 recursive cycle (§7.8) cannot assign such a `let` declared outside the
 cycle, since all the cycle's activations share it. Fixed arrays require full
 initialization (every slot is indexable); the `[v; n]` fill literal makes
-large ones cheap.
+large ones cheap. A local array or struct declared without an initializer must
+be assigned as a whole before any use, including storing to an element
+or field and taking a reference or slice.
 
 ### 4.5 Equality and comparison
 
@@ -1651,7 +1669,9 @@ indexing or slicing reads; the destination of an assignment. So
 `a[0] = a.pop()` are errors, while `a[0] + a.pop()` reads its left operand
 first and is not. Nor may a value be under construction in the array's
 storage (§1.3): an element that `push` builds in place (§4.3), a literal run
-that `append` builds, or a call's result being appended.
+that `append` builds, or a call's non-fixed result or a non-fixed `copy` being
+appended to a resizable. That holds for the whole argument that gives the
+value (§4.2).
 
 It also rules out any reference or slice variable rooted at the array. This
 includes a `var` reference that the same-depth rebinding rule (§9.2) could
@@ -2416,7 +2436,8 @@ mantissa rounds as every float result does.
   argument, field or operand gets `(n as f32) * 0.5` in 32 bits), and is an
   `f64` where nothing gives it a type. A variable, parameter, call result or
   explicit `as` commits a type; §7.7 describes the limited case where an
-  `f32` destination chooses a generic call's computation width first.
+  `f32` destination chooses a generic call's computation width first, and
+  §7.6 the constant that a passed block gives.
   A constant part of it is folded at full
   precision and rounds once to the type the whole adapts to, as a constant
   does anywhere: beyond `f32`'s range (about ±3.4e38) to an infinity, as
@@ -2892,10 +2913,11 @@ fn scaled(a: i32, b: i32 = 0, c: f32 = 1.0) -> f32 { ... }   // scaled(2) is sca
   function value of a function around it.
 * Overloading by parameter types is allowed, and resolution is static. The
   unique concrete exact match is chosen first, then a generic exact match,
-  then a match requiring coercion (array→slice §3.10; literal fit §3.1,
-  which includes an array literal's constants, §4.2; implicit widening
-  §6.3). A candidate's rank is its worst argument rank. Ties are errors;
-  there is no further tiebreaking by specificity or declaration order.
+  then a match requiring coercion (array→slice §3.10; an array constructed
+  from one of another kind or from a slice, §4.2; literal fit §3.1, which
+  includes an array literal's constants, §4.2; implicit widening §6.3). A
+  candidate's rank is its worst argument rank. Ties are errors; there is no
+  further tiebreaking by specificity or declaration order.
   A default does not count as an argument: when a call leaves some of a
   candidate's parameters to their defaults, the candidate ranks by the
   written arguments alone. So `f(a, b = 0)` beside `f(a)` makes every
@@ -2944,8 +2966,9 @@ one (`fn inc(n: i64&)` is called as `inc(n)`; `inc(&n)` means the same and
 draws a warning). A non-fixed lvalue argument binds by reference to a
 reference, slice or untyped parameter, and is an error for a by-value one.
 `f(copy(xs))` writes the copy out explicitly, and `f(make())` constructs
-the result in the parameter's slot (§4.3). Array→slice conversion at call
-sites (§3.10) is the only change of shape; it is cheap and never copies.
+the result in the parameter's slot (§4.3). An array of another kind, or a
+slice, constructs a by-value array parameter (§4.2). The only other change
+of shape is array→slice conversion (§3.10), which is cheap and never copies.
 For a by-value non-fixed parameter, the call site reserves the statically
 assigned stack region for the value and constructs the value there, and
 the callee owns it like any local. A parameter that the call leaves to its
@@ -2973,10 +2996,21 @@ assigned or is returned to, and any branch's or body's value, whatever
 type it declares: `let n: i64 = stopped();` for a `stopped() -> Pair` that
 aborts. Its value never exists, and a specialization can make a call stop
 returning (a `const if`, §6.5) where another of the same function returns.
-Overload resolution still matches its declared type. A construct none of
-whose branches falls through has the type its branches' values declare,
-where they all declare the same one, as a lone such call has its own:
-`let p = if c { stopped() } else { stopped() };` makes `p` a `Pair`.
+Overload resolution still matches its declared type.
+
+An expression that cannot complete and has no type of its own (a `return`,
+`break` or `continue`, a call like `fail()`, or a construct with no way to its
+end, §6.4) may initialize, be assigned (also by compound assignment) or be an
+element where the required type is known: `let n: i64 = fail();`,
+`n += block { return; };`, `[1, fail()]`. As an argument it may only be the
+element for `push`, `alloc_index` or `alloc_ref`, or the fill value for
+`resize`. It gives no type itself, so it cannot initialize an un-annotated
+`let`, and it cannot be a condition, any other operand or the value of an
+explicit `return`.
+
+A construct none of whose branches falls through has the type its branches'
+values declare, where they all declare the same one, as a lone such call has
+its own: `let p = if c { stopped() } else { stopped() };` makes `p` a `Pair`.
 
 After a proven exit, the remaining statements and trailing expression in
 that block are neither typechecked nor emitted. They still must parse.
@@ -3016,6 +3050,13 @@ return. A returned local that another return's value may read or write is
 copied as well. The compiler warns where a return keeps a returned local
 out of its destination in this way. This is in addition to §4.3's layout
 relocation.
+
+The values of one `return` are evaluated left to right (§2), and a later one
+does not change an earlier one. For an array `a` returned by value,
+`return a, block { a[0] = 3; 5 };` returns `a` as it was before the block, and
+`return a, bump(a)` as it was before the call. Where that takes a copy, it
+must be one that §3.9 allows, and the compiler warns if it prevents NRVO. A
+returned reference or slice still shows what is written to its target.
 
 **Exits.** A `return` or `break` may be taken while its destination already
 holds part of a value: for example inside an element of a literal being
@@ -3140,7 +3181,11 @@ function's declaration, and a global or function of that name (§11.1). It
 is called as `F(a)`; a member call `a.F()` also names it, and is an error.
 A block's value is checked without the destination **type** that its
 call's value goes to, so it cannot be a `[]` (nor a construct whose
-branches are all `[]`), which would have no element type (§4.2).
+branches are all `[]`), which would have no element type (§4.2). At each call,
+a block's uncommitted constant (§3.1, §6.3), `~c` (§6.1) or `null` adapts as if
+it were written there, also where a construct's branches all give one. With
+`fn narrow<F>() -> u8 { F() }`, `narrow() { ~4 }` is 251 and `narrow() { 300 }`
+an error.
 
 Its receiving storage is supplied independently of that type inference:
 relative links in a fresh result are checked against where it will be
@@ -3170,6 +3215,8 @@ when the remaining parameters have defaults: `each_step(5, show)` for
 
 Function values capture enclosing locals per §7.5, and cannot escape:
 storing them, returning them, or putting them in data is a compile error.
+So is naming one where nothing calls it or takes it as an argument, as in the
+statement `f;`, which would do nothing.
 Every call is direct and inlinable; HOFs compile to hardcoded loops
 (Lobster-style guarantee). There are no closures-as-objects and no runtime
 function pointers in v1.
@@ -3353,9 +3400,12 @@ forbids:
   takes of its argument (§4.1);
 * (b) the call nested inside a nonfixed value under construction: in an
   element or field initializer of an array or struct literal of nonfixed
-  class, or in an argument of `print` or `str`, whose text is being
-  rendered (`format` is not such a value: its text goes into the storage it
-  is given);
+  class, in the argument of a by-value nonfixed parameter, which is built in
+  the parameter's slot (§7.2) as a local's initializer is in the local
+  (`use(make(walk(n - 1)))` for `fn use(a: i64[>..])`, or an `if` one of whose
+  branches makes the call), or in an argument of `print` or `str`, whose text
+  is being rendered (`format` is not such a value: its text goes into the
+  storage it is given);
 * (c) a nonfixed temporary evaluated earlier in the same statement, whether
   or not something has consumed it since. A temporary lives to the end of
   its statement. So does a temporary built by the head of a construct the
