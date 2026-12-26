@@ -93,6 +93,18 @@ missing, the error reports which one (`git` to fetch, `cmake` for CMake
 packages, or a C compiler for native code). A pure Goose program needs none of
 them.
 
+To take Git packages with the project, fetch them into a cache under its root:
+
+```bash
+GOOSE_HOME="$PWD/vendor" goose fetch app.goose
+# Copy the project, including vendor/, then run from the new project root:
+GOOSE_HOME="$PWD/vendor" goose build --offline app.goose
+```
+
+A native build still needs a C compiler. For a pure Goose program, use
+`run --offline` instead to run without Git or a C compiler. Keep any path
+dependencies at their declared paths; `fetch` does not copy them.
+
 ## 3. A program with C of its own
 
 C that belongs to the program goes in a sidecar beside the root file,
