@@ -1660,6 +1660,7 @@ inline void CodeGen::GenParFork(ForLoop *x) {
                                x->line);
         L("for (int64_t ", c, " = 0; ", c, " < ", flt ? blocks : chunks, "; ", c, "++) ", loc, " = (",
           CT(vd->type), ")(", fold, ");");
+        L("GS_LOOP_END");   // C compiler bug workaround [msvc-dead-loop-guard]
     }
 }
 

@@ -186,6 +186,44 @@ entry here, the comment at each site, and a fixture that fails without it.
   to inline would return its vector by value.
 - **Remove when:** cl 19.44 and 19.51 no longer have to be supported.
 
+## msvc-dead-loop-guard
+
+- **Compilers:** MSVC 19.44 and 19.51 at /O1 and /O2. The 19.52 preview is
+  right.
+- **Fault:** two loops in a row count up from the same start to the same
+  bound, and nothing uses what the first one computes. cl gives the two one
+  test of whether they run at all, and stops with an internal error
+  (C1001). It needs no `simd for` or `par for`, though a loop with several
+  float reductions has such a pair wherever one of them is not used: what
+  its blocks computed is combined in short loops one after another. Both
+  loops have to be innermost, leave only through their condition, and store
+  and call nothing. All of that counts as cl sees it: after inlining, with
+  constants in place and copies followed, so the first loop can be the end of
+  a function whose result is dropped.
+- **Reproducer:** `msvc_dead_loop_guard.c`. `cl /O2` does not compile it. No
+  report was drafted: 19.52 no longer has the bug.
+- **Workaround:** `GS_LOOP_END` in runtime.h, a `_WriteBarrier();` between
+  the two loops, which compiles to nothing. An `__assume(1);` separates
+  them as well and is wrong: where it stands ahead of `while ((1 << i) < n)
+  i++;` inside another loop, cl 19.51 compares the shifted value before it
+  has set it, and the loop can end at once (`test/stdlib/stdlib_sort.goose`
+  shows it). `DeadLoops` finds in the checked program where two such loops
+  may come to stand in a row, and the loops that combine what the chunks of
+  a `par for` computed always have it behind them (`GenParFork`). It is
+  empty for every other C compiler. No switch of cl avoids the fault short
+  of turning optimization off.
+- **Cost:** cl still makes one test for two loops that need no more, where a
+  `GS_LOOP_END` keeps it from doing so, and may lay out the function in
+  another way. Behind every loop it made one kernel of `bench/spmd` take 2.8
+  times as long, which is why its places are looked for. As it is, the
+  benchmarks whose functions change are within about 2% either way.
+- **Sites:** `src/runtime/runtime.h`, `src/codegen_deadloops.h`,
+  `src/codegen.h`, `src/codegen_emit.h`
+- **Test:** `test/codegen/dead_loop_pairs.goose` and
+  `test/codegen/spmd_dead_reductions.goose` do not compile under cl 19.51
+  without it.
+- **Remove when:** cl 19.44 and 19.51 no longer have to be supported.
+
 ## msvc-block-local-address
 
 Recorded from the comment at the site; no reproducer was kept.

@@ -437,6 +437,20 @@ typedef float gs_vf32_16 __attribute__((vector_size(64), aligned(1), may_alias))
 #else
 #define GS_SIMD_LOOP
 #endif
+/* C compiler bug workaround [msvc-dead-loop-guard] (test/cc_bugs/README.md).
+   GS_LOOP_END stands between two loops in a row that run the same number of
+   times. For such two cl up to 19.51 makes one test of whether they run at
+   all, and stops with an internal error where nothing uses what the first one
+   computed. The barrier compiles to nothing, but keeps the loops from being in
+   a row. An __assume(1) does that too, and must not be used: ahead of a loop
+   on `1 << i`, cl 19.51 then reads the shifted value before it has set it. */
+#if defined(_MSC_VER) && _MSC_VER < 1952 && !defined(__clang__)
+void _WriteBarrier(void);
+#pragma intrinsic(_WriteBarrier)
+#define GS_LOOP_END _WriteBarrier();
+#else
+#define GS_LOOP_END
+#endif
 /* The same of a loop nobody marked, whose iterations the compiler found
    independent: a statement of it, and no request to vectorize. Clang's
    pragma is both, and overrides a cost model that is often right about a

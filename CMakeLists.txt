@@ -66,6 +66,7 @@ add_executable(goose
     src/loopdep.h
     src/claims.h
     src/claims_since.h
+    src/codegen_deadloops.h
     src/codegen.h
     src/codegen_types.h
     src/codegen_frames.h

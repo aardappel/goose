@@ -31,6 +31,7 @@
 #include "optimize_reassoc.h"
 #include "bce.h"
 #include "loopdep.h"
+#include "codegen_deadloops.h"
 #include "codegen.h"
 #include "codegen_types.h"
 #include "codegen_frames.h"

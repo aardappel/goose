@@ -60,6 +60,7 @@ inline void CodeGen::GenStmt(Node *n) {
     auto outer = srcline;
     if (n->line.line > 0) srcline = n->line;
     GenStmt2(n);
+    if (!termjump) LoopEnd(n);
     if (termjump) {   // Nothing runs after a jump.
         cscopes.back().saves.clear();
         cscopes.back().defers.clear();
@@ -84,6 +85,7 @@ inline CodeGen::OpenedLoop CodeGen::OpenLoop(Block *bodyb, Node *cond,
                                              const vector<const VarDef *> &binders,
                                              const Dst &d) {
     OpenedLoop lp;
+    lp.body = bodyb;
     // A divisor's magic number is a C local, which a yield does not keep.
     if (!HasYield(bodyb) && !HasYield(cond)) lp.divisors = HoistDivisors(bodyb, cond, binders);
     PushSc(SC_LOOP);
@@ -105,6 +107,7 @@ inline void CodeGen::CloseLoop(const OpenedLoop &lp) {
     cscopes[lp.si].defers.clear();
     PopSc();
     if (usedbrk) L(brklbl, ":;");
+    LoopEnd(lp.body);
     MarkLoopEnd(lp.loopid);
     for (auto &k : lp.divisors) divmagic.erase(k);
     termjump = false;
