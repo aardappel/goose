@@ -2968,7 +2968,9 @@ Inside a `checkfree` function, the compiler must prove at least these
 checks unnecessary:
 
 * a constant index into a fixed array;
-* an index of `a`'s index type into `a`;
+* an index of `a`'s index type into `a`, also through a reference parameter
+  that is that global at every call
+  ([below](#a-library-whose-ids-need-no-checks));
 * an index of `a`'s index type into `b`, where `b.len >= a.len` was
   asserted and neither array has changed since;
 * a `for` index into the array whose length is its count;
@@ -3107,7 +3109,9 @@ fn main() {
 7
 ```
 
-The functions share one `ctx`. Passing a `TokenId` where a `NodeId` is
+The functions share one `ctx`. One that takes it as a parameter,
+`c: Context&`, needs no check in `c.nodes` for an id of `ctx.nodes` either, as
+long as every call of it passes `ctx`. Passing a `TokenId` where a `NodeId` is
 expected is a compile error. An id can still index a different array as a
 plain integer, with the usual bounds check. Here the checks are where ids
 are made. In a program that hands its context around, `goose check --claims`
@@ -3161,6 +3165,70 @@ Read a link into a local before testing it, as `total` does: what a test
 says is remembered of a local, and not of a field. An index that adds the
 element it names, as in `ctx.nodes[add_node(…)]`, aborts, because the length
 is read before the index is worked out; give the new id a name first.
+
+### A library whose ids need no checks
+
+A library cannot name the global that a program keeps its data in. Make it
+generic over the type of its ids, and let the program fill that in with an
+index type of its own global:
+
+```goose
+// The library: I is the id of a node.
+struct Edge<I> { to: I, cost: i64 }
+root struct Graph<I> { names: i64[>..] = [], edges: Edge<I>[>..] = [] }
+
+fn add<I>(g: Graph<I>&, name: i64) -> I {
+    g.names.push(name);
+    return (g.names.len - 1) as I;
+}
+
+fn connect<I>(g: Graph<I>&, to: I, cost: i64) {
+    g.edges.push(Edge<I> { to, cost });
+}
+
+checkfree fn dearest<I>(g: Graph<I>&) -> i64 {
+    var cost = 0;
+    var name = -1;
+    for e in g.edges {
+        if e.cost > cost { cost = e.cost; name = g.names[e.to]; }
+    }
+    return name;
+}
+
+// A program with two of them. Each has ids of its own type.
+var roads = Graph<u32 in roads.names> { .. };
+var rails = Graph<u32 in rails.names> { .. };
+
+fn main() {
+    let a = roads.add(100);
+    let b = roads.add(200);
+    roads.connect(a, 5);
+    roads.connect(b, 9);
+    rails.connect(rails.add(300), 1);
+    print(roads.dearest(), " ", rails.dearest());
+}
+```
+
+```
+200 300
+```
+
+`roads` and `rails` are of different types, so `rails.connect(a, 1)`, with an
+id of `roads`, is a compile error, and `dearest` is compiled once for each. In
+each, `g` is the same global at every call, which the compiler finds from the
+calls: `g.names` is then the array that the ids index, and `checkfree` holds.
+Two globals of *one* type, `Graph<u32 in roads.names>`, would be passed to one
+`dearest`, and its check would stay.
+
+This holds for a `let` that names the reference or a field of it, and for a
+parameter that takes the array, `names: i64[>..]&`. It does not for a `var`
+parameter, which can be rebound, for a slice, which has the length it was made
+with, or for an `export fn`, which C code may call.
+
+An id that may be absent is a type parameter of its own, `<I, O>` with
+`Graph<u32 in g.nodes, u32 in? g.nodes>`, since `I?` in the library is an
+optional *reference* to an `I`. With plain integers for the ids, the graph
+can be a local, and the checks stay.
 
 ---
 

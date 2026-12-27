@@ -479,6 +479,7 @@ struct BCE {
         // -1 for every other place.
         int64_t cap = -1;
         TypeExpr *arr = nullptr;   // The array's type, for an array's place.
+        VarDef *named = nullptr;   // The array an index type names that it is.
     };
     vector<Place> places;
     map<pair<VarDef *, vector<int>>, int> placeids;
@@ -638,6 +639,8 @@ struct BCE {
         P.slice = !isarr;
         P.inelem = !isarr || (t->arr->akind != A_GROW && t->arr->akind != A_GROWSHRINK);
         auto id = (int)places.size();
+        if (arr && !namedvars.empty()) P.named = NamedAt(root, path);
+        if (P.named && !placed.insert(P.named).second) anysame = true;
         places.push_back(P);
         placeids[key] = id;
         return id;
@@ -1052,6 +1055,128 @@ struct BCE {
         for (auto a : indexarrays) ixpid[a] = PlaceOfVar(a);
     }
 
+    // ------------------------------------------------------------------
+    // References to the arrays index types name. One that is the same such
+    // array, or the same root struct owning one, wherever it is bound (a
+    // library function's `g: Graph&` that every call passes one global) is
+    // that global in the whole program. Its places are then the global's under
+    // other names, and have its length (DistsFrom), whether or not the call
+    // was inlined.
+
+    struct Named { VarDef *is = nullptr; bool many = false; };
+    struct RefBind { VarDef *v; Node *to; VarDef *from; };
+    set<VarDef *> namedvars;                        // Those arrays and their owners.
+    map<pair<VarDef *, int>, VarDef *> namedparts;  // An owner and a field: the array.
+    set<StructInst *> namedowners;                  // The types of the owners.
+    unordered_map<VarDef *, Named> refnames;        // What each reference bound is.
+    vector<RefBind> refbinds;
+    set<VarDef *> placed;                           // The arrays with a place in this body.
+    bool anysame = false;                           // Whether one has several.
+
+    void FindNamedVars() {
+        for (auto a : indexarrays) {
+            if (!IsArrayKind(a->type, A_GROW)) continue;   // The type has the length.
+            namedvars.insert(a);
+            for (auto v = a; v->componentowner; v = v->componentowner) {
+                auto t = v->componentowner->type;
+                namedparts[{ v->componentowner, v->componentfield }] = v;
+                namedvars.insert(v->componentowner);
+                if (t && t->kind == TY_STRUCT && t->struc->inst) namedowners.insert(t->struc->inst);
+            }
+        }
+    }
+
+    bool MayBeNamed(const VarDef *v) const {
+        auto t = v && !v->isvar && !v->isglobal ? v->type : nullptr;
+        if (!t || t->kind != TY_REF || t->ref->optional) return false;
+        t = t->ref->sub;
+        return IsArrayKind(t, A_GROW) || (t->kind == TY_STRUCT && namedowners.count(t->struc->inst));
+    }
+
+    // One binding of a reference: to what an expression names, or to what
+    // another variable does. One that is neither says it may be anything.
+    void BindRef(VarDef *v, Node *to, VarDef *from = nullptr) {
+        if (!MayBeNamed(v)) return;
+        refnames[v];
+        refbinds.push_back({ v, to, from });
+    }
+
+    void BindRefs(Node *n) {
+        if (auto vd = Is<VarDecl>(n)) {
+            for (size_t i = 0; i < vd->defs.size(); i++)
+                BindRef(vd->defs[i], vd->defs.size() == vd->inits.size() ? vd->inits[i] : nullptr);
+        } else if (auto a = Is<Assign>(n); a && a->op == T_DOTASSIGN) {
+            // A tail call made a loop rebinds a parameter that is no `var`.
+            if (auto id = Is<Ident>(a->lval)) BindRef(id->vdef, a->rhs);
+        } else if (auto c = Is<Call>(n)) {
+            auto params = [&](FnSpec *sp) {
+                auto an = c->ArgNodes();
+                for (size_t i = 0; i < sp->params.size(); i++)
+                    BindRef(sp->params[i], c->builtin < 0 && i < an.size() ? an[i] : nullptr);
+            };
+            if (c->spec) params(c->spec);
+            for (auto d : c->dispatch) params(d);
+            for (size_t i = 0; i < c->fvparams.size(); i++)
+                BindRef(c->fvparams[i], i < c->args.size() ? c->args[i] : nullptr);
+            // The callee reads its free variable as the copy the call passes.
+            for (auto [v, copy] : c->fvremap) BindRef(v, nullptr, copy);
+        }
+    }
+
+    Named NamedOf(VarDef *v) const {
+        if (namedvars.count(v)) return { v };
+        auto it = refnames.find(v);
+        return it == refnames.end() ? Named { nullptr, true } : it->second;
+    }
+
+    Named NamedPart(Named of, int field) const {
+        if (!of.is) return of;
+        auto it = namedparts.find({ of.is, field });
+        return it == namedparts.end() ? Named { nullptr, true } : Named { it->second };
+    }
+
+    Named NamedBy(Node *n) const {
+        if (auto u = Is<Unary>(n); u && u->op == T_BITAND) n = u->child;
+        if (auto id = Is<Ident>(n)) return NamedOf(id->vdef);
+        auto d = Is<Dot>(n);
+        if (!d || d->fieldidx < 0 || ReadsStoredRef(d)) return { nullptr, true };
+        return NamedPart(NamedBy(d->obj), d->fieldidx);
+    }
+
+    // The meet over all bindings. A reference bound only to ones not yet
+    // settled is left open, so that a recursive call passing on its caller's
+    // own parameter does not decide against it.
+    void SettleNamedRefs() {
+        for (auto sp : opaquesites)
+            for (auto p : sp->params) if (MayBeNamed(p)) refnames[p] = { nullptr, true };
+        for (auto changed = !refbinds.empty(); changed;) {
+            changed = false;
+            for (auto &b : refbinds) {
+                auto &to = refnames[b.v];
+                if (to.many) continue;
+                auto from = b.to ? NamedBy(b.to) : NamedOf(b.from);
+                if (from.many || (from.is && to.is && from.is != to.is)) to = { nullptr, true };
+                else if (from.is && !to.is) to = from;
+                else continue;
+                changed = true;
+            }
+        }
+    }
+
+    // The array an index type names that lies at `path` under `root`, if any.
+    VarDef *NamedAt(VarDef *root, const vector<int> &path) const {
+        auto at = NamedOf(root);
+        for (size_t i = root->isglobal || path.empty() || path[0] != -1 ? 0 : 1;
+             at.is && i < path.size(); i++)
+            at = NamedPart(at, path[i]);
+        return at.is && indexarrays.count(at.is) ? at.is : nullptr;
+    }
+
+    // The array whose current length b is, if an index type names it.
+    VarDef *NamedLen(const Base &b) {
+        return b.kind == BK_LEN && LenBase(b.id) == b ? places[b.id].named : nullptr;
+    }
+
     // The place and slack of base b's index type, or a pid of -1.
     pair<int, int> IndexBoundOf(const Base &b) {
         if (b.kind == BK_TMP) {
@@ -1226,6 +1351,21 @@ struct BCE {
                 auto li = idx(LenBase(pid));
                 if (li >= 0) edges.push_back({ (int)i, li, slack });
             }
+        // One array's length under its several names. A name that no node has is
+        // left out, since nothing is known by it: with an inlined call each
+        // having its own, the names of a body can be many.
+        if (anysame) {
+            small_vector<pair<VarDef *, int>, 4> first;
+            for (size_t i = 0; i < nodes.size(); i++) {
+                auto a = NamedLen(nodes[i]);
+                if (!a) continue;
+                auto it = std::find_if(first.begin(), first.end(),
+                                       [&](auto &f) { return f.first == a; });
+                if (it == first.end()) { first.push_back({ a, (int)i }); continue; }
+                edges.push_back({ (int)i, it->second, 0 });
+                edges.push_back({ it->second, (int)i, 0 });
+            }
+        }
         // What a simd loop may assume of the values it tests on entry.
         if (assuming)
             for (size_t k = 0; k < assuming->abases.size(); k++) {
@@ -4529,6 +4669,21 @@ struct BCE {
         claimfails.push_back({ l, why, msg });
     }
 
+    // The reference obj is read through, and the variable that it would always
+    // have to be for obj to be the array a (SettleNamedRefs).
+    static pair<VarDef *, VarDef *> MissedName(Node *obj, VarDef *a) {
+        for (; auto d = Is<Dot>(obj); obj = d->obj) {
+            if (!a->componentowner || a->componentfield != d->fieldidx) return {};
+            a = a->componentowner;
+        }
+        auto id = Is<Ident>(obj);
+        auto t = id && id->vdef ? id->vdef->type : nullptr;
+        if (!t || t->kind != TY_REF || !a->type || t->ref->sub->kind != a->type->kind) return {};
+        if (a->type->kind == TY_STRUCT && t->ref->sub->struc->inst != a->type->struc->inst)
+            return {};
+        return { id->vdef, a };
+    }
+
     // Index (or converted value) x against the length lent of obj, or for a
     // conversion (obj null) of the array index type `into` names, which a
     // check with this slack compared it with.
@@ -4556,10 +4711,14 @@ struct BCE {
         }
         if (!Query(Zero(), xt.b, xt.off)) return cat("nothing shows ", xs, " >= 0");
         auto rel = slack < 0 ? " < " : " <= ";
-        if (IsIndexT(t) && obj)
+        if (IsIndexT(t) && obj) {
+            auto [ref, is] = MissedName(obj, t->ix->arr);
             return cat("nothing shows ", xs, rel, against, "; ", xs, " is a ", TypeName(t),
+                       ref ? cat(", and `", ref->name, "` may be another than `", is->name, "`")
+                           : string(),
                        ", so `assert(", ExprText(obj), ".len >= ", t->ix->arr->name,
                        ".len)` where neither changes after it would settle it");
+        }
         return cat("nothing shows ", xs, rel, against);
     }
 
@@ -5344,6 +5503,8 @@ struct BCE {
         flow = Flow {};
         places.clear();
         placeids.clear();
+        placed.clear();
+        anysame = false;
         addrof.clear();
         intvars.clear();
         u64ok.clear();
@@ -5478,6 +5639,7 @@ struct BCE {
     // the optimizer-style use count that checks them.
     void ScanCalls(Node *n, FnSpec *from, map<FnSpec *, int> &uses) {
         if (!n) return;
+        if (!namedvars.empty()) BindRefs(n);
         if (auto c = Is<Call>(n)) {
             if (unoptimized) StartedBy(c, [&](FnSpec *sp) { callees[from].push_back(sp); });
             if (c->spec) {
@@ -5656,8 +5818,10 @@ struct BCE {
     void RunAll() {
         for (auto t : ast.alltypes)
             if (IsIndexT(t) && t->ix->arr) indexarrays.insert(t->ix->arr);
+        FindNamedVars();
         CheckfreeSpans();
         BuildCallGraph();
+        SettleNamedRefs();
         FindClauses();
         if (!checkfreespans.empty()) VerifiedSpecs();
         ComputeEffects();

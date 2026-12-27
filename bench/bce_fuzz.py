@@ -13,9 +13,13 @@ guard, indices bounded by compound assignments, indices read out of const
 tables, assertions with short-circuited divisors, guards kept across helpers
 that grow, shrink or replace an array of a struct or two arrays that may be
 one, counted pushes of values that change arrays themselves), each with random off-by-one
-mutations that make some of them unsafe. Every program runs through the JIT
+mutations that make some of them unsafe. A quarter of the programs instead
+index global arrays with ids typed by them (`named`), through references that
+may be the array named, another one, or either. Every program runs through the JIT
 with the pass on and off; a check the pass wrongly elides turns an abort into
-a read past the end, so the two runs differ. Programs that differ are kept.
+a read past the end, so the two runs differ. Where the pass finds that a check
+can only fail it is an error, and the other run has to abort or not get to
+that line. Programs that differ are kept.
 
   python bench/bce_fuzz.py [--exe build/Release/goose.exe] [--seed 1] [--count 200]
 """
@@ -243,7 +247,105 @@ fn gw_grow() { gw.a.push(gw.b.len); gw.b.push(1); }
 fn gw_shrink() { if gw.a.len > 1 { gw.a.pop(); } if gw.b.len > 1 { gw.b.pop(); } }"""
 
 
+def named(r):
+    """Ids of two root owners' arrays and of two plain ones, all of different
+    lengths, indexing what references name that functions, aliases, nested
+    functions and function values pass on."""
+    def pick(*xs):
+        return r.choice(xs)
+    nfn = r.randint(2, 4)
+    mixing = r.random() < 0.5   # Whether calls swap the owners and the arrays.
+
+    def body(f, n):
+        """Statements of function f, whose references are in scope."""
+        own, arr, out = ["c", "d"], ["xs", "ys"], []
+
+        def owner():
+            return pick(*own, *own, "oa", "ob")
+
+        def array():
+            return pick(*arr, *arr, "pa", "pb", f"{owner()}.v")
+
+        def read():
+            i = pick("ia", "ia", "ib", "ip", "iq")
+            o = {"ia": "c", "ib": "d", "ip": "xs", "iq": "ys"}[i]
+            if r.random() < 0.1:
+                o = pick(*own) if i in ("ia", "ib") else pick(*arr)
+            return f"acc += {o}{'.v' if i in ('ia', 'ib') else ''}[{i}];"
+
+        for k in range(r.randint(2, 5)):
+            what = pick(r.randint(0, 11), r.randint(0, 11), 9, 11)
+            if what < 5:
+                out.append(read())
+            elif what == 5:
+                e = f"e{n}_{k}"
+                x, y = owner(), owner()
+                out.append(f"let {e}: Own& = {pick(x, x, f'if k % 2 == 0 {{ {x} }} else {{ {y} }}')};")
+                own.append(e)
+                if x == y or r.random() < 0.3:
+                    out.append(f"acc += {e}.v[{'ia' if x in ('c', 'oa') else 'ib'}];")
+            elif what == 6:
+                e = f"z{n}_{k}"
+                out.append(f"let {e}: i64[>..]& = {array()};")
+                arr.append(e)
+            elif what == 7:
+                out.append(f"{array()}.push(k);")
+            elif what == 8:   # A length read under one name, an index under another.
+                out.append(f"if k < {array()}.len {{ acc += {array()}[k]; }}")
+            elif what == 9:
+                g = f"g{n}_{k}"
+                out += [f"recursive fn {g}(ia: Ia, ib: Ib, ip: Ip, iq: Iq, m: i64) -> i64 {{",
+                        "    var acc = 0;",
+                        f"    if m > 0 {{ return {g}(ia, ib, ip, iq, m - 1) + {g}(ia, ib, ip, iq, m - 2); }}",
+                        "    " + read(), "    " + read(), "    return acc;", "}",
+                        f"acc += {g}(ia, ib, ip, iq, {pick(0, 1, 2)});"]
+            elif what == 10:
+                out.append(f"acc += with({owner()}) {{ o => o.v[{pick('ia', 'ib')}] + k }};")
+            elif f + 1 < nfn:
+                out.append(call(r.randint(f + 1, nfn - 1), own, arr, "k"))
+        return out
+
+    def call(g, own, arr, k):
+        c, d, x, y = own[0], own[1], arr[0], arr[1]
+        if mixing and r.random() < 0.4:
+            c, d = pick((d, c), (c, c), (d, d), (pick(*own), pick(*own)))
+        if mixing and r.random() < 0.4:
+            x, y = pick((y, x), (x, x), (y, y), (pick(*arr), pick(*arr)))
+        return f"acc += f{g}({c}, {d}, {x}, {y}, ia, ib, ip, iq, {k});"
+
+    lines = ["root struct Own { v: i64[>..] = [], n: i64 = 0 }",
+             "var oa = Own { .. };", "var ob = Own { .. };",
+             "var pa: i64[>..] = [];", "var pb: i64[>..] = [];", "var picks: i64[>..] = [];",
+             "type Ia = u32 in oa.v;", "type Ib = u32 in ob.v;",
+             "type Ip = u32 in pa;", "type Iq = u32 in pb;",
+             "inline fn with<F>(o: Own&) -> i64 { return F(o); }"]
+    for f in range(nfn):
+        lines += [f"{pick('', '', 'inline ', 'recursive ')}fn f{f}(c: Own&, d: Own&, xs: i64[>..]&, "
+                  "ys: i64[>..]&, ia: Ia, ib: Ib, ip: Ip, iq: Iq, k: i64) -> i64 {",
+                  "    var acc = 0;"]
+        lines += ["    " + l for l in body(f, f)] + ["    return acc;", "}"]
+    lens = [pick(1, 2, 7, 8) for _ in range(4)]
+    lines += ["fn fill() -> i64 {"]
+    lines += [f"    for q in {n} {{ {x}.push(q * {m}); }}"
+              for x, n, m in zip(("oa.v", "ob.v", "pa", "pb"), lens, (1, 10, 100, 1000))]
+    lines += [f"    for q in [{', '.join(str(pick(0, n - 1, n - 1)) for n in lens)}] {{ picks.push(q); }}",
+              "    return 0;", "}", "var filled = fill();"]
+    ids = "picks[0] as Ia, picks[1] as Ib, picks[2] as Ip, picks[3] as Iq"
+    if r.random() < 0.4:   # From an initializer, which inlines less.
+        lines.append(f"var early: i64 = f{r.randint(0, nfn - 1)}(oa, ob, pa, pb, {ids}, 1);")
+    lines += ["fn main() {", "    var acc = 0;",
+              f"    for k in {pick(1, 2, 3)} {{",
+              "        let ia = picks[0] as Ia;", "        let ib = picks[1] as Ib;",
+              "        let ip = picks[2] as Ip;", "        let iq = picks[3] as Iq;"]
+    for _ in range(r.randint(1, 3)):
+        lines.append("        " + call(r.randint(0, nfn - 1), ["oa", "ob"], ["pa", "pb"], "k"))
+        lines.append("        print(acc);")
+    return "\n".join(lines + ["    }", "}"]) + "\n"
+
+
 def program(seed):
+    if random.Random(seed * 104729 + 7).random() < 0.25:
+        return named(random.Random(seed))
     r = random.Random(seed)
     tr = random.Random(seed * 7919 + 13)
     vmax = tr.choice([7, 7, 7, 8, 5, 3])
@@ -275,6 +377,20 @@ def run(exe, path, nobce, level):
     return p.returncode, p.stdout, [l for l in p.stderr.splitlines() if "error" in l]
 
 
+def unreached(exe, path, on, off):
+    """Whether a run without the pass aborts, or never gets to the line that
+    the pass refused for a check that can only fail."""
+    if off[0]:
+        return any("runtime error" in l for l in off[2])
+    lines = path.read_text(encoding="utf-8").splitlines()
+    lines.insert(int(on[2][0].split(": error:")[0].rsplit(":", 1)[1]) - 1, 'print("reached");')
+    marked = path.with_suffix(".marked.goose")
+    marked.write_text("\n".join(lines), encoding="utf-8", newline="\n")
+    again = run(exe, marked, True, "-O0")
+    marked.unlink()
+    return again is not None and again[0] == 0 and "reached" not in again[1]
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--exe", default=str(ROOT / "build" / "Release" / "goose.exe"))
@@ -285,7 +401,7 @@ def main():
     args.exe = str(Path(args.exe).resolve())
     out = ROOT / "build" / "gen" / "bce_fuzz"
     out.mkdir(parents=True, exist_ok=True)
-    ran = refused = aborted = bad = 0
+    ran = refused = refuted = aborted = bad = 0
 
     def both(seed):
         path = out / f"f{seed}.goose"
@@ -308,13 +424,17 @@ def main():
             continue
         ran += 1
         aborted += off[0] != 0
+        if on[0] == 1 and any("can only fail" in l for l in on[2]) and unreached(args.exe, path, on, off):
+            refuted += 1
+            path.unlink()
+            continue
         if on != off or (off[0] and not any("runtime error" in l for l in off[2])):
             bad += 1
             print(f"MISMATCH {path}: with the pass {on}, without {off}")
         else:
             path.unlink()
-    print(f"bce_fuzz: {ran} programs, {aborted} of them aborting, {refused} refused, "
-          f"{bad} mismatches")
+    print(f"bce_fuzz: {ran} programs, {aborted} of them aborting, {refuted} refused "
+          f"for a check that can only fail, {refused} refused, {bad} mismatches")
     return 1 if bad or refused * 10 > args.count else 0
 
 

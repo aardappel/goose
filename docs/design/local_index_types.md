@@ -1,6 +1,7 @@
 # Index types for arrays that are not global
 
-Status: a design note, December 2026. Nothing here is built. It answers
+Status: a design note, December 2026. [6.1](#61-a-parameter-that-is-the-global)
+is built, and nothing else here. It answers
 item 12 of [llm_frontier.md section 7.3](llm_frontier.md#73-version-3-designs-that-need-a-note-first)
 and the open question *Locals and parameters as `a`* of
 [index_types.md section 12](index_types.md#12-open-questions).
@@ -43,7 +44,7 @@ global:
 
 | Who | Today | What closes it | Lines |
 |---|---|---|---:|
-| A library that stores ids | works, generic over the id type ([3](#3-what-works-today-a-library-generic-over-its-ids)); its checks return in a function that is not inlined | the bounds pass learns that a parameter is that global ([6.1](#61-a-parameter-that-is-the-global)) | 80 |
+| A library that stores ids | works, generic over the id type ([3](#3-what-works-today-a-library-generic-over-its-ids)); its checks returned in a function that is not inlined | the bounds pass learns that a parameter is that global: *built* ([6.1](#61-a-parameter-that-is-the-global)) | 170 |
 | Two contexts at once, a fixed number | works, two globals of one generic type | the same | |
 | Contexts one after another | impossible: a named array never shrinks | emptying an owner whose ids are all inside it ([6.2](#62-emptying-an-array-that-nothing-names)) | 400 |
 | A context per worker | impossible: a worker may not use a root global | copying its arrays at the spawn, as for other globals ([6.3](#63-a-root-global-in-a-worker)) | 250 |
@@ -146,14 +147,14 @@ Tried for this note, all of it compiling as expected:
   optional id: the same source, with its checks. `total` above is not such
   a library, since `if n` has no meaning for an `i64`.
 
-Where it chafes:
+Where it chafed when this was written:
 
-* **The checks return in a function that is not inlined.** The bounds pass
-  sees `g.nodes` behind a parameter and an index of `a.nodes`, and does not
-  connect them. `total` above holds its claim because it is inlined into
-  `main`. A `recursive` or a large one does not, and at `-O0`, which `-g`
-  implies, the program above is a compile error
-  ([6.1](#61-a-parameter-that-is-the-global)).
+* **The checks returned in a function that is not inlined.** The bounds pass
+  saw `g.nodes` behind a parameter and an index of `a.nodes`, and did not
+  connect them. `total` above held its claim because it was inlined into
+  `main`. A `recursive` or a large one did not, and at `-O0`, which `-g`
+  implies, the program above was a compile error. That is
+  [6.1](#61-a-parameter-that-is-the-global), since built.
 * **An id and an optional id are two parameters.** `I?` means an optional
   reference to an `I`, so the `O` above cannot be derived from `I`. The
   error for writing `next: I?` speaks of a reference that does not outlive
@@ -163,8 +164,9 @@ Where it chafes:
 * **`dictionary<K, Id>` does not compile**, since an unused slot needs a
   default. `dictionary<K, u32 in? a.nodes>` is the form that has one.
 
-None of this is documented as an idiom. The reference shows the context
-idiom only, whose functions name the global themselves.
+The reference now shows this as
+[an idiom](../reference.md#a-library-whose-ids-need-no-checks), after the
+context one, whose functions name the global themselves.
 
 ## 4. What is left, measured
 
@@ -234,7 +236,7 @@ asks.
 
 | | An id knows its array by | Two at once | Any number | One after another | An id in a struct | New concept | Size |
 |---|---|---|---|---|---|---|---:|
-| A | the global's name, in a type argument (today) | yes | no | with [6.2](#62-emptying-an-array-that-nothing-names) | a type parameter | none | 80 |
+| A | the global's name, in a type argument (today) | yes | no | with [6.2](#62-emptying-an-array-that-nothing-names) | a type parameter | none | 170 |
 | B | a path from a variable in scope, `u32 in g.nodes` | yes | yes | yes | a type parameter, or a sibling field's name | types that name locals | 1,500-2,500 |
 | C | its owner's *type*, one instance live at a time | no | no | yes | written as is | an instance rule over the call graph | 400 |
 | D | provenance on the value, as a reference's root | yes | yes | yes | written as is; structs are generic over it implicitly | integers with lifetimes | 2,000 or more |
@@ -295,7 +297,9 @@ In this order. Each is useful alone.
 
 ### 6.1 A parameter that is the global
 
-The gap in section 3, and the cheapest item here. Given
+*Built*, and described in [implementation.md section
+5.11](../implementation.md#511-verification). It closes
+the gap in section 3. Given
 
 <!-- fragment -->
 ```goose
@@ -306,48 +310,39 @@ recursive fn walk(c: Ctx&, i: MaybeId) -> i64 {
 ```
 
 called only as `walk(ctx, ..)`, `i` is an index of `ctx.nodes` and `c` is
-`ctx`, and the check stays. The checker has what is needed. It groups a
-call's references by root, and a class of parameters whose argument is
-rooted exactly in a global *pool* already carries that global
-(`VarDef::classpool`), which is part of the specialization's key. It is
-recorded for globals that a link type names, and not for those that an
-index type names.
-
-Two changes: record it for both, and let the bounds pass take a path that
-starts at such a parameter as the path from the global. Three conditions:
-
-* The parameter refers to the whole owner, or the whole array, and not to
-  something inside it.
-* It still does where it is used. A `var c: Ctx&` may be rebound, so either
-  such parameters are left out or the parameter's own root must still be
-  exact after the whole body is checked.
-* It must be recorded beside `classpool` and not in it. A back edge of a
-  `recursive fn` that passes another root than the entry call did is an
-  error where `classpool` is set (`ValidatePoolArgs`), since stores of links
-  rely on it. A proof does not need that: where a back edge passes
-  something else, there is nothing to record.
+`ctx`, and the check stayed.
 
 *It cannot come from the types.* `Graph<u32 in? a.nodes>` is also the type
 of another variable `b`, whose nodes hold ids of `a`. `walk(b, i)` must
-check, and does, because `b` is another root and so another specialization.
+check, and with it every call that shares the body.
 
-*Tried*, as a patch of 18 lines that is not kept. The check above goes (7 of
-7 proven, from 6), all 19 of the generic A* search are proven, the program
-of section 3 compiles at `-O0`, and `walk(b, i)` still aborts. The test
-suite passes, and over the 4,043 programs of `bench/`, `samples/` and
-`test/` none starts or stops compiling and no check comes back. None goes
-either: nothing in the repository passes a context whose ids are typed,
-since the idiom so far says not to.
+*First tried in the checker*, which groups a call's references by root and
+already records on a class the global that a link type names
+(`VarDef::classpool`), as part of the specialization's key. A patch of 18
+lines recorded it for index types too. It passed the test suite and the
+4,043 programs of `bench/`, `samples/` and `test/`, and refused valid programs
+all the same: a back edge of a `recursive fn` must agree with `classpool`,
+which stores of links rely on, so a recursion that goes from a slice of one
+named array to a slice of another stopped compiling, and so did one over
+`n: Node&` that goes from an element of a named array to a local.
 
-The patch did use `classpool`, and the third condition is what that cost,
-in programs the repository does not have. `recursive fn sum(s: i64[:], ..)`,
-called with a slice of one named array and calling itself with a slice of
-another, is valid today and was an error with the patch. So was a recursion
-over `n: Node&` that starts at an element of a named array and goes on to a
-local.
+*Built in the bounds pass instead*, as a meet over every binding of a
+reference in the program: `let`s, arguments, and the captured variables a call
+to a nested function passes. A reference is the global where all of
+them agree. This changes no type rule and no specialization, so nothing stops
+compiling. What it gives up is a body of its own for each of two globals of
+*one* type. Ids tell two owners apart in their types, so in the library
+idiom each has its own body anyway.
 
-With it the reference can say what section 3 says, next to the context
-idiom, and the report's hint can offer both.
+The array keeps a place for each name it has, and the pass adds only that
+their lengths are equal. Making them one place would have cost what is known
+of two parameters being apart.
+
+*What it gave*, in programs of this note. The generic A* search for two
+graphs: all 72 of the checks of the program at `-O2`, from 62, and 68 at `-O0`,
+from 50. The program of section 3 compiles at `-O0`. In the programs of the
+repository nothing changes: none passes on a context whose ids are typed,
+since the idiom said not to.
 
 ### 6.2 Emptying an array that nothing names
 
@@ -583,15 +578,13 @@ of them, but they do not need it equally.
 
 ## 9. Testing
 
-* *6.1*: the pairs that decide it, each with the check expected gone or
-  kept: one global owner; two owners of one type; an owner whose ids are
-  another's; a reference to an element rather than to the owner; an
-  argument with two possible roots; a `var` parameter that is rebound; a
-  component passed as `T[>..]&`; a parameter forwarded through a second
-  function and around a cycle; a back edge that passes a slice or an element
-  of another array, which must still compile; the same call under `-O0`,
-  where nothing is inlined. Kept checks are run out of range and must abort.
-  `bench/bce_fuzz.py` should learn to pass its arrays through parameters.
+* *6.1*: `test/optimizer/bce_named_references.goose` and
+  `bce_named_references_kept.goose` have the pairs that decide it, each check
+  expected gone or kept. `bce_named_remap.goose` has the case that a mutation
+  of the pass showed to matter and no program had: a nested function whose
+  outer one is inlined in one place with another owner. A quarter of the
+  programs of `bench/bce_fuzz.py` now index with typed ids through parameters
+  that may be another array.
 * *6.2*: a rejection fixture for each row of its table, the plain copy of an
   id used after an emptying in the same function and across a call, whose
   check must stay, and a program that compiles two inputs one after another

@@ -5324,8 +5324,11 @@ library code inlined into the program's counts on the line of the call
 measures the whole pass against `--no-bce`. `bench/bce_fuzz.py` runs random
 programs built from loop shapes the pass targets, with off-by-one
 mutations, through the JIT with the pass on and off. An elided check that
-should have fired makes the two runs differ. Within a few hundred programs,
-the fuzzer finds a former bug in the pass, which read an inlined body with
+should have fired makes the two runs differ. A quarter of the programs index
+with ids of an array's index type, through references that may be another array.
+Where the compiler refuses a check that can only fail, the run with the pass off
+must abort or not reach that line. Within a few hundred programs, the fuzzer
+finds a former bug in the pass, which read an inlined body with
 several returns as the value of its last return.
 
 **Index and bound types.** Every array that an index type names gets a
@@ -5346,6 +5349,38 @@ narrowed, the read has the index type, and `NarrowedIndexTerm` states what that
 says of the variable's own base.
 `JudgeIndexCast` judges a conversion into an index type as `a[x]` would be
 judged, sets `AsCast::nobc`, and states the completed check's facts.
+
+**References that are one named array.** The index is into `a`, and the array
+expression may be `g.nodes` for a parameter `g`. After inlining, `g` is
+often a `let` whose initializer leads to the global (`PathOf`); a function
+that stays a call needs its callers. `BindRefs`, on the scan that builds
+the call graph, collects every binding of an immutable, non-optional reference
+to a grow-only array or to a struct type that owns a named one: a `let`'s
+initializer, a call's argument, a function value's argument, the `.=` of a
+tail call made a loop, and the copy that a call passes for a variable its
+nested callee captured (`Call::fvremap`; the callee's text still has the
+captured variable, which may be another reference in the copy).
+`SettleNamedRefs` takes the meet of each reference's bindings. It starts
+undecided, so a recursive call that passes on its own parameter changes
+nothing, and two arrays, anything but a path of plain fields, or a function
+that something other than a call reaches (`opaquesites`) make it unknown. The
+result holds for the reference wherever it is read, so in nested functions
+too. Specializations are not split by it: two globals of one type meet
+at one parameter, which then is neither. Ids normally tell such globals
+apart in the type arguments.
+A place that is a named array by this (`NamedAt`, `Place::named`) keeps its
+own generations and kills. `DistsFrom` only adds that the current lengths of
+one array's places are equal, so the analysis proves at least what it did
+without it. It relates the lengths that a query has already gathered and brings
+in no others: a body can have hundreds of names for one array, one for each
+inlined call, and a place that no fact mentions has nothing to add. The checker's `VarDef::classpool` has a
+similar identity for pools and is not used for this: a back edge of a cycle
+must agree with it (`ValidatePoolArgs`), which would refuse valid programs
+that pass another array's slice or element on. A program with no index type
+of a grow-only array skips all of it. `KeptWhy` names a reference that would
+have to be the array's global (`MissedName`). Tests:
+`test/optimizer/bce_named_references.goose`, `bce_named_references_kept.goose`
+and `bce_named_remap.goose`.
 
 **checkfree.** A kept check belongs to the source text it is written in, as
 for `--bce-test`. The source lines that each `checkfree` function spans
@@ -8026,7 +8061,9 @@ call sites*. In practice:
 * an index of an index type into its array (`nodes[w]` for `w: u32 in
   nodes`, spec §3.11), and into another array once their lengths are
   related (`dist[w]` after `assert(dist.len >= nodes.len)`, with nothing
-  growing `nodes` since): `test/optimizer/bce_index_types.goose`;
+  growing `nodes` since): `test/optimizer/bce_index_types.goose`. Through a
+  reference that is that array, or the root owning it, at every call and
+  binding: `test/optimizer/bce_named_references.goose`;
 * facts about arrays of other types, after a growth or shrink through a
   reference to an array of one type: the facts survive it
   (`test/optimizer/bce_typed_kills.goose`).

@@ -331,9 +331,10 @@ struct Claims {
             return "the length is read before the index is worked out: name the index in a "
                    "`let` ahead of it";
         if (id->vdef->isglobal) return cat("an index of type `u32 in ", array, "` needs no check");
-        if (root == ix->obj || !id->vdef->type || id->vdef->type->kind != TY_REF) return "";
-        return cat("were `", id->name, "` a global, an index of type `u32 in ", array,
-                   "` would need no check");
+        if (root == ix->obj || !id->vdef->type || id->vdef->type->kind != TY_REF ||
+            IsIndexT(it)) return "";
+        return cat("were `", id->name, "` a global, or the same one at every call, an index of "
+                   "type `u32 in ", array, "` would need no check");
     }
 
     // A check codegen emitted at l, unless the node there was judged. A

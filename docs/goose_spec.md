@@ -4058,6 +4058,11 @@ block written inside a `checkfree` function is checked as part of it.
   * a constant index into a fixed array in range;
   * an index into a fixed array whose type's range fits the array;
   * an index of `a`'s index type into `a`;
+  * the same where `a` is reached through a reference parameter, or a `let`
+    holding a reference, that is always `a` or the root struct `a` is a
+    field of: every call gives the parameter that global or that field of
+    one, by name or through another such reference, and nothing outside the
+    program's own calls reaches the function;
   * an index of `a`'s index type into `b` where `b.len >= a.len` was
     asserted, with no growth of `a` and no shrink of `b` since;
   * a `for` loop's index into the array whose length is the loop's count
@@ -4975,6 +4980,10 @@ Beyond ordinary flow facts (loop headers, conditions and their negations,
 * **Index types.** A value of `uN in a` is below `a.len` at any later point,
   since `a` never shrinks (§3.11). So an index of `a` used on `a` needs no
   check, and one used on another array `b` needs only `a.len <= b.len`.
+  A reference that is `a`, or the root struct owning it, wherever it is
+  bound reaches `a` itself, in functions that are not inlined too: a
+  library's `g: Graph<I>&` has the length of the one global that the
+  instantiation for its ids is called with.
   That is a relation between two lengths, which the analysis states and
   keeps like any other relation. It is not a fact about every element of an
   array, which the analysis cannot state.

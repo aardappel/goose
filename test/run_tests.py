@@ -1867,7 +1867,30 @@ def main():
         else:
             r.ok(f"typecheck {f.name}")
 
-    deep = [r.task(call_chain_checks), r.task(call_chain_too_deep), r.task(shared_conditions)]
+    # Every inlined call names the array anew, and all those names have one
+    # length. A bounds query that visited each of them would take minutes here.
+    def named_array_calls():
+        f = deepdir / "named_array_calls.goose"
+        calls = "".join(f"    s += get(cells, i, {k % 13});\n" for k in range(500))
+        tc.write_text(f, "var cells: i64[>..] = [];\ntype Cell = u32 in cells;\n"
+                         "fn get(xs: i64[>..]&, i: Cell, k: i64) -> i64 {\n"
+                         "    if k > xs.len { return 0; }\n    return xs[i] + k;\n}\n"
+                         "fn main() {\n    for q in 9 { cells.push(q); }\n"
+                         "    let i = 7 as Cell;\n    var s = 0;\n" + calls +
+                         "    print(s);\n}\n")
+        try:
+            argv = r.goose_argv(("-O2", "--check", f))
+            code, out, err = r.screened(f, tc.run_capture(argv, timeout=30))
+        except subprocess.TimeoutExpired:
+            r.fail(f"typecheck {f.name}", "timed out relating one array's names")
+            return
+        if code:
+            r.fail(f"typecheck {f.name}", out + err)
+        else:
+            r.ok(f"typecheck {f.name}")
+
+    deep = [r.task(call_chain_checks), r.task(call_chain_too_deep), r.task(shared_conditions),
+            r.task(named_array_calls)]
     deep += [r.task(guard_runs_level, ol) for ol in (r.levels if cc else ())]
 
     # The fixtures' parse, roundtrip and typecheck runs, in batches by their
