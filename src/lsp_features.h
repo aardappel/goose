@@ -137,7 +137,7 @@ inline string FnHeader(const SFunction *sf) {
     if (sf->isexport) s += "export ";
     if (sf->isextern) s += "extern ";
     if (sf->trusted) s += "trusted ";
-    if (sf->checkfree && !sf->isnested) s += "checkfree ";
+    if (sf->checkfree && !sf->isnested) s += sf->abortfree ? "abortfree " : "checkfree ";
     if (sf->isinline) s += "inline ";
     if (sf->issimd) s += "simd ";
     if (sf->isrec) s += "recursive ";

@@ -840,8 +840,10 @@ loop in one iteration.
 
 ### 3.3 `abortfree`: no runtime check of any kind
 
-**What it is.** `abortfree fn` (the name is a placeholder,
-[section 8](#8-open-questions)) is `checkfree` extended to every abort of
+*Built, December 2026* ([7.2](#72-version-2-claims-in-the-signature), item
+10). What follows is the design before that.
+
+**What it is.** `abortfree fn` is `checkfree` extended to every abort of
 spec §9.3 that a proof can remove. The table has, for each kind, what the
 probe of [2.4](#24-what-is-left-at-run-time-measured) counted in the
 repository's programs: source sites, and the share the pass's facts
@@ -2506,9 +2508,32 @@ this says what was built, what it measured, and what was left out.
    longer than that, and `as` then wraps to another element (spec §3.11).
    What is true for certain, `id < ctx.nodes.len`, is what the type of the id
    says already.
-10. **`abortfree fn`**, with the spec's core lists and the pass over the
-    standard library, starting from the functions the report says would
-    hold it.
+10. **`abortfree fn`**, with the spec's core lists (§7.19). *Built, December
+    2026.*
+    * *It is checked on the generated C.* The places where a release build can
+      abort are what codegen writes, not what the proofs cover, so a kind of
+      abort that nobody thought of is refused rather than missed. Each
+      function of the repository that the report says would hold it, or would
+      not, was declared so: the two agree but for 12 places where the report
+      counts an abort of a callee that the calls made there rule out. Of the
+      206 tests that end in an abort, none compiles with it on `main` but those
+      that abort in a debug build only, run out of stack, or are called back by
+      C, and two that show a known error of the analysis.
+    * *What it depends on is whose C it is.* That comparison missed one hole,
+      which a review found: a body that the optimizer reduced to a value took
+      the claim with it when it was inlined. `bench/bce_fuzz.py` now declares
+      the functions it writes `abortfree` and runs those that are accepted.
+    * *The proofs came with it*: a division by what is not 0, equal lengths of a
+      `move_from`, a pool's `free`, a `chunk`, an `abort` that is not reached.
+      They leave out tests in programs without a claim too.
+    * *The library holds much of it already, and declares nothing.* Of the 555
+      functions of it that its tests run, 286 cannot abort, among them `find`,
+      `trim`, `parse_int`, `sum`, `filter`, `join` and all of `vec`, `mat` and
+      `math`. A claim there would make `goose check` generate C for every
+      program, a fifth more time, for what one test holds as well.
+    * *Left*: a `push` onto a `T[..]`, whose capacity is a value, is never
+      proven, since the analysis has no term for `.cap`. A condition
+      `b.len < b.cap` therefore does not help there.
 11. **`pure fn`**, if the pin is wanted by then
     ([section 8](#8-open-questions)).
 
@@ -2530,8 +2555,8 @@ building it:
   abort when run. 41 of those are refused. A `checkfree` pin on each function
   that holds one today refuses 34, and either of the two 66.
 * *`abortfree` would add little to that.* Pinned the same way it refuses one
-  mutation more than `checkfree` does, so item 10 can wait for a use of its
-  own, such as GPU kernels.
+  mutation more than `checkfree` does. What it is for is the reader of a
+  signature, and later GPU kernels.
 * *What no check finds is wrong output.* 234 of the mutations print something
   else and abort nowhere. Of what was planned, only `ensures` is about those.
 
@@ -2603,12 +2628,14 @@ Four from the October list are settled elsewhere and gone from this one:
 float reductions (a declared `reduce var`,
 [child_threads.md 4.6](child_threads.md#46-results-reductions-determinism)),
 and the three about owned values in blocks, arrays and relative links
-([ownership.md section 10](ownership.md#10-implementation-status)). One is
+([ownership.md section 10](ownership.md#10-implementation-status)). Two are
 settled here: a `requires` on an `export fn` is its entry check
-([3.2](#32-contracts-in-the-fact-language-requires-and-ensures)).
+([3.2](#32-contracts-in-the-fact-language-requires-and-ensures)); and
+`abortfree` judges the store of a relative reference for the largest stack
+reservation, so that it does not hold in one build and fail in another.
 
-* **Names.** `checkfree` is taken and slightly overpromises; `abortfree`
-  (or `noabort`) says what it means but is long; `proven` says too little.
+* **Names.** `checkfree` slightly overpromises, and `abortfree` says what it
+  means. Both are taken.
   Folding the two rungs into one word is answered by the count in
   [3.3](#33-abortfree-no-runtime-check-of-any-kind): a quarter of the
   functions that hold the weaker claim fail the stronger, so there are two.
@@ -2629,12 +2656,6 @@ settled here: a `requires` on an `export fn` is its entry check
   ([4.1](#41-distinct-roots-as-restrict)). Whether
   `__builtin_assume_separate_storage` carries the fact without the
   request, on the clang versions Goose supports, is to be measured.
-* **A claim and a build setting.** The range check on a relative
-  reference's store is compiled in or out by the stack reservation
-  ([3.3](#33-abortfree-no-runtime-check-of-any-kind)). `abortfree` cannot
-  hold in one build and fail in another, so either the claim is judged
-  for the largest reservation, or links narrower than the reservation
-  need a bound the pass can see.
 * **Which instance.** The design question of
   [7.3](#73-version-3-designs-that-need-a-note-first): a type that names
   an array of a parameter's root has to say of which root, by a

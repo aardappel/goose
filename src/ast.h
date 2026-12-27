@@ -1154,9 +1154,8 @@ NODE(Binary)
     // provably nonnegative and a divisor provably positive, so codegen
     // computes it unsigned, with no zero or overflow check to make.
     bool nonneg = false;
-    // Filled by BCE for a `/` or `%`: the divisor is provably positive, so
-    // the operation cannot abort.
-    bool posdiv = false;
+    // Filled by BCE for a `/` or `%`: the operation cannot abort.
+    bool safediv = false;
     Binary(Line l, TType _op, Node *_l, Node *_r) : Node(l, NKind), op(_op), left(_l), right(_r) {}
 NODE_END
 
@@ -1255,7 +1254,9 @@ NODE(Call)
     // An operation that may abort, where BCE proved that it does not: pop and
     // pop_n of no more than the array holds, resize to a length it can take,
     // push and append within a limited array's capacity, an assert that
-    // holds. Codegen omits the check.
+    // holds, a move between slices of one length, a pool's free of a slot it
+    // has. Codegen omits the check, but for a chunk's and a queue limit's.
+    // Of an `abort`, that no run gets to it.
     bool nobc = false;
     // An assert that is a conjunct of a `requires` clause, which one.
     Requirement *req = nullptr;
@@ -1739,6 +1740,7 @@ NODE(Assign)
     Node *lval, *rhs;
     bool pointee = false;       // Typecheck: lval is a reference and this writes its pointee.
     VarDef *coroold = nullptr;  // The old value a compound assignment keeps across a yield.
+    bool safediv = false;       // As Binary::safediv, for a `/=` or `%=`.
     Assign(Line l, TType _op, Node *_lval, Node *_rhs) : Node(l, NKind), op(_op), lval(_lval), rhs(_rhs) {}
 NODE_END
 
@@ -1790,6 +1792,18 @@ constexpr const char *AB_POOL = "pool";
 constexpr const char *AB_RESUME = "coroutine resume";
 constexpr const char *AB_THREAD = "thread";
 constexpr const char *AB_OTHER = "other";
+// No abort: a `qget`, which waits for as long as nothing is put. The claim
+// that a function cannot abort refuses it too (§7.19).
+constexpr const char *AB_WAIT = "wait";
+
+// Where the C of a release build may abort, and which kind of check does it.
+struct AbortSite {
+    Line line;
+    const char *kind;
+    // The body the C is in, null for a global initializer's, then those
+    // inlined into it around the check, outermost first.
+    vector<FnSpec *> in;
+};
 
 // Symbols (top-level declarations). Wrapped in decl nodes so a module's
 // top-level items keep source order for dumping.
@@ -1817,6 +1831,9 @@ struct SFunction {
     // Declared with `checkfree`, or nested in such a function: a bounds
     // check left in any copy of the body is an error (bce.h).
     bool checkfree = false;
+    // Declared with `abortfree`, or nested in such a function: so is any
+    // other check that can end the program, and an `abort`. Sets `checkfree`.
+    bool abortfree = false;
     // Its `requires` clause (§7.17), as written; null for none. What checks it
     // is in the body: one assert per conjunct, ahead of the first statement
     // (Requirement).

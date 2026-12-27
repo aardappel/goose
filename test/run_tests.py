@@ -2114,7 +2114,9 @@ def main():
         try:
             report = json.loads(out)
             fns = {fn["name"]: fn for fn in report["functions"]}
-            good = (code == 0 and fns["total"]["wouldHold"] == ["checkfree"]
+            good = (code == 0 and fns["total"]["wouldHold"] == ["checkfree", "abortfree"]
+                    and fns["main"]["aborts"].count("coroutine resume") == 1
+                    and not fns["count"]["aborts"]
                     and fns["pick"]["checks"][0]["text"] == "items[at]"
                     and not fns["pick"]["checks"][0]["proven"]
                     and fns["mean"]["abortsInCalls"] == ["division by zero"]
@@ -2167,6 +2169,47 @@ fn main() { safe(Safe { n: 0 }); print(show(Item { n: 1 }, [1, 2])); }
             r.ok("claims across implicit format calls")
         else:
             r.fail("claims across implicit format calls", out + err)
+
+        # What an abortfree function would still have to lose, and one that
+        # was abortfree in an earlier report.
+        probe = gendir / "claims_abortfree.goose"
+        source = """abortfree fn half(n: i64) -> i64 { n / 2 }
+fn all(xs: i64[:], n: i64) -> i64 { if n < xs.len && n > 0 { xs[n] / n } else { 0 } }
+fn next() -> i64 { let xs = [1, 2]; let i = qget<i64>(); if i == 1 { xs[i] } else { 0 } }
+fn main() { qput(1); print(half(6), all([1, 2, 3], hardware_threads()), next()); }
+"""
+        tc.write_text(probe, source)
+        code, out, err = r.goose("check", "--claims-json", probe)
+        try:
+            report = json.loads(out)
+            fns = {fn["name"]: fn for fn in report["functions"]}
+            good = (code == 0 and fns["half"]["claims"] == ["abortfree"] and not fns["half"]["wouldHold"]
+                    and fns["all"]["wouldHold"] == ["checkfree", "abortfree"]
+                    and fns["next"]["wouldHold"] == ["checkfree"]
+                    and report["totals"]["couldBeAbortfree"] == 1)
+            old = gendir / "claims_abortfree.json"
+            tc.write_text(old, out)
+            tc.write_text(probe, source.replace("abortfree fn half", "checkfree fn half"))
+            code, out, err = r.goose("check", "--claims-since", old, probe)
+            good = good and code == 0 and "claims    no longer abortfree" in out
+        except (ValueError, KeyError):
+            good = False
+        if good:
+            r.ok("claims of abortfree")
+        else:
+            r.fail("claims of abortfree", out + err)
+
+        # The inliner leaves a claim over all that it covered: what is refused
+        # is on the same lines at every level.
+        for f in sorted((HERE / "errors_tc").glob("abortfree_*.goose")):
+            refused = []
+            for level in ("-O0", "-O1", "-O2"):
+                code, out, err = r.goose("check", level, f)
+                refused.append(sorted(set(re.findall(r":(\d+): error: abortfree fn", err))))
+            if code == 1 and refused[0] and refused.count(refused[0]) == 3:
+                r.ok(f"{f.name} at each level")
+            else:
+                r.fail(f"{f.name}: refused at lines {refused} at -O0, -O1 and -O2", err)
 
         probe = gendir / "claims_unchecked.goose"
         tc.write_text(probe, """fn positive(n: i64) requires n > 0 { print(n); }
@@ -3412,6 +3455,11 @@ var journal: i64[>..] = [];
         code, out, err = tc.run_capture([exe, "check", "--no-bce", nobce])
         checks.append(("check --no-bce, a checkfree fn", code == 0 and
                        "checkfree is not verified under --no-bce" in err, out + err))
+        tc.write_text(nobce, "abortfree fn f(x: i64) -> i64 { 2 / x }\nfn main() { print(f(1)); }\n")
+        code, out, err = tc.run_capture([exe, "check", "--no-bce", nobce])
+        checks.append(("check --no-bce, an abortfree fn", code == 0 and
+                       "abortfree is not verified under --no-bce" in err and "may abort" not in err,
+                       out + err))
         # --simd-report says of each simd for whether it was lowered to lanes,
         # and names a C function that is called once per lane.
         simdrep = gendir / "verbs_simd_report.goose"

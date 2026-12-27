@@ -2119,13 +2119,16 @@ int Main(int argc, char **argv) {
                     "%d/%d other checks\n",
                     bce.idxelided, bce.idxtotal, bce.slelided, bce.sltotal,
                     bce.abelided, bce.abtotal);
-            if (!bce.claimfails.empty()) throw bce.ClaimError();
+            // Beside what the generated C aborts on (RefuseAborts), where a
+            // function claims that nothing does.
+            if (!bce.claimfails.empty() && !bce.ClaimsNoAbort()) throw bce.ClaimError();
         } else {
             for (auto sf : ast.functions)
                 // Not for the standard library's checkfree helpers, or every
                 // program that imports std would get the warning.
                 if (sf->checkfree && !sf->isnested && !ast.StdlibFile(sf->line.fileidx)) {
-                    ast.Warn(DiagLoc {}, "checkfree is not verified under --no-bce");
+                    ast.Warn(DiagLoc {}, cat(sf->abortfree ? "abortfree" : "checkfree",
+                                             " is not verified under --no-bce"));
                     break;
                 }
         }
@@ -2152,7 +2155,7 @@ int Main(int argc, char **argv) {
         }
         // The C backend decides which fixed values live on data stacks.
         // A check of an outlined loop needs its frame analysis but no C.
-        auto checkonly = nocgen && !stacks && !simdreport && !reports;
+        auto checkonly = nocgen && !stacks && !simdreport && !reports && !bce.ClaimsNoAbort();
         if (checkonly && !ast.hasoutlinedloops) return 0;
         // Sidecar headers share --include's position after generated types.
         // They belong to every loaded package, not just those with a native
@@ -2182,10 +2185,13 @@ int Main(int argc, char **argv) {
             if (string_view(rf.name) == "runtime_ext.h") runtime_ext_text = rf.text;
         auto stackcfg = StackConfigOf(cdefines);
         CodeGen cg(ast, runtime_ext_text, norfcheck, library, shared,
-                   stackcfg.maxstacks, noelide, debuginfo, splitn > 1, simdreport, checkonly, reports);
+                   stackcfg.maxstacks, noelide, debuginfo, splitn > 1, simdreport, checkonly,
+                   reports || bce.ClaimsNoAbort());
         if (checkonly) return 0;
+        bce.RefuseAborts(cg.abortsites);
+        if (!bce.claimfails.empty()) throw bce.ClaimError();
         if (reports) {
-            Claims report(ast, bce, cg.abortlines);
+            Claims report(ast, bce, cg.abortsites);
             if (claims)
                 fputs((claimsjson ? report.JsonText(optlevel) : report.Text()).c_str(), claimsout);
             // Beside a report, stdout is the report's.

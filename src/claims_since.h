@@ -262,7 +262,9 @@ struct ClaimsSince {
             if (p.isdistinct) same.insert(cat("distinct ", NameBefore(f, o, string(p.name))));
         vector<string> dropped;
         for (auto &c : claims)
-            if (c == "checkfree" ? !f.sf->checkfree : c.rfind("distinct ", 0) == 0 && !same.count(c))
+            if (c == "checkfree"   ? !f.sf->checkfree
+                : c == "abortfree" ? !f.sf->abortfree
+                                   : c.rfind("distinct ", 0) == 0 && !same.count(c))
                 dropped.push_back(c);
         if (!dropped.empty()) Append(s, "  claims    no longer ", Claims::Join(dropped), "\n");
         if (f.sf->trusted && !Has(claims, "trusted")) s += "  claims    now trusted\n";

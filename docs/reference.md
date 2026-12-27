@@ -74,7 +74,7 @@ without a line feed after it is an error.
 [Appendix A](#appendix-a-keywords-and-operators). A few words are keywords
 only in one position and names everywhere else: `from` after a `return`
 value, `upto` after an unsigned type in a type, `requires` and `ensures`
-after a function's results, `inline` and `checkfree` before `fn`, `deprecated` before the other function qualifiers, `fields`,
+after a function's results, `inline`, `checkfree` and `abortfree` before `fn`, `deprecated` before the other function qualifiers, `fields`,
 `variants` and `types` in a `const for` header, `has_default`, `same` and
 `holds_linear` in a `const if` or `const assert` condition, and `assert` after
 `const`. `in` is a keyword throughout.
@@ -2985,6 +2985,65 @@ function inherits it. Spec §7.14. `goose check --claims` lists the functions
 that could be declared so as they stand, and `--claims-since` compares with an
 earlier report: it lists the checks an edit left unproven.
 
+### `abortfree fn`
+
+`abortfree` asks for more: that nothing which runs inside the function can
+abort at all. Besides the bounds checks, it refuses a division whose divisor
+may be 0, a `push` that may not fit a limited array, a `pop` that may find the
+array empty, an `assert` that may fail and an `abort` that may be reached, in
+the function and in all it calls:
+
+```goose
+struct Recent { times: i64[..4] }
+
+abortfree fn note(r: Recent&, at: i64) {
+    if r.times.len < 4 { r.times.push(at); }        // full: dropped
+}
+
+abortfree fn mean_gap(r: const Recent&) -> i64 {
+    let n = r.times.len;
+    if n < 2 { return 0; }                          // so there is a last, and n - 1 > 0
+    (r.times[n - 1] - r.times[0]) / (n - 1)
+}
+
+fn main() {
+    var r = Recent { times: [] };
+    for t in [3, 8, 15, 21, 40] { note(r, t); }
+    print(mean_gap(r));
+}
+```
+
+```
+6
+```
+
+Without its condition, the `push` is an error that says what is missing:
+
+```goose
+abortfree fn note(times: i64[..4]&, at: i64) {
+    times.push(at)          // error: nothing shows times.len + 1 <= 4
+}
+
+fn main() {
+    var times: i64[..4] = [];
+    for t in hardware_threads() { note(times, t); }
+}
+```
+
+Such a function states what it needs in a condition, or in a `requires`
+clause, which is for its callers to meet ([below](#requires)). An `assert`
+does not help, since it can fail itself. The condition has to compare
+variables and lengths: read a field or an element into a `let`, test that, and
+divide by it. Some operations have a check that
+nothing removes, so they are errors in any `abortfree` code: `resume`, storing
+a relative reference narrower than 64 bits, and the operations of a slice
+pool. A `qget` without a time is one too, since it may wait forever.
+
+What stays possible is a call of `exit`, and running out of stack or memory:
+growing a `[>..]` array and printing are therefore fine. `goose check
+--claims` lists the functions that could be declared so. `abortfree` includes
+`checkfree`, stands where it does, and is not written beside it. Spec §7.19.
+
 ### `requires`
 
 A function can say in its signature what every call of it must meet:
@@ -3062,7 +3121,8 @@ More complex arithmetic can leave a check even when the arguments are
 unchanged. For example, a function requiring `n % 2 == 0` can pass `n` to
 another with the same clause. The compiler can bound each remainder but
 may fail to show that the two evaluations agree. The second call then
-keeps a run-time check, or gives an error in `checkfree` code.
+keeps a run-time check, or gives an error in `checkfree` and `abortfree`
+code.
 
 An `extern fn` and a `coro fn` take no clause. `main`, an `export fn`, a
 thread's entry point and a `format` overload check theirs on every call
@@ -4003,6 +4063,7 @@ Spec §7.5.
 | `thread_fn` | a worker's entry point | [22](#22-threads) |
 | `coro fn` | a coroutine, whose name is also the type of its frame | [below](#coroutines) |
 | `checkfree fn` | no bounds check may remain in it | [15](#checkfree-fn) |
+| `abortfree fn` | nothing in it may abort | [15](#abortfree-fn) |
 | `inline fn` | inlined at every call, whatever its size | below |
 | `simd fn` | built once per instruction-set level | below |
 | `deprecated fn` | a call or a use as a value warns | below |
@@ -4013,8 +4074,8 @@ After the results, `requires` states what every call must meet
 which only the clause uses.
 
 The qualifiers come in a fixed order: `deprecated` and its optional
-message first, then `export` or `extern`, then `checkfree`, `simd`,
-`inline`, `recursive`, and `fn` or `thread_fn`; `coro` comes directly
+message first, then `export` or `extern`, then `checkfree` or `abortfree`,
+`simd`, `inline`, `recursive`, and `fn` or `thread_fn`; `coro` comes directly
 before `fn`.
 
 `deprecated "use copy_from" fn copy_into(...)` keeps the old function and
@@ -5377,7 +5438,7 @@ varint i8 i16 i32 i64 u8 u16 u32 u64 f32 f64`.
 
 **Contextual keywords**, which are regular identifiers everywhere else: `from`
 (after a `return` value), `upto` (after an unsigned type in a type),
-`inline`, `checkfree` and `trusted` (before `fn`, `recursive`, `simd` or
+`inline`, `checkfree`, `abortfree` and `trusted` (before `fn`, `recursive`, `simd` or
 `thread_fn`), `deprecated` (before the other function qualifiers, optionally
 followed by a string), `linear` (before a type), `distinct` (before a
 parameter's type), `reduce` (before `var`), `fields`, `variants` and

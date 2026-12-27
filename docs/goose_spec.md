@@ -4040,7 +4040,8 @@ block written inside a `checkfree` function is checked as part of it.
 * **What counts.** Only the index and slice checks of §9.3 and conversions
   into index and bound types (§3.11) count. The other aborts of §9.3 are
   still allowed, `assert` in particular, which is how such a function
-  states its preconditions once, outside its loops.
+  states its preconditions once, outside its loops. `abortfree` (§7.19)
+  refuses those as well.
 * **What it calls.** What runs inside a `checkfree` function is held to
   the same rule without being declared `checkfree`: the functions it calls
   (directly, through a case function's dispatch or a function value naming
@@ -4103,8 +4104,8 @@ stop calling. It changes nothing about what the program computes.
   `copy_into is deprecated`. A call site in a fetched or builtin package does
   not warn, since it is up to that package's authors to change it.
 * The string is an ordinary string literal. `deprecated` comes before the
-  other qualifiers (`checkfree`, `export`, `extern`, `simd`, `inline`,
-  `recursive`), and the string, when there is one, follows `deprecated`
+  other qualifiers (`checkfree`, `abortfree`, `export`, `extern`, `simd`,
+  `inline`, `recursive`), and the string, when there is one, follows `deprecated`
   immediately.
 * `deprecated` is a keyword only in that position, so it stays usable as a
   name. It applies to nested functions and to `extern fn` the same way.
@@ -4121,7 +4122,7 @@ rules of the first implementation; `docs/design/coroutines.md` has their
 reasons, and the parts of the design it leaves out (its section 10).
 
 * **Declaration.** `coro` comes directly before `fn`, after `deprecated`
-  and `checkfree` where those are present, and not with `recursive`,
+  and `checkfree` or `abortfree` where those are present, and not with `recursive`,
   `extern`, `export`, `inline`, `simd` or `thread_fn`. A `deprecated`
   coroutine (§7.15) warns where it is started: at a literal of its frame,
   and at a call of it from another coroutine. The declaration is at top
@@ -4230,7 +4231,7 @@ what a call of it has to meet. It is an `assert` that runs first in the body
   are evaluated and before the rest of the body, and aborts where it is
   false. An implementation leaves out a check that no call needs. Which
   calls establish a clause depends on the implementation. In `checkfree`
-  code (§7.14) every call must establish the clause.
+  and `abortfree` code (§7.14, §7.19) every call must establish the clause.
 * **What it says.** The body may rely on the clause from its first
   statement. So may the caller after a call has returned, for what neither
   has changed since. The analysis need not recognize every consequence of
@@ -4312,6 +4313,74 @@ false.
   `ensures` is a keyword only in this position and a name everywhere else.
 * Under `--no-bce` nothing is proven, no clause is an error, and none
   removes a check.
+
+### 7.19 `abortfree fn`: nothing left that can abort
+
+```goose
+abortfree fn mean(xs: const i64[:]) -> i64 {
+    var sum = 0;
+    for x in xs { sum += x; }
+    if xs.len == 0 { return 0; }
+    sum / xs.len                    // without the line above: an error
+}
+```
+
+`abortfree` asks the compiler to reject the program unless every abort of
+§9.3 is ruled out while the function runs. A program can then end in an
+`abortfree` function only by an `exit`, by running out of data stack, native
+stack, memory or threads, or, in a contained worker (§11.2), by its parent
+ending it. As `checkfree` (§7.14) does, it changes nothing about what the
+program computes, and it holds what runs inside the function to the same rule:
+its callees, the cases of a dispatch, blocks, `format` overloads that a `print`
+reaches, the coroutines it resumes and the bodies of its `par for` loops. The
+error names the calls from the `abortfree` function to the operation, and what
+is not established there.
+
+* **What counts.** Every check that `checkfree` counts, and:
+  * a division or remainder whose divisor may be 0, or whose divisor may be
+    -1 where the dividend may be `i64.min`;
+  * a `push`, `append`, `resize`, construction or assignment that may not fit
+    a limited array; a `pop`, `pop_n` or `resize` below empty; a `move_from`
+    between lengths that may differ; a `chunk` that may not exist; a `free`
+    of a slot that may not; a length that may not fit an array's length field;
+  * an `assert` that may fail, and an `abort` that may be reached;
+  * a store of a relative reference of fewer than 64 bits (§3.9), `resume` and
+    `result` (§7.16), also where a `for` or a call of a `coro fn` makes them,
+    `chunk_at`, `thread_wait`, and the operations of a slice pool (§5.4), whose
+    checks no proof removes;
+  * a `qget` without a time, which does not abort but may wait without end.
+* **What does not.** The checks of a debug build (integer overflow, `as`
+  conversions that change the value). An `extern fn`, whose C is trusted not
+  to end the program. What a thread that the function starts does. Growing a
+  resizable array, `print`, `str` and `format` into a resizable array, which
+  only run out of stack. Whether a coroutine may be resumed again counts where
+  it is resumed, so a `coro fn` can be `abortfree`.
+* **Its own `requires` clause** (§7.17) is for its callers to establish. A
+  call that does not has the clause checked where the function is entered,
+  which is no error of the function's.
+* **What it may rely on** is what a `checkfree` function may (§7.14), its
+  callers' facts included; a `requires` clause makes it independent of them.
+  An implementation must prove at least what §7.14 lists, and:
+  * a division or remainder by a literal other than 0 and -1, by a divisor
+    shown to be above 0, and by one shown not to be 0 where the dividend is
+    shown not to be negative or the type is not `i64`;
+  * a `push` onto `a: T[..k]` where `a.len < k` was established, and an
+    `append` of `b` where `a.len + b.len <= k` was;
+  * a `pop` where `a.len > 0` was established, a `pop_n(n)` and a shrinking
+    `resize(n)` where `0 <= n` and `n <= a.len` were, and a `resize` with a
+    fill value of a resizable array where `0 <= n` was;
+  * a limited array built from an array whose type holds no more elements;
+  * an `assert` of comparisons established on the path to it, and an `abort`
+    behind a condition established to be false.
+
+  Established means by a condition or an `assert` that compares variables,
+  constants and lengths, with nothing it reads changed since. An `assert` that
+  establishes one of these counts itself, so in an `abortfree` function that is
+  a condition, or a `requires` clause.
+* `abortfree` stands where `checkfree` may, and not beside it. It is an error
+  with `extern`, a nested function inherits it, and a `checkfree` function
+  nested in one is `abortfree` too. Under `--no-bce` nothing is verified, and
+  the compiler warns about this.
 
 ## 8. ADTs in use
 
@@ -5030,13 +5099,14 @@ most, so the analysis that removes them is part of
 the compilation model rather than an implementation detail. It removes the
 other checks of §9.3 where the same facts decide them: an `assert` whose
 condition they prove, a `pop`, `pop_n` or `resize` in range, a `push` or
-`append` that fits a limited array, a division by a positive divisor. It runs over
+`append` that fits a limited array, a `move_from` between equal lengths, a
+`chunk` in range, a division by a divisor that is not 0. It runs over
 each specialization after optimization, and it is required only to be
 *sound*: every check it removes is one that could not have aborted, and a
 check it fails to prove unnecessary stays in the program. Nothing about a
 program's meaning depends on how much it proves, except whether a
-`checkfree` function compiles (§7.14), for which the specification fixes
-what every implementation must prove, and whether a check that can only fail
+`checkfree` or `abortfree` function compiles (§7.14, §7.19), for which the
+specification fixes what every implementation must prove, and whether a check that can only fail
 is found before the program runs (§9.3), and whether a function proves its
 `ensures` clause (§7.18).
 
@@ -5859,7 +5929,7 @@ its resolution is described.
     against a grow-only global `a`, which then never shrinks. So indexing
     `a` with it needs no check, and neither does indexing another array
     once their lengths are related. `checkfree fn` makes any check left in
-    a function an error.
+    a function an error (and `abortfree fn`, §7.19, anything that can abort).
 0b. **Reference address identity** — DONE, see §3.8: `r1 .== r2` /
     `r1 .!= r2` compare references by address; `==` stays the pointee
     comparison.
@@ -6085,8 +6155,8 @@ typealias   := "type" declname "=" type ";"
 generics    := "<" generic ("," generic)* ">"
 generic     := "i64" ident | ident (":" type)?
 
-fndecl      := "deprecated" strlit? "trusted"? "checkfree"? ("export" strlit? | "extern" strlit?)?
-               "checkfree"? "simd"? "inline"? "recursive"? ("coro"? "fn" | "thread_fn")
+fndecl      := "deprecated" strlit? "trusted"? claim? ("export" strlit? | "extern" strlit?)?
+               claim? "simd"? "inline"? "recursive"? ("coro"? "fn" | "thread_fn")
                declname generics? "(" params? ")" ("->" rettypes)?
                ("yield" type)? ("resume" type)?  // of a coro fn (§7.16)
                ("requires" expr)?                // §7.17: not of an extern or a coro fn
@@ -6095,9 +6165,10 @@ fndecl      := "deprecated" strlit? "trusted"? "checkfree"? ("export" strlit? | 
                                                  // "=" strlit: extern only, its C symbol
                                                  // "extern" strlit: deprecated, the same
                                                  // "deprecated" strlit: a call or value warns (§7.15)
-                                                 // checkfree at most once (§7.14)
+                                                 // at most one claim
                                                  // trusted: not with extern (§5.5)
                                                  // nested: ident only
+claim       := "checkfree" | "abortfree"         // §7.14, §7.19
 externblock := "extern" strlit "{" externmember* "}"   // §7.10: the library, then its functions
 externmember := "fn" declname "(" params? ")" ("->" rettypes)? ("=" strlit)? ";"
 params      := param ("," param)* ","?

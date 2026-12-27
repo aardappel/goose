@@ -780,9 +780,10 @@ inline void FnDecl::Dump(string &s, int ind) const {
         if (sf->dylib.empty()) s += "extern ";
     }
     if (sf->trusted) s += "trusted ";
-    // A nested function takes its enclosing function's checkfree.
-    if (sf->checkfree && !(sf->isnested && sf->outer && sf->outer->checkfree))
-        s += "checkfree ";
+    // A nested function takes what its enclosing function claims.
+    auto around = sf->isnested ? sf->outer : nullptr;
+    if (sf->abortfree && !(around && around->abortfree)) s += "abortfree ";
+    else if (sf->checkfree && !(around && around->checkfree)) s += "checkfree ";
     if (sf->issimd) s += "simd ";
     if (sf->isinline) s += "inline ";
     if (sf->isrec) s += "recursive ";

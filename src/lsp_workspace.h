@@ -380,6 +380,10 @@ struct Workspace {
                     Optimizer opt(ast, DEFAULTOPTLEVEL);
                     BCE bce(ast);
                     bce.RunAll();
+                    if (bce.ClaimsNoAbort()) {
+                        CodeGen cg(ast, {}, false, false, false, 0, false, false, false, false, false, true);
+                        bce.RefuseAborts(cg.abortsites);
+                    }
                     if (!bce.claimfails.empty()) throw bce.ClaimError();
                 }
                 return 0;

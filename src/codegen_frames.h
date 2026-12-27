@@ -1166,7 +1166,9 @@ inline void CodeGen::EmitExitRestores(int to) {
     for (auto i = (int)cscopes.size() - 1; i >= to; i--) {
         EmitAbandons(cscopes[i], to, valstk, prop);
         EmitRestores(cscopes[i]);
+        cscopes[i].left = true;
     }
+    for (auto i = to; i < (int)cscopes.size(); i++) cscopes[i].left = false;
 }
 
 // An exit taken inside a whole assignment's right-hand side leaves the array

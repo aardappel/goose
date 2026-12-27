@@ -1053,6 +1053,7 @@ def check_lsp_protocol(exe, base):
     check_requires(exe, base / "requires", fail)
     check_ensures(exe, base / "ensures", fail)
     check_definite_failure(exe, base / "definite", fail)
+    check_abortfree(exe, base / "abortfree", fail)
     check_shader_includes(exe, base / "shader_includes", fail)
 
 
@@ -1178,6 +1179,42 @@ def check_definite_failure(exe, base, fail):
         "contentChanges": [{"text": text.replace("xs.len]", "xs.len - 1]")}]}, request=False)
     if client.diagnostics_for(uri_of(main), lambda d: not d):
         fail("definite failure fixed", "still reported")
+    client.request("shutdown", None)
+    client.send("exit", request=False)
+    client.p.wait(timeout=30)
+
+
+def check_abortfree(exe, base, fail):
+    """What an abortfree function may abort on is an error in the editor, bounds
+    checks and the rest at once, goes once it is fixed, and a hover shows the
+    claim."""
+    base.mkdir(parents=True, exist_ok=True)
+    main = base / "main.goose"
+    text = ("abortfree fn share(xs: i64[:], n: i64) -> i64 {\n"
+            "    xs[n] / n\n"
+            "}\n"
+            "fn main() { let xs = [1, 2]; print(share(xs[..], hardware_threads())); }\n")
+    main.write_text(text, encoding="utf-8", newline="\n")
+    client = Client(exe, base)
+    client.request("initialize", {"processId": None, "rootUri": uri_of(base), "capabilities": {},
+                                  "initializationOptions": {"entryFiles": [str(main)]}})
+    client.send("initialized", {}, request=False)
+    client.send("textDocument/didOpen", {"textDocument": {
+        "uri": uri_of(main), "languageId": "goose", "version": 1, "text": text}}, request=False)
+    found = client.diagnostics_for(uri_of(main), lambda d: len(d) > 0)
+    if [d["range"]["start"] for d in found] != [{"line": 1, "character": 6}, {"line": 1, "character": 10}] or \
+            not all("abortfree fn share" in d["message"] for d in found):
+        fail("abortfree diagnostics", found)
+    client.send("textDocument/didChange", {
+        "textDocument": {"uri": uri_of(main), "version": 2},
+        "contentChanges": [{"text": text.replace("xs[n] / n", "if n > 0 && n < xs.len { xs[n] / n } else { 0 }")}]},
+        request=False)
+    if client.diagnostics_for(uri_of(main), lambda d: not d):
+        fail("abortfree fixed", "still reported")
+    hover = client.request("textDocument/hover", {
+        "textDocument": {"uri": uri_of(main)}, "position": {"line": 3, "character": 36}})
+    if "abortfree fn share" not in json.dumps(hover):
+        fail("abortfree hover", hover)
     client.request("shutdown", None)
     client.send("exit", request=False)
     client.p.wait(timeout=30)

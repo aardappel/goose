@@ -282,6 +282,7 @@ module.exports = grammar({
     function_modifier: $ => choice(
       'trusted',
       'checkfree',
+      'abortfree',
       'simd',
       'inline',
       'recursive',

@@ -428,7 +428,7 @@ node's end. The related lines show the instantiation chain
 end where that is on the same line, and the related lines.
 
 A `CompileError` carries both the text and the data (several diagnostics
-for a `checkfree` function's kept checks, `BCE::ClaimError`), and ends
+for the checks a `checkfree` or `abortfree` function keeps, `BCE::ClaimError`), and ends
 the compile where it is thrown. Some errors do not end the compile: the
 parser's, per statement and declaration (above), and the checker's, per
 root (§3.1). These are reported as they are found (`Ast::Report`) and
@@ -3918,7 +3918,8 @@ for a `u32`. In the checker:
 `checkfree` (spec §7.14) is a parse-time flag on `SFunction`, inherited by
 nested functions. The typechecker does nothing else with it: what runs
 inside a `checkfree` function, its callees and blocks included, is judged
-by the bounds-check pass after inlining (§5.11).
+by the bounds-check pass after inlining (§5.11). `abortfree` (spec §7.19) is a
+second flag, which sets the first as well.
 
 A `requires` clause (spec §7.17) is parsed after the results, as an `if`'s
 condition is (no struct literal, so the body's `{` ends it). The function
@@ -5045,8 +5046,10 @@ to be the greater. `StateOutside` makes an existing bound strict and
 `AddFactB` does the same for one learned later. Thus `n != 0` and `n >= 0`
 give `n > 0` in either order. The bases carry their generations, as for
 bounds. `ShiftCore` moves an excluded difference exactly or drops it,
-`Meet` keeps the exclusions common to both paths, and the list has its own
-`MAXFACTS` limit. To prove a disequality through copies, such as the locals
+`Meet` keeps the exclusions common to both paths. A constant that a value is
+never equal to is kept too where one path shows that by an order or by another
+value, so `d` is not 0 after `if d == 0 { d = 1; }` (`MeetExclusions`). The list
+has its own `MAXFACTS` limit. To prove a disequality through copies, such as the locals
 an inlined call binds, `CondProven` temporarily assumes equality.
 `Infeasible` checks for a negative cycle or a pair of paths forcing a
 difference that the flow excludes. A comparison query needs the exact
@@ -5277,10 +5280,14 @@ The other aborts are judged by the same facts where the operation is walked
 holds already (`CondProven`; a condition with an effect or a call is still
 evaluated); a `pop` of an array with an element; a `pop_n` or `resize` whose
 count is in range; a `push`, `append` or `resize` that stays within a
-limited array's capacity (`RoomFor`, `WithinCap`). A divisor at least 1
-sets `Binary::nonneg` where the dividend allows it (below), and otherwise
-`Binary::posdiv`, which only the report reads. `--stats` counts these
-apart from the index and slice checks.
+limited array's capacity (`RoomFor`, `WithinCap`); a `move_from` between equal
+lengths; a pool's `free`, a `chunk` or a queue's limit in range; an `abort` on
+a path that no run takes. A divisor at least 1
+sets `Binary::nonneg` where the dividend allows it (below). One that is not 0,
+nor -1 where the dividend may be `i64.min`, sets `safediv` (`SafeDivision`), on a
+`Binary` and on the `Assign` of a `/=`, and the C divides without a test, in
+lanes too. `--stats` counts these apart from the index and slice checks. What stands behind a statement that
+never goes on to it cannot fail either (`NeverRuns`).
 
 When `CondProven` tries the right operand of a short-circuit expression
 that may have skipped it, `TemporaryFacts` restores the flow and discards
@@ -5409,7 +5416,7 @@ and `bce_named_remap.goose`.
 
 **checkfree.** A kept check belongs to the source text it is written in, as
 for `--bce-test`. The source lines that each `checkfree` function spans
-(`CheckfreeSpans`) cover every specialization and every inlined copy of the
+(`BCE::Claim::spans`) cover every specialization and every inlined copy of the
 function, and whatever the optimizer restated the check as. What else runs
 inside a `checkfree` function is judged by where it runs. `VerifiedSpecs`
 scans the bodies after inlining for the specializations that code inside
@@ -5421,7 +5428,7 @@ is inside one where the body being judged is verified (`judging`) or an
 parameter bindings (`VarDecl::inline_arg`) are the caller's code, so their
 initializers are judged and scanned without the `InlineBlock` they open.
 Each kept check is recorded once per line and reason, with the reason it
-was kept (`KeptInCheckfree`, `KeptWhy`): a value read out of storage, a
+was kept (`RefuseKept`, `KeptWhy`): a value read out of storage, a
 `u64` variable, a term the domain cannot relate, the lower or the upper
 bound, and, for an index of another array, the length relation an `assert`
 would state. Outside a `checkfree` function's own lines the message names
@@ -5430,6 +5437,49 @@ is another (a block, or what was inlined; `fnspans`). The driver reports
 them all as errors (`ClaimError`). Under
 `--no-bce` nothing is judged, and the driver warns about that where the
 program has a `checkfree` function outside the standard library.
+
+**abortfree.** To this pass an `abortfree` function is a `checkfree` one, so
+its bounds checks and open clauses are refused as above. Everything else that
+can abort is refused by what codegen writes: each abort of a release build is
+written through `LocArgs` or notes itself with `MayAbort`, which records an
+`AbortSite`: the line, the kind, and the body the C is in with those inlined
+around it. `RefuseAborts` refuses the sites that are in an `abortfree`
+function's lines or run inside one, by a second `Claim` with its own spans and
+chains. So a proof counts only where it removed the check from the C, and a
+new abort is refused until something proves it. An operation proven not to
+abort is written with `DebugLocArgs`, for the message of a debug build. The
+driver holds back this pass's errors to report them with those
+(`ClaimsNoAbort`), and `goose check` and the language server then generate the C
+without writing it, which adds about a fifth to the check of a large program.
+
+* The reason in the message is this pass's, by line, column and kind (`WhyMay`
+  where the operation is judged, a sentence per kind elsewhere).
+* A coroutine's body aborts where it is resumed after its end, so the site is
+  at the resume (`EmitSpecInvoke`), not in the coroutine.
+* The body of a `par for` is a C function that nothing in the program calls. Its
+  sites are in the bodies around the fork (`ParLoop::within`).
+* An inlined body stays in its `InlineBlock` unless its value is worked out by
+  what has no check at all (`NeedsAbortfreeScope`), since codegen knows the
+  bodies around a site by their scopes. An exit runs the deferred code of the
+  scopes it leaves after those further in are left (`CScope::left`), so that of a
+  caller is not charged to the callee a block returns through.
+* `qget` without a time notes a site of the kind `AB_WAIT`, which the report on
+  each function does not call an abort.
+* The library declares nothing `abortfree`, since that would put the cost
+  above on every program. `test/optimizer/abortfree_library.goose` holds the
+  functions of it that a claiming function can call.
+
+`SafeDivision` judges a division or remainder: the divisor is never 0, and at
+`i64` the quotient is not of `i64.min` by -1. A `u64` may be above `i64.max`, so
+most have no term (§5.3); of such a variable the flow knows one thing, that it is
+not 0 (`FullU64`). It is an exclusion (§5.6) against the variable's base, stated
+where a comparison shows it (`NonZeroBy`: `d != 0`, `d > x`) or a value that is
+not 0 is assigned, and dropped by every other write. A variable that is captured,
+global or referred to has none, since other code may write it.
+
+`bench/bce_fuzz.py` has programs of guarded operations that may abort
+(`aborting`), and of divisions by variables of each integer type that are
+tested, replaced and overwritten (`divisions`), run with the pass and without.
 
 ### 5.12 Known gaps
 
@@ -5491,12 +5541,14 @@ C compiler that acts on the pragma. The suite runs
 live body after codegen and merges the copies of a function by source
 position, so a check is proven where it is in every specialization and every
 inlined copy. `BCE::explain` makes the pass keep the reason for each kept
-bounds check (`whys`), the text a `checkfree` error gives.
+bounds check (`whys`), the text a `checkfree` error gives. A function "would
+hold" `abortfree` where it had a check, none is left in it or in what it calls,
+and it waits for nothing.
 
 Two parts come from elsewhere. The checks no node is known to make (a
 relative reference's offset, a coroutine resumed once too often, a builtin's
 own) are the places where codegen emitted an abort a release build has
-(`CodeGen::LocArgs` notes them in `abortlines`; `DebugLocArgs` is for the
+(`CodeGen::LocArgs` notes them in `abortsites`; `DebugLocArgs` is for the
 others), and a new kind of abort therefore shows as `other` rather than not
 at all. The calls are those the typechecker propagated effects over
 (`FnSpec::callees`), since the optimizer leaves nothing of a call it
@@ -5636,7 +5688,7 @@ instantiation trace and the expanded nodes supply the expansion trace. The
 analysis uses no facts from the path about the values passed to ordinary
 parameters.
 
-The conjuncts a call leaves open in `checkfree` code are errors
+The conjuncts a call leaves open in `checkfree` or `abortfree` code are errors
 (`RefuseOpen`), with the chain of calls a kept check has. `siteverdicts` has
 every judgement for the report (`Claims::Called`), which lists a clause at
 its calls. The optimizer notes the conjuncts it folds away at an inlined call
@@ -5644,7 +5696,7 @@ its calls. The optimizer notes the conjuncts it folds away at an inlined call
 the line of a call; what is left of the check at entry is `abort:keep` or
 `abort:elide` on the clause's own line. The language server runs `RefuteAll`
 on every program, and the optimizer and the judging pass on one with a clause
-of its own or a `checkfree` function.
+of its own or a function with either claim.
 
 ### 5.16 `ensures` clauses
 
@@ -8497,7 +8549,7 @@ refuses outright:
   would lift that restriction, at the cost of one specialization per
   distinct global passed.
 * Bounds-check elimination tracks no array contents and no `u64` variables
-  other than those of index types (§5.12).
+  other than those of index types (§5.12), except that one is not 0 (§5.11).
 * A slice loaded through a reference-to-slice parameter is a class of its
   own only where the body reaches the argument's slot through references
   alone (§3.4). In a `recursive fn`, the slice is only bounded by the

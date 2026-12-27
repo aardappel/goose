@@ -1293,8 +1293,10 @@ inline void CodeGen::GenArrayLit(ArrayLit *al, const string &stk, const string &
         auto cv = GenX(al->capexpr);
         auto t = T();
         L("int64_t ", t, " = ", cv, ";");
-        L("if (", t, " < 0 || ", t, " > (int64_t)UINT32_MAX) "
-          "gs_abort(GS_E_CAPRANGE, ", LocArgs(al->line, AB_CAPACITY), ");");
+        auto lit = Is<IntLit>(al->capexpr);
+        if (!lit || lit->val < 0 || lit->val > UINT32_MAX)
+            L("if (", t, " < 0 || ", t, " > (int64_t)UINT32_MAX) "
+              "gs_abort(GS_E_CAPRANGE, ", LocArgs(al->line, AB_CAPACITY), ");");
         L("*(gs_u32 *)", Top(stk), " = (uint32_t)", t, ";");
         L("*(gs_u32 *)(", Top(stk), " + 4) = 0;");
         Bump(stk, cat("8 + ", t, " * ", FixedSize(elem)));

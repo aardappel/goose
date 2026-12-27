@@ -617,7 +617,15 @@ struct Spmd {
         auto lit = Is<IntLit>(divisor);
         return lit && lit->val != 0 && (lit->uns || lit->val != -1);
     }
-    static bool SafeDivisor(Binary *b) { return b->nonneg || SafeLit(b->right); }
+    // An integer division: one that checks its operands, one that BCE shows
+    // cannot abort, and one that needs no test of them at all.
+    enum DivKind { DIV_CHECKED, DIV_SAFE, DIV_PLAIN };
+    static DivKind DivisorKind(Binary *b) {
+        return b->nonneg || SafeLit(b->right) ? DIV_PLAIN : b->safediv ? DIV_SAFE : DIV_CHECKED;
+    }
+    static DivKind DivisorKind(Assign *a) {
+        return SafeLit(a->rhs) ? DIV_PLAIN : a->safediv ? DIV_SAFE : DIV_CHECKED;
+    }
     bool SpecDecl(Node *s) {
         auto vd = Is<VarDecl>(s);
         if (!vd || vd->byref || vd->defs.size() != 1 || vd->inits.size() > 1) return false;
@@ -2343,7 +2351,7 @@ struct Spmd {
                 }
                 return { SV, op == T_NEQ ? NewM(MOp1("not", acc)) : acc, cg.ast.booltype };
             }
-            return ArithVal(op, IsAgg(lt) ? lt : rt, l, lt, r, rt, b->right, SafeDivisor(b), m, b->line);
+            return ArithVal(op, IsAgg(lt) ? lt : rt, l, lt, r, rt, b->right, DivisorKind(b), m, b->line);
         }
         auto isbool = IsBoolT(lt);
         auto l = Gen(b->left, m);
@@ -2370,7 +2378,7 @@ struct Spmd {
         }
         if (op != T_MOD && !OpName(op))
             cg.Fail(b->line, "internal: the lane lowering met an operator it did not classify");
-        return { SV, Arith(op, lt, lx, r, b->right, SafeDivisor(b), m, b->line), lt };
+        return { SV, Arith(op, lt, lx, r, b->right, DivisorKind(b), m, b->line), lt };
     }
 
     // A comparison or an operation of 64-bit integers, in 32-bit lanes where
@@ -2411,14 +2419,14 @@ struct Spmd {
         if (FitsNode(b, bits)) {
             if (Narrow32(op, b->right, false)) {
                 needs |= bits;
-                return { SV, Arith(op, i32t, ToVec(l, i32t), r, b->right, SafeDivisor(b), m, b->line), i32t };
+                return { SV, Arith(op, i32t, ToVec(l, i32t), r, b->right, DivisorKind(b), m, b->line), i32t };
             }
             if (both && Narrow32(op, b->right, true)) {
                 needs |= bits | r.nbits;
-                return { SV, Arith(op, i32t, N32(l), r, b->right, SafeDivisor(b), m, b->line), i32t };
+                return { SV, Arith(op, i32t, N32(l), r, b->right, DivisorKind(b), m, b->line), i32t };
             }
         }
-        return { SV, Arith(op, lt, ToVec(l, lt), r, b->right, SafeDivisor(b), m, b->line), lt };
+        return { SV, Arith(op, lt, ToVec(l, lt), r, b->right, DivisorKind(b), m, b->line), lt };
     }
     // Whether `op`, whose result fits an i32, computes it from i32 operands:
     // from their low halves, or from operands that fit as well (`both`).
@@ -2780,16 +2788,15 @@ struct Spmd {
     // every lane is tested once, where a lane is on, and divides as one
     // vector operation; one that differs divides lane by lane, as the scalar
     // operation does and checks.
-    string IntDiv(bool div, TypeExpr *lt, const string &ax, const Val &r, Node *divisor, bool safe,
+    string IntDiv(bool div, TypeExpr *lt, const string &ax, const Val &r, Node *divisor, DivKind kind,
                   const string &m, Line line) {
         auto tn = TN(lt);
         // The Euclidean remainder by a power of two is the low bits.
         if (auto lit = Is<IntLit>(divisor); lit && !div && !lit->uns && lit->val > 0 &&
                                             (lit->val & (lit->val - 1)) == 0)
             return NewV(lt, Op2("and", lt, ax, cat("gs_vsplat(", tn, ", ", U, ", ", CodeGen::IntStr(lit->val - 1), ")")));
-        auto lit = Is<IntLit>(divisor);
-        auto loc = lit && lit->val ? cg.DebugLocArgs(line)
-                                   : cg.LocArgs(line, AB_DIVISION);
+        auto loc = kind != DIV_CHECKED || SafeLit(divisor) ? cg.DebugLocArgs(line)
+                                                           : cg.LocArgs(line, AB_DIVISION);
         if (r.sh != SU)
             return NewV(lt, cat(div ? "gs_vdivl(" : "gs_vmodl(", tn, ", ", U, ", ", ax, ", ", ToVec(r, lt),
                                 ", ", All(m), ", ", loc, ")"));
@@ -2798,7 +2805,7 @@ struct Spmd {
         L(ct, " ", d, " = (", ct, ")(", r.s, ");");
         auto a = NewV(lt, ax);
         auto kx = cat(div ? "gs_vdivk(" : "gs_vmodk(", tn, ", ", U, ", ", a, ", ", d, ")");
-        if (safe && (m.empty() || SafeLit(divisor))) return NewV(lt, kx);
+        if (kind == DIV_PLAIN && (m.empty() || SafeLit(divisor))) return NewV(lt, kx);
         L("if (", m.empty() ? string() : cat(Any(m), " && "), d, " == 0) gs_divfail(", loc, ");");
         auto res = NewV(lt, cat("gs_vzero(", tn, ", ", U, ")"));
         if (IsUnsigned(lt->intstorage)) {
@@ -2824,10 +2831,10 @@ struct Spmd {
         return res;
     }
     // a op b at t, for every operator of arithmetic.
-    string Arith(TType op, TypeExpr *t, const string &a, const Val &r, Node *rnode, bool safe,
+    string Arith(TType op, TypeExpr *t, const string &a, const Val &r, Node *rnode, DivKind kind,
                  const string &m, Line line) {
         auto div = op == T_DIV || op == T_DIVEQ, mod = op == T_MOD || op == T_MODEQ;
-        if ((div || mod) && IsInt(t)) return IntDiv(div, t, a, r, rnode, safe, m, line);
+        if ((div || mod) && IsInt(t)) return IntDiv(div, t, a, r, rnode, kind, m, line);
         if (mod) return NewV(t, Op2("fmod", t, a, ToVec(r, t)));
         return NewV(t, Op2(OpName(op), t, a, ToVec(r, t)));
     }
@@ -2835,10 +2842,10 @@ struct Spmd {
     // operand that is a number taken for every member (§6.1). lt and rt are
     // the operands' types.
     Val ArithVal(TType op, TypeExpr *t, const Val &l, TypeExpr *lt, const Val &r, TypeExpr *rt,
-                 Node *rnode, bool safe, const string &m, Line line) {
+                 Node *rnode, DivKind kind, const string &m, Line line) {
         if (IsLane(t)) {
             auto a = ToVec(l, t);
-            return { SV, Arith(op, t, a, r, rnode, safe, m, line), t };
+            return { SV, Arith(op, t, a, r, rnode, kind, m, line), t };
         }
         auto &ls = Leaves(t);
         vector<string> la, ra, res;
@@ -2860,10 +2867,10 @@ struct Spmd {
                 }
             }
             if (ra.empty()) {
-                res.push_back(Arith(op, lf, a, r, rnode, safe, m, line));
+                res.push_back(Arith(op, lf, a, r, rnode, kind, m, line));
             } else {
                 Val rv { SV, ra[i], lf };
-                res.push_back(Arith(op, lf, a, rv, nullptr, false, m, line));
+                res.push_back(Arith(op, lf, a, rv, nullptr, DIV_CHECKED, m, line));
             }
         }
         return FromLV(t, res);
@@ -3268,13 +3275,13 @@ struct Spmd {
                     needs |= old.nbits | r.nbits;
                 }
             }
-            auto v = ArithVal(a->op, t, old, t, r, cg.OperandT(a->rhs->exprtype), a->rhs, SafeLit(a->rhs), m,
+            auto v = ArithVal(a->op, t, old, t, r, cg.OperandT(a->rhs->exprtype), a->rhs, DivisorKind(a), m,
                               a->line);
             CheckWrite(a, v, m, a->line);
             Store(pl, m, v);
             return;
         }
-        auto v = ArithVal(a->op, pl.t, old, pl.t, r, cg.OperandT(a->rhs->exprtype), a->rhs, SafeLit(a->rhs), m,
+        auto v = ArithVal(a->op, pl.t, old, pl.t, r, cg.OperandT(a->rhs->exprtype), a->rhs, DivisorKind(a), m,
                           a->line);
         Store(pl, m, v);
     }

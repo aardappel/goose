@@ -339,10 +339,11 @@ struct Parser {
                (lex.PeekTok() == T_FOR || lex.PeekTok() == T_SIMD);
     }
 
-    // `checkfree` likewise, before the rest of a declaration's modifiers
-    // (`inline` among them, which is a name to the lexer).
+    // `checkfree` and `abortfree` likewise, before the rest of a
+    // declaration's modifiers (`inline` among them, which is a name to the
+    // lexer).
     bool AtCheckfree() {
-        if (lex.tok != T_IDENT || lex.attr != "checkfree") return false;
+        if (lex.tok != T_IDENT || (lex.attr != "checkfree" && lex.attr != "abortfree")) return false;
         auto next = lex.PeekTok();
         return next == T_FN || next == T_RECURSIVE || next == T_THREADFN || next == T_SIMD ||
                next == T_EXTERN || next == T_EXPORT || next == T_IDENT;
@@ -364,7 +365,8 @@ struct Parser {
             copy.tok == T_SIMD || copy.tok == T_EXTERN || copy.tok == T_EXPORT)
             return true;
         return copy.tok == T_IDENT && (copy.attr == "inline" || copy.attr == "checkfree" ||
-                                       copy.attr == "trusted" || copy.attr == "coro");
+                                       copy.attr == "abortfree" || copy.attr == "trusted" ||
+                                       copy.attr == "coro");
     }
 
     // `deprecated` likewise, first among a declaration's modifiers, with an
@@ -940,12 +942,15 @@ struct Parser {
                 lex.Next();
             }
         }
-        auto checkfree = false;
+        string_view claim;   // `checkfree` or `abortfree`.
         auto quals = [&]() {
             while (AtCheckfree() || AtTrusted()) {
                 if (AtCheckfree()) {
-                    if (checkfree) Error("checkfree repeated in a function declaration");
-                    checkfree = true;
+                    if (claim == lex.attr) Error(cat(claim, " repeated in a function declaration"));
+                    if (!claim.empty())
+                        Error("abortfree says that no bounds check is left as well: checkfree is "
+                              "not written beside it");
+                    claim = lex.attr;
                 } else {
                     if (sf->trusted) Error("trusted repeated in a function declaration");
                     sf->trusted = true;
@@ -981,13 +986,14 @@ struct Parser {
             }
         }
         quals();
-        if (checkfree && sf->isextern)
-            Error("extern fn cannot be checkfree: it has no body to check");
+        if (!claim.empty() && sf->isextern)
+            Error(cat("extern fn cannot be ", claim, ": it has no body to check"));
         if (sf->trusted && sf->isextern)
             Error("extern fn cannot be trusted: its linear parameters and results are C's to "
                   "account for already");
         // A nested function is part of the body it is declared in.
-        sf->checkfree = checkfree || (nested && curfn && curfn->checkfree);
+        sf->checkfree = !claim.empty() || (nested && curfn && curfn->checkfree);
+        sf->abortfree = claim == "abortfree" || (nested && curfn && curfn->abortfree);
         if (IsNext(T_SIMD)) {
             if (sf->isextern) Error("extern fn cannot be simd: it has no body to compile");
             sf->issimd = true;
@@ -1294,6 +1300,7 @@ struct Parser {
         rf->end = sf->end;
         rf->generics = sf->generics;
         rf->checkfree = sf->checkfree;
+        rf->abortfree = sf->abortfree;
         rf->body = sf->body;
         rf->broken = sf->broken;
         rf->coro = sf;

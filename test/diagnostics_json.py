@@ -7,7 +7,8 @@ string the lexer rejected are at their own lines, a typecheck error ranges
 over the node it is at with its instantiation chain at the calls, a warning
 has a range too, the text of either shows its source line with a `^~~` under
 that range, an import error covers the whole import, a checkfree
-function's kept checks are several errors at once, and an error with no
+function's kept checks are several errors at once, as is what an abortfree
+function may abort on, and an error with no
 place in the program is reported as its text alone."""
 import json
 import re
@@ -266,6 +267,26 @@ def check_diagnostics_json(exe, base):
                 all(d["col"] == lines[d["line"] - 1].index("[") + 1 and "endLine" not in d
                     and "keeps a bounds check" in d["message"] for d in diags),
                 "a checkfree function's kept checks", err + "\n" + json.dumps(diags))
+
+        # An abortfree function's bounds checks and its other aborts are one
+        # list, each at its own operation.
+        af = ("abortfree fn f(a: i64[:], b: u8[..4]&, i: i64) -> i64 {\n"
+              "    b.push(1);\n"
+              "    a[i] +\n"
+              "    7 / i\n"
+              "}\n"
+              "fn main() {\n"
+              "    var b: u8[..4] = [];\n"
+              "    b.resize(hardware_threads(), 0);\n"
+              "    let a = [1, 2, 3];\n"
+              "    print(f(a[..], b, hardware_threads()));\n"
+              "}\n")
+        lines = af.splitlines()
+        diags, err = both("af.goose", af)
+        require([(d["line"], d["col"]) for d in diags] ==
+                [(2, lines[1].index(".") + 1), (3, lines[2].index("[") + 1), (4, lines[3].index("/") + 1)] and
+                all(w in d["message"] for d, w in zip(diags, ("b.len + 1 <= 4", "keeps a bounds check", "i != 0"))),
+                "what an abortfree function may abort on", err + "\n" + json.dumps(diags))
 
         # Nothing to report, and an error with no place in the program.
         diags, err = both("ok.goose", "fn main() { print(1); }\n")

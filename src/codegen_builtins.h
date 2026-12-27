@@ -113,7 +113,9 @@ inline vector<string> CodeGen::EmitBuiltin(Call *c, Dst d0) {
         }
         case B_ABORT: {
             auto x = GenPure(an[0]);
-            L("gs_abort_msg(", x, ".data, ", x, ".len, ", LocArgs(ln, AB_ABORT), ");");
+            // Proven unreachable (Call::nobc), it aborts nowhere.
+            L("gs_abort_msg(", x, ".data, ", x, ".len, ",
+              c->nobc ? DebugLocArgs(ln) : LocArgs(ln, AB_ABORT), ");");
             return {};
         }
         case B_EXIT:
@@ -135,7 +137,7 @@ inline vector<string> CodeGen::EmitBuiltin(Call *c, Dst d0) {
             L("uint8_t *", base, " = (uint8_t *)(", dst.elems, ");");
             L("int64_t ", count, " = ", dst.len, ";");
             auto src = GenPure(an[1]);
-            L("if (", count, " != ", src,
+            if (!c->nobc) L("if (", count, " != ", src,
               ".len) gs_abort_msg((const uint8_t *)\"move_from lengths differ\", "
               "sizeof(\"move_from lengths differ\") - 1, ", LocArgs(ln, AB_LENGTH), ");");
             auto size = FixedSize(dst.elem);
@@ -242,7 +244,7 @@ inline vector<string> CodeGen::EmitBuiltin(Call *c, Dst d0) {
         case B_QLIMIT: {
             auto q = QueueFor(c->qtype);
             auto n = GenX(an[0]);
-            L("gs_qlimit(&", q, ", ", n, ", ", LocArgs(ln, AB_THREAD), ");");
+            L("gs_qlimit(&", q, ", ", n, ", ", c->nobc ? DebugLocArgs(ln) : LocArgs(ln, AB_THREAD), ");");
             return {};
         }
         case B_QGET: case B_QPOLL: {
@@ -251,6 +253,7 @@ inline vector<string> CodeGen::EmitBuiltin(Call *c, Dst d0) {
             auto nn = T();
             // qpoll<T>() and qget<T>(ms) say whether a value came.
             auto poll = c->rettypes.size() > 1;
+            if (!poll) MayAbort(ln, AB_WAIT);
             if (c->builtin == B_QPOLL) L("gs_qnode *", nn, " = gs_qpoll(&", q, ");");
             else if (poll) L("gs_qnode *", nn, " = gs_qwait(&", q, ", ", GenX(an[0]), ");");
             else L("gs_qnode *", nn, " = gs_qget(&", q, ");");
@@ -392,7 +395,7 @@ inline vector<string> CodeGen::EmitBuiltin(Call *c, Dst d0) {
                 auto k = GenPure(an[1]);
                 auto n = GenPure(an[2]);
                 L("gs_chunk(", lenv, ", ", k, ", ", n, ", &", lo, ", &", hi, ", ",
-                  LocArgs(ln, AB_CHUNK),
+                  c->nobc ? DebugLocArgs(ln) : LocArgs(ln, AB_CHUNK),
                   ");");
             } else {
                 auto b = GenPure(an[1]);
@@ -601,10 +604,12 @@ inline vector<string> CodeGen::EmitBuiltin(Call *c, Dst d0) {
             // A freelist entry will become an unchecked element address at
             // allocation, so only an existing slot may enter it. Evaluate
             // the argument once, then use the ordinary array bounds check
-            // (including its unsigned comparison for negative/large indices).
+            // (including its unsigned comparison for negative/large indices),
+            // unless it is proven.
             auto x = GenPure(an[1]);
             auto i = T();
-            L("int64_t ", i, " = GS_IDX(", x, ", ", lv.lenlv, ", ", LocArgs(ln, AB_INDEX), ");");
+            if (c->nobc) L("int64_t ", i, " = ", x, ";");
+            else L("int64_t ", i, " = GS_IDX(", x, ", ", lv.lenlv, ", ", LocArgs(ln, AB_INDEX), ");");
             L("*(gs_i64 *)", Top(lv.flstk), " = ", i, ";");
             L(TopW(lv.flstk), " += 8;");
             L(lv.fl, ".len++;");

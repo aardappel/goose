@@ -323,7 +323,7 @@ inline string Binary::CgX(CodeGen &cg) {
         case T_PLUS: case T_MINUS: case T_MUL: case T_DIV: case T_MOD: {
             // Elementwise math on identical struct/fixed-array types (§6.1).
             if (!isint && !isflt) return cg.GenElemwise(this, l, r);
-            auto x = [&] { return cg.ArithX(op, lt, l, r, line, nonneg); };
+            auto x = [&] { return cg.ArithX(op, lt, l, r, line, nonneg, safediv); };
             CodeGen::Division dv;
             return CodeGen::AsDivision(this, dv) ? cg.FixedDivX(dv, l, x, line) : x();
         }
@@ -798,7 +798,7 @@ inline void InlineBlock::EmitBody(CodeGen &cg, const Dst &d) {
     auto first = cg.GenInlineArgs(body);
     cg.PushSc(CodeGen::SC_IB);
     auto si = (int)cg.cscopes.size() - 1;
-    cg.cscopes[si].ibsf = sf;
+    cg.cscopes[si].ib = this;
     cg.cscopes[si].brklbl = cg.Lbl();
     cg.PushSc(CodeGen::SC_PLAIN);
     cg.L("{");
@@ -1038,7 +1038,9 @@ inline void Assign::CgStmt(CodeGen &cg) {
         // widening. A `/=` or `%=` divides by the magic number of a divisor a
         // loop fixed, as `/` and `%` do.
         auto r = cg.GenX(rhs);
-        auto x = [&] { return cg.ArithX(op, lv.t, old, r, line, false, old, cat("(", r, ")")); };
+        auto x = [&] {
+            return cg.ArithX(op, lv.t, old, r, line, false, safediv, old, cat("(", r, ")"));
+        };
         CodeGen::Division dv;
         cg.L(lv.s, " = ", CodeGen::AsDivision(this, dv) ? cg.FixedDivX(dv, old, x, line) : x(),
              ";");
@@ -1470,7 +1472,7 @@ inline void Return::CgStmt(CodeGen &cg) {
     if (finishes) return cg.GenCoroFinish(this);
     // Exiting an inlined body?
     for (auto i = (int)cg.cscopes.size() - 1; i >= 0; i--) {
-        if (cg.cscopes[i].kind == CodeGen::SC_IB && cg.cscopes[i].ibsf == target) {
+        if (cg.cscopes[i].kind == CodeGen::SC_IB && cg.cscopes[i].ib->sf == target) {
             // A function with several results is never inlined (Optimizer::Scan).
             assert(vals.size() <= 1);
             if (!vals.empty()) cg.GenExitValue(vals[0], i);

@@ -2,12 +2,13 @@ fn total  claims_report.goose:11
   proven    index 1 of 1
   may abort no
   loop      13: it writes sum, which outlives an iteration
-  would hold: checkfree
+  would hold: abortfree
 
 fn scale  claims_report.goose:19  checkfree, distinct to
   proven    index 2 of 2
   may abort no
   loop      21: independent
+  would hold: abortfree
 
 fn pick  claims_report.goose:23
   proven    index 0 of 1
@@ -31,6 +32,7 @@ fn drain  claims_report.goose:36  recursive
   proven    pop 1 of 1
   may abort no
   arrays    may resize out; only grows log
+  would hold: abortfree
 
 fn each  claims_report.goose:45
   may abort in what it calls: index
@@ -41,7 +43,7 @@ fn logged  claims_report.goose:50  recursive
   proven    index conversion 1 of 1
   may abort no
   arrays    only grows log
-  would hold: checkfree
+  would hold: abortfree
 
 fn relog  claims_report.goose:55
   proven    index 2 of 3, index conversion 0 of 1
@@ -55,7 +57,7 @@ fn relog  claims_report.goose:55
 fn weight  claims_report.goose:64
   proven    index 1 of 1
   may abort no
-  would hold: checkfree
+  would hold: abortfree
 
 fn both  claims_report.goose:69
   proven    requires 2 of 4
@@ -73,26 +75,25 @@ fn claims_report_half  claims_report.goose:75
   may abort requires
 
 fn count  claims_report.goose:77
-  proven    coroutine resume 0 of 1
-    77: coro fn count
-  may abort coroutine resume
+  may abort no
   arrays    may resize arrays the analysis cannot name
 
 fn main  claims_report.goose:79
-  proven    assert 0 of 1, capacity 0 of 2, index 0 of 2, requires 1 of 1
+  proven    assert 0 of 1, capacity 0 of 2, coroutine resume 0 of 1, index 0 of 2, requires 1 of 1
     85: a.push(it.weight)
     85: b.push(0)
     87: b[it]
         nothing shows it >= 0
+    91: let first, more = resume(c)
     93: items[0]
         nothing shows 0 < items.len
     94: assert(log.len == 3)
-  may abort assert, capacity, index; in what it calls: coroutine resume, division by zero, index, index conversion, requires
+  may abort assert, capacity, coroutine resume, index; in what it calls: division by zero, index, index conversion, requires
   effects   prints
   arrays    may resize arrays the analysis cannot name; only grows log
   loop      85: it copies each element into it
 
-15 functions: 6 cannot abort, 3 could be declared checkfree
+15 functions: 7 cannot abort, 3 could be declared checkfree, 5 abortfree
   assert: 0 of 1 proven
   capacity: 0 of 2 proven
   coroutine resume: 0 of 1 proven

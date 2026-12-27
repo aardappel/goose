@@ -357,17 +357,21 @@ struct CodeGen {
     }
     // The same where a release build has no check to fail.
     string DebugLocArgs(Line l) { return cat(LocFile(l), ", ", LocLine(l)); }
-    // Where a release build may abort, for the report on each function (Claims).
+    // Where a release build may abort, for the report on each function
+    // (Claims) and what abortfree functions run (BCE::RefuseAborts).
     bool reportaborts = false;
-    set<tuple<int, int, int, string_view, SFunction *>> abortlines;
+    vector<AbortSite> abortsites;
     void MayAbort(Line l, const char *kind = AB_OTHER) {
-        if (!reportaborts || !l.line) return;
-        // A field default lies outside the function using it. Keep the
-        // enclosing body for checks with no function at their source position.
-        auto within = curspec ? curspec->sf : nullptr;
-        for (auto it = cscopes.rbegin(); it != cscopes.rend(); ++it)
-            if (it->ibsf) { within = it->ibsf; break; }
-        abortlines.insert({ l.fileidx, l.line, l.col, kind, ast.InlineOwner(l, within) });
+        if (!reportaborts) return;
+        abortsites.push_back({ l, kind, Bodies() });
+    }
+    // The body that the C at hand is of, and those inlined around it
+    // (AbortSite::in). The function of a `par for`'s body runs at its fork.
+    vector<FnSpec *> Bodies() {
+        vector<FnSpec *> in { curspec };
+        for (auto &pl : parloops) if (curspec && pl.spec == curspec) in = pl.within;
+        for (auto &sc : cscopes) if (sc.ib && !sc.left) in.push_back(sc.ib->spec);
+        return in;
     }
     // What a call at l hands a callee that takes its caller's location.
     string CallerLoc(Line l) {
@@ -714,6 +718,7 @@ struct CodeGen {
         FnSpec *owner = nullptr;    // The specialization the loop is written in.
         string thunk, env;          // C names: the thunk and the environment struct.
         bool declared = false;      // The struct, thunk and prototype are out.
+        vector<FnSpec *> within = {};   // Where the fork is (Bodies).
     };
     vector<ParLoop> parloops;
     unordered_map<const ForLoop *, size_t> parloopof;
@@ -864,7 +869,8 @@ struct CodeGen {
         // in this scope: an exit leaving it abandons their new contents and
         // empties those arrays (EmitAbandons) before any defer runs.
         vector<Abandon> abandons;
-        SFunction *ibsf = nullptr;            // SC_IB: which returns exit here.
+        const InlineBlock *ib = nullptr;      // SC_IB: whose returns exit here.
+        bool left = false;                    // By the exit being written (EmitExitRestores).
         string brklbl, cntlbl;
         bool usedbrk = false, usedcnt = false;
         Dst dst;                              // Break/IB value destination.
@@ -1281,12 +1287,12 @@ struct CodeGen {
         ~FillScope() { for (auto n : added) cg.fillvalues.erase(n); }
     };
     string GenPure(Node *n);
-    string DivX(bool div, IntStorage s, const string &l, const string &r, Line line);
+    string DivX(bool div, IntStorage s, const string &l, const string &r, Line line, bool safediv);
     static bool IntLiteralX(const string &x);
     static string DivQ(const string &ct, const string &q, const string &divisor);
     static string ShlX(const string &ct, IntStorage s, const string &l, const string &n);
     string ArithX(TType op, TypeExpr *t, const string &l, const string &r, Line line,
-                  bool nonneg = false, string lx = "", string rx = "");
+                  bool nonneg = false, bool safediv = false, string lx = "", string rx = "");
     string IndexNullX(TypeExpr *t);
     void EmitIndexOptLimits(string &out);
     string IndexTypeCheck(const string &x, TypeExpr *t, Line ln);
@@ -1580,7 +1586,7 @@ struct CodeGen {
     // plain operator, the dividend's type, the divisor, and whether BCE found
     // a signed one to be of nonnegative operands (Binary::nonneg, which BCE
     // judges for no compound assignment).
-    struct Division { TType op; TypeExpr *t; Node *divisor; bool nonneg; };
+    struct Division { TType op; TypeExpr *t; Node *divisor; bool nonneg, safediv; };
     static bool AsDivision(Node *n, Division &dv);
     bool LoopDivisible(const Division &dv);
     static bool NarrowDivision(const Division &dv);

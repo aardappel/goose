@@ -1488,6 +1488,7 @@ inline void CodeGen::GenParFork(ForLoop *x) {
     auto &pl = parloops[it->second];
     auto bs = pl.spec;
     auto &bi = sinfo[bs];
+    if (reportaborts) pl.within = Bodies();
     auto parloop = (x->par & PF_PAR) != 0;
     auto blocked = x->HasFloatReduction();
     if (parloop) usespar = true;

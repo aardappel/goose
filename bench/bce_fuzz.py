@@ -18,7 +18,9 @@ mutations that make some of them unsafe. A quarter of the programs instead
 index global arrays with ids typed by them (`named`), through references that
 may be the array named, another one, or either. Another part has functions with
 random `ensures` clauses (`promises`), of which those that the compiler proves are
-kept, and asserts them wherever the function is called. Every program runs through the JIT
+kept, and asserts them wherever the function is called. Another part divides,
+fills, empties, moves, asserts and aborts under guards that may be too weak
+(`aborting`). Every program runs through the JIT
 with the pass on and off; a check the pass wrongly elides turns an abort into
 a read past the end, so the two runs differ. Where the pass finds that a check
 can only fail it is an error, and the other run has to abort or not get to
@@ -559,15 +561,209 @@ def promises(r, dropped):
     return "\n".join(lines + ["    }", "}"]) + "\n"
 
 
+def aborting(r):
+    """Functions over divisions, arrays that can be full or empty, moves,
+    chunks, assertions and aborts, each under guards that may be too weak."""
+    def pick(*xs):
+        return r.choice(xs)
+
+    ints = ["n", "m", "t", "u"]
+
+    def atom():
+        return pick(*ints, *ints, "g.len", "l.len", "s.len", "n - m", "n + 1", str(r.randint(-1, 7)))
+
+    def cond(about, limit):
+        """What makes `about` fit below `limit`, or nearly."""
+        lo = pick(f"{about} >= 0", f"{about} > 0", f"{about} >= 0", f"{about} >= -1", f"{about} != -1")
+        hi = pick(f"{about} < {limit}", f"{about} <= {limit}", f"{about} + 1 <= {limit}", f"{limit} > {about}",
+                  f"{about} != {limit}")
+        return pick(f"{lo} && {hi}", f"{lo} && {hi}", hi, lo)
+
+    def nonzero(d):
+        return pick(f"{d} != 0", f"{d} != 0", f"{d} > 0", f"{d} != 0 && {d} != -1", f"{d} < 0", f"{d} != 1",
+                    f"{d} >= 0", f"!({d} == 0)", f"{d} > 0 || {d} < -1", f"{d} != 0 && n >= 0")
+
+    def op():
+        """An operation that may abort, and what it takes for it not to."""
+        x, d = pick(*ints, "n", "g.len", "n - m"), pick(*ints, "n - m", "s.len", "m + 1")
+        k = pick(*ints)
+        match r.randint(0, 17):
+            case 16: return f"t = over({x}, {d});", nonzero(d)
+            case 17: return "t = none();", pick("n < 0", "n > 100", "m != 0")
+            case 0: return f"t = {x} {pick('/', '%')} {f'({d})' if ' ' in d else d};", nonzero(d)
+            case 1: return f"u {pick('/=', '%=')} {d};", nonzero(d)
+            case 2: return f"t = (n as! i32 {pick('/', '%')} m as! i32) as i64;", nonzero("m")
+            case 3: return f"t = (n as! u64 {pick('/', '%')} m as! u64) as! i64;", nonzero("m")
+            case 4: return f"t += (n as! u8 {pick('/', '%')} (m as! u8)) as i64;", nonzero("m")
+            case 5: return "l.push(t);", pick("l.len < 6", "l.len <= 6", "l.len + 1 < 6", "l.len != 6", "6 > l.len")
+            case 6: return "l.append(s);", pick("l.len + s.len <= 6", "s.len <= 6", "l.len + s.len < 8",
+                                                "s.len <= 6 - l.len")
+            case 7: return "t = g.pop();", pick("g.len > 0", "g.len >= 0", "g.len != 0", "g.len > 1", "g.len >= 1")
+            case 8: return f"g.pop_n({k});", cond(k, "g.len")
+            case 9: return f"g.resize({k});", cond(k, "g.len")
+            case 10: return f"l.resize({k}, t);", cond(k, pick("6", "6", "7"))
+            case 11: return "h[..].move_from(s);", pick("h.len == s.len", "h.len >= s.len", "s.len == h.len",
+                                                         "h.len == s.len && n > 0")
+            case 12:
+                a, b = pick(*ints), pick(*ints)
+                return (f"g[..{a}].move_from(h[..{b}]);", f"{cond(a, 'g.len')} && {cond(b, 'h.len')} && " +
+                        pick(f"{a} == {b}", f"{a} <= {b}", f"{b} == {a}", f"{a} == {b} + 1"))
+            case 13:
+                b = pick(*ints)
+                return f"t = g.chunk({k}, {b}).len;", cond(k, b)
+            case 14:
+                c = cond(k, pick("g.len", "6", "m"))
+                return f"assert({c});", pick(c, c, cond(k, "g.len"))
+            case 15:
+                c = cond(k, pick("g.len", "6", "m"))
+                return f"if {c} {{ abort(\"reached\"); }}", f"!({pick(c, c, cond(k, 'g.len'))})"
+
+    def between():
+        """What may undo what a guard says of the operation after it."""
+        return pick("n -= 1;", "m += 1;", "u = n;", "if g.len > 2 { g.clear(); }", "l.clear();", "g.push(m);",
+                    "t = bump(g, m);", "u = drop_one(g);", "m = t;", f"if {nonzero('m')} {{ m = 3; }}")
+
+    def block(depth):
+        out = []
+        for _ in range(r.randint(1, 3)):
+            code, guard = op()
+            inner = ([between()] if r.random() < 0.2 else []) + [code]
+            match r.randint(0, 6 if depth < 2 else 3):
+                case 0 | 1: out += [f"if {guard} {{"] + ["    " + l for l in inner] + ["}"]
+                case 2: out += [f"if !({guard}) {{ return t; }}"] + inner
+                case 3: out += [f"assert({guard});"] + inner
+                case 4:
+                    leave = pick("break;", "continue;", "return u;")
+                    tail = inner if r.random() < 0.6 else [leave] + inner
+                    out += [f"for i in {r.randint(1, 3)} {{", f"    if !({guard}) {{ {leave} }}"]
+                    out += ["    " + l for l in tail + block(depth + 1)] + ["}"]
+                case 5: out += [f"if {guard} {{"] + ["    " + l for l in inner + block(depth + 1)]
+                case 6:
+                    out += [f"if {guard} {{", "    u = 2;", "} else {", f"    return {atom()};", "}"] + inner
+            if out[-1] != "}" and out[-1].startswith("    "):
+                out.append("}")
+            if r.random() < 0.3:
+                out.append(between())
+        return out
+
+    big = "-9223372036854775807 - 1"
+    lines = ["import std;", f"let given: i64[8] = [{big}, -1, 0, 1, 2, 3, 5, 9];",
+             "fn bump(g: i64[>..<]&, m: i64) -> i64 { g.push(m); g.len }",
+             "fn drop_one(g: i64[>..<]&) -> i64 { if g.len > 0 { g.pop() } else { 0 } }",
+             "fn over(x: i64, y: i64) -> i64 { x / y }",
+             f"var few = {r.randint(0, 2)};", "fn none() -> i64 { 10 / few }"]
+    nfn = r.randint(1, 2)
+    for f in range(nfn):
+        code = block(0)
+        if f and r.random() < 0.7:
+            code.append(f"if {nonzero('m')} {{ t = f0(n, m, g, l, h, s); }}")
+        lines += [f"fn f{f}(a: i64, b: i64, g: i64[>..<]&, l: i64[..6]&, h: i64[>..<]&, s: const i64[:]) -> i64 {{",
+                  "    var n = a;", "    var m = b;", "    var t = 1;", "    var u = n;"]
+        lines += ["    " + l for l in code] + ["    t + u % 1000", "}"]
+    small = r.random() < 0.3
+    if small:   # A body that the optimizer reduces to a value in main.
+        v = pick("none()", "none()", "over(7, few)", "over(few, 7)", "10 / few", "Rate { n: 1 }.per")
+        lines += ["struct Rate { per: i64 = 10 / few, n: i64 }", f"fn f{nfn}() -> i64 {{ {v} }}"]
+    calls = r.sample([(a, b) for a in range(8) for b in range(8)], 6)
+    lines += ["fn main() {", "    var g: i64[>..<] = [1, 2, 3];", "    var l: i64[..6] = [4, 5];",
+              "    var h: i64[>..<] = [6, 7, 8];"]
+    if small:
+        lines.append(f"    print(f{nfn}());")
+    for a, b in calls:
+        if r.random() < 0.3:
+            lines.append(f"    g.resize(given[{r.randint(2, 6)}], 1);")
+        lines += [f"    print(f{nfn - 1}(given[{a}], given[{b}], g, l, h, h[..given[{r.randint(2, 5)}]]), g, l, h);"]
+    return "\n".join(lines + ["}"]) + "\n"
+
+
+def divisions(r):
+    """Functions over three variables of one integer type, which divide by one
+    under tests of it that a write may have undone, on some path or another."""
+    def pick(*xs):
+        return r.choice(xs)
+
+    kind = pick("u64", "u64", "u64", "i64", "i32", "u8")
+    signed = kind[0] == "i"
+    names = ["a", "b", "c"]
+    high = {"u64": "18446744073709551615", "i64": "-9223372036854775807 - 1", "i32": "-2147483647 - 1",
+            "u8": "255"}[kind]
+    given = ["0", "1", "2", "3", pick("7", "64"), high] + (["-1"] if signed else [pick("0", "200")])
+    refs = r.random() < 0.3   # A variable that a reference is made of has fewer facts.
+    small = lambda: str(r.randint(-1 if signed else 0, 3))
+
+    def value():
+        return pick(*names, *names, small(), f"{pick(*names)} {pick('+', '-', '*')} {pick(*names, small())}",
+                    f"{pick(*names)} >> 1", f"same({pick(*names)})", f"(if {test(pick(*names))} {{ {pick(*names)} }} else {{ {pick(*names, '1')} }})")
+
+    def test(d):
+        o = pick(*(n for n in names if n != d))
+        return pick(f"{d} != 0", f"{d} != 0", f"{d} != 0", f"0 != {d}", f"{d} > 0", f"0 < {d}", f"{d} >= 1", f"!({d} == 0)",
+                    f"{o} < {d}", f"{d} > {o}", f"!({d} <= {o})", f"{d} >= {o}", f"{d} != {o}", f"{d} != 1",
+                    f"{d} != 0 && {o} != 0", f"{d} != 0 || {o} != 0", f"{o} == 0 || {d} != 0",
+                    f"{d} != 0 && {o} / {d} != 1", f"!({d} == 0 || {o} % {d} == 1)")
+
+    def divide(d):
+        x = pick(*names)
+        return pick(f"t = {x} / {d};", f"t = {x} % {d};", f"{x} /= {d};", f"{x} %= {d};", f"let q = {x}; t = q / {d};",
+                    f"let e = {d}; t = {x} / e;", f"t = by({x}, {d});", f"t = {x} / (if {d} == 0 {{ 1 }} else {{ {d} }});")
+
+    def write(v):
+        if refs and r.random() < 0.3:
+            return pick(f"zero({v});", f"let r = &{v}; r = {value()};", "swap(a, b);")
+        return pick(f"{v} = {value()};", f"{v} = {value()};", f"{v} += {small()};", f"{v} -= 1;", f"{v}++;", f"{v}--;",
+                    f"{v} >>= 1;", f"{v} = 0;", f"if {test(v)} {{ {v} = {value()}; }}",
+                    f"twice() {{ {v} = {value()}; }};")
+
+    def block(depth):
+        out = []
+        for _ in range(r.randint(1, 3)):
+            d = pick(*names)
+            body = ([write(pick(d, *names))] if r.random() < 0.3 else []) + [divide(d)]
+            inner = ["    " + l for l in body + (block(depth + 1) if depth < 2 and r.random() < 0.4 else [])]
+            match r.randint(0, 8):
+                case 0 | 1: out += [f"if {test(d)} {{"] + inner + ["}"]
+                case 2: out += [f"if !({test(d)}) {{ return t; }}"] + body
+                case 3: out += [f"if {d} == 0 {{ {d} = {pick('1', '2', value())}; }}"] + body
+                case 4: out += [f"if {test(d)} {{", "    " + write(pick(*names)), "} else {",
+                                f"    {d} = {pick('1', '3', value())};", "}"] + body
+                case 5: out += [f"for i in {r.randint(1, 3)} {{", f"    if !({test(d)}) {{ {pick('break', 'continue')}; }}"] + inner + ["}"]
+                case 6: out += ["var i = 0;", f"while i < 3 && ({test(d)}) {{", "    i++;"] + inner + ["    " + write(d), "}"]
+                case 7: out += ["defer { " + write(d) + " }", f"if {test(d)} {{"] + inner + ["}"]
+                case 8: out += [write(d), f"if {test(d)} {{"] + inner + ["}"]
+        return out
+
+    lines = [f"let given: {kind}[{len(given)}] = [{', '.join(given)}];",
+             f"fn same(x: {kind}) -> {kind} {{ x }}", f"fn zero(x: {kind}&) {{ x = 0; }}",
+             f"fn swap(x: {kind}&, y: {kind}&) {{ let was = x; x = y; y = was; }}",
+             "fn twice<F>() { F(); F(); }",
+             f"fn by(x: {kind}, y: {kind}) -> {kind} requires y != 0 {{ x / y }}",
+             f"fn f(a_: {kind}, b_: {kind}, c: {kind}) -> {kind} {{",
+             "    var a = a_;", "    var b = b_;", f"    var t: {kind} = 1;"]
+    names = ["a", "b"]
+    body = ["    " + l for l in block(0)]
+    names = ["a", "b", "c"]
+    lines += body + ["    t ^ a ^ b ^ c", "}", "fn main() {"]
+    for _ in range(12):
+        lines.append(f"    print(f({', '.join(f'given[{r.randint(0, len(given) - 1)}]' for _ in range(3))}));")
+    return "\n".join(lines + ["}"]) + "\n"
+
+
 UNPROVEN = re.compile(r"error: fn (\w+) ensures `([^`]*)`, which (?:is not proven|never holds)")
 
 
-def program(seed, dropped=frozenset()):
+def kindof(seed):
+    """The generator of a seed's program, or None for the shapes below."""
     kind = random.Random(seed * 104729 + 7).random()
-    if kind < 0.25:
-        return named(random.Random(seed))
-    if kind < 0.5:
+    return next((g for below, g in ((0.25, named), (0.5, promises), (0.65, aborting), (0.8, divisions))
+                 if kind < below), None)
+
+
+def program(seed, dropped=frozenset()):
+    kind = kindof(seed)
+    if kind is promises:
         return promises(random.Random(seed), dropped)
+    if kind:
+        return kind(random.Random(seed))
     r = random.Random(seed)
     tr = random.Random(seed * 7919 + 13)
     vmax = tr.choice([7, 7, 7, 8, 5, 3])
@@ -599,6 +795,25 @@ def run(exe, path, nobce, level):
     return p.returncode, p.stdout, [l for l in p.stderr.splitlines() if "error" in l]
 
 
+def claimed(exe, path, level):
+    """Whether the program is accepted with its last function declared
+    abortfree, and then ends in a run-time error above main all the same."""
+    text = path.read_text(encoding="utf-8")
+    top = text.index("\nfn main(")
+    at = text.rindex("\nfn f", 0, top) + 1
+    name = text[at + 3:text.index("(", at)]
+    main = re.sub(rf"\n    print\((?!{name}\()f\d*\(.*", "", text[top:])   # Others may abort.
+    claiming = path.with_suffix(".claimed.goose")
+    claiming.write_text(text[:at] + "abortfree " + text[at:top] + main, encoding="utf-8", newline="\n")
+    got = run(exe, claiming, False, level)
+    accepted = got is not None and not any(": error:" in l for l in got[2])
+    at = [int(m[1]) for l in (got[2] if got else ()) if (m := re.search(r"runtime error: .*:(\d+)\)", l))]
+    broken = accepted and got[0] != 0 and (not at or at[0] < text.count("\n", 0, top) + 2)
+    if not broken:
+        claiming.unlink()
+    return accepted, broken
+
+
 def unreached(exe, path, on, off):
     """Whether a run without the pass aborts, or never gets to the line that
     the pass refused for a check that can only fail."""
@@ -623,7 +838,7 @@ def main():
     args.exe = str(Path(args.exe).resolve())
     out = ROOT / "build" / "gen" / "bce_fuzz"
     out.mkdir(parents=True, exist_ok=True)
-    ran = refused = refuted = aborted = bad = 0
+    ran = refused = refuted = aborted = accepted = bad = 0
 
     def both(seed):
         path = out / f"f{seed}.goose"
@@ -634,12 +849,19 @@ def main():
             on = run(args.exe, path, False, level)
             unproven = {(m[1], m[2].replace(" ", "")) for l in (on[2] if on else ()) if (m := UNPROVEN.search(l))}
             if not unproven - dropped:
-                return path, on, run(args.exe, path, True, level)
+                kind = kindof(seed)
+                claims = claimed(args.exe, path, level) if kind in (aborting, divisions) else (False, False)
+                return path, on, run(args.exe, path, True, level), claims
             dropped |= unproven
 
     with ThreadPoolExecutor(args.jobs) as pool:
         results = list(pool.map(both, range(args.seed, args.seed + args.count)))
-    for path, on, off in results:
+    for path, on, off, (holds, broken) in results:
+        accepted += holds
+        if broken:
+            bad += 1
+            print(f"ABORTS {path}: with the function that main calls accepted as abortfree")
+            continue
         if on is None or off is None:
             bad += 1
             print(f"TIMEOUT {path}: with the pass {on}, without {off}")
@@ -662,7 +884,7 @@ def main():
         else:
             path.unlink()
     print(f"bce_fuzz: {ran} programs, {aborted} of them aborting, {refuted} refused "
-          f"for a check that can only fail, {refused} refused, {bad} mismatches")
+          f"for a check that can only fail, {refused} refused, {accepted} accepted as abortfree, {bad} mismatches")
     return 1 if bad or refused * 10 > args.count else 0
 
 

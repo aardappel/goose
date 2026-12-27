@@ -40,6 +40,7 @@ struct Claims {
         // not establish it are the callers' own checks.
         set<string> passes;
         set<string> below;        // And in that of the functions its copies reach.
+        bool waits = false;       // It or one of those may wait without end (AB_WAIT).
         bool compiled = false;    // Some copy of it is in the program.
         // A bounds check is kept in it, in a function it reaches or in a
         // block handed to it, which `checkfree` answers for as well.
@@ -58,9 +59,9 @@ struct Claims {
     unordered_map<int, vector<SFunction *>> spans;   // Function bodies by file.
     map<tuple<int, int, int>, set<string>> kept;     // Checks kept in blocks, by source position.
 
-    // `abortlines`: where the C generated for a release build may abort
+    // `abortsites`: where the C generated for a release build may abort
     // (CodeGen::LocArgs), which finds what no node here is known to check.
-    Claims(Ast &ast, BCE &bce, const decltype(CodeGen::abortlines) &abortlines)
+    Claims(Ast &ast, BCE &bce, const vector<AbortSite> &abortsites)
         : ast(ast), bce(bce) {
         for (auto sf : ast.functions)
             if (sf->body && !sf->coro) spans[sf->line.fileidx].push_back(sf);
@@ -90,9 +91,15 @@ struct Claims {
             e.whys.insert(l.why);
         }
         for (auto &v : bce.siteverdicts) Called(v);
-        for (auto &[file, line, col, kind, within] : abortlines) {
-            Line l { line, file, col };
-            if (auto f = At(l, within)) Other(*f, l, kind.data());
+        for (auto &s : abortsites) {
+            if (!s.line.line) continue;
+            // A field default lies outside the function using it. Keep the
+            // enclosing body for checks with no function at their source position.
+            auto within = s.in.back() ? s.in.back()->sf : nullptr;
+            auto f = At(s.line, ast.InlineOwner(s.line, within));
+            if (!f) continue;
+            if (s.kind == AB_WAIT) f->waits = true;
+            else Other(*f, s.line, s.kind);
         }
         auto aborts = [&](Fn &f) {
             for (auto &[at, c] : f.checks) if (!c.proven) {
@@ -149,7 +156,9 @@ struct Claims {
                 if (!seen.insert(c).second) continue;
                 todo.push_back(c);
                 auto g = Of(c->sf);
-                if (g && g != &f) f.below.insert(g->passes.begin(), g->passes.end());
+                if (!g || g == &f) continue;
+                f.below.insert(g->passes.begin(), g->passes.end());
+                f.waits = f.waits || g->waits;
             }
         }
         // A block's checks belong to its writer, but each function that
@@ -179,9 +188,9 @@ struct Claims {
         } else if (auto ac = Is<AsCast>(n)) {
             if (IsIndexT(ac->totype)) Note(n, within, AB_CONVERSION, ac->nobc);
         } else if (auto bn = Is<Binary>(n)) {
-            Divides(n, within, bn->op, bn->right, bn->nonneg || bn->posdiv);
+            Divides(n, within, bn->op, bn->right, bn->safediv);
         } else if (auto a = Is<Assign>(n)) {
-            Divides(n, within, a->op, a->rhs, false);
+            Divides(n, within, a->op, a->rhs, a->safediv);
             if (auto t = a->lval->exprtype; t && t->kind == TY_ARRAY) Touches(a->lval, within, false);
         } else if (auto ib = Is<InlineBlock>(n)) {
             within = ib->sf;
@@ -193,18 +202,13 @@ struct Claims {
 
     // An index of a compile-time constant that its array's size settles is
     // no check at all (BCE::JudgeIndex counts neither).
-    static bool Checked(Index *ix) { return ix->nobc || !Is<IntLit>(ix->idx) || !Fixed(ix->obj); }
-    static bool Fixed(Node *n) {
-        auto t = n->exprtype;
-        if (t && t->kind == TY_REF) t = t->ref->sub;
-        return t && t->kind == TY_ARRAY && t->arr->akind == A_FIXED;
-    }
+    static bool Checked(Index *ix) { return ix->nobc || !Is<IntLit>(ix->idx) || !IndexInRangeByType(ix); }
 
     void Divides(Node *n, SFunction *within, TType op, Node *by, bool proven) {
         if (op != T_DIV && op != T_MOD && op != T_DIVEQ && op != T_MODEQ) return;
         auto t = by->exprtype;
         if (!t || t->kind != TY_INT) return;
-        if (auto lit = Is<IntLit>(by); lit && lit->val) return;
+        if (auto lit = Is<IntLit>(by); lit && lit->val && lit->val != -1) return;
         if (auto id = Is<Ident>(by); id && (id->genericint ? *id->genericint : id->vdef && id->vdef->constlit))
             return;
         Note(n, within, AB_DIVISION, proven);
@@ -228,7 +232,7 @@ struct Claims {
         }
         auto recv = c->ArgNodes().empty() ? nullptr : c->ArgNodes()[0];
         switch (c->builtin) {
-            case B_ABORT:  Note(c, within, AB_ABORT, false); break;
+            case B_ABORT:  Note(c, within, AB_ABORT, c->nobc); break;
             case B_ASSERT:
                 if (c->req) Required(c, within);
                 else Note(c, within, AB_ASSERT, c->nobc);
@@ -242,7 +246,12 @@ struct Claims {
             case B_POP:    Note(c, within, AB_POP, c->nobc); Touches(recv, within, false); break;
             case B_POP_N:  Note(c, within, AB_POPN, c->nobc); Touches(recv, within, false); break;
             case B_CLEAR:  Touches(recv, within, false); break;
-            default:       break;
+            // Where these are not proven, codegen's sites say so (Other).
+            case B_FREE:      if (c->nobc) Note(c, within, AB_INDEX, true); break;
+            case B_MOVE_FROM: if (c->nobc) Note(c, within, AB_LENGTH, true); break;
+            case B_CHUNK:     if (c->nobc) Note(c, within, AB_CHUNK, true); break;
+            case B_QLIMIT:    if (c->nobc) Note(c, within, AB_THREAD, true); break;
+            default:          break;
         }
     }
 
@@ -343,14 +352,12 @@ struct Claims {
         for (auto &[at, c] : f.checks)
             if (c.at.fileidx == l.fileidx && c.at.line == l.line && c.at.col == l.col &&
                 string_view(c.kind) == kind) return;
-        auto resumed = f.sf && f.sf->iscoro && l.line == f.sf->line.line;
         auto &c = f.checks[{ l.fileidx, l.line, l.col, 0, 0, kind }];
         c.kind = kind;
         c.at = l;
         c.proven = false;
         auto from = Offset(l.fileidx, l.line, 1), to = Offset(l.fileidx, l.line + 1, 1);
-        c.text = resumed ? cat("coro fn ", f.sf->name)
-                         : OneLine(string_view(*ast.sources[l.fileidx].second).substr(from, to - from));
+        c.text = OneLine(string_view(*ast.sources[l.fileidx].second).substr(from, to - from));
     }
 
     // Where a line and column are in the text of a file.
@@ -441,7 +448,7 @@ struct Claims {
 
     static vector<string> Declared(const SFunction *sf) {
         vector<string> v;
-        if (sf->checkfree) v.push_back("checkfree");
+        if (sf->checkfree) v.push_back(sf->abortfree ? "abortfree" : "checkfree");
         if (sf->isinline) v.push_back("inline");
         if (sf->issimd) v.push_back("simd");
         if (sf->isrec) v.push_back("recursive");
@@ -478,6 +485,11 @@ struct Claims {
         return false;
     }
 
+    // The same of `abortfree`, where anything in it could have aborted.
+    static bool HoldsAbortfree(const Fn &f) {
+        return !f.sf->abortfree && !f.checks.empty() && f.aborts.empty() && f.below.empty() && !f.waits;
+    }
+
     static vector<string> EffectNames(int e) {
         vector<string> v;
         if (e & E_IO) v.push_back("prints");
@@ -498,7 +510,7 @@ struct Claims {
     }
 
     struct Totals {
-        int fns = 0, noabort = 0, checkfree = 0, loops = 0, independent = 0;
+        int fns = 0, noabort = 0, checkfree = 0, abortfree = 0, loops = 0, independent = 0;
         map<string, pair<int, int>> checks;   // Kind -> proven, of how many.
     };
     static void Count(const Fn &f, map<string, pair<int, int>> &counts) {
@@ -515,6 +527,7 @@ struct Claims {
             t.fns++;
             t.noabort += f->aborts.empty() && f->below.empty();
             t.checkfree += HoldsCheckfree(*f);
+            t.abortfree += HoldsAbortfree(*f);
             Count(*f, t.checks);
             for (auto &[at, l] : f->loops) {
                 t.loops++;
@@ -582,7 +595,8 @@ struct Claims {
             for (auto &[at, l] : f->loops)
                 Append(s, "  loop      ", l.at.line, ": ",
                        l.independent ? string("independent") : Join(l.whys, "; or "), "\n");
-            if (HoldsCheckfree(*f)) s += "  would hold: checkfree\n";
+            if (HoldsAbortfree(*f)) s += "  would hold: abortfree\n";
+            else if (HoldsCheckfree(*f)) s += "  would hold: checkfree\n";
             s += "\n";
         }
         if (!globals.checks.empty()) {
@@ -592,7 +606,7 @@ struct Claims {
         }
         auto t = Sum(listed);
         Append(s, t.fns, " functions: ", t.noabort, " cannot abort, ", t.checkfree,
-               " could be declared checkfree\n");
+               " could be declared checkfree, ", t.abortfree, " abortfree\n");
         for (auto &[k, n] : t.checks) Append(s, "  ", k, ": ", n.first, " of ", n.second, " proven\n");
         if (t.loops) Append(s, "  loops: ", t.independent, " of ", t.loops, " independent\n");
         return s;
@@ -684,14 +698,18 @@ struct Claims {
                 s += "}";
             }
             s += "], \"wouldHold\": ";
-            quoted(HoldsCheckfree(*f) ? vector<string> { "checkfree" } : vector<string> {});
+            vector<string> holds;
+            if (HoldsCheckfree(*f)) holds.push_back("checkfree");
+            if (HoldsAbortfree(*f)) holds.push_back("abortfree");
+            quoted(holds);
             s += "}";
         }
         auto t = Sum(listed);
         s += "\n],\n\"globals\": {";
         checks(globals);
         Append(s, "},\n\"totals\": {\"functions\": ", t.fns, ", \"cannotAbort\": ", t.noabort,
-               ", \"couldBeCheckfree\": ", t.checkfree, ", \"loops\": ", t.loops,
+               ", \"couldBeCheckfree\": ", t.checkfree,
+               ", \"couldBeAbortfree\": ", t.abortfree, ", \"loops\": ", t.loops,
                ", \"independentLoops\": ", t.independent, ", \"checks\": {");
         auto csep = "";
         for (auto &[k, n] : t.checks) {

@@ -175,13 +175,13 @@ inline bool CodeGen::InStraightLoop() {
 // writes that).
 inline bool CodeGen::AsDivision(Node *n, Division &dv) {
     if (auto b = Is<Binary>(n); b && (b->op == T_DIV || b->op == T_MOD)) {
-        dv = { b->op, b->left->exprtype, b->right, b->nonneg };
+        dv = { b->op, b->left->exprtype, b->right, b->nonneg, b->safediv };
         return true;
     }
     if (auto a = Is<Assign>(n); a && (a->op == T_DIVEQ || a->op == T_MODEQ)) {
         auto t = a->lval->exprtype;
         if (a->pointee && t && t->kind == TY_REF) t = t->ref->sub;
-        dv = { a->op == T_DIVEQ ? T_DIV : T_MOD, t, a->rhs, false };
+        dv = { a->op == T_DIVEQ ? T_DIV : T_MOD, t, a->rhs, false, a->safediv };
         return true;
     }
     return false;
@@ -238,7 +238,8 @@ inline string CodeGen::FixedDivX(const Division &dv, const string &l,
     // 128-bit products, and there the plain division is dead code, which
     // keeps its GS_DIVQ (C compiler bug workaround [clang-uniform-division])
     // out of a loop that clang would otherwise leave scalar for it.
-    auto fail = cat("(gs_divfail(", LocArgs(line, AB_DIVISION), "), 0)");
+    auto loc = dv.safediv ? DebugLocArgs(line) : LocArgs(line, AB_DIVISION);
+    auto fail = cat("(gs_divfail(", loc, "), 0)");
     auto slow = mg.zeronone   ? fail
                 : mg.u128none ? cat("(GS_HAVE_U128 ? ", fail, " : ", plain(), ")")
                               : plain();

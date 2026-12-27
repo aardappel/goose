@@ -170,8 +170,16 @@ struct BCE {
     // (`verified`, each with the chain of calls to it from a checkfree one),
     // and a copy inlined into such code, but not one inlined elsewhere. Every
     // check kept is recorded with why, once per line and reason.
-    vector<SFunction *> checkfreespans;
-    map<FnSpec *, vector<FnSpec *>> verified;
+    //
+    // abortfree is the same claim about everything that can abort. It is a
+    // checkfree function to this pass, which refuses its bounds checks; the
+    // rest are refused by what codegen writes (RefuseAborts).
+    struct Claim {
+        bool SFunction::*declared;
+        vector<SFunction *> spans = {};
+        map<FnSpec *, vector<FnSpec *>> verified = {};
+    };
+    Claim checkfree { &SFunction::checkfree }, abortfree { &SFunction::abortfree };
     FnSpec *judging = nullptr;       // Whose body the judging walk is in; null for a global's.
     vector<InlineBlock *> inlined;   // The inlined bodies the walk is in, outermost first.
     vector<SFunction *> fnspans;     // All function bodies, for naming a check's writer.
@@ -203,23 +211,35 @@ struct BCE {
         return InnermostSpan(fnspans, l);
     }
 
-    void CheckfreeSpans() {
+    void ClaimSpans(Claim &claim) {
         for (auto sf : ast.functions)
-            if (sf->checkfree && sf->body) checkfreespans.push_back(sf);
+            if (sf->*claim.declared && sf->body) claim.spans.push_back(sf);
+    }
+
+    static string Claiming(const SFunction *sf) {
+        return cat(sf->abortfree ? "abortfree fn " : "checkfree fn ", sf->qname);
+    }
+
+    // Whether any code of an abortfree function is in the program, which is
+    // what RefuseAborts needs the C of.
+    bool ClaimsNoAbort() const {
+        for (auto sf : abortfree.spans) if (!sf->specs.empty()) return true;
+        return false;
     }
 
     // Code in body in[0] (null for a global's), inside the bodies inlined
-    // into it down to in.back(): the chain of calls from a checkfree function
+    // into it down to in.back(): the chain of calls from a claiming function
     // to it, or empty where it does not run inside one. A standalone body
     // runs where it is called from, an inlined copy where it was inlined to,
-    // and a checkfree function's own body inside itself.
-    vector<FnSpec *> ChainOf(const vector<FnSpec *> &in) {
+    // and a claiming function's own body inside itself.
+    vector<FnSpec *> ChainOf(const Claim &claim, const vector<FnSpec *> &in) {
         vector<FnSpec *> chain;
         size_t k = 0;
+        auto &verified = claim.verified;
         if (auto it = in[0] ? verified.find(in[0]) : verified.end(); it != verified.end()) {
             chain = it->second;
         } else {
-            for (k = 1; k < in.size() && !(in[k] && in[k]->sf->checkfree); k++) {}
+            for (k = 1; k < in.size() && !(in[k] && in[k]->sf->*claim.declared); k++) {}
             if (k == in.size()) return chain;
             chain.push_back(in[k]);
         }
@@ -228,34 +248,34 @@ struct BCE {
     }
 
     // Adds to `verified` what code under n calls where that code runs inside
-    // a checkfree function: a call's callee, a dispatch's cases and the
+    // a claiming function: a call's callee, a dispatch's cases and the
     // format overloads a print reaches. A thread spawned does not run inside
     // its spawner.
-    void ScanVerified(Node *n, vector<FnSpec *> &in, vector<FnSpec *> &todo) {
+    void ScanVerified(Claim &claim, Node *n, vector<FnSpec *> &in, vector<FnSpec *> &todo) {
         if (!n) return;
         if (auto ib = Is<InlineBlock>(n)) {
             for (auto st : ib->body->stmts)
-                if (auto vd = InlineArg(st)) for (auto i : vd->inits) ScanVerified(i, in, todo);
+                if (auto vd = InlineArg(st)) for (auto i : vd->inits) ScanVerified(claim, i, in, todo);
             in.push_back(ib->spec);
-            for (auto st : ib->body->stmts) if (!InlineArg(st)) ScanVerified(st, in, todo);
-            ScanVerified(ib->body->tail, in, todo);
+            for (auto st : ib->body->stmts) if (!InlineArg(st)) ScanVerified(claim, st, in, todo);
+            ScanVerified(claim, ib->body->tail, in, todo);
             in.pop_back();
             return;
         }
         if (auto c = Is<Call>(n)) {
             auto reach = [&](FnSpec *sp) {
-                if (!sp->live || !sp->body || verified.count(sp)) return;
-                auto chain = ChainOf(in);
+                if (!sp->live || !sp->body || claim.verified.count(sp)) return;
+                auto chain = ChainOf(claim, in);
                 if (chain.empty()) return;
                 chain.push_back(sp);
-                verified[sp] = std::move(chain);
+                claim.verified[sp] = std::move(chain);
                 todo.push_back(sp);
             };
             if (c->spec && c->builtin < 0) reach(c->spec);
             for (auto d : c->dispatch) reach(d);
             for (auto &fs : c->fmtspecs) reach(fs.second);
         }
-        RunChildren(n, [&](Node *ch) { ScanVerified(ch, in, todo); });
+        RunChildren(n, [&](Node *ch) { ScanVerified(claim, ch, in, todo); });
     }
 
     // A parameter binding at the top of an inlined body: its argument is the
@@ -273,27 +293,28 @@ struct BCE {
         return false;
     }
 
-    void VerifiedSpecs() {
+    void VerifiedSpecs(Claim &claim) {
+        if (claim.spans.empty()) return;
         vector<FnSpec *> todo, in;
         for (auto sp : ast.fnspecs)
-            if (sp->live && sp->body && sp->sf->checkfree) {
-                verified[sp] = { sp };
+            if (sp->live && sp->body && sp->sf->*claim.declared) {
+                claim.verified[sp] = { sp };
                 todo.push_back(sp);
             }
-        // Calls from a checkfree function's copies inlined elsewhere, then
+        // Calls from a claiming function's copies inlined elsewhere, then
         // from each body verified, as it is found.
         for (auto sp : ast.fnspecs)
-            if (sp->live && sp->body && !verified.count(sp)) {
+            if (sp->live && sp->body && !claim.verified.count(sp)) {
                 in = { sp };
-                ScanVerified(sp->body, in, todo);
+                ScanVerified(claim, sp->body, in, todo);
             }
         ast.ForEachRootTree([&](Node *n) {
             in = { nullptr };
-            ScanVerified(n, in, todo);
+            ScanVerified(claim, n, in, todo);
         });
         for (size_t i = 0; i < todo.size(); i++) {
             in = { todo[i] };
-            ScanVerified(todo[i]->body, in, todo);
+            ScanVerified(claim, todo[i]->body, in, todo);
         }
     }
 
@@ -2467,10 +2488,89 @@ struct BCE {
         if (!t || t->kind != TY_INT || t->intstorage == IS_VARINT) return;
         auto uns = IsUnsigned(t->intstorage);
         if (b->op != T_SHR) {
-            b->posdiv = PosDivisor(b->right);
-            if (!b->posdiv) return;
+            b->safediv = SafeDivision(b, b->op, t, b->left, b->right);
+            if (!PosDivisor(b->right)) return;
         } else if (uns) return;
         b->nonneg = uns || NonNeg(b->left);
+    }
+
+    // Whether the integer division or remainder n of type t cannot abort: its
+    // divisor is not 0, nor -1 where the dividend `x` may be the one i64 that
+    // has no negation (§6.2).
+    bool SafeDivision(Node *n, TType op, TypeExpr *t, Node *x, Node *by) {
+        if (PosDivisor(by)) return true;
+        auto ok = NonZero(by) && (op == T_MOD || op == T_MODEQ || t->intstorage != IS_I64 ||
+                                  NeverIs(by, -1) || NonNeg(x));
+        if (!ok) WhyMay(n, AB_DIVISION, [&] {
+            auto zero = !NonZero(by);
+            auto rt = TermOf(by);
+            if (rt.ok && rt.b.kind == BK_ZERO)
+                return zero ? string("the divisor is 0")
+                            : cat("nothing shows ", SourceText(x), " >= 0, and i64.min has no quotient by -1");
+            return cat("nothing shows ", SourceText(by),
+                       zero ? " != 0" : " != -1, by which i64.min has no quotient");
+        });
+        return ok;
+    }
+
+    bool NeverIs(Node *n, int64_t val) {
+        auto t = TermOf(n);
+        return t.ok && CmpAdmissible(t) && Unequal(t, Term { true, Zero(), val });
+    }
+
+    bool NonZero(Node *n) { return NonZeroU64(n) || NeverIs(n, 0); }
+
+    // Whether n is a u64 known not to be 0 that may have no term.
+    bool NonZeroU64(Node *n) {
+        if (auto lit = Is<IntLit>(n)) return lit->val != 0;
+        auto id = Is<Ident>(n);
+        if (!id) return false;
+        if (auto p = PassedFor(id->vdef)) return p->nonzero;
+        return FullU64(id->vdef) && flow.Excludes(VarBase(id->vdef), Zero(), 0);
+    }
+
+    // Whether v is a u64 that may be above i64.max, so that it has no term
+    // (IntBaseVar), and that nothing but the writes the walk comes by can
+    // change. Of these the flow holds one fact, an exclusion: that the value
+    // is not 0.
+    bool FullU64(VarDef *v) const {
+        return v && v->type && v->type->kind == TY_INT && v->type->intstorage == IS_U64 &&
+               !IsIndexT(v->type) && !IntBaseVar(v) && !wbad.count(v) && !v->captured &&
+               !v->isglobal && !addrof.count(v);
+    }
+
+    void WriteFullU64(VarDef *v, Node *val) {
+        auto nonzero = mode != M_KILLS && val && NonZero(val);
+        BumpVar(v, false);
+        if (nonzero) StateOutside(Term { true, VarBase(v), 0 }, Term { true, Zero(), 0 },
+                                  Term { true, Zero(), 0 });
+    }
+
+    // The operand that is not 0 where the comparison b of two u64s comes out
+    // as `truth`. `only` is whether that is all it says.
+    static Node *NonZeroBy(Binary *b, bool truth, bool &only) {
+        auto u64 = [](Node *n) {
+            auto t = n->exprtype;
+            return t && t->kind == TY_INT && t->intstorage == IS_U64;
+        };
+        auto x = b->left, y = b->right;
+        if (!u64(x) || !u64(y)) return nullptr;
+        auto op = truth ? b->op : Negated(b->op);
+        if (op == T_GT || op == T_GTEQ || (op == T_NEQ && Is<IntLit>(x))) std::swap(x, y);
+        auto lit = Is<IntLit>(op == T_NEQ ? y : x);
+        switch (op) {
+            case T_NEQ:
+                only = true;
+                return lit && !lit->val ? x : nullptr;
+            case T_LT: case T_GT:       // x < y.
+                only = lit && !lit->val;
+                return y;
+            case T_LTEQ: case T_GTEQ:   // x <= y.
+                only = lit && lit->val == 1;
+                return lit && lit->val ? y : nullptr;
+            default:
+                return nullptr;
+        }
     }
 
     // Whether the divisor n is at least 1.
@@ -3272,7 +3372,12 @@ struct BCE {
     // and a struct argument itself for the fields the clause reads behind it.
     // And a captured variable, where the call was copied along with it
     // (Call::fvremap): the copy.
-    struct Passed { Term val, len; Node *arg = nullptr; VarDef *copy = nullptr; };
+    struct Passed {
+        Term val, len;
+        Node *arg = nullptr;
+        VarDef *copy = nullptr;
+        bool nonzero = false;   // NonZeroU64.
+    };
     using PassedArgs = unordered_map<VarDef *, Passed>;
     const PassedArgs *passed = nullptr;
     const Passed *PassedFor(VarDef *v) const {
@@ -3305,6 +3410,7 @@ struct BCE {
             auto st = structof(sp->params[j]->type);
             if (st && st == structof(an[j]->exprtype)) p.arg = an[j];
             p.val = vals[j];
+            p.nonzero = NonZeroU64(an[j]);
             if (!LenTrackable(sp->params[j]->type)) continue;
             p.len = PassedLen(an[j], slens[j]);
         }
@@ -3360,22 +3466,22 @@ struct BCE {
     // The error for a call in checkfree code which leaves a conjunct to be
     // checked.
     void RefuseOpen(Line call, const Requirement *req, const string &here, size_t within) {
-        if (checkfreespans.empty()) return;
-        auto own = InnermostSpan(checkfreespans, call);
+        if (checkfree.spans.empty()) return;
+        auto own = InnermostSpan(checkfree.spans, call);
         string who;
         if (own) {
-            who = cat("checkfree fn ", own->qname);
+            who = Claiming(own);
         } else {
             vector<FnSpec *> in { judging };
             for (size_t i = 0; i < within; i++) in.push_back(inlined[i]->spec);
             vector<SFunction *> path;
-            for (auto sp : ChainOf(in)) path.push_back(sp->sf);
+            for (auto sp : ChainOf(checkfree, in)) path.push_back(sp->sf);
             if (path.empty()) return;
             // The optimizer leaves no InlineBlock of a body that became an
             // expression, or of statements it moved out.
             auto writer = WriterOf(call);
             if (writer && writer != path.back()) path.push_back(writer);
-            who = cat("checkfree fn ", path[0]->qname);
+            who = Claiming(path[0]);
             for (size_t i = 1; i < path.size(); i++)
                 who += cat(i == 1 ? " calls " : ", which calls ", path[i]->qname);
             if (path.size() > 1) who += ", which";
@@ -4044,7 +4150,7 @@ struct BCE {
     struct Render { Line line; FnSpec *caller, *format; vector<InlineBlock *> within; };
     vector<Render> renders;
     void RenderMeets(Call *c, FnSpec *sp) {
-        if (mode == M_JUDGE && !checkfreespans.empty() && clauses.count(sp))
+        if (mode == M_JUDGE && !checkfree.spans.empty() && clauses.count(sp))
             renders.push_back({ c->line, judging, sp, inlined });
     }
 
@@ -4944,14 +5050,68 @@ struct BCE {
     // The outcome for the other checks of an operation: `ok`, that none of
     // them can fail (Call::nobc).
     void JudgeAbort(Call *c, bool ok) {
+        JudgeAbort(c, ok, nullptr, [] { return string(); });
+    }
+    template<typename Explain> void JudgeAbort(Call *c, bool ok, const char *kind, Explain why) {
         if (mode == M_REFUTE && ok) c->nobc = true;
         if (mode != M_JUDGE || probing) return;
-        ok = ok || c->nobc;
+        ok = ok || c->nobc || Infeasible();
+        if (!ok && kind) WhyMay(c, kind, why);
         abtotal++;
         if (ok) { c->nobc = true; abelided++; }
         auto &e = abortout[{ c->line.fileidx, c->line.line }];
         if (ok) e.first++;
         else e.second++;
+    }
+
+    // What is not shown of an operation that may abort, by where it is and
+    // the kind of its check, for RefuseAborts.
+    map<tuple<int, int, int, string_view>, string> maywhys;
+    template<typename Explain> void WhyMay(Node *n, const char *kind, Explain why) {
+        if (abortfree.spans.empty() || mode != M_JUDGE || probing) return;
+        maywhys.try_emplace({ n->line.fileidx, n->line.line, n->line.col, kind }, why());
+    }
+    static string WhyMay(string_view kind) {
+        if (kind == AB_INDEX) return "nothing shows that the index is inside the array";
+        if (kind == AB_SLICE) return "nothing shows that the slice is inside the array";
+        if (kind == AB_CONVERSION) return "nothing shows that the value is inside the index type's array";
+        if (kind == AB_ASSERT) return "nothing shows that the `assert` holds";
+        if (kind == AB_ABORT) return "nothing shows that this `abort` is never reached";
+        if (kind == AB_CAPACITY) return "nothing shows that the limited array has the capacity";
+        if (kind == AB_LENGTH) return "nothing shows that the length is one that fits here";
+        if (kind == AB_POP) return "nothing shows that the array holds an element";
+        if (kind == AB_POPN) return "nothing shows that the array holds as many elements";
+        if (kind == AB_RESIZE) return "nothing shows that `resize` allows the length";
+        if (kind == AB_DIVISION) return "nothing shows that the divisor is not 0";
+        if (kind == AB_RELATIVE)
+            return "a relative reference of fewer than 64 bits is checked where it is stored, for "
+                   "the largest stack reservation";
+        if (kind == AB_CHUNK) return "nothing shows that the chunk is one the array has";
+        if (kind == AB_POOL) return "that the slice is one of the pool's is checked when this runs";
+        if (kind == AB_RESUME)
+            return "that the coroutine has not finished, and accepts what it is resumed with, is "
+                   "checked at each resume, those that a `for` or a call of a `coro fn` makes too";
+        if (kind == AB_THREAD) return "the thread or the queue's limit is checked when this runs";
+        if (kind == AB_WAIT) return "`qget` waits for as long as no other thread puts a value";
+        return "what is called here makes a check of its own";
+    }
+
+    // Refuses, for the functions declared abortfree, the places where the C
+    // of the program may abort (CodeGen::abortsites). A bounds check that
+    // this pass kept is refused already, as a checkfree function's.
+    void RefuseAborts(const vector<AbortSite> &aborts) {
+        set<pair<int, int>> bounds;
+        for (auto &f : claimfails) bounds.insert({ f.line.fileidx, f.line.line });
+        for (auto &s : aborts) {
+            string_view kind = s.kind;
+            auto l = s.line;
+            if ((kind == AB_INDEX || kind == AB_SLICE || kind == AB_CONVERSION) &&
+                bounds.count({ l.fileidx, l.line })) continue;
+            RefuseKept(abortfree, l, s.in, kind == AB_WAIT ? "may wait without end" : "may abort", [&] {
+                auto it = maywhys.find({ l.fileidx, l.line, l.col, kind });
+                return it == maywhys.end() ? WhyMay(kind) : it->second;
+            });
+        }
     }
 
     // Whether t lies in [0, the capacity of the limited array at rn].
@@ -4979,6 +5139,13 @@ struct BCE {
         return Term { true, Zero(), SatAdd(least(a), least(b)) };
     }
 
+    // What is not shown of a limited array that has to take `more`.
+    string WhyFull(Node *rn, const string &more) {
+        auto pid = PlaceOf(rn);
+        auto cap = pid >= 0 ? places[pid].cap : -1;
+        return cat("nothing shows ", more, " <= ", cap < 0 ? "its capacity" : cat(cap));
+    }
+
     static bool IsLimited(Node *rn) {
         auto t = rn->exprtype;
         if (t && t->kind == TY_REF) t = t->ref->sub;
@@ -4997,6 +5164,19 @@ struct BCE {
         return s;
     }
 
+    // Code behind a statement that never goes on to it: none of its checks
+    // can fail.
+    void NeverRuns(Node *n) {
+        if (!n) return;
+        if (auto ix = Is<Index>(n)) ix->nobc = true;
+        else if (auto se = Is<SliceExpr>(n)) se->nobc = true;
+        else if (auto ac = Is<AsCast>(n)) ac->nobc = true;
+        else if (auto bn = Is<Binary>(n)) bn->safediv = true;
+        else if (auto a = Is<Assign>(n)) a->safediv = true;
+        else if (auto c = Is<Call>(n)) c->nobc = c->nobc || !c->req;
+        RunChildren(n, [&](Node *ch) { NeverRuns(ch); });
+    }
+
     // Why each check kept was, where asked for (`explain`): for a report on
     // every function (Claims).
     bool explain = false;
@@ -5004,38 +5184,41 @@ struct BCE {
 
     template<typename Explain> void KeptWhere(Node *n, Explain why) {
         if (explain) whys[n] = why();
-        KeptInCheckfree(n->line, why);
+        if (checkfree.spans.empty()) return;
+        vector<FnSpec *> in { judging };
+        for (auto ib : inlined) in.push_back(ib->spec);
+        RefuseKept(checkfree, n->line, in, "keeps a bounds check", why);
     }
 
-    template<typename Explain> void KeptInCheckfree(Line l, Explain explain) {
-        if (checkfreespans.empty()) return;
-        auto own = InnermostSpan(checkfreespans, l);
+    // The error for a check left at l, in the bodies `in` (ChainOf), where
+    // the claim is about it. `what` is what that code does.
+    template<typename Explain> void RefuseKept(const Claim &claim, Line l, const vector<FnSpec *> &in,
+                                               const char *what, Explain explain) {
+        auto own = InnermostSpan(claim.spans, l);
         vector<FnSpec *> path;
         if (!own) {
-            vector<FnSpec *> in { judging };
-            for (auto ib : inlined) in.push_back(ib->spec);
-            path = ChainOf(in);
+            path = ChainOf(claim, in);
             if (path.empty()) return;
         }
         auto why = explain();
-        // One error per check, however many checkfree functions reach it.
+        // One error per check, however many claiming functions reach it.
         for (auto &f : claimfails)
             if (f.line.fileidx == l.fileidx && f.line.line == l.line && f.why == why) return;
         string msg;
         if (own) {
-            msg = cat("checkfree fn ", own->qname, " keeps a bounds check: ", why);
+            msg = cat(Claiming(own), " ", what, ": ", why);
         } else {
-            // The calls from a checkfree function to the check, then whose
+            // The calls from a claiming function to the check, then whose
             // text it is when that is another's: a block the body was passed,
             // or a check the optimizer placed at its caller's line.
-            msg = cat("checkfree fn ", path[0]->sf->qname);
+            msg = Claiming(path[0]->sf);
             for (size_t i = 1; i < path.size(); i++)
                 msg += cat(i == 1 ? " calls " : ", which calls ", path[i]->sf->qname);
             if (path.size() > 1) msg += ", which";
-            msg += " keeps a bounds check";
+            msg += cat(" ", what);
             auto writer = WriterOf(l);
-            if (!writer) msg += " in code written in a global initializer";
-            else if (writer != path.back()->sf)
+            if (!writer) msg += " in code written in a global initializer or a field's default";
+            else if (writer->qname != path.back()->sf->qname)
                 msg += cat(" in code written in fn ", writer->qname);
             msg += cat(": ", why);
         }
@@ -5096,7 +5279,7 @@ struct BCE {
     }
 
     // The errors, each where the check is, with its source line.
-    // The checks kept in checkfree functions, as one error reporting them
+    // What stays in functions that claim otherwise, as one error reporting them
     // all: each at its line, which the text echoes.
     CompileError ClaimError() {
         CompileError e;
@@ -5244,17 +5427,20 @@ struct BCE {
         if (u64cmp && (!NoWrap(lt, IS_U64) || !NoWrap(rt, IS_U64) ||
                        !Query(Zero(), lt.b, lt.off) || !Query(Zero(), rt.b, rt.off)))
             return false;
-        if (!truth) {
-            switch (op) {
-                case T_LT:   op = T_GTEQ; break;
-                case T_LTEQ: op = T_GT; break;
-                case T_GT:   op = T_LTEQ; break;
-                case T_GTEQ: op = T_LT; break;
-                case T_EQ:   op = T_NEQ; break;
-                default:     op = T_EQ; break;
-            }
-        }
+        if (!truth) op = Negated(op);
         return true;
+    }
+
+    static TType Negated(TType op) {
+        switch (op) {
+            case T_LT:   return T_GTEQ;
+            case T_LTEQ: return T_GT;
+            case T_GT:   return T_LTEQ;
+            case T_GTEQ: return T_LT;
+            case T_EQ:   return T_NEQ;
+            case T_NEQ:  return T_EQ;
+            default:     return op;
+        }
     }
 
     // Deriving a term can state facts that hold only where it ran.
@@ -5283,7 +5469,11 @@ struct BCE {
         }
         TType op;
         Term lt, rt;
-        if (!CmpTerms(b, truth, op, lt, rt)) return false;
+        if (!CmpTerms(b, truth, op, lt, rt)) {
+            auto only = false;
+            auto n = NonZeroBy(b, truth, only);
+            return n && only && NonZero(n);
+        }
         auto le = [&](const Term &x, const Term &y, int64_t d) {   // x <= y + d.
             // Weakening a bound at -CCAP is sound when stating it, but
             // not when asking for it. CmpTerms leaves room for the difference.
@@ -5295,16 +5485,32 @@ struct BCE {
             case T_GT:   return le(rt, lt, -1);
             case T_GTEQ: return le(rt, lt, 0);
             case T_EQ:   return le(lt, rt, 0) && le(rt, lt, 0);
-            default:
-                if (flow.Excludes(lt.b, rt.b, rt.off - lt.off) ||
-                    le(lt, rt, -1) || le(rt, lt, -1)) return true;
-                if (flow.excluded.empty()) return false;
-                // An inlined argument may name a copy. Try equality against
-                // the whole graph, including the edges that define copies.
-                TemporaryFacts equal(*this);
-                StateLe(lt, rt, 0);
-                StateLe(rt, lt, 0);
-                return Infeasible();
+            default:     return Unequal(lt, rt);
+        }
+    }
+
+    // Whether the values of two terms usable in a comparison (CmpAdmissible)
+    // are never the same.
+    bool Unequal(const Term &x, const Term &y) {
+        if (flow.Excludes(x.b, y.b, y.off - x.off) || Query(x.b, y.b, y.off - x.off - 1) ||
+            Query(y.b, x.b, x.off - y.off - 1)) return true;
+        if (flow.excluded.empty()) return false;
+        // An inlined argument may name a copy. Try equality against
+        // the whole graph, including the edges that define copies.
+        TemporaryFacts equal(*this);
+        StateLe(x, y, 0);
+        StateLe(y, x, 0);
+        return Infeasible();
+    }
+
+    // The first conjunct of the condition c that is not proven.
+    string Unproven(Node *c) {
+        TemporaryFacts holds(*this);
+        while (true) {
+            auto b = Is<Binary>(c);
+            if (!b || b->op != T_ANDAND) return SourceText(c);
+            if (CondProven(b->left, true)) { CondFacts(b->left, true); c = b->right; }
+            else c = b->left;
         }
     }
 
@@ -5349,7 +5555,15 @@ struct BCE {
     void StateComparison(Binary *b, bool truth) {
         TType op;
         Term lt, rt;
-        if (!CmpTerms(b, truth, op, lt, rt)) return;
+        if (!CmpTerms(b, truth, op, lt, rt)) {
+            auto only = false;
+            auto id = Is<Ident>(NonZeroBy(b, truth, only));
+            // Of what a clause read at a call says, only terms are kept.
+            if (!id || passed || !FullU64(id->vdef)) return;
+            auto zero = Term { true, Zero(), 0 };
+            StateOutside(Term { true, VarBase(id->vdef), 0 }, zero, zero);
+            return;
+        }
         switch (op) {
             case T_LT:   StateLe(lt, rt, -1); break;
             case T_LTEQ: StateLe(lt, rt, 0); break;
@@ -5748,6 +5962,41 @@ struct BCE {
     // a term of its own: ta in the first, tb in the second.
     struct Phi { Base p; Term ta, tb; };
 
+    // Keeps what both flows show a value never to be, where one of them does
+    // so by an order or has given the variable another value: after
+    // `if d == 0 { d = 1; }`, d is not 0.
+    void MeetExclusions(Flow &r, const Flow &a, const Flow &b, span<const Phi> vals) {
+        auto never = [](const Flow &f, const Term &t, int64_t c) {
+            if (t.b.kind == BK_ZERO) return t.off != c;
+            c = SatSub(c, t.off);
+            if (f.Excludes(t.b, Zero(), c)) return true;
+            for (auto &h : f.facts)
+                if ((h.l == t.b && h.r == Zero() && h.c < c) ||
+                    (h.l == Zero() && h.r == t.b && SatSub(0, h.c) > c)) return true;
+            return false;
+        };
+        auto keep = [&](const Base &p, const Term &ta, const Term &tb, int64_t c) {
+            if (c <= -CCAP || c >= CCAP || r.excluded.size() >= MAXFACTS ||
+                r.Excludes(p, Zero(), c) || !never(a, ta, c) || !never(b, tb, c)) return;
+            r.excluded.push_back({ p, Zero(), c });
+        };
+        for (auto f : { &a, &b })
+            for (auto &e : f->excluded) {
+                auto left = e.r == Zero();
+                if (!left && !(e.l == Zero())) continue;
+                auto x = left ? e.l : e.r;
+                auto c = left ? e.c : -e.c;
+                if (x.kind == BK_VAR && x.gen == f->vgen.Get(x.id)) {
+                    auto at = [&](const Flow &g) { return Base { BK_VAR, x.id, g.vgen.Get(x.id) }; };
+                    keep(at(r), { true, at(a), 0 }, { true, at(b), 0 }, c);
+                }
+                for (auto &v : vals) {
+                    auto &t = f == &a ? v.ta : v.tb;
+                    if (t.b == x) keep(v.p, v.ta, v.tb, SatAdd(c, t.off));
+                }
+            }
+    }
+
     // The join keeps the facts both flows state. A variable one of them
     // re-bound is named after the join by the later generation, which the
     // other flow never mentions, and an if's value by a base neither does
@@ -5789,6 +6038,7 @@ struct BCE {
         std::set_intersection(a.lestated.begin(), a.lestated.end(), b.lestated.begin(),
                               b.lestated.end(), std::back_inserter(r.lestated));
         if (mode == M_KILLS) return r;
+        MeetExclusions(r, a, b, vals);
         auto named = [](const Flow &f, const Base &x) {
             if (x.kind == BK_ZERO) return true;
             for (auto &g : f.facts) if (g.l == x || g.r == x) return true;
@@ -6239,11 +6489,13 @@ struct BCE {
         for (auto t : ast.alltypes)
             if (IsIndexT(t) && t->ix->arr) indexarrays.insert(t->ix->arr);
         FindNamedVars();
-        CheckfreeSpans();
+        ClaimSpans(checkfree);
+        ClaimSpans(abortfree);
         BuildCallGraph();
         SettleNamedRefs();
         FindClauses();
-        if (!checkfreespans.empty()) VerifiedSpecs();
+        VerifiedSpecs(checkfree);
+        VerifiedSpecs(abortfree);
         ComputeEffects();
         ValidateGlobalInvariants();
         // Callers first: a specialization's entry facts come from its call
@@ -6608,8 +6860,10 @@ inline bool Call::BceWalk(BCE &b) {
                      (b.Proves() && builtin < 0 && !fvbody && b.Chooses(spec)));
     vector<BCE::Term> ints, slens, vals;
     auto gen0 = b.nextgen;
+    auto lens = builtin == B_MOVE_FROM && b.Judges();
     auto walkarg = [&](Node *a) {
         b.Walk(a);
+        if (lens) slens.push_back(Is<SliceExpr>(a) ? b.slicelen : BCE::Term {});
         if (!site && !claused && !promised) return;
         auto t = a->exprtype;
         auto isint = BCE::MachineInt(t);
@@ -6692,14 +6946,29 @@ inline bool Call::BceWalk(BCE &b) {
                 // A source-side rebind can give the receiver another target.
                 if (b.HasKillEffects(arg0))
                     b.StorageWriteKill(BCE::UK_OPAQUE, nullptr, nullptr);
-                else b.KillArgStorage(rn);
+                else {
+                    auto lent = [&](size_t i, Node *n) {
+                        return Is<SliceExpr>(n) ? slens[i] : b.LenTermOf(n);
+                    };
+                    auto dt = lens && b.nextgen == gen0 ? lent(0, rn) : BCE::Term {};
+                    auto st = dt.ok ? lent(1, arg0) : BCE::Term {};
+                    if (lens) b.JudgeAbort(this, st.ok && b.Query(dt.b, st.b, BCE::SatSub(st.off, dt.off)) &&
+                                                     b.Query(st.b, dt.b, BCE::SatSub(dt.off, st.off)),
+                                           AB_LENGTH, [&] {
+                        return cat("nothing shows that ", b.SourceText(rn), " and ", b.SourceText(arg0),
+                                   " are of the same length");
+                    });
+                    b.KillArgStorage(rn);
+                }
                 break;
             case B_PUSH:
                 if (b.mode >= BCE::M_JUDGE && BCE::IsLimited(rn)) {
                     auto lt = recvmoved ? BCE::Term {} : b.LenTermOf(rn);
                     if (lt.ok) lt.off++;
                     if (b.mode == BCE::M_REFUTE) b.RefuteGrowth(this, "push", rn, lt);
-                    if (b.Judges()) b.JudgeAbort(this, b.WithinCap(rn, lt));
+                    if (b.Judges()) b.JudgeAbort(this, b.WithinCap(rn, lt), AB_CAPACITY, [&] {
+                        return b.WhyFull(rn, cat(b.SourceText(rn), ".len + 1"));
+                    });
                 }
                 if (recvmoved) b.GrowShrinkKill(rn, 0);
                 else b.GrowShrinkKill(rn, 1, 1);
@@ -6709,7 +6978,9 @@ inline bool Call::BceWalk(BCE &b) {
                 if (b.mode >= BCE::M_JUDGE && BCE::IsLimited(rn)) {
                     auto lt = recvmoved ? BCE::Term {} : b.LenTermOf(rn);
                     if (b.mode == BCE::M_REFUTE) b.RefuteGrowth(this, "append", rn, b.LeastSum(lt, st));
-                    if (b.Judges()) b.JudgeAbort(this, b.RoomFor(rn, lt, st));
+                    if (b.Judges()) b.JudgeAbort(this, b.RoomFor(rn, lt, st), AB_CAPACITY, [&] {
+                        return b.WhyFull(rn, cat(b.SourceText(rn), ".len + ", b.SourceText(arg0), ".len"));
+                    });
                 }
                 if (recvmoved) b.GrowShrinkKill(rn, 0);
                 else b.GrowShrinkKill(rn, 1, st.ok && st.b.kind == BCE::BK_ZERO ? st.off
@@ -6740,7 +7011,8 @@ inline bool Call::BceWalk(BCE &b) {
                 auto lt = b.mode == BCE::M_KILLS || !rn ? BCE::Term {} : b.LenTermOf(rn);
                 if (b.Judges())
                     b.JudgeAbort(this, lt.ok &&
-                                       b.Query(BCE::Zero(), lt.b, BCE::SatSub(lt.off, 1)));
+                                       b.Query(BCE::Zero(), lt.b, BCE::SatSub(lt.off, 1)),
+                                 AB_POP, [&] { return cat("nothing shows ", b.SourceText(rn), ".len > 0"); });
                 if (b.mode == BCE::M_REFUTE && b.Above(BCE::Term { true, BCE::Zero(), 1 }, lt))
                     b.CanOnlyFail(this, "pop", [&] {
                         return cat("`", b.SourceText(rn), "` is always empty at this point");
@@ -6761,7 +7033,11 @@ inline bool Call::BceWalk(BCE &b) {
                 auto k = nt.ok && nt.b.kind == BCE::BK_ZERO && nt.off >= 0 ? nt.off : -1;
                 if (b.Judges())
                     b.JudgeAbort(this, lt.ok && b.NonNegTerm(nt) &&
-                                       b.Query(nt.b, lt.b, BCE::SatSub(lt.off, nt.off)));
+                                       b.Query(nt.b, lt.b, BCE::SatSub(lt.off, nt.off)),
+                                 AB_POPN, [&] {
+                        return cat("nothing shows ", b.NonNegTerm(nt) ? "" : "0 <= ", b.SourceText(arg0),
+                                   " <= ", b.SourceText(rn), ".len");
+                    });
                 if (b.mode == BCE::M_REFUTE)
                     b.RefuteRange(this, "pop_n", arg0, nt, [&] { return b.SourceText(rn); }, lt, 0);
                 b.GrowShrinkKill(rn, -1, k >= 0 ? -k : INT64_MIN);
@@ -6791,7 +7067,16 @@ inline bool Call::BceWalk(BCE &b) {
                     if (b.Judges()) b.JudgeAbort(this, b.NonNegTerm(nt) &&
                                        (fill || (lt.ok && b.Query(nt.b, lt.b,
                                                                   BCE::SatSub(lt.off, nt.off)))) &&
-                                       (!fill || !BCE::IsLimited(rn) || b.WithinCap(rn, nt)));
+                                       (!fill || !BCE::IsLimited(rn) || b.WithinCap(rn, nt)),
+                                       AB_RESIZE, [&] {
+                        auto n = b.SourceText(arg0);
+                        auto why = !b.NonNegTerm(nt) ? cat("nothing shows ", n, " >= 0")
+                                   : fill            ? b.WhyFull(rn, n)
+                                                     : cat("nothing shows ", n, " <= ", b.SourceText(rn), ".len");
+                        // One flag covers both of its checks.
+                        b.WhyMay(this, AB_CAPACITY, [&] { return why; });
+                        return why;
+                    });
                 }
                 auto pid = b.GrowShrinkKill(rn, 0);
                 if (pid >= 0) b.ExactLenIs(pid, nt);
@@ -6802,15 +7087,43 @@ inline bool Call::BceWalk(BCE &b) {
                 auto killfree = b.mode != BCE::M_KILLS && !b.HasKillEffects(cond);
                 auto holds = killfree && b.Judges() && (nobc || b.CondProven(cond, true));
                 if (req) b.JudgeRequirement(this, holds);
-                else b.JudgeAbort(this, holds);
+                else b.JudgeAbort(this, holds, AB_ASSERT, [&] {
+                    auto left = killfree ? b.Unproven(cond) : b.SourceText(cond);
+                    return left == "false" ? string("the `assert` can only fail")
+                                           : cat("nothing shows ", left);
+                });
                 if (killfree && b.mode == BCE::M_REFUTE && !req) b.RefuteAssert(this, cond);
                 if (killfree) b.CondFacts(cond, true);
                 // A statically false assertion ends the path.
                 if (auto bl = Is<BoolLit>(cond); bl && !bl->val) return false;
                 break;
             }
-            case B_ABORT: case B_EXIT:
+            case B_FREE: case B_CHUNK: case B_QLIMIT: {
+                if (!b.Judges()) break;
+                // `k` against the length or the count above it.
+                auto an = ArgNodes();
+                auto t = [&](size_t i) { return b.nextgen == gen0 ? b.TermOf(an[i]) : BCE::Term {}; };
+                auto kt = t(builtin == B_QLIMIT ? 0 : 1);
+                auto lt = builtin == B_FREE    ? (b.nextgen == gen0 ? b.LenTermOf(rn) : BCE::Term {})
+                          : builtin == B_CHUNK ? t(2) : BCE::Term {};
+                if (builtin == B_QLIMIT)
+                    b.JudgeAbort(this, kt.ok && b.CmpAdmissible(kt) &&
+                                       b.Query(BCE::Zero(), kt.b, BCE::SatSub(kt.off, 1)),
+                                 AB_THREAD, [&] { return cat("nothing shows ", b.SourceText(an[0]), " > 0"); });
+                else
+                    b.JudgeAbort(this, b.NonNegTerm(kt) && lt.ok && b.CmpAdmissible(lt) &&
+                                       b.Query(kt.b, lt.b, BCE::SatSub(BCE::SatSub(lt.off, kt.off), 1)),
+                                 builtin == B_FREE ? AB_INDEX : AB_CHUNK, [&] {
+                        return cat("nothing shows ", b.NonNegTerm(kt) ? "" : "0 <= ", b.SourceText(an[1]), " < ",
+                                   builtin == B_FREE ? cat(b.SourceText(rn), ".len") : b.SourceText(an[2]));
+                    });
+                break;
+            }
+            case B_ABORT:
+                if (b.mode == BCE::M_JUDGE && !b.probing && b.Infeasible()) nobc = true;
                 return false;   // The program ends here (§9.3).
+            case B_EXIT:
+                return false;
             default:
                 break;   // len/cap/print/free/queues/threads: no tracked effect.
         }
@@ -6860,7 +7173,12 @@ inline bool Block::BceWalk(BCE &b) {
         fell = b.Walk(st);
         if (!fell) break;
     }
-    if (fell) fell = b.Walk(tail);
+    if (fell) {
+        fell = b.Walk(tail);
+    } else if (b.mode == BCE::M_JUDGE && !b.probing) {
+        for (auto i = entered; i < stmts.size(); i++) b.NeverRuns(stmts[i]);
+        b.NeverRuns(tail);
+    }
     // Entered deferred bodies run as the block exits, including via a
     // trailing return inside an inlined call (Defer::BceWalk).
     if (defers)
@@ -7401,6 +7719,8 @@ inline bool VarDecl::BceWalk(BCE &b) {
             lt = b.BoundLenOf(inits[0]);
         if (b.IntBaseVar(v)) {
             b.SetWrite(v, inits[0], true);
+        } else if (b.FullU64(v)) {
+            b.WriteFullU64(v, inits[0]);
         } else if (b.loopdepth > 0 && v->type && IsRefOrSlice(v->type)) {
             b.RebindKill(v);   // Loop-repeated redeclaration rebinds.
         } else if (b.loopdepth > 0 && v->type && v->type->kind != TY_FLT &&
@@ -7436,7 +7756,13 @@ inline bool Assign::BceWalk(BCE &b) {
     b.WalkLvalParts(lval);
     auto gen = b.nextgen;
     b.Walk(rhs);
-    if (op == T_DIVEQ || op == T_MODEQ) b.RefuteDivision(this, op, rhs);
+    if (op == T_DIVEQ || op == T_MODEQ) {
+        b.RefuteDivision(this, op, rhs);
+        auto t = lval->exprtype;
+        if (pointee && t && t->kind == TY_REF) t = t->ref->sub;
+        if (b.mode == BCE::M_JUDGE && b.nextgen == gen && t && t->kind == TY_INT &&
+            t->intstorage != IS_VARINT) safediv = b.SafeDivision(this, op, t, lval, rhs);
+    }
     if (op == T_DOTASSIGN) {
         auto ch = b.ChainOf(lval);
         if (Is<Ident>(lval) && ch.kind == BCE::CH_OK) {
@@ -7482,6 +7808,10 @@ inline bool Assign::BceWalk(BCE &b) {
             } else {
                 b.VarKillWrite(v);
             }
+            return true;
+        }
+        if (b.FullU64(v)) {
+            b.WriteFullU64(v, op == T_ASSIGN ? rhs : nullptr);
             return true;
         }
         auto t = v->type;

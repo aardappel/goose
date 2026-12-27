@@ -213,7 +213,7 @@ fn total  shop.goose:11
   proven    index 1 of 1
   may abort no
   loop      13: it writes sum, which outlives an iteration
-  would hold: checkfree
+  would hold: abortfree
 ```
 
 * **proven**: of the runtime checks written in the function, how many the
@@ -233,7 +233,9 @@ fn total  shop.goose:11
   ones, whose length it may change, those it only grows apart.
 * **loop**: whether a `for` loop's iterations are independent in memory,
   which the C compiler is then told, or the first thing that says no.
-* **would hold**: `checkfree`, where declaring it would compile.
+* **would hold**: `abortfree` or, where something other than a bounds check
+  can still abort, `checkfree`, where declaring it would compile. The JSON
+  report lists both. A function without any check is not told so.
 
 A function has one entry, whatever number of copies the program holds of
 it: a check counts as proven where it is in every copy. Functions of the
@@ -284,7 +286,7 @@ for each function:
 * **effects** and **arrays**: an effect it did not have, and an array it now
   grows or resizes.
 * **loop**: a loop that no longer has independent iterations.
-* **claims**: a `checkfree` or `distinct` that was dropped, or a `trusted`
+* **claims**: a `checkfree`, `abortfree` or `distinct` that was dropped, or a `trusted`
   that was added.
 
 The first four are told of the function they come in with: the one whose own
@@ -366,7 +368,7 @@ These options have the same meaning for `goose run`, `goose build`,
 | `--reverse-independent` | Reverse independent count, range and fixed-size element loops to test the compiler. Compare successful runs. When more than one iteration can abort, the first failure may change. |
 | `--simd level[+]` | The instruction set that a build's `simd for` loops and `simd fn`s are compiled for: `sse2`, `avx2`, `avx512`, or `native` for the one this machine has. By default a function with a `simd for` in it, or a `simd fn`, is compiled once for each of the three, and every call picks the widest the CPU has; the rest of the program is SSE2 and runs anywhere. `--simd avx2` compiles the whole program for AVX2 and nothing else: no versions and no choice at run time, the smallest and fastest program for a machine known to have AVX2, and one that stops with a message at startup on a CPU without it. `--simd avx2+` compiles the program for AVX2 and keeps the AVX-512 versions and the choice. `--simd sse2` is the baseline alone, with no versions; `--simd sse2+` is the default. `goose build` passes the matching option to the C compiler (`/arch:AVX2`, or `-mavx2` and the features that go with it); C written with `-o` has to be compiled with it ([§8](#8-writing-the-c-yourself)). On arm64, which has the one instruction set, and under `goose run`, the option changes nothing ([parallel loops §5](parallel_loops.md#5-hardware-and-c-compilers)). |
 | `--simd-report` | Report, for each `simd for`, whether the compiler lowered its body to SIMD lanes and at which lane width, and what in it runs a lane at a time, stays 64 bits wide or kept it from being lowered ([parallel loops §3](parallel_loops.md#asking-the-compiler-what-it-did)). |
-| `--no-bce` | Keep every bounds check. The program's `checkfree` functions are then not verified, and the compiler warns about that. |
+| `--no-bce` | Keep every bounds check. The program's `checkfree` and `abortfree` functions are then not verified, and the compiler warns about that. |
 | `--specs` | Print every specialization of each function, after optimization, as source. |
 | `--stats` | Print a few lines about what the compile did: the declarations parsed, the specializations and optimizations, the bounds checks and other checks removed, and the files written. |
 | `--color auto\|always\|never` | Whether errors and warnings are in color ([§6](#6-what-goose-prints)). |
