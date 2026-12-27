@@ -1355,15 +1355,16 @@ struct BCE {
         // left out, since nothing is known by it: with an inlined call each
         // having its own, the names of a body can be many.
         if (anysame) {
-            small_vector<pair<VarDef *, int>, 4> first;
+            struct FirstName { VarDef *a; int node; };
+            small_vector<FirstName, 4> first;
             for (size_t i = 0; i < nodes.size(); i++) {
                 auto a = NamedLen(nodes[i]);
                 if (!a) continue;
                 auto it = std::find_if(first.begin(), first.end(),
-                                       [&](auto &f) { return f.first == a; });
+                                       [&](auto &f) { return f.a == a; });
                 if (it == first.end()) { first.push_back({ a, (int)i }); continue; }
-                edges.push_back({ (int)i, it->second, 0 });
-                edges.push_back({ it->second, (int)i, 0 });
+                edges.push_back({ (int)i, it->node, 0 });
+                edges.push_back({ it->node, (int)i, 0 });
             }
         }
         // What a simd loop may assume of the values it tests on entry.
