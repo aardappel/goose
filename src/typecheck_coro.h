@@ -542,7 +542,8 @@ inline void TypeCheck::CheckSuspension(Yield *y) {
             if (v->isvar) keep(v, true);
             continue;
         }
-        if (!v->assigned) continue;
+        // One filled in place keeps what was written of it.
+        if (!v->assigned && !(v->isvar && FilledInPlace(v->type))) continue;
         if (!UsedAfter(v)) continue;
         if (ZeroSizeKind(v->type)) continue;
         auto t = v->type;
@@ -593,6 +594,7 @@ inline void TypeCheck::CheckSuspension(Yield *y) {
     }
     y->kept = std::move(kept);
     for (auto &k : y->kept) {
+        Saved<Ident *> filled(cur.filledroot, Is<Ident>(Is<Assign>(k.store)->rhs));
         CheckStmt(k.store);
         if (!k.load) continue;
         // The slot read back, as the variable's type: a reference stays one.

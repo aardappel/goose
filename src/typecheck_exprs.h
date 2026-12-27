@@ -22,6 +22,9 @@ inline TypeCheck::LVal TypeCheck::CheckLValue(Node *n, const Assign *assign) {
         v.SetProv(lv);
         RecordVal(n, v);
     };
+    auto stored = assign && (assign->op == T_ASSIGN || assign->op == T_DOTASSIGN);
+    auto start = stored ? PathStart(n) : FilledRoot(n);
+    Saved<Ident *> filled(cur.filledroot, start ? start : cur.filledroot);
     if (auto id = Is<Ident>(n)) {
         if (!id->expansionerror.empty()) Error(id, string(id->expansionerror));
         auto vd = LookupVar(id->name, id->ns, n);
@@ -171,9 +174,10 @@ inline TypeCheck::LVal TypeCheck::CheckLValue(Node *n, const Assign *assign) {
 // `cmpview`: the path is the slice `==` compares an operand as (§4.5),
 // which ends with the comparison, so it may view a temporary array literal.
 // Whether an uninitialized fixed `var` local of type t has a valid value in
-// every byte (plain numbers and fixed structs/arrays of them), so field or
-// element access cannot read an uninitialized reference, slice, enum tag,
-// boolean, index bound or limited-array length.
+// every byte (plain numbers and fixed structs/arrays of them), so that it may
+// be filled in place (typecheck_fill.h): no part of it is a reference, slice,
+// enum tag, boolean, index bound or limited-array length to be read before
+// it is written.
 inline bool TypeCheck::SafeUninitAccess(TypeExpr *t) {
     switch (t->kind) {
         case TY_INT: return !t->ix && t->intstorage != IS_VARINT;
@@ -188,8 +192,7 @@ inline TypeCheck::LVal TypeCheck::LValueBase(Node *n, bool cmpview) {
     DestScope ds(*this, Dest {});
     if (Is<Ident>(n) || Is<Dot>(n) || Is<Index>(n)) {
         auto lv = CheckLValue(n);
-        if (lv.var && (!lv.var->isvar || !SafeUninitAccess(lv.var->type)))
-            RequireAssigned(lv.var, n);
+        if (lv.var) RequireAssigned(lv.var, n);
         return lv;
     }
     auto v = CheckV(n, nullptr);
@@ -260,6 +263,8 @@ inline void TypeCheck::DerefLValue(LVal &lv, Node *at) {
 // identifier at `at` names it.
 inline void TypeCheck::RequireAssigned(VarDef *vd, Node *at, string_view use) {
     if (vd->assigned) return;
+    auto inplace = !vd->isglobal && vd->isvar && FilledInPlace(vd->type);
+    if (inplace && at == cur.filledroot) return;
     // Its initializer's check failed and reported why: a use is no error
     // of its own.
     if (failedglobals.count(vd)) throw Abandoned {};
@@ -276,6 +281,7 @@ inline void TypeCheck::RequireAssigned(VarDef *vd, Node *at, string_view use) {
                            Where(vd->line), " has run")
                      : string();
     if (!use.empty()) Error(at, cat(use, " reads ", vd->name, " before it is assigned", order));
+    if (inplace) NotFilled(vd, at);
     Error(at, cat("variable ", vd->name, " may be used before it is assigned", order));
 }
 

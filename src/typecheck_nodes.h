@@ -525,6 +525,8 @@ inline Val Dot::Check(TypeCheck &tc, TypeExpr *) {
             if (auto en = tc.ast.LookupEnum(id->name, id->ns))
                 return tc.CheckVariantConst(this, en);
     }
+    auto start = tc.FilledRoot(this);
+    TypeCheck::Saved<Ident *> filled(tc.cur.filledroot, start ? start : tc.cur.filledroot);
     auto ov = tc.CheckV(obj, nullptr);
     if (tc.IsUntypedEmptyArray(ov.type)) tc.NoUntypedEmptyArray(ov, obj, cat(".", name));
     obj->exprtype = ov.type;

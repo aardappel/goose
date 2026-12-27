@@ -2144,6 +2144,23 @@ to a later variable at the same index. `JoinFlow` computes a snapshot over
 the currently nameable variables without mutating their live state;
 `MergeFlow` installs that result.
 
+A local array or struct of plain numbers may be filled in place before it is
+assigned (typecheck_fill.h). What is written of it is a list of `Fill`s in the
+flow state, each a path whose steps are ranges of slots (`FillSlots`): a range
+starts at a constant plus a sum of loop binders times factors. `CheckAssign`
+adds the slot it wrote (`NoteFillWrite`), `AddFill` joins ranges that meet, and
+one that covers the whole variable sets `assigned`. `JoinFills` intersects two
+states. Where a `for` over a constant range ends, `EndFillLoop` replaces its
+binder in what all of its back edges have by the range, and keeps nothing of
+the kind from its breaks. Since nothing written becomes unwritten, a loop's
+head has the fills of its entry, and they take no part in the loop's fixpoint.
+`FilledRoot` lets a path name an unassigned variable where a fill covers it. A
+read that counts by a loop and is not covered waits for the end of that loop
+(`FillLoop::needs`), where `FilledEarlier` knows what every iteration writes.
+The fills are in `BodyState`, so a body starts without its callers'. Its cached
+check then holds for any call, whatever is filled there. `Yield` keeps such a
+variable across a suspension before it is assigned.
+
 A loop or `block` is left in the join of the states at its exits. Each
 reachable `break` out of it joins its state into the construct's scope
 (`NoteBreak`, `Scope::breakflow`). `JoinBreakFlow` joins that with the

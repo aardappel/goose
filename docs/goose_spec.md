@@ -1598,14 +1598,44 @@ recursive cycle (§7.8) cannot assign such a `let` declared outside the
 cycle, since all the cycle's activations share it.
 
 Fixed arrays require full initialization (every slot is indexable); the
-`[v; n]` fill literal makes large ones cheap. A `var` local whose elements
-are plain numbers (integers other than index types, floats, and fixed arrays
-and structs of only these) may instead be filled in place, so that a loop
-need not write it twice: its elements may be assigned, indexed and sliced
-before the array is assigned as a whole. Reading an element that has not been
-written is still an error, but one the compiler does not find. Writing every
-element does not count as assigning the array, so `a[..]` may be used then,
-but not `a` itself, as in `a.len`, `for x in a` or `return a`.
+`[v; n]` fill literal makes large ones cheap. A `var` local that is a fixed
+array or a struct of plain numbers (integers other than index types, floats,
+and fixed arrays and structs of only these) may instead be filled in place, so
+that a loop need not write it twice. Its elements and fields may be assigned
+before it is, each may be read where every path has written it, and once all
+of them are written it is assigned:
+
+```goose
+fn schedule(block: u32[16]) -> u32[64] {
+    var w: u32[64];
+    for i in 16 { w[i] = block[i]; }
+    for i in 16..64 { w[i] = w[i - 16] + w[i - 7]; }
+    return w;
+}
+```
+
+The compiler counts as written what an assignment reaches by fields, constant
+indices and the binders of `for` loops, where the loop runs over a constant
+range or count, or over a fixed array with an index. An index may combine
+these by `+`, `-` and constant factors, as in `m[r * 4 + c]` or `a[n - 1 - i]`,
+except that a binder narrower than 64 bits stands alone, since arithmetic on it
+could wrap. In a loop and in a call:
+
+* What every iteration writes at an index of its own is written for the whole
+  range after the loop, if the slots of neighboring iterations meet: `a[i * 2]`
+  alone leaves gaps. An iteration that may `continue` before the write counts
+  as one that does not write, and after a `break` none of the range counts.
+* An iteration may read what the earlier ones wrote, if every iteration writes
+  it and what lies before the range was written before the loop. The iterations
+  of a marked loop have no order for this (§11.3).
+* What the body of a nested function or function value writes counts in that
+  body. Its caller finds the variable assigned if the body leaves it assigned
+  (§7.5), and otherwise as it was.
+
+Any other index may be assigned, but counts for nothing. A read of anything
+that is not known to be written is an error, and so is a compound assignment to
+it, a slice or reference that reaches it, and a use of the whole variable. Only
+the length of the array, `a.len`, may be used at any time.
 
 ### 4.5 Equality and comparison
 

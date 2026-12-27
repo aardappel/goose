@@ -306,6 +306,39 @@ struct TypeCheck {
         LinearFlow flow;
         bool operator==(const LinearEntry &) const = default;
     };
+    // The slots of one step of a path that were written (Fill): elements of a
+    // fixed array by index, or fields of a struct by place. They run from the
+    // sum of `terms`, each a loop's binder times a factor, plus `lo` up to
+    // that sum plus `hi`, of the `size` there are.
+    struct FillSlots {
+        vector<pair<VarDef *, int64_t>> terms;
+        int64_t lo = 0;
+        int64_t hi = 0;
+        int64_t size = 0;
+        bool operator==(const FillSlots &) const = default;
+    };
+    // A part of a local not assigned yet that every path here has written
+    // (typecheck_fill.h): what a path through one slot of each step reaches.
+    struct Fill {
+        VarDef *var = nullptr;
+        vector<FillSlots> path;
+        bool operator==(const Fill &) const = default;
+    };
+    // A read of a part of a local that earlier iterations of a loop may have
+    // written, judged where the loop ends.
+    struct FillNeed {
+        Fill fill;
+        Node *at = nullptr;
+    };
+    // A `for` whose iterations a constant range or a fixed array's length
+    // counts, from `lo` up to `hi`, by `binder`: null for any other.
+    struct FillLoop {
+        VarDef *binder = nullptr;
+        int64_t lo = 0;
+        int64_t hi = 0;
+        bool par = false;
+        vector<FillNeed> needs;
+    };
     struct FlowState {
         small_vector<FlowEntry, 16> locals;
         // Those of `locals` that carry an obligation (VarDef::linear,
@@ -317,6 +350,7 @@ struct TypeCheck {
         bool reachable = true;
         // The body's kills in force (BodyState::kills).
         vector<Kill> kills;
+        vector<Fill> fills;   // As BodyState::fills.
         bool operator==(const FlowState &) const = default;
     };
     // The destination of the value under construction (for reference stores):
@@ -1602,6 +1636,28 @@ struct TypeCheck {
     // later whole-value assignment fully constructs it.
     bool UninitOK(TypeExpr *t) { return ClassOf(t) == SC_FIXED; }
     bool SafeUninitAccess(TypeExpr *t);
+
+    // Locals filled in place (typecheck_fill.h). `fillused` is set by the first
+    // one declared: a program without any pays a test per path.
+    bool fillused = false;
+    static Ident *PathStart(Node *n);
+    bool FilledInPlace(TypeExpr *t);
+    bool FillIndex(Node *n, FillSlots &s);
+    TypeExpr *FillPath(Node *n, Fill &f, Ident *&root, bool &exact);
+    static bool CountsBy(const FillSlots &s, const FillLoop &l);
+    static int64_t SpanLoop(FillSlots &s, const FillLoop &l);
+    bool FillWithin(FillSlots a, const FillSlots &b);
+    bool IsFilled(const vector<Fill> &fills, const Fill &f);
+    bool AddFill(vector<Fill> &fills, Fill f);
+    void NoteFill(Fill f);
+    void NoteFillWrite(Node *n);
+    Ident *FilledRoot(Node *n);
+    bool AwaitFill(const FillNeed &need, size_t loops);
+    bool FilledEarlier(const Fill &read, const FillLoop &l, const vector<Fill> &each);
+    void BeginFillLoop(ForLoop *x);
+    void EndFillLoop(Scope &sc);
+    vector<Fill> JoinFills(const FlowState &a, const FlowState &b);
+    [[noreturn]] void NotFilled(VarDef *vd, Node *at);
 
     // ------------------------------------------------------------------
     // `var out = [];` (§4.2): a grow-only array whose element type is still
@@ -3528,6 +3584,14 @@ struct TypeCheck {
         // The parts of holders emptied on every path here (Kill), part of
         // the flow state, which a branch joins and a loop's head takes.
         vector<Kill> kills;
+        // What is filled of the locals not assigned yet, part of the flow
+        // state too, and the loops open here whose binder an index into one
+        // may count by (typecheck_fill.h).
+        vector<Fill> fills;
+        vector<FillLoop> fillloops;
+        // The identifier that may name a local not assigned yet: the start of
+        // a path being assigned, or of one read where it is filled.
+        Ident *filledroot = nullptr;
         // The linear values made so far that nothing has taken over yet: a
         // call's result, a literal (NoteLinearFresh). One left when its
         // statement ends was dropped (NoLinearDropped).

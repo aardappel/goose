@@ -984,6 +984,7 @@ inline TypeCheck::FlowState TypeCheck::SaveFlow() {
         if (v->narrowed) f.globals.push_back({ v, v->narrowed });
     f.reachable = reachable;
     f.kills = cur.kills;
+    f.fills = cur.fills;
     return f;
 }
 
@@ -1000,6 +1001,7 @@ inline void TypeCheck::RestoreFlow(const FlowState &f) {
     for (auto [v, narrowed] : f.globals) v->narrowed = narrowed;
     reachable = f.reachable;
     cur.kills = f.kills;
+    cur.fills = f.fills;
 }
 
 inline TypeCheck::FlowMark TypeCheck::MarkFlow() {
@@ -1063,6 +1065,7 @@ inline TypeCheck::FlowState TypeCheck::JoinFlow(const FlowState &a, const FlowSt
                 if (k.container == l.container && k.base == l.base && k.path == l.path)
                     joined.kills.push_back({ k.container, k.base, k.path, std::min(k.at, l.at) });
     }
+    joined.fills = JoinFills(a, b);
     joined.reachable = a.reachable || b.reachable;
     return joined;
 }
@@ -1991,6 +1994,8 @@ inline TypeCheck::Scope TypeCheck::CheckLoopPasses(Node *x, FlowState &head,
         auto lp = cur.looppasses.back();
         cur.looppasses.pop_back();
         auto next = sc.backedges ? JoinFlow(entry, sc.backedge) : entry;
+        // What is written stays written, so the back edges have it all.
+        next.fills = entry.fills;
         // A linear variable held on entry that an iteration consumed: the
         // next pass meets it at the consume, which says so (UseLinear).
         if (linearused) {
@@ -2282,6 +2287,7 @@ inline void TypeCheck::CheckFor(ForLoop *x) {
             pathopt = id->vdef;
     }
     auto head = SaveFlow();
+    BeginFillLoop(x);
     auto sc = CheckLoopPasses(x, head, [&] {
         if (pathopt && !pathopt->narrowed)
             Error(x->iter, cat("optional value must be narrowed (if/guard/assert) before use: "
@@ -2323,6 +2329,9 @@ inline void TypeCheck::CheckFor(ForLoop *x) {
             idx->parindex = x->par != 0;
             x->idxdef = idx;
         }
+        auto &fl = cur.fillloops.back();
+        fl.binder = fl.lo == fl.hi ? nullptr : elemtype ? x->idxdef : vd;
+        fl.needs.clear();
         // In a coroutine's body, what the loop counts with is variables of
         // its own, which a yield in the body keeps with the binders.
         if (x->iterkind == IK_RANGE) CoroForVars(x, x->iter->exprtype, x->iter->exprtype);
@@ -2362,6 +2371,7 @@ inline void TypeCheck::CheckFor(ForLoop *x) {
         CheckLoopBody(x->body);
         if (ps.pb) CheckParBody(x, *ps.pb);
     });
+    EndFillLoop(sc);
     JoinBreakFlow(sc, true);
     LinearAgree(x, "loop");
 }
@@ -3024,6 +3034,10 @@ inline void TypeCheck::CheckVarDecl(VarDecl *vd, bool global) {
             auto d = MakeDef(i);
             d->assigned = d->maybeassigned = false;
             Finish(d, ann, nullptr, nullptr);
+            if (!FilledInPlace(ann)) continue;
+            // Declared in a loop's body, it is filled anew by each iteration.
+            erase_if(cur.fills, [&](const Fill &f) { return f.var == d; });
+            fillused = true;
         }
         return;
     }
@@ -3446,6 +3460,8 @@ inline void TypeCheck::CheckAssign(Assign *a) {
             if (lv.var->type->lq && LinearEmptyable(lv.var->type) && HoldsNothing(a->rhs))
                 lv.var->lin.state = LS_EMPTY;
         }
+    } else if (lv.basevar && !lv.basevar->assigned) {
+        NoteFillWrite(a->lval);
     }
 }
 

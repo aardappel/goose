@@ -215,9 +215,26 @@ fn main() {
 Every local must be initialized before it is read, on every path. Fixed
 arrays must be fully initialized; the fill literal `[v; n]` makes this easy
 for a large array. A `var` array of plain numbers may also be filled element
-by element, but the compiler does not check that an element is written before
-it is read. An inner scope may redeclare a name, which shadows the outer one.
-Spec §4.4.
+by element, at constant indices or in a `for` over a constant range. It counts
+as assigned once every element is written, and until then only the elements
+written on every path may be read:
+
+```goose
+fn powers() -> i64[8] {
+    var p: i64[8];
+    p[0] = 1;
+    for i in 1..8 { p[i] = p[i - 1] * 2; }
+    return p;
+}
+
+fn main() { print(powers()); }
+```
+
+```
+[1, 2, 4, 8, 16, 32, 64, 128]
+```
+
+An inner scope may redeclare a name, which shadows the outer one. Spec §4.4.
 
 ### Globals
 

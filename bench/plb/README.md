@@ -206,8 +206,6 @@ In the compiler, runtime and library, while writing these programs:
       print(kinds.len, res);
   }
   ```
-* **Definite assignment** does not recognize a fixed array that is filled
-  element by element (`var a: f64[8]; for l in 8 { a[l] = 1.0; } return a;`).
 * **No `bool` to integer cast**, and `x as! i64 & mask` parses `i64 &` as a
   reference type, with an error that does not say so.
 * **regex** has no multi-literal search, and its prefilter's byte
