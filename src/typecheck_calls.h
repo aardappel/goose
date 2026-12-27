@@ -3183,7 +3183,7 @@ inline bool IsCKeyword(string_view n) {
 // shapes, at most one fixed-size return, and no body to check.
 inline void TypeCheck::CheckExternSpec(FnSpec *spec) {
     auto sf = spec->sf;
-    if (!sf->ispure) spec->effects |= E_EXTERN;
+    if (!sf->ispure) spec->effects |= sf->texteffects |= E_EXTERN;
     if (ast.packages[ast.filepkg[sf->line.fileidx]].main_thread_only)
         spec->effects |= E_MAIN_THREAD;
     if (!sf->generics.empty())

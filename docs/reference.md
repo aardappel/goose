@@ -2980,7 +2980,8 @@ calls ([below](#requires)). The error reports which check remained and why.
 `checkfree` goes after
 `export` and before `inline`, `simd`, `recursive` or `fn`, and a nested
 function inherits it. Spec §7.14. `goose check --claims` lists the functions
-that could be declared so as they stand.
+that could be declared so as they stand, and `--claims-since` compares with an
+earlier report: it lists the checks an edit left unproven.
 
 ### `requires`
 

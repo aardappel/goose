@@ -2231,6 +2231,148 @@ fn main() { if k == 0 { print(wrap().b); } else { print(second().d.len, start.b)
             else:
                 r.fail(f"claims for inlined defaults {level}", out + err)
     r.show_task(claims_report)
+    # What an edited program lost against the report on it before.
+    def claims_since():
+        before = """import std;
+var log: i64[>..] = [];
+fn total(xs: i64[:]) -> i64 { var t = 0; for i in xs.len { t += xs[i]; } t }
+fn scale(to: distinct i64[:], from: i64[:]) {
+    if to.len != from.len { return; }
+    for i in to.len { to[i] = from[i] * 2; }
+}
+fn at(xs: i64[:], n: i64) -> i64 { if n >= 0 && n < xs.len { xs[n] } else { 0 } }
+fn at(xs: i64[:]) -> i64 { if xs.len > 2 { xs[2] } else { 0 } }
+fn pick(xs: i64[:], n: i64) -> i64 { xs[n] }
+fn entry(n: i64) -> i64 { if n >= 0 && n < log.len { log[n] } else { 0 } }
+fn grow(xs: i64[>..]&) { for i in 3 { xs.push(i); } }
+recursive fn count(n: i64) -> i64 { if n > 0 { count(n - 1) + 1 } else { 0 } }
+fn all(xs: i64[:]) -> i64 { count(total(xs)) + at(xs) + at(xs, 1) + pick(xs, total(xs) - 3) }
+recursive fn even(n: i64) -> bool { if n == 0 { return true; } odd(n - 1) }
+recursive fn odd(n: i64) -> bool { if n == 0 { return false; } even(n - 1) }
+fn third(n: i64) -> i64 { n / 3 }
+fn thirds(xs: i64[:]) -> i64 { var t = 0; each_rev(xs) { x => t += third(x); }; t }
+fn two(xs: i64[:], i: i64, j: i64) -> i64 {
+    if i < 0 || i >= xs.len { return 0; }
+    xs[i] + xs[j]
+}
+fn again(xs: i64[:], i: i64) -> i64 {
+    var t = 0;
+    if i >= 0 && i < xs.len { t += xs[i]; }
+    if t > 5 { t += xs[i]; }
+    t
+}
+let start = total([1, 2, 3]);
+let entry_at = if start < log.len && start >= 0 { log[start] } else { 0 };
+fn main() {
+    var a = [1, 2, 3]; let b = [4, 5, 6];
+    scale(a[..], b[..]);
+    grow(log);
+    print(all(log[..]), " ", entry(total(b[..])), " ", count(total(b[..])));
+    print(even(start), thirds(b[..]), two(b[..], start, entry_at), again(b[..], start), entry_at);
+}
+"""
+        after = before
+        for old, new in (("in xs.len { t += xs[i]; }", "in xs.len { t += xs[i + 1]; }"),   # One that was proven.
+                         ("to: distinct", "to:"),
+                         ("to[i] = from[i] * 2", "to[i] = to[0] + from[i]"),
+                         ("fn pick(xs: i64[:], n: i64) -> i64 { xs[n] }",   # One that stayed.
+                          "fn pick(xs: i64[:], k: i64) -> i64 { let n = k + 1; xs[k + 1] }"),
+                         ("xs.len > 2", "xs.len > 1"),                # The same text, proven before.
+                         ("if n >= 0 && n < log.len { log[n] } else { 0 }", "raw(n)"),
+                         ("fn grow(", "fn raw(n: i64) -> i64 { log[n] }\nfn grow("),   # A new function.
+                         ("xs.push(i); }", "xs.push(i); xs.pop(); }"),
+                         ("{ count(n - 1)", "{ print(n); count(n - 1)"),
+                         ("{ return false; }", "{ print(n); return false; }"),   # In a cycle of calls.
+                         ("n / 3", "30 / n"),                         # Reached through a library function.
+                         # One check more is proven, and one fewer.
+                         ("xs[i] + xs[j]", "xs[i + 1] + (if j >= 0 && j < xs.len { xs[j] } else { 0 })"),
+                         ("i >= 0 && i < xs.len {", "i >= 0 && i <= xs.len {"),   # The first of two alike.
+                         ("start < log.len", "start <= log.len")):
+            assert after.count(old) == 1, old
+            after = after.replace(old, new)
+        a, b, report = (gendir / n for n in ("claims_before.goose", "claims_after.goose", "claims_before.json"))
+        tc.write_text(a, before)
+        tc.write_text(b, after)
+        code, out, err = r.goose("check", "--claims-json", a)
+        want = (HERE / "expected" / "claims_since.txt").read_text()
+        nothing = ("nothing lost\nchecks that stay: +0 -0; functions that may abort: +0 -0; "
+                   "loops no longer independent: 0\n")
+        # Windows PowerShell writes UTF-16 for `>`.
+        for encoding in ("utf-8", "utf-8-sig", "utf-16"):
+            report.write_text(out, encoding=encoding)
+            code, same, err = r.goose("check", "--claims-since", report, a)
+            if code != 0 or same != nothing:
+                r.fail(f"claims since itself, as {encoding}", same + err)
+                return
+        code, text, err = r.goose("check", "--claims-since", report, b)
+        text = re.sub(r"^(fn \S+  |    ).*claims_after\.goose:", r"\1claims_after.goose:", text, flags=re.M)
+        if code != 0 or text != want:
+            r.fail("claims since a report", text + err)
+        else:
+            r.ok("claims since a report")
+        # Nothing is lost to names, order and nesting.
+        tc.write_text(a, """import std;
+var log: i64[>..] = [];
+fn put(to: i64[>..]&, n: i64) { to.push(n); log.push(n); }
+fn copy(to: distinct i64[:], from: i64[:]) { for i in min(to.len, from.len) { to[i] = from[i]; } }
+fn first(xs: i64[:], n: i64) -> i64 {
+    fn at(ys: i64[:], k: i64) -> i64 { if k >= 0 && k < ys.len { ys[k] } else { 0 } }
+    at(xs, n)
+}
+fn second(xs: i64[:], n: i64) -> i64 {
+    fn at(ys: i64[:], k: i64) -> i64 { ys[k] }
+    at(xs, n)
+}
+fn main() {
+    var a: i64[>..] = [];
+    put(a, 1); put(a, 2);
+    var b = [0, 0];
+    copy(b[..], a[..]);
+    print(first(b[..], a.len), second(b[..], a.len - 1));
+}
+""")
+        tc.write_text(b, """import std;
+fn main() {
+    var a: i64[>..] = [];
+    put(a, 1); put(a, 2);
+    var b = [0, 0];
+    copy(b[..], a[..]);
+    print(first(b[..], a.len), second(b[..], a.len - 1));
+}
+fn second(xs: i64[:], n: i64) -> i64 {
+    fn at(ys: i64[:], k: i64) -> i64 { ys[k] }
+    at(xs, n)
+}
+fn first(xs: i64[:], n: i64) -> i64 {
+    fn at(ys: i64[:], k: i64) -> i64 { if k >= 0 && k < ys.len { ys[k] } else { 0 } }
+    at(xs, n)
+}
+fn copy(dst: distinct i64[:], src: i64[:]) { for i in min(dst.len, src.len) { dst[i] = src[i]; } }
+fn put(out: i64[>..]&, n: i64) { out.push(n); journal.push(n); }
+var journal: i64[>..] = [];
+""")
+        code, out, err = r.goose("check", "--claims-json", a)
+        tc.write_text(report, out)
+        code, text, err = r.goose("check", "--claims-since", report, b)
+        if code != 0 or text != nothing:
+            r.fail("claims since a report, renamed and moved", text + err)
+        else:
+            r.ok("claims since a report, renamed and moved")
+        # With a report of its own on stdout, the comparison is on stderr.
+        code, out, err = r.goose("check", "-O0", "--claims-json", "--claims-since", report, a)
+        if (code != 0 or json.loads(out)["options"] != "-O0" or
+                "note: the earlier report was made with -O2 and this one with -O0" not in err):
+            r.fail("claims since a report of other options", out + err)
+        else:
+            r.ok("claims since a report of other options")
+        for path, message in ((a, "not a report that --claims-json of this version made: "),
+                              (gendir / "no_such.json", "cannot read the earlier report: ")):
+            code, out, err = r.goose("check", "--claims-since", path, a)
+            if code != 1 or message not in err:
+                r.fail("claims since what is no report", out + err)
+                return
+        r.ok("claims since what is no report")
+    r.show_task(claims_since)
     # A shared partition is checked once before the fork or lane loop.
     # The worker uses that check at both calls and still checks each k.
     def chunk_at_checks():

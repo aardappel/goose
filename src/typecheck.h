@@ -564,6 +564,7 @@ struct TypeCheck {
     void NoteWrite(const Roots &r, VarDef *basevar);
     void NoteOuterRead(VarDef *vd);
     void NoteEffect(int bits);
+    SFunction *Writer();
     void PropagateEffects(FnSpec *callee);
     void NoteOpaque();
     void CheckParBody(ForLoop *x, ParBody &pb);

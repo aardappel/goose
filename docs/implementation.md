@@ -222,6 +222,7 @@ their whitespace) and parses both (the same `Ast::Dump` and `DumpDocs`).
 | `--bce-lines` | print elided/kept counts per source line, and for each `for` loop whether its iterations are independent or why not |
 | `--reverse-independent` | test §5.13 by reversing independent count, range and fixed-size element loops (`ForLoop::backwards`) |
 | `--claims`, `--claims-json` | print the report of §5.14 on every function of the program. With `--check` the backend still finds the aborts only codegen knows, and writes no C |
+| `--claims-since file` | compare with a report that `--claims-json` wrote (§5.14) |
 | `--unsafe-no-rf-check` | omit the `return from` discriminant checks after calls: a measurement aid, unsound |
 | `--no-copy-elision` | give every PtrAbi argument and result a copy of its own: no fresh destinations, hand-overs or lending (`CodeGen::noelide`), the reference `test/copy_elision.py` compares against |
 | `-o out.c`, `--jit`, `--header`, `-D`, `--include`, `--stdlib`, `--` | output file, in-process run, a C API header for the exports (which builds the C without a `main`, for a C host), a define written into the generated C, a user header, the stdlib directory, program arguments |
@@ -5449,6 +5450,29 @@ an expression, `Inliner::Cp` keeps the first specialization's id in
 unwraps the entire call to a single expression. `Claims::At` and
 `CodeGen::MayAbort` use it for checks outside a function's source span,
 falling back to the enclosing body for code that was never inlined.
+
+`--claims-since` reads an earlier JSON report and prints what was known then
+and is not now (`claims_since.h`, `expected/claims_since.txt`). `Match` pairs
+the functions by qualified name, the function around them and signature, then
+by less of that. `Worse` pairs the checks of a kind, and the loops, by their
+text: at the same place among equals where there are as many as before, else
+by verdict. What is left on both sides pairs up in order, so renaming the
+index of a check that stayed reports nothing.
+
+What a function gained (an abort, an effect, an array it grows) should be
+told of the function where it came in, and `FnSpec::callees` cannot say: a
+block's calls are those of whichever specialization runs it, and the members
+of a cycle share their effects. `SFunction::texteffects` and `textcalls` hold
+what the text of a function does itself, with the blocks written in it
+(`TypeCheck::Writer`), and `Claims::Fn` has the same of array lengths.
+`ComesIn` follows those calls, through the functions the earlier report does
+not have, to a source that is not itself a gain. The rest are listed at the
+end.
+
+The JSON has fields for the comparison alone: `in`, `typeParams` and `params`
+tell functions of one name apart, and `options` is the optimization level and
+`--no-bce`, which decide what is proven beside the program. Its texts are
+whole, where the text report cuts them at 60 bytes.
 
 ### 5.15 `requires` clauses
 

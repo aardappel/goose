@@ -53,6 +53,7 @@
 #include "buildfile.h"
 #include "json.h"
 #include "claims.h"
+#include "claims_since.h"
 #include "codegen_debugmap.h"
 #include "toolchain.h"
 #include "builtin.h"
@@ -846,6 +847,9 @@ R"(  --stats               Print what the compile did: the declarations parsed,
                         abort, its effects, and which loops have independent
                         iterations.
   --claims-json         The same as JSON.
+  --claims-since file   Compare with an earlier report of --claims-json: what
+                        was proven then and is not now, and what a function
+                        may do now that it could not.
   --simd-report         Report how each simd for was lowered to lanes, or why not.
   --specs               Print the specializations of each function.
 )";
@@ -1652,6 +1656,7 @@ int Main(int argc, char **argv) {
     auto reverseindep = false;
     auto simdreport = false;
     auto claims = false, claimsjson = false;
+    string claimssince;
     // --simd: the instruction-set level the program is built for and the
     // highest it has versions for (ParseSimdLevels).
     auto simdmin = 0, simdmax = 2;
@@ -1726,6 +1731,13 @@ int Main(int argc, char **argv) {
         else if (arg == "--simd-report") simdreport = true;
         else if (arg == "--claims") claims = true;
         else if (arg == "--claims-json") claims = claimsjson = true;
+        else if (arg == "--claims-since") {
+            if (i + 1 >= argc || !*argv[i + 1]) {
+                fprintf(stderr, "--claims-since takes a file that --claims-json wrote\n");
+                return 1;
+            }
+            claimssince = argv[++i];
+        }
         else if (arg == "--simd") {
             if (i + 1 >= argc || !ParseSimdLevels(argv[i + 1], simdmin, simdmax)) {
                 fprintf(stderr, "--simd takes sse2, avx2, avx512 or native, with a + after it for "
@@ -2056,6 +2068,8 @@ int Main(int argc, char **argv) {
             if (!dryrun && !dumpfile.empty() && !WriteFileChecked(dumpfile, dumped))
                 throw CompileError { cat("cannot write dump file: ", dumpfile) };
         };
+        // Ahead of the work, for a path that is wrong.
+        auto earlier = claimssince.empty() ? Json() : LoadClaims(claimssince);
         ResolveTypeNames(ast);
         // As after the parse, which an unknown type name is part of.
         if (!ast.errors.empty()) return 1;
@@ -2096,7 +2110,8 @@ int Main(int argc, char **argv) {
                 (int)ast.enuminsts.size(), optlevel, opt.inlined, opt.basecases,
                 opt.folded, opt.propagated, opt.tailloops, opt.reassociated);
         BCE bce(ast);
-        bce.explain = claims && !nobce;
+        auto reports = claims || !claimssince.empty();
+        bce.explain = reports && !nobce;
         if (!nobce) {
             bce.RunAll();
             if (stats) fprintf(msgs, "bce: elided %d/%d index and %d/%d slice checks, "
@@ -2136,7 +2151,7 @@ int Main(int argc, char **argv) {
         }
         // The C backend decides which fixed values live on data stacks.
         // A check of an outlined loop needs its frame analysis but no C.
-        auto checkonly = nocgen && !stacks && !simdreport && !claims;
+        auto checkonly = nocgen && !stacks && !simdreport && !reports;
         if (checkonly && !ast.hasoutlinedloops) return 0;
         // Sidecar headers share --include's position after generated types.
         // They belong to every loaded package, not just those with a native
@@ -2166,11 +2181,15 @@ int Main(int argc, char **argv) {
             if (string_view(rf.name) == "runtime_ext.h") runtime_ext_text = rf.text;
         auto stackcfg = StackConfigOf(cdefines);
         CodeGen cg(ast, runtime_ext_text, norfcheck, library, shared,
-                   stackcfg.maxstacks, noelide, debuginfo, splitn > 1, simdreport, checkonly, claims);
+                   stackcfg.maxstacks, noelide, debuginfo, splitn > 1, simdreport, checkonly, reports);
         if (checkonly) return 0;
-        if (claims) {
+        if (reports) {
             Claims report(ast, bce, cg.abortlines);
-            fputs((claimsjson ? report.JsonText() : report.Text()).c_str(), claimsout);
+            if (claims)
+                fputs((claimsjson ? report.JsonText(optlevel) : report.Text()).c_str(), claimsout);
+            // Beside a report, stdout is the report's.
+            if (!claimssince.empty())
+                fputs(ClaimsSince(report, earlier, optlevel).Text().c_str(), claims ? stderr : claimsout);
         }
         if (stacks) cg.StackReport(msgs, stackcfg);
         // The packages whose native parts the program needs, which a JIT

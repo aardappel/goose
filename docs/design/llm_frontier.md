@@ -151,7 +151,8 @@ built but for what [7.1](#71-version-1-spend-what-is-proven-and-say-it) lists as
    [3.3](#33-abortfree-no-runtime-check-of-any-kind)); and `pure` as a
    pin of the inferred effects, if wanted
    ([3.4](#34-effects-pure-and-frames)).
-   Built beside it: a check that can only fail is a compile error
+   Built beside it: a check that can only fail is a compile error, and a
+   report can be compared with an earlier one for what an edit lost
    ([7.2](#72-version-2-claims-in-the-signature)).
 3. **Version 3 is designs that need a note first**: types that name an
    array that is not a global, for indices, links and stored handles
@@ -1192,8 +1193,9 @@ check and per function. What the first version prints:
   got the independence assertion of
   [4.1](#41-distinct-roots-as-restrict) and whether it reads a view again
   in every iteration; and the strongest claims it would hold as written.
-* **Per program**, the totals of 2.4's tables, so that a change to the
-  program or to the pass is one diff of two reports.
+* **Per program**, the totals of 2.4's tables.
+* **Against an earlier report**, what an edit lost: `--claims-since`
+  ([7.2](#72-version-2-claims-in-the-signature)).
 * **Three forms**: text from `goose check --claims`; the same as JSON, for
   tools and for the model that is iterating; and a code lens over each
   function ("no aborts · no effects", "5 checks kept"), which costs the
@@ -2495,6 +2497,22 @@ building it:
   own, such as GPU kernels.
 * *What no check finds is wrong output.* 234 of the mutations print something
   else and abort nowhere. Of what is planned, only `ensures` is about those.
+
+**What an edit lost.** *Built, December 2026.* `goose check --claims-since`
+compares the report with an earlier one and lists the checks that stay and did
+not before, and the functions that may abort and could not
+([command_line.md §4](../command_line.md#4-checking-a-program)). It needs no
+claim in the source, which is what most programs have. On the same 524
+mutations:
+
+* *Half of the mistakes that abort show.* 47 are refused by now, of 172 that
+  abort or are refused, and the comparison names a lost check for 44 of the
+  other 125.
+* *It is quiet otherwise.* Of the 348 that run to the end or loop forever, 16
+  lose a check, mostly to a bound off by one that the input did not reach. The
+  rest report nothing.
+* *What it lists is short*: 6 lines at the median, with the function and the
+  line of the mistake.
 
 ### 7.3 Version 3: designs that need a note first
 

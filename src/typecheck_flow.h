@@ -4218,6 +4218,14 @@ inline void TypeCheck::NoteOuterRead(VarDef *vd) {
 inline void TypeCheck::NoteEffect(int bits) {
     if (!bits) return;
     if (auto sp = CurRealFrame().spec) sp->effects |= bits;
+    if (auto sf = Writer()) sf->texteffects |= bits;
+}
+
+// The function whose text is being checked: of a block, the one it was
+// written in. Null in a global's initializer.
+inline SFunction *TypeCheck::Writer() {
+    auto sf = frames.back().sf;
+    return sf && sf->coro ? sf->coro : sf;
 }
 
 inline void TypeCheck::NoteOpaque() {
@@ -4230,6 +4238,7 @@ inline void TypeCheck::PropagateEffects(FnSpec *callee) {
     auto sp = CurRealFrame().spec;
     if (!sp || !callee || callee == sp) return;
     sp->callees.insert(callee);
+    if (auto sf = Writer()) sf->textcalls.insert(callee);
     sp->effects |= callee->effects;
     sp->opaque = sp->opaque || callee->opaque;
     for (auto v : callee->outerwrites) {

@@ -1864,6 +1864,11 @@ struct SFunction {
     // against (TypeCheck::ResolveCall).
     bool brokensig = false;
     vector<FnSpec *> specs;     // Specializations (typecheck), owned by Ast.
+    // What its own text does and calls in any of them, the blocks written in
+    // it included, whichever function runs those: for reports (ClaimsSince).
+    // A coroutine's are under its declaration, not its resume function.
+    int texteffects = 0;
+    set<FnSpec *> textcalls;
 
     // Checked once per distinct argument types (§7.7): a function with type
     // parameters or an untyped parameter.

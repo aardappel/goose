@@ -239,8 +239,8 @@ A function has one entry, whatever number of copies the program holds of
 it: a check counts as proven where it is in every copy. Functions of the
 standard library count through the calls to them and are not listed. "May
 abort no" does not cover running out of memory or stack, nor a C host that
-misuses an export, and an abort before `main`, in a global's initializer, is
-listed under no function. The report is about release builds; the overflow
+misuses an export. The checks in the initializers of globals, which run before
+`main`, are listed under `global initializers`, after the functions. The report is about release builds; the overflow
 and range checks of `--debug` are not in it. With `--no-bce` the compiler
 does not summarize array effects or judge loop independence.
 
@@ -250,6 +250,60 @@ default, even when the compiler inlines that function into a caller.
 `--claims-json` prints the same report as JSON. Both forms go to stdout
 with `goose check`. When the program runs in the JIT or `--diagnostics json`
 reserves stdout for diagnostics, the report goes to stderr.
+
+`--claims-since` compares the program with an earlier report, and prints what
+an edit lost:
+
+```bash
+goose check --claims-json shop.goose > before.json
+```
+```bash
+goose check --claims-since before.json shop.goose
+```
+
+```
+fn total  shop.goose:11
+  now stays index
+    13: items[i + 1]
+        nothing shows (i + 1) < items.len
+  may abort index, and could not before
+
+by what they call or the blocks they run, now
+  may abort: main, mean
+
+checks that stay: +1 -0; functions that may abort: +3 -0; loops no longer independent: 0
+```
+
+A check that was proven and no longer is often means a mistake in the edit: an
+index that is off by one, or a guard that went missing. The comparison lists,
+for each function:
+
+* **now stays**: a check that stays and did not before. `(was proven)` marks
+  one that stood in the function with the same text.
+* **may abort**: what it may abort on, where before it could not abort.
+* **effects** and **arrays**: an effect it did not have, and an array it now
+  grows or resizes.
+* **loop**: a loop that no longer has independent iterations.
+* **claims**: a `checkfree` or `distinct` that was dropped, or a `trusted`
+  that was added.
+
+The first four are told of the function they come in with: the one whose own
+text aborts, prints or grows the array, or that now calls something which did
+so all along. The functions that have it only from there are named in one list
+at the end.
+
+Functions are matched by name and signature, and the checks of a function by
+kind and text, so moving code or renaming a parameter or a global loses
+nothing. A check with a new text takes the place of one that stayed before
+and whose text is gone, if there is one. A function under a new name is new:
+it is listed with the checks that stay in it. The totals in the last line are
+the whole program's, new functions and removed ones included.
+
+The earlier report has to come from the same version of the compiler. Make it
+with the same options too: more inlining proves more checks, and the
+comparison starts with a note when the two differ. It goes where the report
+would, and to stderr beside a `--claims` or `--claims-json` in the same
+command. Losing a proof is no error, and the exit code stays 0.
 
 ### 4.1. Browsing a library
 
@@ -308,6 +362,7 @@ These options have the same meaning for `goose run`, `goose build`,
 | `--stacks` | Report how many data stacks the program and each of its workers use, what that adds up to, and the cap it puts on `hardware_threads()`. |
 | `--bce-lines` | Report bounds checks removed and kept by source line, and loop independence or the reason it could not be shown. |
 | `--claims` | Report, for each function, the checks proven and those that stay, and why, what may abort, its effects, and which of its loops have independent iterations ([§4](#4-checking-a-program)). `--claims-json` prints it as JSON. |
+| `--claims-since file` | Compare with an earlier `--claims-json` report: the checks that stay and did not before, and what a function may do now that it could not ([§4](#4-checking-a-program)). |
 | `--reverse-independent` | Reverse independent count, range and fixed-size element loops to test the compiler. Compare successful runs. When more than one iteration can abort, the first failure may change. |
 | `--simd level[+]` | The instruction set that a build's `simd for` loops and `simd fn`s are compiled for: `sse2`, `avx2`, `avx512`, or `native` for the one this machine has. By default a function with a `simd for` in it, or a `simd fn`, is compiled once for each of the three, and every call picks the widest the CPU has; the rest of the program is SSE2 and runs anywhere. `--simd avx2` compiles the whole program for AVX2 and nothing else: no versions and no choice at run time, the smallest and fastest program for a machine known to have AVX2, and one that stops with a message at startup on a CPU without it. `--simd avx2+` compiles the program for AVX2 and keeps the AVX-512 versions and the choice. `--simd sse2` is the baseline alone, with no versions; `--simd sse2+` is the default. `goose build` passes the matching option to the C compiler (`/arch:AVX2`, or `-mavx2` and the features that go with it); C written with `-o` has to be compiled with it ([§8](#8-writing-the-c-yourself)). On arm64, which has the one instruction set, and under `goose run`, the option changes nothing ([parallel loops §5](parallel_loops.md#5-hardware-and-c-compilers)). |
 | `--simd-report` | Report, for each `simd for`, whether the compiler lowered its body to SIMD lanes and at which lane width, and what in it runs a lane at a time, stays 64 bits wide or kept it from being lowered ([parallel loops §3](parallel_loops.md#asking-the-compiler-what-it-did)). |

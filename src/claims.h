@@ -26,6 +26,7 @@ struct Claims {
     };
     struct Loop {
         Line at;
+        string text;              // Its head.
         bool independent = true;
         set<string> whys;
     };
@@ -47,9 +48,13 @@ struct Claims {
         set<string> grows, resizes;
         bool anyarray = false;    // May change arrays the analysis cannot name.
         bool takesref = false;
+        // Of those arrays, the ones in variables outside it, and the ones
+        // its own text shrinks or resizes, or only grows, by a builtin.
+        set<string> outer, textresizes, textgrows;
         vector<FnSpec *> specs;
     };
     map<SFunction *, Fn> fns;
+    Fn globals {};            // The checks in the initializers of the program's globals.
     unordered_map<int, vector<SFunction *>> spans;   // Function bodies by file.
     map<tuple<int, int, int>, set<string>> kept;     // Checks kept in blocks, by source position.
 
@@ -76,6 +81,10 @@ struct Claims {
             if (!f) continue;
             auto &e = f->loops[{ l.f->line.fileidx, l.f->line.line, l.f->line.col }];
             e.at = l.f->line;
+            auto &file = *ast.sources[e.at.fileidx].second;
+            auto from = Offset(e.at.fileidx, e.at.line, std::max(e.at.col, 1));
+            auto to = std::max(from, Offset(e.at.fileidx, l.f->body->line.line, std::max(l.f->body->line.col, 1)));
+            e.text = OneLine(string_view(file).substr(from, to - from));
             if (l.why.empty()) continue;
             e.independent = false;
             e.whys.insert(l.why);
@@ -85,15 +94,19 @@ struct Claims {
             Line l { line, file, col };
             if (auto f = At(l, within)) Other(*f, l, kind.data());
         }
-        for (auto &[sf, f] : fns) {
-            for (auto &name : f.resizes) f.grows.erase(name);
+        auto aborts = [&](Fn &f) {
             for (auto &[at, c] : f.checks) if (!c.proven) {
                 f.aborts.insert(c.kind);
                 if (c.entry) continue;
                 f.passes.insert(c.kind);
                 kept[{ c.at.fileidx, c.at.line, c.at.col }].insert(c.kind);
             }
+        };
+        for (auto &[sf, f] : fns) {
+            for (auto &name : f.resizes) f.grows.erase(name);
+            aborts(f);
         }
+        aborts(globals);
         for (auto &[sf, f] : fns) Reach(f);
     }
 
@@ -115,8 +128,14 @@ struct Claims {
     Fn *At(Line l, SFunction *within) {
         auto it = spans.find(l.fileidx);
         auto sf = it == spans.end() ? nullptr : BCE::InnermostSpan(it->second, l);
-        return Of(sf ? sf : ast.InlineOwner(l, within));
+        if (!sf) sf = ast.InlineOwner(l, within);
+        if (!sf) return l.line && Ours(l.fileidx) ? &globals : nullptr;
+        return Of(sf);
     }
+
+    // Whether what a file holds is reported: the standard library's is not,
+    // unless the program is itself one of its files.
+    bool Ours(int fileidx) const { return ast.StdlibFile(0) || !ast.StdlibFile(fileidx); }
 
     // What the functions called from f's specializations keep, directly or
     // not. By specialization, since a function that takes a block calls
@@ -163,6 +182,7 @@ struct Claims {
             Divides(n, within, bn->op, bn->right, bn->nonneg || bn->posdiv);
         } else if (auto a = Is<Assign>(n)) {
             Divides(n, within, a->op, a->rhs, false);
+            if (auto t = a->lval->exprtype; t && t->kind == TY_ARRAY) Touches(a->lval, within, false);
         } else if (auto ib = Is<InlineBlock>(n)) {
             within = ib->sf;
         } else if (auto c = Is<Call>(n)) {
@@ -214,14 +234,28 @@ struct Claims {
                 else Note(c, within, AB_ASSERT, c->nobc);
                 break;
             case B_PUSH: case B_APPEND:
+                Touches(recv, within, true);
                 // Any other array grows until its data stack is full.
                 if (recv && BCE::IsLimited(recv)) Note(c, within, AB_CAPACITY, c->nobc);
                 break;
-            case B_RESIZE: Note(c, within, AB_RESIZE, c->nobc); break;
-            case B_POP:    Note(c, within, AB_POP, c->nobc); break;
-            case B_POP_N:  Note(c, within, AB_POPN, c->nobc); break;
+            case B_RESIZE: Note(c, within, AB_RESIZE, c->nobc); Touches(recv, within, false); break;
+            case B_POP:    Note(c, within, AB_POP, c->nobc); Touches(recv, within, false); break;
+            case B_POP_N:  Note(c, within, AB_POPN, c->nobc); Touches(recv, within, false); break;
+            case B_CLEAR:  Touches(recv, within, false); break;
             default:       break;
         }
+    }
+
+    // The length of `array` changes in the text of a function.
+    void Touches(Node *array, SFunction *within, bool grows) {
+        while (array) {
+            if (auto d = Is<Dot>(array)) array = d->obj;
+            else if (auto ix = Is<Index>(array)) array = ix->obj;
+            else break;
+        }
+        auto id = array ? Is<Ident>(array) : nullptr;
+        if (!id) return;
+        if (auto f = At(id->line, within)) (grows ? f->textgrows : f->textresizes).insert(string(id->name));
     }
 
     // One conjunct of a clause at one call of its function, which is a check
@@ -308,7 +342,7 @@ struct Claims {
         for (auto &[at, c] : f.checks)
             if (c.at.fileidx == l.fileidx && c.at.line == l.line && c.at.col == l.col &&
                 string_view(c.kind) == kind) return;
-        auto resumed = f.sf->iscoro && l.line == f.sf->line.line;
+        auto resumed = f.sf && f.sf->iscoro && l.line == f.sf->line.line;
         auto &c = f.checks[{ l.fileidx, l.line, l.col, 0, 0, kind }];
         c.kind = kind;
         c.at = l;
@@ -338,11 +372,18 @@ struct Claims {
             if (ch != ' ' || (!s.empty() && s.back() != ' ')) s += ch;
         }
         while (!s.empty() && (s.back() == ' ' || s.back() == ';')) s.pop_back();
-        if (s.size() > 60) s = s.substr(0, 57) + "...";
         return s;
     }
 
-    // The node as written, on one line and cut short where it is long.
+    // As the text report shows it, cut where it is long but not in a character.
+    static string Short(const string &s) {
+        if (s.size() <= 60) return s;
+        auto n = (size_t)57;
+        while (n && ((uint8_t)s[n] & 0xC0) == 0x80) n--;
+        return s.substr(0, n) + "...";
+    }
+
+    // The node as written, on one line.
     string SourceText(Node *n) {
         auto l = n->line, e = n->end;
         l.col = LocOf(n).col;
@@ -371,7 +412,10 @@ struct Claims {
         auto names = [&](const set<int> &ps, const set<VarDef *> &vs, set<string> &to) {
             for (auto i : ps)
                 if (i < (int)f.sf->params.size()) to.insert(string(f.sf->params[i].name));
-            for (auto v : vs) to.insert(string(v->name));
+            for (auto v : vs) {
+                to.insert(string(v->name));
+                f.outer.insert(string(v->name));
+            }
         };
         names(e.params, e.vars, f.resizes);
         names(e.grown, e.grownvars, f.grows);
@@ -384,8 +428,7 @@ struct Claims {
 
     vector<const Fn *> Listed() {
         vector<const Fn *> v;
-        auto own = !ast.StdlibFile(0);
-        for (auto &[sf, f] : fns) if (!own || !ast.StdlibFile(sf->line.fileidx)) v.push_back(&f);
+        for (auto &[sf, f] : fns) if (Ours(sf->line.fileidx)) v.push_back(&f);
         std::sort(v.begin(), v.end(), [&](const Fn *a, const Fn *b) {
             auto key = [](const Fn *f) {
                 return tuple { f->sf->line.fileidx, f->sf->line.line, f->sf->line.col };
@@ -405,6 +448,25 @@ struct Claims {
         for (auto &p : sf->params) if (p.isdistinct) v.push_back(cat("distinct ", p.name));
         return v;
     }
+
+    // The parameters as declared, and the type parameters: with the function
+    // around it, what tells the functions of one name apart.
+    static vector<string> Params(const SFunction *sf) {
+        vector<string> v;
+        for (auto &p : sf->params) {
+            v.push_back(string(p.name));
+            if (!p.type) continue;
+            v.back() += ": ";
+            p.type->Dump(v.back());
+        }
+        return v;
+    }
+    static vector<string> TypeParams(const SFunction *sf) {
+        vector<string> v;
+        for (auto &g : sf->generics) v.push_back(string(g.name));
+        return v;
+    }
+    static string Around(const SFunction *sf) { return sf->outer ? string(sf->outer->qname) : string(); }
 
     // `checkfree` holds where no copy of the function, or of one it reaches,
     // keeps a bounds check; it is worth saying where there is one to keep.
@@ -438,17 +500,21 @@ struct Claims {
         int fns = 0, noabort = 0, checkfree = 0, loops = 0, independent = 0;
         map<string, pair<int, int>> checks;   // Kind -> proven, of how many.
     };
-    static Totals Sum(const vector<const Fn *> &listed) {
+    static void Count(const Fn &f, map<string, pair<int, int>> &counts) {
+        for (auto &[at, c] : f.checks) {
+            auto &e = counts[c.kind];
+            e.first += c.proven;
+            e.second++;
+        }
+    }
+    Totals Sum(const vector<const Fn *> &listed) const {
         Totals t;
+        Count(globals, t.checks);
         for (auto f : listed) {
             t.fns++;
             t.noabort += f->aborts.empty() && f->below.empty();
             t.checkfree += HoldsCheckfree(*f);
-            for (auto &[at, c] : f->checks) {
-                auto &e = t.checks[c.kind];
-                e.first += c.proven;
-                e.second++;
-            }
+            Count(*f, t.checks);
             for (auto &[at, l] : f->loops) {
                 t.loops++;
                 t.independent += l.independent;
@@ -457,34 +523,42 @@ struct Claims {
         return t;
     }
 
+    // Whether the line of a check needs its file named: a field's default is
+    // checked where a literal leaves it out, and globals are in any file.
+    static bool Elsewhere(const Fn &f, const Check &c) {
+        return !f.sf || c.at.fileidx != f.sf->line.fileidx;
+    }
+
+    // A check that stays, and what it would take to prove it.
+    void Kept(string &s, const Fn &f, const Check &c, string_view note = "") {
+        Append(s, "    ", Elsewhere(f, c) ? cat(ast.sources[c.at.fileidx].first, ":") : string(),
+               c.at.line, ": ", Short(c.text), note, "\n");
+        for (auto &w : c.whys) Append(s, "        ", w, "\n");
+        if (!c.hint.empty()) Append(s, "        hint: ", c.hint, "\n");
+    }
+
+    void Head(string &s, const Fn &f) {
+        Append(s, "fn ", f.sf->qname, "  ", ast.sources[f.sf->line.fileidx].first, ":", f.sf->line.line);
+    }
+
+    // The checks of f: how many are proven, and those that stay.
+    void Checks(string &s, const Fn &f) {
+        map<string, pair<int, int>> counts;
+        Count(f, counts);
+        vector<string> v;
+        for (auto &[k, n] : counts) v.push_back(cat(k, " ", n.first, " of ", n.second));
+        if (!v.empty()) Append(s, "  proven    ", Join(v), "\n");
+        for (auto &[at, c] : f.checks) if (!c.proven) Kept(s, f, c);
+    }
+
     string Text() {
         string s;
         auto listed = Listed();
         for (auto f : listed) {
-            auto &src = ast.sources[f->sf->line.fileidx].first;
-            Append(s, "fn ", f->sf->qname, "  ", src, ":", f->sf->line.line);
+            Head(s, *f);
             if (auto d = Declared(f->sf); !d.empty()) Append(s, "  ", Join(d));
             s += "\n";
-            map<string, pair<int, int>> counts;
-            for (auto &[at, c] : f->checks) {
-                auto &e = counts[c.kind];
-                e.first += c.proven;
-                e.second++;
-            }
-            if (!counts.empty()) {
-                vector<string> v;
-                for (auto &[k, n] : counts) v.push_back(cat(k, " ", n.first, " of ", n.second));
-                Append(s, "  proven    ", Join(v), "\n");
-            }
-            for (auto &[at, c] : f->checks) {
-                if (c.proven) continue;
-                // A field's default is checked where a literal leaves it out.
-                auto other = c.at.fileidx != f->sf->line.fileidx;
-                Append(s, "    ", other ? cat(ast.sources[c.at.fileidx].first, ":") : string(),
-                       c.at.line, ": ", c.text, "\n");
-                for (auto &w : c.whys) Append(s, "        ", w, "\n");
-                if (!c.hint.empty()) Append(s, "        hint: ", c.hint, "\n");
-            }
+            Checks(s, *f);
             s += "  may abort ";
             if (f->aborts.empty() && f->below.empty()) s += "no";
             else {
@@ -510,6 +584,11 @@ struct Claims {
             if (HoldsCheckfree(*f)) s += "  would hold: checkfree\n";
             s += "\n";
         }
+        if (!globals.checks.empty()) {
+            s += "global initializers\n";
+            Checks(s, globals);
+            s += "\n";
+        }
         auto t = Sum(listed);
         Append(s, t.fns, " functions: ", t.noabort, " cannot abort, ", t.checkfree,
                " could be declared checkfree\n");
@@ -518,8 +597,11 @@ struct Claims {
         return s;
     }
 
-    string JsonText() {
-        string s = "{\n\"functions\": [";
+    // What decides which checks are proven, beside the program.
+    string Options(int optlevel) const { return cat("-O", optlevel, bce.explain ? "" : " --no-bce"); }
+
+    string JsonText(int optlevel) {
+        string s = "{\n\"options\": \"" + Options(optlevel) + "\",\n\"functions\": [";
         auto quoted = [&](const auto &c) {
             s += "[";
             auto first = true;
@@ -530,24 +612,15 @@ struct Claims {
             }
             s += "]";
         };
-        auto listed = Listed();
-        auto sep = "\n";
-        for (auto f : listed) {
-            Append(s, sep, "{\"name\": ");
-            sep = ",\n";
-            JsonQuote(s, f->sf->qname);
-            s += ", \"file\": ";
-            JsonQuote(s, ast.sources[f->sf->line.fileidx].first);
-            Append(s, ", \"line\": ", f->sf->line.line, ", \"claims\": ");
-            quoted(Declared(f->sf));
-            s += ", \"checks\": [";
+        auto checks = [&](const Fn &f) {
+            s += "\"checks\": [";
             auto csep = "";
-            for (auto &[at, c] : f->checks) {
+            for (auto &[at, c] : f.checks) {
                 Append(s, csep, "{\"kind\": \"", c.kind, "\", \"line\": ", c.at.line, ", \"col\": ",
                        c.at.col, ", \"text\": ");
                 csep = ", ";
                 JsonQuote(s, c.text);
-                if (c.at.fileidx != f->sf->line.fileidx) {
+                if (Elsewhere(f, c)) {
                     s += ", \"file\": ";
                     JsonQuote(s, ast.sources[c.at.fileidx].first);
                 }
@@ -562,7 +635,29 @@ struct Claims {
                 }
                 s += "}";
             }
-            s += "], \"aborts\": ";
+            s += "]";
+        };
+        auto listed = Listed();
+        auto sep = "\n";
+        for (auto f : listed) {
+            Append(s, sep, "{\"name\": ");
+            sep = ",\n";
+            JsonQuote(s, f->sf->qname);
+            if (f->sf->outer) {
+                s += ", \"in\": ";
+                JsonQuote(s, Around(f->sf));
+            }
+            s += ", \"typeParams\": ";
+            quoted(TypeParams(f->sf));
+            s += ", \"params\": ";
+            quoted(Params(f->sf));
+            s += ", \"file\": ";
+            JsonQuote(s, ast.sources[f->sf->line.fileidx].first);
+            Append(s, ", \"line\": ", f->sf->line.line, ", \"claims\": ");
+            quoted(Declared(f->sf));
+            s += ", ";
+            checks(*f);
+            s += ", \"aborts\": ";
             quoted(f->aborts);
             s += ", \"abortsInCalls\": ";
             quoted(f->below);
@@ -575,10 +670,11 @@ struct Claims {
             Append(s, ", \"resizesUnknown\": ",
                    !bce.explain || f->anyarray || (!f->compiled && f->takesref) ? "true" : "false",
                    ", \"loops\": [");
-            csep = "";
+            auto csep = "";
             for (auto &[at, l] : f->loops) {
-                Append(s, csep, "{\"line\": ", l.at.line, ", \"independent\": ",
-                       l.independent ? "true" : "false");
+                Append(s, csep, "{\"line\": ", l.at.line, ", \"text\": ");
+                JsonQuote(s, l.text);
+                Append(s, ", \"independent\": ", l.independent ? "true" : "false");
                 csep = ", ";
                 if (!l.whys.empty()) {
                     s += ", \"why\": ";
@@ -591,7 +687,9 @@ struct Claims {
             s += "}";
         }
         auto t = Sum(listed);
-        Append(s, "\n],\n\"totals\": {\"functions\": ", t.fns, ", \"cannotAbort\": ", t.noabort,
+        s += "\n],\n\"globals\": {";
+        checks(globals);
+        Append(s, "},\n\"totals\": {\"functions\": ", t.fns, ", \"cannotAbort\": ", t.noabort,
                ", \"couldBeCheckfree\": ", t.checkfree, ", \"loops\": ", t.loops,
                ", \"independentLoops\": ", t.independent, ", \"checks\": {");
         auto csep = "";
