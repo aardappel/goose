@@ -18,8 +18,9 @@ type Vertex = u32 in dist;
 var out: Vertex[>..] = [];
 type EdgeEnd = u32 upto out;
 
-checkfree fn bfs(src: Vertex, start: EdgeEnd[>..]&, q: Vertex[>..<]&) -> i64 {
-    assert(start.len > dist.len);
+checkfree fn bfs(src: Vertex, start: EdgeEnd[>..]&, q: Vertex[>..<]&) -> i64
+    requires start.len > dist.len
+{
     q.clear();
     dist[src] = 0;
     q.push(src);

@@ -316,8 +316,7 @@ fn rand_u64(r: rng&) -> u64 {
 // does not divide 2^64; x is drawn again while it is below 2^64 % n, which
 // leaves an equal count of each result. That bound is under n, so it is
 // worked out only for an x below n, and every x kept gives x % n, as before.
-fn rand_int(r: rng&, n: i64) -> i64 {
-    assert(n > 0);
+fn rand_int(r: rng&, n: i64) -> i64 requires n > 0 {
     let m = n as u64;
     var x = rand_u64(r);
     if x < m {
@@ -329,9 +328,8 @@ fn rand_int(r: rng&, n: i64) -> i64 {
 
 // Uniform in [0, size), or [lo, lo + size), size > 0; the range has to fit
 // in i64. A size, not an end, so a range is never empty by an off-by-one.
-fn rand_range(r: rng&, size: i64) -> i64 { rand_int(r, size) }
-fn rand_range(r: rng&, lo: i64, size: i64) -> i64 {
-    assert(size > 0);
+fn rand_range(r: rng&, size: i64) -> i64 requires size > 0 { rand_int(r, size) }
+fn rand_range(r: rng&, lo: i64, size: i64) -> i64 requires size > 0 {
     return lo + rand_int(r, size);
 }
 
@@ -396,8 +394,7 @@ fn each_rev<T, F>(xs: const T[:]) {
 }
 
 // F(chunk, i) over consecutive slices of n elements; the last may be short.
-fn each_chunk<T, F>(xs: T[:], n: i64) {
-    assert(n > 0);
+fn each_chunk<T, F>(xs: T[:], n: i64) requires n > 0 {
     var i = 0;
     var k = 0;
     while i < xs.len {
@@ -446,26 +443,22 @@ fn count<T, F>(xs: const T[:]) -> i64 {
     return n;
 }
 
-fn min<T>(xs: const T[:]) -> T {
-    assert(xs.len > 0);
+fn min<T>(xs: const T[:]) -> T requires xs.len > 0 {
     var best .= xs[0];
     for &x in xs { if x < best { best .= x; } }
     return best;
 }
-fn min<T, F>(xs: const T[:]) -> T {
-    assert(xs.len > 0);
+fn min<T, F>(xs: const T[:]) -> T requires xs.len > 0 {
     var best .= xs[0];
     for &x in xs { if F(x, best) { best .= x; } }
     return best;
 }
-fn max<T>(xs: const T[:]) -> T {
-    assert(xs.len > 0);
+fn max<T>(xs: const T[:]) -> T requires xs.len > 0 {
     var best .= xs[0];
     for &x in xs { if best < x { best .= x; } }
     return best;
 }
-fn max<T, F>(xs: const T[:]) -> T {
-    assert(xs.len > 0);
+fn max<T, F>(xs: const T[:]) -> T requires xs.len > 0 {
     var best .= xs[0];
     for &x in xs { if F(best, x) { best .= x; } }
     return best;
@@ -493,8 +486,7 @@ fn max_by<T, F>(xs: const T[:]) -> i64 {
     return best;
 }
 
-fn last<T>(xs: T[:]) -> T& {
-    assert(xs.len > 0);
+fn last<T>(xs: T[:]) -> T& requires xs.len > 0 {
     xs[xs.len - 1]
 }
 
@@ -622,8 +614,7 @@ extern fn byte_set_pair(s: const u8[:], a: const ByteSet&, d: i64,
 
 // The first i with s[i] in a and s[i + d] in b, of those with i + d < s.len;
 // -1 if none. d >= 0.
-fn find_pair(s: u8[:], a: const ByteSet&, d: i64, b: const ByteSet&) -> i64 {
-    assert(d >= 0);
+fn find_pair(s: u8[:], a: const ByteSet&, d: i64, b: const ByteSet&) -> i64 requires d >= 0 {
     return byte_set_pair(s, a, d, b);
 }
 
@@ -667,8 +658,7 @@ fn fill<T>(xs: T[:], v: T) { for i in xs.len { xs[i] .= v; } }
 
 // Element by element, first to last; the lengths must agree.
 // `dst.copy_from(src)` names the direction the call takes.
-fn copy_from<T>(dst: T[:], src: T[:]) {
-    assert(dst.len == src.len);
+fn copy_from<T>(dst: T[:], src: T[:]) requires dst.len == src.len {
     for i in dst.len { dst[i] .= src[i]; }
 }
 

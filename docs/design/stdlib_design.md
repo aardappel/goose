@@ -408,7 +408,7 @@ own xorshift. To seed from the OS, use `os`'s `random_seed()`.
 
 ```goose
 fn each_rev<T, F>(xs: T[:])                    // F(x), last to first
-fn each_chunk<T, F>(xs: T[:], n: i64)          // F(chunk: T[:], i); asserts n > 0; last chunk may be short
+fn each_chunk<T, F>(xs: T[:], n: i64)          // F(chunk: T[:], i); requires n > 0; last chunk may be short
 fn find<T, F>(xs: T[:]) -> T?                  // first x with F(x), as a reference; null if none
 fn find_index<T, F>(xs: T[:]) -> i64           // …or its index, -1 if none
 fn position<T>(xs: T[:], v: T) -> i64          // first i with xs[i] == v, -1 if none
@@ -416,11 +416,11 @@ fn contains<T>(xs: T[:], v: T) -> bool
 fn any<T, F>(xs: T[:]) -> bool
 fn all<T, F>(xs: T[:]) -> bool
 fn count<T, F>(xs: T[:]) -> i64                // number of x with F(x)
-fn min<T>(xs: T[:]) -> T                       // asserts xs.len > 0; F(a, b) forms too
+fn min<T>(xs: T[:]) -> T                       // requires xs.len > 0; F(a, b) forms too
 fn max<T>(xs: T[:]) -> T
 fn min_by<T, F>(xs: T[:]) -> i64               // index of the smallest F(x); -1 if empty
 fn max_by<T, F>(xs: T[:]) -> i64
-fn last<T>(xs: T[:]) -> T&                     // asserts xs.len > 0
+fn last<T>(xs: T[:]) -> T&                     // requires xs.len > 0
 fn lower_bound<T, F>(xs: T[:]) -> i64          // first i with !F(xs[i]); F must be true on a prefix
 fn binary_search<T>(xs: T[:], v: T) -> i64, bool   // sorted by <; position (or insertion point), found
 fn find<T>(xs: T[:], sub: T[:]) -> i64         // first occurrence of a subsequence, -1 if none
@@ -455,7 +455,7 @@ which uses the empty-array declaration of §8.5. `sum` needs `default<T>()`;
 
 ```goose
 fn fill<T>(xs: T[:], v: T)
-fn copy_from<T>(dst: T[:], src: T[:])            // asserts equal lengths; memmove semantics
+fn copy_from<T>(dst: T[:], src: T[:])            // requires equal lengths; memmove semantics
 fn copy_into<T>(dst: T[:], src: T[:])            // deprecated name of copy_from; a call warns
 fn reverse<T>(xs: T[:])
 fn sort<T>(xs: T[:])                             // by <

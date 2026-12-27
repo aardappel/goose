@@ -238,9 +238,9 @@ fn hash(k: key) -> u64 { hash_combine(hash(k.a), hash(k.b)) }
 ```goose
 struct rng { s: u64 }                    // splitmix64; the seed is the state
 fn rand_u64(r: rng&) -> u64
-fn rand_int(r: rng&, n: i64) -> i64      // uniform in [0, n), without modulo bias; asserts n > 0
-fn rand_range(r: rng&, size: i64) -> i64            // uniform in [0, size); asserts size > 0
-fn rand_range(r: rng&, lo: i64, size: i64) -> i64   // uniform in [lo, lo + size); asserts size > 0
+fn rand_int(r: rng&, n: i64) -> i64      // uniform in [0, n), without modulo bias; requires n > 0
+fn rand_range(r: rng&, size: i64) -> i64            // uniform in [0, size); requires size > 0
+fn rand_range(r: rng&, lo: i64, size: i64) -> i64   // uniform in [lo, lo + size); requires size > 0
 fn rand_flt(r: rng&) -> f64              // uniform in [0, 1), 53 bits
 fn rand_f32(r: rng&) -> f32              // uniform in [0, 1), 24 bits
 fn rand_gaussian(r: rng&) -> f64         // standard normal distribution: mean 0, variance 1
@@ -272,18 +272,18 @@ results.
 
 ```goose
 fn each_rev<T, F>(xs: const T[:])              // F(x), last to first
-fn each_chunk<T, F>(xs: T[:], n: i64)          // F(chunk: T[:], i); asserts n > 0; last chunk may be short
+fn each_chunk<T, F>(xs: T[:], n: i64)          // F(chunk: T[:], i); requires n > 0; last chunk may be short
 fn find<T, F>(xs: T[:]) -> T?                  // first x with F(x), as a reference
 fn find_index<T, F>(xs: const T[:]) -> i64
 fn position<T>(xs: const T[:], v: T) -> i64    // first i with xs[i] == v
 fn contains<T>(xs: const T[:], v: T) -> bool
 fn any<T, F>(xs: const T[:]) -> bool           fn all<T, F>(xs: const T[:]) -> bool
 fn count<T, F>(xs: const T[:]) -> i64          // number of x with F(x)
-fn min<T>(xs: const T[:]) -> T                 // asserts xs.len > 0; min(xs) { a, b => ... } too
-fn max<T>(xs: const T[:]) -> T
+fn min<T>(xs: const T[:]) -> T                 // requires xs.len > 0; min(xs) { a, b => ... } too
+fn max<T>(xs: const T[:]) -> T                 // requires xs.len > 0
 fn min_by<T, F>(xs: const T[:]) -> i64         // index of the smallest F(x); -1 if empty
 fn max_by<T, F>(xs: const T[:]) -> i64
-fn last<T>(xs: T[:]) -> T&                     // asserts xs.len > 0
+fn last<T>(xs: T[:]) -> T&                     // requires xs.len > 0
 fn lower_bound<T, F>(xs: const T[:]) -> i64    // first i with !F(xs[i]); F true on a prefix
 fn binary_search<T>(xs: T[:], v: T) -> i64, bool   // sorted by < (or { a, b => ... }): position, found
 fn find<T>(xs: T[:], sub: T[:]) -> i64         // first occurrence of a subsequence, -1 if none
@@ -298,7 +298,10 @@ compare a whole subsequence only where its first element matches.
 `index_of` is the builtin that turns an element reference into its index.)
 `min(xs)`, `max(xs)`, `min_by` and `max_by` keep no bounds check, so a
 `checkfree` function (spec §7.14) can call them, the comparator forms with
-a comparator that keeps none either.
+a comparator that keeps none either. `min`, `max` and `last` require an array
+that is not empty: in `checkfree` code the call has to show it, as after
+`if xs.len == 0 { return; }`, and elsewhere a call that does not is checked
+at run time ([`requires`](reference.md#requires)).
 
 ```goose
 let big = xs.find() { it > 100 };
@@ -317,7 +320,7 @@ fn find_any(s: const u8[:], set: const ByteSet&) -> i64
                                                 // first i with s[i] in the set, -1 if none
 fn find_pair(s: u8[:], a: const ByteSet&, d: i64, b: const ByteSet&) -> i64
                                                 // first i with s[i] in a and s[i + d] in b
-                                                // (i + d < s.len), -1 if none; d >= 0
+                                                // (i + d < s.len), -1 if none; requires d >= 0
 ```
 
 These functions scan in the runtime. On x86-64 they test 16 bytes at a time
@@ -369,7 +372,7 @@ let total = fold(xs, 0.0) { a, x => a + x };
 
 ```goose
 fn fill<T>(xs: T[:], v: T)
-fn copy_from<T>(dst: T[:], src: T[:])           // equal lengths; first to last
+fn copy_from<T>(dst: T[:], src: T[:])           // requires equal lengths; first to last
 fn copy_into<T>(dst: T[:], src: T[:])           // deprecated name of copy_from; a call warns
 fn reverse<T>(xs: T[:])
 fn sort<T>(xs: T[:])                            // by <; sort(xs) { a, b => ... } by the block
@@ -1709,7 +1712,7 @@ of any field. Records end at LF or CRLF, except that the last record does not
 need to. An empty line is a record of one empty field, and a header is a record
 like any other. Spaces around a field are part of it. `sep` may be any byte
 except a quote or a line break, such as `';'`, or `'\t'` for tab-separated
-values.
+values; the function [`requires`](reference.md#requires) that.
 
 `each_record` returns `-1` on success. On failure it stops at the first
 malformed record, after passing every earlier record to its block (the block

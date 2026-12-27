@@ -12,8 +12,9 @@ import rng;
 let W = 2048;                            // BENCH_N
 let PASSES = 16;
 
-checkfree fn blur(src: u8[>..]&, dst: u8[>..]&) {
-    assert(src.len == W * W && dst.len == W * W);
+checkfree fn blur(src: u8[>..]&, dst: u8[>..]&)
+    requires src.len == W * W && dst.len == W * W
+{
     for y in 1..W - 1 {
         for x in 1..W - 1 {
             let i = y * W + x;

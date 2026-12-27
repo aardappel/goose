@@ -2463,9 +2463,12 @@ this says what was built, what it measured, and what was left out.
 
 ### 7.2 Version 2: claims in the signature
 
-8. **`requires`**, alone and first. *Built, December 2026.* Left: convert
-   the leading `assert`s of `bench/goose` and of the standard library, and
-   check that the report shows the same checks removed.
+8. **`requires`**, alone and first. *Built, December 2026.* The leading
+   `assert`s of the standard library and of `bench/goose` are clauses, and
+   the report shows the same checks removed in the bodies. Three stay
+   `assert`s: `json`'s, about a `bool` field, and those of `isqrt` and
+   `next_pow2`, which `checkfree` code calls with numbers it knows nothing
+   of.
 9. **`ensures`**, with named results. *Done when*
    `samples/22_image_filters.goose` establishes its kernels'
    preconditions at all three calls through an `ensures` on `generate`,

@@ -1202,9 +1202,8 @@ fn build_dfa(prog: Inst[:], sets: (bool[256])[:], classes: u8[256], start_pc: i3
 
 // The prefix test's next position at or after i where a match can start;
 // text.len if there is none.
-inline fn skip_prefix(f: Prefilter&, text: u8[:], i: i64) -> i64 {
+inline fn skip_prefix(f: Prefilter&, text: u8[:], i: i64) -> i64 requires i >= 0 {
     let fits = text.len - f.len + 1;    // the positions a match fits at
-    assert(i >= 0);
     guard i < fits else { return text.len; }
     // The first position from i on whose bytes at1 and at2 on pass the tests.
     let p = if f.at1 == f.at2 { find_any(text[i + f.at1..fits + f.at1], f.set1) }
@@ -1215,8 +1214,7 @@ inline fn skip_prefix(f: Prefilter&, text: u8[:], i: i64) -> i64 {
 // The inner byte's next position at or after i where a match can start:
 // where the part before an inner byte starts, found by running its reverse
 // DFA back from the byte, no further than i or than the inner byte before.
-fn skip_inner(re: Regex&, text: u8[:], i: i64) -> i64 {
-    assert(i >= 0);
+fn skip_inner(re: Regex&, text: u8[:], i: i64) -> i64 requires i >= 0 {
     var lo = i;
     var q = i;
     while q < text.len {
@@ -1319,14 +1317,15 @@ fn find_end_looks(re: Regex&, text: u8[:], at: i64) -> i64 {
 // Where the reverse DFA d, run back from `end` no further than `lo`, last
 // matches: the leftmost start of a match of its pattern that ends at
 // `end`; -1 if there is none.
-fn scan_back(re: Regex&, d: Dfa&, text: u8[:], lo: i64, end: i64) -> i64 {
+fn scan_back(re: Regex&, d: Dfa&, text: u8[:], lo: i64, end: i64) -> i64
+    requires lo >= 0 && end <= text.len
+{
     if re.looks { return scan_back_looks(re, d, text, lo, end); }
     let trans = d.trans;
     let match_end = d.match_end;
     var s = d.start;
     var first: i64 = -1;
     if s < match_end { first = end; }
-    assert(lo >= 0 && end <= text.len);
     var i = end;
     while i > lo {
         s = trans[s + re.classes[text[i - 1]]];
@@ -1343,10 +1342,11 @@ fn scan_back(re: Regex&, d: Dfa&, text: u8[:], lo: i64, end: i64) -> i64 {
 // byte late: the byte before `lo`, or the start of the text, settles
 // whether a match starts at `lo`. The assertions see the text beyond `lo`
 // and `end`, as the crate's do beyond a search's bounds.
-fn scan_back_looks(re: Regex&, d: Dfa&, text: u8[:], lo: i64, end: i64) -> i64 {
+fn scan_back_looks(re: Regex&, d: Dfa&, text: u8[:], lo: i64, end: i64) -> i64
+    requires lo >= 0 && end <= text.len
+{
     let trans = d.trans;
     let match_end = d.match_end;
-    assert(lo >= 0 && end <= text.len);
     var s = d.starts[kind_at(text, end)];
     var first: i64 = -1;
     var i = end;
