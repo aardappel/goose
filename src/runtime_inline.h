@@ -2021,7 +2021,7 @@ R"GSRT(/* ----------------------------------------------------------------------
    runtime's (runtime_impl.h). */
 
 )GSRT"
-R"GSRT(typedef struct {
+R"GSRT(typedef struct gs_stack {
     uint8_t *top;
 } gs_stack;
 
@@ -3112,7 +3112,7 @@ R"GSRT(static void gs_regions_init(void) {
 }
 
 )GSRT"
-R"GSRT(#ifdef __linux__
+R"GSRT(#if defined(__linux__) || defined(__FTLC__)
 /* pthread.h declares it only under _GNU_SOURCE, which would have to come
    before every system header a file includes. */
 int pthread_getattr_np(pthread_t, pthread_attr_t *);
@@ -3140,7 +3140,7 @@ static void gs_native_stack_init(void) {
     #if defined(__APPLE__)
         hi = (uintptr_t)pthread_get_stackaddr_np(pthread_self());
         lo = hi - pthread_get_stacksize_np(pthread_self());
-    #elif defined(__linux__)
+    #elif defined(__linux__) || defined(__FTLC__)
         pthread_attr_t attr;
         void *base;
         size_t size;
@@ -4936,9 +4936,10 @@ static int64_t gs_os_threads(void) {
 #endif
 /* The CPUs the process may run on, which taskset or a cgroup cpuset can make
    fewer than the machine has. Linux asks the system call itself: glibc
-   declares sched_getaffinity and CPU_COUNT only under _GNU_SOURCE. */
+   declares sched_getaffinity and CPU_COUNT only under _GNU_SOURCE. ftlc's
+   headers do not number that call. */
 static int64_t gs_os_threads(void) {
-    #ifdef __linux__
+    #ifdef SYS_sched_getaffinity
         unsigned long mask[1024 / (8 * sizeof(unsigned long))];
         long len = syscall(SYS_sched_getaffinity, 0, sizeof mask, mask);
         if (len > 0) {
@@ -6883,7 +6884,8 @@ static int gs_os_resource_native(gs_os_char *buf) {
         if (n >= (size_t)GS_OS_PATH_MAX) { free(resolved); return 0; }
         memcpy(path, resolved, n + 1);
         free(resolved);
-    #elif defined(__linux__)
+    #elif defined(__linux__) || defined(__FTLC__)
+        /* ftlc's C library answers this path on every system. */
         ssize_t count = readlink("/proc/self/exe", path, (size_t)GS_OS_PATH_MAX);
         if (count <= 0 || (size_t)count >= (size_t)GS_OS_PATH_MAX) return 0;
         n = (size_t)count;
@@ -7925,7 +7927,7 @@ R"GSRT(#include <stdint.h>
 #include <string.h>
 
 )GSRT"
-R"GSRT(typedef struct {
+R"GSRT(typedef struct gs_stack {
     uint8_t *top;
 } gs_stack;
 

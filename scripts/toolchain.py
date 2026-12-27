@@ -538,6 +538,18 @@ def find_clang_c():
     return CC("clang", p, shutil.which("clang++") or p, "gcc", f"clang {ver}")
 
 
+def find_ftlc():
+    """The ftlc compiler (https://github.com/rysana-os/ftlc), or None: the one
+    GOOSE_FTLC names, else the one on PATH."""
+    p = os.environ.get("GOOSE_FTLC") or shutil.which("ftlc")
+    if not p:
+        return None
+    m = re.match(r"ftlc (\S+)", _first_line([p, "--version"]))
+    # Baseline x86-64, as DescribeToolchain in src/toolchain.h asks for.
+    quirks = ("-march=x86-64",) if platform.machine().lower() in ("amd64", "x86_64") else ()
+    return CC("ftlc", p, p, "gcc", f"ftlc {m.group(1) if m else 'unknown'}", quirks)
+
+
 def test_cc(name=None):
     """Select a test backend; an explicitly requested one must be available."""
     found = find_ccs()
@@ -545,6 +557,8 @@ def test_cc(name=None):
         cc = next(iter(found.values()), None)
     elif name == "clang":
         cc = find_clang_c()
+    elif name == "ftlc":
+        cc = find_ftlc()
     elif name == "msvc":
         cc = next((c for c in found.values()
                    if c.style == "msvc" and c.name != "clang"), None)

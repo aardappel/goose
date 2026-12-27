@@ -1597,7 +1597,7 @@ def main():
                     help="skip everything that needs a C compiler")
     ap.add_argument("--profile", choices=("baseline", "sanitize"), default="baseline",
                     help="baseline: native O0/O2; sanitize: Linux Clang ASan/UBSan at O1")
-    ap.add_argument("--cc", choices=("native", "clang", "gcc", "msvc"),
+    ap.add_argument("--cc", choices=("native", "clang", "gcc", "msvc", "ftlc"),
                     help="require this C toolchain instead of optional auto-discovery")
     ap.add_argument("--require-clang", action="store_true",
                     help="fail if the baseline's second C-front-end check is unavailable")

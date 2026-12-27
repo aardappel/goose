@@ -30,7 +30,7 @@ inline string GooseHome() {
 }
 
 struct Toolchain {
-    string name;      // msvc, clang-cl, clang, gcc or cc.
+    string name;      // msvc, clang-cl, clang, gcc, ftlc or cc.
     string style;     // msvc or cc: how flags and response files are spelled.
     string cc;        // The C driver's path.
     string cxx;       // The C++ driver's path, "" where there is none.
@@ -70,7 +70,7 @@ inline string FirstLine(const string &text) {
 }
 
 // The version a tool's banner names: what follows "version " (in any case),
-// else the line's last word.
+// else the second word of ftlc's, else the line's last word.
 inline string VersionIn(const string &line) {
     string lower = line;
     for (auto &c : lower) c = (char)tolower((unsigned char)c);
@@ -80,6 +80,7 @@ inline string VersionIn(const string &line) {
         auto end = line.find_first_of(" \t,", start);
         return line.substr(start, end == string::npos ? string::npos : end - start);
     }
+    if (lower.starts_with("ftlc ")) return line.substr(5, line.find(' ', 5) - 5);
     auto sp = line.find_last_of(' ');
     return sp == string::npos ? line : line.substr(sp + 1);
 }
@@ -479,6 +480,11 @@ inline Toolchain DescribeToolchain(const string &name, const string &style, cons
     } else {
         t.version = ToolVersion(cc, { "--version" });
         t.desc = cat(name, " ", t.version);
+        #if defined(_M_X64) || defined(__x86_64__)
+            // ftlc compiles for Haswell unless told otherwise, where a
+            // program is built for the target's baseline (--simd raises it).
+            if (name == "ftlc") t.cflags.push_back("-march=x86-64");
+        #endif
     }
     auto key = cat(cc, "|", style);
     for (auto &f : t.cflags) Append(key, "|", f);
@@ -486,13 +492,14 @@ inline Toolchain DescribeToolchain(const string &name, const string &style, cons
     return t;
 }
 
-// What the gcc-style driver at `path` is, by its banner: clang, gcc, or
-// just cc.
+// What the gcc-style driver at `path` is, by its banner: clang, gcc, ftlc,
+// or just cc.
 inline string DriverKind(const string &path) {
     auto r = RunProcess({ path, "--version" });
     if (!r.started) return "cc";
     string lower = r.output;
     for (auto &c : lower) c = (char)tolower((unsigned char)c);
+    if (lower.starts_with("ftlc ")) return "ftlc";
     if (lower.find("clang") != string::npos) return "clang";
     if (lower.find("gcc") != string::npos || lower.find("free software foundation") != string::npos)
         return "gcc";
@@ -500,8 +507,9 @@ inline string DriverKind(const string &path) {
 }
 
 // The C++ driver beside a gcc-style C driver: the same name with ++ (clang++,
-// g++), next to it or on PATH; c++ on PATH for a plain cc.
+// g++), next to it or on PATH; c++ on PATH for a plain cc. ftlc is both.
 inline string CxxBeside(const string &kind, const string &cc) {
+    if (kind == "ftlc") return cc;
     auto plus = kind == "clang" ? "clang++" : kind == "gcc" ? "g++" : "c++";
     auto dir = cc.substr(0, cc.find_last_of("/\\") + 1);
     for (auto ext : { "", ".exe" }) {
@@ -520,11 +528,25 @@ inline Toolchain MsvcStyle(const string &name, const string &cc, const string &h
     return DescribeToolchain(name, "msvc", cc, cc, how);
 }
 
+// ftlc, on PATH or where its installer puts it; "" for none.
+inline string FtlcPath() {
+    auto p = FindOnPath("ftlc", InheritedPath());
+    if (!p.empty()) return p;
+    #ifdef _WIN32
+        auto base = getenv("LOCALAPPDATA");
+        p = cat(base ? base : "", "\\ftlc\\bin\\ftlc.exe");
+    #else
+        auto base = getenv("HOME");
+        p = cat(base ? base : "", "/.ftlc/bin/ftlc");
+    #endif
+    return IsProgramFile(p) ? p : "";
+}
+
 // The C toolchain to build with: the one `request` asks for (a name: msvc,
-// clang-cl, clang, gcc, cc; or a path), else GOOSE_CC, else `cc` in
+// clang-cl, clang, gcc, ftlc, cc; or a path), else GOOSE_CC, else `cc` in
 // GOOSE_HOME/config, else the first found on this machine (the order in
-// docs/design/packages.md §6.1). False, with `why` saying what was looked
-// for, when there is none.
+// docs/design/packages.md §6.1), which is never ftlc. False, with `why`
+// saying what was looked for, when there is none.
 inline bool FindToolchain(string request, Toolchain &out, string &why,
                           [[maybe_unused]] bool refresh = false) {
     // Visual Studio's environment takes a second or two to set up the first time.
@@ -570,6 +592,14 @@ inline bool FindToolchain(string request, Toolchain &out, string &why,
     auto name = request;
     if (name == "cl") name = "msvc";
     auto wanted = [&](const char *n) { return name.empty() || name == n; };
+    if (name == "ftlc") {
+        if (auto p = FtlcPath(); !p.empty()) {
+            out = GccStyle(p, how, "ftlc");
+            return true;
+        }
+        why = cat("cannot find the C compiler ftlc (", how, ") on PATH or where its installer puts it");
+        return false;
+    }
     #ifdef _WIN32
         if (wanted("msvc")) {
             if (auto cl = FindOnPath("cl", InheritedPath()); !cl.empty()) {
@@ -630,7 +660,7 @@ inline bool FindToolchain(string request, Toolchain &out, string &why,
         if (!name.empty() && name != "msvc" && name != "clang-cl" && name != "clang" &&
             name != "gcc" && name != "cc") {
             why = cat("unknown C compiler name ", request, " (", how,
-                      "): the names are msvc, clang-cl, clang, gcc and cc, or give a path");
+                      "): the names are msvc, clang-cl, clang, gcc, ftlc and cc, or give a path");
             return false;
         }
         why = name.empty()
@@ -651,7 +681,7 @@ inline bool FindToolchain(string request, Toolchain &out, string &why,
         }
         if (!name.empty() && name != "clang" && name != "gcc" && name != "cc") {
             why = cat("unknown C compiler name ", request, " (", how,
-                      "): the names are clang, gcc and cc, or give a path");
+                      "): the names are clang, gcc, ftlc and cc, or give a path");
             return false;
         }
         why = name.empty()

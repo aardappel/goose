@@ -1909,7 +1909,7 @@ static GS_NOINLINE GS_NORETURN void gs_vidxfail(int64_t b, int64_t w, int64_t n,
    regions themselves, and what tells a fault in one from a crash, are the
    runtime's (runtime_impl.h). */
 
-typedef struct {
+typedef struct gs_stack {
     uint8_t *top;
 } gs_stack;
 

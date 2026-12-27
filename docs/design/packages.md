@@ -547,7 +547,8 @@ imports the vcvars64 environment, which puts `cl` on PATH, but discovery
 finds the same toolchain whether or not that happened earlier in the
 process.
 
-`--cc` takes a name (`msvc`, `clang-cl`, `clang`, `gcc`) or a path. Each
+`--cc` takes a name (`msvc`, `clang-cl`, `clang`, `gcc`, `ftlc`) or a path;
+ftlc is never discovered, since it cannot link a system's libraries. Each
 toolchain has a *style*, `msvc` or `cc`, which decides the syntax of every
 flag and which response file a package's build writes. This is the same
 split that `toolchain.py`'s `CC` class and `--gfx-link msvc|cc` make today.

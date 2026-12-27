@@ -921,7 +921,7 @@ Options:
   -O0, -O1, -O2         Inlining level (default -O2; -O0 with -g).
 )", DEBUGOPTION, COMPILEOPTIONS,
 R"(  --cc name|path        The C compiler for packages' native parts: msvc,
-                        clang-cl, clang, gcc, cc or a path (or GOOSE_CC).
+                        clang-cl, clang, gcc, ftlc, cc or a path (or GOOSE_CC).
   -v                    Print each command that builds a native part, and
                         what it prints.
 )");
@@ -943,8 +943,8 @@ Options:
                         in a debugger: #line directives, no inlining unless an
                         -O is given, and a debug map beside the C.
 )", COMPILEOPTIONS,
-R"(  --cc name|path        The C compiler: msvc, clang-cl, clang, gcc, cc or a
-                        path (or GOOSE_CC; by default the first one found).
+R"(  --cc name|path        The C compiler: msvc, clang-cl, clang, gcc, ftlc, cc or
+                        a path (or GOOSE_CC; by default the first one found).
   --standalone          Compile the runtime into the program rather than link
                         the runtime object built once per C compiler.
   --split N             Compile generated C as up to N parallel units before
@@ -1039,7 +1039,7 @@ modules compiled into goose. Exits with 1 when there is no C compiler.
 
 Options:
   --cc name|path        Look for this C compiler: msvc, clang-cl, clang, gcc,
-                        cc or a path (or GOOSE_CC).
+                        ftlc, cc or a path (or GOOSE_CC).
   --json                Report as JSON.
   --refresh             Set up Visual Studio's environment again rather than
                         take the one kept from last time.

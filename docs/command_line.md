@@ -149,8 +149,8 @@ The C compiler is the first of these that names one:
 3. `cc = "clang";` in `GOOSE_HOME/config` (`~/.goose/config`)
 4. the first compiler found on the machine.
 
-A name is one of `msvc` (or `cl`), `clang-cl`, `clang`, `gcc` and `cc`, and
-a path names the compiler's executable. Without a request, Windows looks for
+A name is one of `msvc` (or `cl`), `clang-cl`, `clang`, `gcc`, `ftlc` and
+`cc`, and a path names the compiler's executable. Without a request, Windows looks for
 `cl` on `PATH` (as in a Developer Command Prompt), then `clang-cl` and
 `clang` in Visual Studio's LLVM or on `PATH`, then MSVC through Visual
 Studio's `vcvars64.bat`, then `gcc` and `cc` on `PATH`. Other systems look
@@ -158,6 +158,11 @@ for `cc`, `gcc` and `clang` on `PATH`. `goose toolchain` shows which one a
 build would use, and why. Setting up Visual Studio's environment takes a
 second or two, so `goose` keeps the result in `GOOSE_HOME/toolchain` and
 `goose toolchain --refresh` sets it up again.
+
+[ftlc](https://github.com/rysana-os/ftlc) compiles many times faster than the
+others, and is only used when asked for. It links nothing but C and C++ source
+into a static executable, so programs that need `gfx` or another library of
+the system, `--shared` and native parts for `goose run` do not work with it.
 
 The C is always compiled optimized (`/O2` or `-O2`), whatever `-O` level
 the Goose compiler used, except under `--debug`. The options of a build,

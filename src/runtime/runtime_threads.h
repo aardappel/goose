@@ -32,9 +32,10 @@ static int64_t gs_os_threads(void) {
 #endif
 /* The CPUs the process may run on, which taskset or a cgroup cpuset can make
    fewer than the machine has. Linux asks the system call itself: glibc
-   declares sched_getaffinity and CPU_COUNT only under _GNU_SOURCE. */
+   declares sched_getaffinity and CPU_COUNT only under _GNU_SOURCE. ftlc's
+   headers do not number that call. */
 static int64_t gs_os_threads(void) {
-    #ifdef __linux__
+    #ifdef SYS_sched_getaffinity
         unsigned long mask[1024 / (8 * sizeof(unsigned long))];
         long len = syscall(SYS_sched_getaffinity, 0, sizeof mask, mask);
         if (len > 0) {
