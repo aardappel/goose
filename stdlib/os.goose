@@ -55,6 +55,24 @@ fn resource_dir() -> u8[>..] {
     return out;
 }
 
+// The separator of the entries of a list of paths such as PATH's: ';' on
+// Windows, where ':' follows a drive letter, else ':'.
+extern fn list_sep() -> u8 = "gs_os_list_sep";
+
+// The directory for temporary files, with no trailing separator unless it
+// is a root: $TMPDIR, else /tmp; on Windows GetTempPathW's (TMP, TEMP, ...).
+// The builder form appends nothing on failure; the string form aborts.
+extern fn temp_dir(out: u8[>..]&) -> bool = "gs_os_temp_dir";
+fn temp_dir() -> u8[>..] {
+    var out: u8[>..] = [];
+    if !temp_dir(out) { abort("cannot locate the temporary directory"); }
+    return out;
+}
+
+// The user's home directory: $HOME, %USERPROFILE% on Windows; false, with
+// nothing appended, where it is not set.
+extern fn home_dir(out: u8[>..]&) -> bool = "gs_os_home_dir";
+
 // The bytes behind args(): grow-only, so the slices handed out stay valid
 // however many times it is called.
 var argv_text: u8[>..] = [];

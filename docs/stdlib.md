@@ -1236,6 +1236,10 @@ fn env(name: const u8[:], out: u8[>..]&) -> bool
 fn trim_memory() -> bool                            // return unused data-stack pages to the OS
 fn resource_dir() -> u8[>..]                         // absolute directory, trailing separator
 fn resource_dir(out: u8[>..]&) -> bool               // appends; unchanged on failure
+fn list_sep() -> u8                                  // PATH's: ';' on Windows, else ':'
+fn temp_dir() -> u8[>..]                             // no trailing separator but a root's
+fn temp_dir(out: u8[>..]&) -> bool                   // appends; unchanged on failure
+fn home_dir(out: u8[>..]&) -> bool                   // $HOME, %USERPROFILE%; false if not set
 fn time() -> f64                                     // seconds since the epoch
 fn clock() -> f64                                    // monotonic, high resolution
 fn time_ns() -> i64         fn clock_ns() -> i64
@@ -1356,6 +1360,14 @@ the builder overload returns false and appends nothing. Native discovery
 supports Windows, Linux and macOS. This directory is for shipped assets;
 it is not guaranteed to be writable. User-supplied paths, outputs and saves
 can continue to use ordinary file operations and their chosen locations.
+
+`list_sep()` separates the entries of a list of paths such as `PATH`:
+`';'` on Windows, where `':'` follows a drive letter, and `':'` elsewhere;
+`split(list, list_sep())` gives the entries. `temp_dir` is `$TMPDIR`, else
+`/tmp`, and on Windows `GetTempPathW`'s directory; `home_dir` is `$HOME`, or
+`%USERPROFILE%` on Windows, and false where it is not set. `resource_dir()`
+ends in a separator and `temp_dir()` does not, so a name is concatenated to
+the first, as above, and joined to the second with `path::join`.
 
 `exit(code)` and `abort(msg)` are builtins, so that the checker knows they
 diverge. Subprocesses and networking are not in v1; they arrive as
