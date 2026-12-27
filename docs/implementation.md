@@ -5138,7 +5138,12 @@ three modes (`RunSpec`):
   second candidate for `c` is -1: a probe index `i = (i + 1) & mask` with
   `mask == len - 1` stays within it. A value whose term may have wrapped,
   such as `x - 5` for an `x` near i64's bottom, preserves neither bound and
-  decides no `c`;
+  decides no `c`. Both bounds are of a value the variable has. Together they
+  give P an element, which a path that never declared the variable does not
+  show. So no fact may name a variable that a path has not declared: the kills
+  of a loop relate its new value to the old one only where a fact is about the
+  old one (`BumpVar`), and a join asks each side only about the variables that
+  side names (`Meet`);
 * the **judging** walk. It is granted the surviving invariants as axioms
   (`ge0`, `lelen`), and the wrap-free variables that move in a single
   direction as monotone (`mono`). Each `+= c`/`-= c` by a literal that the

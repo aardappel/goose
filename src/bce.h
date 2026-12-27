@@ -2542,6 +2542,11 @@ struct BCE {
         }
     };
 
+    // A bump that bridges states how the new value compares to the old one, but
+    // only where a fact is about the old one. That adds nothing to what always
+    // holds of v otherwise, and v may not exist there yet: a loop's kills are
+    // applied ahead of its body, and `0 <= v` with `v < len(P)` for a v that
+    // never was would give P an element.
     void BumpVar(VarDef *v, bool bridge = true) {
         if (!freshvars || !freshvars->count(v)) anybump = true;
         auto old = VarBase(v);
@@ -2549,7 +2554,7 @@ struct BCE {
         if (vksum) vksum->insert(v);
         if (!bridge) return;
         auto it = mono.find(v);
-        if (it == mono.end()) return;
+        if (it == mono.end() || !Mentioned(old)) return;
         if (it->second > 0) AddFactB(old, VarBase(v), 0);   // old <= new.
         else AddFactB(VarBase(v), old, 0);                  // new <= old.
     }
@@ -4128,7 +4133,8 @@ struct BCE {
     // P: then only of v's current value, where a write placed it since P's
     // last rebind (RebindKill). That is how a probe index declared in an
     // inlined body keeps its bound in each iteration of the caller's loop,
-    // which binds the body's slice parameter anew.
+    // which binds the body's slice parameter anew. A path on which v never had
+    // a value has no fact about it, and must not ask for one (BumpVar, Meet).
     bool LeLenHolds(const Base &vb, VarDef *v, int pid) {
         if (!rebound.count(pid)) return true;
         auto &st = flow.lestated;
@@ -5453,13 +5459,22 @@ struct BCE {
                 flow.facts.push_back({ ph.p, t.b, t.off });
                 flow.facts.push_back({ t.b, ph.p, SatSub(0, t.off) });
             }
-            vector<int64_t> out;
-            out.reserve(phis.size() * to.size() * 2);
-            for (auto &ph : phis) {
-                auto up = DistsFrom(ph.p, to), dn = DistsFrom(ph.p, to, true);
-                for (size_t i = 0; i < to.size(); i++) {
-                    out.push_back(up[i]);
-                    out.push_back(dn[i]);
+            // A variable this flow does not name may not exist on it: nothing
+            // is said about it, nor by way of it.
+            small_vector<Base, 32> here;
+            small_vector<int, 32> at;
+            for (size_t i = 0; i < to.size(); i++) {
+                if (to[i].kind == BK_VAR && !Mentioned(to[i])) continue;
+                here.push_back(to[i]);
+                at.push_back((int)i);
+            }
+            vector<int64_t> out(phis.size() * to.size() * 2, INF);
+            for (size_t k = 0; k < phis.size(); k++) {
+                auto up = DistsFrom(phis[k].p, here), dn = DistsFrom(phis[k].p, here, true);
+                for (size_t i = 0; i < here.size(); i++) {
+                    auto j = (k * to.size() + at[i]) * 2;
+                    out[j] = up[i];
+                    out[j + 1] = dn[i];
                 }
             }
             std::swap(flow, scratch);
