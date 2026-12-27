@@ -1912,15 +1912,31 @@ describes, once, at the read, with one alternative per candidate:
     and the holder's may have stored into the holder through a parameter,
     which joins `contents` only once that call is checked.
 
-  Whether a result the callee loaded out of storage is a byte view is the
-  caller's to say as well as the callee's (`ResultByteView`). The callee's
-  key says it of an argument (`RootArg::byteview`), but not of a root
-  struct's field, whose component has a `contentbyteview` of its own, nor of
-  what the argument's references lead to. So `RetAltVal` asks the storage the
-  callee's class maps to, and where the class only bounds the result,
-  everything that storage leads to (`ReachHeld`). A global's storage may hold
-  one that a function not checked yet stores there, as for a direct read
-  (`HoldsByteView`);
+  Whether a value loaded out of storage may be, or hold, a byte view is
+  asked of that storage's record as the load is checked, besides what the
+  path to it carried (`LoadsByteView`): a reference may have been bound
+  before the view was stored. `NoteByteViewIn` marks the storage a byte view is
+  stored in (`contentbyteview`). A root struct's field has a mark on its own
+  component, and the mark on its owner says that some field has one, so
+  stepping into a field takes that field's mark (`StepIntoField`), and the
+  fields beside it stay free of it. `HoldsByteView` adds what no record
+  shows yet: a global's slot of read-only bytes may hold one that a function
+  not checked yet stores there. A holder read out of a global counts as
+  such only in a program that calls `bytes_of` outside the standard library
+  (`TakesByteViews`).
+
+  A call takes the marks along. `RootArg::byteview` is set where the
+  argument's storage, or anything the references there lead to
+  (`ReachHeld`), holds a byte view (`LeadsToByteView`), and
+  `RootArg::bytefields` names the fields of the root struct a reference
+  points at for which that is so. Both are part of the specialization's key,
+  and the body marks its classes and their components by them. A byte view
+  whose only bound is the globals gives its parameter a class of its own
+  rather than that of static data. A store through one parameter also marks
+  the classes of the others that may stand for the same storage
+  (`NoteByteViewAliases`). For a result the callee loaded, `RetAltVal` asks
+  the storage the callee's class maps to, and where the class only bounds
+  the result, everything that storage leads to;
 * a container reached through a caller's storage, or itself inexact: the
   candidate is the container's root, inexact, and the value counts as read
   out of that container (`RootAlt::from`) only where the root is the

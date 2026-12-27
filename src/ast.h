@@ -2160,7 +2160,9 @@ struct VarDef {
     // One at a parameter's class is marked where every store of it put views
     // that class's storage holds (RootAlt::classread).
     Roots contents;
-    bool contentbyteview = false; // A stored reference may view raw typed storage.
+    // A stored reference may view raw typed storage: one in it, or for a root
+    // struct in any of its fields (TypeCheck::NoteByteViewIn, ByteViewIn).
+    bool contentbyteview = false;
     // A store other than a parameter's binding has been made into it, in
     // any round of a cycle's check (TypeCheck::HeldParam).
     bool storedinto = false;
@@ -2464,7 +2466,12 @@ struct RootArg {
     // The argument is a bytes_of view (Prov::byteview). Part of the key for
     // the same reason growshrink is: the shrink scans dismiss a slice whose
     // pointee the root cannot hold, and this is the one that survives that.
+    // So is storage holding one, or leading to one (TypeCheck::LeadsToByteView).
     bool byteview = false;
+    // Which fields of the root struct a reference argument points at hold a
+    // byte view or lead to one, each field being a storage of its own
+    // (TypeCheck::RootComponent): the others are no byte view in the body.
+    vector<int> bytefields;
     // Roots::Exact() of the roots the argument's class stands for (where it
     // may point, or a holder's contents may), ANDed over every call site that
     // reaches the specialization. Deliberately not part of the key: within
@@ -2518,7 +2525,8 @@ struct RootArg {
         return cls == o.cls && ownerparam == o.ownerparam && ownerfield == o.ownerfield &&
                writable == o.writable && reusable == o.reusable &&
                growshrink == o.growshrink && gsvia == o.gsvia && slotread == o.slotread &&
-               byteview == o.byteview && pool == o.pool && heldexact == o.heldexact &&
+               byteview == o.byteview && bytefields == o.bytefields && pool == o.pool &&
+               heldexact == o.heldexact &&
                unknown == o.unknown;
     }
 };
@@ -3161,6 +3169,8 @@ struct Ast {
     // The structs standing for the type names that name nothing
     // (SStruct::unknown), in no namespace and no declaration list.
     vector<SStruct *> unknowntypes;
+    // Where the source calls bytes_of, by name (TypeCheck::TakesByteViews).
+    vector<Line> bytesofcalls;
     // The state structs of coroutine frames (SStruct::stateof), one per frame
     // instance, in no namespace and no declaration list, and what the
     // checker knows of each frame instance.

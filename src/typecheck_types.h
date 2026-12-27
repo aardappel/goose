@@ -1842,38 +1842,140 @@ inline bool TypeCheck::HeldViewsAt(const RootAlt &at, TypeExpr *t, Roots &out) {
     return ContentsReadBack(h, IsRefOrSlice(t) ? PointeeOf(t) : nullptr, out);
 }
 
-// Whether what is loaded out of the storage r owns as a value of type t may
-// be, or hold, a byte view: one is on record as stored there, or r is a
-// global, whose stores may come from functions not checked yet.
-inline bool TypeCheck::HoldsByteView(VarDef *r, TypeExpr *t) {
-    return r && (r->contentbyteview || (r->heldholder && r->heldholder->contentbyteview) ||
-                 (r->isglobal && IsRefOrSlice(t) && t->cq && IsU8(PointeeOf(t))));
+// A byte view is stored in v's storage: the root struct v is a field of
+// (RootComponent) holds one too from here on. A loop around the store feeds
+// that back to what its head reads, as it does the view's roots (AddContents);
+// what a parameter's storage holds as the body begins (`store` false) is no
+// such change.
+inline void TypeCheck::NoteByteViewIn(VarDef *v, bool store) {
+    for (; v && !v->contentbyteview; v = v->componentowner) {
+        v->contentbyteview = true;
+        if (store) NoteFact(v, ActivationFloor(v));
+    }
 }
 
-// Whether a call's result of type t may be, hold or lead to a byte view that
-// the callee loaded out of the storage `at` names here: out of a slot lying
-// in it (`direct`), or out of anything the references there lead to. The
-// callee's record (RetRoot::byteview) knows what the callee stored and what
-// its key says of the argument itself (RootArg::byteview), but not what a
-// field of a root struct holds, which is on that field's own record
-// (RootComponent), nor what the argument's references lead to.
-inline bool TypeCheck::ResultByteView(const Roots &at, bool direct, TypeExpr *t) {
+// The storage that store e put a byte view in may be one that the bodies on
+// the path to it, from the one whose variable or parameter's class e's
+// container is on, name by the class of another parameter as well, whatever
+// their calls passed: each class that may hold the slot stored into, by the
+// types its parameters lead to, holds a byte view from here on.
+inline void TypeCheck::NoteByteViewAliases(const StoreEvent &e) {
+    auto x = e.container;
+    auto owner = x;
+    while (owner->componentowner) owner = owner->componentowner;
+    // The slot lies in storage of this type: a root struct's field, which no
+    // other storage is, or what the path to it reached (StoreEvent::reached).
+    auto base = x->componentbase;
+    auto slotin = base ? LoadType(GetStructInst(base)->ftypes[x->componentfield])
+                       : e.reached ? e.reached : x->type ? LoadType(x->type) : nullptr;
+    auto overlaps = [&](TypeExpr *t) {
+        return base && ClassOf(t) == SC_ROOT ? TypeEq(ast.PlainOf(t), base)
+                                             : !slotin || TypesOverlap(t, slotin);
+    };
+    auto leads = [&](TypeExpr *t) {
+        vector<TypeExpr *> ps;
+        ReachedThroughRefs(t, ps);
+        return any_of(ps.begin(), ps.end(), overlaps);
+    };
+    auto mark = [&](VarDef *v, TypeExpr *t) {
+        if (!HoldsPlainRef(t)) return;
+        if (ClassOf(t) != SC_ROOT) {
+            if (overlaps(t) || leads(t)) NoteByteViewIn(v);
+            return;
+        }
+        auto &ftypes = GetStructInst(t)->ftypes;
+        for (size_t f = 0; f < ftypes.size(); f++) {
+            auto ft = ftypes[f];
+            if (!ft || !HoldsPlainRef(ft)) continue;
+            auto same = base && TypeEq(ast.PlainOf(t), base) ? (int)f == x->componentfield
+                                                              : !base && overlaps(LoadType(ft));
+            if (same || leads(ft)) NoteByteViewIn(RootComponent(v, t, (int)f));
+        }
+    };
+    set<FnSpec *> seen;
+    for (auto fi = (int)frames.size() - 1; fi >= 0; fi--) {
+        auto s = frames[fi].spec;
+        if (!s || frames[fi].isfunval || !seen.insert(s).second) continue;
+        if (!owner->isglobal && owner->ownerspec == s) break;
+        for (size_t p = 0; p < s->params.size(); p++) {
+            auto pt = s->argtypes[p];
+            auto isdistinct = s->sf->params[p].isdistinct;
+            auto each = [&](VarDef *cls, TypeExpr *t) {
+                if (IsClassRoot(cls) && !isdistinct && MayAlias(cls, x)) mark(cls, t);
+            };
+            // A holder parameter's class stands for what its references lead
+            // to, as a reference parameter's view does for the holder's there.
+            vector<TypeExpr *> ps;
+            if (IsRefOrSlice(pt)) each(ParamClass(s, p), PointeeOf(pt));
+            else RefPointees(pt, ps);
+            for (auto t : ps) each(ParamClass(s, p), t);
+            if (auto view = ViewClassOf(s, p)) {
+                ps.clear();
+                RefPointees(LoadType(pt->ref->sub), ps);
+                for (auto t : ps) each(view, t);
+            }
+        }
+        // The classes of the activations around a class's own stand for
+        // storage outside those, whose calls pass its own the store.
+        if (find(s->classroots.begin(), s->classroots.end(), owner) != s->classroots.end()) break;
+    }
+}
+
+// Whether a byte view is on record as stored in r's storage. A field of a
+// root struct that a parameter's class only leads to, through the references
+// its storage holds, has no record but that class's (RootArg::bytefields
+// tells apart the fields of the root struct a parameter points at).
+inline bool TypeCheck::ByteViewIn(VarDef *r) {
+    for (; r; r = r->componentowner) {
+        if (r->contentbyteview) return true;
+        auto o = r->componentowner;
+        if (!o || !IsClassRoot(o) ||
+            (o->classpointee && TypeEq(ast.PlainOf(o->classpointee), r->componentbase)))
+            return false;
+    }
+    return false;
+}
+
+// Whether what is loaded out of the storage r owns as a value of type t may
+// be, or hold, a byte view: one is on record as stored there, or r is a
+// global, whose stores may come from functions not checked yet. A holder's
+// slots there are ruled out where the program takes no byte view to store.
+inline bool TypeCheck::HoldsByteView(VarDef *r, TypeExpr *t) {
+    return r && (ByteViewIn(r) || (r->heldholder && r->heldholder->contentbyteview) ||
+                 (r->isglobal && HasByteSlot(t) && (IsRefOrSlice(t) || TakesByteViews())));
+}
+
+// Whether a value of type t is a view of read-only bytes, which a byte view
+// may be, or holds one by value.
+inline bool TypeCheck::HasByteSlot(TypeExpr *t) {
+    if (IsRefOrSlice(t)) return t->cq && IsU8(PointeeOf(t));
+    if (t->kind == TY_ARRAY) return HasByteSlot(t->arr->sub);
+    return AnyField(t, [&](TypeExpr *ft) { return HasByteSlot(ft); });
+}
+
+inline bool TypeCheck::HoldsByteView(const Roots &at, TypeExpr *t) {
+    return at.Any([&](const RootAlt &a) {
+        if (!a.root || IsTemp(a.root)) return false;
+        // Read by a nested body as by the variable's name (FnSpec::envreads).
+        if (a.root->type && OuterLocal(a.root)) NoteEnvRead(a.root);
+        return HoldsByteView(a.root, t);
+    });
+}
+
+inline bool TypeCheck::ReachesU8(TypeExpr *t) {
     vector<TypeExpr *> ps;
     ReachedThroughRefs(t, ps);
-    if (none_of(ps.begin(), ps.end(), [&](TypeExpr *pt) { return IsU8(pt); })) return false;
-    auto holds = [&](VarDef *r) {
-        if (!r || IsTemp(r)) return false;
-        // Read by a nested body as by the variable's name (FnSpec::envreads).
-        if (r->type && OuterLocal(r)) NoteEnvRead(r);
-        return HoldsByteView(r, t);
-    };
-    if (direct) return at.Any([&](const RootAlt &a) { return holds(a.root); });
+    return any_of(ps.begin(), ps.end(), [&](TypeExpr *pt) { return IsU8(pt); });
+}
+
+// Whether a value of type t that lies in the storage `at` names may lead to
+// a byte view, by the record of that storage and of everything the
+// references stored there lead to.
+inline bool TypeCheck::LeadsToByteView(const Roots &at, TypeExpr *t) {
+    if (!TakesByteViews() || !ReachesU8(t)) return false;
     auto from = at;
     for (auto &a : from.alts) a.exact = true;
-    return ReachHeld(from).Any([&](const RootAlt &a) {
-        if (holds(a.root)) return true;
-        return a.root && any_of(a.root->components.begin(), a.root->components.end(), holds);
-    });
+    return HoldsByteView(ReachHeld(from), t);
 }
 
 // "was read out of `slots` and may point into `pool` or `spare`": the

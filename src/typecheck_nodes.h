@@ -115,7 +115,7 @@ inline Val Ident::Check(TypeCheck &tc, TypeExpr *) {
             v.unsizedparam = vd->unsizedorigin ? vd->unsizedorigin : vd;
         } else {
             v.Set(vd, true);
-            v.byteview = vd->contentbyteview;
+            v.byteview = tc.HoldsByteView(vd, v.type);
             v.writable = !vd->copybind && !vd->parindex && !(vd->type && vd->type->cq);
             v.reusable = vd->reusable;
             v.nonneg = vd->nonneg;

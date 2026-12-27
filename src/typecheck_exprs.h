@@ -328,8 +328,7 @@ inline void TypeCheck::ReadBackLVal(LVal &lv, Node *at) {
     // matters to a grow-only array's shrink (§5.1), whose byte views are
     // stored like any other view; a grow-shrink array's shrink passes over
     // a slot read, byte view or not (§5.2).
-    lv.byteview = lv.byteview ||
-                  lv.Any([&](const RootAlt &a) { return HoldsByteView(a.root, lv.type); });
+    lv.byteview = LoadsByteView(lv, lv.type);
     // What was stored into a slot passed the store rule (§5.2) with its own
     // provenance; the container's says nothing about it.
     auto slotread = lv.isslot && SlotReadable(lv.type);
@@ -369,6 +368,7 @@ inline Val TypeCheck::ContainerRead(LVal lv, Node *at) {
     v.type = LoadType(lv.type);
     v.SetProv(lv);
     if (!IsRefOrSlice(v.type) && HoldsPlainRef(v.type)) {
+        v.byteview = LoadsByteView(lv, v.type);
         // What a holder read out of a container points at is bounded by
         // the container: everything stored into it had to outlive it, and
         // where that is one local holder, its record says where (HeldAt).
@@ -798,9 +798,8 @@ inline void TypeCheck::ResolveMemberLValue(LVal &lv, Dot *d) {
     if (t->kind == TY_STRUCT) {
         auto inst = GetStructInst(t);
         if (inst->st->isroot) {
-            auto parent = lv.AsRoots();
             if (step(inst->st->fields, inst->ftypes, true)) {
-                lv.TakeAlts(ProjectRoots(parent, t, d->fieldidx));
+                StepIntoField(lv, t, d->fieldidx);
                 return;
             }
         } else if (step(inst->st->fields, inst->ftypes, FieldsInFrame(d))) return;
@@ -865,7 +864,7 @@ inline Val TypeCheck::DecayRef(const Val &v) {
         r.TakeAlts(v);
         r.ClearReads();
         r.writable = v.writable && !IsVarintT(v.type->ref->sub);
-        r.byteview = v.byteview && HoldsPlainRef(r.type);
+        r.byteview = HoldsPlainRef(r.type) && LoadsByteView(v, r.type);
         if (HoldsPlainRef(r.type)) {
             r.contents = HeldAt(r);
             r.holderset = true;

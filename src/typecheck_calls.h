@@ -1652,8 +1652,7 @@ inline bool TypeCheck::HasView(Val &av, TypeExpr *pt, int reach, SFunction *sf) 
         if (!held.Exact()) return false;
         av.held.TakeAlts(held);
         av.held.writable = true;
-        av.held.byteview = r->contentbyteview ||
-                           (r->heldholder && r->heldholder->contentbyteview);
+        av.held.byteview = HoldsByteView(r, pt->ref->sub);
         av.hasheld = true;
     }
     return true;
@@ -1691,7 +1690,9 @@ inline bool TypeCheck::KeepsClasses(FnSpec *spec, vector<RootArg> &args,
         if (a.unknown) continue;
         auto isrs = IsRefOrSlice(spec->argtypes[i]);
         if ((isrs && k.writable && !a.writable) || (k.reusable && a.reusable != k.reusable) ||
-            (a.byteview && !k.byteview))
+            (a.byteview && !k.byteview) ||
+            !std::includes(k.bytefields.begin(), k.bytefields.end(), a.bytefields.begin(),
+                           a.bytefields.end()))
             return false;
         if (a.growshrink && (!k.growshrink || (k.slotread && !a.slotread) ||
                              (!k.gsvia && (a.gsvia || !TypeArgsEq(k.gselems, a.gselems)))))
@@ -1804,6 +1805,9 @@ inline FnSpec *TypeCheck::GetOrCreateSpec(MatchInfo &mi, vector<Val> &argvals, N
     // The entries given a class so far, each with the root it was given for.
     vector<pair<RootArg *, VarDef *>> members;
     auto classify = [&](RootArg &ra, VarDef *r) {
+        // Only bounded, by the globals: a byte view may be of any of them,
+        // whatever its type says, so in the body it is no static data.
+        if (!r && ra.byteview && !ra.exact && !ra.unknown) r = AnyGlobal();
         if (!r) {
             ra.cls = 0;
             return;
@@ -1893,10 +1897,22 @@ inline FnSpec *TypeCheck::GetOrCreateSpec(MatchInfo &mi, vector<Val> &argvals, N
         // byte view where a slice variable it names holds one.
         ra.byteview = argvals[i].byteview ||
                       (pt->kind == TY_REF && pt->ref->sub->kind == TY_SLICE &&
-                       ar.Any([](const RootAlt &a) {
-                           return a.root && a.root->type && IsRefOrSlice(a.root->type) &&
-                                  a.root->ref.byteview;
+                       ar.Any([&](const RootAlt &a) {
+                           return IsBoundVar(a.root) ? a.root->ref.byteview
+                                                     : ByteViewIn(a.root);
                        }));
+        // What the argument's storage holds may have been stored there since
+        // the reference to it was bound.
+        if (TakesByteViews() && isrs && !ra.unknown && HoldsPlainRef(pointee)) {
+            ra.byteview = ra.byteview || LeadsToByteView(ar, pointee);
+            auto si = ra.byteview && pt->kind == TY_REF && pointee->kind == TY_STRUCT
+                          ? GetStructInst(pointee) : nullptr;
+            for (size_t f = 0; si && si->st->isroot && f < si->ftypes.size(); f++) {
+                auto ft = si->ftypes[f];
+                if (ft && ReachesU8(ft) && LeadsToByteView(ProjectRoots(ar, pointee, (int)f), ft))
+                    ra.bytefields.push_back((int)f);
+            }
+        }
         if (ra.exact) ra.pool = PoolOf(r);
         classify(ra, r);
     }
@@ -2302,7 +2318,7 @@ inline void TypeCheck::ReplayEnvExits(FnSpec *spec) {
         v->refrootknown = x.refrootknown;
         v->ref = x.ref;
         v->contents = x.contents;
-        v->contentbyteview = x.contentbyteview;
+        if (x.contentbyteview) NoteByteViewIn(v);
         v->slotref = v->slotref || x.slotref;
         NoteFact(v);
     }
@@ -3607,7 +3623,9 @@ inline void TypeCheck::CheckSpecBodyOnce(FnSpec *spec, vector<Val> *argvals, Lin
                 // that storage. Whether it is the array some *other* class names is a
                 // different question, and only ra.exact answers it.
                 vd->ref.Set(classroots[ra.cls], true, nullptr, ra.slotread);
-                classroots[ra.cls]->contentbyteview |= ra.byteview;
+                if (ra.byteview) NoteByteViewIn(classroots[ra.cls], false);
+                for (auto field : ra.bytefields)
+                    NoteByteViewIn(RootComponent(classroots[ra.cls], pt->ref->sub, field), false);
             }
             vd->refrootknown = true;
             vd->ref.writable = ra.writable;
@@ -3645,7 +3663,7 @@ inline void TypeCheck::CheckSpecBodyOnce(FnSpec *spec, vector<Val> *argvals, Lin
                 exactrefs[ra.cls] = false;
                 cr = classroots[ra.cls];
             }
-            vd->contentbyteview = ra.byteview;
+            if (ra.byteview) NoteByteViewIn(vd, false);
             // A returned holder maps back at the call site through it, and a
             // read-back out of the parameter, or out of anything its contents
             // were copied into, is bounded by it (RootCandidates).
@@ -3663,6 +3681,7 @@ inline void TypeCheck::CheckSpecBodyOnce(FnSpec *spec, vector<Val> *argvals, Lin
         auto component = RootComponent(parent, t, ra.ownerfield);
         auto old = classroots[ra.cls];
         classroots[ra.cls] = component;
+        if (old->contentbyteview) NoteByteViewIn(component, false);
         for (auto p : spec->params)
             for (auto &a : p->ref.alts) if (a.root == old) a.root = component;
     }
@@ -3707,7 +3726,7 @@ inline void TypeCheck::CheckSpecBodyOnce(FnSpec *spec, vector<Val> *argvals, Lin
             ReachedThroughRefs(pt->ref->sub, rv->classreach);
             rv->poolclass = false;
             if (!va.pool) rv->classpool = nullptr;
-            rv->contentbyteview |= va.byteview;
+            if (va.byteview) NoteByteViewIn(rv, false);
             if (pt->ref->sub->kind == TY_SLICE || !va.heldexact)
                 exactrefs[va.cls] = false;
             vr = rv;
@@ -3729,7 +3748,7 @@ inline void TypeCheck::CheckSpecBodyOnce(FnSpec *spec, vector<Val> *argvals, Lin
         if (holder) {
             if (va.unknown) h->contents.SetUnknown();
             else h->contents.Set(vr, va.heldexact);
-            h->contentbyteview = va.byteview;
+            if (va.byteview) NoteByteViewIn(h, false);
             continue;
         }
         if (va.unknown) h->ref.SetUnknown();
@@ -4087,7 +4106,8 @@ inline Val TypeCheck::RetAltVal(FnSpec *spec, const RootAlt &alt, vector<Val> &a
         // the callee's record says how writable that is (RetRoot::writable).
         // That it is a byte view may be on record only here.
         auto loaded = !alt.exact;
-        x.byteview = loaded && ResultByteView(ar, alt.classread, t);
+        x.byteview = loaded && (alt.classread ? ReachesU8(t) && HoldsByteView(ar, t)
+                                              : LeadsToByteView(ar, t));
         // The argument itself, or a view of it, where the result is no load
         // out of a slot.
         x.freshview = (view ? a.held.freshview : IsRefOrSlice(spec->argtypes[p]) && a.freshview) &&

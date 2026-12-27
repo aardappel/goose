@@ -321,11 +321,11 @@ inline bool TypeCheck::HeldRefsMayPointInto(VarDef *v, const Prov &p, TypeExpr *
     auto slotof = [&](VarDef *r) -> VarDef * {
         if (slice) return nullptr;
         if (r && !r->type && sub->kind == TY_SLICE) return r->heldslice;
-        return r && r->type && IsRefOrSlice(r->type) ? r : nullptr;
+        return IsBoundVar(r) ? r : nullptr;
     };
     auto byteview = p.byteview || p.Any([&](const RootAlt &a) {
         auto slot = slotof(a.root);
-        return (a.root && a.root->contentbyteview) || (slot && slot->ref.byteview);
+        return ByteViewIn(a.root) || (slot && slot->ref.byteview);
     });
     // A grow-only array's views may be stored anywhere, so they may lie as
     // many references further on as the pointee's type leads.
@@ -460,7 +460,7 @@ inline Prov TypeCheck::SlotView(const Prov &p, TypeExpr *slice) {
         // A root struct's field has a variable of its own (RootComponent),
         // which is never bound: what was stored in the field says where its
         // slice points, as it does for any other field.
-        if (r->type && IsRefOrSlice(r->type) && !r->componentowner) {
+        if (IsBoundVar(r)) {
             NoteEnvRead(r);
             auto v = RefProvOf(r);
             out.Add(v);
@@ -471,8 +471,8 @@ inline Prov TypeCheck::SlotView(const Prov &p, TypeExpr *slice) {
         }
         if (!r->type) {
             out.Add({ r, false, r, false });
-            out.byteview = out.byteview || r->contentbyteview;
-            out.freshview = out.freshview || r->contentbyteview;
+            out.byteview = out.byteview || ByteViewIn(r);
+            out.freshview = out.freshview || ByteViewIn(r);
             continue;
         }
         LVal lv;
@@ -716,6 +716,19 @@ inline Roots TypeCheck::ProjectRoots(const Roots &parents, TypeExpr *t, int fiel
         }
     }
     return out;
+}
+
+// The step of a path from a root struct of type t, where p points, into its
+// field. What p says of the struct's storage holds of any of its fields
+// (NoteByteViewIn): whether this one holds a byte view is on its own record.
+inline void TypeCheck::StepIntoField(Prov &p, TypeExpr *t, int field) {
+    p.TakeAlts(ProjectRoots(p, t, field));
+    p.byteview = p.Any([&](const RootAlt &a) {
+        if (!a.root) return p.byteview && !a.exact;
+        if (!a.root->componentowner) return p.byteview;
+        if (OuterLocal(a.root)) NoteEnvRead(a.root);
+        return ByteViewIn(a.root);
+    });
 }
 
 // Find the argument naming a class or an ancestor of a projected class.
@@ -1767,7 +1780,7 @@ inline Val TypeCheck::CheckMatch(MatchExpr *m, TypeExpr *expected, bool wantvalu
                         if (!intemp)
                             for (auto &a : held.alts) a.slotread = true;
                         Saved<Node *> fit(fitnode, m);
-                        RecordStore(binder, held, sv.byteview, nullptr,
+                        RecordStore(binder, held, LoadsByteView(sv, vt), nullptr,
                                     intemp ? contents.from : HolderSource(sv));
                     }
                 }
@@ -2296,7 +2309,8 @@ inline void TypeCheck::CheckFor(ForLoop *x) {
         ParScope ps(*this, x);
         if (readback) {
             auto slotread = SlotReadable(elemtype);
-            auto rb = ReadBackRoot(elemtype, seqprov, seqprov.byteview,
+            iterprov.byteview = LoadsByteView(seqprov, elemtype);
+            auto rb = ReadBackRoot(elemtype, seqprov, iterprov.byteview,
                                    intemp ? &contents : nullptr, slotread, true);
             iterprov.TakeAlts(rb);
             for (auto &a : iterprov.alts) a.slotread = slotread;
@@ -2317,7 +2331,7 @@ inline void TypeCheck::CheckFor(ForLoop *x) {
             if (!intemp)
                 for (auto &a : held.alts) a.slotread = true;
             Saved<Node *> fit(fitnode, x);
-            RecordStore(vd, held, iterprov.byteview, nullptr,
+            RecordStore(vd, held, LoadsByteView(iterprov, bindtype), nullptr,
                         intemp ? contents.from : HolderSource(iterprov));
         }
         if (IsRefOrSlice(bindtype)) BindProv(vd, iterprov);
@@ -4422,7 +4436,7 @@ inline Roots TypeCheck::ReachHeld(const Roots &held, bool distinct) {
                 for (auto &n : r->contents.alts) work.push_back(n);
             }
         }
-        if (r->type && IsRefOrSlice(r->type) && !r->componentowner) {
+        if (IsBoundVar(r)) {
             if (r->refrootknown)
                 for (auto &n : RefProvOf(r).alts) work.push_back(n);
             continue;

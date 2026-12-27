@@ -2107,6 +2107,10 @@ struct Parser {
     Node *ParseCallRest(Node *callee, vector<TypeExpr *> tyargs, Line line) {
         auto c = New<Call>(line, callee);
         c->tyargs = std::move(tyargs);
+        auto id = Is<Ident>(callee);
+        auto dot = Is<Dot>(callee);
+        if ((id ? id->name : dot ? dot->name : string_view()).ends_with("bytes_of"))
+            ast.bytesofcalls.push_back(line);
         {
             auto sub = Sub();
             YieldValue yv(*this, false);

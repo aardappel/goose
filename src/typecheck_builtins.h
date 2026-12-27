@@ -1076,13 +1076,14 @@ inline void TypeCheck::CheckRenderable(Call *c, const char *what, TypeExpr *t, N
     // part's slot is the value, as writable as that is (UserFormatIn).
     auto child = [&](TypeExpr *ft, bool throughref, int component, bool childhdr) {
         auto v = value;
-        if (component >= 0) v.TakeAlts(ProjectRoots(value, t, component));
+        if (component >= 0) StepIntoField(v, t, component);
         v.hasslot = ft->kind == TY_SLICE;
         if (v.hasslot) v.slot = v;
         if (throughref) {
             ReadBack contents;
             auto hascontents = TempContents(value, contents);
-            v.TakeAlts(ReadBackRoot(ft, v, value.byteview, hascontents ? &contents : nullptr));
+            v.byteview = LoadsByteView(v, ft);
+            v.TakeAlts(ReadBackRoot(ft, v, v.byteview, hascontents ? &contents : nullptr));
             v.writable = SlotLoadWritable(ft, value.writable);
             // A load out of storage as any other (ReadBackLVal): rendering
             // reads where it points, and an overload handed it writes there
@@ -1864,6 +1865,7 @@ inline void TypeCheck::AddStoreEvent(const StoreEvent &e) {
     containerstores[e.container].push_back(storeevents.size() - 1);
     madestores.push_back(e);
     NoteSlotStore(e);
+    if (e.byteview) NoteByteViewAliases(e);
     if (e.container->type || e.container->isglobal) return;
     auto spec = CurRealFrame().spec;
     if (!spec) return;
@@ -1940,10 +1942,7 @@ inline void TypeCheck::NoteSlotStore(const StoreEvent &e) {
                     RootAlt a { e.root, e.exact };
                     if (h->ownerspec != own) a = { slot, false, nullptr, false, true };
                     AddContents(h, a, e.classread, e.src);
-                    if (e.byteview && !h->contentbyteview) {
-                        h->contentbyteview = true;
-                        NoteFact(h);
-                    }
+                    if (e.byteview) NoteByteViewIn(h);
                 }
                 auto h = slot ? slot->heldslice : nullptr;
                 if (!h) continue;
@@ -1982,7 +1981,7 @@ inline void TypeCheck::RecordStore(VarDef *container, const Roots &roots, bool b
     }
     auto holds = container->type &&
                  (!IsRefOrSlice(container->type) || container->componentowner);
-    container->contentbyteview |= byteview;
+    if (byteview) NoteByteViewIn(container);
     if (roots.Unknown()) DropKills(container);
     if (holds && roots.Unknown()) container->contents.unknown = true;
     for (auto &a : roots.alts) {
@@ -2096,7 +2095,7 @@ inline void TypeCheck::ApplyCalleeStores(FnSpec *spec, vector<Val> &argvals, Nod
         e.bound = bound;
         e.slot = slot;
         e.sliceref = sliceref;
-        container->contentbyteview |= byteview;
+        if (byteview) NoteByteViewIn(container);
         if (container->type && (!IsRefOrSlice(container->type) || container->componentowner))
             AddContents(container, a, classread, src);
         AddStoreEvent(e);
@@ -2207,6 +2206,8 @@ inline void TypeCheck::ApplyCalleeStores(FnSpec *spec, vector<Val> &argvals, Nod
         e.classread = e.classread && IsClassRoot(src);
         Roots own;
         auto x = e.container;
+        if (e.byteview && x && x->type && (x->isglobal || lexical_container(x)))
+            NoteByteViewAliases(e);
         if (!spec->inprogress && classat(e.root, own) >= 0 && x && x->type &&
             (!IsRefOrSlice(x->type) || x->componentowner) && !x->isglobal && !IsTemp(x) &&
             lexical_container(x)) {
@@ -2943,7 +2944,7 @@ inline TypeExpr *TypeCheck::StoredSlotMayPointInto(VarDef *holder, TypeExpr *poi
     vector<pair<TypeExpr *, bool>> slots;
     if (pointee) slots.push_back({ pointee, sliceref });
     else if (holder->type) RefSlots(holder->type, slots);
-    auto byteview = r->contentbyteview || (r->type && IsRefOrSlice(r->type) && r->ref.byteview);
+    auto byteview = ByteViewIn(r) || (IsBoundVar(r) && r->ref.byteview);
     auto reaches = [&](TypeExpr *st) {
         if (!HoldsPlainRef(st)) return false;
         vector<TypeExpr *> ps;
@@ -2964,7 +2965,7 @@ inline TypeExpr *TypeCheck::StoredSlotMayPointInto(VarDef *holder, TypeExpr *poi
         if (!via) via = st;
     }
     if (!via) return nullptr;
-    if (exact && r->type && !IsRefOrSlice(r->type))
+    if (exact && r->type && !IsBoundVar(r))
         return HolderMayPointInto(r, arr, arrtype, 0, where, seen, nullptr) ? via : nullptr;
     if (exact && IsClassRoot(r)) {
         if (slicevia && WithinDepth(arr, r)) return slicevia;
@@ -3468,7 +3469,7 @@ inline void TypeCheck::NoteLiveViews(Node *at, const string &prefix, VarDef *roo
         auto r = p.Root();
         if (sub->kind == TY_SLICE) {
             auto sv = p;
-            if (r && p.Exact() && r->type && IsRefOrSlice(r->type)) {
+            if (p.Exact() && IsBoundVar(r)) {
                 sv = r->ref;
                 if (!r->refrootknown) {
                     if (UnboundIsBottom()) sv.Clear();
@@ -3567,7 +3568,7 @@ inline void TypeCheck::RecordedViews(VarDef *h, size_t from, TypeExpr *ht,
         if (e.classread) {
             Prov cv;
             cv.Set(e.src, true);
-            cv.byteview = e.byteview || e.src->contentbyteview;
+            cv.byteview = e.byteview || ByteViewIn(e.src);
             out.push_back({ cv, ht, true, true });
             return;
         }
@@ -3599,19 +3600,19 @@ inline void TypeCheck::StoredViews(VarDef *r, bool exact, TypeExpr *pointee, boo
     else if (ht) RefSlots(ht, slots);
     for (auto [st, slice] : slots) {
         if (!HoldsPlainRef(st)) continue;
-        if (exact && r->type && !IsRefOrSlice(r->type))
+        if (exact && r->type && !IsBoundVar(r))
             return RecordedViews(r, 0, r->type, out, seen);
         if (exact && IsClassRoot(r) && !slice) {
             RecordedViews(r, 0, st, out, seen);
             Prov cv;
             cv.Set(r, true);
-            cv.byteview = byteview || r->contentbyteview;
+            cv.byteview = byteview || ByteViewIn(r);
             out.push_back({ cv, st, true, true });
             continue;
         }
         Prov bv;
         bv.Set(r, false);
-        bv.byteview = r->contentbyteview || (r->type && IsRefOrSlice(r->type) && r->ref.byteview);
+        bv.byteview = ByteViewIn(r) || (IsBoundVar(r) && r->ref.byteview);
         vector<TypeExpr *> ps;
         ReachedThroughRefs(st, ps);
         for (auto pt : ps) out.push_back({ bv, pt, true });
@@ -3648,7 +3649,7 @@ inline void TypeCheck::HeldViews(const Prov &p, TypeExpr *held, bool isvar,
         auto emptied = base && a.exact && !isvar && !pathslive &&
                        KilledFor(r, base, held, arrtype, since);
         auto from = emptied ? std::max(LiveEventBase(r), since) : LiveEventBase(r);
-        if (a.exact && r->type && !IsRefOrSlice(r->type) && !isvar) {
+        if (a.exact && r->type && !IsBoundVar(r) && !isvar) {
             RecordedViews(r, from, r->type, out, seen);
             continue;
         }
@@ -3657,7 +3658,7 @@ inline void TypeCheck::HeldViews(const Prov &p, TypeExpr *held, bool isvar,
             if (emptied) continue;
             Prov cv;
             cv.Set(r, true);
-            cv.byteview = p.byteview || r->contentbyteview;
+            cv.byteview = p.byteview || ByteViewIn(r);
             out.push_back({ cv, held, true, true });
             continue;
         }
@@ -3673,7 +3674,7 @@ inline void TypeCheck::HeldViews(const Prov &p, TypeExpr *held, bool isvar,
         }
         Prov hv;
         hv.Set(r, false);
-        hv.byteview = p.byteview || r->contentbyteview;
+        hv.byteview = p.byteview || ByteViewIn(r);
         for (auto pt : pointees) out.push_back({ hv, pt, true });
     }
 }

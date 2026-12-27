@@ -1830,6 +1830,7 @@ struct TypeCheck {
                    : ClassOf(t) != SC_FIXED;
     }
     Roots ProjectRoots(const Roots &parents, TypeExpr *t, int field);
+    void StepIntoField(Prov &p, TypeExpr *t, int field);
     bool DifferentComponents(VarDef *a, bool within_a, VarDef *b, bool within_b) {
         return within_a && within_b && a && b && a->componentbase && b->componentbase &&
                a->componentfield != b->componentfield && TypeEq(a->componentbase, b->componentbase);
@@ -2280,8 +2281,26 @@ struct TypeCheck {
                        bool inplace = false);
     bool ContentsReadBack(VarDef *h, TypeExpr *of, Roots &out);
     bool HeldViewsAt(const RootAlt &at, TypeExpr *t, Roots &out);
+    // Whether any storage of the program may hold a byte view: std's own calls
+    // of bytes_of view a local, and store the view nowhere.
+    bool TakesByteViews() {
+        if (takesbyteviews < 0)
+            takesbyteviews = any_of(ast.bytesofcalls.begin(), ast.bytesofcalls.end(),
+                                    [&](Line l) { return !ast.StdlibFile(l.fileidx); });
+        return takesbyteviews > 0;
+    }
+    int takesbyteviews = -1;   // Not asked yet.
+    void NoteByteViewIn(VarDef *v, bool store = true);
+    void NoteByteViewAliases(const StoreEvent &e);
+    bool ByteViewIn(VarDef *r);
     bool HoldsByteView(VarDef *r, TypeExpr *t);
-    bool ResultByteView(const Roots &at, bool direct, TypeExpr *t);
+    bool HoldsByteView(const Roots &at, TypeExpr *t);
+    bool LoadsByteView(const Prov &p, TypeExpr *t) {
+        return p.byteview || HoldsByteView(p, t);
+    }
+    bool LeadsToByteView(const Roots &at, TypeExpr *t);
+    bool ReachesU8(TypeExpr *t);
+    bool HasByteSlot(TypeExpr *t);
     string ReadBackWhy(const Roots &r);
     bool HoldsByValue(TypeExpr *t, TypeExpr *of, vector<TypeExpr *> &open);
     int ElemArrayPlaces(TypeExpr *t, TypeExpr *of);
@@ -3478,6 +3497,13 @@ struct TypeCheck {
     // specialization records (FnRecord::liveshrinks).
     bool IsClassRoot(VarDef *v) {
         return v && !v->type && !v->isglobal && !IsTemp(v);
+    }
+    // Whether v is a reference or slice variable, whose binding says what it
+    // holds. A root struct's field of such a type has a variable that is
+    // never bound (RootComponent): its record of stores says it, as any
+    // holder's does.
+    bool IsBoundVar(VarDef *v) {
+        return v && v->type && IsRefOrSlice(v->type) && !v->componentowner;
     }
     // Whether arr may be storage at r's depth or outside it, which an inexact
     // root r bounds. A parameter's class stands for the callers' storage,
