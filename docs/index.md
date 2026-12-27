@@ -61,6 +61,9 @@ and the reference describe what was built; these say why.
 * [Index types and `checkfree` functions](design/index_types.md): bounds
   checks moved to where data enters the program, and functions the
   compiler proves check-free.
+* [Index types for arrays that are not global](design/local_index_types.md):
+  what a library generic over its ids has already, three small steps, and
+  types that name a local's array, held back; a proposal.
 * [`const for`](design/const_for.md): specialization-time expansion over
   a struct's fields, an enum's variants, a list of types or a list of
   constants.

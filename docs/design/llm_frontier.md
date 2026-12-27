@@ -2340,7 +2340,7 @@ about 1,850). Items already built are in the last rows, for the record.
 | 9 | `ensures`, with named results ([3.2](#32-contracts-in-the-fact-language-requires-and-ensures)) | what a result and a length satisfy on return | bound: the 13% of kept index checks indexed by a call's result, and what 4 leaves of its bound | 500 | 8 |
 | 10 | `abortfree fn` ([3.3](#33-abortfree-no-runtime-check-of-any-kind)) | "nothing in here can fail", pinned | nothing measurable under an optimizing C compiler; the admission rule of masked lanes and GPU kernels | 300, and the library pass | 6, 8 |
 | 11 | `pure fn` as a pin ([3.4](#34-effects-pure-and-frames)) | what the function touches, pinned | nothing in C; compile-time evaluation later | 200 | 2 |
-| 12 | Types that name an array that is not a global: indices, links, `T& in pool.items` ([2.4](#24-what-is-left-at-run-time-measured), [5.4](#54-owning-handles-a-free-is-a-shrink)) | stored ids and handles that carry their bound anywhere | the 56% class for programs that cannot use 7, and the release check of a stored `linear` handle | a note first | 7's result |
+| 12 | Types that name an array that is not a global: indices, links, `T& in pool.items` ([2.4](#24-what-is-left-at-run-time-measured), [5.4](#54-owning-handles-a-free-is-a-shrink)) | stored ids and handles that carry their bound anywhere | the 56% class for programs that cannot use 7, and the release check of a stored `linear` handle | [the note](local_index_types.md): 80, 400 and 250 for three steps that keep the array global; 1,500-2,500 for the types, not advised yet | 7's result |
 | 13 | Facts guarded by a boolean ([3.2](#32-contracts-in-the-fact-language-requires-and-ensures)) | "found, and then in range" | unsized | small | 9 |
 | 14 | Proven disjointness for marked loops ([4.3](#43-par-for-shared-memory-iteration-proven-race-free)) | nests and strided writes admitted as written | cores and lanes for loops refused today | 1,000 | a refused loop that matters |
 | 15 | `terminating`, `decreases` ([3.5](#35-termination)) | "terminates" on loops and arithmetic recursion | nothing | medium | a program that asks |
@@ -2530,6 +2530,13 @@ mutations:
     much of the need is left once programs keep their context global:
     what remains is libraries, which cannot name their user's global, and
     programs that want two contexts at once or one after another.
+    *The note is written*:
+    [local_index_types.md](local_index_types.md). A library that is
+    generic over its id types already has them, for two owners at once. What
+    it lacks is the proof in a function that is not inlined, a context
+    that can be emptied and made again, and one in a worker. The note puts
+    those three first and advises against the types themselves until a
+    program needs them.
 13. **Facts guarded by a boolean**, when `ensures` has been used enough to
     show the idiom is wanted.
 14. **Proven disjointness** for `simd for` and `par for`, when a loop that
@@ -2598,7 +2605,8 @@ settled here: a `requires` on an `export fn` is its entry check
   [7.3](#73-version-3-designs-that-need-a-note-first): a type that names
   an array of a parameter's root has to say of which root, by a
   provenance the checker tracks on the value or by a root type with one
-  live instance.
+  live instance. [local_index_types.md](local_index_types.md) prefers a
+  third, a path from a variable in scope, and to wait with it.
 * **Old values.** The first `ensures` refuses a clause that names a
   parameter the body reassigns. Whether an `old(x)` is ever worth its
   complexity is for a program to show.

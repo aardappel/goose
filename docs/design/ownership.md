@@ -1071,7 +1071,8 @@ In the order they should be taken up:
   cannot be a local at all. The first is the root of the three and has
   nothing to do with `linear`. Global pools are enough for the experience
   this branch is for; what locals need is to be worked out before the
-  feature leaves it.
+  feature leaves it. [local_index_types.md](local_index_types.md#8-links-and-linear-handles)
+  takes up the first.
 
 ### 10.2 The name
 

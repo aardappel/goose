@@ -1008,10 +1008,12 @@ Left out, in the order they seem worth adding:
 * **Locals and parameters as `a`.** A local array could be named in local
   declarations, and a reference parameter's array settled per call site as
   pool parameters' are (§3.9). The obstacle is only a field's type, which
-  cannot name a local.
+  cannot name a local. [local_index_types.md](local_index_types.md) works
+  this out, and what a type argument does instead today.
 * **Shrinkable arrays as `a`.** A grow-shrink array could shrink where no
   index value of it is live, as §5.2 does for references. That is what a
-  graph rebuilt per phase needs.
+  graph rebuilt per phase needs. For emptying one whole, the types alone can
+  tell: [local_index_types.md](local_index_types.md#62-emptying-an-array-that-nothing-names).
 * **Signed index types.** `i64 in a` would let `for i in a.len` and `for x, i
   in a` give index types without a cast. Giving existing loops new types
   changes which generic instantiations existing programs make, so v1 does
