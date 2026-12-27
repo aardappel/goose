@@ -617,13 +617,15 @@ struct Optimizer {
     }
 
     // The checks among stmts that stand at the head of a function's body
-    // become those of one call of it, at `call`, passing args.
-    void RequireAt(span<Node *const> stmts, Line call, const vector<Node *> &args) {
+    // become those of one call of it, passing args.
+    void RequireAt(span<Node *const> stmts, const Call *call, const vector<Node *> &args) {
+        size_t k = 0;
         for (auto st : stmts) {
             auto c = Is<Call>(st);
             if (!c || !c->req || c->req->call.line) continue;
             auto &r = *c->req;
-            c->req = ast.NewRequirement({ r.sf, r.cond, call, RequirementText(r, &args) });
+            c->req = ast.NewRequirement({ r.sf, r.cond, call->line, RequirementText(r, &args) });
+            c->nobc = call->MetRequirement(k++);
         }
     }
 
@@ -969,7 +971,7 @@ inline Node *Optimizer::TryInline(Call *c) {
         }
     }
     auto body = inl.CpBlock(K->body);
-    RequireAt(body->stmts, c->line, argnodes);
+    RequireAt(body->stmts, c, argnodes);
     body->stmts.insert(body->stmts.begin(), decls.begin(), decls.end());
     auto ib = ast.New<InlineBlock>(c->line, K->sf, K, body);
     ib->exprtype = c->exprtype;
@@ -1170,8 +1172,9 @@ inline Node *Call::Cp1(Inliner &inl) const {
     c->builtin = builtin;
     c->poolcheck = poolcheck;
     c->ownedchunk = ownedchunk;
-    c->nobc = nobc;   // Of a clause's check a loop's head restates (TailRecursion).
+    c->nobc = nobc;
     c->req = req;
+    c->reqsmet = reqsmet;
     c->qtype = qtype;
     c->shaderblob = shaderblob;
     c->rettypes = rettypes;
@@ -1190,7 +1193,9 @@ inline Node *Call::Cp1(Inliner &inl) const {
 }
 
 inline Node *Index::Cp1(Inliner &inl) const {
-    return inl.ast.New<Index>(line, inl.Cp(obj), inl.Cp(idx));
+    auto c = inl.ast.New<Index>(line, inl.Cp(obj), inl.Cp(idx));
+    c->nobc = nobc;
+    return c;
 }
 
 inline Node *SliceExpr::Cp1(Inliner &inl) const {
@@ -1200,6 +1205,7 @@ inline Node *SliceExpr::Cp1(Inliner &inl) const {
     c->lo_from_end = lo_from_end;
     c->hi_from_end = hi_from_end;
     c->cmpview = cmpview;
+    c->nobc = nobc;
     return c;
 }
 
@@ -1207,6 +1213,7 @@ inline Node *AsCast::Cp1(Inliner &inl) const {
     auto c = inl.ast.New<AsCast>(line, inl.Cp(child), type, unchecked);
     c->implicit = implicit;
     c->totype = totype;
+    c->nobc = nobc;
     return c;
 }
 

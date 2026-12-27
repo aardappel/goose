@@ -303,6 +303,14 @@ that is not empty: in `checkfree` code the call has to show it, as after
 `if xs.len == 0 { return; }`, and elsewhere a call that does not is checked
 at run time ([`requires`](reference.md#requires)).
 
+The functions that return a position promise its range, so that a caller
+which tests for -1, or for the length, needs no check to use it
+([`ensures`](reference.md#ensures)): `find_index`, `position`, `min_by` and
+`max_by` return -1 or an index, `lower_bound` and `binary_search` 0 to
+`xs.len`, `find` and `rfind` -1 to `xs.len`. `count`, `filter`, `trim` and
+its two halves promise no more than `xs.len`, `split` at least one part, and
+`rand_int(r, n)` and `rand_range(r, n)` 0 to `n - 1`.
+
 ```goose
 let big = xs.find() { it > 100 };
 if big { print(big); }
@@ -751,7 +759,7 @@ root struct slot_pool<T> {
     free_slots: i64[>..<] = []
 }
 
-fn alloc_index<T>(pool: slot_pool<T>&, value: T) -> i64
+fn alloc_index<T>(pool: slot_pool<T>&, value: T) -> i64    // ensures an index of pool.items
 fn alloc_ref<T>(pool: slot_pool<T>&, value: T) -> T&
 fn alloc_with<T, F>(pool: slot_pool<T>&) -> T&
 fn alloc_index_with<T, F>(pool: slot_pool<T>&) -> i64

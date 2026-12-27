@@ -1101,7 +1101,9 @@ struct Parser {
                 // Declaration headers take a bare comma-separated return type list.
                 sf->has_rets = true;
                 for (;;) {
+                    auto name = ParseResultName(sf);
                     sf->rets.push_back(ParseType());
+                    sf->retnames.push_back(name);
                     KeepMember(kept);
                     if (!IsNext(T_COMMA)) break;
                 }
@@ -1123,7 +1125,13 @@ struct Parser {
                     Error("a coro fn's yield type is written before its resume type");
             }
             if (AtRequires()) {
-                ParseRequires(sf);
+                sf->clause = ParseClause(sf, false);
+                KeepMember(kept);
+            }
+            if (AtEnsures()) {
+                sf->promise = ParseClause(sf, true);
+                if (AtRequires())
+                    Error("a function's requires clause is written before its ensures clause (§7.18)");
                 KeepMember(kept);
             }
             if (sf->isextern) {
@@ -1185,41 +1193,60 @@ struct Parser {
         return Finish(New<FnDecl>(line, sf));
     }
 
-    // `requires cond` after a declaration's results (§7.17). A name anywhere
-    // else.
+    // `at: ` ahead of a result's type (§7.3).
+    SFunction::ResultName ParseResultName(SFunction *sf) {
+        if (lex.tok != T_IDENT || lex.PeekTok() != T_COLON) return {};
+        SFunction::ResultName r { {}, CurLine() };
+        r.name = ExpectIdent("result list");
+        for (auto &p : sf->params)
+            if (p.name == r.name) Error(cat("result ", r.name, " has the name of a parameter (§7.3)"));
+        for (auto &g : sf->generics)
+            if (g.name == r.name)
+                Error(cat("result ", r.name, " has the name of a generic parameter (§7.3)"));
+        for (auto &prev : sf->retnames)
+            if (prev.name == r.name) Error(cat("duplicate result name: ", r.name));
+        lex.Next();
+        return r;
+    }
+
+    // `requires cond` and `ensures cond` after a declaration's results
+    // (§7.17, §7.18). Names anywhere else.
     bool AtRequires() { return lex.tok == T_IDENT && lex.attr == "requires"; }
-    void ParseRequires(SFunction *sf) {
+    bool AtEnsures() { return lex.tok == T_IDENT && lex.attr == "ensures"; }
+    Node *ParseClause(SFunction *sf, bool ensures) {
+        auto word = ensures ? "ensures" : "requires";
+        auto a = ensures ? "an ensures clause" : "a requires clause";
+        auto section = ensures ? " (§7.18)" : " (§7.17)";
         if (sf->isextern)
-            Error("extern fn cannot have a requires clause: it has no body to check it in (§7.17)");
+            Error(cat("extern fn cannot have ", a, ": it has no body to ",
+                      ensures ? "prove" : "check", " it in", section));
         if (sf->iscoro)
-            Error("coro fn cannot have a requires clause: no call runs its body (§7.17)");
+            Error(cat("coro fn cannot have ", a, ": no call ",
+                      ensures ? "waits for its return" : "runs its body", section));
         Role(R_UNARY);
         lex.Next();
-        if (lex.tok == T_LCURLY) Error("requires is followed by the condition every call meets (§7.17)");
+        if (lex.tok == T_LCURLY)
+            Error(cat(word, " is followed by the condition every ",
+                      ensures ? "return establishes" : "call meets", section));
         // The body's `{` follows the clause, as it does an if's condition.
         auto sub = Sub(true);
-        sf->clause = ParseExpr();
-        if (AtRequires())
-            Error("a function has one requires clause: join its conditions with && (§7.17)");
-        if (lex.tok == T_ASSIGN) Error("a requires clause compares with ==, not = (§7.17)");
-        if (lex.tok == T_ARROW) Error("a requires clause follows the function's results (§7.17)");
+        auto cond = ParseExpr();
+        if (lex.tok == T_IDENT && lex.attr == word)
+            Error(cat("a function has one ", word, " clause: join its conditions with &&", section));
+        if (lex.tok == T_ASSIGN) Error(cat(a, " compares with ==, not =", section));
+        if (lex.tok == T_ARROW) Error(cat(a, " follows the function's results", section));
+        return cond;
     }
 
     // The asserts that check sf's clause, ahead of its body's first statement.
     void RequireAtEntry(SFunction *sf) {
         vector<Node *> checks;
-        function<void(Node *)> conjunct = [&](Node *cond) {
-            if (auto b = Is<Binary>(cond); b && b->op == T_ANDAND) {
-                conjunct(b->left);
-                conjunct(b->right);
-                return;
-            }
+        EachConjunct(sf->clause, [&](Node *cond) {
             auto c = New<Call>(cond->line, New<Ident>(cond->line, "::assert", curns));
             c->args.push_back(cond);
             c->req = ast.NewRequirement({ sf, cond });
             checks.push_back(Finish(c, cond->end));
-        };
-        conjunct(sf->clause);
+        });
         auto &stmts = sf->body->stmts;
         stmts.insert(stmts.begin(), checks.begin(), checks.end());
         if (sf->body->brokenat >= 0) sf->body->brokenat += (int)checks.size();

@@ -341,6 +341,7 @@ inline Node *FnDecl::Clone1(Ast &ast) const {
     }
     for (auto &t : copy->rets) t = ast.CloneExpansionType(t);
     copy->body = CloneOrNull(ast, sf->body);
+    copy->promise = CloneOrNull(ast, sf->promise);
     return ast.New<FnDecl>(line, copy);
 }
 

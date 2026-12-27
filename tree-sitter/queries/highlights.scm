@@ -72,6 +72,7 @@
 (extern_member "pure" @keyword.modifier)
 (parameter "distinct" @keyword.modifier)
 (function_declaration "requires" @keyword.modifier)
+(function_declaration "ensures" @keyword.modifier)
 (for_expression "simd" @keyword.modifier)
 
 ; The queries of a const if condition, keywords there only.

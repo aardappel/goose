@@ -1687,8 +1687,11 @@ inline string TypeCheck::ConstStr(const Val &v) {
 
 // A conjunct of a `requires` clause (§7.17), checked as the condition it is:
 // a comparison of what the bounds analysis reads at every call (BCE::TermOf,
-// BCE::LenTermOf), so that a caller that keeps to it can be shown to.
-inline void TypeCheck::CheckRequirement(const Requirement *req, Node *cond) {
+// BCE::LenTermOf), so that a caller that keeps to it can be shown to. Or one
+// of the `ensures` clause of `promiser` (§7.18), which it reads at a return,
+// and again after every call: what it names is then the same at both.
+inline void TypeCheck::CheckRequirement(const Requirement *req, Node *cond,
+                                        const FnSpec *promiser) {
     auto refuse = [&](Node *n, string_view what) {
         dumpwritten = true;
         string text;
@@ -1696,19 +1699,43 @@ inline void TypeCheck::CheckRequirement(const Requirement *req, Node *cond) {
         dumpwritten = false;
         if (text.starts_with("(") && text.ends_with(")")) text = text.substr(1, text.size() - 2);
         if (auto nl = text.find('\n'); nl != string::npos) text = cat(text.substr(0, nl), " …");
-        Error(n, cat("fn ", req->sf->qname, "'s requires clause: `", text, "` is ", what,
+        Error(n, cat("fn ", req->sf->qname, "'s ", promiser ? "ensures" : "requires", " clause: `",
+                     text, "` is ", what,
                      "; a clause is comparisons of integer variables, constants and array "
-                     "lengths, joined by && (§7.17): assert any other condition in the body"));
+                     "lengths, joined by && ",
+                     promiser ? "(§7.18)" : "(§7.17): assert any other condition in the body"));
     };
     auto arrays = [&](Node *n) {
         for (; !Is<Ident>(n); n = Is<Dot>(n)->obj)
             if (auto d = Is<Dot>(n); !d || !d->IsField()) return false;
         return true;
     };
+    auto isresult = [&](const VarDef *v) {
+        return promiser && find(promiser->results.begin(), promiser->results.end(), v) !=
+                               promiser->results.end();
+    };
+    // Refuses n where a caller cannot name what it reads once the call has
+    // returned: an integer variable, or the length of what `n` is.
+    auto lasting = [&](Node *n, Node *read, string_view of) {
+        if (!promiser) return;
+        auto inner = n;
+        while (auto d = Is<Dot>(inner)) inner = d->obj;
+        auto v = Is<Ident>(inner)->vdef;
+        if (!v) return;
+        if (isresult(v) && inner != n) refuse(read, cat(of, "a field of a result"));
+        if (!v->isparam || v->ownerspec != promiser) return;
+        if (v->isvar)
+            refuse(read, cat(of, "a var parameter, which its body may assign"));
+        if (inner != n && v->type->kind != TY_REF)
+            refuse(read, cat(of, "a field of a parameter passed by value, which is the body's own"));
+        if (v->type->kind == TY_ARRAY && v->type->arr->akind != A_FIXED)
+            refuse(read, cat(of, "an array passed by value, which is the body's own"));
+    };
     function<void(Node *)> operand = [&](Node *n) {
         if (auto d = Is<Dot>(n)) {
             if (d->member == B_LEN) {
                 if (!arrays(d->obj)) refuse(n, "not the length of a variable or a field of one");
+                lasting(d->obj, n, "the length of ");
                 return;
             }
             if (d->member == B_CAP) refuse(n, "a capacity");
@@ -1718,6 +1745,7 @@ inline void TypeCheck::CheckRequirement(const Requirement *req, Node *cond) {
         if (auto id = Is<Ident>(n)) {
             if (id->vdef && id->vdef->type && id->vdef->type->kind == TY_REF)
                 refuse(n, "read through a reference");
+            lasting(n, n, "");
             return;
         }
         if (auto u = Is<Unary>(n); u && u->op == T_MINUS) return operand(u->child);

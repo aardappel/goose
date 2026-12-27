@@ -316,7 +316,7 @@ fn rand_u64(r: rng&) -> u64 {
 // does not divide 2^64; x is drawn again while it is below 2^64 % n, which
 // leaves an equal count of each result. That bound is under n, so it is
 // worked out only for an x below n, and every x kept gives x % n, as before.
-fn rand_int(r: rng&, n: i64) -> i64 requires n > 0 {
+fn rand_int(r: rng&, n: i64) -> x: i64 requires n > 0 ensures 0 <= x && x < n {
     let m = n as u64;
     var x = rand_u64(r);
     if x < m {
@@ -328,7 +328,9 @@ fn rand_int(r: rng&, n: i64) -> i64 requires n > 0 {
 
 // Uniform in [0, size), or [lo, lo + size), size > 0; the range has to fit
 // in i64. A size, not an end, so a range is never empty by an off-by-one.
-fn rand_range(r: rng&, size: i64) -> i64 requires size > 0 { rand_int(r, size) }
+fn rand_range(r: rng&, size: i64) -> x: i64 requires size > 0 ensures 0 <= x && x < size {
+    rand_int(r, size)
+}
 fn rand_range(r: rng&, lo: i64, size: i64) -> i64 requires size > 0 {
     return lo + rand_int(r, size);
 }
@@ -411,14 +413,14 @@ fn find<T, F>(xs: T[:]) -> T? {
     return null;
 }
 
-fn find_index<T, F>(xs: const T[:]) -> i64 {
+fn find_index<T, F>(xs: const T[:]) -> at: i64 ensures -1 <= at && at < xs.len {
     for &x, i in xs { if F(x) { return i; } }
     return -1;
 }
 
 // The first i with xs[i] == v, -1 if none. (`index_of` is the builtin that
 // turns an element reference into its index.)
-fn position<T>(xs: const T[:], v: T) -> i64 {
+fn position<T>(xs: const T[:], v: T) -> at: i64 ensures -1 <= at && at < xs.len {
     for &x, i in xs { if x == v { return i; } }
     return -1;
 }
@@ -437,7 +439,7 @@ fn all<T, F>(xs: const T[:]) -> bool {
     return true;
 }
 
-fn count<T, F>(xs: const T[:]) -> i64 {
+fn count<T, F>(xs: const T[:]) -> n: i64 ensures 0 <= n && n <= xs.len {
     var n = 0;
     for &x in xs { if F(x) { n += 1; } }
     return n;
@@ -465,7 +467,7 @@ fn max<T, F>(xs: const T[:]) -> T requires xs.len > 0 {
 }
 
 // The index of the element with the smallest / largest key F(x); -1 if empty.
-fn min_by<T, F>(xs: const T[:]) -> i64 {
+fn min_by<T, F>(xs: const T[:]) -> at: i64 ensures -1 <= at && at < xs.len {
     if xs.len == 0 { return -1; }
     var best = 0;
     var bk = F(&xs[0]);
@@ -475,7 +477,7 @@ fn min_by<T, F>(xs: const T[:]) -> i64 {
     }
     return best;
 }
-fn max_by<T, F>(xs: const T[:]) -> i64 {
+fn max_by<T, F>(xs: const T[:]) -> at: i64 ensures -1 <= at && at < xs.len {
     if xs.len == 0 { return -1; }
     var best = 0;
     var bk = F(&xs[0]);
@@ -491,7 +493,7 @@ fn last<T>(xs: T[:]) -> T& requires xs.len > 0 {
 }
 
 // The first i with !F(xs[i]), where F holds on a prefix of xs.
-fn lower_bound<T, F>(xs: const T[:]) -> i64 {
+fn lower_bound<T, F>(xs: const T[:]) -> at: i64 ensures 0 <= at && at <= xs.len {
     var lo = 0;
     var hi = xs.len;
     while lo < hi {
@@ -503,10 +505,12 @@ fn lower_bound<T, F>(xs: const T[:]) -> i64 {
 
 // xs sorted by < (or by F(a, b), "a goes before b"): the position of v (or
 // where it would go), and whether it is there.
-fn binary_search<T>(xs: T[:], v: T) -> i64, bool {
+fn binary_search<T>(xs: T[:], v: T) -> at: i64, found: bool ensures 0 <= at && at <= xs.len {
     return binary_search(xs, v) { a, b => a < b };
 }
-fn binary_search<T, F>(xs: T[:], v: T) -> i64, bool {
+fn binary_search<T, F>(xs: T[:], v: T) -> at: i64, found: bool
+    ensures 0 <= at && at <= xs.len
+{
     var lo = 0;
     var hi = xs.len;
     while lo < hi {
@@ -517,7 +521,7 @@ fn binary_search<T, F>(xs: T[:], v: T) -> i64, bool {
 }
 
 // The first / last occurrence of a subsequence, -1 if none.
-fn find<T>(xs: T[:], sub: T[:]) -> i64 {
+fn find<T>(xs: T[:], sub: T[:]) -> at: i64 ensures -1 <= at && at <= xs.len {
     if sub.len == 0 { return 0; }
     var i = 0;
     while i + sub.len <= xs.len {
@@ -526,7 +530,7 @@ fn find<T>(xs: T[:], sub: T[:]) -> i64 {
     }
     return -1;
 }
-fn rfind<T>(xs: T[:], sub: T[:]) -> i64 {
+fn rfind<T>(xs: T[:], sub: T[:]) -> at: i64 ensures -1 <= at && at <= xs.len {
     if sub.len == 0 { return xs.len; }
     if sub.len > xs.len { return -1; }
     var i = xs.len - sub.len;
@@ -626,7 +630,7 @@ fn map<T, F>(xs: const T[:]) {
     return out;
 }
 
-fn filter<T, F>(xs: const T[:]) -> T[>..] {
+fn filter<T, F>(xs: const T[:]) -> kept: T[>..] ensures kept.len <= xs.len {
     var out: T[>..] = [];
     for &x in xs { if F(x) { out.push(copy(x)); } }
     return out;
@@ -717,7 +721,7 @@ fn sort_insertion<T, F>(v: T[:]) {
 // The length of the run v starts with: elements in order, or in strictly
 // descending order, which are reversed in place so that they are in order
 // too. Reversing a strictly descending run keeps a stable sort stable.
-fn sort_run<T, F>(v: T[:]) -> i64 {
+fn sort_run<T, F>(v: T[:]) -> n: i64 ensures 0 <= n && n <= v.len {
     if v.len < 2 { return v.len; }
     var e = 2;
     if F(v[1], v[0]) {
@@ -765,7 +769,7 @@ fn sort_pivot<T, F>(v: T[:]) -> i64 {
 // returns how many there are; v[0] is the pivot and stays. Every step swaps
 // and advances the boundary by the comparison's outcome, so the loop has no
 // branch on the data (a branchless Lomuto partition).
-fn sort_partition<T, F>(v: T[:]) -> i64 {
+fn sort_partition<T, F>(v: T[:]) -> n: i64 ensures 0 <= n && n < v.len {
     let p: T = v[0];
     var lt = 1;
     for i in 1..v.len {
@@ -1371,7 +1375,7 @@ fn format_flt_mul(limbs: u64[>..]&, f: u64) {
 
 // The value of digit c in base, with letters of either case from 10; -1 if
 // c is not a digit below base.
-fn parse_digit(c: u8, base: i64) -> i64 {
+fn parse_digit(c: u8, base: i64) -> digit: i64 ensures -1 <= digit && digit < 36 {
     let x = c as i64;
     var d = -1;
     if x >= '0' && x <= '9' { d = x - '0'; }
@@ -1530,7 +1534,7 @@ fn parse_flt(s: u8[:]) -> f64, bool {
 }
 
 // Bytewise lexicographic: -1, 0, 1.
-fn compare(a: u8[:], b: u8[:]) -> i64 {
+fn compare(a: u8[:], b: u8[:]) -> order: i64 ensures -1 <= order && order <= 1 {
     let n = min(a.len, b.len);
     for i in n {
         if a[i] < b[i] { return -1; }
@@ -1556,30 +1560,31 @@ fn ascii::is_alnum(c: u8) -> bool { is_digit(c) || is_alpha(c) }
 
 // The value of a hexadecimal digit, either case: 0 to 15, -1 for any other
 // byte.
-fn ascii::hex_value(c: u8) -> i64 {
-    if c - '0' < 10 { return c - '0'; }
-    let lower = c | 32;
-    if lower - 'a' < 6 { return lower - 'a' + 10; }
+fn ascii::hex_value(c: u8) -> digit: i64 ensures -1 <= digit && digit < 16 {
+    let decimal = c - '0';
+    if decimal < 10 { return decimal; }
+    let letter = (c | 32) - 'a';
+    if letter < 6 { return letter + 10; }
     return -1;
 }
 
 // ASCII whitespace trimmed: a sub-slice of s, no copy.
-fn trim_start(s: u8[:]) -> u8[:] {
+fn trim_start(s: u8[:]) -> rest: u8[:] ensures rest.len <= s.len {
     var i = 0;
     while i < s.len && is_space(s[i]) { i += 1; }
     return s[i..];
 }
-fn trim_end(s: u8[:]) -> u8[:] {
+fn trim_end(s: u8[:]) -> rest: u8[:] ensures rest.len <= s.len {
     var e = s.len;
     while e > 0 && is_space(s[e - 1]) { e -= 1; }
     return s[..e];
 }
-fn trim(s: u8[:]) -> u8[:] { trim_end(trim_start(s)) }
+fn trim(s: u8[:]) -> rest: u8[:] ensures rest.len <= s.len { trim_end(trim_start(s)) }
 
 // The parts between separators, as slices into s; empty parts are kept. The
 // parts are read-only views, so the same function serves a literal and a
 // buffer alike (§9.5).
-fn split(s: u8[:], sep: u8) -> const u8[:][>..] {
+fn split(s: u8[:], sep: u8) -> parts: const u8[:][>..] ensures parts.len > 0 {
     var out: const u8[:][>..] = [];
     var start = 0;
     for c, i in s {
@@ -1593,7 +1598,7 @@ fn split(s: u8[:], sep: u8) -> const u8[:][>..] {
 }
 // A separator of several bytes, matched from the left, so occurrences never
 // overlap; an empty one leaves s whole.
-fn split(s: u8[:], sep: u8[:]) -> const u8[:][>..] {
+fn split(s: u8[:], sep: u8[:]) -> parts: const u8[:][>..] ensures parts.len > 0 {
     var out: const u8[:][>..] = [];
     if sep.len == 0 {
         out.push(s);

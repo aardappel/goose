@@ -22,7 +22,7 @@ struct Occurrence {
         IDENT, DOT, TYPE, INIT, STORAGE,            // Uses: a name, a member, a type name, a literal's field,
                                                     // the global array an `in` or `upto` type names.
         FN, STRUCT, ENUM, ALIAS, GLOBAL, LOCAL,     // Declarations.
-        FIELD, VARIANT, PARAM, GENERIC, BINDER      // Parts of declarations, and the bindings of loops, arms and blocks.
+        FIELD, VARIANT, PARAM, RESULT, GENERIC, BINDER      // Parts of declarations, and the bindings of loops, arms and blocks.
     };
     Kind kind = IDENT;
     size_t start = 0, len = 0;      // In the file's text.
@@ -31,7 +31,7 @@ struct Occurrence {
                                     // LOCAL: the VarDecl. BINDER: the ForLoop, MatchExpr or FunVal.
     const Call *call = nullptr;     // IDENT, DOT: the source Call whose callee this is.
     TypeExpr *type = nullptr;       // TYPE. STORAGE: the TY_REF or TY_INT.
-    SFunction *sf = nullptr;        // FN, PARAM
+    SFunction *sf = nullptr;        // FN, PARAM, RESULT
     SStruct *st = nullptr;          // STRUCT
     SEnum *en = nullptr;            // ENUM, VARIANT
     SAlias *al = nullptr;           // ALIAS
@@ -39,7 +39,7 @@ struct Occurrence {
     const SVariant *variant = nullptr;      // VARIANT
     const Param *param = nullptr;   // PARAM
     const GenericParam *generic = nullptr;  // GENERIC
-    int index = 0;                  // GLOBAL, LOCAL: which name. INIT: which initializer. BINDER: 0
+    int index = 0;                  // GLOBAL, LOCAL, RESULT: which name. INIT: which initializer. BINDER: 0
                                     // the loop variable, 1 its index; a match arm's number; a
                                     // block parameter's number. STORAGE: 0 the global, 1 the field
                                     // of it that is the array (`u32 in world.items`).
@@ -280,6 +280,13 @@ struct Analysis {
                 po.param = &p;
                 po.isvar = p.isvar;
                 at(po, p.line, p.name);
+            }
+            for (size_t i = 0; i < sf->retnames.size(); i++) {
+                if (sf->retnames[i].name.empty()) continue;
+                auto ro = decl(Occurrence::RESULT);
+                ro.sf = sf;
+                ro.index = (int)i;
+                at(ro, sf->retnames[i].line, sf->retnames[i].name);
             }
         }
         for (auto st : a.structs) {
@@ -531,6 +538,7 @@ struct Analysis {
         };
         for (auto sf : sourcefunctions) {
             if (sf->body) visit(sf->body, nullptr);
+            visit(sf->promise, nullptr);
             for (auto &p : sf->params) if (p.defaultval) visit(p.defaultval, nullptr);
         }
         for (auto st : a.structs) if (!st->coro)
@@ -630,7 +638,11 @@ struct Analysis {
             }
             n->Children(mark);
         };
-        for (auto sp : a.fnspecs) if (sp->body) mark(sp->body);
+        auto markspec = [&](FnSpec *sp) {
+            if (sp->body) mark(sp->body);
+            for (auto &p : sp->promises) mark(p.cond);
+        };
+        for (auto sp : a.fnspecs) markspec(sp);
         for (auto g : a.globals) {
             for (auto init : g->inits) mark(init);
             for (size_t i = 0; i < g->defs.size() && i < g->names.size(); i++) {
@@ -648,7 +660,7 @@ struct Analysis {
         for (auto sp : a.exemplarspecs) {
             auto own = false;
             for (auto sf = sp->sf; sf && !own; sf = sf->outer) own = sf == sp->exemplar;
-            if (own && sp->body) mark(sp->body);
+            if (own) markspec(sp);
         }
         // Capture integer literal spellings and bool/string literal constants
         // here: TypeCheckProgram has finished (VarDef::refwrite is final) and

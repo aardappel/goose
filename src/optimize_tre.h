@@ -355,7 +355,7 @@ struct TailRecursion {
             facts[p].writes++;
         }
         auto checks = CopyReqs();
-        o.RequireAt(checks, tl.call->line, tl.call->ValueArgNodes());
+        o.RequireAt(checks, tl.call, tl.call->ValueArgNodes());
         b->stmts.insert(b->stmts.end(), checks.begin(), checks.end());
         auto cont = ast.New<Continue>(ln);
         cont->exprtype = ast.voidtype;

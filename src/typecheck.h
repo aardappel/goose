@@ -2667,7 +2667,7 @@ struct TypeCheck {
     bool FitsPlain(Val &v, TypeExpr *dt);
     static string ConstStr(const Val &v);
     Val CheckCond(Node *&n);
-    void CheckRequirement(const Requirement *req, Node *cond);
+    void CheckRequirement(const Requirement *req, Node *cond, const FnSpec *promiser = nullptr);
     bool TestOptIndex(Node *&n, const Val &v);
     string OptIndexWhy(Node *at, TypeExpr *t);
     [[noreturn]] void OptIndexError(Node *at, TypeExpr *t) { Error(at, OptIndexWhy(at, t)); }
@@ -3081,6 +3081,7 @@ struct TypeCheck {
     int EnvReach(const MatchInfo &mi);
     void CheckSpecBody(FnSpec *spec, vector<Val> *argvals, Line callline, Call *call = nullptr);
     void RecordReturn(FnSpec *tspec, vector<Val> &vals, Node *at);
+    void CheckPromise(FnSpec *spec);
     void NamedResultCopyWarning(FnSpec *spec);
     Val RetAltVal(FnSpec *spec, const RootAlt &alt, vector<Val> &argvals, TypeExpr *t, Node *at,
                   bool stored = false);

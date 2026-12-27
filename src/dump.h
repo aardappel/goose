@@ -810,6 +810,7 @@ inline void FnDecl::Dump(string &s, int ind) const {
         s += " -> ";
         for (size_t i = 0; i < sf->rets.size(); i++) {
             if (i) s += ", ";
+            if (auto name = sf->ResultNameOf(i); !name.empty()) Append(s, name, ": ");
             sf->rets[i]->Dump(s);
         }
     }
@@ -824,6 +825,10 @@ inline void FnDecl::Dump(string &s, int ind) const {
     if (sf->clause) {
         s += " requires ";
         DumpOperand(s, sf->clause, ind);
+    }
+    if (sf->promise) {
+        s += " ensures ";
+        DumpOperand(s, sf->promise, ind);
     }
     if (sf->isextern) {
         if (sf->cname != sf->name) { s += " = "; EscapeString(s, sf->cname, '"'); }

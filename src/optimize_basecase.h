@@ -305,7 +305,7 @@ struct BaseCaseInliner {
         auto vt = c->exprtype ? c->exprtype : ast.voidtype;
         auto blk = ast.New<Block>(c->line);
         for (auto r : basereqs) blk->stmts.push_back(inl.Cp(r));
-        o.RequireAt(blk->stmts, c->line, argnodes);
+        o.RequireAt(blk->stmts, c, argnodes);
         o.OptBlock(blk);
         auto cond = o.Opt(inl.Cp(basecond));
         auto arm = [&](Node *v) {
@@ -320,7 +320,7 @@ struct BaseCaseInliner {
             // the bindings if there are any.
             auto leaf = arm(nullptr);
             for (auto st : basestmts) leaf->stmts.push_back(inl.Cp(st));
-            o.RequireAt(leaf->stmts, c->line, argnodes);
+            o.RequireAt(leaf->stmts, c, argnodes);
             if (baseexpr) leaf->tail = inl.Cp(baseexpr);
             auto around = decls.empty() ? 0 : 1;
             o.depth += around;

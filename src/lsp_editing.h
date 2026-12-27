@@ -79,6 +79,7 @@ inline TypeExpr *ValueTypeOf(const Located &loc, const Occurrence &occ) {
             return g ? g->type : nullptr;
         }
         case Occurrence::FN:    return occ.sf->rets.empty() ? nullptr : occ.sf->rets[0];
+        case Occurrence::RESULT: return occ.sf->rets[(size_t)occ.index];
         case Occurrence::PARAM: {
             if (occ.param->type) return occ.param->type;
             auto idx = (size_t)(occ.param - occ.sf->params.data());

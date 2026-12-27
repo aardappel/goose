@@ -12,10 +12,13 @@ whole-struct stores through element references, pops under a length
 guard, indices bounded by compound assignments, indices read out of const
 tables, assertions with short-circuited divisors, guards kept across helpers
 that grow, shrink or replace an array of a struct or two arrays that may be
-one, counted pushes of values that change arrays themselves), each with random off-by-one
+one, counted pushes of values that change arrays themselves, what a loop that
+counts and collects leaves behind), each with random off-by-one
 mutations that make some of them unsafe. A quarter of the programs instead
 index global arrays with ids typed by them (`named`), through references that
-may be the array named, another one, or either. Every program runs through the JIT
+may be the array named, another one, or either. Another part has functions with
+random `ensures` clauses (`promises`), of which those that the compiler proves are
+kept, and asserts them wherever the function is called. Every program runs through the JIT
 with the pass on and off; a check the pass wrongly elides turns an abort into
 a read past the end, so the two runs differ. Where the pass finds that a check
 can only fail it is an error, and the other run has to abort or not get to
@@ -27,6 +30,7 @@ that line. Programs that differ are kept.
 import argparse
 import os
 import random
+import re
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -45,6 +49,8 @@ def shape(r, a, n):
     kind = r.randint(0, 26)
     if r.random() < 0.25:
         return helpers(r, a, n, k)
+    if r.random() < 0.15:
+        return tally(r, a, n)
     if kind == 0:   # two indices towards each other
         return [f"var {i} = {max(0, off)};", f"var {j} = {a}.len - {1 - off2 if off2 <= 1 else 0};",
                 f"while {i} {pick('<', '<', '<=')} {j} {{",
@@ -180,6 +186,53 @@ def shape(r, a, n):
             f"        if {s} > {i} {{ acc += {a}[{s} - 1]; }}",
             f"        acc += {a}[min({i} + {w}{' + 1' if off == 1 else ''}, {a}.len - 1)];",
             f"        {i} += 2 * {w};", "    }", f"    {w} *= 2;", "}"]
+
+
+def tally(r, a, n):
+    """A `for` loop that counts and collects, and what is guessed of both after it."""
+    def pick(*xs):
+        return r.choice(xs)
+    c, out, i, x = f"c{n}", f"out{n}", f"i{n}", f"x{n}"
+    start = pick(0, 0, 0, 1, 3, -2)
+    kind = pick("i64", "i64", "i64", "i32", "i8", "u8")
+    before = pick(0, 0, 1, 2)
+    fast = kind in ("i8", "u8") and r.random() < 0.3   # starts so far up that it wraps
+    if fast:
+        start = {"i8": 124, "u8": 252}[kind]
+    elif kind == "u8":
+        start = max(start, 0)
+    push_again = f"{out}.push(7);"
+    step = [f"{c}++;", f"{c} += 1;", f"{c} += if {x} > 3 {{ 1 }} else {{ 0 }};", f"if {x} > {r.randint(0, 9)} {{ {c}++; }}"]
+    push = [f"{out}.push({x});", f"if {x} > {r.randint(0, 9)} {{ {out}.push({i}); }}",
+            f"if {x} > {r.randint(0, 9)} {{ {out}.push({i}); }} else {{ {out}.push(0); {pick('', push_again)} }}",
+            f"{out}.push(block {{ {pick('', push_again)} {x} }});",
+            f"match {x} % 3 {{ 0 => {{ {out}.push(0); }}, 1 => {{ {out}.push(1); {c}++; }}, _ => {{}} }}"]
+    grow = f"if own{n}.len < 14 {{ own{n}.{pick('push(1)', 'push(1)', 'pop()')}; }}"
+    other = [grow, grow, f"if {x} == {r.randint(0, 9)} {{ continue; }}", f"if {x} == {r.randint(0, 9)} {{ break; }}",
+             f"acc += {x};", f"if {out}.len > 0 {{ acc += {out}[{out}.len - 1]; }}",
+             f"if {out}.len > {r.randint(0, 4)} {{ {out}.pop(); }}", f"{out}.append({a}[..min(2, {a}.len)]);",
+             f"for j in {r.randint(0, 2)} {{ {pick(step[0], push[0])} }}", f"{c} = {pick(0, start)};", f"{c}--;",
+             f"if {x} > 8 {{ {out}.clear(); }}", f"defer {{ {pick(step[0], push[0])} }}"]
+    body = r.sample(step, pick(0, 1, 1, 2)) + r.sample(push, pick(0, 1, 1, 2)) + \
+        r.sample(other, pick(0, 0, 0, 1, 1, 2))
+    r.shuffle(body)
+    lo, hi = pick(0, 0, 1, 2), f"min({r.randint(0, 12)}, {a}.len)"
+    head, times = pick((f"for {x}, {i} in {a} {{", f"{a}.len"), (f"for {x}, {i} in {a} {{", f"{a}.len"),
+                       (f"for {i} in {a}.len {{ let {x} = {a}[{i}];", f"{a}.len"),
+                       (f"for {i} in {lo}..{hi} {{ let {x} = {a}[{i}];", f"max(0, {hi} - {lo})"),
+                       (f"for {i} in {lo}..{hi} {{ let {x} = {a}[{i}];", hi),
+                       (f"for {x}, {i} in own{n} {{", f"own{n}.len"), (f"for {x}, {i} in own{n} {{", f"own{n}.len"),
+                       (f"for {i} in {a}.len - 4 {{ let {x} = {a}[{i}];", f"{a}.len - 4"),
+                       (f"for {i} in 5 {{ let {x} = {i} * 2;", "5"))
+    off = pick(0, 0, 0, 0, -1, 1)
+    guesses = [f"assert({c} as i64 <= {start} + {times} + {off});", f"assert({c} as i64 >= {start} + {off});",
+               f"assert({out}.len <= {before} + {times} + {off});", f"assert({out}.len == {before} + {times} + {off});",
+               f"assert({out}.len >= {before} + {off});", f"if {c} > 0 {{\n acc += {a}[{c} - 1]; }}",
+               f"if {out}.len > 0 {{\n acc += {a}[{out}.len - {pick(1, 1, 2)}]; }}"]
+    return [f"var {c}: {kind} = {start};",
+            f"var {out}: i64[>..<] = [{', '.join('0' * before)}];",
+            f"var own{n}: i64[>..<] = [];", f"own{n}.append({a});", head,
+            *("    " + l for l in body), "}", *r.sample(guesses, pick(1, 2, 3)), f"acc += {out}.len + {c};"]
 
 
 def helpers(r, a, n, k):
@@ -343,9 +396,178 @@ def named(r):
     return "\n".join(lines + ["    }", "}"]) + "\n"
 
 
-def program(seed):
-    if random.Random(seed * 104729 + 7).random() < 0.25:
+def promises(r, dropped):
+    """Functions that promise relations between their results, the lengths of
+    what they are passed and constants, whose callers assert each of them.
+    `dropped` has the (function, condition) pairs the compiler did not prove."""
+    def pick(*xs):
+        return r.choice(xs)
+    nfn = r.randint(2, 4)
+    kinds = [pick("", "i", "i", "i", "ii", "s", "v", "a", "ai") for _ in range(nfn)]
+    results = {"": [], "i": ["r"], "ii": ["r", "q"], "s": ["r.len"], "v": ["r.len"], "a": ["r.len"],
+               "ai": ["r.len", "q"]}
+    lens = ["xs.len", "ys.len", "s.len", "w.a.len", "w.b.len"]
+    clauses = []
+
+    def relation(kind):
+        x = pick(*(results[kind] * 4), *lens, "n") if results[kind] else pick(*lens)
+        y = pick(*lens, "n", str(r.randint(0, 4)), str(r.randint(0, 4)))
+        if r.random() < 0.1:
+            y = f"n % {pick(*lens)}"   # Of what may well be zero.
+        off = pick("", "", "", " + 1", " - 1")
+        return f"{x} {pick('<', '<=', '<=', '==', '==', '>=', '>=', '>', '!=')} {y}{off}"
+
+    for f in range(nfn):
+        cs = []
+        for _ in range(r.randint(9, 16)):
+            c = relation(kinds[f])
+            if c not in cs and (f"f{f}", c.replace(" ", "")) not in dropped:
+                cs.append(c)
+        clauses.append(cs)
+    requires = [" && ".join(relation("") for _ in range(r.randint(1, 2))) if r.random() < 0.3 else ""
+                for _ in range(nfn)]
+    unique = iter(range(1000))
+
+    def call(g, arrays, slices, ints, fuel, again=False):
+        """Statements that call function g and assert what it promises. A
+        recursion, `again`, passes the same storage on (§7.8)."""
+        n = next(unique)
+        x, y = ("xs", "ys") if again else (pick(*arrays), pick(*arrays))
+        w = "w" if again else pick("w", "w", "w", "v")
+        num = pick(*ints)
+        sl, slen = pick(*slices)
+        out = [f"let n{n} = {num};", f"let l{n} = {slen};"]
+        if sl.endswith("k]"):
+            sl = sl.replace("k]", f"l{n}]")
+        # An argument that changes what another one names. What it passes for n
+        # is its own result, which no assert here can name.
+        moving = f"grown({pick(x, y, *([sl] if sl == 'sa' else []))})" if not again and r.random() < 0.15 else None
+        t = {"": "", "ii": f"let t{n}, o{n} = ", "ai": f"let t{n}, o{n} = "}.get(kinds[g], f"let t{n} = ")
+        out.append(f"{t}f{g}({x}, {y}, {sl}, {moving or pick(num, f'n{n}')}, {w}, {fuel});")
+        names = {"xs.len": f"{x}.len", "ys.len": f"{y}.len", "s.len": f"l{n}", "n": f"n{n}",
+                 "w.a.len": f"{w}.a.len", "w.b.len": f"{w}.b.len", "r": f"t{n}", "q": f"o{n}",
+                 "r.len": f"t{n}.len"}
+        guess = [relation(kinds[g])] if r.random() < 0.3 else []   # Which may well fail.
+        for c in clauses[g] + guess:
+            if not (moving and "n" in c.split(" ")):
+                out.append(f"assert({' '.join(names.get(p, p) for p in c.split(' '))});")
+        if kinds[g] in ("i", "ii"):
+            out.append(f"if t{n} > 0 && t{n} <= {x}.len {{ acc += {x}[t{n} - 1]; }}")
+            ints = ints + [f"t{n}"]
+        elif kinds[g]:
+            out.append(f"for e in t{n} {{ acc += e; }}")
+            if kinds[g] == "v":   # Nor may a recursion have it in scope.
+                return ["{"] + ["    " + l for l in out] + ["}"], ints
+            ints = ints + [f"t{n}.len"]
+        return out, ints
+
+    def value(kind, ints, depth=0):
+        """An expression of a function's result."""
+        if kind == "s":
+            leaf = pick("s", "s", "s[..min(s.len, 2)]", "s[s.len / 2..]", "s[..s.len / 2]")
+        elif kind == "v":
+            return "out"
+        elif kind == "a":
+            leaf = pick("xs", "xs", "ys")
+        else:
+            leaf = pick(*ints, *lens, "xs.len - 1", "min(n, xs.len)", "max(n, 0)", str(r.randint(0, 4)))
+        if depth < 2 and r.random() < 0.4:
+            a, b = value(kind, ints, depth + 1), value(kind, ints, depth + 1)
+            c = f"{pick(*ints, *lens)} {pick('<', '<=', '>', '==')} {pick(*ints, *lens, '2')}"
+            if r.random() < 0.2:
+                return f"match m {{ 0 => {a}, _ => {b} }}"
+            return f"if {c} {{ {a} }} else {{ {b} }}"
+        return leaf
+
+    def ret(kind, ints):
+        if not kind:
+            return "return;"
+        if kind == "ii":
+            return f"return {value('i', ints)}, {value('i', ints)};"
+        if kind == "ai":    # The second value may resize what the first one names.
+            q = value("i", ints)
+            if r.random() < 0.5:
+                q = f"block {{ {pick('xs', 'ys', 'w.a')}.{pick('push(1)', 'clear()')}; {q} }}"
+            return f"return {value('a', ints)}, {q};"
+        return f"return {value(kind, ints)};"
+
+    def body(f):
+        kind, ints, out = kinds[f], ["n", "n", "m"], []
+        if kind == "v":
+            out.append("var out: i64[>..] = [];")
+        for _ in range(r.randint(2, 6)):
+            x = pick("xs", "xs", "ys", "w.a", "w.b", *(["out"] * 6 if kind == "v" else []))
+            what = r.randint(0, 14)
+            if what <= 1:
+                out.append(f"{x}.push(n);")
+            elif what == 2:
+                out.append(f"if {x}.len > {r.randint(0, 2)} {{ {x}.pop(); }}")
+            elif what == 3:
+                out.append(f"{x}.clear();")
+            elif what == 4:
+                out.append(f"{x}.resize({pick('1', '2', '3', 's.len', 'max(n, 0)', 'xs.len')}, 0);")
+            elif what == 5:
+                out.append(f"for i in {pick('2', '3', 's.len', 'n')} {{ {x}.push(i); }}")
+            elif what == 6 and x != "out":
+                out.append(f"defer {{ {pick(f'{x}.push(1);', f'if {x}.len > 1 {{ {x}.pop(); }}')} }}")
+            elif what == 7:
+                out.append(f"if {pick(*ints, *lens)} {pick('<', '>', '==')} {pick(*ints, '1', '2')} "
+                           f"{{ {ret(kind, ints)} }}")
+            elif what == 8:
+                out.append(f"assert({pick(*ints, *lens)} {pick('<=', '>=')} {pick(*ints, '0', '1', '3')});")
+            elif what == 9 and kind != "v":
+                out.append("if m > 0 {")
+                out += ["    " + l for l in call(f, [], [("s", "s.len")], ints, "m - 1", True)[0]]
+                out.append("}")
+            elif what == 10:    # A counter which exists only where x has an element.
+                c = f"c{next(unique)}"
+                out += [f"for i in {pick('2', 'm', 's.len')} {{", f"    if {x}.len > {pick('0', '0', '1', 'n')} {{",
+                        f"        var {c} = 0;", f"        if {c} + 1 < {x}.len {{ {c}++; }}",
+                        f"        acc += {x}[{c}];", "    }", "}"]
+            elif what == 11:    # Left on its first iteration, if it has one.
+                c = f"c{next(unique)}"
+                leave = pick("break;", "break;", ret(kind, ints))
+                out += [f"var {c} = 0;", f"while {c} < {pick(x + '.len', x + '.len', 's.len', 'n')} {{",
+                        f"    if {pick(f'{c} == 0', f'{x}.len == {x}.len', f'{c} < {x}.len')} {{ {leave} }}",
+                        f"    {c}++;", "}"]
+            elif f + 1 < nfn:
+                lines, ints = call(r.randint(f + 1, nfn - 1), ["xs", "ys", "w.a", "w.b"],
+                                   [("s", "s.len"), ("s[..k]", "s.len / 2"), ("sa", "sa.len")], ints, "m")
+                out += lines
+        return out + ([ret(kind, ints)] if kind or r.random() < 0.3 else [])
+
+    types = {"": "", "i": "-> r: i64 ", "ii": "-> r: i64, q: i64 ", "s": "-> r: i64[:] ",
+             "v": "-> r: i64[>..] ", "a": "-> r: i64[>..]& ", "ai": "-> r: i64[>..]&, q: i64 "}
+    lines = ["import std;", "root struct W { a: i64[>..], b: i64[>..] }", "var acc = 0;",
+             "var v = W { a: [1, 2], b: [3] };", "var pg: i64[>..] = [4, 5];", "var sa: i64[>..] = [6];",
+             "fn grown(xs: i64[>..]&) -> n: i64 ensures n == xs.len { xs.push(1); xs.len }"]
+    for f in range(nfn):
+        code = body(f)
+        clause = f"requires {requires[f]} " if requires[f] else ""
+        clause += "ensures " + " && ".join(clauses[f]) + " " if clauses[f] else ""
+        lines += [f"{'recursive ' if any(f'f{f}(' in l for l in code) else pick('', '', 'inline ')}"
+                  f"fn f{f}(xs: i64[>..]&, ys: i64[>..]&, s: i64[:], n: i64, w: W&, m: i64) "
+                  f"{types[kinds[f]]}{clause}{{"] + ["    " + l for l in code] + ["}"]
+    lines += ["fn main() {", "    var w = W { a: [1, 2, 3], b: [] };", "    var pa: i64[>..] = [7, 8, 9];",
+              "    var pb: i64[>..] = [];", "    let base: i64[6] = [3, 1, 4, 1, 5, 9];",
+              f"    for k in {r.randint(1, 3)} {{"]
+    for _ in range(r.randint(1, 3)):
+        code, _ = call(r.randint(0, nfn - 1), ["pa", "pa", "pb", "w.a", "w.b", "v.a", "pg"],
+                       [("base", "base.len"), ("base[..k]", "k + 1"), ("base[..k]", "2"), ("sa", "sa.len")],
+                       ["k", "0", "2", "pa.len", "pb.len", "w.a.len"], pick("0", "1", "2"))
+        lines += ["        " + l for l in code] + ["        print(acc);"]
+    return "\n".join(lines + ["    }", "}"]) + "\n"
+
+
+UNPROVEN = re.compile(r"error: fn (\w+) ensures `([^`]*)`, which (?:is not proven|never holds)")
+
+
+def program(seed, dropped=frozenset()):
+    kind = random.Random(seed * 104729 + 7).random()
+    if kind < 0.25:
         return named(random.Random(seed))
+    if kind < 0.5:
+        return promises(random.Random(seed), dropped)
     r = random.Random(seed)
     tr = random.Random(seed * 7919 + 13)
     vmax = tr.choice([7, 7, 7, 8, 5, 3])
@@ -405,9 +627,15 @@ def main():
 
     def both(seed):
         path = out / f"f{seed}.goose"
-        path.write_text(program(seed), encoding="utf-8", newline="\n")
         level = ("-O2", "-O0", "-O1")[seed % 3]
-        return path, run(args.exe, path, False, level), run(args.exe, path, True, level)
+        dropped = set()
+        while True:
+            path.write_text(program(seed, dropped), encoding="utf-8", newline="\n")
+            on = run(args.exe, path, False, level)
+            unproven = {(m[1], m[2].replace(" ", "")) for l in (on[2] if on else ()) if (m := UNPROVEN.search(l))}
+            if not unproven - dropped:
+                return path, on, run(args.exe, path, True, level)
+            dropped |= unproven
 
     with ThreadPoolExecutor(args.jobs) as pool:
         results = list(pool.map(both, range(args.seed, args.seed + args.count)))

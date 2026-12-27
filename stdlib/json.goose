@@ -345,7 +345,7 @@ fn write_string(w: Writer&, s: const u8[:]) { json_detail::begin_value(w); forma
 fn is_space(c: u8) -> bool { c <= ' ' && (c == ' ' || c == '\n' || c == '\r' || c == '\t') }
 
 // The first position at or after pos that is not white space.
-fn skip_space(text: u8[:], pos: i64) -> i64 {
+fn skip_space(text: u8[:], pos: i64) -> next: i64 ensures next >= pos {
     var p = pos;
     while p < text.len && is_space(text[p]) { p++; }
     return p;
@@ -355,7 +355,7 @@ fn skip_space(text: u8[:], pos: i64) -> i64 {
 // the position of its closing quote, and whether it holds an escape. -1 if
 // it is unterminated or holds a raw control character. Escapes are passed
 // over unchecked: decode_string or valid_escapes checks them.
-fn scan_string(text: u8[:], at: i64) -> i64, bool {
+fn scan_string(text: u8[:], at: i64) -> end: i64, escaped: bool ensures -1 <= end && end < text.len {
     guard at >= 0 else { return -1, false; }
     var pos = at;
     var escaped = false;
@@ -535,7 +535,7 @@ let MAX_I64: u64 = 9223372036854775807;
 
 // The exponent that follows the 'e' at text[at - 1], and where it ends;
 // end == at when it has no digits.
-fn scan_exponent(text: u8[:], at: i64) -> i64, i64 {
+fn scan_exponent(text: u8[:], at: i64) -> e: i64, end: i64 ensures end >= at {
     var pos = at;
     var neg = false;
     if pos < text.len && (text[pos] == '-' || text[pos] == '+') {

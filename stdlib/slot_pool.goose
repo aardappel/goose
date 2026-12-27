@@ -11,7 +11,7 @@ root struct slot_pool<T> {
 // The index and reference operations are for elements that hold no linear
 // values: a slot they free is reused as it is, with whatever its element
 // still held.
-fn alloc_index<T>(pool: slot_pool<T>&, value: T) -> i64 {
+fn alloc_index<T>(pool: slot_pool<T>&, value: T) -> i: i64 ensures 0 <= i && i < pool.items.len {
     const assert !holds_linear<T>, "slot_pool.alloc_index: an element that holds linear values is allocated with take, whose handle release takes back";
     if pool.free_slots.len != 0 {
         let i = pool.free_slots.pop();
@@ -45,7 +45,7 @@ fn alloc_with<T, F>(pool: slot_pool<T>&) -> T& {
     return pool.items.push(F());
 }
 
-fn alloc_index_with<T, F>(pool: slot_pool<T>&) -> i64 {
+fn alloc_index_with<T, F>(pool: slot_pool<T>&) -> i: i64 ensures i < pool.items.len {
     const assert !holds_linear<T>, "slot_pool.alloc_index_with: an element that holds linear values is allocated with take_with, whose handle release takes back";
     if pool.free_slots.len != 0 {
         let i = pool.free_slots.pop();

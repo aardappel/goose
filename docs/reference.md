@@ -73,8 +73,8 @@ without a line feed after it is an error.
 **Identifiers** are `[A-Za-z_][A-Za-z0-9_]*`. The keywords are listed in
 [Appendix A](#appendix-a-keywords-and-operators). A few words are keywords
 only in one position and names everywhere else: `from` after a `return`
-value, `upto` after an unsigned type in a type, `requires` after a
-function's results, `inline` and `checkfree` before `fn`, `deprecated` before the other function qualifiers, `fields`,
+value, `upto` after an unsigned type in a type, `requires` and `ensures`
+after a function's results, `inline` and `checkfree` before `fn`, `deprecated` before the other function qualifiers, `fields`,
 `variants` and `types` in a `const for` header, `has_default`, `same` and
 `holds_linear` in a `const if` or `const assert` condition, and `assert` after
 `const`. `in` is a keyword throughout.
@@ -3069,6 +3069,100 @@ thread's entry point and a `format` overload check theirs on every call
 that comes from outside the program's own calls. Spec §7.17.
 `goose check --claims` lists the calls that leave a clause open.
 
+### `ensures`
+
+A function can also say what is so whenever it returns. Its results get names
+for that, as its parameters have:
+
+```goose
+fn largest(xs: i64[:]) -> at: i64
+    requires xs.len > 0
+    ensures 0 <= at && at < xs.len
+{
+    var best = 0;
+    for x, i in xs { if x > xs[best] { best = i; } }
+    best
+}
+
+fn fill(out: i64[>..]&, n: i64) requires n >= 0 ensures out.len == n {
+    out.clear();
+    for i in n { out.push(i * 7 % 5); }
+}
+
+fn main() {
+    var xs: i64[>..] = [];
+    fill(xs, 9);
+    print(xs[largest(xs)], " ", xs[8]);     // no check on either
+}
+```
+
+```
+4 1
+```
+
+The compiler proves the clause at every return, so it costs nothing when the
+program runs. Callers can rely on it wherever they are: in a recursive cycle,
+where the call is not inlined, and when the body changes to another that keeps
+the promise. Where it cannot be proven the function does not compile:
+
+```goose
+fn half(n: i64) -> r: i64 ensures r >= 0 { n / 2 }    // error: `r >= 0` is not proven at this return
+fn main() { print(half(6)); }
+```
+
+Then either the clause promises too much, the function has to ask for more
+(`requires n >= 0`), or the reason is one the compiler does not find. For the
+last, state it with an `assert` before the return, which is checked as any
+other is. For what a function leaves in an array, that is the end of the body:
+
+```goose
+let W = 32;
+let H = 8;
+
+fn generate(img: u8[>..]&) ensures img.len == W * H {
+    img.clear();
+    for y in H { for x in W { img.push((x ^ y) as u8); } }
+    assert(img.len == W * H);       // the two loops together push W * H
+}
+
+fn main() {
+    var img: u8[>..] = [];
+    generate(img);
+    print(img[W * H - 1]);          // no check
+}
+```
+
+```
+24
+```
+
+The compiler reads the function alone, with its `requires` clause and what
+the functions it calls promise. Conditions are written as those of `requires`
+are, over the results too: an integer by its name, an array or slice by its
+`.len`. Lengths of arrays passed by reference are those at the return.
+Leave out what a caller could not tell from its own variables: a `var`
+parameter and the fields of a struct passed by value or returned are errors
+in a clause.
+
+What it proves best are ranges and lengths:
+
+* a position a search found, or -1 (`-1 <= at && at < xs.len`), also of a
+  binary search;
+* a counter or an array that a `for` loop grows by one element at most each
+  time round (`n <= xs.len`, `out.len <= xs.len`), and by exactly one
+  (`out.len == xs.len`);
+* a value kept in range by `min`, `max`, `clamp`, `%` or its type;
+* the index of an element just pushed (`at == xs.len - 1`).
+
+It does not find a sum over nested loops, as above, or of two lengths, and says
+nothing about elements. A pair such as `found` and `at` cannot be tied
+together, for want of `||`: let the search return -1 or `xs.len` for "none"
+and test that.
+
+Many of the standard library's functions say so in their signatures
+([stdlib.md](stdlib.md)): `position`, `lower_bound`, `rand_int`, `trim` and
+`split` among them. An `extern fn` and a `coro fn` take no clause. Spec §7.18.
+
 ### A context whose ids need no checks
 
 A compiler, an editor or a game keeps its arrays in one struct and stores
@@ -3914,7 +4008,9 @@ Spec §7.5.
 | `deprecated fn` | a call or a use as a value warns | below |
 
 After the results, `requires` states what every call must meet
-([section 15](#requires)).
+([section 15](#requires)), and `ensures` what is so when it returns
+([section 15](#ensures)). A result can have a name for that, `-> at: i64`,
+which only the clause uses.
 
 The qualifiers come in a fixed order: `deprecated` and its optional
 message first, then `export` or `extern`, then `checkfree`, `simd`,
@@ -4550,8 +4646,8 @@ this index can only fail: `i + 1 < xs.len` is never so at this point (i + 1 is 4
 ```
 
 The compiler reads one function at a time, with the constants of each
-specialization. It assumes nothing of what callers pass, of what a call
-returns or of what an element holds, so most checks that would fail are still
+specialization. It assumes nothing of what callers pass, of what an element
+holds, or of what a call returns beyond its [`ensures`](#ensures) clause, so most checks that would fail are still
 found when the program runs. A branch that cannot run is not judged, and a
 generic's instance for a length of 0 or 1 is not refused for code that it may
 never get to. To end a program on purpose, write `abort(msg)` or
@@ -5287,8 +5383,8 @@ followed by a string), `linear` (before a type), `distinct` (before a
 parameter's type), `reduce` (before `var`), `fields`, `variants` and
 `types` (in a `const for` header),
 `has_default`, `same` and `holds_linear` (in a `const if` or `const assert`
-condition), `assert` (after `const`), `requires` (after a function's
-results), `coro` (before `fn`), and in a
+condition), `assert` (after `const`), `requires` and `ensures` (after a
+function's results), `coro` (before `fn`), and in a
 `coro fn`: `yield` and `resume` (after the header's results), and `yield`
 (in the body).
 

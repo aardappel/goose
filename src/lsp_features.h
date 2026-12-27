@@ -158,17 +158,21 @@ inline string FnHeader(const SFunction *sf) {
         s += " -> ";
         for (size_t i = 0; i < sf->rets.size(); i++) {
             if (i) s += ", ";
+            if (auto name = sf->ResultNameOf(i); !name.empty()) Append(s, name, ": ");
             s += TypeText(sf->rets[i]);
         }
     }
     if (sf->yieldtype) Append(s, " yield ", TypeText(sf->yieldtype));
     if (sf->resumetype) Append(s, " resume ", TypeText(sf->resumetype));
-    if (sf->clause) {
+    auto clause = [&](const char *word, Node *cond) {
+        if (!cond) return;
         Requirement whole;
         whole.sf = const_cast<SFunction *>(sf);
-        whole.cond = sf->clause;
-        Append(s, " requires ", RequirementText(whole));
-    }
+        whole.cond = cond;
+        Append(s, word, RequirementText(whole));
+    };
+    clause(" requires ", sf->clause);
+    clause(" ensures ", sf->promise);
     return s;
 }
 
@@ -325,6 +329,7 @@ inline string DeclConstValue(const Analysis &an, const VarDecl *src, size_t i) {
 inline string VarDefHeader(const Analysis &an, const VarDef *vd, const VarDecl *decl = nullptr, size_t idx = 0) {
     auto s = decl ? string(VarKeyword(decl))
                   : vd->isparam ? cat("parameter ", vd->isvar ? "var " : "")
+                  : vd->isresult ? string("result ")
                                 : string(vd->isreduce ? "reduce var " : vd->isvar ? "var " : "let ");
     Append(s, vd->name, ": ", TypeText(vd->type));
     if (decl) Append(s, DeclConstValue(an, decl, idx));
@@ -698,7 +703,7 @@ inline Place PlaceOfFn(const Analysis &an, const SFunction *sf) {
 // the source does not spell.
 inline Place PlaceOfVarDef(const Analysis &an, const VarDef *vd) {
     if (auto it = an.defplaces.find(vd); it != an.defplaces.end()) return it->second;
-    if (vd->isparam) return PlaceOfLine(an, vd->line, vd->name.size());
+    if (vd->isparam || vd->isresult) return PlaceOfLine(an, vd->line, vd->name.size());
     return {};
 }
 
@@ -1018,6 +1023,9 @@ inline HoverText HoverOf(const Located &loc, const Occurrence &occ) {
             }
             break;
         }
+        case Occurrence::RESULT:
+            h.header = cat("result ", occ.name, ": ", TypeText(occ.sf->rets[(size_t)occ.index]));
+            break;
         case Occurrence::GENERIC:
             h.header = cat(occ.generic->integer ? "integer generic parameter i64 " : "type parameter ", occ.generic->name);
             if (occ.generic->bound) Append(h.header, ": ", TypeText(occ.generic->bound));
@@ -1134,7 +1142,7 @@ inline Place DefinitionOf(const Located &loc, const Occurrence &occ) {
         case Occurrence::VARIANT: return PlaceOfLine(an, occ.variant->line, occ.variant->name.size());
         case Occurrence::PARAM:   return PlaceOfLine(an, occ.param->line, occ.param->name.size());
         case Occurrence::GENERIC: return PlaceOfLine(an, occ.generic->line, occ.generic->name.size());
-        case Occurrence::GLOBAL: case Occurrence::LOCAL: case Occurrence::BINDER:
+        case Occurrence::GLOBAL: case Occurrence::LOCAL: case Occurrence::BINDER: case Occurrence::RESULT:
             return Place { loc.fi->fileidx, occ.start, occ.len };
         case Occurrence::INIT:
             if (auto f = FieldOfInit(an, occ)) return PlaceOfLine(an, f->line, f->name.size());
@@ -1401,7 +1409,7 @@ inline int SemanticTokenOf(const Located &loc, const Occurrence &occ, int &modif
             return occ.generic->integer ? ST_PARAMETER : ST_TYPEPARAMETER;
         case Occurrence::FIELD:   modifiers = SM_DECLARATION | readonly(occ.isvar); return ST_PROPERTY;
         case Occurrence::PARAM:   modifiers = SM_DECLARATION | readonly(occ.isvar); return ST_PARAMETER;
-        case Occurrence::GLOBAL: case Occurrence::LOCAL: case Occurrence::BINDER:
+        case Occurrence::GLOBAL: case Occurrence::LOCAL: case Occurrence::BINDER: case Occurrence::RESULT:
             modifiers = SM_DECLARATION | readonly(occ.isvar);
             return ST_VARIABLE;
         case Occurrence::TYPE:
@@ -1867,7 +1875,8 @@ inline bool Rename(Workspace &ws, const Json &params, JsonOut &j, string &error)
     });
     auto declaration = tf.At(target.start);
     auto local = declaration && (declaration->kind == Occurrence::LOCAL ||
-        declaration->kind == Occurrence::PARAM || declaration->kind == Occurrence::BINDER);
+        declaration->kind == Occurrence::PARAM || declaration->kind == Occurrence::RESULT ||
+        declaration->kind == Occurrence::BINDER);
     // File-wide checks conservatively catch shadowing and capture.
     if (newname != leaf) for (auto &root : ws.roots) {
         if (!root->analysis) continue;
@@ -1876,7 +1885,8 @@ inline bool Rename(Workspace &ws, const Json &params, JsonOut &j, string &error)
             for (auto &o : f.occs)
                 if (LeafOf(o.name) == newname &&
                     (edits.count(f.uri) || (o.IsDeclaration() && o.kind != Occurrence::LOCAL &&
-                        o.kind != Occurrence::PARAM && o.kind != Occurrence::BINDER &&
+                        o.kind != Occurrence::PARAM && o.kind != Occurrence::RESULT &&
+                        o.kind != Occurrence::BINDER &&
                         o.kind != Occurrence::GENERIC))) {
                     error = cat("'", newname, "' is already used at ", f.uri, ":",
                                 f.text.LineOf(o.start) + 1,

@@ -1188,8 +1188,9 @@ NODE(Dot)
     bool IsField() const { return !variantconst && member < 0; }
 NODE_END
 
-// One conjunct of a function's `requires` clause (§7.17), which the parser
-// makes an assert of ahead of the body's first statement (Call::req). A copy
+// One conjunct of a function's `requires` or `ensures` clause (§7.17, §7.18).
+// Of a `requires` clause's, the parser makes an assert ahead of the body's
+// first statement (Call::req). A copy
 // of that assert made for one call of the function, in a body inlined at the
 // call or beside a call the optimizer restated, has a Requirement of its own,
 // naming the call.
@@ -1199,6 +1200,16 @@ struct Requirement {
     Line call;                  // Line 0 at the head of sf's own body.
     string here;                // cond with that call's arguments for sf's parameters.
 };
+
+// The conditions a clause joins with &&, in order.
+template<typename F> void EachConjunct(Node *cond, const F &f) {
+    if (auto b = Is<Binary>(cond); b && b->op == T_ANDAND) {
+        EachConjunct(b->left, f);
+        EachConjunct(b->right, f);
+    } else {
+        f(cond);
+    }
+}
 
 NODE(Call)
     BCE_WALK
@@ -1248,6 +1259,11 @@ NODE(Call)
     bool nobc = false;
     // An assert that is a conjunct of a `requires` clause, which one.
     Requirement *req = nullptr;
+    // Which conjuncts of the callee's `requires` clause the arguments were
+    // proven to meet in the code as written (BCE::RefuteAll), by bit: what
+    // stands for this call after inlining does not check them.
+    uint32_t reqsmet = 0;
+    bool MetRequirement(size_t k) const { return k < 32 && (reqsmet >> k & 1); }
     TypeExpr *qtype = nullptr;  // qlimit<T>: T, which names the queue (§11.2).
     const string *shaderblob = nullptr;  // embed_shader's compiled blob or embed_file's bytes, in Ast::shaders.
     // A call of a coroutine from a coroutine's body (coroutines.md 4.4), as
@@ -1805,6 +1821,17 @@ struct SFunction {
     // is in the body: one assert per conjunct, ahead of the first statement
     // (Requirement).
     Node *clause = nullptr;
+    // The names its results are declared with (§7.3), aligned with rets, and
+    // empty where one has none.
+    struct ResultName { string_view name; Line line; };
+    vector<ResultName> retnames;
+    string_view ResultNameOf(size_t i) const {
+        return i < retnames.size() ? retnames[i].name : string_view {};
+    }
+    // Its `ensures` clause (§7.18), as written; null for none. No code comes
+    // of it: every return is proven to establish it (BCE::RefuteAll), and
+    // every call gives it to the caller.
+    Node *promise = nullptr;
     // Declared with `trusted`: where an obligation begins or ends without a
     // check (docs/design/ownership.md). Its `linear` parameters need no
     // consumer, a plain value meets a `linear` destination in it, and it may
@@ -2057,6 +2084,7 @@ struct VarDef {
     // A global's position in ast.globals' definitions (TypeCheck::NoteNarrowed).
     int globalindex = 0;
     bool isparam = false;
+    bool isresult = false;     // Stands for a named result in an `ensures` clause (§7.18).
     // Independently owned fields of a root declaration. These synthetic
     // variables have the owner's scope and stable identities across loop
     // checking passes, but are not source-level bindings.
@@ -2848,6 +2876,12 @@ struct FnSpec {
     vector<VarDef *> params;
     vector<TypeExpr *> rets;       // TY_VOID-free: empty = no return values.
     bool retsknown = false;
+    // The conjuncts of the `ensures` clause (§7.18), checked for this
+    // specialization, and what stands for its results in them, aligned with
+    // rets: null for one without a name.
+    struct Promise { Requirement *req; Node *cond; };
+    vector<Promise> promises;
+    vector<VarDef *> results;
     bool inprogress = false;
     // Its check was in progress when the root being checked ended on an
     // error (TypeCheck::CheckRoot): checked no further, never reused, and a

@@ -3929,6 +3929,17 @@ conjunct (`Call::req`, a `Requirement`). They are cloned and checked with the
 body. `CheckRequirement` then allows only what the analysis can read at a
 call (§5.15). The dump leaves these `assert`s out.
 
+An `ensures` clause (spec §7.18) follows it, parsed the same way
+(`ParseClause`) and kept as written (`SFunction::promise`), with the names of
+the results in `SFunction::retnames`. No code comes of it. Once the body of a
+specialization has been checked, and its results are known, `CheckPromise`
+checks a copy of the clause among the parameters and a `VarDef` for each named
+result (`FnSpec::results`, `VarDef::isresult`), and keeps it by conjunct
+(`FnSpec::promises`). `CheckRequirement` then also refuses the names whose
+value at the return the caller could not tell (`lasting`). A `return` that
+would leave the function past its own returns is refused where it is
+checked.
+
 ### 3.14 Arithmetic, constants, and the rest
 
 `UnifyNumeric` (§6.1) unifies operands:
@@ -5181,6 +5192,15 @@ invariants, a unit step itself counts as a shift by one, which is the worst
 case both for wrapping and for `v <= len(P)`. Otherwise a unit step states
 `old <= new <= old + 1` where it cannot wrap (`StepWrite`).
 
+After the loop, such a counter has gained at most the number of iterations,
+and nothing below what it was: `n <= xs.len` after `for x in xs`. An array that
+the body can only `push` one element onto each time round (`PushesOf`, which
+counts as `StepsOf` does, and gives up on another growth, a shrink, a call that
+may resize it and a place that may be the same array) has grown by at most that,
+and by exactly that where each iteration pushes and none leaves the loop. For
+a walk of an array the number of iterations is its length, provided that
+the body leaves that alone (`eachlen`).
+
 ### 5.8 Across calls
 
 **Effects.** `ComputeEffects` summarizes every live specialization, to a
@@ -5588,7 +5608,8 @@ does, where that reads only variables that never change (`fixedconds`). Each
 such binding is expanded once per condition, however many paths reach it. A
 leading `if` that already makes a loop break or return on entry is tested
 before the loop body's writes can invalidate the initial values
-(`ExitsOnEntry`).
+(`ExitsOnEntry`). A `while` with one ends in the state its condition leaves
+where that is false at once, joined with the one at the `break`.
 
 Where that is not found out, code that never runs is still refused. It is
 rare in a function for itself, but a generic's instance for a length of 0 or 1
@@ -5624,6 +5645,77 @@ the line of a call; what is left of the check at entry is `abort:keep` or
 `abort:elide` on the clause's own line. The language server runs `RefuteAll`
 on every program, and the optimizer and the judging pass on one with a clause
 of its own or a `checkfree` function.
+
+### 5.16 `ensures` clauses
+
+A clause (spec §7.18) is proven by `RefuteAll`, in the code as the checker
+left it, so that the verdict is the same at every level and does not depend on
+the callers. The walk of a function with one, or that calls one, proves as
+well as refutes (`Proves`, `proving`): `M_REFUTE` has the same facts as
+`M_JUDGE` less those of the entry. The walk of any other body does not, since
+hardly a check is proven there that the later pass does not find.
+
+**At a return.** `NoteYields` collects the expressions a body with results can
+end in, through blocks, `if`s and `match`es, and each is read right after it
+was evaluated, in the state its branch is in (`YieldedTerm`): a base of its own
+stands for the result, which nothing that runs before the return changes. The
+length of a result that is a reference is the array's own instead, and unknown
+once anything has moved that (`Lasts`): `return xs, block { xs.clear(); 5 }`,
+or a deferred `xs.clear()`. `JudgeReturn` then applies the kills of the deferred
+bodies, puts those terms in the place of the names (`AtCall`, as for a call's
+arguments) and asks for each conjunct with the ones before it as facts. A `return` and the end of a
+body without results do the same. What is not proven is a `Refutation` that is
+an error wherever it is (`unproven`), also in a function no run reaches; one
+in a flow that contradicts itself is none.
+
+**Reading a clause.** An expression that was evaluated did not abort, so `a % n`
+shows `n` not to be 0, and `i as u32 in pool` shows `i` to be below
+`pool.len`. A clause is read where it is not evaluated. There (`passed`) a
+remainder has bounds only where its divisor is known not to be 0, and a cast to
+an index type none.
+
+**At a call.** After the kills of a call, `Grant` states the callee's promises
+in either walk. An argument passed by value is read as it was passed (`ArgsOf`),
+the length of one passed by reference as it is now, and that only where the
+argument still names the same array (`NamesSame`) and no later argument moved
+it. The results are fresh bases, bounded by their types, kept by call in
+`callresults` for the expression, the binding or the assignment that takes
+them (`TakesResult`). A `u64` result gets one only where a clause compares it,
+which shows it to be within `i64` (`PromisesValue`). A call that can only
+fail promises nothing: `0 <= x && x < 0` would make all that follows it code no
+run reaches.
+
+A recursive call is granted the clause that is being proven. That is an
+induction over the returns: the first to break the clause would need an earlier
+one that did.
+
+**What the proof keeps.** The optimizer inlines most calls, and the copy of a
+body may say less than its clause did. So the proving walk marks what it
+proves in the code as written: `Index::nobc` and its like, and the conjuncts a
+call establishes (`Call::reqsmet`), which are folded away where the call is
+inlined (`RequireAt`). A mark is a statement about every run that gets there, so
+the copies of the node carry it. `Judges` tells which walks set them.
+
+**Calls that choose.** `min(n, xs.len)` is a call in the code as written, whose
+body the walk does not see. `Chooses` recognizes a function that only compares
+its parameters and returns one of them or its negation (std's `min`, `max`,
+`clamp` and `abs`), and `Chosen` reads its result off the body in the caller's
+state, joining the branches as an `if`'s value is joined (`MeetValues`).
+
+**Joins.** The proving walk also joins lengths at the end of an `if` (a base
+beside those of the variables, `Meet`), which `ensures out.len <= 1` needs
+after `if c { out.push(x); }`. Doing so in every walk made compiling a quarter
+to a half slower for 13 checks in all the programs here. It relates each
+integer that is initialized in the function to the lengths the clause names
+(`relpids`), which is what proves the bounds of a binary search. And a `loop`
+without a `break` does not end (`HasBreaks`), so nothing is asked of the code
+behind one.
+
+`bench/bce_fuzz.py` writes clauses at random, drops the conjuncts the
+compiler does not prove, and runs what is left with and without the analysis.
+Tests: `test/optimizer/ensures_*.goose`, `loop_counts.goose`,
+`test/syntax/ensures_clause.goose` and `ensures_*` under `test/errors/` and
+`test/errors_tc/`.
 
 ---
 

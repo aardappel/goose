@@ -61,6 +61,11 @@ GOLDEN = [
      "  fn g(a:i64)->i64\n      requires a>- 1\n  {\n  a\n}\n",
      "fn f(a: i64) requires a > 0 && a < 9 { a }\n"
      "fn g(a: i64) -> i64\n    requires a > -1\n{\n    a\n}\n"),
+    ("named results and an ensures clause",
+     "fn f(a:i64)->at:i64,ok:bool requires a>0 ensures at>=- 1&&at<a{return 0,true;}\n"
+     "  fn g(a:i64)->n:i64\n      requires a>0\n      ensures n>0\n  {\n  a\n}\n",
+     "fn f(a: i64) -> at: i64, ok: bool requires a > 0 ensures at >= -1 && at < a { return 0, true; }\n"
+     "fn g(a: i64) -> n: i64\n    requires a > 0\n    ensures n > 0\n{\n    a\n}\n"),
     ("yield, an operator in a coroutine and a name outside one",
      "coro fn c(n:i64)->i64 yield i64 resume E{let a=yield(n+1)as(A,B);yield[n,2][0];yield -n;"
      "yield;(yield n)+1}\n"

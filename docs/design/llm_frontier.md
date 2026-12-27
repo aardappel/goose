@@ -89,8 +89,8 @@ in.
   code it touches, a size calibrated against features of the same shape
   that have landed, and the measurement that says it is done.
 
-Syntax that is not built yet is still a placeholder. `requires` is built
-([spec §7.17](../goose_spec.md),
+Syntax that is not built yet is still a placeholder. `requires` and
+`ensures` are built ([spec §7.17 and §7.18](../goose_spec.md),
 [section 3.2](#32-contracts-in-the-fact-language-requires-and-ensures)); the
 rest of version 2 is not.
 
@@ -542,8 +542,8 @@ unsaid, so the report that says them comes before any new word.
 
 ### 3.2 Contracts in the fact language: `requires` and `ensures`
 
-**Status: `requires` is built, `ensures` is not.** As built, `requires`
-differs from what follows in four ways:
+**Status: both are built.** As built, `requires` differs from what follows
+in four ways:
 
 * *Conjuncts are judged one at a time*, so a call that establishes one and
   not the other leaves one check.
@@ -557,6 +557,22 @@ differs from what follows in four ways:
 * *The clause has a restricted syntax* (no integer field or element reads,
   no `||`). Accepted arithmetic can still be beyond the prover. For example,
   two evaluations of a remainder can leave two checks (spec §7.17).
+
+And `ensures` in these:
+
+* *Every result can have a name*, not one alone: `-> lo: i64, hi: i64
+  ensures lo <= hi`.
+* *The proof is of the code as written*, ahead of the optimizer, in the walk
+  that finds what can only fail. So whether a function compiles does not
+  depend on the optimization level, and code that never runs is held to its
+  clause too.
+* *A clause names only what the caller can tell.* Beside a `var` parameter,
+  that leaves out a field of a result or of a parameter passed by value and
+  the length of an array passed by value. The function may have changed its
+  own copy.
+* *A function whose results only choose between its arguments promises the
+  exact choice without a clause*: `min`, `max`, `clamp` and `abs`, which the
+  fact language could only say in part, for want of `||`.
 
 The check sits in the callee or nowhere; the third and fourth placements
 below are not built.
@@ -724,6 +740,18 @@ about lengths, exit lengths and better summaries together
 ([4.2](#42-abort-free-loops)), is what the probe proves when calls kill no
 length at all: 13% of the kept index checks and 17% of the kept slice
 checks. Both are bounds; the real figures need the clauses written.
+
+*Measured since.* The real figure is far below the bound. With clauses on
+30 functions of the standard library and on `generate`, the programs in
+`bench/` and `samples/` and the Goose compiler in Goose lose 55 index checks,
+3 slice checks and 8 others, of 12,658, 1,756 and 1,144. That is 2% of the
+index checks that were kept, and 14 of the 55 and all 8 others come from what
+the analysis learned on the way (counters and pushes after a loop, `min` and
+`max`). Most calls that return an index are inlined, and then the caller had
+the fact before. The
+gain is where they are not: recursive cycles, larger functions such as `json`'s
+scanners and `path::split`, and every call at `-O0`. What the clauses do for
+a reader and for an error message does not show in such a count.
 
 **The boolean guard is deferred.** The usual Goose shape for "found or
 not" is a second `bool` result, so the fact that matters is conditional:
@@ -2469,10 +2497,15 @@ this says what was built, what it measured, and what was left out.
    `assert`s: `json`'s, about a `bool` field, and those of `isqrt` and
    `next_pow2`, which `checkfree` code calls with numbers it knows nothing
    of.
-9. **`ensures`**, with named results. *Done when*
-   `samples/22_image_filters.goose` establishes its kernels'
-   preconditions at all three calls through an `ensures` on `generate`,
-   and the allocating functions of `goose_in_goose` say what they return.
+9. **`ensures`**, with named results. *Built, December 2026.*
+   `samples/22_image_filters.goose` establishes its kernels' preconditions at
+   all calls through an `ensures` on `generate`, whose nested loops need an
+   `assert` for the product of their lengths. The other half of what it was to
+   show did not hold: the allocating functions of `goose_in_goose` cannot say
+   `id == ctx.nodes.len - 1`. Their ids are `u32`, a grow-only array can be
+   longer than that, and `as` then wraps to another element (spec §3.11).
+   What is true for certain, `id < ctx.nodes.len`, is what the type of the id
+   says already.
 10. **`abortfree fn`**, with the spec's core lists and the pass over the
     standard library, starting from the functions the report says would
     hold it.
@@ -2480,7 +2513,8 @@ this says what was built, what it measured, and what was left out.
     ([section 8](#8-open-questions)).
 
 Together about 1,350 lines by the first estimate. `requires` took three to
-four times its share of that, so the rest should be read the same way.
+four times its share of that, and `ensures` twice, so the rest should be read
+the same way.
 
 **Checks that can only fail** needed no claim at all. *Built, December 2026.*
 What `requires` does for a call, an error where the text of the function
@@ -2499,7 +2533,7 @@ building it:
   mutation more than `checkfree` does, so item 10 can wait for a use of its
   own, such as GPU kernels.
 * *What no check finds is wrong output.* 234 of the mutations print something
-  else and abort nowhere. Of what is planned, only `ensures` is about those.
+  else and abort nowhere. Of what was planned, only `ensures` is about those.
 
 **What an edit lost.** *Built, December 2026.* `goose check --claims-since`
 compares the report with an earlier one and lists the checks that stay and did
@@ -2607,8 +2641,8 @@ settled here: a `requires` on an `export fn` is its entry check
   provenance the checker tracks on the value or by a root type with one
   live instance. [local_index_types.md](local_index_types.md) prefers a
   third, a path from a variable in scope, and to wait with it.
-* **Old values.** The first `ensures` refuses a clause that names a
-  parameter the body reassigns. Whether an `old(x)` is ever worth its
+* **Old values.** `ensures` refuses a clause that names a parameter the body
+  may reassign. Whether an `old(x)` is ever worth its
   complexity is for a program to show.
 * **The JIT.** A check costs time under TinyCC and none under an
   optimizing compiler ([4.2](#42-abort-free-loops)). How much the

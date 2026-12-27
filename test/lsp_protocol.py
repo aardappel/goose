@@ -1051,6 +1051,7 @@ def check_lsp_protocol(exe, base):
     check_position_encodings(exe, fixtures, fail)
     check_unchanged_and_checkfree(exe, base / "unchanged_and_checkfree", fail)
     check_requires(exe, base / "requires", fail)
+    check_ensures(exe, base / "ensures", fail)
     check_definite_failure(exe, base / "definite", fail)
     check_shader_includes(exe, base / "shader_includes", fail)
 
@@ -1108,6 +1109,47 @@ def check_requires(exe, base, fail):
     folds = sorted((r["startLine"], r["endLine"]) for r in got or [])
     if folds != [(2, 6), (4, 6)]:
         fail("folding of a body behind a requires clause", folds)
+    client.request("shutdown", None)
+    client.send("exit", request=False)
+    client.p.wait(timeout=30)
+
+
+def check_ensures(exe, base, fail):
+    """A return that does not prove an `ensures` clause is an error in the
+    editor, and the results the clause names can be hovered and renamed."""
+    base.mkdir(parents=True, exist_ok=True)
+    main = base / "main.goose"
+    main.write_text("fn size(xs: i64[:]) -> n: i64, ok: bool ensures 0 <= n && n <= xs.len { return xs.len, true; }\n"
+                    "fn next(i: i64) -> at: i64 ensures at > 0 { i + 1 }\n"
+                    "fn main() { let n, _ = size([1, 2]); print(n + next(3)); }\n",
+                    encoding="utf-8", newline="\n")
+    client = Client(exe, base)
+    client.request("initialize", {"processId": None, "rootUri": uri_of(base), "capabilities": {},
+                                  "initializationOptions": {"entryFiles": [str(main)]}})
+    client.send("initialized", {}, request=False)
+    found = client.diagnostics_for(uri_of(main), lambda d: len(d) > 0)
+    if [d["range"]["start"]["line"] for d in found] != [1] or "ensures `at > 0`" not in found[0]["message"]:
+        fail("ensures diagnostic", found)
+
+    def ask(method, line, character, **more):
+        return client.request("textDocument/" + method, {
+            "textDocument": {"uri": uri_of(main)}, "position": {"line": line, "character": character}, **more})
+
+    got = ask("hover", 2, 24)
+    if not got or "-> n: i64, ok: bool ensures 0 <= n && n <= xs.len" not in got["contents"]["value"]:
+        fail("hover shows an ensures clause", got)
+    for character in (23, 53, 58):
+        got = ask("hover", 0, character)
+        if not got or "result n: i64" not in got["contents"]["value"]:
+            fail("hover on a named result", got)
+    got = ask("definition", 0, 58)
+    if not got or got["range"]["start"] != {"line": 0, "character": 23}:
+        fail("definition of a named result", got)
+    got = ask("rename", 0, 58, newName="count")
+    edits = [e for file in ((got or {}).get("changes") or {}).values() for e in file]
+    if sorted((e["range"]["start"]["line"], e["range"]["start"]["character"]) for e in edits) != [
+            (0, 23), (0, 53), (0, 58)]:
+        fail("rename of a named result", got)
     client.request("shutdown", None)
     client.send("exit", request=False)
     client.p.wait(timeout=30)

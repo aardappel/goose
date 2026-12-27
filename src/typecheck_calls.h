@@ -3839,6 +3839,7 @@ inline void TypeCheck::CheckSpecBodyOnce(FnSpec *spec, vector<Val> *argvals, Lin
         }
         spec->retsknown = true;
     }
+    if (sf->promise && spec->promises.empty()) CheckPromise(spec);
     // A cycle's later rounds check the same clone again, as a loop's passes
     // do a body: what a round rewrote in it (an inserted &, a function value
     // an argument yielded) is what the next round reads, and the function
@@ -3977,6 +3978,28 @@ inline void TypeCheck::CheckSpecBodyOnce(FnSpec *spec, vector<Val> *argvals, Lin
         spec->record.bodyevents.push_back({ e.container, e.root, e.src, e.exact, e.classread });
     }
     spec->rounds++;
+}
+
+// The `ensures` clause of spec's function (§7.18), checked among its
+// parameters, with its results under the names the signature gives them.
+inline void TypeCheck::CheckPromise(FnSpec *spec) {
+    auto sf = spec->sf;
+    PushScope(SK_BLOCK);
+    spec->results.clear();
+    for (size_t i = 0; i < spec->rets.size(); i++) {
+        auto name = sf->ResultNameOf(i);
+        spec->results.push_back(name.empty() ? nullptr
+                                             : NewVar(name, spec->rets[i], sf->retnames[i].line, false));
+        if (auto v = spec->results.back()) v->isresult = v->assigned = v->maybeassigned = true;
+    }
+    EachConjunct(sf->promise, [&](Node *written) {
+        auto req = ast.NewRequirement({ sf, written });
+        auto cond = written->Clone(ast);
+        CheckCond(cond);
+        CheckRequirement(req, cond, spec);
+        spec->promises.push_back({ req, cond });
+    });
+    PopScope();
 }
 
 // A local a function returns is built at the result's destination, so that
@@ -4353,6 +4376,10 @@ inline void TypeCheck::CheckReturn(Return *r) {
         CheckCoroReturn(r, tf);
         return;
     }
+    if (frames[tf].sf->promise && tf + 1 < (int)frames.size())
+        Error(r, cat("this return leaves ", frames[tf].sf->name, " from inside ",
+                     frames.back().isfunval ? "a block it passes" : "a function it calls",
+                     ", where what its ensures clause says is not proven (§7.18)"));
     auto tspec = frames[tf].spec;
     r->target = frames[tf].sf;
     r->targetspec = tspec;

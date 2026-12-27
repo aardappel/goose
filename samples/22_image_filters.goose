@@ -25,8 +25,10 @@ import os;
 let W = 512;
 let H = 384;
 
-// A test picture: a gradient with rings, a bright disc and some noise.
-fn generate(img: u8[>..]&) {
+// A test picture: a gradient with rings, a bright disc and some noise. That
+// it is W by H is what the kernels below require of their images, so generate
+// says so (spec 7.18), and the assert at its end is what proves it.
+fn generate(img: u8[>..]&) ensures img.len == W * H {
     var r = rng { 99 };
     for y in H {
         for x in W {
@@ -40,12 +42,12 @@ fn generate(img: u8[>..]&) {
             img.push(clamp(v, 0.0, 255.0) as u8);
         }
     }
+    assert(img.len == W * H);
 }
 
 // A 3x3 box blur of the interior; the border is copied. The rows are
 // sliced once per output row, and the inner loop indexes those.
-fn blur(src: u8[:], dst: distinct u8[:]) {
-    assert(src.len == W * H && dst.len == W * H);
+fn blur(src: u8[:], dst: distinct u8[:]) requires src.len == W * H && dst.len == W * H {
     copy_from(dst[..W], src[..W]);
     copy_from(dst[(H - 1) * W..], src[(H - 1) * W..]);
     for y in 1..H - 1 {
@@ -66,8 +68,7 @@ fn blur(src: u8[:], dst: distinct u8[:]) {
 }
 
 // Sobel edge magnitude, same shape: two 3x3 kernels, one per axis.
-fn sobel(src: u8[:], dst: distinct u8[:]) {
-    assert(src.len == W * H && dst.len == W * H);
+fn sobel(src: u8[:], dst: distinct u8[:]) requires src.len == W * H && dst.len == W * H {
     fill(dst[..W], 0);
     fill(dst[(H - 1) * W..], 0);
     for y in 1..H - 1 {

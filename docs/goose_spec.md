@@ -3073,6 +3073,13 @@ the header is removed in place under §4.3's relocation exception
 * `x = f();` (resizable `x`) — `x`'s stack, replacing its contents, which
   `f` may therefore not use (§4.4).
 
+**Names for results.** A header may name a result, as it does a parameter:
+`fn find(xs: i64[:], x: i64) -> at: i64, found: bool`. The name documents the
+result, and an `ensures` clause (§7.18) states facts by it. It is in scope
+in that clause only: the body returns values as any other does, and may use
+the name for a variable. No name repeats another or a parameter's. The names
+are no part of the function's type, and calls bind results by position.
+
 **Named results (guaranteed NRVO).** When every `return` of a nonfixed
 result returns the same local variable (and those returns are its last
 uses), that local is allocated at the return destination from its
@@ -4249,6 +4256,63 @@ what a call of it has to meet. It is an `assert` that runs first in the body
 * Under `--no-bce` every clause is checked in the function, and no call is
   an error.
 
+### 7.18 `ensures`: what every return establishes
+
+```goose
+recursive fn past_line(b: u8[:], from: i64) -> start: i64
+    requires 0 <= from && from <= b.len
+    ensures from <= start && start <= b.len
+{
+    if from == b.len || b[from] == '\n' { return from; }
+    past_line(b, from + 1)
+}
+fn rest(b: u8[:]) -> u8[:] { b[past_line(b, 0)..] }     // no check
+```
+
+`ensures cond`, after a function's results and its `requires` clause and
+before its body, declares what holds whenever a call of it returns. The
+compiler proves it. No code checks it at run time, and no run can find it
+false.
+
+* **The condition** is written as that of a `requires` clause is (§7.17),
+  over the function's results as well, by the names the header gives them
+  (§7.3). An integer result is itself, and of an array or slice result
+  only `.len` can be named. A parameter that is an integer, a slice or an
+  array of fixed length means what was passed; the `.len` of an array
+  passed by reference, or of a global or captured one, means the length
+  when the function returns. A `var` parameter, a field of a result or of a
+  parameter passed by value, and the `.len` of any other array passed by
+  value are errors: what the function made of those is its own, and the
+  caller's may differ. A clause that names no result is fine:
+  `fn fill(xs: i64[>..]&, n: i64) requires n >= 0 ensures xs.len == n`.
+* **At a return.** Each `return`, the value a body ends in, and the end of a
+  body without results must establish every conjunct, after the `defer`
+  bodies that run there (§6.6). The clause is not evaluated there, so it is
+  proven only where evaluating it could not abort: `a % n < n` needs `n > 0`. One that is not proven is an error, which
+  names the conjunct and the return. An `assert` before the return, or at the
+  end of the body, states what the analysis cannot find, and is a check
+  like any other.
+* **What the proof may use** is the function's own text, its `requires`
+  clause, the types, what the functions it calls promise, and what calls that
+  do nothing but compare and return their arguments, such as `min` and
+  `max`, return. What its callers pass is not used, so no call elsewhere
+  can make a function stop compiling. Each specialization is
+  proven separately. A recursive call promises what any other does: the first
+  return to break the clause would need one before it.
+* **At a call.** Once a call has returned, the caller has the clause as a
+  fact, with the results it gave and the lengths its arguments then have.
+  This holds in recursive cycles and where the call is not inlined. A call
+  that can only fail (§7.17), one through a function value, and one that is
+  dispatched on an enum's variant promise nothing.
+* Which clauses are proven depends on the implementation, as which checks
+  are removed does (§10.5), and not on the optimization level.
+* A function has at most one clause. `extern fn` and `coro fn` have none, and
+  no `return ... from` (§7.9) may leave a function that has one from inside
+  another, nor may a block passed to another function return from it.
+  `ensures` is a keyword only in this position and a name everywhere else.
+* Under `--no-bce` nothing is proven, no clause is an error, and none
+  removes a check.
+
 ## 8. ADTs in use
 
 ### 8.1 `match`
@@ -4593,7 +4657,8 @@ fn find(xs: i64[:], x: i64) -> i64 {
   specialization or compile-time expansion it is in, each of which is judged
   by itself. An error in one instance of a generic is an error even where the
   others succeed. What callers pass to ordinary parameters, what a call
-  returns and what an element holds are not assumed.
+  returns beyond its `ensures` clause (§7.18) and what an element holds are
+  not assumed.
 * Code that the analysis finds no run gets to is not judged: the branch a
   generic's constant rules out, a loop over nothing, a specialization that is
   only called from there, and what follows an operation that can only fail.
@@ -4972,7 +5037,8 @@ check it fails to prove unnecessary stays in the program. Nothing about a
 program's meaning depends on how much it proves, except whether a
 `checkfree` function compiles (§7.14), for which the specification fixes
 what every implementation must prove, and whether a check that can only fail
-is found before the program runs (§9.3).
+is found before the program runs (§9.3), and whether a function proves its
+`ensures` clause (§7.18).
 
 Beyond ordinary flow facts (loop headers, conditions and their negations,
 `assert`, match arms), the language gives the analysis the following:
@@ -5017,7 +5083,8 @@ with the meet of those facts once all of its call sites have been analyzed.
 Callers are analyzed first, and a call site inside a recursive cycle gives
 its callee no facts. A thread's entry point and an `export fn`, which C may
 call with any arguments, enter with no facts. In the other direction, a
-callee is summarized rather than assumed hostile. The storage it may resize
+callee is summarized rather than assumed hostile, and its `ensures` clause
+(§7.18) holds once it has returned. The storage it may resize
 or overwrite (through its reference parameters, in globals, or in captured
 outer locals) is computed as a fixpoint over the call graph, and a call
 kills only the facts that those effects can name. So a kernel
@@ -6023,6 +6090,7 @@ fndecl      := "deprecated" strlit? "trusted"? "checkfree"? ("export" strlit? | 
                declname generics? "(" params? ")" ("->" rettypes)?
                ("yield" type)? ("resume" type)?  // of a coro fn (§7.16)
                ("requires" expr)?                // §7.17: not of an extern or a coro fn
+               ("ensures" expr)?                 // §7.18: the same
                (blockexpr | ("=" strlit)? ";")
                                                  // "=" strlit: extern only, its C symbol
                                                  // "extern" strlit: deprecated, the same
@@ -6036,7 +6104,8 @@ params      := param ("," param)* ","?
 param       := "var"? ident (":" type ("=" expr)?)?
                                                  // untyped => generic; defaults
                                                  // trailing, not in a block (§7.1)
-rettypes    := type ("," type)*                  // no parens in declarations
+rettypes    := ret ("," ret)*                    // no parens in declarations
+ret         := (ident ":")? type                 // named: §7.3
 globaldecl  := ("reusable" ("[" "]")?)? ("let" | "var" | "const") declname (":" type)? ("=" expr)? ";"
                                                  // no initializer: var with a type only
 
