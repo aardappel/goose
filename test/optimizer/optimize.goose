@@ -946,6 +946,7 @@ fn inline_op() {
     print(lanes);
 }
 
+fn zero(g: i64) -> i64 { g - 6 }
 fn main_optimize() {
     use_inlining();
     use_params();
@@ -977,7 +978,7 @@ fn main_optimize() {
     print(acc);
     // Division by zero survives folding and is kept as a runtime abort; it
     // ends the program, so it comes last.
-    let z = G - 6;                                   // 0 after propagation.
+    let z = zero(G);                                 // 0 after inlining.
     print(100 / z);
 }
 

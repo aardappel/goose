@@ -1051,6 +1051,7 @@ def check_lsp_protocol(exe, base):
     check_position_encodings(exe, fixtures, fail)
     check_unchanged_and_checkfree(exe, base / "unchanged_and_checkfree", fail)
     check_requires(exe, base / "requires", fail)
+    check_definite_failure(exe, base / "definite", fail)
     check_shader_includes(exe, base / "shader_includes", fail)
 
 
@@ -1107,6 +1108,34 @@ def check_requires(exe, base, fail):
     folds = sorted((r["startLine"], r["endLine"]) for r in got or [])
     if folds != [(2, 6), (4, 6)]:
         fail("folding of a body behind a requires clause", folds)
+    client.request("shutdown", None)
+    client.send("exit", request=False)
+    client.p.wait(timeout=30)
+
+
+def check_definite_failure(exe, base, fail):
+    """An index that can only fail is an error in the editor, under all of its
+    text, in a program that makes no claims, and goes once it is fixed."""
+    base.mkdir(parents=True, exist_ok=True)
+    main = base / "main.goose"
+    text = ("fn last(xs: i64[:]) -> i64 { xs[xs.len] }\n"
+            "fn main() { let xs = [1, 2]; print(last(xs[..])); }\n")
+    main.write_text(text, encoding="utf-8", newline="\n")
+    client = Client(exe, base)
+    client.request("initialize", {"processId": None, "rootUri": uri_of(base), "capabilities": {},
+                                  "initializationOptions": {"entryFiles": [str(main)]}})
+    client.send("initialized", {}, request=False)
+    client.send("textDocument/didOpen", {"textDocument": {
+        "uri": uri_of(main), "languageId": "goose", "version": 1, "text": text}}, request=False)
+    found = client.diagnostics_for(uri_of(main), lambda d: len(d) > 0)
+    if (len(found) != 1 or "this index can only fail" not in found[0]["message"] or
+            found[0]["range"] != {"start": {"line": 0, "character": 29}, "end": {"line": 0, "character": 39}}):
+        fail("definite failure diagnostic", found)
+    client.send("textDocument/didChange", {
+        "textDocument": {"uri": uri_of(main), "version": 2},
+        "contentChanges": [{"text": text.replace("xs.len]", "xs.len - 1]")}]}, request=False)
+    if client.diagnostics_for(uri_of(main), lambda d: not d):
+        fail("definite failure fixed", "still reported")
     client.request("shutdown", None)
     client.send("exit", request=False)
     client.p.wait(timeout=30)

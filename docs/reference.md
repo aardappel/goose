@@ -3029,7 +3029,8 @@ fn main() {
 }
 ```
 
-A call that can only fail is a compile error in any function:
+A call that can only fail is a compile error in any function, as
+[every check that can only fail](#checks-that-can-only-fail) is:
 
 ```goose
 fn at(xs: i64[:], i: i64) -> i64 requires i >= 0 && i < xs.len { xs[i] }
@@ -4448,6 +4449,45 @@ exit code. The last two never return, which the checker uses
 ([section 16](#functions-that-never-return)). None of them is catchable.
 An `assert` on a function's arguments is better a `requires` clause
 ([section 15](#requires)), which is judged at each call.
+Spec §9.3.
+
+### Checks that can only fail
+
+A check that fails every time it runs is a mistake, and the compiler reports
+it where it can see it:
+
+```goose
+fn last(xs: i64[:]) -> i64 { xs[xs.len] }       // error: never `xs.len < xs.len`
+fn main() { let xs = [1, 2, 3]; print(last(xs[..])); }
+```
+
+```goose
+fn average(xs: i64[:]) -> i64 {
+    var total = 0;
+    for x in xs { total += x; }
+    if xs.len == 0 { return total / xs.len; }   // error: `xs.len` is always 0 here
+    total / xs.len
+}
+fn main() { let xs = [1, 2, 3]; print(average(xs[..])); }
+```
+
+This covers indexing, slicing, conversion to an index type, division and `%`,
+growing a limited array past its capacity, popping or resizing below empty,
+`assert`, and calls that break a `requires` clause. The error says what is
+never so and, where constants decide it, their values:
+
+```
+this index can only fail: `i + 1 < xs.len` is never so at this point (i + 1 is 4, xs.len is 3)
+```
+
+The compiler reads one function at a time, with the constants of each
+specialization. It assumes nothing of what callers pass, of what a call
+returns or of what an element holds, so most checks that would fail are still
+found when the program runs. A branch that cannot run is not judged, and a
+generic's instance for a length of 0 or 1 is not refused for code that it may
+never get to. To end a program on purpose, write `abort(msg)` or
+`assert(false)`. Where a check is refused in code that you know never runs, an
+`assert` of what rules it out tells the compiler.
 Spec §9.3.
 
 ---

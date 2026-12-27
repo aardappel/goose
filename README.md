@@ -405,7 +405,8 @@ enough for the compiler to remove the remaining checks in a loop so it can
 vectorize. Run with `--bce-lines` to see which checks remain. Mark a function
 `checkfree fn` to make any remaining bounds check a compile error, state what
 its callers must establish with `requires i < xs.len` after its results, or use
-index types to preserve validation done while building a graph.
+index types to preserve validation done while building a graph. A check that
+can only fail, such as `xs[xs.len]`, is a compile error.
 Benchmark measurements use whole-process wall-clock time, including teardown.
 
 | Geometric mean over 16 benchmarks | vs idiomatic C++ | vs hand-optimized C++ | vs best safe Rust |

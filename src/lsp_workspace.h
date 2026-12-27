@@ -368,6 +368,7 @@ struct Workspace {
                 TypeCheckProgram(ast, false, true);
                 an->Build();
                 if (!ast.errors.empty()) return 0;
+                BCE::RefuteAll(ast);
                 auto hasclaims = any_of(ast.fnspecs.begin(), ast.fnspecs.end(), [&](const FnSpec *sp) {
                     return sp->body && sp->sf && (sp->sf->checkfree ||
                                                   (sp->sf->clause && !ast.StdlibFile(sp->sf->line.fileidx)));
@@ -376,7 +377,6 @@ struct Workspace {
                     // At the level a run or build defaults to (DEFAULTOPTLEVEL),
                     // so that the verdicts on checkfree functions and on calls
                     // of those with a requires clause here are theirs.
-                    BCE::RefuteAll(ast);
                     Optimizer opt(ast, DEFAULTOPTLEVEL);
                     BCE bce(ast);
                     bce.RunAll();

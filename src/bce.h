@@ -172,6 +172,7 @@ struct BCE {
         Line line;
         string why, msg;
         vector<Diagnostic::Related> related = {};
+        const Node *node = nullptr;   // To underline, where the error is of all of it.
     };
     vector<KeptCheck> claimfails;
 
@@ -1113,6 +1114,35 @@ struct BCE {
         return DistsFrom(l, span(&r, 1))[0];
     }
 
+    struct Edge { int a, b; int64_t w; };
+
+    // Whether n nodes have a cycle of negative length among the edges: paths
+    // from everywhere still shorten in the last round only around one. The
+    // sums are exact, since clamped ones (SatAdd) stop shortening around a
+    // cycle of a large length too.
+    template<typename Edges> static bool NegativeCycle(size_t n, const Edges &edges) {
+        struct Wide {   // hi * CCAP + lo, with 0 <= lo < CCAP.
+            int64_t hi = 0, lo = 0;
+            Wide operator+(int64_t w) const {
+                auto r = Wide { hi + (w >> 60), lo + (w & (CCAP - 1)) };
+                if (r.lo >= CCAP) { r.lo -= CCAP; r.hi++; }
+                return r;
+            }
+            bool operator<(const Wide &o) const { return hi != o.hi ? hi < o.hi : lo < o.lo; }
+        };
+        small_vector<Wide, 16> dist;
+        dist.resize(n);
+        for (size_t round = 0; round < n; round++) {
+            auto changed = false;
+            for (auto &e : edges) {
+                auto nd = dist[e.a] + e.w;
+                if (nd < dist[e.b]) { dist[e.b] = nd; changed = true; }
+            }
+            if (!changed) return false;
+        }
+        return true;
+    }
+
     // Shortest paths from `l` to each base in `to`: one run serves every
     // target, which is what relating a call's arguments pairwise needs. The
     // graph is the facts and the bases they name, few enough to sit in place.
@@ -1147,7 +1177,6 @@ struct BCE {
             for (size_t i = 0; i < nodes.size(); i++) if (nodes[i] == b) return (int)i;
             return -1;
         };
-        struct Edge { int a, b; int64_t w; };
         small_vector<Edge, 32> edges;
         for (auto &f : flow.facts) edges.push_back({ idx(f.l), idx(f.r), f.c });
         for (size_t i = 0; i < nodes.size(); i++) {
@@ -1206,13 +1235,15 @@ struct BCE {
                 edges.push_back({ 0, i, SatSub(0, as.lo) });
                 edges.push_back({ i, 0, as.hi });
             }
+        if (cycle) {
+            *cycle = NegativeCycle(nodes.size(), edges);
+            return {};
+        }
         small_vector<int64_t, 16> dist;
-        dist.resize(nodes.size(), cycle ? 0 : INF);
+        dist.resize(nodes.size(), INF);
         dist[idx(l)] = 0;
         for (size_t round = 0; round < nodes.size(); round++) {
             auto changed = false;
-            // Paths from everywhere: they still shorten in the last round
-            // only around a cycle of negative length.
             for (auto &e : edges) {
                 auto a = rev ? e.b : e.a, b = rev ? e.a : e.b;
                 if (dist[a] == INF) continue;
@@ -1220,7 +1251,6 @@ struct BCE {
                 if (nd < dist[b]) { dist[b] = nd; changed = true; }
             }
             if (!changed) break;
-            if (cycle) *cycle = round + 1 == nodes.size();
         }
         small_vector<int64_t, 4> r;
         for (auto &b : to) r.push_back(dist[idx(b)]);
@@ -2020,7 +2050,7 @@ struct BCE {
     }
 
     // A named constant may have read another after a write through a reference
-    // (§4.4). The checker sees even the bodies RefuteAll need not walk.
+    // (§4.4). The checker sees even the bodies RefuteAll does not walk.
     static bool ConstantHeld(VarDef *v) {
         for (auto d = v; d; d = d->constfrom) if (d->refwrite) return false;
         return true;
@@ -2326,7 +2356,7 @@ struct BCE {
     // ------------------------------------------------------------------
     // Kills.
 
-    // M_REFUTE only looks for calls that can only fail (RefuteAll).
+    // M_REFUTE only looks for what can only fail (RefuteAll).
     enum Mode { M_KILLS, M_RECORD, M_JUDGE, M_REFUTE };
     Mode mode = M_JUDGE;
     set<int> *ksum = nullptr;          // Killscan summary: bumped place ids...
@@ -3265,20 +3295,259 @@ struct BCE {
     // Different specializations of one body can make different calls at
     // the same source position. Only the targets of one dispatch share a
     // verdict.
-    struct Refutation { Call *call; FnSpec *caller; string msg; };
+    struct Refutation { Node *node; FnSpec *in; string msg; };
     vector<Refutation> refuted;
+
+    // Operation n fails wherever a run gets to it (M_REFUTE). Nothing after
+    // it runs, so what fails for the same reason is not reported as well.
+    // A call with a clause leaves the state alone: each is judged by itself.
+    // `relation`: no constant has a part in it.
+    template<typename Why>
+    void CanOnlyFail(Node *n, string_view what, Why why, bool relation = false) {
+        if (Infeasible() || (!relation && Excused(n))) return;
+        refuted.push_back({ n, judging, cat("this ", what, " can only fail: ", why()) });
+        Never();
+    }
+
+    // A generic's constants and array lengths make some of its code
+    // unreachable in some of its instances, by conditions that can say
+    // anything (`for i in min(N, 3)`, `if empty(xs)`). So where an instance's
+    // own constants may be what makes n fail, n is only refused if the
+    // instance is sure to get to it.
+    bool Excused(Node *n) const {
+        return (doubt || mayhaveleft) && (sized || !n->expansiontrace.empty());
+    }
+
+    bool sized = false;         // The body is an instance for a constant or a length.
+    bool weighing = false;      // It is, or has expansions: the members below count.
+    int doubt = 0;              // Conditions around the walk that the facts do not decide.
+    bool mayhaveleft = false;   // The body may have been left before getting here.
+
+    bool Weighing() const { return weighing && mode == M_REFUTE; }
+
+    struct Doubt {
+        BCE &b;
+        bool on;
+        Doubt(BCE &b, bool on) : b(b), on(on) { b.doubt += on; }
+        ~Doubt() { b.doubt -= on; }
+    };
+
+    static bool HasSize(const TypeExpr *t) {
+        if (!t) return false;
+        auto any = [](const vector<TypeExpr *> &ts) { return any_of(ts.begin(), ts.end(), HasSize); };
+        switch (t->kind) {
+            case TY_CONSTARG: return true;
+            case TY_ARRAY:    return t->arr->size >= 0 || HasSize(t->arr->sub);
+            case TY_REF:      return HasSize(t->ref->sub);
+            case TY_SLICE:    return HasSize(t->sub);
+            case TY_STRUCT:   return any(t->struc->args);
+            case TY_ENUM:     return any(t->enu->args);
+            default:          return false;
+        }
+    }
+
+    // Whether sp, a function it is written in, or one whose function value it
+    // runs is generic over a constant or over a type with an array's size.
+    static bool IsSized(const FnSpec *sp) {
+        for (; sp; sp = sp->lexparent) {
+            for (auto &b : sp->bindings) if (HasSize(b.second)) return true;
+            for (auto &f : sp->fnvals) if (f.second.env != sp && IsSized(f.second.env)) return true;
+        }
+        return false;
+    }
+
+    static bool HasExpansions(Node *n) {
+        auto any = !n->expansiontrace.empty();
+        if (!any) RunChildren(n, [&](Node *ch) { any = any || HasExpansions(ch); });
+        return any;
+    }
+
+    // n on one line, without the parentheses its tree puts around it.
+    string SourceText(Node *n) {
+        auto s = ExprText(n);
+        if (auto nl = s.find('\n'); nl != string::npos) {
+            string line;
+            for (auto c : s) {
+                if (c == '\n' || c == ' ') { if (!line.empty() && line.back() != ' ') line += ' '; }
+                else line += c;
+            }
+            s = std::move(line);
+        }
+        if (s.size() < 2 || s[0] != '(') return s;
+        auto depth = 0;
+        for (size_t i = 0; i < s.size(); i++) {
+            depth += s[i] == '(' ? 1 : s[i] == ')' ? -1 : 0;
+            if (!depth) return i + 1 == s.size() ? s.substr(1, i - 1) : s;
+        }
+        return s;
+    }
+
+    // Whether x > y + d in every state the facts allow. The value a wrapped
+    // i64 addition gave instead of x or y lies outside [0, 2^48], so a check
+    // that both be in range of a length fails for that one too.
+    bool Above(const Term &x, const Term &y, int64_t d = 0) {
+        if (!x.ok || !y.ok) return false;
+        auto c = SatSub(SatSub(SatSub(x.off, y.off), d), 1);
+        // A bound clamped at -CCAP is weaker to state, but stronger to ask for.
+        return c > -CCAP && Query(y.b, x.b, c);
+    }
+
+    // Whether a constant lies between the two that makes x > y + d, where
+    // xs and ys are their texts: a value against itself needs none.
+    bool ByConstants(const string &xs, const Term &x, const string &ys, const Term &y, int64_t d) {
+        if (xs == ys) return false;
+        auto xl = Dist(Zero(), x.b), yu = Dist(y.b, Zero());
+        return xl != INF && yu != INF && SatSub(x.off, xl) > SatAdd(SatAdd(yu, y.off), d);
+    }
+
+    // The constants that make x > y + d, for an error to show: how high x is
+    // at least and y at most. Empty where a relation between the two does.
+    string AboveBy(const string &xs, const Term &x, const string &ys, const Term &y, int64_t d) {
+        if (!ByConstants(xs, x, ys, y, d)) return {};
+        auto xl = Dist(Zero(), x.b), xu = Dist(x.b, Zero());
+        auto yl = Dist(Zero(), y.b), yu = Dist(y.b, Zero());
+        auto lo = SatSub(x.off, xl), hi = SatAdd(yu, y.off);
+        string s;
+        auto say = [&](const string &text, int64_t v, bool exact, string_view side) {
+            if (text == cat(v)) return;
+            s += cat(s.empty() ? " (" : ", ", text, exact ? " is " : side, v);
+        };
+        say(xs, lo, xu != INF && xu == -xl, " is at least ");
+        say(ys, hi, yl != INF && yl == -yu, " is at most ");
+        return s.empty() ? s : s + ")";
+    }
+
+    // Refutes n where x <= y + d never holds, which `claim` says in the
+    // words of the source.
+    bool RefuteAbove(Node *n, string_view what, const string &claim, const string &xs, const Term &x,
+                     const string &ys, const Term &y, int64_t d) {
+        if (!Above(x, y, d)) return false;
+        CanOnlyFail(n, what, [&] {
+            return cat("`", claim, "` is never so at this point", AboveBy(xs, x, ys, y, d));
+        }, !ByConstants(xs, x, ys, y, d));
+        return true;
+    }
+
+    // Value x of xn, against the length len of the array `of` names:
+    // 0 <= x and x <= len + d.
+    template<typename Name> void RefuteRange(Node *n, string_view what, Node *xn, const Term &x,
+                                             Name of, const Term &len, int64_t d) {
+        auto neg = Above(Zeroes(), x);
+        if (!neg && !Above(x, len, d)) return;
+        auto xs = SourceText(xn), ls = cat(of(), ".len");
+        if (neg) RefuteAbove(n, what, cat(xs, " >= 0"), "0", Zeroes(), xs, x, 0);
+        else RefuteAbove(n, what, cat(xs, d < 0 ? " < " : " <= ", ls), xs, x, ls, len, d);
+    }
+
+    static Term Zeroes() { return Term { true, Zero(), 0 }; }
+
+    void RefuteSlice(SliceExpr *se, const Term &lent, const Term &lot, const Term &hit) {
+        if (!Above(Zeroes(), lot) && !Above(lot, hit) && !Above(hit, lent)) return;
+        auto len = cat(SourceText(se->obj), ".len");
+        auto bound = [&](Node *b, bool fromend, string_view absent) {
+            return !b ? string(absent) : fromend ? cat(len, " - ", SourceText(b)) : SourceText(b);
+        };
+        auto lo = bound(se->lo, se->lo_from_end, "0"), hi = bound(se->hi, se->hi_from_end, len);
+        RefuteAbove(se, "slice", cat(lo, " >= 0"), "0", Zeroes(), lo, lot, 0) ||
+            RefuteAbove(se, "slice", cat(lo, " <= ", hi), lo, lot, hi, hit, 0) ||
+            RefuteAbove(se, "slice", cat(hi, " <= ", len), hi, hit, len, lent, 0);
+    }
+
+    // `/` or `%`, by `by`, just evaluated.
+    void RefuteDivision(Node *n, TType op, Node *by) {
+        if (mode != M_REFUTE || !by->exprtype || by->exprtype->kind != TY_INT) return;
+        auto t = TermOf(by);
+        if (!t.ok || !CmpAdmissible(t) || !Query(t.b, Zero(), SatSub(0, t.off)) ||
+            !Query(Zero(), t.b, t.off)) return;
+        CanOnlyFail(n, op == T_DIV || op == T_DIVEQ ? "division" : "remainder", [&] {
+            return cat("`", SourceText(by), "` is always 0 at this point");
+        });
+    }
+
+    // An operation that would leave the limited array at rn len long.
+    void RefuteGrowth(Call *c, string_view what, Node *rn, const Term &len) {
+        auto pid = PlaceOf(rn);
+        auto cap = pid >= 0 ? places[pid].cap : -1;
+        if (cap < 0 || !Above(len, Term { true, Zero(), cap })) return;
+        CanOnlyFail(c, what, [&] {
+            auto least = BoundsOf(len);
+            return cat("the capacity of `", SourceText(rn), "` is ", cap, ", and it would hold ",
+                       least.ok ? cat(least.lo == least.hi ? "" : "at least ", least.lo) : "more");
+        });
+    }
+
+    // The first conjunct of the condition of assert c that is false whenever
+    // those before it hold. A literal `false` says that c is there to fail.
+    void RefuteAssert(Call *c, Node *cond) {
+        Node *never = nullptr;
+        string values;
+        {
+            TemporaryFacts holds(*this);
+            function<void(Node *)> conjuncts = [&](Node *n) {
+                if (auto b = Is<Binary>(n); b && b->op == T_ANDAND) {
+                    conjuncts(b->left);
+                    if (!never) conjuncts(b->right);
+                } else if (!Is<BoolLit>(n) && !ProbeCondition(n, true) && ProbeCondition(n, false) &&
+                           !Infeasible()) {
+                    never = n;
+                    values = FalseBy(n);
+                } else {
+                    CondFacts(n, true);
+                }
+            };
+            conjuncts(cond);
+        }
+        if (never) CanOnlyFail(c, "assert", [&] {
+            return cat("`", SourceText(never), "` is never so at this point", values);
+        });
+    }
+
+    // The constants that make a comparison false, as AboveBy has them.
+    string FalseBy(Node *n) {
+        auto b = Is<Binary>(n);
+        TType op;
+        Term lt, rt;
+        if (!b || !CmpTerms(b, true, op, lt, rt)) return {};
+        auto ls = SourceText(b->left), rs = SourceText(b->right);
+        auto above = [&] { return AboveBy(ls, lt, rs, rt, op == T_LT ? -1 : 0); };
+        auto below = [&] { return AboveBy(rs, rt, ls, lt, op == T_GT ? -1 : 0); };
+        switch (op) {
+            case T_LT: case T_LTEQ: return above();
+            case T_GT: case T_GTEQ: return below();
+            case T_EQ: if (auto s = above(); !s.empty()) return s; return below();
+            default:   return {};
+        }
+    }
 
     // By body walked in M_REFUTE, one feasible call of each function it
     // reaches. The null caller denotes the global initializers.
     map<FnSpec *, map<FnSpec *, Call *>> livecalls;
 
+    // The body of each coroutine instance (RefuteAll).
+    map<const CoroInst *, FnSpec *> resumes;
+
+    // The functions that the call c of a builtin runs: a print's `format`
+    // overloads, a thread's entry point, the coroutine a resume continues.
+    template<typename F> void StartedBy(Call *c, F f) {
+        if (c->builtin < 0) return;
+        if (c->spec) f(c->spec);
+        for (auto &fs : c->fmtspecs) f(fs.second);
+        if (c->builtin != B_RESUME) return;
+        auto t = c->ArgNodes()[0]->exprtype;
+        if (t && t->kind == TY_REF) t = t->ref->sub;
+        if (!t || t->kind != TY_STRUCT || !t->struc->inst) return;
+        if (auto it = resumes.find(t->struc->inst->coro); it != resumes.end()) f(it->second);
+    }
+
     void NoteLiveCall(Call *c) {
+        small_vector<FnSpec *, 4> targets;
+        if (c->builtin >= 0) StartedBy(c, [&](FnSpec *sp) { targets.push_back(sp); });
+        else if (c->spec) targets.push_back(c->spec);
+        for (auto d : c->dispatch) targets.push_back(d);
         auto &live = livecalls[judging];
-        auto known = !c->spec || live.count(c->spec);
-        for (auto d : c->dispatch) known = known && live.count(d);
-        if (known || Infeasible()) return;
-        if (c->spec) live.emplace(c->spec, c);
-        for (auto d : c->dispatch) live.emplace(d, c);
+        if (all_of(targets.begin(), targets.end(), [&](FnSpec *sp) { return live.count(sp); }) ||
+            Infeasible()) return;
+        for (auto sp : targets) live.emplace(sp, c);
     }
 
     // Whether a run may get to the body of sp: something other than a call
@@ -3289,7 +3558,7 @@ struct BCE {
     bool Reached(FnSpec *sp, const map<FnSpec *, vector<FnSpec *>> &callers,
                  set<FnSpec *> &seen, vector<pair<FnSpec *, Call *>> &path) {
         if (!sp) return true;   // A global's initializer.
-        if (!seen.insert(sp).second) return false;
+        if (!seen.insert(sp).second || sp->layoutcheck) return false;
         auto it = callers.find(sp);
         if (it == callers.end() || opaquesites.count(sp) || sp->sf->isexport ||
             sp->sf == ast.MainFunction())
@@ -3385,8 +3654,14 @@ struct BCE {
         if (v->isvar || v->refwrite || !v->type || v->type->kind != TY_BOOL) return;
         function<bool(Node *)> fixed = [&](Node *n) {
             if (auto id = Is<Ident>(n))
-                return id->vdef && !id->vdef->isvar && !id->vdef->refwrite &&
-                       id->vdef->type && id->vdef->type->kind != TY_REF;
+                return id->genericint ||
+                       (id->vdef && !id->vdef->isvar && !id->vdef->refwrite &&
+                        id->vdef->type && id->vdef->type->kind != TY_REF);
+            if (auto d = Is<Dot>(n)) {
+                auto t = d->obj->exprtype;
+                if (t && t->kind == TY_REF) t = t->ref->sub;
+                return d->name == "len" && Is<Ident>(d->obj) && t && IsArrayKind(t, A_FIXED);
+            }
             if (!Is<Binary>(n) && !Is<Unary>(n) && !Is<IntLit>(n) && !Is<BoolLit>(n)) return false;
             auto ok = true;
             n->Children([&](Node *ch) { ok = ok && fixed(ch); });
@@ -3401,22 +3676,32 @@ struct BCE {
                 any_of(c->dispatch.begin(), c->dispatch.end(), [&](FnSpec *d) { return clauses.count(d); }));
     }
 
-    bool CallsClaused(Node *n) const {
-        if (auto c = Is<Call>(n); c && HasClause(c)) return true;
+    // Whether M_REFUTE has anything to judge in the tree n.
+    bool HasChecks(Node *n) const {
         auto any = false;
-        RunChildren(n, [&](Node *ch) { any = any || CallsClaused(ch); });
+        if (auto c = Is<Call>(n)) {
+            any = HasClause(c) || c->builtin == B_ASSERT || c->builtin == B_PUSH ||
+                  c->builtin == B_APPEND || c->builtin == B_POP || c->builtin == B_POP_N ||
+                  c->builtin == B_RESIZE;
+        } else if (auto b = Is<Binary>(n)) {
+            any = b->op == T_DIV || b->op == T_MOD;
+        } else if (auto a = Is<Assign>(n)) {
+            any = a->op == T_DIVEQ || a->op == T_MODEQ;
+        } else if (auto ac = Is<AsCast>(n)) {
+            any = IsIndexT(ac->totype);
+        } else {
+            any = Is<Index>(n) || Is<SliceExpr>(n);
+        }
+        if (!any) RunChildren(n, [&](Node *ch) { any = any || HasChecks(ch); });
         return any;
     }
 
-    // Throws the calls that can only fail: each conjunct is judged as the
-    // calling function's own text has it. This runs ahead of the optimizer,
+    // Throws the operations and calls that can only fail, as the text of the
+    // function they are in has it. This runs ahead of the optimizer,
     // which moves code between functions and drops what it finds dead, so
     // that the verdicts are the same at every level. Each specialization is
-    // judged where the facts allow the call to run.
+    // judged where the facts allow the operation to run.
     static void RefuteAll(Ast &ast) {
-        if (none_of(ast.fnspecs.begin(), ast.fnspecs.end(),
-                    [](FnSpec *sp) { return sp->body && sp->sf->clause; }))
-            return;
         BCE b(ast);
         b.unoptimized = true;
         for (auto t : ast.alltypes)
@@ -3424,49 +3709,48 @@ struct BCE {
         b.FindClauses();
         for (auto g : ast.globals)
             if (g->defs.size() == 1 && g->inits.size() == 1) b.NoteFixedCond(g->defs[0], g->inits[0]);
+        for (auto sp : ast.fnspecs) if (sp->coro && !sp->layoutcheck) b.resumes[sp->coro] = sp;
         map<FnSpec *, int> uses;
         for (auto sp : ast.fnspecs) if (sp->body) b.ScanCalls(sp->body, sp, uses);
         ast.ForEachRootTree([&](Node *n) { b.ScanCalls(n, nullptr, uses); });
-        vector<FnSpec *> callers;
-        for (auto sp : ast.fnspecs)
-            if (sp->body && b.CallsClaused(sp->body)) callers.push_back(sp);
         set<FnSpec *> visited;
-        for (auto sp : callers) b.CalleesFirst(sp, visited);
-        for (auto sp : b.callees[nullptr]) b.CalleesFirst(sp, visited);
+        for (auto sp : ast.fnspecs) b.CalleesFirst(sp, visited);
         b.ComputeEffects();
-        for (auto sp : callers) {
+        for (auto sp : ast.fnspecs) {
+            if (!sp->body || !b.HasChecks(sp->body)) continue;
             ast.CheckCancel();
             b.livecalls[sp];
             b.RunSpec(sp);
         }
         b.judging = nullptr;
+        b.sized = b.weighing = false;
         b.SetupRootTrees();
         b.mode = M_REFUTE;
         ast.ForEachRootTree([&](Node *n) {
             b.flow = Flow {};
             b.Walk(n);
         });
-        b.RefuseRefuted(visited);
+        b.RefuseRefuted();
         if (!b.claimfails.empty()) throw b.ClaimError();
     }
 
-    void RefuseRefuted(set<FnSpec *> &visited) {
+    void RefuseRefuted() {
         if (refuted.empty()) return;
         map<FnSpec *, vector<FnSpec *>> callersof;
         for (auto sp : callees[nullptr]) callersof[sp].push_back(nullptr);
-        for (auto from : ast.fnspecs) {
+        for (auto from : ast.fnspecs)
             for (auto sp : callees[from]) callersof[sp].push_back(from);
-            // Reached can also walk bodies that call no function with a clause.
-            CalleesFirst(from, visited);
-        }
-        ComputeEffects();
-        for (auto &[call, caller, msg] : refuted) {
+        // A block called twice was copied twice.
+        set<tuple<FnSpec *, int, int, int, string_view, string>> said;
+        for (auto &[node, in, msg] : refuted) {
+            auto l = node->line;
+            if (!said.insert({ in, l.fileidx, l.line, l.col, node->expansiontrace, msg }).second) continue;
             set<FnSpec *> seen;
             vector<pair<FnSpec *, Call *>> path;
-            if (!Reached(caller, callersof, seen, path)) continue;
-            claimfails.push_back({ call->line, {}, std::move(msg) });
+            if (!Reached(in, callersof, seen, path)) continue;
+            claimfails.push_back({ node->line, {}, std::move(msg), {}, node });
             auto &related = claimfails.back().related;
-            TypeCheck::AppendTrace(related, call->expansiontrace);
+            TypeCheck::AppendTrace(related, node->expansiontrace);
             auto nth = 0;
             for (auto it = path.rbegin(); it != path.rend(); ++it) {
                 if (!TypeCheck::ShowFrame(related, ++nth, (int)path.size())) continue;
@@ -4104,6 +4388,8 @@ struct BCE {
             if (ok) { ix->nobc = true; idxelided++; }
             RecordLine(ix->line, ok);
             if (!ok) KeptWhere(ix, [&] { return KeptWhy(ix->idx, ix->obj, it, lent, -1); });
+        } else if (mode == M_REFUTE) {
+            RefuteRange(ix, "index", ix->idx, it, [&] { return SourceText(ix->obj); }, lent, -1);
         }
         CheckedFacts(it, lent, -1);
     }
@@ -4138,6 +4424,8 @@ struct BCE {
             if (ok) { ac->nobc = true; idxelided++; }
             RecordLine(ac->line, ok);
             if (!ok) KeptWhere(ac, [&] { return KeptWhy(ac->child, nullptr, xt, lent, slack, t); });
+        } else if (mode == M_REFUTE && t->ix->arr) {
+            RefuteRange(ac, "conversion", ac->child, xt, [&] { return t->ix->arr->name; }, lent, slack);
         }
         CheckedFacts(xt, lent, slack);
     }
@@ -4167,6 +4455,15 @@ struct BCE {
         if (cap < 0 || !len.ok || !n.ok) return false;
         auto li = BoundsOf(len), ni = BoundsOf(n);
         return li.ok && ni.ok && SatAdd(li.hi, ni.hi) <= cap;
+    }
+
+    // The least a + b can be, both of them at least 0.
+    Term LeastSum(const Term &a, const Term &b) {
+        auto least = [&](const Term &t) {
+            auto d = t.ok ? Dist(Zero(), t.b) : INF;
+            return d == INF ? int64_t(0) : std::max(SatSub(t.off, d), int64_t(0));
+        };
+        return Term { true, Zero(), SatAdd(least(a), least(b)) };
     }
 
     static bool IsLimited(Node *rn) {
@@ -4276,7 +4573,7 @@ struct BCE {
         });
         for (auto &f : claimfails) {
             Diagnostic d;
-            d.where = LocOf(f.line);
+            d.where = f.node ? LocOf(f.node) : LocOf(f.line);
             d.message = f.msg;
             d.related = std::move(f.related);
             d.text = ast.DiagnosticText(d);
@@ -4651,6 +4948,7 @@ struct BCE {
         if (!n) return true;
         if (mode == M_REFUTE) {
             auto fell = n->BceWalk(*this);
+            if (!fell && doubt && weighing && !mayhaveleft && !Infeasible()) mayhaveleft = true;
             if (!fell) flow.dead = true;
             return fell;
         }
@@ -5087,6 +5385,11 @@ struct BCE {
     void RunSpec(FnSpec *sp) {
         if (!sp->body) return;   // An extern fn (§7.10).
         judging = sp;
+        if (unoptimized) {
+            sized = IsSized(sp);
+            weighing = sized || HasExpansions(sp->body);
+            mayhaveleft = false;
+        }
         SetupSpec(sp);
         for (auto v : wdecl)
             if (v && v->type && v->type->kind == TY_INT && v->type->intstorage == IS_U64 &&
@@ -5176,17 +5479,18 @@ struct BCE {
     void ScanCalls(Node *n, FnSpec *from, map<FnSpec *, int> &uses) {
         if (!n) return;
         if (auto c = Is<Call>(n)) {
+            if (unoptimized) StartedBy(c, [&](FnSpec *sp) { callees[from].push_back(sp); });
             if (c->spec) {
                 if (c->builtin < 0) {
                     nsites[c->spec]++;
                     uses[c->spec]++;
                     if (from || unoptimized) callees[from].push_back(c->spec);
-                } else {
+                } else if (!unoptimized) {
                     opaquesites.insert(c->spec);   // A thread's entry point (thread_spawn).
                 }
             }
             for (auto &fs : c->fmtspecs) {
-                opaquesites.insert(fs.second);
+                if (!unoptimized) opaquesites.insert(fs.second);
                 uses[fs.second]++;
             }
             for (auto d : c->dispatch) {
@@ -5249,16 +5553,25 @@ struct BCE {
                     e.intparams.insert((int)j);
                 }
         }
+        // The walk that last took each summary, and the one that last changed it.
+        map<FnSpec *, int> taken, grew;
+        auto walks = 0;
         for (auto changed = true; changed;) {
             changed = false;
             for (auto sp : calleesfirst) {
                 ast.CheckCancel();
                 if (!sp->body) continue;
+                // A body has more to say only where a callee has since.
+                auto &at = taken[sp];
+                if (at && none_of(callees[sp].begin(), callees[sp].end(),
+                                  [&](FnSpec *c) { return grew[c] >= at; })) continue;
+                at = ++walks;
                 auto e = SummarizeSpec(sp);
                 auto &cur = effects[sp];
                 e.Merge(cur);
                 if (!(e == cur)) {
                     cur = e;
+                    grew[sp] = walks;
                     changed = true;
                 }
             }
@@ -5576,6 +5889,8 @@ inline bool Binary::BceWalk(BCE &b) {
         // The right side runs only when the left settled it one way, so its
         // facts and effects merge against the short-circuit path.
         b.Walk(left);
+        BCE::Doubt mayrun(b, b.Weighing() && (b.HasKillEffects(left) ||
+                                              !b.ProbeCondition(left, op == T_ANDAND)));
         auto after = b.flow;
         if (b.mode == BCE::M_JUDGE && !b.probing) b.ProbeRight(this);
         // Like an if/while condition, a short-circuit operand may have
@@ -5592,6 +5907,7 @@ inline bool Binary::BceWalk(BCE &b) {
     if (b.mode != BCE::M_KILLS && b.nextgen != gen)
         b.effectfulterms.insert(this);
     if (op == T_DIV || op == T_MOD || op == T_SHR) b.JudgeUnsigned(this);
+    if (op == T_DIV || op == T_MOD) b.RefuteDivision(this, op, right);
     return true;
 }
 
@@ -5642,6 +5958,7 @@ inline bool SliceExpr::BceWalk(BCE &b) {
     // Judged before anything a completed slice proves is stated: the facts of
     // its length (0 <= hi - lo <= hi) hold only once this check has passed.
     if (b.mode == BCE::M_JUDGE) b.JudgeSlice(this, lent, lot, hit);
+    else if (b.mode == BCE::M_REFUTE) b.RefuteSlice(this, lent, lot, hit);
     if (!kills) {
         b.slicelen = b.SliceLenTerm(lot, hit);
         // A completed slice has 0 <= lo <= hi <= len.
@@ -5760,6 +6077,7 @@ inline bool Call::BceWalk(BCE &b) {
                 if (b.mode != BCE::M_KILLS) {
                     auto saved = b.Afresh();
                     b.loopdepth++;
+                    BCE::Doubt mayrun(b, true);
                     b.Walk(defaultinit);
                     b.loopdepth--;
                     b.flow = std::move(saved);
@@ -5768,6 +6086,7 @@ inline bool Call::BceWalk(BCE &b) {
             } else b.Walk(defaultinit);
         }
         for (auto &fs : fmtspecs) b.RenderMeets(this, fs.second);
+        if (b.mode == BCE::M_REFUTE) b.NoteLiveCall(this);
         auto rn = recv ? recv : (args.empty() ? nullptr : args[0]);
         // The first non-receiver argument, in either call spelling.
         auto arg0 = recv ? (args.empty() ? nullptr : args[0])
@@ -5786,19 +6105,21 @@ inline bool Call::BceWalk(BCE &b) {
                 else b.KillArgStorage(rn);
                 break;
             case B_PUSH:
-                if (b.mode == BCE::M_JUDGE && BCE::IsLimited(rn)) {
+                if (b.mode >= BCE::M_JUDGE && BCE::IsLimited(rn)) {
                     auto lt = recvmoved ? BCE::Term {} : b.LenTermOf(rn);
                     if (lt.ok) lt.off++;
-                    b.JudgeAbort(this, b.WithinCap(rn, lt));
+                    if (b.mode == BCE::M_REFUTE) b.RefuteGrowth(this, "push", rn, lt);
+                    else b.JudgeAbort(this, b.WithinCap(rn, lt));
                 }
                 if (recvmoved) b.GrowShrinkKill(rn, 0);
                 else b.GrowShrinkKill(rn, 1, 1);
                 break;
             case B_APPEND: {
                 auto st = arg0 ? b.LenTermOf(arg0) : BCE::Term {};
-                if (b.mode == BCE::M_JUDGE && BCE::IsLimited(rn)) {
+                if (b.mode >= BCE::M_JUDGE && BCE::IsLimited(rn)) {
                     auto lt = recvmoved ? BCE::Term {} : b.LenTermOf(rn);
-                    b.JudgeAbort(this, b.RoomFor(rn, lt, st));
+                    if (b.mode == BCE::M_REFUTE) b.RefuteGrowth(this, "append", rn, b.LeastSum(lt, st));
+                    else b.JudgeAbort(this, b.RoomFor(rn, lt, st));
                 }
                 if (recvmoved) b.GrowShrinkKill(rn, 0);
                 else b.GrowShrinkKill(rn, 1, st.ok && st.b.kind == BCE::BK_ZERO ? st.off
@@ -5830,6 +6151,10 @@ inline bool Call::BceWalk(BCE &b) {
                 if (b.mode == BCE::M_JUDGE)
                     b.JudgeAbort(this, lt.ok &&
                                        b.Query(BCE::Zero(), lt.b, BCE::SatSub(lt.off, 1)));
+                if (b.mode == BCE::M_REFUTE && b.Above(BCE::Term { true, BCE::Zero(), 1 }, lt))
+                    b.CanOnlyFail(this, "pop", [&] {
+                        return cat("`", b.SourceText(rn), "` is always empty at this point");
+                    });
                 b.GrowShrinkKill(rn, -1, -1);
                 if (lt.ok && lt.b.kind != BCE::BK_ZERO)
                     b.AddFactB(BCE::Zero(), lt.b, lt.off - 1);
@@ -5847,6 +6172,8 @@ inline bool Call::BceWalk(BCE &b) {
                 if (b.mode == BCE::M_JUDGE)
                     b.JudgeAbort(this, lt.ok && b.NonNegTerm(nt) &&
                                        b.Query(nt.b, lt.b, BCE::SatSub(lt.off, nt.off)));
+                if (b.mode == BCE::M_REFUTE)
+                    b.RefuteRange(this, "pop_n", arg0, nt, [&] { return b.SourceText(rn); }, lt, 0);
                 b.GrowShrinkKill(rn, -1, k >= 0 ? -k : INT64_MIN);
                 b.CheckedFacts(nt, lt, 0);
                 break;
@@ -5862,11 +6189,15 @@ inline bool Call::BceWalk(BCE &b) {
                 auto countmoved = ai < argsgen.size() && argsgen[ai] != b.nextgen;
                 auto nt = b.mode == BCE::M_KILLS || countmoved || recvmoved ? BCE::Term {}
                                                                             : b.TermOf(arg0);
-                if (b.mode == BCE::M_JUDGE) {
+                if (b.mode >= BCE::M_JUDGE) {
                     // Without a fill value it only shrinks.
                     auto lt = recvmoved || countmoved ? BCE::Term {} : b.LenTermOf(rn);
                     auto fill = args.size() > ai + 1;
-                    b.JudgeAbort(this, b.NonNegTerm(nt) &&
+                    if (b.mode == BCE::M_REFUTE) {
+                        b.RefuteRange(this, "resize", arg0, nt, [&] { return b.SourceText(rn); },
+                                      fill ? BCE::Term {} : lt, 0);
+                        if (fill && BCE::IsLimited(rn)) b.RefuteGrowth(this, "resize", rn, nt);
+                    } else b.JudgeAbort(this, b.NonNegTerm(nt) &&
                                        (fill || (lt.ok && b.Query(nt.b, lt.b,
                                                                   BCE::SatSub(lt.off, nt.off)))) &&
                                        (!fill || !BCE::IsLimited(rn) || b.WithinCap(rn, nt)));
@@ -5881,6 +6212,7 @@ inline bool Call::BceWalk(BCE &b) {
                 auto holds = killfree && b.mode == BCE::M_JUDGE && b.CondProven(cond, true);
                 if (req) b.JudgeRequirement(this, holds);
                 else b.JudgeAbort(this, holds);
+                if (killfree && b.mode == BCE::M_REFUTE && !req) b.RefuteAssert(this, cond);
                 if (killfree) b.CondFacts(cond, true);
                 // A statically false assertion ends the path.
                 if (auto bl = Is<BoolLit>(cond); bl && !bl->val) return false;
@@ -5902,6 +6234,7 @@ inline bool Call::BceWalk(BCE &b) {
             auto saved = b.Afresh();
             b.loopdepth++;
             for (auto p : fvparams) if (p) b.BumpVar(p, false);   // Re-bound per call.
+            BCE::Doubt mayrun(b, true);
             b.Walk(fvbody);
             b.loopdepth--;
             b.flow = std::move(saved);
@@ -5914,6 +6247,8 @@ inline bool Call::BceWalk(BCE &b) {
     if (claused) b.CallMeets(this, ArgNodes(), vals, slens, moved);
     if (b.mode == BCE::M_REFUTE) b.NoteLiveCall(this);
     b.CallKills(this);
+    // Its body, or a block it was passed, may return from this one.
+    if (b.Weighing() && (!spec || !spec->outerexits.empty())) b.mayhaveleft = true;
     return b.mode != BCE::M_REFUTE || !NeverReturns();
 }
 
@@ -5948,15 +6283,24 @@ inline bool IfExpr::BceWalk(BCE &b) {
     // Both outcomes are read here, before a write in the first branch
     // advances the generation the condition's terms are good for.
     auto base = b.flow;
+    auto surethen = true, sureelse = true;
     if (killfree) {
         b.CondFacts(cond, false);
+        if (b.Weighing()) surethen = b.Infeasible();
         std::swap(base, b.flow);
         b.CondFacts(cond, true);
+        if (b.Weighing()) sureelse = b.Infeasible();
+    } else if (b.Weighing()) {
+        surethen = sureelse = false;
     }
-    auto fellthen = b.Walk(thenb);
+    auto walk = [&](Node *branch, bool sure) {
+        BCE::Doubt mayrun(b, !sure);
+        return b.Walk(branch);
+    };
+    auto fellthen = walk(thenb, surethen);
     auto thenf = std::move(b.flow);
     b.flow = std::move(base);
-    auto fellelse = b.Walk(elseb);
+    auto fellelse = walk(elseb, sureelse);
     // An earlier walk's value base, which this one replaces or drops.
     b.derived.erase(this);
     if (fellthen && !fellelse) { b.flow = std::move(thenf); return true; }
@@ -6000,6 +6344,7 @@ inline bool MatchExpr::BceWalk(BCE &b) {
     auto admissible = st.ok && b.CmpAdmissible(st) && stt && stt->kind == TY_INT &&
                       stt->intstorage != IS_U64;
     auto base = b.flow;
+    BCE::Doubt mayrun(b, true);
     BCE::Flow acc;
     auto anyfell = false;
     for (auto &arm : arms) {
@@ -6052,8 +6397,15 @@ inline bool While::BceWalk(BCE &b) {
     }
     auto lv = b.PrepLoopViews(body, cond);
     auto stable = b.mode == BCE::M_REFUTE && !b.HasKillEffects(cond);
-    auto never = stable && b.ProbeCondition(cond, false);
-    auto once = stable && !never && !b.HasIterationJumps(cond) && b.ExitsOnEntry(body);
+    if (stable && b.ProbeCondition(cond, false)) {
+        // The first test already ends the loop.
+        b.Walk(cond);
+        b.CondFacts(cond, false);
+        b.loopdepth--;
+        return true;
+    }
+    auto once = stable && !b.HasIterationJumps(cond) && b.ExitsOnEntry(body);
+    BCE::Doubt mayrun(b, b.Weighing() && !(stable && b.ProbeCondition(cond, true)));
     set<int> kills;
     auto kptr = !lv.Empty() ? &kills : nullptr;
     b.StripKills(cond, kptr);
@@ -6076,7 +6428,7 @@ inline bool While::BceWalk(BCE &b) {
         }
         b.CondFacts(cond, true);
     }
-    if (never) b.Never();   // The first test already ends the loop.
+    if (once) exitf = b.flow;
     b.Walk(body);
     if (condbreaks) {
         b.flow = std::move(top);
@@ -6085,7 +6437,7 @@ inline bool While::BceWalk(BCE &b) {
         // A break in the body leaves after any part of it ran, which may have
         // moved what the condition's evaluation stated. The loop depth still
         // counts a redeclaration in the body as a kill, as at entry.
-        if (breaks) b.StripKills(body);
+        if (breaks && !once) b.StripKills(body);
     }
     b.loopdepth--;
     return true;
@@ -6104,7 +6456,7 @@ inline bool LoopExpr::BceWalk(BCE &b) {
     set<int> kills;
     b.StripKills(body, !lv.Empty() ? &kills : nullptr);
     if (b.mode == BCE::M_JUDGE) BCE::FinishLoopViews(lv, kills, hoistrefs, hoistfields);
-    auto exitf = b.flow;
+    auto exitf = once ? entry : b.flow;
     if (once) b.flow = std::move(entry);
     b.Walk(body);
     b.flow = std::move(exitf);
@@ -6152,6 +6504,18 @@ inline bool ForLoop::BceWalk(BCE &b) {
             if (!b.CmpAdmissible(hit)) hit = BCE::Term {};
         }
     }
+    auto runs = false;
+    if (b.mode == BCE::M_REFUTE) {
+        auto each = iterkind == IK_ARRAY || iterkind == IK_SLICE;
+        auto from = each ? BCE::Term { true, BCE::Zero(), 0 } : lot;
+        auto to = each ? b.LenTermOf(iter) : hit;
+        if (from.ok && to.ok) {
+            // Over nothing: what the body writes stays as it is.
+            if (b.Query(to.b, from.b, BCE::SatSub(from.off, to.off))) return true;
+            runs = b.Query(from.b, to.b, BCE::SatSub(BCE::SatSub(to.off, from.off), 1));
+        }
+    }
+    BCE::Doubt mayrun(b, b.Weighing() && !runs);
     // Counted push loops `for _ in n { ...; a.push(x); ...; }`: when no other
     // statement can touch a's length and no break or continue skips an
     // iteration, the loop grows a by its push count per iteration, so
@@ -6369,6 +6733,7 @@ inline bool Yield::BceWalk(BCE &b) {
     b.Walk(val);
     for (auto &k : kept) b.Walk(k.store);
     b.KillSuspension();
+    b.mayhaveleft = true;   // Nothing need resume it.
     return true;
 }
 
@@ -6384,6 +6749,7 @@ inline bool Defer::BceWalk(BCE &b) {
     if (b.mode != BCE::M_KILLS) {
         auto saved = b.Afresh();
         b.loopdepth++;
+        BCE::Doubt mayrun(b, true);   // Not where the program ends first.
         b.Walk(body);
         b.loopdepth--;
         b.flow = std::move(saved);
@@ -6441,6 +6807,7 @@ inline bool Assign::BceWalk(BCE &b) {
     b.WalkLvalParts(lval);
     auto gen = b.nextgen;
     b.Walk(rhs);
+    if (op == T_DIVEQ || op == T_MODEQ) b.RefuteDivision(this, op, rhs);
     if (op == T_DOTASSIGN) {
         auto ch = b.ChainOf(lval);
         if (Is<Ident>(lval) && ch.kind == BCE::CH_OK) {

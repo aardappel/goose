@@ -4224,8 +4224,8 @@ what a call of it has to meet. It is an `assert` that runs first in the body
   has changed since. The analysis need not recognize every consequence of
   a clause, even a repetition of the same arithmetic on unchanged values.
   In particular, two evaluations of `n % 2` may each need their own proof.
-* **A call that can only fail** is an error, whatever the optimization
-  level. The analysis reads the calling function as written, separately
+* **A call that can only fail** is an error, as any check of §9.3 is that
+  can only fail, whatever the optimization level. The analysis reads the calling function as written, separately
   for each specialization and each compile-time expansion. If it finds a
   conjunct false in one of them, the call is an error there even if it
   succeeds in another. The specialization supplies its generic arguments,
@@ -4565,6 +4565,45 @@ An abort's message ends with the source location of the check that failed.
 A check inside a standard library function (§11.1), or an `abort` there,
 reports the place in the program's own code that called the library instead:
 the call that, through any further library functions, led to it.
+
+**A check that can only fail** is a compile error. Where the analysis of
+§10.5 finds that an operation fails whenever a run gets to it, the program is
+refused:
+
+```goose
+fn last(xs: i64[:]) -> i64 { xs[xs.len] }     // error: never `xs.len < xs.len`
+fn find(xs: i64[:], x: i64) -> i64 {
+    var i = 0;
+    while i < xs.len && xs[i] != x { i++; }
+    if i >= xs.len { print("not ", xs[i]); }  // error: never `i < xs.len`
+    i
+}
+```
+
+* It applies to an index, a slice, a conversion into an index or bound type,
+  a division or remainder by zero, a `push`, `append` or `resize` beyond a
+  limited array's capacity, a `pop`, `pop_n` or `resize` below empty, an
+  `assert`, and a call that breaks a `requires` clause (§7.17).
+* The function's own text has to show it, with the constants of the
+  specialization or compile-time expansion it is in, each of which is judged
+  by itself. An error in one instance of a generic is an error even where the
+  others succeed. What callers pass to ordinary parameters, what a call
+  returns and what an element holds are not assumed.
+* Code that the analysis finds no run gets to is not judged: the branch a
+  generic's constant rules out, a loop over nothing, a specialization that is
+  only called from there, and what follows an operation that can only fail.
+* A generic may keep an instance away from code by a condition the analysis
+  cannot decide, as `for i in min(N, 3) { xs[i] }` does for an `xs: i64[N]`
+  of no elements. So in an instance for a constant or for a type that has an
+  array's length, and in an expansion of a `const for`, an operation other
+  than a call that fails because of constants is an error only if the
+  instance is sure to get to it. One such as `xs[xs.len]` fails whatever the
+  constants are, and is an error anywhere.
+* Which failures are found depends on the implementation, but never on the
+  optimization level. The others stay checks at run time. Under `--no-bce`
+  none are looked for.
+* `abort`, and an `assert` with a literal `false`, are how a program says
+  that it means to end there, and are no errors.
 
 `exit(code)` ends the program normally with the given process exit code.
 Neither `abort` nor `exit` returns, and the checker takes this into
@@ -4927,7 +4966,8 @@ each specialization after optimization, and it is required only to be
 check it fails to prove unnecessary stays in the program. Nothing about a
 program's meaning depends on how much it proves, except whether a
 `checkfree` function compiles (§7.14), for which the specification fixes
-what every implementation must prove.
+what every implementation must prove, and whether a check that can only fail
+is found before the program runs (§9.3).
 
 Beyond ordinary flow facts (loop headers, conditions and their negations,
 `assert`, match arms), the language gives the analysis the following:

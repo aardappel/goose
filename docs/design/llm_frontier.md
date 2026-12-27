@@ -151,6 +151,8 @@ built but for what [7.1](#71-version-1-spend-what-is-proven-and-say-it) lists as
    [3.3](#33-abortfree-no-runtime-check-of-any-kind)); and `pure` as a
    pin of the inferred effects, if wanted
    ([3.4](#34-effects-pure-and-frames)).
+   Built beside it: a check that can only fail is a compile error
+   ([7.2](#72-version-2-claims-in-the-signature)).
 3. **Version 3 is designs that need a note first**: types that name an
    array that is not a global, for indices, links and stored handles
    alike; facts guarded by a boolean; proven disjointness for marked
@@ -2472,7 +2474,27 @@ this says what was built, what it measured, and what was left out.
 11. **`pure fn`**, if the pin is wanted by then
     ([section 8](#8-open-questions)).
 
-Together about 1,350 lines.
+Together about 1,350 lines by the first estimate. `requires` took three to
+four times its share of that, so the rest should be read the same way.
+
+**Checks that can only fail** needed no claim at all. *Built, December 2026.*
+What `requires` does for a call, an error where the text of the function
+shows that it breaks the clause, now holds for every check the prover judges:
+an index, a slice, a conversion, a division, a limited array's capacity,
+`pop`, `pop_n`, `resize` and `assert` (spec §9.3). What was measured before
+building it:
+
+* *It has no false alarms in the repository.* Of 1,402 valid programs, 13
+  places were refused, each in a test written to abort there.
+* *It finds a quarter of the mistakes that abort.* Of 524 one-token mutations
+  of the samples (`<` for `<=`, `len` for `len - 1`, a dropped `+ 1`), 174
+  abort when run. 41 of those are refused. A `checkfree` pin on each function
+  that holds one today refuses 34, and either of the two 66.
+* *`abortfree` would add little to that.* Pinned the same way it refuses one
+  mutation more than `checkfree` does, so item 10 can wait for a use of its
+  own, such as GPU kernels.
+* *What no check finds is wrong output.* 234 of the mutations print something
+  else and abort nowhere. Of what is planned, only `ensures` is about those.
 
 ### 7.3 Version 3: designs that need a note first
 

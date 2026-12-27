@@ -5422,36 +5422,60 @@ recursive cycle counts like another. It was judged with the clause as a fact
 of the body that makes it. The first call to break the clause would need a
 body entered with the clause broken before it.
 
-`RefuteAll` finds the calls that can only fail. It is a pass of its own ahead
-of the optimizer, since an error in a function must depend neither on what
-its callers pass nor on what was inlined, propagated or dropped as dead, and
-it costs nothing in a program without a clause. It takes the effects of what
-the bodies with such a call reach, and walks each of those bodies as
-`RunSpec` does, with no entry facts: once to record its own invariants, then
-in `M_REFUTE`, which judges no check. A call is reported where a conjunct is
-provably false and the facts do not contradict one another (`Infeasible`).
-They do in code no execution reaches: the branch a generic's constant rules
-out, the body of a loop over nothing, what follows a call that never returns
-(`Call::NeverReturns`). Two constants that compare otherwise than a condition
-says are stated as a contradiction (`Never`), which the domain has no edge
-for. That sets `Flow::dead` too, which no evicted fact takes back, which a
-join drops in favor of the other flow, and which the body of a `defer`, a
-function value or a fill starts from (`Afresh`), knowing nothing else. A
-condition that is a `let` bool states what its initializer does, where that
-reads only variables that never change (`fixedconds`). Each such binding is
-expanded once per condition, however many paths reach it. A leading
-`if` that already makes a loop break or return on entry is tested before
-the loop body's writes can invalidate the initial values (`ExitsOnEntry`).
+`RefuteAll` finds the checks that can only fail (spec §9.3), a call that breaks
+its function's clause among them. It is a pass of its own ahead of the
+optimizer, since an error in a function must depend neither on what its callers
+pass nor on what was inlined, propagated or dropped as dead. It takes the
+effects of every body, and walks each that has such a check (`HasChecks`) as
+`RunSpec` does, with no entry facts: once to record its own invariants, then in
+`M_REFUTE`, which proves no check. Where `M_JUDGE` asks whether the facts prove
+`x <= y + d`, `M_REFUTE` asks whether they prove `x > y + d` (`Above`), of the
+same terms in the same state: `RefuteRange` for an index, a conversion, `pop_n`
+and `resize`, `RefuteSlice`, `RefuteGrowth` for a limited array's capacity,
+`RefuteDivision`, and `RefuteAssert` for the first conjunct that is false where
+those before it hold. `CanOnlyFail` reports one unless the facts contradict one
+another (`Infeasible`), and then states that nothing follows it. A call is
+reported where a conjunct is provably false, on the same condition, and leaves
+the state alone.
 
-`refuted` keeps the call and the specialization that made it. Each
-specialization and each compile-time expansion has its own verdict.
-Only a single dispatch needs every possible target to fail.
-`RefuseRefuted` reports each failure for which `Reached` finds a path
-through the callers. `livecalls` records one feasible call per target in
-each body, including the global initializers. Other callers are walked
-in `M_REFUTE` on demand. The path supplies the instantiation trace and
-the expanded nodes supply the expansion trace. The analysis uses no
-facts from the path about the values passed to ordinary parameters.
+Facts contradict one another in code no execution reaches: the branch a
+generic's constant rules out, the body of a loop over nothing, what follows a
+call that never returns (`Call::NeverReturns`). Two constants that compare
+otherwise than a condition says are stated as a contradiction (`Never`), which
+the domain has no edge for. That sets `Flow::dead` too, which no evicted fact
+takes back, which a join drops in favor of the other flow, and which the body
+of a `defer`, a function value or a fill starts from (`Afresh`), knowing
+nothing else. A condition that is a `let` bool states what its initializer
+does, where that reads only variables that never change (`fixedconds`). Each
+such binding is expanded once per condition, however many paths reach it. A
+leading `if` that already makes a loop break or return on entry is tested
+before the loop body's writes can invalidate the initial values
+(`ExitsOnEntry`).
+
+Where that is not found out, code that never runs is still refused. It is
+rare in a function for itself, but a generic's instance for a length of 0 or 1
+has much of it, behind conditions that can say anything. So the walk of an
+instance (`IsSized`) or of a body with expansions keeps count of the
+conditions around it that the facts do not decide (`Doubt`), and of whether
+the body may have been left before (`mayhaveleft`). `Excused` lets an
+operation pass that constants make fail there (`ByConstants`), and not one
+that a relation does, as a length against itself.
+
+`Infeasible` looks for a cycle of negative length among the facts
+(`NegativeCycle`), whose sums are exact: `SatAdd` clamps them at -2^60, where a
+cycle through a large constant would stop shortening and go unseen.
+
+`refuted` keeps the operation and the specialization it is in. Each
+specialization and each compile-time expansion has its own verdict. Only a
+single dispatch needs every possible target to fail. `RefuseRefuted` reports
+each failure for which `Reached` finds a path through the callers. `livecalls`
+records one feasible call per target in each body, including the global
+initializers. A print is a call of its `format` overloads, a thread's start of
+its entry point, and a resume of the coroutine's body (`StartedBy`). Bodies
+without a check are walked in `M_REFUTE` on demand. The path supplies the
+instantiation trace and the expanded nodes supply the expansion trace. The
+analysis uses no facts from the path about the values passed to ordinary
+parameters.
 
 The conjuncts a call leaves open in `checkfree` code are errors
 (`RefuseOpen`), with the chain of calls a kept check has. `siteverdicts` has
@@ -5459,9 +5483,9 @@ every judgement for the report (`Claims::Called`), which lists a clause at
 its calls. The optimizer notes the conjuncts it folds away at an inlined call
 (`Ast::foldedreqs`), which hold. `--bce-test` verifies `// requires:met` and `// requires:open` on
 the line of a call; what is left of the check at entry is `abort:keep` or
-`abort:elide` on the clause's own line. The language server runs the
-optimizer and this pass for a program with a clause of its own, as it does
-for one with a `checkfree` function.
+`abort:elide` on the clause's own line. The language server runs `RefuteAll`
+on every program, and the optimizer and the judging pass on one with a clause
+of its own or a `checkfree` function.
 
 ---
 
