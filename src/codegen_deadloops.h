@@ -4,10 +4,16 @@
 // C compiler bug workaround [msvc-dead-loop-guard] (test/cc_bugs/README.md):
 // cl up to 19.51 stops with an internal error on two loops in a row that run
 // the same number of times, where nothing uses what the first one computes.
-// GS_LOOP_END (runtime.h) between them avoids it. Anywhere else it can make cl
-// lay out a hot function worse, so it goes only where two such loops may come
-// to stand next to each other, which this finds in the checked program. Which
-// results go unused is not known here: cl sees that after inlining.
+// GS_MSVC_BUG_LOOP_END (runtime.h) between them avoids it. Anywhere else it
+// can make cl lay out a hot function worse, so it goes only where two such
+// loops may come to stand next to each other, which this finds in the checked
+// program. Which results go unused is not known here: cl sees that after
+// inlining.
+//
+// DO NOT take a place away because the macro looks useless there: it does
+// nothing for the program, and a missing one is a program that no longer
+// compiles under cl 19.28 to 19.51. test/codegen/dead_loop_pairs.goose has a
+// pair for each way two loops meet that this follows.
 #pragma once
 
 namespace goose {
@@ -26,10 +32,10 @@ struct DeadLoops {
         bool operator==(const Count &o) const { return known == o.known && n == o.n; }
         bool MayBe(const Count &o) const { return !known || !o.known || n == o.n; }
     };
-    // A loop that may have ended just before: what GS_LOOP_END goes behind, the
-    // loop's body or the statement that calls the function it is in. The walk of
-    // a function or loop body starts with a mark, which stands for what ran
-    // before that body.
+    // A loop that may have ended just before: what GS_MSVC_BUG_LOOP_END goes
+    // behind, the loop's body or the statement that calls the function it is
+    // in. The walk of a function or loop body starts with a mark, which stands
+    // for what ran before that body.
     struct Ended {
         const Node *at;
         Count count;
@@ -47,7 +53,7 @@ struct DeadLoops {
         vector<Count> last;     // The loops it may end with.
     };
 
-    unordered_set<const Node *> apart;   // Where GS_LOOP_END goes (Ended::at).
+    unordered_set<const Node *> apart;   // Where GS_MSVC_BUG_LOOP_END goes (Ended::at).
     unordered_map<const FnSpec *, Summary> summaries;
 
     static constexpr int MAXDEPTH = 64;

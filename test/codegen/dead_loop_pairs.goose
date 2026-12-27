@@ -1,9 +1,9 @@
 // all-levels
 // Two loops in a row that run the same number of times, where nothing uses
 // what the first one computes: MSVC up to 19.51 stops on them with an internal
-// error unless GS_LOOP_END (runtime.h) stands between them, C compiler bug
-// [msvc-dead-loop-guard] of test/cc_bugs. Each function has such a pair in
-// another place. That this compiles is most of the test.
+// error unless GS_MSVC_BUG_LOOP_END (runtime.h) stands between them, C
+// compiler bug [msvc-dead-loop-guard] of test/cc_bugs. Each function has such
+// a pair in another place. That this compiles is most of the test.
 
 import std;
 

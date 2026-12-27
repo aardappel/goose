@@ -1282,7 +1282,9 @@ struct CodeGen {
     };
     string GenPure(Node *n);
     string DivX(bool div, IntStorage s, const string &l, const string &r, Line line);
+    static bool IntLiteralX(const string &x);
     static string DivQ(const string &ct, const string &q, const string &divisor);
+    static string ShlX(const string &ct, IntStorage s, const string &l, const string &n);
     string ArithX(TType op, TypeExpr *t, const string &l, const string &r, Line line,
                   bool nonneg = false, string lx = "", string rx = "");
     string IndexNullX(TypeExpr *t);
@@ -1551,11 +1553,13 @@ struct CodeGen {
     void GenLoopBody(const function<void()> &condexit, Block *bodyb, Dst d,
                      const string &forhead = "", Node *cond = nullptr, size_t first = 0,
                      vector<const VarDef *> binders = {});
-    // C compiler bug workaround [msvc-dead-loop-guard]: the loops and
-    // statements GS_LOOP_END goes behind.
+    // C compiler bug workaround [msvc-dead-loop-guard] (test/cc_bugs/README.md):
+    // the loops and statements GS_MSVC_BUG_LOOP_END goes behind. DO NOT drop it
+    // or thin its places out: it does nothing for the program, but without it cl
+    // 19.51 stops with an internal error on correct C.
     DeadLoops deadloops;
-    void LoopEnd(const Node *n) {
-        if (deadloops.apart.count(n)) L("GS_LOOP_END");
+    void MsvcBugLoopEnd(const Node *n) {
+        if (deadloops.apart.count(n)) L("GS_MSVC_BUG_LOOP_END");
     }
     static bool StraightCode(Node *n);
     bool InStraightLoop();

@@ -478,20 +478,6 @@ R"GSRT(/* Whether level lv is built above the baseline, and whether a function h
 #else
 #define GS_SIMD_LOOP
 #endif
-/* C compiler bug workaround [msvc-dead-loop-guard] (test/cc_bugs/README.md).
-   GS_LOOP_END stands between two loops in a row that run the same number of
-   times. For such two cl up to 19.51 makes one test of whether they run at
-   all, and stops with an internal error where nothing uses what the first one
-   computed. The barrier compiles to nothing, but keeps the loops from being in
-   a row. An __assume(1) does that too, and must not be used: ahead of a loop
-   on `1 << i`, cl 19.51 then reads the shifted value before it has set it. */
-#if defined(_MSC_VER) && _MSC_VER < 1952 && !defined(__clang__)
-void _WriteBarrier(void);
-#pragma intrinsic(_WriteBarrier)
-#define GS_LOOP_END _WriteBarrier();
-#else
-#define GS_LOOP_END
-#endif
 /* The same of a loop nobody marked, whose iterations the compiler found
    independent: a statement of it, and no request to vectorize. Clang's
    pragma is both, and overrides a cost model that is often right about a
@@ -505,6 +491,21 @@ void _WriteBarrier(void);
 #define GS_INDEP_LOOP __pragma(loop(ivdep))
 #else
 #define GS_INDEP_LOOP
+#endif
+/* C compiler bug workaround [msvc-dead-loop-guard] (test/cc_bugs/README.md).
+   DO NOT REMOVE, and do not take it for a leftover: it does nothing for the
+   program, but without it cl up to 19.51 stops with an internal error (C1001)
+   on correct C.
+   GS_MSVC_BUG_LOOP_END stands between two loops in a row that run the same
+   number of times. For such two cl makes one test of whether they run at all,
+   and stops where nothing uses what the first one computed. The barrier
+   compiles to nothing, but keeps the loops from being in a row. */
+#if defined(_MSC_VER) && _MSC_VER < 1952 && !defined(__clang__)
+void _WriteBarrier(void);
+#pragma intrinsic(_WriteBarrier)
+#define GS_MSVC_BUG_LOOP_END _WriteBarrier();
+#else
+#define GS_MSVC_BUG_LOOP_END
 #endif
 
 )GSRT"
@@ -1008,6 +1009,26 @@ R"GSRT(#define gs_add_u64(a, b) ((uint64_t)((uint64_t)(a) + (uint64_t)(b)))
 
 )GSRT"
 R"GSRT(#endif  /* GS_DEBUG */
+
+)GSRT"
+R"GSRT(/* C compiler bug workaround [msvc-shifted-one-guard] (test/cc_bugs/README.md).
+   DO NOT SIMPLIFY to a gs_shl_* or a plain `<<`: cl 19.51 then silently
+   computes wrong results.
+   GS_MSVC_BUG_SHL(T, SFX, a, n) is gs_shl_SFX(a, n), of type T, for a shift by
+   anything but a literal. In a loop whose condition compares `1 << i`, cl
+   19.51 keeps the shifted value in a register that it doubles each time
+   around, and the test of whether the loop runs at all reads that register
+   before it is set to 1, so the loop may end at once. It takes `1 << i` for
+   that also where the 1 comes out of an inlined call. The intrinsic is the
+   same shl instruction, but is not one of the shifts cl does that to. */
+#if defined(_MSC_VER) && _MSC_VER == 1951 && defined(_M_X64) && !defined(__clang__)
+unsigned __int64 __ll_lshift(unsigned __int64, int);
+#pragma intrinsic(__ll_lshift)
+#define GS_MSVC_BUG_SHL(T, SFX, a, n) \
+    ((T)__ll_lshift((uint64_t)(a), (int)((n) & (int64_t)(sizeof(T) * 8 - 1))))
+#else
+#define GS_MSVC_BUG_SHL(T, SFX, a, n) gs_shl_##SFX(a, n)
+#endif
 
 )GSRT"
 R"GSRT(/* Unsigned division by a divisor a loop does not change, in libdivide's

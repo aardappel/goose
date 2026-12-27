@@ -60,7 +60,8 @@ inline void CodeGen::GenStmt(Node *n) {
     auto outer = srcline;
     if (n->line.line > 0) srcline = n->line;
     GenStmt2(n);
-    if (!termjump) LoopEnd(n);
+    // C compiler bug workaround [msvc-dead-loop-guard], as in CloseLoop.
+    if (!termjump) MsvcBugLoopEnd(n);
     if (termjump) {   // Nothing runs after a jump.
         cscopes.back().saves.clear();
         cscopes.back().defers.clear();
@@ -107,7 +108,9 @@ inline void CodeGen::CloseLoop(const OpenedLoop &lp) {
     cscopes[lp.si].defers.clear();
     PopSc();
     if (usedbrk) L(brklbl, ":;");
-    LoopEnd(lp.body);
+    // C compiler bug workaround [msvc-dead-loop-guard]. It has to stand behind
+    // the label: a loop left by a jump to it goes straight on to the next one.
+    MsvcBugLoopEnd(lp.body);
     MarkLoopEnd(lp.loopid);
     for (auto &k : lp.divisors) divmagic.erase(k);
     termjump = false;

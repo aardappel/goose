@@ -188,8 +188,8 @@ entry here, the comment at each site, and a fixture that fails without it.
 
 ## msvc-dead-loop-guard
 
-- **Compilers:** MSVC 19.44 and 19.51 at /O1 and /O2. The 19.52 preview is
-  right.
+- **Compilers:** MSVC 19.28 (as of VS 16.9) through 19.51 at /O1 and /O2.
+  19.52 is right.
 - **Fault:** two loops in a row count up from the same start to the same
   bound, and nothing uses what the first one computes. cl gives the two one
   test of whether they run at all, and stops with an internal error
@@ -200,29 +200,71 @@ entry here, the comment at each site, and a fixture that fails without it.
   and call nothing. All of that counts as cl sees it: after inlining, with
   constants in place and copies followed, so the first loop can be the end of
   a function whose result is dropped.
-- **Reproducer:** `msvc_dead_loop_guard.c`. `cl /O2` does not compile it. No
-  report was drafted: 19.52 no longer has the bug.
-- **Workaround:** `GS_LOOP_END` in runtime.h, a `_WriteBarrier();` between
-  the two loops, which compiles to nothing. An `__assume(1);` separates
-  them as well and is wrong: where it stands ahead of `while ((1 << i) < n)
-  i++;` inside another loop, cl 19.51 compares the shifted value before it
-  has set it, and the loop can end at once (`test/stdlib/stdlib_sort.goose`
-  shows it). `DeadLoops` finds in the checked program where two such loops
+- **Reproducer:** `msvc_dead_loop_guard.c`. `cl /O2` does not compile it.
+  Reported as [Developer Community 11199457](https://developercommunity.visualstudio.com/t/MSVC-1928-to-1951-O1-O2:-C1001-on-tw/11199457),
+  whose text is `msvc_dead_loop_guard_report.md`.
+- **Workaround:** `GS_MSVC_BUG_LOOP_END` in runtime.h, a `_WriteBarrier();`
+  between the two loops, which compiles to nothing. It looks like a leftover
+  and is not one. `DeadLoops` finds in the checked program where two such loops
   may come to stand in a row, and the loops that combine what the chunks of
   a `par for` computed always have it behind them (`GenParFork`). It is
   empty for every other C compiler. No switch of cl avoids the fault short
   of turning optimization off.
 - **Cost:** cl still makes one test for two loops that need no more, where a
-  `GS_LOOP_END` keeps it from doing so, and may lay out the function in
+  `GS_MSVC_BUG_LOOP_END` keeps it from doing so, and may lay out the function in
   another way. Behind every loop it made one kernel of `bench/spmd` take 2.8
   times as long, which is why its places are looked for. As it is, the
   benchmarks whose functions change are within about 2% either way.
 - **Sites:** `src/runtime/runtime.h`, `src/codegen_deadloops.h`,
-  `src/codegen.h`, `src/codegen_emit.h`
+  `src/codegen.h`, `src/codegen_stmts.h`, `src/codegen_emit.h`
 - **Test:** `test/codegen/dead_loop_pairs.goose` and
   `test/codegen/spmd_dead_reductions.goose` do not compile under cl 19.51
   without it.
 - **Remove when:** cl 19.44 and 19.51 no longer have to be supported.
+
+## msvc-shifted-one-guard
+
+- **Compilers:** MSVC 19.51 (toolset 14.51) at /O2, at every /arch. /O1,
+  19.44, 19.50 and 19.52 are right.
+- **Fault:** `while (1 << i) < n { i += 1; }` inside another loop can end
+  before its first iteration, without a word from the compiler. cl keeps
+  `1 << i` in a register it doubles each time around, and its test of whether
+  the loop runs at all reads that register before setting it to 1, so it sees
+  what the loop left there the time before. Three things have to come
+  together: the value shifted is the constant 1, also where that comes out of
+  an inlined call; the comparison is made into a value before it is tested,
+  which the C of every Goose comparison does (`(uint8_t)(a < b)`); and cl has
+  dropped the mask of the shift count (`1 << (i & 63)`), which it does where
+  it knows the count's range, as for a loop that counts down from a constant,
+  and wherever an `__assume` stands ahead of the loop. `GS_UNREACHABLE` is
+  one, so any `match` is enough. Every width and comparison is hit, in a
+  `while` as in a `loop`. The ticket below gets there another way, with no
+  cast and with the mask in place: the count changes in an outer loop, and
+  two loops, one in the other, both run up to `1 << count`. No Goose program
+  was found to do that, and the macro makes that shape right too.
+- **Reproducer:** `msvc_shifted_one_guard.c`. Built with `cl /O2` it prints
+  `0 10 0 4` where `15 10 6 4` is right. Not reported from here, since
+  [Developer Community 11181910](https://developercommunity.visualstudio.com/t/MSVC-O2-miscompiles-nested-loops-and-pr/11181910)
+  is the same fault: Microsoft confirmed it there and calls it fixed as of
+  VS 2026 18.12, whose toolset is 14.52. Toolset 14.51 stays as it is.
+- **Workaround:** `GS_MSVC_BUG_SHL` in runtime.h: under cl 19.51, a left shift
+  by anything but a literal is the intrinsic `__ll_lshift`, which cl compiles
+  to the same `shl` but does not turn into a doubled register.
+  `CodeGen::ShlX` writes every left shift of the C, whatever is shifted: that
+  it is 1 may show only once cl has inlined a call. Taking the `__assume` out
+  of `GS_UNREACHABLE` is not enough, since a loop that counts down needs
+  none, and neither is comparing without the cast, since a `bool` function
+  that cl inlines has the same effect. The only switch that avoids it is
+  `/d2NoLUR`, which turns loop unrolling off altogether.
+- **Cost:** none measured. About 110 of the 4,300 functions of `bench` and
+  `samples` compile differently, most to fewer instructions, and the
+  benchmarks they are in run within 2% of before.
+- **Sites:** `src/runtime/runtime.h`, `src/codegen_values.h`
+- **Test:** `test/codegen/shifted_one_guard.goose` prints other numbers under
+  cl 19.51 without it, from every one of its functions.
+- **Not covered:** a loop on `1 << i` in C that is not Goose's own, such as
+  a package's; Windows on ARM, which was not tried.
+- **Remove when:** cl 19.51 no longer has to be supported.
 
 ## msvc-block-local-address
 
