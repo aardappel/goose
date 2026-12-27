@@ -1337,10 +1337,27 @@ inline void CodeGen::EmitMain() {
 // fork folds the blocks' values in order into the variable. The shape
 // depends on the range alone, so the result is the same whatever the chunk
 // count and the same for `simd for` as for `par for`. Multiple updates in
-// one iteration accumulate in a lane before reaching the initial value.
+// one iteration accumulate in a lane before reaching the initial value. In a
+// `simd for` or `par simd for` vectors run the lanes (Spmd::Emit).
 
 inline void CodeGen::FindParLoops(FnSpec *owner, Node *n) {
     if (!n) return;
+    if (auto fl = Is<ForLoop>(n); fl && !fl->reductions.empty()) {
+        // An integer whose accumulations are all gone, being in code that
+        // does not run, is no capture of the body's any more. A float's shape
+        // is the range's whatever is left of it: the blocks' zeros can still
+        // change the sign of the variable's.
+        set<const VarDef *> named;
+        function<void(Node *)> walk = [&](Node *m) {
+            if (!m) return;
+            if (auto id = Is<Ident>(m)) named.insert(id->vdef);
+            RunChildren(m, walk);
+        };
+        walk(fl->body);
+        std::erase_if(fl->reductions, [&](auto &x) {
+            return x.first->type->kind != TY_FLT && !named.count(x.first);
+        });
+    }
     if (auto fl = Is<ForLoop>(n); fl && fl->Outlined() && !fl->parspec) {
         ParLoop pl;
         pl.loop = fl;
@@ -1699,6 +1716,23 @@ inline void CodeGen::EmitParBody(ParLoop &pl) {
     std::optional<ReduceLocals> accs;
     accs.emplace(*this, x);
     auto header = string("for (int64_t gs_i = gs_lo; gs_i < gs_hi; gs_i++) {");
+    auto atloop = body.size(), atblock = size_t(0), atinit = size_t(0), endinit = size_t(0);
+    auto isflt = [&](size_t r) { return x->reductions[r].first->type->kind == TY_FLT; };
+    auto perlane = [&](const function<string(size_t)> &what) {
+        // The usual count as a constant one, which the C compiler unrolls.
+        for (auto n : { "GS_RED_LANES", "gs_used" }) {
+            L(n[0] == 'G' ? "if (gs_used == GS_RED_LANES) {" : "} else {");
+            for (size_t r = 0; r < x->reductions.size(); r++)
+                if (isflt(r)) L("    for (gs_j = 0; gs_j < ", n, "; gs_j++) ", what(r), ";");
+        }
+        L("}");
+    };
+    auto initlanes = [&]() {
+        perlane([&](size_t r) {
+            auto [vd, op] = x->reductions[r];
+            return cat("gs_lane", r, "[gs_j] = ", ReduceIdentity(op, vd->type));
+        });
+    };
     if (blocked) {
         // Over the blocks [gs_lo, gs_hi): block b is its equal share
         // [gs_s, gs_e) of the range, the first gs_n % gs_nb blocks one
@@ -1713,16 +1747,19 @@ inline void CodeGen::EmitParBody(ParLoop &pl) {
         L("int64_t gs_s = (int64_t)(gs_base + gs_b * gs_q + (gs_b < gs_r ? gs_b : gs_r));");
         L("int64_t gs_e = gs_s + gs_q + (gs_b < gs_r ? 1 : 0);");
         L("int gs_j;");
+        atblock = body.size();
+        // A block of fewer iterations leaves the other lanes at the identity,
+        // which changes no fold.
+        L("int gs_used = gs_e - gs_s < GS_RED_LANES ? (int)(gs_e - gs_s) : GS_RED_LANES;");
         for (size_t r = 0; r < x->reductions.size(); r++) {
+            if (!isflt(r)) continue;
             auto [vd, op] = x->reductions[r];
-            if (vd->type->kind != TY_FLT) continue;
             L(CT(vd->type), " gs_lane", r, "[GS_RED_LANES];");
-            L("for (gs_j = 0; gs_j < GS_RED_LANES; gs_j++) gs_lane", r, "[gs_j] = ",
-              ReduceIdentity(op, vd->type), ";");
         }
-        L("for (int64_t gs_i0 = gs_s; gs_i0 < gs_e;) {");
-        ind++;
-        L("int64_t gs_cnt = gs_e - gs_i0 < GS_RED_LANES ? gs_e - gs_i0 : GS_RED_LANES;");
+        atinit = body.size();
+        initlanes();
+        endinit = body.size();
+        L("int64_t gs_i0 = gs_s;");
         header = "for (int64_t gs_k = 0; gs_k < gs_cnt; gs_k++) {";
     }
     auto unbias = [&](const char *s) {
@@ -1773,18 +1810,86 @@ inline void CodeGen::EmitParBody(ParLoop &pl) {
     // range's own type, which a chunk's bounds fit as the range's do; over a
     // sequence it is the index into gs_seq. A chunk starts where the fork cut
     // it, so neither counter starts at zero.
-    auto lowered = false;
-    if ((x->par & PF_SIMD) && !blocked) {
+    string lowered;  // Under which condition vectors run the loop, or "".
+    // Lane gs_j of a float reduction is one iteration's, the next of block
+    // gs_b, which has gs_left to come and whose value so far is gs_cur<r>.
+    spmdtake = [&](const string &n) {
+        L("for (gs_j = 0; gs_j < ", n, "; gs_j++) {");
+        ind++;
+        for (size_t r = 0; r < x->reductions.size(); r++)
+            if (isflt(r)) {
+                auto [vd, op] = x->reductions[r];
+                auto cur = cat("gs_cur", r), ct = CT(vd->type);
+                L(cur, " = (", ct, ")(", ReduceFold(op, vd->type, cur, cat("gs_lane", r, "[gs_j]"), x->line), ");");
+            }
+        L("if (--gs_left == 0) {");
+        for (size_t r = 0; r < x->reductions.size(); r++)
+            if (isflt(r)) {
+                L("    gs_blk", r, "[gs_b] = gs_cur", r, ";");
+                L("    gs_cur", r, " = ", ReduceIdentity(x->reductions[r].second, x->reductions[r].first->type), ";");
+            }
+        L("    gs_b++;");
+        L("    gs_left = (int64_t)gs_q + (gs_b < gs_r ? 1 : 0);");
+        L("}");
+        ind--;
+        L("}");
+    };
+    // The iterations of a chunk, or of a block a row of its lanes at a time;
+    // `cond` is the condition of the vectors ahead of them.
+    auto scalar = [&](const string &head, const string &cond = {}) {
+        if (blocked) {
+            L("for (; gs_i0 < gs_e;) {");
+            ind++;
+            L("int64_t gs_cnt = gs_e - gs_i0 < GS_RED_LANES ? gs_e - gs_i0 : GS_RED_LANES;");
+        }
+        GenLoopBody(bind, x->body, Dst {}, head, nullptr, 0, { x->vdef, x->idxdef });
+        if (blocked) {
+            if (!cond.empty()) {
+                L("#if ", cond);
+                L("if (gs_short) {");
+                ind++;
+                spmdtake("gs_cnt");
+                ind--;
+                L("}");
+                L("#endif");
+            }
+            L("gs_i0 += gs_cnt;");
+            ind--;
+            L("}");
+        }
+    };
+    // What a block's vectors left, fewer iterations than one has: the rest
+    // of a row, from its lane gs_k0 on.
+    auto rest = [&](const string &ctr, const string &lov, const string &cond) {
+        L("#if ", cond);
+        L("int64_t gs_k0 = (int64_t)((uint64_t)", ctr, " - (uint64_t)", lov, ");");
+        L("gs_i0 += gs_short ? gs_k0 : gs_k0 / GS_RED_LANES * GS_RED_LANES;");
+        L("gs_k0 = gs_short ? 0 : gs_k0 % GS_RED_LANES;");
+        // The vectors set every lane of a longer range's.
+        L("if (gs_short) {");
+        for (size_t r = 0; r < x->reductions.size(); r++)
+            if (isflt(r))
+                L("    for (gs_j = 0; gs_j < GS_RED_LANES; gs_j++) gs_lane", r, "[gs_j] = ",
+                  ReduceIdentity(x->reductions[r].second, x->reductions[r].first->type), ";");
+        L("}");
+        L("#endif");
+        auto pad = string((size_t)(ind + 1) * 4, ' ');
+        scalar(cat("#if ", cond, "\n", pad, "GS_SPMD_REST\n", pad,
+                   "for (int64_t gs_k = gs_k0; gs_k < gs_cnt; gs_k++) {\n", pad, "#else\n", pad, "GS_SIMD_LOOP\n",
+                   pad, header, "\n", pad, "#endif"), cond);
+    };
+    if (x->par & PF_SIMD) {
         if (range) {
             auto r = Is<RangeExpr>(x->iter);
             auto ct = r ? r->exprtype : x->iter->exprtype;
             if (!x->idxdef && ct->intstorage == et->intstorage && !x->vdef->refwrite) {
                 auto ict = CT(ct);
                 auto lov = T(), hiv = T();
-                L(ict, " ", lov, " = (", ict, ")", unbias("gs_lo"), ";");
-                L(ict, " ", hiv, " = (", ict, ")", unbias("gs_hi"), ";");
-                lowered = SpmdLoop(x, ct, iv, lov, hiv, false, [&](const string &rest) {
-                    GenLoopBody([]() {}, x->body, Dst {}, rest, nullptr, 0, { x->vdef, x->idxdef });
+                L(ict, " ", lov, " = (", ict, ")", unbias(blocked ? "gs_s" : "gs_lo"), ";");
+                L(ict, " ", hiv, " = (", ict, ")", unbias(blocked ? "gs_e" : "gs_hi"), ";");
+                lowered = SpmdLoop(x, ct, iv, lov, hiv, false, [&](const string &head, const string &cond) {
+                    if (blocked) rest(iv, lov, cond);
+                    else GenLoopBody([]() {}, x->body, Dst {}, head, nullptr, 0, { x->vdef, x->idxdef });
                 });
             } else {
                 SpmdNote(x, cat("not lowered: a binder of a type of its own, or an index binder "
@@ -1794,45 +1899,91 @@ inline void CodeGen::EmitParBody(ParLoop &pl) {
                    !(x->idxdef && (x->idxdef->type->intstorage != IS_I64 || x->idxdef->refwrite))) {
             ArrView v;
             v.elems = "gs_seq";
-            v.len = "gs_hi";
+            v.len = blocked ? "gs_e" : "gs_hi";
             v.elem = elem;
             v.typedelems = typedelems;
-            lowered = SpmdLoop(x, ast.inttypes[IS_I64], "gs_i", "gs_lo", v.len, false,
-                               [&](const string &rest) {
-                GenLoopBody(bind, x->body, Dst {}, rest, nullptr, 0, { x->vdef, x->idxdef });
+            auto ctr = blocked ? T() : string("gs_i"), lov = string(blocked ? "gs_s" : "gs_lo");
+            lowered = SpmdLoop(x, ast.inttypes[IS_I64], ctr, lov, v.len, false,
+                               [&](const string &head, const string &cond) {
+                if (blocked) rest(ctr, lov, cond);
+                else scalar(head);
             }, &v);
         } else {
             SpmdNote(x, cat("not lowered: elements that are references, or an index binder of a "
                             "type of its own (line ", x->line.line, ")"));
         }
     }
-    if (lowered) {
+    if (!lowered.empty()) {
         spmdlowered = true;
         fnsimd = SL_LANES;
     } else {
         if (x->par & PF_SIMD) {
-            if (blocked)
-                SpmdNote(x, cat("not lowered: a float reduction (line ", x->line.line, ")"));
             fnsimd = std::max(fnsimd, SL_CC);
             header = cat("GS_SIMD_LOOP\n", string((size_t)ind * 4, ' '), header);
         }
-        GenLoopBody(bind, x->body, Dst {}, header, nullptr, 0, { x->vdef, x->idxdef });
+        scalar(header);
     }
     if (blocked) {
-        L("gs_i0 += gs_cnt;");
+        if (!lowered.empty()) {
+            L("#if ", lowered);
+            L("if (gs_short) break;");
+            L("#endif");
+        }
+        // The lanes fold in lane order.
+        perlane([&](size_t r) {
+            auto [vd, op] = x->reductions[r];
+            auto blk = cat("gs_blk", r, "[gs_b]"), ct = CT(vd->type);
+            return cat(blk, " = (", ct, ")(",
+                       ReduceFold(op, vd->type, blk, cat("gs_lane", r, "[gs_j]"), x->line), ")");
+        });
         ind--;
         L("}");
+    }
+    if (blocked && !lowered.empty()) {
+        // Beside the vectors: of a range short enough for a lane an
+        // iteration, all the blocks in one pass, their iterations being
+        // consecutive; and the integers' lanes, one set for all the blocks.
+        string shorts, ints;
+        auto line = [](string &to, int depth, const auto &...a) {
+            to += string((size_t)depth * 4, ' ');
+            Append(to, a..., "\n");
+        };
+        Append(shorts, "#if ", lowered, "\n");
+        line(shorts, ind + 1, "int gs_short = gs_n <= GS_RED_BLOCKS * GS_RED_LANES;");
+        line(shorts, ind + 1, "int64_t gs_left = gs_e - gs_s;");
+        line(shorts, ind + 1, "if (gs_short) gs_e = (int64_t)(gs_base + gs_hi * gs_q + (gs_hi < gs_r ? gs_hi : gs_r));");
+        Append(ints, "#if ", lowered, "\n");
+        auto anyints = false;
         for (size_t r = 0; r < x->reductions.size(); r++) {
             auto [vd, op] = x->reductions[r];
-            if (vd->type->kind != TY_FLT) continue;
-            // The lanes fold in lane order.
-            auto fold = ReduceFold(op, vd->type, cat("gs_blk", r, "[gs_b]"), cat("gs_lane", r, "[gs_j]"),
-                                   x->line);
-            L("for (gs_j = 0; gs_j < GS_RED_LANES; gs_j++) gs_blk", r, "[gs_b] = (",
-              CT(vd->type), ")(", fold, ");");
+            auto ct = CT(vd->type), id = ReduceIdentity(op, vd->type);
+            if (isflt(r)) {
+                line(shorts, ind + 1, ct, " gs_cur", r, " = ", id, ";");
+                continue;
+            }
+            anyints = true;
+            line(ints, ind, ct, " gs_ints", r, "[GS_RED_LANES];");
+            line(ints, ind, "for (int gs_j = 0; gs_j < GS_RED_LANES; gs_j++) gs_ints", r, "[gs_j] = ", id, ";");
         }
-        ind--;
-        L("}");
+        Append(shorts, "#endif\n");
+        Append(ints, "#endif\n");
+        body.insert(endinit, "#endif\n");
+        body.insert(atinit, cat("#if ", lowered, "\n", string((size_t)(ind + 1) * 4, ' '),
+                                "gs_used = GS_RED_LANES;\n#else\n"));
+        body.insert(atblock, shorts);
+        if (anyints) {
+            body.insert(atloop, ints);
+            L("#if ", lowered);
+            for (size_t r = 0; r < x->reductions.size(); r++) {
+                if (isflt(r)) continue;
+                auto [vd, op] = x->reductions[r];
+                auto loc = VarLoc(vd).s;
+                auto ct = CT(vd->type);
+                L("for (int gs_j = 0; gs_j < GS_RED_LANES; gs_j++) ", loc, " = (", ct, ")(",
+                  ReduceFold(op, vd->type, loc, cat("gs_ints", r, "[gs_j]"), x->line), ");");
+            }
+            L("#endif");
+        }
     }
     accs.reset();
     if (!termjump) Epilogue("");

@@ -545,11 +545,11 @@ class Runner:
 
     # --- running the compiler and what it built ---------------------------
 
-    def goose(self, *args):
+    def goose(self, *args, env=None):
         """The compiler under test, as (exit code, stdout, stderr). Both
         streams are captured rather than shown, so a failing step can print
         what happened without having to run the compiler a second time."""
-        return self.screened(args[-1], tc.run_capture(self.goose_argv(args)))
+        return self.screened(args[-1], tc.run_capture(self.goose_argv(args), env=env))
 
     def goose_argv(self, args):
         # Resource-bound regressions use the same runtime configuration
@@ -3111,12 +3111,15 @@ var journal: i64[>..] = [];
         # of those builds caps the versions at its own level (GS_SIMD) and
         # runs that level's lanes whatever the machine has. The build after
         # them is the default one, whose functions choose.
+        #
+        # A loop with a reduction runs in lanes only where they were measured
+        # to pay (Spmd::When), by the compiler and the level: here everywhere.
         def clang_spmd(f, ccx=None):
             ccx = ccx or clang
             who = "msvc" if ccx is not clang else "clang"
             name = f.stem
             src = gendir / f"spmd{who}-{name}.c"
-            code, out, err = r.goose("-O2", "-o", src, f)
+            code, out, err = r.goose("-O2", "-o", src, f, env=dict(os.environ, GOOSE_SPMD_SUMS="1"))
             if code != 0:
                 r.fail(f"spmd-{who} {name}.goose", out + err)
                 return
@@ -3193,7 +3196,7 @@ var journal: i64[>..] = [];
                                      rf"GS_SIMD_TARGET{lv} static \w+ {fn}_simd{lv}\(", ctext, re.M)
                            for lv, bits in ((1, 256), (2, 512)))
             wrong = [fn for lowered, fn in ((1, "orbit_g"), (1, "grid_par_g"), (1, "scaled_g"),
-                                            (1, "halves_g"), (0, r"\w+_par_g\w*"))
+                                            (1, "halves_g"), (1, r"\w+_par_g\w*"), (0, "picked_g"))
                      if not versions(lowered, fn)]
             if not re.search(r"^static void grid_g\(", ctext, re.M) or "grid_g_simd" in ctext:
                 wrong.append("grid_g (one function, no versions)")
@@ -3202,8 +3205,28 @@ var journal: i64[>..] = [];
             else:
                 r.ok(f"simd for versions {name}.goose")
 
+        # Where the lanes run a loop with a reduction (Spmd::When): what the
+        # report says of it and the condition its C is under.
+        def simd_for_reductions():
+            name = "spmd_reduce_where"
+            src = gendir / f"{name}.c"
+            code, out, err = r.goose("-O2", "--simd-report", "-o", src, HERE / "codegen" / f"{name}.goose")
+            if code != 0:
+                r.fail(f"simd for reductions {name}.goose", out + err)
+                return
+            got = [re.sub(r"^.*?:(\d+): simd for: ", r"\1: ", line) for line in (out + err).splitlines()
+                   if ": simd for: " in line and "simd for: lowered" not in line]
+            got += sorted({line.strip() for line in src.read_text(encoding="utf-8").splitlines()
+                           if line.strip().startswith("#if GS_SPMD && GS_VBITS")})
+            want = (HERE / "expected" / f"{name}.report").read_text(encoding="utf-8").splitlines()
+            if got != want:
+                r.fail(f"simd for reductions {name}.goose", "\n".join(got))
+            else:
+                r.ok(f"simd for reductions {name}.goose")
+
         r.show_task(lanes_vocab)
         r.show_task(simd_for_versions)
+        r.show_task(simd_for_reductions)
         if args.profile == "sanitize":
             pass  # The full generated-C suite already ran through Clang.
         elif not clang:

@@ -118,6 +118,9 @@ FEATURES = {
               "tables, clamps, counters under guards, bounds and loop ranges known only at run time",
     "par": "the loop as a `par simd for`, in three programs of ten",
     "parall": "the loop as a `par simd for` in every program (in no preset)",
+    "reduce": "reductions: captured variables under one compound operator, min or max, a float's a "
+              "`reduce var`, in half of the programs, at lengths about 256, 4096 and more",
+    "reduceall": "reductions in every program (in no preset)",
 }
 FORMS = ["count", "range", "elemfor", "valfor"]
 # What stage 2 of the lowering added to the grammar (docs/design/
@@ -128,19 +131,22 @@ STAGE2 = {"ref", "array", "aos", "istruct", "structeq", "lanemath", "bitcast", "
 STAGE3 = {"narrow"}
 # What followed it: the chunks of a `par simd for` lowered as a `simd for` is.
 STAGE4 = {"par", "parall"}
+# And the reductions, which accumulate in lanes.
+STAGE5 = {"reduce", "reduceall"}
 # Values at and around the edges of 32 bits, for 64-bit integers.
 EDGE32 = [2147483647, 2147483648, 2147483649, -2147483647, -2147483648, -2147483649, 4294967295,
           4294967296, 4294967297, -4294967296, 1073741824, 1073741823, 2147483646]
 PRESETS = {
-    "all": (set(FEATURES) | set(NUMS)) - {"parall"},
+    "all": (set(FEATURES) | set(NUMS)) - {"parall", "reduceall"},
     # docs/design/child_threads.md §7.1 stage 1: no calls, structs, gathers,
     # integer division or sequence forms of the loop.
     "stage1": (set(FEATURES) | set(NUMS)) - STAGE2 - {"call", "std", "sqrt", "fmod", "struct", "gather",
-                                                      "div", "elemfor", "valfor"} - STAGE3 - STAGE4,
+                                                      "div", "elemfor", "valfor"}
+    - STAGE3 - STAGE4 - STAGE5,
     # Everything stage 2 lowers, which is the whole grammar.
-    "stage2": (set(FEATURES) | set(NUMS)) - {"parall"},
+    "stage2": (set(FEATURES) | set(NUMS)) - {"parall", "reduceall"},
     # The grammar as it was before stage 2's additions.
-    "grammar1": (set(FEATURES) | set(NUMS)) - STAGE2 - STAGE3 - STAGE4,
+    "grammar1": (set(FEATURES) | set(NUMS)) - STAGE2 - STAGE3 - STAGE4 - STAGE5,
 }
 
 
@@ -282,6 +288,14 @@ class Gen:
         self.f = feats
         # Drawn apart from the program's own stream, which a seed keeps.
         self.par = "parall" in feats or ("par" in feats and random.Random(seed * 7919 + 13).random() < 0.3)
+        # And so are the reductions.
+        self.rr = random.Random(seed * 7919 + 29)
+        self.reds = []          # (name, type, operator, initial value)
+        self.steady = []        # the same, and the value accumulated
+        self.reduce = "reduceall" in feats or ("reduce" in feats and self.rr.random() < 0.5)
+        # A body of little more than its reductions is written out several
+        # times over (Spmd::Copies).
+        self.short = self.reduce and self.rr.random() < 0.5
         self.n = 0
         self.types = [t for t in NUMS if t in feats]
         self.ints = [t for t in self.types if is_int(t)]
@@ -848,6 +862,8 @@ class Gen:
             opts += [("assign", 3), ("compound", 2.5)]
         if ctx.mode == "kernel":
             opts.append(("write", 3))
+        if self.reds and ctx.mode == "kernel":
+            opts.append(("reduce", 4))
         if "array" in f and ctx.mode == "kernel":
             opts.append(("arrdecl", 0.8))
             if any(v.type.startswith("arr:") for v in ctx.visible()):
@@ -996,6 +1012,69 @@ class Gen:
         if self.r.random() < 0.3 and t != "bool":
             return [self.compound(ctx, target, t)], False
         return [f"{target} = {self.expr(ctx, t, self.edepth())[0]};"], False
+
+    def draw_reductions(self):
+        """The loop's reductions: each has its operator for good."""
+        r = self.rr
+        for _ in range(r.choice([1, 1, 2, 3])):
+            t = r.choice(self.types)
+            ops = ["+=", "+=", "-=", "*=", "min", "max"]
+            if is_int(t):
+                ops += ["++", "--"] + (["&=", "|=", "^="] if "bits" in self.f else [])
+            op = r.choice(ops)
+            init = r.choice(["0", "1", "7"] if is_int(t) else ["0.0", "1.0", "-0.0", "2.5"])
+            self.reds.append((self.name("r"), t, op, init))
+
+    def draw_steady(self):
+        """Reductions whose every iteration tells in the result: their values
+        are small and differ from one iteration to the next. What the others
+        accumulate is soon a NaN, a zero or the type's largest number."""
+        r = self.rr
+        for _ in range(r.randint(1, 2)):
+            t = r.choice(self.types)
+            small = is_int(t) and BITS[t] < 32
+            op = r.choice(["+", "+", "-", "*"] + (["^"] if is_int(t) else []) + ([] if small else ["min", "max"]))
+            e = f"((i * {r.choice([5, 37, 91])} + {r.randint(0, 127)}) & 127)"
+            if op == "max":
+                e = f"(i + {e})" if is_int(t) else f"(i * 0.5 + {e} * 0.1)"
+            elif op == "min":
+                e = f"(100000 - i - {e})" if is_int(t) else f"({e} * 0.1 - i * 0.5)"
+            elif op == "*":
+                e = f"({e} | 1)" if is_int(t) else f"(0.9 + {e} * 0.0016)"
+            elif is_float(t):
+                e = f"({e} * 0.1)"
+            if t != "i64" and is_int(t):
+                e = f"({e} as! {t})"
+            init = {"min": "100000", "max": "0", "*": "1"}.get(op, "3")
+            self.steady.append((self.name("q"), t, op if op in ("min", "max") else op + "=", init, e))
+
+    def add_steady(self, body):
+        r = self.rr
+        for v, _, op, _, e in self.steady:
+            lines = []
+            if r.random() < 0.25:
+                # The number of a marked loop of its own, which has a rule of
+                # its own for where it runs in lanes.
+                w = self.name("w")
+                lines = [f"var {w} = 0;",
+                         f"simd for k in {r.choice([5, 16, 19, 40])} {{ if (k & 3) != 1 {{ {w} += k + (i & 7); }} }}"]
+                e = e.replace("(i * ", f"({w} + i * ", 1)
+            line = f"{v} = {op}({v}, {e});" if op in ("min", "max") else f"{v} {op} {e};"
+            if r.random() < 0.4:
+                line = f"if (i & 3) != {r.randint(0, 3)} {{ {line} }}"
+            k = self.insert_at(body, r)
+            body[k:k] = lines + [line]
+
+    def s_reduce(self, ctx):
+        return [self.accumulate(ctx, self.r.choice(self.reds))], False
+
+    def accumulate(self, ctx, red):
+        v, t, op, _ = red
+        if op in ("++", "--"):
+            return f"{v}{op};"
+        if op in ("min", "max"):
+            return f"{v} = {op}({v}, {self.generic_arg(ctx, t, self.edepth())});"
+        return f"{v} {op} {self.expr(ctx, t, self.edepth())[0]};"
 
     def s_if(self, ctx):
         r = self.r
@@ -1262,6 +1341,12 @@ class Gen:
             vals = ", ".join(self.lit(et) for _ in range(ln))
             kern.append(f"    let {tb}: {et}[{ln}] = [{vals}];")
 
+        if self.reduce:
+            if not self.short:
+                self.draw_reductions()
+            self.draw_steady()
+        for v, t, op, init in self.reds + [q[:4] for q in self.steady]:
+            kern.append(f"    {'reduce var' if is_float(t) else 'var'} {v}: {t} = {init};")
         if form == "count":
             head = f"simd for i in n{f' - {self.margin_hi}' if self.margin_hi else ''} {{"
         elif form == "range":
@@ -1280,9 +1365,9 @@ class Gen:
         kctx.add(Var("i", "i64", False))
         if self.elem:
             kctx.add(Var("x", self.elem[1], form == "elemfor"))
-        self.budget = r.randint(5, 28)
+        self.budget = 1 if self.short else r.randint(5, 28)
         body = []
-        for _ in range(r.randint(2, 7)):
+        for _ in range(self.rr.randint(0, 1) if self.short else r.randint(2, 7)):
             lines, ends = self.stmt(kctx)
             body += lines
             if ends:
@@ -1301,11 +1386,23 @@ class Gen:
                 stmt = f"let {v}: i64 = k_i64 / ((i * 7 + k_i64) & 7);"
             body.insert(self.insert_at(body), stmt)
             self.abort_placed += 1
+        for red in self.reds:
+            if not any(re.search(rf"\b{red[0]}\b", l) for l in body):
+                body.insert(self.insert_at(body) if red[2] in ("++", "--") else len(body), self.accumulate(kctx, red))
+        self.add_steady(body)
         # Every output is written at the end of an iteration that gets there.
-        for o, t in self.outputs:
+        for o, t in [] if self.short else self.outputs:
             target = self.elem[0] if self.elem and self.elem[2] == o else f"{o}[i]"
             body.append(f"{target} = {self.expr(kctx, t, self.edepth())[0]};")
-        kern += ["    " + head] + ["        " + l for l in body] + ["    }", "}", ""]
+        kern += ["    " + head] + ["        " + l for l in body] + ["    }"]
+        for v, t, _, _ in self.reds + [q[:4] for q in self.steady]:
+            if is_int(t):
+                kern.append(f'    print(n, " {v} ", {v});')
+            else:
+                # As a float output's hashes: the bits, and a NaN's as one.
+                kern.append(f'    print(n, " {v} ", bits_of_{t}({v}), " ", '
+                            f'if {v} != {v} {{ 1 }} else {{ bits_of_{t}({v}) }});')
+        kern += ["}", ""]
         out += kern
 
         used = {et for _, et in self.inputs + self.outputs}
@@ -1319,10 +1416,10 @@ class Gen:
         out += self.main_fn()
         return Program(self.seed, "\n".join(out) + "\n", self.abort, form)
 
-    def insert_at(self, body):
+    def insert_at(self, body, r=None):
         """Where a statement can go among the body's lines: anywhere but
         between a match and its arms."""
-        k = self.r.randint(0, len(body))
+        k = (r or self.r).randint(0, len(body))
         while k > 0 and (body[k - 1].lstrip().startswith("match ") or body[k - 1].strip() == "},"):
             k -= 1
         return k
@@ -1435,6 +1532,10 @@ class Gen:
         r = self.r
         lens = [0, 1, 3, 4, 5, 7, 8, 9, 15, 16, 17, 31, 33, 64, r.randint(100, 400)]
         chosen = r.sample(lens, r.randint(3, 6))
+        if self.reds:
+            # A lane an iteration up to 4096 (§11.3), a block an iteration up
+            # to 256.
+            chosen += self.rr.sample([255, 257, 300, 1000, 4095, 4096, 4097, 4200, 5000, 9001], 3)
         lines = ["fn main() {", "    var lens: i64[>..] = [];"]
         lines += [f"    lens.push({n});" for n in chosen]
         lines += ["    for n in lens {"]
@@ -1517,7 +1618,7 @@ REPORT_NOT = re.compile(r"simd for: not lowered: (.*)")
 
 def normalize_message(line):
     line = re.sub(r"^.*?:\d+:(\d+:)? ", "", line.strip())
-    line = re.sub(r"\b(un|[vacjhpsot])\d+\b", "#", line)
+    line = re.sub(r"\b(un|[vacjhprsot])\d+\b", "#", line)
     line = re.sub(r"\b\d+\b", "N", line)
     return line[:140]
 
@@ -1525,7 +1626,7 @@ def normalize_message(line):
 def normalize_reason(text):
     text = re.sub(r"\(?\b(line|at) \d+\)?", "", text)
     text = re.sub(r"[\w./\\-]+\.goose:\d+(:\d+)?", "<loc>", text)
-    text = re.sub(r"\b(un|[vacjhpsot])\d+\b", "#", text)
+    text = re.sub(r"\b(un|[vacjhprsot])\d+\b", "#", text)
     return text.strip()[:140]
 
 
@@ -1608,6 +1709,10 @@ def check(args, configs, src, abort, work):
     c = work / "p.c"
     tc.write_text(g, src)
     env = dict(os.environ, GOOSE_SPMD_REPORT="1")
+    # A reduction's lanes run where they pay, by the C compiler and the level;
+    # two programs in three run them everywhere.
+    if len(src) % 3:
+        env.setdefault("GOOSE_SPMD_SUMS", "1")
     try:
         p = subprocess.run([args.exe, "-O2", "--standalone", "-o", str(c), str(g)], env=env,
                            capture_output=True, timeout=300)

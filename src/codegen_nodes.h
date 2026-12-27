@@ -1225,9 +1225,9 @@ inline void ForLoop::CgStmt(CodeGen &cg) {
         if ((par & PF_SIMD) && gi.empty() && !wide) {
             auto lit = r ? Is<IntLit>(r->lo) : nullptr;
             auto fromzero = !r || (lit && !lit->uns && lit->val == 0);
-            if (cg.SpmdLoop(this, ct, ctr, lov, hiv, fromzero, [&](const string &head) {
+            if (!cg.SpmdLoop(this, ct, ctr, lov, hiv, fromzero, [&](const string &head, const string &) {
                     cg.GenLoopBody(bind, body, d, head, nullptr, 0, { vdef, idxdef });
-                })) {
+                }).empty()) {
                 cg.spmdlowered = true;
                 cg.fnsimd = CodeGen::SL_LANES;
                 return;
@@ -1402,9 +1402,9 @@ inline void ForLoop::CgStmt(CodeGen &cg) {
     // (codegen_spmd.h): the counter is the index, and the element at it the
     // binder's.
     if ((par & PF_SIMD) && !moves && !typedix && !held) {
-        if (cg.SpmdLoop(this, cg.ast.inttypes[IS_I64], gi, "0", v.len, true, [&](const string &head) {
+        if (!cg.SpmdLoop(this, cg.ast.inttypes[IS_I64], gi, "0", v.len, true, [&](const string &head, const string &) {
                 cg.GenLoopBody(bind, body, d, head, nullptr, 0, { vdef, idxdef });
-            }, &v)) {
+            }, &v).empty()) {
             cg.spmdlowered = true;
             cg.fnsimd = CodeGen::SL_LANES;
             return;

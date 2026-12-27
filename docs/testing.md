@@ -554,10 +554,18 @@ a 32-thread machine did one or the other.
 
 `spmd_par.goose` is the `par simd for` among the `spmd_*` fixtures: chunks
 lowered to lanes over ranges and sequences, the forms left to the scalar
-loop, and the reductions, a chunk's and a nested function's, each
+loop, and reductions, a chunk's and a nested function's, each
 accumulated through a pointer once, which under clang's independence
 pragma lost most of a count made under a condition. `spmd_abort_par.goose`
-is its bounds check. The rules of a marked loop inside another have
+is its bounds check. `spmd_reduce_int.goose` and `spmd_reduce_float.goose`
+hold every reduction at every width against the plain loop and, for floats,
+against the `par for` that runs no lanes, bit for bit, at lengths on either
+side of the vectors, the copies of a short body, 256 iterations and 4,096.
+The runner compiles the `spmd_*` fixtures for its lane builds with
+`GOOSE_SPMD_SUMS=1`, which runs reductions in lanes under every C compiler
+and at every width; `spmd_reduce_where.goose` checks where they run without
+it, and `spmd_reduce_nested.goose` has marked loops inside marked loops for
+which the answers differ. The rules of a marked loop inside another have
 `par_for_nested.goose` for what is accepted (a chunk per outer iteration,
 `g[j][i]`, the outer loop's `for &row`, an array of the outer body,
 reductions of both loops) and `errors_tc/par_for_nested_*.goose` for what
@@ -673,6 +681,15 @@ or an elision that is wrong then shows as an abort of the lowered builds
 alone, reported as an index failure that names the interval. With
 `GOOSE_SPMD_ENTRY=0` every entry test fails, and the loop behind it runs
 for every program.
+
+The `reduce` feature (in `all` and `stage2`) gives half of the programs
+reductions, `reduceall` every one, printed after the loop, and lengths
+around 256 and 4,096 iterations. Some accumulate whatever expression the
+grammar makes, which is soon a NaN or a zero; one or two in each program
+take a small value that differs from one iteration to the next, so that a
+lane lost or counted twice shows. In half of these programs the body holds
+little else and gets copies. Two programs in three are compiled with
+`GOOSE_SPMD_SUMS=1`.
 
 `test/spmd_layer.py` checks the lane layer's two implementations against
 each other without the lowering in between: every operation at every

@@ -1666,6 +1666,10 @@ struct CodeGen {
     // loop alone (test/spmd_fuzz.py). GOOSE_SPMD_ENTRY=0 fails every loop's
     // entry test, so that the loop behind it runs.
     bool spmdranges = true, spmdcheck = false, spmdentry = true;
+    // GOOSE_SPMD_SUMS=1 runs a lowered loop with a reduction in lanes under
+    // every C compiler and at every width, those where they do not pay
+    // (Spmd::When) included.
+    bool spmdsums = false;
     // Emitting the vector loop of a lowered `simd for`: the scalar emitter's
     // own struct arithmetic there stays member by member (GenElemwiseInto).
     bool spmdbody = false;
@@ -1673,10 +1677,14 @@ struct CodeGen {
     // intrinsics implementation (runtime_lanes.h) after the runtime.
     bool spmdlowered = false;
     set<string> spmdnoted;
+    // In the body of a loop with a float reduction: writes what hands the
+    // first `n` of each gs_lane<k> over to the blocks they are of, a lane an
+    // iteration (EmitParBody).
+    function<void(const string &)> spmdtake;
     void SpmdNote(const ForLoop *f, const string &msg);
-    bool SpmdLoop(ForLoop *f, TypeExpr *ct, const string &ctr, const string &lov, const string &hiv,
-                  bool fromzero, const function<void(const string &)> &scalar,
-                  const ArrView *seq = nullptr);
+    string SpmdLoop(ForLoop *f, TypeExpr *ct, const string &ctr, const string &lov, const string &hiv,
+                    bool fromzero, const function<void(const string &, const string &)> &scalar,
+                    const ArrView *seq = nullptr);
     void GenBodyCopy(Block *bodyb, int si, size_t first = 0);
     void GenBlocked(ForLoop *f, int k, const string &more, const string &step,
                     const function<void()> &bind, const string &cond, bool tail);
@@ -2011,6 +2019,7 @@ struct CodeGen {
         spmdreport = _spmdreport;
         reportaborts = _reportaborts;
         if (auto e = getenv("GOOSE_SPMD_REPORT")) spmdreport = spmdreport || (*e && *e != '0');
+        if (auto e = getenv("GOOSE_SPMD_SUMS")) spmdsums = *e && *e != '0';
         if (auto e = getenv("GOOSE_SPMD_GUARD")) spmdguard = *e && *e != '0';
         if (auto e = getenv("GOOSE_SPMD_RANGES")) spmdranges = *e != '0';
         if (auto e = getenv("GOOSE_SPMD_RANGECHECK")) spmdcheck = *e && *e != '0';

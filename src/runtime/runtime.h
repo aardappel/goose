@@ -1145,6 +1145,15 @@ static uint64_t gs_f2uchk(double d, int f32, const char *file, int line) {
 #define GS_SPMD 0
 #endif
 
+/* Clang, whose own vectorizer is as good as the lanes at a sum, a minimum or
+   a count of whole numbers over code without a loop: it keeps those
+   (Spmd::When). */
+#if defined(__clang__)
+#define GS_SPMD_CLANG 1
+#else
+#define GS_SPMD_CLANG 0
+#endif
+
 /* On the scalar loop that runs the iterations a lowered loop's vectors left
    over, fewer than a vector's: the C compiler's own vectorizer has nothing
    to gain there. */

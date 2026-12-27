@@ -1,9 +1,9 @@
 // A `simd for` gives the function it ends up in a version per instruction
 // set, picked at each call, with no `simd fn` anywhere (spec §11.3): a plain
 // fn, the body of a `par for` around the loop, the function a block holding
-// the loop is inlined into, a coro fn, a recursive fn, and a function whose
-// loop has a reduction and is the C compiler's to vectorize. Whichever
-// version runs, the program prints what the plain loops print.
+// the loop is inlined into, a coro fn, a recursive fn, one whose loop adds up
+// floats, and one whose loop is left to the C compiler to vectorize.
+// Whichever version runs, the program prints what the plain loops print.
 
 import std;
 
@@ -73,6 +73,14 @@ fn total(xs: const f32[:]) -> f32 {
     return s;
 }
 
+// Left to the C compiler's vectorizer: a sum of lookups and little else.
+recursive fn picked(xs: const i32[:], table: const i32[:]) -> i32 {
+    if xs.len > 100 { return picked(xs[..100], table) + picked(xs[100..], table); }
+    var s: i32 = 0;
+    simd for x in xs { s += table[x & 7]; }
+    return s;
+}
+
 fn main() {
     var xs: f32[>..] = [];
     var out: i32[>..] = [];
@@ -106,5 +114,6 @@ fn main() {
         t += v;
     }
     halves(img);
-    print(t, " ", img[0], " ", img[43], " ", img[84], " ", total(img), " ", total(xs));
+    print(t, " ", img[0], " ", img[43], " ", img[84], " ", total(img), " ", total(xs), " ",
+          picked(cells, out));
 }

@@ -2540,7 +2540,9 @@ mutations:
     itself, are no longer waiting here: they were built before version 1
     starts and before `rfc-par-for` lands ([4.4](#44-explicit-simd)),
     since the branch's design stood on the answer, which is that the
-    keyword is enough.
+    keyword is enough. *Built, December 2026:* sums, minima, maxima and
+    counts run in those lanes too, where they gain over the C compiler's
+    own vectors (`bench/spmd/REDUCTIONS.md`).
 
 ### 7.4 Not on the plan
 

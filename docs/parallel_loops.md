@@ -511,7 +511,9 @@ render.goose:52: simd for: lowered, unit 32
 render.goose:52: simd for: a call per lane (line 57): `sin` is an extern fn the lanes have no operation for
 render.goose:52: simd for: 64-bit lanes (line 61): a float cast to i64 has no bound: `as i32` keeps it in one register
 render.goose:52: simd for: lane by lane (line 66): a declaration of several values, or of a reference, that differ between iterations (line 66)
-render.goose:88: simd for: not lowered: a float reduction (line 88)
+render.goose:88: simd for: lowered, unit 32
+render.goose:88: simd for: a reduction: lanes from AVX2 up, but not under clang, whose own vectors are as fast here
+render.goose:95: simd for: not lowered: a defer in the body (line 96)
 ```
 
 * **`lowered, unit 32`**: the body runs in lanes of 32 bits, so
@@ -529,6 +531,9 @@ render.goose:88: simd for: not lowered: a float reduction (line 88)
   of the loop uses one, along with the reason and line number.
 * **`lane by lane`**: a statement without a vector lowering, executed one
   lane at a time as scalar code while the rest of the loop stays lowered.
+* **`a reduction`**: where the loop, which accumulates into a variable of the
+  enclosing function, runs in lanes. Elsewhere the C compiler gets the plain
+  loop ([sums, extremes and counts](#78-sums-extremes-and-counts)).
 * **`not lowered`**: the loop runs as a plain loop, along with the reason.
 
 ### When a loop is not lowered
@@ -540,7 +545,10 @@ straight-line arithmetic on `a[i]` without data-dependent loops. The
 program remains correct either way. Currently, Goose falls back to the C
 compiler for:
 
-* a loop with a reduction ([section 9](#9-what-is-not-there-yet));
+* an integer reduction of table lookups with little other work, as in
+  `t += table[x]`, which is faster one element at a time
+  ([sums, extremes and counts](#78-sums-extremes-and-counts));
+* a reduction whose every statement would run lane by lane;
 * a `match` on a value that differs between iterations, with a `break`,
   `continue` or `return` in an arm;
 * a jump that skips part of an expression, as in
@@ -874,9 +882,7 @@ of up to 256 steps each (best of several runs on 32 logical CPUs):
 
 Nest the two loops explicitly when each outer iteration is a natural unit
 of work, such as an image row or a block with its own scratch space, as in
-[Mandelbrot](#71-a-loop-inside-the-body-mandelbrot) below. A `par simd
-for` with a reduction leaves SIMD vectorization to the C compiler, like
-[any loop with a reduction](#when-a-loop-is-not-lowered).
+[Mandelbrot](#71-a-loop-inside-the-body-mandelbrot) below.
 
 ---
 
@@ -1207,9 +1213,25 @@ fn main() {
 11.0
 ```
 
-Loops with reductions are not yet lowered by the compiler itself
-([section 9](#9-what-is-not-there-yet)); the C compiler vectorizes the
-simple ones.
+Accumulations in a `simd for` run in lanes wherever that was measured to be
+faster than the C compiler's own vectors, and the result is the same bits
+either way:
+
+* **Float reductions** run in lanes on every machine, or from AVX2 up if all
+  the loop's numbers are `f64`s. A plain `f32` sum or dot product runs 1.3 to
+  6 times as fast as without lanes, depending on the C compiler.
+* **Integer reductions with a loop in the body** run in lanes from AVX2 up.
+* **Other integer reductions** run in lanes from AVX2 up under MSVC and gcc,
+  where a minimum, a count or a sum under an `if` mostly gains 2 to 20
+  times. clang vectorizes these just as well by itself and gets the plain
+  loop.
+* **Sums of table lookups** (`t += table[x]`) stay scalar unless the body does
+  more with what it reads.
+
+One case to avoid is a loop that clears one bit at a time to count them
+(`while v != 0 { v &= v - 1; n++; }`): C compilers turn the plain loop into a
+bit count, and the lanes do not, so use a plain `for` there.
+`bench/spmd/REDUCTIONS.md` has the measurements.
 
 ### 7.9 A histogram by partition
 
@@ -1326,11 +1348,6 @@ Last
 Parallel loops are still being developed. None of the limitations below
 affect correctness, only performance:
 
-* **SIMD reductions.** Loops with reductions are not lowered by Goose yet
-  ([section 3](#when-a-loop-is-not-lowered)). The C compiler vectorizes
-  straight-line reductions, while branchy bodies with reductions run
-  scalar. As a workaround, write per-element results in a lowered loop and
-  reduce them in a second plain loop.
 * **Vectorized `sin`, `exp`, `log`, and `pow`.** These currently call the C
   math library once per lane ([section 4](#4-what-is-fast)).
 * **Scatters.** Writes at computed indices are disallowed in both

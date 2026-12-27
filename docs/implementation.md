@@ -7346,10 +7346,30 @@ A marked loop (spec §11.3, `ForLoop::par`) is checked by the rules in
   count comes from `GS_VBITS`, the translation unit's
   register width, which `EmitSimdVersions` redefines around each version of
   the function the loop is in (§6.13), so a lowered loop has 4, 8 or 16
-  lanes of 32 bits with the version that runs. Not lowered: reductions, a
-  varying index into an array local or on the written side of an
-  assignment (a scatter), a `match` or a call that stays a call out of
-  which a jump leaves. `test/codegen/spmd_*.goose` are built by clang with
+  lanes of 32 bits with the version that runs.
+
+  A reduction's variable (`ForLoop::reductions`) is a variable of the lanes
+  whose accumulator starts at the operation's identity (`Spmd::Emit`). An
+  integer's lanes are folded into the variable behind the vectors. A float's
+  are the parts of its block's row of `GS_RED_LANES` lanes, which the vectors
+  take in turn and hand to `gs_lane<k>` behind the loop, where the scalar
+  rest goes on; in a range of at most `GS_RED_BLOCKS * GS_RED_LANES`
+  iterations each has a lane of its own, and one loop of vectors walks all
+  the chunk's blocks, folding every vector's lanes into the blocks they are
+  of (`gs_short`, `CodeGen::spmdtake`). A short body without a loop or a jump
+  (`Spmd::Copies`) is written out several times over in a loop ahead of the
+  others, each copy with accumulators of its own, since an accumulation waits
+  for the one before it. What BCE recorded of a value that depends on a
+  reduction's variable holds for the variable and not for a lane of it, so
+  the lowering does not use it (`Spmd::FindAccumulated`). `Spmd::When` gives
+  the preprocessor's condition the lanes are under (`CodeGen::spmdcond`), by
+  body, C compiler and `GS_VBITS`, from the measurements in
+  `bench/spmd/REDUCTIONS.md`; `GOOSE_SPMD_SUMS=1` in the environment runs
+  every reduction in lanes everywhere, for the tests.
+
+  Not lowered: a varying index into an array local or on the written side
+  of an assignment (a scatter), a `match` or a call that stays a call out
+  of which a jump leaves. `test/codegen/spmd_*.goose` are built by clang with
   the layer off and on at each level, and on again over the intrinsics, and
   by MSVC at each level, each of those builds with its versions capped at
   its own level (`GS_SIMD`) so that it runs that level's lanes, and once
@@ -7464,8 +7484,10 @@ A marked loop (spec §11.3, `ForLoop::par`) is checked by the rules in
   `GS_RED_LANES` lanes, the variable's parameter replaced by a pointer at
   the iteration's lane (`gs_lane<k>[gs_k]`), folding the lanes into the
   block's value after the block, as the fork folds the blocks into the
-  variable after the join, in order. A `simd for` so outlined calls the
-  thunk on its own thread and needs no pool.
+  variable after the join, in order; a block of fewer iterations than lanes
+  sets and folds only those it uses, the others being at the identity. A
+  `simd for` so outlined calls the thunk on its own thread and needs no
+  pool.
 * **The pool** (runtime_threads.h, `GS_PAR`, which is on in the runtime
   object and in a standalone build of a program with a `par for`, and off
   under TinyCC): `hardware_threads() - 2 - hardware_threads() / 16`

@@ -11,7 +11,9 @@ bits the scalar loop leaves?
 
 [RESULTS.md](RESULTS.md) has the current numbers. [BASELINE.md](BASELINE.md)
 is the same suite from before the lowering existed, when a `simd for` was
-the scalar loop under a pragma; [GCC.md](GCC.md) is how gcc handled the
+the scalar loop under a pragma; [REDUCTIONS.md](REDUCTIONS.md) measures loops
+that sum, count or take a minimum (`run_reductions.py`), and decides which of
+them run in lanes; [GCC.md](GCC.md) is how gcc handled the
 lane layer's vector-extension implementation, which is why gcc on x86-64
 now takes the intrinsics one; `hand/` is the Mandelbrot row lowered by hand
 that the design started from.
