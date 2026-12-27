@@ -2147,6 +2147,8 @@ struct VarDef {
     // slice slots. Stores through any possibly aliased class join this
     // holder, so reads retain only roots known at entry or stored since.
     VarDef *heldholder = nullptr;
+    // One of those two only: the class root it is a view of.
+    VarDef *viewof = nullptr;
     // For variables of reference/slice type: where the value they hold
     // points, fixed at first binding (see typecheck.h header note). A
     // null-initialized optional has no commitment yet (refrootknown false),
@@ -2677,6 +2679,17 @@ struct EnvRead {
     bool slotref = false;
 };
 
+// Where an argument points and what it holds, which is what a call maps the
+// stores of its callee's body by (FnSpec::openargs).
+struct OpenArg {
+    Roots roots, contents, held;
+    VarDef *holderfrom = nullptr;
+    bool byteview = false;
+    bool heldbyteview = false;
+    bool heldfreshview = false;
+    bool operator==(const OpenArg &) const = default;
+};
+
 // An exit of a body outside a specialization's activation that its check
 // took (FnSpec::outerexits).
 struct OuterExit {
@@ -2933,6 +2946,15 @@ struct FnSpec {
     // it, mapped the same way (TypeCheck::ReturnThroughCalls): no other call
     // reuses the check.
     bool storesout = false;
+    // While the body ran, code that names variables outside it -- its own
+    // where it is nested, a function value's -- read one its stores may go
+    // into (TypeCheck::JoinOpenStores): a store it makes after that reaches
+    // the read on the next iteration of a loop of its own (TypeCheck::
+    // AddStoreEvent). Where a store it had made by then may have, as the
+    // call's arguments say, `openargs` holds those: the check stands for a
+    // call passing the same.
+    bool openreads = false;
+    vector<OpenArg> openargs;
     // A value with self-relative references is returned as the body's named
     // result, which is right only where it is built at the destination
     // (TypeCheck::CheckNamedResultUses): the body is never inlined, where a

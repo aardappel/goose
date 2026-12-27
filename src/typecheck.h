@@ -2052,8 +2052,40 @@ struct TypeCheck {
     static EnvRead EnvReadOf(VarDef *vd);
     static bool EnvIs(const VarDef *vd, const EnvRead &r);
     void NoteEnvRead(VarDef *vd);
+    void JoinOpenStores(VarDef *vd);
+    void JoinScannedStores();
+    vector<OpenArg> OpenArgsOf(const vector<Val> &args);
+    void KeepOpenArgs(FnSpec *spec, const vector<Val> &args);
+    // What a value stored in an open call is, as the frame `home` around that
+    // call names it (MapOpenValue).
+    struct OpenValue {
+        Roots roots;
+        bool byteview = false;
+        bool freshview = false;
+        // The storage whose contents were followed so far, and the values
+        // mapped at each frame: each once, as the arguments of many calls
+        // may lead to the same.
+        set<VarDef *> followed;
+        vector<pair<RootAlt, int>> mapped;
+    };
+    void MapOpenValue(RootAlt a, int fi, int home, OpenValue &out);
+    // A place a store in an open call went to, as the frame around it names
+    // it: the fields of root structs `path` leads through, from `root` on.
+    struct OpenPlace {
+        VarDef *root = nullptr;
+        bool exact = false;
+        vector<VarDef *> path;
+        bool operator==(const OpenPlace &) const = default;
+    };
+    vector<OpenPlace> MapOpenPlace(const StoreEvent &e, int fi, int home);
+    // The records JoinOpenStores is bringing up to date, outermost first;
+    // whether one of them read another as it stood so far; and whether any
+    // grew.
+    vector<VarDef *> joining;
+    bool joinpartial = false;
+    bool joingrew = false;
     void NoteCalleeEnvReads(FnSpec *callee);
-    bool EnvUnchanged(const FnSpec *spec);
+    bool EnvUnchanged(const FnSpec *spec, set<VarDef *> &joined);
     void ShareCycleEnvReads(FnSpec *head);
     bool ShareCycleEffects(FnSpec *head);
     void RecordEnvExits(FnSpec *spec);
@@ -3352,6 +3384,7 @@ struct TypeCheck {
     // checking a nested literal cannot replace its enclosing literal's facts.
     void NoteLitElem(LitDeep &deep, Node *at, const Val &v, TypeExpr *t);
     void HolderFromLit(Val &v, const LitDeep &deep);
+    bool SameStore(const StoreEvent &o, const StoreEvent &e);
     void AddStoreEvent(const StoreEvent &e);
     void NoteSlotStore(const StoreEvent &e);
     // How NeverStoredError words a grow-shrink array `gs` a value pointing at

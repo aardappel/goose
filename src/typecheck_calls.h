@@ -2052,6 +2052,22 @@ inline FnSpec *TypeCheck::GetOrCreateSpec(MatchInfo &mi, vector<Val> &argvals, N
                                 (!owner || (!external && r->ownerspec && within(r->ownerspec, owner)));
         }
     }
+    // What the arguments are for FnSpec::openargs, made for the first
+    // specialization that has those and again once a join may have added to
+    // what one holds (EnvUnchanged).
+    vector<OpenArg> openargs;
+    auto sameopenargs = [&](const FnSpec *spec) {
+        if (spec->openargs.empty()) return true;
+        if (openargs.empty()) openargs = OpenArgsOf(argvals);
+        return openargs == spec->openargs;
+    };
+    set<VarDef *> joined;
+    auto envunchanged = [&](const FnSpec *spec) {
+        auto n = joined.size();
+        auto same = EnvUnchanged(spec, joined);
+        if (joined.size() != n) openargs.clear();
+        return same;
+    };
     for (auto spec : SpecsOf(sf)) {
         // A reuse would merge an exemplar's call into what the real calls
         // agreed on (CheckExemplars).
@@ -2064,7 +2080,7 @@ inline FnSpec *TypeCheck::GetOrCreateSpec(MatchInfo &mi, vector<Val> &argvals, N
         // with what it reads then. A failed one read what it read before
         // its check was cut short, which decides nothing.
         if (!spec->inprogress && !spec->stale && !spec->failed &&
-            (spec->storesout || !EnvUnchanged(spec)))
+            (spec->storesout || !sameopenargs(spec) || !envunchanged(spec)))
             continue;
         // One the last round of its cycle did not reach has no record that
         // settled (CheckSpecBody): a call after the cycle is checked anew.
@@ -2249,6 +2265,7 @@ inline EnvRead TypeCheck::EnvReadOf(VarDef *vd) {
 // first and took it over as that (NoteCalleeEnvReads); what the body then
 // does to it follows from that.
 inline void TypeCheck::NoteEnvRead(VarDef *vd) {
+    JoinOpenStores(vd);
     auto spec = CurRealFrame().spec;
     if (!spec || vd->isglobal || vd->ownerspec == spec) return;
     for (auto &r : spec->envreads) if (r.var == vd) return;
@@ -2283,9 +2300,14 @@ inline bool TypeCheck::EnvIs(const VarDef *vd, const EnvRead &r) {
 }
 
 // Whether each variable the body read outside its activation is as it was
-// then, so its check stands for a call now.
-inline bool TypeCheck::EnvUnchanged(const FnSpec *spec) {
-    for (auto &r : spec->envreads) if (!EnvIs(r.var, r)) return false;
+// then, so its check stands for a call now. What the calls open around this
+// one have stored there by now counts, as it does where the body reads it:
+// `joined` are the variables whose records have those already.
+inline bool TypeCheck::EnvUnchanged(const FnSpec *spec, set<VarDef *> &joined) {
+    for (auto &r : spec->envreads) {
+        if (joined.insert(r.var).second) JoinOpenStores(r.var);
+        if (!EnvIs(r.var, r)) return false;
+    }
     return true;
 }
 
@@ -3489,6 +3511,7 @@ inline void TypeCheck::CheckSpecBodyOnce(FnSpec *spec, vector<Val> *argvals, Lin
     if (sf->isextern) { CheckExternSpec(spec); return; }
     spec->record.eventstart = storeevents.size();
     spec->envreads.clear();
+    spec->openargs.clear();
     // A cycle's rounds keep the parameters' identity, as they keep the
     // class roots: the records name them.
     auto oldparams = std::move(spec->params);
@@ -3738,6 +3761,7 @@ inline void TypeCheck::CheckSpecBodyOnce(FnSpec *spec, vector<Val> *argvals, Lin
         auto h = saved;
         if (h) *h = VarDef {};
         else h = saved = ast.NewVarDef();
+        h->viewof = slot;
         h->name = sf->params[i].name;
         h->type = pt->ref->sub;
         h->line = sf->line;

@@ -322,6 +322,8 @@ inline void TypeCheck::SliceProvenance(LVal &lv, Node *at) {
 // loaded through a reference is no more writable than the reference.
 inline void TypeCheck::ReadBackLVal(LVal &lv, Node *at) {
     if (!IsRefOrSlice(lv.type)) return;
+    for (auto &a : lv.alts)
+        if (a.exact && a.root) JoinOpenStores(a.root->heldholder ? a.root->heldholder : a.root);
     // A byte view can point at any typed storage. Its owner cannot be
     // recovered by enumerating u8 containers. Global slots may have been
     // filled by functions whose stores have not yet been checked. That

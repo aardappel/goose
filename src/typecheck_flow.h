@@ -4430,9 +4430,12 @@ inline Roots TypeCheck::ReachHeld(const Roots &held, bool distinct) {
                         auto &e = storeevents[k];
                         work.push_back({ e.root, e.exact });
                     }
-                if (r->heldslice)
+                if (r->heldslice) {
+                    NoteEnvRead(r->heldslice);
                     for (auto &n : r->heldslice->ref.alts) work.push_back(n);
+                }
             } else if (r->componentowner) {
+                NoteEnvRead(r);
                 for (auto &n : r->contents.alts) work.push_back(n);
             }
         }

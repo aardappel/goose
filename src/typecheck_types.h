@@ -1831,9 +1831,8 @@ inline bool TypeCheck::ContentsReadBack(VarDef *h, TypeExpr *of, Roots &out) {
 // points when it was read out of the storage `at` names, by the record of
 // that storage: a holder of the activation being checked, named exactly.
 // False, with nothing added, where there is none. A body nested in the
-// holder's function has none: a function on the path to it may have stored
-// into the holder through a parameter, which joins the record only once that
-// call is checked (ApplyCalleeStores).
+// holder's function has none: the calls still running around it may have
+// stored into the holder, which this does not ask (JoinOpenStores).
 inline bool TypeCheck::HeldViewsAt(const RootAlt &at, TypeExpr *t, Roots &out) {
     auto h = at.root;
     if (!at.exact || !h || IsTemp(h) || !h->type || h->isglobal || h->contentbyteview)

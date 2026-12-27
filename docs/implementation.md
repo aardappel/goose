@@ -522,7 +522,7 @@ function and no existing specialization matches. `GetOrCreateSpec`
 | `litparams` | which parameters are literal parameters (§7.7) |
 | `fnvals` | the identity of each bound function value (the block node or named function, plus the environment it captures) |
 | `narrowedenv` | which optionals of the lexical environment were narrowed at the call (a nested function or block sees them narrowed) |
-| `envreads` | the state, when the body's check began, of each variable outside the body's activation that the body names, or that a callee checked or reused for the body named: whether it is assigned, for a `let` whether it may be assigned (§3.9), where it points (`ref`, `refrootknown`), and what it holds (`contents`). A nested function's free variables are hidden parameters (§7.5); a global initializer's locals count among them when a function declared there, or a function value written there, reads them. A later call that finds any of these variables in a different state gets a body of its own. Filled by `NoteEnvRead` (`LookupVar`) and `NoteCalleeEnvReads` (after each call), shared among a cycle's members (`ShareCycleEnvReads`), and compared by `EnvUnchanged`. A call that reuses the body leaves the same variables as the check left them (`envexits`, `ReplayEnvExits`). A body that stored a value rooted at one of its parameters' classes into such a variable, or bound such a value to it, serves only the call it was checked for (`FnSpec::storesout`, §3.5) |
+| `envreads` | the state, when the body's check began, of each variable outside the body's activation that the body names, or that a callee checked or reused for the body named: whether it is assigned, for a `let` whether it may be assigned (§3.9), where it points (`ref`, `refrootknown`), and what it holds (`contents`). A nested function's free variables are hidden parameters (§7.5); a global initializer's locals count among them when a function declared there, or a function value written there, reads them. A later call that finds any of these variables in a different state gets a body of its own. Filled by `NoteEnvRead` (`LookupVar`) and `NoteCalleeEnvReads` (after each call), shared among a cycle's members (`ShareCycleEnvReads`), and compared by `EnvUnchanged`. A call that reuses the body leaves the same variables as the check left them (`envexits`, `ReplayEnvExits`). A body that stored a value rooted at one of its parameters' classes into such a variable, or bound such a value to it, serves only the call it was checked for (`FnSpec::storesout`, §3.5). One during which such a variable was read, where the body's own stores through its parameters may have gone into it, serves only calls whose arguments point where that call's did (`FnSpec::openargs`, §3.6 **Stores of open calls**) |
 | `needs` | the concrete specializations of every `return ... from` target enclosing the call must be the same on this path |
 
 `RootArg::exact` and `RootArg::concrete` are excluded from the key: they are
@@ -1896,8 +1896,10 @@ describes, once, at the read, with one alternative per candidate:
   which the loop feeds back. A holder of a frame that a nested function's or
   a function value's body is written in (`OuterLocal`: a frame on the path
   the body names) is read the same way. Its stores are on record as the
-  declaring body's are, and the body is checked again for a call that finds
-  the holder holding something else (`envreads`, §3.1).
+  declaring body's are, those of the calls still running around the body
+  included (**Stores of open calls** below), and the body is checked again
+  for a call that finds the holder holding something else (`envreads`,
+  §3.1).
 
   A callee's result that it read out of a parameter's storage
   (`RootAlt::classread`) is such a value where the argument names a holder of
@@ -1908,9 +1910,8 @@ describes, once, at the read, with one alternative per candidate:
   * where the callee is recursive: its stores are on record only once its
     cycle's rounds settle;
   * where the holder may hold a byte view (`contentbyteview`);
-  * in a nested function's or a function value's body: a function between it
-    and the holder's may have stored into the holder through a parameter,
-    which joins `contents` only once that call is checked.
+  * in a nested function's or a function value's body, where the calls still
+    running around it may have stored into the holder.
 
   Whether a value loaded out of storage may be, or hold, a byte view is
   asked of that storage's record as the load is checked, besides what the
@@ -1974,6 +1975,46 @@ rules that need identity produce, naming a bound as "the caller's storage
 behind" its parameter. A byte view read back takes the container's
 `contents` where they are known.
 
+**Stores of open calls** (`JoinOpenStores`). A callee's stores through its
+parameters reach its caller's records when the call has been checked
+(`ApplyCalleeStores`), while two kinds of code run before that and can name
+the storage without the parameter: a function value the callee calls, and a
+nested function's own body, with whatever it calls. In
+`each(a, inner[..]) { kept = a.s; }`, where `each` stores its slice in `a`
+and then calls the block, the block reads `inner[..]`.
+
+So the record of a variable is brought up to date before such code uses it:
+where the code names the variable (`NoteEnvRead`), reads out of it
+(`ReadBackLVal`) or reaches what it holds (`ReachHeld`), and for every
+variable a shrink scans, with the holders these lead to
+(`JoinScannedStores`). Each class event of each call open between the
+variable's frame and the reader is named as that frame would name it. The
+place it went to (`MapOpenPlace`) and the value (`MapOpenValue`) go through
+the arguments of one open call after another (`Frame::argvals`), as each
+call will map them once it ends. An event that may have gone into the
+variable adds to its `contents`, or to the `ref` of a slice variable that a
+reference was made to. A view a parameter's class holds (`VarDef::viewof`)
+is kept the same way, since a nested function may read its own parameter
+while a call it made with it is open. What a call adds here it adds again
+when it ends, which changes nothing.
+
+Three things follow from the join coming before the call has ended:
+* A store the callee makes after the block, in a loop of its own, reaches
+  the block's read on the next iteration. Once anything was read this way
+  while a body is checked (`FnSpec::openreads`), its new class events are
+  facts for the loops around them (`AddStoreEvent`, `NoteFact`, §3.7), and
+  in a recursive cycle the events of the round before are joined too
+  (`FnSpec::prev`).
+* What the nested code read depends on where the open call's arguments
+  point, which its other keys do not say: two calls may pass the same two
+  holders in the other order. So the check keeps what its arguments were
+  (`FnSpec::openargs`) and serves calls passing the same. `EnvUnchanged`
+  joins the stores of the calls open around a later call before it compares
+  what the body read.
+* An assignment of the holder as a whole drops what it held (`Kill`), but
+  not what a store through a parameter that may be the same holder puts
+  there afterwards (`AddStoreEvent`).
+
 ### 3.7 Reference variables commit to a root
 
 A reference or slice variable is bound at its first non-null binding
@@ -2032,8 +2073,9 @@ arrays** below). A fact fed back is noted as it is recorded, against every
 enclosing loop the variable is declared outside of (`LoopPass`). `NoteFact`
 is called from `BindProv`, `CheckRefRebindRoot`, and wherever a store adds
 to a container's `contents` or takes a class's mark off them (`AddContents`
-in `RecordStore` and in a call's replay of what its callee stored,
-`ApplyCalleeStores`). A pass that changed no fact and read no variable
+in `RecordStore`, in a call's replay of what its callee stored,
+`ApplyCalleeStores`, and in a join of what the calls around a read have
+stored, `JoinOpenStores`). A pass that changed no fact and read no variable
 before its binding was checked against the settled facts, so its errors
 stand and it is the last pass.
 
