@@ -36,9 +36,23 @@
     ] },
     "block-comment": { "name": "comment.block.goose", "begin": "/\\*", "end": "\\*/", "patterns": [{ "include": "#block-comment" }] },
     "strings": { "patterns": [
-      { "name": "string.quoted.triple.goose", "begin": "\"\"\"", "end": "\"\"\"" },
+      { "name": "string.quoted.triple.goose", "begin": "\"\"\"", "end": "\"\"\"", "patterns": [{ "include": "#shader" }] },
       { "name": "string.quoted.double.goose", "begin": "\"", "end": "\"|$", "patterns": [{ "include": "#escapes" }] },
       { "name": "string.quoted.single.goose", "begin": "'", "end": "'|$", "patterns": [{ "include": "#escapes" }] }
+    ] },
+    "shader": { "name": "meta.embedded.block.glsl", "begin": "(?=\\blayout\\s*\\(|\\bvoid\\s+main\\s*\\(|^\\s*#\\s*(?:version|extension)|\\b(?:[iu]?vec|mat)[234]\\b)", "end": "(?=\"\"\")", "patterns": [
+      { "name": "comment.line.double-slash.glsl", "match": "//.*?(?=\"\"\"|$)" },
+      { "name": "comment.block.glsl", "begin": "/\\*", "end": "\\*/|(?=\"\"\")" },
+      { "name": "keyword.control.directive.glsl", "match": "^\\s*#\\s*\\w+" },
+      { "name": "constant.numeric.glsl", "match": "\\b0[xX][0-9a-fA-F]+[uU]?|(?:\\b[0-9]+\\.?[0-9]*|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?[uUfF]?" },
+      { "name": "keyword.control.glsl", "match": "\\b(?:break|case|continue|default|discard|do|else|for|if|return|switch|while)\\b" },
+      { "name": "storage.modifier.glsl", "match": "\\b(?:buffer|centroid|coherent|const|flat|highp|in|inout|invariant|layout|lowp|mediump|noperspective|out|precision|readonly|restrict|shared|smooth|struct|uniform|volatile|writeonly)\\b" },
+      { "name": "storage.type.glsl", "match": "\\b(?:void|bool|int|uint|float|double|[biud]?vec[234]|d?mat[234](?:x[234])?|[iu]?(?:sampler|image|texture)(?:[123]D|Cube|Buffer)\\w*)\\b" },
+      { "name": "constant.language.glsl", "match": "\\b(?:true|false)\\b" },
+      { "name": "variable.language.glsl", "match": "\\bgl_\\w+" },
+      { "name": "entity.name.function.glsl", "match": "\\b[A-Za-z_]\\w*(?=\\s*\\()" },
+      { "name": "variable.other.glsl", "match": "\\b[A-Za-z_]\\w*" },
+      { "name": "keyword.operator.glsl", "match": "[-+*/%=<>!&|^~?:]+" }
     ] },
     "escapes": { "patterns": [
       { "match": "\\\\(?:[ntr0\\\\\"']|x[0-9a-fA-F]{2})", "name": "constant.character.escape.goose" },

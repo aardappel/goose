@@ -19,10 +19,7 @@ has the configuration for Neovim, Helix and Emacs.
   - find all references and rename across the program's files;
   - the outline and Go to Symbol in the file and the workspace;
   - semantic highlighting of names that resolve to a function, type,
-    parameter, field or variant, and of the GLSL in the string arguments of
-    `embed_shader` calls, direct or through a string variable (semantic
-    highlighting must be enabled in the editor);
-
+    parameter, field or variant;
   - signature help while typing a call's arguments;
   - inlay hints for the types of `let`s and `var`s and the parameter names
     at calls;
@@ -38,6 +35,7 @@ has the configuration for Neovim, Helix and Emacs.
 - Syntax highlighting for `.goose` files, including nested block comments,
   escaped strings and characters, raw `"""` strings across lines, decimal/hex
   floats, namespaces and builtins.
+- GLSL highlighting inside raw `"""` strings that look like shader source.
 - Highlighting for `goose` fenced code blocks in Markdown (``` or `~~~`), in the
   editor and in the Markdown preview.
 - Bracket matching, auto-closing, indentation, comment toggling, folding and

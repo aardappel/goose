@@ -31,15 +31,13 @@ where these options go.
 
 The server's semantic tokens color names by what they resolve to
 (functions, types, fields, variants, parameters, variables). They do not
-cover Goose keywords, strings or comments, and the TextMate grammar is only
-part of the VS Code extension. Inside the string arguments of an
-`embed_shader` call — written there, or held in a local or global variable
-initialized with a string literal — they also color the GLSL source: keywords, types,
-builtins, functions, variables, numbers, comments, strings, preprocessor
-lines and operators. These are semantic tokens, so the client must have
-semantic highlighting enabled; in VS Code/Codium set
-`"editor.semanticHighlighting.enabled": true` (or the same setting under
-`"[goose]"`) if the theme leaves it off.
+cover keywords, strings or comments, and the TextMate grammar is only part
+of the VS Code extension.
+
+The VS Code extension's TextMate grammar and the tree-sitter injection query
+color GLSL inside raw `"""` strings whose text looks like shader source (a
+`layout` qualifier, `void main`, or vector/matrix types); tree-sitter editors
+use their own GLSL grammar.
 
 ## Neovim
 
@@ -130,6 +128,8 @@ appropriate):
 hx --grammar build
 mkdir -p ~/.config/helix/runtime/queries/goose
 cp /absolute/path/to/goose/tree-sitter/queries/helix/*.scm \
+    ~/.config/helix/runtime/queries/goose/
+cp /absolute/path/to/goose/tree-sitter/queries/injections.scm \
     ~/.config/helix/runtime/queries/goose/
 hx --health goose
 ```
