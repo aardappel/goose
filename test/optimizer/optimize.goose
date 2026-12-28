@@ -946,7 +946,7 @@ fn inline_op() {
     print(lanes);
 }
 
-fn zero(g: i64) -> i64 { g - 6 }
+fn zero(g: i64) -> i64 { tiny_add(g, -6) }
 fn main_optimize() {
     use_inlining();
     use_params();

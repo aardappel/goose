@@ -280,7 +280,7 @@ fn sum_unbounded(k: i64) -> i64 {
 
 fn limited_ops(extra: i64) -> i64 {
     var l: i64[..8] = [1, 2, 3, 4];
-    if extra > 0 { l.push(extra); }           // Length now unknown statically.
+    if extra > 0 { l.push(extra); }           // At least four on either branch.
     var s = 0;
     for i in l.len {
         s += l[i];                            // bce:elide
@@ -291,7 +291,7 @@ fn limited_ops(extra: i64) -> i64 {
     }
     guard l.len > 0 else { return s; }
     l.pop();
-    s += l[0];                                // bce:keep (the guard predates the pop)
+    s += l[0];                                // bce:elide (at least two left)
     return s;
 }
 
@@ -357,7 +357,7 @@ fn exact_lengths() -> i64 {
 
 fn shrink_invalidates(extra: i64) -> i64 {
     var l: i64[..8] = [1, 2, 3, 4, 5];
-    if extra > 0 { l.push(extra); }           // Length now unknown statically.
+    if extra > 0 { l.pop(); }                 // Four or five before the guard.
     guard l.len > 3 else { return 0; }
     l.pop();
     return l[3];                              // bce:keep (the pop may undo the guard)
@@ -385,7 +385,7 @@ fn grow_pop_invalidates(extra: i64) -> i64 {
     var v: i64[>..] = [];
     for i in 6 { v.push(i); }
     let n = v.len;
-    if extra > 0 { v.pop(); }
+    if extra > 0 { v.pop(); v.pop(); }
     return v[n - 2];                          // bce:keep (the pop may have shortened it)
 }
 

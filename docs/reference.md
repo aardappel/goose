@@ -3196,8 +3196,9 @@ fn main() {
 24
 ```
 
-The compiler reads the function alone, with its `requires` clause and what
-the functions it calls promise. Conditions are written as those of `requires`
+The compiler uses the function's `requires` clause and what the functions
+it calls promise. It can also infer results of simple integer helpers
+such as `min` and `max`. Conditions are written as those of `requires`
 are, over the results too: an integer by its name, an array or slice by its
 `.len`. Lengths of arrays passed by reference are those at the return.
 Leave out what a caller could not tell from its own variables: a `var`
@@ -4706,14 +4707,42 @@ never so and, where constants decide it, their values:
 this index can only fail: `i + 1 < xs.len` is never so at this point (i + 1 is 4, xs.len is 3)
 ```
 
-The compiler reads one function at a time, with the constants of each
-specialization. It assumes nothing of what callers pass, of what an element
-holds, or of what a call returns beyond its [`ensures`](#ensures) clause, so most checks that would fail are still
-found when the program runs. A branch that cannot run is not judged, and a
-generic's instance for a length of 0 or 1 is not refused for code that it may
-never get to. To end a program on purpose, write `abort(msg)` or
-`assert(false)`. Where a check is refused in code that you know never runs, an
-`assert` of what rules it out tells the compiler.
+The compiler checks each specialization with its own constants. At a call
+it can use an [`ensures`](#ensures) clause and sometimes work out what a
+simple integer helper returns even without one. When checking the body
+of `share` below, it knows that `none()` returns zero. It assumes no
+particular value for the ordinary parameter `n`, even though the only call
+passes zero.
+
+```goose
+fn none() -> i64 { 0 }
+fn share(n: i64) -> i64 {
+    if n > 0 { return n / none(); }     // error: the divisor is zero
+    0
+}
+fn main() { print(share(0)); }
+```
+
+Guard the value at the point of use. For example, if an empty group means
+each share is zero, check the group size before dividing.
+
+```goose
+fn none() -> i64 { 0 }
+fn share(n: i64) -> i64 {
+    let size = none();
+    if size == 0 { return 0; }
+    n / size
+}
+fn main() { print(share(12)); }
+```
+
+```
+0
+```
+
+The compiler skips branches it can rule out. A generic's instance for a
+length of 0 or 1 can also keep a run-time check in code it may never reach.
+To end a program on purpose, write `abort(msg)` or `assert(false)`.
 Spec §9.3.
 
 ---

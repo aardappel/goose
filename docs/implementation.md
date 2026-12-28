@@ -5659,14 +5659,15 @@ body entered with the clause broken before it.
 
 `RefuteAll` finds the checks that can only fail (spec §9.3), a call that breaks
 its function's clause among them. It is a pass of its own ahead of the
-optimizer, since an error in a function must depend neither on what its callers
-pass nor on what was inlined, propagated or dropped as dead. It takes the
-effects of every body, and walks each that has such a check (`HasChecks`) as
-`RunSpec` does, with no entry facts: once to record its own invariants, then in
-`M_REFUTE`, which proves no check. Where `M_JUDGE` asks whether the facts prove
-`x <= y + d`, `M_REFUTE` asks whether they prove `x > y + d` (`Above`), of the
-same terms in the same state: `RefuteRange` for an index, a conversion, `pop_n`
-and `resize`, `RefuteSlice`, `RefuteGrowth` for a limited array's capacity,
+optimizer, so its verdict is independent of inlining, propagation and
+dead code removal. It takes the effects of every body and walks each that
+has such a check (`HasChecks`) as `RunSpec` does, with no entry facts from
+callers. It records the body's own invariants, then walks it in `M_REFUTE`.
+Like `M_JUDGE`, `M_REFUTE` records what the facts prove. It also asks
+whether a required bound `x <= y + d` is impossible by proving `x > y + d`
+(`Above`) in the same state. That is the work of `RefuteRange` for an index,
+a conversion, `pop_n` and `resize`, `RefuteSlice` for a slice,
+`RefuteGrowth` for a limited array's capacity,
 `RefuteDivision`, and `RefuteAssert` for the first conjunct that is false where
 those before it hold. `CanOnlyFail` reports one unless the facts contradict one
 another (`Infeasible`), and then states that nothing follows it. A call is
@@ -5711,7 +5712,10 @@ its entry point, and a resume of the coroutine's body (`StartedBy`). Bodies
 without a check are walked in `M_REFUTE` on demand. The path supplies the
 instantiation trace and the expanded nodes supply the expansion trace. The
 analysis uses no facts from the path about the values passed to ordinary
-parameters.
+parameters. In the other direction, the caller can use the result of a
+simple integer helper (`Chooses`, §5.16) even when neither function has
+an `ensures` clause. Given `fn none() -> i64 { 0 }`, the walk can refuse
+`if n > 0 { return n / none(); }` even if every caller passes zero for `n`.
 
 The conjuncts a call leaves open in `checkfree` or `abortfree` code are errors
 (`RefuseOpen`), with the chain of calls a kept check has. `siteverdicts` has
@@ -5725,12 +5729,12 @@ of its own or a function with either claim.
 
 ### 5.16 `ensures` clauses
 
-A clause (spec §7.18) is proven by `RefuteAll`, in the code as the checker
-left it, so that the verdict is the same at every level and does not depend on
-the callers. The walk of a function with one, or that calls one, proves as
-well as refutes (`Proves`, `proving`): `M_REFUTE` has the same facts as
-`M_JUDGE` less those of the entry. The walk of any other body does not, since
-hardly a check is proven there that the later pass does not find.
+`RefuteAll` proves a clause (spec §7.18) in the code as the checker left
+it, so that the verdict is the same at every optimization level. The
+`M_REFUTE` walk records proofs and looks for definite failures in every
+body it visits, even when neither the function nor its callees have
+an `ensures` clause. The analysis of a body uses its own `requires` clause,
+if any, and assumes no particular argument values from its callers.
 
 **At a return.** `NoteYields` collects the expressions a body with results can
 end in, through blocks, `if`s and `match`es, and each is read right after it
@@ -5767,23 +5771,31 @@ induction over the returns: the first to break the clause would need an earlier
 one that did.
 
 **What the proof keeps.** The optimizer inlines most calls, and the copy of a
-body may say less than its clause did. So the proving walk marks what it
+body may say less than its clause did. So `M_REFUTE` marks what it
 proves in the code as written: `Index::nobc` and its like, and the conjuncts a
 call establishes (`Call::reqsmet`), which are folded away where the call is
 inlined (`RequireAt`). A mark is a statement about every run that gets there, so
 the copies of the node carry it. `Judges` tells which walks set them.
 
-**Calls that choose.** `min(n, xs.len)` is a call in the code as written, whose
-body the walk does not see. `Chooses` recognizes a function that only compares
-its parameters and returns one of them or its negation (std's `min`, `max`,
-`clamp` and `abs`), and `Chosen` reads its result off the body in the caller's
-state, joining the branches as an `if`'s value is joined (`MeetValues`).
+**Simple integer results.** `Chooses` recognizes some functions with one
+integer result, including helpers that return a constant and ones that
+choose between arguments (std's `min` and `max`). Operands come from
+integer parameters passed by value, generic integers and literals,
+including global constants whose values are known to hold
+(`KnownGlobalInt`). A helper reading mutable storage can see a different
+value after a write through an alias in the caller. Such reads are outside
+this analysis. At a direct call, `Grant` uses `Chosen` to read the result
+from the body in the caller's state, joining branches as for an `if`
+expression (`MeetValues`). Both `M_REFUTE` and `M_JUDGE` can use that
+result. The former can prove a clause or find a check that can only fail
+before any call has been inlined.
 
-**Joins.** The proving walk also joins lengths at the end of an `if` (a base
+**Joins.** `M_REFUTE` also joins lengths at the end of an `if` (a base
 beside those of the variables, `Meet`), which `ensures out.len <= 1` needs
-after `if c { out.push(x); }`. Doing so in every walk made compiling a quarter
-to a half slower for 13 checks in all the programs here. It relates each
-integer that is initialized in the function to the lengths the clause names
+after `if c { out.push(x); }`. An earlier experiment joining lengths in
+every walk made compilation a quarter to a half slower for 13 checks
+across the repository. Only the walk before optimization joins lengths.
+It relates each integer initialized in the function to the lengths the clause names
 (`relpids`), which is what proves the bounds of a binary search. And a `loop`
 without a `break` does not end (`HasBreaks`), so nothing is asked of the code
 behind one.

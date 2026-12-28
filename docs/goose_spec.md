@@ -4294,11 +4294,11 @@ false.
   end of the body, states what the analysis cannot find, and is a check
   like any other.
 * **What the proof may use** is the function's own text, its `requires`
-  clause, the types, what the functions it calls promise, and what calls that
-  do nothing but compare and return their arguments, such as `min` and
-  `max`, return. What its callers pass is not used, so no call elsewhere
-  can make a function stop compiling. Each specialization is
-  proven separately. A recursive call promises what any other does: the first
+  clause, the types, what the functions it calls promise, and what the
+  analysis can infer from simple integer helpers such as `min` and `max`
+  (§9.3). The proof assumes no particular values for ordinary parameters
+  from calls elsewhere. Each specialization is proven separately.
+  A recursive call promises what any other does: the first
   return to break the clause would need one before it.
 * **At a call.** Once a call has returned, the caller has the clause as a
   fact, with the results it gave and the lengths its arguments then have.
@@ -4722,12 +4722,15 @@ fn find(xs: i64[:], x: i64) -> i64 {
   a division or remainder by zero, a `push`, `append` or `resize` beyond a
   limited array's capacity, a `pop`, `pop_n` or `resize` below empty, an
   `assert`, and a call that breaks a `requires` clause (§7.17).
-* The function's own text has to show it, with the constants of the
-  specialization or compile-time expansion it is in, each of which is judged
-  by itself. An error in one instance of a generic is an error even where the
-  others succeed. What callers pass to ordinary parameters, what a call
-  returns beyond its `ensures` clause (§7.18) and what an element holds are
-  not assumed.
+* The analysis reads each specialization or compile-time expansion with
+  its own constants. An error in one instance of a generic is an error even
+  where the others succeed. The analysis assumes no particular values for
+  ordinary parameters from the calls of the function it is checking.
+* At a call in that function, the analysis may use the callee's `ensures`
+  clause (§7.18) and infer a result from a simple integer helper even
+  without a clause. Given `fn none() -> i64 { 0 }`, the analysis can
+  therefore reject `n / none()` at compile time. A guard on the divisor
+  itself can rule out the failing path.
 * Code that the analysis finds no run gets to is not judged: the branch a
   generic's constant rules out, a loop over nothing, a specialization that is
   only called from there, and what follows an operation that can only fail.
@@ -5101,15 +5104,16 @@ facts can rule out failure of the other checks of §9.3, including an
 `assert`, a `pop`, `pop_n` or `resize` in range, a `push` or `append` that fits
 a limited array, a `move_from` between equal lengths, a `chunk` in range and
 a division that cannot fail (§7.19). An implementation may retain a test
-proven to pass, for instance in a shared runtime helper. The analysis runs over
-each specialization after optimization, and it is required only to be
-*sound*: every check it removes is one that could not have aborted, and a
-check it fails to prove unnecessary stays in the program. Nothing about a
-program's meaning depends on how much it proves, except whether a
-`checkfree` or `abortfree` function compiles (§7.14, §7.19), for which the
-specification fixes what every implementation must prove, and whether a check that can only fail
-is found before the program runs (§9.3), and whether a function proves its
-`ensures` clause (§7.18).
+proven to pass, for instance in a shared runtime helper. The analysis checks
+for definite failures and proves `ensures` clauses before optimization.
+It also runs over each specialization after optimization to remove checks.
+Check removal must be *sound*. The compiler may remove a check only when
+it proves the check could never have aborted. How much it proves affects
+whether a `checkfree` or `abortfree` function compiles (§7.14, §7.19),
+whether a check that can only fail is found before the program runs
+(§9.3), and whether a function proves its `ensures` clause (§7.18).
+The specification fixes what every implementation must prove for
+`checkfree` and `abortfree`.
 
 Beyond ordinary flow facts (loop headers, conditions and their negations,
 `assert`, match arms), the language gives the analysis the following:

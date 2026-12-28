@@ -2616,7 +2616,7 @@ struct BCE {
     // ------------------------------------------------------------------
     // Kills.
 
-    // M_REFUTE only looks for what can only fail (RefuteAll).
+    // M_REFUTE judges the code as written, before optimization (RefuteAll).
     enum Mode { M_KILLS, M_RECORD, M_JUDGE, M_REFUTE };
     Mode mode = M_JUDGE;
     set<int> *ksum = nullptr;          // Killscan summary: bumped place ids...
@@ -3527,7 +3527,7 @@ struct BCE {
             } else if (mode == M_REFUTE) {
                 auto ok = ProbeCondition(cond, true);
                 if (!ok && ProbeCondition(cond, false)) return check->req;
-                if (ok && proving && c->spec == sp && k < 32) c->reqsmet |= 1u << k;
+                if (ok && c->spec == sp && k < 32) c->reqsmet |= 1u << k;
             }
             CondFacts(cond, true);
         }
@@ -3591,22 +3591,10 @@ struct BCE {
     // functions it calls promise: nothing its callers prove. A call in either
     // walk then states the clause for its caller, about the lengths its
     // arguments have once it returned, and about its results. What that proves
-    // is marked in the code as written (`proving`), where the calls are still
+    // is marked in the code as written, where the calls are still
     // calls: a body inlined in the place of one may not say as much.
 
-    bool proving = false;
-    bool Proves() const { return mode == M_REFUTE && proving; }
-    bool Judges() const { return mode == M_JUDGE || Proves(); }
-
-    static bool HasPromise(const Call *c) {
-        return c->builtin < 0 && !c->fvbody && c->spec && !c->spec->promises.empty();
-    }
-    static bool CallsPromise(Node *n) {
-        if (auto c = Is<Call>(n); c && HasPromise(c)) return true;
-        auto any = false;
-        RunChildren(n, [&](Node *ch) { any = any || CallsPromise(ch); });
-        return any;
-    }
+    bool Judges() const { return mode == M_JUDGE || mode == M_REFUTE; }
 
     // What each result of the last run of a call is, a value or a length,
     // while the generation stands (as for `derived`).
@@ -4275,7 +4263,8 @@ struct BCE {
         if (auto c = Is<Call>(n)) {
             any = HasClause(c) || c->builtin == B_ASSERT || c->builtin == B_PUSH ||
                   c->builtin == B_APPEND || c->builtin == B_POP || c->builtin == B_POP_N ||
-                  c->builtin == B_RESIZE;
+                  c->builtin == B_RESIZE || c->builtin == B_MOVE_FROM || c->builtin == B_FREE ||
+                  c->builtin == B_CHUNK || c->builtin == B_QLIMIT;
         } else if (auto b = Is<Binary>(n)) {
             any = b->op == T_DIV || b->op == T_MOD;
         } else if (auto a = Is<Assign>(n)) {
@@ -4320,7 +4309,6 @@ struct BCE {
         b.SetupRootTrees();
         b.mode = M_REFUTE;
         ast.ForEachRootTree([&](Node *n) {
-            b.proving = CallsPromise(n);
             b.flow = Flow {};
             b.Walk(n);
         });
@@ -5028,7 +5016,7 @@ struct BCE {
             RecordLine(ix->line, ok);
             if (!ok) KeptWhere(ix, [&] { return KeptWhy(ix->idx, ix->obj, it, lent, -1); });
         } else if (mode == M_REFUTE) {
-            if (proving && proven()) ix->nobc = true;
+            if (proven()) ix->nobc = true;
             RefuteRange(ix, "index", ix->idx, it, [&] { return SourceText(ix->obj); }, lent, -1);
         }
         CheckedFacts(it, lent, -1);
@@ -5070,7 +5058,7 @@ struct BCE {
             RecordLine(ac->line, ok);
             if (!ok) KeptWhere(ac, [&] { return KeptWhy(ac->child, nullptr, xt, lent, slack, t); });
         } else if (mode == M_REFUTE && t->ix->arr) {
-            if (proving && proven()) ac->nobc = true;
+            if (proven()) ac->nobc = true;
             RefuteRange(ac, "conversion", ac->child, xt, [&] { return t->ix->arr->name; }, lent, slack);
         }
         CheckedFacts(xt, lent, slack);
@@ -6086,9 +6074,9 @@ struct BCE {
             if (ga.gen != gb.gen && IntBaseVar(varof[g.id]) && named(a, ga) && named(b, gb))
                 phis.push_back({ Base { BK_VAR, g.id, g.gen }, { true, ga, 0 }, { true, gb, 0 } });
         }
-        // Lengths as well where a promise is at stake: this costs too much to
-        // do for all the code there is.
-        if (Proves()) for (auto &g : r.pgen.gens) {
+        // Join lengths in the source walk, where both definite failures
+        // and promises need the bounds common to the two branches.
+        if (mode == M_REFUTE) for (auto &g : r.pgen.gens) {
             auto ga = Base { BK_LEN, g.id, a.pgen.Get(g.id) };
             auto gb = Base { BK_LEN, g.id, b.pgen.Get(g.id) };
             if (ga.gen != gb.gen && named(a, ga) && named(b, gb))
@@ -6326,7 +6314,6 @@ struct BCE {
         SeedEntryFacts(sp);
         derived.clear();
         auto promises = unoptimized && !sp->promises.empty();
-        proving = unoptimized && (promises || CallsPromise(sp->body));
         yields.clear();
         deferred.clear();
         if (promises && !sp->rets.empty()) NoteYields(sp->body);
@@ -6829,7 +6816,7 @@ inline bool SliceExpr::BceWalk(BCE &b) {
     // its length (0 <= hi - lo <= hi) hold only once this check has passed.
     if (b.mode == BCE::M_JUDGE) b.JudgeSlice(this, lent, lot, hit);
     else if (b.mode == BCE::M_REFUTE) {
-        if (b.proving && b.SliceWithin(lent, lot, hit)) nobc = true;
+        if (b.SliceWithin(lent, lot, hit)) nobc = true;
         b.RefuteSlice(this, lent, lot, hit);
     }
     if (!kills) {
@@ -6887,11 +6874,10 @@ inline bool Call::BceWalk(BCE &b) {
     // own argument, so both are only trusted when evaluating the arguments
     // moved nothing.
     auto site = b.mode == BCE::M_JUDGE && builtin < 0 && !fvbody && (spec || !dispatch.empty());
-    // One that a clause is read at has the values it does.
+    // A direct call can supply a result through its clause or its body.
     auto claused = b.mode != BCE::M_KILLS && b.HasClause(this);
-    auto promised = b.mode != BCE::M_KILLS &&
-                    (BCE::HasPromise(this) ||
-                     (b.Proves() && builtin < 0 && !fvbody && b.Chooses(spec)));
+    auto promised = b.mode != BCE::M_KILLS && builtin < 0 && !fvbody && spec &&
+                    (!spec->promises.empty() || (b.Judges() && b.Chooses(spec)));
     vector<BCE::Term> ints, slens, vals;
     auto gen0 = b.nextgen;
     auto lens = builtin == B_MOVE_FROM && b.Judges();

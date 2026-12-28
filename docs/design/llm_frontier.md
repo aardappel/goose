@@ -550,9 +550,10 @@ in four ways:
   judged with the clause as a fact of the body that makes it, which is an
   induction over the calls: the first call to break the clause would need a
   body that was entered with it broken.
-* *A call that can only fail is a compile error* in any function where the
-  text of the calling function shows it. Each specialization is judged
-  separately, with its own generic arguments.
+* *A call that can only fail is a compile error.* Each specialization is
+  judged separately, with its own generic arguments. The analysis can
+  infer what a simple integer helper returns even without an `ensures`
+  clause (spec §9.3).
 * *The clause has a restricted syntax* (no integer field or element reads,
   no `||`). Accepted arithmetic can still be beyond the prover. For example,
   two evaluations of a remainder can leave two checks (spec §7.17).
@@ -569,9 +570,9 @@ And `ensures` in these:
   that leaves out a field of a result or of a parameter passed by value and
   the length of an array passed by value. The function may have changed its
   own copy.
-* *A function whose results only choose between its arguments promises the
-  exact choice without a clause*: `min`, `max`, `clamp` and `abs`, which the
-  fact language could only say in part, for want of `||`.
+* *Some integer results can be inferred without a clause.* For instance,
+  the compiler can follow the choices in `min`, `max`, `clamp` and `abs`,
+  which the fact language could only express in part for want of `||`.
 
 The check sits in the callee or nowhere; the third and fourth placements
 below are not built.
@@ -2542,8 +2543,8 @@ four times its share of that, and `ensures` twice, so the rest should be read
 the same way.
 
 **Checks that can only fail** needed no claim at all. *Built, December 2026.*
-What `requires` does for a call, an error where the text of the function
-shows that it breaks the clause, now holds for every check the prover judges:
+The compiler reports a call that must break a `requires` clause. It applies
+the same rule to every check the prover judges, including
 an index, a slice, a conversion, a division, a limited array's capacity,
 `pop`, `pop_n`, `resize` and `assert` (spec §9.3). What was measured before
 building it:

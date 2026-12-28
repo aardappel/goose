@@ -53,12 +53,14 @@ fn kind(n: i64) -> i64 {
     }
 }
 
-// What a call, an element or a field holds is not in the text, nor is what
-// the callers pass.
+// An integer helper can rule a path out. A field read by the body
+// or by another function and the caller's choice of n remain unknown.
 struct Box { n: i64, items: i64[..2] }
 fn none() -> i64 { 0 }
+fn field(b: Box&) -> i64 { b.n }
 fn opaque(b: Box&, xs: i64[:], n: i64) -> i64 {
-    if n > 100 { return xs[none() - 1] + n / none() + n % b.n + xs[b.n - 1]; }
+    if none() > 0 { return xs[none() - 1] + n / none(); }
+    if n > 100 { return n / field(b) + n % b.n + xs[b.n - 1]; }
     b.items.push(n);
     xs[n]
 }

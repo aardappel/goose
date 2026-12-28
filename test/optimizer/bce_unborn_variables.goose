@@ -40,7 +40,9 @@ fn joined(a: i64[:]) -> i64 {
         log.push(a[w]);
         log.push(2);
     }
-    if log[0] < 0 { return a[0]; } // bce:keep
+    if log[0] < 0 { // bce:elide
+        return a[0]; // bce:keep
+    }
     return log.len;
 }
 
