@@ -1193,7 +1193,10 @@ def check_abortfree(exe, base, fail):
     text = ("abortfree fn share(xs: i64[:], n: i64) -> i64 {\n"
             "    xs[n] / n\n"
             "}\n"
-            "fn main() { let xs = [1, 2]; print(share(xs[..], hardware_threads())); }\n")
+            "fn main() { let xs = [1, 2]; print(share(xs[..], hardware_threads()));\n"
+            "    abortfree fn halve(i: i64) -> i64 { i / 2 }\n"
+            "    print(halve(6));\n"
+            "}\n")
     main.write_text(text, encoding="utf-8", newline="\n")
     client = Client(exe, base)
     client.request("initialize", {"processId": None, "rootUri": uri_of(base), "capabilities": {},
@@ -1215,6 +1218,10 @@ def check_abortfree(exe, base, fail):
         "textDocument": {"uri": uri_of(main)}, "position": {"line": 3, "character": 36}})
     if "abortfree fn share" not in json.dumps(hover):
         fail("abortfree hover", hover)
+    hover = client.request("textDocument/hover", {
+        "textDocument": {"uri": uri_of(main)}, "position": {"line": 5, "character": 11}})
+    if "abortfree fn halve" not in json.dumps(hover):
+        fail("nested abortfree hover", hover)
     client.request("shutdown", None)
     client.send("exit", request=False)
     client.p.wait(timeout=30)

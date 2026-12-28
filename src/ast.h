@@ -1834,6 +1834,13 @@ struct SFunction {
     // Declared with `abortfree`, or nested in such a function: so is any
     // other check that can end the program, and an `abort`. Sets `checkfree`.
     bool abortfree = false;
+    // A nested function inherits its enclosing function's claim.
+    string_view WrittenClaim() const {
+        auto around = isnested ? outer : nullptr;
+        if (abortfree && !(around && around->abortfree)) return "abortfree";
+        if (checkfree && !(around && around->checkfree)) return "checkfree";
+        return {};
+    }
     // Its `requires` clause (§7.17), as written; null for none. What checks it
     // is in the body: one assert per conjunct, ahead of the first statement
     // (Requirement).

@@ -2123,14 +2123,17 @@ int Main(int argc, char **argv) {
             // function claims that nothing does.
             if (!bce.claimfails.empty() && !bce.ClaimsNoAbort()) throw bce.ClaimError();
         } else {
-            for (auto sf : ast.functions)
-                // Not for the standard library's checkfree helpers, or every
-                // program that imports std would get the warning.
-                if (sf->checkfree && !sf->isnested && !ast.StdlibFile(sf->line.fileidx)) {
-                    ast.Warn(DiagLoc {}, cat(sf->abortfree ? "abortfree" : "checkfree",
-                                             " is not verified under --no-bce"));
-                    break;
-                }
+            set<string_view> warned;
+            auto warn = [&](string_view claim) {
+                if (!claim.empty() && warned.insert(claim).second)
+                    ast.Warn(DiagLoc {}, cat(claim, " is not verified under --no-bce"));
+            };
+            for (auto sf : ast.functions) {
+                // Importing std alone should not trigger a warning.
+                if (ast.StdlibFile(sf->line.fileidx)) continue;
+                warn(sf->WrittenClaim());
+                if (sf->promise) warn("ensures");
+            }
         }
         // Per-line outcomes, for comparing two builds of the pass.
         if (bcelines)

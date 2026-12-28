@@ -3487,6 +3487,11 @@ fn main() {}
         checks.append(("check --no-bce, an abortfree fn", code == 0 and
                        "abortfree is not verified under --no-bce" in err and "may abort" not in err,
                        out + err))
+        tc.write_text(nobce, "fn main() { abortfree fn f(x: i64) -> r: i64 ensures r > 0 { 2 / x } print(f(1)); }\n")
+        code, out, err = tc.run_capture([exe, "check", "--no-bce", nobce])
+        checks.append(("check --no-bce, nested claims", code == 0 and
+                       "abortfree is not verified under --no-bce" in err and
+                       "ensures is not verified under --no-bce" in err, out + err))
         # --simd-report says of each simd for whether it was lowered to lanes,
         # and names a C function that is called once per lane.
         simdrep = gendir / "verbs_simd_report.goose"
