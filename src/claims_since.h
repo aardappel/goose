@@ -81,6 +81,7 @@ struct ClaimsSince {
                                 *RESIZES = "may resize ", *GROWS = "grows ",
                                 *UNNAMED = "may resize arrays the analysis cannot name";
     map<const Fn *, set<string>> gained;
+    set<const Fn *> uncompared;           // Not as to their arrays (Gain).
 
     static bool MayAbort(const Fn &f) { return !f.aborts.empty() || !f.below.empty(); }
     static bool MayAbort(const Json &o) {
@@ -113,9 +114,15 @@ struct ClaimsSince {
         if (NewWait(f, o)) to.insert(WAITS);
         auto had = Strings(o, "effects");
         for (auto &e : Claims::EffectNames(f.effects)) if (!Has(had, e)) to.insert(e);
-        if (True(o, "resizesUnknown") || !now.bce.explain) return;
-        if (f.anyarray) to.insert(UNNAMED);
-        if (f.anyarray || (!f.compiled && f.takesref)) return;
+        if (!now.bce.explain || before.Str("options").find("--no-bce") != string::npos) return;
+        auto unnamed = True(o, "resizesUnknown");
+        if (f.anyarray && !unnamed) to.insert(UNNAMED);
+        // Where only the earlier report has arrays it could not name, one
+        // that is named now may have been among them.
+        if (unnamed && !f.anyarray && !f.unsummarized) {
+            uncompared.insert(&f);
+            return;
+        }
         auto resized = Strings(o, "resizes"), grown = Strings(o, "grows");
         // A parameter follows its position. A change of global or captured
         // name can redirect a write even if only one name changed.
@@ -155,13 +162,18 @@ struct ClaimsSince {
     }
 
     // Whether what f gained comes in with f. Calls are followed through the
-    // functions that no comparison is made of: new ones and the library's.
+    // functions that no comparison is made of: new ones and the library's,
+    // and for an array also those that no complete one is made of.
     bool ComesIn(const Fn &f, const string &what) {
         if (what == ABORTS && !f.aborts.empty()) return true;
         if (TextDoes(f.sf, what)) return true;
         // Which array a parameter stands for is each function's own affair.
+        auto arrays = false;
         for (auto kind : { RESIZES, GROWS })
-            if (what.rfind(kind, 0) == 0 && !f.outer.count(what.substr(strlen(kind)))) return true;
+            if (what.rfind(kind, 0) == 0) {
+                if (!f.outer.count(what.substr(strlen(kind)))) return true;
+                arrays = true;
+            }
         auto elsewhere = false;
         for (auto sp : f.specs) elsewhere = elsewhere || !sp->blocks.empty();
         // By specialization, as in Claims::Reach.
@@ -173,9 +185,13 @@ struct ClaimsSince {
             if (sf == f.sf) continue;
             auto fn = now.Of(sf);
             if (fn && was.count(fn)) {
-                if (gained[fn].count(what)) elsewhere = true;
-                else if (Does(*fn, what)) return true;
-                continue;
+                auto gains = gained[fn].count(what) != 0, does = Does(*fn, what);
+                elsewhere = elsewhere || gains;
+                // Of one with arrays it cannot name, the summary may leave
+                // out what its callees do.
+                auto open = arrays && (does ? uncompared.count(fn) != 0 : fn->anyarray || fn->unsummarized);
+                if (does && !gains && !open) return true;
+                if (gains || !open) continue;
             }
             if (TextDoes(sf, what)) return true;
             elsewhere = elsewhere || !sp->blocks.empty();

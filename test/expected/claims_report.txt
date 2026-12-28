@@ -53,6 +53,7 @@ fn relog  claims_report.goose:55
     58: (id - 1) as LogId
         nothing shows (id - 1) < log.len
   may abort index, index conversion
+  arrays    only grows log
 
 fn weight  claims_report.goose:64
   requires  at >= 0 && at < items.len

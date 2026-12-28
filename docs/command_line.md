@@ -240,7 +240,9 @@ fn total  shop.goose:11
 * **effects**: whether it or what it calls prints, uses queues or threads,
   exits, or calls C code (an `extern pure fn` does not count).
 * **arrays**: the arrays behind its parameters, and the global and captured
-  ones, whose length it may change, those it only grows apart.
+  ones, whose length it may change, those it only grows apart. `not
+  summarized` marks a function that has every call inlined and can change
+  arrays that the analysis cannot name.
 * **loop**: whether a `for` loop's iterations are independent in memory,
   which the C compiler is then told, or the first thing that says no.
 * **would hold**: `abortfree` or, where something other than a bounds check

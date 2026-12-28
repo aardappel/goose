@@ -5572,6 +5572,14 @@ unwraps the entire call to a single expression. `Claims::At`
 uses it for checks outside a function's source span,
 falling back to the enclosing body for code that was never inlined.
 
+The arrays a function changes are its specializations' `BCE::Effects`. One
+that is inlined everywhere has no body left to summarize after optimization.
+Its summary is that of the code as written (`BCE::written`), which
+`RefuteAll` computes and returns (§5.15). The two name the same arrays, but
+the one of the code as written is more often opaque. The report then says
+that other arrays are not summarized (`Claims::Inlined`), and the comparison
+goes by the names alone: inlining a function must not look like a new effect.
+
 `AB_WAIT` marks an untimed `qget`. It counts only as a wait. `Claims::Reach`
 keeps these sites with the aborts when following calls and forwarded blocks,
 so a function can wait in its own text (`waits`), in what it calls
@@ -5604,7 +5612,10 @@ what the text of a function does itself, with the blocks written in it
 (`TypeCheck::Writer`), and `Claims::Fn` has the same of array lengths.
 `ComesIn` follows those calls, through the functions the earlier report does
 not have, to a source that is not itself a gain. The rest are listed at the
-end.
+end. A function whose arrays the earlier report could not all name is not
+compared as to its arrays once they all have names, since any of them may be
+an old one. `ComesIn` looks through it in the same way, and through one that
+has such arrays now, whose summary can leave out what its callees do.
 
 The JSON has fields for the comparison alone: `in`, `typeParams` and `params`
 tell functions of one name apart, and `options` is the optimization level and

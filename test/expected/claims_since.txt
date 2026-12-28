@@ -23,6 +23,9 @@ fn raw  claims_after.goose:12  new
         nothing shows n >= 0
         hint: an index of type `u32 in log` needs no check
 
+fn grow  claims_after.goose:13
+  arrays    now may resize xs
+
 fn count  claims_after.goose:14
   effects   now prints
 

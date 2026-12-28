@@ -48,7 +48,9 @@ struct Claims {
         int effects = 0;
         set<string> grows, resizes;
         bool anyarray = false;    // May change arrays the analysis cannot name.
-        bool takesref = false;
+        // Every call of it is inlined, and it may change arrays that the
+        // analysis cannot name in the code as written (Inlined).
+        bool unsummarized = false;
         // Of those arrays, the ones in variables outside it, and the ones
         // its own text shrinks or resizes, or only grows, by a builtin.
         set<string> outer, textresizes, textgrows;
@@ -70,12 +72,12 @@ struct Claims {
             if (!f) continue;
             f->specs.push_back(sp);
             f->effects |= sp->effects;
-            for (auto t : sp->argtypes) f->takesref = f->takesref || t->kind == TY_REF;
             if (!sp->live || !sp->body) continue;
             f->compiled = true;
-            Lengths(*f, sp);
+            Lengths(*f, sp, bce.effects);
             Walk(sp->body, sp->sf);
         }
+        for (auto &[sf, f] : fns) Inlined(f);
         ast.ForEachRootTree([&](Node *n) { Walk(n, nullptr); });
         for (auto &l : bce.loops) {
             auto f = At(l.f->line, l.sp ? l.sp->sf : nullptr);
@@ -431,9 +433,9 @@ struct Claims {
 
     // The arrays reachable through its parameters, and in variables outside
     // it, whose length running this body may change (BCE::Effects).
-    void Lengths(Fn &f, FnSpec *sp) {
-        auto it = bce.effects.find(sp);
-        if (it == bce.effects.end()) return;
+    void Lengths(Fn &f, FnSpec *sp, const map<FnSpec *, BCE::Effects> &effects) {
+        auto it = effects.find(sp);
+        if (it == effects.end()) return;
         auto &e = it->second;
         auto names = [&](const set<int> &ps, const set<VarDef *> &vs, set<string> &to) {
             for (auto i : ps)
@@ -446,6 +448,17 @@ struct Claims {
         names(e.params, e.vars, f.resizes);
         names(e.grown, e.grownvars, f.grows);
         f.anyarray = f.anyarray || e.opaque;
+    }
+
+    // For a function inlined everywhere, no optimized body is left to say it.
+    // The code as written names the same arrays, but more often has others
+    // that it cannot name. Those are not `anyarray`, or inlining a function
+    // would look like a new effect of it.
+    void Inlined(Fn &f) {
+        if (f.compiled) return;
+        for (auto sp : f.specs) Lengths(f, sp, bce.written);
+        f.unsummarized = f.anyarray;
+        f.anyarray = false;
     }
 
     // ------------------------------------------------------------------
@@ -637,8 +650,8 @@ struct Claims {
             if (!f->grows.empty()) arrays.push_back(cat("only grows ", Join(f->grows)));
             if (!bce.explain)
                 arrays.push_back("not summarized: --no-bce");
-            else if (!f->compiled && f->takesref)
-                arrays.push_back("not summarized: every call of it is inlined");
+            else if (f->unsummarized)
+                arrays.push_back(cat(arrays.empty() ? "" : "others ", "not summarized: every call of it is inlined"));
             if (!arrays.empty()) Append(s, "  arrays    ", Join(arrays, "; "), "\n");
             for (auto &[at, l] : f->loops)
                 Append(s, "  loop      ", l.at.line, ": ",
@@ -748,7 +761,7 @@ struct Claims {
             s += ", \"grows\": ";
             quoted(f->grows);
             Append(s, ", \"resizesUnknown\": ",
-                   !bce.explain || f->anyarray || (!f->compiled && f->takesref) ? "true" : "false",
+                   !bce.explain || f->anyarray || f->unsummarized ? "true" : "false",
                    ", \"loops\": [");
             auto csep = "";
             for (auto &[at, l] : f->loops) {

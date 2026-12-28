@@ -2464,6 +2464,30 @@ fn main() { print(backup.len); }
                 r.fail(f"claims since redirecting a global write to {name}", text + err)
             else:
                 r.ok(f"claims since redirecting a global write to {name}")
+        # An array's growth is told of the function that has the push, also
+        # where the optimizer inlines every call of it. What `relay` does to
+        # its local array is more than the analysis can name.
+        source = """import std;
+var log: i64[>..] = [];
+fn put(n: i64) { print(n); }
+fn add(to: i64[>..]&, n: i64) { if n > 0 { print(n); } }
+fn relay(n: i64) { var s: u8[>..] = []; format_int(s, n, 2, 8, '0'); print(s); put(n); }
+fn main() { var a: i64[>..] = []; relay(1); add(a, 2); print(a.len, log.len); }
+"""
+        grown = source.replace("{ print(n); }\nfn add", "{ print(n); log.push(n); }\nfn add")
+        grown = grown.replace("n > 0 { print(n); }", "n > 0 { print(n); to.push(n); }")
+        for level, below in (("-O0", "relay"), ("-O2", "relay, main")):
+            tc.write_text(a, source)
+            tc.write_text(b, grown)
+            code, out, err = r.goose("check", level, "--claims-json", a)
+            tc.write_text(report, out)
+            code, text, err = r.goose("check", level, "--claims-since", report, b)
+            lines = [re.sub(r"^(fn \S+)  .*", r"\1", line) for line in text.splitlines() if line][:-1]
+            if code != 0 or lines != ["fn put", "  arrays    now grows log", "fn add", "  arrays    now grows to",
+                                      "by what they call or the blocks they run, now", f"  grows log: {below}"]:
+                r.fail(f"claims since an array grows in an inlined function {level}", text + err)
+            else:
+                r.ok(f"claims since an array grows in an inlined function {level}")
         # Overloads can move past each other while their parameters are renamed.
         main = "fn main() { print(foo(3 as i32), foo(4 as i64)); }\n"
         tc.write_text(a, "abortfree fn foo(n: i64) -> i64 { n }\nfn foo(x: i32) -> i64 { x }\n" + main)

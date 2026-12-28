@@ -2096,7 +2096,8 @@ int Main(int argc, char **argv) {
         // The checker reported the errors it went on past, root by root.
         if (!ast.errors.empty()) return 1;
         if (optlevel < 0) optlevel = debuginfo ? 0 : DEFAULTOPTLEVEL;
-        if (!nobce) BCE::RefuteAll(ast);
+        map<FnSpec *, BCE::Effects> written;
+        if (!nobce) written = BCE::RefuteAll(ast);
         Optimizer opt(ast, optlevel);
         if (specs) {
             string s;
@@ -2112,6 +2113,7 @@ int Main(int argc, char **argv) {
         BCE bce(ast);
         auto reports = claims || !claimssince.empty();
         bce.explain = reports && !nobce;
+        bce.written = std::move(written);
         if (!nobce) {
             bce.RunAll();
             if (stats) fprintf(msgs, "bce: elided %d/%d index and %d/%d slice checks, "

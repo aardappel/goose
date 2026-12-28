@@ -960,6 +960,9 @@ struct BCE {
         }
     };
     map<FnSpec *, Effects> effects;
+    // The same of the code as written, from RefuteAll: the optimizer leaves
+    // no body to summarize of a function it inlines everywhere.
+    map<FnSpec *, Effects> written;
     Effects *effsum = nullptr;   // Where the current walk records effects, while summarizing.
     set<VarDef *> ownvars;       // Variables this body declares, parameters included.
     map<VarDef *, vector<int>> classparams;   // Parameter root class -> member indices.
@@ -4282,8 +4285,9 @@ struct BCE {
     // function they are in has it. This runs ahead of the optimizer,
     // which moves code between functions and drops what it finds dead, so
     // that the verdicts are the same at every level. Each specialization is
-    // judged where the facts allow the operation to run.
-    static void RefuteAll(Ast &ast) {
+    // judged where the facts allow the operation to run. Returns what the
+    // bodies do (`written`).
+    static map<FnSpec *, Effects> RefuteAll(Ast &ast) {
         BCE b(ast);
         b.unoptimized = true;
         for (auto t : ast.alltypes)
@@ -4314,6 +4318,7 @@ struct BCE {
         });
         b.RefuseRefuted();
         if (!b.claimfails.empty()) throw b.ClaimError();
+        return std::move(b.effects);
     }
 
     void RefuseRefuted() {
