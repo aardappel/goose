@@ -363,7 +363,11 @@ struct CodeGen {
     vector<AbortSite> abortsites;
     void MayAbort(Line l, const char *kind = AB_OTHER) {
         if (!reportaborts) return;
-        abortsites.push_back({ l, kind, Bodies() });
+        auto in = Bodies();
+        // The result helper's abort is at the coroutine's declaration.
+        // The check belongs to each call of result, including inlined ones.
+        if (kind == AB_ABORT && in.back() && in.back()->sf->iscororesult) return;
+        abortsites.push_back({ l, kind, std::move(in) });
     }
     // The body that the C at hand is of, and those inlined around it
     // (AbortSite::in). The function of a `par for`'s body runs at its fork.

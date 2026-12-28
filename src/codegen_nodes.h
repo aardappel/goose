@@ -796,6 +796,7 @@ inline void InlineBlock::EmitBody(CodeGen &cg, const Dst &d) {
     // The callee's own locals and statement temporaries keep their ordinary
     // inner scopes.
     auto first = cg.GenInlineArgs(body);
+    if (sf->iscororesult) cg.MayAbort(line, AB_RESULT);
     cg.PushSc(CodeGen::SC_IB);
     auto si = (int)cg.cscopes.size() - 1;
     cg.cscopes[si].ib = this;

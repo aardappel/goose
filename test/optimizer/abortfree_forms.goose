@@ -102,8 +102,12 @@ fn first_above(a: const i64[:], n: i64) -> i64 {
     each(a) { x => if x > n { return x; } };
     -1
 }
-// Whether it may be resumed is for those who resume it.
-abortfree coro fn evens(n: i64) yield i64 { for i in n / 2 { yield i * 2; } }
+// A frame's state is checked by those who resume it or read its result.
+abortfree coro fn evens(n: i64) -> i64 yield i64 {
+    for i in n / 2 { yield i * 2; }
+    return n;
+}
+inline fn finish(g: evens&) -> i64 { g.result() }
 
 fn main() {
     let xs = [3, 5, 10];
@@ -138,6 +142,7 @@ fn main() {
         if !more { break; }
         print("even ", v);
     }
+    print("limit ", finish(g));
     var out: u8[>..] = [];
     report(out, lens[3]);
     out.clear();

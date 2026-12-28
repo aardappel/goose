@@ -89,10 +89,9 @@ in.
   code it touches, a size calibrated against features of the same shape
   that have landed, and the measurement that says it is done.
 
-Syntax that is not built yet is still a placeholder. `requires` and
-`ensures` are built ([spec §7.17 and §7.18](../goose_spec.md),
-[section 3.2](#32-contracts-in-the-fact-language-requires-and-ensures)); the
-rest of version 2 is not.
+Syntax that is not built yet is still a placeholder. Version 2 has
+`requires`, `ensures` and `abortfree` ([spec §7.17–7.19](../goose_spec.md)).
+Whether to add `pure` is still open ([section 8](#8-open-questions)).
 
 ## 0. Summary
 
@@ -2510,9 +2509,10 @@ this says what was built, what it measured, and what was left out.
    says already.
 10. **`abortfree fn`**, with the spec's core lists (§7.19). *Built, December
     2026.*
-    * *It is checked on the generated C.* The places where a release build can
-      abort are what codegen writes, not what the proofs cover, so a kind of
-      abort that nobody thought of is refused rather than missed. Each
+    * *It is checked as the compiler generates C.* Codegen records the places
+      where a release build can abort. Some runtime helpers, including those
+      for division and `chunk`, still test their arguments when the compiler
+      proves those tests cannot fail. Each
       function of the repository that the report says would hold it, or would
       not, was declared so: the two agree but for 12 places where the report
       counts an abort of a callee that the calls made there rule out. Of the
@@ -2525,7 +2525,7 @@ this says what was built, what it measured, and what was left out.
       the functions it writes `abortfree` and runs those that are accepted.
     * *The proofs came with it*: a division by what is not 0, equal lengths of a
       `move_from`, a pool's `free`, a `chunk`, an `abort` that is not reached.
-      They leave out tests in programs without a claim too.
+      Programs without a claim use the same proofs.
     * *The library holds much of it already, and declares nothing.* Of the 555
       functions of it that its tests run, 286 cannot abort, among them `find`,
       `trim`, `parse_int`, `sum`, `filter`, `join` and all of `vec`, `mat` and

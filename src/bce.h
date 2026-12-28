@@ -5110,6 +5110,7 @@ struct BCE {
         if (kind == AB_RESUME)
             return "that the coroutine has not finished, and accepts what it is resumed with, is "
                    "checked at each resume, those that a `for` or a call of a `coro fn` makes too";
+        if (kind == AB_RESULT) return "`result` checks that the coroutine has finished";
         if (kind == AB_THREAD) return "the thread or the queue's limit is checked when this runs";
         if (kind == AB_WAIT) return "`qget` waits for as long as no other thread puts a value";
         return "what is called here makes a check of its own";

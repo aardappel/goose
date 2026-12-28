@@ -2176,7 +2176,11 @@ fn main() { safe(Safe { n: 0 }); print(show(Item { n: 1 }, [1, 2])); }
         source = """abortfree fn half(n: i64) -> i64 { n / 2 }
 fn all(xs: i64[:], n: i64) -> i64 { if n < xs.len && n > 0 { xs[n] / n } else { 0 } }
 fn next() -> i64 { let xs = [1, 2]; let i = qget<i64>(); if i == 1 { xs[i] } else { 0 } }
-fn main() { qput(1); print(half(6), all([1, 2, 3], hardware_threads()), next()); }
+fn wrapped<F>(xs: i64[:]) -> i64 { if xs.len > 0 { xs[0] + F() } else { 0 } }
+fn main() {
+    qput(1); qput(2);
+    print(half(6), all([1, 2, 3], hardware_threads()), next(), wrapped([1, 2]) { qget<i64>() });
+}
 """
         tc.write_text(probe, source)
         code, out, err = r.goose("check", "--claims-json", probe)
@@ -2186,6 +2190,8 @@ fn main() { qput(1); print(half(6), all([1, 2, 3], hardware_threads()), next());
             good = (code == 0 and fns["half"]["claims"] == ["abortfree"] and not fns["half"]["wouldHold"]
                     and fns["all"]["wouldHold"] == ["checkfree", "abortfree"]
                     and fns["next"]["wouldHold"] == ["checkfree"]
+                    and fns["wrapped"]["wouldHold"] == ["checkfree"]
+                    and not fns["wrapped"]["abortsInCalls"]
                     and report["totals"]["couldBeAbortfree"] == 1)
             old = gendir / "claims_abortfree.json"
             tc.write_text(old, out)
@@ -2198,6 +2204,23 @@ fn main() { qput(1); print(half(6), all([1, 2, 3], hardware_threads()), next());
             r.ok("claims of abortfree")
         else:
             r.fail("claims of abortfree", out + err)
+
+        # A coroutine has one entry. Its result check belongs to the
+        # function reading the frame, even when both calls are inlined.
+        for level in ("-O0", "-O1", "-O2"):
+            code, out, err = r.goose("check", level, "--claims-json", HERE / "optimizer" / "abortfree_forms.goose")
+            try:
+                functions = json.loads(out)["functions"]
+                fns = {fn["name"]: fn for fn in functions}
+                good = (code == 0 and sum(fn["name"] == "evens" for fn in functions) == 1
+                        and not fns["evens"]["aborts"] and fns["finish"]["aborts"] == ["coroutine result"]
+                        and "coroutine result" in fns["main"]["abortsInCalls"])
+            except (ValueError, KeyError):
+                good = False
+            if good:
+                r.ok(f"claims of a coroutine and its result {level}")
+            else:
+                r.fail(f"claims of a coroutine and its result {level}", out + err)
 
         # The inliner leaves a claim over all that it covered: what is refused
         # is on the same lines at every level.

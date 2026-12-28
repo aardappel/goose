@@ -1790,6 +1790,7 @@ constexpr const char *AB_RELATIVE = "relative reference";
 constexpr const char *AB_CHUNK = "chunk_at";
 constexpr const char *AB_POOL = "pool";
 constexpr const char *AB_RESUME = "coroutine resume";
+constexpr const char *AB_RESULT = "coroutine result";
 constexpr const char *AB_THREAD = "thread";
 constexpr const char *AB_OTHER = "other";
 // No abort: a `qget`, which waits for as long as nothing is put. The claim
@@ -1879,6 +1880,7 @@ struct SFunction {
     // it takes the frame by reference too, and returns the results a
     // finished one holds.
     SFunction *resultfn = nullptr;
+    bool iscororesult = false;  // The generated helper that reads a finished frame's results.
     // The resume function of a coroutine (resumefn above): the coroutine.
     // Declared by the parser beside it, in no namespace, with the parameters
     // `frame#` and, where the coroutine has a resume type, `resumed#`.

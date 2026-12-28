@@ -222,7 +222,7 @@ fn total  shop.goose:11
 ```
 
 * **proven**: of the runtime checks written in the function, how many the
-  compiler removed, by kind, then each one that stays, with what the
+  compiler proved cannot fail, by kind, then each one still open, with what the
   analysis lacked and, where an index type would supply it, a hint.
   A `requires` clause counts at each call of its function, in the function
   that makes the call: `at requires i < xs.len` stays at a call that does not
@@ -239,7 +239,7 @@ fn total  shop.goose:11
 * **loop**: whether a `for` loop's iterations are independent in memory,
   which the C compiler is then told, or the first thing that says no.
 * **would hold**: `abortfree` or, where something other than a bounds check
-  can still abort, `checkfree`, where declaring it would compile. The JSON
+  can still abort or an untimed `qget` may wait, `checkfree`. The JSON
   report lists both. A function without any check is not told so.
 
 A function has one entry, whatever number of copies the program holds of

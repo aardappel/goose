@@ -642,6 +642,7 @@ inline void CodeGen::EmitSpecInvoke(FnSpec *sp, const string &callee, vector<str
         MayAbort(ln, AB_RESUME);
         L("GS_CORO_SCRIBBLE();");
     }
+    if (sp->sf->iscororesult) MayAbort(ln, AB_RESULT);
     if (ki.cret >= 0) {
         if (declret) {
             retout = T();

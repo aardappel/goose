@@ -5096,11 +5096,12 @@ convention: Appendix C.
 
 The index and slice checks of §9.3 are the abort that a program meets
 most, so the analysis that removes them is part of
-the compilation model rather than an implementation detail. It removes the
-other checks of §9.3 where the same facts decide them: an `assert` whose
-condition they prove, a `pop`, `pop_n` or `resize` in range, a `push` or
-`append` that fits a limited array, a `move_from` between equal lengths, a
-`chunk` in range, a division by a divisor that is not 0. It runs over
+the compilation model rather than an implementation detail. The same
+facts can rule out failure of the other checks of §9.3, including an
+`assert`, a `pop`, `pop_n` or `resize` in range, a `push` or `append` that fits
+a limited array, a `move_from` between equal lengths, a `chunk` in range and
+a division that cannot fail (§7.19). An implementation may retain a test
+proven to pass, for instance in a shared runtime helper. The analysis runs over
 each specialization after optimization, and it is required only to be
 *sound*: every check it removes is one that could not have aborted, and a
 check it fails to prove unnecessary stays in the program. Nothing about a

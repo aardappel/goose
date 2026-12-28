@@ -1334,6 +1334,7 @@ struct Parser {
             xf->end = sf->end;
             xf->generics = sf->generics;
             xf->isinline = true;
+            xf->iscororesult = true;
             xf->has_rets = true;
             xf->rets = sf->rets;
             xf->params.push_back(frame);

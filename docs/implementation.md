@@ -5274,20 +5274,21 @@ unchecked, which lets the C compiler turn the two stores into one store of
 a select (the merge step
 `if a[i] <= b[j] { out[k] = a[i]; ... } else { out[k] = b[j]; ... }`).
 
-The other aborts are judged by the same facts where the operation is walked
-(`JudgeAbort`), and codegen leaves out the test of one that is proven
-(`Call::nobc`): an `assert` whose condition, made of comparisons of terms,
-holds already (`CondProven`; a condition with an effect or a call is still
-evaluated); a `pop` of an array with an element; a `pop_n` or `resize` whose
-count is in range; a `push`, `append` or `resize` that stays within a
-limited array's capacity (`RoomFor`, `WithinCap`); a `move_from` between equal
-lengths; a pool's `free`, a `chunk` or a queue's limit in range; an `abort` on
-a path that no run takes. A divisor at least 1
-sets `Binary::nonneg` where the dividend allows it (below). One that is not 0,
-nor -1 where the dividend may be `i64.min`, sets `safediv` (`SafeDivision`), on a
-`Binary` and on the `Assign` of a `/=`, and the C divides without a test, in
-lanes too. `--stats` counts these apart from the index and slice checks. What stands behind a statement that
-never goes on to it cannot fail either (`NeverRuns`).
+The same facts show which other operations cannot abort (`JudgeAbort`,
+`Call::nobc`). Codegen omits the check of an `assert` whose comparisons hold
+already (`CondProven`), though it still evaluates the condition. It also omits
+the test of a `pop`, `pop_n`, `resize` or pool's `free` in range, a `push` or
+`append` within a limited array's capacity (`RoomFor`, `WithinCap`) and a
+`move_from` between equal lengths. The runtime helpers for `chunk` and `qlimit`
+still test their arguments. `--stats` counts the calls judged here apart from
+the index and slice checks. An `abort` on a path no run takes and checks
+behind a statement that never goes on to them cannot fail either (`NeverRuns`).
+
+A divisor at least 1 sets `Binary::nonneg` where the dividend allows it
+(below). For both ordinary and compound division and remainder,
+`SafeDivision` sets `safediv` where the divisor cannot be 0 or, for the
+quotient of `i64.min`, -1. This rules out an abort even where the scalar or
+lane code uses a helper that still checks its operands.
 
 When `CondProven` tries the right operand of a short-circuit expression
 that may have skipped it, `TemporaryFacts` restores the flow and discards
@@ -5445,17 +5446,17 @@ written through `LocArgs` or notes itself with `MayAbort`, which records an
 `AbortSite`: the line, the kind, and the body the C is in with those inlined
 around it. `RefuseAborts` refuses the sites that are in an `abortfree`
 function's lines or run inside one, by a second `Claim` with its own spans and
-chains. So a proof counts only where it removed the check from the C, and a
-new abort is refused until something proves it. An operation proven not to
-abort is written with `DebugLocArgs`, for the message of a debug build. The
+chains. Where a helper still makes a check proven to hold, codegen passes
+the location with `DebugLocArgs`, which records no possible abort. The
 driver holds back this pass's errors to report them with those
 (`ClaimsNoAbort`), and `goose check` and the language server then generate the C
 without writing it, which adds about a fifth to the check of a large program.
 
 * The reason in the message is this pass's, by line, column and kind (`WhyMay`
   where the operation is judged, a sentence per kind elsewhere).
-* A coroutine's body aborts where it is resumed after its end, so the site is
-  at the resume (`EmitSpecInvoke`), not in the coroutine.
+* A coroutine's frame is checked by the code that resumes it or reads its
+  result. The site is at the call (`EmitSpecInvoke`), or at the inlined call
+  of the generated result helper (`InlineBlock::EmitBody`).
 * The body of a `par for` is a C function that nothing in the program calls. Its
   sites are in the bodies around the fork (`ParLoop::within`).
 * An inlined body stays in its `InlineBlock` unless its value is worked out by

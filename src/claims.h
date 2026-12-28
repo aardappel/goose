@@ -40,7 +40,7 @@ struct Claims {
         // not establish it are the callers' own checks.
         set<string> passes;
         set<string> below;        // And in that of the functions its copies reach.
-        bool waits = false;       // It or one of those may wait without end (AB_WAIT).
+        bool waits = false, waitsbelow = false;   // An untimed qget here or in what it runs.
         bool compiled = false;    // Some copy of it is in the program.
         // A bounds check is kept in it, in a function it reaches or in a
         // block handed to it, which `checkfree` answers for as well.
@@ -64,7 +64,7 @@ struct Claims {
     Claims(Ast &ast, BCE &bce, const vector<AbortSite> &abortsites)
         : ast(ast), bce(bce) {
         for (auto sf : ast.functions)
-            if (sf->body && !sf->coro) spans[sf->line.fileidx].push_back(sf);
+            if (sf->body && !sf->coro && !sf->iscororesult) spans[sf->line.fileidx].push_back(sf);
         for (auto sp : ast.fnspecs) {
             auto f = Of(sp->sf);
             if (!f) continue;
@@ -98,8 +98,10 @@ struct Claims {
             auto within = s.in.back() ? s.in.back()->sf : nullptr;
             auto f = At(s.line, ast.InlineOwner(s.line, within));
             if (!f) continue;
-            if (s.kind == AB_WAIT) f->waits = true;
-            else Other(*f, s.line, s.kind);
+            if (s.kind == AB_WAIT) {
+                f->waits = true;
+                kept[{ s.line.fileidx, s.line.line, s.line.col }].insert(AB_WAIT);
+            } else Other(*f, s.line, s.kind);
         }
         auto aborts = [&](Fn &f) {
             for (auto &[at, c] : f.checks) if (!c.proven) {
@@ -123,7 +125,7 @@ struct Claims {
     }
 
     Fn *Of(SFunction *sf) {
-        if (!sf || !sf->body) return nullptr;
+        if (!sf || !sf->body || sf->iscororesult) return nullptr;
         if (sf->coro) sf = sf->coro;
         auto &f = fns[sf];
         f.sf = sf;
@@ -158,7 +160,7 @@ struct Claims {
                 auto g = Of(c->sf);
                 if (!g || g == &f) continue;
                 f.below.insert(g->passes.begin(), g->passes.end());
-                f.waits = f.waits || g->waits;
+                f.waitsbelow = f.waitsbelow || g->waits;
             }
         }
         // A block's checks belong to its writer, but each function that
@@ -170,7 +172,10 @@ struct Claims {
                 if (At(l, nullptr) == &f) continue;
                 auto it = kept.lower_bound({ l.fileidx, l.line, l.col });
                 for (; it != kept.end() && it->first < tuple { e.fileidx, e.line, e.col }; ++it)
-                    f.below.insert(it->second.begin(), it->second.end());
+                    for (auto &kind : it->second) {
+                        if (kind == AB_WAIT) f.waitsbelow = true;
+                        else f.below.insert(kind);
+                    }
             }
         for (auto &k : f.aborts) f.boundsbelow = f.boundsbelow || Bounds(k);
         for (auto &k : f.below) f.boundsbelow = f.boundsbelow || Bounds(k);
@@ -193,6 +198,12 @@ struct Claims {
             Divides(n, within, a->op, a->rhs, a->safediv);
             if (auto t = a->lval->exprtype; t && t->kind == TY_ARRAY) Touches(a->lval, within, false);
         } else if (auto ib = Is<InlineBlock>(n)) {
+            // Codegen records result's check at the call. Only its argument
+            // is user code in this copy of the helper.
+            if (ib->sf->iscororesult) {
+                for (auto st : ib->body->stmts) if (BCE::InlineArg(st)) Walk(st, within);
+                return;
+            }
             within = ib->sf;
         } else if (auto c = Is<Call>(n)) {
             Aborts(c, within);
@@ -487,7 +498,8 @@ struct Claims {
 
     // The same of `abortfree`, where anything in it could have aborted.
     static bool HoldsAbortfree(const Fn &f) {
-        return !f.sf->abortfree && !f.checks.empty() && f.aborts.empty() && f.below.empty() && !f.waits;
+        return !f.sf->abortfree && !f.checks.empty() && f.aborts.empty() && f.below.empty() &&
+               !f.waits && !f.waitsbelow;
     }
 
     static vector<string> EffectNames(int e) {
