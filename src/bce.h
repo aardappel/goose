@@ -2130,8 +2130,7 @@ struct BCE {
         if (auto id = Is<Ident>(n)) {
             if (id->genericint) return ConstTerm(n->exprtype, *id->genericint);
             if (auto p = PassedFor(id->vdef)) return p->val;
-            if (auto v = id->vdef; v && v->isglobal && v->constlit && !v->constflt && !v->constuns &&
-                                   !v->constnot && !gaddr.count(v) && ConstantHeld(v))
+            if (auto v = id->vdef; KnownGlobalInt(v))
                 return ConstTerm(n->exprtype, v->constval);
             if (IsIndexOpt(id->vdef ? id->vdef->type : nullptr) && IsIndexT(n->exprtype) &&
                 !IsIndexOpt(n->exprtype))
@@ -2228,6 +2227,11 @@ struct BCE {
     static bool ConstantHeld(VarDef *v) {
         for (auto d = v; d; d = d->constfrom) if (d->refwrite) return false;
         return true;
+    }
+
+    bool KnownGlobalInt(VarDef *v) const {
+        return v && v->isglobal && v->constlit && !v->constflt && !v->constuns &&
+               !v->constnot && !gaddr.count(v) && ConstantHeld(v);
     }
 
     // What an element of a `const` global array of integer literals can
@@ -3653,16 +3657,22 @@ struct BCE {
         return val.empty() ? Term {} : Term { true, val[0].p, 0 };
     }
 
-    // Whether a function does nothing but compare and return what it is
-    // passed, as std's min, max, clamp and abs do. In the code as written such
-    // a call is still one, and what it returns is read off the body.
+    // A simple integer result computed from constants and arguments, as in
+    // std's min, max, clamp and abs. The caller's walk can read the body at
+    // the call, but cannot track writes to storage only the body names.
     map<const FnSpec *, bool> choosers;
     bool Chooses(const FnSpec *sp) {
         if (!sp || !sp->body || sp->rets.size() != 1 || sp->rets[0]->kind != TY_INT) return false;
         auto [it, isnew] = choosers.insert({ sp, false });
         if (!isnew) return it->second;
         function<bool(Node *)> plain = [&](Node *n) {
-            if (!Is<Ident>(n) && !Is<IntLit>(n) && !Is<Unary>(n) && !Is<Binary>(n) && !Is<AsCast>(n))
+            if (auto id = Is<Ident>(n)) {
+                if (id->genericint) return true;
+                auto v = id->vdef;
+                if (!v || !v->type || v->type->kind != TY_INT) return false;
+                return (v->isparam && v->ownerspec == sp) || (!v->isvar && KnownGlobalInt(v));
+            }
+            if (!Is<IntLit>(n) && !Is<Unary>(n) && !Is<Binary>(n) && !Is<AsCast>(n))
                 return false;
             auto ok = true;
             RunChildren(n, [&](Node *ch) { ok = ok && plain(ch); });
