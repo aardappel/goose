@@ -29,7 +29,7 @@ struct ClaimsSince {
         for (auto v : now.ast.globals) for (auto d : v->defs) globalnames.insert(string(d->name));
         for (auto &f : before.Arr("functions"))
             for (auto key : { "resizes", "grows" })
-                for (auto &x : Strings(f, key)) arraysbefore.insert(x);
+                for (auto &x : Strings(f, key)) if (!Parameter(f, x)) arraysbefore.insert(x);
         for (auto f : listed) if (was.count(f)) Gain(*f, *was[f]);
     }
 
@@ -46,20 +46,28 @@ struct ClaimsSince {
         return std::find(c.begin(), c.end(), x) != c.end();
     }
 
+    static vector<string> ParamTypes(vector<string> params) {
+        for (auto &p : params) p.erase(0, p.find(':'));
+        return params;
+    }
+
     void Match() {
         map<string, vector<const Json *>> named;
         for (auto &f : before.Arr("functions")) named[f.Str("name")].push_back(&f);
-        // Same signature, same number of parameters, same function around it,
-        // same name: each function takes the closest match, in the order of the source.
-        for (auto closeness = 3; closeness >= 0; closeness--)
+        // Prefer an exact signature, then allow parameter renames, then
+        // compare arity, enclosing function and finally just the name.
+        for (auto closeness = 4; closeness >= 0; closeness--)
             for (auto f : listed) {
                 if (was.count(f)) continue;
                 auto &olds = named[string(f->sf->qname)];
                 auto it = std::find_if(olds.begin(), olds.end(), [&](const Json *o) {
                     if (closeness && o->Str("in") != Claims::Around(f->sf)) return false;
                     if (closeness > 1 && o->Arr("params").size() != f->sf->params.size()) return false;
-                    return closeness < 3 || (Strings(*o, "params") == Claims::Params(f->sf) &&
-                                             Strings(*o, "typeParams") == Claims::TypeParams(f->sf));
+                    if (closeness < 3) return true;
+                    if (Strings(*o, "typeParams") != Claims::TypeParams(f->sf)) return false;
+                    if (closeness == 3)
+                        return ParamTypes(Strings(*o, "params")) == ParamTypes(Claims::Params(f->sf));
+                    return Strings(*o, "params") == Claims::Params(f->sf);
                 });
                 if (it == olds.end()) continue;
                 was[f] = *it;
@@ -82,12 +90,20 @@ struct ClaimsSince {
         return !o.Arr("aborts").empty() || !o.Arr("abortsInCalls").empty();
     }
 
+    static string_view ParamName(const Json &p) {
+        return string_view(p.str).substr(0, p.str.find(':'));
+    }
+    static bool Parameter(const Json &o, const string &name) {
+        for (auto &p : o.Arr("params")) if (ParamName(p) == name) return true;
+        return false;
+    }
+
     // The name the earlier report has for a parameter: that at its place.
     static string NameBefore(const Fn &f, const Json &o, const string &name) {
         auto &ps = o.Arr("params");
         if (ps.size() != f.sf->params.size()) return name;
         for (size_t i = 0; i < ps.size(); i++)
-            if (f.sf->params[i].name == name) return ps[i].str.substr(0, ps[i].str.find(':'));
+            if (f.sf->params[i].name == name) return string(ParamName(ps[i]));
         return name;
     }
 
@@ -100,14 +116,19 @@ struct ClaimsSince {
         if (f.anyarray) to.insert(UNNAMED);
         if (f.anyarray || (!f.compiled && f.takesref)) return;
         auto resized = Strings(o, "resizes"), grown = Strings(o, "grows");
-        // A global that no longer exists went on under a name that is new.
+        // Only an outer array can stand for a renamed global. A parameter
+        // follows its position even when a global now has its old name.
         vector<string> renamed;
         for (auto names : { &resized, &grown })
             for (auto &x : *names)
-                if (!globalnames.count(x) && !f.resizes.count(x) && !f.grows.count(x)) renamed.push_back(x);
+                if (!Parameter(o, x) && !globalnames.count(x) && !f.resizes.count(x) && !f.grows.count(x))
+                    renamed.push_back(x);
         auto then = [&](const string &x) {
-            if (!f.outer.count(x)) return NameBefore(f, o, x);
-            if (Has(resized, x) || Has(grown, x) || arraysbefore.count(x) || renamed.empty()) return x;
+            if (!f.outer.count(x)) {
+                auto name = NameBefore(f, o, x);
+                return Parameter(o, name) ? name : string();
+            }
+            if (arraysbefore.count(x) || renamed.empty()) return Parameter(o, x) ? string() : x;
             auto name = renamed[0];
             renamed.erase(renamed.begin());
             return name;

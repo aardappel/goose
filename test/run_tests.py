@@ -2424,6 +2424,33 @@ var journal: i64[>..] = [];
             r.fail("claims since a report, renamed and moved", text + err)
         else:
             r.ok("claims since a report, renamed and moved")
+        # Overloads can move past each other while their parameters are renamed.
+        main = "fn main() { print(foo(3 as i32), foo(4 as i64)); }\n"
+        tc.write_text(a, "abortfree fn foo(n: i64) -> i64 { n }\nfn foo(x: i32) -> i64 { x }\n" + main)
+        tc.write_text(b, "fn foo(c: i32) -> i64 { c }\nabortfree fn foo(d: i64) -> i64 { d }\n" + main)
+        code, out, err = r.goose("check", "--claims-json", a)
+        tc.write_text(report, out)
+        code, text, err = r.goose("check", "--claims-since", report, b)
+        if code != 0 or text != nothing:
+            r.fail("claims since reordering overloads", text + err)
+        else:
+            r.ok("claims since reordering overloads")
+        # A write that now goes to a global instead of a parameter, even
+        # when the global takes the parameter's name.
+        source = """var extra: i64[..4] = [];
+export fn put(xs: i64[..4]&, n: i64) { xs.push(n); }
+fn main() {}
+"""
+        tc.write_text(a, source)
+        code, out, err = r.goose("check", "--claims-json", a)
+        tc.write_text(report, out)
+        for name in ("extra", "xs"):
+            tc.write_text(b, source.replace("xs:", "dst:").replace("xs.push", "extra.push").replace("extra", name))
+            code, text, err = r.goose("check", "--claims-since", report, b)
+            if code != 0 or f"arrays    now grows {name}\n" not in text:
+                r.fail(f"claims since a write to a parameter, now to global {name}", text + err)
+            else:
+                r.ok(f"claims since a write to a parameter, now to global {name}")
         # With a report of its own on stdout, the comparison is on stderr.
         code, out, err = r.goose("check", "-O0", "--claims-json", "--claims-since", report, a)
         if (code != 0 or json.loads(out)["options"] != "-O0" or

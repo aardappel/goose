@@ -299,12 +299,18 @@ text aborts, prints or grows the array, or that now calls something which did
 so all along. The functions that have it only from there are named in one list
 at the end.
 
-Functions are matched by name and signature, and the checks of a function by
-kind and text, so moving code or renaming a parameter or a global loses
-nothing. A check with a new text takes the place of one that stayed before
-and whose text is gone, if there is one. A function under a new name is new:
-it is listed with the checks that stay in it. The totals in the last line are
-the whole program's, new functions and removed ones included.
+Functions are matched by name and signature, allowing for parameter renames.
+A function under a new name is listed as new with the checks that stay in
+it. Checks are matched by kind and text. A check with a new text takes the
+place of one of its kind that stayed before and whose text is gone, if there
+is one. A global array that disappears and another that starts growing can
+look like a rename. The totals in the last line include new and removed
+functions.
+
+`nothing lost` covers only the comparisons above. Review changes to
+`requires` and `ensures` in the source too. The report counts checks of
+`requires` at calls, but does not compare the clauses in the signatures.
+It also groups timed and untimed `qget` under the same queue effect.
 
 The earlier report has to come from the same version of the compiler. Make it
 with the same options too: more inlining proves more checks, and the
