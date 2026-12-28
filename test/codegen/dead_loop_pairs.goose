@@ -76,13 +76,13 @@ fn under_condition(xs: i64[:], some: bool, out: i64[1]&) -> i64 {
     return m;
 }
 
-// The second loop runs on the way out of the return behind the first.
+// The second loop and an inlined call run on the way out of the return.
 fn deferred(xs: i64[:], out: i64[1]&) -> i64 {
     var s = 0;
     var m = 1;
     defer {
         for x in xs { m ^= x; }
-        out[0] = m;
+        out[0] = max(0, m);
     }
     for x in xs { s += x; }
     return xs.len;
@@ -97,7 +97,23 @@ fn sum_and_most(xs: i64[:]) -> i64, i64 {
     return s, m;
 }
 
+// A countdown whose C loop counts up.
+recursive fn countdown(xs: f32[:]) -> f32 {
+    if xs.len > 1000 { return countdown(xs[..1000]); }
+    var s: f32 = 0.0;
+    var m: f32 = 100.0;
+    var i = xs.len;
+    while i > 0 { i--; s += xs[i]; }
+    for x in xs { m = min(m, x); }
+    return m;
+}
+
 fn main() {
+    // The distance between the endpoints exceeds the largest signed count.
+    var visits = 0;
+    for i in -9223372036854775808..9223372036854775807 { visits++; break; }
+    for i in 9223372036854775807..-9223372036854775808 { visits++; }
+    assert(visits == 1);
     var xs: i64[..32] = [];
     for i in 20 { xs.push(i * 7 & 15); }
     var a: i64[64] = [9; 64];
@@ -114,5 +130,7 @@ fn main() {
     assert(under_condition(xs[..], false, out) == 13 && out[0] == 0);
     assert(deferred(xs[..], out) == 20 && out[0] == 13);
     assert(most == 15);
+    var vs: f32[3] = [2.5, 0.5, 3.0];
+    assert(countdown(vs[..]) == 0.5);
     print("dead loop pairs: ok");
 }

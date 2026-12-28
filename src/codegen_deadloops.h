@@ -28,7 +28,7 @@ struct DeadLoops {
     // times, or some other number, which can turn out to be any.
     struct Count {
         bool known = false;
-        int64_t n = 0;
+        uint64_t n = 0;
         bool operator==(const Count &o) const { return known == o.known && n == o.n; }
         bool MayBe(const Count &o) const { return !known || !o.known || n == o.n; }
     };
@@ -187,9 +187,10 @@ struct DeadLoops {
         };
         int64_t lo = 0, hi = 0;
         if (auto r = Is<RangeExpr>(f->iter)) {
-            if (lit(r->lo, lo) && lit(r->hi, hi)) return { true, hi - lo };
+            if (lit(r->lo, lo) && lit(r->hi, hi))
+                return { true, hi > lo ? (uint64_t)hi - (uint64_t)lo : 0 };
         } else if (lit(f->iter, hi)) {
-            return { true, hi };
+            return { true, hi > 0 ? (uint64_t)hi : 0 };
         }
         return {};
     }
@@ -255,7 +256,7 @@ struct DeadLoops {
         }
         if (auto w = Is<While>(n)) {
             Walk(w->cond);
-            return Loop(w->body, CountsUp(w->cond, w->body), {});
+            return Loop(w->body, w->countdown || CountsUp(w->cond, w->body), {});
         }
         if (auto l = Is<LoopExpr>(n)) return Loop(l->body, true, {});
         if (auto ie = Is<IfExpr>(n)) {
@@ -293,8 +294,10 @@ struct DeadLoops {
         } else if (auto r = Is<Return>(n)) {
             auto to = find_if(inlined.rbegin(), inlined.rend(),
                               [&](auto &i) { return i.first == r->target; });
-            RunDefers(to != inlined.rend() ? to->second : 0);
-            Add(to != inlined.rend() ? jumped : returned, before);
+            // A defer may itself contain an inlined call, invalidating `to`.
+            auto local = to != inlined.rend();
+            RunDefers(local ? to->second : 0);
+            Add(local ? jumped : returned, before);
             before.clear();
         } else if (Is<Yield>(n)) {
             before.clear();
