@@ -5551,8 +5551,8 @@ live body after codegen and merges the copies of a function by source
 position, so a check is proven where it is in every specialization and every
 inlined copy. `BCE::explain` makes the pass keep the reason for each kept
 bounds check (`whys`), the text a `checkfree` error gives. A function "would
-hold" `abortfree` where it had a check, none is left in it or in what it calls,
-and it waits for nothing.
+hold" `abortfree` where it had a check, every check in it and in what it calls
+is proven, and it reaches no untimed `qget`.
 
 Two parts come from elsewhere. The checks no node is known to make (a
 relative reference's offset, a coroutine resumed once too often, a builtin's
@@ -5568,19 +5568,35 @@ block counts at its source and as a possible abort for the functions that
 run it. A field default's source span lies outside its user. When copying
 an expression, `Inliner::Cp` keeps the first specialization's id in
 `Line::inlinedspec`. This identifies the user even when the optimizer
-unwraps the entire call to a single expression. `Claims::At` and
-`CodeGen::MayAbort` use it for checks outside a function's source span,
+unwraps the entire call to a single expression. `Claims::At`
+uses it for checks outside a function's source span,
 falling back to the enclosing body for code that was never inlined.
 
+`AB_WAIT` marks an untimed `qget`. It counts only as a wait. `Claims::Reach`
+keeps these sites with the aborts when following calls and forwarded blocks,
+so a function can wait in its own text (`waits`), in what it calls
+(`waitsInCalls`), or both. Global initializers have no specialization of
+their own. Their calls and inlined bodies start the same walk.
+
 `--claims-since` reads an earlier JSON report and prints what was known then
-and is not now (`claims_since.h`, `expected/claims_since.txt`). `Match` pairs
+and is not now, along with changes to declared clauses
+(`claims_since.h`, `expected/claims_since.txt`). `Match` pairs
 the functions by qualified name, the function around them and signature, then
 by less of that. `Worse` pairs the checks of a kind, and the loops, by their
 text: at the same place among equals where there are as many as before, else
 by verdict. What is left on both sides pairs up in order, so renaming the
 index of a check that stayed reports nothing.
 
-What a function gained (an abort, an effect, an array it grows) should be
+`Claims::Clause` renders the original declaration's `clause` and `promise`
+with `RequirementText`, before any substitution of call arguments. For the
+normalized spelling it replaces identifiers for parameters, named results
+and generic integers with their positions in the signature. Field names
+and globals keep their spelling. `Declared` compares that syntax, so even
+a logically equivalent rewrite can be reported as a change. An explicit
+JSON `null` denotes an absent clause. A missing key means an older report
+that cannot be compared on that point.
+
+What a function gained (an abort, a wait, an effect, an array it grows) should be
 told of the function where it came in, and `FnSpec::callees` cannot say: a
 block's calls are those of whichever specialization runs it, and the members
 of a cycle share their effects. `SFunction::texteffects` and `textcalls` hold
@@ -5592,8 +5608,8 @@ end.
 
 The JSON has fields for the comparison alone: `in`, `typeParams` and `params`
 tell functions of one name apart, and `options` is the optimization level and
-`--no-bce`, which decide what is proven beside the program. Its texts are
-whole, where the text report cuts them at 60 bytes.
+`--no-bce`, which decide what is proven beside the program. The JSON preserves
+whole check texts where the text report cuts them at 60 bytes.
 
 ### 5.15 `requires` clauses
 

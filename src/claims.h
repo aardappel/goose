@@ -1,8 +1,8 @@
 // The report `goose check --claims` prints: what the compiler knows of each
 // function that its source does not say. Which checks are proven and which
 // stay in the program, and why; what may abort in it and in what it calls;
-// its effects; the arrays it may change the length of; and which of its
-// loops have independent iterations (LoopDeps).
+// its clauses, waits and effects; the arrays it may change the length of;
+// and which of its loops have independent iterations (LoopDeps).
 //
 // A function here is a declaration, not a specialization. The bounds-check
 // pass (BCE) judges every copy of a body, one per specialization and one per
@@ -100,6 +100,7 @@ struct Claims {
             if (!f) continue;
             if (s.kind == AB_WAIT) {
                 f->waits = true;
+                if (!s.in.front() && f != &globals) globals.waitsbelow = true;
                 kept[{ s.line.fileidx, s.line.line, s.line.col }].insert(AB_WAIT);
             } else Other(*f, s.line, s.kind);
         }
@@ -117,6 +118,7 @@ struct Claims {
         }
         aborts(globals);
         for (auto &[sf, f] : fns) Reach(f);
+        Reach(globals);
     }
 
     // The kinds `checkfree` refuses.
@@ -150,18 +152,16 @@ struct Claims {
     // not. By specialization, since a function that takes a block calls
     // something else in each.
     void Reach(Fn &f) {
-        set<FnSpec *> seen(f.specs.begin(), f.specs.end());
+        set<FnSpec *> seen;
         for (auto todo = f.specs; !todo.empty();) {
             auto sp = todo.back();
             todo.pop_back();
-            for (auto c : sp->callees) {
-                if (!seen.insert(c).second) continue;
-                todo.push_back(c);
-                auto g = Of(c->sf);
-                if (!g || g == &f) continue;
-                f.below.insert(g->passes.begin(), g->passes.end());
-                f.waitsbelow = f.waitsbelow || g->waits;
-            }
+            if (!seen.insert(sp).second) continue;
+            for (auto c : sp->callees) todo.push_back(c);
+            auto g = Of(sp->sf);
+            if (!g || g == &f) continue;
+            f.below.insert(g->passes.begin(), g->passes.end());
+            f.waitsbelow = f.waitsbelow || g->waits;
         }
         // A block's checks belong to its writer, but each function that
         // runs it can abort there too. The block may call another block
@@ -198,6 +198,8 @@ struct Claims {
             Divides(n, within, a->op, a->rhs, a->safediv);
             if (auto t = a->lval->exprtype; t && t->kind == TY_ARRAY) Touches(a->lval, within, false);
         } else if (auto ib = Is<InlineBlock>(n)) {
+            // A global initializer has no specialization to hold its callees.
+            if (!within && ib->spec) globals.specs.push_back(ib->spec);
             // Codegen records result's check at the call. Only its argument
             // is user code in this copy of the helper.
             if (ib->sf->iscororesult) {
@@ -206,6 +208,11 @@ struct Claims {
             }
             within = ib->sf;
         } else if (auto c = Is<Call>(n)) {
+            if (!within) {
+                if (c->spec && c->builtin < 0) globals.specs.push_back(c->spec);
+                for (auto d : c->dispatch) globals.specs.push_back(d);
+                for (auto [type, sp] : c->fmtspecs) globals.specs.push_back(sp);
+            }
             Aborts(c, within);
         }
         RunChildren(n, [&](Node *ch) { Walk(ch, within); });
@@ -468,6 +475,25 @@ struct Claims {
         return v;
     }
 
+    // The declaration's own syntax survives specialization and inlining.
+    // Results are in scope only in an ensures clause. A requires clause
+    // can use the same spelling for a global.
+    static string Clause(SFunction *sf, Node *cond, bool normalize = false) {
+        if (!cond) return {};
+        Requirement r { sf, cond };
+        if (!normalize) return RequirementText(r);
+        return RequirementText(r, nullptr, [&](string_view name) {
+            for (size_t i = 0; i < sf->params.size(); i++)
+                if (sf->params[i].name == name) return cat("$p", i);
+            if (cond == sf->promise)
+                for (size_t i = 0; i < sf->retnames.size(); i++)
+                    if (sf->retnames[i].name == name) return cat("$r", i);
+            for (size_t i = 0; i < sf->generics.size(); i++)
+                if (sf->generics[i].integer && sf->generics[i].name == name) return cat("$g", i);
+            return string(name);
+        });
+    }
+
     // The parameters as declared, and the type parameters: with the function
     // around it, what tells the functions of one name apart.
     static vector<string> Params(const SFunction *sf) {
@@ -496,10 +522,11 @@ struct Claims {
         return false;
     }
 
+    static bool MayWait(const Fn &f) { return f.waits || f.waitsbelow; }
+
     // The same of `abortfree`, where anything in it could have aborted.
     static bool HoldsAbortfree(const Fn &f) {
-        return !f.sf->abortfree && !f.checks.empty() && f.aborts.empty() && f.below.empty() &&
-               !f.waits && !f.waitsbelow;
+        return !f.sf->abortfree && !f.checks.empty() && f.aborts.empty() && f.below.empty() && !MayWait(f);
     }
 
     static vector<string> EffectNames(int e) {
@@ -577,6 +604,12 @@ struct Claims {
         for (auto &[at, c] : f.checks) if (!c.proven) Kept(s, f, c);
     }
 
+    static void Waits(string &s, const Fn &f) {
+        if (!MayWait(f)) return;
+        Append(s, "  may wait without end at qget",
+               !f.waitsbelow ? "" : f.waits ? " here and in what it calls" : " in what it calls", "\n");
+    }
+
     string Text() {
         string s;
         auto listed = Listed();
@@ -584,6 +617,8 @@ struct Claims {
             Head(s, *f);
             if (auto d = Declared(f->sf); !d.empty()) Append(s, "  ", Join(d));
             s += "\n";
+            if (f->sf->clause) Append(s, "  requires  ", Clause(f->sf, f->sf->clause), "\n");
+            if (f->sf->promise) Append(s, "  ensures   ", Clause(f->sf, f->sf->promise), "\n");
             Checks(s, *f);
             s += "  may abort ";
             if (f->aborts.empty() && f->below.empty()) s += "no";
@@ -593,6 +628,7 @@ struct Claims {
                     Append(s, f->aborts.empty() ? "" : "; ", "in what it calls: ", Join(f->below));
             }
             s += "\n";
+            Waits(s, *f);
             if (auto e = EffectNames(f->effects); !e.empty())
                 Append(s, "  effects   ", Join(e), "\n");
             vector<string> arrays;
@@ -611,9 +647,10 @@ struct Claims {
             else if (HoldsCheckfree(*f)) s += "  would hold: checkfree\n";
             s += "\n";
         }
-        if (!globals.checks.empty()) {
+        if (!globals.checks.empty() || MayWait(globals)) {
             s += "global initializers\n";
             Checks(s, globals);
+            Waits(s, globals);
             s += "\n";
         }
         auto t = Sum(listed);
@@ -639,6 +676,17 @@ struct Claims {
             }
             s += "]";
         };
+        auto clause = [&](SFunction *sf, Node *cond) {
+            if (!cond) {
+                s += "null";
+                return;
+            }
+            s += "{\"text\": ";
+            JsonQuote(s, Clause(sf, cond));
+            s += ", \"normalized\": ";
+            JsonQuote(s, Clause(sf, cond, true));
+            s += "}";
+        };
         auto checks = [&](const Fn &f) {
             s += "\"checks\": [";
             auto csep = "";
@@ -662,7 +710,8 @@ struct Claims {
                 }
                 s += "}";
             }
-            s += "]";
+            Append(s, "], \"waits\": ", f.waits ? "true" : "false",
+                   ", \"waitsInCalls\": ", f.waitsbelow ? "true" : "false");
         };
         auto listed = Listed();
         auto sep = "\n";
@@ -682,6 +731,10 @@ struct Claims {
             JsonQuote(s, ast.sources[f->sf->line.fileidx].first);
             Append(s, ", \"line\": ", f->sf->line.line, ", \"claims\": ");
             quoted(Declared(f->sf));
+            s += ", \"requires\": ";
+            clause(f->sf, f->sf->clause);
+            s += ", \"ensures\": ";
+            clause(f->sf, f->sf->promise);
             s += ", ";
             checks(*f);
             s += ", \"aborts\": ";

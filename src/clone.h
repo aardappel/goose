@@ -661,11 +661,13 @@ inline void RunChildren(Node *n, const function<void(Node *)> &f) {
     n->Children(f);
 }
 
-// A `requires` clause, or a conjunct of one, as a message shows it, without the
+// A clause, or a conjunct of one, as a message shows it, without the
 // parentheses a dump adds. With the arguments of a call, they are in the
 // place of the parameters it names; empty then where that leaves it as it was
-// written, or where an argument takes more than a few words.
-inline string RequirementText(const Requirement &r, const vector<Node *> *args = nullptr) {
+// written, or where an argument takes more than a few words. The claims
+// report can give identifiers positional names without touching field names.
+inline string RequirementText(const Requirement &r, const vector<Node *> *args = nullptr,
+                              const function<string(string_view)> &rename = {}) {
     auto named = false, fits = true;
     auto binds = [](const Node *n) {   // How tightly, among what a clause holds.
         auto b = Is<Binary>(n);
@@ -685,6 +687,7 @@ inline string RequirementText(const Requirement &r, const vector<Node *> *args =
     function<string(const Node *, int)> show = [&](const Node *n, int least) {
         string s;
         if (auto id = Is<Ident>(n)) {
+            if (rename) return rename(id->name);
             s = id->name;
             for (size_t i = 0; args && i < r.sf->params.size() && i < args->size(); i++) {
                 if (r.sf->params[i].name != id->name) continue;

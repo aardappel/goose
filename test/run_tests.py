@@ -2399,7 +2399,7 @@ fn main() {
             r.fail("claims since a report", text + err)
         else:
             r.ok("claims since a report")
-        # Nothing is lost to names, order and nesting.
+        # Nothing is lost to parameter names, order and nesting.
         tc.write_text(a, """import std;
 var log: i64[>..] = [];
 fn put(to: i64[>..]&, n: i64) { to.push(n); log.push(n); }
@@ -2437,8 +2437,8 @@ fn first(xs: i64[:], n: i64) -> i64 {
     at(xs, n)
 }
 fn copy(dst: distinct i64[:], src: i64[:]) { for i in min(dst.len, src.len) { dst[i] = src[i]; } }
-fn put(out: i64[>..]&, n: i64) { out.push(n); journal.push(n); }
-var journal: i64[>..] = [];
+fn put(out: i64[>..]&, n: i64) { out.push(n); log.push(n); }
+var log: i64[>..] = [];
 """)
         code, out, err = r.goose("check", "--claims-json", a)
         tc.write_text(report, out)
@@ -2447,6 +2447,23 @@ var journal: i64[>..] = [];
             r.fail("claims since a report, renamed and moved", text + err)
         else:
             r.ok("claims since a report, renamed and moved")
+        # Even a single replacement can be a write to another array.
+        source = """var old: i64[..4] = [];
+var backup: i64[..4] = [];
+export fn put(n: i64) { old.push(n); }
+fn main() { print(backup.len); }
+"""
+        tc.write_text(a, source)
+        code, out, err = r.goose("check", "--claims-json", a)
+        tc.write_text(report, out)
+        for name in ("backup", "journal"):
+            changed = source.split("\n", 1)[1] if name == "backup" else source
+            tc.write_text(b, changed.replace("old", name))
+            code, text, err = r.goose("check", "--claims-since", report, b)
+            if code != 0 or f"arrays    now grows {name}\n" not in text:
+                r.fail(f"claims since redirecting a global write to {name}", text + err)
+            else:
+                r.ok(f"claims since redirecting a global write to {name}")
         # Overloads can move past each other while their parameters are renamed.
         main = "fn main() { print(foo(3 as i32), foo(4 as i64)); }\n"
         tc.write_text(a, "abortfree fn foo(n: i64) -> i64 { n }\nfn foo(x: i32) -> i64 { x }\n" + main)
@@ -2489,6 +2506,98 @@ fn main() {}
                 return
         r.ok("claims since what is no report")
     r.show_task(claims_since)
+    def claims_clauses():
+        probe = gendir / "claims_clauses.goose"
+        report = gendir / "claims_clauses.json"
+        pair = """fn pair(a: i64, b: i64) -> left: i64, right: i64
+    requires a > 0 && b >= 0 ensures left == a && right == b { return a, b; }
+fn main() { let l, r = pair(2, 3); print(l, r); }
+"""
+        tc.write_text(probe, pair)
+        code, out, err = r.goose("check", "--claims-json", probe)
+        try:
+            data = json.loads(out)
+            fn = data["functions"][0]
+            good = (code == 0 and fn["requires"]["normalized"] == "$p0 > 0 && $p1 >= 0"
+                    and fn["ensures"] == {"text": "left == a && right == b", "normalized": "$r0 == $p0 && $r1 == $p1"}
+                    and data["functions"][1]["ensures"] is None)
+        except (ValueError, TypeError, KeyError, IndexError):
+            good = False
+        if not good:
+            r.fail("clauses in claims JSON", out + err)
+            return
+        tc.write_text(report, out)
+        renamed = """fn pair(x: i64, y: i64) -> p: i64, q: i64
+    requires (x > 0) && (y >= 0) ensures p == x && q == y { return x, y; }
+fn main() { let l, r = pair(2, 3); print(l, r); }
+"""
+        changed = pair.replace("a > 0", "a >= 1").replace("left == a", "a == left")
+        reordered = pair.replace("a: i64, b: i64", "b: i64, a: i64")
+        removed = pair.replace("requires a > 0 && b >= 0 ensures left == a && right == b ", "")
+        for source, expected in (
+                (renamed, ("nothing lost",)),
+                (changed, ("requires  changed from a > 0 && b >= 0 to a >= 1 && b >= 0",
+                           "ensures   changed from left == a && right == b to a == left && right == b")),
+                (reordered, ("requires  bindings changed", "ensures   bindings changed")),
+                (removed, ("requires  removed a > 0 && b >= 0", "ensures   removed left == a && right == b"))):
+            tc.write_text(probe, source)
+            code, text, err = r.goose("check", "--claims-since", report, probe)
+            if code or not all(line in text for line in expected):
+                r.fail("claims since a clause edit", text + err)
+                return
+        code, out, err = r.goose("check", "--claims-json", probe)
+        tc.write_text(report, out)
+        tc.write_text(probe, pair)
+        code, out, err = r.goose("check", "--claims", "--claims-since", report, probe)
+        if (code or "ensures   left == a && right == b" not in out or "requires  added a > 0" not in err
+                or "ensures   added left == a" not in err):
+            r.fail("clauses added", out + err)
+            return
+        # A report that did not record clauses cannot tell what was added.
+        for fn in data["functions"] + [data["globals"]]:
+            for key in ("requires", "ensures", "waits", "waitsInCalls"):
+                fn.pop(key, None)
+        tc.write_text(report, json.dumps(data))
+        code, text, err = r.goose("check", "--claims-since", report, probe)
+        if code or "did not record clauses or waits" not in text or "nothing lost" not in text:
+            r.fail("claims since a report without clauses", text + err)
+        else:
+            r.ok("claims since a clause edit")
+    r.show_task(claims_clauses)
+    def claims_waits():
+        probe = gendir / "claims_waits.goose"
+        report = gendir / "claims_waits.json"
+        source = """fn take() -> i64 { let n, got = qget<i64>(1); n }
+fn relay() -> i64 { take() }
+fn apply<F>() -> i64 { F() }
+fn forward<G>() -> i64 { apply() { G() } }
+fn other() -> i64 { forward() { let n, got = qget<i64>(1); n } }
+fn safe() -> i64 { apply() { 5 } }
+let start = relay();
+fn main() { qput(3); qput(4); print(start, relay(), other(), safe()); }
+"""
+        for level in ("-O0", "-O2"):
+            tc.write_text(probe, source)
+            code, out, err = r.goose("check", level, "--claims-json", probe)
+            tc.write_text(report, out)
+            tc.write_text(probe, source.replace("let n, got = qget<i64>(1); n", "qget<i64>()"))
+            code, out, err = r.goose("check", level, "--claims-json", "--claims-since", report, probe)
+            try:
+                data = json.loads(out)
+                direct = [f["name"] for f in data["functions"] if f["waits"]]
+                via = [f["name"] for f in data["functions"] if f["waitsInCalls"]]
+                good = (code == 0 and direct == ["take", "other"] and via == ["relay", "apply", "forward", "main"]
+                        and data["globals"]["waitsInCalls"] and not data["globals"]["waits"]
+                        and data["totals"]["cannotAbort"] == 7 and "fn take " in err and "fn other " in err
+                        and "may wait without end: relay, apply, forward, main" in err
+                        and "global initializers\n  may wait without end at qget in what it calls" in err)
+            except (ValueError, KeyError):
+                good = False
+            if good:
+                r.ok("claims of untimed qget " + level)
+            else:
+                r.fail("claims of untimed qget " + level, out + err)
+    r.show_task(claims_waits)
     # A shared partition is checked once before the fork or lane loop.
     # The worker uses that check at both calls and still checks each k.
     def chunk_at_checks():

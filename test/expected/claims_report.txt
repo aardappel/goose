@@ -55,6 +55,7 @@ fn relog  claims_report.goose:55
   may abort index, index conversion
 
 fn weight  claims_report.goose:64
+  requires  at >= 0 && at < items.len
   proven    index 1 of 1
   may abort no
   would hold: abortfree
@@ -69,6 +70,7 @@ fn both  claims_report.goose:69
   loop      71: it writes sum, which outlives an iteration
 
 fn claims_report_half  claims_report.goose:75
+  requires  n > 0
   proven    requires 0 of 1
     75: requires n > 0
         kept for calls this report does not list: at startup, from C, of a thread's entry point, or a print's of a format overload

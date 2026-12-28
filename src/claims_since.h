@@ -1,5 +1,6 @@
 // What `goose check --claims-since` prints: what an earlier report of
-// `--claims-json` knew of a program and the one on it now does not (Claims).
+// `--claims-json` knew of a program and the one on it now does not (Claims),
+// and which clauses of the functions in both have changed.
 //
 // An edit moves lines, renames things and rewrites text, so nothing is
 // matched by where it is. Functions are matched by name and signature, and
@@ -26,10 +27,6 @@ struct ClaimsSince {
     ClaimsSince(Claims &now, const Json &before, int optlevel)
         : now(now), before(before), options(now.Options(optlevel)), listed(now.Listed()) {
         Match();
-        for (auto v : now.ast.globals) for (auto d : v->defs) globalnames.insert(string(d->name));
-        for (auto &f : before.Arr("functions"))
-            for (auto key : { "resizes", "grows" })
-                for (auto &x : Strings(f, key)) if (!Parameter(f, x)) arraysbefore.insert(x);
         for (auto f : listed) if (was.count(f)) Gain(*f, *was[f]);
     }
 
@@ -80,14 +77,17 @@ struct ClaimsSince {
     // ------------------------------------------------------------------
     // What a function may do now that it could not.
 
-    static constexpr const char *ABORTS = "may abort", *RESIZES = "may resize ", *GROWS = "grows ",
+    static constexpr const char *ABORTS = "may abort", *WAITS = "may wait without end",
+                                *RESIZES = "may resize ", *GROWS = "grows ",
                                 *UNNAMED = "may resize arrays the analysis cannot name";
     map<const Fn *, set<string>> gained;
-    set<string> globalnames, arraysbefore;
 
     static bool MayAbort(const Fn &f) { return !f.aborts.empty() || !f.below.empty(); }
     static bool MayAbort(const Json &o) {
         return !o.Arr("aborts").empty() || !o.Arr("abortsInCalls").empty();
+    }
+    static bool NewWait(const Fn &f, const Json &o) {
+        return Claims::MayWait(f) && o.Get("waits") && !True(o, "waits") && !True(o, "waitsInCalls");
     }
 
     static string_view ParamName(const Json &p) {
@@ -110,28 +110,19 @@ struct ClaimsSince {
     void Gain(const Fn &f, const Json &o) {
         auto &to = gained[&f];
         if (MayAbort(f) && !MayAbort(o)) to.insert(ABORTS);
+        if (NewWait(f, o)) to.insert(WAITS);
         auto had = Strings(o, "effects");
         for (auto &e : Claims::EffectNames(f.effects)) if (!Has(had, e)) to.insert(e);
         if (True(o, "resizesUnknown") || !now.bce.explain) return;
         if (f.anyarray) to.insert(UNNAMED);
         if (f.anyarray || (!f.compiled && f.takesref)) return;
         auto resized = Strings(o, "resizes"), grown = Strings(o, "grows");
-        // Only an outer array can stand for a renamed global. A parameter
-        // follows its position even when a global now has its old name.
-        vector<string> renamed;
-        for (auto names : { &resized, &grown })
-            for (auto &x : *names)
-                if (!Parameter(o, x) && !globalnames.count(x) && !f.resizes.count(x) && !f.grows.count(x))
-                    renamed.push_back(x);
+        // A parameter follows its position. A change of global or captured
+        // name can redirect a write even if only one name changed.
         auto then = [&](const string &x) {
-            if (!f.outer.count(x)) {
-                auto name = NameBefore(f, o, x);
-                return Parameter(o, name) ? name : string();
-            }
-            if (arraysbefore.count(x) || renamed.empty()) return Parameter(o, x) ? string() : x;
-            auto name = renamed[0];
-            renamed.erase(renamed.begin());
-            return name;
+            if (f.outer.count(x)) return Parameter(o, x) ? string() : x;
+            auto name = NameBefore(f, o, x);
+            return Parameter(o, name) ? name : string();
         };
         for (auto &x : f.resizes)
             if (!Has(resized, then(x))) to.insert(cat(RESIZES, x));
@@ -142,6 +133,7 @@ struct ClaimsSince {
     // Whether f does `what`, for the kinds of gain above.
     static bool Does(const Fn &f, const string &what) {
         if (what == ABORTS) return MayAbort(f);
+        if (what == WAITS) return Claims::MayWait(f);
         if (what == UNNAMED) return f.anyarray;
         if (what.rfind(RESIZES, 0) == 0) return f.resizes.count(what.substr(strlen(RESIZES))) != 0;
         if (what.rfind(GROWS, 0) == 0) {
@@ -155,6 +147,7 @@ struct ClaimsSince {
     bool TextDoes(SFunction *sf, const string &what) {
         auto f = now.Of(sf);
         if (what == ABORTS) return f && !f->passes.empty();
+        if (what == WAITS) return f && f->waits;
         if (what == UNNAMED) return false;
         if (what.rfind(RESIZES, 0) == 0) return f && f->textresizes.count(what.substr(strlen(RESIZES)));
         if (what.rfind(GROWS, 0) == 0) return f && f->textgrows.count(what.substr(strlen(GROWS)));
@@ -289,6 +282,23 @@ struct ClaimsSince {
                 dropped.push_back(c);
         if (!dropped.empty()) Append(s, "  claims    no longer ", Claims::Join(dropped), "\n");
         if (f.sf->trusted && !Has(claims, "trusted")) s += "  claims    now trusted\n";
+
+        // A different clause need not be a weaker one. Compare the syntax
+        // with its bindings, even where the same name changed position.
+        auto clause = [&](const char *key, Node *cond) {
+            auto old = o.Get(key);
+            if (!old) return;  // Earlier reports did not record clauses.
+            auto was = old->Str("normalized"), now = Claims::Clause(f.sf, cond, true);
+            if (was == now) return;
+            auto prev = old->Str("text"), next = Claims::Clause(f.sf, cond);
+            Append(s, "  ", key, string(10 - strlen(key), ' '));
+            if (was.empty()) Append(s, "added ", next, "\n");
+            else if (now.empty()) Append(s, "removed ", prev, "\n");
+            else if (prev == next) Append(s, "bindings changed from ", was, " to ", now, "\n");
+            else Append(s, "changed from ", prev, " to ", next, "\n");
+        };
+        clause("requires", f.sf->clause);
+        clause("ensures", f.sf->promise);
     }
 
     string Text() {
@@ -296,6 +306,8 @@ struct ClaimsSince {
         if (auto o = before.Str("options"); o != options)
             Append(s, "note: the earlier report was made with ", o, " and this one with ", options,
                    ", which prove different checks\n\n");
+        if (auto globals = before.Get("globals"); !globals || !globals->Get("waits"))
+            s += "note: the earlier report did not record clauses or waits without end, so these are not compared\n\n";
         // A name in the list at the end, with its line where it is not alone.
         map<string_view, int> names;
         for (auto f : listed) names[f->sf->qname]++;
@@ -325,6 +337,8 @@ struct ClaimsSince {
                     } else if (what == ABORTS) {
                         Append(body, "  may abort ", f->aborts.empty() ? "in what it calls: " : "",
                                Claims::Join(f->aborts.empty() ? f->below : f->aborts), ", and could not before\n");
+                    } else if (what == WAITS) {
+                        Claims::Waits(body, *f);
                     } else if (what == UNNAMED || what.rfind(RESIZES, 0) == 0 || what.rfind(GROWS, 0) == 0) {
                         arrays.push_back(what);
                     } else {
@@ -335,7 +349,7 @@ struct ClaimsSince {
                 if (!arrays.empty()) Append(body, "  arrays    now ", Claims::Join(arrays), "\n");
                 Loops(body, *f, o);
                 Declared(body, *f, o);
-            }
+            } else if (f->waits) Claims::Waits(body, *f);
             entry(body, [&] {
                 now.Head(s, *f);
                 if (it == was.end()) s += "  new";
@@ -348,6 +362,7 @@ struct ClaimsSince {
         string body;
         auto globals = before.Get("globals");
         Checks(body, now.globals, globals ? *globals : none);
+        if (globals && NewWait(now.globals, *globals)) Claims::Waits(body, now.globals);
         entry(body, [&] { s += "global initializers"; });
         if (!through.empty()) {
             lost = true;
