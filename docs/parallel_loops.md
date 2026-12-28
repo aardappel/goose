@@ -1217,16 +1217,17 @@ Accumulations in a `simd for` run in lanes wherever that was measured to be
 faster than the C compiler's own vectors, and the result is the same bits
 either way:
 
-* **Float reductions** run in lanes on every machine, or from AVX2 up if all
-  the loop's numbers are `f64`s. A plain `f32` sum or dot product runs 1.3 to
-  6 times as fast as without lanes, depending on the C compiler.
+* **Float reductions** run in lanes from AVX2 up when the lane unit is 64
+  bits or the body does little beyond table lookups. Other float reductions
+  run in lanes even at SSE2. A plain `f32` sum or dot product runs 1.3 to 6
+  times as fast as without lanes, depending on the C compiler.
 * **Integer reductions with a loop in the body** run in lanes from AVX2 up.
 * **Other integer reductions** run in lanes from AVX2 up under MSVC and gcc,
   where a minimum, a count or a sum under an `if` mostly gains 2 to 20
   times. clang vectorizes these just as well by itself and gets the plain
   loop.
-* **Sums of table lookups** (`t += table[x]`) stay scalar unless the body does
-  more with what it reads.
+* **Integer sums of table lookups** (`t += table[x]`) stay scalar unless the
+  body does more with what it reads.
 
 One case to avoid is a loop that clears one bit at a time to count them
 (`while v != 0 { v &= v - 1; n++; }`): C compilers turn the plain loop into a

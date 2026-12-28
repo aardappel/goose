@@ -7546,10 +7546,10 @@ A marked loop (spec §11.3, `ForLoop::par`) is checked by the rules in
   for the one before it. What BCE recorded of a value that depends on a
   reduction's variable holds for the variable and not for a lane of it, so
   the lowering does not use it (`Spmd::FindAccumulated`). `Spmd::When` gives
-  the preprocessor's condition the lanes are under (`CodeGen::spmdcond`), by
-  body, C compiler and `GS_VBITS`, from the measurements in
-  `bench/spmd/REDUCTIONS.md`; `GOOSE_SPMD_SUMS=1` in the environment runs
-  every reduction in lanes everywhere, for the tests.
+  `CodeGen::SpmdLoop` the preprocessor condition for the lanes, by body,
+  C compiler and `GS_VBITS`, from the measurements in
+  `bench/spmd/REDUCTIONS.md`. For the tests, `GOOSE_SPMD_SUMS=1` in the
+  environment runs every lowered reduction in lanes everywhere.
 
   Not lowered: a varying index into an array local or on the written side
   of an assignment (a scatter), a `match` or a call that stays a call out

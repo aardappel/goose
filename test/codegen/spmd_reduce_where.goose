@@ -41,5 +41,13 @@ fn main() {
     reduce var wide = 0.0;
     par simd for d in ds { wide += d; }
 
+    // The match runs lane by lane, the trailing if in lanes.
+    var both = 0;
+    simd for x in xs {
+        match x & 3 { 0 => { both += x; }, _ => {} };
+        if (x & 3) == 1 { both += 7; }
+    }
+    assert(both == kinds);
+
     print(ys[999], " ", total, " ", steps, " ", picked, " ", worked, " ", kinds, " ", narrow, " ", wide);
 }

@@ -4053,8 +4053,10 @@ struct Spmd {
     }
     // Whether no statement of the body runs in lanes but one by one.
     bool AllPerLane() {
-        auto &ss = loop->body->stmts;
-        return !ss.empty() && std::all_of(ss.begin(), ss.end(), [&](Node *n) { return perlane.count(n) != 0; });
+        auto b = loop->body;
+        if (b->tail && !perlane.count(b->tail)) return false;
+        return (b->tail || !b->stmts.empty()) &&
+               std::all_of(b->stmts.begin(), b->stmts.end(), [&](Node *n) { return perlane.count(n) != 0; });
     }
     // The preprocessor's condition for the lanes, by what was measured
     // (bench/spmd/REDUCTIONS.md); "" where they never pay, `note` saying why.

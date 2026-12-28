@@ -92,9 +92,9 @@ FLOATS = [
     ("fdot", "f32", "reduce var t: f32 = 0.0;",
      "t += x * ys[i];", "t"),
     ("fsum64", "f64", "reduce var t = 0.0;",
-     "t += x;", "t as f32"),
+     "t += x;", "t"),
     ("fdot32_64", "f32", "reduce var t = 0.0;",
-     "t += (x as f64) * ys[i];", "t as f32"),
+     "t += (x as f64) * ys[i];", "t"),
     ("fminmax", "f32", "reduce var lo: f32 = 1000000.0; reduce var hi: f32 = 0.0;",
      "lo = min(lo, x); hi = max(hi, x);", "hi - lo"),
     ("fcond", "f32", "reduce var t: f32 = 0.0;",
@@ -123,11 +123,16 @@ SLOW = {"collatz", "bits", "mandel", "fwhile", "inner8"}
 
 
 def program(kernels, flt, sizes):
-    rt, zero = ("f32", "0.0") if flt else ("i64", "0")
+    def result_type(name):
+        if name in ("fsum64", "fdot32_64"):
+            return "f64"
+        return "f32" if flt else "i64"
+
+    zero = "0.0" if flt else "0"
     o = "import std;\nimport math;\nimport os;\n\n"
     for name, t, decls, body, result in kernels:
         o += (f"fn {name}(xs: const {t}[:], ys: const {t}[:], zs: const {t}[:], tab: const i32[256]&, "
-              f"ftab: const f32[256]&, k: i32) -> {rt} {{\n"
+              f"ftab: const f32[256]&, k: i32) -> {result_type(name)} {{\n"
               f"    if xs.len != ys.len || xs.len != zs.len {{ return {zero}; }}\n"
               f"    {decls}\n    simd for x, i in xs {{ {body} }}\n    return {result};\n}}\n")
     o += """
@@ -159,7 +164,7 @@ fn main() {
     o += f"    for n in {sizes} {{\n        let reps = max(1, 2000000 / n);\n"
     for name, t, *_ in kernels:
         # An element changes from call to call, so that no call is hoisted.
-        o += (f"        time<{rt}>(\"{name}\", n, max(1, reps / {20 if name in SLOW else 1})) {{ q => "
+        o += (f"        time<{result_type(name)}>(\"{name}\", n, max(1, reps / {20 if name in SLOW else 1})) {{ q => "
               f"x_{t}[q % n] = x_{t}[(q + 1) % n]; {name}(x_{t}[..n], y_{t}[..n], z_{t}[..n], tab, ftab, 500) }};\n")
     return o + "    }\n}\n"
 
@@ -176,8 +181,15 @@ def pinned(exe, cpu):
         return run(["taskset", "-c", cpu, exe])
     import ctypes
     p = subprocess.Popen([str(exe)], stdout=subprocess.PIPE, text=True)
-    ctypes.windll.kernel32.SetProcessAffinityMask(int(p._handle), 1 << cpu)
-    return p.communicate()[0]
+    pin = ctypes.windll.kernel32.SetProcessAffinityMask
+    pin.argtypes = [ctypes.c_void_p, ctypes.c_size_t]
+    ok = pin(int(p._handle), 1 << cpu)
+    stdout, _ = p.communicate()
+    if p.returncode:
+        sys.exit(f"{exe} exited with {p.returncode}")
+    if not ok:
+        sys.exit(f"could not pin {exe} to CPU {cpu}")
+    return stdout
 
 
 def table(cells, build, args):
@@ -190,16 +202,17 @@ def table(cells, build, args):
         for k in keys:
             for line in pinned(exes[k], args.cpu).splitlines():
                 name, n, ns, value = line.split(" ")
-                best = res.setdefault((name, int(n)), {}).setdefault(k, [1e9, None])
-                best[0], best[1] = min(best[0], float(ns)), value
+                best, values = res.setdefault((name, int(n)), ({}, set()))
+                best[k] = min(best.get(k, 1e9), float(ns))
+                values.add(value)
     print("%-12s %6s" % ("ns/elem", "n") + "".join("%21s" % f"{cc} {lv}" for cc, lv in cells))
     differ = False
-    for (name, n), got in res.items():
+    for (name, n), (best, values) in res.items():
         line = "%-12s %6d" % (name, n)
         for c in cells:
-            off, on = got[(*c, 0)][0], got[(*c, 1)][0]
+            off, on = best[(*c, 0)], best[(*c, 1)]
             line += "  %6.3f %6.3f %4.1fx" % (off, on, off / on)
-        same = len({v for _, v in got.values()}) == 1
+        same = len(values) == 1
         differ |= not same
         print(line + ("" if same else "  DIFF"), flush=True)
     return differ

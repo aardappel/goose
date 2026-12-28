@@ -1532,7 +1532,7 @@ class Gen:
         r = self.r
         lens = [0, 1, 3, 4, 5, 7, 8, 9, 15, 16, 17, 31, 33, 64, r.randint(100, 400)]
         chosen = r.sample(lens, r.randint(3, 6))
-        if self.reds:
+        if self.reduce:
             # A lane an iteration up to 4096 (§11.3), a block an iteration up
             # to 256.
             chosen += self.rr.sample([255, 257, 300, 1000, 4095, 4096, 4097, 4200, 5000, 9001], 3)
