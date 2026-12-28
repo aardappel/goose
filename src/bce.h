@@ -3738,7 +3738,7 @@ struct BCE {
                     r = Term { true, TmpBase(), 0 };
                 if (s == IS_U64 && r.ok) AddFactB(Zero(), r.b, 0);
                 given[v].val = r;
-            } else if (v) {
+            } else if (v && LenTrackable(v->type)) {
                 r = Term { true, TmpBase(), 0 };
                 AddFactB(Zero(), r.b, 0);
                 AddFactB(r.b, Zero(), LENMAX);
@@ -3827,6 +3827,19 @@ struct BCE {
         return y.gen == nextgen || (y.t.b.kind == BK_LEN && LenBase(y.t.b.id) == y.t.b);
     }
 
+    // An ensures clause is never evaluated. Even an operand that contributes
+    // nothing to a bound (as in (x / n) & 1) must be defined at the return.
+    bool DefinedPromise(Node *n) {
+        auto ok = true;
+        n->Children([&](Node *ch) { ok = ok && DefinedPromise(ch); });
+        if (!ok) return false;
+        if (auto b = Is<Binary>(n); b && (b->op == T_DIV || b->op == T_MOD))
+            return SafeDivision(b, b->op, OpType(b), b->left, b->right);
+        if (auto ac = Is<AsCast>(n); ac && IsIndexT(ac->totype))
+            return InIndexRange(ac->totype, TermOf(ac->child), IndexLength(ac->totype));
+        return true;
+    }
+
     // The function being judged returns `results` at `at`, which is null
     // where its body ends.
     void JudgeReturn(Node *at, const vector<Yielded> &results) {
@@ -3843,8 +3856,9 @@ struct BCE {
             }
         AtCall reading(*this, std::move(given));
         for (auto &p : judging->promises) {
-            if (!ProbeCondition(p.cond, true)) {
-                auto never = ProbeCondition(p.cond, false);
+            auto defined = DefinedPromise(p.cond);
+            if (!defined || !ProbeCondition(p.cond, true)) {
+                auto never = defined && ProbeCondition(p.cond, false);
                 refuted.push_back({ at, judging,
                     cat("fn ", judging->sf->qname, " ensures ", Conjunct(p.req, ""), ", which ",
                         never ? "never holds" : "is not proven",
@@ -5010,26 +5024,31 @@ struct BCE {
         CheckedFacts(it, lent, -1);
     }
 
+    Term IndexLength(TypeExpr *t) {
+        auto at = t->ix->arr ? t->ix->arr->type : nullptr;
+        if (at && IsArrayKind(at, A_FIXED) && at->arr->size >= 0)
+            return Term { true, Zero(), at->arr->size };
+        auto pit = ixpid.find(t->ix->arr);
+        if (pit != ixpid.end() && pit->second >= 0)
+            return Term { true, LenBase(pit->second), 0 };
+        return {};
+    }
+
     // A conversion into an index or bound type (§3.11): the check `a[x]`
     // would make, or for a bound, that x <= a.len.
+    bool InIndexRange(TypeExpr *t, const Term &xt, const Term &lent) {
+        auto slack = t->ix->upto ? 0 : -1;
+        return lent.ok && xt.ok && Query(Zero(), xt.b, xt.off) &&
+               Query(xt.b, lent.b, SatAdd(SatSub(lent.off, xt.off), slack));
+    }
+
     void JudgeIndexCast(AsCast *ac) {
         if (mode == M_KILLS) return;
         auto t = ac->totype;
-        auto at = t->ix->arr ? t->ix->arr->type : nullptr;
-        Term lent;
-        if (at && IsArrayKind(at, A_FIXED) && at->arr->size >= 0) {
-            lent = Term { true, Zero(), at->arr->size };
-        } else {
-            auto pit = ixpid.find(t->ix->arr);
-            if (pit != ixpid.end() && pit->second >= 0)
-                lent = Term { true, LenBase(pit->second), 0 };
-        }
+        auto lent = IndexLength(t);
         auto slack = t->ix->upto ? 0 : -1;
         auto xt = TermOf(ac->child);
-        auto proven = [&] {
-            return lent.ok && xt.ok && Query(Zero(), xt.b, xt.off) &&
-                   Query(xt.b, lent.b, SatAdd(SatSub(lent.off, xt.off), slack));
-        };
+        auto proven = [&] { return InIndexRange(t, xt, lent); };
         if (probing) {
             if (!proven()) probefail = true;
             return;
@@ -5763,7 +5782,11 @@ struct BCE {
         auto guard = Is<IfExpr>(first(body));
         if (!guard) return nullptr;
         auto jump = first(guard->thenb);
-        if ((!Is<Break>(jump) && !Is<Return>(jump)) || HasJumps(jump, false, true) ||
+        // A return's operand may break instead, and the value of a break
+        // may change what would otherwise still hold at the loop exit.
+        auto br = Is<Break>(jump);
+        if ((!br && !Is<Return>(jump)) || HasJumps(jump, !br, true) ||
+            (br && br->val && HasKillEffects(br->val)) ||
             HasIterationJumps(guard->cond) || HasKillEffects(guard->cond)) return nullptr;
         return ProbeCondition(guard->cond, true) ? jump : nullptr;
     }
@@ -7740,13 +7763,13 @@ inline bool VarDecl::BceWalk(BCE &b) {
         }
     } else {
         auto c = inits.size() == 1 ? Is<Call>(inits[0]) : nullptr;
-        vector<BCE::Term> results;
-        for (size_t i = 0; c && i < defs.size(); i++) results.push_back(b.CallResult(c, i));
+        vector<BCE::Term> terms;
+        for (size_t i = 0; c && i < defs.size(); i++) terms.push_back(b.CallResult(c, i));
         for (size_t i = 0; i < defs.size(); i++) {
             auto d = defs[i];
             if (!d) continue;
             b.VarKillWrite(d);
-            if (c && results[i].ok) b.TakesResult(d, results[i]);
+            if (c && terms[i].ok) b.TakesResult(d, terms[i]);
         }
     }
     return true;

@@ -94,6 +94,11 @@ fn ensure_one(xs: i64[>..]&) ensures xs.len > 0 {
 
 // A length of a global, and of a captured array.
 var stack: i64[>..] = [];
+fn defined(n: i64) -> r: i64 requires n > 0
+        ensures 4 / n >= 0 && ((4 % n) & 1) >= 0 && (0 as u32 in stack) == 0 {
+    stack.push(n);
+    n
+}
 fn push_one(v: i64) -> at: i64 ensures at >= 0 && at < stack.len {
     stack.push(v);
     return stack.len - 1;
@@ -109,6 +114,7 @@ fn main() {
     refill(ys, 3);
     ensure_one(ys);
     print(ys, " ", push_one(4));
+    assert(defined(2) == 2);
     var mine: i64[>..] = [];
     fn keep(v: i64) ensures mine.len > 0 { mine.push(v); }
     keep(3);
