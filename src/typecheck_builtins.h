@@ -2752,7 +2752,7 @@ inline void TypeCheck::JoinOpenStores(VarDef *vd) {
         return (!e.pointee || TopConstEq(e.pointee, vd->type->sub)) &&
                (!e.reached || CanContain(e.reached, vd->type));
     };
-    auto join = [&](FnSpec *spec, int fi, const StoreEvent &e) {
+    auto join = [&](int fi, const StoreEvent &e) {
         if ((e.src == e.container && !e.bound) || !fits(e.reached)) return;
         auto places = MapOpenPlace(e, fi, home);
         if (none_of(places.begin(), places.end(),
@@ -2828,10 +2828,10 @@ inline void TypeCheck::JoinOpenStores(VarDef *vd) {
             auto spec = frames[fi].spec;
             for (size_t k = 0; k < spec->record.classevents.size(); k++) {
                 auto e = spec->record.classevents[k];
-                join(spec, fi, e);
+                join(fi, e);
             }
             if (!spec->prev) continue;
-            for (auto &e : spec->prev->classevents) join(spec, fi, e);
+            for (auto &e : spec->prev->classevents) join(fi, e);
         }
         again = outermost && joinpartial && joingrew;
     }

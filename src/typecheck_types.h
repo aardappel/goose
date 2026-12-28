@@ -1969,12 +1969,11 @@ inline bool TypeCheck::ReachesU8(TypeExpr *t) {
 
 // Whether a value of type t that lies in the storage `at` names may lead to
 // a byte view, by the record of that storage and of everything the
-// references stored there lead to.
+// references stored there lead to. At any step a call's result may be
+// bounded by the holder it came from, whose contents still matter.
 inline bool TypeCheck::LeadsToByteView(const Roots &at, TypeExpr *t) {
     if (!TakesByteViews() || !ReachesU8(t)) return false;
-    auto from = at;
-    for (auto &a : from.alts) a.exact = true;
-    return HoldsByteView(ReachHeld(from), t);
+    return HoldsByteView(ReachHeld(at, true), t);
 }
 
 // "was read out of `slots` and may point into `pool` or `spare`": the

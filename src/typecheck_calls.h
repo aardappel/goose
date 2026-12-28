@@ -1901,10 +1901,10 @@ inline FnSpec *TypeCheck::GetOrCreateSpec(MatchInfo &mi, vector<Val> &argvals, N
                            return IsBoundVar(a.root) ? a.root->ref.byteview
                                                      : ByteViewIn(a.root);
                        }));
-        // What the argument's storage holds may have been stored there since
-        // the reference to it was bound.
-        if (TakesByteViews() && isrs && !ra.unknown && HoldsPlainRef(pointee)) {
-            ra.byteview = ra.byteview || LeadsToByteView(ar, pointee);
+        // A view may have been stored since the reference was bound, also
+        // where the reference is in a holder passed by value.
+        if (TakesByteViews() && !ra.unknown && (holder || HoldsPlainRef(pointee))) {
+            ra.byteview = ra.byteview || LeadsToByteView(ar, holder ? pt : pointee);
             auto si = ra.byteview && pt->kind == TY_REF && pointee->kind == TY_STRUCT
                           ? GetStructInst(pointee) : nullptr;
             for (size_t f = 0; si && si->st->isroot && f < si->ftypes.size(); f++) {
@@ -3686,7 +3686,12 @@ inline void TypeCheck::CheckSpecBodyOnce(FnSpec *spec, vector<Val> *argvals, Lin
                 exactrefs[ra.cls] = false;
                 cr = classroots[ra.cls];
             }
-            if (ra.byteview) NoteByteViewIn(vd, false);
+            if (ra.byteview) {
+                NoteByteViewIn(vd, false);
+                // A field reached through a stored root reference takes its
+                // mark from the class the holder leads to (ByteViewIn).
+                NoteByteViewIn(cr, false);
+            }
             // A returned holder maps back at the call site through it, and a
             // read-back out of the parameter, or out of anything its contents
             // were copied into, is bounded by it (RootCandidates).

@@ -576,7 +576,7 @@ struct TypeCheck {
     bool LeadsToWritableSlot(TypeExpr *t);
     void ParSlotLoaded(const Roots &slot, Prov &view, Node *at);
     void NoteOuterLoads(const Roots &r);
-    Roots ReachHeld(const Roots &held, bool distinct = false);
+    Roots ReachHeld(const Roots &held, bool followbounds = false);
     vector<RootAlt> ParAlts(const Roots &r);
     bool NamedBefore(VarDef *x, VarDef *y);
     void NoteLoaded(Prov &p, Node *at);

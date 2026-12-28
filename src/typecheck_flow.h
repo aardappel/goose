@@ -4418,7 +4418,9 @@ inline void TypeCheck::NoteOuterLoads(const Roots &r) {
 // names, and out of what those hold in turn: a holder's contents, those of
 // a root struct's fields, the slice a slice variable is bound to, on to
 // where no record says more and the root stands as a bound (HeldInAll).
-inline Roots TypeCheck::ReachHeld(const Roots &held, bool distinct) {
+// For distinct arguments and byte views, include what each bound leads to
+// as well (`followbounds`).
+inline Roots TypeCheck::ReachHeld(const Roots &held, bool followbounds) {
     vector<RootAlt> work(held.alts.begin(), held.alts.end());
     set<VarDef *> seen;
     Roots reach;
@@ -4428,10 +4430,10 @@ inline Roots TypeCheck::ReachHeld(const Roots &held, bool distinct) {
         work.pop_back();
         reach.Add(a);
         auto r = a.root;
-        if (!r || IsTemp(r) || (!a.exact && !distinct) || !seen.insert(r).second) continue;
+        if (!r || IsTemp(r) || (!a.exact && !followbounds) || !seen.insert(r).second) continue;
         // A parameter's class bounds its caller's contents. Stores through
         // the class in this activation can add new paths beyond that bound.
-        if (distinct) {
+        if (followbounds) {
             for (auto c : r->components) if (c) work.push_back({ c, true });
             if (IsClassRoot(r)) {
                 if (auto stores = containerstores.find(r))
