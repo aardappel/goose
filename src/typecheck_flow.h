@@ -538,6 +538,7 @@ inline bool TypeCheck::BoundAnywhere(VarDef *vd) {
 inline Prov TypeCheck::GlobalVarRead(VarDef *vd) {
     auto t = vd->type;
     Prov p = vd->ref;
+    p.byteview = p.byteview || ByteViewIn(vd);
     Roots self;
     self.Set(vd, true);
     auto slotread = SlotReadable(t);

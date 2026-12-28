@@ -1921,11 +1921,17 @@ describes, once, at the read, with one alternative per candidate:
   stored in (`contentbyteview`). A root struct's field has a mark on its own
   component, and the mark on its owner says that some field has one, so
   stepping into a field takes that field's mark (`StepIntoField`), and the
-  fields beside it stay free of it. `HoldsByteView` adds what no record
-  shows yet: a global's slot of read-only bytes may hold one that a function
-  not checked yet stores there. A holder read out of a global counts as
-  such only in a program that calls `bytes_of` outside the standard library
-  (`TakesByteViews`).
+  fields beside it stay free of it.
+
+  A function can run again after another function has stored a byte view
+  in a global it reads. At the end of a check, `CheckRoots` collects the
+  globals and components marked by stores and bindings. If the set grows,
+  `TypeCheckProgram` checks the program again with those marks available
+  in every function body. A global initializer itself sees only preceding
+  stores. Each round rebuilds the specializations from the same source
+  buffers, in the same initialization order. A chain of copies can take
+  several rounds. A local view alone needs no extra round. Only the
+  `bytes_of` builtin creates a byte view, in any package.
 
   A call takes the marks along. `RootArg::byteview` is set where the
   argument's storage, or anything the references there lead to
@@ -1974,7 +1980,9 @@ them. `ReadBackWhy` turns the
 alternatives into the "may point into `pool` or `spare`" diagnostic the
 rules that need identity produce, naming a bound as "the caller's storage
 behind" its parameter. A byte view read back takes the container's
-`contents` where they are known.
+`contents` where they are known. For read-only bytes loaded from a global
+holder, the holder bounds the result. Its stores say which arrays the
+bytes can come from, even for an ordinary slice.
 
 **Stores of open calls** (`JoinOpenStores`). A callee's stores through its
 parameters reach its caller's records when the call has been checked

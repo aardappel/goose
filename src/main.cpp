@@ -2007,21 +2007,20 @@ int Main(int argc, char **argv) {
             return 0;
         }
         astp = make_unique<Ast>();
-        auto &ast = *astp;
-        if ((!outfile.empty() && !nocgen) || !dumpfile.empty()) ast.embeddedinputs = make_unique<set<string>>();
-        if (jsondiag) ast.sink = [&](const Diagnostic &d) { found.push_back(d); };
+        if ((!outfile.empty() && !nocgen) || !dumpfile.empty()) astp->embeddedinputs = make_unique<set<string>>();
+        if (jsondiag) astp->sink = [&](const Diagnostic &d) { found.push_back(d); };
         auto stdlibdirs = StdlibDirs(stdlibdir, exe);
         SourceProvider sources;
         if (!docmodule.empty())
             sources = [&](const string &path) -> const string * {
                 return path == filename ? &docsource : nullptr;
             };
-        ParseProgram(ast, filename, stdlibdirs, DirOf(exe), sources);
+        ParseProgram(*astp, filename, stdlibdirs, DirOf(exe), sources);
         // The parser reported what it recovered from as it went; nothing
         // further is asked of a program with a syntax error.
-        if (!ast.errors.empty()) return 1;
+        if (!astp->errors.empty()) return 1;
         if (verb == "doc") {
-            auto s = DescribeApi(ast, docname, docmodule.empty() ? 0 : 1,
+            auto s = DescribeApi(*astp, docname, docmodule.empty() ? 0 : 1,
                                  !docmodule.empty());
             if (!docname.empty() && s.empty())
                 throw CompileError { cat("no declaration named ", docname, " in ",
@@ -2032,7 +2031,7 @@ int Main(int argc, char **argv) {
         }
         if (dumpdocs) {
             string s;
-            DumpDocs(ast, s);
+            DumpDocs(*astp, s);
             fputs(s.c_str(), stdout);
             return 0;
         }
@@ -2041,7 +2040,7 @@ int Main(int argc, char **argv) {
             // so parse-only test files can roundtrip, and every name shows
             // as written.
             string s;
-            ast.Dump(s);
+            astp->Dump(s);
             fputs(s.c_str(), stdout);
             return 0;
         }
@@ -2057,28 +2056,28 @@ int Main(int argc, char **argv) {
             outputs = { { "C output", outfile }, { "--header", headername },
                         { "debug map", mapfile }, { "--depfile", depfile } };
             if (verb == "build")
-                outputs.emplace_back("build output", BuildOutput(filename, buildopts, ast.packages[0].output));
+                outputs.emplace_back("build output", BuildOutput(filename, buildopts, astp->packages[0].output));
         }
         // The dump as --dump prints it, taken before resolution. The checker
         // discovers embedded inputs that the dump must leave intact.
         string dumped;
-        if (roundtrip || !dumpfile.empty()) ast.Dump(dumped);
+        if (roundtrip || !dumpfile.empty()) astp->Dump(dumped);
         if (!dumpfile.empty()) outputs.emplace_back("--dump-file", dumpfile);
         auto prepareoutputs = [&] {
-            CheckOutputs(ast, includes, outputs);
+            CheckOutputs(*astp, includes, outputs);
             if (!dryrun && !dumpfile.empty() && !WriteFileChecked(dumpfile, dumped))
                 throw CompileError { cat("cannot write dump file: ", dumpfile) };
         };
         // Ahead of the work, for a path that is wrong.
         auto earlier = claimssince.empty() ? Json() : LoadClaims(claimssince);
-        ResolveTypeNames(ast);
+        ResolveTypeNames(*astp);
         // As after the parse, which an unknown type name is part of.
-        if (!ast.errors.empty()) return 1;
+        if (!astp->errors.empty()) return 1;
         // With --stats, printed by every run that gets this far, so that one
         // which goes on to fail says by itself which side of resolution it
         // failed on.
         if (stats) fprintf(msgs, "parsed ok: %d top-level declarations, %d file(s)\n",
-                (int)ast.topdecls.size(), (int)ast.sources.size());
+                (int)astp->topdecls.size(), (int)astp->sources.size());
         // After resolution, so that a program that does not resolve fails as
         // it would without --roundtrip.
         if (roundtrip) {
@@ -2090,7 +2089,7 @@ int Main(int argc, char **argv) {
             prepareoutputs();
             return 0;
         }
-        TypeCheckProgram(ast, library, nocgen);
+        auto &ast = TypeCheckProgram(astp, library, nocgen);
         // A split build knows its full set of output paths only after
         // code generation has grouped the specializations into units.
         if (splitn == 1 || !ast.errors.empty()) prepareoutputs();

@@ -1054,7 +1054,47 @@ def check_lsp_protocol(exe, base):
     check_ensures(exe, base / "ensures", fail)
     check_definite_failure(exe, base / "definite", fail)
     check_abortfree(exe, base / "abortfree", fail)
+    check_global_view(exe, base / "global_view", fail)
     check_shader_includes(exe, base / "shader_includes", fail)
+
+
+def check_global_view(exe, base, fail):
+    """Later stores affect earlier calls, including in unsaved buffers.
+    Hover and definition use the same declarations as the final check."""
+    base.mkdir(parents=True, exist_ok=True)
+    main = base / "main.goose"
+    text = ("struct View { bytes: const u8[:] }\n"
+            "var a: i64[>..] = [1, 2, 3, 4];\n"
+            'var first = View { "abcdefgh" };\n'
+            'var second = View { "abcdefgh" };\n'
+            "fn mix(s: const u8[:], o: i64[:]) { par for i in o.len { o[i] = s[3 - i]; } }\n"
+            "fn go() { mix(first.bytes, a[..]); }\n"
+            "fn main() { go(); first.bytes = bytes_of(a); go(); print(a); }\n")
+    main.write_text(text, encoding="utf-8", newline="\n")
+    client = Client(exe, base)
+    client.request("initialize", {"processId": None, "rootUri": uri_of(base), "capabilities": {},
+                                  "initializationOptions": {"entryFiles": [str(main)]}})
+    client.send("initialized", {}, request=False)
+    client.send("textDocument/didOpen", {"textDocument": {
+        "uri": uri_of(main), "languageId": "goose", "version": 1, "text": text}}, request=False)
+    found = client.diagnostics_for(uri_of(main), lambda d: len(d) > 0)
+    if len(found) != 1 or "may alias parameter o" not in found[0]["message"]:
+        fail("global byte view", found)
+    client.send("textDocument/didChange", {
+        "textDocument": {"uri": uri_of(main), "version": 2},
+        "contentChanges": [{"text": text.replace("first.bytes =", "second.bytes =")}]}, request=False)
+    if client.diagnostics_for(uri_of(main), lambda d: not d):
+        fail("unrelated global byte view", "still reported")
+    pos = {"textDocument": {"uri": uri_of(main)}, "position": {"line": 5, "character": 11}}
+    hover = client.request("textDocument/hover", pos)
+    if "fn mix" not in json.dumps(hover):
+        fail("global byte view hover", hover)
+    definition = client.request("textDocument/definition", pos)
+    if not definition or definition["range"]["start"]["line"] != 4:
+        fail("global byte view definition", definition)
+    client.request("shutdown", None)
+    client.send("exit", request=False)
+    client.p.wait(timeout=30)
 
 
 def check_shader_includes(exe, base, fail):

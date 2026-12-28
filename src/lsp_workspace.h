@@ -337,10 +337,9 @@ struct Workspace {
     void Analyze(Root &r, bool cancellable = true) {
         auto an = make_unique<Analysis>();
         an->ast = make_unique<Ast>();
-        auto &ast = *an->ast;
-        ast.cancel = cancellable ? &rpc.cancel : nullptr;
-        ast.exemplars = true;
-        ast.sink = [&](const Diagnostic &d) { an->diags.push_back(d); };
+        an->ast->cancel = cancellable ? &rpc.cancel : nullptr;
+        an->ast->exemplars = true;
+        an->ast->sink = [&](const Diagnostic &d) { an->diags.push_back(d); };
         set<string> searched;
         SourceProvider sources = [&](const string &path) -> const string * {
             auto key = PathKey(path);
@@ -354,10 +353,10 @@ struct Workspace {
                 // The parser and the checker go on past the errors they
                 // recover from, which the sink collects; the passes after
                 // the check want a program without any.
-                ParseProgram(ast, r.path, stdlibdirs, DirOf(exe), sources);
-                ResolveTypeNames(ast);
+                ParseProgram(*an->ast, r.path, stdlibdirs, DirOf(exe), sources);
+                ResolveTypeNames(*an->ast);
                 an->parsed = true;
-                complete = ast.errors.empty();
+                complete = an->ast->errors.empty();
                 // The source's indexes stand on the tree as written, which
                 // the check rewrites where it checks in place (a global's
                 // initializer); the clones' on the tree as the checker left
@@ -365,7 +364,14 @@ struct Workspace {
                 // and dropping constants, and the nodes the features read
                 // with them.
                 an->IndexSource();
-                TypeCheckProgram(ast, false, true);
+                auto &ast = TypeCheckProgram(an->ast, false, true, [&] {
+                    Analysis fresh;
+                    fresh.ast = std::move(an->ast);
+                    fresh.diags = std::move(an->diags);
+                    fresh.parsed = true;
+                    *an = std::move(fresh);
+                    an->IndexSource();
+                });
                 an->Build();
                 if (!ast.errors.empty()) return 0;
                 BCE::RefuteAll(ast);
@@ -403,7 +409,7 @@ struct Workspace {
         r.analysiscurrent = complete;
         r.searched = std::move(searched);
         r.files.clear();
-        for (auto &[path, text] : ast.sources) r.files.insert(PathKey(path));
+        for (auto &[path, text] : an->ast->sources) r.files.insert(PathKey(path));
         if (!an->indexed) an->IndexFiles();
         Publish(r, *an);
         if (an->parsed || !r.analysis) {

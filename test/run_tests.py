@@ -3382,6 +3382,25 @@ fn main() {}
             checks.append(("run", code == 0 and out.strip() == "verbs", out + err))
         code, out, err = tc.run_capture([exe, "check", probe])
         checks.append(("check", code == 0 and not out and not err, out + err))
+        # A standard library can store a byte view that escapes into user code.
+        lib = gendir / "view_stdlib"
+        lib.mkdir(exist_ok=True)
+        tc.write_text(lib / "std.goose", """struct View { bytes: const u8[:] }
+var shared = View { "abcdefgh" };
+fn put(x: const i64[:]) { shared.bytes = bytes_of(x); }
+""")
+        use = gendir / "view_user.goose"
+        tc.write_text(use, """import std;
+var b: i64[>..] = [1, 2, 3, 4];
+fn mix(s: const u8[:], o: i64[:]) {
+    par for i in o.len { o[i] = s[o.len - 1 - i]; }
+}
+fn go() { let v = shared; mix(v.bytes, b[..]); }
+fn main() { go(); put(b[..]); go(); print(b); }
+""")
+        code, out, err = tc.run_capture([exe, "check", "--stdlib", lib, use])
+        checks.append(("--stdlib escaping byte view", code == 1 and "s may alias parameter o" in err,
+                       out + err))
         # A mode that stops before C emission has no native build to run.
         for flag in ("--tokens", "--parse", "--dump", "--dump-docs", "--check"):
             code, out, err = tc.run_capture([exe, "build", "--cc", "no-such-compiler", flag, probe])

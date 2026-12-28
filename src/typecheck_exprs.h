@@ -53,7 +53,7 @@ inline TypeCheck::LVal TypeCheck::CheckLValue(Node *n, const Assign *assign) {
         lv.type = vd->narrowed && !IsIndexOpt(vd->type) ? vd->narrowed : vd->type;
         lv.var = vd;
         lv.Set(vd, true);
-        lv.byteview = vd->contentbyteview;
+        lv.byteview = ByteViewIn(vd);
         // Contents are writable unless the type says const or the binding
         // is a copy (§9.5). Whether the variable itself is assigned is up
         // to its binding alone (`let`, a copy: WholeWritable, §4.4).

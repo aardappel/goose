@@ -3256,8 +3256,6 @@ struct Ast {
     // The structs standing for the type names that name nothing
     // (SStruct::unknown), in no namespace and no declaration list.
     vector<SStruct *> unknowntypes;
-    // Where the source calls bytes_of, by name (TypeCheck::TakesByteViews).
-    vector<Line> bytesofcalls;
     // The state structs of coroutine frames (SStruct::stateof), one per frame
     // instance, in no namespace and no declaration list, and what the
     // checker knows of each frame instance.

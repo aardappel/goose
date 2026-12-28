@@ -1898,12 +1898,11 @@ inline FnSpec *TypeCheck::GetOrCreateSpec(MatchInfo &mi, vector<Val> &argvals, N
         ra.byteview = argvals[i].byteview ||
                       (pt->kind == TY_REF && pt->ref->sub->kind == TY_SLICE &&
                        ar.Any([&](const RootAlt &a) {
-                           return IsBoundVar(a.root) ? a.root->ref.byteview
-                                                     : ByteViewIn(a.root);
+                           return ByteViewIn(a.root) || (IsBoundVar(a.root) && a.root->ref.byteview);
                        }));
         // A view may have been stored since the reference was bound, also
         // where the reference is in a holder passed by value.
-        if (TakesByteViews() && !ra.unknown && (holder || HoldsPlainRef(pointee))) {
+        if (hasbyteviews && !ra.unknown && (holder || HoldsPlainRef(pointee))) {
             ra.byteview = ra.byteview || LeadsToByteView(ar, holder ? pt : pointee);
             auto si = ra.byteview && pt->kind == TY_REF && pointee->kind == TY_STRUCT
                           ? GetStructInst(pointee) : nullptr;

@@ -459,6 +459,7 @@ inline Val TypeCheck::CheckBuiltin(Call *c, const BuiltinDef &d, vector<Node *> 
             Error(c, cat(d.name, " cannot write ", TypeStr(rv.type), " out: ", why));
         if (d.kind == B_BYTES_OF) {
             NoTemporaryLiteral(args[0], rv.type);
+            hasbyteviews = true;
             Val v;
             v.type = cu8slice;   // A read-only view, in its type too (§9.5).
             v.SetProv(rv);

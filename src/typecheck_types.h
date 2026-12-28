@@ -1707,7 +1707,10 @@ inline Roots TypeCheck::ReadBackRoot(TypeExpr *rt, const Roots &container, bool 
             out.unknown = true;
             continue;
         }
-        if (byteview) {
+        // For read-only bytes in a global holder the store record says
+        // which arrays they can view. Keep that source even for ordinary
+        // slices, which need no byte-view mark for alias checks.
+        if (byteview || (croot && croot->isglobal && !IsBoundVar(croot) && HasByteSlot(rt))) {
             // A byte view can point at any typed storage: the container's
             // contents where they are known, else the container as a bound.
             if (from && !croot->isglobal && !croot->contents.None()) {
@@ -1927,6 +1930,13 @@ inline void TypeCheck::NoteByteViewAliases(const StoreEvent &e) {
 inline bool TypeCheck::ByteViewIn(VarDef *r) {
     for (; r; r = r->componentowner) {
         if (r->contentbyteview) return true;
+        // A function may run again after any global store. A global
+        // initializer itself only sees the stores preceding it.
+        if (r->isglobal && !globalviews.empty() && CurRealFrame().spec) {
+            auto g = r;
+            while (g->componentowner) g = g->componentowner;
+            if (globalviews.count({ g->globalindex, string(r->name) })) return true;
+        }
         auto o = r->componentowner;
         if (!o || !IsClassRoot(o) ||
             (o->classpointee && TypeEq(ast.PlainOf(o->classpointee), r->componentbase)))
@@ -1935,13 +1945,11 @@ inline bool TypeCheck::ByteViewIn(VarDef *r) {
     return false;
 }
 
-// Whether what is loaded out of the storage r owns as a value of type t may
-// be, or hold, a byte view: one is on record as stored there, or r is a
-// global, whose stores may come from functions not checked yet. A holder's
-// slots there are ruled out where the program takes no byte view to store.
+// Where the owner is known, its own stores decide. During global
+// initialization a body can also reach globals not yet declared.
 inline bool TypeCheck::HoldsByteView(VarDef *r, TypeExpr *t) {
     return r && (ByteViewIn(r) || (r->heldholder && r->heldholder->contentbyteview) ||
-                 (r->isglobal && HasByteSlot(t) && (IsRefOrSlice(t) || TakesByteViews())));
+                 (r == anyglobal && !globalviews.empty() && HasByteSlot(t)));
 }
 
 // Whether a value of type t is a view of read-only bytes, which a byte view
@@ -1954,7 +1962,8 @@ inline bool TypeCheck::HasByteSlot(TypeExpr *t) {
 
 inline bool TypeCheck::HoldsByteView(const Roots &at, TypeExpr *t) {
     return at.Any([&](const RootAlt &a) {
-        if (!a.root || IsTemp(a.root)) return false;
+        if (!a.root) return !a.exact && !globalviews.empty() && HasByteSlot(t);
+        if (IsTemp(a.root)) return false;
         // Read by a nested body as by the variable's name (FnSpec::envreads).
         if (a.root->type && OuterLocal(a.root)) NoteEnvRead(a.root);
         return HoldsByteView(a.root, t);
@@ -1972,7 +1981,7 @@ inline bool TypeCheck::ReachesU8(TypeExpr *t) {
 // references stored there lead to. At any step a call's result may be
 // bounded by the holder it came from, whose contents still matter.
 inline bool TypeCheck::LeadsToByteView(const Roots &at, TypeExpr *t) {
-    if (!TakesByteViews() || !ReachesU8(t)) return false;
+    if (!hasbyteviews || !ReachesU8(t)) return false;
     return HoldsByteView(ReachHeld(at, true), t);
 }
 

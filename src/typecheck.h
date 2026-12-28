@@ -2314,15 +2314,12 @@ struct TypeCheck {
                        bool inplace = false);
     bool ContentsReadBack(VarDef *h, TypeExpr *of, Roots &out);
     bool HeldViewsAt(const RootAlt &at, TypeExpr *t, Roots &out);
-    // Whether any storage of the program may hold a byte view: std's own calls
-    // of bytes_of view a local, and store the view nowhere.
-    bool TakesByteViews() {
-        if (takesbyteviews < 0)
-            takesbyteviews = any_of(ast.bytesofcalls.begin(), ast.bytesofcalls.end(),
-                                    [&](Line l) { return !ast.StdlibFile(l.fileidx); });
-        return takesbyteviews > 0;
-    }
-    int takesbyteviews = -1;   // Not asked yet.
+    // A checked body serves later calls too, after a store to a global it
+    // read. Across checks a global is identified by its declaration index
+    // and a root struct's component by its path under that declaration.
+    using GlobalViews = set<pair<int, string>>;
+    GlobalViews &globalviews;
+    bool hasbyteviews;
     void NoteByteViewIn(VarDef *v, bool store = true);
     void NoteByteViewAliases(const StoreEvent &e);
     bool ByteViewIn(VarDef *r);
@@ -3875,7 +3872,8 @@ struct TypeCheck {
     // (RequireAssigned).
     set<VarDef *> failedglobals;
 
-    TypeCheck(Ast &_ast, bool _library = false, bool _nomain = false) : ast(_ast), library(_library), nomain(_nomain) {
+    TypeCheck(Ast &_ast, bool _library, bool _nomain, GlobalViews &views)
+        : ast(_ast), library(_library), nomain(_nomain), globalviews(views), hasbyteviews(!views.empty()) {
         // A checked program records values for about two thirds as many
         // nodes as it parsed to, clones included, so this is the size the
         // table grows to anyway.
@@ -4018,6 +4016,15 @@ struct TypeCheck {
         CheckRoot([&] { ReportRedundantCasts(); });
         CheckRoot([&] { ReportUnsentQueues(); });
         CheckRoot([&] { CheckDefers(); });
+        if (hasbyteviews) {
+            auto collect = [&](auto &&self, VarDef *v, int index) -> void {
+                if (v->contentbyteview || v->ref.byteview)
+                    globalviews.emplace(index, string(v->name));
+                for (auto c : v->components) if (c) self(self, c, index);
+            };
+            for (auto g : ast.globals)
+                for (auto v : g->defs) collect(collect, v, v->globalindex);
+        }
         if (ast.exemplars) CheckExemplars();
     }
 
@@ -4341,12 +4348,59 @@ struct TypeCheck {
     }
 };
 
-// Runs the whole pass. An error in a root is reported and ends that root
-// (TypeCheck::CheckRoot, Ast::errors); one before the roots, or in what the
-// driver asked for (a program without main, a header without an export),
-// throws CompileError.
-inline void TypeCheckProgram(Ast &ast, bool library = false, bool nomain = false) {
-    TypeCheck tc(ast, library, nomain);
+// Specializations, including ones made by global initializers, depend on
+// the views that may be read from globals. A later store can change their
+// keys. Rebuild from the same source buffers in the same initialization
+// order, preserving resolved imports and embedded inputs.
+inline unique_ptr<Ast> ReparseForViews(Ast &old) {
+    auto a = make_unique<Ast>();
+    a->cancel = old.cancel;
+    a->exemplars = old.exemplars;
+    a->sources = std::move(old.sources);
+    a->filepkg = std::move(old.filepkg);
+    a->packages = std::move(old.packages);
+    a->imports = std::move(old.imports);
+    a->shaders = std::move(old.shaders);
+    a->embeddedinputs = std::move(old.embeddedinputs);
+    a->sink = [](const Diagnostic &) {};
+    for (size_t i = 0; i < a->sources.size(); i++) {
+        auto &[file, source] = a->sources[i];
+        Parser(*a, file, *source, (int)i).ParseTop();
+    }
+    vector<size_t> order(a->sources.size());
+    for (size_t i = 0; i < old.globals.size(); i++) order[old.globals[i]->line.fileidx] = i;
+    std::stable_sort(a->globals.begin(), a->globals.end(), [&](VarDecl *x, VarDecl *y) {
+        return order[x->line.fileidx] < order[y->line.fileidx];
+    });
+    ResolveTypeNames(*a);
+    a->sink = std::move(old.sink);
+    return a;
+}
+
+// Each additional round starts with at least one more marked global or
+// component. A local view alone never needs a second check. Only the final
+// round's diagnostics and specializations belong to the program.
+inline Ast &TypeCheckProgram(unique_ptr<Ast> &tree, bool library, bool nomain,
+                             const function<void()> &reindex = {}) {
+    TypeCheck::GlobalViews views;
+    for (;;) {
+        auto count = views.size();
+        vector<Diagnostic> diags;
+        try {
+            TypeCheck::Saved<decltype(tree->sink)> sink(tree->sink,
+                [&](const Diagnostic &d) { diags.push_back(d); });
+            TypeCheck tc(*tree, library, nomain, views);
+        } catch (const CompileError &) {
+            for (auto &d : diags) tree->Emit(d);
+            throw;
+        }
+        if (views.size() == count || !tree->errors.empty()) {
+            for (auto &d : diags) tree->Emit(d);
+            return *tree;
+        }
+        tree = ReparseForViews(*tree);
+        if (reindex) reindex();
+    }
 }
 
 }  // namespace goose
