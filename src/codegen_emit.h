@@ -1131,7 +1131,7 @@ inline void CodeGen::EmitProgramInit() {
     // 2 while Goose code runs on the thread. Only 1 does: the export enters
     // at gs_sp 0, over stacks whose tops running Goose code may hold in
     // locals, and on a worker's block it may not even have its stacks.
-    Append(data, DataLinkage(), "GS_TLS int gs_entry_state;\n");
+    AddTls("int", "gs_entry_state");
     // Every function is emitted by now, so the counts are final: the main
     // program's stacks, and the most regions it and any one worker hold.
     // The worker thunks follow, each opening its program's block.

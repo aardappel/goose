@@ -260,6 +260,9 @@ inline void CodeGen::MergeSpecs() {
     };
     droplines(protos);
     droplines(data);
+    // The channels are thread-local state: a field and its macro (AddTls).
+    droplines(tblock);
+    droplines(tmacros);
     // Nor does the debug map list a function the C no longer has.
     if (!mapfns.empty()) {
         unordered_set<string> gone;

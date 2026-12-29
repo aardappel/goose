@@ -92,9 +92,12 @@ not compile also exits with 1, after its errors.
 
 What a run cannot do, a build can:
 
-* A program that starts threads must be built. TinyCC cannot place the
-  thread-local storage that each worker's data stacks are kept in, so
-  `goose run` refuses it.
+* A program that starts threads runs, but TinyCC cannot place
+  thread-local storage, so each worker's per-thread state lives in an area
+  Goose hosts for it ([JIT backend](design/jit_backend.md#threads)). On
+  x86-64 Linux that costs nothing measurable; elsewhere every access to it
+  is a call. C included with a program that declares its own thread-local
+  variables still needs a build.
 * TinyCC does not optimize, so a run is for trying things out, and
   timing is done on a build.
 * An `extern fn` that binds a C library function resolves in a run only
