@@ -98,7 +98,13 @@ struct Transport {
             if (c == EOF) return false;
             if (!line.empty() && line.back() == '\r') line.pop_back();
             if (line.empty()) break;
-            if (line.compare(0, 15, "Content-Length:") == 0)
+            // Header names are ASCII case-insensitive. Leave values and
+            // the UTF-8 body unchanged.
+            auto colon = line.find(':');
+            if (colon != string::npos)
+                for (size_t i = 0; i < colon; i++)
+                    if (line[i] >= 'A' && line[i] <= 'Z') line[i] += 'a' - 'A';
+            if (line.compare(0, 15, "content-length:") == 0)
                 length = strtoull(line.c_str() + 15, nullptr, 10);
         }
         if (length == SIZE_MAX) return false;
