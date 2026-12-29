@@ -1,5 +1,5 @@
 // lsp: fixture for test/lsp_protocol.py: exemplar instantiation
-// (docs/design/language_server.md §11). Nothing calls the generic
+// (docs/implementation.md §3.1). Nothing calls the generic
 // functions below, so the server checks each once with its type
 // parameters bound to opaque types, and answers from that check. Lines
 // and columns are 1-based.

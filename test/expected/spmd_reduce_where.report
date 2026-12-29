@@ -1,0 +1,10 @@
+26: a reduction: lanes from AVX2 up, but not under clang, whose own vectors are as fast here
+29: a reduction: lanes from AVX2 up
+32: not lowered: a reduction of table lookups with little else to do, faster one by one (line 32)
+34: a reduction: lanes from AVX2 up, but not under clang, whose own vectors are as fast here
+37: not lowered: a reduction whose every statement would run lane by lane (line 37)
+46: a reduction: lanes from AVX2 up
+46: lane by lane (line 47): a match over values that differ between iterations (line 47)
+42: a reduction: lanes from AVX2 up
+#if GS_SPMD && GS_VBITS >= 256
+#if GS_SPMD && GS_VBITS >= 256 && !GS_SPMD_CLANG

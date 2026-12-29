@@ -2,8 +2,8 @@
 // error: extern fn take: parameter s of type u8[] cannot cross to C
 // error: expected a value of type bool, got i64
 // A specialization whose check ends on an error before its body's begins
-// is not reused as if it had been checked (docs/design/language_server.md
-// §5 D2): an extern's, whose declaration's error stands for every call of
+// is not reused as if it had been checked (docs/implementation.md
+// §3.1): an extern's, whose declaration's error stands for every call of
 // it, ends the root of a later call silently, uses_take's error unreported,
 // while one made for a call whose literal argument relies on what it may
 // not is no specialization at all, which uses_id's call makes anew and

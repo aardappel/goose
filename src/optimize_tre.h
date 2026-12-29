@@ -32,6 +32,7 @@ struct TailRecursion {
     FnSpec *sp;                                          // The spec being rewritten.
     unordered_map<VarDef *, Optimizer::VarFacts> &facts;
     int &tailloops;                                      // Bumped once per rewrite.
+    Optimizer &o;
 
     TypeExpr *rt = nullptr;     // The single integer result type.
     VarDef *acc = nullptr;      // Null when no tail return accumulates anything.
@@ -77,15 +78,16 @@ struct TailRecursion {
         return c && c->builtin < 0 && c->dispatch.empty() && c->spec == sp ? c : nullptr;
     }
 
-    // Enough of codegen's size classification to tell a reference that
-    // carries its stack (fat, §C.3) from a plain-pointer one.
-    static bool ReszType(TypeExpr *t) {
+    // Codegen caches fat references (§C.3) and root descriptors for the
+    // life of the frame. AliasTarget may even elide a copy of a parameter.
+    static bool CachedTarget(TypeExpr *t) {
         switch (t->kind) {
             case TY_ARRAY:   return t->arr->akind == A_GROW || t->arr->akind == A_GROWSHRINK;
-            case TY_STRUCT:  return !t->struc->inst || t->struc->inst->sclass == SC_RESIZABLE;
+            case TY_STRUCT:  return !t->struc->inst || t->struc->inst->sclass == SC_RESIZABLE ||
+                                    t->struc->inst->sclass == SC_ROOT;
             case TY_ENUM:    return t->enu->varmode &&
                                     (!t->enu->inst || t->enu->inst->varclass == SC_RESIZABLE);
-            case TY_VARIANT: return !t->var->adt || ReszType(t->var->adt);
+            case TY_VARIANT: return !t->var->adt || CachedTarget(t->var->adt);
             default:         return false;
         }
     }
@@ -98,7 +100,7 @@ struct TailRecursion {
         if (!t || p->captured) return false;
         if (Optimizer::ScalarType(t)) return true;
         return t->kind == TY_REF && t->ref->lenstorage < 0 && !p->reusable &&
-               !p->ref.reusable && !ReszType(t->ref->sub);
+               !p->ref.reusable && !CachedTarget(t->ref->sub);
     }
 
     // Safe to evaluate one step ahead of the call it followed: no abort, no
@@ -297,6 +299,20 @@ struct TailRecursion {
         }
     }
 
+    // The checks of the function's `requires` clause (§7.17), which its body
+    // begins with. The loop is entered once with them checked, and each step
+    // makes the check the call it replaces made, so that at the head of the
+    // loop they always hold: a copy there states so, checking nothing.
+    vector<Node *> reqs;
+
+    vector<Node *> CopyReqs() {
+        Inliner inl { o, ast, sp, sp, {}, {} };
+        for (auto pv : sp->params) inl.vmap[pv] = pv;   // Parameters stay themselves.
+        vector<Node *> copies;
+        for (auto r : reqs) copies.push_back(inl.Cp(r));
+        return copies;
+    }
+
     // The loop steps replacing one tail return.
     Block *Step(Return *r, const Tail &tl) {
         auto ln = r->line;
@@ -338,6 +354,9 @@ struct TailRecursion {
             b->stmts.push_back(a);
             facts[p].writes++;
         }
+        auto checks = CopyReqs();
+        o.RequireAt(checks, tl.call, tl.call->ValueArgNodes());
+        b->stmts.insert(b->stmts.end(), checks.begin(), checks.end());
         auto cont = ast.New<Continue>(ln);
         cont->exprtype = ast.voidtype;
         b->stmts.push_back(cont);
@@ -362,6 +381,7 @@ struct TailRecursion {
             return;
         }
         if (auto fi = Is<IfExpr>(n)) {
+            RwWalk(fi->cond);
             RwWalk(fi->thenb);
             if (fi->elseb) RwSlot(fi->elseb);
             return;
@@ -418,6 +438,7 @@ struct TailRecursion {
             // (§7.9); folding frames away would move where it lands.
             if (c->builtin < 0 && c->spec && c->spec->needs.count(sp)) return false;
             for (auto d : c->dispatch) if (d->needs.count(sp)) return false;
+            for (auto &fs : c->fmtspecs) if (fs.second->needs.count(sp)) return false;
         }
         RunChildren(n, [&](Node *ch) { ok = ok && Applicable(ch, selfcalls); });
         return ok;
@@ -506,12 +527,16 @@ struct TailRecursion {
             acc->ownerspec = sp;
             facts[acc].writes = 1;   // Never a propagation candidate.
         }
+        auto nreqs = Optimizer::Requires(sp->body);
+        reqs.assign(sp->body->stmts.begin(), sp->body->stmts.begin() + nreqs);
         RwWalk(sp->body);
         if (acc) FoldReturns(sp->body);
         // `var acc = <identity>; loop { <body> }`.
         auto ln = sp->body->line;
         auto inner = ast.New<Block>(ln);
-        inner->stmts = std::move(sp->body->stmts);
+        inner->stmts = CopyReqs();
+        for (auto r : inner->stmts) Is<Call>(r)->nobc = true;
+        inner->stmts.insert(inner->stmts.end(), sp->body->stmts.begin() + nreqs, sp->body->stmts.end());
         inner->exprtype = ast.voidtype;
         if (sp->body->tail) inner->stmts.push_back(sp->body->tail);
         if (inner->stmts.empty() || !Diverges(inner->stmts.back())) {
@@ -523,7 +548,7 @@ struct TailRecursion {
         }
         auto loop = ast.New<LoopExpr>(ln, inner);
         loop->exprtype = ast.voidtype;
-        sp->body->stmts.clear();
+        sp->body->stmts = reqs;
         sp->body->tail = nullptr;
         sp->body->exprtype = ast.voidtype;
         if (acc) {
@@ -544,7 +569,7 @@ struct TailRecursion {
 
 inline void Optimizer::TailRecurse(FnSpec *sp) {
     if (!nc) return;   // Off at -O0, like inlining.
-    TailRecursion tre { ast, sp, facts, tailloops };
+    TailRecursion tre { ast, sp, facts, tailloops, *this };
     tre.Run();
 }
 

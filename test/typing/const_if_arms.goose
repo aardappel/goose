@@ -1,4 +1,4 @@
-// const if in match arm lists (const_for.md §11.4): filtered variants beside
+// const if in match arm lists (spec §6.5): filtered variants beside
 // written arms, arms beside _, and a constant list's arms under a const if.
 enum Shape { Circle { r: i64 }, Rect { w: i64, h: i64 }, Dot }
 let DETAIL = true;

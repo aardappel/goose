@@ -1,4 +1,4 @@
-// A finished coroutine cannot be resumed (coroutines.md 4.10): the resume
+// A finished coroutine cannot be resumed (§7.16): the resume
 // after the one that returned false aborts.
 coro fn once(n: i64) yield i64 { yield n; }
 

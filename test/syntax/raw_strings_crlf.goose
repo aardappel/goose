@@ -16,5 +16,5 @@ fn main() {
         three
         """;
     print(t);
-    assert(t.len == 0);
+    assert(crs > 0);
 }

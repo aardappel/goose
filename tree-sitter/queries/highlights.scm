@@ -69,6 +69,11 @@
 (function_modifier) @keyword.modifier
 "root" @keyword.modifier
 (extern_block "extern" @keyword.modifier)
+(extern_member "pure" @keyword.modifier)
+(parameter "distinct" @keyword.modifier)
+(function_declaration "requires" @keyword.modifier)
+(function_declaration "ensures" @keyword.modifier)
+(for_expression "simd" @keyword.modifier)
 
 ; The queries of a const if condition, keywords there only.
 (const_query name: (identifier) @keyword)
@@ -85,6 +90,7 @@
   "var"
   "const"
   "linear"
+  "reduce"
   "pad"
   "reusable"
   "namespace"
@@ -121,6 +127,7 @@
 
 [
   "while"
+  "par"
   "for"
   "loop"
   "break"

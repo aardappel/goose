@@ -1,5 +1,5 @@
 """Extern blocks bound from a shared library at run time (spec §7.10,
-docs/design/dynamic_externs.md): a library built here is found by the
+docs/implementation.md §6.6): a library built here is found by the
 derived spelling of its name, relative to the program's resource directory
 or on the loader's search path, and called through every parameter shape
 an extern takes, under the JIT and in a built program alike. A library or
@@ -46,7 +46,7 @@ DLT void dlt_greet(gs_rref out, sl_u8 name) {
     gs_bld_append(out, "hello, ", 7);
     gs_bld_append(out, name.data, name.len);
 }
-/* A handle: an object the library owns, crossing as a u64 (design §6). */
+/* A handle: an object the library owns, crossing as a u64. */
 DLT uint64_t dlt_new(int32_t v) { int32_t *p = malloc(sizeof *p); *p = v; return (uint64_t)(uintptr_t)p; }
 DLT int32_t dlt_get(uint64_t h) { return *(int32_t *)(uintptr_t)h; }
 DLT void dlt_free(uint64_t h) { free((void *)(uintptr_t)h); }

@@ -19,7 +19,10 @@ computes, with one growable value on top of each stack. No language or paper
 was found that combines Goose's ingredients, but each ingredient has prior
 art. This note ranks the candidates by how much of the model they share,
 says where each candidate differs, and lists what has no precedent. Scores
-are out of ten and are a judgement, not a measurement.
+are out of ten and are a judgement, not a measurement. It covers the memory
+model only. The prior art of single features is in their own notes, such as
+[ownership.md](ownership.md), [coroutines.md](coroutines.md),
+[child_threads.md](child_threads.md) and [llm_frontier.md](llm_frontier.md).
 
 ## 1. What is being compared
 
@@ -56,7 +59,8 @@ Goose's model, in the parts that a candidate can share or lack:
    ([§4.3](../goose_spec.md#43-the-in-place-construction-guarantee),
    [§7.3](../goose_spec.md#73-return-values-and-result-placement)).
 6. **Nested data inline.** An array of strings is one contiguous block, and a
-   struct may end in one growable tail
+   struct may end in one growable tail. Only a `root struct`, a variable whose
+   growable fields each have a stack of their own, holds more than one
    ([§3.3](../goose_spec.md#33-the-array-family),
    [§3.4](../goose_spec.md#34-placement-rules-what-may-contain-what)).
 7. **Recursion keeps N constant.** No growable local may be in scope across

@@ -33,6 +33,7 @@ checkfree fn ints(xs: const i64[:]) {
     var a: i32 = 1;
     var b: i32 = 2;
     swap(a, b);
+    if xs.len == 0 { return; }    // What min and max require.
     let small: u8 = 200;
     let neg: i8 = -3;
     print(min(xs), " ", max(xs), " ", a, " ", b, " ", max(small, 7), " ", min(abs(neg), 2));

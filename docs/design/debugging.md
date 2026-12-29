@@ -3,766 +3,610 @@
 <details>
 <summary>Table of contents</summary>
 
-- [0. Summary](#0-summary)
-- [1. What a debugger sees today](#1-what-a-debugger-sees-today)
-- [2. What is wanted](#2-what-is-wanted)
-- [3. Option A: native debug information, existing debuggers](#3-option-a-native-debug-information-existing-debuggers)
-  - [3.1 Source lines: `#line`](#31-source-lines-line)
-  - [3.2 Keeping the C close to the source](#32-keeping-the-c-close-to-the-source)
-  - [3.3 Showing Goose values](#33-showing-goose-values)
-  - [3.4 Editors](#34-editors)
-  - [3.5 Testing](#35-testing)
-  - [3.6 What it cannot do](#36-what-it-cannot-do)
-- [4. The JIT](#4-the-jit)
-- [5. Option B: `goose dap`, a debugger in the compiler](#5-option-b-goose-dap-a-debugger-in-the-compiler)
-  - [5.1 Shape](#51-shape)
-  - [5.2 Stopping: statement sites](#52-stopping-statement-sites)
-  - [5.3 Frames and values](#53-frames-and-values)
-  - [5.4 Expressions in Goose](#54-expressions-in-goose)
-  - [5.5 Built programs and threads](#55-built-programs-and-threads)
-  - [5.6 What it cannot do](#56-what-it-cannot-do)
-  - [5.7 What it costs to keep](#57-what-it-costs-to-keep)
-- [6. Option C: `goose dap` in front of lldb-dap](#6-option-c-goose-dap-in-front-of-lldb-dap)
-  - [6.1 Shape](#61-shape)
-  - [6.2 The debug map](#62-the-debug-map)
-  - [6.3 What the adapter shows](#63-what-the-adapter-shows)
-  - [6.4 What it depends on](#64-what-it-depends-on)
-  - [6.5 What it cannot do](#65-what-it-cannot-do)
-  - [6.6 What to tighten](#66-what-to-tighten)
-- [7. The three compared](#7-the-three-compared)
-- [8. Recommendation and order of work](#8-recommendation-and-order-of-work)
-- [9. Open questions](#9-open-questions)
+- [What there is today](#what-there-is-today)
+- [1. What is wanted](#1-what-is-wanted)
+- [2. What `-g` should still write](#2-what--g-should-still-write)
+  - [2.1 Exact scopes](#21-exact-scopes)
+  - [2.2 The bodies of `par for`](#22-the-bodies-of-par-for)
+  - [2.3 Constants](#23-constants)
+  - [2.4 Coroutines](#24-coroutines)
+  - [2.5 The layout of values](#25-the-layout-of-values)
+  - [2.6 Columns and size](#26-columns-and-size)
+- [3. `goose dap`: an adapter in the compiler](#3-goose-dap-an-adapter-in-the-compiler)
+  - [3.1 Shape](#31-shape)
+  - [3.2 What it shows](#32-what-it-shows)
+  - [3.3 What it depends on](#33-what-it-depends-on)
+  - [3.4 The console](#34-the-console)
+  - [3.5 What it cannot do](#35-what-it-cannot-do)
+- [4. Editors](#4-editors)
+- [5. Microsoft's debugger](#5-microsofts-debugger)
+- [6. Testing](#6-testing)
+- [7. A debugger under the JIT](#7-a-debugger-under-the-jit)
+  - [7.1 Stopping](#71-stopping)
+  - [7.2 Frames and values](#72-frames-and-values)
+  - [7.3 Expressions in Goose](#73-expressions-in-goose)
+  - [7.4 Built programs and threads](#74-built-programs-and-threads)
+  - [7.5 What it cannot do, and what it costs to keep](#75-what-it-cannot-do-and-what-it-costs-to-keep)
+- [8. The two designs compared](#8-the-two-designs-compared)
+- [9. Order of work](#9-order-of-work)
+- [10. Open questions](#10-open-questions)
+- [What was considered and not chosen](#what-was-considered-and-not-chosen)
 - [References](#references)
 
 </details>
 
-Research note, November 2026. Nothing here is on master. The question was
-how a Goose program should be debugged in VS Code and in other editors,
-given that the compiler emits C: by default a debugger shows that C, with
-C names and C types. Three options are compared. Option A gives the C
-compilers' debug information Goose's source lines and names, and leaves
-the debugging to the native debuggers that already speak the Debug Adapter
-Protocol, with visualizers inside them for Goose values. Option B builds a
-debugger into the compiler, `goose dap`, which runs the program itself and
-shows it in Goose terms. Option C, which a prototype on a fork implements,
-is also a `goose dap`, but one that stands in front of LLDB's adapter: LLDB
-runs the program, and the compiler's adapter turns what LLDB reports into
-Goose. Section 3 is A, section 5 is B, section 6 is C, section 7 compares
-them, section 8 gives the recommendation and the order to build it in.
+A Goose program compiles to C, so any C debugger can run it. `goose build -g`
+makes such a debugger show Goose source lines, and writes a map with the Goose
+names and types that C debug information lacks. What the compiler does not have
+is a debugger interface of its own that uses the map: Goose names, scopes and
+values in an editor come from tools outside this repository. This note is about
+bringing that into the compiler, what the map still has to say for it, and
+whether programs should also be debuggable without a C toolchain. How to debug
+a program today is in [debugger.md](../debugger.md).
 
-## 0. Summary
+## What there is today
 
-**Option C** is recommended. `#line` directives map the generated C back to
-Goose lines in every C compiler's debug information (PDB or DWARF), which
-every option needs. `goose build --debug` writes a map of each function's
-locals and each type's representation, and `goose dap` speaks DAP to the
-editor while driving `lldb-dap` underneath: LLDB does breakpoints,
-stepping, threads and unwinding, and the adapter reads values out of
-memory by their Goose types, names frames and locals as the source does,
-steps past the compiler's code and stops on failed checks. The Goose
-knowledge is in one place, in the compiler, changing with the code
-generator and tested by the suite, and every editor with a DAP client runs
-the same command. It depends on how `lldb-dap` behaves, not only on the
-protocol, and leaves out Microsoft's debugger.
+* **`goose build -g`** ([debugger.md §1](../debugger.md#1-what--g-does)) puts
+  a `#line` before every line of a function's C, so that breakpoints, stepping
+  and the call stack are in the `.goose` files under every native debugger. It
+  declares every C local at the top of its function, turns the Goose inliner
+  off unless an `-O` is given, and keeps the length of a resizable array
+  written as it changes. Beside the C it writes `<stem>.debug.json`: each
+  function's C and Goose names, its locals with their Goose types and line
+  ranges, the globals, and the fields and variants of the program's types. The
+  format is at the top of `src/codegen_debugmap.h`. The C without `-g` is not
+  affected.
+* **Goose support in debuggers** is in a separate project,
+  [goose-debugger](https://github.com/SorinS/goose-debugger), whose tools read
+  the map: a Python module for LLDB and one for gdb, natvis files for Visual
+  Studio and cdb, and `goose-dap`, an adapter that runs `lldb-dap` and turns
+  what it reports into Goose
+  ([debugger.md §2 and §3](../debugger.md#2-on-the-command-line)). An IntelliJ
+  plugin uses it.
+* **`goose run -g`** prints the Goose functions that led to a failed check, an
+  `abort` or a crash, each with its line
+  ([jit_backend.md](jit_backend.md) (backtraces)). A program run by the JIT
+  cannot be stepped.
+* **The VS Code extension** has a `goose` debug type that runs the program with
+  the JIT and does not debug it.
 
-**Option A** puts the Goose knowledge into the debuggers instead: a natvis
-file generated per program for Microsoft's debugger and an LLDB module for
-the rest, interpreting the same kind of description, with the generated C
-reshaped under `--debug` so that a C debugger reads it well. It keeps
-Visual Studio and `cppvsdbg`, but it has two interpreters of the
-description, shows C names and C expressions, and needs configuration in
-each editor. Its natvis half stays worth having if Visual Studio users ask.
+Without the map's help, a debugger shows the C representation. A Goose
+variable has a suffix (`total_g`) and stands among the compiler's temporaries.
+A fixed-size ADT is a tag and a union, and a slice a pointer and a length,
+which read reasonably. A resizable array is a `gs_rhdr`, a byte pointer and a
+length with no trace of the element type. Variable-mode values, varints,
+relative references, fat references and root structs are bytes or integers that
+only code can decode.
 
-**Option B**, a DAP server in the compiler driving the program through
-hooks the code generator inserts, is the only way to debug under the JIT
-and the only way to get Goose-syntax watch expressions with calls. It
-costs a debugger's worth of code (stopping, stepping, frames, a value
-printer, an expression compiler, a protocol server), it cannot see into C,
-and it cannot debug programs with threads under the JIT. It is the option
-to revisit if debugging without a C toolchain turns out to matter to many
-users, and C's map, value printer and tests carry over to it.
+Two properties of `-g` constrain what is built on it:
 
-**The JIT** gets no interactive debugger under A or C. What it can get
-cheaply is a stack trace in Goose lines when a program crashes, from
-TinyCC's own backtracer (section 4).
+* **Scopes come from the map alone.** A debugger puts a breakpoint location in
+  every C block that a line's code passes through. With all locals at the top
+  of the function, a Goose line stops once, but the C's own debug information
+  then has every local in scope everywhere.
+* **The map has readers outside this repository.** It carries a version
+  number, and a change to it has to keep the external tools working or raise
+  that number.
 
-## 1. What a debugger sees today
-
-`goose build --debug` compiles the C with `/Od /Zi` or `-O0 -g`
-(`src/build.h`) and turns on the overflow, range and tag checks. On master
-that is all the support there is. The VS Code extension contributes a `goose`
-debug type, but it only runs the program with the JIT in a task
-(`noDebug`) and refuses `attach`.
-
-The C that `goose -o shapes.c samples/05_shapes.goose` writes shows what a
-C debugger has to work with:
-
-* **No line mapping.** There is no `#line`, so breakpoints and steps are
-  in `shapes.c`, and a `.goose` file cannot take a breakpoint.
-* **The Goose inliner still runs.** `--debug` leaves the Goose compiler at
-  its default `-O2` (`src/main.cpp`), so a call stack can miss functions
-  that were inlined into their callers before the C was written.
-* **Every local is declared at the top of its function.** `main_g` starts
-  with at least 90 declarations, 70 of them compiler temporaries `t0`,
-  `t1`, ... A Goose variable keeps its name with a suffix (`total_g`), and
-  shadowed ones become `s_g`, `s_g_2`, `s_g_3`, all visible at once.
-  Functions are named likewise (`area_g_2` is one of the `area` case
-  functions).
-* **Fixed ADTs and slices read reasonably.** A tag and a union of the
-  variants' payloads, and a typed pointer with a length:
-
-  ```c
-  struct Shape_g {
-      uint8_t tag;
-      union {
-          Shape_g_Circle_p v_Circle_g;
-          Shape_g_Rect_p v_Rect_g;
-          Shape_g_Tri_p v_Tri_g;
-      } u;
-  };
-  typedef struct { uint8_t *data; int64_t len; } sl_u8;
-  ```
-
-  The debugger shows the tag as a number and every union member, and a
-  slice as a pointer to its first element.
-* **Resizables have lost their element type.** Every resizable array's
-  header is the same `gs_rhdr { uint8_t *base; int64_t len; }`, so nothing
-  in the debug information says that `shapes_g` holds `Shape_g` values. No
-  visualizer can show its elements. This is the one representation that
-  blocks Option A's visualizers; A fixes it in the C (section 3.2), and C
-  by naming the element type in its map (section 6.2).
-* **The rest is bytes.** Variable-mode ADT values and arrays of them
-  (`r_Shape_g_vm` is a `uint8_t *`), varints, self-relative and
-  pool-relative references (integers), fat references (`gs_rref`, a header
-  pointer and a stack) and root structs (a descriptor of field references)
-  all need code to decode.
-
-## 2. What is wanted
+## 1. What is wanted
 
 From the user's side:
 
-1. Breakpoints and stepping in `.goose` files, in the standard library's
-   files too.
+1. Breakpoints and stepping in `.goose` files, the standard library's
+   included.
 2. A call stack of Goose functions.
-3. Locals by their Goose names, only those in scope.
-4. Values as Goose values: an array's elements, the active variant of an
-   ADT, text as text, a reference followed to what it refers to.
+3. Locals by their Goose names, and only those in scope.
+4. Values as Goose values: an array's elements, the active variant of an ADT,
+   text as text, a reference followed to what it refers to.
 5. Watch and console expressions.
-6. VS Code first, then the editors `docs/editors.md` covers (Neovim,
-   Helix, Emacs), on Windows, Linux and macOS.
+6. VS Code first, then the editors that [editors.md](../editors.md) covers, on
+   Windows, Linux and macOS.
 7. A stop at a runtime error (a failed check, `abort`) or a crash, with the
    frames intact.
 
-From the project's side: few moving parts, and little to keep in step as
-the language and its representations change. Each part should be tested
-by the suite, so that a codegen change that breaks debugging fails a test.
+From the project's side: few moving parts, little to keep in step as the
+language and its representations change, and each part tested by the suite, so
+that a change to the code generator that breaks debugging fails a test.
 
-## 3. Option A: native debug information, existing debuggers
+`-g` alone gives the first, and the second with C names. The external tools add
+the others to different degrees. They are maintained separately, though, and no
+test here fails when a change to the code generator breaks them. When `-g` was
+merged, the maintainer's position was that debugger support should in the end
+live in the main repository, and that the external project serves until then
+([goose#396](https://github.com/aardappel/goose/pull/396)).
 
-The Debug Adapter Protocol is how an editor talks to a debugger; the
-debugger still has to exist. Native debuggers for C already speak it:
-Microsoft's (`cppvsdbg`, through the C/C++ extension), LLDB's `lldb-dap`
-(shipped with LLVM) and CodeLLDB, and GDB, which has had a DAP interpreter
-since version 14. They already do breakpoints, stepping, threads, attach,
-core dumps and data breakpoints, for every C compiler Goose builds with.
-Option A makes the C they see carry Goose's lines, names and types, and
-writes nothing that speaks DAP.
+## 2. What `-g` should still write
 
-### 3.1 Source lines: `#line`
+Every reader of the map gains from these, whichever debugger interface is
+built.
 
-The code generator writes `#line N "path.goose"` before the C of each Goose
-statement, with the statement's `Line` (which already carries the file and
-line, `src/ast.h`). MSVC puts it in the PDB's line table and gcc and clang
-in DWARF's, so every native debugger then sets breakpoints in, steps
-through, and shows the call stack in, `.goose` files. TinyCC's line
-information follows `#line` too, which section 4 relies on.
+### 2.1 Exact scopes
 
-* A statement that becomes several C statements is one step, since the
-  debugger steps by line.
-* The column is lost: two Goose statements on one line are one step.
-* Every C line after the first `#line` belongs to some Goose line. Helpers
-  generated per type (`gs_size_Shape_g_vm`) take the line of the type's
-  declaration, so stepping into one lands on the enum; everything with no
-  Goose line goes before the first `#line`, where it keeps its C lines.
-* Paths are absolute, so the debugger needs no source map.
-* Standard library functions get their own files' lines. Stepping into
-  them is what a user asks for with "step in", and it shows the library's
-  source rather than C.
+A local's `end` line is the last line of the innermost block around its
+declaration. For several constructs the compiler records an outer block
+instead:
 
-Runtime functions (`gs_*`) have no Goose source. Debuggers can be told to
-step over them: LLDB's `target.process.thread.step-avoid-regexp`, and
-Visual Studio's Just My Code rules for native code (`.natjmc`), whose
-effect under `cppvsdbg` is still to be checked.
+```goose
+fn main() {
+    var n = f(1);
+    while n < 100 {
+        let b = f(n);     // "end" is the end of main
+        n += b;
+    }
+    for i in 3 {          // so is i's
+        let c = f(i);     // and c's
+        n += c;
+    }
+}
+```
 
-`--debug` should also imply the Goose compiler's `-O0`, so that the stack
-the debugger shows is the one the source describes. `-O1` and `-O2` with
-`--debug` stay available for debugging what the inliner did.
+The same goes for the binders of a `match`, whose range is the whole match and
+what follows it, so a view of the locals in one arm shows the other arms'
+binders with whatever bytes their variables hold. The code generator keeps a
+stack of block ends (`blockends`, `src/codegen.h`), to which the bodies of
+loops and the arms of a `match` do not add theirs as other blocks do. They
+have to, and the binders have to be charged to the body they belong to.
 
-### 3.2 Keeping the C close to the source
+Line ranges stay approximate even then. Two declarations of one name on one
+line, and the copies of a `const for` body, share their lines. If that turns
+out to matter, the map can carry byte offsets of the statements, or number the
+statements as section 7.1 does.
 
-Under `--debug` only, the code generator changes the shape of what it
-writes, never what it does:
+### 2.2 The bodies of `par for`
 
-* **Typed resizable headers.** One header type per element type,
-  `struct gs_rhdr_Shape_g { Shape_g *base; int64_t len; }`, laid out like
-  `gs_rhdr`, so the runtime functions that take a `gs_rhdr *` take it by a
-  cast. With this, a resizable shows its elements the way a slice does.
-* **Every struct has a tag.** `typedef struct sl_u8 { ... } sl_u8;`, so
-  that natvis, GDB and LLDB all have the same name to match.
-* **Temporaries out of the way.** The compiler's temporaries become fields
-  of one local struct, `gs_tmp`, which a Locals view shows as one
-  collapsed entry. At `-O0` this costs nothing: every local lives in memory
-  anyway.
-* **Locals in C blocks** where the Goose scopes allow it, so a shadowed
-  variable leaves the Locals view when its Goose scope ends. Whether the
-  code generator can declare locals where their scopes begin, rather than
-  at the top, is an open question (section 9).
-* Possibly **no `_g` suffix** on locals whose names cannot collide with a
-  C keyword or a runtime name, so that a C watch expression of a plain
-  variable reads like Goose.
+The body of a `par for` becomes a C function of its own (`main_par_g` for one
+in `main`), which every thread calls with a range of iterations. The map does
+not list that function. Its frame therefore has no Goose name, and the loop's
+variable and the locals of its body appear nowhere, neither under it nor under
+the function that contains the loop. Inside the body, a variable that the loop
+reduces into is a pointer to the chunk's own copy.
 
-These are code generator changes, and the suite tests them: a debug build
-of every fixture must still produce the expected output.
+The map should list the function under the containing function's name, with the
+body's locals, and mark the captured and reduced variables as pointers to
+follow.
 
-### 3.3 Showing Goose values
+### 2.3 Constants
 
-The code generator knows how every Goose type is represented, because it
-chose the representation. Under `--debug` it writes that down, beside the
-executable, as a description: per C type, the Goose type it represents and
-which kind of representation it is, with the kind's facts (a slice's or
-resizable's element type, an ADT's variant names by tag and the union
-member each one's payload is in, a relative reference's width, target type
-and pool, a variable-mode value's layout, a root struct's fields). The
-visualizers interpret that description. They contain one piece of code per
-*kind* of representation, and none per type.
+A `let` whose value the compiler knows, such as `let k = 1;`, is folded into
+its uses even at `-O0`. It has no C variable and no entry in the map, and its
+line has no code, so a breakpoint there moves to the next statement. Two
+remedies are possible: keep such variables under `-g`, which the prototype
+described in section 3 does, or list them in the map with their values, which
+leaves the generated code alone but gives the line no code to stop at.
 
-**Microsoft's debugger** reads natvis, which matches C type names exactly
-(its wildcards are for C++ template arguments), so the compiler generates
-the natvis for each program from the description. For an ADT:
+### 2.4 Coroutines
+
+A coroutine's body is one C function, which each `resume` calls and which
+returns at the next `yield`. While it runs, it is an ordinary frame above its
+resumer, and its locals are C locals that it loads from the frame value on
+entry. Two things are missing:
+
+* The map lists variables that the compiler made (`frame#`, `resumed#`,
+  `for#i`, `for#end`) among the function's locals, and a reader has to know to
+  drop them. A `#` in the name, which no Goose name can contain, identifies
+  them today. A flag would say so directly.
+* A suspended coroutine is a struct value whose state holds the saved locals
+  and a tag. The map gives the state's fields, but not which `yield` a tag
+  stands for. With the line for each tag, a debugger could show where a
+  suspended coroutine is, which is most of what a user looking at a scheduler's
+  list of coroutines wants to know.
+
+### 2.5 The layout of values
+
+The map gives Goose types, and C names for fields. It says nothing about
+representation: that a resizable's length lies 8 bytes after its base, how a
+variable-mode value is laid out, how wide a relative reference is and what it
+is relative to, or where a queue node's payload starts. Every reader repeats
+those facts from its own knowledge of the code generator, and a change to any
+of them breaks the readers without a sign.
+
+The map should carry each type's kind of representation with every offset and
+size that decoding it needs. The kinds are integers (with signedness, or
+varint), floats, bools, structs with their pads, ADTs with their tag's size,
+slices, arrays (fixed, limited, variable or resizable), and references
+(optional, fat, self-relative or pool-relative). To keep the C compiler the
+authority on layout, the offsets can come from a table of `offsetof` and
+`sizeof` values compiled into the `-g` build, which the reader loads once at
+launch, rather than from the Goose compiler working out the C layout a second
+time.
+
+### 2.6 Columns and size
+
+* gcc and clang record a column for each line of debug information, and the
+  column is that of the generated C. LLDB prints `area.goose:2:31` for a line
+  that has 18 characters, and an editor that highlights the column marks the
+  wrong place. `-gno-column-info` leaves the columns out.
+* Every `#line` repeats the absolute path of its file, 36,000 times in the C of
+  `test/goose_in_goose`, which grows from 1.3 MB to 3.3 MB in a checkout with a
+  short path. A `#line N` without a name keeps the current file, so the name is
+  needed only where the file changes and after the reset at the end of a
+  function. Some directives are also followed directly by another and have no
+  effect.
+
+## 3. `goose dap`: an adapter in the compiler
+
+The recommended debugger interface is a command of the compiler that speaks the
+Debug Adapter Protocol (DAP) to the editor and drives LLDB's own adapter,
+`lldb-dap`, underneath. LLDB places breakpoints, runs, steps, unwinds and reads
+memory. The compiler's adapter turns what LLDB reports into Goose. Two
+implementations of the idea exist:
+
+* the external `goose-dap`, in Python, which reads today's map;
+* a prototype inside the compiler on a fork (`pdoane/goose`, branch
+  `dap-prototype`), about 1,400 lines of C++ (`src/dap.h`), with a map of its
+  own that includes the kinds of representation. The details below come from
+  reading that prototype, not from running it. It predates `-g`, and its line
+  mapping and map would be replaced by the ones on master.
+
+### 3.1 Shape
+
+`goose dap` would speak DAP on stdin and stdout, like `goose lsp`, and start
+`lldb-dap` as a child process that it speaks DAP to in turn. DAP frames its
+messages with `Content-Length` as the language server's protocol does, so the
+transport (`src/lsp_rpc.h`) carries over.
+
+A launch whose program is a `.goose` file runs `goose build -g` on it and
+launches the executable. The adapter answers `stackTrace`, `scopes`,
+`variables`, `threads`, `evaluate` and `exceptionInfo` itself, adds to
+`setFunctionBreakpoints`, and looks at every stop before the editor sees it.
+Every other request and event passes through unchanged. It finds `lldb-dap`
+through an option, an environment variable, `xcrun` on macOS, or `PATH`.
+
+The Goose knowledge is then in one place, in the compiler, changing together
+with the code generator, and every editor with a DAP client runs the same
+command.
+
+### 3.2 What it shows
+
+* **Call stacks** of Goose functions by their Goose names. Frames of functions
+  the map does not know (the runtime, C) are left out.
+* **Locals** by their Goose names: the parameters, and the locals declared
+  before the stopped line whose range has not ended. An inner one hides an
+  outer one of the same name, and temporaries never appear. Globals and queues
+  are scopes of their own.
+* **Values** read by type, from memory the adapter asks `lldb-dap` for in 4 KB
+  pages and caches until the program continues: text as text, ADTs as
+  `Note.Count {n: 300}`, variable-mode arrays walked, varints decoded,
+  self-relative references followed, pool-relative ones shown as their offset.
+  A value's one-line form is read 4 levels deep and 64 elements long, and the
+  rest when the editor expands it, which also stops a cycle of references.
+* **Threads** named by the Goose function they run, with their line and what
+  they wait on (`qget`, `thread_wait`).
+* **Stepping** that lands outside the program's `.goose` files, in generated C
+  or in the standard library, steps on. A breakpoint that lands in a function's
+  prologue steps into its first line. While a `return … from` is unwinding, a
+  step carries on until it lands.
+* **Failed checks** stop as an exception, through a function breakpoint on the
+  runtime's `gs_fail` that the adapter always sets, with the check's message
+  and the failing Goose line.
+
+### 3.3 What it depends on
+
+Much of what the prototype relies on is how `lldb-dap` behaves rather than what
+the protocol says:
+
+* It parses `lldb-dap`'s text for values: a `uint8_t` rendered as a character
+  literal, the `0x` in a pointer's rendering, the quoted bytes of a failure
+  message.
+* It asks for the threads twice after a stop, since `lldb-dap`'s first answer
+  can hold only the stopped thread.
+* It replaces `lldb-dap`'s scope references, which are the same for every
+  frame.
+* It finds each local's address by having LLDB evaluate `&x_g`, a C
+  expression, once per local per stop, and a frame object's size by evaluating
+  `sizeof`.
+
+The last one can go. On Linux, `lldb-dap` 20 gives every local of a `-g` build
+a `memoryReference` in its answer to `variables`, scalars and structs alike,
+which is the local's address, and it supports `readMemory`. With the layout in
+the map (section 2.5), the adapter then needs no text of `lldb-dap`'s except
+the failure message.
+
+What is left depends on the version of `lldb-dap`, so the adapter needs a
+stated range of versions and a test against each end of it.
+
+**On Windows** the dependency is less settled. `lldb-dap` would read an MSVC
+build's PDB, or that of a clang-cl build, and whether LLDB's PDB support is good
+enough for C (locals, unions, packed structs) has not been tried. Nor can the
+adapter count on finding a working `lldb-dap` there: the LLVM component of
+Visual Studio 2026 includes `lldb.exe` and `lldb-dap.exe`, but neither starts,
+because `liblldb.dll` and the Python library that LLDB needs are not included.
+A user would have to install LLVM's own release. The prototype also assumes `/`
+in paths and does not appear to have been run on Windows.
+
+### 3.4 The console
+
+The prototype's console evaluates a small Goose expression language over the
+program's memory: names in scope, fields, indexing, `.len`, arithmetic with
+Goose's Euclidean `%`, comparisons, `&&` and `||`. It cannot call functions, and
+its parser is its own, so it does not follow the language as the language
+changes. The external `goose-dap` instead rewrites the Goose names in an
+expression to C names and lets LLDB evaluate C.
+
+The better version uses the compiler's front end: the text is parsed and
+checked as a Goose expression in the scope of the stopped line, and the checked
+tree is evaluated over memory. The language server already resolves names at a
+position, so most of the lookup exists. Calls would still be out of reach, as
+that needs code compiled into the stopped process (section 7.3).
+
+### 3.5 What it cannot do
+
+* **Debug under the JIT.** A native debugger would attach to the `goose`
+  process, and the program's code in it has no debug information that any
+  debugger loads. Windows debuggers read PDBs, which TinyCC cannot write. GDB
+  and LLDB have a JIT interface, to which a JIT registers an object file with
+  its debug information in memory, but TinyCC does not implement it, and it
+  would need an ELF object with DWARF for every run. So a debug launch always
+  builds an executable, which needs a C compiler.
+* **Show C frames.** They are left out of the call stack, so a stop in extern
+  code shows only the Goose frames above it, although LLDB has the rest.
+* **Avoid the round trips.** Every value comes from `lldb-dap`, cached by page
+  for the stop. How that feels with large frames or many threads has not been
+  measured.
+* **Use Microsoft's debugger**, whose license permits it only in Microsoft's
+  own editors (section 5).
+
+## 4. Editors
+
+**VS Code** needs two changes in the extension:
+
+* `"breakpoints": [{ "language": "goose" }]` in the `contributes` of its
+  `package.json`. Without it, VS Code refuses a breakpoint in a `.goose` file
+  unless the user sets `debug.allowBreakpointsEverywhere`. This is useful by
+  itself, since the *LLDB DAP* extension can already debug a `-g` build.
+* The `goose` debug type keeps running the JIT for a launch with `noDebug`. For
+  a debug launch, it starts `goose dap` as its adapter executable. Building
+  through a task first puts build errors in the Problems view.
+
+F5 runs the program with the JIT while a Goose file is being edited, unless
+`goose.useRunKeybindings` is off. With a debugger, F5 has to start it and
+Ctrl+F5 has to run without debugging, as in other languages.
+
+**Other editors** launch a DAP adapter by its command: nvim-dap, Emacs's dape,
+Helix and Zed. [editors.md](../editors.md) would get a snippet for each, as it
+has for the language server. Until `goose dap` exists, a snippet can start the
+external adapter, and [debugger.md §3](../debugger.md#3-in-an-editor) still
+lists the one for Neovim as missing.
+
+## 5. Microsoft's debugger
+
+Visual Studio, cdb and VS Code's `cppvsdbg` show values through natvis files,
+which match C type names exactly (their wildcards are for C++ template
+arguments). A natvis file is therefore generated per program, and the external
+project does so from the map. For an ADT it looks like this:
 
 ```xml
 <Type Name="Shape_g">
   <DisplayString Condition="tag == 0">Circle {u.v_Circle_g}</DisplayString>
   <DisplayString Condition="tag == 1">Rect {u.v_Rect_g}</DisplayString>
-  <DisplayString Condition="tag == 2">Tri {u.v_Tri_g}</DisplayString>
-  <DisplayString Condition="tag == 3">Dot</DisplayString>
+  <DisplayString Condition="tag == 2">Dot</DisplayString>
   <Expand>
     <ExpandedItem Condition="tag == 0">u.v_Circle_g</ExpandedItem>
     <ExpandedItem Condition="tag == 1">u.v_Rect_g</ExpandedItem>
-    <ExpandedItem Condition="tag == 2">u.v_Tri_g</ExpandedItem>
   </Expand>
 </Type>
 ```
 
-Slices and resizables are `ArrayItems` over the data pointer and length,
-text is a length-limited UTF-8 string, and a relative reference is pointer
-arithmetic and a cast (a pool's base is a global, which natvis expressions
-can name). Walking an array of variable-mode values needs natvis's
-`CustomListItems` loop, which can do it, awkwardly. The linker's
-`/NATVIS:` option embeds the file in the PDB, so Visual Studio and VS
-Code's `cppvsdbg` find it with no configuration.
+The compiler could write the file itself under `-g` and embed it in the PDB with
+the linker's `/NATVIS:` option. Visual Studio and `cppvsdbg` would then find it
+with no configuration. Slices are `ArrayItems` over the data pointer and length,
+text a length-limited UTF-8 string, and a relative reference pointer arithmetic
+and a cast. Walking an array of variable-mode values needs natvis's
+`CustomListItems` loop, which can do it, awkwardly.
 
-**LLDB** gets one Python module, `goose_lldb.py`, kept in the repository
-and the same for every program. LLDB matches formatters by regular
-expression on type names (`type summary add -x`, `type synthetic add -x`),
-so the module registers one formatter per kind and looks the type up in
-the program's description. Python makes the awkward cases easy: a varint
-is a loop, an array of variable-mode values is a walk with a limit.
-LLDB reads DWARF on all three platforms and PDBs on Windows, so this one
-module serves every editor on every platform; the natvis adds Microsoft's
-debugger where that is used.
+One representation is out of reach: a resizable array's header is the same
+`gs_rhdr` for every element type, and natvis sees only that C type. The code
+generator would have to write one header type per element type under `-g`, laid
+out alike and cast where the runtime takes a `gs_rhdr *`.
 
-**GDB** has its own Python API. The decoding can be shared with the LLDB
-module behind a thin layer per debugger; GDB's front end can wait until
-someone asks for it, since `lldb-dap` debugs gcc's output as well. GDB
-loads a script named in an object's `.debug_gdb_scripts` section, as
-Rust's standard library does, so it would need no configuration. LLDB has
-no equivalent outside macOS dSYM bundles; the launch configuration imports
-the module.
+What natvis cannot give is Goose names, scopes and expressions, so this is an
+addition for users of Visual Studio, not an alternative to `goose dap`. The
+license of Microsoft's debugger covers only Visual Studio and VS Code as
+Microsoft builds it, which rules it out behind an adapter for other editors.
 
-When the language changes, a type built from existing kinds needs nothing.
-A new kind of representation needs a description kind, a natvis template
-and a Python class: three small pieces in three places, generated from or
-driven by one description that the code generator writes.
+## 6. Testing
 
-### 3.4 Editors
+Today `test/line_directives.py` generates the C of every fixture with `-g` and
+checks that no runtime function is charged to a Goose line and that every
+function in the map is in the C. `test/run_backtraces.py` checks the backtraces
+of `goose run -g`. Missing are:
 
-In VS Code the extension changes in two places:
+* a run of the fixtures built with `-g`, as they are run with `--debug`. The
+  C has a different shape, and only a couple of fixtures are built and run that
+  way (`test/split_build.py`);
+* a map compared with an expected one for a fixture or two, since tools outside
+  the repository read it;
+* a session per kind of representation. For `goose dap`, the suite can drive the
+  adapter from Python as it drives the language server
+  (`test/lsp_protocol.py`), setting a breakpoint by Goose line and comparing the
+  stack, the locals and the values with expected text. The prototype has such a
+  test (`test/dap_protocol.py`). It runs wherever `lldb-dap` is installed and is
+  skipped elsewhere.
 
-* `"breakpoints": [{ "language": "goose" }]` in `package.json`'s
-  `contributes`. Without it VS Code does not let anyone set a breakpoint in
-  a `.goose` file (short of `debug.allowBreakpointsEverywhere`).
-* The `goose` debug type (`vscode/src/extension.js`, where it resolves a
-  launch) keeps running the JIT task for `noDebug`. For a debug launch it
-  runs `goose build --debug` as a task, so build errors land in the
-  Problems view, then starts the native session with
-  `vscode.debug.startDebugging` and ends the `goose` one. The native
-  configuration is `cppvsdbg` for an MSVC or clang-cl build when the C/C++
-  extension is installed, and otherwise `lldb-dap` or CodeLLDB with
-  `command script import goose_lldb.py` in its initial commands. A launch
-  with neither installed says which extension to install.
+A change of representation that breaks the adapter then fails a test instead of
+a user's session.
 
-Microsoft's debugger is licensed for Microsoft's own editors only (VS Code
-as Microsoft builds it, and Visual Studio), so VSCodium, Cursor and every
-other editor use LLDB on Windows too. Other editors need no Goose code:
-nvim-dap, Emacs's dape, Helix's DAP support and Zed all launch `lldb-dap`
-with a program and initial commands, and `docs/editors.md` gets a snippet
-for each, the way it has one for the language server. Visual Studio itself
-opens the executable with its PDB, natvis included, with no extension at
-all.
+## 7. A debugger under the JIT
 
-### 3.5 Testing
+On Windows, `goose run` needs no C compiler and no debugger, and `goose dap` in
+front of LLDB needs both. The one design that removes the need is a debugger in
+the compiler itself: `goose dap` runs the program in its own process through the
+JIT, and the generated C calls into the debugger. It would also be the only way
+to have watch expressions in Goose with calls. It costs a debugger's worth of
+code. It is worth another look if many users debug without a C toolchain, or if
+such expressions turn out to matter.
 
-A fixture per kind of representation, built with `--debug`, and a script
-that runs the debugger in batch mode, sets a breakpoint by Goose line,
-prints the locals and the stack, and compares them with expected text:
+The compile already has a thread of its own and the program the main thread. The
+protocol server would be a third.
 
-```bash
-lldb -b -o "command script import goose_lldb.py" -o "b shapes.goose:120" \
-     -o run -o "frame variable" -o bt ./shapes
-```
+### 7.1 Stopping
 
-On Windows, `cdb` does the same for Microsoft's debugger, with `.nvload`
-and `dx`. The tests run where a debugger is installed and are skipped
-elsewhere, as the native-package fixtures are. A representation change that
-breaks a visualizer then fails a test instead of a user's session.
-
-### 3.6 What it cannot do
-
-* **Watch expressions are C.** The debugger evaluates
-  `s_g.u.v_Circle_g.r_g`, not `s.r`, and cannot call a Goose function by
-  its Goose name. Visualizers change how values look, not what can be
-  typed.
-* **No debugging under the JIT** (section 4), and a debug session needs a
-  C compiler and a debugger installed. On Windows, `goose run` needs
-  neither.
-* **Scopes are approximate.** Grouping temporaries and declaring locals in
-  blocks hides most of the C; what remains shows.
-* **Values look different in different debuggers**, because natvis and
-  Python are two implementations of the same description.
-
-## 4. The JIT
-
-Under A and C the JIT gets no interactive debugging. A native debugger
-would attach to the `goose` process, and the program's code in it has no
-debug information any debugger loads:
-
-* Windows debuggers read PDBs, which TinyCC cannot write.
-* GDB and LLDB have a JIT interface: the JIT builds an object file in
-  memory, with its debug information, and registers it through
-  `__jit_debug_register_code`. TinyCC does not implement it, and it would
-  need an ELF object with DWARF for every run. Neither Windows debugger
-  would load one.
-
-So a debug launch builds an executable, and "run" stays the JIT. What the
-JIT gets is a Goose stack trace when a program fails. TinyCC has a
-backtracer of its own (`tccrun.c`, and `tcc_set_backtrace_func` in
-`libtcc.h`) that maps the faulting address and its callers to file and
-line through the in-memory line information, which with `#line` names
-`.goose` lines. `goose run -g` uses it for crashes and for the runtime's
-aborts ([jit_backend.md](jit_backend.md#backtraces-and-bounds-checking)).
-`cmake/libtcc.cmake` keeps bounds checking off, because its support
-objects need the full Windows SDK headers. Backtraces link none of
-TinyCC's support objects into an in-memory program: the backtracer is in
-`tccrun.c`, which the host compiler builds with the SDK at hand. On Windows
-the runtime's own fault handling (it commits stack pages on a fault) runs
-in front of TinyCC's.
-
-## 5. Option B: `goose dap`, a debugger in the compiler
-
-### 5.1 Shape
-
-`goose dap` would be a command beside `goose lsp`, speaking DAP on stdin
-and stdout. DAP's base protocol is the same Content-Length framing as
-LSP's, so the language server's transport (`src/lsp_rpc.h`: the reader
-thread and the JSON writer) carries over. The requests are fewer than the
-language server's: launch, setBreakpoints, configurationDone, threads,
-stackTrace, scopes, variables, continue, next, stepIn, stepOut, pause,
-evaluate, setVariable, disconnect, and the stopped, output and exited
-events.
-
-The program runs in the compiler's process through the JIT, as `goose run`
-does. The compile already has a thread of its own and the program the main
-thread; the protocol server would be a third. Every editor with a DAP
-client gets the same debugger, and nothing outside `goose` is needed.
-
-### 5.2 Stopping: statement sites
-
-The code generator numbers every place a stop can happen (each statement,
-and each loop's back edge) and emits a check there:
+The code generator numbers every place a stop can happen (each statement, and
+each loop's back edge) and emits a check there:
 
 ```c
 GS_DBG_SITE(17);    // if (gs_dbg_armed) gs_dbg_stop(17, &gs_f);
 total_g = 0.0;
 ```
 
-A site table records each site's file, line, column, function and the
-locals in scope there. `gs_dbg_armed` is set whenever any breakpoint,
-step or pause is pending, and `gs_dbg_stop` checks the site against them
-and, to stop, blocks the program's thread until the protocol server says
-to go on. A breakpoint marks the sites on its line. Stepping compares the
-depth of the frame stack (5.3): over stops at the next site at the same
-depth or shallower, in at the next site, out at the next shallower one. A
-pause sets `gs_dbg_armed` from the server's thread. Since a site knows its
-column, stepping can go statement by statement within a line, which A and
-C cannot.
+A site table records each site's file, line, column, function and the locals in
+scope there. `gs_dbg_armed` is set whenever a breakpoint, step or pause is
+pending, and `gs_dbg_stop` compares the site with them. To stop, it blocks the
+program's thread until the protocol server says to go on. A breakpoint marks the
+sites on its line. Stepping compares the depth of the frame stack: over stops at
+the next site at the same depth or shallower, in at the next site, out at the
+next shallower one. A pause sets `gs_dbg_armed` from the server's thread. Since
+a site knows its column, stepping can go statement by statement within a line,
+which LLDB cannot do.
 
-When nothing is set, a site costs a load and a branch not taken. Under
-TinyCC, which inlines nothing and keeps locals in memory, that adds less,
-relatively, than it would to optimized code. It has not been measured.
+When nothing is set, a site costs a load and a branch not taken. Under TinyCC,
+which inlines nothing and keeps locals in memory, that adds less, relatively,
+than it would to optimized code. It has not been measured.
 
-### 5.3 Frames and values
+### 7.2 Frames and values
 
-Each function links a frame record on entry and unlinks it on every exit:
-its function's descriptor, the caller's record, the current site, and the
-addresses of its locals. `return … from` propagates through ordinary
-returns (spec appendix C.3), so ordinary exits are all there are; an abort
-ends the program. Under TinyCC, whose locals live in memory anyway, taking
-their addresses costs nothing.
+Each function links a frame record on entry and unlinks it on every exit. The
+record holds the function's descriptor, the caller's record, the current site
+and the addresses of the function's locals. `return … from` propagates through
+ordinary returns ([spec C.3](../goose_spec.md#c3-calling-convention)), so
+ordinary exits are all there are, and an abort ends the program. Under TinyCC,
+whose locals live in memory anyway, taking their addresses costs nothing.
 
-Because the program shares the process, the debugger reads its memory
-directly, and the value printer is C++ in the compiler working from the
-compiler's own types: a resizable, a variable-mode array, a relative
-reference, a root struct or a pool is decoded by code that sits next to the
-code that chose its representation. To keep the C compiler the authority on
-layout (packed structs, frame objects, root descriptors), the code
-generator emits `offsetof` and `sizeof` tables for the types the debugger
-shows rather than the printer working the layout out again. Locals come
-from the site table, so the debugger shows exactly the Goose variables in
-scope, by their Goose names, and never a temporary.
+Because the program shares the process, the debugger reads its memory directly,
+and the value printer is C++ in the compiler working from the compiler's own
+types. Locals come from the site table, so the debugger shows exactly the Goose
+variables in scope and never a temporary. A failed check or an `abort` calls
+into the debugger before the runtime reports it, so the program stops on the
+failing line with its frames intact, and a crash in generated code reaches the
+runtime's fault handler, which can stop the same way.
 
-A failed check or an `abort` calls into the debugger before the runtime
-reports it, so the program stops on the failing line with its frames and
-locals intact. A crash in generated code reaches the runtime's fault
-handler, which can stop the same way.
+### 7.3 Expressions in Goose
 
-### 5.4 Expressions in Goose
+An `evaluate` request's text is parsed and checked in the scope of the site the
+program stopped at, compiled to C as a function that takes the frame record,
+compiled by TinyCC into the running process, and called on the stopped thread.
+Watch expressions are then Goose, function calls included, and mean what the
+same expression means in the program. The evaluation has to contain what the
+expression does: a check that fails in a watch must stop the evaluation and not
+the program, and the data stacks' tops must be restored afterwards.
 
-An `evaluate` request's text is parsed and type-checked in the scope of
-the site the program stopped at (the language server already resolves
-names at a position), compiled to C as a function that takes the frame
-record, compiled by TinyCC into the running process, and called on the
-stopped thread. Watch expressions are then Goose, function calls included,
-and they mean what the same expression means in the program. The
-evaluation has to contain what the expression does: a check that fails in
-a watch must stop the evaluation, not the program, and the data stacks'
-tops must be restored afterwards.
+### 7.4 Built programs and threads
 
-### 5.5 Built programs and threads
+A built executable runs in its own process, where the compiler is not. The
+design either stays limited to the JIT, or the debug runtime linked into the
+executable listens on a pipe and serves a small protocol of its own (read
+memory, mark sites, resume, list frames), as a `gdbserver` does. The expression
+compiler cannot load code into another process, so expressions there would be
+limited to what can be interpreted: names, fields and indexing.
 
-A built executable runs in its own process, where the compiler is not.
-Option B either stays JIT-only, or the debug runtime linked into a
-`--debug` executable listens on a pipe and serves a small protocol of its
-own (read memory, mark sites, resume, list frames) that `goose dap` drives:
-a `gdbserver` written for Goose. The printer stays in the compiler. The
-expression compiler cannot load code into another process, so expressions
-in a built program would be limited to what can be interpreted: names,
-fields, indexing.
+The JIT refuses programs that start threads, because TinyCC cannot place
+thread-local storage ([jit_backend.md](jit_backend.md) (threads)), so until that
+is solved no program with a worker can be debugged this way. With threads, each
+worker needs its own stack of frame records, and a pause has to stop every
+thread at its next site. A worker blocked in C (a queue, a read) reaches no
+site, and the debugger has to report it as running.
 
-The JIT refuses programs that start threads (TinyCC cannot place
-thread-local storage; [jit_backend.md](jit_backend.md#threads)), so
-JIT-only B cannot debug any program with a worker until that is solved.
-With threads, each worker needs its own frame stack, and "pause" has to
-stop every thread at its next site; a worker blocked in C (a queue, a
-read) reaches no site, and the debugger has to report it as running.
+### 7.5 What it cannot do, and what it costs to keep
 
-### 5.6 What it cannot do
-
-* **C is invisible.** Extern functions, packages' C and the runtime have
-  no sites and no frame records: no stepping into them, and a crash in one
-  shows only the Goose frames above it.
-* **No crash dumps, no attaching** to a process not started by `goose dap`,
+* **C is invisible.** Extern functions, packages' C and the runtime have no
+  sites and no frame records, so there is no stepping into them, and a crash in
+  one shows only the Goose frames above it.
+* **No crash dumps, no attaching** to a process that `goose dap` did not start,
   **no optimized builds** (the sites and frame records keep the program's
   shape), and **no data breakpoints** except by checking at every site.
-* **The program shares the debugger's process.** Goose code cannot write
-  outside its data, but C code can, and a stray write from it can corrupt
-  the debugger and the compiler's state, which the printer then reads.
-* Compiler work still needs a native debugger on the generated C, so
-  the `#line` and debug builds of A and C are needed anyway.
+* **The program shares the debugger's process.** Goose code cannot write outside
+  its data, but C code can, and a stray write from it can corrupt the debugger
+  and the compiler's state.
 
-### 5.7 What it costs to keep
+What has to be maintained is the placement of sites and scope tables for every
+construct that adds control flow (`match` arms, `guard`, `defer`, `return …
+from`, loops, inlined function values, coroutines, whose function is entered
+again at every `resume`), a printer for every representation written to survive
+memory that may be wrong, the machinery that stops, steps and pauses, and the
+containment of watch expressions. If built programs are covered, the pipe
+protocol and the stopping of threads come on top.
 
-* Site placement and scope tables for every construct that adds control
-  flow: `match` arms, `guard`, `defer`, `return … from`, loops, inlined
-  function values, and the coroutines proposed in
-  [coroutines.md](coroutines.md), whose frames are values that outlive the
-  calls that resume them and so would need frame records of a new kind.
-* A printer for every representation. It is one implementation, against
-  the compiler's own model, where A has a description and two
-  interpreters of it; but it is code that runs against memory that may be
-  wrong, and has to be written defensively.
-* The stop, step and pause machinery, and, if B covers built programs,
-  the pipe protocol and stopping threads.
-* The expression compiler's containment of aborts and stack tops.
-* The protocol across clients. DAP clients differ less than LSP clients,
-  but each has its quirks, as `docs/editors.md` records for the language
-  server.
+It tests well: the suite can drive it from Python and compare stops, stacks and
+values without any debugger installed.
 
-B tests well: like the language server, the suite can drive `goose dap`
-from Python (`test/lsp_protocol.py`'s client, with DAP messages) and
-compare stops, stacks and values without any debugger installed.
+## 8. The two designs compared
 
-## 6. Option C: `goose dap` in front of lldb-dap
+| | `goose dap` in front of `lldb-dap` | `goose dap` with a debugger of its own |
+|---|---|---|
+| Runs the program: breakpoints, steps, threads | `lldb-dap` | the compiler, through hooks in the generated C |
+| Needs a C compiler and a debugger | yes, and `lldb-dap` | no, under the JIT |
+| Programs with threads | yes | not under the JIT until it has thread-local storage |
+| Breakpoints and steps | by line, past the compiler's code and through `return … from` | by line and column |
+| Locals | by line range | exactly those in scope |
+| Values | the adapter interpreting the map | the compiler's own types |
+| Console | Goose expressions over memory, no calls | Goose, calls included |
+| C and extern frames | in LLDB, hidden from the stack | invisible |
+| Crash dumps and attach | LLDB can; the prototype does not ask it to | no |
+| Cost in the program | none beyond a debug build | a check per statement, a frame link per call |
+| Depends on | `lldb-dap`'s behavior | nothing outside `goose` |
+| When a representation changes | the map and the adapter's reader | printer code |
+| When control flow changes | nothing, unless stepping needs a new rule | site and scope placement |
+| Size | about 1,400 lines in the prototype | several thousand lines for the JIT alone (an estimate) |
 
-A prototype on a fork implements this option (`pdoane/goose`, branch
-`dap-prototype`, commits `190a9e6a` and `4f2c161e`, November 2026). Its
-`#line` half comes from the source-debugging part of goose#169. This
-section describes that prototype as its code reads; it has not been built
-or run for this note.
+The first is a step toward the second rather than away from it. The protocol
+server, the map, the value reader (which reads through one function that would
+read the process's own memory instead), the console, the tests and the editor
+configuration carry over.
 
-### 6.1 Shape
+## 9. Order of work
 
-`goose dap` speaks DAP on stdin and stdout, like `goose lsp`, and starts
-`lldb-dap` as a child process that it speaks DAP to in turn (`src/dap.h`,
-about 1,400 lines). A launch whose program is a `.goose` file runs
-`goose build --debug -O0` on it and launches the executable under
-`lldb-dap`. LLDB places the breakpoints (through the `#line` information),
-runs, steps, stops and unwinds the program, and reads its memory. The
-adapter answers `stackTrace`, `scopes`, `variables`, `threads`, `evaluate`
-and `exceptionInfo` itself, adds to `setFunctionBreakpoints`, and looks at
-every stop before the editor sees it; every other request and event passes
-through unchanged. It finds `lldb-dap` through `--lldb-dap`,
-`GOOSE_LLDB_DAP`, `xcrun` on macOS, or `PATH`.
+1. The map and lines of section 2, scopes and `par for` bodies first. The
+   external tools gain from them at once.
+2. The `breakpoints` contribution in the VS Code extension (section 4), which
+   depends on nothing.
+3. `goose dap` in front of `lldb-dap`, from the prototype, on the map with the
+   layout in it, with its tests, on all three platforms.
+4. The VS Code debug type and the snippets for other editors.
+5. The console on the compiler's front end (section 3.4).
+6. Natvis written by the compiler, if users of Visual Studio ask for it.
 
-Compared with A, the debugger underneath is the same, but the Goose
-knowledge sits in front of it rather than inside it, and the editor talks
-to the compiler. Compared with B, the protocol server and the value printer
-are the same idea, but nothing in the generated C stops the program: LLDB
-does.
+## 10. Open questions
 
-### 6.2 The debug map
+* Is LLDB good enough on Windows, for PDBs of C code and as something users can
+  install easily, for one adapter over `lldb-dap` to serve every platform?
+* Which versions of `lldb-dap` are supported, and how does the suite pin and
+  test them?
+* Should the adapter show C frames, collapsed, when a program stops in extern
+  code?
+* Where does the map live? It is a file beside the generated C. A section in
+  the executable could not be separated from the program it describes.
+* Should release builds have `#line` too? Profilers and crash dumps would then
+  name Goose lines. Generated C that people read, and the comparisons of
+  generated C in the tests, would see more churn, and `-g` as it is cannot
+  serve for this, since it implies the checks of `--debug`.
+* What does TinyCC's own debug information, written to a file, give LLDB on
+  Windows? A debug build by TinyCC would let a machine with no other C compiler
+  debug with LLDB alone.
 
-`goose build --debug` writes `<program>.debug.json` into the build
-directory (`src/codegen_debugmap.h`):
+## What was considered and not chosen
 
-* For each type: its kind, and its size when it is fixed. The kinds are
-  integer (with its signedness, or varint), float, bool, struct (its fields
-  and pads), ADT (its tag size and variants), slice, array (fixed, limited,
-  variable or resizable) and reference (optional, fat, self-relative or
-  pool-relative).
-* For each C function: the Goose function's name, and its locals: the
-  Goose name, the C lvalue, the declaration line, the line its block ends
-  on, the type, whether it arrives as a captured pointer, and a root
-  struct's components. Named constants come with their values.
-* The program's globals, its typed queues, and whether it uses
-  `return … from`.
-
-The map calls itself a private contract between the compiler and its own
-adapter, so that both change together. It is the description of section
-3.3, with one interpreter of it instead of two, and that interpreter in the
-compiler. Under `--debug` the optimizer also stops propagating constants
-into their uses, so that a `let` stays a variable a debugger can read.
-
-### 6.3 What the adapter shows
-
-* **Call stacks** of Goose functions by their Goose names. Frames of
-  functions the map does not know (the runtime, C) are left out.
-* **Locals** by their Goose names: the parameters, and the locals declared
-  before the stopped line whose block has not yet ended. An inner one
-  shadows an outer by declaration line, and temporaries never appear.
-  Globals and queues are scopes of their own.
-* **Values** read by type, from memory the adapter asks `lldb-dap` for in
-  4 KB pages, cached for the stop: text as text, ADTs as
-  `Note.Count {n: 300}`, variable-mode arrays walked, varints decoded,
-  self-relative references followed, pool-relative ones shown as their
-  offset. A value's one-line form is read 4 levels deep and 64 elements
-  long, and the rest when the editor expands it, which also stops a cycle
-  of references.
-* **Threads** named by the Goose function they run, their line, and what
-  they wait on (`qget`, `thread_wait`).
-* **Stepping** that lands outside the `.goose` files in the program's
-  directory, in generated C or in the standard library, steps on. A
-  breakpoint that lands in a function's prologue steps into its first
-  line. While a `return … from` is unwinding (the runtime's in-flight flag
-  is set), a step carries on until it lands.
-* **Failed checks** stop as an exception, through a function breakpoint on
-  the runtime's `gs_fail` that the adapter always sets, with the check's
-  message and the failing Goose line.
-* **The console** evaluates a small Goose expression language over memory:
-  names in scope, fields, indexing, `.len`, arithmetic (with Goose's
-  Euclidean `%`), comparisons, `&&` and `||`. It cannot call functions.
-
-`test/dap_protocol.py` drives the adapter from the suite, with fixtures
-under `test/dap/`, wherever `lldb-dap` is installed. It checks breakpoints,
-names and values, stepping past generated code, threads, `return … from`
-and failed checks.
-
-### 6.4 What it depends on
-
-Much of what the adapter relies on is how `lldb-dap` behaves rather than
-what the protocol says:
-
-* It parses `lldb-dap`'s text for values: a `uint8_t` rendered as a
-  character literal, the `0x` in a pointer's rendering, the quoted bytes of
-  a failure message.
-* It asks for the threads twice after a stop, since `lldb-dap`'s first
-  answer can hold only the stopped thread.
-* It replaces `lldb-dap`'s scope references, which are the same for every
-  frame.
-* It finds each local's address by having LLDB evaluate `&x_g`, a C
-  expression, once per local per stop, and a frame object's size by
-  evaluating `sizeof`.
-
-Each of these depends on a version of `lldb-dap`, where A depends on the
-debuggers' documented formatter interfaces. Some layout facts are also in
-the adapter rather than in the map: a resizable's length 8 bytes after its
-base, a runtime-sized limited array's two `u32` counts, a frame object's
-tail 16 bytes before the end of its C struct, a queue node's 16-byte
-header. A code generator change to any of them breaks the adapter, and
-only a fixture that covers that shape notices.
-
-LLDB is the only debugger underneath. Microsoft's debugger is licensed only
-for use with Microsoft's editors (section 3.4), which rules it out behind
-`goose dap` in other editors and makes it doubtful in VS Code too, so
-Visual Studio and `cppvsdbg` get none of the Goose view. On Windows the
-adapter is `lldb-dap` reading an MSVC build's PDB or a clang build's debug
-information; `lldb-dap.exe` ships with Visual Studio's LLVM component. The
-prototype's paths assume `/`, and its suite test runs only on macOS or
-where `lldb-dap` is on `PATH`, so it does not look to have been run on
-Windows yet.
-
-### 6.5 What it cannot do
-
-* **No debugging under the JIT**, as with A.
-* **Console expressions are a subset**, without calls, and their parser is
-  the adapter's own, not the compiler's, so it does not follow the
-  language as the language changes.
-* **Scopes are line ranges.** Two declarations on one line, and the copies
-  of a `const for` body (which all show, since a stop does not say which
-  copy runs), are approximate.
-* **C frames are hidden** from the call stack, so a stop in extern code
-  shows only the Goose frames above it, though LLDB has the rest.
-* **Every value is a round trip** to `lldb-dap`, cached by page for the
-  stop, and every local an evaluation. How that feels on large frames or
-  with many threads has not been measured.
-* **No Microsoft debugger** (6.4).
-
-### 6.6 What to tighten
-
-* **`#line` only where the line changes, and only for debug builds.** The
-  prototype writes `#if GS_DEBUG`, `#line` and `#endif` before every line
-  of generated C in every build, four lines for each, in release output and
-  in the C the JIT compiles too. For code the compiler writes itself it
-  writes `#line 0`, outside the range C allows for `#line` (1 to
-  2147483647).
-* **The layout in the map**, every offset the adapter needs, from the C
-  compiler rather than worked out a second time: an `offsetof` and
-  `sizeof` table compiled into the debug build, which the adapter reads
-  once at launch.
-* **Addresses from the protocol.** A DAP variable can carry a
-  `memoryReference`. Where `lldb-dap` gives a variable's address that way,
-  it replaces evaluating `&x_g` and parsing the result; whether it does for
-  every kind of local is to be checked.
-* **The console on the compiler's front end.** The text is parsed and
-  checked as a Goose expression in the scope of the stopped line (the
-  language server already resolves names at a position), and the checked
-  tree is evaluated over memory, so the console understands what the
-  compiler does.
-* **`--debug` alone implies `-O0` and kept variables**, for every command,
-  rather than the adapter passing `-O0` and the optimizer keeping
-  variables only for `build`.
-* **Windows**: separators in paths, and a run of the adapter's tests with
-  `lldb-dap` from Visual Studio's LLVM, against an MSVC build and a clang
-  build.
-
-## 7. The three compared
-
-| | A: native debuggers, visualizers | C: `goose dap` in front of `lldb-dap` | B: `goose dap` alone |
-|---|---|---|---|
-| Runs the program: breakpoints, steps, threads | the native debugger | `lldb-dap` | the compiler, through hooks in the generated C |
-| Needs a C compiler and a debugger | yes | yes, and `lldb-dap` | no, under the JIT |
-| Programs with threads | yes | yes | not under the JIT until it has thread-local storage; built programs only with B's own stop-the-world |
-| Editors | every DAP client, configured per editor, plus Visual Studio | every DAP client, running one command | every DAP client, running one command |
-| Microsoft's debugger | yes, in VS Code and Visual Studio | no | not involved |
-| Breakpoints and steps | by line | by line, past the compiler's code and through `return … from` | by line and column |
-| Call stack | C function names | Goose names, C frames left out | Goose names |
-| Locals | C names, all of a function's | Goose names, by line range | Goose names, exactly those in scope |
-| Values | natvis and an LLDB module interpreting a description | the compiler's adapter interpreting its map | the compiler's own types |
-| Console | C | a Goose subset over memory, no calls | Goose, calls included |
-| Runtime errors | a function breakpoint on the runtime's failure path | an exception stop on the failing line | a stop on the failing line |
-| C and extern frames | yes | in LLDB, hidden from the stack | invisible |
-| Crash dumps and attach | yes | LLDB can; the adapter does not ask it to yet | no |
-| Optimized builds | as well as C debugging of them goes | no (the map is for debug builds) | no |
-| Cost in the program | none beyond a debug build | none beyond a debug build | a check per statement, a frame link per call |
-| Depends on | the debuggers' formatter interfaces | `lldb-dap`'s behaviour | nothing outside `goose` |
-| When a representation changes | a description kind, a natvis template, a Python class | the map and the adapter's reader | printer code |
-| When control flow changes | nothing | nothing, unless stepping needs a new rule | site and scope placement |
-| What there is to own | `#line`, debug shapes, a natvis generator, an LLDB module, extension glue | `#line`, the map, the adapter | a debugger: protocol server, stop and step machinery, printer, expression compiler, frame records |
-
-Sizes: C's prototype is about 1,400 lines of adapter, 240 of map and some
-50 of code generator and optimizer changes, plus its tests. A would be of
-the same order, most of it the natvis generator and the LLDB module. B
-would be several thousand lines for the JIT alone. The sizes of A and B
-are estimates.
-
-## 8. Recommendation and order of work
-
-Option C, in steps that are each useful on their own:
-
-1. **Source lines.** `#line` in debug builds where the Goose line changes,
-   and `--debug` implying `-O0` and kept variables (6.6). This alone gives
-   every native debugger Goose lines, and every later step needs it.
-2. **`goose dap` in front of `lldb-dap`**, from the prototype, with the
-   layout in the map and run on all three platforms.
-3. **VS Code**: the `breakpoints` contribution (3.4), and the `goose` debug
-   type's debug launch served by `goose dap` as its adapter executable,
-   while `noDebug` keeps running the JIT task. Other editors get a snippet
-   each in `docs/editors.md`, as they have for the language server.
-4. **The console on the compiler's front end** (6.6).
-5. **Generated natvis**, from the same map, for Visual Studio and
-   `cppvsdbg`, if their users ask: the one part of A still worth having,
-   and cheap once the map exists.
-6. **JIT backtraces** (section 4), independent of the rest.
-
-Option A's debug shapes in the code generator (3.2) and its LLDB module are
-not needed under C: the adapter hides the temporaries, and the map gives a
-resizable's element type.
-
-Option B is worth revisiting if a large share of users debug without a C
-toolchain, or if Goose watch expressions with calls turn out to matter. C
-carries over to it: the protocol server, the map, the value reader (which
-reads through one memory-reading function, which under B would read the
-process's own memory), the console, the tests and the editor
-configuration. C is a step toward B rather than away from it.
-
-## 9. Open questions
-
-* Is LLDB's PDB support good enough for C on Windows (locals, unions,
-  packed structs), so that one adapter over `lldb-dap` serves every editor
-  there?
-* Which versions of `lldb-dap` to support, and how the suite pins and
-  tests them, given section 6.4.
-* Should `#line` be written in release builds too? Profilers and crash
-  dumps would then name Goose lines; generated C read by people, and the
-  corpus diffs (`test/emit_order.py`, the differential harness), would see
-  more churn.
-* Are line ranges good enough for scopes, or should the map carry exact
-  statement ranges?
-* Should the adapter show C frames, collapsed, when a program stops in
-  extern code?
-* Where does the map live: a file in the build directory, as in the
-  prototype, or a section in the executable? A file is simplest; a section
-  cannot be separated from the executable it describes.
-* For A's debug shapes: can locals be declared where their scopes begin,
-  or does the code generator's structure (temporaries live across
-  statements, jumps for `defer` and `return … from`) need them at the
-  top?
-* What does TinyCC's own debug information (`-g` to a file) give LLDB on
-  Windows? A TinyCC debug build would let a machine with no other C
-  compiler debug with LLDB alone.
-* How do coroutine frames appear in a call stack under each option?
+* **Goose knowledge inside the native debuggers**, as formatters for each of
+  them, with nothing in the compiler that speaks DAP. The external project's
+  LLDB, gdb and natvis support works this way and is useful at the debuggers'
+  own command lines. As the main interface it has two or more implementations
+  of the same decoding, shows C names and takes C expressions, and has to be
+  configured in each editor.
+* **Reshaping the C so that a C debugger reads it well**: locals declared in the
+  C block of their Goose scope, temporaries gathered in one struct, and names
+  without the `_g` suffix. `-g` does the opposite with the first, because blocks
+  multiply the breakpoint locations of a line. The map makes the other two
+  unnecessary for a reader that uses it.
+* **Making `--debug` do all this** instead of a flag of its own. `--debug` keeps
+  producing the C it always did, inlining included, which is what is wanted for
+  debugging what the optimizer does and for checked runs at speed.
 
 ## References
 
 * Debug Adapter Protocol: https://microsoft.github.io/debug-adapter-protocol/
 * VS Code, debugger extensions: https://code.visualstudio.com/api/extension-guides/debugger-extension
 * Natvis: https://learn.microsoft.com/en-us/visualstudio/debugger/create-custom-views-of-native-objects
-* LLDB variable formatting: https://lldb.llvm.org/use/variable.html
 * lldb-dap: https://github.com/llvm/llvm-project/tree/main/lldb/tools/lldb-dap
-* GDB's DAP support: https://sourceware.org/gdb/current/onlinedocs/gdb.html/Debugger-Adapter-Protocol.html
 * GDB's JIT interface: https://sourceware.org/gdb/current/onlinedocs/gdb.html/JIT-Interface.html
-* GDB's `.debug_gdb_scripts` section: https://sourceware.org/gdb/current/onlinedocs/gdb.html/dotdebug_005fgdb_005fscripts-section.html
-* Rust's embedded debugger visualizers: https://doc.rust-lang.org/reference/attributes/debugger.html
-* The licence of Microsoft's debugger: https://github.com/OmniSharp/omnisharp-vscode/wiki/Microsoft-.NET-Core-Debugger-licensing-and-Microsoft-Visual-Studio-Code
-* The Option C prototype: https://github.com/pdoane/goose/tree/dap-prototype
-* goose#169, whose `#line` mapping the prototype uses: https://github.com/aardappel/goose/pull/169
+* The license of Microsoft's debugger: https://github.com/OmniSharp/omnisharp-vscode/wiki/Microsoft-.NET-Core-Debugger-licensing-and-Microsoft-Visual-Studio-Code
+* The prototype of the adapter: https://github.com/pdoane/goose/tree/dap-prototype
+* The external tools: https://github.com/SorinS/goose-debugger

@@ -11,11 +11,11 @@ from pathlib import Path
 import toolchain as tc
 
 OOB_PROGRAM = """\
-fn main() {
+fn show(i: i64) {
     let a: i64[2] = [1, 2];
-    var i: i64 = 5;
     print(a[i]);
 }
+fn main() { show(5); }
 """
 
 ABORT_PROGRAM = """\

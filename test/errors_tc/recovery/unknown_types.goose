@@ -10,7 +10,7 @@
 // error: unknown type: ns::Item
 // A type name that names nothing is reported where it is written, and the
 // use stands for a type of its own, so that resolution goes on past it
-// (docs/design/language_server.md §5 D): a qualified name anywhere, and
+// (docs/implementation.md §2): a qualified name anywhere, and
 // in a declaration any name that is not one of its type parameters.
 // Each is reported once, however many copies of its node there are, and
 // a variable mode on an alias of one, or of a cycle, adds no error.

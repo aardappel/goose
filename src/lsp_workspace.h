@@ -1,5 +1,5 @@
-// Goose compiler — the language server's workspace (docs/design/
-// language_server.md §4): the documents the editor has open, served to the
+// Goose compiler — the language server's workspace
+// (docs/implementation.md §12): the documents the editor has open, served to the
 // compiler before the disk; the roots, which are the programs analyzed
 // (the entry files the editor configured, and the open files none of
 // those reaches); when each is analyzed again; and the diagnostics
@@ -34,6 +34,7 @@ struct Root {
     bool configured = false;        // An entry file the editor configured, else an open file.
     unique_ptr<Analysis> analysis;  // The latest that got past resolution, which queries read.
     set<string> files;              // Keys of the files the latest attempt reached.
+    set<string> searched;           // Includes missing modules and paths tried before a fallback.
     // The diagnostics the latest attempt gave each file it reached, by
     // URI, an empty list for one it found none in.
     map<string, vector<PublishedDiagnostic>> published;
@@ -43,6 +44,7 @@ struct Root {
 
     // Whether the root is the file or its latest attempt reached it.
     bool Reaches(const string &k) const { return k == key || files.count(k) > 0; }
+    bool DependsOn(const string &k) const { return Reaches(k) || searched.count(k) > 0; }
 };
 
 struct Workspace {
@@ -203,15 +205,17 @@ struct Workspace {
         RootOpenFiles();
     }
 
-    // A closed or watched file's disk text changed (or could not be read):
-    // dirty roots whose last analysis was incomplete or differs from disk.
-    void TouchFromDisk(const string &path, const string &key) {
-        if (any_of(roots.begin(), roots.end(),
-                   [&](const unique_ptr<Root> &r) { return r->Reaches(key) || !r->analysiscurrent; })) {
+    // Watch events can repair an incomplete analysis. Closing an overlay
+    // can affect only roots that reached or searched for that file.
+    void TouchFromDisk(const string &path, const string &key, bool closing = false) {
+        auto affected = [&](const unique_ptr<Root> &r) {
+            return r->DependsOn(key) || (!closing && !r->analysiscurrent);
+        };
+        if (any_of(roots.begin(), roots.end(), affected)) {
             string disk;
             auto hasdisk = LoadSource(CanonicalPath(path), disk);
             for (auto &r : roots)
-                if ((r->Reaches(key) || !r->analysiscurrent) && (!r->dirty || r->analysis) &&
+                if (affected(r) && (!r->dirty || r->analysis) &&
                     (!hasdisk || !AnalyzedTextMatches(*r, key, disk)))
                     Dirty(*r, DEBOUNCE_MS);
         }
@@ -220,11 +224,12 @@ struct Workspace {
 
     void Open(const string &uri, const string &text) {
         auto path = PathOfUri(uri);
+        if (path.empty()) return;
         auto canon = CanonicalPath(path);
         auto key = PathKey(path);
         open[key] = Document { canon, text };
         for (auto &r : roots)
-            if (r->Reaches(key) && (!r->dirty || r->analysis) && !AnalyzedTextMatches(*r, key, text))
+            if (r->DependsOn(key) && (!r->dirty || r->analysis) && !AnalyzedTextMatches(*r, key, text))
                 Dirty(*r, DEBOUNCE_MS);
         RootOpenFiles();
         auto anydirty = false;
@@ -256,7 +261,7 @@ struct Workspace {
     // whole file.
     void ChangeEdits(const string &uri, const Json &changes) {
         if (changes.kind != Json::ARRAY || changes.arr.empty()) return;
-        auto key = PathKey(PathOfUri(uri));
+        auto key = PathKeyOfUri(uri);
         auto it = open.find(key);
         if (it == open.end()) return;
         auto changed = false;
@@ -277,14 +282,11 @@ struct Workspace {
 
     void Close(const string &uri) {
         auto path = PathOfUri(uri);
+        if (path.empty()) return;
         auto key = PathKey(path);
         open.erase(key);
-        if (auto r = FindRoot(key); r && !r->configured) {
-            RemoveRoot(r);
-            RootOpenFiles();
-        } else {
-            TouchFromDisk(path, key);   // Its text is the disk's again.
-        }
+        if (auto r = FindRoot(key); r && !r->configured) RemoveRoot(r);
+        TouchFromDisk(path, key, true);   // Its text is the disk's again.
     }
 
     // The next moment an analysis is due, if any root is dirty.
@@ -327,12 +329,6 @@ struct Workspace {
         while (auto next = FirstDue()) Analyze(*next, false);
     }
 
-    // The text of a file as the editor has it, else null for the disk's.
-    const string *TextOf(const string &path) {
-        auto it = open.find(PathKey(path));
-        return it == open.end() ? nullptr : &it->second.text;
-    }
-
     // One analysis of a root: the whole program as `check` sees it, from
     // the editor's buffers, fetching nothing. Its diagnostics are
     // published for every file it reached; one that got past resolution
@@ -341,21 +337,26 @@ struct Workspace {
     void Analyze(Root &r, bool cancellable = true) {
         auto an = make_unique<Analysis>();
         an->ast = make_unique<Ast>();
-        auto &ast = *an->ast;
-        ast.cancel = cancellable ? &rpc.cancel : nullptr;
-        ast.exemplars = true;
-        ast.sink = [&](const Diagnostic &d) { an->diags.push_back(d); };
-        SourceProvider sources = [&](const string &path) { return TextOf(path); };
+        an->ast->cancel = cancellable ? &rpc.cancel : nullptr;
+        an->ast->exemplars = true;
+        an->ast->sink = [&](const Diagnostic &d) { an->diags.push_back(d); };
+        set<string> searched;
+        SourceProvider sources = [&](const string &path) -> const string * {
+            auto key = PathKey(path);
+            searched.insert(key);
+            auto it = open.find(key);
+            return it == open.end() ? nullptr : &it->second.text;
+        };
         auto complete = false;   // Every import was found, and every file parsed.
         try {
             RunOnCompilerStack([&]() -> int {
                 // The parser and the checker go on past the errors they
                 // recover from, which the sink collects; the passes after
                 // the check want a program without any.
-                ParseProgram(ast, r.path, stdlibdirs, DirOf(exe), sources);
-                ResolveTypeNames(ast);
+                ParseProgram(*an->ast, r.path, stdlibdirs, DirOf(exe), sources);
+                ResolveTypeNames(*an->ast);
                 an->parsed = true;
-                complete = ast.errors.empty();
+                complete = an->ast->errors.empty();
                 // The source's indexes stand on the tree as written, which
                 // the check rewrites where it checks in place (a global's
                 // initializer); the clones' on the tree as the checker left
@@ -363,18 +364,33 @@ struct Workspace {
                 // and dropping constants, and the nodes the features read
                 // with them.
                 an->IndexSource();
-                TypeCheckProgram(ast, false, true);
+                auto &ast = TypeCheckProgram(an->ast, false, true, [&] {
+                    Analysis fresh;
+                    fresh.ast = std::move(an->ast);
+                    fresh.diags = std::move(an->diags);
+                    fresh.parsed = true;
+                    *an = std::move(fresh);
+                    an->IndexSource();
+                });
                 an->Build();
                 if (!ast.errors.empty()) return 0;
-                auto hascheckfree = any_of(ast.fnspecs.begin(), ast.fnspecs.end(),
-                                           [](const FnSpec *sp) { return sp->body && sp->sf && sp->sf->checkfree; });
-                if (hascheckfree) {
+                BCE::RefuteAll(ast);
+                auto hasclaims = any_of(ast.fnspecs.begin(), ast.fnspecs.end(), [&](const FnSpec *sp) {
+                    return sp->body && sp->sf && (sp->sf->checkfree ||
+                                                  (sp->sf->clause && !ast.StdlibFile(sp->sf->line.fileidx)));
+                });
+                if (hasclaims) {
                     // At the level a run or build defaults to (DEFAULTOPTLEVEL),
-                    // so that the checkfree verdicts here are theirs.
+                    // so that the verdicts on checkfree functions and on calls
+                    // of those with a requires clause here are theirs.
                     Optimizer opt(ast, DEFAULTOPTLEVEL);
                     BCE bce(ast);
                     bce.RunAll();
-                    if (!bce.checkfreefails.empty()) throw bce.CheckfreeError();
+                    if (bce.ClaimsNoAbort()) {
+                        CodeGen cg(ast, {}, false, false, false, 0, false, false, false, false, false, true);
+                        bce.RefuseAborts(cg.abortsites);
+                    }
+                    if (!bce.claimfails.empty()) throw bce.ClaimError();
                 }
                 return 0;
             });
@@ -391,8 +407,9 @@ struct Workspace {
         }
         r.dirty = false;
         r.analysiscurrent = complete;
+        r.searched = std::move(searched);
         r.files.clear();
-        for (auto &[path, text] : ast.sources) r.files.insert(PathKey(path));
+        for (auto &[path, text] : an->ast->sources) r.files.insert(PathKey(path));
         if (!an->indexed) an->IndexFiles();
         Publish(r, *an);
         if (an->parsed || !r.analysis) {

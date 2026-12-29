@@ -1,4 +1,4 @@
-// Namespaces (docs/design/namespaces.md): qualified names, per-namespace
+// Namespaces (spec §11.1): qualified names, per-namespace
 // overload sets, definition-site lookup in generic bodies, shadowed globals,
 // qualified types, variants and pools, format hooks across namespaces, UFCS
 // calls resolving in the receiver type's namespace (a dictionary's

@@ -1,5 +1,5 @@
-// runtime-debug: a task table that holds its connections and its frames' slots (ownership.md 5.2).
-// A frame holds no linear value (coroutines.md R1). The task holds the handle
+// runtime-debug: a task table that holds its connections and its frames' slots (§5.5).
+// A frame holds no linear value (§7.16 R1). The task holds the handle
 // of its connection and of its frame's slot, the frame borrows the
 // connection, and a buffer the coroutine keeps across a wait is parked in a
 // linear field of the connection, which the connection's release must empty.

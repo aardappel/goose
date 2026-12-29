@@ -1,5 +1,5 @@
-// Goose compiler — the language server's features (docs/design/
-// language_server.md §6), each a request answered from a root's analysis:
+// Goose compiler — the language server's features
+// (docs/implementation.md §12), each a request answered from a root's analysis:
 // hover, go to definition, references and rename, document and workspace
 // symbols, call hierarchy, semantic tokens,
 // signature help, inlay hints, folding ranges, selection ranges, completion,
@@ -23,7 +23,7 @@ inline bool Locate(Workspace &ws, const Json &params, Located &loc, bool positio
     auto uri = JsonStr(td ? td->Get("uri") : nullptr);
     if (uri.empty()) return false;
     int fileidx;
-    if (!ws.Locate(PathKey(PathOfUri(uri)), loc.an, fileidx)) return false;
+    if (!ws.Locate(PathKeyOfUri(uri), loc.an, fileidx)) return false;
     loc.fi = &loc.an->files[(size_t)fileidx];
     if (position) {
         auto pos = params.Get("position");
@@ -137,11 +137,12 @@ inline string FnHeader(const SFunction *sf) {
     if (sf->isexport) s += "export ";
     if (sf->isextern) s += "extern ";
     if (sf->trusted) s += "trusted ";
-    if (sf->checkfree && !sf->isnested) s += "checkfree ";
+    if (auto claim = sf->WrittenClaim(); !claim.empty()) s += cat(claim, " ");
     if (sf->isinline) s += "inline ";
     if (sf->issimd) s += "simd ";
     if (sf->isrec) s += "recursive ";
     if (sf->iscoro) s += "coro ";
+    if (sf->ispure) s += "pure ";
     s += sf->isthread ? "thread_fn " : "fn ";
     Append(s, sf->qname, GenericsText(sf->generics), "(");
     for (size_t i = 0; i < sf->params.size(); i++) {
@@ -149,7 +150,7 @@ inline string FnHeader(const SFunction *sf) {
         if (i) s += ", ";
         if (p.isvar) s += "var ";
         s += p.name;
-        if (p.type) Append(s, ": ", TypeText(p.type));
+        if (p.type) Append(s, p.isdistinct ? ": distinct " : ": ", TypeText(p.type));
         if (p.defaultval) s += " = ...";
     }
     s += ")";
@@ -157,11 +158,21 @@ inline string FnHeader(const SFunction *sf) {
         s += " -> ";
         for (size_t i = 0; i < sf->rets.size(); i++) {
             if (i) s += ", ";
+            if (auto name = sf->ResultNameOf(i); !name.empty()) Append(s, name, ": ");
             s += TypeText(sf->rets[i]);
         }
     }
     if (sf->yieldtype) Append(s, " yield ", TypeText(sf->yieldtype));
     if (sf->resumetype) Append(s, " resume ", TypeText(sf->resumetype));
+    auto clause = [&](const char *word, Node *cond) {
+        if (!cond) return;
+        Requirement whole;
+        whole.sf = const_cast<SFunction *>(sf);
+        whole.cond = cond;
+        Append(s, word, RequirementText(whole));
+    };
+    clause(" requires ", sf->clause);
+    clause(" ensures ", sf->promise);
     return s;
 }
 
@@ -199,7 +210,9 @@ inline string SpecsText(const SFunction *sf, size_t most) {
 }
 
 // The keyword of a `let`, `var` or `const` declaration.
-inline const char *VarKeyword(const VarDecl *vd) { return vd->isconst ? "const " : vd->isvar ? "var " : "let "; }
+inline const char *VarKeyword(const VarDecl *vd) {
+    return vd->isreduce ? "reduce var " : vd->isconst ? "const " : vd->isvar ? "var " : "let ";
+}
 
 // Hover headers show at most this many bytes of a constant string initializer.
 inline constexpr size_t MAXCONSTSTR = 64;
@@ -316,7 +329,8 @@ inline string DeclConstValue(const Analysis &an, const VarDecl *src, size_t i) {
 inline string VarDefHeader(const Analysis &an, const VarDef *vd, const VarDecl *decl = nullptr, size_t idx = 0) {
     auto s = decl ? string(VarKeyword(decl))
                   : vd->isparam ? cat("parameter ", vd->isvar ? "var " : "")
-                                : string(vd->isvar ? "var " : "let ");
+                  : vd->isresult ? string("result ")
+                                : string(vd->isreduce ? "reduce var " : vd->isvar ? "var " : "let ");
     Append(s, vd->name, ": ", TypeText(vd->type));
     if (decl) Append(s, DeclConstValue(an, decl, idx));
     return s;
@@ -474,11 +488,7 @@ inline const VarDef *ConstantNamed(const Analysis &an, const Node *n) {
     auto id = Is<Ident>(n);
     if (!id || !an.constants.count(n) || n->expansionbinding || an.patternvariants.count(n)) return nullptr;
     auto g = an.ast->LookupGlobal(id->name, id->ns);
-    if (!g) return nullptr;
-    auto leaf = GlobalLeaf(id->name);
-    for (size_t i = 0; i < g->defs.size() && i < g->names.size(); i++)
-        if (g->names[i] == leaf) return g->defs[i];
-    return nullptr;
+    return g && !g->defs.empty() ? g->defs[0] : nullptr;
 }
 
 // What a STORAGE occurrence names: a global array, or the root struct with
@@ -533,7 +543,7 @@ inline int64_t StartAround(const FileIndex &f, Line start, Line end, size_t offs
 // first.
 inline vector<SFunction *> FunctionsAround(const Analysis &an, const FileIndex &f, size_t offset) {
     vector<pair<int64_t, SFunction *>> around;
-    for (auto sf : an.ast->functions)
+    for (auto sf : an.sourcefunctions)
         if (auto s = StartAround(f, sf->line, sf->end, offset); s >= 0) around.push_back({ s, sf });
     sort(around.begin(), around.end(), [](auto &x, auto &y) { return x.first > y.first; });
     vector<SFunction *> fns;
@@ -693,7 +703,7 @@ inline Place PlaceOfFn(const Analysis &an, const SFunction *sf) {
 // the source does not spell.
 inline Place PlaceOfVarDef(const Analysis &an, const VarDef *vd) {
     if (auto it = an.defplaces.find(vd); it != an.defplaces.end()) return it->second;
-    if (vd->isparam) return PlaceOfLine(an, vd->line, vd->name.size());
+    if (vd->isparam || vd->isresult) return PlaceOfLine(an, vd->line, vd->name.size());
     return {};
 }
 
@@ -993,7 +1003,7 @@ inline HoverText HoverOf(const Located &loc, const Occurrence &occ) {
             auto &p = *occ.param;
             h.header = cat("parameter ", p.isvar ? "var " : "", p.name);
             if (p.type) {
-                Append(h.header, ": ", TypeText(p.type));
+                Append(h.header, p.isdistinct ? ": distinct " : ": ", TypeText(p.type));
             } else {
                 // Untyped: what the specializations gave it.
                 auto idx = (size_t)(occ.param - occ.sf->params.data());
@@ -1013,6 +1023,9 @@ inline HoverText HoverOf(const Located &loc, const Occurrence &occ) {
             }
             break;
         }
+        case Occurrence::RESULT:
+            h.header = cat("result ", occ.name, ": ", TypeText(occ.sf->rets[(size_t)occ.index]));
+            break;
         case Occurrence::GENERIC:
             h.header = cat(occ.generic->integer ? "integer generic parameter i64 " : "type parameter ", occ.generic->name);
             if (occ.generic->bound) Append(h.header, ": ", TypeText(occ.generic->bound));
@@ -1129,7 +1142,7 @@ inline Place DefinitionOf(const Located &loc, const Occurrence &occ) {
         case Occurrence::VARIANT: return PlaceOfLine(an, occ.variant->line, occ.variant->name.size());
         case Occurrence::PARAM:   return PlaceOfLine(an, occ.param->line, occ.param->name.size());
         case Occurrence::GENERIC: return PlaceOfLine(an, occ.generic->line, occ.generic->name.size());
-        case Occurrence::GLOBAL: case Occurrence::LOCAL: case Occurrence::BINDER:
+        case Occurrence::GLOBAL: case Occurrence::LOCAL: case Occurrence::BINDER: case Occurrence::RESULT:
             return Place { loc.fi->fileidx, occ.start, occ.len };
         case Occurrence::INIT:
             if (auto f = FieldOfInit(an, occ)) return PlaceOfLine(an, f->line, f->name.size());
@@ -1396,7 +1409,7 @@ inline int SemanticTokenOf(const Located &loc, const Occurrence &occ, int &modif
             return occ.generic->integer ? ST_PARAMETER : ST_TYPEPARAMETER;
         case Occurrence::FIELD:   modifiers = SM_DECLARATION | readonly(occ.isvar); return ST_PROPERTY;
         case Occurrence::PARAM:   modifiers = SM_DECLARATION | readonly(occ.isvar); return ST_PARAMETER;
-        case Occurrence::GLOBAL: case Occurrence::LOCAL: case Occurrence::BINDER:
+        case Occurrence::GLOBAL: case Occurrence::LOCAL: case Occurrence::BINDER: case Occurrence::RESULT:
             modifiers = SM_DECLARATION | readonly(occ.isvar);
             return ST_VARIABLE;
         case Occurrence::TYPE:
@@ -1612,6 +1625,12 @@ inline bool SignatureHelp(Workspace &ws, const Json &params, JsonOut &j) {
         } else if (c == ')' || c == ']' || c == '}') {
             depth--;
         } else if (c == ',' && depth == 0) {
+            // A type argument list such as Pair<A, B> also has commas at
+            // this depth. Only a comma past the argument can separate it.
+            auto &args = span->call->args;
+            if ((size_t)active < args.size() &&
+                NodeExtent(*loc.fi, args[(size_t)active]).second > (int64_t)i)
+                continue;
             active++;
         }
     }
@@ -1856,7 +1875,8 @@ inline bool Rename(Workspace &ws, const Json &params, JsonOut &j, string &error)
     });
     auto declaration = tf.At(target.start);
     auto local = declaration && (declaration->kind == Occurrence::LOCAL ||
-        declaration->kind == Occurrence::PARAM || declaration->kind == Occurrence::BINDER);
+        declaration->kind == Occurrence::PARAM || declaration->kind == Occurrence::RESULT ||
+        declaration->kind == Occurrence::BINDER);
     // File-wide checks conservatively catch shadowing and capture.
     if (newname != leaf) for (auto &root : ws.roots) {
         if (!root->analysis) continue;
@@ -1865,7 +1885,8 @@ inline bool Rename(Workspace &ws, const Json &params, JsonOut &j, string &error)
             for (auto &o : f.occs)
                 if (LeafOf(o.name) == newname &&
                     (edits.count(f.uri) || (o.IsDeclaration() && o.kind != Occurrence::LOCAL &&
-                        o.kind != Occurrence::PARAM && o.kind != Occurrence::BINDER &&
+                        o.kind != Occurrence::PARAM && o.kind != Occurrence::RESULT &&
+                        o.kind != Occurrence::BINDER &&
                         o.kind != Occurrence::GENERIC))) {
                     error = cat("'", newname, "' is already used at ", f.uri, ":",
                                 f.text.LineOf(o.start) + 1,
@@ -1996,7 +2017,7 @@ inline const FnExtent *FnOfItem(Workspace &ws, const Json &params, Located &loc,
     auto uri = JsonStr(item ? item->Get("uri") : nullptr);
     if (!start || uri.empty()) return nullptr;
     int fileidx;
-    if (!ws.Locate(PathKey(PathOfUri(uri)), loc.an, fileidx)) return nullptr;
+    if (!ws.Locate(PathKeyOfUri(uri), loc.an, fileidx)) return nullptr;
     loc.fi = &loc.an->files[(size_t)fileidx];
     loc.offset = loc.fi->text.OffsetOfPosition(JsonInt(start->Get("line")), JsonInt(start->Get("character")));
     fns = FnExtents(*loc.an);
@@ -2530,7 +2551,7 @@ inline void MemberCompletions(const Located &loc, size_t dotpos, Completions &ou
     auto fields = [&](const vector<Field> &fs, const vector<TypeExpr *> *ftypes = nullptr) {
         for (size_t i = 0; i < fs.size(); i++) {
             auto &fld = fs[i];
-            if (fld.ispad) continue;
+            if (fld.ispad || fld.hidden) continue;
             auto ft = ftypes && i < ftypes->size() && (*ftypes)[i] ? (*ftypes)[i] : fld.type;
             out.Add(fld.name, CK_FIELD, 0, cat(fld.isconst ? "let " : "", fld.name, ": ", TypeText(ft)), fld.doc);
         }
@@ -2551,7 +2572,7 @@ inline void MemberCompletions(const Located &loc, size_t dotpos, Completions &ou
     if (!type) {
         for (auto st : ast.structs) fields(st->fields);
         for (auto en : ast.enums) for (auto &v : en->variants) fields(v.fields);
-        for (auto sf : ast.functions)
+        for (auto sf : an.sourcefunctions)
             if (!sf->isnested && !sf->params.empty()) out.Add(sf->name, CK_METHOD, 1, FnHeader(sf), sf->doc);
         builtins(BR_ANY);
         return;
@@ -2576,7 +2597,7 @@ inline void MemberCompletions(const Located &loc, size_t dotpos, Completions &ou
         auto enclosing = FunctionsAround(an, f, dotpos);
         auto usens = enclosing.empty() ? NamespaceOfFile(ast, f.fileidx) : enclosing[0]->ns;
         auto tns = NominalNs(type);
-        for (auto sf : ast.functions)
+        for (auto sf : an.sourcefunctions)
             if (!sf->isnested && !sf->params.empty() && (sf->ns.empty() || sf->ns == usens || sf->ns == tns) &&
                 FirstParamTakes(sf->params[0].type, type))
                 out.Add(sf->name, CK_METHOD, 1, FnHeader(sf), sf->doc);
@@ -2822,7 +2843,7 @@ inline vector<TextChange> RangeChanges(string_view text, string_view formatted,
 inline int FormatDocument(Workspace &ws, const Json &params, JsonOut &j, string &error, bool ranged = false) {
     auto td = params.Get("textDocument");
     auto uri = JsonStr(td ? td->Get("uri") : nullptr);
-    auto it = ws.open.find(PathKey(PathOfUri(uri)));
+    auto it = ws.open.find(PathKeyOfUri(uri));
     if (uri.empty() || it == ws.open.end()) return 0;
     auto &text = it->second.text;
     vector<pair<size_t, size_t>> spans;

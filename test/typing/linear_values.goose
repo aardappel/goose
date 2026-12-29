@@ -1,4 +1,4 @@
-// The linear rules of linear values (docs/design/ownership.md 4.2-4.4): a
+// The linear rules of linear values (§5.5): a
 // variable holding one is consumed exactly once on every path, by a
 // parameter declared linear, a return, a declaration that takes it over or a
 // defer that claims it; every other use borrows it as its plain type.

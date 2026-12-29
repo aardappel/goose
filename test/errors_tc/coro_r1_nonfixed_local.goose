@@ -1,5 +1,5 @@
 // error: yields while non-fixed-size local buf
-// A suspended coroutine keeps no data stack (coroutines.md R1): a local of a
+// A suspended coroutine keeps no data stack (§7.16 R1): a local of a
 // size not fixed may not be in scope at a yield.
 coro fn f(n: i64) yield i64 {
     var buf: u8[>..] = [];

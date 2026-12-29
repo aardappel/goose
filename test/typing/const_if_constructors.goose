@@ -1,4 +1,4 @@
-// const if in constructor initializer lists (const_for.md §11.4): entries
+// const if in constructor initializer lists (spec §6.5): entries
 // chosen per field, nothing contributed, positional and named entries, and
 // a variant constructor.
 struct Item { name: u8[..8], price: i64, tax: i64 = 20, discount: i64 = 0 }

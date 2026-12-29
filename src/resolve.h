@@ -33,7 +33,15 @@ inline void ResolveTypeNames(Ast &ast) {
         d.where = LocOf(t->line);
         if (!written.empty() && t->line.col > 0) {
             d.where.endline = t->line.line;
-            d.where.endcol = t->line.col + (int)written.size();
+            d.where.endcol = t->line.col;
+            for (auto c : written) {
+                if (c == '\n') {
+                    d.where.endline++;
+                    d.where.endcol = 1;
+                } else {
+                    d.where.endcol++;
+                }
+            }
         }
         d.message = msg;
         errors.push_back(std::move(d));

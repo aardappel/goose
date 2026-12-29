@@ -56,6 +56,16 @@ GOLDEN = [
     ("closures and match arms",
      "fn f() { xs.each(){x=>print(x)}; let n = match k {1=>2,-1 .. 4=>3,_=>3}; }\n",
      "fn f() { xs.each() { x => print(x) }; let n = match k { 1 => 2, -1..4 => 3, _ => 3 }; }\n"),
+    ("a requires clause on the declaration's line and on its own",
+     "fn f(a:i64)requires a>0&&a<9{a}\n"
+     "  fn g(a:i64)->i64\n      requires a>- 1\n  {\n  a\n}\n",
+     "fn f(a: i64) requires a > 0 && a < 9 { a }\n"
+     "fn g(a: i64) -> i64\n    requires a > -1\n{\n    a\n}\n"),
+    ("named results and an ensures clause",
+     "fn f(a:i64)->at:i64,ok:bool requires a>0 ensures at>=- 1&&at<a{return 0,true;}\n"
+     "  fn g(a:i64)->n:i64\n      requires a>0\n      ensures n>0\n  {\n  a\n}\n",
+     "fn f(a: i64) -> at: i64, ok: bool requires a > 0 ensures at >= -1 && at < a { return 0, true; }\n"
+     "fn g(a: i64) -> n: i64\n    requires a > 0\n    ensures n > 0\n{\n    a\n}\n"),
     ("yield, an operator in a coroutine and a name outside one",
      "coro fn c(n:i64)->i64 yield i64 resume E{let a=yield(n+1)as(A,B);yield[n,2][0];yield -n;"
      "yield;(yield n)+1}\n"
@@ -233,6 +243,29 @@ def check_cli(exe, root):
     code, out, err = run(exe, ["--check", tree / ".hidden"])
     expect("formats a dot-directory it is given", code == 1 and len(out.decode().splitlines()) == 1,
            f"exit {code}: {out}{err}")
+
+    # Failure to enter a nested directory is a walk error, not success.
+    if os.name == "posix":
+        nested = write("walk_error/nested/formatted.goose", tidy).parent
+        walk = nested.parent
+        code, out, err = run(exe, ["--check", walk])
+        expect("walks a readable nested directory", code == 0 and not out and not err,
+               f"exit {code}: {out}{err}")
+        perms = stat.S_IMODE(nested.stat().st_mode)
+        nested.chmod(0)
+        try:
+            # Privileged processes may still be able to list the directory.
+            # Only run the negative check if access really is denied.
+            try:
+                with os.scandir(nested) as entries:
+                    next(entries, None)
+            except PermissionError:
+                code, out, err = run(exe, ["--check", walk])
+                expect("walk with an unreadable nested directory",
+                       code == 2 and not out and f"cannot read the directory {walk}" in err,
+                       f"exit {code}: {out}{err}")
+        finally:
+            nested.chmod(perms)
 
     # A file that does not parse is left as it is, its errors printed, and
     # the others are formatted; an error wins over --check's 1.

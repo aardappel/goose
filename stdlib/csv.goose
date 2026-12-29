@@ -17,8 +17,7 @@ import std;
 // malformed record (which F does not see): a quote in an unquoted field, a
 // quoted field with no closing quote (reported as `text.len`), or anything but
 // a separator or a line break after a closing quote.
-fn each_record<F>(text: const u8[:], sep: u8 = ',') -> i64 {
-    assert(sep != '"' && sep != '\n' && sep != '\r');
+fn each_record<F>(text: const u8[:], sep: u8 = ',') -> i64 requires sep != '"' && sep != '\n' && sep != '\r' {
     var fields: (const u8[:])[>..] = [];
     var pos = 0;
     while pos < text.len {

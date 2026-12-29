@@ -1,1259 +1,694 @@
-# Child threads: fork-join over shared memory inside one program, and how it meets `par for`
+# Parallel loops: what is still open
+
+A loop marked `simd for`, `par for` or `par simd for` runs its iterations on
+SIMD lanes, on the threads of a pool, or on both, and computes what the plain
+`for` computes. This document is about what such loops cannot do yet: writes
+that the ownership rule has no form for, kernels that the lanes compute
+slower than they could, and uneven work on the thread pool. What exists is
+specified in
+[spec §11.3](../goose_spec.md#113-parallel-loops-simd-for-par-for-par-simd-for),
+explained for users in [parallel_loops.md](../parallel_loops.md), and
+described for people working on the compiler in
+[implementation.md §6.16](../implementation.md#616-par-for-and-simd-for).
 
 <details>
 <summary>Table of contents</summary>
 
-- [0. Summary](#0-summary)
-- [1. The problem](#1-the-problem)
-  - [1.1 What share-nothing costs on a kernel](#11-what-share-nothing-costs-on-a-kernel)
-  - [1.2 What "cheap" has to mean](#12-what-cheap-has-to-mean)
-- [2. What Goose already decides](#2-what-goose-already-decides)
-  - [2.1 A dormant parent freezes every lifetime](#21-a-dormant-parent-freezes-every-lifetime)
-  - [2.2 Writability is inferred, so "captured as `const`" is one rule](#22-writability-is-inferred-so-captured-as-const-is-one-rule)
-  - [2.3 Bodies are already outlined, and free variables already pass by pointer](#23-bodies-are-already-outlined-and-free-variables-already-pass-by-pointer)
-  - [2.4 Two body shapes the stack model allows](#24-two-body-shapes-the-stack-model-allows)
-  - [2.5 Program instances, and what a pool thread must adopt](#25-program-instances-and-what-a-pool-thread-must-adopt)
-  - [2.6 Backends without threads run the loop](#26-backends-without-threads-run-the-loop)
-  - [2.7 What the checker knows about effects today](#27-what-the-checker-knows-about-effects-today)
-- [3. What others built](#3-what-others-built)
-  - [3.1 Thread level and lane level, side by side](#31-thread-level-and-lane-level-side-by-side)
-  - [3.2 The safety rule: who may write what](#32-the-safety-rule-who-may-write-what)
-  - [3.3 Pools](#33-pools)
-  - [3.4 Reductions](#34-reductions)
-  - [3.5 What to take](#35-what-to-take)
-- [4. The design](#4-the-design)
-  - [4.1 One construct, two levels](#41-one-construct-two-levels)
-  - [4.2 Which level a loop gets](#42-which-level-a-loop-gets)
-  - [4.3 What a body may touch](#43-what-a-body-may-touch)
-  - [4.4 Disjoint writes: structural first, proven second](#44-disjoint-writes-structural-first-proven-second)
-  - [4.5 Stackless and stackful bodies](#45-stackless-and-stackful-bodies)
-  - [4.6 Results, reductions, determinism](#46-results-reductions-determinism)
-  - [4.7 Aborts](#47-aborts)
-  - [4.8 In the spec](#48-in-the-spec)
-  - [4.9 The runtime](#49-the-runtime)
-  - [4.10 What the compiler needs](#410-what-the-compiler-needs)
-- [5. The query engine's phases, written out](#5-the-query-engines-phases-written-out)
-- [6. Options side by side](#6-options-side-by-side)
-- [7. Recommendation and order](#7-recommendation-and-order)
-- [8. Open questions](#8-open-questions)
+- [1. What Goose has today](#1-what-goose-has-today)
+  - [1.1 Constraints on later work](#11-constraints-on-later-work)
+- [2. Ownership beyond the structural rule](#2-ownership-beyond-the-structural-rule)
+  - [2.1 Disjointness by proof](#21-disjointness-by-proof)
+  - [2.2 Gaps in the structural rule](#22-gaps-in-the-structural-rule)
+  - [2.3 The index of a minimum](#23-the-index-of-a-minimum)
+  - [2.4 Testing a change to the rule](#24-testing-a-change-to-the-rule)
+- [3. The lanes](#3-the-lanes)
+  - [3.1 Constructs that are not lowered](#31-constructs-that-are-not-lowered)
+  - [3.2 Math functions](#32-math-functions)
+  - [3.3 Integers that stay 64 bits wide](#33-integers-that-stay-64-bits-wide)
+  - [3.4 Loops that lose in lanes](#34-loops-that-lose-in-lanes)
+  - [3.5 Smaller costs of the generated code](#35-smaller-costs-of-the-generated-code)
+  - [3.6 Loops left to the C compiler](#36-loops-left-to-the-c-compiler)
+  - [3.7 Instruction sets and C compilers](#37-instruction-sets-and-c-compilers)
+  - [3.8 Vector types and the GPU](#38-vector-types-and-the-gpu)
+- [4. The thread pool](#4-the-thread-pool)
+  - [4.1 Uneven iterations](#41-uneven-iterations)
+  - [4.2 Several programs forking at once](#42-several-programs-forking-at-once)
+  - [4.3 Smaller points](#43-smaller-points)
+- [5. Bodies without a data stack](#5-bodies-without-a-data-stack)
+- [6. Smaller language questions](#6-smaller-language-questions)
+- [7. What waits for what](#7-what-waits-for-what)
+- [8. Considered and not chosen](#8-considered-and-not-chosen)
 - [References](#references)
 
 </details>
 
-Research note, November 2026. Nothing here is implemented, and every piece
-of syntax is a placeholder. The question, from
-[goose#234](https://github.com/aardappel/goose/issues/234), is how a Goose
-program can split work over a large array across cores *without copying
-the array*: threads that read the parent's data in place and each write a
-disjoint part of an output, started and joined cheaply enough to be used
-once per pass of a query engine or an image pipeline. The second question is
-how such threads combine with the SIMD-level `par for` proposed in
-[llm_frontier.md §4.3](llm_frontier.md#43-par-for-shared-memory-iteration-proven-race-free):
-an outer split over pooled threads and an inner split over lanes, in one
-language. Section 1 is the problem with measurements, section 2 what the
-language already settles, section 3 the prior art, section 4 the design,
-section 6 the alternatives, section 7 the order to build in.
+## 1. What Goose has today
 
-## 0. Summary
+* **Ownership.** Everything a marked loop captures is read-only in its body.
+  An iteration writes what it owns: the element a `for &x` binds, the element
+  `a[i]` at the loop's index, the run `a.chunk(i, n)` or
+  `a.chunk_at(bounds, i)`, and its own locals. The compiler checks this, and
+  checks that no other iteration reads what one writes. Two parameters are
+  told apart by their types or by `distinct`. The programmer never asserts
+  independence.
+* **Reductions.** An integer variable accumulated under one operator, or by
+  `x = min(x, e)` or `x = max(x, e)`, ends as in the sequential loop. A float
+  is accumulated only if it is declared `reduce var`, in a fixed order of at
+  most 256 blocks and 16 lanes, so its bits do not depend on the threads, the
+  lanes or the machine.
+* **Threads.** A `par for` is cut into one contiguous chunk per thread. The
+  chunks run on a pool that starts at the first fork, sized a little below
+  the number of logical CPUs, while the calling thread runs a chunk of its
+  own and then waits. A warm fork costs a few microseconds. Under `goose run`
+  the loop runs in place.
+* **Lanes.** For a `simd for` the compiler makes the lanes itself
+  (`src/codegen_spmd.h`). Values that differ between iterations become
+  vectors and branches on them become masks, as in ISPC ([ispc-paper]), but
+  which values those are is inferred. Integers that are proven to fit 32
+  bits, or tested to at the loop's entry, are computed in 32-bit lanes. A
+  function that holds a `simd for` is built once per instruction set, and
+  `--simd` narrows that. On the ten kernels of `bench/spmd` that have an ISPC
+  version, clang's code at AVX2 runs at ISPC's speed or better on seven
+  (`bench/spmd/RESULTS.md`).
+* **Unmarked loops.** The bounds-check pass finds innermost loops whose
+  iterations are independent and tells MSVC and gcc so
+  ([implementation.md §5.13](../implementation.md#513-loops-with-independent-iterations)).
 
-* **One claim, two keywords, two levels.** A loop marked `simd for`,
-  `par for` or `par simd for` makes one claim, "these iterations are
-  independent", checked by one set of rules; the keywords say which
-  lowering it gets. `simd` puts iterations on *SIMD lanes* of the calling
-  thread and never forks; `par` cuts the range into contiguous chunks on
-  *child threads* of the same program and leaves each chunk a plain loop;
-  `par simd` does both, chunks on threads and lanes within each chunk,
-  which is OpenMP's `parallel for simd`. A `simd for` written inside a
-  `par for` body is the other way to get both: ISPC's `launch` plus
-  `foreach`, Mojo's `parallelize` plus `vectorize`, Halide's
-  `.parallel(y).vectorize(x)`
-  ([3.1](#31-thread-level-and-lane-level-side-by-side)). Each level is
-  useful alone, and neither has a meaning of its own: the program computes
-  what the sequential loop computes
-  ([4.1](#41-one-construct-two-levels), [4.2](#42-which-level-a-loop-gets)).
-* **The parent is dormant, so sharing is safe.** While the loop runs, no
-  code of the parent runs, nothing it owns can grow, shrink or go out of
-  scope, and every reference it holds stays valid: Rust's
-  `std::thread::scope` argument, which every language that lets children
-  borrow a parent's stack makes the same way
-  ([2.1](#21-a-dormant-parent-freezes-every-lifetime),
-  [3.2](#32-the-safety-rule-who-may-write-what)). The only question left is
-  which writes may collide, and the answer is a short list: everything a
-  body captures is read-only, except an element it was handed by `for &x`,
-  a chunk it was handed by a chunking builtin, and a place the prover shows
-  no other iteration touches ([4.3](#43-what-a-body-may-touch),
-  [4.4](#44-disjoint-writes-structural-first-proven-second)). Structural
-  disjointness needs no new analysis and covers every phase in the issue;
-  the two-iteration proof of llm_frontier §4.3 comes second.
-* **Two body shapes.** A body with only fixed-size locals runs on a pool
-  thread's native stack, with nothing reserved, and may also run on lanes.
-  A body with growable locals is compiled as a *child program* with a stack
-  block of its own, which the pool thread keeps across forks and rewinds
-  between tasks; it runs on threads only, and the chunk the parent's own
-  thread runs uses the parent's stacks above its watermarks
-  ([4.5](#45-stackless-and-stackful-bodies)).
-* **Cheap, measured.** On the 32-thread development machine, today's
-  `thread_spawn` plus `thread_wait` costs about 40 µs per worker and 7-10 µs
-  per data stack region, all of it the operating system's; a pool of parked
-  threads forks and joins 8 children in 9-16 µs and 32 in 43-57 µs, and a
-  pool that spins briefly before parking in 0.6-2.8 µs. The copies in and
-  out, which the issue measured at 2.5x the single-core time, go away
-  entirely ([1.1](#11-what-share-nothing-costs-on-a-kernel),
-  [4.9](#49-the-runtime)).
-* **What changes against llm_frontier §4.3.** Aborts are allowed at the
-  thread level (the program aborts as it would from main's thread; which of
-  several possible aborts is reported is unspecified), growable locals are
-  allowed through child programs, structural disjointness joins the proven
-  kind, and the runtime's pool is shared by both levels
-  ([4.7](#47-aborts)).
-* **Order.** Structural chunks and stackless children first, which needs no
-  prover work and only a small checker rule; then child programs; then the
-  two-iteration proof; then `simd for` as a vectorizer assertion and later
-  as SPMD ([7](#7-recommendation-and-order)).
+### 1.1 Constraints on later work
 
-## 1. The problem
+These decisions bound every extension below:
 
-### 1.1 What share-nothing costs on a kernel
+* **The schedule is not observable.** A marked loop has no meaning of its own
+  beside the plain loop's. This excludes thread ids, lane counts, chunk
+  sizes, barriers, atomics and operations between lanes. It also lets a
+  backend ignore the qualifiers.
+* **Independence is decided in the type checker**, per specialization and
+  before any optimization, so the answer is the same at every `-O` level.
+* **The parent is dormant.** No code of the enclosing function runs while the
+  children do, and a data stack never moves what lies on it. Every reference
+  and slice a body captures therefore stays valid without copying, counting
+  or locking.
+* **A body needs no data stack.** Its locals have fixed sizes, so it runs on
+  any thread's native stack ([section 5](#5-bodies-without-a-data-stack)).
+* **A `simd for` body is one piece of code.** Every Goose call in it is
+  inlined, so no calling convention hands a vector or a mask to a function.
+  Code built for one instruction set must not pass a wide vector to code
+  built for another.
+* **The scalar loop stays.** It runs the iterations that do not fill a
+  vector, and the whole loop in a debug build and under TinyCC. A construct
+  in lanes must therefore leave the scalar loop's bits, a NaN's sign and
+  payload excepted.
+* **Threads are for long loops.** A `par for` with less than about a
+  millisecond of sequential work comes out slower than the plain loop. A
+  proposal that only makes small forks cheaper is worth little.
 
-Goose's threads share nothing: a worker is a separate program with its own
-data stacks and its own copies of the globals it uses, fed by typed queues
-of flat values ([spec §11.2](../goose_spec.md#112-concurrency)). That is
-why the language has no locks and no data races, and it is the right shape
-for servers and pipelines. For a kernel over one large array it is the
-wrong shape, because the data is already in place and the work is a loop
-whose iterations are independent. The issue's measurements, 8 cores at
-`-O2`:
+## 2. Ownership beyond the structural rule
 
-| Workload | 1 core | 8 workers through queues | 8 pooled workers in place |
-|---|---|---|---|
-| `samples/22_image_filters.goose` at 3840x2160, 20 blur passes and Sobel | 78 ms | 38 ms | 10 ms |
-| 128 MB `i64` transform with an 8 MB lookup table, 20 passes | 151 ms | 418 ms | 50 ms |
+### 2.1 Disjointness by proof
 
-The queue version is slower than one core on the second workload because
-the main thread slices and copies 128 MB into `qput` messages and copies
-the results back out of `qget` messages, alone, twenty times, and the 8 MB
-table goes to each worker as a copy. The third column is the issue
-author's prototype of what this note proposes: workers that read `const
-T[:]` views of the parent's arrays and write disjoint `T[:]` runs of the
-output, with their data stacks kept across passes.
+Today's rule is structural. The element at the loop's index and the chunk at
+it are disjoint by construction, and the compiler proves nothing. Rust
+reached the same place through its library: `chunks_mut` ([rust-chunks]) and
+rayon's `par_chunks_mut` ([rayon-chunks]) are how parallel Rust writes to one
+array. The kernels of `bench/spmd` and the parallel blur of `bench/goose` are
+written this way.
 
-Spawning is the second cost, and it is worth knowing its size before
-designing a pool. Measured here on the 32-thread development machine
-(Windows, clang), with `bench/fork_cost/spawn_cost.goose` and
-`bench/fork_cost/pool_cost.c`:
-
-| Children | `thread_spawn` + `thread_wait`, empty worker | the same, worker with two data stacks | `CreateThread` + join, C | pool, parked, fork + join | pool, spinning, fork + join |
-|---|---|---|---|---|---|
-| 8 | 327 µs | 451 µs | 338-346 µs | 8.5-15.5 µs | 0.6-0.7 µs |
-| 16 | 637 µs | 865 µs | 624-651 µs | 21-23 µs | 1.2-1.4 µs |
-| 31 or 32 | 1238 µs | 1637 µs | 1214-1256 µs | 43-57 µs | 2.3-2.8 µs, once 39 µs |
-
-So today's spawn is the operating system's thread creation, about 40 µs
-per worker, plus 7-10 µs for each 2 GB region a worker's data stacks
-reserve, commit a page of, and release; Goose's own packing and unpacking
-is noise beside that. A persistent pool woken through `WaitOnAddress`
-(Linux: a futex) is 25-40x cheaper, and a pool whose workers spin for a
-bounded time before parking, which is what every production runtime does
-([3.3](#33-pools)), is 200-500x cheaper. The one slow spinning round at
-32 children is the oversubscription hazard: with every logical CPU busy
-spinning, a worker that the scheduler preempts delays the join, which is
-why libgomp spins only 1000 times when there are more threads than CPUs.
-
-Against the issue's numbers: a pass of the 128 MB transform takes 2.5 ms
-pooled, so spawning eight stack-owning workers per pass (0.45 ms) would be
-18% of it, and a parked pool's fork (10 µs) 0.4%. A query engine's phases
-over partitions of a few megabytes are shorter than that, and there the
-spawn would exceed the work.
-
-### 1.2 What "cheap" has to mean
-
-Four costs, in the order they matter:
-
-1. **No copies of inputs.** The children read the parent's arrays where
-   they are. This is the whole 418 ms.
-2. **No copies of outputs.** Each child writes its part of the output
-   where the parent will read it. Per-child growable results, where a
-   program needs them, are the one place a copy is tolerable, and it is
-   one copy of the result rather than two of everything
-   ([4.6](#46-results-reductions-determinism)).
-3. **No operating system thread per pass.** A pool, started lazily, kept
-   for the program's life.
-4. **No data stack regions per pass.** A child that owns no growable local
-   needs no regions at all; one that does keeps its block across passes
-   and rewinds it ([4.5](#45-stackless-and-stackful-bodies)).
-
-And one cost the issue did not name, which the share-nothing design pays
-on every spawn: a worker's globals are copied at `thread_spawn`
-([implementation.md §6.8](../implementation.md#68-threads-and-queues)). A
-child reads the parent's globals in place and copies none.
-
-## 2. What Goose already decides
-
-### 2.1 A dormant parent freezes every lifetime
-
-The safety of a child reading the parent's memory rests on one fact: no
-code of the parent runs while the children do. The loop is a statement of
-the parent; the parent's thread is inside it until every iteration has
-ended. So nothing the parent owns is assigned, grown, shrunk or released
-in the meantime, and every reference and slice the body captures is as
-valid at the end of the loop as at its start. Goose adds two things that
-most languages do not have:
-
-* **Addresses are stable.** Growth "never moves memory; references into a
-  data stack are stable for the life of the data beneath them"
-  ([spec §1.2](../goose_spec.md#12-memory-model)). A child holding a
-  slice of a parent's growable array holds raw addresses that cannot
-  change, whatever the parent's array is (it cannot grow anyway, by the
-  point above).
-* **The outlives rule is already checked.** The body is a block of the
-  parent, so a reference made inside it dies inside it, by the same rules
-  as any block ([spec §9.1](../goose_spec.md#91-the-outlives-rule),
-  [§9.2](../goose_spec.md#92-roots-and-the-depth-check)). Nothing a child
-  makes can escape to the parent except through a write to a captured
-  place, which [4.3](#43-what-a-body-may-touch) governs.
-
-This is exactly the argument Rust's `std::thread::scope` makes: "scoped
-threads can borrow non-`'static` data, as the scope guarantees all threads
-will be joined at the end of the scope" ([rust-scope]). Rust learned the
-hard way that the guarantee has to be the construct itself and not a
-droppable guard (the 2015 "leakpocalypse", [rust-24292], [rfc-1066]), and
-every later design (Swift's task groups, Java's structured task scopes
-([jep-453]), Kotlin's `coroutineScope` ([kotlin-scope]), Trio's nurseries
-("the nursery block doesn't exit until all the tasks inside it have
-exited", [njs]), X10's `finish`, Chapel's `forall`) blocks the parent in a
-lexical scope for the same reason
-([3.2](#32-the-safety-rule-who-may-write-what)). Goose has no destructors
-and no way to leak, so the loop statement is that scope and there is
-nothing to add.
-
-### 2.2 Writability is inferred, so "captured as `const`" is one rule
-
-Whether a reference or slice may be written through is "inferred per
-instantiation, in the same way as roots, with no annotation needed"
-([spec §9.5](../goose_spec.md#95-writability)), and the language already
-has bindings that are read-only views of writable data: a by-value `for`
-binding, a `match` binding, a field of a `const` value. The rule a child
-needs, "every variable of the parent is read-only inside the body except
-what the loop handed this iteration", is a view of that kind at the
-loop's boundary, and the diagnostics exist ("cannot write through a
-read-only slice"). Checker analysis 14 in
-[analysis_inventory.md](analysis_inventory.md#3-inventory) is 60 lines and
-rated A-.
-
-### 2.3 Bodies are already outlined, and free variables already pass by pointer
-
-A child body has to become a C function over a range plus an environment,
-which three existing mechanisms give:
-
-* A nested function or function value already receives "the free
-  variables of a nested function or function value (fixed ones by pointer,
-  resizables as header pointer plus stack, pools as `gs_pref`)"
-  ([implementation.md §6.4](../implementation.md#64-the-calling-convention-c3)).
-  An outlined body is a nested function whose free variables are packed
-  into one struct, with the loop's chunk bounds beside them.
-* The thread thunk (`EnsureThreadThunk`, `EmitThreadThunk`) already
-  outlines a worker's entry over a packet; a child thunk is the same with
-  pointers in the packet instead of images.
-* `simd` versions already emit a body several times with a dispatch in
-  front ([implementation.md §6.13](../implementation.md#613-simd-functions)).
-  The chunk loop a child runs is the loop such a version vectorizes.
-
-Halide lowers its `parallel` dimension the same way: "The loop body is
-lowered to a separate function ... we finally generate code that enqueues
-the iterations of the loop onto a task queue, which a thread pool consumes
-at runtime" ([halide-pldi13]).
-
-### 2.4 Two body shapes the stack model allows
-
-The recursion rule, "no function in the cycle may call into the cycle
-while one of its nonfixed locals is in scope"
-([spec §7.8](../goose_spec.md#78-recursion)), is the coroutine rule
-([coroutines.md §2.2](coroutines.md#22-the-recursion-rule-is-the-coroutine-rule)),
-and it is the rule for a body that runs on another thread's native stack
-with no data stacks of its own: no nonfixed local, so nothing to put on a
-stack the thread does not have. llm_frontier §4.3 states it as its rule 2.
-Codegen already decides this per specialization: a body that builds
-nothing on a stack "needs no `gs_sp`" and `EmitSpec` rejects one that
-allocates without it ([implementation.md §6.4](../implementation.md#64-the-calling-convention-c3)).
-That is the **stackless** shape.
-
-The other shape is what the thread machinery already builds: a thread
-program is compiled "as a separate program with its own stack assignment
-(its own N′)", and "each thread carries a pointer to its own block of
-N′ stacks" ([spec §11.2](../goose_spec.md#112-concurrency)). A body with
-growable locals can be compiled the same way, as a **child program** whose
-block a pool thread reserves once and keeps, and the functions it calls
-specialize per program as they do for workers today ("any static stack use
-specializes it again per program, like a template instantiation"). The
-one difference from a worker is where its references point: into the
-parent, which is what [2.1](#21-a-dormant-parent-freezes-every-lifetime)
-makes safe.
-
-### 2.5 Program instances, and what a pool thread must adopt
-
-Every global that is not a static lives in one `gs_globals_t` per program
-instance, reached through the thread-local `gs_gl` in a program with
-workers, and a thread program's stacks are reached through the
-thread-local `gs_stks` ([implementation.md §6.3](../implementation.md#63-globals-and-program-instances),
-[§7](../implementation.md#7-the-runtime)). A pool thread running a child of
-instance X sets its `gs_gl` to X's globals for the task and, for a
-stackless child, its `gs_stks` to X's block (the child never allocates on
-it, but a captured resizable global's header is read through `gs_gl`, and
-a captured resizable local's header and stack arrive as free variables
-either way). Two thread-local stores per task; nothing else about
-instances changes. A child program's `gs_stks` is its own kept block. The
-read-only statics (`static const` globals, string literals) are shared
-already.
-
-### 2.6 Backends without threads run the loop
-
-"Programs with threads need a real C compiler (`goose build`), since the
-in-process TinyCC backend cannot place thread-local storage"
-([reference §22](../reference.md#22-threads)). Neither `par` nor `simd`
-has a meaning of its own, so under TinyCC and wasm a loop marked with
-either runs as the plain loop, iteration by iteration on the calling
-thread, and in any build `GOOSE_THREADS=1` does the same to every `par`;
-the program's output is the same. This is also the debugging mode: a
-marked loop that gives a different answer at `GOOSE_THREADS=1` or under
-`goose run` has broken a rule the compiler should have caught, which is a
-compiler bug, never a program bug. `goose run` keeps working on every
-program; `goose build` parallelizes.
-
-### 2.7 What the checker knows about effects today
-
-What a body does to the world outside it is tracked in three places and
-summarized in none: the checker's `FnSpec` summaries record shrinks,
-grows, stores and return roots per specialization
-([analysis_inventory.md §2](analysis_inventory.md#2-what-is-tracked-where));
-codegen's `CollectSpecs` computes, to a fixpoint over the call graph, the
-free variables and stack-owning globals a specialization reaches; the
-optimizer records writes and address-taking per variable. What is missing
-is the one-bit-per-kind summary that llm_frontier's `pure` proposes
-([§3.4](llm_frontier.md#34-effects-pure-and-frames)): writes a global,
-calls a queue or thread builtin, prints, calls an extern that is not
-`pure`. A child body needs exactly that summary, over itself and its
-callees, and it is the one piece of analysis both features share.
-
-## 3. What others built
-
-### 3.1 Thread level and lane level, side by side
-
-| System | Thread level | Lane level | Who chooses the split | Nesting |
-|---|---|---|---|---|
-| ISPC ([ispc], [ispc-paper]) | `launch[n] f()` runs `n` tasks of a `task` function, `taskIndex`/`taskCount`; `sync` or the function's return joins them, "as in Cilk"; the task system is user-supplied C++ (pthreads, TBB, OpenMP, GCD, ConcRT backends in `tasksys.cpp`, [ispc-tasksys]) | `foreach (i = a ... b)` maps the domain onto the gang's lanes; `foreach_tiled`, `foreach_active`, `foreach_unique` for coherence and per-lane serialization; nested `foreach` is illegal | the programmer, both; the guide says to launch "many more tasks than there are processors ... but not so many that the overhead ... dominates" | lexical: `mandelbrot_tasks.ispc` computes a row span per `taskIndex` and runs `foreach` inside it ([ispc-mandel]); the span is padded "to avoid false-sharing" |
-| Mojo ([mojo-matmul]) | `parallelize[calc_row](C.rows, num_workers)` over a runtime pool (`parallelism_level()`, [mojo-runtime]) | `vectorize[dot, nelts, size = C.cols]()` inside the row closure, `nelts` from `simdwidthof` ([mojo-vectorize]) | the programmer, both widths; `num_workers` is usually the core count | lexical, one closure inside the other |
-| Halide ([halide], [halide-blur]) | `.parallel(y)` on a split dimension; the runtime's `halide_do_par_for` with a lazily started pool, the caller runs jobs too ([halide-pool]) | `.vectorize(x, 8)` on another split dimension | the programmer or the autotuner, in one schedule chain: `blur_y.split(y, y, yi, 32).parallel(y).vectorize(x, 16)` | one loop nest; "any dimension may be scheduled serial, parallel, or vectorized" ([halide-pldi13]) |
-| OpenMP ([omp-parallel], [omp-for-simd], [omp-pfs]) | `#pragma omp parallel for` with `schedule(static[,chunk])`, `dynamic`, `guided`; the encountering thread is thread 0 of the team and runs iterations | `#pragma omp simd` with `safelen`, `simdlen`, `aligned`, `reduction` | the programmer; the combined `parallel for simd` "will first distribute the logical iterations ... across threads", then "each resulting chunk of iterations will then be converted to a SIMD loop" | one pragma for one loop, or `parallel for` outside and `simd` inside |
-| C++17 ([cpp-policy], [cpp-draft]) | `std::execution::par` | `unseq` (C++20); `par_unseq` is both, and forbids "vectorization-unsafe" operations such as locking a mutex, which is undefined behaviour under it | the programmer, by policy tag; the library chooses the pool (libstdc++ needs TBB, [gcc9]; MSVC uses the Windows thread pool, [msvc-exec]) | none |
-| TBB ([tbb-pfor], [tbb-part]) | `parallel_for(blocked_range, body, partitioner)` with `auto`, `simple`, `static` and `affinity` partitioners; work stealing; the calling thread participates | the C compiler's autovectorizer on the body | the programmer, with a grain rule: "grainsize iterations ... should take at least 100,000 clock cycles" ([tbb-grain]) | `parallel_for` inside `parallel_for` through stealing |
-| Cilk ([opencilk-spec], [cilk5]) | `cilk_for`, divide-and-conquer over `cilk_spawn`/`cilk_scope`, `#pragma cilk grainsize`; a spawn costs "between 2 and 6 times the cost of a C function call" | Cilk Plus's `#pragma simd` and array notation, removed in GCC 8 and ICC 19.1 ([gcc8], [icc191]) | the programmer | lexical |
-| Rust rayon ([rayon-join], [rayon-chunks]) | `par_iter_mut`, `par_chunks_mut`, `join`, `scope`; a global pool started lazily with one thread per logical CPU; `join` runs one closure on the caller and costs about 15 ns ([spice]) | the autovectorizer | the programmer | lexical |
-| Chapel ([chapel-forall], [chapel-foreach]) | `forall`: the leader iterator runs a `coforall` over `dataParTasksPerLocale` tasks, one per core by default | `foreach`: "loop iterations are order-independent. This enables the compiler to vectorize"; the per-task inner loop of a `forall` is a `foreach` ([chapel-both]) | `forall` is one construct that gives both; `foreach` alone gives lanes; `coforall` is one task per iteration | automatic inside `forall` |
-| Futhark ([futhark-perf], [futhark-msc], [futhark-ispc]) | `map`: the multicore backend chunks the outer parallel operation across threads, with two compiled versions of any nested parallelism chosen at run time | the ISPC backend turns the per-chunk sequential loop into a `foreach` | the compiler, both | automatic; the compiler flattens |
-| Julia ([julia-threads], [julia-simd]) | `Threads.@threads` with `:static` (one task per thread) or `:dynamic` scheduling; a spawn costs "typically less than 10 microseconds" | `@simd` on the innermost loop, a promise that iterations "are independent and may be reordered" | the programmer, both | lexical |
-
-Three shapes, then: two constructs placed by the programmer (ISPC, Mojo,
-Julia, Cilk, rayon), one schedule naming both dimensions (Halide,
-OpenMP's combined pragma), and one construct where the compiler or the
-iterator decides (Chapel, Futhark). All three produce the same code for a
-1-D kernel: contiguous chunks per thread, lanes within a chunk. They
-differ in who writes the chunking. The measured gains from the two levels
-together are the product of the two: ISPC's own suite on a 4-core AVX
-machine goes from 4-8x with lanes alone to 15-33x with tasks as well
-([ispc-perf]); Futhark's ISPC backend adds 1.7-9.5x on top of its thread
-chunks for the kernels that vectorize and loses 20-40% on Barnes-Hut,
-which does not ([futhark-ispc], [futhark-0-21-13]).
-
-### 3.2 The safety rule: who may write what
-
-Every system that lets children see a parent's stack blocks the parent in
-a lexical construct ([2.1](#21-a-dormant-parent-freezes-every-lifetime)).
-What they then do about writes splits three ways:
-
-* **Capability types.** Rust's `Send`/`Sync` ([rust-sync]), Swift's
-  `Sendable` ([se-0302]), Pony's `iso`/`val` ([pony-caps]), Verona's
-  regions ([verona]): shared reads of immutable data are free, a write
-  needs unique ownership of the whole value. None of them can express
-  "iteration `i` writes `out[i]`". Rust gets it through the library,
-  `split_at_mut` and `chunks_mut`, whose "chunks are mutable slices, and do
-  not overlap" ([rust-chunks]), implemented once with `unsafe`; rayon's
-  `for_each` takes an `Fn` closure, so a captured `&mut [T]` cannot be
-  written through it at all, and `par_chunks_mut` or `par_iter_mut` is the
-  answer ([rayon-foreach], [rayon-faq]). Swift considered allowing child
-  tasks to mutate disjoint captured variables and declined: "Swift's
-  `@Sendable` closure checking has to be conservative, unless we give it
-  special knowledge" ([se-0304]); in Swift 6, disjoint writes to one array
-  from child tasks are an error and the workaround is an unsafe buffer
-  pointer ([swift-forum]).
-* **Proof.** Deterministic Parallel Java proves it with region and effect
-  annotations: "The value of `i` is different in each loop iteration, so
-  the updates are all to disjoint regions" ([dpj-tutorial], [dpj]).
-  ParaSail proves slice non-overlap at the call site ("Because the compiler
-  can prove `Left > Right`, there is no overlap between the two slices")
-  and forbids aliasing between any two parameters of which one is
-  updatable ([parasail-qs], [parasail-embedded]). The compiler literature
-  has the GCD and Banerjee tests and the Omega test for the general affine
-  case ([gcd], [banerjee], [omega]); Goose's bounds-check prover is a
-  domain of the same family, applied to a simpler question.
-* **Assertion.** OpenMP, Chapel's `forall` ("the programmer asserts that
-  the loop's iterations can execute safely in parallel", [chapel-forall-guide]),
-  `#pragma GCC ivdep`, clang's `vectorize(assume_safety)`, Intel's `ivdep`:
-  the programmer promises, and a wrong promise is undefined behaviour
-  ([gcc-ivdep], [llvm-parallel]).
-
-Goose has the second kind for free in its prover and the first kind in its
-writability inference. The proposal uses both and never the third.
-
-### 3.3 Pools
-
-Every runtime surveyed starts its pool lazily, sizes it to the online
-cores less one, and has the forking thread run a share of the work: ISPC's
-pthreads backend launches "one fewer thread than there are cores, since the
-main thread here will also grab jobs" ([ispc-tasksys]); libgomp's team
-adds "current (master) thread to `threads[]`" and the outlined region is
-called by the encountering thread itself ([libgomp-parallel],
-[libgomp-team]); OpenMP's specification makes the encountering thread
-thread 0 of the team ([omp-parallel]); Halide's `halide_do_par_for` has
-the caller run jobs until its own is done ([halide-pool]); rayon's `join`
-runs one closure on the caller ([rayon-join]); TBB's `execute` has "the
-calling thread join[] the task_arena" ([tbb-arena]).
-
-Between forks the workers spin and then park: libgomp spins 300,000 times
-by default and 1,000 when oversubscribed ([gomp-spin], [omp-wait]); LLVM's
-libomp spins for `KMP_BLOCKTIME`, 200 ms ([kmp-blocktime]); Halide's
-condition variable "spins before blocking", which "helps reduce overhead
-at the end of a parallel for loop" ([halide-pool]). The cost of not
-spinning is the wake-up: a rerun of the EPCC microbenchmarks measures a
-`parallel for` at 0.5-1 µs on 8 threads of a Ryzen 5950X with both
-runtimes, and on an Apple M1, where libomp does not spin by default, 6.7
-and 25.8 µs on 4 and 8 threads against 0.36 and 1.63 µs with spinning
-forced on ([epcc-rerun]). The measurements of
-[1.1](#11-what-share-nothing-costs-on-a-kernel) agree: a parked wake costs
-1-2 µs per child, a spinning handoff a tenth of that.
-
-Work stealing (Chase and Lev's deque, [chase-lev]) is what TBB, Cilk,
-rayon and Julia use to balance uneven iterations and nested parallelism.
-Halide does without: "The source does not implement classic work
-stealing", one global mutex and a job stack ([halide-pool]), and Futhark's
-multicore backend shares work statically at the top level and steals only
-for nested or irregular parallelism ([futhark-msc]). For static kernels the
-simpler pool is as fast, and it keeps the chunk-to-thread mapping fixed,
-which [4.6](#46-results-reductions-determinism) wants.
-
-### 3.4 Reductions
-
-A float sum in parallel is order-dependent everywhere: OpenMP says "the
-order in which values are combined are unspecified" and "there is no
-guarantee that bitwise-identical results will be obtained" between runs
-([omp-reduction]); rayon's `sum` is "not fully deterministic" for floats
-([rayon-sum]); Julia's `reduce` has implementation-dependent associativity
-([julia-reduce]). The fixes are a fixed combination order for a fixed
-thread count (LLVM's `KMP_DETERMINISTIC_REDUCTION`, [kmp-blocktime]) and
-Cilk's reducers, which keep "the left-to-right order" of the serial program
-while leaving "the grouping (associativity) of the operations"
-unspecified ([opencilk-spec], [opencilk-reducers]). Integer reductions are
-exact in any order; that is the line Goose draws
-([4.6](#46-results-reductions-determinism)).
-
-### 3.5 What to take
-
-* The parent blocks in the construct; the construct is a loop. Rust's
-  closure-based `scope` and Halide's and OpenMP's outlined loops are the
-  shape, not Rust's original guard or ISPC's `launch`/`sync` pair, which
-  Goose can add later as a statement form ([6](#6-options-side-by-side)).
-* Disjointness by construction, as rayon's `chunks_mut` and ParaSail's
-  slice splits give it, before disjointness by proof. The structural form
-  costs nothing and covers partitioned work; the proof covers stencils and
-  strided writes.
-* The combined form for one loop (threads over chunks, lanes within),
-  which every system converges on for 1-D kernels, and lexical nesting
-  for two loops. The programmer names the level, `simd`, `par` or both,
-  on the loop where the parallelism is; the compiler does not guess at
-  loop nests it was not told about.
-* Lazy pool, cores less one, caller runs chunk 0, spin then park, no
-  stealing in v1.
-* Integer reductions only; floats go through per-iteration elements.
-
-## 4. The design
-
-### 4.1 One construct, two levels
-
-The construct is a `for` loop whose iterations the programmer declares
-independent, with one or two words in front that say where those
-iterations may run:
+The rule refuses these loops, although no two iterations of them touch one
+element:
 
 ```goose
-simd for i in n { ... }             // lanes: this thread, iterations on SIMD lanes
-par for i in n { ... }              // threads: contiguous chunks on the pool, a plain loop in each
-par simd for i in n { ... }         // both: chunks on threads, lanes within each chunk
+// A stride: four outputs per input.
+par for i in xs.len { for b in 4 { out[i * 4 + b] = xs[i]; } }
+
+// A row taken as a slice.
+par for y in 0..H { let d = dst[y * W..(y + 1) * W]; ... }
+
+// The even elements from the odd ones.
+par for i in 1..a.len / 2 { a[2 * i] = (a[2 * i - 1] + a[2 * i + 1]) * 0.5; }
 ```
 
-Each takes every range form `for` has:
+The first two have a structural spelling: `out.chunk(i, xs.len)` is the four
+outputs where `out.len == xs.len * 4`, and `dst.chunk(y, H)` is the row. A
+write in reverse order can become a read in reverse order. The third has
+none, because an array the iterations write may be read only at the loop's
+index. It has to be split into two arrays. So a proof would admit a few
+kernels that cannot be written today, and spare the others a rewrite.
+
+**The judgement.** For two different iterations, every place one writes must
+be disjoint from every place the other reads or writes. The compiler already
+asks this of unmarked loops (`src/loopdep.h`). It writes an index as `k * i`
+plus terms the loop leaves alone plus a constant, and compares two accesses.
+What it finds today, as `goose check --claims` reports it:
+
+| Loop | Independent? |
+|---|---|
+| `for i in w { a[j * w + i] = ...; }` | yes |
+| `for i in xs.len { a[i * 4] = ...; }` | yes |
+| `for i in n { a[i * 4] = ...; }`, with `n` a parameter | not shown |
+| `for i in n { a[i * w] = ...; }` | not shown |
+| `for y in h { for x in W { a[y * W + x] = ...; } }`, the outer loop | not judged: it holds a loop |
+
+The third row is a real case. Integers wrap in a release build, so `i * 4` is
+one value for two counters that lie 2^62 apart. The proof needs a bound on
+the counter, which a length or a literal gives and a parameter does not.
+
+**What a language rule would need beyond that:**
+
+1. *A place in the checker.* `loopdep.h` runs after the optimizer, on code
+   that is already inlined, and uses the facts of the bounds-check pass.
+   Ownership is decided earlier. The index arithmetic carries over. The
+   facts, such as the bounds of an inner loop's variable, do not exist in the
+   checker and would have to be found there.
+2. *Nested loops.* In `dst[y * W + x]` two rows are apart only because
+   `0 <= x < W`. That is linear for a constant `W`. For a variable `w` it is
+   a product of two unknowns that may wrap, so a bound on `w` is needed too.
+3. *Slices.* A slice taken in the body, such as `dst[y * W..(y + 1) * W]`,
+   has to become something the iteration owns.
+4. *A fixed core.* The specification has to list the index shapes every
+   implementation accepts, as
+   [§7.14](../goose_spec.md#714-checkfree-fn-no-bounds-check-left) does for
+   `checkfree`. Otherwise it depends on the compiler's version whether a
+   program compiles.
+5. *Messages that name the missing fact*, so that the program can supply it
+   with an `assert` or a `requires` clause.
+6. *Something for the lanes.* The lane lowering stores at the loop's index or
+   at the stride of a struct element's field. A `simd for` with any other
+   stride would be accepted and then left to the C compiler.
+
+**Cost.** The judgement and its messages were estimated at about 1,000 lines
+before `loopdep.h` existed. That file has 640 lines and answers a simpler
+question.
+
+**A report first.** Before any of this, the judgement should run over the
+loops of `bench/` and `samples/` and list those it would admit and the
+structural rule refuses. If they are few, the rule is not worth its size.
+
+**Prior art.** Deterministic Parallel Java proves such writes from region
+annotations ([dpj]). ParaSail proves at a call that two slices do not overlap
+([parasail-qs]). For the general affine case the compiler literature has the
+GCD test, the Banerjee test and the Omega test ([omega]). Swift shows what
+happens with neither chunks nor proof: writes to disjoint elements of one
+array from child tasks are an error, and the answer given is an unsafe
+pointer ([swift-forum]).
+
+### 2.2 Gaps in the structural rule
+
+Each of these is refused although the iteration owns what it writes, or reads
+nothing that another one writes. They are independent of each other and of
+[2.1](#21-disjointness-by-proof).
+
+* **A chunk of a struct's field.** `w.pos[k]` is owned where `pos` is an
+  array inside `w`, and `w.pos.chunk(k, n)` is not. The remedy is
+  `let pos = w.pos[..];` before the loop. Root structs of parallel columns
+  ([soa.md](soa.md) (struct-of-arrays layout)) make this common.
+* **A nested function that writes the iteration's element.** With
+  `fn set() { a[i] = i; }` declared in the body, the call `set()` counts as a
+  write of the captured `a`. Passing `a[i]` as an argument works.
+* **A slice stored in an element.** For `struct Job { input: const i64[:],
+  out: i64 }` and a parameter `jobs: Job[:]`, an iteration cannot read
+  through `jobs[i].input` and write `jobs[i].out`, because the slice might
+  point into `jobs`. Writing the results to an array of their own works.
+* **A partition count declared in the body.** `let n = 4; a.chunk(i, n)` is
+  refused because `n` belongs to the iteration, although its value is the
+  same in all of them. Declaring it before the loop works.
+* **Two messages.** A write through a slice taken in the body, and one
+  through a chunk of a struct's field, are refused with the general text
+  "cannot assign through this path". The other refusals name the rule and
+  the forms that are owned.
+
+### 2.3 The index of a minimum
+
+`best = min(best, x)` is a reduction, but the position of the minimum is not.
+This loop is refused:
 
 ```goose
-par for i in a..b { ... }           // a range
-par for x in arr { ... }            // element copies: the body reads arr
-par for &x in arr { ... }           // element references: iteration i owns arr[i]
-par for &x, i in arr { ... }        // with index
+par for x, i in xs { if x < best { best = x; at = i; } }
 ```
 
-The meaning is the `for` loop's. Both words are permissions, not
-instructions: the compiler may run the iterations as the word says once it
-has checked that doing so is unobservable, and may always run them
-sequentially instead. `simd` on a loop is `simd` on a function
-([spec §7.12](../goose_spec.md#712-simd-fn-versions-per-instruction-set))
-scaled down to one loop, with the same rule: no meaning of its own, every
-lowering computes what the baseline computes. The rules a body must meet
-are the same for all three spellings and are in
-[4.3](#43-what-a-body-may-touch) to [4.7](#47-aborts). The body is a
-block of the enclosing function, as a `for` body is: it sees the
-function's locals and parameters and the program's globals, declares its
-own locals, calls what it likes, and ends with the iteration.
-
-What the construct does *not* have: a thread count, a chunk size, a
-schedule, a lane width, or a reduction clause. The thread count is the
-pool's ([4.9](#49-the-runtime)), the chunking is static and contiguous,
-the lane width is the C compiler's or the enclosing `simd fn` version's,
-and a reduction is a shape the compiler recognizes
-([4.6](#46-results-reductions-determinism)). OpenMP's `schedule(dynamic)`
-and TBB's partitioners answer uneven iterations; Goose's answer is in
-[4.9](#49-the-runtime), without syntax.
-
-### 4.2 Which level a loop gets
-
-The keywords decide; nothing is inferred from nesting or from the body.
-The four ways to write it:
-
-**Lanes only: `simd for`.** The loop runs on the calling thread, and its
-iterations may be spread over SIMD lanes. In v1 that means the loop is
-emitted with the C compiler's "iterations are independent" assertion
-(`#pragma clang loop vectorize(assume_safety)`, `#pragma GCC ivdep`) and
-`restrict` on the arrays it writes, so the vectorizer no longer has to
-prove what the checker proved; later it means the SPMD lowering of
-llm_frontier §4.4, where the body is compiled per lane width with masks
-for its `if`s. No thread is started, nothing is forked, and the loop
-costs what a `for` costs to enter. This is the form for an inner loop
-over pixels, for any loop that already runs inside a child, and for a
-loop the programmer wants vectorized without threads:
+A program finds the position per chunk, and compares the chunks afterwards:
 
 ```goose
-fn scale(xs: f32[:], s: f32) {
-    simd for &x in xs { x = x * s; }        // one thread; lanes; iteration i owns xs[i]
+par for k in P {
+    let c = xs.chunk(k, P);
+    for i in c.len { if at[k] < 0 || c[i] < c[at[k]] { at[k] = i; } }
 }
 ```
 
-**Threads only: `par for`.** The range is cut into contiguous chunks, one
-per pool thread plus the caller, and each thread runs its chunk as an
-ordinary loop, which the C compiler may or may not vectorize as it would
-any loop; no independence assertion is given, because `simd` was not
-written. This is the form for an outer loop over rows or over `chunk`
-indices, and the only form whose body may hold growable locals
-([4.5](#45-stackless-and-stackful-bodies)):
+The recognized form would be the `if` above: one comparison of an expression
+with the accumulated value, and assignments of that expression and of the
+loop's index. Kokkos has the pair as `MinLoc`, and as `MinFirstLoc` where the
+first index is wanted on a tie, which makes the result deterministic. Goose
+needs the second, since the strict `<` of the sequential loop keeps the first
+index. The chunks of the threads are folded in order, so there `<` is enough.
+The lanes of a vector hold interleaved iterations, so folding them has to
+compare the indices of equal values as well. A `NaN` element has to be
+skipped, and a `NaN` initial value kept, as `min` does.
 
-```goose
-fn count_distinct(rows: const i64[:], bits: i64, distinct: i64[:]) {
-    par for k in P {                        // threads; one chunk of rows each
-        var table: Slot[>..] = [];          // growable: a child program, which has no lane form
-        ...                                 // the body is in section 5
-        distinct[k] = n;
-    }
-}
-```
+It is open whether this is worth a checker rule, or whether a function in
+`std` over chunks serves as well.
 
-**Both on one loop: `par simd for`.** Chunks on threads, and each
-thread's chunk loop is a `simd for`. This is OpenMP's `parallel for simd`
-([omp-pfs]) and what every system in
-[3.1](#31-thread-level-and-lane-level-side-by-side) emits for a 1-D
-kernel; it is the form for a flat loop over a large array:
+### 2.4 Testing a change to the rule
 
-```goose
-fn saxpy(ys: f32[:], xs: const f32[:], a: f32) {
-    assert(xs.len == ys.len);
-    par simd for &y, i in ys { y = a * xs[i] + y; }
-}
-```
+The rule is what stands between a program and a data race, and a mistake in
+it is silent. Reviews that set out to break it found many programs that it
+accepted and should have refused. They are fixed and have fixtures
+(`test/errors_tc/par_for_*.goose`). Many lay one level away from a case the
+rule handled: a slice inside a struct inside an element, a result returned
+from a call, a variable captured by a nested function, a reference loaded
+from a global.
 
-**Both on a nest: `par for` outside, `simd for` inside.** Rows on
-threads, pixels on lanes; the blur in
-[5](#5-the-query-engines-phases-written-out) is written this way. This is
-ISPC's `launch` with `foreach` inside, Mojo's `parallelize` with
-`vectorize` inside, Halide's `.parallel(y).vectorize(x)`. The outer
-loop's chunks are bands of rows per thread, and the inner `simd for` runs
-inside each child, on that child's thread.
+So a change to the rule needs, beside its own fixtures, a search over those
+neighbours: each shape it admits, reached through a holder, a call, a nested
+function, a block, a global and a second marked loop. The differential fuzzer
+(`test/spmd_fuzz.py`,
+[testing.md](../testing.md#differential-fuzzing-of-simd-for)) does not cover
+this. It generates programs that pass the checker by construction, and
+compares what their code computes. The suite has no generator of programs
+that race on purpose.
 
-What nesting does, and does not do:
+## 3. The lanes
 
-* A `par for` that runs while its thread is already inside a child,
-  whether written in the outer body or reached through a call, does not
-  fork: it runs sequentially, as OpenMP's nested regions do by default. A
-  function containing a `par for` may therefore be called from anywhere;
-  from inside a child it costs a loop. The runtime knows from a
-  thread-local flag, which the parent's own thread sets while it runs
-  chunk 0 ([4.9](#49-the-runtime)).
-* A `simd for` whose body reaches a `par for` is not vectorized: a fork is
-  a call the lane lowering cannot inline, so the loop runs as written and
-  the fork happens inside it.
-* A `simd for` inside a `simd for` body is a plain loop in each lane. ISPC
-  makes a nested `foreach` an error ([ispc]); Goose has nothing to gain by
-  refusing it.
-* A plain `for` around a `par for` forks once per outer iteration. The
-  compiler does not hoist a fork out of a loop it was not told about; if
-  the forks are the cost, mark the outer loop instead.
+A loop that is not lowered keeps the scalar loop, so everything in this
+section is about speed. `--simd-report` names the construct and line that
+kept a loop from being lowered, each statement that runs lane by lane, and
+each value that stays 64 bits wide.
 
-A reader knows a loop's lowering from its first word, and the compiler
-never promotes a loop that was not marked. What llm_frontier §4.3
-sketched as `par for` is this note's `par simd for`, with threads and
-lanes named separately so that each can be asked for alone; its §4.4
-option 2, the SPMD lowering, is the second lowering of `simd for`.
-Nothing else there changes except the thread pool, which is the one this
-note specifies, and the admission rules, which are the ones below.
+### 3.1 Constructs that are not lowered
 
-### 4.3 What a body may touch
+| Construct | What happens today |
+|---|---|
+| a `match` on a varying value with a `break`, `continue` or `return` in an arm | the loop is not lowered |
+| a jump that skips part of an expression, `out[i] = if c { continue; } else { v };` | the loop is not lowered |
+| a slice or chunk that differs between iterations, `a.chunk(i, n)` | the loop is not lowered |
+| a `defer` in the body | the loop is not lowered |
+| a range with an index binder, or a binder of a type other than its range's | the loop is not lowered |
+| a sequence whose elements are references, or whose index binder has a type of its own, such as an index type | the loop is not lowered |
+| any other `match` on a varying value | runs lane by lane |
+| a call with several results | runs lane by lane |
+| an array of the body at an index that differs between iterations | runs lane by lane |
 
-Inside the body of any of the three spellings, with `i` the loop
-variable:
+None of these is excluded by the design. They are constructs the emitter has
+not been taught. The fuzzer meets the `match` with a jump most, in 7 to 9% of
+its loops, though no kernel has one.
 
-* **R1. Captured places are read-only.** Every variable of the enclosing
-  function and every global is `const` inside the body, as a by-value
-  `for` binding is: no assignment, no `push`, no `resize`, no shrink, no
-  write through a reference or slice read out of them. The diagnostics are
-  the writability rule's.
-* **R2. What this iteration owns is writable.** Three ways to own a place:
-  * the element a `for &x` form binds (`x` is `arr[i]`, and no other
-    iteration binds it);
-  * a chunk a chunking builtin hands out from a captured array or slice
-    with `i` as its index ([4.4](#44-disjoint-writes-structural-first-proven-second));
-  * a place indexed by an expression of `i` for which the prover shows
-    that no other iteration reads or writes it
-    ([4.4](#44-disjoint-writes-structural-first-proven-second)); `out[i]`
-    is the trivial case.
-* **R3. No effects but writes.** The body and everything it calls may not
-  `qput`, `qget`, `qpoll`, `thread_spawn`, `thread_wait`, `print`,
-  `write_stderr`, `exit`, or call an `extern fn` that is not `pure`. An
-  iteration's only effect on the world is its writes to the places R2
-  gives it; otherwise the schedule would be observable.
-* **R4. No exits across the boundary.** No `return`, no `return … from`
-  a function outside the body, no `break` or `continue` of an enclosing
-  loop. `continue` of the marked loop itself ends the iteration; `defer`
-  inside the body runs at the iteration's end.
-* **R5. The body's own locals are its own.** A local declared in the body
-  exists per iteration, on the thread's native stack or, for a nonfixed
-  one, on the child program's stacks ([4.5](#45-stackless-and-stackful-bodies)).
-
-R1 and R2 are one rule: a write is accepted if its place is owned by the
-iteration. R3 is the effect summary of
-[2.7](#27-what-the-checker-knows-about-effects-today). R4 is what `return
-from` already tracks per specialization (`FnSpec::needs`), with a new
-target that is never allowed. The reader of a `par for` learns from the
-keyword alone that nothing in the body touches anything another
-iteration can see, which is what the issue's point 1 to 3 asked the
-compiler to check.
-
-A body that violates R1 is the common first attempt, and the diagnostic
-should say what to do: "`total += x` in a `par for` writes a variable of
-the enclosing function; make `total` a reduction (an integer accumulated by
-one operation, [4.6](#46-results-reductions-determinism)) or write a
-per-iteration element `partials[i]`".
-
-### 4.4 Disjoint writes: structural first, proven second
-
-Two sources of "no other iteration touches this place".
-
-**Structural.** Three builtins, on any array-family value or slice, whose
-disjointness the checker knows as a fact about the builtin, not something
-it proves:
-
-| Builtin | Meaning | Disjointness |
-|---|---|---|
-| `a.chunk(k, n) -> T[:]` | the `k`-th of `n` contiguous runs of `a`, lengths differing by at most one, covering `a` | distinct `k` give disjoint runs |
-| `a.chunk_at(bounds, k) -> T[:]` | `a[bounds[k]..bounds[k + 1]]` for a `bounds: const i64[:]` that is non-decreasing and within `a` | distinct `k` give disjoint runs; the bounds are checked once at the fork (monotone and in range), as an index type is checked once when made |
-| `for &x in a` | the element `a[i]` | distinct `i` give distinct elements |
-
-Inside a `par for k in n`, `out.chunk(k, n)` is a writable slice of `out`
-that this iteration owns, and `src.chunk(k, n)` is a read-only view of
-`src` (R1) of the same shape. Any number of arrays can be chunked the same
-way, which is how a scan reads one column and writes another, and how a
-probe reads keys, reads a shared table, and writes matches. The equal-parts
-form is rayon's `par_chunks_mut` ([rayon-chunks]); the bounds form is what
-a partitioned hash table or a CSR row structure needs, and its one check at
-the fork is the price of taking a runtime array as the partition.
-
-Outside a `par for` the same builtins are ordinary slicing. They are
-useful on their own (`for k in n { let part = a.chunk(k, n); ... }`) and
-cost nothing to add to the standard library today, ahead of the construct.
-
-**Proven.** The two-iteration check of llm_frontier §4.3 rule 3 and
-[analysis_inventory.md §5.6](analysis_inventory.md#6-loops-two-iteration-check-instead-of-name-scans-small-effort-independent):
-for `i1 < i2`, every write place of iteration `i1` is disjoint from every
-read or write place of `i2`, judged in the bounds-check prover's domain
-(`Lin` bases and offsets). It admits `out[i]`, `out[i * 4 + b]` for `b in
-0..4`, `dst[y * W + x]` for `x in 1..W - 1`, and a row slice
-`dst[y * W..(y + 1) * W]` taken inside the body, since `y1 + 1 <= y2`
-gives `(y1 + 1) * W <= y2 * W`. Arrays reached through two captured
-references of the same type need `distinct` roots
-([llm_frontier §4.1](llm_frontier.md#41-distinct-roots-as-restrict)) or
-the check fails; writes to two different arrays need nothing. The
-structural builtins are the cases this prover would find hardest
-(division by `n`, a runtime `bounds` array), which is why they are facts
-rather than theorems.
-
-Rust's experience says the structural form is what most parallel code
-uses, and Swift's says a language that offers only the capability form
-leaves disjoint array writes to unsafe code
-([3.2](#32-the-safety-rule-who-may-write-what)). DPJ shows the proof form
-is sound and expressible ([dpj-tutorial]). Goose can have both, and in
-that order.
-
-### 4.5 Stackless and stackful bodies
-
-**Stackless.** A body whose locals are all fixed-size, through every
-function it calls, needs no data stack: it is the recursion rule's shape
-([2.4](#24-two-body-shapes-the-stack-model-allows)). It runs on a pool
-thread's native stack, reserves nothing, and may be a `simd for`. This is
-every kernel in the issue's list (scan, filter into a chunk with a count,
-partition into chunks of a table, probe, merge of per-worker states), the
-blur and Sobel of `samples/22_image_filters.goose`, Mandelbrot rows, and
-the particle update.
-
-**Stackful.** A body with a nonfixed local (a scratch `u8[>..]`, a local
-hash table, a `str()` result) is compiled as a **child program**: its own
-stack assignment with N″ stacks, like a `thread_fn`'s N′
-([spec §11.2](../goose_spec.md#112-concurrency)), with these differences:
-
-* Its references and slices point into the parent, and it copies no
-  globals and no arguments: it receives the parent's environment by
-  pointer, as a stackless body does.
-* Each pool thread reserves one block of N″ stacks the first time it runs
-  a child program, where N″ is the largest any child program in the
-  program needs, and keeps it for the program's life. Between tasks the
-  block is rewound to its base, which keeps its pages committed
-  ([spec §1.2](../goose_spec.md#12-memory-model)), so the second pass pays
-  no page faults; `trim_memory()` from the parent would ask the pool to
-  trim its blocks too. This is the issue's point 4.
-* The chunk the parent's own thread runs needs no block: from the
-  parent's point of view it is a call, and its nonfixed locals go on the
-  parent's stacks above the parent's watermarks, where a callee's would.
-* It runs on threads only: `par for`, never `simd for` or `par simd for`.
-  A nonfixed local has no lane form.
-* `hardware_threads()` already reports "no more workers than the
-  implementation's address space for data stacks holds beside the main
-  program" ([spec §11.2](../goose_spec.md#112-concurrency)); the pool's
-  size for child programs is capped the same way, with N″ in the place of
-  N′. A stackless pool has no such cap. The budget is 32 TB by default and
-  a block is N″ times 2 GB, so the cap is in the thousands and never
-  binds on a pool the size of the core count.
-
-The programmer sees one rule: "a body with growable locals may be `par`,
-not `simd`". The compiler sees two specializations of the
-same body shape it already has (a function in the main program, a function
-in a thread program), and one new one (a function in a child program,
-whose stack indices are its own and whose globals are the parent's).
-
-### 4.6 Results, reductions, determinism
-
-How a value gets out of an iteration, in order of preference:
-
-1. **An element.** `found[k] = n`, `partials[k] = acc`, `states[k] =
-   state`: a fixed-size result per iteration into a parent array, owned
-   by R2's trivial case. This is how per-worker counts, per-worker
-   aggregation states and per-chunk float partial sums come back, and the
-   parent combines them in whatever order it writes down, so a float sum
-   is deterministic because the program chose its order.
-2. **A chunk, partially filled.** A filter writes the survivors of its
-   input chunk into the same-shaped output chunk and reports the count
-   (example in [5](#5-the-query-engines-phases-written-out)); the parent
-   compacts, or the next phase takes the counts as its bounds through
-   `chunk_at`. Memory is the input's size, the output is written in place,
-   and nothing is copied. This is the GPU and ISPC idiom for compaction.
-3. **An integer reduction.** `total += f(i)`, `count++`, `bits |= m`,
-   `best = max(best, v)`: a local integer of the enclosing function
-   accumulated by one associative operation and not otherwise read in the
-   body. The compiler keeps one accumulator per chunk and combines them in
-   chunk order at the join. Integers are exact in any order, so the result
-   is the sequential result. Floats are **not** admitted as reductions:
-   they go through (1), where the order is the program's. This is the
-   exactness rule of `simd` ([spec §7.12](../goose_spec.md#712-simd-fn-versions-per-instruction-set))
-   applied to threads, and it is stricter than every system in
-   [3.4](#34-reductions) because Goose's claim is that the schedule is
-   unobservable, not merely that the answer is close.
-4. **A growable result of a child program.** A body that builds a
-   `T[>..]` and wants it kept has no place to put it: the parent's arrays
-   cannot grow (R1), and the child's stacks are rewound at the iteration's
-   end. The v1 answer is (2): size the output from the input, write into a
-   chunk, report a count. A later `par for k in n into out { ... }` form,
-   which appends each iteration's result image to `out` in iteration
-   order at the join, is one copy per result on the parent's thread, the
-   `qget` copy without the queue and without the input copies; it is
-   listed in [8](#8-open-questions), not proposed.
-
-Determinism follows from the rules: iterations have no effects but writes
-to places only they own (R1 to R3), reductions are exact, and the chunk
-count never changes a result. A program may therefore be run with
-`GOOSE_THREADS=1`, under TinyCC, or on a machine with another core count,
-and print the same bytes.
-
-### 4.7 Aborts
-
-llm_frontier §4.3 required the body to be `abortfree`, so that no
-iteration could end the program at a schedule-dependent moment. For the
-thread level this note relaxes it, because the code the issue wants to
-run has bounds checks the prover cannot always remove, and the relaxation
-costs exactly one thing:
-
-* An abort in a child (a failed check, an `assert`, `abort(msg)`, a
-  division by zero) ends the program as an abort on main's thread does.
-  Whether the sequential loop would have aborted is a property of the
-  program, not of the schedule: every iteration runs in every schedule,
-  and the iterations before the aborting one have no observable effect but
-  their writes, which a dead process does not show. What *is*
-  schedule-dependent is **which** abort is reported when two or more
-  iterations would abort, and the spec says so: the message is one of
-  them, unspecified which.
-* If the program instance is a contained worker
-  ([reference §22](../reference.md#22-threads)), the abort must end that
-  worker and not the process. The pool thread records the abort and
-  finishes its chunk early; the parent's thread, at the join, raises it as
-  its own, after which the existing contained-abort path runs unchanged.
-  Other children finish their chunks, which are bounded.
-* Stack overflow on a pool thread's native stack, `exit(code)` and runtime
-  failures end the program, as they do for workers.
-
-For `simd for` the stricter rule stays where it matters: an SPMD lowering
-needs the body to have no kept check, or the lowering is the scalar loop.
-With the v1 lane lowering being the C compiler's vectorizer plus an
-assertion, a kept check simply means the loop does not vectorize, as
+A slice that differs per lane is a pointer and a length per lane, and each
+element read through it a gather. Where the run is long, the loop over the
+run is the one to mark, inside a plain `for` or a `par for`, and that works
 today.
 
-### 4.8 In the spec
+A call with several results costs little where it is rare. The one such call
+of the ambient-occlusion kernel takes 3 to 6% of its time.
 
-A new section beside §11.2, stating:
+### 3.2 Math functions
 
-* A loop marked `simd`, `par` or `par simd` computes what `for` computes;
-  an implementation may run its iterations in any interleaving on any
-  number of threads of the same program instance (`par`), on SIMD lanes
-  (`simd`), or sequentially; the program's output, aborts and exit status
-  do not depend on which.
-* Admission: R1 to R5, the chunking builtins and their facts, the core of
-  accepted index shapes for the proven case (as §7.14 lists shapes for
-  `checkfree`), the reduction shape, the abort rule.
-* Nesting: a `par for` that runs inside a child is not a fork; it runs
-  sequentially. A `simd for` inside a child is a lane loop on that child's
-  thread.
-* Inside a `thread_fn` worker, the rules are the same; the pool is the
-  process's ([4.9](#49-the-runtime)).
-* The data-race promise, restated: a program has no data race because
-  threads share nothing (§11.2) and because the iterations of a marked
-  loop write only places the compiler showed they alone own. Both are checked;
-  neither is trusted.
+`sqrt`, `abs`, `floor`, `ceil` and `trunc` are lane operations. `sin`, `cos`,
+`exp`, `log` and `pow` are calls into the C library, once per lane that is
+on. That leaves the scalar loop's bits, and is slow.
 
-Nothing about queues, workers or globals changes.
+The remedy is to write them in Goose. A Goose function is inlined and lowered
+like the rest of the body, and leaves the same bits in the scalar loop. ISPC's
+own math library is built this way. The option-pricing kernel of `bench/spmd`
+carries its own `exp` and `log`. It runs 3.0 times as fast as its scalar loop
+at AVX2 under clang, which is ISPC's speed. The guide shows such a function
+([parallel_loops.md §7.7](../parallel_loops.md#77-a-math-function-written-in-goose)).
 
-### 4.9 The runtime
+To decide:
 
-A few hundred lines of C beside `runtime_threads.h`:
+* whether they replace `math`'s externs or stand beside them. Replacing them
+  gives one result on every platform, which the C libraries do not, and
+  changes the last digits of programs that run today;
+* what accuracy they promise, which decides how long they are.
 
-* **The pool.** `hardware_threads() - 1` native threads, created at the
-  first fork of the process, never destroyed, parked between forks on one
-  word (`WaitOnAddress` on Windows, [waitonaddress]; a futex on Linux,
-  [futex]; `os_sync_wait_on_address` or a condition variable on macOS)
-  after a bounded spin. Native stacks
-  the size of main's: Windows gives a created thread the executable's
-  reserve (64 MB since `goose build` sets it); POSIX needs
-  `pthread_attr_setstacksize`, since a default pthread stack is 8 MB on
-  glibc and 512 KB on macOS, and a child body may call anything.
-* **A fork.** The parent writes a job (the outlined function, the
-  environment pointer, the range, the chunk count), bumps the generation
-  word, wakes all, runs chunk 0 itself, then waits on a done counter. A
-  child adopts the parent's `gs_gl` and stack block
-  ([2.5](#25-program-instances-and-what-a-pool-thread-must-adopt)), runs
-  its chunk, increments the counter, and wakes the parent when it is the
-  last. Fork is a release, join an acquire; nothing else in the program
-  needs an atomic. The whole protocol is `bench/fork_cost/pool_cost.c`,
-  which the numbers in [1.1](#11-what-share-nothing-costs-on-a-kernel)
-  come from.
-* **Chunks.** Static and contiguous: chunk `c` of `P` is
-  `range.chunk(c, P)`. For uneven iterations (Mandelbrot rows), a second
-  mode claims fixed-size blocks from an atomic counter; the mapping of
-  blocks to threads then varies, but no result depends on it
-  ([4.6](#46-results-reductions-determinism)), so the mode is a runtime
-  choice (`GOOSE_PAR_BLOCK=n`) and never syntax. No stealing in v1.
-* **Busy pool.** A fork claims the pool threads that are idle at that
-  moment and runs the remaining chunks on its own thread. A pool thread
-  never forks, nor does the parent's thread while it runs chunk 0
-  ([4.2](#42-which-level-a-loop-gets)), so no thread waits on the pool
-  from inside a task, and there is no deadlock to reason about. A
-  `thread_fn` worker that forks uses the same pool; with several workers
-  forking at once the pool is shared and the cores are oversubscribed at
-  worst, as they would be under OpenMP's nested regions.
-* **Stack blocks for child programs.** One per pool thread, reserved on
-  first use, N″ regions, rewound after each task, trimmed on request
-  ([4.5](#45-stackless-and-stackful-bodies)).
-* **False sharing.** Two chunks that meet in one cache line cost a few
-  bounces at the boundary and nothing else; ISPC pads its spans "to avoid
-  false-sharing" ([ispc-mandel]). A `chunk` of a byte array could round
-  its boundaries to 64 bytes; this is a tuning, not a rule.
-* **Knobs.** `GOOSE_THREADS=n` (1 runs every `par for` sequentially),
-  `GOOSE_SPIN=n` spins before parking, both read once at the first fork.
-  No API: a program that wants fewer threads is asking for a deployment
-  setting, as `OMP_NUM_THREADS` is.
-* **Not provided.** Per-child state, thread ids visible to the program,
-  barriers inside a body, atomics, and the GPU-style workgroup features of
-  llm_frontier §4.5. None has a sequential meaning.
+They would be measured as the options kernel is, against ISPC's versions, and
+their accuracy against the C library's results.
 
-### 4.10 What the compiler needs
+### 3.3 Integers that stay 64 bits wide
 
-| Where | What | Exists | New |
-|---|---|---|---|
-| parser | `simd for`, `par for`, `par simd for` in `for`'s forms | `for`, `simd` | one keyword, one new position |
-| checker | R1: captured places `const` inside the body | writability inference, by-value `for` bindings | a boundary that re-views every captured variable, ~100 lines |
-| checker | R2 structural: `chunk`, `chunk_at`, `for &x`; the fact that these are owned | slicing, `for &x` | three builtins with a "disjoint per index" mark, and the ownership check at a write, ~200 lines |
-| checker | R2 proven: two-iteration disjointness | the prover's domain, `HandedApart`, `DistinctTypes` | the judgement and its diagnostics, ~1,000 lines (llm_frontier's estimate) |
-| checker | R3: effect summary over callees | reachable globals (codegen), writes (optimizer) | one summary per specialization, shared with `pure`, ~300 lines |
-| checker | R4, R5, reductions, aborts, nesting | `needs` for `return from`, cycle rules | ~200 lines |
-| codegen | outline the body with an environment struct; the chunk loop; the fork call | nested-function free variables, thread thunks, `simd` versions | ~400 lines |
-| codegen | child programs: a third program kind | thread programs' per-program specialization and stack numbering | ~300 lines |
-| codegen | `simd for`: `restrict` from `distinct` roots and an independence assertion on the loop | §4.1's `restrict`, `simd` versions | ~50 lines; SPMD later, per llm_frontier §4.4 |
-| runtime | the pool, forks, stack blocks, knobs | `runtime_threads.h`'s threads and regions | ~300 lines of C, three platforms |
-| spec, reference, tests | the section, the diagnostics, `test/errors_tc` fixtures per rule, a `--par-test` report | | |
+Goose's integer has 64 bits, and a loop over `f32`s holds eight lanes in a
+256-bit register. An `i64` that differs between lanes then takes two
+registers. Where the bounds-check pass bounds its value, the lanes compute it
+in 32 bits. These cases are left:
 
-The first row group that ships, structural R2 plus R1, R3 to R5, the
-outlining and the pool, is about 1,500 lines of compiler and runtime and
-no new analysis. It is enough for every phase in
-[5](#5-the-query-engines-phases-written-out).
+* **A float cast that is clamped at once.** In
+  `clamp(floor(x) as i64, 0, 255)` the cast has no bound, so it stays wide
+  although its only use is small. The volume kernel shows the price of wide
+  casts: its three coordinates are such values, it runs at 76% of ISPC's
+  speed at AVX2, and with `as i32` written on them the lowered loop took two
+  thirds of its time. A 32-bit conversion that saturates would do for a
+  clamp, wherever the value lies in the range of `i64`. Past that the scalar
+  cast wraps, and those lanes need the slow path. A cast that is masked at
+  once, as in `(x as i64) & 255`, needs no new conversion, since the 32-bit
+  cast wraps to the same low bits.
+* **A length as a bound.** For `while k < n` with `n` a parameter, the loop
+  tests at its entry that `n` lies within 2^30, and runs a version with
+  32-bit lanes if it does. For `while k < ys.len` it does not, and `k` stays
+  wide. The length of a captured slice does not change either, and could be
+  one of the assumptions the entry test makes.
+* **`i64` elements** read from memory, and `u32` values that use their top
+  bit. Neither fits an `i32`.
 
-## 5. The query engine's phases, written out
+### 3.4 Loops that lose in lanes
 
-The issue's workload: scan and filter columns in place into per-worker
-outputs; partition build rows and build P disjoint partitions of a hash
-table; probe the table as a shared read-only slice from all workers while
-writing matches into disjoint output runs; merge per-worker aggregation
-states. Each phase in the proposed syntax (the sequential stand-ins of
-these, with `par` and `simd` dropped and `chunk` as a function, compile
-and run on today's compiler).
+A `simd for` that accumulates is lowered only where measurement says that the
+lanes win: `Spmd::When` decides by the body, the C compiler and the register
+width (`bench/spmd/REDUCTIONS.md`). Every other lowered
+loop runs in lanes at every width. The main cases known to lose against the
+scalar loop of the same build, the first four of them kernels of
+`bench/spmd`:
 
-**Scan and filter**, stackless, structural. Each iteration reads its chunk
-of the column, writes survivors into the same chunk of the output, and
-reports how many:
+| Loop | Where | Speed of the lanes |
+|---|---|---|
+| particles, an array of structs updated in place | MSVC, SSE2 to AVX-512 | 0.66 to 0.87 |
+| volume | MSVC and gcc, SSE2 | 0.61, 0.64 |
+| branchy | clang and gcc, SSE2 | 0.59, 0.84 |
+| rayhit | clang, SSE2 | 0.88 |
+| a reduction that counts set bits by clearing the lowest | every compiler, from AVX2 up | 0.2 to 0.4 |
+| `t += (x as i64) * ys[i]` with `i32` elements | MSVC, AVX2 | 0.5 |
 
-```goose
-let P = 8;
+Three kinds of work follow from the table:
 
-fn filter(vals: const i64[:], keep: i64[:], counts: i64[:], threshold: i64) {
-    assert(keep.len == vals.len && counts.len == P);
-    par for k in P {
-        let src = vals.chunk(k, P);             // a const view: R1
-        let dst = keep.chunk(k, P);             // this iteration's run of keep: R2
-        var n = 0;
-        for v in src { if v > threshold { dst[n] = v; n++; } }
-        counts[k] = n;                          // one element per iteration: R2
-    }
-}
-```
+* **An operation that loads a whole struct element.** The lanes load each
+  field of an element at the element's stride, one by one. Loading the
+  elements whole and transposing registers is the thing to try for particles
+  under MSVC. For data that is hot by field, the layout is the better answer
+  ([soa.md](soa.md)).
+* **A rule for SSE2.** With four lanes and neither a blend nor a gather,
+  branches and lookups are expensive. Most programs do not meet this, because
+  a function with a `simd for` runs its AVX2 or AVX-512 version where the CPU
+  has one. A program built with `--simd sse2` does. It is open whether
+  `Spmd::When` should cover loops without a reduction.
+* **Two patterns.** C compilers recognize the bit-counting loop and count the
+  bits at once, and MSVC has an instruction for the widening product that the
+  lane layer does not use.
 
-`dst[n]` keeps its bounds check unless the prover relates `n` to
-`src.len` (it is at most the index of `v`), which is a kept check inside
-a child: allowed by [4.7](#47-aborts), and the usual `checkfree` work
-removes it.
+**The number of lanes.** The narrowest varying number of a body sets it, with
+no value taking more than four registers. A loop over bytes with `f32`
+temporaries therefore spends four registers on every float. Whether the rule
+needs an estimate of cost beyond that cap waits for a kernel that shows it.
 
-**Probe**, stackless, structural, with a shared table. The table is read
-by every iteration at once and written by none:
+### 3.5 Smaller costs of the generated code
 
-```goose
-struct Slot { key: i64, val: i64 }
+* **A masked last vector.** The iterations that do not fill a vector run the
+  scalar loop, which doubles the code of the body. ISPC runs one more vector
+  under a mask of the lanes that exist. This needs every operation to be safe
+  under a mask at the top level of the body. The scalar loop would still be
+  needed for builds without lanes.
+* **Masks at AVX-512.** Over the vector extensions, which clang uses, a mask
+  is a vector. Over the intrinsics, which MSVC and gcc use on x86-64, it is a
+  mask register. Neither is better throughout. Built with clang at AVX-512,
+  the Mandelbrot takes 12.7 ms with the first and 18.6 with the second, but
+  rayhit 12.2 against 10.3. MSVC's Mandelbrot is slow as well (17.4), and
+  gcc's over the same intrinsics is not (11.9, under WSL), so mask registers
+  alone are not the cause. It has not been found.
+* **Constants under MSVC.** MSVC folds a vector addition of zero wrongly, so
+  the layer hides from it every splat that might be zero (`msvc-add-zero` in
+  `test/cc_bugs/README.md`). A `const` field that is
+  known not to be zero is hidden as well, because it reaches the layer by
+  name. The volume kernel at AVX-512 takes 47 ms for that reason where it
+  took 37. Passing the value of a `const` as a literal would avoid it.
+* **MSVC on volume and noise.** At AVX2 these take 2.4 and 1.6 times clang's
+  time. Clang over the same intrinsics loses much less, so most of it is
+  MSVC's code for them. It has not been taken apart.
 
-fn probe(keys: const i64[:], table: const Slot[:], out: i64[:], found: i64[:]) {
-    assert(out.len == keys.len && found.len == P && table.len > 0);
-    par for k in P {
-        let ks = keys.chunk(k, P);
-        let os = out.chunk(k, P);
-        var n = 0;
-        for key in ks {
-            var h = hash(key) as i64 % table.len;
-            while table[h].key != 0 && table[h].key != key { h = (h + 1) % table.len; }
-            if table[h].key == key { os[n] = table[h].val; n++; }
-        }
-        found[k] = n;
-    }
-}
-```
+### 3.6 Loops left to the C compiler
 
-**Partitioned build**, stackless, structural with runtime bounds. The
-partitions of one table are disjoint runs given by an offsets array; each
-iteration fills its own:
+A `simd for` that is not lowered is a scalar loop under each C compiler's
+statement that its iterations are independent. Under clang that is
+`vectorize(assume_safety)`, which also overrides clang's cost model, so it
+may vectorize a loop that is faster without. It also brings the loop near a
+miscompile of clang's (`clang-uniform-division` in
+`test/cc_bugs/README.md`), which Goose avoids by keeping
+a loop that divides scalar. Without the statement clang vectorizes what it
+can prove, and tests at run time whether arrays overlap.
 
-```goose
-fn build(rows: const i64[:], table: Slot[:], bounds: const i64[:]) {
-    par for k in bounds.len - 1 {
-        let mine = table.chunk_at(bounds, k);   // bounds checked monotone and in range once, at the fork
-        let cap = mine.len;
-        for r in rows {
-            if partition_of(r, bounds.len - 1) != k { continue; }
-            var h = (hash(r) as i64) % cap;
-            while mine[h].key != 0 { h = (h + 1) % cap; }
-            mine[h] = Slot { key: r, val: r };
-        }
-    }
-}
-```
+The alternative is to state facts and leave the decision to clang: `restrict`
+on arrays the checker knows to be apart, which
+[llm_frontier.md](llm_frontier.md) discusses. Not decided. The other way to
+state it, `__builtin_assume_separate_storage`, gains nothing: clang refused no
+independent loop for want of it.
 
-**A stackful build**, a child program: a local table per iteration, for a
-group-by whose per-partition size is not known in advance. The body
-declares a growable, so it runs on threads with a stack block each, and
-reports a fixed-size summary per iteration:
+The related question is the chunk loop of a `par for`. Its iterations are
+independent by the same check, but the C compiler is not told, since the
+program wrote `par` and not `par simd`, and the inference for unmarked loops
+skips marked ones. It has been left out so that how a loop is compiled can be
+read from its keywords. The first `par for` whose chunk loop is slower for
+this reason would decide it.
 
-```goose
-fn count_distinct(rows: const i64[:], bits: i64, distinct: i64[:]) {
-    par for k in P {
-        let mine = rows.chunk(k, P);
-        var table: Slot[>..] = [];              // a nonfixed local: this is a child program
-        table.resize(1 << bits, Slot { key: 0, val: 0 });
-        for r in mine {
-            var h = (hash(r) as i64) & ((1 << bits) - 1);
-            while table[h].key != 0 && table[h].key != r { h = (h + 1) & ((1 << bits) - 1); }
-            table[h] = Slot { key: r, val: r };
-        }
-        var n = 0;
-        for s in table { if s.key != 0 { n++; } }
-        distinct[k] = n;
-    }
-}
-```
+### 3.7 Instruction sets and C compilers
 
-**Merge**, a reduction and per-iteration partials. The count is an integer
-reduction; the float sum goes through partials so that its order is the
-program's:
+* **arm64.** Under clang and gcc the lanes are built from vector extensions,
+  so they exist there, 128 bits wide. `bench/spmd` has no numbers for it, and
+  its scripts run on Windows and WSL only.
+* **MSVC on arm64** has no lanes. The intrinsics layer is written for x86.
+* **The size of the intrinsics layer.** It is a generated header of 2.5 MB
+  (`scripts/gen_spmd_intrin.py`), of which a program with lowered loops gets
+  the sections for its lane widths, about 0.6 MB for 32-bit lanes. That adds
+  around 100 ms to a default MSVC build. The compiler could write only the
+  operations a program uses, which would move the generator into the
+  compiler.
+* **Mixed encodings under MSVC.** MSVC accepts AVX2 intrinsics in a function
+  of a file built for SSE2, which is how the versions work there. The scalar
+  float code of such a function is encoded without VEX. Mixing the two has a
+  cost on Intel CPUs, which has not been measured.
+* **`--simd` in the program.** The instruction sets are a build option. A
+  program that knows its target could declare it instead.
+* **More levels.** The levels are SSE2, AVX2 with FMA, and AVX-512 with its
+  VL, BW and DQ parts. Whether one between them is worth a name is open.
+  Each level is another copy of every function with a `simd for`.
 
-```goose
-fn totals(a: const f64[:], b: const f64[:], partial: f64[:]) -> i64 {
-    assert(a.len == b.len && partial.len == P);
-    var nonzero = 0;                            // an integer reduction: exact in any order
-    par for k in P {
-        let xs = a.chunk(k, P);
-        let ys = b.chunk(k, P);
-        var acc = 0.0;
-        for i in xs.len { acc += xs[i] * ys[i]; if xs[i] != 0.0 { nonzero++; } }
-        partial[k] = acc;                       // the float sum comes back per chunk
-    }
-    return nonzero;                             // sum(partial) is the caller's, in its order
-}
-```
+### 3.8 Vector types and the GPU
 
-**Two levels**, the blur of `samples/22_image_filters.goose`: rows on
-threads, pixels on lanes. The row slice of `dst` is owned by the proven
-rule (rows are disjoint for distinct `y`), the inner `simd for` is the
-lane loop, and nothing else is written:
+**Vector types.** A type such as `f32x8` with masks and shuffles, as Zig's
+`@Vector` and Rust's `std::simd` have, serves a different need from a marked
+loop. A shuffle or a byte trick, as in base64 or hashing, has no form as a
+loop body. The lane layer would be the implementation of such types. For
+ordinary loops they are the worse tool: the width, the masks, the last
+partial vector and a scalar twin are the programmer's, and nothing checks
+that the twin computes the same. Fixed arrays are already vectors for
+elementwise arithmetic ([spec §6.1](../goose_spec.md#61-operators)). Explicit
+SIMD was requested in
+[goose#487](https://github.com/aardappel/goose/issues/487), and the answer
+was to see first how far `simd for` goes. [llm_frontier.md](llm_frontier.md)
+(explicit SIMD) weighs the forms it could take.
 
-```goose
-fn blur(src: const u8[:], dst: u8[:]) {
-    assert(src.len == W * H && dst.len == W * H);
-    par for y in 1..H - 1 {                     // threads: chunks of rows
-        let a = src[(y - 1) * W..y * W];
-        let b = src[y * W..(y + 1) * W];
-        let c = src[(y + 1) * W..(y + 2) * W];
-        let d = dst[y * W..(y + 1) * W];        // proven: rows of dst are disjoint per y
-        assert(a.len == W && b.len == W && c.len == W && d.len == W);
-        simd for x in 1..W - 1 {                // lanes, on the child's thread
-            let s = a[x - 1] as u16 + a[x] + a[x + 1]
-                  + b[x - 1] + b[x] + b[x + 1]
-                  + c[x - 1] + c[x] + c[x + 1];
-            d[x] = (s / 9) as! u8;
-        }
-    }
-}
-```
+**The GPU.** The body of a `simd for` is close to a compute shader: fixed-size
+locals, one owned element per iteration, and no calls that stay calls. What
+does not match is discussed in [llm_frontier.md](llm_frontier.md) (Goose code
+on a GPU). The lowering's classification of values as uniform, linear or
+varying is what such a backend would start from.
 
-Without the proven rule, the same kernel is written structurally with
-`dst.chunk(k, P)` over row bands and a sequential row loop inside, which
-is the form the issue's prototype used; the inner `simd for` is unchanged.
+## 4. The thread pool
 
-## 6. Options side by side
+### 4.1 Uneven iterations
 
-| Option | What it is | Gain | Pain | Verdict |
-|---|---|---|---|---|
-| A. `par for` with structural ownership, stackless bodies, a static pool | [4.1](#41-one-construct-two-levels)-[4.4](#44-disjoint-writes-structural-first-proven-second) without the prover, [4.5](#45-stackless-and-stackful-bodies)'s first half, [4.9](#49-the-runtime) | the issue's every phase, no copies, 10 µs forks; the core count on partitioned work | ~1,500 lines; three builtins; one keyword | **v1** |
-| B. Child programs (stackful bodies) | [4.5](#45-stackless-and-stackful-bodies)'s second half | growable scratch per iteration; the issue's point 4 | a third program kind in codegen; stack blocks per pool thread; the budget cap | **v2**, when A's "size the output from the input" idiom proves insufficient |
-| C. Proven disjointness | the two-iteration judgement | stencils and strided writes without restructuring; the reviewer's "parallel because proven" | ~1,000 lines of prover and diagnostics; `distinct` from llm_frontier §4.1 | **v3**, after `requires`/`abortfree` per llm_frontier §7 |
-| D. `simd for`, and `par simd for` as the two together | the independence assertion now, SPMD later | the MSVC blur gap at once; ISPC-class gains later | assertion: ~50 lines; SPMD: mask maintenance, per llm_frontier §4.4 | assertion in v1, SPMD when measured |
-| E. Pooled `thread_fn` workers given borrowed `const` views, joined by `thread_wait` in the same scope (the issue's literal shape) | today's workers, with reference parameters allowed when every id is waited before the scope ends | no new construct | ids are runtime values flowing through arrays and loops; the checker cannot see the join; the scope would have to become a construct, at which point it is A with worse syntax | rejected; Rust's RFC 3151 made the same choice, "relying on closures rather than guards" ([rfc-3151]) |
-| F. A statement form, `par { f(a); g(b); }`, each statement a child (ISPC's `launch`/`sync`, Cilk's `spawn`/`sync`, ParaSail's `\|\|`) | heterogeneous children | pipelines with unlike stages | same rules as A (each statement a body with R1-R5); a second syntax | later, as sugar over A's rules when a program needs it |
-| G. Work-stealing tasks | TBB, Cilk, rayon | nested and irregular parallelism balanced automatically | a deque per thread, nondeterministic block-to-thread mapping, no gain on static kernels | not in v1; the atomic-counter block mode of [4.9](#49-the-runtime) covers uneven rows |
-| H. Copy-free `qput` of views (a "borrow" message type) | a queue message holding a `const T[:]` with a runtime count of outstanding views | keeps the share-nothing model's surface | a runtime lifetime (refcount) in a language with none; the sender cannot shrink until the count drops, which no rule today expresses | rejected |
+Each thread gets one contiguous chunk. Where the cost of an iteration varies
+along the range, the join waits for the slowest chunk. The rows of a
+Mandelbrot are the usual case, since those through the middle of the set cost
+most. The table is for a 1024x1024 image with at most 256 iterations per
+pixel, on 16 cores with 32 logical CPUs, in ms. In the shuffled order,
+iteration `k` computes row `(k * 37) % 1024`. Each run is the best of 15, and
+there were two or three runs, with other work on the machine (December 2026):
 
-## 7. Recommendation and order
+| | 8 threads | 29 threads, the default |
+|---|---|---|
+| `par for` over the rows in order | 30 to 31 | 10 to 13 |
+| `par for` over the rows in a shuffled order | 16 to 17 | 9 to 11 |
 
-1. **The chunking builtins** (`chunk`, `chunk_at`) in the standard
-   library, with tests, as ordinary slicing. Useful today; they are the
-   vocabulary of everything after.
-2. **The effect summary** of [2.7](#27-what-the-checker-knows-about-effects-today),
-   shared with llm_frontier's `pure`: one pass over the call graph that
-   records global writes, queue and thread builtins, output, non-`pure`
-   externs. Measurable by itself through `goose claims` or a flag.
-3. **`par for`, option A**: the keyword, R1 to R5 with structural R2, the
-   outlining, the pool, `GOOSE_THREADS`, the sequential fallback for
-   TinyCC and wasm, the spec section. Fixtures per rule in
-   `test/errors_tc`, and a differential run of every `par for` program at
-   `GOOSE_THREADS=1` and at the core count, which must print the same
-   bytes. Measure the issue's two workloads (reconstructed in `bench/`),
-   `samples/22_image_filters.goose`, `samples/23_mandelbrot_threads.goose`
-   rewritten without queues, and the `blur`, `particles` and `scene` rows.
-4. **`simd for`** with the independence assertion (option D's first half)
-   and `restrict` from distinct roots, measured on the MSVC `blur` row;
-   `par simd for` is then the two lowerings on one loop.
-5. **Child programs** (option B) when a program needs per-iteration
-   growables: the third program kind, the kept stack blocks, the cap.
-6. **Proven disjointness** (option C) after `requires` and `abortfree`
-   exist, so that its diagnostics can name the fact that was missing; a
-   `--par-test` report over the benchmark corpus first, to see which loops
-   would qualify, as llm_frontier §7 step 6 proposes.
-7. **SPMD lanes and the GPU** as llm_frontier §4.4 and §4.5 lay out, as
-   backends for the body shape the checker admits by then.
+The plain `for` takes 105 to 137 ms. At 8 threads the contiguous chunks lose
+almost half the speed. More threads hide it, since the expensive rows are
+then spread over more chunks.
 
-Step 3 is where the issue's workload runs at memory bandwidth across
-cores; steps 1 and 2 are small and independent and can land at any time.
+A program can shuffle its rows only if the output may be shuffled too, since
+an iteration owns the row at its own index. Where the costs are known ahead,
+`chunk_at` cuts the work by cost instead of by count
+([parallel_loops.md §7.11](../parallel_loops.md#711-uneven-partitions)). For
+a Mandelbrot they are not known.
 
-## 8. Open questions
+**A second mode of the pool.** Threads claim blocks of the range from an
+atomic counter until none is left. Which thread runs a block then varies from
+run to run, and no result can depend on it: an iteration writes only what it
+owns, an integer reduction is exact in any order, and a float reduction is
+defined by blocks of the range. The accumulators can stay per thread, because
+a chunk starts from the value already in its accumulator. So the generated
+code would stay as it is, and the change is to `gs_par_for` and to what a pool
+thread does with a job.
 
-* **An unasked assertion on `par for`.** A `par for` body that would be
-  admitted as `simd for` could get the independence assertion on its chunk
-  loop without `simd` being written; the claim is the same. Left off so
-  that a loop's lowering reads from its keywords
-  ([4.2](#42-which-level-a-loop-gets)); the first measurement where the
-  autovectorizer gives up on a `par for` chunk loop decides.
-* **`print` in a body.** Excluded by R3 because the order of lines would
-  depend on the schedule (lines never interleave, so the content would
-  not). Allowing it under a documented "order unspecified" would help
-  debugging at the cost of the "no meaning of its own" claim; the
-  alternative is `GOOSE_THREADS=1`, where any `print` outside the body
-  tells the story.
-* **Growable results** of child programs: the `into out` form of
-  [4.6](#46-results-reductions-determinism), one copy per result at the
-  join, or nothing.
-* **A pool per program instance** rather than per process, when several
-  `thread_fn` workers fork at once. Per process oversubscribes; per
-  instance multiplies threads. OpenMP disables nested parallelism by
-  default; Goose's workers are not nested but sibling programs, which is
-  the harder case, and a measurement on a thread-per-core server that also
-  forks is the way to decide.
-* **A pool under TinyCC.** The runtime object could own the pool and the
-  thread-local state the JIT cannot place, so that `goose run` also
-  parallelizes. Sequential is correct and simpler; speed in the JIT is not
-  what it is for.
-* **Float reductions** with a fixed tree over a fixed chunk count, as
-  llm_frontier §8 asks: deterministic on one machine, different from the
-  sequential sum and between machines with different core counts. The
-  answer here is no; partials are one line more.
-* **`chunk` boundaries and cache lines**: round to 64 bytes for byte
-  arrays, or leave it to the program.
-* **A statement form** (option F) and whether it is worth a second syntax
-  before a program asks for it.
+To decide are the size of a block, and what picks the mode. It must not become
+syntax, since the schedule is not part of the language. An environment
+variable is the least. A default of a few blocks per thread would need no
+choice. It would cost an atomic operation per block, and the threads would no
+longer touch the same memory in every pass. The parallel blur, which makes
+many passes over one image, is where that second cost would show.
+
+Work stealing ([chase-lev]), as in TBB, Cilk and rayon, also balances nested
+parallelism. It costs a queue per thread and gains nothing on even loops.
+Halide does without it ([halide-pool]), and Futhark steals only for nested or
+irregular parallelism ([futhark-msc]). Goose has no nested forks, so a
+counter is enough.
+
+### 4.2 Several programs forking at once
+
+The pool belongs to the process and serves one fork at a time. A `thread_fn`
+worker that reaches a `par for` while another thread's fork is running
+executes its loop in place, on its own thread. That is correct and never
+waits, but in a server whose workers all fork it is chance which of them get
+threads.
+
+The alternatives are to share the pool's threads among the forks that are
+running, or to give each program instance a pool of its own, which multiplies
+threads. OpenMP turns nested parallelism off by default. Goose's workers are
+not nested but siblings, which is the harder case. A measurement on a server
+with one worker per core, some of which also fork, is the way to decide.
+
+A contained worker always runs its loops in place, because an abort on a pool
+thread ends the process and an abort in a contained worker must not. To give
+it threads, the pool thread would record the abort and finish, and the worker
+would raise it as its own after the join.
+
+### 4.3 Smaller points
+
+* **Native stacks.** `thread_spawn` asks for at least 8 MB of native stack.
+  On Linux and macOS a pool thread takes the system's default, which on macOS
+  is 512 KB. A body may call a recursive function, so what fits on the
+  calling thread may overflow on a pool thread. Asking for `thread_spawn`'s
+  size there too is a few lines in `src/runtime/runtime_threads.h`.
+* **Cache lines.** Two chunks of a byte array can meet inside one cache line,
+  which costs a few transfers at the boundary. ISPC's examples pad their
+  spans for this ([ispc-mandel]). The pool could round its own cuts to 64
+  bytes for arrays of small elements. The lengths of `a.chunk(i, n)` are
+  specified, so a program that wants it there uses `chunk_at`.
+* **`goose run`.** Under TinyCC a `par for` runs in place. The pool itself
+  belongs to the runtime, which a full C compiler built, but the program's
+  own code cannot have thread-local storage there
+  ([jit_backend.md](jit_backend.md) (threads)). Speed is not what that
+  backend is for.
+
+## 5. Bodies without a data stack
+
+A body and everything it calls keep fixed-size locals, and no fixed local
+above 4096 bytes. A growable scratch array, a string built by `str` or a
+structure rendered by `format` is refused, because it would need a data stack
+on a thread that has none. This is meant to stay so. A pool thread then holds
+nothing but its native stack, and a fork stays cheap.
+
+A program has these ways around it:
+
+* size the output from the input, write into a chunk of it, and report a
+  count per chunk, as a filter does;
+* take scratch space from an array allocated before the loop,
+  `scratch.chunk(k, P)`;
+* format numbers into a limited array such as `u8[..32]`;
+* use `thread_fn` workers, which have stacks, for work that builds
+  structures.
+
+If strings are wanted in a body, the extension is a buffer of a fixed size
+that `format` can render a structure into, not a stack.
+
+## 6. Smaller language questions
+
+* **`print` in a body.** It is refused, because the order of the lines would
+  depend on the schedule. Lines never interleave, so only their order would.
+  Allowing it with an unspecified order would help debugging, and would end
+  the claim that a marked loop computes what the plain loop does. The
+  alternatives are to drop the qualifier while debugging, or to write into an
+  element per iteration and print after the loop.
+* **A statement form.** `par { f(a); g(b); }` would run unlike pieces of work
+  at once, as ISPC's `launch` and `sync` and Cilk's `spawn` and `sync` do.
+  The syntax does not exist. The rules on captured places and effects would
+  carry over, but ownership would not: iterations are told apart by an index,
+  and two statements would have to be told apart by what they write, as
+  ParaSail does for the arguments of parallel calls ([parasail-qs]). No
+  program has asked for it.
+
+## 7. What waits for what
+
+* The gaps of [2.2](#22-gaps-in-the-structural-rule), the native stacks of
+  pool threads ([4.3](#43-smaller-points)) and each row of
+  [3.1](#31-constructs-that-are-not-lowered) stand alone.
+* The second mode of the pool ([4.1](#41-uneven-iterations)) stands alone.
+* Ownership by proof ([2.1](#21-disjointness-by-proof)) starts with the
+  report over existing loops, which decides whether it goes on. The
+  `requires` clauses its messages would point to exist.
+* Vector types ([3.8](#38-vector-types-and-the-gpu)) wait for library kernels
+  that a loop cannot express.
+* The sharing of the pool ([4.2](#42-several-programs-forking-at-once)) waits
+  for a program that needs it.
+
+## 8. Considered and not chosen
+
+The request behind these loops
+([goose#234](https://github.com/aardappel/goose/issues/234)) was for workers
+that share memory with a waiting parent. In its measurements a transform of
+128 MB took 151 ms on one core, 418 ms on eight workers through queues, which
+copy the data in and out, and 50 ms in a prototype with eight pooled workers
+in place.
+
+* **Views handed to pooled `thread_fn` workers**, joined by `thread_wait` in
+  the same scope. Thread ids are run-time values, so the checker cannot see
+  the join. Rust's scoped threads rely on a closure instead of a guard, which
+  a program could leak and so skip the join ([rfc-3151]).
+* **Queue messages that borrow.** A view in a queue would need a run-time
+  count of outstanding readers, and the language has no such lifetimes.
+* **Work-stealing tasks** as the basis ([4.1](#41-uneven-iterations)).
+* **Assertion by the programmer**, as OpenMP's `parallel for` and Chapel's
+  `forall` have it. A wrong assertion is undefined behaviour.
+* **Child programs**: bodies with data stacks of their own, which every pool
+  thread would keep and rewind after each iteration. No program here needs
+  them, and reserving, committing and releasing a stack costs a worker 7 to
+  10 µs for each 2 GB region (`bench/fork_cost/spawn_cost.goose`, Windows).
+  A form that appends each iteration's result to a growable array of the
+  parent goes with them. It would cost a copy per result after the join,
+  where chunks with a count each cost none.
+* **Capability types** such as Rust's `Send` and `Sync`. They cannot say that
+  iteration `i` writes element `i`.
+* **Levels chosen by the compiler**, as Chapel's `forall` and Futhark's `map`
+  do. The programmer writes `par`, `simd` or both, on the loop where the
+  parallelism is.
+* **Telling parameters apart by inference**, from what every caller passes.
+  A failure showed at the loop, far from the call that caused it. `distinct`
+  is checked at each call.
+* **Reduction clauses**, as in OpenMP and Fortran. An accumulation is
+  recognized by its shape, and `reduce var` marks the variable whose order
+  changes.
+* **Leaving `simd for` to the C compiler's vectorizer.** The pragma did
+  almost nothing for bodies with control flow, under MSVC and clang
+  (`bench/spmd/BASELINE.md`).
+* **Vector types in place of the lanes.** They were the fallback if ordinary
+  kernels could not be lowered, or came out far behind ISPC's. Neither
+  happened.
+* **ISPC's `uniform` and `varying`, and its operations between lanes.** The
+  first are inferred. The second have no meaning in a plain loop.
+* **A limit of 32 bits on indexing in lanes**, which ISPC has unless told
+  otherwise. Narrowing by proof makes it unnecessary.
+* **Writes at computed indices** (scatters). Two lanes could write one
+  element. Partitioning covers the common cases.
+* **A body that cannot abort** as a condition for either level. A check that
+  stays costs one comparison per vector. Which abort is reported when several
+  iterations would abort is unspecified instead.
 
 ## References
 
-Spec and implementation sections referred to above:
-[§1.2 memory model](../goose_spec.md#12-memory-model),
-[§1.3 the stack invariant](../goose_spec.md#13-the-stack-invariant),
-[§6.5 `for`](../goose_spec.md#65-for),
-[§7.6 static function values](../goose_spec.md#76-static-function-values),
-[§7.8 recursion](../goose_spec.md#78-recursion),
-[§7.12 `simd fn`](../goose_spec.md#712-simd-fn-versions-per-instruction-set),
-[§9.1 the outlives rule](../goose_spec.md#91-the-outlives-rule),
-[§9.2 roots](../goose_spec.md#92-roots-and-the-depth-check),
-[§9.5 writability](../goose_spec.md#95-writability),
-[§10.3 stack assignment](../goose_spec.md#103-stack-assignment-deterministic-recipe),
-[§10.4 runtime environment](../goose_spec.md#104-runtime-environment),
-[§11.2 concurrency](../goose_spec.md#112-concurrency);
-[implementation.md §6.3](../implementation.md#63-globals-and-program-instances),
-[§6.4](../implementation.md#64-the-calling-convention-c3),
-[§6.8](../implementation.md#68-threads-and-queues),
-[§6.13](../implementation.md#613-simd-functions),
-[§7](../implementation.md#7-the-runtime);
-[reference §22 threads](../reference.md#22-threads);
-[llm_frontier.md §3.4](llm_frontier.md#34-effects-pure-and-frames),
-[§4.1](llm_frontier.md#41-distinct-roots-as-restrict),
-[§4.3](llm_frontier.md#43-par-for-shared-memory-iteration-proven-race-free),
-[§4.4](llm_frontier.md#44-explicit-simd);
-[coroutines.md §2.2](coroutines.md#22-the-recursion-rule-is-the-coroutine-rule);
-[analysis_inventory.md §2](analysis_inventory.md#2-what-is-tracked-where),
-[§5.6](analysis_inventory.md#6-loops-two-iteration-check-instead-of-name-scans-small-effort-independent).
-The issue: [goose#234](https://github.com/aardappel/goose/issues/234).
-The measurements: `bench/fork_cost/spawn_cost.goose`,
-`bench/fork_cost/pool_cost.c`.
+The issue is [goose#234](https://github.com/aardappel/goose/issues/234). The
+measurements are in `bench/spmd/README.md` and
+`bench/fork_cost`. The links above lead to:
 
-[ispc]: https://ispc.github.io/ispc.html "ISPC user's guide: tasking model, foreach, uniform and varying"
-[ispc-mandel]: https://raw.githubusercontent.com/ispc/ispc/main/examples/cpu/mandelbrot_tasks/mandelbrot_tasks.ispc "ISPC: Mandelbrot with launch and foreach"
-[ispc-tasksys]: https://raw.githubusercontent.com/ispc/ispc/main/examples/common/tasksys.cpp "ISPC: the example task systems"
+* [ispc-paper], [ispc-mandel]: ISPC, its execution model and its Mandelbrot
+  with tasks.
+* [halide-pool], [futhark-msc], [chase-lev]: thread pools with and without
+  work stealing.
+* [rust-chunks], [rayon-chunks], [rfc-3151], [swift-forum]: disjoint writes
+  and scoped threads in Rust and Swift.
+* [dpj], [parasail-qs], [omega]: disjointness by proof.
+
 [ispc-paper]: https://www.pharr.org/matt/assets/ispc.pdf "Pharr and Mark: ispc, a SPMD compiler for high-performance CPU programming (InPar 2012)"
-[ispc-perf]: https://ispc.github.io/perf.html "ISPC performance: one core and four cores"
-[mojo-matmul]: https://github.com/modular/modular/blob/83284b5b3cfc163bcccd44f1fbca15bcb52d7ec8/examples/mojo/matmul.mojo "Mojo: the matmul example, parallelize over rows with vectorize inside (last revision before its removal, May 2025)"
-[mojo-vectorize]: https://mojolang.org/docs/std/algorithm/backend/vectorize/vectorize/ "Mojo: vectorize"
-[mojo-runtime]: https://mojolang.org/docs/std/runtime/parallelism_level/ "Mojo: parallelism_level, the runtime's worker threads"
-[halide]: https://halide-lang.org/ "Halide: the algorithm and the schedule"
-[halide-blur]: https://raw.githubusercontent.com/halide/Halide/main/apps/blur/halide_blur_generator.cpp "Halide: the blur generator's CPU schedule"
-[halide-pldi13]: https://people.csail.mit.edu/jrk/halide-pldi13.pdf "Ragan-Kelley et al.: Halide (PLDI 2013), parallel loops lowered to closures and a task queue"
+[ispc-mandel]: https://raw.githubusercontent.com/ispc/ispc/main/examples/cpu/mandelbrot_tasks/mandelbrot_tasks.ispc "ISPC: Mandelbrot with launch and foreach"
 [halide-pool]: https://raw.githubusercontent.com/halide/Halide/main/src/runtime/thread_pool_common.h "Halide runtime: the thread pool"
-[omp-parallel]: https://www.openmp.org/spec-html/5.1/openmpse14.html "OpenMP 5.1 §2.6: the parallel construct; the encountering thread is thread 0"
-[omp-for-simd]: https://www.openmp.org/spec-html/5.1/openmpsu49.html "OpenMP 5.1 §2.11.5: simd and for simd"
-[omp-pfs]: https://www.openmp.org/spec-html/5.1/openmpsu77.html "OpenMP 5.1 §2.16.5: parallel for simd"
-[omp-reduction]: https://www.openmp.org/spec-html/5.0/openmpsu107.html "OpenMP 5.0 §2.19.5: reduction clauses, order unspecified"
-[omp-wait]: https://gcc.gnu.org/onlinedocs/libgomp/OMP_005fWAIT_005fPOLICY.html "libgomp: OMP_WAIT_POLICY"
-[gomp-spin]: https://gcc.gnu.org/onlinedocs/libgomp/GOMP_005fSPINCOUNT.html "libgomp: GOMP_SPINCOUNT"
-[libgomp-parallel]: https://gcc.gnu.org/onlinedocs/libgomp/Implementing-PARALLEL-construct.html "libgomp: how PARALLEL is implemented"
-[libgomp-team]: https://raw.githubusercontent.com/gcc-mirror/gcc/master/libgomp/team.c "libgomp team.c: thread reuse and the master thread in the team"
-[kmp-blocktime]: https://openmp.llvm.org/design/Runtimes.html "LLVM OpenMP runtime: KMP_BLOCKTIME, KMP_DETERMINISTIC_REDUCTION"
-[epcc-rerun]: https://github.com/vchuravy/ThreadTeams.jl/issues/46 "EPCC syncbench rerun: parallel for overheads on a Ryzen 5950X and an Apple M1"
-[cpp-policy]: https://en.cppreference.com/w/cpp/algorithm/execution_policy_tag_t "C++ execution policies: seq, par, unseq, par_unseq"
-[cpp-draft]: https://eel.is/c++draft/algorithms.parallel "C++ standard: vectorization-unsafe functions"
-[gcc9]: https://gcc.gnu.org/gcc-9/changes.html "GCC 9: parallel algorithms require TBB"
-[msvc-exec]: https://learn.microsoft.com/en-us/cpp/standard-library/execution?view=msvc-170 "MSVC: parallel algorithms on the Windows thread pool"
-[tbb-pfor]: https://oneapi-spec.uxlfoundation.org/specifications/oneapi/latest/elements/onetbb/source/algorithms/functions/parallel_for_func "oneTBB: parallel_for"
-[tbb-part]: https://uxlfoundation.github.io/oneTBB/main/tbb_userguide/Partitioner_Summary.html "oneTBB: partitioners"
-[tbb-grain]: https://www.intel.com/content/www/us/en/docs/onetbb/developer-guide-api-reference/2023-1/controlling-chunking.html "oneTBB: controlling chunking, the 100,000-cycle rule"
-[tbb-arena]: https://oneapi-spec.uxlfoundation.org/specifications/oneapi/latest/elements/onetbb/source/task_scheduler/task_arena/task_arena_cls "oneTBB: task_arena"
-[opencilk-spec]: https://cilk.mit.edu/docs/OpenCilkLanguageExtensionSpecification.htm "OpenCilk language extension specification: cilk_for, grainsize, reducers"
-[opencilk-reducers]: https://www.opencilk.org/doc/reference/reducers/ "OpenCilk: reducers"
-[cilk5]: https://www.fftw.org/~athena/abstracts/abstract17.html "Frigo, Leiserson, Randall: the implementation of the Cilk-5 multithreaded language (PLDI 1998)"
-[gcc8]: https://gcc.gnu.org/gcc-8/changes.html "GCC 8: Cilk Plus removed"
-[icc191]: https://www.intel.com/content/www/us/en/developer/articles/release-notes/c-compiler-legacy/19-1-macos-for-psxe2020.html "Intel C++ 19.1: Cilk Plus removed"
-[rust-scope]: https://doc.rust-lang.org/std/thread/fn.scope.html "Rust: std::thread::scope"
-[rust-sync]: https://doc.rust-lang.org/std/marker/trait.Sync.html "Rust: Sync"
-[rust-chunks]: https://doc.rust-lang.org/std/primitive.slice.html#method.chunks_mut "Rust: chunks_mut"
-[rust-24292]: https://github.com/rust-lang/rust/issues/24292 "Rust issue 24292: JoinGuard is unsound (the leakpocalypse)"
-[rfc-1066]: https://rust-lang.github.io/rfcs/1066-safe-mem-forget.html "Rust RFC 1066: safe mem::forget"
-[rfc-3151]: https://rust-lang.github.io/rfcs/3151-scoped-threads.html "Rust RFC 3151: scoped threads"
-[rayon-join]: https://docs.rs/rayon/latest/rayon/fn.join.html "rayon: join"
-[rayon-chunks]: https://docs.rs/rayon/latest/rayon/slice/trait.ParallelSliceMut.html#method.par_chunks_mut "rayon: par_chunks_mut"
-[rayon-foreach]: https://docs.rs/rayon/latest/rayon/iter/trait.ParallelIterator.html#method.for_each "rayon: for_each takes Fn + Sync + Send"
-[rayon-faq]: https://github.com/rayon-rs/rayon/blob/main/FAQ.md "rayon FAQ: two closures cannot mutate one slice"
-[rayon-sum]: https://docs.rs/rayon/latest/rayon/iter/trait.ParallelIterator.html#method.sum "rayon: sum is not deterministic for floats"
-[spice]: https://github.com/judofyr/spice "Spice: measured rayon::join overhead"
-[se-0302]: https://github.com/apple/swift-evolution/blob/main/proposals/0302-concurrent-value-and-concurrent-closures.md "Swift SE-0302: Sendable"
-[se-0304]: https://github.com/apple/swift-evolution/blob/main/proposals/0304-structured-concurrency.md "Swift SE-0304: structured concurrency; disjoint captured writes declined"
-[swift-forum]: https://forums.swift.org/t/concurrent-work-on-array/79276 "Swift forums: concurrent work on an array under Swift 6"
-[jep-453]: https://openjdk.org/jeps/453 "JEP 453: structured concurrency"
-[kotlin-scope]: https://kotlinlang.org/docs/coroutines-basics.html "Kotlin: a parent waits for its children"
-[njs]: https://vorpus.org/blog/notes-on-structured-concurrency-or-go-statement-considered-harmful/ "Smith: notes on structured concurrency (2018)"
-[chapel-forall]: https://chapel-lang.org/docs/language/spec/data-parallelism.html "Chapel: forall and dataParTasksPerLocale"
-[chapel-forall-guide]: https://chapel-lang.org/docs/users-guide/datapar/forall.html "Chapel users guide: forall is the programmer's assertion"
-[chapel-foreach]: https://chapel-lang.org/docs/technotes/foreach.html "Chapel: the foreach loop"
-[chapel-both]: https://chapel.discourse.group/t/vectorized-and-parallell-loops-can-i-have-both/13082 "Chapel discourse: forall's per-task loop is a foreach"
-[futhark-perf]: https://futhark.readthedocs.io/en/latest/performance.html "Futhark: nested parallelism per backend"
 [futhark-msc]: https://futhark-lang.org/student-projects/duc-msc-thesis.pdf "Tran: a multicore backend for Futhark (2020)"
-[futhark-ispc]: https://www.futhark-lang.org/student-projects/ispc-bsc-thesis.pdf "Malling et al.: an ISPC backend for Futhark (2022)"
-[futhark-0-21-13]: https://futhark-lang.org/blog/2022-07-07-futhark-0.21.13-released.html "Futhark 0.21.13: ISPC backend numbers"
-[julia-threads]: https://docs.julialang.org/en/v1/base/multi-threading/ "Julia: Threads.@threads, :static and :dynamic"
-[julia-simd]: https://docs.julialang.org/en/v1/manual/performance-tips/ "Julia: @simd"
-[julia-reduce]: https://docs.julialang.org/en/v1/base/collections/#Base.reduce-Tuple{Any,%20Any} "Julia: reduce's associativity is implementation dependent"
-[pony-caps]: https://tutorial.ponylang.io/reference-capabilities/reference-capabilities.html "Pony: reference capabilities"
-[verona]: https://arxiv.org/abs/2309.02983 "Arvidsson et al.: Reference capabilities for flexible memory management (Verona, OOPSLA 2023)"
-[dpj]: https://dl.acm.org/doi/10.1145/1640089.1640097 "Bocchino et al.: a type and effect system for Deterministic Parallel Java (OOPSLA 2009)"
-[dpj-tutorial]: https://dpj.cs.illinois.edu/DPJ/Download_files/DPJTutorial.html "DPJ tutorial: disjoint array updates"
-[parasail-qs]: https://parasail-programming-language.blogspot.com/2010/12/parallel-quicksort-in-parasail-and.html "Taft: parallel quicksort in ParaSail, slices proven disjoint"
-[parasail-embedded]: https://www.embedded.com/?p=4375616 "Taft: ParaSail, less is more with multicore"
-[gcd]: https://en.wikipedia.org/wiki/GCD_test "The GCD dependence test"
-[banerjee]: https://en.wikipedia.org/wiki/Banerjee_test "The Banerjee dependence test"
-[omega]: https://dl.acm.org/doi/10.1145/125826.125848 "Pugh: the Omega test (Supercomputing 1991)"
-[gcc-ivdep]: https://gcc.gnu.org/onlinedocs/gcc/Loop-Specific-Pragmas.html "GCC: #pragma GCC ivdep"
-[llvm-parallel]: https://llvm.org/docs/LangRef.html#llvm-loop-parallel-accesses "LLVM: llvm.loop.parallel_accesses"
 [chase-lev]: https://www.dre.vanderbilt.edu/~schmidt/PDF/work-stealing-dequeue.pdf "Chase and Lev: dynamic circular work-stealing deque (SPAA 2005)"
-[futex]: https://man7.org/linux/man-pages/man2/futex.2.html "futex(2)"
-[waitonaddress]: https://learn.microsoft.com/en-us/windows/win32/api/synchapi/nf-synchapi-waitonaddress "Windows: WaitOnAddress"
+[rust-chunks]: https://doc.rust-lang.org/std/primitive.slice.html#method.chunks_mut "Rust: chunks_mut"
+[rayon-chunks]: https://docs.rs/rayon/latest/rayon/slice/trait.ParallelSliceMut.html#method.par_chunks_mut "rayon: par_chunks_mut"
+[rfc-3151]: https://rust-lang.github.io/rfcs/3151-scoped-threads.html "Rust RFC 3151: scoped threads"
+[swift-forum]: https://forums.swift.org/t/concurrent-work-on-array/79276 "Swift forums: concurrent work on an array under Swift 6"
+[dpj]: https://dl.acm.org/doi/10.1145/1640089.1640097 "Bocchino et al.: a type and effect system for Deterministic Parallel Java (OOPSLA 2009)"
+[parasail-qs]: https://parasail-programming-language.blogspot.com/2010/12/parallel-quicksort-in-parasail-and.html "Taft: parallel quicksort in ParaSail, slices proven disjoint"
+[omega]: https://dl.acm.org/doi/10.1145/125826.125848 "Pugh: the Omega test (Supercomputing 1991)"

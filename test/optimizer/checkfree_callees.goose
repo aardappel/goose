@@ -19,6 +19,7 @@ fn format(out: u8[>..]&, p: Pt&) { format(out, "(", p.x, ", ", p.y, ")"); }
 
 checkfree fn report(xs: i32[:], p: Pt&) -> i64 {
     print(p);
+    if xs.len == 0 { return 0; }
     let lo = min(xs) { a, b => a < b } + max(xs) { a, b => b < a };
     return twice(xs) + lo + min_by(xs) { -it } + max_by(xs) { -it };
 }

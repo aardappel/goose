@@ -76,7 +76,7 @@ The language server also completes names in scope and members after a `.`,
 finds references and calls, renames, shows inlay hints, folds, and formats:
 **Format Document** (Shift+Alt+F) lays the file out as `goose format` does,
 and `"editor.formatOnSave": true` does it on every save. It does not provide
-debugging (`docs/design/language_server.md` has the plan). A function body
+debugging, which [debugger.md](../docs/debugger.md) covers. A function body
 that no instantiation reaches has no inferred types; hover indicates this, and
 member completion falls back to listing all fields and functions.
 
@@ -143,6 +143,10 @@ Paths are relative to the containing workspace folder, or the source directory
 when no folder is open. Settings can be configured per folder in a multi-root
 workspace. `goose.stdlibPath` supplies `--stdlib`; leave it empty to use Goose's
 usual lookup, including `GOOSE_STDLIB` and directories near the executable.
+The fallback import links also recognize the default CMake installation
+(`bin/goose` and `share/goose/stdlib` under the same prefix). They cannot read
+the compiler's build-time paths, so set `goose.stdlibPath` or `GOOSE_STDLIB`
+if the fallback cannot locate a custom installation.
 
 The language server is started once per window. It uses the compiler and
 standard library of the first workspace folder (or of the open file, if

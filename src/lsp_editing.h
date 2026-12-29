@@ -1,5 +1,5 @@
-// Goose compiler — the language server's editing features (docs/design/
-// language_server.md §6): prepare rename, document highlights, go to type
+// Goose compiler — the language server's editing features
+// (docs/implementation.md §12): prepare rename, document highlights, go to type
 // definition, and code actions (quick fixes for a redundant `&`, immutable
 // `let` bindings, by-value `for`/`match` binders, and unknown names, plus
 // the fix-all action). Each takes the request's params and writes its
@@ -30,24 +30,6 @@ inline bool PrepareRename(Workspace &ws, const Json &params, JsonOut &j, string 
     return true;
 }
 
-// Whether the occurrence of a name at [start, end) is assigned there: an
-// `=` (not `==` or `=>`), a compound assignment (`+=`, `<<=`...) or an
-// `++`/`--` after it, or an `++`/`--` before it. From the text: a field or
-// element assigned through the name (`x.f = 1`, `x[i] = 1`) is a read of
-// the name.
-inline bool AssignedAt(string_view text, size_t start, size_t end) {
-    auto i = end;
-    while (i < text.size() && (text[i] == ' ' || text[i] == '\t')) i++;
-    auto rest = text.substr(i);
-    if (rest.substr(0, 2) == "++" || rest.substr(0, 2) == "--") return true;
-    if (!rest.empty() && rest[0] == '=') return rest.size() < 2 || (rest[1] != '=' && rest[1] != '>');
-    for (auto op : { "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=" })
-        if (rest.substr(0, strlen(op)) == op) return true;
-    auto j = start;
-    while (j > 0 && (text[j - 1] == ' ' || text[j - 1] == '\t')) j--;
-    return j >= 2 && (text.substr(j - 2, 2) == "++" || text.substr(j - 2, 2) == "--");
-}
-
 // `textDocument/documentHighlight`: every occurrence in the document of
 // what the name at the position declares or uses, as references finds them
 // but in this file of this analysis only: the declaration, a field's
@@ -69,8 +51,7 @@ inline bool DocumentHighlights(Workspace &ws, const Json &params, JsonOut &j) {
                 j.BeginObject();
                 j.Key("range");
                 WriteRange(j, loc.fi->text, o.start, o.start + o.len);
-                auto write = o.IsDeclaration() || o.kind == Occurrence::INIT ||
-                             AssignedAt(loc.fi->text.text, o.start, o.start + o.len);
+                auto write = o.IsDeclaration() || o.kind == Occurrence::INIT || o.assigned;
                 j.Member("kind", (int64_t)(write ? 3 : 2));   // Write, Read.
                 j.EndObject();
             }
@@ -98,6 +79,7 @@ inline TypeExpr *ValueTypeOf(const Located &loc, const Occurrence &occ) {
             return g ? g->type : nullptr;
         }
         case Occurrence::FN:    return occ.sf->rets.empty() ? nullptr : occ.sf->rets[0];
+        case Occurrence::RESULT: return occ.sf->rets[(size_t)occ.index];
         case Occurrence::PARAM: {
             if (occ.param->type) return occ.param->type;
             auto idx = (size_t)(occ.param - occ.sf->params.data());
@@ -425,12 +407,19 @@ inline DeclarationEdit EditOfFix(const Analysis &an, const Diagnostic::Fix &fix)
     auto decl = file.At(at.start);
     auto vd = decl ? Is<VarDecl>(decl->node) : nullptr;
     if (!vd || vd->isvar || vd->isconst || vd->names.empty()) return {};
-    auto off = an.OffsetOfView(at.fileidx, vd->names[0]);
-    if (off < 0) return {};
-    // Only blanks and comments lie between the `let` and the first name.
-    at.start = file.text.text.rfind("let", (size_t)off);
-    if (at.start == string_view::npos) return {};
-    return { at, 3, "var", "Change `let` to `var`" };
+    auto start = file.text.OffsetOf(vd->line.line, vd->line.col);
+    auto end = an.OffsetOfView(at.fileidx, vd->names[0]);
+    if (start < 0 || end < start) return {};
+    // The declaration may start with reusable[] and comments can contain "let".
+    string_view text = file.text.text;
+    for (auto i = (size_t)start; i + 3 <= (size_t)end;) {
+        if (text.substr(i, 3) == "let") {
+            at.start = i;
+            return { at, 3, "var", "Change `let` to `var`" };
+        }
+        i = max(i + 1, SkipCommentOrLiteral(text, i));
+    }
+    return {};
 }
 
 // One text edit, as the protocol has it.

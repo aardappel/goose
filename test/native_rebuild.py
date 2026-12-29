@@ -19,6 +19,7 @@ times; and a program's own CMake target builds whether the program is named
 by a relative path, from its directory or by its absolute path."""
 import json
 import os
+import shutil
 import subprocess
 import tempfile
 from pathlib import Path
@@ -333,4 +334,36 @@ def check_native_rebuild(exe, base, *, jit):
             expect([exe, "build", "-o", ownapp, path], None,
                    f"goose build of a program with a CMake target of its own {how}", cwd=cwd)
             expect([ownapp], ["9"], f"the program with a CMake target of its own, built {how}")
+
+        # Only the C file changes when the tag moves. The sidecar and
+        # extern names stay the same across both checkouts.
+        git = shutil.which("git")
+        if git:
+            env["GIT_ALLOW_PROTOCOL"] = "file"
+            sidecar, user, app = package(
+                "rev", "cmake_minimum_required(VERSION 3.20)\nproject(rev C)\n"
+                "add_library(rev STATIC rev.c)\n", {},
+                "namespace rev;\nextern fn rev_f(x: i64) -> i64;\n"
+                "fn f(x: i64) -> i64 { rev_f(x) }\n")
+            repo = sidecar.parent
+            tc.write_text(sidecar, 'cmake_target = "rev";\n')
+            tc.write_text(user, user.read_text().replace("./pkgs/rev", repo.as_uri() + "@v1"))
+
+            def run_git(*args):
+                expect([git, "-c", "user.name=goose", "-c", "user.email=goose@example.com",
+                        "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", *args],
+                       None, f"git {' '.join(args)}", cwd=repo)
+
+            run_git("init", "-q")
+            for factor in (2, 33):
+                tc.write_text(repo / "rev.c", "#include <stdint.h>\n"
+                              f"int64_t rev_f(int64_t x) {{ return {factor} * x; }}\n")
+                run_git("add", ".")
+                run_git("commit", "-qm", f"multiply by {factor}")
+                run_git("tag", "-f", "v1")
+                expect([exe, "fetch", "--update", user], None, "fetch of a CMake package")
+                expect([exe, "build", "-o", app, user], None, "build of a fetched CMake package")
+                expect([app], [str(7 * factor)], "program using the fetched CMake package")
+                if jit:
+                    expect([exe, "run", user], [str(7 * factor)], "run of a fetched CMake package")
     return None

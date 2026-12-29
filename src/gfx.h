@@ -44,15 +44,16 @@ inline string EmbeddedShaderPath(const string &from, string_view lit) {
 // included file's name for one inside an include.
 inline string CompileShader(const string &source, const string &path, int stage,
                             set<string> *inputs) {
-    // Compiled once per process for a stage, path and source: a language
-    // server checks a program again at every change, and the shader
-    // compiler is the slow part of a check.
+    // A language server checks a program at every change. Only a shader
+    // without includes is determined by its stage, path and source alone.
     static map<tuple<int, string, string>, string> compiled;
     auto key = make_tuple(stage, path, source);
     // A depfile needs the paths the preprocessor read, not just the blob.
     if (!inputs) {
         if (auto it = compiled.find(key); it != compiled.end()) return it->second;
     }
+    if (source.find('\0') != string::npos)
+        throw CompileError { cat(path, ": NUL character in shader source") };
     auto r = gs_shaderc_compile(source.c_str(), path.c_str(), stage);
     if (!r.blob) {
         auto msg = string(r.error ? r.error : "shader compilation failed");
@@ -62,8 +63,9 @@ inline string CompileShader(const string &source, const string &path, int stage,
     string blob((const char *)r.blob, r.size);
     if (inputs)
         for (int i = 0; i < r.include_count; i++) inputs->insert(r.includes[i]);
+    auto cache = !inputs && !r.include_count;
     gs_shaderc_free(&r);
-    if (inputs) return blob;
+    if (!cache) return blob;
     return compiled.emplace(std::move(key), std::move(blob)).first->second;
 }
 

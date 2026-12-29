@@ -1,4 +1,4 @@
-// Arrays whose elements hold linear values (docs/design/ownership.md 4.6): an
+// Arrays whose elements hold linear values (§5.5): an
 // element enters by push and leaves by pop, each a move; reads borrow, and
 // a linear field of an element is exchanged with take() and replace() where
 // it lies. A local one must be empty where its scope ends.
@@ -58,6 +58,10 @@ fn optionals() {
     var slots: (linear Buf?)[>..<] = [];
     slots.push(buf_take(1));
     slots.push(null);
+    var one: (linear Buf?)[>..<] = [buf_take(2); 1];
+    var empty: (linear Buf?)[..2] = [null; 2];
+    slots.push(one.pop());
+    while empty.len > 0 { slots.push(empty.pop()); }
     buf_drop(take(slots[0]));
     while slots.len > 0 { buf_drop(slots.pop()); }
     print("optionals ", slots.len, " live ", live);

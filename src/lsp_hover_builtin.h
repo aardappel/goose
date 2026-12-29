@@ -1,5 +1,5 @@
 // Goose compiler — the language server's hover where no occurrence is
-// (docs/design/language_server.md §6): on an `import`, the module's
+// (docs/implementation.md §12): on an `import`, the module's
 // leading comment and declarations; on a builtin scalar type's name, its
 // size and range (spec §3.1); on a type's suffix, the kind of type it makes
 // (spec §3.3, §3.8 to §3.10). Each text is a line that names its spec

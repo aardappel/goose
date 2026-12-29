@@ -1118,7 +1118,7 @@ parts, and the standard library.
 * **Thread queues cannot carry a relative-reference structure** (not flat,
   TODO 9), and at the time of these measurements, save/load also lacked the
   whole-region copy of TODO 16. Serialization has since been implemented
-  (`docs/design/serialization.md`); queues can carry its byte images, but
+  (spec §3.9 and §12); queues can carry its byte images, but
   cannot directly carry values containing relative references.
 
 ## What the Rust implementations say about Rust

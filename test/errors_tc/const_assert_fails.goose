@@ -9,6 +9,6 @@ fn fill<T>(dst: T[:], v: T&) -> i64 {
     return dst.len;
 }
 fn main() {
-    var cs = [Conn { id: 1, input: null }];
+    var cs: Conn[>..<] = [Conn { id: 1, input: null }];
     print(fill(cs, cs[0]));
 }

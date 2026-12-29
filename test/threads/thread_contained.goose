@@ -11,14 +11,14 @@ struct Seen { ok: bool }
 
 // Each kind fails one runtime check (§9.3), but the first, which returns.
 thread_fn job(kind: i64) {
-    let xs = [1, 2, 3];
+    let xs = [1, 2, 3]; let bad = [6, 0];   // An element's value: the compiler refuses a check it knows to fail.
     var lim: i64[..2] = [];
     reusable var pool: i64[>..] = [1];
     if kind == 0 { print("job 0 returns"); }
-    if kind == 1 { print(xs[kind + 5]); }
-    if kind == 2 { assert(kind == 0); }
+    if kind == 1 { print(xs[bad[0]]); }
+    if kind == 2 { assert(kind == bad[1]); }
     if kind == 3 { abort(str("job ", kind, " gives up")); }
-    if kind == 4 { print(10 / (kind - 4)); }
+    if kind == 4 { print(10 / bad[1]); }
     if kind == 5 { for i in kind { lim.push(i); } }
     if kind == 6 { pool.free(kind); }
     if kind == 7 { thread_wait(-kind); }    // Aborts holding the runtime's lock.

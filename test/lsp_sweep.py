@@ -1,5 +1,5 @@
-"""A robustness and latency sweep of `goose lsp` (docs/design/language_server.md
-§12) over the repository's Goose programs: every sample, the goose_in_goose
+"""A robustness and latency sweep of `goose lsp` (docs/testing.md)
+over the repository's Goose programs: every sample, the goose_in_goose
 bootstrap, every stdlib module, every positive fixture, and every errors/ and
 errors_tc/ fixture, each opened as a root of its own. For each, the sweep
 waits for the diagnostics, then asks hover, definition, completion and

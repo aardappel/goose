@@ -65,6 +65,22 @@ def check_file(exe, f, root):
     return rel, (f"{rel}: {'; '.join(msgs)}" if msgs else None)
 
 
+def check_marker_paths(exe, root):
+    """Source paths in #line directives are data during marker expansion."""
+    src = root / "@@coroentry@@.goose"
+    shutil.copyfile(HERE / "coroutines" / "coro_generator.goose", src)
+    out = root / "generator.c"
+    run = subprocess.run([str(exe), "-g", "-o", str(out), str(src)], capture_output=True,
+                         text=True, timeout=120)
+    if run.returncode:
+        raise RuntimeError(f"generating C for {src.name}: {run.stderr}")
+    c = out.read_text(encoding="utf-8")
+    paths = {name for name in LINE.findall(c) if name.endswith(".goose")}
+    if not any(name.endswith(src.name) for name in paths) or re.search(
+            r"^\s*@@coroentry@@\s*$", c, re.MULTILINE):
+        raise RuntimeError(f"a code generation marker interfered with {src.name}")
+
+
 def check_line_directives(exe, base, jobs=8):
     """Raises RuntimeError naming the fixtures whose C charges a gs_*
     function or main to a Goose line, or whose debug map lists a function
@@ -75,6 +91,7 @@ def check_line_directives(exe, base, jobs=8):
     root = Path(tempfile.mkdtemp(prefix="line-directives-", dir=base))
     files = sorted(HERE.rglob("*.goose"))
     try:
+        check_marker_paths(exe, root)
         with ThreadPoolExecutor(jobs) as pool:
             results = list(pool.map(lambda f: check_file(exe, f, root), files))
     finally:

@@ -178,6 +178,7 @@ struct CodeGen {
     string code;        // Function bodies, size/eq helpers, thunks, main.
     string exportprotos;
     bool usesthreads = false;
+    bool usespar = false;       // A par for forks: the runtime's pool (GS_NEED_PAR).
     bool library = false;
     bool sharedlibrary = false;
     // Measurement only, and unsound: emit the whole `return ... from`
@@ -350,7 +351,32 @@ struct CodeGen {
     bool AtCaller(Line l) { return curinfo && curinfo->located && ast.StdlibFile(l.fileidx); }
     string LocFile(Line l) { return AtCaller(l) ? string("gs_at->file") : FileRef(l); }
     string LocLine(Line l) { return AtCaller(l) ? string("gs_at->line") : cat(l.line); }
-    string LocArgs(Line l) { return cat(LocFile(l), ", ", LocLine(l)); }
+    string LocArgs(Line l, const char *kind = AB_OTHER) {
+        MayAbort(l, kind);
+        return DebugLocArgs(l);
+    }
+    // The same where a release build has no check to fail.
+    string DebugLocArgs(Line l) { return cat(LocFile(l), ", ", LocLine(l)); }
+    // Where a release build may abort, for the report on each function
+    // (Claims) and what abortfree functions run (BCE::RefuseAborts).
+    bool reportaborts = false;
+    vector<AbortSite> abortsites;
+    void MayAbort(Line l, const char *kind = AB_OTHER) {
+        if (!reportaborts) return;
+        auto in = Bodies();
+        // The result helper's abort is at the coroutine's declaration.
+        // The check belongs to each call of result, including inlined ones.
+        if (kind == AB_ABORT && in.back() && in.back()->sf->iscororesult) return;
+        abortsites.push_back({ l, kind, std::move(in) });
+    }
+    // The body that the C at hand is of, and those inlined around it
+    // (AbortSite::in). The function of a `par for`'s body runs at its fork.
+    vector<FnSpec *> Bodies() {
+        vector<FnSpec *> in { curspec };
+        for (auto &pl : parloops) if (curspec && pl.spec == curspec) in = pl.within;
+        for (auto &sc : cscopes) if (sc.ib && !sc.left) in.push_back(sc.ib->spec);
+        return in;
+    }
     // What a call at l hands a callee that takes its caller's location.
     string CallerLoc(Line l) {
         if (AtCaller(l)) return "gs_at";
@@ -369,7 +395,7 @@ struct CodeGen {
     // type's operation takes its location, for the debug build's overflow
     // message (§6.2); unsigned arithmetic wraps and takes none.
     string OvfLocArgs(IntStorage s, Line l) {
-        return IsUnsigned(s) ? string() : cat(", ", LocArgs(l));
+        return IsUnsigned(s) ? string() : cat(", ", DebugLocArgs(l));
     }
 
     // ------------------------------------------------------------------
@@ -479,6 +505,9 @@ struct CodeGen {
     struct Layout {
         vector<int64_t> offs;
         int64_t size = 0;
+        int64_t FieldSize(size_t i) const {
+            return (i + 1 < offs.size() ? offs[i + 1] : size) - offs[i];
+        }
     };
     map<pair<const void *, int>, Layout> layouts;   // StructInst / (EnumInst, variant).
 
@@ -528,10 +557,8 @@ struct CodeGen {
 
     void EmitCFields(string &d, const vector<Field> &fields, const vector<TypeExpr *> &ftypes);
 
-    // Tag constants, one enum per EnumInst: <Mangle>_<Variant>_k.
-    set<EnumInst *> tagenums;
-    unordered_map<EnumInst *, string> tagprefix;
-    unordered_set<string> tagbases;   // The prefixes taken.
+    // One C enum per EnumInst, shared by both storage modes.
+    unordered_map<EnumInst *, vector<string>> tagconstants;
 
     void EnsureTagEnum(EnumInst *ei);
     string TagConst(EnumInst *ei, int vi);
@@ -545,7 +572,7 @@ struct CodeGen {
     // Runtime size of a bytes-class value: a generated per-type walker,
     // gs_size_<mangle>(p). Static-size subruns collapse into constants.
 
-    set<string> sizefns, eqfns;
+    unordered_map<string, string> sizefns, eqfns;
 
     string SizeX(TypeExpr *t, const string &ptr);
     string SizeFn(TypeExpr *t);
@@ -555,11 +582,11 @@ struct CodeGen {
 
     // ------------------------------------------------------------------
     // The verifier from_bytes runs over an untrusted image
-    // (docs/design/serialization.md §5): a generated per-element-type
+    // (docs/implementation.md §6.9): a generated per-element-type
     // gs_verify_<mangle>(p, n, bm), the same walker shape as the size and
     // equality functions, returning the element count or -1.
 
-    set<string> verifyfns;
+    unordered_map<string, string> verifyfns;
     int vtmpn = 0;
 
     string VTmp() { return cat("v", vtmpn++); }
@@ -683,6 +710,85 @@ struct CodeGen {
     string HandedStacks(Node *n);
     string SyncReach(FnSpec *callee, const vector<string> &args, const vector<Node *> &an);
     void CollectSpecs();
+    // The par for loops of the program (§11.3), each with the specialization
+    // its body is outlined as (FindParLoops): a function of a chunk of the
+    // range, the captured variables reaching it as a nested function's free
+    // variables do. The fork site packs the same arguments into an
+    // environment struct that the loop's thunk unpacks (GenParFork,
+    // EmitParBody); the runtime's pool runs the thunk per chunk.
+    struct ParLoop {
+        ForLoop *loop = nullptr;
+        FnSpec *spec = nullptr;     // The body's.
+        FnSpec *owner = nullptr;    // The specialization the loop is written in.
+        string thunk, env;          // C names: the thunk and the environment struct.
+        bool declared = false;      // The struct, thunk and prototype are out.
+        vector<FnSpec *> within = {};   // Where the fork is (Bodies).
+    };
+    vector<ParLoop> parloops;
+    unordered_map<const ForLoop *, size_t> parloopof;
+    vector<unique_ptr<SFunction>> parsfs;
+    vector<unique_ptr<FnSpec>> parspecs;
+    deque<string> parnames;
+    bool IsParBody(FnSpec *sp) {
+        for (auto &ps : parspecs) if (ps.get() == sp) return true;
+        return false;
+    }
+    // The float reductions of a marked loop (§11.3), accumulated in a fixed
+    // shape of blocks and lanes: such a loop is outlined whether `par` or
+    // not, and its thunk runs over the blocks (GenParFork, EmitParBody).
+    static bool FloatReduction(const ForLoop *x, const VarDef *v) {
+        for (auto &[r, op] : x->reductions)
+            if (r == v) return r->type->kind == TY_FLT;
+        return false;
+    }
+    // A reduction's identity, and its fold of an accumulated value a with a
+    // value b (§11.3). `-=` and `--` accumulate a negated sum, which `+`
+    // folds. min and max compare as std's two-argument min and max do, the
+    // accumulated value first: a tie keeps it, and a NaN b is skipped, as the
+    // sequential loop's compares have it.
+    string ReduceIdentity(ReduceOp op, TypeExpr *t) {
+        auto ct = CT(t);
+        switch (op) {
+            case RO_MUL: return "1";
+            case RO_AND: return cat("(", ct, ")-1");
+            case RO_MIN:
+                return t->kind == TY_FLT          ? string("INFINITY")
+                       : IsUnsigned(t->intstorage) ? cat("(", ct, ")-1")
+                                                   : cat("INT", IntBits(t->intstorage), "_MAX");
+            case RO_MAX:
+                return t->kind == TY_FLT          ? string("-INFINITY")
+                       : IsUnsigned(t->intstorage) ? string("0")
+                                                   : cat("INT", IntBits(t->intstorage), "_MIN");
+            default: return "0";
+        }
+    }
+    string ReduceFold(ReduceOp op, TypeExpr *t, const string &a, const string &b, Line line) {
+        switch (op) {
+            case RO_MUL: return ArithX(T_MUL, t, a, b, line);
+            case RO_AND: return cat(a, " & ", b);
+            case RO_OR:  return cat(a, " | ", b);
+            case RO_XOR: return cat(a, " ^ ", b);
+            case RO_MIN: return cat(b, " < ", a, " ? ", b, " : ", a);
+            case RO_MAX: return cat(a, " < ", b, " ? ", b, " : ", a);
+            default:     return ArithX(T_PLUS, t, a, b, line);
+        }
+    }
+    void FindParLoops(FnSpec *owner, Node *n);
+    // A check is good for this copy of the loop body only: a nested
+    // simd for can have a different range in the vector and scalar copies.
+    // An outlined body has a single entry check at its fork and is emitted
+    // separately, so its calls stay marked.
+    unordered_set<const Call *> checkedchunks;
+    struct ChunkScope {
+        CodeGen &cg;
+        vector<const Call *> local;
+        ChunkScope(CodeGen &cg, ForLoop *x, const string &lo, const string &hi,
+                   const function<bool(Node *)> &uniform = {});
+        ~ChunkScope() { for (auto c : local) cg.checkedchunks.erase(c); }
+    };
+    void GenParFork(ForLoop *x);
+    void EmitParBody(ParLoop &pl);
+    static int FreeVarIndex(const SpecInfo &si, const VarDef *v);
     string SigParams(FnSpec *sp, bool decls, bool er = false);
     string SigRet(FnSpec *sp);
     // The members a by-value parameter of type t (a pool reference where
@@ -767,7 +873,8 @@ struct CodeGen {
         // in this scope: an exit leaving it abandons their new contents and
         // empties those arrays (EmitAbandons) before any defer runs.
         vector<Abandon> abandons;
-        SFunction *ibsf = nullptr;            // SC_IB: which returns exit here.
+        const InlineBlock *ib = nullptr;      // SC_IB: whose returns exit here.
+        bool left = false;                    // By the exit being written (EmitExitRestores).
         string brklbl, cntlbl;
         bool usedbrk = false, usedcnt = false;
         Dst dst;                              // Break/IB value destination.
@@ -833,7 +940,8 @@ struct CodeGen {
     // label after each of its yields, in the order emitted, which is also
     // the order of their tag values, and one line standing for the switch
     // on the frame's tag, replaced once they are all known.
-    static constexpr const char *COROMARK = "@@coroentry@@";
+    // CStr escapes control bytes, so a #line path cannot contain an emission marker.
+    static constexpr const char *COROMARK = "\037coroentry\037";
     string corotag;
     vector<string> corolabels;
     string CoroTagLv();
@@ -851,7 +959,8 @@ struct CodeGen {
     // costs a load, an add and a store each instead of register arithmetic.
     // So a stack the function owns keeps its top in a local, and memory is
     // synchronized only where something else can observe it: across calls
-    // (which may be handed the stack) and at every function exit.
+    // (which may be handed the stack), where rendering follows a reference
+    // held in a value (RenderLoc), and at every function exit.
     //
     // The local pays for itself only where the stack actually grows, and
     // elsewhere it is a live pointer holding a register for nothing, so it is
@@ -922,11 +1031,11 @@ struct CodeGen {
     set<string> refstkexprs;            // Their `<param>.stk` / `.flstk` spellings.
     set<string> capstkexprs;            // The captured resizables' `<fv>_stk` spellings.
 
-    static constexpr const char *FLUSHMARK = "@@gsflush@@";
-    static constexpr const char *EXITFLUSHMARK = "@@gsexitflush@@";
-    static constexpr const char *RELOADMARK = "@@gsreload@@";
-    static constexpr const char *LOOPMARK = "@@gsloop@@";
-    static constexpr const char *TOPMARK = "@@gstop";
+    static constexpr const char *FLUSHMARK = "\037gsflush\037";
+    static constexpr const char *STOREMARK = "\037gsstore\037";
+    static constexpr const char *RELOADMARK = "\037gsreload\037";
+    static constexpr const char *LOOPMARK = "\037gsloop\037";
+    static constexpr const char *TOPMARK = "\037gstop";
 
     set<string> gstkexprs;   // Every global's dedicated stack expression.
 
@@ -940,9 +1049,14 @@ struct CodeGen {
     // the whole body is emitted and every cached stack is known. The mark
     // carries what the call can reach, so expansion can sync just those --
     // "*" means everything, which is what a function exit needs.
+    //
+    // A flush opens an extent, up to its reload, in which memory is the truth
+    // and the locals are stale: every flush needs its reload. MarkStore is for
+    // what only reads memory, or never comes back (an exit): it writes the
+    // locals out and leaves them in force, with nothing to reload.
     void MarkFlush(const string &reach = "*")  { if (markers) L(FLUSHMARK, reach); }
-    void MarkExitFlush()                       { if (markers) L(EXITFLUSHMARK); }
     void MarkReload(const string &reach = "*") { if (markers) L(RELOADMARK, reach); }
+    void MarkStore(const string &reach = "*")  { if (markers) L(STOREMARK, reach); }
 
     bool markers = false;                // A specialization's body: markers are expanded.
     // Region -> "" for a loop, BLOCKREGION for a block, the stack for a
@@ -1073,6 +1187,9 @@ struct CodeGen {
     // Root parameters passed as their descriptor's members (SigParams), whose
     // body rebuilds the descriptor in a local of its own.
     set<const VarDef *> splitroots;
+    // The most members a root is passed as (docs/implementation.md §6.4 has
+    // the measurements).
+    static constexpr size_t maxsplitmembers = 8;
     void FindSplitRootParams();
     static string NamedRootDesc(const string &v);
     void PushRootMembers(vector<string> &args, TypeExpr *t, string v);
@@ -1174,9 +1291,14 @@ struct CodeGen {
         ~FillScope() { for (auto n : added) cg.fillvalues.erase(n); }
     };
     string GenPure(Node *n);
-    string DivX(bool div, IntStorage s, const string &l, const string &r, Line line);
+    string DivX(bool div, IntStorage s, const string &l, const string &r, Line line, bool safediv);
+    static bool IntLiteralX(const string &x);
+    static string DivQ(const string &ct, const string &q, const string &divisor);
+    static string ShlX(const string &ct, IntStorage s, const string &l, const string &n);
     string ArithX(TType op, TypeExpr *t, const string &l, const string &r, Line line,
-                  bool nonneg = false, string lx = "", string rx = "");
+                  bool nonneg = false, bool safediv = false, string lx = "", string rx = "");
+    string IndexNullX(TypeExpr *t);
+    void EmitIndexOptLimits(string &out);
     string IndexTypeCheck(const string &x, TypeExpr *t, Line ln);
     static string IntStr(int64_t v);
     static string FltStr(double v, bool f32);
@@ -1372,7 +1494,6 @@ struct CodeGen {
     void ConstructCall(Call *c, TypeExpr *et, const string &stk, TypeExpr *want,
                        const string &lenlv);
     TypeExpr *AdtFrom(Node *n);
-    bool NeverReturns(Call *c);
     void GenAdtAdapted(TypeExpr *from, TypeExpr *to, const Dst &d, Line ln,
                        const function<void(const Dst &)> &gen);
     Dst VariantBehindTag(TypeExpr *from, TypeExpr *to, const Dst &d);
@@ -1404,7 +1525,8 @@ struct CodeGen {
     void GenStructLit(StructLit *sl, const string &stk, const string &lenlv = "");
     void GenFrameObjLit(StructLit *sl, StructInst *si, const string &stk, const string &obj);
     void GenFieldInits(StructLit *sl, const vector<Field> &fields, const vector<TypeExpr *> &ftypes,
-                       const string &stk, const string &lenlv = "", const string &selfbase = "");
+                       const string &stk, const string &lenlv = "", const string &selfbase = "",
+                       const Layout *layout = nullptr);
 
     // ------------------------------------------------------------------
     // Statements and control flow. GenAny routes a node's value to a Dst;
@@ -1428,15 +1550,27 @@ struct CodeGen {
     // sits after the fallthrough restores rather than sharing them.
 
     // A Goose loop's scope, open around the C loop or loops that run its body
-    // (OpenLoop to CloseLoop): its index and top-caching region, and the
-    // divisors fixed for it.
-    struct OpenedLoop { int si = -1, loopid = -1; vector<string> divisors; };
+    // (OpenLoop to CloseLoop): its body, its index and top-caching region, and
+    // the divisors fixed for it.
+    struct OpenedLoop {
+        Block *body = nullptr;
+        int si = -1, loopid = -1;
+        vector<string> divisors;
+    };
     OpenedLoop OpenLoop(Block *bodyb, Node *cond, const vector<const VarDef *> &binders,
                         const Dst &d);
     void CloseLoop(const OpenedLoop &lp);
     void GenLoopBody(const function<void()> &condexit, Block *bodyb, Dst d,
                      const string &forhead = "", Node *cond = nullptr, size_t first = 0,
                      vector<const VarDef *> binders = {});
+    // C compiler bug workaround [msvc-dead-loop-guard] (test/cc_bugs/README.md):
+    // the loops and statements GS_MSVC_BUG_LOOP_END goes behind. DO NOT drop it
+    // or thin its places out: it does nothing for the program, but without it cl
+    // 19.51 stops with an internal error on correct C.
+    DeadLoops deadloops;
+    void MsvcBugLoopEnd(const Node *n) {
+        if (deadloops.apart.count(n)) L("GS_MSVC_BUG_LOOP_END");
+    }
     static bool StraightCode(Node *n);
     bool InStraightLoop();
     static bool CallsRecursive(Node *n);
@@ -1444,8 +1578,9 @@ struct CodeGen {
     // Divisors fixed for a loop being emitted, by DivisionKey: the C locals
     // holding the divisor's value as a u64, its gs_divu_gen magic and its
     // shift, or as a u32 and gs_divu32_gen's where `narrow` (HoistDivisors).
-    // `zeronone`: only a zero divisor leaves it without a magic.
-    struct DivMagic { string val, magic, more; bool narrow, zeronone; };
+    // `zeronone`: only a zero divisor leaves it without a magic; `u128none`:
+    // only a zero divisor or a C compiler without 128-bit products.
+    struct DivMagic { string val, magic, more; bool narrow, zeronone, u128none; };
     unordered_map<string, DivMagic> divmagic;
     // The variables of the specialization being emitted that a reference is
     // made to somewhere in it (RefdLocals), for refdspec.
@@ -1455,7 +1590,7 @@ struct CodeGen {
     // plain operator, the dividend's type, the divisor, and whether BCE found
     // a signed one to be of nonnegative operands (Binary::nonneg, which BCE
     // judges for no compound assignment).
-    struct Division { TType op; TypeExpr *t; Node *divisor; bool nonneg; };
+    struct Division { TType op; TypeExpr *t; Node *divisor; bool nonneg, safediv; };
     static bool AsDivision(Node *n, Division &dv);
     bool LoopDivisible(const Division &dv);
     static bool NarrowDivision(const Division &dv);
@@ -1498,7 +1633,82 @@ struct CodeGen {
     bool DupLocal(VarDef *v);
     bool Dupable(Node *n);
     int BlockSize(ForLoop *f);
+    // A loop's C header, under the independence pragma where the loop is a
+    // `simd for` emitted in place (§11.3), and under the assertion alone
+    // where nobody asked for lanes (ForLoop::indep).
+    string SimdHead(const ForLoop *f, const string &header) {
+        auto marked = (f->par & PF_SIMD) && !(f->par & PF_PAR);
+        if (!marked && !f->indep) return header;
+        if (marked) fnsimd = std::max(fnsimd, SL_CC);
+        return cat(marked ? "GS_SIMD_LOOP\n" : "GS_INDEP_LOOP\n",
+                   string((size_t)ind * 4, ' '), header);
+    }
+    // The integer reductions of a marked loop (§11.3) whose variables this
+    // function reaches through a pointer, a captured variable of a nested
+    // function or a chunk's accumulator (GenParFork): each is accumulated in
+    // a local over the loop, loaded ahead of it and stored once behind it.
+    // Through the pointer every iteration would read and write one address,
+    // which is a dependence between iterations in memory, the one thing the
+    // loop's pragma tells the C compiler there is none of (GS_SIMD_LOOP):
+    // clang then vectorizes an accumulation under a condition into sums that
+    // lose most of it.
+    struct ReduceLocals {
+        CodeGen &cg;
+        vector<pair<VarDef *, string>> held;    // The variable, and its pointer's name.
+        ReduceLocals(CodeGen &_cg, const ForLoop *f) : cg(_cg) {
+            for (auto &[vd, op] : f->reductions) {
+                if (vd->type->kind == TY_FLT || !cg.fvptr.count(vd)) continue;
+                auto ptr = cg.VName(vd);
+                auto acc = cg.Unique2(cat(ptr, "_acc"));
+                cg.L(cg.CT(vd->type), " ", acc, " = *", ptr, ";");
+                cg.vnames[vd] = acc;
+                cg.fvptr.erase(vd);
+                held.push_back({ vd, ptr });
+            }
+        }
+        ~ReduceLocals() {
+            for (auto &[vd, ptr] : held) {
+                cg.L("*", ptr, " = ", cg.vnames[vd], ";");
+                cg.vnames[vd] = ptr;
+                cg.fvptr.insert(vd);
+            }
+        }
+    };
     string AtLeastLeft(TypeExpr *ct, const string &hi, const string &ctr, int k, bool fromzero);
+    // A `simd for` lowered to lanes and masks (codegen_spmd.h). GOOSE_SPMD=0
+    // in the environment leaves every marked loop to the C compiler,
+    // --simd-report (or GOOSE_SPMD_REPORT=1) says of each one whether it was
+    // lowered, and GOOSE_SPMD_GUARD=1 tests every arm of a varying `if` for a
+    // lane before running it, the short ones included, to measure what that
+    // costs.
+    bool spmdon = true, spmdreport = false, spmdguard = false, spmdgather = false;
+    // GOOSE_SPMD_RANGES=0 computes every 64-bit integer of a lowered loop in
+    // 64-bit lanes, whatever range bounds-check elimination recorded for it
+    // (Ast::lanefacts). GOOSE_SPMD_RANGECHECK=1 tests those ranges while the
+    // lowered loop runs, and keeps the bounds checks BCE elided in it: a
+    // range or an elision that is wrong shows as an abort of the lowered
+    // loop alone (test/spmd_fuzz.py). GOOSE_SPMD_ENTRY=0 fails every loop's
+    // entry test, so that the loop behind it runs.
+    bool spmdranges = true, spmdcheck = false, spmdentry = true;
+    // GOOSE_SPMD_SUMS=1 runs a lowered loop with a reduction in lanes under
+    // every C compiler and at every width, those where they do not pay
+    // (Spmd::When) included.
+    bool spmdsums = false;
+    // Emitting the vector loop of a lowered `simd for`: the scalar emitter's
+    // own struct arithmetic there stays member by member (GenElemwiseInto).
+    bool spmdbody = false;
+    // A loop was lowered, so the program's C needs the lane layer's
+    // intrinsics implementation (runtime_lanes.h) after the runtime.
+    bool spmdlowered = false;
+    set<string> spmdnoted;
+    // In the body of a loop with a float reduction: writes what hands the
+    // first `n` of each gs_lane<k> over to the blocks they are of, a lane an
+    // iteration (EmitParBody).
+    function<void(const string &)> spmdtake;
+    void SpmdNote(const ForLoop *f, const string &msg);
+    string SpmdLoop(ForLoop *f, TypeExpr *ct, const string &ctr, const string &lov, const string &hiv,
+                    bool fromzero, const function<void(const string &, const string &)> &scalar,
+                    const ArrView *seq = nullptr);
     void GenBodyCopy(Block *bodyb, int si, size_t first = 0);
     void GenBlocked(ForLoop *f, int k, const string &more, const string &step,
                     const function<void()> &bind, const string &cond, bool tail);
@@ -1686,12 +1896,12 @@ struct CodeGen {
     RzDest OpenRzDest(TypeExpr *t, Dst d0, Line ln, const char *what);
     void CloseRzDest(RzDest &rd, const string &count);
     string NewElemResult(const string &e, TypeExpr *elem, const Loc &lv, Line ln);
-    vector<string> EmitPush(vector<Node *> &an, Line ln);
+    vector<string> EmitPush(vector<Node *> &an, Line ln, bool nobc);
     string ElemValue(Node *n, TypeExpr *elem);
     void StoreElemAt(Node *n, TypeExpr *elem, const string &e, const string &ev, Line ln);
-    bool LiteralBytes(Node *n, TypeExpr *t, vector<uint8_t> &out);
+    bool CheckFillBytes(Node *n, TypeExpr *t, int &byte);
     bool UniformFillByte(Node *n, TypeExpr *t, int &byte);
-    void EmitAppend(vector<Node *> &an, Line ln);
+    void EmitAppend(vector<Node *> &an, Line ln, bool nobc);
     vector<string> EmitAlloc(Call *c, vector<Node *> &an, Line ln);
     vector<string> EmitSlicePool(Call *c, vector<Node *> &an, Line ln);
     string SpanArgs(const Loc &lv);
@@ -1729,11 +1939,17 @@ struct CodeGen {
     void ResetFnState();
     string EnsureEr(FnSpec *sp);
     void EmitSpec(FnSpec *sp, bool er = false);
-    // The instruction-set levels above the baseline a simd function has a
+    // The instruction-set levels above the baseline a function may have a
     // version for; runtime.h names them (GS_SIMD_TARGET1, ...).
     static constexpr int SIMD_LEVELS = 2;
-    void EmitSimdVersions(FnSpec *sp, const string &name, const string &params,
-                          const string &fnbody, vector<string> &names);
+    // The `simd for` loops of the function being emitted, which give it
+    // versions (§11.3): none; some, each left to the C compiler's
+    // vectorizer; or at least one lowered to lanes.
+    enum SimdLoops { SL_NONE, SL_CC, SL_LANES };
+    SimdLoops fnsimd = SL_NONE;
+    void EmitSimdVersions(bool declared, bool lowered, const string &linkage, const string &ret,
+                          const string &name, const string &params, const string &fnbody,
+                          vector<string> *names);
 
     // ------------------------------------------------------------------
     // Globals (§11.1): C globals plus dedicated data stacks for nonfixed
@@ -1818,14 +2034,38 @@ struct CodeGen {
     CodeGen(Ast &_ast, string_view runtime_ext_text,
             bool _norfcheck = false, bool _library = false, bool _sharedlibrary = false,
             int64_t _maxstacks = 0, bool _noelide = false, bool _linedirs = false,
-            bool _splitbuild = false)
+            bool _splitbuild = false, bool _spmdreport = false, bool checkonly = false,
+            bool _reportaborts = false)
         : ast(_ast), library(_library), sharedlibrary(_sharedlibrary),
           norfcheck(_norfcheck), noelide(_noelide), splitbuild(_splitbuild),
           linedirs(_linedirs), maxstacks(_maxstacks) {
+        if (auto e = getenv("GOOSE_SPMD")) spmdon = *e != '0';
+        spmdreport = _spmdreport;
+        reportaborts = _reportaborts;
+        if (auto e = getenv("GOOSE_SPMD_REPORT")) spmdreport = spmdreport || (*e && *e != '0');
+        if (auto e = getenv("GOOSE_SPMD_SUMS")) spmdsums = *e && *e != '0';
+        if (auto e = getenv("GOOSE_SPMD_GUARD")) spmdguard = *e && *e != '0';
+        if (auto e = getenv("GOOSE_SPMD_RANGES")) spmdranges = *e != '0';
+        if (auto e = getenv("GOOSE_SPMD_RANGECHECK")) spmdcheck = *e && *e != '0';
+        if (auto e = getenv("GOOSE_SPMD_ENTRY")) spmdentry = *e != '0';
         for (auto t : ast.alltypes)
             if (t->kind == TY_REF && t->ref->pool) poolglobals.insert(t->ref->pool);
         ComputeRelRootMax();
+        for (auto sp : ast.fnspecs)
+            if (sp->live && sp->body) FindParLoops(sp, sp->body);
         CollectSpecs();
+        for (auto &pl : parloops) {
+            if (!sinfo[pl.spec].needssp) continue;
+            Diagnostic d;
+            d.where = LocOf(pl.loop->line);
+            d.message = cat("the body of this ", TypeCheck::ParName(pl.loop),
+                            " needs a data stack (§11.3): a variable-size value or a fixed value "
+                            "larger than ", NATIVE_VALUE_LIMIT, " bytes, directly or in a function "
+                            "it calls");
+            d.text = ast.DiagnosticText(d);
+            throw CompileError { d.text, { d } };
+        }
+        if (checkonly) return;
         for (auto sp : livespecs)
             for (auto fv : sinfo[sp].freevars) capturedvars.insert(fv);
         FindKnownRootParams();
@@ -1836,10 +2076,16 @@ struct CodeGen {
         EmitGlobalDecls();
         // Prototypes for every live specialization, then their bodies.
         for (auto sp : livespecs) {
+            if (IsParBody(sp)) continue;   // Its prototype and body are the loop's (GenParFork).
             auto ret = SigRet(sp), params = SigParams(sp, false);
             Append(protos, FnLinkage(), FnAttrs(sp), ret, " ", sinfo[sp].cname, "(", params, ");\n");
         }
-        for (auto sp : livespecs) EmitSpec(sp);
+        for (auto sp : livespecs) deadloops.Of(sp);
+        for (auto sp : livespecs)
+            if (!IsParBody(sp)) EmitSpec(sp);
+        // The par for bodies the functions above forked (may be inside one
+        // another; each is in parloops already).
+        for (size_t i = 0; i < parloops.size(); i++) EmitParBody(parloops[i]);
         EmitGlobalInit();
         // Element-run twins requested by call sites, the globals'
         // initializers included (may request more).
@@ -1853,6 +2099,7 @@ struct CodeGen {
         if (splitbuild && splitranges.empty())
             for (auto &st : spectexts) splitranges.emplace_back(st.begin, st.end);
         if (usesthreads) predefs = "#define GS_NEED_THREADS 1\n";
+        if (usespar) predefs += "#define GS_NEED_PAR 1\n";
         // The instance block: with workers each thread reaches its own
         // through gs_gl; without them there is only main's.
         Append(data, "typedef struct {\n", gblock.empty() ? "    uint8_t gs_none;\n" : gblock,
@@ -1887,7 +2134,7 @@ struct CodeGen {
         }
         // The shared libraries the dynamic externs bind from and the
         // pointers each symbol fills, which gs_program_init hands to
-        // gs_dl_bind (design/dynamic_externs.md §5). Only a used extern is
+        // gs_dl_bind (docs/implementation.md §6.6). Only a used extern is
         // bound, so a declared library no call reaches is never opened.
         auto dllibs = DlLibs();
         if (!dllibs.empty()) {

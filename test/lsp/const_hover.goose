@@ -1,5 +1,5 @@
 // lsp: fixture for test/lsp_protocol.py: const/let initializer hover values
-// (docs/design/language_server.md §6). Lines and columns are 1-based.
+// (docs/implementation.md §12). Lines and columns are 1-based.
 fn inline_candidate(x: i64) -> i64 { x * 2 + 1 }
 struct Pt { x: i64 }
 enum Kind { A }

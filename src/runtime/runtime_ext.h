@@ -103,6 +103,16 @@ static inline __attribute__((always_inline)) double gs_mul_add_fused(double x, d
 static inline __attribute__((always_inline)) float gs_mul_addf_fused(float x, float y, float z) {
     return __builtin_fmaf(x, y, z);
 }
+#elif defined(_MSC_VER) && defined(GS_SIMD_MSVC) && GS_SIMD_MSVC >= 1
+/* MSVC fuses only in a simd fn's AVX2 and AVX-512 versions (runtime_lanes.h
+   gives them to it), which run where the CPU has FMA: the instruction, where
+   fma() would be a call into the C library. */
+static __forceinline double gs_mul_add_fused(double x, double y, double z) {
+    return _mm_cvtsd_f64(_mm_fmadd_sd(_mm_set_sd(x), _mm_set_sd(y), _mm_set_sd(z)));
+}
+static __forceinline float gs_mul_addf_fused(float x, float y, float z) {
+    return _mm_cvtss_f32(_mm_fmadd_ss(_mm_set_ss(x), _mm_set_ss(y), _mm_set_ss(z)));
+}
 #else
 static inline double gs_mul_add_fused(double x, double y, double z) { return fma(x, y, z); }
 static inline float gs_mul_addf_fused(float x, float y, float z) { return fmaf(x, y, z); }
@@ -261,10 +271,22 @@ static int64_t gs_ctz(uint64_t x) {
     return n;
 #endif
 }
+/* A program TinyCC compiles against the separate runtime (goose run) calls
+   the runtime's copies of std's mul_hi, mul_wide, add_carry and sub_borrow
+   (gs_rt_mul_hi and kin, below): TinyCC has neither the 128-bit product nor
+   add with carry, so its own code for them takes four multiplications or a
+   pair of comparisons, where the runtime, compiled with Goose itself, takes
+   one instruction. */
+#if defined(__TINYC__) && defined(GS_SEPARATE_RUNTIME) && !defined(GS_RUNTIME_OBJECT)
+#define gs_mul_hi gs_rt_mul_hi
+#define gs_mul_wide gs_rt_mul_wide
+#define gs_add_carry gs_rt_add_carry
+#define gs_sub_borrow gs_rt_sub_borrow
+#else
 /* std's mul_hi: the high 64 bits of a * b, one instruction (umulh on
    arm64, mul on x86-64) through the divisions' gs_mulhi_u64 where the C
    compiler has 128-bit products, and four 32-bit products elsewhere
-   (TinyCC). */
+   (TinyCC, which under goose run calls the runtime's copy instead, below). */
 static uint64_t gs_mul_hi(uint64_t a, uint64_t b) {
 #if GS_HAVE_U128
     return gs_mulhi_u64(a, b);
@@ -357,6 +379,23 @@ static uint64_t gs_sub_borrow(uint64_t a, uint64_t b, uint64_t c, uint64_t *k) {
     return d - c;
 #endif
 }
+#endif
+
+#ifdef GS_SEPARATE_RUNTIME
+GS_API uint64_t gs_rt_mul_hi(uint64_t a, uint64_t b);
+GS_API uint64_t gs_rt_mul_wide(uint64_t a, uint64_t b, uint64_t *lo);
+GS_API uint64_t gs_rt_add_carry(uint64_t a, uint64_t b, uint64_t c, uint64_t *k);
+GS_API uint64_t gs_rt_sub_borrow(uint64_t a, uint64_t b, uint64_t c, uint64_t *k);
+#ifdef GS_RUNTIME_OBJECT
+/* Their definitions, in the runtime object alone: extern by the
+   declarations above (no GS_API here, which the JIT's symbol table would
+   list a second time). */
+uint64_t gs_rt_mul_hi(uint64_t a, uint64_t b) { return gs_mul_hi(a, b); }
+uint64_t gs_rt_mul_wide(uint64_t a, uint64_t b, uint64_t *lo) { return gs_mul_wide(a, b, lo); }
+uint64_t gs_rt_add_carry(uint64_t a, uint64_t b, uint64_t c, uint64_t *k) { return gs_add_carry(a, b, c, k); }
+uint64_t gs_rt_sub_borrow(uint64_t a, uint64_t b, uint64_t c, uint64_t *k) { return gs_sub_borrow(a, b, c, k); }
+#endif
+#endif
 
 /* std's rotl, rotr and byte_swap, so each is one instruction rather than an
    idiom the C compiler may or may not recognize: MSVC's intrinsics, GCC's
@@ -445,6 +484,9 @@ GS_API int64_t gs_os_arg_count(void);
 GS_API void gs_os_arg(int64_t i, gs_rref out);
 GS_API uint8_t gs_os_getenv(sl_u8 name, gs_rref out);
 GS_API uint8_t gs_os_resource_dir(gs_rref out);
+GS_API uint8_t gs_os_list_sep(void);
+GS_API uint8_t gs_os_temp_dir(gs_rref out);
+GS_API uint8_t gs_os_home_dir(gs_rref out);
 GS_API int64_t gs_os_time_ns(void);
 GS_API int64_t gs_os_clock_ns(void);
 GS_API void gs_os_sleep_ms(int64_t ms);

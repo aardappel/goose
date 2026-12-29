@@ -365,3 +365,131 @@ coro fn serve<T>(c: T&, var n: i64 = 2) -> i64 yield Wait resume Event {
           (field_expression
             (identifier)
             (identifier)))))))
+
+========================================
+Requires clause
+========================================
+
+fn mid(a: i64[:], lo: i64) -> i64
+    requires 0 <= lo && lo < a.len
+{
+    a[lo]
+}
+fn requires(requires: i64) requires requires > 0 {}
+
+---
+
+(source_file
+  (function_declaration
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (slice_type
+          (primitive_type)))
+      (parameter
+        (identifier)
+        (primitive_type)))
+    (primitive_type)
+    (binary_expression
+      (binary_expression
+        (int_literal)
+        (identifier))
+      (binary_expression
+        (identifier)
+        (field_expression
+          (identifier)
+          (identifier))))
+    (block
+      (index_expression
+        (identifier)
+        (identifier))))
+  (function_declaration
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (primitive_type)))
+    (binary_expression
+      (identifier)
+      (int_literal))
+    (block)))
+
+========================================
+Named results and ensures clause
+========================================
+
+fn find(xs: i64[:], x: i64) -> at: i64, ok: bool
+    requires xs.len > 0
+    ensures -1 <= at && at < xs.len
+{
+    return -1, false;
+}
+fn ensures(ensures: i64) -> i64 ensures ensures > 0 { ensures }
+fn pair() -> i64, n: Pair<i64> ensures n.len > 0 {}
+
+---
+
+(source_file
+  (function_declaration
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (slice_type
+          (primitive_type)))
+      (parameter
+        (identifier)
+        (primitive_type)))
+    (identifier)
+    (primitive_type)
+    (identifier)
+    (primitive_type)
+    (binary_expression
+      (field_expression
+        (identifier)
+        (identifier))
+      (int_literal))
+    (binary_expression
+      (binary_expression
+        (unary_expression
+          (int_literal))
+        (identifier))
+      (binary_expression
+        (identifier)
+        (field_expression
+          (identifier)
+          (identifier))))
+    (block
+      (expression_statement
+        (return_expression
+          (unary_expression
+            (int_literal))
+          (boolean_literal)))))
+  (function_declaration
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (primitive_type)))
+    (primitive_type)
+    (binary_expression
+      (identifier)
+      (int_literal))
+    (block
+      (identifier)))
+  (function_declaration
+    (identifier)
+    (parameters)
+    (primitive_type)
+    (identifier)
+    (named_type
+      (identifier)
+      (type_arguments
+        (primitive_type)))
+    (binary_expression
+      (field_expression
+        (identifier)
+        (identifier))
+      (int_literal))
+    (block)))

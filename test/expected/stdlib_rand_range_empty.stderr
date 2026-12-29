@@ -1,2 +1,2 @@
-assert failed
-stdlib_rand_range_empty.goose:7)
+requires clause not met
+stdlib_rand_range_empty.goose:5)

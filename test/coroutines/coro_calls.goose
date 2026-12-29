@@ -1,4 +1,4 @@
-// runtime-debug: a coroutine calls a coroutine (coroutines.md 4.4).
+// runtime-debug: a coroutine calls a coroutine (§7.16).
 // The call runs the callee to its end: each of its yields suspends the
 // caller's frame, which holds the callee's, and each resume of the caller
 // continues the callee with the value passed. The callee's result is the

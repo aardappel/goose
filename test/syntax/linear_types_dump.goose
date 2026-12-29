@@ -1,5 +1,5 @@
 // parse-only: the `linear` qualifier and `trusted fn`
-// (docs/design/ownership.md) print back as written. `linear` binds as `const`
+// (§5.5) print back as written. `linear` binds as `const`
 // does, to the first reference or slice built on the base type, and comes
 // before it; both are names everywhere else.
 struct Node { v: i64, next: linear Node?, kids: linear Node[:] }

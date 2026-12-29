@@ -1,6 +1,6 @@
 // error: slot_pool.free: an element that holds linear values is given up with release, whose block consumes what it holds
 // A slot freed by index is reused as it is: the run its element still holds
-// would be overwritten there, never released (docs/design/ownership.md 10).
+// would be overwritten there, never released (docs/stdlib.md).
 import slice_pool;
 import slot_pool;
 struct Conn { id: i64, input: linear u8[:] }

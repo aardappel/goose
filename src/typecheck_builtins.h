@@ -47,6 +47,7 @@ inline Val TypeCheck::CheckBuiltin(Call *c, const BuiltinDef &d, vector<Node *> 
         Error(c, cat(d.name, " takes ", (int64_t)d.minargs,
                      d.minargs == d.maxargs ? string() : cat("-", (int64_t)d.maxargs),
                      " argument(s), ", (int64_t)args.size(), " given"));
+    NoteEffect(BuiltinEffects(d.kind));
     // The fully custom builtins first.
     switch (d.kind) {
         case B_PRINT:
@@ -65,6 +66,7 @@ inline Val TypeCheck::CheckBuiltin(Call *c, const BuiltinDef &d, vector<Node *> 
         }
         case B_ASSERT:
             CheckCond(args[0]);
+            if (c->req) CheckRequirement(c->req, args[0]);
             NarrowCond(args[0], true);  // assert(r) narrows onwards (§3.8).
             return VoidVal();
         case B_ABORT: case B_EXIT:
@@ -195,7 +197,7 @@ inline Val TypeCheck::CheckBuiltin(Call *c, const BuiltinDef &d, vector<Node *> 
             // The shader compiled, or the file read, now, and the result a
             // read-only view of static data, like a string literal's (the
             // gfx package's gfx.goose, github.com/aardappel/goose_gfx, and
-            // docs/design/packages.md §6.5).
+            // spec §12).
             c->shaderblob = c->builtin == B_EMBED_FILE ? EmbedFile(c, args) : EmbedShader(c, args);
             c->rettypes.push_back(cu8slice);
             Val v;
@@ -214,7 +216,7 @@ inline Val TypeCheck::CheckBuiltin(Call *c, const BuiltinDef &d, vector<Node *> 
             auto av = CheckV(args[0], nullptr);
             args[0]->exprtype = av.type;
             auto v = DecayRef(av);
-            // A linear value is not copied (docs/design/ownership.md 4.2): its
+            // A linear value is not copied (§5.5): its
             // bits are read by borrowing it, and its obligation moves.
             if (v.type && HoldsLinear(v.type))
                 Error(c, cat("copy of a ", TypeStr(v.type), ", which holds a linear value: a "
@@ -241,7 +243,7 @@ inline Val TypeCheck::CheckBuiltin(Call *c, const BuiltinDef &d, vector<Node *> 
         }
         case B_FROM_BYTES: {
             // from_bytes<T[>..]>(bytes): the image verified and copied into
-            // a fresh array (docs/design/serialization.md §4). The result is
+            // a fresh array (spec §12). The result is
             // rooted at its own variable like any resizable one, so nothing
             // in §9 has to know it came from outside; the bool is the
             // verifier's verdict, and a rejected image leaves the array empty.
@@ -314,11 +316,14 @@ inline Val TypeCheck::CheckBuiltin(Call *c, const BuiltinDef &d, vector<Node *> 
                     sl->implicit = true;
                     c->defaultinit = sl;
                 } else if (t->kind == TY_ARRAY && t->arr->akind == A_FIXED && ArraySize(t->arr))
-                    c->defaultinit = DefaultCall(t->arr->sub, c->line);
+                    c->defaultinit = DefaultElem(t->arr->sub, c->line);
+                else if (IsIndexOpt(t))
+                    c->defaultinit = ast.New<NullLit>(c->line);
             }
             if (c->defaultinit) {
                 auto v = CheckValue(c->defaultinit, t->kind == TY_ARRAY ? t->arr->sub : t);
                 v.type = t;
+                v.isnull = false;   // The call has a type of its own, as no null literal does.
                 // An array is filled with its element's default in a
                 // temporary of its own, as a literal is built (§9.2).
                 if (t->kind == TY_ARRAY) v = TempCopy(v);
@@ -344,7 +349,7 @@ inline Val TypeCheck::CheckBuiltin(Call *c, const BuiltinDef &d, vector<Node *> 
         if (precv) {
             rv = *precv;
         } else {
-            rv = CheckV(args[0], nullptr);
+            rv = CheckV(args[0], nullptr, true);
             args[0]->exprtype = rv.type;
         }
         NoUntypedEmptyArray(rv, args[0], d.name);
@@ -361,6 +366,7 @@ inline Val TypeCheck::CheckBuiltin(Call *c, const BuiltinDef &d, vector<Node *> 
                 rv.ClearReads();
                 rv.reached = LoadType(rt);
             }
+            if (rv.parcapt) rv.writable = false;   // The pointee is the parent's (§11.3).
         }
         if (rt->kind == TY_ARRAY) {
             ak = rt->arr->akind;
@@ -374,6 +380,7 @@ inline Val TypeCheck::CheckBuiltin(Call *c, const BuiltinDef &d, vector<Node *> 
         if ((d.flags & BF_WRITE) && !rv.writable)
             CopyError(c, cat("cannot .", d.name, " through a non-writable value "
                              "(let, const, or a read-only instantiation, §9.5)"), rv.Root());
+        if (d.flags & BF_WRITE) NoteWrite(rv, rv.basevar);
         // A reference that may point at such a pool, but is not a pool
         // reference, says so.
         auto notpoolref = [&](int ru) -> string {
@@ -414,7 +421,7 @@ inline Val TypeCheck::CheckBuiltin(Call *c, const BuiltinDef &d, vector<Node *> 
         elem = rt->arr->sub;
     }
     // An element holding a linear value enters by push and leaves by pop
-    // (docs/design/ownership.md 4.6): a member that copies elements would
+    // (§5.5): a member that copies elements would
     // copy what they hold, and one that drops several would drop it, with no
     // text per element to say what becomes of each. A trusted fn vouches
     // for the elements it drops.
@@ -439,7 +446,9 @@ inline Val TypeCheck::CheckBuiltin(Call *c, const BuiltinDef &d, vector<Node *> 
     // within it alone.
     if (*d.grows && !(d.flags & BF_OUTARG))
         NoteGrow(c, rv, cat(d.grows, " ", ExprStr(args[0])), recvarr);
-    // The serialization pair (docs/design/serialization.md §4). to_bytes
+    else if (ak == A_LIMITED && (d.flags & BF_SHRINKS))
+        NoteGrow(c, rv, cat(d.name, " ", ExprStr(args[0])), recvarr);
+    // The serialization pair (spec §12). to_bytes
     // builds the image -- a varint byte count then the element region --
     // either as a fresh u8[>..] or appended to a builder the caller owns, so
     // its own header can go in front. bytes_of is the element region alone,
@@ -450,6 +459,7 @@ inline Val TypeCheck::CheckBuiltin(Call *c, const BuiltinDef &d, vector<Node *> 
             Error(c, cat(d.name, " cannot write ", TypeStr(rv.type), " out: ", why));
         if (d.kind == B_BYTES_OF) {
             NoTemporaryLiteral(args[0], rv.type);
+            hasbyteviews = true;
             Val v;
             v.type = cu8slice;   // A read-only view, in its type too (§9.5).
             v.SetProv(rv);
@@ -480,6 +490,22 @@ inline Val TypeCheck::CheckBuiltin(Call *c, const BuiltinDef &d, vector<Node *> 
         if (!IsU8(elem))
             Error(c, cat(".format appends text to u8 arrays, not ", TypeStr(rv.type)));
         for (size_t i = 1; i < args.size(); i++) CheckPrintable(c, d.name, args, i, &rv);
+        // Into anything but a grow-only array, a structure, or what a format
+        // overload takes, is rendered in a builder of its own on a data
+        // stack (CodeGen::SimpleText), which a marked loop's body has not.
+        if (ak != A_GROW)
+            for (size_t i = 1; i < args.size(); i++) {
+                auto t = args[i]->exprtype;
+                if (!t) continue;
+                if (t->kind == TY_REF) t = t->ref->sub;
+                auto text = (t->kind == TY_INT && !IsIndexOpt(t)) || t->kind == TY_FLT ||
+                            t->kind == TY_BOOL ||
+                            (t->kind == TY_ARRAY && IsU8(t->arr->sub)) ||
+                            (t->kind == TY_SLICE && IsU8(t->sub));
+                auto overloaded = false;
+                for (auto &fs : c->fmtspecs) overloaded = overloaded || TypeEq(fs.first, t);
+                if (!text || overloaded) NoteEffect(E_STACK);
+            }
         return VoidVal();
     }
     // A grow-only array shrinks only where nothing can still be rooted in
@@ -569,6 +595,57 @@ inline Val TypeCheck::CheckBuiltin(Call *c, const BuiltinDef &d, vector<Node *> 
                 Error(args[2], cat(".", d.name, " takes its abort message as a string literal"));
         }
     }
+    // chunk(k, n) and chunk_at(bounds, k) (§3.3): the k-th of n contiguous
+    // runs covering the receiver, or the run bounds[k]..bounds[k + 1] of it,
+    // as a slice rooted and writable as a slice expression of the receiver
+    // is (SliceExpr::Check). Runs of distinct k are disjoint, which is what
+    // a par for body owns its chunk by (§11.3).
+    if (d.kind == B_CHUNK || d.kind == B_CHUNK_AT) {
+        if (d.kind == B_CHUNK) {
+            CheckIntAny(args[1]);
+        } else {
+            auto bt = ast.SliceOf(ast.inttypes[IS_I64], c->line);
+            bt->cq = true;
+            CheckArg(args[1], bt);
+        }
+        CheckIntAny(args[2]);
+        auto rt = IsPlainRef(rv.type) ? rv.type->ref->sub : rv.type;
+        Val v;
+        v.type = ast.SliceOf(elem, c->line);
+        v.SetProv(rv);
+        v.reusable = false;
+        if (rt->kind == TY_SLICE) v.reached = elem;
+        if (rt->cq) v.writable = false;
+        v.type->cq = !v.writable;
+        // Inside a par for body, the chunk at the iteration's index is the
+        // iteration's own, writable as the receiver is outside it (§11.3),
+        // the runs being disjoint only within one partition: the count or
+        // the bounds are the same in every iteration.
+        // A chunk at the index of a loop around the innermost is that
+        // loop's iteration's, and read-only to the loops inside it.
+        size_t k = 0;
+        auto owner = rv.parcapt ? ParIndexOwner(rv.parcapt, args[d.kind == B_CHUNK ? 1 : 2], k) : nullptr;
+        c->ownedchunk = owner && d.kind == B_CHUNK_AT;
+        if (owner) {
+            auto part = args[d.kind == B_CHUNK ? 2 : 1];
+            auto o = ParOwned(*owner, rv.parcapt, args[0], rv,
+                              rt->kind == TY_SLICE || rv.throughload, c,
+                              cat(d.name, "(", ExprStr(part), ")"));
+            o->part = part;
+            function<void(Node *)> calls = [&](Node *n) {
+                if (!n) return;
+                o->partcalls = o->partcalls || Is<Call>(n);
+                n->Children(calls);
+            };
+            calls(part);
+            ParOwnedUseIn(*owner, rv.parcapt, args[0]);
+            if (owner == CurParBody()) {
+                v.writable = rv.parwritable && !rt->cq;
+                v.type->cq = !v.writable;
+            }
+        }
+        return v;
+    }
     // A slice pool's operations (§5.4). A slice handed back must be one of
     // the pool's own, by the same exact root index_of needs, so that the
     // position it starts at is a whole index inside the length; the
@@ -598,7 +675,7 @@ inline Val TypeCheck::CheckBuiltin(Call *c, const BuiltinDef &d, vector<Node *> 
             if (!HasDefault(elem, why))
                 Error(c, cat(".", d.name, " fills the elements it adds with default values, "
                              "and ", TypeStr(elem), " has none: ", why, " (§5.4)"));
-            if (!c->defaultinit) c->defaultinit = DefaultCall(elem, c->line);
+            if (!c->defaultinit) c->defaultinit = DefaultElem(elem, c->line);
             auto logbase = cur.growlog.size();
             // The default runs once for each element added, which may be
             // none: one that does not return leaves the call returning still.
@@ -654,13 +731,13 @@ inline Val TypeCheck::CheckBuiltin(Call *c, const BuiltinDef &d, vector<Node *> 
                                  TypeStr(elem), ", got ", TypeStr(av.type)));
                 if (!al) AppendedCopies(an, av, elem, rv);
                 // A call's array result is built at the receiver's top
-                // (§7.3), and a literal's run is built in place where its
-                // elements are not fixed-size or hold relative references of
-                // either form (at the top, or in a limited array's free
-                // slots): under construction while the call or the elements
-                // run (§1.3(4)).
+                // (§7.3), also as the value of a block or branch (§4.3), and
+                // a literal's run is built in place where its elements are
+                // not fixed-size or hold relative references of either form
+                // (at the top, or in a limited array's free slots): under
+                // construction while the call or the elements run (§1.3(4)).
                 auto inplace = al ? ClassOf(elem) != SC_FIXED || HasRelRefT(elem, true)
-                                  : Is<Call>(an) && ak != A_LIMITED && ClassOf(t2) != SC_FIXED;
+                                  : ak != A_LIMITED && ClassOf(t2) != SC_FIXED;
                 if (inplace)
                     CheckGrowsSince(logbase, rv, cat("the run appended to ", ExprStr(args[0])),
                                     recvarr);
@@ -844,6 +921,7 @@ inline void TypeCheck::CheckByteOut(Call *c, Node *out, const string &form) {
     if (!ov.writable)
         CopyError(c, "cannot append through a non-writable value (let, or "
                      "non-writable provenance, §9.5)", ov.Root());
+    NoteWrite(ov, ov.basevar);
     NoteGrow(c, ov, cat(BuiltinByKind(c->builtin).grows, " ", ExprStr(out)), ot);
 }
 
@@ -903,22 +981,10 @@ inline void TypeCheck::CheckPrintable(Call *c, const char *what, vector<Node *> 
         av = tv;
     }
     // Rendered now (HeldOperands).
-    auto saverender = tuple(cur.renderarg, cur.renderwhere, cur.rendering,
-                            std::move(cur.renderwalks));
-    cur.renderarg = a;
-    cur.renderwhere = nullptr;
-    cur.rendering = what;
-    cur.renderwalks.clear();
-    struct Restore {
-        TypeCheck &tc;
-        tuple<Node *, Node *, const char *, vector<Val>> saved;
-        ~Restore() {
-            tc.cur.renderarg = get<0>(saved);
-            tc.cur.renderwhere = get<1>(saved);
-            tc.cur.rendering = get<2>(saved);
-            tc.cur.renderwalks = std::move(get<3>(saved));
-        }
-    } restore { *this, std::move(saverender) };
+    Saved<Node *> arg(cur.renderarg, a);
+    Saved<Node *> where(cur.renderwhere, nullptr);
+    Saved<const char *> rendering(cur.rendering, what);
+    Saved<vector<Val>> walks(cur.renderwalks, {});
     // The buffer print and str render into is a string of its own.
     auto buffer = TempRoot();
     buffer->onearray = { ast.inttypes[IS_U8] };
@@ -1011,14 +1077,20 @@ inline void TypeCheck::CheckRenderable(Call *c, const char *what, TypeExpr *t, N
     // part's slot is the value, as writable as that is (UserFormatIn).
     auto child = [&](TypeExpr *ft, bool throughref, int component, bool childhdr) {
         auto v = value;
-        if (component >= 0) v.TakeAlts(ProjectRoots(value, t, component));
+        if (component >= 0) StepIntoField(v, t, component);
         v.hasslot = ft->kind == TY_SLICE;
         if (v.hasslot) v.slot = v;
         if (throughref) {
             ReadBack contents;
             auto hascontents = TempContents(value, contents);
-            v.TakeAlts(ReadBackRoot(ft, v, value.byteview, hascontents ? &contents : nullptr));
+            v.byteview = LoadsByteView(v, ft);
+            v.TakeAlts(ReadBackRoot(ft, v, v.byteview, hascontents ? &contents : nullptr));
             v.writable = SlotLoadWritable(ft, value.writable);
+            // A load out of storage as any other (ReadBackLVal): rendering
+            // reads where it points, and an overload handed it writes there
+            // only where a path of the program's own could.
+            v.parcapt = nullptr;
+            NoteLoaded(v, at);
         }
         CheckRenderable(c, what, ft, at, seen, v, out, childhdr);
     };
@@ -1055,7 +1127,7 @@ inline void TypeCheck::CheckRenderable(Call *c, const char *what, TypeExpr *t, N
 // such an overload takes), once per print call. The overloads tried are
 // those of the type's own namespace, then the global ones: rendering
 // follows the type, not the namespace of whoever prints it
-// (docs/design/namespaces.md). `arg` is the argument where the value is all
+// (spec §11.1). `arg` is the argument where the value is all
 // of it, else null.
 inline FnSpec *TypeCheck::UserFormat(Call *c, TypeExpr *t, const Val &value, const Val &out,
                                      Node *arg, bool hasheader) {
@@ -1126,6 +1198,10 @@ inline FnSpec *TypeCheck::UserFormatIn(Call *c, TypeExpr *t, string_view ns,
         }
         if (sf->isextern && IsRefOrSlice(pt1) && !pt1->cq && !argvals[1].writable)
             Error(c, "extern format hook needs a writable value or a const parameter");
+        for (auto pt : mi.paramtypes)
+            if (HoldsLinear(pt))
+                Error(c, cat("the format overload would consume a ", TypeStr(pt),
+                             ": rendering borrows both arguments, so take a non-linear reference"));
         // Given a variable argument by a writable reference, the overload may
         // write it as a reference parameter may, a `let` included (§4.4).
         if (auto id = Is<Ident>(arg); id && id->vdef && value.lvalue && IsPlainRef(pt1) &&
@@ -1147,12 +1223,19 @@ inline FnSpec *TypeCheck::UserFormatIn(Call *c, TypeExpr *t, string_view ns,
                          "it is nested in a variable-size prefix or an ADT payload and has no "
                          "header of its own"));
         auto sp = GetOrCreateSpec(mi, argvals, c);
+        for (auto rt : sp->rets)
+            if (HoldsLinear(rt))
+                Error(c, cat("rendering would drop the linear result ", TypeStr(rt),
+                             " of the format overload"));
         // A kill in the value empties the argument's part, where it is all
         // of the value; the builder has no node here, and holds no references.
         ApplyCalleeShrinks(c, sp, argvals, "format", { nullptr, arg });
         ApplyCalleeRebinds(sp);
         ApplyCalleeGrows(c, sp, argvals, "format");
+        if (linearused && (sp->fillslinear || sp->inprogress)) NoteLinearFill(c);
+        CallMayPropagate(c, sp, "format");
         c->fmtspecs.push_back({ t, sp });
+        PropagateEffects(sp);
         return sp;
     }
     return nullptr;
@@ -1191,6 +1274,8 @@ inline const string *TypeCheck::EmbedFile(Call *c, vector<Node *> &args) {
     if (!lit)
         Error(args[0], "embed_file takes a string literal, or a let or const global initialized "
                        "with one");
+    if (lit->val.find('\0') != string::npos)
+        Error(args[0], "embed_file: NUL character in file path");
     if (lit != args[0]) args[0] = ast.New<StrLit>(lit->line, lit->val, lit->multiline);
     args[0]->exprtype = cu8slice;
     auto path = EmbeddedShaderPath(callfile, lit->val);
@@ -1228,6 +1313,8 @@ inline const string *TypeCheck::EmbedShader(Call *c, vector<Node *> &args) {
         lits.push_back(lit);
     }
     if (lits.size() == 1) {
+        if (lits[0]->val.find('\0') != string::npos)
+            Error(args[0], "embed_shader: NUL character in file path");
         if (lits[0]->multiline || lits[0]->val.find('\n') != string::npos)
             Error(c, "embed_shader(\"x.frag\") takes a shader file's path; shader source "
                      "follows its stage: embed_shader(\"frag\", source)");
@@ -1598,7 +1685,7 @@ inline bool TypeCheck::CallMayWrite(FnSpec *spec, const vector<Val> &argvals, co
 // check -- where the rest of the caller's statement is in view.
 inline void TypeCheck::GrowOnlyShrinkAt(Node *c, const string &op, VarDef *vd,
                                         const string &what, TypeExpr *bound, TypeExpr *arr,
-                                        bool viaclass, UsedAfterCache *liveness) {
+                                        bool viaclass, UsedAfterCache *liveness, bool projected) {
     struct ClassType {
         TypeCheck &tc;
         VarDef *cls;
@@ -1615,6 +1702,7 @@ inline void TypeCheck::GrowOnlyShrinkAt(Node *c, const string &op, VarDef *vd,
     }
     if (!frames.back().spec)
         Error(c, cat("cannot ", op, " ", what, " in a global initializer (§5.1)"));
+    JoinScannedStores();
     if (deferbodies) NoteDeferShrink(vd, bound, true, op, what, arr, viaclass);
     if (vd->reusable)
         Error(c, cat("cannot ", op, " reusable pool ", what,
@@ -1741,7 +1829,7 @@ inline void TypeCheck::GrowOnlyShrinkAt(Node *c, const string &op, VarDef *vd,
     // so far: they are judged once every one has been.
     if (vd->isglobal) NoteGlobalShrink(c, cat("cannot ", op, " ", what), vd, bound);
     NoteLiveViews(c, cat("cannot ", op, " ", what), vd, what, true, bound, liveness);
-    NoteShrink(vd, bound, SB_UNBALANCED);
+    NoteShrink(vd, bound, SB_UNBALANCED, projected);
     NoteShrinkOrder(vd, bound);
 }
 
@@ -1770,6 +1858,16 @@ inline void TypeCheck::HolderFromLit(Val &v, const LitDeep &deep) {
     v.byteview = deep.byteview;
 }
 
+// Whether two stores put the same thing in the same place, whether or not it
+// came out of a class's storage alone (StoreEvent::classread).
+inline bool TypeCheck::SameStore(const StoreEvent &o, const StoreEvent &e) {
+    return o.container == e.container && o.root == e.root && o.src == e.src &&
+           o.exact == e.exact && o.byteview == e.byteview && o.bound == e.bound &&
+           o.slot == e.slot && o.sliceref == e.sliceref && !o.pointee == !e.pointee &&
+           (!o.pointee || TypeEq(o.pointee, e.pointee)) && !o.reached == !e.reached &&
+           (!o.reached || TypeEq(o.reached, e.reached));
+}
+
 // One store on record: program-wide, and on the specialization as well when
 // the container is storage of the caller's, which a parameter's class root
 // stands for -- the call sites map those back (§3.5).
@@ -1779,9 +1877,28 @@ inline void TypeCheck::AddStoreEvent(const StoreEvent &e) {
     containerstores[e.container].push_back(storeevents.size() - 1);
     madestores.push_back(e);
     NoteSlotStore(e);
+    if (e.byteview) NoteByteViewAliases(e);
     if (e.container->type || e.container->isglobal) return;
     auto spec = CurRealFrame().spec;
     if (!spec) return;
+    // The class may stand for a holder outside the activation that the body
+    // names as well, in which this put something after a kill.
+    erase_if(cur.kills, [&](const Kill &k) {
+        return k.container->type && k.container->ownerspec != spec;
+    });
+    // A store between two of this function's parameter classes crosses
+    // their boundary even in a body checked without a caller (§7.1).
+    if (e.root && e.root != e.container && IsClassRoot(e.root)) {
+        bool view = false;
+        auto p = ClassParam(spec, e.container, view), q = ClassParam(spec, e.root, view);
+        if (p >= 0 && q >= 0 && p != q) {
+            auto &params = spec->sf->params;
+            if (params[p].isdistinct || params[q].isdistinct)
+                Error(e.at, cat("this store connects parameters ", params[p].name, " and ",
+                                params[q].name, " of ", spec->sf->name, ", which must stay "
+                                "distinct for the entire call (§7.1)"));
+        }
+    }
     // The callee's class event a replayed store came from, for the entry it
     // lands in: the earliest of those, where any is (Replay).
     auto origin = [&](size_t m) {
@@ -1794,23 +1911,31 @@ inline void TypeCheck::AddStoreEvent(const StoreEvent &e) {
         }
         os[k] = os[k] < 0 || replay.origin < 0 ? -1 : std::min(os[k], replay.origin);
     };
+    // Where a body around this one reads the storage while this one runs
+    // (openreads), the next iteration of a loop here reads what this put
+    // there, unless a cycle's round before had it on record for this one.
+    auto fact = [&]() {
+        if (!spec->openreads) return;
+        if (spec->prev)
+            for (auto &o : spec->prev->classevents)
+                if (SameStore(o, e) && (e.classread || !o.classread)) return;
+        NoteFact(e.container, CurRealFrame().scopebase);
+    };
     // A cycle's rounds map a back edge's record onto the same class roots
     // again: one entry per fact, out of a class's storage alone only where
     // every store of it is.
     auto &evs = spec->record.classevents;
     for (size_t m = 0; m < evs.size(); m++) {
         auto &o = evs[m];
-        if (o.container == e.container && o.root == e.root && o.src == e.src &&
-            o.exact == e.exact && o.byteview == e.byteview && o.bound == e.bound &&
-            o.slot == e.slot && o.sliceref == e.sliceref && !o.pointee == !e.pointee &&
-            (!o.pointee || TypeEq(o.pointee, e.pointee)) &&
-            !o.reached == !e.reached && (!o.reached || TypeEq(o.reached, e.reached))) {
+        if (SameStore(o, e)) {
+            if (o.classread && !e.classread) fact();
             o.classread = o.classread && e.classread;
             origin(m);
             return;
         }
     }
     evs.push_back(e);
+    fact();
     origin(evs.size() - 1);
 }
 
@@ -1842,10 +1967,7 @@ inline void TypeCheck::NoteSlotStore(const StoreEvent &e) {
                     RootAlt a { e.root, e.exact };
                     if (h->ownerspec != own) a = { slot, false, nullptr, false, true };
                     AddContents(h, a, e.classread, e.src);
-                    if (e.byteview && !h->contentbyteview) {
-                        h->contentbyteview = true;
-                        NoteFact(h);
-                    }
+                    if (e.byteview) NoteByteViewIn(h);
                 }
                 auto h = slot ? slot->heldslice : nullptr;
                 if (!h) continue;
@@ -1884,7 +2006,7 @@ inline void TypeCheck::RecordStore(VarDef *container, const Roots &roots, bool b
     }
     auto holds = container->type &&
                  (!IsRefOrSlice(container->type) || container->componentowner);
-    container->contentbyteview |= byteview;
+    if (byteview) NoteByteViewIn(container);
     if (roots.Unknown()) DropKills(container);
     if (holds && roots.Unknown()) container->contents.unknown = true;
     for (auto &a : roots.alts) {
@@ -1998,7 +2120,7 @@ inline void TypeCheck::ApplyCalleeStores(FnSpec *spec, vector<Val> &argvals, Nod
         e.bound = bound;
         e.slot = slot;
         e.sliceref = sliceref;
-        container->contentbyteview |= byteview;
+        if (byteview) NoteByteViewIn(container);
         if (container->type && (!IsRefOrSlice(container->type) || container->componentowner))
             AddContents(container, a, classread, src);
         AddStoreEvent(e);
@@ -2071,9 +2193,18 @@ inline void TypeCheck::ApplyCalleeStores(FnSpec *spec, vector<Val> &argvals, Nod
                 return;
             spec->storesout = true;
             Roots bound;
-            for (auto &a : x->ref.alts)
-                if (ofcallee(a)) bound.Add(RetAltVal(spec, a, argvals, x->type, at));
+            auto byteview = false;
+            for (auto &a : x->ref.alts) {
+                if (!ofcallee(a)) continue;
+                auto m = RetAltVal(spec, a, argvals, x->type, at);
+                bound.Add(m);
+                byteview = byteview || m.byteview;
+            }
             erase_if(x->ref.alts, ofcallee);
+            if (byteview && !x->ref.byteview) {
+                x->ref.byteview = true;
+                NoteFact(x);
+            }
             AddBinding(x, bound);
         });
     }
@@ -2100,8 +2231,11 @@ inline void TypeCheck::ApplyCalleeStores(FnSpec *spec, vector<Val> &argvals, Nod
         e.classread = e.classread && IsClassRoot(src);
         Roots own;
         auto x = e.container;
+        if (e.byteview && x && x->type && (x->isglobal || lexical_container(x)))
+            NoteByteViewAliases(e);
         if (!spec->inprogress && classat(e.root, own) >= 0 && x && x->type &&
-            !IsRefOrSlice(x->type) && !x->isglobal && !IsTemp(x) && lexical_container(x)) {
+            (!IsRefOrSlice(x->type) || x->componentowner) && !x->isglobal && !IsTemp(x) &&
+            lexical_container(x)) {
             spec->storesout = true;
             erase_if(x->contents.alts, [&](const RootAlt &c) { return c.root == e.root; });
             for (auto &a : r.alts) AddContents(x, a, e.classread, src);
@@ -2149,8 +2283,8 @@ inline void TypeCheck::ApplyCalleeStores(FnSpec *spec, vector<Val> &argvals, Nod
     vector<SlotStore> slotstores;
     // A view the storage of callee class cr held, as seen from here: for
     // each place the argument names exactly, what that place holds -- what
-    // was stored into a local holder (HeldAt), a view the storage of a class
-    // of the caller's holds -- and anywhere else whatever outlives the
+    // was stored into a local holder (HeldInAll), a view the storage of a
+    // class of the caller's holds -- and anywhere else whatever outlives the
     // storage, as `mapped` gives it.
     auto mappedheld = [&](VarDef *cr) -> Roots {
         Roots r, out;
@@ -2163,7 +2297,7 @@ inline void TypeCheck::ApplyCalleeStores(FnSpec *spec, vector<Val> &argvals, Nod
                 out.Add({ a.root, false, nullptr, a.slotread, true });
                 continue;
             }
-            out.Add(a.exact ? HeldAt(one) : Bounds(one));
+            out.Add(a.exact ? HeldInAll(one) : Bounds(one));
         }
         return out;
     };
@@ -2393,6 +2527,351 @@ inline void TypeCheck::ApplyCalleeStores(FnSpec *spec, vector<Val> &argvals, Nod
             again = StoreIntoSlot(at, s.root, s.bound, s.e.reached, slotval(s.e), s.via) || again;
     }
     tag(storeevents.size(), -1);
+}
+
+inline vector<OpenArg> TypeCheck::OpenArgsOf(const vector<Val> &args) {
+    vector<OpenArg> out;
+    for (auto &v : args)
+        out.push_back({ v.AsRoots(), ContentsOf(v), v.held.AsRoots(), v.holderfrom, v.byteview,
+                        v.held.byteview, v.held.freshview });
+    return out;
+}
+
+// What a read in the check of spec found depends on where this call's
+// arguments point (FnSpec::openargs).
+inline void TypeCheck::KeepOpenArgs(FnSpec *spec, const vector<Val> &args) {
+    if (spec->openargs.empty()) spec->openargs = OpenArgsOf(args);
+}
+
+// A value the call that frame fi checks stored, rooted at `a` as that body
+// names it, as frame `home` below it does: each parameter class of the calls
+// between them stands for what its argument does (MapClass), as those calls
+// will map it once they end (ApplyCalleeStores). A view the storage of a
+// class held (RootAlt::classread) is one of what that storage holds by now,
+// and one loaded through a reference to a slice whose elements hold no
+// references the slice in that slot. One read out of a holder and only
+// bounded (RootAlt::from) is one of what that holder has been given: what its
+// record says, or for a by-value parameter nothing else was stored into, what
+// the argument holds. The check of each call whose arguments say so stands
+// for calls passing the same (KeepOpenArgs).
+inline void TypeCheck::MapOpenValue(RootAlt a, int fi, int home, OpenValue &out) {
+    if (find(out.mapped.begin(), out.mapped.end(), pair(a, fi)) != out.mapped.end()) return;
+    out.mapped.push_back({ a, fi });
+    auto top = (int)frames.size() - 1;
+    auto follow = [&](VarDef *h) {
+        Roots at;
+        at.Set(h, true);
+        auto held = HeldInAll(at);
+        out.byteview = out.byteview || ByteViewIn(h);
+        for (auto &b : held.alts) MapOpenValue(b, top, home, out);
+    };
+    for (set<VarDef *> seen; !a.exact && !a.classread && a.from && a.from->type &&
+                             !a.from->isglobal && seen.insert(a.from).second;) {
+        auto h = a.from;
+        for (auto k = fi; k > home && !h->storedinto; k--) {
+            auto &f = frames[k];
+            if (f.isfunval || !f.spec || !f.argvals) continue;
+            auto &ps = f.spec->params;
+            auto p = find(ps.begin(), ps.end(), h) - ps.begin();
+            if (p >= (ptrdiff_t)min(ps.size(), f.argvals->size()) ||
+                IsRefOrSlice(f.spec->argtypes[p]))
+                continue;
+            KeepOpenArgs(f.spec, *f.argvals);
+            for (auto &b : ContentsOf((*f.argvals)[p]).alts) MapOpenValue(b, k - 1, home, out);
+            return;
+        }
+        if (a.root == h && !h->contents.None()) {
+            if (out.followed.insert(h).second) follow(h);
+            return;
+        }
+        for (auto &c : h->contents.alts) {
+            if (c.root != a.root) continue;
+            a.classread = c.classread;
+            a.from = c.classread ? c.root : c.from;
+        }
+    }
+    for (; fi > home && IsClassRoot(a.root); fi--) {
+        auto &f = frames[fi];
+        if (f.isfunval || !f.spec || !f.argvals) continue;
+        auto spec = f.spec;
+        auto &args = *f.argvals;
+        bool view = false;
+        auto p = ClassParam(spec, a.root, view);
+        if (p < 0 || p >= (int)args.size()) continue;
+        KeepOpenArgs(spec, args);
+        auto pt = spec->argtypes[p];
+        if (!view && !a.exact && pt->kind == TY_REF && pt->ref->sub->kind == TY_SLICE &&
+            !HoldsPlainRef(pt->ref->sub->sub)) {
+            if (!out.followed.insert(a.root).second) return;
+            auto held = SlotView(args[p], pt->ref->sub);
+            out.byteview = out.byteview || held.byteview;
+            out.freshview = out.freshview || held.freshview;
+            for (auto &h : held.alts) MapOpenValue(h, top, home, out);
+            return;
+        }
+        auto m = MapClass(spec, a.root, args);
+        for (auto &b : m.alts) {
+            if (a.exact) {
+                MapOpenValue(b, fi - 1, home, out);
+            } else if (!a.classread || !b.exact || !b.root || b.root->isglobal ||
+                       IsTemp(b.root)) {
+                MapOpenValue({ b.root, false }, fi - 1, home, out);
+            } else if (IsClassRoot(b.root)) {
+                MapOpenValue({ b.root, false, b.root, b.slotread, true }, fi - 1, home, out);
+            } else if (out.followed.insert(b.root).second) {
+                follow(b.root);
+            }
+        }
+        return;
+    }
+    // A class of a call that just ended, in the record of a holder that call
+    // has yet to map (ApplyCalleeStores): the next read finds it mapped.
+    if (IsClassRoot(a.root)) {
+        auto cls = a.root;
+        while (cls->componentowner) cls = cls->componentowner;
+        if (!ClassSpecOf(cls)) return;
+    }
+    out.roots.Add(a);
+}
+
+// The same for the container of store e: every place it may be, a bound for
+// each the store only leads to.
+inline vector<TypeCheck::OpenPlace> TypeCheck::MapOpenPlace(const StoreEvent &e, int fi,
+                                                            int home) {
+    auto strip = [](OpenPlace &p) {
+        vector<VarDef *> path;
+        for (; p.root && p.root->componentowner; p.root = p.root->componentowner)
+            path.push_back(p.root);
+        p.path.insert(p.path.begin(), path.rbegin(), path.rend());
+    };
+    vector<OpenPlace> places(1), next;
+    places[0].root = e.container;
+    places[0].exact = !e.bound;
+    strip(places[0]);
+    for (; fi > home; fi--) {
+        auto &f = frames[fi];
+        if (f.isfunval || !f.spec || !f.argvals) continue;
+        next.clear();
+        for (auto &p : places) {
+            bool view = false;
+            auto k = IsClassRoot(p.root) ? ClassParam(f.spec, p.root, view) : -1;
+            if (k < 0 || k >= (int)f.argvals->size()) {
+                next.push_back(p);
+                continue;
+            }
+            KeepOpenArgs(f.spec, *f.argvals);
+            for (auto &a : MapClass(f.spec, p.root, *f.argvals).alts) {
+                OpenPlace at { a.root, a.exact && p.exact, p.path };
+                strip(at);
+                if (find(next.begin(), next.end(), at) == next.end()) next.push_back(at);
+            }
+        }
+        places.swap(next);
+    }
+    return places;
+}
+
+// A call's stores into its caller's storage reach the records there once it
+// ends (ApplyCalleeStores). The code a body nested around it runs meanwhile
+// -- a function value the call was given, a nested function's own body or
+// one it calls -- may name that storage itself, and what it reads there is
+// what the calls still open have stored by now, too: those stores join the
+// record of vd here, as the activation vd lives in names what they put
+// there, before the nested body reads it (NoteEnvRead) or a shrink judges
+// it (JoinScannedStores). vd is a holder's record, a slice variable a
+// reference was made to, or a parameter class's view of what its argument
+// holds. A store the open calls make only later is a fact for the loops
+// around the read (FnSpec::openreads), and a recursive one's one of the
+// round before (FnSpec::prev).
+inline void TypeCheck::JoinOpenStores(VarDef *vd) {
+    if (!vd || !vd->type || vd->isglobal || IsTemp(vd)) return;
+    auto sliceslot = vd->type->kind == TY_SLICE && !vd->componentowner &&
+                     (vd->viewof || vd->slotref);
+    if (!sliceslot && ((IsRefOrSlice(vd->type) && !vd->componentowner) ||
+                       !HoldsPlainRef(vd->type)))
+        return;
+    if (sliceslot && (!vd->refrootknown || vd->ref.Unknown())) return;
+    // The frame vd lives in, whose activation the calls above it are open in.
+    auto home = -1;
+    if (vd->viewof) {
+        home = ActivationOf(vd->ownerspec);
+    } else if (auto s = Depth(vd) - 1; s >= 0 && s < (int)scopes.size()) {
+        home = FrameOfScope(s);
+        if (frames[home].spec != vd->ownerspec) return;
+    }
+    if (home < 0) return;
+    auto top = (int)frames.size() - 1;
+    auto stores = false;
+    auto opencall = [&](int fi) {
+        auto &f = frames[fi];
+        return !f.isfunval && f.spec && f.argvals;
+    };
+    for (auto fi = home + 1; fi <= top; fi++) {
+        if (!opencall(fi)) continue;
+        auto spec = frames[fi].spec;
+        spec->openreads = true;
+        stores = stores || !spec->record.classevents.empty() ||
+                 (spec->prev && !spec->prev->classevents.empty());
+    }
+    if (!stores) return;
+    // Two holders may each hold what the other does: one read while its own
+    // record is being joined is read as it stands, and the outermost joins
+    // again until none grows.
+    if (find(joining.begin(), joining.end(), vd) != joining.end()) {
+        joinpartial = true;
+        return;
+    }
+    auto outermost = joining.empty();
+    joining.push_back(vd);
+    auto st = LoadType(vd->type);
+    // Whether a store reaching storage of type t may be one into vd's.
+    auto fits = [&](TypeExpr *t) {
+        return !t || CanContain(st, t) || MayHoldValueOf(st, t) || MayHoldValueOf(LoadType(t), st);
+    };
+    // Whether a store at place p, as frame `home` names it, may be one into
+    // vd: vd or the root struct it is a field of is there, or what a place
+    // named only as a bound leads to may be vd. A parameter's class bounds
+    // storage of its callers', which holds no variable of the activation,
+    // while two classes may be one argument's (NoteSlotStore).
+    auto lands = [&](const StoreEvent &e, const OpenPlace &p) {
+        auto target = vd->viewof ? vd->viewof : vd;
+        auto cls = IsClassRoot(p.root);
+        if (p.exact && p.root && !(cls && vd->viewof)) {
+            if (IsTemp(p.root) || p.root->isglobal) return false;
+            auto r = p.root;
+            for (auto c : p.path) r = RootComponent(r, c->componentbase, c->componentfield);
+            return ProjectedFrom(target, r);
+        }
+        if (cls && !vd->viewof) return false;
+        if (p.root != target && !cls && Depth(target) > Depth(p.root)) return false;
+        if (!p.path.empty())
+            return vd->viewof ||
+                   (vd->componentowner && vd->componentfield == p.path.back()->componentfield &&
+                    TypeEq(vd->componentbase, p.path.back()->componentbase));
+        if (p.root == target) return true;
+        if (!sliceslot) return fits(e.reached);
+        return (!e.pointee || TopConstEq(e.pointee, vd->type->sub)) &&
+               (!e.reached || CanContain(e.reached, vd->type));
+    };
+    auto join = [&](int fi, const StoreEvent &e) {
+        if ((e.src == e.container && !e.bound) || !fits(e.reached)) return;
+        auto places = MapOpenPlace(e, fi, home);
+        if (none_of(places.begin(), places.end(),
+                    [&](const OpenPlace &p) { return lands(e, p); }))
+            return;
+        OpenValue v;
+        v.byteview = e.byteview;
+        MapOpenValue({ e.root, e.exact, e.exact ? nullptr : e.src, false,
+                       e.classread && e.src == e.root && !e.exact }, fi, home, v);
+        // Storage that cannot hold the stored reference's pointee is none it
+        // points into (ApplyCalleeStores).
+        if (e.pointee && !v.byteview)
+            erase_if(v.roots.alts, [&](const RootAlt &a) {
+                return a.exact && a.root && a.root->type &&
+                       !MayHoldValueOf(LoadType(a.root->type), e.pointee);
+            });
+        if (sliceslot) {
+            joingrew = AddBinding(vd, v.roots) || joingrew;
+            if ((v.byteview && !vd->ref.byteview) || (v.freshview && !vd->ref.freshview)) {
+                vd->ref.byteview = vd->ref.byteview || v.byteview;
+                vd->ref.freshview = vd->ref.freshview || v.freshview;
+                joingrew = true;
+                NoteFact(vd);
+            }
+            return;
+        }
+        if (v.byteview && !vd->contentbyteview) {
+            NoteByteViewIn(vd);
+            joingrew = true;
+        }
+        for (auto &a : v.roots.alts) {
+            StoreEvent s;
+            s.container = vd;
+            s.root = a.root;
+            if (!a.exact) s.src = StoreSource(a.classread ? a.root : a.from);
+            if (s.src == vd) continue;
+            s.classread = IsClassRoot(s.src) && a.classread;
+            s.exact = a.exact;
+            s.pointee = v.byteview ? nullptr : e.pointee;
+            s.byteview = v.byteview;
+            s.at = frames[home + 1].callline;
+            s.reached = e.reached;
+            s.slot = e.slot;
+            s.sliceref = e.sliceref;
+            auto before = vd->contents;
+            AddContents(vd, a, s.classread, s.src);
+            joingrew = joingrew || !(before == vd->contents);
+            if (vd->viewof) continue;
+            // One event per fact, of those the scans of vd still count
+            // (LiveEventBase).
+            size_t live = 0;
+            auto count = [&](const BodyState &b) {
+                for (auto &lp : b.looppasses)
+                    if (Depth(vd) > lp.scopeidx) live = std::max(live, lp.eventbase);
+            };
+            count(cur);
+            for (auto b : outerbodies) count(*b);
+            auto known = false;
+            if (auto idxs = containerstores.find(vd))
+                for (auto i = idxs->rbegin(); i != idxs->rend() && *i >= live && !known; ++i) {
+                    auto &o = storeevents[*i];
+                    known = o.classread == s.classread && SameStore(o, s);
+                }
+            if (known) continue;
+            AddStoreEvent(s);
+            joingrew = true;
+        }
+    };
+    for (auto again = true; again;) {
+        if (outermost) joingrew = joinpartial = false;
+        for (auto fi = home + 1; fi <= top; fi++) {
+            if (!opencall(fi)) continue;
+            auto spec = frames[fi].spec;
+            for (size_t k = 0; k < spec->record.classevents.size(); k++) {
+                auto e = spec->record.classevents[k];
+                join(fi, e);
+            }
+            if (!spec->prev) continue;
+            for (auto &e : spec->prev->classevents) join(fi, e);
+        }
+        again = outermost && joinpartial && joingrew;
+    }
+    joining.pop_back();
+}
+
+// Brings the records a shrink here is judged by up to date with the stores of
+// the calls still open (JoinOpenStores): those of the variables it scans and
+// the operands it finds held, and of the holders these lead to.
+inline void TypeCheck::JoinScannedStores() {
+    auto stores = false;
+    for (auto &f : frames)
+        stores = stores || (!f.isfunval && f.spec && f.argvals &&
+                            (!f.spec->record.classevents.empty() ||
+                             (f.spec->prev && !f.spec->prev->classevents.empty())));
+    if (!stores) return;
+    vector<VarDef *> work;
+    set<VarDef *> seen;
+    auto add = [&](VarDef *v) {
+        if (v && !v->isglobal && !IsTemp(v) && seen.insert(v).second) work.push_back(v);
+    };
+    auto exact = [&](const Roots &r) {
+        for (auto &a : r.alts) if (a.exact) add(a.root);
+    };
+    ShrinkScanVars(add);
+    HeldOperands([&](const Held &h) {
+        exact(h.v);
+        exact(h.v.contents);
+    });
+    while (!work.empty()) {
+        auto v = work.back();
+        work.pop_back();
+        JoinOpenStores(v);
+        add(v->heldslice);
+        add(v->heldholder);
+        for (auto c : v->components) add(c);
+        exact(v->ref);
+        exact(v->contents);
+    }
 }
 
 // What each parameter class of the callee stands for at this call: where
@@ -2835,7 +3314,7 @@ inline TypeExpr *TypeCheck::StoredSlotMayPointInto(VarDef *holder, TypeExpr *poi
     vector<pair<TypeExpr *, bool>> slots;
     if (pointee) slots.push_back({ pointee, sliceref });
     else if (holder->type) RefSlots(holder->type, slots);
-    auto byteview = r->contentbyteview || (r->type && IsRefOrSlice(r->type) && r->ref.byteview);
+    auto byteview = ByteViewIn(r) || (IsBoundVar(r) && r->ref.byteview);
     auto reaches = [&](TypeExpr *st) {
         if (!HoldsPlainRef(st)) return false;
         vector<TypeExpr *> ps;
@@ -2856,7 +3335,7 @@ inline TypeExpr *TypeCheck::StoredSlotMayPointInto(VarDef *holder, TypeExpr *poi
         if (!via) via = st;
     }
     if (!via) return nullptr;
-    if (exact && r->type && !IsRefOrSlice(r->type))
+    if (exact && r->type && !IsBoundVar(r))
         return HolderMayPointInto(r, arr, arrtype, 0, where, seen, nullptr) ? via : nullptr;
     if (exact && IsClassRoot(r)) {
         if (slicevia && WithinDepth(arr, r)) return slicevia;
@@ -2950,6 +3429,7 @@ inline bool TypeCheck::IsGrowOnlyRootVar(VarDef *r) {
 inline void TypeCheck::CheckShrinkHolders(Node *at, const string &op, VarDef *root,
                                           const string &what, TypeExpr *bound,
                                           UsedAfterCache *liveness) {
+    JoinScannedStores();
     CheckHeldShrinks(at, op, root, what, false, bound);
     ShrinkScanVars([&](VarDef *v) {
         if (v == root || !v->type) return;
@@ -3025,14 +3505,16 @@ inline void TypeCheck::NoteRootEvent(VarDef *root, P param, X external) {
 // Records a shrink for callers (§5.2), a bound's with the type of the array
 // its storage leads to. An array stays balanced only while every shrink of
 // it is.
-inline void TypeCheck::NoteShrink(VarDef *root, TypeExpr *bound, ShrinkBalance balance) {
+inline void TypeCheck::NoteShrink(VarDef *root, TypeExpr *bound, ShrinkBalance balance,
+                                   bool projected) {
     auto note = [&](auto &bounds, auto key) {
         for (auto &b : bounds)
             if (b.key == key && TypeEq(b.type, bound)) {
                 b.balance = std::max(b.balance, balance);
+                b.projected = b.projected && projected;
                 return;
             }
-        bounds.push_back({ key, bound, balance });
+        bounds.push_back({ key, bound, balance, projected });
     };
     auto mark = [&](auto &entries, auto key) {
         auto [it, fresh] = entries.try_emplace(key, balance);
@@ -3193,14 +3675,15 @@ inline vector<TypeCheck::ShrinkTarget> TypeCheck::ShrinkTargets(const Roots &roo
                                                                  TypeExpr *arr, bool slots,
                                                                  bool classbound) {
     vector<ShrinkTarget> out;
-    auto add = [&](VarDef *r, bool bound, bool viaclass) {
+    auto add = [&](VarDef *r, bool bound, bool viaclass, bool projected = false) {
         for (auto &t : out)
             if (t.root == r) {
                 t.bound = t.bound && bound;
                 t.viaclass = t.viaclass && viaclass;
+                t.projected = t.projected && projected;
                 return;
             }
-        out.push_back({ r, bound, viaclass });
+        out.push_back({ r, bound, viaclass, projected });
     };
     // A root that is both: its own storage, and what its references lead to.
     auto addbound = [&](VarDef *r) {
@@ -3214,6 +3697,21 @@ inline vector<TypeCheck::ShrinkTarget> TypeCheck::ShrinkTargets(const Roots &roo
         if (a.exact) {
             if (root) add(root, false, false);
             continue;
+        }
+        // An array field reached through an owner link can belong to any
+        // owner in scope. Enumerate that field of each possible owner.
+        if (classbound && a.projected && root && root->componentbase && globalsdone &&
+            arr && arr->kind == TY_ARRAY &&
+            TopConstEq(GetStructInst(root->componentbase)->ftypes[root->componentfield], arr)) {
+            auto base = root->componentbase;
+            auto owners = RootCandidates(base, Depth(root), false, true);
+            auto fields = ProjectRoots(owners, base, root->componentfield);
+            if (fields.Has(root) && !fields.unknown && fields.All([](const RootAlt &c) {
+                    return c.root && c.projected;
+                })) {
+                for (auto &c : fields.alts) add(c.root, !c.exact, false, true);
+                continue;
+            }
         }
         auto behind = own && IsClassRoot(root) && (!a.from || a.from == root) &&
                       find(own->classroots.begin(), own->classroots.end(), root) !=
@@ -3270,7 +3768,7 @@ inline void TypeCheck::ShrinkThrough(Node *at, const string &verb, const string 
         if (growonly) {
             auto what = t.root == root ? string(t.root->name)
                                        : cat(t.root->name, " (which ", recv, " may point at)");
-            GrowOnlyShrinkAt(at, verb, t.root, what, bound, arr, t.viaclass);
+            GrowOnlyShrinkAt(at, verb, t.root, what, bound, arr, t.viaclass, nullptr, t.projected);
         } else {
             auto what = t.root == root ? recv : cat(t.root->name, ", which ", recv,
                                                     " may point at");
@@ -3342,7 +3840,7 @@ inline void TypeCheck::NoteLiveViews(Node *at, const string &prefix, VarDef *roo
         auto r = p.Root();
         if (sub->kind == TY_SLICE) {
             auto sv = p;
-            if (r && p.Exact() && r->type && IsRefOrSlice(r->type)) {
+            if (p.Exact() && IsBoundVar(r)) {
                 sv = r->ref;
                 if (!r->refrootknown) {
                     if (UnboundIsBottom()) sv.Clear();
@@ -3441,7 +3939,7 @@ inline void TypeCheck::RecordedViews(VarDef *h, size_t from, TypeExpr *ht,
         if (e.classread) {
             Prov cv;
             cv.Set(e.src, true);
-            cv.byteview = e.byteview || e.src->contentbyteview;
+            cv.byteview = e.byteview || ByteViewIn(e.src);
             out.push_back({ cv, ht, true, true });
             return;
         }
@@ -3473,19 +3971,19 @@ inline void TypeCheck::StoredViews(VarDef *r, bool exact, TypeExpr *pointee, boo
     else if (ht) RefSlots(ht, slots);
     for (auto [st, slice] : slots) {
         if (!HoldsPlainRef(st)) continue;
-        if (exact && r->type && !IsRefOrSlice(r->type))
+        if (exact && r->type && !IsBoundVar(r))
             return RecordedViews(r, 0, r->type, out, seen);
         if (exact && IsClassRoot(r) && !slice) {
             RecordedViews(r, 0, st, out, seen);
             Prov cv;
             cv.Set(r, true);
-            cv.byteview = byteview || r->contentbyteview;
+            cv.byteview = byteview || ByteViewIn(r);
             out.push_back({ cv, st, true, true });
             continue;
         }
         Prov bv;
         bv.Set(r, false);
-        bv.byteview = r->contentbyteview || (r->type && IsRefOrSlice(r->type) && r->ref.byteview);
+        bv.byteview = ByteViewIn(r) || (IsBoundVar(r) && r->ref.byteview);
         vector<TypeExpr *> ps;
         ReachedThroughRefs(st, ps);
         for (auto pt : ps) out.push_back({ bv, pt, true });
@@ -3522,7 +4020,7 @@ inline void TypeCheck::HeldViews(const Prov &p, TypeExpr *held, bool isvar,
         auto emptied = base && a.exact && !isvar && !pathslive &&
                        KilledFor(r, base, held, arrtype, since);
         auto from = emptied ? std::max(LiveEventBase(r), since) : LiveEventBase(r);
-        if (a.exact && r->type && !IsRefOrSlice(r->type) && !isvar) {
+        if (a.exact && r->type && !IsBoundVar(r) && !isvar) {
             RecordedViews(r, from, r->type, out, seen);
             continue;
         }
@@ -3531,7 +4029,7 @@ inline void TypeCheck::HeldViews(const Prov &p, TypeExpr *held, bool isvar,
             if (emptied) continue;
             Prov cv;
             cv.Set(r, true);
-            cv.byteview = p.byteview || r->contentbyteview;
+            cv.byteview = p.byteview || ByteViewIn(r);
             out.push_back({ cv, held, true, true });
             continue;
         }
@@ -3547,7 +4045,7 @@ inline void TypeCheck::HeldViews(const Prov &p, TypeExpr *held, bool isvar,
         }
         Prov hv;
         hv.Set(r, false);
-        hv.byteview = p.byteview || r->contentbyteview;
+        hv.byteview = p.byteview || ByteViewIn(r);
         for (auto pt : pointees) out.push_back({ hv, pt, true });
     }
 }
@@ -3608,6 +4106,7 @@ inline bool TypeCheck::NoteLiveShrink(LiveShrink ls, FnSpec *current) {
     // An exact root at a root struct's field lies within it, which merging
     // the pair with one the field only bounds keeps.
     ls.liveprojected = ls.liveprojected || (ls.liveexact && l->componentbase);
+    ls.shrunkprojected = ls.shrunkprojected || (ls.shrunkexact && s->componentbase);
     auto outside = [&](VarDef *v) {
         return IsClassRoot(v) || (v->type && (v->isglobal || v->ownerspec != current));
     };
@@ -3619,8 +4118,10 @@ inline bool TypeCheck::NoteLiveShrink(LiveShrink ls, FnSpec *current) {
         if (!current) return false;
         if (!outside(s)) return true;
     } else {
-        if (DifferentComponents(l, ls.liveprojected, s, ls.shrunkexact) ||
-            (ls.liveprojected && ls.shrunkexact && OutsideRootType(s, l->componentbase)))
+        if (DifferentComponents(l, ls.liveprojected, s, ls.shrunkprojected) ||
+            (ls.liveprojected && (ls.shrunkexact || ls.shrunkprojected) &&
+             OutsideRootType(s, l->componentbase)) ||
+            (ls.shrunkprojected && ls.liveexact && OutsideRootType(l, s->componentbase)))
             return true;
         // What a rendering walks in place goes with the storage it lies in,
         // a shrink of either kind relaying it out; its fixed-size parts, and
@@ -3660,6 +4161,7 @@ inline bool TypeCheck::NoteLiveShrink(LiveShrink ls, FnSpec *current) {
         if (e.bound && !TypeEq(e.bound, ls.bound)) continue;
         if (e.contents && !TypeEq(e.pointee, ls.pointee)) continue;
         e.shrunkexact = e.shrunkexact && ls.shrunkexact;
+        e.shrunkprojected = e.shrunkprojected && ls.shrunkprojected;
         e.liveexact = e.liveexact && ls.liveexact;
         e.liveprojected = e.liveprojected && ls.liveprojected;
         if (e.pointee && (!ls.pointee || !TypeEq(e.pointee, ls.pointee))) e.pointee = nullptr;
@@ -3682,6 +4184,7 @@ inline void TypeCheck::ApplyCalleeLiveShrinks(Node *at, FnSpec *spec, vector<Val
                                               string_view name) {
     auto record = RecordOf(spec);
     if (!record) return;   // A cycle's first round: no record yet.
+    if (!record->liveshrinks.empty()) JoinScannedStores();
     auto caller = CurRealFrame().spec;
     // What each parameter's class stands for here, and each parameter's
     // view, the slice its slot held; what the temporaries among the
@@ -3737,7 +4240,7 @@ inline void TypeCheck::ApplyCalleeLiveShrinks(Node *at, FnSpec *spec, vector<Val
     for (size_t k = 0; k < record->liveshrinks.size(); k++) {
         auto orig = record->liveshrinks[k];
         auto livename = orig.name;
-        auto shrunk = mapped(orig.shrunk, orig.shrunkexact);
+        auto shrunk = mapped(orig.shrunk, orig.shrunkexact, orig.shrunkprojected);
         auto live = mapped(orig.live, orig.liveexact, orig.liveprojected);
         auto shrunkat = orig.shrunkexact && !orig.bound ? storage(orig.shrunk) : nullptr;
         // What is still used is the argument passed for a parameter, itself:
@@ -3753,6 +4256,7 @@ inline void TypeCheck::ApplyCalleeLiveShrinks(Node *at, FnSpec *spec, vector<Val
                 auto ls = orig;
                 ls.shrunk = sa.root;
                 ls.shrunkexact = sa.exact;
+                ls.shrunkprojected = sa.projected;
                 if (!sa.exact && shrunkat) ls.bound = shrunkat;
                 ls.live = la.root;
                 ls.liveexact = la.exact;
@@ -3874,6 +4378,7 @@ inline void TypeCheck::ApplyCalleeShrinks(Node *at, FnSpec *spec, vector<Val> &a
         const char *how;
         const FnRecord::ShrinkOrder *order;   // Null where the record does not say.
         bool viaclass;
+        bool projected;
     };
     vector<Hit> hits;
     auto storesbase = storeevents.size();
@@ -3927,7 +4432,7 @@ inline void TypeCheck::ApplyCalleeShrinks(Node *at, FnSpec *spec, vector<Val> &a
                 for (auto &[p, path] : h.order->kills) argkill(p, path);
             }
             GrowOnlyShrinkAt(at, what, h.root, string(h.root->name), h.bound, h.arr,
-                             h.viaclass, liveness);
+                             h.viaclass, liveness, h.projected);
         } else if (judged == SB_UNBALANCED) {
             ShrinkGrowShrink(at, op, h.root, string(h.root->name), h.bound, SB_UNBALANCED, liveness);
         } else {
@@ -3947,17 +4452,16 @@ inline void TypeCheck::ApplyCalleeShrinks(Node *at, FnSpec *spec, vector<Val> &a
             hits.push_back({ t.root, t.bound ? arr : nullptr, arr, growonly,
                              growonly ? SB_UNBALANCED : balance,
                              roots.Exact() && t.root == roots.Root() ? how : "may shrink",
-                             order, t.viaclass });
+                             order, t.viaclass, t.projected });
     };
     {
-        struct Restore {
-            Replay &r;
-            Replay saved;
-            ~Restore() { r = saved; }
-        } restore { replay, replay };
-        replay = { -1, &classorigins, classbase };
+        Saved<Replay> restore(replay, { -1, &classorigins, classbase });
         ApplyCalleeStores(spec, argvals, at, &origins);
     }
+    // The caller can also see stores through captures, globals and other
+    // names for the arguments. Contents and bindings include every store,
+    // even when a later assignment restores the original value.
+    CheckDistinctArgs(spec->sf, spec->argtypes, argvals, spec->roots, at, true);
     // The record read: none in a cycle's first round (RecordOf), whose back
     // edge shrinks nothing yet.
     auto rec = RecordOf(spec);
@@ -4082,8 +4586,12 @@ inline void TypeCheck::ApplyCalleeShrinks(Node *at, FnSpec *spec, vector<Val> &a
     }
     for (auto &b : rec->shrinkexternalbounds) {
         auto one = MapClass(spec, b.key, argvals);
-        one.Weaken();
-        shrink(one, b.type, "may shrink", b.balance, orderof(-1, b.key, b.type));
+        for (auto &a : one.alts) {
+            a.projected = b.projected && (a.projected ||
+                                          (a.exact && a.root && a.root->componentbase));
+            a.exact = a.classread = false;
+        }
+        shrink(one, b.type, "may shrink", b.balance, orderof(-1, b.key, b.type), b.projected);
     }
     // A balanced shrink frees nothing a view of the array taken before
     // the call points into, unless the call may also shrink that array
@@ -4195,7 +4703,7 @@ inline TypeExpr *TypeCheck::SoleResizableIn(TypeExpr *t) {
 }
 
 inline void TypeCheck::NoteGrow(Node *at, const Roots &roots, const string &what, TypeExpr *t) {
-    auto arr = SoleResizableIn(t);
+    auto arr = t && IsArrayKind(t, A_LIMITED) ? t : SoleResizableIn(t);
     auto note = [&](vector<TypeExpr *> &types) {
         for (auto u : types)
             if (!u == !arr && (!u || TypeEq(u, arr))) return;
@@ -4224,20 +4732,26 @@ inline void TypeCheck::NoteShrinkEvent(Node *at, VarDef *root, TypeExpr *bound,
 // logged meanwhile may have been of that array, or it would have landed
 // inside the value, and none of the shrinks. A resizable array of another
 // type is another array, whatever the roots, and lies outside the value, as
-// resizables are never elements and a stack holds one (§1.3, §3.4); any
-// other growable array may lie inside it.
+// resizables are never elements and a stack holds one (§1.3, §3.4). A change
+// of a limited array's length moves nothing, so it only matters to a value
+// built in a slot of that array, one of its type, or over a struct holding it.
 inline void TypeCheck::CheckGrowsSince(size_t base, const Roots &built, const string &what,
                                        TypeExpr *t) {
     auto arr = SoleResizableIn(t);
     for (auto i = base; i < cur.growlog.size(); i++) {
         auto e = cur.growlog[i];
-        if (arr && e.arr && !TopConstEq(arr, e.arr)) continue;
+        auto limited = e.arr && IsArrayKind(e.arr, A_LIMITED);
+        if (limited ? t->kind == TY_ARRAY && !TopConstEq(t, e.arr)
+                    : arr && e.arr && !TopConstEq(arr, e.arr)) continue;
         for (auto &b : built.alts) {
             auto may = MayAliasRoots(e.root, e.exact, b.root, b.exact);
             if (may == AL_NO) continue;
-            auto msg = cat("cannot ", e.what, ": ", what, " is still under construction, and "
-                           "the ", e.shrink ? "shrink would free the storage it is built in"
-                                            : "growth would land inside it", " (§1.3)");
+            auto msg = cat("cannot ", e.what, ": ", what, " is still under construction, and ",
+                           limited    ? t->kind == TY_ARRAY
+                                            ? "its slot would no longer be the next one"
+                                            : "the change would land inside it"
+                           : e.shrink ? "the shrink would free the storage it is built in"
+                                      : "the growth would land inside it", " (§1.3)");
             if (may == AL_YES) Error(e.at, msg);
             growconflicts.push_back({ e.at, CurRealFrame().spec, e.root, b.root, msg });
         }
@@ -4275,11 +4789,15 @@ inline void TypeCheck::ApplyCalleeGrows(Node *at, FnSpec *spec, vector<Val> &arg
     // edge grows nothing yet.
     auto rec = RecordOf(spec);
     if (!rec) return;
+    auto how = [](TypeExpr *arr) {
+        return arr && IsArrayKind(arr, A_LIMITED) ? "changes the length of" : "grows";
+    };
     for (auto &[pi, arrs] : rec->growparams)
-        for (auto arr : arrs) grows((size_t)pi, "grows", arr);
+        for (auto arr : arrs) grows((size_t)pi, how(arr), arr);
     for (auto &[vd, arrs] : rec->growexternals)
         for (auto arr : arrs)
-            NoteGrow(at, MapClass(spec, vd, argvals), cat("call ", name, ", which grows ", vd->name), arr);
+            NoteGrow(at, MapClass(spec, vd, argvals),
+                     cat("call ", name, ", which ", how(arr), " ", vd->name), arr);
 }
 
 // Whether storage of type y can be, or hold, the location `lval` assigned,

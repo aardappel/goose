@@ -1,4 +1,4 @@
-// runtime-debug: a coroutine's body names globals declared after it (coroutines.md 4.11).
+// runtime-debug: a coroutine's body names globals declared after it (§7.16).
 // A frame is laid out where its type is first needed, here by the first
 // global, which is before the pool the acceptor fills and the counters both
 // coroutines write are initialized: the layout is of what the body may do

@@ -1,233 +1,202 @@
-# Relative references: self-relative or base-relative?
+# Relative references: what is still open
 
 <details>
 <summary>Table of contents</summary>
 
-- [1. What each encoding means](#1-what-each-encoding-means)
-- [2. Speed](#2-speed)
-- [3. Expressivity](#3-expressivity)
-- [4. Compiler complexity](#4-compiler-complexity)
-- [5. Options](#5-options)
-- [Recommendation](#recommendation)
-- [Outcome](#outcome)
+- [What Goose has today](#what-goose-has-today)
+- [Copying whole regions](#copying-whole-regions)
+- [Recognizing a global pool through a parameter](#recognizing-a-global-pool-through-a-parameter)
+- [Images of pool-relative structures](#images-of-pool-relative-structures)
+- [Pools that are not global](#pools-that-are-not-global)
+- [What was considered and not chosen](#what-was-considered-and-not-chosen)
 
 </details>
 
-A relative reference (`T&<u8>`, `T&<u16>`, `T&<u32>`, `T&<u64>`, `T&<varint>`,
-spec §3.9) is a reference stored as a narrow offset. This note compares two
-encodings. At the time of the experiment, the spec defined the first; the second
-was built behind a flag on the branch `opt/pool-relative` and measured
-(`bench/adoption.md` 3.1). The comparison covers semantics, cost, and supported
-uses. The Outcome section records the subsequent implementation of both forms.
-The numbers are from the benchmark suite at the `large` size unless stated
-otherwise.
+A relative reference is a reference stored as a narrow offset, so that a link
+takes one to eight bytes instead of a pointer's eight. Goose has two forms,
+specified in [spec §3.9](../goose_spec.md#39-relative-references) and
+described for users in the
+[reference](../reference.md#11-relative-references). This note is about what
+programs that use them still cannot do.
 
-## 1. What each encoding means
+## What Goose has today
 
-**Self-relative** (the original form): the stored value is `target - &field`,
-the distance from the field's own address to the target, signed. Loading is
-`&field + offset`; storing needs both addresses. Zero means null for the
-optional form. The invariant the checker enforces is that the target lies in
-the same root array as the field (§3.9). This invariant is what makes a
-structure linked this way *position independent*: if the whole array is
-moved or mapped anywhere, every link still holds, because both ends moved
-together.
+**Self-relative**, `Node&<u32>`: the distance from the field's own address to
+the target. The checker requires both ends to lie in the same root. A
+structure linked this way is position independent, since both ends move
+together. The width bounds the *distance* of a link, so a `u16` link works in
+an array of any size as long as its ends are near each other. A load needs
+nothing but the field's address.
 
-**Base-relative**: the stored value is `target - base(P)` where `P` is the
-pool the target lives in, plus one so that zero stays null. Loading is
-`base(P) + offset - 1`; storing is `target - base(P)`. The invariant is that
-the target lies in `P`, and that `P` is known wherever the value is stored or
-loaded. A structure linked this way is position independent *as a pool*: if
-the pool is mapped anywhere, the links still hold, because they are measured
-from the pool's start. The value is effectively an index: `&P[i]` encodes as
-`i * sizeof(T)` without involving the base, and the index is recovered with
-one shift.
+**Pool-relative**, `Node&<u32 in pool>`: the offset from the start of a global
+grow-only array, or of such an array in a global root struct. Any array or
+variable can hold a link into the pool. The width bounds the *pool*. The value
+is in effect an index, so converting between a link and an index is cheap, and
+`pool.index_of(r)` turns a reference back into the index.
 
-The two agree on width, on null, on what may be pointed at, and on the
-serialization of a whole array. They differ in what the address arithmetic
-needs to know (the field's address, or the pool's base), and that difference
-explains every row below.
+Which one to use follows from the structure. Self-relative is the default, and
+suits trees that are built once and walked, arrays that are local, and
+anything that is saved. Pool-relative suits a structure in a global array that
+is relinked all the time, and tables beside an array that point into it. The
+measurements behind this are in [bench/adoption.md](../../bench/adoption.md)
+(section 3.1) and [bench/notes.md](../../bench/notes.md).
 
-## 2. Speed
+Two rules decide what the extensions below can do:
 
-The baseline compiler was measured against the flag, on both toolchains
-(v145 / clang):
+* The checker knows a link's target region from the *root* of a reference. A
+  store needs an exact root, and an unknown one is refused, not checked at run
+  time.
+* A copy of a value that holds self-relative links is an error, whatever the
+  value is:
 
-| row | base-relative vs self-relative | why |
-|---|---:|---|
-| lru (relinks six links per hit, converts index to reference and back) | 1.04 / **1.41** | store needs no field address and no range check; `&pool[i]` is `i * 16` |
-| graph (one-pass linked adjacency, pointer chase) | 1.03 / 1.18 | load is `base + off` with `base` loop-invariant in a register |
-| bintrees, tree, interp, scene (build once, walk) | 0.93-0.96 / 0.93-1.00 | a hot recursion had to carry the base as a hidden argument |
-| calc | does not compile | a plain reference read back out of a container has no base (§4 below) |
+```text
+copying a value of type Node[>..], which contains self-relative references, is
+not supported; construct it in place
+```
 
-Per operation, on the pointer-chasing path:
+## Copying whole regions
 
-* **Load.** Self-relative: `p = &n->next; p += *(int32_t *)p`, two dependent
-  operations on the address that was just computed. Base-relative:
-  `p = base + *(int32_t *)&n->next - 1`, one load and one add against a value
-  that was in a register before the loop started. clang schedules the second
-  form better; v145 does not, which is the whole difference between the two
-  columns.
-* **Store.** Self-relative: `*(int32_t *)&n->next = (int32_t)(t - &n->next)`,
-  a subtraction of two addresses, plus the range check where the reservation
-  exceeds the width (gone since the 2 GB harness reservation for `u32`,
-  §3.9). Base-relative: `t - base`, or for `&pool[i]`, just `i * 16`.
-* **Index conversions.** Any code that keeps indices elsewhere (`lru`'s map,
-  every arena-style workload) converts at each use. Base-relative makes the
-  conversion a shift; self-relative makes it a subtraction against the
-  field's address. This is where `lru`'s 1.41x comes from, not from the
-  chase itself.
-* **Hidden base.** Where the base is not a global's constant, a local, or a
-  fat reference's header, base-relative has to pass it as a hidden argument
-  on every call whose reference parameter's class is not pinned to one pool.
-  This slows the recursion in `bintrees` and `tree` by 4-7%. Self-relative
-  needs no hidden argument.
+This is item 16 of the spec's [Appendix
+B](../goose_spec.md#appendix-b-todo--open-items). Copying one `Node` out of an
+array has to stay an error, because its links would be measured from the wrong
+place. Copying a whole structure is different. If the target of every link in
+a region lies in the region as well, then the region can move or be copied as
+bytes and every link still holds.
 
-Over the suite, the net effect is small, and its direction depends on the
-workload: relink-heavy rows gain, build-once rows lose a few percent, and
-walkers are level. Under clang the gains are large; under v145 they are
-within noise except for `lru`.
+A program can do this today through an image, at the cost of a second copy and
+a verification of something that the program built itself:
 
-## 3. Expressivity
+```goose
+let copied, ok = from_bytes<Node[>..]>(tree.to_bytes());
+```
 
-* **What a width bounds.** Self-relative: the *distance* between field and
-  target. A `u16` link is fine in a multi-megabyte pool as long as the two
-  ends are within 32 KB of each other, which is what `calc` relies on (2-byte
-  links in a per-input tree that is never far from itself). Base-relative:
-  the *size of the pool*. A `u16` link caps the pool at 64 KB, whatever the
-  distance; `calc`'s per-input pool fits, but a `u16` link in `sexp`'s pool
-  would not. Narrow widths therefore mean different things, and code written for
-  one encoding can be wrong under the other without any type changing.
-* **Cross-array links.** Self-relative *could* encode a link from one array
-  into another (the arithmetic does not care), and the spec forbids it
-  (§3.9) so that a structure stays a self-contained blob. Base-relative can
-  link from anywhere into a *named* pool (for example, a map slot in `slots`
-  that points into `pool` using 4 bytes), and the blob property becomes
-  "relative to that pool", which is the only sensible meaning for such a
-  link. This is the one thing self-relative cannot express. Today `lru`'s map
-  holds indices, because a 4-byte reference from `slots` into `pool` cannot
-  be a self-relative reference.
-* **Position independence and copies.** Whole-array moves, maps and saves
-  work for both. Copying a *sub-region* to another place (spec TODO 16)
-  preserves self-relative links whose targets are inside the region, with no
-  other work needed. Base-relative links need rebasing unless the region
-  lands at the same offset in a pool of the same shape. Threads' queues
-  (TODO 9) raise the same question.
-* **Who must know the pool.** Self-relative needs to know nothing at load
-  time, because the field's address is already available. Base-relative
-  needs the target's pool at every load and store, and the checker must know
-  that pool *exactly*. Root tracking provides it for `&pool[i]`, for `push`
-  results, and for parameters whose class is one pool. With the read-back
-  rule of §9.5, it also provides it for a reference read back out of a
-  container when only one variable in scope can hold the reference's type.
-  It cannot provide it when two pools of the same element type are in scope,
-  or when the container came from a caller. Self-relative works in all of
-  those cases, since it only needs the lifetime bound.
-* **References in the map, measured.** With exact read-back roots, `lru`
-  can hold `Node&?` in its map slots and relink through them (measured as
-  `lru_refslots.goose`, since removed). Under self-relative this is *slower*
-  than the index form: 1.11-1.13x under v145 and 1.09x under clang. The
-  slots double to 16 bytes, each node carries its index for `free`, and the
-  relative stores still subtract the field address. This is the shape
-  base-relative would make cheap, since a `Node&<u32>` into `pool` from a
-  slot is then the index itself.
-* **Sentinels, self, null.** These are the same in both: `self` stores
-  `-(field offset)` in one and `-(offset of the value in the pool)` in the
-  other, and zero is null in both.
-* **Reading the value as data.** A base-relative offset is meaningful on its
-  own: it is the element's position in the pool, so it can be printed,
-  hashed, compared across nodes, or used as an index without any address
-  arithmetic. A self-relative offset means nothing without its own address.
+To allow it directly, the checker has to know the region that a link ranges
+over. The invariant it has today gives that for the largest region: the target
+is in the same root as the field, so an array that is a root of its own holds
+all of its links' targets, and a copy of the whole array is sound. For
+anything smaller, such as a run of an array or one tree in a pool of trees,
+the region would have to be tracked as part of the value's provenance.
 
-## 4. Compiler complexity
+What it would open up:
 
-* **Self-relative** is implemented. Its only costs are root tracking, which
-  the checker does anyway for lifetimes, and a store-time check that is now
-  elided where the width covers the reservation.
-* **Base-relative** needs three things the compiler did not have, all built
-  on the flag branch (`+405 -41` in `src/`):
-  * a way to resolve a root to a base expression in codegen (a global's
-    stack, a local's, a fat reference's header, or a hidden argument
-    threaded through calls whose parameter class is not pinned to one pool);
-  * a checker fixpoint that determines which parameter classes stand for
-    exactly one pool at every call site;
-  * the exactness bit on roots, so that a reference read back out of a
-    container is never resolved against the wrong base.
+* `copy(tree)`, and assigning or passing such an array by value;
+* `realloc_slice` for a run of linked elements, which has to copy when the run
+  cannot grow in place ([owning_dynamic_data.md](owning_dynamic_data.md),
+  extending slice pools);
+* sending a tree through a queue or to a worker, and using a global array of
+  linked nodes in one. Appendix B item 9 asks for this as a relaxation of the
+  "flat" rule for self-contained values. Today a program sends the image,
+  which is flat, and verifies it on the other side.
 
-  The third item is worth having for its own sake and is now being done for
-  the spec's rooting rule; the first two exist only to serve this encoding.
-  Every future feature that moves data (sub-region copies, queues, save and
-  load) has to know about rebasing.
-* **Both, per field** needs the syntax and a second code path in the
-  relative store and load emitters, but no new analysis beyond the exactness
-  bit. A base-relative field is only legal where its pool's base is known,
-  and the checker already knows whether it is.
+One complication is known. A link can name a slot past the length of the array
+that holds it: popping a limited array leaves its slots readable (spec
+[§5.3](../goose_spec.md#53-limited-arrays-k--)), and a live element may hold a
+link to a slot that is no longer live. A copy into another representation
+keeps the live elements only, so converting between kinds of arrays is refused
+for such element types today. A copy that keeps the representation, slots
+included, does not have this problem.
 
-## 5. Options
+## Recognizing a global pool through a parameter
 
-**A. Keep self-relative only.** This is the simplest option. It is position
-independent per array, works with inexact roots, and the store-time check is
-gone. It leaves `lru` 1.45x behind the Rust arena under v145 and 1.19x
-behind under clang. It also leaves "4-byte link from a map into a pool"
-inexpressible, so such programs keep indices, which is also what the Rust and
-C++ arenas do.
+A function that takes a plain reference and stores it as a link into a global
+array is refused, even where every caller passes an element of that array:
 
-**B. Switch to base-relative.** This is the fastest option for relink and
-index-conversion workloads, and it gives cross-array links and offsets that
-are indices. It adds hidden-argument overhead to recursion, changes what
-every narrow width means, makes copies and queues need rebasing, and makes a
-reference read back out of a container unusable wherever two pools of its
-type are in scope. The last point is a language-level restriction the
-current encoding does not have.
+```goose
+struct Node { v: i64, next: Node&<u32>? }
+var nodes: Node[>..] = [];
+fn set_head(b: Node&) { nodes[0].next .= b; }   // error: this reference is rooted at b
+```
 
-**C. Both, chosen per field.** Self-relative stays the default and the only
-form without a named pool. A field may instead be declared relative to a
-named pool (a global pool, or a parameter or local that is a pool). Stores
-and loads for that field then use that pool's base, cross-array links are
-allowed into that pool, and the width bounds the pool. The checker admits a
-store into such a field only from a reference whose root is exactly that
-pool. This option needs the syntax, two emitter paths, and the exactness
-rule. It needs no fixpoint and no hidden arguments, because the pool is
-named at the declaration rather than discovered per call site. `lru`'s map
-would hold `Node&<u32 in pool>` in 8-byte slots and relink through them,
-and every build-once structure would stay self-relative at no extra cost.
+`index_of` through a parameter, and a reference read out of a container that
+came through one, are refused for the same reason: inside the function the
+argument's root is the parameter itself. There are three ways to write this
+today:
 
-**D. Compiler's choice per array.** This is not viable: the encoding changes
-what a declared width means, so it has to be visible in the source.
+* declare the link `in nodes`. Where some type names a global pool, the
+  specialization key records which arguments point into it, and `set_head`
+  and `nodes.index_of(b)` both compile;
+* pass the array as well, `fn link(a: Node[>..]&, b: Node&)`, and store
+  through `a`, which shows that both have one root;
+* give `index_of` a message, `nodes.index_of(b, "not a node")`, which checks
+  when it runs.
 
-## Recommendation
+To lift the restriction, the key would record which global *every* exactly
+rooted reference argument points into, not only those that a type names. The
+cost is one specialization for each distinct global that is passed, in all
+programs, including those that never store a link. That has not been measured.
+The benefit is that code using self-relative links can be split into ordinary
+functions, which [bench/results.md](../../bench/results.md) lists first among
+the things that would extend Goose's advantage in memory use. [Implementation
+§10](../implementation.md#10-where-the-compiler-is-more-conservative-than-the-specification)
+describes the restriction as it is.
 
-Option C preserves existing programs and their meaning while allowing links
-between arrays. It improves relinking against a named pool without adding
-overhead to recursion elsewhere. The only new analysis it needs, exact roots
-for read-back references, is the rooting change already in progress. The
-syntax is the open question. `T&<u32 in
-pool>` reads naturally for a global pool. For a local or parameter pool, the
-name is in scope at the declaration of the field's struct only when the
-struct is declared inside the function. This suggests that the pool-named
-form is mostly a global-pool feature, and that is where the relink-heavy
-structures live.
+## Images of pool-relative structures
 
-## Outcome
+`to_bytes` and `from_bytes` refuse element types that hold pool-relative
+links:
 
-Option C was implemented: `T&<u32 in pool>` where `pool` is a global
-grow-only array (spec §3.9), plus `a.index_of(r)` (§3.3). The pool is named
-at the field's declaration and is part of the type, so a store measures from
-that global's base and a load is rooted exactly there. There is no fixpoint
-over parameter classes and there are no hidden arguments. A call site that
-passes a reference rooted in a different pool is a different specialization,
-as every other root difference already is. The `in pool` form is restricted
-to global pools, which is where this note expected the relink-heavy
-structures to be. A local or parameter pool keeps the self-relative form.
-This is why `graph` stays self-relative (its pool is a local of `main`), as
-intended.
+```text
+to_bytes cannot write Node[>..] out: Node&<u32 in g>? is measured from g, not
+from the image
+```
 
-`lru` was rewritten to use it. The map holds `Node&<u32 in pool>?` in 8-byte
-slots and relinks through them, `pool.free(pool.index_of(n))` turns a
-reference back into a slot to free it, and the pool's base is held in one
-local per function. The index form is kept as `lru_indices.goose`. Compared
-with the index form, the reference form is level under v145 and 1.31x
-faster under clang. No other benchmark's generated C changed. In the suite,
-the row is 3,255/2,133 ms, against 2,237 for the Rust arena and 2,413/2,261
-for the C++ arena. That is level with both under clang, and 1.45x behind
-under v145, where the base-plus-offset load is scheduled worse.
+An index type is accepted in the same place. The image holds the index, and
+`from_bytes` checks it against the length that the named array has when the
+image is loaded. A pool-relative link is an index in units of bytes and could
+follow the same rule: write the offset, and on loading require that it is
+null or the start of an element that the pool has at that time. The order of
+loading would then matter as it does for index types, so the pool's own
+elements would come first and the tables that point into it after them.
+
+The rule does not cover links between the pool's own elements, since those
+elements are not in the pool while their image is verified. Such a structure
+needs self-relative links, or indices without an index type, if it is to be
+saved. [serialization.md](serialization.md) covers the other limits of images.
+
+## Pools that are not global
+
+The pool of a pool-relative link has to be a global array:
+
+```text
+a relative reference's pool must be a global variable; for a local or
+parameter pool use the self-relative form
+```
+
+A struct is declared outside any function, so its fields have no name for a
+local array. What names in types would mean for local arrays and for
+parameters is examined in [local_index_types.md](local_index_types.md) (paths
+in types), for index types and links together, and is held back there because
+of its size. Until then a local structure uses the self-relative form, which
+needs no name. A path deeper than one field of a global owner is the topic of
+[root_structs.md](root_structs.md) (deeper component paths).
+
+## What was considered and not chosen
+
+The two encodings were compared by building the pool-relative one behind a
+flag, for every relative reference in the program, and running the benchmark
+suite (large size, September 2026; ratios are self-relative time over
+pool-relative time, MSVC v145 / clang):
+
+| Benchmark | Ratio | Reason |
+|---|---|---|
+| `lru`, relinks six links per hit | 1.04 / 1.41 | A store needs neither the field's address nor a range check, and `&pool[i]` is `i * 16`. |
+| `graph`, one-pass linked adjacency | 1.03 / 1.18 | A load adds a base that stays in a register. |
+| `bintrees`, builds once and walks | 0.96 / 0.93 | The recursion had to carry the base as a hidden argument. |
+| `calc` | does not compile | A reference read out of a container had no known base. |
+
+* **Self-relative only** was the simplest choice. It left relinking slower,
+  and could not express a narrow link from one array into another.
+* **Pool-relative only** was the fastest for relinking. It made recursion pay
+  for a hidden argument, changed what every width bounds, and needed a
+  fixpoint over the program to find each pool. It also ruled out a reference
+  read out of a container wherever two pools of its type are in scope.
+* **The compiler's choice per array** was not viable, because the encoding
+  decides what the declared width means.
+* **Both, chosen per field**, is what Goose has. Because the declaration names
+  the pool, no fixpoint and no hidden argument is needed, and existing
+  self-relative programs kept their meaning.
+
+With it, `lru` holds 8-byte slots of `Node&<u32 in pool>?` in its map. It is
+level with its own index version under MSVC and 1.31 times faster under clang.
+MSVC schedules the load of base plus offset worse than clang does, which is
+most of what is left between the two compilers on that benchmark.

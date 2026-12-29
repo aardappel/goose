@@ -49,12 +49,12 @@ through `extern fn` (spec §7.10):
 * the physics layer behind `physics`, which is in the
   [goose_physics](https://github.com/aardappel/goose_physics) package.
 
-Both packages live in separate repositories. The design and rationale are
-described in `design/stdlib_design.md` and in each package's documentation:
+Both packages live in separate repositories, with documentation of their own:
 [docs/gfx.md](https://github.com/aardappel/goose_gfx/blob/main/docs/gfx.md),
 [docs/ui.md](https://github.com/aardappel/goose_gfx/blob/main/docs/ui.md), [docs/audio.md](https://github.com/aardappel/goose_gfx/blob/main/docs/audio.md) and
 [docs/physics.md](https://github.com/aardappel/goose_physics/blob/main/docs/physics.md).
-This document is the API reference.
+This document is the API reference; the principles behind the library, and
+what may be added to it, are in `design/stdlib_design.md`.
 
 For **text rendering, fonts and game HUDs**, start with
 [`ui`](#text-rendering-and-game-huds), which renders over `gfx`. For external
@@ -166,6 +166,9 @@ its carry come from one runtime call, `__builtin_addcll`/`__builtin_subcll`
 under clang and GCC 14 on or MSVC's `_addcarry_u64`/`_subborrow_u64` where
 there is one (unsigned comparisons elsewhere), so the C compiler chains
 them through the flags (`adc`, `sbb`; `adcs`, `sbcs`) rather than a branch.
+Under `goose run`, TinyCC's program calls the runtime's copies of these four,
+compiled with Goose itself, rather than its own four-product and comparison
+code.
 Any nonzero carry in counts as 1, the same under every C compiler. `rotl`,
 `rotr` and `byte_swap` are the runtime's as well, and one instruction each
 under GCC, clang and MSVC; the rest are Goose.
@@ -235,9 +238,9 @@ fn hash(k: key) -> u64 { hash_combine(hash(k.a), hash(k.b)) }
 ```goose
 struct rng { s: u64 }                    // splitmix64; the seed is the state
 fn rand_u64(r: rng&) -> u64
-fn rand_int(r: rng&, n: i64) -> i64      // uniform in [0, n), without modulo bias; asserts n > 0
-fn rand_range(r: rng&, size: i64) -> i64            // uniform in [0, size); asserts size > 0
-fn rand_range(r: rng&, lo: i64, size: i64) -> i64   // uniform in [lo, lo + size); asserts size > 0
+fn rand_int(r: rng&, n: i64) -> i64      // uniform in [0, n), without modulo bias; requires n > 0
+fn rand_range(r: rng&, size: i64) -> i64            // uniform in [0, size); requires size > 0
+fn rand_range(r: rng&, lo: i64, size: i64) -> i64   // uniform in [lo, lo + size); requires size > 0
 fn rand_flt(r: rng&) -> f64              // uniform in [0, 1), 53 bits
 fn rand_f32(r: rng&) -> f32              // uniform in [0, 1), 24 bits
 fn rand_gaussian(r: rng&) -> f64         // standard normal distribution: mean 0, variance 1
@@ -269,18 +272,18 @@ results.
 
 ```goose
 fn each_rev<T, F>(xs: const T[:])              // F(x), last to first
-fn each_chunk<T, F>(xs: T[:], n: i64)          // F(chunk: T[:], i); asserts n > 0; last chunk may be short
+fn each_chunk<T, F>(xs: T[:], n: i64)          // F(chunk: T[:], i); requires n > 0; last chunk may be short
 fn find<T, F>(xs: T[:]) -> T?                  // first x with F(x), as a reference
 fn find_index<T, F>(xs: const T[:]) -> i64
 fn position<T>(xs: const T[:], v: T) -> i64    // first i with xs[i] == v
 fn contains<T>(xs: const T[:], v: T) -> bool
 fn any<T, F>(xs: const T[:]) -> bool           fn all<T, F>(xs: const T[:]) -> bool
 fn count<T, F>(xs: const T[:]) -> i64          // number of x with F(x)
-fn min<T>(xs: const T[:]) -> T                 // asserts xs.len > 0; min(xs) { a, b => ... } too
-fn max<T>(xs: const T[:]) -> T
+fn min<T>(xs: const T[:]) -> T                 // requires xs.len > 0; min(xs) { a, b => ... } too
+fn max<T>(xs: const T[:]) -> T                 // requires xs.len > 0
 fn min_by<T, F>(xs: const T[:]) -> i64         // index of the smallest F(x); -1 if empty
 fn max_by<T, F>(xs: const T[:]) -> i64
-fn last<T>(xs: T[:]) -> T&                     // asserts xs.len > 0
+fn last<T>(xs: T[:]) -> T&                     // requires xs.len > 0
 fn lower_bound<T, F>(xs: const T[:]) -> i64    // first i with !F(xs[i]); F true on a prefix
 fn binary_search<T>(xs: T[:], v: T) -> i64, bool   // sorted by < (or { a, b => ... }): position, found
 fn find<T>(xs: T[:], sub: T[:]) -> i64         // first occurrence of a subsequence, -1 if none
@@ -295,7 +298,18 @@ compare a whole subsequence only where its first element matches.
 `index_of` is the builtin that turns an element reference into its index.)
 `min(xs)`, `max(xs)`, `min_by` and `max_by` keep no bounds check, so a
 `checkfree` function (spec §7.14) can call them, the comparator forms with
-a comparator that keeps none either.
+a comparator that keeps none either. `min`, `max` and `last` require an array
+that is not empty: in `checkfree` code the call has to show it, as after
+`if xs.len == 0 { return; }`, and elsewhere a call that does not is checked
+at run time ([`requires`](reference.md#requires)).
+
+The functions that return a position promise its range, so that a caller
+which tests for -1, or for the length, needs no check to use it
+([`ensures`](reference.md#ensures)): `find_index`, `position`, `min_by` and
+`max_by` return -1 or an index, `lower_bound` and `binary_search` 0 to
+`xs.len`, `find` and `rfind` -1 to `xs.len`. `count`, `filter`, `trim` and
+its two halves promise no more than `xs.len`, `split` at least one part, and
+`rand_int(r, n)` and `rand_range(r, n)` 0 to `n - 1`.
 
 ```goose
 let big = xs.find() { it > 100 };
@@ -314,7 +328,7 @@ fn find_any(s: const u8[:], set: const ByteSet&) -> i64
                                                 // first i with s[i] in the set, -1 if none
 fn find_pair(s: u8[:], a: const ByteSet&, d: i64, b: const ByteSet&) -> i64
                                                 // first i with s[i] in a and s[i + d] in b
-                                                // (i + d < s.len), -1 if none; d >= 0
+                                                // (i + d < s.len), -1 if none; requires d >= 0
 ```
 
 These functions scan in the runtime. On x86-64 they test 16 bytes at a time
@@ -366,7 +380,7 @@ let total = fold(xs, 0.0) { a, x => a + x };
 
 ```goose
 fn fill<T>(xs: T[:], v: T)
-fn copy_from<T>(dst: T[:], src: T[:])           // equal lengths; first to last
+fn copy_from<T>(dst: T[:], src: T[:])           // requires equal lengths; first to last
 fn copy_into<T>(dst: T[:], src: T[:])           // deprecated name of copy_from; a call warns
 fn reverse<T>(xs: T[:])
 fn sort<T>(xs: T[:])                            // by <; sort(xs) { a, b => ... } by the block
@@ -534,7 +548,7 @@ if cmd.len > 1 && cmd[0] == "take" { take(cmd[cmd.len - 1]); }
 ```
 
 `format_uleb` and `parse_uleb` write and read the length prefix used by
-serialized images (`design/serialization.md`). Writing the prefix separately
+serialized images ([reference §23](reference.md#23-serialization)). Writing the prefix separately
 lets a program save a `bytes_of` view without first copying it into an image.
 Reading the prefix tells a stream reader how many payload bytes to expect.
 
@@ -688,6 +702,10 @@ owner.insert(7, cells[4]);       // cells[3] is unchanged, and c still refers to
 if c { c.v += 1; }
 ```
 
+The default of an enum is its first variant, so an enum value declares one
+that has a default first: `enum Option<T> { None, Some { v: T } }` works for
+any fixed-size `T`, while with `Some` first `Option<Cell&>` has no default.
+
 ## Migrating from reusable
 
 `reusable` and `reusable[]` are deprecated; their builtins are still available.
@@ -741,7 +759,7 @@ root struct slot_pool<T> {
     free_slots: i64[>..<] = []
 }
 
-fn alloc_index<T>(pool: slot_pool<T>&, value: T) -> i64
+fn alloc_index<T>(pool: slot_pool<T>&, value: T) -> i64    // ensures an index of pool.items
 fn alloc_ref<T>(pool: slot_pool<T>&, value: T) -> T&
 fn alloc_with<T, F>(pool: slot_pool<T>&) -> T&
 fn alloc_index_with<T, F>(pool: slot_pool<T>&) -> i64
@@ -830,7 +848,8 @@ Pool-relative values with ordinary links are copyable and work with `alloc_ref`.
 Self-relative values and `self` initializers use `alloc_with` to construct at
 the allocated slot.
 A root owner cannot be copied to a worker; worker-local pools are allowed.
-See [the migration plan](design/root_structs.md#separate-follow-up-reusable-pools-in-the-stdlib).
+[What still keeps `reusable` in the language](design/root_structs.md#what-still-keeps-reusable-in-the-language)
+says how that could change.
 
 **Linear handles** (experimental, [reference §14](reference.md#linear-handles)):
 
@@ -1229,6 +1248,10 @@ fn env(name: const u8[:], out: u8[>..]&) -> bool
 fn trim_memory() -> bool                            // return unused data-stack pages to the OS
 fn resource_dir() -> u8[>..]                         // absolute directory, trailing separator
 fn resource_dir(out: u8[>..]&) -> bool               // appends; unchanged on failure
+fn list_sep() -> u8                                  // PATH's: ';' on Windows, else ':'
+fn temp_dir() -> u8[>..]                             // no trailing separator but a root's
+fn temp_dir(out: u8[>..]&) -> bool                   // appends; unchanged on failure
+fn home_dir(out: u8[>..]&) -> bool                   // $HOME, %USERPROFILE%; false if not set
 fn time() -> f64                                     // seconds since the epoch
 fn clock() -> f64                                    // monotonic, high resolution
 fn time_ns() -> i64         fn clock_ns() -> i64
@@ -1349,6 +1372,14 @@ the builder overload returns false and appends nothing. Native discovery
 supports Windows, Linux and macOS. This directory is for shipped assets;
 it is not guaranteed to be writable. User-supplied paths, outputs and saves
 can continue to use ordinary file operations and their chosen locations.
+
+`list_sep()` separates the entries of a list of paths such as `PATH`:
+`';'` on Windows, where `':'` follows a drive letter, and `':'` elsewhere;
+`split(list, list_sep())` gives the entries. `temp_dir` is `$TMPDIR`, else
+`/tmp`, and on Windows `GetTempPathW`'s directory; `home_dir` is `$HOME`, or
+`%USERPROFILE%` on Windows, and false where it is not set. `resource_dir()`
+ends in a separator and `temp_dir()` does not, so a name is concatenated to
+the first, as above, and joined to the second with `path::join`.
 
 `exit(code)` and `abort(msg)` are builtins, so that the checker knows they
 diverge. Subprocesses and networking are not in v1; they arrive as
@@ -1690,7 +1721,7 @@ of any field. Records end at LF or CRLF, except that the last record does not
 need to. An empty line is a record of one empty field, and a header is a record
 like any other. Spaces around a field are part of it. `sep` may be any byte
 except a quote or a line break, such as `';'`, or `'\t'` for tab-separated
-values.
+values; the function [`requires`](reference.md#requires) that.
 
 `each_record` returns `-1` on success. On failure it stops at the first
 malformed record, after passing every earlier record to its block (the block

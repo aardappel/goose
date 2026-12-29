@@ -1,6 +1,6 @@
 // runtime-debug: a coroutine may be declared before the coroutines it calls,
 // and a frame may be started before those of its callers or after them
-// (coroutines.md 4.4): each frame is laid out for what asks about it, and a
+// (§7.16): each frame is laid out for what asks about it, and a
 // frame still waiting for its layout is not begun inside another's.
 coro fn outer(n: i64) -> i64 yield i64 {
     let a = middle(n);

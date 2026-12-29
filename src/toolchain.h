@@ -1,4 +1,4 @@
-// Goose compiler — the tools a build calls (docs/design/packages.md §6.1): a
+// Goose compiler — the tools a build calls (docs/command_line.md §3): a
 // C compiler with its C++ driver, cmake and git, found on this machine. A
 // toolchain has a style, msvc or cc, which decides how flags and response
 // files are spelled, and an id, which names what is built with it in the
@@ -30,7 +30,7 @@ inline string GooseHome() {
 }
 
 struct Toolchain {
-    string name;      // msvc, clang-cl, clang, gcc or cc.
+    string name;      // msvc, clang-cl, clang, gcc, ftlc or cc.
     string style;     // msvc or cc: how flags and response files are spelled.
     string cc;        // The C driver's path.
     string cxx;       // The C++ driver's path, "" where there is none.
@@ -70,7 +70,7 @@ inline string FirstLine(const string &text) {
 }
 
 // The version a tool's banner names: what follows "version " (in any case),
-// else the line's last word.
+// else the second word of ftlc's, else the line's last word.
 inline string VersionIn(const string &line) {
     string lower = line;
     for (auto &c : lower) c = (char)tolower((unsigned char)c);
@@ -80,8 +80,31 @@ inline string VersionIn(const string &line) {
         auto end = line.find_first_of(" \t,", start);
         return line.substr(start, end == string::npos ? string::npos : end - start);
     }
+    if (lower.starts_with("ftlc ")) return line.substr(5, line.find(' ', 5) - 5);
     auto sp = line.find_last_of(' ');
     return sp == string::npos ? line : line.substr(sp + 1);
+}
+
+// cl's version is a dotted number (at least three components), even when
+// the surrounding banner and architecture are localized. Do not put those
+// words in the toolchain's cache name or use them to select its workarounds.
+inline string MsvcVersionIn(const string &line) {
+    auto start = line.find_first_of("0123456789");
+    while (start != string::npos) {
+        auto end = start;
+        int dots = 0;
+        for (;;) {
+            end = line.find_first_not_of("0123456789", end);
+            if (end == string::npos || line[end] != '.' || end + 1 == line.size() ||
+                line[end + 1] < '0' || line[end + 1] > '9') break;
+            ++dots;
+            ++end;
+        }
+        if (dots >= 2) return line.substr(start, end - start);
+        if (end == string::npos) break;
+        start = line.find_first_of("0123456789", end);
+    }
+    return "";
 }
 
 inline string Hex8(const string &s) {
@@ -158,14 +181,23 @@ inline bool WriteFileIfChanged(const string &path, const string &text) {
     return WriteFileMakingDirs(tmp, text) && !RenamePath(tmp, path);
 }
 
+// A response file's contents for a compiler of `style`. cl reads one in the
+// ANSI code page unless a byte-order mark says it is UTF-8, which the paths
+// in it are (goose.manifest).
+inline string ResponseFileText(const string &text, const string &style) {
+    return style == "msvc" ? cat("\xEF\xBB\xBF", text) : text;
+}
+
 // The program `name`'s version line, from the arguments that make it print
 // one (`--version` for the gcc-style drivers and cmake and git; cl prints
 // its banner when given nothing).
-inline string ToolVersion(const string &path, const vector<string> &args) {
+inline string ToolVersion(const string &path, const vector<string> &args, bool msvc = false) {
     vector<string> argv = { path };
     for (auto &a : args) argv.push_back(a);
     auto r = RunProcess(argv);
-    return r.started ? VersionIn(FirstLine(r.output)) : "";
+    if (!r.started) return "";
+    auto line = FirstLine(r.output);
+    return msvc ? MsvcVersionIn(line) : VersionIn(line);
 }
 
 inline ToolInfo FindTool(const string &name, const vector<string> &extradirs = {}) {
@@ -177,7 +209,7 @@ inline ToolInfo FindTool(const string &name, const vector<string> &extradirs = {
         #ifdef _WIN32
             cand += ".exe";
         #endif
-        if (PathExists(cand)) t.path = cand;
+        if (IsProgramFile(cand)) t.path = cand;
     }
     if (!t.path.empty()) t.version = ToolVersion(t.path, { "--version" });
     return t;
@@ -208,43 +240,70 @@ inline string VsInstallDir() {
     auto pf = getenv("ProgramFiles(x86)");
     auto vswhere = cat(pf ? pf : "C:\\Program Files (x86)",
                        "\\Microsoft Visual Studio\\Installer\\vswhere.exe");
-    if (!PathExists(vswhere)) return found;
+    if (!IsProgramFile(vswhere)) return found;
     auto r = RunProcess({ vswhere, "-latest", "-prerelease", "-products", "*",
                           "-property", "installationPath" });
     if (r.started && r.code == 0) found = FirstLine(r.output);
     return found;
 }
 
-// Imports the environment vcvars64.bat sets up (PATH, INCLUDE, LIB, ...)
-// into this process, so that cl and link work from here on. Running the
-// batch file costs a second or two, so what it printed is kept under
-// GOOSE_HOME against the file's path and modification time; `refresh`
-// ignores that. False when there is no Visual Studio with a C++ toolset.
+// Keep only the search directories added by vcvars. The rest belong to
+// the invoking shell and can be different on the next build.
+inline string VcvarsAdditions(const string &paths, const string &inherited) {
+    auto each = [](const string &s, auto f) {
+        for (size_t i = 0; i < s.size();) {
+            auto e = s.find(';', i);
+            if (e == string::npos) e = s.size();
+            if (e > i) f(s.substr(i, e - i));
+            i = e + 1;
+        }
+    };
+    set<string> seen;
+    each(inherited, [&](const string &p) { seen.insert(p); });
+    string added;
+    each(paths, [&](const string &p) {
+        if (seen.insert(p).second) Append(added, added.empty() ? "" : ";", p);
+    });
+    return added;
+}
+
+// Running vcvars64.bat costs a second or two. Cache only the toolchain
+// settings, since the inherited environment can include credentials.
 inline bool ImportVcvars(bool refresh) {
+    static bool imported = false;
+    if (imported && !refresh) return true;
     auto vs = VsInstallDir();
     if (vs.empty()) return false;
     auto vcvars = cat(vs, "\\VC\\Auxiliary\\Build\\vcvars64.bat");
-    if (!PathExists(vcvars)) return false;
+    if (!IsProgramFile(vcvars)) return false;
     std::error_code ec;
     auto mtime = filesystem::last_write_time(filesystem::path(vcvars), ec).time_since_epoch().count();
-    auto header = cat("# ", vcvars, " ", (long long)mtime, "\n");
+    auto header = cat("# vcvars additions ", vcvars, " ", (long long)mtime, "\n");
     auto cachedir = cat(GooseHome(), "/toolchain");
     auto cachefile = cat(cachedir, "/vcvars64-", Hex8(vcvars), ".env");
+    const set<string> paths = { "PATH", "INCLUDE", "LIB", "LIBPATH" };
+    const set<string> settings = { "VCINSTALLDIR", "VCTOOLSVERSION", "VCTOOLSINSTALLDIR",
+        "VSINSTALLDIR", "VISUALSTUDIOVERSION", "WINDOWSSDKDIR", "WINDOWSSDKVERSION",
+        "UNIVERSALCRTSDKDIR", "UCRTVERSION", "WINDOWSSDKBINPATH", "WINDOWSSDKVERBINPATH",
+        "VSCMD_ARG_HOST_ARCH", "VSCMD_ARG_TGT_ARCH" };
     string env;
-    if (!refresh && LoadFile(cachefile, env) && env.compare(0, header.size(), header) == 0) {
+    auto cached = !refresh && LoadFile(cachefile, env) && env.starts_with(header);
+    if (cached) {
         env.erase(0, header.size());
     } else {
         // Through a batch file of our own: cmd's own quoting would otherwise
         // have to agree with the runner's.
         auto bat = cat(cachedir, "/vcvars64-probe.bat");
-        if (!WriteFileMakingDirs(bat, cat("@echo off\r\ncall \"", vcvars, "\" >nul 2>&1\r\nset\r\n")))
-            return false;
-        auto r = RunProcess({ "cmd.exe", "/c", bat });
+        auto probe = cat("@echo off\r\ncall \"", vcvars, "\" >nul 2>&1\r\nif errorlevel 1 exit /b 1\r\n");
+        for (auto &key : paths) Append(probe, "set ", key, " 2>nul\r\n");
+        for (auto &key : settings) Append(probe, "set ", key, " 2>nul\r\n");
+        if (!WriteFileMakingDirs(bat, probe + "exit /b 0\r\n")) return false;
+        auto r = RunProcess({ "cmd.exe", "/d", "/c", bat }, "", false, false);
         if (!r.started || r.code != 0) return false;
         env = r.output;
-        WriteFileMakingDirs(cachefile, cat(header, env));
     }
     InheritedPath();   // Taken before the PATH below replaces it.
+    map<string, string> selected;
     for (size_t i = 0; i < env.size();) {
         auto end = env.find('\n', i);
         if (end == string::npos) end = env.size();
@@ -252,10 +311,24 @@ inline bool ImportVcvars(bool refresh) {
         i = end + 1;
         while (!line.empty() && line.back() == '\r') line.pop_back();
         auto eq = line.find('=');
-        // cmd's hidden variables start with "=" and are not for a child.
         if (eq == string::npos || eq == 0) continue;
-        SetEnvVar(line.substr(0, eq), line.substr(eq + 1));
+        // cmd's set matches prefixes, including unrelated variables.
+        auto key = line.substr(0, eq);
+        for (auto &c : key) c = (char)toupper((unsigned char)c);
+        if (paths.count(key) || settings.count(key)) selected[key] = line.substr(eq + 1);
     }
+    string data = header;
+    for (auto &[key, value] : selected) {
+        string inherited;
+        if (paths.count(key))
+            if (auto prior = getenv(key.c_str())) inherited = prior;
+        if (!cached && !inherited.empty()) value = VcvarsAdditions(value, inherited);
+        if (value.empty()) continue;
+        Append(data, key, "=", value, "\n");
+        SetEnvVar(key, inherited.empty() ? value : cat(value, ";", inherited));
+    }
+    if (!cached) WriteFileMakingDirs(cachefile, data);
+    imported = true;
     return true;
 }
 
@@ -263,7 +336,7 @@ inline string VsLlvmTool(const string &name) {
     auto vs = VsInstallDir();
     if (vs.empty()) return "";
     auto path = cat(vs, "\\VC\\Tools\\Llvm\\x64\\bin\\", name, ".exe");
-    return PathExists(path) ? path : "";
+    return IsProgramFile(path) ? path : "";
 }
 
 inline vector<string> VsCmakeDirs() {
@@ -290,11 +363,75 @@ inline string NinjaPath() {
             auto vs = VsInstallDir();
             if (!vs.empty()) {
                 auto cand = cat(vs, "\\Common7\\IDE\\CommonExtensions\\Microsoft\\CMake\\Ninja\\ninja.exe");
-                if (PathExists(cand)) p = cand;
+                if (IsProgramFile(cand)) p = cand;
             }
         }
     #endif
     return p;
+}
+
+// --- instruction-set levels ----------------------------------------------------
+
+// The level of the machine the compiler runs on, as a program's runtime
+// finds its own (runtime.h, gs_simd_detect): 0 the target's baseline, 1 AVX2
+// with FMA, BMI1, BMI2, LZCNT and POPCNT, 2 AVX-512 F, BW, CD, DQ and VL as
+// well, each with the operating system saving its registers.
+inline int HostSimdLevel() {
+    #if defined(_M_X64) || defined(__x86_64__)
+        auto cpuid = [](unsigned leaf, unsigned r[4]) {
+            #if defined(_MSC_VER) && !defined(__clang__)
+                int v[4];
+                __cpuidex(v, (int)leaf, 0);
+                for (int i = 0; i < 4; i++) r[i] = (unsigned)v[i];
+            #else
+                __asm__ volatile("cpuid" : "=a"(r[0]), "=b"(r[1]), "=c"(r[2]), "=d"(r[3])
+                                         : "a"(leaf), "c"(0));
+            #endif
+        };
+        unsigned r[4];
+        cpuid(0, r);
+        if (r[0] < 7) return 0;
+        cpuid(1, r);
+        auto need1 = 1u << 27 | 1u << 28 | 1u << 23 | 1u << 12;   // OSXSAVE, AVX, POPCNT, FMA.
+        if ((r[2] & need1) != need1) return 0;
+        #if defined(_MSC_VER) && !defined(__clang__)
+            auto xcr0 = (unsigned)_xgetbv(0);
+        #else
+            unsigned xcr0, xhi;
+            __asm__ volatile("xgetbv" : "=a"(xcr0), "=d"(xhi) : "c"(0));
+            (void)xhi;
+        #endif
+        if ((xcr0 & 0x6) != 0x6) return 0;                        // XMM and YMM state.
+        cpuid(7, r);
+        auto b7 = r[1];
+        auto need7 = 1u << 5 | 1u << 3 | 1u << 8;                 // AVX2, BMI1, BMI2.
+        if ((b7 & need7) != need7) return 0;
+        cpuid(0x80000000u, r);
+        if (r[0] < 0x80000001u) return 0;
+        cpuid(0x80000001u, r);
+        if (!(r[2] & (1u << 5))) return 0;                        // LZCNT.
+        if ((xcr0 & 0xe0) != 0xe0) return 1;                      // Opmask and ZMM state.
+        auto need512 = 1u << 16 | 1u << 17 | 1u << 28 | 1u << 30 | 1u << 31;   // F, DQ, CD, BW, VL.
+        return (b7 & need512) == need512 ? 2 : 1;
+    #else
+        return 0;
+    #endif
+}
+
+// --simd's argument: a level by its x86-64 name (sse2, avx2, avx512) or
+// `native`, this machine's, which a program is then built for and for
+// nothing else, or with a + after it for that level and the ones above it,
+// chosen at run time. `min` is the level the whole program is built for and
+// `max` the highest it has versions for (runtime.h's GS_SIMD).
+inline bool ParseSimdLevels(string_view s, int &min, int &max) {
+    auto up = !s.empty() && s.back() == '+';
+    if (up) s.remove_suffix(1);
+    auto lv = s == "sse2" ? 0 : s == "avx2" ? 1 : s == "avx512" ? 2
+              : s == "native" ? HostSimdLevel() : -1;
+    if (lv < 0) return false;
+    min = lv;
+    max = up ? 2 : lv;
+    return true;
 }
 
 // --- the C toolchain -----------------------------------------------------------
@@ -310,19 +447,44 @@ inline Toolchain DescribeToolchain(const string &name, const string &style, cons
     t.cxx = cxx;
     t.how = how;
     if (name == "msvc") {
-        t.version = ToolVersion(cc, {});
+        t.version = ToolVersion(cc, {}, true);
         auto toolset = getenv("VCToolsVersion");
         t.desc = cat("MSVC ", t.version, toolset ? cat(" (toolset ", toolset, ")") : string());
-        // 19.51 (toolset 14.51) compiles a copy out of memory that a loop just
-        // filled with one value, 4 KB or more of it, as a memset of that
-        // value's low byte, at /O1 as at /O2: an i64 fill of 1 copies as
-        // 0x0101010101010101. This internal switch turns off the SSA
-        // intrinsic rewrites, new in 19.51, that do it; 19.44 and 19.52 copy
-        // correctly. scripts/toolchain.py passes the same to the suite's cl.
-        if (t.version.rfind("19.51.", 0) == 0) t.cflags.push_back("/d2ssa-patterns-intrinsic-");
+        // Switches that only cl 19.51 gets, for two of its miscompiles
+        // (test/cc_bugs/README.md); older versions refuse a /d2 name they do
+        // not know. scripts/toolchain.py passes the same ones to the suite's
+        // cl.
+        //
+        // C compiler bug workaround [msvc-fill-copy]: 19.51 (toolset 14.51)
+        // compiles a copy out of memory that a loop just filled with one
+        // value, 4 KB or more of it, as a memset of that value's low byte, at
+        // /O1 as at /O2: an i64 fill of 1 copies as 0x0101010101010101.
+        // /d2ssa-patterns-intrinsic- turns off the SSA intrinsic rewrites,
+        // new in 19.51, that do it; 19.44 and 19.52 copy correctly.
+        //
+        // C compiler bug workaround [msvc-shift-sign]: 19.51 takes the sign of
+        // a narrow value shifted left in 64 bits and narrowed again, as in
+        // (int8_t)((uint64_t)k << 5) < 0, from k before the shift.
+        // /d2ssa-patterns-cmp- turns off the SSA compare patterns, also new
+        // in 19.51, that do it; 19.44 and 19.52 are right. With those
+        // patterns off, 19.51 at /arch:AVX2 spent over 30 minutes compiling
+        // one function of nested loops with many exits that takes it a second
+        // otherwise, and a second again with the induction variable analysis
+        // of loops with several exits (new since 19.38) off as well, so
+        // /d2ssa-loop-iv-multi-exit- always goes with /d2ssa-patterns-cmp-.
+        if (t.version.rfind("19.51.", 0) == 0) {
+            t.cflags.push_back("/d2ssa-patterns-intrinsic-");
+            t.cflags.push_back("/d2ssa-patterns-cmp-");
+            t.cflags.push_back("/d2ssa-loop-iv-multi-exit-");
+        }
     } else {
         t.version = ToolVersion(cc, { "--version" });
         t.desc = cat(name, " ", t.version);
+        #if defined(_M_X64) || defined(__x86_64__)
+            // ftlc compiles for Haswell unless told otherwise, where a
+            // program is built for the target's baseline (--simd raises it).
+            if (name == "ftlc") t.cflags.push_back("-march=x86-64");
+        #endif
     }
     auto key = cat(cc, "|", style);
     for (auto &f : t.cflags) Append(key, "|", f);
@@ -330,13 +492,14 @@ inline Toolchain DescribeToolchain(const string &name, const string &style, cons
     return t;
 }
 
-// What the gcc-style driver at `path` is, by its banner: clang, gcc, or
-// just cc.
+// What the gcc-style driver at `path` is, by its banner: clang, gcc, ftlc,
+// or just cc.
 inline string DriverKind(const string &path) {
     auto r = RunProcess({ path, "--version" });
     if (!r.started) return "cc";
     string lower = r.output;
     for (auto &c : lower) c = (char)tolower((unsigned char)c);
+    if (lower.starts_with("ftlc ")) return "ftlc";
     if (lower.find("clang") != string::npos) return "clang";
     if (lower.find("gcc") != string::npos || lower.find("free software foundation") != string::npos)
         return "gcc";
@@ -344,13 +507,14 @@ inline string DriverKind(const string &path) {
 }
 
 // The C++ driver beside a gcc-style C driver: the same name with ++ (clang++,
-// g++), next to it or on PATH; c++ on PATH for a plain cc.
+// g++), next to it or on PATH; c++ on PATH for a plain cc. ftlc is both.
 inline string CxxBeside(const string &kind, const string &cc) {
+    if (kind == "ftlc") return cc;
     auto plus = kind == "clang" ? "clang++" : kind == "gcc" ? "g++" : "c++";
     auto dir = cc.substr(0, cc.find_last_of("/\\") + 1);
     for (auto ext : { "", ".exe" }) {
         auto cand = cat(dir, plus, ext);
-        if (!dir.empty() && PathExists(cand)) return cand;
+        if (!dir.empty() && IsProgramFile(cand)) return cand;
     }
     return FindOnPath(plus, InheritedPath());
 }
@@ -364,11 +528,25 @@ inline Toolchain MsvcStyle(const string &name, const string &cc, const string &h
     return DescribeToolchain(name, "msvc", cc, cc, how);
 }
 
+// ftlc, on PATH or where its installer puts it; "" for none.
+inline string FtlcPath() {
+    auto p = FindOnPath("ftlc", InheritedPath());
+    if (!p.empty()) return p;
+    #ifdef _WIN32
+        auto base = getenv("LOCALAPPDATA");
+        p = cat(base ? base : "", "\\ftlc\\bin\\ftlc.exe");
+    #else
+        auto base = getenv("HOME");
+        p = cat(base ? base : "", "/.ftlc/bin/ftlc");
+    #endif
+    return IsProgramFile(p) ? p : "";
+}
+
 // The C toolchain to build with: the one `request` asks for (a name: msvc,
-// clang-cl, clang, gcc, cc; or a path), else GOOSE_CC, else `cc` in
+// clang-cl, clang, gcc, ftlc, cc; or a path), else GOOSE_CC, else `cc` in
 // GOOSE_HOME/config, else the first found on this machine (the order in
-// docs/design/packages.md §6.1). False, with `why` saying what was looked
-// for, when there is none.
+// docs/command_line.md §3), which is never ftlc. False, with `why`
+// saying what was looked for, when there is none.
 inline bool FindToolchain(string request, Toolchain &out, string &why,
                           [[maybe_unused]] bool refresh = false) {
     // Visual Studio's environment takes a second or two to set up the first time.
@@ -394,8 +572,10 @@ inline bool FindToolchain(string request, Toolchain &out, string &why,
     auto bypath = request.find_first_of("/\\") != string::npos ||
                   (lowered.size() > 4 && lowered.compare(lowered.size() - 4, 4, ".exe") == 0);
     if (!request.empty() && bypath) {
-        if (!PathExists(request)) {
-            why = cat("the C compiler ", request, " (", how, ") is not there");
+        if (!IsProgramFile(request)) {
+            why = PathExists(request)
+                ? cat("cannot start the C compiler ", request, " (", how, "): expected an executable file")
+                : cat("the C compiler ", request, " (", how, ") is not there");
             return false;
         }
         auto base = LowerNoExe(BaseName(request));
@@ -412,6 +592,14 @@ inline bool FindToolchain(string request, Toolchain &out, string &why,
     auto name = request;
     if (name == "cl") name = "msvc";
     auto wanted = [&](const char *n) { return name.empty() || name == n; };
+    if (name == "ftlc") {
+        if (auto p = FtlcPath(); !p.empty()) {
+            out = GccStyle(p, how, "ftlc");
+            return true;
+        }
+        why = cat("cannot find the C compiler ftlc (", how, ") on PATH or where its installer puts it");
+        return false;
+    }
     #ifdef _WIN32
         if (wanted("msvc")) {
             if (auto cl = FindOnPath("cl", InheritedPath()); !cl.empty()) {
@@ -441,7 +629,7 @@ inline bool FindToolchain(string request, Toolchain &out, string &why,
             // Where the LLVM installer puts it, which it leaves off PATH unless asked to.
             if (auto pf = getenv("ProgramFiles")) {
                 auto p = cat(pf, "\\LLVM\\bin\\clang.exe");
-                if (PathExists(p)) {
+                if (IsProgramFile(p)) {
                     out = GccStyle(p, "in Program Files\\LLVM", "clang");
                     return true;
                 }
@@ -472,7 +660,7 @@ inline bool FindToolchain(string request, Toolchain &out, string &why,
         if (!name.empty() && name != "msvc" && name != "clang-cl" && name != "clang" &&
             name != "gcc" && name != "cc") {
             why = cat("unknown C compiler name ", request, " (", how,
-                      "): the names are msvc, clang-cl, clang, gcc and cc, or give a path");
+                      "): the names are msvc, clang-cl, clang, gcc, ftlc and cc, or give a path");
             return false;
         }
         why = name.empty()
@@ -493,7 +681,7 @@ inline bool FindToolchain(string request, Toolchain &out, string &why,
         }
         if (!name.empty() && name != "clang" && name != "gcc" && name != "cc") {
             why = cat("unknown C compiler name ", request, " (", how,
-                      "): the names are clang, gcc and cc, or give a path");
+                      "): the names are clang, gcc, ftlc and cc, or give a path");
             return false;
         }
         why = name.empty()

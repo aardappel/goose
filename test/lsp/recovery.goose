@@ -1,6 +1,6 @@
 // lsp: fixture for test/lsp_protocol.py: errors in two functions, both
 // published, since the checker goes on past an error to the next root
-// (docs/design/language_server.md §5 D), and queries that still answer
+// (docs/implementation.md §3.1), and queries that still answer
 // from what was checked. Lines and columns are 1-based.
 fn first(x: i64) -> i64 {
     let s: i64 = "one";

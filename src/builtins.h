@@ -31,7 +31,7 @@ enum BuiltinFlags {
     BF_MEMBER    = 1 << 0,  // First argument is an array receiver.
     BF_PROPERTY  = 1 << 1,  // .name access, not a call.
     BF_TYARGS    = 1 << 2,  // Takes an explicit <T> list.
-    BF_WRITE     = 1 << 3,  // Receiver needs writable provenance (§9.5).
+    BF_WRITE     = 1 << 3,  // Writes its first argument. Member receivers need writable provenance (§9.5).
     BF_REUSABLE  = 1 << 4,  // Receiver must be a reusable pool of slots (§5.4).
     BF_SHRINKS   = 1 << 5,  // May shrink its receiver (§5.1, §5.2).
     BF_SLICEPOOL = 1 << 6,  // Receiver must be a reusable[] pool of slices (§5.4).
@@ -99,6 +99,8 @@ inline int RecvKindOf(TypeExpr *t) {
     F(B_INDEX_OF,         "index_of",         2,  3,   "",   "i", BR_INDEXABLE,   "",            BF_MEMBER | BF_FIXELEM) \
     F(B_RANGE_INDEX,      "range_index",      2,  3,   "",   "i", BR_INDEXABLE,   "",            BF_MEMBER | BF_FIXELEM) \
     F(B_CHECK_LENGTH,     "check_length",     2,  3,   "i",  "i", BR_GROW | BR_GROWSHRINK, "",     BF_MEMBER | BF_FIXELEM) \
+    F(B_CHUNK,            "chunk",            3,  3,   "",   "",  BR_ANY,         "",            BF_MEMBER | BF_FIXELEM) \
+    F(B_CHUNK_AT,         "chunk_at",         3,  3,   "",   "",  BR_ANY,         "",            BF_MEMBER | BF_FIXELEM) \
     F(B_PUSH,             "push",             2,  2,   "e",  "r", BR_GROWABLE,    "push into",   BF_MEMBER | BF_WRITE) \
     F(B_APPEND,           "append",           2,  2,   "a",  "",  BR_GROWABLE,    "append to",   BF_MEMBER | BF_WRITE) \
     F(B_POP,              "pop",              1,  1,   "",   "e", BR_SHRINKABLE,  "",            BF_MEMBER | BF_WRITE | BF_SHRINKS | BF_FIXELEM) \
@@ -111,8 +113,8 @@ inline int RecvKindOf(TypeExpr *t) {
     F(B_ALLOC_SLICE,      "alloc_slice",      2,  2,   "",   "s", BR_GROW,        "allocate in", BF_MEMBER | BF_WRITE | BF_SLICEPOOL) \
     F(B_REALLOC_SLICE,    "realloc_slice",    3,  3,   "",   "s", BR_GROW,        "allocate in", BF_MEMBER | BF_WRITE | BF_SLICEPOOL) \
     F(B_FREE_SLICE,       "free_slice",       2,  2,   "",   "",  BR_GROW,        "",            BF_MEMBER | BF_WRITE | BF_SLICEPOOL) \
-    F(B_TAKE,             "take",             1,  1,   "",   "",  0,              "",            0) \
-    F(B_REPLACE,          "replace",          2,  2,   "",   "",  0,              "",            0) \
+    F(B_TAKE,             "take",             1,  1,   "",   "",  0,              "",            BF_WRITE) \
+    F(B_REPLACE,          "replace",          2,  2,   "",   "",  0,              "",            BF_WRITE) \
     F(B_RESUME,           "resume",           1,  2,   "",   "",  0,              "",            0) \
     F(B_RESULT,           "result",           1,  1,   "",   "",  0,              "",            0)
 
@@ -195,6 +197,8 @@ inline constexpr BuiltinDoc builtindocs[] = {
     { B_INDEX_OF, "index_of(a, r: T&) -> i64\nindex_of(a, r: T&, msg: const u8[:]) -> i64", "Returns the index of the element `r` refers to in fixed-stride array `a`: proven rooted in `a`, or with `msg` checked as the program runs, aborting with `msg` if `r` is no element of `a`." },
     { B_RANGE_INDEX, "range_index(a, s: T[:]) -> i64\nrange_index(a, s: T[:], msg: const u8[:]) -> i64", "Returns the start index in fixed-stride array `a` of contained slice `s` (0 when empty), aborting with `msg` if out of range." },
     { B_CHECK_LENGTH, "check_length(a, n: i64) -> i64\ncheck_length(a, n: i64, msg: const u8[:]) -> i64", "Validates `n` against a data-stack reservation without changing `a`, returning `n` or aborting with `msg`." },
+    { B_CHUNK, "chunk(a, k: i64, n: i64) -> T[:]", "Returns the `k`-th of `n` contiguous runs that together cover `a`, their lengths differing by at most one, as a slice of `a`; aborts for `k` outside `0..n`. Runs of distinct `k` never overlap, which a `par for` iteration owns its chunk by." },
+    { B_CHUNK_AT, "chunk_at(a, bounds: const i64[:], k: i64) -> T[:]", "Returns `a[bounds[k]..bounds[k + 1]]` as a slice of `a`. Checks that all bounds are non-decreasing and between zero and `a.len` inclusive, possibly once at entry to a nonempty marked loop. Aborts for `k` outside `0..bounds.len - 1`." },
     { B_PUSH, "push(a, v: T) -> T&", "Constructs element `v` in place at the end of growable array `a` and returns a reference to it." },
     { B_APPEND, "append(a, src)", "Appends the elements of array, slice, or array literal `src` into growable array `a`." },
     { B_POP, "pop(a) -> T", "Removes and returns the last element of `a`, aborting if empty." },

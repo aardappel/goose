@@ -1,4 +1,3 @@
-// xfail: typecheck cannot call clear_next, which shrinks g while s is still used
 // clear_next clears the text of the buffer its argument links to. first's record leads only to second, so the call frees no global u8[>..] the caller views, as through a reference field in holder_arg_bound_targets (§5.1).
 root struct Buffer { next: Buffer&?, text: u8[>..] }
 

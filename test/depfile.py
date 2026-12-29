@@ -61,12 +61,42 @@ def check_depfile(exe, base):
         require(out.read_bytes() == before and dep.read_text(encoding="utf-8") == rule,
                 "a failed invocation replaced existing output")
 
+        # All generated files must be distinct, even without --depfile.
+        tc.write_text(root / "host.goose", "export fn twice(x: i64) -> i64 { x + x }\n")
+        for args in [["-o", "./app.goose"], ["-o", "local package/leaf.goose"],
+                     ["-o", "app.build"], ["-o", "data #1$.txt"],
+                     ["--dump-file", "app.goose"], ["--dump-file", "data #1$.txt"],
+                     ["build", "-o", "app.goose"]]:
+            path = root / args[-1]
+            saved = path.read_bytes()
+            run(exe, *args, "app.goose", fail=True)
+            require(path.read_bytes() == saved, f"{args} modified {path}")
+        for name in ("./host.c", "host.goose", "host.debug.json"):
+            run(exe, "-o", "host.c", "-g", "--header", name, "host.goose", fail=True)
+            require(not (root / "host.c").exists(), "a conflicting header left a C file")
+        try:
+            os.link(root / "host.goose", root / "alias.c")
+        except OSError:
+            pass
+        else:
+            run(exe, "-o", "alias.c", "--header", "host.h", "host.goose", fail=True)
+
         # File and inline shaders both use the shader compiler's include resolver.
         gfx = Path(__file__).resolve().parent / "gfx"
         run(exe, "-o", "shader.c", "--depfile", dep, gfx / "gfx_shader_sources.goose")
         shader = dep.read_text(encoding="utf-8")
         require(shader.count("probe.frag") == shader.count("probe_common.glsl") == 2,
                 f"expected the shader includes on the target and empty rule: {shader}")
+
+        # The shader compiler takes C strings, whereas embed_file reads binary data.
+        for src in ("probe.frag", "probe_common.glsl"):
+            for name in ("probe.frag", "probe_common.glsl"):
+                data = (gfx / name).read_bytes()
+                (root / name).write_bytes(data + (b"\0ignored" if name == src else b""))
+            code, _, err = tc.run_capture([exe, "--compile-shader", "probe.frag"], cwd=root, env=env)
+            require(code == 1 and f"{src}: NUL character in shader source" in err, err)
+        tc.write_text(root / "binary.goose", 'fn main() { print(embed_file("probe_common.glsl").len); }\n')
+        run(exe, "-o", "binary.c", "--depfile", "binary.d", "binary.goose")
 
         # Check directory aliases even before either output exists.
         if os.name != "posix":

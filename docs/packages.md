@@ -13,8 +13,9 @@
 
 This page explains how to turn a Goose program into an executable, how to
 use libraries that are not part of the compiler, and how to make such a
-library. The design behind this, and how the compiler implements it, are
-described in [design/packages.md](design/packages.md).
+library. How the compiler implements this is described in
+[implementation.md](implementation.md#1-pipeline), and what it does not cover
+yet in [design/packages.md](design/packages.md).
 
 ## 1. Running and building
 
@@ -261,8 +262,9 @@ void mylib_name(gs_rref out, int64_t id) {   /* extern fn mylib_name(out: u8[>..
 
 A package's C is self-contained: two packages that must share C share a
 repository, as `gfx`, `audio` and `ui` do. A package that uses process-global state or can only be called from the main
-thread marks itself in its sidecar with `main_thread_only = true;`, making
-calls from a `thread_fn` a compile error.
+thread marks itself in its sidecar with `main_thread_only = true;`. A
+`thread_fn`, `par for` or `par simd for` may not call the package's
+externs, even through a helper or when declared `pure`.
 
 ### Using Goose types in a C header
 

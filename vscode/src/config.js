@@ -57,22 +57,33 @@ function argumentsFor(action, config, options = {}) {
     return args;
 }
 
-// Mirror StdlibDirs in src/main.cpp, including lookup next to a PATH executable.
+// Mirror the discoverable paths in StdlibDirs in src/main.cpp, without
+// launching the compiler (the fallback also runs in Restricted Mode).
 function stdlibDirectories(config, env = process.env) {
     let executable = config.compiler;
     if (!path.isAbsolute(executable)) {
         const names = process.platform === 'win32' && !path.extname(executable)
             ? [`${executable}.exe`, executable] : [executable];
         executable = (env.PATH || '').split(path.delimiter)
-            .flatMap(dir => names.map(name => path.resolve(dir, name)))
-            .find(candidate => fs.existsSync(candidate)) || '';
+            .flatMap(dir => names.map(name => path.resolve(config.cwd, dir, name)))
+            .find(candidate => {
+                try {
+                    fs.accessSync(candidate, fs.constants.X_OK);
+                    return fs.statSync(candidate).isFile();
+                } catch { return false; }
+            }) || '';
     }
     const dirs = [config.stdlib, env.GOOSE_STDLIB].filter(Boolean)
         .map(dir => path.resolve(config.cwd, dir));
     if (executable) {
+        // The compiler locates its own executable, not a symlink on PATH.
+        try { executable = fs.realpathSync(executable); } catch { /* Not built yet. */ }
         for (let i = 0; i < 4; i++) {
             dirs.push(path.resolve(path.dirname(executable), ...Array(i).fill('..'), 'stdlib'));
         }
+        // Default GNUInstallDirs layout, after the release/source tree paths.
+        // Custom install paths and compiled-in fallbacks are not discoverable.
+        dirs.push(path.resolve(path.dirname(executable), '..', 'share', 'goose', 'stdlib'));
     }
     dirs.push(path.join(config.cwd, 'stdlib'));
     return [...new Set(dirs)];

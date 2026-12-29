@@ -1,5 +1,5 @@
-// Goose compiler — `goose lsp`, the language server (docs/design/
-// language_server.md): the worker that takes the editor's messages from
+// Goose compiler — `goose lsp`, the language server
+// (docs/implementation.md §12): the worker that takes the editor's messages from
 // the transport, keeps the workspace, analyzes a root once its changes
 // have settled, and answers the requests from the latest analyses.
 #pragma once
@@ -216,6 +216,7 @@ struct Server {
             if (auto changes = p.Get("changes"); changes && changes->kind == Json::ARRAY)
                 for (auto &c : changes->arr) {
                     auto path = PathOfUri(JsonStr(c.Get("uri")));
+                    if (path.empty()) continue;
                     auto key = PathKey(path);
                     if (!ws.open.count(key)) ws.TouchFromDisk(path, key);
                 }

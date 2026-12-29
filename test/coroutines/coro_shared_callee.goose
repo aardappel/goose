@@ -1,6 +1,6 @@
 // runtime-debug: two coroutines call one that shrinks a root's buffer through
-// a reference parameter, with a frame of each kept in a root (coroutines.md
-// 4.4, 4.11). The shrink is checked against every root that may hold the
+// a reference parameter, with a frame of each kept in a root
+// (§7.16). The shrink is checked against every root that may hold the
 // buffer, which asks what a frame holds without laying it out inside the
 // layout check of the coroutine they both call.
 root struct Conn { out: u8[>..] = [], used: i64 }

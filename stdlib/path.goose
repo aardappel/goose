@@ -7,7 +7,7 @@ import std;
 fn path_detail::is_sep(c: u8) -> bool { c == '/' || c == '\\' }
 
 // The bytes of p that name no file of their own: `/`, `C:`, `C:/`.
-fn path_detail::root_len(p: const u8[:]) -> i64 {
+fn path_detail::root_len(p: const u8[:]) -> n: i64 ensures 0 <= n && n <= p.len {
     let drive = if p.len >= 2 && ascii::is_alpha(p[0]) && p[1] == ':' { 2 } else { 0 };
     return if p.len > drive && is_sep(p[drive]) { drive + 1 } else { drive };
 }

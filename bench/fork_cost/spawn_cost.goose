@@ -1,6 +1,6 @@
 // The cost of today's share-nothing fork-join: spawn n empty workers and
 // wait for all of them, repeated, which is what a design that spawns its
-// workers per pass pays per pass (docs/design/child_threads.md §1.1). The
+// workers per pass pays per pass (docs/design/child_threads.md). The
 // worker owns no data stacks; give it a `var scratch: u8[>..] = [];` to add
 // a region reservation per worker to the measurement.
 //

@@ -1,4 +1,4 @@
-// Linear values in storage (docs/design/ownership.md 4.6): a field holding one
+// Linear values in storage (§5.5): a field holding one
 // is read with take(), which leaves it empty, and written with replace(),
 // which gives back what was there; a plain read borrows. A trusted fn that
 // ends a handle's claim on a struct checks that the struct's linear fields

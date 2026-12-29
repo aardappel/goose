@@ -551,7 +551,7 @@ inline string CodeGen::GenPure(Node *n) {
 // not already a C name or a number is read into a temp first; a signed `%`
 // also gets the temp it keeps the remainder in.
 inline string CodeGen::DivX(bool div, IntStorage s, const string &l, const string &r,
-                            Line line) {
+                            Line line, bool safediv) {
     auto pure = [&](const string &x) {
         auto core = x;
         while (core.size() > 2 && core.front() == '(' && core.back() == ')' &&
@@ -569,11 +569,50 @@ inline string CodeGen::DivX(bool div, IntStorage s, const string &l, const strin
         return t;
     };
     auto a = pure(l), b = pure(r);
-    if (div) return cat("gs_div_", IntSfx(s), "(", a, ", ", b, ", ", LocArgs(line), ")");
-    if (IsUnsigned(s)) return cat("gs_mod_", IntSfx(s), "(", a, ", ", b, ", ", LocArgs(line), ")");
+    auto ct = IntCT(s);
+    // A literal divisor other than zero fails no check.
+    auto literal = !b.empty() && b.find_first_not_of("0123456789uUlL") == string::npos &&
+                   b.find_first_of("123456789") != string::npos;
+    auto loc = literal || safediv ? DebugLocArgs(line) : LocArgs(line, AB_DIVISION);
+    if (div) return DivQ(ct, cat("gs_div_", IntSfx(s), "(", a, ", ", b, ", ", loc, ")"), r);
+    if (IsUnsigned(s))
+        return DivQ(ct, cat("gs_mod_", IntSfx(s), "(", a, ", ", b, ", ", loc, ")"), r);
     auto t = T();
     L("int64_t ", t, ";");
-    return cat("gs_mod_", IntSfx(s), "(", t, ", ", a, ", ", b, ", ", LocArgs(line), ")");
+    return DivQ(ct, cat("gs_mod_", IntSfx(s), "(", t, ", ", a, ", ", b, ", ", loc, ")"), r);
+}
+
+// Whether a C expression is an integer literal, parenthesized or not.
+inline bool CodeGen::IntLiteralX(const string &x) {
+    auto core = x;
+    while (core.size() > 2 && core.front() == '(' && core.back() == ')' &&
+           core.find_first_of("()", 1) == core.size() - 1)
+        core = core.substr(1, core.size() - 2);
+    size_t i = !core.empty() && core[0] == '-' ? 1 : 0;
+    if (i >= core.size() || !isdigit((uint8_t)core[i])) return false;
+    for (; i < core.size(); i++)
+        if (!isdigit((uint8_t)core[i]) && !strchr("uUlL", core[i])) return false;
+    return true;
+}
+
+// C compiler bug workaround [clang-uniform-division] (test/cc_bugs/README.md).
+// The result q, of C type ct, of a division by the C expression `divisor`:
+// through runtime.h's GS_DIVQ, which keeps clang's loop vectorizer away from
+// a loop that divides inside, unless the divisor is an integer literal. Every
+// division and remainder the C has by anything else goes through here.
+inline string CodeGen::DivQ(const string &ct, const string &q, const string &divisor) {
+    return IntLiteralX(divisor) ? q : cat("GS_DIVQ(", ct, ", ", q, ")");
+}
+
+// C compiler bug workaround [msvc-shifted-one-guard] (test/cc_bugs/README.md).
+// The left shift of the C expression l, of C type ct, by the C expression n.
+// DO NOT write a shift by anything but a literal as a plain gs_shl_* or `<<`:
+// cl 19.51 then silently gives wrong results for loops on `1 << i`. Every left
+// shift the C has goes through here, whatever its left operand is, since cl
+// can find that to be 1 after inlining.
+inline string CodeGen::ShlX(const string &ct, IntStorage s, const string &l, const string &n) {
+    if (IntLiteralX(n)) return cat("gs_shl_", IntSfx(s), "(", l, ", (int64_t)(", n, "))");
+    return cat("GS_MSVC_BUG_SHL(", ct, ", ", IntSfx(s), ", ", l, ", (int64_t)(", n, "))");
 }
 
 // Scalar `l op r` at type t, an integer or a float type: the one table of
@@ -583,9 +622,10 @@ inline string CodeGen::DivX(bool div, IntStorage s, const string &l, const strin
 // are, converted by its parameters; an infix operator takes lx and rx, by
 // default l and r cast to t, which realizes the implicit widening of
 // operands the typechecker unified without converting them. `nonneg`: a
-// signed `/`, `%` or `>>` computed unsigned (Binary::nonneg).
+// `/`, `%` or `>>` computed unsigned and unchecked (Binary::nonneg).
+// `safediv`: a `/` or `%` whose check cannot fail (Binary::safediv).
 inline string CodeGen::ArithX(TType op, TypeExpr *t, const string &l, const string &r, Line line,
-                              bool nonneg, string lx, string rx) {
+                              bool nonneg, bool safediv, string lx, string rx) {
     assert(t->kind == TY_FLT || (t->kind == TY_INT && t->intstorage != IS_VARINT));
     switch (op) {
         case T_PLUSEQ:  op = T_PLUS;   break;
@@ -621,13 +661,15 @@ inline string CodeGen::ArithX(TType op, TypeExpr *t, const string &l, const stri
         case T_MINUS: return cat("gs_sub_", sfx, "(", l, ", ", r, OvfLocArgs(s, line), ")");
         case T_MUL:   return cat("gs_mul_", sfx, "(", l, ", ", r, OvfLocArgs(s, line), ")");
         case T_DIV: case T_MOD:
-            if (!nonneg) return DivX(op == T_DIV, s, l, r, line);
-            return cat("(", ct, ")((uint64_t)(", lx, op == T_DIV ? ") / " : ") % ", "(uint64_t)(",
-                       rx, "))");
+            if (!nonneg) return DivX(op == T_DIV, s, l, r, line, safediv);
+            if (IsUnsigned(s))
+                return DivQ(ct, cat("(", ct, ")(", lx, op == T_DIV ? " / " : " % ", rx, ")"), r);
+            return DivQ(ct, cat("(", ct, ")((uint64_t)(", lx, op == T_DIV ? ") / " : ") % ",
+                                "(uint64_t)(", rx, "))"), r);
         case T_BITAND: return cat("(", ct, ")(", lx, " & ", rx, ")");
         case T_BITOR:  return cat("(", ct, ")(", lx, " | ", rx, ")");
         case T_XOR:    return cat("(", ct, ")(", lx, " ^ ", rx, ")");
-        case T_SHL:    return cat("gs_shl_", sfx, "(", l, ", (int64_t)(", r, "))");
+        case T_SHL:    return ShlX(ct, s, l, r);
         case T_SHR:
             if (!nonneg) return cat("gs_shr_", sfx, "(", l, ", (int64_t)(", r, "))");
             return cat("(", ct, ")((uint64_t)(", lx, ") >> ((int64_t)(", r, ") & ", IntBits(s) - 1,
@@ -681,8 +723,10 @@ inline CodeGen::Loc CodeGen::IndexLoc(Loc lv, Node *idxnode, Line ln, bool nobc)
         idx = GenPure(idxnode);
     }
     if (lv.t->kind == TY_SLICE) {
-        // MSVC /O2 can discard stores through a copied slice header while
-        // retaining earlier values in its fixed-array owner (typecheck's
+        // C compiler bug workaround [msvc-slice-header-copy]
+        // (test/cc_bugs/README.md). MSVC /O2 can discard stores through a
+        // copied slice header while retaining earlier values in its
+        // fixed-array owner (typecheck's
         // slices() exercises this after Goose inlining). Loading the base
         // into a scalar pointer avoids that aggregate-alias miscompilation;
         // native optimizers still hoist it when the slice is loop-invariant.
@@ -695,7 +739,7 @@ inline CodeGen::Loc CodeGen::IndexLoc(Loc lv, Node *idxnode, Line ln, bool nobc)
     auto statlen = lv.t->kind == TY_ARRAY && lv.t->arr->akind == A_FIXED
                        ? ArrSize(lv.t->arr) : -1;
     if (nobc || (il && statlen >= 0 && il->val >= 0 && il->val < statlen)) ix = idx;
-    else ix = cat("GS_IDX((int64_t)(", idx, "), ", v.len, ", ", LocArgs(ln), ")");
+    else ix = cat("GS_IDX((int64_t)(", idx, "), ", v.len, ", ", LocArgs(ln, AB_INDEX), ")");
     if (v.typedelems) {
         Loc r;
         r.t = v.elem;
@@ -1153,7 +1197,7 @@ inline string CodeGen::AdaptToFixed(Loc lv, TypeExpr *et, Line ln) {
 
 // The elements of the array or slice at `lv` copied into the
 // static-capacity limited array (type `et`) at the C lvalue `dst`, under
-// its capacity check (§4.2). The count and the elements are read before
+// its capacity check (§4.2) unless the source's type fits. The count and the elements are read before
 // anything is written, and with `overlap` they move as memmove moves them,
 // so the source may lie in `dst`'s own slots.
 inline void CodeGen::CopyIntoLimited(Loc lv, TypeExpr *et, Line ln, const string &dst,
@@ -1161,8 +1205,12 @@ inline void CodeGen::CopyIntoLimited(Loc lv, TypeExpr *et, Line ln, const string
     auto v = ArrayView(lv);
     auto nn = T();
     L("int64_t ", nn, " = ", v.len, ";");
-    L("if (", nn, " > ", ArrSize(et->arr),
-      ") gs_abort(GS_E_CAPACITY, ", LocArgs(ln), ");");
+    auto from = lv.t->kind == TY_ARRAY ? lv.t->arr : nullptr;
+    auto fits = from && (from->akind == A_FIXED || (from->akind == A_LIMITED && lv.val)) &&
+                ArrSize(from) <= ArrSize(et->arr);
+    if (!fits)
+        L("if (", nn, " > ", ArrSize(et->arr),
+          ") gs_abort(GS_E_CAPACITY, ", LocArgs(ln, AB_CAPACITY), ");");
     L(overlap ? "gs_memmove" : CopyFn(), "(", dst, ".e, ", v.elems, ", (size_t)(", nn, " * ",
       FixedSize(et->arr->sub), "));");
     L(dst, ".len = (", IntCT(LenStore(et->arr)), ")", nn, ";");
@@ -1470,6 +1518,9 @@ inline bool CodeGen::Speculatable(Node *n, bool idxok, bool truth, int &budget) 
         auto vt = id->vdef ? id->vdef->type : nullptr;
         if (!vt) return false;
         if (truth && IsOptional(vt) && t && IsOptional(t)) return true;
+        // The index type of a narrowed read can itself be the proof of
+        // a subscript's bounds, and depend on the skipped null test.
+        if (IsIndexOpt(vt) && !IsIndexOpt(t)) return false;
         return scalar(t ? OperandT(t) : nullptr) &&
                (scalar(vt) || (IsPlainRef(vt) && scalar(vt->ref->sub)));
     }
@@ -1496,7 +1547,8 @@ inline bool CodeGen::Speculatable(Node *n, bool idxok, bool truth, int &budget) 
                     auto other = Is<NullLit>(b->left) ? b->right : b->left;
                     if (Is<NullLit>(other)) return true;
                     auto id = Is<Ident>(other);
-                    return id && id->vdef && id->vdef->type && IsOptional(id->vdef->type);
+                    return id && id->vdef && id->vdef->type &&
+                           (IsOptional(id->vdef->type) || IsIndexOpt(id->vdef->type));
                 }
                 return scalar(lt) && scalar(rt) && both(false);
             case T_LT: case T_GT: case T_LTEQ: case T_GTEQ:
@@ -1918,9 +1970,10 @@ inline void CodeGen::GenElemwiseInto(TypeExpr *t, TType op, Line line, const str
                     : op == T_MUL || op == T_MULEQ   ? " * "
                     : op == T_DIV || op == T_DIVEQ   ? " / "
                                                      : nullptr;
-    bool vec = o && VecShape(t, fs, n);
     // Where the C compiler has vector extensions, one vector operation
-    // (GS_VEC, runtime.h); the members below otherwise.
+    // (GS_VEC, runtime.h); the members below otherwise, and in a `simd for`
+    // lowered to lanes, whose vectors run across iterations (spmdbody).
+    bool vec = o && !spmdbody && VecShape(t, fs, n);
     if (vec) {
         // The operands go to temps of their own type first, inside the test
         // so that the member-by-member form doesn't pay for them; both are
@@ -1936,7 +1989,7 @@ inline void CodeGen::GenElemwiseInto(TypeExpr *t, TType op, Line line, const str
     GenElemwiseLeaves(t, dst, [&](TypeExpr *tt, const string &path) {
         auto a = cat("(", l, ")", lscalar ? string() : path);
         auto c = cat("(", r, ")", rscalar ? string() : path);
-        return ArithX(op, tt, a, c, line, false, a, c);
+        return ArithX(op, tt, a, c, line, false, false, a, c);
     });
     if (vec) L("#endif");
 }
@@ -1947,7 +2000,7 @@ inline void CodeGen::GenElemwiseNegInto(TypeExpr *t, Line line, const string &x,
                                         const string &dst) {
     FltStorage fs = FS_F64;
     int64_t n = 0;
-    bool vec = VecShape(t, fs, n);
+    bool vec = !spmdbody && VecShape(t, fs, n);
     if (vec) {
         L("#if GS_VEC");
         auto a = VecOperand(t, fs, x, false);
@@ -2121,7 +2174,7 @@ inline string CodeGen::GenSlice(SliceExpr *se, const string &into) {
     L("int64_t ", hiv, " = ", hi, ";");
     if (!se->nobc)
         L("if (", lov, " < 0 || ", hiv, " < ", lov, " || ", hiv, " > ", lenv,
-          ") gs_abort(GS_E_SLICE, ", LocArgs(se->line), ");");
+          ") gs_abort(GS_E_SLICE, ", LocArgs(se->line, AB_SLICE), ");");
     // Adapted contexts (slice constructing an array) leave an array
     // exprtype on the node; the slice value's own type comes from the
     // source element.

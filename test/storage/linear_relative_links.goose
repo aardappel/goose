@@ -1,4 +1,4 @@
-// A relative link may be linear (docs/design/ownership.md 4.6):
+// A relative link may be linear (§5.5):
 // a 4-byte offset in place of a linear reference, from the base of a named
 // pool or from the link itself. take() loads the reference the link stands
 // for and leaves the null offset, replace() stores one and gives back the

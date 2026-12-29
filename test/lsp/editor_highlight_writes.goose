@@ -9,7 +9,15 @@ fn main() {
     var p = P { x: x };
     p.x = 4;
     print(x == 6, p.x);
+    var a = 1;
+    var b = 2;
+    var r = &a;
+    r .= &b;
+    print(r .== &b);
+    (b) /* keep */ += 1;
 }
 
 // lsp: highlight 6:9 5 3
 // lsp: highlight 10:7 4 3
+// lsp: highlight 14:9 3 2
+// lsp: highlight 13:9 4 2

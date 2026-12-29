@@ -1,4 +1,4 @@
-# Builtin packages (docs/design/packages.md §7.1): the blessed packages that
+# Builtin packages (docs/implementation.md §1): the blessed packages that
 # GOOSE_BUILTIN_LIBS names (src/blessed.txt), taken from this tree or fetched
 # at configure time with CMake's own fetcher, built with their own
 # CMakeLists (or from the C their sidecar lists) and linked into the

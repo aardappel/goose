@@ -1,1134 +1,731 @@
-# Ownership without destructors: an `own` qualifier for pool handles and coroutine frames
+# Linear handles: what may be added to `linear`
 
 <details>
 <summary>Table of contents</summary>
 
-- [0. Summary](#0-summary)
-- [1. What the three notes decided, and where they meet](#1-what-the-three-notes-decided-and-where-they-meet)
-- [2. Ownership is two features](#2-ownership-is-two-features)
-- [3. The precedent: a non-copyable fixed-size class exists already](#3-the-precedent-a-non-copyable-fixed-size-class-exists-already)
-- [4. The design: `own` as a qualifier](#4-the-design-own-as-a-qualifier)
-  - [4.1 What is owned](#41-what-is-owned)
-  - [4.2 Not copyable](#42-not-copyable)
-  - [4.3 What consumes](#43-what-consumes)
-  - [4.4 The flow rules](#44-the-flow-rules)
-  - [4.5 Linear now, affine later](#45-linear-now-affine-later)
-  - [4.6 Containers: the boundary where static becomes checked](#46-containers-the-boundary-where-static-becomes-checked)
-  - [4.7 Threads, images, generics, `return … from`](#47-threads-images-generics-return--from)
-  - [4.8 The other half of 5.4: a release is a shrink](#48-the-other-half-of-54-a-release-is-a-shrink)
-  - [4.9 `own` beside `defer`](#49-own-beside-defer)
-- [5. Coroutines](#5-coroutines)
-  - [5.1 R5 restated](#51-r5-restated)
-  - [5.2 Design A: `own` joins R1](#52-design-a-own-joins-r1)
-  - [5.3 Design B: own frames and `cancel`](#53-design-b-own-frames-and-cancel)
-  - [5.4 What B would change in coroutines.md](#54-what-b-would-change-in-coroutinesmd)
-  - [5.5 The server, both ways](#55-the-server-both-ways)
-  - [5.6 Prior art specific to frames](#56-prior-art-specific-to-frames)
-- [6. Where the compiler changes, and where it does not](#6-where-the-compiler-changes-and-where-it-does-not)
-- [7. Directions, side by side](#7-directions-side-by-side)
-- [8. Recommendation and order](#8-recommendation-and-order)
-- [9. Open questions](#9-open-questions)
-- [10. Implementation status](#10-implementation-status)
-  - [10.1 What is left open](#101-what-is-left-open)
-  - [10.2 The name](#102-the-name)
+- [1. What Goose has today](#1-what-goose-has-today)
+  - [1.1 In short](#11-in-short)
+  - [1.2 An obligation, not a release](#12-an-obligation-not-a-release)
+  - [1.3 What it does not promise](#13-what-it-does-not-promise)
+- [2. Closing a pool's bookkeeping](#2-closing-a-pools-bookkeeping)
+- [3. Handles that name their pool](#3-handles-that-name-their-pool)
+- [4. Pools that are locals](#4-pools-that-are-locals)
+- [5. Coroutines that hold something across a wait](#5-coroutines-that-hold-something-across-a-wait)
+  - [5.1 Why a frame holds no linear value](#51-why-a-frame-holds-no-linear-value)
+  - [5.2 Linear frames and `cancel`](#52-linear-frames-and-cancel)
+  - [5.3 The two forms side by side](#53-the-two-forms-side-by-side)
+  - [5.4 What is not worked out](#54-what-is-not-worked-out)
+  - [5.5 How it would be built and tested](#55-how-it-would-be-built-and-tested)
+  - [5.6 Prior art](#56-prior-art)
+- [6. Handles the compiler releases (affine values)](#6-handles-the-compiler-releases-affine-values)
+  - [6.1 What the linear rules refuse](#61-what-the-linear-rules-refuse)
+  - [6.2 The design](#62-the-design)
+  - [6.3 What `defer` is still for](#63-what-defer-is-still-for)
+- [7. Refusing references to a released slot](#7-refusing-references-to-a-released-slot)
+- [8. Places a linear value cannot go](#8-places-a-linear-value-cannot-go)
+  - [8.1 What is refused](#81-what-is-refused)
+  - [8.2 Handles without an empty value](#82-handles-without-an-empty-value)
+  - [8.3 Runs of handles, and trees](#83-runs-of-handles-and-trees)
+  - [8.4 A handle from a plain reference](#84-a-handle-from-a-plain-reference)
+  - [8.5 Dictionaries, and removing many elements](#85-dictionaries-and-removing-many-elements)
+- [9. Handles outside the pools](#9-handles-outside-the-pools)
+- [10. Order](#10-order)
+- [11. Open questions](#11-open-questions)
+- [12. Considered and not chosen](#12-considered-and-not-chosen)
 - [References](#references)
 
 </details>
 
-Research note, November 2026. The linear form of section 4 has since been
-built on a branch; [section 10](#10-implementation-status) says what was
-built and where it departs from this note. The qualifier is spelled `linear`
-there ([10.2](#102-the-name)). Sections 1 to 9 keep `own`, the working name
-the design was weighed under, which stands for the linear form and the affine
-one alike. The rest is not implemented, and
-its syntax is a placeholder. The question was whether Goose can have a notion
-of ownership strong enough to settle what [coroutines.md](coroutines.md)
-leaves open at R5 (a suspended coroutine can be dropped or copied, so no
-cleanup written inside it is reliable) and what
-[llm_frontier.md §5.4](llm_frontier.md#54-owning-handles-a-free-is-a-shrink)
-sketches for pools (every allocation freed exactly once), without giving up
-the property the language is built on: every value is plain data, a copy is
-a `memcpy`, a drop is nothing, and no code runs at a scope exit that the
-programmer did not write. The answer proposed here is that the notes use
-"ownership" for two different things, that only one of them is expensive,
-and that the cheap one is enough for both problems.
+A pool gives out slots, and nothing about a plain reference to one says that
+it has to be given back. `linear` says it: a `linear T&` is an *obligation*
+that the checker follows, and that every path through the program has to end
+exactly once. The rules are in
+[spec §5.5](../goose_spec.md#55-linear-handles-experimental), and the
+[reference](../reference.md#linear-handles) shows them in use. The feature is
+marked experimental, and the rules may change. This document is about what is
+open: gaps in what `linear` guarantees, places it does not reach yet, and two
+larger additions, coroutine frames that hold resources and handles that the
+compiler releases.
 
-## 0. Summary
+## 1. What Goose has today
 
-* **Ownership is two features wearing one word.** An *obligation* is a
-  fact the checker tracks about a value: it is not copied, and it is handed
-  to exactly one consumer before it dies. A *release* is code the compiler
-  writes where a value dies. Rust, C++ and Swift bundle the two; Austral,
-  Cogent and OCaml 5's continuations have the first without the second.
-  Every cost [scope_exit_cleanup.md §4.7](scope_exit_cleanup.md#47-what-destructor-types-would-add)
-  lists against destructor types is a cost of the release (section 2).
-* **An obligation does not touch codegen.** A program the checker accepts
-  never copies an `own` value and never lets one die unconsumed, so the
-  backend keeps emitting `memcpy` for copies and nothing at exits; no
-  optimizer pass, runtime function, thread or serialization code changes.
-  What the feature touches is every place the *checker* judges a copy or a
-  death, and Goose has enumerated those already: a value holding
-  self-relative links is a fixed-size non-copyable class today, enforced at
-  8 general sites and 10 builtin-specific ones in the typechecker, with 3
-  assertions in codegen. `own` rides the same predicate (section 3).
-* **`own` is a qualifier, like `const`.** `own T&` is a handle to a pool
-  slot, `own T[:]` to a run, `own Texture` a native handle. What is owned
-  is a claim on the slot, never the memory: pools own memory and scopes
-  free it, as before. The new machinery is one flow bit per `own` variable
-  (held or consumed), merged at joins as definite assignment is, with
-  Austral's rule that branches must agree, and a consume is the shrink that
-  the handle's references are checked against (section 4).
-* **Linear first, affine as sugar later.** The linear form (the program
-  writes every release; `defer` claims a handle for every exit) needs no
-  function the compiler calls on its own. The affine form (the compiler
-  releases what the program did not) needs one release function per handle
-  kind and is the only destructor-shaped thing in the design. Build the
-  first; the second is an increment on the `defer` emission (4.5). `defer`
-  keeps its place beside both forms, as the cleanup a call site writes
-  for itself (4.9).
-* **At a container boundary the static guarantee needs help.** An `own`
-  field of a pool element is read destructively, and the pool's `free` must
-  consume what the element still holds. The cleanest form is a finalizer
-  block the program writes once per pool and the checker verifies to be
-  complete: [scope_exit_cleanup.md §3.3](scope_exit_cleanup.md#33-pool-finalizers)
-  with a completeness check. A plain array of such elements removes them the
-  same way: `pop` moves an element out, a bulk removal takes a finalizer
-  block, and a local array may not reach its scope exit holding any (4.6).
-* **For coroutines, own-ness is exactly the missing property.** R5 is not
-  about `defer`. It is that a frame may be dropped or copied, and `defer` is
-  the one construct whose meaning depends on neither happening. Two
-  designs: (A) `own` joins R1's list and may not cross a yield, so frames
-  stay plain and resources live in pool elements the loop frees; (B) a
-  `defer` or an `own` local in scope at a yield makes the *frame* `own`, a
-  compiler-generated `cancel(f)` runs the defers pending at the frame's
-  suspension point, and the frame can be neither copied (a fork would run
-  them twice) nor dropped (the obligation). A costs one line and gives up
-  nothing in the current design; B makes `defer` in coroutines meaningful,
-  and it is where Rust's scoped-task trilemma, OCaml's "resume or
-  discontinue exactly once" and C++'s `destroy()` all point (section 5).
-* **Cost.** Linear `own` with design A is about the size of `defer` (1.3k
-  lines landed) in the checker and front end, plus producers and consumers
-  on the two stdlib pools and a spec section. Design B adds a cancel emitter
-  in codegen and three rule changes in coroutines.md. The "several thousand
-  lines" of llm_frontier.md §5.4 is the affine form with containers
-  (sections 6, 7).
+### 1.1 In short
 
-## 1. What the three notes decided, and where they meet
+* `linear` qualifies a type, as `const` does: `linear Node&` for a slot of a
+  pool, `linear u8[:]` for a run, `linear Window` or `linear u64` for a handle
+  from C. A value of such a type is not copied. It is *consumed* exactly once
+  on every path: passed to a `linear` parameter, returned, stored where the
+  type is linear, or bound to a variable whose declaration writes the type.
+  Any other use borrows it as its plain type.
+* A `defer` that consumes a variable *claims* it, for every exit of its block.
+* The pools in the standard library have linear operations beside their plain
+  ones: `take` and `release` on a [slot_pool](../stdlib.md#slot_pool),
+  `take_slice`, `take_copy`, `resize` and `release` on a
+  [slice_pool](../stdlib.md#slice_pool).
+* A field can be linear where its type has an empty value (`linear T?`,
+  `linear T[:]`). `take(place)` empties it and `replace(place, v)` exchanges
+  what it holds. Where the element of a pool has such fields, `release` takes
+  a block that has to empty each of them, and a forgotten field is a compile
+  error.
+* A growable array can hold linear values. They enter by `push` and leave by
+  `pop`, and a local one has to be empty where its scope ends, which is
+  checked as the program runs.
+* `trusted fn` marks the functions where an obligation begins or ends
+  unchecked. The pools' operations are such functions.
 
-[scope_exit_cleanup.md](scope_exit_cleanup.md) chose `defer` and rejected
-destructor types, for six reasons listed in its §4.7: a new value class
-touching every destination rule; destruction at every removal from every
-container; abandoned partial results; exclusion from everything that copies
-bytes; double destruction; and control flow at exits where the language has
-none. It recommended pool finalizers (§3.3) and scoped allocations (§3.4)
-next, and neither is built. `defer` landed as recommended, including the
-rule that a body may not use long-distance returns, checked with one
-transitive flag over the call graph (`CheckDefers`).
+[33_linear_handles](../../samples/33_linear_handles.goose) is a table of
+connections whose buffers cannot leak. The fixtures are
+`test/errors_tc/linear_*.goose` and `linear_*` under the other directories of
+`test/`.
 
-[coroutines.md](coroutines.md) makes a frame an ordinary fixed-size value,
-copyable and droppable, by forbidding references into its own locals across
-a yield (R4). Abandonment is then free ("it owns no stack, there are no
-destructors, and whatever it names in pools is the pools' to free", §4.10),
-and `defer` is banned in scope at a yield (R5) because its block's exit
-would happen in a later resume, from a different resumer, if it happens at
-all. The server of its §5 frees a connection by convention: the loop that
-sees the frame finish calls `conns.free` on the connection the frame's
-parameter names. Nothing checks that it does, and nothing can free what a
-coroutine acquired inside its body after the first yield. The note's §9
-keeps the `defer` question open and suggests a flag byte per `defer`.
+### 1.2 An obligation, not a release
 
-[llm_frontier.md §5.4](llm_frontier.md#54-owning-handles-a-free-is-a-shrink)
-sketches owning handles: a pool operation returns an `own T&` that is
-consumed exactly once, the compiler frees what the program does not, and a
-release is a shrink for every plain reference derived from the handle. It
-is marked the most invasive item in that note, "a value class the language
-does not have (non-copyable), touching assignment, `copy`, literals, `match`
-by value, HOF captures, generics, `return … from`, `defer`, workers and
-images", at "several thousand lines", and ordered last.
+Ownership in Rust or C++ is two things in one. A value is not copied and not
+used after it was moved, which is a set of facts that the checker establishes.
+And when it dies, the compiler calls a function, which is code. `linear` is the
+first without the second. That separation is what later work has to respect,
+because Goose's values depend on it:
 
-The three meet at one sentence in coroutines.md §2.6: pools own what a
-coroutine cannot. That settles *where* a coroutine's resources live; it
-does not settle *who releases them when the coroutine is abandoned*, and
-every answer to that question is some form of ownership. The alarm the
-question raises is the one scope_exit_cleanup.md §4.7 wrote down: an owned
-value makes memory special. The rest of this note argues that it need not,
-because the expensive half of ownership is separable from the half that
-coroutines and pools need.
+* A copy of a fixed-size value is a copy of its bytes. An accepted program
+  contains no copy of a linear value, so nothing has to be done for one.
+* A scope ends without running code that the program did not write. A `defer`
+  is written in the program.
+* A slot is a valid value of its type at all times, released or not
+  ([§9.4](../goose_spec.md#94-type-safe-reuse-and-stale-references)).
+* What crosses threads is flat, and what is written by `to_bytes` holds no
+  addresses. A linear value does neither.
 
-## 2. Ownership is two features
+What is linear is a *claim* on a slot, and never the memory. The pool owns the
+memory, and frees it as before.
 
-Take the Rust `Box<T>` as the full bundle: it cannot be copied (the type
-system), it must not be used after a move (a flow check), and when it dies
-the compiler calls `drop` (emitted code). The first two are **an
-obligation**: facts the checker establishes about the program text, which
-reject programs and emit nothing. The third is **a release**: a call the
-compiler writes at every point where a value of the type dies, which means
-the compiler must find every such point, in every container and on every
-exit path, and must know a function to call.
+Three forms differ in who sees to it that a cleanup is not forgotten, and in
+who writes it:
 
-Apply the split to scope_exit_cleanup.md §4.7's six costs:
-
-| §4.7 cost | Belongs to | Why |
+| Form | Who insists on the cleanup | Who writes it |
 |---|---|---|
-| 1. a new non-copyable value class in every destination rule | obligation | the checker refuses a copy; codegen never sees one |
-| 2. destruction at every removal (`pop_n`, `clear`, shrinks, reassignment, a container's death) | release | each is a point where a value dies and a call must be emitted |
-| 3. abandoned partial results | release | a half-built result is dying values with no program text for them |
-| 4. exclusion from everything that copies bytes (queues, images, worker globals) | obligation | one predicate, as `flat` is one predicate |
-| 5. double destruction | release | only emitted code can run twice |
-| 6. invisible control flow and calls at exits | release | by definition |
+| `defer` alone | nobody | the program, at every use |
+| `linear` | the declaration of the producer, `-> linear T&` | the program, at every use; the checker verifies that it is on every path |
+| affine (section 6) | the declaration of the producer | a declaration, once per kind of handle; the compiler makes the call |
 
-Four of the six are costs of the release alone. The two that are costs of
-the obligation (1 and 4) are costs Goose has paid once already, for values
-with self-relative links (section 3).
+The word `linear` was chosen over `own` for this reason. "Own" promises a
+release by the compiler and references that are checked against it, and Goose
+has an owner already, the pool or root struct that holds the storage. It also
+fixes what the qualifier means: consumed exactly once. The affine form would
+not be a later stage of `linear`, but a qualifier with a name of its own.
 
-The distinction is not new. Austral's linear types reject a program that
-drops a linear value and never call anything on their own; the author
-reports the checker at 600 lines ([llm_frontier.md §5.5](llm_frontier.md#55-prior-art)).
-Wadler's original proposal is the same shape: linearity is a typing
-discipline, and what the compiler gets from it is permission (there, to
-update in place) rather than a duty ([wadler]). OCaml 5's continuations are
-linear at run time and released by nobody: "every captured continuation
-must be resumed either with a continue or discontinue exactly once", and
-"not resuming continuations will leak the memory allocated for the fibers
-as well as any resources that the suspended computation may hold"
-([ocaml-effects]). Rust's async working group recorded the two readings of
-"linear" explicitly: a type-system `#[must_use]`, or a guarantee that
-`Drop` runs ([wg-async-linear]). Goose wants the first reading, because
-the second is the thing its memory model deliberately has no room for.
+### 1.3 What it does not promise
 
-What the obligation preserves, stated as the invariants the rest of the
-compiler assumes:
+* **A reference can outlive the release.** A plain `Node&` that was borrowed
+  from a handle still refers to the slot after `release`, and reads whatever
+  the slot holds next. It reads a value of the right type, and is a logic
+  error and not a memory error. Section 7 is about refusing it.
+* **The pool's own fields are open.** Section 2.
+* **The plain operations stay beside the linear ones** where the elements hold
+  no linear values. `pool.free(i)` accepts the index of a slot that somebody
+  holds a handle to, so that slot is freed twice in the end. The guarantee
+  covers a pool as far as its slots are taken and released through the linear
+  operations. For elements that hold linear values, the plain operations are
+  refused.
 
-* a copy of a fixed-size value is a `memcpy` (C assignment) — unchanged,
-  since an accepted program contains no copy of an `own` value;
-* a scope exit is watermark stores and the defers written there — unchanged,
-  since an accepted program consumed every `own` value before the exit or
-  wrote a `defer` that does; the one addition is a length compare at the
-  exit of a local array of `own`-holding elements (4.6), a check in the
-  sense a bounds check is one, not a call;
-* a pool slot is a valid value of its type at all times (§5.4, §9.4) —
-  unchanged, since freeing a slot does nothing to its bytes;
-* threads receive flat values; images hold image-safe values — unchanged,
-  with `own` added to the two predicates.
+## 2. Closing a pool's bookkeeping
 
-Nothing in codegen, the optimizer, the runtime, the JIT backend or the Wasm
-plan reads a type's own-ness. That is the sense in which the feature does
-not bleed: the set of files it touches is the checker and the front end.
-What it *does* reach is every place in the checker that judges a copy or a
-death, and that set is the subject of the next section.
-
-## 3. The precedent: a non-copyable fixed-size class exists already
-
-Reference §11 ("Copying values that hold self-relative links"): a value
-containing a `T&<u32>` "cannot be copied in any way: by assignment from a
-variable, as a by-value argument or match binder, as an element copy, or by
-`copy(x)`"; it is constructed in place, bound with `.=`, matched with
-`&`-binders, and returned only as a fresh value built at the receiver. The
-class is transitive through fields (`HasRelRefT`), so a struct holding such
-a value is non-copyable too. That is precisely the "non-copyable fixed-size
-value class" of §4.7 item 1, and the compiler enforces it today at these
-sites:
-
-| Where | Function | What copy it refuses |
-|---|---|---|
-| `copy(x)` | `NoRelRefCopy` in the builtin | the explicit copy |
-| a `return` value | `NoRelRefCopy` in `CheckReturn` | copying out of storage; a fresh value built at the receiver is allowed (`BuiltWhereReceived`) |
-| a function value's tail | `NoRelRefCopy` | a block's result |
-| a value used as an rvalue | `NoRelRefCopy` in the value path | reading storage by value |
-| a value coerced to an expected type | `NoRelRefCopy` in `CheckValue` | arguments, stores, literal fields, assignments |
-| a `let`/`var` from a decayed reference result | `NoRelRefCopy` | `let n = f()` where `f` returns a reference |
-| a `let`/`var` from an initializer | `NoRelRefCopy` | `let n = other` |
-| `.move_from`, `.resize`'s fill, `.realloc_slice`, `.append` | `HasRelRefT` | element copies inside builtins |
-| the `format` hook's by-value parameter | `HasRelRefT` | the copy into a user overload |
-| a payload passed by value to a case function | `HasRelRefT` | dispatch |
-| a `match` arm binding a payload by value | `HasRelRefT` | `&`-binders required |
-| a `for` binding an element by value | `HasRelRefT` | `for &x in xs` required |
-| in-place decisions (`BuiltInPlace`, `InitOrderStoreSafe`, a temporary's contents) | `HasRelRefT` | where a value may be materialized |
-| codegen: an assignment and two return paths | `NoSelfRelCopy` | assertions that the checker caught everything |
-
-Eight general sites, about ten builtin-specific ones, three assertions.
-Every one of them already asks "is this type non-copyable, and why?" and
-reports a message naming the fix. An `own` qualifier adds a second reason
-to the same predicate (a `NonCopyable(t)` returning which of the two) and a
-second message; no site is added for copying, because the list above *is*
-the list of copies the checker can see, found the hard way. This is the
-measured cost of §4.7's item 1, and it is small. It is also the one place
-where llm_frontier.md §5.4 says ordinary code changes ("reading it out of an
-array or a field is by reference, `.=`, `&`, and never by the silent copy");
-that change is the one a `Node` with a `Node&<u32>` field already imposes,
-and the language has lived with it.
-
-What self-relative values do *not* have is an obligation: they may be
-dropped freely, since they are just bytes. The obligation is the new part
-of `own`, and it is a flow property, not a copying one (4.4).
-
-## 4. The design: `own` as a qualifier
-
-### 4.1 What is owned
-
-`own` qualifies a fixed-size type the way `const` qualifies one: `own T&`,
-`own T[:]`, `own T&<u32 in pool.items>` (the hard case, excluded in v1,
-4.6), and `own S` for a fixed struct such as a native handle. An `own`
-value is produced by an operation that declares its result `own` (a pool's
-`take`, an extern `create`) and consumed by an operation that declares a
-parameter `own` (the pool's `release`, an extern `destroy`), or by a few
-language positions (4.3).
-
-The important sentence: **what is owned is a claim, not memory.** An
-`own Node&` into a `slot_pool<Node>` is eight bytes (four as a relative
-link) pointing at a slot whose bytes are as plain as any other slot's. The
-pool owns the memory and frees it at its own scope exit as today; `release`
-pushes an index onto a freelist as today; a plain `Node&` to the same slot
-is as valid after the release as it is now (type-safe staleness, §9.4),
-unless the program opts into the stronger rule of 4.8. The handle carries
-an obligation the checker discharges; the slot carries nothing. This is
-the answer to the alarm bells: no byte of memory becomes special, and no
-operation on memory changes. Like `const`, `own` is checked per
-specialization and invisible to codegen. Unlike `const`, it cannot be
-inferred, because an obligation is a promise the program makes, not a fact
-it exhibits; it must be written.
-
-### 4.2 Not copyable
-
-The sites of section 3, with `own` as the second reason. By-value `for` and
-`match` bindings over `own` values are errors naming the `&` form, as for
-self-relative values. `let m = h` is a *move*: `h` is consumed (4.3) and
-`m` is held. A struct with an `own` field is `own`, transitively. `copy`
-of an `own` value is an error. `default<T>()` for a T with a non-optional
-`own` field does not exist; with an optional one it is the empty handle
-(4.6).
-
-### 4.3 What consumes
-
-A held `own` value is consumed, once, by:
-
-1. passing it to a parameter declared `own` (by-value parameters of plain
-   type reject it, by 4.2; reference parameters of plain type *borrow* it,
-   4.8);
-2. returning it, which hands the obligation to the caller;
-3. storing it into an `own` field: in a struct literal, or by `replace`
-   (4.6);
-4. a `let`/`var` binding to a new name, which moves it;
-5. a `defer` body that does any of the above, which *claims* it: every exit
-   of the block then counts as consuming it there, and any other consume is
-   a double consume;
-6. the trusted end. A consumer has to end somewhere: `slot_pool::release`
-   reads the index out of the handle and pushes it, and after that the
-   obligation must simply stop. Two forms: an `extern fn` parameter declared
-   `own` is consumed by the call (the C side takes responsibility, which is
-   what `destroy(handle)` means), and a builtin available only to the
-   standard library ends the obligation of a handle whose own fields are all
-   empty (4.6). The stdlib already uses privileged builtins (`check_length`,
-   `range_index`), so this is in character, and it keeps the set of trusted
-   consumers to the pools and the externs.
-
-`index_of(h)` yields a plain index with no obligation, as §5.4 rule 6 says;
-the integer escape hatch stays, and a program that mixes `free(i)` with
-`own` handles into the same pool has only the guarantees of the part that
-stays in the `own` world.
-
-### 4.4 The flow rules
-
-The checker keeps, for every `own` variable in scope, whether it is *held*
-or *consumed*, beside the definite-assignment bits the `FlowState` already
-holds and merges (`JoinFlow`, `MergeFlow`). The rules:
-
-* **At most once.** A use of a consumed variable is an error naming the
-  consuming line, found as a use of an unassigned variable is found: from
-  the flow bit at the use, not by a search.
-* **Branches agree.** At a join, a variable consumed on one incoming path and
-  held on another is an error at the join ("`h` is released in the `if` and
-  not in the `else`"). This is Austral's rule ("a linear variable declared
-  outside an `if` must be consumed in every branch or none"), and it is what
-  makes every exit's state static: at any point, the compiler knows whether
-  `h` is held, with no flag at run time. Paths that leave (a `return`, a
-  `break`) do not reach the join and are judged by the exit rule instead.
-* **Loops.** A loop whose body consumes a variable held on entry fails at
-  the back edge, by the same agreement rule applied where the checker
-  already merges a loop's passes. A handle produced and consumed inside one
-  iteration is fine. A block passed to a HOF is checked spliced into the
-  HOF's specialization, so a block that consumes a captured `own` fails
-  this rule whenever the HOF loops over it, and passes whenever the HOF
-  calls it once: the capture question of llm_frontier.md §8 answers itself,
-  because the liveness and flow machinery already treat a function value's
-  body as code that may run again (`UsedAfter`).
-* **Every exit consumes.** At every exit of the declaring block (falling
-  off, `break`, `continue`, `return`, a block's return through a HOF), the
-  variable is consumed or claimed by a `defer` written before the exit. For
-  a `return … from` passing through, the exits are the calls that may
-  propagate, which the checker knows per specialization (`FnSpec::needs`,
-  the flag `CheckDefers` already walks): a call that may propagate while an
-  unclaimed `own` is held is an error at the call, naming the `defer` that
-  would fix it. Aborts run nothing, as for `defer`.
-* **Consume is a shrink.** The consuming site is checked as a shrink of the
-  handle's slot for every plain reference rooted at the handle (4.8), with
-  the `UsedAfter` test the shrink rules use.
-
-The error messages come out in the shape llm_frontier.md §3.9 found
-tractable for machine authors: a complete, local rule whose message names
-the fix ("`h` is held at this `return`; release it, return it, or claim it
-with `defer release(h)`").
-
-### 4.5 Linear now, affine later
-
-llm_frontier.md §5.4 proposed the affine default: where the program did not
-consume a handle, "the compiler frees it at the block's exit, as a `defer`
-it wrote itself". That is the one piece of the design that is a release in
-the sense of section 2, and it has a cost the linear form does not:
-
-* **A function to call.** The compiler must know, for an `own Node&` rooted
-  at some `slot_pool<Node>`, that the release is `slot_pool::release` on
-  that pool. The root is known per specialization; the function is a
-  declaration the language does not have, either on the producer
-  (`fn take<T>(p: slot_pool<T>&, v: T) -> own T& released by release`) or on
-  the type. It is a destructor for one category of type, declared once per
-  pool kind and once per extern handle kind, and called by the compiler at
-  exactly two places: the exits of a block holding an unconsumed handle
-  (emitted through `RegisterDefer`, which exists) and the free of a pool
-  element holding an unconsumed field (4.6).
-* **What it buys.** The idiom `let h = p.take(v); defer p.release(h);` with
-  an early `p.release(h)` on one path is a double consume under the linear
-  rules; the program chooses between the claim and the early release. Affine
-  release makes both legal at once. Mojo and Swift both arrived at affine
-  with a linear opt-in ([llm_frontier.md §5.5](llm_frontier.md#55-prior-art)),
-  and §5.4 followed them.
-
-The recommendation here is the other order. The linear form is strictly
-smaller: it has no declaration to add, calls nothing the program did not
-write, and keeps "no code runs at an exit that is not in the source" true
-to the letter, since a `defer` is in the source. It is also what coroutines
-need (5.3 uses the claim rule and nothing else). The affine form is an
-increment that adds one declaration and routes it through emission that
-`defer` already has; it can wait for evidence that the double-consume
-restriction bites in real code, as `errdefer` is waiting. 4.9 sets `defer`
-beside the two forms.
-
-### 4.6 Containers: the boundary where static becomes checked
-
-The flow rules of 4.4 hold for variables, because a variable's history is
-in the program text. A pool element's history is not: a `Conn` in
-`conns.items[i]` was filled by some earlier call and will be freed by some
-later one, and nothing in the text of either says what its `own` fields
-hold. So at the container boundary the guarantee changes character, and
-the design has to say how.
-
-**Own fields.** A fixed struct may have `own` fields of a kind with an
-*empty* value: `own T&?` (null) or `own T[:]` (the empty slice, which
-`free_slice` already accepts harmlessly). A literal provides each such
-field with an `own` value or leaves it empty. Reading one is destructive:
-`take(e.buf)` yields the `own` value and leaves the field empty; a plain
-read `e.buf` yields a borrow (a plain `T&?` or `T[:]`, 4.8). Writing one
-is `replace(e.buf, v)`, which consumes `v` and yields the previous content
-as an `own` value the caller must consume (`release` of an empty handle is
-a no-op, so `p.release(replace(e.buf, v))` is the idiom). Cyclone's swap
-operator and Pony's destructive read are this ([llm_frontier.md §5.5](llm_frontier.md#55-prior-art)).
-A plain assignment `e.buf = v` is an error naming `replace`, because it
-would drop the old content. These are builtins, like `copy`; they add two
-sites to the checker and nothing to codegen (a `take` is a load and a store
-of the empty value).
-
-**Freeing an element.** When a slot whose element has `own` fields is
-freed, something must consume what the fields still hold, or the guarantee
-has a hole exactly where pools are used. Three ways:
-
-1. **A runtime check.** `free` aborts if any `own` field of the element is
-   non-empty, with the line. A load and a compare per `own` field, at a
-   `free`, which is already a call. It turns the leak into an abort, as
-   `gen_pool` turns a stale read into one; it is not static.
-2. **A compiler-written release**, the affine form of 4.5 applied to
-   fields: `free` releases each non-empty `own` field through the declared
-   release function. This is the "finalizer the compiler writes from the
-   field types" of §5.4 rule 3.
-3. **A finalizer the program writes, checked for completeness.** The pool's
-   consuming free takes a trailing block (Goose has them, and the stdlib's
-   `alloc_with` already takes one), `conns.release(h) { bytes.release(take(it.buf)); }`,
-   and the checker requires that at the block's end every `own` field of
-   `it` is definitely empty: each `take(it.f)` records emptiness of the
-   path `it.f` as a flow fact, in the path-keyed form the flow state keeps
-   for kills already, and the trusted end (4.3 item 6) that follows the
-   block in the library's `release` demands those facts. Since the block is
-   spliced into the library function's specialization, the facts flow from
-   the block to the trusted end with nothing new. The finalizer is written
-   once per pool, next to the pool, and a forgotten field is a compile error
-   there.
-
-The third is [scope_exit_cleanup.md §3.3](scope_exit_cleanup.md#33-pool-finalizers)'s
-finalizer, with the completeness check that note could not have without
-`own`, and without the language hook that note needed, since a trailing
-block on `release` is library-expressible. It is the recommended form. The
-first is the fallback for a pool whose release the program does not want to
-write out. The second belongs with the affine increment.
-
-**Arrays.** What makes an array different from a variable is bulk death:
-`clear`, `pop_n`, `resize` down, assignment of the whole array, and the
-scope exit of a local array end many elements at once, with no program
-text per element, so the checker cannot know what each element's `own`
-fields hold. The rules that keep this static, except for one compare:
-
-* `pop` of an `own`-holding element is a move out, like `take`: the bytes
-  leave the array and the local that receives them holds the obligation. A
-  grow-shrink slot reused by another type afterwards holds nothing of it.
-* The bare `clear`, `pop_n`, `resize` and whole assignment are errors on
-  such elements at the instantiation of the builtin, as "elements must be
-  fixed-size" is today. The stdlib offers the forms that take a finalizer
-  block (`tasks.clear_all { cancel(it); }`), which walk the elements, are
-  checked to empty `it` exactly as the pool's `release` is, and end in the
-  privileged clear.
-* A global such array never exits, which is the per-worker task table of
-  coroutines.md §5. A local one must hold nothing at its scope exit: its
-  length is compared with zero and the program aborts otherwise, with the
-  line. This is the one runtime check the design adds at a scope exit; it
-  is paid only by a local whose elements are declared to own something,
-  and it is the same shape as the pool boundary above. The affine form of
-  4.5 would walk the elements with the declared release instead, which is
-  the one O(n) scope exit in the whole space and the reason the linear
-  form asks for the compare.
-* Reads are borrows: `for &e in xs`, `xs[i].f`, `resume(xs[i], ev)`;
-  `xs[i]` by value is rejected, as for self-relative elements.
-
-The same applies to a pool itself: a local pool of `own`-holding elements
-must have every slot free at its scope exit (`free_slots.len == items.len`,
-one compare), since the finalizer block emptied each element as it was
-freed, or it releases them all through a library walk
-(`conns.release_all { … }`). The server's pools are globals and never exit.
-`own` in a plain global variable, outside an array or a pool, has no scope
-exit and nothing that could consume it, and is forbidden in v1.
-
-### 4.7 Threads, images, generics, `return … from`
-
-* `own` is not flat and not image-safe: one line each in `IsFlat` and
-  `ImageSafe`, both of which already recurse through fields. A frame or an
-  element holding an `own` value does not cross a queue (the receiving
-  worker could not release into the sender's pool anyway) and does not
-  appear in a `to_bytes` image. §5.4 rule 5.
-* Generics are monomorphized and the checker runs per specialization, so a
-  `dictionary<K, own V>` fails where the library's body copies a `V`
-  (`slots[i].val = v`), with the instantiation chain in the message, as an
-  index type fails a body that computes into it. No `~Copyable`-style
-  constraint system is needed, which is where Swift paid most
-  ([llm_frontier.md §5.5](llm_frontier.md#55-prior-art)). The two pools are
-  the containers that hold `own` values, and they get `own`-aware operations
-  beside their existing ones.
-* `return … from` is covered by the exit rule of 4.4: a call that may
-  propagate while an unclaimed handle is held is an error, and the `defer`
-  that claims it obeys the `defer` body rules (no long-distance machinery),
-  which a pool's `release` satisfies. This is Austral's "incompatible with
-  exceptions" turned into a local rule with a local fix.
-* Recursion and cycles are unaffected: an `own` handle is fixed-size, so R1
-  of §7.8 does not apply to it; a cycle function with an `own` parameter
-  consumes it like any function.
-
-### 4.8 The other half of 5.4: a release is a shrink
-
-§5.4's second idea is independent of the first and can be built after it:
-treat `release(h)` as a shrink of the slot for every plain reference
-*derived from* `h` (`let r: Node& = h;`), so that no such reference is
-used after the release or stored in a holder. The machinery is the
-grow-shrink rule of §5.2: references into a `[>..<]` live in variables
-only, and a shrink is an error while any such variable is used afterwards
-(`UsedAfter`, the store record, the shrink summaries through calls). A
-handle as a root for the references bound from it is the new piece: those
-references are rooted at the handle variable exactly, as `&x` is rooted
-at `x`, so the existing test finds them.
-
-What it buys is the "no stale read through a reference" claim for handles
-that stay in the `own` world. What it does not reach is a stored relative
-link in another element, which §5.4 already concedes to generations. It
-adds no codegen either. It is listed here as a separable increment because
-the leak and double-free guarantees do not depend on it, and because it is
-the part of §5.4 whose checker cost is least clear until the first part
-exists.
-
-### 4.9 `own` beside `defer`
-
-Both attach a cleanup to the exits of a scope, so the overlap has to be
-stated. The forms differ in who *forces* the cleanup and who *writes* the
-release call:
-
-| form | who forces the cleanup | who writes the release call |
-|---|---|---|
-| `defer` alone | nobody | the call site, at every use |
-| linear `own` | the producer's declaration (`-> own T&`) | the call site, as `defer release(h)`; the checker verifies it is on every exit |
-| affine `own` | the producer's declaration | the declaration, once per handle kind; the compiler emits the call |
-
-Under the linear rules, then, a `defer` is not a way to satisfy the
-checker. It *is* the release, and `own` is what makes omitting it,
-doubling it, or using the handle after it an error. The affine form moves
-the release text from every call site to one declaration, and leaves
-`defer` four jobs:
-
-* **Cleanup the producer's author cannot know.** A release is a function
-  of the handle's payload, fixed by the producer. A `defer` body is a block
-  over the scope's locals, read at the exit. Of the defers in the
-  repository, all but one are handle-shaped or a global-state pair an empty
-  guard covers, the conditional `defer if sound_ready { audio::close(); }`
-  of `31_mini_doom` included (an `own Audio?` whose empty state is the
-  condition). The one that is not is `defer Finally();` in
-  `stdlib/exception.goose`: it runs a function value the caller passed,
-  spliced in at the call, which no field can hold. Outside the repository
-  the common shape is the scoped push a compiler writes,
-  `scopes.push(s); defer scopes.pop();`, which acts on another local. A
-  handle for it is not empty: it carries a reference to `scopes`, which
-  makes it a holder under the reference-field rules, and it needs a type, a
-  producer returning `own` and a release declaration besides. Four
-  declarations for one line.
-* **Pay per kind against pay per site.** An empty guard fits a
-  global-state pair (`let w = gfx::open(…)` returning `own Window`,
-  released by `gfx::close`): the declaration is paid once per kind, and
-  every call site is then correct without writing anything, which is the
-  stronger form for the machine authors of llm_frontier.md §3. `defer` pays
-  a line per site and declares nothing. The library should model what has
-  many sites (pools, windows, files, locks), and `defer` stays for the
-  one-off. The conclusion is `own` producers in the stdlib, not fewer
-  defers in the language.
-* **The vehicle.** The affine release is a `defer` the compiler wrote: it
-  is emitted through `RegisterDefer`, it obeys the `defer` body rules (no
-  yield, no long-distance return), and under design B `cancel` runs the
-  pending defers and the pending releases through the same switch (5.3).
-  Removing `defer` would mean rebuilding it inside the compiler.
-* **Until affine exists.** Section 8 has it wait for demand; until then
-  the claim is the only release text there is.
-
-Two things the overlap gives:
-
-* **The affine release is `errdefer` for handles.** In
-  [scope_exit_cleanup.md §3.6](scope_exit_cleanup.md#36-only-on-failure)'s
-  one example, `let id = nodes.take(…); … return id;` consumes on the
-  success path, and a `return … from` passing through before it releases,
-  with no keyword. The linear form cannot write this: `defer
-  nodes.release(id)` beside `return id` is a double consume, so each
-  failing path releases by hand. For handles, the demand section 8 step 5
-  waits for and the demand `errdefer` waits for are one demand.
-* **Under affine the explicit `defer release(h)` is deleted, not kept.**
-  Beside an early `release(h)` on one path it stays a double consume, since
-  the body names a consumed `h`. The idiom becomes: release early where
-  the program wants to, or write nothing.
-
-On spelling, `let h: own Foo? = init();` is longer than it needs to be. A
-local needs no `?`: held or consumed is a flow fact, and `?` is for fields,
-where emptiness has to be a state at run time (4.6). It needs no
-annotation either, since the type comes from the producer, so
-`let g = lock(m);` is the whole guard (the first question of section 9).
-What needs a rule is the *unnamed* guard, a bare `lock(m);` that drops its
-result. Under the linear rules that is an error already: an `own` value
-died unconsumed. The affine form should keep it an error and require a
-name, rather than release at the end of the statement, which is the
-mistake Rust's `let _ = m.lock()` makes: the guard is gone before the code
-it was meant to cover.
-
-## 5. Coroutines
-
-### 5.1 R5 restated
-
-coroutines.md gives two reasons for R5 (no `defer` in scope at a yield):
-the block's exit "would now be in a later resume, from a different
-resumer", and (§4.10) a frame may be abandoned, in which case the exit never
-comes. The first is not a problem once a frame's locals are hoisted: a
-`defer` body that names a local keeps it live across the yield (R3), so it
-is reloaded in whichever resume reaches the exit, and which thread or loop
-that is does not matter, because the body names only the frame's fields and
-things outside the frame (R4). The second reason is the real one, and it
-has two halves: a suspended frame may be **dropped**, so the exit may never
-happen, and it may be **copied**, so the exit may happen twice. `defer` is
-the only construct in Goose whose meaning depends on both never happening,
-and a frame is the only value in Goose for which both can happen to code
-that has started running.
-
-Stated this way, the fix is not a flag per `defer` (coroutines.md §9), which
-would make the normal exit run the right bodies but does nothing for a frame
-nobody resumes. The fix is a frame that can be neither dropped nor copied,
-and that is what an `own` value is. Two designs follow, one that keeps
-frames out of the `own` world and one that lets them in.
-
-### 5.2 Design A: `own` joins R1
-
-R1 says no nonfixed local may be in scope at a suspension point, because a
-suspended frame cannot own a data stack. Add: no `own` local may be in scope
-at one, because a suspended frame cannot discharge an obligation. The fix
-the error names is the fix §7.8 names for growable data: own it outside.
+A pool is a root struct of the library, and its fields are ordinary fields.
+This compiles, and gives one slot to two holders:
 
 ```goose
-struct Conn { fd: i64, inbuf: u8[..4096], scratch: own u8[:] }   // the run is the connection's
+import slot_pool;
+struct Node { v: i64 }
+var pool = slot_pool<Node> {};
 
-coro fn serve(c: Conn&) resume Event {
-    loop {
-        guard fill(c) else { return; }
-        {
-            let s = bytes.take_slice(need);          // own u8[:], held
-            parse_into(c.inbuf[..], s);
-            replace(c.scratch, s) |> bytes.release;  // consumed before the yield below
-        }
-        guard flush(c) else { return; }              // yields inside
-    }
-}
-
-// The loop frees the connection; the pool's finalizer block is checked to
-// consume everything a Conn owns, so the frame never has to.
-guard suspended else {
-    conns.release(conns.handle_of(tasks[i].c)) { bytes.release(take(it.scratch)); }
-    tasks.free(i);
-    continue;
+fn main() {
+    let h = pool.take(Node { v: 1 });
+    pool.free_slots.push(0);            // frees the slot that h holds
+    let other = pool.take(Node { v: 2 });
+    print(h.v);                         // 2
+    pool.release(h);
+    pool.release(other);
 }
 ```
 
-(Syntax placeholders throughout; `|>` is a stand-in for passing the
-`replace` result to `release`.) Frames stay plain: copyable, droppable,
-flat when their fields are, serializable, exactly as coroutines.md §4.9
-and §4.10 describe. What changes: one item in R1, and the guarantee that
-every resource a coroutine uses is owned either by a local of one resume
-segment, which 4.4 discharges, or by an `own` field of a pool element,
-which the pool's finalizer discharges when the loop frees it. A leak is then
-only possible where the loop forgets the element, and that is one `free`
-in one function, which is where coroutines.md's convention already puts it.
+So what a linear handle guarantees today is "exactly once, unless code outside
+the pool writes its fields", which is not a condition that a reader should
+have to check. It came with moving the pools from the compiler into a library.
 
-What A gives up: a resource acquired before a yield and released after one
-must pass through a field between them, even a scratch run used only by the
-one coroutine. This is the discipline the language already asks for
-growable locals across a yield and across a cycle call, and the server
-shape wants it anyway (the kernel writes into the connection's buffer while
-the frame is suspended). `defer` stays out of coroutines at yields.
+Closing it takes something the language does not have: a way to say that a
+struct's fields are written only by the functions declared with the struct, or
+only by `trusted` ones. What such a rule has to allow and refuse:
 
-### 5.3 Design B: own frames and `cancel`
+* **Reading stays open.** `u32 in pool.items` names a field, `index_of` is
+  called on it, and programs read `items.len`.
+* **The elements stay writable.** A program writes `pool.items[i].v`, and
+  [35_coro_server](../../samples/35_coro_server.goose) resumes the coroutine
+  in `frames.items[slot]`. The rule is about the array (what is pushed, popped,
+  cleared, assigned whole) and not about what is in it.
+* **A writable reference to a closed field is a write.** Otherwise
+  `let f .= pool.free_slots; f.push(0);` is the same hole.
 
-Let an `own` local cross a yield, and let a `defer` be in scope at one,
-under one rule: **at a yield, every `own` local in scope is claimed by a
-pending `defer`** (4.3 item 5). Then:
+What the syntax is, and whether the unit is the functions declared in the
+struct's file, those of its namespace, or `trusted` ones, is open. Pools are
+not the only library structs that need it
+([root_structs.md](root_structs.md), protecting a library's bookkeeping),
+and a coroutine's frame is another thing whose contents its owner should not
+write.
 
-* **The frame type is `own`** whenever any yield of the body has a `defer`
-  or an `own` local in scope. A frame with neither is plain, as today. So a
-  generator or a patrol pays nothing; a coroutine that holds a resource
-  across a wait is a resource itself, which is what it is.
-* **`cancel(f)`** is a second builtin beside `resume`, and the frame's
-  consumer. The compiler generates it per `own` frame type as the sibling of
-  the resume function: a `switch` on the tag whose arm for yield *k* reloads
-  the hoisted locals the pending bodies name and runs the `defer` bodies
-  pending at yield *k*, latest first, as the normal exit of their blocks
-  would (`EmitDeferBody`), then marks the frame finished. The set of pending
-  defers at each yield is static (the scopes open at the yield), so no flag
-  is stored: the tag coroutines.md already keeps is the flag its §9 asked
-  for. On an unstarted or finished frame, `cancel` is a tag compare and
-  nothing else. Because every `own` local in scope at a yield is claimed by
-  a pending `defer`, running the pending defers releases every resource the
-  frame holds, and the compiler never needs to know how to release anything
-  itself; `cancel` runs code the program wrote, where the program wrote it.
-* **Copying is rejected** at the sites of section 3, since the frame type
-  is `own`: a fork would run the defers twice. **Dropping is rejected** by
-  the flow rules: a local `own` frame must be cancelled on every exit
-  (`var task = serve { c }; defer cancel(task);` is the idiom; `resume` is
-  a borrow and `cancel` the consume, idempotent on a finished frame), and an
-  `own` frame in a pool is consumed by the pool's finalizer block, which the
-  checker requires to `cancel(it)`.
-* **`own` parameters are not allowed on a `coro fn`** in this form: an
-  unstarted frame (tag 0) has run no `defer`, so nothing could claim them.
-  A coroutine borrows its connection (`c: Conn&`) and the task element owns
-  it, as in A.
-* A `defer` body still may not yield (R7) or use long-distance returns, so
-  `cancel` is straight-line code, and it runs on the thread of whoever
-  calls it, as `resume` does.
+This comes before the other additions here. They all build on the claim that
+a slot is freed only by a release, and the rule of section 7 cannot be sound
+without it.
 
-B is A plus three things: the frame type's own-ness derived from its
-yields, the `cancel` emitter, and the relaxation of R5 to "a `defer` in
-scope at a yield makes the frame `own`". What it buys is that cleanup can be
-written inside the coroutine, next to the acquisition, and is guaranteed to
-run exactly once, on the normal exit or on cancellation, whichever comes:
+## 3. Handles that name their pool
+
+A handle in a variable is known to come from a pool, and `release` needs no
+check that it goes back to the same one. A handle that is stored in a field of
+type `linear T?` is a pointer, and its type does not say which pool. Where it
+is taken out of a table, nothing else says it either, and `release` checks as
+the program runs that it is a slot of this pool: a subtraction, a remainder
+and a compare. A handle of another pool aborts there. A linear relative link,
+`linear Node&<u32 in nodes.items>?`, has neither the check nor the abort,
+because its type names the pool. It is four bytes, and is loaded by adding the
+pool's base.
+
+What is missing is the combination, a pointer whose type names its pool:
 
 ```goose
-coro fn serve(c: Conn&) resume Event {
+// Not Goose today.
+struct Task { node: linear Node& in nodes.items? }
+```
+
+It is eight bytes and needs no base to add. The checker would tie it to the
+array as it ties a relative link: storing into the field requires a reference
+that is known to lead into `nodes.items`, and reading it gives one. For a
+global pool nothing else is needed. For a local pool it depends on whether a
+type can name a local array, which
+[local_index_types.md](local_index_types.md) discusses for index types.
+
+The check is cheap, and it exists only where a handle went through a pointer
+field. So this waits until the check shows in a benchmark, or the abort
+surprises somebody, or an affine release needs to know the pool (section 6.2).
+
+## 4. Pools that are locals
+
+Three things work for a global pool and not for a local one:
+
+* No type can name a local pool, so handles stored in fields are pointers with
+  the check of section 3.
+* A local pool whose elements hold linear values must end by `release_all`,
+  even where every slot was released. What the compiler checks at the end of
+  the scope is that the array `items` is empty. It does not know that the
+  pool has a list of free slots, and that a slot in it holds nothing.
+* A pool whose elements hold slots of the same pool, such as a tree of nodes
+  with `linear Node?` children, cannot shrink
+  ([§5.1](../goose_spec.md#51-grow-only-)), so it cannot call `release_all`,
+  and cannot be a local at all.
+
+The first is the root of the matter, and has nothing to do with `linear`. The
+second could be solved in the library if a struct could say how it ends, and
+the third with it. No design for that exists. Global pools have been enough
+for the samples and fixtures so far, and a worker's globals are its own, so
+this matters only to a function that wants a pool of its own.
+
+## 5. Coroutines that hold something across a wait
+
+### 5.1 Why a frame holds no linear value
+
+At a `yield`, no linear value may be held and no `defer` may be pending
+([§7.16](../goose_spec.md#716-coro-fn-coroutines-experimental)). A suspended
+frame is a plain value. It may be dropped, and then the end of the block that
+would release the value never comes. It may be copied, and then it comes twice.
+
+So what a coroutine needs across a wait is parked outside it, in a linear
+field of a pool element:
+
+```goose
+struct Conn { fd: i64, need: i64, scratch: linear u8[:] }
+
+var bytes = slice_pool<u8> {};
+var conns = slot_pool<Conn> {};
+
+coro fn serve(c: Conn&<u32 in conns.items>) yield Wait resume Event {
     loop {
-        guard fill(c) else { return; }
-        let s = bytes.take_slice(need);
-        defer bytes.release(s);                      // claims s: runs at the block's exit, or at cancel
-        parse_into(c.inbuf[..], s);
-        guard flush(c) else { return; }              // yields inside; s is held, and claimed
+        bytes.release(replace(c.scratch, bytes.take_slice(c.need)));
+        c.scratch[0] = 'x';
+        let ev = yield (Wait.Writable { fd: c.fd }) as (Ready, Hangup);
+        bytes.release(take(c.scratch));
+        if ev == Event.Hangup { return; }
     }
 }
 
-// The loop: hangup or shutdown cancels the task, which releases whatever
-// its body holds at the point it is suspended; then both slots go back.
-guard suspended else {
-    tasks.release(tasks.handle_of(i)) { cancel(it); }
-    conns.release(conns.handle_of(c)) { bytes.release(take(it.scratch)); }
-    continue;
+// Ends a connection, whether its coroutine has finished or not.
+fn close(c: linear Conn&) {
+    conns.release(c) { bytes.release(take(it.scratch)); };
 }
 ```
 
-The first reader of that frame's generated C sees a `serve_resume` and a
-`serve_cancel`, each a `switch` over the same tag, and recognizes both.
+The release block has to empty `scratch`, so a run that the coroutine parked
+there is given back whether it was suspended or not. What is left to forget is
+the connection itself. If the loop's table holds the connection's handle, as in
+`test/coroutines/coro_task_table.goose`, an entry cannot
+be dropped without releasing it.
 
-### 5.4 What B would change in coroutines.md
+What this costs is that a resource which only the coroutine uses still needs a
+field in a struct outside it, and has to be exchanged there with `replace` and
+`take`, since after a yield nothing is known about what the field holds. It is
+the discipline that growable data follows across a yield as well.
 
-* **R5** would become: a `defer` in scope at a yield, or an `own` local in scope
-  at one, makes the frame type `own`; an `own` local in scope at a yield
-  must be claimed by a `defer` written before it. Under A alone, R5 stands
-  and R1 gains `own`.
-* **§4.9 (copying, flatness)** holds for plain frames and is replaced, for
-  `own` frames, by section 3's rejections: no fork, no `pop` by value, no
-  queue, no image. An `own` frame type is still fixed-size and still laid
-  out as §4.12 says.
-* **§4.10 (abandonment)** holds for plain frames; an `own` frame is
-  abandoned only through `cancel`, which is the point.
-* **§4.3** gains `cancel(f)`; **§4.12** gains the cancel function's lowering;
-  **§8 step 4** gains its emission (a second switch over the same labels'
-  pending defers) and **step 5** the tests: cancel at each yield, cancel of a
-  finished frame, a copy of an `own` frame rejected, a frame in a pool freed
-  without `cancel` rejected.
-* **§4.1**: a `coro fn` has no `own` parameters (5.3).
+### 5.2 Linear frames and `cancel`
 
-Nothing in §4.4 (calling a coroutine from a coroutine) changes: a called
-coroutine's locals and defers are spliced into the caller's segments and
-tags, so a `defer` in the callee pending at the caller's yield *k* is simply
-among the bodies `cancel` runs for *k*.
+The alternative is a frame that is itself linear. Two rules make it one:
 
-### 5.5 The server, both ways
+* **At a yield, a `defer` may be pending, and a linear local may be held if a
+  pending `defer` claims it.** A coroutine that has such a yield has a linear
+  frame. A coroutine without one has a plain frame, as today, and pays
+  nothing.
+* **`cancel(f)` consumes a linear frame.** The compiler generates it for each
+  such frame type, beside the resume function: a switch over the same tag,
+  whose branch for a yield loads the locals that the pending `defer` bodies
+  name, and runs those bodies, the latest first, as the end of their blocks
+  would. Which bodies are pending at a yield is known when the program is
+  compiled, so nothing has to be stored for it. On a frame that has not
+  started, or has finished, there is nothing to run. A `resume` borrows the
+  frame.
 
-| | Design A | Design B |
+Because every linear local at a yield is claimed by a pending `defer`, running
+those bodies releases everything that the frame holds. `cancel` never has to
+know how something is released. It runs code that the program wrote, where
+the program wrote it.
+
+The rest follows from the frame being linear. A copy is refused, so the bodies
+do not run twice. A frame that is dropped is refused, so they do not run less
+than once. Then the cleanup can be written in the coroutine, next to what it
+cleans up:
+
+```goose
+// A sketch: this is refused today, and there is no cancel.
+coro fn serve(c: Conn&<u32 in conns.items>) yield Wait resume Event {
+    loop {
+        let scratch = bytes.take_slice(c.need);
+        defer bytes.release(scratch);  // at the end of the block, or in cancel
+        scratch[0] = 'x';
+        let ev = yield (Wait.Writable { fd: c.fd }) as (Ready, Hangup);
+        if ev == Event.Hangup { return; }
+    }
+}
+
+// Ends a task, whether its coroutine has finished or not.
+fn end_task(f: linear serve&) {
+    frames.release(f) { cancel(it); };
+}
+```
+
+A coroutine still has no linear parameters: a frame that has not started has
+run no `defer`, so nothing could claim them. It borrows its connection, and the
+task holds the connection's handle, as in the fixture above. A `defer` body
+still does not yield and does not leave by a long-distance return, so `cancel`
+runs straight through, on the thread that calls it.
+
+### 5.3 The two forms side by side
+
+| | What is held is parked outside (today) | Linear frames |
 |---|---|---|
-| where a connection's resources live | `own` fields of the pool element | the same, or `own` locals claimed by `defer` inside the body |
-| who releases on hangup | the loop, through the pool's finalizer block | `cancel`, then the pool's finalizer block |
-| frame type | plain | plain unless the body holds a resource or a `defer` across a yield |
-| frames through queues, in images | yes | plain ones yes; `own` ones no |
-| `defer` in a coroutine | not at a yield | anywhere; claims what it releases |
-| what the compiler generates | nothing new | one `cancel` function per `own` frame type |
-| rules changed in coroutines.md | one line in R1 | R1, R5, 4.9, 4.10 conditional; `cancel` added |
-| the forgotten-release failure | the loop forgets `conns.release` (one site) | the same site, or a cancel the finalizer check forces |
+| where a resource lives across a wait | a linear field of a pool element | the same, or a local that a `defer` claims |
+| who releases it when a task is abandoned | the block of the element's `release` | `cancel` |
+| the frame | plain: may be dropped, copied, queued, written by `to_bytes` | linear, and none of these, if the body holds something at a yield |
+| `defer` in a coroutine | not pending at a yield | anywhere |
+| what the compiler generates | nothing | a `cancel` for each linear frame type |
 
-A is a subset of B: a program written under A is a valid B program with
-plain frames. So A can ship with the coroutine v1 and B can follow when a
-body wants to hold a resource across a wait, with no change to code written
-in between.
+Every program that is written the first way remains valid under the second. So
+nothing is lost by waiting until bodies that want to hold a resource across a
+wait are common, and the field discipline is what is in their way.
 
-### 5.6 Prior art specific to frames
+### 5.4 What is not worked out
 
-* **C++** destroys a suspended coroutine explicitly through
+* **Where it is declared that a frame is linear.** The rule above derives it
+  from the body. [coroutines.md](coroutines.md) (judging a frame by its
+  header) proposes that everything the checker asks of a frame type follows
+  from the header, because a fact that depends on the body makes the compiler
+  check the body wherever the type is first used. Under that rule a linear
+  frame has to be marked in the header, and the body checked against it.
+* **Called coroutines.** A call of a coroutine keeps the callee's frame in the
+  caller's, with a tag of its own. If the callee's frame is linear, so is the
+  caller's, and the caller's `cancel` at that yield has to cancel the callee
+  first and then run its own pending bodies.
+* **Recursion.** `cancel` runs code from the body, so a coroutine that cancels
+  a frame of its own type, directly or through what it calls, has to be
+  refused as one that resumes it is. That also makes cancelling a frame whose
+  body is running a compile error.
+* **The block of a pool's `release`.** It is complete today when every linear
+  field of the element is known to be empty. A frame has no empty value and
+  its fields have no names, so `cancel(it)` has to count as emptying it.
+* **A finished frame.** It holds nothing, but its type is still linear, so it
+  has to be cancelled nonetheless. A `defer cancel(task);` after the literal
+  that makes the frame covers it. Whether that is a nuisance in practice is not
+  known.
+
+### 5.5 How it would be built and tested
+
+It is the one addition here that generates code: a function per linear frame
+type, whose branches emit the pending `defer` bodies as an exit does today. The
+rest is in the checker: the frame's class, the rule at a yield, and `cancel`
+as a consumer.
+
+The tests are a `cancel` at each yield of a body with nested blocks, of a
+frame that has not started, and of one that has finished; a called coroutine
+that holds something; and the refusals: a copy, a drop, a queue message, a
+release without `cancel`, a linear local at a yield that no `defer` claims. A
+program that takes and releases at random and cancels at random points,
+counting what is out at the end, would test the generated function as a whole.
+
+### 5.6 Prior art
+
+* **C++** destroys a suspended coroutine through
   `coroutine_handle::destroy()`, which runs the destructors of the variables
-  live at the suspension point ([cpp-destroy], [oldnewthing-cleanup]). B's
-  `cancel` is that operation with `defer` bodies in the place of destructors,
-  and the handle's non-copyability in the place of the frame's.
-* **Zig's first async design** destroyed a frame at a suspend point by
-  running the `defer` and `errdefer` expressions in scope ([zig-1261]), and
-  documented that every suspend point is a point at which the coroutine may
-  be destroyed; the feature was later removed with the rest of that design
-  ([coroutines.md §3.6](coroutines.md#36-zig-twice)). Its frames were
-  droppable, so the running of those defers depended on the owner
-  remembering to destroy, which is the gap own-ness closes.
-* **Rust** lets any future be dropped or leaked without being polled to
-  completion. Its consequences are the cancellation-safety hazards
-  coroutines.md §3.2 cites, and the scoped-task trilemma: a borrowing
-  concurrency API cannot rely on a destructor to join its children, because
-  any value can be leaked, so it must be lexically scoped; linear types
-  would change that but are judged too costly to retrofit ([boats-trilemma]).
-  "Linearity and Control" makes the same argument for async scopes
-  ([wuyts-linearity]), and "Asynchronous clean-up" treats linear types as
-  needing an async cancellation path and a `do … final` construct as
-  prerequisites ([boats-cleanup]). Goose has no compatibility to keep:
-  coroutines do not exist yet, and B decides frame linearity before any
-  code holds a frame.
-* **OCaml 5** makes continuations one-shot at run time ("resumed either
-  with a `continue` or `discontinue` exactly once", `Continuation_already_resumed`)
-  and admits that "there is no check to ensure that the continuations are
-  resumed at least once", so an unresumed one leaks "any resources that the
-  suspended computation may hold" ([ocaml-effects]). That is the affine
-  half enforced dynamically and the linear half not enforced at all; B
-  enforces both statically.
-* **Kotlin and Python** run `finally` blocks on cancellation by delivering
-  an exception at the suspension point; Python's `close()` is also called
-  from the garbage collector, which is why its timing is unpredictable
-  ([coroutines.md §3.4, §3.7](coroutines.md#34-kotlin)). B's cancellation is
-  a call the owner makes, and the owner is known because the frame is
-  non-copyable.
+  that are live where it is suspended
+  ([cppreference][cpp-destroy], [Chen][oldnewthing-cleanup]). `cancel` is that
+  operation with `defer` bodies in place of destructors.
+* **Zig's** first design for coroutines cancelled a frame by running the
+  `defer` and `errdefer` expressions in scope at the suspension
+  ([issue 1261][zig-1261]). Its frames could be dropped, so whether they ran
+  depended on the owner. A linear frame closes that.
+* **Rust** lets a future be dropped or leaked at any point. So a concurrency
+  API that borrows cannot rely on a destructor to wait for its children
+  ([The Scoped Task Trilemma][boats-trilemma]). Linear types would change that
+  and are judged too costly to add to Rust now, and proposals for asynchronous
+  cleanup name them as something to build on
+  ([Linearity and Control][wuyts-linearity],
+  [Asynchronous clean-up][boats-cleanup]).
+* **OCaml 5** requires that a continuation is resumed or discontinued exactly
+  once, checks at run time that it is not done twice, and does not check that
+  it is done at all, so that an abandoned one leaks what it holds
+  ([manual][ocaml-effects]).
 
-## 6. Where the compiler changes, and where it does not
+## 6. Handles the compiler releases (affine values)
 
-For the linear design with A, then B:
+### 6.1 What the linear rules refuse
 
-| Area | Change | Size, anchored on what exists |
-|---|---|---|
-| lexer, parser, AST, clone, dump, LSP, tree-sitter, reference appendix A | the `own` qualifier on types, `take`/`replace`/`cancel` as builtins | as `const` and `defer` were: parser 45 lines for `defer` |
-| type predicates | `NonCopyable(t)` with a reason, replacing the bare `HasRelRefT` test at the sites of section 3; `IsFlat`, `ImageSafe` | the 8 + 10 sites change a call and a message; two one-line additions |
-| flow | a held/consumed bit in `FlowState`, joined in `JoinFlow` with the agreement rule, checked at exits with the definite-assignment exit logic; path emptiness facts for `take` | the largest new piece: `defer`'s flow work was 196 lines in `typecheck_flow.h`; Austral's whole checker is reported at 600 lines |
-| consuming positions | `own` parameters at call sites, `return`, `own` fields in literals, `let` moves, `defer` claims, the trusted end, extern parameters | a case each where arguments, returns and literals are checked today |
-| `return … from` | one query of `FnSpec::needs` at calls while an unclaimed `own` is held | reuses `CheckDefers`'s flag |
-| coroutines, A | `own` in R1's class test | one line, in the `CycleCallTemps` reuse step 3 of coroutines.md §8 plans |
-| coroutines, B | frame own-ness from the yields' scopes; a `cancel` function per `own` frame type: a `switch` over tags, each arm the pending defers via `EmitDeferBody` | the one codegen change in the whole design; bounded by the number of `own` frame types |
-| stdlib | `take`/`release`/`handle_of` on `slot_pool` and `slice_pool` beside the existing operations, with the finalizer-block form of `release` | tens of lines of Goose |
-| spec | a section beside §9.5 (writability) for the qualifier and the flow rules; pool additions in §5.4's successor; coroutines' R1/R5 | comparable to §5.2 |
-| codegen of copies, assignments, exits, returns; optimizer; runtime; JIT; Wasm; threads; serialization | nothing, apart from the length compare at the scope exit of a local array of `own`-holding elements (4.6) | the invariants of section 2 hold by construction |
+Two shapes that are natural to write are errors.
 
-The last row is the answer to the question this note was asked. The sites
-that must know about `own` are the checker's copy sites (already
-enumerated), its flow state (one bit), its exit logic (one query) and, for
-B, one generated function per `own` frame type. Everything that makes
-Goose's values plain stays as it is, because an accepted program never asks
-it to do anything new.
+**An early release beside a `defer`.** The `defer` has claimed `h`, so the
+early release is a second one:
 
-## 7. Directions, side by side
+```goose
+fn f(early: bool) {
+    let h = nodes.take(Node { v: 1 });
+    defer nodes.release(h);
+    if early {
+        nodes.release(h);         // error: h is consumed here and by the defer
+        return;
+    }
+    print(h.v);
+}
+```
 
-| Direction | What it is | Guarantees | What it rejects that compiles today | Compiler | Runtime |
-|---|---|---|---|---|---|
-| 0. Status quo plus `gen_pool` | generations in a library; finalizers and scoped allocations as scope_exit_cleanup.md recommends | stale reads and double frees abort; leaks reported in debug | nothing | none | a generation compare per lookup |
-| 1. Linear `own`, design A | sections 3, 4 (linear), 5.2 | a handle in the `own` world is released exactly once; a pool element's fields are released at its free; a coroutine holds nothing across a yield | `own` in a plain global; a bulk removal of `own`-holding elements without a finalizer block; early release plus `defer` on one handle; `own` through queues and images; `own` across a yield | checker and front end, as section 6 | none |
-| 2. Direction 1 plus design B | 5.3 | plus: cleanup written inside a coroutine runs exactly once, on exit or cancel; `own` frames cannot be forked or forgotten | plus: copying or queuing a frame that holds a resource | plus one emitted function per `own` frame type | none |
-| 3. Affine release | 4.5 on top of 1 or 2 | the same guarantees with the compiler writing the release the program omitted | as 1, less the early-release restriction: a handle released on one path is released at the exit on the others (4.9) | a release declaration per handle kind; emission through the `defer` path | none |
-| 4. Destructor types | scope_exit_cleanup.md §3.2 | release on every death, in every container | nothing | §4.7's list | walks at container death |
+Usually the early release can be left out, or the block that holds `h` made
+smaller. Where the point is to release before a long wait or a large
+computation, the program writes the release on each path instead of the
+`defer`.
 
-Dependencies: 1 needs nothing (the pools are in the stdlib; `defer` exists);
-2 needs 1 and the coroutine v1; 3 needs 1; 4 stays rejected. 4.8's
-release-is-a-shrink is an increment on 1 with no dependents.
+**A function that builds and may fail.** `make` returns the handle where all
+goes well. `check` may leave through it with a
+[`return … from`](../goose_spec.md#79-return--from-long-distance-return):
 
-## 8. Recommendation and order
+```goose
+fn check(v: i64) { if v < 0 { return false from build; } }
 
-`own` is a decision of its own. coroutines.md is the coroutine design of
-record and stands without it: R5 and §4.10 are consistent on their own
-terms, the loop's convention plus `gen_pool`'s debug report is the leak
-story in that case, and nothing in this note is a precondition for
-building it. If `own` is adopted, it is built first and the coroutine
-design is built on top of it, with design A as one line in R1 and design B
-as the later relaxation; if it is declined, coroutines go ahead as written.
-The order below is for the first case.
+fn make(v: i64) -> linear Node& {
+    let h = nodes.take(Node { v: v });
+    check(v);                         // error: h is still held at this return
+    h
+}
+```
 
-1. **Decide the vocabulary, build nothing yet.** Write into the spec's
-   TODO list that ownership in Goose, if it comes, is an obligation on
-   handles and never a release of memory: `own` as a qualifier, linear with
-   `defer` claims, pools and finalizer-block removals as the only ways an
-   element dies, no destructor on plain data. This costs a paragraph, and
-   it follows llm_frontier.md §5.5's lesson to decide before `i64` handles
-   are everywhere in user code.
-2. **Ship `gen_pool` first**, as llm_frontier.md §7 step 2 says. It costs
-   nothing to write and it produces the evidence this note cannot: whether
-   leaks and double frees in real pool code are frequent enough to pay for a
-   checker feature.
-3. **If they are, build direction 1**: the qualifier at the section 3
-   sites, the flow bit, the trusted end, `take`/`replace`, the pool
-   operations and array removals with the finalizer block, two predicate
-   lines, the spec section. Rewrite `26_file_tree`'s `release` and the LRU
-   benchmark's eviction on it as the acceptance test, and measure that the
-   generated C for both is unchanged apart from the finalizer calls the
-   program wrote. Design A's rule goes into R1 at the same time, whether
-   coroutines are specified by then or not.
-4. **Design B when a coroutine body wants to hold a resource across a
-   wait** and A's field discipline is what stops it: the `cancel` emitter
-   and the rule changes of 5.4, on top of direction 1 and the coroutine v1,
-   never instead of either. The server benchmark of coroutines.md §8 step 2
-   is where that want would first show.
-5. **Affine release (direction 3) and release-is-a-shrink (4.8)**: wait for
-   demand, as `errdefer` waits; for handles the two demands are one (4.9).
+A `defer nodes.release(h)` answers the error, and makes `return h` the second
+consumer. The program has to do what can fail before the `take`, or catch the
+failure inside `make`. What is wanted is a release only where the function is
+left without returning `h`. [scope_exit_cleanup.md](scope_exit_cleanup.md)
+(cleanup only on failure) discusses a statement for that, Zig's `errdefer`. The
+two answer the same need, so at most one of them should be built.
 
-## 9. Open questions
+### 6.2 The design
 
-* **Spelling.** `own` as a type qualifier reads well in signatures and
-  fields (`entries: own Link[:]`, `fn release(h: own Node&)`); whether a
-  local needs it (`let h = p.take(v)` can take its type from the producer)
-  or should repeat it for the reader.
-* **The trusted end.** A stdlib-only builtin, an `extern fn` rule, or a
-  `trusted` marker on a function whose `own` parameters end there. The last
-  reads best and is the easiest to audit (`grep trusted`).
-* **Field emptiness as a flow fact.** The finalizer completeness check of
-  4.6 needs "`it.buf` is empty here" to survive from the block into the
-  library function; the path-keyed facts the flow state keeps for kills
-  look sufficient, but this is the one piece of 4.6 that should be
-  prototyped before the design is written into the spec.
-* **Owned relative links** (`own Node&<u32 in nodes.items>` stored in a run
-  of children): §5.4 defers them and so does this note. The finalizer block
-  of the parent would have to consume each link, which is a loop over a run
-  of `own` values: the finalizer-block form of 4.6 applied to `free_slice`.
-* **Cancel while running.** `cancel` on a frame whose body is executing
-  (through an alias, from inside a `defer`) is the re-entry case of
-  coroutines.md §4.10, a logic error with a debug-build abort; whether the
-  `own` rules can make it a compile error (a borrow of the frame live across
-  its own `resume`) is worth a look, since the frame is a variable and the
-  rules of 4.8 already track borrows of handles.
-* **What `result(f)` means for an `own` frame** that finished: the frame
-  holds nothing, but its type is still `own`; `cancel` is a no-op and still
-  required. Whether a finished frame should decay to plain is a question of
-  how much the idiom `defer cancel(task)` irritates in practice.
-* **Linear pools in the sense of §5.4** ("a pool declared linear turns the
-  implicit free into an error") disappear under this design, since every
-  pool is linear; the question becomes whether any pool wants the affine
-  release of direction 3.
+An *affine* handle is consumed at most once. Where a path ends and the handle
+is still held, the compiler releases it. Both shapes above are then accepted:
+the early release consumes `h` on its path, and the others release it at the
+end; `make` returns `h` on one path and releases it where `check` leaves.
 
-## 10. Implementation status
+What it takes:
 
-The linear form of section 4 is implemented on the `rfc-ownership` branch
-(November 2026), to gain experience with it: `linear` and `trusted fn`, the
-flow rules of 4.4, `take` and `replace`, the finalizer check of 4.6, arrays
-of `linear`-holding elements with the scope-exit compare, linear operations on
-both pools, linear relative links, and a sample
-([33_linear_handles](../../samples/33_linear_handles.goose)). The rules as
-built are in [reference §14](../reference.md#linear-handles) and
-[spec §5.5](../goose_spec.md#55-linear-handles-experimental). Not built: the
-affine form (4.5), release as a shrink (4.8), `clear_all`, `handle_of`, and
-all of section 5. What the build leaves open, and in which order to take it
-up, is [10.1](#101-what-is-left-open).
+* **A function to call.** The compiler has to know that a slot of a
+  `slot_pool` is released by `release`. That is a declaration on the producer
+  or on the kind of handle, once per pool type and once per kind of handle from
+  C:
 
-Where the implementation departs from sections 4 and 6:
+  ```goose
+  // A sketch: neither the qualifier nor the clause exists.
+  fn take<T>(pool: slot_pool<T>&, value: T) -> affine T& released by release;
+  ```
 
-* **Borrowing is by type.** 4.2 lists the uses that borrow. As built, any
-  use of a `linear` value at a destination whose type holds no `linear` value
-  reads it as its plain type, and a destination whose type does hold one
-  consumes it. An untyped parameter therefore borrows. This is what makes a
-  `linear u64` handle from C usable at all.
-* **A move is written.** A destination with no type written takes over only
-  a value that nothing holds yet: `let h = pool.take(v)`. Where a variable
-  holds the value, `let m = h;` and a function with an inferred result
-  returning `h` are errors that name the spellings: `let m: linear T& = h`
-  moves, `let m .= h` borrows, `copy(h)` copies the pointee. Having the
-  untyped `let` move where the untyped parameter borrows left two readings
-  of one shape, with nothing at either to tell them apart.
-* **`trusted fn` covers three things, not one.** 4.6 and section 6 speak of
-  the trusted *end* of an obligation. A pool needs its *beginning* as well
-  (a plain `T&` returned as `linear T&`) and the *overwrite* of a slot that
-  held `linear` fields when it is reused. All three are what `trusted fn`
-  permits.
-* **Emptiness is a flow fact of its own.** 4.6 has the kill facts of §9.2
-  carry "this field was taken" from the release block to the trusted end.
-  They cannot: a call of a function value clears them in both directions.
-  Each tracked variable has a bit per `linear` field instead, set by `take`,
-  joined with the flow state, and cleared by any other store of a `linear`
-  value and by a call that may make one. A plain reference carries such
-  bits too, which is what lets `c.buf = pool.resize(take(c.buf), n)` be an
-  assignment.
-* **A known-empty state.** A `linear T?` or `linear T[:]` variable written as
-  `null` or `[]`, emptied by `take`, or found null by a condition, owes
-  nothing. Without it a list could not be walked and freed, and no
-  finalizer block could hand a field to a variable outside it.
-* **Codegen is not untouched.** Section 6's last row has no codegen change
-  beyond the length compare. A struct variable that is moved has its `linear`
-  fields emptied in the generated code, because a reference bound to it
-  earlier would otherwise still read the moved value as live; `take` and
-  `replace` are stores; and the bounds-check eliminator sees all three as
-  writes.
-* **A stored handle forgets its pool.** A `linear T?` field is a pointer; the
-  handle taken out of it is rooted nowhere the checker knows, and the static
-  check behind `free_ref` fails. `release` therefore checks the handle as
-  it runs (`index_of` with a message). `handle_of`, which would make a
-  `linear` handle from any reference or index, was not provided: it is the
-  forge that makes the exactly-once claim false.
-* **The plain operations are closed to elements that hold linear values.**
-  4.6 leaves `free` beside `release`. With both open, `free` of a slot whose
-  element still held a run compiled, and the next `take` overwrote the run's
-  only handle. The pools' plain operations now begin with
-  `const assert !holds_linear<T>`: a query and a statement
-  ([const_for.md 11.3 and 11.7](const_for.md#117-const-assert)) added for
-  this, since a library had no way to refuse an instantiation with a message
-  of its own. A `slice_pool` of such elements is refused outright, where
-  before every operation on one failed somewhere in its body.
-* **Linear relative links are in.** 4.6 and section 9 defer them. They took
-  forty lines, since a link loads as the reference it stands for, and they
-  are how Goose's pool structures link: four bytes, and the type names the
-  pool.
-* **A local pool ends by `release_all`.** 4.6 gives a local pool the compare
-  `free_slots.len == items.len`. The compiler knows arrays, not the
-  library's pool, so the rule is the array's: `items` must be empty, which
-  `release_all` brings about by popping. A pool whose elements hold slots of
-  the same pool cannot shrink (§5.1), so it cannot be a local.
-* **Runs of `linear`-holding elements are rejected**, where a trusted fn would
-  end one: nothing in the text could say each element was emptied.
-* **Arguments are checked from where the call began.** Consuming was the
-  first effect on the flow that a second check of an argument could not
-  repeat unnoticed, and call resolution checks arguments twice. A `let`
-  assigned in a block was the other, and had been rejecting valid programs:
-  `print(id(once() { x = 1; }))`. Every check that is made again now starts
-  from the flow its first began in, and a call's body is checked after its
-  arguments, so whatever linear state coroutines add needs no care of its
-  own there.
-* **Size.** About 1,850 lines of C++ (720 of them the new
-  `typecheck_linear.h`), 90 lines of Goose in the two pools, and 90 error
-  fixtures, against section 6's "the largest new piece: `defer`'s flow work
-  was 196 lines".
+* **The pool to call it on.** For a handle in a variable the checker knows the
+  pool. For one that was stored through a pointer field it does not
+  (section 3), and a release that the compiler writes cannot find it either.
+* **Two places to emit it.** The exits of a block that holds an unconsumed
+  handle, where the call is emitted as a pending `defer` is, and the release
+  of a pool element with an affine field that is still full. A local array of
+  affine handles would be walked at the end of its scope. That would be the
+  one scope exit whose cost depends on how much data there is.
+* **A name.** `linear` means exactly once, so this needs another qualifier.
 
-### 10.1 What is left open
+It makes a call site harder to read than `linear` does, because code runs at an
+exit where the source shows none. This is the only destructor-like
+thing in this document. Unlike a destructor, it belongs to a kind of handle and
+not to plain data, so copying, dropping and moving ordinary values stay as they
+are.
 
-In the order they should be taken up:
+One case should stay an error: a producer whose result is dropped without a
+name, as in `lock(m);`. With a linear result it is one today. If the compiler
+released it there, the guard would be gone at the end of the statement, before
+the code it was meant to cover, which is a known mistake with Rust's
+`let _ = m.lock()`.
 
-* **The pool's bookkeeping is open to every function.** The linear
-  operations, and the `const assert` on the plain ones, leave one way to
-  free a slot that nobody released: `items` and `free_slots` are ordinary
-  fields, and `pool.free_slots.push(0)` compiles anywhere. As built, the
-  guarantee is "exactly once, unless code outside the pool writes its
-  fields", which is not a sentence a checker should need. It is the price of
-  pools having moved from the compiler (`reusable`) into a library, and
-  closing it takes something the language has done without so far: a way to
-  say that a struct's fields are written only by the functions declared
-  with it, or only by `trusted` ones. Reads can stay open, which is all that
-  `in pool.items` types, `index_of` and the samples' `items.len` need. A
-  coroutine frame will ask for the same thing, so this is the first piece
-  of a second version rather than a refinement of this one.
-* **A handle stored as a pointer is checked as the program runs.** A
-  `linear T?` field has no pool in its type, so `release` of a handle read out
-  of one compares it against the pool (a subtraction, a remainder and a
-  compare, in the specializations that need it and no others) and aborts on
-  a handle of another pool. A relative link has neither the check nor the
-  abort, since its type names the pool. The check stays, as the cost of
-  something that did not exist before. Should it show in a benchmark, or the
-  abort surprise, the thing to design is a pointer with the link's static
-  identity: `T& in pool.items`, eight bytes and no base to add, which the
-  checker ties to an array as it ties a relative link.
-* **Locals.** A global pool does three things a local one cannot. A type
-  cannot name a local pool, so its stored handles are pointers, checked as
-  the program runs. Its scope exit knows the array and not the pool, so it
-  ends by `release_all` even where every slot was released. And a pool
-  whose elements hold slots of the same pool cannot shrink (§5.1), so it
-  cannot be a local at all. The first is the root of the three and has
-  nothing to do with `linear`. Global pools are enough for the experience
-  this branch is for; what locals need is to be worked out before the
-  feature leaves it.
+Swift and Mojo have affine values with a linear form on request. Austral has
+linear values alone, without exceptions, which is close to what Goose has.
 
-### 10.2 The name
+This waits for evidence that the two shapes of 6.1 come up often in real code.
 
-Sections 1 to 9 call the qualifier `own`, and it was first built under that
-name. It is spelled `linear` since December 2026, for three reasons:
+### 6.3 What `defer` is still for
 
-* **"Own" promises more than the rule.** The word brings an ownership system
-  with it: a release the compiler writes, and references that are checked
-  against the release. The build has neither. A handle is given back exactly
-  once, and a reference kept past the release reads whatever the slot holds
-  next (§9.4), as it did before. A change proposed against the branch read
-  `own` as the second promise and set out to add it.
-* **Goose has an owner already, and it is not the handle.** The reference
-  calls the root struct or the pool that holds the storage its owner. 4.1
-  says the same from the other side: what a handle carries is a claim, not
-  memory.
-* **The feature is the exception.** Most code keeps its data in growing
-  arrays, some of it needs a pool, and some pools gain from handles that are
-  counted. A term that has to be looked up suits that better than a word
-  that reads as the language's memory model.
+With affine handles, an explicit `defer pool.release(h)` would no longer be
+written. `defer` itself would remain:
 
-`linear` names the rule and nothing more: consumed exactly once, with no copy
-and no drop. It fixes the form as well. The affine form of 4.5, where the
-compiler releases what a path leaves held, is no later stage of a qualifier
-called `linear`; built, it would come under a name of its own.
+* for cleanup that the author of a producer cannot know, since it reads the
+  locals of the scope, such as the `Finally` block of
+  `stdlib/exception.goose`, or
+  `scopes.push(s); defer scopes.pop();`;
+* for what is done in one place, where a line at the call is less than a type,
+  a producer and a release declaration;
+* as the mechanism: the affine release would be a `defer` that the compiler
+  wrote, under the same rules, and would run in `cancel` like one.
+
+## 7. Refusing references to a released slot
+
+```goose
+let h = pool.take(Node { v: 1 });
+let r: Node& = h;
+pool.release(h);
+let other = pool.take(Node { v: 2 });
+print(r.v);                              // 2: the slot's next element
+```
+
+A release could count as a shrink of the slot, for every plain reference that
+was derived from the handle. Such a reference could then not be used after the
+release, nor be stored where it could outlive it. The rules for references into
+grow-shrink arrays ([§5.2](../goose_spec.md#52-grow-shrink-)) have this shape:
+they may be held by variables only, and a shrink is an error while one is still
+used afterwards. The new part is a handle as a root of its own, so that a
+reference derived from it is rooted at the handle, as `&x` is rooted at `x`.
+
+A pull request ([362](https://github.com/aardappel/goose/pull/362), closed)
+tried a cheaper form, a mark on each reference that names the handles it came
+from. Inside one function it caught the direct mistake in every shape that was
+tried. What else two rounds of review found is what a further attempt has to
+answer:
+
+* **Routes the mark did not follow.** A view that was passed to a function
+  beside its handle, one that a callee stored in a struct or a global, one that
+  a one-line getter returned, one of a run whose handle is a field of an
+  element that is still held. Each compiled, and read the next user's bytes.
+  Rooting the reference at the handle would let the existing rules for
+  parameters, stores and calls carry it.
+* **Routes that no such rule can follow.** `bytes.items[..]`, an index and a
+  relative link reach the same storage without the handle. The pool's storage
+  has to be closed first (section 2), and even then indices and links stay.
+* **Valid programs that it refused**: moving a handle into a table while a
+  reference to its slot is in use, and replacing a link in a list. Neither
+  frees anything. The rule belongs on the operations that free a slot, and not
+  on every operation that consumes a handle.
+* **Cost.** Checking programs that use no linear value took 1 to 2% longer,
+  because the mark was on every value whose origin the checker follows.
+
+For a run that is taken and released in one block,
+[scope_exit_cleanup.md](scope_exit_cleanup.md) (scoped pool allocations) has a
+narrower form, which roots the run at the variable that declares it.
+
+It may also be that this is not worth a static rule. A stale read gives a value
+of the right type, which is the bargain that pools make everywhere in Goose.
+What catches it without the checker is a generation: a counter in each slot
+that a handle carries and that each lookup compares. The standard library has
+no such pool today, and one could be written in it.
+
+What the rule could not give is the knowledge that *no* other reference to the
+bytes exists. Reinterpreting them, or handing them to another process, would
+need that ([issue 221](https://github.com/aardappel/goose/issues/221)).
+
+## 8. Places a linear value cannot go
+
+### 8.1 What is refused
+
+| Place | Why it is refused |
+|---|---|
+| a field or a global whose type has no empty value, such as `linear Window` for a struct, or `linear u64` | `take` has nothing to leave behind |
+| an enum's payload | `match` binds a payload by value, and assigning the enum replaces it |
+| an element of a fixed-length array | elements enter and leave one at a time, by `push` and `pop` |
+| a field of a root struct that is not an array | not built |
+| a value of a [dictionary](../stdlib.md#dictionary) | its table is an array in a plain struct, and its code copies values |
+| an element of a `slice_pool` | nothing in the program says that each element of a run was emptied |
+| a queue message, a `thread_spawn` argument, `to_bytes` | the receiver could not release into the sender's pool |
+
+The last is a property of threads, and stays. The others are restrictions of
+what has been built, and could be lifted where a program needs it.
+
+### 8.2 Handles without an empty value
+
+This is the restriction that is met first outside the pools. A handle that
+comes from C, or from a library that numbers its objects, is a small struct or
+an integer. `linear Window?` does not help, since an optional is a reference
+that may be null, and there is no optional struct. So a program can hold its
+window in a local of `main`, but not in its `App` struct and not in a global.
+A growable array of at most one element works, and says something else than
+is meant:
+
+```goose
+struct Window { id: u64 }
+extern fn win_open() -> linear Window;
+extern fn win_close(w: linear Window);
+
+var window: (linear Window)[>..<] = [];
+```
+
+What is needed is a value of the type that holds nothing. For an integer or a
+struct with a generation there usually is one, a zero that the library never
+gives out. Whether the declaration of the type names it, so that `take` leaves
+it and a comparison with it is known to mean empty, or whether Goose gets an
+optional for values, has not been designed.
+
+### 8.3 Runs of handles, and trees
+
+[26_file_tree](../../samples/26_file_tree.goose) is a tree whose nodes are
+slots of one pool, and whose child lists are runs in another. A node's run can
+be a linear field, so releasing a node cannot forget it. The links in the run
+cannot be linear, since a `slice_pool` refuses such elements: ending a run
+would drop what its elements hold. So nothing checks that the children of a
+node are released with it.
+
+The block of `release` could be called for each element of a run, as
+`release_all` calls its block for each element of a pool. Then a node would own
+its children, and the block that releases a node would have to release them.
+What has to be settled is `resize`, which copies a run where it moves it, and
+drops elements where it shrinks one.
+
+### 8.4 A handle from a plain reference
+
+The same sample reaches a node through plain links, and to release one it needs
+a handle. No operation of a pool turns a reference back into one. A general
+`handle_of` was left out of the library, because it can make a second handle to
+a slot that somebody holds, and the exactly-once guarantee would then depend
+on every use of it. A program that needs it writes a `trusted fn` of its own,
+and vouches for it there.
+
+An operation of `slot_pool` that checks what can be checked, that the
+reference leads to a slot of this pool and that the slot is not free, would be
+safer than each program's own. The second check needs to know which slots are
+free, which `slot_pool` does not record per slot. And it cannot tell that
+nobody holds a handle already. If section 8.3 is built, trees may not need it.
+
+### 8.5 Dictionaries, and removing many elements
+
+A dictionary of linear values needs operations that move values in and out,
+in place of copying them. That is library work, once its table may hold them.
+
+Removing many elements of an array at once (`clear`, `pop_n`, a shrinking
+`resize`) is refused, since it would drop what they hold. A loop of pops
+replaces it, and can be written once as a function:
+
+```goose
+fn drain<T, F>(xs: T[>..<]&) { while xs.len > 0 { F(xs.pop()); } }
+
+drain(sessions) { s: linear Conn& => conns.release(s); };
+```
+
+The type on the block's parameter is needed where the elements are handles, as
+an untyped parameter borrows. The standard library has no such function.
+
+## 9. Handles outside the pools
+
+The two pools are the only producers of linear values in the standard library.
+Its other modules return handles that a program can forget to give back:
+buffers and textures of `gfx`, the worlds, bodies and shapes of `physics`, the
+contexts of `ui`. They are ordinary structs with a generation, so that a use
+after the release is reported, and a missing release is not.
+
+A producer that returns a linear value is worth its declarations for what has
+many call sites, such as pools, windows, files and locks. For what is opened
+once, a `defer` at the call is enough.
+[scope_exit_cleanup.md](scope_exit_cleanup.md) (handles that say they are
+owned) discusses which modules would gain. These handles are kept in fields,
+elements and globals, so section 8.2 comes first: a mesh cannot hold a
+`linear Buffer` today.
+
+## 10. Order
+
+1. Closing the pools' fields (section 2). The guarantee has an exception until
+   then, and it is useful without the rest.
+2. Empty values for handles that are structs or integers (section 8.2), if
+   `linear` is to be used for more than pools.
+3. Linear frames (section 5), when programs want to hold a resource across a
+   wait and the fields are in their way. The server benchmark in
+   [coroutines.md](coroutines.md) (the library on top) is where that would
+   show first. If frames are to be judged by their header, that comes before.
+4. Affine handles (section 6), when the two refused shapes turn out to be
+   common.
+5. Handles that name their pool (section 3), when the check shows in a
+   measurement, or with 4.
+6. References to released slots (section 7), if at all, after 1.
+
+What pools as locals need (section 4) has no design yet, and should have one
+before the feature is no longer called experimental.
+
+## 11. Open questions
+
+* What the unit is that may write a closed field (section 2).
+* Whether a pool should be able to say that its slots are taken and released
+  through the linear operations only, so that a plain `free` is refused for it
+  (section 1.3).
+* How a library's struct could say when it is empty, so that a local pool can
+  end without `release_all` (section 4).
+* Whether a finished linear frame has to be cancelled (section 5.4).
+* What the empty value of a handle is that is a struct or an integer
+  (section 8.2).
+* Whether the elements of a run may be linear (section 8.3), and whether a
+  pool should offer a handle for a slot that is reached by a plain reference
+  (section 8.4).
+* Whether stale references are worth a static rule, or a pool with generations
+  is the better answer (section 7).
+
+## 12. Considered and not chosen
+
+* **Destructor types**, where the compiler releases a value wherever it dies.
+  It would have to find every such place, in every container and on every
+  path, and the values that hold one could no longer be copied and dropped as
+  bytes. [scope_exit_cleanup.md](scope_exit_cleanup.md) (what was considered)
+  has the list of what that touches.
+* **A pool that is given a function for releasing its elements**, stored with
+  the pool. The function would need the other pools it releases into, and Goose
+  has no function values at run time. The block of `release` is written where
+  those pools are in reach.
+* **A check at run time that a freed element's linear fields are empty**, in
+  place of the checked block. It would turn a leak into an abort, where the
+  block makes it a compile error.
+* **An untyped `let b = a` that moves.** An untyped parameter borrows, so the
+  same shape would have meant two things. The move is written with the type.
+* **A flag in the frame for each `defer`** of a coroutine, so that the end of
+  the block runs it in whichever resume gets there. It does nothing for a frame
+  that nobody resumes, which is the problem.
+
+The idea of a type whose values are used exactly once is Wadler's
+([Linear types can change the world!][wadler]). Rust's async working group
+distinguished the two meanings of the word as section 1.2 does: that a value
+may not be ignored, or that its destructor is guaranteed to run
+([notes][wg-async-linear]).
 
 ## References
-
-Spec and implementation sections referred to above:
-[§3.9 relative references](../goose_spec.md#39-relative-references),
-[§4.1 passing by size class](../goose_spec.md#41-everything-is-a-value-passing-by-size-class),
-[§5.1 grow-only](../goose_spec.md#51-grow-only-),
-[§5.2 grow-shrink](../goose_spec.md#52-grow-shrink-),
-[§5.4 reusable arrays](../goose_spec.md#54-reusable-arrays-safe-allocation-escape-hatch),
-[§6.6 `defer`](../goose_spec.md#66-defer),
-[§7.8 recursion](../goose_spec.md#78-recursion),
-[§7.9 `return … from`](../goose_spec.md#79-return--from-long-distance-return),
-[§9.4 type-safe reuse](../goose_spec.md#94-type-safe-reuse-and-stale-references),
-[§9.5 writability](../goose_spec.md#95-writability);
-reference.md [§11 relative references](../reference.md#11-relative-references),
-[§12 lifetimes](../reference.md#12-lifetimes-roots-stores-and-writability),
-[§13 growing and shrinking](../reference.md#13-growing-shrinking-and-assigning-whole-arrays),
-[§14 pools](../reference.md#14-reusable-pools),
-[§16 `defer`](../reference.md#defer);
-the stdlib's [slot_pool](../stdlib.md#slot_pool) and [slice_pool](../stdlib.md#slice_pool);
-[scope_exit_cleanup.md](scope_exit_cleanup.md), [coroutines.md](coroutines.md),
-[llm_frontier.md](llm_frontier.md), whose §5.5 holds the survey of linear
-and affine type systems (Austral, Swift, Mojo, Rust, OxCaml, Cyclone, Pony,
-Vale, Cogent) that this note does not repeat.
-
-Compiler functions named: `NoRelRefCopy`, `NoRelRefTempRead`, `HasRelRefT`
-(`src/typecheck_types.h`), `NoSelfRelCopy` (`src/codegen_construct.h`),
-`CheckDefer`, `CheckDefers`, `JoinFlow`, `MergeFlow` (`src/typecheck_flow.h`),
-`UsedAfter` (`src/typecheck_exprs.h`), `RegisterDefer`, `EmitRestores`,
-`EmitDeferBody` (`src/codegen_frames.h`), `IsFlat`, `ImageSafe`
-(`src/typecheck_types.h`), `FnSpec::needs` (`src/ast.h`). The `defer`
-landing is commit `e1d95ed0`.
 
 [wadler]: https://homepages.inf.ed.ac.uk/wadler/topics/linear-logic.html "Wadler: Linear types can change the world! (1990), and related papers"
 [ocaml-effects]: https://ocaml.org/manual/5.2/effects.html "OCaml 5.2 manual, chapter: Effect handlers (one-shot continuations, discontinue, leaks of unresumed fibers)"

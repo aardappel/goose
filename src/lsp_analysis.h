@@ -1,5 +1,5 @@
 // Goose compiler — a language server's analysis of one program
-// (docs/design/language_server.md §4): the Ast a check of a root left,
+// (docs/implementation.md §12): the Ast a check of a root left,
 // the diagnostics it gave, and the indexes the features read: every
 // occurrence of a name in each file, every call's and every node's extent,
 // where each checked variable is declared, and each source node's clones,
@@ -22,7 +22,7 @@ struct Occurrence {
         IDENT, DOT, TYPE, INIT, STORAGE,            // Uses: a name, a member, a type name, a literal's field,
                                                     // the global array an `in` or `upto` type names.
         FN, STRUCT, ENUM, ALIAS, GLOBAL, LOCAL,     // Declarations.
-        FIELD, VARIANT, PARAM, GENERIC, BINDER      // Parts of declarations, and the bindings of loops, arms and blocks.
+        FIELD, VARIANT, PARAM, RESULT, GENERIC, BINDER      // Parts of declarations, and the bindings of loops, arms and blocks.
     };
     Kind kind = IDENT;
     size_t start = 0, len = 0;      // In the file's text.
@@ -31,7 +31,7 @@ struct Occurrence {
                                     // LOCAL: the VarDecl. BINDER: the ForLoop, MatchExpr or FunVal.
     const Call *call = nullptr;     // IDENT, DOT: the source Call whose callee this is.
     TypeExpr *type = nullptr;       // TYPE. STORAGE: the TY_REF or TY_INT.
-    SFunction *sf = nullptr;        // FN, PARAM
+    SFunction *sf = nullptr;        // FN, PARAM, RESULT
     SStruct *st = nullptr;          // STRUCT
     SEnum *en = nullptr;            // ENUM, VARIANT
     SAlias *al = nullptr;           // ALIAS
@@ -39,12 +39,13 @@ struct Occurrence {
     const SVariant *variant = nullptr;      // VARIANT
     const Param *param = nullptr;   // PARAM
     const GenericParam *generic = nullptr;  // GENERIC
-    int index = 0;                  // GLOBAL, LOCAL: which name. INIT: which initializer. BINDER: 0
+    int index = 0;                  // GLOBAL, LOCAL, RESULT: which name. INIT: which initializer. BINDER: 0
                                     // the loop variable, 1 its index; a match arm's number; a
                                     // block parameter's number. STORAGE: 0 the global, 1 the field
                                     // of it that is the array (`u32 in world.items`).
     bool callee = false;            // IDENT, DOT: a call's callee.
     bool isvar = false;             // A declaration that can be assigned.
+    bool assigned = false;          // The target of an assignment or increment.
 
     // Whether it declares what it names rather than using it.
     bool IsDeclaration() const { return kind >= FN; }
@@ -118,6 +119,7 @@ struct Analysis {
     vector<Diagnostic> diags;       // Warnings as they came, then the error's.
     map<string, int> fileof;        // PathKey -> index in ast->sources.
     vector<FileIndex> files;        // Per source.
+    vector<SFunction *> sourcefunctions;  // The declarations, including nested functions.
     unordered_map<const Node *, const FunVal *> funvals;  // A block's body -> the block.
     unordered_map<const Node *, vector<Node *>> clones;   // Source node -> its clones.
     // The clones an exemplar check made (FnSpec::exemplar), which follow
@@ -262,7 +264,12 @@ struct Analysis {
                 at(o, f.line, f.name);
             }
         };
-        for (auto sf : a.functions) {
+        // A coroutine has one declaration. Its generated resume and result
+        // functions share its location, and resume shares its body too.
+        for (auto d : a.topdecls)
+            if (auto fd = Is<FnDecl>(d)) sourcefunctions.push_back(fd->sf);
+        for (auto sf : a.functions) if (sf->isnested) sourcefunctions.push_back(sf);
+        for (auto sf : sourcefunctions) {
             auto o = decl(Occurrence::FN);
             o.sf = sf;
             view(o, sf->line.fileidx, sf->name);
@@ -274,8 +281,16 @@ struct Analysis {
                 po.isvar = p.isvar;
                 at(po, p.line, p.name);
             }
+            for (size_t i = 0; i < sf->retnames.size(); i++) {
+                if (sf->retnames[i].name.empty()) continue;
+                auto ro = decl(Occurrence::RESULT);
+                ro.sf = sf;
+                ro.index = (int)i;
+                at(ro, sf->retnames[i].line, sf->retnames[i].name);
+            }
         }
         for (auto st : a.structs) {
+            if (st->coro) continue;  // Its public fields are the coroutine's parameters.
             auto o = decl(Occurrence::STRUCT);
             o.st = st;
             view(o, st->line.fileidx, st->name);
@@ -380,12 +395,17 @@ struct Analysis {
         // and the extent of every node, from the earliest token in it to
         // its end: a visit gives where its node's tokens start, -1 for
         // none known.
-        function<int64_t(Node *, const Call *)> visit = [&](Node *n, const Call *call) -> int64_t {
+        function<int64_t(Node *, const Node *)> visit = [&](Node *n, const Node *parent) -> int64_t {
             if (!n) return -1;
             auto fileidx = n->line.fileidx;
+            auto call = Is<Call>(parent);
+            if (call && call->callee != n) call = nullptr;
+            auto assign = Is<Assign>(parent);
+            auto assigned = (assign && assign->lval == n) || Is<IncDec>(parent);
             if (auto id = Is<Ident>(n)) {
                 Occurrence o;
                 o.kind = Occurrence::IDENT;
+                o.assigned = assigned;
                 o.node = n;
                 o.call = call;
                 o.callee = call != nullptr;
@@ -412,6 +432,7 @@ struct Analysis {
             } else if (auto d = Is<Dot>(n)) {
                 Occurrence o;
                 o.kind = Occurrence::DOT;
+                o.assigned = assigned;
                 o.node = n;
                 o.call = call;
                 o.callee = call != nullptr;
@@ -491,10 +512,6 @@ struct Analysis {
             }
             int64_t start = infile(fileidx) && n->line.line > 0
                 ? files[(size_t)fileidx].text.OffsetOf(n->line.line, n->line.col) : -1;
-            auto child = [&](Node *ch, const Call *cc) {
-                auto s = visit(ch, cc);
-                if (s >= 0 && ch->line.fileidx == fileidx && (start < 0 || s < start)) start = s;
-            };
             if (auto c = Is<Call>(n)) {
                 if (start >= 0 && n->end.line > 0) {
                     auto &f = files[(size_t)fileidx];
@@ -505,12 +522,13 @@ struct Analysis {
                 auto b = id ? LookupBuiltin(id->name) : nullptr;
                 if (b && (b->kind == B_EMBED_SHADER || b->kind == B_EMBED_FILE))
                     for (auto arg : c->args) constant(arg);
-                child(c->callee, c);
-                for (auto arg : c->args) child(arg, nullptr);
-                if (c->trailing) child(c->trailing, nullptr);
-            } else {
-                n->Children([&](Node *ch) { child(ch, nullptr); });
             }
+            n->Children([&](Node *ch) {
+                auto s = visit(ch, n);
+                // The check of a `requires` clause is written ahead of the body.
+                if (auto c = Is<Call>(ch); c && c->req) return;
+                if (s >= 0 && ch->line.fileidx == fileidx && (start < 0 || s < start)) start = s;
+            });
             if (start >= 0 && n->end.line > 0 && n->end.fileidx == fileidx) {
                 auto &f = files[(size_t)fileidx];
                 auto end = f.text.OffsetOf(n->end.line, n->end.col);
@@ -518,11 +536,12 @@ struct Analysis {
             }
             return start;
         };
-        for (auto sf : a.functions) {
+        for (auto sf : sourcefunctions) {
             if (sf->body) visit(sf->body, nullptr);
+            visit(sf->promise, nullptr);
             for (auto &p : sf->params) if (p.defaultval) visit(p.defaultval, nullptr);
         }
-        for (auto st : a.structs)
+        for (auto st : a.structs) if (!st->coro)
             for (auto &f : st->fields) if (f.defaultval) visit(f.defaultval, nullptr);
         for (auto en : a.enums)
             for (auto &v : en->variants)
@@ -619,7 +638,11 @@ struct Analysis {
             }
             n->Children(mark);
         };
-        for (auto sp : a.fnspecs) if (sp->body) mark(sp->body);
+        auto markspec = [&](FnSpec *sp) {
+            if (sp->body) mark(sp->body);
+            for (auto &p : sp->promises) mark(p.cond);
+        };
+        for (auto sp : a.fnspecs) markspec(sp);
         for (auto g : a.globals) {
             for (auto init : g->inits) mark(init);
             for (size_t i = 0; i < g->defs.size() && i < g->names.size(); i++) {
@@ -637,7 +660,7 @@ struct Analysis {
         for (auto sp : a.exemplarspecs) {
             auto own = false;
             for (auto sf = sp->sf; sf && !own; sf = sf->outer) own = sf == sp->exemplar;
-            if (own && sp->body) mark(sp->body);
+            if (own) markspec(sp);
         }
         // Capture integer literal spellings and bool/string literal constants
         // here: TypeCheckProgram has finished (VarDef::refwrite is final) and

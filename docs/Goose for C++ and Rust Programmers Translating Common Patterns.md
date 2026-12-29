@@ -40,7 +40,7 @@ On top of that, the type system is closed-world: no inheritance, no traits, no v
 | `shared_ptr`, `Rc<RefCell<T>>`, object pool | `slot_pool<T>` from the standard library + `alloc_ref` / `free` | Non-nested lifetimes |
 | Struct owning three `Vec`s | A `root struct` whose three fields grow independently | Structs that own several vectors |
 | `Result<T, E>`, `?`, `throw` | Trailing `bool`, `T?`, `return E from f`, `exception::try` | Errors |
-| RAII destructor | Scope exit (memory); explicit `release` (external handles) | RAII |
+| RAII destructor | Scope exit (memory); `defer` an explicit release (external handles) | RAII |
 | `Arc<Mutex<T>>`, `std::thread` + shared data | `thread_fn` + typed queues of flat values | Threads |
 | serde, protobuf | `to_bytes` / `from_bytes<T>` / `bytes_of` | Serialization |
 | `std::optional<T&>`, `Option<&T>`, `nullptr` | `T?`, narrowed by `if` / `guard` | Smaller habits |
@@ -754,7 +754,7 @@ fn load() { exception::throw(str("cannot load item ", 42)); }
 exception::try<u8[]>(load) { error => print(error); };
 ```
 
-The error type is fixed at the `try` (`u8[]` for owned text, an int, or your own struct/enum). A thrown error may only carry references to globals or static data, so copy text into an owned `u8[]`. There is no `finally`, and `abort`/`exit` are not catchable.
+The error type is fixed at the `try` (`u8[]` for owned text, an int, or your own struct/enum). A thrown error may only carry references to globals or static data, so copy text into an owned `u8[]`. For cleanup after either outcome, `exception::try<E>(body, catch, finally)` takes a final callback. `abort` and `exit` are not catchable.
 
 ### Don't port `errno`-style or sentinel-heavy code
 
@@ -772,11 +772,29 @@ What RAII also does in C++ and Rust is release *non-memory* resources: files, GP
 | GPU buffer, texture, pipeline | Wrapper class with destructor | `gfx::Buffer { id }` handle; call `gfx::release(b)` |
 | Physics world, body | Owning object | `physics::destroy(w)` |
 | Mutex guard | `lock_guard`, `MutexGuard` | Not needed: threads share no memory |
-| Scoped timer, "undo on exit" | Guard object | Do the work at the end of the block yourself |
+| Scoped timer, "undo on exit" | Guard object | Put the cleanup in a `defer` statement or block |
 
-Library handles carry a generation, so using one after release is reported as a misuse rather than a crash. A pattern that keeps release calls from drifting: create the handle in the function that owns its lifetime and release it at the end of that same function, as you would with a C API.
+Library handles carry a generation, so using one after release is reported as a misuse rather than a crash. Instead of duplicating a release at each `return`, put it in a `defer` immediately after acquiring the resource. For example, a temporary slot goes back to its pool on both paths:
 
-The standard library has **no `defer` or `finally`**. A cleanup callback can't be guaranteed to run on every exit, because a block's `return` or a `return … from` skips it. A design note proposes scope-exit cleanup; it is not implemented. Until then, put cleanup on each exit path, or structure the function so there is one exit.
+```goose
+import slot_pool;
+
+fn visit(pool: slot_pool<i64>&, id: i64, skip: bool) {
+    let slot = pool.alloc_index(id);
+    defer pool.free(slot);
+    if skip { return; }
+    print("visiting ", pool.items[slot]);
+}
+
+fn main() {
+    var pool = slot_pool<i64> {};
+    visit(pool, 10, true);
+    visit(pool, 20, false);
+    assert(pool.items.len == 1);  // The second visit reused the first slot.
+}
+```
+
+A block runs the defers it reached, latest first, whether it falls through or is left by `break`, `continue`, `return`, or a `return … from` passing through it. This is scope exit, not process teardown: `abort`, a failed check, or `exit` does not run pending defers ([spec §6.6](goose_spec.md#66-defer)).
 
 ## Threads: no shared memory, only typed queues
 

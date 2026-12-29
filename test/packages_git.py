@@ -1,4 +1,4 @@
-"""Packages from git sources (docs/design/packages.md §4.6), offline: a bare
+"""Packages from git sources (docs/packages.md §2), offline: a bare
 repository this runner makes, declared by its file:// URL at a tag and at a
 commit, fetched into GOOSE_HOME (which run_tests.py points under build/),
 fetched again by `goose fetch --update` after the tag moved, rejected under
@@ -75,6 +75,10 @@ def check_git_packages(exe, base, *, jit):
     entry(6)
     run_git("commit", "-q", "-am", "two")
     run_git("tag", "v2")
+    run_git("tag", "feature/x", "v1")
+    run_git("tag", "feature_x", "v2")
+    run_git("tag", "release.tmp", "v1")
+    run_git("tag", "release", "v2")
     second = run_git("rev-parse", "HEAD")
     bare = base / "gitpkg.git"
     run_git("clone", "-q", "--bare", str(work), str(bare))
@@ -162,6 +166,11 @@ def check_git_packages(exe, base, *, jit):
                            f"(exit {offline.returncode}):\n{err}")
     if list((Path(home) / "pkg").glob("gitpkg-*")):
         raise RuntimeError("--offline fetched the package")
+    dry = subprocess.run([exe, "build", "--dry-run", use_tag], cwd=base, env=env,
+                         capture_output=True, timeout=60)
+    if (dry.returncode != 1 or "is not fetched" not in tc.decode(dry.stderr) or
+            any((Path(home) / "pkg").glob("gitpkg-*"))):
+        raise RuntimeError(f"dry run of an unfetched package: {tc.decode(dry.stderr)}")
     concurrent_fetch(use_tag)
     expect(use_tag, "5")
     goose("check", "--offline", use_tag)
@@ -178,6 +187,17 @@ def check_git_packages(exe, base, *, jit):
         raise RuntimeError("commit fetch left its temporary checkout behind")
     expect(use_hash, "6")
     expect(use_lib, "5", warning="declares at v1")
+    # A checkout must be distinct from other refs and their temporary directories.
+    probes = []
+    for ref, want in (("feature/x", "5"), ("feature_x", "6"),
+                      ("release.tmp", "5"), ("release", "6")):
+        probe = program(f"ref_{len(probes)}", [f'import gitpkg from "{url}@{ref}";',
+                                               "fn main() { print(gitpkg::code()); }"])
+        probes.append(probe)
+        concurrent_fetch(probe)
+        expect(probe, want)
+    for probe in probes:
+        goose("check", "--offline", probe)
     # A failed clone must release the lock and leave the ref retryable.
     use_retry = program("use_retry", [f'import gitpkg from "{url}@retry";',
                                       "fn main() { print(gitpkg::code()); }"])
@@ -214,6 +234,26 @@ def check_git_packages(exe, base, *, jit):
     if "updating the package gitpkg" not in err:
         raise RuntimeError(f"goose fetch --update did not report the update:\n{out}{err}")
     expect(use_tag, "6")
+
+    # An initialized submodule's URL is cached in .git/config. Move its
+    # repo and record a commit only the new repo can serve.
+    moved_sub = base / "moved-subrepo"
+    run_git("clone", "-q", str(sub), str(moved_sub))
+    tc.write_text(moved_sub / "helper.goose", "namespace gitpkg;\nfn helper() -> i64 { 7 }\n")
+    run_git("commit", "-q", "-am", "new submodule revision", cwd=moved_sub)
+    moved_commit = run_git("rev-parse", "HEAD", cwd=moved_sub)
+    run_git("submodule", "set-url", "sub", moved_sub.as_uri())
+    run_git("-c", "protocol.file.allow=always", "submodule", "update", "-q", "--remote", "sub")
+    run_git("add", ".gitmodules", "sub")
+    run_git("commit", "-q", "-m", "move submodule")
+    run_git("tag", "-f", "v1", "HEAD")
+    run_git("fetch", "-q", "--tags", "--force", str(work), cwd=bare)
+    expect(use_tag, "6")
+    goose("fetch", "--update", use_tag)
+    if run_git("rev-parse", "HEAD", cwd=caches[0] / "sub") != moved_commit:
+        raise RuntimeError("the updated package did not check out the moved submodule commit")
+    expect(use_tag, "13")
+    goose("check", "--offline", use_tag)
 
     # A fetched package's deprecated calls are its authors' to change; a
     # pinned version builds without warnings the importing program cannot fix.

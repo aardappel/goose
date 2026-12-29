@@ -1,4 +1,4 @@
-// A yield that lists the answers it takes (coroutines.md 4.3) aborts the
+// A yield that lists the answers it takes (§7.16) aborts the
 // resume that passes another: the check is the yield's, so it names the
 // yield's line.
 enum Ev { Ready, Timeout, Hangup, Bytes { n: i64 } }

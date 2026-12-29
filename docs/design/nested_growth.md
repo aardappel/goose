@@ -1,7 +1,8 @@
 # Nested growth: building a tree in place, with JSON as the example
 
-Research note, October 2026. Nothing described here is implemented. The
-question is what it would take to write
+This note proposes a feature Goose does not have: a value that contains
+itself, and that grows in place at any depth. The question is what it would
+take to write
 
 ```goose
 struct Member { key: u8[varint], val: Json.. }
@@ -11,7 +12,7 @@ enum Json {
     Num { v: f64 },
     Str { s: u8[varint] },
     Arr { children: Json..[>..] },
-    Obj { members: Member..[>..] },
+    Obj { members: Member[>..] },
 }
 
 var doc: Json.. = Json.Obj { members: [] };
@@ -94,14 +95,14 @@ JSON parsing and writing are the first kind. The declaration above is a
 
 ## 2. What the compiler says today
 
-Probes against the current compiler, so that the proposals below name the
-exact rules they change:
+What the compiler does with small programs of each shape, as of December
+2026, so that the proposals below name the exact rules they change:
 
 | Program | Result |
 |---|---|
 | The enum above, or the same with frozen `Json..[]` children | `enum Json contains itself by value`. The ban covers recursion through any array, whatever its class. |
 | `struct Inner { n: i64, xs: i64[>..] }` as the element of an `Inner[>..]` | `array elements may not be resizable` (§3.4). |
-| `enum Log { Empty, Lines { items: i64[>..] } }` as a local, matched with `Lines &x` | `binding a resizable ADT payload is not supported by the C backend yet`. A resizable ADT exists (§3.5) but its payload cannot be reached by reference, and §8.1 binds it by value only, because a whole assignment may replace the variant. |
+| `enum Log { Empty, Lines { items: i64[>..] } }` as a local, matched with `Lines &x` | `binding a resizable ADT payload is not supported by the C backend yet`. A resizable ADT exists (§3.5), but its payload can be bound neither by reference nor by value. §8.1 allows the binding by value only, because a whole assignment may replace the variant. |
 | `inner() -> i64[>..]` pushed in a loop by `outer() -> i64[][>..]`, pushed in turn into an `i64[][][>..]` | Works. Each level is a named result (§7.3) built directly at the top of its parent's array; the three levels share one stack. |
 | `recursive fn nest(d) -> u8[>..]` whose body pushes, appends `nest(d - 1)`, pushes, and returns its local | `calls into its recursive cycle while non-fixed-size local out is in scope (§7.8)`. |
 | `words.push(nest(words, d - 1))` inside the cycle, for `words: u8[][>..]&` owned outside | `the element pushed into words is still under construction, and the growth would land inside it (§1.3)`. The checker already enforces the ancestor lock, through the growth log (`CheckGrowsSince` in `src/typecheck_builtins.h`). |
@@ -166,7 +167,7 @@ chain.
 trees built by results (`let doc: Json.. = parse(text)` for a `parse` that
 builds its result in place). Removes a rule that is stricter than the
 representation needs. Trees that are flat values: serializable and sendable
-without the relaxation TODO 9 asks for.
+without the relaxation that open item 9 of the spec's Appendix B asks for.
 
 **Cons.** Walker generation and the depth exposure above; sequential-only
 access; the `&`-binding gap becomes load-bearing.
@@ -309,12 +310,11 @@ The block is the element's construction expression spread over statements.
 The checker treats `m` as a reference rooted exactly at the top of
 `doc.members`, growable, and the growth log already locks every ancestor
 for the block's extent. The element's count becomes visible at the block's
-end, which is the rule for a push today ("a push exposes its new length only
-after the element is complete", `docs/design/result_construction.md`). A
-`return … from` out of the block abandons the partial element, which §7.3's
-Exits already specifies. Reads of ancestors inside the block are fine:
-their counts exclude the open child, so an iteration never walks into
-unfinished bytes.
+end, which is the rule for a push today: the new length is stored after the
+element is complete. A `return … from` out of the block abandons the
+partial element, which §7.3's Exits already specifies. Reads of ancestors
+inside the block are fine: their counts exclude the open child, so an
+iteration never walks into unfinished bytes.
 
 **Pros.** No runtime cost and no new runtime state; nothing to check at run
 time. The pieces are extensions of mechanisms that exist (named-result
@@ -350,21 +350,23 @@ on.
 
 **Pros.** Open in one function, add in another, close in a third; a state
 machine can hold one open container in a local across loop iterations
-without a block around the loop. **Cons.** This is typestate in a language
-that has none; every branch, loop, early return and call that may close or
-open must be merged and summarized per specialization. The depth is still
-static, so it buys nothing for unbounded nesting, and recursion is not made
-easier. The same programs can be written with Option A plus a small
-restructuring, so B is not worth its checker until a use shows up that A
-cannot express.
+without a block around the loop. That a handle is closed exactly once is
+what a `linear` value already says (spec §5.5): the checker follows its
+obligation through branches, loops and calls. **Cons.** The other half has no
+precedent: while a handle is held, the array it came from is locked, and the
+lock has to be merged where paths join and summarized for every call that may
+open or close. The depth is still static, so it buys nothing for unbounded
+nesting, and recursion is not made easier. The same programs can be written
+with Option A plus a small restructuring, so B is not worth its checker until
+a use shows up that A cannot express.
 
 ### 4.3 Option C: a runtime check that the container is on top
 
 Allow `push` through any reference to a nested `[>..]` element, and check
 at run time that the container is the innermost open one: that its end is
 the stack top. The language already aborts on a bounds check, and
-`realloc_slice` already checks containment at run time where the checker
-cannot place a slice (`docs/design/owning_dynamic_data.md`), so this is not
+`slice_pool`'s `realloc_slice` checks at run time that the slice it is given
+lies in the pool ([stdlib.md](../stdlib.md#slice_pool)), so this is not
 without precedent. It is what GNU obstacks do, unchecked.
 
 The difficulty is knowing a container's end. A sequential container's end
@@ -383,7 +385,7 @@ failure in the one place the language otherwise proves everything
 statically, and the failure is an abort, not a result. A compare per push
 through a nested reference. The explicit `close(child, parent)` is easy to
 get wrong in exactly the way the checker exists to prevent. Reasonable only
-as an escape hatch, as `reusable` is, and only if unbounded-depth iterative
+as an escape hatch, as a pool is, and only if unbounded-depth iterative
 parsing of the tape turns out to matter.
 
 ### 4.4 Option D: a pool of linked nodes (today's json::Node)
@@ -403,17 +405,18 @@ written. **Cons.** 8 bytes of links per node plus 16 bytes of slice per
 key or string; strings live in the text or a side buffer, so a document is
 three arrays, not one value; the children of a container are in link order
 and scattered through the array; not flat in the §1.1 sense (it holds
-references), so it cannot cross to a worker until TODO 9's relaxation; and
-it is not the declaration the question started from.
+references), so it cannot cross to a worker without the relaxation of open
+item 9; and it is not the declaration the question started from.
 
 ### 4.5 Options rejected: a stack per container, memmove insertion
 
-* **A data stack per container** (dynamic stacks, §11.3; option A of
-  `owning_dynamic_data.md`) would let every container grow independently.
+* **A data stack per container** (dynamic stacks, §11.4 and
+  [owning_dynamic_data.md](owning_dynamic_data.md)) would let every container
+  grow independently.
   A JSON document has thousands of containers; a reservation each is
   absurd, and the fat references and lifetime tracking that option needs are
   for a handful of large independent buffers, not a tree.
-* **Insertion by moving what follows** (TODO 8's memmove-on-insert) would
+* **Insertion by moving what follows** (a memmove on insert) would
   let a container in the middle of the tape grow. It is O(document) per
   insert, and it moves bytes that references may point into, so every
   reference into the tape past the insertion point would dangle. Relative
@@ -684,16 +687,15 @@ A stored size is a promise about bytes that may still be written, so each
 variant has to say when it is written and when it can be trusted.
 
 **Option A: free.** An element completes at a statically known point, the
-one at which the parent's count is exposed (`docs/design/result_construction.md`),
-and the start is the slot the parent reserved, so the store is one
-subtraction beside the count increment: at the end of a builder block, when
-a named result is received into the parent's push, when a literal finishes,
-in `copy`. The resizable root's size is the top minus its base and needs no
-word. Nothing a reader can reach is incomplete, since the open element is
-not yet counted by its parent, so readers trust every stored size, during
-construction as well as after. Support: one more header word for those
-arrays, one store at a point that already exists, the walker's array case,
-and the verifier.
+one at which the parent's count is stored, and the start is the slot the
+parent reserved, so the store is one subtraction beside the count
+increment: at the end of a builder block, when a named result is received
+into the parent's push, when a literal finishes, in `copy`. The resizable
+root's size is the top minus its base and needs no word. Nothing a reader
+can reach is incomplete, since the open element is not yet counted by its
+parent, so readers trust every stored size, during construction as well as
+after. Support: one more header word for those arrays, one store at a point
+that already exists, the walker's array case, and the verifier.
 
 **Option E: at the retreat.** A push through a handle makes every container
 on the open path longer, and the handle knows none of them, so there is no
@@ -849,7 +851,7 @@ a resizable ADT's payload that section 2 found unsupported: without it
    Then teach the checker the two proofs that drop the comparison, the
    builder block and the named result in a recursion (the §7.8 relaxation),
    with the check kept in debug builds as the oracle. `checkfree fn` then
-   covers appends as it covers indexing.
+   covers appends as it covers indexing, and `abortfree fn` with it.
 4. **Store the size** (5.3) from the start, for arrays of recursive
    element types: one header word, written where the count already is
    under A, and the difference between a tape that is read in O(n) and one

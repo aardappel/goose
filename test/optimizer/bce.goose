@@ -280,7 +280,7 @@ fn sum_unbounded(k: i64) -> i64 {
 
 fn limited_ops(extra: i64) -> i64 {
     var l: i64[..8] = [1, 2, 3, 4];
-    if extra > 0 { l.push(extra); }           // Length now unknown statically.
+    if extra > 0 { l.push(extra); }           // At least four on either branch.
     var s = 0;
     for i in l.len {
         s += l[i];                            // bce:elide
@@ -291,7 +291,7 @@ fn limited_ops(extra: i64) -> i64 {
     }
     guard l.len > 0 else { return s; }
     l.pop();
-    s += l[0];                                // bce:keep (the guard predates the pop)
+    s += l[0];                                // bce:elide (at least two left)
     return s;
 }
 
@@ -357,7 +357,7 @@ fn exact_lengths() -> i64 {
 
 fn shrink_invalidates(extra: i64) -> i64 {
     var l: i64[..8] = [1, 2, 3, 4, 5];
-    if extra > 0 { l.push(extra); }           // Length now unknown statically.
+    if extra > 0 { l.pop(); }                 // Four or five before the guard.
     guard l.len > 3 else { return 0; }
     l.pop();
     return l[3];                              // bce:keep (the pop may undo the guard)
@@ -385,7 +385,7 @@ fn grow_pop_invalidates(extra: i64) -> i64 {
     var v: i64[>..] = [];
     for i in 6 { v.push(i); }
     let n = v.len;
-    if extra > 0 { v.pop(); }
+    if extra > 0 { v.pop(); v.pop(); }
     return v[n - 2];                          // bce:keep (the pop may have shortened it)
 }
 
@@ -604,7 +604,7 @@ fn callee_effects(extra: i64) -> i64 {
     scale_shift(v, 2, 0);
     var s = v[7];                                 // bce:elide (scale_shift cannot resize v)
     grow_by(v, extra);
-    s += v[7];                                    // bce:keep (grow_by resizes v; the summary has no direction)
+    s += v[7];                                    // bce:elide (grow_by only grows v)
     var w: i64[>..] = [];
     for i in 4 { w.push(i); }
     scale_shift(w, 1, 1);
@@ -615,7 +615,7 @@ fn callee_effects(extra: i64) -> i64 {
     }
     for i in w.len {
         grow_by(w, 1);
-        s += w[i];                                // bce:keep (the body's call may resize w)
+        s += w[i];                                // bce:elide (the body's call only grows w)
     }
     gcount.push(5);
     gcount.push(6);
@@ -625,7 +625,7 @@ fn callee_effects(extra: i64) -> i64 {
     }
     for i in gcount.len {
         count_one(i);
-        s += gcount[i];                           // bce:keep (count_one resizes gcount)
+        s += gcount[i];                           // bce:elide (count_one only grows gcount)
     }
     return s;
 }
@@ -662,7 +662,7 @@ fn nested_effects() -> i64 {
     for i in v.len {
         grow_v(1);
         grow_v(2);
-        s += v[i];                                // bce:keep (grow_v resizes v)
+        s += v[i];                                // bce:elide (grow_v only grows v)
     }
     return s;
 }

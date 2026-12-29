@@ -1,4 +1,4 @@
-// The pools' linear operations (docs/design/ownership.md): slot_pool's take
+// The pools' linear operations (docs/stdlib.md): slot_pool's take
 // and release, slice_pool's take_slice, resize and release, and a pool
 // whose elements hold runs of another, released with a block the checker
 // holds to taking every linear field.

@@ -35,7 +35,7 @@ fn main() {
 // lsp: hover 25:13 "root struct Arena<T>"
 // lsp: hover 27:16 "root struct slot_pool<T>"
 // lsp: hover 29:17 "root struct slice_pool<T>"
-// lsp: hover 28:18 "fn alloc_index<T>(pool: slot_pool<T>&, value: T) -> i64"
+// lsp: hover 28:18 "fn alloc_index<T>(pool: slot_pool<T>&, value: T) -> i: i64 ensures 0 <= i && i < pool.items.len"
 // lsp: hover 30:19 "fn alloc_slice<T>(p: slice_pool<T>&, n: i64) -> T[:]"
 // lsp: definition 31:25 -> 19:4
 // lsp: definition 31:13 -> 11:4
