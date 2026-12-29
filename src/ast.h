@@ -2947,7 +2947,8 @@ struct FnSpec {
     // The needs as call paths are judged by them (TypeCheck::NeedOnPath):
     // `target` is the innermost call of any function in `named`, which holds
     // the overloads a `from` names, or the target's function alone for a plain
-    // return in a function value (§7.6, §7.9).
+    // return in a function value (§7.6, §7.9). Null where a function nothing
+    // calls was checked with no such call around it (TypeCheck::uncalled).
     struct Need {
         FnSpec *target;
         const vector<SFunction *> *named;   // One of TypeCheck::fnsets.

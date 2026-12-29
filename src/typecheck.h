@@ -3067,6 +3067,8 @@ struct TypeCheck {
     void NeedOnPath(FnSpec *spec, FnSpec::Need need, Node *at, int n, F step);
     void ValidateNeeds(FnSpec *spec, Node *callnode);
     void AddNeed(FnSpec *s, FnSpec::Need need);
+    // The root being checked is a function nothing calls (CheckStandalone).
+    bool uncalled = false;
     // The record of a callee a call reads: the callee's own once it is
     // checked, the round before's while it is in progress (a back edge), and
     // none in a cycle's first round.
@@ -4117,10 +4119,6 @@ struct TypeCheck {
         for (auto sp : sf->specs) checked = checked || !sp->layoutcheck;
         if (checked || sf->isthread || sf->isnested || sf->brokensig) return;
         if (sf->IsGeneric() || sf->iscoro) return;
-        set<string_view> names = { sf->name };
-        auto foreign = false;
-        if (sf->body) ScanForeignFrom(sf->body, names, foreign);
-        if (foreign) return;
         auto spec = ast.NewFnSpec();
         spec->sf = sf;
         for (auto &p : sf->params) spec->argtypes.push_back(Subst(p.type));
@@ -4206,7 +4204,9 @@ struct TypeCheck {
     // that type, is given a reference into that pool instead, as a call
     // building a linked structure there would pass, so the body may store it
     // in the pool's relative links; the parameters given one share its
-    // class, as a call's would.
+    // class, as a call's would. The target of a `return from` may be missing:
+    // it is for a call of the function to be within one (`uncalled`). No
+    // such return leaves a coroutine's body, which SettleFrame checks here.
     void CheckStandalone(FnSpec *spec, Line at = {}) {
         auto sf = spec->sf;
         vector<Val> args(sf->params.size());
@@ -4283,6 +4283,7 @@ struct TypeCheck {
             spec->views.push_back(noview);
         }
         sf->specs.push_back(spec);
+        FlagScope u(uncalled, !spec->layoutcheck);
         CheckSpecBody(spec, &args, at.line ? at : sf->line);
     }
 
@@ -4359,21 +4360,6 @@ struct TypeCheck {
             walk(sp->body);
         };
         rec(entry);
-    }
-
-    // Does the body contain `return ... from f` for an f not declared within?
-    void ScanForeignFrom(Node *n, set<string_view> &names, bool &foreign) {
-        if (!n || foreign) return;
-        if (auto r = Is<Return>(n)) {
-            if (!r->from.empty() && !names.count(r->from)) foreign = true;
-        } else if (auto fd = Is<FnDecl>(n)) {
-            // Nested fns count as in-scope targets; their bodies are not
-            // Children, so recurse explicitly.
-            names.insert(fd->sf->name);
-            if (fd->sf->body) ScanForeignFrom(fd->sf->body, names, foreign);
-            return;
-        }
-        n->Children([&](Node *c) { ScanForeignFrom(c, names, foreign); });
     }
 };
 

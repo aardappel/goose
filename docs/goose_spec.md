@@ -3713,7 +3713,8 @@ Semantics and implementation:
 * Validity is checked statically in call-graph order: every call site of the
   returning function must lie within the dynamic extent of an `f` call. A
   `thread_fn` starts a call path of its own (§11.2): the calls around a spawn
-  do not enclose the worker.
+  do not enclose the worker. A function that nothing calls has no call site
+  to refuse; what it returns from `f` is checked once something does.
 * Each function on a path between `f` and the `return from` gains a hidden
   return discriminant: "result is for my caller" vs "propagate for target
   `f`" (an enum when multiple targets are possible). Callers check it and

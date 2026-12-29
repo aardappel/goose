@@ -501,9 +501,8 @@ roots. The `TypeCheck` constructor:
   functions that nothing reached (`CheckUnreached`).
 
 That last check covers only top-level functions with fully annotated
-parameters, no generics, and no syntactically detected `return from` to an
-outside target. Unused generic and nested bodies are checked only when
-instantiated, except for the language server's exemplars (below).
+parameters and no generics. Unused generic and nested bodies are checked only
+when instantiated, except for the language server's exemplars (below).
 
 The standalone check (`CheckStandalone`) roots each reference, slice and
 holder parameter at a class of its own at the globals' depth, with
@@ -3719,6 +3718,16 @@ call from C has none. A long-distance return from a named function may
 carry only references rooted at globals or static data. This is more
 conservative than the spec's "rooted at or above the target's frame"
 (TODO 0d).
+
+In the standalone check of a function nothing calls (`uncalled`), the target
+may be missing from the path. The specializations on the path then record the
+need with a null target, the values returned are dropped from that copy of the
+body unchecked, as the target's results are not known, and the check goes on.
+A call path with a call of the target on it never reuses such a
+specialization (`GetOrCreateSpec`), one without is refused as ever, and an
+`export fn` left with a need is refused (`CheckExport`). A coroutine's layout
+check is standalone too, but its body must contain the target: no call around
+a `resume` counts as one around the body (§7.16).
 
 A return from a function value's body, plain or `from`, gives the target
 what returning out of each call it leaves would give, in turn
