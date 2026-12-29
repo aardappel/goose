@@ -1,4 +1,4 @@
-# The blessed packages (docs/design/packages.md, section 4.5): what a naked `import
+# The blessed packages (docs/packages.md, section 2): what a naked `import
 # name;` of these names resolves to when neither a file of the importing
 # package nor a package the root declared has that name. Read by the
 # compiler (embedded at its build) and by cmake/package.cmake, which builds

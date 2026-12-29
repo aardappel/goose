@@ -361,7 +361,7 @@ inline string CodeGen::Sanitize(string_view name) {
     return s + "_g";
 }
 
-// A namespaced declaration (docs/design/namespaces.md): the namespace, the
+// A namespaced declaration (spec §7.10): the namespace, the
 // leaf, the suffix above, then the namespace's length. The digits are what
 // keep the mapping injective -- `a::b_c` and `a_b::c` differ in them, and no
 // global name's C form ends in a digit -- without a list of characters to
@@ -881,7 +881,7 @@ inline int64_t CodeGen::MinBytes(TypeExpr *t, bool zero) {
 
 // ------------------------------------------------------------------
 // The verifier from_bytes runs over an untrusted image
-// (docs/design/serialization.md §5).
+// (docs/implementation.md §6.9).
 
 // Does a value of this type hold a relative reference at any depth? Unlike
 // HasRelRef this looks through variable-size types too, since an image's
@@ -914,7 +914,7 @@ inline void CodeGen::VNeed(string &b, const string &q, const string &bytes) {
 }
 
 // gs_verify_<T>(p, n, bm): the element count of the image at p, or -1 if
-// those bytes are not one (serialization.md §3). Fixed elements start at
+// those bytes are not one (docs/implementation.md §6.9). Fixed elements start at
 // multiples of their size, so their links are checked in the same pass that
 // frames them; variable ones need the framing pass to record the starts in
 // `bm` before a second pass can check a link against them.
@@ -958,8 +958,8 @@ inline string CodeGen::VerifyFn(TypeExpr *elem) {
 
 // One self-relative reference at field offset `q` holding `off`: the target
 // must be the start of an element of the image, and, where the reference is
-// typed at a variant of the element ADT, an element carrying that tag (§3
-// step 3). Offset 0 is null, and only an optional reference may hold it.
+// typed at a variant of the element ADT, an element carrying that tag.
+// Offset 0 is null, and only an optional reference may hold it.
 inline void CodeGen::EmitVerifyLink(string &b, TypeExpr *rt, TypeExpr *elem, const string &q,
                                     const string &off) {
     auto v = VTmp();

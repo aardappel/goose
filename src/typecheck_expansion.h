@@ -112,7 +112,7 @@ inline bool TypeCheck::IsValuelessTail(const Node *n) {
 
 // The constant a `const for` source entry or a `const if` operand (`what`)
 // is, as a literal node: a typed or adaptable integer, a float, a bool or a
-// string (const_for.md §3.3, §11.2).
+// string (spec §6.5).
 inline Node *TypeCheck::ExpansionConstant(Node *n, set<VarDecl *> &visiting, const char *what) {
     Val v;
     bool literal;
@@ -201,7 +201,7 @@ static bool CompareResult(TType op, int cmp) {
 }
 
 // A comparison in a `const if` condition: two constant operands of one kind
-// (const_for.md §11.2). Integers unify as constant arithmetic unifies them
+// (spec §6.5). Integers unify as constant arithmetic unifies them
 // (ConstIntValue's binary case); an integer beside a float converts (§6.3);
 // booleans and strings take `==` and `!=` only.
 inline bool TypeCheck::ConstComparison(Binary *b) {
@@ -287,14 +287,14 @@ inline bool TypeCheck::ConstQueryValue(ConstQuery *q) {
         ts[i] = t;
     }
     // Whether a value of the type carries an obligation, or has a part that
-    // does (docs/design/ownership.md 4.1): what a copy of it, or storage
+    // does (§5.5): what a copy of it, or storage
     // reused under it, would lose track of.
     if (q->query == Q_HOLDS_LINEAR) return ts[0]->kind != TY_FN && HoldsLinear(ts[0]);
     return TypeEq(ts[0], ts[1]);
 }
 
-// A `const if` condition's value in this specialization (const_for.md
-// §11.2): boolean constants and queries, `!`, `&&`, `||`, and comparisons of
+// A `const if` condition's value in this specialization (spec
+// §6.5): boolean constants and queries, `!`, `&&`, `||`, and comparisons of
 // constant operands. Anything else is an error, never a runtime branch.
 inline bool TypeCheck::ConstCondition(Node *n) {
     if (auto b = Is<BoolLit>(n)) return b->val;
@@ -344,7 +344,7 @@ inline Block *TypeCheck::ExpandSelection(ConstIf *ci) {
     return out;
 }
 
-// A `const assert` in this specialization (const_for.md §11.7): nothing,
+// A `const assert` in this specialization (spec §6.5): nothing,
 // where its condition holds, and the error its message words where it does
 // not, which the instantiation trace takes to the call that made it so.
 inline Block *TypeCheck::ExpandAssertion(ConstAssert *ca) {

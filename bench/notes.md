@@ -274,6 +274,17 @@ row, not a real result. Everything between -7% and +7% falls in the same
 category, which now includes `graph_csr`'s clang column (+31% in the
 previous round).
 
+Under the JIT each check costs time, since TinyCC optimizes nothing. There
+the pass is worth 29% on `blur`, 31% on `graph_csr`, 18% on `scene`, 11% on
+`words`, and nothing on `calc`, `lru` or `graph` (wall time, compilation
+included).
+
+The checks that remain cost an optimizing compiler nothing measurable. With
+every abort in the generated C declared unreachable, the median of 18
+benchmarks changed by 0% under MSVC and by 2% for the worse under clang. The
+largest changes had opposite signs under the two compilers: `lru_indices` was
+15% faster under MSVC and 13% slower under clang.
+
 **The row where it matters is the image kernel, and only under v145.** At
 W=2048, 16 passes, ms, best of four:
 
@@ -587,7 +598,7 @@ parts, and the standard library.
 * **Thread queues cannot carry a relative-reference structure** (not flat,
   TODO 9), and at the time of these measurements, save/load also lacked the
   whole-region copy of TODO 16. Serialization has since been implemented
-  (`docs/design/serialization.md`); queues can carry its byte images, but
+  (spec §3.9 and §12); queues can carry its byte images, but
   cannot directly carry values containing relative references.
 
 ## What the Rust implementations say about Rust

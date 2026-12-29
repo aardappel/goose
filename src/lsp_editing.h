@@ -1,5 +1,5 @@
-// Goose compiler — the language server's editing features (docs/design/
-// language_server.md §6): prepare rename, document highlights, go to type
+// Goose compiler — the language server's editing features
+// (docs/implementation.md §12): prepare rename, document highlights, go to type
 // definition, and code actions (quick fixes for a redundant `&`, immutable
 // `let` bindings, by-value `for`/`match` binders, and unknown names, plus
 // the fix-all action). Each takes the request's params and writes its

@@ -161,7 +161,7 @@ and the response file and the stamp are each replaced as a whole
 A first argument that is not a verb is read as the flags below, so
 `goose file.goose` is `goose run file.goose`. The verbs are the documented
 command line; the flags are the lower-level options the verbs are built on
-(`docs/design/packages.md`). Other processes (the C compiler, cmake, git)
+(`docs/command_line.md` §8). Other processes (the C compiler, cmake, git)
 are started through `process.h`, a translation unit of its own over
 `third_party/subprocess/subprocess.h`. `progress.h`, another translation
 unit, reports the slow steps (a line each, and on a terminal a live line
@@ -211,7 +211,7 @@ their whitespace) and parses both (the same `Ast::Dump` and `DumpDocs`).
 | `--roundtrip` | after resolution, parse the dump as a program of its own and require it to dump to the same text (`CheckRoundtrip`), then go on to whatever else was asked for |
 | `--dump-file f.goose` | also write the dump to a file, and go on |
 | `--check` | stop after typecheck, optimization and BCE; no C is written |
-| `--diagnostics json` | print the compile's errors and warnings as JSON on stdout (`DiagnosticsJson`): one object each with its severity, message, file, line, column, end and related lines, and the text the terminal would have shown; the progress lines go to stderr. This is the format an editor reads (§2, `docs/design/language_server.md`) |
+| `--diagnostics json` | print the compile's errors and warnings as JSON on stdout (`DiagnosticsJson`): one object each with its severity, message, file, line, column, end and related lines, and the text the terminal would have shown; the progress lines go to stderr. This is the format an editor reads (§2) |
 | `--offline` | fetch nothing (`package_nofetch`, `packages.h`): a declared package whose checkout is not in the cache is an error at its import, which `goose fetch` resolves |
 | `-O0`, `-O1`, `-O2` (default) | inlining thresholds (§4); folding and propagation run at every level; base-case inlining, tail-recursion elimination and min/max regrouping need `-O1` or above |
 | `--specs` | print every live specialization's optimized body |
@@ -268,13 +268,20 @@ function per construct. Points that matter to later passes:
 * `f<` commits to a type argument list only when followed by `(`, `{` or
   `.ident {`; `>>` closing two generic lists is split by
   `ExpectClosingAngle`.
-* Namespaces (`docs/design/namespaces.md`): a qualified reference is
+* Namespaces (spec §11.1): a qualified reference is
   interned as one string (`Ident::name` is `"image::Pixel"` as written), so
   it can never coincide with a local. Every reference also records the
   namespace it was written in (`Ident::ns`, `TypeName::ns`, `Dot::ns`,
   `Return::ns`), which is where an unqualified name resolves first. A
   declaration may write its own namespace as part of its name, which sets
   `curns` for the rest of the declaration.
+  A file's alias (`namespace im = image;`) is resolved by the parser alone:
+  `ParseQualifiedName` replaces an aliased qualifier with its target, so no
+  later pass sees the alias, and diagnostics name the target.
+  `TypeName::written` keeps the source spelling, for the range an error
+  underlines. `ParseProgram` checks that each target exists once all files
+  are parsed (`Ast::nsaliases`), and only if there was no error before that,
+  since a file that failed to load may be the one that declares it.
 * Only the root file's `main` is registered; an imported file's is dropped
   at the declaration (§11.1).
 * From the parser onward, a `guard` is an `if` (`ParseGuard`, §6.4). The
@@ -290,7 +297,7 @@ function per construct. Points that matter to later passes:
   `defer { … }` keeps its block. `--dump` writes the statement form back
   where the body is one statement. Like a guard, a defer is a parse error
   anywhere but among a block's statements.
-* Recovery (`docs/design/language_server.md` §5 D). When a statement
+* Recovery. When a statement
   raises an error, the error is reported (`Ast::Report`) and the statement
   is dropped. `ParseBlockBody` catches the `CompileError` and then:
   * drops any nested function the statement declared;
@@ -639,10 +646,9 @@ throws.
 **Exemplars.** For the language server (`Ast::exemplars`, never set by
 `goose check`), `CheckExemplars` runs after the fixups: each top-level
 function with type parameters or untyped parameters that no root
-specialized is checked once more, as an exemplar
-(`docs/design/language_server.md` §11). `CheckExemplar` binds each type
-parameter to an opaque type of its own, and makes each untyped parameter's
-type an opaque type of its own too (`OpaqueType`: a `TY_GENERIC` with
+specialized is checked once more, as an exemplar. `CheckExemplar` binds
+each type parameter to an opaque type of its own, and makes each untyped
+parameter's type an opaque type of its own too (`OpaqueType`: a `TY_GENERIC` with
 `TypeName::opaque`, named `T` or `type of x`). It then checks the body
 standalone, as `CheckUnreached` does. The checker treats an opaque type as
 concrete: `SubstRaw` leaves it alone, `HasGenerics` is false for it,
@@ -890,8 +896,10 @@ storage is distinct from other arguments and globals. Potentially aliased
 owner/owner, owner/array and owner/global paths use the shared memory top.
 Call synchronization accounts for all stacks reached through root arguments
 and captures; array-view hoisting recognizes component projections. Generated
-C checks exercise these decisions. See [the design and measurements](design/root_structs.md)
-for v1 boundaries, the repeatable native benchmark and deferred ABI work.
+C checks exercise these decisions, and `bench/root_structs.py` compares
+pushing through an owner with pushing through separate array arguments. How
+an owner's reference is passed to a function is in §6.4. What owners cannot
+do yet is in [root_structs.md](design/root_structs.md).
 
 An array literal uses its destination's type when one is available.
 Otherwise it is a `T[k]` for fixed-size elements or a `T[]` for non-fixed
@@ -3724,6 +3732,26 @@ function may give different roots: `RecordReturn` keeps every distinct
 root (`RetRoot::alts`), with the writability ANDed, and every call maps
 and unites them (`CallResult`, §3.4).
 
+**Expansion.** The parser makes a `ConstFor`, `ConstIf` or `ConstAssert`
+node (spec §6.5) in the lists where they may stand, with fragments of that
+list's kind, and leaves what they mean open. `ExpansionBinder`
+(`src/expansion_bind.h`) then ties each use of an expansion's binding to that
+binding by identity, through the scopes, so a clone needs no lookup by name
+and a field named `A` is never taken for the accessor `A`. Checking expands
+them in the specialization (`src/typecheck_expansion.h`): a statement list as
+it reaches one, a constructor's initializers and a `match`'s arms before
+anything else is asked of the list, so that missing fields, order and
+exhaustiveness are checked on what was generated. Each entry's fragment is a
+clone with declarations of its own, types substituted, constants as literals
+that keep their type, and accessors resolved to the field of that struct
+instantiation. `const if` clones nothing: the branch chosen is spliced in,
+and the others are never checked. A `const assert` becomes an empty block. No
+pass after the checker sees any of the three. Whether a block's tail is a
+statement or a value is decided from its shape before conditions are
+evaluated (`IsValuelessTail`), with every branch of a `const if` considered.
+All clones of a compilation count against one limit of 100,000 nodes
+(`src/clone.h`).
+
 ### 3.13 Relative references and pools
 
 `ResolvePools` binds every `T&<w in pool>` type to its global before any type
@@ -3731,6 +3759,14 @@ is compared; the pool is part of the type's identity (`TypeEq`). `ValidatePool`
 requires a `var` grow-only global whose elements can contain the pointee.
 `PoolOf(root)` answers which global pool a root is: the global itself, or a
 parameter class's `classpool`, agreed by every call site.
+
+A pool that is a field of a global root owner (`in nodes.items`) is given its
+identity by name before any type is instantiated (`NamedArrayComponent`,
+`namedcomponents`), and the owner's `RootComponent` for that field is the
+same `VarDef` later. This is what lets `Node` link into
+`slot_pool<Node>.items`, whose type contains `Node`. That the field exists,
+is mutable and belongs to a root struct is checked once the owner's type is
+known (`ValidateNamedComponents`).
 
 The relative store rule in `FitsAt` (§3.9): a null stores into any
 optional relative slot. A null is a value with no roots (the literal, a
@@ -4355,14 +4391,14 @@ from its record of the variables outside its activation
 
 ### 3.17 Coroutines
 
-A `coro fn` (§7.16, `docs/design/coroutines.md`; `typecheck_coro.h`,
-`codegen_coro.h`) is three declarations the parser makes of one
-(`DeclareFrame`): the frame, a struct of the parameters and one hidden
-field (`Field::hidden`); the resume function, which shares the coroutine's
-body and takes the frame by reference and the resume value; and, where
-there are results, a function that reads them out of the frame. The hidden
-field's type is a state struct made per frame instance (`CoroInst`): the
-tag, the results, and a slot for each local the body keeps across a yield.
+A `coro fn` (§7.16; `typecheck_coro.h`, `codegen_coro.h`) is three
+declarations the parser makes of one (`DeclareFrame`): the frame, a struct
+of the parameters and one hidden field (`Field::hidden`); the resume
+function, which shares the coroutine's body and takes the frame by
+reference and the resume value; and, where there are results, a function
+that reads them out of the frame. The hidden field's type is a state
+struct made per frame instance (`CoroInst`): the tag, the results, and a
+slot for each local the body keeps across a yield.
 
 * **A resume is a call.** `resume(f, x)` resolves to the resume function
   like any call (`CheckResume`), so the body is checked per call site as a
@@ -4386,13 +4422,13 @@ tag, the results, and a slot for each local the body keeps across a yield.
   calls. A later check of the body
   gives each kept local the slot the layout check gave the local met at
   the same point (`CoroSlot`).
-* **A yield** (`CheckYield`, `CheckSuspension`) checks R1, R2, R5 and R8
-  against the scopes and the node path, then builds for each local named
-  after it (`UsedAfter`) an assignment into its slot and a read back
-  (`Yield::kept`) and checks them as statements, which is where a kept
-  reference meets the store rule. A parameter's narrowing ends there, a
-  local's does not. It is an exit of the resume function (`NoteExit`):
-  the caller goes on from the state at the yield.
+* **A yield** (`CheckYield`, `CheckSuspension`) checks rules R1, R2, R5
+  and R8 of §7.16 against the scopes and the node path, then builds for
+  each local named after it (`UsedAfter`) an assignment into its slot and
+  a read back (`Yield::kept`) and checks them as statements, which is
+  where a kept reference meets the store rule. A parameter's narrowing
+  ends there, a local's does not. It is an exit of the resume function
+  (`NoteExit`): the caller goes on from the state at the yield.
 * **A call of a coroutine** in a coroutine is replaced by a block that
   starts the callee's frame in a local, resumes it in a loop and yields
   what it yields (`CheckCoroCall`, `Call::lowered`), which every later
@@ -4400,7 +4436,10 @@ tag, the results, and a slot for each local the body keeps across a yield.
 * **Code.** The resume function is one C function (`EmitSpec`): the
   parameters' loads, a switch on the tag written once the yields are known
   (`CoroEntry`), and at each yield the stores, the tag, the return, a
-  label, and the loads (`GenYield`). Nothing else of the activation may be
+  label, and the loads (`GenYield`). The copies are needed: narrowing and
+  bounds-check elimination hold facts about locals, and a slot of the frame is
+  storage that its owner can write while the body runs, so a local that was
+  read there could not carry them. Nothing else of the activation may be
   live at a yield, so a resume function caches no stack top, aliases no
   reference, keeps no large fixed value on the stack, and a loop that
   yields hoists nothing and counts in variables of its own (`GenCoroFor`).
@@ -4408,6 +4447,46 @@ tag, the results, and a slot for each local the body keeps across a yield.
   (`KillSuspension`). A debug build overwrites the C stack before the call
   of a resume function (`GS_CORO_SCRIBBLE`), so that a C local read across
   a yield by mistake is garbage in every run.
+
+### 3.18 Linear values
+
+The rules of `linear` (§5.5; `typecheck_linear.h`) are flow state of the
+variable that holds the value (`VarDef::lin`, a `LinearFlow`), saved, restored
+and joined with definite assignment (§3.9 above). A program that has no linear
+value pays one test where the rules would look (`linearused`).
+
+* **States.** A variable is held, claimed by a `defer`, consumed, known to be
+  empty, or mixed, where the paths to a point disagree (`JoinLinear`). A mixed
+  variable is an error at the join (`LinearAgree`). A value that no variable
+  holds yet, such as a call's result, is on a list that its statement must leave
+  empty (`NoteLinearFresh`, `NoLinearDropped`).
+* **Uses.** The destination decides. One whose type holds a linear value
+  consumes it (`ConsumeLinear`); at any other the value is read as its plain
+  type (`FitsAt`).
+* **Exits.** Every exit asks that the variables it leaves hold nothing or are
+  claimed (`RequireLinearConsumed`). A call whose callee may leave past the
+  caller (`FnSpec::needs`) is such an exit (`CallMayPropagate`).
+* **Fields.** For a struct variable, a linear handle, or a plain reference, a
+  bit per linear field of the struct says that the field is known to be empty
+  (`LinearFlow::empty`, `LinearLeaves`). `take` sets it. A store that may put a
+  linear value into storage clears the bits of every variable, and so does a
+  call whose callee makes one (`NoteLinearFill`, `FnSpec::fillslinear`). These
+  bits are apart from the facts that narrowing keeps, because a call of a
+  function value ends those, and the emptied fields have to be known on both
+  sides of the block that a `release` runs. The end of a `trusted fn` asks for
+  all bits of a linear parameter that it does not consume.
+* **`trusted fn`** permits three things: a plain value becomes a linear one, a
+  linear parameter ends without a consumer, and storage that holds linear
+  values is overwritten, which `take` of a pool does to a slot it uses again
+  (`InTrusted`, `LinearAssign`).
+* **Local arrays** of elements that hold linear values get the length check at
+  their scope's end as a `defer` that the checker writes after the declaration
+  (`GuardLinearArrays`).
+* **Code.** Three things reach the backend: the stores of `take` and `replace`,
+  that `defer`, and a struct variable that is moved, whose linear fields are
+  emptied (`Ident::linearmove`, `EmitLinearEmpty`), since a reference that was
+  bound to it before could still read them. Bounds-check elimination treats
+  `take`, `replace` and such a move as writes.
 
 ---
 
@@ -5372,6 +5451,13 @@ must abort or not reach that line. Within a few hundred programs, the fuzzer
 finds a former bug in the pass, which read an inlined body with
 several returns as the value of its last return.
 
+At `-O0` nothing is inlined, so a helper is judged by its own body under the
+facts that all its callers establish, and not by the copy inside the
+`checkfree` caller. A program whose helper keeps a check that only that
+caller's facts settle therefore compiles at `-O2` and not at `-O0`, which
+`-g` implies. A `requires` clause on the helper, or an `assert` in it, gives
+the same verdict at every level.
+
 **Index and bound types.** Every array that an index type names gets a
 place in each body from the prescan on (`IndexPlaces`), so every kill of
 its length reaches it. A variable of an index type gets the axioms
@@ -5496,9 +5582,9 @@ Indices loaded from array contents (`dist[q[i]]`) have no known range and
 keep their check, unless what is stored has an index type (§3.13). An
 analysis of array-content invariants was implemented and measured, then
 dropped because it produced no measurable speedup (`bench/adoption.md`). A
-`u64` variable is never a base unless it is of an index type, so a plain
-`u64` local loses the range its initializer had (TODO 0a). Loop exit
-conditions that are disjunctions are not represented (TODO 0f). A value
+`u64` variable is a base only if it is of an index type, or a local whose
+initializer and writes are all shown to fit an `i64` (TODO 0a, `IntBaseVar`).
+Loop exit conditions that are disjunctions are not represented (TODO 0f). A value
 read out of a field or element stays unproven until re-established (only
 variables and lengths are bases, though a narrow type still bounds such a
 value). So does a value through a call without a summary, and anything
@@ -5661,6 +5747,12 @@ loop's step (§4) is treated the same. `JudgeRequirement` counts them for the
 function that wrote the call. The conjuncts do not count toward the size the
 inliner weighs, so declaring one changes no inlining.
 
+The leading `assert`s of the standard library are clauses, except three.
+`json::write_key`'s is about a `bool` field, which a clause cannot name. Those
+of `isqrt` and `next_pow2` stay in the body because `checkfree` code calls
+them with numbers it knows nothing of: a clause would make each such call an
+error, while an `assert` is allowed there.
+
 `SettleClauses` drops a check at the head of a body where the entry facts
 prove it, or where each call established it and no call is unknown
 (`CallsJudged`: program startup, an export, a thread, a print's overload). A call within a
@@ -5684,6 +5776,10 @@ those before it hold. `CanOnlyFail` reports one unless the facts contradict one
 another (`Infeasible`), and then states that nothing follows it. A call is
 reported where a conjunct is provably false, on the same condition, and leaves
 the state alone.
+
+Over 1,402 valid programs of the repository this refuses 13 places, each in a
+test written to abort there. Of 524 one-token mutations of the samples, 172
+abort when run or are refused, and 47 are refused (December 2026).
 
 Facts contradict one another in code no execution reaches: the branch a
 generic's constant rules out, the body of a loop over nothing, what follows a
@@ -6071,6 +6167,57 @@ retire. A recursive descent parser that handed its parser state down spent
 half its time there, with its parameters copied into locals at entry.
 Passed as members, no part of these values is in memory that the body can
 reach.
+
+**References to root structs.** A parameter that refers to a root owner is
+passed in one of three ways. None of them affects type checking, and all
+index, lifetime, construction and shrink checks stay as they are.
+
+* *A known global.* Where every call passes the same global owner, the body
+  uses that global's components directly (`FindKnownRootParams`). The
+  analysis runs after optimization and follows direct references to globals,
+  immutable uncaptured aliases and forwarded parameters, to a fixpoint over
+  recursive calls. It counts as a use of the global for the caches of the
+  callers. One pointer is still passed, and is not read. No specialization is
+  added for an owner, and a function that is given two different owners
+  keeps the general form.
+* *Member by member.* Otherwise, a parameter that its function only
+  projects, aliases or forwards to another such parameter is passed as the
+  members of its descriptor: the header and stack of each resizable
+  component, and the address of each other one (`FindSplitRootParams`). The
+  body rebuilds the descriptor in a local, which stands for the owner's while
+  the call runs, since a descriptor never changes once its owner is made.
+* *By descriptor.* A parameter that is stored, returned, captured, handed to
+  a builtin or to an entry point with a fixed interface (an export, a worker,
+  a formatting overload, tag dispatch), or forwarded to a parameter that
+  keeps its descriptor, is the descriptor's address. So is one whose root
+  has more than 8 members (`maxsplitmembers`), a resizable component being
+  two.
+
+The limit is there because members past the registers go through memory, and
+the callee's copy stores each of them, whichever it uses. C compilers drop
+the members that no function reads, but one function that reads them all,
+however rarely it runs, keeps them in every caller above it. Time passed
+member by member over time passed by descriptor, for a recursive `fib` that
+reads one element of the root and for a recursive function around a loop of
+32 steps (minimum of 5 runs, Windows and WSL x64, December 2026):
+
+| Members | `fib` MSVC | `fib` clang-cl | `fib` gcc | loop, all three |
+|---|---|---|---|---|
+| 2 | 0.87 | 1.09 | 0.88 | 0.96-1.29 |
+| 4 | 1.10 | 0.83 | 0.90 | 0.90-1.06 |
+| 6 | 1.44 | 1.12 | 1.01 | 0.87-1.06 |
+| 8 | 1.07 | 1.38 | 1.12 | 0.95-1.06 |
+| 12 | 1.37 | 1.28 | 1.57 | 0.99-1.17 |
+| 16 | 1.58 | 1.62 | 1.47 | 1.02-1.10 |
+| 24 | 1.99 | 2.18 | 1.88 | 0.97-1.09 |
+| 48 | 3.22 | 2.03 | 2.18 | 0.97-1.22 |
+| 96 | 3.84 | 3.28 | 3.94 | 0.93-1.02 |
+
+The times by descriptor, which should not depend on the size, differ by up to
+1.6x between sizes, so the small differences up to 8 members mean little.
+Past that, `fib` loses at every size with every compiler. The library's pools
+have 4 and 5 members. `test/codegen/root_split_params.goose` covers both
+forms.
 
 A multi-value binding takes each fixed result directly into its variable
 (`EmitCallInto`). The exception is a reference result that the checker
@@ -6548,8 +6695,7 @@ Codegen generates these per type, on demand:
   last word that would end past the slots ends at the value's end instead,
   reaching back into slots already compared or into the length, which are
   equal on both sides by then.
-* `gs_verify_<T>`: the `from_bytes` verifier of
-  `docs/design/serialization.md`. It is one framing pass for fixed
+* `gs_verify_<T>`: the `from_bytes` verifier. It is one framing pass for fixed
   elements, and for variable elements a framing pass that sets an
   element-start bitmap, followed by a link pass.
 * The tag enums.
@@ -6577,8 +6723,8 @@ specialization (`IsPoolParam`), such as the value rendered or the builder a
 resizable tail with no header of its own is rendered in place one level
 more, up to the reference to the next.
 
-**Serialization contract.** The following is the observable part of
-`docs/design/serialization.md`, independent of how a verifier is organized:
+**Serialization contract.** The following is what a program can observe,
+independent of how a verifier is organized:
 
 * `to_bytes(a)` emits `ULEB128(payload byte count)` followed by the
   contiguous element region of the source array or slice. It excludes the
@@ -7448,8 +7594,8 @@ A marked loop (spec §11.3, `ForLoop::par`) is checked by the rules in
   no inliner removes, a recursive fn, a `simd fn` or a dispatched call,
   or one reaching those (`FnSpec::opaque`, set by `NoteOpaque` and joined
   by `PropagateEffects`).
-* **`simd for` lowered to lanes** (`codegen_spmd.h`,
-  `docs/design/child_threads.md` §4.11). The pragma gets a loop vectorized
+* **`simd for` lowered to lanes** (`codegen_spmd.h`; what is still open is
+  in `docs/design/child_threads.md`). The pragma gets a loop vectorized
   only where its body is straight-line code, so for a `simd for` over a
   range, a count or a sequence the compiler first tries to make the lanes
   itself (`CodeGen::SpmdLoop`, from `ForLoop::CgStmt`, and from
@@ -7480,6 +7626,11 @@ A marked loop (spec §11.3, `ForLoop::par`) is checked by the rules in
   select (`Merge`), which keeps the arms' operations side by side; an arm
   past `LIGHTCOST` operations (`Spmd::Cost`, a division or a square root
   as several) is branched around, however short.
+  Where lanes often disagree the any-lane test mispredicts: on the
+  branchy kernel of `bench/spmd` with a test before every arm
+  (`GOOSE_SPMD_GUARD=1`), clang's lowered loop ran at 0.47, 0.84 and 1.29
+  times the scalar loop's speed at SSE2, AVX2 and AVX-512, and at 0.59,
+  1.38 and 1.64 with the short arms computed for every lane.
 
   A lane holds a number or a bool. A value of a struct of them is a vector
   per leaf, nested structs flattened (`Spmd::Leaves`): a constructor, a
@@ -7743,6 +7894,11 @@ A marked loop (spec §11.3, `ForLoop::par`) is checked by the rules in
   caller, so there is no nested fork and nothing waits on the pool from
   inside a task. Pool threads take the C runtime's default native stack
   (the executable's reserve on Windows).
+  The reason for a pool: `bench/fork_cost` measured, on Windows with 32
+  logical CPUs, a fork and join of 8 empty children at 338-346 µs with new
+  threads (about 40 µs a thread), at 8.5-15.5 µs with a parked pool, and at
+  0.6-0.7 µs with one that spins. A worker of `thread_spawn` with data
+  stacks pays 7-10 µs more for each 2 GB region it reserves and releases.
 * **Measured** on the development machine (16 cores, 32 logical CPUs,
   clang-cl unless said). A fork and join of a 4096-element loop costs 3.4 µs
   with the pool warm. A 1024x1024 Mandelbrot by rows (`par for y in H` with
@@ -8073,7 +8229,7 @@ and resize workloads under TinyCC and the JIT; the copy goes when
 `reusable[]` does.
 
 **The native layers** behind `gfx`, `audio`, `ui` and `physics` are not part
-of this runtime. They are packages (`docs/design/packages.md`) in
+of this runtime. They are packages (`docs/packages.md`) in
 repositories of their own, which `src/blessed.txt` names. The layers are
 native C over SDL3 and Nuklear in the gfx package, and over Box3D in the
 physics package. That C is compiled once into static libraries, which a
@@ -8271,7 +8427,7 @@ call sites*. In practice:
   `out[cursor[s]]`): the analysis tracks no array contents. Storing an index
   type there moves the check to where the value is converted, and a
   `checkfree` function (spec §7.14) proves none is left in a loop;
-* a `u64`-typed index variable (a plain `u64` is never a base), an index
+* a `u64`-typed index variable not shown to fit an `i64`, an index
   read out of a field or element (`n.count`: only variables and lengths are
   bases, though a narrow type's range still counts), and any value that
   reaches the index through a cast that the facts cannot prove in range;
@@ -8788,7 +8944,7 @@ refuses outright:
   * `str`/`to_bytes`/`from_bytes` into a fixed-size destination.
 * `from_bytes` rejects element types with relative references into fields of
   elements, and fixed or limited destination arrays
-  (`docs/design/serialization.md` §7).
+  (`docs/design/serialization.md` has what supporting them would take).
 * The JIT backend refuses programs that use workers or queues
   (`docs/design/jit_backend.md`).
 
@@ -8925,12 +9081,13 @@ failures.
 ## 12. The language server
 
 `goose lsp` (`lsp.h`) serves an editor over the Language Server Protocol
-on stdin and stdout, as `docs/design/language_server.md` describes. The
-compiler is the server, and a whole program is analyzed again each time
-one of its files changes. `goose lsp --probe` prints the protocol version
-it serves and exits; a client runs it to tell a compiler that has the verb
-from one that does not. `--stdio`, which clients such as
-`vscode-languageclient` pass, names the only transport there is.
+on stdin and stdout. The compiler is the server, and a whole program is
+analyzed again each time one of its files changes. What the server may
+still gain is in `docs/design/language_server.md`.
+`goose lsp --probe` prints the protocol version it serves and exits; a
+client runs it to tell a compiler that has the verb from one that does
+not. `--stdio`, which clients such as `vscode-languageclient` pass, names
+the only transport there is.
 
 **Transport** (`lsp_rpc.h`). Messages are JSON-RPC framed by
 `Content-Length`, on streams put in binary mode (`SetBinaryStdio`,
@@ -8971,9 +9128,12 @@ change to the roots).
 The worker analyzes a due root whenever no message is waiting
 (`Workspace::Analyze`, run on the compile thread's stack through
 `RunOnCompilerStack`). Like `goose check`, it parses, resolves, checks with
-`nomain`, optimizes and runs bounds-check elimination. It sets
-`package_nofetch` so that nothing is fetched, and `Ast::exemplars` so that
-the generic functions nothing instantiated are checked as exemplars (§3.1).
+`nomain` and looks for checks that can only fail (`BCE::RefuteAll`). It
+optimizes and runs bounds-check elimination only for a program that has a
+clause of its own or a `checkfree` or `abortfree` function, since only their
+verdicts can add an error. It sets `package_nofetch` so that nothing is
+fetched, and `Ast::exemplars` so that the generic functions nothing
+instantiated are checked as exemplars (§3.1).
 Every diagnostic is collected: the warnings and the errors that the parser
 and the checker continued past, through `Ast::sink` (§2), and the error that
 ended the attempt, from its `CompileError`. The diagnostics are published
@@ -9219,5 +9379,5 @@ gives none for them. The script's client declares the VS Code extension's
 commands and the three refreshes, checks that each refresh comes after an
 analysis, and answers the server's requests.
 `test/lsp_sweep.py` is the robustness and latency sweep over the
-repository's programs (`docs/design/language_server.md` §12), run by
+repository's programs (`docs/testing.md`), run by
 hand. The editors' configuration is in `docs/editors.md`.

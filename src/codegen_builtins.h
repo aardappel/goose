@@ -1456,10 +1456,10 @@ inline void CodeGen::EmitThreadThunk(FnSpec *sp, int64_t stacks) {
 }
 
 // ------------------------------------------------------------------
-// Serialization (docs/design/serialization.md): to_bytes and bytes_of write
+// Serialization (docs/implementation.md §6.9): to_bytes and bytes_of write
 // an array's element region out, from_bytes verifies one back in.
 
-// An image is little-endian by definition (§7 of the design), which every
+// An image is little-endian by definition (docs/implementation.md §6.9), which every
 // target this compiles for is; the test folds away, and exists so that a
 // big-endian host fails loudly rather than writing bytes only it can read.
 inline void CodeGen::EmitLeCheck(Line ln) {

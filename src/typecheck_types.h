@@ -113,12 +113,12 @@ inline StructInst *TypeCheck::GetStructInst(TypeExpr *t) {
                 Error(st->line, cat("parameter ", st->fields[i].name, " of coro fn ", st->name,
                                     " is a ", TypeStr(ft), ", which is not fixed-size: a "
                                     "coroutine's frame holds its parameters, so take it by "
-                                    "reference (coroutines.md 4.1)"));
+                                    "reference (§7.16)"));
             if (HoldsLinear(ft))
                 Error(st->line, cat("parameter ", st->fields[i].name, " of coro fn ", st->name,
                                     " holds a linear value (", TypeStr(ft), "): a frame may be "
                                     "dropped or copied, so a coroutine borrows what it works on "
-                                    "(docs/design/ownership.md 5.2)"));
+                                    "(§7.16)"));
         }
         if (HoldsLinear(ft)) {
             ValidateLinearField(ft, st->fields[i], cat("struct ", st->name), st->line, st->isroot);
@@ -489,7 +489,7 @@ inline bool TypeCheck::HoldsPlainRefWalk(TypeExpr *t) {
 }
 
 // Whether a value of type t is meaningful as bytes on their own
-// (docs/design/serialization.md §4): plain references and slices are
+// (docs/implementation.md §6.9): plain references and slices are
 // addresses, and an `in pool` offset is measured from a named global's base,
 // so none of the three survives leaving the program. Self-relative
 // references do, which is the whole point.
@@ -525,7 +525,7 @@ inline bool TypeCheck::ImageSafe(TypeExpr *t, string &why) {
     }
 }
 
-// The extra thing a *verifier* needs on top of ImageSafe (§3 step 3): every
+// The extra thing a *verifier* needs on top of ImageSafe: every
 // self-relative reference in the image must point at an element start, so
 // its pointee has to be the element type itself, or one variant of it. A
 // reference into a field of an element would need every valid address of
@@ -907,7 +907,7 @@ inline void TypeCheck::ValidatePointee(TypeExpr *t, Line l) {
 // Small type constructors and views.
 
 // A fresh `u8[>..]`: the text str() builds and the image to_bytes() writes
-// (§3.7, docs/design/serialization.md). Fresh per call, since a result type
+// (spec §3.7, §12). Fresh per call, since a result type
 // is the call's own.
 inline TypeExpr *TypeCheck::GrowU8Array(Line l) {
     return ast.ArrayOf(ast.inttypes[IS_U8], A_GROW, l);
@@ -1385,7 +1385,7 @@ inline bool TypeCheck::CanContainWalk(TypeExpr *t, TypeExpr *of) {
     // A root's component variables enumerate their own regions; the owner
     // itself names only the control record, never all their storage at once.
     if (t->kind == TY_STRUCT && t->struc->st->isroot) return false;
-    // A frame is fixed-size (coroutines.md 4.1), so no array that grows and
+    // A frame is fixed-size (§7.16), so no array that grows and
     // no root is part of it. Its fields are asked only for what they could
     // hold: asking lays the frame out, and that may be from inside the check
     // of a coroutine its own body calls.

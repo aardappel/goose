@@ -1,4 +1,4 @@
-// runtime-debug: the locals a coroutine keeps across its yields (coroutines.md 4.5, R3, R6).
+// runtime-debug: the locals a coroutine keeps across its yields (§7.16 R3, R6).
 // A local named again after a yield has a slot in the frame: the yield
 // stores it and the resume loads it. Locals of every fixed-size kind, loop
 // variables, match binders and narrowed optionals among them.

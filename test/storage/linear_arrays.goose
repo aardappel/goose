@@ -1,4 +1,4 @@
-// Arrays whose elements hold linear values (docs/design/ownership.md 4.6): an
+// Arrays whose elements hold linear values (§5.5): an
 // element enters by push and leaves by pop, each a move; reads borrow, and
 // a linear field of an element is exchanged with take() and replace() where
 // it lies. A local one must be empty where its scope ends.

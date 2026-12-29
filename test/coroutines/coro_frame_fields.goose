@@ -1,5 +1,5 @@
-// runtime-debug: the fields of a frame type are its parameters (const_for.md
-// 3.1): the state a frame keeps for itself has a name no program writes, so
+// runtime-debug: the fields of a frame type are its parameters (spec
+// §6.5): the state a frame keeps for itself has a name no program writes, so
 // a `const for` over fields<T> visits it neither in statements nor in a
 // constructor.
 coro fn counter(start: i64, step: i64) -> i64 yield i64 {

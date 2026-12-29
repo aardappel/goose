@@ -1617,7 +1617,7 @@ struct TypeCheck {
     bool HoldsPlainRefWalk(TypeExpr *t);
     bool HasDefault(TypeExpr *t, string &why);
 
-    // Linear values (docs/design/ownership.md). A type holds an obligation
+    // Linear values (§5.5). A type holds an obligation
     // where it is `linear` or holds a `linear` value by value; a slot of such a
     // type can be emptied where every `linear` value in it is an optional
     // reference or a slice, whose null or empty value holds nothing.
@@ -1626,7 +1626,7 @@ struct TypeCheck {
     void ValidateLinear(TypeExpr *t, Line l, int pos);
     void ValidateLinearField(TypeExpr *ft, const Field &f, string_view owner, Line l, bool root);
 
-    // Serialization (docs/design/serialization.md): what to_bytes will write
+    // Serialization (spec §12): what to_bytes will write
     // out, and the stricter question of what from_bytes can verify its way
     // back to. Both walk the element type; `why` explains a refusal.
     bool ImageSafe(TypeExpr *t, string &why);
@@ -3152,7 +3152,7 @@ struct TypeCheck {
     bool InDeferBody();
 
     // ------------------------------------------------------------------
-    // Linear values (docs/design/ownership.md; typecheck_linear.h): the obligation
+    // Linear values (§5.5; typecheck_linear.h): the obligation
     // a `linear` value carries, as flow state of the variable holding it.
 
     // Set by the first variable or value that carries one: a program
@@ -3209,7 +3209,7 @@ struct TypeCheck {
     void CheckDefers();
 
     // ------------------------------------------------------------------
-    // Coroutines (docs/design/coroutines.md; typecheck_coro.h).
+    // Coroutines (§7.16; typecheck_coro.h).
 
     // The frame instances made and not laid out yet (SettlePending), the
     // yields the layout checks have counted, and whether the globals are

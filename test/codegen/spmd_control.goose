@@ -1,5 +1,5 @@
 // Control flow in a `simd for` body the compiler lowers to lanes and masks
-// (docs/design/child_threads.md 4.11): every branch on a value that differs
+// (docs/implementation.md §6.16): every branch on a value that differs
 // between iterations is a mask, and the lanes of a vector take their own
 // ways through ifs nested in one another, loops that run a different number
 // of times in each, breaks and continues, and the early returns of inlined

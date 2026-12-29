@@ -1,5 +1,5 @@
 // error: checkfree fn sum_all calls twice, which calls get, which keeps a bounds check: nothing shows i < a.len
-// What a checkfree function calls runs inside it, so it is judged as part of it. (docs/design/index_types.md)
+// What a checkfree function calls runs inside it, so it is judged as part of it. (spec §7.14)
 var a: i32[>..] = [];
 fn get(i: i64) -> i32 { a[i] }
 fn twice(i: i64) -> i32 { get(i) + get(i) }

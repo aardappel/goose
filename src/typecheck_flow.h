@@ -774,8 +774,8 @@ inline VarDef *TypeCheck::NewVar(string_view name, TypeExpr *type, Line l, bool 
 
 // Name lookup: current frame's scopes innermost-out, then what the body sees
 // outside them (free variables of nested fns / function values, §7.5), then
-// globals, in the namespace order of docs/design/namespaces.md, unless a type
-// parameter or nested function of the name hides them (§11.1). What a body
+// globals, in the namespace order of spec §11.1, unless a type parameter or
+// nested function of the name hides them. What a body
 // finds outside its own scopes, at `use`, is part of its key (NoteEnvRead).
 inline VarDef *TypeCheck::LookupVar(string_view name, string_view ns, Node *use) {
     auto top = (int)frames.size() - 1;
@@ -1619,7 +1619,7 @@ inline Val TypeCheck::CheckBlockVal(Block *b, TypeExpr *expected, bool wantvalue
 
 inline Val TypeCheck::CheckMatch(MatchExpr *m, TypeExpr *expected, bool wantvalue) {
     // Arms a `const for` generates join the list first, so that every check
-    // below is the one a written match gets (const_for.md §5).
+    // below is the one a written match gets (spec §6.5).
     ExpandArms(m->arms);
     if (m->arms.empty()) Error(m, "match has no arms: its const for generated none");
     auto onpath = argpath == m;
@@ -1720,7 +1720,7 @@ inline Val TypeCheck::CheckMatch(MatchExpr *m, TypeExpr *expected, bool wantvalu
             if (!arm.pat.binder.empty()) {
                 // An arm a const for generated binds a payload-less variant
                 // too, to an empty value of its variant type: generic code
-                // writes one arm for every variant (const_for.md §10).
+                // writes one arm for every variant (spec §6.5).
                 if (!found->has_payload && !arm.generated)
                     Error(arm.body, cat("variant ", found->name, " has no payload to bind"));
                 auto vt = ast.VariantTypeOf(enumtype, found, m->line);
@@ -2227,7 +2227,7 @@ inline void TypeCheck::CheckFor(ForLoop *x) {
                 bindtype = LoadType(elem);
             }
             // An element holding a linear value is not copied out of the array
-            // (docs/design/ownership.md 4.2): a struct of them binds by
+            // (§5.5): a struct of them binds by
             // reference, and a handle as the borrow of it, its plain type.
             if (HoldsLinear(elem)) {
                 if (!elem->lq) {
@@ -2601,7 +2601,7 @@ inline void TypeCheck::CheckDefer(Defer *d) {
     if (deferunnarrows) deferunnarrows->insert(unnarrows.begin(), unnarrows.end());
     if (deferlinear) deferlinear->insert(linearops.begin(), linearops.end());
     // A linear variable the body consumes, takes or replaces it claims
-    // (docs/design/ownership.md 4.3), whether it holds a value here or is
+    // (§5.5), whether it holds a value here or is
     // empty: every exit of the block the defer is written in then releases
     // it, and until one does the code after the defer may borrow it but not
     // move it on, which would leave the handle's bits for the body to release
@@ -3149,7 +3149,7 @@ inline void TypeCheck::CheckVarDecl(VarDecl *vd, bool global) {
                 // which CheckValue keeps.
                 if (!ann && IsNonFixedLValue(v)) vd->inits[i] = AutoRef(vd->inits[i], v);
                 // A declaration without a type takes over a linear value
-                // that nothing holds yet (docs/design/ownership.md 4.3),
+                // that nothing holds yet (§5.5),
                 // and none that a variable holds (LinearVarNamed).
                 if (!ann && v.type && !v.isnull && !v.emptyarr && (linearused || v.type->lq) &&
                     HoldsLinear(v.type)) {
@@ -4838,7 +4838,7 @@ inline string TypeCheck::ClassParamName(VarDef *w) {
 }
 
 // The body once checked: what it and its callees do beside writing what
-// they own (R3 to R5 of docs/design/child_threads.md §4.3), the reductions'
+// they own (§11.3), the reductions'
 // other mentions, and the race a free read of a captured array that may
 // alias a written one would be.
 inline void TypeCheck::CheckParBody(ForLoop *x, ParBody &pb) {

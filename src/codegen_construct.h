@@ -322,7 +322,7 @@ inline bool CodeGen::HasSelfRelRef(TypeExpr *t) {
 // checker allows nothing else (TypeCheck::AllowNamedResult), and a copy
 // would keep offsets measured from the local.
 // Leaves the linear values the C lvalue lv of type t holds empty
-// (docs/design/ownership.md): a null reference, an empty slice, each of them
+// (§5.5): a null reference, an empty slice, each of them
 // all zero bits, as their default is (EmitDefaultInto).
 inline void CodeGen::EmitLinearEmpty(const string &lv, TypeExpr *t) {
     if (t->lq) {

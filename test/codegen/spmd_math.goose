@@ -1,5 +1,5 @@
-// Calls of pure externs in a `simd for` lowered to lanes (docs/design/
-// child_threads.md 4.11). sqrt, a float's abs, floor, ceil and trunc are
+// Calls of pure externs in a `simd for` lowered to lanes (docs/
+// implementation.md §6.16). sqrt, a float's abs, floor, ceil and trunc are
 // lane operations, the vector instruction being the scalar one's twin;
 // binary's float bit casts are vector casts; and any other pure extern
 // (round, whose halves no instruction rounds as C does, copysign) is called

@@ -80,7 +80,7 @@ fn realloc_slice<T>(p: slice_pool<T>&, s: T[:], n: i64) -> T[:] {
     return slice_pool_detail::finish(p, to, count, idx, s);
 }
 
-// Linear runs (docs/design/ownership.md): take_slice and take_copy give a
+// Linear runs (spec §5.5): take_slice and take_copy give a
 // run as a `linear T[:]`, a claim the checker holds its holder to passing to
 // release exactly once, or to resize, which gives back the run that
 // replaces it. Anything else borrows the run as the T[:] it is. An empty

@@ -1,5 +1,5 @@
 // Fixed arrays as locals of a `simd for` body lowered to lanes (docs/
-// design/child_threads.md 4.11): an array whose elements differ between
+// implementation.md §6.16): an array whose elements differ between
 // lanes is a C array of vectors, one per leaf of its elements, indexed
 // where the index is the same in every lane; a bounds check BCE kept is
 // the scalar one, made where a lane is on. An array every lane shares

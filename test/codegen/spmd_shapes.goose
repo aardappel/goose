@@ -1,5 +1,5 @@
 // The three shapes a value has in a `simd for` body lowered to lanes
-// (docs/design/child_threads.md 4.11), and where they meet: values every
+// (docs/implementation.md §6.16), and where they meet: values every
 // lane shares, which stay scalars and steer C branches and loops around
 // the lanes; the loop's own index and what is a constant away from it,
 // which stays a scalar too and reads consecutive elements; and values of

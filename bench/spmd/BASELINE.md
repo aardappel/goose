@@ -3,7 +3,7 @@
 The kernels of `bench/spmd/kernels`, measured with today's compiler, which
 lowers `simd for` to the scalar loop under each C compiler's "iterations are
 independent" pragma (`GS_SIMD_LOOP`). This is the reference the lane
-lowering of [child_threads.md 4.11](../../docs/design/child_threads.md) is
+lowering of [implementation.md §6.16](../../docs/implementation.md#616-par-for-and-simd-for) is
 measured against: the same suite, rerun with `--exe` pointing at the new
 compiler.
 
@@ -115,8 +115,8 @@ What it says:
   investigated.
 * **What ISPC gets** at AVX2 / AVX-512: aobench 4.6x / 8.6x, noise 10.9x /
   5.9x, mandelbrot 4.2x / 6.8x, options 3.1x / 5.5x, volume 2.7x / 3.8x,
-  rayhit 1.5x / 2.9x. These are the targets of the 70%-of-ISPC goal in
-  child_threads.md 7.1 stage 2.
+  rayhit 1.5x / 2.9x. The goal set for the lane lowering was 70% of
+  these speeds.
 * **Where ISPC gets nothing**, and the lowering should not be expected to:
   the stencil (the C compilers vectorize it already, scalar copy included,
   and it is near memory-bound at AVX-512); particles, an array of structs,
@@ -175,9 +175,9 @@ Without the pragma (the scalar copy), clang vectorizes the stencil and
 Black-Scholes loops the same way (the parameters' `distinct` reaches it), and
 the binomial's innermost `k` loop as well; the particles loop it vectorizes
 only under the pragma, and that version is no faster (0.91-1.00x), the
-`assume_safety` cost-model override llm_frontier.md 4.1 measured. So of ten
-kernels the pragma vectorizes one loop that would not be vectorized
-otherwise, and it does not pay.
+`assume_safety` cost-model override that docs/implementation.md §5.13
+describes. So of ten kernels the pragma vectorizes one loop that would not be
+vectorized otherwise, and it does not pay.
 
 ## Checksums: Goose and ISPC agree bit for bit
 

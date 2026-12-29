@@ -6,7 +6,7 @@
 # OUT_DIR/link-cc.rsp: the libraries, library paths and framework paths of
 # the target's link line, in order, one per line, paths made absolute. For
 # a probe executable linked to a package's library, that is everything a
-# program using the package links (docs/design/packages.md §5.2).
+# program using the package links (docs/implementation.md §1).
 
 file(GLOB indexes "${REPLY_DIR}/index-*.json")
 if(NOT indexes)

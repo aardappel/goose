@@ -285,7 +285,7 @@ inline Val ArrayLit::Check(TypeCheck &tc, TypeExpr *expected) {
     }
     if (elems.empty() && !fillval && expected && expected->kind == TY_SLICE && expected->lq) {
         // [] at a linear slice is the empty run, which holds nothing and
-        // views nothing (docs/design/ownership.md 4.6): what a take()
+        // views nothing (§5.5): what a take()
         // leaves behind. It points nowhere, so a variable it initializes
         // takes its first binding from the run it is given later, at
         // whatever depth that one's pool is.

@@ -582,7 +582,7 @@ struct CodeGen {
 
     // ------------------------------------------------------------------
     // The verifier from_bytes runs over an untrusted image
-    // (docs/design/serialization.md §5): a generated per-element-type
+    // (docs/implementation.md §6.9): a generated per-element-type
     // gs_verify_<mangle>(p, n, bm), the same walker shape as the size and
     // equality functions, returning the element count or -1.
 
@@ -1187,7 +1187,7 @@ struct CodeGen {
     // Root parameters passed as their descriptor's members (SigParams), whose
     // body rebuilds the descriptor in a local of its own.
     set<const VarDef *> splitroots;
-    // The most members a root is passed as (docs/design/root_structs.md has
+    // The most members a root is passed as (docs/implementation.md §6.4 has
     // the measurements).
     static constexpr size_t maxsplitmembers = 8;
     void FindSplitRootParams();
@@ -2134,7 +2134,7 @@ struct CodeGen {
         }
         // The shared libraries the dynamic externs bind from and the
         // pointers each symbol fills, which gs_program_init hands to
-        // gs_dl_bind (design/dynamic_externs.md §5). Only a used extern is
+        // gs_dl_bind (docs/implementation.md §6.6). Only a used extern is
         // bound, so a declared library no call reaches is never opened.
         auto dllibs = DlLibs();
         if (!dllibs.empty()) {

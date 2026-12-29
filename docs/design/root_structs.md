@@ -1,684 +1,447 @@
-# Root structs: state with independent storage
+# Root structs and library pools: what is still open
 
-Status: root structs v1 and the `slot_pool`/`slice_pool` modules are implemented.
-`reusable` and `reusable[]` remain available but are deprecated in favor of the
-library pools. Owners have independent local/global components, borrowed owner
-references, per-component lifetime checks and known-global codegen. Whole-owner
-copying, nesting, serialization and automatic worker transfer remain deferred.
-The [migration guide](../stdlib.md#migrating-from-reusable) describes the remaining
-compatibility differences; the [benchmark report](../../bench/pool_workloads.md)
-records current measurements and performance follow-ups.
+<details>
+<summary>Table of contents</summary>
 
-## Motivation
+- [What Goose has today](#what-goose-has-today)
+- [What still keeps `reusable` in the language](#what-still-keeps-reusable-in-the-language)
+- [Snapshots of owners](#snapshots-of-owners)
+- [Nested owners](#nested-owners)
+- [Constant arrays of owners](#constant-arrays-of-owners)
+- [Functions that return an owner](#functions-that-return-an-owner)
+- [Owner identity across calls](#owner-identity-across-calls)
+- [Deeper component paths in types](#deeper-component-paths-in-types)
+- [Protecting a library's bookkeeping](#protecting-a-librarys-bookkeeping)
+- [Other pool libraries](#other-pool-libraries)
+- [Testing and measuring](#testing-and-measuring)
+- [What was considered and not chosen](#what-was-considered-and-not-chosen)
 
-Structs bundle related state. An ordinary Goose struct is a single contiguous
-piece of memory and can contain at most one resizable value, on its tail.
-Root structs lift that storage limitation while restricting where the owner
-may be declared. Several arrays can grow independently, and fixed fields can
-live beside them, all accessed through ordinary field syntax. Libraries are an
-important use: users can instantiate complete library state in one declaration
-instead of supplying separate arrays and a borrowed context.
+</details>
 
-Root structs group independently stored values under one owning lifetime. They
-do not put several growing arrays into one contiguous byte image, relocate
-fields on growth, or introduce a heap allocator. Every simultaneously live
-resizable component is still on top of its own data stack.
+A `root struct` groups several resizable arrays and fixed fields under one
+owner, each array on a data stack of its own. The standard library's pools,
+`slot_pool<T>` and `slice_pool<T>`, are root structs. This note is about what
+an owner cannot do yet, and about what is left before the pools can replace
+the deprecated `reusable` arrays altogether. What exists is specified in [spec
+§3.2](../goose_spec.md#32-structs) and
+[§3.4](../goose_spec.md#34-placement-rules-what-may-contain-what), and
+described for users in the [reference](../reference.md#root-structs) and the
+[standard library documentation](../stdlib.md#slot_pool).
+
+## What Goose has today
+
+An owner is a local or global variable, constructed directly by the literal
+at its declaration:
 
 ```goose
+struct Token { start: i64, len: i64 }
+
 root struct ParserState {
     tokens: Token[>..] = [],
     work: i64[>..<] = [],
     position: i64 = 0
 }
 
+fn parse(state: ParserState&, input: const u8[:]) {
+    state.tokens.push(Token { state.position, input.len });
+}
+
+fn main() {
+    var parser = ParserState { .. };
+    parse(parser, "x = 1");
+    print(parser);
+}
+```
+
+Functions take an owner by reference. A reference to an owner can be stored,
+returned, captured and optional, under the ordinary lifetime rules. Every
+component is a region of its own to the checker: growing `tokens` does not
+disturb a value under construction in `work`, and shrinking `work` is not
+refused because of a reference into `tokens`, even where the two have the same
+element type. Types can name an array of a global owner
+(`Node&<u32 in pool.items>`, `u32 in pool.items`).
+
+An owner is never copied, moved, compared or serialized as a whole, and no
+code runs when its scope ends. Three properties are what the extensions below
+have to keep or replace:
+
+* **Stacks are counted statically** (spec
+  [§10.3](../goose_spec.md#103-stack-assignment-deterministic-recipe)). The
+  number of stacks an owner takes follows from its type. A number of owners
+  that depends on run-time data is outside what root structs can express, and
+  is the subject of [owning_dynamic_data.md](owning_dynamic_data.md) (bounded
+  independent dynamic stacks).
+* **A component is an identity**, made of the owning declaration and a field.
+  Every relaxation of placement has to say what the identities of the new
+  owner's components are, including where an index chooses between owners.
+* **A descriptor is not a value.** The control record of an owner holds
+  headers and stack handles, and copying it would make two owners of one
+  storage. A snapshot, a move or a result has to construct the destination's
+  components instead.
+
+The first property also decides about frames and recursion: an owner with a
+resizable component may not live across a `yield` or across a call into its
+function's own cycle, because either would need a set of stacks for each
+activation. An owner declared outside and passed in by reference is the
+pattern for both.
+
+## What still keeps `reusable` in the language
+
+The builtin `reusable` and `reusable[]` arrays are deprecated in favor of the
+two pools, and still compile without a diagnostic. The
+[migration guide](../stdlib.md#migrating-from-reusable) covers the
+replacements. Three things that the builtins do have no equal replacement yet.
+
+**A worker that uses a global pool.** At a spawn, each global that the
+worker's program uses is copied into the new program instance. A global
+`reusable` array is copied with its freelist, so the worker goes on allocating
+where the spawning instance stopped, and so does a worker that this worker
+spawns (`test/threads/thread_globals.goose`). A pool of the library is a root
+global, which a worker cannot use at all:
+
+```text
+thread programs cannot copy root global g (reached from thread_fn w);
+construct worker-local state instead
+```
+
+What works today is to send the pool's arrays as separate arguments and to
+build a new owner from them in the worker, as
+[samples/32_pool_worker_snapshots.goose](../../samples/32_pool_worker_snapshots.goose)
+does. For a `slice_pool` that means naming the types of `slice_pool_detail`,
+which are not part of the library's interface. The [next
+section](#snapshots-of-owners) is about closing this gap.
+
+**A compile error for a run freed into the wrong pool.** `free_slice` and
+`realloc_slice` of a `reusable[]` array refuse a slice that is known to be
+rooted at another array. The library functions find the run with
+`range_index`, which checks when it runs, so the same mistake compiles and
+then aborts:
+
+```text
+goose runtime error: slice_pool.free_slice: slice is not from this pool
+```
+
+A slot freed into the wrong pool is an error at compile time with the library
+as well, because `free_ref` uses `index_of`. For slices the checker has the
+same knowledge of the argument's roots. What is missing is a way for a library
+function to ask for an error where the slice cannot be from the pool, while
+leaving to run time the cases where it may be.
+
+**Speed where allocation dominates.** `slot_pool` is as fast as `reusable` or
+faster: 0.91 to 0.93 of its time under Clang, 0.975 under TinyCC and 1.00 to
+1.01 under the JIT ([slot_pool.md](../../bench/slot_pool.md)). `slice_pool` is
+at parity under Clang and slower where TinyCC compiles the program: 7 to 9%
+standalone, and 12 to 15% for JIT totals, which include compiling the
+library's code ([slice_pool.md](../../bench/slice_pool.md)). One application
+workload measures a difference under Clang as well, the cache simulation of
+the LangArena port, at about 10%
+([pool_workloads.md](../../bench/pool_workloads.md)). It keeps its strings in
+a `reusable[]` array for that reason, the only program in the repository that
+does besides tests and the benchmarks of the pools themselves. Clang does not
+inline the small function that allocates a string when the pool is the
+library's, since every check in the inlined body has a call that aborts, and
+those count towards the size that Clang judges. Three changes to the compiler
+would each help, and none is specific to pools:
+
+* carrying what the span check has established about a run's position into the
+  loop that fills it with default values, so that the loop's own checks go;
+* an abort site that costs the caller less code;
+* inlining a small function whose size comes from an `inline fn` inlined into
+  it.
+
+A small slowdown alone does not justify keeping an allocator in the language.
+Once the first two gaps are closed, or accepted, the remaining steps are a
+deprecation diagnostic, and then the removal of the syntax, of the pool
+parameters in the calling convention, and of the runtime's second copy of the
+span tree.
+
+## Snapshots of owners
+
+An owner has no contiguous image, so nothing in Goose copies one: not a spawn,
+not a queue, not `to_bytes`. For serialization this is a small loss. Each
+array of an owner has an image of its own, a program can append several images
+to one buffer, and the result of `from_bytes` can initialize a component:
+
+```goose
+var pool = slot_pool<Node> { items: from_bytes<Node[>..]>(image) };
+```
+
+Such an image holds the items and not the freelist, as an image of a
+`reusable` array does. A coordinated snapshot of a whole pool is a data format
+that a library can define on top of this. What a program cannot do from the
+outside is keep `slice_pool`'s span tree private, or check that a loaded tree
+describes the loaded items, so a `save` and a `load` belong in the pool
+modules if a program needs them.
+
+For workers the compiler has to do it, since the copy happens at the spawn.
+The narrow design covers globals only:
+
+* Each component of a root global that the worker's program uses is copied as
+  if it were a global of its own, all of them at the same spawn. The new
+  instance constructs its own owner from the copies. The descriptor is never
+  copied.
+* The conditions are those of any global that a worker uses (spec
+  [§11.2](../goose_spec.md#112-concurrency)). A component that holds
+  references of any kind, or `linear` values, makes the owner uncopyable, and
+  the error names the field.
+* Index types that name a component of the owner stay valid, because the copy
+  has the same lengths.
+* An owner, or a reference to one, passed as an argument or sent through a
+  queue stays an error. A thread's arguments are values, and an owner is not
+  one.
+
+This gives `slot_pool<T>` and `slice_pool<T>` with flat elements what the
+builtins have. [local_index_types.md](local_index_types.md) (a root global in
+a worker) needs the same step for a different reason, that a library's context
+can then be used once per worker, and estimates it at about 250 lines.
+
+Tests should cover the freelist's order after the copy, a worker that spawns a
+worker, a run allocated in the copy next to one freed before the spawn, an
+owner with one component that cannot be copied, and an owner that the
+worker's program does not use, which must not be refused.
+
+## Nested owners
+
+An owner cannot hold another by value, so the state of a program cannot
+contain its pools:
+
+```goose
+root struct App {
+    docs: slot_pool<Document> = slot_pool<Document> {},   // refused today
+    recent: i64[>..] = []
+}
+```
+
+```text
+root struct slot_pool<Document> can only be owned by a local or global
+variable; nested root owners are not supported
+```
+
+Today either the arrays of the inner owner are repeated as fields of the outer
+one, which gives up the inner owner's functions, or the inner owner is
+declared separately and the outer one holds a reference to it. An ordinary
+struct with a resizable tail, such as a `dictionary`, is allowed as a field,
+because it is one region.
+
+Nesting does not need new kinds of storage. The stack requirement of an owner
+is the sum over its fields, a nested owner contributes the sum over its own,
+and the total is finite because a type cannot contain itself by value. The
+work is in the checker, whose component identity is an owner and *one* field.
+With nesting it is a path, and these parts have to follow it: projection
+(`app.docs.items`), references to the inner owner (`app.docs` passed to a
+function that takes a `slot_pool<Document>&`), the summaries of what a
+function grows, shrinks and stores, and the rule that a view inside one
+component excludes the sibling components. A reference to an inner owner is
+the hardest of these, since it is a whole owner to the function that receives
+it and a component to the caller.
+
+Points to define before relaxing the placement rule:
+
+* **Initialization.** The outer literal has to construct the inner components
+  in place, once each and in declaration order, as it does for the fields it
+  can have today.
+* **Assignment.** Assigning an owner as a whole is refused today. It has to be
+  decided whether an inner one is any different.
+* **Diagnostics.** An error that names a component by an owner and a field has
+  to name the path.
+
+An ordinary struct would still not be able to contain an owner. Such a struct
+is a contiguous value that can be copied, and containing an owner would change
+that without a word in its declaration.
+
+## Constant arrays of owners
+
+`slot_pool<Item>[8]`, one pool for each of eight categories, is refused today:
+an owner cannot be an array element. For a length known at compile time the
+number of stacks is still static, the owner's own requirement multiplied by
+the length. An index known only at run time then selects a descriptor, and
+through it a set of stacks.
+
+The storage is simple and the rules around it are not:
+
+* **Positions.** Whether such an array may be a field of an owner as well as a
+  variable. That is nesting, so it should come after it or with it.
+* **Identities.** With a constant index, a component is known exactly. With a
+  run-time index it may be that component in any of the elements, so an
+  operation that needs to know one array (`index_of`, a shrink) has to treat
+  all elements as candidates, and two different indices may be the same
+  element.
+* **Whole-array references and iteration**, and whether a slice of owners
+  exists at all.
+* **Initialization** by a fill literal, which has to construct each element
+  separately, since it cannot copy the first.
+* **`N = 0`**, which has no components.
+* **Reservations.** Each stack reserves 2 GB of address space by default
+  ([command line](../command_line.md)), so an array of 1,000 owners with two
+  arrays each reserves 4 TB. A limit on `N` should come from what this costs
+  on the supported targets, and not from a number chosen in advance.
+
+A resizable array of owners, or one whose length is known only at run time, is
+not part of this. [owning_dynamic_data.md](owning_dynamic_data.md) discusses
+that case, with a budget in place of a static count.
+
+## Functions that return an owner
+
+A function cannot return an owner. The pattern today is to declare the owner
+and to pass it to a function that fills it in:
+
+```goose
 var parser = ParserState { .. };
-parse(parser, input);
-
-fn parse(state: ParserState&, input: u8[:]) {
-    // Ordinary field access and UFCS, with independent array storage.
-}
+load(parser, path);
 ```
 
-The illustration assumes a separately declared `Token` type. Root structs are
-useful for parser state, parallel arrays, lookup structures with separate
-metadata, and pools. They remain worthwhile if reusable pools stay built in.
+An owning result, `var parser = load_parser(path);`, has to construct every
+component directly on the stacks of the caller's variable. A result that holds
+a single resizable array already works this way, with a destination and a
+stack as hidden arguments ([implementation
+§6.5](../implementation.md#65-destinations-and-in-place-construction)). An
+owner would need one of these for each component. Copying a descriptor and
+calling it a move is not an implementation of this: the callee's components
+would be on stacks that its return releases.
 
-## Syntax and explicit contract
+A general copy, a move and an assignment of whole owners are separate
+questions, and each needs a meaning first. A copy would copy every component,
+except that relative links inside a component cannot be copied
+([relative_references.md](relative_references.md), copies of whole regions). A
+move needs the source to be unusable afterwards, which today only `linear`
+values are. Assigning a fresh literal to a *global* owner, which empties all
+of its arrays so that they can be rebuilt, is worked out in
+[local_index_types.md](local_index_types.md) (emptying an array that nothing
+names).
 
-Use `root struct`, retaining struct fields, type arguments, defaults, namespaces,
-and function-based methods. Store the distinction on the existing struct
-declaration/instantiation rather than creating a separate family of field-access
-AST nodes.
+## Owner identity across calls
 
-Treat `root` as a contextual modifier immediately before `struct` at a type
-declaration. Existing variables, fields, parameters, and functions named `root`
-remain legal. Do not reserve the word throughout the language merely to parse
-this modifier.
+Inside one function, or where a call is inlined, the C code for `pool.items`
+is that of an ordinary array variable. Across a call that is emitted, codegen
+keeps the identity only for globals: a parameter to which every call passes
+the same global owner uses that global's storage directly. For any other owner
+the function receives the addresses of the components' headers and stacks as
+separate arguments. It receives the address of the descriptor instead where
+the reference is stored, returned, captured or passed to an entry point with a
+fixed interface, and where the owner has many components.
 
-The modifier means that owning instances are storage roots. It does not mean
-that the declaration or instance must be at file scope. An explicitly declared
-root struct keeps its restrictions even when it has zero or one resizable
-field, including in generic specializations. Ordinary structs keep their
-current placement and layout rules. Adding a second resizable field to an
-ordinary struct remains an error, and the error suggests `root struct`.
+A next step would give local owners what global ones have: a version of the
+function for one particular local owner, so that the function uses its
+components as it uses those of a global. That costs code size for each such
+version, and the versions have to keep apart two parameters that may name the
+same owner. No measurement asks for it yet: passing the components separately
+made a few percent of difference on the pool benchmarks under TinyCC and none
+under the other compilers, and what is left of the pools' overhead is
+elsewhere ([above](#what-still-keeps-reusable-in-the-language)).
 
-If the root modifier were inferred instead, editing a field or specializing a
-generic would change a type's placement, copying, and representation contract.
-A keyword that replaced `struct` would obscure how much of the existing struct
-behavior remains. The name `local` would misdescribe globals, and `stack`
-would distinguish little in Goose.
+## Deeper component paths in types
 
-For comparison, Rust infers the restrictions on a dynamically sized struct from
-an unsized last field, and such a struct still describes one object. C#
-explicitly marks its restricted `ref struct` category. Neither has the same
-rules as this proposal.
-References: [Rust dynamically sized types](https://doc.rust-lang.org/reference/dynamically-sized-types.html),
-[C# ref structs](https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/builtin-types/ref-struct).
-
-## V1 ownership and placement
-
-| Use | V1 rule |
-|---|---|
-| Local or global `var`/`let` | Allowed; construct directly at its declaration using a literal and field defaults. |
-| Fields | Ordinary fields and multiple independently stored resizable fields, in any order. Their own existing element, construction, and lifetime restrictions still apply. |
-| Root owner inside another struct | Forbidden by value, including inside another root struct. |
-| Root owner as an array/slice element or ADT payload | Forbidden, including fixed-length arrays. |
-| Reference to an owner | Allowed, including optional references and references stored in fields/arrays when ordinary lifetime rules permit. |
-| Function argument | By reference. Untyped parameters bind owning lvalues by reference as for nonfixed values. |
-| Function result | References to existing owners may be returned under normal lifetime rules; owning results are deferred. Never return a reference to a local owner. |
-| Unannotated binding from an existing owner | Binds by reference, consistent with nonfixed lvalues. Explicit `.=` remains available. |
-| `copy`, whole-owner assignment, by-value parameters | Forbidden. No implicit descriptor copying or ownership transfer. |
-| Temporary owners | Forbidden; owning construction requires a named local/global declaration. |
-| Field assignment and array operations | Use the field's usual rules, including shrink and construction checks. |
-| Whole-owner raw serialization or C ABI | Unsupported; explicitly supported component operations remain available. |
-| Transfer into a worker | Unsupported, including implicit capture of a root global. See the threading rules below. |
-
-The prohibition on ownership nesting does not prohibit ordinary fields whose
-types are existing resizable-tailed structs. Such a field is an independently
-stored component with its existing internal layout. A root struct itself is
-never such a by-value component in v1. Variable-size ordinary fields likewise
-retain their construction rules; the enclosing root has no contiguous image.
-
-```goose
-struct Context { parser: ParserState& }   // Borrowing is allowed.
-struct Object { parser: ParserState }     // Owning containment is an error.
-```
-
-Diagnose the prohibited use with the declaration and field/element/argument
-path, and suggest a reference or a local/global owner. For example:
+A type can name a global array, or an array that is a direct field of a global
+owner. A field one level further down is refused:
 
 ```text
-ParserState is a root struct and cannot be stored by value in Object.parser.
-Declare it as a local/global variable, or store ParserState&.
+in o.x.a: a named array component must be a direct field of a global root
+owner
 ```
 
-Enforce the rules through aliases, generic instantiation, inferred types,
-defaults, inferred results, and unreachable/standalone checking as applicable.
-An apparently fixed-size control record must never escape the owning rules.
-`const` and writability follow existing struct and reference rules, including
-their existing treatment of reference-valued fields; add no blanket transitive
-immutability rule.
+While owners cannot be nested this rarely matters, since a direct field covers
+the pools. With nested owners the `docs.items` of the `App` example above is
+two levels down, so the two should be done together. The other conditions
+would stay: the path starts at a global `var`, crosses no reference and no
+index, and ends at a grow-only array.
 
-## Storage and construction
+Types that name an array of a *local* owner are a different and much larger
+question, held back in [local_index_types.md](local_index_types.md) (paths in
+types).
 
-An instance has a stable control record for ordinary fields and component
-metadata. Each resizable component has its own stable element region, length
-header, and access to its data stack. Use existing representations for ordinary
-components where possible. The control record is an implementation detail, not
-a fixed-size Goose value that can be copied or serialized.
+## Protecting a library's bookkeeping
 
-The number of component stacks is statically determined by the instantiated
-type and owning declarations. Lifetime-disjoint owners can reuse stack indices
-as existing locals do. Globals use dedicated component storage. Restore all
-owned stack watermarks on scope exit, including `break`, `continue`, ordinary
-returns, and `return from`. Partial construction must also restore acquired
-storage without publishing an incomplete owner.
-
-Evaluate field initializers once, in declaration order. Preserve checks against
-observing under-construction storage. A completed owner can subsequently be
-initialized further by functions taking its reference. Do not introduce
-destructors, automatic resource cleanup, runtime owner counts, or moves.
-
-A root owner holding data stacks is subject to the existing recursive-cycle
-restrictions even though its metadata has constant size. It cannot be live
-across a recursive-cycle call that would require another set of stacks for each
-activation. Passing an owner declared outside the cycle by reference remains
-the intended pattern. Capturing such a reference in a nested function or a
-compile-time function value follows existing capture and escape rules.
-
-## Component identity and lifetime analysis
-
-An enclosing variable's lifetime is not sufficient to identify its storage.
-Represent independently stored components with identities equivalent to an
-owning declaration plus a field path:
-
-```text
-(state, .tokens)
-(state, .work)
-```
-
-These share an enclosing lifetime but are different regions. Preserve this
-distinction through field projection, direct and optional owner references,
-branches, rebinding, calls, returned references, globals, captures, and stored
-references. An unknown reference carries a conservative set of possible
-regions; never promote a lifetime bound to an exact component identity.
-
-Implementation: a synthetic variable represents each component. Class roots
-can carry the same projection without claiming a concrete owner. A separate
-`projected` proof records that a view stays inside that field's region, allowing
-the checker to exclude sibling fields even after an owner reference was loaded
-from a holder. Ordinary references read out of the field lose this proof;
-self-relative links retain it. Joins intersect the proof, weakening drops it,
-and return/effect summaries preserve it. This is distinct from exact identity,
-which operations such as `index_of` still require.
-
-In particular:
-
-* Growing one field does not interfere with construction in another field.
-* Shrinking one field does not invalidate references into another field,
-  including when their element types are identical.
-* Shrinking a field still rejects any live view or holder that can refer into
-  that field, across calls and reference aliases.
-* `index_of` must establish the particular array, not merely the owner. Two
-  arrays of the same element type in one root remain distinguishable.
-* Whole-array references name their headers; element references name the
-  element region. A shrink must preserve the existing distinction.
-* Self-relative links remain within their permitted contiguous region. A
-  common enclosing owner does not permit links between separate stacks or from
-  its control record into an array. Use ordinary references for those links.
-* Read-back, holder/store records, effect summaries, construction conflicts,
-  and recursive specialization must propagate component identities consistently.
-
-Relevant code includes `RootAlt`/`Roots` in `src/ast.h`,
-`RootedAtReceiver`/`OneArrayOf` in `src/typecheck_types.h`, and
-`SoleResizableIn`, growth logs and shrink summaries in
-`src/typecheck_builtins.h`. Root-set joins merge entries by variable identity,
-with separate synthetic identities for independent components; domain tests
-cover the additional proof's join/equality laws. Existing packed structs still
-share one region: a field path is not automatically a new region everywhere.
-
-During investigation, small typecheck probes against the available compiler
-showed that a scalar allocator with separate data and freelist arguments accepts
-a retained reference across reuse. When those arguments were grouped in a
-struct of references instead, the checker conservatively assumed that the
-result could point into the freelist and rejected the next allocation. This is
-evidence of a current precision limit, not a test of root structs. Include this
-pattern, and two same-typed owned arrays, in the implementation's acceptance
-cases.
-
-## Code generation and performance
-
-Array access must remain efficient. Grouping arrays in a root struct must not
-disable existing array optimizations or add an unexplained load on every
-iteration of a hot loop.
-
-The current backend already has relevant machinery:
-
-* `ParamFields` in `src/codegen_frames.h` passes slices, fat references and pool
-  references as separate C parameters. This avoids platform ABI costs and
-  alias-related reloads of aggregate argument copies.
-* Stack tops are cached in C locals, with synchronization around calls and exits
-  (`RefTopsOk`, `HandedStacks`, `SyncReach`, `Top`/`TopW`).
-* BCE's `hoistrefs` and `hoistfields` let codegen cache array bases and lengths
-  when a loop cannot invalidate or rebind them.
-* Existing frame objects keep fixed prefixes and a resizable tail's header
-  outside the element region.
-
-A stable control-record reference is a reasonable v1 representation, but field
-projections must expose their normal header/stack information to those passes.
-Track every stack a root argument or captured root can reach. Flush and reload
-cached metadata when a call may mutate it, without assuming two parameters are
-distinct owners. Rebinding, globals, callbacks and nonlocal returns require the
-same care as existing references. Preserve observable left-to-right sampling.
-
-Inspect generated C as well as timings. Compare direct array arguments, an
-ordinary one-tail struct, a root with two arrays, a borrowed context, and the
-existing reusable pool. Cover reads, growth, freelist churn, same-typed fields,
-out-of-line calls, aliasing parameters, callbacks, and branches selecting owners.
-Check that base/length reads are hoisted where valid and that unrelated component
-mutations do not force unnecessary reloads or lose bounds-check elimination.
-Exercise O0/O2 and TinyCC/native C; include Windows x64 and other CI targets for
-ABI-sensitive changes. Record reservation count and code size as well as runtime.
-
-Do not promise zero overhead based only on an inlined benchmark. Keep existing
-`reusable` until a migration has demonstrated acceptable behavior and performance.
-For initial root support, report material regressions explicitly and fix basic
-integration with existing optimizations before calling the feature complete.
-
-Two call lowerings improve on passing the descriptor's address:
-
-1. **Known-owner specialization.** Where all incoming calls prove exactly
-   one global owner, accesses use that owner's fields and component caches.
-   See [the implemented scope](#known-root-identity-across-function-calls).
-   Preserving local-owner identity across emitted call boundaries remains future work.
-   A unique type is not proof of a unique live instance: repeated declarations,
-   recursion, worker instances, aliases and reentrancy must be considered.
-2. **Field-by-field lowering.** Pass the headers, stack handles and component
-   addresses a descriptor holds as separate arguments, which is the pool
-   calling convention. Writes still go through those addresses, so owner
-   identity is preserved. A parameter whose reference is stored, returned or
-   captured keeps the descriptor. See
-   [field-by-field root parameters](#field-by-field-root-parameters).
-
-Keep the v1 language contract independent of these ABI strategies so that
-further optimizations do not require user code changes.
-
-### Initial native measurement
-
-`python bench/root_structs.py --exe <goose.exe> --n 32000000 --reps 9`
-compares `push_ref.goose` with `push_root.goose`: the same RNG, item writes,
-retained references, checksums, and two owner instances. The harness marks both
-C `fill` helpers `GS_NOINLINE`, preserving the call boundary at Goose O0 and O2
-while compiling the C with native optimization. It saves timings, generated C,
-executable sizes, and stack reports. Times include process startup.
-
-Windows x64, 2026-10-16, median of nine runs after one warmup:
-
-| Native compiler | Goose level | Separate array arguments | Root argument |
-|---|---|---:|---:|
-| MSVC 19.51 | O0 | 88.14 ms | 88.88 ms |
-| clang-cl 22.1 | O0 | 85.57 ms | 85.64 ms |
-| MSVC 19.51 | O2 | 86.78 ms | 87.18 ms |
-| clang-cl 22.1 | O2 | 86.48 ms | 85.37 ms |
-
-Both use five data-stack regions (including rendering) and produce identical
-checksums and executable sizes per compiler: 148,480 bytes with MSVC and 155,648
-with clang-cl. The root version adds 536 bytes of generated standalone C. This
-probe shows no material regression for this workload; it is not a claim about
-all containers or platforms. Freelist-policy comparisons remain part of the
-separate reusable migration experiment.
-
-`root_owner_caches.goose` and the baseline runner also check generated C: top
-and length caches for both independent fields, base/length hoisting for indexed
-reads, and runtime correctness when owner/owner, owner/array, or owner/global
-arguments alias. Such aliases intentionally keep the shared memory top.
-
-## Serialization, workers, and other boundaries
-
-V1 has no root-level `to_bytes`, `bytes_of`, `from_bytes`, raw equality/copying,
-or public foreign value layout. A root owner has no single contiguous image,
-even when every component is individually flat. Do not accidentally accept it
-through existing flatness or fixed-size predicates.
-
-Serializing or viewing an eligible component, such as `pool.items`, remains an
-ordinary operation under the existing image-safety and lifetime rules. Such an
-image contains the items, not the root's other fields or freelist. Loading it
-into an existing component obeys ordinary assignment/shrink rules. Libraries
-that need a coordinated snapshot can define an explicit data format later.
-
-There are existing reusable-to-worker cases:
-`test/threads/thread_globals.goose` copies both a reusable slot pool and a
-reusable slice pool from the spawning instance, preserving freelist state, and
-tests a worker spawning another worker. Current codegen explicitly copies the
-freelist beside the data. Preserve that behavior for existing `reusable`.
-
-Root v1 rejects passing an owning root to `thread_spawn` or a queue, and
-sending a reference to an owning root. It also rejects any direct or
-transitive use of a root global by a worker, since that use would require
-implicitly copying the owner. Diagnose the reachable global/call path. A root
-local constructed within a worker needs no transfer and is allowed. An
-unrelated root global unused by the worker must not reject the program.
-Existing rules still govern passing eligible components as copied data; never
-transfer descriptor pointers or infer transferability from flat contents.
-
-Worker snapshot support can follow later by reconstructing independent storage
-for every component, copying the relevant metadata, and handling only reference
-forms for which transfer is already legal. This is an explicit compatibility
-gap to resolve before claiming that stdlib pools replace every reusable use.
-
-Formatting and reflection must distinguish inspecting a reference from copying
-or serializing its owner. Retain field access and UFCS; support inspection by
-reference where it does not request a forbidden value operation. Do not add
-array operator overloading merely to disguise a container's `items` field.
-
-## Separate follow-up: reusable pools in the stdlib
-
-`import slot_pool;` provides a fixed-size slot allocator:
+All fields of a struct can be read and written by any code. A pool's `items`
+is meant for direct use, but its freelist is not, and a program that writes to
+it breaks the pool:
 
 ```goose
-root struct slot_pool<T> {
-    items: T[>..] = [],
-    free_slots: i64[>..<] = []
-}
-
-var pool = slot_pool<i64> { .. };
-let r .= pool.alloc_ref(42);
-pool.free(pool.items.index_of(r));
+p.free_slots.push(77);
+p.alloc_index(2);        // aborts: index 77 out of bounds (length 1)
 ```
 
-The implementation uses the same LIFO free-index policy as scalar `reusable`,
-with allocation, reference-returning allocation and checked free. Tests compare
-allocation traces, retained references and slot contents against the builtin.
-The [API reference](../stdlib.md#slot_pool) describes the supported element types
-and current boundaries; the [benchmark report](../../bench/slot_pool.md) compares
-equivalent native workloads. The existing reusable implementation remains available unchanged.
+This does not break memory safety. The library's own accesses are checked, and
+the span tree of `slice_pool` checks every node number it reads and aborts on
+a damaged one. What breaks is the pool's logic: a slot handed out twice, or an
+abort far from its cause. The tree's checks also cost a little, about 1.5% of
+a resize-heavy loop under TinyCC, which a tree that only the library can write
+would not have to pay.
 
-`stdlib/slice_pool.goose` packages its `items`, node array and tree state in one
-root owner. Its three tree operations are externs (`stdlib/slice_pool_internal.goose`)
-that hand `nodes` and `tree` to a copy of the builtin's runtime span tree:
-first-fit placement, coalescing and tail reuse, with overlap-safe relocation in
-Goose. The copy checks what it reads from those fields, which the program can
-write, and aborts on a node number or count that does not fit. Differential tests
-compare positions, retained views and every backing element under allocation,
-free and resize traces. See its [API](../stdlib.md#slice_pool) and
-[benchmark report](../../bench/slice_pool.md). Both pool types require fixed-size
-elements. Worker snapshots remain a compatibility gap; global component paths
-and destination-aware slot construction are implemented.
+A rule for this belongs to the language as a whole and not to root structs,
+since any library struct has the same need. [ownership.md](ownership.md) (what
+is left open) discusses one candidate: fields that can be written only by
+functions declared with the struct.
 
-Preserve the existing safety contract: all published elements remain valid
-typed values, a free merely marks storage reusable, and a stale reference may
-observe a replacement value. Double frees are logical errors unless a library
-adds detection. Freeing does not promise decommit, reservation release, or
-destruction. Slice relocation does not retarget existing views; fragmentation,
-high-water storage and copying costs remain.
+## Other pool libraries
 
-Expose `items` explicitly for indexing, slicing and ordinary array algorithms.
-Its length is the high-water length, not a live-slot count. Live-only iteration
-requires additional metadata or work. Coordinated reset must update both data
-and metadata and satisfy the data array's normal shrink rules. Goose currently
-lacks field privacy: internal-field conventions and checked indexing preserve
-memory safety, but arbitrary user edits may violate pool invariants. Privacy is
-a separate possible improvement, not a prerequisite for root structs.
+`slot_pool` and `slice_pool` have one policy each: reuse the slot freed last,
+and use the first free run that is large enough. Because they are ordinary
+library code, other policies can be other modules:
 
-The migration requires the following capabilities; completed ones are noted:
+* **Occupancy.** A mark for each slot would let `free` abort on a double free,
+  and would allow iterating over the live slots only. Today `items` holds
+  freed slots with their last values, and `items.len` is the highest number
+  of slots ever in use.
+* **Generations.** A handle that carries the generation of its slot detects a
+  stale use when it is resolved. It does not protect a plain reference that
+  was taken from the slot, which stays type-safe and may read a different
+  value (spec
+  [§9.4](../goose_spec.md#94-type-safe-reuse-and-stale-references)).
+  [slotmap](https://docs.rs/slotmap/latest/slotmap/) is a well-developed
+  container of this kind in Rust, and [llm_frontier.md](llm_frontier.md)
+  (pools) has a sketch for Goose.
+* **Other placement policies** for runs, and other representations of the
+  freelist.
 
-### Global component paths
+[Linear handles](../reference.md#linear-handles) already cover part of the
+first two, by making the compiler check that each slot is released exactly
+once.
 
-Implemented for mutable direct array fields of global `var` root owners:
-`Node&<u32 in nodes.items>`, `u32 in nodes.items`, and `u32 upto nodes.items`.
-Owner names may be namespace qualified. The target must be a grow-only array;
-aliases, reference crossings, indices and nested field paths are rejected.
-`in nodes` still means exactly that global, with no implicit `.items` selection.
+## Testing and measuring
 
-The component identity is reserved before types are instantiated, so recursive
-declarations such as `Node` linking into `slot_pool<Node>.items` keep the same
-identity throughout checking. The owner's field resolves to that existing
-component when its type becomes known. Owner-reference specializations retain
-named component identity through helper calls. Width checks, exact-root rules,
-index/bound type identity and the index array's no-shrink rule remain in force.
-Bounds analysis identifies a named component with the corresponding field
-expression; codegen uses its existing global header and cached base directly.
+Extensions of root structs change root sets, call summaries and codegen
+together. The shapes to test each one with are:
 
-Types can use array bases and lengths without an identifier expression. These
-dependencies participate in call-cache synchronization and worker checks. An
-implicit dependency on a root component is rejected in workers, just like an
-explicit use of its owner. Image verification flushes cached counts before
-checking serialized indices against global array lengths.
+* two components with the same element type, where one shrinks while a
+  reference into the other is live;
+* two parameters that are the same owner, an owner beside one of its arrays,
+  and an owner beside the global it is;
+* an owner reached through a reference that was stored in another owner, or
+  that a call returned
+  ([goose#618](https://github.com/aardappel/goose/issues/618) is an open bug
+  of this kind);
+* recursion, and exits by `break`, `continue` and nonlocal return while an
+  owner is partly constructed;
+* a block that grows an array of the owner it is being constructed into.
 
-Validation includes namespace/alias round-trips, cyclic node/pool declarations,
-global field initializers, owner-reference forwarding, compact-width overflow,
-index bounds and image validation, cross-field/owner rejections, no-shrink
-checks through owner and array parameters, and implicit worker dependencies.
-The full native baseline passes at O0/O2 with TinyCC and runtime-debug coverage;
-24 focused fixtures also pass with compiler assertions enabled. Optional native
-modules and sanitizer configurations were not run for this extension.
+`test/compiler_roots.cpp` tests the laws of the root sets, and `test/codegen/`
+has fixtures for the generated C of owners passed to calls.
+`bench/root_structs.py` compares pushing through
+an owner with pushing through separate array arguments. The pool benchmarks
+([slot_pool.md](../../bench/slot_pool.md),
+[slice_pool.md](../../bench/slice_pool.md),
+[pool_workloads.md](../../bench/pool_workloads.md)) compare library and
+builtin in small loops and in applications. Both sides of such a comparison
+need the same reuse policy, or it measures the placement of the slots instead
+of the access through an owner.
 
-### Destination-aware library construction
+## What was considered and not chosen
 
-`alloc_with<T, F>(pool: slot_pool<T>&) -> T&` is implemented using ordinary
-library control flow: remove a free index and assign `F()` into that slot,
-or return `pool.items.push(F())`. It calls the zero-argument builder once,
-after selecting the destination, and accepts fresh fixed-size aggregates
-with self-relative links or pool-relative `self`. Use `items.index_of` on
-the returned reference when an index is needed.
-
-The general compiler prerequisites landed on master separately; see
-[result construction](result_construction.md). Fresh results are distinct
-from copies, receiving roots flow through calls independently of argument
-slots, and fixed relative aggregates construct through destination pointers
-at every optimization level. Named functions, trailing blocks, forwarding,
-recursion and nonlocal returns share these rules. A block still infers its
-own result type; an explicit reference-result function can supply a
-reference-valued element. `alloc_ref(value)` and `alloc_index(value)` retain
-their ordinary argument evaluation and copy requirements.
-
-No default element or uninitialized published slot is needed. Appending
-publishes the new length only after construction finishes. A nonlocal exit
-leaves that length unchanged. Reuse removes the free index before running
-the builder and does not roll back that removal or initializer side effects
-on an early exit. A slot freed by the builder stays available for the next
-allocation. Invalid recycled indices fail bounds checks before the builder.
-Existing construction, lifetime, root and copy checks remain in force.
-
-The builder fixtures cover fresh and recycled slots, neighbour links,
-`self` in both relative forms, forwarding, explicit reference results,
-non-defaultable elements, nonlocal exits, and freelist side effects. The
-publication fixture mirrors `test/storage/alloc_half_built.goose` and
-produces the same output. Rejection fixtures cover copies, wrong roots on
-cached calls, short-lived local targets and conflicting item growth.
-
-### Known root identity across function calls
-
-Codegen preserves a root parameter's identity when every incoming call names
-the same global owner. This is independent of `in pool.items` types: ordinary
-root structs and pools of ordinary values qualify too. After Goose optimization,
-an analysis follows direct global references, immutable uncaptured aliases and
-parameter forwarding. Recursive edges participate in the same fixed point;
-no body is emitted until all its callers agree. Conflicting or unknown inputs
-retain the generic descriptor path. The analysis neither changes typechecking
-nor creates a specialization per owner.
-
-In a qualifying helper, the parameter aliases the global's existing component
-locations. Multiple parameters naming that owner share its top/length caches,
-including with direct global accesses in the body. The global effects propagate
-through callers so nested calls and builder callbacks flush/reload the relevant
-caches. A separately supplied array reference can alias an owner component and
-still takes the conservative uncached path. Return-destination caching also
-continues to account for the helper's access to global storage.
-
-The call interface and argument evaluation stay intact. All index, lifetime,
-construction and shrink checks remain in force. In particular, knowing the
-owner does not make the contents of its public freelist trustworthy. No
-singleton assumption about a root type is needed: several instances are valid,
-and a helper shared by different owners retains its descriptors.
-
-This extension specializes accesses to proven **global** owners. Local owners
-still benefit from existing Goose inlining/alias projection, and from the
-field-by-field interface below; preserving their identity across an emitted
-function boundary would need additional specialization. Mutable, captured,
-stored, optional and otherwise opaque root references are conservative, as are
-implicit formatting and tag-dispatch entry points. The restriction on Goose
-inlining into recursive functions remains unchanged.
-
-### Field-by-field root parameters
-
-A root reference parameter that its function only projects, aliases or
-forwards to another such parameter is passed as its descriptor's members: each
-resizable component's header and stack, as a fat reference parameter is
-(`ParamFields`), and each other component's address. The body rebuilds the
-descriptor in a local that its projections read. An owner's descriptor never
-changes once the owner is made, so the copy stands for it while the call
-runs. A parameter that its function returns, stores, captures, hands to a
-builtin or to an entry point with a fixed interface (exports, workers,
-formatting and tag dispatch), or forwards to a parameter that keeps its
-descriptor, keeps the descriptor's address (`FindSplitRootParams` in
-`src/codegen_frames.h`). So does a parameter of a root with more than 8 members
-(`maxsplitmembers`), a resizable component being two. A parameter proven to name one global owner keeps the
-one pointer, which its body does not read. `test/codegen/root_split_params.goose`
-covers both kinds.
-
-The limit is there because members past the registers go through memory, and the
-callee's copy stores every one, whichever it uses. C compilers drop the members
-no function reads, but one function that reads them all, however rarely it runs,
-keeps them in every caller above it. Two workloads, over roots of 1 to 48
-growable arrays of which the body uses two: a recursive `fib` that reads one
-element, and a recursive function around a 32-step loop. Time split over time
-with the descriptor's address (minimum of 5 runs, Windows and WSL x64, December
-2026):
-
-| Members | `fib` MSVC | `fib` clang-cl | `fib` gcc | loop, all three |
-|---|---|---|---|---|
-| 2 | 0.87 | 1.09 | 0.88 | 0.96-1.29 |
-| 4 | 1.10 | 0.83 | 0.90 | 0.90-1.06 |
-| 6 | 1.44 | 1.12 | 1.01 | 0.87-1.06 |
-| 8 | 1.07 | 1.38 | 1.12 | 0.95-1.06 |
-| 12 | 1.37 | 1.28 | 1.57 | 0.99-1.17 |
-| 16 | 1.58 | 1.62 | 1.47 | 1.02-1.10 |
-| 24 | 1.99 | 2.18 | 1.88 | 0.97-1.09 |
-| 48 | 3.22 | 2.03 | 2.18 | 0.97-1.22 |
-| 96 | 3.84 | 3.28 | 3.94 | 0.93-1.02 |
-
-These are noisy: the times with the descriptor's address, which should not
-depend on the size, differ by up to 1.6x between sizes. Up to 8 members neither
-interface wins consistently; past that `fib` loses at every size with every
-compiler, and the loop gains nothing that repeats. The limit keeps the standard library's pools (4 and 5
-members) as they were.
-
-Against the descriptor-pointer interface, on the slot and slice pool
-microbenchmarks at Goose O1/O2 (October 2026), this is a few percent faster on
-`slot_pool` under TinyCC and within run-to-run noise elsewhere. The remaining
-distance to `reusable` was not the calling interface. Under TinyCC, the slot
-pool paid for a pop's check right after its own length test, for temporaries
-and for struct copies, which general codegen changes have since removed
-([slot_pool.md](../../bench/slot_pool.md)); the index into `items` from the
-public freelist keeps its check. The slice pool's span
-tree is checked Goose code, where `reusable[]` calls the runtime's C
-(`gs_spans_*`). The JIT compiles that runtime C natively, so the gap there is
-about 2.5x on the fragmented and resize workloads.
-
-Validation covers recursive forwarding, a recursive helper used by multiple
-globals, independent local pools, aliasing owner parameters, separately passed
-components, nested-call cache synchronization, self-relative builders, freelist
-mutation inside a builder and corrupt indices failing before builder effects.
-The full Windows baseline passes with native O0/O2, TinyCC, runtime-debug,
-compiler assertions in focused fixtures, bootstrap and C-shape checks. See the
-[application measurements](../../bench/pool_workloads.md) and
-[microbenchmarks](../../bench/slot_pool.md) for performance and its limits.
-
-### Checked slice position
-
-Builtin `free_slice`/`realloc_slice` can check alignment and complete containment
-at runtime when provenance cannot prove their input slice belongs to the pool.
-`index_of` currently requires stronger static provenance. Expose a general
-checked slice-to-array position operation, now implemented as `range_index`:
-elide checks when proven, otherwise check alignment and the full range at runtime.
-Every empty slice, including a foreign or default slice, returns zero. Nonempty
-foreign storage aborts. No library pointer arithmetic or unchecked index
-fabrication is needed.
-
-Preserve all-build checks for invalid frees, negative/overflowing allocation
-lengths and element bounds, with validation before metadata changes where the
-current contract requires it. Slice allocations initialize every added element;
-relocating slices retain the restriction on self-relative element types. Expose
-any needed length validation as a general array capability rather than copying
-runtime constants into the library. This is implemented as `check_length`, which
-validates a proposed total element count without changing storage or promising
-that a later allocation will succeed. `slice_pool` validates requested counts and
-input slices before changing tree metadata. Allocation and free support
-defaultable self-relative elements; resize still requires copying, as it does
-for the builtin.
-
-### Policy and compatibility
-
-Library variants may add occupancy checks, generations, different span policies,
-or logical freelist counts over grow-only metadata arrays. Generational handles
-are an optional API and cannot protect escaped raw references. See
-[slotmap's versioned keys](https://docs.rs/slotmap/latest/slotmap/) for a useful
-comparison, not a replacement for Goose's existing reuse semantics.
-
-Deprecate `reusable` and `reusable[]` in documentation and recommend the library
-types for new code. Keep the syntax, diagnostics and runtime behavior available
-for existing code. Global component index/relative types, destination-aware slot
-construction and worker-local library pools are implemented. Removal is a later
-change, after worker transfer has a reviewed migration path. Continue
-measuring application workloads as well as allocation-heavy microbenchmarks;
-small regressions alone do not require retaining a language-level allocator.
-
-## V2 candidates
-
-* **Nested root owners.** Permit a root field inside another root, recursively
-  flattening its finite region requirements. Define initialization, projection,
-  lifetime identities and diagnostics before relaxing placement. Ordinary
-  packed structs still cannot silently acquire this layout.
-* **Small constant arrays of root owners.** Explore `slot_pool<T>[N]` for a
-  compile-time constant N. The stack requirement is statically multiplied by N;
-  runtime indexing selects an owner descriptor/region set. Define permitted
-  enclosing positions, whole-array references, dynamic-index alias joins,
-  initialization, iteration, N=0, and practical reservation limits. This does
-  not imply resizable or runtime-length arrays of owners. Do not choose an
-  arbitrary small-N language limit before evaluating costs.
-* **Local-owner specialization.** Extend the implemented global-owner
-  optimization while preserving addressability and alias semantics and
-  minimizing indirections. Field-by-field call lowering is implemented (see
-  [field-by-field root parameters](#field-by-field-root-parameters)).
-* **Owning factory results.** Construct directly into several caller-provided
-  destinations, without copying a descriptor and presenting it as a move.
-  General copying, reassignment and moving need separate semantics.
-* **Worker snapshots and coordinated serialization.** Reconstruct independent
-  components with an explicit format/lifecycle contract; never memcpy an owner.
-
-## Implementation sequence and acceptance
-
-1. **Frontend foundation.** Parse and round-trip the contextual modifier; carry
-   it on struct metadata through generic instantiation and AST cloning. Add
-   syntax coverage and precise errors. During incremental development, reject
-   semantic uses explicitly until their storage support exists: do not allow a
-   root to fall through ordinary fixed/resizable codegen.
-2. **Placement, storage classification and provenance.** Introduce an explicit
-   owning-layout distinction rather than treating the fixed metadata as a fixed
-   Goose value. Audit size/flatness/copy/containment queries. Implement component
-   identities and their join, specialization and effect-summary behavior.
-3. **Ownership and codegen.** Allocate and restore all component stacks; support
-   literals/defaults, locals/globals, references, field projection, aliases,
-   captures and calls. Integrate top caches, call reachability and view hoisting.
-   Reject unsupported transfers, copies, nested owners and temporaries before
-   codegen. Update spec, reference, implementation notes and editor support when
-   the feature is usable, without advertising scaffolding as working support.
-4. **Library-state acceptance.** Demonstrate one-declaration multi-array state
-   used by generic functions, with references retained across unrelated field
-   operations. Test actual runtime behavior and generated code, not just parsing.
-   This milestone does not depend on a reusable replacement.
-5. **Pool migration experiment.** Port copyable-element slot allocation, compare
-   code and timings, then address the separate construction/path/slice features
-   above and evaluate slice pools and existing worker behavior.
-
-Required focused tests include:
-
-* independent same-typed fields;
-* shrink rejection for the correct component and acceptance for unrelated
-  components;
-* stored, optional, returned and branch-selected owner references;
-* const/writability;
-* generic placement failures;
-* recursion and nonlocal exits;
-* partial initialization;
-* component serialization;
-* forbidden root serialization/FFI/thread use;
-* allowed worker-local owners;
-* transitive worker-global rejection.
-
-Exercise aliases that refer to the same owner as well as distinct owners.
-
-Run the appropriate focused tests during each implementation slice, then the
-repository's baseline compiler/runtime suite for the complete feature. Extend
-`test/compiler_roots.cpp` when changing root-set laws. Keep performance probes
-repeatable and compare equivalent algorithms; do not conflate a different
-freelist policy with root-reference overhead.
-
-### V1 validation record
-
-After rebasing onto master `cce94b91`, the Windows x64 baseline passed on
-2026-10-27 using an assertion-enabled Debug compiler, MSVC and the hosted TinyCC
-JIT: 1,406 parse/round-trip/typecheck checks, 671 native program checks, 191
-runtime-debug checks and 826 JIT runs. The compiler root-domain tests,
-generated-C cache/hoisting assertions, bootstrap, formatter, language server,
-error fixtures, samples and runnable reference examples also passed.
-
-Root alias, recursive capture, pool equivalence and allocator model fixtures
-also run at O1. Root/defer integration runs at O0/O1/O2 and with runtime checks,
-covering holder aliases, both pool types, early returns, loop exits, recursive
-unwinding and nonlocal returns. Formatter coverage includes root declarations
-and named component paths. All 40 VS Code extension tests passed with the
-rebased compiler, with no skips.
-
-The baseline includes native worker-local ownership and transitive worker-global
-rejection; TinyCC does not run worker programs. Optional audio/gfx/physics/UI
-modules were not built. Linux/macOS and sanitizer CI were not run locally.
-The benchmark reports retain their dated 2026-10-25 measurements; this validation
-run did not remeasure performance after the rebase.
-
-Implementation steps 1–4 are complete. Step 5 has both pool implementations,
-differential tests and repeatable native/TinyCC/JIT benchmarks. Current application
-results and unresolved performance work are in the
-[pool workload report](../../bench/pool_workloads.md). Explicit flat worker snapshots
-are demonstrated; automatic transfer remains a v2 candidate.
+* **Several resizable fields in an ordinary struct.** An ordinary struct is
+  one contiguous value, so it has room for one resizable, at its end. Moving
+  the other fields when one of them grows, or allocating them on a heap, would
+  have changed what a struct is.
+* **Inferring the property** from a second resizable field. Editing a field,
+  or instantiating a generic with another type, would then change where a type
+  may be placed and whether it can be copied. The word is part of the
+  declaration, and an owner keeps its restrictions even with no resizable
+  field.
+* **Other spellings.** A keyword in place of `struct` would have hidden that
+  fields, type arguments, defaults and functions work as they do for any
+  struct. `local` would have been wrong for globals. `root` is a contextual
+  modifier, so programs can still use the name.
+* **Extending the builtin pools** in place of moving them to the library. Root
+  structs are useful without pools, and what the pools needed besides them is
+  of use to other libraries too: `range_index` for the position of a slice,
+  `check_length` before a large allocation, and results that are constructed
+  in the slot that receives them.

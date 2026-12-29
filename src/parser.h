@@ -8,7 +8,7 @@ namespace goose {
 // An `import a.b.c;` (path a/b/c.goose relative to the importing file's
 // package root, §11.1), `import .a.b;` (relative to the importing file), or
 // `import name from "source";` (a package: declared by the root file,
-// required by any other, docs/design/packages.md §4).
+// required by any other).
 struct Import {
     string path;                     // Slash-separated, no extension.
     bool relative = false;           // Leading dot form.
@@ -52,8 +52,8 @@ struct Parser {
     bool no_struct_lit = false;
 
     // Inside the condition of a `const if` or a `const assert`, where
-    // `has_default<`, `same<` and `holds_linear<` begin queries (const_for.md
-    // §11.1); elsewhere those names are identifiers.
+    // `has_default<`, `same<` and `holds_linear<` begin queries (spec §6.5);
+    // elsewhere those names are identifiers.
     bool constcond = false;
     struct CondScope {
         Parser &p;
@@ -75,7 +75,7 @@ struct Parser {
     // type there needs parentheses: `for w: (u32 in nodes) in edges`.
     bool forbindtype = false;
 
-    // Namespaces (docs/design/namespaces.md): the file's `namespace` directive,
+    // Namespaces (spec §11.1): the file's `namespace` directive,
     // and the namespace of the declaration being parsed -- the file's, or the
     // one a qualified declaration name spells -- which every name reference
     // written inside it records as where it resolves first.
@@ -86,7 +86,7 @@ struct Parser {
     unordered_map<string_view, string_view> nsaliases;
     bool declseen = false;           // The directive must come before any declaration.
 
-    // Recovery (docs/design/language_server.md §5 D): a statement or a
+    // Recovery (docs/implementation.md §2): a statement or a
     // declaration an error is raised in is reported and lost, and the parse
     // goes on after it (ParseBlockBody, ParseTopDecl). A tentative parse
     // (TryParseTyArgs, a function value's parameter prefix) catches the
@@ -376,7 +376,7 @@ struct Parser {
         return DeprecatedIntro();
     }
 
-    // `trusted` likewise (docs/design/ownership.md), before `checkfree` and
+    // `trusted` likewise (§5.5), before `checkfree` and
     // the rest.
     bool AtTrusted() {
         if (lex.tok != T_IDENT || lex.attr != "trusted") return false;
@@ -385,7 +385,7 @@ struct Parser {
                next == T_EXTERN || next == T_EXPORT || next == T_IDENT;
     }
 
-    // `coro` likewise, before `fn` (docs/design/coroutines.md 4.1).
+    // `coro` likewise, before `fn` (§7.16).
     bool AtCoro() {
         return lex.tok == T_IDENT && lex.attr == "coro" && lex.PeekTok() == T_FN;
     }
@@ -403,7 +403,7 @@ struct Parser {
     }
     bool AtYield() { return lex.tok == T_IDENT && lex.attr == "yield" && InCoro(); }
     // Parsing the value of a `yield`, outside any bracket in it: an `as`
-    // there begins the yield's list of answers, not a conversion (4.3).
+    // there begins the yield's list of answers, not a conversion (§7.16).
     bool yieldvalue = false;
     struct YieldValue {
         Parser &p;
@@ -1009,7 +1009,7 @@ struct Parser {
         if (sf->isinline && sf->isrec) Error("recursive fn cannot be inline");
         if (AtCoro()) {
             // A coroutine's frame is sized by its whole call tree, which a
-            // recursion would leave without a bound (coroutines.md 4.4).
+            // recursion would leave without a bound (§7.16).
             if (sf->isrec) Error("coro fn cannot be recursive: its frame holds its whole call tree");
             if (sf->isextern) Error("extern fn cannot be a coro fn: it has no body to suspend");
             if (sf->isexport) Error("export fn cannot be a coro fn: C has no frame to resume it with");
@@ -1116,7 +1116,7 @@ struct Parser {
             }
             if (sf->iscoro) {
                 // `yield Y`: what each yield hands the resumer. `resume X`:
-                // what each resume passes, the value of a yield (4.1).
+                // what each resume passes, the value of a yield (§7.16).
                 if (lex.tok == T_IDENT && lex.attr == "yield") {
                     lex.Next();
                     sf->yieldtype = ParseType();
@@ -1258,7 +1258,7 @@ struct Parser {
         if (sf->body->brokenat >= 0) sf->body->brokenat += (int)checks.size();
     }
 
-    // What a `coro fn` declares beside the function (coroutines.md 4.1):
+    // What a `coro fn` declares beside the function (§7.16):
     // its frame, a struct of the function's name whose fields are the
     // parameters, followed by the state the coroutine keeps (SStruct::coro);
     // and the function a `resume` of such a frame calls, which takes the
@@ -1432,7 +1432,7 @@ struct Parser {
         // Foo&` a reference to a read-only Foo, `const (u8[:])&` a reference
         // to a read-only slice value. Where no reference or slice follows,
         // the value's contents are read-only: `const i64[3]`.
-        // `linear` qualifies the same one (docs/design/ownership.md):
+        // `linear` qualifies the same one (§5.5):
         // `linear Node&` is a handle, `linear u8[:]` a run, `linear Window` a
         // value that is itself the claim. It comes before `const`.
         auto linearq = AtLinear();
@@ -1571,7 +1571,7 @@ struct Parser {
             lex.Next();
             auto upto = lex.tok == T_IDENT && lex.attr == "upto";
             if (t->kind == TY_INT && !forbindtype && (lex.tok == T_IN || upto)) {
-                // `u32 in a` / `u32 in? a` / `u32 upto a` (docs/design/index_types.md).
+                // `u32 in a` / `u32 in? a` / `u32 upto a` (spec §3.11).
                 if (!IsUnsigned(t->intstorage))
                     Error(cat("an index type is unsigned (u8, u16, u32 or u64), not ",
                               IntStorageName(t->intstorage)));
@@ -1687,7 +1687,7 @@ struct Parser {
     Context Sub(bool nostructlit = false) { return Context(*this, nostructlit, false); }
 
     // `yield`, `yield e`, and either with `as V` or `as (V1, V2)` after it
-    // (coroutines.md 4.3). The value is a whole expression, as a return's
+    // (§7.16). The value is a whole expression, as a return's
     // is, so a yield inside a larger one is written in parentheses.
     Node *ParseYield() {
         auto line = CurLine();
@@ -1710,7 +1710,7 @@ struct Parser {
                 auto l = CurLine();
                 if (lex.tok != T_IDENT)
                     Error(cat("after a yield's value, `as` names the variants the yield accepts "
-                              "as its answer (coroutines.md 4.3), and \'", TokStr(), "\' is not "
+                              "as its answer (§7.16), and \'", TokStr(), "\' is not "
                               "one; a cast of the value is written yield (e as T)"));
                 y->as.push_back({ ExpectIdent("the variants a yield accepts"), l });
             };
@@ -2411,7 +2411,7 @@ struct Parser {
         return Finish(cf);
     }
 
-    // A query of a `const if` condition (const_for.md §11.3): `has_default<A>`
+    // A query of a `const if` condition (spec §6.5): `has_default<A>`
     // of an accessor binding, `same<T1, T2>` of two types, or `holds_linear<T>`
     // of one. Not a call: the angle brackets hold what is known during
     // specialization.
@@ -2448,7 +2448,7 @@ struct Parser {
         return after != T_ASSIGN && after != T_DOTASSIGN && after != T_COLON && after != T_COMMA;
     }
 
-    // `const assert c, "message";` (const_for.md §11.7): c is a condition as
+    // `const assert c, "message";` (spec §6.5): c is a condition as
     // a `const if` takes one.
     Node *ParseConstAssert() {
         auto line = CurLine();
@@ -2471,7 +2471,7 @@ struct Parser {
     }
 
     // `const if c { ... } else const if d { ... } else { ... }`, each branch
-    // holding fragments of the enclosing list's category (const_for.md §11).
+    // holding fragments of the enclosing list's category (spec §6.5).
     ConstIf *ParseConstIf(bool initializers, bool arms = false) {
         auto ci = New<ConstIf>(CurLine());
         ci->armfragments = arms;

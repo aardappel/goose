@@ -49,12 +49,12 @@ through `extern fn` (spec §7.10):
 * the physics layer behind `physics`, which is in the
   [goose_physics](https://github.com/aardappel/goose_physics) package.
 
-Both packages live in separate repositories. The design and rationale are
-described in `design/stdlib_design.md` and in each package's documentation:
+Both packages live in separate repositories, with documentation of their own:
 [docs/gfx.md](https://github.com/aardappel/goose_gfx/blob/main/docs/gfx.md),
 [docs/ui.md](https://github.com/aardappel/goose_gfx/blob/main/docs/ui.md), [docs/audio.md](https://github.com/aardappel/goose_gfx/blob/main/docs/audio.md) and
 [docs/physics.md](https://github.com/aardappel/goose_physics/blob/main/docs/physics.md).
-This document is the API reference.
+This document is the API reference; the principles behind the library, and
+what may be added to it, are in `design/stdlib_design.md`.
 
 For **text rendering, fonts and game HUDs**, start with
 [`ui`](#text-rendering-and-game-huds), which renders over `gfx`. For external
@@ -548,7 +548,7 @@ if cmd.len > 1 && cmd[0] == "take" { take(cmd[cmd.len - 1]); }
 ```
 
 `format_uleb` and `parse_uleb` write and read the length prefix used by
-serialized images (`design/serialization.md`). Writing the prefix separately
+serialized images ([reference §23](reference.md#23-serialization)). Writing the prefix separately
 lets a program save a `bytes_of` view without first copying it into an image.
 Reading the prefix tells a stream reader how many payload bytes to expect.
 
@@ -848,7 +848,8 @@ Pool-relative values with ordinary links are copyable and work with `alloc_ref`.
 Self-relative values and `self` initializers use `alloc_with` to construct at
 the allocated slot.
 A root owner cannot be copied to a worker; worker-local pools are allowed.
-See [the migration plan](design/root_structs.md#separate-follow-up-reusable-pools-in-the-stdlib).
+[What still keeps `reusable` in the language](design/root_structs.md#what-still-keeps-reusable-in-the-language)
+says how that could change.
 
 **Linear handles** (experimental, [reference §14](reference.md#linear-handles)):
 

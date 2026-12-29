@@ -1,4 +1,4 @@
-// What a resume costs in a scheduler's loop (docs/design/coroutines.md 10.4):
+// What a resume costs in a scheduler's loop (docs/design/coroutines.md):
 // 1024 scripts resumed in turn, against the same script as a state machine
 // written by hand, and against the script split over three coroutines that
 // call each other. Each line is the time of one resume, in hundredths of a

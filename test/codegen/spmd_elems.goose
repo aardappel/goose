@@ -1,5 +1,5 @@
-// Elements that are structs in a `simd for` lowered to lanes (docs/design/
-// child_threads.md 4.11): the layout in memory is the scalar code's, and a
+// Elements that are structs in a `simd for` lowered to lanes (docs/
+// implementation.md §6.16): the layout in memory is the scalar code's, and a
 // leaf of GS_VW elements is loaded and stored at the elements' stride. A
 // `for &p in ps` whose body reaches the elements only through p reads the
 // element's leaves once and stores the ones it can write once; one that

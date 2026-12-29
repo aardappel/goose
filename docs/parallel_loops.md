@@ -20,8 +20,8 @@ examples.
 [Reference §22](reference.md#parallel-loops-par-for-and-simd-for) gives a
 short summary, [spec §11.3](goose_spec.md#113-parallel-loops-simd-for-par-for-par-simd-for)
 gives the exact compiler rules, and
-[design/child_threads.md](design/child_threads.md) covers the design
-rationale and measurements.
+[design/child_threads.md](design/child_threads.md) covers what is still
+open.
 
 **Contents**
 
@@ -556,7 +556,8 @@ compiler for:
   skip the store;
 * a slice or chunk that differs between iterations (`a.chunk(i, n)` in a
   `simd for`);
-* a loop variable of an index type;
+* an index variable that is given a type of its own, as in
+  `simd for x, i: u32 in xs`;
 * a `defer` in the body;
 * elements that are not numbers, bools or structs of them.
 
@@ -1356,8 +1357,8 @@ affect correctness, only performance:
   handles the common cases.
 * **MSVC on arm64 and `goose run`** fall back to plain loops.
 * **Unsupported constructs** that prevent lowering: a `match` on a varying
-  value with a jump in an arm, a slice that varies across iterations, a
-  loop variable of an index type, and `defer`.
+  value with a jump in an arm, a slice that varies across iterations, an
+  index variable that is given a type of its own, and `defer`.
 
 If you are familiar with ISPC, `simd for` uses the same SPMD execution
 model with three differences: `uniform` versus `varying` values are

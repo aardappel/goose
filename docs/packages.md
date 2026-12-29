@@ -13,8 +13,9 @@
 
 This page explains how to turn a Goose program into an executable, how to
 use libraries that are not part of the compiler, and how to make such a
-library. The design behind this, and how the compiler implements it, are
-described in [design/packages.md](design/packages.md).
+library. How the compiler implements this is described in
+[implementation.md](implementation.md#1-pipeline), and what it does not cover
+yet in [design/packages.md](design/packages.md).
 
 ## 1. Running and building
 

@@ -1,5 +1,5 @@
-// Struct values in a `simd for` body lowered to lanes (docs/design/
-// child_threads.md 4.11): a value of a struct of numbers and bools is a
+// Struct values in a `simd for` body lowered to lanes (docs/
+// implementation.md §6.16): a value of a struct of numbers and bools is a
 // vector per leaf, nested structs flattened, and a struct that is the same
 // in every lane stays the C value it is until a lane needs it. Constructors,
 // fields read and written, a whole value assigned under a mask, `if` values,

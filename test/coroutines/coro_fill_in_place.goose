@@ -1,5 +1,5 @@
 // A yield keeps what was written so far of an array filled in place, which a
-// later resume fills further and reads (§4.4, coroutines.md R3).
+// later resume fills further and reads (§4.4, §7.16 R3).
 coro fn squares(n: i64) -> i64 {
     var a: i64[4];
     for i in 4 {

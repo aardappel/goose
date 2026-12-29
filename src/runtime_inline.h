@@ -2065,7 +2065,7 @@ GS_API void gs_rt_stop(void);
 R"GSRT(/* ---------------------------------------------------------------------------
    Dynamic externs (§7.10): the shared libraries the program's extern blocks
    name, and the functions it calls through them, bound by name as the
-   program starts (docs/design/dynamic_externs.md). */
+   program starts. */
 
 )GSRT"
 R"GSRT(/* A library: the name its block gives and, where the sidecar spells it for
@@ -2408,7 +2408,7 @@ R"GSRT(static int64_t gs_zig_write(uint8_t *p, int64_t v) {
 
 )GSRT"
 R"GSRT(/* ---------------------------------------------------------------------------
-   Verified loading (docs/design/serialization.md): what the generated
+   Verified loading (docs/implementation.md 6.9): what the generated
    gs_verify_<T> walkers are built from. The bytes are untrusted until the
    walk finishes, so every read here is bounded by the image end and reports
    a malformed encoding instead of running past it. */
@@ -2458,7 +2458,7 @@ R"GSRT(/* Element starts, one bit per image byte: the framing pass sets them and
 #define GS_BM_MAX ((int64_t)(GS_STACK_RESERVE))
 
 )GSRT"
-R"GSRT(/* An image is little-endian by definition (serialization.md 7), which every
+R"GSRT(/* An image is little-endian by definition (implementation.md 6.9), which every
    target this compiles for is. The test is a constant to any optimizer; it is
    here so that a big-endian host fails loudly instead of writing bytes that
    only it can read back. */
@@ -8128,7 +8128,7 @@ R"GSRT(   - A program with no lowered simd for gets none of it. The compiler
 )GSRT"
 R"GSRT(   Having the compiler emit only the operations a program's loops use
    would remove the first three costs and move this generator into it;
-   docs/design/child_threads.md, section 8, has that as an open item.
+   docs/design/child_threads.md has that as an open item.
 
 )GSRT"
 R"GSRT(   A vector is the registers its lanes fill, the low part of one 128-bit

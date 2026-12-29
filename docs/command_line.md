@@ -660,7 +660,8 @@ error at its import, which `goose fetch` resolves.
 
 The [VS Code extension](../vscode/README.md) starts the server itself;
 [editors.md](editors.md) has the configuration for Neovim, Helix and
-Emacs, and the [design notes](design/language_server.md) the details.
+Emacs, and [implementation.md §12](implementation.md#12-the-language-server)
+describes how the server works.
 
 ## 11. toolchain, version, help and completion
 

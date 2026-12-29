@@ -1,4 +1,4 @@
-// A line server on coroutines (docs/design/coroutines.md 5): one frame per
+// A line server on coroutines (spec §7.16): one frame per
 // connection, in a slot_pool beside the connections', and an event loop that
 // resumes the frames whose waits are over. The handler, `serve`, reads as
 // blocking code -- read a line, answer it, send the answer -- and suspends

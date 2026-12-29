@@ -1,5 +1,5 @@
-// Goose compiler — the language server's transport (docs/design/
-// language_server.md §4): JSON-RPC messages framed by Content-Length on
+// Goose compiler — the language server's transport
+// (docs/implementation.md §12): JSON-RPC messages framed by Content-Length on
 // stdin and stdout, a reader thread feeding the queue the worker drains,
 // the JSON writer the replies are built with, and the conversions between
 // the protocol's places and the compiler's: file URIs and paths, UTF-16

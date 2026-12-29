@@ -241,8 +241,8 @@ extensions. Every build of a kernel prints the same checksum.
   Mandelbrots below AVX-512, stencil, options and rayhit, and within 1.3
   times on branchy and ambient occlusion. At AVX-512 its Mandelbrots are
   1.37 times slower than clang's, and so are clang's own over the same
-  intrinsics (1.46): that is the layer's code at that level, not the
-  compiler's. It is 2.4 times slower than clang on volume and 1.6 times on
+  intrinsics (1.46), but not gcc's (0.96), so the layer's code at that
+  level is not the whole cause. It is 2.4 times slower than clang on volume and 1.6 times on
   noise at AVX2 (3.4 and 4.9 at SSE2), and slower than its own scalar loop
   on volume at SSE2 and on particles at every level; clang over the same
   intrinsics is not, so that is MSVC's code for them. Ten of volume's 47 ms

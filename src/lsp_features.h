@@ -1,5 +1,5 @@
-// Goose compiler — the language server's features (docs/design/
-// language_server.md §6), each a request answered from a root's analysis:
+// Goose compiler — the language server's features
+// (docs/implementation.md §12), each a request answered from a root's analysis:
 // hover, go to definition, references and rename, document and workspace
 // symbols, call hierarchy, semantic tokens,
 // signature help, inlay hints, folding ranges, selection ranges, completion,

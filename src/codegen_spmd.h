@@ -1,5 +1,5 @@
 // Goose compiler — a `simd for` body lowered to lanes and masks (§11.3,
-// docs/design/child_threads.md 4.11). The C compiler vectorizes a marked
+// implementation.md §6.16). The C compiler vectorizes a marked
 // loop under its independence pragma only where the body is straight-line
 // code. Here the compiler makes the lanes itself: the loop runs GS_VW(U)
 // consecutive iterations at once over the lane layer of runtime.h, every

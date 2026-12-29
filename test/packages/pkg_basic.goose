@@ -1,5 +1,5 @@
-// A program declaring packages from path sources (docs/design/packages.md
-// §4): greet, whose entry requires tools, which the root declares as well;
+// A program declaring packages from path sources (docs/packages.md
+// §2): greet, whose entry requires tools, which the root declares as well;
 // a module of greet imported before its declaration; and inside greet an import relative
 // to the importing file and one relative to the package's root.
 import std;

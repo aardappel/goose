@@ -1,5 +1,5 @@
 // A package built with CMake: its sidecar names the static library target
-// of the CMakeLists.txt at its root (docs/design/packages.md §5.2). The
+// of the CMakeLists.txt at its root (docs/packages.md §4). The
 // compiler configures and builds a wrapper project around it, takes the
 // target's whole link line for goose build, and builds the shared library
 // goose run loads from the same objects.

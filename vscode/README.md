@@ -76,7 +76,7 @@ The language server also completes names in scope and members after a `.`,
 finds references and calls, renames, shows inlay hints, folds, and formats:
 **Format Document** (Shift+Alt+F) lays the file out as `goose format` does,
 and `"editor.formatOnSave": true` does it on every save. It does not provide
-debugging (`docs/design/language_server.md` has the plan). A function body
+debugging, which [debugger.md](../docs/debugger.md) covers. A function body
 that no instantiation reaches has no inferred types; hover indicates this, and
 member completion falls back to listing all fields and functions.
 

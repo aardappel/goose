@@ -1,8 +1,8 @@
-// Goose compiler — a package's native part (docs/design/packages.md §5): the
+// Goose compiler — a package's native part (docs/implementation.md §1): the
 // C its sidecar names, built once per toolchain into what an AOT program
 // links (its objects and system libraries, in a response file) and the
 // shared library a JIT run loads, which exports one table of the functions
-// the package's extern fns name (§5.3). The program itself is package 0 and
+// the package's extern fns name. The program itself is package 0 and
 // may have a native part of its own.
 #pragma once
 
@@ -204,7 +204,7 @@ inline void WriteGooseHeader(const NativeBuild &out) {
     if (!WriteFileIfChanged(path, GooseHeader())) throw CompileError { cat("cannot write ", path) };
 }
 
-// --- CMake packages (§5.2) ----------------------------------------------------------
+// --- CMake packages ----------------------------------------------------------
 
 // A link command fragment's words, as CMake's file API gives them: several
 // libraries may share one fragment, and a quoted path holds its spaces.
@@ -526,7 +526,7 @@ inline string ReadStamp(const string &path) {
 inline bool BuildNativePart(const Ast &ast, int pkg, const string &rootfile,
                             const Builder &program, bool wantjit, NativeBuild &out) {
     auto &p = ast.packages[pkg];
-    // A package is built release whatever the program is (§5.5), one build
+    // A package is built release whatever the program is, one build
     // serving every program, and so is a CMake part. The program's own C
     // sources follow --debug, built apart.
     auto opts = program.opts;

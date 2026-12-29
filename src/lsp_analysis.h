@@ -1,5 +1,5 @@
 // Goose compiler — a language server's analysis of one program
-// (docs/design/language_server.md §4): the Ast a check of a root left,
+// (docs/implementation.md §12): the Ast a check of a root left,
 // the diagnostics it gave, and the indexes the features read: every
 // occurrence of a name in each file, every call's and every node's extent,
 // where each checked variable is declared, and each source node's clones,

@@ -1,5 +1,5 @@
-// Goose compiler — the language server's workspace (docs/design/
-// language_server.md §4): the documents the editor has open, served to the
+// Goose compiler — the language server's workspace
+// (docs/implementation.md §12): the documents the editor has open, served to the
 // compiler before the disk; the roots, which are the programs analyzed
 // (the entry files the editor configured, and the open files none of
 // those reaches); when each is analyzed again; and the diagnostics

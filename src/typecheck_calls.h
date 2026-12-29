@@ -126,7 +126,7 @@ inline Val TypeCheck::CheckNamedCall(Call *c, Ident *id, TypeExpr *expected) {
                              bd ? &nomatch : nullptr, expected);
         if (!nomatch) return v;
         RewindFlow(entry);
-        // take and replace are for linear values (docs/design/ownership.md):
+        // take and replace are for linear values (§5.5):
         // any other call of a user function of the name is that function's
         // to judge.
         if ((bd->kind == B_TAKE || bd->kind == B_REPLACE) &&
@@ -3366,7 +3366,7 @@ inline void TypeCheck::CheckSpecBody(FnSpec *spec, vector<Val> *argvals, Line ca
     if (spec->sf->iscoro)
         Error(callline, cat(spec->sf->name, " is a coro fn, which is called by name from "
                             "another coro fn's body, or started with the literal ",
-                            spec->sf->name, " { ... } (coroutines.md 4.2)"));
+                            spec->sf->name, " { ... } (§7.16)"));
     struct RoundScope {
         TypeCheck &tc;
         RoundScope(TypeCheck &t) : tc(t) { tc.cyclerounds.push_back({ tc.CurDepth(), false }); }
@@ -4345,7 +4345,7 @@ inline void TypeCheck::CheckReturn(Return *r) {
     if (!r->from.empty()) {
         // `f` resolves in this function's definition context: a nested
         // function in scope, else the overload set the name reaches from
-        // here (docs/design/namespaces.md). The target is the innermost
+        // here (spec §11.1). The target is the innermost
         // enclosing call of any of those declarations, so an unrelated
         // function sharing the leaf name cannot catch the return.
         FnSpec *env = nullptr;

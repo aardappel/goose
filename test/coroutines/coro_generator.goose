@@ -1,4 +1,4 @@
-// runtime-debug: generators, resume values and results (coroutines.md 4.1-4.3).
+// runtime-debug: generators, resume values and results (§7.16).
 // A `coro fn` declares a function and its frame type; the literal starts it
 // without running anything, and each resume runs it to its next yield.
 

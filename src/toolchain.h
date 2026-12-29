@@ -1,4 +1,4 @@
-// Goose compiler — the tools a build calls (docs/design/packages.md §6.1): a
+// Goose compiler — the tools a build calls (docs/command_line.md §3): a
 // C compiler with its C++ driver, cmake and git, found on this machine. A
 // toolchain has a style, msvc or cc, which decides how flags and response
 // files are spelled, and an id, which names what is built with it in the
@@ -545,7 +545,7 @@ inline string FtlcPath() {
 // The C toolchain to build with: the one `request` asks for (a name: msvc,
 // clang-cl, clang, gcc, ftlc, cc; or a path), else GOOSE_CC, else `cc` in
 // GOOSE_HOME/config, else the first found on this machine (the order in
-// docs/design/packages.md §6.1), which is never ftlc. False, with `why`
+// docs/command_line.md §3), which is never ftlc. False, with `why`
 // saying what was looked for, when there is none.
 inline bool FindToolchain(string request, Toolchain &out, string &why,
                           [[maybe_unused]] bool refresh = false) {

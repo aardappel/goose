@@ -436,9 +436,10 @@ Built-in members, which exist as the rules above allow:
 * `.index_of(r) -> i64` (fixed, limited and resizable arrays of fixed-size
   elements): the index of the element `r` refers to,
   `(addr − base) / elemsize`. `r` must be rooted at the array *exactly*
-  (§9.2), so the division is exact and the result is in range without a
-  runtime check. A storage root names a variable or an independently stored root-struct
-  field (§3.4). Inside an ordinary packed value, fields and elements share
+  (§9.2), so the division is exact and no check runs. The result is in range
+  unless `r` was read out of a relative reference whose element has been
+  removed since (§9.4): then it may be past the current length. A storage root
+  names a variable or an independently stored root-struct field (§3.4). Inside an ordinary packed value, fields and elements share
   their enclosing storage root. The reference counts as rooted at the array
   only if that storage holds the element type
   nowhere else: not in another field or element, nor inside an element. A
@@ -984,8 +985,8 @@ array/pool* as the location storing it.
 * Because they are position-independent, structures linked by self-relative
   references can be serialized or mapped directly: `to_bytes(a)` writes an
   array's image out, `bytes_of(a)` views it without copying, and
-  `from_bytes<T[>..]>(bytes)` verifies one back in (§12,
-  `design/serialization.md`). Without verification, the arriving bytes
+  `from_bytes<T[>..]>(bytes)` verifies one back in (§12).
+  Without verification, the arriving bytes
   would be the one place where a reference could enter the program
   unproven (§9.4). Verification is also why a `bytes_of` view is never
   writable: bytes written through it would be links the checker never
@@ -1147,7 +1148,7 @@ index of `a` needs no check, and an index stored in data keeps that
 guarantee wherever it is copied to.
 This is how an index loaded out of one array (a graph's edge targets, a
 mesh's index buffer) is checked once, where it enters the program, rather
-than wherever it is used (`docs/design/index_types.md`).
+than wherever it is used.
 
 ```goose
 struct Node { lo: u32 upto edges, hi: u32 upto edges }
@@ -2110,7 +2111,7 @@ such a link names is not tracked.
 **Deprecated:** use the standard library's [`slot_pool<T>`](stdlib.md#slot_pool)
 for slots and [`slice_pool<T>`](stdlib.md#slice_pool) for contiguous runs.
 The builtin syntax and behavior described here remain supported for existing
-code and the [remaining migration gaps](design/root_structs.md#separate-follow-up-reusable-pools-in-the-stdlib).
+code and the [remaining migration gaps](design/root_structs.md#what-still-keeps-reusable-in-the-language).
 Removal is a separate future step; no deprecation diagnostic is emitted yet.
 
 A grow-only resizable local of fixed-size elements may be declared
@@ -2200,11 +2201,11 @@ where they point at a pool.
 
 ### 5.5 Linear handles (experimental)
 
-`linear` and `trusted fn` implement the linear form of
-[design/ownership.md](design/ownership.md), to gain experience with it; the
-rules may change. The [reference](reference.md#linear-handles) shows them in
-use. They are checked and erased: no destructor exists and no code runs at a
-scope exit, apart from the one length check below.
+The rules of `linear` and `trusted fn` may change;
+[design/ownership.md](design/ownership.md) has what may be added. The
+[reference](reference.md#linear-handles) shows them in use. They are checked
+and erased: no destructor exists and no code runs at a scope exit, apart from
+the one length check below.
 
 * **Types.** `linear` qualifies a reference (plain, optional, or a fixed-width
   relative link), a slice, a non-root struct or an integer that is no index
@@ -2218,7 +2219,7 @@ scope exit, apart from the one length check below.
 * **The obligation.** A local or parameter whose type holds a linear value is
   *held* once bound, and is *consumed* exactly once on every path to the end
   of its scope, to a `return`, to a `break` or `continue` that leaves its
-  scope, and to a call that may return past it (§7.11). A use at a
+  scope, and to a call that may return past it (§7.9). A use at a
   destination whose type holds a linear value consumes it: an argument for a
   `linear` parameter, the value returned for a `linear` result, the initializer
   of a linear field or of a pushed element, the initializer of a declaration
@@ -2756,8 +2757,18 @@ empty value of its variant type. An
 expansion produces no runtime iterator or reflection metadata. Its body
 contains ordinary runtime code, with the usual reference, lifetime and
 construction rules. Returns retain their lexical targets; a `break` or
-`continue` cannot cross an expansion boundary. The full v1 rules and
-implementation limit are in [the `const for` design](design/const_for.md).
+`continue` cannot cross an expansion boundary.
+
+In a member access or an initializer label, an accessor binding in scope
+comes before a field of that name, whether or not the struct has one. In a
+constructor or an arm list an expansion occupies one position, so a comma
+follows its brace where more entries do, and a trailing `..` belongs to the
+constructor and not to a fragment. A `match` that is left without arms is an
+error. Expansions nest, and an inner source may use the outer bindings.
+The fields of a coroutine's frame (§7.16) are its parameters, not the state
+it keeps for itself. An implementation may limit how much code the
+expansions of one program generate; this one stops at 100,000 syntax-tree
+nodes, with an error.
 
 **Specialization-time selection.** `const if` chooses one of its fragment
 lists while a function is specialized, and generates nothing of the others.
@@ -2802,8 +2813,11 @@ chosen branch is a nested block of its own scope and not an expansion
 boundary, so `break`, `continue` and `return` in it mean what they mean in
 an `if`'s branch, and what follows is checked for the branch generated. In a
 constructor the chosen entries join the initializer list, and in a `match`
-the chosen arms join the arm list, before the checks of §4.2 and §8.1. The
-design is section 11 of [the `const for` design](design/const_for.md).
+the chosen arms join the arm list, before the checks of §4.2 and §8.1. Both
+operands of `&&` and `||` must be conditions, also where the left one
+decides. A `{` ends the condition and begins the fragments, as after an
+`if`. What could be added to `const for` and `const if` is in
+[const_for.md](design/const_for.md).
 
 ### 6.6 `defer`
 
@@ -4117,9 +4131,8 @@ coro fn serve(c: Conn&, var budget: i64 = 8) -> i64 yield Wait resume Event { ..
 ```
 
 A `coro fn` declares a function whose body can suspend at a `yield`, and a
-struct type of the function's name, its **frame**. This section states the
-rules of the first implementation; `docs/design/coroutines.md` has their
-reasons, and the parts of the design it leaves out (its section 10).
+struct type of the function's name, its **frame**. The rules may change;
+[design/coroutines.md](design/coroutines.md) has what may be added.
 
 * **Declaration.** `coro` comes directly before `fn`, after `deprecated`
   and `checkfree` or `abortfree` where those are present, and not with `recursive`,
@@ -4140,7 +4153,9 @@ reasons, and the parts of the design it leaves out (its section 10).
   (§4.2) and runs nothing. The frame is fixed-size; it is flat (§1.1)
   where its parameters and kept locals are; it is copied, compared and
   stored as a struct is, under the store rule for what it holds (§9.1);
-  `to_bytes` writes it and `from_bytes` does not accept it (§12).
+  `to_bytes` writes it and `from_bytes` does not accept it (§12). The body
+  is checked where the frame type is first needed, so a global that it names
+  and that is declared after that place writes its type.
 * **`resume`.** `resume(f)` and `resume(f, x)` take a writable frame in
   storage and run its body from where it stands to the next `yield` or to
   its end. The value is `Y, bool`, or `bool` where there is no yield type:
@@ -4152,7 +4167,9 @@ reasons, and the parts of the design it leaves out (its section 10).
   first resume of a frame starts the body, and its `x` is not seen.
 * **`result`.** `result(f)` gives the values the body returned, and aborts
   for a frame that has not finished. A `return` in the body gives the
-  declared results; a body with results does not end without one.
+  declared results; a body with results does not end without one. A `return`
+  in the body of a function value (§7.6) does not finish the coroutine around
+  it, and a `return … from` (§7.9) does not name a coroutine: each is an error.
 * **`yield`.** `yield`, `yield e`, each optionally followed by `as V` or
   `as (V1, V2, …)`, is an expression in the body of a `coro fn`. `e` is of
   type `Y`, and present exactly where there is one. Its value is the `x`
@@ -4168,34 +4185,41 @@ reasons, and the parts of the design it leaves out (its section 10).
 * **Calls.** In the body of a `coro fn`, a call of a `coro fn` constructs
   its frame from the arguments, resumes it until it finishes, yielding
   what it yields and passing it what the caller is resumed with, and has
-  its results as its value. The callee's yield type and resume type are
-  the caller's. A coroutine does not call itself, directly or through
-  another. Nothing else calls a `coro fn`.
-* **At a yield**, and at a call of a coroutine, which is one:
-  1. no variable of a variable or resizable class (§1.1) is in scope, and
-     no temporary of one is live in the statement (as at a call into a
-     recursive cycle, §7.8);
-  2. a local or `match` binder of the body that is named after the point
-     is stored in the frame before the suspension and read back after it;
-     a parameter is read from the frame at every resume, and a `var`
-     parameter stored at every yield and return;
-  3. a reference, slice or value holding one that is so stored is not
-     rooted at a local or by-value parameter of the body, and the store is
-     checked as an assignment into the frame is (§9.1, §5.2);
-  4. no `defer` (§6.6) of an enclosing block is pending, no variable in
-     scope holds a linear value, and none whose type holds one is named
-     after the point; a linear field in storage that the body emptied is no
-     longer known to be empty after it (§5.5);
-  5. the point is not inside an argument, a literal, an index or slice,
-     the right operand of an operator other than `&&` and `||`, an
-     assignment to anything but a local variable, or a compound assignment
-     to a parameter; nor inside a nested function or a function value's
-     body (§7.5, §7.6), a default (§7.1) or a `defer` body;
-  6. a `for` loop it is in walks a sequence named by a path from a
-     variable, of fixed-size elements, or a count or range evaluated
-     before the loop.
-  Narrowing (§3.8) of a local holds across a yield; that of a parameter
-  and of a global does not.
+  its results as its value. The callee yields what the caller does, is
+  resumed with what the caller is or with nothing, has at most one result,
+  and is given no function value (§7.6). A coroutine does not call itself,
+  directly or through another. Nothing else calls a `coro fn`, and it is no
+  function value itself.
+* **At a yield**, and at a call of a coroutine, which is one, these rules
+  hold. Error messages cite them by name.
+  * **R1.** No variable of a variable or resizable class (§1.1) is in scope.
+    No variable in scope holds a linear value (§5.5), and none whose type
+    holds one is named after the point.
+  * **R2.** No temporary of a variable or resizable class is live in the
+    statement (as at a call into a recursive cycle, §7.8).
+  * **R3.** A local or `match` binder of the body that is named after the
+    point is stored in the frame before the suspension and read back after
+    it. A parameter is read from the frame at every resume, and a `var`
+    parameter is stored at every yield and return.
+  * **R4.** A reference, slice or value holding one that is so stored is not
+    rooted at a local or by-value parameter of the body or at a temporary,
+    and neither is what the yield hands over. The store is checked as an
+    assignment into the frame is (§9.1, §5.2). None of those locals is or
+    holds a self-relative reference (§3.9), or is a pool reference (§5.4).
+  * **R5.** No `defer` (§6.6) of an enclosing block is pending.
+  * **R6.** Narrowing (§3.8) of a local holds across the point. That of a
+    parameter and of a global does not, and a linear field in storage that
+    the body emptied is no longer known to be empty after it (§5.5).
+  * **R7.** The point is in the coroutine's own body: not inside a nested
+    function or a function value's body (§7.5, §7.6), a default (§7.1), a
+    `defer` body, or the body of a `par for` or `simd for` (§11.3). The
+    coroutine is in no recursive cycle (§7.8).
+  * **R8.** Nothing that the statement has evaluated waits for the yield: the
+    point is not inside an argument, a literal, an index or slice, the right
+    operand of an operator other than `&&` and `||`, an assignment to
+    anything but a local variable, or a compound assignment to a parameter.
+    A `for` loop it is in walks a sequence named by a path from a variable,
+    of fixed-size elements, or a count or range evaluated before the loop.
 * `yield` is a keyword in the body of a `coro fn`; `coro` before `fn`, and
   `yield` and `resume` after a `coro fn`'s results, are contextual. `resume`
   and `result` are builtins (§12).
@@ -4345,7 +4369,7 @@ is not established there.
     of a slot that may not; a length that may not fit an array's length field;
   * an `assert` that may fail, and an `abort` that may be reached;
   * a store of a relative reference of fewer than 64 bits (§3.9), `resume` and
-    `result` (§7.16), also where a `for` or a call of a `coro fn` makes them,
+    `result` (§7.16), also where a call of a `coro fn` makes them,
     `chunk_at`, `thread_wait`, and the operations of a slice pool (§5.4), whose
     checks no proof removes;
   * a `qget` without a time, which does not abort but may wait without end.
@@ -5185,7 +5209,7 @@ it leaves the caller's own facts about `src` intact.
   the importing package with the name of a declared package is an error.
   The form `import .a.b;` (leading dot) resolves relative to the
   *importing file* instead.
-* **Packages** (`docs/design/packages.md`). `import name from "source";`
+* **Packages** (`docs/packages.md`). `import name from "source";`
   in the *root file* declares the package `name`, a directory holding its
   entry `name.goose`, and imports that entry; the source is a path relative
   to the root file (`"./lib"`, `"../lib"`) or a git repository at a ref
@@ -5198,10 +5222,10 @@ it leaves the caller's own facts about `src` intact.
   program. All declarations are public in v1; a name collision within one
   namespace is an error, except that a global variable and functions may
   share a name (below). Top-level declarations are order-independent.
-* **Namespaces** (docs/design/namespaces.md). `namespace image;`, written at
-  most once and before a file's declarations, places those declarations in
-  namespace `image`. A file without it declares into the global namespace,
-  and several files may declare the same namespace. An import loads a file;
+* **Namespaces.** `namespace image;`, written at most once and before a
+  file's declarations, places those declarations in namespace `image`. A file
+  without it declares into the global namespace, and several files may declare
+  the same namespace. An import loads a file;
   it neither creates a namespace nor brings a namespace's names into scope.
   From elsewhere a declaration is named `image::Pixel`,
   `image::brightness(p)`, `image::Shape.Circle { r: 1.0 }`, `image::pool`;
@@ -5678,7 +5702,7 @@ The language's own functions:
 | `hardware_threads() -> i64`, `thread_spawn(worker, args…) -> i64`, `thread_spawn_contained(worker, args…) -> i64`, `thread_wait(id) -> bool`, `thread_wait(id, msg) -> bool` | workers (§11.2) |
 | `qput(v) -> bool`, `qget<T>() -> T`, `qget<T>(ms) -> T, bool`, `qpoll<T>() -> T, bool` | the typed queues (§11.2) |
 | `qlimit<T>(n)` | a queue's limit of messages (§11.2) |
-| `to_bytes(a) -> u8[>..]`, `to_bytes(a, out)` | an array's image (a varint byte count, then its element region), either fresh or appended to a growable `u8` array (§3.9, `design/serialization.md`) |
+| `to_bytes(a) -> u8[>..]`, `to_bytes(a, out)` | an array's image (a varint byte count, then its element region), either fresh or appended to a growable `u8` array (§3.9) |
 | `bytes_of(a) -> const u8[:]` | the element region alone, as a view: no copy, and never writable |
 | `from_bytes<T[>..]>(b: u8[:]) -> T[>..], bool` | a *verified* array from an untrusted image; empty and `false` if it is not one. Also builds `T[>..<]` and the `T[]` family |
 | `embed_shader(path)` or `embed_shader(stage, source, …) -> const u8[:]` | compile-time GLSL compilation to a static shader blob; graphics extension, detailed in the implementation notes, section 3.14 |
@@ -5715,8 +5739,8 @@ payload. The implementation notes, section 6.9, give the byte contract and
 current resource limits; section 11 identifies violations still to fix.
 
 Everything else is the standard library: Goose source under `stdlib/`,
-reached by `import` (§11.1) and documented in `stdlib.md` (the design it
-came from is `design/stdlib_design.md`). The math types of §6.1 are its
+reached by `import` (§11.1) and documented in `stdlib.md` (the principles
+it follows are in `design/stdlib_design.md`). The math types of §6.1 are its
 `vec` module; the C behind `math` and `os` enters through `extern fn`
 (§7.10).
 
@@ -5929,8 +5953,8 @@ its resolution is described.
     whole-region copies (and serialization moves) can be proven safe.
 ### Resolved
 
-0e. **Per-array index types** — DONE, see §3.11 and §7.14
-    (`docs/design/index_types.md`): `u32 in a` is an index validated once
+0e. **Per-array index types** — DONE, see §3.11 and §7.14 (what could be
+    added: `docs/design/index_types.md`): `u32 in a` is an index validated once
     against a grow-only global `a`, which then never shrinks. So indexing
     `a` with it needs no check, and neither does indexing another array
     once their lengths are related. `checkfree fn` makes any check left in
@@ -5981,8 +6005,9 @@ its resolution is described.
 14. **Stdlib math types** — DONE, see `stdlib.md` (`vec`): `vec2/3/4<T>`
     with `float3` and friends as aliases; the named ops are overloads per
     size, and elementwise arithmetic is the language's (§6.1).
-17. **Serialization of relative-reference structures** — DONE, see §12 and
-    `docs/design/serialization.md`: `to_bytes(a)` copies an array's element
+17. **Serialization of relative-reference structures** — DONE, see §12;
+    `docs/design/serialization.md` has what is open. `to_bytes(a)` copies an
+    array's element
     region into a fresh `u8[>..]`, `from_bytes<T[>..]>(bytes)` verifies an
     image and returns the array plus a bool. The verifier is generated per
     element type next to the size and equality walkers, and a rejected image

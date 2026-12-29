@@ -1950,7 +1950,7 @@ GS_API void gs_rt_stop(void);
 /* ---------------------------------------------------------------------------
    Dynamic externs (§7.10): the shared libraries the program's extern blocks
    name, and the functions it calls through them, bound by name as the
-   program starts (docs/design/dynamic_externs.md). */
+   program starts. */
 
 /* A library: the name its block gives and, where the sidecar spells it for
    a platform, that spelling; NULL where the platform derives its own
@@ -2257,7 +2257,7 @@ static int64_t gs_zig_write(uint8_t *p, int64_t v) {
 }
 
 /* ---------------------------------------------------------------------------
-   Verified loading (docs/design/serialization.md): what the generated
+   Verified loading (docs/implementation.md 6.9): what the generated
    gs_verify_<T> walkers are built from. The bytes are untrusted until the
    walk finishes, so every read here is bounded by the image end and reports
    a malformed encoding instead of running past it. */
@@ -2303,7 +2303,7 @@ static int64_t gs_zig_check(const uint8_t *p, const uint8_t *end, int64_t *out) 
 #define GS_BM_GET(bm, i) (((bm)[(uint64_t)(i) >> 3] >> ((i) & 7)) & 1)
 #define GS_BM_MAX ((int64_t)(GS_STACK_RESERVE))
 
-/* An image is little-endian by definition (serialization.md 7), which every
+/* An image is little-endian by definition (implementation.md 6.9), which every
    target this compiles for is. The test is a constant to any optimizer; it is
    here so that a big-endian host fails loudly instead of writing bytes that
    only it can read back. */

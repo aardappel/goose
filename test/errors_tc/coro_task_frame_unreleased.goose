@@ -1,5 +1,5 @@
 // error: f (linear serve?) is still held at the end of the function
-// A task holds the handle of its frame's slot (ownership.md 5.2): ending the
+// A task holds the handle of its frame's slot (§5.5): ending the
 // task without releasing the slot is the leak the handle is there to refuse.
 import slot_pool;
 

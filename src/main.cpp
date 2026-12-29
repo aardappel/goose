@@ -176,7 +176,7 @@ vector<string> StdlibDirs(const string &stdlibdir, const string &exe) {
 }
 
 // A package the root file declared with `import name from "source";`
-// (docs/design/packages.md §4.3).
+// (spec §11.1).
 struct DeclaredPackage {
     PackageSource source;
     int pkg = 0;             // Its index in Ast::packages.
@@ -208,7 +208,7 @@ static Diagnostic ImportDiagnostic(const string &file, const Import &imp, const 
 // declared; then in the standard library. `import .a.b;` resolves relative to
 // the importing file's directory. `import name from "source";` declares a
 // package in the root file and is a requirement anywhere else, which the
-// root's declaration must satisfy (docs/design/packages.md §4.3). A file's
+// root's declaration must satisfy (spec §11.1). A file's
 // text comes from `sources` where that has it (SourceProvider, utils.h),
 // else from disk. `exedir` is the compiler's directory, where a release
 // keeps the packages compiled into it. An import that fails is reported

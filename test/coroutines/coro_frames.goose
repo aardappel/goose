@@ -1,4 +1,4 @@
-// runtime-debug: a frame is a value of the coroutine's own type (coroutines.md 4.1, 4.2, 4.8, 4.9).
+// runtime-debug: a frame is a value of the coroutine's own type (§7.16).
 // It is named in types, held in variables, fields and arrays, passed by
 // reference and by value, copied and compared; its parameters are its
 // fields, and what it yields may refer to what they lead to.

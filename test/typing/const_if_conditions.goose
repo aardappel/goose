@@ -1,4 +1,4 @@
-// const if conditions (const_for.md §11.2): comparisons of each constant
+// const if conditions (spec §6.5): comparisons of each constant
 // kind, the connectives, and same<T1, T2>; the query names are identifiers
 // elsewhere.
 const SMALL: u8 = 7;

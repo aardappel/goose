@@ -1,5 +1,5 @@
 // A local array of linear-holding elements must hold none where its scope
-// ends (docs/design/ownership.md 4.6): no program text there says what
+// ends (§5.5): no program text there says what
 // becomes of each element, so the one check `linear` adds at run time is a
 // length compare at the exit, which aborts naming the declaration.
 struct Buf { n: i64 }

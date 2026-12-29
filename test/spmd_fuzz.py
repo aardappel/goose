@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Differential fuzzing of the `simd for` lane lowering (docs/design/
-child_threads.md §4.11). Each program has a kernel with one `simd for` whose
+"""Differential fuzzing of the `simd for` lane lowering (docs/
+implementation.md §6.16). Each program has a kernel with one `simd for` whose
 body is drawn from a grammar over the number types and bool, locals and
 assignments, if/else nests and if-values, while loops bounded by a counter,
 inner for loops with uniform and data-dependent bounds, `loop` with break,
@@ -123,8 +123,7 @@ FEATURES = {
     "reduceall": "reductions in every program (in no preset)",
 }
 FORMS = ["count", "range", "elemfor", "valfor"]
-# What stage 2 of the lowering added to the grammar (docs/design/
-# child_threads.md §7.1).
+# What the second stage of the lowering added to the grammar.
 STAGE2 = {"ref", "array", "aos", "istruct", "structeq", "lanemath", "bitcast", "results", "match"}
 # What the 64-bit stage added: the ranges bounds-check elimination proves,
 # which decide the lanes a 64-bit integer is computed in.
@@ -138,7 +137,7 @@ EDGE32 = [2147483647, 2147483648, 2147483649, -2147483647, -2147483648, -2147483
           4294967296, 4294967297, -4294967296, 1073741824, 1073741823, 2147483646]
 PRESETS = {
     "all": (set(FEATURES) | set(NUMS)) - {"parall", "reduceall"},
-    # docs/design/child_threads.md §7.1 stage 1: no calls, structs, gathers,
+    # What the first stage of the lowering covered: no calls, structs, gathers,
     # integer division or sequence forms of the loop.
     "stage1": (set(FEATURES) | set(NUMS)) - STAGE2 - {"call", "std", "sqrt", "fmod", "struct", "gather",
                                                       "div", "elemfor", "valfor"}

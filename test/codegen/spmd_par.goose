@@ -1,5 +1,5 @@
 // par-test
-// A `par simd for` lowered to lanes (docs/design/child_threads.md 4.11):
+// A `par simd for` lowered to lanes (docs/implementation.md §6.16):
 // each chunk a thread runs is a loop of whole vectors and then the
 // iterations left over, as a `simd for` is in the function that holds it.
 // Ranges from zero and from elsewhere, at 64 bits and at 32, sequences bound

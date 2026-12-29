@@ -20,6 +20,14 @@ checks (`goose check --claims main.goose`). `context.goose` has the types, and
 the form an id that may be absent takes. One process therefore runs one
 compilation.
 
+Before, the context was passed by reference and ids were `i64`. The change
+took the index checks proven from 339 of 1,247 to 1,077 of 1,093, and the
+checks executed while compiling the older sources from 174.2 to 2.7 million.
+Time for that went from 224 to 189 ms, of 195 and 183 ms with every index
+check left out. Compiling itself went from 213 to 83 ms, for another reason:
+a function is specialized for each owner its references may have, and without
+a context handed around there are 506 specializations where there were 957.
+
 The normal suite runs this fixture automatically. To run just this regression:
 
 ```sh

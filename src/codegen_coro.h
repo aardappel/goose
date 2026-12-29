@@ -1,5 +1,5 @@
 // Goose compiler — code generation for coroutines (definitions of CodeGen
-// members, codegen.h; docs/design/coroutines.md 4.12).
+// members, codegen.h; §7.16, docs/implementation.md §3.17).
 //
 // A coroutine's resume function is one C function: the parameters are read
 // out of the frame, a switch on the frame's tag jumps to the label after
@@ -38,7 +38,7 @@ inline void CodeGen::NoStackAcrossYield(Line ln) {
     for (auto &s : cscopes)
         if (!s.saves.empty() || !s.defers.empty())
             Fail(ln, cat("internal: coro fn ", curspec->sf->name, " holds a data stack or a "
-                         "defer across a yield (coroutines.md R1, R2, R5)"));
+                         "defer across a yield (§7.16 R1, R2, R5)"));
 }
 
 // Where a resume function's body begins, past the parameters' loads: the

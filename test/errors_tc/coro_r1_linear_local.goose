@@ -1,6 +1,6 @@
 // error: holds a linear value: a suspended coroutine may be dropped or copied
-// A frame may be dropped or copied, so it holds no obligation (R1,
-// ownership.md 5.2): no linear value is in scope at a yield.
+// A frame may be dropped or copied, so it holds no obligation
+// (§7.16 R1): no linear value is in scope at a yield.
 import slot_pool;
 struct N { v: i64 }
 var pool: slot_pool<N> = slot_pool<N> { .. };

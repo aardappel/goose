@@ -1,4 +1,4 @@
-// const if in statement lists (const_for.md §11): has_default over structs,
+// const if in statement lists (spec §6.5): has_default over structs,
 // variant payloads and generic structs; unchosen branches left unchecked;
 // chains; flow through the chosen block; nesting with const for.
 struct Item { name: u8[..32], price: f64, tax: f64 = 0.2, discount: f64 = 0.0 }

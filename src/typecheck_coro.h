@@ -1,5 +1,5 @@
 // Goose compiler — the typechecker's coroutines (definitions of TypeCheck
-// members, typecheck.h; docs/design/coroutines.md).
+// members, typecheck.h; §7.16, whose rules at a yield are R1 to R8).
 //
 // A `coro fn` declares a frame type and a resume function (Parser::
 // DeclareFrame). The frame is a struct of the parameters followed by one
@@ -23,7 +23,7 @@
 // A yield stores the locals live after it into their slots, returns to the
 // resumer, and loads them back as the next resume continues: between two
 // yields the locals are the resume function's own, which is what makes a
-// frame a plain value (4.9). The stores are assignments the checker makes
+// frame a plain value (§7.16). The stores are assignments the checker makes
 // and checks (Yield::kept), which is how R4 is the store rule.
 #pragma once
 
@@ -105,7 +105,7 @@ inline bool TypeCheck::FlatWithFrames(StructInst *si) {
 }
 
 // The types a coroutine's header names, as this instance has them: fixed-
-// size values, as its parameters are, since a frame is one (4.1).
+// size values, as its parameters are, since a frame is one (§7.16).
 inline void TypeCheck::CoroSignature(CoroInst *ci) {
     if (ci->sigknown) return;
     auto sf = ci->sf;
@@ -121,7 +121,7 @@ inline void TypeCheck::CoroSignature(CoroInst *ci) {
                 Error(sf->line, cat("coro fn ", sf->name, "'s ", what, " is ", TypeStr(t),
                                     ", which is not fixed-size: a coroutine hands over and keeps "
                                     "fixed-size values only, and appends what grows to a buffer "
-                                    "it is given (coroutines.md 4.1)"));
+                                    "it is given (§7.16)"));
             if (HoldsLinear(t))
                 Error(sf->line, cat("coro fn ", sf->name, "'s ", what, " ", TypeStr(t),
                                     " holds a linear value, which a coroutine does not pass"));
@@ -303,7 +303,7 @@ inline void TypeCheck::BeginCoroSpec(FnSpec *spec, Line callline) {
         SettleFrame(ci, callline);
         if (ci->layout != CoroInst::SETTLED)
             Error(callline, cat("coro fn ", ci->sf->name, " is resumed while its own frame is "
-                                "being laid out: a coroutine cannot run itself (coroutines.md 4.4)"));
+                                "being laid out: a coroutine cannot run itself (§7.16)"));
     }
     CoroSignature(ci);
     spec->coroslots = 0;
@@ -411,22 +411,22 @@ inline void TypeCheck::CheckSuspension(Yield *y) {
         if (scopes[i].hasdefer)
             Error(y, cat("coro fn ", name, " ", what, " while a defer is pending (declared at ",
                          Where(scopes[i].deferline), "): the block it guards would end in a "
-                         "later resume, or never (coroutines.md R5); end the block before the "
+                         "later resume, or never (§7.16 R5); end the block before the "
                          "yield"));
     // R1: a suspended frame keeps no data stack, and discharges no
-    // obligation (docs/design/ownership.md 5.2).
+    // obligation (§5.5).
     for (auto vi = fr.varbase; vi < (int)vars.size(); vi++) {
         auto v = vars[vi];
         if (!v->type) continue;
         if (NeedsCycleStack(v->type))
             Error(y, cat("coro fn ", name, " ", what, " while non-fixed-size local ", v->name,
                          " (declared at ", Where(v->line), ") is in scope: a suspended coroutine "
-                         "keeps no data stack (coroutines.md R1); end its scope before the "
+                         "keeps no data stack (§7.16 R1); end its scope before the "
                          "yield, or keep the data outside the coroutine and pass it in"));
         if (v->linear && v->lin.state != LS_CONSUMED && v->lin.state != LS_EMPTY)
             Error(y, cat("coro fn ", name, " ", what, " while ", v->name, " (declared at ",
                          Where(v->line), ") holds a linear value: a suspended coroutine may be "
-                         "dropped or copied, so it cannot hold an obligation (coroutines.md R1); "
+                         "dropped or copied, so it cannot hold an obligation (§7.16 R1); "
                          "consume it before the yield, or keep it in storage outside the "
                          "coroutine"));
     }
@@ -466,7 +466,7 @@ inline void TypeCheck::CheckSuspension(Yield *y) {
             Error(y, cat("coro fn ", name, " ", what, " while the non-fixed-size temporary ",
                          ExprStr(t), " (evaluated at ", Where(t->line), ") is live: a temporary "
                          "lives to the end of its statement, on a data stack a suspended "
-                         "coroutine does not keep (coroutines.md R2); build it in a statement "
+                         "coroutine does not keep (§7.16 R2); build it in a statement "
                          "before this one"));
         if (path[k + 1].idx < 0) continue;
         // `next` is an operand of n: n uses its value after the suspension,
@@ -513,7 +513,7 @@ inline void TypeCheck::CheckSuspension(Yield *y) {
                                 : string("this yield"),
                      " stands in ", where, ", whose evaluation it would interrupt: what a "
                      "statement has evaluated is not kept across a suspension, only variables "
-                     "are (coroutines.md R8); take its value with a `let` in a statement of its "
+                     "are (§7.16 R8); take its value with a `let` in a statement of its "
                      "own first"));
     }
     // R3: the locals named again after this point.
@@ -554,13 +554,13 @@ inline void TypeCheck::CheckSuspension(Yield *y) {
             Error(y, cat(v->name, " (declared at ", Where(v->line), ") is named again after "
                          "this yield, and a variable of type ", TypeStr(t), " is not kept across "
                          "one, whether or not it holds a value now: a suspended coroutine may be "
-                         "dropped or copied (coroutines.md R1); declare it in a block that ends "
+                         "dropped or copied (§7.16 R1); declare it in a block that ends "
                          "before the yield, or anew after it"));
         if (IsRelRef(t) || HasRelRefT(t))
             Error(y, cat(v->name, " (declared at ", Where(v->line), ") lives across this yield "
                          "and ", IsRelRef(t) ? "is" : "holds", " a self-relative reference, "
-                         "which a frame cannot keep: a frame is copied as a value (coroutines.md "
-                         "4.9); keep the plain reference"));
+                         "which a frame cannot keep: a frame is copied as a value (§7.16 "
+                         "R4); keep the plain reference"));
         if (IsRefOrSlice(t) && v->ref.reusable)
             Error(y, cat(v->name, " (declared at ", Where(v->line), ") lives across this yield "
                          "and refers to a reusable pool with its freelist, which a frame's "
@@ -574,13 +574,13 @@ inline void TypeCheck::CheckSuspension(Yield *y) {
                 if (!r || r->isglobal) continue;
                 if (IsTemp(r))
                     Error(y, cat(v->name, " (declared at ", Where(v->line), ") lives across "
-                                 "this yield and refers to a temporary (coroutines.md R4)"));
+                                 "this yield and refers to a temporary (§7.16 R4)"));
                 if (r->ownerspec == spec)
                     Error(y, cat(v->name, " (declared at ", Where(v->line), ") lives across "
                                  "this yield and refers to ", r->name, ", a ",
                                  r->coroparam >= 0 ? "parameter" : "local", " of the coroutine: "
                                  "the coroutine's own variables are loaded afresh by each resume, "
-                                 "so no reference to one outlasts a yield (coroutines.md R4); "
+                                 "so no reference to one outlasts a yield (§7.16 R4); "
                                  "keep an index, or keep the data outside the coroutine and pass "
                                  "it in by reference"));
             }
@@ -640,7 +640,7 @@ inline void TypeCheck::CoroForLoop(ForLoop *fl, Yield *y) {
     auto id = Is<Ident>(path);
     if (!id || !id->vdef)
         Error(y, cat("this yield is in a for loop over ", ExprStr(fl->iter), ", which the loop "
-                     "evaluated once and would have to keep across the suspension (coroutines.md "
+                     "evaluated once and would have to keep across the suspension (§7.16 "
                      "R8): bind the sequence to a `let` before the loop, which then walks it "
                      "where it lies"));
     auto et = fl->vdef ? fl->vdef->type : nullptr;
@@ -651,7 +651,7 @@ inline void TypeCheck::CoroForLoop(ForLoop *fl, Yield *y) {
     if (elem && ClassOf(elem) != SC_FIXED)
         Error(y, cat("this yield is in a for loop over elements that are not fixed-size (",
                      TypeStr(elem), "), which the loop walks with a cursor it cannot keep "
-                     "across a suspension (coroutines.md R8)"));
+                     "across a suspension (§7.16 R8)"));
 }
 
 // The variables a `for` in a coroutine's body counts with, declared in the
@@ -676,14 +676,14 @@ inline void TypeCheck::CoroForVars(ForLoop *fl, TypeExpr *ctr, TypeExpr *end) {
 inline Val TypeCheck::CheckYield(Yield *y) {
     auto &fr = frames.back();
     if (fr.isdefault)
-        Error(y, "a default value cannot yield: it has no frame to suspend (coroutines.md R7)");
+        Error(y, "a default value cannot yield: it has no frame to suspend (§7.16 R7)");
     if (deferbodies && InDeferBody())
-        Error(y, "a defer body cannot yield: it runs as a block is left (coroutines.md R7)");
+        Error(y, "a defer body cannot yield: it runs as a block is left (§7.16 R7)");
     if (fr.isfunval)
         Error(y, cat("a block cannot yield in this implementation: the function it is passed to",
                      fr.spec && fr.spec->sf ? cat(", ", fr.spec->sf->name, ",") : string(),
                      " would be suspended with it, and its variables are not the frame's "
-                     "(coroutines.md 4.6); write the loop in the coro fn itself"));
+                     "(§7.16 R7); write the loop in the coro fn itself"));
     // An iteration of a marked loop runs where and when the pool runs it,
     // on a thread with no frame to suspend (§11.3).
     if (auto pb = CurParBody())
@@ -694,11 +694,11 @@ inline Val TypeCheck::CheckYield(Yield *y) {
     if (!ci)
         Error(y, cat("yield outside the body of a coro fn: fn ",
                      fr.sf ? fr.sf->name : string_view("?"), " cannot suspend the coroutine it "
-                     "is declared in (coroutines.md R7)"));
+                     "is declared in (§7.16 R7)"));
     auto spec = fr.spec;
     auto name = ci->sf->name;
     if (spec->incycle)
-        Error(y, cat("coro fn ", name, " yields inside a recursive cycle (coroutines.md R7)"));
+        Error(y, cat("coro fn ", name, " yields inside a recursive cycle (§7.16 R7)"));
     y->frame = spec->params[0];
     y->resumed = ci->resumetype ? spec->params[1] : nullptr;
     // The value handed over.
@@ -708,7 +708,7 @@ inline Val TypeCheck::CheckYield(Yield *y) {
             Error(y, y->forcall
                          ? cat("coro fn ", y->forcall->name, " yields values, and coro fn ", name,
                                ", which calls it, yields none: a called coroutine yields what "
-                               "its caller does (coroutines.md 4.4)")
+                               "its caller does (§7.16)")
                          : cat("coro fn ", name, " yields no value here: an earlier yield gave "
                                "none, and it declares no yield type"));
         Val v;
@@ -728,7 +728,7 @@ inline Val TypeCheck::CheckYield(Yield *y) {
                 if (ClassOf(t) != SC_FIXED || HoldsLinear(t) || HasRelRefT(t))
                     Error(y->val, cat("coro fn ", name, " cannot yield a ", TypeStr(t),
                                       ": a yield hands over a fixed-size value that holds "
-                                      "no linear value (coroutines.md 4.1)"));
+                                      "no linear value (§7.16)"));
                 ci->yieldtype = ast.PlainOf(t);
                 spec->rets = { ci->yieldtype, ast.booltype };
                 spec->retsknown = true;
@@ -739,7 +739,7 @@ inline Val TypeCheck::CheckYield(Yield *y) {
         if (auto t = ValueType(v.type); !TypeEq(ast.PlainOf(t), ci->yieldtype) && y->forcall)
             Error(y, cat("coro fn ", y->forcall->name, " yields ", TypeStr(t), ", and coro fn ",
                          name, ", which calls it, yields ", TypeStr(ci->yieldtype), ": a called "
-                         "coroutine yields what its caller does (coroutines.md 4.4)"));
+                         "coroutine yields what its caller does (§7.16)"));
         // What the resumer gets may not point into the activation.
         auto isrs = IsRefOrSlice(ci->yieldtype);
         if (isrs || HoldsPlainRef(ci->yieldtype)) {
@@ -747,7 +747,7 @@ inline Val TypeCheck::CheckYield(Yield *y) {
             for (auto &a : roots.alts)
                 if (a.root && (a.root->ownerspec == spec || IsTemp(a.root)))
                     Error(y, cat("yielding a reference rooted in ", a.root->name, ", which the "
-                                 "coroutine's suspension does not keep (coroutines.md R4)"));
+                                 "coroutine's suspension does not keep (§7.16 R4)"));
         }
         vals.push_back(v);
     } else {
@@ -755,7 +755,7 @@ inline Val TypeCheck::CheckYield(Yield *y) {
             Error(y, y->forcall
                          ? cat("coro fn ", y->forcall->name, " yields no value, and coro fn ", name,
                                ", which calls it, yields ", TypeStr(ci->yieldtype), ": a called "
-                               "coroutine yields what its caller does (coroutines.md 4.4)")
+                               "coroutine yields what its caller does (§7.16)")
                          : cat("coro fn ", name, " yields a ", TypeStr(ci->yieldtype),
                                ": this yield needs a value"));
         if (!spec->retsknown) {
@@ -844,10 +844,10 @@ inline void TypeCheck::CheckCoroReturn(Return *r, int tf) {
     auto name = ci->sf->name;
     if (!r->from.empty())
         Error(r, cat("`return ... from` a coro fn is not supported yet: a coroutine's return "
-                     "finishes its frame (coroutines.md 4.7)"));
+                     "finishes its frame (§7.16)"));
     if (tf != (int)frames.size() - 1)
         Error(r, cat("a return in a block, which would finish coro fn ", name, " from inside "
-                     "the function running the block, is not supported yet (coroutines.md 4.7)"));
+                     "the function running the block, is not supported yet (§7.16)"));
     r->target = frames[tf].sf;
     r->targetspec = spec;
     auto frame = spec->params[0];
@@ -908,7 +908,7 @@ inline Val TypeCheck::CheckResume(Call *c, vector<Node *> &args, Val *precv, Typ
     if (ci->layout != CoroInst::SETTLED)
         Error(c, cat("coro fn ", name, " is resumed from its own body, directly or through "
                      "what that calls and resumes: a resume is a call of the coroutine, which "
-                     "cannot be recursive (coroutines.md 2.2, 4.4)"));
+                     "cannot be recursive (§7.16, §7.8)"));
     if (!fv.lvalue && fv.type->kind != TY_REF)
         Error(c, cat("resume takes a frame in storage (a variable, field or element), which it "
                      "runs and updates, not a temporary ", name));
@@ -922,7 +922,7 @@ inline Val TypeCheck::CheckResume(Call *c, vector<Node *> &args, Val *precv, Typ
                            "`: resume(frame, value) passes it one")
                      : cat("coro fn ", name, " declares no resume type: resume(frame) takes no "
                            "value"));
-    // A literal variant no yield of the coroutine accepts (4.3).
+    // A literal variant no yield of the coroutine accepts (§7.16).
     if (args.size() == 2 && ci->resumetype->kind == TY_ENUM && !ci->acceptsall) {
         SVariant *lit = nullptr;
         if (auto sl = Is<StructLit>(args[1]); sl && sl->type->kind == TY_VARIANT)
@@ -944,7 +944,7 @@ inline Val TypeCheck::CheckResume(Call *c, vector<Node *> &args, Val *precv, Typ
                 Error(args[1], cat("no yield of coro fn ", name, " accepts ", en->name, ".",
                                    lit->name, ": its yields accept ",
                                    accepted.empty() ? string("nothing") : accepted,
-                                   " (coroutines.md 4.3)"));
+                                   " (§7.16)"));
             }
         }
     }
@@ -999,7 +999,7 @@ inline Val TypeCheck::CheckResult(Call *c, vector<Node *> &args, Val *precv, Typ
 }
 
 // ------------------------------------------------------------------
-// A call of a coroutine (4.4): from another coroutine's body, where it runs
+// A call of a coroutine (§7.16): from another coroutine's body, where it runs
 // the callee to its end inside the caller's frame. The call is restated as
 // the block
 //
@@ -1018,7 +1018,7 @@ inline Val TypeCheck::CheckCoroCall(Call *c, SFunction *sf, vector<Node *> args,
     if (!CurCoro())
         Error(c, cat(sf->name, " is a coro fn, which only another coro fn's body calls: start "
                      "one with the literal ", sf->name, " { ... } and run it with resume "
-                     "(coroutines.md 4.2)"));
+                     "(§7.16)"));
     if (c->trailing) Error(c, cat("coro fn ", sf->name, " takes no function value"));
     if (!c->lowered) {
         auto line = c->line;
@@ -1064,14 +1064,14 @@ inline Val TypeCheck::CheckLoweredCall(Call *c, SFunction *sf, TypeExpr *expecte
             Error(c, cat("coro fn ", sf->name, " is called while its own frame is being laid "
                          "out: a coroutine's frame holds those of the coroutines it calls, so a "
                          "coroutine cannot call itself, directly or through another "
-                         "(coroutines.md 4.4)"));
+                         "(§7.16)"));
         if (sci->resumetype && (!ci->resumetype || !TypeEq(sci->resumetype, ci->resumetype)))
             Error(c, cat("coro fn ", sf->name, " is resumed with a ", TypeStr(sci->resumetype),
                          ", and coro fn ", ci->sf->name, ", which calls it, ",
                          ci->resumetype ? cat("with a ", TypeStr(ci->resumetype))
                                         : string("with nothing"),
                          ": a called coroutine takes its caller's resume values, or none "
-                         "(coroutines.md 4.4)"));
+                         "(§7.16)"));
         if (b->stmts.size() == 1) {
             auto res = ast.New<Call>(line, ast.New<Ident>(line, "::resume"));
             res->args.push_back(ast.New<Ident>(line, "sub#"));

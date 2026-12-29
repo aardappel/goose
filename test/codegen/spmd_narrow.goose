@@ -1,5 +1,5 @@
-// 64-bit integers in a `simd for` lowered to lanes (docs/design/
-// child_threads.md 4.11): one whose values bounds-check elimination proves
+// 64-bit integers in a `simd for` lowered to lanes (docs/
+// implementation.md §6.16): one whose values bounds-check elimination proves
 // to fit 32 bits is computed and stored as an i32 vector, a variable for
 // each stretch of its life whose writes all fit, and one bounded by a value
 // known only at run time behind a test at the loop's entry, with the loop in

@@ -2501,7 +2501,7 @@ struct bundling an `items` array and its reuse metadata in one declaration.
 Owners must be local or global variables; functions take them by reference.
 
 **`reusable` and `reusable[]` are deprecated.** The builtins remain available
-for existing code and the [remaining migration gaps](design/root_structs.md#separate-follow-up-reusable-pools-in-the-stdlib).
+for existing code and the [remaining migration gaps](design/root_structs.md#what-still-keeps-reusable-in-the-language).
 Their removal is a later step.
 
 Import `slot_pool` to use these operations:
@@ -2598,9 +2598,8 @@ subranges, empty slices, high-water storage and relocation.
 A slot or a run that is taken and never given back is a leak, and one given
 back twice is handed out twice, to two users of the same storage. Declaring
 the handle `linear` makes giving it back exactly once a rule the checker
-follows. This is the linear form of
-[design/ownership.md](design/ownership.md), implemented to gain experience
-with it: the rules here may still change.
+follows. The feature is experimental: the rules here may still change, and
+[design/ownership.md](design/ownership.md) has what may be added.
 
 `linear` is a type qualifier, written before the type: `linear Conn&`,
 `linear Conn?`, `linear u8[:]`, `linear Window` for a struct, `linear u64`
@@ -2927,7 +2926,18 @@ fn main() {
 21 1 2
 ```
 
-Spec §3.11, `docs/design/index_types.md`.
+**An index or a relative reference.** Both `u32 in nodes` and
+`Node&<u32 in nodes>` ([section 11](#11-relative-references)) are checked
+once, when they are stored, and followed without a check. Use a relative
+reference for a link that is only ever followed: a list, a tree, a map slot
+that points at a node. It works for elements of variable size, which cannot be
+indexed, and for a field inside an element. Use an index where the number
+itself is useful: to reach several parallel arrays, to compute a neighbour or a
+range, to compare or sort, to load with `from_bytes`, or to leave the process,
+as a mesh's index buffer goes to a GPU. A `u16` index reaches 65,535 elements
+of any size, and a `u16` link 64 KB of the pool.
+
+Spec §3.11.
 
 ### `checkfree fn`
 
@@ -3700,7 +3710,7 @@ Rect
 Dot
 ```
 
-Spec §6.5, `docs/design/const_for.md`.
+Spec §6.5.
 
 ### `const if`: selection at specialization time
 
@@ -3804,7 +3814,7 @@ fn main() {
 [7, 7, 7]
 ```
 
-Spec §6.5, `docs/design/const_for.md` section 11.
+Spec §6.5.
 
 ### Functions that never return
 
@@ -4124,9 +4134,9 @@ fn main() { print(checksum("goose"), " ", clamp01(1.5)); }
 
 ### Coroutines
 
-*Experimental. This follows [design/coroutines.md](design/coroutines.md),
-which has the reasons, the rules in full and what the first version leaves
-out (its section 10).*
+*Experimental: the rules may still change. They are in full in
+[spec §7.16](goose_spec.md#716-coro-fn-coroutines-experimental), and
+[design/coroutines.md](design/coroutines.md) has what may be added.*
 
 A `coro fn` is a function that can stop at a `yield` and be continued from
 there later. It declares both the function and the type of its **frame** under
@@ -5237,7 +5247,7 @@ relative references: a shrink of the result would free what its own links
 still name. It checks an array of index types against its array. Links into a *field* of an element, and `in pool` links, are
 not serializable. A `bytes_of` view is never writable, since bytes written
 through it would be links the checker never proved. The byte contract is in
-`docs/design/serialization.md`. Spec §3.9, §9.4, §12.
+[implementation §6.9](implementation.md#69-generated-walkers). Spec §3.9, §9.4, §12.
 
 ---
 

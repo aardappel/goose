@@ -253,7 +253,7 @@ returns a *different value of the same type* instead of corrupting memory.
 [`slice_pool<T>`](docs/stdlib.md#slice_pool) provides contiguous runs with
 allocation, free and resize operations. The language features `reusable` and
 `reusable[]` are **deprecated** in favor of these pool types. They remain
-available for existing code and the [remaining migration gaps](docs/design/root_structs.md#separate-follow-up-reusable-pools-in-the-stdlib);
+available for existing code and the [remaining migration gaps](docs/design/root_structs.md#what-still-keeps-reusable-in-the-language);
 removal is a later step.
 
 ### Saving and loading data as bytes
@@ -484,7 +484,7 @@ built from, is part of the tree. The graphics, audio, ui and physics
 modules are separate packages
 ([goose_gfx](https://github.com/aardappel/goose_gfx) and
 [goose_physics](https://github.com/aardappel/goose_physics);
-`docs/design/packages.md`). `-DGOOSE_BUILTIN_LIBS=all` fetches them with git
+`docs/packages.md`). `-DGOOSE_BUILTIN_LIBS=all` fetches them with git
 at configure time, at the pinned tags, and compiles them into the compiler,
 so programs that use them run with nothing else installed. Without that
 option, only the core compiler is built, and the first time a program

@@ -274,7 +274,7 @@ inline void TypeCheck::RequireAssigned(VarDef *vd, Node *at, string_view use) {
         Error(at, cat("the frame of a coro fn is laid out where its type is first needed, "
                       "which is before the declaration of ", vd->name, " (", Where(vd->line),
                       ") has given it a type: write the type in that declaration, or move it "
-                      "ahead of what needs the frame (coroutines.md 4.11)"));
+                      "ahead of what needs the frame (§7.16)"));
     auto order = vd->isglobal
                      ? cat(": globals initialize in declaration order, imported files first "
                            "(§11.1), so ", vd->name, " has no value until its initializer at ",
@@ -760,7 +760,7 @@ inline VarDef *TypeCheck::HolderRootOf(const Val &v) { return ContentsOf(v).Root
 // A `const for` field accessor over fields<T> (`owner`) names a field of a
 // value of type T, a struct or a variant type, alone; one in a literal of a
 // variant (`lit`) belongs to that variant whichever mode the literal
-// settles to (const_for.md).
+// settles to (spec §6.5).
 inline void TypeCheck::CheckAccessorOwner(Node *at, TypeExpr *owner, TypeExpr *t,
                                           StructLit *lit) {
     if (!owner) return;
@@ -1136,7 +1136,7 @@ inline Val TypeCheck::CheckValue(Node *&n, TypeExpr *expected, bool callsite, bo
         auto &f = cur.linearfresh;
         std::replace(f.begin(), f.end(), orig, n);
     }
-    // A linear value (docs/design/ownership.md) meets no destination type
+    // A linear value (§5.5) meets no destination type
     // here as what it is where a variable or a fresh value gives it, which
     // whatever takes it consumes: a handle stays the reference it is. Read
     // out of other storage it is a borrow, of its plain type.
@@ -1312,7 +1312,7 @@ inline void TypeCheck::MustFit(Val &v, Node *n, TypeExpr *dt) {
 // roots).
 inline bool TypeCheck::FitsAt(Val &v, TypeExpr *dt) {
     if (!dt->lq && !(v.type && v.type->lq)) return FitsPlain(v, dt);
-    // Linear values (docs/design/ownership.md): a destination that is not
+    // Linear values (§5.5): a destination that is not
     // linear borrows a linear value, as its plain type. A linear destination
     // takes a linear value, a null or a [], which hold nothing, and in a
     // trusted fn a plain value, whose obligation begins there.

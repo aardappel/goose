@@ -13,7 +13,12 @@
 // the key's hash with bit 31 set. A probe compares keys only where the tags
 // agree, and while the table has at most 2^31 slots the tag holds the home
 // slot, so growth and removal never hash a key again (a larger table hashes
-// the keys it moves). The table doubles in place at 2/3 load.
+// the keys it moves). The table doubles in place at 2/3 load. A maximum load
+// of 1/2 measured 9-16% faster on small tables, but 8% slower where growth
+// dominates and up to 1.8 times slower on 150K entries, which no longer fit in
+// the cache at twice the size; 3/4 was no faster anywhere. The tag, 3 bytes a
+// slot more than a used flag, gains 18-57% with string keys and costs at most
+// 3% with u32 ones.
 //
 // The slot array is grow-shrink so that growth can resize it in place
 // through a reference (spec §5.2); as a consequence a reference obtained

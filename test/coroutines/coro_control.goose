@@ -1,4 +1,4 @@
-// runtime-debug: where a yield may stand in a statement (coroutines.md 4.3, R8).
+// runtime-debug: where a yield may stand in a statement (§7.16 R8).
 // A yield is an expression: its value is what the next resume passes. It
 // stands wherever nothing the statement has evaluated waits for it: as a
 // statement, a `let`'s value, a local's new value (plain or compound), a

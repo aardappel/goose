@@ -45,7 +45,7 @@
 
    Having the compiler emit only the operations a program's loops use
    would remove the first three costs and move this generator into it;
-   docs/design/child_threads.md, section 8, has that as an open item.
+   docs/design/child_threads.md has that as an open item.
 
    A vector is the registers its lanes fill, the low part of one 128-bit
    register where they fill less, and a struct of registers where they fill

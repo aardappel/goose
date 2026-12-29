@@ -32,7 +32,7 @@ about one program in a hundred.
 This is a miscompilation in LLVM's loop vectorizer, not in Goose's C: the
 loop's iterations are independent, which is what `assume_safety` asserts,
 and the AVX-512 case needs no pragma at all. The lane lowering of
-docs/design/child_threads.md §4.11 does not depend on the C compiler's
+docs/implementation.md §6.16 does not depend on the C compiler's
 vectorizer for the lowered loop, but its scalar remainder loop and
 `-DGS_SPMD=0` still go through it.
 

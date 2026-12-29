@@ -76,7 +76,7 @@ fn recycle_all<T>(pool: slot_pool<T>&) {
     while i > 0 { i--; pool.free_slots.push(i); }
 }
 
-// Linear handles (docs/design/ownership.md). take gives a slot as a
+// Linear handles (spec §5.5). take gives a slot as a
 // `linear T&`, a claim the checker holds its holder to passing to release
 // exactly once; anything else borrows the handle as the T& it is. The
 // index and reference operations above stay beside these for elements that

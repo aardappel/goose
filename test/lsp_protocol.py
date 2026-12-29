@@ -1,4 +1,4 @@
-"""The language server, `goose lsp` (docs/design/language_server.md), driven
+"""The language server, `goose lsp` (docs/implementation.md §12), driven
 over its own protocol: a client of this runner's starts it on a pipe,
 initializes with test/lsp/basics.goose as its entry file, opens it, waits
 for its diagnostics, and asks what its `// lsp:` lines say to ask, comparing
@@ -850,7 +850,7 @@ def check_lsp_protocol(exe, base):
     igtext = integer_generics.read_text(encoding="utf-8")
     queries(integer_generics, igtext, open_fixture(integer_generics, igtext))
 
-    # Roots as files open and close (docs/design/language_server.md §4),
+    # Roots as files open and close (docs/implementation.md §12),
     # judged by the diagnostics an editor has once a request has had the
     # analyses due run, and by the queries answering. A module with an
     # error, opened alone, is a root of its own; a program opened after it
@@ -957,7 +957,7 @@ def check_lsp_protocol(exe, base):
         raise RuntimeError(f"goose lsp exited with {code}:\n{tc.decode(client.p.stderr.read())}")
 
     # Two programs importing one module, both entry files of a client of
-    # their own (docs/design/language_server.md §10): the module's twice is
+    # their own (docs/implementation.md §12): the module's twice is
     # renamed, and its references and callers found, in both programs, each
     # place once, though the first program's analysis answers for the
     # module; and its second half, which only a generic function the second
@@ -2130,7 +2130,7 @@ def check_file_uris(exe, base, fail):
 
 
 def check_position_encodings(exe, fixtures, fail):
-    """Position encodings (docs/design/language_server.md §10): a client
+    """Position encodings (docs/implementation.md §12): a client
     offering UTF-8 gets byte columns, and one that does not, UTF-16 units,
     in what it asks and in what it is told. Each client opens
     encodings.goose, whose names follow characters that differ in the two."""

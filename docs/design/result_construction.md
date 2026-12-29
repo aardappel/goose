@@ -1,75 +1,69 @@
-# Construction through function results
+# Results that link into their destination
 
-Fresh values containing relative references can be returned by named
-functions and trailing blocks, selected by control flow, and forwarded
-through other calls. A reference to an existing element must be encoded at
-the receiving slot, whose root must also contain that element.
+A function can return a value that holds self-relative links to elements
+already in the array that receives it. This note lists the few places where
+such a result is still refused. The rules are in spec
+[§3.9](../goose_spec.md#39-relative-references) (relative references) and
+[§7.3](../goose_spec.md#73-return-values-and-result-placement) (result
+placement).
 
-This is general construction behavior. It requires no pool type, allocator
-builtin, field-privacy feature, or annotation on a builder function.
+## What Goose has today
 
-## Checker model
+```goose
+struct Node { value: i64, next: Node&<u32>? }
 
-Three facts remain separate:
+fn linked(nodes: Node[>..]&, v: i64) -> Node {
+    return Node { v, nodes[0] };
+}
 
-* The result's type, inferred or declared by its producer. Trailing blocks
-  still infer their own type; a bare `[]` gets no contextual element type.
-* Whether a value is fresh construction or a copy of existing storage.
-  Block tails and each selected value path obey the existing copy rules.
-* The receiving storage. Arguments, operand temporaries and discarded
-  expressions have their own locations and never borrow an enclosing
-  result's destination.
+fn main() {
+    var nodes: Node[>..] = [];
+    nodes.push(Node { 1, null });
+    nodes.push(linked(nodes, 2));      // built in its slot, linked to nodes[0]
+}
+```
 
-A named return has a symbolic receiver. Relative initializers add
-requirements relating that receiver to the roots that contain their targets.
-Calls map those roots through their arguments and check the requirements
-against the actual receiver. A forwarding return carries the requirement
-on to its own caller. Captured roots in trailing blocks use the same
-mechanism when the receiving array is a parameter of a higher-order
-function.
+The offset in `next` depends on where the node will be, so the function
+constructs the value in the slot that receives it. The checker records that
+the result has to be received in the storage its links lead to, and checks
+this at every call, through functions that forward the result, trailing
+blocks, recursion and nonlocal returns ([implementation
+§3.13](../implementation.md#313-relative-references-and-pools)). A result
+received anywhere else is an error. This needs no annotation, and it is how a
+library function such as `slot_pool`'s `alloc_with` can build an element in
+its slot with ordinary code.
 
-The checker records these requirements in the function's summary and validates
-them at every call, including cached specializations, dispatch cases, and
-recursive rounds. It does not infer a guarantee from the first caller alone. A
-local root that ends with the returning activation cannot satisfy a result
-requirement. Nonlocal returns map requirements through each intervening call to
-their actual target.
+Two facts limit what can receive such a result: it is constructed exactly
+once, and its bytes cannot be moved afterwards. A result whose links are null,
+or lead into the result itself, is free of both limits where all of it moves
+together.
 
-Existing proofs within a parameter class remain local to that activation:
-an argument whose precise outer root is unknown can still link two
-elements reached through the same parameter.
+## What is still refused
 
-## Emission
+* **A fill value.** `nodes.resize(5, linked(nodes, 3))` constructs one value
+  and copies it into every new slot:
 
-Fixed aggregate results containing relative references use typed output
-pointers, regardless of size. A receiving stack slot supplies its final
-address. Normal returns, multiple-result forwarding, case dispatch,
-inlined blocks and nonlocal returns use that address directly. The ABI for
-ordinary fixed results is unchanged, and no optimizer is needed for
-correct placement.
+  ```text
+  a result containing relative links to its destination cannot be a resize fill
+  value, which is constructed once and copied
+  ```
 
-Representation conversions preserve self-contained `self` and null links when
-they preserve the links' region. If a result depends on its receiver's root, an
-adapter cannot stage or relocate its bytes. The result can use an identical
-representation or construct a variant directly behind its ADT tag. It cannot be
-used as a resize fill, because that operation constructs a value once and copies
-it to multiple slots.
+  Accepting it would mean calling the function once for each slot, which
+  changes what `resize` does with a function that has side effects. A loop
+  that pushes says the same thing without that question.
+* **An appended array.** `nodes.append(pair(nodes))`, where `pair` returns a
+  `Node[]` whose elements link into `nodes`, is refused, because the result of
+  an argument is a temporary to the checker. An appended array *literal* is
+  accepted, `nodes.append([linked(nodes, 2), linked(nodes, 3)])`, as its
+  elements are built in their slots. Code generation already builds the
+  elements of such a call's result directly at the end of the receiver, so
+  what is missing is in the checker: to give the elements the receiver's root
+  in the cases where they are built there.
+* **A change of representation.** A result may be received as its own type, or
+  as the payload of an enum around it. Where the receiver needs another
+  representation, such as a length prefix of another width, the bytes would
+  move after the links were stored.
 
-The existing growth, shrink, lifetime and partial-construction rules remain
-in force. A callback executes once at the construction site. A push exposes
-its new length only after the element is complete.
-
-## Validation and integration
-
-Regression fixtures cover fixed and variable aggregates, `map`, named and
-inferred returns, forwarded callbacks, valued breaks, multiple returns,
-case dispatch, recursion, pool-relative `self`, and nonlocal returns.
-Rejection fixtures cover existing-storage copies, wrong roots on later
-calls, cached callbacks, local and operand temporaries, argument isolation,
-discarded results, conflicting growth, resize fills and layout conversion.
-Native C and TinyCC runs exercise both `-O0` and `-O2`, with runtime checks.
-
-These compiler changes landed independently on master before the pool
-branch was rebased. `slot_pool.alloc_with` uses ordinary library control
-flow: assign a builder result into a recycled slot, or push it into a new
-one. It needs no additional compiler privilege.
+The question behind the first and the last, when a value with links may be
+copied or moved, is the subject of
+[relative_references.md](relative_references.md) (copying whole regions).

@@ -1,5 +1,5 @@
-// Goose compiler — `goose lsp`, the language server (docs/design/
-// language_server.md): the worker that takes the editor's messages from
+// Goose compiler — `goose lsp`, the language server
+// (docs/implementation.md §12): the worker that takes the editor's messages from
 // the transport, keeps the workspace, analyzes a root once its changes
 // have settled, and answers the requests from the latest analyses.
 #pragma once

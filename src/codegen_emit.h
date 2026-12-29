@@ -1154,7 +1154,7 @@ inline void CodeGen::EmitProgramInit() {
     // call one: on the main thread, before any worker exists, so the
     // pointers are written once here and read thereafter without
     // synchronization. A failure to open a library or find a symbol is a
-    // runtime error naming it (design/dynamic_externs.md §4).
+    // runtime error naming it (spec §7.10).
     auto dllibs = DlLibs();
     for (auto sp : usedexterns) dlbinds += !sp->sf->dylib.empty();
     if (!dllibs.empty())
@@ -1319,7 +1319,7 @@ inline void CodeGen::EmitMain() {
 }
 
 // ------------------------------------------------------------------
-// par for (§11.3, docs/design/child_threads.md). The body of a `par for`
+// par for (§11.3, implementation.md §6.16). The body of a `par for`
 // becomes a function of a chunk of the loop's range (EmitParBody): the
 // variables it captures reach it as a nested function's free variables do,
 // so VarLoc spells them as it would there, and the chunk's bounds, the

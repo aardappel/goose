@@ -1,5 +1,5 @@
 // from_bytes builds its array in a destination of its own type, so its links stay valid there
-// without the verdict: an annotated binding, an assignment, and a branch's value (§7.1, design/serialization.md).
+// without the verdict: an annotated binding, an assignment, and a branch's value (§7.1, §12).
 struct Node { v: i64, next: Node&<u32>? }
 
 fn show(nodes: Node[>..]&) {

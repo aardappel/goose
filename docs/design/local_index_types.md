@@ -1,68 +1,44 @@
-# Index types for arrays that are not global
-
-Status: a design note, December 2026. [6.1](#61-a-parameter-that-is-the-global)
-is built, and nothing else here. It answers
-item 12 of [llm_frontier.md section 7.3](llm_frontier.md#73-version-3-designs-that-need-a-note-first)
-and the open question *Locals and parameters as `a`* of
-[index_types.md section 12](index_types.md#12-open-questions).
+# Index types: emptying, workers, and arrays that are not global
 
 <details>
 <summary>Table of contents</summary>
 
-- [1. Summary](#1-summary)
-- [2. The question](#2-the-question)
-- [3. What works today: a library generic over its ids](#3-what-works-today-a-library-generic-over-its-ids)
-- [4. What is left, measured](#4-what-is-left-measured)
-- [5. Ways to say which array](#5-ways-to-say-which-array)
-- [6. What to build](#6-what-to-build)
-  - [6.1 A parameter that is the global](#61-a-parameter-that-is-the-global)
-  - [6.2 Emptying an array that nothing names](#62-emptying-an-array-that-nothing-names)
-  - [6.3 A root global in a worker](#63-a-root-global-in-a-worker)
-- [7. Paths in types, held back](#7-paths-in-types-held-back)
-  - [7.1 What may be named](#71-what-may-be-named)
-  - [7.2 Identity](#72-identity)
-  - [7.3 Calls, results and recursion](#73-calls-results-and-recursion)
-  - [7.4 Shrinking](#74-shrinking)
-  - [7.5 Cost, and what would justify it](#75-cost-and-what-would-justify-it)
-- [8. Links and `linear` handles](#8-links-and-linear-handles)
-- [9. Testing](#9-testing)
-- [10. Open questions](#10-open-questions)
+- [1. The question and a short answer](#1-the-question-and-a-short-answer)
+- [2. What works with a global](#2-what-works-with-a-global)
+- [3. What is left, measured](#3-what-is-left-measured)
+- [4. Emptying an array that a type names](#4-emptying-an-array-that-a-type-names)
+  - [4.1 The rule](#41-the-rule)
+  - [4.2 Links, facts and loops](#42-links-facts-and-loops)
+  - [4.3 Details](#43-details)
+- [5. A root global in a worker](#5-a-root-global-in-a-worker)
+- [6. Paths in types, held back](#6-paths-in-types-held-back)
+  - [6.1 What may be named](#61-what-may-be-named)
+  - [6.2 Identity](#62-identity)
+  - [6.3 Calls, results and recursion](#63-calls-results-and-recursion)
+  - [6.4 Shrinking](#64-shrinking)
+  - [6.5 Cost, and what would justify it](#65-cost-and-what-would-justify-it)
+  - [6.6 Other ways to say which array](#66-other-ways-to-say-which-array)
+- [7. Pointers that name their pool](#7-pointers-that-name-their-pool)
+- [8. Testing](#8-testing)
+- [9. Open questions](#9-open-questions)
 - [References](#references)
 
 </details>
 
-## 1. Summary
+An index type `u32 in nodes` names a global array, and that array never
+shrinks ([spec §3.11](../goose_spec.md#311-index-and-bound-types)). This
+document is about the programs that this leaves out: one that builds its data
+again, one that gives each worker its own, and one whose arrays belong to a
+local or a parameter. What else could be added to index types is in
+[index_types.md](index_types.md) (extending index types and `checkfree`).
 
-An index type names a global: `u32 in ctx.nodes`. The plan's item 12 asks
-for one that names an array of a parameter or a local, for two users:
-libraries, which cannot name their user's global, and programs with two
-contexts, at once or one after another.
-
-**Do not build that yet.** Part of the need is met by the language as it
-is, and most of the rest by three smaller changes that keep the array
-global:
-
-| Who | Today | What closes it | Lines |
-|---|---|---|---:|
-| A library that stores ids | works, generic over the id type ([3](#3-what-works-today-a-library-generic-over-its-ids)); its checks returned in a function that is not inlined | the bounds pass learns that a parameter is that global: *built* ([6.1](#61-a-parameter-that-is-the-global)) | 170 |
-| Two contexts at once, a fixed number | works, two globals of one generic type | the same | |
-| Contexts one after another | impossible: a named array never shrinks | emptying an owner whose ids are all inside it ([6.2](#62-emptying-an-array-that-nothing-names)) | 400 |
-| A context per worker | impossible: a worker may not use a root global | copying its arrays at the spawn, as for other globals ([6.3](#63-a-root-global-in-a-worker)) | 250 |
-| An owner that is a local, or any number of owners in one thread | plain integers, checked | paths in types ([7](#7-paths-in-types-held-back)) | 1,500-2,500 |
-
-The last row is the feature item 12 asked for. In the programs of the
-repository it would reach at most 77 of 645 kept index checks, in 12
-programs. Of ten timed runs of those programs, one got more than 6% faster
-without the checks, an A* search, and that search loses the same checks to
-a global graph with the types there are now
-([4](#4-what-is-left-measured)). Section 7 works the design out far enough
-that it can be picked up when a program needs it.
-
-## 2. The question
+## 1. The question and a short answer
 
 The type is worth having because a value of it is below its array's length
 *wherever it is read*, out of a field or an element, long after the check.
-So the type has to say which array, in every place such a value can be:
+So the type has to say which array, in every place such a value can be. For a
+global the array is part of the type's name and nothing else has to be
+tracked. For a field of a struct the declaration has no instance to name:
 
 <!-- fragment -->
 ```goose
@@ -78,124 +54,81 @@ fn main() {
 }
 ```
 
-For a global the array is part of the type's name, and nothing else has to
-be tracked. For a field of `Graph` the declaration has no instance to name,
-so something must connect the value to `a` and not to `b`.
+A clause `requires n < g.nodes.len` covers `n` as a *parameter*, and the
+bounds pass covers a local integer. Neither covers storage: a clause cannot
+carry an id that was read out of `g.edges`. The question is only about ids
+that are stored.
 
-A `requires n < g.nodes.len` already covers `n` as a *parameter*, and the
-bounds pass covers a local integer. What neither covers is storage: a
-clause cannot carry an id that was read out of `g.edges`. The question is
-only about ids that are stored.
+| Who | Today | What closes it | Lines |
+|---|---|---|---:|
+| A library that stores ids, or a fixed number of contexts at once | works: generic over the id type, one global for each ([section 2](#2-what-works-with-a-global)) | | |
+| Contexts one after another | impossible: a named array never shrinks | emptying an owner whose ids are all inside it ([section 4](#4-emptying-an-array-that-a-type-names)) | 400 |
+| A context per worker | impossible: a worker may not use a root global | copying its arrays at the spawn, as for other globals ([section 5](#5-a-root-global-in-a-worker)) | 250 |
+| An owner that is a local, or any number of owners in one thread | plain integers, checked | paths in types ([section 6](#6-paths-in-types-held-back)) | 1,500-2,500 |
 
-## 3. What works today: a library generic over its ids
+The line counts are estimates. The recommendation is to build the second and
+third row, in that order and each when a program wants it, and to **hold back
+the last**. It would reach at most 77 of the index checks that the programs of
+the repository keep, and of ten timed runs of those programs one got more
+than 6% faster without the checks. That one loses the same checks to a global
+graph with the types there are ([section 3](#3-what-is-left-measured)).
+Section 6 works the design out far enough to be picked up when a program needs
+it.
 
-A library cannot name its user's global, but its user can, and a type
-argument carries the name in. The library leaves the id types open:
+## 2. What works with a global
 
-```goose
-import std;
+A library cannot name its user's global, but its user can, and a type argument
+carries the name in. The reference shows the idiom
+([a library whose ids need no
+checks](../reference.md#a-library-whose-ids-need-no-checks)):
+`var a = Graph<u32 in a.nodes> { .. };` may name itself, two globals have ids
+of two types, and passing one an id of the other is an error. The same way,
+the program's own structs hold ids (`struct Job { at: u32 in a.nodes }`), and a
+type argument gives the library links between the owner's arrays
+(`Edge<Node&<u32 in a.nodes>>`). With plain integers for the ids the same
+source works on a local owner, with its checks.
 
-// The library. I is an id of a node, O an id or none.
-struct Node<O> { val: i64, next: O }
-root struct Graph<I, O> { nodes: Node<O>[>..] = [], order: I[>..] = [] }
+The library's functions need not be inlined for this. The bounds pass finds
+that a reference parameter is always one named global, by a meet over every
+binding of it in the program
+([implementation §5.11](../implementation.md#511-verification)). It gives up
+where one body serves two globals of *one* type, which the idiom avoids since
+the ids tell the owners' types apart.
 
-fn add<I, O>(g: Graph<I, O>&, val: i64, next: O) -> I {
-    g.nodes.push(Node<O> { val: val, next: next });
-    let i = (g.nodes.len - 1) as I;
-    g.order.push(i);
-    return i;
-}
+Where the idiom chafes:
 
-checkfree fn total<I, O>(g: Graph<I, O>&) -> i64 {
-    var sum = 0;
-    for i in g.order {
-        sum += g.nodes[i].val;
-        let n = g.nodes[i].next;
-        if n { sum += g.nodes[n].val; }
-    }
-    return sum;
-}
-
-// The program. Each owner's ids are types of their own.
-var a = Graph<u32 in a.nodes, u32 in? a.nodes> { .. };
-var b = Graph<u32 in b.nodes, u32 in? b.nodes> { .. };
-
-fn main() {
-    let first = a.add(1, null);
-    a.add(2, first);
-    b.add(5, null);
-    print(a.total(), " ", b.total());
-}
-```
-
-```
-4 5
-```
-
-The pieces were all there: `var a = Graph<u32 in a.nodes, ..>` may name
-itself, since a component's identity is reserved before types are
-instantiated ([root_structs.md](root_structs.md#global-component-paths)).
-Tried for this note, all of it compiling as expected:
-
-* two instances at once, with `a.order.push(b.add(..))` a compile error that
-  names both arrays;
-* links between the owner's arrays through a type argument,
-  `Edge<Node&<u32 in a.nodes>>`;
-* an id in the program's own structs, `struct Job { at: Id }`, with
-  `type Id = u32 in a.nodes`;
-* plain integers for the ids, on a local owner, in a library that has no
-  optional id: the same source, with its checks. `total` above is not such
-  a library, since `if n` has no meaning for an `i64`.
-
-Where it chafed when this was written:
-
-* **The checks returned in a function that is not inlined.** The bounds pass
-  saw `g.nodes` behind a parameter and an index of `a.nodes`, and did not
-  connect them. `total` above held its claim because it was inlined into
-  `main`. A `recursive` or a large one did not, and at `-O0`, which `-g`
-  implies, the program above was a compile error. That is
-  [6.1](#61-a-parameter-that-is-the-global), since built.
-* **An id and an optional id are two parameters.** `I?` means an optional
-  reference to an `I`, so the `O` above cannot be derived from `I`. The
-  error for writing `next: I?` speaks of a reference that does not outlive
-  its destination, which says nothing to someone who meant `in?`.
-* **`resize` is refused on a named array**, also when it only grows, since
-  it may shrink. The array is filled by pushes instead.
+* **An id and an optional id are two parameters**, `Graph<I, O>`. `I?` means
+  an optional reference to an `I`, so `O` cannot be derived from `I`. The error
+  for writing `next: I?` in the library speaks of a reference that does not
+  outlive its destination, which says nothing to someone who meant `in?`.
+* **`resize` is refused on a named array** even where it only grows. The array
+  is filled by pushes instead.
 * **`dictionary<K, Id>` does not compile**, since an unused slot needs a
-  default. `dictionary<K, u32 in? a.nodes>` is the form that has one.
+  default. `dictionary<K, u32 in? a.nodes>` has one.
 
-The reference now shows this as
-[an idiom](../reference.md#a-library-whose-ids-need-no-checks), after the
-context one, whose functions name the global themselves.
+## 3. What is left, measured
 
-## 4. What is left, measured
-
-**Sites.** `goose check --claims-json` over the 125 programs of `bench/`
-and `samples/` that it reports on keeps 645 index checks, those in the
+**Sites.** The 125 programs of `bench/` and `samples/` that
+`goose check --claims-json` reports on keep 629 index checks, those in the
 library not counted. By where the array is:
 
 | The array is | kept | share |
 |---|---:|---:|
-| a local | 257 | 40% |
+| a local | 244 | 39% |
 | a parameter | 115 | 18% |
-| a global | 110 | 17% |
+| a global | 108 | 17% |
 | a field of a parameter | 63 | 10% |
 | a field of a local | 47 | 7% |
-| a field of a global | 40 | 6% |
+| a field of a global | 39 | 6% |
 | an element of a local or a parameter | 13 | 2% |
 
-This is not the 56% for fields of parameters that
-[llm_frontier.md section 2.4](llm_frontier.md#24-what-is-left-at-run-time-measured)
-found: 93% of the kept checks of `goose_in_goose` were that shape, it was
-the largest program, and it has since moved to a global context.
-
-Read one by one, 77 of the 495 whose array is not global use an id that was
-stored or handed over (the rest are computed: a counter, a cursor, a
-coordinate, a hash). They are in 12 programs: `sudoku` (25), `graph_path`
-(16), `bedcov` (9), the maze sample (9), `bwt` (6), and seven with four or
-fewer. Another 88 index a *global* with an id that was read, passed or
-returned as a plain integer, 42 of them in the mini Doom sample. Those need
-no new feature where the array never shrinks, and there are more of them.
+Those whose array is not global were read one by one (when there were 645 in
+all). In 77 of them the index is an id that was stored or handed over. The
+rest are computed: a counter, a cursor, a coordinate, a hash. The 77 are in 12
+programs: `sudoku` (25), `graph_path` (16), `bedcov` (9), the maze sample (9),
+`bwt` (6), and seven with four or fewer. Another 88 index a *global* with an
+id that was read, passed or returned as a plain integer. Those need no new
+feature where the array never shrinks, and there are more of them.
 
 **Time.** The programs that hold most of the 77, built by clang-cl 22 at
 `-O3` from Goose's C, with those checks deleted from the C and with every
@@ -213,154 +146,45 @@ index check deleted. This bounds what any design could give:
 | Binarytrees::Arena | +1% | -1% |
 
 The graph and maze rows are the best and the median of seven interleaved
-rounds, pinned; the others the best of four, unpinned. Differences below
-about 4% are within what file placement does to these programs: removing
-more checks is slower than removing fewer in several rows. The A* row is
-well outside it, by the best and by the median, in both builds.
+rounds, pinned; the others the best of four, unpinned. Differences below about
+4% are within what file placement does to these programs: removing more checks
+is slower than removing fewer in several rows. The A\* row is well outside it,
+by the best and by the median, in both builds.
 
-**The one that gains is reachable now.** A small A* over a graph in a global
+**The one that gains is reachable now.** A small A\* over a graph in a global
 root, with `score` a local array sized from it and a heap of
-`Entry { f, at: Vertex }`, has 15 of its 17 checks proven, `score[n]`, the
-heap's ids and the edges among them. The two that stay are of an offset
-array with one more element than there are vertices, and go once the
-program's guard on it is written over a local. In the generic form of the
-same program, called for two graphs, 5 of 19 checks stay even so, and none
-with [6.1](#61-a-parameter-that-is-the-global).
+`Entry { f, at: Vertex }`, keeps 2 of its 17 checks. Both are of an offset
+array with one more element than there are vertices, and go once the program's
+guard on it is written over a local. In the generic form, called for two
+graphs, none of its 19 checks stays either.
 
 So the case for a local form is not speed. It is that a program should not
 have to be arranged around a global to say something true about its data.
-That is worth something, but not the price of section 7 before a program
-asks.
 
-## 5. Ways to say which array
-
-| | An id knows its array by | Two at once | Any number | One after another | An id in a struct | New concept | Size |
-|---|---|---|---|---|---|---|---:|
-| A | the global's name, in a type argument (today) | yes | no | with [6.2](#62-emptying-an-array-that-nothing-names) | a type parameter | none | 170 |
-| B | a path from a variable in scope, `u32 in g.nodes` | yes | yes | yes | a type parameter, or a sibling field's name | types that name locals | 1,500-2,500 |
-| C | its owner's *type*, one instance live at a time | no | no | yes | written as is | an instance rule over the call graph | 400 |
-| D | provenance on the value, as a reference's root | yes | yes | yes | written as is; structs are generic over it implicitly | integers with lifetimes | 2,000 or more |
-| E | nothing written: the compiler infers that every store into an array was an index of another | yes | yes | yes | written as is | none | unsized |
-| F | an instance number in the value, compared at each use | yes | yes | yes | written as is | none | a library |
-
-**A** is section 3.
-
-**B** is a *path-dependent type*, which is what Scala calls it: a `Node`
-class inside a `Graph` class is a different type for each graph, written
-`graph1.Node`, and the path must be stable, a `val` and not a `var`
-[[scala-inner]]. It fits Goose better than most languages, because a
-reference parameter cannot be rebound unless it is declared `var` (so it is
-a stable path already) and because functions are already specialized by which of their references share
-a root. Section 7 is this one.
-
-**C** reads well in declarations: `struct Edge { to: u32 in Graph.nodes }`.
-Its rule can be checked without running anything, since the call graph is
-known: no function that declares a `Graph` may be reached while a `Graph`,
-or a variable whose type mentions one, is in scope. Cranelift's `PrimaryMap`
-documents the same condition as advice, one map for each kind of key
-[[cranelift]]. But it buys only what emptying a global buys, and gives up
-two graphs at once, which a library cannot give up for its users.
-
-**D** would reuse the reference machinery, and that is the argument against
-it. A reference read out of a container has *candidates*, and is inexact
-where there are several (spec §9.5). For a reference that costs precision
-in a lifetime check. For an index it costs the proof, silently, and which
-programs lose it depends on what else is in scope. Everything that handles
-a plain integer today, from arithmetic to `simd for`, would have to say
-what it does with a rooted one. Rust reaches the same guarantee by a brand
-carried in an invariant lifetime, in the `indexing` crate [[indexing]] and
-in GhostCell [[ghostcell]], and shows the practical limit: a brand lives in
-the closure or scope that made it, so storing a branded value in a
-long-lived struct is awkward. Stored ids are the whole of our question.
-
-**E** needs no syntax and is the best fit for a local array of ids that
-lives as long as one call: a queue, a permutation, a parent array. The pass
-tracks no array contents today. It says nothing in a signature, so it adds
-a proof and no claim, and a store added anywhere in the program can take
-the proof away. It is a question for the bounds pass and not for the type
-system, and could come before or after anything here.
-
-**F** exchanges a bounds check for another check. It finds a mistake the
-bounds check misses, an id used on the wrong owner, which is worth having in
-a debug build and does not need the compiler.
-
-Two more that were looked at. A name bound by a quantifier over the
-function that receives the array (Haskell's *Ghosts of Departed Proofs*
-[[gdp]]) is A with the name invented by the callee, and has Rust's limit.
-Indices as dependent types, `int(i)` with `i < n` (Dependent ML [[dml]]),
-name the *length* and not the array, which suits fixed sizes; Goose's arrays
-grow, and naming the array is what lets an id survive a `push`.
-
-## 6. What to build
-
-In this order. Each is useful alone.
-
-### 6.1 A parameter that is the global
-
-*Built*, and described in [implementation.md section
-5.11](../implementation.md#511-verification). It closes
-the gap in section 3. Given
-
-<!-- fragment -->
-```goose
-recursive fn walk(c: Ctx&, i: MaybeId) -> i64 {
-    if i { return c.nodes[i].val + walk(c, c.nodes[i].next); }
-    return 0;
-}
-```
-
-called only as `walk(ctx, ..)`, `i` is an index of `ctx.nodes` and `c` is
-`ctx`, and the check stayed.
-
-*It cannot come from the types.* `Graph<u32 in? a.nodes>` is also the type
-of another variable `b`, whose nodes hold ids of `a`. `walk(b, i)` must
-check, and with it every call that shares the body.
-
-*First tried in the checker*, which groups a call's references by root and
-already records on a class the global that a link type names
-(`VarDef::classpool`), as part of the specialization's key. A patch of 18
-lines recorded it for index types too. It passed the test suite and the
-4,043 programs of `bench/`, `samples/` and `test/`, and refused valid programs
-all the same: a back edge of a `recursive fn` must agree with `classpool`,
-which stores of links rely on, so a recursion that goes from a slice of one
-named array to a slice of another stopped compiling, and so did one over
-`n: Node&` that goes from an element of a named array to a local.
-
-*Built in the bounds pass instead*, as a meet over every binding of a
-reference in the program: `let`s, arguments, and the captured variables a call
-to a nested function passes. A reference is the global where all of
-them agree. This changes no type rule and no specialization, so nothing stops
-compiling. What it gives up is a body of its own for each of two globals of
-*one* type. Ids tell two owners apart in their types, so in the library
-idiom each has its own body anyway.
-
-The array keeps a place for each name it has, and the pass adds only that
-their lengths are equal. Making them one place would have cost what is known
-of two parameters being apart.
-
-*What it gave*, in programs of this note. The generic A* search for two
-graphs: all 72 of the checks of the program at `-O2`, from 62, and 68 at `-O0`,
-from 50. The program of section 3 compiles at `-O0`. In the programs of the
-repository nothing changes: none passes on a context whose ids are typed,
-since the idiom said not to.
-
-### 6.2 Emptying an array that nothing names
+## 4. Emptying an array that a type names
 
 An array that an index type names never shrinks, anywhere. That is stronger
-than needed. What must not happen is that a value of the type, or a fact
-taken from one, is *used* after its array lost the element. The types say
-where such values can be, with no analysis of what was stored:
+than needed. What must not happen is that a value of the type, or a fact taken
+from one, is *used* after its array lost the element. The types say where such
+values can be, with no analysis of what was stored.
+
+This is what a graph rebuilt in phases needs, a compiler that compiles two
+inputs in one process, or a level that is loaded after another.
+`goose_in_goose` compiled twice in one process until its tables became the
+fields of one global owner, and cannot now.
+
+### 4.1 The rule
 
 > An array may be emptied where nothing that could be read later has a type
 > that names it, or that leads through links to a value whose type does,
 > but for what the same operation empties.
 
-Two operations empty: `clear` on one array, and assigning a whole new value
-to a global root owner, `ctx = Context { .. };`, which is an error today and
-would empty every array the owner has and initialize its fields as the
-declaration did. The second is the one a context needs, since a context's
-arrays name each other. A partial shrink (`pop`, `resize`) stays an error:
-the elements that remain may hold an id of one that went.
+Two operations empty. `clear` empties one array. Assigning a whole new value
+to a global root owner, `ctx = Context { .. };`, is an error for every owner
+today; it would empty every array the owner has and initialize its fields as
+the declaration did. The second is the one a context needs, since a context's
+arrays name each other. A partial shrink (`pop`, `resize`) stays an error: the
+elements that remain may hold an id of one that went.
 
 Where a value of such a type can be, and what decides:
 
@@ -379,10 +203,12 @@ Where a value of such a type can be, and what decides:
 | a queue, a spawn's arguments | cannot be there now (spec §3.11) |
 | bytes written by `to_bytes` | verified against the length when they are read back |
 
-Most of this is the scan that a shrink already runs for references, asked
-about one more kind of type. Three parts are not, and each was found by a
-program that read removed slots without a check once the error of today was
-switched off in a trial build.
+### 4.2 Links, facts and loops
+
+Most of the table is the scan that a shrink already runs for references, asked
+about one more kind of type. Three parts are not. Each was found by a program
+that read removed slots without a check, once the error of today was switched
+off in a trial build.
 
 *Links.* A link to a removed element is legal today and reads the slot's old
 value (spec §5.1, §9.4), and that value may be an id:
@@ -390,12 +216,12 @@ value (spec §5.1, §9.4), and that value may be an id:
 <!-- fragment -->
 ```goose
 struct Item { at: u32 in ctx.nodes }
-struct Head { it: Item&<u32 in ctx.items> }     // names ctx.items by a link, and no index
+struct Head { it: Item&<u32 in ctx.items> }     // a link, and no index
 var heads: Head[>..] = [];                      // outside the owner
 
-ctx.items.clear();                              // legal today: only links name it
-ctx.nodes.clear();
-ctx.nodes[heads[0].it.at].v                     // proven, and wrong
+ctx.items.clear();                       // legal today: only links name it
+ctx.nodes.clear();                       // an error today
+ctx.nodes[heads[0].it.at].v              // would be proven, and wrong
 ```
 
 So the question asked of a type is whether it reaches an index type of the
@@ -409,77 +235,82 @@ name any of its arrays, by an index or by a link.
 integer that no rule on types stops, yet `nodes[j]` is proven through
 `j == i`, and so is `j as (u32 in nodes)`, which puts a wrong id back into
 storage. The pass has to end what it says of every id of an emptied array,
-variables and unnamed values alike, and a call has to report which arrays
-its callee may empty. A new generation of the length, which is what `clear`
-opens for other arrays, does not do that, because an index type's bound is
-stated against the current one.
+variables and unnamed values alike, and a call has to report which arrays its
+callee may empty. A new generation of the length, which is what `clear` opens
+for other arrays, does not do that, because an index type's bound is stated
+against the current one.
 
 *Loops.* No variable holds a loop's range or count, so a scan of variables
 misses it.
 
-Two details. The initializers of the new value may not read the owner,
-which is half emptied while they run; the first version could allow the
-declaration's defaults only. An owner that holds `linear` values cannot be
-emptied, as an array of them cannot be cleared today.
+### 4.3 Details
 
-This also gives *Shrinkable arrays as `a`* of index_types.md a first
-answer: a graph rebuilt in phases is an owner that is reassigned.
+The initializers of the new value may not read the owner, which is half
+emptied while they run; the first version could allow the declaration's
+defaults only. An owner that holds `linear` values cannot be emptied, as an
+array of them cannot be cleared today.
 
-### 6.3 A root global in a worker
+## 5. A root global in a worker
 
 A worker's program has its own copy of every global it uses, taken at the
-spawn (spec §11.2), and plain global arrays with index types among them
-work: the copy has the same lengths, so an id in it is as good as it was.
-A root global is refused, because an owner has no single image to copy.
-So a program that wants its context in worker threads, one file to each,
-has to give up either the owner or the types.
+spawn ([spec §11.2](../goose_spec.md#112-concurrency)). Plain global arrays
+with index types among them work: the copy has the same lengths, so an id in
+it is as good as it was. A root global is refused, because an owner has no
+single image to copy. So a program that wants its context in worker threads,
+one file to each, has to give up either the owner or the types.
 
-Copy the components one by one, as if each were a global of its own, with
-all of them taken at the same spawn. The conditions are those of any global:
-a component that holds plain references makes the owner uncopyable, and so
-does one that holds `linear` values. This is *worker snapshots* of
-[root_structs.md](root_structs.md#v2-candidates), for globals only. An owner
-passed as an argument stays an error.
+Copy the components one by one, as if each were a global of its own, with all
+of them taken at the same spawn. The conditions are those of any global: a
+component that holds plain references makes the owner uncopyable, and so does
+one that holds `linear` values. This is the worker snapshot of
+[root_structs.md](root_structs.md) (state with independent storage), for
+globals only. An owner passed as an argument stays an error.
 
-With 6.2 it also covers *any number* of contexts, one to a worker: the
+With section 4 it also covers *any number* of contexts, one to a worker: the
 worker empties its copy and builds its own.
 
-## 7. Paths in types, held back
+## 6. Paths in types, held back
 
-What B would be, so that the hard parts are on record.
+A type that names an array by a path from a variable in scope, `u32 in
+g.nodes` for a parameter or a local `g`, is a *path-dependent type*. Scala
+calls it that: a `Node` class inside a `Graph` class is a different type for
+each graph, written `graph1.Node`, and the path must be stable, a `val` and
+not a `var` [[scala-inner]]. It fits Goose better than most languages, because
+a reference parameter that is not declared `var` cannot be rebound, so it is a
+stable path already, and because functions are already specialized by which of
+their references share a root.
 
-### 7.1 What may be named
+### 6.1 What may be named
 
-`uN in p`, where `p` is a variable and at most one field, and the variable
-is
+`uN in p`, where `p` is a variable and at most one field, and the variable is
 
 * a global, as today;
 * a local that owns a grow-only array or a root struct;
 * a parameter that is a reference to one, or a `let` bound to such a
   reference. A `var` one may be rebound, parameter or local, so it is no
   name;
-* in a `root struct` declaration, nothing: `in nodes` names the sibling
-  field `nodes` of the same owner. A global `nodes` that this would hide is
-  an error, since today it means the global.
+* in a `root struct` declaration, nothing: `in nodes` names the sibling field
+  `nodes` of the same owner. A global `nodes` that this would hide is an
+  error, since today it means the global.
 
 A parameter's type may name a parameter before it, as in
 `fn degree(g: Graph&, n: u32 in g.nodes)`.
 
-A struct declaration outside the owner still has nothing to name, and takes
-a type parameter: `struct Entry<V> { cost: i32, at: V }`, used as
-`Entry<u32 in g.nodes>`. That is no worse than section 3 for a heap entry
-and much worse for a context: `goose_in_goose` has nine kinds of id and ten
-of bound, and most of its element types mention several. C's spelling,
-`u32 in Graph.nodes`, could be let into struct declarations to mean "of the
-owner this value is of", making the struct generic over the owner as a
-struct with reference fields is over their roots (spec §9.2). It would come
+A struct declaration outside the owner still has nothing to name, and takes a
+type parameter: `struct Entry<V> { cost: i32, at: V }`, used as
+`Entry<u32 in g.nodes>`. That is no worse than today's idiom for a heap entry
+and much worse for a context: `goose_in_goose` has nine kinds of id and ten of
+bound, and most of its element types mention several. A name for the owner's
+*type*, `u32 in Graph.nodes`, could be let into struct declarations to mean
+"of the owner this value is of", making the struct generic over the owner as a
+struct with reference fields is over their roots
+([spec §9.2](../goose_spec.md#92-roots-and-the-depth-check)). It would come
 second, and it is where most of the need in contexts is.
 
-### 7.2 Identity
+### 6.2 Identity
 
-The array in the type is a component: a variable, or a parameter's root
-class, and a field. This is what the checker uses for storage already
-([root_structs.md](root_structs.md#component-identity-and-lifetime-analysis)).
+The array in the type is a component: a variable, or a parameter's root class,
+and a field. This is what the checker uses for storage already.
 
 * A reference with one exact root *is* that root. `let h: Graph& = g;` makes
   `h.nodes` and `g.nodes` one array and one type.
@@ -487,142 +318,184 @@ class, and a field. This is what the checker uses for storage already
   array known by that name only. An id made through `g` is good for `g` and
   not for `a`. Nothing needs to be exact for this to be sound, since `g`
   refers to one owner for as long as it can be named.
-* Reading `g.edges[i]` gives `u32 in g.nodes`: the sibling's name is
-  replaced by the owner it was read through. Storing asks for the same.
+* Reading `g.edges[i]` gives `u32 in g.nodes`: the sibling's name is replaced
+  by the owner it was read through. Storing asks for the same.
 
 A type cannot be written where its variable is not in scope, which does the
-work of the outlives rule: `var last = ..` outside a loop cannot have the
-type of an array declared inside it, and an owner declared in a loop's body
-is a new one each time around with nothing left of the last.
+work of the outlives rule: `var last = ..` outside a loop cannot have the type
+of an array declared inside it, and an owner declared in a loop's body is a
+new one each time around with nothing left of the last.
 
-### 7.3 Calls, results and recursion
+### 6.3 Calls, results and recursion
 
 *A callee does not see its caller's names.* `heap_push(open, Entry { .. })`
-passes `Entry<u32 in g.nodes>[>..<]&` and does not pass `g`. The callee's
-type argument must name an array without a variable for it. As references'
-roots become numbered classes, so would the arrays that argument types
-mention, whether or not a parameter is rooted in them. The number is part
-of the key and the caller's variable is not, so callers that pass the same
-pattern share a body.
+passes `Entry<u32 in g.nodes>[>..<]&` and does not pass `g`. The callee's type
+argument must name an array without a variable for it. As references' roots
+become numbered classes, so would the arrays that argument types mention,
+whether or not a parameter is rooted in them. The number is part of the key
+and the caller's variable is not, so callers that pass the same pattern share
+a body.
 
 *Recursion* adds little. A function in a cycle may not have a growable array
-of its own in scope at a call into the cycle (spec §7.8), so the arrays that
-its types name come from outside it, and a back edge must pass each as the
-entry call did, which is the rule pools have.
+of its own in scope at a call into the cycle
+([spec §7.8](../goose_spec.md#78-recursion)), so the arrays that its types
+name come from outside it, and a back edge must pass each as the entry call
+did, which is the rule pools have.
 
 *A result* that names a parameter's array is the caller's array after the
 call. One that names the callee's own local is an error where the type is
 written. Where the result's type is inferred it could decay to the plain
 integer, which would be quiet, or be the same error, which is better.
 
-*Joins.* `if c { i } else { j }` with ids of two arrays is a plain integer,
-as today.
+*Joins.* `if c { i } else { j }` with ids of two arrays is a plain integer, as
+today.
 
 *Generated code.* The type is erased, so `Entry<u32 in a.nodes>` and
 `Entry<u32 in b.nodes>` should be one C struct, and functions that differ in
-nothing else one C function. The pass that merges identical functions
-compares C types, so the erasure has to come before it. Today a type is
-numbered into its C name because a `from_bytes` verifier differs.
+nothing else one C function. The pass that merges identical functions compares
+C types, so the erasure has to come before it. Today a type is numbered into
+its C name because a `from_bytes` verifier differs.
 
-### 7.4 Shrinking
+### 6.4 Shrinking
 
 A local array that a type names may not shrink while the name is in scope,
-with 6.2's exception. For a parameter that is the callee's activation: the
-caller may clear `parent` between two calls of `search(parent)`. A name with
-several roots holds for every array it may stand for: with
-`let g: Graph& = if c { a } else { b };` and an id of `g.nodes` about,
-neither `a.nodes` nor `b.nodes` may shrink, though no type names them. An
-array that a sibling field names may be emptied with its owner only, in
-every instance, since any owner of the type may be the one.
+with section 4's exception. For a parameter that is the callee's activation:
+the caller may clear `parent` between two calls of `search(parent)`. A name
+with several roots holds for every array it may stand for: with
+`let g: Graph& = if c { a } else { b };` and an id of `g.nodes` about, neither
+`a.nodes` nor `b.nodes` may shrink, though no type names them. An array that a
+sibling field names may be emptied with its owner only, in every instance,
+since any owner of the type may be the one.
 
-### 7.5 Cost, and what would justify it
+### 6.5 Cost, and what would justify it
 
 The array in an index type is a pointer to a global's record, compared by
-address in the checker, the bounds pass and the code generator. Here it
-becomes something that is substituted: at a field access, at a call, at a
-return, in unification, in the specialization key, in the text of types in
-errors, in the dump and in the language server. For scale: index types were
-685 lines, their optional form 307, `linear` about 1,850, and `requires`
-took three to four times its estimate. 1,500 to 2,500 lines is meant with
-that in mind. Longer compile times are likely where a program has several
-owners of one type, which now share specializations.
+address in the checker, the bounds pass and the code generator. Here it becomes
+something that is substituted: at a field access, at a call, at a return, in
+unification, in the specialization key, in the text of types in errors, in the
+dump and in the language server. For scale: index types were 685 lines, their
+optional form 307, `linear` about 1,850, and `requires` took three to four
+times its estimate. 1,500 to 2,500 lines is meant with that in mind. Longer
+compile times are likely where a program has several owners of one type, which
+now share specializations.
 
 Any of these would justify it:
 
 * a library whose users want a *local* owner and whose checks show up in a
-  profile, after 6.1;
+  profile;
 * a program with an unknown number of owners in one thread, such as an
   editor's documents, each with its own ids;
 * `linear` handles into local pools, if the release check
-  ([8](#8-links-and-linear-handles)) shows up.
+  ([section 7](#7-pointers-that-name-their-pool)) shows up.
 
-## 8. Links and `linear` handles
+### 6.6 Other ways to say which array
 
-Item 12 put three features under one question. The answer above is for all
-of them, but they do not need it equally.
+| | An id knows its array by | Two at once | Any number | One after another | An id in a struct | New concept | Size |
+|---|---|---|---|---|---|---|---:|
+| A | the global's name, in a type argument (today) | yes | no | with section 4 | a type parameter | none | built |
+| B | a path from a variable in scope, `u32 in g.nodes` | yes | yes | yes | a type parameter, or a sibling field's name | types that name locals | 1,500-2,500 |
+| C | its owner's *type*, one instance live at a time | no | no | yes | written as is | an instance rule over the call graph | 400 |
+| D | provenance on the value, as a reference's root | yes | yes | yes | written as is; structs are generic over it implicitly | integers with lifetimes | 2,000 or more |
+| E | nothing written: the compiler infers that every store into an array was an index of another | yes | yes | yes | written as is | none | about 500 |
+| F | an instance number in the value, compared at each use | yes | yes | yes | written as is | none | a library |
 
-* **Relative links** have a form for local arrays already: a
-  self-relative `Node&<u32>` stays inside its array and needs no name. What
-  that leaves is a link from one array of an owner to another. In a library
-  a type argument carries it, as in section 3, and 6.3 applies to `in pool`
-  links as it does to ids. 6.1 and 6.2 have less to give them. A link has no
-  bounds check, and an array that only links name may be cleared today,
-  since a stale link reads an old value of the right type. 6.2 must not take
-  that away: links matter to it as a way to reach an id.
-* **A `linear` handle stored as a pointer** needs `T& in pool.items`, a
-  pointer with a link's identity, so that `release` need not check that the
-  handle is of this pool ([ownership.md section 10.1](ownership.md#101-what-is-left-open)).
-  For a *global* pool that waits on nothing here: it is a type that names a
-  global, and a library's struct can take it as an argument. For a local
-  pool it is section 7, or the check that is there now.
+**C** reads well in declarations: `struct Edge { to: u32 in Graph.nodes }`.
+Its rule can be checked without running anything, since the call graph is
+known: no function that declares a `Graph` may be reached while a `Graph`, or
+a variable whose type mentions one, is in scope. Cranelift's `PrimaryMap`
+documents the same condition as advice, one map for each kind of key
+[[cranelift]]. But it buys only what emptying a global buys, and gives up two
+graphs at once, which a library cannot give up for its users.
 
-## 9. Testing
+**D** would reuse the reference machinery, and that is the argument against it.
+A reference read out of a container has *candidates*, and is inexact where
+there are several ([spec §9.5](../goose_spec.md#95-writability)). For a
+reference that costs precision in a lifetime check. For an index it costs the
+proof, silently, and which programs lose it depends on what else is in scope.
+Everything that handles a plain integer today, from arithmetic to `simd for`,
+would have to say what it does with a rooted one. Rust reaches the same
+guarantee by a brand carried in an invariant lifetime, in the `indexing` crate
+[[indexing]] and in GhostCell [[ghostcell]], and shows the practical limit: a
+brand lives in the closure or scope that made it, so storing a branded value in
+a long-lived struct is awkward. Stored ids are the whole of our question.
 
-* *6.1*: `test/optimizer/bce_named_references.goose` and
-  `bce_named_references_kept.goose` have the pairs that decide it, each check
-  expected gone or kept. `bce_named_remap.goose` has the case that a mutation
-  of the pass showed to matter and no program had: a nested function whose
-  outer one is inlined in one place with another owner. A quarter of the
-  programs of `bench/bce_fuzz.py` now index with typed ids through parameters
-  that may be another array.
-* *6.2*: a rejection fixture for each row of its table, the plain copy of an
-  id used after an emptying in the same function and across a call, whose
-  check must stay, and a program that compiles two inputs one after another
-  in one process, which `goose_in_goose` did before its context became a
-  global. A generator that empties an owner at random points of random
+**E** needs no syntax and suits a local array of ids that lives as long as one
+call: a queue, a permutation, a parent array. It says nothing in a signature,
+so it adds a proof and no claim, and a store added anywhere in the program can
+take the proof away. A form of it was built once, for local integer arrays, in
+493 lines. It proved 6 of the 10 checks left in `graph_csr` and 3 of the 4 in
+`graph`, changed no timing, and was dropped
+([bench/adoption.md](../../bench/adoption.md)). It is a question for the bounds
+pass and not for the type system, and could come before or after anything here.
+
+**F** exchanges a bounds check for another check. It finds a mistake the bounds
+check misses, an id used on the wrong owner, which is worth having in a debug
+build and does not need the compiler.
+
+Two more that were looked at. A name bound by a quantifier over the function
+that receives the array (Haskell's *Ghosts of Departed Proofs* [[gdp]]) is A
+with the name invented by the callee, and has Rust's limit. Indices as
+dependent types, `int(i)` with `i < n` (Dependent ML [[dml]]), name the
+*length* and not the array, which suits fixed sizes; Goose's arrays grow, and
+naming the array is what lets an id survive a `push`.
+
+## 7. Pointers that name their pool
+
+A `linear T&` handle that was stored in a field no longer names its pool to
+the checker, so `release` checks as it runs that the handle is a slot of this
+pool. A pointer with a link's static identity, `T& in pool.items`, would not
+need the check. For a *global* pool that waits on nothing in this document: it
+is a type that names a global, and a library's struct can take it as an
+argument. For a local pool it is section 6, or the check that is there now.
+The handles themselves are the subject of [ownership.md](ownership.md)
+(linear values).
+
+Relative links need less. A self-relative `Node&<u32>` stays inside its array
+and needs no name, so it works in a local one. What that leaves is a link from
+one array of an owner to another. In a library a type argument carries it, as
+it does an id, and section 5 applies to `in pool` links as it does to ids.
+Section 4 has less to give them, since a link has no bounds check and an array
+that only links name may be cleared today: a stale link reads an old value of
+the right type. Section 4 must not take that away. Links matter to it as a way
+to reach an id.
+
+## 8. Testing
+
+* *Emptying*: a rejection fixture for each row of its table, the plain copy of
+  an id used after an emptying in the same function and across a call, whose
+  check must stay, and a program that compiles two inputs one after another in
+  one process. A generator that empties an owner at random points of random
   programs, with every index check kept and compared, finds what the table
-  forgot.
-* *6.3*: `test/threads/thread_globals.goose` with a root owner; a worker
-  that spawns a worker; an id made before the spawn and used after it on
-  both sides, while both owners grow.
+  forgot. `bench/bce_fuzz.py` indexes with ids of two owners already.
+* *Workers*: `test/threads/thread_globals.goose` and
+  `index_type_global_snapshot.goose` with a root owner; a worker that spawns a
+  worker; an id made before the spawn and used after it on both sides, while
+  both owners grow.
 
-## 10. Open questions
+## 9. Open questions
 
 * **Deriving the optional id.** `I in?`, or a rule that `I?` with an index
-  type for `I` is its optional form. The second reads as people write it,
-  and changes what a generic `T?` means for one kind of `T`.
+  type for `I` is its optional form. The second reads as people write it, and
+  changes what a generic `T?` means for one kind of `T`.
 * **`resize` that grows.** A named array could take `resize(n, v)` with a
-  check that `n` is not below the length. It would make a shrink an abort
-  where it is an error now.
-* **Contents of local arrays** (E in section 5): how many of the kept
-  checks use an index read out of an array whose every store is provably in
-  range. Nobody has counted.
-* **Doom's 42.** The plain ids into globals of section 4, all but a few of
-  them into tables that never shrink, look like the cheapest checks to
-  remove in the repository. Trying it would show what the report's hints are
-  missing.
+  check that `n` is not below the length. It would make a shrink an abort where
+  it is an error now.
+* **Contents of local arrays** (E in [section
+  6.6](#66-other-ways-to-say-which-array)): how many of the kept checks use an
+  index read out of an array whose every store is provably in range. Nobody
+  has counted, beyond the two graph benchmarks.
 
 ## References
 
 * The Scala documentation, *Inner classes*: a class inside a class is a type
   of its own for each outer object [[scala-inner]].
-* The `indexing` crate: containers, indices and ranges branded by an
-  invariant lifetime, for unchecked access [[indexing]].
+* The `indexing` crate: containers, indices and ranges branded by an invariant
+  lifetime, for unchecked access [[indexing]].
 * Yanovski, Dang, Jung and Dreyer, *GhostCell: separating permissions from
   data in Rust*, ICFP 2021 [[ghostcell]].
 * Noonan, *Ghosts of departed proofs*, Haskell Symposium 2018 [[gdp]].
-* Xi and Pfenning, *Eliminating array bound checking through dependent
-  types*, PLDI 1998 [[dml]].
+* Xi and Pfenning, *Eliminating array bound checking through dependent types*,
+  PLDI 1998 [[dml]].
 * `cranelift-entity`: ids typed by what they index, and not by which map
   [[cranelift]].
 

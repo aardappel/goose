@@ -1,4 +1,4 @@
-// runtime-debug: what a frame's borrow of its connection leaves unchecked (ownership.md 5.2, spec §9.4).
+// runtime-debug: what a frame's borrow of its connection leaves unchecked (spec §5.5, §9.4).
 // A handle says its slot is released once. It says nothing of the frames
 // that borrowed the slot: a frame is a value, so a copy of one runs on
 // beside it, and a frame resumed after its connection's slot was released

@@ -1,5 +1,5 @@
-// Gathers in a `simd for` lowered to lanes (docs/design/child_threads.md
-// 4.11): an element of an array the body only reads, at an index of each
+// Gathers in a `simd for` lowered to lanes (docs/implementation.md
+// §6.16): an element of an array the body only reads, at an index of each
 // lane's own. The bounds check BCE kept is a vector compare under the
 // mask, the elements of lanes that are off are not read (an index there
 // may be anything, and an empty array has no element at all), and indices

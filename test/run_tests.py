@@ -4397,7 +4397,7 @@ fn main() { go(); put(b[..]); go(); print(b); }
             r.show_task(r.known_compile_failure, f, stage, detail)
 
     # Recovery fixtures: several errors each, which the parser and the
-    # checker go on past (docs/design/language_server.md §5 D), reported in
+    # checker go on past (docs/implementation.md §2 and §3.1), reported in
     # the order found, in text and as JSON. Each `// error:` marker is part
     # of the message of the error in its position, and there are no others.
     recovery = sorted((HERE / "errors_tc" / "recovery").glob("*.goose"))

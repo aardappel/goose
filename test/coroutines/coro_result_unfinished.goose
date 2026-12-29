@@ -1,4 +1,4 @@
-// A result is read once the coroutine has finished (coroutines.md 4.3):
+// A result is read once the coroutine has finished (§7.16):
 // result() of a frame that is suspended, or not started, aborts.
 coro fn sum(a: i64, b: i64) -> i64 yield i64 {
     yield a;

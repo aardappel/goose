@@ -1,5 +1,5 @@
-// Statements of a `simd for` body that run lane by lane (docs/design/
-// child_threads.md 4.11). What the lane lowering has no vector form of -- a
+// Statements of a `simd for` body that run lane by lane (docs/
+// implementation.md §6.16). What the lane lowering has no vector form of -- a
 // call the optimizer left a call (a function of several results), a match
 // on a value of the lanes -- runs through the scalar emitter once for each
 // lane that is on, on C copies of the lanes' variables it names, and what

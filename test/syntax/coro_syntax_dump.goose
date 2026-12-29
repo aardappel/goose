@@ -1,4 +1,4 @@
-// dump-runtime: coroutine syntax survives the dump (coroutines.md 4.1-4.3).
+// dump-runtime: coroutine syntax survives the dump (§7.16).
 // The header's clauses, a yield as statement and as value, with and without
 // a value of its own, `as` with one variant and with a list, a cast of the
 // yielded value, yields in parentheses inside larger expressions, and the

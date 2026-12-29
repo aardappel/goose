@@ -197,7 +197,7 @@ inline Val TypeCheck::CheckBuiltin(Call *c, const BuiltinDef &d, vector<Node *> 
             // The shader compiled, or the file read, now, and the result a
             // read-only view of static data, like a string literal's (the
             // gfx package's gfx.goose, github.com/aardappel/goose_gfx, and
-            // docs/design/packages.md §6.5).
+            // spec §12).
             c->shaderblob = c->builtin == B_EMBED_FILE ? EmbedFile(c, args) : EmbedShader(c, args);
             c->rettypes.push_back(cu8slice);
             Val v;
@@ -216,7 +216,7 @@ inline Val TypeCheck::CheckBuiltin(Call *c, const BuiltinDef &d, vector<Node *> 
             auto av = CheckV(args[0], nullptr);
             args[0]->exprtype = av.type;
             auto v = DecayRef(av);
-            // A linear value is not copied (docs/design/ownership.md 4.2): its
+            // A linear value is not copied (§5.5): its
             // bits are read by borrowing it, and its obligation moves.
             if (v.type && HoldsLinear(v.type))
                 Error(c, cat("copy of a ", TypeStr(v.type), ", which holds a linear value: a "
@@ -243,7 +243,7 @@ inline Val TypeCheck::CheckBuiltin(Call *c, const BuiltinDef &d, vector<Node *> 
         }
         case B_FROM_BYTES: {
             // from_bytes<T[>..]>(bytes): the image verified and copied into
-            // a fresh array (docs/design/serialization.md §4). The result is
+            // a fresh array (spec §12). The result is
             // rooted at its own variable like any resizable one, so nothing
             // in §9 has to know it came from outside; the bool is the
             // verifier's verdict, and a rejected image leaves the array empty.
@@ -421,7 +421,7 @@ inline Val TypeCheck::CheckBuiltin(Call *c, const BuiltinDef &d, vector<Node *> 
         elem = rt->arr->sub;
     }
     // An element holding a linear value enters by push and leaves by pop
-    // (docs/design/ownership.md 4.6): a member that copies elements would
+    // (§5.5): a member that copies elements would
     // copy what they hold, and one that drops several would drop it, with no
     // text per element to say what becomes of each. A trusted fn vouches
     // for the elements it drops.
@@ -448,7 +448,7 @@ inline Val TypeCheck::CheckBuiltin(Call *c, const BuiltinDef &d, vector<Node *> 
         NoteGrow(c, rv, cat(d.grows, " ", ExprStr(args[0])), recvarr);
     else if (ak == A_LIMITED && (d.flags & BF_SHRINKS))
         NoteGrow(c, rv, cat(d.name, " ", ExprStr(args[0])), recvarr);
-    // The serialization pair (docs/design/serialization.md §4). to_bytes
+    // The serialization pair (spec §12). to_bytes
     // builds the image -- a varint byte count then the element region --
     // either as a fresh u8[>..] or appended to a builder the caller owns, so
     // its own header can go in front. bytes_of is the element region alone,
@@ -1127,7 +1127,7 @@ inline void TypeCheck::CheckRenderable(Call *c, const char *what, TypeExpr *t, N
 // such an overload takes), once per print call. The overloads tried are
 // those of the type's own namespace, then the global ones: rendering
 // follows the type, not the namespace of whoever prints it
-// (docs/design/namespaces.md). `arg` is the argument where the value is all
+// (spec §11.1). `arg` is the argument where the value is all
 // of it, else null.
 inline FnSpec *TypeCheck::UserFormat(Call *c, TypeExpr *t, const Val &value, const Val &out,
                                      Node *arg, bool hasheader) {

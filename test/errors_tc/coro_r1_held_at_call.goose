@@ -1,5 +1,5 @@
 // error: calls coro fn pause, which yields, while h
-// A call of a coroutine suspends where a yield would (coroutines.md R1): no
+// A call of a coroutine suspends where a yield would (§7.16 R1): no
 // linear value is held across it.
 import slot_pool;
 

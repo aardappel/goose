@@ -1,4 +1,4 @@
-// A flat frame crosses threads (coroutines.md 4.9): a frame whose parameters
+// A flat frame crosses threads (§7.16): a frame whose parameters
 // are flat is a queue message like any other value, and the worker that
 // takes a suspended one resumes its copy from where the sender's stands.
 import os;

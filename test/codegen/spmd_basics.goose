@@ -1,5 +1,5 @@
 // A `simd for` whose body the compiler lowers to lanes and masks
-// (docs/design/child_threads.md 4.11) leaves what the scalar loop leaves:
+// (docs/implementation.md §6.16) leaves what the scalar loop leaves:
 // arithmetic at every number type, conversions between them, compares,
 // shifts and bit operations, over lengths around every lane count so that
 // whole vectors and the iterations left over both run. Each kernel prints a

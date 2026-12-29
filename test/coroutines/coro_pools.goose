@@ -1,4 +1,4 @@
-// runtime-debug: frames and what they name live in pools (coroutines.md 2.6, 5).
+// runtime-debug: frames and what they name live in pools (§7.16).
 // A frame's parameter of an `in pool` reference type is a 4-byte link, the
 // frames themselves are elements of a reusable array or of a slot_pool, and
 // a coroutine a frame's coroutine calls is passed the link on.

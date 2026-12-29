@@ -1,5 +1,5 @@
 // Goose compiler — the typechecker's rules for linear values (definitions of
-// TypeCheck members, typecheck.h): docs/design/ownership.md. A `linear` value
+// TypeCheck members, typecheck.h): §5.5. A `linear` value
 // carries an obligation: it is not copied, and exactly one consumer takes it
 // before it dies. Nothing here reaches codegen but the two builtins that
 // write storage (take, replace) and a move out of a struct variable, which
@@ -277,9 +277,9 @@ inline void TypeCheck::ConsumeLinear(Node *n, bool pointee) {
 }
 
 // A local array whose elements hold linear values, or a root struct with a
-// field that is one, must hold none where its scope ends (4.6 of the design
-// note): there is no text per element there to consume what they hold. The
-// one check `linear` adds at run time, written as the defer the program
+// field that is one, must hold none where its scope ends (§5.5): there is
+// no text per element there to consume what they hold. The one check
+// `linear` adds at run time, written as the defer the program
 // would write: `defer if xs.len != 0 { abort(...) }`, after the declaration.
 inline void TypeCheck::GuardLinearArrays(VarDecl *decl, VarDef *d) {
     auto t = d->type;
@@ -606,9 +606,9 @@ inline void TypeCheck::CallMayPropagate(Node *at, FnSpec *spec, string_view name
                           nullptr);
 }
 
-// take(place): the linear value a place holds, leaving the place empty (§4.6
-// of the design note): an optional reference's null, a slice's empty run,
-// each linear field of a struct.
+// take(place): the linear value a place holds, leaving the place empty
+// (§5.5): an optional reference's null, a slice's empty run, each linear
+// field of a struct.
 inline Val TypeCheck::CheckTake(Call *c, vector<Node *> &args) {
     linearused = true;
     auto lv = CheckLValue(args[0]);

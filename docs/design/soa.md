@@ -1,31 +1,26 @@
 # Column arrays: minimal struct-of-arrays storage
 
-> **Deprecated language features:** `reusable` and `reusable[]`. Use
-> [`slot_pool<T>`](../stdlib.md#slot_pool) for slots and
-> [`slice_pool<T>`](../stdlib.md#slice_pool) for contiguous runs.
-> Builtin behavior and historical examples below remain relevant to existing
-> code; removal is planned separately, after the remaining migration gaps.
-
 <details>
 <summary>Table of contents</summary>
 
+- [What can be written today](#what-can-be-written-today)
+- [Measurements](#measurements)
 - [Why a new array kind](#why-a-new-array-kind)
 - [Rules](#rules)
 - [What the checker does not need](#what-the-checker-does-not-need)
 - [Representation](#representation)
 - [Implementation](#implementation)
-- [Measurements](#measurements)
 - [Possible extensions, ordered by expected benefit](#possible-extensions-ordered-by-expected-benefit)
 - [Open questions](#open-questions)
 
 </details>
 
-This proposal adds column arrays. A `T[||..]` would store a struct element
-as one array per leaf field, each on its own data stack, with one shared
-length. Elements could be copied out as ordinary structs or written through
-field paths. Sorting, slicing, serialization, and passing an element by
-reference would require copying the data into ordinary storage. The feature
-is not implemented.
+This note proposes column arrays, which are not implemented. A `T[||..]`
+would store a struct element as one array per leaf field, each on its own
+data stack, with one shared length. Elements could be copied out as ordinary
+structs or written through field paths. Sorting, slicing, serialization, and
+passing an element by reference would require copying the data into ordinary
+storage.
 
 ```goose
 import std;
@@ -75,23 +70,99 @@ With `[||..]` replaced by `[>..<]`, this program compiles and runs today. A
 column array changes where the elements live and what else may be done with
 them, but never what the program means.
 
-## Why a new array kind
+## What can be written today
 
-Today this layout is written by hand, one array per leaf:
+The layout can be written by hand, as one array per leaf field. A root struct
+([spec §3.4](../goose_spec.md#34-placement-rules-what-may-contain-what))
+groups the arrays, so that a helper takes one parameter, and a `requires`
+clause ([§7.17](../goose_spec.md#717-requires-what-every-call-must-establish))
+states that their lengths agree:
 
 ```goose
-var px: f32[>..] = []; var py: f32[>..] = []; var pz: f32[>..] = [];
-var vx: f32[>..] = []; var vy: f32[>..] = []; var vz: f32[>..] = [];
-var age: i32[>..] = [];
+root struct Particles {
+    px: f32[>..], py: f32[>..],
+    vx: f32[>..], vy: f32[>..],
+}
+
+fn add(ps: Particles&, x: f32, y: f32, u: f32, v: f32) {
+    ps.px.push(x); ps.py.push(y);
+    ps.vx.push(u); ps.vy.push(v);
+}
+
+fn step(ps: Particles&)
+    requires ps.py.len == ps.px.len && ps.vx.len == ps.px.len && ps.vy.len == ps.px.len {
+    simd for i in ps.px.len {
+        ps.vy[i] = ps.vy[i] - 0.0625;
+        ps.px[i] = ps.px[i] + ps.vx[i];
+        ps.py[i] = ps.py[i] + ps.vy[i];
+        if ps.py[i] < 0.0 {
+            ps.py[i] = 0.0 - ps.py[i];
+            ps.vy[i] = 0.0 - ps.vy[i] * 0.5;
+        }
+    }
+}
 ```
 
-This requires seven pushes per element and seven parameters per helper.
-The programmer must keep all seven lengths equal. A struct cannot group the
-arrays because it can hold at most one resizable field (§3.4). The layout
-also has a performance cost. Every one of those arrays starts at the same
-page offset of its own stack, and through 4K aliasing this makes a six-array
-version of the particles kernel 2x slower (measurements below). Nothing tells
-the compiler that the arrays are parallel either.
+This compiles to what a column array would: the fields of a root struct are
+storages of their own, so the loop is accepted as a `simd for`
+([§11.3](../goose_spec.md#113-parallel-loops-simd-for-par-for-par-simd-for)),
+and with the clause no bounds check is left in it. So a column array would
+add no speed over this form. What it would add is the struct:
+
+* The element type is gone. `Particle` can no longer be read, written, copied
+  or printed as a value, its `float3` fields and their elementwise arithmetic
+  are gone, and a push is one statement per leaf.
+* The equal lengths are the programmer's to keep. Every function that needs
+  them states them, and a caller that cannot prove them checks the clause at
+  run time.
+* Changing a kernel from one layout to the other means rewriting it.
+
+## Measurements
+
+The update loop of `bench/goose/particles_scalar.goose` (six `f32` fields,
+gravity and a bounce) over an array of structs, and over six `f32[>..]`
+arrays, each as a plain `for` and as a `simd for`. The times are the best of
+several runs, in December 2026 on a Ryzen 9 9950X3D, with MSVC 19.51 and
+clang-cl 22.1. Every variant printed the same checksum. The machine was not
+idle, so differences of 10% mean nothing.
+
+50,000 particles (1.2 MB), 1600 steps, in ms:
+
+| | MSVC sse2 | MSVC avx2 | MSVC avx512 | clang sse2 | clang avx2 | clang avx512 |
+|---|---:|---:|---:|---:|---:|---:|
+| array of structs, `for` | 297 | 254 | 254 | 249 | 266 | 200 |
+| array of structs, `simd for` | 97 | 91 | 133 | 95 | 89 | 109 |
+| six arrays, `for` | 373 | 353 | 379 | 351 | 21 | 16 |
+| six arrays, `simd for` | 59 | 30 | 22 | 44 | 23 | 17 |
+
+4,000,000 particles (96 MB), 40 steps, in ms:
+
+| | MSVC sse2 | MSVC avx512 | clang sse2 | clang avx512 |
+|---|---:|---:|---:|---:|
+| array of structs, `for` | 283 | 301 | 263 | 660 |
+| array of structs, `simd for` | 310 | 360 | 313 | 557 |
+| six arrays, `for` | 219 | 290 | 303 | 192 |
+| six arrays, `simd for` | 255 | 188 | 175 | 170 |
+
+* **In cache, a `simd for` over columns is 1.6 to 6.4 times as fast as one
+  over the array of structs**, and the wider the lanes the larger the
+  factor. In an array of structs the lanes of a field have to be assembled
+  from as many elements and taken apart again; a column is loaded and stored
+  whole.
+* **Without `simd for`, columns can lose.** The loop has a branch, and only
+  clang from AVX2 on vectorizes it by itself. Where the loop stays scalar the
+  columns are 1.3 to 1.5 times as slow as the array of structs, whose six
+  fields share a cache line.
+* **Out of cache, memory bandwidth decides**, and the advantage shrinks to
+  between 1.2 and 3.3 times. This loop touches every field. A loop that reads
+  one field of many would gain more, since it loads only that column.
+
+Writes to several stacks in step are not slowed by 4K aliasing: the runtime
+gives each region's base a different offset within a page
+(`src/runtime/runtime_impl.h`), so columns on ordinary data stacks need no
+offsets of their own.
+
+## Why a new array kind
 
 A complete struct-of-arrays feature was estimated at about 2,300 lines, 90% in
 codegen. That design lets ordinary functions accept element references and
@@ -147,6 +218,11 @@ points at the copy-out and path forms:
 A path checks its index once against the shared length, however many columns
 it touches, and the bounds-check pass elides that check as for any array.
 
+**Marked loops.** In a `simd for i in ps.len` or `par for`, `ps[i]` and every
+path through it belong to iteration `i`, as an element of any array written
+at the loop's index does (§11.3). The columns of one array are storages of
+their own, as the fields of a root struct are.
+
 **Members.**
 
 | Member | Meaning |
@@ -172,8 +248,8 @@ is a call that shrinks `ps` in the same position. The scan of reference and
 slice variables is skipped, since none can point into a column array.
 
 **Not in v1.** `==`, `copy(ps)`, whole assignment, `index_of`, slices and
-views, `to_bytes`, `bytes_of` and `from_bytes`, `reusable`, `in pool`
-references to its elements, and every function that takes `T[:]` (`sort`,
+views, `to_bytes`, `bytes_of` and `from_bytes`, relative references and index types
+into it, and every function that takes `T[:]` (`sort`,
 `find`, `filter` and the other slice functions of `std`) are compile errors.
 To use these operations, copy the elements out into an ordinary array with
 `xs.append(ps)`, and copy them back with `ps.clear(); ps.append(xs)` where
@@ -203,9 +279,6 @@ a column array:
   int32_t *age; int64_t len; }`. A `T[||..]&` is a plain pointer to it.
 * **Columns** each take a data stack: a local takes N stack indices from its
   function's block (§10.3), and a global takes N reservations of its own.
-  Column k's first element sits at its own page offset, k × 4096 / N past a
-  page boundary, so parallel columns never share their low 12 address bits at the
-  same index. This costs at most a page of address space per column.
 * **Stack tops are never used.** A column is the only value on its stack for
   the array's whole life, and its elements are fixed-size, so its next slot is
   always `base + len * size`. Push stores N leaves and increments `len`; pop,
@@ -233,11 +306,17 @@ a column array:
   shrink or call that can reach the array (the `hoistrefs` conditions,
   implementation.md §5.10), and no second column array that could be the
   same array.
+* **Lanes.** In the lane lowering of a `simd for` (implementation.md §6.16),
+  a leaf path at the loop's index is a load or store of whole lanes, as
+  `xs[i]` of an `f32[:]` is, and a path that spans several columns is a value
+  of a struct of lanes, which the lowering has for structs of numbers.
 
 ## Implementation
 
 Estimates are rough (±30%). They come from the inventory of the full design,
-with everything a column array does not have taken out.
+with everything a column array does not have taken out. They were made before
+marked loops existed, and so leave out the ownership of element paths
+(`src/loopdep.h`) and their lane loads and stores (`src/codegen_spmd.h`).
 
 * **Parser, AST, dump** (~10 lines): `[` `||` `..` `]` in the type postfix
   loop (`||` already lexes as `T_OROR`), an `A_COLS` array kind, and how
@@ -290,50 +369,14 @@ with everything a column array does not have taken out.
 That is roughly 750–900 lines of compiler: about the size of `to_bytes` and
 `from_bytes` (+779 in `src/`), and a third of the full design.
 
-## Measurements
-
-The hand-written six-array version of `bench/goose/particles_scalar.goose`
-is the layout Goose offers today, and it is compared with the array-of-structs
-original. N = 4,000,000, best of five, on a Ryzen 9 9950X3D. Checksums were
-identical, and repeated sessions varied by up to 8%.
-
-| ms | MSVC 19.51 /O2 | clang 20 -O2 | clang 20 -O2 -march=native |
-|---|---:|---:|---:|
-| array of structs (`particles_scalar.goose`) | 1039 | 956 | 1375 |
-| six `f32[>..]` arrays, as generated today | 2015 | 1968 | 674 |
-| the same C, column starts 688 bytes apart | 1101 | 1063 | 691 |
-
-* **The 2x at the default targets is 4K aliasing.** Every array starts at
-  offset 0 of a fresh stack, so `px[i]` and `vx[i]` share their low 12 address
-  bits. For each load after a store, the CPU then predicts a store-to-load
-  forward that is not there. Moving the starts apart removes the aliasing.
-* **Placed apart, the columns stay within 6–11% of the array of structs** at
-  the default targets. The loop touches every field on every iteration and
-  branches, which is the array-of-structs layout's best case, and at clang's
-  default target it does not vectorize: turning vectorization off changes
-  nothing.
-* **With `-march=native` (AVX-512) the columns vectorize**: 691 ms, against
-  1033 with vectorization off. The array of structs gets slower there (1375
-  ms, against 917 with vectorization off), so the fair margin is about 1.3x.
-* **The elementwise loop also needed `restrict` under MSVC.** A six-column
-  lowering of `particles.goose`'s elementwise loop reads the global `G`
-  inside the loop, and without `restrict` a C compiler must assume any float
-  store may change it. That version took 3317 ms as is, 1623 staggered, 1295
-  with `restrict` and 1005 with both, against 1182 for the array of structs.
-
-The stagger belongs in any column layout the compiler controls. Whether
-ordinary data stacks should start at staggered offsets too is a separate
-question, since unrelated arrays that one loop reads and writes run into the
-same aliasing today.
-
 ## Possible extensions, ordered by expected benefit
 
 | Extension | What it adds | Rough cost |
 |---|---|---|
-| `for &p in ps` as a place alias | `p` stands for `ps[i]` in paths and still has no address; kernels then read like their array-of-structs versions | ~100 lines |
+| `for &p in ps` as a place alias | `p` stands for `ps[i]` in paths and still has no address; kernels then read like their array-of-structs versions, `simd for &p in ps` included | ~100 lines |
 | Column views | a real slice over one column (`ps.pos.x` as an `f32[:]`, in some syntax), for FFI and `std` kernels, held by variables only as §5.2's slices are, which brings back the variable scan at shrinks | ~150 |
 | `==`, `copy`, whole assignment | per-column compares and copies | ~60 |
-| Reference and `in pool` leaves | elements that hold links, checked as element fields of any array are | probably small |
+| Reference and relative-reference leaves | elements that hold links, checked as element fields of any array are | probably small |
 | Struct tails | a frame object (C.2) whose tail is a column header | ~200 |
 | Threads, queues, `to_bytes` | images in array-of-structs order, since images carry no layout | ~100 |
 | Returns and by-value parameters | N destination stacks and named results placed in columns (§7.3); most of the full design's cost | several hundred |
@@ -352,4 +395,8 @@ same aliasing today.
    (implementation.md §6.5). The alternative is for `append` to take stored
    sources only.
 5. **The place alias.** Should `for &p in ps` be in v1? It is what makes a
-   kernel read like its array-of-structs version.
+   kernel read like its array-of-structs version, and `simd for &p in ps` is
+   the usual way to write one.
+6. **Is it worth an array kind?** The root struct above already gives the
+   speed. The measurement to make before building this is on a real program
+   with several kernels: how much of its code the hand-written form costs.

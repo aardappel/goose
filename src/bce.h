@@ -160,7 +160,7 @@ struct BCE {
     int abelided = 0, abtotal = 0;
     map<pair<int, int>, pair<int, int>> abortout;
 
-    // checkfree (docs/design/index_types.md): no bounds check runs while a
+    // checkfree (spec §7.14): no bounds check runs while a
     // checkfree function does. A check belongs to the text it was written in,
     // as for --bce-test, so a checkfree function's own text, nested functions
     // and blocks included, is judged in every specialization, every inlined
@@ -2904,7 +2904,7 @@ struct BCE {
         for (auto v : intvars) BumpVar(v);
     }
 
-    // A coroutine's yield (coroutines.md 4.12): any other code runs before
+    // A coroutine's yield (§7.16): any other code runs before
     // the body continues, and every variable it goes on with is loaded back
     // out of a frame that anything may have written meanwhile: its owner, a
     // resume of it from inside its own body, bytes read into it. No fact
@@ -5112,7 +5112,7 @@ struct BCE {
         if (kind == AB_POOL) return "that the slice is one of the pool's is checked when this runs";
         if (kind == AB_RESUME)
             return "that the coroutine has not finished, and accepts what it is resumed with, is "
-                   "checked at each resume, those that a `for` or a call of a `coro fn` makes too";
+                   "checked at each resume, that of a call of a `coro fn` too";
         if (kind == AB_RESULT) return "`result` checks that the coroutine has finished";
         if (kind == AB_THREAD) return "the thread or the queue's limit is checked when this runs";
         if (kind == AB_WAIT) return "`qget` waits for as long as no other thread puts a value";

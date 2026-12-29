@@ -1,5 +1,5 @@
 // References to variables of a `simd for` body lowered to lanes (docs/
-// design/child_threads.md 4.11): a reference parameter of an inlined
+// implementation.md §6.16): a reference parameter of an inlined
 // function bound to a local that differs between lanes is another name of
 // that local, as is a reference to one of its fields, and a reference
 // handed on to a second function. Nothing of the reference exists as the
