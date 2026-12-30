@@ -305,7 +305,8 @@ inline string Binary::CgX(CodeGen &cg) {
     } else {
         // Copyable fixed operands are read before later statements (§2).
         // A hoisted divisor can select the failure arm of FixedDivX
-        // without using the dividend. Its own checks must run first.
+        // without using the dividend. The checks of a debug build, which
+        // stay in the dividend's text (§3.15), must run first.
         auto loopdiv = (op == T_DIV || op == T_MOD) && lt->kind == TY_INT && !cg.divmagic.empty();
         l = cg.GenOperandVal(left, loopdiv || cg.HasStmts(right));
         r = cg.GenVal(right);
@@ -323,9 +324,11 @@ inline string Binary::CgX(CodeGen &cg) {
         case T_PLUS: case T_MINUS: case T_MUL: case T_DIV: case T_MOD: {
             // Elementwise math on identical struct/fixed-array types (§6.1).
             if (!isint && !isflt) return cg.GenElemwise(this, l, r);
-            auto x = [&] { return cg.ArithX(op, lt, l, r, line, nonneg, safediv); };
+            auto x = [&](bool arm) {
+                return cg.ArithX(op, lt, l, r, line, nonneg, safediv, "", "", arm);
+            };
             CodeGen::Division dv;
-            return CodeGen::AsDivision(this, dv) ? cg.FixedDivX(dv, l, x, line) : x();
+            return CodeGen::AsDivision(this, dv) ? cg.FixedDivX(dv, l, x, line) : x(false);
         }
         case T_LT: case T_GT: case T_LTEQ: case T_GTEQ: {
             const char *o = op == T_LT ? " < " : op == T_GT ? " > "
@@ -1039,11 +1042,11 @@ inline void Assign::CgStmt(CodeGen &cg) {
         // widening. A `/=` or `%=` divides by the magic number of a divisor a
         // loop fixed, as `/` and `%` do.
         auto r = cg.GenX(rhs);
-        auto x = [&] {
-            return cg.ArithX(op, lv.t, old, r, line, false, safediv, old, cat("(", r, ")"));
+        auto x = [&](bool arm) {
+            return cg.ArithX(op, lv.t, old, r, line, false, safediv, old, cat("(", r, ")"), arm);
         };
         CodeGen::Division dv;
-        cg.L(lv.s, " = ", CodeGen::AsDivision(this, dv) ? cg.FixedDivX(dv, old, x, line) : x(),
+        cg.L(lv.s, " = ", CodeGen::AsDivision(this, dv) ? cg.FixedDivX(dv, old, x, line) : x(false),
              ";");
         return;
     }
@@ -1250,10 +1253,14 @@ inline void ForLoop::CgStmt(CodeGen &cg) {
     // Arrays and slices. The length re-reads each iteration (growth during
     // iteration is legal, §5.2); element access goes through the view. The
     // location's text is spelled into the loop, so the references and slices
-    // on its path are loaded again each iteration and the sequence is walked
-    // where it lies: the checker keeps the arrays those lie in from shrinking
-    // in the body (HoldForSequence).
-    auto lv = cg.GenLoc(iter);
+    // on its path are loaded again each iteration, with the checks of the
+    // path's indices, and the sequence is walked where it lies: the checker
+    // keeps the arrays those lie in from shrinking in the body
+    // (HoldForSequence). What GenLoc reads into a C variable on the way is
+    // not loaded again, though it should be: the array under an index that
+    // calls something, and a slice's elements (the expected failures
+    // for_repointed_call_index and for_repointed_slice_element).
+    auto lv = cg.GenLoc(iter, true);
     if (lv.t->kind == TY_REF) cg.DerefLoc(lv);
     auto v = cg.ArrayView(lv);
     CodeGen::ChunkScope checks(cg, this, "0", v.len);

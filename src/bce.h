@@ -5363,7 +5363,10 @@ struct BCE {
         return s;
     }
 
-    // What a completed check proves: execution only continues past one with
+    // What a completed check proves, for everything after it in evaluation
+    // order: the generator runs each check when it is due, before any
+    // statement of a later operand (CodeGen::Check, implementation.md
+    // §3.15). Execution only continues past one with
     // 0 <= x <= len + slack (-1 for an index, 0 for a slice bound), so these
     // hold afterwards. A term's value is the machine's here even where the
     // addition forming it could have wrapped: a wrapped i64 value lies

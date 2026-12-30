@@ -2668,6 +2668,25 @@ fn main() { qput(3); qput(4); print(start, relay(), other(), safe()); }
         else:
             r.ok("inline fn C")
     r.show_task(inline_fn_c)
+    # Where a loop fixes a divisor, the plain division runs only without a
+    # magic number, as the other arm of the conditional (FixedDivX). Run ahead
+    # of it the results are the same, but the division is not saved.
+    def fixed_divisions():
+        f = HERE / "codegen" / "loop_invariant_divisors.goose"
+        cfile = gendir / "loop_invariant_divisors-c.c"
+        code, out, err = r.goose("-O1", "-o", cfile, f)
+        if code != 0:
+            r.fail("fixed divisions C", out + err)
+            return
+        fixed = re.findall(r"!= GS_DIVU_NONE \? .*;$", cfile.read_text(), re.MULTILINE)
+        fails = r"\(gs_divfail\([^)]*\), 0\)"
+        arm = re.compile(rf" : (?:{fails}\);$|(?:\(GS_HAVE_U128 \? {fails} : )?GS_DIVQ\()")
+        early = [x for x in fixed if not arm.search(x)]
+        if early or not any("GS_DIVQ(" in x for x in fixed):
+            r.fail("fixed divisions C", "\n".join(early) or "no plain division in an arm")
+        else:
+            r.ok("fixed divisions C")
+    r.show_task(fixed_divisions)
     # A slice and a builder parameter are two C parameters each (spec C.3),
     # the slice's data pointer as `void *` (ParamFields).
     def member_params():
@@ -4011,6 +4030,17 @@ fn main() { go(); put(b[..]); go(); print(b); }
         except (RuntimeError, OSError, subprocess.TimeoutExpired) as e:
             r.fail("copy elision", str(e))
     r.show_task(copy_elision)
+
+    def operand_order():
+        from operand_order import check_operand_order
+        try:
+            n, _ = check_operand_order(exe, gendir)
+            r.ok(f"operand order: {n} programs with two operands in one construct behave as "
+                 "the same operands one statement at a time")
+        except (RuntimeError, OSError, subprocess.TimeoutExpired) as e:
+            r.fail("operand order", str(e))
+    if r.jit:
+        r.show_task(operand_order)
 
     def main_stack():
         from main_stack import check_main_stack
