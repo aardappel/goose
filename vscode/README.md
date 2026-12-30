@@ -35,6 +35,7 @@ has the configuration for Neovim, Helix and Emacs.
 - Syntax highlighting for `.goose` files, including nested block comments,
   escaped strings and characters, raw `"""` strings across lines, decimal/hex
   floats, namespaces and builtins.
+- GLSL highlighting inside raw `"""` strings that look like shader source.
 - Highlighting for `goose` fenced code blocks in Markdown (``` or `~~~`), in the
   editor and in the Markdown preview.
 - Bracket matching, auto-closing, indentation, comment toggling, folding and

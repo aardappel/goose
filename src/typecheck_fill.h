@@ -50,9 +50,10 @@ inline void TypeCheck::NotFilled(VarDef *vd, Node *at) {
 inline bool TypeCheck::FillIndex(Node *n, FillSlots &s) {
     s = {};
     auto constant = [&](int64_t v) {
+        if (v <= -MAXFILLINDEX || v >= MAXFILLINDEX) return false;
         s.lo = v;
         s.hi = v + 1;
-        return std::abs(v) < MAXFILLINDEX;
+        return true;
     };
     if (auto i = Is<IntLit>(n)) return !i->fixedtype && !i->uns && constant(i->val);
     if (auto id = Is<Ident>(n)) {
