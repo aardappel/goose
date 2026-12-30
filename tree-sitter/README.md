@@ -16,6 +16,7 @@ order, for example), but it should never reject a program the compiler accepts.
 | `grammar.js` | The grammar. |
 | `src/scanner.c` | Hand-written external scanner for nesting `/* */` comments. |
 | `queries/highlights.scm` | Highlight query (nvim-style capture names). |
+| `queries/injections.scm` | Injects raw strings that look like GLSL into the editor's GLSL grammar. |
 | `queries/helix/highlights.scm` | Generated highlight query with Helix capture names. |
 | `queries/tags.scm` | Shared tree-sitter tags query. |
 | `test/corpus/` | `tree-sitter test` cases. |
@@ -46,7 +47,8 @@ into `node_modules/` on first use, so Node.js is the only requirement.
 Edit `queries/highlights.scm`, not the generated Helix highlight query.
 `build.py` maps its capture names to Helix scopes without changing pattern
 order. `--check` compiles every Helix query; `tree-sitter test` also compiles
-the shared highlight and tags queries registered in `tree-sitter.json`.
+the shared highlight, injection and tags queries registered in
+`tree-sitter.json`.
 This does not exercise Helix's rendering or indentation algorithm.
 
 It parses every `.goose` file in the repository. Each must parse, except
@@ -77,7 +79,8 @@ require('nvim-treesitter.parsers').get_parser_configs().goose = {
 ```
 
 Then run `:TSInstall goose` and copy `queries/highlights.scm` to
-`~/.config/nvim/queries/goose/highlights.scm`.
+`~/.config/nvim/queries/goose/highlights.scm`, and `queries/injections.scm`
+to `~/.config/nvim/queries/goose/injections.scm` for GLSL in raw strings.
 
 **Helix**: see the [editor setup](../docs/editors.md#helix) for the language
 server, grammar and query installation. Use `queries/helix/*.scm`, rather than
