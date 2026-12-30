@@ -69,7 +69,7 @@ run as part of the test suite.
 
 | Sample | What it shows |
 |---|---|
-| [17_calc](17_calc.goose) | An interactive calculator: tokens as fixed-mode enum values; recursive descent that computes values directly, through functions nested in `evaluate` that share its locals; variables in a dictionary; every error reported by one `return ... from`. Run with `calc < data/calc.stdin`. |
+| [17_calc](17_calc.goose) | An interactive calculator: tokens as fixed-mode enum values; recursive descent that computes values directly, through functions nested in `evaluate` that share its locals; persistent variable names in a string interner; every error reported by one `return ... from`. Run with `calc < data/calc.stdin`. |
 | [18_json](18_json.goose) | A JSON parser and printer: variable-mode nodes in one pool with 4-byte relative links, the parser state as locals of `parse` shared by the nested recursive functions, deep errors with positions, pretty and compact rendering, key and index lookups. |
 | [19_vm](19_vm.goose) | A stack bytecode VM: a fixed-mode enum per instruction, a `match` dispatch loop, a disassembler, two hand-assembled programs. |
 
