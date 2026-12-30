@@ -820,6 +820,22 @@ inline void FnDecl::Dump(string &s, int ind) const {
         s += " resume ";
         sf->resumetype->Dump(s);
     }
+    if (!sf->caps.empty()) {
+        s += " uses {";
+        for (size_t i = 0; i < sf->caps.size(); i++) {
+            if (i) s += ",";
+            Append(s, " ", sf->caps[i].name);
+        }
+        s += " }";
+    }
+    if (!sf->provides.empty()) {
+        s += " provide {";
+        for (size_t i = 0; i < sf->provides.size(); i++) {
+            if (i) s += ",";
+            Append(s, " ", sf->provides[i].cap, " = ", sf->provides[i].impl);
+        }
+        s += " }";
+    }
     if (sf->clause) {
         s += " requires ";
         DumpOperand(s, sf->clause, ind);
@@ -873,10 +889,18 @@ inline void EnumDecl::Dump(string &s, int ind) const {
     s += "}";
 }
 
-inline void AliasDecl::Dump(string &s, int) const {
+inline void AliasDecl::Dump(string &s, int ind) const {
     Append(s, "type ", al->qname, " = ");
     al->type->Dump(s);
+    if (al->where) {
+        s += " where ";
+        DumpOperand(s, al->where, ind);
+    }
     s += ";";
+}
+
+inline void CapDecl::Dump(string &s, int) const {
+    Append(s, "cap ", cap->qname, ";");
 }
 
 inline void Ast::Dump(string &s) const {

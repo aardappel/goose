@@ -1260,6 +1260,43 @@ inline bool TypeCheck::TestOptIndex(Node *&n, const Val &v) {
     return true;
 }
 
+// reject a constant that violates the refinement predicate of dt
+// (`type Month = u8 where self >= 1 && self <= 12;`). Non-constant values are
+// accepted; the refinement is a compile-time contract on constants only.
+inline void CheckRefinementConstant(TypeCheck &tc, const Val &v, TypeExpr *dt, Node *n) {
+    auto a = dt ? dt->refine : nullptr;
+    if (!a) return;
+    RVal self;
+    if (v.ck == CK_INT) {
+        self.kind = RVal::RK_INT;
+        self.i = v.ival;
+        self.uns = v.uns;
+    } else if (v.ck == CK_FLT) {
+        self.kind = RVal::RK_FLT;
+        self.f = v.fval;
+    } else if (auto b = Is<BoolLit>(n)) {
+        self.kind = RVal::RK_BOOL;
+        self.b = b->val;
+    } else if (dt && dt->kind == TY_BOOL) {
+        // A boolean constant expression (`!true`, `1 < 2`): fold it with the
+        // same compile-time evaluator so the predicate sees its value.
+        RVal probe;
+        if (!EvalRefinement(n, self, probe) || probe.kind != RVal::RK_BOOL) return;
+        self = probe;
+    } else {
+        return;
+    }
+    // A refinement declared over another refinement carries both predicates.
+    for (auto cur = a; cur; cur = cur->refinebase) {
+        if (!cur->where) continue;
+        RVal out;
+        if (!EvalRefinement(cur->where, self, out) || out.kind != RVal::RK_BOOL) continue;
+        if (!out.b)
+            tc.Error(n, cat("value ", RValText(self),
+                            " does not satisfy the refinement of type ", cur->qname));
+    }
+}
+
 inline void TypeCheck::MustFit(Val &v, Node *n, TypeExpr *dt) {
     FlagScope recording(recordingrelative, true);
     auto vt = DecayedType(v);
@@ -1278,6 +1315,7 @@ inline void TypeCheck::MustFit(Val &v, Node *n, TypeExpr *dt) {
         } else if (IsF32(dt) && from->kind == TY_FLT && !IsF32(from)) {
             RelyOnNamed(v, n);
         }
+        CheckRefinementConstant(*this, v, dt, n);
     } else {
         // A type naming nothing fits nothing, which is the consequence of
         // the error reported at the name.

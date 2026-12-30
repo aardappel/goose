@@ -19,6 +19,93 @@
 
 namespace goose {
 
+// resolve capability declarations, `uses` / `provide` clauses and
+// refinement aliases once every declaration is in. Called from ResolveTypeNames.
+inline void ResolveDeclaredContracts(Ast &ast, vector<Diagnostic> &errors) {
+    auto ReportAt = [&](Line l, const string &msg) {
+        Diagnostic d;
+        d.where = LocOf(l);
+        d.message = msg;
+        errors.push_back(std::move(d));
+    };
+    // Refinements are restricted to scalar types (integers, floats, bool),
+    // and their predicates to the small compile-time expression language in
+    // refinements.h. Validate before linking aliases so an invalid base predicate
+    // is not carried by aliases built on it.
+    vector<SAlias *> refined;
+    for (auto a : ast.aliases) {
+        if (!a->where) continue;
+        bool valid = true;
+        auto t = a->type;
+        if (!(t->kind == TY_INT || t->kind == TY_FLT || t->kind == TY_BOOL)) {
+            ReportAt(a->line, cat("refinement type ", a->name,
+                                  " must be based on a scalar type (integer, float, or bool)"));
+            valid = false;
+        } else {
+            string why;
+            if (!ValidateRefinement(a->where, why)) {
+                ReportAt(a->line, cat("refinement type ", a->name, ": ", why));
+                valid = false;
+            }
+        }
+        if (!valid) {
+            for (auto u : ast.alltypes)
+                if (u->refine == a) u->refine = nullptr;
+            a->where = nullptr;
+            a->refinebase = nullptr;
+            continue;
+        }
+        refined.push_back(a);
+    }
+    // Link each refinement over a refinement base it was declared on
+    // (`type Small = Month where ...`), so both predicates must hold.
+    for (auto a : refined) {
+        auto base = a->type->refine;
+        if (base == a) base = nullptr;
+        a->refinebase = base;
+        a->type->refine = a;
+    }
+    // Capability names in uses/provide resolve like any declaration name.
+    for (auto sf : ast.functions) {
+        vector<CapUse> kept;
+        set<string_view> seen;
+        for (auto &u : sf->caps) {
+            if (u.name.empty()) continue;
+            auto cap = ast.LookupCap(u.name, sf->ns);
+            if (!cap) {
+                ReportAt(u.line, cat("unknown capability: ", u.name));
+                continue;
+            }
+            if (!seen.insert(cap->qname).second) {
+                ReportAt(u.line, cat("capability ", cap->qname, " is listed twice in uses"));
+                continue;
+            }
+            kept.push_back({ cap->qname, u.line });
+        }
+        sf->caps = std::move(kept);
+        vector<CapProvide> pkept;
+        set<string_view> seenp;
+        for (auto &p : sf->provides) {
+            auto cap = ast.LookupCap(p.cap, sf->ns);
+            if (!cap) {
+                ReportAt(p.line, cat("unknown capability: ", p.cap));
+                continue;
+            }
+            if (!ast.FindNS(p.impl)) {
+                ReportAt(p.line, cat("provide: unknown namespace: ", p.impl));
+                continue;
+            }
+            if (!seenp.insert(cap->qname).second) {
+                ReportAt(p.line, cat("capability ", cap->qname, " is provided twice"));
+                continue;
+            }
+            p.cap = cap->qname;
+            pkept.push_back(p);
+        }
+        sf->provides = std::move(pkept);
+    }
+}
+
 inline void ResolveTypeNames(Ast &ast) {
     BindExpansionNames(ast);
     // Once per name as written, however many nodes share its detail (a
@@ -228,6 +315,8 @@ inline void ResolveTypeNames(Ast &ast) {
             t->lq = lq;   // And so does `linear`.
         }
         t->aliasuse = firstalias;
+        // a use of a refinement alias carries its predicate.
+        if (firstalias->where) t->refine = firstalias;
     };
     // Resolve alias chains in the cycle check's postorder. Each use then
     // reaches its fully resolved target in one step, even for forward names.
@@ -256,6 +345,8 @@ inline void ResolveTypeNames(Ast &ast) {
         }
         t->var->variant = found;  // Alias/const copies may share this detail.
     }
+
+    ResolveDeclaredContracts(ast, errors);
 
     std::stable_sort(errors.begin(), errors.end(), [](const Diagnostic &a, const Diagnostic &b) {
         return tie(a.where.fileidx, a.where.line, a.where.col) <

@@ -7,6 +7,7 @@
 #include "flat_map.h"
 #include "lexer.h"
 #include "ast.h"
+#include "refinements.h"
 #include "dump.h"
 #include "builtins.h"
 #include "clone.h"

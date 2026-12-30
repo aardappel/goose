@@ -429,6 +429,66 @@ struct Parser {
         return next == T_VAR || next == T_LET || next == T_CONST;
     }
 
+    // `cap Name;` / `cap ns::Name;` at top level. A name everywhere
+    // else; the lookahead requires the semicolon right after the name.
+    bool AtCapDecl() {
+        if (lex.tok != T_IDENT || lex.attr != "cap") return false;
+        auto copy = lex;
+        try {
+            copy.Next();
+            if (copy.tok == T_COLONCOLON) {
+                copy.Next();
+                if (copy.tok != T_IDENT) return false;
+                copy.Next();
+            } else {
+                if (copy.tok != T_IDENT) return false;
+                copy.Next();
+                if (copy.tok == T_COLONCOLON) {
+                    copy.Next();
+                    if (copy.tok != T_IDENT) return false;
+                    copy.Next();
+                }
+            }
+        } catch (CompileError &) {
+            return false;
+        }
+        return copy.tok == T_SEMI;
+    }
+
+    // `uses { Cap, ... }` after a function's result list.
+    bool AtUses() {
+        return lex.tok == T_IDENT && lex.attr == "uses" && lex.PeekTok() == T_LCURLY;
+    }
+    bool AtProvide() {
+        return lex.tok == T_IDENT && lex.attr == "provide" && lex.PeekTok() == T_LCURLY;
+    }
+    void ParseUsesClause(SFunction *sf) {
+        lex.Next();
+        Expect(T_LCURLY, "uses clause");
+        while (lex.tok != T_RCURLY) {
+            CapUse u;
+            u.line = CurLine();
+            u.name = ParseQualifiedName("uses clause");
+            sf->caps.push_back(u);
+            if (!IsNext(T_COMMA)) break;
+        }
+        Expect(T_RCURLY, "uses clause");
+    }
+    void ParseProvideClause(SFunction *sf) {
+        lex.Next();
+        Expect(T_LCURLY, "provide clause");
+        while (lex.tok != T_RCURLY) {
+            CapProvide p;
+            p.line = CurLine();
+            p.cap = ParseQualifiedName("provide clause");
+            Expect(T_ASSIGN, "provide clause");
+            p.impl = ParseQualifiedName("provide clause");
+            sf->provides.push_back(p);
+            if (!IsNext(T_COMMA)) break;
+        }
+        Expect(T_RCURLY, "provide clause");
+    }
+
     void Expect(TType t, const char *context) {
         if (lex.tok != t)
             Error(cat("expected \'", TName(t), "\' in ", context, ", found \'", TokStr(), "\'"));
@@ -629,6 +689,37 @@ struct Parser {
             default: break;
         }
         declseen = true;
+        // `cap Name;` declares a compile-time capability tag.
+        if (AtCapDecl()) {
+            lex.Next();
+            auto nameline = CurLine();
+            auto name = ParseDeclName("capability declaration");
+            auto ns = curns;
+            auto qname = ast.QualifiedName(ns, name);
+            auto &cm = ast.NS(ns).capmap;
+            if (cm.count(name)) {
+                // Report at the duplicate's name token, then keep only the
+                // first declaration. Consume the semicolon so parsing goes on.
+                Diagnostic d;
+                d.where = LocOf(nameline);
+                d.message = cat("capability already declared: ", qname);
+                ast.Report(std::move(d));
+                Expect(T_SEMI, "capability declaration");
+                return;
+            }
+            auto c = new SCap();
+            c->name = name;
+            c->ns = ns;
+            c->qname = qname;
+            c->line = line;
+            c->doc = doc;
+            Expect(T_SEMI, "capability declaration");
+            c->end = PrevEnd();
+            ast.capdecls.push_back(c);
+            cm[name] = c;
+            ast.topdecls.push_back(Finish(New<CapDecl>(line, c)));
+            return;
+        }
         // Contextual: a variable, field or function named root remains a name.
         if (lex.tok == T_IDENT && lex.attr == "root" && lex.PeekTok() == T_STRUCT) {
             ParseStructDecl(true);
@@ -651,6 +742,16 @@ struct Parser {
                 CheckFreshTypeName(al->ns, al->name);
                 Expect(T_ASSIGN, "type alias");
                 al->type = ParseType();
+                if (lex.tok == T_IDENT && lex.attr == "where") {
+                    lex.Next();
+                    // The predicate is a compile-time expression over `self`
+                    // (refinements.h). Give the alias its own type node so attaching
+                    // the refinement below never mutates a shared primitive.
+                    auto nt = ast.NewType(al->type->kind, al->type->line);
+                    *nt = *al->type;
+                    al->type = nt;
+                    al->where = ParseExpr();
+                }
                 Expect(T_SEMI, "type alias");
                 al->end = PrevEnd();
                 ast.NS(al->ns).aliasmap[al->name] = al;
@@ -1130,6 +1231,24 @@ struct Parser {
                 if (lex.tok == T_IDENT && lex.attr == "yield")
                     Error("a coro fn's yield type is written before its resume type");
             }
+            // `uses { ... }` and `provide { Cap = Impl }` clauses.
+            {
+                auto seenuses = false, seenprovide = false;
+                while (AtUses() || AtProvide()) {
+                    if (AtUses()) {
+                        if (seenuses) Error("a function has one uses clause");
+                        seenuses = true;
+                        ParseUsesClause(sf);
+                    } else {
+                        if (seenprovide) Error("a function has one provide clause");
+                        if (sf->isextern)
+                            Error("extern fn cannot have a provide clause: it has no body to scope it");
+                        seenprovide = true;
+                        ParseProvideClause(sf);
+                    }
+                    KeepMember(kept);
+                }
+            }
             if (AtRequires()) {
                 sf->clause = ParseClause(sf, false);
                 KeepMember(kept);
@@ -1301,6 +1420,8 @@ struct Parser {
         rf->generics = sf->generics;
         rf->checkfree = sf->checkfree;
         rf->abortfree = sf->abortfree;
+        rf->caps = sf->caps;
+        rf->provides = sf->provides;
         rf->body = sf->body;
         rf->broken = sf->broken;
         rf->coro = sf;
