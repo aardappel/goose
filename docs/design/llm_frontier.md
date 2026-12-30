@@ -786,71 +786,20 @@ still needs more than that.
 
 ## 9. The same loop bodies on a GPU
 
-**The fit.** A compute kernel is a function over fixed-size values that
-indexes buffers of fixed-size elements, with a thread index as its loop
-variable. It has no recursion, no allocation, no pointers in data and no
-function pointers. The body of a marked loop is nearly that by its own rules
-([§11.3](../goose_spec.md#113-parallel-loops-simd-for-par-for-par-simd-for)).
-An abort has no meaning on a GPU, and `abortfree` rules it out. Goose has the
-other end too: `embed_shader` compiles GLSL to SPIR-V, MSL and HLSL when the
-program is compiled, and `gfx` runs compute pipelines
-([stdlib.md](../stdlib.md#compute)). Missing are an emitter from the admitted
-subset of Goose to GLSL, and the code that moves a `T[>..]` to a buffer and
-back.
+A compute kernel is close to the body of a marked loop: fixed-size values,
+buffers of fixed-size elements indexed by a thread's own index, no recursion,
+no allocation and no pointers in data. [gpu.md](gpu.md) is the note on
+compiling Goose for the GPU. It measures what a trip there costs beside
+`par simd for`, sets out what such code needs (32-bit numbers, a layout both
+sides agree on, a rule for floats), and compares the forms it could take, for
+computation and for shading.
 
-**Out of bounds.** Every kernel language has to say what an access out of
-bounds does. WGSL allows zero, any value of the buffer, or the end of the
-invocation ([wgsl]). Vulkan makes stricter behaviour a device option
-([vulkan-robust]), and CUDA fails the whole context ([compute-sanitizer]).
-Futhark keeps real checks, which its threads report through a flag, at a
-geometric mean of 1.04x after optimization ([futhark-bounds]). An `abortfree`
-kernel in Goose would have no such access, by proof, and none of the others
-offers that for arbitrary indexing.
-
-**What does not fit.**
-
-* **Layout.** Goose structs are packed. In GLSL's `std430` a `vec3` is aligned
-  to 16 bytes. A `Particle { p: float3, v: float3, m: f32 }` has 28 bytes in
-  Goose and 32 or 48 in a buffer. Either a kernel's element types are limited
-  to those that agree, or the upload translates, or the language gets structs
-  with alignment (open item 10 of the spec's [Appendix
-  B](../goose_spec.md#appendix-b-todo--open-items)). Column arrays
-  ([soa.md](soa.md)) would avoid it in the common case.
-* **Integers.** `.len` and the default integer have 64 bits. WGSL has no
-  64-bit integers and in Vulkan they are optional. Kernels would compute in
-  `u32 in a` and `i32`, which index types make natural. The same narrowing
-  that gives `simd for` its 32-bit lanes applies.
-* **Workgroups, shared memory, barriers and atomics** have no form in a marked
-  loop, and the kernels that need them (scans, stencils with shared tiles) are
-  where GPUs do best. A first version would cover maps, and leave reductions
-  to the host or a second kernel.
-* **Floats.** Some drivers use fast math and flush denormals. A marked loop
-  has the scalar loop's exact results, and a kernel would have to accept
-  others.
-* **Debugging** happens inside a driver, without `print`.
-
-What other systems forbid in a kernel is close to what Goose lacks or can
-exclude:
-
-| System | Not allowed in a kernel |
-|---|---|
-| CUDA C++ ([cuda-restrictions]) | exceptions, run-time type information, recursion in kernel entry functions |
-| OpenCL C, SYCL ([opencl-restrictions], [sycl-2020]) | recursion, function pointers, allocation, virtual functions |
-| WGSL ([wgsl]) | recursion, storing a pointer; only 32-bit integers |
-| rust-gpu ([rust-gpu]) | allocation; a panic is an early exit since version 0.9 |
-| CUDA.jl ([cudajl]) | allocation, input and output, run-time dispatch |
-| Mojo ([mojo-gpu]) | raising |
-| Chapel ([chapel-gpu]) | allocation, calls of externs; bounds checks are turned off |
-
-**Value and cost.** For programs that have such kernels, one language with
-shared types for both sides. For all others nothing, and a second code
-generator of a few thousand lines to keep working on three graphics APIs. A
-printer of an already checked and restricted body to GLSL text is far less
-than what the general translators are (naga and ispc are 3 and 4 MB of source,
-[ispc-dev]), since the path from GLSL to the three formats exists. It has
-limits of its own: a storage buffer block holds one array, and there are no
-doubles. This is the largest item here for the fewest programs. It needs an
-answer to the layout question before anything else.
+What bears on claims is its [section on aborts](gpu.md#34-aborts). An abort
+has no form on a GPU, so code compiled for one has to be `abortfree`, or has
+to record a failing check for the program to report. With `abortfree`, a
+kernel has no access out of bounds, by proof. And `gpu fn` could itself be a
+claim: inferred for every function, reported, and pinned by the word
+([gpu.md](gpu.md#43-kernel-functions-that-the-program-dispatches)).
 
 ## 10. Pools: the stale read
 
@@ -941,7 +890,7 @@ should be read the same way.
 | [6](#6-termination) termination | the reader | medium | a program that asks |
 | [10](#10-pools-the-stale-read) generations | pools without `linear` | a library | a program that asks |
 | [8.3](#83-explicit-simd-types) SIMD types | library kernels | large | a kernel that `simd for` cannot express |
-| [9](#9-the-same-loop-bodies-on-a-gpu) GPU kernels | programs with such kernels | a few thousand lines | the layout question |
+| [9](#9-the-same-loop-bodies-on-a-gpu) GPU kernels | programs with such kernels | a few thousand lines ([gpu.md](gpu.md#6-both-uses)) | the order in [gpu.md](gpu.md#7-recommendation) |
 
 Of the neighbouring documents, [local_index_types.md](local_index_types.md)
 has steps of known size for contexts that are emptied or live in a worker, and
@@ -1127,18 +1076,6 @@ for it: its own example, a bitonic sort, took 2.0 s against 0.4 s in C
 [clang-ext]: https://clang.llvm.org/docs/LanguageExtensions.html "Clang language extensions: vectors, reductions, masked builtins"
 [bend-hn]: https://news.ycombinator.com/item?id=40390287 "Bend launch discussion with benchmark numbers (2024)"
 
-[cuda-restrictions]: https://docs.nvidia.com/cuda/cuda-programming-guide/05-appendices/cpp-language-support.html "CUDA C++ programming guide: C++ language support in device code"
-[opencl-restrictions]: https://registry.khronos.org/OpenCL/sdk/3.0/docs/man/html/restrictions.html "OpenCL C 3.0: restrictions"
-[sycl-2020]: https://www.khronos.org/blog/sycl-2020-what-do-you-need-to-know "Khronos: SYCL 2020"
-[wgsl]: https://www.w3.org/TR/WGSL/ "WebGPU Shading Language specification"
-[rust-gpu]: https://github.com/Rust-GPU/rust-gpu "rust-gpu: Rust as a shader language"
-[cudajl]: https://cuda.juliagpu.org/stable/usage/overview/ "CUDA.jl: overview and kernel restrictions"
-[mojo-gpu]: https://max.modular.com/stable/gpu/fundamentals "Mojo GPU programming fundamentals"
-[chapel-gpu]: https://chapel-lang.org/docs/technotes/gpu.html "Chapel: GPU programming technote"
-[vulkan-robust]: https://docs.vulkan.org/spec/latest/chapters/shaders.html "Vulkan specification: robust buffer access"
-[compute-sanitizer]: https://docs.nvidia.com/compute-sanitizer/ComputeSanitizer/index.html "NVIDIA Compute Sanitizer"
-[futhark-bounds]: https://futhark-lang.org/blog/2020-07-13-bounds-checking.html "Futhark: bounds checking on GPUs"
-[ispc-dev]: https://github.com/ispc/ispc/wiki/ISPC-Development-Guide "ISPC development guide: LLVM dependency"
 
 [handles]: https://floooh.github.io/2018/06/17/handles-vs-pointers.html "Weissflog: handles are the better pointers"
 [slotmap]: https://docs.rs/slotmap/latest/slotmap/ "Rust slotmap: versioned slots"

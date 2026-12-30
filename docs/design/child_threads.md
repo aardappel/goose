@@ -473,9 +473,10 @@ was to see first how far `simd for` goes. [llm_frontier.md](llm_frontier.md)
 
 **The GPU.** The body of a `simd for` is close to a compute shader: fixed-size
 locals, one owned element per iteration, and no calls that stay calls. What
-does not match is discussed in [llm_frontier.md](llm_frontier.md) (Goose code
-on a GPU). The lowering's classification of values as uniform, linear or
-varying is what such a backend would start from.
+does not match, what a trip to the GPU costs beside these loops, and the forms
+a loop or a function compiled for it could take are in [gpu.md](gpu.md). The
+lowering's classification of values as uniform, linear or varying is what
+such a backend would start from.
 
 ## 4. The thread pool
 

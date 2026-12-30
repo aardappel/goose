@@ -99,10 +99,13 @@ is built.
 * [Claims the compiler checks](design/llm_frontier.md): what is open beyond
   `checkfree`, `abortfree`, `requires` and `ensures`: a fuller report, `pure`,
   termination, aliasing facts for the C compiler, byte shuffles and SIMD
-  types, GPU kernels, and stale reads of a pool.
+  types, and stale reads of a pool.
 * [Parallel loops](design/child_threads.md): writes whose disjointness would
   have to be proven, what the lanes do not lower or compute slowly, and uneven
   work on the thread pool.
+* [Goose code on the GPU](design/gpu.md): loops and functions as compute
+  shaders, and Goose in place of GLSL. A proposal, with measurements of what
+  a trip to the GPU costs beside `par simd for`.
 * [Coroutines](design/coroutines.md): yields in blocks and inside expressions,
   smaller frames, references into a frame, cleanup across a wait, and the
   library on top.
