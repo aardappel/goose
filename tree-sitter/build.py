@@ -98,15 +98,18 @@ def parse_repository(ts):
     files = sorted(p for p in ROOT.rglob("*.goose")
                    if not any(part.startswith(".") or part.startswith("build") or part == "node_modules"
                               for part in p.relative_to(ROOT).parts))
-    with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as f:
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".txt", delete=False) as f:
         f.write("\n".join(str(p) for p in files))
         listing = f.name
     try:
         # Exits nonzero when any file fails; the failures are read from the output.
-        r = subprocess.run([ts, "parse", "--quiet", "--paths", listing], cwd=HERE,
+        r = subprocess.run([ts, "parse", "--quiet", "--stat", "--paths", listing], cwd=HERE,
                            capture_output=True, text=True, errors="replace")
     finally:
         os.unlink(listing)
+    # The CLI prints its totals only after it has processed every file.
+    if f"Total parses: {len(files)};" not in r.stdout:
+        raise SystemExit(f"tree-sitter parse did not finish (exit {r.returncode}):\n{r.stderr}")
     failed = {Path(line.split("\t")[0].strip()).resolve() for line in r.stdout.splitlines() if "\t" in line}
     rels = [p.relative_to(ROOT).as_posix() for p in failed]
     print(f"parsed {len(files)} files")
