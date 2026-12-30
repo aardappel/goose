@@ -170,6 +170,8 @@ def main():
     if not exe:
         fail(f"no {exe_name} under {build} for {args.config}")
     if out.exists():
+        if not (out / "man" / "goose.1").is_file():
+            fail(f"--out {out} is not a release directory this script wrote; remove it first")
         shutil.rmtree(out)
     out.mkdir(parents=True)
 
