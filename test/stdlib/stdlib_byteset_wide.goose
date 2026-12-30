@@ -20,6 +20,22 @@ fn plain_pair(s: u8[:], a: bool[256]&, d: i64, b: bool[256]&) -> i64 {
     return -1;
 }
 
+// How many of find_all's searches of s go wrong, against a plain loop: with
+// room for every hit, for all but the last, for one, and for none, where the
+// written prefix must match and the rest of out be left alone.
+fn wrong_alls(s: u8[:], m: bool[256]&, set: ByteSet&) -> i64 {
+    var want: i64[>..] = [];
+    for c, i in s { if m[c] { want.push(i); } }
+    var wrong = 0;
+    for cap in [s.len, want.len, max(want.len - 1, 0), min(want.len, 1), 0] {
+        var got = [-1; 400];
+        let n = find_all(s, set, got[..cap]);
+        let wn = min(want.len, cap);
+        if n != wn || got[..wn] != want[..wn] || (wn < 400 && got[wn] != -1) { wrong += 1; }
+    }
+    return wrong;
+}
+
 fn of(bytes: u8[:]) -> bool[256] {
     var m: bool[256] = [false; 256];
     for b in bytes { m[b] = true; }
@@ -75,6 +91,7 @@ fn main() {
     print("kinds:", kinds);
 
     var searches = 0;
+    var alls = 0;
     var found = 0;
     var wrong = 0;
     let ds = [1, 9, 31, 32, 33, 63];
@@ -96,6 +113,12 @@ fn main() {
                     wrong += 1;
                     print("any ", k, " 64 ", pos, " ", b);
                 }
+                let wa = wrong_alls(s, m, prepared[k]);
+                if wa > 0 {
+                    wrong += wa;
+                    print("all ", k, " 64 ", pos, " ", b);
+                }
+                alls += 5;
                 searches += 1;
                 if want >= 0 { found += 1; }
             }
@@ -112,6 +135,12 @@ fn main() {
                         wrong += 1;
                         print("any ", k, " ", n, " ", st, " ", pos);
                     }
+                    let wa = wrong_alls(s, m, prepared[k]);
+                    if wa > 0 {
+                        wrong += wa;
+                        print("all ", k, " ", n, " ", st, " ", pos);
+                    }
+                    alls += 5;
                     searches += 1;
                     if want >= 0 { found += 1; }
                     for d in ds {
@@ -167,9 +196,15 @@ fn main() {
                 wrong += 1;
                 print("text any ", ka, " ", st);
             }
+            let wa = wrong_alls(s, ma, prepared[ka]);
+            if wa > 0 {
+                wrong += wa;
+                print("text all ", ka, " ", st);
+            }
+            alls += 5;
             searches += 1;
             if want >= 0 { found += 1; }
         }
     }
-    print(searches, " searches, ", found, " found, ", wrong, " wrong");
+    print(searches, " searches, ", found, " found, ", alls, " find_all searches, ", wrong, " wrong");
 }
